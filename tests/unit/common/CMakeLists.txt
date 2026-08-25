@@ -164,9 +164,9 @@ wsjt_add_qt_test (test_fox_guard_bands test_fox_guard_bands)
 
 add_executable (test_highlighting_rules
   test_highlighting_rules.cpp
-  ${CMAKE_SOURCE_DIR}/HighlightingRules.cpp
+  ${CMAKE_SOURCE_DIR}/DecodeRules.cpp
 )
-target_link_libraries (test_highlighting_rules Qt5::Test)
+target_link_libraries (test_highlighting_rules Qt5::Test Qt5::Gui)
 wsjt_add_qt_test (test_highlighting_rules test_highlighting_rules)
 
 add_executable (test_tx_start_policy

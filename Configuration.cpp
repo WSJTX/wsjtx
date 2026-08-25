@@ -244,6 +244,7 @@
 #include "Network/LotWUsers.hpp"
 #include "Network/Cloudlog.hpp"
 #include "models/DecodeHighlightingModel.hpp"
+#include "DecodeRules.hpp"
 #include "logbook/logbook.h"
 #include "widgets/LazyFillComboBox.hpp"
 #include "Network/FileDownload.hpp"
@@ -917,6 +918,7 @@ private:
   {
     return custom.isEmpty () ? writable_file_path (writeable_data_dir_, "wsjtx_log.adi") : custom;
   }
+  void update_highlighting_rules ();
   Q_SLOT void on_move_highlighting_up_push_button_clicked (bool = false);
   Q_SLOT void on_move_highlighting_down_push_button_clicked (bool = false);
   Q_SLOT void on_rescan_log_push_button_clicked (bool);
@@ -1099,6 +1101,8 @@ private:
 
   DecodeHighlightingModel decode_highlighing_model_;
   DecodeHighlightingModel next_decode_highlighing_model_;
+  HighlightingRules::HighlightingRuleItems highlighting_rule_items_;
+  HighlightingRules::RuleSet highlighting_rules_;
   bool highlight_by_mode_;
   bool best_sp_new_dxcc_ {true};
   bool best_sp_new_call_on_band_ {true};
@@ -1578,6 +1582,8 @@ bool Configuration::pwrBandTxMemory () const {return m_->pwrBandTxMemory_;}
 bool Configuration::pwrBandTuneMemory () const {return m_->pwrBandTuneMemory_;}
 LotWUsers const& Configuration::lotw_users () const {return m_->lotw_users_;}
 DecodeHighlightingModel const& Configuration::decode_highlighting () const {return m_->decode_highlighing_model_;}
+HighlightingRules::RuleSet const& Configuration::highlighting_rules () const {return m_->highlighting_rules_;}
+HighlightingRules::HighlightingRuleItems const& Configuration::highlighting_rule_items () const {return m_->highlighting_rule_items_;}
 bool Configuration::highlight_by_mode () const {return m_->highlight_by_mode_;}
 bool Configuration::best_sp_new_dxcc () const {return m_->best_sp_new_dxcc_;}
 bool Configuration::best_sp_new_call_on_band () const {return m_->best_sp_new_call_on_band_;}
@@ -3937,6 +3943,7 @@ void Configuration::impl::read_settings ()
   Territory4_ = settings_->value ("Territory4",QString {}).toString ();
   highlight_orange_callsigns_ = settings_->value ("HighlightOrangeCallsigns",QString {}).toString ();
   highlight_blue_callsigns_ = settings_->value ("HighlightBlueCallsigns",QString {}).toString ();
+  update_highlighting_rules ();
   ui_->Blacklist1->setText(Blacklist1_);
   ui_->Blacklist2->setText(Blacklist2_);
   ui_->Blacklist3->setText(Blacklist3_);
@@ -5223,6 +5230,7 @@ void Configuration::impl::accept ()
   Territory4_= ui_->Territory4->text ();
   highlight_orange_callsigns_= ui_-> highlight_orange_callsigns->text ().toUpper ();
   highlight_blue_callsigns_= ui_-> highlight_blue_callsigns->text ().toUpper ();
+  update_highlighting_rules ();
   PWR_and_SWR_ = ui_->PWR_and_SWR_check_box->isChecked ();
   check_SWR_ = ui_->check_SWR_check_box->isChecked ();
 
@@ -6723,6 +6731,15 @@ void Configuration::impl::move_selected_highlighting_rule (int delta)
 void Configuration::impl::on_move_highlighting_up_push_button_clicked (bool /* checked */)
 {
   move_selected_highlighting_rule (-1);
+}
+
+void Configuration::impl::update_highlighting_rules ()
+{
+  auto rules = HighlightingRules::parseLegacyEntries (highlight_blue_callsigns_, HighlightingRules::Color::Blue);
+  rules.append (HighlightingRules::parseLegacyEntries (highlight_orange_callsigns_, HighlightingRules::Color::Orange));
+  if (rules == highlighting_rule_items_) return;
+  highlighting_rule_items_ = rules;
+  highlighting_rules_ = HighlightingRules::RuleSet {HighlightingRules::definitions_for (rules)};
 }
 
 void Configuration::impl::on_move_highlighting_down_push_button_clicked (bool /* checked */)

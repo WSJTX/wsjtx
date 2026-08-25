@@ -19,6 +19,7 @@
 #include "Transceiver/Transceiver.hpp"
 #include "Network/CloudlogConfiguration.hpp"
 #include "logbook/HistoryFolder.hpp"
+#include "DecodeRules.hpp"
 #include "widgets/Theme.hpp"
 
 // Qt 5 moc generates unqualified argument names for these value types.
@@ -182,6 +183,8 @@ public:
   QString Territory4() const;
   QString highlight_orange_callsigns() const;
   QString highlight_blue_callsigns() const;
+  HighlightingRules::RuleSet const& highlighting_rules () const;
+  HighlightingRules::HighlightingRuleItems const& highlighting_rule_items () const;
   QStringList pass_keywords () const;
   QStringList blacklist_keywords () const;
   QStringList whitelist_keywords () const;

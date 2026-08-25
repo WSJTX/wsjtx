@@ -100,6 +100,7 @@ set (wsjt_qt_CXXSRCS
   Network/eqsl.cpp
   models/DecodeHighlightingModel.cpp
   widgets/DecodeHighlightingListView.cpp
+  DecodeRules.cpp
   models/FoxLog.cpp
   widgets/AbstractLogWindow.cpp
   widgets/FoxLogWindow.cpp
@@ -208,7 +209,6 @@ set (wsjtx_CXXSRCS
   BeaconTxController.cpp
   AutoRespondPeriod.cpp
   AutoRespondSelectionLatch.cpp
-  HighlightingRules.cpp
   Rr73Policy.cpp
   HoundTransmissionPolicy.cpp
   SuperFoxTxPlanner.cpp

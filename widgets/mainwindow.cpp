@@ -154,7 +154,7 @@
 #include "JttyMessages.hpp"
 #include "PrefixSuffix.hpp"
 #include "HelpText.hpp"
-#include "HighlightingRules.hpp"
+#include "DecodeRules.hpp"
 #include "Rr73Policy.hpp"
 #include "Audio/WavInputLoader.hpp"
 #include "Audio/WavFile.hpp"
