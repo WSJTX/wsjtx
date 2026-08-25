@@ -185,6 +185,14 @@ add_executable (test_decode_rule_actions
 target_link_libraries (test_decode_rule_actions Qt5::Test Qt5::Gui)
 add_test (NAME test_decode_rule_actions COMMAND test_decode_rule_actions)
 
+add_executable (test_highlight_policies
+  test_highlight_policies.cpp
+  ${CMAKE_SOURCE_DIR}/HighlightPolicies.cpp
+  ${CMAKE_SOURCE_DIR}/DecodeRules.cpp
+)
+target_link_libraries (test_highlight_policies Qt5::Test Qt5::Gui)
+add_test (NAME test_highlight_policies COMMAND test_highlight_policies)
+
 add_executable (test_tx_start_policy
   test_tx_start_policy.cpp
 )

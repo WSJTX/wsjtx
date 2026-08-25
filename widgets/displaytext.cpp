@@ -21,6 +21,7 @@
 #include <QScrollBar>
 #include <QToolButton>
 #include <QResizeEvent>
+#include <QVector>
 
 #include "Configuration.hpp"
 #include "Radio.hpp"
@@ -132,6 +133,8 @@ void DisplayText::clear ()
     }
   following_live_activity_ = true;
   live_scroll_position_ = 0;
+  last_insert_cursor_ = {};
+  last_decoded_cursor_ = {};
   QTextEdit::clear ();
   updateReturnToLiveButton ();
 }
@@ -432,6 +435,12 @@ void DisplayText::insertStyledText (QString const& text, Theme::TextStyle const&
         }
     }
   cursor.insertText(text.mid (text_index), format);
+
+  last_insert_cursor_ = cursor;
+  last_insert_cursor_.movePosition (QTextCursor::StartOfBlock);
+  last_insert_cursor_.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+  // Track document trimming without extending into subsequently appended rows.
+  last_insert_cursor_.setKeepPositionOnInsert (true);
 
   // position so viewport scrolled to left
   cursor.movePosition (QTextCursor::StartOfLine);
@@ -833,6 +842,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
   }
 
   insertStyledText (message.trimmed (), DecodeHighlightingModel::presentation (colors), decodedText.call (), dxCall);
+  last_decoded_cursor_ = last_insert_cursor_;
   return true;
 }
 
@@ -1120,6 +1130,69 @@ void DisplayText::refreshThemeColors ()
   verticalScrollBar ()->setValue (vertical);
   horizontalScrollBar ()->setValue (horizontal);
   updateReturnToLiveButton ();
+}
+
+void DisplayText::highlight_decoded_matches (QString const& message,
+                                             QList<HighlightingRules::HighlightMatch> const& matches)
+{
+  if (message.isEmpty () || !last_decoded_cursor_.hasSelection ()) return;
+  auto const block = document ()->findBlock (last_decoded_cursor_.selectionEnd () - 1);
+  if (!block.isValid ()) return;
+
+  auto const displayed = block.text ();
+  QVector<int> message_positions;
+  auto message_start = displayed.indexOf (message);
+  if (message_start >= 0)
+    {
+      message_positions.reserve (message.size ());
+      for (auto index = 0; index < message.size (); ++index) message_positions << message_start + index;
+    }
+  else
+    {
+      for (auto candidate_start = 0; candidate_start < displayed.size (); ++candidate_start)
+        {
+          QVector<int> positions;
+          auto display_index = candidate_start;
+          auto message_index = 0;
+          while (display_index < displayed.size () && message_index < message.size ())
+            {
+              if (displayed.at (display_index) == message.at (message_index))
+                {
+                  positions << display_index;
+                  ++display_index;
+                  ++message_index;
+                }
+              else if (displayed.at (display_index) == QChar {'<'} || displayed.at (display_index) == QChar {'>'})
+                {
+                  ++display_index;
+                }
+              else break;
+            }
+          if (message_index == message.size ())
+            {
+              message_start = candidate_start;
+              message_positions = positions;
+              break;
+            }
+        }
+    }
+  if (message_start < 0 || message_positions.size () != message.size ()) return;
+  auto const block_start = block.position ();
+  for (auto const& match : matches)
+    {
+      if (match.start_ < 0 || match.length_ <= 0 || match.start_ + match.length_ > message.size ()) continue;
+
+      auto const start = message_positions.at (match.start_);
+      auto const end = message_positions.at (match.start_ + match.length_ - 1) + 1;
+
+      QTextCursor cursor {document ()};
+      cursor.setPosition (block_start + start);
+      cursor.setPosition (block_start + end, QTextCursor::KeepAnchor);
+      if (match.color_ == HighlightingRules::Color::None) continue;
+      auto const role = match.color_ == HighlightingRules::Color::Orange
+        ? Theme::Text::Match : Theme::Text::GridMatch;
+      update_selection (cursor, {{}, role});
+    }
 }
 
 void DisplayText::AudioAlerts()

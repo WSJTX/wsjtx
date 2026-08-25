@@ -213,6 +213,142 @@ private:
   }
 
 private slots:
+  void decodeSpanHighlightSurvivesBlockTrimming_data ()
+  {
+    QTest::addColumn<bool> ("fromTop");
+    QTest::newRow ("bottom") << false;
+    QTest::newRow ("top") << true;
+  }
+
+  void decodeSpanHighlightSurvivesBlockTrimming ()
+  {
+    QFETCH (bool, fromTop);
+    createConfiguration (fromTop);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get (), true);
+    display.new_period ();
+    display.document ()->setMaximumBlockCount (3);
+    for (int i = 0; i < 3; ++i)
+      display.insertText ("earlier decode with K1ABC and a long appended country and distance description");
+
+    for (auto const * message : {"CQ K1ABC FN42", "CQ K1ABC FN42", "CQ K1ABC", "CQ K1ABC FN42 EXTRA"})
+      {
+        auto const previous = display.document ()->lastBlock ();
+        QTextCursor priorCall {previous};
+        priorCall.setPosition (previous.position () + previous.text ().indexOf ("K1ABC"));
+        priorCall.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor, 5);
+        auto const priorFormat = priorCall.charFormat ();
+
+        DecodedText decoded {QString {"060522 -10  0.3  815 ~  %1"}.arg (message)};
+        QCOMPARE (decoded.message ().trimmed (), QString {message});
+        QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
+        QCOMPARE (display.document ()->blockCount (), 3);
+        auto const current = display.document ()->lastBlock ();
+        auto const messageText = QString {message};
+        auto const callOffset = messageText.indexOf ("K1ABC");
+        display.highlight_decoded_matches (messageText, {{callOffset, 5, HighlightingRules::Color::Orange}});
+
+        QTextCursor call {current};
+        call.setPosition (current.position () + current.text ().indexOf ("K1ABC"));
+        call.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor, 5);
+        QCOMPARE (call.charFormat ().background ().color (),
+                  Theme::textColors (Theme::Text::Match).background);
+        QVERIFY (previous.isValid ());
+        priorCall.setPosition (previous.position () + previous.text ().indexOf ("K1ABC"));
+        priorCall.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor, 5);
+        QCOMPARE (priorCall.charFormat (), priorFormat);
+      }
+  }
+
+  void decodeSpanHighlightFollowsItsBlockAcrossOtherInsertions_data ()
+  {
+    QTest::addColumn<bool> ("orange");
+    QTest::newRow ("orange") << true;
+    QTest::newRow ("blue") << false;
+  }
+
+  void decodeSpanHighlightFollowsItsBlockAcrossOtherInsertions ()
+  {
+    QFETCH (bool, orange);
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    theme.apply (Theme::Id::Light, font);
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+
+    createConfiguration (true);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get (), true);
+    QString const message {"CQ K1ABC FN42"};
+    DecodedText decoded {QString {"060522 -10  0.3  815 ~  %1"}.arg (message)};
+    QCOMPARE (decoded.message ().trimmed (), message);
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
+    display.displayHoundToBeCalled (message + " -- queued callers with additional station and country information", true);
+    display.insertText (message);
+    auto const lastBlock = display.document ()->lastBlock ();
+    QTextCursor other {lastBlock};
+    other.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    auto const otherFormat = other.charFormat ();
+
+    auto const color = orange ? HighlightingRules::Color::Orange : HighlightingRules::Color::Blue;
+    auto const role = orange ? Theme::Text::Match : Theme::Text::GridMatch;
+    display.highlight_decoded_matches (message, {{3, 5, color}});
+    auto const decodedBlock = display.document ()->find (decoded.string ()).block ();
+    QVERIFY (decodedBlock.isValid ());
+    QTextCursor call {decodedBlock};
+    call.setPosition (decodedBlock.position () + decodedBlock.text ().indexOf ("K1ABC"));
+    call.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor, 5);
+    QCOMPARE (call.charFormat ().background (), QBrush {Theme::textColors (role).background});
+    QCOMPARE (other.charFormat (), otherFormat);
+    for (auto const id : {Theme::Id::NightRed, Theme::Id::ColorblindSafe, Theme::Id::Light})
+      {
+        theme.apply (id, font);
+        display.refreshThemeColors ();
+        auto const colors = Theme::textColors (role, id);
+        QCOMPARE (call.charFormat ().background (), QBrush {colors.background});
+        QCOMPARE (call.charFormat ().foreground (), QBrush {colors.foreground});
+        QCOMPARE (other.charFormat ().background ().style (), Qt::NoBrush);
+      }
+  }
+
+  void decodeSpanHighlightDoesNotRetargetAfterClearOrEviction_data ()
+  {
+    QTest::addColumn<bool> ("clear");
+    QTest::newRow ("clear") << true;
+    QTest::newRow ("eviction") << false;
+  }
+
+  void decodeSpanHighlightDoesNotRetargetAfterClearOrEviction ()
+  {
+    QFETCH (bool, clear);
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    display.document ()->setMaximumBlockCount (2);
+    QString const message {"CQ K1ABC FN42"};
+    DecodedText decoded {QString {"060522 -10  0.3  815 ~  %1"}.arg (message)};
+    QCOMPARE (decoded.message ().trimmed (), message);
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
+    if (clear) display.clear ();
+    else
+      {
+        display.insertText ("replacement line");
+        display.insertText ("another replacement line");
+      }
+    display.insertText (message);
+    auto const block = display.document ()->lastBlock ();
+    QTextCursor call {block};
+    call.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    auto const original = call.charFormat ();
+    display.highlight_decoded_matches (message, {{3, 5, HighlightingRules::Color::Orange}});
+    QCOMPARE (call.charFormat (), original);
+  }
+
   void workedFactsRespectSharedMatchingOptions_data ()
   {
     QTest::addColumn<bool> ("byMode");

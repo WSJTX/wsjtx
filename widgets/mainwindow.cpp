@@ -155,6 +155,7 @@
 #include "PrefixSuffix.hpp"
 #include "HelpText.hpp"
 #include "DecodeRules.hpp"
+#include "DecodeContextBuilder.hpp"
 #include "Rr73Policy.hpp"
 #include "Audio/WavInputLoader.hpp"
 #include "Audio/WavFile.hpp"
@@ -3048,6 +3049,14 @@ void MainWindow::fastSink(qint64 frames)
     QString message {QString::fromLatin1 (line)};
     DecodedText decodedtext {message.replace (QChar::LineFeed, "")};
     if (!m_diskData) m_decodedGridHistory.observe(decodedtext);
+    auto operating = currentDecodeOperatingContext ();
+    operating.sequenceStart = QDateTime {tnow.date (), QTime {ihr, imin, isec}, Qt::UTC};
+    operating.captureReceivedSamples (k);
+    std::optional<DecodeRules::DecodeContext> ruleContext;
+    auto sharedRuleContext = [&] () -> DecodeRules::DecodeContext const * {
+      if (!ruleContext) ruleContext = decodeRuleContext (decodedtext, &operating);
+      return &*ruleContext;
+    };
 
     QString text = decodedtext.string().replace("<","").replace(">","");   // for Wait features
 
@@ -3140,6 +3149,7 @@ void MainWindow::fastSink(qint64 frames)
 
     updateRespondTarget(decodedtext, pounce, m_dateTimeSeqStart, m_diskData);
     // show distance and bearing for MSK144
+    bool displayed_left {false};
     if (!filtered or m_config.filters_for_Wait_and_Pounce_only()) {
         QString distance;
         QString deCall;
@@ -3202,7 +3212,7 @@ void MainWindow::fastSink(qint64 frames)
         bool bDisplayPoints {false};
         m_points = 0;
 
-        ui->decodedTextBrowser->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
+        displayed_left = ui->decodedTextBrowser->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
           m_logBook, m_currentBandPeriod, m_config.ppfx (),
           ui->cbCQonly->isVisible() && ui->cbCQonly->isChecked(),
           haveFSpread, fSpread, bDisplayPoints, m_points, distance, m_muted);
@@ -3212,111 +3222,37 @@ void MainWindow::fastSink(qint64 frames)
         if (m_mode=="MSK144" && decodedtext.fields().exchange == "73"
             && Radio::base_callsign(decodedtext.fields().destination) == m_baseCall
             && decodedtext.fields().sender == m_hisCall) {
-            ui->decodedTextBrowser2->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
+            auto const displayed_right = ui->decodedTextBrowser2->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
               m_logBook, nominalRxBand (), m_config.ppfx (), false, false, 0.0, false, -99, "", m_muted);
-            applyHighlighting(decodedtext, ui->decodedTextBrowser2, false, play_Wanted, play_DXcall);
+            if (displayed_right) applyHighlighting(decodedtext, ui->decodedTextBrowser2, false, play_Wanted, play_DXcall, &operating,
+                                                   ruleHighlightingEnabled () ? sharedRuleContext () : nullptr);
         }
     }
 
 
-    // highlight orange and blue callsigns for MSK144
-    if(m_config.highlight_orange() or (m_config.highlight_blue()) or ui->actionHighlight_Whitelist_entries->isChecked()) {
-        QString deCall;
-        QString deGrid;
-        deCall = decodedtext.fields().sender;
-        deGrid = decodedtext.fields().grid;
-        auto const& tw = decodedtext.payloadWords();
-        if (m_config.highlight_orange() && deCall.size()>2
-            && HighlightingRules::matchesCallsignPrefix(m_config.highlight_orange_callsigns(), deCall)) {
-          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Match, true);
-          if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
-        }
-        if (m_config.highlight_orange() && deGrid.size()>3 && m_config.highlight_orange_callsigns().contains(deGrid)) {
-          ui->decodedTextBrowser->highlight_callsign(deGrid, Theme::Text::Match, true);
-          if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
-        }
-        if (m_config.highlight_blue() && deCall.size()>2
-            && HighlightingRules::matchesCallsignPrefix(m_config.highlight_blue_callsigns(), deCall)) {
-          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::GridMatch, true);
-          if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
-        }
-        if (m_config.highlight_blue() && deGrid.size()>3 && m_config.highlight_blue_callsigns().contains(deGrid)) {
-          ui->decodedTextBrowser->highlight_callsign(deGrid, Theme::Text::GridMatch, true);
-          if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
-        }
-        // highlight directional calls
-        if (tw.size () > 2) {
-          if (m_config.highlight_orange() && tw[0]=="CQ"
-              && HighlightingRules::matchesDirectionalCall(m_config.highlight_orange_callsigns(), tw[1])) {
-            ui->decodedTextBrowser->highlight_callsign(tw[1], Theme::Text::Match, true);
-            if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
-          }
-          if (m_config.highlight_blue() && tw[0]=="CQ"
-              && HighlightingRules::matchesDirectionalCall(m_config.highlight_blue_callsigns(), tw[1])) {
-            ui->decodedTextBrowser->highlight_callsign(tw[1], Theme::Text::GridMatch, true);
-            if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
-          }
-        }
+    auto * const decodePane = displayed_left ? ui->decodedTextBrowser : nullptr;
+    // highlight user-defined rules and Whitelist entries for MSK144
+    if (userRuleHighlightingEnabled () || ui->actionHighlight_Whitelist_entries->isChecked()) {
+        if (userRuleHighlightingEnabled () && (decodePane || (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted)))
+          applyUserHighlighting (*sharedRuleContext (), decodePane, true, play_Wanted);
+        auto const& deCall = decodedtext.fields().sender;
         // highlight Whitelist entries
         if (ui->actionHighlight_Whitelist_entries->isChecked() && deCall.size()>2 &&
             MessageFilter::containsAny(deCall, m_config.whitelist_keywords())) {
-          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Whitelist, true);
+          if (decodePane) decodePane->highlight_callsign(deCall, Theme::Text::Whitelist, true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
     }
 
     // highlight callsigns worked B4 on band or worked today or from the Ignore List for MSK144
-    if(ui->actionHighlightB4->isChecked() or ui->actionHighlightToday->isChecked() or ui->actionHighlightIgnored->isChecked()
-       or ui->actionHighlightTerritory1->isChecked() or ui->actionHighlightTerritory2->isChecked()
-       or ui->actionHighlightTerritory3->isChecked() or ui->actionHighlightTerritory4->isChecked()) {
-        QString today = QDateTime::currentDateTimeUtc().toString ("yyyy-MM-dd");
-        QString yesterday = QDateTime::currentDateTimeUtc().addDays(-1).toString ("yyyy-MM-dd");
-        QString deCall;
-        QString deGrid;
-        deCall = decodedtext.fields().sender;
-        deGrid = decodedtext.fields().grid;
-        bool callB4onBand;
-        bool countryB4onBand;
-        bool gridB4onBand;
-        bool continentB4onBand;
-        bool CQZoneB4onBand;
-        bool ITUZoneB4onBand;
-        if (ui->actionHighlightB4->isChecked()) {
-            auto const& looked_up = m_logBook.countries ()->lookup (deCall);
-            m_logBook.match (deCall, m_mode, deGrid, looked_up, callB4onBand, countryB4onBand, gridB4onBand,
-                             continentB4onBand, CQZoneB4onBand, ITUZoneB4onBand, nominalRxBand ());
-            if (callB4onBand) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Worked, true);
-        }
-        if (ui->actionHighlightToday->isChecked() && (
-              txLog.contains(QRegularExpression{today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})
-              or (m_config.twoDays() && txLog.contains(QRegularExpression{yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})))) {
-           ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Ignored, true);
-        }
-        if (ui->actionHighlightIgnored->isChecked() && ignoreList.contains(deCall + ",")) {
-           ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Blocked, true);
-        }
-        // search for country names
-        if (ui->actionHighlightTerritory1->isChecked() or ui->actionHighlightTerritory2->isChecked() or
-            ui->actionHighlightTerritory3->isChecked() or ui->actionHighlightTerritory4->isChecked()) {
-          auto const& looked_up = m_logBook.countries ()->lookup (deCall);
-          auto const entity_view = m_config.include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
-          auto const& countryName = looked_up.identity (entity_view).abbreviated_name;
-          if (ui->actionHighlightTerritory1->isChecked() && countryName.contains(m_config.Territory1())
-              && (m_config.Territory1()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Territory, true);
-          if (ui->actionHighlightTerritory2->isChecked() && countryName.contains(m_config.Territory2())
-              && (m_config.Territory2()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Territory, true);
-          if (ui->actionHighlightTerritory3->isChecked() && countryName.contains(m_config.Territory3())
-              && (m_config.Territory3()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Territory, true);
-          if (ui->actionHighlightTerritory4->isChecked() && countryName.contains(m_config.Territory4())
-              && (m_config.Territory4()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Territory, true);
-        }
-    }
+    if (displayed_left && workedStatusHighlightingEnabled ())
+      highlightWorkedStatus (*sharedRuleContext (), ui->decodedTextBrowser);
 
     // Highlight DX Call/Grid for MSK144
     if (!pounce && (m_config.highlight_DXcall () or m_config.alert_Enabled())
         && !m_hisCall.isEmpty() && decodedtext.fields().sender == m_hisCall) {
       if (m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
-      if (m_config.highlight_DXcall()) {
+      if (decodePane && m_config.highlight_DXcall()) {
         // repeated highlighting to override JTAlert
         ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);
         QTimer::singleShot (500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
@@ -3326,7 +3262,7 @@ void MainWindow::fastSink(qint64 frames)
     }
     if (!pounce && (m_config.highlight_DXgrid () or m_config.alert_Enabled())
         && !m_hisGrid.isEmpty() && decodedtext.fields().grid.left(4) == m_hisGrid.left(4)) {
-      if (m_config.highlight_DXgrid()) ui->decodedTextBrowser->highlight_callsign(m_hisGrid.left(4), Theme::Text::DxGrid, true);
+      if (decodePane && m_config.highlight_DXgrid()) ui->decodedTextBrowser->highlight_callsign(m_hisGrid.left(4), Theme::Text::DxGrid, true);
       if (m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
     }
     playDecodeAlertSound(play_Wanted, play_DXcall);
@@ -6277,7 +6213,7 @@ void::MainWindow::fast_decode_done()
     if(message.length()>80) message=message.left (80);
     if(narg[13]/8==narg[12]) message=message.trimmed().replace("<...>",m_calls);
 
-//Left (Band activity) window
+    //Left (Band activity) window
     DecodedText decodedtext {message.replace (QChar::LineFeed, "")};
     if (!m_diskData) m_decodedGridHistory.observe(decodedtext);
     if(!m_bFastDone) {
@@ -6430,7 +6366,7 @@ DecodeOperatingContext MainWindow::currentDecodeOperatingContext () const
 
 bool MainWindow::activeDecodeOperatingContextMatchesCurrent () const
 {
-  return decodeOperatingContextMatchesCurrent (m_activeJt9Decode.context);
+  return decodeOperatingContextMatchesCurrent (m_activeJt9Decode.requestContext);
 }
 
 bool MainWindow::decodeOperatingContextMatchesCurrent (
@@ -6486,6 +6422,7 @@ MainWindow::capturePendingFt8MtdDecode (qint64 period)
   pending->period = period;
   pending->request = m_decoderBackend->capture ();
   pending->context = currentDecodeOperatingContext ();
+  pending->context.captureReceivedSamples (pending->request->settings ().kin);
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
   if (m_automated_test)
     {
@@ -6563,7 +6500,15 @@ MainWindow::DecodePublishResult MainWindow::publishDecodeRequest (
       return DecodePublishResult::Failed;
     }
   m_activeJt9Decode = {};
-  m_activeJt9Decode.context = currentDecodeOperatingContext ();
+  m_activeJt9Decode.requestContext = currentDecodeOperatingContext ();
+  auto const retained = m_decoderBackend->retainedAudio ();
+  // The backend snapshots current audio when the retained mode or period differs.
+  bool const reuseSamples = !copySamples && retained.available
+    && retained.mode == dec_data.params.nmode && retained.period == dec_data.params.ntrperiod;
+  m_activeJt9Decode.context = reuseSamples
+    ? m_activeJt9Decode.requestContext.withRetainedReception (m_retainedRuleContext)
+    : m_activeJt9Decode.requestContext;
+  if (!reuseSamples) m_activeJt9Decode.context.captureReceivedSamples (dec_data.params.kin);
   m_activeJt9Decode.ft8Stage = ft8Stage;
   m_activeJt9Decode.ft8Period = ft8Period;
   if (!m_decoderBackend->submit (copySamples ? DecoderBackend::Audio::Current
@@ -6612,6 +6557,7 @@ MainWindow::DecodePublishResult MainWindow::publishPendingFt8Decode ()
         }
       m_activeJt9Decode = {};
       m_activeJt9Decode.context = pending.context;
+      m_activeJt9Decode.requestContext = pending.context;
       m_activeJt9Decode.ft8Stage = Ft8MtdDecodeCoordinator::Stage::Final;
       m_activeJt9Decode.ft8Period = pending.period;
 
@@ -7397,6 +7343,8 @@ bool MainWindow::handleDecoderOutput (DecoderBackend::Output const& output,
       return true;
     }
 
+  m_retainedRuleContext = m_activeJt9Decode.obsolete ? DecodeOperatingContext {} : m_activeJt9Decode.context;
+
   if (!m_activeJt9Decode.obsolete)
     {
       m_bDecoded = output.counts.decoded > 0;
@@ -7490,6 +7438,11 @@ void MainWindow::readFromStdout()                             //readFromStdout
     bool const deferCQSelection = m_bestSP.armed () && decodeContext.mode == "FT4"
       && decodedtext0.isStandardMessage () && decodedtext0.fields().cq;
     if (!decodeContext.diskData) m_decodedGridHistory.observe(decodedtext0);
+    std::optional<DecodeRules::DecodeContext> ruleContext;
+    auto sharedRuleContext = [&] () -> DecodeRules::DecodeContext const * {
+      if (!ruleContext) ruleContext = decodeRuleContext (decodedtext, &decodeContext, &classification);
+      return &*ruleContext;
+    };
     Q_EMIT decodedMessageProcessed (decodedtext.message ().simplified ());
 
     if (m_mode=="Q65" && m_specOp==SpecOp::Q65_PILEUP) {
@@ -7597,17 +7550,19 @@ void MainWindow::readFromStdout()                             //readFromStdout
         processSuperHoundVerification(decodedtext0);
 
         // show distance and bearing
+        bool displayed {false};
         if (DecodeOutputPlan::shouldDisplayLeft(bAvgMsg, decodeContext.mode,
                                                 decodeContext.specOp, filtered,
                                                 m_config.filters_for_Wait_and_Pounce_only())) {
           QString distance = calculateDistanceAndBearing(decodedtext);
-          displayDecodedTextLine(decodedtext1, line_read, distance, haveFSpread, fSpread, bDisplayPoints, classification);
+          displayed = displayDecodedTextLine(decodedtext1, line_read, distance, haveFSpread, fSpread, bDisplayPoints, classification);
           if(m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
         }
+        if (displayed || (m_config.alert_Enabled() && !m_muted))
+          applyHighlighting(decodedtext, displayed ? ui->decodedTextBrowser : nullptr, true, play_Wanted, play_DXcall,
+                            &decodeContext, ruleHighlightingEnabled () ? sharedRuleContext () : nullptr);
         if (m_mode=="FT8" && ((m_multithreadFT8 && m_ft8DecoderStart<2) or m_operatingFrequency.rx ()>45000000))
           earlyDecodeKeys.insert(DecodeOutputPlan::duplicateKey(decodedtext));
-
-        applyHighlighting(decodedtext, ui->decodedTextBrowser, true, play_Wanted, play_DXcall, &classification);
 
         if((m_mode=="FT4" or m_mode=="FT8") and bDisplayPoints and decodedtext1.isStandardMessage()) {
          if (classification.workedOnBand && classification.workedOnBand->call)
@@ -7707,9 +7662,10 @@ void MainWindow::readFromStdout()                             //readFromStdout
             m_band_changed = false;
           }
           if (m_config.alert_Enabled() && ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked()) ui->decodedTextBrowser->new_period (); // ensure alerts are played
-          ui->decodedTextBrowser2->displayDecodedText (decodedtext0, m_config.my_callsign (), m_mode, m_config.DXCC (),
+          auto const displayed_right = ui->decodedTextBrowser2->displayDecodedText (decodedtext0, m_config.my_callsign (), m_mode, m_config.DXCC (),
             m_logBook, nominalRxBand (), m_config.ppfx (), false, false, 0.0, bDisplayPoints, m_points, "", m_muted, &classification);
-          applyHighlighting(decodedtext, ui->decodedTextBrowser2, false, play_Wanted, play_DXcall, &classification);
+          if (displayed_right) applyHighlighting(decodedtext, ui->decodedTextBrowser2, false, play_Wanted, play_DXcall, &decodeContext,
+                                                 ruleHighlightingEnabled () ? sharedRuleContext () : nullptr);
         }
         m_QSOText = decodedtext.string ().trimmed ();
       }
@@ -16771,94 +16727,173 @@ void MainWindow::completeBestSP (quint64 backendRequest)
   processSyntheticMessage (selected->message, DecodedMessageReaction::SelectionOrigin::AutomaticSelection);
 }
 
-void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText * decodePane, bool updateAlertState,
-                                   bool& play_Wanted, bool& play_DXcall, DecodeClassification const * classification)
+
+DecodeRules::DecodeContext MainWindow::decodeRuleContext (DecodedText const& decodedtext,
+                                                          DecodeOperatingContext const * operatingContext,
+                                                          DecodeClassification const * classification)
+{
+  auto const operating = operatingContext ? *operatingContext : currentDecodeOperatingContext ();
+  DecodeRules::ContextInputs inputs;
+  inputs.receiver_id_ = QStringLiteral ("main-receiver");
+  inputs.session_id_ = m_ruleSession;
+  inputs.evaluation_utc_ = QDateTime::currentDateTimeUtc ();
+  auto context = DecodeRules::build_context (decodedtext, operating,
+    [this, classification] (QString const& call) {
+      return classification && classification->sender == call && classification->entity
+        ? *classification->entity : m_logBook.countries ()->lookup (call);
+    },
+    m_config.include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC, inputs);
+  auto const history = m_logBook.history_snapshot ();
+  context.history_ = history.query_;
+  context.history_revision_ = history.revision_;
+  context.lotw_activity_ = [snapshot = m_config.lotw_users ().snapshot ()] (QString const& call) {
+    auto const activity = snapshot.lookup (call);
+    DecodeRules::LotWActivity fact;
+    fact.available_ = activity.available;
+    fact.listed_ = activity.listed;
+    fact.last_upload_ = activity.last_upload_utc;
+    fact.revision_ = activity.revision;
+    fact.source_id_ = activity.source_id;
+    fact.snapshot_utc_ = activity.directory_modified_utc;
+    fact.refreshing_ = activity.refreshing;
+    fact.error_ = activity.error;
+    return fact;
+  };
+
+  QMap<QPair<QString, QString>, bool> workedBefore;
+  if (classification && classification->workedOnBand)
+    workedBefore.insert (qMakePair (classification->sender, classification->grid), classification->workedOnBand->call);
+  context.worked_before_ = [this, operating, cache = std::move (workedBefore)]
+    (QString const& call, QString const& grid) mutable {
+      auto const key = qMakePair (call, grid);
+      auto const cached = cache.constFind (key);
+      if (cached != cache.cend ()) return cached.value ();
+      bool callB4onBand {false}, countryB4onBand {false}, gridB4onBand {false};
+      bool continentB4onBand {false}, cqZoneB4onBand {false}, ituZoneB4onBand {false};
+      auto const& looked_up = m_logBook.countries ()->lookup (call);
+      m_logBook.match (call, operating.mode, grid, looked_up, callB4onBand, countryB4onBand, gridB4onBand,
+                       continentB4onBand, cqZoneB4onBand, ituZoneB4onBand, operating.band);
+      cache.insert (key, callB4onBand);
+      return callB4onBand;
+    };
+  auto const today = QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-dd");
+  auto const yesterday = QDateTime::currentDateTimeUtc ().addDays (-1).toString ("yyyy-MM-dd");
+  context.worked_today_ = [today, yesterday, two_days = m_config.twoDays (), cache = QMap<QString, bool> {}]
+    (QString const& call) mutable {
+      auto const cached = cache.constFind (call);
+      if (cached != cache.cend ()) return cached.value ();
+      auto const escaped_call = QRegularExpression::escape (call);
+      QRegularExpression const today_re {today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + escaped_call + ","};
+      QRegularExpression const yesterday_re {yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + escaped_call + ","};
+      bool const worked = txLog.contains (today_re) || (two_days && txLog.contains (yesterday_re));
+      cache.insert (call, worked);
+      return worked;
+    };
+  context.ignored_ = [cache = QMap<QString, bool> {}] (QString const& call) mutable {
+    auto const cached = cache.constFind (call);
+    if (cached != cache.cend ()) return cached.value ();
+    bool const ignored = ignoreList.contains (call + ",");
+    cache.insert (call, ignored);
+    return ignored;
+  };
+
+  return context;
+}
+
+bool MainWindow::workedStatusHighlightingEnabled () const
+{
+  return ui->actionHighlightB4->isChecked () || ui->actionHighlightToday->isChecked ()
+    || ui->actionHighlightIgnored->isChecked () || ui->actionHighlightTerritory1->isChecked ()
+    || ui->actionHighlightTerritory2->isChecked () || ui->actionHighlightTerritory3->isChecked ()
+    || ui->actionHighlightTerritory4->isChecked ();
+}
+
+bool MainWindow::ruleHighlightingEnabled () const
+{
+  return workedStatusHighlightingEnabled () || userRuleHighlightingEnabled ();
+}
+
+bool MainWindow::userRuleHighlightingEnabled () const
+{
+  return (m_config.highlight_orange () || m_config.highlight_blue ()) && !m_config.highlighting_rule_items ().isEmpty ();
+}
+
+void MainWindow::highlightWorkedStatus (DecodeRules::DecodeContext const& context, DisplayText * decodePane)
 {
   if (!decodePane) return;
 
-  if(ui->actionHighlightB4->isChecked() or ui->actionHighlightToday->isChecked() or ui->actionHighlightIgnored->isChecked()
-     or ui->actionHighlightTerritory1->isChecked() or ui->actionHighlightTerritory2->isChecked()
-     or ui->actionHighlightTerritory3->isChecked() or ui->actionHighlightTerritory4->isChecked()) {
-      QString today = QDateTime::currentDateTimeUtc().toString ("yyyy-MM-dd");
-      QString yesterday = QDateTime::currentDateTimeUtc().addDays(-1).toString ("yyyy-MM-dd");
-      QString deCall;
-      QString deGrid;
-      deCall = decodedtext.fields().sender;
-      deGrid = decodedtext.fields().grid;
-      if (ui->actionHighlightB4->isChecked()) {
-          auto const ownClassification = classification ? DecodeClassification {}
-            : classifyDecode (decodedtext, m_mode, nominalRxBand (), m_logBook);
-          auto const& facts = classification ? *classification : ownClassification;
-          if (facts.workedOnBand && facts.workedOnBand->call)
-            decodePane->highlight_callsign(deCall, Theme::Text::Worked, true);
-      }
-      if (ui->actionHighlightToday->isChecked() && (
-          txLog.contains(QRegularExpression{today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})
-          or (m_config.twoDays() && txLog.contains(QRegularExpression{yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})))) {
-        decodePane->highlight_callsign(deCall, Theme::Text::Ignored, true);
-      }
-      if (ui->actionHighlightIgnored->isChecked() && ignoreList.contains(deCall + ",")) {
-        decodePane->highlight_callsign(deCall, Theme::Text::Blocked, true);
-      }
-      if (ui->actionHighlightTerritory1->isChecked() or ui->actionHighlightTerritory2->isChecked() or
-          ui->actionHighlightTerritory3->isChecked() or ui->actionHighlightTerritory4->isChecked()) {
-        auto const looked_up = classification && classification->entity
-          ? *classification->entity : m_logBook.countries ()->lookup (deCall);
-        auto const entity_view = m_config.include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
-        auto const& countryName = looked_up.identity (entity_view).abbreviated_name;
-        if (ui->actionHighlightTerritory1->isChecked() && countryName.contains(m_config.Territory1())
-            && (m_config.Territory1()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::Text::Territory, true);
-        if (ui->actionHighlightTerritory2->isChecked() && countryName.contains(m_config.Territory2())
-            && (m_config.Territory2()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::Text::Territory, true);
-        if (ui->actionHighlightTerritory3->isChecked() && countryName.contains(m_config.Territory3())
-            && (m_config.Territory3()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::Text::Territory, true);
-        if (ui->actionHighlightTerritory4->isChecked() && countryName.contains(m_config.Territory4())
-            && (m_config.Territory4()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::Text::Territory, true);
-      }
-  }
+  bool const highlightB4 = ui->actionHighlightB4->isChecked ();
+  bool const highlightToday = ui->actionHighlightToday->isChecked ();
+  bool const highlightIgnored = ui->actionHighlightIgnored->isChecked ();
+  bool const highlightTerritory1 = ui->actionHighlightTerritory1->isChecked ();
+  bool const highlightTerritory2 = ui->actionHighlightTerritory2->isChecked ();
+  bool const highlightTerritory3 = ui->actionHighlightTerritory3->isChecked ();
+  bool const highlightTerritory4 = ui->actionHighlightTerritory4->isChecked ();
+  HighlightPolicies::WorkedStatusOptions options;
+  options.worked_before_ = highlightB4;
+  options.worked_today_ = highlightToday;
+  options.ignored_ = highlightIgnored;
+  options.bypass_ = ui->cbBypass->isChecked ();
+  options.territory1_ = highlightTerritory1 ? m_config.Territory1 () : QString {};
+  options.territory2_ = highlightTerritory2 ? m_config.Territory2 () : QString {};
+  options.territory3_ = highlightTerritory3 ? m_config.Territory3 () : QString {};
+  options.territory4_ = highlightTerritory4 ? m_config.Territory4 () : QString {};
+  auto const highlights = m_workedStatusHighlighter.evaluate (options, context);
+  for (auto const& match : highlights)
+    {
+      Theme::Text role;
+      switch (match.field_)
+        {
+        case DecodeRules::Field::WorkedBefore: role = Theme::Text::Worked; break;
+        case DecodeRules::Field::WorkedToday: role = Theme::Text::Ignored; break;
+        case DecodeRules::Field::Ignored: role = Theme::Text::Blocked; break;
+        case DecodeRules::Field::CountryName: role = Theme::Text::Territory; break;
+        default: continue;
+        }
+      decodePane->highlight_callsign (match.callsign_, role, true);
+    }
+}
 
-  // highlight orange and blue callsigns
-  if (m_config.highlight_orange() or (m_config.highlight_blue()) or ui->actionHighlight_Whitelist_entries->isChecked()) {
-    QString deCall;
-    QString deGrid;
-    deCall = decodedtext.fields().sender;
-    deGrid = decodedtext.fields().grid;
-    if (m_config.highlight_orange() && deCall.size()>2
-        && HighlightingRules::matchesCallsignPrefix(m_config.highlight_orange_callsigns(), deCall)) {
-      decodePane->highlight_callsign(deCall, Theme::Text::Match, true);
-      if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
+void MainWindow::applyUserHighlighting(DecodeRules::DecodeContext const& context, DisplayText * decodePane,
+                                       bool updateAlertState, bool& play_Wanted)
+{
+  if (!userRuleHighlightingEnabled ()) return;
+
+  auto const evaluation = m_config.highlighting_rules ().evaluate (context, false);
+  auto const highlighting = HighlightingRules::apply_highlighting (m_config.highlighting_rule_items (), evaluation,
+                                                                    m_config.highlight_orange (), m_config.highlight_blue ());
+  if (decodePane) decodePane->highlight_decoded_matches (context.message_, highlighting.matches_);
+
+  if (updateAlertState && highlighting.wanted_ && m_config.alert_Enabled ()
+      && m_config.alert_Wanted () && !m_muted)
+    {
+      play_Wanted = true;
     }
-    if (m_config.highlight_orange() && deGrid.size()>3 && m_config.highlight_orange_callsigns().contains(deGrid)) {
-      decodePane->highlight_callsign(deGrid, Theme::Text::Match, true);
-      if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
-    }
-    if (m_config.highlight_blue() && deCall.size()>2
-        && HighlightingRules::matchesCallsignPrefix(m_config.highlight_blue_callsigns(), deCall)) {
-      decodePane->highlight_callsign(deCall, Theme::Text::GridMatch, true);
-      if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
-    }
-    if (m_config.highlight_blue() && deGrid.size()>3 && m_config.highlight_blue_callsigns().contains(deGrid)) {
-      decodePane->highlight_callsign(deGrid, Theme::Text::GridMatch, true);
-      if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
-    }
-    // highlight directional calls
-    auto const& tw = decodedtext.payloadWords();
-    if (tw.size() > 2) {
-      if (m_config.highlight_orange() && tw[0]=="CQ"
-          && HighlightingRules::matchesDirectionalCall(m_config.highlight_orange_callsigns(), tw[1])) {
-        decodePane->highlight_callsign(tw[1], Theme::Text::Match, true);
-        if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
-      }
-      if (m_config.highlight_blue() && tw[0]=="CQ"
-          && HighlightingRules::matchesDirectionalCall(m_config.highlight_blue_callsigns(), tw[1])) {
-        decodePane->highlight_callsign(tw[1], Theme::Text::GridMatch, true);
-        if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
-      }
-    }
+}
+
+void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText * decodePane, bool updateAlertState,
+                                   bool& play_Wanted, bool& play_DXcall, DecodeOperatingContext const * operatingContext,
+                                   DecodeRules::DecodeContext const * ruleContext)
+{
+  if (!decodePane && (!updateAlertState || !m_config.alert_Enabled() || m_muted)) return;
+
+  std::optional<DecodeRules::DecodeContext> ownedContext;
+  auto context = [&] () -> DecodeRules::DecodeContext const& {
+    if (ruleContext) return *ruleContext;
+    if (!ownedContext) ownedContext = decodeRuleContext (decodedtext, operatingContext);
+    return *ownedContext;
+  };
+  if (decodePane && workedStatusHighlightingEnabled ()) highlightWorkedStatus (context (), decodePane);
+
+  // highlight user-defined rules and Whitelist entries
+  if (userRuleHighlightingEnabled () || ui->actionHighlight_Whitelist_entries->isChecked()) {
+    if (userRuleHighlightingEnabled ())
+      applyUserHighlighting (context (), decodePane, updateAlertState, play_Wanted);
+    auto const& deCall = decodedtext.fields().sender;
     // highlight Whitelist entries
     if (ui->actionHighlight_Whitelist_entries->isChecked() && deCall.size()>2 &&
         MessageFilter::containsAny(deCall, m_config.whitelist_keywords())) {
-      decodePane->highlight_callsign(deCall, Theme::Text::Whitelist, true);
+      if (decodePane) decodePane->highlight_callsign(deCall, Theme::Text::Whitelist, true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
   }
@@ -16867,7 +16902,7 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
   if (!pounce && (m_config.highlight_DXcall() or (updateAlertState && m_config.alert_Enabled()))
       && !m_hisCall.isEmpty() && decodedtext.fields().sender == m_hisCall) {
     if (updateAlertState && m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
-    if (m_config.highlight_DXcall()) {
+    if (decodePane && m_config.highlight_DXcall()) {
       decodePane->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);
       if (updateAlertState) {
         auto pane = QPointer<DisplayText> {decodePane};
@@ -16881,7 +16916,7 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
   }
   if (!pounce && (m_config.highlight_DXgrid () or (updateAlertState && m_config.alert_Enabled()))
       && !m_hisGrid.isEmpty() && decodedtext.fields().grid.left(4) == m_hisGrid.left(4)) {
-    if (m_config.highlight_DXgrid()) decodePane->highlight_callsign(m_hisGrid.left(4), Theme::Text::DxGrid, true);
+    if (decodePane && m_config.highlight_DXgrid()) decodePane->highlight_callsign(m_hisGrid.left(4), Theme::Text::DxGrid, true);
     if (updateAlertState && m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
   }
 }
@@ -17117,7 +17152,7 @@ QString MainWindow::calculateDistanceAndBearing(const DecodedText& decodedtext)
   return distance;
 }
 
-void MainWindow::displayDecodedTextLine(const DecodedText& decodedtext, const QByteArray& line_read, const QString& distance,
+bool MainWindow::displayDecodedTextLine(const DecodedText& decodedtext, const QByteArray& line_read, const QString& distance,
                                        bool haveFSpread, float fSpread, bool bDisplayPoints,
                                        DecodeClassification const& classification)
 {
@@ -17150,6 +17185,7 @@ void MainWindow::displayDecodedTextLine(const DecodedText& decodedtext, const QB
     {
       Q_EMIT decodedMessageDisplayed (decodedtext.message ().simplified ());
     }
+  return displayed;
 }
 
 void MainWindow::set_mode_from_command_line(const QString& mode, bool lock_mode)

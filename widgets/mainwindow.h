@@ -44,6 +44,7 @@ class WaitFeaturesApplicationTestController;
 namespace DecoderIpc {class Session;}
 
 #include "DecodedGridHistory.hpp"
+#include <QUuid>
 #include "MultiGeometryWidget.hpp"
 #include "NonInheritingProcess.hpp"
 #include "Audio/AudioDevice.hpp"
@@ -96,6 +97,7 @@ namespace DecoderIpc {class Session;}
 #include "DecodeOperatingContext.hpp"
 #include "DecodeOutputPlan.hpp"
 #include "BestSPController.hpp"
+#include "HighlightPolicies.hpp"
 #include "DecoderBackend.hpp"
 #include "Ft8MtdDecodeCoordinator.hpp"
 #include "RigFrequencyChangePolicy.hpp"
@@ -419,6 +421,7 @@ private:
   struct ActiveJt9Decode
   {
     DecodeOperatingContext context;
+    DecodeOperatingContext requestContext;
     bool obsolete {false};
     Ft8MtdDecodeCoordinator::Stage ft8Stage {Ft8MtdDecodeCoordinator::Stage::None};
     qint64 ft8Period {-1};
@@ -827,7 +830,19 @@ private:
   void cancelBestSPForCQSelection ();
   void completeBestSP (quint64 backendRequest);
   void applyHighlighting(const DecodedText& dt, DisplayText * decodePane, bool updateAlertState,
-                         bool& play_Wanted, bool& play_DXcall, DecodeClassification const * classification = nullptr);
+                         bool& play_Wanted, bool& play_DXcall, DecodeOperatingContext const * operatingContext = nullptr,
+                         DecodeRules::DecodeContext const * ruleContext = nullptr);
+  DecodeRules::DecodeContext decodeRuleContext(DecodedText const&,
+                                               DecodeOperatingContext const * = nullptr,
+                                               DecodeClassification const * = nullptr);
+  void applyUserHighlighting(DecodeRules::DecodeContext const&, DisplayText * decodePane,
+                             bool updateAlertState, bool& play_Wanted);
+  void highlightWorkedStatus(DecodeRules::DecodeContext const&, DisplayText * decodePane);
+  bool workedStatusHighlightingEnabled () const;
+  bool userRuleHighlightingEnabled () const;
+  bool ruleHighlightingEnabled () const;
+  HighlightPolicies::WorkedStatusHighlighter m_workedStatusHighlighter;
+  QString m_ruleSession {QUuid::createUuid ().toString (QUuid::WithoutBraces)};
   void cycleRespondMode();
   static DecodeAlertSound selectDecodeAlertSound(bool alertsEnabled, bool dxCallAlertEnabled, bool wantedAlertEnabled,
                                                  bool play_Wanted, bool play_DXcall, bool hasDXCall);
@@ -838,7 +853,7 @@ private:
   QString selectedTxMessage() const;
   AutoRespondPolicy autoRespondPolicy() const;
   bool pendingCqAutoRespondIntent() const;
-  void displayDecodedTextLine(const DecodedText& dt, const QByteArray& line_read, const QString& distance,
+  bool displayDecodedTextLine(const DecodedText& dt, const QByteArray& line_read, const QString& distance,
                               bool haveFSpread, float fSpread, bool bDisplayPoints,
                               DecodeClassification const& classification);
   QString calculateDistanceAndBearing(const DecodedText& dt);
@@ -1303,6 +1318,7 @@ private:
   bool    m_generated_message_error;
   bool    m_startAnother;
   ActiveJt9Decode m_activeJt9Decode;
+  DecodeOperatingContext m_retainedRuleContext;
   Ft8MtdDecodeCoordinator m_ft8MtdDecodeCoordinator;
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
   qint64 m_liveAudioTestPendingFt8FinalPeriod {-1};

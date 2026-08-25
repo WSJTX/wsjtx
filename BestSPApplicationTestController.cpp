@@ -21,6 +21,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -33,6 +34,7 @@
 #include "Audio/AudioOutputSink.hpp"
 #include "DecodeClassification.hpp"
 #include "DecoderBackend.hpp"
+#include "MultiSettings.hpp"
 #include "Transceiver/TransceiverFactory.hpp"
 #include "commons.h"
 #include "models/Bands.hpp"
@@ -42,6 +44,7 @@
 extern dec_data_t& dec_data;
 extern int g_iptt;
 extern bool m_txing;
+extern bool m_muted;
 extern bool pounce;
 extern bool wait_and_call;
 extern bool no_wait_and_call;
@@ -73,20 +76,22 @@ namespace
     bool ready () const override {return running_;}
     bool running () const override {return running_;}
     bool restartInProgress () const override {return false;}
-    void beginInput () override {}
+    void beginInput () override {retained_.fromCurrentInput = false;}
     void acceptAudio (short const *, int) override {}
     void applySettings (decoder_params_t const&) override {}
-    bool submit (Audio) override
+    bool submit (Audio audio) override
     {
-      if (!running_ || active_) return false;
+      if (!running_ || active_ || (audio == Audio::Retained && !retained_.available)) return false;
+      submitted_ = audio == Audio::Retained ? retained_
+        : RetainedAudio {true, dec_data.params.nmode, dec_data.params.ntrperiod, true};
       active_ = ++next_;
       return true;
     }
     std::unique_ptr<CapturedDecode> capture () override {return {};}
     bool submit (CapturedDecode const&) override {return false;}
-    void abandonDecode () override {active_ = 0; pending_.clear ();}
-    void discardRetainedAudio () override {}
-    RetainedAudio retainedAudio () const override {return {};}
+    void abandonDecode () override {active_ = 0; pending_.clear (); retained_ = {};}
+    void discardRetainedAudio () override {retained_ = {};}
+    RetainedAudio retainedAudio () const override {return retained_;}
     qint64 activeRequest () const override {return active_;}
     bool hasPendingOutput () const override {return !pending_.isEmpty ();}
     void deliverOutput (OutputHandler const& handler) override
@@ -95,7 +100,10 @@ namespace
         {
           auto output = pending_.takeFirst ();
           if (output.current && output.kind == Output::Kind::CycleFinished)
-            active_ = 0;
+            {
+              active_ = 0;
+              retained_ = submitted_;
+            }
           handler (output);
         }
     }
@@ -138,6 +146,8 @@ namespace
     bool running_ {false};
     qint64 active_ {0};
     qint64 next_ {0};
+    RetainedAudio submitted_;
+    RetainedAudio retained_;
     QVector<Output> pending_;
   };
 
@@ -213,6 +223,10 @@ QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
   settings->setValue ("Configuration/MyCall", "K1ABC");
   settings->setValue ("Configuration/MyGrid", "FN42");
   settings->setValue ("Configuration/Rig", TransceiverFactory::basic_transceiver_name_);
+  settings->setValue ("Configuration/HighlightOrange", true);
+  settings->setValue ("Configuration/HighlightOrangeCallsigns", "K8WNT,");
+  settings->setValue ("Configuration/alert_Enabled", true);
+  settings->setValue ("Configuration/alert_Wanted", true);
   settings->setValue ("Configuration/BestSPNewDXCC", true);
   settings->setValue ("Configuration/BestSPNewCallOnBand", true);
   auto highlights = DecodeHighlightingModel::default_items ();
@@ -450,7 +464,27 @@ bool BestSPApplicationTestController::run ()
       || !record ("CQ JA1ABC PM95") || !complete ("JA1ABC")) return false;
   return armingEligibility () && audioFrequencyChanges () && feedbackLifecycle ()
     && competingCQSelections () && contextAndReplyPaths () && translatedSelections ()
-    && settingsCQSelection () && pounceSelections ();
+    && settingsCQSelection () && pounceSelections () && hiddenDecodeAlert ();
+}
+
+bool BestSPApplicationTestController::hiddenDecodeAlert ()
+{
+  QScopedValueRollback<bool> mute {m_muted, false};
+  auto * pane = window_->ui->decodedTextBrowser;
+  DecodedText const decode {"120000 -10  0.3 1900 +  K1ABC K8WNT -10"};
+  auto display = [&] (bool cqOnly) {
+    return pane->displayDecodedText (decode, "K1ABC", "FT4", false, window_->m_logBook,
+                                     "20m", false, cqOnly, false, 0.0, false, -99, {}, m_muted);
+  };
+  if (!require (display (false), "Could not seed the prior decode row.")) return false;
+  auto const prior = pane->toHtml ();
+  auto const displayed = display (true);
+  if (!require (!displayed, "CQ-only presented a directed decode.")) return false;
+
+  bool wanted {false}, dxCall {false};
+  window_->applyHighlighting (decode, displayed ? pane : nullptr, true, wanted, dxCall);
+  return require (wanted && !dxCall && pane->toHtml () == prior,
+                  "A hidden wanted decode must request an alert and leave the prior row unchanged.");
 }
 
 bool BestSPApplicationTestController::audioFrequencyChanges ()
@@ -1027,6 +1061,33 @@ bool BestSPApplicationTestController::contextAndReplyPaths ()
                     "A directed reply was suppressed instead of reaching the CQ responder.")
           || !complete ("W1AW")) return false;
     }
+
+  if (!startRequest (14080000, "configuration rename preserves retained reception")) return false;
+  auto& reception = window_->m_activeJt9Decode.context;
+  reception.sequenceStart = QDateTime::currentDateTimeUtc ().addSecs (-15);
+  reception.captureReceivedSamples (5 * RX_SAMPLE_RATE);
+  auto const captured = reception;
+  window_->setBestSPArmed (false);
+  scripted->record ("CQ W1AW FN31");
+  scripted->complete ();
+  if (!require (!backend_->activeRequest () && !window_->decoderBusy (),
+                "The reception did not finish before the configuration rename.")) return false;
+  auto const session = window_->m_ruleSession;
+  if (!require (backend_->retainedAudio ().available,
+                "The completed reception has no retained audio.")) return false;
+
+  window_->m_multi_settings->configurationNameChanged ("Default");
+  if (!require (window_->m_ruleSession == session,
+                "Renaming the configuration replaced the live receiver session.")) return false;
+  if (!require (window_->publishDecodeRequest (false) == MainWindow::DecodePublishResult::Published,
+                "Retained audio could not be decoded after a configuration rename.")) return false;
+  auto const& retained = window_->m_activeJt9Decode.context;
+  if (!require (!retained.diskData && retained.mode == captured.mode
+                && retained.band == captured.band && retained.periodFrequency == captured.periodFrequency
+                && retained.sequenceStart == captured.sequenceStart && retained.receptionEnd == captured.receptionEnd,
+                "Renaming the configuration lost retained reception provenance.")) return false;
+  scripted->complete ();
+  if (!require (!window_->decoderBusy (), "The retained redecode did not complete.")) return false;
   return true;
 }
 

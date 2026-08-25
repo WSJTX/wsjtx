@@ -5,11 +5,14 @@
 #include <QTextEdit>
 #include <QFont>
 #include <QHash>
+#include <QList>
 #include <QPair>
 #include <QString>
 #include <QTimer>
 #include "DecodeClassification.hpp"
 #include "models/DecodeHighlightingModel.hpp"
+
+#include "DecodeRules.hpp"
 
 class QAction;
 class QResizeEvent;
@@ -61,6 +64,7 @@ public:
   Q_SLOT void erase ();
   Q_SLOT void scrollToLiveActivity ();
   Q_SLOT void highlight_callsign (QString const& callsign, QColor const& bg, QColor const& fg, bool last_period_only);
+  Q_SLOT void highlight_decoded_matches (QString const& message, QList<HighlightingRules::HighlightMatch> const&);
 
 private:
   void AudioAlerts();
@@ -108,6 +112,8 @@ private:
   long long modified_vertical_scrollbar_max_;
   QToolButton * return_to_live_button_;
   int live_scroll_position_;
+  QTextCursor last_insert_cursor_;
+  QTextCursor last_decoded_cursor_;
 };
 
 #endif // DISPLAYTEXT_H
