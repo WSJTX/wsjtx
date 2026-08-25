@@ -177,6 +177,14 @@ add_executable (test_decode_observations test_decode_observations.cpp)
 target_link_libraries (test_decode_observations Qt5::Test Qt5::Gui)
 add_test (NAME test_decode_observations COMMAND test_decode_observations)
 
+add_executable (test_decode_rule_actions
+  test_decode_rule_actions.cpp
+  ${CMAKE_SOURCE_DIR}/DecodeRuleActions.cpp
+  ${CMAKE_SOURCE_DIR}/DecodeRules.cpp
+)
+target_link_libraries (test_decode_rule_actions Qt5::Test Qt5::Gui)
+add_test (NAME test_decode_rule_actions COMMAND test_decode_rule_actions)
+
 add_executable (test_tx_start_policy
   test_tx_start_policy.cpp
 )
