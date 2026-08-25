@@ -101,6 +101,7 @@ set (wsjt_qt_CXXSRCS
   models/DecodeHighlightingModel.cpp
   widgets/DecodeHighlightingListView.cpp
   DecodeRules.cpp
+  DecodeContextBuilder.cpp
   models/FoxLog.cpp
   widgets/AbstractLogWindow.cpp
   widgets/FoxLogWindow.cpp

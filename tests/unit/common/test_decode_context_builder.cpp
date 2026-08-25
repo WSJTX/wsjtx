@@ -1,0 +1,256 @@
+#include <QtTest>
+
+#include "DecodeContextBuilder.hpp"
+#include "DecodeOperatingContext.hpp"
+#include "DecodeObservations.hpp"
+#include "DecodedGridHistory.hpp"
+#include "Decoder/decodedtext.h"
+#include "widgets/itoneAndicw.h"
+
+int volatile itone[MAX_NUM_SYMBOLS] {};
+float gran () {return 0;}
+
+class TestDecodeContextBuilder final : public QObject
+{
+  Q_OBJECT
+
+private Q_SLOTS:
+  void legacy_highlighting_uses_the_parsed_grid ()
+  {
+    DecodedText decoded {"123456 -10  0.2 1000 ~  K1ABC W9XYZ RR73"};
+    auto const context = DecodeRules::build_context (decoded, {});
+    QCOMPARE (context.legacy_sender_, QString {"W9XYZ"});
+    QVERIFY (context.legacy_exchange_.isEmpty ());
+    QVERIFY (context.calls_.last ().grid_.isEmpty ());
+    auto const rules = DecodeRules::parseLegacyEntries ("RR73,", DecodeRules::Color::Orange);
+    auto const result = DecodeRules::RuleSet {DecodeRules::definitions_for (rules)}.evaluate (context);
+    QVERIFY (!result.matched_);
+
+    DecodedText grid {"123456 -10  0.2 1000 ~  K1ABC W9XYZ FN42"};
+    auto const grid_context = DecodeRules::build_context (grid, {});
+    QCOMPARE (grid_context.legacy_exchange_, QString {"FN42"});
+    auto const grid_rules = DecodeRules::parseLegacyEntries ("FN42,", DecodeRules::Color::Orange);
+    auto const grid_result = DecodeRules::RuleSet {DecodeRules::definitions_for (grid_rules)}.evaluate (grid_context);
+    QVERIFY (grid_result.matched_);
+    QCOMPARE (grid_result.matches_.first ().spans_.size (), 1);
+    auto const span = grid_result.matches_.first ().spans_.first ();
+    QCOMPARE (grid_context.message_.mid (span.start_, span.length_), QString {"FN42"});
+
+    DecodedText suffix {"123456 -10  0.2 1000 ~  EW9XYZ W9XYZ -10"};
+    auto const suffix_context = DecodeRules::build_context (suffix, {});
+    QCOMPARE (suffix_context.calls_.size (), 2);
+    QCOMPARE (suffix_context.calls_.at (1).call_start_, 7);
+    QVERIFY (suffix_context.calls_.at (1).is_target_);
+  }
+
+  void retained_playback_after_monitoring_resumes_cannot_seed_live_grids ()
+  {
+    DecodedText decoded {"123456 -10  0.2 1000 ~  CQ K1ABC FN42"};
+    DecodeOperatingContext playback;
+    playback.mode = "FT8";
+    playback.band = "20m";
+    playback.periodFrequency = 14074000;
+    playback.sequenceStart = QDateTime {QDate {2026, 11, 6}, QTime {12, 0}, Qt::UTC};
+    playback.trPeriod = 15;
+    playback.diskData = true;
+    playback.captureReceivedSamples (14 * 12000);
+    auto live = playback;
+    live.diskData = false;
+    live.sequenceStart = live.sequenceStart.addSecs (15);
+    auto const retained = live.withRetainedReception (playback);
+    DecodeRules::ContextInputs inputs;
+    inputs.receiver_id_ = "receiver";
+    inputs.session_id_ = "session";
+    inputs.evaluation_utc_ = live.sequenceStart.addSecs (1);
+    auto observation = DecodeRules::build_observation (decoded, retained, inputs);
+    QVERIFY (observation.playback_);
+    DecodeRules::RecentObservationStore recent;
+    recent.enrich (observation);
+    QCOMPARE (recent.size (), 0);
+    auto const full = DecodeRules::build_context (decoded, retained, {}, AD1CCty::EntityView::DXCC, inputs);
+    QVERIFY (full.playback_);
+    QVERIFY (!full.calls_.first ().grid_.isEmpty ());
+    DecodedGridHistory legacy;
+    if (!retained.diskData) legacy.observe (decoded);
+    QVERIFY (legacy.lookup ("K1ABC").isEmpty ());
+
+    live.captureReceivedSamples (12000);
+    auto live_observation = DecodeRules::build_observation (decoded, live, inputs);
+    recent.enrich (live_observation);
+    QCOMPARE (recent.size (), 1);
+  }
+
+  void observation_identity_and_live_subdivision_are_explicit ()
+  {
+    DecodedText decoded {"123456 -10  0.2 1000 ~  CQ K1ABC FN42"};
+    DecodeOperatingContext operating;
+    operating.mode = "FT8";
+    operating.sequenceStart = QDateTime {QDate {2026, 11, 6}, QTime {12, 34, 56}, Qt::UTC};
+    operating.captureReceivedSamples (12000 * 4);
+    DecodeRules::ContextInputs inputs;
+    inputs.receiver_id_ = "receiver";
+    inputs.session_id_ = "session";
+    inputs.evaluation_utc_ = operating.sequenceStart.addSecs (5);
+    auto first = DecodeRules::build_context (decoded, operating, {}, AD1CCty::EntityView::DXCC, inputs);
+    QVERIFY (!first.calls_.first ().subdivision_.valid ());
+    QVERIFY (!first.observation_id_.isEmpty ());
+    QCOMPARE (first.reception_utc_, operating.sequenceStart);
+    QCOMPARE (first.observation_utc_, operating.receptionEnd);
+    QCOMPARE (first.evaluation_utc_, inputs.evaluation_utc_);
+    QCOMPARE (first.calls_.first ().provenance_.value (DecodeRules::Field::ReportedGrid).precision_, 4);
+    inputs.evaluation_utc_ = inputs.evaluation_utc_.addSecs (20);
+    inputs.subdivision_ = [] (QString const& call) {
+      return call == "K1ABC" ? DecodeRules::SubdivisionKey {291, "MA"} : DecodeRules::SubdivisionKey {};
+    };
+    inputs.subdivision_source_ = "live-location-fixture";
+    auto repeated = DecodeRules::build_context (decoded, operating, {}, AD1CCty::EntityView::DXCC, inputs);
+    QCOMPARE (repeated.observation_id_, first.observation_id_);
+    QCOMPARE (repeated.reception_utc_, first.reception_utc_);
+    QCOMPARE (repeated.observation_utc_, first.observation_utc_);
+    auto later_capture = operating;
+    later_capture.captureReceivedSamples (12000 * 5);
+    auto const later = DecodeRules::build_context (decoded, later_capture, {}, AD1CCty::EntityView::DXCC, inputs);
+    QVERIFY (later.observation_id_ != first.observation_id_);
+    QCOMPARE (repeated.calls_.first ().subdivision_.key (), QString {"291:MA"});
+    operating.diskData = true;
+    QVERIFY (DecodeRules::build_context (decoded, operating).playback_);
+  }
+
+  void observation_ingestion_uses_only_trusted_sender_metadata ()
+  {
+    DecodeOperatingContext operating;
+    operating.mode = "FST4";
+    operating.sequenceStart = QDateTime {QDate {2026, 11, 6}, QTime {12, 0}, Qt::UTC};
+    operating.trPeriod = 1800;
+    operating.captureReceivedSamples (1795 * 12000);
+    DecodeRules::ContextInputs inputs;
+    inputs.receiver_id_ = "receiver";
+    inputs.session_id_ = "session";
+    inputs.evaluation_utc_ = operating.sequenceStart.addSecs (1800);
+    DecodedText trusted {"123456 -10  0.2 1000 ~  CQ K1ABC FN42"};
+    auto const observation = DecodeRules::build_observation (trusted, operating, inputs);
+    auto const full = DecodeRules::build_context (trusted, operating, {}, AD1CCty::EntityView::DXCC, inputs);
+    QCOMPARE (observation.calls_.size (), 1);
+    QCOMPARE (observation.calls_.first ().full_callsign_, full.calls_.first ().full_callsign_);
+    QCOMPARE (observation.observation_id_, full.observation_id_);
+    QCOMPARE (observation.observation_utc_, operating.receptionEnd);
+    DecodedText suspect {QString {"123456 -10  0.2 1000 ~  "} + QString {"CQ K1ABC FN42"}.leftJustified (36, ' ') + "?"};
+    QVERIFY (suspect.isLowConfidence ());
+    QVERIFY (DecodeRules::build_observation (suspect, operating, inputs).calls_.isEmpty ());
+    auto const suspect_full = DecodeRules::build_context (suspect, operating, {}, AD1CCty::EntityView::DXCC, inputs);
+    QVERIFY (suspect_full.low_confidence_);
+    QVERIFY (!suspect_full.calls_.first ().grid_.isEmpty ());
+    DecodedText nonstandard {"123456 -10  0.2 1000 ~  CQ K1ABC FN42 EXTRA"};
+    QVERIFY (!nonstandard.isStandardMessage ());
+    QVERIFY (DecodeRules::build_observation (nonstandard, operating, inputs).calls_.isEmpty ());
+  }
+
+  void captured_operating_facts ()
+  {
+    DecodedText decoded {"123456 -10  0.2 1000 ~  CQ K1ABC FN42"};
+    DecodeOperatingContext operating;
+    operating.mode = "FT8";
+    operating.band = "20m";
+    operating.periodFrequency = 14074000;
+    auto const context = DecodeRules::build_context (decoded, operating);
+    QCOMPARE (context.mode_, QString {"FT8"});
+    QCOMPARE (context.band_, QString {"20m"});
+    QCOMPARE (context.rf_frequency_hz_, qint64 {14075000});
+    QVERIFY (context.has_rf_frequency_);
+    QCOMPARE (context.calls_.size (), 1);
+    auto const& call = context.calls_.first ();
+    QCOMPARE (call.full_callsign_, QString {"K1ABC"});
+    QCOMPARE (call.grid_, QString {"FN42"});
+    QVERIFY (call.is_cq_ && call.is_target_);
+    QCOMPARE (call.provenance_.value (DecodeRules::Field::Grid).source_, DecodeRules::FactSource::Decode);
+    QCOMPARE (context.provenance_.value (DecodeRules::Field::Band).source_, DecodeRules::FactSource::OperatingContext);
+  }
+
+  void captured_history_mode_preserves_adif_submode ()
+  {
+    DecodedText decoded {"123456 -10  0.2 1000 ~  CQ K1ABC FN42"};
+    DecodeOperatingContext operating;
+    operating.mode = "FT4";
+    auto const context = DecodeRules::build_context (decoded, operating);
+    QCOMPARE (context.mode_, QString {"FT4"});
+    DecodeRules::HistoryQuery query, resolved;
+    query.mode_selector_.kind_ = DecodeRules::ScopeSelector::Kind::CurrentReception;
+    QVERIFY (DecodeRules::resolve_history_query (query, context, &resolved));
+    QCOMPARE (resolved.mode_, QString {"MFSK"});
+    QCOMPARE (resolved.submode_, QString {"FT4"});
+  }
+
+  void grid_belongs_to_sender ()
+  {
+    DecodedText decoded {"123456 -10  0.2 1000 ~  W1AW K1ABC FN42"};
+    auto const context = DecodeRules::build_context (decoded, {});
+    QCOMPARE (context.calls_.size (), 2);
+    QCOMPARE (context.calls_.at (0).full_callsign_, QString {"W1AW"});
+    QVERIFY (context.calls_.at (0).grid_.isEmpty ());
+    QCOMPARE (context.calls_.at (1).grid_, QString {"FN42"});
+    QVERIFY (!context.has_rf_frequency_);
+  }
+
+  void entity_view_does_not_change_dxcc_facts ()
+  {
+    DecodedText decoded {"123456 -10  0.2 1000 ~  CQ GM1ABC IO99"};
+    int lookups = 0;
+    auto geography = [&lookups] (QString const&) {
+      ++lookups;
+      AD1CCty::Record record;
+      record.dxcc = {"Scotland", "Scotland", "GM", false};
+      record.wae = {"Shetland Islands", "Shetland", "*GM/s", true};
+      record.continent = AD1CCty::Continent::EU;
+      record.CQ_zone = 14;
+      record.ITU_zone = 27;
+      return record;
+    };
+    auto const context = DecodeRules::build_context (decoded, {}, geography, AD1CCty::EntityView::WAE);
+    QCOMPARE (lookups, 1);
+    QCOMPARE (context.calls_.first ().dxcc_entity_, QString {"Scotland"});
+    QCOMPARE (context.calls_.first ().dxcc_identity_.namespace_, DecodeRules::EntityKey::Namespace::CTYPrimaryPrefix);
+    QCOMPARE (context.calls_.first ().dxcc_identity_.value_, QString {"GM"});
+    QCOMPARE (context.country_name_ ("GM1ABC"), QString {"Shetland"});
+    QCOMPARE (lookups, 1);
+    QCOMPARE (context.calls_.first ().provenance_.value (DecodeRules::Field::DXCCEntity).source_, DecodeRules::FactSource::EntityDatabase);
+  }
+
+  void unknown_dxcc_is_not_replaced_with_wae ()
+  {
+    DecodedText decoded {"123456 -10  0.2 1000 ~  CQ GM1ABC IO99"};
+    auto const context = DecodeRules::build_context (decoded, {}, [] (QString const&) {
+      AD1CCty::Record record;
+      record.wae = {"Shetland Islands", "Shetland", "*GM/s", true};
+      record.continent = AD1CCty::Continent::EU;
+      record.CQ_zone = 14;
+      record.ITU_zone = 27;
+      return record;
+    });
+    QVERIFY (!context.calls_.first ().has_dxcc_);
+    QVERIFY (context.calls_.first ().dxcc_entity_.isEmpty ());
+
+    DecodeRules::RuleDefinition rule;
+    rule.id_ = "wae-geography-without-dxcc";
+    rule.mode_ = DecodeRules::PatternMode::Structured;
+    auto require_value = [&rule] (DecodeRules::Field field, QString const& value) {
+      DecodeRules::Condition condition;
+      condition.field_ = field;
+      condition.operator_ = DecodeRules::Operator::EqualsAny;
+      condition.values_ << value;
+      rule.conditions_ << condition;
+    };
+    require_value (DecodeRules::Field::Continent, "EU");
+    require_value (DecodeRules::Field::CQZone, "14");
+    require_value (DecodeRules::Field::ITUZone, "27");
+    DecodeRules::Condition missing_dxcc;
+    missing_dxcc.field_ = DecodeRules::Field::DXCCEntity;
+    missing_dxcc.operator_ = DecodeRules::Operator::IsMissing;
+    rule.conditions_ << missing_dxcc;
+    DecodeRules::RuleSet rules {{rule}};
+    QVERIFY (rules.valid ());
+    QVERIFY (rules.evaluate (context).matched_);
+  }
+};
+
+QTEST_GUILESS_MAIN (TestDecodeContextBuilder)
+#include "test_decode_context_builder.moc"

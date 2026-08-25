@@ -169,6 +169,14 @@ add_executable (test_highlighting_rules
 target_link_libraries (test_highlighting_rules Qt5::Test Qt5::Gui)
 wsjt_add_qt_test (test_highlighting_rules test_highlighting_rules)
 
+add_executable (test_decode_context_builder test_decode_context_builder.cpp)
+target_link_libraries (test_decode_context_builder wsjt_qt wsjt_fort_common Qt5::Test)
+add_test (NAME test_decode_context_builder COMMAND test_decode_context_builder)
+
+add_executable (test_decode_observations test_decode_observations.cpp)
+target_link_libraries (test_decode_observations Qt5::Test Qt5::Gui)
+add_test (NAME test_decode_observations COMMAND test_decode_observations)
+
 add_executable (test_tx_start_policy
   test_tx_start_policy.cpp
 )

@@ -392,10 +392,12 @@ void TestShmemDecoderBackend::cycleDeliversRecordsCountsAndRetainedAudio ()
   QVERIFY (retained.fromCurrentInput);
 
   harness.data->params.nutc = 1235;
+  harness.data->params.kin = 12 * RX_SAMPLE_RATE;
   QVERIFY (harness.backend->submit (DecoderBackend::Audio::Retained));
   auto const again = harness.backend->activeRequest ();
   QVERIFY (again > request);
   QCOMPARE (harness.backend->lastSubmission ().params.nutc, 1235);
+  QCOMPARE (harness.backend->lastSubmission ().metadata.valid_samples, int32_t {60 * RX_SAMPLE_RATE});
   QVERIFY (DecoderIpc::claim (harness.shared (), claimed));
   QVERIFY (DecoderIpc::finish (harness.shared (), claimed));
   auto const repeated = QByteArray::number (again);
