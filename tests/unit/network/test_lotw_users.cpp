@@ -164,6 +164,91 @@ class TestLotWUsers final : public QObject
   Q_OBJECT
 
 private Q_SLOTS:
+  void activity_snapshots_distinguish_listing_dates_and_availability ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    auto const path = directory.filePath ("users.csv");
+    QNetworkAccessManager network;
+    LotWUsers users {&network};
+    auto const unavailable = users.snapshot ();
+    QVERIFY (!unavailable.lookup ("ABSENT").available);
+    QCOMPARE (unavailable.lookup ("ABSENT").revision, quint64 {0});
+
+    QDate const date {2026, 11, 6};
+    QVERIFY (write_csv (path, record ("RECENT", date) + record ("OLD", date.addDays (-400))
+                       + record ("FUTURE", date.addDays (1)) + "NO_DATE,invalid\n"));
+    QSignalSpy finished {&users, &LotWUsers::load_finished};
+    users.set_local_file_path (path);
+    users.load ({}, false);
+    QVERIFY (users.snapshot ().lookup ("RECENT").refreshing);
+    QTRY_COMPARE (finished.size (), 1);
+    auto const captured = users.snapshot ();
+    auto const recent = captured.lookup ("RECENT");
+    QVERIFY (recent.available);
+    QVERIFY (recent.listed);
+    QVERIFY (!recent.refreshing);
+    QCOMPARE (recent.revision, quint64 {1});
+    QCOMPARE (recent.last_upload_utc, date);
+    QCOMPARE (recent.source_id, path);
+    QVERIFY (recent.loaded_utc.isValid ());
+    QVERIFY (recent.directory_modified_utc.isValid ());
+    QVERIFY (recent.error.isEmpty ());
+    QCOMPARE (captured.lookup ("OLD").last_upload_utc, date.addDays (-400));
+    QCOMPARE (captured.lookup ("FUTURE").last_upload_utc, date.addDays (1));
+    QVERIFY (captured.lookup ("NO_DATE").listed);
+    QVERIFY (!captured.lookup ("NO_DATE").last_upload_utc.isValid ());
+    QVERIFY (captured.lookup ("ABSENT").available);
+    QVERIFY (!captured.lookup ("ABSENT").listed);
+    QVERIFY (!unavailable.lookup ("RECENT").available);
+
+    QVERIFY (write_csv (path, {}));
+    users.load ({}, false);
+    QTRY_COMPARE (finished.size (), 2);
+    auto const empty = users.snapshot ().lookup ("RECENT");
+    QVERIFY (empty.available);
+    QVERIFY (!empty.listed);
+    QCOMPARE (empty.revision, quint64 {2});
+    QVERIFY (captured.lookup ("RECENT").listed);
+    QCOMPARE (captured.lookup ("RECENT").revision, quint64 {1});
+  }
+
+  void failed_refresh_keeps_activity_snapshot_and_reports_status ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    auto const path = directory.filePath ("users.csv");
+    QVERIFY (write_csv (path, record ("CACHED", QDate {2026, 10, 1})));
+    FailingNetworkAccessManager network;
+    network.automatic_failure = false;
+    LotWUsers users {&network};
+    QSignalSpy finished {&users, &LotWUsers::load_finished};
+    users.set_local_file_path (path);
+    users.load ({}, false);
+    QTRY_COMPARE (finished.size (), 1);
+    auto const captured = users.snapshot ();
+    auto const previous = captured.lookup ("CACHED");
+    users.load ("https://example.invalid/lotw-user-activity.csv", true, true);
+    auto const refreshing = users.snapshot ().lookup ("CACHED");
+    QVERIFY (refreshing.refreshing);
+    QVERIFY (refreshing.available);
+    QVERIFY (refreshing.listed);
+    QCOMPARE (refreshing.revision, previous.revision);
+    QVERIFY (network.reply);
+    network.reply->fail ();
+    QTRY_COMPARE (finished.size (), 2);
+    auto const failed = users.snapshot ().lookup ("CACHED");
+    QVERIFY (failed.available);
+    QVERIFY (failed.listed);
+    QVERIFY (!failed.refreshing);
+    QVERIFY (!failed.error.isEmpty ());
+    QCOMPARE (failed.revision, previous.revision);
+    QCOMPARE (failed.last_upload_utc, previous.last_upload_utc);
+    QCOMPARE (failed.directory_modified_utc, previous.directory_modified_utc);
+    QCOMPARE (failed.loaded_utc, previous.loaded_utc);
+    QVERIFY (captured.lookup ("CACHED").error.isEmpty ());
+  }
+
   void upload_age_requires_valid_past_activity ()
   {
     for (int attempt = 0; attempt < 3; ++attempt)
