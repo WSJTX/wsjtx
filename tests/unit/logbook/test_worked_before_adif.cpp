@@ -16,6 +16,7 @@
 #include "Configuration.cpp"
 #include "logbook/WorkedBefore.hpp"
 #include "logbook/AdifQso.hpp"
+#include "DecodeRules.hpp"
 #include "logbook/logbook.h"
 #include "widgets/itoneAndicw.h"
 
@@ -105,6 +106,15 @@ private Q_SLOTS:
   void history_source_changes_are_picked_up ();
   void concurrent_appends_stay_whole_records ();
   void chosen_log_location_receives_new_qsos ();
+  void external_appends_publish_domain_history_on_custom_log ();
+
+  void domain_history_uses_entity_scope_and_immutable_snapshots ();
+  void domain_history_preserves_precision_time_and_exact_modes ();
+  void domain_history_normalizes_mode_aliases_without_inventing_submodes ();
+  void domain_history_indexes_unsorted_and_live_contact_times ();
+  void domain_history_qualifies_subdivisions_and_tracks_coverage ();
+  void domain_history_explains_missing_location_evidence ();
+  void domain_history_partial_sources_prove_only_positive_results ();
 
 private:
   QString data_directory () const;
@@ -1237,6 +1247,8 @@ void TestWorkedBeforeAdif::cancels_worker_without_partial_results_data ()
     supplemental += QString {"<CALL:6>K%1<BAND:3>20M<MODE:3>FT8<EOR>"}.arg (10000 + i).toUtf8 ();
   row ("merge-loop", "merge", 2, record, supplemental);
   row ("after-source-error", "file", 3, record, record);
+  row ("history-index", "history_index", 1, record);
+  row ("history-finalize", "history_finalize", 1, record);
   row ("before-publication", "load_complete", 1, record, record);
 }
 
@@ -1847,6 +1859,412 @@ void TestWorkedBeforeAdif::chosen_log_location_receives_new_qsos ()
   worked_before.reload ();
   QTRY_COMPARE_WITH_TIMEOUT (loaded.count (), 2, 5000);
   QVERIFY (worked_before.call_worked ("K1ABC", "FT8", "20M"));
+}
+
+void TestWorkedBeforeAdif::external_appends_publish_domain_history_on_custom_log ()
+{
+  using namespace DecodeRules;
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("external.ini"), QSettings::IniFormat};
+  auto const custom = QDir::cleanPath (directory.filePath ("shared/external.adi"));
+  settings.setValue ("Configuration/AdifLogFile", custom);
+  Configuration configuration {&network_, QDir {directory.path ()}, &settings, nullptr};
+  WorkedBefore worked {&configuration};
+  worked.set_source_poll_interval (0);
+  QSignalSpy loaded {&worked, &WorkedBefore::finished_loading};
+  QTRY_COMPARE_WITH_TIMEOUT (loaded.count (), 1, 5000);
+  QCOMPARE (worked.path (), custom);
+  QVERIFY (add_qso (worked, "N2AAA"));
+  worked.reload ();
+  QTRY_COMPARE_WITH_TIMEOUT (loaded.count (), 2, 5000);
+  QSignalSpy started {&worked, &WorkedBefore::loading_started};
+
+  CallCandidate station;
+  station.full_callsign_ = "K1EXT";
+  station.dxcc_identity_ = {EntityKey::Namespace::CTYPrimaryPrefix, "K"};
+  station.grid_ = "FN42AB";
+  station.subdivision_ = {291, "MA"};
+  HistoryQuery query;
+  query.band_ = "6M";
+  query.mode_ = "MFSK";
+  query.submode_ = "FT4";
+  query.since_ = QDateTime {QDate {2026, 11, 6}, QTime {12, 0}, Qt::UTC};
+  query.until_ = query.since_.addSecs (1);
+  auto const before = worked.history_snapshot ();
+  auto const absent = before.query_ (station, query);
+  QVERIFY (absent.known_);
+  QVERIFY (!absent.value_);
+
+  QFile external {custom};
+  QVERIFY (external.open (QIODevice::WriteOnly | QIODevice::Append));
+  QByteArray const record {"<CALL:5>K1EXT<BAND:2>6M<MODE:4>MFSK<SUBMODE:3>FT4"
+                           "<GRIDSQUARE:6>FN42AB<DXCC:3>291<STATE:2>MA"
+                           "<QSO_DATE:8>20261106<TIME_ON:6>120000<EOR>\n"};
+  QCOMPARE (external.write (record), qint64 {record.size ()});
+  external.close ();
+  worked.set_source_poll_interval (50);
+  QTRY_VERIFY_WITH_TIMEOUT (worked.call_worked ("K1EXT", "FT4", "6M"), 5000);
+  worked.set_source_poll_interval (0);
+
+  auto const after = worked.history_snapshot ();
+  QVERIFY (after.revision_ > before.revision_);
+  for (auto dimension : {HistoryQuery::Dimension::Callsign, HistoryQuery::Dimension::DXCC,
+                         HistoryQuery::Dimension::Grid, HistoryQuery::Dimension::Subdivision})
+    {
+      query.dimension_ = dimension;
+      query.grid_precision_ = 6;
+      auto const fact = after.query_ (station, query);
+      QVERIFY (fact.known_);
+      QVERIFY (fact.value_);
+      QCOMPARE (fact.coverage_, SourceCoverage::Complete);
+      QCOMPARE (fact.revision_, after.revision_);
+      QCOMPARE (fact.provenance_.source_id_, custom);
+      auto const retained = before.query_ (station, query);
+      QVERIFY (retained.known_);
+      QVERIFY (!retained.value_);
+    }
+  QCOMPARE (started.count (), 0);
+  QCOMPARE (loaded.count (), 2);
+  QVERIFY (!QFile::exists (QDir {data_directory ()}.filePath ("wsjtx_log.adi")));
+}
+
+void TestWorkedBeforeAdif::domain_history_uses_entity_scope_and_immutable_snapshots ()
+{
+  using namespace DecodeRules;
+  QVERIFY (write_data_file ("wsjtx_log.adi", "<CALL:5>K1ABC<BAND:3>20M<MODE:3>FT8<EOR>"));
+  WorkedBefore worked {configuration_.get ()};
+  int count {0};
+  QString error;
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  auto const snapshot = worked.history_snapshot ();
+  DecodeContext context;
+  context.band_ = "6M";
+  context.mode_ = "FT8";
+  context.history_ = snapshot.query_;
+  context.history_revision_ = snapshot.revision_;
+  CallCandidate station;
+  station.full_callsign_ = "W9NEW";
+  station.is_cq_ = true;
+  station.dxcc_identity_ = {EntityKey::Namespace::CTYPrimaryPrefix, "K"};
+  context.calls_ << station;
+  Condition needed;
+  needed.field_ = Field::History;
+  needed.operator_ = Operator::EqualsAny;
+  needed.values_ = QStringList {"false"};
+  needed.role_ = CallRole::CQ;
+  needed.history_.dimension_ = HistoryQuery::Dimension::DXCC;
+  needed.history_.band_selector_.kind_ = ScopeSelector::Kind::CurrentReception;
+  RuleDefinition rule;
+  rule.mode_ = PatternMode::Structured;
+  rule.conditions_ << needed;
+  RuleSet rules {{rule}};
+  QVERIFY2 (rules.valid (), qPrintable (rules.errors ().join ('\n')));
+  QVERIFY (rules.evaluate (context).matched_);
+  context.band_ = "20M";
+  QVERIFY (!rules.evaluate (context).matched_);
+  context.band_ = "6M";
+  QVERIFY (worked.add ("K3NEW", "FN20", "6M", "FT4", "<CALL:5>K3NEW<BAND:2>6M<MODE:4>MFSK<SUBMODE:3>FT4"));
+  QVERIFY (rules.evaluate (context).matched_);
+  auto const current = worked.history_snapshot ();
+  QVERIFY (current.revision_ > snapshot.revision_);
+  context.history_ = current.query_;
+  context.history_revision_ = current.revision_;
+  QVERIFY (!rules.evaluate (context).matched_);
+  HistoryQuery call;
+  call.band_ = "6M";
+  auto const absent_call = current.query_ (station, call);
+  QVERIFY (absent_call.known_);
+  QVERIFY (!absent_call.value_);
+  call.criterion_ = HistoryQuery::Criterion::Confirmed;
+  QVERIFY (!current.query_ (station, call).known_);
+}
+
+void TestWorkedBeforeAdif::domain_history_preserves_precision_time_and_exact_modes ()
+{
+  using namespace DecodeRules;
+  QVERIFY (write_data_file ("wsjtx_log.adi", "<CALL:5>K1ABC<BAND:3>20M<MODE:4>MFSK<SUBMODE:3>FT4<GRIDSQUARE:6>FN42AA<QSO_DATE:8>20261106<TIME_ON:6>120000<EOR>"));
+  WorkedBefore worked {configuration_.get ()};
+  int count {0};
+  QString error;
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  auto const snapshot = worked.history_snapshot ();
+  CallCandidate station;
+  station.grid_ = "FN42AA12";
+  station.full_callsign_ = "K1ABC";
+  HistoryQuery query;
+  query.dimension_ = HistoryQuery::Dimension::Grid;
+  query.grid_precision_ = 6;
+  query.band_ = "20M";
+  query.mode_ = "MFSK";
+  query.submode_ = "FT4";
+  query.since_ = QDateTime {QDate {2026, 11, 6}, QTime {12, 0}, Qt::UTC};
+  query.until_ = query.since_.addSecs (1);
+  QVERIFY (snapshot.query_ (station, query).value_);
+  query.until_ = query.since_;
+  query.since_ = query.since_.addSecs (-1);
+  auto before = snapshot.query_ (station, query);
+  QVERIFY (before.known_);
+  QVERIFY (!before.value_);
+  query.since_ = {};
+  query.until_ = {};
+  query.mode_ = "FT4";
+  query.submode_.clear ();
+  auto exact_mode = snapshot.query_ (station, query);
+  QVERIFY (exact_mode.known_);
+  QVERIFY (exact_mode.value_);
+  query.mode_ = "FT8";
+  auto other_mode = snapshot.query_ (station, query);
+  QVERIFY (other_mode.known_);
+  QVERIFY (!other_mode.value_);
+  query.mode_.clear ();
+  query.grid_precision_ = 8;
+  auto const insufficient_grid = snapshot.query_ (station, query);
+  QVERIFY (!insufficient_grid.known_);
+  QVERIFY (insufficient_grid.provenance_.detail_.contains ("grid evidence at the requested precision"));
+  station.grid_ = "FN43AA12";
+  auto elsewhere = snapshot.query_ (station, query);
+  QVERIFY (elsewhere.known_);
+  QVERIFY (!elsewhere.value_);
+  query.grid_precision_ = 4;
+  station.grid_ = "FN42";
+  QVERIFY (snapshot.query_ (station, query).value_);
+  QVERIFY (worked.grid_worked ("FN42XX", "FT4", "20M"));
+
+  QVERIFY (write_data_file ("wsjtx_log.adi", "<CALL:5>K2MIN<BAND:3>20M<MODE:3>FT8<QSO_DATE:8>20261106<TIME_ON:4>1200<EOR>"
+                           "<CALL:5>K3DAY<BAND:3>20M<MODE:3>FT8<QSO_DATE:8>20261106<EOR>"
+                           "<CALL:5>K4UNK<BAND:3>20M<SUBMODE:3>FT4<EOR>"));
+  worked.reload ();
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  auto const coarse_time = worked.history_snapshot ();
+  query.dimension_ = HistoryQuery::Dimension::Callsign;
+  station.full_callsign_ = "K2MIN";
+  query.since_ = QDateTime {QDate {2026, 11, 6}, QTime {12, 0, 30}, Qt::UTC};
+  query.until_ = query.since_.addSecs (1);
+  auto const insufficient_time = coarse_time.query_ (station, query);
+  QVERIFY (!insufficient_time.known_);
+  QVERIFY (insufficient_time.provenance_.detail_.contains ("contact time"));
+  query.since_ = query.since_.addSecs (-30);
+  query.until_ = query.since_.addSecs (60);
+  QVERIFY (coarse_time.query_ (station, query).value_);
+  query.since_ = query.until_;
+  query.until_ = query.since_.addSecs (60);
+  auto const next_minute = coarse_time.query_ (station, query);
+  QVERIFY (next_minute.known_);
+  QVERIFY (!next_minute.value_);
+  station.full_callsign_ = "K3DAY";
+  QVERIFY (!coarse_time.query_ (station, query).known_);
+  query.since_ = QDateTime {QDate {2026, 11, 6}, QTime {0, 0}, Qt::UTC};
+  query.until_ = query.since_.addDays (1);
+  QVERIFY (coarse_time.query_ (station, query).value_);
+  query.since_ = {};
+  query.until_ = {};
+  query.mode_ = "MFSK";
+  query.submode_ = "FT4";
+  station.full_callsign_ = "K4UNK";
+  auto const missing_mode = coarse_time.query_ (station, query);
+  QVERIFY (!missing_mode.known_);
+  QVERIFY (missing_mode.provenance_.detail_.contains ("mode/submode evidence"));
+  query.mode_selector_.kind_ = ScopeSelector::Kind::CurrentReception;
+  QVERIFY (!coarse_time.query_ (station, query).known_);
+}
+
+void TestWorkedBeforeAdif::domain_history_qualifies_subdivisions_and_tracks_coverage ()
+{
+  using namespace DecodeRules;
+  QVERIFY (write_data_file ("wsjtx_log.adi", "<CALL:5>K1ABC<BAND:3>20M<MODE:3>FT8<DXCC:3>291<STATE:2>MA<EOR>"));
+  WorkedBefore worked {configuration_.get ()};
+  int count {0};
+  QString error;
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  auto snapshot = worked.history_snapshot ();
+  CallCandidate station;
+  station.subdivision_ = {291, "ma"};
+  HistoryQuery query;
+  query.dimension_ = HistoryQuery::Dimension::Subdivision;
+  query.band_ = "20M";
+  QVERIFY (snapshot.query_ (station, query).value_);
+  station.subdivision_.adif_dxcc_ = 1;
+  auto const other_country = snapshot.query_ (station, query);
+  QVERIFY (other_country.known_);
+  QVERIFY (!other_country.value_);
+  query.since_ = QDateTime {QDate {2026, 11, 6}, QTime {0, 0}, Qt::UTC};
+  query.until_ = query.since_.addDays (1);
+  station.subdivision_.adif_dxcc_ = 291;
+  QVERIFY (!snapshot.query_ (station, query).known_);
+  QVERIFY (write_data_file ("wsjtx_log.adi", "<CALL:5>K1ABC<BAND:3>20M<MODE:3>FT8<DXCC:3>291<DXCC:1>1<STATE:2>MA<EOR>"));
+  worked.reload ();
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  query.since_ = {};
+  query.until_ = {};
+  snapshot = worked.history_snapshot ();
+  auto ambiguous = snapshot.query_ (station, query);
+  QVERIFY (!ambiguous.known_);
+  QVERIFY (ambiguous.provenance_.detail_.contains ("country-qualified state/subdivision evidence"));
+  QCOMPARE (ambiguous.coverage_, SourceCoverage::Partial);
+  station.subdivision_ = {};
+  QVERIFY (!snapshot.query_ (station, query).known_);
+
+  QVERIFY (write_data_file ("wsjtx_log.adi", "<CALL:5>K1ABC<BAND:3>20M<MODE:3>FT8<DXCC:3>230<EOR>"));
+  worked.reload ();
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  snapshot = worked.history_snapshot ();
+  station.subdivision_ = {291, "CA"};
+  auto const unrelated_country = snapshot.query_ (station, query);
+  QVERIFY (unrelated_country.known_);
+  QVERIFY (!unrelated_country.value_);
+  station.subdivision_ = {230, "BY"};
+  QVERIFY (!snapshot.query_ (station, query).known_);
+}
+
+void TestWorkedBeforeAdif::domain_history_normalizes_mode_aliases_without_inventing_submodes ()
+{
+  using namespace DecodeRules;
+  QVERIFY (write_data_file ("wsjtx_log.adi", "<CALL:5>K1OLD<BAND:3>20M<MODE:3>FT4<EOR>"
+                           "<CALL:5>K2UNK<BAND:3>20M<MODE:4>MFSK<EOR>"
+                           "<CALL:5>K3NEW<BAND:3>20M<MODE:4>MFSK<SUBMODE:3>FT4<EOR>"
+                           "<CALL:5>K4Q65<BAND:3>20M<MODE:4>MFSK<SUBMODE:3>Q65<EOR>"));
+  WorkedBefore worked {configuration_.get ()};
+  int count {0};
+  QString error;
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  auto const snapshot = worked.history_snapshot ();
+  CallCandidate station;
+  HistoryQuery query;
+  query.band_ = "20M";
+  query.mode_ = "MFSK";
+  query.submode_ = "FT4";
+  station.full_callsign_ = "K1OLD";
+  QVERIFY (snapshot.query_ (station, query).value_);
+  QVERIFY (worked.call_worked ("K1OLD", "FT4", "20M"));
+  station.full_callsign_ = "K3NEW";
+  QVERIFY (snapshot.query_ (station, query).value_);
+  station.full_callsign_ = "K2UNK";
+  QVERIFY (!snapshot.query_ (station, query).known_);
+  query.band_ = "6M";
+  auto const other_band = snapshot.query_ (station, query);
+  QVERIFY (other_band.known_);
+  QVERIFY (!other_band.value_);
+  query.band_ = "20M";
+  station.full_callsign_ = "K4Q65";
+  auto const other_submode = snapshot.query_ (station, query);
+  QVERIFY (other_submode.known_);
+  QVERIFY (!other_submode.value_);
+  query.mode_ = "FT4";
+  query.submode_.clear ();
+  station.full_callsign_ = "K1OLD";
+  QVERIFY (snapshot.query_ (station, query).value_);
+  station.full_callsign_ = "K3NEW";
+  QVERIFY (snapshot.query_ (station, query).value_);
+}
+
+void TestWorkedBeforeAdif::domain_history_indexes_unsorted_and_live_contact_times ()
+{
+  using namespace DecodeRules;
+  auto record = [] (char const * time) {
+    return QByteArray {"<CALL:5>K1ABC<BAND:3>20M<MODE:3>FT8<QSO_DATE:8>20261106<TIME_ON:6>"} + time;
+  };
+  QVERIFY (write_data_file ("wsjtx_log.adi", record ("120500") + "<EOR>" + record ("120100") + "<EOR>" + record ("120500") + "<EOR>"));
+  WorkedBefore worked {configuration_.get ()};
+  int count {0};
+  QString error;
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  auto const original = worked.history_snapshot ();
+  CallCandidate station;
+  station.full_callsign_ = "K1ABC";
+  HistoryQuery query;
+  query.band_ = "20M";
+  query.since_ = QDateTime {QDate {2026, 11, 6}, QTime {12, 1}, Qt::UTC};
+  query.until_ = query.since_.addSecs (1);
+  QVERIFY (original.query_ (station, query).value_);
+  query.since_ = query.since_.addSecs (120);
+  query.until_ = query.since_.addSecs (1);
+  QVERIFY (original.query_ (station, query).known_);
+  QVERIFY (!original.query_ (station, query).value_);
+  QVERIFY (worked.add ("K1ABC", {}, "20M", "FT8", record ("120300")));
+  auto const middle = worked.history_snapshot ();
+  QVERIFY (!original.query_ (station, query).value_);
+  QVERIFY (middle.query_ (station, query).value_);
+  QVERIFY (worked.add ("K1ABC", {}, "20M", "FT8", record ("120000")));
+  query.since_ = query.since_.addSecs (-180);
+  query.until_ = query.since_.addSecs (1);
+  QVERIFY (!middle.query_ (station, query).value_);
+  QVERIFY (worked.history_snapshot ().query_ (station, query).value_);
+  QVERIFY (worked.call_worked ("K1ABC", "FT8", "20M"));
+}
+
+void TestWorkedBeforeAdif::domain_history_partial_sources_prove_only_positive_results ()
+{
+  using namespace DecodeRules;
+  QVERIFY (write_data_file ("wsjtx_log.adi", "<CALL:5>K1ABC<BAND:3>20M<MODE:3>FT8<EOR>"));
+  QFile supplemental {settings_dir_.filePath ("station.adi")};
+  QVERIFY (supplemental.open (QIODevice::WriteOnly));
+  QByteArray const contents {"<CALL:5>K2SUP<BAND:2>6M<MODE:3>FT8<EOR>"
+                             "<CALL:5>K3BAD<BAND:2>6M<MODE:3>FT8"};
+  QCOMPARE (supplemental.write (contents), qint64 {contents.size ()});
+  supplemental.close ();
+  WorkedBefore worked {supplemental_configuration_.get ()};
+  CallCandidate station;
+  station.full_callsign_ = "K1ABC";
+  HistoryQuery query;
+  auto const initial = worked.history_snapshot ();
+  QVERIFY (!initial.query_ (station, query).known_);
+  QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
+  QVERIFY (finished.count () || finished.wait (5000));
+  auto const snapshot = worked.history_snapshot ();
+  auto const present = snapshot.query_ (station, query);
+  QVERIFY (present.known_);
+  QVERIFY (present.value_);
+  QCOMPARE (present.coverage_, SourceCoverage::Partial);
+  QVERIFY (worked.call_worked ("K1ABC", "FT8", "20M"));
+  station.full_callsign_ = "K2SUP";
+  query.band_ = "6M";
+  query.mode_ = "FT8";
+  auto const recovered = snapshot.query_ (station, query);
+  QVERIFY (recovered.known_);
+  QVERIFY (recovered.value_);
+  QCOMPARE (recovered.coverage_, SourceCoverage::Partial);
+  QCOMPARE (recovered.provenance_.source_id_, supplemental.fileName ());
+  QVERIFY (worked.call_worked ("K2SUP", "FT8", "6M"));
+  QVERIFY (!worked.call_worked ("K3BAD", "FT8", "6M"));
+  station.full_callsign_ = "K9ABS";
+  auto const absent = snapshot.query_ (station, query);
+  QVERIFY (!absent.known_);
+  QVERIFY (absent.provenance_.detail_.contains ("sources are incomplete or unavailable"));
+  QVERIFY (!initial.query_ (station, query).known_);
+}
+
+void TestWorkedBeforeAdif::domain_history_explains_missing_location_evidence ()
+{
+  using namespace DecodeRules;
+  QVERIFY (write_data_file ("wsjtx_log.adi", "<CALL:5>K1ABC<BAND:3>20M<MODE:3>FT8<GRIDSQUARE:4>FN42<DXCC:3>291<STATE:2>MA<EOR>"
+                           "<CALL:5>K2UNK<BAND:3>20M<MODE:3>FT8<GRIDSQUARE:0><EOR>"));
+  WorkedBefore worked {configuration_.get ()};
+  int count {0};
+  QString error;
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  auto const snapshot = worked.history_snapshot ();
+  CallCandidate station;
+  station.grid_ = "FN43";
+  station.subdivision_ = {291, "CA"};
+  HistoryQuery query;
+  query.dimension_ = HistoryQuery::Dimension::Grid;
+  query.band_ = "20M";
+  auto const missing_grid = snapshot.query_ (station, query);
+  QVERIFY (!missing_grid.known_);
+  QVERIFY (missing_grid.provenance_.detail_.contains ("grid evidence"));
+  station.grid_ = "FN42";
+  QVERIFY (snapshot.query_ (station, query).value_);
+  query.dimension_ = HistoryQuery::Dimension::Subdivision;
+  auto const missing_state = snapshot.query_ (station, query);
+  QVERIFY (!missing_state.known_);
+  QVERIFY (missing_state.provenance_.detail_.contains ("country-qualified state/subdivision evidence"));
+  station.subdivision_ = {291, "MA"};
+  QVERIFY (snapshot.query_ (station, query).value_);
+  query.band_ = "6M";
+  auto const outside_scope = snapshot.query_ (station, query);
+  QVERIFY (outside_scope.known_);
+  QVERIFY (!outside_scope.value_);
 }
 
 QTEST_MAIN (TestWorkedBeforeAdif)
