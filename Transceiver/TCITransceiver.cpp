@@ -1670,13 +1670,9 @@ void TCITransceiver::do_ptt (bool on)
       else if (busy_PTT_ || !tci_Ready || !_power_) return;
       else busy_PTT_ = true;
       requested_PTT_ = on;
-      if (ESDR3) {
-        const QString cmd = CmdTrx + SmDP + rx_ + SmCM + (on ? "true" : "false") + SmCM + "tci"+ SmTZ;
-        sendTextMessage(cmd);
-      } else {
-        const QString cmd = CmdTrx + SmDP + rx_ + SmCM + (on ? "true" : "false") + SmTZ;
-        sendTextMessage(cmd);
-      }
+      auto cmd = CmdTrx + SmDP + rx_ + SmCM + (on ? "true" : "false");
+      if (on && tci_audio_) cmd += SmCM + "tci";
+      sendTextMessage (cmd + SmTZ);
       mysleep3(1000);
       busy_PTT_ = false;
       if (requested_PTT_ == PTT_) {

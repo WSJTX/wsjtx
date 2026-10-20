@@ -409,6 +409,10 @@ namespace
           server_.send_text (QStringLiteral ("rx_enable:%1,%2")
                              .arg (args.at (0), args.at (1)));
         }
+      else if (verb == QStringLiteral ("audio_start") || verb == QStringLiteral ("audio_stop"))
+        {
+          server_.send_text (QStringLiteral ("%1:%2").arg (verb, args.value (0)));
+        }
       else if (verb == QStringLiteral ("start") || verb == QStringLiteral ("stop"))
         {
           server_.send_text (verb);
@@ -3691,6 +3695,52 @@ private slots:
                               QStringLiteral ("trx")) >= 0;
       }, 300));
     QVERIFY (!harness.state ().ptt ());
+  }
+
+  void ptt_selects_the_configured_audio_source_data ()
+  {
+    QTest::addColumn<QString> ("protocol");
+    QTest::addColumn<bool> ("tci_audio");
+    QTest::newRow ("590Ctrl-network-audio") << QStringLiteral ("590Ctrl,1.9") << true;
+    QTest::newRow ("590Ctrl-local-audio") << QStringLiteral ("590Ctrl,1.9") << false;
+    QTest::newRow ("ExpertSDR3-network-audio") << QStringLiteral ("ExpertSDR3,2.0") << true;
+    QTest::newRow ("ExpertSDR3-local-audio") << QStringLiteral ("ExpertSDR3,2.0") << false;
+  }
+
+  void ptt_selects_the_configured_audio_source ()
+  {
+    QFETCH (QString, protocol);
+    QFETCH (bool, tci_audio);
+    RigHarness harness {legacy_rig_factory (tci_audio ? tci__audio : 0)};
+    harness.set_startup_handler ([protocol] (TciSimServer& server) {
+      auto greeting = TciSimScript::greeting_messages (TciSimGreeting::Thetis);
+      greeting.front () = QStringLiteral ("protocol:") + protocol;
+      server.send_text (greeting.join (';') + ';');
+    });
+    QVERIFY (harness.listen ());
+    QVERIFY2 (start_with_split_reply (harness), qPrintable (harness.diagnostics ()));
+    auto& server = harness.server ();
+    QCOMPARE (server.messages (Direction::ClientToServer, QStringLiteral ("audio_start")).size (),
+              tci_audio ? 1 : 0);
+
+    auto state = state_from (harness);
+    state.ptt (true);
+    auto cursor = harness.set (state, 2);
+    QVERIFY2 (harness.wait_for_state (cursor, 2, [] (State const& state) {return state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    auto commands = server.messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QCOMPARE (commands.size (), 1);
+    QStringList expected {"0", "true"};
+    if (tci_audio) expected.append (QStringLiteral ("tci"));
+    QCOMPARE (commands.at (0).args, expected);
+
+    state.ptt (false);
+    cursor = harness.set (state, 3);
+    QVERIFY2 (harness.wait_for_state (cursor, 3, [] (State const& state) {return !state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    commands = server.messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QCOMPARE (commands.size (), 2);
+    QCOMPARE (commands.at (1).args, (QStringList {"0", "false"}));
   }
 
   void ptt_off_during_the_key_down_acknowledgement_unkeys ()
