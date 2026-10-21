@@ -103,8 +103,14 @@ find_program (RIGCTLCOM_EXE rigctlcom)
 check_type_size (CACHE_ALL HAMLIB_OLD_CACHING)
 set (CMAKE_REQUIRED_INCLUDES ${Hamlib_INCLUDE_DIR})
 set (CMAKE_REQUIRED_LIBRARIES Hamlib::Hamlib)
-check_symbol_exists (rig_set_cache_timeout_ms "hamlib/rig.h" HAVE_HAMLIB_CACHE_TIMEOUT)
-set (HAVE_HAMLIB_CACHING ${HAVE_HAMLIB_CACHE_TIMEOUT})
+check_c_source_compiles ("
+#include <hamlib/rig.h>
+int main(void) {
+  return rig_set_cache_timeout_ms(0, HAMLIB_CACHE_ALL,
+    rig_get_cache_timeout_ms(0, HAMLIB_CACHE_ALL));
+}
+" HAVE_HAMLIB_CACHE_TIMEOUT_API)
+set (HAVE_HAMLIB_CACHING ${HAVE_HAMLIB_CACHE_TIMEOUT_API})
 check_c_source_compiles ("
 #include <hamlib/rig.h>
 int main(void) { return sizeof(&rig_get_conf2) > 0 ? 0 : 1; }
