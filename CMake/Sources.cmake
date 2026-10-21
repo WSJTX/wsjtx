@@ -45,6 +45,8 @@ set (wsjt_qt_CXXSRCS
   validators/LiveCQCallsign.cpp
   GetUserId.cpp
   Audio/AudioDevice.cpp
+  Audio/AudioInputSource.hpp
+  Audio/HamlibAudioInput.cpp
   Audio/TxPlaybackDiagnostics.cpp
   Audio/TxAudioQueue.cpp
   Modulator/JttyPcmFifo.cpp
@@ -175,7 +177,6 @@ set (wsjt_codec_FSRCS
   )
 
 set (wsjtx_CXXSRCS
-  Audio/AudioInputSource.hpp
   Audio/AudioStreamClock.hpp
   Audio/AudioOutputSink.hpp
   DecoderOutputFramer.cpp
