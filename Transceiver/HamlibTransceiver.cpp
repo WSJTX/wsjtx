@@ -1,4 +1,6 @@
 #include "HamlibTransceiver.hpp"
+
+#include "HamlibStreamSession.hpp"
 #include "HamlibMode.hpp"
 
 #include <cstring>
@@ -13,6 +15,8 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QDebug>
+#include <QMetaObject>
+#include <QThread>
 #include <hamlib/rig.h>
 #ifndef HAMLIB_PTTPORT
 #include <hamlib/port.h>
@@ -30,6 +34,61 @@
 
 namespace
 {
+  int connection_port_type (rig_model_t model)
+  {
+    auto const type = rig_get_caps_int (model, RIG_CAPS_PORT_TYPE);
+#if defined (RIG_MODEL_IC7610NET) || defined (RIG_MODEL_IC9700NET) \
+  || defined (RIG_MODEL_IC705NET) || defined (RIG_MODEL_IC905NET) \
+  || defined (RIG_MODEL_IC7760NET) || defined (RIG_MODEL_IC7300MK2NET)
+    if (RIG_PORT_CUSTOM == type)
+      {
+        // These backends own their sockets but accept host[:port] through
+        // rig_pathname. Other custom transports need not be network services.
+        switch (model)
+          {
+#ifdef RIG_MODEL_IC7610NET
+          case RIG_MODEL_IC7610NET:
+#endif
+#ifdef RIG_MODEL_IC9700NET
+          case RIG_MODEL_IC9700NET:
+#endif
+#ifdef RIG_MODEL_IC705NET
+          case RIG_MODEL_IC705NET:
+#endif
+#ifdef RIG_MODEL_IC905NET
+          case RIG_MODEL_IC905NET:
+#endif
+#ifdef RIG_MODEL_IC7760NET
+          case RIG_MODEL_IC7760NET:
+#endif
+#ifdef RIG_MODEL_IC7300MK2NET
+          case RIG_MODEL_IC7300MK2NET:
+#endif
+            return RIG_PORT_NETWORK;
+          default: break;
+          }
+      }
+#endif
+    return type;
+  }
+
+  std::shared_ptr<HamlibStreamSession> makeStreamSession ()
+  {
+    return {
+      new HamlibStreamSession,
+      [] (HamlibStreamSession * session) {
+        if (session->thread () == QThread::currentThread ())
+          {
+            delete session;
+          }
+        else
+          {
+            QMetaObject::invokeMethod (
+              session, "deleteLater", Qt::QueuedConnection);
+          }
+      }};
+  }
+
   int vfo_list (RIG * rig)
   {
     return HAMLIB_STATE (rig)->vfo_list;
@@ -100,7 +159,7 @@ namespace
       }
 
     auto port_type = TransceiverFactory::Capabilities::none;
-    switch(rig_get_caps_int (rig_model, RIG_CAPS_PORT_TYPE))
+    switch (connection_port_type (rig_model))
       {
       case RIG_PORT_SERIAL:
         port_type = TransceiverFactory::Capabilities::serial;
@@ -177,6 +236,7 @@ public:
     : logger_ {logger}
     , model_ {RIG_MODEL_DUMMY}
     , rig_ {rig_init (model_)}
+    , stream_session_ {makeStreamSession ()}
     , ptt_only_ {true}
     , back_ptt_port_ {false}
     , one_VFO_ {false}
@@ -198,6 +258,7 @@ public:
     :  logger_ {logger}
     , model_ {model_number}
     , rig_ {rig_init (model_)}
+    , stream_session_ {makeStreamSession ()}
     , ptt_only_ {false}
     , back_ptt_port_ {TransceiverFactory::TX_audio_source_rear == params.audio_source}
     , one_VFO_ {false}
@@ -232,6 +293,7 @@ public:
   struct RIGDeleter {static void cleanup (RIG *);};
   QScopedPointer<RIG, RIGDeleter> rig_;
   bool rig_open_ {false};
+  std::shared_ptr<HamlibStreamSession> stream_session_;
 
   bool ptt_only_;               // we can use a dummy device for PTT
   bool back_ptt_port_;
@@ -446,7 +508,7 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
       // printf("Hamlib open params: power_on=%d power_off=%d ptt_share=%d\n",(params.poll_interval & rig__power) == rig__power,(params.poll_interval & rig__power_off) == rig__power_off,(params.poll_interval & ptt__share) == ptt__share);
       if (params.poll_interval & do__pwr) { do_pwr_ = true; do_swr_ = true;}
 
-      switch (rig_get_caps_int (m_->model_, RIG_CAPS_PORT_TYPE))
+      switch (connection_port_type (m_->model_))
         {
         case RIG_PORT_SERIAL:
           if (!params.serial_port.isEmpty ())
@@ -547,11 +609,38 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
   // do this late to allow any configuration option to be overriden
   load_user_settings ();
 
+#if !HAVE_HAMLIB_STREAM_API
+  if (params.hamlib_audio_rx || params.hamlib_audio_tx)
+      throw error {tr ("Hamlib network audio is unavailable in this build")};
+#else
+    {
+      auto const token = rig_token_lookup (m_->rig_.data (), "net_tx_enable");
+      if (RIG_CONF_END != token)
+        {
+          m_->error_check (rig_set_conf (m_->rig_.data (), token, params.hamlib_audio_tx ? "1" : "0"),
+                           tr ("configuring Hamlib network TX audio"));
+          if (params.hamlib_audio_tx)
+            {
+              m_->set_conf ("net_tx_frame_ms", "20");
+              m_->set_conf ("net_tx_latency", "100");
+            }
+        }
+    }
+#endif
+
   // would be nice to get events but not supported on Windows and also not on a lot of rigs
   // rig_set_freq_callback (m_->rig_.data (), &frequency_change_callback, this);
 }
 
-HamlibTransceiver::~HamlibTransceiver () = default;
+HamlibTransceiver::~HamlibTransceiver ()
+{
+  m_->stream_session_->detach ();
+}
+
+std::shared_ptr<HamlibStreamSession> HamlibTransceiver::streamSession () const
+{
+  return m_->stream_session_;
+}
 
 void HamlibTransceiver::load_user_settings ()
 {
@@ -864,12 +953,14 @@ int HamlibTransceiver::do_start ()
 
   do_poll ();
 
+  m_->stream_session_->attach (m_->rig_.data ());
   CAT_TRACE ("finished start " << state () << " reversed=" << m_->vfo_roles_.reversed () << " resolution=" << resolution);
   return resolution;
 }
 
 void HamlibTransceiver::do_stop ()
 {
+  m_->stream_session_->detach ();
   if (m_->rig_open_ && m_->is_dummy_ && !m_->ptt_only_)
     {
       freq_t frequency;

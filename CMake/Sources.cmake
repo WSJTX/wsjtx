@@ -55,6 +55,7 @@ set (wsjt_qt_CXXSRCS
   Transceiver/TransceiverFactory.cpp
   Transceiver/PollingTransceiver.cpp
   Transceiver/HamlibMode.cpp
+  Transceiver/HamlibStreamSession.hpp
   Transceiver/HamlibTransceiver.cpp
   Transceiver/TCITransceiver.cpp
   Transceiver/HRDMessage.cpp

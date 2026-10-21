@@ -118,6 +118,84 @@ int main(void) { return sizeof(&rig_get_conf2) > 0 ? 0 : 1; }
 unset (CMAKE_REQUIRED_INCLUDES)
 unset (CMAKE_REQUIRED_LIBRARIES)
 
+set (WSJT_HAMLIB_STREAMING "AUTO" CACHE STRING
+  "Direct Hamlib network audio support: AUTO, ON, or OFF")
+set_property (CACHE WSJT_HAMLIB_STREAMING PROPERTY STRINGS AUTO ON OFF)
+if (NOT WSJT_HAMLIB_STREAMING MATCHES "^(AUTO|ON|OFF)$")
+  message (FATAL_ERROR "WSJT_HAMLIB_STREAMING must be AUTO, ON, or OFF")
+endif ()
+
+set (HAVE_HAMLIB_STREAM_API 0)
+if (NOT WSJT_HAMLIB_STREAMING STREQUAL "OFF")
+  include (CMakePushCheckState)
+  cmake_push_check_state (RESET)
+  set (CMAKE_REQUIRED_INCLUDES ${Hamlib_INCLUDE_DIR})
+  set (CMAKE_REQUIRED_LIBRARIES Hamlib::Hamlib)
+  # Recheck after dependency changes in an existing build directory.
+  unset (WSJT_HAMLIB_STREAM_API_LINKS CACHE)
+  check_c_source_compiles ("
+#include <hamlib/rig.h>
+
+int main (void)
+{
+  RIG * rig = 0;
+  rig_stream_t * stream = 0;
+  struct rig_stream_config * config = rig_stream_config_alloc ();
+  struct rig_stream_read_info info = {0};
+  unsigned char buffer[2] = {0};
+  size_t bytes_read = 0;
+  size_t bytes_written = 0;
+  volatile int result = 0;
+
+  const struct rig_stream_caps * caps =
+    rig_stream_caps_at (rig, rig_stream_caps_count (rig));
+
+  if (config)
+    {
+      config->type = RIG_STREAM_TYPE_AUDIO_RX;
+      config->format = RIG_STREAM_FORMAT_PCM_S16;
+      config->sample_rate = 48000;
+      config->channels = 1;
+      config->buffer_duration_ms = 1000;
+      config->require_native = RIG_STREAM_CONV_ALL;
+    }
+
+  result += caps
+    ? (int) caps->formats + caps->sample_rates[0] + caps->channels[0]
+    : 0;
+  result += rig_stream_open (rig, config, &stream);
+  result += rig_stream_get_conversions (stream);
+  result += rig_stream_read (
+    rig, stream, buffer, sizeof buffer, &bytes_read, 0, &info);
+  result += info.drop_flags
+    & (RIG_STREAM_DROP_GAP | RIG_STREAM_DROP_OVERRUN
+       | RIG_STREAM_DROP_LINK | RIG_STREAM_DROP_UNSIZED);
+  result += (int) info.dropped_samples;
+  if (config) config->type = RIG_STREAM_TYPE_AUDIO_TX;
+  result += rig_stream_write (
+    rig, stream, buffer, sizeof buffer, &bytes_written, 0, 0);
+  result += rig_stream_drain (rig, stream, 0);
+  result += rig_stream_close (rig, stream);
+  rig_stream_config_free (config);
+  return result;
+}
+" WSJT_HAMLIB_STREAM_API_LINKS)
+  cmake_pop_check_state ()
+  if (WSJT_HAMLIB_STREAM_API_LINKS)
+    set (HAVE_HAMLIB_STREAM_API 1)
+  endif ()
+endif ()
+
+if (WSJT_HAMLIB_STREAMING STREQUAL "ON" AND NOT HAVE_HAMLIB_STREAM_API)
+  message (FATAL_ERROR
+    "The selected Hamlib headers and library do not provide the stream API "
+    "required for direct Hamlib audio. "
+    "Hamlib_INCLUDE_DIR='${Hamlib_INCLUDE_DIR}', "
+    "Hamlib_LIBRARY='${Hamlib_LIBRARY}'. "
+    "Use matching headers and library from a Hamlib build with rig_stream_* support.")
+endif ()
+message (STATUS "Direct Hamlib network audio: ${HAVE_HAMLIB_STREAM_API} (WSJT_HAMLIB_STREAMING=${WSJT_HAMLIB_STREAMING})")
+
 find_package (Usb REQUIRED)
 
 if (WSJT_FOX_OTP)

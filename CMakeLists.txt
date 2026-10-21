@@ -356,6 +356,12 @@ endif ()
 
 include (CMake/CompilerFlags.cmake)
 
+if (HAVE_HAMLIB_STREAM_API)
+  list (APPEND wsjt_qt_CXXSRCS Transceiver/HamlibStreamSession.cpp)
+else ()
+  list (APPEND wsjt_qt_CXXSRCS Transceiver/HamlibStreamSessionStub.cpp)
+endif ()
+
 # project definitions
 add_definitions (-DQT5 -DCMAKE_BUILD -DBIGSYM=1)
 if (NOT Boost_USE_STATIC_LIBS)

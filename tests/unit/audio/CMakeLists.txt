@@ -240,3 +240,15 @@ target_compile_definitions (test_fixwav PRIVATE
 add_dependencies (test_fixwav fixwav_test_driver)
 wsjt_add_qt_test (test_fixwav test_fixwav)
 set_tests_properties (test_fixwav PROPERTIES TIMEOUT 30)
+
+if (HAVE_HAMLIB_STREAM_API)
+  find_package (Threads REQUIRED)
+  add_executable (test_hamlib_stream_session
+    test_hamlib_stream_session.cpp
+    ${CMAKE_SOURCE_DIR}/Transceiver/HamlibStreamSession.cpp)
+  target_link_libraries (test_hamlib_stream_session
+    Hamlib::Hamlib Threads::Threads Qt5::Core Qt5::Test)
+  target_include_directories (test_hamlib_stream_session PRIVATE ${CMAKE_BINARY_DIR})
+  add_test (NAME test_hamlib_stream_session COMMAND test_hamlib_stream_session)
+  set_tests_properties (test_hamlib_stream_session PROPERTIES TIMEOUT 30)
+endif ()

@@ -86,8 +86,11 @@ bool TransceiverFactory::has_asynchronous_CAT (QString const& name) const
   return supported_transceivers ()[name].asynchronous_;
 }
 
-std::unique_ptr<Transceiver> TransceiverFactory::create (ParameterPack const& params, QThread * target_thread)
+std::unique_ptr<Transceiver> TransceiverFactory::create (
+  ParameterPack const& params, QThread * target_thread,
+  std::shared_ptr<HamlibStreamSession> * stream_session)
 {
+  if (stream_session) stream_session->reset ();
   std::unique_ptr<Transceiver> result;
   switch (supported_transceivers ()[params.rig_name].model_number_)
     {
@@ -208,7 +211,12 @@ std::unique_ptr<Transceiver> TransceiverFactory::create (ParameterPack const& pa
 #endif
 
     default:
-      result.reset (new HamlibTransceiver {&logger_, supported_transceivers ()[params.rig_name].model_number_, params});
+      {
+        auto hamlib = new HamlibTransceiver {
+          &logger_, supported_transceivers ()[params.rig_name].model_number_, params};
+        if (stream_session) *stream_session = hamlib->streamSession ();
+        result.reset (hamlib);
+      }
       if (target_thread)
         {
           result->moveToThread (target_thread);

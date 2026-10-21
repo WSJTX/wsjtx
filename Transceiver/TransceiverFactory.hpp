@@ -16,6 +16,7 @@
 class QString;
 class QThread;
 class QDir;
+class HamlibStreamSession;
 
 //
 // Transceiver Factory
@@ -134,6 +135,8 @@ public:
                                 // value "CAT"
     int poll_interval;          // in seconds for interfaces that
                                 // require polling for state changes
+    bool hamlib_audio_rx {false};
+    bool hamlib_audio_tx {false};
 
     bool operator == (ParameterPack const& rhs) const
     {
@@ -152,6 +155,8 @@ public:
         && rhs.rts_high == rts_high
         && rhs.ptt_type == ptt_type
         && rhs.audio_source == audio_source
+        && rhs.hamlib_audio_rx == hamlib_audio_rx
+        && rhs.hamlib_audio_tx == hamlib_audio_tx
         && rhs.split_mode == split_mode
         && rhs.ptt_port == ptt_port
         && rhs.poll_interval == poll_interval
@@ -168,7 +173,9 @@ public:
   // PTT port and to some extent ptt_type are independent of interface
   // type
   //
-  std::unique_ptr<Transceiver> create (ParameterPack const&, QThread * target_thread = nullptr);
+  std::unique_ptr<Transceiver> create (
+    ParameterPack const&, QThread * target_thread = nullptr,
+    std::shared_ptr<HamlibStreamSession> * stream_session = nullptr);
   
   Transceiver::logger_type& logger () { return logger_; }
   
