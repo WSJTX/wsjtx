@@ -86,6 +86,11 @@ bool TransceiverFactory::has_asynchronous_CAT (QString const& name) const
   return supported_transceivers ()[name].asynchronous_;
 }
 
+bool TransceiverFactory::has_network_credentials (QString const& name) const
+{
+  return supported_transceivers ()[name].has_network_credentials_;
+}
+
 std::unique_ptr<Transceiver> TransceiverFactory::create (
   ParameterPack const& params, QThread * target_thread,
   std::shared_ptr<HamlibStreamSession> * stream_session)

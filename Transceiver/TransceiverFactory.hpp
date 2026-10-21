@@ -41,13 +41,15 @@ public:
                            , bool has_CAT_PTT = false
                            , bool has_CAT_PTT_mic_data = false
                            , bool has_CAT_indirect_serial_PTT = false
-                           , bool asynchronous = false)
+                           , bool asynchronous = false
+                           , bool has_network_credentials = false)
       : model_number_ {model_number}
       , port_type_ {port_type}
       , has_CAT_PTT_ {has_CAT_PTT}
       , has_CAT_PTT_mic_data_ {has_CAT_PTT_mic_data}
       , has_CAT_indirect_serial_PTT_ {has_CAT_indirect_serial_PTT}
       , asynchronous_ {asynchronous}
+      , has_network_credentials_ {has_network_credentials}
     {
     }
 
@@ -58,6 +60,7 @@ public:
     bool has_CAT_indirect_serial_PTT_; // OmniRig controls RTS/DTR via COM interface
     bool can_set_split_mode_ = false;
     bool asynchronous_;
+    bool has_network_credentials_;
   };
 
   //
@@ -112,6 +115,8 @@ public:
   bool has_CAT_indirect_serial_PTT (QString const& name) const; // Can PTT via CAT port use DTR or RTS (OmniRig for example)
   bool has_asynchronous_CAT (QString const& name) const; // CAT asynchronous rather than polled
 
+  bool has_network_credentials (QString const& name) const;
+
   struct ParameterPack
   {
     QString rig_name;           // from supported_transceivers () key
@@ -137,12 +142,16 @@ public:
                                 // require polling for state changes
     bool hamlib_audio_rx {false};
     bool hamlib_audio_tx {false};
+    QString network_username {};
+    QString network_password {};
 
     bool operator == (ParameterPack const& rhs) const
     {
       return rhs.rig_name == rig_name
         && rhs.serial_port == serial_port
         && rhs.network_port == network_port
+        && rhs.network_username == network_username
+        && rhs.network_password == network_password
         && rhs.usb_port == usb_port
         && rhs.tci_port == tci_port
         && rhs.baud == baud

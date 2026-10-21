@@ -848,6 +848,7 @@ private:
   static void populate_rig_selector (QComboBox&, TransceiverFactory::Transceivers const&, QString const& saved_rig);
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
+  void update_network_credentials ();
   enum class RadioValidationError { none, invalid_ptt_method, invalid_ptt_port, invalid_footswitch_port };
   static bool footswitch_port_clashes (QString const& footswitch_port, QString const& cat_serial_port,
                                        TransceiverFactory::PTTMethod, QString const& ptt_port);
@@ -1030,6 +1031,9 @@ private:
   QThread * transceiver_thread_;
   TransceiverFactory transceiver_factory_;
   std::shared_ptr<HamlibStreamSession> hamlib_stream_session_;
+  QString network_credentials_rig_;
+  QString network_credentials_endpoint_;
+  bool remember_network_password_ {false};
   QList<QMetaObject::Connection> rig_connections_;
 
   QScopedPointer<Ui::configuration_dialog> ui_;
@@ -2935,6 +2939,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->rig_combo_box,
     ui_->CAT_poll_interval_spin_box,
     ui_->CAT_port_combo_box,
+    ui_->network_username_line_edit,
+    ui_->network_password_line_edit,
+    ui_->remember_network_password_check_box,
     ui_->CAT_serial_baud_combo_box,
     ui_->CAT_default_bit_radio_button,
     ui_->CAT_7_bit_radio_button,
@@ -3911,6 +3918,11 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   check_visibility ();
 
   normalize_rig_selections (true, ports);
+  network_credentials_rig_ = rig_params_.rig_name;
+  network_credentials_endpoint_ = rig_params_.network_port;
+  ui_->network_username_line_edit->setText (rig_params_.network_username);
+  ui_->network_password_line_edit->setText (rig_params_.network_password);
+  ui_->remember_network_password_check_box->setChecked (remember_network_password_);
   initializing_models_ = false;
   set_rig_invariants ();
   presented_rig_params_ = gather_rig_data ();
@@ -4275,6 +4287,16 @@ void Configuration::impl::read_settings ()
   is_tci_ = rig_params_.rig_name.startsWith("TCI Cli");
   rig_params_.tci_port = settings_->value ("CATTCIPort","").toString ();
   rig_params_.network_port = settings_->value ("CATNetworkPort").toString ();
+  bool const matching_credentials =
+    transceiver_factory_.has_network_credentials (rig_params_.rig_name)
+    && settings_->value ("CATNetworkCredentialsRig").toString () == rig_params_.rig_name
+    && settings_->value ("CATNetworkCredentialsEndpoint").toString () == rig_params_.network_port;
+  rig_params_.network_username = matching_credentials
+    ? settings_->value ("CATNetworkUsername").toString () : QString {};
+  remember_network_password_ = matching_credentials
+    && settings_->value ("CATNetworkRememberPassword", false).toBool ();
+  rig_params_.network_password = remember_network_password_
+    ? settings_->value ("CATNetworkPassword").toString () : QString {};
   rig_params_.usb_port = settings_->value ("CATUSBPort").toString ();
   rig_params_.serial_port = settings_->value ("CATSerialPort").toString ();
   rig_params_.baud = settings_->value ("CATSerialRate", 4800).toInt ();
@@ -4598,6 +4620,14 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("specOptoComments", specOp_in_comments_);
   settings_->setValue ("Rig", rig_params_.rig_name);
   settings_->setValue ("CATNetworkPort", rig_params_.network_port);
+  settings_->setValue ("CATNetworkCredentialsRig", rig_params_.rig_name);
+  settings_->setValue ("CATNetworkCredentialsEndpoint", rig_params_.network_port);
+  settings_->setValue ("CATNetworkUsername", rig_params_.network_username);
+  settings_->setValue ("CATNetworkRememberPassword", remember_network_password_);
+  if (remember_network_password_)
+    settings_->setValue ("CATNetworkPassword", rig_params_.network_password);
+  else
+    settings_->remove ("CATNetworkPassword");
   settings_->setValue ("CATUSBPort", rig_params_.usb_port);
   settings_->setValue ("CATSerialPort", rig_params_.serial_port);
   settings_->setValue ("CATSerialRate", rig_params_.baud);
@@ -4810,6 +4840,24 @@ void Configuration::impl::normalize_rig_selections (bool restore, QList<QSerialP
     }
 }
 
+void Configuration::impl::update_network_credentials ()
+{
+  auto const rig = ui_->rig_combo_box->currentText ();
+  auto const endpoint = ui_->CAT_port_combo_box->currentText ();
+  auto const supported = transceiver_factory_.has_network_credentials (rig);
+  ui_->network_credentials_group_box->setVisible (supported);
+  if (network_credentials_rig_ == rig && network_credentials_endpoint_ == endpoint)
+    return;
+
+  network_credentials_rig_ = rig;
+  network_credentials_endpoint_ = endpoint;
+  bool const restore = supported && rig == rig_params_.rig_name
+    && endpoint == rig_params_.network_port;
+  ui_->network_username_line_edit->setText (restore ? rig_params_.network_username : QString {});
+  ui_->network_password_line_edit->setText (restore ? rig_params_.network_password : QString {});
+  ui_->remember_network_password_check_box->setChecked (restore && remember_network_password_);
+}
+
 void Configuration::impl::set_rig_invariants ()
 {
   if (initializing_models_) return;
@@ -4817,6 +4865,7 @@ void Configuration::impl::set_rig_invariants ()
   stop_test_ptt ();
 
   normalize_rig_selections ();
+  update_network_credentials ();
   auto const& rig = ui_->rig_combo_box->currentText ();
   auto const& ptt_port = ui_->PTT_port_combo_box->currentText ();
   auto ptt_method = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
@@ -5183,6 +5232,13 @@ TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
       break;
     }
 
+  if (transceiver_factory_.has_network_credentials (result.rig_name)
+      && result.rig_name == network_credentials_rig_
+      && result.network_port == network_credentials_endpoint_)
+    {
+      result.network_username = ui_->network_username_line_edit->text ();
+      result.network_password = ui_->network_password_line_edit->text ();
+    }
   result.baud = ui_->CAT_serial_baud_combo_box->currentText ().toInt ();
   result.data_bits = static_cast<TransceiverFactory::DataBits> (ui_->CAT_data_bits_button_group->checkedId ());
   result.stop_bits = static_cast<TransceiverFactory::StopBits> (ui_->CAT_stop_bits_button_group->checkedId ());
@@ -5253,6 +5309,8 @@ void Configuration::impl::accept ()
       Q_EMIT self_->decoded_text_font_changed (decoded_text_font_);
     }
 
+  remember_network_password_ = transceiver_factory_.has_network_credentials (temp_rig_params.rig_name)
+    && ui_->remember_network_password_check_box->isChecked ();
   rig_params_ = temp_rig_params; // now we can go live with the rig
                                  // related configuration parameters
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;

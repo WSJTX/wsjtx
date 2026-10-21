@@ -268,6 +268,35 @@ class TestConfigurationRadio final : public QObject
   QString serial_rig_;
   QString network_rig_;
   std::unique_ptr<FrequencySession> session_;
+  QString const login_rig_ {"Network login fixture"};
+  QString const other_login_rig_ {"Other network login fixture"};
+
+  void selectNetworkLogin ()
+  {
+    ui ().rig_combo_box->setCurrentText (login_rig_);
+    ui ().CAT_port_combo_box->setEditText ("localhost:50001");
+    ui ().PTT_CAT_radio_button->setChecked (true);
+  }
+
+  void acceptWithoutOpeningRig ()
+  {
+    // The injected capability record has no physical backend or connection.
+    auto& d = dialog ();
+    if (ui ().sound_input_combo_box->currentIndex () < 0)
+      ui ().sound_input_combo_box->addItem ("Test input");
+    if (ui ().sound_input_channel_combo_box->currentIndex () < 0)
+      ui ().sound_input_channel_combo_box->addItem ("Mono");
+    if (ui ().sound_output_combo_box->currentIndex () < 0)
+      ui ().sound_output_combo_box->addItem ("Test output");
+    if (d.dns_lookup_id_ > -1) QHostInfo::abortHostLookup (d.dns_lookup_id_);
+    d.dns_lookup_id_ = -1;
+    d.saved_rig_params_ = d.gather_rig_data ();
+    d.rig_active_ = true;
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+    d.accept ();
+    QCOMPARE (d.result (), static_cast<int> (QDialog::Accepted));
+    QCOMPARE (starts.count (), 0);
+  }
 
   Configuration::impl& dialog () { return *configuration_->m_; }
   Ui::configuration_dialog& ui () { return *dialog ().ui_; }
@@ -427,6 +456,12 @@ private slots:
         rigs.insert ("OmniRig Rig 1", Caps {99904, Caps::none, true, false, true, true});
         ui ().rig_combo_box->addItem ("OmniRig Rig 1", 99904);
       }
+    rigs.insert (login_rig_, Caps {99905, Caps::network, true, false, false, false, true});
+    rigs.insert (other_login_rig_, Caps {99906, Caps::network, true, false, false, false, true});
+    rigs.insert ("Network without login fixture", Caps {99907, Caps::network, true});
+    ui ().rig_combo_box->addItem (login_rig_, 99905);
+    ui ().rig_combo_box->addItem (other_login_rig_, 99906);
+    ui ().rig_combo_box->addItem ("Network without login fixture", 99907);
     d.rig_params_.rig_name = serial_rig_;
     d.rig_params_.serial_port = "/dev/test-cat";
     d.rig_params_.network_port = "localhost:4532";
@@ -2792,6 +2827,155 @@ private slots:
                 qPrintable (QStringLiteral ("Unexpected VFO B write: %1").arg (msg.raw)));
     QCOMPARE (s.appliedTx, Radio::Frequency {14075000});
     QVERIFY (s.failures.isEmpty ());
+  }
+
+  void networkLoginControlsFollowCapabilities ()
+  {
+    QVERIFY (ui ().network_credentials_group_box->isHidden ());
+    ui ().rig_combo_box->setCurrentText ("Network without login fixture");
+    QVERIFY (ui ().network_credentials_group_box->isHidden ());
+    selectNetworkLogin ();
+    QVERIFY (!ui ().network_credentials_group_box->isHidden ());
+    QCOMPARE (ui ().network_username_label->buddy (), ui ().network_username_line_edit);
+    QCOMPARE (ui ().network_password_label->buddy (), ui ().network_password_line_edit);
+    QCOMPARE (ui ().network_password_line_edit->echoMode (), QLineEdit::Password);
+    QVERIFY (!ui ().network_username_line_edit->accessibleName ().isEmpty ());
+    QVERIFY (!ui ().network_password_line_edit->accessibleName ().isEmpty ());
+    QVERIFY (ui ().remember_network_password_check_box->toolTip ().contains ("unencrypted"));
+    QVERIFY (!ui ().remember_network_password_check_box->isChecked ());
+  }
+
+  void networkLoginGatherAndSameDestinationRebuild ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("test-user");
+    ui ().network_password_line_edit->setText ("test-password");
+    for (int i = 0; i != 3; ++i) dialog ().set_rig_invariants ();
+    auto const selected = dialog ().gather_rig_data ();
+    QCOMPARE (selected.network_username, QString {"test-user"});
+    QCOMPARE (selected.network_password, QString {"test-password"});
+    auto changed = selected;
+    changed.network_username = "other-user";
+    QVERIFY (changed != selected);
+    changed = selected;
+    changed.network_password = "other-password";
+    QVERIFY (changed != selected);
+  }
+
+  void networkPasswordIsSessionOnlyByDefault ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("test-user");
+    ui ().network_password_line_edit->setText ("test-password");
+    acceptWithoutOpeningRig ();
+    QCOMPARE (dialog ().rig_params_.network_password, QString {"test-password"});
+    QCOMPARE (settings_->value ("Configuration/CATNetworkUsername").toString (), QString {"test-user"});
+    QVERIFY (!settings_->contains ("Configuration/CATNetworkPassword"));
+    QVERIFY (!settings_->value ("Configuration/CATNetworkRememberPassword").toBool ());
+    dialog ().initialize_models ();
+    QCOMPARE (ui ().network_password_line_edit->text (), QString {"test-password"});
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QCOMPARE (ui ().network_username_line_edit->text (), QString {"test-user"});
+    QVERIFY (ui ().network_password_line_edit->text ().isEmpty ());
+  }
+
+  void networkPasswordRememberAndForget ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("test-user");
+    ui ().network_password_line_edit->setText ("test-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    acceptWithoutOpeningRig ();
+    QCOMPARE (settings_->value ("Configuration/CATNetworkPassword").toString (), QString {"test-password"});
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QCOMPARE (ui ().network_password_line_edit->text (), QString {"test-password"});
+    QVERIFY (ui ().remember_network_password_check_box->isChecked ());
+    ui ().remember_network_password_check_box->setChecked (false);
+    acceptWithoutOpeningRig ();
+    QVERIFY (!settings_->contains ("Configuration/CATNetworkPassword"));
+    QCOMPARE (dialog ().rig_params_.network_password, QString {"test-password"});
+    dialog ().read_settings ();
+    QVERIFY (dialog ().rig_params_.network_password.isEmpty ());
+  }
+
+  void networkLoginCancelRestoresAcceptedPair ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("accepted-user");
+    ui ().network_password_line_edit->setText ("accepted-password");
+    acceptWithoutOpeningRig ();
+    ui ().network_username_line_edit->setText ("edited-user");
+    ui ().network_password_line_edit->setText ("edited-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    dialog ().reject ();
+    QCOMPARE (ui ().network_username_line_edit->text (), QString {"accepted-user"});
+    QCOMPARE (ui ().network_password_line_edit->text (), QString {"accepted-password"});
+    QVERIFY (!ui ().remember_network_password_check_box->isChecked ());
+    QVERIFY (!settings_->contains ("Configuration/CATNetworkPassword"));
+  }
+
+  void networkLoginDestinationChange_data ()
+  {
+    QTest::addColumn<bool> ("change_rig");
+    QTest::newRow ("endpoint") << false;
+    QTest::newRow ("rig") << true;
+  }
+
+  void networkLoginDestinationChange ()
+  {
+    QFETCH (bool, change_rig);
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("accepted-user");
+    ui ().network_password_line_edit->setText ("accepted-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    acceptWithoutOpeningRig ();
+    if (change_rig)
+      ui ().rig_combo_box->setCurrentText (other_login_rig_);
+    else
+      ui ().CAT_port_combo_box->setEditText ("localhost:50002");
+    auto const changed = dialog ().gather_rig_data ();
+    QVERIFY (changed.network_username.isEmpty ());
+    QVERIFY (changed.network_password.isEmpty ());
+    QVERIFY (ui ().network_username_line_edit->text ().isEmpty ());
+    QVERIFY (ui ().network_password_line_edit->text ().isEmpty ());
+    QVERIFY (!ui ().remember_network_password_check_box->isChecked ());
+    if (change_rig)
+      ui ().rig_combo_box->setCurrentText (login_rig_);
+    else
+      ui ().CAT_port_combo_box->setEditText ("localhost:50001");
+    QCOMPARE (dialog ().gather_rig_data ().network_username, QString {"accepted-user"});
+    QCOMPARE (dialog ().gather_rig_data ().network_password, QString {"accepted-password"});
+    QVERIFY (ui ().remember_network_password_check_box->isChecked ());
+    ui ().rig_combo_box->setCurrentText (serial_rig_);
+    QVERIFY (ui ().network_credentials_group_box->isHidden ());
+    QVERIFY (dialog ().gather_rig_data ().network_password.isEmpty ());
+  }
+
+  void savedNetworkLoginDoesNotFollowChangedDestination_data ()
+  {
+    QTest::addColumn<QString> ("setting");
+    QTest::addColumn<QString> ("replacement");
+    QTest::newRow ("endpoint") << QString {"CATNetworkPort"} << QString {"localhost:50002"};
+    QTest::newRow ("rig") << QString {"Rig"} << other_login_rig_;
+  }
+
+  void savedNetworkLoginDoesNotFollowChangedDestination ()
+  {
+    QFETCH (QString, setting);
+    QFETCH (QString, replacement);
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("test-user");
+    ui ().network_password_line_edit->setText ("test-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    acceptWithoutOpeningRig ();
+    settings_->setValue ("Configuration/" + setting, replacement);
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QVERIFY (dialog ().gather_rig_data ().network_username.isEmpty ());
+    QVERIFY (dialog ().gather_rig_data ().network_password.isEmpty ());
+    QVERIFY (!ui ().remember_network_password_check_box->isChecked ());
   }
 
   void independentHamlibAudioSelection_data ()

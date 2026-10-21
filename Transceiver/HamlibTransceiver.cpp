@@ -72,6 +72,21 @@ namespace
     return type;
   }
 
+  bool has_network_credentials (rig_model_t model)
+  {
+    auto const * caps = rig_get_caps (model);
+    if (connection_port_type (model) != RIG_PORT_NETWORK
+        || !caps || !caps->cfgparams) return false;
+    bool username {false};
+    bool password {false};
+    for (auto param = caps->cfgparams; param->name; ++param)
+      {
+        username |= std::strcmp (param->name, "net_username") == 0;
+        password |= std::strcmp (param->name, "net_password") == 0;
+      }
+    return username && password;
+  }
+
   std::shared_ptr<HamlibStreamSession> makeStreamSession ()
   {
     return {
@@ -181,7 +196,9 @@ namespace
                                                      , RIG_MODEL_DUMMY != rig_model
                                                      && (RIG_PTT_RIG == ptt_type
                                                          || RIG_PTT_RIG_MICDATA == ptt_type)
-                                                     , RIG_PTT_RIG_MICDATA == ptt_type);
+                                                     , RIG_PTT_RIG_MICDATA == ptt_type
+                                                     , false, false
+                                                     , has_network_credentials (rig_model));
     (*rigs)[key].can_set_split_mode_ =
       rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_SPLIT_FREQ_MODE)
       || rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_SPLIT_MODE)
@@ -376,6 +393,12 @@ void HamlibTransceiver::impl::error_check (int ret_code, QString const& doing) c
 {
   if (RIG_OK != ret_code)
     {
+      if (ret_code == -RIG_ESECURITY || ret_code == RIG_ESECURITY)
+        {
+          throw error {tr ("Hamlib authentication failed while %1. Check the network "
+                           "username/password in Settings > Radio and the radio network settings.")
+                         .arg (doing)};
+        }
       CAT_ERROR ("error: " << rigerror (ret_code));
       throw error {tr ("Hamlib error: %1 while %2").arg (rigerror (ret_code)).arg (doing)};
     }
@@ -488,7 +511,6 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
       m_->set_conf ("ptt_share", "1");
     }
 
-  // do this late to allow any configuration option to be overriden
   load_user_settings ();
 }
 
@@ -606,8 +628,19 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
   // Make Icom CAT split commands less glitchy
   m_->set_conf ("no_xchg", "1");
 
-  // do this late to allow any configuration option to be overriden
   load_user_settings ();
+  if (has_network_credentials (m_->model_)
+      && (!params.network_username.isEmpty () || !params.network_password.isEmpty ()))
+    {
+      if (params.network_port.trimmed ().isEmpty ())
+        {
+          throw error {tr ("Set the network server in Settings > Radio before supplying network credentials.")};
+        }
+      // Login fields belong to the selected server, even when legacy settings name another server.
+      m_->set_conf ("rig_pathname", params.network_port.toLatin1 ().constData ());
+      m_->set_conf ("net_username", params.network_username.toUtf8 ().constData ());
+      m_->set_conf ("net_password", params.network_password.toUtf8 ().constData ());
+    }
 
 #if !HAVE_HAMLIB_STREAM_API
   if (params.hamlib_audio_rx || params.hamlib_audio_tx)

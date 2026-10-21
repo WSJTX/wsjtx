@@ -4,6 +4,13 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QHostAddress>
 #include <QMutexLocker>
 #include <QProcess>
@@ -21,6 +28,7 @@
 #include <boost/log/keywords/channel.hpp>
 
 #include <hamlib/rig.h>
+#include <hamlib/port.h>
 #include "wsjtx_config.h"
 
 #include "Audio/AudioDevice.hpp"
@@ -112,6 +120,78 @@ namespace
       0};
   }
 
+  struct NetworkCredentialRig
+  {
+    static constexpr rig_model_t model = RIG_MAKE_MODEL (RIG_DUMMY, 999);
+    static NetworkCredentialRig * active;
+    rig_caps caps {};
+    confparams options[3] {};
+    QMap<QString, QByteArray> values;
+    RIG * configured_rig {nullptr};
+    bool reject {false};
+    int registration {-RIG_EINVAL};
+    int (*initialize) (RIG *) {nullptr};
+
+    NetworkCredentialRig (bool username = true, bool password = true,
+                          rig_port_t port = RIG_PORT_NETWORK)
+    {
+      std::unique_ptr<RIG, decltype (&rig_cleanup)> dummy {rig_init (RIG_MODEL_DUMMY), rig_cleanup};
+      if (!dummy) return;
+      caps = *dummy->caps;
+      caps.rig_model = model;
+      caps.model_name = "Network credential fixture";
+      caps.mfg_name = "Unit test";
+      caps.port_type = port;
+      initialize = caps.rig_init;
+      caps.rig_init = [] (RIG * rig) -> int {
+        auto const result = active->initialize (rig);
+        if (result == RIG_OK)
+          static_cast<hamlib_port_t *> (rig_data_pointer (rig, RIG_PTRX_RIGPORT))->type.rig
+            = active->caps.port_type;
+        return result;
+      };
+      int count {0};
+      auto add = [&] (char const * name, token_t token) {
+        auto& option = options[count++];
+        option.token = token;
+        option.name = option.label = option.tooltip = name;
+        option.dflt = "";
+        option.type = RIG_CONF_STRING;
+      };
+      if (username) add ("net_username", 101);
+      if (password) add ("net_password", 102);
+      caps.cfgparams = options;
+      caps.set_conf = [] (RIG * rig, token_t token, char const * value) -> int {
+        active->configured_rig = rig;
+        if (active->reject) return -RIG_ESECURITY;
+        active->values[token == 101 ? "net_username" : "net_password"] = value;
+        return RIG_OK;
+      };
+      active = this;
+      registration = rig_register (&caps);
+    }
+
+    QByteArray endpoint () const
+    {
+      if (!configured_rig) return {};
+      char value[1024] {};
+      auto const path = rig_token_lookup (configured_rig, "rig_pathname");
+#if HAVE_HAMLIB_GET_CONF2
+      auto const result = rig_get_conf2 (configured_rig, path, value, sizeof value);
+#else
+      auto const result = rig_get_conf (configured_rig, path, value);
+#endif
+      return result == RIG_OK ? QByteArray {value} : QByteArray {};
+    }
+
+    ~NetworkCredentialRig ()
+    {
+      if (registration == RIG_OK) rig_unregister (model);
+      active = nullptr;
+    }
+  };
+  NetworkCredentialRig * NetworkCredentialRig::active {nullptr};
+
 #if HAVE_HAMLIB_STREAM_API
   struct ScriptedRx
   {
@@ -162,7 +242,173 @@ class TestHamlibAudioInput final
 {
   Q_OBJECT
 
+  QString original_application_;
+  QString original_organization_;
+  bool original_test_mode_ {false};
+  std::unique_ptr<QTemporaryDir> configuration_directory_;
+
 private slots:
+  void initTestCase ()
+  {
+    original_application_ = QCoreApplication::applicationName ();
+    original_organization_ = QCoreApplication::organizationName ();
+    original_test_mode_ = QStandardPaths::isTestModeEnabled ();
+    QStandardPaths::setTestModeEnabled (true);
+    QCoreApplication::setOrganizationName ({});
+    auto const parent = QStandardPaths::writableLocation (QStandardPaths::GenericConfigLocation);
+    QVERIFY (QDir {}.mkpath (parent));
+    configuration_directory_.reset (new QTemporaryDir {parent + "/test_hamlib_audio_input-XXXXXX"});
+    QVERIFY (configuration_directory_->isValid ());
+    QCoreApplication::setApplicationName (QFileInfo {configuration_directory_->path ()}.fileName ());
+    QCOMPARE (QStandardPaths::writableLocation (QStandardPaths::AppConfigLocation),
+              configuration_directory_->path ());
+  }
+
+  void cleanupTestCase ()
+  {
+    QCoreApplication::setApplicationName (original_application_);
+    QCoreApplication::setOrganizationName (original_organization_);
+    QStandardPaths::setTestModeEnabled (original_test_mode_);
+    configuration_directory_.reset ();
+  }
+
+  void networkCredentialsRequireBothTokens_data ()
+  {
+    QTest::addColumn<bool> ("username");
+    QTest::addColumn<bool> ("password");
+    QTest::addColumn<bool> ("network");
+    QTest::addColumn<bool> ("supported");
+    QTest::newRow ("both network tokens") << true << true << true << true;
+    QTest::newRow ("username only") << true << false << true << false;
+    QTest::newRow ("password only") << false << true << true << false;
+    QTest::newRow ("no tokens") << false << false << true << false;
+    QTest::newRow ("serial transport") << true << true << false << false;
+  }
+
+  void networkCredentialsRequireBothTokens ()
+  {
+    QFETCH (bool, username);
+    QFETCH (bool, password);
+    QFETCH (bool, network);
+    QFETCH (bool, supported);
+    NetworkCredentialRig backend {username, password,
+      network ? RIG_PORT_NETWORK : RIG_PORT_SERIAL};
+    QCOMPARE (backend.registration, RIG_OK);
+    static Transceiver::logger_type logger {boost::log::keywords::channel = "TEST"};
+    auto parameters = dummyParameters ();
+    parameters.network_port = QStringLiteral ("192.0.2.1:50001");
+    parameters.network_username = QStringLiteral ("fixture-user");
+    parameters.network_password = QStringLiteral ("  fixture-password  ");
+    HamlibTransceiver rig {&logger, NetworkCredentialRig::model, parameters};
+    QCOMPARE (backend.values.size (), supported ? 2 : 0);
+    if (supported)
+      {
+        QCOMPARE (backend.values.value ("net_username"), parameters.network_username.toUtf8 ());
+        QCOMPARE (backend.values.value ("net_password"), parameters.network_password.toUtf8 ());
+      }
+  }
+
+  void networkCredentialsOverrideLegacySettings_data ()
+  {
+    QTest::addColumn<QString> ("username");
+    QTest::addColumn<QString> ("password");
+    QTest::newRow ("legacy fallback") << QString {} << QString {};
+    QTest::newRow ("UI replaces both") << QStringLiteral ("new-user") << QStringLiteral ("  new-password  ");
+    QTest::newRow ("UI clears legacy password") << QStringLiteral ("new-user") << QString {};
+    QTest::newRow ("UI clears legacy username") << QString {} << QStringLiteral ("new-password");
+  }
+
+  void networkCredentialsOverrideLegacySettings ()
+  {
+    QFETCH (QString, username);
+    QFETCH (QString, password);
+    auto const application = QCoreApplication::applicationName ();
+    auto const organization = QCoreApplication::organizationName ();
+    auto const testMode = QStandardPaths::isTestModeEnabled ();
+    auto restore = qScopeGuard ([=] {
+      QCoreApplication::setApplicationName (application);
+      QCoreApplication::setOrganizationName (organization);
+      QStandardPaths::setTestModeEnabled (testMode);
+    });
+    QStandardPaths::setTestModeEnabled (true);
+    QCoreApplication::setOrganizationName ({});
+    auto const parent = QStandardPaths::writableLocation (QStandardPaths::GenericConfigLocation);
+    QVERIFY (QDir {}.mkpath (parent));
+    QTemporaryDir directory {parent + "/test_network_credentials-XXXXXX"};
+    QVERIFY (directory.isValid ());
+    QCoreApplication::setApplicationName (QFileInfo {directory.path ()}.fileName ());
+    QCOMPARE (QStandardPaths::writableLocation (QStandardPaths::AppConfigLocation), directory.path ());
+    QFile settings {directory.filePath ("hamlib_settings.json")};
+    QVERIFY (settings.open (QFile::WriteOnly));
+    QJsonObject credentials {{"net_username", "legacy-user"}, {"net_password", " legacy-password "},
+                             {"rig_pathname", "192.0.2.2:50001"}};
+    auto const json = QJsonDocument {QJsonObject {{"config", credentials}}}.toJson ();
+    QCOMPARE (settings.write (json), qint64 (json.size ()));
+    settings.close ();
+
+    NetworkCredentialRig backend;
+    QCOMPARE (backend.registration, RIG_OK);
+    static Transceiver::logger_type logger {boost::log::keywords::channel = "TEST"};
+    auto parameters = dummyParameters ();
+    parameters.network_port = QStringLiteral ("192.0.2.1:50001");
+    parameters.network_username = username;
+    parameters.network_password = password;
+    HamlibTransceiver rig {&logger, NetworkCredentialRig::model, parameters};
+    bool const fallback = username.isEmpty () && password.isEmpty ();
+    QCOMPARE (backend.endpoint (), fallback ? QByteArray {"192.0.2.2:50001"} : QByteArray {"192.0.2.1:50001"});
+    QCOMPARE (backend.values.value ("net_username"), fallback ? QByteArray {"legacy-user"} : username.toUtf8 ());
+    QCOMPARE (backend.values.value ("net_password"), fallback ? QByteArray {" legacy-password "} : password.toUtf8 ());
+  }
+
+  void networkCredentialsRequireAnExplicitEndpoint ()
+  {
+    NetworkCredentialRig backend;
+    QCOMPARE (backend.registration, RIG_OK);
+    static Transceiver::logger_type logger {boost::log::keywords::channel = "TEST"};
+    auto parameters = dummyParameters ();
+    parameters.network_port = QStringLiteral ("  ");
+    parameters.network_username = QStringLiteral ("fixture-user");
+    QString failure;
+    try { HamlibTransceiver rig {&logger, NetworkCredentialRig::model, parameters}; }
+    catch (std::exception const& error) { failure = QString::fromUtf8 (error.what ()); }
+    QVERIFY (failure.contains ("network server in Settings > Radio"));
+    QVERIFY (backend.values.isEmpty ());
+  }
+
+  void networkCredentialChangesRequireReconnection ()
+  {
+    auto original = dummyParameters ();
+    auto changed = original;
+    QVERIFY (original == changed);
+    changed.network_username = QStringLiteral ("fixture-user");
+    QVERIFY (original != changed);
+    original = changed;
+    changed.network_password = QStringLiteral ("fixture-password");
+    QVERIFY (original != changed);
+    original = changed;
+    changed.network_password += QLatin1Char (' ');
+    QVERIFY (original != changed);
+  }
+
+  void networkAuthenticationFailurePointsToRadioSettings ()
+  {
+    NetworkCredentialRig backend;
+    QCOMPARE (backend.registration, RIG_OK);
+    backend.reject = true;
+    static Transceiver::logger_type logger {boost::log::keywords::channel = "TEST"};
+    auto parameters = dummyParameters ();
+    parameters.network_port = QStringLiteral ("192.0.2.1:50001");
+    parameters.network_username = QStringLiteral ("fixture-user");
+    parameters.network_password = QStringLiteral ("fixture-password");
+    QString failure;
+    try { HamlibTransceiver rig {&logger, NetworkCredentialRig::model, parameters}; }
+    catch (std::exception const& error) { failure = QString::fromUtf8 (error.what ()); }
+    QVERIFY (failure.contains ("Settings > Radio"));
+    QVERIFY (failure.contains ("radio network settings"));
+    QVERIFY (!failure.contains (parameters.network_username));
+    QVERIFY (!failure.contains (parameters.network_password));
+  }
+
   void startWaitsForResume ()
   {
     auto session = std::make_shared<HamlibStreamSession> ();
@@ -196,6 +442,9 @@ private slots:
               TransceiverFactory::Capabilities::serial);
     QCOMPARE (registry.value (QStringLiteral ("None")).port_type_,
               TransceiverFactory::Capabilities::none);
+    QVERIFY (network->has_network_credentials_);
+    QVERIFY (!registry.value (QStringLiteral ("Icom IC-9700")).has_network_credentials_);
+    QVERIFY (!registry.value (QStringLiteral ("None")).has_network_credentials_);
     // Construction configures Hamlib but must not contact or key a radio.
     auto parameters = netrigctlParameters (QStringLiteral ("192.0.2.1:50001"));
     HamlibTransceiver rig {&logger, network->model_number_, parameters};

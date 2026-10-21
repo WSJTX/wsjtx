@@ -154,6 +154,8 @@ private Q_SLOTS:
   void interfaceSelectorsHaveLabelsAndRemainReachable ();
   void windowSizeIsBoundedByAvailableGeometry ();
   void framePositionIsBoundedByAvailableGeometry ();
+  void networkLoginControlsRemainReachable_data ();
+  void networkLoginControlsRemainReachable ();
   void compactControlsKeepNaturalGeometry_data ();
   void compactControlsKeepNaturalGeometry ();
   void constrainedDialogKeepsNavigationAndActionsReachable_data ();
@@ -323,6 +325,54 @@ void TestConfigurationDialogLayout::framePositionIsBoundedByAvailableGeometry ()
             available.topLeft ());
   QCOMPARE (SettingsDialogLayout::boundedFramePosition ({-900, 200, 1250, 900}, available),
             available.topLeft ());
+}
+
+void TestConfigurationDialogLayout::networkLoginControlsRemainReachable_data ()
+{
+  QTest::addColumn<int> ("font_delta");
+  QTest::addColumn<QSize> ("dialog_size");
+  for (auto font_delta : {0, 4})
+    {
+      QTest::newRow (qPrintable (QString {"preferred-font-%1"}.arg (font_delta)))
+        << font_delta << QSize {700, 650};
+      QTest::newRow (qPrintable (QString {"constrained-font-%1"}.arg (font_delta)))
+        << font_delta << QSize {683, 439};
+    }
+}
+
+void TestConfigurationDialogLayout::networkLoginControlsRemainReachable ()
+{
+  QFETCH (int, font_delta);
+  QFETCH (QSize, dialog_size);
+  DialogFixture fixture {font_delta};
+  auto& ui = fixture.ui;
+  auto& dialog = fixture.dialog;
+  ui.configuration_tabs->setCurrentWidget (ui.radio_tab);
+  ui.network_credentials_group_box->setVisible (true);
+  showDialog (dialog, dialog_size);
+  auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.radio_tab);
+  QVERIFY (scroll_area);
+  QVERIFY (isFullyInside (ui.network_credentials_group_box, ui.CAT_control_group_box));
+  QCOMPARE (ui.network_username_label->buddy (), ui.network_username_line_edit);
+  QCOMPARE (ui.network_password_label->buddy (), ui.network_password_line_edit);
+  QCOMPARE (ui.network_password_line_edit->echoMode (), QLineEdit::Password);
+  QVERIFY (!ui.remember_network_password_check_box->isChecked ());
+  for (auto * control : QList<QWidget *> {ui.network_username_line_edit,
+                                          ui.network_password_line_edit,
+                                          ui.remember_network_password_check_box})
+    {
+      QVERIFY (!control->accessibleName ().isEmpty ());
+      QVERIFY (isFullyInside (control, ui.network_credentials_group_box));
+      auto const reveal_control = [&] {
+        auto const bounds = geometryIn (control, scroll_area->widget ());
+        scroll_area->ensureVisible (bounds.center ().x (), bounds.center ().y (),
+                                   bounds.width () / 2 + 1, bounds.height () / 2 + 1);
+        settleLayouts ();
+        return isFullyVisible (control, scroll_area);
+      };
+      QTRY_VERIFY2 (reveal_control (), qPrintable (
+        control->objectName () + ' ' + scrollDiagnostics (ui.radio_tab, dialog, scroll_area)));
+    }
 }
 
 void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry_data ()
