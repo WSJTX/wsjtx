@@ -25,9 +25,9 @@ Detector::Detector (unsigned frameRate, double periodLengthInSeconds,
   , m_frameRate (frameRate)
   , m_period (periodLengthInSeconds)
   , m_downSampleFactor (downSampleFactor)
+  , m_inputRateSupported (true)
   , m_samplesPerFFT {max_buffer_size}
-  , m_buffer ((downSampleFactor > 1) ?
-              new short [max_buffer_size * downSampleFactor] : nullptr)
+  , m_buffer (new short [max_buffer_size * std::max (4u, downSampleFactor)])
   , m_bufferPos (0)
 {
   (void)m_frameRate;            // quell compiler warning
@@ -160,6 +160,15 @@ void Detector::endContinuousReception (JttyReceiveReason reason)
 void Detector::setStreamDescriptor (AudioStreamDescriptor descriptor)
 {
   endContinuousReception (JttyReceiveReason::SourceChanged);
+  auto const previousFactor = m_downSampleFactor;
+  m_inputRateSupported = !descriptor.isValid () || descriptor.sample_rate_hz == 12000
+    || descriptor.sample_rate_hz == 48000;
+  if (descriptor.isValid ())
+    {
+      if (descriptor.sample_rate_hz == 12000) m_downSampleFactor = 1;
+      else if (descriptor.sample_rate_hz == 48000) m_downSampleFactor = 4;
+    }
+  if (m_downSampleFactor != previousFactor) m_downsampleState.fill (0);
   m_stream_clock.setDescriptor (descriptor);
   m_last_period_offset_ms = -1;
   clear ();
@@ -227,6 +236,7 @@ void Detector::resetPeriodBuffer ()
 
 qint64 Detector::writeData (char const * data, qint64 maxSize)
 {
+  if (!m_inputRateSupported) return -1;
   auto const bytes_per_frame = static_cast<qint64> (bytesPerFrame ());
   Q_ASSERT (!(maxSize % bytes_per_frame));
   qint64 const frames_received = maxSize / bytes_per_frame;

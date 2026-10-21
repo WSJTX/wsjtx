@@ -63,6 +63,7 @@ private:
   unsigned m_frameRate;
   double   m_period;
   unsigned m_downSampleFactor;
+  bool m_inputRateSupported;
   qint32 m_samplesPerFFT;	// after any down sampling
   AudioStreamClock m_stream_clock;
   ReceiveAudioProducer m_receiveAudioProducer;

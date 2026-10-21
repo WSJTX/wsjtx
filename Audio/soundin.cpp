@@ -143,12 +143,13 @@ void SoundInput::start(QAudioDeviceInfo const& device, int framesPerBuffer, Audi
     }
   if (m_sink->initialize (QIODevice::WriteOnly, channel))
     {
+      publishStreamDescriptor ();
       m_stream->start (sink);
       auto const stream_ok = checkStream ();
       cummulative_lost_usec_ = -1;
-      if (stream_ok)
+      if (!stream_ok)
         {
-          publishStreamDescriptor ();
+          clearStreamDescriptor ();
         }
 //      LOG_DEBUG ("Selected buffer size (bytes): " << m_stream->bufferSize () << " period size: " << m_stream->periodSize ());
     }

@@ -532,6 +532,100 @@ private Q_SLOTS:
     QVERIFY (event.session != session);
   }
 
+  void detectorTracksInputRateAcrossSources ()
+  {
+    Detector constructorOnly {12000, 15.0, 2};
+    constructorOnly.setBlockSize (16);
+    QVERIFY (constructorOnly.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    QVERIFY (writeSamples (constructorOnly, 1, patternA));
+    constructorOnly.setStreamDescriptor ({});
+    QVERIFY (writeSamples (constructorOnly, 1, patternA));
+
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (16);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    ReceiveAudio received;
+    connect (&detector, &Detector::audioBlock, this,
+             [&] (ReceiveAudio audio) { received = std::move (audio); });
+    auto inputDescriptor = descriptor (false);
+    std::vector<short> input (64, patternA), expected (16);
+    std::array<float, 49> filter {};
+    qint32 inputFrames = 64, outputFrames = 0;
+    fil4_state_ (input.data (), &inputFrames, expected.data (), &outputFrames, filter.data ());
+
+    for (int rate : {48000, 12000, 48000})
+      {
+        inputDescriptor.sample_rate_hz = rate;
+        detector.setStreamDescriptor (inputDescriptor);
+        received.reset ();
+        QVERIFY (writeSamples (detector, rate == 48000 ? 64 : 16, patternA));
+        QVERIFY (received);
+        QCOMPARE (received->end (), qint64 {16});
+        auto const& samples = received->samples;
+        QVERIFY (std::equal (samples.begin (), samples.begin () + 16,
+                            rate == 48000 ? expected.begin () : input.begin ()));
+        QVERIFY (writeSamples (detector, 7, patternB));
+      }
+    fil4_state_ (input.data (), &inputFrames, expected.data (), &outputFrames, filter.data ());
+    detector.setStreamDescriptor (inputDescriptor);
+    received.reset ();
+    QVERIFY (writeSamples (detector, 64, patternA));
+    QVERIFY (received);
+    QVERIFY (std::equal (received->samples.begin (), received->samples.begin () + 16,
+                        expected.begin ()));
+
+    inputDescriptor.sample_rate_hz = 44100;
+    detector.setStreamDescriptor (inputDescriptor);
+    short sample = patternA;
+    QCOMPARE (detector.write (reinterpret_cast<char const *> (&sample), sizeof sample), qint64 {-1});
+    detector.setStreamDescriptor ({});
+    QVERIFY (writeSamples (detector, 1, patternB));
+    inputDescriptor.sample_rate_hz = 12000;
+    detector.setStreamDescriptor (inputDescriptor);
+    QVERIFY (writeSamples (detector, 16, patternB));
+  }
+
+  void continuousRateChangeFlushesOldGeometry ()
+  {
+    Detector detector {12000, 180.0, 1};
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setReceivePolicy (ReceivePolicy::ContinuousJtty);
+    JttyReceiveMailboxPtr mailbox;
+    connect (&detector, &Detector::continuousAudioAvailable, this,
+             [&] (JttyReceiveMailboxPtr value) { mailbox = value; });
+    auto inputDescriptor = descriptor (false);
+    inputDescriptor.sample_rate_hz = 48000;
+    detector.setStreamDescriptor (inputDescriptor);
+    QVERIFY (writeSamples (detector, 103, patternA));
+    inputDescriptor.sample_rate_hz = 12000;
+    detector.setStreamDescriptor (inputDescriptor);
+    QVERIFY (mailbox);
+    JttyReceiveEvent event;
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::Begin);
+    auto const oldSession = event.session;
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::Samples);
+    QCOMPARE (event.samples.size (), std::size_t {25});
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::End);
+    QCOMPARE (event.reason, JttyReceiveReason::SourceChanged);
+    QVERIFY (!mailbox->take (event));
+    QVERIFY (writeSamples (detector, 3, patternB));
+    detector.finishInput ();
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::Begin);
+    QVERIFY (event.session != oldSession);
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::Samples);
+    QCOMPARE (event.samples.size (), std::size_t {3});
+    QVERIFY (std::all_of (event.samples.begin (), event.samples.end (),
+                         [] (short sample) { return sample == patternB; }));
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::End);
+    QVERIFY (!mailbox->take (event));
+  }
+
   void downsamplersRetainIndependentHistory ()
   {
     std::array<float, 49> firstState {}, secondState {}, referenceState {};
