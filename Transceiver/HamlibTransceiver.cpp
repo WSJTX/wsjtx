@@ -573,7 +573,6 @@ void HamlibTransceiver::load_user_settings ()
               throw error {tr ("Hamlib settings file error: %1 at character offset %2")
                              .arg (status.errorString ()).arg (status.offset)};
             }
-          qDebug () << "Hamlib settings JSON:" << settings_doc.toJson ();
           if (!settings_doc.isObject ())
             {
               throw error {tr ("Hamlib settings file error: top level must be a JSON object")};
