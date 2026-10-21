@@ -94,6 +94,10 @@
 #include "Audio/soundin.h"
 #include "Audio/AudioInputSource.hpp"
 #include "Audio/RxAudioBufferPolicy.hpp"
+#include "Audio/AudioSourceRouter.hpp"
+#include "Audio/SoundOutputRouter.hpp"
+#include "Audio/HamlibAudioOutput.hpp"
+#include "Transceiver/HamlibStreamSession.hpp"
 #include "Modulator/Modulator.hpp"
 #include "Detector/Detector.hpp"
 #include "DecDataMutex.hpp"
@@ -549,11 +553,13 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_FFTSize {6192 / 2},         // conservative value to avoid buffer overruns
   m_soundInput {audio_input_source
                 ? audio_input_source.release ()
-                : static_cast<AudioInputSource *> (new SoundInput)},
+                : static_cast<AudioInputSource *> (new AudioSourceRouter)},
+  m_audioRouter {qobject_cast<AudioSourceRouter *> (m_soundInput)},
   m_modulator {new Modulator {TX_SAMPLE_RATE, NTMAX}},
   m_jttyTxQueue {new TxAudioQueue},
   m_jttyTxStream {new JttyTxStream {*m_jttyTxQueue}},
-  m_soundOutput {sound_output ? sound_output.release () : new SoundOutput},
+  m_soundOutput {sound_output ? sound_output.release () : new SoundOutputRouter},
+  m_outputRouter {qobject_cast<SoundOutputRouter *> (m_soundOutput)},
   m_tx_audio_buffer_frames {0},
   m_msErase {0},
   m_secBandChanged {0},
@@ -830,12 +836,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   buffer_size = env.value ("WSJT_TX_AUDIO_BUFFER_FRAMES", "0").toInt (&ok);
   m_tx_audio_buffer_frames = ok && buffer_size ? buffer_size : default_tx_audio_buffer_frames;
 
-  // hook up sound output stream slots & signals and disposal
-  connect (this, &MainWindow::initializeAudioOutputStream, m_soundOutput, &AudioOutputSink::setFormat);
-  connect (m_soundOutput, &AudioOutputSink::error, this, &MainWindow::showSoundOutError);
-  // connect (m_soundOutput, &AudioOutputSink::status, this, &MainWindow::showStatusMessage);
-  connect (this, &MainWindow::outAttenuationChanged, m_soundOutput, &AudioOutputSink::setAttenuation);
-  connect (&m_audioThread, &QThread::finished, m_soundOutput, &QObject::deleteLater);
+  connectAudioOutput ();
 
   // hook up Modulator slots and disposal
   connect (this, &MainWindow::transmitFrequency, m_modulator, &Modulator::setFrequency);
@@ -845,6 +846,23 @@ MainWindow::MainWindow(QDir const& temp_directory,
            Qt::QueuedConnection);
   connect (m_modulator, &Modulator::txSourceCommitted,
            this, &MainWindow::recordTxSourceCommit, Qt::QueuedConnection);
+  connect (m_modulator, &Modulator::startDeferred, this,
+           [this] (qint64 session, qint64 generation) {
+             if (session != m_txEvidenceSession.value ()
+                 || session != m_txEvidenceSourceSession.value ()
+                 || generation != m_txEvidenceGeneration.value ()) return;
+             m_tx_when_ready = false;
+             ptt1Timer.stop ();
+             m_restart = false;
+             noteTxStopReason (TxEvidence::TxStopReason::Error);
+             stopTx ();
+           }, Qt::QueuedConnection);
+  connect (m_modulator, &Modulator::startFailed, this,
+           [this] (qint64 session, qint64 generation, QString const& message) {
+             showSoundOutError ({{TxEvidence::TxSessionId {session},
+                                  TxEvidence::TxGeneration {generation}},
+                                 TxEvidence::TxBackendError::Open, message});
+           }, Qt::QueuedConnection);
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
   connect (m_modulator, &Modulator::constrainedStartDecided,
            this, [this] (qint64 sessionId, qint64 generation,
@@ -867,8 +885,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
                sessionId, generation, windowOpenMs, accepted, actualStartMs);
            }, Qt::QueuedConnection);
 #endif
-  connect (m_soundOutput, &AudioOutputSink::rawTxPlayoutSnapshot,
-           this, &MainWindow::recordRawTxPlayout, Qt::QueuedConnection);
   connect (&m_audioThread, &QThread::finished, m_modulator, &QObject::deleteLater);
 
   // hook up the JTTY async transmit stream slots and disposal
@@ -910,7 +926,24 @@ MainWindow::MainWindow(QDir const& temp_directory,
     {
       connect(m_soundInput, &AudioInputSource::error, this, &MainWindow::showSoundInError);
     }
-  connect(m_soundInput, &AudioInputSource::error, &m_config, &Configuration::invalidate_audio_input_device);
+  if (m_audioRouter)
+    {
+      // Only the sound card's errors mean the configured device is gone. A
+      // network source's error is a network fault and must not clear the
+      // sound-card selection the operator would fall back to.
+      connect (m_audioRouter, &AudioSourceRouter::deviceError,
+               &m_config, &Configuration::invalidate_audio_input_device);
+      connect (&m_config, &Configuration::hamlib_stream_session_changed,
+               m_audioRouter, &AudioSourceRouter::setHamlibSession);
+      connect (&m_config, &Configuration::hamlib_audio_rx_attenuation_changed,
+               m_audioRouter, &AudioSourceRouter::setHamlibAttenuationDb);
+      m_audioRouter->setHamlibSession (m_config.hamlib_stream_session ());
+      m_audioRouter->setHamlibAttenuationDb (m_config.hamlib_audio_rx_attenuation_db ());
+    }
+  else
+    {
+      connect(m_soundInput, &AudioInputSource::error, &m_config, &Configuration::invalidate_audio_input_device);
+    }
   // connect(m_soundInput, &AudioInputSource::status, this, &MainWindow::showStatusMessage);
   connect (&m_audioThread, &QThread::finished, m_soundInput, &QObject::deleteLater);
 
@@ -1743,8 +1776,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
   {
     PerformanceTrace::Phase audio_start {m_startup_trace_run, "audio.start_request"};
     if (!m_tci_audio) {
+      applyAudioSourceSelection ();
       startSoundcardInputStream ();
-      if (!m_config.audio_output_device ().isNull ())
+      if (m_config.hamlib_audio_tx () || !m_config.audio_output_device ().isNull ())
         {
           Q_EMIT initializeAudioOutputStream (m_config.audio_output_device ()
                                               , AudioDevice::Mono == m_config.audio_output_channel () ? 1 : 2
@@ -1933,6 +1967,30 @@ MainWindow::MainWindow(QDir const& temp_directory,
 // this must be the last statement of constructor
   runtime_initialize.finish ();
   if (!m_valid) throw std::runtime_error {"Fatal initialization exception"};
+}
+
+void MainWindow::connectAudioOutput ()
+{
+  // hook up sound output stream slots & signals and disposal
+  connect (this, &MainWindow::initializeAudioOutputStream, m_soundOutput, &AudioOutputSink::setFormat);
+  auto * sink = m_soundOutput;
+  SoundOutputRouter::connectOutputFaults (
+    sink, this,
+    [this] (TxEvidence::TxOutputError const& fault) {invalidateSoundOutDevice (fault);},
+    [this] (TxEvidence::TxOutputError const& fault) {showSoundOutError (fault);});
+  if (auto * network = m_outputRouter ? m_outputRouter->hamlib () : nullptr)
+    {
+      connect (&m_config, &Configuration::hamlib_stream_session_changed,
+               network, &HamlibAudioOutput::setSession);
+      auto session = m_config.hamlib_stream_session ();
+      QMetaObject::invokeMethod (network, [network, session] { network->setSession (session); }, Qt::QueuedConnection);
+    }
+  // connect (m_soundOutput, &AudioOutputSink::status, this, &MainWindow::showStatusMessage);
+  connect (this, &MainWindow::outAttenuationChanged, m_soundOutput, &AudioOutputSink::setAttenuation);
+  connect (&m_audioThread, &QThread::finished, m_soundOutput, &QObject::deleteLater);
+
+  connect (m_soundOutput, &AudioOutputSink::rawTxPlayoutSnapshot,
+           this, &MainWindow::recordRawTxPlayout, Qt::QueuedConnection);
 }
 
 void MainWindow::handle_leavingSettings ()
@@ -3403,6 +3461,10 @@ void MainWindow::showQSYMessage(QString message)
 
 void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settings dialog)
 {
+  if ((m_hamlibTxActive || m_networkTxDrainPending
+       || (m_tx_when_ready && m_config.hamlib_audio_tx ()))
+      && (m_transmitting || g_iptt == 1 || m_tx_when_ready || m_networkTxDrainPending))
+    requestTxStop (TxEvidence::TxStopReason::UserHalt);
   inSettings = true;
 
   m_config.read_CALL3_version();
@@ -3411,6 +3473,8 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
   auto my_grid = m_config.my_grid ();
   SpecOp nContest0=m_specOp;
   auto psk_on = m_config.spot_to_psk_reporter ();
+  auto const previous_hamlib_rx = m_config.hamlib_audio_rx ();
+  auto const previous_hamlib_tx = m_config.hamlib_audio_tx ();
   if (QDialog::Accepted == m_config.exec ()) {
     cancelPendingFt8Decode ("settings changed");
     updateJttySentExchange ();  // the contest exchange may have changed
@@ -3437,7 +3501,9 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
       }
 
     bool const next_tci_audio = m_config.tci_audio () && m_config.is_tci ();
-    bool const receive_source_changed = next_tci_audio != m_tci_audio;
+    bool const network_rx_changed = previous_hamlib_rx != m_config.hamlib_audio_rx ();
+    bool const network_tx_changed = previous_hamlib_tx != m_config.hamlib_audio_tx ();
+    bool const receive_source_changed = next_tci_audio != m_tci_audio || network_rx_changed;
     bool was_monitoring = m_monitoring;
     if (m_monitoring && (receive_source_changed || m_config.restart_tci ()
                          || !next_tci_audio))
@@ -3451,12 +3517,14 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
         m_receiveConsumer.invalidate ();
         m_receiveQueue.clear ();
       }
+    applyAudioSourceSelection ();
     if (!m_tci_audio) {
       if(receive_source_changed || m_config.restart_audio_input ()) {
         startSoundcardInputStream ();
       }
 
-      if(m_config.restart_audio_output () && !m_config.audio_output_device ().isNull ()) {
+      if ((network_tx_changed || m_config.restart_audio_output ())
+          && (m_config.hamlib_audio_tx () || !m_config.audio_output_device ().isNull ())) {
         Q_EMIT initializeAudioOutputStream (m_config.audio_output_device ()
                                             , AudioDevice::Mono == m_config.audio_output_channel () ? 1 : 2
                                             , m_tx_audio_buffer_frames);
@@ -3611,6 +3679,23 @@ void MainWindow::monitor (bool state)
   if (!state) cancelPendingFt8Decode ("monitoring stopped");
   if (leavingDiskData) updateDecodeControls ();
   check_button_color();
+}
+
+void MainWindow::applyAudioSourceSelection ()
+{
+  if (m_audioRouter)
+    {
+      auto const source = m_config.hamlib_audio_rx () && !m_tci_audio
+        ? AudioSourceRouter::Source::Hamlib : AudioSourceRouter::Source::Device;
+      m_config.set_hamlib_audio_rx_active (source == AudioSourceRouter::Source::Hamlib);
+      m_audioRouter->selectSource (source);
+    }
+  if (m_outputRouter)
+    {
+      m_outputRouter->selectSink (m_config.hamlib_audio_tx () && !m_tci_audio
+                                  ? SoundOutputRouter::Sink::Hamlib
+                                  : SoundOutputRouter::Sink::Device);
+    }
 }
 
 void MainWindow::on_actionAbout_triggered()                  //Display "About"
@@ -8218,6 +8303,12 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
   int nsec=ms/1000;
   double tsec=0.001*ms;
   double t2p=fmod(tsec,2*m_TRperiod);
+  bool const scheduledNetworkTx = m_config.hamlib_audio_tx () && !m_tune
+    && (m_mode == "FT4" || (m_mode == "FT8"
+        && !(m_config.superFox () && m_specOp == SpecOp::FOX)));
+  auto const networkStart = network_tx_start_plan (
+    nowUtc.toMSecsSinceEpoch (), qRound64 (1000. * m_TRperiod), m_txFirst,
+    m_mode == "FT4" ? 300 : 500, m_networkTxLastAttemptedSlotMs);
   m_s6=fmod(tsec,6.0);
   int nseq = fmod(double(nsec),m_TRperiod);
   m_tRemaining=m_TRperiod - fmod(tsec,m_TRperiod);
@@ -8245,6 +8336,14 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     }
   }
   if(m_tune) m_bTxTime=true;                 //"Tune" takes precedence
+  bool const networkBeaconSlotAllowed = m_mode != "FT8"
+    || !ui->tx5->currentText ().contains ("/B ")
+    || networkStart.slot_start_ms % 60000 < 30000;
+  if (scheduledNetworkTx && networkBeaconSlotAllowed
+      && nowUtc.toMSecsSinceEpoch () < networkStart.slot_start_ms
+      && (networkStart.preparation_window_open
+          || m_networkTxAudioStartMs == networkStart.audio_start_ms))
+    m_bTxTime = true;
 
   bool const nominalTransmitPeriod = m_txFirst ? t2p < m_TRperiod : t2p >= m_TRperiod;
   auto const periodStart = qt_truncate_date_time_to(nowUtc, qRound(m_TRperiod * 1000.0));
@@ -8318,12 +8417,17 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     int msgLength=txMsg.trimmed().length();
     if(should_stop_for_missing_tx_payload (m_mode, msgLength, m_tune)) on_stopTxButton_clicked();
 
-    bool const startTransmit = g_iptt == 0 && m_config.radio_mode_ready ()
-      && can_start_transmit (m_mode, m_bTxTime, fTR, msgLength, m_tune);
+    bool const startWindowOpen = !scheduledNetworkTx || networkStart.preparation_window_open;
+    bool const startTransmit = g_iptt == 0 && m_config.radio_mode_ready () && startWindowOpen
+      && can_start_transmit (m_mode, m_bTxTime, scheduledNetworkTx ? 0. : fTR, msgLength, m_tune);
     if (startTransmit && m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall
         && m_waitCallTransmissionsRemaining == 0) {
       stopWCTimeout ();
     } else if (startTransmit) {
+      m_networkTxAudioStartMs = scheduledNetworkTx ? networkStart.audio_start_ms : -1;
+      m_networkTxLatestStartMs = scheduledNetworkTx ? networkStart.latest_start_ms : -1;
+      if (scheduledNetworkTx)
+        m_networkTxLastAttemptedSlotMs = networkStart.slot_start_ms;
       setBestSPArmed (false);
       //### Allow late starts
       icw[0]=m_ncw;
@@ -8636,6 +8740,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
         {
           beginTxEvidenceSession ();
         }
+      m_hamlibTxActive = m_outputRouter && !m_tci_audio && m_config.hamlib_audio_tx ();
       m_config.transceiver_ptt (true);
       m_tx_when_ready = true;
       if (m_tx_inhibited) startTxAudioAfterPttDelay ();
@@ -9297,6 +9402,7 @@ void MainWindow::noteTxModeChange (QString const& mode)
 void MainWindow::updateModeControlLock ()
 {
   bool enabled = !m_modeLocked && !m_transmitting
+    && !m_networkTxDrainPending
     && !m_jttyTxLifecycle.active () && m_jttyTransmitQueue.empty ();
 #ifdef WIN32
   enabled = enabled && !m_mmttyHandoff.active ();
@@ -9313,7 +9419,8 @@ void MainWindow::updateModeControlLock ()
 int MainWindow::txStopTailMs (bool tciAudio) const
 {
   return TxEvidence::TxPlaybackDiagnostics::decisionFor (
-    m_pendingTxStopReason, tciAudio || m_jttyTxLifecycle.active ()).tail_ms;
+    m_pendingTxStopReason,
+    tciAudio || m_hamlibTxActive || m_jttyTxLifecycle.active ()).tail_ms;
 }
 
 void MainWindow::stopTxEvidence (int tailMs)
@@ -9357,6 +9464,10 @@ void MainWindow::captureJttyTxEvidenceTotals (qint64 servedSamples,
 
 void MainWindow::stopTx()
 {
+  m_networkTxAudioStartMs = -1;
+  m_networkTxLatestStartMs = -1;
+  bool const networkNormalEnd = m_hamlibTxActive
+    && m_pendingTxStopReason == TxEvidence::TxStopReason::NormalEnd;
   auto const jttyStop = m_jttyTxLifecycle.beginStop ();
   bool const jttyTx = bool (jttyStop);
 #ifdef WIN32
@@ -9368,7 +9479,9 @@ void MainWindow::stopTx()
   int const stopTxDelayMs = txStopTailMs (tciAudio);
   if (jttyTx) {
     m_delayedJttyStopContext = *jttyStop;
-    interruptJttyTx();
+    if (networkNormalEnd)
+      m_jttyAutoAdvanceIdleTimer.stop ();
+    else interruptJttyTx ();
   } else if (!m_jttyTransmitQueue.empty ()) {
     auto const cancelled = m_jttyTransmitQueue.cancel ();
     for (auto requestId : cancelled) {
@@ -9380,8 +9493,14 @@ void MainWindow::stopTx()
   }
   if (tciAudio) Q_EMIT m_config.transceiver_modulator_stop();
   else Q_EMIT endTransmitMessage ();
+  m_networkTxDrainPending = networkNormalEnd;
+  auto const networkDrainEpoch = ++m_networkTxDrainEpoch;
+  if (m_hamlibTxActive && !networkNormalEnd)
+    QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::reset, Qt::QueuedConnection);
   if (jttyTx && !tciAudio) {
-    Q_EMIT endJttyStream ();
+    if (networkNormalEnd)
+      QMetaObject::invokeMethod (m_jttyTxStream, &JttyTxStream::finish, Qt::QueuedConnection);
+    else Q_EMIT endJttyStream ();
   }
   if (jttyTx) {
     m_jttyTxWatchdog.stop ();
@@ -9402,14 +9521,44 @@ void MainWindow::stopTx()
       tx_status_label.setAccessibleDescription ({});
     }
   }
-  if (tciAudio) {
+  if (networkNormalEnd) {
+    ptt0Timer.stop ();
+    auto * sink = m_soundOutput;
+    QMetaObject::invokeMethod (sink, [this, sink, networkDrainEpoch] {
+      if (sink->isIdle ())
+        QMetaObject::invokeMethod (this, [this, networkDrainEpoch] {
+          completeNetworkTxDrain (networkDrainEpoch);
+        }, Qt::QueuedConnection);
+      else
+        {
+          auto connection = std::make_shared<QMetaObject::Connection> ();
+          *connection = connect (sink, &AudioOutputSink::audioOutputIdle, this,
+            [this, connection, networkDrainEpoch] {
+              disconnect (*connection);
+              completeNetworkTxDrain (networkDrainEpoch);
+            }, Qt::QueuedConnection);
+        }
+    }, Qt::QueuedConnection);
+    QTimer::singleShot (3000, this, [this, networkDrainEpoch] {
+      if (m_networkTxDrainPending && networkDrainEpoch == m_networkTxDrainEpoch)
+        {
+          m_networkTxDrainPending = false;
+          updateModeControlLock ();
+          QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::reset, Qt::QueuedConnection);
+          requestTxStop (TxEvidence::TxStopReason::Error);
+          stopTx2 ();
+          stopTxEvidence (0);
+          showSoundOutMessage (tr ("Hamlib network audio did not finish its transmit tail."));
+        }
+    });
+  } else if (tciAudio) {
     ptt0Timer.start(stopTxDelayMs);
   } else {
     ptt0Timer.start(stopTxDelayMs);
     monitor (true);
     statusUpdate ();
   }
-  stopTxEvidence (stopTxDelayMs);
+  if (!networkNormalEnd) stopTxEvidence (stopTxDelayMs);
 #ifdef WIN32
   if (abnormalJttyStop && !m_preserveMmttyOutputDuringStop) {
     finalizeMmttyExternalAbort ();
@@ -9417,8 +9566,20 @@ void MainWindow::stopTx()
 #endif
 }
 
+void MainWindow::completeNetworkTxDrain (quint64 epoch)
+{
+  if (!m_networkTxDrainPending || epoch != m_networkTxDrainEpoch) return;
+  m_networkTxDrainPending = false;
+  updateModeControlLock ();
+  stopTxEvidence (0);
+  ptt0Timer.start (0);
+  monitor (true);
+  statusUpdate ();
+}
+
 void MainWindow::stopTx2()
 {
+  m_hamlibTxActive = false;
   // Preserve the originating plan IDs for delayed PTT-off completion; the live
   // mode may no longer be the mode that started Tx or Tune.
   auto const beaconTxPlanId = m_beaconTxController.txPlanId ();
@@ -9484,7 +9645,7 @@ void MainWindow::startSoundcardInputStream ()
 // interrupted.
 void MainWindow::applyRxAudioBufferSize ()
 {
-  if (m_tci_audio || m_closing) return;
+  if (m_tci_audio || m_config.hamlib_audio_rx () || m_closing) return;
   if (rxAudioBufferFrames () == m_rx_audio_buffer_frames_active)
     {
       m_rx_audio_buffer_restart_pending = false;
@@ -12829,6 +12990,8 @@ void MainWindow::handle_transceiver_failure (QString const& reason)
 {
   if (m_operatingFrequency.recoveryRequired ()) m_first_error = false;
   noteTxStopReason (TxEvidence::TxStopReason::Error);
+  if (m_hamlibTxActive)
+    requestTxStop (TxEvidence::TxStopReason::Error);
   if (m_jttyTxLifecycle.active () || !m_jttyTransmitQueue.empty ()) {
     stopTx ();
     m_jttyQueueNotice = tr ("The audio backend stopped: %1").arg (reason);
@@ -12917,6 +13080,7 @@ void MainWindow::dispatchTxRequest (TxEvidence::TxRequest const& request)
   bool const useTciAudio = request.mode == QStringLiteral ("JTTY") && !request.tuning
     ? m_jttyTxLifecycle.backend () == JttyTxLifecycle::Backend::Tci
     : m_tci_audio;
+  m_hamlibTxActive = !useTciAudio && m_outputRouter && m_config.hamlib_audio_tx ();
   if (useTciAudio)
     {
       if (!request.tuning && rigTuneTimer.isActive ())
@@ -12962,6 +13126,13 @@ void MainWindow::transmit (double snr)
                                : TxAudioQueueEpoch::invalid ();
   request.tuning = m_tune;
   request.silent = m_tune && m_footswitchTune;
+  if (m_config.hamlib_audio_tx () && !m_tune
+      && (m_mode == "FT4" || (m_mode == "FT8"
+          && !(m_config.superFox () && m_specOp == SpecOp::FOX))))
+    {
+      request.scheduled_audio_start_ms = m_networkTxAudioStartMs;
+      request.scheduled_latest_start_ms = m_networkTxLatestStartMs;
+    }
   int const cwSymbols = qBound (0, int (icw[0]), NUM_CW_SYMBOLS - 1);
   request.cw_id.reserve (cwSymbols);
   for (int i = 1; i <= cwSymbols; ++i) request.cw_id.append (int (icw[i]));

@@ -2794,6 +2794,182 @@ private slots:
     QVERIFY (s.failures.isEmpty ());
   }
 
+  void independentHamlibAudioSelection_data ()
+  {
+    QTest::addColumn<bool> ("rx");
+    QTest::addColumn<bool> ("tx");
+    QTest::newRow ("local") << false << false;
+    QTest::newRow ("hamlib-rx") << true << false;
+    QTest::newRow ("hamlib-tx") << false << true;
+    QTest::newRow ("duplex") << true << true;
+  }
+
+  void independentHamlibAudioSelection ()
+  {
+    QFETCH (bool, rx);
+    QFETCH (bool, tx);
+    auto& d = dialog ();
+    auto const selectedInput = ui ().sound_input_combo_box->currentText ();
+    auto const selectedOutput = ui ().sound_output_combo_box->currentText ();
+    ui ().hamlib_audio_rx_check_box->setChecked (rx);
+    ui ().hamlib_audio_tx_check_box->setChecked (tx);
+    QCOMPARE (ui ().sound_output_combo_box->isEnabled (), !tx);
+    QCOMPARE (ui ().sound_input_combo_box->currentText (), selectedInput);
+    QCOMPARE (ui ().sound_output_combo_box->currentText (), selectedOutput);
+    auto const selected = d.gather_rig_data ();
+    QCOMPARE (selected.hamlib_audio_rx, rx);
+    QCOMPARE (selected.hamlib_audio_tx, tx);
+    auto changed = selected;
+    changed.hamlib_audio_tx = !tx;
+    QVERIFY (changed != selected);
+    changed = selected;
+    changed.hamlib_audio_rx = !rx;
+    QVERIFY (changed != selected);
+
+    d.audio_output_channel_ = AudioDevice::Right;
+    d.write_settings ();
+    auto const input = settings_->value ("Configuration/SoundInName");
+    auto const output = settings_->value ("Configuration/SoundOutName");
+    auto const inputChannel = settings_->value ("Configuration/AudioInputChannel");
+    auto const outputChannel = settings_->value ("Configuration/AudioOutputChannel");
+    d.rig_params_.hamlib_audio_rx = rx;
+    d.rig_params_.hamlib_audio_tx = tx;
+    d.write_settings ();
+    d.rig_params_.hamlib_audio_rx = !rx;
+    d.rig_params_.hamlib_audio_tx = !tx;
+    d.read_settings ();
+    d.initialize_models ();
+    bool const enabledRx = HAVE_HAMLIB_STREAM_API && rx;
+    bool const enabledTx = HAVE_HAMLIB_STREAM_API && tx;
+    QCOMPARE (configuration_->hamlib_audio_rx (), enabledRx);
+    QCOMPARE (configuration_->hamlib_audio_tx (), enabledTx);
+    QCOMPARE (configuration_->audio_output_channel (), enabledTx ? AudioDevice::Mono : AudioDevice::Right);
+    QCOMPARE (ui ().hamlib_audio_rx_check_box->isChecked (), enabledRx);
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isChecked (), enabledTx);
+    QCOMPARE (ui ().hamlib_audio_rx_group_box->isHidden (), !bool (HAVE_HAMLIB_STREAM_API));
+    QCOMPARE (settings_->value ("Configuration/SoundInName"), input);
+    QCOMPARE (settings_->value ("Configuration/SoundOutName"), output);
+    QCOMPARE (settings_->value ("Configuration/AudioInputChannel"), inputChannel);
+    QCOMPARE (settings_->value ("Configuration/AudioOutputChannel"), outputChannel);
+  }
+
+  void closingRigClearsAudioSession ()
+  {
+    auto session = std::make_shared<HamlibStreamSession> ();
+    dialog ().hamlib_stream_session_ = session;
+    int cleared = 0;
+    connect (configuration_.get (), &Configuration::hamlib_stream_session_changed,
+             this, [&cleared] (std::shared_ptr<HamlibStreamSession> replacement) {
+        if (!replacement) ++cleared;
+      });
+    dialog ().close_rig ();
+    QVERIFY (!configuration_->hamlib_stream_session ());
+    QCOMPARE (cleared, 1);
+    dialog ().close_rig ();
+    QCOMPARE (cleared, 1);
+  }
+
+  void staleNaudioSettingsDoNotChangeHamlibSelection_data ()
+  {
+    independentHamlibAudioSelection_data ();
+  }
+
+  void staleNaudioSettingsDoNotChangeHamlibSelection ()
+  {
+    QFETCH (bool, rx);
+    QFETCH (bool, tx);
+    settings_->setValue ("Configuration/NetworkAudio", true);
+    settings_->setValue ("Configuration/NetworkAudioTx", true);
+    settings_->setValue ("Configuration/NetworkAudioServer", "localhost:4533");
+    settings_->setValue ("Configuration/HamlibAudioRx", rx);
+    settings_->setValue ("Configuration/HamlibAudioTx", tx);
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QCOMPARE (configuration_->hamlib_audio_rx (), bool (HAVE_HAMLIB_STREAM_API && rx));
+    QCOMPARE (configuration_->hamlib_audio_tx (), bool (HAVE_HAMLIB_STREAM_API && tx));
+    QCOMPARE (ui ().hamlib_audio_rx_check_box->isChecked (), configuration_->hamlib_audio_rx ());
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isChecked (), configuration_->hamlib_audio_tx ());
+    dialog ().write_settings ();
+    QVERIFY (settings_->value ("Configuration/NetworkAudio").toBool ());
+    QVERIFY (settings_->value ("Configuration/NetworkAudioTx").toBool ());
+    QCOMPARE (settings_->value ("Configuration/NetworkAudioServer").toString (), QString {"localhost:4533"});
+  }
+
+  void persistedTciAudioTakesPrecedence ()
+  {
+    settings_->setValue ("Configuration/Rig", "TCI Client");
+    settings_->setValue ("Configuration/TCIAudio", true);
+    settings_->setValue ("Configuration/NetworkAudio", true);
+    settings_->setValue ("Configuration/NetworkAudioServer", "localhost:4533");
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", true);
+    dialog ().read_settings ();
+    QVERIFY (!configuration_->hamlib_audio_rx ());
+    QVERIFY (!configuration_->hamlib_audio_tx ());
+  }
+
+  void hamlibAttenuationPersistence_data ()
+  {
+    QTest::addColumn<QString> ("key");
+    QTest::addColumn<int> ("saved");
+    QTest::addColumn<int> ("expected");
+    QTest::newRow ("first-use") << QString {} << 0 << 0;
+    QTest::newRow ("saved") << QString {"HamlibAudioRxAttenuation"} << 37 << 37;
+    QTest::newRow ("minimum") << QString {"HamlibAudioRxAttenuation"} << -5 << 0;
+    QTest::newRow ("maximum") << QString {"HamlibAudioRxAttenuation"} << 95 << 90;
+    QTest::newRow ("legacy") << QString {"HamlibAudioRxGain"} << 12 << 42;
+  }
+
+  void hamlibAttenuationPersistence ()
+  {
+    QFETCH (QString, key);
+    QFETCH (int, saved);
+    QFETCH (int, expected);
+    if (!key.isEmpty ()) settings_->setValue ("Configuration/" + key, saved);
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QCOMPARE (configuration_->hamlib_audio_rx_attenuation_db (), expected);
+    QCOMPARE (ui ().hamlib_audio_rx_attenuation_spin_box->value (), expected);
+    dialog ().write_settings ();
+    QCOMPARE (settings_->value ("Configuration/HamlibAudioRxAttenuation").toInt (), expected);
+    QVERIFY (!settings_->contains ("Configuration/HamlibAudioRxGain"));
+  }
+
+  void unavailableHamlibAudioFallsBackToLocalDevices ()
+  {
+#if HAVE_HAMLIB_STREAM_API
+    QSKIP ("The selected Hamlib provides streaming");
+#else
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", true);
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QVERIFY (ui ().hamlib_audio_rx_group_box->isHidden ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked ());
+    QVERIFY (!ui ().hamlib_audio_tx_check_box->isChecked ());
+    QVERIFY (!configuration_->hamlib_audio_rx ());
+    QVERIFY (!configuration_->hamlib_audio_tx ());
+    QVERIFY (!dialog ().gather_rig_data ().hamlib_audio_rx);
+    QVERIFY (!dialog ().gather_rig_data ().hamlib_audio_tx);
+#endif
+  }
+
+  void hamlibSelectionPreservesSavedLocalDevices ()
+  {
+    settings_->setValue ("Configuration/SoundInName", "Saved local input");
+    settings_->setValue ("Configuration/SoundOutName", "Saved local output");
+    settings_->setValue ("Configuration/AudioInputChannel", "Right");
+    settings_->setValue ("Configuration/AudioOutputChannel", "Left");
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", true);
+    dialog ().read_settings ();
+    dialog ().write_settings ();
+    QCOMPARE (settings_->value ("Configuration/SoundInName").toString (), QString {"Saved local input"});
+    QCOMPARE (settings_->value ("Configuration/SoundOutName").toString (), QString {"Saved local output"});
+    QCOMPARE (settings_->value ("Configuration/AudioInputChannel").toString (), QString {"Right"});
+    QCOMPARE (settings_->value ("Configuration/AudioOutputChannel").toString (), QString {"Left"});
+  }
+
   void proxyCatBecomesExplicitSerialSelection_data ()
   {
     QTest::addColumn<bool> ("rts");

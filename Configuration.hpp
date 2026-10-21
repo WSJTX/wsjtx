@@ -1,6 +1,8 @@
 #ifndef CONFIGURATION_HPP_
 #define CONFIGURATION_HPP_
 
+#include <memory>
+
 #include <QObject>
 #include <functional>
 #include <optional>
@@ -41,6 +43,7 @@ class Bands;
 class FrequencyList_v2_101;
 class StationList;
 class QStringListModel;
+class HamlibStreamSession;
 class LotWUsers;
 class Cloudlog;
 class DecodeHighlightingModel;
@@ -127,6 +130,11 @@ public:
   AudioDevice::Channel audio_input_channel () const;
   QAudioDeviceInfo const& audio_output_device () const;
   AudioDevice::Channel audio_output_channel () const;
+  qint32 hamlib_audio_rx_attenuation_db () const;
+  bool hamlib_audio_rx () const;
+  bool hamlib_audio_tx () const;
+  std::shared_ptr<HamlibStreamSession> hamlib_stream_session () const;
+  void set_hamlib_audio_rx_active (bool);
 
   // These query methods should be used after a call to exec() to
   // determine if either the audio input or audio output stream
@@ -535,6 +543,7 @@ public:
   //
   Q_SIGNAL void text_font_changed (QFont) const;
   Q_SIGNAL void decoded_text_font_changed (QFont) const;
+  Q_SIGNAL void hamlib_audio_rx_attenuation_changed (int attenuationDb) const;
 
   //
   // This signal is emitted when the UDP server changes
@@ -580,6 +589,8 @@ public:
   // CAT or PTT is about to be opened on the port the live footswitch uses
   Q_SIGNAL void footswitch_port_needed () const;
   Q_SIGNAL void transceiver_closing (bool failed) const;
+  Q_SIGNAL void hamlib_stream_session_changed (
+    std::shared_ptr<HamlibStreamSession> session) const;
   Q_SIGNAL void leavingSettings (bool) const;
 
   // Signals a failure of a control rig CAT or PTT connection.

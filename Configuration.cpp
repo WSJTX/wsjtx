@@ -210,6 +210,7 @@
 #include <vector>
 #include <utility>
 #include <iostream>
+#include <memory>
 
 #include "pimpl_impl.hpp"
 #include "HamlibLibraryFiles.hpp"
@@ -229,6 +230,9 @@
 #include "item_delegates/MessageItemDelegate.hpp"
 #include "Transceiver/TransceiverFactory.hpp"
 #include "Transceiver/Transceiver.hpp"
+#include "Transceiver/HamlibStreamSession.hpp"
+
+#include <hamlib/rig.h>
 #include "models/Bands.hpp"
 #include "models/IARURegions.hpp"
 #include "models/Modes.hpp"
@@ -891,6 +895,7 @@ private:
   void apply_rig_power_restrictions ();
   Q_SLOT void on_refresh_push_button_clicked ();
   Q_SLOT void on_tci_audio_check_box_clicked(bool checked);
+  Q_SLOT void on_hamlib_audio_rx_attenuation_spin_box_valueChanged (int attenuationDb);
   Q_SLOT void on_add_macro_push_button_clicked (bool = false);
   Q_SLOT void on_delete_macro_push_button_clicked (bool = false);
   Q_SLOT void on_move_macro_up_push_button_clicked (bool = false);
@@ -1024,6 +1029,7 @@ private:
   SerialPortEnumerator const enumerate_ports_;
   QThread * transceiver_thread_;
   TransceiverFactory transceiver_factory_;
+  std::shared_ptr<HamlibStreamSession> hamlib_stream_session_;
   QList<QMetaObject::Connection> rig_connections_;
 
   QScopedPointer<Ui::configuration_dialog> ui_;
@@ -1239,6 +1245,7 @@ private:
   qint32 align_steps2_;
   qint32 ntrials_;
   qint32 volume_;
+  qint32 hamlib_audio_rx_attenuation_db_;
   qint32 aggressive_;
   qint32 RxBandwidth_;
   qint32 cloudLogStationID_;
@@ -1479,7 +1486,18 @@ bool Configuration::is_active () const {return m_->isVisible ();}
 QAudioDeviceInfo const& Configuration::audio_input_device () const {return m_->audio_input_device_;}
 AudioDevice::Channel Configuration::audio_input_channel () const {return m_->audio_input_channel_;}
 QAudioDeviceInfo const& Configuration::audio_output_device () const {return m_->audio_output_device_;}
-AudioDevice::Channel Configuration::audio_output_channel () const {return m_->audio_output_channel_;}
+AudioDevice::Channel Configuration::audio_output_channel () const
+{
+  return m_->rig_params_.hamlib_audio_tx ? AudioDevice::Mono : m_->audio_output_channel_;
+}
+qint32 Configuration::hamlib_audio_rx_attenuation_db () const {return m_->hamlib_audio_rx_attenuation_db_;}
+bool Configuration::hamlib_audio_rx () const {return m_->rig_params_.hamlib_audio_rx;}
+bool Configuration::hamlib_audio_tx () const {return m_->rig_params_.hamlib_audio_tx;}
+std::shared_ptr<HamlibStreamSession> Configuration::hamlib_stream_session () const {return m_->hamlib_stream_session_;}
+void Configuration::set_hamlib_audio_rx_active (bool active)
+{
+  m_->ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (active);
+}
 bool Configuration::restart_audio_input () const {return m_->restart_sound_input_device_;}
 bool Configuration::restart_audio_output () const {return m_->restart_sound_output_device_;}
 bool Configuration::restart_tci () const {return m_->restart_tci_device_;}
@@ -2964,6 +2982,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->refresh_push_button,
     ui_->tci_audio_check_box,
     ui_->TCI_spin_box,
+    ui_->hamlib_audio_rx_check_box,
+    ui_->hamlib_audio_tx_check_box,
+    ui_->hamlib_audio_rx_attenuation_spin_box,
     ui_->cbSortAlphabetically,
     ui_->cbHideCARD,
     ui_->save_path_select_push_button,
@@ -3233,6 +3254,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   }
 
   // set up dynamic loading of audio devices
+  connect (ui_->hamlib_audio_rx_check_box, &QCheckBox::toggled,
+           ui_->hamlib_audio_rx_attenuation_spin_box, &QWidget::setEnabled);
   connect (ui_->sound_input_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
       QGuiApplication::setOverrideCursor (QCursor {Qt::WaitCursor});
       load_audio_devices (QAudio::AudioInput, ui_->sound_input_combo_box, &next_audio_input_device_);
@@ -3246,6 +3269,10 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
       update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
       ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
       QGuiApplication::restoreOverrideCursor ();
+    });
+
+  connect (ui_->hamlib_audio_tx_check_box, &QCheckBox::toggled, this, [this] (bool checked) {
+      ui_->sound_output_combo_box->setEnabled (!checked);
     });
 
   // set up dynamic loading of network interfaces
@@ -3664,6 +3691,10 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->align_spin_box2->setValue (align_steps2_);
   ui_->sbNtrials->setValue (ntrials_);
   ui_->TCI_spin_box->setValue (volume_);
+  ui_->hamlib_audio_rx_attenuation_spin_box->setValue (hamlib_audio_rx_attenuation_db_);
+  ui_->hamlib_audio_rx_check_box->setChecked (rig_params_.hamlib_audio_rx);
+  ui_->hamlib_audio_tx_check_box->setChecked (rig_params_.hamlib_audio_tx);
+  ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (rig_params_.hamlib_audio_rx);
   ui_->sbTxDelay->setValue (txDelay_);
   ui_->sbAggressive->setValue (aggressive_);
   ui_->sbDegrade->setValue (degrade_);
@@ -3800,6 +3831,13 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->n1mm_server_name_line_edit->setText (n1mm_server_name_);
   update_udp_destination_error (ui_->n1mm_server_name_line_edit, ui_->n1mm_server_error_label);
   ui_->n1mm_server_port_spin_box->setValue (n1mm_server_port_);
+#if !HAVE_HAMLIB_STREAM_API
+  ui_->hamlib_audio_rx_group_box->setChecked (false);
+  ui_->hamlib_audio_rx_group_box->setVisible (false);
+  ui_->hamlib_audio_rx_check_box->setChecked (false);
+  ui_->hamlib_audio_tx_check_box->setChecked (false);
+#endif
+  ui_->sound_output_combo_box->setEnabled (!ui_->hamlib_audio_tx_check_box->isChecked ());
   ui_->enable_n1mm_broadcast_check_box->setChecked (broadcast_to_n1mm_);
   ui_->udpWindowToFront->setChecked(udpWindowToFront_);
   ui_->udpWindowRestore->setChecked(udpWindowRestore_);
@@ -4086,6 +4124,20 @@ void Configuration::impl::read_settings ()
   align_steps2_ = settings_->value ("AlignSteps2", 0).toInt ();
   ntrials_ = settings_->value ("nTrials", 6).toInt ();
   volume_ = settings_->value ("volume", 0).toInt ();
+  if (settings_->contains ("HamlibAudioRxAttenuation"))
+    {
+      hamlib_audio_rx_attenuation_db_ =
+        qBound (0, settings_->value ("HamlibAudioRxAttenuation").toInt (), 90);
+    }
+  else if (settings_->contains ("HamlibAudioRxGain"))
+    {
+      hamlib_audio_rx_attenuation_db_ =
+        54 - qBound (-30, settings_->value ("HamlibAudioRxGain").toInt (), 30);
+    }
+  else
+    {
+      hamlib_audio_rx_attenuation_db_ = 0;
+    }
   txDelay_ = settings_->value ("TxDelay",0.2).toDouble();
   aggressive_ = settings_->value ("Aggressive", 4).toInt ();
   RxBandwidth_ = settings_->value ("RxBandwidth", 2500).toInt ();
@@ -4235,6 +4287,13 @@ void Configuration::impl::read_settings ()
   rig_params_.rts_high = settings_->value ("RTS", false).toBool ();
   rig_params_.ptt_type = settings_->value ("PTTMethod", QVariant::fromValue (TransceiverFactory::PTT_method_VOX)).value<TransceiverFactory::PTTMethod> ();
   rig_params_.audio_source = settings_->value ("TXAudioSource", QVariant::fromValue (TransceiverFactory::TX_audio_source_front)).value<TransceiverFactory::TXAudioSource> ();
+#if HAVE_HAMLIB_STREAM_API
+  rig_params_.hamlib_audio_rx = settings_->value ("HamlibAudioRx", false).toBool ();
+  rig_params_.hamlib_audio_tx = settings_->value ("HamlibAudioTx", false).toBool ();
+#else
+  rig_params_.hamlib_audio_rx = false;
+  rig_params_.hamlib_audio_tx = false;
+#endif
   rig_params_.ptt_port = settings_->value ("PTTport").toString ();
   data_mode_ = settings_->value ("DataMode", QVariant::fromValue (data_mode_none)).value<Configuration::DataMode> ();
   bLowSidelobes_ = settings_->value("LowSidelobes",true).toBool();
@@ -4315,6 +4374,11 @@ void Configuration::impl::read_settings ()
   clear_psk_reporter_destination (udp_server_name_, "UDPServer");
   clear_psk_reporter_destination (n1mm_server_name_, "N1MMServer");
   n1mm_server_port_ = settings_->value ("N1MMServerPort", 2333).toUInt ();
+  if (rig_params_.rig_name.startsWith ("TCI Cli") && tci_audio_)
+    {
+      rig_params_.hamlib_audio_rx = false;
+      rig_params_.hamlib_audio_tx = false;
+    }
   broadcast_to_n1mm_ = settings_->value ("BroadcastToN1MM", false).toBool ();
   accept_udp_requests_ = settings_->value ("AcceptUDPRequests", false).toBool ();
   udpWindowToFront_ = settings_->value ("udpWindowToFront",false).toBool ();
@@ -4466,6 +4530,8 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("AlignSteps2", align_steps2_);
   settings_->setValue ("nTrials", ntrials_);
   settings_->setValue ("volume", volume_);
+  settings_->setValue ("HamlibAudioRxAttenuation", hamlib_audio_rx_attenuation_db_);
+  settings_->remove ("HamlibAudioRxGain");
   settings_->setValue ("TxDelay", txDelay_);
   settings_->setValue ("Aggressive", aggressive_);
   settings_->setValue ("RxBandwidth", RxBandwidth_);
@@ -4475,14 +4541,14 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("PTTport", rig_params_.ptt_port);
   settings_->setValue ("SaveDir", save_directory_.absolutePath ());
   settings_->setValue ("AzElDir", azel_directory_.absolutePath ());
-  if (!audio_input_device_.isNull ()) {
+  if (!rig_params_.hamlib_audio_rx && !audio_input_device_.isNull ()) {
       settings_->setValue ("SoundInName", audio_input_device_.deviceName ());
       settings_->setValue ("AudioInputChannel", AudioDevice::toString (audio_input_channel_));
   } else if (is_tci_ && tci_audio_) {
     settings_->setValue ("SoundInName", "TCI audio");
     settings_->setValue ("AudioInputChannel", "TCI audio");
   }
-  if (!audio_output_device_.isNull ()) {
+  if (!rig_params_.hamlib_audio_tx && !audio_output_device_.isNull ()) {
     settings_->setValue ("SoundOutName", audio_output_device_.deviceName ());
     settings_->setValue ("AudioOutputChannel", AudioDevice::toString (audio_output_channel_));
   } else if (is_tci_ && tci_audio_) {
@@ -4570,6 +4636,8 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("CATForceRTS", rig_params_.force_rts);
   settings_->setValue ("RTS", rig_params_.rts_high);
   settings_->setValue ("TXAudioSource", QVariant::fromValue (rig_params_.audio_source));
+  settings_->setValue ("HamlibAudioRx", rig_params_.hamlib_audio_rx);
+  settings_->setValue ("HamlibAudioTx", rig_params_.hamlib_audio_tx);
   settings_->setValue ("Polling", rig_params_.poll_interval);
   settings_->setValue ("SplitMode", QVariant::fromValue (rig_params_.split_mode));
   settings_->setValue ("VHFUHF", enable_VHF_features_);
@@ -4928,6 +4996,21 @@ bool Configuration::impl::validate ()
     }
 
   auto const radio_error = validate_radio_settings ();
+#if !HAVE_HAMLIB_STREAM_API
+  if (ui_->hamlib_audio_rx_check_box->isChecked () || ui_->hamlib_audio_tx_check_box->isChecked ())
+    {
+      find_tab (ui_->hamlib_audio_tx_check_box);
+      MessageBox::critical_message (this, tr ("Hamlib network audio is unavailable"),
+                                    tr ("This build of Hamlib does not provide audio streaming. Select local soundcard audio or install a streaming-enabled build."));
+      return false;
+    }
+#endif
+  if ((ui_->hamlib_audio_rx_check_box->isChecked () || ui_->hamlib_audio_tx_check_box->isChecked ())
+      && is_tci_ && ui_->tci_audio_check_box->isChecked ())
+    {
+      MessageBox::critical_message (this, tr ("Select either Hamlib network audio or TCI audio"));
+      return false;
+    }
 
   // Latitude/longitude are conventional signed decimal degrees.  Allow both
   // fields to be empty (legacy/grid-only configuration), but if either is
@@ -4969,7 +5052,7 @@ bool Configuration::impl::validate ()
         }
     }
 
-  if (ui_->sound_input_combo_box->currentIndex () < 0
+  if (!ui_->hamlib_audio_rx_check_box->isChecked () && ui_->sound_input_combo_box->currentIndex () < 0
       && next_audio_input_device_.isNull ())
     {
       find_tab (ui_->sound_input_combo_box);
@@ -4977,7 +5060,7 @@ bool Configuration::impl::validate ()
       return false;
     }
 
-  if (ui_->sound_input_channel_combo_box->currentIndex () < 0
+  if (!ui_->hamlib_audio_rx_check_box->isChecked () && ui_->sound_input_channel_combo_box->currentIndex () < 0
       && next_audio_input_device_.isNull ())
     {
       find_tab (ui_->sound_input_combo_box);
@@ -4985,7 +5068,8 @@ bool Configuration::impl::validate ()
       return false;
     }
 
-  if (ui_->sound_output_combo_box->currentIndex () < 0
+  if (!ui_->hamlib_audio_tx_check_box->isChecked ()
+      && ui_->sound_output_combo_box->currentIndex () < 0
       && next_audio_output_device_.isNull ())
     {
       find_tab (ui_->sound_output_combo_box);
@@ -5113,6 +5197,8 @@ TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
   result.ptt_type = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
   result.ptt_port = ui_->PTT_port_combo_box->currentText ();
   result.audio_source = static_cast<TransceiverFactory::TXAudioSource> (ui_->TX_audio_source_button_group->checkedId ());
+  result.hamlib_audio_rx = ui_->hamlib_audio_rx_check_box->isChecked ();
+  result.hamlib_audio_tx = ui_->hamlib_audio_tx_check_box->isChecked ();
   result.split_mode = static_cast<TransceiverFactory::SplitMode> (ui_->split_mode_button_group->checkedId ());
   return result;
 }
@@ -5303,6 +5389,7 @@ void Configuration::impl::accept ()
   align_steps2_ = ui_->align_spin_box2->value ();
   ntrials_ = ui_->sbNtrials->value ();
   volume_ = ui_->TCI_spin_box->value ();
+  hamlib_audio_rx_attenuation_db_ = ui_->hamlib_audio_rx_attenuation_spin_box->value ();
   txDelay_ = ui_->sbTxDelay->value ();
   aggressive_ = ui_->sbAggressive->value ();
   degrade_ = ui_->sbDegrade->value ();
@@ -6544,6 +6631,12 @@ void Configuration::impl::on_tci_audio_check_box_clicked(bool checked)
   }
 }
 
+void Configuration::impl::on_hamlib_audio_rx_attenuation_spin_box_valueChanged (
+  int attenuationDb)
+{
+  Q_EMIT self_->hamlib_audio_rx_attenuation_changed (attenuationDb);
+}
+
 void Configuration::impl::on_grid_line_edit_editingFinished ()
 {
   double centre_lat, centre_lon;
@@ -7782,7 +7875,14 @@ bool Configuration::impl::open_rig (bool force)
           auto const receive_context = cached_rig_state_.receive_context ();
 
           // create a new Transceiver object
-          auto rig = transceiver_factory_.create (rig_data, transceiver_thread_);
+          std::shared_ptr<HamlibStreamSession> stream_session;
+          auto rig = transceiver_factory_.create (
+            rig_data, transceiver_thread_, &stream_session);
+          if ((rig_data.hamlib_audio_rx || rig_data.hamlib_audio_tx) && !stream_session)
+            throw std::runtime_error {"Selected radio does not support Hamlib network audio"};
+          hamlib_stream_session_ = std::move (stream_session);
+          Q_EMIT self_->hamlib_stream_session_changed (
+            hamlib_stream_session_);
           cached_rig_state_ = Transceiver::TransceiverState {};
           cached_rig_state_.txvolume (txvolume);
           cached_rig_state_.receive_policy (receive_policy);
@@ -8622,6 +8722,11 @@ void Configuration::impl::close_rig (bool failed)
           disconnect (connection);
         }
       rig_connections_.clear ();
+    }
+  if (hamlib_stream_session_)
+    {
+      hamlib_stream_session_.reset ();
+      Q_EMIT self_->hamlib_stream_session_changed ({});
     }
   mark_rig_offline ();
   // Frequency owners must record an interrupted request before mode yield cancels it.

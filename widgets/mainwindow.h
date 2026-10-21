@@ -166,6 +166,8 @@ class WSPRNet;
 class AudioOutputSink;
 class Modulator;
 class AudioInputSource;
+class AudioSourceRouter;
+class SoundOutputRouter;
 class Detector;
 class SampleDownloader;
 class MultiSettings;
@@ -345,6 +347,7 @@ public:
   public slots:
   void showSoundInError(const QString& errorMsg);
   void showSoundOutError(TxEvidence::TxOutputError const& error);
+  void invalidateSoundOutDevice(TxEvidence::TxOutputError const& error);
   void showStatusMessage(const QString& statusMsg);
   void showStatusWarning(const QString& statusMsg);
   // JTTY text submission is asynchronous. The returned request id is completed
@@ -1195,6 +1198,7 @@ private:
   Detector * m_detector;
   unsigned m_FFTSize;
   AudioInputSource * m_soundInput;
+  AudioSourceRouter * m_audioRouter {nullptr};
   quint64 m_decodeCycleGeneration {0};
   Modulator * m_modulator;
   QScopedPointer<TxAudioQueue> m_jttyTxQueue;
@@ -1203,6 +1207,17 @@ private:
   int m_rx_audio_buffer_frames_override {0};  // WSJT_RX_AUDIO_BUFFER_FRAMES, 0 = unset
   int m_rx_audio_buffer_frames_active {0};    // size the capture stream was last opened with
   bool m_rx_audio_buffer_restart_pending {false};
+  SoundOutputRouter * m_outputRouter {nullptr};
+  void applyAudioSourceSelection ();
+  void connectAudioOutput ();
+  void showSoundOutMessage (QString const& message);
+  void completeNetworkTxDrain (quint64 epoch);
+  bool m_hamlibTxActive {false};
+  bool m_networkTxDrainPending {false};
+  quint64 m_networkTxDrainEpoch {0};
+  qint64 m_networkTxAudioStartMs {-1};
+  qint64 m_networkTxLatestStartMs {-1};
+  qint64 m_networkTxLastAttemptedSlotMs {-1};
   int m_tx_audio_buffer_frames;
   QThread m_audioThread;
 

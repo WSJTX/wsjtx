@@ -173,6 +173,7 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
           && m_qsoCompletion->phase != QsoCompletion::Phase::Ordinary
           && !(m_qsoCompletion->phase == QsoCompletion::Phase::TimedOut
                && repeatContextIsCurrent (m_qsoCompletion))) endQsoRepeat (QsoRepeatEnd::Superseded);
+      if (!m_auto) m_networkTxLastAttemptedSlotMs = -1;
       m_auto = checked;
       if (pounce && !m_pounceSelectionTimer.isActive ()) m_pounceSelectionTimer.start (3000);
   } else {
@@ -675,8 +676,9 @@ void MainWindow::requestTxStop (TxEvidence::TxStopReason reason)
   else endQsoRepeat (QsoRepeatEnd::AutoDisabled);
   cancelRigTune ();
   setBestSPArmed (false);
+  m_networkTxAudioStartMs = -1;
   noteTxStopReason (reason);
-  bool const pending_start = m_tx_when_ready || ptt1Timer.isActive ();
+  bool const pending_start = m_tx_when_ready || ptt1Timer.isActive () || m_networkTxDrainPending;
   m_tx_when_ready = false;
   ptt1Timer.stop ();
   TxAgainTimer.stop ();

@@ -12,6 +12,7 @@
 #include <thread>
 #include "wsjtx_config.h"
 #include "Audio/HamlibAudioOutput.hpp"
+#include "Audio/SoundOutputRouter.hpp"
 #include "Modulator/Modulator.hpp"
 #include "Modulator/JttyTxStream.hpp"
 #include "Transceiver/HamlibStreamSession.hpp"
@@ -232,6 +233,116 @@ private slots:
   }
 
 #if HAVE_HAMLIB_STREAM_API
+  void routerPinsHamlibUntilClose_data ()
+  {
+    QTest::addColumn<bool> ("reset");
+    QTest::newRow ("stop") << false;
+    QTest::newRow ("reset") << true;
+  }
+
+  void routerPinsHamlibUntilClose ()
+  {
+    QFETCH (bool, reset);
+    auto recording = std::make_shared<Recording> ();
+    recording->hold_close = true;
+    SoundOutputRouter router;
+    router.hamlib ()->setSession (session (recording));
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    QVERIFY (router.completionIsAsynchronous ());
+    FiniteSource source {QByteArray (48000 * 2, 'a')};
+    QSignalSpy active {&router, &AudioOutputSink::audioOutputActive};
+    QSignalSpy idle {&router, &AudioOutputSink::audioOutputIdle};
+    QSignalSpy deviceErrors {&router, &SoundOutputRouter::deviceError};
+    router.restart (&source, playbackContext ());
+    QTRY_COMPARE (active.size (), 1);
+    router.selectSink (SoundOutputRouter::Sink::Device);
+    QVERIFY (router.completionIsAsynchronous ());
+    if (reset) router.reset (); else router.stop ();
+    QTRY_COMPARE (recording->closes.load (), 1);
+    QVERIFY (!router.isIdle ());
+    QCOMPARE (idle.size (), 0);
+    {
+      std::lock_guard<std::mutex> lock {recording->mutex};
+      recording->hold_close = false;
+    }
+    recording->close_condition.notify_all ();
+    QTRY_COMPARE (idle.size (), 1);
+    QVERIFY (router.isIdle ());
+    QVERIFY (!router.completionIsAsynchronous ());
+    QCOMPARE (deviceErrors.size (), 0);
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    QVERIFY (router.completionIsAsynchronous ());
+  }
+
+  void routerReplacementRetainsRequestedRouteAndFencesOldIdle ()
+  {
+    auto recording = std::make_shared<Recording> ();
+    recording->hold_close = true;
+    SoundOutputRouter router;
+    router.hamlib ()->setSession (session (recording));
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    FiniteSource source {QByteArray (48000 * 2, 'a')};
+    QSignalSpy active {&router, &AudioOutputSink::audioOutputActive};
+    QSignalSpy idle {&router, &AudioOutputSink::audioOutputIdle};
+    QSignalSpy errors {&router, &AudioOutputSink::error};
+    QSignalSpy deviceErrors {&router, &SoundOutputRouter::deviceError};
+    router.restart (&source, playbackContext ());
+    QTRY_COMPARE (active.size (), 1);
+    router.selectSink (SoundOutputRouter::Sink::Device);
+    router.restart (&source, playbackContext (2));
+    QTRY_COMPARE (recording->closes.load (), 1);
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    {
+      std::lock_guard<std::mutex> lock {recording->mutex};
+      recording->hold_close = false;
+    }
+    recording->close_condition.notify_all ();
+    QTRY_COMPARE (deviceErrors.size (), 1);
+    QCOMPARE (errors.size (), 1);
+    QCOMPARE (qvariant_cast<TxEvidence::TxOutputError> (errors.first ().first ()).context,
+              playbackContext (2));
+    QCOMPARE (idle.size (), 0);
+    QCOMPARE (active.size (), 1);
+    Q_EMIT router.hamlib ()->error ({playbackContext (), TxEvidence::TxBackendError::Io,
+                                     QStringLiteral ("stale Hamlib failure")});
+    Q_EMIT router.hamlib ()->audioOutputIdle ();
+    QCOMPARE (errors.size (), 1);
+    QCOMPARE (idle.size (), 0);
+    router.stop ();
+  }
+
+  void modulatorFollowsRouterCompletionAcrossRouteChanges ()
+  {
+    auto recording = std::make_shared<Recording> ();
+    recording->permit_drain = false;
+    SoundOutputRouter router;
+    router.hamlib ()->setSession (session (recording));
+    Modulator modulator {48000, 3};
+    TxEvidence::TxRequest request;
+    request.mode = "JTTY";
+    request.symbols_length = 1;
+    request.frames_per_symbol = 240;
+    request.frequency_hz = 1500;
+    request.channel = AudioDevice::Mono;
+    request.tr_period_s = 3;
+    request.synchronize = false;
+    QSignalSpy deviceErrors {&router, &SoundOutputRouter::deviceError};
+    modulator.start (request, &router);
+    QCOMPARE (deviceErrors.size (), 1);
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    modulator.start (request, &router);
+    QTRY_VERIFY_WITH_TIMEOUT (recording->drains.load () > 0, 1000);
+    router.selectSink (SoundOutputRouter::Sink::Device);
+    QVERIFY (modulator.isActive ());
+    QVERIFY (router.completionIsAsynchronous ());
+    recording->permit_drain = true;
+    QTRY_VERIFY_WITH_TIMEOUT (!modulator.isActive (), 1000);
+    QVERIFY (!router.completionIsAsynchronous ());
+    modulator.start (request, &router);
+    QCOMPARE (deviceErrors.size (), 2);
+    modulator.stop (true);
+  }
+
   void partialWritesPreservePcmAndPaceBlocks ()
   {
     auto recording = std::make_shared<Recording> ();

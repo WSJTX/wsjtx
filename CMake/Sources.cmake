@@ -178,6 +178,8 @@ set (wsjt_codec_FSRCS
   )
 
 set (wsjtx_CXXSRCS
+  Audio/AudioSourceRouter.cpp
+  Audio/SoundOutputRouter.cpp
   Audio/AudioStreamClock.hpp
   Audio/AudioOutputSink.hpp
   DecoderOutputFramer.cpp

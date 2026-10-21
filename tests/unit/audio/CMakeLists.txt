@@ -241,6 +241,32 @@ add_dependencies (test_fixwav fixwav_test_driver)
 wsjt_add_qt_test (test_fixwav test_fixwav)
 set_tests_properties (test_fixwav PROPERTIES TIMEOUT 30)
 
+
+add_executable (test_audio_source_router
+  test_audio_source_router.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioInputSource.hpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioSourceRouter.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/soundin.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp)
+target_link_libraries (test_audio_source_router
+  wsjt_qtmm wsjt_qt Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia)
+target_include_directories (test_audio_source_router PRIVATE ${CMAKE_BINARY_DIR})
+add_test (NAME test_audio_source_router COMMAND test_audio_source_router)
+set_tests_properties (test_audio_source_router PROPERTIES TIMEOUT 60)
+
+
+add_executable (test_sound_output_router
+  test_sound_output_router.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp
+  ${CMAKE_SOURCE_DIR}/Audio/SoundOutputRouter.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/soundout.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp)
+target_link_libraries (test_sound_output_router
+  wsjt_qtmm wsjt_qt Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia)
+add_test (NAME test_sound_output_router COMMAND test_sound_output_router)
+set_tests_properties (test_sound_output_router PROPERTIES TIMEOUT 90)
 if (HAVE_HAMLIB_STREAM_API)
   find_package (Threads REQUIRED)
   add_executable (test_hamlib_stream_session
@@ -282,6 +308,8 @@ endif ()
 
 add_executable (test_hamlib_audio_output
   test_hamlib_audio_output.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/SoundOutputRouter.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/soundout.cpp
   ${CMAKE_SOURCE_DIR}/Modulator/Modulator.cpp
   ${CMAKE_SOURCE_DIR}/Modulator/JttyTxStream.cpp
   ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp

@@ -349,6 +349,45 @@ void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry ()
   QVERIFY (qAbs (ui.grid_line_edit->geometry ().center ().y ()
                  - ui.use_dynamic_grid->geometry ().center ().y ()) <= 2);
 
+  ui.hamlib_audio_rx_group_box->setVisible (true);
+  ui.configuration_tabs->setCurrentWidget (ui.audio_tab);
+  settleLayouts ();
+  auto * attenuation = ui.hamlib_audio_rx_attenuation_spin_box;
+  auto * attenuation_label = ui.hamlib_audio_rx_attenuation_label;
+  QVERIFY (attenuation->isVisibleTo (&dialog));
+  QVERIFY (attenuation_label->isVisibleTo (&dialog));
+  QVERIFY (isFullyInside (attenuation, ui.hamlib_audio_rx_group_box));
+  QVERIFY (isFullyInside (attenuation_label, ui.hamlib_audio_rx_group_box));
+  QCOMPARE (attenuation_label->buddy (), attenuation);
+  QCOMPARE (attenuation_label->text ().remove ('&'), QString {"Input attenuation:"});
+  QCOMPARE (attenuation->minimum (), 0);
+  QCOMPARE (attenuation->maximum (), 90);
+  QCOMPARE (attenuation->value (), 0);
+  QVERIFY (!attenuation->accessibleName ().isEmpty ());
+  QVERIFY (!attenuation->accessibleDescription ().isEmpty ());
+  QVERIFY (isFullyInside (ui.hamlib_audio_rx_check_box, ui.hamlib_audio_rx_group_box));
+  QVERIFY (isFullyInside (ui.hamlib_audio_tx_check_box, ui.hamlib_audio_rx_group_box));
+  auto * audio_scroll_area = SettingsDialogLayout::pageScrollArea (ui.audio_tab);
+  QVERIFY (audio_scroll_area);
+  QVERIFY (isFullyInside (ui.hamlib_audio_rx_group_box, audio_scroll_area->widget ()));
+  for (auto * control : QList<QWidget *> {ui.hamlib_audio_rx_check_box, ui.hamlib_audio_tx_check_box,
+                            ui.hamlib_audio_rx_attenuation_spin_box})
+    {
+      auto const reveal_control = [&] {
+        auto const bounds = geometryIn (control, audio_scroll_area->widget ());
+        audio_scroll_area->ensureVisible (bounds.center ().x (), bounds.center ().y (),
+                                         bounds.width () / 2 + 1, bounds.height () / 2 + 1);
+        settleLayouts ();
+        return isFullyVisible (control, audio_scroll_area);
+      };
+      QTRY_VERIFY2 (reveal_control (), qPrintable (
+        control->objectName () + ' ' + scrollDiagnostics (ui.audio_tab, dialog, audio_scroll_area)
+          + QString {" control=%1,%2 %3x%4"}
+            .arg (geometryIn (control, audio_scroll_area->viewport ()).x ())
+            .arg (geometryIn (control, audio_scroll_area->viewport ()).y ())
+            .arg (control->width ()).arg (control->height ())));
+    }
+
   ui.configuration_tabs->setCurrentWidget (ui.advanced_tab);
   settleLayouts ();
   for (auto * label : {ui.best_sp_explanation_label, ui.best_sp_matching_explanation_label})
