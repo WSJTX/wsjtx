@@ -54,6 +54,7 @@ private slots:
   void progressTracksConsumptionAppendAndReset ();
   void progressPrecedesDrainAfterRefill ();
   void stopAppliesPendingResetAndAcknowledges ();
+  void stopResetsOnlyAsynchronousSinks ();
   void stopPreservesNewEpochSamples ();
   void drainedEmittedFromWorkerThread ();
   void sourceCommitUsesCurrentRealExtent ();
@@ -663,6 +664,33 @@ void TestJttyTxStream::progressPrecedesDrainAfterRefill ()
   QCOMPARE (qvariant_cast<TxAudioQueueDrainState> (
               drainedSpy.last ().at (0)).total_at_drain, qint64 (5));
   stream.stop ();
+}
+
+void TestJttyTxStream::stopResetsOnlyAsynchronousSinks ()
+{
+  class StopSink final : public BufferSizeSink
+  {
+  public:
+    explicit StopSink (bool asynchronous) : BufferSizeSink {0}, asynchronous_ {asynchronous} {}
+    bool completionIsAsynchronous () const override { return asynchronous_; }
+    void reset () override { calls.append ("reset"); }
+    void stop () override { calls.append ("stop"); }
+    QStringList calls;
+  private:
+    bool asynchronous_;
+  };
+
+  for (bool asynchronous : {false, true})
+    {
+      TxAudioQueue queue;
+      queue.clear (queueEpoch (1));
+      StopSink sink {asynchronous};
+      JttyTxStream stream {queue};
+      stream.start (jttyRequest (1, 1), &sink);
+      sink.calls.clear ();
+      stream.stop ();
+      QCOMPARE (sink.calls, asynchronous ? QStringList ({"reset", "stop"}) : QStringList ({"stop"}));
+    }
 }
 
 void TestJttyTxStream::stopAppliesPendingResetAndAcknowledges ()

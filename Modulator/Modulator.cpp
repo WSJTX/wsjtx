@@ -4,6 +4,7 @@
 #include <limits>
 #include <qmath.h>
 #include <QDateTime>
+#include <QElapsedTimer>
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
 #include <QRandomGenerator>
 #endif
@@ -123,12 +124,22 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
 //            << request.synchronize << request.fast_mode << request.snr_db
 //            << request.tr_period_s;
   Q_ASSERT (stream);
+  bool const scheduled = !request.tuning && request.scheduled_audio_start_ms >= 0;
+  bool const lateStartAllowed = scheduled
+    && request.scheduled_latest_start_ms > request.scheduled_audio_start_ms;
+  auto const missedDeadline = [request, scheduled, lateStartAllowed] (qint64 now) {
+    return scheduled && (lateStartAllowed
+      ? now >= request.scheduled_latest_start_ms : now > request.scheduled_audio_start_ms);
+  };
+  bool const missedSchedule = missedDeadline (actualStartMs);
+  QElapsedTimer preparationClock;
+  preparationClock.start ();
   qint64 ms0 = actualStartMs % 86400000;
   unsigned mstr = ms0 % int(1000.0*m_period); // ms into the nominal Tx start time
 
   bool const constrained = request.start_window_open_ms >= 0
     && request.start_window_close_ms >= request.start_window_open_ms;
-  if (constrained
+  if (!missedSchedule && constrained
       && (actualStartMs < request.start_window_open_ms
           || actualStartMs > request.start_window_close_ms))
     {
@@ -139,7 +150,16 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
       return;
     }
 
-  if(m_state != Idle) stop();
+  if (m_state != Idle) stop (scheduled);
+  auto const attempt = ++m_startAttempt;
+  if (missedSchedule)
+    {
+      rejectScheduledStart (request);
+      return;
+    }
+  disconnect (m_playbackComplete);
+  disconnect (m_playbackReady);
+  m_sourceExhausted = false;
   m_mode = request.mode;
   m_quickClose = false;
   m_symbolsLength = request.symbols_length;
@@ -177,7 +197,15 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
 
   m_silentFrames = 0;
   m_ic=0;
-  if (!m_tuning && !m_bFastMode)
+  if (scheduled)
+    {
+      auto const offset = actualStartMs - request.scheduled_audio_start_ms;
+      m_silentFrames = qMax<qint64> (0, -offset) * m_frameRate / 1000;
+      m_ic = static_cast<unsigned> (qMin<quint64> (
+        std::numeric_limits<unsigned>::max (),
+        quint64 (qMax<qint64> (0, offset)) * m_frameRate / 1000));
+    }
+  else if (!m_tuning && !m_bFastMode)
     {
       // calculate number of silent frames to send, so that audio will
       // start at the nominal time "delay_ms" into the Tx sequence.
@@ -201,8 +229,9 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
   if(request.mode=="Echo" or request.mode=="JTTY") m_ic=0;
 
   initialize (QIODevice::ReadOnly, request.channel);
-  Q_EMIT stateChanged ((m_state = (request.synchronize && m_silentFrames) ?
+  Q_EMIT stateChanged ((m_state = ((scheduled || request.synchronize) && m_silentFrames) ?
                         Synchronizing : Active));
+  if (attempt != m_startAttempt) return;
 //  qDebug() << "delay_ms:" << delay_ms << "mstr:" << mstr << "m_silentFrames:"
 //           << m_silentFrames << "m_ic:" << m_ic << "m_state:" << m_state << synchronize;
 
@@ -214,14 +243,76 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
   m_stream = stream;
   if (m_stream)
     {
+      if (m_stream->completionIsAsynchronous ())
+        {
+          m_stream->reset ();
+          if (attempt != m_startAttempt) return;
+          m_playbackComplete = connect (m_stream, &AudioOutputSink::audioOutputIdle,
+            this, [this, attempt] {
+              if (attempt != m_startAttempt) return;
+              if (m_state != Idle) Q_EMIT stateChanged ((m_state = Idle));
+              if (attempt == m_startAttempt) AudioDevice::close ();
+            });
+          m_playbackReady = connect (m_stream, &AudioOutputSink::audioOutputActive,
+            this, [this, request, preparationClock, constrained, scheduled, missedDeadline, attempt] {
+              if (attempt != m_startAttempt) return;
+              disconnect (m_playbackReady);
+              auto const readyMs = QDateTime::currentMSecsSinceEpoch ();
+              if (missedDeadline (readyMs))
+                {
+                  rejectScheduledStart (request);
+                  return;
+                }
+              if (constrained && readyMs > request.start_window_close_ms)
+                {
+                  Q_EMIT constrainedStartDecided (request.session_id.value (),
+                    request.generation.value (), request.start_window_open_ms, false, readyMs);
+                  if (attempt == m_startAttempt) stop (true);
+                  return;
+                }
+              if (scheduled)
+                {
+                  auto const offset = readyMs - request.scheduled_audio_start_ms;
+                  m_silentFrames = qMax<qint64> (0, -offset) * m_frameRate / 1000;
+                  m_ic = static_cast<unsigned> (qMin<quint64> (
+                    std::numeric_limits<unsigned>::max (),
+                    quint64 (qMax<qint64> (0, offset)) * m_frameRate / 1000));
+                  if (!m_silentFrames && m_state == Synchronizing)
+                    Q_EMIT stateChanged ((m_state = Active));
+                }
+              else if (!m_tuning && m_mode != "JTTY" && m_mode != "Echo")
+                {
+                  // Network preparation must not shift a scheduled waveform.
+                  auto const elapsedFrames = preparationClock.nsecsElapsed ()
+                    * m_frameRate / 1000000000;
+                  auto const silentFrames = qMin (m_silentFrames, elapsedFrames);
+                  m_silentFrames -= silentFrames;
+                  m_ic = static_cast<unsigned> (qMin<quint64> (
+                    std::numeric_limits<unsigned>::max (),
+                    quint64 (m_ic) + elapsedFrames - silentFrames));
+                  if (!m_silentFrames && m_state == Synchronizing)
+                    Q_EMIT stateChanged ((m_state = Active));
+                }
+              if (attempt != m_startAttempt) return;
+              Q_EMIT txSourceCommitted (txStartSnapshot (request.session_id, request.generation,
+                m_mode, m_frameRate, m_silentFrames, m_ic, m_tuning, m_bFastMode,
+                !m_cwId.isEmpty (), m_symbolsLength, m_nsps, m_TRperiod));
+              if (attempt == m_startAttempt && constrained)
+                Q_EMIT constrainedStartDecided (request.session_id.value (),
+                  request.generation.value (), request.start_window_open_ms, true, readyMs);
+            });
+        }
       m_stream->restart (this, {request.session_id, request.generation}, mstr);
+      if (attempt != m_startAttempt) return;
     }
   else
     {
       qDebug () << "Modulator::start: no audio output stream assigned";
     }
-  Q_EMIT txSourceCommitted (committedStart);
-  if (constrained)
+  if (!m_stream || !m_stream->completionIsAsynchronous ())
+    Q_EMIT txSourceCommitted (committedStart);
+  if (attempt == m_startAttempt && constrained
+      && (!m_stream || !m_stream->completionIsAsynchronous ()))
     {
       Q_EMIT constrainedStartDecided (request.session_id.value (),
                                       request.generation.value (),
@@ -244,6 +335,15 @@ void Modulator::stop (bool quick)
 
 void Modulator::close ()
 {
+  if (m_stream && m_stream->completionIsAsynchronous () && !m_quickClose
+      && m_state != Idle)
+    {
+      m_stream->stop ();
+      return;
+    }
+  auto const attempt = ++m_startAttempt;
+  disconnect (m_playbackComplete);
+  disconnect (m_playbackReady);
   if (m_stream)
     {
       if (m_quickClose)
@@ -255,12 +355,33 @@ void Modulator::close ()
           m_stream->stop ();
         }
     }
+  if (attempt != m_startAttempt) return;
   if (m_state != Idle)
     {
       Q_EMIT stateChanged ((m_state = Idle));
     }
-  AudioDevice::close ();
+  if (attempt == m_startAttempt) AudioDevice::close ();
 //  qDebug() << "zz" << m_icmin << m_icmax << m_icmax/48000.0;
+}
+
+void Modulator::rejectScheduledStart (TxEvidence::TxRequest const& request)
+{
+  m_sourceExhausted = true;
+  auto const attempt = m_startAttempt;
+  QPointer<Modulator> alive {this};
+  if (request.scheduled_latest_start_ms > request.scheduled_audio_start_ms)
+    Q_EMIT startDeferred (request.session_id.value (), request.generation.value ());
+  else
+    Q_EMIT startFailed (request.session_id.value (), request.generation.value (),
+      tr ("Scheduled audio start missed its deadline; no partial waveform was transmitted."));
+  if (alive && attempt == m_startAttempt) stop (true);
+}
+
+void Modulator::sourceFinished ()
+{
+  m_sourceExhausted = true;
+  if (!m_stream || !m_stream->completionIsAsynchronous ())
+    Q_EMIT stateChanged ((m_state = Idle));
 }
 
 qint64 Modulator::readData (char * data, qint64 maxSize)
@@ -270,6 +391,7 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
 
 qint64 Modulator::readDataAt (char * data, qint64 maxSize, qint64 utcMs)
 {
+  if (m_sourceExhausted) return 0;
   double toneFrequency=1500.0;
   if(m_nsps==6) {
     toneFrequency=1000.0;
@@ -339,7 +461,7 @@ qint64 Modulator::readDataAt (char * data, qint64 maxSize, qint64 utcMs)
             j = (m_ic - ic0)/m_nspd + 1; // symbol of this sample
             if (j == 0 || j > static_cast<unsigned> (m_cwId.size ()))
               {
-                Q_EMIT stateChanged ((m_state = Idle));
+                sourceFinished ();
                 return framesGenerated * bytesPerFrame ();
               }
             bool level {bool (m_cwId.at (j - 1))};
@@ -466,7 +588,7 @@ qint64 Modulator::readDataAt (char * data, qint64 maxSize, qint64 utcMs)
         }
 
         if((m_TRperiod==3 or m_mode=="JTTY") and m_ic >i1) {
-          Q_EMIT stateChanged ((m_state = Idle));
+          sourceFinished ();
           return framesGenerated * bytesPerFrame ();
         }
 
@@ -476,7 +598,7 @@ qint64 Modulator::readDataAt (char * data, qint64 maxSize, qint64 utcMs)
         if (m_amp == 0.0) { // TODO G4WJS: compare double with zero might not be wise
           if (m_cwId.isEmpty ()) {
             // no CW ID to send
-            Q_EMIT stateChanged ((m_state = Idle));
+            sourceFinished ();
             return framesGenerated * bytesPerFrame ();
           }
           m_phi = 0.0;

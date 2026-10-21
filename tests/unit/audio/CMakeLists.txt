@@ -279,3 +279,15 @@ if (HAVE_HAMLIB_STREAM_API)
   set_tests_properties (test_hamlib_audio_decode PROPERTIES TIMEOUT 30)
 
 endif ()
+
+add_executable (test_hamlib_audio_output
+  test_hamlib_audio_output.cpp
+  ${CMAKE_SOURCE_DIR}/Modulator/Modulator.cpp
+  ${CMAKE_SOURCE_DIR}/Modulator/JttyTxStream.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp)
+target_link_libraries (test_hamlib_audio_output
+  wsjt_qt Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia)
+target_include_directories (test_hamlib_audio_output PRIVATE ${CMAKE_BINARY_DIR})
+add_test (NAME test_hamlib_audio_output COMMAND test_hamlib_audio_output)
+set_tests_properties (test_hamlib_audio_output PROPERTIES TIMEOUT 30)

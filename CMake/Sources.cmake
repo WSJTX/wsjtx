@@ -47,6 +47,7 @@ set (wsjt_qt_CXXSRCS
   Audio/AudioDevice.cpp
   Audio/AudioInputSource.hpp
   Audio/HamlibAudioInput.cpp
+  Audio/HamlibAudioOutput.cpp
   Audio/TxPlaybackDiagnostics.cpp
   Audio/TxAudioQueue.cpp
   Modulator/JttyPcmFifo.cpp

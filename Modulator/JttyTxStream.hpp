@@ -37,6 +37,7 @@ public:
 
   Q_SLOT void start (TxEvidence::TxRequest request, AudioOutputSink * stream);
   Q_SLOT void stop ();
+  Q_SLOT void finish ();
   Q_SLOT void clearQueue (TxAudioQueueEpoch epoch);
   // Reserve queued payload capacity before posting to the audio thread.
   void queuePcm (QByteArray const& samples, TxAudioQueueEpoch epoch,

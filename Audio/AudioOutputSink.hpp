@@ -40,6 +40,11 @@ public:
   // Bytes buffered for output but not yet played, estimated from device
   // capacity when the sink cannot report a more accurate value.
   virtual int unplayedBufferBytes () const { return bufferSize (); }
+  // Asynchronous sinks acknowledge normal completion through audioOutputIdle.
+  virtual bool completionIsAsynchronous () const { return false; }
+  // Output is terminal only after any asynchronous backend close completes.
+  virtual bool isIdle () const
+  { return !completionIsAsynchronous () && unplayedBufferBytes () == 0; }
 
   Q_SIGNAL void error (TxEvidence::TxOutputError error) const;
   Q_SIGNAL void status (QString message) const;

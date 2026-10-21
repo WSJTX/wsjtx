@@ -98,10 +98,13 @@ void JttyTxStream::start (TxEvidence::TxRequest request, AudioOutputSink * strea
 
 void JttyTxStream::stop ()
 {
-  if (m_stream)
-    {
-      m_stream->stop ();
-  }
+  if (m_stream && m_stream->completionIsAsynchronous ()) m_stream->reset ();
+  finish ();
+}
+
+void JttyTxStream::finish ()
+{
+  if (m_stream) m_stream->stop ();
   m_active = false;
   m_drainTimer->stop ();
   AudioDevice::close ();
@@ -177,7 +180,12 @@ qint64 JttyTxStream::readData (char * data, qint64 maxSize)
   qint64 const numFrames {maxSize / qint64 (bytesPerFrame ())};
   qint16 * samples {reinterpret_cast<qint16 *> (data)};
 
-  qint64 const drainGuard = m_drainGuard.load (std::memory_order_acquire);
+  auto drainGuard = m_drainGuard.load (std::memory_order_acquire);
+  if (m_stream && m_stream->completionIsAsynchronous ())
+    {
+      drainGuard = qMax (drainGuard,
+        qint64 (m_stream->unplayedBufferBytes () / bytesPerFrame ()) + DRAIN_GUARD_MARGIN);
+    }
   for (qint64 frame = 0; frame < numFrames; ++frame)
     {
       samples = load (m_queue.pullSample (drainGuard), samples);
