@@ -271,7 +271,9 @@ private slots:
     QSignalSpy drained {&session, &HamlibStreamSession::audioTxDrained};
     QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
     auto const generation = session.requestAudioTx (48000, 1, 100);
-    QTRY_COMPARE (opened.size (), 1);
+    QTRY_VERIFY (!opened.isEmpty () || !errors.isEmpty ());
+    if (!errors.isEmpty ()) QFAIL (qPrintable (errors.front ().at (1).toString ()));
+    QCOMPARE (opened.size (), 1);
     auto const conversions = opened.front ().at (3).toInt ();
     QVERIFY (conversions & RIG_STREAM_CONV_RATE);
     QVERIFY (conversions & RIG_STREAM_CONV_CHANNELS);

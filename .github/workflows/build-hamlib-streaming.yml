@@ -1,0 +1,196 @@
+name: Build Hamlib Streaming
+
+# Exercise the streaming implementation separately from the stock-Hamlib build.
+
+on:
+  workflow_call:
+    inputs:
+      hamlib_branch:
+        description: "Hamlib branch the CI image was built against"
+        required: false
+        type: string
+        default: "4.7.2"
+      image_tag:
+        description: "Immutable GHCR image tag; empty resolves the current validated generation"
+        required: false
+        type: string
+        default: ""
+      allow_stale_image:
+        description: "Allow a previously promoted image when a dependency refresh changed the recipe"
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      hamlib_branch:
+        description: "Hamlib branch the CI image was built against"
+        required: false
+        type: string
+        default: "4.7.2"
+      image_tag:
+        description: "Immutable GHCR image tag; empty resolves the current validated generation"
+        required: false
+        type: string
+        default: ""
+      allow_stale_image:
+        description: "Allow a previously promoted image when a dependency refresh changed the recipe"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  resolve-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      image_tag: ${{ steps.resolve.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: resolve
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_TAG: ${{ inputs.image_tag }}
+        shell: bash
+        run: |
+          if [ -n "$REQUESTED_TAG" ]; then
+            IMAGE_TAG="$REQUESTED_TAG" .github/scripts/validate-ci-inputs.sh
+            echo "image_tag=$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
+          else
+            .github/scripts/resolve-linux-ci-image-tag.py
+          fi
+
+  build-hamlib-streaming:
+    needs: resolve-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/wsjtx/wsjtx-internal/linux-noble:${{ needs.resolve-image.outputs.image_tag }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      HAMLIB_STREAM_COMMIT: c03dbd1b43ca10065740bc2430d135f873b3f5f8
+      HAMLIB_STREAM_PREFIX: /opt/wsjtx/hamlib-stream
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate workflow inputs
+        env:
+          HAMLIB_BRANCH: ${{ inputs.hamlib_branch }}
+          ARCH: x86_64
+          IMAGE_TAG: ${{ needs.resolve-image.outputs.image_tag }}
+        shell: bash
+        run: .github/scripts/validate-ci-inputs.sh
+
+      - name: Verify Linux CI image
+        id: image
+        env:
+          WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH: ${{ inputs.allow_stale_image }}
+        shell: bash
+        run: >-
+          .github/scripts/verify-linux-ci-image.sh
+          normal x86_64 "${{ inputs.hamlib_branch }}"
+
+      - name: Test streaming CI guards
+        shell: bash
+        run: python3 .github/scripts/tests/test_hamlib_streaming_ci.py
+
+      - name: Install streaming resampler dependency
+        shell: bash
+        run: |
+          .github/scripts/run-apt-get.sh update
+          .github/scripts/run-apt-get.sh install -y --no-install-recommends libsamplerate0-dev
+          pkg-config --atleast-version=0.1.9 samplerate
+
+      - name: Build pinned streaming Hamlib
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$HAMLIB_STREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          source_dir="$RUNNER_TEMP/hamlib-stream-src"
+          git init "$source_dir"
+          git -C "$source_dir" remote add origin https://github.com/dchristle/Hamlib.git
+          git -C "$source_dir" fetch --depth 1 origin "$HAMLIB_STREAM_COMMIT"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          actual_commit="$(git -C "$source_dir" rev-parse HEAD)"
+          if [ "$actual_commit" != "$HAMLIB_STREAM_COMMIT" ]; then
+            echo "::error::Hamlib source mismatch: expected $HAMLIB_STREAM_COMMIT, got $actual_commit"
+            exit 1
+          fi
+          cd "$source_dir"
+          ./bootstrap
+          ./configure \
+            --prefix="$HAMLIB_STREAM_PREFIX" \
+            --disable-shared --enable-static \
+            --without-cxx-binding --without-readline --without-indi \
+            CFLAGS="-g -O2 -fPIC -fdata-sections -ffunction-sections" \
+            LDFLAGS="-Wl,--gc-sections"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/verify-hamlib-streaming.py" dependency "$source_dir"
+          make -j"$(nproc)"
+          make install
+          test -x "$HAMLIB_STREAM_PREFIX/bin/rigctld"
+          "$HAMLIB_STREAM_PREFIX/bin/rigctld" --help > "$RUNNER_TEMP/rigctld-stream-help.txt" 2>&1
+          grep -q -- 'stream-metadata-interval' "$RUNNER_TEMP/rigctld-stream-help.txt"
+          echo "PKG_CONFIG_PATH=$HAMLIB_STREAM_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          {
+            echo "### Direct Hamlib streaming"
+            echo "Hamlib commit: $actual_commit"
+            echo "WSJT_HAMLIB_STREAMING=ON; local-device and Hamlib routing coverage."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure direct Hamlib streaming
+        shell: bash
+        run: |
+          cmake -S . -B build-hamlib-streaming \
+            -DCMAKE_PREFIX_PATH="$HAMLIB_STREAM_PREFIX;/opt/wsjtx/pfunit" \
+            -DHamlib_INCLUDE_DIR="$HAMLIB_STREAM_PREFIX/include" \
+            -DHamlib_LIBRARY="$HAMLIB_STREAM_PREFIX/lib/libhamlib.a" \
+            -DRIGCTLD_EXE="$HAMLIB_STREAM_PREFIX/bin/rigctld" \
+            -DWSJT_HAMLIB_STREAMING=ON \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DWSJT_SKIP_MANPAGES=ON \
+            -DWSJT_ENABLE_TESTS=ON \
+            -DWSJT_FORTRAN_LIBRARY_VARIANTS=OPENMP_ONLY \
+            -DPFUNIT_DIR="${{ steps.image.outputs.pfunit_dir }}" \
+            -Wno-dev
+          python3 .github/scripts/verify-hamlib-streaming.py configuration build-hamlib-streaming
+
+      - name: Build the application and Hamlib tests
+        shell: bash
+        run: |
+          cmake --build build-hamlib-streaming \
+            --target wsjtx test_hamlib_stream_session test_hamlib_audio_input \
+              test_hamlib_audio_output test_hamlib_audio_decode test_configuration_radio test_audio_source_router test_sound_output_router \
+            -j"$(nproc)"
+          python3 .github/scripts/verify-hamlib-streaming.py executable build-hamlib-streaming/wsjtx
+
+      - name: Run Hamlib and routing tests
+        env:
+          QT_QPA_PLATFORM: xcb
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run -a -s "-screen 0 1280x1024x24" \
+            ctest --test-dir build-hamlib-streaming \
+              -R '^(test_hamlib_stream_session|test_hamlib_audio_input|test_hamlib_audio_output|test_hamlib_audio_decode|test_configuration_radio|test_audio_source_router|test_sound_output_router)$' \
+              --no-tests=error --verbose --output-on-failure --output-junit ctest-results.xml \
+              --test-output-size-passed 10485760 --test-output-size-failed 10485760 \
+              | tee build-hamlib-streaming/ctest-verbose.log
+          python3 .github/scripts/verify-hamlib-streaming.py results \
+            build-hamlib-streaming/ctest-results.xml \
+            test_hamlib_stream_session test_hamlib_audio_input test_hamlib_audio_output \
+            test_hamlib_audio_decode test_configuration_radio test_audio_source_router test_sound_output_router
+
+      - name: Upload streaming test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ctest-results-hamlib-streaming
+          path: |
+            build-hamlib-streaming/ctest-results.xml
+            build-hamlib-streaming/ctest-verbose.log
+          if-no-files-found: ignore
