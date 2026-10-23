@@ -3117,7 +3117,7 @@ private slots:
     QTest::addColumn<bool> ("rx");
     QTest::addColumn<bool> ("tx");
     QTest::newRow ("non-hamlib") << QString {"Network without login fixture"} << false << false;
-    QTest::newRow ("serial") << serial_rig_ << false << false;
+    QTest::newRow ("serial") << QString {"Icom IC-9700"} << false << false;
     QTest::newRow ("none") << QString {TransceiverFactory::basic_transceiver_name_} << false << false;
     QTest::newRow ("receive-only") << QString {"Receive audio fixture"} << true << false;
   }
@@ -3127,6 +3127,7 @@ private slots:
     QFETCH (QString, rig);
     QFETCH (bool, rx);
     QFETCH (bool, tx);
+    QVERIFY (ui ().rig_combo_box->findText (rig) >= 0);
     selectNetworkLogin ();
     ui ().hamlib_audio_rx_check_box->setChecked (true);
     ui ().hamlib_audio_tx_check_box->setChecked (true);
