@@ -2,6 +2,7 @@
 #define HAMLIB_STREAM_SESSION_HPP_
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -11,6 +12,8 @@
 #include <QByteArray>
 #include <QObject>
 #include <QString>
+
+#include "wsjtx_config.h"
 
 typedef struct s_rig RIG;
 typedef struct rig_stream rig_stream_t;
@@ -82,6 +85,7 @@ public:
 private:
   friend class HamlibTransceiver;
   friend class TestHamlibAudioInput;
+  friend class TestHamlibAudioOutput;
   friend class TestHamlibStreamSession;
 
   struct OpenResult
@@ -100,6 +104,8 @@ private:
   void closeAudioTxLocked ();
   void feedAudioTx (quint64 generation, int sampleRate, int channels,
                     int bufferDurationMs);
+  void waitAudioTxUntil (std::unique_lock<std::mutex>&,
+                         std::chrono::steady_clock::time_point);
   OpenResult openAudioRxLocked ();
   bool closeAudioRxLocked (QString * error = nullptr,
                            quint64 * generation = nullptr);
@@ -139,6 +145,11 @@ private:
     QString error;
   } audio_tx_close_result_;
   std::condition_variable audio_tx_condition_;
+#if defined (Q_OS_WIN) && HAVE_HAMLIB_STREAM_API
+  struct AudioTxWaitState;
+  std::unique_ptr<AudioTxWaitState> audio_tx_wait_;
+#endif
+  std::chrono::steady_clock::time_point audio_tx_epoch_;
   std::deque<QByteArray> audio_tx_queue_;
   quint64 next_audio_tx_generation_ {0};
   quint64 active_audio_tx_generation_ {0};

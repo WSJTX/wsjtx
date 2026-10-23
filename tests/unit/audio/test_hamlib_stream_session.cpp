@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -29,6 +30,7 @@ namespace
     int drainCalls {0};
     int closeCalls {0};
     int partialWrites {0};
+    int firstWriteDelayMs {0};
   };
 
   class FakeBackend final : public HamlibStreamSession::AudioTxBackend
@@ -49,6 +51,8 @@ namespace
     {
       std::lock_guard<std::mutex> lock {state_->mutex};
       ++state_->writeCalls;
+      if (state_->writeCalls == 1 && state_->firstWriteDelayMs)
+        std::this_thread::sleep_for (std::chrono::milliseconds {state_->firstWriteDelayMs});
       if (timeoutMs <= 0 || timeoutMs > 20) return QStringLiteral ("unbounded write timeout");
       if (state_->failWrite) return QStringLiteral ("simulated link loss");
       written = state_->writable ? std::min (126, pcm.size () - offset) : 0;
@@ -422,9 +426,90 @@ private slots:
     QCOMPARE (fixture.closeCalls, 1);
   }
 
-  void partialWritesPreserveSamplesAndTwentyMillisecondPacing ()
+  void alreadyDueAudioDeadlinesDoNotWait ()
   {
     auto state = std::make_shared<BackendState> ();
+    HamlibStreamSession session {std::make_unique<FakeBackend> (state)};
+    std::unique_lock<std::mutex> lock {session.audio_tx_mutex_};
+    session.stop_audio_tx_ = false;
+    QElapsedTimer elapsed;
+    elapsed.start ();
+    for (int i = 0; i < 20; ++i)
+      session.waitAudioTxUntil (lock, std::chrono::steady_clock::now ());
+    QVERIFY (elapsed.elapsed () < 100);
+  }
+
+  void audioDeadlinesKeepAbsoluteSchedule ()
+  {
+    auto state = std::make_shared<BackendState> ();
+    HamlibStreamSession session {std::make_unique<FakeBackend> (state)};
+    std::unique_lock<std::mutex> lock {session.audio_tx_mutex_};
+    session.stop_audio_tx_ = false;
+    auto const epoch = std::chrono::steady_clock::now () - std::chrono::milliseconds {15};
+    qint64 totalLateness {0};
+    qint64 maximumLateness {0};
+    for (int i = 0; i < 16; ++i)
+      {
+        auto const deadline = epoch + std::chrono::milliseconds {20 * i};
+        session.waitAudioTxUntil (lock, deadline);
+        auto const now = std::chrono::steady_clock::now ();
+        QVERIFY (now >= deadline);
+        QVERIFY (now - deadline < std::chrono::milliseconds {40});
+        if (i)
+          {
+            auto const late = std::chrono::duration_cast<std::chrono::microseconds> (now - deadline).count ();
+            totalLateness += late;
+            maximumLateness = std::max (maximumLateness, qint64 {late});
+          }
+      }
+    qInfo () << "Audio deadline lateness (us): mean=" << totalLateness / 15
+             << "maximum=" << maximumLateness;
+  }
+
+  void audioDeadlineCanBeCancelled_data ()
+  {
+    QTest::addColumn<bool> ("asynchronous");
+    QTest::newRow ("request-close") << true;
+    QTest::newRow ("close") << false;
+  }
+
+  void audioDeadlineCanBeCancelled ()
+  {
+    QFETCH (bool, asynchronous);
+    auto state = std::make_shared<BackendState> ();
+    HamlibStreamSession session {std::make_unique<FakeBackend> (state)};
+    session.stop_audio_tx_ = false;
+    session.active_audio_tx_generation_ = 1;
+    std::promise<void> entered;
+    auto ready = entered.get_future ();
+    auto waiter = std::async (std::launch::async, [&] {
+      std::unique_lock<std::mutex> lock {session.audio_tx_mutex_};
+      entered.set_value ();
+      session.waitAudioTxUntil (lock,
+        std::chrono::steady_clock::now () + std::chrono::seconds {1});
+      return session.stop_audio_tx_;
+    });
+    ready.wait ();
+    QElapsedTimer elapsed;
+    elapsed.start ();
+    if (asynchronous) session.requestAudioTxClose (1);
+    else session.closeAudioTx (1);
+    QVERIFY (waiter.get ());
+    QVERIFY (elapsed.elapsed () < 250);
+  }
+
+  void partialWritesPreserveSamplesAndTwentyMillisecondPacing_data ()
+  {
+    QTest::addColumn<int> ("firstWriteDelayMs");
+    QTest::newRow ("immediate-first-write") << 0;
+    QTest::newRow ("delayed-first-write") << 15;
+  }
+
+  void partialWritesPreserveSamplesAndTwentyMillisecondPacing ()
+  {
+    QFETCH (int, firstWriteDelayMs);
+    auto state = std::make_shared<BackendState> ();
+    state->firstWriteDelayMs = firstWriteDelayMs;
     HamlibStreamSession session {std::unique_ptr<FakeBackend> {new FakeBackend {state}}};
     QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
     QSignalSpy drained {&session, &HamlibStreamSession::audioTxDrained};
@@ -450,17 +535,22 @@ private slots:
     QCOMPARE (errors.size (), 0);
     QCOMPARE (session.pendingAudioTxBytes (generation), qint64 {0});
     QCOMPARE (closed.size (), 0);
+    std::chrono::steady_clock::time_point epoch;
+    {
+      std::lock_guard<std::mutex> lock {session.audio_tx_mutex_};
+      epoch = session.audio_tx_epoch_;
+    }
     {
       std::lock_guard<std::mutex> lock {state->mutex};
       QCOMPARE (state->pcm, expected);
       QVERIFY (state->partialWrites > 0);
       QCOMPARE (state->blockStarts.size (), size_t {25});
-      for (size_t i = 1; i < state->blockStarts.size (); ++i)
+      for (size_t i = 0; i < state->blockStarts.size (); ++i)
         {
-          auto const scheduled = state->blockStarts.front ()
+          auto const scheduled = epoch
             + std::chrono::milliseconds {static_cast<int> (20 * i)};
           QVERIFY (state->blockStarts[i] - scheduled < std::chrono::milliseconds {40});
-          QVERIFY (state->blockStarts[i] >= scheduled - std::chrono::milliseconds {1});
+          QVERIFY (state->blockStarts[i] >= scheduled);
         }
       QCOMPARE (state->closeCalls, 0);
     }

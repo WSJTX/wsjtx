@@ -10,6 +10,10 @@
 
 #include <hamlib/rig.h>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 #include "moc_HamlibStreamSession.cpp"
 
 namespace
@@ -150,9 +154,49 @@ namespace
   };
 }
 
+#ifdef Q_OS_WIN
+struct HamlibStreamSession::AudioTxWaitState
+{
+  AudioTxWaitState ()
+  {
+    // Older Windows versions support waitable timers without high resolution.
+    timer = CreateWaitableTimerExW (nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                    TIMER_MODIFY_STATE | SYNCHRONIZE);
+    if (!timer && GetLastError () == ERROR_INVALID_PARAMETER)
+      timer = CreateWaitableTimerExW (nullptr, nullptr, 0,
+                                      TIMER_MODIFY_STATE | SYNCHRONIZE);
+    cancelled = CreateEventW (nullptr, TRUE, FALSE, nullptr);
+    reset ();
+  }
+
+  ~AudioTxWaitState ()
+  {
+    if (timer) CloseHandle (timer);
+    if (cancelled) CloseHandle (cancelled);
+  }
+
+  void reset ()
+  {
+    enabled = timer && cancelled && ResetEvent (cancelled);
+  }
+
+  void cancel ()
+  {
+    if (cancelled) SetEvent (cancelled);
+  }
+
+  HANDLE timer {nullptr};
+  HANDLE cancelled {nullptr};
+  bool enabled {false};
+};
+#endif
+
 HamlibStreamSession::HamlibStreamSession (QObject * parent)
   : QObject {parent}
   , audio_tx_backend_ {new HamlibAudioTxBackend}
+#ifdef Q_OS_WIN
+  , audio_tx_wait_ {new AudioTxWaitState}
+#endif
 {
 }
 
@@ -161,6 +205,9 @@ HamlibStreamSession::HamlibStreamSession (std::unique_ptr<AudioTxBackend> backen
   : QObject {parent}
   , audio_tx_backend_ {std::move (backend)}
   , injected_audio_tx_backend_ {true}
+#ifdef Q_OS_WIN
+  , audio_tx_wait_ {new AudioTxWaitState}
+#endif
 {
 }
 
@@ -284,6 +331,10 @@ quint64 HamlibStreamSession::requestAudioTx (int sampleRate, int channels,
     generation = active_audio_tx_generation_ = ++next_audio_tx_generation_;
     audio_tx_close_result_ = {generation, false, {}};
     stop_audio_tx_ = false;
+#ifdef Q_OS_WIN
+    audio_tx_wait_->reset ();
+#endif
+    audio_tx_epoch_ = {};
     audio_tx_drain_requested_ = false;
     auto const validFormat = sampleRate >= 8000 && sampleRate <= 192000
       && !(sampleRate % 50) && channels >= 1 && channels <= 2;
@@ -351,6 +402,9 @@ void HamlibStreamSession::requestAudioTxClose (quint64 generation)
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
     if (!generation || generation != active_audio_tx_generation_) return;
     stop_audio_tx_ = true;
+#ifdef Q_OS_WIN
+    audio_tx_wait_->cancel ();
+#endif
     audio_tx_ready_ = false;
     audio_tx_queue_.clear ();
     audio_tx_pending_bytes_ = 0;
@@ -363,6 +417,9 @@ void HamlibStreamSession::closeAudioTxLocked ()
   {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
     stop_audio_tx_ = true;
+#ifdef Q_OS_WIN
+    audio_tx_wait_->cancel ();
+#endif
     audio_tx_ready_ = false;
     audio_tx_queue_.clear ();
     audio_tx_pending_bytes_ = 0;
@@ -371,6 +428,37 @@ void HamlibStreamSession::closeAudioTxLocked ()
   if (audio_tx_thread_.joinable ()) audio_tx_thread_.join ();
   std::lock_guard<std::mutex> lock {audio_tx_mutex_};
   active_audio_tx_generation_ = 0;
+}
+
+void HamlibStreamSession::waitAudioTxUntil (
+  std::unique_lock<std::mutex>& lock, std::chrono::steady_clock::time_point deadline)
+{
+  using Clock = std::chrono::steady_clock;
+  while (!stop_audio_tx_ && Clock::now () < deadline)
+    {
+#ifdef Q_OS_WIN
+      if (audio_tx_wait_->enabled)
+        {
+          using TimerTicks = std::chrono::duration<qint64, std::ratio<1, 10000000>>;
+          auto const remaining = deadline - Clock::now ();
+          if (remaining <= Clock::duration::zero ()) return;
+          LARGE_INTEGER due;
+          due.QuadPart = -std::chrono::ceil<TimerTicks> (remaining).count ();
+          if (SetWaitableTimer (audio_tx_wait_->timer, &due, 0, nullptr, nullptr, FALSE))
+            {
+              HANDLE const handles[] {audio_tx_wait_->cancelled, audio_tx_wait_->timer};
+              lock.unlock ();
+              // The watchdog also bounds cancellation if signaling the event fails.
+              auto const result = WaitForMultipleObjects (2, handles, FALSE, 20);
+              lock.lock ();
+              if (result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1
+                  || result == WAIT_TIMEOUT) continue;
+            }
+          audio_tx_wait_->enabled = false;
+        }
+#endif
+      audio_tx_condition_.wait_until (lock, deadline, [&] {return stop_audio_tx_;});
+    }
 }
 
 QString HamlibStreamSession::openAudioTxLocked (int sampleRate, int channels,
@@ -409,7 +497,7 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
       Q_EMIT audioTxOpened (generation, sampleRate, channels, conversions, summary);
     }
   qint64 accepted {0};
-  auto nextBlock = Clock::now ();
+  qint64 scheduledFrames {0};
   bool feedingStarted {false};
   bool drained {false};
   while (failure.isEmpty () && !stopped ())
@@ -440,19 +528,23 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
               if (!drained && failure.isEmpty ())
                 {
                   std::unique_lock<std::mutex> lock {audio_tx_mutex_};
-                  audio_tx_condition_.wait_for (lock, Milliseconds {2}, [&] { return stop_audio_tx_; });
+                  waitAudioTxUntil (lock, Clock::now () + Milliseconds {2});
                 }
             }
           break;
         }
+      Clock::time_point nextBlock;
       {
         std::unique_lock<std::mutex> lock {audio_tx_mutex_};
         if (!feedingStarted)
           {
-            nextBlock = Clock::now ();
+            audio_tx_epoch_ = Clock::now ();
             feedingStarted = true;
           }
-        audio_tx_condition_.wait_until (lock, nextBlock, [&] {return stop_audio_tx_;});
+        // Bounded catch-up preserves the PCM timeline after a late wakeup.
+        nextBlock = audio_tx_epoch_ + std::chrono::seconds {scheduledFrames / sampleRate}
+          + std::chrono::nanoseconds {1000000000LL * (scheduledFrames % sampleRate) / sampleRate};
+        waitAudioTxUntil (lock, nextBlock);
         if (stop_audio_tx_) break;
       }
       auto const deadline = nextBlock + Milliseconds {40};
@@ -461,9 +553,7 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
           failure = tr ("Hamlib TX audio missed its PCM pacing deadline.");
           break;
         }
-      nextBlock += std::chrono::microseconds {
-        1000000LL * block.size ()
-          / (sampleRate * channels * static_cast<int> (sizeof (qint16)))};
+      scheduledFrames += block.size () / (channels * static_cast<int> (sizeof (qint16)));
       int offset {0};
       while (offset < block.size () && failure.isEmpty () && !stopped ())
         {
@@ -503,7 +593,7 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
               else if (!written)
                 {
                   std::unique_lock<std::mutex> lock {audio_tx_mutex_};
-                  audio_tx_condition_.wait_for (lock, Milliseconds {2}, [&] {return stop_audio_tx_;});
+                  waitAudioTxUntil (lock, Clock::now () + Milliseconds {2});
                 }
             }
         }

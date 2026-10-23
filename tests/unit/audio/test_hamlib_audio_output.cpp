@@ -348,7 +348,8 @@ private slots:
     auto recording = std::make_shared<Recording> ();
     recording->partial_bytes = 240;
     HamlibAudioOutput output;
-    output.setSession (session (recording));
+    auto streamSession = session (recording);
+    output.setSession (streamSession);
     QByteArray pcm (1920 * 4 + 16, Qt::Uninitialized);
     for (int i = 0; i < pcm.size (); ++i) pcm[i] = char (i % 251);
     FiniteSource source {pcm};
@@ -362,12 +363,20 @@ private slots:
     QCOMPARE (source.max_read, 1920);
     QCOMPARE (output.unplayedBufferBytes (), 0);
     QCOMPARE (recording->closes.load (), 1);
+    std::chrono::steady_clock::time_point epoch;
+    {
+      std::lock_guard<std::mutex> lock {streamSession->audio_tx_mutex_};
+      epoch = streamSession->audio_tx_epoch_;
+    }
     {
       std::lock_guard<std::mutex> lock {recording->mutex};
       QCOMPARE (recording->block_starts.size (), size_t (5));
-      for (size_t i = 1; i < recording->block_starts.size (); ++i)
-        QVERIFY (recording->block_starts[i] - recording->block_starts[0]
-                 >= std::chrono::milliseconds {int (i * 20) - 1});
+      for (size_t i = 0; i < recording->block_starts.size (); ++i)
+        {
+          auto const scheduled = epoch + std::chrono::milliseconds {int (i * 20)};
+          QVERIFY (recording->block_starts[i] >= scheduled);
+          QVERIFY (recording->block_starts[i] - scheduled < std::chrono::milliseconds {40});
+        }
     }
     for (auto const& event : evidence)
       {
