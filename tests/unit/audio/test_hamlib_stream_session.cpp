@@ -181,19 +181,40 @@ private slots:
     QCOMPARE (state->closeCalls, 1);
   }
 
+  void closeEvidenceCannotCrossGenerations_data ()
+  {
+    QTest::addColumn<bool> ("firstCloseFails");
+    QTest::newRow ("successful-close") << false;
+    QTest::newRow ("failed-close") << true;
+  }
+
   void closeEvidenceCannotCrossGenerations ()
   {
+    QFETCH (bool, firstCloseFails);
     auto state = std::make_shared<BackendState> ();
+    state->failClose = firstCloseFails;
+    auto const firstResult = firstCloseFails
+      ? QStringLiteral ("simulated close failure") : QString {};
     HamlibStreamSession session {std::make_unique<FakeBackend> (state)};
     QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy closed {&session, &HamlibStreamSession::audioTxClosed};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
     auto const first = session.requestAudioTx (48000, 1);
     QTRY_COMPARE (opened.size (), 1);
-    QVERIFY (session.closeAudioTx (first).isEmpty ());
+    QCOMPARE (session.closeAudioTx (first), firstResult);
+    QCOMPARE (session.closeAudioTx (first), firstResult);
+    QTRY_COMPARE (closed.size (), 1);
+    QCOMPARE (errors.size (), firstCloseFails ? 1 : 0);
     {
       std::lock_guard<std::mutex> lock {session.audio_tx_mutex_};
       QCOMPARE (session.audio_tx_close_result_.generation, first);
       QVERIFY (session.audio_tx_close_result_.completed);
-      QVERIFY (session.audio_tx_close_result_.error.isEmpty ());
+      QCOMPARE (session.audio_tx_close_result_.error, firstResult);
+    }
+    {
+      std::lock_guard<std::mutex> lock {state->mutex};
+      QCOMPARE (state->closeCalls, 1);
+      state->failClose = false;
     }
     auto const second = session.requestAudioTx (48000, 1);
     QTRY_COMPARE (opened.size (), 2);
@@ -203,11 +224,23 @@ private slots:
       QCOMPARE (session.audio_tx_close_result_.generation, second);
       QVERIFY (!session.audio_tx_close_result_.completed);
     }
-    session.closeAudioTx (second);
-    std::lock_guard<std::mutex> lock {session.audio_tx_mutex_};
-    QCOMPARE (session.audio_tx_close_result_.generation, second);
-    QVERIFY (session.audio_tx_close_result_.completed);
-    QVERIFY (session.audio_tx_close_result_.error.isEmpty ());
+    QCOMPARE (session.writeAudioTx (second, QByteArray (1920, 'n')), qint64 {1920});
+    {
+      std::lock_guard<std::mutex> lock {state->mutex};
+      QCOMPARE (state->closeCalls, 1);
+    }
+    QVERIFY (session.closeAudioTx ().isEmpty ());
+    QVERIFY (session.closeAudioTx (second).isEmpty ());
+    QTRY_COMPARE (closed.size (), 2);
+    QCOMPARE (errors.size (), firstCloseFails ? 1 : 0);
+    {
+      std::lock_guard<std::mutex> lock {session.audio_tx_mutex_};
+      QCOMPARE (session.audio_tx_close_result_.generation, second);
+      QVERIFY (session.audio_tx_close_result_.completed);
+      QVERIFY (session.audio_tx_close_result_.error.isEmpty ());
+    }
+    std::lock_guard<std::mutex> lock {state->mutex};
+    QCOMPARE (state->closeCalls, 2);
   }
 
   void nativeStereoRxRequiresExplicitReceiverSelection ()

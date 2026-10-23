@@ -55,6 +55,7 @@ public:
   bool drainAudioTx (quint64 generation);
   // Fence queued audio without waiting for backend close; observe audioTxClosed.
   void requestAudioTxClose (quint64 generation);
+  // An explicit generation retains its close result until the next TX request.
   QString closeAudioTx (quint64 generation = 0);
   // Application bytes awaiting Hamlib acceptance, excluding its device/radio tail.
   qint64 pendingAudioTxBytes (quint64 generation) const;

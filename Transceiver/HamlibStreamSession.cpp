@@ -334,7 +334,9 @@ QString HamlibStreamSession::closeAudioTx (quint64 generation)
   std::lock_guard<std::mutex> lifecycle {lifecycle_mutex_};
   {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
-    if (generation && generation != active_audio_tx_generation_) return {};
+    if (generation && generation != active_audio_tx_generation_)
+      return audio_tx_close_result_.generation == generation
+        && audio_tx_close_result_.completed ? audio_tx_close_result_.error : QString {};
     generation = active_audio_tx_generation_;
   }
   closeAudioTxLocked ();
