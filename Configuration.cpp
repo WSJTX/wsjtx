@@ -848,7 +848,7 @@ private:
   static void populate_rig_selector (QComboBox&, TransceiverFactory::Transceivers const&, QString const& saved_rig);
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
-  void update_network_credentials ();
+  void update_network_credentials (bool commit_endpoint = false);
   enum class RadioValidationError { none, invalid_ptt_method, invalid_ptt_port, invalid_footswitch_port };
   static bool footswitch_port_clashes (QString const& footswitch_port, QString const& cat_serial_port,
                                        TransceiverFactory::PTTMethod, QString const& ptt_port);
@@ -2747,6 +2747,10 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   update_rig_invariants_when_checked (ui_->TX_audio_source_button_group);
   connect (ui_->tci_audio_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
   connect (ui_->PWR_and_SWR_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
+  connect (ui_->CAT_port_combo_box->lineEdit (), &QLineEdit::editingFinished,
+           this, [this] { update_network_credentials (true); });
+  connect (ui_->CAT_port_combo_box, QOverload<int>::of (&QComboBox::activated),
+           this, [this] { update_network_credentials (true); });
 
   auto set_accessible_line_edit_names = [] (QList<QLineEdit *> const& line_edits,
                                             QString const& name_template) {
@@ -4842,13 +4846,14 @@ void Configuration::impl::normalize_rig_selections (bool restore, QList<QSerialP
     }
 }
 
-void Configuration::impl::update_network_credentials ()
+void Configuration::impl::update_network_credentials (bool commit_endpoint)
 {
   auto const rig = ui_->rig_combo_box->currentText ();
   auto const endpoint = ui_->CAT_port_combo_box->currentText ();
   auto const supported = transceiver_factory_.has_network_credentials (rig);
   ui_->network_credentials_group_box->setVisible (supported);
-  if (network_credentials_rig_ == rig && network_credentials_endpoint_ == endpoint)
+  if (network_credentials_rig_ == rig
+      && (network_credentials_endpoint_ == endpoint || !commit_endpoint))
     return;
 
   network_credentials_rig_ = rig;
@@ -5206,6 +5211,7 @@ int Configuration::impl::exec ()
 
 TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
 {
+  update_network_credentials (true);
   TransceiverFactory::ParameterPack result;
   result.rig_name = ui_->rig_combo_box->currentText ();
 

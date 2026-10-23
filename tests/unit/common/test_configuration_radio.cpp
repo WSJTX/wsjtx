@@ -276,6 +276,7 @@ class TestConfigurationRadio final : public QObject
   {
     ui ().rig_combo_box->setCurrentText (login_rig_);
     ui ().CAT_port_combo_box->setEditText ("localhost:50001");
+    QMetaObject::invokeMethod (ui ().CAT_port_combo_box->lineEdit (), "editingFinished");
     ui ().PTT_CAT_radio_button->setChecked (true);
   }
 
@@ -2954,6 +2955,74 @@ private slots:
     ui ().rig_combo_box->setCurrentText (serial_rig_);
     QVERIFY (ui ().network_credentials_group_box->isHidden ());
     QVERIFY (dialog ().gather_rig_data ().network_password.isEmpty ());
+  }
+
+  void networkLoginDraftSurvivesUncommittedHostEdit ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("draft-user");
+    ui ().network_password_line_edit->setText ("draft-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    ui ().CAT_port_combo_box->setEditText ("localhost:5000");
+    dialog ().set_rig_invariants ();
+    QCOMPARE (ui ().network_username_line_edit->text (), QString {"draft-user"});
+    QCOMPARE (ui ().network_password_line_edit->text (), QString {"draft-password"});
+    QVERIFY (ui ().remember_network_password_check_box->isChecked ());
+    ui ().CAT_port_combo_box->setEditText ("localhost:50001");
+    QMetaObject::invokeMethod (ui ().CAT_port_combo_box->lineEdit (), "editingFinished");
+    QCOMPARE (dialog ().gather_rig_data ().network_username, QString {"draft-user"});
+    QCOMPARE (dialog ().gather_rig_data ().network_password, QString {"draft-password"});
+    QVERIFY (ui ().remember_network_password_check_box->isChecked ());
+  }
+
+  void networkLoginHostCommitClearsPreviousCredentials_data ()
+  {
+    QTest::addColumn<bool> ("select_item");
+    QTest::newRow ("edit-finished") << false;
+    QTest::newRow ("selected-item") << true;
+  }
+
+  void networkLoginHostCommitClearsPreviousCredentials ()
+  {
+    QFETCH (bool, select_item);
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("old-user");
+    ui ().network_password_line_edit->setText ("old-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    if (select_item)
+      {
+        ui ().CAT_port_combo_box->addItem ("localhost:50002");
+        ui ().CAT_port_combo_box->setCurrentIndex (ui ().CAT_port_combo_box->count () - 1);
+        QMetaObject::invokeMethod (ui ().CAT_port_combo_box, "activated",
+                                   Q_ARG (int, ui ().CAT_port_combo_box->currentIndex ()));
+      }
+    else
+      {
+        ui ().CAT_port_combo_box->setEditText ("localhost:50002");
+        QMetaObject::invokeMethod (ui ().CAT_port_combo_box->lineEdit (), "editingFinished");
+      }
+    QVERIFY (ui ().network_username_line_edit->text ().isEmpty ());
+    QVERIFY (ui ().network_password_line_edit->text ().isEmpty ());
+    QVERIFY (!ui ().remember_network_password_check_box->isChecked ());
+    ui ().network_username_line_edit->setText ("new-user");
+    ui ().network_password_line_edit->setText ("new-password");
+    auto const selected = dialog ().gather_rig_data ();
+    QCOMPARE (selected.network_port, QString {"localhost:50002"});
+    QCOMPARE (selected.network_username, QString {"new-user"});
+    QCOMPARE (selected.network_password, QString {"new-password"});
+  }
+
+  void networkLoginGatherCommitsHostWithoutFocusChange ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("old-user");
+    ui ().network_password_line_edit->setText ("old-password");
+    ui ().CAT_port_combo_box->setEditText ("localhost:50002");
+    auto const selected = dialog ().gather_rig_data ();
+    QCOMPARE (selected.network_port, QString {"localhost:50002"});
+    QVERIFY (selected.network_username.isEmpty ());
+    QVERIFY (selected.network_password.isEmpty ());
+    QVERIFY (ui ().network_password_line_edit->text ().isEmpty ());
   }
 
   void savedNetworkLoginDoesNotFollowChangedDestination_data ()
