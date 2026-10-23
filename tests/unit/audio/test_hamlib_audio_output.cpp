@@ -1,7 +1,10 @@
 #include <QtTest>
 #include <QAudioDeviceInfo>
 #include <QBuffer>
+#include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QStringList>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -87,6 +90,72 @@ namespace
     QByteArray bytes () {std::lock_guard<std::mutex> lock {mutex}; return pcm;}
     qint64 firstNonzeroUtcMs ()
     {std::lock_guard<std::mutex> lock {mutex}; return first_nonzero_utc_ms;}
+  };
+
+  class DeliveryEvidence
+  {
+  public:
+    DeliveryEvidence (std::shared_ptr<Recording> recording, AudioOutputSink& output)
+      : recording_ {std::move (recording)}, output_ {output},
+        errors_ {&output, &AudioOutputSink::error},
+        snapshots_ {&output, &AudioOutputSink::rawTxPlayoutSnapshot},
+        active_ {&output, &AudioOutputSink::audioOutputActive},
+        idle_ {&output, &AudioOutputSink::audioOutputIdle}
+    {elapsed_.start ();}
+
+    QString describe (QString const& stage, qint64 expectedBytes) const
+    {
+      qint64 capturedBytes, blocks, spanUs {0}, lastAgeUs {-1}, maximumGapUs {0};
+      {
+        std::lock_guard<std::mutex> lock {recording_->mutex};
+        capturedBytes = recording_->pcm.size ();
+        auto const& starts = recording_->block_starts;
+        blocks = starts.size ();
+        if (!starts.empty ())
+          {
+            auto usecs = [] (std::chrono::steady_clock::duration duration) {
+              return std::chrono::duration_cast<std::chrono::microseconds> (duration).count ();
+            };
+            spanUs = usecs (starts.back () - starts.front ());
+            lastAgeUs = usecs (std::chrono::steady_clock::now () - starts.back ());
+            for (size_t i = 1; i < starts.size (); ++i)
+              maximumGapUs = std::max (maximumGapUs, qint64 {usecs (starts[i] - starts[i - 1])});
+          }
+      }
+      QStringList messages;
+      for (auto const& event : errors_)
+        {
+          auto const error = qvariant_cast<TxEvidence::TxOutputError> (event[0]);
+          messages.append (QStringLiteral ("%1: %2").arg (int (error.error)).arg (error.message));
+        }
+      auto result = QStringLiteral (
+        "%1: elapsed_ms=%2 captured_bytes=%3 expected_bytes=%4 blocks=%5 "
+        "delivery_span_us=%6 last_delivery_age_us=%7 max_block_gap_us=%8 "
+        "unplayed_bytes=%9 idle=%10 active_signals=%11 idle_signals=%12 "
+        "close_calls=%13 drain_calls=%14 errors=[%15]")
+        .arg (stage).arg (elapsed_.elapsed ()).arg (capturedBytes).arg (expectedBytes)
+        .arg (blocks).arg (spanUs).arg (lastAgeUs).arg (maximumGapUs)
+        .arg (output_.unplayedBufferBytes ()).arg (output_.isIdle ())
+        .arg (active_.size ()).arg (idle_.size ()).arg (recording_->closes.load ())
+        .arg (recording_->drains.load ()).arg (messages.join (QStringLiteral ("; ")));
+      if (!snapshots_.isEmpty ())
+        {
+          auto const last = qvariant_cast<TxEvidence::TxRawPlayoutSnapshot> (snapshots_.last ()[0]);
+          result += QStringLiteral (
+            " last_snapshot={state=%1 error=%2 source_frames=%3 written_frames=%4 "
+            "buffered_bytes=%5 elapsed_us=%6 diagnostic=%7}")
+            .arg (int (last.state)).arg (int (last.error)).arg (last.source_served_frames)
+            .arg (last.successfully_written_frames).arg (last.buffered_bytes)
+            .arg (last.elapsed_usecs).arg (last.diagnostic);
+        }
+      return result;
+    }
+
+  private:
+    std::shared_ptr<Recording> recording_;
+    AudioOutputSink& output_;
+    QElapsedTimer elapsed_;
+    QSignalSpy errors_, snapshots_, active_, idle_;
   };
 
   class Backend final : public HamlibStreamSession::AudioTxBackend
@@ -348,6 +417,7 @@ private slots:
     auto recording = std::make_shared<Recording> ();
     recording->partial_bytes = 240;
     HamlibAudioOutput output;
+    DeliveryEvidence delivery {recording, output};
     auto streamSession = session (recording);
     output.setSession (streamSession);
     QByteArray pcm (1920 * 4 + 16, Qt::Uninitialized);
@@ -357,8 +427,10 @@ private slots:
     QSignalSpy errors {&output, &AudioOutputSink::error};
     QSignalSpy evidence {&output, &AudioOutputSink::rawTxPlayoutSnapshot};
     output.restart (&source, playbackContext ());
-    QTRY_COMPARE_WITH_TIMEOUT (idle.size (), 1, 4000);
-    QCOMPARE (errors.size (), 0);
+    QTRY_VERIFY2_WITH_TIMEOUT (idle.size () == 1,
+      qPrintable (delivery.describe (QStringLiteral ("partial-write completion"), pcm.size ())), 4000);
+    QVERIFY2 (errors.isEmpty (),
+      qPrintable (delivery.describe (QStringLiteral ("partial-write completion"), pcm.size ())));
     QCOMPARE (recording->bytes (), pcm);
     QCOMPARE (source.max_read, 1920);
     QCOMPARE (output.unplayedBufferBytes (), 0);
@@ -368,14 +440,21 @@ private slots:
       std::lock_guard<std::mutex> lock {streamSession->audio_tx_mutex_};
       epoch = streamSession->audio_tx_epoch_;
     }
+    auto const timingDiagnostic = delivery.describe (QStringLiteral ("partial-write pacing"), pcm.size ());
     {
       std::lock_guard<std::mutex> lock {recording->mutex};
       QCOMPARE (recording->block_starts.size (), size_t (5));
       for (size_t i = 0; i < recording->block_starts.size (); ++i)
         {
           auto const scheduled = epoch + std::chrono::milliseconds {int (i * 20)};
-          QVERIFY (recording->block_starts[i] >= scheduled);
-          QVERIFY (recording->block_starts[i] - scheduled < std::chrono::milliseconds {40});
+          auto const lateness = std::chrono::duration_cast<std::chrono::microseconds> (
+            recording->block_starts[i] - scheduled).count ();
+          auto const diagnostic = timingDiagnostic
+            + QStringLiteral (" block=%1 scheduled_offset_ms=%2 lateness_us=%3")
+              .arg (i).arg (i * 20).arg (lateness);
+          QVERIFY2 (recording->block_starts[i] >= scheduled, qPrintable (diagnostic));
+          QVERIFY2 (recording->block_starts[i] - scheduled < std::chrono::milliseconds {40},
+            qPrintable (diagnostic));
         }
     }
     for (auto const& event : evidence)
@@ -902,6 +981,7 @@ private slots:
     auto recording = std::make_shared<Recording> ();
     recording->partial_bytes = 126;
     HamlibAudioOutput output;
+    DeliveryEvidence delivery {recording, output};
     output.setSession (session (recording));
     output.setAttenuation (6);
     Modulator modulator {48000, 15};
@@ -938,7 +1018,8 @@ private slots:
                                   && matches (transitionPeak)))
             {
               diagnostic = QStringLiteral ("%1 block %2: peak=%3 RMS=%4, expected peak=%5")
-                .arg (stage).arg (block).arg (actualPeak).arg (rms).arg (peak);
+                .arg (stage).arg (block).arg (actualPeak).arg (rms).arg (peak)
+                + QLatin1Char (' ') + delivery.describe (stage, (first + count) * blockBytes);
               return false;
             }
           if (!transitionPeak || block - first >= transitionBlocks)
@@ -955,11 +1036,13 @@ private slots:
       return (recording->bytes ().size () + blockBytes - 1) / blockBytes;
     };
 
-    QTRY_VERIFY_WITH_TIMEOUT (recording->bytes ().size () >= 10 * blockBytes, 1500);
+    QTRY_VERIFY2_WITH_TIMEOUT (recording->bytes ().size () >= 10 * blockBytes,
+      qPrintable (delivery.describe (QStringLiteral ("initial 6 dB"), 10 * blockBytes)), 1500);
     QVERIFY2 (checkWindow (QStringLiteral ("initial 6 dB"), 0, 10, 16422), qPrintable (diagnostic));
     auto const lower = nextWholeBlock ();
     output.setAttenuation (20);
-    QTRY_VERIFY_WITH_TIMEOUT (recording->bytes ().size () >= (lower + 80) * blockBytes, 2500);
+    QTRY_VERIFY2_WITH_TIMEOUT (recording->bytes ().size () >= (lower + 80) * blockBytes,
+      qPrintable (delivery.describe (QStringLiteral ("lower 20 dB"), (lower + 80) * blockBytes)), 2500);
     QVERIFY2 (checkWindow (QStringLiteral ("lower 20 dB"), lower, 80, 3277, 16422), qPrintable (diagnostic));
     {
       std::lock_guard<std::mutex> lock {recording->mutex};
@@ -969,11 +1052,13 @@ private slots:
     }
     auto const restored = nextWholeBlock ();
     output.setAttenuation (6);
-    QTRY_VERIFY_WITH_TIMEOUT (recording->bytes ().size () >= (restored + 40) * blockBytes, 1500);
+    QTRY_VERIFY2_WITH_TIMEOUT (recording->bytes ().size () >= (restored + 40) * blockBytes,
+      qPrintable (delivery.describe (QStringLiteral ("restored 6 dB"), (restored + 40) * blockBytes)), 1500);
     QVERIFY2 (checkWindow (QStringLiteral ("restored 6 dB"), restored, 40, 16422, 3277), qPrintable (diagnostic));
     auto const reset = nextWholeBlock ();
     output.resetAttenuation ();
-    QTRY_VERIFY_WITH_TIMEOUT (recording->bytes ().size () >= (reset + 40) * blockBytes, 1500);
+    QTRY_VERIFY2_WITH_TIMEOUT (recording->bytes ().size () >= (reset + 40) * blockBytes,
+      qPrintable (delivery.describe (QStringLiteral ("reset 0 dB"), (reset + 40) * blockBytes)), 1500);
     QVERIFY2 (checkWindow (QStringLiteral ("reset 0 dB"), reset, 40, 32767, 16422), qPrintable (diagnostic));
     QCOMPARE (active.size (), 1);
     QCOMPARE (recording->closes.load (), 0);
