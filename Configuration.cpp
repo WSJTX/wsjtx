@@ -4310,8 +4310,10 @@ void Configuration::impl::read_settings ()
   rig_params_.ptt_type = settings_->value ("PTTMethod", QVariant::fromValue (TransceiverFactory::PTT_method_VOX)).value<TransceiverFactory::PTTMethod> ();
   rig_params_.audio_source = settings_->value ("TXAudioSource", QVariant::fromValue (TransceiverFactory::TX_audio_source_front)).value<TransceiverFactory::TXAudioSource> ();
 #if HAVE_HAMLIB_STREAM_API
-  rig_params_.hamlib_audio_rx = settings_->value ("HamlibAudioRx", false).toBool ();
-  rig_params_.hamlib_audio_tx = settings_->value ("HamlibAudioTx", false).toBool ();
+  rig_params_.hamlib_audio_rx = transceiver_factory_.may_have_hamlib_audio_rx (rig_params_.rig_name)
+    && settings_->value ("HamlibAudioRx", false).toBool ();
+  rig_params_.hamlib_audio_tx = transceiver_factory_.may_have_hamlib_audio_tx (rig_params_.rig_name)
+    && settings_->value ("HamlibAudioTx", false).toBool ();
 #else
   rig_params_.hamlib_audio_rx = false;
   rig_params_.hamlib_audio_tx = false;
@@ -4867,6 +4869,12 @@ void Configuration::impl::set_rig_invariants ()
   normalize_rig_selections ();
   update_network_credentials ();
   auto const& rig = ui_->rig_combo_box->currentText ();
+  bool const audio_rx = HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
+  bool const audio_tx = HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
+  ui_->hamlib_audio_rx_check_box->setEnabled (audio_rx);
+  ui_->hamlib_audio_tx_check_box->setEnabled (audio_tx);
+  if (!audio_rx) ui_->hamlib_audio_rx_check_box->setChecked (false);
+  if (!audio_tx) ui_->hamlib_audio_tx_check_box->setChecked (false);
   auto const& ptt_port = ui_->PTT_port_combo_box->currentText ();
   auto ptt_method = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
 
@@ -5253,8 +5261,12 @@ TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
   result.ptt_type = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
   result.ptt_port = ui_->PTT_port_combo_box->currentText ();
   result.audio_source = static_cast<TransceiverFactory::TXAudioSource> (ui_->TX_audio_source_button_group->checkedId ());
-  result.hamlib_audio_rx = ui_->hamlib_audio_rx_check_box->isChecked ();
-  result.hamlib_audio_tx = ui_->hamlib_audio_tx_check_box->isChecked ();
+  result.hamlib_audio_rx = HAVE_HAMLIB_STREAM_API
+    && transceiver_factory_.may_have_hamlib_audio_rx (result.rig_name)
+    && ui_->hamlib_audio_rx_check_box->isChecked ();
+  result.hamlib_audio_tx = HAVE_HAMLIB_STREAM_API
+    && transceiver_factory_.may_have_hamlib_audio_tx (result.rig_name)
+    && ui_->hamlib_audio_tx_check_box->isChecked ();
   result.split_mode = static_cast<TransceiverFactory::SplitMode> (ui_->split_mode_button_group->checkedId ());
   return result;
 }

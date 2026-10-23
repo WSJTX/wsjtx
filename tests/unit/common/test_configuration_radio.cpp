@@ -20,6 +20,7 @@
 #include <qt_windows.h>
 #endif
 #include "logbook/WorkedBefore.hpp"
+#include <hamlib/rig.h>
 
 // Exercise the private dialog and its auto-connected slots without exposing a test API.
 #include "Configuration.cpp"
@@ -456,12 +457,14 @@ private slots:
         rigs.insert ("OmniRig Rig 1", Caps {99904, Caps::none, true, false, true, true});
         ui ().rig_combo_box->addItem ("OmniRig Rig 1", 99904);
       }
-    rigs.insert (login_rig_, Caps {99905, Caps::network, true, false, false, false, true});
+    rigs.insert (login_rig_, Caps {99905, Caps::network, true, false, false, false, true, true, true});
     rigs.insert (other_login_rig_, Caps {99906, Caps::network, true, false, false, false, true});
     rigs.insert ("Network without login fixture", Caps {99907, Caps::network, true});
+    rigs.insert ("Receive audio fixture", Caps {99908, Caps::network, true, false, false, false, false, true});
     ui ().rig_combo_box->addItem (login_rig_, 99905);
     ui ().rig_combo_box->addItem (other_login_rig_, 99906);
     ui ().rig_combo_box->addItem ("Network without login fixture", 99907);
+    ui ().rig_combo_box->addItem ("Receive audio fixture", 99908);
     d.rig_params_.rig_name = serial_rig_;
     d.rig_params_.serial_port = "/dev/test-cat";
     d.rig_params_.network_port = "localhost:4532";
@@ -2992,22 +2995,26 @@ private slots:
   {
     QFETCH (bool, rx);
     QFETCH (bool, tx);
+    selectNetworkLogin ();
     auto& d = dialog ();
+    d.rig_params_.rig_name = login_rig_;
+    bool const enabledRx = HAVE_HAMLIB_STREAM_API && rx;
+    bool const enabledTx = HAVE_HAMLIB_STREAM_API && tx;
     auto const selectedInput = ui ().sound_input_combo_box->currentText ();
     auto const selectedOutput = ui ().sound_output_combo_box->currentText ();
-    ui ().hamlib_audio_rx_check_box->setChecked (rx);
-    ui ().hamlib_audio_tx_check_box->setChecked (tx);
-    QCOMPARE (ui ().sound_output_combo_box->isEnabled (), !tx);
+    ui ().hamlib_audio_rx_check_box->setChecked (enabledRx);
+    ui ().hamlib_audio_tx_check_box->setChecked (enabledTx);
+    QCOMPARE (ui ().sound_output_combo_box->isEnabled (), !enabledTx);
     QCOMPARE (ui ().sound_input_combo_box->currentText (), selectedInput);
     QCOMPARE (ui ().sound_output_combo_box->currentText (), selectedOutput);
     auto const selected = d.gather_rig_data ();
-    QCOMPARE (selected.hamlib_audio_rx, rx);
-    QCOMPARE (selected.hamlib_audio_tx, tx);
+    QCOMPARE (selected.hamlib_audio_rx, enabledRx);
+    QCOMPARE (selected.hamlib_audio_tx, enabledTx);
     auto changed = selected;
-    changed.hamlib_audio_tx = !tx;
+    changed.hamlib_audio_tx = !enabledTx;
     QVERIFY (changed != selected);
     changed = selected;
-    changed.hamlib_audio_rx = !rx;
+    changed.hamlib_audio_rx = !enabledRx;
     QVERIFY (changed != selected);
 
     d.audio_output_channel_ = AudioDevice::Right;
@@ -3023,8 +3030,6 @@ private slots:
     d.rig_params_.hamlib_audio_tx = !tx;
     d.read_settings ();
     d.initialize_models ();
-    bool const enabledRx = HAVE_HAMLIB_STREAM_API && rx;
-    bool const enabledTx = HAVE_HAMLIB_STREAM_API && tx;
     QCOMPARE (configuration_->hamlib_audio_rx (), enabledRx);
     QCOMPARE (configuration_->hamlib_audio_tx (), enabledTx);
     QCOMPARE (configuration_->audio_output_channel (), enabledTx ? AudioDevice::Mono : AudioDevice::Right);
@@ -3035,6 +3040,89 @@ private slots:
     QCOMPARE (settings_->value ("Configuration/SoundOutName"), output);
     QCOMPARE (settings_->value ("Configuration/AudioInputChannel"), inputChannel);
     QCOMPARE (settings_->value ("Configuration/AudioOutputChannel"), outputChannel);
+  }
+
+  void hamlibAudioChoicesFollowSelectedModel_data ()
+  {
+    QTest::addColumn<QString> ("rig");
+    QTest::addColumn<bool> ("rx");
+    QTest::addColumn<bool> ("tx");
+    QTest::newRow ("non-hamlib") << QString {"Network without login fixture"} << false << false;
+    QTest::newRow ("serial") << serial_rig_ << false << false;
+    QTest::newRow ("none") << QString {TransceiverFactory::basic_transceiver_name_} << false << false;
+    QTest::newRow ("receive-only") << QString {"Receive audio fixture"} << true << false;
+  }
+
+  void hamlibAudioChoicesFollowSelectedModel ()
+  {
+    QFETCH (QString, rig);
+    QFETCH (bool, rx);
+    QFETCH (bool, tx);
+    selectNetworkLogin ();
+    ui ().hamlib_audio_rx_check_box->setChecked (true);
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    auto const input = ui ().sound_input_combo_box->currentText ();
+    auto const output = ui ().sound_output_combo_box->currentText ();
+    ui ().rig_combo_box->setCurrentText (rig);
+    bool const enabledRx = HAVE_HAMLIB_STREAM_API && rx;
+    bool const enabledTx = HAVE_HAMLIB_STREAM_API && tx;
+    QCOMPARE (ui ().hamlib_audio_rx_check_box->isEnabled (), enabledRx);
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isEnabled (), enabledTx);
+    QCOMPARE (ui ().hamlib_audio_rx_check_box->isChecked (), enabledRx);
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isChecked (), enabledTx);
+    QCOMPARE (dialog ().gather_rig_data ().hamlib_audio_rx, enabledRx);
+    QCOMPARE (dialog ().gather_rig_data ().hamlib_audio_tx, enabledTx);
+    QCOMPARE (ui ().sound_output_combo_box->isEnabled (), !enabledTx);
+    QCOMPARE (ui ().sound_input_combo_box->currentText (), input);
+    QCOMPARE (ui ().sound_output_combo_box->currentText (), output);
+    ui ().rig_combo_box->setCurrentText (login_rig_);
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isEnabled (), bool (HAVE_HAMLIB_STREAM_API));
+    QVERIFY (!ui ().hamlib_audio_tx_check_box->isChecked ());
+  }
+
+  void persistedHamlibSelectionIgnoresUnsupportedModel ()
+  {
+    settings_->setValue ("Configuration/Rig", "Network without login fixture");
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", true);
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QVERIFY (!configuration_->hamlib_audio_rx ());
+    QVERIFY (!configuration_->hamlib_audio_tx ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked ());
+    QVERIFY (!ui ().hamlib_audio_tx_check_box->isChecked ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isEnabled ());
+    QVERIFY (!ui ().hamlib_audio_tx_check_box->isEnabled ());
+  }
+
+  void registeredHamlibAudioAvailability ()
+  {
+    auto const& factory = dialog ().transceiver_factory_;
+    bool proxyFound {false};
+    for (auto it = factory.supported_transceivers ().cbegin ();
+         it != factory.supported_transceivers ().cend (); ++it)
+      {
+        if (it->model_number_ == RIG_MODEL_NETRIGCTL)
+          {
+            proxyFound = true;
+            QCOMPARE (factory.may_have_hamlib_audio_rx (it.key ()), bool (HAVE_HAMLIB_STREAM_API));
+            QCOMPARE (factory.may_have_hamlib_audio_tx (it.key ()), bool (HAVE_HAMLIB_STREAM_API));
+            ui ().rig_combo_box->setCurrentText (it.key ());
+            ui ().hamlib_audio_rx_check_box->setChecked (bool (HAVE_HAMLIB_STREAM_API));
+            ui ().hamlib_audio_tx_check_box->setChecked (bool (HAVE_HAMLIB_STREAM_API));
+            dialog ().set_rig_invariants ();
+            QCOMPARE (dialog ().gather_rig_data ().hamlib_audio_rx, bool (HAVE_HAMLIB_STREAM_API));
+            QCOMPARE (dialog ().gather_rig_data ().hamlib_audio_tx, bool (HAVE_HAMLIB_STREAM_API));
+          }
+#ifdef RIG_MODEL_IC9700NET
+        if (it->model_number_ == RIG_MODEL_IC9700NET)
+          {
+            QCOMPARE (factory.may_have_hamlib_audio_rx (it.key ()), bool (HAVE_HAMLIB_STREAM_API));
+            QCOMPARE (factory.may_have_hamlib_audio_tx (it.key ()), bool (HAVE_HAMLIB_STREAM_API));
+          }
+#endif
+      }
+    QVERIFY (proxyFound);
   }
 
   void closingRigClearsAudioSession ()
@@ -3062,6 +3150,7 @@ private slots:
   {
     QFETCH (bool, rx);
     QFETCH (bool, tx);
+    settings_->setValue ("Configuration/Rig", login_rig_);
     settings_->setValue ("Configuration/NetworkAudio", true);
     settings_->setValue ("Configuration/NetworkAudioTx", true);
     settings_->setValue ("Configuration/NetworkAudioServer", "localhost:4533");
@@ -3140,6 +3229,7 @@ private slots:
 
   void hamlibSelectionPreservesSavedLocalDevices ()
   {
+    settings_->setValue ("Configuration/Rig", login_rig_);
     settings_->setValue ("Configuration/SoundInName", "Saved local input");
     settings_->setValue ("Configuration/SoundOutName", "Saved local output");
     settings_->setValue ("Configuration/AudioInputChannel", "Right");

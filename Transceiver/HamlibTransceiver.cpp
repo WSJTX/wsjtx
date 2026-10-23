@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cmath>
 #include <tuple>
+#include <utility>
 #include <QByteArray>
 #include <QString>
 #include <QStandardPaths>
@@ -85,6 +86,28 @@ namespace
         password |= std::strcmp (param->name, "net_password") == 0;
       }
     return username && password;
+  }
+
+  std::pair<bool, bool> audio_stream_availability (rig_model_t model)
+  {
+#if HAVE_HAMLIB_STREAM_API
+    auto const * caps = rig_get_caps (model);
+    if (model == RIG_MODEL_DUMMY || !caps || !caps->stream_open || !caps->stream_close)
+      return {false, false};
+    // Proxies discover their stream capabilities only after connecting.
+    if (!caps->stream_caps) return {true, true};
+    bool rx {false};
+    bool tx {false};
+    for (auto stream = caps->stream_caps; stream->formats; ++stream)
+      {
+        rx |= stream->type == RIG_STREAM_TYPE_AUDIO_RX;
+        tx |= stream->type == RIG_STREAM_TYPE_AUDIO_TX;
+      }
+    return {rx, tx};
+#else
+    Q_UNUSED (model);
+    return {false, false};
+#endif
   }
 
   std::shared_ptr<HamlibStreamSession> makeStreamSession ()
@@ -190,6 +213,7 @@ namespace
 
       default: break;
       }
+    auto const audio = audio_stream_availability (rig_model);
 	  auto ptt_type = rig_get_caps_int (rig_model, RIG_CAPS_PTT_TYPE);
     (*rigs)[key] = TransceiverFactory::Capabilities (rig_model
                                                      , port_type
@@ -198,7 +222,8 @@ namespace
                                                          || RIG_PTT_RIG_MICDATA == ptt_type)
                                                      , RIG_PTT_RIG_MICDATA == ptt_type
                                                      , false, false
-                                                     , has_network_credentials (rig_model));
+                                                     , has_network_credentials (rig_model)
+                                                     , audio.first, audio.second);
     (*rigs)[key].can_set_split_mode_ =
       rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_SPLIT_FREQ_MODE)
       || rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_SPLIT_MODE)

@@ -42,7 +42,9 @@ public:
                            , bool has_CAT_PTT_mic_data = false
                            , bool has_CAT_indirect_serial_PTT = false
                            , bool asynchronous = false
-                           , bool has_network_credentials = false)
+                           , bool has_network_credentials = false
+                           , bool may_have_hamlib_audio_rx = false
+                           , bool may_have_hamlib_audio_tx = false)
       : model_number_ {model_number}
       , port_type_ {port_type}
       , has_CAT_PTT_ {has_CAT_PTT}
@@ -50,6 +52,8 @@ public:
       , has_CAT_indirect_serial_PTT_ {has_CAT_indirect_serial_PTT}
       , asynchronous_ {asynchronous}
       , has_network_credentials_ {has_network_credentials}
+      , may_have_hamlib_audio_rx_ {may_have_hamlib_audio_rx}
+      , may_have_hamlib_audio_tx_ {may_have_hamlib_audio_tx}
     {
     }
 
@@ -61,6 +65,8 @@ public:
     bool can_set_split_mode_ = false;
     bool asynchronous_;
     bool has_network_credentials_;
+    bool may_have_hamlib_audio_rx_;
+    bool may_have_hamlib_audio_tx_;
   };
 
   //
@@ -116,6 +122,8 @@ public:
   bool has_asynchronous_CAT (QString const& name) const; // CAT asynchronous rather than polled
 
   bool has_network_credentials (QString const& name) const;
+  bool may_have_hamlib_audio_rx (QString const& name) const;
+  bool may_have_hamlib_audio_tx (QString const& name) const;
 
   struct ParameterPack
   {
