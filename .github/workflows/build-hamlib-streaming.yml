@@ -73,7 +73,7 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     env:
-      HAMLIB_STREAM_COMMIT: 3c41efb53992423391c15a3a780e181414c65914
+      HAMLIB_STREAM_COMMIT: eb9859d1427fd73500a564e225042dc4f981d19e
       HAMLIB_STREAM_PREFIX: /opt/wsjtx/hamlib-stream
     steps:
       - uses: actions/checkout@v7
