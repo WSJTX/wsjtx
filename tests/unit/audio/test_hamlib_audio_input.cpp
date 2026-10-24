@@ -20,12 +20,16 @@
 #include <QTcpSocket>
 #include <QVector>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <cmath>
 #include <chrono>
 #include <cstring>
 #include <initializer_list>
 #include <limits>
 #include <thread>
+#include <vector>
 
 #include <boost/log/keywords/channel.hpp>
 
@@ -687,6 +691,84 @@ private slots:
     QVERIFY (input.streamDescriptor ().isValid ());
   }
 
+  void stoppingDiscardsCatchupBeforeRestart_data ()
+  {
+    QTest::addColumn<bool> ("suspend");
+    QTest::addColumn<bool> ("continuous");
+    QTest::newRow ("periodic suspend") << true << false;
+    QTest::newRow ("periodic stop") << false << false;
+    QTest::newRow ("continuous suspend") << true << true;
+    QTest::newRow ("continuous stop") << false << true;
+  }
+
+  void stoppingDiscardsCatchupBeforeRestart ()
+  {
+    QFETCH (bool, suspend);
+    QFETCH (bool, continuous);
+    auto session = std::make_shared<HamlibStreamSession> ();
+    Detector detector {12000, 15., 1};
+    detector.setBlockSize (240);
+    if (continuous) detector.setReceivePolicy (ReceivePolicy::ContinuousJtty);
+    JttyReceiveMailboxPtr mailbox;
+    connect (&detector, &Detector::continuousAudioAvailable, this,
+             [&] (JttyReceiveMailboxPtr source) { mailbox = source; });
+    AudioInputTimingStatistics rejected;
+    connect (&detector, &Detector::receiveTimingStatistics, this,
+             [&] (AudioInputTimingStatistics stats) {
+               if (stats.catchupRejected) rejected = stats;
+             });
+    HamlibAudioInput input {0};
+    connect (&input, &AudioInputSource::streamDescriptorChanged,
+             &detector, &Detector::setStreamDescriptor);
+    input.setSession (session);
+    input.start (QAudioDeviceInfo {}, 1200, &detector, 1);
+    input.resume ();
+    Q_EMIT session->audioRxOpened (1, 12000, 1, 0, QStringLiteral ("first"));
+    std::array<short, 240> samples;
+    samples.fill (1234);
+    QByteArray const pcm {reinterpret_cast<char const *> (samples.data ()), 480};
+    AudioInputBlockTiming timing;
+    timing.sourcePositionValid = true;
+    timing.locallyDrained = true;
+    timing.arrivalUtcMs = 90020;
+    timing.arrivalMonotonicNs = 1020000000;
+    Q_EMIT session->audioRxPcm (1, pcm, 0, 0, timing);
+    QCoreApplication::processEvents ();
+    timing.firstFrame = 240;
+    timing.arrivalUtcMs = 90340;
+    timing.arrivalMonotonicNs = 1340000000;
+    Q_EMIT session->audioRxPcm (1, pcm, 0, 0, timing);
+    QCoreApplication::processEvents ();
+    QCOMPARE (detector.timingStatistics ().catchupAttempts, quint64 (1));
+    QCOMPARE (detector.timingStatistics ().discardedFrames, quint64 (0));
+    detector.setInputStopReason (JttyReceiveReason::Transmission);
+    if (suspend) input.suspend ();
+    else input.stop ();
+    QCOMPARE (rejected.catchupRejected, quint64 (1));
+    QCOMPARE (rejected.discardedFrames, quint64 (240));
+    if (continuous)
+      {
+        QVERIFY (mailbox);
+        JttyReceiveEvent event;
+        int ends = 0;
+        while (mailbox->take (event))
+          if (event.kind == JttyReceiveEvent::Kind::End)
+            {
+              QCOMPARE (event.reason, JttyReceiveReason::Transmission);
+              QCOMPARE (event.firstSample, qint64 (240));
+              ++ends;
+            }
+        QCOMPARE (ends, 1);
+      }
+    timing.firstFrame = 480;
+    timing.locallyDrained = false;
+    Q_EMIT session->audioRxPcm (1, pcm, 0, 0, timing);
+    QCoreApplication::processEvents ();
+    QCOMPARE (rejected.catchupRejected, quint64 (1));
+    QCOMPARE (rejected.discardedFrames, quint64 (240));
+    QCOMPARE (detector.timingStatistics ().catchupRejected, quint64 (suspend ? 1 : 0));
+  }
+
   void sameRateSessionReplacementDiscardsOldPartialInput ()
   {
     auto first = std::make_shared<HamlibStreamSession> ();
@@ -1159,7 +1241,7 @@ private slots:
     auto const backlog = pcm.at (2).at (4).value<AudioInputBlockTiming> ();
     QVERIFY (!first.locallyDrained);
     QVERIFY (!first.unplaceable);
-    QCOMPARE (afterTimeout.unplaceable, omitted == 0);
+    QVERIFY (!afterTimeout.unplaceable);
     QVERIFY (afterTimeout.deliveryInterrupted);
     QVERIFY (afterTimeout.locallyDrained);
     QCOMPARE (afterTimeout.omittedFrames, quint64 {omitted});
@@ -1206,6 +1288,196 @@ private slots:
     QCOMPARE (stats.underruns, quint32 {0});
     session.detach ();
     QCOMPARE (rig_close (rig.get ()), RIG_OK);
+  }
+
+  void realGenericRxReaderPreservesLosslessStallCatchup_data ()
+  {
+    QTest::addColumn<int> ("stallMs");
+    QTest::newRow ("300 ms") << 300;
+    QTest::newRow ("800 ms") << 800;
+    QTest::newRow ("2000 ms") << 2000;
+  }
+
+  void realGenericRxReaderPreservesLosslessStallCatchup ()
+  {
+    QFETCH (int, stallMs);
+    constexpr int rate = 12000;
+    constexpr int blockFrames = rate / 50;
+    constexpr int warmupBlocks = 150;
+    constexpr int tailBlocks = 75;
+    constexpr qint16 sample = 1234;
+    auto const stalledBlocks = stallMs / 20;
+    auto const warmupFrames = quint64 (warmupBlocks * blockFrames);
+    auto const expectedFrames = quint64 ((warmupBlocks + stalledBlocks + tailBlocks) * blockFrames);
+    rig_set_debug (RIG_DEBUG_NONE);
+    rig_caps caps {};
+    rig_stream_caps streamCaps[3] {};
+    std::unique_ptr<RIG, decltype (&rig_cleanup)> rig {rig_init (RIG_MODEL_DUMMY), rig_cleanup};
+    QVERIFY (rig);
+    caps = *rig->caps;
+    for (int i = 0; i < 2; ++i)
+      {
+        streamCaps[i].type = i ? RIG_STREAM_TYPE_AUDIO_TX : RIG_STREAM_TYPE_AUDIO_RX;
+        streamCaps[i].formats = RIG_STREAM_FORMAT_PCM_F32;
+        streamCaps[i].sample_rates[0] = rate;
+        streamCaps[i].channels[0] = 1;
+        streamCaps[i].max_streams = 1;
+      }
+    caps.stream_caps = streamCaps;
+    rig->caps = &caps;
+    QVERIFY (!rig->caps->stream_read);
+    QCOMPARE (rig_set_conf (rig.get (), rig_token_lookup (rig.get (), "stream_mode"), "loopback"), RIG_OK);
+    QCOMPARE (rig_open (rig.get ()), RIG_OK);
+    bool rigOpen = true;
+    rig_stream_t * tx = nullptr;
+    Detector detector {rate, 15., 1};
+    std::atomic<quint64> receivedFrames {0};
+    std::atomic<quint64> publishedFrames {0};
+    std::atomic_int drainedBlocks {0};
+    std::atomic_int interruptedBlocks {0};
+    std::atomic_int errors {0};
+    std::atomic_bool validMetadata {true};
+    std::atomic_bool heldFirstDelayedBlock {false};
+    double correctionBeforeCatchup = 0;
+    double correctionAfterCatchup = 0;
+    bool observedCatchup = false;
+    std::vector<qint16> published;
+    qint64 publishedEnd = -1;
+    bool ordered = true;
+    HamlibStreamSession session;
+    auto cleanup = qScopeGuard ([&] {
+      session.detach ();
+      if (tx) rig_stream_close (rig.get (), tx);
+      if (rigOpen) rig_close (rig.get ());
+    });
+    detector.setBlockSize (blockFrames);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    using ConfigPointer = std::unique_ptr<rig_stream_config, decltype (&rig_stream_config_free)>;
+    ConfigPointer config {rig_stream_config_alloc (), &rig_stream_config_free};
+    QVERIFY (config);
+    config->type = RIG_STREAM_TYPE_AUDIO_TX;
+    config->format = RIG_STREAM_FORMAT_PCM_S16;
+    config->sample_rate = rate;
+    config->channels = 1;
+    config->buffer_duration_ms = 3000;
+    // Opening TX first prevents the dummy RX peer from generating idle silence.
+    QCOMPARE (rig_stream_open (rig.get (), config.get (), &tx), RIG_OK);
+    connect (&session, &HamlibStreamSession::audioRxOpened, &detector,
+      [&] (quint64, int sampleRate, int channels, int, QString const&) {
+        if (sampleRate != rate || channels != 1) validMetadata = false;
+        AudioStreamDescriptor descriptor;
+        descriptor.sample_rate_hz = sampleRate;
+        descriptor.sample_encoding = AudioStreamDescriptor::SampleEncoding::SignedInteger;
+        descriptor.sample_size_bits = 16;
+        descriptor.byte_order = QSysInfo::LittleEndian == QSysInfo::ByteOrder
+          ? AudioStreamDescriptor::ByteOrder::LittleEndian : AudioStreamDescriptor::ByteOrder::BigEndian;
+        descriptor.channel_count = channels;
+        descriptor.channel_layout = AudioStreamDescriptor::ChannelLayout::Mono;
+        descriptor.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+        descriptor.timing_evidence = AudioStreamDescriptor::TimingEvidence::PositionCountable;
+        descriptor.can_report_discontinuities = true;
+        detector.setStreamDescriptor (descriptor);
+      }, Qt::DirectConnection);
+    connect (&detector, &Detector::audioBlock, &detector,
+      [&] (ReceiveAudio audio) {
+        auto const start = audio->periodStartUtcMs * (rate / 1000) + audio->start;
+        if (publishedEnd >= 0 && start != publishedEnd) ordered = false;
+        publishedEnd = start + audio->samples.size ();
+        published.insert (published.end (), audio->samples.begin (), audio->samples.end ());
+        publishedFrames += audio->samples.size ();
+      }, Qt::DirectConnection);
+    connect (&session, &HamlibStreamSession::audioRxError, &detector,
+      [&] { ++errors; }, Qt::DirectConnection);
+    connect (&session, &HamlibStreamSession::audioRxPcm, &detector,
+      [&] (quint64 generation, QByteArray const& pcm, quint32 dropped, quint8 flags,
+           AudioInputBlockTiming timing) {
+        auto const before = receivedFrames.load ();
+        if (!timing.sourcePositionValid || timing.firstFrame != before || timing.omittedFrames
+            || timing.unplaceable || dropped || flags) validMetadata = false;
+        if (timing.locallyDrained) ++drainedBlocks;
+        if (timing.deliveryInterrupted) ++interruptedBlocks;
+        auto const committedBefore = publishedFrames.load ();
+        if (before == warmupFrames)
+          correctionBeforeCatchup = detector.timingStatistics ().clockCorrectionPpm;
+        if (detector.writeInputBlock (pcm.constData (), pcm.size (), timing) != pcm.size ()) ++errors;
+        if (before == warmupFrames)
+          heldFirstDelayedBlock = publishedFrames.load () == committedBefore;
+        else if (before > warmupFrames && heldFirstDelayedBlock.load () && !observedCatchup
+                 && publishedFrames.load () > committedBefore)
+          {
+            correctionAfterCatchup = detector.timingStatistics ().clockCorrectionPpm;
+            observedCatchup = true;
+          }
+        receivedFrames += pcm.size () / sizeof (qint16);
+        session.acknowledgeAudioRxPcm (generation);
+      }, Qt::DirectConnection);
+    session.attach (rig.get ());
+    session.requestAudioRx (rate, 1, 2000);
+    std::array<qint16, blockFrames> block;
+    block.fill (sample);
+    auto write = [&] (qint16 const * data, size_t frames) {
+      size_t written = 0;
+      auto const result = rig_stream_write (rig.get (), tx, data, frames * sizeof (qint16),
+                                             &written, 1000, nullptr);
+      return result == RIG_OK && written == frames * sizeof (qint16);
+    };
+    auto const epoch = std::chrono::steady_clock::now ();
+    for (int i = 0; i < warmupBlocks; ++i)
+      {
+        std::this_thread::sleep_until (epoch + std::chrono::milliseconds {(i + 1) * 20});
+        QVERIFY (write (block.data (), block.size ()));
+      }
+    QTRY_COMPARE_WITH_TIMEOUT (receivedFrames.load (), warmupFrames, 2000);
+    auto const committedBeforeStall = publishedFrames.load ();
+    // Withhold delivery while retaining every source sample for the TCP-like burst.
+    QTest::qSleep (stallMs);
+    QCOMPARE (receivedFrames.load (), warmupFrames);
+    QCOMPARE (publishedFrames.load (), committedBeforeStall);
+    std::vector<qint16> burst (stalledBlocks * blockFrames, sample);
+    QVERIFY (write (burst.data (), burst.size ()));
+    for (int i = 0; i < tailBlocks; ++i)
+      {
+        std::this_thread::sleep_until (epoch + std::chrono::milliseconds {
+          (warmupBlocks + stalledBlocks + i + 1) * 20});
+        QVERIFY (write (block.data (), block.size ()));
+      }
+    QTRY_COMPARE_WITH_TIMEOUT (receivedFrames.load (), expectedFrames, 2000);
+    QCOMPARE (rig_stream_get_samples_written (session.audio_rx_stream_), expectedFrames);
+    rig_stream_stats streamStats {};
+    QCOMPARE (rig_stream_get_stats (rig.get (), session.audio_rx_stream_, &streamStats), RIG_OK);
+    session.detach ();
+    auto * closingTx = tx;
+    tx = nullptr;
+    QCOMPARE (rig_stream_close (rig.get (), closingTx), RIG_OK);
+    QCOMPARE (rig_close (rig.get ()), RIG_OK);
+    rigOpen = false;
+    // The RX worker has joined; all remaining detector access is on this thread.
+    detector.finishInput ();
+    detector.flushBufferedFrames (15 * rate);
+    auto const statistics = detector.timingStatistics ();
+    QCOMPARE (errors.load (), 0);
+    QVERIFY (validMetadata.load ());
+    QVERIFY (ordered);
+    QVERIFY (drainedBlocks.load () > 0);
+    QVERIFY (heldFirstDelayedBlock.load ());
+    QCOMPARE (interruptedBlocks.load () > 0, stallMs >= 500);
+    QCOMPARE (streamStats.overruns, quint32 {0});
+    QCOMPARE (statistics.discontinuities, quint64 {0});
+    QCOMPARE (statistics.discardedFrames, quint64 {0});
+    QCOMPARE (statistics.countedOmittedFrames, quint64 {0});
+    QCOMPARE (statistics.estimatedRecoveries, quint64 {0});
+    QVERIFY (observedCatchup);
+    QCOMPARE (correctionAfterCatchup, correctionBeforeCatchup);
+    auto const first = std::find_if (published.begin (), published.end (), [] (qint16 value) { return value != 0; });
+    auto const last = std::find_if (published.rbegin (), published.rend (), [] (qint16 value) { return value != 0; });
+    QVERIFY (first != published.end () && last != published.rend ());
+    auto const span = std::distance (first, last.base ());
+    QVERIFY2 (std::abs (span - qint64 (expectedFrames)) <= qint64 (expectedFrames / 1000 + 64),
+      qPrintable (QStringLiteral ("After %1 ms stall, captured span %2 differs from source count %3")
+        .arg (stallMs).arg (span).arg (expectedFrames)));
+    QVERIFY (span > 64);
+    QVERIFY (std::all_of (first + 32, last.base () - 32,
+      [] (qint16 value) { return std::abs (value - sample) <= 2; }));
   }
 
   void dummyRxTxDuplexRemainsResponsiveDuringCatPolling ()

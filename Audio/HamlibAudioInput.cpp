@@ -91,6 +91,7 @@ void HamlibAudioInput::suspend ()
 
   suspended_ = true;
   expected_generation_ = 0;
+  if (sink_) sink_->finishInput ();
   if (session_) session_->suspendAudioRx ();
 }
 
@@ -116,6 +117,7 @@ void HamlibAudioInput::resume ()
 void HamlibAudioInput::stop ()
 {
   expected_generation_ = 0;
+  if (sink_) sink_->finishInput ();
   if (session_) session_->stopAudioRx ();
   sink_.clear ();
   started_ = false;

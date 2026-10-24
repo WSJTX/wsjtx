@@ -13,6 +13,7 @@ public:
   static constexpr qint64 observationWindowNs = 2000000000;
   static constexpr qint64 maximumPhaseErrorNs = 250000000;
   static constexpr qint64 maximumHoldoverNs = 120000000000;
+  static constexpr qint64 maximumCatchupNs = 3000000000;
 
   void reset (qint64 firstObservationNs = 0, qint64 frames = 0, int rate = 12000)
   {
@@ -20,11 +21,15 @@ public:
     originNs_ = firstObservationNs - static_cast<long double> (frames) * 1.e9L / rate;
     lastObservationNs_ = firstObservationNs;
     lastDrainedNs_ = firstObservationNs;
-    clearWindow ();
     step_ = 1.;
+    cancelCatchup ();
   }
 
   double step () const { return step_; }
+  bool catchingUp () const { return catchupSinceNs_ != 0; }
+  double phaseErrorMs () const { return double (lastResidualNs_ / 1.e6L); }
+  qint64 catchupElapsedMs () const { return catchingUp () ? (lastObservationNs_ - catchupSinceNs_) / 1000000 : 0; }
+  void cancelCatchup () { catchupSinceNs_ = 0; clearWindow (); }
 
   void rebase (long double frames)
   {
@@ -45,13 +50,28 @@ public:
     lastObservationNs_ = completionNs;
     auto const residual = static_cast<long double> (completionNs) - originNs_
       - mappedEndFrames * 1.e9L / rate_;
-    if (interrupted && std::abs (residual) > maximumPhaseErrorNs) return false;
-    if (countedGap || !locallyDrained)
+    lastResidualNs_ = residual;
+    if (residual < -maximumPhaseErrorNs) return false;
+    if (residual > maximumPhaseErrorNs || catchingUp ())
+      {
+        if (!catchingUp ())
+          {
+            catchupSinceNs_ = completionNs;
+            clearWindow ();
+          }
+        if (completionNs - catchupSinceNs_ >= maximumCatchupNs) return false;
+        // Local drainage alone cannot distinguish delayed capture from delay
+        // in transit. Require arrival to return to the established timeline.
+        if (residual > maximumPhaseErrorNs || !locallyDrained) return true;
+        cancelCatchup ();
+        lastDrainedNs_ = completionNs;
+        return true;
+      }
+    if (countedGap || interrupted || !locallyDrained)
       {
         if (countedGap) clearWindow ();
         if (locallyDrained)
           {
-            if (std::abs (residual) > maximumPhaseErrorNs) return false;
             lastDrainedNs_ = completionNs;
             return true;
           }
@@ -59,8 +79,6 @@ public:
         return completionNs - lastDrainedNs_ <= maximumHoldoverNs;
       }
     lastDrainedNs_ = completionNs;
-    // Beyond this acquisition budget, delay and missing capture time are ambiguous.
-    if (std::abs (residual) > maximumPhaseErrorNs) return false;
     if (!windowStartNs_) windowStartNs_ = completionNs;
     minimumResidualNs_ = std::min (minimumResidualNs_, residual);
     if (completionNs - windowStartNs_ >= observationWindowNs)
@@ -79,6 +97,8 @@ private:
   qint64 lastObservationNs_ {0};
   qint64 lastDrainedNs_ {0};
   qint64 windowStartNs_ {0};
+  qint64 catchupSinceNs_ {0};
+  long double lastResidualNs_ {0};
   long double minimumResidualNs_ {std::numeric_limits<long double>::infinity ()};
   double step_ {1.};
 };

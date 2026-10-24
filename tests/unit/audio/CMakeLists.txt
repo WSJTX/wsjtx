@@ -120,6 +120,11 @@ set (receive_handoff_scenarios
     arrival_jitter_preserves_committed_prefix
     arrival_clock_tracks_independent_rate
     arrival_backlog_keeps_counted_positions
+    arrival_stall_waits_for_counted_catchup
+    arrival_catchup_discards_uncertain_pending_audio
+    arrival_catchup_context_cancellation_does_not_compress_time
+    arrival_catchup_repeated_stall_preserves_accepted_prefix
+    arrival_continuous_catchup_preserves_segment
     disciplined_large_gap_uses_corrected_rate
     arrival_pause_requires_current_drain_at_recovery
     arrival_holdover_expires_without_drainage
@@ -315,14 +320,15 @@ if (RIGCTLD_EXE)
     WSJT_TEST_RIGCTLD="${RIGCTLD_EXE}")
 endif ()
 add_test (NAME test_hamlib_audio_input COMMAND test_hamlib_audio_input)
-set_tests_properties (test_hamlib_audio_input PROPERTIES TIMEOUT 30)
+set_tests_properties (test_hamlib_audio_input PROPERTIES TIMEOUT 90)
 
 if (HAVE_HAMLIB_STREAM_API)
   add_executable (test_hamlib_audio_decode
     test_hamlib_audio_decode.cpp
-    ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
+    ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp
+    ${CMAKE_SOURCE_DIR}/Logger.cpp)
   target_link_libraries (test_hamlib_audio_decode
-    wsjt_qtmm wsjt_qt test_decoder_engine_signal Qt5::Core Qt5::Test Qt5::Multimedia)
+    wsjt_qtmm wsjt_qt test_decoder_engine_signal Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia)
   target_include_directories (test_hamlib_audio_decode PRIVATE ${CMAKE_BINARY_DIR})
   add_test (NAME test_hamlib_audio_decode COMMAND test_hamlib_audio_decode)
   set_tests_properties (test_hamlib_audio_decode PROPERTIES TIMEOUT 30)

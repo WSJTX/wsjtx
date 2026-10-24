@@ -951,8 +951,6 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
           next_backend_frame = timing.sourcePositionValid
             ? info.sample_index + frames : 0;
           have_backend_position = timing.sourcePositionValid;
-          if (timing.deliveryInterrupted && !timing.omittedFrames)
-            timing.unplaceable = true;
           if (boundedNetworkPosition (rig, timing.omittedFrames, sampleRate))
             timing.unplaceable = true;
         }

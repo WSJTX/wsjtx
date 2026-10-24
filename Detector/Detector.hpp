@@ -8,6 +8,8 @@
 #include "JttyReceiveAudio.hpp"
 #include <QScopedArrayPointer>
 #include <QMutex>
+#include <QByteArray>
+#include <QVector>
 #include <array>
 
 //
@@ -80,6 +82,20 @@ private:
   bool writePositionedFrames (char const *, qint64 frames);
   bool writePositionedGap (quint64 frames);
   void finishResampledPrefix ();
+  void discardPendingInput (QString const& reason = QStringLiteral ("receive context changed"));
+  void clearPendingInput ();
+  void reportCatchup (QString const& reason, bool recovered);
+  qint64 commitInputBlock (char const *, qint64, AudioInputBlockTiming const&, double);
+  struct PendingInput
+  {
+    QByteArray pcm;
+    AudioInputBlockTiming timing;
+  };
+  QVector<PendingInput> m_pendingInput;
+  qint64 m_pendingInputFrames {0};
+  long double m_pendingSourceFrames {0};
+  qint64 m_pendingStartNs {0};
+  qint64 m_pendingLastNs {0};
 
   unsigned m_frameRate;
   double   m_period;

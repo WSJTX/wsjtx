@@ -69,6 +69,8 @@ void Detector::setTRPeriod (double period)
     }
   if (m_period != period)
     {
+      if (!m_pendingInput.isEmpty ()) endContinuousReception (JttyReceiveReason::SourceChanged);
+      discardPendingInput ();
       m_period = period;
       if (m_receivePolicy == ReceivePolicy::Timed) m_positionedStarted = false;
       m_recoveryBoundaryUtcMs = 0;
@@ -125,6 +127,7 @@ void Detector::setInputStopReason (JttyReceiveReason reason)
 
 void Detector::finishInput ()
 {
+  discardPendingInput (QStringLiteral ("input stopped"));
   bool const wasDisciplined = m_disciplinedInput;
   if (m_disciplinedInput)
     {
@@ -163,7 +166,27 @@ void Detector::endContinuousReception (JttyReceiveReason reason)
                                  Qt::QueuedConnection);
       return;
     }
-  if (m_receivePolicy != ReceivePolicy::ContinuousJtty) return;
+  bool const hadPending = !m_pendingInput.isEmpty ();
+  if (hadPending && !dec_data_input_blocked ())
+    {
+      auto const positioned = m_positionedWrite;
+      m_positionedWrite = true;
+      finishResampledPrefix ();
+      if (m_receivePolicy == ReceivePolicy::Timed) sealPositionedPeriod ();
+      m_positionedWrite = positioned;
+    }
+  discardPendingInput ();
+  if (m_receivePolicy != ReceivePolicy::ContinuousJtty)
+    {
+      if (hadPending)
+        {
+          m_positionedStarted = false;
+          m_disciplinedInput = false;
+          m_inputResampler.reset ();
+          m_forceArrivalAnchor = true;
+        }
+      return;
+    }
   bool const wasDisciplined = m_disciplinedInput;
   auto const segmentEnd = std::ceil (m_inputResampler.mappedEndFrames ());
   if (wasDisciplined && !dec_data_input_blocked ())
@@ -199,6 +222,13 @@ void Detector::endContinuousReception (JttyReceiveReason reason)
     }
   m_bufferPos = 0;
   m_downsampleState.fill (0);
+  if (hadPending)
+    {
+      m_positionedStarted = false;
+      m_disciplinedInput = false;
+      m_inputResampler.reset ();
+      m_forceArrivalAnchor = true;
+    }
   if (notify) Q_EMIT continuousAudioAvailable (m_jttyPublisher.mailbox ());
 }
 
@@ -483,6 +513,45 @@ bool Detector::writePositionedGap (quint64 frames)
   return true;
 }
 
+void Detector::reportCatchup (QString const& reason, bool recovered)
+{
+  AudioInputTimingStatistics stats;
+  {
+    QMutexLocker lock {&m_timingMutex};
+    auto& outcome = recovered ? m_timingStatistics.catchupRecoveries
+                              : m_timingStatistics.catchupRejected;
+    if (outcome != std::numeric_limits<quint64>::max ()) ++outcome;
+    m_timingStatistics.catchupLastReason = reason;
+    m_timingStatistics.catchupDurationNs = std::max<qint64> (0, m_pendingLastNs - m_pendingStartNs);
+    m_timingStatistics.catchupResidualNs = qint64 (std::clamp (
+      static_cast<long double> (m_inputClock.phaseErrorMs ()) * 1.e6L,
+      static_cast<long double> (std::numeric_limits<qint64>::min ()),
+      static_cast<long double> (std::numeric_limits<qint64>::max ())));
+    stats = m_timingStatistics;
+  }
+  qInfo () << "Hamlib RX catch-up:" << reason
+           << "observation_ms=" << stats.catchupDurationNs / 1000000
+           << "residual_ms=" << stats.catchupResidualNs / 1000000.
+           << "held_frames=" << m_pendingInputFrames;
+  Q_EMIT receiveTimingStatistics (stats);
+}
+
+void Detector::discardPendingInput (QString const& reason)
+{
+  if (m_pendingInputFrames) noteTiming (0, m_pendingInputFrames, 0, false, false);
+  if (m_pendingStartNs) reportCatchup (reason, false);
+  clearPendingInput ();
+  m_inputClock.cancelCatchup ();
+}
+
+void Detector::clearPendingInput ()
+{
+  m_pendingInput.clear ();
+  m_pendingInputFrames = 0;
+  m_pendingSourceFrames = 0;
+  m_pendingStartNs = m_pendingLastNs = 0;
+}
+
 void Detector::finishResampledPrefix ()
 {
   if (!m_disciplinedInput || !m_positionedStarted) return;
@@ -502,6 +571,7 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
       || size % bytesPerFrame ()) return -1;
   if (dec_data_input_blocked ())
     {
+      discardPendingInput (QStringLiteral ("disk replay"));
       endContinuousReception (JttyReceiveReason::Replay);
       m_positionedStarted = false;
       m_recoveryBoundaryUtcMs = 0;
@@ -523,6 +593,9 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
   auto const firstArrival = arrival - (discipline ? inputFrames * 1000 / m_inputSampleRate : 0);
   auto const inputStep = m_inputClock.step ();
   bool unplaceable = timing.unplaceable;
+  QString rejectionReason = QStringLiteral ("invalid timing metadata");
+  if (m_pendingStartNs)
+    m_pendingLastNs = std::max (m_pendingLastNs, timing.arrivalMonotonicNs);
   if (!unplaceable && m_positionedStarted && !m_quarantined
       && m_receivePolicy == ReceivePolicy::Timed)
     {
@@ -549,9 +622,17 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
   if (!unplaceable && m_positionedStarted && !m_quarantined && m_disciplinedInput)
     {
       auto const end = m_inputResampler.mappedEndFrames ()
-        + (static_cast<long double> (timing.omittedFrames) + inputFrames) / inputStep;
+        + (m_pendingSourceFrames + timing.omittedFrames + inputFrames) / inputStep;
       unplaceable = !discipline || !m_inputClock.observe (timing.arrivalMonotonicNs, end,
         timing.locallyDrained, timing.omittedFrames != 0, timing.deliveryInterrupted);
+      if (unplaceable)
+        {
+          if (m_inputClock.catchupElapsedMs () >= AudioInputClock::maximumCatchupNs / 1000000)
+            rejectionReason = QStringLiteral ("timing unresolved within observation budget");
+          qWarning () << "Hamlib RX timing rejected: phase_error_ms=" << m_inputClock.phaseErrorMs ()
+                    << "catchup_elapsed_ms=" << m_inputClock.catchupElapsedMs ()
+                    << "held_frames=" << m_pendingInputFrames;
+        }
       if (!unplaceable && m_inputClock.step () != inputStep)
         {
           AudioInputTimingStatistics stats;
@@ -571,8 +652,42 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
       noteTiming (0, inputFrames, 0, false, false);
       return size;
     }
+  if (!unplaceable && m_inputClock.catchingUp () && m_disciplinedInput && !m_quarantined)
+    {
+      if (!m_pendingStartNs)
+        {
+          m_pendingStartNs = m_pendingLastNs = timing.arrivalMonotonicNs;
+          QMutexLocker lock {&m_timingMutex};
+          if (m_timingStatistics.catchupAttempts != std::numeric_limits<quint64>::max ())
+            ++m_timingStatistics.catchupAttempts;
+        }
+      auto const maximumFrames = m_inputSampleRate * (AudioInputClock::maximumCatchupNs / 1000000000);
+      if (inputFrames > maximumFrames - m_pendingInputFrames || m_pendingInput.size () >= 1024)
+        {
+          qWarning () << "Hamlib RX catch-up buffer exhausted: held_frames=" << m_pendingInputFrames
+                      << "incoming_frames=" << inputFrames
+                      << "catchup_elapsed_ms=" << m_inputClock.catchupElapsedMs ();
+          unplaceable = true;
+          rejectionReason = QStringLiteral ("holding capacity exhausted");
+        }
+      else
+        {
+          if (m_pendingInput.isEmpty ())
+            reportTimingStatus (tr ("Receive delayed; waiting for audio to catch up."));
+          m_pendingInput.append ({QByteArray {data, int (size)}, timing});
+          m_pendingInputFrames += inputFrames;
+          m_pendingSourceFrames += static_cast<long double> (timing.omittedFrames) + inputFrames;
+          {
+            QMutexLocker lock {&m_timingMutex};
+            m_timingStatistics.catchupHighWaterFrames = std::max (
+              m_timingStatistics.catchupHighWaterFrames, quint64 (m_pendingInputFrames));
+          }
+          return size;
+        }
+    }
   if (unplaceable)
     {
+      discardPendingInput (rejectionReason);
       if (!m_quarantined)
         {
           finishResampledPrefix ();
@@ -589,7 +704,7 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
         m_timingStatistics.clockCorrectionPpm = 0;
       }
       noteTiming (0, size / bytesPerFrame (), 0, true, false);
-      reportTimingStatus (tr ("Hamlib RX timing is uncertain; retaining the prefix and discarding audio until the receive queue drains."));
+      reportTimingStatus (tr ("Receive interrupted; resynchronizing."));
       return size;
     }
   if (m_quarantined)
@@ -616,8 +731,31 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
       m_positionedStarted = false;
       m_forceArrivalAnchor = true;
       noteTiming (0, 0, 0, false, true);
-      reportTimingStatus (tr ("Hamlib RX resumed with estimated arrival timing after the receive queue drained."));
+      reportTimingStatus (tr ("Receive resumed with estimated timing."));
     }
+  if (!m_pendingInput.isEmpty ())
+    {
+      reportCatchup (QStringLiteral ("counted timeline caught up"), true);
+      auto pending = std::move (m_pendingInput);
+      clearPendingInput ();
+      for (auto const& block : pending)
+        if (commitInputBlock (block.pcm.constData (), block.pcm.size (), block.timing, inputStep) < 0)
+          return -1;
+      reportTimingStatus (tr ("Receive caught up."));
+    }
+  return commitInputBlock (data, size, timing, inputStep);
+}
+
+qint64 Detector::commitInputBlock (char const * data, qint64 size,
+                                  AudioInputBlockTiming const& timing, double inputStep)
+{
+  auto const inputFrames = size / bytesPerFrame ();
+  auto const discipline = timing.arrivalMonotonicNs > 0
+    && (m_forceArrivalAnchor || m_stream_clock.reference () != AudioStreamClock::Reference::CaptureAnchor);
+  auto const arrival = timing.arrivalUtcMs > 0 ? timing.arrivalUtcMs
+    : QDateTime::currentMSecsSinceEpoch ();
+  auto const firstArrival = arrival - (discipline ? inputFrames * 1000 / m_inputSampleRate : 0);
+  auto const periodMs = std::llround (m_period * 1000);
   bool const continuing = m_positionedStarted;
   if (!continuing)
     {

@@ -2,6 +2,7 @@
 #define AUDIO_INPUT_BLOCK_TIMING_HPP_
 
 #include <QMetaType>
+#include <QString>
 
 struct AudioInputBlockTiming
 {
@@ -29,6 +30,13 @@ struct AudioInputTimingStatistics
   quint64 skippedPeriods {0};
   quint64 estimatedRecoveries {0};
   quint64 clockCorrections {0};
+  quint64 catchupAttempts {0};
+  quint64 catchupRecoveries {0};
+  quint64 catchupRejected {0};
+  quint64 catchupHighWaterFrames {0};
+  QString catchupLastReason;
+  qint64 catchupDurationNs {0};
+  qint64 catchupResidualNs {0};
   double clockCorrectionPpm {0};
 };
 
