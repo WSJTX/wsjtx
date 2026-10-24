@@ -121,7 +121,7 @@ set (receive_handoff_scenarios
     arrival_clock_tracks_independent_rate
     arrival_backlog_keeps_counted_positions
     disciplined_large_gap_uses_corrected_rate
-    arrival_pause_seals_until_restart
+    arrival_pause_requires_current_drain_at_recovery
     arrival_holdover_expires_without_drainage
     arrival_counted_gap_accounts_for_read_timeout
     clock_resampler_preserves_packetization_and_gaps
@@ -129,9 +129,12 @@ set (receive_handoff_scenarios
     disciplined_continuous_segment_boundaries
     positioned_fractional_period_crosses_midnight
     positioned_downsampling_keeps_boundary_history
+    unknown_gap_retains_prefix_and_recovers_at_boundary
+    recovery_requires_new_drainage_after_more_loss
     unreasonable_count_seals_prefix
     positioned_continuous_gaps
     positioned_continuous_context_keeps_sample_time
+    recovery_waits_for_an_available_boundary
     positioned_counted_gaps
     positioned_period_boundaries
     positioned_write_splits_boundaries

@@ -48,6 +48,7 @@ void Detector::setBlockSize (unsigned n)
   if (!n || n > max_buffer_size || n == unsigned (m_samplesPerFFT)) return;
   // Finish partial continuous audio before changing the block's write boundary.
   endContinuousReception (JttyReceiveReason::SourceChanged);
+  m_recoveryBoundaryUtcMs = 0;
   if (m_positionedStarted && m_receivePolicy == ReceivePolicy::Timed)
     {
       clear ();
@@ -70,6 +71,7 @@ void Detector::setTRPeriod (double period)
     {
       m_period = period;
       if (m_receivePolicy == ReceivePolicy::Timed) m_positionedStarted = false;
+      m_recoveryBoundaryUtcMs = 0;
       m_last_period_offset_ms = -1;
       if (m_receivePolicy == ReceivePolicy::Timed) clear ();
     }
@@ -88,6 +90,7 @@ void Detector::setReceivePolicy (ReceivePolicy policy)
   endContinuousReception (JttyReceiveReason::ModeChanged);
   m_receivePolicy = policy;
   m_positionedStarted = false;
+  m_recoveryBoundaryUtcMs = 0;
   m_last_period_offset_ms = -1;
   m_downsampleState.fill (0);
   clear ();
@@ -104,6 +107,7 @@ void Detector::setReceiveContext (quint64 context)
     }
   if (context == m_receiveContext) return;
   endContinuousReception (JttyReceiveReason::SourceChanged);
+  m_recoveryBoundaryUtcMs = 0;
   m_receiveContext = context;
   m_jttyPublisher.setContext (context);
 }
@@ -216,6 +220,8 @@ void Detector::setStreamDescriptor (AudioStreamDescriptor descriptor)
   m_inputSampleRate = descriptor.sample_rate_hz;
   m_positionedStarted = false;
   m_quarantined = false;
+  m_forceArrivalAnchor = false;
+  m_recoveryBoundaryUtcMs = 0;
   {
     QMutexLocker lock {&m_timingMutex};
     m_timingStatistics = {};
@@ -270,6 +276,7 @@ bool Detector::reset ()
   m_inputResampler.reset ();
   m_positionedStarted = false;
   m_quarantined = false;
+  m_recoveryBoundaryUtcMs = 0;
   clear ();
   // don't call base class reset because it calls seek(0) which causes
   // a warning
@@ -299,7 +306,8 @@ void Detector::beginPositionedPeriod (qint64 utcMs)
   m_positionedPeriodUtcMs = utcMs;
   m_positionedFrame = 0;
   m_receiveAudioProducer.setPeriodTiming (utcMs,
-    m_stream_clock.reference () != AudioStreamClock::Reference::CaptureAnchor);
+    m_forceArrivalAnchor
+    || m_stream_clock.reference () != AudioStreamClock::Reference::CaptureAnchor);
 }
 
 void Detector::finishPositionedPeriod ()
@@ -496,6 +504,7 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
     {
       endContinuousReception (JttyReceiveReason::Replay);
       m_positionedStarted = false;
+      m_recoveryBoundaryUtcMs = 0;
       m_bufferPos = 0;
       m_downsampleState.fill (0);
       if (!timing.unplaceable) return size;
@@ -509,7 +518,7 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
     : QDateTime::currentMSecsSinceEpoch ();
   qint64 const inputFrames = size / qint64 (bytesPerFrame ());
   bool const discipline = timing.arrivalMonotonicNs > 0
-    && m_stream_clock.reference () != AudioStreamClock::Reference::CaptureAnchor;
+    && (m_forceArrivalAnchor || m_stream_clock.reference () != AudioStreamClock::Reference::CaptureAnchor);
   if (discipline && bytesPerFrame () != sizeof (qint16)) return -1;
   auto const firstArrival = arrival - (discipline ? inputFrames * 1000 / m_inputSampleRate : 0);
   auto const inputStep = m_inputClock.step ();
@@ -574,18 +583,40 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
       m_disciplinedInput = false;
       m_inputResampler.reset ();
       m_quarantined = true;
+      m_recoveryBoundaryUtcMs = 0;
       {
         QMutexLocker lock {&m_timingMutex};
         m_timingStatistics.clockCorrectionPpm = 0;
       }
       noteTiming (0, size / bytesPerFrame (), 0, true, false);
-      reportTimingStatus (tr ("Hamlib RX timing is uncertain; retaining the prefix and discarding audio until the receive stream restarts."));
+      reportTimingStatus (tr ("Hamlib RX timing is uncertain; retaining the prefix and discarding audio until the receive queue drains."));
       return size;
     }
   if (m_quarantined)
     {
-      noteTiming (0, inputFrames, 0, false, false);
-      return size;
+      if (timing.omittedFrames)
+        m_recoveryBoundaryUtcMs = 0;
+      else if (timing.locallyDrained && !m_recoveryBoundaryUtcMs)
+        m_recoveryBoundaryUtcMs = firstArrival - firstArrival % periodMs + periodMs;
+      bool const continuousReady = m_receivePolicy == ReceivePolicy::ContinuousJtty
+        && timing.locallyDrained && !timing.omittedFrames;
+      auto const blockMs = size / qint64 (bytesPerFrame ()) * 1000 / m_inputSampleRate + 1;
+      if (!continuousReady && m_recoveryBoundaryUtcMs && firstArrival >= m_recoveryBoundaryUtcMs
+          && firstArrival % periodMs > blockMs)
+        m_recoveryBoundaryUtcMs = firstArrival - firstArrival % periodMs + periodMs;
+      if (!continuousReady
+          && (!m_recoveryBoundaryUtcMs || firstArrival < m_recoveryBoundaryUtcMs
+              || !timing.locallyDrained))
+        {
+          noteTiming (0, size / bytesPerFrame (), 0, false, false);
+          return size;
+        }
+      m_quarantined = false;
+      m_recoveryBoundaryUtcMs = 0;
+      m_positionedStarted = false;
+      m_forceArrivalAnchor = true;
+      noteTiming (0, 0, 0, false, true);
+      reportTimingStatus (tr ("Hamlib RX resumed with estimated arrival timing after the receive queue drained."));
     }
   bool const continuing = m_positionedStarted;
   if (!continuing)
@@ -600,7 +631,8 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
     {
       if (!m_positionedStarted)
         {
-          m_positionedPeriodUtcMs = m_stream_clock.timestamp (firstArrival);
+          m_positionedPeriodUtcMs = m_forceArrivalAnchor ? firstArrival
+            : m_stream_clock.timestamp (firstArrival);
           m_positionedFrame = 0;
           m_continuousClockRemainder = 0;
           m_positionedStarted = true;
@@ -608,7 +640,7 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
     }
   else if (!m_positionedStarted)
     {
-      auto const now = m_stream_clock.timestamp (firstArrival);
+      auto const now = m_forceArrivalAnchor ? firstArrival : m_stream_clock.timestamp (firstArrival);
       beginPositionedPeriod (now - now % periodMs);
       m_positionedStarted = true;
       // A read observation supplies the sub-period arrival estimate.

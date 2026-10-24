@@ -102,6 +102,8 @@ private:
   qint64 m_positionedFrame {0};
   unsigned m_continuousClockRemainder {0};
   bool m_quarantined {false};
+  bool m_forceArrivalAnchor {false};
+  qint64 m_recoveryBoundaryUtcMs {0};
   mutable QMutex m_timingMutex;
   AudioInputTimingStatistics m_timingStatistics;
   AudioInputClock m_inputClock;

@@ -38,21 +38,25 @@ private slots:
   {
     QTest::addColumn<int> ("networkRate");
     QTest::addColumn<bool> ("countedGap");
+    QTest::addColumn<bool> ("unknownGap");
     QTest::addColumn<bool> ("estimatedClock");
-    QTest::newRow ("native 12 kHz") << 12000 << false << false;
-    QTest::newRow ("48 kHz input") << 48000 << false << false;
-    QTest::newRow ("live counted gap 12 kHz") << 12000 << true << false;
-    QTest::newRow ("live counted gap 48 kHz") << 48000 << true << false;
-    QTest::newRow ("disciplined arrival 12 kHz") << 12000 << false << true;
-    QTest::newRow ("disciplined arrival 48 kHz") << 48000 << false << true;
+    QTest::newRow ("native 12 kHz") << 12000 << false << false << false;
+    QTest::newRow ("48 kHz input") << 48000 << false << false << false;
+    QTest::newRow ("live counted gap 12 kHz") << 12000 << true << false << false;
+    QTest::newRow ("live counted gap 48 kHz") << 48000 << true << false << false;
+    QTest::newRow ("live unknown gap 12 kHz") << 12000 << false << true << false;
+    QTest::newRow ("live unknown gap 48 kHz") << 48000 << false << true << false;
+    QTest::newRow ("disciplined arrival 12 kHz") << 12000 << false << false << true;
+    QTest::newRow ("disciplined arrival 48 kHz") << 48000 << false << false << true;
   }
 
   void networkRateReachesTwelveKhzDecoder ()
   {
     QFETCH (int, networkRate);
     QFETCH (bool, countedGap);
+    QFETCH (bool, unknownGap);
     QFETCH (bool, estimatedClock);
-    qint64 const cleanPeriod = estimatedClock ? 690000 : countedGap ? 135000 : 90000;
+    qint64 const cleanPeriod = estimatedClock ? 690000 : countedGap ? 135000 : unknownGap ? 120000 : 90000;
     auto const factor = networkRate / 12000;
     std::vector<int16_t> source (180000);
     std::array<int8_t, 77> payload;
@@ -70,16 +74,19 @@ private slots:
     auto received = std::make_unique<dec_data_t> ();
     ReceiveAudioConsumer consumer;
     int blocks {0};
+    bool sealedFinalNotified {false};
     bool accepted {true};
     connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
       ++blocks;
       if (estimatedClock && audio->periodStartUtcMs != cleanPeriod) return;
       accepted = consumer.accept (audio, *received) && accepted;
+      if (audio->periodStartUtcMs == 90000 && audio->end () == 49 * 3456)
+        sealedFinalNotified = true;
     });
     connect (&input, &AudioInputSource::streamDescriptorChanged, &detector,
       [&] (AudioStreamDescriptor descriptor) {
         // Accelerated injection uses capture time instead of the test runner's wall clock.
-        if (!countedGap && !estimatedClock)
+        if (!countedGap && !unknownGap && !estimatedClock)
           {
             descriptor.clock_domain = AudioStreamDescriptor::ClockDomain::SystemClock;
             descriptor.timing_evidence = AudioStreamDescriptor::TimingEvidence::CaptureTimeAnchored;
@@ -112,20 +119,42 @@ private slots:
         QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (0));
         QVERIFY (detector.timingStatistics ().clockCorrections > 0);
       }
-    if (countedGap)
+    if (countedGap || unknownGap)
       {
         timing.sourcePositionValid = true;
         timing.arrivalUtcMs = 90000;
         Q_EMIT session->audioRxPcm (1, QByteArray (192, '\0'), 0, 0, timing);
         QCoreApplication::sendPostedEvents (&input, QEvent::MetaCall);
-        timing.omittedFrames = quint64 (networkRate) * 45 - 96;
-        timing.firstFrame = quint64 (networkRate) * 45;
+        if (countedGap)
+          {
+            timing.omittedFrames = quint64 (networkRate) * 45 - 96;
+            timing.firstFrame = quint64 (networkRate) * 45;
+          }
+        else
+          {
+            auto discard = [&] (qint64 arrival, bool unknown, bool drained) {
+              timing.arrivalUtcMs = arrival;
+              timing.unplaceable = unknown;
+              timing.locallyDrained = drained;
+              Q_EMIT session->audioRxPcm (1, networkPcm.left (1920), 0, 0, timing);
+              QCoreApplication::sendPostedEvents (&input, QEvent::MetaCall);
+            };
+            discard (91000, true, true);
+            QVERIFY (sealedFinalNotified);
+            discard (105000, false, false);
+            QCOMPARE (consumer.periodStartUtcMs (), qint64 (90000));
+            QCOMPARE (received->params.kin, 180000);
+            discard (106000, false, true);
+            discard (119999, false, false);
+            QCOMPARE (consumer.periodStartUtcMs (), qint64 (90000));
+          }
         timing.arrivalUtcMs = cleanPeriod;
       }
     auto const chunkBytes = estimatedClock ? networkRate / 50 * 2 : 1920;
+    if (unknownGap) timing.locallyDrained = true;
     for (int offset = 0; offset < networkPcm.size (); offset += chunkBytes)
       {
-        if (countedGap)
+        if (countedGap || unknownGap)
           timing.arrivalUtcMs = cleanPeriod + qint64 (offset / 2) * 1000 / networkRate;
         if (estimatedClock)
           {
@@ -144,7 +173,7 @@ private slots:
     QVERIFY (blocks > 50);
     QCOMPARE (received->params.kin, 180000);
     QCOMPARE (errors.size (), 0);
-    if (countedGap)
+    if (countedGap || unknownGap)
       {
         QCOMPARE (consumer.periodStartUtcMs (), cleanPeriod);
         QVERIFY (consumer.estimatedTiming ());
