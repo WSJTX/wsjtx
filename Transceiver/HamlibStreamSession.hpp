@@ -13,6 +13,7 @@
 #include <QObject>
 #include <QString>
 
+#include "Audio/AudioInputBlockTiming.hpp"
 #include "wsjtx_config.h"
 
 typedef struct s_rig RIG;
@@ -77,7 +78,8 @@ public:
                                QString capabilitySummary) const;
   Q_SIGNAL void audioRxPcm (quint64 generation, QByteArray pcm,
                             quint32 droppedSamples,
-                            quint8 dropFlags) const;
+                            quint8 dropFlags,
+                            AudioInputBlockTiming timing = {}) const;
   Q_SIGNAL void audioRxStatus (quint64 generation, QString message) const;
   Q_SIGNAL void audioRxError (quint64 generation, QString message) const;
   Q_SIGNAL void audioRxClosed (quint64 generation) const;

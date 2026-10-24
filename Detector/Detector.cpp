@@ -6,8 +6,10 @@
 #include <QMutexLocker>
 #include <QVector>
 #include <QThread>
+#include <QScopeGuard>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include "commons.h"
 #include "DecDataMutex.hpp"
 
@@ -31,6 +33,7 @@ Detector::Detector (unsigned frameRate, double periodLengthInSeconds,
   , m_bufferPos (0)
 {
   (void)m_frameRate;            // quell compiler warning
+  qRegisterMetaType<AudioInputTimingStatistics> ();
   clear ();
 }
 
@@ -45,6 +48,12 @@ void Detector::setBlockSize (unsigned n)
   if (!n || n > max_buffer_size || n == unsigned (m_samplesPerFFT)) return;
   // Finish partial continuous audio before changing the block's write boundary.
   endContinuousReception (JttyReceiveReason::SourceChanged);
+  if (m_positionedStarted && m_receivePolicy == ReceivePolicy::Timed)
+    {
+      clear ();
+      m_positionedStarted = false;
+      m_downsampleState.fill (0);
+    }
   m_bufferPos = 0;
   m_samplesPerFFT = n;
 }
@@ -60,6 +69,7 @@ void Detector::setTRPeriod (double period)
   if (m_period != period)
     {
       m_period = period;
+      if (m_receivePolicy == ReceivePolicy::Timed) m_positionedStarted = false;
       m_last_period_offset_ms = -1;
       if (m_receivePolicy == ReceivePolicy::Timed) clear ();
     }
@@ -77,6 +87,7 @@ void Detector::setReceivePolicy (ReceivePolicy policy)
   bool const endingContinuous = m_receivePolicy == ReceivePolicy::ContinuousJtty;
   endContinuousReception (JttyReceiveReason::ModeChanged);
   m_receivePolicy = policy;
+  m_positionedStarted = false;
   m_last_period_offset_ms = -1;
   m_downsampleState.fill (0);
   clear ();
@@ -110,7 +121,15 @@ void Detector::setInputStopReason (JttyReceiveReason reason)
 
 void Detector::finishInput ()
 {
+  bool const wasDisciplined = m_disciplinedInput;
+  if (m_disciplinedInput)
+    {
+      m_positionedWrite = true;
+      finishResampledPrefix ();
+      m_positionedWrite = false;
+    }
   endContinuousReception (m_inputStopReason);
+  if (wasDisciplined) m_positionedStarted = false;
   m_inputStopReason = JttyReceiveReason::MonitorStopped;
   if (m_receivePolicy == ReceivePolicy::ContinuousJtty)
     Q_EMIT continuousReceptionStopped (m_jttyPublisher.mailbox ());
@@ -141,6 +160,16 @@ void Detector::endContinuousReception (JttyReceiveReason reason)
       return;
     }
   if (m_receivePolicy != ReceivePolicy::ContinuousJtty) return;
+  bool const wasDisciplined = m_disciplinedInput;
+  auto const segmentEnd = std::ceil (m_inputResampler.mappedEndFrames ());
+  if (wasDisciplined && !dec_data_input_blocked ())
+    {
+      auto const positioned = m_positionedWrite;
+      m_positionedWrite = true;
+      finishResampledPrefix ();
+      m_positionedWrite = positioned;
+    }
+  bool const wasActive = m_jttyPublisher.active ();
   bool notify = false;
   if (m_jttyPublisher.active () && m_bufferPos)
     {
@@ -152,6 +181,18 @@ void Detector::endContinuousReception (JttyReceiveReason reason)
       notify = m_jttyPublisher.append (m_jttyOutput.data (), outputFrames);
     }
   notify = m_jttyPublisher.end (reason) || notify;
+  if (wasActive && m_positionedStarted && m_inputSampleRate > 0)
+    {
+      advanceContinuousClock (m_positionedFrame);
+      m_positionedFrame = 0;
+    }
+  if (wasDisciplined)
+    {
+      m_inputClock.rebase (segmentEnd);
+      m_disciplinedInput = !dec_data_input_blocked ();
+      if (!m_disciplinedInput) m_positionedStarted = false;
+      m_inputResampler.reset ();
+    }
   m_bufferPos = 0;
   m_downsampleState.fill (0);
   if (notify) Q_EMIT continuousAudioAvailable (m_jttyPublisher.mailbox ());
@@ -170,6 +211,15 @@ void Detector::setStreamDescriptor (AudioStreamDescriptor descriptor)
     }
   if (m_downSampleFactor != previousFactor) m_downsampleState.fill (0);
   m_stream_clock.setDescriptor (descriptor);
+  m_disciplinedInput = false;
+  m_inputResampler.reset ();
+  m_inputSampleRate = descriptor.sample_rate_hz;
+  m_positionedStarted = false;
+  m_quarantined = false;
+  {
+    QMutexLocker lock {&m_timingMutex};
+    m_timingStatistics = {};
+  }
   m_last_period_offset_ms = -1;
   clear ();
 }
@@ -185,22 +235,8 @@ void Detector::flushBufferedFrames (qint64 frameLimit)
   ReceiveAudio audio;
   {
     QMutexLocker lock {&dec_data_mutex ()};
-    auto& producer = m_receiveAudioProducer.data ();
     if (dec_data_input_blocked ()) return;
-    if (m_downSampleFactor > 1 && m_bufferPos
-        && m_receiveAudioProducer.frames () < frameLimit)
-      {
-        auto const blockFrames = m_samplesPerFFT * m_downSampleFactor;
-        std::fill (m_buffer.data () + m_bufferPos,
-                   m_buffer.data () + blockFrames, 0);
-        qint32 framesToProcess = blockFrames;
-        qint32 framesAfterDownSample = m_samplesPerFFT;
-        fil4_state_ (m_buffer.data (), &framesToProcess,
-                     &producer.d2[m_receiveAudioProducer.frames ()],
-                     &framesAfterDownSample, m_downsampleState.data ());
-        m_receiveAudioProducer.setFrames (std::min<qint64> (
-          frameLimit, m_receiveAudioProducer.frames () + framesAfterDownSample));
-      }
+    processBufferedFrames (frameLimit);
     framesWritten = std::min<qint64> (frameLimit, m_receiveAudioProducer.frames ());
     if (framesWritten <= m_receiveAudioProducer.capturedEnd ()) return;
     audio = m_receiveAudioProducer.capture (framesWritten, m_period);
@@ -210,9 +246,30 @@ void Detector::flushBufferedFrames (qint64 frameLimit)
   Q_EMIT audioBlock (audio);
 }
 
+void Detector::processBufferedFrames (qint64 frameLimit)
+{
+  if (m_downSampleFactor <= 1 || !m_bufferPos
+      || m_receiveAudioProducer.frames () >= frameLimit) return;
+  auto const blockFrames = m_samplesPerFFT * m_downSampleFactor;
+  if (!m_positionedWrite)
+    std::fill (m_buffer.data () + m_bufferPos, m_buffer.data () + blockFrames, 0);
+  qint32 framesToProcess = m_positionedWrite
+    ? m_bufferPos - m_bufferPos % m_downSampleFactor : blockFrames;
+  qint32 framesAfterDownSample = framesToProcess / m_downSampleFactor;
+  fil4_state_ (m_buffer.data (), &framesToProcess,
+               &m_receiveAudioProducer.data ().d2[m_receiveAudioProducer.frames ()],
+               &framesAfterDownSample, m_downsampleState.data ());
+  m_receiveAudioProducer.setFrames (std::min<qint64> (
+    frameLimit, m_receiveAudioProducer.frames () + framesAfterDownSample));
+}
+
 bool Detector::reset ()
 {
   endContinuousReception (JttyReceiveReason::SourceChanged);
+  m_disciplinedInput = false;
+  m_inputResampler.reset ();
+  m_positionedStarted = false;
+  m_quarantined = false;
   clear ();
   // don't call base class reset because it calls seek(0) which causes
   // a warning
@@ -234,6 +291,367 @@ void Detector::resetPeriodBuffer ()
   m_bufferPos = 0;
 }
 
+void Detector::beginPositionedPeriod (qint64 utcMs)
+{
+  QMutexLocker lock {&dec_data_mutex ()};
+  resetPeriodBuffer ();
+  if (!m_positionedStarted) m_downsampleState.fill (0);
+  m_positionedPeriodUtcMs = utcMs;
+  m_positionedFrame = 0;
+  m_receiveAudioProducer.setPeriodTiming (utcMs,
+    m_stream_clock.reference () != AudioStreamClock::Reference::CaptureAnchor);
+}
+
+void Detector::finishPositionedPeriod ()
+{
+  flushBufferedFrames (std::min<qint64> (NTMAX * RX_SAMPLE_RATE,
+                                       std::llround (m_period * RX_SAMPLE_RATE)));
+}
+
+AudioInputTimingStatistics Detector::timingStatistics () const
+{
+  QMutexLocker lock {&m_timingMutex};
+  return m_timingStatistics;
+}
+
+void Detector::noteTiming (quint64 omitted, quint64 discarded, quint64 skipped,
+                           bool discontinuity, bool recovery)
+{
+  AudioInputTimingStatistics snapshot;
+  {
+    QMutexLocker lock {&m_timingMutex};
+    auto add = [] (quint64& value, quint64 count) {
+      value += std::min (count, std::numeric_limits<quint64>::max () - value);
+    };
+    add (m_timingStatistics.countedOmittedFrames, omitted);
+    add (m_timingStatistics.discardedFrames, discarded);
+    add (m_timingStatistics.skippedPeriods, skipped);
+    add (m_timingStatistics.discontinuities, discontinuity ? 1 : 0);
+    add (m_timingStatistics.estimatedRecoveries, recovery ? 1 : 0);
+    snapshot = m_timingStatistics;
+  }
+  if (omitted || discontinuity || recovery)
+    Q_EMIT receiveTimingStatistics (snapshot);
+}
+
+void Detector::reportTimingStatus (QString const& message)
+{
+  auto const stats = timingStatistics ();
+  qInfo ().noquote () << message << "RX timing statistics:"
+    << "omitted=" << stats.countedOmittedFrames
+    << "discontinuities=" << stats.discontinuities
+    << "discarded=" << stats.discardedFrames
+    << "skipped-periods=" << stats.skippedPeriods
+    << "estimated-recoveries=" << stats.estimatedRecoveries;
+  Q_EMIT receiveTimingStatus (message);
+}
+
+bool Detector::advanceContinuousClock (quint64 frames)
+{
+  auto const seconds = frames / m_inputSampleRate;
+  auto const fraction = frames % m_inputSampleRate + m_continuousClockRemainder;
+  auto const milliseconds = seconds * 1000 + fraction / (m_inputSampleRate / 1000);
+  if (milliseconds > quint64 (std::numeric_limits<qint64>::max ()
+                              - m_positionedPeriodUtcMs)) return false;
+  m_positionedPeriodUtcMs += qint64 (milliseconds);
+  m_continuousClockRemainder = fraction % (m_inputSampleRate / 1000);
+  return true;
+}
+
+void Detector::sealPositionedPeriod ()
+{
+  if (!m_positionedStarted) return;
+  auto const prefixFrames = m_positionedFrame / m_downSampleFactor;
+  auto const periodFrames = std::min<qint64> (
+    NTMAX * RX_SAMPLE_RATE, std::llround (m_period * RX_SAMPLE_RATE));
+  QVector<ReceiveAudio> audio;
+  {
+    QMutexLocker lock {&dec_data_mutex ()};
+    if (dec_data_input_blocked ()) return;
+    processBufferedFrames (prefixFrames);
+    auto& producer = m_receiveAudioProducer;
+    if (producer.frames () >= periodFrames) return;
+    std::fill (producer.data ().d2 + producer.frames (),
+               producer.data ().d2 + periodFrames, short {0});
+    producer.setFrames (periodFrames);
+    // Periodic DSP advances one analysis step per notification.
+    while (producer.capturedEnd () < periodFrames)
+      {
+        auto const end = std::min<qint64> (periodFrames,
+          (producer.capturedEnd () / m_samplesPerFFT + 1) * m_samplesPerFFT);
+        audio << producer.capture (end, m_period);
+      }
+    m_bufferPos = 0;
+    m_downsampleState.fill (0);
+  }
+  m_positionedFrame = std::llround (m_period * m_inputSampleRate);
+  for (auto const& block : audio)
+    {
+      Q_EMIT framesWritten (block->end ());
+      Q_EMIT audioBlock (block);
+    }
+}
+
+bool Detector::writePositionedSilence (qint64 frames)
+{
+  std::array<qint16, max_buffer_size * 4> silence {};
+  while (frames > 0)
+    {
+      auto const count = std::min<qint64> (frames,
+        silence.size () * sizeof (qint16) / bytesPerFrame ());
+      qint64 const bytes = count * qint64 (bytesPerFrame ());
+      if (writeData (reinterpret_cast<char const *> (silence.data ()), bytes) != bytes)
+        return false;
+      m_positionedFrame += count;
+      frames -= count;
+    }
+  return true;
+}
+
+bool Detector::advancePositionedGap (quint64 frames)
+{
+  auto const periodFrames = std::llround (m_period * m_inputSampleRate);
+  auto const periodMs = std::llround (m_period * 1000);
+  auto const wholePeriods = frames / periodFrames + 2;
+  if (wholePeriods > quint64 ((std::numeric_limits<qint64>::max ()
+                              - m_positionedPeriodUtcMs) / periodMs)) return false;
+  if (m_positionedFrame == periodFrames)
+    beginPositionedPeriod (m_positionedPeriodUtcMs + periodMs);
+  if (frames >= quint64 (periodFrames - m_positionedFrame))
+    {
+      auto const remaining = periodFrames - m_positionedFrame;
+      if (!writePositionedSilence (remaining)) return false;
+      finishPositionedPeriod ();
+      frames -= remaining;
+      // Entire missing periods have no captured audio to publish.
+      auto const skipped = frames / periodFrames;
+      if (skipped) m_downsampleState.fill (0);
+      noteTiming (0, 0, skipped, false, false);
+      beginPositionedPeriod (m_positionedPeriodUtcMs + (skipped + 1) * periodMs);
+      frames %= periodFrames;
+    }
+  return writePositionedSilence (qint64 (frames));
+}
+
+bool Detector::writePositionedFrames (char const * data, qint64 frames)
+{
+  if (!frames) return true;
+  if (m_receivePolicy == ReceivePolicy::ContinuousJtty)
+    {
+      qint64 const bytes = frames * qint64 (bytesPerFrame ());
+      if (writeData (data, bytes) != bytes) return false;
+      m_positionedFrame += frames;
+      return true;
+    }
+  auto const periodFrames = std::llround (m_period * m_inputSampleRate);
+  auto const periodMs = std::llround (m_period * 1000);
+  while (frames)
+    {
+      if (m_positionedFrame == periodFrames)
+        beginPositionedPeriod (m_positionedPeriodUtcMs + periodMs);
+      auto const count = std::min (frames, periodFrames - m_positionedFrame);
+      qint64 const bytes = count * qint64 (bytesPerFrame ());
+      if (writeData (data, bytes) != bytes) return false;
+      data += bytes;
+      frames -= count;
+      m_positionedFrame += count;
+      if (m_positionedFrame == periodFrames) finishPositionedPeriod ();
+    }
+  return true;
+}
+
+bool Detector::writePositionedGap (quint64 frames)
+{
+  if (m_receivePolicy != ReceivePolicy::ContinuousJtty) return advancePositionedGap (frames);
+  if (frames)
+    {
+      auto const disciplined = m_disciplinedInput;
+      m_disciplinedInput = false;
+      endContinuousReception (JttyReceiveReason::Overrun);
+      m_disciplinedInput = disciplined;
+      if (!advanceContinuousClock (frames)) return false;
+      m_positionedFrame = 0;
+    }
+  return true;
+}
+
+void Detector::finishResampledPrefix ()
+{
+  if (!m_disciplinedInput || !m_positionedStarted) return;
+  auto const pending = std::max<long double> (0,
+    std::ceil (m_inputResampler.mappedEndFrames ()) - m_inputResampler.outputFrames ());
+  auto tail = m_inputResampler.advanceGap (64, m_inputResampler.step ());
+  auto const count = std::min<quint64> (quint64 (pending), tail.prefix.size ());
+  writePositionedFrames (reinterpret_cast<char const *> (tail.prefix.data ()), count);
+  m_disciplinedInput = false;
+  m_inputResampler.reset ();
+}
+
+qint64 Detector::writeInputBlock (char const * data, qint64 size,
+                                  AudioInputBlockTiming const& timing)
+{
+  if (!m_inputRateSupported || m_inputSampleRate <= 0 || size < 0
+      || size % bytesPerFrame ()) return -1;
+  if (dec_data_input_blocked ())
+    {
+      endContinuousReception (JttyReceiveReason::Replay);
+      m_positionedStarted = false;
+      m_bufferPos = 0;
+      m_downsampleState.fill (0);
+      if (!timing.unplaceable) return size;
+    }
+  auto const periodMs = std::llround (m_period * 1000);
+  auto const periodFrames = std::llround (m_period * m_inputSampleRate);
+  if (periodMs <= 0 || periodFrames <= 0) return -1;
+  m_positionedWrite = true;
+  auto restore = qScopeGuard ([&] { m_positionedWrite = false; });
+  auto const arrival = timing.arrivalUtcMs > 0 ? timing.arrivalUtcMs
+    : QDateTime::currentMSecsSinceEpoch ();
+  qint64 const inputFrames = size / qint64 (bytesPerFrame ());
+  bool const discipline = timing.arrivalMonotonicNs > 0
+    && m_stream_clock.reference () != AudioStreamClock::Reference::CaptureAnchor;
+  if (discipline && bytesPerFrame () != sizeof (qint16)) return -1;
+  auto const firstArrival = arrival - (discipline ? inputFrames * 1000 / m_inputSampleRate : 0);
+  auto const inputStep = m_inputClock.step ();
+  bool unplaceable = timing.unplaceable;
+  if (!unplaceable && m_positionedStarted && !m_quarantined
+      && m_receivePolicy == ReceivePolicy::Timed)
+    {
+      auto const extraPeriods = timing.omittedFrames / periodFrames
+        + (timing.omittedFrames % periodFrames + m_positionedFrame) / periodFrames;
+      auto const limit = (std::numeric_limits<qint64>::max ()
+                          - m_positionedPeriodUtcMs - periodMs) / periodMs;
+      unplaceable = extraPeriods > quint64 (limit);
+      if (!unplaceable && timing.arrivalUtcMs > 0 && timing.omittedFrames)
+        {
+          qint64 const offset = (timing.omittedFrames % periodFrames
+                                  + m_positionedFrame) % periodFrames;
+          auto const firstUtc = m_positionedPeriodUtcMs
+            + qint64 (extraPeriods) * periodMs + offset * 1000 / m_inputSampleRate;
+          long double aheadMs = static_cast<long double> (firstUtc) - arrival;
+          if (m_disciplinedInput)
+            aheadMs += (m_inputResampler.mappedEndFrames () - m_inputResampler.outputFrames ()
+              + static_cast<long double> (timing.omittedFrames) * (1.L / inputStep - 1.L))
+              * 1000 / m_inputSampleRate;
+          // Reject impossible counted jumps without imposing a packet-size jitter limit.
+          unplaceable = aheadMs > AudioInputClock::maximumPhaseErrorNs / 1000000;
+        }
+    }
+  if (!unplaceable && m_positionedStarted && !m_quarantined && m_disciplinedInput)
+    {
+      auto const end = m_inputResampler.mappedEndFrames ()
+        + (static_cast<long double> (timing.omittedFrames) + inputFrames) / inputStep;
+      unplaceable = !discipline || !m_inputClock.observe (timing.arrivalMonotonicNs, end,
+        timing.locallyDrained, timing.omittedFrames != 0, timing.deliveryInterrupted);
+      if (!unplaceable && m_inputClock.step () != inputStep)
+        {
+          AudioInputTimingStatistics stats;
+          {
+            QMutexLocker lock {&m_timingMutex};
+            if (m_timingStatistics.clockCorrections != std::numeric_limits<quint64>::max ())
+              ++m_timingStatistics.clockCorrections;
+            m_timingStatistics.clockCorrectionPpm = (m_inputClock.step () - 1.) * 1.e6;
+            stats = m_timingStatistics;
+          }
+          Q_EMIT receiveTimingStatistics (stats);
+        }
+    }
+  if (!unplaceable && !m_positionedStarted && !m_quarantined
+      && discipline && !timing.locallyDrained)
+    {
+      noteTiming (0, inputFrames, 0, false, false);
+      return size;
+    }
+  if (unplaceable)
+    {
+      if (!m_quarantined)
+        {
+          finishResampledPrefix ();
+          if (m_receivePolicy == ReceivePolicy::ContinuousJtty)
+            endContinuousReception (JttyReceiveReason::InputError);
+          else sealPositionedPeriod ();
+        }
+      m_disciplinedInput = false;
+      m_inputResampler.reset ();
+      m_quarantined = true;
+      {
+        QMutexLocker lock {&m_timingMutex};
+        m_timingStatistics.clockCorrectionPpm = 0;
+      }
+      noteTiming (0, size / bytesPerFrame (), 0, true, false);
+      reportTimingStatus (tr ("Hamlib RX timing is uncertain; retaining the prefix and discarding audio until the receive stream restarts."));
+      return size;
+    }
+  if (m_quarantined)
+    {
+      noteTiming (0, inputFrames, 0, false, false);
+      return size;
+    }
+  bool const continuing = m_positionedStarted;
+  if (!continuing)
+    {
+      m_disciplinedInput = discipline;
+      m_inputResampler.reset ();
+      m_inputClock.reset (timing.arrivalMonotonicNs, inputFrames, m_inputSampleRate);
+      QMutexLocker lock {&m_timingMutex};
+      m_timingStatistics.clockCorrectionPpm = 0;
+    }
+  if (m_receivePolicy == ReceivePolicy::ContinuousJtty)
+    {
+      if (!m_positionedStarted)
+        {
+          m_positionedPeriodUtcMs = m_stream_clock.timestamp (firstArrival);
+          m_positionedFrame = 0;
+          m_continuousClockRemainder = 0;
+          m_positionedStarted = true;
+        }
+    }
+  else if (!m_positionedStarted)
+    {
+      auto const now = m_stream_clock.timestamp (firstArrival);
+      beginPositionedPeriod (now - now % periodMs);
+      m_positionedStarted = true;
+      // A read observation supplies the sub-period arrival estimate.
+      if (timing.arrivalUtcMs > 0
+          || m_stream_clock.reference () == AudioStreamClock::Reference::CaptureAnchor)
+        if (!writePositionedSilence ((now % periodMs) * m_inputSampleRate / 1000))
+          return -1;
+    }
+  if (continuing && timing.omittedFrames)
+    {
+      auto frames = timing.omittedFrames;
+      if (m_disciplinedInput && m_receivePolicy == ReceivePolicy::ContinuousJtty)
+        {
+          auto const end = m_inputResampler.mappedEndFrames ();
+          auto const next = std::ceil (end + static_cast<long double> (frames) / inputStep);
+          if (next >= static_cast<long double> (std::numeric_limits<quint64>::max ())) return -1;
+          frames = quint64 (next - std::ceil (end));
+          finishResampledPrefix ();
+          endContinuousReception (JttyReceiveReason::Overrun);
+          m_inputClock.rebase (next);
+          m_disciplinedInput = true;
+        }
+      else if (m_disciplinedInput)
+        {
+          auto gap = m_inputResampler.advanceGap (frames, inputStep);
+          if (!gap.valid || !writePositionedFrames (
+                reinterpret_cast<char const *> (gap.prefix.data ()), gap.prefix.size ())) return -1;
+          frames = gap.omittedFrames;
+        }
+      if (!writePositionedGap (frames)) return -1;
+      noteTiming (timing.omittedFrames, 0, 0, false, false);
+    }
+  if (m_disciplinedInput)
+    {
+      auto pcm = m_inputResampler.process (reinterpret_cast<qint16 const *> (data), inputFrames,
+                                         continuing ? inputStep : 1.);
+      if (!m_inputResampler.valid () || !writePositionedFrames (
+            reinterpret_cast<char const *> (pcm.data ()), pcm.size ())) return -1;
+    }
+  else if (!writePositionedFrames (data, inputFrames)) return -1;
+  return size;
+}
+
 qint64 Detector::writeData (char const * data, qint64 maxSize)
 {
   if (!m_inputRateSupported) return -1;
@@ -244,9 +662,9 @@ qint64 Detector::writeData (char const * data, qint64 maxSize)
   QVector<ReceiveAudio> audio;
   bool continuousNotify = false;
   bool const continuous = m_receivePolicy == ReceivePolicy::ContinuousJtty;
-  qint64 const now_ms = m_stream_clock.timestamp (
+  qint64 const now_ms = m_positionedWrite ? m_positionedPeriodUtcMs : m_stream_clock.timestamp (
     QDateTime::currentMSecsSinceEpoch ());
-  m_stream_clock.advance (frames_received);
+  if (!m_positionedWrite) m_stream_clock.advance (frames_received);
   qint64 const period_ms = static_cast<qint64> (1000.0 * m_period);
   qint64 const day_ms = now_ms % 86400000;
   qint64 const mstr = continuous ? 0 : day_ms % period_ms;
@@ -265,7 +683,7 @@ qint64 Detector::writeData (char const * data, qint64 maxSize)
         endContinuousReception (JttyReceiveReason::Replay);
         return maxSize;
       }
-    if(!continuous && m_last_period_offset_ms >= 0 && mstr < m_last_period_offset_ms) {
+    if(!m_positionedWrite && !continuous && m_last_period_offset_ms >= 0 && mstr < m_last_period_offset_ms) {
       resetPeriodBuffer ();
     }
     m_last_period_offset_ms = mstr;

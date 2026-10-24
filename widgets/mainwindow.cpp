@@ -946,6 +946,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
     }
   // connect(m_soundInput, &AudioInputSource::status, this, &MainWindow::showStatusMessage);
   connect (&m_audioThread, &QThread::finished, m_soundInput, &QObject::deleteLater);
+  connect (m_detector, &Detector::receiveTimingStatus,
+           this, &MainWindow::showStatusMessage);
 
   connect (this, &MainWindow::finished, this, &MainWindow::close);
 
@@ -2902,7 +2904,7 @@ void MainWindow::dataSink(qint64 frames)
         if(m_diskData) {
           t0=t0.asprintf("%06d  ",m_UTCdisk);
         } else {
-          QDateTime now=QDateTime::currentDateTimeUtc();
+          QDateTime now=receiveDateTime();
           int ihr=now.toString("hh").toInt();
           int imin=now.toString("mm").toInt();
           int isec=now.toString("ss").toInt();
@@ -2962,7 +2964,7 @@ void MainWindow::dataSink(qint64 frames)
     if(m_mode=="FT8" and m_ihsym==m_earlyDecode and !m_diskData && !(m_multithreadFT8 && m_ft8DecoderStart>1)) dec_data.params.nzhsym=m_earlyDecode;
     if(m_mode=="FT8" and m_ihsym==m_earlyDecode2 and !m_diskData && !(m_multithreadFT8 && m_ft8DecoderStart!=1)) dec_data.params.nzhsym=m_earlyDecode2;
     QDateTime now {QDateTime::currentDateTimeUtc ()};
-    m_dateTime = now.toString ("yyyy-MMM-dd hh:mm");
+    m_dateTime = receiveDateTime ().toString ("yyyy-MMM-dd hh:mm");
     if(m_mode!="WSPR") {
       if (m_mode=="FT8" && m_multithreadFT8 && m_ihsym>47) last=now;  // ft8md
       bool deferLiveAudioTestFinal {false};
@@ -3084,7 +3086,9 @@ void MainWindow::fastSink(qint64 frames)
   }
   m_k0 = k;
 
-  QDateTime tnow=QDateTime::currentDateTimeUtc();
+  QDateTime tnow=receiveDateTime();
+  if (!m_diskData && m_receiveConsumer.periodStartUtcMs ())
+    m_dateTimeSeqStart = tnow;
   int ihr=tnow.toString("hh").toInt();
   int imin=tnow.toString("mm").toInt();
   int isec=tnow.toString("ss").toInt();
@@ -3386,7 +3390,8 @@ void MainWindow::fastSink(qint64 frames)
       QDateTime now {QDateTime::currentDateTimeUtc()};
       int n=fmod(double(now.time().second()),m_TRperiod);
       if(n<(m_TRperiod/2)) n=n+m_TRperiod;
-      auto const& period_start = now.addSecs (-n);
+      auto const period_start = m_receiveConsumer.periodStartUtcMs ()
+        ? receiveDateTime () : now.addSecs (-n);
       m_fnameWE = m_config.save_directory ().absoluteFilePath (period_start.toString ("yyMMdd_hhmmss"));
       if(m_saveAll or m_bAltV or (m_bDecoded and m_saveDecoded) or (m_mode!="MSK144")) {
         m_bAltV=false;
@@ -5907,7 +5912,9 @@ void MainWindow::decode (Ft8MtdDecodeCoordinator::Stage ft8Stage,
     if(m_mode=="Q65" and m_specOp==SpecOp::Q65_PILEUP) {
       m_q65PileupCopiedLastRxCall.clear();  // starting a decode pass over fresh audio
     }
-    m_dateTimeSeqStart = qt_truncate_date_time_to (QDateTime::currentDateTimeUtc (), m_TRperiod * 1.e3);
+    m_dateTimeSeqStart = qt_truncate_date_time_to (receiveDateTime (), m_TRperiod * 1.e3);
+    if (m_receiveConsumer.periodStartUtcMs ())
+      m_dateTime = m_dateTimeSeqStart.toString ("yyyy-MMM-dd hh:mm");
     auto t = m_dateTimeSeqStart.time ();
     dec_data.params.nutc = t.hour () * 100 + t.minute ();
     if (m_TRperiod < 60. || m_mode == "Q65" || m_mode == "FST4" || m_mode == "FST4W")
@@ -5917,7 +5924,7 @@ void MainWindow::decode (Ft8MtdDecodeCoordinator::Stage ft8Stage,
   }
 
   if(m_nPick==1 and !m_diskData) {
-    QDateTime t=QDateTime::currentDateTimeUtc();
+    QDateTime t=receiveDateTime();
     int ihr=t.toString("hh").toInt();
     int imin=t.toString("mm").toInt();
     int isec=t.toString("ss").toInt();
@@ -6748,7 +6755,15 @@ bool MainWindow::pendingFt8DecodeOperatingContextMatchesCurrent (
 qint64 MainWindow::currentFt8DecodePeriod () const
 {
   auto const periodMs = qMax<qint64> (1, qRound64 (m_TRperiod * 1000.0));
-  return QDateTime::currentMSecsSinceEpoch () / periodMs;
+  return receiveDateTime ().toMSecsSinceEpoch () / periodMs;
+}
+
+QDateTime MainWindow::receiveDateTime () const
+{
+  auto const periodStart = m_receiveConsumer.periodStartUtcMs ();
+  return !m_diskData && periodStart
+    ? QDateTime::fromMSecsSinceEpoch (periodStart, Qt::UTC)
+    : QDateTime::currentDateTimeUtc ();
 }
 
 void MainWindow::beginDecoderInput ()
@@ -9022,7 +9037,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
           or (m_TRperiod==15 && (s==0 || s==15 || s==30 || s==45))
           or (m_TRperiod==30 && (s==0 || s==30))) {
         BlankLineInserted = false;
-        m_dateTimeSeqStart = qt_truncate_date_time_to (QDateTime::currentDateTimeUtc (), m_TRperiod * 1.e3);
+        m_dateTimeSeqStart = qt_truncate_date_time_to (receiveDateTime (), m_TRperiod * 1.e3);
       }
     }
 

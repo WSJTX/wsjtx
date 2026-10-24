@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 #include <QAudioDeviceInfo>
@@ -20,7 +21,6 @@ namespace
 {
   constexpr int detector_sample_rate = 12000;
   constexpr int bytes_per_sample = 2;
-  constexpr int maximum_silence_fill_seconds = 2;
 
   void attenuatePcm (QByteArray& pcm, double gain)
   {
@@ -158,11 +158,12 @@ void HamlibAudioInput::setSession (std::shared_ptr<HamlibStreamSession> session)
     session_.get (), &HamlibStreamSession::audioRxPcm,
     this, [this, connection_epoch, session = std::weak_ptr<HamlibStreamSession> {session_}]
       (quint64 generation, QByteArray pcm,
-                                    quint32 droppedSamples, quint8 dropFlags) {
+                                    quint32 droppedSamples, quint8 dropFlags,
+                                    AudioInputBlockTiming timing) {
       if (auto activeSession = session.lock ())
         activeSession->acknowledgeAudioRxPcm (generation);
       if (connection_epoch != session_connection_epoch_) return;
-      handlePcm (generation, std::move (pcm), droppedSamples, dropFlags);
+      handlePcm (generation, std::move (pcm), droppedSamples, dropFlags, timing);
     }, Qt::QueuedConnection);
   session_connections_ << connect (
     session_.get (), &HamlibStreamSession::audioRxStatus,
@@ -230,54 +231,34 @@ void HamlibAudioInput::handleOpened (quint64 generation, int sampleRate,
   setStreamDescriptor (descriptor);
 
   handleStatus (capabilitySummary);
-  handleStatus (tr ("Hamlib RX audio opened with conversion mask 0x%1.")
+  handleStatus (tr ("Hamlib RX audio opened with conversion mask 0x%1; receive timing is estimated.")
                 .arg (QString::number (conversions, 16)));
 }
 
 void HamlibAudioInput::handlePcm (quint64 generation, QByteArray pcm,
                                   quint32 droppedSamples,
-                                  quint8 dropFlags)
+                                  quint8 dropFlags, AudioInputBlockTiming timing)
 {
   if (!started_ || suspended_ || !sink_
       || generation != expected_generation_
       || !streamDescriptor ().isValid ()) return;
+  if (pcm.size () % (channels_ * bytes_per_sample))
+    {
+      handleError (tr ("Hamlib RX audio returned an incomplete PCM frame."));
+      return;
+    }
 
 #if HAVE_HAMLIB_STREAM_API
-  auto const unknown_loss = dropFlags & RIG_STREAM_DROP_UNSIZED;
+  auto const unknown_loss = !timing.sourcePositionValid
+    && (dropFlags & RIG_STREAM_DROP_UNSIZED);
 #else
   Q_UNUSED (dropFlags);
   constexpr bool unknown_loss {false};
 #endif
-  auto const excessive_loss = droppedSamples
-    > static_cast<quint32> (sample_rate_ * maximum_silence_fill_seconds);
-  if (unknown_loss || excessive_loss)
-    {
-      sink_->reset ();
-      resetDescriptorEpoch ();
-      handleStatus (tr ("Hamlib RX audio reset the detector after an %1 discontinuity.")
-                    .arg (unknown_loss ? tr ("unknown-size") : tr ("excessive")));
-    }
-  else if (droppedSamples)
-    {
-      QByteArray silence (
-        std::min (sample_rate_ / 10, static_cast<int> (droppedSamples))
-          * channels_ * bytes_per_sample,
-        '\0');
-      auto remaining = droppedSamples;
-      while (remaining)
-        {
-          auto const frames = std::min (
-            remaining, static_cast<quint32> (silence.size ()
-                                              / (channels_ * bytes_per_sample)));
-          if (!writePcm (QByteArray {silence.constData (),
-                                     static_cast<int> (frames) * channels_
-                                       * bytes_per_sample}))
-            {
-              return;
-            }
-          remaining -= frames;
-        }
-    }
+  if (!timing.sourcePositionValid) timing.omittedFrames = droppedSamples;
+  timing.unplaceable = timing.unplaceable || unknown_loss
+    || (!timing.sourcePositionValid
+        && droppedSamples == std::numeric_limits<quint32>::max ());
 
   if (QSysInfo::BigEndian == QSysInfo::ByteOrder)
     {
@@ -288,7 +269,7 @@ void HamlibAudioInput::handlePcm (quint64 generation, QByteArray pcm,
         }
     }
   attenuatePcm (pcm, attenuation_gain_);
-  writePcm (pcm);
+  writePcm (pcm, timing);
 }
 
 void HamlibAudioInput::handleStatus (QString const& message)
@@ -304,10 +285,11 @@ void HamlibAudioInput::handleError (QString const& message)
   Q_EMIT error (message);
 }
 
-bool HamlibAudioInput::writePcm (QByteArray const& pcm)
+bool HamlibAudioInput::writePcm (QByteArray const& pcm,
+                                AudioInputBlockTiming const& timing)
 {
   if (!sink_) return false;
-  auto const written = sink_->write (pcm.constData (), pcm.size ());
+  auto const written = sink_->writeInputBlock (pcm.constData (), pcm.size (), timing);
   if (written != pcm.size ())
     {
       handleError (tr ("Detector accepted %1 of %2 Hamlib PCM bytes.")
@@ -315,11 +297,4 @@ bool HamlibAudioInput::writePcm (QByteArray const& pcm)
       return false;
     }
   return true;
-}
-
-void HamlibAudioInput::resetDescriptorEpoch ()
-{
-  auto const descriptor = streamDescriptor ();
-  clearStreamDescriptor ();
-  if (descriptor.isValid ()) setStreamDescriptor (descriptor);
 }

@@ -181,6 +181,9 @@ set (wsjtx_CXXSRCS
   Audio/AudioSourceRouter.cpp
   Audio/SoundOutputRouter.cpp
   Audio/AudioStreamClock.hpp
+  Audio/AudioInputBlockTiming.hpp
+  Audio/AudioInputClock.hpp
+  Audio/AudioInputResampler.hpp
   Audio/AudioOutputSink.hpp
   DecoderOutputFramer.cpp
   Network/PSKReporter.cpp

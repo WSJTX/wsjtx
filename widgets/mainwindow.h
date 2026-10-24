@@ -2021,6 +2021,7 @@ private:
   DecodePublishResult publishPendingFt8Decode ();
   void decode (Ft8MtdDecodeCoordinator::Stage stage, qint64 ft8Period = -1);
   qint64 currentFt8DecodePeriod () const;
+  QDateTime receiveDateTime () const;
   void beginDecoderInput ();
   bool usesFt8MtdFinal () const;
   int configuredFt8MtdEarlyStageCount () const;

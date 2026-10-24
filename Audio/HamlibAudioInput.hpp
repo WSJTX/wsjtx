@@ -35,11 +35,11 @@ private:
                      int conversions,
                      QString const& capabilitySummary);
   void handlePcm (quint64 generation, QByteArray pcm,
-                  quint32 droppedSamples, quint8 dropFlags);
+                  quint32 droppedSamples, quint8 dropFlags,
+                  AudioInputBlockTiming timing);
   void handleStatus (QString const& message);
   void handleError (QString const& message);
-  bool writePcm (QByteArray const& pcm);
-  void resetDescriptorEpoch ();
+  bool writePcm (QByteArray const& pcm, AudioInputBlockTiming const&);
 
   std::shared_ptr<HamlibStreamSession> session_;
   QList<QMetaObject::Connection> session_connections_;

@@ -2,9 +2,12 @@
 #define DETECTOR_HPP__
 #include "Audio/AudioDevice.hpp"
 #include "Audio/AudioStreamClock.hpp"
+#include "Audio/AudioInputClock.hpp"
+#include "Audio/AudioInputResampler.hpp"
 #include "ReceiveAudio.hpp"
 #include "JttyReceiveAudio.hpp"
 #include <QScopedArrayPointer>
+#include <QMutex>
 #include <array>
 
 //
@@ -38,8 +41,13 @@ public:
   void finishInput () override;
   void inputInterrupted () override;
   bool reset () override;
+  qint64 writeInputBlock (char const *, qint64,
+                          AudioInputBlockTiming const&) override;
+  AudioInputTimingStatistics timingStatistics () const;
 
   Q_SIGNAL void framesWritten (qint64) const;
+  Q_SIGNAL void receiveTimingStatus (QString message) const;
+  Q_SIGNAL void receiveTimingStatistics (AudioInputTimingStatistics) const;
   Q_SIGNAL void audioBlock (ReceiveAudio) const;
   Q_SIGNAL void continuousAudioAvailable (JttyReceiveMailboxPtr) const;
   Q_SIGNAL void continuousReceptionStopped (JttyReceiveMailboxPtr) const;
@@ -59,6 +67,19 @@ protected:
 private:
   void clear ();		// discard buffer contents
   void resetPeriodBuffer ();
+  void beginPositionedPeriod (qint64 utcMs);
+  void finishPositionedPeriod ();
+  void processBufferedFrames (qint64 frameLimit);
+  bool advancePositionedGap (quint64 frames);
+  bool writePositionedSilence (qint64 frames);
+  void sealPositionedPeriod ();
+  void noteTiming (quint64 omitted, quint64 discarded, quint64 skipped,
+                   bool discontinuity, bool recovery);
+  void reportTimingStatus (QString const&);
+  bool advanceContinuousClock (quint64 frames);
+  bool writePositionedFrames (char const *, qint64 frames);
+  bool writePositionedGap (quint64 frames);
+  void finishResampledPrefix ();
 
   unsigned m_frameRate;
   double   m_period;
@@ -74,6 +95,18 @@ private:
   std::array<short, 7 * 512> m_jttyOutput {};
   std::array<float, 49> m_downsampleState {};
   qint64 m_last_period_offset_ms {-1};
+  int m_inputSampleRate {0};
+  bool m_positionedWrite {false};
+  bool m_positionedStarted {false};
+  qint64 m_positionedPeriodUtcMs {0};
+  qint64 m_positionedFrame {0};
+  unsigned m_continuousClockRemainder {0};
+  bool m_quarantined {false};
+  mutable QMutex m_timingMutex;
+  AudioInputTimingStatistics m_timingStatistics;
+  AudioInputClock m_inputClock;
+  AudioInputResampler m_inputResampler;
+  bool m_disciplinedInput {false};
   static size_t const max_buffer_size {7 * 512};
   QScopedArrayPointer<short> m_buffer; // de-interleaved sample buffer
   // big enough for all the

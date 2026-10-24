@@ -6,6 +6,8 @@
 #include <limits>
 #include <utility>
 
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QStringList>
 
 #include <hamlib/rig.h>
@@ -69,6 +71,14 @@ namespace
     if (flags & RIG_STREAM_DROP_LINK) causes.append (QStringLiteral ("rigctld link loss"));
     if (flags & RIG_STREAM_DROP_UNSIZED) causes.append (QStringLiteral ("unknown-size loss"));
     return causes.isEmpty () ? QStringLiteral ("unspecified loss") : causes.join (QStringLiteral (", "));
+  }
+
+  bool boundedNetworkPosition (RIG const * rig, quint64 omittedFrames, int sampleRate)
+  {
+    // Netrigctl clamps timestamp holes to ten seconds before updating its
+    // producer index; the public read metadata has no inexact-position flag.
+    return rig->caps->rig_model == RIG_MODEL_NETRIGCTL
+      && omittedFrames >= quint64 {10} * sampleRate;
   }
 
   class HamlibAudioTxBackend final : public HamlibStreamSession::AudioTxBackend
@@ -198,6 +208,7 @@ HamlibStreamSession::HamlibStreamSession (QObject * parent)
   , audio_tx_wait_ {new AudioTxWaitState}
 #endif
 {
+  qRegisterMetaType<AudioInputBlockTiming> ();
 }
 
 HamlibStreamSession::HamlibStreamSession (std::unique_ptr<AudioTxBackend> backend,
@@ -209,6 +220,7 @@ HamlibStreamSession::HamlibStreamSession (std::unique_ptr<AudioTxBackend> backen
   , audio_tx_wait_ {new AudioTxWaitState}
 #endif
 {
+  qRegisterMetaType<AudioInputBlockTiming> ();
 }
 
 HamlibStreamSession::~HamlibStreamSession ()
@@ -789,9 +801,25 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
   quint64 handoff_generation {0};
   quint32 handoff_dropped_frames {0};
   quint32 handoff_local_frames {0};
+  quint64 handoff_omitted_frames {0};
+  bool handoff_unplaceable {false};
+  bool handoff_delivery_interrupted {false};
   quint8 handoff_drop_flags {0};
+  quint64 next_backend_frame {0};
+  bool have_backend_position {false};
+  quint64 consumed_backend_end {0};
+  bool have_consumed_backend_end {true};
+  bool pending_read_timeout {false};
+  bool pending_clock_step {false};
+  QElapsedTimer observation_clock;
+  observation_clock.start ();
+  auto observation_epoch_utc_ms = QDateTime::currentMSecsSinceEpoch ();
+  qint64 observation_epoch_ns {0};
   auto clearHandoffLoss = [&] {
     handoff_dropped_frames = handoff_local_frames = 0;
+    handoff_omitted_frames = 0;
+    handoff_unplaceable = false;
+    handoff_delivery_interrupted = false;
     handoff_drop_flags = 0;
   };
   auto addHandoffLoss = [&] (quint32& count, quint64 frames) {
@@ -799,6 +827,15 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
     auto const limit = std::numeric_limits<quint32>::max ();
     count = static_cast<quint32> (std::min (sum, quint64 {limit}));
     if (sum > limit) handoff_drop_flags |= RIG_STREAM_DROP_UNSIZED;
+  };
+  auto addOmittedFrames = [&] (quint64 frames) {
+    auto const limit = std::numeric_limits<quint64>::max ();
+    if (frames > limit - handoff_omitted_frames)
+      {
+        handoff_omitted_frames = limit;
+        handoff_unplaceable = true;
+      }
+    else handoff_omitted_frames += frames;
   };
 
   auto publishOpened = [&] {
@@ -826,14 +863,31 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
       if (read_generation != handoff_generation)
         {
           clearHandoffLoss ();
+          pending_read_timeout = pending_clock_step = false;
           handoff_generation = read_generation;
         }
       auto const read_delivery_requested = audio_rx_delivery_requested_.load ();
       size_t bytes_read {0};
       rig_stream_read_info info {};
-      auto const rc = rig_stream_read (
+      // The generic PCM reader and producer getter share the same ring-index
+      // domain. An empty frontend ring says nothing about upstream freshness.
+      bool const ring_was_empty = !rig->caps->stream_read && have_consumed_backend_end
+        && rig_stream_get_samples_written (stream) == consumed_backend_end;
+      auto rc = rig_stream_read (
         rig, stream, buffer.data (), static_cast<size_t> (buffer.size ()),
         &bytes_read, 500, &info);
+      auto const observation_ns = observation_clock.nsecsElapsed ();
+      auto arrival_utc_ms = observation_epoch_utc_ms
+        + (observation_ns - observation_epoch_ns) / 1000000;
+      auto const wall_utc_ms = QDateTime::currentMSecsSinceEpoch ();
+      // A large host-clock step invalidates the UTC association, independently
+      // of source freshness. Ordinary observations use monotonic elapsed time.
+      if (qAbs (wall_utc_ms - arrival_utc_ms) > 250)
+        {
+          observation_epoch_utc_ms = arrival_utc_ms = wall_utc_ms;
+          observation_epoch_ns = observation_ns;
+          pending_clock_step = true;
+        }
       if (stop_audio_rx_) break;
 
       if (RIG_OK != rc && -RIG_ETIMEOUT != rc)
@@ -849,6 +903,59 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
             .arg (bytes_read);
           break;
         }
+      AudioInputBlockTiming timing;
+      if (RIG_OK == rc && bytes_read)
+        {
+          auto const frames = bytes_read / static_cast<size_t> (bytes_per_frame);
+          timing.firstFrame = info.sample_index;
+          timing.omittedFrames = info.dropped_samples;
+          timing.arrivalUtcMs = arrival_utc_ms;
+          timing.arrivalMonotonicNs = observation_ns + 1;
+          timing.locallyDrained = ring_was_empty || pending_read_timeout;
+          timing.deliveryInterrupted = pending_read_timeout;
+          timing.unplaceable = pending_clock_step
+            || (info.drop_flags & RIG_STREAM_DROP_UNSIZED);
+          pending_read_timeout = pending_clock_step = false;
+          timing.timeValid = info.time_valid && info.seconds >= 0
+            && info.seconds <= (std::numeric_limits<qint64>::max () - 999) / 1000
+            && info.picoseconds < quint64 {1000000000000};
+          timing.sampleReferenced = timing.timeValid
+            && (info.time_flags & RIG_STREAM_TIME_FLAG_SAMPLE_REFERENCED);
+          if (timing.timeValid)
+            timing.captureUtcMs = info.seconds * 1000
+              + info.picoseconds / 1000000000;
+          timing.sourcePositionValid = frames
+            <= std::numeric_limits<quint64>::max () - info.sample_index;
+          have_consumed_backend_end = timing.sourcePositionValid;
+          consumed_backend_end = have_consumed_backend_end ? info.sample_index + frames : 0;
+          if (have_backend_position)
+            {
+              if (info.sample_index < next_backend_frame)
+                timing.sourcePositionValid = false;
+              else
+                {
+                  timing.omittedFrames = info.sample_index - next_backend_frame;
+                  if (std::min (timing.omittedFrames,
+                                quint64 {std::numeric_limits<quint32>::max ()})
+                      != info.dropped_samples)
+                    timing.sourcePositionValid = false;
+                }
+            }
+          else if (info.sample_index < info.dropped_samples
+                   || info.dropped_samples == std::numeric_limits<quint32>::max ())
+            {
+              // A first saturated count has no preceding read position.
+              timing.sourcePositionValid = false;
+            }
+          if (!timing.sourcePositionValid) timing.unplaceable = true;
+          next_backend_frame = timing.sourcePositionValid
+            ? info.sample_index + frames : 0;
+          have_backend_position = timing.sourcePositionValid;
+          if (timing.deliveryInterrupted && !timing.omittedFrames)
+            timing.unplaceable = true;
+          if (boundedNetworkPosition (rig, timing.omittedFrames, sampleRate))
+            timing.unplaceable = true;
+        }
       auto const suspend_epoch = audio_rx_suspend_epoch_.load ();
       // A read crossing suspension may still contain pre-resume PCM.
       if (suspend_epoch != observed_suspend_epoch
@@ -856,6 +963,7 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
         {
           observed_suspend_epoch = suspend_epoch;
           consecutive_timeouts = 0;
+          pending_read_timeout = pending_clock_step = false;
           clearHandoffLoss ();
           continue;
         }
@@ -864,6 +972,7 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
           || read_generation != active_audio_rx_generation_.load ())
         {
           consecutive_timeouts = 0;
+          pending_read_timeout = pending_clock_step = false;
           clearHandoffLoss ();
           continue;
         }
@@ -871,6 +980,7 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
       if (!generation || generation != read_generation) continue;
       if (-RIG_ETIMEOUT == rc)
         {
+          pending_read_timeout = true;
           ++total_timeouts;
           ++consecutive_timeouts;
           if (1 == consecutive_timeouts || !(consecutive_timeouts % 10))
@@ -892,30 +1002,41 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
             handoff_drop_flags |= info.drop_flags | RIG_STREAM_DROP_OVERRUN;
             addHandoffLoss (handoff_local_frames, frames);
             addHandoffLoss (handoff_dropped_frames, frames + quint64 {info.dropped_samples});
+            handoff_unplaceable |= timing.unplaceable;
+            handoff_delivery_interrupted |= timing.deliveryInterrupted;
+            addOmittedFrames (timing.omittedFrames);
+            addOmittedFrames (frames);
             continue;
           }
         ++audio_rx_pending_blocks_;
       }
       auto const local_dropped_frames = handoff_local_frames;
-      if (handoff_drop_flags || handoff_dropped_frames)
+      if (handoff_drop_flags || handoff_dropped_frames || handoff_omitted_frames
+          || handoff_unplaceable)
         {
           addHandoffLoss (handoff_dropped_frames, info.dropped_samples);
           info.dropped_samples = handoff_dropped_frames;
           info.drop_flags |= handoff_drop_flags;
+          addOmittedFrames (timing.omittedFrames);
+          timing.omittedFrames = handoff_omitted_frames;
+          timing.unplaceable |= handoff_unplaceable;
+          timing.deliveryInterrupted |= handoff_delivery_interrupted;
           clearHandoffLoss ();
         }
       if (info.drop_flags || info.dropped_samples)
         {
+          auto const causes = dropCauses (timing.unplaceable ? info.drop_flags
+            : quint8 (info.drop_flags & ~RIG_STREAM_DROP_UNSIZED));
           Q_EMIT audioRxStatus (generation,
             local_dropped_frames
               ? tr ("Hamlib RX audio discontinuity: %1 dropped frame(s), %2; WSJT-X RX handoff queue discarded %3 frame(s).")
-                  .arg (info.dropped_samples).arg (dropCauses (info.drop_flags)).arg (local_dropped_frames)
+                  .arg (timing.omittedFrames).arg (causes).arg (local_dropped_frames)
               : tr ("Hamlib RX backend discontinuity: %1 dropped frame(s), %2.")
-                  .arg (info.dropped_samples).arg (dropCauses (info.drop_flags)));
+                  .arg (timing.omittedFrames).arg (causes));
         }
       Q_EMIT audioRxPcm (generation,
         QByteArray {buffer.constData (), static_cast<int> (bytes_read)},
-        info.dropped_samples, info.drop_flags);
+        info.dropped_samples, info.drop_flags, timing);
     }
 
   if (!failure.isEmpty ())

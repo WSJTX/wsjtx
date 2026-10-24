@@ -117,6 +117,26 @@ target_link_libraries (test_receive_audio_handoff
   wsjt_fort_common Qt5::Core Qt5::Test Qt5::Multimedia)
 target_include_directories (test_receive_audio_handoff PRIVATE ${CMAKE_BINARY_DIR})
 set (receive_handoff_scenarios
+    arrival_jitter_preserves_committed_prefix
+    arrival_clock_tracks_independent_rate
+    arrival_backlog_keeps_counted_positions
+    disciplined_large_gap_uses_corrected_rate
+    arrival_pause_seals_until_restart
+    arrival_holdover_expires_without_drainage
+    arrival_counted_gap_accounts_for_read_timeout
+    clock_resampler_preserves_packetization_and_gaps
+    arrival_finish_flushes_only_captured_tail
+    disciplined_continuous_segment_boundaries
+    positioned_fractional_period_crosses_midnight
+    positioned_downsampling_keeps_boundary_history
+    unreasonable_count_seals_prefix
+    positioned_continuous_gaps
+    positioned_continuous_context_keeps_sample_time
+    positioned_counted_gaps
+    positioned_period_boundaries
+    positioned_write_splits_boundaries
+    positioned_replay_reanchors_live_input
+    positioned_block_size_change_reanchors_partial_input
     block_size_changes_preserve_captured_partial_audio
     continuous_end_overflow_keeps_original_session
     continuous_detached_batch_excludes_later_publications

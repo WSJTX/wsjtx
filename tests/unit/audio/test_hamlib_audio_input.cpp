@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -16,6 +17,7 @@
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QVector>
 
 #include <atomic>
@@ -85,6 +87,14 @@ namespace
   public:
     QByteArray pcm;
     int resetCount {0};
+
+    qint64 writeInputBlock (char const * data, qint64 size,
+                            AudioInputBlockTiming const& timing) override
+    {
+      if (timing.unplaceable) return -1;
+      pcm.append (QByteArray (int (timing.omittedFrames * sizeof (qint16)), '\0'));
+      return write (data, size);
+    }
 
     bool reset () override
     {
@@ -199,29 +209,55 @@ namespace
     std::atomic_int permitted {0};
     std::atomic_int completed {0};
     std::atomic_int waiting {0};
+    std::atomic_int zeroTimeoutReads {0};
+    std::atomic_int blockingReads {0};
+    std::atomic_bool timeoutIssued {false};
     quint32 dropped {0};
+    quint64 extraDropped {0};
     quint8 flags {0};
+    quint64 nextFrame {0};
+    int lossIndex {5};
+    int timeoutIndex {-1};
+    int immediateDelayMs {0};
 
     static int read (RIG *, rig_stream_t *, void * buffer, size_t capacity,
-                     size_t * bytes, int, rig_stream_read_info * info)
+                     size_t * bytes, int timeoutMs, rig_stream_read_info * info)
     {
       auto& state = *active;
       auto const index = state.completed.load ();
-      if (index >= state.permitted.load ())
+      if (!timeoutMs) ++state.zeroTimeoutReads;
+      else ++state.blockingReads;
+      if (index == state.timeoutIndex && !state.timeoutIssued.exchange (true))
         {
-          state.waiting = index;
-          QThread::msleep (5);
           *bytes = 0;
           return -RIG_ETIMEOUT;
         }
+      if (index >= state.permitted.load ())
+        {
+          state.waiting = index;
+          QElapsedTimer waiting;
+          waiting.start ();
+          while (index >= state.permitted.load () && waiting.elapsed () < timeoutMs)
+            QThread::msleep (1);
+          if (index >= state.permitted.load ())
+            {
+              *bytes = 0;
+              return -RIG_ETIMEOUT;
+            }
+        }
+      if (state.immediateDelayMs)
+        QThread::msleep (state.immediateDelayMs);
       *bytes = std::min (capacity, size_t {480 * sizeof (qint16)});
       std::memset (buffer, 0, *bytes);
       *info = {};
-      if (index == 5)
+      if (index == state.lossIndex)
         {
           info->dropped_samples = state.dropped;
           info->drop_flags = state.flags;
+          state.nextFrame += quint64 {state.dropped} + state.extraDropped;
         }
+      info->sample_index = state.nextFrame;
+      state.nextFrame += *bytes / sizeof (qint16);
       ++state.completed;
       return RIG_OK;
     }
@@ -488,6 +524,11 @@ private slots:
     QCOMPARE (input.streamDescriptor ().sample_rate_hz, 48000);
 
     Q_EMIT first->audioRxPcm (1, QByteArray {"old!", 4}, 0, 0);
+    AudioInputBlockTiming staleTiming;
+    staleTiming.unplaceable = true;
+    staleTiming.locallyDrained = true;
+    staleTiming.omittedFrames = std::numeric_limits<quint64>::max ();
+    Q_EMIT first->audioRxPcm (1, QByteArray {"old!", 4}, 0, 0, staleTiming);
     Q_EMIT first->audioRxClosed (1);
     Q_EMIT second->audioRxPcm (2, QByteArray {"late", 4}, 0, 0);
     Q_EMIT second->audioRxClosed (2);
@@ -677,14 +718,14 @@ private slots:
               (QVector<qint16> {11, 12, 13, 14}));
   }
 
-  void openedRateControlsDiscontinuityLimit_data ()
+  void countedLossRetainsPrefixAtOpenedRate_data ()
   {
     QTest::addColumn<int> ("rate");
     QTest::newRow ("native 12 kHz") << 12000;
     QTest::newRow ("48 kHz input") << 48000;
   }
 
-  void openedRateControlsDiscontinuityLimit ()
+  void countedLossRetainsPrefixAtOpenedRate ()
   {
     QFETCH (int, rate);
     auto session = std::make_shared<HamlibStreamSession> ();
@@ -695,10 +736,11 @@ private slots:
     input.resume ();
     Q_EMIT session->audioRxOpened (1, rate, 1, 0, QStringLiteral ("opened rate"));
     auto const source = pcmSamples ({100, -100});
+    Q_EMIT session->audioRxPcm (1, source, 0, 0);
     Q_EMIT session->audioRxPcm (1, source, 30000, 0);
-    auto const expected = rate == 12000 ? source : QByteArray (60000, '\0') + source;
+    auto const expected = source + QByteArray (60000, '\0') + source;
     QTRY_COMPARE (sink.pcm, expected);
-    QCOMPARE (sink.resetCount, rate == 12000 ? 2 : 1);
+    QCOMPARE (sink.resetCount, 1);
   }
 
   void unsupportedOpenedFormatRejectsPcm_data ()
@@ -948,6 +990,12 @@ private slots:
     Q_EMIT session->audioRxPcm (1, source, 480, RIG_STREAM_DROP_OVERRUN);
     QTRY_COMPARE (sink.pcm, source + QByteArray (960, '\0') + source);
     QCOMPARE (sink.resetCount, 1);
+    auto const concealed = QByteArray (480, '\0') + source;
+    Q_EMIT session->audioRxPcm (1, concealed, 120,
+                               RIG_STREAM_DROP_GAP | RIG_STREAM_DROP_CONCEALED);
+    QTRY_COMPARE (sink.pcm, source + QByteArray (960, '\0') + source
+                   + QByteArray (240, '\0') + concealed);
+    QCOMPARE (sink.resetCount, 1);
   }
 
   void rxHandoffPreservesLossMetadata_data ()
@@ -956,13 +1004,25 @@ private slots:
     QTest::addColumn<quint8> ("flags");
     QTest::addColumn<quint32> ("expected");
     QTest::addColumn<bool> ("unknown");
+    QTest::addColumn<bool> ("boundedNetwork");
+    QTest::addColumn<bool> ("networkProvider");
+    QTest::addColumn<bool> ("timeoutBeforeLoss");
     QTest::newRow ("counted") << quint32 {17} << quint8 (RIG_STREAM_DROP_GAP)
-      << quint32 {497} << false;
+      << quint32 {497} << false << false << false << false;
     QTest::newRow ("unknown") << quint32 {17}
       << quint8 (RIG_STREAM_DROP_LINK | RIG_STREAM_DROP_UNSIZED)
-      << quint32 {497} << true;
+      << quint32 {497} << true << false << false << false;
     QTest::newRow ("saturated") << std::numeric_limits<quint32>::max ()
-      << quint8 (RIG_STREAM_DROP_GAP) << std::numeric_limits<quint32>::max () << true;
+      << quint8 (RIG_STREAM_DROP_GAP) << std::numeric_limits<quint32>::max ()
+      << true << false << false << false;
+    QTest::newRow ("network hole below clamp") << quint32 {479999}
+      << quint8 (RIG_STREAM_DROP_GAP) << quint32 {480479} << false << false << true << false;
+    QTest::newRow ("bounded network position") << quint32 {480000}
+      << quint8 (RIG_STREAM_DROP_GAP) << quint32 {480480} << false << true << true << false;
+    QTest::newRow ("large generic counted position") << quint32 {960000}
+      << quint8 (RIG_STREAM_DROP_GAP) << quint32 {960480} << false << false << false << false;
+    QTest::newRow ("timeout followed by counted handoff loss") << quint32 {48000}
+      << quint8 (RIG_STREAM_DROP_GAP) << quint32 {48480} << false << false << false << true;
   }
 
   void rxHandoffPreservesLossMetadata ()
@@ -971,9 +1031,106 @@ private slots:
     QFETCH (quint8, flags);
     QFETCH (quint32, expected);
     QFETCH (bool, unknown);
+    QFETCH (bool, boundedNetwork);
+    QFETCH (bool, networkProvider);
+    QFETCH (bool, timeoutBeforeLoss);
     ScriptedRx script;
     script.dropped = dropped;
+    if (dropped == std::numeric_limits<quint32>::max ()) script.extraDropped = 19;
     script.flags = flags;
+    if (timeoutBeforeLoss) script.timeoutIndex = 5;
+    script.immediateDelayMs = 5;
+    ScriptedRx::active = &script;
+    rig_set_debug (RIG_DEBUG_NONE);
+    rig_caps caps {};
+    rig_stream_caps streamCaps[2] {};
+    streamCaps[0].type = RIG_STREAM_TYPE_AUDIO_RX;
+    streamCaps[0].formats = RIG_STREAM_FORMAT_PCM_S16;
+    streamCaps[0].sample_rates[0] = 48000;
+    streamCaps[0].channels[0] = 1;
+    streamCaps[0].max_streams = 1;
+    std::unique_ptr<RIG, decltype (&rig_cleanup)> rig {rig_init (RIG_MODEL_DUMMY), rig_cleanup};
+    QVERIFY (rig);
+    caps = *rig->caps;
+    caps.stream_caps = streamCaps;
+    caps.stream_open = [] (RIG *, rig_stream_t *) -> int { return RIG_OK; };
+    caps.stream_close = [] (RIG *, rig_stream_t *) -> int { return RIG_OK; };
+    caps.stream_read = &ScriptedRx::read;
+    rig->caps = &caps;
+    QCOMPARE (rig_open (rig.get ()), RIG_OK);
+    if (networkProvider) caps.rig_model = RIG_MODEL_NETRIGCTL;
+    HamlibStreamSession session;
+    session.attach (rig.get ());
+    QSignalSpy pcm {&session, &HamlibStreamSession::audioRxPcm};
+    QSignalSpy status {&session, &HamlibStreamSession::audioRxStatus};
+    script.permitted = 6;
+    auto generation = session.requestAudioRx (48000, 1, 100);
+    QTRY_COMPARE (script.waiting.load (), 6);
+    QTRY_COMPARE (pcm.size (), 5);
+    auto const firstTiming = pcm.first ().at (4).value<AudioInputBlockTiming> ();
+    QVERIFY (firstTiming.sourcePositionValid);
+    QCOMPARE (firstTiming.firstFrame, quint64 {0});
+    QCOMPARE (firstTiming.omittedFrames, quint64 {0});
+    QVERIFY (firstTiming.arrivalUtcMs > 0);
+    QVERIFY (firstTiming.arrivalMonotonicNs > 0);
+    QVERIFY (!firstTiming.locallyDrained);
+    QVERIFY (!firstTiming.timeValid);
+    session.acknowledgeAudioRxPcm (generation);
+    script.permitted = 7;
+    QTRY_COMPARE (pcm.size (), 6);
+    QCOMPARE (pcm.last ().at (2).toUInt (), expected);
+    auto const reportedFlags = pcm.last ().at (3).value<quint8> ();
+    QCOMPARE (bool (reportedFlags & RIG_STREAM_DROP_UNSIZED), unknown);
+    QVERIFY (reportedFlags & RIG_STREAM_DROP_OVERRUN);
+    QVERIFY ((reportedFlags & flags) == flags);
+    auto const timing = pcm.last ().at (4).value<AudioInputBlockTiming> ();
+    QVERIFY (timing.sourcePositionValid);
+    QCOMPARE (timing.firstFrame, quint64 {6 * 480} + dropped + script.extraDropped);
+    QCOMPARE (timing.omittedFrames, quint64 {480} + dropped + script.extraDropped);
+    QCOMPARE (timing.unplaceable, boundedNetwork || bool (flags & RIG_STREAM_DROP_UNSIZED));
+    QCOMPARE (timing.deliveryInterrupted, timeoutBeforeLoss);
+    QVERIFY (!timing.locallyDrained);
+    QCOMPARE (script.zeroTimeoutReads.load (), 0);
+    QVERIFY (timing.arrivalUtcMs >= firstTiming.arrivalUtcMs);
+    QVERIFY (timing.arrivalMonotonicNs > firstTiming.arrivalMonotonicNs);
+    bool queueDiagnostic {false};
+    for (auto const& event : status)
+      queueDiagnostic |= event.at (1).toString ().contains ("WSJT-X RX handoff queue discarded 480");
+    QVERIFY (queueDiagnostic);
+
+    // Another discarded block belongs solely to the old delivery generation.
+    script.permitted = 8;
+    QTRY_COMPARE (script.waiting.load (), 8);
+    QCOMPARE (pcm.size (), 6);
+    session.suspendAudioRx ();
+    generation = session.requestAudioRx (48000, 1, 100);
+    QTest::qWait (20);
+    script.permitted = 10;
+    QTRY_VERIFY (pcm.size () >= 7);
+    QCOMPARE (pcm.at (6).at (0).toULongLong (), generation);
+    QCOMPARE (pcm.at (6).at (2).toUInt (), quint32 {0});
+    QCOMPARE (pcm.at (6).at (3).value<quint8> (), quint8 {0});
+    session.detach ();
+    QCOMPARE (rig_close (rig.get ()), RIG_OK);
+  }
+
+  void rxTimeoutPreservesCountedLoss_data ()
+  {
+    QTest::addColumn<quint32> ("omitted");
+    QTest::newRow ("unreported pause") << quint32 {0};
+    QTest::newRow ("coherent counted hole") << quint32 {48000};
+  }
+
+  void rxTimeoutPreservesCountedLoss ()
+  {
+    QFETCH (quint32, omitted);
+    ScriptedRx script;
+    script.timeoutIndex = 1;
+    script.lossIndex = 1;
+    script.dropped = omitted;
+    script.flags = omitted ? RIG_STREAM_DROP_GAP : 0;
+    script.immediateDelayMs = 5;
+    script.permitted = 3;
     ScriptedRx::active = &script;
     rig_set_debug (RIG_DEBUG_NONE);
     rig_caps caps {};
@@ -995,36 +1152,58 @@ private slots:
     HamlibStreamSession session;
     session.attach (rig.get ());
     QSignalSpy pcm {&session, &HamlibStreamSession::audioRxPcm};
-    QSignalSpy status {&session, &HamlibStreamSession::audioRxStatus};
-    auto generation = session.requestAudioRx (48000, 1, 100);
-    script.permitted = 6;
-    QTRY_COMPARE (script.waiting.load (), 6);
-    QTRY_COMPARE (pcm.size (), 5);
-    session.acknowledgeAudioRxPcm (generation);
-    script.permitted = 7;
-    QTRY_COMPARE (pcm.size (), 6);
-    QCOMPARE (pcm.last ().at (2).toUInt (), expected);
-    auto const reportedFlags = pcm.last ().at (3).value<quint8> ();
-    QCOMPARE (bool (reportedFlags & RIG_STREAM_DROP_UNSIZED), unknown);
-    QVERIFY (reportedFlags & RIG_STREAM_DROP_OVERRUN);
-    QVERIFY ((reportedFlags & flags) == flags);
-    bool queueDiagnostic {false};
-    for (auto const& event : status)
-      queueDiagnostic |= event.at (1).toString ().contains ("WSJT-X RX handoff queue discarded 480");
-    QVERIFY (queueDiagnostic);
+    session.requestAudioRx (48000, 1, 100);
+    QTRY_COMPARE (pcm.size (), 3);
+    auto const first = pcm.at (0).at (4).value<AudioInputBlockTiming> ();
+    auto const afterTimeout = pcm.at (1).at (4).value<AudioInputBlockTiming> ();
+    auto const backlog = pcm.at (2).at (4).value<AudioInputBlockTiming> ();
+    QVERIFY (!first.locallyDrained);
+    QVERIFY (!first.unplaceable);
+    QCOMPARE (afterTimeout.unplaceable, omitted == 0);
+    QVERIFY (afterTimeout.deliveryInterrupted);
+    QVERIFY (afterTimeout.locallyDrained);
+    QCOMPARE (afterTimeout.omittedFrames, quint64 {omitted});
+    QCOMPARE (afterTimeout.firstFrame, quint64 {480} + omitted);
+    QVERIFY (!backlog.unplaceable);
+    QVERIFY (!backlog.locallyDrained);
+    QVERIFY (!backlog.deliveryInterrupted);
+    QVERIFY (backlog.arrivalMonotonicNs > afterTimeout.arrivalMonotonicNs);
+    QCOMPARE (script.zeroTimeoutReads.load (), 0);
+    session.detach ();
+    QCOMPARE (rig_close (rig.get ()), RIG_OK);
+  }
 
-    // Another discarded block belongs solely to the old delivery generation.
-    script.permitted = 8;
-    QTRY_COMPARE (script.waiting.load (), 8);
-    QCOMPARE (pcm.size (), 6);
-    session.suspendAudioRx ();
-    generation = session.requestAudioRx (48000, 1, 100);
-    QTest::qWait (20);
-    script.permitted = 9;
-    QTRY_COMPARE (pcm.size (), 7);
-    QCOMPARE (pcm.last ().at (0).toULongLong (), generation);
-    QCOMPARE (pcm.last ().at (2).toUInt (), quint32 {0});
-    QCOMPARE (pcm.last ().at (3).value<quint8> (), quint8 {0});
+  void genericRxDrainObservationDoesNotCreateUnderruns ()
+  {
+    rig_set_debug (RIG_DEBUG_NONE);
+    std::unique_ptr<RIG, decltype (&rig_cleanup)> rig {rig_init (RIG_MODEL_DUMMY), rig_cleanup};
+    QVERIFY (rig);
+    QVERIFY (!rig->caps->stream_read);
+    QCOMPARE (rig_open (rig.get ()), RIG_OK);
+    std::atomic_int blocks {0};
+    std::atomic_int drained {0};
+    std::atomic_bool invalidObservation {false};
+    qint64 previousMonotonicNs {0};
+    HamlibStreamSession session;
+    session.attach (rig.get ());
+    connect (&session, &HamlibStreamSession::audioRxPcm, this,
+      [&] (quint64 generation, QByteArray const&, quint32, quint8,
+           AudioInputBlockTiming timing) {
+        if (timing.locallyDrained) ++drained;
+        if (timing.arrivalMonotonicNs <= previousMonotonicNs
+            || timing.arrivalUtcMs <= 0 || timing.unplaceable)
+          invalidObservation = true;
+        previousMonotonicNs = timing.arrivalMonotonicNs;
+        ++blocks;
+        session.acknowledgeAudioRxPcm (generation);
+      }, Qt::DirectConnection);
+    session.requestAudioRx (48000, 1, 100);
+    QTRY_VERIFY (blocks.load () >= 20);
+    QVERIFY (drained.load () > 0);
+    QVERIFY (!invalidObservation.load ());
+    rig_stream_stats stats {};
+    QCOMPARE (rig_stream_get_stats (rig.get (), session.audio_rx_stream_, &stats), RIG_OK);
+    QCOMPARE (stats.underruns, quint32 {0});
     session.detach ();
     QCOMPARE (rig_close (rig.get ()), RIG_OK);
   }
@@ -1174,7 +1353,13 @@ private slots:
                     QStringLiteral ("-T"), QStringLiteral ("127.0.0.1"),
                     QStringLiteral ("-t"), QString::number (port)});
     QVERIFY (rigctld.waitForStarted (5000));
-    QTest::qWait (200);
+    QTcpSocket readiness;
+    QTRY_VERIFY_WITH_TIMEOUT (([&] {
+      readiness.abort ();
+      readiness.connectToHost (QHostAddress::LocalHost, port);
+      return readiness.waitForConnected (50);
+    }) (), 5000);
+    readiness.disconnectFromHost ();
 
     Transceiver::logger_type logger {
       boost::log::keywords::channel = "TEST"};
