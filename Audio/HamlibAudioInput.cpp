@@ -172,6 +172,7 @@ void HamlibAudioInput::setSession (std::shared_ptr<HamlibStreamSession> session)
     this, [this, connection_epoch] (quint64 generation,
                                     QString const& message) {
       if (connection_epoch != session_connection_epoch_
+          || !session_ || !session_->isValid ()
           || (generation && generation != expected_generation_)) return;
       handleStatus (message);
     }, Qt::QueuedConnection);
@@ -180,7 +181,13 @@ void HamlibAudioInput::setSession (std::shared_ptr<HamlibStreamSession> session)
     this, [this, connection_epoch] (quint64 generation,
                                     QString const& message) {
       if (connection_epoch != session_connection_epoch_
+          || !session_ || !session_->isValid ()
           || (generation && generation != expected_generation_)) return;
+      if (session_->recoveryErrorsManaged ())
+        {
+          qWarning ().noquote () << message;
+          return;
+        }
       handleError (message);
     }, Qt::QueuedConnection);
   session_connections_ << connect (
@@ -205,7 +212,8 @@ void HamlibAudioInput::handleOpened (quint64 generation, int sampleRate,
                                      int conversions,
                                      QString const& capabilitySummary)
 {
-  if (!started_ || suspended_ || generation != expected_generation_) return;
+  if (!started_ || suspended_ || !session_ || !session_->isValid ()
+      || generation != expected_generation_) return;
 
   if ((sampleRate != detector_sample_rate && sampleRate != 4 * detector_sample_rate)
       || channels != 1)
@@ -232,6 +240,8 @@ void HamlibAudioInput::handleOpened (quint64 generation, int sampleRate,
   descriptor.can_report_discontinuities = true;
   setStreamDescriptor (descriptor);
 
+  qInfo () << "Hamlib RX stream opened: session" << session_connection_epoch_
+           << "generation" << generation;
   handleStatus (capabilitySummary);
   handleStatus (tr ("Hamlib RX audio opened with conversion mask 0x%1; receive timing is estimated.")
                 .arg (QString::number (conversions, 16)));
@@ -241,7 +251,7 @@ void HamlibAudioInput::handlePcm (quint64 generation, QByteArray pcm,
                                   quint32 droppedSamples,
                                   quint8 dropFlags, AudioInputBlockTiming timing)
 {
-  if (!started_ || suspended_ || !sink_
+  if (!started_ || suspended_ || !sink_ || !session_ || !session_->isValid ()
       || generation != expected_generation_
       || !streamDescriptor ().isValid ()) return;
   if (pcm.size () % (channels_ * bytes_per_sample))

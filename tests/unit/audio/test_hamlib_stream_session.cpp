@@ -131,6 +131,59 @@ namespace
     }
   };
 
+  struct RxRigFixture
+  {
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool blockOpen {false};
+    bool opening {false};
+    int openResult {RIG_OK};
+    std::atomic_int readResult {RIG_OK};
+    std::atomic_int closeCalls {0};
+    std::atomic_bool deliverPcm {false};
+    bool incompletePcm {false};
+    std::atomic_int reads {0};
+    rig_caps caps {};
+    rig_stream_caps profiles[2] {};
+    std::unique_ptr<RIG, decltype (&rig_cleanup)> rig {rig_init (RIG_MODEL_DUMMY), rig_cleanup};
+
+    RxRigFixture ()
+    {
+      profiles[0].type = RIG_STREAM_TYPE_AUDIO_RX;
+      profiles[0].formats = RIG_STREAM_FORMAT_PCM_S16;
+      profiles[0].sample_rates[0] = profiles[0].native_sample_rates[0] = 12000;
+      profiles[0].channels[0] = profiles[0].native_channels[0] = 1;
+      profiles[0].max_streams = 1;
+      caps = *rig->caps;
+      caps.stream_caps = profiles;
+      caps.stream_open = [] (RIG * rig, rig_stream_t *) -> int {
+        auto& fixture = *static_cast<RxRigFixture *> (HAMLIB_STATE (rig)->obj);
+        std::unique_lock<std::mutex> lock {fixture.mutex};
+        fixture.opening = true;
+        fixture.condition.notify_all ();
+        fixture.condition.wait (lock, [&] {return !fixture.blockOpen;});
+        return fixture.openResult;
+      };
+      caps.stream_close = [] (RIG * rig, rig_stream_t *) -> int {
+        ++static_cast<RxRigFixture *> (HAMLIB_STATE (rig)->obj)->closeCalls;
+        return RIG_OK;
+      };
+      caps.stream_read = [] (RIG * rig, rig_stream_t *, void * buffer, size_t capacity,
+                            size_t * bytes, int, rig_stream_read_info * info) -> int {
+        auto& fixture = *static_cast<RxRigFixture *> (HAMLIB_STATE (rig)->obj);
+        ++fixture.reads;
+        std::this_thread::sleep_for (std::chrono::milliseconds {2});
+        *info = {};
+        *bytes = fixture.deliverPcm ? std::min (capacity, size_t {480}) : 0;
+        if (*bytes && fixture.incompletePcm) --*bytes;
+        if (*bytes) std::memset (buffer, 0, *bytes);
+        return fixture.readResult;
+      };
+      rig->caps = &caps;
+      HAMLIB_STATE (rig.get ())->obj = this;
+    }
+  };
+
   int writeCalls (std::shared_ptr<BackendState> const& state)
   {
     std::lock_guard<std::mutex> lock {state->mutex};
@@ -149,6 +202,322 @@ class TestHamlibStreamSession final : public QObject
   Q_OBJECT
 
 private slots:
+  void watchdogTracksDemandEpochsAndCompleteReads ()
+  {
+    HamlibStreamSession::RxWatchdog watchdog;
+    QVERIFY (!watchdog.update (1000, 1, 1000, true, false));
+    QVERIFY (!watchdog.update (8999, 1, 1000, true, false));
+    QVERIFY (watchdog.update (9000, 1, 1000, true, false));
+
+    watchdog = {};
+    QVERIFY (!watchdog.update (1000, 1, 1000, true, false));
+    QVERIFY (!watchdog.update (8000, 1, 1000, true, true));
+    QVERIFY (!watchdog.update (15999, 1, 1000, true, false));
+    QVERIFY (watchdog.update (16000, 1, 1000, true, false));
+
+    QVERIFY (!watchdog.update (50000, 2, 50000, false, false));
+    QVERIFY (!watchdog.update (100000, 2, 50000, false, false));
+    QVERIFY (!watchdog.update (101000, 3, 100500, true, false));
+    QVERIFY (!watchdog.update (108499, 3, 100500, true, false));
+    QVERIFY (watchdog.update (108500, 3, 100500, true, false));
+    QVERIFY (!watchdog.update (109000, 4, 109000, true, false));
+    QVERIFY (!watchdog.update (116999, 4, 109000, true, false));
+  }
+
+  void invalidationFencesLateRxOpen ()
+  {
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    QSignalSpy opened {&session, &HamlibStreamSession::audioRxOpened};
+    QSignalSpy errors {&session, &HamlibStreamSession::recoveryFailure};
+    fixture.blockOpen = true;
+    auto request = std::async (std::launch::async, [&] {
+      return session.requestAudioRx (12000, 1, 100);
+    });
+    bool opening;
+    {
+      std::unique_lock<std::mutex> lock {fixture.mutex};
+      opening = fixture.condition.wait_for (lock, std::chrono::seconds {2},
+                                             [&] {return fixture.opening;});
+    }
+    session.invalidate ();
+    {
+      std::lock_guard<std::mutex> lock {fixture.mutex};
+      fixture.blockOpen = false;
+    }
+    fixture.condition.notify_all ();
+    QCOMPARE (request.get (), quint64 {0});
+    QVERIFY (opening);
+    QCOMPARE (fixture.closeCalls.load (), 1);
+    QVERIFY (!session.isValid ());
+    QVERIFY (!session.rxExpected ());
+    QCOMPARE (session.requestAudioRx (12000, 1, 100), quint64 {0});
+    QCOMPARE (session.requestAudioTx (12000, 1), quint64 {0});
+    QCOMPARE (opened.size (), 0);
+    QCOMPARE (errors.size (), 0);
+    session.detach ();
+    session.attach (fixture.rig.get ());
+    QVERIFY (!session.rig_);
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void zeroPcmProgressPrecedesBlockedHandoffAndResetsAfterTx ()
+  {
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    fixture.deliverPcm = true;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    session.requestAudioRx (12000, 1, 100);
+    QTRY_VERIFY (fixture.reads.load () > 10);
+    auto const progress = session.rxProgress ();
+    QVERIFY (progress > 0);
+    {
+      std::lock_guard<std::mutex> lock {session.audio_rx_handoff_mutex_};
+      QCOMPARE (session.audio_rx_pending_blocks_, 5);
+    }
+    QTRY_VERIFY (session.rxProgress () > progress);
+    session.setTransmitting (true);
+    QCOMPARE (session.rxProgress (), qint64 {0});
+    QVERIFY (!session.rxExpected ());
+    fixture.deliverPcm = false;
+    session.setTransmitting (false);
+    QVERIFY (session.rxExpected ());
+    QCOMPARE (session.rxProgress (), qint64 {0});
+    session.suspendAudioRx ();
+    QVERIFY (!session.rxExpected ());
+    session.requestAudioRx (12000, 1, 100);
+    QCOMPARE (session.rxProgress (), qint64 {0});
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void startupEmptyReadsExpireWithStructuredFailure ()
+  {
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    QSignalSpy failures {&session, &HamlibStreamSession::recoveryFailure};
+    QSignalSpy closed {&session, &HamlibStreamSession::audioRxClosed};
+    auto const generation = session.requestAudioRx (12000, 1, 100);
+    QTRY_VERIFY (fixture.reads.load () > 1);
+    QCOMPARE (session.rxProgress (), qint64 {0});
+    session.audio_rx_reset_ms_ = HamlibStreamSession::monotonicMs () - 8000;
+    session.audio_rx_watchdog_epoch_.fetch_add (1);
+    QTRY_COMPARE (failures.size (), 1);
+    QCOMPARE (qvariant_cast<HamlibStreamSession::FailureKind> (failures.front ().at (0)),
+               HamlibStreamSession::FailureKind::Watchdog);
+    QCOMPARE (failures.front ().at (1).toString (), QStringLiteral ("watchdog"));
+    QCOMPARE (failures.front ().at (2).toInt (), -RIG_ETIMEOUT);
+    QCOMPARE (failures.front ().at (3).toULongLong (), generation);
+    QCOMPARE (closed.size (), 1);
+    QCOMPARE (fixture.closeCalls.load (), 1);
+    QVERIFY (session.acceptsRecoveryFailure (generation));
+    auto const replacement = session.requestAudioRx (12000, 1, 100);
+    QVERIFY (replacement != generation);
+    QVERIFY (!session.acceptsRecoveryFailure (generation));
+    QVERIFY (session.acceptsRecoveryFailure (replacement));
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void rxAuthenticationReadFailurePreservesGuidance ()
+  {
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    fixture.readResult = -RIG_ESECURITY;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.setRecoveryErrorsManaged (true);
+    session.attach (fixture.rig.get ());
+    QSignalSpy failures {&session, &HamlibStreamSession::recoveryFailure};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioRxError};
+    auto const generation = session.requestAudioRx (12000, 1, 100);
+    QTRY_COMPARE (failures.size (), 1);
+    QCOMPARE (qvariant_cast<HamlibStreamSession::FailureKind> (failures.front ().at (0)),
+               HamlibStreamSession::FailureKind::Authentication);
+    QCOMPARE (failures.front ().at (1).toString (), QStringLiteral ("read"));
+    QCOMPARE (failures.front ().at (2).toInt (), -RIG_ESECURITY);
+    QCOMPARE (failures.front ().at (3).toULongLong (), generation);
+    QVERIFY (failures.front ().at (4).toULongLong ());
+    auto const message = failures.front ().at (5).toString ();
+    QVERIFY (message.contains ("authentication failed"));
+    QVERIFY (message.contains ("Settings > Radio"));
+    QVERIFY (message.contains ("reading RX audio"));
+    QCOMPARE (errors.size (), 0);
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void rxOpenFailurePreservesBackendOrigin_data ()
+  {
+    QTest::addColumn<int> ("result");
+    QTest::newRow ("authentication") << -RIG_ESECURITY;
+    QTest::newRow ("authentication-positive") << int (RIG_ESECURITY);
+    QTest::newRow ("configuration") << -RIG_ECONF;
+    QTest::newRow ("invalid") << -RIG_EINVAL;
+    QTest::newRow ("unavailable") << -RIG_ENAVAIL;
+    QTest::newRow ("unimplemented") << -RIG_ENIMPL;
+    QTest::newRow ("communication") << -RIG_EIO;
+  }
+
+  void managedFailureDefersCleanupAndTracksBackendLifetime ()
+  {
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    fixture.deliverPcm = true;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.setRecoveryErrorsManaged (true);
+    session.attach (fixture.rig.get ());
+    auto const first = session.requestAudioRx (12000, 1, 100);
+    QTRY_VERIFY (session.hasReceivedPcm ());
+    auto const lifetime = session.audio_rx_lifetime_.load ();
+    session.suspendAudioRx ();
+    auto const resumed = session.requestAudioRx (12000, 1, 100);
+    QVERIFY (first != resumed);
+    QSignalSpy failures {&session, &HamlibStreamSession::recoveryFailure};
+    std::unique_lock<std::mutex> lifecycle {session.lifecycle_mutex_};
+    auto report = std::async (std::launch::async, [&] {
+      session.handleAudioRxFailure (lifetime, QStringLiteral ("link lost"));
+    });
+    auto const status = report.wait_for (std::chrono::milliseconds {100});
+    lifecycle.unlock ();
+    report.get ();
+    QVERIFY (status == std::future_status::ready);
+    QCOMPARE (failures.size (), 1);
+    QCOMPARE (failures.front ().at (3).toULongLong (), resumed);
+    QCOMPARE (failures.front ().at (4).toULongLong (), lifetime);
+    QCOMPARE (fixture.closeCalls.load (), 0);
+    QVERIFY (session.acceptsRecoveryFailure (first, lifetime));
+    session.stopFailedAudioRx (resumed, lifetime + 1);
+    QCOMPARE (fixture.closeCalls.load (), 0);
+    session.stopFailedAudioRx (resumed, lifetime);
+    QCOMPARE (fixture.closeCalls.load (), 1);
+    QVERIFY (session.hasReceivedPcm ());
+    QVERIFY (!session.acceptsRecoveryFailure (resumed, lifetime));
+    session.requestAudioRx (12000, 1, 100);
+    session.handleAudioRxFailure (lifetime, QStringLiteral ("stale lifetime"));
+    QCOMPARE (failures.size (), 1);
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void queuedWatchdogCannotCrossTxEndReset ()
+  {
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.setRecoveryErrorsManaged (true);
+    session.attach (fixture.rig.get ());
+    session.requestAudioRx (12000, 1, 100);
+    QSignalSpy failures {&session, &HamlibStreamSession::recoveryFailure};
+    QTRY_VERIFY (fixture.reads.load () > 1);
+    session.audio_rx_reset_ms_ = HamlibStreamSession::monotonicMs () - 8000;
+    session.audio_rx_watchdog_epoch_.fetch_add (1);
+    QTest::qSleep (20);
+    session.setTransmitting (true);
+    session.setTransmitting (false);
+    QCoreApplication::processEvents ();
+    QCOMPARE (failures.size (), 0);
+    fixture.deliverPcm = true;
+    QTRY_VERIFY (session.rxProgress () > 0);
+    fixture.deliverPcm = false;
+    session.audio_rx_reset_ms_ = HamlibStreamSession::monotonicMs () - 8000;
+    session.audio_rx_watchdog_epoch_.fetch_add (1);
+    QTRY_COMPARE (failures.size (), 1);
+    QVERIFY (session.watchdogFailureCurrent ());
+    session.setTransmitting (true);
+    session.setTransmitting (false);
+    QVERIFY (!session.watchdogFailureCurrent ());
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void rxOpenFailurePreservesBackendOrigin ()
+  {
+    QFETCH (int, result);
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    fixture.openResult = result;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    QSignalSpy failures {&session, &HamlibStreamSession::recoveryFailure};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioRxError};
+    auto const generation = session.requestAudioRx (12000, 1, 100);
+    QCOMPARE (failures.size (), 1);
+    QCOMPARE (errors.size (), 1);
+    auto const authentication = result == -RIG_ESECURITY || result == RIG_ESECURITY;
+    QCOMPARE (qvariant_cast<HamlibStreamSession::FailureKind> (failures.front ().at (0)),
+               authentication ? HamlibStreamSession::FailureKind::Authentication
+                              : HamlibStreamSession::FailureKind::Backend);
+    auto const message = failures.front ().at (5).toString ();
+    QCOMPARE (message, errors.front ().at (1).toString ());
+    QCOMPARE (message.contains ("authentication failed"), authentication);
+    if (authentication)
+      {
+        QVERIFY (message.contains ("Settings > Radio"));
+        QVERIFY (message.contains ("opening the RX audio stream"));
+      }
+    QCOMPARE (failures.front ().at (1).toString (), QStringLiteral ("open"));
+    QCOMPARE (failures.front ().at (2).toInt (), result);
+    QCOMPARE (failures.front ().at (3).toULongLong (), generation);
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void unsupportedRxChannelLayoutReportsLocalConfiguration ()
+  {
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    QSignalSpy failures {&session, &HamlibStreamSession::recoveryFailure};
+    QSignalSpy opened {&session, &HamlibStreamSession::audioRxOpened};
+    session.requestAudioRx (12000, 2, 100);
+    QCOMPARE (failures.size (), 1);
+    QCOMPARE (qvariant_cast<HamlibStreamSession::FailureKind> (failures.front ().at (0)),
+               HamlibStreamSession::FailureKind::LocalConfiguration);
+    QCOMPARE (failures.front ().at (1).toString (), QStringLiteral ("open"));
+    QCOMPARE (opened.size (), 0);
+    QVERIFY (!fixture.opening);
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void incompleteRxPcmReportsLocalConfiguration ()
+  {
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    fixture.incompletePcm = true;
+    fixture.deliverPcm = true;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    QSignalSpy failures {&session, &HamlibStreamSession::recoveryFailure};
+    QSignalSpy pcm {&session, &HamlibStreamSession::audioRxPcm};
+    auto const generation = session.requestAudioRx (12000, 1, 100);
+    QTRY_COMPARE (failures.size (), 1);
+    QCOMPARE (qvariant_cast<HamlibStreamSession::FailureKind> (failures.front ().at (0)),
+               HamlibStreamSession::FailureKind::LocalConfiguration);
+    QCOMPARE (failures.front ().at (2).toInt (), -RIG_EINVAL);
+    QCOMPARE (failures.front ().at (3).toULongLong (), generation);
+    QCOMPARE (pcm.size (), 0);
+    QCOMPARE (session.rxProgress (), qint64 {0});
+    QVERIFY (!session.hasReceivedPcm ());
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
   void abortReportsBackendCloseFailure ()
   {
     auto state = std::make_shared<BackendState> ();
@@ -156,6 +525,7 @@ private slots:
     HamlibStreamSession session {std::make_unique<FakeBackend> (state)};
     QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
     QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    QSignalSpy recoveryFailures {&session, &HamlibStreamSession::recoveryFailure};
     QSignalSpy closed {&session, &HamlibStreamSession::audioTxClosed};
     auto const generation = session.requestAudioTx (48000, 1);
     QTRY_COMPARE (opened.size (), 1);
@@ -163,6 +533,7 @@ private slots:
     QTRY_COMPARE (errors.size (), 1);
     QTRY_COMPARE (closed.size (), 1);
     QCOMPARE (errors.front ().at (1).toString (), QStringLiteral ("simulated close failure"));
+    QCOMPARE (recoveryFailures.size (), 0);
     std::lock_guard<std::mutex> lock {session.audio_tx_mutex_};
     QCOMPARE (session.audio_tx_close_result_.generation, generation);
     QVERIFY (session.audio_tx_close_result_.completed);

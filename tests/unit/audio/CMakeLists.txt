@@ -299,7 +299,8 @@ if (HAVE_HAMLIB_STREAM_API)
   find_package (Threads REQUIRED)
   add_executable (test_hamlib_stream_session
     test_hamlib_stream_session.cpp
-    ${CMAKE_SOURCE_DIR}/Transceiver/HamlibStreamSession.cpp)
+    ${CMAKE_SOURCE_DIR}/Transceiver/HamlibStreamSession.cpp
+    ${CMAKE_SOURCE_DIR}/Transceiver/HamlibStreamSessionFailure.cpp)
   target_link_libraries (test_hamlib_stream_session
     Hamlib::Hamlib Threads::Threads Qt5::Core Qt5::Test)
   target_include_directories (test_hamlib_stream_session PRIVATE ${CMAKE_BINARY_DIR})

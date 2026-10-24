@@ -70,6 +70,10 @@ set_tests_properties (test_configuration_history_sources_scaled PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_ENABLE_HIGHDPI_SCALING=1;QT_SCALE_FACTOR=1.5"
   TIMEOUT 60)
 
+add_executable (test_direct_hamlib_recovery test_direct_hamlib_recovery.cpp)
+target_link_libraries (test_direct_hamlib_recovery Qt5::Core Qt5::Test)
+add_test (NAME test_direct_hamlib_recovery COMMAND test_direct_hamlib_recovery)
+
 add_executable (test_callsign_validator
   test_callsign_validator.cpp
   ${CMAKE_SOURCE_DIR}/validators/CallsignValidator.cpp

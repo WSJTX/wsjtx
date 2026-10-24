@@ -122,7 +122,8 @@ bool HamlibAudioOutput::matches (quint64 generation) const
 
 void HamlibAudioOutput::opened (quint64 generation, int rate, int channels)
 {
-  if (!matches (generation) || state_ != State::Preparing) return;
+  if (!matches (generation) || state_ != State::Preparing
+      || !session_ || !session_->isValid ()) return;
   if (rate != sample_rate || channels != 1)
     {
       fail (tr ("Hamlib TX negotiated an unsupported PCM format."));

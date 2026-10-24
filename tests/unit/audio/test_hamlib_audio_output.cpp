@@ -386,6 +386,27 @@ private slots:
       }
   }
 
+  void invalidatedSessionCannotActivateQueuedOpen ()
+  {
+    auto recording = std::make_shared<Recording> ();
+    recording->open_delay_ms = 50;
+    auto streamSession = session (recording);
+    HamlibAudioOutput output;
+    output.setSession (streamSession);
+    FiniteSource source {QByteArray (1920, 'a')};
+    QSignalSpy active {&output, &AudioOutputSink::audioOutputActive};
+    output.restart (&source, playbackContext ());
+    QVERIFY (output.generation_);
+    Q_EMIT streamSession->audioTxOpened (output.generation_, 48000, 1, 0, {});
+    streamSession->invalidate ();
+    QCoreApplication::processEvents ();
+    QCOMPARE (active.count (), 0);
+    QCOMPARE (source.reads, 0);
+    QVERIFY (recording->bytes ().isEmpty ());
+    output.reset ();
+    QTRY_VERIFY (output.isIdle ());
+  }
+
   void normalCompletionWaitsForDrainAndRemoteTail ()
   {
     auto recording = std::make_shared<Recording> ();

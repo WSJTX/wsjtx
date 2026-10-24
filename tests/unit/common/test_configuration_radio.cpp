@@ -424,6 +424,7 @@ private slots:
   void initTestCase ()
   {
     register_types ();
+    qRegisterMetaType<Configuration::RecoveryStatus> ("RecoveryStatus");
     QStandardPaths::setTestModeEnabled (true);
     QCoreApplication::setApplicationName ("test_configuration_radio");
     QVERIFY (directory_.isValid ());
@@ -3209,6 +3210,451 @@ private slots:
     QCOMPARE (cleared, 1);
     dialog ().close_rig ();
     QCOMPARE (cleared, 1);
+  }
+
+  void unprovenSessionKeepsManualFailurePath ()
+  {
+    auto& d = dialog ();
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+    d.handle_transceiver_failure ("initial open failed");
+    QCOMPARE (failures.count (), 1);
+    QCOMPARE (recoveries.count (), 0);
+    QVERIFY (!configuration_->recovery_active ());
+  }
+
+  void provenSessionRecoversUsingAcceptedParameters ()
+  {
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    auto const accepted = d.rig_params_;
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+    d.handle_transceiver_failure ("connection lost");
+    QVERIFY (configuration_->recovery_active ());
+    QCOMPARE (failures.count (), 0);
+    QCOMPARE (recoveries.count (), 1);
+    QCOMPARE (d.recovery_.attempts (), 0);
+    QVERIFY (!session->isValid ());
+    ui ().CAT_port_combo_box->setEditText ("/dev/unaccepted-edit");
+    QVERIFY (d.recovery_parameters_ == accepted);
+    auto const remaining = d.recovery_.remaining (d.recovery_now ());
+    QVERIFY (remaining > 0 && remaining <= 1000);
+    configuration_->stop_recovery ();
+    QVERIFY (!configuration_->recovery_active ());
+    QVERIFY (!d.recovery_.dispatch (d.recovery_now () + 1000000));
+  }
+
+  void cancelledSettingsEditsPreserveRecovery ()
+  {
+    auto& d = dialog ();
+    d.recovery_parameters_ = d.rig_params_;
+    d.recovery_.begin ();
+    d.recovery_.schedule (d.recovery_now ());
+    d.have_rig_ = true;
+    d.rig_changed_ = true;
+    configuration_->pause_recovery (true);
+    ui ().CAT_port_combo_box->setEditText ("/dev/cancelled-edit");
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+    d.reject ();
+    QVERIFY (configuration_->recovery_active ());
+    QVERIFY (d.recovery_.paused ());
+    QCOMPARE (starts.count (), 0);
+    QCOMPARE (ui ().CAT_port_combo_box->currentText (), d.rig_params_.serial_port);
+    configuration_->pause_recovery (false);
+    QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+  }
+
+  void unchangedSettingsAcceptancePreservesRecovery ()
+  {
+    auto& d = dialog ();
+    d.rig_params_ = d.gather_rig_data ();
+    d.recovery_parameters_ = d.rig_params_;
+    d.recovery_.begin ();
+    d.recovery_.schedule (d.recovery_now ());
+    configuration_->pause_recovery (true);
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+    d.accept ();
+    QCOMPARE (d.result (), static_cast<int> (QDialog::Accepted));
+    QVERIFY (configuration_->recovery_active ());
+    QVERIFY (d.recovery_.paused ());
+    QCOMPARE (starts.count (), 0);
+  }
+
+  void terminalFailureWaitsForSettingsReconciliation ()
+  {
+    auto& d = dialog ();
+    d.recovery_.begin ();
+    configuration_->pause_recovery (true);
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    d.recovery_terminal ("authentication rejected");
+    QCOMPARE (terminal.count (), 0);
+    QVERIFY (configuration_->recovery_active ());
+    QVERIFY (!configuration_->transceiver_online ());
+    configuration_->pause_recovery (false);
+    QCOMPARE (terminal.count (), 1);
+    QCOMPARE (terminal.front ().front ().toString (), QString {"authentication rejected"});
+    QVERIFY (!configuration_->recovery_active ());
+    configuration_->pause_recovery (false);
+    QCOMPARE (terminal.count (), 1);
+  }
+
+  void manualSettingsConnectionCannotEnrollBeforeReconciliation ()
+  {
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.recovery_cat_online_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_.hamlib_audio_tx = false;
+    d.recovery_tick ();
+    QVERIFY (!d.recovery_established_);
+    d.opened_rig_parameters_.hamlib_audio_tx = true;
+    d.recovery_qualification_suspended_ = true;
+    configuration_->pause_recovery (true);
+    d.recovery_tick ();
+    QVERIFY (!d.recovery_established_);
+    configuration_->pause_recovery (false);
+    d.recovery_tick ();
+    QVERIFY (d.recovery_established_);
+  }
+
+  void queuedFailureCannotAffectReplacementLifetime ()
+  {
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    QVERIFY (d.open_rig ());
+    auto const old = d.rig_instance_.data ();
+    QVERIFY (old);
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+    std::thread fault {[old] { Q_EMIT old->failure ("obsolete connection failed"); }};
+    fault.join ();
+    d.close_rig ();
+    QVERIFY (d.rig_teardown_pending_);
+    QTRY_VERIFY (!d.rig_teardown_pending_);
+    QCOMPARE (failures.count (), 0);
+    QVERIFY (!d.rig_active_);
+  }
+
+  void concurrentFaultsShareOneEpisodeAndOfflineCancels ()
+  {
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    QVERIFY (d.open_rig ());
+    auto const old = d.rig_instance_.data ();
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.recovery_established_ = true;
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+    std::thread faults {[old] {
+        Q_EMIT old->failure ("CAT connection lost");
+        Q_EMIT old->failure ("simultaneous stream fault");
+      }};
+    faults.join ();
+    QTRY_COMPARE (recoveries.count (), 1);
+    QTRY_VERIFY (!d.rig_teardown_pending_);
+    QCOMPARE (failures.count (), 0);
+    QCOMPARE (d.recovery_.attempts (), 0);
+    QVERIFY (configuration_->recovery_active ());
+    configuration_->transceiver_offline ();
+    QVERIFY (!configuration_->recovery_active ());
+    QVERIFY (!d.recovery_.dispatch (d.recovery_now () + 100000));
+  }
+
+  void backendFailuresRemainRetryable_data ()
+  {
+    QTest::addColumn<int> ("result");
+    QTest::addColumn<bool> ("active");
+    for (auto code : {RIG_ECONF, RIG_EINVAL, RIG_ENAVAIL, RIG_ENIMPL, RIG_EIO,
+                      RIG_EPROTO, RIG_ERJCTED})
+      for (bool active : {false, true})
+        QTest::newRow (qPrintable (QString {"%1-%2"}.arg (code).arg (active))) << -code << active;
+  }
+
+  void backendFailuresRemainRetryable ()
+  {
+    QFETCH (int, result);
+    QFETCH (bool, active);
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.recovery_established_ = !active;
+    if (active) d.recovery_.begin ();
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Backend,
+      "open", result, 0, 0, "backend refused");
+    QCOMPARE (terminal.count (), 0);
+    QVERIFY (d.recovery_.active ());
+    QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+    QVERIFY (!d.hamlib_stream_session_);
+  }
+
+  void watchdogRecoveryUsesFailureKindAndCurrentDemand_data ()
+  {
+    QTest::addColumn<int> ("state");
+    QTest::addColumn<bool> ("watchdog");
+    QTest::addColumn<QString> ("operation");
+    QTest::addColumn<bool> ("recovers");
+    for (auto const& operation : {QStringLiteral ("watchdog"), QStringLiteral ("receive progress")})
+      {
+        QTest::newRow (qPrintable (operation + " current")) << 0 << true << operation << true;
+        QTest::newRow (qPrintable (operation + " stale epoch")) << 1 << true << operation << false;
+        QTest::newRow (qPrintable (operation + " no demand")) << 2 << true << operation << false;
+        QTest::newRow (qPrintable (operation + " stale generation")) << 3 << true << operation << false;
+      }
+    QTest::newRow ("backend diagnostic contains watchdog")
+      << 2 << false << QStringLiteral ("watchdog") << true;
+  }
+
+  void watchdogRecoveryUsesFailureKindAndCurrentDemand ()
+  {
+    QFETCH (int, state);
+    QFETCH (bool, watchdog);
+    QFETCH (QString, operation);
+    QFETCH (bool, recovers);
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.rig_params_.hamlib_audio_rx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.recovery_established_ = true;
+    d.recovery_rx_requested_ = state != 2;
+    auto const generation = session->requestAudioRx (12000, 1, 100);
+    QVERIFY (generation);
+    session->audio_rx_failed_watchdog_epoch_ = session->audio_rx_watchdog_epoch_.load ();
+    if (state == 1)
+      {
+        session->setTransmitting (true);
+        session->setTransmitting (false);
+      }
+    QCOMPARE (session->watchdogFailureCurrent (), state != 1);
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    d.handle_recovery_failure (watchdog ? HamlibStreamSession::FailureKind::Watchdog
+                                       : HamlibStreamSession::FailureKind::Backend,
+      operation, -RIG_EIO, generation + (state == 3 ? 1 : 0), 0, "receive progress unavailable");
+    QCOMPARE (recoveries.count (), recovers ? 1 : 0);
+    QCOMPARE (terminal.count (), 0);
+    QCOMPARE (d.recovery_.active (), recovers);
+    QCOMPARE (session->isValid (), !recovers);
+    if (recovers)
+      {
+        QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+        QVERIFY (!d.hamlib_stream_session_);
+      }
+    else
+      QVERIFY (d.hamlib_stream_session_ == session);
+  }
+
+  void authenticationFailureStopsRecovery_data ()
+  {
+    QTest::addColumn<bool> ("active");
+    QTest::addColumn<bool> ("paused");
+    for (bool active : {false, true})
+      for (bool paused : {false, true})
+        QTest::newRow (qPrintable (QString {"active-%1-paused-%2"}.arg (active).arg (paused)))
+          << active << paused;
+  }
+
+  void authenticationFailureStopsRecovery ()
+  {
+    QFETCH (bool, active);
+    QFETCH (bool, paused);
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.recovery_established_ = !active;
+    if (active) d.recovery_.begin ();
+    configuration_->pause_recovery (paused);
+    auto const message = HamlibStreamSession::backendFailureMessage (-RIG_ESECURITY, "opening rig");
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    QSignalSpy ordinary {configuration_.get (), &Configuration::transceiver_failure};
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Authentication,
+      "open", -RIG_ESECURITY, 123, 0, message);
+    QCOMPARE (terminal.count (), 0);
+    QVERIFY (session->isValid ());
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Authentication,
+      "open", -RIG_ESECURITY, 0, 0, message);
+    QCOMPARE (terminal.count (), paused ? 0 : 1);
+    QVERIFY (!session->isValid ());
+    QVERIFY (!d.recovery_.active ());
+    QVERIFY (!d.recovery_.dispatch (d.recovery_now () + 1000000));
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Authentication,
+      "open", -RIG_ESECURITY, 0, 0, message);
+    configuration_->pause_recovery (false);
+    QCOMPARE (terminal.count (), 1);
+    QCOMPARE (terminal.front ().front ().toString (), message);
+    QVERIFY (!message.contains ("exhausted"));
+    QVERIFY (!configuration_->recovery_active ());
+    d.recovery_teardown_complete ();
+    d.recovery_tick ();
+    QCOMPARE (starts.count (), 0);
+    QCOMPARE (ordinary.count (), 0);
+    QCOMPARE (terminal.count (), 1);
+  }
+
+  void unprovenAuthenticationKeepsManualFailurePath ()
+  {
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    auto const message = HamlibStreamSession::backendFailureMessage (-RIG_ESECURITY, "opening rig");
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    QSignalSpy ordinary {configuration_.get (), &Configuration::transceiver_failure};
+    QSignalSpy recovery {configuration_.get (), &Configuration::recovery_started};
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Authentication,
+      "open", -RIG_ESECURITY, 0, 0, message);
+    d.handle_transceiver_failure (message);
+    QCOMPARE (ordinary.count (), 1);
+    QCOMPARE (ordinary.front ().front ().toString (), message);
+    QCOMPARE (terminal.count (), 0);
+    QCOMPARE (recovery.count (), 0);
+    QVERIFY (!configuration_->recovery_active ());
+  }
+
+  void localConfigurationStopsButLocalTxDoesNotReopen ()
+  {
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.recovery_established_ = true;
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::LocalTx,
+      "write", 0, 0, 0, "local backpressure");
+    QVERIFY (session->isValid ());
+    QVERIFY (!d.recovery_.active ());
+    QCOMPARE (terminal.count (), 0);
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::LocalConfiguration,
+      "read", -RIG_EINVAL, 0, 0, "incomplete PCM frame");
+    QCOMPARE (terminal.count (), 1);
+    QVERIFY (!d.recovery_.active ());
+    QVERIFY (!session->isValid ());
+  }
+
+  void readinessHidesStopWithoutResettingBudget ()
+  {
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.opened_rig_parameters_.hamlib_audio_rx = true;
+    d.recovery_rx_requested_ = true;
+    d.recovery_cat_online_ = true;
+    d.recovery_.begin ();
+    QVERIFY (d.recovery_.schedule (0));
+    QVERIFY (d.recovery_.dispatch (1000));
+    d.recovery_tick ();
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Recovering);
+    QVERIFY (!d.recovery_ready_);
+    configuration_->set_hamlib_receive_expected (false);
+    d.recovery_tick ();
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Reconnected);
+    QCOMPARE (d.recovery_.attempts (), 1);
+    QVERIFY (d.recovery_.active ());
+    configuration_->stop_recovery ();
+    QVERIFY (session->isValid ());
+    QVERIFY (d.recovery_.active ());
+    configuration_->pause_recovery (true);
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Reconnected);
+    configuration_->pause_recovery (false);
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Backend,
+      "poll", -RIG_EIO, 0, 0, "flap");
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Recovering);
+    QCOMPARE (d.recovery_.attempts (), 1);
+    auto const delay = d.recovery_.remaining (d.recovery_now ());
+    QVERIFY (delay > 1000 && delay <= 2000);
+  }
+
+  void healthyCompletionClearsPresentation ()
+  {
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.opened_rig_parameters_.hamlib_audio_tx = true;
+    d.recovery_cat_online_ = true;
+    d.recovery_.begin ();
+    QVERIFY (!d.recovery_.healthy (true, d.recovery_now () - 10000));
+    d.recovery_tick ();
+    QVERIFY (!d.recovery_.active ());
+    QVERIFY (d.recovery_established_);
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Inactive);
+  }
+
+  void stoppedRecoveryWaitsForExplicitRetryAndTeardown ()
+  {
+    auto& d = dialog ();
+    d.rig_params_.hamlib_audio_tx = true;
+    d.recovery_.begin ();
+    d.recovery_.schedule (0);
+    d.recovery_.dispatch (1000);
+    d.rig_teardown_pending_ = true;
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    configuration_->stop_recovery ();
+    QCOMPARE (terminal.count (), 0);
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Stopped);
+    QVERIFY (!configuration_->transceiver_online ());
+    QVERIFY (!d.open_rig ());
+    configuration_->set_hamlib_receive_expected (true);
+    configuration_->pause_recovery (true);
+    configuration_->pause_recovery (false);
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Stopped);
+    QVERIFY (!d.recovery_timer_.isActive ());
+    configuration_->retry_recovery ();
+    QVERIFY (d.recovery_.active ());
+    QCOMPARE (d.recovery_.attempts (), 0);
+    QCOMPARE (d.recovery_.remaining (d.recovery_now ()), qint64 {-1});
+    configuration_->retry_recovery ();
+    QCOMPARE (d.recovery_.attempts (), 0);
+    d.rig_teardown_pending_ = false;
+    d.recovery_teardown_complete ();
+    auto const delay = d.recovery_.remaining (d.recovery_now ());
+    QVERIFY (delay > 0 && delay <= 1000);
+    QVERIFY (d.recovery_timer_.isActive ());
+    QVERIFY (d.recovery_parameters_ == d.rig_params_);
+    configuration_->transceiver_offline ();
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Inactive);
+  }
+
+  void unchangedSettingsPreserveStoppedRecovery ()
+  {
+    auto& d = dialog ();
+    d.rig_params_ = d.gather_rig_data ();
+    d.recovery_.begin ();
+    configuration_->stop_recovery ();
+    d.rig_changed_ = true;
+    d.have_rig_ = true;
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+    configuration_->pause_recovery (true);
+    ui ().CAT_port_combo_box->setEditText ("/dev/discarded");
+    d.reject ();
+    configuration_->pause_recovery (false);
+    QCOMPARE (starts.count (), 0);
+    QVERIFY (d.recovery_stopped_);
+    configuration_->pause_recovery (true);
+    d.accept ();
+    configuration_->pause_recovery (false);
+    QCOMPARE (starts.count (), 0);
+    QVERIFY (d.recovery_stopped_);
+  }
+
+  void timerOnlyRunsForManagedSessionsOrRecovery ()
+  {
+    auto& d = dialog ();
+    QVERIFY (!d.recovery_timer_.isActive ());
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.opened_rig_parameters_.hamlib_audio_rx = true;
+    d.update_recovery_timer ();
+    QVERIFY (d.recovery_timer_.isActive ());
+    QVERIFY (!d.recovery_established_);
+    configuration_->transceiver_offline ();
+    QVERIFY (!d.recovery_timer_.isActive ());
   }
 
   void staleNaudioSettingsDoNotChangeHamlibSelection_data ()

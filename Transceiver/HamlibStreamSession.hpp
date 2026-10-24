@@ -27,6 +27,12 @@ class HamlibStreamSession final
   Q_OBJECT
 
 public:
+  enum class FailureKind {Backend, Authentication, Watchdog, LocalConfiguration, LocalTx};
+  Q_ENUM (FailureKind)
+
+  static FailureKind backendFailureKind (int result);
+  static QString backendFailureMessage (int result, QString const& operation);
+
   class AudioTxBackend
   {
   public:
@@ -45,11 +51,50 @@ public:
                                  QObject * parent = nullptr);
   ~HamlibStreamSession () override;
 
+  void invalidate ();
+  bool isValid () const {return !invalid_.load ();}
+  void setTransmitting (bool on)
+  {
+    if (on)
+      {
+        if (!transmitting_.exchange (true)) resetRxWatchdog ();
+      }
+    else if (transmitting_.load ())
+      {
+        resetRxWatchdog ();
+        transmitting_ = false;
+      }
+  }
+  bool isTransmitting () const {return transmitting_.load ();}
+  void setRecoveryErrorsManaged (bool managed) {recovery_errors_managed_ = managed;}
+  bool recoveryErrorsManaged () const {return recovery_errors_managed_.load ();}
+  bool hasReceivedPcm () const {return received_pcm_.load ();}
+  bool watchdogFailureCurrent () const
+  {return rxExpected () && audio_rx_failed_watchdog_epoch_.load () == audio_rx_watchdog_epoch_.load ();}
+  qint64 rxProgress () const
+  {
+    auto const epoch = audio_rx_watchdog_epoch_.load ();
+    auto const progress = audio_rx_progress_ms_.load ();
+    return epoch == audio_rx_progress_epoch_.load ()
+      && epoch == audio_rx_watchdog_epoch_.load () ? progress : 0;
+  }
+  bool rxExpected () const
+  {return isValid () && audio_rx_delivery_requested_.load () && !transmitting_.load ();}
+  bool acceptsRecoveryFailure (quint64 generation, quint64 lifetime = 0) const
+  {
+    return isValid () && (lifetime ? lifetime == audio_rx_lifetime_.load ()
+      : !generation || generation == requested_audio_rx_generation_.load ());
+  }
+
+  Q_SIGNAL void recoveryFailure (FailureKind, QString operation, int result,
+                                 quint64 generation, quint64 lifetime, QString message) const;
+
   // With a fallback rate, prefer a native sample rate among both choices.
   quint64 requestAudioRx (int sampleRate, int channels, int bufferDurationMs,
                          int fallbackSampleRate = 0);
   void suspendAudioRx ();
   void stopAudioRx ();
+  void stopFailedAudioRx (quint64 generation, quint64 lifetime);
   void acknowledgeAudioRxPcm (quint64 generation);
 
   quint64 requestAudioTx (int sampleRate, int channels,
@@ -89,6 +134,7 @@ private:
   friend class TestHamlibAudioInput;
   friend class TestHamlibAudioOutput;
   friend class TestHamlibStreamSession;
+  friend class TestConfigurationRadio;
 
   struct OpenResult
   {
@@ -96,7 +142,38 @@ private:
     int conversions {0};
     QString capability_summary;
     QString error;
+    FailureKind kind {FailureKind::LocalConfiguration};
+    int result {0};
   };
+
+  struct RxWatchdog
+  {
+    bool update (qint64 now, quint64 currentEpoch, qint64 resetAt,
+                 bool expected, bool complete)
+    {
+      if (!expected) deadline = 0;
+      else if (!deadline || epoch != currentEpoch) deadline = resetAt + 8000;
+      epoch = currentEpoch;
+      if (expected && now >= deadline) return true;
+      if (expected && complete) deadline = now + 8000;
+      return false;
+    }
+    qint64 deadline {0};
+    quint64 epoch {0};
+  };
+
+  static qint64 monotonicMs ()
+  {
+    return std::chrono::duration_cast<std::chrono::milliseconds> (
+      std::chrono::steady_clock::now ().time_since_epoch ()).count ();
+  }
+  void resetRxWatchdog ()
+  {
+    audio_rx_progress_ms_ = 0;
+    audio_rx_reset_ms_ = monotonicMs ();
+    audio_rx_watchdog_epoch_.fetch_add (1);
+  }
+  void reportAudioRxOpenFailure (OpenResult const&);
 
   void attach (RIG * rig);
   void detach ();
@@ -111,22 +188,34 @@ private:
   OpenResult openAudioRxLocked ();
   bool closeAudioRxLocked (QString * error = nullptr,
                            quint64 * generation = nullptr);
-  void handleAudioRxFailure (quint64 lifetime, QString const& error);
+  void handleAudioRxFailure (quint64 lifetime, QString const& error,
+                             FailureKind = FailureKind::Backend,
+                             int result = 0, QString operation = QStringLiteral ("read"));
   void readAudioRx (RIG * rig, rig_stream_t * stream, quint64 lifetime,
                     int sampleRate, int channels, int conversions,
                     QString capabilitySummary);
 
   std::mutex lifecycle_mutex_;
+  std::atomic_bool invalid_ {false};
+  std::atomic_bool transmitting_ {false};
+  std::atomic_bool recovery_errors_managed_ {false};
+  std::atomic_bool received_pcm_ {false};
+  std::atomic<qint64> audio_rx_progress_ms_ {0};
+  std::atomic<quint64> audio_rx_progress_epoch_ {0};
+  std::atomic<qint64> audio_rx_reset_ms_ {0};
+  std::atomic<quint64> audio_rx_watchdog_epoch_ {0};
+  std::atomic<quint64> audio_rx_failed_watchdog_epoch_ {0};
   RIG * rig_ {nullptr};
   rig_stream_t * audio_rx_stream_ {nullptr};
-  quint64 audio_rx_lifetime_ {0};
+  quint64 next_audio_rx_lifetime_ {0};
+  std::atomic<quint64> audio_rx_lifetime_ {0};
   std::thread audio_rx_thread_;
   std::atomic_bool stop_audio_rx_ {false};
   std::atomic_bool audio_rx_delivery_requested_ {false};
   std::atomic<quint64> audio_rx_suspend_epoch_ {0};
   bool audio_rx_requested_ {false};
   quint64 next_audio_rx_generation_ {0};
-  quint64 requested_audio_rx_generation_ {0};
+  std::atomic<quint64> requested_audio_rx_generation_ {0};
   std::atomic<quint64> active_audio_rx_generation_ {0};
   int audio_rx_sample_rate_ {48000};
   int audio_rx_fallback_sample_rate_ {0};
@@ -165,5 +254,6 @@ private:
 };
 
 Q_DECLARE_METATYPE (std::shared_ptr<HamlibStreamSession>);
+Q_DECLARE_METATYPE (HamlibStreamSession::FailureKind);
 
 #endif

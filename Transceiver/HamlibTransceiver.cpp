@@ -302,6 +302,7 @@ public:
     , rig_ {rig_init (model_)}
     , stream_session_ {makeStreamSession ()}
     , ptt_only_ {false}
+    , managed_recovery_ {params.hamlib_audio_rx || params.hamlib_audio_tx}
     , back_ptt_port_ {TransceiverFactory::TX_audio_source_rear == params.audio_source}
     , one_VFO_ {false}
     , is_dummy_ {RIG_MODEL_DUMMY == model_}
@@ -338,6 +339,7 @@ public:
   std::shared_ptr<HamlibStreamSession> stream_session_;
 
   bool ptt_only_;               // we can use a dummy device for PTT
+  bool managed_recovery_ {false};
   bool back_ptt_port_;
   bool one_VFO_;
   bool is_dummy_;
@@ -418,14 +420,15 @@ void HamlibTransceiver::impl::error_check (int ret_code, QString const& doing) c
 {
   if (RIG_OK != ret_code)
     {
-      if (ret_code == -RIG_ESECURITY || ret_code == RIG_ESECURITY)
+      auto const message = HamlibStreamSession::backendFailureMessage (ret_code, doing);
+      if (managed_recovery_)
         {
-          throw error {tr ("Hamlib authentication failed while %1. Check the network "
-                           "username/password in Settings > Radio and the radio network settings.")
-                         .arg (doing)};
+          Q_EMIT stream_session_->recoveryFailure (
+            HamlibStreamSession::backendFailureKind (ret_code),
+            doing, ret_code, 0, 0, message);
         }
-      CAT_ERROR ("error: " << rigerror (ret_code));
-      throw error {tr ("Hamlib error: %1 while %2").arg (rigerror (ret_code)).arg (doing)};
+      CAT_ERROR ("error: " << message.toStdString ());
+      throw error {message};
     }
 }
 
@@ -667,6 +670,8 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
       m_->set_conf ("net_password", params.network_password.toUtf8 ().constData ());
     }
 
+  if (m_->managed_recovery_) m_->set_conf ("net_auto_reconnect", "0");
+
 #if !HAVE_HAMLIB_STREAM_API
   if (params.hamlib_audio_rx || params.hamlib_audio_tx)
       throw error {tr ("Hamlib network audio is unavailable in this build")};
@@ -749,6 +754,7 @@ void HamlibTransceiver::load_user_settings ()
 
 int HamlibTransceiver::do_start ()
 {
+  if (!m_->stream_session_->isValid ()) throw error {tr ("Rig connection was cancelled")};
   CAT_TRACE ("starting: " << rig_get_caps_cptr (m_->model_, RIG_CAPS_MFG_NAME_CPTR)
              << ": " << rig_get_caps_cptr (m_->model_, RIG_CAPS_MODEL_NAME_CPTR));
 
@@ -760,6 +766,8 @@ int HamlibTransceiver::do_start ()
 
   m_->error_check (rig_open (m_->rig_.data ()), tr ("opening connection to rig"));
   m_->rig_open_ = true;
+  if (!m_->stream_session_->isValid ()) throw error {tr ("Rig connection was cancelled")};
+  if (m_->managed_recovery_) do_ptt (false);
 
   // A rig receives wherever it transmits, so the transmit ranges are added.
   // Hamlib (4.7.2 in our builds) swaps the second caps lists in when the first
@@ -1011,6 +1019,7 @@ int HamlibTransceiver::do_start ()
 
   do_poll ();
 
+  if (!m_->stream_session_->isValid ()) throw error {tr ("Rig connection was cancelled")};
   m_->stream_session_->attach (m_->rig_.data ());
   CAT_TRACE ("finished start " << state () << " reversed=" << m_->vfo_roles_.reversed () << " resolution=" << resolution);
   return resolution;
@@ -1056,6 +1065,7 @@ bool HamlibTransceiver::frequency_readback_expected (RigFrequency::Path path, Fr
 
 void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
 {
+  if (!m_->stream_session_->isValid ()) return;
   CAT_TRACE ("f: " << f << " mode: " << m << " reversed: " << m_->vfo_roles_.reversed ());
 
   // only change when receiving or simplex or direct VFO addressing
@@ -1121,6 +1131,7 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
 
 void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore)
 {
+  if (tx && !m_->stream_session_->isValid ()) return;
   CAT_TRACE ("txf: " << tx << " reversed: " << m_->vfo_roles_.reversed ());
 
   if (WSJT_RIG_NONE_CAN_SPLIT || !m_->is_dummy_) // split is meaningless if you can't see it
@@ -1236,6 +1247,7 @@ void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore
 
 void HamlibTransceiver::do_mode (MODE mode)
 {
+  if (!m_->stream_session_->isValid ()) return;
   CAT_TRACE (mode);
 
   auto vfos = m_->get_vfos (state ().split (), state ().ptt () && state ().split ());
@@ -1437,6 +1449,9 @@ void HamlibTransceiver::do_poll ()
 void HamlibTransceiver::do_ptt (bool on)
 {
     CAT_TRACE ("PTT: " << on << " " << state () << " reversed=" << m_->vfo_roles_.reversed ());
+  if (on && !m_->stream_session_->isValid ())
+    throw error {tr ("Rig connection was cancelled")};
+  if (on) m_->stream_session_->setTransmitting (true);
   if (on)
     {
        if (ptt_port_configured (m_->rig_.data ()))
@@ -1459,12 +1474,14 @@ void HamlibTransceiver::do_ptt (bool on)
         }
     }
 
+  if (!on) m_->stream_session_->setTransmitting (false);
   update_PTT (on);
 }
 
 // pass in false if any post_action is needed for a rig -- don't know of any as of 2024-04-14
 void HamlibTransceiver::do_tune (bool on)
 {
+  if (on && !m_->stream_session_->isValid ()) return;
   CAT_TRACE ("Tune: " << on << " " << state ());
   if (on)
     {

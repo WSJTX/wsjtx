@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <memory>
 #include <limits>
 #include <utility>
 
 #include <QDateTime>
+#include <QDebug>
 #include <QElapsedTimer>
 #include <QStringList>
 
@@ -209,6 +211,8 @@ HamlibStreamSession::HamlibStreamSession (QObject * parent)
 #endif
 {
   qRegisterMetaType<AudioInputBlockTiming> ();
+  qRegisterMetaType<FailureKind> ("FailureKind");
+  qRegisterMetaType<FailureKind> ("HamlibStreamSession::FailureKind");
 }
 
 HamlibStreamSession::HamlibStreamSession (std::unique_ptr<AudioTxBackend> backend,
@@ -221,11 +225,41 @@ HamlibStreamSession::HamlibStreamSession (std::unique_ptr<AudioTxBackend> backen
 #endif
 {
   qRegisterMetaType<AudioInputBlockTiming> ();
+  qRegisterMetaType<FailureKind> ("FailureKind");
+  qRegisterMetaType<FailureKind> ("HamlibStreamSession::FailureKind");
 }
 
 HamlibStreamSession::~HamlibStreamSession ()
 {
   detach ();
+}
+
+void HamlibStreamSession::invalidate ()
+{
+  invalid_ = true;
+  stop_audio_rx_ = true;
+  audio_rx_delivery_requested_ = false;
+  active_audio_rx_generation_ = 0;
+  resetRxWatchdog ();
+  {
+    std::lock_guard<std::mutex> lock {audio_tx_mutex_};
+    stop_audio_tx_ = true;
+    audio_tx_ready_ = false;
+    audio_tx_queue_.clear ();
+    audio_tx_pending_bytes_ = 0;
+#ifdef Q_OS_WIN
+    audio_tx_wait_->cancel ();
+#endif
+  }
+  audio_tx_condition_.notify_all ();
+}
+
+void HamlibStreamSession::reportAudioRxOpenFailure (OpenResult const& result)
+{
+  if (result.error.isEmpty () || !isValid ()) return;
+  Q_EMIT recoveryFailure (result.kind, QStringLiteral ("open"), result.result,
+                          result.generation, 0, result.error);
+  Q_EMIT audioRxError (result.generation, result.error);
 }
 
 quint64 HamlibStreamSession::requestAudioRx (int sampleRate, int channels,
@@ -236,6 +270,7 @@ quint64 HamlibStreamSession::requestAudioRx (int sampleRate, int channels,
   quint64 generation {0};
   {
     std::lock_guard<std::mutex> lock {lifecycle_mutex_};
+    if (!isValid ()) return 0;
     audio_rx_requested_ = true;
     requested_audio_rx_generation_ = ++next_audio_rx_generation_;
     generation = requested_audio_rx_generation_;
@@ -248,28 +283,27 @@ quint64 HamlibStreamSession::requestAudioRx (int sampleRate, int channels,
     audio_rx_fallback_sample_rate_ = fallbackSampleRate;
     audio_rx_channels_ = channels;
     audio_rx_buffer_duration_ms_ = bufferDurationMs;
+    resetRxWatchdog ();
+    audio_rx_delivery_requested_ = isValid ();
     if (rig_ && !audio_rx_stream_)
       {
         result = openAudioRxLocked ();
       }
     else if (audio_rx_stream_)
       {
-        active_audio_rx_generation_ = requested_audio_rx_generation_;
+        active_audio_rx_generation_ = requested_audio_rx_generation_.load ();
       }
-    audio_rx_delivery_requested_ = true;
   }
 
-  if (!result.error.isEmpty ())
-    {
-      Q_EMIT audioRxError (result.generation, result.error);
-    }
-  return generation;
+  reportAudioRxOpenFailure (result);
+  return isValid () ? generation : 0;
 }
 
 void HamlibStreamSession::suspendAudioRx ()
 {
   audio_rx_delivery_requested_ = false;
   audio_rx_suspend_epoch_.fetch_add (1);
+  resetRxWatchdog ();
 }
 
 void HamlibStreamSession::acknowledgeAudioRxPcm (quint64 generation)
@@ -293,17 +327,30 @@ void HamlibStreamSession::stopAudioRx ()
   if (closed) Q_EMIT audioRxClosed (generation);
 }
 
+void HamlibStreamSession::stopFailedAudioRx (quint64 generation, quint64 lifetime)
+{
+  bool closed;
+  {
+    std::lock_guard<std::mutex> lock {lifecycle_mutex_};
+    if (!acceptsRecoveryFailure (generation, lifetime)) return;
+    closed = closeAudioRxLocked (nullptr, &generation);
+  }
+  if (closed) Q_EMIT audioRxClosed (generation);
+}
+
 void HamlibStreamSession::attach (RIG * rig)
 {
   OpenResult result;
   {
     std::lock_guard<std::mutex> lock {lifecycle_mutex_};
+    if (!isValid ()) return;
     if (rig_ == rig)
       {
         return;
       }
     closeAudioTxLocked ();
     closeAudioRxLocked ();
+    if (!isValid ()) return;
     rig_ = rig;
     if (rig_ && audio_rx_requested_)
       {
@@ -311,10 +358,7 @@ void HamlibStreamSession::attach (RIG * rig)
       }
   }
 
-  if (!result.error.isEmpty ())
-    {
-      Q_EMIT audioRxError (result.generation, result.error);
-    }
+  reportAudioRxOpenFailure (result);
 }
 
 void HamlibStreamSession::detach ()
@@ -336,7 +380,9 @@ quint64 HamlibStreamSession::requestAudioTx (int sampleRate, int channels,
                                              int bufferDurationMs)
 {
   std::lock_guard<std::mutex> lifecycle {lifecycle_mutex_};
+  if (!isValid ()) return 0;
   closeAudioTxLocked ();
+  if (!isValid ()) return 0;
   quint64 generation;
   {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
@@ -356,14 +402,14 @@ quint64 HamlibStreamSession::requestAudioTx (int sampleRate, int channels,
   }
   audio_tx_thread_ = std::thread {&HamlibStreamSession::feedAudioTx, this,
     generation, sampleRate, channels, std::max (20, std::min (100, bufferDurationMs))};
-  return generation;
+  return isValid () ? generation : 0;
 }
 
 qint64 HamlibStreamSession::writeAudioTx (quint64 generation,
                                           QByteArray const& pcm)
 {
   std::lock_guard<std::mutex> lock {audio_tx_mutex_};
-  if (!generation || generation != active_audio_tx_generation_
+  if (!isValid () || !generation || generation != active_audio_tx_generation_
       || stop_audio_tx_ || !audio_tx_ready_ || audio_tx_drain_requested_)
     return -1;
   if (pcm.size () > audio_tx_block_bytes_
@@ -379,7 +425,7 @@ qint64 HamlibStreamSession::writeAudioTx (quint64 generation,
 bool HamlibStreamSession::drainAudioTx (quint64 generation)
 {
   std::lock_guard<std::mutex> lock {audio_tx_mutex_};
-  if (!generation || generation != active_audio_tx_generation_
+  if (!isValid () || !generation || generation != active_audio_tx_generation_
       || stop_audio_tx_ || !audio_tx_ready_) return false;
   audio_tx_drain_requested_ = true;
   audio_tx_condition_.notify_one ();
@@ -446,7 +492,7 @@ void HamlibStreamSession::waitAudioTxUntil (
   std::unique_lock<std::mutex>& lock, std::chrono::steady_clock::time_point deadline)
 {
   using Clock = std::chrono::steady_clock;
-  while (!stop_audio_tx_ && Clock::now () < deadline)
+  while (!stop_audio_tx_ && isValid () && Clock::now () < deadline)
     {
 #ifdef Q_OS_WIN
       if (audio_tx_wait_->enabled)
@@ -469,7 +515,7 @@ void HamlibStreamSession::waitAudioTxUntil (
           audio_tx_wait_->enabled = false;
         }
 #endif
-      audio_tx_condition_.wait_until (lock, deadline, [&] {return stop_audio_tx_;});
+      audio_tx_condition_.wait_until (lock, deadline, [&] {return stop_audio_tx_ || !isValid ();});
     }
 }
 
@@ -494,11 +540,12 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
   using Milliseconds = std::chrono::milliseconds;
   int conversions {0};
   QString summary;
-  auto failure = openAudioTxLocked (sampleRate, channels, bufferDurationMs,
-                                    conversions, summary);
+  auto failure = isValid ()
+    ? openAudioTxLocked (sampleRate, channels, bufferDurationMs, conversions, summary)
+    : QString {};
   auto stopped = [&] {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
-    return stop_audio_tx_;
+    return stop_audio_tx_ || !isValid ();
   };
   if (failure.isEmpty () && !stopped ())
     {
@@ -519,9 +566,9 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
       {
         std::unique_lock<std::mutex> lock {audio_tx_mutex_};
         audio_tx_condition_.wait (lock, [&] {
-          return stop_audio_tx_ || !audio_tx_queue_.empty () || audio_tx_drain_requested_;
+          return stop_audio_tx_ || !isValid () || !audio_tx_queue_.empty () || audio_tx_drain_requested_;
         });
-        if (stop_audio_tx_) break;
+        if (stop_audio_tx_ || !isValid ()) break;
         if (!audio_tx_queue_.empty ())
           {
             block = std::move (audio_tx_queue_.front ());
@@ -557,7 +604,7 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
         nextBlock = audio_tx_epoch_ + std::chrono::seconds {scheduledFrames / sampleRate}
           + std::chrono::nanoseconds {1000000000LL * (scheduledFrames % sampleRate) / sampleRate};
         waitAudioTxUntil (lock, nextBlock);
-        if (stop_audio_tx_) break;
+        if (stop_audio_tx_ || !isValid ()) break;
       }
       auto const deadline = nextBlock + Milliseconds {40};
       if (Clock::now () >= deadline)
@@ -619,12 +666,12 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
       }
       Q_EMIT audioTxDrained (generation);
       std::unique_lock<std::mutex> lock {audio_tx_mutex_};
-      audio_tx_condition_.wait (lock, [&] {return stop_audio_tx_;});
+      audio_tx_condition_.wait (lock, [&] {return stop_audio_tx_ || !isValid ();});
     }
   bool aborted;
   {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
-    aborted = stop_audio_tx_;
+    aborted = stop_audio_tx_ || !isValid ();
     audio_tx_ready_ = false;
     audio_tx_queue_.clear ();
     audio_tx_pending_bytes_ = 0;
@@ -644,7 +691,7 @@ HamlibStreamSession::OpenResult HamlibStreamSession::openAudioRxLocked ()
 {
   OpenResult result;
   result.generation = requested_audio_rx_generation_;
-  if (!rig_ || audio_rx_stream_)
+  if (!isValid () || !rig_ || audio_rx_stream_)
     {
       return result;
     }
@@ -654,8 +701,9 @@ HamlibStreamSession::OpenResult HamlibStreamSession::openAudioRxLocked ()
   auto const count = rig_stream_caps_count (rig_);
   if (count < 0)
     {
-      result.error = tr ("Hamlib could not enumerate RX stream capabilities: %1")
-        .arg (QString::fromLocal8Bit (rigerror (count)));
+      result.error = backendFailureMessage (count, tr ("enumerating RX stream capabilities"));
+      result.result = count;
+      result.kind = backendFailureKind (count);
       return result;
     }
   int selectedRate {0};
@@ -723,18 +771,26 @@ HamlibStreamSession::OpenResult HamlibStreamSession::openAudioRxLocked ()
   auto const rc = rig_stream_open (rig_, config.get (), &stream);
   if (RIG_OK != rc)
     {
-      result.error = tr ("Hamlib could not open the RX audio stream: %1")
-        .arg (QString::fromLocal8Bit (rigerror (rc)));
+      result.error = backendFailureMessage (rc, tr ("opening the RX audio stream"));
+      result.result = rc;
+      result.kind = backendFailureKind (rc);
+      return result;
+    }
+
+  if (!isValid ())
+    {
+      rig_stream_close (rig_, stream);
       return result;
     }
 
   audio_rx_stream_ = stream;
-  ++audio_rx_lifetime_;
-  active_audio_rx_generation_ = requested_audio_rx_generation_;
+  audio_rx_lifetime_ = ++next_audio_rx_lifetime_;
+  active_audio_rx_generation_ = requested_audio_rx_generation_.load ();
   stop_audio_rx_ = false;
+  resetRxWatchdog ();
   result.conversions = rig_stream_get_conversions (stream);
   audio_rx_thread_ = std::thread {
-    &HamlibStreamSession::readAudioRx, this, rig_, stream, audio_rx_lifetime_,
+    &HamlibStreamSession::readAudioRx, this, rig_, stream, audio_rx_lifetime_.load (),
     selectedRate, audio_rx_channels_, result.conversions,
     result.capability_summary};
   return result;
@@ -750,6 +806,8 @@ bool HamlibStreamSession::closeAudioRxLocked (QString * error,
 
   stop_audio_rx_ = true;
   audio_rx_delivery_requested_ = false;
+  audio_rx_lifetime_ = 0;
+  resetRxWatchdog ();
   if (generation) *generation = active_audio_rx_generation_.load ();
   if (audio_rx_thread_.joinable ()) audio_rx_thread_.join ();
   auto * stream = audio_rx_stream_;
@@ -758,10 +816,12 @@ bool HamlibStreamSession::closeAudioRxLocked (QString * error,
     {
       RigApiLock const rig_lock {rig_};
       auto const rc = rig_stream_close (rig_, stream);
-      if (RIG_OK != rc && error)
+      if (RIG_OK != rc)
         {
-          *error = tr ("Hamlib could not close the RX audio stream cleanly: %1")
+          auto const message = tr ("Hamlib could not close the RX audio stream cleanly: %1")
             .arg (QString::fromLocal8Bit (rigerror (rc)));
+          qWarning ().noquote () << message;
+          if (error) *error = message;
         }
     }
   active_audio_rx_generation_ = 0;
@@ -769,17 +829,27 @@ bool HamlibStreamSession::closeAudioRxLocked (QString * error,
 }
 
 void HamlibStreamSession::handleAudioRxFailure (quint64 lifetime,
-                                                QString const& failure)
+                                                QString const& failure,
+                                                FailureKind kind, int result,
+                                                QString operation)
 {
+  if (recoveryErrorsManaged ())
+    {
+      if (!isValid () || !lifetime || lifetime != audio_rx_lifetime_.load ()) return;
+      Q_EMIT recoveryFailure (kind, operation, result,
+                              requested_audio_rx_generation_.load (), lifetime, failure);
+      return;
+    }
   QString close_error;
   bool closed {false};
   quint64 generation {0};
   {
     std::lock_guard<std::mutex> lock {lifecycle_mutex_};
     // Stream addresses can be reused before a queued failure is handled.
-    if (!audio_rx_stream_ || lifetime != audio_rx_lifetime_) return;
+    if (!isValid () || !audio_rx_stream_ || lifetime != audio_rx_lifetime_) return;
     closed = closeAudioRxLocked (&close_error, &generation);
   }
+  Q_EMIT recoveryFailure (kind, operation, result, generation, lifetime, failure);
   Q_EMIT audioRxError (generation, failure);
   if (!close_error.isEmpty ()) Q_EMIT audioRxError (generation, close_error);
   if (closed) Q_EMIT audioRxClosed (generation);
@@ -798,6 +868,22 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
   quint64 announced_generation {0};
   quint64 observed_suspend_epoch {0};
   QString failure;
+  FailureKind failure_kind {FailureKind::Backend};
+  int failure_result {0};
+  QString failure_operation {QStringLiteral ("read")};
+  RxWatchdog watchdog;
+  quint64 reported_watchdog_epoch {0};
+  auto reportWatchdog = [&] (quint64 epoch) {
+    if (reported_watchdog_epoch == epoch) return;
+    reported_watchdog_epoch = epoch;
+    QMetaObject::invokeMethod (this, [this, lifetime, epoch] {
+      if (epoch != audio_rx_watchdog_epoch_.load () || !rxExpected ()) return;
+      audio_rx_failed_watchdog_epoch_ = epoch;
+      handleAudioRxFailure (lifetime,
+        tr ("Hamlib RX audio delivered no complete PCM frames for eight seconds."),
+        FailureKind::Watchdog, -RIG_ETIMEOUT, QStringLiteral ("watchdog"));
+    }, Qt::QueuedConnection);
+  };
   quint64 handoff_generation {0};
   quint32 handoff_dropped_frames {0};
   quint32 handoff_local_frames {0};
@@ -840,10 +926,10 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
 
   auto publishOpened = [&] {
     auto const suspend_epoch = audio_rx_suspend_epoch_.load ();
-    if (!audio_rx_delivery_requested_
+    if (!isValid () || !audio_rx_delivery_requested_
         || suspend_epoch != observed_suspend_epoch) return quint64 {0};
     auto const generation = active_audio_rx_generation_.load ();
-    if (!audio_rx_delivery_requested_
+    if (!isValid () || !audio_rx_delivery_requested_
         || suspend_epoch != audio_rx_suspend_epoch_.load ()
         || generation != active_audio_rx_generation_.load ()) return quint64 {0};
     if (generation != announced_generation)
@@ -855,8 +941,12 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
     return generation;
   };
 
-  while (!stop_audio_rx_)
+  while (!stop_audio_rx_ && isValid ())
     {
+      auto const watchdog_epoch = audio_rx_watchdog_epoch_.load ();
+      if (watchdog.update (monotonicMs (), watchdog_epoch,
+                           audio_rx_reset_ms_.load (), rxExpected (), false))
+        reportWatchdog (watchdog_epoch);
       publishOpened ();
       auto const read_suspend_epoch = audio_rx_suspend_epoch_.load ();
       auto const read_generation = active_audio_rx_generation_.load ();
@@ -888,12 +978,13 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
           observation_epoch_ns = observation_ns;
           pending_clock_step = true;
         }
-      if (stop_audio_rx_) break;
+      if (stop_audio_rx_ || !isValid ()) break;
 
       if (RIG_OK != rc && -RIG_ETIMEOUT != rc)
         {
-          failure = tr ("Hamlib RX audio read failed: %1")
-            .arg (QString::fromLocal8Bit (rigerror (rc)));
+          failure = backendFailureMessage (rc, tr ("reading RX audio"));
+          failure_result = rc;
+          failure_kind = backendFailureKind (rc);
           break;
         }
       if (RIG_OK == rc
@@ -901,7 +992,23 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
         {
           failure = tr ("Hamlib RX audio returned %1 bytes, which is not a complete PCM frame.")
             .arg (bytes_read);
+          failure_kind = FailureKind::LocalConfiguration;
+          failure_result = -RIG_EINVAL;
           break;
+        }
+      auto const complete = RIG_OK == rc && bytes_read;
+      auto const current_watchdog_epoch = audio_rx_watchdog_epoch_.load ();
+      auto const expected = rxExpected ();
+      auto const complete_current = complete && current_watchdog_epoch == watchdog_epoch;
+      auto const now = monotonicMs ();
+      if (watchdog.update (now, current_watchdog_epoch, audio_rx_reset_ms_.load (),
+                           expected, complete_current))
+        reportWatchdog (current_watchdog_epoch);
+      if (expected && complete_current)
+        {
+          audio_rx_progress_ms_ = now;
+          audio_rx_progress_epoch_ = watchdog_epoch;
+          received_pcm_ = true;
         }
       AudioInputBlockTiming timing;
       if (RIG_OK == rc && bytes_read)
@@ -1040,8 +1147,9 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
   if (!failure.isEmpty ())
     {
       QMetaObject::invokeMethod (
-        this, [this, lifetime, failure] {
-          handleAudioRxFailure (lifetime, failure);
+        this, [this, lifetime, failure, failure_kind, failure_result, failure_operation] {
+          handleAudioRxFailure (lifetime, failure, failure_kind,
+                                 failure_result, failure_operation);
         }, Qt::QueuedConnection);
     }
 }

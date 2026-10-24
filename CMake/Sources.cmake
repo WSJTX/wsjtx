@@ -60,6 +60,7 @@ set (wsjt_qt_CXXSRCS
   Transceiver/HamlibMode.cpp
   Transceiver/HamlibStreamSession.hpp
   Transceiver/HamlibTransceiver.cpp
+  Transceiver/HamlibStreamSessionFailure.cpp
   Transceiver/TCITransceiver.cpp
   Transceiver/HRDMessage.cpp
   Transceiver/HRDTransceiver.cpp

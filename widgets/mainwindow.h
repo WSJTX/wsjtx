@@ -680,6 +680,7 @@ private slots:
   void handleRadioModeControl (bool yielded, bool ready);
   void handle_transceiver_closing (bool failed);
   void handle_transceiver_failure (QString const& reason);
+  void stop_transmit_on_rig_failure (QString const& reason);
   void handle_leavingSettings();
   void on_actionAstronomical_data_toggled (bool);
   void on_actionQSYMessage_Creator_triggered();
@@ -1844,7 +1845,7 @@ private:
   void updateReferenceSpectrumCountdown();
   bool shortList(QString callsign) const;
   void transmit (double snr = 99.);
-  void rigFailure (QString const& reason);
+  void rigFailure (QString const& reason, bool show_reason = false);
   void pskSetLocal (QString const& rx_band);
   void pskPost(DecodedText const& decodedtext);
   void pskPost(DecodedText const& decodedtext,

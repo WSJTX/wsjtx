@@ -182,6 +182,7 @@
 #include <QLocale>
 #include <QThread>
 #include <QTimer>
+#include <QPointer>
 #include <QStandardPaths>
 #include <QOperatingSystemVersion>
 #include <QFont>
@@ -231,6 +232,7 @@
 #include "Transceiver/TransceiverFactory.hpp"
 #include "Transceiver/Transceiver.hpp"
 #include "Transceiver/HamlibStreamSession.hpp"
+#include "Transceiver/DirectHamlibRecovery.hpp"
 
 #include <hamlib/rig.h>
 #include "models/Bands.hpp"
@@ -838,7 +840,20 @@ private:
   void set_test_ptt_state (TestPttState, QString const& status = {});
   void finish_test_ptt_preparation ();
   void stop_test_ptt ();
-  bool open_rig (bool force = false);
+  bool open_rig (bool force = false, TransceiverFactory::ParameterPack const * parameters = nullptr);
+  void cancel_recovery (bool close = true);
+  void recover (QString const&);
+  void recovery_terminal (QString const&);
+  void recovery_teardown_complete ();
+  void recovery_tick ();
+  bool recovery_session_proven () const;
+  bool recovery_session_ready () const;
+  void recovery_publish ();
+  void update_recovery_timer ();
+  void handle_recovery_failure (HamlibStreamSession::FailureKind, QString const& operation,
+                               int result, quint64 stream_generation,
+                               quint64 stream_lifetime, QString const& message);
+  static qint64 recovery_now ();
   bool rig_restart_required (TransceiverFactory::ParameterPack const&, bool) const;
   bool tx_inhibit_blocks_rig_restart (TransceiverFactory::ParameterPack const&, bool) const;
   void warn_tx_inhibit_restart_blocked ();
@@ -1035,6 +1050,30 @@ private:
   QString network_credentials_endpoint_;
   bool remember_network_password_ {false};
   QList<QMetaObject::Connection> rig_connections_;
+  QPointer<Transceiver> rig_instance_;
+  bool rig_teardown_pending_ {false};
+  quint64 rig_instance_generation_ {0};
+  quint64 teardown_generation_ {0};
+  qint64 teardown_started_ {0};
+  bool teardown_reported_ {false};
+  quint64 rig_generation_ {0};
+  DirectHamlibRecovery recovery_;
+  QTimer recovery_timer_;
+  TransceiverFactory::ParameterPack recovery_parameters_;
+  TransceiverFactory::ParameterPack opened_rig_parameters_;
+  TransceiverFactory::ParameterPack pending_rig_parameters_;
+  bool pending_rig_open_ {false};
+  bool recovery_cat_online_ {false};
+  bool recovery_established_ {false};
+  bool recovery_stopped_ {false};
+  bool recovery_ready_ {false};
+  RecoveryStatus recovery_status_ {RecoveryStatus::Inactive};
+  QString recovery_status_text_;
+  bool recovery_rx_requested_ {false};
+  bool recovery_manual_replacement_ {false};
+  bool recovery_qualification_suspended_ {false};
+  QString recovery_reason_;
+  QString recovery_terminal_reason_;
 
   QScopedPointer<Ui::configuration_dialog> ui_;
   QList<SettingsFocusPage> settings_focus_pages_;
@@ -1724,7 +1763,47 @@ bool Configuration::is_tci () const
 bool Configuration::transceiver_online ()
 {
   LOG_TRACE (m_->cached_rig_state_);
+  if (m_->recovery_stopped_) return false;
+  if (recovery_active ()) return m_->rig_active_;
   return m_->have_rig ();
+}
+
+bool Configuration::recovery_active () const
+{
+  return m_->recovery_.active () || !m_->recovery_terminal_reason_.isEmpty ();
+}
+
+void Configuration::pause_recovery (bool on)
+{
+  m_->recovery_.pause (on, m_->recovery_now ());
+  if (!on) m_->recovery_qualification_suspended_ = false;
+  if (!on && !m_->recovery_terminal_reason_.isEmpty ())
+    {
+      auto const reason = m_->recovery_terminal_reason_;
+      Q_EMIT recovery_failed (reason);
+      m_->recovery_terminal_reason_.clear ();
+    }
+  m_->recovery_publish ();
+}
+
+void Configuration::stop_recovery ()
+{
+  if (!m_->recovery_.active () || m_->recovery_ready_ || m_->recovery_session_ready ()) return;
+  m_->cancel_recovery ();
+  m_->recovery_stopped_ = true;
+  m_->recovery_publish ();
+}
+
+void Configuration::retry_recovery ()
+{
+  if (!m_->recovery_stopped_) return;
+  m_->recovery_stopped_ = false;
+  m_->recover (tr ("Radio recovery requested."));
+}
+
+void Configuration::set_hamlib_receive_expected (bool on)
+{
+  m_->recovery_rx_requested_ = on;
 }
 
 int Configuration::transceiver_resolution () const
@@ -1735,6 +1814,7 @@ int Configuration::transceiver_resolution () const
 void Configuration::transceiver_offline ()
 {
   LOG_TRACE (m_->cached_rig_state_);
+  m_->cancel_recovery (false);
   m_->close_rig ();
 }
 
@@ -3637,6 +3717,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
 
   transceiver_thread_ = new QThread {this};
   transceiver_thread_->start ();
+  recovery_timer_.setInterval (100);
+  connect (&recovery_timer_, &QTimer::timeout, this, &Configuration::impl::recovery_tick);
 
   ui_->eqsluser_edit->setText (eqsl_username_);
   ui_->eqslpasswd_edit->setText (eqsl_passwd_);
@@ -3651,6 +3733,11 @@ Configuration::impl::~impl ()
   disconnect (&hamlib_download_, nullptr, this, nullptr);
   hamlib_download_.abort ();
 #endif
+
+  recovery_timer_.stop ();
+  recovery_.cancel ();
+  pending_rig_open_ = false;
+  if (hamlib_stream_session_) hamlib_stream_session_->invalidate ();
   {
     PerformanceTrace::Phase transceiver_thread {"transceiver_thread.shutdown"};
     transceiver_thread_->quit ();
@@ -5196,6 +5283,8 @@ int Configuration::impl::exec ()
   next_macros_.setStringList (macros_.stringList ());
 
   have_rig_ = rig_active_;	// record that we started with a rig open
+  if (recovery_.active ()) have_rig_ = true;
+  recovery_manual_replacement_ = false;
   rig_changed_ = false;
 
   // pick up USB serial adapters plugged in since the dialog was last shown
@@ -5295,7 +5384,8 @@ void Configuration::impl::accept ()
           warn_tx_inhibit_restart_blocked ();
           return;
         }
-      // Keep Settings open if the changed rig parameters cannot be applied.
+      recovery_qualification_suspended_ = true;
+      cancel_recovery ();
       if (!open_rig ()) return;
     }
 
@@ -5737,7 +5827,8 @@ void Configuration::impl::reject ()
 
   // check if the Transceiver instance changed, in which case we need
   // to re open any prior Transceiver type
-  if (rig_changed_)
+  if (!recovery_.active () && !recovery_stopped_
+      && (rig_changed_ || recovery_manual_replacement_))
     {
       if (have_rig_)
         {
@@ -6456,6 +6547,9 @@ void Configuration::impl::on_test_CAT_push_button_clicked ()
       return;
     }
 
+  recovery_manual_replacement_ = recovery_manual_replacement_ || recovery_.active () || recovery_stopped_;
+  recovery_qualification_suspended_ = true;
+  cancel_recovery ();
   set_cat_test_state (Theme::State::Normal);
   if (open_rig (true))
     {
@@ -7876,6 +7970,168 @@ bool Configuration::impl::can_control_rig (char const * command) const
   return false;
 }
 
+qint64 Configuration::impl::recovery_now ()
+{
+  return std::chrono::duration_cast<std::chrono::milliseconds> (
+    std::chrono::steady_clock::now ().time_since_epoch ()).count ();
+}
+
+void Configuration::impl::cancel_recovery (bool close)
+{
+  auto const was_active = recovery_.active ();
+  recovery_.cancel ();
+  recovery_terminal_reason_.clear ();
+  pending_rig_open_ = false;
+  recovery_established_ = false;
+  recovery_stopped_ = false;
+  recovery_ready_ = false;
+  if (close && was_active) close_rig ();
+  recovery_publish ();
+  update_recovery_timer ();
+}
+
+void Configuration::impl::recovery_publish ()
+{
+  RecoveryStatus status {RecoveryStatus::Inactive};
+  QString text;
+  if (recovery_stopped_)
+    {
+      status = RecoveryStatus::Stopped;
+      text = tr ("Radio offline");
+    }
+  else if (recovery_.active ())
+    {
+      if (recovery_ready_)
+        {
+          status = RecoveryStatus::Reconnected;
+          text = tr ("Radio reconnected");
+        }
+      else
+        {
+          status = recovery_.paused () ? RecoveryStatus::Paused : RecoveryStatus::Recovering;
+          text = (recovery_.paused ()
+            ? tr ("Radio recovery paused — attempt %1 of %2")
+            : tr ("Recovering radio — attempt %1 of %2"))
+            .arg (recovery_.attempts ()).arg (DirectHamlibRecovery::maximumAttempts);
+          if (rig_teardown_pending_ && teardown_reported_) text = tr ("Radio recovery is waiting for backend shutdown");
+        }
+    }
+  if (status == recovery_status_ && text == recovery_status_text_) return;
+  recovery_status_ = status;
+  recovery_status_text_ = text;
+  Q_EMIT self_->recovery_status (text, status);
+}
+
+void Configuration::impl::recover (QString const& reason)
+{
+  if (!recovery_.active ())
+    {
+      recovery_parameters_ = rig_params_;
+      recovery_.begin ();
+      Q_EMIT self_->recovery_started (reason);
+    }
+  recovery_reason_ = reason;
+  recovery_ready_ = false;
+  close_rig (true);
+  update_recovery_timer ();
+  recovery_publish ();
+  if (!rig_teardown_pending_) recovery_teardown_complete ();
+}
+
+void Configuration::impl::recovery_terminal (QString const& reason)
+{
+  auto const was_active = recovery_.active ();
+  recovery_.cancel ();
+  recovery_established_ = false;
+  pending_rig_open_ = false;
+  recovery_terminal_reason_ = reason;
+  if (!was_active) Q_EMIT self_->recovery_started (reason);
+  close_rig (true);
+  recovery_publish ();
+  if (!recovery_.paused ())
+    {
+      Q_EMIT self_->recovery_failed (reason);
+      recovery_terminal_reason_.clear ();
+    }
+}
+
+void Configuration::impl::recovery_teardown_complete ()
+{
+  if (pending_rig_open_)
+    {
+      auto const parameters = pending_rig_parameters_;
+      pending_rig_open_ = false;
+      open_rig (true, &parameters);
+    }
+  else if (recovery_.active () && !recovery_.schedule (recovery_now ()))
+    {
+      recovery_terminal (tr ("Radio recovery exhausted after %1 attempts.\n%2")
+        .arg (DirectHamlibRecovery::maximumAttempts).arg (recovery_reason_));
+    }
+}
+
+bool Configuration::impl::recovery_session_proven () const
+{
+  return !recovery_qualification_suspended_ && hamlib_stream_session_ && recovery_cat_online_
+    && (opened_rig_parameters_.hamlib_audio_rx || opened_rig_parameters_.hamlib_audio_tx)
+    && (!(opened_rig_parameters_.hamlib_audio_rx && recovery_rx_requested_
+          && !hamlib_stream_session_->isTransmitting ())
+        || hamlib_stream_session_->hasReceivedPcm ());
+}
+
+bool Configuration::impl::recovery_session_ready () const
+{
+  if (!hamlib_stream_session_ || !hamlib_stream_session_->isValid () || !recovery_cat_online_)
+    return false;
+  if (!(opened_rig_parameters_.hamlib_audio_rx || opened_rig_parameters_.hamlib_audio_tx))
+    return false;
+  if (!opened_rig_parameters_.hamlib_audio_rx || !recovery_rx_requested_
+      || hamlib_stream_session_->isTransmitting ()) return true;
+  auto const progress = hamlib_stream_session_->rxProgress ();
+  return progress > 0 && recovery_now () - progress < 8000;
+}
+
+void Configuration::impl::update_recovery_timer ()
+{
+  bool const needed = recovery_.active () || (hamlib_stream_session_
+    && (opened_rig_parameters_.hamlib_audio_rx || opened_rig_parameters_.hamlib_audio_tx));
+  if (needed && !recovery_timer_.isActive ()) recovery_timer_.start ();
+  else if (!needed) recovery_timer_.stop ();
+}
+
+void Configuration::impl::recovery_tick ()
+{
+  auto const now = recovery_now ();
+  if (!recovery_qualification_suspended_ && hamlib_stream_session_ && recovery_cat_online_
+      && (opened_rig_parameters_.hamlib_audio_rx || opened_rig_parameters_.hamlib_audio_tx))
+    {
+      bool const healthy = recovery_session_ready ();
+      if (healthy && !recovery_ready_ && recovery_.active ())
+        LOG_INFO ("Direct Hamlib reception ready: rig=" << rig_instance_generation_
+          << " pcm_progress_ms=" << hamlib_stream_session_->rxProgress ());
+      recovery_ready_ = healthy;
+      if (healthy) recovery_established_ = true;
+      if (recovery_.active () && recovery_.healthy (healthy, now))
+        {
+          recovery_.cancel ();
+        }
+    }
+  else recovery_.healthy (false, now);
+  if (rig_teardown_pending_ && recovery_.active () && !teardown_reported_
+      && now - teardown_started_ >= 30000)
+    {
+      teardown_reported_ = true;
+      LOG_ERROR ("Direct Hamlib recovery is blocked waiting for backend teardown");
+    }
+  if (!rig_teardown_pending_ && recovery_.dispatch (now))
+    {
+      recovery_publish ();
+      open_rig (true, &recovery_parameters_);
+    }
+  recovery_publish ();
+  update_recovery_timer ();
+}
+
 void Configuration::impl::mark_rig_offline ()
 {
   cached_rig_state_.online (false);
@@ -7916,11 +8172,46 @@ QString Configuration::impl::summarize_transceiver_failure (QString const& reaso
   return summary;
 }
 
-bool Configuration::impl::open_rig (bool force)
+void Configuration::impl::handle_recovery_failure (HamlibStreamSession::FailureKind kind,
+    QString const& operation, int result, quint64 stream_generation,
+    quint64 stream_lifetime, QString const& message)
 {
+  auto const session = hamlib_stream_session_.get ();
+  if (!session) return;
+  if (!session->acceptsRecoveryFailure (stream_generation, stream_lifetime)) return;
+  if (kind == HamlibStreamSession::FailureKind::Watchdog
+      && (!recovery_rx_requested_ || !session->watchdogFailureCurrent ())) return;
+  LOG_ERROR ("Direct Hamlib " << operation << " result=" << result << ": " << message);
+  if (kind == HamlibStreamSession::FailureKind::LocalTx) return;
+  recovery_established_ = recovery_established_ || recovery_session_proven ();
+  if (!recovery_.active () && !recovery_established_)
+    {
+      if (stream_generation)
+        {
+          auto const failed_session = hamlib_stream_session_;
+          QMetaObject::invokeMethod (rig_instance_,
+            [failed_session, stream_generation, stream_lifetime] {
+              failed_session->stopFailedAudioRx (stream_generation, stream_lifetime);
+            }, Qt::QueuedConnection);
+          Q_EMIT self_->hamlib_audio_error (message);
+        }
+      return;
+    }
+  if (kind == HamlibStreamSession::FailureKind::Authentication
+      || kind == HamlibStreamSession::FailureKind::LocalConfiguration)
+    {
+      recovery_terminal (message);
+      return;
+    }
+  recover (message);
+}
+
+bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPack const * parameters)
+{
+  if (recovery_stopped_) return false;
   auto result = false;
 
-  auto const rig_data = gather_rig_data ();
+  auto const rig_data = parameters ? *parameters : gather_rig_data ();
   if (tx_inhibit_blocks_rig_restart (rig_data, force))
     {
       LOG_INFO ("refusing to restart the rig while TX inhibit is active");
@@ -7943,6 +8234,12 @@ bool Configuration::impl::open_rig (bool force)
               Q_EMIT self_->footswitch_port_needed ();
             }
           close_rig ();
+          if (rig_teardown_pending_)
+            {
+              pending_rig_parameters_ = rig_data;
+              pending_rig_open_ = true;
+              return true;
+            }
           frequency_adapter_.default_projection (
             {0, calibration_.intercept, calibration_.slope_ppm, !frequency_calibration_disabled_});
 
@@ -7954,9 +8251,27 @@ bool Configuration::impl::open_rig (bool force)
           std::shared_ptr<HamlibStreamSession> stream_session;
           auto rig = transceiver_factory_.create (
             rig_data, transceiver_thread_, &stream_session);
+          auto const generation = ++rig_generation_;
+          rig_instance_generation_ = generation;
+          opened_rig_parameters_ = rig_data;
+          rig_instance_ = rig.get ();
+          recovery_cat_online_ = false;
           if ((rig_data.hamlib_audio_rx || rig_data.hamlib_audio_tx) && !stream_session)
             throw std::runtime_error {"Selected radio does not support Hamlib network audio"};
           hamlib_stream_session_ = std::move (stream_session);
+          if (hamlib_stream_session_ && (rig_data.hamlib_audio_rx || rig_data.hamlib_audio_tx))
+            {
+              auto const session = hamlib_stream_session_.get ();
+              session->setRecoveryErrorsManaged (true);
+              rig_connections_ << connect (session, &HamlibStreamSession::recoveryFailure,
+                this, [this, generation, session] (HamlibStreamSession::FailureKind kind,
+                    QString operation, int result, quint64 stream_generation,
+                    quint64 stream_lifetime, QString message) {
+                  if (generation != rig_generation_ || session != hamlib_stream_session_.get ()) return;
+                  handle_recovery_failure (kind, operation, result,
+                    stream_generation, stream_lifetime, message);
+                }, Qt::QueuedConnection);
+            }
           Q_EMIT self_->hamlib_stream_session_changed (
             hamlib_stream_session_);
           cached_rig_state_ = Transceiver::TransceiverState {};
@@ -7984,6 +8299,7 @@ bool Configuration::impl::open_rig (bool force)
           //
           // these connections cross the thread boundary
           rig_connections_ << connect (rig.get (), &Transceiver::resolution, this, [=] (int resolution) {
+              if (generation != rig_generation_) return;
               rig_resolution_ = resolution;
               frequency_adapter_.resolution (FrequencyAdapter::resolution_hz (resolution));
             });
@@ -8004,26 +8320,26 @@ bool Configuration::impl::open_rig (bool force)
           rig_connections_ << connect (rig.get (), &Transceiver::jtty_enqueue_failed, self_, &Configuration::transceiver_jtty_enqueue_failed);
           auto const frequency_generation = frequency_adapter_.generation ();
           rig_connections_ << connect (rig.get (), &Transceiver::mode_status, this,
-            [this, frequency_generation] (Transceiver::ModeStatus const& status, unsigned sequence) {
-              if (frequency_generation == frequency_adapter_.generation ()) handle_mode_status (status, sequence);
+            [this, frequency_generation, generation] (Transceiver::ModeStatus const& status, unsigned sequence) {
+              if (generation == rig_generation_ && frequency_generation == frequency_adapter_.generation ()) handle_mode_status (status, sequence);
             });
           rig_connections_ << connect (rig.get (), &Transceiver::update, this,
-            [this, frequency_generation] (TransceiverState const& state, unsigned sequence) {
-              if (frequency_generation == frequency_adapter_.generation ()) handle_transceiver_update (state, sequence);
+            [this, frequency_generation, generation] (TransceiverState const& state, unsigned sequence) {
+              if (generation == rig_generation_ && frequency_generation == frequency_adapter_.generation ()) handle_transceiver_update (state, sequence);
             });
           rig_connections_ << connect (rig.get (), &Transceiver::frequency_result, this,
-            [this, frequency_generation] (RigFrequency::Result const& result) {
-              if (frequency_generation == frequency_adapter_.generation ()) handle_frequency_result (result);
+            [this, frequency_generation, generation] (RigFrequency::Result const& result) {
+              if (generation == rig_generation_ && frequency_generation == frequency_adapter_.generation ()) handle_frequency_result (result);
             });
           rig_connections_ << connect (rig.get (), &Transceiver::frequency_observation, this,
-            [this, frequency_generation] (RigFrequency::Evidence evidence) {
-              if (frequency_generation != frequency_adapter_.generation ()) return;
+            [this, frequency_generation, generation] (RigFrequency::Evidence evidence) {
+              if (generation != rig_generation_ || frequency_generation != frequency_adapter_.generation ()) return;
               if (!evidence.generation && !evidence.operation) evidence.generation = frequency_generation;
               handle_frequency_observation (evidence);
             });
           rig_connections_ << connect (rig.get (), &Transceiver::failure, this,
-            [this, frequency_generation] (QString const& reason) {
-              if (frequency_generation == frequency_adapter_.generation ()) handle_transceiver_failure (reason);
+            [this, frequency_generation, generation] (QString const& reason) {
+              if (generation == rig_generation_ && frequency_generation == frequency_adapter_.generation ()) handle_transceiver_failure (reason);
             });
           if (auto inhibit = qobject_cast<TxInhibitTransceiver *> (rig.get ()))
             {
@@ -8059,6 +8375,11 @@ bool Configuration::impl::open_rig (bool force)
           rig_connections_ << connect (this, &Configuration::impl::stop_transceiver, rig.get (), &Transceiver::stop);
 
           auto p = rig.release ();	// take ownership
+          connect (p, &QObject::destroyed, this, [this, generation] {
+              if (!rig_teardown_pending_ || teardown_generation_ != generation) return;
+              rig_teardown_pending_ = false;
+              recovery_teardown_complete ();
+            }, Qt::QueuedConnection);
 
           // schedule destruction on thread quit
           connect (transceiver_thread_, &QThread::finished, p, &QObject::deleteLater);
@@ -8076,13 +8397,15 @@ bool Configuration::impl::open_rig (bool force)
           set_cat_test_state (Theme::State::Normal);
           opened_rig_params_ = rig_data;
           rig_active_ = true;
+          update_recovery_timer ();
           LOG_TRACE ("emitting startup_transceiver");
           Q_EMIT start_transceiver (++transceiver_command_number_); // start rig on its thread
           result = true;
         }
       catch (std::exception const& e)
         {
-          handle_transceiver_failure (e.what ());
+          if (recovery_.active ()) recovery_terminal (e.what ());
+          else handle_transceiver_failure (e.what ());
         }
 
       rig_changed_ = true;
@@ -8699,6 +9022,8 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
                                                      unsigned sequence_number)
 {
   LOG_TRACE ("#: " << sequence_number << ' ' << state);
+  recovery_cat_online_ = state.online ();
+  recovery_established_ = recovery_established_ || recovery_session_proven ();
 
   // only follow rig on some information, ignore other stuff
   cached_rig_state_.online (state.online ());
@@ -8761,6 +9086,14 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 void Configuration::impl::handle_transceiver_failure (QString const& reason)
 {
   LOG_ERROR ("handle_transceiver_failure: " << summarize_transceiver_failure (reason));
+  recovery_established_ = recovery_established_ || recovery_session_proven ();
+  if (recovery_.active () || (hamlib_stream_session_ && recovery_established_
+                            && !recovery_qualification_suspended_
+                            && (opened_rig_parameters_.hamlib_audio_rx || opened_rig_parameters_.hamlib_audio_tx)))
+    {
+      recover (reason);
+      return;
+    }
   close_rig (true);
   ui_->test_PTT_push_button->setChecked (false);
 
@@ -8782,6 +9115,11 @@ void Configuration::impl::close_rig (bool failed)
   deferred_frequency_retry_scheduled_ = false;
   if (!rig_ranges_fixed_) rig_tuning_ranges_.clear ();
   rig_ranges_known_ = false;
+
+  ++rig_generation_;
+  recovery_cat_online_ = false;
+  recovery_ready_ = false;
+  if (hamlib_stream_session_) hamlib_stream_session_->invalidate ();
   ui_->test_PTT_push_button->setEnabled (false);
 
   // revert to no rig configured
@@ -8791,6 +9129,11 @@ void Configuration::impl::close_rig (bool failed)
       Q_EMIT self_->transceiver_closing (failed);
       set_cat_test_state (Theme::State::Error);
       LOG_TRACE ("emitting stop_transceiver");
+      rig_teardown_pending_ = !rig_instance_.isNull ();
+      teardown_generation_ = rig_instance_generation_;
+      teardown_started_ = recovery_now ();
+      teardown_reported_ = false;
+      rig_instance_.clear ();
       Q_EMIT stop_transceiver ();
       if (is_tci_) QThread::msleep (100);
       for (auto const& connection: rig_connections_)
@@ -8814,6 +9157,7 @@ void Configuration::impl::close_rig (bool failed)
   observed_rig_tx_serial_ = 0;
   observed_rig_split_.reset ();
   dispatched_tx_ = {};
+  update_recovery_timer ();
   ++tx_inhibit_generation_;
   tx_inhibit_active_ = false;
   if (tx_inhibit_status_forwarded_)

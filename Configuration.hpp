@@ -419,6 +419,13 @@ public:
   // Start the rig connection, safe and normal to call when rig is
   // already open.
   bool transceiver_online ();
+  bool recovery_active () const;
+  void pause_recovery (bool);
+  enum class RecoveryStatus {Inactive, Recovering, Paused, Reconnected, Stopped};
+  Q_ENUM (RecoveryStatus)
+  void stop_recovery ();
+  void retry_recovery ();
+  void set_hamlib_receive_expected (bool);
 
   // check if a real rig is configured
   bool is_dummy_rig () const;
@@ -600,6 +607,10 @@ public:
   // re-established with a call to transceiver_online(true) assuming
   // the fault condition has been rectified or is transient.
   Q_SIGNAL void transceiver_failure (QString const& reason) const;
+  Q_SIGNAL void recovery_status (QString text, RecoveryStatus status) const;
+  Q_SIGNAL void recovery_started (QString reason) const;
+  Q_SIGNAL void recovery_failed (QString reason) const;
+  Q_SIGNAL void hamlib_audio_error (QString reason) const;
 
   // signal announces audio devices are being enumerated
   //

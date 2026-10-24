@@ -574,6 +574,46 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT (sink.pcm, pcmSamples ({3, -4}), 1000);
   }
 
+  void invalidationFencesAlreadyQueuedInputEvents ()
+  {
+    auto session = std::make_shared<HamlibStreamSession> ();
+    HamlibAudioInput input {0};
+    RecordingAudioSink sink;
+    input.setSession (session);
+    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.resume ();
+    QSignalSpy errors {&input, &AudioInputSource::error};
+    QSignalSpy statuses {&input, &AudioInputSource::status};
+    Q_EMIT session->audioRxOpened (1, 48000, 1, 0, QStringLiteral ("late open"));
+    Q_EMIT session->audioRxPcm (1, pcmSamples ({123, -456}), 0, 0);
+    Q_EMIT session->audioRxStatus (1, QStringLiteral ("late status"));
+    Q_EMIT session->audioRxError (1, QStringLiteral ("late failure"));
+    session->invalidate ();
+    QCoreApplication::processEvents ();
+    QVERIFY (sink.pcm.isEmpty ());
+    QVERIFY (!input.streamDescriptor ().isValid ());
+    QCOMPARE (errors.size (), 0);
+    QCOMPARE (statuses.size (), 0);
+  }
+
+  void managedStreamErrorsDoNotEmitDuplicateSoundErrors ()
+  {
+    auto session = std::make_shared<HamlibStreamSession> ();
+    session->setRecoveryErrorsManaged (true);
+    HamlibAudioInput input {0};
+    RecordingAudioSink sink;
+    input.setSession (session);
+    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.resume ();
+    QSignalSpy errors {&input, &AudioInputSource::error};
+    Q_EMIT session->audioRxError (1, QStringLiteral ("owned stream failure"));
+    QCoreApplication::processEvents ();
+    QCOMPARE (errors.size (), 0);
+    Q_EMIT session->audioRxOpened (1, 11025, 1, 0, QStringLiteral ("invalid format"));
+    QTRY_COMPARE (errors.size (), 1);
+    QVERIFY (errors.front ().at (0).toString ().contains (QStringLiteral ("unsupported")));
+  }
+
   void attenuationUpdatesApplyWithoutRestartingStream ()
   {
     auto session = std::make_shared<HamlibStreamSession> ();
@@ -1559,7 +1599,7 @@ private slots:
 
     // Deliver the old worker's failure after a replacement has opened,
     // without depending on Hamlib's allocator to reuse the stream address.
-    auto const oldLifetime = session->audio_rx_lifetime_;
+    auto const oldLifetime = session->audio_rx_lifetime_.load ();
     QMetaObject::invokeMethod (session.get (), [session, oldLifetime] {
       session->handleAudioRxFailure (oldLifetime, QStringLiteral ("old failure"));
     }, Qt::QueuedConnection);
@@ -1572,7 +1612,7 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT (pcm.last ().at (0).toULongLong (),
                                replacementGeneration, 2000);
 
-    auto const replacementLifetime = session->audio_rx_lifetime_;
+    auto const replacementLifetime = session->audio_rx_lifetime_.load ();
     QMetaObject::invokeMethod (session.get (), [session, replacementLifetime] {
       session->handleAudioRxFailure (replacementLifetime,
                                      QStringLiteral ("current failure"));

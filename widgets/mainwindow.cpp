@@ -1490,6 +1490,42 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (&m_config, &Configuration::transceiver_jtty_enqueue_failed, this, &MainWindow::onJttyBackendEnqueueFailed);
   connect (&m_config, &Configuration::transceiver_closing, this, &MainWindow::handle_transceiver_closing);
   connect (&m_config, &Configuration::transceiver_failure, this, &MainWindow::handle_transceiver_failure);
+  connect (&m_config, &Configuration::recovery_started,
+           this, &MainWindow::stop_transmit_on_rig_failure);
+  connect (&m_config, &Configuration::hamlib_audio_error, this, &MainWindow::showSoundInError);
+  connect (&m_config, &Configuration::recovery_failed, this, [this] (QString const& reason) {
+    stop_transmit_on_rig_failure (reason);
+    m_first_error = false;
+    rigFailure (reason, true);
+  });
+  auto * recovery_label = new QLabel {this};
+  recovery_label->setObjectName (QStringLiteral ("rigRecoveryStatus"));
+  recovery_label->setWordWrap (true);
+  recovery_label->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+  recovery_label->setAccessibleName (tr ("Radio recovery status"));
+  auto * stop_recovery = new QPushButton {tr ("Stop trying"), this};
+  stop_recovery->setObjectName (QStringLiteral ("stopRigRecovery"));
+  stop_recovery->setAccessibleDescription (tr ("Stop automatic radio connection attempts."));
+  auto * retry_recovery = new QPushButton {tr ("Retry"), this};
+  retry_recovery->setObjectName (QStringLiteral ("retryRigRecovery"));
+  retry_recovery->setAccessibleDescription (tr ("Retry the radio connection."));
+  statusBar ()->addPermanentWidget (recovery_label, 1);
+  statusBar ()->addPermanentWidget (stop_recovery);
+  recovery_label->hide ();
+  stop_recovery->hide ();
+  statusBar ()->addPermanentWidget (retry_recovery);
+  retry_recovery->hide ();
+  connect (retry_recovery, &QPushButton::clicked, &m_config, &Configuration::retry_recovery);
+  connect (stop_recovery, &QPushButton::clicked, &m_config, &Configuration::stop_recovery);
+  connect (&m_config, &Configuration::recovery_status, this,
+    [recovery_label, stop_recovery, retry_recovery] (QString const& text, Configuration::RecoveryStatus status) {
+      using Status = Configuration::RecoveryStatus;
+      recovery_label->setText (text);
+      recovery_label->setAccessibleName (text);
+      recovery_label->setVisible (status != Status::Inactive);
+      stop_recovery->setVisible (status == Status::Recovering || status == Status::Paused);
+      retry_recovery->setVisible (status == Status::Stopped);
+    });
   connect (&m_config, &Configuration::udp_server_changed, m_messageClient, &MessageClient::set_server);
   connect (&m_config, &Configuration::udp_server_port_changed, m_messageClient, &MessageClient::set_server_port);
   connect (&m_config, &Configuration::udp_TTL_changed, m_messageClient, &MessageClient::set_TTL);
@@ -3471,7 +3507,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
       && (m_transmitting || g_iptt == 1 || m_tx_when_ready || m_networkTxDrainPending))
     requestTxStop (TxEvidence::TxStopReason::UserHalt);
   inSettings = true;
-
+  m_config.pause_recovery (true);
   m_config.read_CALL3_version();
   // things that might change that we need know about
   auto callsign = m_config.my_callsign ();
@@ -3570,7 +3606,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
       VHF_features_enabled(b);
     }
 
-    m_config.transceiver_online ();
+    if (!m_config.recovery_active ()) m_config.transceiver_online ();
     sync_tci_tx_volume (true);
     if(!m_bFastMode) setXIT (ui->TxFreqSpinBox->value ());
     if ((m_config.single_decode () && !m_mode.startsWith ("FST4")) || m_mode=="JT4") {
@@ -3630,12 +3666,14 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     inSettings = false;
     if (m_footswitchPortReleased) applyFootswitchSettings ();  // Test CAT/PTT released its port
   }
+  m_config.pause_recovery (false);
 }
 
 
 void MainWindow::monitor (bool state)
 {
   if (state && jttyDrainInProgress()) return;
+  m_config.set_hamlib_receive_expected (state && m_config.hamlib_audio_rx () && !m_tci_audio);
   bool const leavingDiskData = state && m_diskData;
   if (state && !m_monitoring && m_mode == "JTTY") updateJttyReceiveContext();
   if (!state && m_mode == "JTTY") {
@@ -12732,6 +12770,7 @@ void MainWindow::stopTuneATU()
 
 void MainWindow::rigOpen ()
 {
+  m_config.retry_recovery ();
   Theme::setState (ui->readFreq, State::Warning);
   ui->readFreq->setText ("");
   ui->readFreq->setEnabled (true);
@@ -12935,6 +12974,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
 
   m_rigState = s;
   m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation (), s.online ());
+  if (s.online ()) rigFailed = false;
   auto const transition = m_operatingFrequency.reconcile (
     {old_state.online (), old_state.ptt (), m_splitMode, old_state.frequency (), old_state.tx_frequency ()},
     {s.online (), s.ptt (), s.split (), s.frequency (), s.tx_frequency ()},
@@ -13004,9 +13044,18 @@ void MainWindow::handle_transceiver_closing (bool failed)
 void MainWindow::handle_transceiver_failure (QString const& reason)
 {
   if (m_operatingFrequency.recoveryRequired ()) m_first_error = false;
+  stop_transmit_on_rig_failure (reason);
+  rigFailure (reason);
+}
+
+void MainWindow::stop_transmit_on_rig_failure (QString const& reason)
+{
   noteTxStopReason (TxEvidence::TxStopReason::Error);
-  if (m_hamlibTxActive)
+  if (m_hamlibTxActive || m_transmitting || m_tune || m_tx_when_ready
+      || m_networkTxDrainPending || g_iptt == 1)
     requestTxStop (TxEvidence::TxStopReason::Error);
+  m_tx_when_ready = false;
+  ptt1Timer.stop ();
   if (m_jttyTxLifecycle.active () || !m_jttyTransmitQueue.empty ()) {
     stopTx ();
     m_jttyQueueNotice = tr ("The audio backend stopped: %1").arg (reason);
@@ -13032,15 +13081,29 @@ void MainWindow::handle_transceiver_failure (QString const& reason)
   endQsoRepeat (QsoRepeatEnd::Fault);
   m_auto = false;
   reset_transmit_controls_after_stop ();
-  rigFailure (reason);
   rigFailed = true;
 #ifdef WIN32
   finalizeMmttyExternalAbort ();
 #endif
 }
 
-void MainWindow::rigFailure (QString const& reason)
+void MainWindow::rigFailure (QString const& reason, bool show_reason)
 {
+  auto information = tr ("Do you want to reconfigure the radio interface?");
+  if (show_reason)
+    {
+      for (auto const& line : reason.split (QRegularExpression {"[\\r\\n]+"}, SkipEmptyParts))
+        {
+          auto summary = line.trimmed ();
+          if (summary.isEmpty ()) continue;
+          constexpr int maximum_length {500};
+          if (summary.size () > maximum_length)
+            summary = summary.left (maximum_length - 3) + "...";
+          information.prepend (summary + '\n');
+          break;
+        }
+    }
+  m_rigErrorMessageBox.setInformativeText (information);
   if (m_first_error)
     {
       // one automatic retry

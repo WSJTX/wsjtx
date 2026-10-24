@@ -735,6 +735,7 @@ void MainWindow::on_pbT2R_2_clicked()
 void MainWindow::on_readFreq_clicked()
 {
   if (m_transmitting) return;
+  m_config.retry_recovery ();
 
   if (m_operatingFrequency.recoveryRequired ())
     {
