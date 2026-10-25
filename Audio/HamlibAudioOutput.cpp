@@ -101,15 +101,24 @@ void HamlibAudioOutput::restart (QIODevice * source, TxEvidence::TxPlaybackConte
   clock_.start ();
   source_ = source;
   accepted_bytes_ = submitted_bytes_ = served_frames_ = backend_pending_bytes_ = 0;
+  lead_ms_ = 0;
+  tx_epoch_ = {};
   stop_requested_ = false;
   state_ = State::Preparing;
+  auto const leadSetting = qgetenv ("WSJTX_NETWORK_AUDIO_TX_LEAD_MS");
+  if (!leadSetting.isEmpty () && leadSetting != "0" && leadSetting != "100" && leadSetting != "200")
+    {
+      fail (tr ("WSJTX_NETWORK_AUDIO_TX_LEAD_MS must be 0, 100 or 200."));
+      return;
+    }
+  lead_ms_ = leadSetting.toInt ();
   if (!session_ || !source_ || !source_->isReadable ()
       || source_->thread () != thread () || channels_ != 1)
     {
       fail (tr ("Hamlib network TX requires an available session and a valid audio source."));
       return;
     }
-  generation_ = session_->requestAudioTx (sample_rate, 1, queue_ms);
+  generation_ = session_->requestAudioTx (sample_rate, 1, queue_ms, lead_ms_);
   deadline_ms_ = 5000;
   timer_->start ();
   publish (true);
@@ -131,6 +140,15 @@ void HamlibAudioOutput::opened (quint64 generation, int rate, int channels)
     }
   state_ = State::Feeding;
   next_block_ns_ = clock_.nsecsElapsed ();
+  if (lead_ms_)
+    {
+      tx_epoch_ = session_->beginAudioTx (generation);
+      if (tx_epoch_ == NetworkAudioTxTiming::Clock::time_point {})
+        {
+          fail (tr ("Hamlib TX could not start its buffered audio timeline."));
+          return;
+        }
+    }
   deadline_ms_ = clock_.elapsed () + stall_ms;
   Q_EMIT audioOutputActive ();
   if (!matches (generation) || state_ != State::Feeding) return;
@@ -154,6 +172,20 @@ void HamlibAudioOutput::progress (quint64 generation, qint64 accepted, qint64 pe
 
 void HamlibAudioOutput::pump ()
 {
+  auto const passes = lead_ms_ && state_ == State::Feeding ? lead_ms_ / block_ms + 1 : 1;
+  for (int pass = 0; pass < passes; ++pass)
+    {
+      auto const before = submitted_bytes_;
+      auto const generation = generation_;
+      QPointer<HamlibAudioOutput> guard {this};
+      pumpBlock ();
+      if (!guard) return;
+      if (!matches (generation) || state_ != State::Feeding || submitted_bytes_ == before) break;
+    }
+}
+
+void HamlibAudioOutput::pumpBlock ()
+{
   auto const now = clock_.elapsed ();
   if (state_ == State::Tail)
     {
@@ -167,10 +199,22 @@ void HamlibAudioOutput::pump ()
       return;
     }
   auto const nowNs = clock_.nsecsElapsed ();
-  if (state_ != State::Feeding || nowNs < next_block_ns_) return;
-  if (nowNs - next_block_ns_ > 40000000)
+  if (state_ != State::Feeding) return;
+  auto const leadNow = NetworkAudioTxTiming::Clock::now ();
+  if (lead_ms_)
     {
-      fail (tr ("Hamlib TX audio missed its playback deadline."));
+      auto const nextEnd = tx_epoch_ + NetworkAudioTxTiming::duration (
+        submitted_bytes_ / 2 + block_frames, sample_rate);
+      if (pending_.isEmpty () && nextEnd > leadNow + std::chrono::milliseconds {lead_ms_}) return;
+    }
+  else if (nowNs < next_block_ns_) return;
+  auto const missed = lead_ms_
+    ? leadNow >= NetworkAudioTxTiming::deadline (tx_epoch_, submitted_bytes_ / 2, sample_rate, lead_ms_)
+    : nowNs - next_block_ns_ > 40000000;
+  if (missed)
+    {
+      fail (lead_ms_ ? tr ("Estimated network TX audio delivery budget expired.")
+                    : tr ("Hamlib TX audio missed its playback deadline."));
       return;
     }
   if (!source_ && !stop_requested_)
@@ -235,7 +279,7 @@ void HamlibAudioOutput::drained (quint64 generation)
   if (!matches (generation) || state_ != State::Draining) return;
   state_ = State::Tail;
   backend_pending_bytes_ = 0;
-  deadline_ms_ = clock_.elapsed () + remote_tail_ms;
+  deadline_ms_ = clock_.elapsed () + tailMs ();
   publish ();
 }
 
@@ -351,9 +395,16 @@ void HamlibAudioOutput::setAttenuation (qreal attenuation)
 }
 void HamlibAudioOutput::resetAttenuation () {gain_ = 1.;}
 
+int HamlibAudioOutput::tailMs () const
+{
+  // A host drain can precede playback by the deliberate lead plus receiver
+  // latency. The buffered-mode allowance remains a hardware calibration assumption.
+  return lead_ms_ ? lead_ms_ + 200 : remote_tail_ms;
+}
+
 int HamlibAudioOutput::bufferSize () const
 {
-  return (queue_ms + backend_buffer_ms + block_ms + remote_tail_ms)
+  return ((lead_ms_ ? lead_ms_ + block_ms : queue_ms) + backend_buffer_ms + block_ms + tailMs ())
     * sample_rate / 1000 * 2 * channels_;
 }
 
@@ -361,8 +412,8 @@ int HamlibAudioOutput::unplayedBufferBytes () const
 {
   if (state_ == State::Stopped || state_ == State::Failed || state_ == State::Closing) return 0;
   auto const tail = state_ == State::Tail
-    ? qBound<qint64> (0, deadline_ms_ - clock_.elapsed (), remote_tail_ms)
-    : remote_tail_ms;
+    ? qBound<qint64> (0, deadline_ms_ - clock_.elapsed (), tailMs ())
+    : tailMs ();
   auto const pending = qMax (backend_pending_bytes_, submitted_bytes_ - accepted_bytes_);
   auto const ring = state_ == State::Tail ? 0 : backend_buffer_ms * sample_rate / 1000 * 2;
   return int (qMin<qint64> (bufferSize (),
@@ -395,6 +446,7 @@ void HamlibAudioOutput::publish (bool startEvent) const
   snapshot.report_interval_ms = block_ms;
   snapshot.diagnostic = state_ == State::Failed
     ? tr ("Hamlib TX failed; accepted samples do not establish radio playback.")
-    : tr ("Host acceptance and provisional 120 ms remote tail; no radio playback clock or measured RF completion.");
+    : tr ("Host acceptance with %1 ms lead and provisional %2 ms remote tail; no radio playback clock or measured RF completion.")
+        .arg (lead_ms_).arg (tailMs ());
   Q_EMIT rawTxPlayoutSnapshot (snapshot);
 }

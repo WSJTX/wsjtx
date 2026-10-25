@@ -3,6 +3,7 @@
 #include <QBuffer>
 #include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QTimer>
 #include <QStringList>
 #include <algorithm>
 #include <atomic>
@@ -28,6 +29,16 @@ float gran () {return 0.F;}
 
 namespace
 {
+  struct ScopedLead
+  {
+    QByteArray previous {qgetenv ("WSJTX_NETWORK_AUDIO_TX_LEAD_MS")};
+    explicit ScopedLead (QByteArray value) {qputenv ("WSJTX_NETWORK_AUDIO_TX_LEAD_MS", value);}
+    ~ScopedLead ()
+    {
+      if (previous.isNull ()) qunsetenv ("WSJTX_NETWORK_AUDIO_TX_LEAD_MS");
+      else qputenv ("WSJTX_NETWORK_AUDIO_TX_LEAD_MS", previous);
+    }
+  };
   TxEvidence::TxPlaybackContext playbackContext (qint64 generation = 1)
   {
     return {TxEvidence::TxSessionId {101}, TxEvidence::TxGeneration {generation}};
@@ -76,6 +87,7 @@ namespace
     QByteArray pcm;
     std::vector<std::chrono::steady_clock::time_point> block_starts;
     std::atomic_int closes {0};
+    std::atomic_int opens {0};
     std::atomic_int drains {0};
     std::atomic_bool stalled {false};
     std::atomic_bool reject {false};
@@ -86,6 +98,7 @@ namespace
     std::atomic_bool close_returned {false};
     int partial_bytes {1920};
     int open_delay_ms {0};
+    std::atomic_int lead_ms {0};
     qint64 first_nonzero_utc_ms {-1};
     QByteArray bytes () {std::lock_guard<std::mutex> lock {mutex}; return pcm;}
     qint64 firstNonzeroUtcMs ()
@@ -162,8 +175,11 @@ namespace
   {
   public:
     explicit Backend (std::shared_ptr<Recording> recording) : recording_ {recording} {}
+    QString configureLead (RIG *, int leadMs) override
+    {recording_->lead_ms = leadMs; return {};}
     QString open (RIG *, int, int, int, int& conversions, QString& summary) override
     {
+      ++recording_->opens;
       std::this_thread::sleep_for (std::chrono::milliseconds {recording_->open_delay_ms});
       conversions = 0;
       summary = "offline fake";
@@ -410,6 +426,182 @@ private slots:
     modulator.start (request, &router);
     QCOMPARE (deviceErrors.size (), 2);
     modulator.stop (true);
+  }
+
+  void bufferedLeadRejectsInvalidSettingBeforeReading ()
+  {
+    ScopedLead setting {"200"};
+    auto recording = std::make_shared<Recording> ();
+    HamlibAudioOutput output;
+    output.setSession (session (recording));
+    FiniteSource source {QByteArray (1920, 'x')};
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    QSignalSpy snapshots {&output, &AudioOutputSink::rawTxPlayoutSnapshot};
+    output.restart (&source, playbackContext ());
+    QTRY_VERIFY_WITH_TIMEOUT (output.isIdle (), 2000);
+    QCOMPARE (errors.size (), 0);
+    QCOMPARE (recording->bytes (), QByteArray (1920, 'x'));
+    auto const previous = qvariant_cast<TxEvidence::TxRawPlayoutSnapshot> (snapshots.last ()[0]);
+    QCOMPARE (recording->opens.load (), 1);
+    FiniteSource invalidSource {QByteArray (1920, 'y')};
+    qputenv ("WSJTX_NETWORK_AUDIO_TX_LEAD_MS", "101");
+    output.restart (&invalidSource, playbackContext (2));
+    QCOMPARE (errors.size (), 1);
+    QCOMPARE (invalidSource.reads, 0);
+    QCOMPARE (recording->opens.load (), 1);
+    auto const failed = qvariant_cast<TxEvidence::TxRawPlayoutSnapshot> (snapshots.last ()[0]);
+    QCOMPARE (failed.context, playbackContext (2));
+    QCOMPARE (failed.backend_start_sequence, previous.backend_start_sequence + 1);
+    QCOMPARE (failed.state, TxEvidence::TxBackendState::Unavailable);
+    QCOMPARE (failed.tier, TxEvidence::TxPlayoutTier::Unavailable);
+    QVERIFY (!failed.available);
+    QCOMPARE (failed.buffered_bytes, qint64 {0});
+    HamlibAudioOutput fresh;
+    QCOMPARE (failed.capacity_bytes, fresh.bufferSize ());
+    QVERIFY (failed.capacity_bytes < previous.capacity_bytes);
+  }
+
+  void bufferedLeadBurstsThenPreservesPcmAndTail_data ()
+  {
+    QTest::addColumn<int> ("lead");
+    QTest::newRow ("0-ms") << 0;
+    QTest::newRow ("100-ms") << 100;
+    QTest::newRow ("200-ms") << 200;
+  }
+
+  void bufferedLeadBurstsThenPreservesPcmAndTail ()
+  {
+    QFETCH (int, lead);
+    ScopedLead setting {QByteArray::number (lead)};
+    auto recording = std::make_shared<Recording> ();
+    recording->partial_bytes = 240;
+    HamlibAudioOutput output;
+    output.setSession (session (recording));
+    QByteArray pcm (1920 * 20 + 16, Qt::Uninitialized);
+    for (int i = 0; i < pcm.size (); ++i) pcm[i] = char (i % 251);
+    FiniteSource source {pcm};
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    QSignalSpy snapshots {&output, &AudioOutputSink::rawTxPlayoutSnapshot};
+    output.restart (&source, playbackContext ());
+    QTRY_VERIFY_WITH_TIMEOUT (output.state_ == HamlibAudioOutput::State::Feeding, 1000);
+    auto const snapshot = qvariant_cast<TxEvidence::TxRawPlayoutSnapshot> (snapshots.last ()[0]);
+    QVERIFY2 (snapshot.diagnostic.contains (QStringLiteral ("%1 ms lead").arg (lead)),
+              qPrintable (snapshot.diagnostic));
+    QVERIFY2 (snapshot.diagnostic.contains (QStringLiteral ("provisional %1 ms remote tail")
+      .arg (lead ? lead + 200 : 120)), qPrintable (snapshot.diagnostic));
+    QVERIFY (snapshot.diagnostic.contains (QStringLiteral ("Host acceptance")));
+    QVERIFY (snapshot.diagnostic.contains (QStringLiteral ("no radio playback clock or measured RF completion")));
+    QCOMPARE (recording->lead_ms.load (), lead);
+    QVERIFY (source.reads >= lead / 20);
+    qputenv ("WSJTX_NETWORK_AUDIO_TX_LEAD_MS", "0");
+    QCOMPARE (output.lead_ms_, lead);
+    QTRY_VERIFY_WITH_TIMEOUT (output.state_ == HamlibAudioOutput::State::Tail, 1500);
+    QCOMPARE (recording->bytes (), pcm);
+    QCOMPARE (errors.size (), 0);
+    QCOMPARE (source.max_read, 1920);
+    QVERIFY (output.deadline_ms_ - output.clock_.elapsed () > (lead ? lead + 100 : 50));
+    if (lead)
+    {
+      std::lock_guard<std::mutex> lock {recording->mutex};
+      auto const& starts = recording->block_starts;
+      QVERIFY (starts.size () > size_t (lead / 20));
+      QVERIFY (starts[lead / 20 - 1] - starts.front () < std::chrono::milliseconds {40});
+      for (size_t i = 0; i < starts.size (); ++i)
+        QVERIFY (starts[i] >= output.tx_epoch_ + std::chrono::milliseconds {int ((i + 1) * 20) - lead});
+    }
+    QTRY_VERIFY_WITH_TIMEOUT (output.isIdle (), 1000);
+    QCOMPARE (errors.size (), 0);
+  }
+
+  void bufferedLeadAdmissionUsesDeadlineMargin_data ()
+  {
+    QTest::addColumn<int> ("lead");
+    QTest::addColumn<int> ("remainingToDeadlineMs");
+    QTest::newRow ("100-ms-42-ms-remaining") << 100 << 42;
+    QTest::newRow ("100-ms-15-ms-remaining") << 100 << 15;
+    QTest::newRow ("200-ms-42-ms-remaining") << 200 << 42;
+    QTest::newRow ("200-ms-15-ms-remaining") << 200 << 15;
+  }
+
+  void bufferedLeadAdmissionUsesDeadlineMargin ()
+  {
+    QFETCH (int, lead);
+    QFETCH (int, remainingToDeadlineMs);
+    ScopedLead setting {QByteArray::number (lead)};
+    auto recording = std::make_shared<Recording> ();
+    HamlibAudioOutput output;
+    output.setSession (session (recording));
+    QByteArray pcm (1920 * 30, Qt::Uninitialized);
+    for (int i = 0; i < pcm.size (); ++i) pcm[i] = char (i % 251);
+    FiniteSource source {pcm};
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    output.restart (&source, playbackContext ());
+    QTRY_VERIFY_WITH_TIMEOUT (recording->bytes ().size () >= lead * 96, 1000);
+    output.timer_->stop ();
+    auto const before = source.reads;
+    auto const originalEpoch = output.tx_epoch_;
+    // Set the remaining producer deadline margin at the sampling instant.
+    // The real worker and fake backend do not model elapsed producer stalls
+    // or an independently advancing receiver clock.
+    output.tx_epoch_ = NetworkAudioTxTiming::Clock::now ()
+      - NetworkAudioTxTiming::duration (output.submitted_bytes_ / 2, 48000)
+      + std::chrono::milliseconds {remainingToDeadlineMs};
+    output.pump ();
+    QVERIFY (source.reads >= before + 2);
+    QCOMPARE (errors.size (), 0);
+    QVERIFY (output.state_ == HamlibAudioOutput::State::Feeding);
+    output.tx_epoch_ = originalEpoch;
+    output.timer_->start ();
+    QTRY_VERIFY_WITH_TIMEOUT (output.state_ == HamlibAudioOutput::State::Tail, 1500);
+    QCOMPARE (recording->bytes (), pcm);
+    QCOMPARE (errors.size (), 0);
+    QTRY_VERIFY_WITH_TIMEOUT (output.isIdle (), 1000);
+  }
+
+  void bufferedLeadExhaustionAbortsBeforeReadingMore_data ()
+  {
+    QTest::addColumn<int> ("lead");
+    QTest::addColumn<int> ("remainingMs");
+    QTest::newRow ("100-ms-at-boundary") << 100 << 0;
+    QTest::newRow ("100-ms-expired") << 100 << -10;
+    QTest::newRow ("200-ms-at-boundary") << 200 << 0;
+    QTest::newRow ("200-ms-expired") << 200 << -10;
+  }
+
+  void bufferedLeadExhaustionAbortsBeforeReadingMore ()
+  {
+    QFETCH (int, lead);
+    QFETCH (int, remainingMs);
+    ScopedLead setting {QByteArray::number (lead)};
+    auto recording = std::make_shared<Recording> ();
+    auto transport = session (recording);
+    HamlibAudioOutput output;
+    output.setSession (transport);
+    FiniteSource source {QByteArray (1920 * 30, 'a')};
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    output.restart (&source, playbackContext ());
+    QTRY_VERIFY_WITH_TIMEOUT (recording->bytes ().size () >= lead * 96, 1000);
+    output.timer_->stop ();
+    auto const before = source.reads;
+    auto const generation = output.generation_;
+    output.tx_epoch_ = NetworkAudioTxTiming::Clock::now ()
+      - NetworkAudioTxTiming::duration (output.submitted_bytes_ / 2, 48000)
+      + std::chrono::milliseconds {remainingMs};
+    output.pump ();
+    QCOMPARE (source.reads, before);
+    QTRY_COMPARE_WITH_TIMEOUT (errors.size (), 1, 1000);
+    QCOMPARE (recording->drains.load (), 0);
+    QVERIFY (transport->isValid ());
+    auto const prefix = recording->bytes ();
+    qputenv ("WSJTX_NETWORK_AUDIO_TX_LEAD_MS", "0");
+    QByteArray replacementPcm (126, 'b');
+    FiniteSource replacement {replacementPcm};
+    output.restart (&replacement, playbackContext (2));
+    QCOMPARE (transport->writeAudioTx (generation, QByteArray (126, 'x')), qint64 {-1});
+    QTRY_VERIFY_WITH_TIMEOUT (output.isIdle (), 1000);
+    QCOMPARE (recording->lead_ms.load (), 0);
+    QCOMPARE (recording->bytes (), prefix + replacementPcm);
+    QCOMPARE (errors.size (), 1);
   }
 
   void partialWritesPreservePcmAndPaceBlocks ()

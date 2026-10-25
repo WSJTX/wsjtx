@@ -7,6 +7,7 @@
 #include <QList>
 #include <QPointer>
 #include "Audio/AudioOutputSink.hpp"
+#include "Audio/NetworkAudioTxTiming.hpp"
 
 class HamlibStreamSession;
 class QTimer;
@@ -38,6 +39,7 @@ private:
   friend class TestHamlibAudioOutput;
   enum class State {Stopped, Preparing, Feeding, Draining, Tail, Closing, Failed};
   void pump ();
+  void pumpBlock ();
   void opened (quint64 generation, int sampleRate, int channels);
   void progress (quint64 generation, qint64 accepted, qint64 pending);
   void drained (quint64 generation);
@@ -72,6 +74,9 @@ private:
   qint64 attempt_ {0};
   quint64 operation_ {0};
   qint64 next_block_ns_ {0};
+  int lead_ms_ {0};
+  NetworkAudioTxTiming::Clock::time_point tx_epoch_;
+  int tailMs () const;
   qint64 deadline_ms_ {0};
   qint64 accepted_bytes_ {0};
   qint64 submitted_bytes_ {0};

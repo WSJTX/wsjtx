@@ -31,6 +31,8 @@ namespace
     int closeCalls {0};
     int partialWrites {0};
     int firstWriteDelayMs {0};
+    bool supportsLead {true};
+    int leadMs {0};
   };
 
   class FakeBackend final : public HamlibStreamSession::AudioTxBackend
@@ -38,6 +40,13 @@ namespace
   public:
     explicit FakeBackend (std::shared_ptr<BackendState> state)
       : state_ {std::move (state)} {}
+
+    QString configureLead (RIG *, int leadMs) override
+    {
+      std::lock_guard<std::mutex> lock {state_->mutex};
+      state_->leadMs = leadMs;
+      return leadMs && !state_->supportsLead ? QStringLiteral ("unsupported TX lead") : QString {};
+    }
 
     QString open (RIG *, int, int, int, int& conversions, QString& summary) override
     {
@@ -94,6 +103,10 @@ namespace
     int closeResult {RIG_OK};
     int writeCalls {0};
     int closeCalls {0};
+    int leadMs {0};
+    QVector<int> configuredLeads;
+    QVector<int> openedLeads;
+    confparams configuration[2] {};
     rig_caps caps {};
     rig_stream_caps profiles[2] {};
     std::unique_ptr<RIG, decltype (&rig_cleanup)> rig {rig_init (RIG_MODEL_DUMMY), rig_cleanup};
@@ -108,7 +121,12 @@ namespace
       profiles[0].max_streams = 1;
       caps = *rig->caps;
       caps.stream_caps = profiles;
-      caps.stream_open = [] (RIG *, rig_stream_t *) -> int { return RIG_OK; };
+      caps.stream_open = [] (RIG * rig, rig_stream_t *) -> int {
+        auto& fixture = *static_cast<TxRigFixture *> (HAMLIB_STATE (rig)->obj);
+        std::lock_guard<std::mutex> lock {fixture.mutex};
+        fixture.openedLeads.append (fixture.leadMs);
+        return RIG_OK;
+      };
       caps.stream_close = [] (RIG * rig, rig_stream_t *) -> int {
         auto& fixture = *static_cast<TxRigFixture *> (HAMLIB_STATE (rig)->obj);
         std::lock_guard<std::mutex> lock {fixture.mutex};
@@ -128,6 +146,23 @@ namespace
       caps.stream_drain = [] (RIG *, rig_stream_t *, int) -> int { return RIG_OK; };
       rig->caps = &caps;
       HAMLIB_STATE (rig.get ())->obj = this;
+    }
+
+    void supportLeadConfiguration (int initialLead)
+    {
+      leadMs = initialLead;
+      configuration[0].token = 1;
+      configuration[0].name = "net_tx_lead_ms";
+      configuration[0].type = RIG_CONF_STRING;
+      caps.cfgparams = configuration;
+      caps.set_conf = [] (RIG * rig, hamlib_token_t token, char const * value) -> int {
+        if (token != 1) return -RIG_EINVAL;
+        auto& fixture = *static_cast<TxRigFixture *> (HAMLIB_STATE (rig)->obj);
+        std::lock_guard<std::mutex> lock {fixture.mutex};
+        fixture.leadMs = QByteArray {value}.toInt ();
+        fixture.configuredLeads.append (fixture.leadMs);
+        return RIG_OK;
+      };
     }
   };
 
@@ -662,6 +697,26 @@ private slots:
     QTest::newRow ("partial-writes-with-timeout") << 124 << -RIG_ETIMEOUT;
   }
 
+  void realBackendRejectsLeadWithoutConfigurationToken ()
+  {
+    TxRigFixture fixture;
+    QVERIFY (fixture.rig);
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    auto const generation = session.requestAudioTx (48000, 1, 100, 100);
+    QTRY_COMPARE (errors.size (), 1);
+    QCOMPARE (opened.size (), 0);
+    QVERIFY (errors[0][1].toString ().contains ("does not support TX audio lead"));
+    session.closeAudioTx (generation);
+    session.requestAudioTx (48000, 1);
+    QTRY_COMPARE (opened.size (), 1);
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
   void convertedTxPreservesApplicationWriteContract ()
   {
     QFETCH (int, writeLimit);
@@ -867,6 +922,216 @@ private slots:
     else session.closeAudioTx (1);
     QVERIFY (waiter.get ());
     QVERIFY (elapsed.elapsed () < 250);
+  }
+
+  void bufferedLeadNegotiationRejectsUnsupportedBackend ()
+  {
+    auto state = std::make_shared<BackendState> ();
+    state->supportsLead = false;
+    HamlibStreamSession session {std::unique_ptr<FakeBackend> {new FakeBackend {state}}};
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    auto const generation = session.requestAudioTx (48000, 1, 100, 100);
+    QTRY_COMPARE (errors.size (), 1);
+    QCOMPARE (opened.size (), 0);
+    QCOMPARE (session.writeAudioTx (generation, QByteArray (1920, 'x')), qint64 {-1});
+    session.closeAudioTx (generation);
+    session.requestAudioTx (48000, 1);
+    QTRY_COMPARE (opened.size (), 1);
+    QCOMPARE (state->leadMs, 0);
+  }
+
+  void successfulBufferedTxClearsLeadBeforeReopening_data ()
+  {
+    QTest::addColumn<int> ("lead");
+    QTest::newRow ("100-to-zero") << 100;
+    QTest::newRow ("200-to-zero") << 200;
+  }
+
+  void successfulBufferedTxClearsLeadBeforeReopening ()
+  {
+    QFETCH (int, lead);
+    TxRigFixture fixture;
+    fixture.supportLeadConfiguration (200);
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy drained {&session, &HamlibStreamSession::audioTxDrained};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    QByteArray expected;
+    quint64 previous {0};
+    for (auto currentLead : {lead, 0})
+      {
+        auto const generation = session.requestAudioTx (48000, 1, 100, currentLead);
+        QTRY_COMPARE (opened.size (), previous ? 2 : 1);
+        QVERIFY (generation && generation != previous);
+        if (previous)
+          QCOMPARE (session.writeAudioTx (previous, QByteArray (1920, 'x')), qint64 {-1});
+        {
+          std::lock_guard<std::mutex> lock {fixture.mutex};
+          QCOMPARE (fixture.configuredLeads.last (), currentLead);
+          QCOMPARE (fixture.openedLeads.last (), currentLead);
+        }
+        if (currentLead)
+          QVERIFY (session.beginAudioTx (generation) != std::chrono::steady_clock::time_point {});
+        QByteArray const pcm (1920, previous ? 'z' : 'a');
+        QCOMPARE (session.writeAudioTx (generation, pcm), qint64 {pcm.size ()});
+        expected += pcm;
+        QVERIFY (session.drainAudioTx (generation));
+        QTRY_COMPARE (drained.size (), previous ? 2 : 1);
+        QCOMPARE (session.closeAudioTx (generation), QString {});
+        previous = generation;
+      }
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+    QCOMPARE (errors.size (), 0);
+    std::lock_guard<std::mutex> lock {fixture.mutex};
+    QCOMPARE (fixture.configuredLeads, QVector<int> ({lead, 0}));
+    QCOMPARE (fixture.openedLeads, fixture.configuredLeads);
+    QCOMPARE (fixture.pcm, expected);
+  }
+
+  void bufferedLeadDoesNotAddASecondPacer ()
+  {
+    auto state = std::make_shared<BackendState> ();
+    HamlibStreamSession session {std::unique_ptr<FakeBackend> {new FakeBackend {state}}};
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    QSignalSpy drained {&session, &HamlibStreamSession::audioTxDrained};
+    auto const generation = session.requestAudioTx (48000, 1, 100, 100);
+    QTRY_COMPARE (opened.size (), 1);
+    auto const epoch = session.beginAudioTx (generation);
+    QVERIFY (epoch != std::chrono::steady_clock::time_point {});
+    QByteArray expected;
+    for (int i = 0; i < 5; ++i)
+      {
+        QByteArray block (1920, char ('a' + i));
+        QCOMPARE (session.writeAudioTx (generation, block), qint64 {1920});
+        expected += block;
+      }
+    QVERIFY (session.drainAudioTx (generation));
+    QTRY_COMPARE (drained.size (), 1);
+    QCOMPARE (errors.size (), 0);
+    {
+      std::lock_guard<std::mutex> lock {state->mutex};
+      QCOMPARE (state->pcm, expected);
+      QCOMPARE (state->blockStarts.size (), size_t {5});
+      QVERIFY (state->partialWrites > 0);
+      QVERIFY (state->blockStarts.back () < epoch + std::chrono::milliseconds {40});
+    }
+    session.closeAudioTx (generation);
+  }
+
+  void bufferedLeadRejectsLateCompleteFinalWrite_data ()
+  {
+    QTest::addColumn<int> ("lead");
+    QTest::newRow ("legacy-unchanged") << 0;
+    QTest::newRow ("100-ms") << 100;
+    QTest::newRow ("200-ms") << 200;
+  }
+
+  void bufferedLeadRejectsLateCompleteFinalWrite ()
+  {
+    QFETCH (int, lead);
+    auto state = std::make_shared<BackendState> ();
+    state->firstWriteDelayMs = 50;
+    HamlibStreamSession session {std::unique_ptr<FakeBackend> {new FakeBackend {state}}};
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    QSignalSpy drained {&session, &HamlibStreamSession::audioTxDrained};
+    QSignalSpy progress {&session, &HamlibStreamSession::audioTxProgress};
+    auto const generation = session.requestAudioTx (48000, 1, 100, lead);
+    QTRY_COMPARE (opened.size (), 1);
+    if (lead) QVERIFY (session.beginAudioTx (generation) != std::chrono::steady_clock::time_point {});
+    // This final block fits in one fake-backend write, so no later partial
+    // write or source block can discover its missed completion deadline.
+    QByteArray finalBlock (126, 'a');
+    QCOMPARE (session.writeAudioTx (generation, finalBlock), qint64 {126});
+    QVERIFY (session.drainAudioTx (generation));
+    QTRY_COMPARE_WITH_TIMEOUT (errors.size () + drained.size (), 1, 1000);
+    QCOMPARE (errors.size (), lead ? 1 : 0);
+    QCOMPARE (drained.size (), lead ? 0 : 1);
+    if (lead)
+      QVERIFY (errors[0][1].toString ().contains ("Estimated network TX audio delivery budget expired after a PCM write"));
+    QTRY_COMPARE (progress.size (), 1);
+    QCOMPARE (progress[0][1].toLongLong (), qint64 {126});
+    {
+      std::lock_guard<std::mutex> lock {state->mutex};
+      QCOMPARE (state->pcm, finalBlock);
+      QCOMPARE (state->writeCalls, 1);
+      QCOMPARE (state->drainCalls, lead ? 0 : 1);
+    }
+    QVERIFY (session.isValid ());
+    auto const replacement = session.requestAudioTx (48000, 1, 100, lead);
+    QTRY_COMPARE (opened.size (), 2);
+    QVERIFY (replacement != generation);
+    if (lead) QVERIFY (session.beginAudioTx (replacement) != std::chrono::steady_clock::time_point {});
+    QCOMPARE (session.writeAudioTx (generation, QByteArray (126, 'x')), qint64 {-1});
+    QCOMPARE (session.writeAudioTx (replacement, QByteArray (126, 'b')), qint64 {126});
+    QVERIFY (session.drainAudioTx (replacement));
+    QTRY_COMPARE (drained.size (), lead ? 1 : 2);
+    QCOMPARE (errors.size (), lead ? 1 : 0);
+    std::lock_guard<std::mutex> lock {state->mutex};
+    QCOMPARE (state->pcm, finalBlock + QByteArray (126, 'b'));
+  }
+
+  void bufferedLeadStartupDeadlineUsesProducerEpoch_data ()
+  {
+    QTest::addColumn<int> ("lead");
+    QTest::newRow ("100-ms") << 100;
+    QTest::newRow ("200-ms") << 200;
+  }
+
+  void bufferedLeadStartupDeadlineUsesProducerEpoch ()
+  {
+    QFETCH (int, lead);
+    auto state = std::make_shared<BackendState> ();
+    HamlibStreamSession session {std::unique_ptr<FakeBackend> {new FakeBackend {state}}};
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    auto const generation = session.requestAudioTx (48000, 1, 100, lead);
+    QTRY_COMPARE (opened.size (), 1);
+    session.beginAudioTx (generation);
+    {
+      std::lock_guard<std::mutex> lock {session.audio_tx_mutex_};
+      session.audio_tx_epoch_ -= std::chrono::milliseconds {50};
+    }
+    QCOMPARE (session.writeAudioTx (generation, QByteArray (1920, 'x')), qint64 {1920});
+    QTRY_COMPARE (errors.size (), 1);
+    std::lock_guard<std::mutex> lock {state->mutex};
+    QVERIFY (state->pcm.isEmpty ());
+  }
+
+  void bufferedLeadStarvationFailsWithoutAnotherSourceWrite ()
+  {
+    auto state = std::make_shared<BackendState> ();
+    HamlibStreamSession session {std::unique_ptr<FakeBackend> {new FakeBackend {state}}};
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    auto const generation = session.requestAudioTx (48000, 1, 100, 100);
+    QTRY_COMPARE (opened.size (), 1);
+    session.beginAudioTx (generation);
+    for (int i = 0; i < 5; ++i)
+      QCOMPARE (session.writeAudioTx (generation, QByteArray (1920, 'a')), qint64 {1920});
+    QTRY_COMPARE_WITH_TIMEOUT (errors.size (), 1, 500);
+    QVERIFY (errors[0][1].toString ().contains ("budget expired while waiting for source audio"));
+    QCOMPARE (session.writeAudioTx (generation, QByteArray (1920, 'b')), qint64 {-1});
+    {
+      std::lock_guard<std::mutex> lock {state->mutex};
+      QCOMPARE (state->pcm, QByteArray (9600, 'a'));
+      QCOMPARE (state->drainCalls, 0);
+    }
+    QVERIFY (session.isValid ());
+    auto const replacement = session.requestAudioTx (48000, 1);
+    QTRY_COMPARE (opened.size (), 2);
+    QVERIFY (replacement != generation);
+    QCOMPARE (session.writeAudioTx (generation, QByteArray (1920, 'x')), qint64 {-1});
+    QCOMPARE (session.writeAudioTx (replacement, QByteArray (1920, 'b')), qint64 {1920});
+    QVERIFY (session.drainAudioTx (replacement));
+    QTRY_COMPARE (session.pendingAudioTxBytes (replacement), qint64 {0});
+    std::lock_guard<std::mutex> lock {state->mutex};
+    QCOMPARE (state->pcm, QByteArray (9600, 'a') + QByteArray (1920, 'b'));
   }
 
   void partialWritesPreserveSamplesAndTwentyMillisecondPacing_data ()

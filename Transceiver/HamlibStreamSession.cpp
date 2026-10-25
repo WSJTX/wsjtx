@@ -1,4 +1,5 @@
 #include "Transceiver/HamlibStreamSession.hpp"
+#include "Audio/NetworkAudioTxTiming.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -86,6 +87,18 @@ namespace
   class HamlibAudioTxBackend final : public HamlibStreamSession::AudioTxBackend
   {
   public:
+    QString configureLead (RIG * rig, int leadMs) override
+    {
+      RigApiLock lock {rig};
+      auto const token = rig_token_lookup (rig, "net_tx_lead_ms");
+      if (token == RIG_CONF_END)
+        return leadMs ? QObject::tr ("The active Hamlib backend does not support TX audio lead.") : QString {};
+      auto const value = QByteArray::number (leadMs);
+      auto const rc = rig_set_conf (rig, token, value.constData ());
+      return rc == RIG_OK ? QString {} : QObject::tr ("Hamlib could not configure TX audio lead: %1")
+        .arg (QString::fromLocal8Bit (rigerror (rc)));
+    }
+
     QString open (RIG * rig, int sampleRate, int channels, int bufferDurationMs,
                   int& conversions, QString& summary) override
     {
@@ -377,7 +390,7 @@ void HamlibStreamSession::detach ()
 }
 
 quint64 HamlibStreamSession::requestAudioTx (int sampleRate, int channels,
-                                             int bufferDurationMs)
+                                             int bufferDurationMs, int leadMs)
 {
   std::lock_guard<std::mutex> lifecycle {lifecycle_mutex_};
   if (!isValid ()) return 0;
@@ -398,11 +411,23 @@ quint64 HamlibStreamSession::requestAudioTx (int sampleRate, int channels,
       && !(sampleRate % 50) && channels >= 1 && channels <= 2;
     audio_tx_frame_bytes_ = validFormat ? channels * static_cast<int> (sizeof (qint16)) : 0;
     audio_tx_block_bytes_ = validFormat ? (sampleRate / 50) * audio_tx_frame_bytes_ : 0;
-    audio_tx_capacity_bytes_ = 5LL * audio_tx_block_bytes_;
+    audio_tx_capacity_bytes_ = (NetworkAudioTxTiming::validLead (leadMs) && leadMs
+      ? leadMs / 20 + 1 : 5) * qint64 {audio_tx_block_bytes_};
   }
   audio_tx_thread_ = std::thread {&HamlibStreamSession::feedAudioTx, this,
-    generation, sampleRate, channels, std::max (20, std::min (100, bufferDurationMs))};
+    generation, sampleRate, channels, std::max (20, std::min (100, bufferDurationMs)), leadMs};
   return isValid () ? generation : 0;
+}
+
+std::chrono::steady_clock::time_point HamlibStreamSession::beginAudioTx (quint64 generation)
+{
+  std::lock_guard<std::mutex> lock {audio_tx_mutex_};
+  if (!isValid () || generation != active_audio_tx_generation_ || !audio_tx_ready_
+      || stop_audio_tx_ || !audio_tx_queue_.empty ()) return {};
+  if (audio_tx_epoch_ == std::chrono::steady_clock::time_point {})
+    audio_tx_epoch_ = std::chrono::steady_clock::now ();
+  audio_tx_condition_.notify_one ();
+  return audio_tx_epoch_;
 }
 
 qint64 HamlibStreamSession::writeAudioTx (quint64 generation,
@@ -520,7 +545,7 @@ void HamlibStreamSession::waitAudioTxUntil (
 }
 
 QString HamlibStreamSession::openAudioTxLocked (int sampleRate, int channels,
-                                                int bufferDurationMs,
+                                                int bufferDurationMs, int leadMs,
                                                 int& conversions,
                                                 QString& capabilitySummary)
 {
@@ -529,19 +554,23 @@ QString HamlibStreamSession::openAudioTxLocked (int sampleRate, int channels,
     return tr ("Unsupported Hamlib TX PCM format.");
   if ((!rig_ && !injected_audio_tx_backend_) || !audio_tx_backend_)
     return tr ("Hamlib network TX audio requires an active rig session.");
+  if (!NetworkAudioTxTiming::validLead (leadMs))
+    return tr ("Hamlib TX audio lead must be 0, 100 or 200 ms.");
+  auto const configurationError = audio_tx_backend_->configureLead (rig_, leadMs);
+  if (!configurationError.isEmpty ()) return configurationError;
   return audio_tx_backend_->open (rig_, sampleRate, channels, bufferDurationMs,
                                   conversions, capabilitySummary);
 }
 
 void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
-                                       int channels, int bufferDurationMs)
+                                       int channels, int bufferDurationMs, int leadMs)
 {
   using Clock = std::chrono::steady_clock;
   using Milliseconds = std::chrono::milliseconds;
   int conversions {0};
   QString summary;
   auto failure = isValid ()
-    ? openAudioTxLocked (sampleRate, channels, bufferDurationMs, conversions, summary)
+    ? openAudioTxLocked (sampleRate, channels, bufferDurationMs, leadMs, conversions, summary)
     : QString {};
   auto stopped = [&] {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
@@ -565,9 +594,24 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
       bool drain {false};
       {
         std::unique_lock<std::mutex> lock {audio_tx_mutex_};
-        audio_tx_condition_.wait (lock, [&] {
+        auto const ready = [&] {
           return stop_audio_tx_ || !isValid () || !audio_tx_queue_.empty () || audio_tx_drain_requested_;
-        });
+        };
+        while (!ready ())
+          {
+            if (leadMs && audio_tx_epoch_ != Clock::time_point {})
+              {
+                auto const deadline = NetworkAudioTxTiming::deadline (
+                  audio_tx_epoch_, scheduledFrames, sampleRate, leadMs);
+                if (!audio_tx_condition_.wait_until (lock, deadline, ready))
+                  {
+                    failure = tr ("Estimated network TX audio delivery budget expired while waiting for source audio.");
+                    break;
+                  }
+              }
+            else audio_tx_condition_.wait (lock);
+          }
+        if (!failure.isEmpty ()) break;
         if (stop_audio_tx_ || !isValid ()) break;
         if (!audio_tx_queue_.empty ())
           {
@@ -597,19 +641,23 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
         std::unique_lock<std::mutex> lock {audio_tx_mutex_};
         if (!feedingStarted)
           {
-            audio_tx_epoch_ = Clock::now ();
+            if (!leadMs || audio_tx_epoch_ == Clock::time_point {})
+              audio_tx_epoch_ = Clock::now ();
             feedingStarted = true;
           }
         // Bounded catch-up preserves the PCM timeline after a late wakeup.
         nextBlock = audio_tx_epoch_ + std::chrono::seconds {scheduledFrames / sampleRate}
           + std::chrono::nanoseconds {1000000000LL * (scheduledFrames % sampleRate) / sampleRate};
-        waitAudioTxUntil (lock, nextBlock);
+        if (!leadMs) waitAudioTxUntil (lock, nextBlock);
         if (stop_audio_tx_ || !isValid ()) break;
       }
-      auto const deadline = nextBlock + Milliseconds {40};
+      auto const deadline = leadMs
+        ? NetworkAudioTxTiming::deadline (audio_tx_epoch_, scheduledFrames, sampleRate, leadMs)
+        : nextBlock + Milliseconds {40};
       if (Clock::now () >= deadline)
         {
-          failure = tr ("Hamlib TX audio missed its PCM pacing deadline.");
+          failure = leadMs ? tr ("Estimated network TX audio delivery budget expired before a PCM write.")
+                           : tr ("Hamlib TX audio missed its PCM pacing deadline.");
           break;
         }
       scheduledFrames += block.size () / (channels * static_cast<int> (sizeof (qint16)));
@@ -645,6 +693,10 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
               }
               Q_EMIT audioTxProgress (generation, accepted, pending);
             }
+          // A complete final write has no following block to detect a delayed
+          // completion; accepted bytes still do not establish radio arrival.
+          if (leadMs && failure.isEmpty () && Clock::now () >= deadline)
+            failure = tr ("Estimated network TX audio delivery budget expired after a PCM write.");
           if (offset < block.size () && failure.isEmpty ())
             {
               if (Clock::now () >= deadline)

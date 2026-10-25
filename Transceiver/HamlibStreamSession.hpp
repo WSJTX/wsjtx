@@ -37,6 +37,8 @@ public:
   {
   public:
     virtual ~AudioTxBackend () = default;
+    virtual QString configureLead (RIG *, int leadMs)
+    {return leadMs ? QObject::tr ("The active Hamlib backend does not support TX audio lead.") : QString {};}
     virtual QString open (RIG *, int sampleRate, int channels,
                           int bufferDurationMs, int& conversions,
                           QString& capabilitySummary) = 0;
@@ -98,7 +100,8 @@ public:
   void acknowledgeAudioRxPcm (quint64 generation);
 
   quint64 requestAudioTx (int sampleRate, int channels,
-                          int bufferDurationMs = 100);
+                          int bufferDurationMs = 100, int leadMs = 0);
+  std::chrono::steady_clock::time_point beginAudioTx (quint64 generation);
   // Enqueue one PCM block of at most 20 ms; zero means bounded backpressure.
   qint64 writeAudioTx (quint64 generation, QByteArray const& pcm);
   bool drainAudioTx (quint64 generation);
@@ -178,11 +181,11 @@ private:
   void attach (RIG * rig);
   void detach ();
   QString openAudioTxLocked (int sampleRate, int channels,
-                             int bufferDurationMs, int& conversions,
+                             int bufferDurationMs, int leadMs, int& conversions,
                              QString& capabilitySummary);
   void closeAudioTxLocked ();
   void feedAudioTx (quint64 generation, int sampleRate, int channels,
-                    int bufferDurationMs);
+                    int bufferDurationMs, int leadMs);
   void waitAudioTxUntil (std::unique_lock<std::mutex>&,
                          std::chrono::steady_clock::time_point);
   OpenResult openAudioRxLocked ();

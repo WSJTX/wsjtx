@@ -109,7 +109,7 @@ void HamlibStreamSession::detach ()
   rig_ = nullptr;
 }
 
-quint64 HamlibStreamSession::requestAudioTx (int, int, int)
+quint64 HamlibStreamSession::requestAudioTx (int, int, int, int)
 {
   quint64 generation;
   {
@@ -120,6 +120,11 @@ quint64 HamlibStreamSession::requestAudioTx (int, int, int)
   Q_EMIT audioTxError (generation, unavailable ());
   Q_EMIT audioTxClosed (generation);
   return generation;
+}
+
+std::chrono::steady_clock::time_point HamlibStreamSession::beginAudioTx (quint64)
+{
+  return {};
 }
 
 qint64 HamlibStreamSession::writeAudioTx (quint64, QByteArray const&)
