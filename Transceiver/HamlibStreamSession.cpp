@@ -249,10 +249,14 @@ HamlibStreamSession::~HamlibStreamSession ()
 
 void HamlibStreamSession::invalidate ()
 {
-  invalid_ = true;
-  stop_audio_rx_ = true;
-  audio_rx_delivery_requested_ = false;
-  active_audio_rx_generation_ = 0;
+  {
+    std::lock_guard<std::mutex> handoff {audio_rx_handoff_mutex_};
+    invalid_ = true;
+    stop_audio_rx_ = true;
+    audio_rx_delivery_requested_ = false;
+    active_audio_rx_generation_ = 0;
+  }
+  audio_rx_handoff_available_.notify_all ();
   resetRxWatchdog ();
   {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
@@ -292,6 +296,7 @@ quint64 HamlibStreamSession::requestAudioRx (int sampleRate, int channels,
       audio_rx_handoff_generation_ = generation;
       audio_rx_pending_blocks_ = 0;
     }
+    audio_rx_handoff_available_.notify_all ();
     audio_rx_sample_rate_ = sampleRate;
     audio_rx_fallback_sample_rate_ = fallbackSampleRate;
     audio_rx_channels_ = channels;
@@ -314,16 +319,23 @@ quint64 HamlibStreamSession::requestAudioRx (int sampleRate, int channels,
 
 void HamlibStreamSession::suspendAudioRx ()
 {
-  audio_rx_delivery_requested_ = false;
-  audio_rx_suspend_epoch_.fetch_add (1);
+  {
+    std::lock_guard<std::mutex> handoff {audio_rx_handoff_mutex_};
+    audio_rx_delivery_requested_ = false;
+    audio_rx_suspend_epoch_.fetch_add (1);
+  }
+  audio_rx_handoff_available_.notify_all ();
   resetRxWatchdog ();
 }
 
 void HamlibStreamSession::acknowledgeAudioRxPcm (quint64 generation)
 {
-  std::lock_guard<std::mutex> lock {audio_rx_handoff_mutex_};
-  if (generation == audio_rx_handoff_generation_ && audio_rx_pending_blocks_)
+  {
+    std::lock_guard<std::mutex> lock {audio_rx_handoff_mutex_};
+    if (generation != audio_rx_handoff_generation_ || !audio_rx_pending_blocks_) return;
     --audio_rx_pending_blocks_;
+  }
+  audio_rx_handoff_available_.notify_one ();
 }
 
 void HamlibStreamSession::stopAudioRx ()
@@ -856,8 +868,12 @@ bool HamlibStreamSession::closeAudioRxLocked (QString * error,
       return false;
     }
 
-  stop_audio_rx_ = true;
-  audio_rx_delivery_requested_ = false;
+  {
+    std::lock_guard<std::mutex> handoff {audio_rx_handoff_mutex_};
+    stop_audio_rx_ = true;
+    audio_rx_delivery_requested_ = false;
+  }
+  audio_rx_handoff_available_.notify_all ();
   audio_rx_lifetime_ = 0;
   resetRxWatchdog ();
   if (generation) *generation = active_audio_rx_generation_.load ();
@@ -1151,8 +1167,15 @@ void HamlibStreamSession::readAudioRx (RIG * rig, rig_stream_t * stream,
       consecutive_timeouts = 0;
       if (!bytes_read) continue;
       {
-        std::lock_guard<std::mutex> handoff {audio_rx_handoff_mutex_};
-        if (generation != audio_rx_handoff_generation_) continue;
+        std::unique_lock<std::mutex> handoff {audio_rx_handoff_mutex_};
+        // A catch-up burst can fill the queued handoff before the consumer runs.
+        // Keep its memory bound while allowing acknowledgements to make room.
+        audio_rx_handoff_available_.wait_for (handoff, std::chrono::milliseconds {100}, [&] {
+          return stop_audio_rx_ || !isValid () || !audio_rx_delivery_requested_
+            || generation != audio_rx_handoff_generation_ || audio_rx_pending_blocks_ < 5;
+        });
+        if (stop_audio_rx_ || !isValid () || !audio_rx_delivery_requested_
+            || generation != audio_rx_handoff_generation_) continue;
         if (audio_rx_pending_blocks_ >= 5)
           {
             auto const frames = bytes_read / static_cast<size_t> (bytes_per_frame);

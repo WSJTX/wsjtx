@@ -1,11 +1,13 @@
 #include <QtTest>
 #include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QTimer>
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <future>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -178,6 +180,12 @@ namespace
     std::atomic_bool deliverPcm {false};
     bool incompletePcm {false};
     std::atomic_int reads {0};
+    bool countedPositions {false};
+    quint64 producedFrames {0};
+    bool gateReads {false};
+    int allowedReads {0};
+    int completedReads {0};
+    bool readGateTimedOut {false};
     rig_caps caps {};
     rig_stream_caps profiles[2] {};
     std::unique_ptr<RIG, decltype (&rig_cleanup)> rig {rig_init (RIG_MODEL_DUMMY), rig_cleanup};
@@ -206,12 +214,32 @@ namespace
       caps.stream_read = [] (RIG * rig, rig_stream_t *, void * buffer, size_t capacity,
                             size_t * bytes, int, rig_stream_read_info * info) -> int {
         auto& fixture = *static_cast<RxRigFixture *> (HAMLIB_STATE (rig)->obj);
-        ++fixture.reads;
+        auto const read = ++fixture.reads;
+        {
+          std::unique_lock<std::mutex> lock {fixture.mutex};
+          fixture.condition.notify_all ();
+          if (fixture.gateReads && !fixture.condition.wait_for (
+                lock, std::chrono::seconds {2}, [&] {return read <= fixture.allowedReads;}))
+            {
+              fixture.readGateTimedOut = true;
+              fixture.gateReads = false;
+            }
+        }
         std::this_thread::sleep_for (std::chrono::milliseconds {2});
         *info = {};
         *bytes = fixture.deliverPcm ? std::min (capacity, size_t {480}) : 0;
         if (*bytes && fixture.incompletePcm) --*bytes;
         if (*bytes) std::memset (buffer, 0, *bytes);
+        if (fixture.countedPositions)
+          {
+            info->sample_index = fixture.producedFrames;
+            fixture.producedFrames += *bytes / sizeof (qint16);
+          }
+        {
+          std::lock_guard<std::mutex> lock {fixture.mutex};
+          fixture.completedReads = read;
+        }
+        fixture.condition.notify_all ();
         return fixture.readResult;
       };
       rig->caps = &caps;
@@ -297,6 +325,165 @@ private slots:
     session.attach (fixture.rig.get ());
     QVERIFY (!session.rig_);
     QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void queuedRxBurstWaitsForConsumerAcknowledgement ()
+  {
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    fixture.deliverPcm = true;
+    fixture.countedPositions = true;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    quint64 receivedFrames {0};
+    quint32 droppedFrames {0};
+    bool valid {true};
+    bool acknowledge {false};
+    QVector<quint64> deferred;
+    QObject consumer;
+    connect (&session, &HamlibStreamSession::audioRxPcm, &consumer,
+      [&] (quint64 generation, QByteArray const& pcm, quint32 dropped, quint8 flags,
+           AudioInputBlockTiming timing) {
+        valid = valid && timing.sourcePositionValid && !timing.unplaceable
+          && timing.firstFrame == receivedFrames && !timing.omittedFrames && !flags;
+        receivedFrames += pcm.size () / sizeof (qint16);
+        droppedFrames += dropped;
+        if (acknowledge) session.acknowledgeAudioRxPcm (generation);
+        else deferred.append (generation);
+      }, Qt::QueuedConnection);
+    session.requestAudioRx (12000, 1, 1000);
+    // Hold acknowledgements through more than five backend reads, then drain
+    // them on the consumer event loop without changing the source timeline.
+    QTimer::singleShot (50, &consumer, [&] {
+      acknowledge = true;
+      for (auto generation : deferred) session.acknowledgeAudioRxPcm (generation);
+      deferred.clear ();
+    });
+    QTRY_VERIFY_WITH_TIMEOUT (receivedFrames >= 20 * 240, 2000);
+    session.detach ();
+    QCoreApplication::sendPostedEvents (&consumer, QEvent::MetaCall);
+    QVERIFY (valid);
+    QCOMPARE (droppedFrames, quint32 {0});
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void saturatedRxHandoffCancellation_data ()
+  {
+    QTest::addColumn<QString> ("action");
+    QTest::newRow ("suspend-resume") << QStringLiteral ("suspend");
+    QTest::newRow ("invalidate") << QStringLiteral ("invalidate");
+    QTest::newRow ("close-reopen") << QStringLiteral ("close");
+    QTest::newRow ("replace-generation") << QStringLiteral ("replace");
+  }
+
+  void saturatedRxHandoffCancellation ()
+  {
+    QFETCH (QString, action);
+    rig_set_debug (RIG_DEBUG_NONE);
+    RxRigFixture fixture;
+    fixture.deliverPcm = true;
+    fixture.countedPositions = true;
+    fixture.gateReads = true;
+    fixture.allowedReads = 6;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    QVector<quint64> deliveredGenerations;
+    QVector<quint64> deliveredPositions;
+    bool acknowledge {false};
+    bool validPcm {true};
+    connect (&session, &HamlibStreamSession::audioRxPcm, &session,
+      [&] (quint64 generation, QByteArray const& pcm, quint32 dropped, quint8 flags,
+           AudioInputBlockTiming timing) {
+        bool acknowledgeBlock;
+        {
+          std::lock_guard<std::mutex> lock {fixture.mutex};
+          deliveredGenerations.append (generation);
+          deliveredPositions.append (timing.firstFrame);
+          validPcm = validPcm && pcm == QByteArray (480, '\0')
+            && timing.sourcePositionValid && !timing.unplaceable && !dropped && !flags;
+          acknowledgeBlock = acknowledge;
+        }
+        fixture.condition.notify_all ();
+        if (acknowledgeBlock) session.acknowledgeAudioRxPcm (generation);
+      }, Qt::DirectConnection);
+    auto const original = session.requestAudioRx (12000, 1, 100);
+    bool saturated;
+    {
+      std::unique_lock<std::mutex> lock {fixture.mutex};
+      saturated = fixture.condition.wait_for (lock, std::chrono::seconds {2},
+        [&] {return fixture.completedReads >= 6;});
+    }
+    int pending;
+    {
+      std::lock_guard<std::mutex> handoff {session.audio_rx_handoff_mutex_};
+      pending = session.audio_rx_pending_blocks_;
+    }
+
+    quint64 replacement {0};
+    bool cancellationProgressed {true};
+    if (action == QStringLiteral ("invalidate"))
+      {
+        session.invalidate ();
+        session.detach ();
+        replacement = session.requestAudioRx (12000, 1, 100);
+      }
+    else
+      {
+        if (action == QStringLiteral ("suspend"))
+          {
+            session.suspendAudioRx ();
+            std::unique_lock<std::mutex> lock {fixture.mutex};
+            cancellationProgressed = fixture.condition.wait_for (
+              lock, std::chrono::seconds {1}, [&] {return fixture.reads.load () >= 7;});
+          }
+        else if (action == QStringLiteral ("close")) session.stopAudioRx ();
+        replacement = session.requestAudioRx (12000, 1, 100);
+        {
+          std::lock_guard<std::mutex> lock {fixture.mutex};
+          acknowledge = true;
+          fixture.allowedReads = 10;
+        }
+        fixture.condition.notify_all ();
+        std::unique_lock<std::mutex> lock {fixture.mutex};
+        cancellationProgressed = fixture.condition.wait_for (
+          lock, std::chrono::seconds {1}, [&] {
+            return deliveredGenerations.contains (replacement);
+          }) && cancellationProgressed;
+      }
+    {
+      std::lock_guard<std::mutex> lock {fixture.mutex};
+      fixture.allowedReads = std::numeric_limits<int>::max ();
+    }
+    fixture.condition.notify_all ();
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+
+    QVERIFY (saturated);
+    QCOMPARE (pending, 5);
+    QVERIFY (cancellationProgressed);
+    QVERIFY (!fixture.readGateTimedOut);
+    QVERIFY (validPcm);
+    QCOMPARE (deliveredGenerations.count (original), 5);
+    for (int i = 0; i < 5; ++i) QCOMPARE (deliveredPositions[i], quint64 (i * 240));
+    if (action == QStringLiteral ("invalidate"))
+      {
+        QVERIFY (!session.isValid ());
+        QCOMPARE (replacement, quint64 {0});
+        QCOMPARE (deliveredGenerations.size (), 5);
+      }
+    else
+      {
+        QVERIFY (session.isValid ());
+        QVERIFY (replacement && replacement != original);
+        QVERIFY (deliveredGenerations.size () > 5);
+        for (int i = 5; i < deliveredGenerations.size (); ++i)
+          {
+            QCOMPARE (deliveredGenerations[i], replacement);
+            QVERIFY (deliveredPositions[i] >= 6 * 240);
+          }
+      }
   }
 
   void zeroPcmProgressPrecedesBlockedHandoffAndResetsAfterTx ()

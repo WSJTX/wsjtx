@@ -225,6 +225,7 @@ private:
   int audio_rx_channels_ {1};
   int audio_rx_buffer_duration_ms_ {1000};
   std::mutex audio_rx_handoff_mutex_;
+  std::condition_variable audio_rx_handoff_available_;
   quint64 audio_rx_handoff_generation_ {0};
   int audio_rx_pending_blocks_ {0};
 
