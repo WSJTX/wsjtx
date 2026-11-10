@@ -345,7 +345,7 @@ add_executable (test_hamlib_audio_output
   ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp)
 target_link_libraries (test_hamlib_audio_output
-  wsjt_qt Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia)
+  wsjt_qt wsjt_fort_common Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia)
 target_include_directories (test_hamlib_audio_output PRIVATE ${CMAKE_BINARY_DIR})
 add_test (NAME test_hamlib_audio_output COMMAND test_hamlib_audio_output)
 set_tests_properties (test_hamlib_audio_output PROPERTIES TIMEOUT 30)
