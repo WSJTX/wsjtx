@@ -133,6 +133,7 @@ public:
   qint32 hamlib_audio_rx_attenuation_db () const;
   bool hamlib_audio_rx () const;
   bool hamlib_audio_tx () const;
+  bool hamlib_updates_supported () const;
   std::shared_ptr<HamlibStreamSession> hamlib_stream_session () const;
   void set_hamlib_audio_rx_active (bool);
 

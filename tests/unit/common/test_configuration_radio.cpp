@@ -421,6 +421,30 @@ class TestConfigurationRadio final : public QObject
   }
 
 private slots:
+  void hamlibUpdaterRequiresCompatibleLibrary ()
+  {
+#if HAVE_HAMLIB_STREAM_API || !defined(Q_OS_WIN)
+    QVERIFY (!configuration_->hamlib_updates_supported ());
+#else
+    auto const expected = GetModuleHandleW (L"libhamlib-4.dll") != nullptr;
+    QCOMPARE (configuration_->hamlib_updates_supported (), expected);
+#endif
+#ifdef Q_OS_WIN
+    auto const supported = configuration_->hamlib_updates_supported ();
+    QCOMPARE (ui ().hamlib_download_button->isEnabled (), supported);
+    QCOMPARE (ui ().revert_update_button->isEnabled (), supported);
+    if (!supported)
+      {
+        QVERIFY (!ui ().hamlib_download_button->toolTip ().isEmpty ());
+        QCOMPARE (ui ().hamlib_download_button->accessibleDescription (),
+                  ui ().hamlib_download_button->toolTip ());
+        auto const settings_before = settings_->allKeys ();
+        dialog ().on_hamlib_download_button_clicked (false);
+        dialog ().on_revert_update_button_clicked (false);
+        QCOMPARE (settings_->allKeys (), settings_before);
+      }
+#endif
+  }
   void initTestCase ()
   {
     register_types ();

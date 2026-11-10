@@ -1976,28 +1976,29 @@ MainWindow::MainWindow(QDir const& temp_directory,
   }
 
 #ifdef WIN32
-  {
-    HamlibLibraryFiles const files {hamlib_update.directory ()};
-    switch (files.ensure_backup ())
-      {
-      case HamlibLibraryFiles::Backup::Created:
+  if (m_config.hamlib_updates_supported ())
+    {
+      HamlibLibraryFiles const files {hamlib_update.directory ()};
+      switch (files.ensure_backup ())
         {
-          SettingsGroup g {m_settings, "Configuration"};
-          if (hamlib_update.installed_library (files) == HamlibUpdateState::Installed::Current)
-            {
-              extern char* hamlib_version2;
-              m_settings->setValue ("HamlibBackedUp", QString::fromLatin1 (hamlib_version2));
-            }
-          else m_settings->remove ("HamlibBackedUp");
+        case HamlibLibraryFiles::Backup::Created:
+          {
+            SettingsGroup g {m_settings, "Configuration"};
+            if (hamlib_update.installed_library (files) == HamlibUpdateState::Installed::Current)
+              {
+                extern char* hamlib_version2;
+                m_settings->setValue ("HamlibBackedUp", QString::fromLatin1 (hamlib_version2));
+              }
+            else m_settings->remove ("HamlibBackedUp");
+          }
+          break;
+        case HamlibLibraryFiles::Backup::Failed:
+          LOG_WARN ("Could not back up libhamlib-4.dll");
+          break;
+        case HamlibLibraryFiles::Backup::Present:
+          break;
         }
-        break;
-      case HamlibLibraryFiles::Backup::Failed:
-        LOG_WARN ("Could not back up libhamlib-4.dll");
-        break;
-      case HamlibLibraryFiles::Backup::Present:
-        break;
-      }
-  }
+    }
 #endif
   ui->sbToneSpacing->values({10, 15, 20, 25, 30});
   QTimer::singleShot (4000, this, [=] {programStart=false;});

@@ -235,6 +235,9 @@
 #include "Transceiver/DirectHamlibRecovery.hpp"
 
 #include <hamlib/rig.h>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #include "models/Bands.hpp"
 #include "models/IARURegions.hpp"
 #include "models/Modes.hpp"
@@ -1536,6 +1539,19 @@ AudioDevice::Channel Configuration::audio_output_channel () const
 qint32 Configuration::hamlib_audio_rx_attenuation_db () const {return m_->hamlib_audio_rx_attenuation_db_;}
 bool Configuration::hamlib_audio_rx () const {return m_->rig_params_.hamlib_audio_rx;}
 bool Configuration::hamlib_audio_tx () const {return m_->rig_params_.hamlib_audio_tx;}
+bool Configuration::hamlib_updates_supported () const
+{
+#if defined(Q_OS_WIN) && !HAVE_HAMLIB_STREAM_API
+  HMODULE library {};
+  return GetModuleHandleExW (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                            | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR> (hamlib_version), &library)
+    && library == GetModuleHandleW (L"libhamlib-4.dll");
+#else
+  return false;
+#endif
+}
+
 std::shared_ptr<HamlibStreamSession> Configuration::hamlib_stream_session () const {return m_->hamlib_stream_session_;}
 void Configuration::set_hamlib_audio_rx_active (bool active)
 {
@@ -4534,7 +4550,20 @@ void Configuration::impl::read_settings ()
     rig_params_.rig_name = "None";
     if (rig_params_.ptt_type == TransceiverFactory::PTT_method_CAT) rig_params_.ptt_type = TransceiverFactory::PTT_method_VOX;
   }
-#ifndef WIN32
+#ifdef WIN32
+  if (!self_->hamlib_updates_supported ())
+    {
+      auto const reason = tr ("Hamlib updates are supplied with this WSJT-X build. Install an updated WSJT-X package to update Hamlib.");
+      for (auto button : {ui_->hamlib_download_button, ui_->revert_update_button})
+        {
+          button->setEnabled (false);
+          button->setToolTip (reason);
+          button->setAccessibleDescription (reason);
+        }
+      ui_->rbHamlib64->setEnabled (false);
+      ui_->rbHamlib32->setEnabled (false);
+    }
+#else
   ui_->hamlib_groupBox->setTitle("Hamlib Version");
   ui_->rbHamlib64->setVisible(false);
   ui_->rbHamlib32->setVisible(false);
@@ -6333,6 +6362,7 @@ void Configuration::impl::on_decoded_text_font_push_button_clicked ()
 
 void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
 {
+  if (!self_->hamlib_updates_supported ()) return;
 #ifdef WIN32
   if (!hamlib_ || hamlib_update_files_ || hamlib_->update_requires_exit ()) return;
 
@@ -6409,6 +6439,7 @@ void Configuration::impl::finish_hamlib_download (bool saved)
 
 void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 {
+  if (!self_->hamlib_updates_supported ()) return;
 #ifdef WIN32
   if (!hamlib_ || hamlib_update_files_) return;
   using Outcome = HamlibLibraryFiles::Outcome;
@@ -6448,10 +6479,11 @@ void Configuration::impl::display_file_information ()
   extern char* hamlib_version2;
   ui_->in_use->setText (QString::fromLatin1 (hamlib_version2));
 #ifdef WIN32
-  if (!hamlib_)
+  if (!hamlib_ || !self_->hamlib_updates_supported ())
     {
       ui_->hamlib_download_button->setEnabled (false);
       ui_->revert_update_button->setEnabled (false);
+      ui_->backed_up->clear ();
       return;
     }
   HamlibLibraryFiles const files {hamlib_->directory ()};
