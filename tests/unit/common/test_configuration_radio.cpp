@@ -16,11 +16,11 @@
 #include <QTranslator>
 #include <cstring>
 #include <functional>
+#include <hamlib/rig.h>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
 #include "logbook/WorkedBefore.hpp"
-#include <hamlib/rig.h>
 
 // Exercise the private dialog and its auto-connected slots without exposing a test API.
 #include "Configuration.cpp"
