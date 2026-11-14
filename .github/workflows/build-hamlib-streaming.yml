@@ -73,7 +73,8 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     env:
-      HAMLIB_STREAM_COMMIT: c7391ea541e40f9ed118f1ad887d563fecdd7d5a
+      # Local preparation pin; publish the dependency before enabling this revision in CI.
+      HAMLIB_STREAM_COMMIT: 847d592f4b75cb29d970d39206898ab8c5795d83
       HAMLIB_STREAM_PREFIX: /opt/wsjtx/hamlib-stream
     steps:
       - uses: actions/checkout@v7
