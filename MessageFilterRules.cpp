@@ -1,16 +1,10 @@
 #include "MessageFilterRules.hpp"
 
-#include "MessageFilter.hpp"
+#include "DecodeRules.hpp"
 
 namespace
 {
   using SpecOp = SpecialOperatingActivity;
-
-  bool containsFilterMatch(QString const& filterText, QStringList const& keywords, bool startsWith)
-  {
-    return startsWith ? MessageFilter::startsWithAny(filterText, keywords)
-                      : MessageFilter::containsAny(filterText, keywords);
-  }
 }
 
 MessageFilterRules::Evaluation MessageFilterRules::evaluateMSK144Text(
@@ -18,17 +12,22 @@ MessageFilterRules::Evaluation MessageFilterRules::evaluateMSK144Text(
 {
   Evaluation evaluation;
 
-  bool const startsWith = ctx.filtersForWord2;
-  QString filterText = payload;
-  if (startsWith) filterText = sender.isEmpty() ? QString {"___"} : sender;
+  QString const filterText = sender.isEmpty() ? QString {"___"} : sender;
 
-  if (SpecOp::NONE == ctx.specOp && ctx.alwaysPass && containsFilterMatch(filterText, ctx.passKeywords, startsWith)) {
+  DecodeRules::DecodeContext context;
+  context.message_ = payload;
+  context.has_payload_word_ = ctx.filtersForWord2;
+  context.payload_word_ = filterText;
+
+  if (SpecOp::NONE == ctx.specOp && ctx.alwaysPass
+      && DecodeRules::matches_keywords(context, ctx.filtersForWord2, ctx.passKeywords)) {
     return evaluation;
   }
 
   evaluation.filtersApplied = true;
 
-  if (SpecOp::NONE == ctx.specOp && ctx.blacklisted && containsFilterMatch(filterText, ctx.blacklistKeywords, startsWith)) {
+  if (SpecOp::NONE == ctx.specOp && ctx.blacklisted
+      && DecodeRules::matches_keywords(context, ctx.filtersForWord2, ctx.blacklistKeywords)) {
     if (!ctx.bypass) evaluation.result.filtered = true;
     if (!(ctx.filtersForWaitAndPounceOnly || ctx.bypass)) {
       evaluation.result.shouldReturn = true;
@@ -37,7 +36,8 @@ MessageFilterRules::Evaluation MessageFilterRules::evaluateMSK144Text(
     if (ctx.pounce && isScoringAutoRespondPolicy (ctx.respondPolicy)) {
       evaluation.result.resetPoints = true;
     }
-  } else if (SpecOp::NONE == ctx.specOp && ctx.whitelisted && !containsFilterMatch(filterText, ctx.whitelistKeywords, startsWith)) {
+  } else if (SpecOp::NONE == ctx.specOp && ctx.whitelisted
+             && !DecodeRules::matches_keywords(context, ctx.filtersForWord2, ctx.whitelistKeywords)) {
     if (!ctx.bypass) evaluation.result.filtered = true;
     if (!(ctx.filtersForWaitAndPounceOnly || ctx.bypass)) {
       evaluation.result.shouldReturn = true;

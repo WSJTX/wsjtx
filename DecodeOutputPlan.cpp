@@ -1,7 +1,9 @@
 #include "DecodeOutputPlan.hpp"
 
-#include "MessageFilter.hpp"
+#include "DecodeRuleActions.hpp"
 #include "Radio.hpp"
+
+#include <memory>
 #include "qt_helpers.hpp"
 
 #include <QRegularExpression>
@@ -126,44 +128,6 @@ namespace
   bool shouldResetScores(DecodeOutputPlan::KeywordFilterContext const& context)
   {
     return context.pounce && isScoringAutoRespondPolicy (context.respondPolicy);
-  }
-
-  bool hiddenByGeographyOrWorkedBefore(
-    DecodeOutputPlan::VisibilityFilterContext const& context,
-    QString const& deCall, QString const& deGrid)
-  {
-    if (context.bypass) return false;
-    bool const usesTerritory = (context.hideTerritory1 && !context.territory1.isEmpty())
-      || (context.hideTerritory2 && !context.territory2.isEmpty())
-      || (context.hideTerritory3 && !context.territory3.isEmpty())
-      || (context.hideTerritory4 && !context.territory4.isEmpty());
-    if (usesTerritory && context.countryName) {
-      auto const countryName = context.countryName(deCall);
-      if (context.hideTerritory1 && !context.territory1.isEmpty()
-          && countryName.contains(context.territory1)) return true;
-      if (context.hideTerritory2 && !context.territory2.isEmpty()
-          && countryName.contains(context.territory2)) return true;
-      if (context.hideTerritory3 && !context.territory3.isEmpty()
-          && countryName.contains(context.territory3)) return true;
-      if (context.hideTerritory4 && !context.territory4.isEmpty()
-          && countryName.contains(context.territory4)) return true;
-    }
-    if (context.hideWorkedBefore && context.workedBeforeOnBand
-        && context.workedBeforeOnBand(deCall, deGrid)) return true;
-    bool const usesContinent = context.hideEurope || context.hideAsia
-      || context.hideNorthAmerica || context.hideSouthAmerica || context.hideAfrica
-      || context.hideOceania || context.hideAntarctica;
-    if (usesContinent && context.continent) {
-      auto const continent = context.continent(deCall);
-      if (context.hideEurope && continent == "EU") return true;
-      if (context.hideAsia && continent == "AS") return true;
-      if (context.hideNorthAmerica && continent == "NA") return true;
-      if (context.hideSouthAmerica && continent == "SA") return true;
-      if (context.hideAfrica && continent == "AF") return true;
-      if (context.hideOceania && continent == "OC") return true;
-      if (context.hideAntarctica && continent == "AN") return true;
-    }
-    return false;
   }
 }
 
@@ -324,32 +288,30 @@ namespace DecodeOutputPlan
     QString const text = message.payloadWords().join(' ');
 
     QString selectedWord;
-    bool passMatch = false;
-    bool blacklistMatch = false;
-    bool whitelistMiss = false;
     if (context.filterBySecondWord) {
       selectedWord = message.fields().sender;
       if (selectedWord.isEmpty()) selectedWord = "___";
-      passMatch = MessageFilter::startsWithAny(selectedWord, context.passKeywords);
-      blacklistMatch = MessageFilter::startsWithAny(selectedWord, context.blacklistKeywords);
-      whitelistMiss = !MessageFilter::startsWithAny(selectedWord, context.whitelistKeywords);
-    } else {
-      passMatch = MessageFilter::containsAny(text, context.passKeywords);
-      blacklistMatch = MessageFilter::containsAny(text, context.blacklistKeywords);
-      whitelistMiss = !MessageFilter::containsAny(text, context.whitelistKeywords);
     }
     decision.selectedWord = selectedWord;
 
-    decision.alwaysPassed = context.specOp == SpecOp::NONE && context.alwaysPass && passMatch;
+    DecodeRules::DecodeContext decodeContext;
+    decodeContext.message_ = text;
+    decodeContext.has_payload_word_ = context.filterBySecondWord;
+    decodeContext.payload_word_ = selectedWord;
+
+    decision.alwaysPassed = context.specOp == SpecOp::NONE && context.alwaysPass
+      && DecodeRules::matches_keywords (decodeContext, context.filterBySecondWord, context.passKeywords);
     if (decision.alwaysPassed) return decision;
 
     bool rejectedByList = false;
     if ((context.specOp == SpecOp::NONE || context.specOp == SpecOp::HOUND)
-        && context.blacklistEnabled && blacklistMatch) {
+        && context.blacklistEnabled
+        && DecodeRules::matches_keywords (decodeContext, context.filterBySecondWord, context.blacklistKeywords)) {
       rejectedByList = true;
       decision.reason = "blacklist matched";
     } else if ((context.specOp == SpecOp::NONE || context.specOp == SpecOp::HOUND)
-               && context.whitelistEnabled && whitelistMiss) {
+               && context.whitelistEnabled
+               && !DecodeRules::matches_keywords (decodeContext, context.filterBySecondWord, context.whitelistKeywords)) {
       rejectedByList = true;
       decision.reason = "whitelist did not match";
     }
@@ -369,26 +331,113 @@ namespace DecodeOutputPlan
   {
     VisibilityFilterDecision decision;
     decision.filtered = context.alreadyFiltered;
+    if (context.bypass) return decision;
 
     auto const& deCall = message.fields().sender;
     auto const& deGrid = message.fields().grid;
 
-    if (!context.alwaysPassed && hiddenByGeographyOrWorkedBefore(context, deCall, deGrid)) {
-      decision.filtered = true;
-      decision.reason = "geography or worked-before filter";
-    }
-    if (!context.bypass && context.hideIgnored && context.ignoreList.contains(deCall + ",")) {
-      decision.filtered = true;
-      if (decision.reason.isEmpty()) decision.reason = "ignore-list filter";
-    }
-    if (!context.bypass && context.hideWorkedToday) {
-      QRegularExpression const today {context.today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + deCall + ","};
-      QRegularExpression const yesterday {context.yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + deCall + ","};
-      if (context.txLog.contains(today)
-          || (context.includeYesterday && context.txLog.contains(yesterday))) {
-        decision.filtered = true;
-        if (decision.reason.isEmpty()) decision.reason = "recently-worked filter";
+    QString const geography_reason = QStringLiteral ("geography or worked-before filter");
+    if (!context.alwaysPassed && context.countryName) {
+      auto const territory1 = context.hideTerritory1 && !context.territory1.isEmpty();
+      auto const territory2 = context.hideTerritory2 && !context.territory2.isEmpty();
+      auto const territory3 = context.hideTerritory3 && !context.territory3.isEmpty();
+      auto const territory4 = context.hideTerritory4 && !context.territory4.isEmpty();
+      if (territory1 || territory2 || territory3 || territory4) {
+        auto const country = context.countryName(deCall);
+        if ((territory1 && country.contains(context.territory1))
+            || (territory2 && country.contains(context.territory2))
+            || (territory3 && country.contains(context.territory3))
+            || (territory4 && country.contains(context.territory4))) {
+          decision.filtered = true;
+          decision.reason = geography_reason;
+          return decision;
+        }
       }
+    }
+    bool const usesContinent = context.hideEurope || context.hideAsia
+      || context.hideNorthAmerica || context.hideSouthAmerica || context.hideAfrica
+      || context.hideOceania || context.hideAntarctica;
+
+    DecodeRules::DecodeContext decodeContext;
+    decodeContext.message_ = message.string();
+    DecodeRules::CallCandidate candidate;
+    candidate.full_callsign_ = deCall;
+    candidate.callsign_ = deCall;
+    candidate.grid_ = deGrid;
+    candidate.is_target_ = true;
+    candidate.call_start_ = 0;
+    candidate.call_length_ = deCall.size();
+    if (!context.alwaysPassed && usesContinent && context.continent) {
+      candidate.continent_ = context.continent(deCall);
+      candidate.has_dxcc_ = true;
+    }
+    decodeContext.calls_ << candidate;
+    if (context.workedBeforeOnBand) decodeContext.worked_before_ = context.workedBeforeOnBand;
+    if (context.hideIgnored)
+      decodeContext.ignored_ = [&context] (QString const& call) {
+        return context.ignoreList.contains(call + ",");
+      };
+    if (context.hideWorkedToday)
+      decodeContext.worked_today_ = [&context] (QString const& call) {
+        QRegularExpression const today {context.today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + call + ","};
+        QRegularExpression const yesterday {context.yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + call + ","};
+        return context.txLog.contains(today)
+          || (context.includeYesterday && context.txLog.contains(yesterday));
+      };
+
+    QList<DecodeRules::PolicyRule> rules;
+    QStringList reasons;
+    auto addHide = [&] (QString const& id, DecodeRules::Field field, DecodeRules::Operator operation,
+                        QStringList const& values, bool case_sensitive, QString const& reason) {
+      DecodeRules::PolicyRule rule;
+      rule.definition_.id_ = QStringLiteral ("legacy.visibility.") + id;
+      rule.definition_.mode_ = DecodeRules::PatternMode::Structured;
+      rule.definition_.case_sensitive_ = case_sensitive;
+      DecodeRules::Condition condition;
+      condition.field_ = field;
+      condition.operator_ = operation;
+      condition.values_ = values;
+      condition.role_ = DecodeRules::CallRole::Target;
+      rule.definition_.conditions_ << condition;
+      DecodeRules::PolicyAction action;
+      action.id_ = QStringLiteral ("hide");
+      action.target_ = QStringLiteral ("decode-pane");
+      action.kind_ = DecodeRules::PolicyActionKind::SuppressVisibility;
+      rule.actions_ << action;
+      rules << rule;
+      reasons << reason;
+    };
+
+    if (!context.alwaysPassed) {
+      if (context.hideWorkedBefore && context.workedBeforeOnBand)
+        addHide("WorkedBefore", DecodeRules::Field::WorkedBefore, DecodeRules::Operator::EqualsAny, {"true"}, false, geography_reason);
+      if (usesContinent && context.continent) {
+        if (context.hideEurope) addHide("Europe", DecodeRules::Field::Continent, DecodeRules::Operator::EqualsAny, {"EU"}, true, geography_reason);
+        if (context.hideAsia) addHide("Asia", DecodeRules::Field::Continent, DecodeRules::Operator::EqualsAny, {"AS"}, true, geography_reason);
+        if (context.hideNorthAmerica) addHide("NorthAmerica", DecodeRules::Field::Continent, DecodeRules::Operator::EqualsAny, {"NA"}, true, geography_reason);
+        if (context.hideSouthAmerica) addHide("SouthAmerica", DecodeRules::Field::Continent, DecodeRules::Operator::EqualsAny, {"SA"}, true, geography_reason);
+        if (context.hideAfrica) addHide("Africa", DecodeRules::Field::Continent, DecodeRules::Operator::EqualsAny, {"AF"}, true, geography_reason);
+        if (context.hideOceania) addHide("Oceania", DecodeRules::Field::Continent, DecodeRules::Operator::EqualsAny, {"OC"}, true, geography_reason);
+        if (context.hideAntarctica) addHide("Antarctica", DecodeRules::Field::Continent, DecodeRules::Operator::EqualsAny, {"AN"}, true, geography_reason);
+      }
+    }
+    if (context.hideIgnored)
+      addHide("Ignored", DecodeRules::Field::Ignored, DecodeRules::Operator::EqualsAny, {"true"}, false, QStringLiteral ("ignore-list filter"));
+    if (context.hideWorkedToday)
+      addHide("WorkedToday", DecodeRules::Field::WorkedToday, DecodeRules::Operator::EqualsAny, {"true"}, false, QStringLiteral ("recently-worked filter"));
+
+    if (rules.isEmpty()) return decision;
+    thread_local QList<DecodeRules::PolicyRule> cachedRules;
+    thread_local std::unique_ptr<DecodeRules::PolicySet> compiledRules;
+    if (!compiledRules || cachedRules != rules) {
+      cachedRules = rules;
+      compiledRules.reset(new DecodeRules::PolicySet {rules});
+    }
+    auto const plan = compiledRules->evaluate(decodeContext, false);
+    if (plan.valid() && !plan.decisions_.isEmpty()) {
+      decision.filtered = true;
+      auto const index = plan.decisions_.first().match_.rule_index_;
+      if (index >= 0 && index < reasons.size()) decision.reason = reasons.at(index);
     }
     return decision;
   }
