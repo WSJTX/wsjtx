@@ -140,6 +140,22 @@ private slots:
     QCOMPARE (int (labels[0].kind), int (Kind::Me));
   }
 
+  void competingLabelsKeepTheirOrderWhenDecodedAgain ()
+  {
+    Board board;
+    qint64 const hold = holdForPeriod (15.0);
+    board.updateCall (callOf ("CQ DL3ABC FN20"), 1540, 0, hold);
+    board.updateCall (callOf ("CQ K1JT FN20"), 1590, 100, hold);
+    for (int i = 1; i <= 6; ++i) {                  // each decoded again, newest alternating
+      if (i & 1) board.updateCall (callOf ("CQ K1JT FN20"), 1590, 1000 * i, hold);
+      else board.updateCall (callOf ("CQ DL3ABC FN20"), 1540, 1000 * i, hold);
+      auto const labels = board.labels (1000 * i + 1);
+      QCOMPARE (labels.size (), 2);
+      QCOMPARE (labels[0].call, QString ("DL3ABC"));
+      QCOMPARE (labels[1].call, QString ("K1JT"));
+    }
+  }
+
   void priorityIsMyCallThenOwnThenCqThenTheRest ()
   {
     Board board;

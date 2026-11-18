@@ -228,6 +228,8 @@ namespace WaterfallCalls
       label.heardMs = nowMs;
       label.untilMs = nowMs + hold;
       label.line = line;
+      auto const old = byCall_.constFind (found.call);
+      label.firstMs = old != byCall_.constEnd () ? old->firstMs : nowMs;
       byCall_[found.call] = label;
       return true;
     }
