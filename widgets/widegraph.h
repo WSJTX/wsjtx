@@ -36,7 +36,13 @@ public:
   // Callsign labels on the waterfall (JTTY): fed with every live decode update.
   void   jttyCallUpdate (qint64 messageId, QString const& text, float frequency,
                          bool growing, QString const& myCall);
-  void   clearJttyCalls ();
+  // FT8, FT4: the fields of one decoded message (see parseDecodedMessage), its
+  // frequency (lowest tone), the length of the transmit period and the whole
+  // decoded line (what a double-click on the label acts on).
+  void   callUpdate (QString const& destination, QString const& sender, bool cq,
+                     float frequency, double periodSeconds, QString const& myCall,
+                     QString const& line);
+  void   clearCalls ();
   void   setRxFreq(int n);
   int    rxFreq();
   int    nStartFreq();
@@ -76,9 +82,11 @@ signals:
   void setXIT2(int n);
   void setFreq3(int rxFreq, int txFreq);
   void jttyDecodeAgainAtSample (quint64 reception, qint64 endSample);
-  // A click on a callsign label: the call, its frequency, and whether the
-  // "Tx on call" box asks for the Tx frequency to follow.
-  void jttyCallClicked (QString const& call, int frequency, bool setTx);
+  // A click on a callsign label (JTTY, FT8): the call, its frequency, and
+  // whether the "Tx on call" box asks for the Tx frequency to follow.
+  void callClicked (QString const& call, int frequency, bool setTx);
+  // A double-click on a call label (FT8, FT4): the decoded line to start a QSO from.
+  void callDoubleClicked (QString const& line, Qt::KeyboardModifiers modifiers);
 
 public slots:
   void wideFreezeDecode(int n);
@@ -101,6 +109,8 @@ private slots:
   void on_cbControls_toggled(bool b);
   void on_cbBars_toggled(bool b);
   void on_cbFreq_toggled(bool b);
+  void on_cbCallTx_toggled(bool b);
+  void on_cbCalls_toggled(bool b);
   void on_adjust_palette_push_button_clicked (bool);
   void on_gainSlider_valueChanged(int value);
   void on_zeroSlider_valueChanged(int value);
@@ -113,8 +123,9 @@ private:
   void readPalette ();
   void replot();
   void drawJttyAverage ();
-  void refreshJttyCalls ();
-  WaterfallCalls::Board m_jttyCalls;
+  void refreshCalls ();
+  bool callsMode () const {return m_mode == "FT8" || m_mode == "FT4";}
+  WaterfallCalls::Board m_calls;
 
   QScopedPointer<Ui::WideGraph> ui;
 

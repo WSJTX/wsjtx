@@ -180,7 +180,7 @@ private slots:
     auto const call = shown.first ();
     QVERIFY (freqOf.contains (call));
     QSignalSpy freq (&plotter, &CPlotter::setFreq1);
-    QSignalSpy clicked (&plotter, &CPlotter::jttyCallClicked);
+    QSignalSpy clicked (&plotter, &CPlotter::callClicked);
     auto const rect = plotter.callLabelRect (call);
     QMouseEvent click {QEvent::MouseButtonRelease, QPointF (rect.center ()),
                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
@@ -207,6 +207,162 @@ private slots:
     QVERIFY (!plotter.isOnCallLabel (plotter.callLabelRect ("DL3WDG").center ()));
     plotter.setMode ("JTTY");                       // and they are back in JTTY
     QCOMPARE (plotter.shownCallLabels ().size (), 1);
+  }
+
+  void ft8StripFollowsTheCallsBox ()
+  {
+    TestablePlotter plotter;
+    plotter.setMode ("FT8");
+    plotter.resize (1500, 400);
+    QCoreApplication::processEvents ();
+    QCOMPARE (plotter.waterfallTop (), 30);        // the waterfall never moves in FT8
+    QVERIFY (plotter.shownCallLabels ().isEmpty ());
+    plotter.setCallLabels ({label ("K1ABC", 1000)});
+    plotter.setCallsEnabled (true);
+    QCOMPARE (plotter.waterfallTop (), 30);
+    QCOMPARE (plotter.shownCallLabels ().size (), 1);
+    plotter.setMode ("Q65");                       // only JTTY, FT8 and FT4 have the strip
+    QCOMPARE (plotter.waterfallTop (), 30);
+    plotter.setMode ("MSK144");
+    plotter.setMode ("FT4");
+    plotter.setMode ("JTTY");                      // JTTY ignores the box
+    QCOMPARE (plotter.waterfallTop (), 30);
+    QCOMPARE (plotter.callStripTop () + CPlotter::callStripHeight, 400 - 400 * 30 / 100);
+  }
+
+  void ft8StripSitsOnTheDividerAboveTheSpectrum ()
+  {
+    for (char const * mode : {"FT8", "FT4"}) {
+      TestablePlotter plotter;
+      plotter.setMode (mode);
+      plotter.setCallsEnabled (true);
+      plotter.resize (1500, 400);
+      plotter.SetPercent2DScreen (30);              // WSJT-X's default: spectrum = 30 %
+      QCoreApplication::processEvents ();
+      plotter.setCallLabels ({label ("K1ABC", 1000), label ("W1AW", 1030)});
+      QCOMPARE (plotter.shownCallLabels ().size (), 2);
+      int const spectrumTop = 400 - 400 * 30 / 100;
+      QCOMPARE (plotter.callStripTop () + CPlotter::callStripHeight, spectrumTop);
+      for (auto const& call : plotter.shownCallLabels ()) {
+        auto const rect = plotter.callLabelRect (call);
+        QVERIFY (rect.top () >= plotter.callStripTop ());
+        QVERIFY (rect.bottom () < spectrumTop);     // never over the spectrum
+      }
+      // the spectrum at 0 %: just above the controls, at the bottom of the widget
+      plotter.SetPercent2DScreen (0);
+      QCoreApplication::processEvents ();
+      plotter.setCallLabels ({label ("K1ABC", 1000), label ("W1AW", 1031)});   // a new list
+      QVERIFY (plotter.callStripTop () + CPlotter::callStripHeight >= 400 - 2);
+      QVERIFY (plotter.callStripTop () + CPlotter::callStripHeight <= 400);
+      QCOMPARE (plotter.waterfallTop (), 30);
+    }
+  }
+  void ft8ClickOnALabelSelectsItsSignalAndAnyOtherClickStaysAsBefore ()
+  {
+    TestablePlotter plotter;
+    plotter.setMode ("FT8");
+    plotter.setCallsEnabled (true);
+    plotter.resize (1500, 400);
+    QCoreApplication::processEvents ();
+    auto l = label ("K1ABC", 1000);
+    l.width = WaterfallCalls::ft8SignalWidth;
+    plotter.setCallLabels ({l});
+    QCOMPARE (plotter.shownCallLabels (), (QStringList {"K1ABC"}));
+    QSignalSpy freq (&plotter, &CPlotter::setFreq1);
+    QSignalSpy clicked (&plotter, &CPlotter::callClicked);
+    auto const rect = plotter.callLabelRect ("K1ABC");
+    // the label is centred on the 50 Hz signal, so its middle is off the tone
+    QMouseEvent click {QEvent::MouseButtonRelease, QPointF (rect.center ()),
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+    plotter.mouseReleaseEvent (&click);
+    QCOMPARE (freq.size (), 1);
+    QCOMPARE (freq[0][0].toInt (), 1000);
+    QCOMPARE (clicked.size (), 1);
+    QCOMPARE (clicked[0][0].toString (), QString ("K1ABC"));
+    // Shift-click on the label: Tx frequency to the signal, no call signal
+    QMouseEvent shift {QEvent::MouseButtonRelease, QPointF (rect.center ()),
+                       Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier};
+    plotter.mouseReleaseEvent (&shift);
+    QCOMPARE (freq.size (), 2);
+    QCOMPARE (freq[1][1].toInt (), 1000);
+    QCOMPARE (clicked.size (), 1);
+    // a click anywhere else (the waterfall) takes the frequency under the pointer
+    QPointF const elsewhere {rect.center ().x () + 300.0, plotter.waterfallTop () + 100.0};
+    QMouseEvent other {QEvent::MouseButtonRelease, elsewhere,
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+    plotter.mouseReleaseEvent (&other);
+    QCOMPARE (freq.size (), 3);
+    QVERIFY (freq[2][0].toInt () != 1000);
+    QCOMPARE (clicked.size (), 1);
+  }
+
+  void doubleClickOnALabelStartsAQsoFromItsDecodeLine ()
+  {
+    for (char const * mode : {"FT8", "FT4"}) {
+      TestablePlotter plotter;
+      plotter.setMode (mode);
+      plotter.setCallsEnabled (true);
+      plotter.resize (1500, 400);
+      QCoreApplication::processEvents ();
+      auto l = label ("K1ABC", 1000);
+      l.line = "103045 -10  0.3 1000 ~  CQ K1ABC FN42";
+      plotter.setCallLabels ({l, label ("W1AW", 2000)});       // W1AW: no line to act on
+      QSignalSpy line (&plotter, &CPlotter::callDoubleClicked);
+      QSignalSpy decode (&plotter, &CPlotter::freezeDecode1);
+      auto const rect = plotter.callLabelRect ("K1ABC");
+      QMouseEvent twice {QEvent::MouseButtonDblClick, QPointF (rect.center ()),
+                         Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+      plotter.mouseDoubleClickEvent (&twice);
+      QCOMPARE (line.size (), 1);
+      QCOMPARE (line[0][0].toString (), l.line);
+      QCOMPARE (decode.size (), 0);                 // not the waterfall's "decode here"
+      QMouseEvent noLine {QEvent::MouseButtonDblClick,
+                          QPointF (plotter.callLabelRect ("W1AW").center ()),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+      plotter.mouseDoubleClickEvent (&noLine);
+      QCOMPARE (line.size (), 1);
+      QCOMPARE (decode.size (), 0);
+      // a double-click on the waterfall itself is what it always was
+      QMouseEvent wf {QEvent::MouseButtonDblClick,
+                      QPointF (rect.center ().x () + 300.0, plotter.waterfallTop () + 100.0),
+                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+      plotter.mouseDoubleClickEvent (&wf);
+      QCOMPARE (line.size (), 1);
+      QCOMPARE (decode.size (), 1);
+      QCOMPARE (decode[0][0].toInt (), 2);
+    }
+  }
+
+  void withTheBoxOffADoubleClickIsTheOldOne ()
+  {
+    TestablePlotter plotter;
+    plotter.setMode ("FT8");
+    plotter.resize (1500, 400);
+    QCoreApplication::processEvents ();
+    auto l = label ("K1ABC", 1000);
+    l.line = "103045 -10  0.3 1000 ~  CQ K1ABC FN42";
+    plotter.setCallLabels ({l});
+    QSignalSpy line (&plotter, &CPlotter::callDoubleClicked);
+    QSignalSpy decode (&plotter, &CPlotter::freezeDecode1);
+    QMouseEvent twice {QEvent::MouseButtonDblClick, QPointF (400.0, 40.0),
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+    plotter.mouseDoubleClickEvent (&twice);
+    QCOMPARE (line.size (), 0);
+    QCOMPARE (decode.size (), 1);
+  }
+
+  void withTheBoxOffAFt8ClickIgnoresTheLabels ()
+  {
+    TestablePlotter plotter;
+    plotter.setMode ("FT8");
+    plotter.resize (1500, 400);
+    QCoreApplication::processEvents ();
+    plotter.setCallLabels ({label ("K1ABC", 1000)});
+    QSignalSpy clicked (&plotter, &CPlotter::callClicked);
+    QMouseEvent click {QEvent::MouseButtonRelease, QPointF (400.0, 40.0),
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+    plotter.mouseReleaseEvent (&click);
+    QCOMPARE (clicked.size (), 0);
   }
 };
 

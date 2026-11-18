@@ -1629,12 +1629,20 @@ MainWindow::MainWindow(QDir const& temp_directory,
 
   connect(m_wideGraph.data (), SIGNAL(setFreq3(int,int)),this,
           SLOT(setFreq4(int,int)));
-  // JTTY: a click on a callsign label on the waterfall also sets DX Call, and
-  // (if the Wide Graph box asks for it) the Tx frequency
-  connect (m_wideGraph.data (), &WideGraph::jttyCallClicked, this,
+  // A double-click on a callsign label (FT8, FT4) does what a double-click on the
+  // decode line it came from does: it starts the QSO.
+  connect (m_wideGraph.data (), &WideGraph::callDoubleClicked, this,
+           [this] (QString const& line, Qt::KeyboardModifiers modifiers) {
+             if (m_mode != "FT8" && m_mode != "FT4") return;
+             doubleClickOnCall2 (line, QString {}, modifiers, QString {});
+           });
+  // A click on a callsign label on the waterfall: the Rx frequency goes to that
+  // signal (the plotter does that). In JTTY it also sets DX Call. In JTTY and
+  // FT8, if the Wide Graph box asks for it, the Tx frequency follows.
+  connect (m_wideGraph.data (), &WideGraph::callClicked, this,
            [this] (QString const& call, int frequency, bool setTx) {
-             if (m_mode != "JTTY") return;
-             ui->dxCallEntry->setText (call);
+             if (m_mode != "JTTY" && m_mode != "FT8" && m_mode != "FT4") return;
+             if (m_mode == "JTTY") ui->dxCallEntry->setText (call);
              if (setTx && ui->TxFreqSpinBox->isEnabled ()) ui->TxFreqSpinBox->setValue (frequency);
            });
 
@@ -7771,6 +7779,14 @@ void MainWindow::readFromStdout()                             //readFromStdout
       if (!ruleContext) ruleContext = decodeRuleContext (decodedtext, &decodeContext, &classification);
       return &*ruleContext;
     };
+    if (!decodeContext.diskData && (decodeContext.mode == "FT8" || decodeContext.mode == "FT4")
+        && m_mode == decodeContext.mode && decodeContext.specOp != SpecOp::FOX) {
+      // callsign labels on the Wide Graph: live decodes of the sending station
+      auto const& fields = decodedtext0.fields ();
+      m_wideGraph->callUpdate (fields.destination, fields.sender, fields.cq,
+                               decodedtext0.frequencyOffset (), decodeContext.trPeriod,
+                               decodeContext.myCall, decodedtext0.string ());
+    }
     Q_EMIT decodedMessageProcessed (decodedtext.message ().simplified ());
 
     if (m_mode=="Q65" && m_specOp==SpecOp::Q65_PILEUP) {

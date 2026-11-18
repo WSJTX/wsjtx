@@ -568,13 +568,20 @@ int CPlotter::callStripTop () const
   return std::max (30, m_h1 - callStripHeight);     // m_h1: where the spectrum starts
 }
 
+void CPlotter::setCallsEnabled (bool enabled)
+{
+  if (enabled == m_callsEnabled) return;
+  m_callsEnabled = enabled;
+  if (m_mode == "FT8" || m_mode == "FT4") update ();   // the waterfall moves up or down
+}
+
 void CPlotter::setCallLabels (QVector<WaterfallCalls::Label> const& labels)
 {
   if (labels.size () == m_callLabels.size ()) {
     bool same = true;
     for (int i = 0; i < labels.size () && same; ++i) {
       same = labels[i].call == m_callLabels[i].call && labels[i].freq == m_callLabels[i].freq
-        && labels[i].kind == m_callLabels[i].kind;
+        && labels[i].kind == m_callLabels[i].kind && labels[i].line == m_callLabels[i].line;
     }
     if (same) return;
   }
@@ -1196,7 +1203,7 @@ void CPlotter::mouseReleaseEvent (QMouseEvent * event)
       for (auto const& p : layoutCallLabels ()) {
         if (callLabelBox (p.rect).contains (event->pos ())) {
           newFreq = int (p.label.freq + 0.5f);
-          if (!shift) emit jttyCallClicked (p.label.call, newFreq);
+          if (!shift) emit callClicked (p.label.call, newFreq);
           break;
         }
       }
@@ -1226,6 +1233,16 @@ void CPlotter::mouseDoubleClickEvent (QMouseEvent * event)
     bool rightbutton = (event->button() & Qt::RightButton);
     bool leftbutton = (event->button() & Qt::LeftButton);
     bool ctrl = (event->modifiers() & Qt::ControlModifier);
+  // FT8, FT4: a double-click on a call label starts a QSO with that station,
+  // as a double-click on its decode line does; the waterfall is not involved
+  if (leftbutton && hasCallStrip () && m_mode != "JTTY") {
+    for (auto const& p : layoutCallLabels ()) {
+      if (p.rect.adjusted (-2, 0, 2, 0).contains (event->pos ())) {
+        if (!p.label.line.isEmpty ()) emit callDoubleClicked (p.label.line, event->modifiers ());
+        return;
+      }
+    }
+  }
   if (leftbutton and m_mode=="JTTY" and !ctrl) {
     int const row = event->y() - waterfallTop();
     bool const onLabel = isOnCallLabel (event->pos ());       // a label covers that row
