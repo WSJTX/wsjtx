@@ -123,6 +123,15 @@ if (NOT EXISTS "${wsprd_decode_sample}")
   set_tests_properties (${wsprd_memory_tests} PROPERTIES DISABLED TRUE)
 endif ()
 
+add_executable (test_wspr_fano
+  test_wspr_fano.c
+  ${CMAKE_SOURCE_DIR}/lib/wsprd/fano.c
+  ${CMAKE_SOURCE_DIR}/lib/wsprd/tab.c)
+target_include_directories (test_wspr_fano PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties (test_wspr_fano PROPERTIES AUTOMOC OFF)
+add_test (NAME test_wspr_fano COMMAND test_wspr_fano)
+set_tests_properties (test_wspr_fano PROPERTIES LABELS "decoder;wspr" TIMEOUT 10)
+
 foreach (component noncoherent demodulation)
   add_executable (test_wspr_${component}
     test_wspr_${component}.c
