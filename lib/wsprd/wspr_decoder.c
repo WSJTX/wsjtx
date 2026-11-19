@@ -705,11 +705,6 @@ static void coarse_candidate(void *arg, int j, int thread)
                         p2=ps[ifd+1][kindex];
                         p3=ps[ifd+3][kindex];
 
-                        p0=sqrt(p0);
-                        p1=sqrt(p1);
-                        p2=sqrt(p2);
-                        p3=sqrt(p3);
-
                         ss=ss+(2*pr3[k]-1)*((p1+p3)-(p0+p2));
                         pow=pow+p0+p1+p2+p3;
                     }
@@ -1233,6 +1228,20 @@ int32_t wspr_decoder_run(wspr_decoder *ctx, const decoder_wspr_options *options,
          span of 162 symbols, with deviation equal to 0 at the center of the
          signal vector.
          */
+
+        /* Peak selection uses power. Convert each needed row once before
+           publishing the read-only magnitudes to the coarse-search workers. */
+        unsigned char magnitude_ready[512] = {0};
+        const int magnitude_radius = 2 + 3 + (int)ceil(maxdrift / (2.0 * df));
+        for (j=0; j<npk; j++) {
+            int center = candidates[j].freq / df + 256;
+            for (int bin = center - magnitude_radius; bin <= center + magnitude_radius; ++bin) {
+                if (magnitude_ready[bin]) continue;
+                for (int frame = 0; frame < nffts; ++frame)
+                    ps[bin][frame] = sqrt(ps[bin][frame]);
+                magnitude_ready[bin] = 1;
+            }
+        }
 
         struct coarse_job coarse = {candidates, ctx->spectrum, nffts, maxdrift, df};
         ran_on(ctx, wspr_parallel_for(npk, threads, coarse_candidate, &coarse));
