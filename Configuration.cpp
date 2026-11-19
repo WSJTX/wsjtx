@@ -4095,9 +4095,7 @@ void Configuration::impl::read_settings ()
     rig_params_.rig_name = "None";
     if (rig_params_.ptt_type == TransceiverFactory::PTT_method_CAT) rig_params_.ptt_type = TransceiverFactory::PTT_method_VOX;
   }
-#ifdef WIN32
-  QTimer::singleShot (2500, this, &Configuration::impl::display_file_information);
-#else
+#ifndef WIN32
   ui_->hamlib_groupBox->setTitle("Hamlib Version");
   ui_->rbHamlib64->setVisible(false);
   ui_->rbHamlib32->setVisible(false);
@@ -4105,7 +4103,6 @@ void Configuration::impl::read_settings ()
   ui_->revert_update_button->setVisible(false);
   ui_->backed_up_text->setVisible(false);
   ui_->backed_up->setVisible(false);
-  QTimer::singleShot (2500, this, &Configuration::impl::display_file_information);
 #endif
 }
 
@@ -4798,6 +4795,8 @@ int Configuration::impl::exec ()
   fill_port_combo_box (ui_->footswitch_port_combo_box, ports);
 
   initialize_models (&ports);
+  // The Windows Hamlib backup is created after construction, so read file details on each open.
+  display_file_information ();
 
   return QDialog::exec();
 }

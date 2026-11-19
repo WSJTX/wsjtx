@@ -1400,10 +1400,12 @@ private slots:
     QCOMPARE (u.CAT_port_combo_box->currentText (), QString {"/dev/edited-cat"});
   }
 
-  void destructionCancelsDeferredFileInformation ()
+  void openingSettingsShowsLoadedHamlibVersion ()
   {
-    configuration_.reset ();
-    QTest::qWait (3000);
+    extern char * hamlib_version2;
+    QTimer::singleShot (0, &dialog (), [this] { dialog ().reject (); });
+    QCOMPARE (configuration_->exec (), int (QDialog::Rejected));
+    QCOMPARE (ui ().in_use->text (), QString {QLatin1String (hamlib_version2)});
   }
 
   void combinedHistoryPreservesLookupSemantics ()
