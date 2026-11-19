@@ -22,6 +22,7 @@ set (wsjt_qt_CXXSRCS
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
   Network/DecodedTime.cpp
+  HamlibLibraryFiles.cpp
   revision_utils.cpp
   L10nLoader.cpp
   WFPalette.cpp

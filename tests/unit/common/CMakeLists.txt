@@ -137,6 +137,10 @@ add_executable (test_http_user_agent
 target_link_libraries (test_http_user_agent wsjt_qt Qt5::Test)
 wsjt_add_qt_test (test_http_user_agent test_http_user_agent)
 
+add_executable (test_hamlib_library_files test_hamlib_library_files.cpp)
+target_link_libraries (test_hamlib_library_files wsjt_qt Qt5::Test)
+add_test (NAME test_hamlib_library_files COMMAND test_hamlib_library_files)
+
 add_executable (test_fox_guard_bands
   test_fox_guard_bands.cpp
   ${CMAKE_SOURCE_DIR}/FoxGuardBands.cpp

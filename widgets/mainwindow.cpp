@@ -140,6 +140,7 @@
 #include "ExportCabrillo.h"
 #include "EmeCabrilloDialog.hpp"
 #include "SettingsGroup.hpp"
+#include "HamlibLibraryFiles.hpp"
 #include "Network/Cloudlog.hpp"
 #include "ui_mainwindow.h"
 #include "qmap/decode_ipc.h"
@@ -1898,19 +1899,22 @@ MainWindow::MainWindow(QDir const& temp_directory,
   }
 
 #ifdef WIN32
-  // backup libhamlib-4.dll file, so it is still available after the next program update
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  QFile f {dataPath.absolutePath() + "/" + "libhamlib-4_old.dll"};
-  if (!f.exists()) {
-      QFile::copy(dataPath.absolutePath() + "/" + "libhamlib-4.dll", dataPath.absolutePath() + "/" + "libhamlib-4_old.dll");
-      QTimer::singleShot (5000, this, [=] {  //wait until hamlib has been started
+  // Keep a copy of the installed library so a later program update can be reverted.
+  switch (HamlibLibraryFiles {QCoreApplication::applicationDirPath ()}.ensure_backup ())
+    {
+    case HamlibLibraryFiles::Backup::Created:
+      {
         extern char* hamlib_version2;
-        QString hamlib = QString(QLatin1String(hamlib_version2));
-        m_settings->beginGroup("Configuration");
-        m_settings->setValue ("HamlibBackedUp", hamlib);
-        m_settings->endGroup();
-      });
-  }
+        SettingsGroup g {m_settings, "Configuration"};
+        m_settings->setValue ("HamlibBackedUp", QString {QLatin1String (hamlib_version2)});
+      }
+      break;
+    case HamlibLibraryFiles::Backup::Failed:
+      LOG_WARN ("Could not back up libhamlib-4.dll");
+      break;
+    case HamlibLibraryFiles::Backup::Present:
+      break;
+    }
 #endif
   ui->sbToneSpacing->values({10, 15, 20, 25, 30});
   QTimer::singleShot (4000, this, [=] {programStart=false;});

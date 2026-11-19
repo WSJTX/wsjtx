@@ -211,6 +211,7 @@
 #include <iostream>
 
 #include "pimpl_impl.hpp"
+#include "HamlibLibraryFiles.hpp"
 #include "Logger.hpp"
 #include "L10nLoader.hpp"
 #include "PerformanceTrace.hpp"
@@ -1133,7 +1134,6 @@ private:
   QString Territory4_;
   QString highlight_orange_callsigns_;
   QString highlight_blue_callsigns_;
-  QString hamlib_backed_up_;
   QString cloudLogApiUrl_;
   QString cloudLogApiKey_;
   QString cloudLogRadioName_;
@@ -1278,6 +1278,7 @@ private:
   FileDownload cty_download_;
   FileDownload call3_download_;
   FileDownload hamlib_download_;
+  QString hamlib_update_status_;
   
   bool default_audio_input_device_selected_;
   bool default_audio_output_device_selected_;
@@ -3741,7 +3742,6 @@ void Configuration::impl::read_settings ()
   Territory4_ = settings_->value ("Territory4",QString {}).toString ();
   highlight_orange_callsigns_ = settings_->value ("HighlightOrangeCallsigns",QString {}).toString ();
   highlight_blue_callsigns_ = settings_->value ("HighlightBlueCallsigns",QString {}).toString ();
-  hamlib_backed_up_ = settings_->value ("HamlibBackedUp",QString {}).toString ();
   ui_->Blacklist1->setText(Blacklist1_);
   ui_->Blacklist2->setText(Blacklist2_);
   ui_->Blacklist3->setText(Blacklist3_);
@@ -5822,16 +5822,7 @@ void Configuration::impl::on_decoded_text_font_push_button_clicked ()
 void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
 {
 #ifdef WIN32
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  SettingsGroup g {settings_, "Configuration"};
-  settings_->setValue ("HamlibBackedUp", hamlib);
-  settings_->sync ();
   QDir dataPath = QCoreApplication::applicationDirPath();
-  QFile f1 {dataPath.absolutePath() + "/" + "libhamlib-4_old.dll"};
-  QFile f2 {dataPath.absolutePath() + "/" + "libhamlib-4_new.dll"};
-  if (f1.exists()) f1.remove();
-  if (f2.exists()) f2.remove();
   ui_->hamlib_download_button->setEnabled (false);
   ui_->revert_update_button->setEnabled (false);
   if (ui_->rbHamlib32->isChecked()) {
@@ -5847,7 +5838,8 @@ void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
   }
   connect (&hamlib_download_, &FileDownload::complete, this, &Configuration::impl::after_hamlib_downloaded, Qt::UniqueConnection);
   connect (&hamlib_download_, &FileDownload::error, this, &Configuration::impl::error_during_hamlib_download, Qt::UniqueConnection);
-  ui_->in_use->setText("Downloading ...");
+  hamlib_update_status_ = tr ("Downloading ...");
+  display_file_information ();
 
   hamlib_download_.start_download();
 #else
@@ -5857,56 +5849,56 @@ void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
 
 void Configuration::impl::error_during_hamlib_download (QString const& reason)
 {
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  MessageBox::warning_message (this, tr ("Error Loading libhamlib-4.dll"), reason);
+  hamlib_update_status_.clear ();
+  display_file_information ();
   ui_->hamlib_download_button->setEnabled (true);
   ui_->revert_update_button->setEnabled (true);
-#ifdef WIN32
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
-#else
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
-#endif
+  MessageBox::warning_message (this, tr ("Error Loading libhamlib-4.dll"), reason);
 }
 
 void Configuration::impl::after_hamlib_downloaded ()
 {
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  QFile::rename(dataPath.absolutePath() + "/" + "libhamlib-4.dll", dataPath.absolutePath() + "/" + "libhamlib-4_old.dll");
-  QTimer::singleShot (1000, this, [=] {
-    QFile::rename(dataPath.absolutePath() + "/" + "libhamlib-4_new.dll", dataPath.absolutePath() + "/" + "libhamlib-4.dll");
-    ui_->in_use->setText("Download completed. Restart the program.");
-  });
-  QTimer::singleShot (1500, this, [=] {
-    MessageBox::information_message (this, tr ("Hamlib Update successful \n\nNew Hamlib will be used after restart"));
-    ui_->revert_update_button->setEnabled (true);
-    ui_->hamlib_download_button->setEnabled (true);
-  });
+  auto const result = HamlibLibraryFiles {QCoreApplication::applicationDirPath ()}.install_staged ();
+  ui_->revert_update_button->setEnabled (true);
+  if (result.outcome == HamlibLibraryFiles::Outcome::Failed)
+    {
+      hamlib_update_status_.clear ();
+      display_file_information ();
+      ui_->hamlib_download_button->setEnabled (true);
+      MessageBox::warning_message (this, tr ("Hamlib update failed"), result.detail);
+      return;
+    }
+  // The download button stays disabled until restart: replacing a library
+  // that is not the loaded one would record the wrong backup version.
+  extern char* hamlib_version2;
+  {
+    SettingsGroup g {settings_, "Configuration"};
+    settings_->setValue ("HamlibBackedUp", QString {QLatin1String (hamlib_version2)});
+  }
+  hamlib_update_status_ = tr ("Download completed. Restart the program.");
+  display_file_information ();
+  MessageBox::information_message (this, tr ("Hamlib Update successful \n\nNew Hamlib will be used after restart"));
 }
 
 void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 {
 #ifdef WIN32
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  QFile f {dataPath.absolutePath() + "/" + "libhamlib-4_old.dll"};
-  if (f.exists()) {
-    ui_->revert_update_button->setEnabled (false);
-    ui_->hamlib_download_button->setEnabled (false);
-    QFile::rename(dataPath.absolutePath() + "/" + "libhamlib-4.dll", dataPath.absolutePath() + "/" + "libhamlib-4_new.dll");
-    QTimer::singleShot (1000, this, [=] {
-      QFile::copy(dataPath.absolutePath() + "/" + "libhamlib-4_old.dll", dataPath.absolutePath() + "/" + "libhamlib-4.dll");
-    });
-    QTimer::singleShot (2000, this, [=] {
-      MessageBox::information_message (this, tr ("Hamlib successfully reverted \n\nReverted Hamlib will be used after restart"));
-      ui_->revert_update_button->setEnabled (true);
-      ui_->hamlib_download_button->setEnabled (true);
-    });
-  } else {
-    MessageBox::warning_message (this, tr ("No Hamlib update found that could be reverted"));
-  }
+  HamlibLibraryFiles const files {QCoreApplication::applicationDirPath ()};
+  auto const result = files.restore_backup ();
+  if (result.outcome == HamlibLibraryFiles::Outcome::AlreadyMatches)
+    {
+      MessageBox::information_message (this, tr ("The installed Hamlib DLL already matches the backup."));
+      return;
+    }
+  if (result.outcome == HamlibLibraryFiles::Outcome::Failed)
+    {
+      MessageBox::warning_message (this, tr ("Hamlib revert failed"), result.detail);
+      return;
+    }
+  ui_->hamlib_download_button->setEnabled (false);
+  hamlib_update_status_ = tr ("Reverted Hamlib will be used after restart");
+  display_file_information ();
+  MessageBox::information_message (this, tr ("Hamlib successfully reverted \n\nReverted Hamlib will be used after restart"));
 #else
   MessageBox::warning_message (this, tr ("Hamlib update only available on Windows."));
 #endif
@@ -5914,27 +5906,24 @@ void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 
 void Configuration::impl::display_file_information ()
 {
+  extern char* hamlib_version2;
+  ui_->in_use->setText (hamlib_update_status_.isEmpty ()
+                        ? QString::fromLatin1 (hamlib_version2) : hamlib_update_status_);
 #ifdef WIN32
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
-  QFileInfo fi2(dataPath.absolutePath() + "/" + "libhamlib-4_old.dll");
-  QString birthTime2 = fi2.birthTime().toString("yyyy-MM-dd hh:mm");
-  QFile f {dataPath.absolutePath() + "/" + "libhamlib-4_old.dll"};
-  if (f.exists()) {
-    if (hamlib_backed_up_=="") {
-      ui_->backed_up->setText(QString{"no hamlib data available, file saved %1"}.arg(birthTime2));
-    } else {
-      ui_->backed_up->setText(hamlib_backed_up_);
+  HamlibLibraryFiles const files {QCoreApplication::applicationDirPath ()};
+  QFileInfo const backup {files.backup_path ()};
+  if (backup.exists ())
+    {
+      SettingsGroup g {settings_, "Configuration"};
+      auto const version = settings_->value ("HamlibBackedUp").toString ();
+      ui_->backed_up->setText (version.isEmpty ()
+          ? tr ("no hamlib data available, file saved %1").arg (backup.birthTime ().toString ("yyyy-MM-dd hh:mm"))
+          : version);
     }
-  } else {
-      ui_->backed_up->setText("");
-  }
-#else
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
+  else
+    {
+      ui_->backed_up->clear ();
+    }
 #endif
 }
 
