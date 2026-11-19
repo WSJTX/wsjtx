@@ -19,6 +19,7 @@ public:
     void configure(QNetworkAccessManager *network_manager, const QString& source_url, const QString& destination_filename, const QString& user_agent);
 
 private:
+    void fail_download (QString const& reason);
     QNetworkAccessManager *manager_;
     QString source_url_;
     QString destination_filename_;

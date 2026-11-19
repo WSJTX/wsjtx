@@ -2,6 +2,10 @@ add_executable (test_linrad_packet test_linrad_packet.cpp)
 target_link_libraries (test_linrad_packet Qt5::Test Qt5::Network)
 wsjt_add_qt_test (test_linrad_packet test_linrad_packet)
 
+add_executable (test_file_download test_file_download.cpp ${CMAKE_SOURCE_DIR}/Logger.cpp)
+target_link_libraries (test_file_download wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
+add_test (NAME test_file_download COMMAND test_file_download)
+
 add_executable (test_lotw_users
   test_lotw_users.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp
