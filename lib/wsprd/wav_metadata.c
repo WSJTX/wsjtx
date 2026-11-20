@@ -1,0 +1,144 @@
+/*
+ This file is part of program wsprd, a detector/demodulator/decoder
+ for the Weak Signal Propagation Reporter (WSPR) mode.
+
+ File name: wav_metadata.c
+
+ Copyright 2026, Joe Taylor, K1JT
+
+ License: GNU GPL v3
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+/*
+ * WSJT-X tags each saved .wav file with a RIFF LIST-INFO chunk (written
+ * by Audio/BWFFile.cpp, after the sample data). The 'ICMT' entry holds
+ *
+ *     Mode=WSPR; Freq=14.097100
+ *
+ * with further "; Key=value" fields in other modes. Freq is the dial
+ * frequency in MHz, rendered in the writer's locale, so the separators
+ * seen here depend on where the file was recorded: "1,296.500000" and
+ * "1.296,500000" are the same frequency.
+ */
+
+#include "wav_metadata.h"
+
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+// Long enough for every comment WSJT-X writes; a longer tag is truncated
+// rather than grown, which at worst loses the frequency.
+#define ICMT_LIMIT 512
+
+static uint32_t chunk_size(const unsigned char *p, int big_endian)
+{
+    if (big_endian) {
+        return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|(uint32_t)p[3];
+    }
+    return ((uint32_t)p[3]<<24)|((uint32_t)p[2]<<16)|((uint32_t)p[1]<<8)|(uint32_t)p[0];
+}
+
+// Converts the text of a 'Freq=' field to MHz. The last '.' or ',' is the
+// decimal separator; every other byte that is not a digit is a group
+// separator or padding and is discarded. Conversion is done by hand so
+// that the result does not depend on the C locale wsprd happens to run in.
+static int parse_frequency(const char *field, size_t length, double *value)
+{
+    size_t decimal = length;
+    for (size_t i=0; i<length; i++) {
+        if (field[i] == '.' || field[i] == ',') decimal = i;
+    }
+
+    int negative=0, digits=0, fraction_digits=0;
+    double whole=0, fraction=0, scale=1;
+    for (size_t i=0; i<length; i++) {
+        char c=field[i];
+        if (!digits && (c == '-' || c == '+')) {negative = c == '-'; continue;}
+        if (c < '0' || c > '9') continue;
+        digits++;
+        if (i < decimal) {
+            whole = whole*10 + (c-'0');
+        } else if (fraction_digits < 15) {   // beyond this a double gains nothing
+            fraction = fraction*10 + (c-'0');
+            scale *= 10;
+            fraction_digits++;
+        }
+    }
+    if (!digits) return -1;
+
+    *value = whole + fraction/scale;
+    if (negative) *value = -*value;
+    return 0;
+}
+
+// Scans the INFO subchunks spanning [offset, end) for 'ICMT'.
+static int read_info_frequency(FILE *fp, long offset, long end, int big_endian,
+                               double *freq_MHz)
+{
+    unsigned char desc[8];
+    while (offset+8 <= end && fseek(fp,offset,SEEK_SET) == 0 && fread(desc,1,8,fp) == 8) {
+        uint32_t size=chunk_size(desc+4,big_endian);
+        long payload=offset+8;
+        if (size > (unsigned long)(end-payload)) return -1;
+        if (!memcmp(desc,"ICMT",4)) {
+            char text[ICMT_LIMIT];
+            size_t count = size < sizeof text ? size : sizeof text - 1;
+            if (fread(text,1,count,fp) != count) return -1;
+            text[count]=0;
+            const char *field=strstr(text,"Freq=");
+            if (!field) return -1;
+            field += 5;
+            return parse_frequency(field,strcspn(field,";"),freq_MHz);
+        }
+        offset = payload + size + (size&1);   // chunks are padded to even length
+    }
+    return -1;
+}
+
+int wav_metadata_dial_frequency_MHz(const char *filename, double *freq_MHz)
+{
+    unsigned char header[12];
+    FILE *fp=fopen(filename,"rb");
+    if (!fp) return -1;
+    if (fread(header,1,sizeof header,fp) != sizeof header || memcmp(header+8,"WAVE",4)) {
+        fclose(fp);
+        return -1;
+    }
+    int big_endian = !memcmp(header,"RIFX",4);
+    if (!big_endian && memcmp(header,"RIFF",4)) {fclose(fp);return -1;}
+
+    int status=-1;
+    long offset=12;
+    unsigned char desc[8];
+    while (fseek(fp,offset,SEEK_SET) == 0 && fread(desc,1,8,fp) == 8) {
+        uint32_t size=chunk_size(desc+4,big_endian);
+        long payload=offset+8;
+        if (size > (unsigned long)(LONG_MAX-payload-1)) break;
+        if (!memcmp(desc,"LIST",4) && size >= 4) {
+            char form[4];
+            if (fread(form,1,sizeof form,fp) != sizeof form) break;
+            if (!memcmp(form,"INFO",4)) {
+                status=read_info_frequency(fp,payload+4,payload+size,big_endian,freq_MHz);
+                if (!status) break;
+            }
+        }
+        offset = payload + size + (size&1);
+    }
+    fclose(fp);
+    return status;
+}

@@ -47,6 +47,8 @@ int wsjt_codec_wspr_file(char const *infile, char const *data_dir,
     }
     args.data_dir = data_dir;
     args.dialfreq_cmdline = dial_mhz;
+    /* -O is the codec's -f; without it a recording's own frequency stands. */
+    args.dialfreq_given = dial_mhz != 0.0;
     args.usehashtable = 1;
     args.writec2 = 0;
     args.wisdom = 0;

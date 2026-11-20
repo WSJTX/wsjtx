@@ -1,0 +1,112 @@
+// Unit test for the LIST-INFO 'ICMT' reader wsprd uses to recover the dial
+// frequency of a WSJT-X recording. Each case writes a small WAV file whose
+// chunk layout matches Audio/BWFFile.cpp (LIST after the sample data).
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "lib/wsprd/wav_metadata.h"
+
+static int failures = 0;
+
+static void put_u32(unsigned char *p, unsigned long v)
+{
+    p[0]=v&0xff; p[1]=(v>>8)&0xff; p[2]=(v>>16)&0xff; p[3]=(v>>24)&0xff;
+}
+
+static void put_chunk(FILE *fp, const char *id, const char *payload, size_t size)
+{
+    unsigned char desc[8];
+    memcpy(desc,id,4);
+    put_u32(desc+4,(unsigned long)size);
+    fwrite(desc,1,sizeof desc,fp);
+    fwrite(payload,1,size,fp);
+    if (size & 1) fputc(0,fp);
+}
+
+// Writes a 2-sample WAV, optionally followed by a LIST-INFO chunk holding
+// `comment` as its 'ICMT' entry.
+static int write_wav(const char *path, const char *comment)
+{
+    static const unsigned char fmt[16]={1,0,1,0,0x20,0x2e,0,0,0x40,0x5c,0,0,2,0,16,0};
+    static const unsigned char samples[4]={0,0,0,0};
+    FILE *fp=fopen(path,"wb");
+    if (!fp) return -1;
+    fwrite("RIFF\0\0\0\0WAVE",1,12,fp);
+    put_chunk(fp,"fmt ",(const char *)fmt,sizeof fmt);
+    put_chunk(fp,"data",(const char *)samples,sizeof samples);
+    if (comment) {
+        char list[256];
+        size_t size=0;
+        memcpy(list,"INFO",4); size += 4;
+        memcpy(list+size,"ISRC",4); size += 4;
+        put_u32((unsigned char *)list+size,5); size += 4;
+        memcpy(list+size,"K1JT",5); size += 5;
+        list[size++]=0;                              // pad ISRC to even length
+        memcpy(list+size,"ICMT",4); size += 4;
+        size_t length=strlen(comment)+1;
+        put_u32((unsigned char *)list+size,(unsigned long)length); size += 4;
+        memcpy(list+size,comment,length); size += length;
+        put_chunk(fp,"LIST",list,size);
+    }
+    fclose(fp);
+    return 0;
+}
+
+static void expect_frequency(const char *label, const char *comment,
+                             int expect_status, double expected)
+{
+    const char *path="test_wav_metadata.wav";
+    if (write_wav(path,comment)) {
+        fprintf(stderr,"%s: cannot write %s\n",label,path);
+        failures++;
+        return;
+    }
+    double freq=-1;
+    int status=wav_metadata_dial_frequency_MHz(path,&freq);
+    remove(path);
+    if (status != expect_status) {
+        fprintf(stderr,"%s: expected status %d, got %d\n",label,expect_status,status);
+        failures++;
+        return;
+    }
+    if (!status && (freq-expected > 5.0e-7 || expected-freq > 5.0e-7)) {
+        fprintf(stderr,"%s: expected %.6f MHz, got %.6f MHz\n",label,expected,freq);
+        failures++;
+    }
+}
+
+int main(void)
+{
+    expect_frequency("WSPR 20 m","Mode=WSPR; Freq=14.097100",0,14.0971);
+    expect_frequency("WSPR 2200 m","Mode=WSPR; Freq=0.136000",0,0.136);
+    expect_frequency("trailing fields",
+                     "Mode=FT8; Freq=7.074000; DXCall=K1JT; DXGrid=FN20",0,7.074);
+    expect_frequency("sub mode field",
+                     "Mode=FST4W; Sub Mode=120A; Freq=14.095600",0,14.0956);
+
+    // Freq is written in the recording station's locale.
+    expect_frequency("comma decimal separator","Mode=WSPR; Freq=14,097100",0,14.0971);
+    expect_frequency("group separator","Mode=WSPR; Freq=1,296.500000",0,1296.5);
+    expect_frequency("European grouping","Mode=WSPR; Freq=1.296,500000",0,1296.5);
+    expect_frequency("non-breaking group separator",
+                     "Mode=WSPR; Freq=10\xc2\xa0""368.200000",0,10368.2);
+
+    expect_frequency("no LIST chunk",NULL,-1,0);
+    expect_frequency("no Freq field","Mode=WSPR",-1,0);
+    expect_frequency("empty Freq field","Mode=WSPR; Freq=",-1,0);
+
+    double freq=-1;
+    if (wav_metadata_dial_frequency_MHz("no_such_file.wav",&freq) != -1) {
+        fprintf(stderr,"missing file: expected failure\n");
+        failures++;
+    }
+
+    if (failures) {
+        fprintf(stderr,"test_wav_metadata: %d failure(s)\n",failures);
+        return EXIT_FAILURE;
+    }
+    printf("test_wav_metadata: all checks passed\n");
+    return EXIT_SUCCESS;
+}

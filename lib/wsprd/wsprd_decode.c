@@ -44,6 +44,7 @@
 #include "wsprd_utils.h"
 #include "wspr_decoder.h"
 #include "wsprd_decode.h"
+#include "wav_metadata.h"
 
 struct wsprd_context {
     wspr_decoder *decoder;
@@ -372,6 +373,7 @@ void wsprd_run_args_init(struct wsprd_run_args *a)
     a->data_dir=".";
     a->infile=NULL;
     a->dialfreq_cmdline=0.0;
+    a->dialfreq_given=0;
     a->writec2=0;
     a->usehashtable=1;
     a->wisdom=1;
@@ -471,7 +473,11 @@ int wsprd_run_file(struct wsprd_run_args const *a)
         fclose(fp);
         if (!nr) {free(pcm);fprintf(stderr,"No data in file '%s'\n",ptr_to_infile);goto cleanup;}
         treadwav+=(float)(clock()-t0)/CLOCKS_PER_SEC;
-        dialfreq=a->dialfreq_cmdline-opt.dialfreq_error*1.0e-06;
+        /* A WSJT-X recording carries its own dial frequency, as a .c2 file
+           does; a caller's own frequency overrides it. */
+        double recorded=a->dialfreq_cmdline;
+        if (!a->dialfreq_given) wav_metadata_dial_frequency_MHz(ptr_to_infile,&recorded);
+        dialfreq=recorded-opt.dialfreq_error*1.0e-06;
         name_field(date,6,ptr_to_infile,(suffix-ptr_to_infile)-11);
         name_field(uttime,4,ptr_to_infile,(suffix-ptr_to_infile)-4);
         if (a->usehashtable) load_hash_file(ctx,hash_fname);

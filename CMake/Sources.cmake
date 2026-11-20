@@ -770,6 +770,7 @@ set (wspr_decoder_CSRCS
 # the decoder above.
 set (wsprd_decode_CSRCS
   lib/wsprd/wsprd_decode.c
+  lib/wsprd/wav_metadata.c
   )
 
 set (wsprd_CSRCS
