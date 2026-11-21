@@ -315,7 +315,7 @@ private:
     auto const stale = submit (adapter, 1, Path::Rx, 7074000);
     adapter.new_connection ();
     auto const current = submit (adapter, 2, Path::Rx, 14074000);
-    QVERIFY (!adapter.complete ({stale, Outcome::Established, Basis::Readback, stale.target}));
+    QVERIFY (!adapter.complete ({stale, Outcome::Established, Basis::Readback, stale.target, 50}));
     QVERIFY (!adapter.observe ({0, 10, Path::Rx, stale.target, Basis::Readback, stale}));
     QVERIFY (!adapter.observe ({1, 11, Path::Rx, current.target, Basis::Retained, {}}));
     QVERIFY (adapter.complete ({current, Outcome::Established, Basis::Readback, current.target}));
@@ -387,6 +387,28 @@ private:
     QVERIFY (rejection);
     QCOMPARE (rejection->outcome, Outcome::Rejected);
     QVERIFY (!adapter.submit ({adapter.generation (), 6, Path::Tx, 7075600}, {}));
+  }
+
+  Q_SLOT void onlyPreAttemptConflictsAreExcluded_data ()
+  {
+    QTest::addColumn<quint64> ("serial");
+    QTest::addColumn<bool> ("established");
+    QTest::newRow ("before-attempt") << quint64 {8} << true;
+    QTest::newRow ("after-attempt") << quint64 {9} << false;
+    QTest::newRow ("unknown-order") << quint64 {0} << false;
+  }
+
+  Q_SLOT void onlyPreAttemptConflictsAreExcluded ()
+  {
+    QFETCH (quint64, serial);
+    QFETCH (bool, established);
+    FrequencyAdapter adapter;
+    auto const command = submit (adapter, 1, Path::Rx, 7074000);
+    QVERIFY (!adapter.observe ({0, serial, Path::Rx, 14074000, Basis::Readback, {}}));
+    auto const result = adapter.complete ({command, Outcome::Established, Basis::BackendOperation,
+                                           command.target, 8});
+    QVERIFY (result);
+    QCOMPARE (result->outcome, established ? Outcome::Established : Outcome::Failed);
   }
 
   Q_SLOT void matchedReadbackResolvesIntermediateAmbiguity ()

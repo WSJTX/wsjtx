@@ -1236,6 +1236,67 @@ private slots:
     QVERIFY (s.failures.isEmpty ());
   }
 
+  void modePreparationUsesLatestEstablishedRxDial_data ()
+  {
+    QTest::addColumn<bool> ("dial_changed_during_next_write");
+    QTest::newRow ("queued-startup-readback") << false;
+    QTest::newRow ("readback-during-cancelled-write") << true;
+  }
+
+  void modePreparationUsesLatestEstablishedRxDial ()
+  {
+    QFETCH (bool, dial_changed_during_next_write);
+    using namespace RigFrequency;
+    auto& d = dialog ();
+    d.data_mode_ = Configuration::data_mode_data;
+    d.rig_params_ = d.opened_rig_params_ = d.gather_rig_data ();
+    d.rig_active_ = true;
+    d.rig_is_dummy_ = false;
+    d.frequency_adapter_.resolution (10);
+
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    QSignalSpy results {configuration_.get (), &Configuration::frequency_result};
+    auto const generation = configuration_->frequency_generation ();
+    auto const kind = RigFrequencyChangePolicy::ChangeKind::NominalQsy;
+    auto const command = [&] {
+      return qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0));
+    };
+    QVERIFY (configuration_->request_frequency ({generation, 1, Path::Rx, 7074000}, kind));
+    QCOMPARE (commands.size (), 1);
+    auto const qsy = command ().frequency_request (Path::Rx);
+    QVERIFY (qsy);
+    auto const applied = qsy.target + 3;
+
+    d.handle_frequency_observation ({generation, 10, Path::Rx, 14074000, Basis::Readback, {}});
+    d.handle_frequency_result ({qsy, Outcome::Pending, Basis::Retained, 14074000, 10});
+    d.handle_frequency_observation ({generation, 11, Path::Rx, applied, Basis::BackendOperation, qsy});
+    d.handle_frequency_result ({qsy, Outcome::Established, Basis::BackendOperation, applied, 10});
+    QCOMPARE (results.size (), 2);
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Established);
+
+    Radio::Frequency expected = applied;
+    if (dial_changed_during_next_write)
+      {
+        QVERIFY (configuration_->request_frequency ({generation, 2, Path::Rx, 10136000}, kind));
+        QCOMPARE (commands.size (), 2);
+        auto const next = command ().frequency_request (Path::Rx);
+        QVERIFY (next);
+        expected = 7075000;
+        d.handle_frequency_observation ({generation, 12, Path::Rx, expected, Basis::Readback, {}});
+        d.handle_frequency_result ({next, Outcome::Pending, Basis::Retained, expected, 12});
+      }
+
+    d.handle_mode_status ({Transceiver::CW, Transceiver::ModeStatusKind::Observed},
+                          d.transceiver_command_number_);
+    QVERIFY (configuration_->radio_mode_yielded ());
+    commands.clear ();
+    QVERIFY (configuration_->prepare_radio_mode ());
+    QCOMPARE (commands.size (), 1);
+    QCOMPARE (command ().mode (), Transceiver::DIG_U);
+    QVERIFY (!command ().frequency_request (Path::Rx));
+    QCOMPARE (command ().frequency (), expected);
+  }
+
   void modeNoneAfterYieldAllowsQsyWithoutChangingPhysicalMode ()
   {
     dialog ().data_mode_ = Configuration::data_mode_data;
@@ -1640,7 +1701,7 @@ private slots:
     auto const target = commands.last ().frequency ();
     auto key = [&] (Radio::Frequency vfoA)
       {
-        d.observed_rx_frequency_ = vfoA;
+        d.rig_rx_frequency_ = vfoA;
         d.cached_rig_state_.tx_frequency (moved);
         commands.clear ();
         configuration_->transceiver_ptt (true);

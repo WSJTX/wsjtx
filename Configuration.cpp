@@ -253,6 +253,33 @@
 
 namespace
 {
+  char const * frequency_outcome_name (RigFrequency::Outcome outcome)
+  {
+    using RigFrequency::Outcome;
+    switch (outcome)
+      {
+      case Outcome::Pending: return "Pending";
+      case Outcome::Deferred: return "Deferred";
+      case Outcome::Established: return "Established";
+      case Outcome::Rejected: return "Rejected";
+      case Outcome::Failed: return "Failed";
+      }
+    return "Unknown";
+  }
+
+  char const * frequency_basis_name (RigFrequency::Basis basis)
+  {
+    using RigFrequency::Basis;
+    switch (basis)
+      {
+      case Basis::Retained: return "Retained";
+      case Basis::BackendOperation: return "BackendOperation";
+      case Basis::Readback: return "Readback";
+      case Basis::Emulated: return "Emulated";
+      }
+    return "Unknown";
+  }
+
   bool is_psk_reporter_destination (QString host)
   {
     host = host.trimmed ();
@@ -1010,7 +1037,6 @@ private:
   FrequencyAdapter frequency_adapter_;
   RadioModePolicy radio_mode_policy_;
   TestPttState test_ptt_state_ = TestPttState::Idle;
-  Frequency observed_rx_frequency_ = 0;
   bool ptt_command_sent_ = false;  // the last command sent had PTT on
   Radio::Frequency tx_plan_vfo_a_ = 0;  // cached Rx frequency when the latest Tx request was accepted
   // Rx path: the mode of a nominal QSY has not yet gone out with an
@@ -1019,6 +1045,8 @@ private:
   // The mode policy was preparing when an Rx request was deferred; the mode is
   // sent on its own once that request is established, unless a retry carried it.
   bool mode_held_by_deferral_ {false};
+  Frequency rig_rx_frequency_ = 0;
+  quint64 rig_rx_frequency_serial_ = 0;
   bool deferred_frequency_retry_scheduled_ = false;
   std::function<RigFrequencyChangePolicy::Activity ()> frequency_activity_provider_;
   quint64 legacy_frequency_id_ = quint64 {1} << 63;
@@ -7706,7 +7734,7 @@ void Configuration::impl::notify_mode_control (RadioModePolicy::State previous)
       mode_held_by_deferral_ = false;
       cached_rig_state_.frequency_request (RigFrequency::Path::Rx, {});
       cached_rig_state_.frequency_request (RigFrequency::Path::Tx, {});
-      if (observed_rx_frequency_) cached_rig_state_.frequency (observed_rx_frequency_);
+      if (rig_rx_frequency_) cached_rig_state_.frequency (rig_rx_frequency_);
       if (test_ptt_state_ == TestPttState::Active) stop_test_ptt ();
       for (auto const& request : cancelled)
         Q_EMIT self_->frequency_result (
@@ -7743,8 +7771,8 @@ void Configuration::impl::send_transceiver (MODE mode)
       // request's target (set at dispatch), so VFO A is judged by the radio's
       // last report, when there is one.
       bool const rx_unfinished = rx_plan.queued || rx_plan.pending;
-      auto const vfo_a = rx_unfinished && observed_rx_frequency_
-        ? observed_rx_frequency_ : command.frequency ();
+      auto const vfo_a = rx_unfinished && rig_rx_frequency_
+        ? rig_rx_frequency_ : command.frequency ();
       bool const rx_follows_plan = rx_requested
         ? !frequency_adapter_.intent (RigFrequency::Path::Rx, vfo_a, true)
         : tx_plan_vfo_a_
@@ -7896,6 +7924,14 @@ void Configuration::impl::dispatch_frequencies ()
 void Configuration::impl::handle_frequency_result (RigFrequency::Result const& result)
 {
   auto translated = frequency_adapter_.complete (result);
+  LOG_LOG_LOCATION (transceiver_factory_.logger (), trace,
+    "frequency result generation=" << result.request.generation << " id=" << result.request.id
+    << " path=" << (result.request.path == RigFrequency::Path::Rx ? "RX" : "TX")
+    << " target=" << result.request.target << " applied=" << result.applied
+    << " basis=" << frequency_basis_name (result.basis)
+    << " start_serial=" << (result.start_serial ? std::to_string (*result.start_serial) : "unknown")
+    << " backend=" << frequency_outcome_name (result.outcome)
+    << " adapter=" << (translated ? frequency_outcome_name (translated->outcome) : "ignored"));
   if (!translated) return;
   // The flag is cleared before the result is emitted: a QSY dispatched from the
   // signal sets it again. A mode the transceiver held while the Rx request
@@ -7911,6 +7947,14 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
           mode_awaits_frequency_ = false;
           send_held_mode = std::exchange (mode_held_by_deferral_, false);
         }
+    }
+  if (translated->outcome == RigFrequency::Outcome::Established
+      && result.request.path == RigFrequency::Path::Rx
+      && result.applied && result.start_serial && *result.start_serial >= rig_rx_frequency_serial_)
+    {
+      // A successful write supersedes readback from before its attempt.
+      rig_rx_frequency_ = result.applied;
+      rig_rx_frequency_serial_ = *result.start_serial;
     }
   if (result.outcome != RigFrequency::Outcome::Pending
       && RigFrequency::same_operation (cached_rig_state_.frequency_request (result.request.path), result.request))
@@ -7943,10 +7987,21 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
 
 void Configuration::impl::handle_frequency_observation (RigFrequency::Evidence const& evidence)
 {
-  if (evidence.path == RigFrequency::Path::Rx
-      && evidence.basis == RigFrequency::Basis::Readback && evidence.value)
-    observed_rx_frequency_ = evidence.value;
+  if (evidence.generation == frequency_adapter_.generation ()
+      && evidence.path == RigFrequency::Path::Rx
+      && evidence.basis == RigFrequency::Basis::Readback && evidence.value
+      && (!evidence.serial || evidence.serial > rig_rx_frequency_serial_))
+    {
+      // Mode yield needs dial readback even while a frequency request is pending.
+      rig_rx_frequency_ = evidence.value;
+      rig_rx_frequency_serial_ = std::max (rig_rx_frequency_serial_, evidence.serial);
+    }
   auto translated = frequency_adapter_.observe (evidence);
+  LOG_LOG_LOCATION (transceiver_factory_.logger (), trace,
+    "frequency observation generation=" << evidence.generation << " id=" << evidence.operation.id
+    << " path=" << (evidence.path == RigFrequency::Path::Rx ? "RX" : "TX")
+    << " serial=" << evidence.serial << " value=" << evidence.value
+    << " basis=" << frequency_basis_name (evidence.basis));
   if (!translated) return;
   if (!translated->operation)
     {
@@ -8271,7 +8326,8 @@ void Configuration::impl::close_rig (bool failed)
   // Frequency owners must record an interrupted request before mode yield cancels it.
   if (radio_mode_policy_.state () == RadioModePolicy::State::Preparing)
     handle_mode_status ({Transceiver::UNK, Transceiver::ModeStatusKind::Unavailable}, transceiver_command_number_);
-  observed_rx_frequency_ = 0;
+  rig_rx_frequency_ = 0;
+  rig_rx_frequency_serial_ = 0;
   ++tx_inhibit_generation_;
   tx_inhibit_active_ = false;
   if (tx_inhibit_status_forwarded_)

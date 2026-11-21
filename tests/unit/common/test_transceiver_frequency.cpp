@@ -516,6 +516,51 @@ private Q_SLOTS:
     QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Failed);
   }
 
+  void first_qsy_accepts_a_setter_after_passive_discovery_data ()
+  {
+    QTest::addColumn<bool> ("deliverBeforeSubmission");
+    QTest::newRow ("discovery-before-submit") << true;
+    QTest::newRow ("discovery-queued-at-submit") << false;
+  }
+
+  void first_qsy_accepts_a_setter_after_passive_discovery ()
+  {
+    QFETCH (bool, deliverBeforeSubmission);
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    FrequencyAdapter adapter;
+    QObject receiver;
+    std::optional<Result> completion;
+    int oldReports = 0;
+    connect (&rig, &Transceiver::frequency_observation, &receiver, [&] (Evidence const& report) {
+      if (report.path == Path::Rx && !report.operation && report.value == 14074000) ++oldReports;
+      adapter.observe (report);
+    }, Qt::QueuedConnection);
+    connect (&rig, &Transceiver::frequency_result, &receiver, [&] (Result const& result) {
+      completion = adapter.complete (result);
+    }, Qt::QueuedConnection);
+
+    rig.start (1);
+    if (deliverBeforeSubmission) QCoreApplication::sendPostedEvents (&receiver, QEvent::MetaCall);
+    QCOMPARE (oldReports, deliverBeforeSubmission ? 1 : 0);
+    Request const intent {adapter.generation (), 10, Path::Rx, 7074000};
+    QVERIFY (adapter.submit (intent, {}));
+    auto const command = adapter.take_dispatch (Path::Rx);
+    QVERIFY (command);
+    State state = rig.state ();
+    state.frequency (command->target);
+    state.frequency_request (*command);
+    rig.set (state, 2);
+    QCoreApplication::sendPostedEvents (&receiver, QEvent::MetaCall);
+    QCOMPARE (oldReports, 1);
+    QCOMPARE (rig.rx_commands, 1);
+    QVERIFY (completion);
+    QCOMPARE (completion->outcome, Outcome::Established);
+    QCOMPARE (completion->basis, Basis::BackendOperation);
+    QCOMPARE (completion->applied, intent.target);
+    QVERIFY (adapter.snapshot (Path::Rx).established);
+  }
+
   void both_paths_have_independent_results ()
   {
     Transceiver::logger_type logger;
@@ -563,9 +608,21 @@ private Q_SLOTS:
     QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Deferred);
     QCOMPARE (rig.state ().frequency (), Radio::Frequency {14074100});
     QCOMPARE (rig.state ().tx_frequency (), Radio::Frequency {0});
+    auto const deferred = qvariant_cast<Result> (results.last ().at (0));
+    QVERIFY (deferred.start_serial);
+    auto const firstRx = qvariant_cast<Result> (results.at (1).at (0));
+    QVERIFY (firstRx.start_serial);
+    rig.observe_tx (14075000);
     rig.tx_operation = {};
+    results.clear ();
     rig.set (state, 3);
-    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Established);
+    auto const cachedRx = qvariant_cast<Result> (results.first ().at (0));
+    QVERIFY (same_operation (cachedRx.request, firstRx.request));
+    QVERIFY (cachedRx.start_serial == firstRx.start_serial);
+    auto const retry = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (retry.outcome, Outcome::Established);
+    QVERIFY (retry.start_serial);
+    QVERIFY (*retry.start_serial > *deferred.start_serial);
     QCOMPARE (rig.state ().tx_frequency (), Radio::Frequency {14075200});
     QCOMPARE (rig.rx_commands, 1);
   }

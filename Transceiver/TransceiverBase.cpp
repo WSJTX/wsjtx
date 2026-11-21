@@ -356,8 +356,10 @@ void TransceiverBase::set (TransceiverState const& s,
                   if (request && !(RigFrequency::same_operation (request, result.request)
                                    && result.outcome == RigFrequency::Outcome::Established))
                     {
+                      auto const start_serial = RigFrequency::same_operation (request, result.request)
+                        ? result.start_serial : std::nullopt;
                       result = {request, RigFrequency::Outcome::Deferred, RigFrequency::Basis::Retained,
-                        path == RigFrequency::Path::Tx ? actual_.tx_frequency () : actual_.frequency ()};
+                        path == RigFrequency::Path::Tx ? actual_.tx_frequency () : actual_.frequency (), start_serial};
                       Q_EMIT frequency_result (result);
                     }
                 }
@@ -383,8 +385,10 @@ void TransceiverBase::set (TransceiverState const& s,
           if (request && (!RigFrequency::same_operation (request, result.request)
                           || result.outcome == RigFrequency::Outcome::Pending))
             {
+              auto const start_serial = RigFrequency::same_operation (request, result.request)
+                ? result.start_serial : std::nullopt;
               result = {request, RigFrequency::Outcome::Failed, RigFrequency::Basis::Retained,
-                path == RigFrequency::Path::Tx ? actual_.tx_frequency () : actual_.frequency ()};
+                path == RigFrequency::Path::Tx ? actual_.tx_frequency () : actual_.frequency (), start_serial};
               Q_EMIT frequency_result (result);
             }
         }
@@ -518,8 +522,8 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
   frequency_generation_ = request.generation;
   if (cached.request && cached.outcome == Outcome::Pending
       && cached.request.path != request.path && !same_operation (cached.request, request))
-    Q_EMIT frequency_result (Result {cached.request, Outcome::Deferred, Basis::Retained, current});
-  Result result {request, Outcome::Pending, Basis::Retained, current};
+    Q_EMIT frequency_result (Result {cached.request, Outcome::Deferred, Basis::Retained, current, cached.start_serial});
+  Result result {request, Outcome::Pending, Basis::Retained, current, frequency_serial_};
   frequency_results_[index] = result;
   frequency_polls_remaining_[index] = polls_to_stabilize;
   if (request.target != value || (!index && !value))
@@ -532,7 +536,8 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
   if (current == value && frequency_basis_[index] != Basis::Retained && arrangement_matches && !force
       && (!frequency_readback_expected (path, value) || frequency_basis_[index] == Basis::Readback))
     {
-      result = {request, Outcome::Established, frequency_basis_[index], current};
+      result.outcome = Outcome::Established;
+      result.basis = frequency_basis_[index];
       frequency_results_[index] = result;
       frequency_established (path);
       Q_EMIT frequency_result (result);
@@ -560,7 +565,7 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
     {
       active_frequency_[index] = previous;
       active_frequency_result_[index] = previous_result;
-      result = {request, Outcome::Failed, Basis::Retained, current};
+      result = {request, Outcome::Failed, Basis::Retained, current, result.start_serial};
       if (same_operation (frequency_results_[index].request, request)) frequency_results_[index] = result;
       Q_EMIT frequency_result (result);
       throw;
@@ -622,7 +627,9 @@ void TransceiverBase::frequency_evidence (RigFrequency::Path path, Frequency val
   if (pending && same_operation (result.request, pending)
       && within_resolution (value, pending.target, frequency_resolution_))
     {
-      result = {pending, Outcome::Established, basis, value};
+      result.outcome = Outcome::Established;
+      result.basis = basis;
+      result.applied = value;
       frequency_established (path);
       if (!operation) Q_EMIT frequency_result (result);
     }

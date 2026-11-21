@@ -66,6 +66,8 @@ namespace RigFrequency
     Outcome outcome = Outcome::Pending;
     Basis basis = Basis::Retained;
     Radio::Frequency applied = 0;
+    // Last backend observation emitted before this application attempt.
+    std::optional<quint64> start_serial {};
     // On a Deferred result: the request is kept and will be retried, so its
     // confirmation is still expected. False for a request that was dropped.
     bool retry = false;
