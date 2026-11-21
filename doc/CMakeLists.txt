@@ -129,6 +129,7 @@ set (UG_IMGS
   images/JT65B.png
   images/jtalert.png
   images/jtty.png
+  images/jtty_callsign_labels.png
   images/keyboard-shortcuts.png
   images/letter-s.png
   images/log-qso.png

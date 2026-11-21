@@ -43,8 +43,10 @@ show what a station is doing: red when it is calling you, green for a
 CQ, and white otherwise. A decode sent from your own call is yellow,
 for example your own signal heard back through a satellite. Click a
 label to set the Rx frequency to that signal and put the call in *DX
-Call*. Check *Tx on call* on the *Wide Graph* to set the Tx frequency
-as well. A click never starts a transmission.
+Call*. Check *Tx on call* on the *Wide Graph* to set your Tx frequency
+to that of the labeled station.
+
+image::jtty_callsign_labels.png[align="center",alt=JTTY callsign labels]
 
 - In live operation a label disappears 60 s after its message was last
 updated, and all labels are cleared when you change bands. Labels from
