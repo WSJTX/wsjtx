@@ -36,12 +36,16 @@ you will see each message grow, one frame at a time, as it arrives.
 Hz. *Shift+F11* and *Shift+F12* move Tx frequency down or up by 150
 Hz.
 
+- Check *Lower case* if you find lower-case text easier to read.
+
 - Callsign labels just above the spectrum show who is where. A station
-gets a label when it calls CQ, names itself after `DE`, or starts a
-line with its call and a colon, as in `K1ABC: TNX FOR CALL`. Colors
-show what a station is doing: red when it is calling you, green for a
-CQ, and white otherwise. A decode sent from your own call is yellow,
-for example your own signal heard back through a satellite. Click a
+gets a label when it calls CQ, names itself after `DE`, starts a line
+with its call and a colon, as in `K1ABC: TNX FOR CALL`, or sends a
+line that starts with two calls, as in `W9XYZ K1ABC TNX FOR CALL`,
+where the second call is the sender. Colors show what a station is
+doing: red when it is calling you, green for a CQ, and white otherwise.
+A decode sent from your own call is yellow, for example your own
+signal heard back through a satellite. Click a
 label to set the Rx frequency to that signal and put the call in *DX
 Call*. Check *Tx on call* on the *Wide Graph* to set your Tx frequency
 to that of the labeled station.
@@ -51,8 +55,6 @@ image::jtty_callsign_labels.png[align="center",alt=JTTY callsign labels]
 - In live operation a label disappears 60 s after its message was last
 updated, and all labels are cleared when you change bands. Labels from
 a WAV file stay until you open another file or start receiving live.
-
-- Check *Lower case* if you find lower-case text easier to read.
 
 .Transmitting
 

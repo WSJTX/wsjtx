@@ -98,6 +98,7 @@ namespace WaterfallCalls
   //   "CQ [DX] CALL ..."  the first call after CQ
   //   "CALL: text"        the call in front of the colon
   //   "... DE CALL ..."   the call after DE (the sender)
+  //   "CALL1 CALL2 ..."   CALL2 (the sender), as in FT8, when there is no DE
   // A call counts only once a word follows it or the message has stopped
   // growing, so a call cut off by the end of the text so far is never shown.
   inline JttyCall jttyCall (QString const& message, bool growing, QString const& myCall)
@@ -132,8 +133,10 @@ namespace WaterfallCalls
         }
       } else {
         // "... DE CALL": the sender; to us if our call comes before DE
+        bool de = false;
         for (int i = 0; i + 1 < words.size (); ++i) {
           if (words[i] != QLatin1String ("DE")) continue;
+          de = true;
           auto const w = stripBrackets (words[i + 1]);
           if (!isCallsign (w)) continue;
           if (i + 2 < words.size () || !growing) {
@@ -146,6 +149,15 @@ namespace WaterfallCalls
             }
           }
           break;
+        }
+        // "CALL1 CALL2 ...": to CALL1 from CALL2
+        if (!de && words.size () >= 2) {
+          auto const to = stripBrackets (words[0]);
+          auto const from = stripBrackets (words[1]);
+          if (isCallsign (to) && isCallsign (from) && (words.size () > 2 || !growing)) {
+            result.call = from;
+            if (!mine.isEmpty () && sameStation (to, mine)) result.kind = Kind::Me;
+          }
         }
       }
     }

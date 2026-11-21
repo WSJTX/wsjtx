@@ -55,8 +55,21 @@ private slots:
     QVERIFY (jttyCall ("K1JT DE VK6DW K", true, "K1JT").valid ());
     QVERIFY (!jttyCall ("GRUSS DE HAMBURG", false, "K1JT").valid ()); // not a call
     QVERIFY (!jttyCall ("K1JT DE", false, "K1JT").valid ());
+    // "CALL1 CALL2 ...": the second call is the sender
+    QCOMPARE (jttyCall ("W8KMX WA8ZKR NICE, FT-891 50W HERE", false, "K1JT").call, QString ("WA8ZKR"));
+    QCOMPARE (int (jttyCall ("W8KMX WA8ZKR TOO BROKEN UP", false, "K1JT").kind), int (Kind::Other));
+    QCOMPARE (int (jttyCall ("K1JT WA8ZKR OK OM", false, "K1JT").kind), int (Kind::Me));
+    QCOMPARE (int (jttyCall ("G4ABC DL3WDG JN68", false, "DL3WDG").kind), int (Kind::Own));
+    QCOMPARE (jttyCall ("W8KMX WA8ZKR", false, "K1JT").call, QString ("WA8ZKR"));
+    QVERIFY (!jttyCall ("W8KMX WA8ZK", true, "K1JT").valid ());       // may still grow
+    QVERIFY (!jttyCall ("W8KMX", false, "K1JT").valid ());            // one call alone
+    QVERIFY (!jttyCall ("W8KMX 5NN 599", false, "K1JT").valid ());    // not two calls
+    QVERIFY (!jttyCall ("TNX W8KMX WA8ZKR", false, "K1JT").valid ()); // not at the start
+    // DE wins over the first two words
+    QCOMPARE (jttyCall ("K1JT W9XYZ DE VK6DW K", false, "K1JT").call, QString ("VK6DW"));
+    QVERIFY (!jttyCall ("K1JT W9XYZ DE VK6D", true, "K1JT").valid ());
     // a message that merely names a call is not labelled
-    QVERIFY (!jttyCall ("G4ABC DL3WDG JN68", false, "DL3WDG").valid ());
+    QVERIFY (!jttyCall ("I SAW W3SZ AT THE FLEA MARKET", false, "DL3WDG").valid ());
     QVERIFY (!jttyCall ("THE QUICK BROWN FOX K1ABC", false, "DL3WDG").valid ());
     QVERIFY (!jttyCall ("", false, "DL3WDG").valid ());
     QVERIFY (!jttyCall ("CQ", false, "DL3WDG").valid ());
