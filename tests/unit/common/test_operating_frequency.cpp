@@ -452,7 +452,9 @@ private slots:
     rig.appliedRx = request.target;
     frequency.observe (rig.evidence (Path::Rx, request), monitoring ());
     QVERIFY (!frequency.recoveryRequired ());
-    // The retry's confirmation completes the request only when it was kept.
+    QCOMPARE (frequency.remembered (), rf);
+    frequency.handleResult ({request, Outcome::Established, Basis::Readback, request.target});
+    // The retry's accepted result completes the request only when it was kept.
     QCOMPARE (frequency.remembered (), retry ? intermediate : rf);
     QCOMPARE (frequency.snapshot ().establishedRxBasis, retry ? Basis::Readback : Basis::Retained);
   }
@@ -476,6 +478,8 @@ private slots:
     QCOMPARE (frequency.remembered (), rf);
     rig.appliedRx = second.target;
     frequency.observe (rig.evidence (Path::Rx, second), monitoring ());
+    QVERIFY (frequency.snapshot ().pendingRx);
+    frequency.handleResult ({second, Outcome::Established, Basis::Readback, second.target});
     QVERIFY (!frequency.snapshot ().pendingRx);
     QCOMPARE (frequency.remembered (), 432200000ULL);
     // Nor can it complete in the newer request's place afterwards.
@@ -504,6 +508,8 @@ private slots:
     // Configuration still retries the first request, so it still completes it.
     rig.appliedRx = request.target;
     frequency.observe (rig.evidence (Path::Rx, request), monitoring ());
+    QCOMPARE (frequency.remembered (), rf);
+    frequency.handleResult ({request, Outcome::Established, Basis::Readback, request.target});
     QCOMPARE (frequency.remembered (), intermediate);
   }
 
@@ -609,8 +615,19 @@ private slots:
     QVERIFY (!frequency.recoveryRequired ());
   }
 
-  void intermediateOperationEvidenceRetainsMapping ()
+  void commandEvidenceWaitsForResult_data ()
   {
+    QTest::addColumn<bool> ("accepted");
+    QTest::addColumn<bool> ("monitor");
+    QTest::newRow ("accepted-monitoring") << true << true;
+    QTest::newRow ("accepted-monitor-off") << true << false;
+    QTest::newRow ("failed-after-matching-observation") << false << true;
+  }
+
+  void commandEvidenceWaitsForResult ()
+  {
+    QFETCH (bool, accepted);
+    QFETCH (bool, monitor);
     Owner frequency {rf};
     connectOwner (frequency);
     IndependentRig rig;
@@ -618,19 +635,39 @@ private slots:
     QVERIFY (frequency.requestNominal (rf, std::ref (rig)));
     rig.establish (frequency, 0);
     frequency.setDesiredCorrection (175, 0);
-    QVERIFY (frequency.applyCorrection (Path::Rx, idle, true, std::ref (rig)));
-    auto intermediateReport = rig.evidence (Path::Rx, rig.commands.last ());
-    frequency.observe (intermediateReport, monitoring ());
+    auto const next = rf + 1000;
+    QVERIFY (frequency.requestNominal (next, std::ref (rig)));
+    auto const request = rig.commands.last ();
+    auto context = monitoring ();
+    context.monitoring = monitor;
+    frequency.observe (rig.evidence (Path::Rx, request), context);
+    QVERIFY (frequency.snapshot ().pendingRx);
+    QCOMPARE (frequency.correctedRx (), next + 125);
+    rig.apply (1);
+    auto evidence = rig.evidence (Path::Rx, request);
+    evidence.basis = Basis::BackendOperation;
+    frequency.observe (evidence, context);
     QVERIFY (!frequency.recoveryRequired ());
     QVERIFY (frequency.snapshot ().pendingRx);
-    QCOMPARE (frequency.correctedRx (), rf + 125);
-    QCOMPARE (frequency.rx (), rf);
-    rig.apply (1);
-    frequency.observe (rig.evidence (Path::Rx, rig.commands.last ()), monitoring ());
-    QVERIFY (!frequency.snapshot ().pendingRx);
-    QCOMPARE (frequency.correctedRx (), rf + 175);
-    rig.result (frequency, 1);
-    QCOMPARE (frequency.rx (), rf);
+    QCOMPARE (frequency.snapshot ().establishedRxBasis, Basis::Readback);
+    QCOMPARE (frequency.correctedRx (), next + 125);
+    QCOMPARE (frequency.remembered (), rf);
+
+    rig.result (frequency, 1, accepted ? Outcome::Established : Outcome::Failed,
+                Basis::BackendOperation);
+    QCOMPARE (frequency.recoveryRequired (), !accepted);
+    QCOMPARE (frequency.rx (), next);
+    QCOMPARE (frequency.correctedRx (), next + (accepted ? 175 : 125));
+    QCOMPARE (frequency.remembered (), accepted && monitor ? next : rf);
+    if (accepted)
+      {
+        QVERIFY (!frequency.snapshot ().pendingRx);
+        QCOMPARE (frequency.snapshot ().establishedRxBasis, Basis::BackendOperation);
+        // An unchanged poll cannot override a subsequent local-only selection.
+        QVERIFY (frequency.requestNominal (intermediate, std::ref (rig), false));
+        frequency.observe (rig.evidence (Path::Rx), context);
+        QCOMPARE (frequency.rx (), intermediate);
+      }
   }
 
   void retryReappliesUnchangedIntent ()
@@ -883,9 +920,10 @@ private slots:
     rig.apply (1);
     auto commandEvidence = rig.evidence (Path::Tx, rig.commands.at (1));
     frequency.observe (commandEvidence, monitoring ());
-    QCOMPARE (frequency.correctedTx (), rf + 950);
-    QVERIFY (!frequency.snapshot ().pendingTx);
+    QVERIFY (frequency.snapshot ().pendingTx);
     rig.result (frequency, 1);
+    QVERIFY (!frequency.snapshot ().pendingTx);
+    QCOMPARE (frequency.correctedTx (), rf + 950);
     rig.appliedTx += 5000;
     auto context = monitoring ();
     context.split = true;
