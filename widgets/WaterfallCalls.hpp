@@ -147,23 +147,6 @@ namespace WaterfallCalls
     return result;
   }
 
-  // The base of a call: the longest piece between slashes (W3SZ/P -> W3SZ).
-  inline QString baseCall (QString const& call)
-  {
-    QString best;
-    for (auto const& piece : call.toUpper ().split ('/')) {
-      if (piece.size () > best.size ()) best = piece;
-    }
-    return best;
-  }
-
-  // The same station, with or without a /P or a prefix.
-  inline bool sameStation (QString const& a, QString const& b)
-  {
-    return !a.isEmpty () && !b.isEmpty ()
-      && (a.toUpper () == b.toUpper () || baseCall (a) == baseCall (b));
-  }
-
   // FT8, FT4 (and other standard messages): the call that is SENDING.
   //   "CQ [DX|ZONE] CALL grid"   the CQ caller
   //   "TO FROM report|grid|RR73" the second call: the one on the air
