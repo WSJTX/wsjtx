@@ -36,6 +36,20 @@ you will see each message grow, one frame at a time, as it arrives.
 Hz. *Shift+F11* and *Shift+F12* move Tx frequency down or up by 150
 Hz.
 
+- Callsign labels just above the spectrum show who is where. A station
+gets a label when it calls CQ (`CQ K1ABC FN20`), names itself after
+*DE* (`W9XYZ DE K1ABC`), or starts a line with its call and a colon
+(`K1ABC: TNX FOR CALL`). Each label is centered on its signal. Colors
+show what a station is doing: red when it is calling you, yellow for
+your own transmission, green for a CQ, and white otherwise. Click a
+label to set the Rx frequency to that signal and put the call in *DX
+Call*. Check *Tx on call* on the *Wide Graph* to set the Tx frequency
+as well. A click never starts a transmission.
+
+- In live operation a label disappears 60 s after its message was last
+updated, and all labels are cleared when you change bands. Labels from
+a WAV file stay until you open another file or start receiving live.
+
 - Check *Lower case* if you find lower-case text easier to read.
 
 .Transmitting
@@ -121,11 +135,13 @@ on the status bar, if *DX Call* is empty; one using *%Q* is refused if
 *Call next* is empty. Nothing is logged and the serial number does not
 advance if the radio refuses to switch to the transmit mode.
 
-Macros are organized in sets. Choose a set from the drop-down list on
-the JTTY panel. Three sets are built in: *Run* and *S&P* for contests,
-and *Chat* for conversational QSOs. Click *Edit macros...* to change a
-macro or its button label, to create, rename or delete your own sets,
-or to restore a built-in set to its defaults.
+Macros are organized in sets. Three sets are built in: *Run* and *S&P*
+for contests, and *Chat* for conversational QSOs. Choose one with the
+*Run*, *S&P* and *Chat* buttons on the JTTY panel. Click *Edit
+macros...* to change a macro or its button label, to create, rename or
+delete your own sets, to choose one of your own sets, or to restore a
+built-in set to its defaults. While one of your own sets is in use, none
+of the three buttons is checked.
 
 NOTE: Macros start afresh in this release. If you customized the JTTY
 function keys in an earlier version, those definitions are not carried
@@ -157,7 +173,10 @@ The *S&P* set sends your call with *F1* and *F4*, the exchange with
 *F2* and *F8*, and *TU* followed by your call, logging the QSO, with
 *F3*. The *Chat* set's *F1* calls CQ, *F2* opens an over (`W9XYZ DE
 K1ABC`) and leaves PTT on for you to type, *F3* ends the over (`BTU
-W9XYZ DE K1ABC K`), and *F4* signs off.
+W9XYZ DE K1ABC K`), *F4* signs off, and *F5* calls CQ with your grid
+(`CQ K1ABC FN42`). *F6* is left free for a macro of your own. If you
+saved a *Chat* set in an earlier version, click *Restore defaults* in
+*Edit macros...* to get *F5*.
 
 .Contest Operating
 
@@ -221,6 +240,14 @@ message* checked, *Enter* in the *Tx message* box acts like *Send
 message*: with PTT off it sends what is in the box, and with PTT on it
 ends the over. Type ahead while the other station is sending, and turn
 PTT on with *F9* or a macro key when it is your turn.
+
+With *MyCall: prefix* checked (the default), the first text of each
+over that does not already contain your call is sent with your call and
+a colon in front of it: typing `HELLO JOE` sends `K1ABC: HELLO JOE`, so
+whoever reads it knows who is sending. Macros such as *Open* and *Over*
+already contain your call, so they get no prefix. The prefix appears in
+the *Tx message* box, and the frame count below *Send message* includes
+it. *MyCall: prefix* has no effect in the *Run* and *S&P* sets.
 
 NOTE: With PTT on and nothing left to send, JTTY fills the gap with
 diddle so the other station keeps sync. After about a minute of
