@@ -54,9 +54,10 @@ static uint32_t chunk_size(const unsigned char *p, int big_endian)
 }
 
 // Converts the text of a 'Freq=' field to MHz. The last '.' or ',' is the
-// decimal separator; every other byte that is not a digit is a group
-// separator or padding and is discarded. Conversion is done by hand so
-// that the result does not depend on the C locale wsprd happens to run in.
+// decimal separator. Spaces, apostrophes and non-ASCII bytes (a locale's
+// no-break or thin spaces) are group separators and are discarded; any
+// other character rejects the field. Conversion is done by hand so that
+// the result does not depend on the C locale wsprd happens to run in.
 static int parse_frequency(const char *field, size_t length, double *value)
 {
     size_t decimal = length;
@@ -64,26 +65,44 @@ static int parse_frequency(const char *field, size_t length, double *value)
         if (field[i] == '.' || field[i] == ',') decimal = i;
     }
 
-    int negative=0, digits=0, fraction_digits=0;
+    int digits=0, fraction_digits=0;
     double whole=0, fraction=0, scale=1;
     for (size_t i=0; i<length; i++) {
-        char c=field[i];
-        if (!digits && (c == '-' || c == '+')) {negative = c == '-'; continue;}
-        if (c < '0' || c > '9') continue;
-        digits++;
-        if (i < decimal) {
-            whole = whole*10 + (c-'0');
-        } else if (fraction_digits < 15) {   // beyond this a double gains nothing
-            fraction = fraction*10 + (c-'0');
-            scale *= 10;
-            fraction_digits++;
+        unsigned char c=(unsigned char)field[i];
+        if (c >= '0' && c <= '9') {
+            digits++;
+            if (i < decimal) {
+                whole = whole*10 + (c-'0');
+            } else if (fraction_digits < 15) {   // beyond this a double gains nothing
+                fraction = fraction*10 + (c-'0');
+                scale *= 10;
+                fraction_digits++;
+            }
+        } else if (c != '.' && c != ',' && c != ' ' && c != '\'' && c < 0x80) {
+            return -1;
         }
     }
-    if (!digits) return -1;
+    if (!digits || whole >= 1.0e6) return -1;
 
     *value = whole + fraction/scale;
-    if (negative) *value = -*value;
     return 0;
+}
+
+// Finds the value of the field named exactly 'Freq' in an ICMT comment of
+// "Key=value" fields separated by ';'.
+static const char *frequency_field(const char *text, size_t *length)
+{
+    while (*text) {
+        while (*text == ' ') text++;
+        size_t field=strcspn(text,";");
+        if (field >= 5 && !memcmp(text,"Freq=",5)) {
+            *length = field-5;
+            return text+5;
+        }
+        text += field;
+        if (*text) text++;
+    }
+    return NULL;
 }
 
 // Scans the INFO subchunks spanning [offset, end) for 'ICMT'.
@@ -91,19 +110,20 @@ static int read_info_frequency(FILE *fp, long offset, long end, int big_endian,
                                double *freq_MHz)
 {
     unsigned char desc[8];
-    while (offset+8 <= end && fseek(fp,offset,SEEK_SET) == 0 && fread(desc,1,8,fp) == 8) {
+    while (offset <= end && end-offset >= 8 && fseek(fp,offset,SEEK_SET) == 0
+           && fread(desc,1,8,fp) == 8) {
         uint32_t size=chunk_size(desc+4,big_endian);
         long payload=offset+8;
-        if (size > (unsigned long)(end-payload)) return -1;
+        if ((uint64_t)size > (uint64_t)(end-payload)) return -1;
         if (!memcmp(desc,"ICMT",4)) {
             char text[ICMT_LIMIT];
             size_t count = size < sizeof text ? size : sizeof text - 1;
             if (fread(text,1,count,fp) != count) return -1;
             text[count]=0;
-            const char *field=strstr(text,"Freq=");
+            size_t length;
+            const char *field=frequency_field(text,&length);
             if (!field) return -1;
-            field += 5;
-            return parse_frequency(field,strcspn(field,";"),freq_MHz);
+            return parse_frequency(field,length,freq_MHz);
         }
         offset = payload + size + (size&1);   // chunks are padded to even length
     }
@@ -125,10 +145,11 @@ int wav_metadata_dial_frequency_MHz(const char *filename, double *freq_MHz)
     int status=-1;
     long offset=12;
     unsigned char desc[8];
-    while (fseek(fp,offset,SEEK_SET) == 0 && fread(desc,1,8,fp) == 8) {
+    // Each step is checked before it is added: long is 32 bits on Windows.
+    while (LONG_MAX-offset >= 8 && fseek(fp,offset,SEEK_SET) == 0 && fread(desc,1,8,fp) == 8) {
         uint32_t size=chunk_size(desc+4,big_endian);
         long payload=offset+8;
-        if (size > (unsigned long)(LONG_MAX-payload-1)) break;
+        if ((uint64_t)size+1 > (uint64_t)(LONG_MAX-payload)) break;
         if (!memcmp(desc,"LIST",4) && size >= 4) {
             char form[4];
             if (fread(form,1,sizeof form,fp) != sizeof form) break;

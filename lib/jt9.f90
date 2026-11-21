@@ -39,12 +39,12 @@ program jt9
        integer(c_int) :: stream_stdin_is_terminal
      end function stream_stdin_is_terminal
      ! wsjt-codec's is in lib/codec_wspr_file.c; jt9's stub refuses (lib/jt9_wspr_stub.f90).
-     function wspr_file(infile, data_dir, dial_mhz, depth, decode_finished) &
+     function wspr_file(infile, data_dir, dial_mhz, dial_given, depth, decode_finished) &
           bind(C, name='wsjt_codec_wspr_file')
        import :: c_char, c_double, c_int
        character(kind=c_char), intent(in) :: infile(*), data_dir(*)
        real(c_double), value :: dial_mhz
-       integer(c_int), value :: depth, decode_finished
+       integer(c_int), value :: dial_given, depth, decode_finished
        integer(c_int) :: wspr_file
      end function wspr_file
      function wspr_data_dir(data_dir) bind(C, name='wsjt_codec_wspr_data_dir')
@@ -65,6 +65,7 @@ program jt9
   integer(C_INT) iret
   type(wav_header) wav
   real*8 TRperiod, wspr_dial
+  integer(c_int) :: wspr_dial_given
   integer :: validation_mode, wav_mode=0
   integer(c_int) :: engine_attempt_no, engine_valid_samples
   integer(c_int64_t) :: engine_input_id
@@ -150,7 +151,7 @@ program jt9
     option ('jt9', .false., '9', 'JT9 mode', ''),                            &
     option ('wspr', .false., '2', 'WSPR mode; .wav and .c2 files are '//   &
         'decoded and logged in the data path as wsprd does', ''),            &
-    option ('dial', .true., 'O', 'WSPR files'' dial frequency, default MHZ=0', 'MHZ'), &
+    option ('dial', .true., 'O', 'WSPR files'' dial frequency, default the file''s own, else 0', 'MHZ'), &
     option ('quiet', .false., 'q', 'Quiet mode, no <DecodeFinished>', ''),   &
     option ('msk144', .false., 'k', 'MSK144 mode', ''),                      &
     option ('QSOprog', .true., 'Q', 'QSO progress (0-5), default PROGRESS=1',&
@@ -186,6 +187,7 @@ program jt9
   TRperiod=60.d0
   trperiod_text=' '
   wspr_dial=0.d0
+  wspr_dial_given=0
 
   do
      call getopt('hvs:e:a:b:r:m:p:d:f:F:w:t:98765430WYqklTMUSZL:S:H:c:G:x:g:X:Q:C:R:N:E:D:1:2O:', &
@@ -296,6 +298,7 @@ program jt9
            wav_mode = mode
         case ('O')
            call require_real('O', optarg(:arglen), wspr_dial)
+           wspr_dial_given = 1
         case ('T')
            tx9 = .true.
         case ('w')
@@ -380,7 +383,7 @@ program jt9
 
   if (mode == MODE_WSPR) then
      ! jt9's stub refuses here, before anything is written.
-     if (.not. jt9_stream_available()) iret = wspr_file(c_null_char, c_null_char, 0.d0, 0, 0)
+     if (.not. jt9_stream_available()) iret = wspr_file(c_null_char, c_null_char, 0.d0, 0, 0, 0)
      ! With no file, a session starts in WSPR, as -8 starts one in FT8.
      ! wsprd decodes a .wav as WSPR-2; a .c2 file names its own type.
      if (trperiod_text /= ' ' .and. TRperiod /= 120.d0) then
@@ -485,7 +488,7 @@ program jt9
         endif
         call flush(6)
         if (wspr_file(infile(:min(arglen, len(infile)))//c_null_char,                &
-             trim(data_dir)//c_null_char, wspr_dial, int(ndepth, c_int),           &
+             trim(data_dir)//c_null_char, wspr_dial, wspr_dial_given, int(ndepth, c_int),           &
              merge(0, 1, lquiet)) /= 0) stop 1
         cycle
      end if

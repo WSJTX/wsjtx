@@ -13331,7 +13331,7 @@ void MainWindow::postWSPRDecode (bool is_new, QStringList parts)
       parts.insert (6, "");
     }
   m_messageClient->WSPR_decode (is_new, QTime::fromString (parts[0], "hhmm"), parts[1].toInt ()
-                                , parts[2].toFloat (), Radio::frequency (parts[3].toFloat (), 6)
+                                , parts[2].toFloat (), Radio::frequency (parts[3].toDouble (), 6)
                                 , parts[4].toInt (), parts[5], parts[6], parts[7].toInt ()
                                 , m_diskData);
 }
@@ -13382,7 +13382,8 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
       ndecodes_label.setText(QString::number(m_nWSPRdecodes));
       m_nWSPRdecodes=0;
       ui->DecodeButton->setChecked (false);
-      if(m_uploadWSPRSpots && m_config.is_transceiver_online()) { // need working rig control
+      // Replayed spots must never reach WSPRnet.
+      if(m_uploadWSPRSpots && m_config.is_transceiver_online() && !m_diskData) { // need working rig control
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
         uploadTimer.start(QRandomGenerator::global ()->bounded (0, 20000)); // Upload delay
 #else

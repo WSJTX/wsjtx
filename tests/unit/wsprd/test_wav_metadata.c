@@ -93,9 +93,40 @@ int main(void)
     expect_frequency("non-breaking group separator",
                      "Mode=WSPR; Freq=10\xc2\xa0""368.200000",0,10368.2);
 
+    expect_frequency("apostrophe grouping","Mode=WSPR; Freq=1'296.500000",0,1296.5);
+
+    // Only the field named exactly Freq counts, and only a number is read.
+    expect_frequency("other field ending in Freq","Mode=WSPR; CenterFreq=7.038600",-1,0);
+    expect_frequency("Freq after a longer name",
+                     "Mode=WSPR; CenterFreq=7.038600; Freq=14.097100",0,14.0971);
+    expect_frequency("letters in the value","Mode=WSPR; Freq=abc12",-1,0);
+    expect_frequency("units in the value","Mode=WSPR; Freq=14.097100 MHz",-1,0);
+    expect_frequency("negative value","Mode=WSPR; Freq=-14.097100",-1,0);
+
     expect_frequency("no LIST chunk",NULL,-1,0);
     expect_frequency("no Freq field","Mode=WSPR",-1,0);
     expect_frequency("empty Freq field","Mode=WSPR; Freq=",-1,0);
+
+    // A chunk declaring nearly 4 GiB must end the scan, not overflow it.
+    {
+        const char *path="test_wav_metadata_huge.wav";
+        FILE *fp=fopen(path,"wb");
+        if (fp) {
+            unsigned char desc[8]={'j','u','n','k',0xf0,0xff,0xff,0xff};
+            fwrite("RIFF\0\0\0\0WAVE",1,12,fp);
+            fwrite(desc,1,sizeof desc,fp);
+            fclose(fp);
+            double huge=-1;
+            if (wav_metadata_dial_frequency_MHz(path,&huge) != -1 || huge != -1) {
+                fprintf(stderr,"huge chunk: expected failure, frequency untouched\n");
+                failures++;
+            }
+            remove(path);
+        } else {
+            fprintf(stderr,"huge chunk: cannot write %s\n",path);
+            failures++;
+        }
+    }
 
     double freq=-1;
     if (wav_metadata_dial_frequency_MHz("no_such_file.wav",&freq) != -1) {

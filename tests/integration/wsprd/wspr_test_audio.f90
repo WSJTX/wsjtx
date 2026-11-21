@@ -8,6 +8,9 @@
 !   wspr_test_audio c2 <in.wav> <dir>/<YYMMDD_HHMM>.c2 <dial MHz>
 !     The .c2 file WSJT-X writes for a WSPR period (widgets/mainwindow.cpp): wspr_downsample
 !     on each 3456-sample block up to the stop, 396*3456 samples, then savec2.
+!   wspr_test_audio tag <file.wav> <comment>
+!     Appends the LIST-INFO chunk Audio/BWFFile.cpp writes after the samples, with
+!     <comment> as its ICMT entry, e.g. "Mode=WSPR; Freq=7.038600".
 program wspr_test_audio
   use, intrinsic :: iso_fortran_env, only: int16, int32, int64, real32, real64, error_unit
   use waveform_kernels, only: render_fsk
@@ -72,6 +75,11 @@ program wspr_test_audio
         write(error_unit, '(a)') 'wspr_test_audio: savec2 failed for ' // trim(outname)
         stop 1
      end if
+  case ('tag')
+     if (nargs /= 3) call usage()
+     call get_command_argument(2, outname)
+     call get_command_argument(3, arg)
+     call append_info(outname, trim(arg))
   case default
      call usage()
   end select
@@ -81,6 +89,7 @@ contains
   subroutine usage()
     write(error_unit, '(a)') 'Usage: wspr_test_audio wav <out.wav> <seed> <message> <Hz> <snr> <start> ...'
     write(error_unit, '(a)') '       wspr_test_audio c2 <in.wav> <YYMMDD_HHMM>.c2 <dial MHz>'
+    write(error_unit, '(a)') '       wspr_test_audio tag <file.wav> <comment>'
     stop 2
   end subroutine usage
 
@@ -116,6 +125,29 @@ contains
          12000_int32, 24000_int32, 2_int16, 16_int16, 'data', nbytes, samples
     close(lu)
   end subroutine write_wav
+
+  ! The ICMT text is NUL-terminated and padded to even length, and the RIFF
+  ! size grows to cover the chunk.
+  subroutine append_info(name, comment)
+    character(len=*), intent(in) :: name, comment
+    integer :: lu, ios
+    integer(int32) :: icmt, list, riff
+    integer(int64) :: bytes
+    icmt = len(comment) + 1
+    list = 4 + 8 + icmt + mod(icmt, 2)
+    open(newunit=lu, file=trim(name), access='stream', form='unformatted', status='old', &
+         position='append', iostat=ios)
+    if (ios /= 0) then
+       write(error_unit, '(a)') 'wspr_test_audio: cannot open ' // trim(name)
+       stop 1
+    end if
+    write(lu) 'LIST', list, 'INFO', 'ICMT', icmt, comment, achar(0)
+    if (mod(icmt, 2) /= 0) write(lu) achar(0)
+    inquire(unit=lu, size=bytes)
+    riff = int(bytes - 8, int32)
+    write(lu, pos=5) riff
+    close(lu)
+  end subroutine append_info
 
   subroutine read_wav(name, samples)
     character(len=*), intent(in) :: name

@@ -20,7 +20,8 @@ int wsjt_codec_wspr_data_dir(char const *data_dir)
 }
 
 int wsjt_codec_wspr_file(char const *infile, char const *data_dir,
-                         double dial_mhz, int depth, int decode_finished)
+                         double dial_mhz, int dial_given, int depth,
+                         int decode_finished)
 {
     struct wsprd_run_args args;
     int rc;
@@ -47,8 +48,8 @@ int wsjt_codec_wspr_file(char const *infile, char const *data_dir,
     }
     args.data_dir = data_dir;
     args.dialfreq_cmdline = dial_mhz;
-    /* -O is the codec's -f; without it a recording's own frequency stands. */
-    args.dialfreq_given = dial_mhz != 0.0;
+    /* -O is the codec's -f, so -O 0 still asks for audio frequencies. */
+    args.dialfreq_given = dial_given != 0;
     args.usehashtable = 1;
     args.writec2 = 0;
     args.wisdom = 0;
