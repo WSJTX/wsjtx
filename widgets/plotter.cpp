@@ -467,7 +467,7 @@ void CPlotter::drawJttyLabels (QPainter& painter, bool newestOnly)
     auto const& saved = m_jttyRows[row];
     if (!saved.audio.reception || (!saved.timestamp && !saved.audio.gap)) continue;
     QString label = QDateTime::fromMSecsSinceEpoch (saved.audio.utcEndMs, Qt::UTC).toString ("hh:mm:ss");
-    if (saved.audio.gap) label += "  " + tr ("Input interrupted");
+    if (saved.audio.gap && !saved.audio.endOfFile) label += "  " + tr ("Input interrupted");
     QRect const rect {5, row, m_scale.width () - 10, painter.fontMetrics ().height ()};
     painter.drawText (rect, (m_timestamp == 2 ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignTop, label);
   }

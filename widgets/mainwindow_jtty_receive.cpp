@@ -874,7 +874,7 @@ void MainWindow::finishJttyDisk()
   auto& state = *m_jttyReceive;
   state.diskDecoder.end();
   state.apply(*this, state.diskDecoder.takeUpdates(), state.diskSpan, JttyReceiveState::DecodeSource::Wav);
-  m_wideGraph->jttyReceptionEnded();
+  m_wideGraph->jttyReceptionEnded(true);
   state.disk = false;
   if (!state.jobs.empty() && !state.scheduled) {
     state.scheduled = true;

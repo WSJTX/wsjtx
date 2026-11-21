@@ -304,13 +304,14 @@ void WideGraph::drawJttyAverage ()
   m_jttySpectrumSum.fill (0);
 }
 
-void WideGraph::jttyReceptionEnded ()
+void WideGraph::jttyReceptionEnded (bool endOfFile)
 {
   drawJttyAverage ();
   if (m_jttyLastRow.reception) {
     auto gap = m_jttyLastRow;
     gap.beginSample = gap.endSample;
     gap.gap = true;
+    gap.endOfFile = endOfFile;
     std::fill (std::begin (m_swide), std::end (m_swide), 1.0e30f);
     ui->widePlot->setJttyRow (gap);
     ui->widePlot->draw (m_swide, true, false);
