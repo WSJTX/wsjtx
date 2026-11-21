@@ -31,10 +31,11 @@ public:
   void   dataSink2(float s[], float df3, int ihsym, int ndiskdata, float pdB);
   void   jttyDataSink (JttySpectrumFrame const& frame);
   void   jttyReceptionEnded ();
-  // Callsign labels on the waterfall (JTTY): fed with every live decode update.
+  // Callsign labels on the waterfall (JTTY): fed with live and WAV decode updates.
   void   jttyCallUpdate (qint64 messageId, QString const& text, float frequency,
-                         bool growing, QString const& myCall);
+                         bool growing, QString const& myCall, bool fromFile = false);
   void   clearJttyCalls ();
+  void   setJttyCallsFromFile (bool fromFile);
   void   setRxFreq(int n);
   int    rxFreq();
   int    nStartFreq();

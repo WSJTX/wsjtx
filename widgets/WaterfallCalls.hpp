@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 
 namespace WaterfallCalls
 {
@@ -93,9 +94,10 @@ namespace WaterfallCalls
     bool valid () const {return !call.isEmpty ();}
   };
 
-  // Only two forms are labelled, not every message that names a call:
+  // Only these forms are labelled, not every message that names a call:
   //   "CQ [DX] CALL ..."  the first call after CQ
   //   "CALL: text"        the call in front of the colon
+  //   "... DE CALL ..."   the call after DE (the sender)
   // A call counts only once a word follows it or the message has stopped
   // growing, so a call cut off by the end of the text so far is never shown.
   inline JttyCall jttyCall (QString const& message, bool growing, QString const& myCall)
@@ -128,6 +130,23 @@ namespace WaterfallCalls
             break;
           }
         }
+      } else {
+        // "... DE CALL": the sender; to us if our call comes before DE
+        for (int i = 0; i + 1 < words.size (); ++i) {
+          if (words[i] != QLatin1String ("DE")) continue;
+          auto const w = stripBrackets (words[i + 1]);
+          if (!isCallsign (w)) continue;
+          if (i + 2 < words.size () || !growing) {
+            result.call = w;
+            for (int j = 0; j < i && !mine.isEmpty (); ++j) {
+              if (sameStation (stripBrackets (words[j]), mine)) {
+                result.kind = Kind::Me;
+                break;
+              }
+            }
+          }
+          break;
+        }
       }
     }
     if (!result.valid ()) return result;
@@ -137,10 +156,20 @@ namespace WaterfallCalls
   }
 
   // The labels now on show. Kept per message id: a message that grows
-  // replaces its own label, and a label is gone holdMs after its last update.
+  // replaces its own label, and a live label is gone holdMs after its last
+  // update. A WAV file decodes faster than real time, so its labels stay until
+  // the next file, or until live decodes start.
   class Board
   {
   public:
+    // Switching between live and file decodes drops the other's labels.
+    void setFromFile (bool fromFile)
+    {
+      if (fromFile != fromFile_) entries_.clear ();
+      fromFile_ = fromFile;
+    }
+    bool fromFile () const {return fromFile_;}
+
     // Returns true if what is shown may have changed.
     bool update (qint64 id, QString const& message, float freq, bool growing,
                  QString const& myCall, qint64 nowMs, float width = jttySignalWidth)
@@ -156,7 +185,7 @@ namespace WaterfallCalls
       label.heardMs = nowMs;
       auto const old = entries_.constFind (id);
       label.firstMs = old != entries_.constEnd () ? old->firstMs : nowMs;
-      label.untilMs = nowMs + holdMs;
+      label.untilMs = fromFile_ ? std::numeric_limits<qint64>::max () : nowMs + holdMs;
       entries_[id] = label;
       return true;
     }
@@ -206,6 +235,7 @@ namespace WaterfallCalls
 
   private:
     QHash<qint64, Label> entries_;
+    bool fromFile_ {};
   };
 
   struct Placed

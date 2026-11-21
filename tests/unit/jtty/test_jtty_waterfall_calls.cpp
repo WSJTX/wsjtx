@@ -32,7 +32,7 @@ private slots:
     QVERIFY (isCallsign ("3W5A"));
   }
 
-  void onlyCqAndColonLinesAreLabelled ()
+  void onlyCqColonAndDeLinesAreLabelled ()
   {
     // a CQ: the first call after CQ (or CQ DX)
     QCOMPARE (jttyCall ("CQ K1ABC FN20", false, "DL3WDG").call, QString ("K1ABC"));
@@ -43,6 +43,18 @@ private slots:
     // "CALL: text"
     QCOMPARE (jttyCall ("W1AW: HELLO THERE", false, "DL3WDG").call, QString ("W1AW"));
     QCOMPARE (int (jttyCall ("W1AW: HELLO THERE", false, "DL3WDG").kind), int (Kind::Other));
+    // "... DE CALL": the sender, to us if our call comes before DE
+    QCOMPARE (jttyCall ("K1JT DE VK6DW", false, "K1JT").call, QString ("VK6DW"));
+    QCOMPARE (int (jttyCall ("K1JT DE VK6DW", false, "K1JT").kind), int (Kind::Me));
+    QCOMPARE (int (jttyCall ("K1JT/P DE VK6DW K", false, "K1JT").kind), int (Kind::Me));
+    QCOMPARE (int (jttyCall ("W1AW DE VK6DW", false, "K1JT").kind), int (Kind::Other));
+    QCOMPARE (jttyCall ("TU DE VK6DW", false, "K1JT").call, QString ("VK6DW"));
+    QCOMPARE (int (jttyCall ("VK6DW DE K1JT", false, "K1JT").kind), int (Kind::Own));
+    QCOMPARE (int (jttyCall ("CQ CQ DE VK6DW", false, "K1JT").kind), int (Kind::Cq));
+    QVERIFY (!jttyCall ("K1JT DE VK6D", true, "K1JT").valid ());     // may still grow
+    QVERIFY (jttyCall ("K1JT DE VK6DW K", true, "K1JT").valid ());
+    QVERIFY (!jttyCall ("GRUSS DE HAMBURG", false, "K1JT").valid ()); // not a call
+    QVERIFY (!jttyCall ("K1JT DE", false, "K1JT").valid ());
     // a message that merely names a call is not labelled
     QVERIFY (!jttyCall ("G4ABC DL3WDG JN68", false, "DL3WDG").valid ());
     QVERIFY (!jttyCall ("THE QUICK BROWN FOX K1ABC", false, "DL3WDG").valid ());
@@ -119,6 +131,23 @@ private slots:
     QCOMPARE (board.labels (t + 139000).size (), 1);
     QCOMPARE (board.labels (t + 141000).size (), 0);
     QVERIFY (board.isEmpty ());
+  }
+
+  void fileLabelsStayUntilLiveDecodesStart ()
+  {
+    Board board;
+    qint64 const t = 5000000;
+    board.update (1, "CQ K1ABC FN20", 1000, false, "DL3WDG", t);
+    board.setFromFile (true);                           // a file replaces live labels
+    QVERIFY (board.isEmpty ());
+    board.update (2, "CQ K2DEF FN20", 1300, false, "DL3WDG", t);
+    QCOMPARE (board.labels (t + 3600000).size (), 1);  // no 60 s expiry
+    board.setFromFile (true);                           // same source keeps them
+    QCOMPARE (board.labels (t + 3600000).size (), 1);
+    board.setFromFile (false);                          // live again
+    QVERIFY (board.isEmpty ());
+    board.update (3, "CQ K3GHI FN20", 1000, false, "DL3WDG", t);
+    QCOMPARE (board.labels (t + 61000).size (), 0);    // live labels expire as before
   }
 
   void priorityAndOneLabelPerCall ()

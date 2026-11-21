@@ -406,9 +406,10 @@ void WideGraph::setTxFreq(int n)                                   //setTxFreq
 }
 
 void WideGraph::jttyCallUpdate (qint64 messageId, QString const& text, float frequency,
-                                bool growing, QString const& myCall)
+                                bool growing, QString const& myCall, bool fromFile)
 {
   if (m_mode != "JTTY") return;
+  setJttyCallsFromFile (fromFile);
   if (m_jttyCalls.update (messageId, text, frequency, growing, myCall,
                           QDateTime::currentMSecsSinceEpoch ())) {
     refreshJttyCalls ();
@@ -419,6 +420,13 @@ void WideGraph::clearJttyCalls ()
 {
   m_jttyCalls.clear ();
   ui->widePlot->setCallLabels ({});
+}
+
+void WideGraph::setJttyCallsFromFile (bool fromFile)
+{
+  if (fromFile == m_jttyCalls.fromFile ()) return;
+  m_jttyCalls.setFromFile (fromFile);
+  refreshJttyCalls ();
 }
 
 void WideGraph::refreshJttyCalls ()
