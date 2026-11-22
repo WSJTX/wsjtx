@@ -1058,6 +1058,36 @@ private slots:
     QVERIFY (s.failures.isEmpty ());
   }
 
+  void receiveContextDispatchesOnlyChanges ()
+  {
+    auto& d = dialog ();
+    d.rig_params_.rig_name = TransceiverFactory::basic_transceiver_name_;
+    d.rig_params_.ptt_type = TransceiverFactory::PTT_method_VOX;
+    d.initialize_models ();
+    QVERIFY (configuration_->transceiver_online ());
+    QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
+
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    QVERIFY (commands.isValid ());
+
+    configuration_->transceiver_receive_context (0);
+    QVERIFY (commands.isEmpty ());
+
+    configuration_->transceiver_receive_context (1);
+    configuration_->transceiver_receive_context (1);
+    configuration_->transceiver_receive_context (2);
+    configuration_->transceiver_receive_context (0);
+    configuration_->transceiver_receive_context (0);
+
+    QCOMPARE (commands.size (), 3);
+    quint64 const expected[] {1, 2, 0};
+    for (int i = 0; i < commands.size (); ++i)
+      {
+        QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.at (i).at (0)).receive_context (),
+                  expected[i]);
+      }
+  }
+
   void testPttOffDoesNotSendToOfflineRig ()
   {
     QSignalSpy commands {&dialog (), &Configuration::impl::set_transceiver};
