@@ -2,7 +2,7 @@ subroutine getcandidates4(dd,fa,fb,syncmin,nfqso,maxcand,savg,candidate,   &
      ncand,sbase)
 
   include 'ft4_params.f90'
-  real s(NH1,NHSYM)
+  real s(NH1)
   real savg(NH1),savsm(NH1)
   real sbase(NH1)
   real x(NFFT1)
@@ -32,8 +32,8 @@ subroutine getcandidates4(dd,fa,fb,syncmin,nfqso,maxcand,savg,candidate,   &
      if(ib.gt.NMAX) exit
      x=fac*dd(ia:ib)*window
      call four2a(x,NFFT1,1,-1,0)              !r2c FFT
-     s(1:NH1,j)=abs(cx(1:NH1))**2
-     savg=savg + s(1:NH1,j)                   !Average spectrum
+     s=abs(cx(1:NH1))**2
+     savg=savg + s                   !Average spectrum
   enddo
   savg=savg/NHSYM
   savsm=0.
