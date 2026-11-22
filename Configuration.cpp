@@ -3825,7 +3825,11 @@ void Configuration::impl::read_settings ()
   check_SWR_ = settings_->value ("CheckSWR", false).toBool ();
 
   OTPinterval_ = settings_->value ("OTPinterval", 1).toUInt ();
-  OTPUrl_ = settings_->value ("OTPUrl", FoxVerifier::default_url()).toString ();
+  OTPUrl_ = FoxVerifier::normalize_url (settings_->value ("OTPUrl", FoxVerifier::default_url()).toString ());
+  if (OTPUrl_.isEmpty ())
+    {
+      OTPUrl_ = FoxVerifier::default_url ();
+    }
   OTPSeed_ = settings_->value ("OTPSeed", QString {}).toString ();
   OTPEnabled_ = settings_->value ("OTPEnabled", false).toBool ();
   ShowOTP_ = settings_->value ("ShowOTP", false).toBool ();
@@ -5170,7 +5174,9 @@ void Configuration::impl::accept ()
   opCall_=ui_->opCallEntry->text();
   OTPinterval_=ui_->sbOTPinterval->value();
   OTPSeed_=ui_->OTPSeed->text();
-  OTPUrl_=ui_->OTPUrl->text();
+  auto const otp_url = FoxVerifier::normalize_url (ui_->OTPUrl->text ());
+  OTPUrl_ = otp_url.isEmpty () ? FoxVerifier::default_url () : otp_url;
+  ui_->OTPUrl->setText (OTPUrl_);
   OTPEnabled_=ui_->cbOTP->isChecked();
   ShowOTP_=ui_->cbShowOTP->isChecked();
 

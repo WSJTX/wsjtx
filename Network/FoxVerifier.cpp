@@ -13,7 +13,10 @@ FoxVerifier::FoxVerifier(QString user_agent, QNetworkAccessManager *manager,QStr
 
   // make sure we URLencode the callsign, for things like E51D/MM
   QString encodedCall = QString::fromUtf8(QUrl::toPercentEncoding(callsign));
-  QString url = QString("%1/check/").arg(base_url) + encodedCall + QString("/%1/%2.text").arg(timestamp.toString(Qt::ISODate)).arg(code);
+  QString const normalized_base = normalize_url(base_url);
+  QString base = normalized_base.isEmpty() ? default_url() : normalized_base;
+  while (base.endsWith('/')) base.chop(1);
+  QString url = QString("%1/check/").arg(base) + encodedCall + QString("/%1/%2.text").arg(timestamp.toString(Qt::ISODate)).arg(code);
   LOG_INFO(QString("FoxVerifier: url %1").arg(url).toStdString());
   q_url_ = QUrl(url);
   if (manager_ == nullptr) {
@@ -123,4 +126,20 @@ QString FoxVerifier::formatDecodeMessage(QDateTime ts, QString callsign, unsigne
 
 QString FoxVerifier::default_url() {
   return QString(FOXVERIFIER_DEFAULT_BASE_URL);
+}
+
+QString FoxVerifier::normalize_url(QString const& text) {
+  auto const trimmed = text.trimmed();
+  if (trimmed.isEmpty()) {
+    return default_url();
+  }
+  QUrl url {QUrl::fromUserInput(trimmed)};
+  if (!url.isValid() || url.host().isEmpty()
+      || (url.scheme() != QLatin1String {"http"} && url.scheme() != QLatin1String {"https"})) {
+    return {};
+  }
+  // The verifier appends its own path, so a query or fragment cannot be kept.
+  url.setQuery(QString {});
+  url.setFragment(QString {});
+  return url.toString();
 }
