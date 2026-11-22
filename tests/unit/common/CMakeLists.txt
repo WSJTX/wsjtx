@@ -94,6 +94,13 @@ add_executable (test_displaytext
 target_link_libraries (test_displaytext wsjt_qt wsjt_fort_common Qt5::Test)
 wsjt_add_qt_test (test_displaytext test_displaytext)
 
+add_executable (test_multi_settings_permissions
+  test_multi_settings_permissions.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp
+)
+target_link_libraries (test_multi_settings_permissions wsjt_qt Boost::log_setup Qt5::Test)
+add_test (NAME test_multi_settings_permissions COMMAND test_multi_settings_permissions)
+
 add_executable (test_fox_operator_actions
   test_fox_operator_actions.cpp
 )

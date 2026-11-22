@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 #include <QDir>
+#include <QFile>
 #include <QFont>
 #include <QApplication>
 #include <QStandardPaths>
@@ -27,6 +28,7 @@
 #include <QList>
 #include <QMetaObject>
 
+#include "Logger.hpp"
 #include "SettingsGroup.hpp"
 #include "PerformanceTrace.hpp"
 #include "qt_helpers.hpp"
@@ -56,6 +58,25 @@ namespace
         throw std::runtime_error {"Cannot find a usable configuration path \"" + config_path.path ().toStdString () + '"'};
       }
     return config_path.absoluteFilePath (QApplication::applicationName () + ".ini");
+  }
+
+  // The settings file holds the eQSL password, Cloudlog API key, and other
+  // credentials. QSettings creates it as 0644 under the usual umask, and
+  // preserves an existing mode when it rewrites the file.
+  void ensure_private_settings_file (QString const& path)
+  {
+    QFile file {path};
+    if (!file.exists ())
+      {
+        if (file.open (QIODevice::WriteOnly | QIODevice::NewOnly))
+          {
+            file.close ();
+          }
+      }
+    if (!QFile::setPermissions (path, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+      {
+        LOG_INFO (QString {"Could not restrict permissions on \"%1\""}.arg (path));
+      }
   }
 
   //
@@ -355,6 +376,7 @@ MultiSettings::impl::impl (MultiSettings const * parent, QString const& config_n
       reposition ();
     }
   settings_.sync ();
+  ensure_private_settings_file (settings_.fileName ());
 }
 
 // do actions that can only be done once all the windows are closed
