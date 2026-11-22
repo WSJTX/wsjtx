@@ -5727,7 +5727,7 @@ void Configuration::impl::on_CTY_download_button_clicked (bool /*clicked*/)
   ui_->CTY_download_button->setEnabled (false); // disable button until download is complete
   QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
   cty_download_.configure(network_manager_,
-                          "http://www.country-files.com/bigcty/cty.dat",
+                          "https://www.country-files.com/bigcty/cty.dat",
                           dataPath.absoluteFilePath("cty.dat"),
                           "WSJT-X CTY Downloader");
 

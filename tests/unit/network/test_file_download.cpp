@@ -1,6 +1,10 @@
 #include <QtTest>
 #include <QFile>
+#include <QHostAddress>
 #include <QNetworkAccessManager>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 
 #include "Network/FileDownload.hpp"
@@ -26,7 +30,7 @@ class TestFileDownload final : public QObject
 {
   Q_OBJECT
 
-private Q_SLOTS:
+private slots:
   void completionRequiresSavedFile_data ()
   {
     QTest::addColumn<bool> ("failOpen");
@@ -39,10 +43,22 @@ private Q_SLOTS:
     QFETCH (bool, failOpen);
     QTemporaryDir dir;
     QVERIFY (dir.isValid ());
-    QFile source {dir.filePath ("source")};
-    QVERIFY (source.open (QIODevice::WriteOnly));
-    QCOMPARE (source.write ("new"), qint64 {3});
-    source.close ();
+
+    QTcpServer server;
+    QVERIFY (server.listen (QHostAddress::LocalHost, 0));
+    connect (&server, &QTcpServer::newConnection, &server, [&server] {
+      while (auto * socket = server.nextPendingConnection ())
+        {
+          connect (socket, &QTcpSocket::readyRead, socket, [socket] {
+            auto const request = socket->readAll ();
+            bool const head = request.startsWith ("HEAD ");
+            QByteArray response {"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n"};
+            if (!head) response += "new";
+            socket->write (response);
+            socket->disconnectFromHost ();
+          });
+        }
+    });
 
     auto const dest = dir.filePath ("destination");
     QFile previous {dest};
@@ -56,7 +72,7 @@ private Q_SLOTS:
     QSignalSpy error {&download, &FileDownload::error};
     QSignalSpy downloadError {&download, &FileDownload::download_error};
     QSignalSpy finished {&download, &FileDownload::load_finished};
-    auto const url = QUrl::fromLocalFile (source.fileName ()).toString ();
+    auto const url = QString {"http://127.0.0.1:%1/source"}.arg (server.serverPort ());
     auto const target = failOpen ? dest + "/child" : dest;
     download.configure (&manager, url, target, "test");
     if (!failOpen)
@@ -89,7 +105,38 @@ private Q_SLOTS:
     QVERIFY (previous.open (QIODevice::ReadOnly));
     QCOMPARE (previous.readAll (), QByteArray {"new"});
   }
+
+  void rejectsUnsupportedSchemes_data ()
+  {
+    QTest::addColumn<QString> ("url");
+
+    QTest::newRow ("file") << "file:///etc/passwd";
+    QTest::newRow ("ftp") << "ftp://example.com/cty.dat";
+  }
+
+  void rejectsUnsupportedSchemes ()
+  {
+    QFETCH (QString, url);
+
+    QNetworkAccessManager manager;
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+
+    auto const destination = directory.filePath ("cty.dat");
+    FileDownload download;
+    download.configure (&manager, url, destination, "WSJT-X test");
+
+    QSignalSpy errors (&download, &FileDownload::download_error);
+    QSignalSpy finished (&download, &FileDownload::load_finished);
+
+    download.start_download ();
+
+    QCOMPARE (errors.count (), 1);
+    QCOMPARE (finished.count (), 1);
+    QVERIFY (!QFile::exists (destination));
+  }
 };
 
 QTEST_GUILESS_MAIN (TestFileDownload)
+
 #include "test_file_download.moc"

@@ -11,6 +11,14 @@
 #include "qt_helpers.hpp"
 #include "Logger.hpp"
 
+namespace
+{
+  bool is_supported_scheme (QUrl const& url)
+  {
+    return url.scheme () == QLatin1String {"http"} || url.scheme () == QLatin1String {"https"};
+  }
+}
+
 FileDownload::FileDownload() : QObject(nullptr)
 {
   redirect_count_ = 0;
@@ -69,20 +77,28 @@ void FileDownload::replyComplete()
 
   if (reply_->error () == QNetworkReply::NoError && !redirect_url.isEmpty ())
   {
-    if ("https" == redirect_url.scheme () && !QSslSocket::supportsSsl ())
+    QUrl const resolved_redirect {reply_->url ().resolved (redirect_url)};
+    if (!is_supported_scheme (resolved_redirect)
+        || (request_.url ().scheme () == QLatin1String {"https"}
+            && resolved_redirect.scheme () == QLatin1String {"http"}))
+    {
+      fail_download (tr ("Network Error - refusing redirect to:\n\'%1\'")
+                     .arg (resolved_redirect.toDisplayString ()));
+    }
+    else if ("https" == resolved_redirect.scheme () && !QSslSocket::supportsSsl ())
     {
       fail_download (tr ("Network Error - SSL/TLS support not installed, cannot fetch:\n\'%1\'")
-                                              .arg (redirect_url.toDisplayString ()));
+                     .arg (resolved_redirect.toDisplayString ()));
     }
     else if (++redirect_count_ < 10) // maintain sanity
     {
       // follow redirect
-      download (reply_->url ().resolved (redirect_url));
+      download (resolved_redirect);
     }
     else
     {
       fail_download (tr ("Network Error - Too many redirects:\n\'%1\'")
-                                              .arg (redirect_url.toDisplayString ()));
+                     .arg (resolved_redirect.toDisplayString ()));
     }
   }
   else if (reply_->error () != QNetworkReply::NoError)
@@ -159,6 +175,13 @@ void FileDownload::start_download()
 
 void FileDownload::download(QUrl qurl)
 {
+  if (!is_supported_scheme (qurl))
+    {
+      LOG_INFO(QString{"FileDownload [%1]: unsupported URL scheme for %2"}.arg(user_agent_).arg(qurl.toDisplayString()));
+      fail_download (tr ("Network Error - unsupported URL scheme: %1").arg (qurl.toDisplayString ()));
+      return;
+    }
+
   request_.setUrl(qurl);
 
 #if QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
