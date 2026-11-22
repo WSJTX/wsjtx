@@ -32,7 +32,10 @@ FileDownload::~FileDownload()
 void FileDownload::errorOccurred(QNetworkReply::NetworkError code)
 {
   LOG_INFO(QString{"FileDownload [%1]: errorOccurred %2 -> %3"}.arg(user_agent_).arg(code).arg(reply_->errorString()));
-  Q_EMIT error (reply_->errorString ());
+  if (!error_emitted_)
+    {
+      Q_EMIT error (reply_->errorString ());
+    }
   destfile_.cancelWriting ();
   destfile_.commit ();
 }
@@ -40,7 +43,10 @@ void FileDownload::errorOccurred(QNetworkReply::NetworkError code)
 void FileDownload::obsoleteError()
 {
   LOG_INFO(QString{"FileDownload [%1]: error -> %3"}.arg(user_agent_).arg(reply_->errorString()));
-  Q_EMIT error (reply_->errorString ());
+  if (!error_emitted_)
+    {
+      Q_EMIT error (reply_->errorString ());
+    }
   destfile_.cancelWriting ();
   destfile_.commit ();
 }
@@ -56,11 +62,39 @@ void FileDownload::configure(QNetworkAccessManager *network_manager, const QStri
 
 void FileDownload::store()
 {
-  if (destfile_.isOpen ())
-  {
-    auto const data = reply_->readAll ();
-    if (destfile_.write (data) != data.size ()) destfile_.cancelWriting ();
-  }
+  if (!destfile_.isOpen())
+    {
+      LOG_INFO(QString{ "FileDownload [%1]: file is not open."}.arg(user_agent_));
+      return;
+    }
+
+  qint64 const available = reply_->bytesAvailable ();
+  if (available <= 0)
+    {
+      return;
+    }
+
+  if (bytes_received_ + available > max_download_bytes)
+    {
+      error_emitted_ = true;
+      LOG_INFO(QString{ "FileDownload [%1]: download exceeded %2 bytes"}.arg(user_agent_).arg(max_download_bytes));
+      reply_->abort ();
+      fail_download (tr ("Network Error - download exceeds the %1 MiB limit")
+                     .arg (max_download_bytes / (1024 * 1024)));
+      return;
+    }
+
+  QByteArray const chunk = reply_->read (available);
+  if (destfile_.write (chunk) != chunk.size ())
+    {
+      error_emitted_ = true;
+      LOG_INFO(QString{ "FileDownload [%1]: write failed: %2"}.arg(user_agent_).arg(destfile_.errorString()));
+      reply_->abort ();
+      fail_download (tr ("File System Error - cannot write:\n\'%1\'")
+                     .arg (destfile_.fileName ()));
+      return;
+    }
+  bytes_received_ += chunk.size ();
 }
 
 void FileDownload::replyComplete()
@@ -170,6 +204,8 @@ void FileDownload::start_download()
 {
   url_valid_ = false;
   redirect_count_ = 0;
+  bytes_received_ = 0;
+  error_emitted_ = false;
   download(QUrl(source_url_));
 }
 
