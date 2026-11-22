@@ -11,6 +11,7 @@ program EchoCallSim
   real*4 xnoise(NMAX)                    !Generated random noise
   real*4 dat(NMAX)                       !Generated real data
   complex cdat(NZ)                       !Generated full-length complex waveform
+  complex cspread(NZ)
   complex z
   real*8 f0,dt,twopi,phi,dphi,fsample,freq
   character callsign*6,fname*17,arg*8
@@ -84,7 +85,7 @@ program EchoCallSim
      enddo
 
      cdat(npts+1:)=0.
-     if(fspread.gt.0.0) call fspread_lorentz(cdat,fspread)
+     if(fspread.gt.0.0) call fspread_lorentz(cdat,fspread,cspread)
 
      dat=aimag(cdat(1:npts)) + xnoise         !Add generated AWGN noise
      datpk=maxval(abs(dat))
