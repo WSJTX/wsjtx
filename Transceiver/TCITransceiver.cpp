@@ -320,12 +320,14 @@ TCITransceiver::TCITransceiver (logger_type * logger, std::unique_ptr<Transceive
 
 void TCITransceiver::onConnected()
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   inConnected = true;
   CAT_TRACE ("TCITransceiver entered TCI onConnected and inConnected==true\n");
 }
 
 void TCITransceiver::onDisconnected()
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   abort_split_wait ();
   inConnected = false;
   receive_discontinuity (JttyReceiveReason::InputError);
@@ -335,6 +337,7 @@ void TCITransceiver::onDisconnected()
 
 void TCITransceiver::onError(QAbstractSocket::SocketError err)
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   abort_split_wait ();
   receive_discontinuity (JttyReceiveReason::InputError);
   qDebug() << "WebInThread::onError";
@@ -348,6 +351,7 @@ void TCITransceiver::onError(QAbstractSocket::SocketError err)
 
 int TCITransceiver::do_start ()
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   ++split_session_;
   abort_split_wait ();
   if (tci_audio_) QThread::currentThread()->setPriority(QThread::HighPriority);
@@ -359,7 +363,7 @@ int TCITransceiver::do_start ()
   if (url_.port() == -1) url_.setPort(40001);
 
   if (!commander_) {
-    commander_ = new QWebSocket {};
+    commander_ = new QWebSocket {QString {}, QWebSocketProtocol::VersionLatest, this};
     CAT_TRACE ("TCITransceiver entered TCI do_start and commander created\n");
     connect(commander_,SIGNAL(connected()),this,SLOT(onConnected()));
     connect(commander_,SIGNAL(disconnected()),this,SLOT(onDisconnected()));
@@ -568,6 +572,7 @@ int TCITransceiver::do_start ()
 
 void TCITransceiver::do_stop ()
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   abort_split_wait ();
   auto const session = split_session_;
   bool const endingContinuous = m_receivePolicy == ReceivePolicy::ContinuousJtty;
@@ -700,6 +705,7 @@ void TCITransceiver::do_stop ()
 
 void TCITransceiver::onMessageReceived(const QString &str)
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   qDebug() << "From WEB" << str;
   QStringList cmd_list = str.split(";", SkipEmptyParts);
   for (QString cmds : cmd_list){
@@ -962,6 +968,7 @@ void TCITransceiver::onMessageReceived(const QString &str)
 
 void TCITransceiver::sendTextMessage(const QString &message)
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   if (inConnected) {
     commander_->sendTextMessage(message);
     CAT_TRACE ("TCI Command Sent: " + message + '\n');
@@ -970,6 +977,7 @@ void TCITransceiver::sendTextMessage(const QString &message)
 
 void TCITransceiver::onBinaryReceived(const QByteArray &data)
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   auto const * pStream = TciStream::header (data);
   if (!pStream) {
     return;
@@ -1855,6 +1863,7 @@ void TCITransceiver::do_mode (MODE m)
 
 void TCITransceiver::do_poll ()
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   if (!error_.isEmpty()) {tci_Ready = false; throw error {error_};}
   else if (!tci_Ready) throw error {tr ("TCI could not be opened")};
   update_split(split_);

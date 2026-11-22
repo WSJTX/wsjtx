@@ -692,6 +692,39 @@ private slots:
     QVERIFY (!app.wrongThread.load ());
   }
 
+  void threadedTciPollPublishesTransmitMeters ()
+  {
+    session_.reset (new FrequencySession {*configuration_});
+    auto& s = *session_;
+    ui ().PWR_and_SWR_check_box->setChecked (true);
+    Transceiver::TransceiverState latest;
+    QObject observer;
+    connect (configuration_.get (), &Configuration::transceiver_update, &observer,
+      [&latest] (Transceiver::TransceiverState const& state) { latest = state; });
+
+    QVERIFY (s.server.listen ());
+    QVERIFY (openFrequencySession ());
+    QVERIFY (s.server.wait_for ([&] { return configuration_->radio_mode_ready (); }, 5000));
+    configuration_->transceiver_ptt (true);
+    QVERIFY (s.server.wait_for ([&] { return latest.ptt (); }, 5000));
+
+    s.server.send_text (QStringLiteral ("tx_power:12.3;tx_swr:1.5;"));
+    // These meter reports are published only when the transceiver polls.
+    QVERIFY2 (s.server.wait_for ([&] {
+      return latest.online () && latest.ptt () && latest.power () == 12300 && latest.swr () == 150;
+    }, 5000), qPrintable (QString {"Last update had power %1 and SWR %2"}
+      .arg (latest.power ()).arg (latest.swr ())));
+
+    configuration_->transceiver_ptt (false);
+    QVERIFY (s.server.wait_for ([&] { return latest.online () && !latest.ptt (); }, 5000));
+    QVERIFY (s.failures.isEmpty ());
+    QVERIFY (!s.wrongThread);
+    auto& app = *static_cast<RadioTestApplication *> (qApp);
+    QCOMPARE (app.catThread.load (), dialog ().transceiver_thread_);
+    QVERIFY (app.catThread.load () != QThread::currentThread ());
+    QVERIFY (!app.wrongThread.load ());
+  }
+
   void reconnectDiscardsPendingFrequencyApplication_data ()
   {
     QTest::addColumn<bool> ("tx");

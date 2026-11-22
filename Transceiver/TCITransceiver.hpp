@@ -230,7 +230,7 @@ private:
   void wait_exec (QEventLoop *);
   QString mode_to_command (QString) const;
   std::unique_ptr<TransceiverBase> wrapped_; // may be null
-  QString rx_;
+  QString const rx_;
   QString server_;
   bool use_for_ptt_;
   QStringList errortable;
@@ -241,6 +241,8 @@ private:
   bool rig_power_off_;
   bool tci_audio_;
   bool _power_;
+  // The socket, poll timer, and protocol state belong to the transceiver thread.
+  // Nested acknowledgement waits dispatch callbacks on that same thread.
   QWebSocket * commander_;
   QTimer * tci_timer1_;
   QEventLoop * tci_loop1_;
