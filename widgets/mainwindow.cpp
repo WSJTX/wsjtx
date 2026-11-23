@@ -8,6 +8,7 @@
 #include <QAudioOutput>
 #include <QSound>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <cstring>
 #include <cmath>
 #include <iostream>
@@ -5102,11 +5103,23 @@ void MainWindow::on_actionMessage_averaging_triggered()
   m_msgAvgWidget->activateWindow();
 }
 
-void MainWindow::on_actionHeard_by_triggered()
+void MainWindow::on_actionHeard_by_triggered(bool checked)
 {
+  if (!checked) {
+    if (m_heardByWindow && m_heardByWindow->isMinimized ()) {      // the item was still checked: bring it back
+      ui->actionHeard_by->setChecked (true);
+      m_heardByWindow->showNormal ();
+      m_heardByWindow->raise ();
+      m_heardByWindow->activateWindow ();
+    } else if (m_heardByWindow) {
+      m_heardByWindow->close ();
+    }
+    return;
+  }
   if (!m_heardByWindow) {
     auto context = [this] {
-      return HeardByWindow::Context {m_config.my_callsign (), m_config.my_grid (), m_mode, nominalRxBand ()};
+      return HeardByWindow::Context {m_config.my_callsign (), m_config.my_grid (), m_mode, nominalRxBand ()
+                                     , static_cast<quint64> (m_operatingFrequency.rx ())};
     };
     auto band_of = [this] (quint64 frequency) {return m_config.bands ()->find (frequency);};
     // true azimuth (degrees) and distance (km) from our grid to a locator;
@@ -5135,7 +5148,37 @@ void MainWindow::on_actionHeard_by_triggered()
     };
     m_heardByWindow.reset (new HeardByWindow {m_settings, m_config.decoded_text_font (),
                                               context, band_of, distance_to, bearing_to});
+    m_heardByWindow->set_user_agent (http_user_agent ().toUtf8 ());
+    // Wanted: not worked on the band (log and history files), on the days chosen in Active Stations
+    // (as its Q65 list does; with no band nothing counts as worked)
+    m_heardByWindow->set_wanted ([this, cache = std::make_shared<std::pair<QElapsedTimer, QSet<QDate>>> ()]
+                                 (QString const& call, QString const& band) {
+      // Active Stations' own choice, also before that window has been opened in this run.
+      // This is asked for every group of spots once a second, so the days are read at most every 2 s.
+      auto & days = cache->second;
+      if (!cache->first.isValid () || cache->first.elapsed () > 2000) {
+        cache->first.start ();
+        days.clear ();
+        if (m_ActiveStationsWidget) {
+          days = m_ActiveStationsWidget->wantedDays ();
+        } else {
+          SettingsGroup group {m_settings, "ActiveStations"};
+          if (m_settings->value ("WantedDays", false).toBool ()) {
+            for (auto const& text : m_settings->value ("WantedDayList").toStringList ()) {
+              auto const day = QDate::fromString (text, Qt::ISODate);
+              if (day.isValid ()) days.insert (day);
+            }
+          }
+        }
+      }
+      return band.isEmpty () || !m_logBook.call_worked_on_band (call, band, days);
+    });
     connect (this, &MainWindow::finished, m_heardByWindow.data (), &HeardByWindow::close);
+    // the View menu item follows the window, also when it is closed with its own X
+    connect (m_heardByWindow.data (), &HeardByWindow::visibility_changed, this, [this] (bool shown) {
+      QSignalBlocker block {ui->actionHeard_by};
+      ui->actionHeard_by->setChecked (shown);
+    });
   }
   m_heardByWindow->showNormal ();
   m_heardByWindow->raise ();

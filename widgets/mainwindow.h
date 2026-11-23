@@ -681,7 +681,7 @@ private slots:
   void auto_tx_mode(bool);
   void on_actionMessage_averaging_triggered();
   void on_actionActiveStations_triggered();
-  void on_actionHeard_by_triggered();
+  void on_actionHeard_by_triggered(bool checked);
   void on_contest_log_action_triggered ();
   void on_fox_log_action_triggered ();
   void on_actionColors_triggered();

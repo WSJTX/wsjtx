@@ -1,0 +1,181 @@
+// Tests for LiveCQSpots: the question asked of the LiveCQ server and the
+// spots read from its reply.
+#include <QSignalSpy>
+#include <QUrlQuery>
+#include <QtTest>
+
+#include "Network/LiveCQSpots.hpp"
+#include "livecq_fake_server.hpp"
+
+Q_DECLARE_METATYPE (QList<HeardByReport>)
+
+namespace
+{
+  QByteArray const reply_json =
+    "[{\"skedfreq\":\"144.120\",\"rxfreq\":478,\"rpol\":\"14\",\"dt\":\"0.3\",\"dB\":-13,\"msgtype\":\"CQ\","
+    "\"callsign\":\"ve3wy\",\"grid\":\"FN04\",\"mode\":\"Q65-60B\",\"utcdatetime\":\"2026-11-23 14:04:00\","
+    "\"spotter\":\"W9IP\",\"spottergrid\":\"FN12XX\",\"txpol\":\"--\",\"apptype\":\"QMAP\",\"band\":144},"
+    "{\"skedfreq\":\"1296.-40\",\"rxfreq\":0,\"dB\":\"-20\",\"callsign\":\"K1ABC\",\"grid\":\"FN42\",\"mode\":\"JT65B\","
+    "\"utcdatetime\":\"2026-11-23 14:03:00\",\"spotter\":\"DK3RW\",\"spottergrid\":\"JO40\",\"band\":1290},"
+    "{\"skedfreq\":\"0.01\",\"rxfreq\":0,\"dB\":0,\"callsign\":\"K9XX\",\"mode\":\"JT65B\","
+    "\"utcdatetime\":\"2026-11-23 14:00:00\",\"spotter\":\"W9IP\",\"band\":0},"
+    "{\"skedfreq\":\"144.120\",\"rxfreq\":10,\"dB\":-5,\"callsign\":\"K2ZZ\",\"mode\":\"Q65-60B\","
+    "\"utcdatetime\":\"0000-00-00 00:00:00\",\"spotter\":\"W9IP\",\"band\":144},"
+    "{\"skedfreq\":\"144.120\",\"rxfreq\":10,\"dB\":-5,\"callsign\":\"\",\"mode\":\"Q65-60B\","
+    "\"utcdatetime\":\"2026-11-23 14:04:00\",\"spotter\":\"W9IP\",\"band\":144}]";
+
+}
+
+class TestLiveCQSpots : public QObject
+{
+  Q_OBJECT
+
+private Q_SLOTS:
+  void initTestCase () {qRegisterMetaType<QList<HeardByReport>> ();}
+
+  void band_bits_follow_the_servers_bands ()
+  {
+    QCOMPARE (LiveCQSpots::band_sum_for (50313000), 1u);
+    QCOMPARE (LiveCQSpots::band_sum_for (144120000), 2u);
+    QCOMPARE (LiveCQSpots::band_sum_for (222100000), 4u);
+    QCOMPARE (LiveCQSpots::band_sum_for (432065000), 8u);
+    QCOMPARE (LiveCQSpots::band_sum_for (1296000000), 32u);
+    QCOMPARE (LiveCQSpots::band_sum_for (10368100000ULL), 512u);
+    QCOMPARE (LiveCQSpots::band_sum_for (47088000000ULL), 1024u);
+    QCOMPARE (LiveCQSpots::band_sum_for (14074000), 0u);              // HF: LiveCQ has none
+    QCOMPARE (LiveCQSpots::band_sum_for (0), 0u);
+  }
+
+  void the_question_names_the_band_the_last_hour_and_the_call ()
+  {
+    LiveCQSpots::Query q;
+    q.band_sum = 2;
+    auto const all = QUrlQuery {LiveCQSpots::url_for (QUrl {"https://w3sz.com/getlivecqMessagesLive3.php"}, q)};
+    QCOMPARE (all.queryItemValue ("bandSum"), QString {"2"});
+    QCOMPARE (all.queryItemValue ("lastHour"), QString {"true"});
+    QCOMPARE (all.queryItemValue ("limit1"), QString {"200"});
+    QVERIFY (!all.hasQueryItem ("useCallsign"));
+    q.callsign = " pj4/k1abc ";
+    auto const mine = QUrlQuery {LiveCQSpots::url_for (QUrl {"https://w3sz.com/getlivecqMessagesLive3.php"}, q)};
+    QCOMPARE (mine.queryItemValue ("useCallsign"), QString {"true"});
+    QCOMPARE (mine.queryItemValue ("callsignName", QUrl::FullyDecoded), QString {"PJ4/K1ABC"});
+  }
+
+  void a_reply_becomes_spots_and_unusable_rows_are_skipped ()
+  {
+    QList<HeardByReport> spots;
+    QVERIFY (LiveCQSpots::parse (reply_json, spots));
+    QCOMPARE (spots.size (), 2);                   // no date, no call, a placeholder row (0.01 MHz): skipped
+    auto const& a = spots.at (0);
+    QCOMPARE (a.sender, QString {"VE3WY"});
+    QCOMPARE (a.sender_grid, QString {"FN04"});
+    QCOMPARE (a.receiver, QString {"W9IP"});
+    QCOMPARE (a.locator, QString {"FN12XX"});
+    QCOMPARE (a.mode, QString {"Q65-60B"});
+    QCOMPARE (a.snr, -13);
+    auto const expected = QDateTime {QDate {2026, 11, 23}, QTime {14, 4, 0}, Qt::UTC}.toSecsSinceEpoch ();
+    QCOMPARE (a.when, expected);
+    QCOMPARE (a.frequency, quint64 {144120478});
+    QVERIFY (HeardByReport::Source::LiveCq == a.source);
+    QVERIFY (a.id != 0);
+    // a sked frequency that is not a number falls back to the band
+    QCOMPARE (spots.at (1).frequency, quint64 {1290000000});
+    QCOMPARE (spots.at (1).snr, -20);              // dB as a string
+    QVERIFY (a.id != spots.at (1).id);
+    QVERIFY (!LiveCQSpots::parse ("<html>", spots));
+    QVERIFY (spots.isEmpty ());
+    QVERIFY (!LiveCQSpots::parse ("{\"ok\":false}", spots));
+  }
+
+  // one spotter posts many stations in the same minute: they are different spots
+  void spots_of_one_spotter_in_one_minute_have_different_ids_and_hashed_calls_lose_their_brackets ()
+  {
+    QByteArray const json =
+      "[{\"skedfreq\":\"144.120\",\"rxfreq\":1,\"dB\":-1,\"callsign\":\"<K1ABC>\",\"mode\":\"Q65-60B\","
+      "\"utcdatetime\":\"2026-11-23 14:04:00\",\"spotter\":\"W9IP\",\"band\":144},"
+      "{\"skedfreq\":\"144.120\",\"rxfreq\":1,\"dB\":-2,\"callsign\":\"VE3WY\",\"mode\":\"Q65-60B\","
+      "\"utcdatetime\":\"2026-11-23 14:04:00\",\"spotter\":\"W9IP\",\"band\":144},"
+      "{\"skedfreq\":\"144.120\",\"rxfreq\":1,\"dB\":-3,\"callsign\":\"VE3WY\",\"mode\":\"JT65B\","
+      "\"utcdatetime\":\"2026-11-23 14:04:00\",\"spotter\":\"W9IP\",\"band\":144}]";
+    QList<HeardByReport> spots;
+    QVERIFY (LiveCQSpots::parse (json, spots));
+    QCOMPARE (spots.size (), 3);
+    QCOMPARE (spots.at (0).sender, QString {"K1ABC"});
+    QVERIFY (spots.at (0).id != spots.at (1).id);                  // another call
+    QVERIFY (spots.at (1).id != spots.at (2).id);                  // another mode
+    QVERIFY (spots.at (0).id != spots.at (2).id);
+  }
+
+  // the audio offset differs from reply to reply, the spot is the same
+  void a_spot_has_the_same_id_whatever_its_audio_offset_and_the_spotter_loses_brackets ()
+  {
+    QByteArray const json =
+      "[{\"skedfreq\":\"144.120\",\"rxfreq\":1000,\"dB\":-1,\"callsign\":\"VE3WY\",\"mode\":\"Q65-60B\","
+      "\"utcdatetime\":\"2026-11-23 14:04:00\",\"spotter\":\"<W9IP>\",\"band\":144},"
+      "{\"skedfreq\":\"144.120\",\"rxfreq\":1010,\"dB\":-1,\"callsign\":\"VE3WY\",\"mode\":\"Q65-60B\","
+      "\"utcdatetime\":\"2026-11-23 14:04:00\",\"spotter\":\"W9IP\",\"band\":144}]";
+    QList<HeardByReport> spots;
+    QVERIFY (LiveCQSpots::parse (json, spots));
+    QCOMPARE (spots.size (), 2);
+    QCOMPARE (spots.at (0).receiver, QString {"W9IP"});
+    QCOMPARE (spots.at (0).id, spots.at (1).id);
+    QVERIFY (spots.at (0).frequency != spots.at (1).frequency);
+  }
+
+  void only_https_or_loopback_is_accepted ()
+  {
+    LiveCQSpots s;
+    QSignalSpy failed {&s, &LiveCQSpots::failed};
+    QVERIFY (!s.set_endpoint (QUrl {"http://w3sz.com/x.php"}));
+    QVERIFY (!s.set_endpoint (QUrl {"ftp://w3sz.com/x.php"}));
+    QCOMPARE (failed.count (), 2);
+    QVERIFY (s.set_endpoint (QUrl {"https://w3sz.com/x.php"}));
+    QVERIFY (s.set_endpoint (QUrl {"http://127.0.0.1:8080/x.php"}));
+  }
+
+  void fetch_sends_the_question_and_delivers_the_spots ()
+  {
+    LiveCQFakeServer server {reply_json};
+    LiveCQSpots s;
+    s.set_user_agent ("WSJT-X-test");
+    QVERIFY (s.set_endpoint (server.url ()));
+    QSignalSpy got {&s, &LiveCQSpots::spots};
+    LiveCQSpots::Query q;
+    q.band_sum = 2;
+    s.fetch (q);
+    QVERIFY (s.busy ());
+    QTRY_COMPARE (got.count (), 1);
+    QVERIFY (!s.busy ());
+    QCOMPARE (got.at (0).at (0).value<QList<HeardByReport>> ().size (), 2);
+    QVERIFY (server.request ().contains ("bandSum=2"));
+    QVERIFY (server.request ().contains ("User-Agent: WSJT-X-test"));
+    QVERIFY (server.request ().contains ("Cache-Control: no-store"));
+  }
+
+  void failures_are_reported_not_delivered ()
+  {
+    {
+      LiveCQFakeServer server {"nope", 503};
+      LiveCQSpots s;
+      QVERIFY (s.set_endpoint (server.url ()));
+      QSignalSpy got {&s, &LiveCQSpots::spots};
+      QSignalSpy failed {&s, &LiveCQSpots::failed};
+      s.fetch ({});
+      QTRY_COMPARE (failed.count (), 1);
+      QVERIFY (failed.at (0).at (0).toString ().contains ("503"));
+      QCOMPARE (got.count (), 0);
+    }
+    {
+      LiveCQFakeServer server {"<html>"};
+      LiveCQSpots s;
+      QVERIFY (s.set_endpoint (server.url ()));
+      QSignalSpy failed {&s, &LiveCQSpots::failed};
+      s.fetch ({});
+      QTRY_COMPARE (failed.count (), 1);
+      QVERIFY (failed.at (0).at (0).toString ().contains ("unexpected"));
+    }
+  }
+};
+
+QTEST_MAIN (TestLiveCQSpots)
+#include "test_livecq_spots.moc"

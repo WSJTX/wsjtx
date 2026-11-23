@@ -51,13 +51,30 @@ private Q_SLOTS:
   {
     QCOMPARE (HeardByMqtt::topic_for_sender ("pj4/k1abc"), QString {"pskr/filter/v2/+/+/PJ4.K1ABC/+/+/+/+/+"});
     QCOMPARE (HeardByMqtt::topic_for_sender (" k1abc "), QString {"pskr/filter/v2/+/+/K1ABC/+/+/+/+/+"});
+    auto const q65 = HeardByMqtt::topic_for_mode ("q65", "23cm").split ('\n');
+    QCOMPARE (q65.size (), 31);                                 // Q65, Q65A..E, Q65-15A..Q65-300E
+    QCOMPARE (q65.first (), QString {"pskr/filter/v2/23cm/Q65/+/+/+/+/+/+"});
+    for (auto const& name : {"Q65", "Q65A", "Q65E", "Q65-15A", "Q65-60A", "Q65-120C", "Q65-300E"})
+      QVERIFY2 (q65.contains (QString {"pskr/filter/v2/23cm/%1/+/+/+/+/+/+"}.arg (name)), name);
+    QVERIFY (!q65.contains ("pskr/filter/v2/23cm/Q65-45A/+/+/+/+/+/+"));
+    QCOMPARE (HeardByMqtt::topic_for_mode ("jt65").split ('\n'),
+              (QStringList {"pskr/filter/v2/+/JT65/+/+/+/+/+/+", "pskr/filter/v2/+/JT65A/+/+/+/+/+/+",
+                            "pskr/filter/v2/+/JT65B/+/+/+/+/+/+", "pskr/filter/v2/+/JT65C/+/+/+/+/+/+"}));
+    QCOMPARE (HeardByMqtt::topic_for_mode ("FT8"), QString {"pskr/filter/v2/+/FT8/+/+/+/+/+/+"});
+    QCOMPARE (HeardByMqtt::subscribe_packet (1, "a\nb").size (), 1 + 1 + 2 + (2 + 1 + 1) * 2);
+    QCOMPARE (HeardByMqtt::encode_length (127).toHex (), QByteArray ("7f"));
+    QCOMPARE (HeardByMqtt::encode_length (128).toHex (), QByteArray ("8001"));
+    for (auto const& b : {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "4m", "2m",
+                          "70cm", "23cm", "13cm", "3cm"})
+      QVERIFY2 (HeardByMqtt::bands ().contains (b), b);
+    QCOMPARE (HeardByMqtt::bands ().size (), 17);
     QCOMPARE (HeardByMqtt::topic_for_sender ("K1JT").split ('/').size (), 11);   // as the live feed
     auto const id = HeardByMqtt::client_id ("WSJT-X", "pj4/k1abc");
     QVERIFY2 (QRegularExpression {"^WSJT-X-PJ4\\.K1ABC-[0-9a-f]{6}$"}.match (id).hasMatch (), qPrintable (id));
     QVERIFY (HeardByMqtt::client_id ("WSJT-X", "K1ABC") != HeardByMqtt::client_id ("WSJT-X", "K1ABC"));
     QCOMPARE (HeardByMqtt::Options {}.backoff_max_ms, 120000);
     // a spot becomes a report with a stable id
-    QJsonObject s {{"sc", "K1ABC"}, {"rc", "F6BLP"}, {"rl", "IN94KP"}, {"md", "FT8"},
+    QJsonObject s {{"sc", "K1ABC"}, {"sl", "FN42"}, {"rc", "F6BLP"}, {"rl", "IN94KP"}, {"md", "FT8"},
                    {"f", 10489541745.0}, {"rp", 11}, {"t", 1763460000.0}};
     auto const r = HeardByMqtt::report (s);
     QCOMPARE (r.receiver, QString {"F6BLP"});
@@ -66,7 +83,9 @@ private Q_SLOTS:
     QCOMPARE (r.frequency, quint64 {10489541745ULL});
     QCOMPARE (r.snr, 11);
     QCOMPARE (r.when, qint64 {1763460000});
-    QCOMPARE (r.id, HeardByReport::id_of ("F6BLP", 1763460000, 10489541745ULL));
+    QCOMPARE (r.sender, QString {"K1ABC"});
+    QCOMPARE (r.sender_grid, QString {"FN42"});
+    QCOMPARE (r.id, HeardByReport::id_of ("F6BLP", 1763460000, 10489541745ULL, "K1ABC"));
   }
 
   void pieces_glued_long_bad_retained ()
@@ -126,6 +145,26 @@ private Q_SLOTS:
     auto const ids = b.client_ids ();
     QCOMPARE (ids.size (), 2);
     QVERIFY (ids[0] != ids[1]);
+    c.stop ();
+    b.finish ();
+  }
+
+  void a_refusal_of_any_one_filter_fails_the_subscription ()
+  {
+    Broker b {{[] (Broker& br, Conn& c) {br.handshake (c, false, false, 2); br.listen (c, 1500);},   // third of four
+               [] (Broker& br, Conn& c) {
+                 if (!br.handshake (c)) return;
+                 Broker::send (c, Broker::publish ("a", json (sp ("OK1"))));
+                 br.sleep (1500);
+               }}};
+    b.start_and_wait ();
+    HeardByMqtt c {fast (b.port ())};
+    QSignalSpy spy {&c, &HeardByMqtt::spot};
+    c.start ("a\nb\nc\nd");
+    QTRY_COMPARE_WITH_TIMEOUT (spy.count (), 1, 5000);
+    QCOMPARE (b.connections (), 2);                       // the first was dropped, not kept half-subscribed
+    QVERIFY (c.stats ().failures >= 1);
+    QCOMPARE (b.topics ().size (), 8);                    // all four filters sent on each connection
     c.stop ();
     b.finish ();
   }

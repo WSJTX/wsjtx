@@ -623,7 +623,7 @@ void MainWindow::readSettings()
   if (displayFoxLog) on_fox_log_action_triggered ();
   if (displayContestLog) on_contest_log_action_triggered ();
   if (displayActiveStations) on_actionActiveStations_triggered();
-  if (displayHeardBy) on_actionHeard_by_triggered ();
+  if (displayHeardBy) on_actionHeard_by_triggered (true);
   if (displayQSYMessageCreator) on_actionQSYMessage_Creator_triggered();
   if (displayQSYMonitor) on_actionQSY_Monitor_triggered();
 

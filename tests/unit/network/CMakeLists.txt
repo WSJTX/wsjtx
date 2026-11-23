@@ -40,10 +40,19 @@ target_include_directories (test_heard_by_mqtt PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_heard_by_mqtt Qt5::Test Qt5::Network)
 add_test (NAME test_heard_by_mqtt COMMAND test_heard_by_mqtt)
 
+add_executable (test_livecq_spots
+  test_livecq_spots.cpp
+  ${CMAKE_SOURCE_DIR}/Network/LiveCQSpots.cpp
+  )
+target_include_directories (test_livecq_spots PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_livecq_spots Qt5::Test Qt5::Network)
+add_test (NAME test_livecq_spots COMMAND test_livecq_spots)
+
 add_executable (test_heard_by_window
   test_heard_by_window.cpp
   ${CMAKE_SOURCE_DIR}/widgets/HeardByWindow.cpp
   ${CMAKE_SOURCE_DIR}/Network/HeardByMqtt.cpp
+  ${CMAKE_SOURCE_DIR}/Network/LiveCQSpots.cpp
   ${CMAKE_SOURCE_DIR}/models/HeardByModel.cpp
   ${CMAKE_SOURCE_DIR}/qt_helpers.cpp
   )

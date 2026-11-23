@@ -80,6 +80,43 @@ QString HeardByMqtt::topic_for_sender (QString const& call)
   return "pskr/filter/v2/+/+/" + call_in_topic (call) + "/+/+/+/+/+";
 }
 
+QStringList HeardByMqtt::mode_names (QString const& mode)
+{
+  auto const base = mode.trimmed ().toUpper ();
+  QStringList names {base};
+  // PSK Reporter lists Q65 and JT65 spots under more than one name
+  if ("JT65" == base)
+    {
+      for (QChar x = 'A'; x <= 'C'; x = QChar (x.unicode () + 1))
+        names << base + x;
+    }
+  else if ("Q65" == base)
+    {
+      for (QChar x = 'A'; x <= 'E'; x = QChar (x.unicode () + 1))
+        names << base + x;
+      for (auto const period : {15, 30, 60, 120, 300})
+        for (QChar x = 'A'; x <= 'E'; x = QChar (x.unicode () + 1))
+          names << base + QString {"-%1"}.arg (period) + x;
+    }
+  return names;
+}
+
+QString HeardByMqtt::topic_for_mode (QString const& mode, QString const& band)
+{
+  auto const b = band.trimmed ().toLower ();
+  QStringList filters;
+  for (auto const& name : mode_names (mode))
+    filters << "pskr/filter/v2/" + (b.isEmpty () ? QString {"+"} : b) + "/" + name + "/+/+/+/+/+/+";
+  return filters.join ('\n');
+}
+
+QStringList const& HeardByMqtt::bands ()
+{
+  static QStringList const names {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m",
+                                  "6m", "4m", "2m", "70cm", "23cm", "13cm", "3cm"};
+  return names;
+}
+
 QString HeardByMqtt::client_id (QString const& prefix, QString const& call)
 {
   auto const c = call_in_topic (call);
@@ -90,6 +127,8 @@ QString HeardByMqtt::client_id (QString const& prefix, QString const& call)
 HeardByReport HeardByMqtt::report (QJsonObject const& spot)
 {
   HeardByReport r;
+  r.sender = spot["sc"].toString ();
+  r.sender_grid = spot["sl"].toString ();
   r.receiver = spot["rc"].toString ();
   r.locator = spot["rl"].toString ();
   r.mode = spot["md"].toString ();
@@ -97,7 +136,7 @@ HeardByReport HeardByMqtt::report (QJsonObject const& spot)
   r.snr = spot["rp"].toInt ();
   r.when = static_cast<qint64> (spot["t"].toDouble ());
   if (!r.when) r.when = static_cast<qint64> (spot["rx"].toDouble () / 1000.0);
-  if (!r.receiver.isEmpty () && r.when) r.id = HeardByReport::id_of (r.receiver, r.when, r.frequency);
+  if (!r.receiver.isEmpty () && r.when) r.id = HeardByReport::id_of (r.receiver, r.when, r.frequency, r.sender);
   return r;
 }
 
@@ -155,8 +194,12 @@ QByteArray HeardByMqtt::subscribe_packet (quint16 id, QString const& topic)
   QByteArray body;
   body.append (char (id >> 8));
   body.append (char (id & 0xff));
-  body += utf8_string (topic);
-  body.append (char (0));                       // QoS 0
+  for (auto const& filter : topic.split ('\n'))
+    if (!filter.isEmpty ())
+      {
+        body += utf8_string (filter);
+        body.append (char (0));                 // QoS 0
+      }
   QByteArray p;
   p.append (char (0x82));                       // SUBSCRIBE, flags 0010
   return p + encode_length (body.size ()) + body;
@@ -167,7 +210,8 @@ QByteArray HeardByMqtt::unsubscribe_packet (quint16 id, QString const& topic)
   QByteArray body;
   body.append (char (id >> 8));
   body.append (char (id & 0xff));
-  body += utf8_string (topic);
+  for (auto const& filter : topic.split ('\n'))
+    if (!filter.isEmpty ()) body += utf8_string (filter);
   QByteArray p;
   p.append (char (0xa2));                       // UNSUBSCRIBE, flags 0010
   return p + encode_length (body.size ()) + body;
@@ -397,7 +441,7 @@ bool HeardByMqtt::dispatch (Packet const& p)
           fail (tr ("expected SUBACK, got packet type %1").arg (p.type));
           return false;
         }
-      if (p.body.size () < 3 || quint8 (p.body[2]) == 0x80)
+      if (p.body.size () < 3 || p.body.mid (2).contains ('\x80'))
         {
           fail (tr ("subscription refused"));
           return false;

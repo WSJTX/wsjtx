@@ -1,4 +1,5 @@
-// Tests for HeardByModel (rows, filters, expiry).
+// Tests for HeardByModel: a row for every spot, the same spot from two sources, filters, expiry, limits.
+#include <QSet>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -7,8 +8,10 @@
 
 namespace
 {
+  using S = HeardByReport::Source;
+
   HeardByReport report (QString const& rx, qint64 when, quint64 f, int snr,
-                                 QString const& mode = "FT8", QString const& grid = "IN94")
+                        QString const& mode = "FT8", QString const& grid = "IN94")
   {
     HeardByReport r;
     r.receiver = rx; r.locator = grid; r.mode = mode; r.frequency = f; r.snr = snr; r.when = when;
@@ -16,10 +19,22 @@ namespace
     return r;
   }
 
+  HeardByReport spot (QString const& sender, QString const& sender_grid, QString const& rx, QString const& rx_grid,
+                      S source, qint64 when, QString const& mode, quint64 f = 144120478, int snr = -10)
+  {
+    HeardByReport r;
+    r.sender = sender; r.sender_grid = sender_grid; r.receiver = rx; r.locator = rx_grid; r.source = source;
+    r.when = when; r.mode = mode; r.frequency = f; r.snr = snr;
+    r.id = HeardByReport::id_of (rx, when, f, sender + mode + QString::number (int (source)));
+    return r;
+  }
+
   QString band_of (quint64 f)
   {
-    return f > 10000000000ULL ? "3cm" : f > 2000000000ULL ? "13cm" : f > 14000000 && f < 14350000 ? "20m" : QString {};
+    return f > 144000000 && f < 148000000 ? "2m" : f > 10000000000ULL ? "3cm" : f > 2000000000ULL ? "13cm" : f > 14000000 && f < 14350000 ? "20m" : QString {};
   }
+
+  qint64 constexpr now = 1795011000;
 }
 
 class TestHeardBy : public QObject
@@ -27,31 +42,29 @@ class TestHeardBy : public QObject
   Q_OBJECT
 
 private Q_SLOTS:
-  void model_groups_counts_and_ignores_repeats ()
+  void model_has_a_row_for_every_spot_and_ignores_repeats ()
   {
     HeardByModel m;
     m.set_band_of (band_of);
     m.set_distance_to ([] (QString const& g) {return g == "IN94" ? 1000.0 : -1.0;});
     m.set_bearing_to ([] (QString const& g) {return g == "IN94" ? 252.6 : -1.0;});
-    auto const now = qint64 (1795011000);
     QVERIFY (m.add_report (report ("F6BLP", now - 600, 10489541745ULL, 9)));
     QVERIFY (m.add_report (report ("F6BLP", now - 300, 10489541745ULL, 11)));
     QVERIFY (!m.add_report (report ("F6BLP", now - 300, 10489541745ULL, 11)));   // same report again
     QVERIFY (m.add_report (report ("DK3RW", now - 200, 2400041745ULL, 4, "FT8", "JO40")));
-    QVERIFY (m.add_report (report ("F6BLP", now - 900, 10489541745ULL, 15)));   // older: counts only
+    QVERIFY (m.add_report (report ("F6BLP", now - 900, 10489541745ULL, 15)));   // an older one is a spot too
     m.refresh (now);
-    QCOMPARE (m.rowCount (), 2);
+    QCOMPARE (m.rowCount (), 4);
     QCOMPARE (m.total (), 4);
     QCOMPARE (m.visible (0).receiver, QString {"DK3RW"});                        // newest first
-    auto const f6 = m.visible (1);
-    QCOMPARE (f6.count, 3);
-    QCOMPARE (f6.snr, 11);                                                       // latest, not the older 15
-    QCOMPARE (f6.band, QString {"3cm"});
+    QCOMPARE (m.visible (1).snr, 11);
+    QCOMPARE (m.visible (2).snr, 9);
+    QCOMPARE (m.visible (3).snr, 15);
+    QCOMPARE (m.visible (1).band, QString {"3cm"});
     QCOMPARE (m.index (1, HeardByModel::Distance).data ().toInt (), 1000);
     QCOMPARE (m.index (0, HeardByModel::Distance).data ().toString (), QString {});  // unknown grid
     QCOMPARE (m.index (1, HeardByModel::Ago).data ().toString (), QString {"5m"});
-    // the bearing is the last column, rounded, with a degree sign; blank when unknown
-    QCOMPARE (int (HeardByModel::Bearing), int (HeardByModel::ColumnCount) - 1);
+    // the bearing is rounded, with a degree sign; blank when unknown
     QCOMPARE (m.headerData (HeardByModel::Bearing, Qt::Horizontal, Qt::DisplayRole).toString (), QString {"Brg"});
     QCOMPARE (m.index (1, HeardByModel::Bearing).data ().toString (), QString::fromUtf8 ("253\xC2\xB0"));
     QCOMPARE (m.index (0, HeardByModel::Bearing).data ().toString (), QString {});
@@ -65,7 +78,6 @@ private Q_SLOTS:
     m.set_band_of (band_of);
     double bearing = 359.6;
     m.set_bearing_to ([&bearing] (QString const&) {return bearing;});
-    auto const now = qint64 (1795011000);
     QVERIFY (m.add_report (report ("DK3RW", now - 60, 2400041745ULL, 4, "FT8", "JO40")));
     m.refresh (now);
     QCOMPARE (m.index (0, HeardByModel::Bearing).data ().toString (), QString::fromUtf8 ("0\xC2\xB0"));
@@ -78,24 +90,20 @@ private Q_SLOTS:
   {
     HeardByModel m;
     m.set_band_of (band_of);
-    auto const now = qint64 (1795011000);
     m.add_report (report ("A1AAA", now - 10, 14074000, 1));
     QSignalSpy resets {&m, &QAbstractItemModel::modelReset};
     QSignalSpy changes {&m, &QAbstractItemModel::dataChanged};
     m.refresh (now);
     QCOMPARE (resets.count (), 1);                    // a row appeared
-    m.add_report (report ("A1AAA", now - 5, 14074000, 3));
-    m.refresh (now);
+    m.refresh (now + 1);
     QCOMPARE (resets.count (), 1);                    // same rows: updated in place
     QCOMPARE (changes.count (), 1);
-    QCOMPARE (m.visible (0).snr, 3);
   }
 
   void model_filters_by_mode_and_band ()
   {
     HeardByModel m;
     m.set_band_of (band_of);
-    auto const now = qint64 (1795011000);
     m.add_report (report ("A1AAA", now - 10, 14074000, 1, "FT8"));
     m.add_report (report ("B1BBB", now - 20, 14076000, 2, "Q65"));
     m.add_report (report ("C1CCC", now - 30, 10489541745ULL, 3, "FT8"));
@@ -111,14 +119,13 @@ private Q_SLOTS:
     QCOMPARE (m.visible (0).receiver, QString {"C1CCC"});
     m.set_filter ("", "");
     QCOMPARE (m.rowCount (), 3);
-    QCOMPARE (m.all_rows (), 3);
+    QCOMPARE (m.all_groups (), 3);
   }
 
   void model_drops_old_rows_and_clears ()
   {
     HeardByModel m;
     m.set_band_of (band_of);
-    auto const now = qint64 (1795011000);
     m.add_report (report ("OLD1", now - HeardByModel::keep_seconds - 60, 14074000, 1));
     m.add_report (report ("NEW1", now - 60, 14074000, 1));
     m.refresh (now);
@@ -130,15 +137,439 @@ private Q_SLOTS:
     QVERIFY (m.add_report (report ("NEW1", now - 60, 14074000, 1)));             // seen-set cleared too
   }
 
+  void the_same_spot_from_both_sources_is_one_spot_and_livecq_details_win ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    // PSK Reporter first (mode "Q65"), then LiveCQ 10 s apart ("Q65-60B", sender grid)
+    QVERIFY (m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 100, "Q65")));
+    QVERIFY (m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12XX", S::LiveCq, now - 110, "Q65-60B")));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.total (), 1);
+    QCOMPARE (m.visible (0).mode, QString {"Q65-60B"});
+    QCOMPARE (m.visible (0).sender_grid, QString {"FN04"});
+    QVERIFY (S::LiveCq == m.visible (0).source);
+    QCOMPARE (m.visible (0).when, now - 100);                                    // the later time is kept
+    // each source matches a spot once: another PSK Reporter report near it is another spot
+    QVERIFY (m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 105, "Q65")));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 2);
+    QCOMPARE (m.visible (0).mode, QString {"Q65-60B"});                          // the newest spot's details
+    // a minute later it is another spot, from either source
+    QVERIFY (m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12XX", S::LiveCq, now - 40, "Q65-60B")));
+    QVERIFY (m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now + 20, "Q65")));
+    // another receiver or sender is another group
+    QVERIFY (m.add_report (spot ("VE3WY", "FN04", "DK3RW", "JO40", S::LiveCq, now - 40, "Q65-60B")));
+    QVERIFY (m.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 40, "Q65-60B")));
+    m.refresh (now + 30);
+    QCOMPARE (m.rowCount (), 6);
+    QCOMPARE (m.total (), 6);
+  }
+
+  // PSK Reporter uploads in batches, so its copies of older spots come after LiveCQ has moved on
+  void a_late_batch_from_the_other_source_is_not_counted_again ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 180, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 120, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 180, "Q65"));   // the older one
+    m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 120, "Q65"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 2);
+    QCOMPARE (m.total (), 2);
+    // and the other way round, LiveCQ's reply being newest first
+    m.add_report (spot ("K1ABC", "", "W9IP", "FN12", S::PskReporter, now - 180, "Q65"));
+    m.add_report (spot ("K1ABC", "", "W9IP", "FN12", S::PskReporter, now - 120, "Q65"));
+    m.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 120, "Q65-60B"));
+    m.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 180, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.total (), 4);
+    QCOMPARE (m.rowCount (), 4);
+  }
+
+  void spots_of_one_source_are_all_kept_whether_close_together_or_old ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    // two reports of one source 10 s apart (FT8 is 15 s) are two spots
+    m.add_report (spot ("K1ABC", "", "W9IP", "FN12", S::PskReporter, now - 110, "FT8"));
+    m.add_report (spot ("K1ABC", "", "W9IP", "FN12", S::PskReporter, now - 100, "FT8"));
+    // an old LiveCQ spot is another spot, and the newer ones keep their details
+    m.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 1100, "FT8"));
+    m.add_report (spot ("K1ABC", "", "W9IP", "FN12", S::PskReporter, now - 50, "FT8"));   // no grid
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 4);
+    QCOMPARE (m.visible (0).when, now - 50);
+    QCOMPARE (m.visible (0).sender_grid, QString {"FN42"});                      // the group's grid fills a gap
+    // asking LiveCQ again for the same hour adds nothing
+    auto again = spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 1100, "FT8");
+    again.id = 0;                                                                // (not caught by its id)
+    QVERIFY (!m.add_report (again));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 4);
+    QCOMPARE (m.total (), 4);
+  }
+
+  // LiveCQ's copy of an older spot must not put its details over a newer spot's
+  void an_older_copy_does_not_overwrite_the_newer_spot_and_a_grid_gets_a_distance ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_distance_to ([] (QString const& g) {return g == "FN04" ? 500.0 : -1.0;});
+    auto old_spot = spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 300, "Q65");
+    old_spot.snr = -20;
+    auto new_spot = spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 240, "Q65");
+    new_spot.snr = -12;
+    m.add_report (old_spot);
+    m.add_report (new_spot);
+    // LiveCQ, newest first; its newer spot has no grid, the older one has
+    auto lc_new = spot ("VE3WY", "", "W9IP", "FN12", S::LiveCq, now - 240, "Q65-60B");
+    lc_new.snr = -13;
+    auto lc_old = spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 300, "Q65-60B");
+    lc_old.snr = -21;
+    m.add_report (lc_new);
+    m.add_report (lc_old);
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 2);
+    QCOMPARE (m.visible (0).snr, -13);                                           // the newer spot's, not the older one's
+    QCOMPARE (m.visible (0).when, now - 240);
+    QCOMPARE (m.visible (1).snr, -21);
+    QCOMPARE (m.visible (0).sender_grid, QString {"FN04"});                      // the group's grid fills the gap
+    QCOMPARE (m.visible (0).distance, 500.0);
+    QCOMPARE (m.visible (1).distance, 500.0);
+  }
+
+  // a rover: each spot has the distance of the grid it was heard from
+  void each_spot_has_the_distance_of_its_own_grid ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_distance_to ([] (QString const& g) {return g == "FN20" ? 100.0 : g == "FN31" ? 200.0 : -1.0;});
+    m.add_report (spot ("K1ROV", "FN20", "W9IP", "FN12", S::LiveCq, now - 120, "Q65-60B"));
+    m.add_report (spot ("K1ROV", "FN31", "W9IP", "FN12", S::LiveCq, now - 60, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 2);
+    QCOMPARE (m.visible (0).sender_grid, QString {"FN31"});
+    QCOMPARE (m.visible (0).distance, 200.0);
+    QCOMPARE (m.visible (1).sender_grid, QString {"FN20"});
+    QCOMPARE (m.visible (1).distance, 100.0);
+  }
+
+  void a_grid_from_the_other_source_gets_a_distance ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_distance_to ([] (QString const& g) {return g == "FN04" ? 500.0 : -1.0;});
+    m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::LiveCq, now - 100, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::PskReporter, now - 100, "Q65"));    // the feed's "sl"
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.visible (0).sender_grid, QString {"FN04"});
+    QCOMPARE (m.visible (0).distance, 500.0);
+  }
+
+  void the_same_spot_window_ends_after_same_spot_seconds ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    int const w = HeardByModel::same_spot_seconds;
+    m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 1000, "Q65"));
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 1000 + w, "Q65-60B"));      // the same spot
+    m.add_report (spot ("K2ZZ", "", "W9IP", "FN12", S::PskReporter, now - 1000, "Q65"));
+    m.add_report (spot ("K2ZZ", "FN20", "W9IP", "FN12", S::LiveCq, now - 1000 + w + 1, "Q65-60B"));   // one second too far
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 3);                                                 // VE3WY once, K2ZZ twice
+  }
+
+  void the_nearest_unmatched_spot_is_the_match ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 110, "Q65"));
+    m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 100, "Q65"));
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 98, "Q65-60B"));    // nearest: -100
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 112, "Q65-60B"));   // nearest left: -110
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 2);
+    QCOMPARE (m.total (), 2);
+    QCOMPARE (m.visible (0).when, now - 98);                                     // -100 with -98
+    QCOMPARE (m.visible (1).when, now - 110);                                    // -110 with -112 (the later of the two)
+  }
+
+  void spots_older_than_six_hours_go_but_the_newer_ones_stay ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - HeardByModel::keep_seconds - 600, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 60, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.visible (0).when, now - 60);
+  }
+
+  void the_most_spots_kept_for_a_group_are_the_newest_whatever_the_order ()
+  {
+    for (bool newest_first : {true, false})
+      {
+        HeardByModel m;
+        m.set_max_shown (1000000);
+        m.set_band_of (band_of);
+        int const n = HeardByModel::max_spots + 20;                              // 20 s apart: within 6 hours
+        for (int i = 0; i < n; ++i)
+          m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 20 * (newest_first ? i : n - 1 - i), "Q65-60B"));
+        m.refresh (now);
+        QCOMPARE (m.rowCount (), int (HeardByModel::max_spots));
+        QCOMPARE (m.visible (0).when, now);
+        QCOMPARE (m.visible (m.rowCount () - 1).when, now - 20 * (HeardByModel::max_spots - 1));
+      }
+  }
+
+  void a_full_list_makes_room_for_a_newer_group_but_not_for_an_older_one ()
+  {
+    HeardByModel m;
+    m.set_max_shown (1000000);
+    m.set_band_of (band_of);
+    for (int i = 0; i < HeardByModel::max_groups; ++i)
+      m.add_report (spot (QString {"S%1"}.arg (i), "", "W9IP", "FN12", S::PskReporter, now - 1000 + i % 500, "Q65"));
+    m.refresh (now);
+    QCOMPARE (m.all_groups (), int (HeardByModel::max_groups));
+    auto const old_spot = spot ("OLD", "", "W9IP", "FN12", S::PskReporter, now - 5000, "Q65");
+    QVERIFY (!m.add_report (old_spot));                                          // older than all: not kept
+    QCOMPARE (m.all_groups (), int (HeardByModel::max_groups));
+    QVERIFY (m.add_report (spot ("NEW", "", "W9IP", "FN12", S::PskReporter, now, "Q65")));
+    QCOMPARE (m.all_groups (), int (HeardByModel::max_groups));
+    m.refresh (now);
+    QSet<QString> senders;
+    for (int i = 0; i < m.rowCount (); ++i) senders << m.visible (i).sender;
+    QVERIFY (senders.contains ("NEW"));
+    QVERIFY (senders.contains ("S499"));                                         // heard at now - 501: stays
+    int oldest_left = 0;                                                         // heard at now - 1000: one made room
+    for (auto const& s : {"S0", "S500", "S1000", "S1500"}) oldest_left += senders.contains (s);
+    QCOMPARE (oldest_left, 3);
+    // the refused spot was not remembered as seen: it is accepted once there is room
+    m.refresh (now + HeardByModel::keep_seconds + 10);
+    QCOMPARE (m.all_groups (), 0);
+    QVERIFY (m.add_report (old_spot));
+  }
+
+  void a_report_dated_well_ahead_is_not_kept ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.refresh (now);
+    QVERIFY (!m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::PskReporter, now + 3600, "Q65")));
+    QCOMPARE (m.all_groups (), 0);
+    QVERIFY (m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::PskReporter, now + 20, "Q65")));
+    QCOMPARE (m.all_groups (), 1);
+  }
+
+  void a_receiver_call_is_spelled_alike_from_both_sources ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("VE3WY", "", " w9ip ", "FN12", S::PskReporter, now - 100, "Q65"));
+    m.add_report (spot ("VE3WY", "FN04", "<W9IP>", "FN12", S::LiveCq, now - 100, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.total (), 1);
+    QCOMPARE (m.visible (0).receiver, QString {"W9IP"});
+  }
+
+  void the_source_choice_picks_spots_and_their_own_details ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    // CX9BT heard by DL6ZG: LiveCQ has three spots, PSK Reporter the middle one (with its own dB, mode, MHz)
+    m.add_report (spot ("CX9BT", "GF15", "DL6ZG", "JO21", S::LiveCq, now - 60, "Q65-60C", 144120478, -10));
+    m.add_report (spot ("CX9BT", "GF15", "DL6ZG", "JO21", S::LiveCq, now - 175, "Q65-60C", 144120478, -10));
+    m.add_report (spot ("CX9BT", "GF15", "DL6ZG", "JO21", S::LiveCq, now - 300, "Q65-60C", 144120478, -10));
+    m.add_report (spot ("CX9BT", "", "DL6ZG", "JO21", S::PskReporter, now - 180, "Q65", 144120999, -30));
+    m.add_report (spot ("CX9BT", "", "DL6ZG", "JO21", S::PskReporter, now - 400, "Q65", 144120999, -31));   // PSK Reporter only
+    m.add_report (spot ("CX9BT", "GF15", "PA0TBR", "JO21", S::LiveCq, now - 60, "Q65-60C"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 5);                                                 // the shared spot once
+    QCOMPARE (m.visible (2).mode, QString {"Q65-60C"});                          // shared: LiveCQ's details
+    QCOMPARE (m.visible (2).when, now - 175);                                    // and the later of the two times
+    QVERIFY (S::LiveCq == m.visible (2).source);
+    QVERIFY (S::PskReporter == m.visible (4).source);                            // PSK Reporter's own, with both chosen
+    m.set_sources (true, false);
+    QCOMPARE (m.rowCount (), 2);                                                 // the shared one and the PSK Reporter only
+    QCOMPARE (m.visible (0).when, now - 180);
+    QVERIFY (S::PskReporter == m.visible (0).source);
+    QCOMPARE (m.visible (0).snr, -30);
+    QCOMPARE (m.visible (0).mode, QString {"Q65"});
+    QCOMPARE (m.visible (0).frequency, quint64 {144120999});
+    QCOMPARE (m.visible (1).when, now - 400);                                    // the PSK Reporter only spot, as it gave it
+    QCOMPARE (m.visible (1).snr, -31);
+    QCOMPARE (m.visible (1).mode, QString {"Q65"});
+    QCOMPARE (m.visible (1).frequency, quint64 {144120999});
+    m.set_sources (false, true);
+    QCOMPARE (m.rowCount (), 4);
+    QVERIFY (S::LiveCq == m.visible (3).source);
+    QCOMPARE (m.visible (2).snr, -10);
+    QCOMPARE (m.visible (2).when, now - 175);                                    // LiveCQ's time for it
+    m.set_sources (false, false);
+    QCOMPARE (m.rowCount (), 0);
+    m.set_sources (true, true);
+    QCOMPARE (m.rowCount (), 5);
+  }
+
+  // a rover's own spots: the distance is to the receiver whichever grid we were in
+  void our_own_spots_from_several_grids_are_all_measured_to_the_receiver ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_distance_to ([] (QString const& g) {return g == "JO40" ? 7000.0 : g == "FN20" ? 1.0 : g == "FN31" ? 2.0 : -1.0;});
+    m.set_my_call ("K1ABC");
+    m.add_report (spot ("K1ABC", "FN20", "DK3RW", "JO40", S::LiveCq, now - 120, "Q65-60B"));
+    m.add_report (spot ("K1ABC", "FN31", "DK3RW", "JO40", S::LiveCq, now - 60, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 2);
+    QCOMPARE (m.visible (0).distance, 7000.0);
+    QCOMPARE (m.visible (1).distance, 7000.0);
+  }
+
+  void a_report_refused_for_its_date_is_accepted_when_the_clock_has_caught_up ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.refresh (now);
+    auto const ahead = spot ("VE3WY", "FN04", "W9IP", "FN12", S::PskReporter, now + 3600, "Q65");
+    QVERIFY (!m.add_report (ahead));
+    m.refresh (now + 3600);
+    QVERIFY (m.add_report (ahead));                                              // the same report: not remembered as seen
+    QCOMPARE (m.all_groups (), 1);
+    QVERIFY (!m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::PskReporter, 0, "Q65")));   // no time
+    QCOMPARE (m.all_groups (), 1);
+  }
+
+  // LiveCQ posts "--" when a decode has no grid
+  void a_no_grid_placeholder_is_not_a_grid ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_distance_to ([] (QString const& g) {return g == "FN42" ? 300.0 : -1.0;});
+    m.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::PskReporter, now - 100, "Q65"));
+    m.add_report (spot ("K1ABC", "--", "W9IP", "FN12", S::LiveCq, now - 100, "Q65-60B"));    // the same spot
+    m.add_report (spot ("K1ABC", "--", "W9IP", "FN12", S::LiveCq, now - 40, "Q65-60B"));     // a later one, no grid
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 2);
+    QCOMPARE (m.visible (0).sender_grid, QString {"FN42"});                      // the group's, not "--"
+    QCOMPARE (m.visible (1).sender_grid, QString {"FN42"});
+    QCOMPARE (m.visible (0).distance, 300.0);
+  }
+
+  void a_group_forgets_the_grid_of_a_spot_that_has_expired ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_distance_to ([] (QString const& g) {return g == "FN20" ? 100.0 : -1.0;});
+    m.add_report (spot ("K1ROV", "FN20", "W9IP", "FN12", S::LiveCq, now - HeardByModel::keep_seconds - 600, "Q65-60B"));
+    m.add_report (spot ("K1ROV", "--", "W9IP", "FN12", S::LiveCq, now - 60, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.visible (0).sender_grid, QString {});
+    QCOMPARE (m.visible (0).distance, -1.0);
+  }
+
+  void only_the_newest_rows_are_listed ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    for (int i = 0; i < HeardByModel::max_shown + 100; ++i)
+      m.add_report (spot (QString {"S%1"}.arg (i), "FN04", "W9IP", "FN12", S::PskReporter, now - 1000 + i, "Q65"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), int (HeardByModel::max_shown));
+    QCOMPARE (m.all_groups (), HeardByModel::max_shown + 100);                   // all are kept
+    QCOMPARE (m.visible (0).sender, QString {"S299"});                           // the newest
+    QCOMPARE (m.visible (HeardByModel::max_shown - 1).sender, QString {"S100"});
+    m.set_max_shown (50);
+    QCOMPARE (m.rowCount (), 50);
+    QCOMPARE (m.visible (49).sender, QString {"S250"});
+    m.set_max_shown (1000000);
+    QCOMPARE (m.rowCount (), HeardByModel::max_shown + 100);
+  }
+
+  void the_list_can_be_limited_to_one_sender_and_to_wanted_calls ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 100, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 90, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 30, "JT65B"));   // JT65: another group
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 3);
+    m.add_report (spot ("", "", "G4XYZ", "IO91", S::PskReporter, now - 20, "Q65"));   // no sender: taken as ours
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 4);
+    m.set_only_sender (" k1abc ");
+    QCOMPARE (m.rowCount (), 2);
+    m.set_only_sender ({});
+    QCOMPARE (m.rowCount (), 4);
+    // wanted: the predicate gets the call and the band of the group
+    QStringList asked;
+    m.set_only_wanted ([&asked] (QString const& call, QString const& band) {
+        asked << call + "@" + band;
+        return call == "VE3WY";
+      });
+    QCOMPARE (m.rowCount (), 3);                                                 // VE3WY twice and the one with no sender
+    QVERIFY (asked.contains ("K1ABC@2m"));
+    m.set_only_wanted ({});
+    QCOMPARE (m.rowCount (), 4);
+    // band filter: another band is hidden
+    m.set_filter ({}, QString {"70cm"});
+    QCOMPARE (m.rowCount (), 0);
+  }
+
+  void distance_and_bearing_are_to_the_sender_unless_the_sender_is_us ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_distance_to ([] (QString const& g) {return g == "FN04" ? 500.0 : g == "FN12XX" ? 900.0 : -1.0;});
+    m.set_my_call ("w3sz");
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12XX", S::LiveCq, now - 100, "Q65-60B"));
+    m.add_report (spot ("W3SZ", "FN20", "W9IP", "FN12XX", S::PskReporter, now - 90, "Q65"));
+    m.refresh (now);
+    QCOMPARE (m.visible (1).sender, QString {"VE3WY"});
+    QCOMPARE (m.visible (1).distance, 500.0);                                    // to the station heard
+    QCOMPARE (m.visible (0).sender, QString {"W3SZ"});
+    QCOMPARE (m.visible (0).distance, 900.0);                                    // to whoever heard us
+    m.set_my_call ("VE3WY");                                                     // follows a changed call
+    m.refresh (now);
+    QCOMPARE (m.visible (1).distance, 900.0);
+    QCOMPARE (HeardByModel::base_mode ("Q65-60B"), QString {"Q65"});
+    QCOMPARE (HeardByModel::base_mode ("JT65B"), QString {"JT65"});
+    QCOMPARE (HeardByModel::base_mode ("Q65"), QString {"Q65"});
+  }
+
+  // set up as the window does for "Only my call": an own spot that both services report is one row
+  void our_own_spot_from_both_services_is_one_row_with_the_distance_to_the_receiver ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_distance_to ([] (QString const& g) {return g == "JO40" ? 7000.0 : g == "FN42" ? 1.0 : -1.0;});
+    m.set_my_call ("K1ABC");
+    m.set_only_sender ("K1ABC");
+    m.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::PskReporter, now - 100, "Q65"));
+    m.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::LiveCq, now - 100, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "FN04", "DK3RW", "JO40", S::LiveCq, now - 100, "Q65-60B"));   // not ours
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.visible (0).distance, 7000.0);
+    QCOMPARE (m.visible (0).receiver, QString {"DK3RW"});
+  }
+
   void model_limits_rows_and_ignores_empty_receiver ()
   {
     HeardByModel m;
-    QVERIFY (!m.add_report (report ("", 1795010000, 14074000, 1)));
-    auto const now = qint64 (1795011000);
-    for (int i = 0; i < HeardByModel::max_rows + 20; ++i)
+    m.set_max_shown (1000000);
+    QVERIFY (!m.add_report (report ("", now - 1000, 14074000, 1)));
+    for (int i = 0; i < HeardByModel::max_groups + 20; ++i)
       m.add_report (report (QString {"S%1"}.arg (i), now - 1000 + i % 900, 14074000, 0));
     m.refresh (now);
-    QCOMPARE (m.rowCount (), int (HeardByModel::max_rows));
+    QCOMPARE (m.rowCount (), int (HeardByModel::max_groups));
   }
 };
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <QDateTime>
+#include <QRegularExpression>
 #include <QStringList>
 
 HeardByModel::HeardByModel (QObject * parent)
@@ -26,19 +27,91 @@ void HeardByModel::set_bearing_to (BearingTo f)
   recompute_distances ();
 }
 
+void HeardByModel::set_my_call (QString const& call)
+{
+  auto const c = call.trimmed ().toUpper ();
+  if (c == my_call_) return;
+  my_call_ = c;
+  recompute_distances ();
+}
+
+void HeardByModel::set_only_sender (QString const& call)
+{
+  auto const c = call.trimmed ().toUpper ();
+  if (c == only_sender_) return;
+  only_sender_ = c;
+  refresh (now_ ? now_ : -1);
+}
+
+void HeardByModel::set_only_wanted (Wanted wanted)
+{
+  wanted_ = std::move (wanted);
+  refresh (now_ ? now_ : -1);
+}
+
+void HeardByModel::set_max_shown (int n)
+{
+  if (n == max_shown_) return;
+  max_shown_ = n;
+  refresh (now_ ? now_ : -1);
+}
+
+void HeardByModel::set_sources (bool psk, bool livecq)
+{
+  if (psk == want_psk_ && livecq == want_livecq_) return;
+  want_psk_ = psk;
+  want_livecq_ = livecq;
+  refresh (now_ ? now_ : -1);
+}
+
+// LiveCQ posts "--" when a decode has no grid; only a Maidenhead locator counts as one
+static bool valid_grid (QString const& grid)
+{
+  static QRegularExpression const locator {"^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2}([0-9]{2})?)?$"};
+  return locator.match (grid.trimmed ()).hasMatch ();
+}
+
+QString HeardByModel::target_grid (Row const& r) const
+{
+  return r.sender.isEmpty () || r.sender == my_call_ ? r.locator : r.sender_grid;
+}
+
+void HeardByModel::summarize (Row & r) const
+{
+  Spot const * newest = nullptr;
+  Spot const * with_grid = nullptr;
+  for (auto const& s : qAsConst (r.spots))
+    {
+      if (!newest || s.when () > newest->when ()) newest = &s;
+      if (!s.sender_grid.isEmpty () && (!with_grid || s.when () > with_grid->when ())) with_grid = &s;
+    }
+  if (!newest) return;
+  r.when = newest->when ();
+  r.mode = newest->mode;
+  r.frequency = newest->frequency;
+  r.snr = newest->snr;
+  r.source = newest->livecq_when ? HeardByReport::Source::LiveCq : HeardByReport::Source::PskReporter;
+  r.sender_grid = with_grid ? with_grid->sender_grid : QString {};
+  auto const grid = target_grid (r);
+  r.distance = distance_to_ && !grid.isEmpty () ? distance_to_ (grid) : -1;
+  r.bearing = bearing_to_ && !grid.isEmpty () ? bearing_to_ (grid) : -1;
+}
+
 void HeardByModel::recompute_distances ()
 {
-  for (auto it = rows_.begin (); it != rows_.end (); ++it)
+  for (auto it = groups_.begin (); it != groups_.end (); ++it)
     {
-      it->distance = distance_to_ && !it->locator.isEmpty () ? distance_to_ (it->locator) : -1;
-      it->bearing = bearing_to_ && !it->locator.isEmpty () ? bearing_to_ (it->locator) : -1;
+      auto const grid = target_grid (*it);
+      it->distance = distance_to_ && !grid.isEmpty () ? distance_to_ (grid) : -1;
+      it->bearing = bearing_to_ && !grid.isEmpty () ? bearing_to_ (grid) : -1;
     }
   refresh (now_ ? now_ : -1);
 }
 
 QString HeardByModel::base_mode (QString const& raw)
 {
-  auto const mode = raw.trimmed ().toUpper ();
+  auto mode = raw.trimmed ().toUpper ();
+  if (auto const dash = mode.indexOf ('-'); dash > 0) mode.truncate (dash);   // LiveCQ's "Q65-60B"
   static QStringList const bases {"Q65", "JT4", "JT65", "JT9"};
   for (auto const& base : bases)
     if (mode.size () == base.size () + 1 && mode.startsWith (base) && mode.back ().isLetter ())
@@ -57,62 +130,191 @@ void HeardByModel::set_filter (QString const& mode, QStringList const& bands)
 
 bool HeardByModel::add_report (HeardByReport const& report)
 {
-  if (report.receiver.isEmpty ()) return false;
+  // the same call is spelled alike whichever source it came from
+  auto const receiver = QString {report.receiver}.remove ('<').remove ('>').trimmed ().toUpper ();
+  if (receiver.isEmpty () || !report.when) return false;
+  auto const sender_grid = valid_grid (report.sender_grid) ? report.sender_grid.trimmed () : QString {};
+  auto const locator = valid_grid (report.locator) ? report.locator.trimmed () : QString {};
   if (report.id)
     {
       if (seen_.contains (report.id)) return false;
       if (seen_.size () > 100000) seen_.clear ();
       seen_.insert (report.id);
     }
-  Key const key {report.receiver, band_of_ ? band_of_ (report.frequency) : QString {}, report.mode};
-  auto it = rows_.find (key);
-  if (it == rows_.end ())
+  // a report dated well ahead would never expire and would stay at the top
+  if (now_ && report.when > now_ + future_seconds)
+    {
+      seen_.remove (report.id);
+      return false;
+    }
+  auto const sender = report.sender.trimmed ().toUpper ();
+  Key const key {sender, receiver, band_of_ ? band_of_ (report.frequency) : QString {}
+                 , base_mode (report.mode)};
+  auto it = groups_.find (key);
+  if (it == groups_.end ())
     {
       Row r;
+      r.sender = sender;
       r.receiver = key.receiver;
       r.band = key.band;
-      r.mode = key.mode;
-      it = rows_.insert (key, r);
+      r.mode = report.mode;
+      it = groups_.insert (key, r);
     }
-  if (report.when >= it->when)
+  bool const livecq = HeardByReport::Source::LiveCq == report.source;
+  auto const this_when = [livecq] (Spot const& s) {return livecq ? s.livecq_when : s.psk_when;};
+  auto const other_when = [livecq] (Spot const& s) {return livecq ? s.psk_when : s.livecq_when;};
+  // this source's report of a spot, again
+  for (auto const& s : qAsConst (it->spots))
+    if (this_when (s) == report.when) return false;
+  if (!locator.isEmpty () && (it->locator.isEmpty () || report.when >= it->when)) it->locator = locator;
+  auto const set_psk = [&report] (Spot & s) {
+    s.psk_mode = report.mode;
+    s.psk_frequency = report.frequency;
+    s.psk_snr = report.snr;
+  };
+  // The other source already gave this spot (the nearest one it has not matched yet): one
+  // spot.  LiveCQ's details win; it also has the sub-mode and the sender's grid.
+  Spot * match = nullptr;
+  for (auto & s : it->spots)
     {
-      it->locator = report.locator;
-      it->frequency = report.frequency;
-      it->snr = report.snr;
-      it->when = report.when;
-      it->distance = distance_to_ && !it->locator.isEmpty () ? distance_to_ (it->locator) : -1;
-      it->bearing = bearing_to_ && !it->locator.isEmpty () ? bearing_to_ (it->locator) : -1;
+      if (this_when (s) || !other_when (s)) continue;
+      auto const gap = qAbs (report.when - other_when (s));
+      if (gap <= same_spot_seconds && (!match || gap < qAbs (report.when - other_when (*match)))) match = &s;
     }
-  ++it->count;
+  if (match)
+    {
+      (livecq ? match->livecq_when : match->psk_when) = report.when;
+      if (livecq)
+        {
+          match->mode = report.mode;
+          match->frequency = report.frequency;
+          match->snr = report.snr;
+        }
+      else
+        {
+          set_psk (*match);
+        }
+      if (!sender_grid.isEmpty () && (livecq || match->sender_grid.isEmpty ())) match->sender_grid = sender_grid;
+      summarize (*it);
+      return true;
+    }
+  // A new group when the list is full: the group heard least recently makes room, unless the
+  // new spot is older than all of them (it would be the first to go, and is not kept).
+  if (it->spots.isEmpty () && groups_.size () > max_groups)
+    {
+      auto oldest = groups_.end ();
+      for (auto i = groups_.begin (); i != groups_.end (); ++i)
+        if (!(i.key () == key) && (oldest == groups_.end () || i->when < oldest->when)) oldest = i;
+      if (oldest != groups_.end () && oldest->when > report.when)
+        {
+          groups_.erase (it);
+          seen_.remove (report.id);
+          return false;
+        }
+      if (oldest != groups_.end ()) groups_.erase (oldest);
+      it = groups_.find (key);
+    }
+  Spot spot;
+  (livecq ? spot.livecq_when : spot.psk_when) = report.when;
+  spot.mode = report.mode;
+  spot.frequency = report.frequency;
+  spot.snr = report.snr;
+  spot.sender_grid = sender_grid;
+  if (!livecq) set_psk (spot);
+  it->spots.append (spot);
+  if (it->spots.size () > max_spots)
+    it->spots.erase (std::min_element (it->spots.begin (), it->spots.end (),
+                                       [] (Spot const& x, Spot const& y) {return x.when () < y.when ();}));
+  summarize (*it);
   ++total_;
-  if (rows_.size () > max_rows)
-    {
-      auto oldest = rows_.begin ();
-      for (auto i = rows_.begin (); i != rows_.end (); ++i)
-        if (i->when < oldest->when) oldest = i;
-      rows_.erase (oldest);
-    }
   return true;
 }
 
 void HeardByModel::refresh (qint64 now_secs)
 {
   now_ = now_secs >= 0 ? now_secs : QDateTime::currentSecsSinceEpoch ();
-  for (auto it = rows_.begin (); it != rows_.end ();)
+  for (auto it = groups_.begin (); it != groups_.end ();)
     {
-      if (now_ - it->when > keep_seconds) it = rows_.erase (it);
-      else ++it;
+      if (now_ - it->when > keep_seconds)
+        {
+          it = groups_.erase (it);
+          continue;
+        }
+      // spots older than that go, one by one
+      if (it->spots.size () > 1)
+        {
+          auto const before = it->spots.size ();
+          it->spots.erase (std::remove_if (it->spots.begin (), it->spots.end (),
+                                           [this] (Spot const& s) {return now_ - s.when () > keep_seconds;}),
+                           it->spots.end ());
+          if (it->spots.size () != before) summarize (*it);       // the grid may have been an expired spot's
+        }
+      ++it;
     }
+  auto const allowed = [this] (Spot const& s) {
+    return (want_psk_ && s.psk_when) || (want_livecq_ && s.livecq_when);
+  };
   QList<Row> list;
-  for (auto const& r : qAsConst (rows_))
+  for (auto const& r : qAsConst (groups_))
     {
+      // a report with no sender (the feed's "sc" missing) is taken as ours
+      if (!only_sender_.isEmpty () && !r.sender.isEmpty () && r.sender != only_sender_) continue;
       if (!mode_filter_.isEmpty () && base_mode (r.mode) != mode_filter_) continue;
       if (!band_filter_.isEmpty () && !band_filter_.contains (r.band)) continue;
-      list << r;
+      if (wanted_ && !r.sender.isEmpty () && !wanted_ (r.sender, r.band)) continue;
+      // A row for each spot the chosen sources have reported, with the details they gave it.
+      Row shown = r;
+      for (auto const& s : r.spots)
+        {
+          if (!allowed (s)) continue;
+          shown.spots = {s};
+          shown.when = s.when ();
+          shown.mode = s.mode;
+          shown.frequency = s.frequency;
+          shown.snr = s.snr;
+          shown.sender_grid = s.sender_grid.isEmpty () ? r.sender_grid : s.sender_grid;
+          shown.source = s.livecq_when ? HeardByReport::Source::LiveCq : HeardByReport::Source::PskReporter;
+          if (!want_livecq_ && s.psk_when)
+            {
+              shown.when = s.psk_when;
+              shown.mode = s.psk_mode;
+              shown.frequency = s.psk_frequency;
+              shown.snr = s.psk_snr;
+              shown.source = HeardByReport::Source::PskReporter;
+            }
+          else if (!want_psk_ && s.livecq_when)
+            {
+              shown.when = s.livecq_when;
+              shown.source = HeardByReport::Source::LiveCq;
+            }
+          // distance and bearing: the group's, unless this spot was heard from another grid
+          // (a rover) than the group's newest
+          shown.distance = r.distance;
+          shown.bearing = r.bearing;
+          if (!s.sender_grid.isEmpty () && s.sender_grid != r.sender_grid && !(r.sender.isEmpty () || r.sender == my_call_))
+            {
+              shown.distance = distance_to_ ? distance_to_ (s.sender_grid) : -1;
+              shown.bearing = bearing_to_ ? bearing_to_ (s.sender_grid) : -1;
+            }
+          list << shown;
+        }
     }
-  std::sort (list.begin (), list.end (), [] (Row const& a, Row const& b) {
-      return a.when != b.when ? a.when > b.when : a.receiver < b.receiver;
-    });
+  auto const newest_first = [] (Row const& a, Row const& b) {
+      if (a.when != b.when) return a.when > b.when;
+      if (a.sender != b.sender) return a.sender < b.sender;
+      if (a.receiver != b.receiver) return a.receiver < b.receiver;
+      return a.frequency < b.frequency;
+    };
+  if (list.size () > max_shown_)
+    {
+      // only the newest are listed: no need to order the rest
+      std::partial_sort (list.begin (), list.begin () + max_shown_, list.end (), newest_first);
+      list.erase (list.begin () + max_shown_, list.end ());
+    }
+  else
+    {
+      std::sort (list.begin (), list.end (), newest_first);
+    }
   if (list.size () == shown_.size ())
     {
       // same rows: no reset, so a scrolled list stays where it is
@@ -127,7 +329,7 @@ void HeardByModel::refresh (qint64 now_secs)
 
 void HeardByModel::clear ()
 {
-  rows_.clear ();
+  groups_.clear ();
   seen_.clear ();
   total_ = 0;
   refresh ();
@@ -141,14 +343,16 @@ QVariant HeardByModel::headerData (int section, Qt::Orientation orientation, int
         {
         case When: return tr ("UTC");
         case Ago: return tr ("Ago");
+        case Sender: return tr ("Call");
+        case SenderGrid: return tr ("Grid");
         case Receiver: return tr ("Heard by");
-        case Locator: return tr ("Grid");
+        case Locator: return tr ("Rx grid");
+        case Origin: return tr ("Source");
         case Band: return tr ("Band");
         case Mhz: return tr ("MHz");
         case Mode: return tr ("Mode");
         case Snr: return tr ("dB");
         case Distance: return tr ("km");
-        case Reports: return tr ("Spots");
         case Bearing: return tr ("Brg");
         }
     }
@@ -163,7 +367,7 @@ QVariant HeardByModel::data (QModelIndex const& index, int role) const
     {
       switch (index.column ())
         {
-        case Ago: case Mhz: case Snr: case Distance: case Reports: case Bearing:
+        case Ago: case Mhz: case Snr: case Distance: case Bearing:
           return int (Qt::AlignRight | Qt::AlignVCenter);
         default: return int (Qt::AlignLeft | Qt::AlignVCenter);
         }
@@ -177,6 +381,9 @@ QVariant HeardByModel::data (QModelIndex const& index, int role) const
         auto const m = qMax<qint64> (0, (now_ - r.when) / 60);
         return m < 120 ? tr ("%1m").arg (m) : tr ("%1h").arg (m / 60);
       }
+    case Sender: return r.sender;
+    case SenderGrid: return r.sender_grid;
+    case Origin: return HeardByReport::Source::LiveCq == r.source ? tr ("LiveCQ") : tr ("PSK Reporter");
     case Receiver: return r.receiver;
     case Locator: return r.locator;
     case Band: return r.band;
@@ -184,7 +391,6 @@ QVariant HeardByModel::data (QModelIndex const& index, int role) const
     case Mode: return r.mode;
     case Snr: return r.snr;
     case Distance: return r.distance < 0 ? QVariant {QString {}} : QVariant {qRound (r.distance)};
-    case Reports: return r.count;
     case Bearing: return r.bearing < 0 ? QString {} : tr ("%1°").arg (qRound (r.bearing) % 360);
     }
   return {};

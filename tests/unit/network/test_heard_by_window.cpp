@@ -1,6 +1,9 @@
 // Tests for HeardByWindow: nothing is asked until it is shown, then the
 // reports of the call in use arrive over the live feed and are all shown.
 #include <QCheckBox>
+#include <QComboBox>
+#include <QHeaderView>
+#include <QTableView>
 #include <QDateTime>
 #include <QScopedPointer>
 #include <QSettings>
@@ -10,12 +13,15 @@
 
 #include "widgets/HeardByWindow.hpp"
 #include "heard_by_fake_broker.hpp"
+#include "livecq_fake_server.hpp"
+
+Q_DECLARE_METATYPE (QList<HeardByReport>)
 
 namespace
 {
   QString band_of (quint64 f)
   {
-    return f > 10000000000ULL ? QString {"3cm"} : f > 2300000000ULL && f < 2450000000ULL ? QString {"13cm"}
+    return f >= 144000000 && f < 148000000 ? QString {"2m"} : f >= 420000000 && f < 450000000 ? QString {"70cm"} : f > 10000000000ULL ? QString {"3cm"} : f > 2300000000ULL && f < 2450000000ULL ? QString {"13cm"}
       : f > 14000000 && f < 14350000 ? QString {"20m"} : QString {};
   }
 
@@ -45,11 +51,14 @@ class TestHeardByWindow : public QObject
   Q_OBJECT
 
 private Q_SLOTS:
+  void initTestCase () {qRegisterMetaType<QList<HeardByReport>> ();}
+
   void shows_every_report_in_this_order_and_the_label_follows_the_main_window ()
   {
     QTemporaryFile ini;
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));   // no LiveCQ requests in tests
     HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
     HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
     w.set_mqtt (nowhere (), {});
@@ -73,11 +82,11 @@ private Q_SLOTS:
     QStringList heads;
     for (int c = 0; c < w.model ()->columnCount (); ++c)
       heads << w.model ()->headerData (c, Qt::Horizontal, Qt::DisplayRole).toString ();
-    QCOMPARE (heads, (QStringList {"UTC", "Ago", "Heard by", "Grid", "dB", "km", "Spots", "Band", "MHz", "Mode", "Brg"}));
+    QCOMPARE (heads, (QStringList {"UTC", "Ago", "Call", "Grid", "Heard by", "Rx grid", "dB", "km", "Band", "MHz", "Mode", "Brg", "Source"}));
     QCOMPARE (w.model ()->index (0, HeardByModel::Ago).data ().toString (), QString {"0m"});   // "12m", no space
     ctx.call = "";
     w.tick ();
-    QCOMPARE (w.model ()->all_rows (), 0);               // another call: list cleared
+    QCOMPARE (w.model ()->all_groups (), 0);               // another call: list cleared
     QVERIFY (w.status_text ().contains ("Settings"));
   }
 
@@ -86,6 +95,7 @@ private Q_SLOTS:
     QTemporaryFile ini;
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));   // no LiveCQ requests in tests
     HeardByWindow w {&settings, QFont {}, [] {return HeardByWindow::Context {"K1ABC", "FN42", "FT8", "3cm"};},
                      [] (quint64) {return QString {"3cm"};}, [] (QString const&) {return 100.0;}};
     w.set_mqtt (nowhere (), {});
@@ -130,6 +140,7 @@ private Q_SLOTS:
     QTemporaryFile ini;
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));   // no LiveCQ requests in tests
     HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
     HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of,
                      [] (QString const& g) {return g.startsWith ("IO") ? 1000.0 : -1.0;},
@@ -144,12 +155,12 @@ private Q_SLOTS:
     QTRY_COMPARE_WITH_TIMEOUT (w.model ()->rowCount (), 1, 5000);   // DK3RW
     QCOMPARE (feed.topics (), QStringList {HeardByMqtt::topic_for_sender ("K1ABC")});
     QVERIFY (feed.client_ids ().value (0).startsWith ("WSJT-X-K1ABC-"));
-    QVERIFY (w.status_text ().contains ("1 stations heard K1ABC"));
+    QVERIFY (w.status_text ().contains ("1 spots of K1ABC"));
     QVERIFY (w.status_text ().contains ("Live feed: subscribed"));
     QVERIFY (w.banner_text ().isEmpty ());
     w.close ();                                          // closed: the feed is let go, the list is kept
     QVERIFY (!w.mqtt ()->running ());
-    QCOMPARE (w.model ()->all_rows (), 1);
+    QCOMPARE (w.model ()->all_groups (), 1);
     w.show ();
     QTRY_COMPARE_WITH_TIMEOUT (w.model ()->rowCount (), 2, 5000);   // + G4XYZ
     QCOMPARE (feed.connections (), 2);
@@ -157,7 +168,6 @@ private Q_SLOTS:
     QCOMPARE (w.model ()->index (0, HeardByModel::Distance).data ().toInt (), 1000);
     QCOMPARE (w.model ()->index (0, HeardByModel::Bearing).data ().toString (), QString::fromUtf8 ("293\xC2\xB0"));
     QCOMPARE (w.model ()->index (1, HeardByModel::Bearing).data ().toString (), QString {});   // JO40: not given
-    for (int i = 0; i < w.model ()->rowCount (); ++i) QCOMPARE (w.model ()->visible (i).count, 1);
     w.close ();
     feed.finish ();
   }
@@ -182,6 +192,7 @@ private Q_SLOTS:
     QTemporaryFile ini;
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));   // no LiveCQ requests in tests
     HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
     HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
     HeardByWindow::Timing timing;
@@ -228,6 +239,7 @@ private Q_SLOTS:
     QTemporaryFile ini;
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));   // no LiveCQ requests in tests
     HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
     HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
     HeardByWindow::Timing timing;
@@ -262,6 +274,7 @@ private Q_SLOTS:
     QTemporaryFile ini;
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));   // no LiveCQ requests in tests
     HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
     HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
     HeardByWindow::Timing timing;
@@ -283,6 +296,377 @@ private Q_SLOTS:
     feed.finish ();
   }
 
+  // "Only my call", the source and "only wanted" decide what is asked of PSK Reporter and LiveCQ.
+  void the_boxes_choose_the_feed_and_the_livecq_question ()
+  {
+    auto const when = QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-dd HH:mm:ss");
+    LiveCQFakeServer livecq {QString {"[{\"skedfreq\":\"144.120\",\"rxfreq\":478,\"dB\":-13,\"callsign\":\"VE3WY\","
+                              "\"grid\":\"FN04\",\"mode\":\"Q65-60B\",\"utcdatetime\":\"%1\",\"spotter\":\"W9IP\","
+                              "\"spottergrid\":\"FN12XX\",\"band\":144}]"}.arg (when).toLatin1 ()};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
+    QFont big;
+    big.setPointSize (20);
+    HeardByWindow w {&settings, big, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    HeardByWindow::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    w.set_mqtt (nowhere (), timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    bool wanted = true;
+    w.set_wanted ([&wanted] (QString const&, QString const&) {return wanted;});
+    QSignalSpy shown {&w, &HeardByWindow::visibility_changed};
+
+    // PSK Reporter: all senders of Q65 and JT65 on 50 MHz and up, only when "only my call" is off
+    w.set_source (HeardByWindow::Source::PskReporter);
+    w.set_only_my_call (false);
+    w.show ();
+    QCOMPARE (shown.count (), 1);
+    QVERIFY (shown.at (0).at (0).toBool ());
+    // the controls are really there at the default size (not squeezed to nothing)
+    w.resize (w.sizeHint ());
+    for (auto * box : w.findChildren<QCheckBox *> ()) QVERIFY2 (box->width () >= box->sizeHint ().width (), qPrintable (box->text ()));
+    QVERIFY (w.findChild<QComboBox *> ()->width () > 40);
+    QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_mode ("Q65", "2m"));
+    ctx.mode = "FT8";
+    w.tick ();
+    QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_sender ("K1ABC"));        // too busy: own call only
+    ctx.mode = "JT65";
+    w.tick ();
+    QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_mode ("JT65", "2m"));
+    ctx.dial_hz = 14076000;
+    w.tick ();
+    QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_sender ("K1ABC"));        // below 50 MHz
+    ctx.dial_hz = 50313000;
+    w.tick ();
+    QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_mode ("JT65", "2m"));
+    ctx.mode = "Q65";
+    ctx.dial_hz = 144120000;
+    w.tick ();
+    QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_mode ("Q65", "2m"));
+    ctx.band = "23cm";                                                          // the band in use is in the topic
+    w.tick ();
+    QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_mode ("Q65", "23cm"));
+    ctx.band = "not-a-band";                                                    // a name the list lacks: every band
+    w.tick ();
+    QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_mode ("Q65"));
+    ctx.band = "2m";
+    w.tick ();
+    w.set_only_my_call (true);
+    QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_sender ("K1ABC"));
+    QVERIFY (!w.livecq ()->busy ());                                            // PSK Reporter only: LiveCQ is not asked
+
+    // LiveCQ only: no feed; the question follows "only my call" and the band
+    QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
+    w.set_source (HeardByWindow::Source::LiveCq);
+    QVERIFY (!w.mqtt ()->running ());
+    QVERIFY (w.livecq ()->busy ());
+    QTRY_COMPARE (got.count (), 1);
+    QCOMPARE (livecq.requests ().size (), 1);
+    QVERIFY (livecq.request ().contains ("bandSum=2047"));
+    QVERIFY (livecq.request ().contains ("callsignName=K1ABC"));
+    QCOMPARE (w.model ()->all_groups (), 1);                                      // received, but VE3WY is not us
+    w.tick ();                                                                  // (the list is rebuilt once a second)
+    QCOMPARE (w.model ()->rowCount (), 0);
+    w.set_only_my_call (false);
+    QTRY_COMPARE (got.count (), 2);
+    QCOMPARE (livecq.requests ().size (), 2);
+    QVERIFY (livecq.request ().contains ("bandSum=2&"));
+    QVERIFY (!livecq.request ().contains ("callsignName"));
+    QCOMPARE (w.model ()->rowCount (), 1);
+    QCOMPARE (w.model ()->index (0, HeardByModel::Sender).data ().toString (), QString {"VE3WY"});
+    QCOMPARE (w.model ()->index (0, HeardByModel::Origin).data ().toString (), QString {"LiveCQ"});
+    // one line of text a row
+    auto * view = w.findChild<QTableView *> ();
+    QCOMPARE (view->rowHeight (0), view->fontMetrics ().height () + 2);
+    // the source choice also removes the other source's rows
+    w.set_source (HeardByWindow::Source::PskReporter);
+    QCOMPARE (w.model ()->rowCount (), 0);
+    w.set_source (HeardByWindow::Source::LiveCq);
+    QCOMPARE (w.model ()->rowCount (), 1);
+    // "only wanted" is for the other stations: with "only my call" it is off and does nothing
+    auto own = report ("DK3RW", "JO40", "Q65", 144120000, -9, QDateTime::currentSecsSinceEpoch ());
+    own.sender = "K1ABC";
+    own.source = HeardByReport::Source::LiveCq;                                 // (Source is LiveCQ here)
+    own.id = HeardByReport::id_of ("DK3RW", own.when, 144120000, "K1ABC");
+    w.model ()->add_report (own);
+    w.set_only_my_call (true);
+    QVERIFY (!w.findChild<QCheckBox *> ("wanted")->isEnabled ());
+    wanted = false;
+    w.set_only_wanted (true);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 1);                                      // our own spot is not hidden by it
+    w.set_only_my_call (false);
+    QVERIFY (w.findChild<QCheckBox *> ("wanted")->isEnabled ());
+    QCOMPARE (w.model ()->rowCount (), 0);                                      // now it applies: nothing is wanted
+    wanted = true;
+    w.set_only_wanted (false);
+    // only wanted
+    wanted = false;
+    w.set_only_wanted (true);
+    QCOMPARE (w.model ()->rowCount (), 0);
+    wanted = true;
+    w.set_only_wanted (false);
+    w.set_only_wanted (true);
+    QCOMPARE (w.model ()->rowCount (), 2);                                      // VE3WY from LiveCQ, and our own spot
+    // another band shows no spots of this one, and 14 MHz is not asked of LiveCQ at all
+    ctx.band = "70cm";
+    ctx.dial_hz = 432065000;
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 0);
+    QVERIFY (w.livecq ()->busy ());                                             // a new band: asked at once
+    QTRY_VERIFY (!w.livecq ()->busy ());
+    ctx.band = "20m";
+    ctx.dial_hz = 14076000;
+    w.tick ();
+    QVERIFY (!w.livecq ()->busy ());                                            // nothing below 50 MHz
+    w.set_only_my_call (true);
+    w.tick ();
+    QVERIFY (!w.livecq ()->busy ());                                            // not for our own call either
+    w.close ();
+    QCOMPARE (shown.count (), 2);
+    QVERIFY (!shown.at (1).at (0).toBool ());
+  }
+
+  // LiveCQ is asked again every interval, and again at once when the window is shown again.
+  void livecq_is_asked_again_and_not_while_the_window_is_hidden ()
+  {
+    LiveCQFakeServer livecq {"[]"};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::LiveCq));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    HeardByWindow::Timing timing;
+    timing.livecq_every_ms = 60000;
+    w.set_mqtt (nowhere (), timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.tick ();
+    QVERIFY (!w.livecq ()->busy ());                       // hidden: nothing is asked
+    w.show ();
+    QVERIFY (w.livecq ()->busy ());
+    QTRY_VERIFY (!w.livecq ()->busy ());
+    w.tick ();
+    QVERIFY (!w.livecq ()->busy ());                       // asked a moment ago, not due
+    w.hide ();
+    w.tick ();
+    QVERIFY (!w.livecq ()->busy ());
+    w.show ();
+    QVERIFY (w.livecq ()->busy ());                        // shown again: asked at once
+    w.close ();
+  }
+
+  void livecq_is_asked_every_interval ()
+  {
+    LiveCQFakeServer livecq {"[]"};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::LiveCq));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    HeardByWindow::Timing timing;
+    timing.livecq_every_ms = 0;
+    w.set_mqtt (nowhere (), timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.show ();
+    QVERIFY (w.livecq ()->busy ());
+    QTRY_VERIFY (!w.livecq ()->busy ());
+    w.tick ();
+    QVERIFY (w.livecq ()->busy ());                       // every interval, not only when the question changes
+    w.close ();
+  }
+
+  // With the settings a new user has (both sources, only my call) the own-call feed runs and LiveCQ is asked.
+  void the_default_is_both_sources_and_only_my_call ()
+  {
+    LiveCQFakeServer livecq {"[]"};
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    auto const path = dir.filePath ("heard_by.ini");
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
+    {
+      QSettings settings {path, QSettings::IniFormat};
+      HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+      w.set_mqtt (nowhere (), {});
+      QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+      w.show ();
+      QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_sender ("K1ABC"));
+      QVERIFY (w.livecq ()->busy ());
+      QVERIFY (w.findChild<QCheckBox *> ("mycall")->isChecked ());
+      QVERIFY (!w.findChild<QCheckBox *> ("wanted")->isChecked ());
+      QCOMPARE (w.findChild<QComboBox *> ()->currentText (), QString {"LiveCQ + PSK Reporter"});
+      w.set_source (HeardByWindow::Source::LiveCq);
+      w.set_only_my_call (false);
+      w.set_only_wanted (true);
+      w.close ();                                                 // saves
+    }
+    QSettings settings {path, QSettings::IniFormat};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    QCOMPARE (w.findChild<QComboBox *> ()->currentText (), QString {"LiveCQ"});
+    QVERIFY (!w.findChild<QCheckBox *> ("mycall")->isChecked ());
+    QVERIFY (w.findChild<QCheckBox *> ("wanted")->isChecked ());
+  }
+
+  // Over the feed of all senders of a mode only the band in use and spots with a sender are kept,
+  // and the silent-feed check (our own call's topic) does not run.
+  void the_feed_of_all_senders_keeps_the_band_in_use ()
+  {
+    using namespace fake_broker;
+    auto const now = QDateTime::currentSecsSinceEpoch ();
+    auto const one = [now] (QString const& sender, QString const& rx, double f) {
+      return json ({{"sc", sender}, {"sl", "FN04"}, {"rc", rx}, {"rl", "FN12"}, {"md", "Q65"}, {"f", f},
+                    {"rp", -12}, {"t", double (now)}});
+    };
+    auto const kept = one ("VE3WY", "W9IP", 144120478.0);
+    auto const other_band = one ("VE3WY", "DK3RW", 432065000.0);
+    auto const no_sender = one ("", "G4XYZ", 144120478.0);
+    Broker feed {{[kept, other_band, no_sender] (Broker& br, Conn& c) {
+        if (!br.handshake (c)) return;
+        Broker::send (c, Broker::publish ("pskr/filter/v2/2m/Q65/VE3WY/W9IP/FN04/FN12/291/291", kept));
+        Broker::send (c, Broker::publish ("pskr/filter/v2/70cm/Q65/VE3WY/DK3RW/FN04/JO40/291/230", other_band));
+        Broker::send (c, Broker::publish ("pskr/filter/v2/2m/Q65//G4XYZ/FN04/IO91/291/223", no_sender));
+        br.listen (c, 30000);
+      }}};
+    feed.start_and_wait ();
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    settings.setValue ("HeardBy/onlyMyCall", false);
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    HeardByWindow::Timing timing;
+    timing.silent_after_ms = 0;                          // would check the feed at once, on our own call's topic
+    w.set_mqtt (fast (feed.port ()), timing);
+    QSignalSpy delivered {w.mqtt (), &HeardByMqtt::spot};
+    w.show ();
+    QTRY_COMPARE_WITH_TIMEOUT (delivered.count (), 3, 5000);   // all three arrived; two are dropped
+    QVERIFY (w.mqtt ()->subscribed ());
+    QCOMPARE (w.model ()->all_groups (), 1);
+    QCOMPARE (feed.topics (), HeardByMqtt::topic_for_mode ("Q65", "2m").split ('\n'));
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 1);
+    QCOMPARE (w.model ()->index (0, HeardByModel::Sender).data ().toString (), QString {"VE3WY"});
+    QCOMPARE (w.model ()->index (0, HeardByModel::Receiver).data ().toString (), QString {"W9IP"});
+    w.tick ();                                           // the feed is subscribed and quiet "long enough":
+    QVERIFY (!w.mqtt ()->checking ());                   // no look at the broker's status on this topic
+    QCOMPARE (w.model ()->all_groups (), 1);
+    w.close ();
+    feed.finish ();
+  }
+
+  // The width the user chose comes back when the columns for other stations return, and when the
+  // window is opened again once rows have arrived.
+  void the_width_is_remembered_across_column_changes_and_runs ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    auto const path = dir.filePath ("heard_by.ini");
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
+    auto const row = [] () {
+      HeardByReport r;
+      r.sender = "VE3WY"; r.sender_grid = "FN04"; r.receiver = "W9IP-LONGCALL"; r.locator = "FN12XX";
+      r.mode = "Q65-60B"; r.frequency = 144120478; r.snr = -13; r.when = QDateTime::currentSecsSinceEpoch ();
+      r.id = 1;
+      return r;
+    };
+    int wide = 0;
+    HeardByWindow::Timing wide_timing;
+    wide_timing.width_limit = 100000;                  // (the offscreen screen is small)
+    {
+      QSettings settings {path, QSettings::IniFormat};
+      settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+      HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+      w.set_mqtt (nowhere (), wide_timing);
+      w.set_only_my_call (false);
+      w.show ();
+      w.model ()->add_report (row ());
+      w.tick ();
+      auto const full = w.maximumWidth ();
+      w.set_only_my_call (true);                       // the columns of other stations go
+      auto const narrow = w.maximumWidth ();
+      QVERIFY (narrow < full);
+      w.set_only_my_call (false);
+      wide = (narrow + full) / 2;                      // the user's choice, not the widest
+      w.resize (wide, w.height ());
+      QCOMPARE (w.width (), wide);
+      w.set_only_my_call (true);
+      QVERIFY (w.width () <= narrow);
+      w.resize (w.width (), w.height () + 40);         // a change of height is not a width the user chose
+      w.set_only_my_call (false);                      // the columns come back: so does the width
+      QCOMPARE (w.width (), wide);
+      w.close ();                                      // saves
+    }
+    QSettings settings {path, QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    w.set_mqtt (nowhere (), wide_timing);
+    w.show ();                                         // no rows yet: the columns are narrow
+    w.model ()->add_report (row ());
+    w.tick ();                                         // rows arrive
+    QCOMPARE (w.width (), wide);
+  }
+
+  // Only my call: our own spots count on every band, not only the one in use.
+  void our_own_spots_are_kept_on_every_band ()
+  {
+    using namespace fake_broker;
+    auto const payload = json ({{"sc", "K1ABC"}, {"sl", "FN42"}, {"rc", "DK3RW"}, {"rl", "JO40"}, {"md", "Q65"},
+                                {"f", 432065000.0}, {"rp", -9}, {"t", double (QDateTime::currentSecsSinceEpoch ())}});
+    Broker feed {{[payload] (Broker& br, Conn& c) {
+        if (!br.handshake (c)) return;
+        Broker::send (c, Broker::publish ("pskr/filter/v2/70cm/Q65/K1ABC/DK3RW/FN42/JO40/291/230", payload));
+        br.listen (c, 30000);
+      }}};
+    feed.start_and_wait ();
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};      // the main window is on 2 m
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    w.set_mqtt (fast (feed.port ()), {});
+    w.show ();
+    QTRY_COMPARE_WITH_TIMEOUT (w.model ()->all_groups (), 1, 5000);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 1);
+    QCOMPARE (w.model ()->index (0, HeardByModel::Band).data ().toString (), QString {"70cm"});
+    w.close ();
+    feed.finish ();
+  }
+
+  // A changed choice is asked of LiveCQ only after the minimum gap, and a question dropped for
+  // a newer one is asked again when the choice returns to it.
+  void livecq_changes_are_paced_and_a_dropped_question_is_asked_again ()
+  {
+    LiveCQFakeServer livecq {"[]"};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::LiveCq));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    HeardByWindow::Timing timing;
+    timing.livecq_every_ms = 60000;
+    timing.livecq_min_gap_ms = 600000;                     // (no clock to wait on: the gap is shortened below)
+    w.set_mqtt (nowhere (), timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.show ();
+    QVERIFY (w.livecq ()->busy ());                        // "only my call": asked at once
+    w.set_only_my_call (false);                            // another question, too soon: the first is dropped
+    QVERIFY (!w.livecq ()->busy ());
+    w.set_only_my_call (true);                             // and back to the first, also too soon
+    QVERIFY (!w.livecq ()->busy ());
+    timing.livecq_min_gap_ms = 0;                          // the gap has passed
+    w.set_mqtt (nowhere (), timing);
+    w.tick ();
+    QVERIFY (w.livecq ()->busy ());                        // asked again
+    w.close ();
+  }
+
   // The feed is encrypted unless the user unticks the box, and the choice is saved.
   void tls_is_on_by_default_and_the_choice_is_saved ()
   {
@@ -297,8 +681,9 @@ private Q_SLOTS:
     };
     {
       QSettings settings {ini.fileName (), QSettings::IniFormat};
+      settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));   // no LiveCQ requests in tests
       QScopedPointer<HeardByWindow> w {make (&settings)};
-      auto * box = w->findChild<QCheckBox *> ();
+      auto * box = w->findChild<QCheckBox *> ("tls");
       QVERIFY (box);
       QVERIFY (box->isChecked ());                              // on by default
       QVERIFY (w->mqtt ()->options ().tls);
@@ -309,10 +694,11 @@ private Q_SLOTS:
     }
     {
       QSettings settings {ini.fileName (), QSettings::IniFormat};
+      settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));   // no LiveCQ requests in tests
       QScopedPointer<HeardByWindow> w {make (&settings)};
-      QVERIFY (!w->findChild<QCheckBox *> ()->isChecked ());    // remembered
+      QVERIFY (!w->findChild<QCheckBox *> ("tls")->isChecked ());    // remembered
       QVERIFY (!w->mqtt ()->options ().tls);
-      w->findChild<QCheckBox *> ()->setChecked (true);
+      w->findChild<QCheckBox *> ("tls")->setChecked (true);
       QVERIFY (w->mqtt ()->options ().tls);
     }
   }

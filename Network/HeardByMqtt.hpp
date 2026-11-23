@@ -25,8 +25,9 @@ class QTimer;
 // against the system's trusted authorities.  A failed handshake is an
 // ordinary failed connection (status text, retry with backoff) and NEVER
 // a fall back to plain MQTT, which would defeat the check.  The spots are
-// public data and the only thing sent is the user's own call, but plain
-// MQTT lets anyone on the network path feed the window false reports.
+// public data and the only thing sent is the user's own call (in the client
+// id, and in the topic when only our own call is watched), but plain MQTT
+// lets anyone on the network path feed the window false reports.
 //
 // Built so that it never sits "connected" while dead:
 //   - one connection path and one reconnect path, with exponential
@@ -48,8 +49,9 @@ class QTimer;
 //           {tx_dxcc}/{rx_dxcc}  (11 levels; "/" in a callsign is
 //           written "." in the topic, the payload keeps the real call)
 //   payload JSON: sq f md rp t t_tx sc sl rc rl sa ra b
-// One busy band and mode carries ~40 spots/s, so subscribe ONLY to the
-// topic of the user's own call (topic_for_sender).
+// One busy band and mode carries ~40 spots/s, so subscribe to the topic of
+// the user's own call (topic_for_sender), or to all senders of one mode only
+// where traffic is low (topic_for_mode).
 //
 // Is the feed delivering at all?  The broker publishes the time of its
 // last spot once a second on status_topic.  check_feed() subscribes to
@@ -103,7 +105,8 @@ public:
   void set_options (Options const& o) {options_ = o;}
   Options const& options () const {return options_;}
 
-  // Start (or restart) watching topic; call goes into the client id.
+  // Start (or restart) watching topic (several filters may be separated by newlines);
+  // call goes into the client id.
   void start (QString const& topic, QString const& call = {});
   void stop ();
   bool running () const {return state_ != State::Idle;}
@@ -122,6 +125,16 @@ public:
   // A callsign as a topic level: "/" becomes ".".
   static QString call_in_topic (QString const& call);
   static QString topic_for_sender (QString const& call);
+  // Every sender of one mode ("Q65", "JT65") on one band ("2m", "23cm"; empty =
+  // every band).  Only for modes with little traffic: a busy FT8 band carries ~40 spots/s.
+  // The result holds one filter per name PSK Reporter's map lists for the mode (Q65, Q65A..E,
+  // Q65-15A..Q65-300E; JT65, JT65A..C), separated by newlines; start() subscribes to all.
+  static QString topic_for_mode (QString const& mode, QString const& band = {});
+  static QStringList mode_names (QString const& mode);
+  // The band names the feed uses (as WSJT-X names them): those of the broker's own page up to
+  // 23cm, and 13cm and 3cm as seen in live topics.  For any other band, topic_for_mode is
+  // given none and takes every band.
+  static QStringList const& bands ();
   static QString client_id (QString const& prefix, QString const& call);
 
   // A spot as a report for HeardByModel.

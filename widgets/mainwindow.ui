@@ -6455,11 +6455,14 @@ QPushButton[state=&quot;ok&quot;] {
    </property>
   </action>
   <action name="actionHeard_by">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
    <property name="text">
     <string>Heard by</string>
    </property>
    <property name="toolTip">
-    <string>Stations that report your signal on PSK Reporter</string>
+    <string>Spots of your signal and of the band in use, from LiveCQ and PSK Reporter</string>
    </property>
   </action>
   <action name="actionQSY_Monitor">
