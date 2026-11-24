@@ -71,7 +71,7 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
         do ibw=ibwa,ibwb
            ndist=ndf**2 + ndt**2 + (ibw-ibw0)**2
            if(ndist.gt.maxdist) cycle
-           b90=1.72**ibw
+           b90=q65_likelihood_width(ibw)
            if(b90.gt.345.0) cycle
            b90ts = b90/baud
            call timer('dec2    ',0)
