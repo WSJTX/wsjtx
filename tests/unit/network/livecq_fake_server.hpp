@@ -11,7 +11,8 @@
 #include <utility>
 
 // A web server on the loopback address that answers every request with one
-// canned reply and remembers the requests.
+// canned reply (or, when the request names a call, the reply set for a call) and
+// remembers the requests.
 class LiveCQFakeServer : public QObject
 {
 public:
@@ -28,12 +29,15 @@ public:
             if (!buffer->contains ("\r\n\r\n")) return;
             requests_ << QString::fromLatin1 (*buffer);
             buffer->clear ();
+            auto const& body = !call_body_.isNull () && requests_.last ().contains ("callsignName=") ? call_body_ : body_;
             s->write ("HTTP/1.1 " + QByteArray::number (status_) + " X\r\nContent-Type: application/json\r\n"
-                      "Content-Length: " + QByteArray::number (body_.size ()) + "\r\nConnection: close\r\n\r\n" + body_);
+                      "Content-Length: " + QByteArray::number (body.size ()) + "\r\nConnection: close\r\n\r\n" + body);
             s->disconnectFromHost ();
           });
       });
   }
+  // the reply to a request that asks for one call (the real server filters by call)
+  void set_call_body (QByteArray body) {call_body_ = std::move (body);}
   QUrl url () const {return QUrl {QString {"http://127.0.0.1:%1/getlivecqMessagesLive3.php"}.arg (server_.serverPort ())};}
   QStringList requests () const {return requests_;}
   QString request () const {return requests_.value (requests_.size () - 1);}
@@ -41,6 +45,7 @@ public:
 private:
   QTcpServer server_;
   QByteArray body_;
+  QByteArray call_body_;
   int status_;
   QStringList requests_;
 };

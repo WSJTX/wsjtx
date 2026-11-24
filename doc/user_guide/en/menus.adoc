@@ -156,6 +156,35 @@ Fanning M0LTE, from the data of PSK Reporter by Philip Gladstone.
 LiveCQ spots are those posted to https://w3sz.com/livecq.html[LiveCQ]
 by the stations that report there.
 
+[[LIVECQ_VIEW]]
+.LiveCQView
+
+*LiveCQView* lists the spots of https://w3sz.com/livecq.html[LiveCQ] on
+the band that _WSJT-X_ is using, and nothing else: PSK Reporter is not
+used. Open it from the *View* menu; the menu item is checked while the
+window is open. LiveCQ is asked once a minute for the newest spots of the
+last hour (spots older than an hour are dropped), for the band in use only, and only while the window is shown
+and _WSJT-X_ is at 50 MHz or higher. When you change band the list starts
+again with the spots of the new band. LiveCQ receives the band, your
+callsign (with *Only my call*), the program version and revision, the
+operating system with its version, processor type and kernel version, and
+sees your IP address.
+
+*Only my call* (checked by default) lists the spots of your own call
+(*My Call* in *Settings | General*). Unchecked, the spots of all stations
+are listed, with the sender's *Call* and *Grid* and the distance and
+bearing to the sender (for a spot of your own call, to the receiver, as in
+*Heard by*), and *Only wanted* appears: it hides calls already
+worked on the band according to your log and history files, counting only
+the days chosen in *Active Stations* if its *On days* box (in its Q65 view) is checked. The
+columns are those of *Heard by* without *Source*. Changing *Only my call*
+or *Only wanted* keeps the spots already held and filters them; LiveCQ's
+reply to the new question adds the rest. LiveCQ gives at most 200
+spots in each reply and the window lists the newest 200; a minimized
+window still counts as shown. LiveCQ is not asked while _WSJT-X_ is on a
+frequency outside every band, or on a band it does not serve (4 m, for
+example).
+
 .SWL Mode
 
 *SWL Mode* reduces the main window to show just the menus, decodes

@@ -45,6 +45,19 @@ void HeardByModel::set_only_sender (QString const& call)
   refresh (now_ ? now_ : -1);
 }
 
+void HeardByModel::set_only_wanted (Wanted wanted)
+{
+  wanted_ = std::move (wanted);
+  refresh (now_ ? now_ : -1);
+}
+
+void HeardByModel::set_keep_seconds (int n)
+{
+  if (n == keep_seconds_) return;
+  keep_seconds_ = n;
+  refresh (now_ ? now_ : -1);
+}
+
 void HeardByModel::set_max_shown (int n)
 {
   if (n == max_shown_) return;
@@ -342,7 +355,7 @@ void HeardByModel::refresh (qint64 now_secs)
   now_ = now_secs >= 0 ? now_secs : QDateTime::currentSecsSinceEpoch ();
   for (auto it = groups_.begin (); it != groups_.end ();)
     {
-      if (now_ - it->when > keep_seconds)
+      if (now_ - it->when > keep_seconds_)
         {
           it = groups_.erase (it);
           continue;
@@ -352,7 +365,7 @@ void HeardByModel::refresh (qint64 now_secs)
         {
           auto const before = it->spots.size ();
           it->spots.erase (std::remove_if (it->spots.begin (), it->spots.end (),
-                                           [this] (Spot const& s) {return now_ - s.when () > keep_seconds;}),
+                                           [this] (Spot const& s) {return now_ - s.when () > keep_seconds_;}),
                            it->spots.end ());
           if (it->spots.size () != before) summarize (*it);       // the grid may have been an expired spot's
         }
@@ -362,7 +375,7 @@ void HeardByModel::refresh (qint64 now_secs)
   next_expiry_ = std::numeric_limits<qint64>::max ();
   for (auto const& r : qAsConst (groups_))
     for (auto const& s : r.spots)
-      next_expiry_ = qMin (next_expiry_, s.when () + keep_seconds + 1);
+      next_expiry_ = qMin (next_expiry_, s.when () + keep_seconds_ + 1);
   dirty_ = false;
   last_tick_ = now_;
   // One candidate for each spot the chosen sources have reported; only the newest max_shown_ of
@@ -378,6 +391,7 @@ void HeardByModel::refresh (qint64 now_secs)
   for (auto const& r : qAsConst (groups_))
     {
       if (!row_listed (r)) continue;
+      if (wanted_ && !r.sender.isEmpty () && !wanted_ (r.sender, r.band)) continue;
       for (auto const& s : r.spots)
         {
           if (!spot_allowed (s) || s.cleared) continue;

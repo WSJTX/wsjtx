@@ -1,0 +1,405 @@
+#include "LiveCQViewWindow.hpp"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QDateTime>
+#include <QFont>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QRegularExpression>
+#include <QResizeEvent>
+#include <QScreen>
+#include <QSettings>
+#include <QStyle>
+#include <QTableView>
+#include <QVBoxLayout>
+
+#include "SettingsGroup.hpp"
+#include "qt_helpers.hpp"
+
+namespace
+{
+  QString utc_now_hhmm ()
+  {
+    return QDateTime::currentDateTimeUtc ().toString ("HH:mm");
+  }
+}
+
+// A call goes to LiveCQ only if it is one (as Heard by does for its feed).
+static bool valid_call (QString const& call)
+{
+  static QRegularExpression const callsign {"^[A-Z0-9]+(/[A-Z0-9]+)*$"};
+  return callsign.match (call.trimmed ().toUpper ()).hasMatch ();
+}
+
+LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
+                                    ContextProvider context, HeardByModel::BandOf band_of,
+                                    HeardByModel::DistanceTo distance_to,
+                                    HeardByModel::BearingTo bearing_to, QWidget * parent)
+  : QWidget {parent}
+  , settings_ {settings}
+  , context_ {std::move (context)}
+  , band_of_ {band_of}
+  , table_ {new QTableView}
+  , status_ {new QLabel}
+  , credit_ {new QLabel}
+  , in_use_ {new QLabel}
+  , my_call_box_ {new QCheckBox {tr ("Only my call")}}
+  , wanted_box_ {new QCheckBox {tr ("Only wanted")}}
+  , livecq_status_ {new QLabel}
+{
+  clock_.start ();
+  setWindowTitle (QApplication::applicationName () + " - " + tr ("LiveCQView"));
+  credit_->setText (tr ("Spots from <a href=\"https://w3sz.com/livecq.html\">LiveCQ</a>."));
+  credit_->setOpenExternalLinks (true);
+  credit_->setWordWrap (true);               // so it can shrink with the window
+  model_.set_band_of (std::move (band_of));
+  model_.set_distance_to (std::move (distance_to));
+  model_.set_bearing_to (std::move (bearing_to));
+  model_.set_sources (false, true);
+  model_.set_keep_seconds (3600);                // LiveCQ is asked for the last hour: nothing older is held
+  table_->setModel (&model_);
+  table_->setSelectionMode (QAbstractItemView::NoSelection);
+  table_->setEditTriggers (QAbstractItemView::NoEditTriggers);
+  table_->setShowGrid (false);
+  table_->verticalHeader ()->hide ();
+  table_->verticalHeader ()->setSectionResizeMode (QHeaderView::Fixed);   // one line a row, see change_font
+  table_->horizontalHeader ()->setStretchLastSection (false);
+  table_->horizontalHeader ()->setSectionResizeMode (QHeaderView::ResizeToContents);
+  table_->setColumnHidden (HeardByModel::Origin, true);                   // always LiveCQ
+  connect (table_->horizontalHeader (), &QHeaderView::sectionResized, this, [this] {fit_width (); });
+  // The window may be narrowed until only the first columns show (the
+  // table then scrolls), so no label sets a minimum width.
+  // (a minimum width of 0 would mean "not set"; Ignored really drops the hint)
+  status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+  in_use_->setMinimumWidth (1);               // may be squeezed, like the boxes beside it
+  in_use_->setAlignment (Qt::AlignLeft | Qt::AlignVCenter);
+  status_->setWordWrap (true);
+  credit_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+  livecq_status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+  my_call_box_->setObjectName ("mycall");
+  wanted_box_->setObjectName ("wanted");
+  my_call_box_->setToolTip (tr ("Only the spots of your own call.  "
+                                "Unchecked: the spots of all stations on the band of the main window."));
+  wanted_box_->setToolTip (tr ("Only calls not worked on this band, according to your log and history files, "
+                               "on the days chosen in Active Stations if its \"On days\" box (Q65 view) is checked.  "
+                               "Shown while \"Only my call\" is unchecked."));
+  // these keep their natural width but may be squeezed (a minimum of 0 would mean "not set")
+  for (QWidget * w : {static_cast<QWidget *> (my_call_box_), static_cast<QWidget *> (wanted_box_)})
+    w->setMinimumWidth (1);
+  auto * second = new QHBoxLayout;             // what the main window uses, and the choices for the list
+  second_ = second;
+  second->addWidget (in_use_);
+  second->addWidget (my_call_box_);
+  second->addWidget (wanted_box_);
+  second->addStretch (1);
+  auto * layout = new QVBoxLayout {this};
+  layout->addLayout (second);
+  layout->addWidget (table_);
+  layout->addWidget (status_);
+  layout->addWidget (livecq_status_);
+  layout->addWidget (credit_);
+
+  change_font (font);
+  read_settings ();
+  {
+    QSignalBlocker b1 {my_call_box_}, b2 {wanted_box_};
+    my_call_box_->setChecked (only_my_call_);
+    wanted_box_->setChecked (only_wanted_);
+  }
+  connect (my_call_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_my_call);
+  connect (wanted_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_wanted);
+  connect (&livecq_, &LiveCQSpots::spots, this, [this] (QList<HeardByReport> const& list) {
+      int kept = 0;
+      for (auto const& r : list)
+        {
+          // only the band in use is kept (a reply may hold spots of other bands; a change of band
+          // clears the list and drops the request still waiting)
+          if (last_.band.isEmpty () || band_of_ (r.frequency) != last_.band) continue;
+          model_.add_report (r);
+          ++kept;
+        }
+      livecq_text_ = 1 == kept ? tr ("LiveCQ: 1 spot of this band in the reply of %1 UTC").arg (utc_now_hhmm ())
+                               : tr ("LiveCQ: %1 spots of this band in the reply of %2 UTC").arg (kept).arg (utc_now_hhmm ());
+      model_.refresh ();
+      update_status ();
+    });
+  connect (&livecq_, &LiveCQSpots::failed, this, [this] (QString const& why) {
+      livecq_text_ = why;
+      update_status ();
+    });
+  apply_choices ();
+  timer_.setInterval (1000);
+  connect (&timer_, &QTimer::timeout, this, &LiveCQViewWindow::tick);
+  update_status ();
+}
+
+// Children and members outlive each other in the wrong order (the table is destroyed after
+// model_, and a reply must not reach a half-destroyed window), so let go first.
+LiveCQViewWindow::~LiveCQViewWindow ()
+{
+  timer_.stop ();
+  disconnect (&livecq_, nullptr, this, nullptr);
+  table_->horizontalHeader ()->disconnect (this);
+  table_->setModel (nullptr);
+}
+
+// One line of text a row.  The style sheet's font is in the table's metrics only once the
+// table is polished, so this is also done when the window is shown.
+void LiveCQViewWindow::fit_row_height ()
+{
+  table_->ensurePolished ();
+  table_->verticalHeader ()->setMinimumSectionSize (1);          // else the size below is raised to the header's own minimum
+  table_->verticalHeader ()->setDefaultSectionSize (table_->fontMetrics ().height () + 2);
+}
+
+// (the predicate is installed here, not only by apply_choices (), which pushes it only when the choice changes)
+void LiveCQViewWindow::set_wanted (HeardByModel::Wanted wanted)
+{
+  wanted_ = std::move (wanted);
+  wanted_applied_ = !only_my_call_ && only_wanted_;
+  model_.set_only_wanted (wanted_applied_ ? wanted_ : HeardByModel::Wanted {});
+  apply_choices ();
+}
+
+void LiveCQViewWindow::set_only_my_call (bool on)
+{
+  only_my_call_ = on;
+  QSignalBlocker block {my_call_box_};
+  my_call_box_->setChecked (on);
+  // the spots held stay: the list is the same ones filtered by sender, and the new question's
+  // reply is added to them
+  livecq_key_.clear ();                         // asked again, after the minimum gap
+  livecq_text_.clear ();
+  apply_choices ();
+  if (isVisible ()) tick ();
+}
+
+void LiveCQViewWindow::set_only_wanted (bool on)
+{
+  only_wanted_ = on;
+  QSignalBlocker block {wanted_box_};
+  wanted_box_->setChecked (on);
+  apply_choices ();
+  update_status ();
+}
+
+void LiveCQViewWindow::apply_choices ()
+{
+  model_.set_my_call (last_.call);
+  model_.set_only_sender (only_my_call_ ? last_.call : QString {});
+  // the band in use; with none (the rig is outside every band) nothing matches, whereas an
+  // empty filter would list every band
+  model_.set_filter ({}, last_.band.isEmpty () ? QString {"?"} : last_.band);
+  auto const applies = only_wanted_ && !only_my_call_;
+  if (applies != wanted_applied_)
+    {
+      wanted_applied_ = applies;
+      model_.set_only_wanted (applies ? wanted_ : HeardByModel::Wanted {});
+    }
+  wanted_box_->setVisible (!only_my_call_);
+  // who heard us is what the list is about when it is our call: the call and grid are ours
+  table_->setColumnHidden (HeardByModel::Sender, only_my_call_);
+  table_->setColumnHidden (HeardByModel::SenderGrid, only_my_call_);
+}
+
+void LiveCQViewWindow::stop_asking ()
+{
+  livecq_.abort ();
+  livecq_key_.clear ();
+  livecq_asked_ms_ = -1;
+}
+
+void LiveCQViewWindow::ask_livecq (Context const& c)
+{
+  LiveCQSpots::Query q;
+  // the band in use only (and none when the rig is outside every band: nothing would be kept)
+  q.band_sum = c.dial_hz < 50000000 || c.band.isEmpty () ? 0u : LiveCQSpots::band_sum_for (c.dial_hz);
+  if (!q.band_sum)
+    {
+      livecq_.abort ();
+      livecq_key_.clear ();                       // asked again when a band with spots comes back
+      livecq_text_ = c.dial_hz < 50000000 ? tr ("LiveCQ has spots on 50 MHz and up only")
+                                          : c.band.isEmpty () ? tr ("No band in use")
+                                                              : tr ("LiveCQ does not serve this band");
+      return;
+    }
+  if (only_my_call_) q.callsign = c.call;
+  auto const key = QString {"%1|%2"}.arg (q.band_sum).arg (q.callsign);
+  auto const t = clock_.elapsed ();
+  bool const changed = key != livecq_key_;
+  bool const due = livecq_asked_ms_ < 0 || t - livecq_asked_ms_ >= timing_.livecq_every_ms
+    || (changed && t - livecq_asked_ms_ >= timing_.livecq_min_gap_ms);
+  if (changed && !due && livecq_.busy ())
+    {
+      livecq_.abort ();                               // the old question is no longer wanted
+      livecq_key_.clear ();                           // so going back to it asks again
+    }
+  if (!due) return;
+  // a request still waiting after two intervals is stuck: ask again
+  if (livecq_.busy () && !changed && t - livecq_asked_ms_ < 2 * timing_.livecq_every_ms) return;
+  livecq_key_ = key;
+  livecq_asked_ms_ = t;
+  livecq_.fetch (q);
+}
+
+void LiveCQViewWindow::change_font (QFont const& font)
+{
+  table_->setStyleSheet (font_as_stylesheet (font));
+  fit_row_height ();
+  updateGeometry ();
+}
+
+void LiveCQViewWindow::read_settings ()
+{
+  SettingsGroup g {settings_, "LiveCQView"};
+  move (settings_->value ("window/pos", pos ()).toPoint ());
+  // restoreGeometry () is limited by the maximum width, which fit_width () may already have set
+  // from the columns of a list that is still empty
+  setMaximumWidth (QWIDGETSIZE_MAX);
+  restoreGeometry (settings_->value ("geometry").toByteArray ());
+  if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
+  only_my_call_ = settings_->value ("onlyMyCall", true).toBool ();
+  only_wanted_ = settings_->value ("onlyWanted", false).toBool ();
+}
+
+void LiveCQViewWindow::write_settings ()
+{
+  SettingsGroup g {settings_, "LiveCQView"};
+  settings_->setValue ("window/pos", pos ());
+  settings_->setValue ("geometry", saveGeometry ());
+  settings_->setValue ("userWidth", qMax (user_width_, width ()));    // the window may be capped narrow now
+  settings_->setValue ("onlyMyCall", only_my_call_);
+  settings_->setValue ("onlyWanted", only_wanted_);
+}
+
+void LiveCQViewWindow::showEvent (QShowEvent * e)
+{
+  QWidget::showEvent (e);
+  if (e->spontaneous ()) return;               // restored from minimized: nothing was let go
+  fit_row_height ();
+  if (!user_width_) user_width_ = width ();
+  timer_.start ();
+  tick ();
+  Q_EMIT visibility_changed (true);
+}
+
+void LiveCQViewWindow::hideEvent (QHideEvent * e)
+{
+  if (e->spontaneous ())
+    {
+      QWidget::hideEvent (e);                  // minimized, or on another desktop: still listening
+      return;
+    }
+  timer_.stop ();
+  stop_asking ();                              // nothing is asked while the window is closed
+  QWidget::hideEvent (e);
+  Q_EMIT visibility_changed (false);
+}
+
+void LiveCQViewWindow::closeEvent (QCloseEvent * e)
+{
+  timer_.stop ();
+  stop_asking ();
+  write_settings ();
+  e->accept ();
+}
+
+void LiveCQViewWindow::tick ()
+{
+  auto const c = context_ ();
+  auto const grid_changed = c.grid != last_.grid;
+  auto const call_changed = c.call != last_.call;
+  // a moment outside every band does not clear the list; another band does
+  auto const band_changed = !c.band.isEmpty () && c.band != held_band_;
+  last_ = c;
+  if (call_changed || band_changed) held_band_ = c.band;
+  if (call_changed || band_changed)
+    {
+      livecq_.abort ();                           // a reply for the old call or band must not arrive
+      livecq_key_.clear ();
+      if (call_changed) livecq_asked_ms_ = -1;
+      model_.clear ();                            // the list starts again
+      livecq_text_.clear ();
+    }
+  if (grid_changed) model_.recompute_distances ();
+  apply_choices ();
+  in_use_->setText (tr ("%1 on %2")
+                    .arg (c.mode.isEmpty () ? tr ("no mode") : c.mode,
+                          c.band.isEmpty () ? tr ("no band") : c.band));
+  model_.refresh ();
+  fit_width ();
+  if (isVisible () && !c.call.trimmed ().isEmpty ())
+    {
+      if (!valid_call (c.call))
+        {
+          livecq_.abort ();                       // nothing is sent for a call that is not one
+          livecq_key_.clear ();
+          livecq_text_ = tr ("My Call is not a valid callsign");
+        }
+      else
+        {
+          ask_livecq (c);
+        }
+    }
+  update_status ();
+}
+
+// Wider than the columns need is only empty space: cap the window there.
+void LiveCQViewWindow::fit_width ()
+{
+  if (!layout ()) return;
+  auto const margins = layout ()->contentsMargins ();
+  auto const table = table_->horizontalHeader ()->length () + 2 * table_->frameWidth ()
+    + style ()->pixelMetric (QStyle::PM_ScrollBarExtent);        // room for the vertical bar
+  // (but not narrower than the controls above it)
+  if (second_) second_->invalidate ();
+  auto const cap = qMax (table, second_ ? second_->sizeHint ().width () : 0) + margins.left () + margins.right ();
+  // The cap follows the columns (the ones for other stations' calls come and go, and rows
+  // arrive after the window is made), so the window goes back to the width it had when the
+  // cap allows it again.
+  fitting_ = true;
+  setMaximumWidth (cap);
+  auto const limit = timing_.width_limit > 0 ? timing_.width_limit
+    : screen () ? screen ()->availableGeometry ().width () : cap;
+  auto const target = qMin (qMin (user_width_, cap), limit);
+  if (target > width ()) resize (target, height ());
+  fitting_ = false;
+}
+
+void LiveCQViewWindow::resizeEvent (QResizeEvent * e)
+{
+  QWidget::resizeEvent (e);
+  if (!fitting_ && isVisible () && e->size ().width () != e->oldSize ().width ()) user_width_ = width ();
+}
+
+QString LiveCQViewWindow::status_text () const
+{
+  return status_->text ();
+}
+
+QString LiveCQViewWindow::in_use_text () const
+{
+  return in_use_->text ();
+}
+
+void LiveCQViewWindow::update_status ()
+{
+  QString text;
+  if (last_.call.trimmed ().isEmpty ())
+    {
+      text = tr ("Set your call in Settings");
+    }
+  else
+    {
+      auto const band = last_.band.isEmpty () ? tr ("no band") : last_.band;
+      auto const spots = 1 == model_.rowCount () ? tr ("1 spot") : tr ("%1 spots").arg (model_.rowCount ());
+      text = only_my_call_ ? tr ("%1 of %2 on %3.").arg (spots, last_.call, band)
+                           : tr ("%1 on %2.").arg (spots, band);
+    }
+  status_->setText (text);
+  livecq_status_->setText (livecq_text_);
+  livecq_status_->setVisible (!livecq_text_.isEmpty ());
+}
