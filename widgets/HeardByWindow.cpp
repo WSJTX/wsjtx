@@ -69,7 +69,7 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   // table then scrolls), so no label sets a minimum width.
   // (a minimum width of 0 would mean "not set"; Ignored really drops the hint)
   status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
-  in_use_->setMinimumWidth (1);               // may be squeezed, like the boxes beside it
+  in_use_->setMinimumWidth (1);               // may be squeezed
   in_use_->setAlignment (Qt::AlignLeft | Qt::AlignVCenter);
   status_->setWordWrap (true);
 
@@ -120,7 +120,8 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
     });
   connect (&livecq_, &LiveCQSpots::spots, this, [this] (QList<HeardByReport> const& list) {
       for (auto const& r : list) model_.add_report (r);
-      livecq_text_ = tr ("LiveCQ: %1 spots in the reply of %2 UTC").arg (list.size ()).arg (utc_now_hhmm ());
+      livecq_text_ = 1 == list.size () ? tr ("LiveCQ: 1 spot in the reply of %1 UTC").arg (utc_now_hhmm ())
+                                       : tr ("LiveCQ: %1 spots in the reply of %2 UTC").arg (list.size ()).arg (utc_now_hhmm ());
       update_status ();
     });
   connect (&livecq_, &LiveCQSpots::failed, this, [this] (QString const& why) {
@@ -199,7 +200,6 @@ void HeardByWindow::set_source (Source s)
   source_ = s;
   QSignalBlocker block {source_box_};
   source_box_->setCurrentIndex (source_box_->findData (int (s)));
-  livecq_key_.clear ();                         // ask again, the new choice counts now
   livecq_text_.clear ();
   apply_choices ();
   if (isVisible ()) tick ();
@@ -209,7 +209,9 @@ void HeardByWindow::apply_choices ()
 {
   model_.set_my_call (last_.call);
   model_.set_only_sender (last_.call);
-  model_.set_filter ({}, last_.band);                   // the list is always the band in use
+  // the list is always the band in use; with none (the rig is outside every band) nothing
+  // matches, whereas an empty filter would list every band
+  model_.set_filter ({}, last_.band.isEmpty () ? QString {"?"} : last_.band);
   model_.set_sources (uses_psk (), uses_livecq ());
   // who heard us is what the list is about: the call and grid are always ours
   table_->setColumnHidden (HeardByModel::Sender, true);
@@ -220,7 +222,7 @@ void HeardByWindow::ask_livecq (Context const& c)
 {
   LiveCQSpots::Query q;
   // the server has the bands from 50 MHz up, so nothing is asked below
-  q.band_sum = c.dial_hz < 50000000 ? 0u : 2047u;           // our call, every band
+  q.band_sum = c.dial_hz < 50000000 ? 0u : LiveCQSpots::all_bands_sum;    // our call, every band
   if (!q.band_sum)
     {
       livecq_.abort ();
@@ -374,7 +376,15 @@ void HeardByWindow::tick ()
   fit_width ();
   if (isVisible () && !c.call.trimmed ().isEmpty ())
     {
-      if (uses_livecq ()) ask_livecq (c); else livecq_.abort ();
+      if (uses_livecq ())
+        {
+          ask_livecq (c);
+        }
+      else
+        {
+          livecq_.abort ();
+          livecq_key_.clear ();                   // asked again, after the minimum gap, when LiveCQ is chosen
+        }
       if (!uses_psk ())
         {
           if (mqtt_.running ()) stop_feed ();
@@ -427,9 +437,8 @@ void HeardByWindow::fit_width ()
   if (top_) top_->invalidate ();
   if (second_) second_->invalidate ();
   auto const cap = qMax (table, qMax (top_ ? top_->sizeHint ().width () : 0, second_ ? second_->sizeHint ().width () : 0)) + margins.left () + margins.right ();
-  // The cap follows the columns (the ones for other stations' calls come and go, and rows
-  // arrive after the window is made), so the window goes back to the width it had when the
-  // cap allows it again.
+  // The cap follows the columns (rows arrive after the window is made), so the window goes
+  // back to the width it had when the cap allows it again.
   fitting_ = true;
   setMaximumWidth (cap);
   auto const limit = timing_.width_limit > 0 ? timing_.width_limit

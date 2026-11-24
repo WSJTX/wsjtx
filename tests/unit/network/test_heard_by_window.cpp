@@ -291,7 +291,9 @@ private Q_SLOTS:
     QTRY_COMPARE_WITH_TIMEOUT (feed.connections (), 2, 8000);
     QTRY_VERIFY_WITH_TIMEOUT (w.mqtt ()->subscribed (), 8000);
     QTRY_VERIFY_WITH_TIMEOUT (w.banner_text ().contains ("Reconnected"), 8000);
-    QTRY_VERIFY_WITH_TIMEOUT (checks.count () >= 2, 8000);   // checked again after the reconnection
+    auto const before = checks.count ();
+    QTRY_VERIFY_WITH_TIMEOUT (checks.count () >= before + 2, 8000);   // two more silent verdicts after the reconnection
+    w.tick ();                                           // a reconnection pending from them would be made here
     QCOMPARE (feed.connections (), 2);
     QVERIFY (w.banner_text ().contains ("silent"));
     w.close ();
@@ -332,8 +334,9 @@ private Q_SLOTS:
     feed.finish ();
   }
 
-  // The source decides what LiveCQ is asked; PSK Reporter is asked for our own call whatever it says.
-  void the_source_chooses_the_livecq_question_and_never_the_feed ()
+  // The source decides whether LiveCQ is asked (always for our call, every band); PSK Reporter is asked
+  // for our own call whatever it says.
+  void the_source_chooses_whether_livecq_is_asked_and_never_the_feed ()
   {
     auto const when = QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-dd HH:mm:ss");
     LiveCQFakeServer livecq {QString {"[{\"skedfreq\":\"144.120\",\"rxfreq\":478,\"dB\":-13,\"callsign\":\"VE3WY\","
@@ -404,6 +407,9 @@ private Q_SLOTS:
     // another band shows no spots of this one, and 14 MHz is not asked of LiveCQ at all
     ctx.band = "70cm";
     ctx.dial_hz = 432065000;
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 0);
+    ctx.band = "";                                                              // the rig is outside every band: nothing is "the band in use"
     w.tick ();
     QCOMPARE (w.model ()->rowCount (), 0);
     ctx.band = "20m";

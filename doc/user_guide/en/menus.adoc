@@ -98,7 +98,7 @@ close the window with its X. PSK Reporter and LiveCQ are asked for spots
 only while the window is shown (a minimized window still counts as shown).
 
 *Source* chooses LiveCQ, PSK Reporter or both; a spot that both report
-is listed once, with LiveCQ's dB, mode, MHz and grid and the later of
+is listed once, with LiveCQ's dB, mode and MHz and the later of
 the two times. The spots are those of your own call (*My Call* in
 *Settings | General*), and the list shows only the band that _WSJT-X_ is
 using; it follows you when you change band. By default *Source* is both
@@ -124,7 +124,7 @@ the distance in *km* and true *Brg* (great-circle bearing) from your grid
 to the receiver, and the
 service that reported it (*Source*; LiveCQ when both did). With *Source* set to one service
 only the spots that service reported are listed, with its own *dB*,
-*Mode* and *MHz*. Up to 720 spots are kept for each sender, receiver,
+*Mode* and *MHz*. Up to 720 spots are kept for each receiver,
 band and mode (Q65-60B and Q65 are one mode), and spots older than six hours are dropped. The line
 under the list says how many spots are shown and what the PSK Reporter
 feed is doing, and a line below it what LiveCQ last delivered; the line

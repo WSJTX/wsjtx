@@ -8,7 +8,6 @@
 #include <QAudioOutput>
 #include <QSound>
 #include <QCoreApplication>
-#include <QElapsedTimer>
 #include <cstring>
 #include <cmath>
 #include <iostream>

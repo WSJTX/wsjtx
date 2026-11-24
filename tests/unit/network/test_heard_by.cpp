@@ -461,6 +461,21 @@ private Q_SLOTS:
     QCOMPARE (m.visible (0).distance, 300.0);
   }
 
+  // ... and as the receiver's locator: our own spots measure to the receiver
+  void a_no_grid_placeholder_as_the_receivers_locator_has_no_distance ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_my_call ("K1ABC");
+    m.set_distance_to ([] (QString const&) {return 500.0;});            // answers for anything, even "--"
+    m.add_report (spot ("K1ABC", "FN42", "W9IP", "--", S::LiveCq, now - 100, "Q65-60B"));
+    m.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::LiveCq, now - 90, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 2);
+    QCOMPARE (m.visible (0).distance, 500.0);                           // JO40
+    QCOMPARE (m.visible (1).distance, -1.0);                            // "--"
+  }
+
   void a_group_forgets_the_grid_of_a_spot_that_has_expired ()
   {
     HeardByModel m;

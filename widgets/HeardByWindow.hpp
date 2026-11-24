@@ -28,7 +28,8 @@ class QTableView;
 // always our own call, on the band of the main window.
 // LiveCQ is asked once a minute, only while the window is shown and the main
 // window is at 50 MHz or higher (it has no spots below), and one more time when
-// the call changes, once livecq_min_gap_ms has passed since the last.
+// the call changes.  Choosing LiveCQ again after PSK Reporter alone asks once livecq_min_gap_ms
+// has passed since the last request.
 //
 // The PSK Reporter part:
 // The reports come over PSK Reporter's live MQTT feed (HeardByMqtt),
@@ -89,7 +90,7 @@ public:
   void change_font (QFont const&);
   void set_user_agent (QByteArray const& agent) {livecq_.set_user_agent (agent);}
 
-  // the boxes' choices, and for tests
+  // for tests
   HeardByModel * model () {return &model_;}
   HeardByMqtt * mqtt () {return &mqtt_;}
   LiveCQSpots * livecq () {return &livecq_;}
@@ -116,8 +117,8 @@ private:
   void update_status ();
   void fit_width ();            // no wider than the columns need
   void stop_feed ();
-  void apply_tls ();            // the feed's options follow the tick box
-  void apply_choices ();        // the model follows the boxes
+  void apply_tls ();            // the feed's options follow the check box
+  void apply_choices ();        // the model follows the call, the band and the source
   void fit_row_height ();
   void ask_livecq (Context const&);
   bool uses_psk () const {return Source::LiveCq != source_;}

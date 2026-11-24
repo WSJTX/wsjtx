@@ -44,6 +44,11 @@ private Q_SLOTS:
     QCOMPARE (LiveCQSpots::band_sum_for (47088000000ULL), 1024u);
     QCOMPARE (LiveCQSpots::band_sum_for (14074000), 0u);              // HF: LiveCQ has none
     QCOMPARE (LiveCQSpots::band_sum_for (0), 0u);
+    unsigned all = 0;
+    for (quint64 f : {50313000ULL, 144120000ULL, 222100000ULL, 432065000ULL, 902100000ULL, 1296000000ULL, 2304100000ULL,
+                      3456100000ULL, 5760100000ULL, 10368100000ULL, 47088000000ULL})
+      all |= LiveCQSpots::band_sum_for (f);
+    QCOMPARE (all, LiveCQSpots::all_bands_sum);                         // every band of the table is asked for
   }
 
   void the_question_names_the_band_the_last_hour_and_the_call ()
