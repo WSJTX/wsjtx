@@ -294,6 +294,7 @@ private Q_SLOTS:
     auto const before = checks.count ();
     QTRY_VERIFY_WITH_TIMEOUT (checks.count () >= before + 2, 8000);   // two more silent verdicts after the reconnection
     w.tick ();                                           // a reconnection pending from them would be made here
+    QVERIFY (w.mqtt ()->subscribed ());                  // a reconnection lets go of the subscription at once
     QCOMPARE (feed.connections (), 2);
     QVERIFY (w.banner_text ().contains ("silent"));
     w.close ();
@@ -417,7 +418,7 @@ private Q_SLOTS:
     w.tick ();
     QTRY_VERIFY (!w.livecq ()->busy ());
     w.tick ();
-    QVERIFY (!w.livecq ()->busy ());                                            // nothing below 50 MHz
+    QVERIFY (!w.livecq ()->busy ());                                            // no request (the 50 MHz rule itself: livecq_changes_are_paced...)
     w.close ();
     QCOMPARE (shown.count (), 2);
     QVERIFY (!shown.at (1).at (0).toBool ());

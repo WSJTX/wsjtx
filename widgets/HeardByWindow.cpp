@@ -82,7 +82,7 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   source_box_->addItem (tr ("LiveCQ + PSK Reporter"), int (Source::Both));
   source_box_->addItem (tr ("LiveCQ"), int (Source::LiveCq));
   source_box_->addItem (tr ("PSK Reporter"), int (Source::PskReporter));
-  source_box_->setToolTip (tr ("Where the spots come from.  A spot that both report is listed once."));
+  source_box_->setToolTip (tr ("Where the spots come from. A spot that both report is listed once."));
   // the window may be narrowed until only the first columns show: these keep
   // their natural width but may be squeezed (a minimum of 0 would mean "not set")
   for (QWidget * w : {static_cast<QWidget *> (tls_box_), static_cast<QWidget *> (source_box_)})
@@ -473,9 +473,8 @@ void HeardByWindow::update_status ()
     }
   else
     {
-      auto const band = last_.band.isEmpty () ? tr ("no band") : last_.band;
       auto const spots = 1 == model_.rowCount () ? tr ("1 spot") : tr ("%1 spots").arg (model_.rowCount ());
-      text = tr ("%1 of %2 on %3.").arg (spots, last_.call, band);
+      text = last_.band.isEmpty () ? tr ("No band in use.") : tr ("%1 of %2 on %3.").arg (spots, last_.call, last_.band);
       if (uses_psk ())
         {
           text += tr (" Live feed: %1").arg (mqtt_.status () + (mqtt_.encrypted () ? tr (" (encrypted)") : QString {}));

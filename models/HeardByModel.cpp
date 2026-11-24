@@ -1,6 +1,7 @@
 #include "HeardByModel.hpp"
 
 #include <algorithm>
+#include <vector>
 #include <QDateTime>
 #include <QRegularExpression>
 #include <QStringList>
@@ -61,7 +62,7 @@ void HeardByModel::set_sources (bool psk, bool livecq)
 // LiveCQ posts "--" when a decode has no grid; only a Maidenhead locator counts as one
 static bool valid_grid (QString const& grid)
 {
-  static QRegularExpression const locator {"^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2}([0-9]{2})?)?$"};
+  static QRegularExpression const locator {"^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2}([0-9]{2}([A-Xa-x]{2})?)?)?$"};
   return locator.match (grid.trimmed ()).hasMatch ();
 }
 
@@ -248,65 +249,75 @@ void HeardByModel::refresh (qint64 now_secs)
   auto const allowed = [this] (Spot const& s) {
     return (want_psk_ && s.psk_when) || (want_livecq_ && s.livecq_when);
   };
-  QList<Row> list;
+  // One candidate for each spot the chosen sources have reported; only the newest max_shown_ of
+  // them are made into rows (with the details their sources gave them).
+  struct Candidate
+  {
+    Row const * group;
+    Spot const * spot;
+    qint64 when;
+    quint64 frequency;
+  };
+  std::vector<Candidate> candidates;
   for (auto const& r : qAsConst (groups_))
     {
       // a report with no sender (the feed's "sc" missing) is taken as ours
       if (!only_sender_.isEmpty () && !r.sender.isEmpty () && r.sender != only_sender_) continue;
       if (!mode_filter_.isEmpty () && base_mode (r.mode) != mode_filter_) continue;
       if (!band_filter_.isEmpty () && !band_filter_.contains (r.band)) continue;
-      // A row for each spot the chosen sources have reported, with the details they gave it.
-      Row shown = r;
       for (auto const& s : r.spots)
         {
           if (!allowed (s)) continue;
-          shown.spots = {s};
-          shown.when = s.when ();
-          shown.mode = s.mode;
-          shown.frequency = s.frequency;
-          shown.snr = s.snr;
-          shown.sender_grid = s.sender_grid.isEmpty () ? r.sender_grid : s.sender_grid;
-          shown.source = s.livecq_when ? HeardByReport::Source::LiveCq : HeardByReport::Source::PskReporter;
-          if (!want_livecq_ && s.psk_when)
-            {
-              shown.when = s.psk_when;
-              shown.mode = s.psk_mode;
-              shown.frequency = s.psk_frequency;
-              shown.snr = s.psk_snr;
-              shown.source = HeardByReport::Source::PskReporter;
-            }
-          else if (!want_psk_ && s.livecq_when)
-            {
-              shown.when = s.livecq_when;
-              shown.source = HeardByReport::Source::LiveCq;
-            }
-          // distance and bearing: the group's, unless this spot was heard from another grid
-          // (a rover) than the group's newest
-          shown.distance = r.distance;
-          shown.bearing = r.bearing;
-          if (!s.sender_grid.isEmpty () && s.sender_grid != r.sender_grid && !(r.sender.isEmpty () || r.sender == my_call_))
-            {
-              shown.distance = distance_to_ ? distance_to_ (s.sender_grid) : -1;
-              shown.bearing = bearing_to_ ? bearing_to_ (s.sender_grid) : -1;
-            }
-          list << shown;
+          auto const psk_only = !want_livecq_ && s.psk_when;
+          candidates.push_back ({&r, &s, psk_only ? s.psk_when : (!want_psk_ && s.livecq_when ? s.livecq_when : s.when ()),
+                                 psk_only ? s.psk_frequency : s.frequency});
         }
     }
-  auto const newest_first = [] (Row const& a, Row const& b) {
+  auto const newest_first = [] (Candidate const& a, Candidate const& b) {
       if (a.when != b.when) return a.when > b.when;
-      if (a.sender != b.sender) return a.sender < b.sender;
-      if (a.receiver != b.receiver) return a.receiver < b.receiver;
+      if (a.group->sender != b.group->sender) return a.group->sender < b.group->sender;
+      if (a.group->receiver != b.group->receiver) return a.group->receiver < b.group->receiver;
       return a.frequency < b.frequency;
     };
-  if (list.size () > max_shown_)
+  auto const wanted_rows = std::min<std::size_t> (candidates.size (), max_shown_);
+  // only the newest are listed: no need to order the rest
+  std::partial_sort (candidates.begin (), candidates.begin () + wanted_rows, candidates.end (), newest_first);
+  QList<Row> list;
+  for (std::size_t i = 0; i < wanted_rows; ++i)
     {
-      // only the newest are listed: no need to order the rest
-      std::partial_sort (list.begin (), list.begin () + max_shown_, list.end (), newest_first);
-      list.erase (list.begin () + max_shown_, list.end ());
-    }
-  else
-    {
-      std::sort (list.begin (), list.end (), newest_first);
+      auto const& r = *candidates[i].group;
+      auto const& s = *candidates[i].spot;
+      Row shown = r;
+      shown.spots = {s};
+      shown.when = s.when ();
+      shown.mode = s.mode;
+      shown.frequency = s.frequency;
+      shown.snr = s.snr;
+      shown.sender_grid = s.sender_grid.isEmpty () ? r.sender_grid : s.sender_grid;
+      shown.source = s.livecq_when ? HeardByReport::Source::LiveCq : HeardByReport::Source::PskReporter;
+      if (!want_livecq_ && s.psk_when)
+        {
+          shown.when = s.psk_when;
+          shown.mode = s.psk_mode;
+          shown.frequency = s.psk_frequency;
+          shown.snr = s.psk_snr;
+          shown.source = HeardByReport::Source::PskReporter;
+        }
+      else if (!want_psk_ && s.livecq_when)
+        {
+          shown.when = s.livecq_when;
+          shown.source = HeardByReport::Source::LiveCq;
+        }
+      // distance and bearing: the group's, unless this spot was heard from another grid
+      // (a rover) than the group's newest
+      shown.distance = r.distance;
+      shown.bearing = r.bearing;
+      if (!s.sender_grid.isEmpty () && s.sender_grid != r.sender_grid && !(r.sender.isEmpty () || r.sender == my_call_))
+        {
+          shown.distance = distance_to_ ? distance_to_ (s.sender_grid) : -1;
+          shown.bearing = bearing_to_ ? bearing_to_ (s.sender_grid) : -1;
+        }
+      list << shown;
     }
   if (list.size () == shown_.size ())
     {

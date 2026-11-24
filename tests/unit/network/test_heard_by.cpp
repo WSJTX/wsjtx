@@ -385,18 +385,18 @@ private Q_SLOTS:
     m.add_report (spot ("CX9BT", "GF15", "DL6ZG", "JO21", S::LiveCq, now - 60, "Q65-60C", 144120478, -10));
     m.add_report (spot ("CX9BT", "GF15", "DL6ZG", "JO21", S::LiveCq, now - 175, "Q65-60C", 144120478, -10));
     m.add_report (spot ("CX9BT", "GF15", "DL6ZG", "JO21", S::LiveCq, now - 300, "Q65-60C", 144120478, -10));
-    m.add_report (spot ("CX9BT", "", "DL6ZG", "JO21", S::PskReporter, now - 180, "Q65", 144120999, -30));
+    m.add_report (spot ("CX9BT", "", "DL6ZG", "JO21", S::PskReporter, now - 170, "Q65", 144120999, -30));
     m.add_report (spot ("CX9BT", "", "DL6ZG", "JO21", S::PskReporter, now - 400, "Q65", 144120999, -31));   // PSK Reporter only
     m.add_report (spot ("CX9BT", "GF15", "PA0TBR", "JO21", S::LiveCq, now - 60, "Q65-60C"));
     m.refresh (now);
     QCOMPARE (m.rowCount (), 5);                                                 // the shared spot once
     QCOMPARE (m.visible (2).mode, QString {"Q65-60C"});                          // shared: LiveCQ's details
-    QCOMPARE (m.visible (2).when, now - 175);                                    // and the later of the two times
+    QCOMPARE (m.visible (2).when, now - 170);                                    // and the later of the two times
     QVERIFY (S::LiveCq == m.visible (2).source);
     QVERIFY (S::PskReporter == m.visible (4).source);                            // PSK Reporter's own, with both chosen
     m.set_sources (true, false);
     QCOMPARE (m.rowCount (), 2);                                                 // the shared one and the PSK Reporter only
-    QCOMPARE (m.visible (0).when, now - 180);
+    QCOMPARE (m.visible (0).when, now - 170);                                    // PSK Reporter's own time for it
     QVERIFY (S::PskReporter == m.visible (0).source);
     QCOMPARE (m.visible (0).snr, -30);
     QCOMPARE (m.visible (0).mode, QString {"Q65"});
@@ -409,11 +409,43 @@ private Q_SLOTS:
     QCOMPARE (m.rowCount (), 4);
     QVERIFY (S::LiveCq == m.visible (3).source);
     QCOMPARE (m.visible (2).snr, -10);
-    QCOMPARE (m.visible (2).when, now - 175);                                    // LiveCQ's time for it
+    QCOMPARE (m.visible (2).when, now - 175);                                    // LiveCQ's own time for it, not the later of the two
     m.set_sources (false, false);
     QCOMPARE (m.rowCount (), 0);
     m.set_sources (true, true);
     QCOMPARE (m.rowCount (), 5);
+  }
+
+  // a LiveCQ spot that matches a PSK Reporter one changes the row in place: same count, no reset
+  void a_matching_report_from_the_other_source_updates_the_row_in_place ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 100, "Q65", 144120999, -30));
+    m.refresh (now);
+    QSignalSpy resets {&m, &QAbstractItemModel::modelReset};
+    QSignalSpy changed {&m, &QAbstractItemModel::dataChanged};
+    QVERIFY (m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 95, "Q65-60B", 144120478, -12)));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (resets.count (), 0);
+    QVERIFY (changed.count () >= 1);
+    QCOMPARE (m.visible (0).snr, -12);
+    QCOMPARE (m.visible (0).mode, QString {"Q65-60B"});
+  }
+
+  // receivers may give 8 or 10 characters of locator
+  void a_ten_character_receiver_locator_is_kept ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_distance_to ([] (QString const& g) {return "FN20xr45ab" == g ? 1234.0 : -1.0;});
+    m.set_my_call ("K1ABC");                                     // our own spots are measured to the receiver
+    m.add_report (spot ("K1ABC", "", "W9IP", "FN20xr45ab", S::PskReporter, now - 100, "Q65"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.visible (0).locator, QString {"FN20xr45ab"});
+    QCOMPARE (m.visible (0).distance, 1234.0);
   }
 
   // a rover's own spots: the distance is to the receiver whichever grid we were in
