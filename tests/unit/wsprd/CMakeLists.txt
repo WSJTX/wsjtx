@@ -48,10 +48,11 @@ add_test (NAME test_wsprd_decode_type2_grid
 add_test (NAME test_wsprd_decode_unencodable_text COMMAND test_wsprd_decode unencodable_text)
 add_test (NAME test_wsprd_decode_calibration_passes COMMAND test_wsprd_decode calibration_passes)
 add_test (NAME test_wsprd_decode_osd_distance COMMAND test_wsprd_decode osd_distance)
+add_test (NAME test_wsprd_decode_osd_pairs COMMAND test_wsprd_decode osd_pairs)
 add_test (NAME test_wsprd_decode_decoder_api COMMAND test_wsprd_decode decoder_api)
 list (APPEND wsprd_decode_tests test_wsprd_decode_unresolved_type3 test_wsprd_decode_type2_grid
   test_wsprd_decode_unencodable_text test_wsprd_decode_calibration_passes
-  test_wsprd_decode_osd_distance test_wsprd_decode_decoder_api)
+  test_wsprd_decode_osd_distance test_wsprd_decode_osd_pairs test_wsprd_decode_decoder_api)
 set_tests_properties (${wsprd_decode_tests} PROPERTIES LABELS "decoder;wsprd" TIMEOUT 120)
 # The thread rows decode 62 periods and run OSD on 8 threads: 30 s and 1 s on
 # an arm64 Mac, 108 s and 7 s on a Windows labs runner. The OSD

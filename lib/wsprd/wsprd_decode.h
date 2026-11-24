@@ -89,10 +89,8 @@ struct wsprd_decode_hooks {
 typedef int (*wsprd_plan_guard)(void (*fn)(void *), void *arg);
 
 /* Owned by the caller: the decoder's workspace and its hash and locator
-   tables, which carry calls from one decode to the next. One decode at a
-   time per process: osdwspr keeps state of its own (fetchit's place in its
-   pattern boxes is each thread's only where the Fortran is built with
-   OpenMP). */
+   tables, which carry calls from one decode to the next. Run one decode
+   at a time per process. The decoder can use OpenMP internally. */
 struct wsprd_context;
 
 void wsprd_decode_options_init(struct wsprd_decode_options *options);

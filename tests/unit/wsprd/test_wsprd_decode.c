@@ -31,6 +31,8 @@
  *     A calibrated search retains a weaker signal for a later pass.
  *   test_wsprd_decode osd_distance
  *     Check the distance and ranking of WSPR codewords after a missed pivot.
+ *   test_wsprd_decode osd_pairs
+ *     Preserve the winning codeword when pair-bucket candidates tie.
  *   test_wsprd_decode decoder_api
  *     wspr_decoder's knowledge import checks, its status codes, no reception
  *     after a failed prepare, and the 12 kHz transform planned and destroyed
@@ -726,6 +728,41 @@ static int row_decoder_api(void)
     return 0;
 }
 
+static int row_osd_pairs(void)
+{
+    static const char signs[] =
+        "1000111011111010101000010000111011000010101100001100100111111110"
+        "0000001001000101101110001001010101100110000110111001101111000100"
+        "1011111010111011110111011110010100";
+    static const char expected[] =
+        "0011100010001001111111110000001001001001001110111010110110101010"
+        "0010111110101010001010001110010101100110010110010001110111011100"
+        "1011011011100111110111011111110000";
+    unsigned char apmask[162] = {0}, cw[162];
+    float received[162], reported;
+    int depth = 5, hard;
+    CHECK(sizeof signs == 163 && sizeof expected == 163, "OSD pair fixture length");
+    for( int i = 0; i < 162; ++i ) {
+        float magnitude = i < 92 ? 0.125f : 100.0f;
+        received[i] = signs[i] == '1' ? magnitude : -magnitude;
+    }
+    int *boxes = malloc(WSPR_OSD_BOX_INTS * sizeof *boxes);
+    CHECK(boxes != NULL, "no memory for pattern boxes");
+    if( !boxes ) return 1;
+    osdwspr_(received, apmask, &depth, cw, &hard, &reported, boxes);
+    free(boxes);
+    double distance = 0;
+    for( int i = 0; i < 162; ++i ) {
+        CHECK(cw[i] == expected[i] - '0', "OSD pair winner differs at symbol %d", i);
+        if( cw[i] != (received[i] >= 0) ) distance += fabsf(received[i]) / 127.0;
+    }
+    /* Equal-cost candidates retain the first winner in FIFO search order. */
+    CHECK(hard == 62 && depth == 5, "OSD pair hard count/depth: %d/%d", hard, depth);
+    CHECK(fabs(reported - distance) <= 163 * FLT_EPSILON * distance,
+          "OSD pair distance: reported %g, actual %g", reported, distance);
+    return 0;
+}
+
 static int row_osd_distance(void)
 {
     enum { symbols = 162, pivot_free_prefix = 98 };
@@ -1048,6 +1085,8 @@ int main(int argc, char **argv)
         rc = row_calibration_passes();
     } else if( argc == 2 && strcmp(argv[1], "osd_distance") == 0 ) {
         rc = row_osd_distance();
+    } else if( argc == 2 && strcmp(argv[1], "osd_pairs") == 0 ) {
+        rc = row_osd_pairs();
     } else if( argc == 2 && strcmp(argv[1], "decoder_api") == 0 ) {
         rc = row_decoder_api();
     } else if( argc == 3 && strcmp(argv[1], "threads") == 0 ) {
@@ -1057,7 +1096,7 @@ int main(int argc, char **argv)
     } else {
         fprintf(stderr, "usage: %s repeat <wav> | hash_roundtrip <wav> <dir> | run_file <wav> <dir>"
                 " | short_name <wav> <dir> | unresolved_type3 | type2_grid <dir>"
-                " | unencodable_text | calibration_passes | osd_distance | decoder_api"
+                " | unencodable_text | calibration_passes | osd_distance | osd_pairs | decoder_api"
                 " | threads <wav> | osd_threads\n", argv[0]);
         return 2;
     }

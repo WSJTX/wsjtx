@@ -52,10 +52,7 @@ typedef void (*wspr_parallel_body)(void *arg, int index, int thread);
 extern int wspr_parallel_threads(int requested);
 /* Returns the number of threads that ran the indices. */
 extern int wspr_parallel_for(int count, int threads, wspr_parallel_body body, void *arg);
-/* lib/wsprd/osdwspr.f90: its fetchit's place is each thread's in the OpenMP
-   build, and its pattern boxes (WSPR_OSD_BOX_INTS) are the caller's. Each
-   call rebuilds the boxes it reads, so its result depends only on its
-   arguments, whichever thread calls it. */
+/* Each OSD call rebuilds the bucket heads in its worker's scratch storage. */
 extern void osdwspr_(float [], unsigned char [], int *, unsigned char [], int *, float *, int []);
 
 /* What one thread decodes a candidate with: the demodulator's cache, the
