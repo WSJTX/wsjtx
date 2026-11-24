@@ -286,6 +286,8 @@ private Q_SLOTS:
     timing.check_every_ms = 600000;
     timing.silent_retry_ms = 700;
     timing.reconnect_every_ms = 600000;                  // once only in this test
+    timing.reconnect_delay_min_ms = 0;
+    timing.reconnect_delay_max_ms = 0;
     w.set_mqtt (fast (feed.port ()), timing);
     QSignalSpy checks {w.mqtt (), &HeardByMqtt::feed_checked};
     w.show ();
@@ -298,9 +300,56 @@ private Q_SLOTS:
     w.tick ();                                           // a reconnection pending from them would be made here
     QVERIFY (w.mqtt ()->subscribed ());                  // a reconnection lets go of the subscription at once
     QCOMPARE (feed.connections (), 2);
+    QVERIFY (!w.reconnect_armed ());
     QVERIFY (w.banner_text ().contains ("silent"));
     w.close ();
     feed.finish ();
+  }
+
+  // A reconnection waits a random time and is dropped if the feed delivers again first, whether
+  // by a spot of our own or by a status check.
+  void a_reconnection_is_cancelled_when_the_feed_delivers_again ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    HeardByWindow::Timing timing;
+    timing.reconnect_delay_min_ms = 600000;               // never reached in this test
+    timing.reconnect_delay_max_ms = 600000;
+    w.set_mqtt (nowhere (), timing);
+    Q_EMIT w.mqtt ()->feed_checked (false);
+    QVERIFY (w.reconnect_armed ());
+    Q_EMIT w.mqtt ()->spot (QJsonObject {}, false);       // a spot of our own
+    QVERIFY (!w.reconnect_armed ());
+    Q_EMIT w.mqtt ()->feed_checked (false);
+    QVERIFY (w.reconnect_armed ());
+    Q_EMIT w.mqtt ()->feed_checked (true);
+    QVERIFY (!w.reconnect_armed ());
+  }
+
+  // A saved call that is not a callsign (a wildcard would match every sender) is never sent.
+  void a_call_that_is_not_a_callsign_opens_no_feed ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    HeardByWindow::Context ctx {"+", "FN42", "FT8", "3cm"};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    w.set_mqtt (nowhere (), {});
+    w.show ();
+    QVERIFY (!w.mqtt ()->running ());
+    QVERIFY (w.status_text ().contains ("not a valid callsign"));
+    ctx.call = "#";
+    w.tick ();
+    QVERIFY (!w.mqtt ()->running ());
+    ctx.call = "K1ABC/P";
+    w.tick ();
+    QVERIFY (w.mqtt ()->running ());                      // a call with a slash is one
+    w.close ();
   }
 
   // Minimizing (a spontaneous hide) does not let go of the feed; closing or hiding does.

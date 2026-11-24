@@ -66,6 +66,10 @@ public:
     // verdict the connection is dropped and made again, at most this often.
     bool reconnect_on_silent {true};
     int reconnect_every_ms {10 * 60 * 1000};
+    // The new connection is made a random time after the verdict (so that stations do not all
+    // reconnect together after a shared outage), and not at all if the feed delivers again first.
+    int reconnect_delay_min_ms {5 * 1000};
+    int reconnect_delay_max_ms {60 * 1000};
     int livecq_every_ms {60 * 1000};        // between two requests to LiveCQ
     int livecq_min_gap_ms {5 * 1000};       // a changed choice asks again, but not sooner
     int width_limit {0};                    // the widest the window is made again (0: the screen's)
@@ -94,6 +98,7 @@ public:
 
   // for tests
   HeardByModel * model () {return &model_;}
+  bool reconnect_armed () const {return reconnect_timer_.isActive ();}      // for tests
   HeardByMqtt * mqtt () {return &mqtt_;}
   LiveCQSpots * livecq () {return &livecq_;}
   void set_source (Source);
@@ -119,6 +124,7 @@ private:
   void update_status ();
   void fit_width ();            // no wider than the columns need
   void stop_feed ();
+  void reconnect_if_still_silent ();
   void apply_tls ();            // the feed's options follow the check box
   void apply_choices ();        // the model follows the call, the band and the source
   void fit_row_height ();
@@ -163,7 +169,7 @@ private:
   qint64 own_ref_ms_ {0};       // last own spot, or when the subscription began
   qint64 last_check_ms_ {-1};
   qint64 last_reconnect_ms_ {-1};
-  bool reconnect_pending_ {false};   // done from tick (), not from inside the feed's signal
+  QTimer reconnect_timer_;           // a reconnection after a "silent" verdict, waiting its random delay
   bool reconnected_ {false};         // shown in the banner
   Feed feed_ {Feed::Unknown};
   QString feed_checked_;        // "HH:mm" UTC of the last check

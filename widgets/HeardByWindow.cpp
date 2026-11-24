@@ -10,6 +10,8 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QSettings>
@@ -26,6 +28,14 @@ namespace
   {
     return QDateTime::currentDateTimeUtc ().toString ("HH:mm");
   }
+}
+
+// Only a callsign goes into the feed's topic: a saved value with a wildcard ("+") would match
+// every sender.
+static bool valid_call (QString const& call)
+{
+  static QRegularExpression const callsign {"^[A-Z0-9]+(/[A-Z0-9]+)*$"};
+  return callsign.match (call.trimmed ().toUpper ()).hasMatch ();
 }
 
 HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
@@ -146,6 +156,8 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
           if (isVisible ()) tick ();
         }
     });
+  reconnect_timer_.setSingleShot (true);
+  connect (&reconnect_timer_, &QTimer::timeout, this, &HeardByWindow::reconnect_if_still_silent);
   connect (&mqtt_, &HeardByMqtt::spot, this, [this] (QJsonObject const& s, bool) {on_spot (s); });
   connect (&mqtt_, &HeardByMqtt::status_changed, this, [this] {
       if (mqtt_.subscribed ()) own_ref_ms_ = clock_.elapsed ();      // a new silence starts now
@@ -190,7 +202,17 @@ void HeardByWindow::stop_feed ()
   mqtt_.stop ();
   feed_ = Feed::Unknown;
   feed_topic_.clear ();
-  reconnect_pending_ = false;
+  reconnect_timer_.stop ();
+}
+
+// The feed was silent when the reconnection was decided; if it delivers again meanwhile, or
+// the connection is gone, nothing is done.
+void HeardByWindow::reconnect_if_still_silent ()
+{
+  if (Feed::Silent != feed_ || !mqtt_.subscribed ()) return;
+  last_reconnect_ms_ = clock_.elapsed ();
+  reconnected_ = true;
+  mqtt_.stop ();                              // started again by the next tick, perhaps on the other server
 }
 
 // One line of text a row.  The style sheet's font is in the table's metrics only once the
@@ -274,6 +296,7 @@ void HeardByWindow::on_spot (QJsonObject const& spot)
   reconnected_ = false;
   feed_checked_ = utc_now_hhmm ();
   mqtt_.cancel_check ();                        // a spot of our own answers it
+  reconnect_timer_.stop ();                     // the feed delivers: no reconnection
 }
 
 void HeardByWindow::feed_checked (bool delivering)
@@ -283,11 +306,17 @@ void HeardByWindow::feed_checked (bool delivering)
   if (delivering)
     {
       reconnected_ = false;
+      reconnect_timer_.stop ();
     }
   else if (timing_.reconnect_on_silent
            && (last_reconnect_ms_ < 0 || clock_.elapsed () - last_reconnect_ms_ >= timing_.reconnect_every_ms))
     {
-      reconnect_pending_ = true;               // perhaps the other server delivers
+      if (!reconnect_timer_.isActive ())       // perhaps the other server delivers
+        {
+          auto const lo = timing_.reconnect_delay_min_ms;
+          auto const span = qMax (0, timing_.reconnect_delay_max_ms - lo);
+          reconnect_timer_.start (lo + int (QRandomGenerator::global ()->bounded (quint32 (span) + 1)));
+        }
     }
   update_status ();
 }
@@ -390,7 +419,6 @@ void HeardByWindow::tick ()
       own_ref_ms_ = clock_.elapsed ();
       last_check_ms_ = -1;
       last_reconnect_ms_ = -1;
-      reconnect_pending_ = false;
       reconnected_ = false;
     }
   if (grid_changed) model_.recompute_distances ();
@@ -418,18 +446,18 @@ void HeardByWindow::tick ()
           update_status ();
           return;
         }
+      if (!valid_call (c.call))
+        {
+          if (mqtt_.running ()) stop_feed ();    // nothing is sent for a call that is not one
+          last_check_ms_ = -1;
+          update_status ();
+          return;
+        }
       auto const topic = HeardByMqtt::topic_for_sender (c.call);
       if (mqtt_.running () && topic != feed_topic_)
         {
           stop_feed ();                  // another call
           last_check_ms_ = -1;
-        }
-      if (reconnect_pending_)
-        {
-          reconnect_pending_ = false;
-          last_reconnect_ms_ = clock_.elapsed ();
-          reconnected_ = true;
-          mqtt_.stop ();                  // started again just below
         }
       if (!mqtt_.running ())
         {
@@ -501,7 +529,11 @@ void HeardByWindow::update_status ()
     {
       auto const spots = 1 == model_.rowCount () ? tr ("1 spot") : tr ("%1 spots").arg (model_.rowCount ());
       text = last_.band.isEmpty () ? tr ("No band in use.") : tr ("%1 of %2 on %3.").arg (spots, last_.call, last_.band);
-      if (uses_psk ())
+      if (uses_psk () && !valid_call (last_.call))
+        {
+          text += tr (" PSK Reporter is not asked: My Call is not a valid callsign.");
+        }
+      else if (uses_psk ())
         {
           text += tr (" Live feed: %1").arg (mqtt_.status () + (mqtt_.encrypted () ? tr (" (encrypted)") : QString {}));
           if (!mqtt_.subscribed () && mqtt_.stats ().failures)
