@@ -21,23 +21,21 @@ class QSettings;
 class QTableView;
 
 //
-// HeardByWindow - spots of our signal, and of the other stations on the band
-// in use, from PSK Reporter and from LiveCQ.
+// HeardByWindow - the stations that reported our signal, from PSK Reporter and
+// LiveCQ, and LiveCQ's spots of other stations on the band in use.
 //
 // Source (LiveCQ, PSK Reporter or both), "only my call" and "only wanted"
-// choose what is listed.  With "only my call" the list is the stations that
-// reported our signal, on every band.  Without it, it is the spots of every
-// station on the band of the main window: LiveCQ gives those for any mode
-// it has; PSK Reporter's feed is read for all senders only while the main
-// window is on Q65 or JT65 at 50 MHz or higher (other modes are too busy),
-// otherwise only our own call is subscribed.  "Wanted" means not worked on
-// the band according to the log and history files, on the days chosen in Active Stations.
+// choose what is listed.  The list is always the band of the main window.
+// "Only my call" is about LiveCQ: checked, the list is the stations that
+// reported our signal; unchecked, LiveCQ also gives the spots of every station.
+// PSK Reporter is always asked for our own call only.  With PSK Reporter as the only source the list is always our
+// own call, "only my call" is not shown, and neither is "only wanted", which
+// is for the other stations (it hides calls already worked on the band,
+// according to the log and history files, on the days chosen in Active Stations).
 // LiveCQ is asked once a minute, only while the window is shown and the main
-// window is at 50 MHz or higher (it has no spots below).  "Only wanted" applies
-// to the other stations' spots, not to the list of who heard us.  One request a
-// minute while the window is shown, and one more when the question changes (the
-// band, or the call with Only my call), asked once livecq_min_gap_ms has passed
-// since the last.
+// window is at 50 MHz or higher (it has no spots below), and one more time when
+// the question changes (the band, or the call with Only my call), once
+// livecq_min_gap_ms has passed since the last.
 //
 // The PSK Reporter part:
 // The reports come over PSK Reporter's live MQTT feed (HeardByMqtt),
@@ -49,8 +47,7 @@ class QTableView;
 // The feed can stop delivering while the connection stays up.  After
 // silent_after_ms without a report of our own a look at the broker's
 // own status topic (HeardByMqtt::check_feed) tells "nobody reports
-// you" from "the feed is silent", shown in a banner; that check is made
-// only on the topic of our own call.
+// you" from "the feed is silent", shown in a banner.
 // Nothing is asked of PSK Reporter unless this window is shown.  Call,
 // grid, mode and band come from the main window through the context
 // callback, once a second.
@@ -132,10 +129,11 @@ private:
   void apply_tls ();            // the feed's options follow the tick box
   void apply_choices ();        // the model follows the boxes
   void fit_row_height ();
-  QString feed_topic_for (Context const&) const;
   void ask_livecq (Context const&);
   bool uses_psk () const {return Source::LiveCq != source_;}
-  bool wanted_applies () const {return only_wanted_ && !only_my_call_;}
+  // PSK Reporter alone shows our own call whatever "Only my call" says
+  bool own_call_only () const {return only_my_call_ || Source::PskReporter == source_;}
+  bool wanted_applies () const {return only_wanted_ && !own_call_only ();}
   bool uses_livecq () const {return Source::PskReporter != source_;}
   void on_spot (QJsonObject const&);
   void feed_checked (bool delivering);
@@ -144,13 +142,13 @@ private:
 
   QSettings * settings_;
   ContextProvider context_;
-  HeardByModel::BandOf band_of_;
   HeardByMqtt mqtt_;
   LiveCQSpots livecq_;
   Timing timing_;
   HeardByModel model_;
   QTableView * table_;
   QHBoxLayout * top_ {nullptr};  // the controls
+  QHBoxLayout * second_ {nullptr};   // mode and band, and "Only my call" and "Only wanted"
   QLabel * banner_;             // is the feed delivering?
   QLabel * status_;
   QLabel * credit_;

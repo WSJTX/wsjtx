@@ -112,7 +112,7 @@ namespace fake_broker
       c.s->write (data);
       c.s->waitForBytesWritten (2000);
     }
-    bool handshake (Conn& c, bool refuse = false, bool skip_suback = false, int refuse_filter = -1)
+    bool handshake (Conn& c, bool refuse = false, bool skip_suback = false)
     {
       Packet p;
       if (!read (c, p) || p.type != 1) return false;
@@ -125,32 +125,13 @@ namespace fake_broker
       send (c, QByteArray {"\x20\x02\x00", 3} + QByteArray (1, refuse ? '\x05' : '\x00'));
       if (refuse) return false;
       if (!read (c, p) || p.type != 8) return false;
-      auto const filters = filters_of (p.body);
       {
+        int const tn = (quint8 (p.body[2]) << 8) | quint8 (p.body[3]);
         QMutexLocker l {&m_};
-        topics_ << filters;
+        topics_ << QString::fromUtf8 (p.body.mid (4, tn));
       }
-      if (!skip_suback)
-        {
-          auto codes = QByteArray (filters.size (), '\x00');
-          if (refuse_filter >= 0 && refuse_filter < codes.size ()) codes[refuse_filter] = '\x80';
-          send (c, QByteArray (1, '\x90') + HeardByMqtt::encode_length (2 + codes.size ()) + p.body.left (2) + codes);
-        }
+      if (!skip_suback) send (c, QByteArray {"\x90\x03", 2} + p.body.left (2) + QByteArray (1, '\x00'));
       return true;
-    }
-    // The topic filters of a SUBSCRIBE body (packet id, then filter + QoS byte, repeated).
-    static QStringList filters_of (QByteArray const& body)
-    {
-      QStringList out;
-      int i = 2;
-      while (i + 2 <= body.size ())
-        {
-          int const tn = (quint8 (body[i]) << 8) | quint8 (body[i + 1]);
-          if (i + 2 + tn + 1 > body.size ()) break;
-          out << QString::fromUtf8 (body.mid (i + 2, tn));
-          i += 2 + tn + 1;
-        }
-      return out;
     }
     static QByteArray publish (QString const& topic, QByteArray const& payload, bool retain = false)
     {
@@ -179,13 +160,13 @@ namespace fake_broker
               else if (p.type == 10) ++unsubscribes_;
               else if (p.type == 8)
                 {
-                  auto const filters = filters_of (p.body);
+                  int const tn = (quint8 (p.body[2]) << 8) | quint8 (p.body[3]);
+                  auto const topic = QString::fromUtf8 (p.body.mid (4, tn));
                   {
                     QMutexLocker l {&m_};
-                    topics_ << filters;
+                    topics_ << topic;
                   }
-                  for (auto const& topic : filters)
-                    if (on_subscribe) on_subscribe (c, topic);
+                  if (on_subscribe) on_subscribe (c, topic);
                 }
             }
           else if (c.s->state () != QAbstractSocket::ConnectedState) break;

@@ -6462,7 +6462,7 @@ QPushButton[state=&quot;ok&quot;] {
     <string>Heard by</string>
    </property>
    <property name="toolTip">
-    <string>Spots of your signal and of the band in use, from LiveCQ and PSK Reporter</string>
+    <string>Spots of your signal (LiveCQ and PSK Reporter) and of the band in use (LiveCQ)</string>
    </property>
   </action>
   <action name="actionQSY_Monitor">

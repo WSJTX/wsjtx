@@ -35,7 +35,6 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   : QWidget {parent}
   , settings_ {settings}
   , context_ {std::move (context)}
-  , band_of_ {band_of}
   , table_ {new QTableView}
   , banner_ {new QLabel}
   , status_ {new QLabel}
@@ -71,8 +70,9 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   // The window may be narrowed until only the first columns show (the
   // table then scrolls), so no label sets a minimum width.
   // (a minimum width of 0 would mean "not set"; Ignored really drops the hint)
-  for (auto * label : {in_use_, status_}) label->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
-  in_use_->setAlignment (Qt::AlignRight | Qt::AlignVCenter);
+  status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+  in_use_->setMinimumWidth (1);               // may be squeezed, like the boxes beside it
+  in_use_->setAlignment (Qt::AlignLeft | Qt::AlignVCenter);
   status_->setWordWrap (true);
 
   auto * bottom = new QHBoxLayout;
@@ -87,12 +87,13 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   source_box_->addItem (tr ("LiveCQ"), int (Source::LiveCq));
   source_box_->addItem (tr ("PSK Reporter"), int (Source::PskReporter));
   source_box_->setToolTip (tr ("Where the spots come from.  A spot that both report is listed once."));
-  my_call_box_->setToolTip (tr ("Only the stations that reported your own signal, on every band.  "
-                                "Unchecked: the spots of all stations on the band of the main window.  "
-                                "PSK Reporter's spots of other stations are read only for Q65 and JT65 on 50 MHz and up."));
+  my_call_box_->setToolTip (tr ("LiveCQ: only the spots of your own call.  "
+                                "Unchecked: the spots of all stations.  "
+                                "The list is always the band of the main window, "
+                                "and PSK Reporter's spots are always those of your own call."));
   wanted_box_->setToolTip (tr ("Only calls not worked on this band, according to your log and history files, "
                                "on the days chosen in Active Stations if its \"On days\" box (Q65 view) is checked.  "
-                               "Not available while \"Only my call\" is checked."));
+                               "Shown while \"Only my call\" is unchecked."));
   // the window may be narrowed until only the first columns show: these keep
   // their natural width but may be squeezed (a minimum of 0 would mean "not set")
   for (QWidget * w : {static_cast<QWidget *> (tls_box_), static_cast<QWidget *> (source_box_),
@@ -104,11 +105,16 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   top->addWidget (tls_box_);
   top->addWidget (new QLabel {tr ("Source:")});
   top->addWidget (source_box_);
-  top->addWidget (my_call_box_);
-  top->addWidget (wanted_box_);
-  top->addWidget (in_use_, 1);
+  top->addStretch (1);
+  auto * second = new QHBoxLayout;             // what the main window uses, and the choices for the list
+  second_ = second;
+  second->addWidget (in_use_);
+  second->addWidget (my_call_box_);
+  second->addWidget (wanted_box_);
+  second->addStretch (1);
   auto * layout = new QVBoxLayout {this};
   layout->addLayout (top);
+  layout->addLayout (second);
   layout->addWidget (banner_);
   layout->addWidget (table_);
   layout->addLayout (bottom);
@@ -220,6 +226,7 @@ void HeardByWindow::set_source (Source s)
   QSignalBlocker block {source_box_};
   source_box_->setCurrentIndex (source_box_->findData (int (s)));
   livecq_key_.clear ();                         // ask again, the new choice counts now
+  livecq_text_.clear ();
   apply_choices ();
   if (isVisible ()) tick ();
 }
@@ -244,30 +251,20 @@ void HeardByWindow::set_only_wanted (bool on)
 void HeardByWindow::apply_choices ()
 {
   model_.set_my_call (last_.call);
-  model_.set_only_sender (only_my_call_ ? last_.call : QString {});
-  model_.set_filter ({}, only_my_call_ ? QString {} : last_.band);
+  model_.set_only_sender (own_call_only () ? last_.call : QString {});
+  model_.set_filter ({}, last_.band);                   // the list is always the band in use
   model_.set_sources (uses_psk (), uses_livecq ());
   if (wanted_applies () != wanted_applied_)
     {
       wanted_applied_ = wanted_applies ();
       model_.set_only_wanted (wanted_applied_ ? wanted_ : HeardByModel::Wanted {});
     }
-  wanted_box_->setEnabled (!only_my_call_);
+  // PSK Reporter alone is always our own call, so there is nothing to choose
+  my_call_box_->setVisible (Source::PskReporter != source_);
+  wanted_box_->setVisible (!own_call_only ());
   // who heard us is what that list is about: the call and grid are always ours
-  table_->setColumnHidden (HeardByModel::Sender, only_my_call_);
-  table_->setColumnHidden (HeardByModel::SenderGrid, only_my_call_);
-}
-
-// Other stations' spots from PSK Reporter: only the modes that have little traffic
-// and only 50 MHz and up; anything else keeps to our own call.
-QString HeardByWindow::feed_topic_for (Context const& c) const
-{
-  if (!only_my_call_)
-    {
-      auto const mode = HeardByModel::base_mode (c.mode);
-      if (("Q65" == mode || "JT65" == mode) && c.dial_hz >= 50000000) return HeardByMqtt::topic_for_mode (mode, HeardByMqtt::bands ().contains (c.band) ? c.band : QString {});
-    }
-  return HeardByMqtt::topic_for_sender (c.call);
+  table_->setColumnHidden (HeardByModel::Sender, own_call_only ());
+  table_->setColumnHidden (HeardByModel::SenderGrid, own_call_only ());
 }
 
 void HeardByWindow::ask_livecq (Context const& c)
@@ -304,13 +301,7 @@ void HeardByWindow::ask_livecq (Context const& c)
 
 void HeardByWindow::on_spot (QJsonObject const& spot)
 {
-  auto const report = HeardByMqtt::report (spot);
-  // the feed of one mode may carry every band: keep the band in use, so that another
-  // band's spots do not push its rows out
-  // (a spot with no sender cannot be told from ours there)
-  if (feed_topic_ == HeardByMqtt::topic_for_sender (last_.call)
-      || (!report.sender.isEmpty () && (!band_of_ || band_of_ (report.frequency) == last_.band)))
-    model_.add_report (report);
+  model_.add_report (HeardByMqtt::report (spot));
   own_ref_ms_ = clock_.elapsed ();
   feed_ = Feed::Alive;
   reconnected_ = false;
@@ -432,7 +423,7 @@ void HeardByWindow::tick ()
     }
   if (grid_changed) model_.recompute_distances ();
   apply_choices ();
-  in_use_->setText (tr ("WSJT-X: %1 on %2")
+  in_use_->setText (tr ("%1 on %2")
                     .arg (c.mode.isEmpty () ? tr ("no mode") : c.mode,
                           c.band.isEmpty () ? tr ("no band") : c.band));
   model_.refresh ();
@@ -443,13 +434,14 @@ void HeardByWindow::tick ()
       if (!uses_psk ())
         {
           if (mqtt_.running ()) stop_feed ();
+          last_check_ms_ = -1;
           update_status ();
           return;
         }
-      auto const topic = feed_topic_for (c);
+      auto const topic = HeardByMqtt::topic_for_sender (c.call);
       if (mqtt_.running () && topic != feed_topic_)
         {
-          stop_feed ();                  // another band or mode, or "only my call" changed
+          stop_feed ();                  // another call
           last_check_ms_ = -1;
         }
       if (reconnect_pending_)
@@ -467,7 +459,7 @@ void HeardByWindow::tick ()
         }
       // our own subscription has been quiet for a while: is it the feed or us?
       auto const t = clock_.elapsed ();
-      if (mqtt_.subscribed () && !mqtt_.checking () && feed_topic_ == HeardByMqtt::topic_for_sender (c.call)
+      if (mqtt_.subscribed () && !mqtt_.checking ()
           && (Feed::Silent == feed_ || t - own_ref_ms_ >= timing_.silent_after_ms)
           && (last_check_ms_ < 0
               || t - last_check_ms_ >= (Feed::Silent == feed_ ? timing_.silent_retry_ms
@@ -488,7 +480,9 @@ void HeardByWindow::fit_width ()
   auto const table = table_->horizontalHeader ()->length () + 2 * table_->frameWidth ()
     + style ()->pixelMetric (QStyle::PM_ScrollBarExtent);        // room for the vertical bar
   // (but not narrower than the controls above it)
-  auto const cap = qMax (table, top_ ? top_->sizeHint ().width () : 0) + margins.left () + margins.right ();
+  if (top_) top_->invalidate ();
+  if (second_) second_->invalidate ();
+  auto const cap = qMax (table, qMax (top_ ? top_->sizeHint ().width () : 0, second_ ? second_->sizeHint ().width () : 0)) + margins.left () + margins.right ();
   // The cap follows the columns (the ones for other stations' calls come and go, and rows
   // arrive after the window is made), so the window goes back to the width it had when the
   // cap allows it again.
@@ -526,20 +520,18 @@ void HeardByWindow::update_status ()
     }
   else
     {
-      if (only_my_call_)
-        text = 1 == model_.rowCount () ? tr ("1 spot of %1.").arg (last_.call)
-                                       : tr ("%1 spots of %2.").arg (model_.rowCount ()).arg (last_.call);
-      else
-        text = 1 == model_.rowCount () ? tr ("1 spot on %1.").arg (last_.band.isEmpty () ? tr ("no band") : last_.band)
-                                       : tr ("%1 spots on %2.").arg (model_.rowCount ()).arg (last_.band.isEmpty () ? tr ("no band") : last_.band);
+      auto const band = last_.band.isEmpty () ? tr ("no band") : last_.band;
+      auto const spots = 1 == model_.rowCount () ? tr ("1 spot") : tr ("%1 spots").arg (model_.rowCount ());
+      text = own_call_only () ? tr ("%1 of %2 on %3.").arg (spots, last_.call, band)
+                              : tr ("%1 on %2.").arg (spots, band);
       if (uses_psk ())
         {
           text += tr (" Live feed: %1").arg (mqtt_.status () + (mqtt_.encrypted () ? tr (" (encrypted)") : QString {}));
           if (!mqtt_.subscribed () && mqtt_.stats ().failures)
             text += 1 == mqtt_.stats ().failures ? tr (" (1 failed connection)")
                                                  : tr (" (%1 failed connections)").arg (mqtt_.stats ().failures);
-          if (!only_my_call_ && feed_topic_ == HeardByMqtt::topic_for_sender (last_.call))
-            text += tr (" PSK Reporter spots of other stations: Q65 and JT65 on 50 MHz and up only.");
+          if (!own_call_only ())
+            text += tr (" PSK Reporter: spots of %1 only.").arg (last_.call);
         }
     }
   status_->setText (text);
@@ -563,8 +555,7 @@ void HeardByWindow::update_status ()
         {
           banner = tr ("Nothing for %1 for a while - checking whether the feed delivers at all...").arg (last_.call);
         }
-      else if (Feed::Alive == feed_ && feed_topic_ == HeardByMqtt::topic_for_sender (last_.call)
-               && t - own_ref_ms_ >= timing_.silent_after_ms)
+      else if (Feed::Alive == feed_ && t - own_ref_ms_ >= timing_.silent_after_ms)
         {
           banner = tr ("The feed is delivering (checked %1 UTC); no new reports of %2.").arg (feed_checked_, last_.call);
         }
