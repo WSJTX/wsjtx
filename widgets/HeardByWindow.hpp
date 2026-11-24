@@ -27,9 +27,9 @@ class QTableView;
 // Source (LiveCQ, PSK Reporter or both) chooses what is listed.  The list is
 // always our own call, on the band of the main window.
 // LiveCQ is asked once a minute, only while the window is shown and the main
-// window is at 50 MHz or higher (it has no spots below), and one more time when
-// the call changes.  Choosing LiveCQ again after PSK Reporter alone asks once livecq_min_gap_ms
-// has passed since the last request.
+// window is at 50 MHz or higher (it has no spots below).  A changed call, and showing the
+// window again, ask at once; choosing LiveCQ again after PSK Reporter alone, or coming back
+// from a band below 50 MHz, asks once livecq_min_gap_ms has passed since the last request.
 //
 // The PSK Reporter part:
 // The reports come over PSK Reporter's live MQTT feed (HeardByMqtt),
@@ -41,7 +41,8 @@ class QTableView;
 // The feed can stop delivering while the connection stays up.  After
 // silent_after_ms without a report of our own a look at the broker's
 // own status topic (HeardByMqtt::check_feed) tells "nobody reports
-// you" from "the feed is silent", shown in a banner.
+// you" from "the feed is silent", shown in a banner.  Only our own
+// call's spots are ever subscribed to.
 // Nothing is asked of PSK Reporter unless this window is shown.  Call,
 // grid, mode and band come from the main window through the context
 // callback, once a second.

@@ -359,6 +359,7 @@ void HeardByWindow::tick ()
       livecq_.abort ();                           // a reply for the old call must not arrive
       livecq_key_.clear ();
       livecq_asked_ms_ = -1;
+      livecq_text_.clear ();
       model_.clear ();
       stop_feed ();
       own_ref_ms_ = clock_.elapsed ();

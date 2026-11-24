@@ -119,7 +119,7 @@ position between runs.
 Every spot has a row of its own, newest first, up to the newest 200. A row shows the time of
 the spot (*UTC*, and its age in *Ago*), the receiver's call (*Heard by*) and
 locator (*Rx grid*), the *Band* and *MHz* the receiver reports (some
-receivers use a different dial setting from yours), the *Mode*, the *dB*,
+receivers use a different dial setting from yours; a spot is listed under the band of the frequency it reports), the *Mode*, the *dB*,
 the distance in *km* and true *Brg* (great-circle bearing) from your grid
 to the receiver, and the
 service that reported it (*Source*; LiveCQ when both did). With *Source* set to one service

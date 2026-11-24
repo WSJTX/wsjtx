@@ -1,5 +1,5 @@
 // Tests for HeardByWindow: nothing is asked until it is shown, then the
-// reports of the call in use arrive over the live feed and are all shown.
+// reports of the call in use arrive over the live feed and are listed.
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHeaderView>
@@ -335,9 +335,9 @@ private Q_SLOTS:
     feed.finish ();
   }
 
-  // The source decides whether LiveCQ is asked (always for our call, every band); PSK Reporter is asked
-  // for our own call whatever it says.
-  void the_source_chooses_whether_livecq_is_asked_and_never_the_feed ()
+  // The source decides whether LiveCQ is asked (always for our call, every band) and whether the
+  // PSK Reporter feed runs.
+  void the_source_chooses_whether_livecq_is_asked_and_the_feed_runs ()
   {
     auto const when = QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-dd HH:mm:ss");
     LiveCQFakeServer livecq {QString {"[{\"skedfreq\":\"144.120\",\"rxfreq\":478,\"dB\":-13,\"callsign\":\"VE3WY\","
@@ -418,7 +418,7 @@ private Q_SLOTS:
     w.tick ();
     QTRY_VERIFY (!w.livecq ()->busy ());
     w.tick ();
-    QVERIFY (!w.livecq ()->busy ());                                            // no request (the 50 MHz rule itself: livecq_changes_are_paced...)
+    QVERIFY (!w.livecq ()->busy ());                                            // no request (the 50 MHz rule itself: livecq_changes_are_paced_and_a_dropped_question_is_asked_again)
     w.close ();
     QCOMPARE (shown.count (), 2);
     QVERIFY (!shown.at (1).at (0).toBool ());
@@ -650,6 +650,14 @@ private Q_SLOTS:
     w.set_mqtt (nowhere (), timing);
     w.tick ();
     QVERIFY (w.livecq ()->busy ());                        // asked again
+    QTRY_VERIFY (!w.livecq ()->busy ());
+
+    timing.livecq_min_gap_ms = 600000;
+    w.set_mqtt (nowhere (), timing);
+    ctx.call = "W9XYZ";                                    // a changed call is asked at once, whatever the gap
+    w.tick ();
+    QVERIFY (w.livecq ()->busy ());
+    QTRY_VERIFY (livecq.request ().contains ("callsignName=W9XYZ"));
     w.close ();
   }
 
