@@ -210,6 +210,11 @@ void HeardByWindow::stop_feed ()
 void HeardByWindow::reconnect_if_still_silent ()
 {
   if (Feed::Silent != feed_ || !mqtt_.subscribed ()) return;
+  if (mqtt_.checking ())                      // its answer may be that the feed delivers: wait for it
+    {
+      reconnect_timer_.start (qMax (1000, timing_.reconnect_delay_min_ms));
+      return;
+    }
   last_reconnect_ms_ = clock_.elapsed ();
   reconnected_ = true;
   mqtt_.stop ();                              // started again by the next tick, perhaps on the other server
@@ -399,8 +404,10 @@ void HeardByWindow::tick ()
   auto const c = context_ ();
   auto const grid_changed = c.grid != last_.grid;
   auto const call_changed = c.call != last_.call;
-  auto const band_changed = c.band != last_.band;
+  // a moment outside every band does not clear the list; another band does
+  auto const band_changed = !c.band.isEmpty () && c.band != held_band_;
   last_ = c;
+  if (band_changed || call_changed) held_band_ = c.band;
   if (band_changed && !call_changed)
     {
       livecq_.abort ();                           // a reply for the band left must not arrive
@@ -430,6 +437,16 @@ void HeardByWindow::tick ()
   fit_width ();
   if (isVisible () && !c.call.trimmed ().isEmpty ())
     {
+      if (!valid_call (c.call))
+        {
+          livecq_.abort ();                      // nothing is sent for a call that is not one
+          livecq_key_.clear ();
+          livecq_text_ = tr ("My Call is not a valid callsign");
+          if (mqtt_.running ()) stop_feed ();
+          last_check_ms_ = -1;
+          update_status ();
+          return;
+        }
       if (uses_livecq ())
         {
           ask_livecq (c);
@@ -442,13 +459,6 @@ void HeardByWindow::tick ()
       if (!uses_psk ())
         {
           if (mqtt_.running ()) stop_feed ();
-          last_check_ms_ = -1;
-          update_status ();
-          return;
-        }
-      if (!valid_call (c.call))
-        {
-          if (mqtt_.running ()) stop_feed ();    // nothing is sent for a call that is not one
           last_check_ms_ = -1;
           update_status ();
           return;

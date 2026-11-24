@@ -29,15 +29,16 @@ class QTableView;
 // change of band starts the list again and spots of other bands are dropped.
 // LiveCQ is asked once a minute, only while the window is shown and the main
 // window is at 50 MHz or higher (it has no spots below).  A changed call, and showing the
-// window again, ask at once; choosing LiveCQ again after PSK Reporter alone, or coming back
-// from a band below 50 MHz, asks once livecq_min_gap_ms has passed since the last request.
+// window again, ask at once; a change of band (the list starts again), choosing LiveCQ again
+// after PSK Reporter alone, or coming back from a band below 50 MHz, asks once livecq_min_gap_ms
+// has passed since the last request.  The list is not cleared while the rig is outside every band.
 //
 // The PSK Reporter part:
 // The reports come over PSK Reporter's live MQTT feed (HeardByMqtt),
 // within a few minutes of being heard.  PSK Reporter's query endpoint
 // is not used: with this many WSJT-X stations it would be a real load.
 // So the list starts empty and fills as reports arrive; it is kept
-// while WSJT-X runs, also when the window is closed and opened again.
+// while WSJT-X runs on the same band and call, also when the window is closed and opened again.
 //
 // The feed can stop delivering while the connection stays up.  After
 // silent_after_ms without a report of our own a look at the broker's
@@ -98,7 +99,7 @@ public:
 
   // for tests
   HeardByModel * model () {return &model_;}
-  bool reconnect_armed () const {return reconnect_timer_.isActive ();}      // for tests
+  bool reconnect_armed () const {return reconnect_timer_.isActive ();}
   HeardByMqtt * mqtt () {return &mqtt_;}
   LiveCQSpots * livecq () {return &livecq_;}
   void set_source (Source);
@@ -144,6 +145,7 @@ private:
   Timing timing_;
   HeardByModel model_;
   HeardByModel::BandOf band_of_;
+  QString held_band_;           // the band of the spots held
   QTableView * table_;
   QHBoxLayout * top_ {nullptr};  // the controls
   QHBoxLayout * second_ {nullptr};   // mode and band

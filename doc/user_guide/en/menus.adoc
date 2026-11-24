@@ -100,7 +100,7 @@ only while the window is shown (a minimized window still counts as shown).
 *Source* chooses LiveCQ, PSK Reporter or both; a spot that both report
 is listed once, with LiveCQ's dB, mode and MHz and the later of
 the two times. The spots are those of your own call (*My Call* in
-*Settings | General*), and the list shows only the band that _WSJT-X_ is
+*Settings | General*; if it is not a valid callsign nothing is asked), and the list shows only the band that _WSJT-X_ is
 using (the list is empty while _WSJT-X_ is on a frequency outside every band). When you change band the list starts again with the spots of the new band; spots of other bands are not kept. By default *Source* is both
 services.
 
@@ -112,14 +112,14 @@ with its version, processor type and kernel version, and sees your IP
 address. PSK Reporter is asked for reports of your own call only. Its
 reports reach its feed a few minutes after the signal was heard, so with
 PSK Reporter alone the list starts empty and fills as they arrive. It is
-kept while _WSJT-X_ runs, also when you close and reopen the window, and
-starts again if you change your callsign. The window keeps its size and
+kept while _WSJT-X_ runs on the same band, also when you close and reopen the window, and
+starts again if you change your callsign or band. The window keeps its size and
 position between runs.
 
 Every spot has a row of its own, newest first, up to the newest 200. A row shows the time of
 the spot (*UTC*, and its age in *Ago*), the receiver's call (*Heard by*) and
 locator (*Rx grid*), the *Band* and *MHz* the receiver reports (some
-receivers use a different dial setting from yours; a spot is listed under the band of the frequency it reports), the *Mode*, the *dB*,
+receivers use a different dial setting from yours; a spot whose frequency is in another band than the one in use is not kept), the *Mode*, the *dB*,
 the distance in *km* and true *Brg* (great-circle bearing) from your grid
 to the receiver, and the
 service that reported it (*Source*; LiveCQ when both did). With *Source* set to one service
@@ -139,7 +139,8 @@ made, _WSJT-X_ does *not* fall back to a plain one. Unchecking
 Occasionally PSK Reporter's feed stops delivering while the connection
 stays up. After five minutes without a report of your own, _WSJT-X_
 looks at the broker's own status and says in red if the feed
-is silent, and then tries a new connection, which may reach the other of
+is silent, and then tries a new connection after a random wait of 5 to
+60 seconds (dropped if the feed delivers again meanwhile), which may reach the other of
 the two servers behind the public name. If the banner says the feed is
 delivering, nobody has reported you recently.
 

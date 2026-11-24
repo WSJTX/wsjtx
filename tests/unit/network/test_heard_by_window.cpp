@@ -297,7 +297,7 @@ private Q_SLOTS:
     QTRY_VERIFY_WITH_TIMEOUT (w.banner_text ().contains ("Reconnected"), 8000);
     auto const before = checks.count ();
     QTRY_VERIFY_WITH_TIMEOUT (checks.count () >= before + 2, 8000);   // two more silent verdicts after the reconnection
-    w.tick ();                                           // a reconnection pending from them would be made here
+    w.tick ();                                           // nothing more is due: the reconnection was made once
     QVERIFY (w.mqtt ()->subscribed ());                  // a reconnection lets go of the subscription at once
     QCOMPARE (feed.connections (), 2);
     QVERIFY (!w.reconnect_armed ());
@@ -343,6 +343,7 @@ private Q_SLOTS:
     w.show ();
     QVERIFY (!w.mqtt ()->running ());
     QVERIFY (w.status_text ().contains ("not a valid callsign"));
+    QVERIFY (!w.livecq ()->busy ());                       // nothing goes to LiveCQ either
     ctx.call = "#";
     w.tick ();
     QVERIFY (!w.mqtt ()->running ());
@@ -386,7 +387,7 @@ private Q_SLOTS:
     feed.finish ();
   }
 
-  // The source decides whether LiveCQ is asked (always for our call, every band) and whether the
+  // The source decides whether LiveCQ is asked (always for our call, the band in use) and whether the
   // PSK Reporter feed runs.
   void the_source_chooses_whether_livecq_is_asked_and_the_feed_runs ()
   {
@@ -428,7 +429,7 @@ private Q_SLOTS:
     QVERIFY (w.mqtt ()->running ());
     QVERIFY (!w.livecq ()->busy ());
 
-    // LiveCQ only: no feed; our call, every band
+    // LiveCQ only: no feed; our call, the band in use
     QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
     w.set_source (HeardByWindow::Source::LiveCq);
     QVERIFY (!w.mqtt ()->running ());
@@ -638,8 +639,7 @@ private Q_SLOTS:
     QCOMPARE (w.width (), wide);
   }
 
-  // The list is the band in use even for our own spots; those of another band are kept
-  // and show when the main window moves to that band.
+  // The list is the band in use even for our own spots; those of another band are not kept.
   void psk_reporter_spots_of_another_band_are_not_kept ()
   {
     using namespace fake_broker;
@@ -743,6 +743,32 @@ private Q_SLOTS:
     QVERIFY (livecq.request ().contains (QString {"bandSum=%1&"}.arg (LiveCQSpots::band_sum_for (432065000))));
     QCOMPARE (w.model ()->all_groups (), 1);                                    // only the 70 cm spot of that reply
     w.close ();
+  }
+
+  // A moment outside every band (tuning across, a transient reading) keeps the list; another band clears it.
+  void a_moment_outside_every_band_keeps_the_list ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    w.set_mqtt (nowhere (), {});
+    auto const now = QDateTime::currentSecsSinceEpoch ();
+    w.tick ();
+    w.model ()->add_report (report ("DK3RW", "JO40PS", "FT8", 10489541745ULL, 4, now - 120));
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 1);
+    ctx.band = "";
+    w.tick ();
+    QCOMPARE (w.model ()->all_groups (), 1);               // kept
+    ctx.band = "3cm";
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 1);                 // and listed again
+    ctx.band = "20m";
+    w.tick ();
+    QCOMPARE (w.model ()->all_groups (), 0);               // another band: cleared
   }
 
   // The feed is encrypted unless the user unticks the box, and the choice is saved.
