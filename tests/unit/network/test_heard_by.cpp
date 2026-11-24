@@ -492,7 +492,7 @@ private Q_SLOTS:
     QCOMPARE (m.rowCount (), HeardByModel::max_shown + 100);
   }
 
-  void the_list_can_be_limited_to_one_sender_and_to_wanted_calls ()
+  void the_list_can_be_limited_to_one_sender ()
   {
     HeardByModel m;
     m.set_band_of (band_of);
@@ -507,16 +507,6 @@ private Q_SLOTS:
     m.set_only_sender (" k1abc ");
     QCOMPARE (m.rowCount (), 2);
     m.set_only_sender ({});
-    QCOMPARE (m.rowCount (), 4);
-    // wanted: the predicate gets the call and the band of the group
-    QStringList asked;
-    m.set_only_wanted ([&asked] (QString const& call, QString const& band) {
-        asked << call + "@" + band;
-        return call == "VE3WY";
-      });
-    QCOMPARE (m.rowCount (), 3);                                                 // VE3WY twice and the one with no sender
-    QVERIFY (asked.contains ("K1ABC@2m"));
-    m.set_only_wanted ({});
     QCOMPARE (m.rowCount (), 4);
     // band filter: another band is hidden
     m.set_filter ({}, QString {"70cm"});
@@ -544,7 +534,7 @@ private Q_SLOTS:
     QCOMPARE (HeardByModel::base_mode ("Q65"), QString {"Q65"});
   }
 
-  // set up as the window does for "Only my call": an own spot that both services report is one row
+  // set up as the window does: an own spot that both services report is one row
   void our_own_spot_from_both_services_is_one_row_with_the_distance_to_the_receiver ()
   {
     HeardByModel m;

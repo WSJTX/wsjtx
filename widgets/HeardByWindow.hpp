@@ -22,20 +22,13 @@ class QTableView;
 
 //
 // HeardByWindow - the stations that reported our signal, from PSK Reporter and
-// LiveCQ, and LiveCQ's spots of other stations on the band in use.
+// LiveCQ.
 //
-// Source (LiveCQ, PSK Reporter or both), "only my call" and "only wanted"
-// choose what is listed.  The list is always the band of the main window.
-// "Only my call" is about LiveCQ: checked, the list is the stations that
-// reported our signal; unchecked, LiveCQ also gives the spots of every station.
-// PSK Reporter is always asked for our own call only.  With PSK Reporter as the only source the list is always our
-// own call, "only my call" is not shown, and neither is "only wanted", which
-// is for the other stations (it hides calls already worked on the band,
-// according to the log and history files, on the days chosen in Active Stations).
+// Source (LiveCQ, PSK Reporter or both) chooses what is listed.  The list is
+// always our own call, on the band of the main window.
 // LiveCQ is asked once a minute, only while the window is shown and the main
 // window is at 50 MHz or higher (it has no spots below), and one more time when
-// the question changes (the band, or the call with Only my call), once
-// livecq_min_gap_ms has passed since the last.
+// the call changes, once livecq_min_gap_ms has passed since the last.
 //
 // The PSK Reporter part:
 // The reports come over PSK Reporter's live MQTT feed (HeardByMqtt),
@@ -94,7 +87,6 @@ public:
   ~HeardByWindow () override;
 
   void change_font (QFont const&);
-  void set_wanted (HeardByModel::Wanted);
   void set_user_agent (QByteArray const& agent) {livecq_.set_user_agent (agent);}
 
   // the boxes' choices, and for tests
@@ -102,8 +94,6 @@ public:
   HeardByMqtt * mqtt () {return &mqtt_;}
   LiveCQSpots * livecq () {return &livecq_;}
   void set_source (Source);
-  void set_only_my_call (bool);
-  void set_only_wanted (bool);
   QString feed_topic () const {return feed_topic_;}
   void set_mqtt (HeardByMqtt::Options const& feed, Timing const&);
   QString status_text () const;
@@ -131,9 +121,6 @@ private:
   void fit_row_height ();
   void ask_livecq (Context const&);
   bool uses_psk () const {return Source::LiveCq != source_;}
-  // PSK Reporter alone shows our own call whatever "Only my call" says
-  bool own_call_only () const {return only_my_call_ || Source::PskReporter == source_;}
-  bool wanted_applies () const {return only_wanted_ && !own_call_only ();}
   bool uses_livecq () const {return Source::PskReporter != source_;}
   void on_spot (QJsonObject const&);
   void feed_checked (bool delivering);
@@ -148,25 +135,19 @@ private:
   HeardByModel model_;
   QTableView * table_;
   QHBoxLayout * top_ {nullptr};  // the controls
-  QHBoxLayout * second_ {nullptr};   // mode and band, and "Only my call" and "Only wanted"
+  QHBoxLayout * second_ {nullptr};   // mode and band
   QLabel * banner_;             // is the feed delivering?
   QLabel * status_;
   QLabel * credit_;
   QLabel * in_use_;             // mode and band read from the main window
   QCheckBox * tls_box_;         // "Encrypted (TLS)", saved, on unless unchecked
   QComboBox * source_box_;
-  QCheckBox * my_call_box_;
-  QCheckBox * wanted_box_;
   QLabel * livecq_status_;
-  HeardByModel::Wanted wanted_;
   Source source_ {Source::Both};
-  bool only_my_call_ {true};
-  bool only_wanted_ {false};
   QString feed_topic_;          // what the feed is subscribed to
   int user_width_ {0};          // the width the user (or the saved window) has, kept while the
                                 // columns, and so the cap fit_width () sets, change
   bool fitting_ {false};        // fit_width () is resizing the window
-  bool wanted_applied_ {false}; // what the model was last told
   QString livecq_key_;          // the last question asked
   qint64 livecq_asked_ms_ {-1};
   QString livecq_text_;

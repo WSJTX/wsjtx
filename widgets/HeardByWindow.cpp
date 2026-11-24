@@ -42,8 +42,6 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   , in_use_ {new QLabel}
   , tls_box_ {new QCheckBox {tr ("Encrypted (TLS)")}}
   , source_box_ {new QComboBox}
-  , my_call_box_ {new QCheckBox {tr ("Only my call")}}
-  , wanted_box_ {new QCheckBox {tr ("Only wanted")}}
   , livecq_status_ {new QLabel}
 {
   clock_.start ();
@@ -81,23 +79,13 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   tls_box_->setToolTip (tr ("Connect to PSK Reporter's feed over TLS (port 1884), checking its certificate. "
                             "If the encrypted connection cannot be made it is NOT replaced by a plain one."));
   tls_box_->setObjectName ("tls");
-  my_call_box_->setObjectName ("mycall");
-  wanted_box_->setObjectName ("wanted");
   source_box_->addItem (tr ("LiveCQ + PSK Reporter"), int (Source::Both));
   source_box_->addItem (tr ("LiveCQ"), int (Source::LiveCq));
   source_box_->addItem (tr ("PSK Reporter"), int (Source::PskReporter));
   source_box_->setToolTip (tr ("Where the spots come from.  A spot that both report is listed once."));
-  my_call_box_->setToolTip (tr ("LiveCQ: only the spots of your own call.  "
-                                "Unchecked: the spots of all stations.  "
-                                "The list is always the band of the main window, "
-                                "and PSK Reporter's spots are always those of your own call."));
-  wanted_box_->setToolTip (tr ("Only calls not worked on this band, according to your log and history files, "
-                               "on the days chosen in Active Stations if its \"On days\" box (Q65 view) is checked.  "
-                               "Shown while \"Only my call\" is unchecked."));
   // the window may be narrowed until only the first columns show: these keep
   // their natural width but may be squeezed (a minimum of 0 would mean "not set")
-  for (QWidget * w : {static_cast<QWidget *> (tls_box_), static_cast<QWidget *> (source_box_),
-                      static_cast<QWidget *> (my_call_box_), static_cast<QWidget *> (wanted_box_)})
+  for (QWidget * w : {static_cast<QWidget *> (tls_box_), static_cast<QWidget *> (source_box_)})
     w->setMinimumWidth (1);
   livecq_status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
   auto * top = new QHBoxLayout;
@@ -106,11 +94,9 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   top->addWidget (new QLabel {tr ("Source:")});
   top->addWidget (source_box_);
   top->addStretch (1);
-  auto * second = new QHBoxLayout;             // what the main window uses, and the choices for the list
+  auto * second = new QHBoxLayout;             // what the main window uses
   second_ = second;
   second->addWidget (in_use_);
-  second->addWidget (my_call_box_);
-  second->addWidget (wanted_box_);
   second->addStretch (1);
   auto * layout = new QVBoxLayout {this};
   layout->addLayout (top);
@@ -126,16 +112,12 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   tls_box_->setChecked (tls_);
   apply_tls ();
   {
-    QSignalBlocker b1 {source_box_}, b2 {my_call_box_}, b3 {wanted_box_};
+    QSignalBlocker b1 {source_box_};
     source_box_->setCurrentIndex (source_box_->findData (int (source_)));
-    my_call_box_->setChecked (only_my_call_);
-    wanted_box_->setChecked (only_wanted_);
   }
   connect (source_box_, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] (int) {
       set_source (Source (source_box_->currentData ().toInt ()));
     });
-  connect (my_call_box_, &QCheckBox::toggled, this, &HeardByWindow::set_only_my_call);
-  connect (wanted_box_, &QCheckBox::toggled, this, &HeardByWindow::set_only_wanted);
   connect (&livecq_, &LiveCQSpots::spots, this, [this] (QList<HeardByReport> const& list) {
       for (auto const& r : list) model_.add_report (r);
       livecq_text_ = tr ("LiveCQ: %1 spots in the reply of %2 UTC").arg (list.size ()).arg (utc_now_hhmm ());
@@ -212,14 +194,6 @@ void HeardByWindow::fit_row_height ()
   table_->verticalHeader ()->setDefaultSectionSize (table_->fontMetrics ().height () + 2);
 }
 
-void HeardByWindow::set_wanted (HeardByModel::Wanted wanted)
-{
-  wanted_ = std::move (wanted);
-  wanted_applied_ = wanted_applies ();
-  model_.set_only_wanted (wanted_applied_ ? wanted_ : HeardByModel::Wanted {});
-  apply_choices ();
-}
-
 void HeardByWindow::set_source (Source s)
 {
   source_ = s;
@@ -231,56 +205,30 @@ void HeardByWindow::set_source (Source s)
   if (isVisible ()) tick ();
 }
 
-void HeardByWindow::set_only_my_call (bool on)
-{
-  only_my_call_ = on;
-  QSignalBlocker block {my_call_box_};
-  my_call_box_->setChecked (on);
-  apply_choices ();
-  if (isVisible ()) tick ();
-}
-
-void HeardByWindow::set_only_wanted (bool on)
-{
-  only_wanted_ = on;
-  QSignalBlocker block {wanted_box_};
-  wanted_box_->setChecked (on);
-  apply_choices ();
-}
-
 void HeardByWindow::apply_choices ()
 {
   model_.set_my_call (last_.call);
-  model_.set_only_sender (own_call_only () ? last_.call : QString {});
+  model_.set_only_sender (last_.call);
   model_.set_filter ({}, last_.band);                   // the list is always the band in use
   model_.set_sources (uses_psk (), uses_livecq ());
-  if (wanted_applies () != wanted_applied_)
-    {
-      wanted_applied_ = wanted_applies ();
-      model_.set_only_wanted (wanted_applied_ ? wanted_ : HeardByModel::Wanted {});
-    }
-  // PSK Reporter alone is always our own call, so there is nothing to choose
-  my_call_box_->setVisible (Source::PskReporter != source_);
-  wanted_box_->setVisible (!own_call_only ());
-  // who heard us is what that list is about: the call and grid are always ours
-  table_->setColumnHidden (HeardByModel::Sender, own_call_only ());
-  table_->setColumnHidden (HeardByModel::SenderGrid, own_call_only ());
+  // who heard us is what the list is about: the call and grid are always ours
+  table_->setColumnHidden (HeardByModel::Sender, true);
+  table_->setColumnHidden (HeardByModel::SenderGrid, true);
 }
 
 void HeardByWindow::ask_livecq (Context const& c)
 {
   LiveCQSpots::Query q;
   // the server has the bands from 50 MHz up, so nothing is asked below
-  q.band_sum = c.dial_hz < 50000000 ? 0u : only_my_call_ ? 2047u : LiveCQSpots::band_sum_for (c.dial_hz);
+  q.band_sum = c.dial_hz < 50000000 ? 0u : 2047u;           // our call, every band
   if (!q.band_sum)
     {
       livecq_.abort ();
       livecq_key_.clear ();                       // asked again when a band with spots comes back
-      livecq_text_ = c.dial_hz < 50000000 ? tr ("LiveCQ has spots on 50 MHz and up only")
-                                          : tr ("LiveCQ does not serve this band");
+      livecq_text_ = tr ("LiveCQ has spots on 50 MHz and up only");
       return;
     }
-  if (only_my_call_) q.callsign = c.call;
+  q.callsign = c.call;
   auto const key = QString {"%1|%2"}.arg (q.band_sum).arg (q.callsign);
   auto const t = clock_.elapsed ();
   bool const changed = key != livecq_key_;
@@ -349,8 +297,6 @@ void HeardByWindow::read_settings ()
   tls_ = settings_->value ("tls", true).toBool ();
   auto const source = settings_->value ("source", int (Source::Both)).toInt ();
   source_ = source >= 0 && source <= int (Source::PskReporter) ? Source (source) : Source::Both;
-  only_my_call_ = settings_->value ("onlyMyCall", true).toBool ();
-  only_wanted_ = settings_->value ("onlyWanted", false).toBool ();
 }
 
 void HeardByWindow::write_settings ()
@@ -361,8 +307,6 @@ void HeardByWindow::write_settings ()
   settings_->setValue ("userWidth", qMax (user_width_, width ()));    // the window may be capped narrow now
   settings_->setValue ("tls", tls_);
   settings_->setValue ("source", int (source_));
-  settings_->setValue ("onlyMyCall", only_my_call_);
-  settings_->setValue ("onlyWanted", only_wanted_);
 }
 
 void HeardByWindow::showEvent (QShowEvent * e)
@@ -522,16 +466,13 @@ void HeardByWindow::update_status ()
     {
       auto const band = last_.band.isEmpty () ? tr ("no band") : last_.band;
       auto const spots = 1 == model_.rowCount () ? tr ("1 spot") : tr ("%1 spots").arg (model_.rowCount ());
-      text = own_call_only () ? tr ("%1 of %2 on %3.").arg (spots, last_.call, band)
-                              : tr ("%1 on %2.").arg (spots, band);
+      text = tr ("%1 of %2 on %3.").arg (spots, last_.call, band);
       if (uses_psk ())
         {
           text += tr (" Live feed: %1").arg (mqtt_.status () + (mqtt_.encrypted () ? tr (" (encrypted)") : QString {}));
           if (!mqtt_.subscribed () && mqtt_.stats ().failures)
             text += 1 == mqtt_.stats ().failures ? tr (" (1 failed connection)")
                                                  : tr (" (%1 failed connections)").arg (mqtt_.stats ().failures);
-          if (!own_call_only ())
-            text += tr (" PSK Reporter: spots of %1 only.").arg (last_.call);
         }
     }
   status_->setText (text);

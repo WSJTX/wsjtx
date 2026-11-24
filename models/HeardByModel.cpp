@@ -43,12 +43,6 @@ void HeardByModel::set_only_sender (QString const& call)
   refresh (now_ ? now_ : -1);
 }
 
-void HeardByModel::set_only_wanted (Wanted wanted)
-{
-  wanted_ = std::move (wanted);
-  refresh (now_ ? now_ : -1);
-}
-
 void HeardByModel::set_max_shown (int n)
 {
   if (n == max_shown_) return;
@@ -261,7 +255,6 @@ void HeardByModel::refresh (qint64 now_secs)
       if (!only_sender_.isEmpty () && !r.sender.isEmpty () && r.sender != only_sender_) continue;
       if (!mode_filter_.isEmpty () && base_mode (r.mode) != mode_filter_) continue;
       if (!band_filter_.isEmpty () && !band_filter_.contains (r.band)) continue;
-      if (wanted_ && !r.sender.isEmpty () && !wanted_ (r.sender, r.band)) continue;
       // A row for each spot the chosen sources have reported, with the details they gave it.
       Row shown = r;
       for (auto const& s : r.spots)

@@ -332,9 +332,8 @@ private Q_SLOTS:
     feed.finish ();
   }
 
-  // "Only my call", the source and "only wanted" decide what LiveCQ is asked and what is shown;
-  // PSK Reporter is asked for our own call whatever they say.
-  void the_boxes_choose_the_livecq_question_and_never_the_feed ()
+  // The source decides what LiveCQ is asked; PSK Reporter is asked for our own call whatever it says.
+  void the_source_chooses_the_livecq_question_and_never_the_feed ()
   {
     auto const when = QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-dd HH:mm:ss");
     LiveCQFakeServer livecq {QString {"[{\"skedfreq\":\"144.120\",\"rxfreq\":478,\"dB\":-13,\"callsign\":\"VE3WY\","
@@ -351,22 +350,15 @@ private Q_SLOTS:
     timing.livecq_min_gap_ms = 0;
     w.set_mqtt (nowhere (), timing);
     QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
-    bool wanted = true;
-    w.set_wanted ([&wanted] (QString const&, QString const&) {return wanted;});
     QSignalSpy shown {&w, &HeardByWindow::visibility_changed};
 
-    // PSK Reporter alone: always our own call, so "Only my call" and "Only wanted" are not shown
+    // PSK Reporter alone: LiveCQ is not asked
     w.set_source (HeardByWindow::Source::PskReporter);
-    w.set_only_my_call (false);
     w.show ();
     QCOMPARE (shown.count (), 1);
     QVERIFY (shown.at (0).at (0).toBool ());
-    QVERIFY (w.findChild<QCheckBox *> ("mycall")->isHidden ());
-    QVERIFY (w.findChild<QCheckBox *> ("wanted")->isHidden ());
-    // the controls are really there at the default size (not squeezed to nothing)
+    QCOMPARE (w.findChildren<QCheckBox *> ().size (), 1);                       // the TLS box only
     w.resize (w.sizeHint ());
-    for (auto * box : w.findChildren<QCheckBox *> ())
-      if (!box->isHidden ()) QVERIFY2 (box->width () >= box->sizeHint ().width (), qPrintable (box->text ()));
     QVERIFY (w.findChild<QComboBox *> ()->width () > 40);
     QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_sender ("K1ABC"));
     ctx.mode = "JT65";
@@ -379,11 +371,9 @@ private Q_SLOTS:
     ctx.dial_hz = 144120000;
     w.tick ();
     QVERIFY (w.mqtt ()->running ());
-    w.set_only_my_call (true);
-    QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_sender ("K1ABC"));
-    QVERIFY (!w.livecq ()->busy ());                                            // PSK Reporter only: LiveCQ is not asked
+    QVERIFY (!w.livecq ()->busy ());
 
-    // LiveCQ only: no feed; the question follows "only my call" and the band
+    // LiveCQ only: no feed; our call, every band
     QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
     w.set_source (HeardByWindow::Source::LiveCq);
     QVERIFY (!w.mqtt ()->running ());
@@ -395,62 +385,33 @@ private Q_SLOTS:
     QCOMPARE (w.model ()->all_groups (), 1);                                      // received, but VE3WY is not us
     w.tick ();                                                                  // (the list is rebuilt once a second)
     QCOMPARE (w.model ()->rowCount (), 0);
-    w.set_only_my_call (false);
-    QTRY_COMPARE (got.count (), 2);
-    QCOMPARE (livecq.requests ().size (), 2);
-    QVERIFY (livecq.request ().contains ("bandSum=2&"));
-    QVERIFY (!livecq.request ().contains ("callsignName"));
-    QCOMPARE (w.model ()->rowCount (), 1);
-    QCOMPARE (w.model ()->index (0, HeardByModel::Sender).data ().toString (), QString {"VE3WY"});
-    QCOMPARE (w.model ()->index (0, HeardByModel::Origin).data ().toString (), QString {"LiveCQ"});
     // one line of text a row
+    auto own = report ("DK3RW", "JO40", "Q65", 144120000, -9, QDateTime::currentSecsSinceEpoch ());
+    own.sender = "K1ABC";
+    own.source = HeardByReport::Source::LiveCq;
+    own.id = HeardByReport::id_of ("DK3RW", own.when, 144120000, "K1ABC");
+    w.model ()->add_report (own);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 1);
     auto * view = w.findChild<QTableView *> ();
     QCOMPARE (view->rowHeight (0), view->fontMetrics ().height () + 2);
+    QVERIFY (view->isColumnHidden (HeardByModel::Sender));
     // the source choice also removes the other source's rows
     w.set_source (HeardByWindow::Source::PskReporter);
     QCOMPARE (w.model ()->rowCount (), 0);
     w.set_source (HeardByWindow::Source::LiveCq);
     QCOMPARE (w.model ()->rowCount (), 1);
-    // "only wanted" is for the other stations: with "only my call" it is hidden and does nothing
-    auto own = report ("DK3RW", "JO40", "Q65", 144120000, -9, QDateTime::currentSecsSinceEpoch ());
-    own.sender = "K1ABC";
-    own.source = HeardByReport::Source::LiveCq;                                 // (Source is LiveCQ here)
-    own.id = HeardByReport::id_of ("DK3RW", own.when, 144120000, "K1ABC");
-    w.model ()->add_report (own);
-    w.set_only_my_call (true);
-    QVERIFY (w.findChild<QCheckBox *> ("wanted")->isHidden ());
-    QVERIFY (!w.findChild<QCheckBox *> ("mycall")->isHidden ());                // LiveCQ: the box is there
-    wanted = false;
-    w.set_only_wanted (true);
-    w.tick ();
-    QCOMPARE (w.model ()->rowCount (), 1);                                      // our own spot is not hidden by it
-    w.set_only_my_call (false);
-    QVERIFY (!w.findChild<QCheckBox *> ("wanted")->isHidden ());
-    QCOMPARE (w.model ()->rowCount (), 0);                                      // now it applies: nothing is wanted
-    wanted = true;
-    w.set_only_wanted (false);
-    // only wanted
-    wanted = false;
-    w.set_only_wanted (true);
-    QCOMPARE (w.model ()->rowCount (), 0);
-    wanted = true;
-    w.set_only_wanted (false);
-    w.set_only_wanted (true);
-    QCOMPARE (w.model ()->rowCount (), 2);                                      // VE3WY from LiveCQ, and our own spot
     // another band shows no spots of this one, and 14 MHz is not asked of LiveCQ at all
     ctx.band = "70cm";
     ctx.dial_hz = 432065000;
     w.tick ();
     QCOMPARE (w.model ()->rowCount (), 0);
-    QVERIFY (w.livecq ()->busy ());                                             // a new band: asked at once
-    QTRY_VERIFY (!w.livecq ()->busy ());
     ctx.band = "20m";
     ctx.dial_hz = 14076000;
     w.tick ();
-    QVERIFY (!w.livecq ()->busy ());                                            // nothing below 50 MHz
-    w.set_only_my_call (true);
+    QTRY_VERIFY (!w.livecq ()->busy ());
     w.tick ();
-    QVERIFY (!w.livecq ()->busy ());                                            // not for our own call either
+    QVERIFY (!w.livecq ()->busy ());                                            // nothing below 50 MHz
     w.close ();
     QCOMPARE (shown.count (), 2);
     QVERIFY (!shown.at (1).at (0).toBool ());
@@ -506,8 +467,8 @@ private Q_SLOTS:
     w.close ();
   }
 
-  // With the settings a new user has (both sources, only my call) the own-call feed runs and LiveCQ is asked.
-  void the_default_is_both_sources_and_only_my_call ()
+  // With the settings a new user has (both sources) the own-call feed runs and LiveCQ is asked.
+  void the_default_is_both_sources ()
   {
     LiveCQFakeServer livecq {"[]"};
     QTemporaryDir dir;
@@ -522,24 +483,17 @@ private Q_SLOTS:
       w.show ();
       QCOMPARE (w.feed_topic (), HeardByMqtt::topic_for_sender ("K1ABC"));
       QVERIFY (w.livecq ()->busy ());
-      QVERIFY (w.findChild<QCheckBox *> ("mycall")->isChecked ());
-      QVERIFY (!w.findChild<QCheckBox *> ("wanted")->isChecked ());
       QCOMPARE (w.findChild<QComboBox *> ()->currentText (), QString {"LiveCQ + PSK Reporter"});
       w.set_source (HeardByWindow::Source::LiveCq);
-      w.set_only_my_call (false);
-      w.set_only_wanted (true);
       w.close ();                                                 // saves
     }
     QSettings settings {path, QSettings::IniFormat};
     HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
     QCOMPARE (w.findChild<QComboBox *> ()->currentText (), QString {"LiveCQ"});
-    QVERIFY (!w.findChild<QCheckBox *> ("mycall")->isChecked ());
-    QVERIFY (w.findChild<QCheckBox *> ("wanted")->isChecked ());
   }
 
-  // With "Only my call" unticked PSK Reporter is still asked for our own call only; the band in use
-  // holds for its rows as it does for LiveCQ's, and the columns of other stations show.
-  void psk_reporter_keeps_to_our_own_call_when_only_my_call_is_off ()
+  // PSK Reporter's rows are the band in use, as LiveCQ's are, and the sender columns stay hidden.
+  void psk_reporter_rows_are_the_band_in_use ()
   {
     using namespace fake_broker;
     auto const now = QDateTime::currentSecsSinceEpoch ();
@@ -561,7 +515,6 @@ private Q_SLOTS:
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     settings.setValue ("HeardBy/source", int (HeardByWindow::Source::Both));
-    settings.setValue ("HeardBy/onlyMyCall", false);
     HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
     HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
     w.set_mqtt (fast (feed.port ()), {});
@@ -573,31 +526,15 @@ private Q_SLOTS:
     w.tick ();
     QCOMPARE (w.model ()->rowCount (), 1);                                      // 2 m only
     QCOMPARE (w.model ()->index (0, HeardByModel::Receiver).data ().toString (), QString {"W9IP"});
-    QVERIFY (!w.findChild<QTableView *> ()->isColumnHidden (HeardByModel::Sender));
-    QVERIFY (!w.findChild<QCheckBox *> ("wanted")->isHidden ());
-    w.set_source (HeardByWindow::Source::PskReporter);                          // PSK Reporter alone: our call, the same band
-    w.tick ();
-    QCOMPARE (w.model ()->rowCount (), 1);
     QVERIFY (w.findChild<QTableView *> ()->isColumnHidden (HeardByModel::Sender));
-    QVERIFY (w.findChild<QCheckBox *> ("mycall")->isHidden ());
-    QVERIFY (w.findChild<QCheckBox *> ("wanted")->isHidden ());
-    w.set_source (HeardByWindow::Source::Both);                                 // the choice was kept
-    QVERIFY (!w.findChild<QCheckBox *> ("mycall")->isHidden ());
-    QVERIFY (!w.findChild<QCheckBox *> ("mycall")->isChecked ());
-    QVERIFY (!w.findChild<QCheckBox *> ("wanted")->isHidden ());
-    QVERIFY (w.status_text ().contains ("PSK Reporter: spots of K1ABC only."));
-    // the second row (mode and band, and the two boxes) fits at the default size
-    w.resize (w.sizeHint ());
-    w.tick ();
-    for (auto * box : {w.findChild<QCheckBox *> ("mycall"), w.findChild<QCheckBox *> ("wanted")})
-      QVERIFY2 (box->width () >= box->sizeHint ().width (), qPrintable (box->text ()));
+    QVERIFY (w.findChild<QTableView *> ()->isColumnHidden (HeardByModel::SenderGrid));
+    QCOMPARE (w.status_text ().left (21), QString {"1 spot of K1ABC on 2m"});
     w.close ();
     feed.finish ();
   }
 
-  // The width the user chose comes back when the columns for other stations return, and when the
-  // window is opened again once rows have arrived.
-  void the_width_is_remembered_across_column_changes_and_runs ()
+  // The width the user chose comes back when the window is opened again once rows have arrived.
+  void the_width_is_remembered_across_runs ()
   {
     QTemporaryDir dir;
     QVERIFY (dir.isValid ());
@@ -605,7 +542,7 @@ private Q_SLOTS:
     HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
     auto const row = [] () {
       HeardByReport r;
-      r.sender = "VE3WY"; r.sender_grid = "FN04"; r.receiver = "W9IP-LONGCALL"; r.locator = "FN12XX";
+      r.sender = "K1ABC"; r.sender_grid = "FN42"; r.receiver = "W9IP-LONGCALL"; r.locator = "FN12XX";
       r.mode = "Q65-60B"; r.frequency = 144120478; r.snr = -13; r.when = QDateTime::currentSecsSinceEpoch ();
       r.id = 1;
       r.source = HeardByReport::Source::LiveCq;
@@ -621,22 +558,14 @@ private Q_SLOTS:
       HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
       w.set_mqtt (nowhere (), wide_timing);
       QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
-      w.set_only_my_call (false);
       w.show ();
+      auto const empty = w.maximumWidth ();
       w.model ()->add_report (row ());
       w.tick ();
       auto const full = w.maximumWidth ();
-      w.set_only_my_call (true);                       // the columns of other stations go
-      auto const narrow = w.maximumWidth ();
-      QVERIFY (narrow < full);
-      w.set_only_my_call (false);
-      wide = (narrow + full) / 2;                      // the user's choice, not the widest
+      QVERIFY (full > empty);                          // rows make the columns wider
+      wide = (empty + full) / 2;                       // the user's choice, not the widest
       w.resize (wide, w.height ());
-      QCOMPARE (w.width (), wide);
-      w.set_only_my_call (true);
-      QVERIFY (w.width () <= narrow);
-      w.resize (w.width (), w.height () + 40);         // a change of height is not a width the user chose
-      w.set_only_my_call (false);                      // the columns come back: so does the width
       QCOMPARE (w.width (), wide);
       w.close ();                                      // saves
     }
@@ -684,8 +613,8 @@ private Q_SLOTS:
     feed.finish ();
   }
 
-  // A changed choice is asked of LiveCQ only after the minimum gap, and a question dropped for
-  // a newer one is asked again when the choice returns to it.
+  // A question that returns (a band with spots after one without) is asked only after the minimum gap,
+  // and is then asked again.
   void livecq_changes_are_paced_and_a_dropped_question_is_asked_again ()
   {
     LiveCQFakeServer livecq {"[]"};
@@ -701,10 +630,14 @@ private Q_SLOTS:
     w.set_mqtt (nowhere (), timing);
     QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
     w.show ();
-    QVERIFY (w.livecq ()->busy ());                        // "only my call": asked at once
-    w.set_only_my_call (false);                            // another question, too soon: the first is dropped
+    QVERIFY (w.livecq ()->busy ());                        // asked at once
+    ctx.band = "20m";
+    ctx.dial_hz = 14076000;                                // nothing below 50 MHz: the question is dropped
+    w.tick ();
     QVERIFY (!w.livecq ()->busy ());
-    w.set_only_my_call (true);                             // and back to the first, also too soon
+    ctx.band = "2m";
+    ctx.dial_hz = 144120000;                               // and back to it, too soon
+    w.tick ();
     QVERIFY (!w.livecq ()->busy ());
     timing.livecq_min_gap_ms = 0;                          // the gap has passed
     w.set_mqtt (nowhere (), timing);

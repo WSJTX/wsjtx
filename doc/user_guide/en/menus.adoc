@@ -99,32 +99,17 @@ only while the window is shown (a minimized window still counts as shown).
 
 *Source* chooses LiveCQ, PSK Reporter or both; a spot that both report
 is listed once, with LiveCQ's dB, mode, MHz and grid and the later of
-the two times. *Only my call* is about LiveCQ (it is not shown when
-*Source* is PSK Reporter alone). Checked (the default), LiveCQ's spots
-are those of your own call (*My Call* in *Settings | General*).
-Unchecked, they are the spots of all stations, with the sender's *Call*
-and *Grid*, and the distance and bearing to the sender; the spots from
-PSK Reporter are still only those that reported your own signal. Whatever
-these choices, the list shows only the band that _WSJT-X_ is using, and
-follows you when you change band.
-*Only wanted* (shown when *Only my call* is unchecked) hides calls already worked
-on the band according to your log and history files, counting only the
-days chosen in *Active Stations* if its *On days* box is checked (that
-box is shown in the Q65 view of *Active Stations*, but applies here in
-any mode). By default *Source* is both services and *Only my call* is
-checked.
+the two times. The spots are those of your own call (*My Call* in
+*Settings | General*), and the list shows only the band that _WSJT-X_ is
+using; it follows you when you change band. By default *Source* is both
+services.
 
-LiveCQ is asked once a minute for the newest spots of the last hour, and
-only while _WSJT-X_ is at 50 MHz or higher: with *Only my call* checked
-for all the bands it serves (so that a change of band shows spots at once),
-for your call only; unchecked, for the band
-in use only, and not at all on a band it does not serve (4 m, for
-example). At most 200 spots come in each reply. LiveCQ receives your
-callsign (with *Only my call*), the program version and revision, the
-operating system with its version, processor type and kernel version
-(and, with *Only my call* unchecked, the band), and sees your IP address.
-Only reports of your own call are requested from PSK Reporter, whatever
-*Only my call* says. PSK Reporter's
+LiveCQ is asked once a minute for the newest spots of your call in the
+last hour, on all the bands it serves, and only while _WSJT-X_ is at
+50 MHz or higher. At most 200 spots come in each reply. LiveCQ receives
+your callsign, the program version and revision, the operating system
+with its version, processor type and kernel version, and sees your IP
+address. PSK Reporter is asked for reports of your own call only. Its
 reports reach its feed a few minutes after the signal was heard, so with
 PSK Reporter alone the list starts empty and fills as they arrive. It is
 kept while _WSJT-X_ runs, also when you close and reopen the window, and
@@ -132,12 +117,11 @@ starts again if you change your callsign. The window keeps its size and
 position between runs.
 
 Every spot has a row of its own, newest first, up to the newest 200. A row shows the time of
-the spot (*UTC*, and its age in *Ago*), the sender's *Call* and *Grid*
-(hidden while only your own call is listed), the receiver's call (*Heard by*) and
+the spot (*UTC*, and its age in *Ago*), the receiver's call (*Heard by*) and
 locator (*Rx grid*), the *Band* and *MHz* the receiver reports (some
 receivers use a different dial setting from yours), the *Mode*, the *dB*,
 the distance in *km* and true *Brg* (great-circle bearing) from your grid
-to the sender (to the receiver for reports of your own signal), and the
+to the receiver, and the
 service that reported it (*Source*; LiveCQ when both did). With *Source* set to one service
 only the spots that service reported are listed, with its own *dB*,
 *Mode* and *MHz*. Up to 720 spots are kept for each sender, receiver,
