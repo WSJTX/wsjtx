@@ -35,6 +35,7 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   : QWidget {parent}
   , settings_ {settings}
   , context_ {std::move (context)}
+  , band_of_ {band_of}
   , table_ {new QTableView}
   , banner_ {new QLabel}
   , status_ {new QLabel}
@@ -119,9 +120,15 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
       set_source (Source (source_box_->currentData ().toInt ()));
     });
   connect (&livecq_, &LiveCQSpots::spots, this, [this] (QList<HeardByReport> const& list) {
-      for (auto const& r : list) model_.add_report (r);
-      livecq_text_ = 1 == list.size () ? tr ("LiveCQ: 1 spot in the reply of %1 UTC").arg (utc_now_hhmm ())
-                                       : tr ("LiveCQ: %1 spots in the reply of %2 UTC").arg (list.size ()).arg (utc_now_hhmm ());
+      int kept = 0;
+      for (auto const& r : list)
+        {
+          if (!on_band_in_use (r)) continue;
+          model_.add_report (r);
+          ++kept;
+        }
+      livecq_text_ = 1 == kept ? tr ("LiveCQ: 1 spot of this band in the reply of %1 UTC").arg (utc_now_hhmm ())
+                               : tr ("LiveCQ: %1 spots of this band in the reply of %2 UTC").arg (kept).arg (utc_now_hhmm ());
       update_status ();
     });
   connect (&livecq_, &LiveCQSpots::failed, this, [this] (QString const& why) {
@@ -221,13 +228,16 @@ void HeardByWindow::apply_choices ()
 void HeardByWindow::ask_livecq (Context const& c)
 {
   LiveCQSpots::Query q;
-  // the server has the bands from 50 MHz up, so nothing is asked below
-  q.band_sum = c.dial_hz < 50000000 ? 0u : LiveCQSpots::all_bands_sum;    // our call, every band
+  // the band in use only; the server has the bands from 50 MHz up, so nothing is asked below
+  // (or when the rig is outside every band: nothing would be kept)
+  q.band_sum = c.dial_hz < 50000000 || c.band.isEmpty () ? 0u : LiveCQSpots::band_sum_for (c.dial_hz);
   if (!q.band_sum)
     {
       livecq_.abort ();
       livecq_key_.clear ();                       // asked again when a band with spots comes back
-      livecq_text_ = tr ("LiveCQ has spots on 50 MHz and up only");
+      livecq_text_ = c.dial_hz < 50000000 ? tr ("LiveCQ has spots on 50 MHz and up only")
+                                          : c.band.isEmpty () ? tr ("No band in use")
+                                                              : tr ("LiveCQ does not serve this band");
       return;
     }
   q.callsign = c.call;
@@ -249,9 +259,16 @@ void HeardByWindow::ask_livecq (Context const& c)
   livecq_.fetch (q);
 }
 
+// Only the band in use is kept; with none (the rig is outside every band) nothing is.
+bool HeardByWindow::on_band_in_use (HeardByReport const& r) const
+{
+  return !last_.band.isEmpty () && band_of_ (r.frequency) == last_.band;
+}
+
 void HeardByWindow::on_spot (QJsonObject const& spot)
 {
-  model_.add_report (HeardByMqtt::report (spot));
+  auto const report = HeardByMqtt::report (spot);
+  if (on_band_in_use (report)) model_.add_report (report);
   own_ref_ms_ = clock_.elapsed ();
   feed_ = Feed::Alive;
   reconnected_ = false;
@@ -353,7 +370,15 @@ void HeardByWindow::tick ()
   auto const c = context_ ();
   auto const grid_changed = c.grid != last_.grid;
   auto const call_changed = c.call != last_.call;
+  auto const band_changed = c.band != last_.band;
   last_ = c;
+  if (band_changed && !call_changed)
+    {
+      livecq_.abort ();                           // a reply for the band left must not arrive
+      livecq_key_.clear ();                       // the new band is asked after the minimum gap
+      livecq_text_.clear ();
+      model_.clear ();                            // the list starts again: only the band in use is held
+    }
   if (call_changed)
     {
       livecq_.abort ();                           // a reply for the old call must not arrive

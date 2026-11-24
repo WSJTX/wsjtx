@@ -77,8 +77,10 @@ private Q_SLOTS:
     ctx.mode = "Q65";
     w.tick ();
     QCOMPARE (w.in_use_text (), QString {"Q65 on 20m"});
-    QCOMPARE (w.model ()->rowCount (), 1);               // the list follows the band
-    QCOMPARE (w.model ()->all_groups (), 5);             // the others are kept
+    QCOMPARE (w.model ()->all_groups (), 0);             // a change of band starts the list again
+    w.model ()->add_report (report ("W1AW", "FN31", "FT8", 14074500, -5, now - 30));
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 1);
     // columns: the ones an operator wants first, band, MHz and mode, then the bearing
     QStringList heads;
     for (int c = 0; c < w.model ()->columnCount (); ++c)
@@ -384,7 +386,7 @@ private Q_SLOTS:
     QVERIFY (w.livecq ()->busy ());
     QTRY_COMPARE (got.count (), 1);
     QCOMPARE (livecq.requests ().size (), 1);
-    QVERIFY (livecq.request ().contains ("bandSum=2047"));
+    QVERIFY (livecq.request ().contains (QString {"bandSum=%1&"}.arg (LiveCQSpots::band_sum_for (144120000))));   // the band in use only
     QVERIFY (livecq.request ().contains ("callsignName=K1ABC"));
     QCOMPARE (w.model ()->all_groups (), 1);                                      // received, but VE3WY is not us
     w.tick ();                                                                  // (the list is rebuilt once a second)
@@ -589,7 +591,7 @@ private Q_SLOTS:
 
   // The list is the band in use even for our own spots; those of another band are kept
   // and show when the main window moves to that band.
-  void our_own_spots_of_another_band_show_when_the_band_changes ()
+  void psk_reporter_spots_of_another_band_are_not_kept ()
   {
     using namespace fake_broker;
     auto const payload = json ({{"sc", "K1ABC"}, {"sl", "FN42"}, {"rc", "DK3RW"}, {"rl", "JO40"}, {"md", "Q65"},
@@ -607,15 +609,12 @@ private Q_SLOTS:
     HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};      // the main window is on 2 m
     HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
     w.set_mqtt (fast (feed.port ()), {});
+    QSignalSpy spots {w.mqtt (), &HeardByMqtt::spot};
     w.show ();
-    QTRY_COMPARE_WITH_TIMEOUT (w.model ()->all_groups (), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT (spots.count (), 1, 5000);
     w.tick ();
-    QCOMPARE (w.model ()->rowCount (), 0);                                       // the main window is on 2 m
-    ctx.band = "70cm";
-    ctx.dial_hz = 432065000;
-    w.tick ();
-    QCOMPARE (w.model ()->rowCount (), 1);
-    QCOMPARE (w.model ()->index (0, HeardByModel::Band).data ().toString (), QString {"70cm"});
+    QCOMPARE (w.model ()->all_groups (), 0);                                     // the main window is on 2 m: a 70 cm spot is not kept
+    QCOMPARE (w.model ()->rowCount (), 0);
     w.close ();
     feed.finish ();
   }
@@ -658,6 +657,42 @@ private Q_SLOTS:
     w.tick ();
     QVERIFY (w.livecq ()->busy ());
     QTRY_VERIFY (livecq.request ().contains ("callsignName=W9XYZ"));
+    w.close ();
+  }
+
+  // Only the band in use is held: LiveCQ is asked for it alone, spots of other bands in a reply are
+  // not kept, and a change of band starts the list again and asks for the new band.
+  void only_the_band_in_use_is_held_and_asked_for ()
+  {
+    auto const when = QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-dd HH:mm:ss");
+    auto const one = [&when] (QString const& skedfreq, int band) {
+      return QString {"{\"skedfreq\":\"%1\",\"rxfreq\":478,\"dB\":-13,\"callsign\":\"K1ABC\",\"grid\":\"FN42\","
+                      "\"mode\":\"Q65-60B\",\"utcdatetime\":\"%2\",\"spotter\":\"W9IP\",\"spottergrid\":\"FN12\",\"band\":%3}"}
+        .arg (skedfreq, when).arg (band);
+    };
+    LiveCQFakeServer livecq {("[" + one ("144.120", 144) + "," + one ("432.065", 432) + "]").toLatin1 ()};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::LiveCq));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    HeardByWindow::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    w.set_mqtt (nowhere (), timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
+    w.show ();
+    QTRY_COMPARE (got.count (), 1);
+    QVERIFY (livecq.request ().contains (QString {"bandSum=%1&"}.arg (LiveCQSpots::band_sum_for (144120000))));
+    QCOMPARE (w.model ()->all_groups (), 1);                                    // the 70 cm spot of the reply is not kept
+    ctx.band = "70cm";
+    ctx.dial_hz = 432065000;
+    w.tick ();
+    QCOMPARE (w.model ()->all_groups (), 0);                                    // the list starts again
+    QTRY_COMPARE (got.count (), 2);                                             // and the new band is asked for
+    QVERIFY (livecq.request ().contains (QString {"bandSum=%1&"}.arg (LiveCQSpots::band_sum_for (432065000))));
+    QCOMPARE (w.model ()->all_groups (), 1);                                    // only the 70 cm spot of that reply
     w.close ();
   }
 

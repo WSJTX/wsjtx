@@ -101,11 +101,11 @@ only while the window is shown (a minimized window still counts as shown).
 is listed once, with LiveCQ's dB, mode and MHz and the later of
 the two times. The spots are those of your own call (*My Call* in
 *Settings | General*), and the list shows only the band that _WSJT-X_ is
-using (the list is empty while _WSJT-X_ is on a frequency outside every band); it follows you when you change band. By default *Source* is both
+using (the list is empty while _WSJT-X_ is on a frequency outside every band). When you change band the list starts again with the spots of the new band; spots of other bands are not kept. By default *Source* is both
 services.
 
 LiveCQ is asked once a minute for the newest spots of your call in the
-last hour, on all the bands it serves, and only while _WSJT-X_ is at
+last hour, on the band in use, and only while _WSJT-X_ is at
 50 MHz or higher. At most 200 spots come in each reply. LiveCQ receives
 your callsign, the program version and revision, the operating system
 with its version, processor type and kernel version, and sees your IP

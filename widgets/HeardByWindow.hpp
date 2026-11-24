@@ -25,7 +25,8 @@ class QTableView;
 // LiveCQ.
 //
 // Source (LiveCQ, PSK Reporter or both) chooses what is listed.  The list is
-// always our own call, on the band of the main window.
+// always our own call, on the band of the main window; only that band is held, so a
+// change of band starts the list again and spots of other bands are dropped.
 // LiveCQ is asked once a minute, only while the window is shown and the main
 // window is at 50 MHz or higher (it has no spots below).  A changed call, and showing the
 // window again, ask at once; choosing LiveCQ again after PSK Reporter alone, or coming back
@@ -125,6 +126,7 @@ private:
   bool uses_psk () const {return Source::LiveCq != source_;}
   bool uses_livecq () const {return Source::PskReporter != source_;}
   void on_spot (QJsonObject const&);
+  bool on_band_in_use (HeardByReport const&) const;
   void feed_checked (bool delivering);
 
   enum class Feed {Unknown, Alive, Silent};
@@ -135,6 +137,7 @@ private:
   LiveCQSpots livecq_;
   Timing timing_;
   HeardByModel model_;
+  HeardByModel::BandOf band_of_;
   QTableView * table_;
   QHBoxLayout * top_ {nullptr};  // the controls
   QHBoxLayout * second_ {nullptr};   // mode and band

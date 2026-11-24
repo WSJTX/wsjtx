@@ -27,7 +27,7 @@ class LiveCQSpots final
 public:
   struct Query
   {
-    unsigned band_sum {0};      // the server's band bits, see band_sum_for; all_bands_sum for every band
+    unsigned band_sum {0};      // the server's band bits, see band_sum_for
     QString callsign;           // only spots of this call; empty = all
     int limit {200};            // the server allows 500
   };
@@ -40,8 +40,6 @@ public:
   QUrl endpoint () const {return endpoint_;}
   void set_user_agent (QByteArray const& agent) {user_agent_ = agent;}
 
-  // Every band the server has (the OR of its band bits).
-  static unsigned constexpr all_bands_sum {2047};
   // The server's band bit for a frequency in Hz (50 MHz and up), 0 if none.
   static unsigned band_sum_for (quint64 frequency_hz);
   static QUrl url_for (QUrl const& endpoint, Query const&);
