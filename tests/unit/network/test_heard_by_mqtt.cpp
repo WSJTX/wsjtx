@@ -454,6 +454,30 @@ private Q_SLOTS:
     c.stop ();
   }
 
+  // With TLS on, a client never talks plain MQTT, not even to a broker that would answer it.
+  void tls_client_never_falls_back_to_plain ()
+  {
+    if (!QSslSocket::supportsSsl ()) QSKIP ("no OpenSSL here");
+    std::atomic<int> plain_connects {0};
+    auto const script = [&plain_connects] (Broker& br, Conn& c) {
+        Packet p;
+        if (br.read (c, p) && 1 == p.type && p.body.mid (2, 4) == "MQTT") ++plain_connects;   // a real CONNECT
+        br.listen (c, 500);
+      };
+    Broker b {{script, script, script, script}};          // a broker without TLS
+    b.start_and_wait ();
+    auto o = fast (b.port ());
+    o.tls = true;
+    HeardByMqtt c {o};
+    c.start ("t", "K1ABC");
+    QTRY_VERIFY_WITH_TIMEOUT (c.stats ().failures >= 2, 8000);
+    QVERIFY (b.connections () >= 2);                      // it did try, with a TLS ClientHello
+    QCOMPARE (plain_connects.load (), 0);
+    QVERIFY (!c.subscribed ());
+    c.stop ();
+    b.finish ();
+  }
+
   // An untrusted certificate, or one for another name, is a failed connection
   // that keeps failing - and is never answered by a plain connection.
   void tls_untrusted_or_misnamed_certificate_is_refused ()

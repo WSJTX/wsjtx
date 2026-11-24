@@ -44,7 +44,7 @@ class QTimer;
 //   - a malformed packet drops the connection (it is never skipped);
 //   - a new client id per connection: WSJT-X-<CALL>-<random>.
 //
-// The feed (seen 2026-11-18):
+// The feed:
 //   topic   pskr/filter/v2/{band}/{mode}/{tx}/{rx}/{tx_grid}/{rx_grid}/
 //           {tx_dxcc}/{rx_dxcc}  (11 levels; "/" in a callsign is
 //           written "." in the topic, the payload keeps the real call)

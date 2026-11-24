@@ -95,7 +95,7 @@ image::active_stations_QMAP.png[align="center",width=411]
 https://w3sz.com/livecq.html[LiveCQ]. Open it from the *View* menu; the
 menu item is checked while the window is open, and unchecks when you
 close the window with its X. PSK Reporter and LiveCQ are asked for spots
-only while the window is shown (not minimized).
+only while the window is shown (a minimized window still counts as shown).
 
 *Source* chooses LiveCQ, PSK Reporter or both; a spot that both report
 is listed once, with LiveCQ's dB, mode, MHz and grid and the later of

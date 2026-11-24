@@ -53,7 +53,7 @@ class TestHeardByWindow : public QObject
 private Q_SLOTS:
   void initTestCase () {qRegisterMetaType<QList<HeardByReport>> ();}
 
-  void shows_every_report_in_this_order_and_the_label_follows_the_main_window ()
+  void shows_every_report_and_the_label_follows_the_main_window ()
   {
     QTemporaryFile ini;
     QVERIFY (ini.open ());
@@ -78,12 +78,12 @@ private Q_SLOTS:
     w.tick ();
     QCOMPARE (w.in_use_text (), QString {"WSJT-X: Q65 on 20m"});
     QCOMPARE (w.model ()->rowCount (), 5);
-    // columns: the ones an operator wants first, band, MHz and mode, then the bearing; no "Best"
+    // columns: the ones an operator wants first, band, MHz and mode, then the bearing
     QStringList heads;
     for (int c = 0; c < w.model ()->columnCount (); ++c)
       heads << w.model ()->headerData (c, Qt::Horizontal, Qt::DisplayRole).toString ();
     QCOMPARE (heads, (QStringList {"UTC", "Ago", "Call", "Grid", "Heard by", "Rx grid", "dB", "km", "Band", "MHz", "Mode", "Brg", "Source"}));
-    QCOMPARE (w.model ()->index (0, HeardByModel::Ago).data ().toString (), QString {"0m"});   // "12m", no space
+    QCOMPARE (w.model ()->index (0, HeardByModel::Ago).data ().toString (), QString {"0m"});   // as "12m"
     ctx.call = "";
     w.tick ();
     QCOMPARE (w.model ()->all_groups (), 0);               // another call: list cleared
@@ -155,7 +155,7 @@ private Q_SLOTS:
     QTRY_COMPARE_WITH_TIMEOUT (w.model ()->rowCount (), 1, 5000);   // DK3RW
     QCOMPARE (feed.topics (), QStringList {HeardByMqtt::topic_for_sender ("K1ABC")});
     QVERIFY (feed.client_ids ().value (0).startsWith ("WSJT-X-K1ABC-"));
-    QVERIFY (w.status_text ().contains ("1 spots of K1ABC"));
+    QVERIFY (w.status_text ().contains ("1 spot of K1ABC."));
     QVERIFY (w.status_text ().contains ("Live feed: subscribed"));
     QVERIFY (w.banner_text ().isEmpty ());
     w.close ();                                          // closed: the feed is let go, the list is kept
@@ -284,15 +284,50 @@ private Q_SLOTS:
     timing.silent_retry_ms = 700;
     timing.reconnect_every_ms = 600000;                  // once only in this test
     w.set_mqtt (fast (feed.port ()), timing);
+    QSignalSpy checks {w.mqtt (), &HeardByMqtt::feed_checked};
     w.show ();
     QTRY_VERIFY_WITH_TIMEOUT (w.banner_text ().contains ("silent"), 8000);
     QTRY_COMPARE_WITH_TIMEOUT (feed.connections (), 2, 8000);
     QTRY_VERIFY_WITH_TIMEOUT (w.mqtt ()->subscribed (), 8000);
     QTRY_VERIFY_WITH_TIMEOUT (w.banner_text ().contains ("Reconnected"), 8000);
-    QTest::qWait (3000);                                 // checked again, still silent: no third connection
+    QTRY_VERIFY_WITH_TIMEOUT (checks.count () >= 2, 8000);   // checked again after the reconnection
     QCOMPARE (feed.connections (), 2);
     QVERIFY (w.banner_text ().contains ("silent"));
     w.close ();
+    feed.finish ();
+  }
+
+  // Minimizing (a spontaneous hide) does not let go of the feed; closing or hiding does.
+  void minimizing_keeps_the_feed ()
+  {
+    using namespace fake_broker;
+    Broker feed {{[] (Broker& br, Conn& c) {
+        if (!br.handshake (c)) return;
+        br.listen (c, 30000);
+      }}};
+    feed.start_and_wait ();
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));   // no LiveCQ requests in tests
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    HeardByWindow::Timing timing;
+    timing.silent_after_ms = 60000;                      // no feed check in this test
+    w.set_mqtt (fast (feed.port ()), timing);
+    QSignalSpy visibility {&w, &HeardByWindow::visibility_changed};
+    w.show ();
+    QTRY_VERIFY_WITH_TIMEOUT (w.mqtt ()->subscribed (), 5000);
+    w.showMinimized ();                                  // the window system hides it: a spontaneous hide
+    QTest::qWait (200);
+    QVERIFY (w.isMinimized ());
+    QVERIFY (w.mqtt ()->running ());
+    QVERIFY (w.mqtt ()->subscribed ());
+    QCOMPARE (feed.connections (), 1);
+    QCOMPARE (visibility.count (), 1);                   // only the show: minimizing is not closing
+    w.hide ();
+    QVERIFY (!w.mqtt ()->running ());
+    QCOMPARE (visibility.count (), 2);
     feed.finish ();
   }
 

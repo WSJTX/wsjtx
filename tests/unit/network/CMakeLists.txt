@@ -31,6 +31,7 @@ add_executable (test_heard_by
 target_include_directories (test_heard_by PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_heard_by Qt5::Test Qt5::Network)
 add_test (NAME test_heard_by COMMAND test_heard_by)
+set_tests_properties (test_heard_by PROPERTIES TIMEOUT 30)
 
 add_executable (test_heard_by_mqtt
   test_heard_by_mqtt.cpp
@@ -39,6 +40,7 @@ add_executable (test_heard_by_mqtt
 target_include_directories (test_heard_by_mqtt PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_heard_by_mqtt Qt5::Test Qt5::Network)
 add_test (NAME test_heard_by_mqtt COMMAND test_heard_by_mqtt)
+set_tests_properties (test_heard_by_mqtt PROPERTIES TIMEOUT 60)
 
 add_executable (test_livecq_spots
   test_livecq_spots.cpp
@@ -47,6 +49,7 @@ add_executable (test_livecq_spots
 target_include_directories (test_livecq_spots PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_livecq_spots Qt5::Test Qt5::Network)
 add_test (NAME test_livecq_spots COMMAND test_livecq_spots)
+set_tests_properties (test_livecq_spots PROPERTIES TIMEOUT 30)
 
 add_executable (test_heard_by_window
   test_heard_by_window.cpp
@@ -59,7 +62,7 @@ add_executable (test_heard_by_window
 target_include_directories (test_heard_by_window PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/widgets ${CMAKE_BINARY_DIR})
 target_link_libraries (test_heard_by_window Qt5::Test Qt5::Network Qt5::Widgets)
 add_test (NAME test_heard_by_window COMMAND test_heard_by_window)
-set_tests_properties (test_heard_by_window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties (test_heard_by_window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 
 add_executable (test_map65_pskreporter_settings
   test_map65_pskreporter_settings.cpp

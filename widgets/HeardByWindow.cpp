@@ -377,6 +377,7 @@ void HeardByWindow::write_settings ()
 void HeardByWindow::showEvent (QShowEvent * e)
 {
   QWidget::showEvent (e);
+  if (e->spontaneous ()) return;               // restored from minimized: nothing was let go
   own_ref_ms_ = clock_.elapsed ();
   fit_row_height ();
   if (!user_width_) user_width_ = width ();
@@ -387,12 +388,17 @@ void HeardByWindow::showEvent (QShowEvent * e)
 
 void HeardByWindow::hideEvent (QHideEvent * e)
 {
+  if (e->spontaneous ())
+    {
+      QWidget::hideEvent (e);                  // minimized, or on another desktop: still listening
+      return;
+    }
   timer_.stop ();
   stop_feed ();                 // nothing is asked while the window is closed
   livecq_.abort ();
   livecq_asked_ms_ = -1;
   QWidget::hideEvent (e);
-  if (!e->spontaneous ()) Q_EMIT visibility_changed (false);     // minimizing is not closing
+  Q_EMIT visibility_changed (false);
 }
 
 void HeardByWindow::closeEvent (QCloseEvent * e)
@@ -521,13 +527,17 @@ void HeardByWindow::update_status ()
   else
     {
       if (only_my_call_)
-        text = tr ("%1 spots of %2.").arg (model_.rowCount ()).arg (last_.call);
+        text = 1 == model_.rowCount () ? tr ("1 spot of %1.").arg (last_.call)
+                                       : tr ("%1 spots of %2.").arg (model_.rowCount ()).arg (last_.call);
       else
-        text = tr ("%1 spots on %2.").arg (model_.rowCount ()).arg (last_.band.isEmpty () ? tr ("no band") : last_.band);
+        text = 1 == model_.rowCount () ? tr ("1 spot on %1.").arg (last_.band.isEmpty () ? tr ("no band") : last_.band)
+                                       : tr ("%1 spots on %2.").arg (model_.rowCount ()).arg (last_.band.isEmpty () ? tr ("no band") : last_.band);
       if (uses_psk ())
         {
           text += tr (" Live feed: %1").arg (mqtt_.status () + (mqtt_.encrypted () ? tr (" (encrypted)") : QString {}));
-          if (mqtt_.stats ().failures) text += tr (" (%1 failed connections)").arg (mqtt_.stats ().failures);
+          if (!mqtt_.subscribed () && mqtt_.stats ().failures)
+            text += 1 == mqtt_.stats ().failures ? tr (" (1 failed connection)")
+                                                 : tr (" (%1 failed connections)").arg (mqtt_.stats ().failures);
           if (!only_my_call_ && feed_topic_ == HeardByMqtt::topic_for_sender (last_.call))
             text += tr (" PSK Reporter spots of other stations: Q65 and JT65 on 50 MHz and up only.");
         }
