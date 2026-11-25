@@ -719,9 +719,9 @@ void WideGraph::setDiskUTC(int nutc)
   ui->widePlot->setDiskUTC(nutc);
 }
 
-void WideGraph::setDarkStyle(bool b)
+void WideGraph::setPlotAppearance (Theme::Id theme)
 {
-  ui->widePlot->setDarkStyle(b);
+  ui->widePlot->setPlotAppearance (theme);
 }
 
 void WideGraph::restartTotalPower()

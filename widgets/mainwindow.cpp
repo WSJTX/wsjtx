@@ -2318,7 +2318,7 @@ void MainWindow::applyApplicationStyle (QFont const& font)
   m_theme.apply (id, font);
   auto const fusion = Theme::usesFusionStyling ();
   ui->outAttenuation->setUsesFusionStyling (fusion);
-  m_wideGraph->setDarkStyle (Theme::darkChrome ());
+  m_wideGraph->setPlotAppearance (Theme::activeId ());
   ui->tabWidget->setTabShape (fusion ? QTabWidget::Rounded : QTabWidget::Triangular);
   check_button_color ();
   updateMainWindowControlSizes ();
@@ -3200,39 +3200,39 @@ void MainWindow::fastSink(qint64 frames)
         auto const& tw = decodedtext.payloadWords();
         if (m_config.highlight_orange() && deCall.size()>2
             && HighlightingRules::matchesCallsignPrefix(m_config.highlight_orange_callsigns(), deCall)) {
-          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Match), true);
+          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Match, true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
         if (m_config.highlight_orange() && deGrid.size()>3 && m_config.highlight_orange_callsigns().contains(deGrid)) {
-          ui->decodedTextBrowser->highlight_callsign(deGrid, Theme::textColors (Theme::Text::Match), true);
+          ui->decodedTextBrowser->highlight_callsign(deGrid, Theme::Text::Match, true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
         if (m_config.highlight_blue() && deCall.size()>2
             && HighlightingRules::matchesCallsignPrefix(m_config.highlight_blue_callsigns(), deCall)) {
-          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::GridMatch), true);
+          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::GridMatch, true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
         if (m_config.highlight_blue() && deGrid.size()>3 && m_config.highlight_blue_callsigns().contains(deGrid)) {
-          ui->decodedTextBrowser->highlight_callsign(deGrid, Theme::textColors (Theme::Text::GridMatch), true);
+          ui->decodedTextBrowser->highlight_callsign(deGrid, Theme::Text::GridMatch, true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
         // highlight directional calls
         if (tw.size () > 2) {
           if (m_config.highlight_orange() && tw[0]=="CQ"
               && HighlightingRules::matchesDirectionalCall(m_config.highlight_orange_callsigns(), tw[1])) {
-            ui->decodedTextBrowser->highlight_callsign(tw[1], Theme::textColors (Theme::Text::Match), true);
+            ui->decodedTextBrowser->highlight_callsign(tw[1], Theme::Text::Match, true);
             if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
           }
           if (m_config.highlight_blue() && tw[0]=="CQ"
               && HighlightingRules::matchesDirectionalCall(m_config.highlight_blue_callsigns(), tw[1])) {
-            ui->decodedTextBrowser->highlight_callsign(tw[1], Theme::textColors (Theme::Text::GridMatch), true);
+            ui->decodedTextBrowser->highlight_callsign(tw[1], Theme::Text::GridMatch, true);
             if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
           }
         }
         // highlight Whitelist entries
         if (ui->actionHighlight_Whitelist_entries->isChecked() && deCall.size()>2 &&
             MessageFilter::containsAny(deCall, m_config.whitelist_keywords())) {
-          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Whitelist), true);
+          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Whitelist, true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
     }
@@ -3257,15 +3257,15 @@ void MainWindow::fastSink(qint64 frames)
             auto const& looked_up = m_logBook.countries ()->lookup (deCall);
             m_logBook.match (deCall, m_mode, deGrid, looked_up, callB4onBand, countryB4onBand, gridB4onBand,
                              continentB4onBand, CQZoneB4onBand, ITUZoneB4onBand, nominalRxBand ());
-            if (callB4onBand) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Worked), true);
+            if (callB4onBand) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Worked, true);
         }
         if (ui->actionHighlightToday->isChecked() && (
               txLog.contains(QRegularExpression{today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})
               or (m_config.twoDays() && txLog.contains(QRegularExpression{yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})))) {
-           ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Ignored), true);
+           ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Ignored, true);
         }
         if (ui->actionHighlightIgnored->isChecked() && ignoreList.contains(deCall + ",")) {
-           ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Blocked), true);
+           ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Blocked, true);
         }
         // search for country names
         if (ui->actionHighlightTerritory1->isChecked() or ui->actionHighlightTerritory2->isChecked() or
@@ -3274,13 +3274,13 @@ void MainWindow::fastSink(qint64 frames)
           auto const entity_view = m_config.include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
           auto const& countryName = looked_up.identity (entity_view).abbreviated_name;
           if (ui->actionHighlightTerritory1->isChecked() && countryName.contains(m_config.Territory1())
-              && (m_config.Territory1()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
+              && (m_config.Territory1()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Territory, true);
           if (ui->actionHighlightTerritory2->isChecked() && countryName.contains(m_config.Territory2())
-              && (m_config.Territory2()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
+              && (m_config.Territory2()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Territory, true);
           if (ui->actionHighlightTerritory3->isChecked() && countryName.contains(m_config.Territory3())
-              && (m_config.Territory3()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
+              && (m_config.Territory3()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Territory, true);
           if (ui->actionHighlightTerritory4->isChecked() && countryName.contains(m_config.Territory4())
-              && (m_config.Territory4()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
+              && (m_config.Territory4()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::Text::Territory, true);
         }
     }
 
@@ -3290,15 +3290,15 @@ void MainWindow::fastSink(qint64 frames)
       if (m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
       if (m_config.highlight_DXcall()) {
         // repeated highlighting to override JTAlert
-        ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::textColors (Theme::Text::DxCall), true);
-        QTimer::singleShot (500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::textColors (Theme::Text::DxCall), true);});
-        QTimer::singleShot (1000, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::textColors (Theme::Text::DxCall), true);});
-        QTimer::singleShot (2500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::textColors (Theme::Text::DxCall), true);});
+        ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);
+        QTimer::singleShot (500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
+        QTimer::singleShot (1000, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
+        QTimer::singleShot (2500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
       }
     }
     if (!pounce && (m_config.highlight_DXgrid () or m_config.alert_Enabled())
         && !m_hisGrid.isEmpty() && decodedtext.fields().grid.left(4) == m_hisGrid.left(4)) {
-      if (m_config.highlight_DXgrid()) ui->decodedTextBrowser->highlight_callsign(m_hisGrid.left(4), Theme::textColors (Theme::Text::DxGrid), true);
+      if (m_config.highlight_DXgrid()) ui->decodedTextBrowser->highlight_callsign(m_hisGrid.left(4), Theme::Text::DxGrid, true);
       if (m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
     }
     playDecodeAlertSound(play_Wanted, play_DXcall);
@@ -16764,15 +16764,15 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
             : classifyDecode (decodedtext, m_mode, nominalRxBand (), m_logBook);
           auto const& facts = classification ? *classification : ownClassification;
           if (facts.workedOnBand && facts.workedOnBand->call)
-            decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Worked), true);
+            decodePane->highlight_callsign(deCall, Theme::Text::Worked, true);
       }
       if (ui->actionHighlightToday->isChecked() && (
           txLog.contains(QRegularExpression{today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})
           or (m_config.twoDays() && txLog.contains(QRegularExpression{yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})))) {
-        decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Ignored), true);
+        decodePane->highlight_callsign(deCall, Theme::Text::Ignored, true);
       }
       if (ui->actionHighlightIgnored->isChecked() && ignoreList.contains(deCall + ",")) {
-        decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Blocked), true);
+        decodePane->highlight_callsign(deCall, Theme::Text::Blocked, true);
       }
       if (ui->actionHighlightTerritory1->isChecked() or ui->actionHighlightTerritory2->isChecked() or
           ui->actionHighlightTerritory3->isChecked() or ui->actionHighlightTerritory4->isChecked()) {
@@ -16781,13 +16781,13 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
         auto const entity_view = m_config.include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
         auto const& countryName = looked_up.identity (entity_view).abbreviated_name;
         if (ui->actionHighlightTerritory1->isChecked() && countryName.contains(m_config.Territory1())
-            && (m_config.Territory1()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
+            && (m_config.Territory1()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::Text::Territory, true);
         if (ui->actionHighlightTerritory2->isChecked() && countryName.contains(m_config.Territory2())
-            && (m_config.Territory2()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
+            && (m_config.Territory2()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::Text::Territory, true);
         if (ui->actionHighlightTerritory3->isChecked() && countryName.contains(m_config.Territory3())
-            && (m_config.Territory3()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
+            && (m_config.Territory3()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::Text::Territory, true);
         if (ui->actionHighlightTerritory4->isChecked() && countryName.contains(m_config.Territory4())
-            && (m_config.Territory4()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
+            && (m_config.Territory4()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::Text::Territory, true);
       }
   }
 
@@ -16799,20 +16799,20 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
     deGrid = decodedtext.fields().grid;
     if (m_config.highlight_orange() && deCall.size()>2
         && HighlightingRules::matchesCallsignPrefix(m_config.highlight_orange_callsigns(), deCall)) {
-      decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Match), true);
+      decodePane->highlight_callsign(deCall, Theme::Text::Match, true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
     if (m_config.highlight_orange() && deGrid.size()>3 && m_config.highlight_orange_callsigns().contains(deGrid)) {
-      decodePane->highlight_callsign(deGrid, Theme::textColors (Theme::Text::Match), true);
+      decodePane->highlight_callsign(deGrid, Theme::Text::Match, true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
     if (m_config.highlight_blue() && deCall.size()>2
         && HighlightingRules::matchesCallsignPrefix(m_config.highlight_blue_callsigns(), deCall)) {
-      decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::GridMatch), true);
+      decodePane->highlight_callsign(deCall, Theme::Text::GridMatch, true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
     if (m_config.highlight_blue() && deGrid.size()>3 && m_config.highlight_blue_callsigns().contains(deGrid)) {
-      decodePane->highlight_callsign(deGrid, Theme::textColors (Theme::Text::GridMatch), true);
+      decodePane->highlight_callsign(deGrid, Theme::Text::GridMatch, true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
     // highlight directional calls
@@ -16820,19 +16820,19 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
     if (tw.size() > 2) {
       if (m_config.highlight_orange() && tw[0]=="CQ"
           && HighlightingRules::matchesDirectionalCall(m_config.highlight_orange_callsigns(), tw[1])) {
-        decodePane->highlight_callsign(tw[1], Theme::textColors (Theme::Text::Match), true);
+        decodePane->highlight_callsign(tw[1], Theme::Text::Match, true);
         if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
       }
       if (m_config.highlight_blue() && tw[0]=="CQ"
           && HighlightingRules::matchesDirectionalCall(m_config.highlight_blue_callsigns(), tw[1])) {
-        decodePane->highlight_callsign(tw[1], Theme::textColors (Theme::Text::GridMatch), true);
+        decodePane->highlight_callsign(tw[1], Theme::Text::GridMatch, true);
         if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
       }
     }
     // highlight Whitelist entries
     if (ui->actionHighlight_Whitelist_entries->isChecked() && deCall.size()>2 &&
         MessageFilter::containsAny(deCall, m_config.whitelist_keywords())) {
-      decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Whitelist), true);
+      decodePane->highlight_callsign(deCall, Theme::Text::Whitelist, true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
   }
@@ -16842,20 +16842,20 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
       && !m_hisCall.isEmpty() && decodedtext.fields().sender == m_hisCall) {
     if (updateAlertState && m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
     if (m_config.highlight_DXcall()) {
-      decodePane->highlight_callsign(m_hisCall, Theme::textColors (Theme::Text::DxCall), true);
+      decodePane->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);
       if (updateAlertState) {
         auto pane = QPointer<DisplayText> {decodePane};
         auto call = m_hisCall;
         // Repeated highlighting keeps the Band Activity marking visible when external clients update it.
-        QTimer::singleShot (500, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::textColors (Theme::Text::DxCall), true);});
-        QTimer::singleShot (1000, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::textColors (Theme::Text::DxCall), true);});
-        QTimer::singleShot (2500, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::textColors (Theme::Text::DxCall), true);});
+        QTimer::singleShot (500, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::Text::DxCall, true);});
+        QTimer::singleShot (1000, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::Text::DxCall, true);});
+        QTimer::singleShot (2500, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::Text::DxCall, true);});
       }
     }
   }
   if (!pounce && (m_config.highlight_DXgrid () or (updateAlertState && m_config.alert_Enabled()))
       && !m_hisGrid.isEmpty() && decodedtext.fields().grid.left(4) == m_hisGrid.left(4)) {
-    if (m_config.highlight_DXgrid()) decodePane->highlight_callsign(m_hisGrid.left(4), Theme::textColors (Theme::Text::DxGrid), true);
+    if (m_config.highlight_DXgrid()) decodePane->highlight_callsign(m_hisGrid.left(4), Theme::Text::DxGrid, true);
     if (updateAlertState && m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
   }
 }

@@ -9,6 +9,7 @@
 #include <QString>
 #include <QTimer>
 #include "DecodeClassification.hpp"
+#include "models/DecodeHighlightingModel.hpp"
 
 class QAction;
 class QResizeEvent;
@@ -49,7 +50,13 @@ public:
 
   Q_SLOT void insertText (QString const& text, QColor bg = QColor {}, QColor fg = QColor {}
                           , QString const& call1 = QString {}, QString const& call2 = QString {}, QTextCursor::MoveOperation location=QTextCursor::End);
+  void insertStyledText (QString const&, Theme::TextStyle const&, QString const& call1 = {}, QString const& call2 = {},
+                         QTextCursor::MoveOperation = QTextCursor::End);
   void highlight_callsign (QString const&, StateColors const&, bool last_period_only);
+  void highlight_callsign (QString const&, Theme::Text, bool last_period_only);
+  void refreshThemeColors ();
+  static void setThemeSpanFormat (QTextCharFormat&, Theme::TextStyle const&);
+  static void setThemeTextFormat (QTextBlockFormat&, QTextCharFormat&, Theme::TextStyle const&);
   Q_SLOT void clear ();
   Q_SLOT void erase ();
   Q_SLOT void scrollToLiveActivity ();
@@ -74,7 +81,7 @@ private:
   Configuration const * m_config;
   bool m_bPrincipalPrefix;
   QString appendWorkedB4(QString message, DecodeClassification const& classification
-                         , QColor * bg, QColor * fg, QString extra
+                         , DecodeHighlightingModel::ResolvedHighlight&, QString extra
                          , QString const& state = QString {}
                          , bool entityMismatch = false);
   QFont char_font_;
@@ -91,7 +98,8 @@ private:
   Qt::MouseButton pressed_button_;
   ClickState click_state_;
 
-  QHash<QString, QPair<QColor, QColor>> highlighted_calls_;
+  void highlightCall (QString const&, Theme::TextStyle const&, bool last_period_only);
+  QHash<QString, Theme::TextStyle> highlighted_calls_;
   bool high_volume_;
   bool sticky_scroll_enabled_;
   bool following_live_activity_;

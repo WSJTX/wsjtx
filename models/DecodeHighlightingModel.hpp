@@ -2,6 +2,8 @@
 #define DECODE_HIGHLIGHTING_MODEL_HPP_
 
 #include <QAbstractListModel>
+
+#include "widgets/Theme.hpp"
 #include <QBrush>
 #include <QColor>
 #include <QList>
@@ -42,6 +44,10 @@ public:
     Highlight type_;
     QColor background_;
     QColor foreground_;
+    std::optional<Highlight> background_source_ {};
+    std::optional<Highlight> foreground_source_ {};
+    bool background_factory_ {};
+    bool foreground_factory_ {};
   };
   using HighlightTypes = std::vector<Highlight>;
 
@@ -69,6 +75,9 @@ public:
   static ColorPreset const& monochrome_color_preset ();
   static ResolvedHighlight resolve_colors (HighlightItems const&, HighlightTypes const&,
                                            QColor background, QColor foreground);
+  static ResolvedHighlight resolve_colors (HighlightItems const&, HighlightTypes const&, ResolvedHighlight const&);
+  static Theme::TextStyle presentation (HighlightInfo const&);
+  static Theme::TextStyle presentation (ResolvedHighlight const&, std::optional<Theme::Text> role = {});
   HighlightItems const& items () const;
   void items (HighlightItems const&);
   bool apply_color_preset (ColorPreset const&);

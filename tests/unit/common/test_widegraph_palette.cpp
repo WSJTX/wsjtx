@@ -4,6 +4,10 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QMessageBox>
+#include <QPushButton>
+
+#include <algorithm>
+#include <array>
 #include <QLocale>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -13,6 +17,7 @@
 #include "Logger.hpp"
 #include "commons.h"
 #include "widgets/widegraph.h"
+#include "widgets/plotter.h"
 
 namespace
 {
@@ -20,6 +25,17 @@ namespace
 }
 dec_data_t& dec_data = decoder_data;
 QVector<QColor> g_ColorTbl;
+
+namespace
+{
+  QImage renderPlot (CPlotter& plotter)
+  {
+    QImage image (plotter.size (), QImage::Format_RGB32);
+    image.fill (Qt::black);
+    plotter.render (&image, {}, {}, QWidget::DrawWindowBackground);
+    return image;
+  }
+}
 
 class TestWideGraphPalette final : public QObject
 {
@@ -89,6 +105,75 @@ private Q_SLOTS:
         QCOMPARE (settings.value ("WideGraph/WaterfallPalette").toString (), expected_id);
         QCOMPARE (settings.value ("WideGraph/UserPalette").value<WFPalette::Colours> (), colours);
       }
+  }
+
+  void themeSwitchRepaintsWideGraph ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    QColor const signal {255, 232, 195};
+    WFPalette::Colours const userPalette {signal, signal};
+    settings.setValue ("WideGraph/WaterfallPalette", "User Defined");
+    settings.setValue ("WideGraph/UserPalette", QVariant::fromValue (userPalette));
+    WideGraph window {&settings};
+    auto * plotter = window.findChild<CPlotter *> ("widePlot");
+    QVERIFY (plotter);
+    std::fill_n (dec_data.savg, NSMAX, 1.f);
+    plotter->setMode ("FT8");
+    plotter->setNsps (15, 6912);
+    plotter->setFlatten (false, false);
+    plotter->setTimestamp (0);
+    plotter->setBars (true);
+    plotter->setCurrent (false);
+    plotter->setCumulative (true);
+    plotter->setLinearAvg (false);
+    plotter->setReference (false);
+    plotter->setQ65_Sync (false);
+    plotter->setTotalPower (false);
+    plotter->setRxFreq (800);
+    plotter->setTxFreq (1400);
+    window.resize (900, 420);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    std::array<float, MAX_SCREENSIZE> samples;
+    samples.fill (1.f);
+    for (int row = 0; row < 40; ++row) plotter->draw (samples.data (), true, false);
+    samples.fill (1.e30f);
+    plotter->draw (samples.data (), true, false);
+    samples.fill (2.e30f);
+    plotter->draw (samples.data (), true, false);
+
+    WaterfallScale scale;
+    scale.setWidth (plotter->width ());
+    scale.setStartHz (plotter->startFreq ());
+    scale.setBinsPerPixel (plotter->binsPerPixel ());
+    scale.setFftBinWidthHz (plotter->fSpan () / (plotter->width () * plotter->binsPerPixel ()));
+    auto const rx = scale.xFromFreqHz (800);
+    auto const tx = scale.xFromFreqHz (1400);
+    auto const top = plotter->waterfallTop ();
+    auto const light = renderPlot (*plotter);
+    QCOMPARE (light.pixelColor (10, top), QColor {Qt::red});
+    QCOMPARE (light.pixelColor (10, top + 1), QColor {Qt::green});
+    QCOMPARE (light.pixelColor (10, top + 2), signal);
+
+    window.setPlotAppearance (Theme::Id::Dark);
+    auto const dark = renderPlot (*plotter);
+    QCOMPARE (dark.pixelColor (10, top), QColor {"#D9534F"});
+    QCOMPARE (dark.pixelColor (10, top + 1), QColor {"#2EA043"});
+    QCOMPARE (dark.pixelColor (10, top + 2), signal);
+    QCOMPARE (dark.pixelColor (rx, top + 6), QColor {"#3DDC84"});
+    QCOMPARE (dark.pixelColor (tx, top + 6), QColor {"#FF5C5C"});
+
+    window.setPlotAppearance (Theme::Id::Light);
+    auto const restored = renderPlot (*plotter);
+    QCOMPARE (restored, light);
+
+    window.saveSettings ();
+    QCOMPARE (settings.value ("WideGraph/WaterfallPalette").toString (), QString {"User Defined"});
+    QCOMPARE (settings.value ("WideGraph/UserPalette").value<WFPalette::Colours> (), userPalette);
   }
 
   void selectionUsesStableItemData ()

@@ -21,13 +21,13 @@ namespace
     void initStyleOption (QStyleOptionViewItem * option, QModelIndex const& index) const override
     {
       QStyledItemDelegate::initStyleOption (option, index);
-      auto const bg = option->backgroundBrush;
-      auto const fg = index.data (Qt::ForegroundRole).value<QBrush> ();
-      if (bg.style () != Qt::NoBrush && fg.style () == Qt::NoBrush)
-        {
-          auto const color = Theme::effectiveForeground (bg.color (), {});
-          if (color.isValid ()) option->palette.setColor (QPalette::Text, color);
-        }
+      DecodeHighlightingModel::HighlightInfo const item {
+        static_cast<DecodeHighlightingModel::Highlight> (index.data (DecodeHighlightingModel::TypeRole).toInt ()),
+        true, index.data (Qt::ForegroundRole).value<QBrush> (), option->backgroundBrush};
+      auto const colors = Theme::renderText (DecodeHighlightingModel::presentation (item));
+      option->backgroundBrush = colors.background.isValid () ? QBrush {colors.background} : QBrush {};
+      auto const foreground = Theme::effectiveForeground (colors.background, colors.foreground);
+      if (foreground.isValid ()) option->palette.setColor (QPalette::Text, foreground);
     }
   };
 }

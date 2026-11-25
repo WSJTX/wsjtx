@@ -33,6 +33,14 @@ extern qint32 g_iptt;
 
 namespace
 {
+  Theme::TextStyle jttyTransmittedStyle (Configuration const& configuration)
+  {
+    auto const resolved = DecodeHighlightingModel::resolve_colors (
+      configuration.decode_highlighting ().items (),
+      {DecodeHighlightingModel::Highlight::Tx}, {}, {});
+    return DecodeHighlightingModel::presentation (resolved, Theme::Text::Transmitted);
+  }
+
   Jtty::NativeExchangeProfile jttyExchangeProfile(Configuration const& configuration)
   {
     switch (configuration.special_op_id()) {
@@ -482,17 +490,14 @@ void MainWindow::applyJttyLiveEntryFormatting()
   all.setCharFormat (QTextCharFormat {});
 
   // Sent text uses the same Tx highlight as the echo in the QSO Frequency pane.
-  auto const resolved = DecodeHighlightingModel::resolve_colors (
-    m_config.decode_highlighting ().items (),
-    {DecodeHighlightingModel::Highlight::Tx}, {}, {});
-  auto const colors = Theme::textColors (Theme::Text::Transmitted, {resolved.background_, resolved.foreground_});
+  auto const colors = Theme::renderText (jttyTransmittedStyle (m_config));
   QTextCharFormat sentFormat;
   if (colors.background.isValid ()) sentFormat.setBackground (colors.background);
   if (colors.foreground.isValid ()) sentFormat.setForeground (colors.foreground);
   QTextCharFormat queuedFormat;
-  auto const queuedColors = Theme::textColors (Theme::Text::Queued);
-  queuedFormat.setBackground (queuedColors.background);
-  queuedFormat.setForeground (queuedColors.foreground);
+  auto const queuedColors = Theme::renderText ({{}, Theme::Text::Queued});
+  if (queuedColors.background.isValid ()) queuedFormat.setBackground (queuedColors.background);
+  if (queuedColors.foreground.isValid ()) queuedFormat.setForeground (queuedColors.foreground);
 
   auto paintSent = [&] (int from, int to) {
     if (to <= from) return;
@@ -808,14 +813,14 @@ void MainWindow::updateJttyTransmitDisplay(qint64 servedSamples)
     m_jttyTxEchoLine = std::make_shared<JttyReceiveLine> ();
     m_jttyTxEchoStart = QDateTime::currentDateTimeUtc ();
   }
-  auto const resolved = DecodeHighlightingModel::resolve_colors (
-    m_config.decode_highlighting ().items (),
-    {DecodeHighlightingModel::Highlight::Tx}, {}, {});
-  auto const colors = Theme::textColors (Theme::Text::Transmitted, {resolved.background_, resolved.foreground_});
   JttyReceiveLine::Presentation const presentation {
     0, m_jttyTxEcho.firstRequestId (), m_jttyTxEchoStart, 0.0,
-    m_jttyTxEcho.frequency (), m_jttyTxEcho.text (), -10, true,
-    colors.background, colors.foreground};
+    m_jttyTxEcho.frequency (), m_jttyTxEcho.text (), -10, true, {}, {},
+    [style = jttyTransmittedStyle (m_config)] {
+      QTextCharFormat format;
+      DisplayText::setThemeSpanFormat (format, style);
+      return format;
+    }};
   JttyReceiveLine::Options const options {ui->cbLowerCase->isChecked ()};
   auto const cursor = m_jttyTxEchoLine->render (*ui->decodedTextBrowser2->document (),
     presentation, options, ui->decodedTextBrowser2->contentFont ());

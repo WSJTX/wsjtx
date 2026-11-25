@@ -124,9 +124,9 @@ void ColorHighlighting::set_items (DecodeHighlightingModel const& highlighting_m
           continue;
         }
       auto style_sheet = example->parentWidget ()->styleSheet ();
-      auto const bg = item.background_.style () == Qt::NoBrush ? QColor {} : item.background_.color ();
-      auto const fg = Theme::effectiveForeground (
-        bg, item.foreground_.style () == Qt::NoBrush ? QColor {} : item.foreground_.color ());
+      auto const colors = Theme::renderText (DecodeHighlightingModel::presentation (item));
+      auto const& bg = colors.background;
+      auto const fg = Theme::effectiveForeground (bg, colors.foreground);
       if (bg.isValid ()) style_sheet += "; background-color: " + css_color (bg);
       if (fg.isValid ()) style_sheet += "; color: " + css_color (fg);
       example->setStyleSheet (style_sheet);

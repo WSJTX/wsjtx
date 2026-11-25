@@ -6,6 +6,7 @@
 #include <QPalette>
 #include <QString>
 #include <QVector>
+#include <QVariant>
 
 #include <optional>
 
@@ -66,6 +67,15 @@ public:
     Count
   };
 
+  struct TextStyle
+  {
+    StateColors authored;
+    std::optional<Text> role {};
+  };
+
+  static StateColors renderText (TextStyle const&);
+  static QVariant saveTextStyle (TextStyle const&);
+  static TextStyle readTextStyle (QVariant const&);
   static StateColors textColors (Text);
   static StateColors textColors (Text, Id);
   static StateColors textColors (Text, StateColors const& overrides);

@@ -493,6 +493,28 @@ QVector<Theme::ContrastPair> Theme::contrastPairs (Id id)
   return pairs;
 }
 
+StateColors Theme::renderText (TextStyle const& style)
+{
+  return style.role ? textColors (*style.role, style.authored) : style.authored;
+}
+
+QVariant Theme::saveTextStyle (TextStyle const& style)
+{
+  auto const value = [] (std::optional<Text> text) {return text ? static_cast<int> (*text) : -1;};
+  return QVariantList {style.authored.background, style.authored.foreground, value (style.role)};
+}
+
+Theme::TextStyle Theme::readTextStyle (QVariant const& saved)
+{
+  auto const row = saved.toList ();
+  if (row.size () != 3) return {};
+  auto const text = [] (int value) -> std::optional<Text> {
+    if (value < 0 || value >= static_cast<int> (Text::Count)) return {};
+    return static_cast<Text> (value);
+  };
+  return {{row[0].value<QColor> (), row[1].value<QColor> ()}, text (row[2].toInt ())};
+}
+
 StateColors Theme::textColors (Text text, StateColors const& overrides)
 {
   if (overrides.background.isValid ())

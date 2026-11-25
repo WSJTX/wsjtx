@@ -5,9 +5,11 @@
 #include <QDialog>
 #include <QScopedPointer>
 #include <QDir>
+
 #include "WFPalette.hpp"
 #include "JttySpectrum.hpp"
 #include "WaterfallCalls.hpp"
+#include "Theme.hpp"
 
 #define MAX_SCREENSIZE 2048
 
@@ -64,7 +66,7 @@ public:
   void   setSingleDecode(bool b);
   void   setDiskUTC(int nutc);
   void   restartTotalPower();
-  void	 setDarkStyle(bool b);
+  void setPlotAppearance (Theme::Id);
 
 signals:
   void freezeDecode2(int n);
