@@ -191,6 +191,48 @@
          </property>
          <layout class="QGridLayout" name="gridLayout_4">
           <item row="5" column="0">
+           <widget class="QLabel" name="interface_theme_label">
+            <property name="text">
+             <string>Interface theme:</string>
+            </property>
+            <property name="buddy">
+             <cstring>interface_theme_combo_box</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="5" column="1" colspan="2">
+           <widget class="QComboBox" name="interface_theme_combo_box">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="accessibleName">
+             <string>Interface theme</string>
+            </property>
+            <property name="accessibleDescription">
+             <string>Changes take effect immediately.</string>
+            </property>
+            <property name="sizeAdjustPolicy">
+             <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+            </property>
+            <property name="minimumContentsLength">
+             <number>18</number>
+            </property>
+           </widget>
+          </item>
+          <item row="6" column="0" colspan="3">
+           <widget class="QLabel" name="interface_theme_immediate_label">
+            <property name="text">
+             <string>Changes take effect immediately.</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="7" column="0">
            <widget class="QLabel" name="language_label">
             <property name="text">
              <string>Language (requires restart):</string>
@@ -200,7 +242,7 @@
             </property>
            </widget>
           </item>
-          <item row="5" column="1" colspan="2">
+          <item row="7" column="1" colspan="2">
            <widget class="QComboBox" name="language_combo_box">
             <property name="sizePolicy">
              <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -225,7 +267,7 @@
             </property>
            </widget>
           </item>
-          <item row="6" column="0" colspan="3">
+          <item row="8" column="0" colspan="3">
            <widget class="QLabel" name="language_restart_label">
             <property name="text">
              <string>Changes take effect after restarting WSJT-X.</string>
@@ -3226,7 +3268,7 @@ Right click for insert and delete options.</string>
        <item>
         <widget class="QGroupBox" name="groupBox_12">
          <property name="title">
-          <string>Decode Highlightling</string>
+          <string>Decode Highlighting</string>
          </property>
          <layout class="QGridLayout" name="gridLayout_5">
           <item row="1" column="0" colspan="2">

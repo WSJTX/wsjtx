@@ -440,7 +440,6 @@ private:
 private slots:
   void initialize_fonts ();
   void ScrollBarPosition(int n);
-  void on_actionUse_Dark_Style_triggered ();
   void on_actionBand_Buttons_triggered ();
   void on_actionVHF_UHF_Buttons_triggered ();
   void on_pb160_clicked();

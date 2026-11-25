@@ -149,8 +149,8 @@ class TestConfigurationDialogLayout final
 private Q_SLOTS:
   void pagesRetainIdentityAndScrollingPolicy ();
   void wrappingPagesPreservesTabOrder ();
-  void languageControlHasLabelAndRemainsReachable_data ();
-  void languageControlHasLabelAndRemainsReachable ();
+  void interfaceSelectorsHaveLabelsAndRemainReachable_data ();
+  void interfaceSelectorsHaveLabelsAndRemainReachable ();
   void windowSizeIsBoundedByAvailableGeometry ();
   void framePositionIsBoundedByAvailableGeometry ();
   void compactControlsKeepNaturalGeometry_data ();
@@ -166,36 +166,41 @@ private Q_SLOTS:
   void audioPathsFollowInterfaceTheme ();
 };
 
-void TestConfigurationDialogLayout::languageControlHasLabelAndRemainsReachable_data ()
+void TestConfigurationDialogLayout::interfaceSelectorsHaveLabelsAndRemainReachable_data ()
 {
   QTest::addColumn<QSize> ("dialog_size");
   QTest::newRow ("default-size") << QSize {700, 650};
   QTest::newRow ("constrained-size") << QSize {683, 439};
 }
 
-void TestConfigurationDialogLayout::languageControlHasLabelAndRemainsReachable ()
+void TestConfigurationDialogLayout::interfaceSelectorsHaveLabelsAndRemainReachable ()
 {
   QFETCH (QSize, dialog_size);
   DialogFixture fixture;
   auto& ui = fixture.ui;
+  QCOMPARE (ui.interface_theme_label->buddy (), ui.interface_theme_combo_box);
+  QVERIFY (!ui.interface_theme_combo_box->accessibleName ().isEmpty ());
+  QVERIFY (!ui.interface_theme_combo_box->accessibleDescription ().isEmpty ());
   QCOMPARE (ui.language_label->buddy (), ui.language_combo_box);
   QVERIFY (!ui.language_combo_box->accessibleName ().isEmpty ());
   QVERIFY (!ui.language_combo_box->accessibleDescription ().isEmpty ());
   ui.language_combo_box->addItem (QStringLiteral ("System default"));
+  ui.interface_theme_combo_box->addItem (QStringLiteral ("Light"));
   ui.configuration_tabs->setCurrentWidget (ui.general_tab);
   showDialog (fixture.dialog, dialog_size);
   auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.general_tab);
+  auto const reveal = [&] (QWidget * control) {
+    scroll_area->ensureWidgetVisible (control);
+    settleLayouts ();
+    return isFullyVisible (control, scroll_area);
+  };
+  QTRY_VERIFY (reveal (ui.interface_theme_combo_box));
   auto const selector_width = ui.language_combo_box->sizeHint ().width ();
   auto const content_minimum_width = scroll_area->widget ()->minimumSizeHint ().width ();
   ui.language_combo_box->addItem (QString (60, QChar {'W'}));
   ui.language_combo_box->setCurrentIndex (ui.language_combo_box->count () - 1);
   settleLayouts ();
-  auto const reveal_language = [&] {
-    scroll_area->ensureWidgetVisible (ui.language_combo_box);
-    settleLayouts ();
-    return isFullyVisible (ui.language_combo_box, scroll_area);
-  };
-  QTRY_VERIFY2 (reveal_language (),
+  QTRY_VERIFY2 (reveal (ui.language_combo_box),
             qPrintable (scrollDiagnostics (ui.general_tab, fixture.dialog, scroll_area)
                         + QString {" control=%1,%2 %3x%4"}
                           .arg (geometryIn (ui.language_combo_box, scroll_area->viewport ()).x ())

@@ -861,7 +861,9 @@ int main(int argc, char *argv[])
         }
       while (!temp_ok);
 
-      SplashScreen splash;
+      auto const startup_theme = Configuration::interface_theme_request (
+        Configuration::read_interface_theme (*multi_settings.settings ()));
+      std::unique_ptr<SplashScreen> splash;
       {
         // change this key if you want to force a new splash screen
         // for a new version, the user will be able to re-disable it
@@ -873,14 +875,16 @@ int main(int argc, char *argv[])
 #else
         auto const skip_splash = false;
 #endif
-        if (!skip_splash
+        auto const suppress_artwork = theme.suppressStartupArtwork (startup_theme);
+        if (!skip_splash && !suppress_artwork
             && multi_settings.common_value (splash_flag_name, true).toBool ())
           {
-            QObject::connect (&splash, &SplashScreen::disabled, [&, splash_flag_name] {
+            splash = std::make_unique<SplashScreen> ();
+            QObject::connect (splash.get (), &SplashScreen::disabled, [&, splash_flag_name] {
                 multi_settings.set_common_value (splash_flag_name, false);
-                splash.close ();
+                splash->close ();
               });
-            splash.show ();
+            splash->show ();
             a.processEvents ();
           }
       }
@@ -930,8 +934,8 @@ int main(int argc, char *argv[])
             font = original_font;
           }
 
-        auto const dark = multi_settings.settings ()->value ("Common/DarkStyle", false).toBool ();
-        theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
+        auto const preference = Configuration::read_interface_theme (*multi_settings.settings ());
+        theme.apply (Configuration::interface_theme_request (preference), font);
       };
       HamlibUpdateState hamlib_update {QDir {QCoreApplication::applicationDirPath ()}};
       do
@@ -983,7 +987,7 @@ int main(int argc, char *argv[])
                         << std::endl;
               if (!automated_test)
                 {
-                  splash.hide ();
+                  if (splash) splash->hide ();
                   MessageBox::critical_message (
                     nullptr, a.translate ("main", "Shared memory error"),
                     decoderSession.errorString ());
@@ -1105,7 +1109,7 @@ int main(int argc, char *argv[])
               settings->setValue ("Configuration/clear_DXgrid", !qso_keep_grid);
             }
 #endif
-          MainWindow w(temp_dir, &multi_settings, decoderSession, downSampleFactor, &splash, env,
+          MainWindow w(temp_dir, &multi_settings, decoderSession, downSampleFactor, splash.get (), env,
                        automated_test, hamlib_update, theme, std::move (audio_input),
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
                        std::move (sound_output),
@@ -1346,7 +1350,7 @@ int main(int argc, char *argv[])
                   }
               });
             }
-          splash.raise ();
+          if (splash) splash->raise ();
           QObject::connect (&a, SIGNAL (lastWindowClosed()), &a, SLOT (quit()));
           result = a.exec();
           PerformanceTrace::milestone ("event_loop.exit");

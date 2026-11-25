@@ -11,9 +11,10 @@
 #include <QFrame>
 #include <QSize>
 #include <QImage>
+#include <QPalette>
 
 #include <deque>
-
+#include <optional>
 #include <QVector>
 #include <QColor>
 #include <QToolTip>
@@ -104,7 +105,7 @@ public:
   void setDiskUTC(int nutc);
   void restartTotalPower();
   bool scaleOK () const {return m_bScaleOK;}
-  void setPlotAppearance (Theme::Id);
+  void setPlotAppearance (Theme::Id, std::optional<QPalette> systemContrast = {});
   void setJttyRow (JttyWaterfallRow const& row) { m_pendingJttyRow = row; }
   void setJttySpectrum (std::array<float, JttySpectrumFrame::BinCount> const& cumulative,
                         std::array<float, JttySpectrumFrame::BinCount> const& linearAverage);
@@ -141,6 +142,9 @@ private:
   float FreqfromX(int x);
   void drawSavedWaterfall();
   double waterfallGain () const;
+  QColor plotForeground (QColor const& legacy) const;
+  QColor plotBackground (QColor const& legacy) const;
+  bool monochromePlot () const {return m_systemContrast.has_value ();}
   void drawWaterfallRow (QPainter&, float const *, int row, int visible);
   void drawWaterfallLabel (QPainter&, int row, QString const&);
   void drawJttyLabels (QPainter& painter, bool newestOnly);
@@ -176,6 +180,8 @@ private:
   float   m_pdB=0.0;
   float   m_vpixperdiv;
   Theme::Id m_plotTheme = Theme::Id::Light;
+  std::optional<QPalette> m_systemContrast;
+  QVector<QColor> m_appearanceColors;
 
   qint32  m_plotZero;
   qint32  m_plotGain;

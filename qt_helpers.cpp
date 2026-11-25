@@ -1,6 +1,7 @@
 #include "qt_helpers.hpp"
 
 #include <QString>
+#include <QStringView>
 #include <QFont>
 #include <QWidget>
 #include <QStyle>
@@ -28,13 +29,14 @@ bool serial_port_name_less (QString const& lhs, QString const& rhs)
   };
   auto const lhs_start = suffix_start (lhs);
   auto const rhs_start = suffix_start (rhs);
-  auto const prefix_order = lhs.leftRef (lhs_start).compare (rhs.leftRef (rhs_start));
+  auto const prefix_order = QStringView {lhs}.left (lhs_start).compare (QStringView {rhs}.left (rhs_start));
   if (prefix_order) return prefix_order < 0;
   if (lhs_start == lhs.size () || rhs_start == rhs.size ()) return lhs < rhs;
 
-  auto significant_digits = [] (QString const& name, int pos) {
+  auto significant_digits = [] (QString const& name, decltype (lhs_start) position) {
+    auto pos = position;
     while (pos < name.size () && name.at (pos) == QLatin1Char {'0'}) ++pos;
-    return name.midRef (pos);
+    return QStringView {name}.mid (pos);
   };
   auto const lhs_number = significant_digits (lhs, lhs_start);
   auto const rhs_number = significant_digits (rhs, rhs_start);
@@ -55,6 +57,7 @@ QString font_as_stylesheet (QFont const& font)
     case QFont::DemiBold: font_weight = "demibold"; break;
     case QFont::Bold: font_weight = "bold"; break;
     case QFont::Black: font_weight = "black"; break;
+    default: break;
     }
   return QString {
       " font-family: %1;\n"

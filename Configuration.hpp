@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <functional>
+#include <optional>
 #include <QByteArray>
 #include <QFont>
 #include <QString>
@@ -18,6 +19,7 @@
 #include "Transceiver/Transceiver.hpp"
 #include "Network/CloudlogConfiguration.hpp"
 #include "logbook/HistoryFolder.hpp"
+#include "widgets/Theme.hpp"
 
 // Qt 5 moc generates unqualified argument names for these value types.
 using TxSessionId = TxEvidence::TxSessionId;
@@ -91,6 +93,7 @@ public:
   Q_ENUM (DataMode)
   enum Type2MsgGen {type_2_msg_1_full, type_2_msg_3_full, type_2_msg_5_only};
   Q_ENUM (Type2MsgGen)
+  enum class InterfaceTheme {Light = 0, Dark = 1, FollowSystem = 2};
 
   explicit Configuration (QNetworkAccessManager *, QDir const& temp_directory, QSettings * settings,
                           LogBook * logbook, QWidget * parent = nullptr,
@@ -99,6 +102,13 @@ public:
 
   void set_ui_language_preference (QString const&);
   Q_SIGNAL void ui_language_preference_changed (QString const&) const;
+
+  static InterfaceTheme read_interface_theme (QSettings&);
+  static std::optional<Theme::Id> interface_theme_request (InterfaceTheme);
+  InterfaceTheme interface_theme () const;
+  void refresh_theme_colors ();
+  void set_interface_theme_custom_stylesheet_notice ();
+  Q_SIGNAL void interface_theme_changed () const;
 
   void select_tab (int);
   int exec ();

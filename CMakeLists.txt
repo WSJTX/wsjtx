@@ -307,6 +307,21 @@ endif (APPLE)
 
 include (CMake/Dependencies.cmake)
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package (Qt5DBus QUIET)
+endif ()
+
+function (wsjt_link_system_appearance target)
+  target_sources (${target} PRIVATE ${CMAKE_SOURCE_DIR}/widgets/SystemAppearance.cpp)
+  if (TARGET Qt5::DBus)
+    target_link_libraries (${target} Qt5::DBus)
+    target_compile_definitions (${target} PRIVATE WSJTX_HAVE_APPEARANCE_DBUS)
+  elseif (WIN32)
+    target_link_libraries (${target} advapi32)
+  endif ()
+endfunction ()
+
+
 if (WSJT_ENABLE_TSAN)
   # CTest ENVIRONMENT replaces inherited TSAN_OPTIONS, so every scoped file
   # must include the baseline dependency suppressions.
@@ -711,6 +726,7 @@ endif ()
 add_library (wsjt_qt STATIC ${wsjt_qt_CXXSRCS} ${wsjt_qt_GENUISRCS} ${GENAXSRCS}
   DecoderDiagnostics.cpp)
 wsjt_enable_qt_automoc (wsjt_qt)
+wsjt_link_system_appearance (wsjt_qt)
 # set wsjtx_udp exports to static variants
 target_compile_definitions (wsjt_qt PUBLIC UDP_STATIC_DEFINE)
 target_link_libraries (wsjt_qt Hamlib::Hamlib Boost::log qcp Qt5::Widgets Qt5::Network Qt5::Multimedia Qt5::SerialPort Qt5::Sql Qt5::WebSockets Qt5::Concurrent)

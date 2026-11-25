@@ -1,4 +1,5 @@
 #include "TxDriveSlider.hpp"
+#include "Theme.hpp"
 
 #include <QPaintEvent>
 #include <QPainter>
@@ -109,15 +110,18 @@ void TxDriveSlider::paintEvent (QPaintEvent * event)
 
   QPainter painter {this};
 
-  auto const neutral_mid = scaleColor (palette ());
+  auto const highContrast = Theme::systemContrast ();
+  auto const neutral_mid = highContrast
+    ? Theme::systemColors (QPalette::Window, QPalette::WindowText).foreground
+    : scaleColor (palette ());
   auto groove_color = neutral_mid;
-  groove_color.setAlpha (120);
+  if (!highContrast) groove_color.setAlpha (120);
   painter.setRenderHint (QPainter::Antialiasing, true);
   painter.setPen (QPen {groove_color, 3, Qt::SolidLine, Qt::RoundCap});
   painter.drawLine (groove_x, groove_top, groove_x, groove_bottom);
 
   auto tick_color = neutral_mid;
-  tick_color.setAlpha (190);
+  if (!highContrast) tick_color.setAlpha (190);
   painter.setRenderHint (QPainter::Antialiasing, false);
   painter.setPen (QPen {tick_color, 1});
 

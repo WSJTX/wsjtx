@@ -280,6 +280,9 @@ namespace
     return "Unknown";
   }
 
+  // The legacy Boolean key stores an InterfaceTheme integer after migration in read_interface_theme().
+  constexpr char interface_theme_key[] {"Common/DarkStyle"};
+
   bool is_psk_reporter_destination (QString host)
   {
     host = host.trimmed ();
@@ -774,6 +777,8 @@ private:
   void find_tab (QWidget *);
 
   void initialize_models (QList<QSerialPortInfo> const * ports = nullptr);
+  InterfaceTheme selected_interface_theme () const;
+  void refresh_theme_colors ();
   bool split_mode () const
   {
     auto const& params = operating_rig_params ();
@@ -995,6 +1000,7 @@ private:
   QNetworkAccessManager * network_manager_;
   QSettings * settings_;
   QString ui_language_preference_;
+  InterfaceTheme interface_theme_ {InterfaceTheme::Light};
   bool use_default_geometry_ {false};
   LogBook * logbook_;
 
@@ -1353,6 +1359,52 @@ void Configuration::set_ui_language_preference (QString const& language)
   auto const index = m_->ui_->language_combo_box->findData (language);
   m_->ui_language_preference_ = index < 0 ? QString {} : language;
   m_->ui_->language_combo_box->setCurrentIndex (index < 0 ? 0 : index);
+}
+
+Configuration::InterfaceTheme Configuration::read_interface_theme (QSettings& settings)
+{
+  auto const stored = settings.value (interface_theme_key).toString ();
+  if (stored == "true" || stored == "false")
+    {
+      auto const theme = stored == "true" ? InterfaceTheme::Dark : InterfaceTheme::Light;
+      settings.setValue (interface_theme_key, static_cast<int> (theme));
+      return theme;
+    }
+  switch (stored.toInt ())
+    {
+    case static_cast<int> (InterfaceTheme::Dark): return InterfaceTheme::Dark;
+    case static_cast<int> (InterfaceTheme::FollowSystem): return InterfaceTheme::FollowSystem;
+    default: return InterfaceTheme::Light;
+    }
+}
+
+std::optional<Theme::Id> Configuration::interface_theme_request (InterfaceTheme theme)
+{
+  switch (theme)
+    {
+    case InterfaceTheme::Light: return Theme::Id::Light;
+    case InterfaceTheme::Dark: return Theme::Id::Dark;
+    case InterfaceTheme::FollowSystem: return std::nullopt;
+    }
+  Q_UNREACHABLE ();
+}
+
+Configuration::InterfaceTheme Configuration::interface_theme () const
+{
+  return m_->selected_interface_theme ();
+}
+
+void Configuration::refresh_theme_colors ()
+{
+  m_->refresh_theme_colors ();
+}
+
+void Configuration::set_interface_theme_custom_stylesheet_notice ()
+{
+  auto * selector = m_->ui_->interface_theme_combo_box;
+  auto const notice = tr ("The command-line stylesheet takes precedence for any widget colors it specifies.");
+  selector->setToolTip (notice);
+  selector->setAccessibleDescription (selector->accessibleDescription () + ' ' + notice);
 }
 
 void Configuration::select_tab (int index) {m_->ui_->configuration_tabs->setCurrentIndex (index);}
@@ -2535,6 +2587,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   Q_UNUSED (hamlib);
 #endif
 
+  ui_->interface_theme_combo_box->addItem (tr ("Light"), static_cast<int> (InterfaceTheme::Light));
+  ui_->interface_theme_combo_box->addItem (tr ("Dark"), static_cast<int> (InterfaceTheme::Dark));
+  ui_->interface_theme_combo_box->insertItem (0, tr ("Follow system"), static_cast<int> (InterfaceTheme::FollowSystem));
   ui_->language_combo_box->addItem (tr ("System default"), QString {});
   ui_->language_combo_box->addItem (tr ("English"), QStringLiteral ("en"));
   QList<QPair<QString, QString>> languages;
@@ -2740,6 +2795,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->DXCC_check_box,
     ui_->ppfx_check_box,
     ui_->show_country_names_check_box,
+    ui_->interface_theme_combo_box,
     ui_->language_combo_box,
     ui_->monitor_off_check_box,
     ui_->enable_VHF_features_check_box,
@@ -3431,6 +3487,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     PerformanceTrace::Phase models {"configuration.models_initialize"};
     initialize_models (&startup_ports);
   }
+  connect (ui_->interface_theme_combo_box, QOverload<int>::of (&QComboBox::currentIndexChanged),
+           self_, &Configuration::interface_theme_changed);
   restart_tci_device_ = false;
 
   audio_input_device_ = next_audio_input_device_;
@@ -3485,6 +3543,8 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   next_font_ = font_;
   next_decoded_text_font_ = decoded_text_font_;
 
+  ui_->interface_theme_combo_box->setCurrentIndex (
+    ui_->interface_theme_combo_box->findData (static_cast<int> (interface_theme_)));
   ui_->language_combo_box->setCurrentIndex (ui_->language_combo_box->findData (ui_language_preference_));
   next_audio_input_device_ = audio_input_device_;
   next_audio_input_channel_ = audio_input_channel_;
@@ -3498,17 +3558,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
     SettingsGroup g {settings_, "Configuration"};
     find_audio_devices ();
   }
-  auto pal = ui_->callsign_line_edit->palette ();
-  if (my_callsign_.isEmpty ())
-    {
-      pal.setColor (QPalette::Base, "#ffccff");
-    }
-  else
-    {
-      pal.setColor (QPalette::Base, Qt::white);
-    }
-  ui_->callsign_line_edit->setPalette (pal);
-  ui_->grid_line_edit->setPalette (pal);
+  refresh_theme_colors ();
   ui_->callsign_line_edit->setText (my_callsign_);
   ui_->grid_line_edit->setText (my_grid_);
   ui_->latitude_line_edit->setText (have_home_coordinates_ ? QString::number (home_latitude_, 'f', 6) : QString {});
@@ -3745,8 +3795,30 @@ void Configuration::impl::done (int r)
   QDialog::done (r);
 }
 
+void Configuration::impl::refresh_theme_colors ()
+{
+  QPalette palette;
+  if (Theme::activeId () == Theme::Id::Light && !Theme::systemContrast ())
+    {
+      palette.setColor (QPalette::Base, my_callsign_.isEmpty () ? QColor {"#ffccff"} : QColor {Qt::white});
+      for (auto group : {QPalette::Active, QPalette::Inactive})
+        palette.setColor (group, QPalette::Text, Qt::black);
+    }
+  ui_->callsign_line_edit->setPalette (palette);
+  ui_->grid_line_edit->setPalette (palette);
+  ui_->highlighting_list_view->refreshThemeColors ();
+  update_home_coordinates_style ();
+}
+
+Configuration::InterfaceTheme Configuration::impl::selected_interface_theme () const
+{
+  auto const selected = ui_->interface_theme_combo_box->currentData ();
+  return selected.isValid () ? static_cast<InterfaceTheme> (selected.toInt ()) : interface_theme_;
+}
+
 void Configuration::impl::read_settings ()
 {
+  interface_theme_ = Configuration::read_interface_theme (*settings_);
   SettingsGroup g {settings_, "Configuration"};
   LOG_INFO(QString{"Configuration Settings (%1)"}.arg(settings_->fileName()));
 
@@ -4213,6 +4285,7 @@ void Configuration::impl::find_audio_devices ()
 
 void Configuration::impl::write_settings ()
 {
+  settings_->setValue (interface_theme_key, static_cast<int> (interface_theme_));
   SettingsGroup g {settings_, "Configuration"};
 
   settings_->setValue ("MyCall", my_callsign_);
@@ -4967,6 +5040,7 @@ void Configuration::impl::accept ()
   // parameters so extract values from models and make them live
   //
 
+  interface_theme_ = selected_interface_theme ();
   if (next_font_ != font_)
     {
       font_ = next_font_;
@@ -6401,9 +6475,8 @@ void Configuration::impl::update_home_coordinates_style ()
   for (auto edit : {ui_->latitude_line_edit, ui_->longitude_line_edit})
     {
       QPalette pal;
-      if (user_entered)
+      if (user_entered && !Theme::systemContrast ())
         {
-          pal = edit->palette ();
           pal.setColor (QPalette::Base, "#ffffcc");
           pal.setColor (QPalette::Text, Qt::black);
         }

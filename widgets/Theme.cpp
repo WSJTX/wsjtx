@@ -5,6 +5,7 @@
 #include <QEvent>
 #include <QFont>
 #include <QStyle>
+#include <QStyleHints>
 #include <QVariant>
 #include <QWidget>
 
@@ -12,12 +13,15 @@
 #include <array>
 #include <cmath>
 
-#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+#ifdef Q_OS_WIN
 #include <QtCore/qt_windows.h>
 #include <dwmapi.h>
 #endif
 
 #include "qt_helpers.hpp"
+#include "SystemAppearance.hpp"
+
+#include "moc_Theme.cpp"
 
 #ifdef Q_OS_MAC
 #include "Darwin/NativeAppearance.hpp"
@@ -61,6 +65,7 @@ namespace
     WidgetColors widgets;
     std::array<StateColors, badge_names.size ()> badges;
     std::array<StateColors, index (Text::Count)> document;
+    StateColors manual_highlight {};
   };
 
   ThemeSpec const light_theme = [] {
@@ -202,6 +207,7 @@ namespace
   static_assert (theme_specs.size () == index (Id::Count));
 
   Id active_id {Id::Light};
+  bool active_system_contrast {};
 
   ThemeSpec const& spec_for (Id id) {return *theme_specs[index (id)];}
 
@@ -386,6 +392,9 @@ namespace
     palette.setColor (QPalette::Disabled, QPalette::Highlight, tokens.disabled_highlight);
     palette.setColor (QPalette::Disabled, QPalette::HighlightedText, tokens.disabled_highlight_text);
     palette.setColor (QPalette::Link, tokens.highlight);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 6, 0)
+    palette.setColor (QPalette::Accent, tokens.highlight);
+#endif
     palette.setColor (QPalette::LinkVisited, tokens.link_visited);
 #if QT_VERSION >= QT_VERSION_CHECK (5, 12, 0)
     palette.setColor (QPalette::PlaceholderText, tokens.muted_text);
@@ -395,9 +404,11 @@ namespace
     return palette;
   }
 
-  QString style_sheet (ThemeSpec const& spec, QFont const& font)
+  QString style_sheet (ThemeSpec const& spec, QFont const& font, bool system_contrast)
   {
-    auto sheet = main_window_style_sheet (spec.uses_fusion_style, font);
+    auto sheet = main_window_style_sheet (spec.uses_fusion_style && !system_contrast, font);
+    if (system_contrast)
+      return sheet + "\nQLabel#labelJttyPttState[wsjtxState] {font-weight: bold; font-size: 14pt; padding: 2px 8px;}";
     sheet += "\nQPushButton[wsjtxState], QPushButton#monitorButton, QPushButton#DX_Call_Button, "
              "QPushButton#DecodeButton:checked, QPushButton#tuneButton:checked, QPushButton#pbTxNext:checked {"
              "border: 1px solid palette(mid); border-radius: 4px; padding: 3px;}"
@@ -430,7 +441,27 @@ Theme::Id Theme::activeId () {return active_id;}
 
 bool Theme::darkChrome () {return spec_for (activeId ()).dark_chrome;}
 
-bool Theme::usesFusionStyling () {return spec_for (activeId ()).uses_fusion_style;}
+bool Theme::usesFusionStyling () {return !systemContrast () && spec_for (activeId ()).uses_fusion_style;}
+
+bool Theme::systemContrast () {return active_system_contrast;}
+
+StateColors Theme::systemColors (QPalette::ColorRole background, QPalette::ColorRole foreground)
+{
+#ifdef Q_OS_WIN
+  if (systemContrast () && QGuiApplication::platformName () == QStringLiteral ("windows"))
+    {
+      auto const color = [] (int role) {
+        auto const value = GetSysColor (role);
+        return QColor {GetRValue (value), GetGValue (value), GetBValue (value)};
+      };
+      if (background == QPalette::Button) return {color (COLOR_BTNFACE), color (COLOR_BTNTEXT)};
+      if (background == QPalette::Highlight) return {color (COLOR_HIGHLIGHT), color (COLOR_HIGHLIGHTTEXT)};
+      return {color (COLOR_WINDOW), color (COLOR_WINDOWTEXT)};
+    }
+#endif
+  auto const palette = QApplication::palette ();
+  return {palette.color (background), palette.color (foreground)};
+}
 
 Theme::State Theme::idleAutoButtonState () {return spec_for (activeId ()).idle_auto_button;}
 
@@ -470,6 +501,8 @@ QVector<Theme::ContrastPair> Theme::contrastPairs (Id id)
   });
   for (auto i = 0u; i < document_names.size (); ++i)
     pairs.push_back ({QString::fromLatin1 (document_names[i]), spec.document[i]});
+  if (spec.manual_highlight.background.isValid ())
+    pairs.push_back ({QStringLiteral ("Manual highlight"), spec.manual_highlight});
   if (spec.palette)
     {
       auto const palette = make_palette (*spec.palette);
@@ -495,7 +528,9 @@ QVector<Theme::ContrastPair> Theme::contrastPairs (Id id)
 
 StateColors Theme::renderText (TextStyle const& style)
 {
-  return style.role ? textColors (*style.role, style.authored) : style.authored;
+  if (systemContrast ()) return {};
+  auto const& colors = style.authored;
+  return style.role ? textColors (*style.role, colors) : colors;
 }
 
 QVariant Theme::saveTextStyle (TextStyle const& style)
@@ -573,6 +608,7 @@ void Theme::setMode (QWidget * widget, QString const& mode)
 
 Theme::Theme (QApplication& app)
   : app_ {app}
+  , system_ {std::make_unique<SystemAppearance> (app)}
   , external_sheet_ {app.styleSheet ()}
 {
   // QApplication's file stylesheet has a literal prefix, followed by a Qt file path.
@@ -588,6 +624,13 @@ Theme::Theme (QApplication& app)
 
   // Read the underlying style's name before the stylesheet wraps it.
   if (!external_sheet_.isEmpty ()) app_.setStyleSheet ({});
+  auto const startup_palette = app_.palette ();
+  startup_dark_ = luminance (startup_palette.color (QPalette::WindowText))
+    > luminance (startup_palette.color (QPalette::Window));
+  native_style_ = app_.style ()->objectName ();
+  connect (system_.get (), &SystemAppearance::changed, this, [this] {
+    if (follow_system_) Q_EMIT systemAppearanceChanged ();
+  });
 #ifdef Q_OS_MAC
   // Capture the native light palette even when the desktop starts in Dark Aqua.
   if (app_.platformName () == QStringLiteral ("cocoa")) setMacApplicationAppearance (false);
@@ -609,37 +652,69 @@ Theme::Theme (QApplication& app)
         }
     }
   if (!external_sheet_.isEmpty ()) app_.setStyleSheet (external_sheet_);
-#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+#ifdef Q_OS_WIN
   if (app_.platformName () == QStringLiteral ("windows")) app_.installEventFilter (this);
 #endif
 }
 
-void Theme::apply (Id id, QFont const& font)
+Theme::~Theme () = default;
+
+Theme::Id Theme::resolveSystemTheme ()
 {
-  auto const changed = id != activeId ();
+#ifdef Q_OS_MAC
+  if (app_.platformName () == QStringLiteral ("cocoa")) setMacApplicationAppearance (std::nullopt);
+#endif
+  system_->start ();
+  switch (system_->scheme ())
+    {
+    case SystemAppearance::Scheme::Light: return Id::Light;
+    case SystemAppearance::Scheme::Dark: return Id::Dark;
+    case SystemAppearance::Scheme::Unknown: return startup_dark_ ? Id::Dark : Id::Light;
+    }
+  Q_UNREACHABLE ();
+}
+
+bool Theme::suppressStartupArtwork (std::optional<Id> requested)
+{
+  if (requested) return false;
+  resolveSystemTheme ();
+  return system_->highContrast () || system_->pending ();
+}
+
+void Theme::apply (std::optional<Id> requested, QFont const& font)
+{
+  follow_system_ = !requested;
+  auto const id = requested ? *requested : resolveSystemTheme ();
+  auto const contrast = follow_system_ && system_->highContrast ();
+  auto const entered_or_left_contrast = contrast != systemContrast ();
+  auto const changed = id != activeId () || entered_or_left_contrast;
   active_id = id;
+  active_system_contrast = contrast;
   auto const& spec = spec_for (id);
 #ifdef Q_OS_MAC
-  if (app_.platformName () == QStringLiteral ("cocoa")) setMacApplicationAppearance (spec.dark_chrome);
+  if (requested && app_.platformName () == QStringLiteral ("cocoa"))
+    setMacApplicationAppearance (spec.dark_chrome);
 #endif
-  auto const reset_native_palette = !spec.palette && app_.palette () != light_palette_;
-  if (changed || reset_native_palette)
+  if (contrast)
+    {
+      if (entered_or_left_contrast) app_.setStyle (native_style_);
+      if (app_.testAttribute (Qt::AA_SetPalette)) app_.setPalette (QPalette {});
+    }
+  else if (changed || (!spec.palette && app_.palette () != light_palette_))
     {
       app_.setStyle (spec.uses_fusion_style ? QStringLiteral ("Fusion") : light_style_);
       app_.setPalette (spec.palette ? make_palette (*spec.palette) : light_palette_);
     }
   if (app_.font () != font) app_.setFont (font);
-  auto const sheet = external_sheet_.isEmpty () ? style_sheet (spec, font) : external_sheet_;
+  auto const sheet = external_sheet_.isEmpty () ? style_sheet (spec, font, contrast) : external_sheet_;
   if (app_.styleSheet () != sheet) app_.setStyleSheet (sheet);
-#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+#ifdef Q_OS_WIN
   if (changed && app_.platformName () == QStringLiteral ("windows"))
-    {
-      for (auto * widget : app_.topLevelWidgets ()) applyNativeChrome (widget);
-    }
+    for (auto * widget : app_.topLevelWidgets ()) applyNativeChrome (widget, entered_or_left_contrast);
 #endif
 }
 
-#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+#ifdef Q_OS_WIN
 bool Theme::eventFilter (QObject * watched, QEvent * event)
 {
   if (event->type () == QEvent::Show || event->type () == QEvent::WinIdChange)
@@ -649,8 +724,11 @@ bool Theme::eventFilter (QObject * watched, QEvent * event)
   return false;
 }
 
-void Theme::applyNativeChrome (QWidget * widget) const
+void Theme::applyNativeChrome (QWidget * widget, [[maybe_unused]] bool reset) const
 {
+#if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
+  if (!reset) return;
+#endif
   if (!widget->isWindow () || widget->windowFlags ().testFlag (Qt::FramelessWindowHint)
       || widget->windowType () == Qt::Popup || widget->windowType () == Qt::ToolTip)
     {
@@ -664,10 +742,14 @@ void Theme::applyNativeChrome (QWidget * widget) const
   DWORD constexpr caption_color = 35;
   DWORD constexpr caption_text_color = 36;
   COLORREF constexpr system_color = 0xffffffff;
-  auto const dark = darkChrome ();
+  auto const dark = darkChrome () && !systemContrast ();
   BOOL const immersive = dark ? TRUE : FALSE;
-  DwmSetWindowAttribute (hwnd, immersive_dark_mode, &immersive, sizeof immersive);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
+  if (systemContrast ())
+#endif
+    DwmSetWindowAttribute (hwnd, immersive_dark_mode, &immersive, sizeof immersive);
 
+#if QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
   auto const captionColor = [this, dark] (QPalette::ColorRole role) -> COLORREF {
     if (!dark) return system_color;
     auto const color = app_.palette ().color (QPalette::Active, role);
@@ -675,6 +757,10 @@ void Theme::applyNativeChrome (QWidget * widget) const
   };
   auto const background = captionColor (QPalette::Window);
   auto const foreground = captionColor (QPalette::WindowText);
+#else
+  auto const background = system_color;
+  auto const foreground = system_color;
+#endif
   DwmSetWindowAttribute (hwnd, caption_color, &background, sizeof background);
   DwmSetWindowAttribute (hwnd, caption_text_color, &foreground, sizeof foreground);
 }

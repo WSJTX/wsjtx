@@ -7,6 +7,7 @@
 #include <QLineEdit>
 #include <QNetworkAccessManager>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSerialPortInfo>
 #include <QStandardPaths>
@@ -164,6 +165,146 @@ private Q_SLOTS:
     QCOMPARE (language_->currentData ().toString (), QString {"en"});
     configuration_->set_ui_language_preference ("unavailable");
     QCOMPARE (language_->currentData ().toString (), QString {});
+  }
+
+  void interfaceThemeMigratesLegacyPreference_data ()
+  {
+    QTest::addColumn<QString> ("legacy_value");
+    QTest::addColumn<int> ("expected");
+    QTest::newRow ("dark") << QString {"true"} << 1;
+    QTest::newRow ("light") << QString {"false"} << 0;
+  }
+
+  void interfaceThemeMigratesLegacyPreference ()
+  {
+    QFETCH (QString, legacy_value);
+    QFETCH (int, expected);
+    settings_->setValue ("Common/DarkStyle", legacy_value);
+    settings_->sync ();
+    loadConfiguration ();
+    auto * theme = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
+    QVERIFY (theme);
+    QCOMPARE (theme->currentData ().toInt (), expected);
+    QCOMPARE (static_cast<int> (configuration_->interface_theme ()), expected);
+    QCOMPARE (settings_->value ("Common/DarkStyle").toString (), QString::number (expected));
+  }
+
+  void interfaceThemePreviewsAndCommitsOnAcceptance_data ()
+  {
+    QTest::addColumn<bool> ("custom_stylesheet");
+    QTest::newRow ("built-in") << false;
+    QTest::newRow ("custom-stylesheet") << true;
+  }
+
+  void interfaceThemePreviewsAndCommitsOnAcceptance ()
+  {
+    QFETCH (bool, custom_stylesheet);
+    loadConfiguration ();
+    using Theme = Configuration::InterfaceTheme;
+    auto * theme = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
+    QVERIFY (theme);
+    auto const accessible_description = theme->accessibleDescription ();
+    if (custom_stylesheet)
+      configuration_->set_interface_theme_custom_stylesheet_notice ();
+    QCOMPARE (theme->toolTip ().isEmpty (), !custom_stylesheet);
+    QCOMPARE (theme->accessibleDescription (), custom_stylesheet
+              ? accessible_description + ' ' + theme->toolTip () : accessible_description);
+    QVERIFY (theme->isEnabled ());
+    QList<int> const expected_order {2, 0, 1};
+    QList<int> order;
+    for (auto index = 0; index < theme->count (); ++index) order.push_back (theme->itemData (index).toInt ());
+    QCOMPARE (order, expected_order);
+    QCOMPARE (configuration_->interface_theme (), Theme::Light);
+    QSignalSpy changes {configuration_.get (), &Configuration::interface_theme_changed};
+    theme->setCurrentIndex (theme->findData (1));
+    QCOMPARE (changes.count (), 1);
+    QCOMPARE (configuration_->interface_theme (), Theme::Dark);
+    QVERIFY (!settings_->contains ("Common/DarkStyle"));
+    dialog_->reject ();
+    QCOMPARE (changes.count (), 2);
+    QCOMPARE (configuration_->interface_theme (), Theme::Light);
+    theme->setCurrentIndex (theme->findData (1));
+    dialog_->accept ();
+    QCOMPARE (changes.count (), 3);
+    QCOMPARE (settings_->value ("Common/DarkStyle").toInt (), 1);
+    loadConfiguration ();
+    QCOMPARE (configuration_->interface_theme (), Theme::Dark);
+  }
+
+  void followSystemPreferenceSurvivesOpeningAndSavingSettings ()
+  {
+    settings_->setValue ("Common/DarkStyle", 2);
+    loadConfiguration ();
+    using Theme = Configuration::InterfaceTheme;
+    auto * theme = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
+    QVERIFY (theme);
+    QCOMPARE (theme->count (), 3);
+    QCOMPARE (theme->currentData ().toInt (), 2);
+    QVERIFY (!Configuration::interface_theme_request (configuration_->interface_theme ()));
+    QCOMPARE (configuration_->interface_theme (), Theme::FollowSystem);
+    dialog_->accept ();
+    QCOMPARE (settings_->value ("Common/DarkStyle").toInt (), 2);
+    theme->setCurrentIndex (theme->findData (0));
+    dialog_->accept ();
+    QCOMPARE (settings_->value ("Common/DarkStyle").toInt (), 0);
+  }
+
+  void stationFieldsFollowThemeThroughPreviewAndCancel_data ()
+  {
+    QTest::addColumn<bool> ("configured");
+    QTest::newRow ("configured") << true;
+    QTest::newRow ("missing call sign") << false;
+  }
+
+  void stationFieldsFollowThemeThroughPreviewAndCancel ()
+  {
+    QFETCH (bool, configured);
+    if (configured)
+      {
+        settings_->setValue ("Configuration/MyCall", "K1ABC");
+        settings_->setValue ("Configuration/MyGrid", "FN42");
+      }
+
+    auto const font = qApp->font ();
+    auto const original_sheet = qApp->styleSheet ();
+    Theme theme {*qApp};
+    auto const restore_theme = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet (original_sheet);
+    });
+    theme.apply (Theme::Id::Light, font);
+    loadConfiguration ();
+
+    auto * selector = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
+    auto * callsign = dialog_->findChild<QLineEdit *> ("callsign_line_edit");
+    auto * grid = dialog_->findChild<QLineEdit *> ("grid_line_edit");
+    QVERIFY (selector && callsign && grid);
+    QCOMPARE (callsign->text (), configured ? QString {"K1ABC"} : QString {});
+    connect (configuration_.get (), &Configuration::interface_theme_changed, &theme, [&] {
+      theme.apply (Configuration::interface_theme_request (configuration_->interface_theme ()), font);
+      configuration_->refresh_theme_colors ();
+    });
+
+    selector->setCurrentIndex (selector->findData (static_cast<int> (Configuration::InterfaceTheme::Dark)));
+    QCOMPARE (Theme::activeId (), Theme::Id::Dark);
+    for (auto * field : {callsign, grid})
+      {
+        QCOMPARE (field->palette ().color (QPalette::Active, QPalette::Base),
+                  qApp->palette ().color (QPalette::Active, QPalette::Base));
+        QCOMPARE (field->palette ().color (QPalette::Active, QPalette::Text),
+                  qApp->palette ().color (QPalette::Active, QPalette::Text));
+      }
+
+    dialog_->reject ();
+    QCOMPARE (Theme::activeId (), Theme::Id::Light);
+    for (auto * field : {callsign, grid})
+      {
+        auto const palette = field->palette ();
+        QCOMPARE (palette.color (QPalette::Active, QPalette::Base),
+                  configured ? QColor {Qt::white} : QColor {"#ffccff"});
+        QVERIFY (Theme::contrastRatio (palette.color (QPalette::Active, QPalette::Base),
+                                       palette.color (QPalette::Active, QPalette::Text)) >= 4.5);
+      }
   }
 
   void bestSpDefaultsAndAcceptCancel ()

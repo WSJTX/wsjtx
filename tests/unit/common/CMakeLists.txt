@@ -29,6 +29,7 @@ add_executable (test_qt_helpers
   ${CMAKE_SOURCE_DIR}/qt_helpers.cpp
   ${CMAKE_SOURCE_DIR}/widgets/Theme.cpp
 )
+wsjt_link_system_appearance (test_qt_helpers)
 target_include_directories (test_qt_helpers PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries (test_qt_helpers Qt5::Test Qt5::Network Qt5::Widgets)
 if (WIN32)
@@ -463,7 +464,7 @@ add_executable (test_mainwindow_compact_controls
   ${CMAKE_SOURCE_DIR}/widgets/TxDriveSlider.cpp
 )
 target_include_directories (test_mainwindow_compact_controls PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_mainwindow_compact_controls Qt5::Test Qt5::Widgets)
+target_link_libraries (test_mainwindow_compact_controls wsjt_qt Qt5::Test Qt5::Widgets)
 wsjt_add_qt_test (test_mainwindow_compact_controls test_mainwindow_compact_controls)
 wsjt_add_qt_test (test_mainwindow_compact_controls_scaled test_mainwindow_compact_controls)
 set_tests_properties (test_mainwindow_compact_controls_scaled PROPERTIES

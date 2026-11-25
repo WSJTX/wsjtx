@@ -152,15 +152,15 @@ void CPlotter::resizeEvent(QResizeEvent* )                    //resizeEvent()
     m_HoverOverlayPixmap = QPixmap(m_Size.width(), m_h);
     m_HoverOverlayPixmap.fill(Qt::transparent);
     m_2DPixmap = QPixmap(m_Size.width(), m_h2);
-    m_2DPixmap.fill (Qt::black);
+    m_2DPixmap.fill (plotBackground (Qt::black));
     m_WaterfallPixmap = QPixmap(kWaterfallStorageWidth, m_h1);
-    m_WaterfallPixmap.fill (Qt::black);
+    m_WaterfallPixmap.fill (plotBackground (Qt::black));
     auto const waterfallHeight = static_cast<std::size_t> (std::max (0, m_h1));
     if (m_waterfallRows.size () > waterfallHeight) m_waterfallRows.resize (waterfallHeight);
     m_OverlayPixmap = QPixmap(m_Size.width(), m_h2);
-    m_OverlayPixmap.fill (Qt::black);
+    m_OverlayPixmap.fill (plotBackground (Qt::black));
     m_ScalePixmap = QPixmap(m_scale.width(),30);
-    m_ScalePixmap.fill (Qt::white);
+    m_ScalePixmap.fill (plotBackground (Qt::white));
     m_Percent2DScreen0 = m_Percent2DScreen;
     m_bResized = true;
     m_vpixperdiv = float(m_h2)/float(VERT_DIVS);
@@ -234,11 +234,11 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
 
   auto const& colors = plotColors (m_plotTheme);
   if(m_bLinearAvg) {
-    painter2D.setPen (colors.linearAverage);
+    painter2D.setPen (plotForeground (colors.linearAverage));
   } else if(m_bReference) {
-    painter2D.setPen (colors.reference);
+    painter2D.setPen (plotForeground (colors.reference));
   } else {
-    painter2D.setPen (colors.receive);
+    painter2D.setPen (plotForeground (colors.receive));
   }
   static QPoint LineBuf[MAX_SCREENSIZE];
   static QPoint LineBuf2[MAX_SCREENSIZE];
@@ -356,7 +356,7 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
 
   if(m_mode=="JT4" or (m_mode=="Q65" and m_nSubMode>=3)) {
     DrawOverlay();
-    QPen pen3 (Qt::yellow);                     //Mark freqs of JT4/Q65 single-tone msgs
+    QPen pen3 (plotForeground (Qt::yellow));                     //Mark freqs of JT4/Q65 single-tone msgs
     painter2D.setPen(pen3);
     Font.setWeight(QFont::Bold);
     painter2D.setFont(Font);
@@ -399,17 +399,18 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
         }
       }
       f.close();
-      QPen pen0 (colors.transmit, 2);
+      QPen pen0 (plotForeground (colors.transmit), 2);
       painter2D.setPen(pen0);
       if(smin!=0.0 or smax != 0.0) {
         painter2D.drawPolyline(LineBuf2,k2);
       }
-      pen0.setColor (QColor {"orange"});
+      pen0.setColor (plotForeground (QColor {"orange"}));
+      if (monochromePlot ()) pen0.setStyle (Qt::DashLine);
       painter2D.setPen(pen0);
       painter2D.drawPolyline(LineBuf3,k);
       QString t;
       t = t.asprintf("DT = %6.2f",xdt);
-      painter2D.setPen (Qt::white);
+      painter2D.setPen (plotForeground (Qt::white));
       Font.setWeight(QFont::Bold);
       painter2D.setFont(Font);
       painter2D.drawText(m_scale.width()-100,m_h2/2,t);
@@ -417,7 +418,7 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
   }
 
   if(m_bTotalPower and m_pdB>1.0) {
-    painter2D.setPen (colors.receive);
+    painter2D.setPen (plotForeground (colors.receive));
     if (!m_bReplot) {
       if(m_x==m_scale.width()-1) {
         for (int i=0; i<m_scale.width()-1; i++) {
@@ -457,27 +458,32 @@ double CPlotter::waterfallGain () const
 void CPlotter::drawWaterfallRow (QPainter& painter, float const * samples, int row, int visible)
 {
   auto const& plot = plotColors (m_plotTheme);
-  painter.setPen (Qt::black);
+  painter.setPen (plotBackground (Qt::black));
   if (samples[0] > 1.e29 && samples[0] < 1.5e30) {
-    painter.setPen (plot.receiveBoundary);
+    painter.setPen (plotForeground (plot.receiveBoundary));
   }
-  if (samples[0] > 1.4e30) painter.setPen (plot.transmitBoundary);
+  if (samples[0] > 1.4e30) painter.setPen (plotForeground (plot.transmitBoundary));
+  auto const& colors = m_appearanceColors.isEmpty () ? g_ColorTbl : m_appearanceColors;
   auto const gain = waterfallGain ();
   for (int i = 0; i < visible; ++i) {
     auto const sample = samples[i];
     auto const level = std::isnan (sample) ? 0.f : sample;
     float const scaled = 10.0 * gain * level + m_plotZero;
     auto const colorIndex = static_cast<int> (std::clamp (scaled, 0.f, 254.f));
-    if (sample < 1.e29) painter.setPen (g_ColorTbl[colorIndex]);
+    if (sample < 1.e29) painter.setPen (colors[colorIndex]);
     painter.drawPoint (i, row);
   }
 }
 
 void CPlotter::drawWaterfallLabel (QPainter& painter, int row, QString const& label)
 {
-  painter.setPen (Qt::white);
+  painter.setPen (plotForeground (Qt::white));
   QRect const rect {5, row, m_scale.width () - 10, painter.fontMetrics ().height ()};
   auto const alignment = (m_timestamp == 2 ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignTop;
+  if (monochromePlot ()) {
+    auto const box = painter.fontMetrics ().boundingRect (rect, alignment, label).adjusted (-1, 0, 1, 0);
+    painter.fillRect (box, plotBackground (Qt::black));
+  }
   painter.drawText (rect, alignment, label);
 }
 
@@ -487,7 +493,7 @@ void CPlotter::drawSavedWaterfall()
   int waterfallWidth = m_WaterfallPixmap.width ();
   int visible = qMin (XfromFreq (5000.), waterfallWidth);
   QScopedValueRollback<bool> const repainting {m_bReplot, true};
-  m_WaterfallPixmap.fill (Qt::black);
+  m_WaterfallPixmap.fill (plotBackground (Qt::black));
   if (m_waterfallRows.empty ()) {
     m_2DPixmap = m_OverlayPixmap;
     update ();
@@ -637,8 +643,8 @@ void CPlotter::drawCallStrip (QPainter& painter)
     case WaterfallCalls::Kind::Other: break;
     }
     // Only the label has a dark background; the waterfall shows between labels.
-    painter.fillRect (callLabelBox (p.rect), QColor {0x18, 0x18, 0x18, 0xe0});
-    painter.setPen (colour);
+    painter.fillRect (callLabelBox (p.rect), plotBackground (QColor {0x18, 0x18, 0x18, 0xe0}));
+    painter.setPen (plotForeground (colour));
     painter.drawText (p.rect, Qt::AlignCenter, p.label.call);
   }
   painter.restore ();
@@ -653,17 +659,18 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
 
   auto const& colors = plotColors (m_plotTheme);
   auto const light = m_plotTheme == Theme::Id::Light;
-  QPen penOrange (QColor {255, 165, 0}, 3);
-  QPen const receivePen (light ? QColor {15, 153, 105} : colors.receive, 3);
-  QPen const transmitPen (colors.transmit, 3);
-  auto const gridColor = colors.grid;
+  QPen penOrange (plotForeground (QColor {255, 165, 0}), 3);
+  QPen const receivePen (plotForeground (light ? QColor {15, 153, 105} : colors.receive), 3);
+  QPen const transmitPen (plotForeground (colors.transmit), 3, monochromePlot () ? Qt::DashLine : Qt::SolidLine);
+  auto const gridColor = plotForeground (colors.grid);
   QPainter painter(&m_OverlayPixmap);
   painter.setBackground (palette ().brush (backgroundRole ()));
   int const overlayRight = drawablePixel(m_OverlayPixmap.width(), m_OverlayPixmap.width());
   int const overlayBottom = drawablePixel(m_OverlayPixmap.height(), m_OverlayPixmap.height());
   QLinearGradient gradient(0, 0, 0 ,m_h2);     //fill background with gradient
-  gradient.setColorAt (1, colors.spectrumBottom);
-  gradient.setColorAt (0, colors.spectrumTop);
+  gradient.setColorAt (1, plotBackground (colors.spectrumBottom));
+  gradient.setColorAt (0, plotBackground (colors.spectrumTop));
+  if (monochromePlot ()) painter.setPen (plotBackground (Qt::black));
   painter.setBrush(gradient);
   painter.drawRect(0, 0, overlayRight, overlayBottom);
   painter.setBrush(Qt::SolidPattern);
@@ -691,7 +698,7 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
   }
 
   if(m_bTotalPower) {
-    painter.setPen (Qt::white);
+    painter.setPen (plotForeground (Qt::white));
     for( int i=1; i<VERT_DIVS; i++) {               //draw horizontal grids
       y = int(i*m_vpixperdiv);
       painter.drawText(0,y+5,QString::number(10*(VERT_DIVS-i) + 20));
@@ -709,7 +716,7 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
   }
 
   QRect rect0;
-  m_ScalePixmap.fill (light ? Qt::white : Qt::black);
+  m_ScalePixmap.fill (plotBackground (light ? Qt::white : Qt::black));
   QPainter painter0(&m_ScalePixmap);
   painter0.setBackground (palette ().brush (backgroundRole ()));
   int const scaleRight = drawablePixel(m_scale.width(), m_ScalePixmap.width());
@@ -720,7 +727,7 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
   Font.setPointSize(12);
   Font.setWeight(QFont::Normal);
   painter0.setFont(Font);
-  painter0.setPen (light ? Qt::black : Qt::white);
+  painter0.setPen (plotForeground (light ? Qt::black : Qt::white));
   painter0.drawRect(0, 0, scaleRight, scaleBottom);
 //draw tick marks on upper scale
   for( int i=0; i<grid.scaleDivisionCount; i++) {    //major ticks
@@ -916,7 +923,7 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
     overPainter.fillRect(0, 0, m_Size.width(), m_h, Qt::transparent);
   }
 
-  auto const drawPassband = [&] (int left, int right, QColor color) {
+  auto const drawPassband = [&] (int left, int right, QColor color, bool transmit) {
     int const bottom = drawablePixel (m_h, m_DialOverlayPixmap.height ());
     QLine const edges[] {
       {drawablePixel (left, m_DialOverlayPixmap.width ()), 0,
@@ -924,7 +931,9 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       {drawablePixel (right, m_DialOverlayPixmap.width ()), 0,
        drawablePixel (right, m_DialOverlayPixmap.width ()), bottom}
     };
-    overPainter.setPen (color);
+    auto const dashed = transmit && monochromePlot ();
+    QPen pen {plotForeground (color), 1, dashed ? Qt::DashLine : Qt::SolidLine};
+    overPainter.setPen (pen);
     overPainter.drawLines (edges, 2);
   };
 
@@ -936,7 +945,7 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       x2=XfromFreq(m_rxFreq+bw);
     }
     if (m_bars) {
-      drawPassband (x1, x2, colors.receive);
+      drawPassband (x1, x2, colors.receive, false);
     }
   }
 
@@ -951,7 +960,7 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       x1=XfromFreq(m_txFreq-0.5*bw); x2=XfromFreq(m_txFreq+0.5*bw);
     }
     if (m_bars) {
-      drawPassband (x1, x2, colors.transmit);
+      drawPassband (x1, x2, colors.transmit, true);
     }
   }
 
@@ -984,7 +993,7 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
     int fwidth=XfromFreq(m_rxFreq+bw)-XfromFreq(m_rxFreq);;
     hoverPainter.setCompositionMode(QPainter::CompositionMode_Source);
     hoverPainter.fillRect(0, 0, m_Size.width(), m_h, Qt::transparent);
-    hoverPainter.setPen (Qt::white);
+    hoverPainter.setPen (plotForeground (Qt::white));
     int const hoverBottom = drawablePixel(m_h, m_HoverOverlayPixmap.height());
     hoverPainter.drawLine(0, 30, 0, hoverBottom);              // first slot, left line hover
     hoverPainter.drawLine(drawablePixel(fwidth, m_HoverOverlayPixmap.width()), 30,
@@ -1360,17 +1369,43 @@ void CPlotter::showFreq(bool b)
   m_freq=b;
 }
 
-void CPlotter::setPlotAppearance (Theme::Id theme)
+QColor CPlotter::plotForeground (QColor const& legacy) const
 {
-  if (m_plotTheme == theme) return;
-  m_plotTheme = theme;
+  if (m_systemContrast) return m_systemContrast->color (QPalette::Text);
+  return legacy;
+}
 
+QColor CPlotter::plotBackground (QColor const& legacy) const
+{
+  if (m_systemContrast) return m_systemContrast->color (QPalette::Base);
+  return legacy;
+}
+
+void CPlotter::setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast)
+{
+  if (m_plotTheme == theme && m_systemContrast == systemContrast) return;
+  m_plotTheme = theme;
+  m_systemContrast = std::move (systemContrast);
+
+  m_appearanceColors.clear ();
+  if (monochromePlot ()) {
+    auto const low = plotBackground (Qt::black);
+    auto const high = plotForeground (Qt::white);
+    auto const channel = [] (int minimum, int maximum, int level) {
+      return minimum + (maximum - minimum) * level / 254;
+    };
+    m_appearanceColors.reserve (255);
+    for (int level = 0; level <= 254; ++level) {
+      m_appearanceColors.append (QColor {channel (low.red (), high.red (), level),
+        channel (low.green (), high.green (), level), channel (low.blue (), high.blue (), level)});
+    }
+  }
   DrawOverlay ();
   if (m_bScaleOK) {
     drawSavedWaterfall ();
   } else {
     m_2DPixmap = m_OverlayPixmap;
-    if (!m_WaterfallPixmap.isNull ()) m_WaterfallPixmap.fill (Qt::black);
+    if (!m_WaterfallPixmap.isNull ()) m_WaterfallPixmap.fill (plotBackground (Qt::black));
   }
   update ();
 }

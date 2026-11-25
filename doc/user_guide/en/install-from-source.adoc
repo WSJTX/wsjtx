@@ -42,7 +42,9 @@ All platforms require:
   `(cd build && ctest --output-on-failure)`.
 * Qt 5 Core, Widgets, Network, Multimedia, SerialPort, PrintSupport, Sql,
   LinguistTools, and WebSockets; Test when developer tests are enabled; and
-  ActiveQt AxContainer on Windows
+  ActiveQt AxContainer on Windows. On Linux, Qt 5 DBus optionally enables
+  live Follow system appearance through the desktop Settings portal. Builds
+  without DBus use the desktop palette captured at startup.
 * C and C++ compilers with C++17 support
 * a Fortran compiler, normally `gfortran`
 * FFTW 3, including the single-precision `libfftw3f` library

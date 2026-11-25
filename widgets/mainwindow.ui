@@ -5152,7 +5152,6 @@ Double-click to reset to the standard 73 message</string>
     <addaction name="actionEnable_QSY_Popups"/>
     <addaction name="actionBand_Buttons"/>
     <addaction name="actionVHF_UHF_Buttons"/>
-    <addaction name="actionUse_Dark_Style"/>
    </widget>
    <widget class="QMenu" name="menuFilters">
     <property name="title">
@@ -5942,14 +5941,6 @@ Double-click to reset to the standard 73 message</string>
    </property>
    <property name="text">
     <string>Band Buttons</string>
-   </property>
-  </action>
-  <action name="actionUse_Dark_Style">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>Use Dark Style</string>
    </property>
   </action>
   <action name="actionReduce_false_decodes">

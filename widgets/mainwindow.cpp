@@ -29,6 +29,7 @@
 #include <QTextBlock>
 #include <QProgressBar>
 #include <QStyle>
+#include <QStyleHints>
 #include <QLineEdit>
 #include <QFocusEvent>
 #include <QFocusFrame>
@@ -688,6 +689,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   PerformanceTrace::Phase ui_initialize {m_startup_trace_run, "mainwindow.ui_initialize"};
   programStart = true;
   ui->setupUi(this);
+  if (m_theme.hasExternalStyleSheet ()) m_config.set_interface_theme_custom_stylesheet_notice ();
   ui->pbBestSP->setStatusTip (ui->pbBestSP->accessibleDescription ());
   updateJttySendButton ();
   ui->Tx_Message->setToolTip (tr ("Ctrl+K sends now (one-shot). Alt+J starts a live session that keeps sending as you type, until Alt+K signs off. Ctrl+Shift+K clears the box. Ctrl+H inserts a chat opener. Ctrl+Up and Ctrl+Down recall earlier overs. Ctrl+= and Ctrl+- change the JTTY font size; Ctrl+0 restores it."));
@@ -1235,6 +1237,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (&m_config, &Configuration::text_font_changed, [this] (QFont const& font) {
       set_application_font (font);
     });
+  auto const update_interface_theme = [this] {set_application_font (m_config.text_font ());};
+  connect (&m_config, &Configuration::interface_theme_changed, this, update_interface_theme);
+  connect (&m_theme, &Theme::systemAppearanceChanged, this, update_interface_theme);
   connect (&m_config, &Configuration::decoded_text_font_changed, [this] (QFont const&) {
       setDecodedTextFont (jttyDisplayFont ());
     });
@@ -2314,11 +2319,26 @@ void MainWindow::set_application_font (QFont const& font)
 
 void MainWindow::applyApplicationStyle (QFont const& font)
 {
-  auto const id = ui->actionUse_Dark_Style->isChecked () ? Theme::Id::Dark : Theme::Id::Light;
-  m_theme.apply (id, font);
+  auto const previous_contrast = Theme::systemContrast ();
+  m_theme.apply (Configuration::interface_theme_request (m_config.interface_theme ()), font);
   auto const fusion = Theme::usesFusionStyling ();
   ui->outAttenuation->setUsesFusionStyling (fusion);
-  m_wideGraph->setPlotAppearance (Theme::activeId ());
+  auto const contrast = Theme::systemContrast ();
+  auto const system_palette = contrast ? std::optional<QPalette> {qApp->palette ()} : std::nullopt;
+  m_wideGraph->setPlotAppearance (Theme::activeId (), system_palette);
+  m_echoGraph->setPlotAppearance (system_palette);
+  if (previous_contrast != contrast)
+    {
+      ui->decodedTextBrowser->refreshThemeColors ();
+      ui->decodedTextBrowser2->refreshThemeColors ();
+      if (m_mode == "JTTY")
+        {
+          QScopedValueRollback<bool> guard {m_guardingJttyLiveEntryLock, true};
+          applyJttyLiveEntryFormatting ();
+        }
+      if (m_colorHighlighting) m_colorHighlighting->set_items (m_config.decode_highlighting ());
+    }
+  m_config.refresh_theme_colors ();
   ui->tabWidget->setTabShape (fusion ? QTabWidget::Rounded : QTabWidget::Triangular);
   check_button_color ();
   updateMainWindowControlSizes ();
@@ -15983,13 +16003,6 @@ void MainWindow::on_actionDisable_event_logging_triggered()
     QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}.absoluteFilePath ("wsjtx_syslog.log"));
 }
 
-void MainWindow::on_actionUse_Dark_Style_triggered ()
-{
-    applyApplicationStyle (m_config.text_font ());
-    statusChanged();
-    guiUpdate();
-}
-
 void MainWindow:: on_actionBand_Buttons_triggered ()
 {
   if (ui->actionBand_Buttons->isChecked()) {
@@ -16118,6 +16131,11 @@ void MainWindow::check_button_color()
     auto const autoState = m_auto ? State::Transmit : pounce ? State::Waiting
       : EnableTxWarning::NONE != enableTxWarning ? State::Warning
       : Theme::idleAutoButtonState ();
+    auto const show_state = Theme::systemContrast ();
+    auto const auto_text = show_state && autoState == State::Waiting ? tr ("Wait && Pounce")
+      : show_state && autoState == State::Warning ? tr ("E&nable Tx (warning)") : tr ("E&nable Tx");
+    if (ui->autoButton->text () != auto_text) ui->autoButton->setText (auto_text);
+    ui->autoButton->setAccessibleName (show_state ? tr ("Enable Tx") : QString {});
     Theme::setState (ui->autoButton, autoState);
     if (pounce && !m_auto) {
         ui->autoButton->setChecked(false);  // ensure auoButton is unchecked

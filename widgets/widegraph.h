@@ -5,7 +5,9 @@
 #include <QDialog>
 #include <QScopedPointer>
 #include <QDir>
+#include <QPalette>
 
+#include <optional>
 #include "WFPalette.hpp"
 #include "JttySpectrum.hpp"
 #include "WaterfallCalls.hpp"
@@ -66,7 +68,7 @@ public:
   void   setSingleDecode(bool b);
   void   setDiskUTC(int nutc);
   void   restartTotalPower();
-  void setPlotAppearance (Theme::Id);
+  void setPlotAppearance (Theme::Id, std::optional<QPalette> systemContrast = {});
 
 signals:
   void freezeDecode2(int n);

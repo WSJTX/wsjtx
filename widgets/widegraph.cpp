@@ -1,4 +1,5 @@
 #include "widegraph.h"
+#include <utility>
 
 #include <algorithm>
 #include <QApplication>
@@ -719,9 +720,9 @@ void WideGraph::setDiskUTC(int nutc)
   ui->widePlot->setDiskUTC(nutc);
 }
 
-void WideGraph::setPlotAppearance (Theme::Id theme)
+void WideGraph::setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast)
 {
-  ui->widePlot->setPlotAppearance (theme);
+  ui->widePlot->setPlotAppearance (theme, std::move (systemContrast));
 }
 
 void WideGraph::restartTotalPower()

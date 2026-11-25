@@ -8,9 +8,11 @@
 #include <QVector>
 #include <QVariant>
 
+#include <memory>
 #include <optional>
 
 class QApplication;
+class SystemAppearance;
 class QWidget;
 
 struct StateColors
@@ -21,6 +23,8 @@ struct StateColors
 
 class Theme : public QObject
 {
+  Q_OBJECT
+
 public:
   enum class Id {Light, Dark, Count};
 
@@ -92,6 +96,8 @@ public:
   static QVector<ContrastPair> contrastPairs (Id);
   static Id activeId ();
   static bool darkChrome ();
+  static bool systemContrast ();
+  static StateColors systemColors (QPalette::ColorRole background, QPalette::ColorRole foreground);
   static bool usesFusionStyling ();
   static State idleAutoButtonState ();
   static StateColors colors (State);
@@ -99,16 +105,24 @@ public:
   static void setState (QWidget *, State);
   static void setMode (QWidget *, QString const& mode);
   explicit Theme (QApplication&);
+  ~Theme () override;
+  bool suppressStartupArtwork (std::optional<Id>);
+  Q_SIGNAL void systemAppearanceChanged ();
   bool hasExternalStyleSheet () const {return !external_sheet_.isEmpty ();}
-  void apply (Id, QFont const&);
+  void apply (std::optional<Id> requested, QFont const&);
 
 private:
-#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+#ifdef Q_OS_WIN
   bool eventFilter (QObject *, QEvent *) override;
-  void applyNativeChrome (QWidget *) const;
+  void applyNativeChrome (QWidget *, bool reset = false) const;
 #endif
+  Id resolveSystemTheme ();
   QApplication& app_;
+  std::unique_ptr<SystemAppearance> system_;
   QString external_sheet_;
+  QString native_style_;
+  bool startup_dark_ {};
+  bool follow_system_ {};
   QString light_style_;
   QPalette light_palette_;
 };

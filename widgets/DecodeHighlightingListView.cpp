@@ -106,6 +106,11 @@ DecodeHighlightingListView::DecodeHighlightingListView (QWidget * parent)
     });
 }
 
+void DecodeHighlightingListView::refreshThemeColors ()
+{
+  viewport ()->update ();
+}
+
 QSize DecodeHighlightingListView::sizeHint () const
 {
   auto item_height = sizeHintForRow (0);
