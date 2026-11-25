@@ -66,6 +66,9 @@ namespace RigFrequency
     Outcome outcome = Outcome::Pending;
     Basis basis = Basis::Retained;
     Radio::Frequency applied = 0;
+    // On a Deferred result: the request is kept and will be retried, so its
+    // confirmation is still expected. False for a request that was dropped.
+    bool retry = false;
   };
 
   struct Evidence

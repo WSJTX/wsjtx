@@ -30,7 +30,9 @@ bool OperatingFrequency::dispatch (Path path, Frequency nominal, Dispatch const&
   auto& pathState = state (path);
   if (!online_ || recoveryRequired_ || pathState.pending) return false;
   auto const target = nominal + pathState.desiredCorrection;
-  if (!pathState.needsReapplication && pathState.established
+  // A retry still waiting is for another frequency: the established one must
+  // be requested again so that the retry is replaced.
+  if (!pathState.needsReapplication && !pathState.retrying && pathState.established
       && pathState.established->request.generation == generation_
       && pathState.established->nominal == nominal
       && pathState.established->correction == pathState.desiredCorrection)
@@ -39,7 +41,11 @@ bool OperatingFrequency::dispatch (Path path, Frequency nominal, Dispatch const&
   Mapping mapping {{generation_, ++nextRequest_, path, target}, nominal,
                    pathState.desiredCorrection};
   pathState.pending = mapping;
-  if (send (mapping.request)) return true;
+  if (send (mapping.request))
+    {
+      pathState.retrying.reset ();
+      return true;
+    }
   if (pathState.pending
       && RigFrequency::same_operation (pathState.pending->request, mapping.request))
     pathState.pending.reset ();
@@ -129,6 +135,13 @@ OperatingFrequency::Transition OperatingFrequency::handleResult (RigFrequency::R
   auto change = transition ();
   if (!online_ || result.request.generation != generation_) return change;
   auto& pathState = state (result.request.path);
+  if (!pathState.pending && pathState.retrying
+      && RigFrequency::same_operation (result.request, pathState.retrying->request)
+      && result.request.target == pathState.retrying->request.target)
+    {
+      pathState.pending = pathState.retrying;
+      pathState.retrying.reset ();
+    }
   if (!pathState.pending
       || !RigFrequency::same_operation (result.request, pathState.pending->request)
       || result.request.target != pathState.pending->request.target)
@@ -155,6 +168,7 @@ OperatingFrequency::Transition OperatingFrequency::handleResult (RigFrequency::R
     {
     case RigFrequency::Outcome::Pending: break;
     case RigFrequency::Outcome::Deferred:
+      if (result.retry) pathState.retrying = pathState.pending;
       pathState.pending.reset ();
       break;
     case RigFrequency::Outcome::Established:
@@ -241,6 +255,8 @@ void OperatingFrequency::setConnectionGeneration (quint64 generation, bool onlin
       if (rxState_.pending || txState_.pending) requireRecovery ();
       rxState_.pending.reset ();
       txState_.pending.reset ();
+      rxState_.retrying.reset ();
+      txState_.retrying.reset ();
       rxState_.lastEvidenceSerial = txState_.lastEvidenceSerial = 0;
       rxState_.lastExternalResult = txState_.lastExternalResult = 0;
       generation_ = generation;
@@ -258,6 +274,8 @@ void OperatingFrequency::retry (quint64 generation)
 {
   rxState_.pending.reset ();
   txState_.pending.reset ();
+  rxState_.retrying.reset ();
+  txState_.retrying.reset ();
   rxState_.lastEvidenceSerial = txState_.lastEvidenceSerial = 0;
   rxState_.needsReapplication = txState_.needsReapplication = true;
   generation_ = generation;

@@ -119,6 +119,7 @@ public:
         path.sent = false;
         path.deferred = true;
         path.ambiguous = false;
+        translated.retry = true;
         return translated;
       }
     auto const target = path.state.pending->command.target;

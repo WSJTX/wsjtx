@@ -167,6 +167,20 @@ private:
     QCOMPARE (*adapter.intent (Path::Tx, 0, true), Radio::Frequency {28174000});
   }
 
+  Q_SLOT void aDeferredResultSaysTheRequestWillBeRetried ()
+  {
+    FrequencyAdapter adapter;
+    auto const command = submit (adapter, 1, Path::Rx, 7074000);
+    auto const deferred = adapter.complete ({command, Outcome::Deferred, Basis::Retained, 0});
+    QVERIFY (deferred);
+    QVERIFY (deferred->retry);
+    adapter.resume_deferred ();
+    auto const retry = *adapter.take_dispatch (Path::Rx);
+    auto const done = adapter.complete ({retry, Outcome::Established, Basis::Readback, retry.target});
+    QVERIFY (done);
+    QVERIFY (!done->retry);
+  }
+
   Q_SLOT void aReportBeforeTheRetryIsDispatchedRaisesNoDoubt ()
   {
     FrequencyAdapter adapter;
