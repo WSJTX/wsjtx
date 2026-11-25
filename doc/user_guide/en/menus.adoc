@@ -113,7 +113,11 @@ address. PSK Reporter is asked for reports of your own call only. Its
 reports reach its feed a few minutes after the signal was heard, so with
 PSK Reporter alone the list starts empty and fills as they arrive. It is
 kept while _WSJT-X_ runs on the same band, also when you close and reopen the window, and
-starts again if you change your callsign or band. The window keeps its size and
+starts again if you change your callsign or band. *Clear*, at the left of the line under the
+list, empties the list for a fresh start: spots dated no later than the newest one that was
+listed (taken for each service separately) are then ignored until you change band or callsign,
+so LiveCQ's last hour does not bring them back. Reports from other receivers that are dated up to
+that time and reach PSK Reporter's feed late are lost too. The window keeps its size and
 position between runs.
 
 Every spot has a row of its own, newest first, up to the newest 200. A row shows the time of

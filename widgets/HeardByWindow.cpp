@@ -10,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QPushButton>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QResizeEvent>
@@ -54,6 +55,7 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   , tls_box_ {new QCheckBox {tr ("Encrypted (TLS)")}}
   , source_box_ {new QComboBox}
   , livecq_status_ {new QLabel}
+  , clear_button_ {new QPushButton {tr ("Clear")}}
 {
   clock_.start ();
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Heard by"));
@@ -85,6 +87,17 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   status_->setWordWrap (true);
 
   auto * bottom = new QHBoxLayout;
+  clear_button_->setObjectName ("clear");
+  clear_button_->setMinimumWidth (1);             // may be squeezed, like the other controls
+  clear_button_->setToolTip (tr ("Empty the list. For each service, spots dated no later than the newest one "
+                                 "it has listed are ignored from here on, until the band or call changes, so "
+                                 "that the same spots do not come back. Late reports dated up to that time "
+                                 "are lost too."));
+  connect (clear_button_, &QPushButton::clicked, this, [this] {
+      model_.clear_through_newest ();
+      update_status ();
+    });
+  bottom->addWidget (clear_button_);
   bottom->addWidget (status_, 1);
   credit_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
   tls_box_->setToolTip (tr ("Connect to PSK Reporter's feed over TLS (port 1884), checking its certificate. "

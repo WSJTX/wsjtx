@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHeaderView>
+#include <QPushButton>
 #include <QTableView>
 #include <QDateTime>
 #include <QScopedPointer>
@@ -769,6 +770,45 @@ private Q_SLOTS:
     ctx.band = "20m";
     w.tick ();
     QCOMPARE (w.model ()->all_groups (), 0);               // another band: cleared
+  }
+
+  // Clear empties the list; spots no newer than the newest one that was listed stay out.
+  void the_clear_button_starts_a_fresh_list_after_the_newest_spot ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    w.set_mqtt (nowhere (), {});
+    auto const now = QDateTime::currentSecsSinceEpoch ();
+    auto * clear = w.findChild<QPushButton *> ("clear");
+    QVERIFY (clear);
+    w.tick ();
+    w.model ()->add_report (report ("DK3RW", "JO40PS", "FT8", 10489541745ULL, 4, now - 300));
+    w.model ()->add_report (report ("F6BLP", "IN94KP", "FT8", 10489541745ULL, 11, now - 120));
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 2);
+    clear->click ();
+    QCOMPARE (w.model ()->rowCount (), 0);
+    QVERIFY (w.status_text ().startsWith ("0 spots of"));
+    auto const no_id = [] (HeardByReport r) {r.id = 0; return r;};          // so that the repeat check does not decide
+    QVERIFY (!w.model ()->add_report (no_id (report ("DK3RW", "JO40PS", "FT8", 10489541745ULL, 4, now - 300))));   // listed before
+    QVERIFY (!w.model ()->add_report (report ("G4XYZ", "IO91", "FT8", 10489541745ULL, 7, now - 200)));     // older than the newest listed
+    QVERIFY (!w.model ()->add_report (report ("OH2LIY", "KP20", "FT8", 10489541745ULL, 1, now - 120)));    // as new as it: still ignored
+    QVERIFY (w.model ()->add_report (report ("OH2LIY", "KP20", "FT8", 10489541745ULL, 1, now - 60)));      // newer
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 1);
+    ctx.band = "20m";                                      // another band starts the list again, with no cutoff
+    w.tick ();
+    QVERIFY (w.model ()->add_report (report ("W1AW", "FN31", "FT8", 14074500, -5, now - 600)));
+    w.tick ();
+    clear->click ();
+    QVERIFY (!w.model ()->add_report (no_id (report ("W1AW", "FN31", "FT8", 14074500, -5, now - 600))));
+    ctx.call = "G4XYZ";                                    // another call starts the list again, with no cutoff
+    w.tick ();
+    QVERIFY (w.model ()->add_report (report ("W1AW", "FN31", "FT8", 14074500, -5, now - 600)));
   }
 
   // The feed is encrypted unless the user unticks the box, and the choice is saved.

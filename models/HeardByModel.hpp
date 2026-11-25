@@ -44,6 +44,7 @@ public:
     QString psk_mode;
     quint64 psk_frequency {0};
     int psk_snr {0};
+    bool cleared {false};       // cleared by clear_through_newest (): still matched, no longer listed
     qint64 when () const {return qMax (psk_when, livecq_when);}
   };
 
@@ -120,7 +121,15 @@ public:
 
   // Drop old rows and spots, apply the filters, sort newest first.  now_secs < 0 = now.
   void refresh (qint64 now_secs = -1);
-  void clear ();
+  void clear ();       // the list starts again, and any cutoff of clear_through_newest () goes
+  // Empty the list: the spots it would show (also those past the newest max_shown) stay held,
+  // marked cleared, so that the other source's report of one of them is matched to it and not
+  // listed.  A report of either source dated no later than the newest cleared spot of that
+  // source is ignored from here on, until clear (): LiveCQ's last hour does not bring the cleared
+  // spots back.  A chosen source with none cleared takes the other's time; a spot dated ahead of
+  // the clock sets none.  The time is the spot's own, not the time of the call: a spot is
+  // dated at its period's start.  Spots a source choice hides are not cleared.
+  void clear_through_newest ();
 
   int total () const {return total_;}            // reports counted
   int all_groups () const {return groups_.size ();}  // before the filter
@@ -165,7 +174,12 @@ private:
   QString target_grid (Row const&) const;
   void summarize (Row &) const;   // the row's details are those of its newest spot (and grid)
   qint64 now_ {0};
+  qint64 psk_ignore_through_ {0};      // PSK Reporter reports dated up to this are ignored
+  qint64 livecq_ignore_through_ {0};   // and LiveCQ's (clear_through_newest)
   int total_ {0};
+  void drop_all ();
+  bool row_listed (Row const&) const;    // passes the sender, mode and band filters
+  bool spot_allowed (Spot const&) const; // reported by a chosen source
 };
 
 #endif

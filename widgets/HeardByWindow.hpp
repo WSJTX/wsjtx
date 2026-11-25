@@ -17,6 +17,7 @@ class QComboBox;
 class QFont;
 class QHBoxLayout;
 class QLabel;
+class QPushButton;
 class QSettings;
 class QTableView;
 
@@ -32,6 +33,9 @@ class QTableView;
 // window again, ask at once; a change of band (the list starts again), choosing LiveCQ again
 // after PSK Reporter alone, or coming back from a band below 50 MHz, asks once livecq_min_gap_ms
 // has passed since the last request.  The list is not cleared while the rig is outside every band.
+// The Clear button empties the list (HeardByModel::clear_through_newest): reports of each
+// source dated no later than its newest listed spot are then ignored until the band or call
+// changes, so that the last hour LiveCQ returns does not bring the spots back.
 //
 // The PSK Reporter part:
 // The reports come over PSK Reporter's live MQTT feed (HeardByMqtt),
@@ -156,6 +160,7 @@ private:
   QCheckBox * tls_box_;         // "Encrypted (TLS)", saved, on unless unchecked
   QComboBox * source_box_;
   QLabel * livecq_status_;
+  QPushButton * clear_button_;  // see the class comment
   Source source_ {Source::Both};
   QString feed_topic_;          // what the feed is subscribed to
   int user_width_ {0};          // the width the user (or the saved window) has, kept while the

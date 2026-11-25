@@ -128,6 +128,8 @@ bool HeardByModel::add_report (HeardByReport const& report)
   // the same call is spelled alike whichever source it came from
   auto const receiver = QString {report.receiver}.remove ('<').remove ('>').trimmed ().toUpper ();
   if (receiver.isEmpty () || !report.when) return false;
+  if (report.when <= (HeardByReport::Source::LiveCq == report.source ? livecq_ignore_through_ : psk_ignore_through_))
+    return false;                                  // dated no later than the newest spot of its source listed at Clear
   auto const sender_grid = valid_grid (report.sender_grid) ? report.sender_grid.trimmed () : QString {};
   auto const locator = valid_grid (report.locator) ? report.locator.trimmed () : QString {};
   if (report.id)
@@ -246,9 +248,6 @@ void HeardByModel::refresh (qint64 now_secs)
         }
       ++it;
     }
-  auto const allowed = [this] (Spot const& s) {
-    return (want_psk_ && s.psk_when) || (want_livecq_ && s.livecq_when);
-  };
   // One candidate for each spot the chosen sources have reported; only the newest max_shown_ of
   // them are made into rows (with the details their sources gave them).
   struct Candidate
@@ -261,13 +260,10 @@ void HeardByModel::refresh (qint64 now_secs)
   std::vector<Candidate> candidates;
   for (auto const& r : qAsConst (groups_))
     {
-      // a report with no sender (the feed's "sc" missing) is taken as ours
-      if (!only_sender_.isEmpty () && !r.sender.isEmpty () && r.sender != only_sender_) continue;
-      if (!mode_filter_.isEmpty () && base_mode (r.mode) != mode_filter_) continue;
-      if (!band_filter_.isEmpty () && !band_filter_.contains (r.band)) continue;
+      if (!row_listed (r)) continue;
       for (auto const& s : r.spots)
         {
-          if (!allowed (s)) continue;
+          if (!spot_allowed (s) || s.cleared) continue;
           auto const psk_only = !want_livecq_ && s.psk_when;
           candidates.push_back ({&r, &s, psk_only ? s.psk_when : (!want_psk_ && s.livecq_when ? s.livecq_when : s.when ()),
                                  psk_only ? s.psk_frequency : s.frequency});
@@ -331,7 +327,54 @@ void HeardByModel::refresh (qint64 now_secs)
   endResetModel ();
 }
 
+bool HeardByModel::row_listed (Row const& r) const
+{
+  // a report with no sender (the feed's "sc" missing) is taken as ours
+  if (!only_sender_.isEmpty () && !r.sender.isEmpty () && r.sender != only_sender_) return false;
+  if (!mode_filter_.isEmpty () && base_mode (r.mode) != mode_filter_) return false;
+  return band_filter_.isEmpty () || band_filter_.contains (r.band);
+}
+
+bool HeardByModel::spot_allowed (Spot const& s) const
+{
+  return (want_psk_ && s.psk_when) || (want_livecq_ && s.livecq_when);
+}
+
 void HeardByModel::clear ()
+{
+  psk_ignore_through_ = livecq_ignore_through_ = 0;
+  drop_all ();
+}
+
+void HeardByModel::clear_through_newest ()
+{
+  // a spot dated ahead (a clock that is fast) is cleared but sets no cutoff: it would hide the
+  // real spots that follow
+  auto const cap = now_ ? now_ : QDateTime::currentSecsSinceEpoch ();
+  for (auto & row : groups_)
+    {
+      if (!row_listed (row)) continue;
+      for (auto & s : row.spots)
+        {
+          if (!spot_allowed (s) || s.cleared) continue;
+          s.cleared = true;
+          // only the times of the chosen sources: the other one's half of a merged spot is not "listed"
+          if (want_psk_ && s.psk_when <= cap) psk_ignore_through_ = qMax (psk_ignore_through_, s.psk_when);
+          if (want_livecq_ && s.livecq_when <= cap) livecq_ignore_through_ = qMax (livecq_ignore_through_, s.livecq_when);
+        }
+    }
+  // a chosen source with nothing listed (not asked yet, or it failed) takes the other's cutoff: its
+  // next reply is the last hour, and would bring back everything the list had
+  if (want_psk_ && want_livecq_)
+    {
+      if (!psk_ignore_through_) psk_ignore_through_ = livecq_ignore_through_;
+      if (!livecq_ignore_through_) livecq_ignore_through_ = psk_ignore_through_;
+    }
+  total_ = 0;
+  refresh (now_ ? now_ : -1);                   // same clock as the last refresh
+}
+
+void HeardByModel::drop_all ()
 {
   groups_.clear ();
   seen_.clear ();
