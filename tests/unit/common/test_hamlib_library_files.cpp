@@ -91,6 +91,54 @@ private Q_SLOTS:
     QCOMPARE (read ("libhamlib-4_old.dll"), older);
   }
 
+  void identicalDownloadPreservesDistinctBackup ()
+  {
+    writeUpdate ();
+    write ("libhamlib-4_new.dll", loaded);
+    QCOMPARE (files ().install_staged ().outcome, Outcome::AlreadyMatches);
+    QCOMPARE (read ("libhamlib-4.dll"), loaded);
+    QCOMPARE (read ("libhamlib-4_old.dll"), older);
+    QVERIFY (!exists ("libhamlib-4_new.dll"));
+  }
+
+  void installingAndRevertingRequireTheSameLock ()
+  {
+    writeUpdate ();
+    {
+      auto const active_download = files ();
+      QVERIFY (active_download.acquire ().isEmpty ());
+      QCOMPARE (files ().install_staged ().outcome, Outcome::Failed);
+      QCOMPARE (files ().restore_backup ().outcome, Outcome::Failed);
+      QCOMPARE (read ("libhamlib-4.dll"), loaded);
+      QCOMPARE (read ("libhamlib-4_old.dll"), older);
+      QCOMPARE (read ("libhamlib-4_new.dll"), download);
+    }
+    QCOMPARE (files ().install_staged ().outcome, Outcome::Changed);
+    QCOMPARE (files ().restore_backup ().outcome, Outcome::Changed);
+    QCOMPARE (read ("libhamlib-4.dll"), loaded);
+  }
+
+#ifdef Q_OS_WIN
+  void replacesBackupBeyondMaxPath ()
+  {
+    QString const child (237 - directory_->path ().size (), QLatin1Char ('p'));
+    QVERIFY (!child.isEmpty ());
+    QVERIFY (QDir {directory_->path ()}.mkdir (child));
+    HamlibLibraryFiles const files {QDir {directory_->filePath (child)}};
+    auto writeFile = [] (QString const& path, QByteArray const& contents) {
+      QFile file {path};
+      return file.open (QIODevice::WriteOnly) && file.write (contents) == contents.size ();
+    };
+    QVERIFY (writeFile (files.live_path (), loaded));
+    QVERIFY (writeFile (files.backup_path (), older));
+    QVERIFY (writeFile (files.staged_path (), download));
+    QCOMPARE (files.install_staged ().outcome, Outcome::Changed);
+    QFile backup {files.backup_path ()};
+    QVERIFY (backup.open (QIODevice::ReadOnly));
+    QCOMPARE (backup.readAll (), loaded);
+  }
+#endif
+
   void installKeepsEverythingWhenBackupCannotBeReplaced ()
   {
     writeUpdate ();

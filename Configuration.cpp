@@ -674,7 +674,7 @@ public:
                  , QDir const& temp_directory
                  , QSettings * settings
                  , LogBook * logbook
-                 , QWidget * parent, SerialPortEnumerator enumerate_ports);
+                 , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib);
   ~impl ();
 
   bool have_rig ();
@@ -844,8 +844,8 @@ private:
   void after_CTY_downloaded();
   void set_CTY_DAT_version(QString const& version);
   void error_during_CTY_download (QString const& reason);
-  void after_CALL3_downloaded();
-  void error_during_CALL3_download (QString const& reason);
+  void start_CALL3_download (QString const& filename);
+  void finish_CALL3_download (bool saved);
   void read_CALL3_version();
   Q_SLOT void on_udp_server_line_edit_textChanged (QString const&);
   Q_SLOT void on_udp_server_line_edit_editingFinished ();
@@ -878,8 +878,9 @@ private:
   Q_SLOT void on_LotW_CSV_fetch_push_button_clicked (bool);
   Q_SLOT void on_hamlib_download_button_clicked (bool);
   Q_SLOT void on_revert_update_button_clicked (bool);
-  void error_during_hamlib_download (QString const& reason);
-  void after_hamlib_downloaded();
+#ifdef WIN32
+  void finish_hamlib_download (bool saved);
+#endif
   void display_file_information();
   void check_visibility();
 
@@ -1277,8 +1278,14 @@ private:
   AudioDevice::Channel next_audio_output_channel_;
   FileDownload cty_download_;
   FileDownload call3_download_;
+  bool call3_download_active_ {false};
+  QString call3_download_error_;
+#ifdef WIN32
+  HamlibUpdateState * hamlib_;
+  std::unique_ptr<HamlibLibraryFiles> hamlib_update_files_;
   FileDownload hamlib_download_;
-  QString hamlib_update_status_;
+  QString hamlib_download_error_;
+#endif
   
   bool default_audio_input_device_selected_;
   bool default_audio_output_device_selected_;
@@ -1292,8 +1299,8 @@ private:
 // delegate to implementation class
 Configuration::Configuration (QNetworkAccessManager * network_manager, QDir const& temp_directory,
                               QSettings * settings, LogBook * logbook, QWidget * parent,
-                              SerialPortEnumerator enumerate_ports)
-  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports}
+                              SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib)
+  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports, hamlib}
 {
 }
 
@@ -2404,7 +2411,7 @@ bool Configuration::impl::move_settings_focus (QList<QWidget *> const& path, int
 
 Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network_manager
                            , QDir const& temp_directory, QSettings * settings, LogBook * logbook
-                           , QWidget * parent, SerialPortEnumerator enumerate_ports)
+                           , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib)
   : QDialog {parent}
   , construction_trace_ {"configuration.construct"}
   , self_ {self}
@@ -2459,6 +2466,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , next_audio_input_channel_ {AudioDevice::Mono}
   , audio_output_channel_ {AudioDevice::Mono}
   , next_audio_output_channel_ {AudioDevice::Mono}
+#ifdef WIN32
+  , hamlib_ {hamlib}
+#endif
   , default_audio_input_device_selected_ {false}
   , default_audio_output_device_selected_ {false}
 {
@@ -2466,6 +2476,19 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     PerformanceTrace::Phase ui_setup {"configuration.ui_setup"};
     ui_->setupUi (this);
   }
+
+  connect (&call3_download_, &FileDownload::error, this,
+           [this] (QString const& reason) { call3_download_error_ = reason; });
+  connect (&call3_download_, &FileDownload::complete, this, [this] { finish_CALL3_download (true); });
+  connect (&call3_download_, &FileDownload::load_finished, this, [this] { finish_CALL3_download (false); });
+#ifdef WIN32
+  connect (&hamlib_download_, &FileDownload::error, this,
+           [this] (QString const& reason) { hamlib_download_error_ = reason; });
+  connect (&hamlib_download_, &FileDownload::complete, this, [this] { finish_hamlib_download (true); });
+  connect (&hamlib_download_, &FileDownload::load_finished, this, [this] { finish_hamlib_download (false); });
+#else
+  Q_UNUSED (hamlib);
+#endif
 
   ui_->language_combo_box->addItem (tr ("System default"), QString {});
   ui_->language_combo_box->addItem (tr ("English"), QStringLiteral ("en"));
@@ -3394,6 +3417,11 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
 
 Configuration::impl::~impl ()
 {
+  call3_download_.abort ();
+#ifdef WIN32
+  disconnect (&hamlib_download_, nullptr, this, nullptr);
+  hamlib_download_.abort ();
+#endif
   {
     PerformanceTrace::Phase transceiver_thread {"transceiver_thread.shutdown"};
     transceiver_thread_->quit ();
@@ -5715,80 +5743,62 @@ void Configuration::impl::after_CTY_downloaded ()
 
 void Configuration::impl::on_CALL3_download_button_clicked (bool /*clicked*/)
 {
-  ui_->CALL3_download_button->setEnabled (false); // disable button until download is complete
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  if (g.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  QFile f {dataPath.absolutePath() + "/" + "CALL3.TXT"};
-  if (f.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  call3_download_.configure(network_manager_,
-                            "https://wsjt-x-improved.sourceforge.io/CALL3.TXT",
-                            dataPath.absoluteFilePath("CALL3.TXT"),
-                            "Downloading latest CALL3.TXT file");
-
-  connect (&call3_download_, &FileDownload::complete, this, &Configuration::impl::after_CALL3_downloaded, Qt::UniqueConnection);
-  connect (&call3_download_, &FileDownload::error, this, &Configuration::impl::error_during_CALL3_download, Qt::UniqueConnection);
-  call3_download_.start_download();
-  ui_->CALL3_file_label->setText("Downloading ...");
+  start_CALL3_download ("CALL3.TXT");
 }
 
 void Configuration::impl::on_CALL3_EME_download_button_clicked (bool /*clicked*/)
 {
-  ui_->CALL3_EME_download_button->setEnabled (false); // disable button until download is complete
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  if (g.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  QFile f {dataPath.absolutePath() + "/" + "CALL3.TXT"};
-  if (f.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  call3_download_.configure(network_manager_,
-                            "https://wsjt-x-improved.sourceforge.io/CALL3_EME.TXT",
-                            dataPath.absoluteFilePath("CALL3.TXT"),
-                            "Downloading latest CALL3.TXT file");
-
-  connect (&call3_download_, &FileDownload::complete, this, &Configuration::impl::after_CALL3_downloaded, Qt::UniqueConnection);
-  connect (&call3_download_, &FileDownload::error, this, &Configuration::impl::error_during_CALL3_download, Qt::UniqueConnection);
-  call3_download_.start_download();
-  ui_->CALL3_file_label->setText("Downloading ...");
+  start_CALL3_download ("CALL3_EME.TXT");
 }
 
-void Configuration::impl::error_during_CALL3_download (QString const& reason)
+void Configuration::impl::start_CALL3_download (QString const& filename)
 {
-  MessageBox::warning_message (this, tr ("Error Loading CALL3.TXT file"), reason);
-  ui_->CALL3_download_button->setEnabled (true);
-  ui_->CALL3_EME_download_button->setEnabled (true);
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile f {dataPath.absolutePath() + "/" + "CALL3.TXT"};
-  if (!f.exists()) QFile::copy(dataPath.absolutePath() + "/" + "CALL3_backup.TXT", dataPath.absolutePath() + "/" + "CALL3.TXT");
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  QFile h {dataPath.absolutePath() + "/" + "CALL3_backup.tmp"};
-  if (!g.exists() and h.exists()) {
-    QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.tmp", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  } else {
-    if (h.exists()) QFile::remove(dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  }
-  read_CALL3_version ();
+  if (call3_download_active_) return;
+  call3_download_active_ = true;
+  call3_download_error_.clear ();
+  ui_->CALL3_download_button->setEnabled (false);
+  ui_->CALL3_EME_download_button->setEnabled (false);
+
+  auto const current = writeable_data_dir_.absoluteFilePath ("CALL3.TXT");
+  auto const backup = writeable_data_dir_.absoluteFilePath ("CALL3_backup.TXT");
+  auto const previous = writeable_data_dir_.absoluteFilePath ("CALL3_backup.tmp");
+  if (QFile::exists (backup)) QFile::rename (backup, previous);
+  if (QFile::exists (current)) QFile::rename (current, backup);
+  call3_download_.configure (network_manager_, "https://wsjt-x-improved.sourceforge.io/" + filename,
+                            current, "Downloading latest CALL3.TXT file");
+  ui_->CALL3_file_label->setText (tr ("Downloading ..."));
+  call3_download_.start_download ();
 }
 
-void Configuration::impl::after_CALL3_downloaded ()
+void Configuration::impl::finish_CALL3_download (bool saved)
 {
+  if (!call3_download_active_) return;
+  auto const current = writeable_data_dir_.absoluteFilePath ("CALL3.TXT");
+  auto const backup = writeable_data_dir_.absoluteFilePath ("CALL3_backup.TXT");
+  auto const previous = writeable_data_dir_.absoluteFilePath ("CALL3_backup.tmp");
+  if (!saved && !QFile::exists (current)) QFile::copy (backup, current);
+  if (QFile::exists (previous))
+    {
+      if (QFile::exists (backup)) QFile::remove (previous);
+      else QFile::rename (previous, backup);
+    }
+  read_CALL3_version ();
+  call3_download_active_ = false;
   ui_->CALL3_download_button->setEnabled (true);
   ui_->CALL3_EME_download_button->setEnabled (true);
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  QFile h {dataPath.absolutePath() + "/" + "CALL3_backup.tmp"};
-  if (!g.exists() and h.exists()) {
-    QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.tmp", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  } else {
-    if (h.exists()) QFile::remove(dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  }
-  read_CALL3_version ();
+  if (!saved)
+    {
+      auto const reason = call3_download_error_;
+      QMetaObject::invokeMethod (this, [this, reason] {
+        MessageBox::warning_message (this, tr ("Error Loading CALL3.TXT file"), reason);
+      }, Qt::QueuedConnection);
+    }
 }
 
 void Configuration::impl::read_CALL3_version ()
 {
   QString text;
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile call3file {dataPath.absolutePath() + "/" + "CALL3.TXT"};
+  QFile call3file {writeable_data_dir_.absoluteFilePath ("CALL3.TXT")};
     QTextStream call3stream(&call3file);
     if(call3file.open (QIODevice::ReadOnly | QIODevice::Text)) {
         while (!call3stream.atEnd()) {
@@ -5822,83 +5832,110 @@ void Configuration::impl::on_decoded_text_font_push_button_clicked ()
 void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
 {
 #ifdef WIN32
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  ui_->hamlib_download_button->setEnabled (false);
-  ui_->revert_update_button->setEnabled (false);
-  if (ui_->rbHamlib32->isChecked()) {
-    hamlib_download_.configure(network_manager_,
-                               "https://hamlib.sourceforge.net/snapshots-4.7/dll32/libhamlib-4.dll",
-                               dataPath.absoluteFilePath("libhamlib-4_new.dll"),
-                               "Downloading latest libhamlib-4.dll");
-  } else {
-    hamlib_download_.configure(network_manager_,
-                               "https://hamlib.sourceforge.net/snapshots-4.7/dll64/libhamlib-4.dll",
-                               dataPath.absoluteFilePath("libhamlib-4_new.dll"),
-                               "Downloading latest libhamlib-4.dll");
-  }
-  connect (&hamlib_download_, &FileDownload::complete, this, &Configuration::impl::after_hamlib_downloaded, Qt::UniqueConnection);
-  connect (&hamlib_download_, &FileDownload::error, this, &Configuration::impl::error_during_hamlib_download, Qt::UniqueConnection);
-  hamlib_update_status_ = tr ("Downloading ...");
-  display_file_information ();
+  if (!hamlib_ || hamlib_update_files_ || hamlib_->update_requires_exit ()) return;
 
-  hamlib_download_.start_download();
+  auto files = std::make_unique<HamlibLibraryFiles> (hamlib_->directory ());
+  auto error = files->acquire ();
+  if (error.isEmpty ())
+    {
+      using Installed = HamlibUpdateState::Installed;
+      switch (hamlib_->installed_library (*files))
+        {
+        case Installed::Current: break;
+        case Installed::RestartNeeded:
+          error = tr ("Restart WSJT-X to load the installed Hamlib before updating it.");
+          break;
+        case Installed::Unknown:
+          error = tr ("Could not verify that the installed Hamlib DLL is the one in use.");
+          break;
+        }
+    }
+  if (!error.isEmpty ())
+    {
+      files.reset ();
+      display_file_information ();
+      MessageBox::warning_message (this, tr ("Hamlib update unavailable"), error);
+      return;
+    }
+
+  auto const url = ui_->rbHamlib32->isChecked ()
+    ? "https://hamlib.sourceforge.net/snapshots-4.7/dll32/libhamlib-4.dll"
+    : "https://hamlib.sourceforge.net/snapshots-4.7/dll64/libhamlib-4.dll";
+  hamlib_download_.configure (network_manager_, url, files->staged_path (), "Downloading latest libhamlib-4.dll");
+  hamlib_update_files_ = std::move (files);
+  hamlib_download_error_.clear ();
+  display_file_information ();
+  hamlib_download_.start_download ();
 #else
   MessageBox::warning_message (this, tr ("Hamlib update only available on Windows."));
 #endif
 }
 
-void Configuration::impl::error_during_hamlib_download (QString const& reason)
+#ifdef WIN32
+void Configuration::impl::finish_hamlib_download (bool saved)
 {
-  hamlib_update_status_.clear ();
-  display_file_information ();
-  ui_->hamlib_download_button->setEnabled (true);
-  ui_->revert_update_button->setEnabled (true);
-  MessageBox::warning_message (this, tr ("Error Loading libhamlib-4.dll"), reason);
-}
-
-void Configuration::impl::after_hamlib_downloaded ()
-{
-  auto const result = HamlibLibraryFiles {QCoreApplication::applicationDirPath ()}.install_staged ();
-  ui_->revert_update_button->setEnabled (true);
-  if (result.outcome == HamlibLibraryFiles::Outcome::Failed)
+  if (!hamlib_update_files_) return;
+  using Outcome = HamlibLibraryFiles::Outcome;
+  auto const result = saved ? hamlib_update_files_->install_staged ()
+    : HamlibLibraryFiles::Result {Outcome::Failed, hamlib_download_error_};
+  if (result.outcome == Outcome::Changed)
     {
-      hamlib_update_status_.clear ();
-      display_file_information ();
-      ui_->hamlib_download_button->setEnabled (true);
-      MessageBox::warning_message (this, tr ("Hamlib update failed"), result.detail);
-      return;
+      extern char* hamlib_version2;
+      SettingsGroup g {settings_, "Configuration"};
+      settings_->setValue ("HamlibBackedUp", QString::fromLatin1 (hamlib_version2));
+      hamlib_->record_update ();
+      hamlib_->installed_library (*hamlib_update_files_);
     }
-  // The download button stays disabled until restart: replacing a library
-  // that is not the loaded one would record the wrong backup version.
-  extern char* hamlib_version2;
-  {
-    SettingsGroup g {settings_, "Configuration"};
-    settings_->setValue ("HamlibBackedUp", QString {QLatin1String (hamlib_version2)});
-  }
-  hamlib_update_status_ = tr ("Download completed. Restart the program.");
+  hamlib_update_files_.reset ();
   display_file_information ();
-  MessageBox::information_message (this, tr ("Hamlib Update successful \n\nNew Hamlib will be used after restart"));
+  QMetaObject::invokeMethod (this, [this, result] {
+    switch (result.outcome)
+      {
+      case Outcome::Changed:
+        MessageBox::information_message (this, tr ("Hamlib update installed successfully."));
+        break;
+      case Outcome::AlreadyMatches:
+        MessageBox::information_message (this, tr ("Hamlib is already up to date."));
+        break;
+      case Outcome::Failed:
+        MessageBox::warning_message (this, tr ("Hamlib update failed"), result.detail);
+        break;
+      }
+  }, Qt::QueuedConnection);
 }
+#endif
 
 void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 {
 #ifdef WIN32
-  HamlibLibraryFiles const files {QCoreApplication::applicationDirPath ()};
-  auto const result = files.restore_backup ();
-  if (result.outcome == HamlibLibraryFiles::Outcome::AlreadyMatches)
-    {
-      MessageBox::information_message (this, tr ("The installed Hamlib DLL already matches the backup."));
-      return;
-    }
-  if (result.outcome == HamlibLibraryFiles::Outcome::Failed)
-    {
-      MessageBox::warning_message (this, tr ("Hamlib revert failed"), result.detail);
-      return;
-    }
-  ui_->hamlib_download_button->setEnabled (false);
-  hamlib_update_status_ = tr ("Reverted Hamlib will be used after restart");
+  if (!hamlib_ || hamlib_update_files_) return;
+  using Outcome = HamlibLibraryFiles::Outcome;
+  using Installed = HamlibUpdateState::Installed;
+  auto installed = Installed::Unknown;
+  auto const result = [&] {
+    HamlibLibraryFiles const files {hamlib_->directory ()};
+    auto const restored = files.restore_backup ();
+    if (restored.outcome == Outcome::Changed) installed = hamlib_->installed_library (files);
+    return restored;
+  }();
   display_file_information ();
-  MessageBox::information_message (this, tr ("Hamlib successfully reverted \n\nReverted Hamlib will be used after restart"));
+  switch (result.outcome)
+    {
+    case Outcome::AlreadyMatches:
+      MessageBox::information_message (this, tr ("The installed Hamlib DLL already matches the backup."));
+      break;
+    case Outcome::Failed:
+      MessageBox::warning_message (this, tr ("Hamlib revert failed"), result.detail);
+      break;
+    case Outcome::Changed:
+      if (installed == Installed::Current)
+        MessageBox::information_message (this, tr ("Hamlib backup restored. WSJT-X is already using this version."));
+      else if (installed == Installed::RestartNeeded)
+        MessageBox::information_message (this, tr ("Hamlib backup restored. Restart WSJT-X to use it."));
+      else
+        MessageBox::information_message (this, tr ("Hamlib backup restored on disk."));
+      break;
+    }
 #else
   MessageBox::warning_message (this, tr ("Hamlib update only available on Windows."));
 #endif
@@ -5907,10 +5944,29 @@ void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 void Configuration::impl::display_file_information ()
 {
   extern char* hamlib_version2;
-  ui_->in_use->setText (hamlib_update_status_.isEmpty ()
-                        ? QString::fromLatin1 (hamlib_version2) : hamlib_update_status_);
+  ui_->in_use->setText (QString::fromLatin1 (hamlib_version2));
 #ifdef WIN32
-  HamlibLibraryFiles const files {QCoreApplication::applicationDirPath ()};
+  if (!hamlib_)
+    {
+      ui_->hamlib_download_button->setEnabled (false);
+      ui_->revert_update_button->setEnabled (false);
+      return;
+    }
+  HamlibLibraryFiles const files {hamlib_->directory ()};
+  using Installed = HamlibUpdateState::Installed;
+  auto const downloading = bool (hamlib_update_files_);
+  auto const installed = downloading ? Installed::Unknown : hamlib_->installed_library (files);
+  auto const update_requires_exit = hamlib_->update_requires_exit ();
+  ui_->hamlib_download_button->setEnabled (!downloading && !update_requires_exit
+                                          && installed != Installed::RestartNeeded);
+  ui_->revert_update_button->setEnabled (!downloading);
+  if (downloading)
+    ui_->in_use->setText (tr ("Downloading ..."));
+  else if (installed == Installed::RestartNeeded)
+    ui_->in_use->setText (tr ("Restart WSJT-X to use the installed Hamlib DLL."));
+  else if (installed == Installed::Current && update_requires_exit)
+    ui_->in_use->setText (tr ("%1 (restart WSJT-X before updating again)").arg (ui_->in_use->text ()));
+
   QFileInfo const backup {files.backup_path ()};
   if (backup.exists ())
     {

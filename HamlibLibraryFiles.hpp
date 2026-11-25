@@ -2,9 +2,11 @@
 #define HAMLIB_LIBRARY_FILES_HPP_
 
 #include <functional>
+#include <memory>
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QLockFile>
 #include <QString>
 
 // Manages the installed Windows Hamlib DLL and its rollback copy.
@@ -33,6 +35,8 @@ public:
 
   explicit HamlibLibraryFiles (QDir const& directory, Operations operations = file_operations ());
 
+  // Holds the installation lock until this object is destroyed.
+  QString acquire () const;
   QString live_path () const;
   QString backup_path () const;
   QString staged_path () const;
@@ -53,6 +57,28 @@ private:
 
   QDir directory_;
   Operations operations_;
+  mutable std::unique_ptr<QLockFile> lock_;
+};
+
+class HamlibUpdateState final
+{
+public:
+  enum class Installed {Current, RestartNeeded, Unknown};
+
+  explicit HamlibUpdateState (QDir const& directory) : directory_ {directory} {}
+
+  QDir const& directory () const { return directory_; }
+  Installed installed_library (HamlibLibraryFiles const& files);
+  bool update_requires_exit () const { return update_requires_exit_; }
+  void record_update () { update_requires_exit_ = true; }
+
+private:
+  QDir directory_;
+#ifdef Q_OS_WIN
+  QByteArray loaded_digest_;
+  Installed observed_installation_ {Installed::Unknown};
+#endif
+  bool update_requires_exit_ {false};
 };
 
 #endif

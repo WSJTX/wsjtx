@@ -14,6 +14,7 @@
 #include <QSet>
 #include <QStyleOptionButton>
 #include <QTranslator>
+#include <cstring>
 #include <functional>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -177,6 +178,78 @@ struct FrequencySession final : QObject
     withheldTarget = 0;
     server.send_text (message);
     server.flush ();
+  }
+};
+
+class ControlledDownloadReply final : public QNetworkReply
+{
+public:
+  ControlledDownloadReply (QNetworkAccessManager::Operation operation, QNetworkRequest const& request, QObject * parent)
+    : QNetworkReply {parent}
+  {
+    setOperation (operation);
+    setRequest (request);
+    setUrl (request.url ());
+    open (ReadOnly | Unbuffered);
+  }
+
+  void send (QByteArray const& bytes)
+  {
+    unread_ = bytes;
+    Q_EMIT readyRead ();
+  }
+
+  void report_error (NetworkError code)
+  {
+    setError (code, "Download interrupted");
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+    Q_EMIT errorOccurred (code);
+#else
+    Q_EMIT error (code);
+#endif
+  }
+
+  void finish ()
+  {
+    setFinished (true);
+    Q_EMIT finished ();
+  }
+
+  void abort () override
+  {
+    if (!isRunning ()) return;
+    report_error (OperationCanceledError);
+    finish ();
+  }
+
+  qint64 bytesAvailable () const override { return unread_.size () + QNetworkReply::bytesAvailable (); }
+
+protected:
+  qint64 readData (char * destination, qint64 limit) override
+  {
+    auto const count = std::min (limit, qint64 {unread_.size ()});
+    if (!count) return -1;
+    std::memcpy (destination, unread_.constData (), count);
+    unread_.remove (0, static_cast<int> (count));
+    return count;
+  }
+
+private:
+  QByteArray unread_;
+};
+
+class ControlledDownloadNetwork final : public QNetworkAccessManager
+{
+public:
+  QPointer<ControlledDownloadReply> reply;
+  int requests {0};
+
+protected:
+  QNetworkReply * createRequest (Operation operation, QNetworkRequest const& request, QIODevice *) override
+  {
+    ++requests;
+    reply = new ControlledDownloadReply {operation, request, this};
+    return reply;
   }
 };
 
@@ -1403,10 +1476,154 @@ private slots:
   void openingSettingsShowsLoadedHamlibVersion ()
   {
     extern char * hamlib_version2;
-    QTimer::singleShot (0, &dialog (), [this] { dialog ().reject (); });
+    QString visible_version;
+    QTimer::singleShot (0, &dialog (), [this, &visible_version] {
+      visible_version = ui ().in_use->text ();
+      dialog ().reject ();
+    });
     QCOMPARE (configuration_->exec (), int (QDialog::Rejected));
-    QCOMPARE (ui ().in_use->text (), QString {QLatin1String (hamlib_version2)});
+    QCOMPARE (visible_version, QString {QLatin1String (hamlib_version2)});
   }
+
+  void CALL3DownloadKeepsBothButtonsDisabled_data ()
+  {
+    QTest::addColumn<bool> ("success");
+    QTest::newRow ("saved") << true;
+    QTest::newRow ("failed") << false;
+  }
+
+  void CALL3DownloadKeepsBothButtonsDisabled ()
+  {
+    QFETCH (bool, success);
+    QTemporaryDir call3;
+    QVERIFY (call3.isValid ());
+    auto const current = call3.filePath ("CALL3.TXT");
+    auto const backup = call3.filePath ("CALL3_backup.TXT");
+    QByteArray const old_data {"// Version: previous\n"};
+    QByteArray const new_data {"// Version: candidate\n"};
+    QVERIFY (writeHistoryFile (current, old_data));
+
+    ControlledDownloadNetwork network;
+    auto& d = dialog ();
+    QScopedValueRollback<QNetworkAccessManager *> manager {d.network_manager_, &network};
+    QScopedValueRollback<QDir> path {d.writeable_data_dir_, QDir {call3.path ()}};
+    auto& controls = ui ();
+    auto both_enabled = [&] {
+      return controls.CALL3_download_button->isEnabled () && controls.CALL3_EME_download_button->isEnabled ();
+    };
+    auto both_disabled = [&] {
+      return !controls.CALL3_download_button->isEnabled () && !controls.CALL3_EME_download_button->isEnabled ();
+    };
+    QTimer dismiss;
+    bool warned = false;
+    connect (&dismiss, &QTimer::timeout, this, [&] {
+      if (auto warning = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
+        {
+          warned = true;
+          warning->accept ();
+        }
+    });
+    dismiss.start (0);
+
+    QVERIFY (both_enabled ());
+    controls.CALL3_download_button->click ();
+    QVERIFY (both_disabled ());
+    QVERIFY (network.reply);
+    QCOMPARE (network.reply->operation (), QNetworkAccessManager::HeadOperation);
+    network.reply->finish ();
+    QVERIFY (network.reply);
+    QCOMPARE (network.reply->operation (), QNetworkAccessManager::GetOperation);
+    QCOMPARE (network.reply->url ().fileName (), QString {"CALL3.TXT"});
+    d.on_CALL3_EME_download_button_clicked (false);
+    QCOMPARE (network.requests, 2);
+    QCOMPARE (historyFileContents (backup), old_data);
+    network.reply->send (new_data);
+    if (!success)
+      {
+        network.reply->report_error (QNetworkReply::RemoteHostClosedError);
+        QVERIFY (both_disabled ());
+      }
+    network.reply->finish ();
+    QVERIFY (both_enabled ());
+    if (!success) QTRY_VERIFY (warned);
+    QCOMPARE (historyFileContents (current), success ? new_data : old_data);
+    QCOMPARE (historyFileContents (backup), old_data);
+
+    controls.CALL3_EME_download_button->click ();
+    QVERIFY (both_disabled ());
+    QVERIFY (network.reply);
+    QCOMPARE (network.reply->url ().fileName (), QString {"CALL3_EME.TXT"});
+    network.reply->finish ();
+    network.reply->send (new_data);
+    network.reply->finish ();
+    QCOMPARE (historyFileContents (current), new_data);
+  }
+
+#ifdef Q_OS_WIN
+  void recreatedSettingsKeepsHamlibRestartState ()
+  {
+    QTemporaryDir installation;
+    QVERIFY (installation.isValid ());
+    auto const module = GetModuleHandleW (L"libhamlib-4.dll");
+    QVERIFY (module);
+    wchar_t path[32768];
+    auto const length = GetModuleFileNameW (module, path, sizeof path / sizeof *path);
+    QVERIFY (length && length < sizeof path / sizeof *path);
+    auto const loaded = historyFileContents (QString::fromWCharArray (path, static_cast<int> (length)));
+    QVERIFY (!loaded.isEmpty ());
+    auto const installed = installation.filePath ("libhamlib-4.dll");
+    auto const backup = installation.filePath ("libhamlib-4_old.dll");
+    QByteArray const replacement = loaded + "test snapshot";
+    QVERIFY (writeHistoryFile (installed, loaded));
+    QVERIFY (writeHistoryFile (backup, loaded + "previous snapshot"));
+    HamlibUpdateState update_state {QDir {installation.path ()}};
+    ControlledDownloadNetwork network;
+    {
+      Configuration first {&network, QDir {directory_.path ()}, settings_.get (), nullptr, nullptr, nullptr, &update_state};
+      first.m_->display_file_information ();
+      first.m_->ui_->hamlib_download_button->click ();
+      QVERIFY (network.reply);
+      QCOMPARE (network.reply->operation (), QNetworkAccessManager::HeadOperation);
+      network.reply->finish ();
+      QVERIFY (network.reply);
+      QCOMPARE (network.reply->operation (), QNetworkAccessManager::GetOperation);
+      network.reply->send (replacement);
+      network.reply->finish ();
+      QCOMPARE (historyFileContents (installed), replacement);
+      QCOMPARE (historyFileContents (backup), loaded);
+    }
+
+    QSettings other_settings {directory_.filePath ("hamlib-alternate.ini"), QSettings::IniFormat};
+    Configuration other {&network, QDir {directory_.path ()}, &other_settings, nullptr, nullptr, nullptr, &update_state};
+    auto& dialog = *other.m_;
+    auto& controls = *dialog.ui_;
+    QString status;
+    bool update_enabled = true;
+    QTimer::singleShot (0, &dialog, [&] {
+      status = controls.in_use->text ();
+      update_enabled = controls.hamlib_download_button->isEnabled ();
+      dialog.reject ();
+    });
+    QCOMPARE (other.exec (), int (QDialog::Rejected));
+    QCOMPARE (status, Configuration::impl::tr ("Restart WSJT-X to use the installed Hamlib DLL."));
+    QVERIFY (!update_enabled);
+
+    QString notice;
+    QTimer dismiss;
+    connect (&dismiss, &QTimer::timeout, this, [&] {
+      if (auto message = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
+        {
+          notice = message->text ();
+          message->accept ();
+        }
+    });
+    dismiss.start (0);
+    controls.revert_update_button->click ();
+    QCOMPARE (notice, Configuration::impl::tr ("Hamlib backup restored. WSJT-X is already using this version."));
+    QCOMPARE (historyFileContents (installed), loaded);
+    QVERIFY (!controls.hamlib_download_button->isEnabled ());
+  }
+#endif
 
   void combinedHistoryPreservesLookupSemantics ()
   {

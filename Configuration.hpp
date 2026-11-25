@@ -42,6 +42,7 @@ class LotWUsers;
 class Cloudlog;
 class DecodeHighlightingModel;
 class LogBook;
+class HamlibUpdateState;
 
 //
 // Class Configuration
@@ -93,7 +94,7 @@ public:
 
   explicit Configuration (QNetworkAccessManager *, QDir const& temp_directory, QSettings * settings,
                           LogBook * logbook, QWidget * parent = nullptr,
-                          SerialPortEnumerator enumerate_ports = nullptr);
+                          SerialPortEnumerator enumerate_ports = nullptr, HamlibUpdateState * hamlib = nullptr);
   ~Configuration ();
 
   void set_ui_language_preference (QString const&);
