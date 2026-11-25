@@ -1009,6 +1009,8 @@ private:
   RadioModePolicy radio_mode_policy_;
   TestPttState test_ptt_state_ = TestPttState::Idle;
   Frequency observed_rx_frequency_ = 0;
+  bool ptt_command_sent_ = false;  // the last command sent had PTT on
+  Radio::Frequency tx_plan_vfo_a_ = 0;  // VFO A when the latest Tx request was accepted
   bool deferred_frequency_retry_scheduled_ = false;
   std::function<RigFrequencyChangePolicy::Activity ()> frequency_activity_provider_;
   quint64 legacy_frequency_id_ = quint64 {1} << 63;
@@ -7405,6 +7407,8 @@ void Configuration::impl::mark_rig_offline ()
 {
   cached_rig_state_.online (false);
   cached_rig_state_.ptt (false);
+  ptt_command_sent_ = false;
+  tx_plan_vfo_a_ = 0;
   cached_rig_state_.tune (false);
   cached_rig_state_.audio (false);
   cached_rig_state_.tx_audio (false);
@@ -7657,6 +7661,53 @@ void Configuration::impl::send_transceiver (MODE mode)
   auto command = cached_rig_state_;
   command.mode (mode);
   auto const sequence = ++transceiver_command_number_;
+  bool const keying = command.ptt () && !ptt_command_sent_
+    && test_ptt_state_ == TestPttState::Idle;
+  ptt_command_sent_ = command.ptt ();
+  if (keying)
+    {
+      // The command that turns PTT on carries the Tx frequency of the latest
+      // accepted Tx request. That can be newer than the request being
+      // completed, which keeps its own bookkeeping and is not carried by this
+      // command when the two differ. The Rx frequency is left to the normal
+      // dispatch, which holds a queued nominal QSY while transmitting is
+      // requested. The Test PTT button keys on what the radio shows. A Tx
+      // request that has finished is used only while VFO A is where the
+      // application put it: at its latest Rx request, or, with none, where it
+      // was when the Tx request was accepted. An unfinished Rx request that
+      // VFO A has not reached also counts as not there.
+      auto const rx_plan = frequency_adapter_.snapshot (RigFrequency::Path::Rx);
+      bool const rx_requested = rx_plan.queued || rx_plan.pending || rx_plan.established;
+      // While an Rx request is unfinished the cached VFO A is normally that
+      // request's target (set at dispatch), so VFO A is judged by the radio's
+      // last report, when there is one.
+      bool const rx_unfinished = rx_plan.queued || rx_plan.pending;
+      auto const vfo_a = rx_unfinished && observed_rx_frequency_
+        ? observed_rx_frequency_ : command.frequency ();
+      bool const rx_follows_plan = rx_requested
+        ? !frequency_adapter_.intent (RigFrequency::Path::Rx, vfo_a, true)
+        : tx_plan_vfo_a_
+          && RigFrequency::within_resolution (
+               command.frequency (), tx_plan_vfo_a_,
+               FrequencyAdapter::resolution_hz (rig_resolution_));
+      if (auto const tx = frequency_adapter_.intent (
+            RigFrequency::Path::Tx, command.tx_frequency (), rx_follows_plan))
+        {
+          // A request that carries another target would be rejected next to
+          // this value, so the key-down and the commands after it drop it.
+          if (command.frequency_request (RigFrequency::Path::Tx))
+            {
+              command.frequency_request (RigFrequency::Path::Tx, {});
+              cached_rig_state_.frequency_request (RigFrequency::Path::Tx, {});
+            }
+          command.tx_frequency (*tx);
+          command.split (*tx != 0);
+        }
+      // The commands that follow (the PTT-off) must not send the radio back to
+      // the values this one replaced.
+      cached_rig_state_.tx_frequency (command.tx_frequency ());
+      cached_rig_state_.split (command.split ());
+    }
   if (mode != Transceiver::UNK && !command.ptt ())
     {
       auto const previous = radio_mode_policy_.state ();
@@ -7738,6 +7789,7 @@ bool Configuration::impl::request_frequency (
   projection.slope_ppm = calibration_.slope_ppm;
   projection.calibrated = !frequency_calibration_disabled_;
   if (!frequency_adapter_.submit (request, projection)) return false;
+  if (request.path == RigFrequency::Path::Tx) tx_plan_vfo_a_ = cached_rig_state_.frequency ();
   frequency_kinds_[request.path == RigFrequency::Path::Rx ? 0 : 1] = kind;
   dispatch_frequencies ();
   return true;

@@ -89,6 +89,8 @@ public:
     auto& path = slot (which);
     if (failed_ || !path.state.pending || path.sent || path.deferred) return {};
     path.sent = true;
+    // Doubt is collected only while an attempt is in flight.
+    path.ambiguous = false;
     return path.state.pending->command;
   }
 
@@ -151,6 +153,9 @@ public:
           if (path.state.queued) path.state.pending = path.state.queued;
           path.state.queued.reset ();
           path.deferred = false;
+          // Doubt is collected only while an attempt is in flight; none is
+          // carried into the retry.
+          path.ambiguous = false;
         }
   }
 
@@ -194,7 +199,7 @@ public:
         // A report during an operation cannot distinguish its echo from dial tuning.
         if (path.state.pending)
           {
-            if (evidence.value != path.state.pending->command.target
+            if (path.sent && evidence.value != path.state.pending->command.target
                 && (!path.state.established || evidence.value != path.state.established->command.target))
               path.ambiguous = true;
             return {};
@@ -219,6 +224,22 @@ public:
       ? mapping.request.target : mapping.projection.decode (value);
   }
   Snapshot snapshot (RigFrequency::Path which) const { return slot (which).state; }
+
+  // The rig frequency of the latest request accepted for a path (queued, else
+  // pending, else, when include_established, established), if it differs from
+  // current by more than the resolution. Nothing once the adapter has failed.
+  std::optional<Radio::Frequency> intent (RigFrequency::Path which, Radio::Frequency current,
+                                          bool include_established) const
+  {
+    if (failed_) return {};
+    auto const& state = slot (which).state;
+    std::optional<Radio::Frequency> target;
+    if (state.queued) target = state.queued->command.target;
+    else if (state.pending) target = state.pending->command.target;
+    else if (include_established && state.established) target = state.established->command.target;
+    if (target && RigFrequency::within_resolution (current, *target, resolution_)) return {};
+    return target;
+  }
 
 private:
   struct PathState
