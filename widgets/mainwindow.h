@@ -9,7 +9,7 @@
 #include <QLabel>
 #include <QThread>
 #include <QProcess>
-#include <QProgressBar>
+#include "Theme.hpp"
 #include <QTimer>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -1417,7 +1417,7 @@ private:
   QLabel band_hopping_label;
   QLabel swr_label;
   QLabel ndecodes_label;
-  QProgressBar progressBar;
+  ThemeProgressBar progressBar;
   QLabel watchdog_label;
   QLabel * m_txFrequencyLabel {};
   QLabel * m_frequencyToleranceLabel {};

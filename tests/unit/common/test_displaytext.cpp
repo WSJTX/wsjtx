@@ -9,6 +9,7 @@
 #include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QPainter>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
@@ -446,6 +447,88 @@ private slots:
     auto const ordinary = display.document ()->lastBlock ();
     QCOMPARE (ordinary.blockFormat ().background ().style (), Qt::NoBrush);
     QCOMPARE (ordinary.begin ().fragment ().charFormat ().foreground ().style (), Qt::NoBrush);
+  }
+
+  void themeSwitchRepaintsDecodeHistoryAndRestoresAuthoredColors ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    theme.apply (Theme::Id::Light, font);
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+
+    using Model = DecodeHighlightingModel;
+    auto const factory_rule = Model::resolve_colors (Model::default_items (), {Model::Highlight::CQ}, {}, {});
+    DisplayText display;
+    display.insertStyledText ("CQ K1ABC FN42", Model::presentation (factory_rule));
+    display.highlight_callsign ("K1ABC", Qt::cyan, Qt::black, false);
+    display.insertText ("Custom highlight", Qt::magenta, Qt::black);
+    display.insertText ("Plain decode");
+    auto const chosen = display.document ()->find ("Custom");
+    QVERIFY (!chosen.isNull ());
+    display.setTextCursor (chosen);
+    auto const position = chosen.position ();
+    auto const anchor = chosen.anchor ();
+    auto const original_text = display.toPlainText ();
+
+    auto const check = [&] (QColor const& cq, QColor const& callsign, QColor const& custom) {
+      auto const first = display.document ()->firstBlock ();
+      QCOMPARE (first.blockFormat ().background (), QBrush {cq});
+      QCOMPARE (first.next ().blockFormat ().background (), QBrush {custom});
+      QCOMPARE (first.next ().next ().blockFormat ().background ().style (), Qt::NoBrush);
+      QVERIFY (has_background (display, "K1ABC", callsign));
+      QCOMPARE (display.toPlainText (), original_text);
+      QCOMPARE (display.textCursor ().position (), position);
+      QCOMPARE (display.textCursor ().anchor (), anchor);
+    };
+
+    check (factory_rule.background_, Qt::cyan, Qt::magenta);
+    theme.apply (Theme::Id::NightRed, font);
+    display.refreshThemeColors ();
+    check (QColor {"#0c0000"}, QColor {"#1c0000"}, QColor {"#1c0000"});
+    theme.apply (Theme::Id::ColorblindSafe, font);
+    display.refreshThemeColors ();
+    check (QColor {"#009e73"}, Qt::cyan, Qt::magenta);
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    check (factory_rule.background_, Qt::cyan, Qt::magenta);
+  }
+
+  void jttyTransmitEchoKeepsThemeColorsWhenRewritten ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    theme.apply (Theme::Id::Light, font);
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+
+    DisplayText display;
+    JttyReceiveLine sent;
+    Theme::TextStyle const style {{Qt::yellow, Qt::black}, Theme::Text::Transmitted};
+    JttyReceiveLine::Presentation const presentation {
+      0, 1, QDateTime {}, 0.0, 1500, "CQ TEST", -10, true, {}, {},
+      [style] {
+        QTextCharFormat format;
+        DisplayText::setThemeSpanFormat (format, style);
+        return format;
+      }};
+    QVERIFY (!sent.render (*display.document (), presentation, {}, display.contentFont ()).isNull ());
+    QVERIFY (has_background (display, "CQ TEST", Qt::yellow));
+    QCOMPARE (display.document ()->firstBlock ().blockFormat ().background ().style (), Qt::NoBrush);
+
+    theme.apply (Theme::Id::NightRed, font);
+    display.refreshThemeColors ();
+    QVERIFY (has_background (display, "CQ TEST", QColor {"#200000"}));
+    JttyReceiveLine::refresh (*display.document (), {true}, display.contentFont ());
+    QVERIFY (has_background (display, "cq test", QColor {"#200000"}));
+
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    QVERIFY (has_background (display, "cq test", Qt::yellow));
   }
 
   void highlight_preview_and_pane_agree_on_foreground_data ()

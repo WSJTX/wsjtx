@@ -211,7 +211,7 @@ private Q_SLOTS:
     QCOMPARE (theme->accessibleDescription (), custom_stylesheet
               ? accessible_description + ' ' + theme->toolTip () : accessible_description);
     QVERIFY (theme->isEnabled ());
-    QList<int> const expected_order {2, 0, 1, 3};
+    QList<int> const expected_order {2, 0, 1, 3, 4};
     QList<int> order;
     for (auto index = 0; index < theme->count (); ++index) order.push_back (theme->itemData (index).toInt ());
     QCOMPARE (order, expected_order);
@@ -239,7 +239,7 @@ private Q_SLOTS:
     using Theme = Configuration::InterfaceTheme;
     auto * theme = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
     QVERIFY (theme);
-    QCOMPARE (theme->count (), 4);
+    QCOMPARE (theme->count (), 5);
     QCOMPARE (theme->currentData ().toInt (), 2);
     QVERIFY (!Configuration::interface_theme_request (configuration_->interface_theme ()));
     QCOMPARE (configuration_->interface_theme (), Theme::FollowSystem);
@@ -346,6 +346,7 @@ private Q_SLOTS:
   {
     QTest::addColumn<int> ("stored");
     QTest::newRow ("colorblind") << 3;
+    QTest::newRow ("night") << 4;
   }
 
   void alternateInterfaceThemeRoundTrips ()

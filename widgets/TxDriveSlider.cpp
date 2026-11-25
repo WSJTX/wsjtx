@@ -113,7 +113,7 @@ void TxDriveSlider::paintEvent (QPaintEvent * event)
   auto const highContrast = Theme::systemContrast ();
   auto const neutral_mid = highContrast
     ? Theme::systemColors (QPalette::Window, QPalette::WindowText).foreground
-    : scaleColor (palette ());
+    : Theme::nightRendering () ? palette ().color (QPalette::WindowText) : scaleColor (palette ());
   auto groove_color = neutral_mid;
   if (!highContrast) groove_color.setAlpha (120);
   painter.setRenderHint (QPainter::Antialiasing, true);

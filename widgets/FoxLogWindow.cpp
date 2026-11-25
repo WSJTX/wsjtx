@@ -7,6 +7,8 @@
 #include <QSqlTableModel>
 #include <QFileDialog>
 
+#include "Theme.hpp"
+
 #include "SettingsGroup.hpp"
 #include "Configuration.hpp"
 #include "MessageBox.hpp"
@@ -58,7 +60,7 @@ FoxLogWindow::FoxLogWindow (QSettings * settings, Configuration const * configur
       auto file_name = QFileDialog::getSaveFileName (this
                                                      , tr ("Export ADIF Log File")
                                                      , configuration->writeable_data_dir ().absolutePath ()
-                                                     , tr ("ADIF Log (*.adi)"));
+                                                     , tr ("ADIF Log (*.adi)"), nullptr, Theme::fileDialogOptions ());
       if (file_name.size () && m_->log_)
         {
           QFile ADIF_file {file_name};

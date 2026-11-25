@@ -48,6 +48,7 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
 {
   PerformanceTrace::Phase construction {"widegraph.construct"};
   ui->setupUi(this);
+  m_paletteEditorTooltip = ui->adjust_palette_push_button->toolTip ();
 
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Wide Graph"));
   setWindowFlags (Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
@@ -722,6 +723,10 @@ void WideGraph::setDiskUTC(int nutc)
 
 void WideGraph::setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast)
 {
+  auto const night = theme == Theme::Id::NightRed;
+  ui->adjust_palette_push_button->setEnabled (!night);
+  ui->adjust_palette_push_button->setToolTip (night
+    ? tr ("Switch interface theme to edit the waterfall palette.") : m_paletteEditorTooltip);
   ui->widePlot->setPlotAppearance (theme, std::move (systemContrast));
 }
 

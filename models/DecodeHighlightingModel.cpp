@@ -470,6 +470,19 @@ Theme::TextStyle DecodeHighlightingModel::presentation (ResolvedHighlight const&
       if (match != preset.cend ())
         result.colorblind = StateColors {match->background_.color (), match->foreground_.color ()};
     }
+  if (!source) return result;
+  switch (*source)
+    {
+    case Highlight::CQ: result.night_role = Theme::Text::Hound; break;
+    case Highlight::MyCall: result.night_role = Theme::Text::DxCall; break;
+    case Highlight::Tx: result.night_role = Theme::Text::Transmitted; break;
+    case Highlight::Grid:
+    case Highlight::GridBand: result.night_role = Theme::Text::GridMatch; break;
+    case Highlight::Call:
+    case Highlight::CallBand: result.night_role = Theme::Text::Whitelist; break;
+    case Highlight::LotW: result.night_role = Theme::Text::Worked; break;
+    default: result.night_role = Theme::Text::Ignored; break;
+    }
   return result;
 }
 

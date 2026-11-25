@@ -6,6 +6,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+
+#include "Theme.hpp"
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QGridLayout>
@@ -284,7 +286,7 @@ void EmeCabrilloDialog::choose_file ()
   auto const start = logs_.size () && logs_.last () != own_log () ? QFileInfo {logs_.last ()}.absolutePath ()
     : QFileInfo {own_log_path_}.absolutePath ();
   auto const path = QFileDialog::getOpenFileName (this, tr ("ADIF log for the Cabrillo entry (only read)"), start,
-                                                  tr ("ADIF log (*.adi *.adif);;All files (*)"));
+                                                  tr ("ADIF log (*.adi *.adif);;All files (*)"), nullptr, Theme::fileDialogOptions ());
   if (path.isEmpty ()) return;
   add_log (QFileInfo {path} == QFileInfo {own_log_path_} ? own_log () : path);
 }
@@ -840,7 +842,7 @@ void EmeCabrilloDialog::save ()
   auto const name = QString {"%1_ARRL-EME_%2.log"}.arg (QString {my_call_}.replace ('/', '-')).arg (year);
   auto const path = QFileDialog::getSaveFileName (this, tr ("Save Cabrillo log"),
                                                   QDir {save_directory_}.absoluteFilePath (name),
-                                                  tr ("Cabrillo log (*.log *.cbr);;All files (*)"));
+                                                  tr ("Cabrillo log (*.log *.cbr);;All files (*)"), nullptr, Theme::fileDialogOptions ());
   if (path.isEmpty () || !save_to (path)) return;
   auto const s = EmeCabrillo::score (selection_.qsos);
   QString message = tr ("Saved %1 QSOs (claimed score %2) to\n%3")

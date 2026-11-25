@@ -71,9 +71,9 @@ void EchoGraph::saveSettings()
   m_settings->endGroup();
 }
 
-void EchoGraph::setPlotAppearance (std::optional<QPalette> systemContrast)
+void EchoGraph::setPlotAppearance (bool night, std::optional<QPalette> systemContrast)
 {
-  ui->echoPlot->setPlotAppearance (std::move (systemContrast));
+  ui->echoPlot->setPlotAppearance (night, std::move (systemContrast));
 }
 
 void EchoGraph::plotSpec()

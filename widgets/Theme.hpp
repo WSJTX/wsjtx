@@ -3,7 +3,9 @@
 
 #include <QObject>
 #include <QFont>
+#include <QFileDialog>
 #include <QPalette>
+#include <QProgressBar>
 #include <QString>
 #include <QVector>
 #include <QVariant>
@@ -26,7 +28,7 @@ class Theme : public QObject
   Q_OBJECT
 
 public:
-  enum class Id {Light, Dark, ColorblindSafe, Count};
+  enum class Id {Light, Dark, ColorblindSafe, NightRed, Count};
 
   enum class State
   {
@@ -76,6 +78,7 @@ public:
     StateColors authored;
     std::optional<Text> role {};
     std::optional<StateColors> colorblind {};
+    std::optional<Text> night_role {};
   };
 
   static StateColors renderText (TextStyle const&);
@@ -99,9 +102,12 @@ public:
   static bool darkChrome ();
   static bool systemContrast ();
   static StateColors systemColors (QPalette::ColorRole background, QPalette::ColorRole foreground);
+  static bool nightRendering ();
+  static QFileDialog::Options fileDialogOptions (QFileDialog::Options = {});
   static bool usesFusionStyling ();
   static State idleAutoButtonState ();
   static StateColors colors (State);
+  static StateColors progressTrackColors (State);
   static StateColors colors (State, Id);
   static void setState (QWidget *, State);
   static void setMode (QWidget *, QString const& mode);
@@ -126,6 +132,12 @@ private:
   bool follow_system_ {};
   QString light_style_;
   QPalette light_palette_;
+};
+
+class ThemeProgressBar final : public QProgressBar
+{
+protected:
+  void paintEvent (QPaintEvent *) override;
 };
 
 #endif

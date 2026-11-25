@@ -907,6 +907,38 @@ private:
       }
   }
 
+  Q_SLOT void night_mode_uses_red_only_and_themed_file_dialogs ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+    QVERIFY (theme.suppressStartupArtwork (Theme::Id::NightRed));
+    QVERIFY (!theme.suppressStartupArtwork (Theme::Id::Dark));
+    auto const flags = QFileDialog::DontResolveSymlinks;
+    QCOMPARE (Theme::fileDialogOptions (flags), QFileDialog::Options {flags});
+    theme.apply (Theme::Id::NightRed, font);
+    QVERIFY (Theme::nightRendering ());
+    QCOMPARE (Theme::fileDialogOptions (flags), flags | QFileDialog::DontUseNativeDialog);
+    auto const is_red = [] (QColor color) {return color.isValid () && !color.green () && !color.blue ();};
+    for (auto const& pair : Theme::contrastPairs (Theme::Id::NightRed))
+      {
+        QVERIFY2 (is_red (pair.colors.background), qPrintable (pair.name));
+        QVERIFY2 (is_red (pair.colors.foreground), qPrintable (pair.name));
+      }
+    ThemeProgressBar bar;
+    bar.resize (160, 24);
+    bar.setValue (50);
+    auto image = bar.grab ().toImage ();
+    QCOMPARE (image.pixelColor (image.width () / 16, image.height () / 4), Theme::colors (Theme::State::ReceiveProgress).background);
+    QCOMPARE (image.pixelColor (image.width () * 7 / 8, image.height () / 4), Theme::progressTrackColors (Theme::State::ReceiveProgress).background);
+    for (auto y = 0; y < image.height (); ++y)
+      for (auto x = 0; x < image.width (); ++x)
+        QVERIFY (is_red (image.pixelColor (x, y)));
+  }
+
   Q_SLOT void active_theme_is_independent_of_application_palette ()
   {
     Theme theme {*qApp};
@@ -1193,6 +1225,32 @@ private:
     QVERIFY (QTest::qWaitForWindowActive (&dialog));
     QTRY_COMPARE (caption_pixel (dialog), dark_caption);
     dialog.close ();
+
+    theme.apply (Theme::Id::NightRed, font);
+    main_window.activateWindow ();
+    QVERIFY (QTest::qWaitForWindowActive (&main_window));
+    QTRY_COMPARE (caption_pixel (main_window), QColor {"#100000"});
+    QDialog night_dialog {&main_window, Qt::Dialog | Qt::WindowStaysOnTopHint};
+    night_dialog.setWindowTitle (QStringLiteral ("Night caption"));
+    night_dialog.setGeometry (QRect {origin + QPoint {20, 40}, QSize {320, 120}});
+    night_dialog.show ();
+    night_dialog.activateWindow ();
+    QVERIFY (QTest::qWaitForWindowActive (&night_dialog));
+    QTRY_COMPARE (caption_pixel (night_dialog), QColor {"#100000"});
+    auto const caption_has_red_text = [&] {
+      auto const frame = night_dialog.frameGeometry ();
+      auto const height = night_dialog.geometry ().top () - frame.top ();
+      auto const image = screen->grabWindow (0, frame.left () + 24, frame.top (), 145, height).toImage ();
+      for (auto y = 0; y < image.height (); ++y)
+        for (auto x = 0; x < image.width (); ++x)
+          {
+            auto const color = image.pixelColor (x, y);
+            if (color.red () >= 0xe0 && color.green () <= 0x0c && color.blue () <= 0x0c) return true;
+          }
+      return false;
+    };
+    QTRY_VERIFY (caption_has_red_text ());
+    night_dialog.close ();
 
     theme.apply (Theme::Id::Light, font);
     main_window.activateWindow ();

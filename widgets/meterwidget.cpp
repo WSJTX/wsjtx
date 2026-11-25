@@ -66,6 +66,8 @@ void MeterWidget::paintEvent (QPaintEvent * event)
       auto const colors = Theme::systemColors (QPalette::Base, QPalette::Text);
       fill = colors.foreground;
       peakColor = colors.background;
+  } else if (Theme::nightRendering ()) {
+      fill = QColor {m_sigPeak > 85 ? 0xf8 : m_noisePeak < 15 ? 0x74 : 0xd0, 0, 0};
   }
   p.setBrush (fill);
   p.drawRect (r);

@@ -121,6 +121,7 @@ private:
   QSettings * m_settings;
   QDir m_palettes_path;
   WFPalette m_userPalette;
+  QString m_paletteEditorTooltip;
 
   double m_tr0;
   double m_TRperiod;

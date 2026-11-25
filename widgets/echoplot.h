@@ -54,7 +54,7 @@ public:
   int  getSmooth();
   void setColors(qint32 n);
   void setBaseline(bool b);
-  void setPlotAppearance (std::optional<QPalette> systemContrast);
+  void setPlotAppearance (bool night, std::optional<QPalette> systemContrast);
 
 //  void SetPercent2DScreen(int percent){m_Percent2DScreen=percent;}
 
@@ -72,7 +72,8 @@ private:
 
   QColor plotForeground (QColor const& legacy) const;
   QColor plotBackground (QColor const& legacy) const;
-  bool monochromePlot () const {return m_systemContrast.has_value ();}
+  bool monochromePlot () const {return m_nightPlot || m_systemContrast.has_value ();}
+  bool m_nightPlot = false;
   std::optional<QPalette> m_systemContrast;
 
   QPixmap m_2DPixmap;

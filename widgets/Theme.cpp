@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QEvent>
 #include <QFont>
+#include <QPainter>
 #include <QStyle>
 #include <QStyleHints>
 #include <QVariant>
@@ -50,6 +51,7 @@ namespace
     StateColors tx_progress, rx_progress, finishing, invalid_input;
     StateColors rig_recovery, rig_fault, selection, pill_receive, pill_transmit, pill_waiting, decode_heading;
     QColor progress_track;
+    std::optional<QColor> progress_track_text {};
   };
 
   constexpr std::array badge_names {
@@ -249,7 +251,54 @@ namespace
     };
   } ();
 
-  std::array const theme_specs {&light_theme, &dark_theme, &colorblind_safe_theme};
+  ThemeSpec const night_red_theme = [] {
+    StateColors const Idle {QColor {"#180000"}, QColor {"#f90000"}};
+    StateColors const Active {QColor {"#f00000"}, QColor {"#000000"}};
+    StateColors const Warning {QColor {"#120000"}, QColor {"#ff0000"}};
+    StateColors const Error {QColor {"#f80000"}, QColor {"#000000"}};
+    StateColors const Transmit {QColor {"#ff0000"}, QColor {"#000000"}};
+    StateColors const Inhibited {QColor {"#150000"}, QColor {"#f50000"}};
+    StateColors const Waiting {QColor {"#200000"}, QColor {"#f90000"}};
+    StateColors const Information {QColor {"#0c0000"}, QColor {"#f70000"}};
+    StateColors const FreeText {QColor {"#1a0000"}, QColor {"#ff0000"}};
+    StateColors const Replay {QColor {"#0a0000"}, QColor {"#f50000"}};
+    StateColors const Filtered {QColor {"#1c0000"}, QColor {"#f60000"}};
+    StateColors const Readout {QColor {"#000000"}, QColor {"#ff0000"}};
+    StateColors const OutOfBand {QColor {"#f40000"}, QColor {"#000000"}};
+    StateColors const Armed {QColor {"#180000"}, QColor {"#ff0000"}};
+    StateColors const TransmitProgress {QColor {"#ff0000"}, QColor {"#000000"}};
+    StateColors const ReceiveProgress {QColor {"#f00000"}, QColor {"#000000"}};
+    StateColors const Finishing {QColor {"#220000"}, QColor {"#ff0000"}};
+    StateColors const InvalidInput {QColor {"#000000"}, QColor {"#ff0000"}};
+    StateColors const Selection {QColor {"#f70000"}, QColor {"#000000"}};
+    StateColors const Heading {QColor {"#1a0000"}, QColor {"#f90000"}};
+    StateColors const Separator {QColor {"#100000"}, QColor {"#f40000"}};
+    StateColors const Queued {QColor {"#180000"}, QColor {"#f50000"}};
+    StateColors const Transmitted {QColor {"#200000"}, QColor {"#ff0000"}};
+    StateColors const Whitelist {QColor {"#1e0000"}, QColor {"#fc0000"}};
+    StateColors const DxCall {QColor {"#220000"}, QColor {"#ff0000"}};
+    return ThemeSpec {
+      true, true, State::Idle,
+      PaletteTokens {
+        QColor {"#100000"}, QColor {"#000000"}, QColor {"#180000"}, QColor {"#1a0000"}, QColor {"#4a0000"}, QColor {"#740000"}, QColor {"#080000"},
+        QColor {"#f90000"}, QColor {"#f40000"}, QColor {"#ff0000"},
+        QColor {"#f70000"}, QColor {"#000000"}, QColor {"#f00000"}, QColor {"#1c0000"}, QColor {"#f90000"}, QColor {"#f20000"},
+      },
+      {
+        Idle, Active, Warning, Error, Transmit, Inhibited, Waiting, Information,
+        FreeText, Replay, Filtered, Readout, OutOfBand, Armed, TransmitProgress,
+        ReceiveProgress, Finishing, InvalidInput, Waiting, Error, Selection,
+        Active, Transmit, Waiting, Heading, QColor {"#000000"}, QColor {"#ff0000"},
+      },
+      {{Information, Filtered, Information, Replay, Inhibited, Inhibited,
+        FreeText, Inhibited, Information, Replay, Inhibited, Information, FreeText}},
+      {{Separator, Queued, Transmitted, FreeText, Information, Waiting, Replay,
+        Whitelist, Separator, Filtered, Inhibited, FreeText, DxCall, Replay}},
+      {QColor {"#1c0000"}, QColor {"#fc0000"}},
+    };
+  } ();
+
+  std::array const theme_specs {&light_theme, &dark_theme, &colorblind_safe_theme, &night_red_theme};
   static_assert (theme_specs.size () == index (Id::Count));
 
   Id active_id {Id::Light};
@@ -395,7 +444,7 @@ namespace
 
   StateColors progress_track_colors (ThemeSpec const& spec, ColorRule const& rule)
   {
-    return {spec.widgets.progress_track, rule.colors.foreground};
+    return {spec.widgets.progress_track, spec.widgets.progress_track_text.value_or (rule.colors.foreground)};
   }
 
   QString style_rule (ThemeSpec const& spec, ColorRule const& rule)
@@ -491,6 +540,14 @@ bool Theme::usesFusionStyling () {return !systemContrast () && spec_for (activeI
 
 bool Theme::systemContrast () {return active_system_contrast;}
 
+bool Theme::nightRendering () {return activeId () == Id::NightRed;}
+
+QFileDialog::Options Theme::fileDialogOptions (QFileDialog::Options options)
+{
+  if (nightRendering ()) options |= QFileDialog::DontUseNativeDialog;
+  return options;
+}
+
 StateColors Theme::systemColors (QPalette::ColorRole background, QPalette::ColorRole foreground)
 {
 #ifdef Q_OS_WIN
@@ -510,6 +567,12 @@ StateColors Theme::systemColors (QPalette::ColorRole background, QPalette::Color
 }
 
 Theme::State Theme::idleAutoButtonState () {return spec_for (activeId ()).idle_auto_button;}
+
+StateColors Theme::progressTrackColors (State state)
+{
+  auto const& widgets = spec_for (activeId ()).widgets;
+  return {widgets.progress_track, widgets.progress_track_text.value_or (colors (state).foreground)};
+}
 
 StateColors Theme::colors (State state)
 {
@@ -575,6 +638,21 @@ QVector<Theme::ContrastPair> Theme::contrastPairs (Id id)
 StateColors Theme::renderText (TextStyle const& style)
 {
   if (systemContrast ()) return {};
+  if (nightRendering ())
+    {
+      if (style.authored.background.isValid ())
+        {
+          if (style.role) return textColors (*style.role);
+          if (style.night_role) return textColors (*style.night_role);
+          return spec_for (activeId ()).manual_highlight;
+        }
+      if (style.authored.foreground.isValid ())
+        {
+          StateColors const foreground_only {{}, textColors (Text::Transmitted).foreground};
+          return style.role ? textColors (*style.role, foreground_only) : foreground_only;
+        }
+      return style.role ? textColors (*style.role) : StateColors {};
+    }
   auto const colors = activeId () == Id::ColorblindSafe && style.colorblind ? *style.colorblind : style.authored;
   return style.role ? textColors (*style.role, colors) : colors;
 }
@@ -584,13 +662,14 @@ QVariant Theme::saveTextStyle (TextStyle const& style)
   auto const value = [] (std::optional<Text> text) {return text ? static_cast<int> (*text) : -1;};
   return QVariantList {style.authored.background, style.authored.foreground, value (style.role),
                        style.colorblind ? style.colorblind->background : QColor {},
-                       style.colorblind ? style.colorblind->foreground : QColor {}};
+                       style.colorblind ? style.colorblind->foreground : QColor {},
+                       value (style.night_role)};
 }
 
 Theme::TextStyle Theme::readTextStyle (QVariant const& saved)
 {
   auto const row = saved.toList ();
-  if (row.size () != 5) return {};
+  if (row.size () != 6) return {};
   auto const text = [] (int value) -> std::optional<Text> {
     if (value < 0 || value >= static_cast<int> (Text::Count)) return {};
     return static_cast<Text> (value);
@@ -598,7 +677,8 @@ Theme::TextStyle Theme::readTextStyle (QVariant const& saved)
   StateColors const alternate {row[3].value<QColor> (), row[4].value<QColor> ()};
   return {{row[0].value<QColor> (), row[1].value<QColor> ()}, text (row[2].toInt ()),
           alternate.background.isValid () || alternate.foreground.isValid ()
-            ? std::optional<StateColors> {alternate} : std::nullopt};
+            ? std::optional<StateColors> {alternate} : std::nullopt,
+          text (row[5].toInt ())};
 }
 
 StateColors Theme::textColors (Text text, StateColors const& overrides)
@@ -708,6 +788,49 @@ Theme::Theme (QApplication& app)
 #endif
 }
 
+void ThemeProgressBar::paintEvent (QPaintEvent * event)
+{
+  if (!Theme::nightRendering ())
+    {
+      QProgressBar::paintEvent (event);
+      return;
+    }
+
+  auto const state = property ("wsjtxState").toString () == QStringLiteral ("transmitProgress")
+    ? State::TransmitProgress : State::ReceiveProgress;
+  auto const track = Theme::progressTrackColors (state);
+  auto const chunk = Theme::colors (state);
+  auto const well = rect ().adjusted (1, 1, -1, -1);
+  auto const span = static_cast<double> (maximum ()) - minimum ();
+  auto const fraction = span > 0. ? std::clamp ((value () - static_cast<double> (minimum ())) / span, 0., 1.) : 0.;
+  QRect fill;
+  if (orientation () == Qt::Horizontal)
+    {
+      auto const extent = qRound (well.width () * fraction);
+      auto const reverse = invertedAppearance () != (layoutDirection () == Qt::RightToLeft);
+      fill = {reverse ? well.right () + 1 - extent : well.left (), well.top (), extent, well.height ()};
+    }
+  else
+    {
+      auto const extent = qRound (well.height () * fraction);
+      fill = {well.left (), invertedAppearance () ? well.top () : well.bottom () + 1 - extent, well.width (), extent};
+    }
+
+  QPainter painter {this};
+  painter.fillRect (rect (), palette ().color (QPalette::Mid));
+  painter.fillRect (well, track.background);
+  painter.fillRect (fill, chunk.background);
+  if (isTextVisible ())
+    {
+      painter.setClipRegion (QRegion {well}.subtracted (QRegion {fill}));
+      painter.setPen (track.foreground);
+      painter.drawText (well, Qt::AlignCenter, text ());
+      painter.setClipRect (fill);
+      painter.setPen (chunk.foreground);
+      painter.drawText (well, Qt::AlignCenter, text ());
+    }
+}
+
 Theme::~Theme () = default;
 
 Theme::Id Theme::resolveSystemTheme ()
@@ -727,7 +850,7 @@ Theme::Id Theme::resolveSystemTheme ()
 
 bool Theme::suppressStartupArtwork (std::optional<Id> requested)
 {
-  if (requested) return false;
+  if (requested) return *requested == Id::NightRed;
   resolveSystemTheme ();
   return system_->highContrast () || system_->pending ();
 }
@@ -739,6 +862,9 @@ void Theme::apply (std::optional<Id> requested, QFont const& font)
   auto const contrast = follow_system_ && system_->highContrast ();
   auto const entered_or_left_contrast = contrast != systemContrast ();
   auto const changed = id != activeId () || entered_or_left_contrast;
+#ifdef Q_OS_WIN
+  auto const had_night_caption = nightRendering ();
+#endif
   active_id = id;
   active_system_contrast = contrast;
   auto const& spec = spec_for (id);
@@ -761,7 +887,7 @@ void Theme::apply (std::optional<Id> requested, QFont const& font)
   if (app_.styleSheet () != sheet) app_.setStyleSheet (sheet);
 #ifdef Q_OS_WIN
   if (changed && app_.platformName () == QStringLiteral ("windows"))
-    for (auto * widget : app_.topLevelWidgets ()) applyNativeChrome (widget, entered_or_left_contrast);
+    for (auto * widget : app_.topLevelWidgets ()) applyNativeChrome (widget, had_night_caption || entered_or_left_contrast);
 #endif
 }
 
@@ -778,7 +904,7 @@ bool Theme::eventFilter (QObject * watched, QEvent * event)
 void Theme::applyNativeChrome (QWidget * widget, [[maybe_unused]] bool reset) const
 {
 #if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
-  if (!reset) return;
+  if (!reset && !nightRendering ()) return;
 #endif
   if (!widget->isWindow () || widget->windowFlags ().testFlag (Qt::FramelessWindowHint)
       || widget->windowType () == Qt::Popup || widget->windowType () == Qt::ToolTip)
@@ -796,22 +922,20 @@ void Theme::applyNativeChrome (QWidget * widget, [[maybe_unused]] bool reset) co
   auto const dark = darkChrome () && !systemContrast ();
   BOOL const immersive = dark ? TRUE : FALSE;
 #if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
-  if (systemContrast ())
+  if (nightRendering () || systemContrast ())
 #endif
     DwmSetWindowAttribute (hwnd, immersive_dark_mode, &immersive, sizeof immersive);
 
-#if QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
   auto const captionColor = [this, dark] (QPalette::ColorRole role) -> COLORREF {
+#if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
+    if (!nightRendering ()) return system_color;
+#endif
     if (!dark) return system_color;
     auto const color = app_.palette ().color (QPalette::Active, role);
     return RGB (color.red (), color.green (), color.blue ());
   };
   auto const background = captionColor (QPalette::Window);
   auto const foreground = captionColor (QPalette::WindowText);
-#else
-  auto const background = system_color;
-  auto const foreground = system_color;
-#endif
   DwmSetWindowAttribute (hwnd, caption_color, &background, sizeof background);
   DwmSetWindowAttribute (hwnd, caption_text_color, &foreground, sizeof foreground);
 }

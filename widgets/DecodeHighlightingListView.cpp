@@ -37,6 +37,7 @@ DecodeHighlightingListView::DecodeHighlightingListView (QWidget * parent)
 {
   setItemDelegate (new HighlightPreviewDelegate {this});
   auto * fg_colour_action = new QAction {tr ("&Foreground color ..."), this};
+  fg_colour_action->setProperty ("opensColorPicker", true);
   addAction (fg_colour_action);
   connect (fg_colour_action, &QAction::triggered, [this] (bool /*checked*/) {
       auto const& index = currentIndex ();
@@ -65,6 +66,7 @@ DecodeHighlightingListView::DecodeHighlightingListView (QWidget * parent)
     });
 
   auto * bg_colour_action = new QAction {tr ("&Background color ..."), this};
+  bg_colour_action->setProperty ("opensColorPicker", true);
   addAction (bg_colour_action);
   connect (bg_colour_action, &QAction::triggered, [this] (bool /*checked*/) {
       auto const& index = currentIndex ();
@@ -108,6 +110,15 @@ DecodeHighlightingListView::DecodeHighlightingListView (QWidget * parent)
 
 void DecodeHighlightingListView::refreshThemeColors ()
 {
+  auto const editing = !Theme::nightRendering ();
+  auto const notice = editing ? QString {} : tr ("Choose another interface theme to edit saved RGB colors.");
+  for (auto * action : actions ())
+    if (action->property ("opensColorPicker").toBool ())
+      {
+        action->setEnabled (editing);
+        action->setToolTip (notice);
+      }
+  setToolTip (notice);
   viewport ()->update ();
 }
 

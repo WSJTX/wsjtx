@@ -473,7 +473,7 @@ void CPlotter::drawWaterfallRow (QPainter& painter, float const * samples, int r
   }
   painter.setPen (plotBackground (Qt::black));
   if (samples[0] > 1.e29 && samples[0] < 1.5e30) {
-    painter.setPen (plotForeground (plot.receiveBoundary));
+    painter.setPen (nightPlot () ? QColor {0x74, 0, 0} : plotForeground (plot.receiveBoundary));
   }
   if (samples[0] > 1.4e30) painter.setPen (plotForeground (plot.transmitBoundary));
   auto const& colors = m_appearanceColors.isEmpty () ? g_ColorTbl : m_appearanceColors;
@@ -676,7 +676,7 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
   QPen penOrange (plotForeground (QColor {255, 165, 0}), 3);
   QPen const receivePen (plotForeground (light ? QColor {15, 153, 105} : colors.receive), 3);
   QPen const transmitPen (plotForeground (colors.transmit), 3, monochromePlot () ? Qt::DashLine : Qt::SolidLine);
-  auto const gridColor = plotForeground (colors.grid);
+  auto const gridColor = nightPlot () ? QColor {0x74, 0, 0} : plotForeground (colors.grid);
   QPainter painter(&m_OverlayPixmap);
   painter.setBackground (palette ().brush (backgroundRole ()));
   int const overlayRight = drawablePixel(m_OverlayPixmap.width(), m_OverlayPixmap.width());
@@ -1397,12 +1397,14 @@ void CPlotter::showFreq(bool b)
 QColor CPlotter::plotForeground (QColor const& legacy) const
 {
   if (m_systemContrast) return m_systemContrast->color (QPalette::Text);
+  if (nightPlot ()) return {0xf4, 0, 0};
   return legacy;
 }
 
 QColor CPlotter::plotBackground (QColor const& legacy) const
 {
   if (m_systemContrast) return m_systemContrast->color (QPalette::Base);
+  if (nightPlot ()) return Qt::black;
   return legacy;
 }
 
@@ -1415,7 +1417,7 @@ void CPlotter::setPlotAppearance (Theme::Id theme, std::optional<QPalette> syste
   m_appearanceColors.clear ();
   if (monochromePlot ()) {
     auto const low = plotBackground (Qt::black);
-    auto const high = plotForeground (Qt::white);
+    auto const high = m_systemContrast ? plotForeground (Qt::white) : QColor {0xd0, 0, 0};
     auto const channel = [] (int minimum, int maximum, int level) {
       return minimum + (maximum - minimum) * level / 254;
     };

@@ -483,7 +483,7 @@ namespace
 
   void apply_connection_test_colors (QPushButton * button, Theme::State state, QString legacy)
   {
-    auto const themed = Theme::systemContrast () || Theme::activeId () == Theme::Id::ColorblindSafe;
+    auto const themed = Theme::systemContrast () || Theme::nightRendering () || Theme::activeId () == Theme::Id::ColorblindSafe;
     if (themed) legacy.clear ();
     else
       switch (state)
@@ -1394,6 +1394,7 @@ Configuration::InterfaceTheme Configuration::read_interface_theme (QSettings& se
     case static_cast<int> (InterfaceTheme::Dark): return InterfaceTheme::Dark;
     case static_cast<int> (InterfaceTheme::FollowSystem): return InterfaceTheme::FollowSystem;
     case static_cast<int> (InterfaceTheme::ColorblindSafe): return InterfaceTheme::ColorblindSafe;
+    case static_cast<int> (InterfaceTheme::NightRed): return InterfaceTheme::NightRed;
     default: return InterfaceTheme::Light;
     }
 }
@@ -1406,6 +1407,7 @@ std::optional<Theme::Id> Configuration::interface_theme_request (InterfaceTheme 
     case InterfaceTheme::Dark: return Theme::Id::Dark;
     case InterfaceTheme::FollowSystem: return std::nullopt;
     case InterfaceTheme::ColorblindSafe: return Theme::Id::ColorblindSafe;
+    case InterfaceTheme::NightRed: return Theme::Id::NightRed;
     }
   Q_UNREACHABLE ();
 }
@@ -2612,6 +2614,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   ui_->interface_theme_combo_box->addItem (tr ("Dark"), static_cast<int> (InterfaceTheme::Dark));
   ui_->interface_theme_combo_box->insertItem (0, tr ("Follow system"), static_cast<int> (InterfaceTheme::FollowSystem));
   ui_->interface_theme_combo_box->addItem (tr ("Dark (red-green friendly)"), static_cast<int> (InterfaceTheme::ColorblindSafe));
+  ui_->interface_theme_combo_box->addItem (tr ("Night (Red)"), static_cast<int> (InterfaceTheme::NightRed));
   ui_->language_combo_box->addItem (tr ("System default"), QString {});
   ui_->language_combo_box->addItem (tr ("English"), QStringLiteral ("en"));
   QList<QPair<QString, QString>> languages;
@@ -5737,7 +5740,8 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
   connect (add, &QPushButton::clicked, &dialog, [&dialog, sources, hint, append_item, selected_paths, &primary_path] {
       auto paths = QFileDialog::getOpenFileNames (&dialog, tr ("Add read-only ADIF history"),
                                                  QFileInfo {primary_path}.absolutePath (),
-                                                 tr ("ADIF files (*.adi *.adif);;All files (*)"));
+                                                 tr ("ADIF files (*.adi *.adif);;All files (*)"), nullptr,
+                                                 Theme::fileDialogOptions ());
       if (paths.isEmpty ()) return;
       auto const existing = selected_paths ();
       auto const proposed = existing + paths;
@@ -5753,7 +5757,7 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
            [&dialog, sources, hint, append_item, selected_folders, &primary_path] {
       auto const path = QFileDialog::getExistingDirectory (&dialog, tr ("Add read-only ADIF history folder"),
                                                           QFileInfo {primary_path}.absolutePath (),
-                                                          QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+                                                          Theme::fileDialogOptions (QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks));
       if (path.isEmpty ()) return;
       auto const existing = selected_folders ();
       auto proposed = existing;
@@ -5834,7 +5838,7 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
       auto const path = QFileDialog::getSaveFileName (&dialog, tr ("Writable WSJT-X ADIF log"),
                                                      QDir::fromNativeSeparators (primary->text ()),
                                                      tr ("ADIF files (*.adi *.adif);;All files (*)"),
-                                                     nullptr, QFileDialog::DontConfirmOverwrite);
+                                                     nullptr, Theme::fileDialogOptions (QFileDialog::DontConfirmOverwrite));
       if (path.isEmpty ()) return;
       auto absolute = [] (QString const& file) {return QDir::cleanPath (QFileInfo {file}.absoluteFilePath ());};
       chosen_log = absolute (path);
@@ -6514,7 +6518,7 @@ void Configuration::impl::update_home_coordinates_style ()
       QPalette pal;
       if (user_entered && !Theme::systemContrast ())
         {
-          auto const themed = Theme::activeId () == Theme::Id::ColorblindSafe;
+          auto const themed = Theme::nightRendering () || Theme::activeId () == Theme::Id::ColorblindSafe;
           auto const colors = themed ? Theme::colors (Theme::State::Information)
             : StateColors {QColor {"#ffffcc"}, Qt::black};
           pal.setColor (QPalette::Base, colors.background);
@@ -6828,7 +6832,8 @@ void Configuration::impl::delete_frequencies ()
 
 void Configuration::impl::load_frequencies ()
 {
-  auto file_name = QFileDialog::getOpenFileName (this, tr ("Load Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"));
+  auto file_name = QFileDialog::getOpenFileName (this, tr ("Load Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"),
+                                                 nullptr, Theme::fileDialogOptions ());
   if (!file_name.isNull ())
     {
       auto const list = read_frequencies_file (file_name);
@@ -6848,7 +6853,8 @@ void Configuration::impl::load_frequencies ()
 
 void Configuration::impl::merge_frequencies ()
 {
-  auto file_name = QFileDialog::getOpenFileName (this, tr ("Merge Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"));
+  auto file_name = QFileDialog::getOpenFileName (this, tr ("Merge Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"),
+                                                 nullptr, Theme::fileDialogOptions ());
   if (!file_name.isNull ())
     {
       next_frequencies_.frequency_list_merge (read_frequencies_file (file_name)); // update the model
@@ -6949,7 +6955,8 @@ FrequencyList_v2_101::FrequencyItems Configuration::impl::read_frequencies_file 
 
 void Configuration::impl::save_frequencies ()
 {
-  auto file_name = QFileDialog::getSaveFileName (this, tr ("Save Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"));
+  auto file_name = QFileDialog::getSaveFileName (this, tr ("Save Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"),
+                                                 nullptr, Theme::fileDialogOptions ());
   if (!file_name.isNull ())
     {
       bool b_write_json = file_name.endsWith(".qrg.json", Qt::CaseInsensitive);
@@ -7096,7 +7103,10 @@ void Configuration::impl::insert_station ()
 
 void Configuration::impl::on_save_path_select_push_button_clicked (bool /* checked */)
 {
-  QFileDialog fd {this, tr ("Save Directory"), ui_->save_path_display_label->text ()};
+  QFileDialog fd {this};
+  fd.setOptions (Theme::fileDialogOptions ());
+  fd.setWindowTitle (tr ("Save Directory"));
+  fd.setDirectory (ui_->save_path_display_label->text ());
   fd.setFileMode (QFileDialog::Directory);
   fd.setOption (QFileDialog::ShowDirsOnly);
   if (fd.exec ())
@@ -7110,7 +7120,10 @@ void Configuration::impl::on_save_path_select_push_button_clicked (bool /* check
 
 void Configuration::impl::on_azel_path_select_push_button_clicked (bool /* checked */)
 {
-  QFileDialog fd {this, tr ("AzEl Directory"), ui_->azel_path_display_label->text ()};
+  QFileDialog fd {this};
+  fd.setOptions (Theme::fileDialogOptions ());
+  fd.setWindowTitle (tr ("AzEl Directory"));
+  fd.setDirectory (ui_->azel_path_display_label->text ());
   fd.setFileMode (QFileDialog::Directory);
   fd.setOption (QFileDialog::ShowDirsOnly);
   if (fd.exec ()) {

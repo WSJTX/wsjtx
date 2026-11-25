@@ -25,7 +25,7 @@ public:
   ~EchoGraph();
 
   void   plotSpec();
-  void setPlotAppearance (std::optional<QPalette> systemContrast = {});
+  void setPlotAppearance (bool night, std::optional<QPalette> systemContrast = {});
   void   saveSettings();
   void   clearAvg();
   bool   baseline();

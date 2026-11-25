@@ -107,6 +107,66 @@ private Q_SLOTS:
       }
   }
 
+  void nightOverrideReplaysWaterfallAndRestoresPalette ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    WFPalette::Colours const colors {QColor {0, 50, 150}, QColor {50, 150, 200}};
+    settings.setValue ("WideGraph/WaterfallPalette", "User Defined");
+    settings.setValue ("WideGraph/UserPalette", QVariant::fromValue (colors));
+    WideGraph window {&settings};
+    auto * plotter = window.findChild<CPlotter *> ("widePlot");
+    auto * combo = window.findChild<QComboBox *> ("paletteComboBox");
+    auto * adjust = window.findChild<QPushButton *> ("adjust_palette_push_button");
+    QVERIFY (plotter && combo && adjust);
+    plotter->setMode ("FT8");
+    plotter->setNsps (15, 6912);
+    plotter->setFlatten (false, false);
+    plotter->setWaterfallAvg (2);
+    plotter->setBars (false);
+    plotter->setTimestamp (0);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    std::array<float, MAX_SCREENSIZE> samples {};
+    samples.fill (1.0);
+    plotter->draw (samples.data (), true, false);
+    samples.fill (8.0);
+    plotter->draw (samples.data (), true, false);
+
+    QPoint const newest {10, plotter->waterfallTop ()};
+    QPoint const older {10, plotter->waterfallTop () + 1};
+    auto const before = renderPlot (*plotter);
+    QVERIFY (before.pixelColor (newest) != before.pixelColor (older));
+    QVERIFY (before.pixelColor (older).blue () > 0);
+
+    window.setPlotAppearance (Theme::Id::NightRed);
+    QVERIFY (!adjust->isEnabled ());
+    auto const night = renderPlot (*plotter);
+    for (int y = 0; y < night.height (); ++y) {
+      for (int x = 0; x < night.width (); ++x) {
+        auto const pixel = night.pixel (x, y);
+        QVERIFY2 (!qGreen (pixel) && !qBlue (pixel),
+                  qPrintable (QString {"Unexpected %1 at (%2, %3)"}
+                    .arg (QColor::fromRgb (pixel).name ()).arg (x).arg (y)));
+      }
+    }
+    QVERIFY (night.pixelColor (newest).red () > night.pixelColor (older).red ());
+
+    window.setPlotAppearance (Theme::Id::Light);
+    QVERIFY (adjust->isEnabled ());
+    auto const restored = renderPlot (*plotter);
+    QCOMPARE (restored.pixelColor (newest), before.pixelColor (newest));
+    QCOMPARE (restored.pixelColor (older), before.pixelColor (older));
+    QCOMPARE (g_ColorTbl, WFPalette {colors}.interpolate ());
+    QCOMPARE (combo->currentData ().toString (), QString {"User Defined"});
+    window.saveSettings ();
+    QCOMPARE (settings.value ("WideGraph/UserPalette").value<WFPalette::Colours> (), colors);
+    QCOMPARE (settings.value ("WideGraph/WaterfallPalette").toString (), QString {"User Defined"});
+  }
+
   void themeSwitchRepaintsWideGraphAndDistinguishesOverlappingGuides ()
   {
     QTemporaryDir directory;

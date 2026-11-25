@@ -144,8 +144,9 @@ private:
   double waterfallGain () const;
   QColor plotForeground (QColor const& legacy) const;
   QColor plotBackground (QColor const& legacy) const;
+  bool nightPlot () const {return m_plotTheme == Theme::Id::NightRed;}
   bool colorblindPlot () const {return m_plotTheme == Theme::Id::ColorblindSafe && !m_systemContrast;}
-  bool monochromePlot () const {return m_systemContrast.has_value ();}
+  bool monochromePlot () const {return nightPlot () || m_systemContrast.has_value ();}
   void drawWaterfallRow (QPainter&, float const *, int row, int visible);
   void drawWaterfallLabel (QPainter&, int row, QString const&);
   void drawJttyLabels (QPainter& painter, bool newestOnly);

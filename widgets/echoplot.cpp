@@ -83,18 +83,21 @@ void EPlotter::paintEvent(QPaintEvent *)                    // paintEvent()
 QColor EPlotter::plotForeground (QColor const& legacy) const
 {
   if (m_systemContrast) return m_systemContrast->color (QPalette::Text);
+  if (m_nightPlot) return {0xf4, 0, 0};
   return legacy;
 }
 
 QColor EPlotter::plotBackground (QColor const& legacy) const
 {
   if (m_systemContrast) return m_systemContrast->color (QPalette::Base);
+  if (m_nightPlot) return Qt::black;
   return legacy;
 }
 
-void EPlotter::setPlotAppearance (std::optional<QPalette> systemContrast)
+void EPlotter::setPlotAppearance (bool night, std::optional<QPalette> systemContrast)
 {
-  if (m_systemContrast == systemContrast) return;
+  if (m_nightPlot == night && m_systemContrast == systemContrast) return;
+  m_nightPlot = night;
   m_systemContrast = std::move (systemContrast);
   DrawOverlay ();
   draw ();
@@ -208,7 +211,7 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
 
   m_hdivs = m_w*m_fftBinWidth*m_binsPerPixel/m_freqPerDiv + 0.9999;
 
-  painter.setPen (QPen (plotForeground (Qt::white), 1, Qt::DotLine));
+  painter.setPen (QPen (m_nightPlot ? QColor {0x74, 0, 0} : plotForeground (Qt::white), 1, Qt::DotLine));
   for( int i=1; i<m_hdivs; i++)                   //draw vertical grids
   {
     x=int(i*pixPerHdiv);

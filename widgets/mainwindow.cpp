@@ -2325,10 +2325,11 @@ void MainWindow::applyApplicationStyle (QFont const& font)
   auto const fusion = Theme::usesFusionStyling ();
   ui->outAttenuation->setUsesFusionStyling (fusion);
   auto const contrast = Theme::systemContrast ();
+  auto const night = Theme::nightRendering ();
   auto const system_palette = contrast ? std::optional<QPalette> {qApp->palette ()} : std::nullopt;
   m_wideGraph->setPlotAppearance (Theme::activeId (), system_palette);
-  m_echoGraph->setPlotAppearance (system_palette);
-  auto const is_special = [] (Theme::Id id) {return id == Theme::Id::ColorblindSafe;};
+  m_echoGraph->setPlotAppearance (night, system_palette);
+  auto const is_special = [] (Theme::Id id) {return id == Theme::Id::ColorblindSafe || id == Theme::Id::NightRed;};
   if (previous_contrast != contrast || (previous_theme != Theme::activeId ()
       && (is_special (previous_theme) || is_special (Theme::activeId ()))))
     {
@@ -5221,7 +5222,7 @@ void MainWindow::on_actionOpen_triggered()                     //Open File
 
   QString fname;
   fname=QFileDialog::getOpenFileName(this, "Open File", m_path,
-                                     "WSJT Files (*.wav)");
+                                     "WSJT Files (*.wav)", nullptr, Theme::fileDialogOptions ());
   if(!fname.isEmpty ()) {
     m_path=fname;
     // Native dialogs on Windows can return backslash-separated paths;
@@ -16134,7 +16135,7 @@ void MainWindow::check_button_color()
     auto const autoState = m_auto ? State::Transmit : pounce ? State::Waiting
       : EnableTxWarning::NONE != enableTxWarning ? State::Warning
       : Theme::idleAutoButtonState ();
-    auto const show_state = Theme::systemContrast () || Theme::activeId () == Theme::Id::ColorblindSafe;
+    auto const show_state = Theme::systemContrast () || Theme::nightRendering () || Theme::activeId () == Theme::Id::ColorblindSafe;
     auto const auto_text = show_state && autoState == State::Waiting ? tr ("Wait && Pounce")
       : show_state && autoState == State::Warning ? tr ("E&nable Tx (warning)") : tr ("E&nable Tx");
     if (ui->autoButton->text () != auto_text) ui->autoButton->setText (auto_text);
