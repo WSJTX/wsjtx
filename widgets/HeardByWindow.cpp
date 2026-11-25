@@ -89,12 +89,15 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   auto * bottom = new QHBoxLayout;
   clear_button_->setObjectName ("clear");
   clear_button_->setMinimumWidth (1);             // may be squeezed, like the other controls
-  clear_button_->setToolTip (tr ("Empty the list. For each service, spots dated no later than the newest one "
-                                 "it has listed are ignored from here on, until the band or call changes, so "
-                                 "that the same spots do not come back. Late reports dated up to that time "
-                                 "are lost too."));
+  clear_button_->setToolTip (tr ("Empty the list. Spots dated no later than the newest one listed from the "
+                                 "same service (a service that listed none takes the other's time) are ignored "
+                                 "from here on, until the band or call changes or WSJT-X restarts, so that the "
+                                 "same spots do not come back. Reports that arrive late for spots dated up to "
+                                 "that time are lost too."));
   connect (clear_button_, &QPushButton::clicked, this, [this] {
+      model_.tick ();                             // brings the clock up to date: a spot dated ahead is judged by it
       model_.clear_through_newest ();
+      if (livecq_text_ == livecq_count_text_) livecq_text_.clear ();      // the count of a list that is gone
       update_status ();
     });
   bottom->addWidget (clear_button_);
@@ -146,12 +149,15 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
       int kept = 0;
       for (auto const& r : list)
         {
-          if (!on_band_in_use (r)) continue;
+          if (!on_band_in_use (r) || model_.ignored_since_clear (r)) continue;    // not counted: not listed
           model_.add_report (r);
           ++kept;
         }
-      livecq_text_ = 1 == kept ? tr ("LiveCQ: 1 spot of this band in the reply of %1 UTC").arg (utc_now_hhmm ())
-                               : tr ("LiveCQ: %1 spots of this band in the reply of %2 UTC").arg (kept).arg (utc_now_hhmm ());
+      auto const since = model_.cleared () ? tr (" (spots up to Clear not counted)") : QString {};
+      livecq_text_ = 1 == kept ? tr ("LiveCQ: 1 spot of this band in the reply of %1 UTC%2").arg (utc_now_hhmm (), since)
+                               : tr ("LiveCQ: %1 spots of this band in the reply of %2 UTC%3")
+                                 .arg (kept).arg (utc_now_hhmm (), since);
+      livecq_count_text_ = livecq_text_;
       update_status ();
     });
   connect (&livecq_, &LiveCQSpots::failed, this, [this] (QString const& why) {
@@ -174,6 +180,7 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   connect (&mqtt_, &HeardByMqtt::spot, this, [this] (QJsonObject const& s, bool) {on_spot (s); });
   connect (&mqtt_, &HeardByMqtt::status_changed, this, [this] {
       if (mqtt_.subscribed ()) own_ref_ms_ = clock_.elapsed ();      // a new silence starts now
+      else reconnect_timer_.stop ();             // the connection the verdict was about is gone
       update_status ();
     });
   connect (&mqtt_, &HeardByMqtt::feed_checked, this, &HeardByWindow::feed_checked);
@@ -446,7 +453,7 @@ void HeardByWindow::tick ()
   in_use_->setText (tr ("%1 on %2")
                     .arg (c.mode.isEmpty () ? tr ("no mode") : c.mode,
                           c.band.isEmpty () ? tr ("no band") : c.band));
-  model_.refresh ();
+  model_.tick ();                               // rebuilds only when spots came, changed or expired
   fit_width ();
   if (isVisible () && !c.call.trimmed ().isEmpty ())
     {
@@ -576,18 +583,20 @@ void HeardByWindow::update_status ()
     {
       if (Feed::Silent == feed_)
         {
-          banner = tr ("PSK Reporter's live feed is silent (checked %1 UTC), so your reports cannot "
+          banner = tr ("PSK Reporter's live feed is silent (checked %1 UTC), so its reports of you cannot "
                        "be shown until it recovers.").arg (feed_checked_);
           if (reconnected_) banner += tr (" Reconnected to try another server.");
           style = "color: #b00020; font-weight: bold";
         }
       else if (mqtt_.checking ())
         {
-          banner = tr ("Nothing for %1 for a while - checking whether the feed delivers at all...").arg (last_.call);
+          banner = tr ("Nothing from PSK Reporter for %1 for a while - checking whether its feed delivers at all...")
+            .arg (last_.call);
         }
       else if (Feed::Alive == feed_ && t - own_ref_ms_ >= timing_.silent_after_ms)
         {
-          banner = tr ("The feed is delivering (checked %1 UTC); no new reports of %2.").arg (feed_checked_, last_.call);
+          banner = tr ("PSK Reporter's feed is delivering (checked %1 UTC), but no spots of %2 have come lately.")
+            .arg (feed_checked_, last_.call);
         }
     }
   banner_->setText (banner);

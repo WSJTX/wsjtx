@@ -151,9 +151,9 @@ private Q_SLOTS:
     QCOMPARE (m.rowCount (), 2);
     m.clear_through_newest ();
     QCOMPARE (m.rowCount (), 0);
-    // what LiveCQ's next reply repeats does not come back
+    // what LiveCQ's next reply brings of the older spots does not come back
     QVERIFY (!m.add_report (fresh (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::LiveCq, now - 300, "Q65-60B"))));
-    QVERIFY (!m.add_report (fresh (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, now - 100, "Q65-60B"))));
+    QVERIFY (!m.add_report (fresh (spot ("K1ABC", "FN42", "SM5ABC", "JO89", S::LiveCq, now - 100, "Q65-60B"))));
     QVERIFY (!m.add_report (fresh (spot ("K1ABC", "FN42", "G4XYZ", "IO91", S::LiveCq, now - 100, "Q65-60B"))));
     // each source has its own cutoff: PSK Reporter's is now - 300, so this one is new
     QVERIFY (m.add_report (spot ("K1ABC", "FN42", "OH2LIY", "KP20", S::PskReporter, now - 200, "Q65")));
@@ -171,7 +171,7 @@ private Q_SLOTS:
     m.clear_through_newest ();
     m.clear_through_newest ();
     QCOMPARE (m.rowCount (), 0);
-    QVERIFY (!m.add_report (fresh (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, now - 40, "Q65-60B"))));
+    QVERIFY (!m.add_report (fresh (spot ("K1ABC", "FN42", "HB9ABC", "JN47", S::LiveCq, now - 45, "Q65-60B"))));
     QVERIFY (!m.add_report (fresh (spot ("K1ABC", "FN42", "G4XYZ", "IO91", S::LiveCq, now - 50, "Q65-60B"))));
     // clear () forgets them
     m.clear ();
@@ -240,14 +240,82 @@ private Q_SLOTS:
     m.clear_through_newest ();
     QVERIFY (!m.add_report (spot ("K1ABC", "FN42", "G4XYZ", "IO91", S::LiveCq, now - 150, "Q65-60B")));   // the hour before
     QVERIFY (m.add_report (spot ("K1ABC", "FN42", "G4XYZ", "IO91", S::LiveCq, now - 40, "Q65-60B")));     // newer
-    // with LiveCQ alone chosen, PSK Reporter's cutoff is not made up
+    // a source that is not chosen takes it as well, for when it is chosen later
     HeardByModel n;
     n.set_band_of (band_of);
     n.set_sources (false, true);
     n.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, now - 100, "Q65-60B"));
     n.refresh (now);
     n.clear_through_newest ();
-    QVERIFY (n.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::PskReporter, now - 150, "Q65")));
+    QVERIFY (!n.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::PskReporter, now - 150, "Q65")));   // taken from LiveCQ's
+    QVERIFY (n.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::PskReporter, now - 40, "Q65")));
+  }
+
+  // The cutoff holds for a source chosen after Clear, and a spot held but hidden at Clear is not
+  // a spot "listed since".
+  void the_cutoff_holds_for_a_source_chosen_later_and_for_hidden_spots ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_sources (true, false);                                    // PSK Reporter alone
+    m.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::PskReporter, now - 100, "Q65"));
+    m.refresh (now);
+    m.clear_through_newest ();
+    m.set_sources (true, true);
+    QVERIFY (!m.add_report (spot ("K1ABC", "FN42", "G4XYZ", "IO91", S::LiveCq, now - 150, "Q65-60B")));   // LiveCQ's last hour
+    QVERIFY (m.add_report (spot ("K1ABC", "FN42", "G4XYZ", "IO91", S::LiveCq, now - 40, "Q65-60B")));
+    // LiveCQ alone: a PSK Reporter spot held but not listed, then Clear
+    HeardByModel n;
+    n.set_band_of (band_of);
+    n.set_sources (false, true);
+    n.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, now - 40, "Q65-60B"));
+    n.add_report (spot ("K1ABC", "FN42", "OH2LIY", "KP20", S::PskReporter, now - 50, "Q65"));      // hidden
+    n.refresh (now);
+    n.clear_through_newest ();
+    // LiveCQ's report of the hidden spot is dated within the cutoff: it was never listed, but it
+    // is older than what was
+    QVERIFY (!n.add_report (spot ("K1ABC", "FN42", "OH2LIY", "KP20", S::LiveCq, now - 60, "Q65-60B")));
+    // the same for a hidden PSK Reporter half dated after the cutoff: it was held before Clear
+    HeardByModel q;
+    q.set_band_of (band_of);
+    q.set_sources (false, true);
+    auto const slot = now - 120;                                    // a minute boundary
+    q.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, slot, "Q65-60B"));
+    q.add_report (spot ("K1ABC", "FN42", "OH2LIY", "KP20", S::PskReporter, slot + 50, "Q65"));      // hidden
+    q.refresh (now);
+    q.clear_through_newest ();
+    QVERIFY (!q.add_report (spot ("K1ABC", "FN42", "OH2LIY", "KP20", S::LiveCq, slot, "Q65-60B")));
+    // spots a source choice hid that are no newer than the cutoffs do not come back with the source
+    HeardByModel r;
+    r.set_band_of (band_of);
+    r.refresh (now);                                                // (the clock of these tests)
+    r.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::LiveCq, now - 900, "Q65-60B"));
+    r.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, now - 120, "Q65"));
+    r.set_sources (true, false);
+    r.refresh (now);
+    QCOMPARE (r.rowCount (), 1);
+    r.clear_through_newest ();
+    r.set_sources (true, true);
+    r.refresh (now);
+    QCOMPARE (r.rowCount (), 0);
+  }
+
+  // ignored_since_clear says the same as add_report: the other half of a cleared spot that is not
+  // dated within the cutoff is joined to it, and is not listed.
+  void the_other_half_of_a_cleared_spot_is_not_listed ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    auto const slot = now - 120;                                    // a minute boundary
+    m.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::LiveCq, now - 300, "Q65-60B"));
+    m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, slot + 50, "Q65"));
+    m.refresh (now);
+    m.clear_through_newest ();                                      // LiveCQ's cutoff is now - 300
+    HeardByReport twin = spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, slot, "Q65-60B");
+    QVERIFY (m.ignored_since_clear (twin));
+    QVERIFY (m.add_report (twin));                                  // joins the cleared spot
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 0);
   }
 
   // A spot dated ahead of the clock is cleared but sets no cutoff.
@@ -264,6 +332,142 @@ private Q_SLOTS:
     QVERIFY (m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, now - 10, "Q65")));
     m.refresh (now);
     QCOMPARE (m.rowCount (), 1);
+  }
+
+  // The once-a-second tick does not rebuild the list when nothing was added or expired: it
+  // moves the Ago column on when a minute passes, and nothing else.
+  void tick_rebuilds_only_for_new_spots_or_expiry ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::PskReporter, now - 100, "Q65"));
+    m.tick (now);                                                   // the added spot: rebuilt
+    QCOMPARE (m.rowCount (), 1);
+    QSignalSpy resets {&m, &QAbstractItemModel::modelReset};
+    QSignalSpy changes {&m, &QAbstractItemModel::dataChanged};
+    m.tick (now + 5);                                               // same minute (100 s ago, then 105 s)
+    QCOMPARE (changes.count () + resets.count (), 0);
+    m.tick (now + 25);                                              // 125 s: the minute moved
+    QCOMPARE (resets.count (), 0);
+    QCOMPARE (changes.count (), 1);
+    QCOMPARE (changes.at (0).at (0).toModelIndex ().column (), int (HeardByModel::Ago));
+    QCOMPARE (changes.at (0).at (1).toModelIndex ().column (), int (HeardByModel::Ago));
+    QCOMPARE (m.data (m.index (0, HeardByModel::Ago), Qt::DisplayRole).toString (), QString {"2m"});
+    // a spot added: the next tick rebuilds
+    m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, now + 20, "Q65"));
+    m.tick (now + 26);
+    QCOMPARE (m.rowCount (), 2);
+    // the other source's report of a listed spot changes its row at the next tick
+    QVERIFY (m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, now + 10, "Q65-60B")));
+    m.tick (now + 27);
+    QCOMPARE (m.visible (0).mode, QString {"Q65-60B"});
+    // a spot expires: the tick drops it
+    m.tick (now - 100 + HeardByModel::keep_seconds + 1);
+    QCOMPARE (m.rowCount (), 1);
+  }
+
+  // LiveCQ dates a Q65-60 spot at its slot's start; a legacy PSK Reporter client dates it at the
+  // decode, some 50 s later: the slot decides, whichever order the reports come in.
+  void a_q65_60_spot_is_matched_on_its_slot_not_on_the_time ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    auto const slot = now - 120;                                    // a minute boundary
+    QVERIFY (m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, slot, "Q65-60B")));
+    QVERIFY (m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, slot + 60, "Q65-60B")));
+    QVERIFY (m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, slot + 55, "Q65")));    // the first slot's
+    QVERIFY (m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, slot + 110, "Q65")));   // the second's
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 2);                                    // not four, and not the first twin on the second slot
+    // the other order: PSK Reporter first
+    HeardByModel n;
+    n.set_band_of (band_of);
+    QVERIFY (n.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, slot + 50, "Q65")));
+    QVERIFY (n.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, slot, "Q65-60B")));
+    n.refresh (now);
+    QCOMPARE (n.rowCount (), 1);
+    // another slot is another spot
+    QVERIFY (n.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, slot + 60, "Q65-60B")));
+    n.refresh (now);
+    QCOMPARE (n.rowCount (), 2);
+    // a slow machine dates the decode a few seconds into the next slot: still the slot's spot,
+    // but not later than late_decode_seconds
+    HeardByModel p;
+    p.set_band_of (band_of);
+    int const late = HeardByModel::late_decode_seconds;
+    QCOMPARE (late, 5);                                             // (the tests below stand on it)
+    QVERIFY (p.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, slot, "Q65-60B")));
+    QVERIFY (p.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, slot + 60 + late - 1, "Q65")));
+    p.refresh (now);
+    QCOMPARE (p.rowCount (), 1);
+    HeardByModel q;                                                 // too late: the next slot's own
+    q.set_band_of (band_of);
+    QVERIFY (q.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, slot, "Q65-60B")));
+    QVERIFY (q.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, slot + 60 + late, "Q65")));
+    q.refresh (now);
+    QCOMPARE (q.rowCount (), 2);
+    // the period comes from the mode name
+    struct {char const * mode; char const * psk_mode; int period;} const modes[] = {
+      {"JT65B", "JT65", 60}, {"Q65-15C", "Q65", 15}, {"Q65-30A", "Q65", 30}, {"Q65-120D", "Q65", 120}
+      , {"Q65-300E", "Q65", 300}};
+    for (auto const& md : modes)
+      {
+        auto const start = now - now % 3600 - 3600;                 // on every one's slot boundary
+        HeardByModel a;
+        a.set_band_of (band_of);
+        QVERIFY (a.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, start, md.mode)));
+        QVERIFY (a.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, start + md.period - 1, md.psk_mode)));
+        a.refresh (now);
+        QVERIFY2 (1 == a.rowCount (), md.mode);                     // the decode at the end of the slot
+        HeardByModel b;
+        b.set_band_of (band_of);
+        QVERIFY (b.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, start, md.mode)));
+        QVERIFY (b.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, start + md.period + late, md.psk_mode)));
+        b.refresh (now);
+        QVERIFY2 (2 == b.rowCount (), md.mode);                     // the next slot's
+      }
+  }
+
+  // The other source's report of a spot listed since Clear joins it even when it is dated within
+  // that source's cutoff (LiveCQ dates a spot at its period's start, before PSK Reporter's decode).
+  void a_twin_within_the_cutoff_joins_a_spot_listed_since_clear ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::PskReporter, now - 100, "Q65"));    // PSK cutoff now - 100
+    m.add_report (spot ("K1ABC", "FN42", "G4XYZ", "IO91", S::LiveCq, now - 60, "Q65-60B"));      // LiveCQ cutoff now - 60
+    m.refresh (now);
+    m.clear_through_newest ();
+    QVERIFY (m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, now - 50, "Q65")));
+    HeardByReport twin = spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, now - 60, "Q65-60B");   // its slot start
+    QVERIFY (!m.ignored_since_clear (twin));
+    QVERIFY (m.add_report (twin));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.visible (0).mode, QString {"Q65-60B"});                // LiveCQ's details joined it
+    // a report that is no spot's twin is still ignored, and is not counted as one
+    HeardByReport other = spot ("K1ABC", "FN42", "OH2LIY", "KP20", S::LiveCq, now - 70, "Q65-60B");
+    QVERIFY (m.ignored_since_clear (other));
+    QVERIFY (!m.add_report (other));
+  }
+
+  // A report is not hidden by a cleared spot when a listed one fits.
+  void a_listed_spot_is_matched_before_a_cleared_one ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, now - 100, "Q65"));    // (no period: the 20 s rule)
+    m.refresh (now);
+    m.clear_through_newest ();                                          // cutoffs now - 100
+    // a listed LiveCQ-only spot 15 s later, then PSK Reporter's report between the two
+    QVERIFY (m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::LiveCq, now - 85, "Q65")));
+    QVERIFY (m.add_report (spot ("K1ABC", "FN42", "F6BLP", "IN94", S::PskReporter, now - 94, "Q65")));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    m.set_sources (true, false);                                        // PSK Reporter only: shows a spot it reported
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);                                        // it joined the listed spot (gap 9), not the cleared (gap 6)
+    QCOMPARE (m.visible (0).when, now - 94);
   }
 
   void the_same_spot_from_both_sources_is_one_spot_and_livecq_details_win ()
@@ -405,9 +609,9 @@ private Q_SLOTS:
     m.set_band_of (band_of);
     int const w = HeardByModel::same_spot_seconds;
     m.add_report (spot ("VE3WY", "", "W9IP", "FN12", S::PskReporter, now - 1000, "Q65"));
-    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 1000 + w, "Q65-60B"));      // the same spot
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 1000 + w, "Q65"));      // the same spot (a mode whose period is unknown)
     m.add_report (spot ("K2ZZ", "", "W9IP", "FN12", S::PskReporter, now - 1000, "Q65"));
-    m.add_report (spot ("K2ZZ", "FN20", "W9IP", "FN12", S::LiveCq, now - 1000 + w + 1, "Q65-60B"));   // one second too far
+    m.add_report (spot ("K2ZZ", "FN20", "W9IP", "FN12", S::LiveCq, now - 1000 + w + 1, "Q65"));   // one second too far
     m.refresh (now);
     QCOMPARE (m.rowCount (), 3);                                                 // VE3WY once, K2ZZ twice
   }

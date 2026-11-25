@@ -44,7 +44,9 @@ public:
     QString psk_mode;
     quint64 psk_frequency {0};
     int psk_snr {0};
-    bool cleared {false};       // cleared by clear_through_newest (): still matched, no longer listed
+    bool cleared {false};       // cleared by clear_through_newest (): not listed; a report of the other source that is not
+                                // dated within the cutoff joins it
+    bool before_clear {false};  // held when clear_through_newest () was last called
     qint64 when () const {return qMax (psk_when, livecq_when);}
   };
 
@@ -80,9 +82,11 @@ public:
   // grid to a locator (< 0 if unknown).
   using BearingTo = std::function<double (QString const&)>;
 
-  // The two sources give the decode period's start for the same spot; this allows for
-  // a little difference between them.
+  // The same spot as the two sources date it: within same_spot_seconds, or, where LiveCQ's
+  // mode names the period (Q65-60B, JT65B), in the same slot, PSK Reporter's time also if it is
+  // less than late_decode_seconds into the next one (a slow machine dates the decode late).
   static int constexpr same_spot_seconds = 20;
+  static int constexpr late_decode_seconds = 5;
 
   explicit HeardByModel (QObject * parent = nullptr);
 
@@ -111,25 +115,38 @@ public:
   void recompute_distances ();
 
   // False if the report was not kept: it was already seen (a reconnect or a repeated reply may
-  // repeat some), has no time or is dated well ahead of the last refresh, repeats a
-  // spot of the same source and time, or starts a group in a full list while older than all.
-  // A report of a spot that the other source already gave (the
-  // same sender, receiver, band and mode, within same_spot_seconds, and not yet
-  // matched by this source) returns true but is not counted again; LiveCQ's
-  // details for that spot then win.
+  // repeat some), has no time or is dated well ahead of the last tick or refresh, repeats a
+  // spot of the same source and time, is dated within the cutoff of clear_through_newest ()
+  // and is not the other half of a spot listed since, or starts a group in a full list while
+  // older than all.  A report of a spot that the other source already gave (the same sender,
+  // receiver, band and mode, dated alike, see same_spot_seconds, and not yet matched by this
+  // source) returns true but is not counted again; LiveCQ's details for that spot then win.
   bool add_report (HeardByReport const&);
 
   // Drop old rows and spots, apply the filters, sort newest first.  now_secs < 0 = now.
   void refresh (qint64 now_secs = -1);
-  void clear ();       // the list starts again, and any cutoff of clear_through_newest () goes
+  // The once-a-second call: rebuilds only if a spot was added or changed since the last refresh or
+  // one has expired, else just moves the Ago column on.  The filters and choices rebuild at once when set.
+  void tick (qint64 now_secs = -1);
+  // The list starts again, and any cutoff of clear_through_newest () goes.
+  void clear ();
   // Empty the list: the spots it would show (also those past the newest max_shown) stay held,
   // marked cleared, so that the other source's report of one of them is matched to it and not
-  // listed.  A report of either source dated no later than the newest cleared spot of that
-  // source is ignored from here on, until clear (): LiveCQ's last hour does not bring the cleared
-  // spots back.  A chosen source with none cleared takes the other's time; a spot dated ahead of
-  // the clock sets none.  The time is the spot's own, not the time of the call: a spot is
-  // dated at its period's start.  Spots a source choice hides are not cleared.
+  // listed.  A report of either source dated no later than the newest spot that source had
+  // listed is ignored from here on, until clear (): LiveCQ's last hour does not bring the
+  // cleared spots back.  The exception is the other source's report of a spot that came after
+  // Clear, which still joins it.  A source with none listed (not chosen, not asked yet) takes
+  // the other's time; a spot dated ahead of the clock sets none, and neither does the half of
+  // a merged spot from a source not chosen.  The time is the spot's own, not the time of the
+  // call: a spot is dated at its period's start.  Spots a source choice hid are cleared too if
+  // they are no newer than the cutoffs, the others stay held.  A spot not cleared is matched
+  // before a cleared one that also fits.
   void clear_through_newest ();
+  // True if the report would not be listed: dated within the cutoff and not the other half of
+  // a spot that came after Clear, or the other half of a cleared spot (the decision add_report makes).
+  bool ignored_since_clear (HeardByReport const&) const;
+  // True while a cutoff is in force.
+  bool cleared () const {return psk_ignore_through_ || livecq_ignore_through_;}
 
   int total () const {return total_;}            // reports counted
   int all_groups () const {return groups_.size ();}  // before the filter
@@ -174,10 +191,16 @@ private:
   QString target_grid (Row const&) const;
   void summarize (Row &) const;   // the row's details are those of its newest spot (and grid)
   qint64 now_ {0};
+  bool dirty_ {true};                  // spots were added or changed since the last refresh
+  qint64 next_expiry_ {0};             // the first time a spot is dropped
+  qint64 last_tick_ {0};               // the clock of the last tick or refresh
   qint64 psk_ignore_through_ {0};      // PSK Reporter reports dated up to this are ignored
   qint64 livecq_ignore_through_ {0};   // and LiveCQ's (clear_through_newest)
   int total_ {0};
   void drop_all ();
+  Key key_of (HeardByReport const&, QString const& receiver) const;
+  bool within_cutoff (HeardByReport const&) const;     // dated no later than its source's cutoff
+  int match_index (QList<Spot> const&, HeardByReport const&, bool late) const;
   bool row_listed (Row const&) const;    // passes the sender, mode and band filters
   bool spot_allowed (Spot const&) const; // reported by a chosen source
 };

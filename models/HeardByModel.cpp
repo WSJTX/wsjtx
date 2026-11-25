@@ -1,6 +1,7 @@
 #include "HeardByModel.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 #include <QDateTime>
 #include <QRegularExpression>
@@ -120,7 +121,93 @@ void HeardByModel::set_filter (QString const& mode, QStringList const& bands)
   if (m == mode_filter_ && bands == band_filter_) return;
   mode_filter_ = m;
   band_filter_ = bands;
-  refresh (now_ ? now_ : -1);    // same clock as the last refresh
+  refresh (now_ ? now_ : -1);    // same clock as the last tick or refresh
+}
+
+namespace
+{
+  // The transmit period of a mode LiveCQ names ("Q65-60B", "JT65B"), 0 if the name does not say.
+  int period_seconds (QString const& mode)
+  {
+    auto const m = mode.trimmed ().toUpper ();
+    if (m.startsWith ("JT65")) return 60;
+    if (m.startsWith ("Q65-"))
+      {
+        int n = 0;
+        for (int i = 4; i < m.size () && m[i].isDigit () && n <= 3600; ++i) n = n * 10 + m[i].digitValue ();
+        return n <= 3600 ? n : 0;                  // (the name comes from a server)
+      }
+    return 0;
+  }
+
+  // Seconds between the times the two sources give for one spot if they can be the same spot,
+  // else -1.  When the mode's period is known (LiveCQ's "Q65-60B" says it) the spot is the
+  // transmission of one slot: LiveCQ dates it at the slot's start and PSK Reporter clients at
+  // the start or at the decode, most of a period on, so the slot decides.  Otherwise the times
+  // must be within same_spot_seconds.
+  qint64 same_spot_gap (qint64 psk_when, qint64 livecq_when, QString const& livecq_mode)
+  {
+    auto const gap = qAbs (psk_when - livecq_when);
+    auto const period = period_seconds (livecq_mode);
+    if (period > 0)
+      {
+        // A client may date the decode a few seconds into the next slot.  A station does not
+        // transmit in two successive slots and nothing is decoded in a slot's first seconds, so
+        // those seconds belong to the slot before.
+        auto const start = livecq_when - livecq_when % period;
+        return psk_when >= start && psk_when < start + period + HeardByModel::late_decode_seconds ? gap : -1;
+      }
+    return gap <= HeardByModel::same_spot_seconds ? gap : -1;
+  }
+}
+
+HeardByModel::Key HeardByModel::key_of (HeardByReport const& report, QString const& receiver) const
+{
+  return {report.sender.trimmed ().toUpper (), receiver, band_of_ ? band_of_ (report.frequency) : QString {}
+          , base_mode (report.mode)};
+}
+
+bool HeardByModel::within_cutoff (HeardByReport const& report) const
+{
+  return report.when <= (HeardByReport::Source::LiveCq == report.source ? livecq_ignore_through_
+                                                                         : psk_ignore_through_);
+}
+
+// The spot of the group that the other source gave and this report is the other half of: the
+// nearest in time, a spot not cleared before one that is.  A report within the cutoff may
+// only join a spot that came after Clear.
+int HeardByModel::match_index (QList<Spot> const& spots, HeardByReport const& report, bool late) const
+{
+  bool const livecq = HeardByReport::Source::LiveCq == report.source;
+  int match = -1;
+  qint64 best = 0;
+  for (int i = 0; i < spots.size (); ++i)
+    {
+      auto const& s = spots[i];
+      auto const this_when = livecq ? s.livecq_when : s.psk_when;
+      auto const other_when = livecq ? s.psk_when : s.livecq_when;
+      if (this_when || !other_when) continue;
+      if (late && s.before_clear) continue;
+      auto const gap = livecq ? same_spot_gap (other_when, report.when, report.mode)
+                              : same_spot_gap (report.when, other_when, s.mode);
+      if (gap < 0) continue;
+      if (match < 0 || (spots[match].cleared && !s.cleared) || (spots[match].cleared == s.cleared && gap < best))
+        {
+          match = i;
+          best = gap;
+        }
+    }
+  return match;
+}
+
+bool HeardByModel::ignored_since_clear (HeardByReport const& report) const
+{
+  auto const receiver = QString {report.receiver}.remove ('<').remove ('>').trimmed ().toUpper ();
+  bool const late = within_cutoff (report);
+  auto const it = groups_.constFind (key_of (report, receiver));
+  auto const match = it == groups_.constEnd () ? -1 : match_index (it->spots, report, late);
+  if (late) return match < 0;
+  return match >= 0 && it->spots[match].cleared;      // the other half of a cleared spot: not listed either
 }
 
 bool HeardByModel::add_report (HeardByReport const& report)
@@ -128,8 +215,14 @@ bool HeardByModel::add_report (HeardByReport const& report)
   // the same call is spelled alike whichever source it came from
   auto const receiver = QString {report.receiver}.remove ('<').remove ('>').trimmed ().toUpper ();
   if (receiver.isEmpty () || !report.when) return false;
-  if (report.when <= (HeardByReport::Source::LiveCq == report.source ? livecq_ignore_through_ : psk_ignore_through_))
-    return false;                                  // dated no later than the newest spot of its source listed at Clear
+  // Dated no later than the cutoff of its source: ignored, unless it is the other source's report
+  // of a spot listed since Clear.
+  bool const late = within_cutoff (report);
+  if (late)
+    {
+      auto const found = groups_.constFind (key_of (report, receiver));
+      if (found == groups_.constEnd () || match_index (found->spots, report, true) < 0) return false;
+    }
   auto const sender_grid = valid_grid (report.sender_grid) ? report.sender_grid.trimmed () : QString {};
   auto const locator = valid_grid (report.locator) ? report.locator.trimmed () : QString {};
   if (report.id)
@@ -145,8 +238,7 @@ bool HeardByModel::add_report (HeardByReport const& report)
       return false;
     }
   auto const sender = report.sender.trimmed ().toUpper ();
-  Key const key {sender, receiver, band_of_ ? band_of_ (report.frequency) : QString {}
-                 , base_mode (report.mode)};
+  Key const key = key_of (report, receiver);
   auto it = groups_.find (key);
   if (it == groups_.end ())
     {
@@ -159,7 +251,6 @@ bool HeardByModel::add_report (HeardByReport const& report)
     }
   bool const livecq = HeardByReport::Source::LiveCq == report.source;
   auto const this_when = [livecq] (Spot const& s) {return livecq ? s.livecq_when : s.psk_when;};
-  auto const other_when = [livecq] (Spot const& s) {return livecq ? s.psk_when : s.livecq_when;};
   // this source's report of a spot, again
   for (auto const& s : qAsConst (it->spots))
     if (this_when (s) == report.when) return false;
@@ -169,15 +260,10 @@ bool HeardByModel::add_report (HeardByReport const& report)
     s.psk_frequency = report.frequency;
     s.psk_snr = report.snr;
   };
-  // The other source already gave this spot (the nearest one it has not matched yet): one
-  // spot.  LiveCQ's details win; it also has the sub-mode and the sender's grid.
-  Spot * match = nullptr;
-  for (auto & s : it->spots)
-    {
-      if (this_when (s) || !other_when (s)) continue;
-      auto const gap = qAbs (report.when - other_when (s));
-      if (gap <= same_spot_seconds && (!match || gap < qAbs (report.when - other_when (*match)))) match = &s;
-    }
+  // The other source already gave this spot: one spot.  LiveCQ's details win; it also has the
+  // sub-mode and the sender's grid.
+  auto const match_i = match_index (it->spots, report, late);
+  Spot * const match = match_i < 0 ? nullptr : &it->spots[match_i];
   if (match)
     {
       (livecq ? match->livecq_when : match->psk_when) = report.when;
@@ -193,6 +279,7 @@ bool HeardByModel::add_report (HeardByReport const& report)
         }
       if (!sender_grid.isEmpty () && (livecq || match->sender_grid.isEmpty ())) match->sender_grid = sender_grid;
       summarize (*it);
+      dirty_ = true;
       return true;
     }
   // A new group when the list is full: the group heard least recently makes room, unless the
@@ -224,7 +311,30 @@ bool HeardByModel::add_report (HeardByReport const& report)
                                        [] (Spot const& x, Spot const& y) {return x.when () < y.when ();}));
   summarize (*it);
   ++total_;
+  dirty_ = true;
   return true;
+}
+
+void HeardByModel::tick (qint64 now_secs)
+{
+  auto const t = now_secs >= 0 ? now_secs : QDateTime::currentSecsSinceEpoch ();
+  if (dirty_ || t >= next_expiry_)
+    {
+      refresh (t);
+      return;
+    }
+  // Nothing was added or has expired and the filters are as they were: the rows stand.  Only
+  // the Ago column moves on, when a row's minute does.
+  bool moved = false;
+  for (auto const& r : qAsConst (shown_))
+    if (qMax<qint64> (0, (t - r.when) / 60) != qMax<qint64> (0, (last_tick_ - r.when) / 60))
+      {
+        moved = true;
+        break;
+      }
+  now_ = t;
+  last_tick_ = t;
+  if (moved && !shown_.isEmpty ()) Q_EMIT dataChanged (index (0, Ago), index (shown_.size () - 1, Ago));
 }
 
 void HeardByModel::refresh (qint64 now_secs)
@@ -248,6 +358,13 @@ void HeardByModel::refresh (qint64 now_secs)
         }
       ++it;
     }
+  // when the next spot expires: nothing needs doing before
+  next_expiry_ = std::numeric_limits<qint64>::max ();
+  for (auto const& r : qAsConst (groups_))
+    for (auto const& s : r.spots)
+      next_expiry_ = qMin (next_expiry_, s.when () + keep_seconds + 1);
+  dirty_ = false;
+  last_tick_ = now_;
   // One candidate for each spot the chosen sources have reported; only the newest max_shown_ of
   // them are made into rows (with the details their sources gave them).
   struct Candidate
@@ -356,6 +473,7 @@ void HeardByModel::clear_through_newest ()
       if (!row_listed (row)) continue;
       for (auto & s : row.spots)
         {
+          s.before_clear = true;
           if (!spot_allowed (s) || s.cleared) continue;
           s.cleared = true;
           // only the times of the chosen sources: the other one's half of a merged spot is not "listed"
@@ -363,15 +481,20 @@ void HeardByModel::clear_through_newest ()
           if (want_livecq_ && s.livecq_when <= cap) livecq_ignore_through_ = qMax (livecq_ignore_through_, s.livecq_when);
         }
     }
-  // a chosen source with nothing listed (not asked yet, or it failed) takes the other's cutoff: its
-  // next reply is the last hour, and would bring back everything the list had
-  if (want_psk_ && want_livecq_)
+  // a source with nothing listed (not chosen, not asked yet, or it failed) takes the other's cutoff:
+  // LiveCQ's reply is the last hour, and would bring back everything the list had
+  if (!psk_ignore_through_) psk_ignore_through_ = livecq_ignore_through_;
+  if (!livecq_ignore_through_) livecq_ignore_through_ = psk_ignore_through_;
+  // spots a source choice hid that are no newer than the cutoffs would come back with the source
+  for (auto & row : groups_)
     {
-      if (!psk_ignore_through_) psk_ignore_through_ = livecq_ignore_through_;
-      if (!livecq_ignore_through_) livecq_ignore_through_ = psk_ignore_through_;
+      if (!row_listed (row)) continue;
+      for (auto & s : row.spots)
+        if ((!s.psk_when || s.psk_when <= psk_ignore_through_) && (!s.livecq_when || s.livecq_when <= livecq_ignore_through_))
+          s.cleared = true;
     }
   total_ = 0;
-  refresh (now_ ? now_ : -1);                   // same clock as the last refresh
+  refresh (now_ ? now_ : -1);                   // same clock as the last tick or refresh
 }
 
 void HeardByModel::drop_all ()

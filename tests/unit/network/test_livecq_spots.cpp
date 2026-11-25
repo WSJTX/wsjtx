@@ -82,8 +82,21 @@ private Q_SLOTS:
     QCOMPARE (a.frequency, quint64 {144120478});
     QVERIFY (HeardByReport::Source::LiveCq == a.source);
     QVERIFY (a.id != 0);
-    // a sked frequency that is not a number falls back to the band
-    QCOMPARE (spots.at (1).frequency, quint64 {1290000000});
+    // QMAP's "1296.-40" is 1296 MHz with a signed offset of -40 kHz
+    QCOMPARE (spots.at (1).frequency, quint64 {1295960000});
+    // the audio offset is added to it, and a sked frequency that is not a number falls back to the band
+    QList<HeardByReport> more;
+    QVERIFY (LiveCQSpots::parse (
+      "[{\"skedfreq\":\"1296.-40\",\"rxfreq\":1500,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "\"utcdatetime\":\"2026-11-23 14:03:00\",\"spotter\":\"DK3RW\",\"band\":1290},"
+      "{\"skedfreq\":\"1296.0-5\",\"rxfreq\":0,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "\"utcdatetime\":\"2026-11-23 14:05:00\",\"spotter\":\"DK3RW\",\"band\":1290},"
+      "{\"skedfreq\":\"x\",\"rxfreq\":0,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "\"utcdatetime\":\"2026-11-23 14:04:00\",\"spotter\":\"DK3RW\",\"band\":1290}]", more));
+    QCOMPARE (more.size (), 3);
+    QCOMPARE (more.at (0).frequency, quint64 {1295961500});
+    QCOMPARE (more.at (1).frequency, quint64 {1295995000});         // QMAP pads a one-digit offset to "0-5"
+    QCOMPARE (more.at (2).frequency, quint64 {1290000000});
     QCOMPARE (spots.at (1).snr, -20);              // dB as a string
     QVERIFY (a.id != spots.at (1).id);
     QVERIFY (!LiveCQSpots::parse ("<html>", spots));

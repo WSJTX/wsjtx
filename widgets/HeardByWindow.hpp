@@ -33,9 +33,10 @@ class QTableView;
 // window again, ask at once; a change of band (the list starts again), choosing LiveCQ again
 // after PSK Reporter alone, or coming back from a band below 50 MHz, asks once livecq_min_gap_ms
 // has passed since the last request.  The list is not cleared while the rig is outside every band.
-// The Clear button empties the list (HeardByModel::clear_through_newest): reports of each
-// source dated no later than its newest listed spot are then ignored until the band or call
-// changes, so that the last hour LiveCQ returns does not bring the spots back.
+// The Clear button empties the list (HeardByModel::clear_through_newest): reports of a service
+// dated no later than the newest spot it had listed (a service with none listed takes the other's
+// time) are then ignored until the band or call changes, so that the last hour LiveCQ returns
+// does not bring the spots back.
 //
 // The PSK Reporter part:
 // The reports come over PSK Reporter's live MQTT feed (HeardByMqtt),
@@ -169,6 +170,7 @@ private:
   QString livecq_key_;          // the last question asked
   qint64 livecq_asked_ms_ {-1};
   QString livecq_text_;
+  QString livecq_count_text_;   // the last text that counted a reply's spots
   bool tls_ {true};
   QTimer timer_;
   Context last_;

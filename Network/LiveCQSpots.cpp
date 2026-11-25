@@ -7,6 +7,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QUrlQuery>
 
 namespace
@@ -98,9 +99,18 @@ bool LiveCQSpots::parse (QByteArray const& reply, QList<HeardByReport>& out)
       if (r.sender.isEmpty () || r.receiver.isEmpty () || !date.isValid () || !time.isValid ()) continue;
       r.when = QDateTime {date, time, Qt::UTC}.toSecsSinceEpoch ();     // (not via local time: no DST gap)
       // sked frequency (MHz) plus the audio offset
+      auto const sked = o["skedfreq"].toVariant ().toString ().trimmed ();
       bool ok = false;
-      auto mhz = o["skedfreq"].toVariant ().toString ().toDouble (&ok);
-      // (an old QMAP posted sked frequencies like "1296.-40": the band is then the best there is)
+      auto mhz = sked.toDouble (&ok);
+      // QMAP writes the MHz and a negative kHz offset side by side, the offset padded with a
+      // zero to three characters: "1296.-40" is 1296 MHz - 40 kHz, "1296.0-5" 1296 MHz - 5 kHz
+      static QRegularExpression const mhz_and_khz {R"(^(\d+)\.0*(-\d+)$)"};
+      auto const split = mhz_and_khz.match (sked);
+      if (split.hasMatch ())
+        {
+          mhz = split.captured (1).toDouble () + split.captured (2).toDouble () / 1000.0;
+          ok = true;
+        }
       if (!ok || mhz <= 0) mhz = o["band"].toVariant ().toDouble ();
       if (mhz < 1) continue;                     // the server's placeholder rows (0.01)
       r.frequency = static_cast<quint64> (qMax (0.0, mhz * 1e6 + o["rxfreq"].toVariant ().toDouble ()));

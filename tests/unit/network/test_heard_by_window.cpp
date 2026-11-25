@@ -1,8 +1,10 @@
 // Tests for HeardByWindow: nothing is asked until it is shown, then the
 // reports of the call in use arrive over the live feed and are listed.
+#include <memory>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHeaderView>
+#include <QLabel>
 #include <QPushButton>
 #include <QTableView>
 #include <QDateTime>
@@ -305,6 +307,65 @@ private Q_SLOTS:
     QVERIFY (w.banner_text ().contains ("silent"));
     w.close ();
     feed.finish ();
+  }
+
+  // The reconnection waiting on a silent verdict is for the connection that was checked: when that
+  // one drops and the feed reconnects by itself, the new connection is left alone.
+  void a_reconnection_waiting_on_a_dropped_connection_does_not_close_its_replacement ()
+  {
+    using namespace fake_broker;
+    auto const drop = std::make_shared<std::atomic<bool>> (false);
+    Broker feed {{[drop] (Broker& br, Conn& c) {        // the first connection: dropped by the broker when told
+        if (!br.handshake (c)) return;
+        while (!drop->load () && br.running ()) QThread::msleep (10);
+      }, [] (Broker& br, Conn& c) {                     // its replacement stays
+        if (!br.handshake (c)) return;
+        br.listen (c, 30000);
+      }}};
+    feed.start_and_wait ();
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    HeardByWindow::Timing timing;
+    timing.reconnect_delay_min_ms = 1500;               // after the replacement has subscribed
+    timing.reconnect_delay_max_ms = 1500;
+    w.set_mqtt (fast (feed.port ()), timing);
+    w.show ();                                          // opens the feed
+    QTRY_VERIFY_WITH_TIMEOUT (w.mqtt ()->subscribed (), 8000);
+    QCOMPARE (feed.connections (), 1);
+    Q_EMIT w.mqtt ()->feed_checked (false);             // silent: a reconnection is waiting
+    QVERIFY (w.reconnect_armed ());
+    drop->store (true);
+    QTRY_COMPARE_WITH_TIMEOUT (feed.connections (), 2, 8000);
+    QTRY_VERIFY_WITH_TIMEOUT (w.mqtt ()->subscribed (), 8000);
+    QTRY_VERIFY_WITH_TIMEOUT (!w.reconnect_armed (), 8000);      // dropped with the old connection
+    QVERIFY (w.mqtt ()->subscribed ());                          // and the replacement was not closed
+    QCOMPARE (feed.connections (), 2);
+    w.close ();
+    feed.finish ();
+  }
+
+  // The same rule without a broker: any status change while not subscribed drops the waiting
+  // reconnection (milliseconds, on any machine).
+  void a_reconnection_is_dropped_when_the_connection_is_lost ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    HeardByWindow::Timing timing;
+    timing.reconnect_delay_min_ms = 600000;               // never reached in this test
+    timing.reconnect_delay_max_ms = 600000;
+    w.set_mqtt (nowhere (), timing);
+    Q_EMIT w.mqtt ()->feed_checked (false);
+    QVERIFY (w.reconnect_armed ());
+    Q_EMIT w.mqtt ()->status_changed ("disconnected (test)");      // the client is not subscribed
+    QVERIFY (!w.reconnect_armed ());
   }
 
   // A reconnection waits a random time and is dropped if the feed delivers again first, whether
@@ -794,7 +855,7 @@ private Q_SLOTS:
     QCOMPARE (w.model ()->rowCount (), 0);
     QVERIFY (w.status_text ().startsWith ("0 spots of"));
     auto const no_id = [] (HeardByReport r) {r.id = 0; return r;};          // so that the repeat check does not decide
-    QVERIFY (!w.model ()->add_report (no_id (report ("DK3RW", "JO40PS", "FT8", 10489541745ULL, 4, now - 300))));   // listed before
+    QVERIFY (!w.model ()->add_report (no_id (report ("SM5ABC", "JO89", "FT8", 10489541745ULL, 4, now - 300))));   // older than the newest listed
     QVERIFY (!w.model ()->add_report (report ("G4XYZ", "IO91", "FT8", 10489541745ULL, 7, now - 200)));     // older than the newest listed
     QVERIFY (!w.model ()->add_report (report ("OH2LIY", "KP20", "FT8", 10489541745ULL, 1, now - 120)));    // as new as it: still ignored
     QVERIFY (w.model ()->add_report (report ("OH2LIY", "KP20", "FT8", 10489541745ULL, 1, now - 60)));      // newer
@@ -805,10 +866,58 @@ private Q_SLOTS:
     QVERIFY (w.model ()->add_report (report ("W1AW", "FN31", "FT8", 14074500, -5, now - 600)));
     w.tick ();
     clear->click ();
-    QVERIFY (!w.model ()->add_report (no_id (report ("W1AW", "FN31", "FT8", 14074500, -5, now - 600))));
+    QVERIFY (!w.model ()->add_report (no_id (report ("ON4ABC", "JO20", "FT8", 14074500, -5, now - 650))));
     ctx.call = "G4XYZ";                                    // another call starts the list again, with no cutoff
     w.tick ();
     QVERIFY (w.model ()->add_report (report ("W1AW", "FN31", "FT8", 14074500, -5, now - 600)));
+  }
+
+  // The LiveCQ status line counts the spots the list takes, not those Clear ignores.
+  void the_livecq_status_counts_only_spots_not_ignored_since_clear ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    w.set_mqtt (nowhere (), {});
+    auto const now = QDateTime::currentSecsSinceEpoch ();
+    w.tick ();
+    auto const livecq_text = [&w] {
+      for (auto * l : w.findChildren<QLabel *> ())
+        if (l->text ().startsWith ("LiveCQ:")) return l->text ();
+      return QString {};
+    };
+    auto const lq = [] (QString const& rx, qint64 when) {
+      auto r = report (rx, "JO40PS", "Q65-60B", 10489541745ULL, 4, when);
+      r.source = HeardByReport::Source::LiveCq;
+      r.id = 0;
+      return r;
+    };
+    w.model ()->add_report (lq ("DK3RW", now - 300));
+    w.tick ();
+    w.model ()->clear_through_newest ();
+    Q_EMIT w.livecq ()->spots (QList<HeardByReport> {lq ("DK3RW", now - 300), lq ("F6BLP", now - 350), lq ("OH2LIY", now - 60)});
+    QVERIFY2 (livecq_text ().contains (": 1 spot of this band"), qPrintable (livecq_text ()));
+    QVERIFY (livecq_text ().contains ("up to Clear"));
+    // before any Clear the line is as it was, and Clear takes it down with the list
+    HeardByWindow v {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    v.set_mqtt (nowhere (), {});
+    v.tick ();
+    Q_EMIT v.livecq ()->spots (QList<HeardByReport> {lq ("OH2LIY", now - 60)});
+    auto const text = [&v] {
+      for (auto * l : v.findChildren<QLabel *> ())
+        if (l->text ().startsWith ("LiveCQ:")) return l->text ();
+      return QString {};
+    };
+    QVERIFY2 (text ().contains (": 1 spot of this band"), qPrintable (text ()));
+    QVERIFY (!text ().contains ("Clear"));
+    v.findChild<QPushButton *> ("clear")->click ();
+    QVERIFY (text ().isEmpty ());
+    // a failure message is not a count: Clear leaves it
+    Q_EMIT v.livecq ()->failed ("LiveCQ: HTTP 500");
+    v.findChild<QPushButton *> ("clear")->click ();
+    QCOMPARE (text (), QString {"LiveCQ: HTTP 500"});
   }
 
   // The feed is encrypted unless the user unticks the box, and the choice is saved.
