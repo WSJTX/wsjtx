@@ -458,7 +458,19 @@ Theme::TextStyle DecodeHighlightingModel::presentation (HighlightInfo const& ite
 
 Theme::TextStyle DecodeHighlightingModel::presentation (ResolvedHighlight const& resolved, std::optional<Theme::Text> role)
 {
-  return {{resolved.background_, resolved.foreground_}, role};
+  Theme::TextStyle result {{resolved.background_, resolved.foreground_}, role};
+  auto const source = resolved.background_source_ ? resolved.background_source_ : resolved.foreground_source_;
+  if (source && (!resolved.background_.isValid () || resolved.background_factory_)
+      && (!resolved.foreground_.isValid () || resolved.foreground_factory_))
+    {
+      auto const& preset = red_green_color_vision_preset ();
+      auto const match = std::find_if (preset.cbegin (), preset.cend (), [source] (HighlightColors const& colors) {
+        return colors.type_ == *source;
+      });
+      if (match != preset.cend ())
+        result.colorblind = StateColors {match->background_.color (), match->foreground_.color ()};
+    }
+  return result;
 }
 
 auto DecodeHighlightingModel::items () const -> HighlightItems const&

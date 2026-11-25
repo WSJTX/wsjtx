@@ -185,7 +185,7 @@ void TestConfigurationDialogLayout::interfaceSelectorsHaveLabelsAndRemainReachab
   QVERIFY (!ui.language_combo_box->accessibleName ().isEmpty ());
   QVERIFY (!ui.language_combo_box->accessibleDescription ().isEmpty ());
   ui.language_combo_box->addItem (QStringLiteral ("System default"));
-  ui.interface_theme_combo_box->addItem (QStringLiteral ("Light"));
+  ui.interface_theme_combo_box->addItem (QStringLiteral ("Dark (red-green friendly)"));
   ui.configuration_tabs->setCurrentWidget (ui.general_tab);
   showDialog (fixture.dialog, dialog_size);
   auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.general_tab);

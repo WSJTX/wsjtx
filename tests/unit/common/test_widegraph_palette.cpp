@@ -107,7 +107,7 @@ private Q_SLOTS:
       }
   }
 
-  void themeSwitchRepaintsWideGraph ()
+  void themeSwitchRepaintsWideGraphAndDistinguishesOverlappingGuides ()
   {
     QTemporaryDir directory;
     QVERIFY (directory.isValid ());
@@ -167,9 +167,67 @@ private Q_SLOTS:
     QCOMPARE (dark.pixelColor (rx, top + 6), QColor {"#3DDC84"});
     QCOMPARE (dark.pixelColor (tx, top + 6), QColor {"#FF5C5C"});
 
+    window.setPlotAppearance (Theme::Id::ColorblindSafe);
+    auto const safe = renderPlot (*plotter);
+    QColor const cyan {"#4CC2FF"};
+    QColor const coral {"#FF7A59"};
+    for (int x = 10; x < 40; ++x) QCOMPARE (safe.pixelColor (x, top + 1), cyan);
+    bool sawBoundaryDash = false;
+    bool sawBoundaryGap = false;
+    for (int x = 10; x < 40; ++x) {
+      auto const pixel = safe.pixelColor (x, top);
+      QVERIFY (pixel == coral || pixel == Qt::black);
+      sawBoundaryDash |= pixel == coral;
+      sawBoundaryGap |= pixel == Qt::black;
+    }
+    QVERIFY (sawBoundaryDash && sawBoundaryGap);
+    QCOMPARE (safe.pixelColor (10, top + 2), signal);
+    QCOMPARE (safe.pixelColor (rx, 26), cyan);
+    QCOMPARE (safe.pixelColor (tx, 12), coral);
+    bool sawTx = false;
+    bool sawSignal = false;
+    for (int y = top + 2; y < top + 35; ++y) {
+      QCOMPARE (safe.pixelColor (rx, y), cyan);
+      QCOMPARE (safe.pixelColor (rx - 1, y), QColor {Qt::black});
+      auto const pixel = safe.pixelColor (tx, y);
+      QVERIFY (pixel == coral || pixel == signal);
+      sawTx |= pixel == coral;
+      sawSignal |= pixel == signal;
+    }
+    QVERIFY (sawTx && sawSignal);
+    auto const spectrumTop = plotter->height () * 7 / 10 + 1;
+    auto const spectrum = safe.copy (0, spectrumTop, 100, safe.height () - spectrumTop);
+    QVERIFY (spectrum != light.copy (0, spectrumTop, spectrum.width (), spectrum.height ()));
+    bool sawGrid = false;
+    bool sawTrace = false;
+    for (int y = 0; y < spectrum.height (); ++y)
+      for (int x = 0; x < spectrum.width (); ++x) {
+        auto const pixel = spectrum.pixelColor (x, y);
+        sawGrid |= pixel == QColor {"#5C6673"};
+        sawTrace |= pixel == cyan;
+      }
+    QVERIFY (sawGrid && sawTrace);
+
+    plotter->setTxFreq (800);
+    auto const shared = renderPlot (*plotter);
+    bool sawSharedRx = false;
+    bool sawSharedTx = false;
+    for (int y = top + 2; y < top + 35; ++y) {
+      auto const pixel = shared.pixelColor (rx, y);
+      QVERIFY (pixel == cyan || pixel == coral);
+      sawSharedRx |= pixel == cyan;
+      sawSharedTx |= pixel == coral;
+    }
+    QVERIFY (sawSharedRx && sawSharedTx);
+    plotter->setTxFreq (1400);
+
     window.setPlotAppearance (Theme::Id::Light);
     auto const restored = renderPlot (*plotter);
     QCOMPARE (restored, light);
+
+    window.setPlotAppearance (Theme::Id::ColorblindSafe);
+    plotter->draw (samples.data (), true, false);  // another TX period
+    QCOMPARE (renderPlot (*plotter).copy (10, top, 30, 1), safe.copy (10, top, 30, 1));
 
     window.saveSettings ();
     QCOMPARE (settings.value ("WideGraph/WaterfallPalette").toString (), QString {"User Defined"});

@@ -203,7 +203,53 @@ namespace
     };
   } ();
 
-  std::array const theme_specs {&light_theme, &dark_theme};
+  ThemeSpec const colorblind_safe_theme = [] {
+    StateColors const Idle {QColor {"#2a2a2a"}, QColor {"#eff4f8"}};
+    StateColors const Active {QColor {"#2176ae"}, QColor {"#ffffff"}};
+    StateColors const Warning {QColor {"#f6cb56"}, QColor {"#171617"}};
+    StateColors const Error {QColor {"#f1836b"}, QColor {"#171617"}};
+    StateColors const Transmit {QColor {"#ae416c"}, QColor {"#ffffff"}};
+    StateColors const Inhibited {QColor {"#54274b"}, QColor {"#ffd9ec"}};
+    StateColors const Waiting {QColor {"#8b5d12"}, QColor {"#fff6dc"}};
+    StateColors const Information {QColor {"#204553"}, QColor {"#c9f6ff"}};
+    StateColors const FreeText {QColor {"#46395b"}, QColor {"#ede2ff"}};
+    StateColors const Replay {QColor {"#284875"}, QColor {"#ddebff"}};
+    StateColors const Filtered {QColor {"#433919"}, QColor {"#f8e9ae"}};
+    StateColors const Readout {QColor {"#1b1b1b"}, QColor {"#a8e4ff"}};
+    StateColors const OutOfBand {QColor {"#6a3026"}, QColor {"#ffe1c7"}};
+    StateColors const Armed {QColor {"#2a2a2a"}, QColor {"#f6cb56"}};
+    StateColors const TransmitProgress {QColor {"#8a3657"}, QColor {"#fff4f7"}};
+    StateColors const ReceiveProgress {QColor {"#154f75"}, QColor {"#fff4f7"}};
+    StateColors const Finishing {QColor {"#6d405e"}, QColor {"#ffe0f2"}};
+    StateColors const InvalidInput {QColor {"#181818"}, QColor {"#ffaa95"}};
+    StateColors const Selection {QColor {"#234c76"}, QColor {"#e7f3ff"}};
+    StateColors const Heading {QColor {"#383838"}, QColor {"#eff4f8"}};
+    StateColors const Separator {QColor {"#343a43"}, QColor {"#e8eff7"}};
+    StateColors const Queued {QColor {"#353f50"}, QColor {"#dce9fc"}};
+    StateColors const Transmitted {QColor {"#492a39"}, QColor {"#ffdced"}};
+    StateColors const Whitelist {QColor {"#40315f"}, QColor {"#f0e5ff"}};
+    StateColors const DxCall {QColor {"#5b283a"}, QColor {"#ffe2ee"}};
+    return ThemeSpec {
+      true, true, State::Idle,
+      PaletteTokens {
+        QColor {"#202020"}, QColor {"#181818"}, QColor {"#2a2a2a"}, QColor {"#383838"}, QColor {"#454545"}, QColor {"#616161"}, QColor {"#101010"},
+        QColor {"#eff4f8"}, QColor {"#b5bdc7"}, QColor {"#ffffff"},
+        QColor {"#69aaf5"}, QColor {"#181818"}, QColor {"#91a8bf"}, QColor {"#414141"}, QColor {"#eff4f8"}, QColor {"#c5a6ee"},
+      },
+      {
+        Idle, Active, Warning, Error, Transmit, Inhibited, Waiting, Information,
+        FreeText, Replay, Filtered, Readout, OutOfBand, Armed, TransmitProgress,
+        ReceiveProgress, Finishing, InvalidInput, Waiting, Error, Selection,
+        Active, Transmit, Waiting, Heading, QColor {"#202020"},
+      },
+      {{Information, Filtered, Information, Replay, Inhibited, Inhibited,
+        FreeText, Inhibited, Information, Replay, Inhibited, Information, FreeText}},
+      {{Separator, Queued, Transmitted, FreeText, Information, Waiting, Replay,
+        Whitelist, Separator, Filtered, Inhibited, FreeText, DxCall, Replay}},
+    };
+  } ();
+
+  std::array const theme_specs {&light_theme, &dark_theme, &colorblind_safe_theme};
   static_assert (theme_specs.size () == index (Id::Count));
 
   Id active_id {Id::Light};
@@ -529,25 +575,30 @@ QVector<Theme::ContrastPair> Theme::contrastPairs (Id id)
 StateColors Theme::renderText (TextStyle const& style)
 {
   if (systemContrast ()) return {};
-  auto const& colors = style.authored;
+  auto const colors = activeId () == Id::ColorblindSafe && style.colorblind ? *style.colorblind : style.authored;
   return style.role ? textColors (*style.role, colors) : colors;
 }
 
 QVariant Theme::saveTextStyle (TextStyle const& style)
 {
   auto const value = [] (std::optional<Text> text) {return text ? static_cast<int> (*text) : -1;};
-  return QVariantList {style.authored.background, style.authored.foreground, value (style.role)};
+  return QVariantList {style.authored.background, style.authored.foreground, value (style.role),
+                       style.colorblind ? style.colorblind->background : QColor {},
+                       style.colorblind ? style.colorblind->foreground : QColor {}};
 }
 
 Theme::TextStyle Theme::readTextStyle (QVariant const& saved)
 {
   auto const row = saved.toList ();
-  if (row.size () != 3) return {};
+  if (row.size () != 5) return {};
   auto const text = [] (int value) -> std::optional<Text> {
     if (value < 0 || value >= static_cast<int> (Text::Count)) return {};
     return static_cast<Text> (value);
   };
-  return {{row[0].value<QColor> (), row[1].value<QColor> ()}, text (row[2].toInt ())};
+  StateColors const alternate {row[3].value<QColor> (), row[4].value<QColor> ()};
+  return {{row[0].value<QColor> (), row[1].value<QColor> ()}, text (row[2].toInt ()),
+          alternate.background.isValid () || alternate.foreground.isValid ()
+            ? std::optional<StateColors> {alternate} : std::nullopt};
 }
 
 StateColors Theme::textColors (Text text, StateColors const& overrides)

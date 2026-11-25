@@ -93,7 +93,7 @@ public:
   Q_ENUM (DataMode)
   enum Type2MsgGen {type_2_msg_1_full, type_2_msg_3_full, type_2_msg_5_only};
   Q_ENUM (Type2MsgGen)
-  enum class InterfaceTheme {Light = 0, Dark = 1, FollowSystem = 2};
+  enum class InterfaceTheme {Light = 0, Dark = 1, FollowSystem = 2, ColorblindSafe = 3};
 
   explicit Configuration (QNetworkAccessManager *, QDir const& temp_directory, QSettings * settings,
                           LogBook * logbook, QWidget * parent = nullptr,

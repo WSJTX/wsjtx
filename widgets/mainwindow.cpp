@@ -2319,6 +2319,7 @@ void MainWindow::set_application_font (QFont const& font)
 
 void MainWindow::applyApplicationStyle (QFont const& font)
 {
+  auto const previous_theme = Theme::activeId ();
   auto const previous_contrast = Theme::systemContrast ();
   m_theme.apply (Configuration::interface_theme_request (m_config.interface_theme ()), font);
   auto const fusion = Theme::usesFusionStyling ();
@@ -2327,7 +2328,9 @@ void MainWindow::applyApplicationStyle (QFont const& font)
   auto const system_palette = contrast ? std::optional<QPalette> {qApp->palette ()} : std::nullopt;
   m_wideGraph->setPlotAppearance (Theme::activeId (), system_palette);
   m_echoGraph->setPlotAppearance (system_palette);
-  if (previous_contrast != contrast)
+  auto const is_special = [] (Theme::Id id) {return id == Theme::Id::ColorblindSafe;};
+  if (previous_contrast != contrast || (previous_theme != Theme::activeId ()
+      && (is_special (previous_theme) || is_special (Theme::activeId ()))))
     {
       ui->decodedTextBrowser->refreshThemeColors ();
       ui->decodedTextBrowser2->refreshThemeColors ();
@@ -16131,7 +16134,7 @@ void MainWindow::check_button_color()
     auto const autoState = m_auto ? State::Transmit : pounce ? State::Waiting
       : EnableTxWarning::NONE != enableTxWarning ? State::Warning
       : Theme::idleAutoButtonState ();
-    auto const show_state = Theme::systemContrast ();
+    auto const show_state = Theme::systemContrast () || Theme::activeId () == Theme::Id::ColorblindSafe;
     auto const auto_text = show_state && autoState == State::Waiting ? tr ("Wait && Pounce")
       : show_state && autoState == State::Warning ? tr ("E&nable Tx (warning)") : tr ("E&nable Tx");
     if (ui->autoButton->text () != auto_text) ui->autoButton->setText (auto_text);

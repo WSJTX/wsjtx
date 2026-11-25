@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QDialog>
 #include <QFontDialog>
+#include <QLabel>
 #include <QLineEdit>
 #include <QNetworkAccessManager>
 #include <QPushButton>
@@ -210,7 +211,7 @@ private Q_SLOTS:
     QCOMPARE (theme->accessibleDescription (), custom_stylesheet
               ? accessible_description + ' ' + theme->toolTip () : accessible_description);
     QVERIFY (theme->isEnabled ());
-    QList<int> const expected_order {2, 0, 1};
+    QList<int> const expected_order {2, 0, 1, 3};
     QList<int> order;
     for (auto index = 0; index < theme->count (); ++index) order.push_back (theme->itemData (index).toInt ());
     QCOMPARE (order, expected_order);
@@ -238,7 +239,7 @@ private Q_SLOTS:
     using Theme = Configuration::InterfaceTheme;
     auto * theme = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
     QVERIFY (theme);
-    QCOMPARE (theme->count (), 3);
+    QCOMPARE (theme->count (), 4);
     QCOMPARE (theme->currentData ().toInt (), 2);
     QVERIFY (!Configuration::interface_theme_request (configuration_->interface_theme ()));
     QCOMPARE (configuration_->interface_theme (), Theme::FollowSystem);
@@ -305,6 +306,64 @@ private Q_SLOTS:
         QVERIFY (Theme::contrastRatio (palette.color (QPalette::Active, QPalette::Base),
                                        palette.color (QPalette::Active, QPalette::Text)) >= 4.5);
       }
+  }
+
+  void decodeHighlightingNoteFollowsThemePreviewAndCancel ()
+  {
+    auto const font = qApp->font ();
+    auto const original_sheet = qApp->styleSheet ();
+    Theme theme {*qApp};
+    auto const restore_theme = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet (original_sheet);
+    });
+    theme.apply (Theme::Id::Light, font);
+    loadConfiguration ();
+
+    auto * selector = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
+    auto * note = dialog_->findChild<QLabel *> ("decode_highlighting_theme_note");
+    QVERIFY (selector && note);
+    QVERIFY (note->isHidden ());
+    connect (configuration_.get (), &Configuration::interface_theme_changed, &theme, [&] {
+      theme.apply (Configuration::interface_theme_request (configuration_->interface_theme ()), font);
+      configuration_->refresh_theme_colors ();
+    });
+
+    using InterfaceTheme = Configuration::InterfaceTheme;
+    auto const red_green = selector->findData (static_cast<int> (InterfaceTheme::ColorblindSafe));
+    auto const dark = selector->findData (static_cast<int> (InterfaceTheme::Dark));
+    selector->setCurrentIndex (red_green);
+    QVERIFY (!note->isHidden ());
+    selector->setCurrentIndex (dark);
+    QVERIFY (note->isHidden ());
+    selector->setCurrentIndex (red_green);
+    QVERIFY (!note->isHidden ());
+    dialog_->reject ();
+    QVERIFY (note->isHidden ());
+  }
+
+  void alternateInterfaceThemeRoundTrips_data ()
+  {
+    QTest::addColumn<int> ("stored");
+    QTest::newRow ("colorblind") << 3;
+  }
+
+  void alternateInterfaceThemeRoundTrips ()
+  {
+    QFETCH (int, stored);
+    loadConfiguration ();
+    auto * selector = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
+    QVERIFY (selector);
+    selector->setCurrentIndex (selector->findData (stored));
+    QCOMPARE (static_cast<int> (configuration_->interface_theme ()), stored);
+    dialog_->reject ();
+    QCOMPARE (static_cast<int> (configuration_->interface_theme ()), 0);
+    QVERIFY (!settings_->contains ("Common/DarkStyle"));
+    selector->setCurrentIndex (selector->findData (stored));
+    dialog_->accept ();
+    QCOMPARE (settings_->value ("Common/DarkStyle").toInt (), stored);
+    loadConfiguration ();
+    QCOMPARE (static_cast<int> (configuration_->interface_theme ()), stored);
   }
 
   void bestSpDefaultsAndAcceptCancel ()

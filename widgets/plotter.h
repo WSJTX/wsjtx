@@ -144,6 +144,7 @@ private:
   double waterfallGain () const;
   QColor plotForeground (QColor const& legacy) const;
   QColor plotBackground (QColor const& legacy) const;
+  bool colorblindPlot () const {return m_plotTheme == Theme::Id::ColorblindSafe && !m_systemContrast;}
   bool monochromePlot () const {return m_systemContrast.has_value ();}
   void drawWaterfallRow (QPainter&, float const *, int row, int visible);
   void drawWaterfallLabel (QPainter&, int row, QString const&);

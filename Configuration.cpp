@@ -461,25 +461,40 @@ namespace
   constexpr quint32 qrg_version {101}; // M.mm
   constexpr quint32 qrg_version_100 {100};
 
-  QString cloudlog_connection_check_style (Cloudlog::ConnectionCheckStatus status)
+  Theme::State cloudlog_connection_check_state (Cloudlog::ConnectionCheckStatus status)
   {
     switch (status)
       {
       case Cloudlog::ConnectionCheckStatus::Success:
-        return QStringLiteral ("QPushButton {background-color: green;}");
+        return Theme::State::Active;
       case Cloudlog::ConnectionCheckStatus::ReadOnlyKey:
       case Cloudlog::ConnectionCheckStatus::InsufficientScope:
-        return QStringLiteral ("QPushButton {background-color: orange;}");
+        return Theme::State::Warning;
       case Cloudlog::ConnectionCheckStatus::InvalidKey:
       case Cloudlog::ConnectionCheckStatus::StationProfileUnavailable:
       case Cloudlog::ConnectionCheckStatus::EndpointUnavailable:
       case Cloudlog::ConnectionCheckStatus::UploadShapeRejected:
       case Cloudlog::ConnectionCheckStatus::NetworkError:
       case Cloudlog::ConnectionCheckStatus::UnexpectedResponse:
-        return QStringLiteral ("QPushButton {background-color: red;}");
+        return Theme::State::Error;
       }
+    return Theme::State::Normal;
+  }
 
-    return {};
+  void apply_connection_test_colors (QPushButton * button, Theme::State state, QString legacy)
+  {
+    auto const themed = Theme::systemContrast () || Theme::activeId () == Theme::Id::ColorblindSafe;
+    if (themed) legacy.clear ();
+    else
+      switch (state)
+        {
+        case Theme::State::Active: legacy = QStringLiteral ("QPushButton {background-color: green;}"); break;
+        case Theme::State::Warning: legacy = QStringLiteral ("QPushButton {background-color: orange;}"); break;
+        case Theme::State::Error: legacy = QStringLiteral ("QPushButton {background-color: red;}"); break;
+        default: break;
+        }
+    if (button->styleSheet () != legacy) button->setStyleSheet (legacy);
+    Theme::setState (button, themed ? state : Theme::State::Normal);
   }
 }
 
@@ -779,6 +794,8 @@ private:
   void initialize_models (QList<QSerialPortInfo> const * ports = nullptr);
   InterfaceTheme selected_interface_theme () const;
   void refresh_theme_colors ();
+  void set_cat_test_state (Theme::State);
+  void set_cloudlog_test_state (Theme::State);
   bool split_mode () const
   {
     auto const& params = operating_rig_params ();
@@ -1001,6 +1018,8 @@ private:
   QSettings * settings_;
   QString ui_language_preference_;
   InterfaceTheme interface_theme_ {InterfaceTheme::Light};
+  Theme::State cat_test_state_ {Theme::State::Normal};
+  Theme::State cloudlog_test_state_ {Theme::State::Normal};
   bool use_default_geometry_ {false};
   LogBook * logbook_;
 
@@ -1374,6 +1393,7 @@ Configuration::InterfaceTheme Configuration::read_interface_theme (QSettings& se
     {
     case static_cast<int> (InterfaceTheme::Dark): return InterfaceTheme::Dark;
     case static_cast<int> (InterfaceTheme::FollowSystem): return InterfaceTheme::FollowSystem;
+    case static_cast<int> (InterfaceTheme::ColorblindSafe): return InterfaceTheme::ColorblindSafe;
     default: return InterfaceTheme::Light;
     }
 }
@@ -1385,6 +1405,7 @@ std::optional<Theme::Id> Configuration::interface_theme_request (InterfaceTheme 
     case InterfaceTheme::Light: return Theme::Id::Light;
     case InterfaceTheme::Dark: return Theme::Id::Dark;
     case InterfaceTheme::FollowSystem: return std::nullopt;
+    case InterfaceTheme::ColorblindSafe: return Theme::Id::ColorblindSafe;
     }
   Q_UNREACHABLE ();
 }
@@ -2590,6 +2611,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   ui_->interface_theme_combo_box->addItem (tr ("Light"), static_cast<int> (InterfaceTheme::Light));
   ui_->interface_theme_combo_box->addItem (tr ("Dark"), static_cast<int> (InterfaceTheme::Dark));
   ui_->interface_theme_combo_box->insertItem (0, tr ("Follow system"), static_cast<int> (InterfaceTheme::FollowSystem));
+  ui_->interface_theme_combo_box->addItem (tr ("Dark (red-green friendly)"), static_cast<int> (InterfaceTheme::ColorblindSafe));
   ui_->language_combo_box->addItem (tr ("System default"), QString {});
   ui_->language_combo_box->addItem (tr ("English"), QStringLiteral ("en"));
   QList<QPair<QString, QString>> languages;
@@ -3774,7 +3796,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->cbQSYmessage->setChecked(alert_QSYmessage_);
   ui_->pbAlerts->setChecked(alert_Enabled_);
 
-  ui_->pbTestCloudlog->setStyleSheet ("QPushButton {background-color: none;}");
+  set_cloudlog_test_state (Theme::State::Normal);
 
   check_visibility ();
 
@@ -3806,8 +3828,23 @@ void Configuration::impl::refresh_theme_colors ()
     }
   ui_->callsign_line_edit->setPalette (palette);
   ui_->grid_line_edit->setPalette (palette);
+  ui_->decode_highlighting_theme_note->setVisible (Theme::activeId () == Theme::Id::ColorblindSafe);
   ui_->highlighting_list_view->refreshThemeColors ();
   update_home_coordinates_style ();
+  set_cat_test_state (cat_test_state_);
+  set_cloudlog_test_state (cloudlog_test_state_);
+}
+
+void Configuration::impl::set_cat_test_state (Theme::State state)
+{
+  cat_test_state_ = state;
+  apply_connection_test_colors (ui_->test_CAT_push_button, state, {});
+}
+
+void Configuration::impl::set_cloudlog_test_state (Theme::State state)
+{
+  cloudlog_test_state_ = state;
+  apply_connection_test_colors (ui_->pbTestCloudlog, state, QStringLiteral ("QPushButton {background-color: none;}"));
 }
 
 Configuration::InterfaceTheme Configuration::impl::selected_interface_theme () const
@@ -4652,7 +4689,7 @@ void Configuration::impl::set_rig_invariants ()
     ui_->sound_input_channel_combo_box->setCurrentIndex (0);
     ui_->sound_output_channel_combo_box->setCurrentIndex (0);
   }
-  ui_->test_CAT_push_button->setStyleSheet ({});
+  set_cat_test_state (Theme::State::Normal);
   ui_->CAT_poll_interval_label->setEnabled (!asynchronous_CAT);
   ui_->CAT_poll_interval_spin_box->setEnabled (!asynchronous_CAT);
 
@@ -6170,7 +6207,7 @@ void Configuration::impl::on_test_CAT_push_button_clicked ()
       return;
     }
 
-  ui_->test_CAT_push_button->setStyleSheet ({});
+  set_cat_test_state (Theme::State::Normal);
   if (open_rig (true))
     {
        // Q_EMIT sync (true);
@@ -6194,7 +6231,7 @@ void Configuration::impl::handle_cloudlog_connection_check_result (Cloudlog::Con
       set_cloudlog_station_profiles (result.stationProfiles);
     }
 
-  ui_->pbTestCloudlog->setStyleSheet (cloudlog_connection_check_style (result.status));
+  set_cloudlog_test_state (cloudlog_connection_check_state (result.status));
 
   auto tooltip = result.message;
   if (!result.detail.isEmpty ())
@@ -6265,7 +6302,7 @@ void Configuration::impl::on_cbCloudlog_toggled (bool checked)
   ui_->pbTestCloudlog->setEnabled (enabled);
   ui_->cloudlog_radio_name_label->setEnabled (radio_enabled);
   ui_->leCloudlogRadioName->setEnabled (radio_enabled);
-  ui_->pbTestCloudlog->setStyleSheet ("QPushButton {background-color: none;}");
+  set_cloudlog_test_state (Theme::State::Normal);
 }
 
 void Configuration::impl::on_cbCloudlogRadio_toggled (bool)
@@ -6477,8 +6514,11 @@ void Configuration::impl::update_home_coordinates_style ()
       QPalette pal;
       if (user_entered && !Theme::systemContrast ())
         {
-          pal.setColor (QPalette::Base, "#ffffcc");
-          pal.setColor (QPalette::Text, Qt::black);
+          auto const themed = Theme::activeId () == Theme::Id::ColorblindSafe;
+          auto const colors = themed ? Theme::colors (Theme::State::Information)
+            : StateColors {QColor {"#ffffcc"}, Qt::black};
+          pal.setColor (QPalette::Base, colors.background);
+          pal.setColor (QPalette::Text, colors.foreground);
         }
       edit->setPalette (pal);
     }
@@ -7755,7 +7795,7 @@ bool Configuration::impl::open_rig (bool force)
           // function call.
           connect (p, &Transceiver::finished, p, &Transceiver::deleteLater, Qt::QueuedConnection);
 
-          ui_->test_CAT_push_button->setStyleSheet ({});
+          set_cat_test_state (Theme::State::Normal);
           opened_rig_params_ = rig_data;
           rig_active_ = true;
           LOG_TRACE ("emitting startup_transceiver");
@@ -8325,7 +8365,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 
       if (isVisible ())
         {
-          ui_->test_CAT_push_button->setStyleSheet ("QPushButton {background-color: green;}");
+          set_cat_test_state (Theme::State::Active);
 
           auto const& rig = ui_->rig_combo_box->currentText ();
           auto ptt_method = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
@@ -8400,7 +8440,7 @@ void Configuration::impl::close_rig (bool failed)
     {
       rig_active_ = false;
       Q_EMIT self_->transceiver_closing (failed);
-      ui_->test_CAT_push_button->setStyleSheet ("QPushButton {background-color: red;}");
+      set_cat_test_state (Theme::State::Error);
       LOG_TRACE ("emitting stop_transceiver");
       Q_EMIT stop_transceiver ();
       if (is_tci_) QThread::msleep (100);

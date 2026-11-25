@@ -26,7 +26,7 @@ class Theme : public QObject
   Q_OBJECT
 
 public:
-  enum class Id {Light, Dark, Count};
+  enum class Id {Light, Dark, ColorblindSafe, Count};
 
   enum class State
   {
@@ -75,6 +75,7 @@ public:
   {
     StateColors authored;
     std::optional<Text> role {};
+    std::optional<StateColors> colorblind {};
   };
 
   static StateColors renderText (TextStyle const&);

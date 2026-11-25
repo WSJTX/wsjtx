@@ -215,10 +215,7 @@
              <string>Changes take effect immediately.</string>
             </property>
             <property name="sizeAdjustPolicy">
-             <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
-            </property>
-            <property name="minimumContentsLength">
-             <number>18</number>
+             <enum>QComboBox::AdjustToContents</enum>
             </property>
            </widget>
           </item>
@@ -3271,7 +3268,20 @@ Right click for insert and delete options.</string>
           <string>Decode Highlighting</string>
          </property>
          <layout class="QGridLayout" name="gridLayout_5">
-          <item row="1" column="0" colspan="2">
+          <item row="0" column="0" colspan="2">
+           <widget class="QLabel" name="decode_highlighting_theme_note">
+            <property name="visible">
+             <bool>false</bool>
+            </property>
+            <property name="text">
+             <string>This theme adapts default highlight colors for red-green color vision. To use different colors, choose another preset or edit individual rules.</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="0" colspan="2">
            <layout class="QHBoxLayout" name="horizontalLayout_20">
             <item>
              <widget class="QToolButton" name="highlighting_actions_tool_button">
@@ -3321,7 +3331,7 @@ Right click for insert and delete options.</string>
             </item>
            </layout>
           </item>
-          <item row="2" column="0" colspan="2">
+          <item row="3" column="0" colspan="2">
            <layout class="QHBoxLayout" name="highlighting_global_actions_layout">
             <item>
              <widget class="QToolButton" name="color_presets_tool_button">
@@ -3364,7 +3374,7 @@ Right click for insert and delete options.</string>
             </item>
            </layout>
           </item>
-          <item row="0" column="0" colspan="2">
+          <item row="1" column="0" colspan="2">
            <widget class="DecodeHighlightingListView" name="highlighting_list_view">
             <property name="sizePolicy">
              <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
@@ -3404,7 +3414,7 @@ Right click for insert and delete options.</string>
             </property>
            </widget>
           </item>
-          <item row="3" column="0" colspan="2">
+          <item row="4" column="0" colspan="2">
            <layout class="QHBoxLayout" name="worked_before_actions_layout">
             <item>
              <widget class="QPushButton" name="history_sources_push_button">
@@ -3447,7 +3457,7 @@ Right click for insert and delete options.</string>
             </item>
            </layout>
           </item>
-          <item row="4" column="0" colspan="2">
+          <item row="5" column="0" colspan="2">
            <widget class="QLineEdit" name="worked_before_status_line_edit">
             <property name="text">
              <string>Worked-before history has not been scanned.</string>
@@ -3457,7 +3467,7 @@ Right click for insert and delete options.</string>
             </property>
            </widget>
           </item>
-          <item row="5" column="0" colspan="2">
+          <item row="6" column="0" colspan="2">
            <layout class="QGridLayout" name="gridLayout_23">
             <item row="1" column="0">
              <widget class="QCheckBox" name="only_fields_check_box">

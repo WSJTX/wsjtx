@@ -57,8 +57,14 @@ namespace
       QColor {"#161B22"}, QColor {"#0A0C10"}, QColor {"#5C6673"},
       QColor {"#F2CA60"}, QColor {"#85A8FF"}, light.addressedCall, light.cqCall
     };
+    static PlotColors const colorblind {
+      QColor {"#4CC2FF"}, QColor {"#FF7A59"}, QColor {"#4CC2FF"}, QColor {"#FF7A59"},
+      dark.spectrumTop, dark.spectrumBottom, dark.grid, dark.linearAverage, dark.reference,
+      QColor {"#FF7A59"}, QColor {"#4CC2FF"}
+    };
     switch (theme) {
     case Theme::Id::Dark: return dark;
+    case Theme::Id::ColorblindSafe: return colorblind;
     default: return light;
     }
   }
@@ -168,7 +174,7 @@ void CPlotter::resizeEvent(QResizeEvent* )                    //resizeEvent()
   }
   DrawOverlay();
   if(m_bScaleOK) drawSavedWaterfall();
-  else if (m_plotTheme == Theme::Id::Dark) m_2DPixmap = m_OverlayPixmap;
+  else if (m_plotTheme == Theme::Id::Dark || colorblindPlot ()) m_2DPixmap = m_OverlayPixmap;
 }
 
 void CPlotter::paintEvent(QPaintEvent *)                                // paintEvent()
@@ -405,7 +411,7 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
         painter2D.drawPolyline(LineBuf2,k2);
       }
       pen0.setColor (plotForeground (QColor {"orange"}));
-      if (monochromePlot ()) pen0.setStyle (Qt::DashLine);
+      if (monochromePlot () || colorblindPlot ()) pen0.setStyle (Qt::DashLine);
       painter2D.setPen(pen0);
       painter2D.drawPolyline(LineBuf3,k);
       QString t;
@@ -458,6 +464,13 @@ double CPlotter::waterfallGain () const
 void CPlotter::drawWaterfallRow (QPainter& painter, float const * samples, int row, int visible)
 {
   auto const& plot = plotColors (m_plotTheme);
+  if (visible > 0 && samples[0] > 1.4e30 && colorblindPlot ()) {
+    // The saved row marks a TX period. Clear the gaps even when the pixmap scrolled.
+    painter.fillRect (0, row, visible, 1, Qt::black);
+    painter.setPen (QPen {plot.transmitBoundary, 1, Qt::DashLine});
+    painter.drawLine (0, row, visible - 1, row);
+    return;
+  }
   painter.setPen (plotBackground (Qt::black));
   if (samples[0] > 1.e29 && samples[0] < 1.5e30) {
     painter.setPen (plotForeground (plot.receiveBoundary));
@@ -634,6 +647,7 @@ void CPlotter::drawCallStrip (QPainter& painter)
   painter.save ();
   painter.setFont (callLabelFont ());
   auto const& colors = plotColors (m_plotTheme);
+  auto const background = colorblindPlot () ? QColor {"#181818"} : QColor {0x18, 0x18, 0x18, 0xe0};
   for (auto const& p : layoutCallLabels ()) {
     QColor colour {0xe0, 0xe0, 0xe0};
     switch (p.label.kind) {
@@ -643,7 +657,7 @@ void CPlotter::drawCallStrip (QPainter& painter)
     case WaterfallCalls::Kind::Other: break;
     }
     // Only the label has a dark background; the waterfall shows between labels.
-    painter.fillRect (callLabelBox (p.rect), plotBackground (QColor {0x18, 0x18, 0x18, 0xe0}));
+    painter.fillRect (callLabelBox (p.rect), plotBackground (background));
     painter.setPen (plotForeground (colour));
     painter.drawText (p.rect, Qt::AlignCenter, p.label.call);
   }
@@ -931,8 +945,19 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       {drawablePixel (right, m_DialOverlayPixmap.width ()), 0,
        drawablePixel (right, m_DialOverlayPixmap.width ()), bottom}
     };
-    auto const dashed = transmit && monochromePlot ();
+    auto const dashed = transmit && (colorblindPlot () || monochromePlot ());
     QPen pen {plotForeground (color), 1, dashed ? Qt::DashLine : Qt::SolidLine};
+    if (colorblindPlot ()) {
+      QPen outline {Qt::black, 3, Qt::SolidLine, Qt::FlatCap};
+      pen.setCapStyle (Qt::FlatCap);
+      if (dashed) {
+        // QPen measures dashes in pen widths. Keep the outline out of the RX gaps.
+        pen.setDashPattern ({6., 4.});
+        outline.setDashPattern ({2., 4. / 3.});
+      }
+      overPainter.setPen (outline);
+      overPainter.drawLines (edges, 2);
+    }
     overPainter.setPen (pen);
     overPainter.drawLines (edges, 2);
   };

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <array>
 #include <limits>
 #include <utility>
 
@@ -855,6 +856,54 @@ private:
         QVERIFY (!cases.isEmpty ());
         for (auto const& entry : cases)
           QVERIFY2 (passes (entry.colors), qPrintable (QStringLiteral ("Theme %1, %2").arg (i).arg (entry.name)));
+      }
+  }
+
+  Q_SLOT void colorblind_operating_states_remain_distinct ()
+  {
+    using Vector = std::array<double, 3>;
+    using Matrix = std::array<Vector, 3>;
+    // Machado et al. severity 1.0, applied to linear RGB before gamut clipping.
+    Matrix const protanopia {{{0.152286, 1.052583, -0.204868},
+                             {0.114503, 0.786281, 0.099216},
+                             {-0.003882, -0.048116, 1.051998}}};
+    Matrix const deuteranopia {{{0.367322, 0.860646, -0.227968},
+                               {0.280085, 0.672501, 0.047413},
+                               {-0.011820, 0.042940, 0.968881}}};
+    auto const dot = [] (Vector a, Vector b) {return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];};
+    auto const simulate = [&] (QColor color, Matrix const& matrix) -> Vector {
+      auto const linear = [] (double value) {
+        return value <= .04045 ? value / 12.92 : std::pow ((value + .055) / 1.055, 2.4);
+      };
+      Vector const rgb {linear (color.redF ()), linear (color.greenF ()), linear (color.blueF ())};
+      Vector vision {};
+      for (auto i = 0u; i < vision.size (); ++i)
+        vision[i] = std::clamp (dot (rgb, matrix[i]), 0., 1.);
+      auto const lab = [] (double v) {
+        return v > 216. / 24389. ? std::cbrt (v) : 841. / 108. * v + 4. / 29.;
+      };
+      auto const x = lab (dot (vision, {.4124564, .3575761, .1804375}) / .95047);
+      auto const y = lab (dot (vision, {.2126729, .7151522, .0721750}));
+      auto const z = lab (dot (vision, {.0193339, .1191920, .9503041}) / 1.08883);
+      return {116. * y - 16., 500. * (x - y), 200. * (y - z)};
+    };
+    auto const distance = [] (Vector a, Vector b) {
+      return std::hypot (a[0]-b[0], a[1]-b[1], a[2]-b[2]);
+    };
+    using State = Theme::State;
+    std::array const states {State::Idle, State::Active, State::Warning, State::Waiting, State::Transmit};
+    for (auto const& matrix : {protanopia, deuteranopia})
+      {
+        QVERIFY (distance (simulate (QColor {"#203020"}, matrix), simulate (QColor {"#243322"}, matrix)) < 20.);
+        for (auto i = 0u; i < states.size (); ++i)
+          for (auto j = i + 1; j < states.size (); ++j)
+            {
+              auto const a = Theme::colors (states[i], Theme::Id::ColorblindSafe).background;
+              auto const b = Theme::colors (states[j], Theme::Id::ColorblindSafe).background;
+              auto const separation = distance (simulate (a, matrix), simulate (b, matrix));
+              QVERIFY2 (std::isfinite (separation) && separation >= 20.,
+                        qPrintable (a.name () + " vs " + b.name () + ": " + QString::number (separation)));
+            }
       }
   }
 
