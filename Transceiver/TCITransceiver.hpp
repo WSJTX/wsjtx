@@ -143,6 +143,10 @@ protected:
   void do_tx_frequency (Frequency, MODE, bool no_ignore) override;
   void do_mode (MODE) override;
   void do_ptt (bool on) override;
+  bool ptt_on_must_wait (TransceiverState const& keying) const override;
+  bool frequency_wait_active () const override {return tx_wait_active_;}
+  bool ptt_acknowledgement_pending () const override;
+  void frequency_established (RigFrequency::Path) override;
 
   void do_poll () override;
   void do_audio (bool on) override;
@@ -166,6 +170,11 @@ protected:
   void rx2_enable (bool on);
   enum class SplitWait {Observed, Timeout, Reentered, Aborted};
   SplitWait rig_split ();
+  bool tx_miss_is_fatal (bool no_ignore);
+  bool rx_miss_is_fatal ();
+  bool miss_is_fatal (int& count, QString& target, qint64& time,
+                      QString const& current, bool fatal_now, bool fatal_while_keyed);
+  static qint64 monotonic_ms ();
   void rig_power (bool on);
   void stream_audio (bool on);
   static qint16 tci_audio_sample_to_int16 (float sample)
@@ -250,6 +259,7 @@ private:
   quint64 split_session_ {0};
   bool split_wait_expired_ {false};
   bool split_wait_active_ {false};
+  bool tx_wait_active_ {false};   // inside do_tx_frequency (settle sleep, split wait, VFO B wait, split-off sleep)
   QTimer * tci_timer6_;
   QEventLoop * tci_loop6_;
   QTimer * tci_timer7_;
@@ -301,6 +311,14 @@ private:
   bool busy_rx_frequency_;
   bool busy_mode_;  
   bool busy_other_frequency_;
+  int tx_unconfirmed_ {0};
+  QString tx_miss_target_;
+  qint64 tx_miss_time_ {0};
+  int rx_unconfirmed_ {0};
+  QString rx_miss_target_;
+  qint64 rx_miss_time_ {0};
+  int rx_confirm_timeout_ms_ {2000};  // Rx VFO confirmation wait; tests shorten it
+  int tx_confirm_timeout_ms_ {1000};  // Tx VFO confirmation wait; tests shorten it
   bool busy_split_;
   bool busy_drive_;
   bool busy_PTT_; 

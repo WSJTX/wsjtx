@@ -5,6 +5,8 @@
 #include <functional>
 #include <optional>
 
+#include <QList>
+#include <QPair>
 #include <QString>
 #include <QElapsedTimer>
 
@@ -160,11 +162,49 @@ protected:
   // sub class may asynchronously take the rig offline by calling this
   void offline (QString const& reason);
 
+  // The Tx frequency (0 when not split) and the Rx frequency of the keying
+  // attempt, for a sub class to verify before it sends the key-down: VFO B
+  // when split, VFO A when not. They are taken from the set () that turns PTT
+  // on and replaced only by a newer accepted request for the path, not by any
+  // other state that has PTT on. Read them in do_ptt (true), not earlier.
+  Frequency key_tx_frequency () const {return key_tx_frequency_;}
+  Frequency key_rx_frequency () const {return key_rx_frequency_;}
+
+  // set () records a PTT-on request before it does any frequency work and
+  // clears it once a PTT-off has been sent, so a PTT-off that arrives while
+  // a PTT-on waits clears this, and the frequency work of a PTT-off is not
+  // counted as keyed. A sub class that waits before keying checks it
+  // afterwards. set () reconciles it with the actual state at its end; after
+  // a failure, shutdown () clears it.
+  bool ptt_request_pending () const {return requested_.ptt ();}
+
+  // A sub class whose set () can be re-entered from a wait returns true while
+  // the PTT-on in keying must not run inside that wait; it runs when set ()
+  // returns.
+  virtual bool ptt_on_must_wait (TransceiverState const&) const {return false;}
+
+  // True while the sub class is inside a frequency wait that a nested set ()
+  // must not re-enter. set () combines it with a PTT-on that is not keyed yet:
+  // a nested PTT-off then cancels the keying at once and the rest of its state
+  // runs when the set () that waits returns.
+  virtual bool frequency_wait_active () const {return false;}
+
+  // True while a key-down or key-up command is waiting for its
+  // acknowledgement, so that no further PTT command can be sent yet. States
+  // that arrive meanwhile are held until the set () that waits returns.
+  virtual bool ptt_acknowledgement_pending () const {return false;}
+
+  // A frequency operation was established: from the backend's own readback,
+  // from a late one, because the radio already was there, or from a result
+  // already on record. The hook can fire more than once per operation.
+  virtual void frequency_established (RigFrequency::Path) {}
+
 private:
   friend class TestTransceiverFrequency;
 
   void startup ();
   void shutdown ();
+  void run_postponed ();
   bool maybe_low_resolution (Frequency low_res, Frequency high_res);
   void apply_frequency (TransceiverState const&, RigFrequency::Path, bool force);
   void frequency_evidence (RigFrequency::Path, Frequency, RigFrequency::Basis);
@@ -189,6 +229,13 @@ private:
   };
 
   TransceiverState requested_;
+  Frequency key_tx_frequency_ {0};
+  Frequency key_rx_frequency_ {0};
+  RigFrequency::Request key_tx_request_;
+  RigFrequency::Request key_rx_request_;
+  unsigned set_depth_ {0};
+  bool replaying_ {false};
+  QList<QPair<TransceiverState, unsigned>> postponed_;
   TransceiverState actual_;
   TransceiverState last_;
   unsigned last_sequence_number_;    // from set state operation
