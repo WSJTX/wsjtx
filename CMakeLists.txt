@@ -90,6 +90,13 @@ project (wsjtx
   LANGUAGES C CXX Fortran
   )
 
+if (APPLE)
+  if (CMAKE_VERSION VERSION_LESS 3.16)
+    message (FATAL_ERROR "macOS builds require CMake 3.16 or later for Objective-C++ support")
+  endif ()
+  enable_language (OBJCXX)
+endif ()
+
 set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
 set (CMAKE_CXX_EXTENSIONS ON)
@@ -693,6 +700,13 @@ wsjt_enable_qt_automoc (qcp)
 target_include_directories (qcp PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/qcustomplot-source>)
 target_link_libraries (qcp Qt5::Widgets Qt5::PrintSupport)
 
+if (APPLE)
+  find_library (APPKIT_FRAMEWORK AppKit)
+  add_library (wsjt_macos_appearance STATIC Darwin/NativeAppearance.mm)
+  set_target_properties (wsjt_macos_appearance PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON)
+  target_link_libraries (wsjt_macos_appearance PRIVATE ${APPKIT_FRAMEWORK})
+endif ()
+
 # build a library of package Qt functionality
 add_library (wsjt_qt STATIC ${wsjt_qt_CXXSRCS} ${wsjt_qt_GENUISRCS} ${GENAXSRCS}
   DecoderDiagnostics.cpp)
@@ -701,8 +715,10 @@ wsjt_enable_qt_automoc (wsjt_qt)
 target_compile_definitions (wsjt_qt PUBLIC UDP_STATIC_DEFINE)
 target_link_libraries (wsjt_qt Hamlib::Hamlib Boost::log qcp Qt5::Widgets Qt5::Network Qt5::Multimedia Qt5::SerialPort Qt5::Sql Qt5::WebSockets Qt5::Concurrent)
 if (WIN32)
-  target_link_libraries (wsjt_qt Qt5::AxContainer Qt5::AxBase)
-endif (WIN32)
+  target_link_libraries (wsjt_qt Qt5::AxContainer Qt5::AxBase dwmapi)
+elseif (APPLE)
+  target_link_libraries (wsjt_qt wsjt_macos_appearance)
+endif ()
 
 # build a library of WSJT Qt multimedia components
 add_library (wsjt_qtmm STATIC ${wsjt_qtmm_CXXSRCS} ${wsjt_qtmm_GENUISRCS})

@@ -35,8 +35,8 @@ explains the repository model and pull-request workflow.
 All platforms require:
 
 * Git and CMake 3.20 or later for the commands as written. The project
-  configuration retains CMake 3.12 as its minimum for older build
-  environments. With CMake 3.12, replace `cmake -S . -B build` with
+  configuration requires CMake 3.16 on macOS for Objective-C++ support and
+  retains CMake 3.12 on Linux and Windows. With CMake 3.12, replace `cmake -S . -B build` with
   `mkdir -p build && (cd build && cmake ..)`. With CMake 3.12 through 3.19,
   replace `ctest --test-dir build --output-on-failure` with
   `(cd build && ctest --output-on-failure)`.

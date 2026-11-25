@@ -5,12 +5,28 @@
 #include <QFile>
 #include <QFont>
 #include <QLabel>
+#include <QPixmap>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QScopeGuard>
+#include <QStyle>
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
+#include <utility>
 
 #include "qt_helpers.hpp"
+#include "widgets/Theme.hpp"
+
+#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+#include <QDialog>
+#include <QOperatingSystemVersion>
+#include <QScreen>
+#include <QtCore/qt_windows.h>
+#endif
 
 class TestQtHelpers
   : public QObject
@@ -585,63 +601,188 @@ private:
     QCOMPARE (::is_MAC_ambiguous_multicast_address (QHostAddress {addr}), result);
   }
 
-  Q_SLOT void main_window_style_sheet_preserves_font_hierarchy_data ()
+  Q_SLOT void theme_preserves_font_hierarchy_data ()
   {
     QTest::addColumn<bool> ("dark");
     QTest::newRow ("light") << false;
     QTest::newRow ("dark") << true;
   }
 
-  Q_SLOT void main_window_style_sheet_preserves_font_hierarchy ()
+  Q_SLOT void theme_preserves_font_hierarchy ()
   {
     QFETCH (bool, dark);
+    auto const original_font = qApp->font ();
+    auto const original_sheet = qApp->styleSheet ();
+    Theme theme {*qApp};
+    auto const restore_appearance = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, original_font);
+      qApp->setStyleSheet (original_sheet);
+    });
+    theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, QFont {"Arial", 10});
     QWidget window;
     QLabel ordinary {&window};
     QLabel dial {&window};
     QLabel utc {&window};
     dial.setObjectName ("labDialFreq");
     utc.setObjectName ("labUTC");
-    auto const sheet = main_window_style_sheet (
-      "QLabel {color: red;}", "QLabel {color: white;}", dark, QFont {"Arial", 10});
-    window.setStyleSheet (sheet);
-    for (auto * widget : {&ordinary, &dial, &utc}) widget->ensurePolished ();
-    QCOMPARE (ordinary.font ().pointSize (), 10);
-    QCOMPARE (dial.font ().pointSize (), 16);
-    QCOMPARE (utc.font ().pointSize (), 16);
-    QCOMPARE (ordinary.palette ().color (QPalette::WindowText), dark ? QColor {Qt::white} : QColor {Qt::red});
+    QPushButton button {&window};
+    QComboBox combo {&window};
+    QLineEdit editor {&window};
+    QWidget * const ordinary_controls[] {&ordinary, &button, &combo, &editor};
+    for (int size : {10, 15})
+      {
+        theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, QFont {"Arial", size});
+        for (auto * widget : ordinary_controls)
+          {
+            widget->ensurePolished ();
+            QCOMPARE (widget->font ().pointSize (), size);
+          }
+        for (auto * readout : {&dial, &utc})
+          {
+            readout->ensurePolished ();
+            QCOMPARE (readout->font ().pointSize (), size * 8 / 5);
+          }
+      }
 #ifdef Q_OS_MAC
-    QCOMPARE (sheet.contains ("QPushButton[wsjtxCompact"), !dark);
+    QCOMPARE (qApp->styleSheet ().contains ("QPushButton[wsjtxCompact"), !dark);
 #endif
   }
 
-  Q_SLOT void application_style_sheet_uses_light_base ()
+  Q_SLOT void theme_restores_startup_palette_and_style_data ()
   {
-    QFont font {"Test Font", 10};
-    auto const base = QString {"QPushButton { color: red; }"};
-    auto const style_sheet = application_style_sheet (base, "dark", false, font);
-
-    QVERIFY (style_sheet.startsWith (base + '\n'));
-    QCOMPARE (style_sheet.count ("* {"), 1);
+    QTest::addColumn<bool> ("dark_startup");
+    QTest::newRow ("light-startup-palette") << false;
+    QTest::newRow ("dark-startup-palette") << true;
   }
 
-  Q_SLOT void application_style_sheet_uses_dark_base ()
+  Q_SLOT void theme_restores_startup_palette_and_style ()
   {
-    QFont font {"Test Font", 10};
-    auto const style_sheet = application_style_sheet ("light", "dark", true, font);
-
-    QVERIFY (style_sheet.startsWith ("dark\n"));
-    QVERIFY (!style_sheet.contains ("light"));
-    QCOMPARE (style_sheet.count ("* {"), 1);
+    QFETCH (bool, dark_startup);
+    auto const original_palette = qApp->palette ();
+    auto const original_style = qApp->style ()->objectName ();
+    auto const original_font = qApp->font ();
+    auto const original_sheet = qApp->styleSheet ();
+    auto const restore_appearance = qScopeGuard ([&] {
+      qApp->setStyleSheet (original_sheet);
+      qApp->setStyle (original_style);
+      qApp->setPalette (original_palette);
+      qApp->setFont (original_font);
+    });
+    auto startup_palette = original_palette;
+    startup_palette.setColor (QPalette::Window, dark_startup ? Qt::black : Qt::white);
+    startup_palette.setColor (QPalette::WindowText, dark_startup ? Qt::white : Qt::black);
+    qApp->setPalette (startup_palette);
+    auto const expected_startup_palette = qApp->palette ();
+    Theme theme {*qApp};
+    theme.apply (Theme::Id::Light, original_font);
+    auto const light_style = dark_startup ? QStringLiteral ("fusion") : original_style;
+    auto const light_palette = dark_startup ? QPalette {QColor {"#efefef"}} : expected_startup_palette;
+    QCOMPARE (qApp->palette (), light_palette);
+    theme.apply (Theme::Id::Dark, original_font);
+    QWidget window;
+    QCOMPARE (qApp->palette ().color (QPalette::Window), QColor {"#202020"});
+    QCOMPARE (window.palette ().color (QPalette::Window), QColor {"#202020"});
+    theme.apply (Theme::Id::Light, original_font);
+    qApp->setStyleSheet ({});
+    QCOMPARE (qApp->style ()->objectName (), light_style);
+    QCOMPARE (qApp->palette (), light_palette);
+    QCOMPARE (window.palette ().color (QPalette::Window), light_palette.color (QPalette::Window));
   }
 
-  Q_SLOT void application_style_sheet_adds_font_without_base ()
+  Q_SLOT void custom_stylesheet_replaces_builtin_rules_and_resolves_relative_assets ()
   {
-    QFont font {"Test Font", 10};
-    auto const style_sheet = application_style_sheet ({}, {}, false, font);
+    QTemporaryDir files;
+    QVERIFY (files.isValid ());
+    QColor const marker_color {199, 37, 81};
+    QPixmap marker {4, 4};
+    marker.fill (marker_color);
+    QVERIFY (marker.save (files.filePath ("marker.png")));
+    QFile file {files.filePath ("custom.qss")};
+    QVERIFY (file.open (QIODevice::WriteOnly));
+    file.write ("QPushButton { color: #4321ab; border: 0; "
+                "background-color: black; background-image: url(marker.png); }");
+    file.close ();
 
-    QVERIFY (style_sheet.startsWith ("* {"));
-    QVERIFY (style_sheet.contains ("font-family: Test Font"));
+    auto const original_directory = QDir::currentPath ();
+    QVERIFY (QDir::setCurrent (files.path ()));
+    qApp->setStyleSheet ("file:///custom.qss");
+    Theme theme {*qApp};
+    QVERIFY (theme.hasExternalStyleSheet ());
+    QVERIFY (QDir::setCurrent (original_directory));
+
+    auto const font = qApp->font ();
+    for (bool dark : {false, true, false})
+      {
+        theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
+        QCOMPARE (qApp->styleSheet (), "file:///" + file.fileName ());
+        QPushButton button;
+        button.ensurePolished ();
+        button.resize (80, 30);
+        QCOMPARE (button.palette ().color (QPalette::ButtonText), QColor {"#4321ab"});
+        QCOMPARE (button.grab ().toImage ().pixelColor (10, 10), marker_color);
+      }
+    qApp->setStyleSheet ({});
   }
+
+#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+  Q_SLOT void theme_updates_live_windows_and_new_dialog_captions ()
+  {
+    if (!qEnvironmentVariableIsSet ("WSJTX_TEST_NATIVE_CHROME")
+        || QGuiApplication::platformName () != QStringLiteral ("windows")
+        || QOperatingSystemVersion::current () < QOperatingSystemVersion {QOperatingSystemVersion::Windows, 10, 0, 22000})
+      {
+        QSKIP ("A Windows 11 desktop test session is required");
+      }
+    DWORD session {};
+    if (!ProcessIdToSessionId (GetCurrentProcessId (), &session) || session == 0)
+      QSKIP ("An interactive Windows session is required");
+
+    auto * screen = QGuiApplication::primaryScreen ();
+    QVERIFY (screen);
+    auto const origin = screen->availableGeometry ().topLeft () + QPoint {80, 80};
+    auto const caption_pixel = [screen] (QWidget const& window) {
+      auto const content = window.geometry ();
+      auto const frame = window.frameGeometry ();
+      auto const y = frame.top () + (content.top () - frame.top ()) / 2;
+      auto const sample = screen->grabWindow (0, content.center ().x (), y, 1, 1).toImage ();
+      return sample.isNull () ? QColor {} : sample.pixelColor (0, 0);
+    };
+
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    QWidget main_window {nullptr, Qt::WindowStaysOnTopHint};
+    main_window.setGeometry (QRect {origin, QSize {380, 160}});
+    main_window.show ();
+    main_window.activateWindow ();
+    QVERIFY (QTest::qWaitForWindowActive (&main_window));
+    auto const light_caption = caption_pixel (main_window);
+    QVERIFY (light_caption.isValid ());
+
+    theme.apply (Theme::Id::Dark, font);
+    auto const dark_caption = qApp->palette ().color (QPalette::Window);
+    QTRY_COMPARE (caption_pixel (main_window), dark_caption);
+
+    QDialog dialog {&main_window, Qt::Dialog | Qt::WindowStaysOnTopHint};
+    dialog.setGeometry (QRect {origin + QPoint {20, 40}, QSize {320, 120}});
+    dialog.show ();
+    dialog.activateWindow ();
+    QVERIFY (QTest::qWaitForWindowActive (&dialog));
+    QTRY_COMPARE (caption_pixel (dialog), dark_caption);
+    dialog.close ();
+
+    theme.apply (Theme::Id::Light, font);
+    main_window.activateWindow ();
+    QVERIFY (QTest::qWaitForWindowActive (&main_window));
+    // The system caption may pick up a different compositor tint after activation.
+    auto const system_caption_restored = [&] {
+      auto const actual = caption_pixel (main_window);
+      return actual.isValid () && Theme::contrastRatio (actual, light_caption) < 1.1;
+    };
+    QTRY_VERIFY (system_caption_restored ());
+    qApp->setStyleSheet ({});
+  }
+#endif
+
 };
 
 QTEST_MAIN (TestQtHelpers);

@@ -29,7 +29,6 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QStringList>
-#include <QTextStream>
 #include <QLockFile>
 #include <QSplashScreen>
 #include <QCommandLineParser>
@@ -59,6 +58,7 @@
 //#include "TraceFile.hpp"
 #include "WSJTXLogging.hpp"
 #include "MultiSettings.hpp"
+#include "widgets/Theme.hpp"
 #include "widgets/mainwindow.h"
 #include "Audio/AudioInputSource.hpp"
 #include "Audio/soundout.h"
@@ -296,6 +296,7 @@ int main(int argc, char *argv[])
   auto const env = QProcessEnvironment::systemEnvironment ();
 
   ExceptionCatchingApplication a(argc, argv);
+  Theme theme {a};
   bool startup_smoke_test {false};
   bool automated_test {false};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
@@ -920,7 +921,6 @@ int main(int argc, char *argv[])
 #endif
       auto const prerelease_expiration = QDateTime::fromSecsSinceEpoch (WSJT_PRERELEASE_EXPIRY, Qt::UTC);
       bool prerelease_notice_pending = WSJT_PRERELEASE_EXPIRY > 0;
-      auto const original_style_sheet = a.styleSheet ();
       auto const original_font = a.font ();
       auto const apply_application_appearance = [&] {
         auto font = original_font;
@@ -930,22 +930,8 @@ int main(int argc, char *argv[])
             font = original_font;
           }
 
-        auto const dark_style = multi_settings.settings ()->value (
-          "Common/DarkStyle", false).toBool ();
-        QString dark_style_sheet;
-        if (dark_style)
-          {
-            QFile file {":qdarkstyle/style.qss"};
-            if (file.open (QFile::ReadOnly | QFile::Text))
-              {
-                dark_style_sheet = QTextStream {&file}.readAll ();
-              }
-          }
-
-        auto const style_sheet = main_window_style_sheet (
-          original_style_sheet, dark_style_sheet, dark_style, font);
-        if (a.font () != font) a.setFont (font);
-        if (a.styleSheet () != style_sheet) a.setStyleSheet (style_sheet);
+        auto const dark = multi_settings.settings ()->value ("Common/DarkStyle", false).toBool ();
+        theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
       };
       HamlibUpdateState hamlib_update {QDir {QCoreApplication::applicationDirPath ()}};
       do
@@ -1120,7 +1106,7 @@ int main(int argc, char *argv[])
             }
 #endif
           MainWindow w(temp_dir, &multi_settings, decoderSession, downSampleFactor, &splash, env,
-                       automated_test, hamlib_update, original_style_sheet, std::move (audio_input),
+                       automated_test, hamlib_update, theme, std::move (audio_input),
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
                        std::move (sound_output),
 #else

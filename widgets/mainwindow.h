@@ -189,6 +189,8 @@ class Cloudlog;
 class MMTTYIF;
 #endif
 
+class Theme;
+
 class MainWindow
   : public MultiGeometryWidget<3, QMainWindow>
 {
@@ -219,7 +221,7 @@ public:
   explicit MainWindow(QDir const& temp_directory, MultiSettings *,
                       DecoderIpc::Session& decoderSession, unsigned downSampleFactor,
                       QSplashScreen *, QProcessEnvironment const&, bool automated_test,
-                      HamlibUpdateState& hamlib_update, QString base_style_sheet,
+                      HamlibUpdateState& hamlib_update, Theme&,
                       std::unique_ptr<AudioInputSource> audio_input_source = {},
                       std::unique_ptr<AudioOutputSink> sound_output = {},
                       QString decoder_data_path = {},
@@ -1077,7 +1079,7 @@ private:
   MultiSettings * m_multi_settings;
   QPushButton * m_configurations_button;
   QSettings * m_settings;
-  QString m_base_style_sheet;
+  Theme& m_theme;
   QScopedPointer<Ui::MainWindow> ui;
   QButtonGroup * m_tx_message_button_group {nullptr};
   QFocusFrame * m_main_window_focus_frame {nullptr};

@@ -27,9 +27,15 @@ wsjt_add_qt_test (test_frequency_list test_frequency_list)
 add_executable (test_qt_helpers
   test_qt_helpers.cpp
   ${CMAKE_SOURCE_DIR}/qt_helpers.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/Theme.cpp
 )
 target_include_directories (test_qt_helpers PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries (test_qt_helpers Qt5::Test Qt5::Network Qt5::Widgets)
+if (WIN32)
+  target_link_libraries (test_qt_helpers dwmapi)
+elseif (APPLE)
+  target_link_libraries (test_qt_helpers wsjt_macos_appearance)
+endif ()
 wsjt_add_qt_test (test_qt_helpers test_qt_helpers)
 
 add_executable (test_configuration_radio

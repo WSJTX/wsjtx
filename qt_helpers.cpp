@@ -67,31 +67,15 @@ QString font_as_stylesheet (QFont const& font)
      .arg (font_weight);
 }
 
-QString application_style_sheet (QString const& base_style_sheet,
-                                 QString const& dark_style_sheet,
-                                 bool dark_style,
-                                 QFont const& font)
-{
-  auto style_sheet = dark_style ? dark_style_sheet : base_style_sheet;
-  if (!style_sheet.isEmpty ())
-    {
-      style_sheet += '\n';
-    }
-  return style_sheet + "* {" + font_as_stylesheet (font) + '}';
-}
-
-QString main_window_style_sheet (QString const& base_style_sheet,
-                                QString const& dark_style_sheet,
-                                bool dark, QFont const& font)
+QString main_window_style_sheet ([[maybe_unused]] bool uses_fusion_style, QFont const& font)
 {
   QFont prominentFont {font};
   if (font.pointSizeF () > 0.) prominentFont.setPointSizeF (font.pointSizeF () * 1.6);
   else if (font.pixelSize () > 0) prominentFont.setPixelSize (qRound (font.pixelSize () * 1.6));
-  auto styleSheet = application_style_sheet (
-    base_style_sheet, dark_style_sheet, dark, font)
+  auto styleSheet = "* {" + font_as_stylesheet (font) + '}'
     + "\nQLabel#labDialFreq, QLabel#labUTC {" + font_as_stylesheet (prominentFont) + '}';
 #ifdef Q_OS_MAC
-  if (!dark)
+  if (!uses_fusion_style)
     {
       styleSheet += "\nQPushButton[wsjtxCompact=\"true\"] {"
         "border: 1px solid palette(mid); border-radius: 4px; padding: 3px 6px; "
@@ -104,8 +88,15 @@ QString main_window_style_sheet (QString const& base_style_sheet,
   return styleSheet;
 }
 
+void set_widget_font_style (QWidget * widget, QFont const& font)
+{
+  auto const sheet = font_as_stylesheet (font);
+  if (widget->styleSheet () != sheet) widget->setStyleSheet (sheet);
+}
+
 void update_dynamic_property (QWidget * widget, char const * property, QVariant const& value)
 {
+  if (widget->property (property) == value) return;
   widget->setProperty (property, value);
   widget->style ()->unpolish (widget);
   widget->style ()->polish (widget);

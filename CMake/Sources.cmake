@@ -17,6 +17,7 @@ set (wsjt_qt_CXXSRCS
   DecDataMutex.cpp
   helper_functions.cpp
   qt_helpers.cpp
+  widgets/Theme.cpp
   widgets/MessageBox.cpp
   widgets/SuggestedFrequenciesDialog.cpp
   MetaDataRegistry.cpp

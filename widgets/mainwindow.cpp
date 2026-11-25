@@ -1,5 +1,6 @@
 //---------------------------------------------------------- MainWindow
 #include "mainwindow.h"
+#include "Theme.hpp"
 #include "RoundRobinSelection.hpp"
 #include "FastDecode.hpp"
 
@@ -524,7 +525,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
                        unsigned downSampleFactor,
                        QSplashScreen * splash, QProcessEnvironment const& env,
                        bool automated_test,
-                       HamlibUpdateState& hamlib_update, QString base_style_sheet,
+                       HamlibUpdateState& hamlib_update, Theme& theme,
                        std::unique_ptr<AudioInputSource> audio_input_source,
                        std::unique_ptr<AudioOutputSink> sound_output,
                        QString decoder_data_path,
@@ -543,7 +544,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_multi_settings {multi_settings},
   m_configurations_button {0},
   m_settings {multi_settings->settings ()},
-  m_base_style_sheet {std::move (base_style_sheet)},
+  m_theme {theme},
   ui(new Ui::MainWindow),
   m_config {&m_network_manager, temp_directory, m_settings, &m_logBook, this, nullptr, &hamlib_update},
   m_decoderDataDir {decoder_data_path.isEmpty ()
@@ -706,7 +707,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   PerformanceTrace::milestone (m_startup_trace_run, "mainwindow.members_ready");
   PerformanceTrace::Phase ui_initialize {m_startup_trace_run, "mainwindow.ui_initialize"};
   programStart = true;
-  qApp->setFont (m_config.text_font ());
   ui->setupUi(this);
   ui->pbBestSP->setStatusTip (ui->pbBestSP->accessibleDescription ());
   updateJttySendButton ();
@@ -2335,24 +2335,8 @@ void MainWindow::set_application_font (QFont const& font)
 
 void MainWindow::applyApplicationStyle (QFont const& font, bool dark)
 {
-  QString darkStyleSheet;
-  if (dark)
-    {
-      QFile file {":qdarkstyle/style.qss"};
-      if (!file.open (QFile::ReadOnly | QFile::Text))
-        {
-          qWarning () << "Unable to load dark stylesheet";
-          return;
-        }
-      QTextStream stream {&file};
-      darkStyleSheet = stream.readAll ();
-    }
-
-  auto const styleSheet = main_window_style_sheet (
-    m_base_style_sheet, darkStyleSheet, dark, font);
-  if (qApp->font () != font) qApp->setFont (font);
   ui->outAttenuation->setProperty ("wsjtxDarkStyle", dark);
-  if (qApp->styleSheet () != styleSheet) qApp->setStyleSheet (styleSheet);
+  m_theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
   m_useDarkStyle = dark;
   m_wideGraph->setDarkStyle (dark);
   ui->tabWidget->setTabShape (dark ? QTabWidget::Rounded : QTabWidget::Triangular);
@@ -2518,9 +2502,11 @@ void MainWindow::updateFrequencyToleranceRowAlignment()
 
 void MainWindow::setDecodedTextFont (QFont const& font)
 {
+  set_widget_font_style (ui->Tx_Message, font);
+  set_widget_font_style (ui->lh_decodes_headings_label, font);
+  set_widget_font_style (ui->rh_decodes_headings_label, font);
   ui->decodedTextBrowser->setContentFont (font);
   ui->decodedTextBrowser2->setContentFont (font);
-  ui->Tx_Message->setFont (font);
   ui->houndQueueTextBrowser->setContentFont(font);
   ui->houndQueueTextBrowser->displayHoundToBeCalled(" ");
   ui->houndQueueTextBrowser->clear();
@@ -2529,9 +2515,6 @@ void MainWindow::setDecodedTextFont (QFont const& font)
   ui->foxTxListTextBrowser->displayHoundToBeCalled(" ");
   ui->foxTxListTextBrowser->clear();
 
-  auto style_sheet = "QLabel {" + font_as_stylesheet (font) + '}';
-  ui->lh_decodes_headings_label->setStyleSheet (ui->lh_decodes_headings_label->styleSheet () + style_sheet);
-  ui->rh_decodes_headings_label->setStyleSheet (ui->rh_decodes_headings_label->styleSheet () + style_sheet);
   if (m_msgAvgWidget) {
     m_msgAvgWidget->changeFont (font);
   }
@@ -11633,7 +11616,8 @@ void MainWindow::WSPR_config(bool b)
   ui->cbLowerCase->setVisible(jtty);
   updateJttyQsoFieldsVisibility();
   if (jtty) updateJttySentExchange();
-  if (ui->Tx_Message->font () != jttyDisplayFont ()) setDecodedTextFont (jttyDisplayFont ());
+  auto const decoded_font = jttyDisplayFont ();
+  if (ui->Tx_Message->styleSheet () != font_as_stylesheet (decoded_font)) setDecodedTextFont (decoded_font);
   ui->autoButton->setEnabled(!jtty);
   ui->autoButton->setVisible(!jtty);
   ui->rh_decodes_widget->setVisible(!b);     // UR disable for AL + widescreen version

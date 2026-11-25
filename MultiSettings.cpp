@@ -8,7 +8,6 @@
 #include <QStringList>
 #include <QDir>
 #include <QFile>
-#include <QFont>
 #include <QApplication>
 #include <QStandardPaths>
 #include <QMainWindow>
@@ -222,7 +221,6 @@ private:
   QMainWindow * main_window_;
   bool name_change_emit_pending_; // delayed until menu built
 
-  QFont original_font_;
 
   RepositionType reposition_type_;
   Dictionary new_settings_;
@@ -408,15 +406,6 @@ bool MultiSettings::impl::reposition ()
         }
       // insert the new settings
       load_from (new_settings_, false);
-      if (!new_settings_.size ())
-        {
-          // if we are clearing the current settings then we must
-          // reset the application font and the font in the
-          // application style sheet, this is necessary since the
-          // application instance is not recreated
-          qApp->setFont (original_font_);
-          qApp->setStyleSheet (qApp->styleSheet () + "* {" + font_as_stylesheet (original_font_) + '}');
-        }
       // now we have set up the new current we can safely purge it
       // from the alternatives
       {
