@@ -16,6 +16,7 @@ class QToolButton;
 class Configuration;
 class LogBook;
 class DecodedText;
+struct StateColors;
 
 class DisplayText
   : public QTextEdit
@@ -48,6 +49,7 @@ public:
 
   Q_SLOT void insertText (QString const& text, QColor bg = QColor {}, QColor fg = QColor {}
                           , QString const& call1 = QString {}, QString const& call2 = QString {}, QTextCursor::MoveOperation location=QTextCursor::End);
+  void highlight_callsign (QString const&, StateColors const&, bool last_period_only);
   Q_SLOT void clear ();
   Q_SLOT void erase ();
   Q_SLOT void scrollToLiveActivity ();

@@ -440,7 +440,7 @@ private:
 private slots:
   void initialize_fonts ();
   void ScrollBarPosition(int n);
-  void on_actionUse_Dark_Style_triggered (bool checked);
+  void on_actionUse_Dark_Style_triggered ();
   void on_actionBand_Buttons_triggered ();
   void on_actionVHF_UHF_Buttons_triggered ();
   void on_pb160_clicked();
@@ -1530,7 +1530,6 @@ private:
   QString m_fm1;
   QString m_xSent;               //Contest exchange sent
   QMetaObject::Connection m_statusWarningConnection;
-  QString m_statusBarStyleBeforeWarning;
   QString m_xRcvd;               //Contest exchange received
   QString m_currentBandPeriod;
   QString m_nextCall;
@@ -1722,13 +1721,12 @@ private:
   QByteArray m_geometryNoControls;
   QVector<double> m_phaseEqCoefficients;
   bool m_block_udp_status_updates;
-  bool m_useDarkStyle;
 
   //---------------------------------------------------- private functions
   void readSettings();
   void configureModeControlsLayout();
   void updateModeControlsLayout();
-  void applyApplicationStyle(QFont const&, bool dark);
+  void applyApplicationStyle(QFont const&);
   void setTrPeriodVisible(bool);
   void set_application_font (QFont const&);
   void updateMainWindowControlSizes();
@@ -1764,6 +1762,7 @@ private:
   QString expandTxMacros(QString const& message) const;
   void ba2msg(QByteArray ba, char* message);
   void msgtype(QString t, QLineEdit* tx);
+  void setTxMessageStyle (QString const&, QLineEdit *);
   void show_generated_message_error ();
   void clear_generated_message_error ();
   void update_generated_message_error ();

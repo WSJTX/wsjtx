@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QLayout>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStyle>
@@ -20,6 +21,7 @@
 
 #include "models/DecodeHighlightingModel.hpp"
 #include "widgets/SettingsDialogLayout.hpp"
+#include "widgets/Theme.hpp"
 
 #include "ui_Configuration.h"
 
@@ -161,6 +163,7 @@ private Q_SLOTS:
   void queuedRevealIgnoresUnfocusedControl ();
   void wheelEventsScrollThePage ();
   void colorsPageOwnsVerticalScrolling ();
+  void audioPathsFollowInterfaceTheme ();
 };
 
 void TestConfigurationDialogLayout::languageControlHasLabelAndRemainsReachable_data ()
@@ -706,6 +709,36 @@ void TestConfigurationDialogLayout::colorsPageOwnsVerticalScrolling ()
   sendWheelEvent (ui.highlighting_list_view->viewport (), {0, -120});
   QVERIFY (page_scroll_bar->value () > page_scroll_bar->minimum ());
   QCOMPARE (ui.highlighting_list_view->verticalScrollBar ()->value (), 0);
+}
+
+void TestConfigurationDialogLayout::audioPathsFollowInterfaceTheme ()
+{
+  DialogFixture fixture;
+  auto& ui = fixture.ui;
+  ui.configuration_tabs->setCurrentWidget (ui.audio_tab);
+  showDialog (fixture.dialog, {827, 705});
+
+  auto const original_sheet = qApp->styleSheet ();
+  auto const font = qApp->font ();
+  Theme theme {*qApp};
+  auto const restore_appearance = qScopeGuard ([&] {
+    theme.apply (Theme::Id::Light, font);
+    qApp->setStyleSheet (original_sheet);
+  });
+  for (auto const dark : {false, true, false})
+    {
+      theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
+      settleLayouts ();
+      for (auto * label : {ui.save_path_display_label, ui.azel_path_display_label})
+        {
+          auto const rendered = label->grab ().toImage ();
+          QVERIFY (!rendered.isNull ());
+          QCOMPARE (rendered.pixelColor (rendered.width () - 2, rendered.height () / 2),
+                    qApp->palette ().color (QPalette::Base));
+          QCOMPARE (label->palette ().color (QPalette::WindowText),
+                    qApp->palette ().color (QPalette::Text));
+        }
+    }
 }
 
 QTEST_MAIN (TestConfigurationDialogLayout)

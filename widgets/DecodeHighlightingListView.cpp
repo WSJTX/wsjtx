@@ -2,15 +2,40 @@
 
 #include <QAction>
 #include <QColorDialog>
+#include <QStyledItemDelegate>
 
 #include "models/DecodeHighlightingModel.hpp"
 #include "MessageBox.hpp"
+#include "Theme.hpp"
 
 #include "moc_DecodeHighlightingListView.cpp"
+
+namespace
+{
+  class HighlightPreviewDelegate final : public QStyledItemDelegate
+  {
+  public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+  protected:
+    void initStyleOption (QStyleOptionViewItem * option, QModelIndex const& index) const override
+    {
+      QStyledItemDelegate::initStyleOption (option, index);
+      auto const bg = option->backgroundBrush;
+      auto const fg = index.data (Qt::ForegroundRole).value<QBrush> ();
+      if (bg.style () != Qt::NoBrush && fg.style () == Qt::NoBrush)
+        {
+          auto const color = Theme::effectiveForeground (bg.color (), {});
+          if (color.isValid ()) option->palette.setColor (QPalette::Text, color);
+        }
+    }
+  };
+}
 
 DecodeHighlightingListView::DecodeHighlightingListView (QWidget * parent)
   : QListView {parent}
 {
+  setItemDelegate (new HighlightPreviewDelegate {this});
   auto * fg_colour_action = new QAction {tr ("&Foreground color ..."), this};
   addAction (fg_colour_action);
   connect (fg_colour_action, &QAction::triggered, [this] (bool /*checked*/) {

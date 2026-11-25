@@ -16,6 +16,7 @@
 #include <memory>
 
 #include "SettingsGroup.hpp"
+#include "Theme.hpp"
 #include "qt_helpers.hpp"
 #include "DaysCalendar.hpp"
 #include "ui_activeStations.h"
@@ -303,10 +304,6 @@ void ActiveStations::setScore(int n)
 
 void ActiveStations::setBandChanges(int n)
 {
-  if(n >= 8) {
-    ui->bandChanges->setStyleSheet("QLineEdit{background: rgb(255, 64, 64)}");
-  } else {
-    ui->bandChanges->setStyleSheet ("");
-  }
+  Theme::setState (ui->bandChanges, n >= 8 ? Theme::State::Error : Theme::State::Normal);
   ui->bandChanges->setText(QString::number(n));
 }

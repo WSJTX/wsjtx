@@ -27,6 +27,7 @@
 #include "validators/LiveFrequencyValidator.hpp"
 #include "widgets/FrequencyDeltaLineEdit.hpp"
 #include "widgets/FrequencyLineEdit.hpp"
+#include "widgets/Theme.hpp"
 
 namespace
 {
@@ -150,6 +151,7 @@ private Q_SLOTS:
 
   void frequency_line_edit_requires_positive_frequency ();
   void frequency_line_edit_accepts_frequency_above_signed_range ();
+  void validation_feedback_follows_theme_and_clears_on_valid_input ();
   void frequency_conversion_rejects_unsigned_limit ();
   void frequency_delta_line_edit_accepts_signed_offsets ();
   void station_list_rejects_invalid_offset_variants ();
@@ -193,6 +195,34 @@ void TestFrequencyEditors::frequency_line_edit_accepts_frequency_above_signed_ra
   bool ok {false};
   QCOMPARE (editor.frequency (&ok), Radio::Frequency {9223372036864000000ULL});
   QVERIFY (ok);
+}
+
+void TestFrequencyEditors::validation_feedback_follows_theme_and_clears_on_valid_input ()
+{
+  Theme theme {*qApp};
+  auto const font = qApp->font ();
+  FrequencyLineEdit frequency;
+  FrequencyDeltaLineEdit offset;
+  for (bool dark : {false, true})
+    {
+      theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
+      for (QLineEdit * editor : {static_cast<QLineEdit *> (&frequency), static_cast<QLineEdit *> (&offset)})
+        {
+          editor->setText ("1");
+          editor->ensurePolished ();
+          auto const base = editor->palette ().color (QPalette::Base);
+          auto const text = editor->palette ().color (QPalette::Text);
+          editor->clear ();
+          auto const invalid = editor->palette ().color (QPalette::Text);
+          QVERIFY (invalid != text);
+          QCOMPARE (editor->palette ().color (QPalette::Base), base);
+          QVERIFY (Theme::contrastRatio (invalid, base) >= 4.5);
+          editor->setText ("1");
+          QCOMPARE (editor->palette ().color (QPalette::Text), text);
+        }
+    }
+  theme.apply (Theme::Id::Light, font);
+  qApp->setStyleSheet ({});
 }
 
 void TestFrequencyEditors::frequency_conversion_rejects_unsigned_limit ()

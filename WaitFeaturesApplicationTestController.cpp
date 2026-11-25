@@ -28,6 +28,7 @@
 #include "commons.h"
 #include "models/Bands.hpp"
 #include "ui_mainwindow.h"
+#include "widgets/Theme.hpp"
 #include "widgets/mainwindow.h"
 
 extern dec_data_t& dec_data;
@@ -214,8 +215,12 @@ void WaitFeaturesApplicationTestController::record (
 
 bool WaitFeaturesApplicationTestController::enableTxIs (bool enabled) const
 {
-  return window_->m_auto == enabled && window_->ui->autoButton->isChecked () == enabled
-    && window_->ui->autoButton->styleSheet ().contains (enabled ? "#ff0000" : "#ffff00");
+  auto const * button = window_->ui->autoButton;
+  auto const colors = Theme::colors (enabled ? Theme::State::Transmit : Theme::State::Warning);
+  auto const palette = button->palette ();
+  return window_->m_auto == enabled && button->isChecked () == enabled
+    && palette.color (QPalette::Button) == colors.background
+    && palette.color (QPalette::ButtonText) == colors.foreground;
 }
 
 bool WaitFeaturesApplicationTestController::run ()

@@ -26,6 +26,8 @@
 namespace
 {
   using Id = Theme::Id;
+  using State = Theme::State;
+  using Text = Theme::Text;
 
   template<typename Enum>
   constexpr auto index (Enum value) {return static_cast<unsigned> (value);}
@@ -37,18 +39,98 @@ namespace
     QColor highlight, highlight_text, inactive_highlight, disabled_highlight, disabled_highlight_text, link_visited;
   };
 
+  struct WidgetColors
+  {
+    StateColors control, success, warning, error, transmit, inhibited, pending;
+    StateColors information, free_text, replay, filtered, readout, out_of_band, armed;
+    StateColors tx_progress, rx_progress, finishing, invalid_input;
+    StateColors rig_recovery, rig_fault, selection, pill_receive, pill_transmit, pill_waiting, decode_heading;
+    QColor progress_track;
+  };
+
+  constexpr std::array badge_names {
+    "echo", "freqCal", "fst4", "fst4w", "ft4", "ft8", "jt4", "jt9", "jt65", "jtty", "msk144", "q65", "wspr",
+  };
+
   struct ThemeSpec
   {
     bool dark_chrome;
     bool uses_fusion_style;
+    State idle_auto_button;
     std::optional<PaletteTokens> palette;
-    QColor decode_heading_background;
-    QColor decode_heading_foreground;
+    WidgetColors widgets;
+    std::array<StateColors, badge_names.size ()> badges;
+    std::array<StateColors, index (Text::Count)> document;
   };
 
-  ThemeSpec const light_theme {
-    false, false, std::nullopt, QColor {"#aaaaaa"}, Qt::black
-  };
+  ThemeSpec const light_theme = [] {
+    StateColors const control {QColor {"#e1e1e1"}, QColor {"#151515"}};
+    StateColors const transmit {QColor {"#e60000"}, Qt::white};
+    StateColors const information {QColor {"#66ffff"}, Qt::black};
+    StateColors const pill_transmit {QColor {"#ff6666"}, Qt::black};
+    QColor const progress_text {"#161616"};
+    return ThemeSpec {
+      false, false, State::Normal, std::nullopt,
+      {
+        control,
+        {Qt::green, Qt::black},                    // Success
+        {Qt::yellow, Qt::black},                   // Warning
+        transmit, transmit,                      // Error, Transmit
+        {QColor {"#cc0000"}, Qt::white},           // Inhibited
+        {QColor {"#ff7a05"}, Qt::black},           // Waiting
+        information,
+        {QColor {"#ffccff"}, Qt::black},           // Free text
+        {QColor {"#99ffff"}, Qt::black},           // Replay
+        {QColor {"#ffff33"}, Qt::black},           // Filtered
+        {Qt::black, Qt::yellow},                   // Readout
+        {QColor {"#dc0000"}, Qt::yellow},          // Out of band
+        {control.background, QColor {"#b00000"}}, // Armed
+        {QColor {"#ff4141"}, progress_text},      // TX progress
+        {QColor {"#96c9f6"}, progress_text},      // RX progress
+        {QColor {"#ff9999"}, Qt::black},           // Finishing
+        {Qt::white, QColor {"#b40000"}},           // Invalid input
+        {QColor {"#ffa500"}, Qt::black},           // Rig recovery
+        {Qt::red, Qt::black},                      // Rig fault
+        {QColor {"#0050c0"}, Qt::white},           // Macro selection
+        {QColor {"#99dd99"}, Qt::black},           // Receiving pill
+        pill_transmit,
+        {QColor {"#ffb266"}, Qt::black},           // Waiting pill
+        {QColor {"#aaaaaa"}, Qt::black},           // Decode heading
+        QColor {"#ececec"},                       // Progress track
+      },
+      {{
+        information,                             // Echo
+        {QColor {"#ff9933"}, Qt::black},           // FreqCal
+        {QColor {"#99ff66"}, Qt::black},           // FST4
+        {QColor {"#6699ff"}, Qt::black},           // FST4W
+        {QColor {"#ff0099"}, Qt::black},           // FT4
+        {QColor {"#ff6699"}, Qt::black},           // FT8
+        {QColor {"#cc99ff"}, Qt::black},           // JT4
+        {QColor {"#ff6ec7"}, Qt::black},           // JT9
+        {QColor {"#66ff66"}, Qt::black},           // JT65
+        {QColor {"#9999ff"}, Qt::black},           // JTTY
+        pill_transmit,                            // MSK144
+        {QColor {"#99ff33"}, Qt::black},           // Q65
+        {QColor {"#ff66ff"}, Qt::black},           // WSPR
+      }},
+      {{
+        {QColor {"#b7b7b7"}, QColor {"#1a1a1a"}}, // Separator
+        {QColor {"#626262"}, Qt::white},           // Queued
+        {Qt::yellow, Qt::black},                   // Transmitted
+        {QColor {"#ff69b4"}, Qt::black},           // QSY
+        {Qt::white, Qt::black},                    // Hound
+        {QColor {"#bf4200"}, Qt::white},           // Match
+        {QColor {"#0055d6"}, Qt::white},           // Grid match
+        {QColor {"#aa007f"}, Qt::white},           // Whitelist
+        {QColor {"#c3c3c3"}, Qt::black},           // Worked
+        {QColor {"#646464"}, Qt::yellow},          // Ignored
+        {QColor {"#550000"}, Qt::yellow},          // Blocked
+        {QColor {"#732bf5"}, Qt::white},           // Territory
+        {QColor {"#b92c39"}, Qt::white},           // DX call
+        {QColor {"#0000c8"}, Qt::white},           // DX grid
+      }},
+    };
+  } ();
 
   ThemeSpec const dark_theme = [] {
     QColor const window {"#202020"};
@@ -56,14 +138,63 @@ namespace
     QColor const control {"#2a2a2a"};
     QColor const text {"#e8e8e8"};
     QColor const midlight {"#383838"};
+    StateColors const success {QColor {"#244837"}, QColor {"#c3f1d1"}};
+    StateColors const error {QColor {"#612c39"}, QColor {"#ffe3e7"}};
+    StateColors const transmit {QColor {"#78343d"}, QColor {"#ffe5e8"}};
+    StateColors const pending {QColor {"#57371f"}, QColor {"#ffdfb5"}};
+    StateColors const information {QColor {"#233e47"}, QColor {"#caf2fa"}};
+    StateColors const green {QColor {"#284137"}, QColor {"#caeedc"}};
+    StateColors const blue {QColor {"#2f3b56"}, QColor {"#dee8ff"}};
+    StateColors const violet {QColor {"#413652"}, QColor {"#eedfff"}};
+    StateColors const rose {QColor {"#4b3344"}, QColor {"#f6dced"}};
+    StateColors const amber {QColor {"#443925"}, QColor {"#f8e9c8"}};
     return ThemeSpec {
-      true, true,
+      true, true, State::Idle,
       PaletteTokens {
         window, base, control, midlight, QColor {"#454545"}, QColor {"#616161"}, QColor {"#101010"},
         text, QColor {"#a6a6a6"}, Qt::white,
         QColor {"#69aaf5"}, base, QColor {"#91a8bf"}, QColor {"#414141"}, text, QColor {"#c5a6ee"},
       },
-      midlight, text
+      {
+        {control, text},
+        success,
+        {QColor {"#604916"}, QColor {"#fff1bb"}},  // Warning
+        error, transmit,
+        {QColor {"#4a242e"}, QColor {"#ffdbe1"}},  // Inhibited
+        pending, information,
+        {QColor {"#47364b"}, QColor {"#f7e0fa"}},  // Free text
+        {QColor {"#253944"}, QColor {"#d1edf8"}},  // Replay
+        {QColor {"#453e21"}, QColor {"#f2e9b0"}},  // Filtered
+        {QColor {"#1b1b1b"}, QColor {"#f2d58d"}}, // Readout
+        {QColor {"#682e39"}, QColor {"#fff1b5"}},  // Out of band
+        {QColor {"#392a32"}, QColor {"#ffc0c7"}},  // Armed
+        {QColor {"#813341"}, text},                // TX progress
+        {QColor {"#1c5277"}, text},                // RX progress
+        {QColor {"#513042"}, QColor {"#f7d5df"}},  // Finishing
+        {base, QColor {"#ffc0c7"}},                // Invalid input
+        pending, error,                           // Rig recovery, Rig fault
+        {QColor {"#294d74"}, QColor {"#e5f2ff"}},  // Macro selection
+        success, transmit, pending,               // Receiving, transmitting, waiting pills
+        {midlight, text},                         // Decode heading
+        window,                                  // Progress track
+      },
+      {{information, amber, green, blue, rose, rose, violet, rose, green, blue, rose, green, violet}},
+      {{
+        {QColor {"#373737"}, text},                // Separator
+        {QColor {"#3d3d3d"}, QColor {"#d6d6d6"}},  // Queued
+        {QColor {"#554321"}, QColor {"#fae7b3"}},  // Transmitted
+        {QColor {"#4a2f42"}, QColor {"#f7d9ec"}},  // QSY
+        {QColor {"#303941"}, QColor {"#e7eff4"}},  // Hound
+        {QColor {"#583522"}, QColor {"#ffdfc9"}},  // Match
+        {QColor {"#244565"}, QColor {"#d7ecff"}},  // Grid match
+        {QColor {"#4b2d49"}, QColor {"#f7daf5"}},  // Whitelist
+        {QColor {"#3d3d3d"}, text},                // Worked
+        {QColor {"#444020"}, QColor {"#f5e9a9"}},  // Ignored
+        {QColor {"#4c2229"}, QColor {"#ffe7a3"}},  // Blocked
+        {QColor {"#3d3156"}, QColor {"#f1e3ff"}},  // Territory
+        {QColor {"#5b3038"}, QColor {"#ffe4e8"}},  // DX call
+        {QColor {"#313c5d"}, QColor {"#e3ebff"}},  // DX grid
+      }},
     };
   } ();
 
@@ -74,12 +205,161 @@ namespace
 
   ThemeSpec const& spec_for (Id id) {return *theme_specs[index (id)];}
 
+  enum class Paint {Pair, Foreground, Progress};
+  using ColorRole = StateColors WidgetColors::*;
+
+  struct StateStyle
+  {
+    char const * name;
+    ColorRole role;
+    Paint paint {Paint::Pair};
+  };
+
+  StateStyle constexpr state_styles[] {
+    {"idle", &WidgetColors::control},
+    {"active", &WidgetColors::success},
+    {"warning", &WidgetColors::warning},
+    {"error", &WidgetColors::error},
+    {"transmit", &WidgetColors::transmit},
+    {"inhibited", &WidgetColors::inhibited},
+    {"waiting", &WidgetColors::pending},
+    {"information", &WidgetColors::information},
+    {"freeText", &WidgetColors::free_text},
+    {"replay", &WidgetColors::replay},
+    {"filtered", &WidgetColors::filtered},
+    {"readout", &WidgetColors::readout},
+    {"outOfBand", &WidgetColors::out_of_band},
+    {"armed", &WidgetColors::armed},
+    {"transmitProgress", &WidgetColors::tx_progress, Paint::Progress},
+    {"receiveProgress", &WidgetColors::rx_progress, Paint::Progress},
+    {"finishing", &WidgetColors::finishing},
+    {"invalidInput", &WidgetColors::invalid_input, Paint::Foreground},
+  };
+  static_assert (std::size (state_styles) == index (State::Count) - index (State::Idle));
+
+  struct WidgetStateStyle
+  {
+    char const * widget_class;
+    char const * object_name;
+    State state;
+    ColorRole role;
+    char const * alias {};
+    bool only_enabled {};
+  };
+
+  // Keep the existing property values available to command-line stylesheets.
+  WidgetStateStyle constexpr widget_state_styles[] {
+    {"QLabel", "labelJttyPttState", State::Active, &WidgetColors::pill_receive, "jttyReceive"},
+    {"QLabel", "labelJttyPttState", State::Transmit, &WidgetColors::pill_transmit, "jttyTransmit"},
+    {"QLabel", "labelJttyPttState", State::Waiting, &WidgetColors::pill_waiting, "jttyDiddle"},
+    {"QLabel", "labelJttyPttState", State::Finishing, &WidgetColors::finishing, "jttyFinishing"},
+    {"QSpinBox", "sbTxPercent", State::Warning, &WidgetColors::warning, "noTxPercentage", true},
+    {"QPushButton", "readFreq", State::Warning, &WidgetColors::rig_recovery},
+    {"QPushButton", "readFreq", State::Error, &WidgetColors::rig_fault},
+  };
+
+  constexpr std::array document_names {
+    "Separator", "Queued", "Transmitted", "QSY", "Hound", "Match", "Grid match",
+    "Whitelist", "Worked", "Ignored", "Blocked", "Territory", "DX call", "DX grid",
+  };
+  static_assert (document_names.size () == index (Text::Count));
+
   double luminance (QColor const& color)
   {
     auto const linear = [] (double channel) {
       return channel <= 0.04045 ? channel / 12.92 : std::pow ((channel + 0.055) / 1.055, 2.4);
     };
     return 0.2126 * linear (color.redF ()) + 0.7152 * linear (color.greenF ()) + 0.0722 * linear (color.blueF ());
+  }
+
+  StateStyle const& style_for (State state)
+  {
+    return state_styles[index (state) - index (State::Idle)];
+  }
+
+  QString state_selector (char const * name)
+  {
+    return QStringLiteral ("[wsjtxState=\"%1\"]").arg (QLatin1String {name});
+  }
+
+  char const * state_name (WidgetStateStyle const& style)
+  {
+    return style.alias ? style.alias : style_for (style.state).name;
+  }
+
+  struct ColorRule
+  {
+    QString selector;
+    StateColors colors;
+    Paint paint {Paint::Pair};
+  };
+
+  template<typename Visit>
+  void visit_rules (ThemeSpec const& spec, Visit visit)
+  {
+    for (auto const& style : state_styles)
+      {
+        auto selector = state_selector (style.name);
+        switch (style.paint)
+          {
+          case Paint::Pair: selector.prepend ('*'); break;
+          case Paint::Foreground: selector = "QLineEdit" + selector + ":enabled"; break;
+          case Paint::Progress: selector.prepend ("QProgressBar"); break;
+          }
+        visit (ColorRule {selector, spec.widgets.*style.role, style.paint});
+      }
+    for (auto i = 0u; i < badge_names.size (); ++i)
+      visit (ColorRule {'*' + state_selector (badge_names[i]), spec.badges[i]});
+    for (auto const& style : widget_state_styles)
+      {
+        auto selector = QString::fromLatin1 (style.widget_class) + '#' + QLatin1String {style.object_name}
+          + state_selector (state_name (style));
+        if (style.only_enabled) selector += ":enabled";
+        visit (ColorRule {selector, spec.widgets.*style.role});
+      }
+
+    auto const& widgets = spec.widgets;
+    visit (ColorRule {"QPushButton[macroSet]:checked", widgets.selection});
+    visit (ColorRule {"QLabel#lh_decodes_headings_label, QLabel#rh_decodes_headings_label", widgets.decode_heading});
+    visit (ColorRule {"QLabel#labUTC", widgets.readout});
+    visit (ColorRule {"QPushButton#DecodeButton:checked", widgets.information});
+    visit (ColorRule {"QPushButton#tuneButton:checked, QPushButton#pbTxNext:checked", widgets.transmit});
+    visit (ColorRule {"QCheckBox#cbUploadWSPR_Spots:unchecked", widgets.warning});
+    visit (ColorRule {"QLineEdit[wsjtxShorthand=\"true\"]", widgets.information});
+    visit (ColorRule {"QComboBox#tx5[wsjtxShorthand=\"true\"]", widgets.information});
+    for (auto state : {State::FreeText, State::Information, State::Warning})
+      {
+        auto const& style = style_for (state);
+        auto const selector = state_selector (style.name);
+        visit (ColorRule {"QLineEdit" + selector + ", QComboBox#tx5" + selector, widgets.*style.role});
+      }
+  }
+
+  QString color_rule (QString const& selector, StateColors const& colors)
+  {
+    return QStringLiteral ("\n%1 {background-color: %2; color: %3;}").arg (
+      selector, colors.background.name (), colors.foreground.name ());
+  }
+
+  StateColors progress_track_colors (ThemeSpec const& spec, ColorRule const& rule)
+  {
+    return {spec.widgets.progress_track, rule.colors.foreground};
+  }
+
+  QString style_rule (ThemeSpec const& spec, ColorRule const& rule)
+  {
+    switch (rule.paint)
+      {
+      case Paint::Foreground:
+        return '\n' + rule.selector + " {color: " + rule.colors.foreground.name () + ";}";
+      case Paint::Progress:
+        return color_rule (rule.selector, progress_track_colors (spec, rule))
+          + QStringLiteral ("\n%1 {text-align: center; border: 1px solid palette(mid); border-radius: 3px;}"
+                            "\n%1::chunk {background-color: %2;}").arg (rule.selector, rule.colors.background.name ());
+      case Paint::Pair:
+        return color_rule (rule.selector, rule.colors);
+      }
+    Q_UNREACHABLE ();
   }
 
   QPalette make_palette (PaletteTokens const& tokens)
@@ -117,10 +397,32 @@ namespace
 
   QString style_sheet (ThemeSpec const& spec, QFont const& font)
   {
-    return main_window_style_sheet (spec.uses_fusion_style, font)
-      + QStringLiteral ("\nQLabel#lh_decodes_headings_label, QLabel#rh_decodes_headings_label "
-                        "{background-color: %1; color: %2;}")
-          .arg (spec.decode_heading_background.name (), spec.decode_heading_foreground.name ());
+    auto sheet = main_window_style_sheet (spec.uses_fusion_style, font);
+    sheet += "\nQPushButton[wsjtxState], QPushButton#monitorButton, QPushButton#DX_Call_Button, "
+             "QPushButton#DecodeButton:checked, QPushButton#tuneButton:checked, QPushButton#pbTxNext:checked {"
+             "border: 1px solid palette(mid); border-radius: 4px; padding: 3px;}"
+             "\nQPushButton[wsjtxState]:focus, QPushButton#monitorButton:focus, "
+             "QPushButton#DX_Call_Button:focus {border-color: palette(highlight);}"
+             "\nQPushButton[wsjtxState]:pressed {border-color: palette(dark);}"
+             "\nQPushButton#readFreq {font-family: Helvetica; font-size: 9pt; font-weight: bold;"
+             "border: 1px solid palette(mid); border-radius: 10px; min-width: 20px; min-height: 20px;"
+             "max-width: 20px; max-height: 20px; padding: 0;}"
+             "\nQFrame#messageSelectorFocusFrame {border: 2px solid palette(highlight); border-radius: 4px;}"
+             "\nQLabel#labAz {border: 0;}"
+             "\nQLabel#save_path_display_label, QLabel#azel_path_display_label {"
+             "background-color: palette(base); color: palette(text);}"
+             "\nQRadioButton#txrb1, QRadioButton#txrb2, QRadioButton#txrb3, "
+             "QRadioButton#txrb4, QRadioButton#txrb5, QRadioButton#txrb6 {margin-left: 10%; margin-right: 0%;}";
+#ifdef Q_OS_MAC
+    sheet += "\nQPushButton#DX_Call_Button {margin-left: 6px; margin-right: 6px;}";
+#endif
+    sheet += "\nQPushButton[macroSet] {padding: 2px 10px;}"
+             "\nQPushButton[macroSet]:checked {font-weight: bold; border: 1px solid palette(mid); border-radius: 3px;}"
+             "\nQLabel#labelJttyPttState[wsjtxState] {font-weight: bold; font-size: 14pt;"
+             "border-radius: 4px; padding: 2px 8px;}";
+    visit_rules (spec, [&] (ColorRule const& rule) {sheet += style_rule (spec, rule);});
+    sheet += "\nQLabel" + state_selector (style_for (State::Inhibited).name) + " {font-weight: bold;}";
+    return sheet;
   }
 }
 
@@ -130,11 +432,121 @@ bool Theme::darkChrome () {return spec_for (activeId ()).dark_chrome;}
 
 bool Theme::usesFusionStyling () {return spec_for (activeId ()).uses_fusion_style;}
 
+Theme::State Theme::idleAutoButtonState () {return spec_for (activeId ()).idle_auto_button;}
+
+StateColors Theme::colors (State state)
+{
+  return colors (state, activeId ());
+}
+
+StateColors Theme::colors (State state, Id id)
+{
+  if (state == State::Normal) return {};
+  return spec_for (id).widgets.*style_for (state).role;
+}
+
+StateColors Theme::textColors (Text text)
+{
+  return textColors (text, activeId ());
+}
+
+StateColors Theme::textColors (Text text, Id id)
+{
+  return spec_for (id).document[index (text)];
+}
+
+QVector<Theme::ContrastPair> Theme::contrastPairs (Id id)
+{
+  auto const& spec = spec_for (id);
+  QVector<ContrastPair> pairs;
+  visit_rules (spec, [&] (ColorRule const& rule) {
+    if (rule.paint == Paint::Progress)
+      {
+        pairs.push_back ({rule.selector + "::chunk", rule.colors});
+        pairs.push_back ({rule.selector + " track", progress_track_colors (spec, rule)});
+      }
+    else
+      pairs.push_back ({rule.selector, rule.colors});
+  });
+  for (auto i = 0u; i < document_names.size (); ++i)
+    pairs.push_back ({QString::fromLatin1 (document_names[i]), spec.document[i]});
+  if (spec.palette)
+    {
+      auto const palette = make_palette (*spec.palette);
+      using Role = QPalette::ColorRole;
+      struct PalettePair {Role background; Role foreground; char const * name;};
+      PalettePair constexpr palette_pairs[] {
+        {QPalette::Window, QPalette::WindowText, "Window"},
+        {QPalette::Base, QPalette::Text, "Base"},
+        {QPalette::AlternateBase, QPalette::Text, "Alternate base"},
+        {QPalette::Button, QPalette::ButtonText, "Button"},
+        {QPalette::ToolTipBase, QPalette::ToolTipText, "Tooltip"},
+        {QPalette::Highlight, QPalette::HighlightedText, "Highlight"},
+        {QPalette::Base, QPalette::Link, "Link"},
+        {QPalette::Base, QPalette::LinkVisited, "Visited link"},
+      };
+      for (auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled})
+        for (auto const& pair : palette_pairs)
+          pairs.push_back ({QStringLiteral ("Palette %1, group %2").arg (QLatin1String {pair.name}).arg (group),
+                            {palette.color (group, pair.background), palette.color (group, pair.foreground)}});
+    }
+  return pairs;
+}
+
+StateColors Theme::textColors (Text text, StateColors const& overrides)
+{
+  if (overrides.background.isValid ())
+    return {overrides.background, effectiveForeground (overrides.background, overrides.foreground)};
+  auto colors = textColors (text);
+  if (overrides.foreground.isValid ()) colors.foreground = overrides.foreground;
+  return colors;
+}
+
 double Theme::contrastRatio (QColor const& first, QColor const& second)
 {
   auto const a = luminance (first);
   auto const b = luminance (second);
   return (std::max (a, b) + 0.05) / (std::min (a, b) + 0.05);
+}
+
+QColor Theme::contrastingText (QColor const& background)
+{
+  return contrastRatio (background, Qt::black) >= contrastRatio (background, Qt::white) ? Qt::black : Qt::white;
+}
+
+QColor Theme::effectiveForeground (QColor const& background, QColor const& foreground)
+{
+  if (!foreground.isValid () && background.isValid () && background.alpha () == 255)
+    return contrastingText (background);
+  return foreground;
+}
+
+void Theme::setState (QWidget * widget, State state)
+{
+  QVariant value;
+  if (state != State::Normal)
+    {
+      auto const* name = style_for (state).name;
+      for (auto const& scoped : widget_state_styles)
+        if (scoped.alias && scoped.state == state && widget->objectName () == QLatin1String {scoped.object_name})
+          {
+            name = scoped.alias;
+            break;
+          }
+      value = QString::fromLatin1 (name);
+    }
+  update_dynamic_property (widget, "wsjtxState", value);
+}
+
+void Theme::setMode (QWidget * widget, QString const& mode)
+{
+  for (auto const* name : badge_names)
+    if (!mode.compare (QLatin1String {name}, Qt::CaseInsensitive))
+      {
+        update_dynamic_property (widget, "wsjtxState", QString::fromLatin1 (name));
+        return;
+      }
+  setState (widget, State::Normal);
 }
 
 Theme::Theme (QApplication& app)

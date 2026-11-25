@@ -764,7 +764,7 @@ quiet period when decoding is done.</string>
           <item row="3" column="2" colspan="3">
            <widget class="QCheckBox" name="disable_button_coloring_check_box">
             <property name="text">
-             <string>Less button coloring (restart required)</string>
+             <string>Less button coloring</string>
             </property>
            </widget>
           </item>
@@ -2147,13 +2147,6 @@ transmitting periods.</string>
             <property name="toolTip">
              <string>Path to which .WAV files are saved.</string>
             </property>
-            <property name="autoFillBackground">
-             <bool>false</bool>
-            </property>
-            <property name="styleSheet">
-             <string notr="true">background-color: rgb(255, 255, 255);
-color: rgb(0, 0, 0);</string>
-            </property>
             <property name="text">
              <string>TextLabel</string>
             </property>
@@ -2203,10 +2196,6 @@ color: rgb(0, 0, 0);</string>
                 <horstretch>1</horstretch>
                 <verstretch>0</verstretch>
                </sizepolicy>
-              </property>
-              <property name="styleSheet">
-               <string notr="true">background-color: rgb(255, 255, 255);
-color: rgb(0, 0, 0);</string>
               </property>
               <property name="text">
                <string>TextLabel</string>

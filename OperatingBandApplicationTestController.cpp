@@ -30,6 +30,7 @@
 #include "models/Bands.hpp"
 #include "models/FrequencyList.hpp"
 #include "ui_mainwindow.h"
+#include "widgets/Theme.hpp"
 #include "widgets/mainwindow.h"
 #include "widgets/plotter.h"
 #include "widgets/widegraph.h"
@@ -474,6 +475,12 @@ bool OperatingBandApplicationTestController::editorRequests ()
   scenario_ = "dropdown and typed requests";
   auto * frequencies = window_->m_config.frequencies ();
   auto * box = window_->ui->bandComboBox;
+  auto const has_out_of_band_colors = [box] {
+    auto const palette = box->lineEdit ()->palette ();
+    auto const colors = Theme::colors (Theme::State::OutOfBand);
+    return palette.color (QPalette::Base) == colors.background
+      && palette.color (QPalette::Text) == colors.foreground;
+  };
   frequencies->frequency_list ({item (7074000, Modes::FT8), item (14074000, Modes::FT8)});
   auto activate = [&] (int row) {
     box->setCurrentIndex (row);
@@ -491,7 +498,7 @@ bool OperatingBandApplicationTestController::editorRequests ()
 
   if (!enter ("7.074", 7074000) || !enter ("20m", 14074000)
       || !enter ("080k", 14080000) || !enter ("23cm", 14080000)) return false;
-  if (!require (!box->lineEdit ()->styleSheet ().contains ("red"),
+  if (!require (!has_out_of_band_colors (),
                 "An unresolved band submission retained its error style after restoration.")) return false;
   {
     QScopedValueRollback<bool> tuning {window_->m_tune, true};
@@ -502,10 +509,10 @@ bool OperatingBandApplicationTestController::editorRequests ()
     if (!enter ("7.074", 14080000)) return false;
   }
   if (!enter ("15.000", 15000000)) return false;
-  if (!require (box->lineEdit ()->styleSheet ().contains ("red"),
+  if (!require (has_out_of_band_colors (),
                 "Accepted OOB input lacks its warning style.")) return false;
   frequencies->filter (IARURegions::ALL, Modes::Q65, true);
-  if (!require (box->currentText () == "OOB" && box->lineEdit ()->styleSheet ().contains ("red"),
+  if (!require (box->currentText () == "OOB" && has_out_of_band_colors (),
                 "Refiltering removed the OOB text or style.")) return false;
   frequencies->frequency_list (Frequencies::default_items ());
   window_->ui->actionFT8->trigger ();

@@ -1,4 +1,5 @@
 #include "displaytext.h"
+#include "Theme.hpp"
 
 #include <vector>
 #include <algorithm>
@@ -317,7 +318,8 @@ void DisplayText::mouseDoubleClickEvent (QMouseEvent * event)
 
 void DisplayText::insertLineSpacer(QString const& line)
 {
-  insertText (line, "#d3d3d3");
+  auto const colors = Theme::textColors (Theme::Text::Separator);
+  insertText (line, colors.background, colors.foreground);
 }
 
 namespace
@@ -362,6 +364,7 @@ void DisplayText::insertText(QString const& text, QColor bg, QColor fg
       block_format.setBackground (bg);
     }
   format.clearForeground ();
+  fg = Theme::effectiveForeground (bg, fg);
   if (fg.isValid ())
     {
       format.setForeground (fg);
@@ -875,7 +878,8 @@ void DisplayText::displayTransmittedText(QString text, QString modeTx, qint32 tx
 void DisplayText::displayQSY(QString text)
 {
   QString t = QDateTime::currentDateTimeUtc().toString("hhmmss") + "            " + text;
-  insertText (t, "hotpink");
+  auto const colors = Theme::textColors (Theme::Text::Qsy);
+  insertText (t, colors.background, colors.foreground);
 }
 
 void DisplayText::displayHoundToBeCalled(QString t, bool bAtTop, QColor bg, QColor fg)
@@ -885,10 +889,11 @@ void DisplayText::displayHoundToBeCalled(QString t, bool bAtTop, QColor bg, QCol
 }
 
 void DisplayText::setHighlightedHoundText(QString t) {
-  QColor bg=QColor{255,255,255};
-  QColor fg=QColor{0,0,0};
+  QColor bg;
+  QColor fg;
   highlight_types types{Highlight::Call};
   set_colours(m_config, &bg, &fg, types);
+  auto const colors = Theme::textColors (Theme::Text::Hound, {bg, fg});
   // t is multiple lines of text, each line is a hound calling
   // iterate through each line and highlight the callsign
   auto lines = t.split(QChar('\n'), SkipEmptyParts);
@@ -896,7 +901,7 @@ void DisplayText::setHighlightedHoundText(QString t) {
   foreach (auto line, lines)
   {
     auto fields = line.split(QChar(' '), SkipEmptyParts);
-    insertText(line, bg, fg, fields.first(), QString{});
+    insertText(line, colors.background, colors.foreground, fields.first(), QString{});
   }
 }
 
@@ -1006,6 +1011,11 @@ namespace
   }
 
   int constexpr max_highlighted_calls {5000};
+}
+
+void DisplayText::highlight_callsign (QString const& callsign, StateColors const& colors, bool last_period_only)
+{
+  highlight_callsign (callsign, colors.background, colors.foreground, last_period_only);
 }
 
 void DisplayText::highlight_callsign (QString const& callsign, QColor const& bg,

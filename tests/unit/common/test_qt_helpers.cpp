@@ -6,10 +6,13 @@
 #include <QFont>
 #include <QLabel>
 #include <QPixmap>
+#include <QProgressBar>
 #include <QComboBox>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSpinBox>
 #include <QStyle>
 #include <QTemporaryDir>
 
@@ -689,6 +692,24 @@ private:
     QCOMPARE (window.palette ().color (QPalette::Window), light_palette.color (QPalette::Window));
   }
 
+  Q_SLOT void theme_repolishes_state_changes ()
+  {
+    Theme theme {*qApp};
+    QVERIFY (!theme.hasExternalStyleSheet ());
+    theme.apply (Theme::Id::Light, qApp->font ());
+    QPushButton button;
+    button.ensurePolished ();
+    auto const ordinary = button.palette ().color (QPalette::ButtonText);
+    Theme::setState (&button, Theme::State::Warning);
+    QCOMPARE (button.palette ().color (QPalette::ButtonText), Theme::colors (Theme::State::Warning, Theme::Id::Light).foreground);
+    Theme::setState (&button, Theme::State::Transmit);
+    QCOMPARE (button.palette ().color (QPalette::ButtonText), Theme::colors (Theme::State::Transmit, Theme::Id::Light).foreground);
+    Theme::setState (&button, Theme::State::Normal);
+    QCOMPARE (button.palette ().color (QPalette::ButtonText), ordinary);
+    QVERIFY (button.styleSheet ().isEmpty ());
+    qApp->setStyleSheet ({});
+  }
+
   Q_SLOT void custom_stylesheet_replaces_builtin_rules_and_resolves_relative_assets ()
   {
     QTemporaryDir files;
@@ -699,8 +720,11 @@ private:
     QVERIFY (marker.save (files.filePath ("marker.png")));
     QFile file {files.filePath ("custom.qss")};
     QVERIFY (file.open (QIODevice::WriteOnly));
-    file.write ("QPushButton { color: #4321ab; border: 0; "
-                "background-color: black; background-image: url(marker.png); }");
+    file.write ("QPushButton[wsjtxState=warning] { color: #4321ab; border: 0; "
+                "background-color: black; background-image: url(marker.png); }"
+                "QLabel[wsjtxState=ft8] { color: #4321ab; background-color: #171819; }"
+                "QLabel[wsjtxState=jttyDiddle] { color: #263748; }"
+                "QSpinBox[wsjtxState=noTxPercentage]:enabled { color: #374859; }");
     file.close ();
 
     auto const original_directory = QDir::currentPath ();
@@ -716,11 +740,362 @@ private:
         theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
         QCOMPARE (qApp->styleSheet (), "file:///" + file.fileName ());
         QPushButton button;
-        button.ensurePolished ();
+        Theme::setState (&button, Theme::State::Warning);
         button.resize (80, 30);
         QCOMPARE (button.palette ().color (QPalette::ButtonText), QColor {"#4321ab"});
         QCOMPARE (button.grab ().toImage ().pixelColor (10, 10), marker_color);
+        QLabel badge;
+        badge.resize (80, 24);
+        Theme::setMode (&badge, QStringLiteral ("FT8"));
+        set_widget_font_style (&badge, QFont {"Arial", 15});
+        QCOMPARE (badge.grab ().toImage ().pixelColor (10, 10), QColor {"#171819"});
+        QCOMPARE (badge.font ().pointSize (), 15);
+        QCOMPARE (badge.palette ().color (QPalette::WindowText), QColor {"#4321ab"});
+        Theme::setMode (&badge, QStringLiteral ("Q65"));
+        QVERIFY (badge.grab ().toImage ().pixelColor (10, 10) != QColor {"#171819"});
+        QLabel pill;
+        pill.setObjectName ("labelJttyPttState");
+        Theme::setState (&pill, Theme::State::Waiting);
+        QCOMPARE (pill.palette ().color (QPalette::WindowText), QColor {"#263748"});
+        QSpinBox percentage;
+        percentage.setObjectName ("sbTxPercent");
+        Theme::setState (&percentage, Theme::State::Warning);
+        QCOMPARE (percentage.palette ().color (QPalette::Text), QColor {"#374859"});
       }
+    qApp->setStyleSheet ({});
+  }
+
+  Q_SLOT void mode_badges_use_mode_names_and_theme_colors ()
+  {
+    Theme theme {*qApp};
+    theme.apply (Theme::Id::Light, qApp->font ());
+    QLabel badge;
+    badge.resize (80, 24);
+    struct ModeBadge {char const * mode; char const * state; char const * fill;};
+    ModeBadge const badges[] {
+      {"Echo", "echo", "#66ffff"}, {"FreqCal", "freqCal", "#ff9933"},
+      {"FST4", "fst4", "#99ff66"}, {"FST4W", "fst4w", "#6699ff"},
+      {"FT4", "ft4", "#ff0099"}, {"FT8", "ft8", "#ff6699"},
+      {"JT4", "jt4", "#cc99ff"}, {"JT9", "jt9", "#ff6ec7"},
+      {"JT65", "jt65", "#66ff66"}, {"JTTY", "jtty", "#9999ff"},
+      {"MSK144", "msk144", "#ff6666"}, {"Q65", "q65", "#99ff33"},
+      {"WSPR", "wspr", "#ff66ff"},
+    };
+    for (auto const& mode : badges)
+      {
+        Theme::setMode (&badge, QLatin1String {mode.mode});
+        QCOMPARE (badge.property ("wsjtxState").toString (), QLatin1String {mode.state});
+        QCOMPARE (badge.grab ().toImage ().pixelColor (10, 10), QColor {QLatin1String {mode.fill}});
+      }
+    theme.apply (Theme::Id::Dark, qApp->font ());
+    for (auto const& mode : badges)
+      {
+        Theme::setMode (&badge, QLatin1String {mode.mode});
+        QCOMPARE (badge.property ("wsjtxState").toString (), QLatin1String {mode.state});
+        auto const fill = badge.grab ().toImage ().pixelColor (10, 10);
+        auto const text = badge.palette ().color (QPalette::WindowText);
+        QColor const light_fill {QLatin1String {mode.fill}};
+        QVERIFY2 (fill != qApp->palette ().color (QPalette::Window), mode.mode);
+        QVERIFY2 (Theme::contrastRatio (fill, text) >= 4.5, mode.mode);
+        QVERIFY2 (Theme::contrastRatio (fill, Qt::black) < Theme::contrastRatio (light_fill, Qt::black), mode.mode);
+      }
+    Theme::setMode (&badge, {});
+    QVERIFY (!badge.property ("wsjtxState").isValid ());
+    theme.apply (Theme::Id::Light, qApp->font ());
+    qApp->setStyleSheet ({});
+  }
+
+  Q_SLOT void operating_controls_keep_light_fills_and_use_darker_fills_in_dark_mode ()
+  {
+    Theme theme {*qApp};
+    theme.apply (Theme::Id::Light, qApp->font ());
+    QPushButton button;
+    button.resize (80, 30);
+    using State = Theme::State;
+    std::pair<State, QColor> const light_colors[] {
+      {State::Active, Qt::green}, {State::Warning, Qt::yellow}, {State::Waiting, QColor {"#ff7a05"}},
+    };
+    for (auto const& [state, light_fill] : light_colors)
+      {
+        Theme::setState (&button, state);
+        QCOMPARE (button.grab ().toImage ().pixelColor (10, 10), light_fill);
+      }
+    QPushButton rig_status;
+    rig_status.setObjectName ("readFreq");
+    Theme::setState (&rig_status, State::Warning);
+    QCOMPARE (rig_status.grab ().toImage ().pixelColor (10, 10), QColor {"#ffa500"});
+    Theme::setState (&rig_status, State::Error);
+    QCOMPARE (rig_status.grab ().toImage ().pixelColor (10, 10), QColor {Qt::red});
+    theme.apply (Theme::Id::Dark, qApp->font ());
+    for (auto const& [state, light_fill] : light_colors)
+      {
+        Theme::setState (&button, state);
+        auto const fill = button.grab ().toImage ().pixelColor (10, 10);
+        QCOMPARE (fill, Theme::colors (state, Theme::Id::Dark).background);
+        QVERIFY (Theme::contrastRatio (fill, Qt::black) < Theme::contrastRatio (light_fill, Qt::black));
+      }
+    theme.apply (Theme::Id::Light, qApp->font ());
+    qApp->setStyleSheet ({});
+  }
+
+  Q_SLOT void builtin_theme_pairs_have_readable_contrast ()
+  {
+    auto const passes = [] (StateColors const& colors) {
+      auto const ratio = Theme::contrastRatio (colors.background, colors.foreground);
+      return colors.background.isValid () && colors.foreground.isValid ()
+        && colors.background.alpha () == 255 && colors.foreground.alpha () == 255
+        && std::isfinite (ratio) && ratio >= 4.5;
+    };
+    QCOMPARE (Theme::contrastRatio (Qt::black, Qt::white), 21.0);
+    QVERIFY (!passes ({Qt::yellow, Qt::white}));
+    QVERIFY (passes ({Qt::yellow, Qt::black}));
+    for (auto i = 0u; i < static_cast<unsigned> (Theme::Id::Count); ++i)
+      {
+        auto const cases = Theme::contrastPairs (static_cast<Theme::Id> (i));
+        QVERIFY (!cases.isEmpty ());
+        for (auto const& entry : cases)
+          QVERIFY2 (passes (entry.colors), qPrintable (QStringLiteral ("Theme %1, %2").arg (i).arg (entry.name)));
+      }
+  }
+
+  Q_SLOT void active_theme_is_independent_of_application_palette ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+    for (auto id : {Theme::Id::Light, Theme::Id::Dark})
+      {
+        theme.apply (id, font);
+        auto palette = qApp->palette ();
+        auto const dark = id == Theme::Id::Dark;
+        palette.setColor (QPalette::Window, dark ? Qt::white : Qt::black);
+        palette.setColor (QPalette::WindowText, dark ? Qt::black : Qt::white);
+        qApp->setPalette (palette);
+        auto const separator = Theme::textColors (Theme::Text::Separator, id);
+        auto const warning = Theme::colors (Theme::State::Warning, id);
+        QCOMPARE (Theme::activeId (), id);
+        QCOMPARE (Theme::textColors (Theme::Text::Separator).background, separator.background);
+        QCOMPARE (Theme::textColors (Theme::Text::Separator).foreground, separator.foreground);
+        QCOMPARE (Theme::colors (Theme::State::Warning).background, warning.background);
+        QCOMPARE (Theme::colors (Theme::State::Warning).foreground, warning.foreground);
+      }
+  }
+
+  Q_SLOT void jtty_ptt_pill_preserves_colors_and_typography ()
+  {
+    using State = Theme::State;
+    struct Pill
+    {
+      State state;
+      char const * name;
+      StateColors light;
+      StateColors dark;
+    };
+    Pill const rows[] {
+      {State::Active, "jttyReceive", {QColor {"#99dd99"}, Qt::black},
+       {QColor {"#244837"}, QColor {"#c3f1d1"}}},
+      {State::Transmit, "jttyTransmit", {QColor {"#ff6666"}, Qt::black},
+       {QColor {"#78343d"}, QColor {"#ffe5e8"}}},
+      {State::Waiting, "jttyDiddle", {QColor {"#ffb266"}, Qt::black},
+       {QColor {"#57371f"}, QColor {"#ffdfb5"}}},
+      {State::Finishing, "jttyFinishing", {QColor {"#ff9999"}, Qt::black},
+       {QColor {"#513042"}, QColor {"#f7d5df"}}},
+    };
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+    QLabel pill;
+    pill.setObjectName ("labelJttyPttState");
+    pill.resize (160, 40);
+    QLabel plain;
+    plain.resize (pill.size ());
+    for (auto id : {Theme::Id::Light, Theme::Id::Dark})
+      {
+        theme.apply (id, font);
+        for (auto const& row : rows)
+          {
+            auto const& expected = id == Theme::Id::Dark ? row.dark : row.light;
+            Theme::setState (&pill, row.state);
+            QCOMPARE (pill.property ("wsjtxState").toString (), QString::fromLatin1 (row.name));
+            QCOMPARE (pill.grab ().toImage ().pixelColor (20, 10), expected.background);
+            QCOMPARE (pill.palette ().color (QPalette::WindowText), expected.foreground);
+            QCOMPARE (pill.font ().pointSize (), 14);
+            QVERIFY (pill.font ().bold ());
+          }
+        Theme::setState (&pill, State::Normal);
+        QVERIFY (!pill.property ("wsjtxState").isValid ());
+        QCOMPARE (pill.grab ().toImage ().pixelColor (20, 10), plain.grab ().toImage ().pixelColor (20, 10));
+        QCOMPARE (pill.font (), plain.font ());
+      }
+  }
+
+  Q_SLOT void main_window_chrome_uses_theme_colors_and_decoded_font ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    auto const original_sheet = qApp->styleSheet ();
+    auto const restore_appearance = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet (original_sheet);
+    });
+    QLabel utc;
+    utc.setObjectName ("labUTC");
+    utc.resize (80, 24);
+    QLabel heading;
+    heading.setObjectName ("lh_decodes_headings_label");
+    heading.resize (180, 24);
+    QLabel other_heading;
+    other_heading.setObjectName ("rh_decodes_headings_label");
+    QPlainTextEdit editor;
+    QWidget * const controls[] {&heading, &other_heading, &editor};
+    QFont decoded_font {font};
+    decoded_font.setPointSize (font.pointSize () + 3);
+    theme.apply (Theme::Id::Light, font);
+    for (auto * control : controls)
+      {
+        control->ensurePolished ();
+        set_widget_font_style (control, decoded_font);
+      }
+    for (bool dark : {false, true, false})
+      {
+        theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
+        auto const application_sheet = qApp->styleSheet ();
+        for (auto * control : controls)
+          QCOMPARE (control->font ().pointSize (), decoded_font.pointSize ());
+        decoded_font.setPointSize (decoded_font.pointSize () + 1);
+        for (auto * control : controls)
+          {
+            set_widget_font_style (control, decoded_font);
+            QCOMPARE (control->styleSheet (), font_as_stylesheet (decoded_font));
+            QCOMPARE (control->font ().pointSize (), decoded_font.pointSize ());
+          }
+        QCOMPARE (qApp->styleSheet (), application_sheet);
+        auto const readout = Theme::colors (Theme::State::Readout);
+        QCOMPARE (utc.grab ().toImage ().pixelColor (10, 10), readout.background);
+        QCOMPARE (utc.palette ().color (QPalette::WindowText), readout.foreground);
+        auto const fill = heading.grab ().toImage ().pixelColor (10, 10);
+        QCOMPARE (heading.font ().pointSize (), decoded_font.pointSize ());
+        QVERIFY (fill != qApp->palette ().color (QPalette::Window));
+        auto const text = heading.palette ().color (QPalette::WindowText);
+        QVERIFY (Theme::contrastRatio (fill, text) >= 4.5);
+      }
+  }
+
+  Q_SLOT void disabled_tx_percentage_uses_normal_colors_until_reenabled ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    QSpinBox percentage;
+    percentage.setObjectName ("sbTxPercent");
+    QSpinBox ordinary;
+    using State = Theme::State;
+    for (bool dark : {false, true})
+      {
+        theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
+        Theme::setState (&percentage, State::Warning);
+        auto const warning = Theme::colors (State::Warning);
+        QCOMPARE (percentage.palette ().color (QPalette::Base), warning.background);
+        percentage.setEnabled (false);
+        ordinary.setEnabled (false);
+        QCOMPARE (percentage.palette ().color (QPalette::Base), ordinary.palette ().color (QPalette::Base));
+        QCOMPARE (percentage.palette ().color (QPalette::Text), ordinary.palette ().color (QPalette::Text));
+        percentage.setEnabled (true);
+        QCOMPARE (percentage.palette ().color (QPalette::Base), warning.background);
+      }
+    theme.apply (Theme::Id::Light, font);
+    qApp->setStyleSheet ({});
+  }
+
+  Q_SLOT void transmit_message_state_overrides_shorthand_background ()
+  {
+    Theme theme {*qApp};
+    theme.apply (Theme::Id::Light, qApp->font ());
+    QLineEdit editor;
+    QComboBox tx5;
+    tx5.setObjectName ("tx5");
+    tx5.setEditable (true);
+    using State = Theme::State;
+    for (QWidget * control : {static_cast<QWidget *> (&editor), static_cast<QWidget *> (&tx5)})
+      {
+        update_dynamic_property (control, "wsjtxShorthand", true);
+        for (auto state : {State::Warning, State::FreeText, State::Normal})
+          {
+            Theme::setState (control, state);
+            control->ensurePolished ();
+            auto const expected = Theme::colors (state == State::Normal ? State::Information : state, Theme::Id::Light);
+            auto const * field = control == &tx5 ? tx5.lineEdit () : &editor;
+            QCOMPARE (field->palette ().color (QPalette::Base), expected.background);
+          }
+      }
+    qApp->setStyleSheet ({});
+  }
+
+  Q_SLOT void progress_text_contrasts_with_rendered_track_and_fill ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    QProgressBar bar;
+    bar.resize (100, 20);
+    bar.setValue (50);
+    bar.setTextVisible (false);
+    using State = Theme::State;
+    for (bool dark : {false, true})
+      {
+        theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
+        for (auto state : {State::TransmitProgress, State::ReceiveProgress})
+          {
+            Theme::setState (&bar, state);
+            auto const image = bar.grab ().toImage ();
+            auto const track = image.pixelColor (3 * image.width () / 4, image.height () / 2);
+            auto const fill = image.pixelColor (image.width () / 4, image.height () / 2);
+            auto const text = bar.palette ().color (QPalette::WindowText);
+            QCOMPARE (fill, Theme::colors (state, dark ? Theme::Id::Dark : Theme::Id::Light).background);
+            QVERIFY (track != fill);
+            QVERIFY (Theme::contrastRatio (track, text) >= 4.5);
+            QVERIFY (Theme::contrastRatio (fill, text) >= 4.5);
+          }
+      }
+    theme.apply (Theme::Id::Light, font);
+    qApp->setStyleSheet ({});
+  }
+
+  Q_SLOT void checked_jtty_macro_uses_application_theme ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    QPushButton button {QString (4, QChar {0x2588})};
+    button.setProperty ("macroSet", QStringLiteral ("Run"));
+    button.setCheckable (true);
+    button.resize (120, 40);
+    QColor const light_fill {"#0050c0"};
+    for (bool dark : {false, true})
+      {
+        theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
+        button.setChecked (true);
+        auto const image = button.grab ().toImage ();
+        auto const fill = image.pixelColor (10, 10);
+        if (!dark) QCOMPARE (fill, light_fill);
+        else QVERIFY (fill != light_fill);
+        double rendered_contrast {};
+        for (int y = image.height () / 4; y < 3 * image.height () / 4; ++y)
+          {
+            for (int x = image.width () / 4; x < 3 * image.width () / 4; ++x)
+              {
+                rendered_contrast = std::max (rendered_contrast, Theme::contrastRatio (fill, image.pixelColor (x, y)));
+              }
+          }
+        QVERIFY (rendered_contrast >= 4.5);
+        button.setChecked (false);
+        QVERIFY (button.grab ().toImage ().pixelColor (10, 10) != fill);
+      }
+    QVERIFY (button.styleSheet ().isEmpty ());
+    theme.apply (Theme::Id::Light, font);
     qApp->setStyleSheet ({});
   }
 

@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "Theme.hpp"
 #include "ui_mainwindow.h"
 #include <QDesktopServices>
 #include <QUrl>
@@ -891,9 +892,8 @@ void MainWindow::setBestSPArmed (bool armed, QString const& feedback)
   else if (!armed && wasArmed) m_bestSP.cancel ();
   QSignalBlocker const blocker {ui->pbBestSP};
   ui->pbBestSP->setChecked (m_bestSP.armed ());
-  QString const style = m_bestSP.armed () && !m_config.button_coloring_disabled ()
-    ? "QPushButton{color:red}" : "";
-  if (ui->pbBestSP->styleSheet () != style) ui->pbBestSP->setStyleSheet (style);
+  Theme::setState (ui->pbBestSP, m_bestSP.armed () && !m_config.button_coloring_disabled ()
+                   ? Theme::State::Armed : Theme::State::Normal);
   if (status.isEmpty ())
     {
       if (armed && !wasArmed) status = tr ("Best S+P armed. Waiting for decode completion.");

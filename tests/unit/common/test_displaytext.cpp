@@ -8,10 +8,13 @@
 #include <QMouseEvent>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
+#include <QPainter>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QStandardItemModel>
+#include <QStyleOptionViewItem>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -30,7 +33,9 @@
 #include "logbook/logbook.h"
 #include "models/DecodeHighlightingModel.hpp"
 #include "widgets/JttyMessages.hpp"
+#include "widgets/DecodeHighlightingListView.hpp"
 #include "widgets/displaytext.h"
+#include "widgets/Theme.hpp"
 
 namespace
 {
@@ -422,6 +427,78 @@ private slots:
     QCOMPARE (rendered.mid (decoded.string ().size ()).trimmed (), expected);
   }
 
+  void separator_paints_both_colors_without_leaking ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    DisplayText display;
+    theme.apply (Theme::Id::Dark, font);
+    display.insertLineSpacer ("JTTY review");
+    auto const expected = Theme::textColors (Theme::Text::Separator, Theme::Id::Dark);
+    theme.apply (Theme::Id::Light, font);
+    qApp->setStyleSheet ({});
+    auto const separator = display.document ()->firstBlock ();
+    QCOMPARE (separator.text (), QString {"JTTY review"});
+    QCOMPARE (separator.blockFormat ().background (), QBrush {expected.background});
+    QCOMPARE (separator.begin ().fragment ().charFormat ().foreground (), QBrush {expected.foreground});
+
+    display.insertText ("Ordinary decode");
+    auto const ordinary = display.document ()->lastBlock ();
+    QCOMPARE (ordinary.blockFormat ().background ().style (), Qt::NoBrush);
+    QCOMPARE (ordinary.begin ().fragment ().charFormat ().foreground ().style (), Qt::NoBrush);
+  }
+
+  void highlight_preview_and_pane_agree_on_foreground_data ()
+  {
+    QTest::addColumn<QColor> ("background");
+    QTest::addColumn<QColor> ("configured");
+    QTest::addColumn<QColor> ("expected");
+    QTest::newRow ("opaque") << QColor {Qt::yellow} << QColor {} << QColor {Qt::black};
+    QTest::newRow ("explicit") << QColor {Qt::yellow} << QColor {Qt::white} << QColor {Qt::white};
+    QTest::newRow ("translucent") << QColor {255, 255, 0, 128} << QColor {} << QColor {};
+  }
+
+  void highlight_preview_and_pane_agree_on_foreground ()
+  {
+    QFETCH (QColor, background);
+    QFETCH (QColor, configured);
+    QFETCH (QColor, expected);
+    DisplayText display;
+    auto palette = display.palette ();
+    palette.setColor (QPalette::Text, Qt::white);
+    display.setPalette (palette);
+    display.insertText ("Transmitted", background, configured);
+    auto const text = display.document ()->firstBlock ();
+    QCOMPARE (text.blockFormat ().background (), QBrush {background});
+    QCOMPARE (text.begin ().fragment ().charFormat ().foreground (), expected.isValid () ? QBrush {expected} : QBrush {});
+
+    QStandardItemModel model {1, 1};
+    auto const index = model.index (0, 0);
+    model.setData (index, QStringLiteral ("Transmitted"));
+    model.setData (index, QBrush {background}, Qt::BackgroundRole);
+    auto const initial = configured.isValid () ? QVariant::fromValue (QBrush {configured}) : QVariant {};
+    model.setData (index, initial, Qt::ForegroundRole);
+    DecodeHighlightingListView preview;
+    preview.setModel (&model);
+    QStyleOptionViewItem option;
+    option.initFrom (&preview);
+    option.rect = QRect {0, 0, 160, 25};
+    option.palette = palette;
+    auto const paint = [&] {
+      QImage image {option.rect.size (), QImage::Format_ARGB32_Premultiplied};
+      image.fill (QColor {"#181818"});
+      QPainter painter {&image};
+      preview.itemDelegate ()->paint (&painter, option, index);
+      painter.end ();
+      return image;
+    };
+    auto const rendered = paint ();
+    QCOMPARE (index.data (Qt::ForegroundRole), initial);
+    model.setData (index, QBrush {expected.isValid () ? expected : Qt::white}, Qt::ForegroundRole);
+    QCOMPARE (rendered, paint ());
+    QCOMPARE (Theme::textColors (Theme::Text::Transmitted, {background, configured}).foreground, expected);
+  }
+
   void jttyTransmitHighlightDoesNotLeakIntoNewLines_data ()
   {
     QTest::addColumn<QString> ("message");
@@ -459,6 +536,7 @@ private slots:
     QTextCursor sent_text {display.document ()};
     sent_text.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
     QCOMPARE (sent_text.charFormat ().background (), QBrush {Qt::yellow});
+    QCOMPARE (sent_text.charFormat ().foreground (), QBrush {Qt::black});
   }
 
   void insertionDoesNotRetargetDoubleClick ()

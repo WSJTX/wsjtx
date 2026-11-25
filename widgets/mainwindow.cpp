@@ -194,26 +194,7 @@ namespace {
     return QString {"Columns: %1."}.arg (headings);
   }
 
-  void set_style_sheet_if_changed(QWidget * widget, QString const& style_sheet)
-  {
-    if (widget->styleSheet() != style_sheet) widget->setStyleSheet(style_sheet);
-  }
-
-  void set_style_sheet_if_changed(QWidget& widget, QString const& style_sheet)
-  {
-    set_style_sheet_if_changed(&widget, style_sheet);
-  }
-
-  void set_button_style_state_if_changed(QWidget * widget, char const * state)
-  {
-    if (widget->property("wsjtxState").toString() != QLatin1String {state})
-      {
-        widget->setProperty("wsjtxState", state);
-        widget->style()->unpolish(widget);
-        widget->style()->polish(widget);
-        widget->update();
-      }
-  }
+  using State = Theme::State;
 
   QRegularExpression const four_digit_regexp {"\\d\\d\\d\\d"};
   QRegularExpression const cq_or_qrz_message_regexp {"^(CQ|QRZ) "};
@@ -701,8 +682,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
         this}},
   m_psk_Reporter {&m_config, QString {"WSJT-X v" + version() + " " + m_revision}.simplified()},
   m_manual {&m_network_manager},
-  m_block_udp_status_updates {false},
-  m_useDarkStyle {false}
+  m_block_udp_status_updates {false}
 {
   PerformanceTrace::milestone (m_startup_trace_run, "mainwindow.members_ready");
   PerformanceTrace::Phase ui_initialize {m_startup_trace_run, "mainwindow.ui_initialize"};
@@ -782,8 +762,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_main_window_focus_frame->hide ();
   m_message_selector_focus_frame = new QFrame {ui->tabWidget->tabBar ()};
   m_message_selector_focus_frame->setAttribute (Qt::WA_TransparentForMouseEvents);
-  m_message_selector_focus_frame->setStyleSheet (
-    "QFrame { border: 2px solid #0a84ff; border-radius: 4px; background: transparent; }");
+  m_message_selector_focus_frame->setObjectName ("messageSelectorFocusFrame");
   m_message_selector_focus_frame->setGeometry (ui->tabWidget->tabBar ()->rect ());
   m_message_selector_focus_frame->hide ();
   setUnifiedTitleAndToolBarOnMac (true);
@@ -1094,7 +1073,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
       QApplication::alert (this);
     });
 
-  connect (m_messageClient, &MessageClient::highlight_callsign, ui->decodedTextBrowser, &DisplayText::highlight_callsign);
+  connect (m_messageClient, &MessageClient::highlight_callsign, ui->decodedTextBrowser,
+           qOverload<QString const&, QColor const&, QColor const&, bool> (&DisplayText::highlight_callsign));
   connect (m_messageClient, &MessageClient::switch_configuration, m_multi_settings, &MultiSettings::select_configuration);
   connect (m_messageClient, &MessageClient::configure, this, &MainWindow::remote_configure);
   connect (m_messageClient, &MessageClient::annotation_info, this, &MainWindow::annotate_callsign);
@@ -1664,7 +1644,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_dateTimeRcvdRR73=QDateTime::currentDateTimeUtc();
   m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
 
-  ui->labAz->setStyleSheet("border: 0px;");
   ui->labAz->setText("");
   auto t = "UTC   dB   DT Freq    " + tr ("Message");
   setDecodeHeadings(t, t);
@@ -2324,7 +2303,7 @@ void MainWindow::checkMSK144ContestType()
 
 void MainWindow::set_application_font (QFont const& font)
 {
-  applyApplicationStyle (font, ui->actionUse_Dark_Style->isChecked ());
+  applyApplicationStyle (font);
   qreal pointSize = m_config.text_font().pointSizeF();
   if (m_config.PWR_and_SWR()) {
       ui->label->setMinimumWidth (2.8*pointSize + 8);
@@ -2333,13 +2312,14 @@ void MainWindow::set_application_font (QFont const& font)
   }
 }
 
-void MainWindow::applyApplicationStyle (QFont const& font, bool dark)
+void MainWindow::applyApplicationStyle (QFont const& font)
 {
-  ui->outAttenuation->setProperty ("wsjtxDarkStyle", dark);
-  m_theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
-  m_useDarkStyle = dark;
-  m_wideGraph->setDarkStyle (dark);
-  ui->tabWidget->setTabShape (dark ? QTabWidget::Rounded : QTabWidget::Triangular);
+  auto const id = ui->actionUse_Dark_Style->isChecked () ? Theme::Id::Dark : Theme::Id::Light;
+  m_theme.apply (id, font);
+  auto const fusion = Theme::usesFusionStyling ();
+  ui->outAttenuation->setUsesFusionStyling (fusion);
+  m_wideGraph->setDarkStyle (Theme::darkChrome ());
+  ui->tabWidget->setTabShape (fusion ? QTabWidget::Rounded : QTabWidget::Triangular);
   check_button_color ();
   updateMainWindowControlSizes ();
   for (auto * widget : qApp->topLevelWidgets ()) widget->updateGeometry ();
@@ -3173,26 +3153,14 @@ void MainWindow::fastSink(qint64 frames)
               band = ' ' + m_config.bands ()->find (m_operatingFrequency.rx ());
             }
             if (m_config.insert_blank ()) {
-              if (ui->actionUse_Dark_Style->isChecked()) {
-                if (m_config.detailed_blank()) {
-                  if (m_config.DXCC()) {
-                    ui->decodedTextBrowser->insertText(("------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + m_currentBandPeriod + " - " + m_mode + " ------"), "#a2a2a2", "#000000");
-                  } else {
-                    ui->decodedTextBrowser->insertText(("------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + m_currentBandPeriod + " - " + m_mode), "#a2a2a2", "#000000");
-                  }
+              if (m_config.detailed_blank()) {
+                if (m_config.DXCC()) {
+                  ui->decodedTextBrowser->insertLineSpacer ("------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + m_currentBandPeriod + " - " + m_mode + " ------");
                 } else {
-                  ui->decodedTextBrowser->insertText(band.rightJustified(40, '-'), "#a2a2a2", "#000000");
+                  ui->decodedTextBrowser->insertLineSpacer ("------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + m_currentBandPeriod + " - " + m_mode);
                 }
               } else {
-                if (m_config.detailed_blank()) {
-                  if (m_config.DXCC()) {
-                    ui->decodedTextBrowser->insertLineSpacer ("------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + m_currentBandPeriod + " - " + m_mode + " ------");
-                  } else {
-                    ui->decodedTextBrowser->insertLineSpacer ("------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + m_currentBandPeriod + " - " + m_mode);
-                  }
-                } else {
-                  ui->decodedTextBrowser->insertLineSpacer (band.rightJustified  (40, '-'));
-                }
+                ui->decodedTextBrowser->insertLineSpacer (band.rightJustified  (40, '-'));
               }
             }
             BlankLineInserted = true;
@@ -3232,39 +3200,39 @@ void MainWindow::fastSink(qint64 frames)
         auto const& tw = decodedtext.payloadWords();
         if (m_config.highlight_orange() && deCall.size()>2
             && HighlightingRules::matchesCallsignPrefix(m_config.highlight_orange_callsigns(), deCall)) {
-          ui->decodedTextBrowser->highlight_callsign(deCall, QColor(225,75,0), QColor(255,255,255), true);
+          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Match), true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
         if (m_config.highlight_orange() && deGrid.size()>3 && m_config.highlight_orange_callsigns().contains(deGrid)) {
-          ui->decodedTextBrowser->highlight_callsign(deGrid, QColor(225,75,0), QColor(255,255,255), true);
+          ui->decodedTextBrowser->highlight_callsign(deGrid, Theme::textColors (Theme::Text::Match), true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
         if (m_config.highlight_blue() && deCall.size()>2
             && HighlightingRules::matchesCallsignPrefix(m_config.highlight_blue_callsigns(), deCall)) {
-          ui->decodedTextBrowser->highlight_callsign(deCall, QColor(0,100,255), QColor(255,255,255), true);
+          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::GridMatch), true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
         if (m_config.highlight_blue() && deGrid.size()>3 && m_config.highlight_blue_callsigns().contains(deGrid)) {
-          ui->decodedTextBrowser->highlight_callsign(deGrid, QColor(0,100,255), QColor(255,255,255), true);
+          ui->decodedTextBrowser->highlight_callsign(deGrid, Theme::textColors (Theme::Text::GridMatch), true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
         // highlight directional calls
         if (tw.size () > 2) {
           if (m_config.highlight_orange() && tw[0]=="CQ"
               && HighlightingRules::matchesDirectionalCall(m_config.highlight_orange_callsigns(), tw[1])) {
-            ui->decodedTextBrowser->highlight_callsign(tw[1], QColor(225,75,0), QColor(255,255,255), true);
+            ui->decodedTextBrowser->highlight_callsign(tw[1], Theme::textColors (Theme::Text::Match), true);
             if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
           }
           if (m_config.highlight_blue() && tw[0]=="CQ"
               && HighlightingRules::matchesDirectionalCall(m_config.highlight_blue_callsigns(), tw[1])) {
-            ui->decodedTextBrowser->highlight_callsign(tw[1], QColor(0,100,255), QColor(255,255,255), true);
+            ui->decodedTextBrowser->highlight_callsign(tw[1], Theme::textColors (Theme::Text::GridMatch), true);
             if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
           }
         }
         // highlight Whitelist entries
         if (ui->actionHighlight_Whitelist_entries->isChecked() && deCall.size()>2 &&
             MessageFilter::containsAny(deCall, m_config.whitelist_keywords())) {
-          ui->decodedTextBrowser->highlight_callsign(deCall, QColor(170,0,127), QColor(255,255,255), true);
+          ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Whitelist), true);
           if (m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
         }
     }
@@ -3289,15 +3257,15 @@ void MainWindow::fastSink(qint64 frames)
             auto const& looked_up = m_logBook.countries ()->lookup (deCall);
             m_logBook.match (deCall, m_mode, deGrid, looked_up, callB4onBand, countryB4onBand, gridB4onBand,
                              continentB4onBand, CQZoneB4onBand, ITUZoneB4onBand, nominalRxBand ());
-            if (callB4onBand) ui->decodedTextBrowser->highlight_callsign(deCall, QColor(195,195,195), QColor(0,0,0), true);
+            if (callB4onBand) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Worked), true);
         }
         if (ui->actionHighlightToday->isChecked() && (
               txLog.contains(QRegularExpression{today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})
               or (m_config.twoDays() && txLog.contains(QRegularExpression{yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})))) {
-           ui->decodedTextBrowser->highlight_callsign(deCall, QColor(100,100,100), QColor(255,255,0), true);
+           ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Ignored), true);
         }
         if (ui->actionHighlightIgnored->isChecked() && ignoreList.contains(deCall + ",")) {
-           ui->decodedTextBrowser->highlight_callsign(deCall, QColor(85,0,0), QColor(255,255,0), true);
+           ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Blocked), true);
         }
         // search for country names
         if (ui->actionHighlightTerritory1->isChecked() or ui->actionHighlightTerritory2->isChecked() or
@@ -3306,13 +3274,13 @@ void MainWindow::fastSink(qint64 frames)
           auto const entity_view = m_config.include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
           auto const& countryName = looked_up.identity (entity_view).abbreviated_name;
           if (ui->actionHighlightTerritory1->isChecked() && countryName.contains(m_config.Territory1())
-              && (m_config.Territory1()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, QColor(115,43,245), QColor(255,255,255), true);
+              && (m_config.Territory1()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
           if (ui->actionHighlightTerritory2->isChecked() && countryName.contains(m_config.Territory2())
-              && (m_config.Territory2()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, QColor(115,43,245), QColor(255,255,255), true);
+              && (m_config.Territory2()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
           if (ui->actionHighlightTerritory3->isChecked() && countryName.contains(m_config.Territory3())
-              && (m_config.Territory3()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, QColor(115,43,245), QColor(255,255,255), true);
+              && (m_config.Territory3()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
           if (ui->actionHighlightTerritory4->isChecked() && countryName.contains(m_config.Territory4())
-              && (m_config.Territory4()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, QColor(115,43,245), QColor(255,255,255), true);
+              && (m_config.Territory4()!="") && !ui->cbBypass->isChecked()) ui->decodedTextBrowser->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
         }
     }
 
@@ -3322,15 +3290,15 @@ void MainWindow::fastSink(qint64 frames)
       if (m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
       if (m_config.highlight_DXcall()) {
         // repeated highlighting to override JTAlert
-        ui->decodedTextBrowser->highlight_callsign(m_hisCall, QColor(255,0,0), QColor(255,255,255), true);
-        QTimer::singleShot (500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, QColor(255,0,0), QColor(255,255,255), true);});
-        QTimer::singleShot (1000, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, QColor(255,0,0), QColor(255,255,255), true);});
-        QTimer::singleShot (2500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, QColor(255,0,0), QColor(255,255,255), true);});
+        ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::textColors (Theme::Text::DxCall), true);
+        QTimer::singleShot (500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::textColors (Theme::Text::DxCall), true);});
+        QTimer::singleShot (1000, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::textColors (Theme::Text::DxCall), true);});
+        QTimer::singleShot (2500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::textColors (Theme::Text::DxCall), true);});
       }
     }
     if (!pounce && (m_config.highlight_DXgrid () or m_config.alert_Enabled())
         && !m_hisGrid.isEmpty() && decodedtext.fields().grid.left(4) == m_hisGrid.left(4)) {
-      if (m_config.highlight_DXgrid()) ui->decodedTextBrowser->highlight_callsign(m_hisGrid.left(4), QColor(0,0,200), QColor(255,255,255), true);
+      if (m_config.highlight_DXgrid()) ui->decodedTextBrowser->highlight_callsign(m_hisGrid.left(4), Theme::textColors (Theme::Text::DxGrid), true);
       if (m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
     }
     playDecodeAlertSound(play_Wanted, play_DXcall);
@@ -3669,7 +3637,7 @@ void MainWindow::on_actionAbout_triggered()                  //Display "About"
 
 void MainWindow::on_sbTxPercent_valueChanged (int n)
 {
-  update_dynamic_property (ui->sbTxPercent, "notx", !n);
+  Theme::setState (ui->sbTxPercent, n ? State::Normal : State::Warning);
 }
 
 void MainWindow::auto_tx_mode (bool state)
@@ -3966,7 +3934,6 @@ void MainWindow::bumpFqso(int n)                                 //bumpFqso()
 
 void MainWindow::displayDialFrequency ()
 {
-  if (ui->actionUse_Dark_Style->isChecked()) ui->bandComboBox->setStyleSheet("QLineEdit {background-color: #31363b}");
   auto const dial_frequency = displayedDialFrequency ();
   updateBandEditor ();
 
@@ -3991,7 +3958,7 @@ void MainWindow::displayDialFrequency ()
     valid = true;
   }
 
-  update_dynamic_property (ui->labDialFreq, "OOB", !valid);
+  Theme::setState (ui->labDialFreq, valid ? State::Readout : State::OutOfBand);
   ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (dial_frequency));
 }
 
@@ -4386,7 +4353,7 @@ void MainWindow::createStatusBar()                           //createStatusBar
 {
   tx_status_label.setAlignment (Qt::AlignHCenter);
   tx_status_label.setMinimumSize (QSize  {100, 18});
-  tx_status_label.setStyleSheet ("QLabel{color: #000000; background-color: #00ff00}");
+  Theme::setState (&tx_status_label, State::Active);
   tx_status_label.setFrameStyle (QFrame::Panel | QFrame::Sunken);
   statusBar()->addWidget (&tx_status_label);
   connect (&m_config, &Configuration::tx_inhibit_status_changed,
@@ -4549,8 +4516,7 @@ void MainWindow::updateRadioModeStatus ()
         ? tr ("The radio mode changed or could not be applied. Enable Tx or Tune to resume "
               "digital operation at the current dial frequency.")
         : tr ("Waiting for the radio to apply the configured digital mode.");
-      set_style_sheet_if_changed (tx_status_label,
-        "QLabel{color: #000000; background-color: #ffff00}");
+      Theme::setState (&tx_status_label, State::Warning);
       tx_status_label.setText (m_config.radio_mode_yielded ()
         ? tr ("Radio mode not ready; Enable Tx is off") : tr ("Preparing radio mode"));
       tx_status_label.setToolTip (details);
@@ -4563,7 +4529,7 @@ void MainWindow::updateRadioModeStatus ()
       tx_status_label.setAccessibleDescription ({});
       if (!m_transmitting && !m_diskData)
         {
-          set_style_sheet_if_changed (tx_status_label, {});
+          Theme::setState (&tx_status_label, State::Normal);
           tx_status_label.setText (m_monitoring ? tr ("Receiving") : QString {});
         }
     }
@@ -4584,7 +4550,7 @@ void MainWindow::clear_generated_message_error ()
   tx_status_label.setToolTip (QString {});
   tx_status_label.setAccessibleDescription (QString {});
   if (!m_transmitting && !m_tx_watchdog) {
-    tx_status_label.setStyleSheet ("");
+    Theme::setState (&tx_status_label, State::Normal);
     tx_status_label.setText ("");
   }
 }
@@ -4594,8 +4560,7 @@ void MainWindow::update_generated_message_error ()
   auto const details = tr ("The selected transmit message cannot be encoded. "
                            "Enable Tx has been turned off. Edit the selected "
                            "message or check station settings before trying again.");
-  tx_status_label.setStyleSheet (
-    "QLabel{color: #000000; background-color: #ffff00}");
+  Theme::setState (&tx_status_label, State::Warning);
   tx_status_label.setText (tr ("Tx message cannot be encoded; Enable Tx is off"));
   tx_status_label.setToolTip (details);
   tx_status_label.setAccessibleDescription (details);
@@ -4611,36 +4576,9 @@ void MainWindow::setup_status_bar (bool vhf)
   } else {
     mode_label.setText (m_mode);
   } 
-  if ("JT9" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #ff6ec7}");
-  } else if ("JT4" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #cc99ff}");
-  } else if ("Echo" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #66ffff}");
-  } else if ("JT65" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #66ff66}");
-  } else if ("Q65" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #99ff33}");
-  } else if ("JTTY" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #9999ff}");
-  } else if ("MSK144" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #ff6666}");
-  } else if ("FT4" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #ff0099}");
-  } else if ("FT8" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #ff6699}");
-  } else if ("FST4" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #99ff66}");
-  } else if ("FST4W" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #6699ff}");
-  } else if ("FreqCal" == m_mode) {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #ff9933}");
-  }
+  Theme::setMode (&mode_label, m_mode);
   keep_last_tx_label = true;
   last_tx_label.setText (QString {});
-  if (m_mode == "WSPR") {
-    mode_label.setStyleSheet ("QLabel{color: #000000; background-color: #ff66ff}");
-  }
   band_hopping_label.setVisible (m_mode == "WSPR");
   updateRigMeters (m_rigState);
 }
@@ -5267,7 +5205,7 @@ void MainWindow::on_actionOpen_triggered()                     //Open File
     // check both so baseName strips the directory either way.
     int i1=qMax(fname.lastIndexOf("/"), fname.lastIndexOf("\\"));
     QString baseName=fname.mid(i1+1);
-    tx_status_label.setStyleSheet("QLabel{color: #000000; background-color: #99ffff}");
+    Theme::setState (&tx_status_label, State::Replay);
     tx_status_label.setText(" " + baseName + " ");
     m_diskData=true;
     on_stopButton_clicked();
@@ -5320,11 +5258,7 @@ void MainWindow::read_wav_file (QString const& fname)
 
   if (m_config.insert_blank() && !(ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked())) {   // insert blank line
     if(!fname.isEmpty ()) {
-      if (ui->actionUse_Dark_Style->isChecked()) {
-        ui->decodedTextBrowser->insertText(("----- " + baseName + " -----"), "#a2a2a2", "#000000");
-      } else {
-        ui->decodedTextBrowser->insertLineSpacer("----- " + baseName + " -----");
-      }
+      ui->decodedTextBrowser->insertLineSpacer("----- " + baseName + " -----");
     }
   }
 
@@ -5413,7 +5347,7 @@ void MainWindow::on_actionOpen_next_in_directory_triggered()   //Open Next
       // check both so baseName strips the directory either way.
       int i1=qMax(fname.lastIndexOf("/"), fname.lastIndexOf("\\"));
       QString baseName=fname.mid(i1+1);
-      tx_status_label.setStyleSheet("QLabel{color: #000000; background-color: #99ffff}");
+      Theme::setState (&tx_status_label, State::Replay);
       tx_status_label.setText(" " + baseName + " ");
       m_diskData=true;
       read_wav_file (fname);
@@ -7617,26 +7551,14 @@ void MainWindow::readFromStdout()                             //readFromStdout
               band = ' ' + decodeContext.band;
             }
             if (m_config.insert_blank ()) {
-              if (ui->actionUse_Dark_Style->isChecked()) {
-                if (m_config.detailed_blank()) {
-                  if (m_config.DXCC()) {
-                    ui->decodedTextBrowser->insertText(("------ " + decodeContext.sequenceStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + decodeContext.band + " - " + decodeContext.mode + " ------"), "#a2a2a2", "#000000");
-                  } else {
-                    ui->decodedTextBrowser->insertText(("------ " + decodeContext.sequenceStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + decodeContext.band + " - " + decodeContext.mode), "#a2a2a2", "#000000");
-                  }
+              if (m_config.detailed_blank()) {
+                if (m_config.DXCC()) {
+                  ui->decodedTextBrowser->insertLineSpacer ("------ " + decodeContext.sequenceStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + decodeContext.band + " - " + decodeContext.mode + " ------");
                 } else {
-                  ui->decodedTextBrowser->insertText(band.rightJustified(40, '-'), "#a2a2a2", "#000000");
+                  ui->decodedTextBrowser->insertLineSpacer ("------ " + decodeContext.sequenceStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + decodeContext.band + " - " + decodeContext.mode);
                 }
               } else {
-                if (m_config.detailed_blank()) {
-                  if (m_config.DXCC()) {
-                    ui->decodedTextBrowser->insertLineSpacer ("------ " + decodeContext.sequenceStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + decodeContext.band + " - " + decodeContext.mode + " ------");
-                  } else {
-                    ui->decodedTextBrowser->insertLineSpacer ("------ " + decodeContext.sequenceStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + decodeContext.band + " - " + decodeContext.mode);
-                  }
-                } else {
-                  ui->decodedTextBrowser->insertLineSpacer (band.rightJustified  (40, '-'));
-                }
+                ui->decodedTextBrowser->insertLineSpacer (band.rightJustified  (40, '-'));
               }
             }
             m_tBlankLine = line_read.left(ntime);
@@ -7753,11 +7675,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
         if(!pounce && (!m_bestSP.armed () or m_mode!="FT4")) {
           // insert blank line when band was changed
           if (m_config.insert_blank () && SpecOp::FOX!=m_specOp && m_band_changed && (m_currentBandPeriod == nominalRxBand ())) {
-            if (ui->actionUse_Dark_Style->isChecked()) {
-              ui->decodedTextBrowser2->insertText(("------------------- " + m_currentBandPeriod + " -----------------"), "#a2a2a2", "#000000");
-            } else {
-              ui->decodedTextBrowser2->insertLineSpacer ("------------------- " + m_currentBandPeriod + " -----------------");
-            }
+            ui->decodedTextBrowser2->insertLineSpacer ("------------------- " + m_currentBandPeriod + " -----------------");
             m_band_changed = false;
           }
           if (m_config.alert_Enabled() && ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked()) ui->decodedTextBrowser->new_period (); // ensure alerts are played
@@ -8679,63 +8597,26 @@ void MainWindow::guiUpdate()
           watchdog_label.setText (" HWD:2m ");
         }
         if(tHound >= 240 and tHound < 300) {
-          watchdog_label.setStyleSheet ("QLabel{color: #000000; background-color: #ffff00}");
+          Theme::setState (&watchdog_label, State::Warning);
           watchdog_label.setText (" HWD:1m ");
         }
         if(tHound >= 300) {
           auto_tx_mode(false);
           statusUpdate ();
-          watchdog_label.setStyleSheet ("QLabel{color: #ffffff; background-color: #ff0000}");
+          Theme::setState (&watchdog_label, State::Error);
           watchdog_label.setText (" HWD:0m ");
         }
       }
     }
 
     progressBar.setVisible(m_mode != "JTTY");
-    // turn the progressbar red during transmission
-    if(m_config.progressBar_red()) {
-      if(m_transmitting) {
-        if (m_useDarkStyle) {
-          progressBar.setStyleSheet(QString("QProgressBar {color: #ffffff; text-align: center;} QProgressBar::chunk {background-color: #ff0000;}"));
-          progressBar.setFormat ("%v/%m");
-          } else {
-#ifdef WIN32
-            if(m_TRperiod > 99) {
-              progressBar.setStyleSheet(QString("QProgressBar {color: #000000; text-align: right; margin-right: 4em;} QProgressBar::chunk {background-color: #ff0000;}"));
-              progressBar.setFormat ("%v/%m ");
-            } else {
-              progressBar.setStyleSheet(QString("QProgressBar {color: #000000; text-align: right; margin-right: 3em;} QProgressBar::chunk {background-color: #ff0000;}"));
-              progressBar.setFormat ("%v/%m  ");
-            }
-#else
-            progressBar.setStyleSheet(QString("QProgressBar {color: #000000; text-align: center;} QProgressBar::chunk {background-color: #ff4141;}"));
-            progressBar.setFormat ("%v/%m");
+    auto progressState = State::Normal;
+#ifdef Q_OS_MAC
+    progressState = State::ReceiveProgress;
 #endif
-          }
-      } else {
-#ifdef __APPLE__
-        if (m_useDarkStyle) {
-          progressBar.setStyleSheet(QString("QProgressBar {color: #ffffff; text-align: center;} QProgressBar::chunk {background-color: #1464A0;}"));   // for macOS
-        } else {
-          progressBar.setStyleSheet(QString("QProgressBar {color: #000000; text-align: center;} QProgressBar::chunk {background-color: #96C9F6;}"));   // for macOS
-        }
-#else
-        progressBar.setStyleSheet("");
-#endif
-        progressBar.setFormat ("%v/%m");
-      }
-    } else {
-#ifdef __APPLE__
-      if (m_useDarkStyle) {
-        progressBar.setStyleSheet(QString("QProgressBar {color: #ffffff; text-align: center;} QProgressBar::chunk {background-color: #1464A0;}"));   // for macOS
-      } else {
-        progressBar.setStyleSheet(QString("QProgressBar {color: #000000; text-align: center;} QProgressBar::chunk {background-color: #96C9F6;}"));   // for macOS
-      }
-#else
-      progressBar.setStyleSheet("");
-#endif
-      progressBar.setFormat ("%v/%m");
-    }
+    if (m_config.progressBar_red () && m_transmitting) progressState = State::TransmitProgress;
+    Theme::setState (&progressBar, progressState);
+    progressBar.setFormat ("%v/%m");
     if(m_mode=="Echo") {
       progressBar.setMaximum(3);
       int n=0;
@@ -8769,11 +8650,11 @@ void MainWindow::guiUpdate()
       m_nsendingsh=0;
       if(s[4]==64) m_nsendingsh=1;
       if(m_nsendingsh==1 or m_currentMessageType==7) {
-        tx_status_label.setStyleSheet("QLabel{color: #000000; background-color: #66ffff}");
+        Theme::setState (&tx_status_label, State::Information);
       } else if(m_nsendingsh==-1 or m_currentMessageType==6) {
-        tx_status_label.setStyleSheet("QLabel{color: #000000; background-color: #ffccff}");
+        Theme::setState (&tx_status_label, State::FreeText);
       } else {
-        tx_status_label.setStyleSheet("QLabel{color: #000000; background-color: #ffff33}");
+        Theme::setState (&tx_status_label, State::Filtered);
       }
       if(m_tune) {
         tx_status_label.setText("Tx: TUNE");
@@ -8800,7 +8681,7 @@ void MainWindow::guiUpdate()
       update_generated_message_error ();
     } else if(m_monitoring) {
       if (!m_tx_watchdog && m_config.radio_mode_ready ()) {
-        tx_status_label.setStyleSheet("QLabel{color: #000000; background-color: #00ff00}");
+        Theme::setState (&tx_status_label, State::Active);
         auto t = tr ("Receiving");
         // switching tx_status_label text and color when filters are enabled
         if (((SpecOp::NONE==m_specOp or SpecOp::HOUND==m_specOp) && !m_config.filters_for_Wait_and_Pounce_only() &&
@@ -8814,35 +8695,34 @@ void MainWindow::guiUpdate()
           tx_status_label.setMinimumSize (QSize  {120, 18});
           if (ui->cbBypass->isChecked()) {
             if (ui->cbCQonly->isChecked()) {
-              tx_status_label.setStyleSheet ("QLabel{color: #000000; background-color: #00ffff}");
+              Theme::setState (&tx_status_label, State::Information);
               t = " Receiving, Filters On ";
             } else {
-              tx_status_label.setStyleSheet ("QLabel{color: #000000; background-color: #00ff00}");
+              Theme::setState (&tx_status_label, State::Active);
               t = " Receiving, Filters bypassed ";
             }
           } else {
-            tx_status_label.setStyleSheet ("QLabel{color: #000000; background-color: #00ffff}");
+            Theme::setState (&tx_status_label, State::Information);
             t = " Receiving, Filters On ";
           }
         } else {
           tx_status_label.setMinimumSize (QSize  {100, 18});
-          tx_status_label.setStyleSheet ("QLabel{color: #000000; background-color: #00ff00}");
+          Theme::setState (&tx_status_label, State::Active);
         }
         if(m_mode=="MSK144") {
           int npct=int(100.0*m_fCPUmskrtd/0.298667);
-          if(npct>90) tx_status_label.setStyleSheet("QLabel{color: #000000; background-color: #ff0000}");
+          if(npct>90) Theme::setState (&tx_status_label, State::Error);
           t += QString {"   %1%"}.arg (npct, 2);
         }
         tx_status_label.setText (t);
       }
       transmitDisplay(false);
     } else if (!m_diskData && !m_tx_watchdog && m_config.radio_mode_ready ()) {
-      tx_status_label.setStyleSheet("");
+      Theme::setState (&tx_status_label, State::Normal);
       tx_status_label.setText(m_mode == "JTTY" ? tr("Stopped") : QString{});
     }
     if (m_tx_inhibited && !m_tx_watchdog && !m_generated_message_error) {
-      tx_status_label.setStyleSheet (
-        "QLabel{color: #ffffff; background-color: #cc0000; font-weight: bold}");
+      Theme::setState (&tx_status_label, State::Inhibited);
       tx_status_label.setText (tr ("TX inhibited"));
     }
     updateRadioModeStatus ();
@@ -9165,7 +9045,7 @@ void MainWindow::stopTx()
   g_iptt=0;
   updateModeControlLock ();
   if (!m_tx_watchdog && !m_generated_message_error) {
-    tx_status_label.setStyleSheet("");
+    Theme::setState (&tx_status_label, State::Normal);
     tx_status_label.setText("");
     if (!m_tx_inhibited && m_mode == "JTTY") {
       tx_status_label.setToolTip ({});
@@ -9959,13 +9839,8 @@ void MainWindow::refreshQsoPane(DecodedText const& message)
 
   if (m_mode == "MSK144" && m_config.insert_blank() && m_band_changed
       && m_currentBandPeriod == nominalRxBand () && !BlankLineInserted) {
-    if (ui->actionUse_Dark_Style->isChecked()) {
-      ui->decodedTextBrowser2->insertText(
-        "------------------- " + m_currentBandPeriod + " -----------------", "#a2a2a2", "#000000");
-    } else {
-      ui->decodedTextBrowser2->insertLineSpacer(
-        "------------------- " + m_currentBandPeriod + " -----------------");
-    }
+    ui->decodedTextBrowser2->insertLineSpacer(
+      "------------------- " + m_currentBandPeriod + " -----------------");
     BlankLineInserted = true;
     m_band_changed = false;
   }
@@ -10449,7 +10324,7 @@ void MainWindow::lookup()
 
 
 
-void MainWindow::msgtype(QString t, QLineEdit* tx)               //msgtype()
+void MainWindow::setTxMessageStyle (QString const& t, QLineEdit * tx)
 {
 // Set background colors of the Tx message boxes, depending on message type
   char message[38];
@@ -10475,21 +10350,17 @@ void MainWindow::msgtype(QString t, QLineEdit* tx)               //msgtype()
 //### ... to here ...
 
 
-  QPalette p(tx->palette());
-  if(text) {
-    p.setColor(QPalette::Base,"#ffccff");       //pink
-  } else {
-    if(shortMsg) {
-      p.setColor(QPalette::Base,"#66ffff");     //light blue
-    } else {
-      p.setColor(QPalette::Base,Qt::transparent);
-      if ("MSK144" == m_mode && t.count ('<') == 1) {
-        p.setColor(QPalette::Base,"#00ffff");   //another light blue
-      }
-    }
-  }
-  tx->setPalette(p);
+  auto const messageState = text ? State::FreeText
+    : shortMsg || ("MSK144" == m_mode && t.count ('<') == 1) ? State::Information : State::Normal;
+  if (tx == ui->tx5->lineEdit ())
+    Theme::setState (ui->tx5, keepTx5 ? State::Warning : messageState);
+  else
+    Theme::setState (tx, messageState);
+}
 
+void MainWindow::msgtype (QString t, QLineEdit * tx)
+{
+  setTxMessageStyle (t, tx);
   auto pos  = tx->cursorPosition ();
   tx->setText(t.toUpper());
   tx->setCursorPosition (pos);
@@ -10745,10 +10616,10 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
   if(ui->txb5->hasFocus() && (event->button() & Qt::RightButton)) {
       if (!keepTx5) {
         keepTx5 = true;
-        ui->tx5->setStyleSheet("color: #000000; background-color: #ffff00");
+        Theme::setState (ui->tx5, State::Warning);
       } else {
         keepTx5 = false;
-        ui->tx5->setStyleSheet("");
+        setTxMessageStyle (ui->tx5->currentText (), ui->tx5->lineEdit ());
       }
       ui->txb5->clearFocus();
   }
@@ -11692,9 +11563,9 @@ void MainWindow::on_TxFreqSpinBox_valueChanged(int n)
   if(m_mode=="Q65") {
     if(((m_nSubMode==5 && m_TRperiod==120.0) || (m_nSubMode==4 && m_TRperiod==60.0) || (m_nSubMode==3 && m_TRperiod==30.0) ||
        (m_nSubMode==2 && m_TRperiod==15.0)) && abs(ui->TxFreqSpinBox->value() - 700) > 15) {
-      ui->TxFreqSpinBox->setStyleSheet("QSpinBox{background-color:red; color:white}");
+      Theme::setState (ui->TxFreqSpinBox, State::Error);
     } else {
-      ui->TxFreqSpinBox->setStyleSheet("");
+      Theme::setState (ui->TxFreqSpinBox, State::Normal);
     }
   }
   if (m_mode != "MSK144" && m_mode != "FST4W" && m_mode != "WSPR" && m_mode != "Echo" && m_mode != "FreqCal"
@@ -11780,11 +11651,11 @@ void MainWindow::chk_FST4_freq_range()
   int diff=ui->sbF_High->value() - ui->sbF_Low->value();
 
   if(diff<100 or diff>maxDiff) {
-    ui->sbF_Low->setStyleSheet("QSpinBox { color: white; background-color: red; }");
-    ui->sbF_High->setStyleSheet("QSpinBox { color: white; background-color: red; }");
+    Theme::setState (ui->sbF_Low, State::Error);
+    Theme::setState (ui->sbF_High, State::Error);
   } else {
-    ui->sbF_Low->setStyleSheet("");
-    ui->sbF_High->setStyleSheet("");
+    Theme::setState (ui->sbF_Low, State::Normal);
+    Theme::setState (ui->sbF_High, State::Normal);
   }
 }
 
@@ -12031,11 +11902,11 @@ void MainWindow::on_bandComboBox_editTextChanged (QString const& text)
 {
   if (text.size () && m_config.bands ()->oob () != text)
     {
-      ui->bandComboBox->lineEdit ()->setStyleSheet ({});
+      Theme::setState (ui->bandComboBox, State::Normal);
     }
   else
     {
-      ui->bandComboBox->lineEdit ()->setStyleSheet ("QLineEdit {color: yellow; background-color : red;}");
+      Theme::setState (ui->bandComboBox, State::OutOfBand);
     }
 }
 
@@ -12317,7 +12188,7 @@ void MainWindow::stopTuneATU()
 
 void MainWindow::rigOpen ()
 {
-  update_dynamic_property (ui->readFreq, "state", "warning");
+  Theme::setState (ui->readFreq, State::Warning);
   ui->readFreq->setText ("");
   ui->readFreq->setEnabled (true);
   m_config.transceiver_online ();
@@ -12464,16 +12335,7 @@ void MainWindow::updateRigMeters (Transceiver::TransceiverState const& s)
     }
 
   auto const swr = enabled && s.online () ? s.swr () : 0;
-  QString style;
-  if (swr > 200)
-    {
-      style = "QLabel{color: #ffffff; background-color: #ff0000}";
-    }
-  else if (swr > 150)
-    {
-      style = "QLabel{color: #000000; background-color: #ffff00}";
-    }
-  if (swr_label.styleSheet () != style) swr_label.setStyleSheet (style);
+  Theme::setState (&swr_label, swr > 200 ? State::Error : swr > 150 ? State::Warning : State::Normal);
   swr_label.setText (swr ? tr ("SWR: %1").arg (swr / 100., 0, 'f', swr < 1000 ? 2 : 1)
                         : QString {});
 }
@@ -12560,7 +12422,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
     }
 
   bool const recoveryRequired = m_operatingFrequency.recoveryRequired ();
-  update_dynamic_property (ui->readFreq, "state", recoveryRequired ? "warning" : "ok");
+  Theme::setState (ui->readFreq, recoveryRequired ? State::Warning : State::Active);
   ui->readFreq->setEnabled (recoveryRequired);
   ui->readFreq->setText (s.split () ? "S" : "");
   updateRigMeters (s);
@@ -12617,7 +12479,7 @@ void MainWindow::handle_transceiver_failure (QString const& reason)
       processBeaconActions (m_beaconTxController.tuneCompleted (
         m_beaconTxController.tunePlanId ()));
     }
-  update_dynamic_property (ui->readFreq, "state", "error");
+  Theme::setState (ui->readFreq, State::Error);
   ui->readFreq->setEnabled (true);
   // tune carrier isn't gated by m_btxok, so stop it explicitly; messages self-stop via guiUpdate
   if (m_tune) Q_EMIT tune (false);
@@ -13238,9 +13100,9 @@ void MainWindow::on_sbSubmode_valueChanged(int n)
   if(m_mode=="Q65") {
     if(((m_nSubMode==5 && m_TRperiod==120.0) || (m_nSubMode==4 && m_TRperiod==60.0) || (m_nSubMode==3 && m_TRperiod==30.0) ||
         (m_nSubMode==2 && m_TRperiod==15.0)) && abs(ui->TxFreqSpinBox->value() - 700) > 15) {
-      ui->TxFreqSpinBox->setStyleSheet("QSpinBox{background-color:red; color:white}");
+      Theme::setState (ui->TxFreqSpinBox, State::Error);
     } else {
-      ui->TxFreqSpinBox->setStyleSheet("");
+      Theme::setState (ui->TxFreqSpinBox, State::Normal);
     }
   }
   if(m_mode=="JT9") {
@@ -13257,7 +13119,7 @@ void MainWindow::on_sbSubmode_valueChanged(int n)
     if(m_bFast9) ui->TxFreqSpinBox->setValue(700);
   }
   if(m_transmitting and m_bFast9 and m_nSubMode>=4) transmit (99.0);
-  if (m_mode !="Q65") ui->TxFreqSpinBox->setStyleSheet("");
+  if (m_mode !="Q65") Theme::setState (ui->TxFreqSpinBox, State::Normal);
   statusUpdate ();
   check_button_color();
   // save last used parameters
@@ -13598,26 +13460,14 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
           Frequency f=1000000.0*rxFields.at(3).toDouble()+0.5;
           band = ' ' + m_config.bands ()->find (f);
           m_dateTimeSeqStart = qt_truncate_date_time_to (QDateTime::currentDateTimeUtc (), m_TRperiod * 1.e3);
-          if (ui->actionUse_Dark_Style->isChecked()) {
-            if (m_config.detailed_blank()) {
-              if (m_config.DXCC()) {
-                ui->decodedTextBrowser->insertText(("------------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + band + " - " + m_mode + " --------------"), "#a2a2a2", "#000000");
-              } else {
-                ui->decodedTextBrowser->insertText(("------------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + band + " - " + m_mode), "#a2a2a2", "#000000");
-              }
+          if (m_config.detailed_blank()) {
+            if (m_config.DXCC()) {
+              ui->decodedTextBrowser->insertLineSpacer ("------------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + band + " - " + m_mode + " --------------");
             } else {
-              ui->decodedTextBrowser->insertText(band.rightJustified(71, '-'), "#a2a2a2", "#000000");
+              ui->decodedTextBrowser->insertLineSpacer ("------------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + band + " - " + m_mode);
             }
           } else {
-            if (m_config.detailed_blank()) {
-              if (m_config.DXCC()) {
-                ui->decodedTextBrowser->insertLineSpacer ("------------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + band + " - " + m_mode + " --------------");
-              } else {
-                ui->decodedTextBrowser->insertLineSpacer ("------------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + band + " - " + m_mode);
-              }
-            } else {
-              ui->decodedTextBrowser->insertLineSpacer (band.rightJustified  (71, '-'));
-            }
+            ui->decodedTextBrowser->insertLineSpacer (band.rightJustified  (71, '-'));
           }
         }
         m_tBlankLine = rxLine.left(4);
@@ -14267,10 +14117,10 @@ void MainWindow::tx_watchdog (bool triggered)
       if (m_auto) auto_tx_mode (false);
       // Highlight watchdog label red when watchdog stops TXing, and keep the value
       if ((m_config.watchdog () && m_mode!="WSPR" && m_mode!="FST4W") && !m_config.button_coloring_disabled()) {
-        watchdog_label.setStyleSheet ("QLabel{color: #ffffff; background-color: #ff0000}");
+        Theme::setState (&watchdog_label, State::Error);
         watchdog_label.setText (tr (" WD:0m "));
       }
-      tx_status_label.setStyleSheet ("QLabel{color: #ffffff; background-color: #ff0000}");
+      Theme::setState (&tx_status_label, State::Error);
       tx_status_label.setText (tr (" Runaway Tx watchdog "));
       QApplication::alert (this);
       if (SpecOp::HOUND == m_specOp) selectTxNextMessage(1);
@@ -14296,8 +14146,8 @@ void MainWindow::update_watchdog_label ()
       watchdog_label.setVisible (true);
       // Highlight watchdog label yellow when there is less than one minute left
       if (normalWatchdogWarningActive ())
-        watchdog_label.setStyleSheet ("QLabel{color: #000000; background-color: #ffff00}");
-      if (m_config.watchdog() - m_idleMinutes > 1) watchdog_label.setStyleSheet ("");
+        Theme::setState (&watchdog_label, State::Warning);
+      if (m_config.watchdog() - m_idleMinutes > 1) Theme::setState (&watchdog_label, State::Normal);
     }
   else
     {
@@ -14326,11 +14176,11 @@ void MainWindow::updateHoundVerificationStyle ()
 {
   if (isHoundOperation () && m_houndVerified)
     {
-      ui->labDXped->setStyleSheet ("QLabel {background-color: #00ff00; color: black;}");
+      Theme::setState (ui->labDXped, State::Active);
     }
   else
     {
-      ui->labDXped->setStyleSheet ("QLabel {background-color: red; color: white;}");
+      Theme::setState (ui->labDXped, State::Error);
     }
 }
 
@@ -16133,9 +15983,9 @@ void MainWindow::on_actionDisable_event_logging_triggered()
     QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}.absoluteFilePath ("wsjtx_syslog.log"));
 }
 
-void MainWindow::on_actionUse_Dark_Style_triggered (bool checked)
+void MainWindow::on_actionUse_Dark_Style_triggered ()
 {
-    applyApplicationStyle (m_config.text_font (), checked);
+    applyApplicationStyle (m_config.text_font ());
     statusChanged();
     guiUpdate();
 }
@@ -16193,38 +16043,9 @@ void MainWindow::check_button_color()
       wait_and_call = false;
     }
 
-    static QString const dx_call_button_style {
-      "QPushButton {border: 1px solid #32414B; border-radius: 4px; padding: 3px; "
-#ifdef Q_OS_MAC
-      "margin-left: 6px; margin-right: 6px; "
-#endif
-      "outline: none;}"
-      "QPushButton[wsjtxState=\"active\"] {background-color: #ff0000; color: #ffffff;}"
-      "QPushButton[wsjtxState=\"warning\"] {background-color: #ffff00; color: #000000;}"
-      "QPushButton[wsjtxState=\"dark\"] {background-color: #505F69; color: #F0F0F0;}"
-      "QPushButton[wsjtxState=\"idle\"] {background-color: #e1e1e1; color: #000000; "
-      "border-color: #adadad;}"};
-    set_style_sheet_if_changed(ui->DX_Call_Button, dx_call_button_style);
-
-    if (wait_and_call) {
-      set_button_style_state_if_changed(ui->DX_Call_Button, "active");
-    } else if (wait_and_call_warning_eligible (waitContext)) {
-      set_button_style_state_if_changed(ui->DX_Call_Button, "warning");
-    } else if (m_useDarkStyle) {
-      set_button_style_state_if_changed(ui->DX_Call_Button, "dark");
-    } else {
-      set_button_style_state_if_changed(ui->DX_Call_Button, "idle");
-    }
-
-    if (m_auto) {
-      set_style_sheet_if_changed(ui->autoButton, "QPushButton {background-color: #ff0000; color: #ffffff; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-    } else if (EnableTxWarning::NONE != enableTxWarning) {
-      set_style_sheet_if_changed(ui->autoButton, "QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 4px; padding: 3px; outline: none;}");
-    } else if (m_useDarkStyle) {
-      set_style_sheet_if_changed(ui->autoButton, "QPushButton {background-color: #505F69; color: #ffffff; border: 1px solid #32414B; color: #F0F0F0; border-radius: 5px; padding: 3px; outline: none;}");
-    } else {
-      set_style_sheet_if_changed(ui->autoButton, "");
-    }
+    auto const callState = wait_and_call ? State::Transmit
+      : wait_and_call_warning_eligible (waitContext) ? State::Warning : State::Idle;
+    Theme::setState (ui->DX_Call_Button, callState);
 
     auto const respondMode = ui->respondComboBox->currentText();
     auto const respondPolicy = autoRespondPolicy ();
@@ -16294,8 +16115,11 @@ void MainWindow::check_button_color()
         ui->EraseButton->setToolTip("Erase right window.\n"
                                     "Double-click to erase both windows.");
     }
+    auto const autoState = m_auto ? State::Transmit : pounce ? State::Waiting
+      : EnableTxWarning::NONE != enableTxWarning ? State::Warning
+      : Theme::idleAutoButtonState ();
+    Theme::setState (ui->autoButton, autoState);
     if (pounce && !m_auto) {
-        set_style_sheet_if_changed(ui->autoButton, "QPushButton {background-color: #ff7a05; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
         ui->autoButton->setChecked(false);  // ensure auoButton is unchecked
     }
     if (m_config.Territory1()=="") {
@@ -16337,143 +16161,34 @@ void MainWindow::check_button_color()
       ui->actionHighlightToday->setText("Highlight callsigns worked today");
     }
 
-    if (!m_config.button_coloring_disabled()) {
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==15 && m_nSubMode==0) {
-          set_style_sheet_if_changed(ui->pb15A, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-              set_style_sheet_if_changed(ui->pb15A, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-              set_style_sheet_if_changed(ui->pb15A, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==15 && m_nSubMode==2) {
-          set_style_sheet_if_changed(ui->pb15C, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-              set_style_sheet_if_changed(ui->pb15C, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-              set_style_sheet_if_changed(ui->pb15C, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==30 && m_nSubMode==1) {
-          set_style_sheet_if_changed(ui->pb30B, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-              set_style_sheet_if_changed(ui->pb30B, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-              set_style_sheet_if_changed(ui->pb30B, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==60 && m_nSubMode==2) {
-          set_style_sheet_if_changed(ui->pb60C, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-             set_style_sheet_if_changed(ui->pb60C, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             set_style_sheet_if_changed(ui->pb60C, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==60 && m_nSubMode==3) {
-          set_style_sheet_if_changed(ui->pb60D, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-              set_style_sheet_if_changed(ui->pb60D, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-              set_style_sheet_if_changed(ui->pb60D, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==60 && m_nSubMode==4) {
-          set_style_sheet_if_changed(ui->pb60E, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-             set_style_sheet_if_changed(ui->pb60E, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             set_style_sheet_if_changed(ui->pb60E, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (ui->houndButton->isChecked() && !m_config.button_coloring_disabled()) {
-          set_style_sheet_if_changed(ui->houndButton, "QPushButton {background-color: #ff0000; color: #ffffff; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-        if (SpecOp::FOX==m_specOp && !m_config.button_coloring_disabled()) {
-          set_style_sheet_if_changed(ui->houndButton, "QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-          if (m_useDarkStyle) {
-             set_style_sheet_if_changed(ui->houndButton, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             set_style_sheet_if_changed(ui->houndButton, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-        }
-      }
-      if (m_mode=="FT8") {
-          set_style_sheet_if_changed(ui->ft8Button, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-             set_style_sheet_if_changed(ui->ft8Button, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             set_style_sheet_if_changed(ui->ft8Button, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="FT4") {
-          set_style_sheet_if_changed(ui->ft4Button, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-             set_style_sheet_if_changed(ui->ft4Button, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             set_style_sheet_if_changed(ui->ft4Button, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="MSK144") {
-          set_style_sheet_if_changed(ui->msk144Button, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-             set_style_sheet_if_changed(ui->msk144Button, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             set_style_sheet_if_changed(ui->msk144Button, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65") {
-          set_style_sheet_if_changed(ui->q65Button, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-             set_style_sheet_if_changed(ui->q65Button, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             set_style_sheet_if_changed(ui->q65Button, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="JT65") {
-          set_style_sheet_if_changed(ui->jt65Button, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-             set_style_sheet_if_changed(ui->jt65Button, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             set_style_sheet_if_changed(ui->jt65Button, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Echo" && ui->echoButton->isVisible()) {
-          set_style_sheet_if_changed(ui->echoButton, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-             set_style_sheet_if_changed(ui->echoButton, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             set_style_sheet_if_changed(ui->echoButton, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-    }
+    auto const set_button_state = [less_coloring = m_config.button_coloring_disabled ()] (QPushButton * button, State state) {
+      Theme::setState (button, less_coloring ? State::Normal : state);
+    };
+    set_button_state (ui->pb15A, (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==15 && m_nSubMode==0) ? State::Active : State::Idle);
+    set_button_state (ui->pb15C, (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==15 && m_nSubMode==2) ? State::Active : State::Idle);
+    set_button_state (ui->pb30B, (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==30 && m_nSubMode==1) ? State::Active : State::Idle);
+    set_button_state (ui->pb60C, (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==60 && m_nSubMode==2) ? State::Active : State::Idle);
+    set_button_state (ui->pb60D, (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==60 && m_nSubMode==3) ? State::Active : State::Idle);
+    set_button_state (ui->pb60E, (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==60 && m_nSubMode==4) ? State::Active : State::Idle);
+    set_button_state (ui->houndButton, ui->houndButton->isChecked () ? State::Transmit
+                      : SpecOp::FOX == m_specOp ? State::Warning : State::Idle);
+    set_button_state (ui->ft8Button, (m_mode=="FT8") ? State::Active : State::Idle);
+    set_button_state (ui->ft4Button, (m_mode=="FT4") ? State::Active : State::Idle);
+    set_button_state (ui->msk144Button, (m_mode=="MSK144") ? State::Active : State::Idle);
+    set_button_state (ui->q65Button, (m_mode=="Q65") ? State::Active : State::Idle);
+    set_button_state (ui->jt65Button, (m_mode=="JT65") ? State::Active : State::Idle);
+    set_button_state (ui->echoButton, (m_mode=="Echo" && ui->echoButton->isVisible()) ? State::Active : State::Idle);
     if (m_config.enable_VHF_features() && m_config.decode_at_52s()) {
         ui->echoButton->setVisible (true);
     } else {
         ui->echoButton->setVisible (false);
     }
-    if (m_mode=="JT65" && m_config.enable_VHF_features() && ui->cbShMsgs->isChecked()) {
-        set_style_sheet_if_changed(ui->tx3, "color: #000000; background-color: #66ffff");
-        set_style_sheet_if_changed(ui->tx4, "color: #000000; background-color: #66ffff");
-        if (!keepTx5) set_style_sheet_if_changed(ui->tx5, "color: #000000; background-color: #66ffff");
-    } else {
-        set_style_sheet_if_changed(ui->tx3, "");
-        set_style_sheet_if_changed(ui->tx4, "");
-        if (!keepTx5) set_style_sheet_if_changed(ui->tx5, "");
-    }
+    auto const shorthand = m_mode == "JT65" && m_config.enable_VHF_features () && ui->cbShMsgs->isChecked ();
+    for (QLineEdit * editor : {ui->tx3, ui->tx4})
+      {
+        update_dynamic_property (editor, "wsjtxShorthand", shorthand);
+      }
+    update_dynamic_property (ui->tx5, "wsjtxShorthand", shorthand);
     if (ui->actionBand_Buttons->isChecked()) {
       QString band=m_config.bands()->find(m_operatingFrequency.rx ());
       if (ui->actionVHF_UHF_Buttons->isChecked()) {
@@ -16503,123 +16218,19 @@ void MainWindow::check_button_color()
           ui->pb5G->setVisible(true);
           ui->pb10G->setVisible(true);
           ui->pb24G->setVisible(true);
-          if (band=="8m") {
-            set_style_sheet_if_changed(ui->pb8, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb8, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb8, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="6m") {
-              set_style_sheet_if_changed(ui->pb50, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb50, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb50, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="4m") {
-              set_style_sheet_if_changed(ui->pb4, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb4, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb4, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="2m") {
-              set_style_sheet_if_changed(ui->pb144, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb144, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb144, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="1.25m") {
-              set_style_sheet_if_changed(ui->pb220, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb220, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb220, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="70cm") {
-              set_style_sheet_if_changed(ui->pb432, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb432, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb432, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="33cm") {
-            set_style_sheet_if_changed(ui->pb902, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb902, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb902, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="23cm") {
-            set_style_sheet_if_changed(ui->pb23, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb23, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb23, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="13cm") {
-            set_style_sheet_if_changed(ui->pb13, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb13, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb13, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="9cm") {
-            set_style_sheet_if_changed(ui->pb9, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb9, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb9, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="6cm") {
-            set_style_sheet_if_changed(ui->pb5G, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb5G, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb5G, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="3cm") {
-            set_style_sheet_if_changed(ui->pb10G, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb10G, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb10G, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="1.25cm") {
-            set_style_sheet_if_changed(ui->pb24G, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb24G, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb24G, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
+          Theme::setState (ui->pb8, (band=="8m") ? State::Active : State::Idle);
+          Theme::setState (ui->pb50, (band=="6m") ? State::Active : State::Idle);
+          Theme::setState (ui->pb4, (band=="4m") ? State::Active : State::Idle);
+          Theme::setState (ui->pb144, (band=="2m") ? State::Active : State::Idle);
+          Theme::setState (ui->pb220, (band=="1.25m") ? State::Active : State::Idle);
+          Theme::setState (ui->pb432, (band=="70cm") ? State::Active : State::Idle);
+          Theme::setState (ui->pb902, (band=="33cm") ? State::Active : State::Idle);
+          Theme::setState (ui->pb23, (band=="23cm") ? State::Active : State::Idle);
+          Theme::setState (ui->pb13, (band=="13cm") ? State::Active : State::Idle);
+          Theme::setState (ui->pb9, (band=="9cm") ? State::Active : State::Idle);
+          Theme::setState (ui->pb5G, (band=="6cm") ? State::Active : State::Idle);
+          Theme::setState (ui->pb10G, (band=="3cm") ? State::Active : State::Idle);
+          Theme::setState (ui->pb24G, (band=="1.25cm") ? State::Active : State::Idle);
       } else {
         ui->pb160->setVisible(true);
         ui->pb80->setVisible(true);
@@ -16647,130 +16258,26 @@ void MainWindow::check_button_color()
         ui->pb5G->setVisible(false);
         ui->pb10G->setVisible(false);
         ui->pb24G->setVisible(false);
-        if (band=="160m") {
-            set_style_sheet_if_changed(ui->pb160, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb160, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb160, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="80m") {
-            set_style_sheet_if_changed(ui->pb80, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb80, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb80, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="60m") {
-            set_style_sheet_if_changed(ui->pb60, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb60, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb60, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="40m") {
-            set_style_sheet_if_changed(ui->pb40, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb40, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb40, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="30m") {
-            set_style_sheet_if_changed(ui->pb30, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb30, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb30, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="20m") {
-            set_style_sheet_if_changed(ui->pb20, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb20, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb20, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="17m") {
-            set_style_sheet_if_changed(ui->pb17, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb17, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb17, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="15m") {
-            set_style_sheet_if_changed(ui->pb15, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb15, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb15, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="12m") {
-            set_style_sheet_if_changed(ui->pb12, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb12, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb12, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="10m") {
-            set_style_sheet_if_changed(ui->pb10, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb10, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb10, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="6m") {
-            set_style_sheet_if_changed(ui->pb6, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               set_style_sheet_if_changed(ui->pb6, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               set_style_sheet_if_changed(ui->pb6, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
+        Theme::setState (ui->pb160, (band=="160m") ? State::Active : State::Idle);
+        Theme::setState (ui->pb80, (band=="80m") ? State::Active : State::Idle);
+        Theme::setState (ui->pb60, (band=="60m") ? State::Active : State::Idle);
+        Theme::setState (ui->pb40, (band=="40m") ? State::Active : State::Idle);
+        Theme::setState (ui->pb30, (band=="30m") ? State::Active : State::Idle);
+        Theme::setState (ui->pb20, (band=="20m") ? State::Active : State::Idle);
+        Theme::setState (ui->pb17, (band=="17m") ? State::Active : State::Idle);
+        Theme::setState (ui->pb15, (band=="15m") ? State::Active : State::Idle);
+        Theme::setState (ui->pb12, (band=="12m") ? State::Active : State::Idle);
+        Theme::setState (ui->pb10, (band=="10m") ? State::Active : State::Idle);
+        Theme::setState (ui->pb6, (band=="6m") ? State::Active : State::Idle);
         if (band=="4m" or band=="1.25m" ) {
-            set_style_sheet_if_changed(ui->pb2, "QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
+            Theme::setState (ui->pb2, State::Warning);
         } else {
-          if (band=="2m") {
-              set_style_sheet_if_changed(ui->pb2, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb2, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb2, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
+            Theme::setState (ui->pb2, band == "2m" ? State::Active : State::Idle);
         }
         if (band=="23cm") {
-            set_style_sheet_if_changed(ui->pb70, "QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
+            Theme::setState (ui->pb70, State::Warning);
         } else {
-          if (band=="70cm") {
-              set_style_sheet_if_changed(ui->pb70, "QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 set_style_sheet_if_changed(ui->pb70, "QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 set_style_sheet_if_changed(ui->pb70, "QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
+            Theme::setState (ui->pb70, band == "70cm" ? State::Active : State::Idle);
         }
       }
     } else {
@@ -16801,30 +16308,20 @@ void MainWindow::check_button_color()
       ui->pb10G->setVisible(false);
       ui->pb24G->setVisible(false);
     }
-    static QString const monitor_button_style {
-      "QPushButton {border: 1px solid palette(mid); border-radius: 5px; padding: 3px; "
-      "background-color: palette(button); color: palette(button-text);}"
-      "QPushButton[wsjtxState=\"active\"] {background-color: #00ff00; color: #000000; border-color: black;}"
-      "QPushButton[wsjtxState=\"saving\"] {background-color: #ffff00; color: #000000; border-color: black;}"
-      "QPushButton[wsjtxState=\"dark\"] {background-color: #505F69; color: #F0F0F0; border-color: #32414B;}"
-      "QPushButton:focus {border-color: palette(highlight);}"
-      "QPushButton:pressed {background-color: palette(midlight);}"
-      "QPushButton:disabled {color: palette(mid);}"};
-    set_style_sheet_if_changed(ui->monitorButton, monitor_button_style);
-    set_button_style_state_if_changed(ui->monitorButton,
-      ui->monitorButton->isChecked() ? (m_saveAll or m_saveDecoded ? "saving" : "active")
-                                     : (m_useDarkStyle ? "dark" : "idle"));
+    Theme::setState (ui->monitorButton,
+      ui->monitorButton->isChecked () ? (m_saveAll || m_saveDecoded ? State::Warning : State::Active)
+                                      : State::Idle);
     if (ui->pbBandHopping->isChecked()) {
       keep_last_tx_label = false;
-      set_style_sheet_if_changed(ui->pbBandHopping, "QPushButton {background-color: #ff0000; color: #ffffff; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; padding: 3px;}");
+      Theme::setState (ui->pbBandHopping, State::Transmit);
       last_tx_label.setText(" Band Hopping On ");
-      set_style_sheet_if_changed(last_tx_label, "QLabel{color: #ffffff; background-color: #ff0000}");
-      set_style_sheet_if_changed(ui->genStdMsgsPushButton, "QPushButton {background-color: #ffff00; color: #000000; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; padding: 3px;}");
+      Theme::setState (&last_tx_label, State::Transmit);
+      Theme::setState (ui->genStdMsgsPushButton, State::Warning);
     } else {
-      set_style_sheet_if_changed(ui->pbBandHopping, "");
+      Theme::setState (ui->pbBandHopping, State::Normal);
       if (!keep_last_tx_label) last_tx_label.setText ("");
-      set_style_sheet_if_changed(last_tx_label, "");
-      set_style_sheet_if_changed(ui->genStdMsgsPushButton, "");
+      Theme::setState (&last_tx_label, State::Normal);
+      Theme::setState (ui->genStdMsgsPushButton, State::Normal);
     }
 }
 
@@ -17267,15 +16764,15 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
             : classifyDecode (decodedtext, m_mode, nominalRxBand (), m_logBook);
           auto const& facts = classification ? *classification : ownClassification;
           if (facts.workedOnBand && facts.workedOnBand->call)
-            decodePane->highlight_callsign(deCall, QColor(195,195,195), QColor(0,0,0), true);
+            decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Worked), true);
       }
       if (ui->actionHighlightToday->isChecked() && (
           txLog.contains(QRegularExpression{today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})
           or (m_config.twoDays() && txLog.contains(QRegularExpression{yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})))) {
-        decodePane->highlight_callsign(deCall, QColor(100,100,100), QColor(255,255,0), true);
+        decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Ignored), true);
       }
       if (ui->actionHighlightIgnored->isChecked() && ignoreList.contains(deCall + ",")) {
-        decodePane->highlight_callsign(deCall, QColor(85,0,0), QColor(255,255,0), true);
+        decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Blocked), true);
       }
       if (ui->actionHighlightTerritory1->isChecked() or ui->actionHighlightTerritory2->isChecked() or
           ui->actionHighlightTerritory3->isChecked() or ui->actionHighlightTerritory4->isChecked()) {
@@ -17284,13 +16781,13 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
         auto const entity_view = m_config.include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
         auto const& countryName = looked_up.identity (entity_view).abbreviated_name;
         if (ui->actionHighlightTerritory1->isChecked() && countryName.contains(m_config.Territory1())
-            && (m_config.Territory1()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, QColor(115,43,245), QColor(255,255,255), true);
+            && (m_config.Territory1()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
         if (ui->actionHighlightTerritory2->isChecked() && countryName.contains(m_config.Territory2())
-            && (m_config.Territory2()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, QColor(115,43,245), QColor(255,255,255), true);
+            && (m_config.Territory2()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
         if (ui->actionHighlightTerritory3->isChecked() && countryName.contains(m_config.Territory3())
-            && (m_config.Territory3()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, QColor(115,43,245), QColor(255,255,255), true);
+            && (m_config.Territory3()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
         if (ui->actionHighlightTerritory4->isChecked() && countryName.contains(m_config.Territory4())
-            && (m_config.Territory4()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, QColor(115,43,245), QColor(255,255,255), true);
+            && (m_config.Territory4()!="") && !ui->cbBypass->isChecked()) decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Territory), true);
       }
   }
 
@@ -17302,20 +16799,20 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
     deGrid = decodedtext.fields().grid;
     if (m_config.highlight_orange() && deCall.size()>2
         && HighlightingRules::matchesCallsignPrefix(m_config.highlight_orange_callsigns(), deCall)) {
-      decodePane->highlight_callsign(deCall, QColor(225,75,0), QColor(255,255,255), true);
+      decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Match), true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
     if (m_config.highlight_orange() && deGrid.size()>3 && m_config.highlight_orange_callsigns().contains(deGrid)) {
-      decodePane->highlight_callsign(deGrid, QColor(225,75,0), QColor(255,255,255), true);
+      decodePane->highlight_callsign(deGrid, Theme::textColors (Theme::Text::Match), true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
     if (m_config.highlight_blue() && deCall.size()>2
         && HighlightingRules::matchesCallsignPrefix(m_config.highlight_blue_callsigns(), deCall)) {
-      decodePane->highlight_callsign(deCall, QColor(0,100,255), QColor(255,255,255), true);
+      decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::GridMatch), true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
     if (m_config.highlight_blue() && deGrid.size()>3 && m_config.highlight_blue_callsigns().contains(deGrid)) {
-      decodePane->highlight_callsign(deGrid, QColor(0,100,255), QColor(255,255,255), true);
+      decodePane->highlight_callsign(deGrid, Theme::textColors (Theme::Text::GridMatch), true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
     // highlight directional calls
@@ -17323,19 +16820,19 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
     if (tw.size() > 2) {
       if (m_config.highlight_orange() && tw[0]=="CQ"
           && HighlightingRules::matchesDirectionalCall(m_config.highlight_orange_callsigns(), tw[1])) {
-        decodePane->highlight_callsign(tw[1], QColor(225,75,0), QColor(255,255,255), true);
+        decodePane->highlight_callsign(tw[1], Theme::textColors (Theme::Text::Match), true);
         if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
       }
       if (m_config.highlight_blue() && tw[0]=="CQ"
           && HighlightingRules::matchesDirectionalCall(m_config.highlight_blue_callsigns(), tw[1])) {
-        decodePane->highlight_callsign(tw[1], QColor(0,100,255), QColor(255,255,255), true);
+        decodePane->highlight_callsign(tw[1], Theme::textColors (Theme::Text::GridMatch), true);
         if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted && tw[1]!="") play_Wanted = true;
       }
     }
     // highlight Whitelist entries
     if (ui->actionHighlight_Whitelist_entries->isChecked() && deCall.size()>2 &&
         MessageFilter::containsAny(deCall, m_config.whitelist_keywords())) {
-      decodePane->highlight_callsign(deCall, QColor(170,0,127), QColor(255,255,255), true);
+      decodePane->highlight_callsign(deCall, Theme::textColors (Theme::Text::Whitelist), true);
       if (updateAlertState && m_config.alert_Enabled() && m_config.alert_Wanted() && !m_muted) play_Wanted = true;
     }
   }
@@ -17345,20 +16842,20 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
       && !m_hisCall.isEmpty() && decodedtext.fields().sender == m_hisCall) {
     if (updateAlertState && m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
     if (m_config.highlight_DXcall()) {
-      decodePane->highlight_callsign(m_hisCall, QColor(255,0,0), QColor(255,255,255), true);
+      decodePane->highlight_callsign(m_hisCall, Theme::textColors (Theme::Text::DxCall), true);
       if (updateAlertState) {
         auto pane = QPointer<DisplayText> {decodePane};
         auto call = m_hisCall;
         // Repeated highlighting keeps the Band Activity marking visible when external clients update it.
-        QTimer::singleShot (500, this, [pane, call] {if (pane) pane->highlight_callsign(call, QColor(255,0,0), QColor(255,255,255), true);});
-        QTimer::singleShot (1000, this, [pane, call] {if (pane) pane->highlight_callsign(call, QColor(255,0,0), QColor(255,255,255), true);});
-        QTimer::singleShot (2500, this, [pane, call] {if (pane) pane->highlight_callsign(call, QColor(255,0,0), QColor(255,255,255), true);});
+        QTimer::singleShot (500, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::textColors (Theme::Text::DxCall), true);});
+        QTimer::singleShot (1000, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::textColors (Theme::Text::DxCall), true);});
+        QTimer::singleShot (2500, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::textColors (Theme::Text::DxCall), true);});
       }
     }
   }
   if (!pounce && (m_config.highlight_DXgrid () or (updateAlertState && m_config.alert_Enabled()))
       && !m_hisGrid.isEmpty() && decodedtext.fields().grid.left(4) == m_hisGrid.left(4)) {
-    if (m_config.highlight_DXgrid()) decodePane->highlight_callsign(m_hisGrid.left(4), QColor(0,0,200), QColor(255,255,255), true);
+    if (m_config.highlight_DXgrid()) decodePane->highlight_callsign(m_hisGrid.left(4), Theme::textColors (Theme::Text::DxGrid), true);
     if (updateAlertState && m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
   }
 }

@@ -55,10 +55,18 @@ QSize TxDriveSlider::minimumSizeHint () const
   return size;
 }
 
+void TxDriveSlider::setUsesFusionStyling (bool fusion)
+{
+  setProperty ("wsjtxDarkStyle", fusion);
+}
+
 void TxDriveSlider::paintEvent (QPaintEvent * event)
 {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+  auto const fusion = property ("wsjtxDarkStyle").toBool ();
+#endif
 #ifdef Q_OS_WIN
-  if (!property ("wsjtxDarkStyle").toBool ())
+  if (!fusion)
     {
       QSlider::paintEvent (event);
       return;
@@ -134,7 +142,7 @@ void TxDriveSlider::paintEvent (QPaintEvent * event)
     QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
   painter.setClipRect (handle_rect, Qt::IntersectClip);
 #else
-  if (property ("wsjtxDarkStyle").toBool ())
+  if (fusion)
     {
       auto const handle_rect = style ()->subControlRect (
         QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);

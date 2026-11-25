@@ -12,15 +12,82 @@
 class QApplication;
 class QWidget;
 
+struct StateColors
+{
+  QColor background;
+  QColor foreground;
+};
+
 class Theme : public QObject
 {
 public:
   enum class Id {Light, Dark, Count};
 
+  enum class State
+  {
+    Normal,
+    Idle,
+    Active,
+    Warning,
+    Error,
+    Transmit,
+    Inhibited,
+    Waiting,
+    Information,
+    FreeText,
+    Replay,
+    Filtered,
+    Readout,
+    OutOfBand,
+    Armed,
+    TransmitProgress,
+    ReceiveProgress,
+    Finishing,
+    InvalidInput,
+    Count
+  };
+
+  enum class Text
+  {
+    Separator,
+    Queued,
+    Transmitted,
+    Qsy,
+    Hound,
+    Match,
+    GridMatch,
+    Whitelist,
+    Worked,
+    Ignored,
+    Blocked,
+    Territory,
+    DxCall,
+    DxGrid,
+    Count
+  };
+
+  static StateColors textColors (Text);
+  static StateColors textColors (Text, Id);
+  static StateColors textColors (Text, StateColors const& overrides);
+  static double contrastRatio (QColor const&, QColor const&);
+  static QColor contrastingText (QColor const& background);
+  static QColor effectiveForeground (QColor const& background, QColor const& foreground);
+
+  struct ContrastPair
+  {
+    QString name;
+    StateColors colors;
+  };
+
+  static QVector<ContrastPair> contrastPairs (Id);
   static Id activeId ();
   static bool darkChrome ();
   static bool usesFusionStyling ();
-  static double contrastRatio (QColor const&, QColor const&);
+  static State idleAutoButtonState ();
+  static StateColors colors (State);
+  static StateColors colors (State, Id);
+  static void setState (QWidget *, State);
+  static void setMode (QWidget *, QString const& mode);
   explicit Theme (QApplication&);
   bool hasExternalStyleSheet () const {return !external_sheet_.isEmpty ();}
   void apply (Id, QFont const&);

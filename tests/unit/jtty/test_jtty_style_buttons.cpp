@@ -100,7 +100,7 @@ private slots:
     for (auto const& b : buttons) {
       QCOMPARE (b.props.value (QStringLiteral ("checkable")), QStringLiteral ("true"));
       QCOMPARE (b.props.value (QStringLiteral ("focusPolicy")), QStringLiteral ("Qt::NoFocus"));
-      QVERIFY (b.props.value (QStringLiteral ("styleSheet")).contains (QStringLiteral (":checked")));
+      QVERIFY (b.props.value (QStringLiteral ("styleSheet")).isEmpty ());
       QVERIFY (!b.props.value (QStringLiteral ("toolTip")).isEmpty ());
       QCOMPARE (b.layout, QStringLiteral ("horizontalLayout_jttyStyle"));
     }

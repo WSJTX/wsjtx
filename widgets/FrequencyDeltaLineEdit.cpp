@@ -2,17 +2,17 @@
 
 #include <limits>
 
-#include <QColor>
 #include <QDoubleValidator>
 #include <QString>
 #include <QLocale>
+
+#include "Theme.hpp"
 
 #include "moc_FrequencyDeltaLineEdit.cpp"
 
 namespace
 {
   double constexpr MHz_factor {1.e6};
-  QColor const invalid_text_color {180, 0, 0};
 
   class MHzValidator
     : public QDoubleValidator
@@ -42,7 +42,6 @@ namespace
 
 FrequencyDeltaLineEdit::FrequencyDeltaLineEdit (QWidget * parent)
   : QLineEdit (parent)
-  , default_palette_ {palette ()}
 {
   setValidator (new MHzValidator {static_cast<double>(std::numeric_limits<FrequencyDelta>::min ()) / MHz_factor,
         static_cast<double>(std::numeric_limits<FrequencyDelta>::max ()) / MHz_factor, this});
@@ -73,15 +72,14 @@ void FrequencyDeltaLineEdit::frequency_delta (FrequencyDelta d)
 
 void FrequencyDeltaLineEdit::update_input_feedback ()
 {
-  auto palette = default_palette_;
-  if (hasAcceptableInput ())
+  auto const acceptable = hasAcceptableInput ();
+  if (acceptable)
     {
       setToolTip (tr ("Frequency offset in MHz"));
     }
   else
     {
-      palette.setColor (QPalette::Text, invalid_text_color);
       setToolTip (tr ("Enter a frequency offset in MHz."));
     }
-  setPalette (palette);
+  Theme::setState (this, acceptable ? Theme::State::Normal : Theme::State::InvalidInput);
 }

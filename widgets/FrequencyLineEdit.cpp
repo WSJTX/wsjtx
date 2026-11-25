@@ -2,10 +2,11 @@
 
 #include <limits>
 
-#include <QColor>
 #include <QDoubleValidator>
 #include <QString>
 #include <QLocale>
+
+#include "Theme.hpp"
 
 #include "moc_FrequencyLineEdit.cpp"
 
@@ -13,7 +14,6 @@ namespace
 {
   double constexpr MHz_factor {1.e6};
   double constexpr minimum_frequency_MHz {1. / MHz_factor};
-  QColor const invalid_text_color {180, 0, 0};
 
   class MHzValidator
     : public QDoubleValidator
@@ -43,7 +43,6 @@ namespace
 
 FrequencyLineEdit::FrequencyLineEdit (QWidget * parent)
   : QLineEdit (parent)
-  , default_palette_ {palette ()}
 {
   setValidator (new MHzValidator {minimum_frequency_MHz, static_cast<double>(std::numeric_limits<Radio::Frequency>::max ()) / MHz_factor, this});
   setPlaceholderText (tr ("Frequency in MHz"));
@@ -73,15 +72,14 @@ void FrequencyLineEdit::frequency (Frequency f)
 
 void FrequencyLineEdit::update_input_feedback ()
 {
-  auto palette = default_palette_;
-  if (hasAcceptableInput ())
+  auto const acceptable = hasAcceptableInput ();
+  if (acceptable)
     {
       setToolTip (tr ("Frequency in MHz"));
     }
   else
     {
-      palette.setColor (QPalette::Text, invalid_text_color);
       setToolTip (tr ("Enter a positive frequency in MHz."));
     }
-  setPalette (palette);
+  Theme::setState (this, acceptable ? Theme::State::Normal : Theme::State::InvalidInput);
 }
