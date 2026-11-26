@@ -5163,6 +5163,8 @@ void MainWindow::on_actionHeard_by_triggered(bool checked)
     m_heardByWindow.reset (new HeardByWindow {m_settings, m_config.decoded_text_font (),
                                               context, band_of, distance_to_grid (), bearing_to_grid ()});
     m_heardByWindow->set_user_agent (http_user_agent ().toUtf8 ());
+    if (!m_liveCqShare) m_liveCqShare = new LiveCQSpotsShare {this};
+    m_heardByWindow->livecq ()->set_share (m_liveCqShare);
     connect (this, &MainWindow::finished, m_heardByWindow.data (), &HeardByWindow::close);
     // the View menu item follows the window, also when it is closed with its own X
     connect (m_heardByWindow.data (), &HeardByWindow::visibility_changed, this, [this] (bool shown) {
@@ -5197,12 +5199,15 @@ void MainWindow::on_actionLiveCQView_triggered(bool checked)
     m_liveCQViewWindow.reset (new LiveCQViewWindow {m_settings, m_config.decoded_text_font (),
                                                     context, band_of, distance_to_grid (), bearing_to_grid ()});
     m_liveCQViewWindow->set_user_agent (http_user_agent ().toUtf8 ());
+    if (!m_liveCqShare) m_liveCqShare = new LiveCQSpotsShare {this};
+    m_liveCQViewWindow->livecq ()->set_share (m_liveCqShare);
     // Wanted: not worked on the band (log and history files), on the days chosen in Active Stations
     // (as its Q65 list does; with no band nothing counts as worked)
     m_liveCQViewWindow->set_wanted ([this, cache = std::make_shared<std::pair<QElapsedTimer, QSet<QDate>>> ()]
                                     (QString const& call, QString const& band) {
       // Active Stations' own choice, also before that window has been opened in this run.
-      // This is asked for every group of spots once a second, so the days are read at most every 2 s.
+      // Asked once for each sender and band at every rebuild of the list, so the days are read
+      // at most every 2 s.
       auto & days = cache->second;
       if (!cache->first.isValid () || cache->first.elapsed () > 2000) {
         cache->first.start ();

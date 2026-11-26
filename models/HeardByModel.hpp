@@ -148,7 +148,9 @@ public:
   // call: a spot is dated at its period's start.  Spots a source choice hid are cleared too if
   // they are no newer than the cutoffs, the others stay held.  A spot not cleared is matched
   // before a cleared one that also fits.
-  void clear_through_newest ();
+  // With every_sender every row held is cleared and sets the cutoffs, whatever the sender, mode
+  // and band filters list.
+  void clear_through_newest (bool every_sender = false);
   // True if the report would not be listed: dated within the cutoff and not the other half of
   // a spot that came after Clear, or the other half of a cleared spot (the decision add_report makes).
   bool ignored_since_clear (HeardByReport const&) const;

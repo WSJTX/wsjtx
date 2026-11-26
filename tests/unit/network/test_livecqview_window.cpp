@@ -1,7 +1,10 @@
 // Tests for LiveCQViewWindow: nothing is asked until it is shown, LiveCQ is asked for the
-// band in use only, and nothing of another band is kept.
+// band in use only, nothing of another band is kept, a changed call or Only my call keeps the
+// spots held, and Clear empties the list.
 #include <QCheckBox>
 #include <QDateTime>
+#include <QLabel>
+#include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTableView>
@@ -100,6 +103,7 @@ private Q_SLOTS:
     W w {&settings, QFont {}, [] {return context;}, band_of, [] (QString const&) {return -1.0;}};
     W::Timing timing;
     timing.livecq_min_gap_ms = 0;
+    timing.wanted_recheck_ms = 0;
     w.set_timing (timing);
     QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
     bool wanted = true;
@@ -382,6 +386,221 @@ private Q_SLOTS:
     QVERIFY (w.isMinimized ());
     QTRY_VERIFY_WITH_TIMEOUT (livecq.requests ().size () > asked, 5000);   // the once-a-second timer still asks
     QCOMPARE (visibility.count (), 1);
+    w.close ();
+  }
+
+  // With every station's spots listed, the question does not name our call: a changed call keeps
+  // the spots and the schedule (a spot that has left the newest 200 would not come back) and only
+  // the rows that use our call are worked out again.  Our call's own question starts again.
+  void a_changed_call_keeps_the_spots_when_only_my_call_is_off ()
+  {
+    LiveCQFakeServer livecq {reply ()};
+    livecq.set_call_body (own_reply ());
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    auto ctx = context;
+    // to the receiver (FN12XX) 50 km, to the sender (FN04) 20 km
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of,
+         [] (QString const& grid) {return grid.startsWith ("FN12") ? 50.0 : 20.0;}};
+    W::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    w.set_timing (timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.set_only_my_call (false);
+    QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
+    w.show ();
+    QTRY_COMPARE (got.count (), 1);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 2);
+    auto const distance_of = [&w] (QString const& sender) {
+        for (int i = 0; i < w.model ()->rowCount (); ++i)
+          if (w.model ()->visible (i).sender == sender) return w.model ()->visible (i).distance;
+        return -2.0;
+      };
+    QCOMPARE (distance_of ("K1ABC"), 50.0);                        // our call: to the receiver
+    QCOMPARE (distance_of ("VE3WY"), 20.0);
+    auto const asked = livecq.requests ().size ();
+
+    ctx.call = "W3SZ";
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 2);                         // kept
+    QVERIFY (!w.livecq ()->busy ());                               // nothing dropped, nothing asked again
+    QCOMPARE (distance_of ("K1ABC"), 20.0);                        // no longer ours: to the sender
+    QCOMPARE (distance_of ("VE3WY"), 20.0);
+
+    // and a call that is not a callsign does not stop a question that does not name it
+    ctx.call = "W3SZ+";
+    auto every = timing;
+    every.livecq_every_ms = 0;
+    w.set_timing (every);
+    w.tick ();
+    QVERIFY (w.livecq ()->busy ());
+    QTRY_VERIFY (!w.livecq ()->busy ());
+    QCOMPARE (w.model ()->rowCount (), 2);
+    QVERIFY (livecq.requests ().size () > asked);                  // asked: the call plays no part
+    ctx.call.clear ();                                             // nor does having none
+    auto const before_empty = livecq.requests ().size ();
+    w.tick ();
+    QTRY_VERIFY (livecq.requests ().size () > before_empty);
+    QTRY_VERIFY (!w.livecq ()->busy ());
+    QCOMPARE (w.model ()->rowCount (), 2);
+    QVERIFY (w.status_text ().startsWith ("2 spots on 2m"));
+
+    // our call's own question: a changed call starts again, and asks at once for the new call
+    ctx.call = "K1ABC";
+    auto const replies_before = got.count ();
+    w.set_only_my_call (true);
+    QTRY_VERIFY (got.count () > replies_before);                   // the reply to our call's question
+    QTRY_VERIFY (!w.livecq ()->busy ());
+    ctx.call = "W3SZ";
+    w.tick ();
+    QCOMPARE (w.model ()->all_groups (), 0);
+    QVERIFY (w.livecq ()->busy ());
+    QTRY_VERIFY (!w.livecq ()->busy ());
+    QVERIFY (livecq.request ().contains ("callsignName=W3SZ"));
+    w.close ();
+  }
+
+  // Clear empties the list, and LiveCQ's last hour does not bring the same spots back; another band starts afresh.
+  void clear_empties_the_list_and_the_same_spots_do_not_come_back ()
+  {
+    LiveCQFakeServer livecq {reply ()};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    auto ctx = context;
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    timing.livecq_every_ms = 0;
+    w.set_timing (timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.set_only_my_call (false);
+    QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
+    w.show ();
+    QTRY_VERIFY (got.count () >= 1);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 2);
+    auto * clear = w.findChild<QPushButton *> ("clear");
+    QVERIFY (clear);
+    clear->click ();
+    QCOMPARE (w.model ()->rowCount (), 0);
+    auto const replies = got.count ();
+    w.tick ();                                                     // asked again (every_ms 0)
+    QTRY_VERIFY (got.count () > replies);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 0);                         // the same spots stay away
+    QVERIFY (w.model ()->cleared ());
+
+    ctx.band = "70cm";                                             // another band, and back: afresh
+    ctx.dial_hz = 432065000;
+    w.tick ();
+    QVERIFY (!w.model ()->cleared ());
+    ctx.band = "2m";
+    ctx.dial_hz = 144120000;
+    w.tick ();
+    auto const before = got.count ();
+    QTRY_VERIFY (got.count () > before);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 2);
+    w.close ();
+  }
+
+  // Clear applies to every station's held spots: unchecking Only my call after it brings none of
+  // them back, and the reply count says that spots up to Clear are not counted.
+  void clear_empties_every_stations_held_spots ()
+  {
+    LiveCQFakeServer livecq {reply ()};
+    livecq.set_call_body (own_reply ());
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    auto ctx = context;
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    timing.livecq_every_ms = 0;
+    w.set_timing (timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
+    w.show ();
+    QTRY_VERIFY (got.count () >= 1);
+    w.set_only_my_call (false);                                    // every station's spots are held too
+    QTRY_VERIFY (w.model ()->all_groups () == 2);
+    w.set_only_my_call (true);
+    QCOMPARE (w.model ()->rowCount (), 1);                         // listed: our call's
+    w.findChild<QPushButton *> ("clear")->click ();
+    w.set_only_my_call (false);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 0);                         // VE3WY's held spot did not come back
+    auto const replies = got.count ();
+    w.tick ();
+    QTRY_VERIFY (got.count () > replies);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 0);                         // nor does the next reply bring it
+    auto const reply_text = [&w] {
+      for (auto * l : w.findChildren<QLabel *> ())
+        if (l->text ().startsWith ("LiveCQ:")) return l->text ();
+      return QString {};
+    };
+    QVERIFY2 (reply_text ().contains ("up to Clear"), qPrintable (reply_text ()));
+    w.findChild<QPushButton *> ("clear")->click ();
+    QVERIFY (reply_text ().isEmpty ());                            // the count of a list that is gone
+    w.close ();
+  }
+
+  // With no call, Only my call lists nothing: every station's spots held are not ours.
+  void an_empty_call_lists_nothing_when_only_my_call_is_checked ()
+  {
+    LiveCQFakeServer livecq {reply ()};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    auto ctx = context;
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    w.set_timing (timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.set_only_my_call (false);
+    QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
+    w.show ();
+    QTRY_COMPARE (got.count (), 1);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 2);
+    ctx.call.clear ();
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 2);                         // every station's list does not need a call
+    w.set_only_my_call (true);
+    QCOMPARE (w.model ()->rowCount (), 0);
+    w.close ();
+  }
+
+  // A changed call with Only my call off does not drop the reply still on its way.
+  void a_changed_call_keeps_the_reply_in_flight_when_only_my_call_is_off ()
+  {
+    LiveCQFakeServer livecq {reply ()};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    auto ctx = context;
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    w.set_timing (timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.set_only_my_call (false);
+    QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
+    w.show ();
+    QVERIFY (w.livecq ()->busy ());
+    ctx.call = "W3SZ";
+    w.tick ();
+    QVERIFY (w.livecq ()->busy ());                                // not dropped
+    QTRY_COMPARE (got.count (), 1);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 2);
+    QCOMPARE (livecq.requests ().size (), 1);
     w.close ();
   }
 };

@@ -1115,6 +1115,7 @@ private:
   bool azimuth_and_km (QString const& grid, int& az, int& km) const;
   std::function<double (QString const&)> distance_to_grid () const;
   std::function<double (QString const&)> bearing_to_grid () const;
+  LiveCQSpotsShare * m_liveCqShare {nullptr};   // Heard by and LiveCQView ask LiveCQ once for the same question
   QScopedPointer<HeardByWindow> m_heardByWindow;
   QScopedPointer<LiveCQViewWindow> m_liveCQViewWindow;
   QScopedPointer<FoxLogWindow> m_foxLogWindow;

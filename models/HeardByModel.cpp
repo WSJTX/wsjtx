@@ -4,6 +4,7 @@
 #include <limits>
 #include <vector>
 #include <QDateTime>
+#include <QHash>
 #include <QRegularExpression>
 #include <QStringList>
 
@@ -388,10 +389,18 @@ void HeardByModel::refresh (qint64 now_secs)
     quint64 frequency;
   };
   std::vector<Candidate> candidates;
+  // the same sender on the same band comes in many groups (receivers, modes): asked once
+  QHash<QString, bool> wanted_answers;
+  auto const wanted = [this, &wanted_answers] (Row const& r) {
+      if (!wanted_ || r.sender.isEmpty ()) return true;
+      auto const key = r.sender + '|' + r.band;
+      auto it = wanted_answers.find (key);
+      if (it == wanted_answers.end ()) it = wanted_answers.insert (key, wanted_ (r.sender, r.band));
+      return it.value ();
+    };
   for (auto const& r : qAsConst (groups_))
     {
-      if (!row_listed (r)) continue;
-      if (wanted_ && !r.sender.isEmpty () && !wanted_ (r.sender, r.band)) continue;
+      if (!row_listed (r) || !wanted (r)) continue;
       for (auto const& s : r.spots)
         {
           if (!spot_allowed (s) || s.cleared) continue;
@@ -477,14 +486,14 @@ void HeardByModel::clear ()
   drop_all ();
 }
 
-void HeardByModel::clear_through_newest ()
+void HeardByModel::clear_through_newest (bool every_sender)
 {
   // a spot dated ahead (a clock that is fast) is cleared but sets no cutoff: it would hide the
   // real spots that follow
   auto const cap = now_ ? now_ : QDateTime::currentSecsSinceEpoch ();
   for (auto & row : groups_)
     {
-      if (!row_listed (row)) continue;
+      if (!every_sender && !row_listed (row)) continue;
       for (auto & s : row.spots)
         {
           s.before_clear = true;
@@ -502,7 +511,7 @@ void HeardByModel::clear_through_newest ()
   // spots a source choice hid that are no newer than the cutoffs would come back with the source
   for (auto & row : groups_)
     {
-      if (!row_listed (row)) continue;
+      if (!every_sender && !row_listed (row)) continue;
       for (auto & s : row.spots)
         if ((!s.psk_when || s.psk_when <= psk_ignore_through_) && (!s.livecq_when || s.livecq_when <= livecq_ignore_through_))
           s.cleared = true;

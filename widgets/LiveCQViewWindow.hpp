@@ -14,6 +14,7 @@ class QCheckBox;
 class QFont;
 class QHBoxLayout;
 class QLabel;
+class QPushButton;
 class QSettings;
 class QTableView;
 
@@ -42,6 +43,7 @@ public:
   {
     int livecq_every_ms {60 * 1000};        // between two requests to LiveCQ
     int livecq_min_gap_ms {5 * 1000};       // a changed question (band or choice) asks again, but not sooner
+    int wanted_recheck_ms {5 * 1000};       // Only wanted is judged again (the log may have changed) this often
     int width_limit {0};                    // the widest the window is made again (0: the screen's)
   };
 
@@ -108,6 +110,7 @@ private:
   QCheckBox * my_call_box_;
   QCheckBox * wanted_box_;
   QLabel * livecq_status_;
+  QPushButton * clear_button_;
   HeardByModel::Wanted wanted_;
   bool only_my_call_ {true};
   bool only_wanted_ {false};
@@ -119,6 +122,8 @@ private:
   QString held_band_;           // the band of the spots held
   qint64 livecq_asked_ms_ {-1};
   QString livecq_text_;
+  QString livecq_count_text_;   // the last "n spots in the reply" text
+  qint64 wanted_checked_ms_ {0};
   QTimer timer_;
   Context last_;
   QElapsedTimer clock_;

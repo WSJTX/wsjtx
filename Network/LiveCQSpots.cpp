@@ -125,6 +125,37 @@ bool LiveCQSpots::parse (QByteArray const& reply, QList<HeardByReport>& out)
 void LiveCQSpots::fetch (Query const& q)
 {
   abort ();
+  query_ = q;
+  if (share_)
+    {
+      key_ = url_for (endpoint_, q).toString ();
+      auto const r = share_->replies_.constFind (key_);
+      if (r != share_->replies_.constEnd () && r->age.elapsed () < share_->fresh_ms_)
+        {
+          // the server was asked this a moment ago; the reply comes after this call returns, as a new one would
+          auto const id = delivery_ = ++delivery_serial_;
+          auto const list = r->spots;
+          QMetaObject::invokeMethod (this, [this, id, list] {
+              if (delivery_ != id) return;
+              delivery_ = 0;
+              Q_EMIT spots (list);
+            }, Qt::QueuedConnection);
+          return;
+        }
+      auto const lead = share_->asking_.value (key_);
+      if (lead && lead != this)
+        {
+          lead->followers_ << this;
+          leader_ = lead;
+          return;
+        }
+      share_->asking_[key_] = this;
+    }
+  send (q);
+}
+
+void LiveCQSpots::send (Query const& q)
+{
   QNetworkRequest request {url_for (endpoint_, q)};
   request.setAttribute (QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
   if (!user_agent_.isEmpty ()) request.setRawHeader ("User-Agent", user_agent_);
@@ -142,14 +173,37 @@ void LiveCQSpots::fetch (Query const& q)
 
 void LiveCQSpots::abort ()
 {
-  if (reply_)
+  delivery_ = 0;
+  if (leader_)
     {
-      auto * reply = reply_.data ();
-      reply_.clear ();
-      disconnect (reply, nullptr, this, nullptr);
-      reply->abort ();
-      reply->deleteLater ();
+      leader_->followers_.removeAll (this);
+      leader_.clear ();
     }
+  if (!reply_) return;
+  auto * reply = reply_.data ();
+  reply_.clear ();
+  disconnect (reply, nullptr, this, nullptr);
+  reply->abort ();
+  reply->deleteLater ();
+  // whoever waited for this reply is still owed one: the first of them asks for all
+  if (share_ && share_->asking_.value (key_) == this) share_->asking_.remove (key_);
+  QPointer<LiveCQSpots> next;
+  while (!next && !followers_.isEmpty ()) next = followers_.takeFirst ();
+  if (next)
+    {
+      auto const rest = followers_;
+      followers_.clear ();
+      next->leader_.clear ();
+      for (auto const& f : rest)
+        if (f)
+          {
+            f->leader_ = next;
+            next->followers_ << f;
+          }
+      if (share_) share_->asking_[key_] = next;
+      next->send (next->query_);
+    }
+  followers_.clear ();
 }
 
 void LiveCQSpots::handle_reply (QNetworkReply * reply)
@@ -160,19 +214,49 @@ void LiveCQSpots::handle_reply (QNetworkReply * reply)
   auto const status = reply->attribute (QNetworkRequest::HttpStatusCodeAttribute).toInt ();
   if (status && (status < 200 || status >= 300))
     {
-      Q_EMIT failed (tr ("LiveCQ: HTTP %1").arg (status));
+      answer ({}, tr ("LiveCQ: HTTP %1").arg (status));
       return;
     }
   if (reply->error () != QNetworkReply::NoError)
     {
-      Q_EMIT failed (tr ("LiveCQ: %1").arg (reply->errorString ()));
+      answer ({}, tr ("LiveCQ: %1").arg (reply->errorString ()));
       return;
     }
   QList<HeardByReport> list;
   if (!parse (reply->readAll (), list))
     {
-      Q_EMIT failed (tr ("LiveCQ: unexpected reply"));
+      answer ({}, tr ("LiveCQ: unexpected reply"));
       return;
     }
-  Q_EMIT spots (list);
+  answer (list, {});
+}
+
+// Our own question first, then the ones that waited for this reply.
+void LiveCQSpots::answer (QList<HeardByReport> const& list, QString const& failure)
+{
+  auto const followers = followers_;
+  followers_.clear ();
+  if (share_)
+    {
+      if (share_->asking_.value (key_) == this) share_->asking_.remove (key_);
+      if (failure.isEmpty ())
+        {
+          for (auto it = share_->replies_.begin (); it != share_->replies_.end ();)
+            {
+              if (it->age.elapsed () >= share_->fresh_ms_) it = share_->replies_.erase (it);
+              else ++it;
+            }
+          auto & r = share_->replies_[key_];
+          r.age.start ();
+          r.spots = list;
+        }
+    }
+  for (auto const& f : followers)
+    if (f) f->leader_.clear ();
+  auto const deliver = [&] (LiveCQSpots * to) {
+      if (failure.isEmpty ()) Q_EMIT to->spots (list); else Q_EMIT to->failed (failure);
+    };
+  deliver (this);
+  for (auto const& f : followers)
+    if (f) deliver (f.data ());
 }

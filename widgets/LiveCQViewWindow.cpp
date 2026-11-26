@@ -8,6 +8,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include <QScreen>
@@ -49,6 +50,7 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   , my_call_box_ {new QCheckBox {tr ("Only my call")}}
   , wanted_box_ {new QCheckBox {tr ("Only wanted")}}
   , livecq_status_ {new QLabel}
+  , clear_button_ {new QPushButton {tr ("Clear")}}
 {
   clock_.start ();
   setWindowTitle (QApplication::applicationName () + " - " + tr ("LiveCQView"));
@@ -95,10 +97,26 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   second->addWidget (my_call_box_);
   second->addWidget (wanted_box_);
   second->addStretch (1);
+  clear_button_->setObjectName ("clear");
+  clear_button_->setMinimumWidth (1);             // may be squeezed, like the other controls
+  clear_button_->setToolTip (tr ("Empty the list.  Spots dated no later than the newest one held "
+                                 "(of any station) are ignored from here on, until the band changes, or "
+                                 "the call does with \"Only my call\" checked, or WSJT-X restarts, so that "
+                                 "the same spots do not come back.  Reports that arrive late for spots "
+                                 "dated up to that time are lost too."));
+  connect (clear_button_, &QPushButton::clicked, this, [this] {
+      model_.tick ();                             // brings the clock up to date: a spot dated ahead is judged by it
+      model_.clear_through_newest (true);         // every station's held spots, whichever are listed
+      if (livecq_text_ == livecq_count_text_) livecq_text_.clear ();      // the count of a list that is gone
+      update_status ();
+    });
+  auto * bottom = new QHBoxLayout;
+  bottom->addWidget (clear_button_);
+  bottom->addWidget (status_, 1);
   auto * layout = new QVBoxLayout {this};
   layout->addLayout (second);
   layout->addWidget (table_);
-  layout->addWidget (status_);
+  layout->addLayout (bottom);
   layout->addWidget (livecq_status_);
   layout->addWidget (credit_);
 
@@ -117,13 +135,16 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
         {
           // only the band in use is kept (a reply may hold spots of other bands; a change of band
           // clears the list and drops the request still waiting)
-          if (last_.band.isEmpty () || band_of_ (r.frequency) != last_.band) continue;
+          if (last_.band.isEmpty () || band_of_ (r.frequency) != last_.band || model_.ignored_since_clear (r)) continue;
           model_.add_report (r);
           ++kept;
         }
-      livecq_text_ = 1 == kept ? tr ("LiveCQ: 1 spot of this band in the reply of %1 UTC").arg (utc_now_hhmm ())
-                               : tr ("LiveCQ: %1 spots of this band in the reply of %2 UTC").arg (kept).arg (utc_now_hhmm ());
-      model_.refresh ();
+      auto const since = model_.cleared () ? tr (" (spots up to Clear not counted)") : QString {};
+      livecq_text_ = 1 == kept ? tr ("LiveCQ: 1 spot of this band in the reply of %1 UTC%2").arg (utc_now_hhmm (), since)
+                               : tr ("LiveCQ: %1 spots of this band in the reply of %2 UTC%3")
+                                 .arg (kept).arg (utc_now_hhmm (), since);
+      livecq_count_text_ = livecq_text_;
+      model_.tick ();                             // rebuilds, as spots were added
       update_status ();
     });
   connect (&livecq_, &LiveCQSpots::failed, this, [this] (QString const& why) {
@@ -189,7 +210,8 @@ void LiveCQViewWindow::set_only_wanted (bool on)
 void LiveCQViewWindow::apply_choices ()
 {
   model_.set_my_call (last_.call);
-  model_.set_only_sender (only_my_call_ ? last_.call : QString {});
+  // with no call to ask for nothing matches, whereas an empty filter would list every sender
+  model_.set_only_sender (!only_my_call_ ? QString {} : last_.call.trimmed ().isEmpty () ? QString {"?"} : last_.call);
   // the band in use; with none (the rig is outside every band) nothing matches, whereas an
   // empty filter would list every band
   model_.set_filter ({}, last_.band.isEmpty () ? QString {"?"} : last_.band);
@@ -315,12 +337,16 @@ void LiveCQViewWindow::tick ()
   // a moment outside every band does not clear the list; another band does
   auto const band_changed = !c.band.isEmpty () && c.band != held_band_;
   last_ = c;
-  if (call_changed || band_changed) held_band_ = c.band;
-  if (call_changed || band_changed)
+  auto const own_call_changed = call_changed && only_my_call_;
+  if (own_call_changed || band_changed) held_band_ = c.band;
+  // The question of every station's spots does not name our call: when only the call changes
+  // the spots held and the schedule stand (a spot that has left LiveCQ's newest 200 would not
+  // come back), and only the rows that use our call (distance and bearing to the receiver) change.
+  if (own_call_changed || band_changed)
     {
       livecq_.abort ();                           // a reply for the old call or band must not arrive
       livecq_key_.clear ();
-      if (call_changed) livecq_asked_ms_ = -1;
+      if (own_call_changed) livecq_asked_ms_ = -1;
       model_.clear ();                            // the list starts again
       livecq_text_.clear ();
     }
@@ -329,11 +355,18 @@ void LiveCQViewWindow::tick ()
   in_use_->setText (tr ("%1 on %2")
                     .arg (c.mode.isEmpty () ? tr ("no mode") : c.mode,
                           c.band.isEmpty () ? tr ("no band") : c.band));
-  model_.refresh ();
-  fit_width ();
-  if (isVisible () && !c.call.trimmed ().isEmpty ())
+  model_.tick ();                                 // rebuilds only when spots came, changed or expired
+  // Only wanted depends on the log and history files and the days of Active Stations, which
+  // tell the model nothing: asked again now and then, and only while it applies.
+  if (wanted_applied_ && clock_.elapsed () - wanted_checked_ms_ >= timing_.wanted_recheck_ms)
     {
-      if (!valid_call (c.call))
+      wanted_checked_ms_ = clock_.elapsed ();
+      model_.refresh ();
+    }
+  fit_width ();
+  if (isVisible () && (!only_my_call_ || !c.call.trimmed ().isEmpty ()))
+    {
+      if (only_my_call_ && !valid_call (c.call))
         {
           livecq_.abort ();                       // nothing is sent for a call that is not one
           livecq_key_.clear ();
@@ -388,7 +421,7 @@ QString LiveCQViewWindow::in_use_text () const
 void LiveCQViewWindow::update_status ()
 {
   QString text;
-  if (last_.call.trimmed ().isEmpty ())
+  if (only_my_call_ && last_.call.trimmed ().isEmpty ())
     {
       text = tr ("Set your call in Settings");
     }

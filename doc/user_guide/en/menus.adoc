@@ -183,7 +183,20 @@ reply to the new question adds the rest. LiveCQ gives at most 200
 spots in each reply and the window lists the newest 200; a minimized
 window still counts as shown. LiveCQ is not asked while _WSJT-X_ is on a
 frequency outside every band, or on a band it does not serve (4 m, for
-example).
+example). When *Heard by* and LiveCQView ask LiveCQ the same question within
+10 seconds of each other (LiveCQView with *Only my call* checked), it is asked
+once and both windows use the reply. *Clear*, at the left of the line under the
+list, empties the list for a fresh start, as in *Heard by*: spots dated no
+later than the newest one held (of any station) are then ignored until you
+change band, change callsign with *Only my call* checked, or restart
+_WSJT-X_. Reports that reach LiveCQ late for spots dated up to that time are
+lost too.
+
+A spot is not a reason to call. It says that another station heard the
+sender, not that you can, and calling a station you have not copied
+(blind calling) is bad practice. A spot is useful as an alert: set the dial
+and *Rx* so that you receive on the spot's frequency, enter the call as
+*DX Call* and listen for it with AP decoding enabled.
 
 .SWL Mode
 

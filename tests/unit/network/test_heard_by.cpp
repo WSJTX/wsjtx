@@ -912,6 +912,7 @@ private Q_SLOTS:
       });
     QCOMPARE (m.rowCount (), 3);                                                 // VE3WY twice and the one with no sender
     QVERIFY (asked.contains ("K1ABC@2m"));
+    QCOMPARE (asked.count ("VE3WY@2m"), 1);                                      // two groups, one question
     m.set_only_wanted ({});
     QCOMPARE (m.rowCount (), 4);
     // band filter: another band is hidden
