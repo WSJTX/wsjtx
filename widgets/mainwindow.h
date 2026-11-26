@@ -626,6 +626,7 @@ private slots:
   void on_actionErase_list_of_Q65_callers_triggered();
   void on_actionExport_Cabrillo_log_triggered();
   void on_actionExport_EME_Cabrillo_log_triggered();
+  void on_actionSun_noise_predictor_triggered();
   bool startTx2();
   void startP1();
   void stopTx();

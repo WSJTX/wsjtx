@@ -155,6 +155,32 @@ void Astro::ensure_visible ()
   move (pos () + QPoint {x, y} - frame.topLeft ());
 }
 
+bool Astro::moon_now (QDateTime const& t, QString const& mygrid, bool use_home_coordinates,
+                      double home_latitude, double home_longitude, QString const& jpleph_file,
+                      double& distance_km, double& elevation_deg)
+{
+  double azsun, elsun, azmoon, elmoon, azmoondx, elmoondx;
+  double ramoon, decmoon, dgrd, poloffset, xnr, techo, width1, width2;
+  int ntsky, ndop, ndop00, ephemeris_result;
+  double const uth {t.time().hour () + t.time().minute () / 60.0
+                    + (t.time().second () + 0.001 * t.time().msec ()) / 3600.0};
+  astrosub (t.date().year (), t.date().month (), t.date().day (), uth,
+            144000000.0,                 // only the Doppler depends on this
+            mygrid.toLatin1 ().data (), "", use_home_coordinates,
+            home_latitude, home_longitude,
+            &azsun, &elsun, &azmoon, &elmoon, &azmoondx, &elmoondx, &ntsky,
+            &ndop, &ndop00, &ramoon, &decmoon, &dgrd, &poloffset, &xnr,
+            false, &techo, &width1, &width2, false,
+            nullptr,                     // don't overwrite azel.dat
+            jpleph_file.toLocal8Bit ().constData (), &ephemeris_result);
+  if (ephemeris_result == ephemeris_invalid_input || ephemeris_result == ephemeris_unavailable
+      || techo <= 0.0)
+    return false;
+  distance_km = techo * 149896.229;     // half the round trip at the speed of light
+  elevation_deg = elmoon;
+  return true;
+}
+
 auto Astro::astroUpdate(QDateTime const& t, QString const& mygrid, QString const& hisgrid,
      bool use_home_coordinates, double home_latitude, double home_longitude, Frequency freq,
      bool bEchoMode, bool bTx, bool bAuto, bool no_tx_QSY, double TR_period) -> Correction

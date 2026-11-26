@@ -79,6 +79,8 @@ set (wsjt_qt_CXXSRCS
   logbook/logbook.cpp
   logbook/AdifQso.cpp
   logbook/EmeCabrillo.cpp
+  logbook/SunNoise.cpp
+  widgets/SunNoiseDialog.cpp
   widgets/DaysCalendar.cpp
   widgets/EmeCabrilloDialog.cpp
   MultiSettings.cpp

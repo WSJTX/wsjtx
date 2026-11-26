@@ -5636,6 +5636,8 @@ QPushButton[state=&quot;ok&quot;] {
     <addaction name="separator"/>
     <addaction name="actionFrequency_calibration"/>
     <addaction name="actionSolve_FreqCal"/>
+    <addaction name="separator"/>
+    <addaction name="actionSun_noise_predictor"/>
    </widget>
    <addaction name="menuFile"/>
    <addaction name="menuConfig"/>
@@ -5971,6 +5973,14 @@ QPushButton[state=&quot;ok&quot;] {
    </property>
    <property name="text">
     <string>FreqCal</string>
+   </property>
+  </action>
+  <action name="actionSun_noise_predictor">
+   <property name="text">
+    <string>Sun and Moon noise predictor ...</string>
+   </property>
+   <property name="toolTip">
+    <string>Predict the cold-sky-to-Sun and cold-sky-to-Moon noise steps in dB, above 1 GHz, from your receiver, dish and the day's solar flux</string>
    </property>
   </action>
   <action name="actionMeasure_reference_spectrum">

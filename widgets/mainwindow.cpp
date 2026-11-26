@@ -139,6 +139,7 @@
 #include "CabrilloLogWindow.hpp"
 #include "ExportCabrillo.h"
 #include "EmeCabrilloDialog.hpp"
+#include "SunNoiseDialog.hpp"
 #include "SettingsGroup.hpp"
 #include "Network/Cloudlog.hpp"
 #include "ui_mainwindow.h"
@@ -11875,6 +11876,22 @@ void MainWindow::on_actionExport_EME_Cabrillo_log_triggered()
   auto const adif = m_config.adif_log_file_path ();
   EmeCabrilloDialog dialog {m_settings, adif, m_config.my_callsign (), m_config.my_grid (), days,
                             QFileInfo {adif}.absolutePath (), this};
+  dialog.exec ();
+}
+
+void MainWindow::on_actionSun_noise_predictor_triggered()
+{
+  // the Moon's distance from this station, as the Astronomical Data window works it out
+  SunNoiseDialog dialog {m_settings, [this] () {
+    SunNoise::MoonNow now;
+    double distance {0.0}, elevation {0.0};
+    if (Astro::moon_now (QDateTime::currentDateTimeUtc (), m_config.my_grid (),
+                         m_config.has_precise_home_coordinates (), m_config.home_latitude (),
+                         m_config.home_longitude (), m_config.data_dir ().absoluteFilePath ("JPLEPH"),
+                         distance, elevation))
+      now = SunNoise::MoonNow {true, distance, elevation};
+    return now;
+  }, this};
   dialog.exec ();
 }
 

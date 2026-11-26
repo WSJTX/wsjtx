@@ -54,6 +54,14 @@ public:
     double techo;
   };
 
+  //! The Moon as seen from the station at time t, from the same ephemeris
+  //! code as the astronomical data (azel.dat is not touched): distance in km
+  //! and elevation in degrees. False if the date or the ephemeris is unusable.
+  static bool moon_now (QDateTime const& t, QString const& mygrid,
+                        bool use_home_coordinates, double home_latitude,
+                        double home_longitude, QString const& jpleph_file,
+                        double& distance_km, double& elevation_deg);
+
   Correction astroUpdate(QDateTime const& t,
                          QString const& mygrid,
                          QString const& hisgrid,
