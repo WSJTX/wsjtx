@@ -91,41 +91,70 @@ image::active_stations_QMAP.png[align="center",width=411]
 [[HEARD_BY]]
 .Heard by
 
-*Heard by* lists the stations that have reported receiving your signal
-on https://pskreporter.info/[PSK Reporter]. Open it from the *View*
-menu; it listens to PSK Reporter's live feed only while the window is
-open, and asks nothing of the service otherwise. Only reports of your
-own callsign (*My Call* in *Settings | General*) are requested. Reports
-reach the feed a few minutes after the signal was heard, so the list
-starts empty and fills as they arrive. It is kept while _WSJT-X_ runs,
-also when you close and reopen the window, and starts again if you
-change your callsign.
+*Heard by* lists spots from https://pskreporter.info/[PSK Reporter] and
+https://w3sz.com/livecq.html[LiveCQ]. Open it from the *View* menu; the
+menu item is checked while the window is open, and unchecks when you
+close the window with its X. PSK Reporter and LiveCQ are asked for spots
+only while the window is shown (a minimized window still counts as shown).
 
-There is one row for each receiver, band and mode, showing the time of
-the latest report (*UTC*, and its age in *Ago*), the receiver's call and
-Maidenhead locator, the *Band* and *MHz* the receiver reports (some
-receivers use a different dial setting from yours), the *Mode*, the
-best *dB* reported, the distance in *km* and true *Brg* (great-circle
-bearing) from your grid, and the number of *Spots*. The line under the
-list says how many stations have heard you and what the feed is doing;
-the line above it shows the mode and band that _WSJT-X_ is using. The
+*Source* chooses LiveCQ, PSK Reporter or both; a spot that both report
+is listed once, with LiveCQ's dB, mode and MHz and the later of
+the two times. The spots are those of your own call (*My Call* in
+*Settings | General*; if it is not a valid callsign nothing is asked), and the list shows only the band that _WSJT-X_ is
+using (the list is empty while _WSJT-X_ is on a frequency outside every band; the band is the one
+_WSJT-X_ reports, so with a transverter or a satellite it can be the IF band). When you change band the list starts again with the spots of the new band; spots of other bands are not kept. By default *Source* is both
+services.
+
+LiveCQ is asked once a minute for the newest spots of your call in the
+last hour, on the band in use, and only while _WSJT-X_ is at
+50 MHz or higher. At most 200 spots come in each reply. LiveCQ receives
+your callsign, the program version and revision, the operating system
+with its version, processor type and kernel version, and sees your IP
+address. PSK Reporter is asked for reports of your own call only. Its
+reports reach its feed a few minutes after the signal was heard, so with
+PSK Reporter alone the list starts empty and fills as they arrive. It is
+kept while _WSJT-X_ runs on the same band, also when you close and reopen the window, and
+starts again if you change your callsign or band. *Clear*, at the left of the line under the
+list, empties the list for a fresh start: spots dated no later than the newest one that
+each service had listed (a service that listed none takes the other's time) are then ignored
+until you change band or callsign or restart _WSJT-X_, so LiveCQ's last hour does not bring
+them back. Reports that are dated up to that time and reach LiveCQ or PSK Reporter's feed
+late are lost too. The window keeps its size and position between runs.
+
+Every spot has a row of its own, newest first, up to the newest 200. A row shows the time of
+the spot (*UTC*, and its age in *Ago*), the receiver's call (*Heard by*) and
+locator (*Rx grid*), the *Band* and *MHz* the receiver reports (some
+receivers use a different dial setting from yours; a spot whose frequency is in another band than the one in use is not kept), the *Mode*, the *dB*,
+the distance in *km* and true *Brg* (great-circle bearing) from your grid
+to the receiver, and the
+service that reported it (*Source*; LiveCQ when both did). With *Source* set to one service
+only the spots that service reported are listed, with its own *dB*,
+*Mode* and *MHz*. Up to 720 spots are kept for each receiver,
+band and mode (Q65-60B and Q65 are one mode), and spots older than six hours are dropped. The line
+under the list says how many spots are shown and what the PSK Reporter
+feed is doing, and a line below it what LiveCQ last delivered or why it is not asked; the line
+above the list shows the mode and band that _WSJT-X_ is using (for example, Q65 on 2m). The
 window can be narrowed until only the first columns show.
 
-The feed is encrypted (TLS, port 1884) by default and the server's
-certificate is checked; if an encrypted connection cannot be made,
-_WSJT-X_ does *not* fall back to a plain one. Unticking *Encrypted
-(TLS)* uses the unencrypted port 1883 instead.
+PSK Reporter's feed is encrypted (TLS, port 1884) by default and the
+server's certificate is checked; if an encrypted connection cannot be
+made, _WSJT-X_ does *not* fall back to a plain one. Unchecking
+*Encrypted (TLS)* uses the unencrypted port 1883 instead.
 
 Occasionally PSK Reporter's feed stops delivering while the connection
 stays up. After five minutes without a report of your own, _WSJT-X_
-looks at the broker's own status and says in red if the feed is silent,
-and then tries a new connection, which may reach the other of the two
-servers behind the public name. If the banner says the feed is
-delivering, nobody has reported you recently.
+looks at the broker's own status and says in red if PSK Reporter's feed
+is silent (LiveCQ spots can still be added to the list meanwhile), and then tries a
+new connection after a random wait of 5 to 60 seconds (dropped if the feed delivers
+again meanwhile, or the connection is lost), which may reach the other of the two
+servers behind the public name. If the banner says PSK Reporter's feed is
+delivering, no spots of your call have come from it lately.
 
-Reports are delivered by https://www.mqtt.pskreporter.info/[mqtt.pskreporter.info],
-run by Tom Fanning M0LTE, from the data of PSK Reporter by Philip
-Gladstone.
+PSK Reporter's reports are delivered by
+https://www.mqtt.pskreporter.info/[mqtt.pskreporter.info], run by Tom
+Fanning M0LTE, from the data of PSK Reporter by Philip Gladstone.
+LiveCQ spots are those posted to https://w3sz.com/livecq.html[LiveCQ]
+by the stations that report there.
 
 .SWL Mode
 

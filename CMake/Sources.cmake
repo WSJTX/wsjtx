@@ -171,6 +171,7 @@ set (wsjtx_CXXSRCS
   Network/PSKReporterConfiguration.cpp
   Network/PSKReporterIPFIX.cpp
   Network/HeardByMqtt.cpp
+  Network/LiveCQSpots.cpp
   models/HeardByModel.cpp
   Audio/WavLoadCoordinator.cpp
   Audio/WavInputLoader.cpp

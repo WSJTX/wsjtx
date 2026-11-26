@@ -4,11 +4,17 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDateTime>
 #include <QFont>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QPushButton>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QResizeEvent>
+#include <QScreen>
 #include <QSettings>
 #include <QStyle>
 #include <QTableView>
@@ -25,6 +31,14 @@ namespace
   }
 }
 
+// Only a callsign goes into the feed's topic: a saved value with a wildcard ("+") would match
+// every sender.
+static bool valid_call (QString const& call)
+{
+  static QRegularExpression const callsign {"^[A-Z0-9]+(/[A-Z0-9]+)*$"};
+  return callsign.match (call.trimmed ().toUpper ()).hasMatch ();
+}
+
 HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
                               ContextProvider context, HeardByModel::BandOf band_of,
                               HeardByModel::DistanceTo distance_to,
@@ -39,13 +53,17 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   , credit_ {new QLabel}
   , in_use_ {new QLabel}
   , tls_box_ {new QCheckBox {tr ("Encrypted (TLS)")}}
+  , source_box_ {new QComboBox}
+  , livecq_status_ {new QLabel}
+  , clear_button_ {new QPushButton {tr ("Clear")}}
 {
   clock_.start ();
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Heard by"));
   banner_->setWordWrap (true);
   banner_->hide ();
   credit_->setText (tr ("Data from <a href=\"https://pskreporter.info/\">PSK Reporter</a> by Philip Gladstone. "
-                        "Live spots from <a href=\"https://www.mqtt.pskreporter.info/\">mqtt.pskreporter.info</a> by Tom Fanning M0LTE."));
+                        "Live spots from <a href=\"https://www.mqtt.pskreporter.info/\">mqtt.pskreporter.info</a> by Tom Fanning M0LTE. "
+                        "Spots from <a href=\"https://w3sz.com/livecq.html\">LiveCQ</a>."));
   credit_->setOpenExternalLinks (true);
   credit_->setWordWrap (true);               // so it can shrink with the window
   model_.set_band_of (std::move (band_of));
@@ -56,35 +74,97 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   table_->setEditTriggers (QAbstractItemView::NoEditTriggers);
   table_->setShowGrid (false);
   table_->verticalHeader ()->hide ();
+  table_->verticalHeader ()->setSectionResizeMode (QHeaderView::Fixed);   // one line a row, see change_font
   table_->horizontalHeader ()->setStretchLastSection (false);
   table_->horizontalHeader ()->setSectionResizeMode (QHeaderView::ResizeToContents);
   connect (table_->horizontalHeader (), &QHeaderView::sectionResized, this, [this] {fit_width (); });
   // The window may be narrowed until only the first columns show (the
   // table then scrolls), so no label sets a minimum width.
   // (a minimum width of 0 would mean "not set"; Ignored really drops the hint)
-  for (auto * label : {in_use_, status_}) label->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
-  in_use_->setAlignment (Qt::AlignRight | Qt::AlignVCenter);
+  status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+  in_use_->setMinimumWidth (1);               // may be squeezed
+  in_use_->setAlignment (Qt::AlignLeft | Qt::AlignVCenter);
   status_->setWordWrap (true);
 
   auto * bottom = new QHBoxLayout;
+  clear_button_->setObjectName ("clear");
+  clear_button_->setMinimumWidth (1);             // may be squeezed, like the other controls
+  clear_button_->setToolTip (tr ("Empty the list. Spots dated no later than the newest one listed from the "
+                                 "same service (a service that listed none takes the other's time) are ignored "
+                                 "from here on, until the band or call changes or WSJT-X restarts, so that the "
+                                 "same spots do not come back. Reports that arrive late for spots dated up to "
+                                 "that time are lost too."));
+  connect (clear_button_, &QPushButton::clicked, this, [this] {
+      model_.tick ();                             // brings the clock up to date: a spot dated ahead is judged by it
+      model_.clear_through_newest ();
+      if (livecq_text_ == livecq_count_text_) livecq_text_.clear ();      // the count of a list that is gone
+      update_status ();
+    });
+  bottom->addWidget (clear_button_);
   bottom->addWidget (status_, 1);
   credit_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
   tls_box_->setToolTip (tr ("Connect to PSK Reporter's feed over TLS (port 1884), checking its certificate. "
                             "If the encrypted connection cannot be made it is NOT replaced by a plain one."));
+  tls_box_->setObjectName ("tls");
+  source_box_->addItem (tr ("LiveCQ + PSK Reporter"), int (Source::Both));
+  source_box_->addItem (tr ("LiveCQ"), int (Source::LiveCq));
+  source_box_->addItem (tr ("PSK Reporter"), int (Source::PskReporter));
+  source_box_->setToolTip (tr ("Where the spots come from. A spot that both report is listed once."));
+  // the window may be narrowed until only the first columns show: these keep
+  // their natural width but may be squeezed (a minimum of 0 would mean "not set")
+  for (QWidget * w : {static_cast<QWidget *> (tls_box_), static_cast<QWidget *> (source_box_)})
+    w->setMinimumWidth (1);
+  livecq_status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
   auto * top = new QHBoxLayout;
+  top_ = top;
   top->addWidget (tls_box_);
-  top->addWidget (in_use_, 1);
+  top->addWidget (new QLabel {tr ("Source:")});
+  top->addWidget (source_box_);
+  top->addStretch (1);
+  auto * second = new QHBoxLayout;             // what the main window uses
+  second_ = second;
+  second->addWidget (in_use_);
+  second->addStretch (1);
   auto * layout = new QVBoxLayout {this};
   layout->addLayout (top);
+  layout->addLayout (second);
   layout->addWidget (banner_);
   layout->addWidget (table_);
   layout->addLayout (bottom);
+  layout->addWidget (livecq_status_);
   layout->addWidget (credit_);
 
   change_font (font);
   read_settings ();
   tls_box_->setChecked (tls_);
   apply_tls ();
+  {
+    QSignalBlocker b1 {source_box_};
+    source_box_->setCurrentIndex (source_box_->findData (int (source_)));
+  }
+  connect (source_box_, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] (int) {
+      set_source (Source (source_box_->currentData ().toInt ()));
+    });
+  connect (&livecq_, &LiveCQSpots::spots, this, [this] (QList<HeardByReport> const& list) {
+      int kept = 0;
+      for (auto const& r : list)
+        {
+          if (!on_band_in_use (r) || model_.ignored_since_clear (r)) continue;    // not counted: not listed
+          model_.add_report (r);
+          ++kept;
+        }
+      auto const since = model_.cleared () ? tr (" (spots up to Clear not counted)") : QString {};
+      livecq_text_ = 1 == kept ? tr ("LiveCQ: 1 spot of this band in the reply of %1 UTC%2").arg (utc_now_hhmm (), since)
+                               : tr ("LiveCQ: %1 spots of this band in the reply of %2 UTC%3")
+                                 .arg (kept).arg (utc_now_hhmm (), since);
+      livecq_count_text_ = livecq_text_;
+      update_status ();
+    });
+  connect (&livecq_, &LiveCQSpots::failed, this, [this] (QString const& why) {
+      livecq_text_ = why;
+      update_status ();
+    });
+  apply_choices ();
   connect (tls_box_, &QCheckBox::toggled, this, [this] (bool on) {
       tls_ = on;
       apply_tls ();
@@ -95,9 +175,12 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
           if (isVisible ()) tick ();
         }
     });
+  reconnect_timer_.setSingleShot (true);
+  connect (&reconnect_timer_, &QTimer::timeout, this, &HeardByWindow::reconnect_if_still_silent);
   connect (&mqtt_, &HeardByMqtt::spot, this, [this] (QJsonObject const& s, bool) {on_spot (s); });
   connect (&mqtt_, &HeardByMqtt::status_changed, this, [this] {
       if (mqtt_.subscribed ()) own_ref_ms_ = clock_.elapsed ();      // a new silence starts now
+      else reconnect_timer_.stop ();             // the connection the verdict was about is gone
       update_status ();
     });
   connect (&mqtt_, &HeardByMqtt::feed_checked, this, &HeardByWindow::feed_checked);
@@ -113,6 +196,7 @@ HeardByWindow::~HeardByWindow ()
 {
   timer_.stop ();
   disconnect (&mqtt_, nullptr, this, nullptr);     // ~HeardByMqtt () still reports "stopped"
+  disconnect (&livecq_, nullptr, this, nullptr);
   table_->horizontalHeader ()->disconnect (this);
   table_->setModel (nullptr);
 }
@@ -137,16 +221,107 @@ void HeardByWindow::stop_feed ()
 {
   mqtt_.stop ();
   feed_ = Feed::Unknown;
+  feed_topic_.clear ();
+  reconnect_timer_.stop ();
+}
+
+// The feed was silent when the reconnection was decided; if it delivers again meanwhile, or
+// the connection is gone, nothing is done.
+void HeardByWindow::reconnect_if_still_silent ()
+{
+  if (Feed::Silent != feed_ || !mqtt_.subscribed ()) return;
+  if (mqtt_.checking ())                      // its answer may be that the feed delivers: wait for it
+    {
+      reconnect_timer_.start (qMax (1000, timing_.reconnect_delay_min_ms));
+      return;
+    }
+  last_reconnect_ms_ = clock_.elapsed ();
+  reconnected_ = true;
+  mqtt_.stop ();                              // started again by the next tick, perhaps on the other server
+}
+
+// One line of text a row.  The style sheet's font is in the table's metrics only once the
+// table is polished, so this is also done when the window is shown.
+void HeardByWindow::fit_row_height ()
+{
+  table_->ensurePolished ();
+  table_->verticalHeader ()->setMinimumSectionSize (1);          // else the size below is raised to the header's own minimum
+  table_->verticalHeader ()->setDefaultSectionSize (table_->fontMetrics ().height () + 2);
+}
+
+void HeardByWindow::set_source (Source s)
+{
+  source_ = s;
+  QSignalBlocker block {source_box_};
+  source_box_->setCurrentIndex (source_box_->findData (int (s)));
+  livecq_text_.clear ();
+  apply_choices ();
+  if (isVisible ()) tick ();
+}
+
+void HeardByWindow::apply_choices ()
+{
+  model_.set_my_call (last_.call);
+  model_.set_only_sender (last_.call);
+  // the list is always the band in use; with none (the rig is outside every band) nothing
+  // matches, whereas an empty filter would list every band
+  model_.set_filter ({}, last_.band.isEmpty () ? QString {"?"} : last_.band);
+  model_.set_sources (uses_psk (), uses_livecq ());
+  // who heard us is what the list is about: the call and grid are always ours
+  table_->setColumnHidden (HeardByModel::Sender, true);
+  table_->setColumnHidden (HeardByModel::SenderGrid, true);
+}
+
+void HeardByWindow::ask_livecq (Context const& c)
+{
+  LiveCQSpots::Query q;
+  // the band in use only; the server has the bands from 50 MHz up, so nothing is asked below
+  // (or when the rig is outside every band: nothing would be kept)
+  q.band_sum = c.dial_hz < 50000000 || c.band.isEmpty () ? 0u : LiveCQSpots::band_sum_for (c.dial_hz);
+  if (!q.band_sum)
+    {
+      livecq_.abort ();
+      livecq_key_.clear ();                       // asked again when a band with spots comes back
+      livecq_text_ = c.dial_hz < 50000000 ? tr ("LiveCQ has spots on 50 MHz and up only")
+                                          : c.band.isEmpty () ? tr ("No band in use")
+                                                              : tr ("LiveCQ does not serve this band");
+      return;
+    }
+  q.callsign = c.call;
+  auto const key = QString {"%1|%2"}.arg (q.band_sum).arg (q.callsign);
+  auto const t = clock_.elapsed ();
+  bool const changed = key != livecq_key_;
+  bool const due = livecq_asked_ms_ < 0 || t - livecq_asked_ms_ >= timing_.livecq_every_ms
+    || (changed && t - livecq_asked_ms_ >= timing_.livecq_min_gap_ms);
+  if (changed && !due && livecq_.busy ())
+    {
+      livecq_.abort ();                               // the old question is no longer wanted
+      livecq_key_.clear ();                           // so going back to it asks again
+    }
+  if (!due) return;
+  // a request still waiting after two intervals is stuck: ask again
+  if (livecq_.busy () && !changed && t - livecq_asked_ms_ < 2 * timing_.livecq_every_ms) return;
+  livecq_key_ = key;
+  livecq_asked_ms_ = t;
+  livecq_.fetch (q);
+}
+
+// Only the band in use is kept; with none (the rig is outside every band) nothing is.
+bool HeardByWindow::on_band_in_use (HeardByReport const& r) const
+{
+  return !last_.band.isEmpty () && band_of_ (r.frequency) == last_.band;
 }
 
 void HeardByWindow::on_spot (QJsonObject const& spot)
 {
-  model_.add_report (HeardByMqtt::report (spot));
+  auto const report = HeardByMqtt::report (spot);
+  if (on_band_in_use (report)) model_.add_report (report);
   own_ref_ms_ = clock_.elapsed ();
   feed_ = Feed::Alive;
   reconnected_ = false;
   feed_checked_ = utc_now_hhmm ();
   mqtt_.cancel_check ();                        // a spot of our own answers it
+  reconnect_timer_.stop ();                     // the feed delivers: no reconnection
 }
 
 void HeardByWindow::feed_checked (bool delivering)
@@ -156,11 +331,17 @@ void HeardByWindow::feed_checked (bool delivering)
   if (delivering)
     {
       reconnected_ = false;
+      reconnect_timer_.stop ();
     }
   else if (timing_.reconnect_on_silent
            && (last_reconnect_ms_ < 0 || clock_.elapsed () - last_reconnect_ms_ >= timing_.reconnect_every_ms))
     {
-      reconnect_pending_ = true;               // perhaps the other server delivers
+      if (!reconnect_timer_.isActive ())       // perhaps the other server delivers
+        {
+          auto const lo = timing_.reconnect_delay_min_ms;
+          auto const span = qMax (0, timing_.reconnect_delay_max_ms - lo);
+          reconnect_timer_.start (lo + int (QRandomGenerator::global ()->bounded (quint32 (span) + 1)));
+        }
     }
   update_status ();
 }
@@ -173,6 +354,7 @@ QString HeardByWindow::banner_text () const
 void HeardByWindow::change_font (QFont const& font)
 {
   table_->setStyleSheet (font_as_stylesheet (font));
+  fit_row_height ();
   updateGeometry ();
 }
 
@@ -180,8 +362,14 @@ void HeardByWindow::read_settings ()
 {
   SettingsGroup g {settings_, "HeardBy"};
   move (settings_->value ("window/pos", pos ()).toPoint ());
+  // restoreGeometry () is limited by the maximum width, which fit_width () has already set
+  // from the columns of a list that is still empty
+  setMaximumWidth (QWIDGETSIZE_MAX);
   restoreGeometry (settings_->value ("geometry").toByteArray ());
+  if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
   tls_ = settings_->value ("tls", true).toBool ();
+  auto const source = settings_->value ("source", int (Source::Both)).toInt ();
+  source_ = source >= 0 && source <= int (Source::PskReporter) ? Source (source) : Source::Both;
 }
 
 void HeardByWindow::write_settings ()
@@ -189,28 +377,44 @@ void HeardByWindow::write_settings ()
   SettingsGroup g {settings_, "HeardBy"};
   settings_->setValue ("window/pos", pos ());
   settings_->setValue ("geometry", saveGeometry ());
+  settings_->setValue ("userWidth", qMax (user_width_, width ()));    // the window may be capped narrow now
   settings_->setValue ("tls", tls_);
+  settings_->setValue ("source", int (source_));
 }
 
 void HeardByWindow::showEvent (QShowEvent * e)
 {
   QWidget::showEvent (e);
+  if (e->spontaneous ()) return;               // restored from minimized: nothing was let go
   own_ref_ms_ = clock_.elapsed ();
+  fit_row_height ();
+  if (!user_width_) user_width_ = width ();
   timer_.start ();
   tick ();
+  Q_EMIT visibility_changed (true);
 }
 
 void HeardByWindow::hideEvent (QHideEvent * e)
 {
+  if (e->spontaneous ())
+    {
+      QWidget::hideEvent (e);                  // minimized, or on another desktop: still listening
+      return;
+    }
   timer_.stop ();
   stop_feed ();                 // nothing is asked while the window is closed
+  livecq_.abort ();
+  livecq_asked_ms_ = -1;
   QWidget::hideEvent (e);
+  Q_EMIT visibility_changed (false);
 }
 
 void HeardByWindow::closeEvent (QCloseEvent * e)
 {
   timer_.stop ();
   stop_feed ();
+  livecq_.abort ();
+  livecq_asked_ms_ = -1;
   write_settings ();
   e->accept ();
 }
@@ -220,36 +424,76 @@ void HeardByWindow::tick ()
   auto const c = context_ ();
   auto const grid_changed = c.grid != last_.grid;
   auto const call_changed = c.call != last_.call;
+  // a moment outside every band does not clear the list; another band does
+  auto const band_changed = !c.band.isEmpty () && c.band != held_band_;
   last_ = c;
+  if (band_changed || call_changed) held_band_ = c.band;
+  if (band_changed && !call_changed)
+    {
+      livecq_.abort ();                           // a reply for the band left must not arrive
+      livecq_key_.clear ();                       // the new band is asked after the minimum gap
+      livecq_text_.clear ();
+      model_.clear ();                            // the list starts again: only the band in use is held
+    }
   if (call_changed)
     {
+      livecq_.abort ();                           // a reply for the old call must not arrive
+      livecq_key_.clear ();
+      livecq_asked_ms_ = -1;
+      livecq_text_.clear ();
       model_.clear ();
       stop_feed ();
       own_ref_ms_ = clock_.elapsed ();
       last_check_ms_ = -1;
       last_reconnect_ms_ = -1;
-      reconnect_pending_ = false;
       reconnected_ = false;
     }
   if (grid_changed) model_.recompute_distances ();
-  in_use_->setText (tr ("WSJT-X: %1 on %2")
+  apply_choices ();
+  in_use_->setText (tr ("%1 on %2")
                     .arg (c.mode.isEmpty () ? tr ("no mode") : c.mode,
                           c.band.isEmpty () ? tr ("no band") : c.band));
-  model_.refresh ();
+  model_.tick ();                               // rebuilds only when spots came, changed or expired
   fit_width ();
   if (isVisible () && !c.call.trimmed ().isEmpty ())
     {
-      if (reconnect_pending_)
+      if (!valid_call (c.call))
         {
-          reconnect_pending_ = false;
-          last_reconnect_ms_ = clock_.elapsed ();
-          reconnected_ = true;
-          mqtt_.stop ();                  // started again just below
+          livecq_.abort ();                      // nothing is sent for a call that is not one
+          livecq_key_.clear ();
+          livecq_text_ = tr ("My Call is not a valid callsign");
+          if (mqtt_.running ()) stop_feed ();
+          last_check_ms_ = -1;
+          update_status ();
+          return;
+        }
+      if (uses_livecq ())
+        {
+          ask_livecq (c);
+        }
+      else
+        {
+          livecq_.abort ();
+          livecq_key_.clear ();                   // asked again, after the minimum gap, when LiveCQ is chosen
+        }
+      if (!uses_psk ())
+        {
+          if (mqtt_.running ()) stop_feed ();
+          last_check_ms_ = -1;
+          update_status ();
+          return;
+        }
+      auto const topic = HeardByMqtt::topic_for_sender (c.call);
+      if (mqtt_.running () && topic != feed_topic_)
+        {
+          stop_feed ();                  // another call
+          last_check_ms_ = -1;
         }
       if (!mqtt_.running ())
         {
           own_ref_ms_ = clock_.elapsed ();
-          mqtt_.start (HeardByMqtt::topic_for_sender (c.call), c.call);
+          feed_topic_ = topic;
+          mqtt_.start (topic, c.call);
         }
       // our own subscription has been quiet for a while: is it the feed or us?
       auto const t = clock_.elapsed ();
@@ -273,7 +517,25 @@ void HeardByWindow::fit_width ()
   auto const margins = layout ()->contentsMargins ();
   auto const table = table_->horizontalHeader ()->length () + 2 * table_->frameWidth ()
     + style ()->pixelMetric (QStyle::PM_ScrollBarExtent);        // room for the vertical bar
-  setMaximumWidth (table + margins.left () + margins.right ());
+  // (but not narrower than the controls above it)
+  if (top_) top_->invalidate ();
+  if (second_) second_->invalidate ();
+  auto const cap = qMax (table, qMax (top_ ? top_->sizeHint ().width () : 0, second_ ? second_->sizeHint ().width () : 0)) + margins.left () + margins.right ();
+  // The cap follows the columns (rows arrive after the window is made), so the window goes
+  // back to the width it had when the cap allows it again.
+  fitting_ = true;
+  setMaximumWidth (cap);
+  auto const limit = timing_.width_limit > 0 ? timing_.width_limit
+    : screen () ? screen ()->availableGeometry ().width () : cap;
+  auto const target = qMin (qMin (user_width_, cap), limit);
+  if (target > width ()) resize (target, height ());
+  fitting_ = false;
+}
+
+void HeardByWindow::resizeEvent (QResizeEvent * e)
+{
+  QWidget::resizeEvent (e);
+  if (!fitting_ && isVisible () && e->size ().width () != e->oldSize ().width ()) user_width_ = width ();
 }
 
 QString HeardByWindow::status_text () const
@@ -295,11 +557,23 @@ void HeardByWindow::update_status ()
     }
   else
     {
-      text = tr ("%1 stations heard %2. Live feed: %3")
-        .arg (model_.rowCount ()).arg (last_.call, mqtt_.status () + (mqtt_.encrypted () ? tr (" (encrypted)") : QString {}));
-      if (mqtt_.stats ().failures) text += tr (" (%1 failed connections)").arg (mqtt_.stats ().failures);
+      auto const spots = 1 == model_.rowCount () ? tr ("1 spot") : tr ("%1 spots").arg (model_.rowCount ());
+      text = last_.band.isEmpty () ? tr ("No band in use.") : tr ("%1 of %2 on %3.").arg (spots, last_.call, last_.band);
+      if (uses_psk () && !valid_call (last_.call))
+        {
+          text += tr (" PSK Reporter is not asked: My Call is not a valid callsign.");
+        }
+      else if (uses_psk ())
+        {
+          text += tr (" Live feed: %1").arg (mqtt_.status () + (mqtt_.encrypted () ? tr (" (encrypted)") : QString {}));
+          if (!mqtt_.subscribed () && mqtt_.stats ().failures)
+            text += 1 == mqtt_.stats ().failures ? tr (" (1 failed connection)")
+                                                 : tr (" (%1 failed connections)").arg (mqtt_.stats ().failures);
+        }
     }
   status_->setText (text);
+  livecq_status_->setText (uses_livecq () ? livecq_text_ : QString {});
+  livecq_status_->setVisible (uses_livecq () && !livecq_text_.isEmpty ());
 
   // is the feed delivering?
   QString banner;
@@ -309,18 +583,20 @@ void HeardByWindow::update_status ()
     {
       if (Feed::Silent == feed_)
         {
-          banner = tr ("PSK Reporter's live feed is silent (checked %1 UTC), so your reports cannot "
+          banner = tr ("PSK Reporter's live feed is silent (checked %1 UTC), so its reports of you cannot "
                        "be shown until it recovers.").arg (feed_checked_);
           if (reconnected_) banner += tr (" Reconnected to try another server.");
           style = "color: #b00020; font-weight: bold";
         }
       else if (mqtt_.checking ())
         {
-          banner = tr ("Nothing for %1 for a while - checking whether the feed delivers at all...").arg (last_.call);
+          banner = tr ("Nothing from PSK Reporter for %1 for a while - checking whether its feed delivers at all...")
+            .arg (last_.call);
         }
       else if (Feed::Alive == feed_ && t - own_ref_ms_ >= timing_.silent_after_ms)
         {
-          banner = tr ("The feed is delivering (checked %1 UTC); no new reports of %2.").arg (feed_checked_, last_.call);
+          banner = tr ("PSK Reporter's feed is delivering (checked %1 UTC), but no spots of %2 have come lately.")
+            .arg (feed_checked_, last_.call);
         }
     }
   banner_->setText (banner);
