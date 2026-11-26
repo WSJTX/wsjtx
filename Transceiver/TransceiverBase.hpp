@@ -166,16 +166,18 @@ protected:
   // attempt, for a sub class to verify before it sends the key-down: VFO B
   // when split, VFO A when not. They are taken from the set () that turns PTT
   // on and replaced only by a newer accepted request for the path, not by any
-  // other state that has PTT on. Read them in do_ptt (true), not earlier.
+  // other state that has PTT on. They are set before any frequency work, so
+  // the waits of the same set () can read them.
   Frequency key_tx_frequency () const {return key_tx_frequency_;}
   Frequency key_rx_frequency () const {return key_rx_frequency_;}
 
   // set () records a PTT-on request before it does any frequency work and
-  // clears it once a PTT-off has been sent, so a PTT-off that arrives while
-  // a PTT-on waits clears this, and the frequency work of a PTT-off is not
-  // counted as keyed. A sub class that waits before keying checks it
-  // afterwards. set () reconciles it with the actual state at its end; after
-  // a failure, shutdown () clears it.
+  // clears it when a PTT-off is held during a wait, or once a PTT-off that
+  // is not held has been sent. A PTT-off that arrives while a PTT-on waits
+  // therefore clears it, and the frequency work of a PTT-off is not counted
+  // as keyed. A sub class that waits before keying checks it afterwards.
+  // set () reconciles it with the actual state at its end; after a failure,
+  // shutdown () clears it.
   bool ptt_request_pending () const {return requested_.ptt ();}
 
   // A sub class whose set () can be re-entered from a wait returns true while
@@ -210,6 +212,7 @@ private:
   void frequency_evidence (RigFrequency::Path, Frequency, RigFrequency::Basis);
   void begin_mode_command (TransceiverState const&, unsigned sequence_number);
   void finish_mode_command (unsigned sequence_number);
+  void hold_mode_command (unsigned sequence_number);
   void settle_mode ();
   void publish_mode_observation ();
   void publish_mode_status (MODE, ModeStatusKind, unsigned sequence_number);
@@ -266,6 +269,7 @@ private:
   unsigned mode_observation_sequence_ {0};
   bool mode_command_active_ {false};
   bool mode_settling_ {false};
+  bool mode_held_ {false};
   bool mode_observation_pending_ {false};
 };
 

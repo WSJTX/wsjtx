@@ -1515,10 +1515,10 @@ void TCITransceiver::do_blocksize (qint32 blocksize)
 // True during the Tx frequency operation (settle sleep, split wait, VFO B wait
 // and the band-change sleep of a split-off request), during a VFO A wait
 // without split (VFO A carries the transmission, by the radio's split state or
-// by the keying command being simplex), and while a key-down or
-// key-up command waits for its acknowledgement. A PTT-on that arrives in one
-// of them is held until the set that is waiting returns, so the pre-key check
-// runs on an idle rig and a PTT-on that follows a cancelled one is not lost.
+// by the keying command being simplex), and while a key-down or key-up command
+// waits for its acknowledgement. A PTT-on that arrives in one of them is held
+// until the set that is waiting returns, so the pre-key check runs on an idle
+// rig and a PTT-on that follows a cancelled one is not lost.
 bool TCITransceiver::ptt_on_must_wait (TransceiverState const& keying) const
 {
   return tx_wait_active_ || split_wait_active_ || busy_PTT_
@@ -1549,8 +1549,8 @@ void TCITransceiver::do_ptt (bool on)
     // frequency; without one it is split off and VFO A at the key Rx
     // frequency. A split command of the opposite state that is still
     // outstanding counts as unconfirmed. A PTT-off arriving during a wait
-    // cancels the keying, and both conditions are checked again after the
-    // waits.
+    // cancels the keying, and the PTT-on request and the arrangement are both
+    // checked again after the waits.
     auto const split_unverified = [this] (bool want) {
       return split_ != want || (last_sent_split_ && *last_sent_split_ != want);
     };
@@ -1719,9 +1719,8 @@ void TCITransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore)
   }
   // A request arriving inside the Tx VFO wait or the sleeps before it (a Halt Tx
   // carrying the deferred target) must not enter them again. This covers all of
-  // do_tx_frequency, including the band-change sleep. Keep the state in a flag: a
-  // QEventLoop's isRunning () turns false at quit () while its exec () is still
-  // on the stack.
+  // do_tx_frequency, including the band-change sleep. A flag, because
+  // QEventLoop::isRunning () is false between quit () and the return of exec ().
   if (busy_other_frequency_ || busy_split_ || tx_wait_active_)
     { defer_frequency (RigFrequency::Path::Tx); return; }
   QScopedValueRollback<bool> tx_wait {tx_wait_active_, true};

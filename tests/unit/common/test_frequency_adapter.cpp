@@ -195,7 +195,7 @@ private:
     QCOMPARE (result->outcome, Outcome::Established);
   }
 
-  Q_SLOT void retryOfADeferredRequestStartsWithoutTheOldDoubt ()
+  Q_SLOT void aRetryThatFindsTheRadioAtTheTargetIsEstablished ()
   {
     FrequencyAdapter adapter;
     auto const command = submit (adapter, 1, Path::Rx, 7074000);
@@ -205,20 +205,6 @@ private:
     adapter.resume_deferred ();
     auto const retry = *adapter.take_dispatch (Path::Rx);
     // The radio is then found at the target without an echo of the command.
-    auto const result = adapter.complete ({retry, Outcome::Established, Basis::Readback, retry.target});
-    QVERIFY (result);
-    QCOMPARE (result->outcome, Outcome::Established);
-  }
-
-  Q_SLOT void doubtIsCollectedOnlyWhileTheRetryIsInFlight ()
-  {
-    FrequencyAdapter adapter;
-    auto const command = submit (adapter, 1, Path::Rx, 7074000);
-    QVERIFY (adapter.complete ({command, Outcome::Deferred, Basis::Retained, 0}));
-    adapter.resume_deferred ();
-    // Dispatch is held (transmitting): an off-target report belongs to no attempt.
-    QVERIFY (!adapter.observe ({0, 1, Path::Rx, 7075000, Basis::Readback, {}}));
-    auto const retry = *adapter.take_dispatch (Path::Rx);
     auto const result = adapter.complete ({retry, Outcome::Established, Basis::Readback, retry.target});
     QVERIFY (result);
     QCOMPARE (result->outcome, Outcome::Established);

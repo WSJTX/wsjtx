@@ -104,11 +104,13 @@ void TransceiverBase::set (TransceiverState const& s,
             {
               // A key change is waiting for its acknowledgement, a held halt
               // has not been sent, or a PTT-on is being prepared inside a
-              // frequency wait: nothing can be sent to the radio yet, and the
-              // set () that waits cancels the keying or unkeys when it
-              // returns. This state and the ones that follow it wait until
-              // then, so that none of their frequency or mode operations can
-              // fail while the radio is keyed and no unkey can be sent.
+              // frequency wait. In the first two nothing can be sent to the
+              // radio yet and the radio may be keyed, so the held state waits
+              // until the set () that waits returns, and none of its
+              // operations can fail while no unkey can be sent. In the third
+              // the radio is not keyed yet: a PTT-off cancels the keying, and
+              // holding it keeps the split-off it carries and avoids
+              // re-entering the Tx wait.
               if (requested_.ptt ()) requested_.ptt (false);
               hold ();
               return;
@@ -155,6 +157,7 @@ void TransceiverBase::set (TransceiverState const& s,
         {
           bool const prepare_mode = s.mode () != UNK && !s.ptt ();
           if (prepare_mode) begin_mode_command (s, sequence_number);
+          bool mode_deferred {false};
           bool audio_cmd {false};
           if (requested_.receive_policy () != s.receive_policy ()) {
             do_receive_policy (s.receive_policy ());
@@ -243,7 +246,9 @@ void TransceiverBase::set (TransceiverState const& s,
                   }
               }
             if (ptt_on) requested_.ptt (true);
-            // A replayed state that was held behind a PTT-off is treated like a PTT-off.
+            // A replayed state that was held behind a PTT-off is treated like a
+            // PTT-off, and so is the held PTT-off itself, whose own request
+            // flag was cleared when it was held.
             bool const key_up {ptt_off || (replay && !s.ptt ())};
             if (ptt_off)
               {
@@ -260,7 +265,16 @@ void TransceiverBase::set (TransceiverState const& s,
             {
               apply_frequency (s, RigFrequency::Path::Rx, key_up);
               apply_frequency (s, RigFrequency::Path::Tx, ptt_on);
-              if (s.mode () != UNK && s.mode () != requested_.mode ())
+              // A mode that comes with a frequency request waits while the Rx
+              // request is deferred; the retry carries the mode again. A
+              // deferred Tx request does not hold it: some rigs defer Tx until
+              // the key goes down.
+              auto const rx_request = s.frequency_request (RigFrequency::Path::Rx);
+              auto const& rx_result = frequency_results_[0];
+              mode_deferred = rx_request
+                && RigFrequency::same_operation (rx_request, rx_result.request)
+                && rx_result.outcome == RigFrequency::Outcome::Deferred;
+              if (!mode_deferred && s.mode () != UNK && s.mode () != requested_.mode ())
                 {
                   do_mode (s.mode ());
                   do_post_mode (s.mode ());
@@ -301,7 +315,11 @@ void TransceiverBase::set (TransceiverState const& s,
                   requested_.split (actual_.split ());
                 }
             }
-          if (prepare_mode) finish_mode_command (sequence_number);
+          if (prepare_mode)
+            {
+              if (mode_deferred) hold_mode_command (sequence_number);
+              else finish_mode_command (sequence_number);
+            }
           if (ptt_on && requested_.ptt ())
             {
               do_ptt (true);
@@ -413,6 +431,7 @@ void TransceiverBase::shutdown ()
   if (mode_timer_) mode_timer_->stop ();
   mode_command_active_ = false;
   mode_settling_ = false;
+  mode_held_ = false;
   mode_observation_pending_ = false;
   mode_expected_ = UNK;
   mode_observed_ = UNK;
@@ -657,6 +676,7 @@ void TransceiverBase::begin_mode_command (TransceiverState const& s, unsigned se
   mode_frequency_ = s.frequency ();
   mode_sequence_ = sequence_number;
   mode_command_active_ = true;
+  mode_held_ = false;
   mode_observation_pending_ = false;
   publish_mode_status (mode_expected_, ModeStatusKind::Preparing, sequence_number);
   if (same_pending) return;
@@ -669,6 +689,17 @@ void TransceiverBase::begin_mode_command (TransceiverState const& s, unsigned se
   mode_settling_ = true;
   mode_timer_->stop ();
   mode_settling_started_.reset ();
+}
+
+void TransceiverBase::hold_mode_command (unsigned sequence_number)
+{
+  if (!mode_command_active_ || sequence_number != mode_sequence_) return;
+  // No mode was sent, so nothing settles. The radio is still on the old
+  // frequency, and what it reports says nothing about the mode it will have
+  // there, so no observation is published until a mode command runs.
+  mode_command_active_ = false;
+  mode_held_ = true;
+  if (mode_timer_) mode_timer_->stop ();
 }
 
 void TransceiverBase::finish_mode_command (unsigned sequence_number)
@@ -709,7 +740,7 @@ void TransceiverBase::settle_mode ()
 
 void TransceiverBase::publish_mode_observation ()
 {
-  if (!mode_observation_pending_ || mode_command_active_) return;
+  if (!mode_observation_pending_ || mode_command_active_ || mode_held_) return;
   if (!actual_.online () || actual_.ptt ())
     {
       mode_observation_pending_ = false;

@@ -3232,8 +3232,8 @@ private slots:
     QVERIFY2 (harness.server ().wait_for ([&deferred] {return deferred == 1;}, 3000),
               qPrintable (harness.diagnostics ()));
 
-    // The radio never confirms, so the pre-key wait fails after the PTT-off:
-    // the failure is dropped with the keying, and the rig stays up.
+    // The radio never confirms. After the PTT-off the miss is deferred, not
+    // fatal, so the rig stays up and nothing is keyed.
     *armed = true;
     auto const failure_cursor = harness.failure_count ();
     auto const operation_start = harness.server ().transcript ().size ();
@@ -4523,7 +4523,7 @@ private slots:
               -1);
   }
 
-  void simplex_pre_key_timeout_with_a_ptt_off_cancels_keying_without_failing_the_rig ()
+  void ptt_off_in_the_rx_wait_without_a_request_cancels_keying_without_failing_the_rig ()
   {
     RigHarness harness;
     QVERIFY (harness.listen ());
@@ -4761,6 +4761,62 @@ private slots:
     auto const trx = harness.server ().messages (Direction::ClientToServer, QStringLiteral ("trx"));
     QVERIFY (!trx.isEmpty ());
     QVERIFY (has_args (trx.last (), {"0", "true"}));
+  }
+
+  void mode_waits_for_a_deferred_rx_request_and_is_sent_by_its_retry ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& server = harness.server ();
+    // The radio is in another mode than the one the QSY asks for.
+    server.send_text ("modulation:0,cw");
+    QVERIFY2 (harness.wait_for_current_state ([] (State const& state) {
+      return state.mode () == Transceiver::CW;
+    }, 2000), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 50;
+    QSignalSpy statuses {&harness.rig (), &Transceiver::mode_status};
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto requested = state_from (harness);
+    requested.frequency (14073000);
+    requested.mode (Transceiver::DIG_U);
+    requested.frequency_request ({1, 1, Path::Rx, 14073000});
+    auto const operation_start = server.transcript ().size ();
+    harness.set (requested, 201);
+    // The application retries after 500 ms; the event loop has to run first.
+    QTest::qWait (600);
+    // The retry is the same request, and the radio still does not follow.
+    harness.set (requested, 202);
+    QTest::qWait (2500);
+    // No mode was sent, and the radio's own mode is not reported as a result
+    // of the preparation: the policy would take it for a refusal.
+    QCOMPARE (message_index (server, operation_start, Direction::ClientToServer,
+                             QStringLiteral ("modulation")), -1);
+    for (auto const& call : statuses)
+      QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (call.at (0)).kind,
+                Transceiver::ModeStatusKind::Preparing);
+    // The radio follows: the retry establishes the frequency and sends the mode.
+    harness.set_command_handler ([] (QString const&, QStringList const&, int) {return false;});
+    harness.set (requested, 203);
+    QVERIFY2 (server.wait_for (
+      [&] {return message_index (server, operation_start, Direction::ClientToServer,
+                                 QStringLiteral ("modulation")) >= 0;}, 3000),
+      qPrintable (harness.diagnostics ()));
+    QVERIFY2 (server.wait_for ([&statuses] {
+      for (auto const& call : statuses)
+        {
+          auto const status = qvariant_cast<Transceiver::ModeStatus> (call.at (0));
+          if (status.kind != Transceiver::ModeStatusKind::Preparing
+              && status.mode == Transceiver::DIG_U) return true;
+        }
+      return false;
+    }, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), 0);
   }
 
   void repeatedly_unconfirmed_tx_vfo_is_still_fatal ()

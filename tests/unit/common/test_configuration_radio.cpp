@@ -1363,6 +1363,94 @@ private slots:
     QCOMPARE (k.failures, 0);
   }
 
+  void modeStaysWithTheRequestsOfANominalQsyUntilOneIsEstablished_data ()
+  {
+    QTest::addColumn<bool> ("replaced");
+    QTest::addColumn<bool> ("radioInMode");
+    QTest::newRow ("same-request") << false << false;
+    QTest::newRow ("replaced-while-deferred") << true << false;
+    QTest::newRow ("radio-reports-the-mode-while-deferred") << true << true;
+  }
+
+  // The transceiver holds the mode while its request is deferred, so every
+  // request for the path carries it until one is established, unless the
+  // radio has already reported the mode.
+  void modeStaysWithTheRequestsOfANominalQsyUntilOneIsEstablished ()
+  {
+    QFETCH (bool, replaced);
+    QFETCH (bool, radioInMode);
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_none, 14074000};
+    dialog ().data_mode_ = Configuration::data_mode_data;
+    QVERIFY (configuration_->radio_mode_ready ());
+    QVERIFY (configuration_->transceiver_frequency (
+      14075500, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    QCOMPARE (k.commands.last ().mode (), Transceiver::DIG_U);
+    QVERIFY (!configuration_->radio_mode_ready ());
+    k.answer (RigFrequency::Outcome::Deferred);
+    if (radioInMode)
+      {
+        dialog ().handle_mode_status ({Transceiver::DIG_U, Transceiver::ModeStatusKind::Observed},
+                                      dialog ().transceiver_command_number_);
+        QVERIFY (configuration_->radio_mode_ready ());
+      }
+    if (replaced)
+      QVERIFY (configuration_->transceiver_frequency (
+        14075600, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    dialog ().frequency_adapter_.resume_deferred ();
+    dialog ().dispatch_frequencies ();
+    QVERIFY (k.commands.last ().frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (k.commands.last ().mode (),
+              radioInMode ? Transceiver::UNK : Transceiver::DIG_U);
+    QCOMPARE (configuration_->radio_mode_ready (), radioInMode);
+    auto const sent = k.commands.size ();
+    k.answer ();
+    // The retry carried the mode, so nothing is sent on its own.
+    QCOMPARE (k.commands.size (), sent);
+    // The mode went out with the established request: a later correction has none.
+    QVERIFY (configuration_->transceiver_frequency (
+      14075700, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    QVERIFY (k.commands.last ().frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (k.commands.last ().mode (), Transceiver::UNK);
+    QCOMPARE (k.failures, 0);
+  }
+
+  // A mode change that waits for an Rx correction the transceiver defers is
+  // held with it. The correction's retry carries no mode, so the mode is sent
+  // on its own once the request is established.
+  void modeIsSentOnItsOwnWhenADeferredCorrectionIsEstablished ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_none, 14074000};
+    dialog ().data_mode_ = Configuration::data_mode_data;
+    dialog ().radio_mode_policy_.configure (Transceiver::DIG_U);
+    dialog ().radio_mode_policy_.prepare (dialog ().transceiver_command_number_);
+    QVERIFY (!configuration_->radio_mode_ready () && !configuration_->radio_mode_yielded ());
+    QVERIFY (configuration_->transceiver_frequency (
+      14075500, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    QCOMPARE (k.commands.last ().mode (), Transceiver::UNK);
+    k.answer (RigFrequency::Outcome::Deferred);
+    dialog ().frequency_adapter_.resume_deferred ();
+    dialog ().dispatch_frequencies ();
+    QVERIFY (k.commands.last ().frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (k.commands.last ().mode (), Transceiver::UNK);
+    auto const sent = k.commands.size ();
+    k.answer ();
+    QCOMPARE (k.commands.size (), sent + 1);
+    QCOMPARE (k.commands.last ().mode (), Transceiver::DIG_U);
+    QVERIFY (!k.commands.last ().frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (k.failures, 0);
+  }
+
+  void noExtraModeCommandWhenTheQsyIsEstablishedAtOnce ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_none, 14074000};
+    dialog ().data_mode_ = Configuration::data_mode_data;
+    QVERIFY (configuration_->transceiver_frequency (
+      14075500, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    auto const sent = k.commands.size ();
+    k.answer ();
+    QCOMPARE (k.commands.size (), sent);
+  }
+
   // The key-down does not apply a queued Rx frequency: the normal dispatch
   // holds a queued nominal QSY while transmitting is requested.
   void keyingLeavesAQueuedRxFrequencyToTheNormalDispatch ()

@@ -1010,7 +1010,13 @@ private:
   TestPttState test_ptt_state_ = TestPttState::Idle;
   Frequency observed_rx_frequency_ = 0;
   bool ptt_command_sent_ = false;  // the last command sent had PTT on
-  Radio::Frequency tx_plan_vfo_a_ = 0;  // VFO A when the latest Tx request was accepted
+  Radio::Frequency tx_plan_vfo_a_ = 0;  // cached Rx frequency when the latest Tx request was accepted
+  // Rx path: the mode of a nominal QSY has not yet gone out with an
+  // established request.
+  bool mode_awaits_frequency_ {false};
+  // The mode policy was preparing when an Rx request was deferred; the mode is
+  // sent on its own once that request is established, unless a retry carried it.
+  bool mode_held_by_deferral_ {false};
   bool deferred_frequency_retry_scheduled_ = false;
   std::function<RigFrequencyChangePolicy::Activity ()> frequency_activity_provider_;
   quint64 legacy_frequency_id_ = quint64 {1} << 63;
@@ -7409,6 +7415,8 @@ void Configuration::impl::mark_rig_offline ()
   cached_rig_state_.ptt (false);
   ptt_command_sent_ = false;
   tx_plan_vfo_a_ = 0;
+  mode_awaits_frequency_ = false;
+  mode_held_by_deferral_ = false;
   cached_rig_state_.tune (false);
   cached_rig_state_.audio (false);
   cached_rig_state_.tx_audio (false);
@@ -7643,6 +7651,8 @@ void Configuration::impl::notify_mode_control (RadioModePolicy::State previous)
   if (radio_mode_policy_.yielded () && previous != RadioModePolicy::State::Yielded)
     {
       auto const cancelled = frequency_adapter_.cancel_pending ();
+      mode_awaits_frequency_ = false;
+      mode_held_by_deferral_ = false;
       cached_rig_state_.frequency_request (RigFrequency::Path::Rx, {});
       cached_rig_state_.frequency_request (RigFrequency::Path::Tx, {});
       if (observed_rx_frequency_) cached_rig_state_.frequency (observed_rx_frequency_);
@@ -7811,10 +7821,24 @@ void Configuration::impl::dispatch_frequencies ()
           cached_rig_state_.tx_frequency (command->target);
           cached_rig_state_.split (command->target != 0);
         }
-      send_transceiver (
-        frequency_kinds_[path == RigFrequency::Path::Rx ? 0 : 1]
-          == RigFrequencyChangePolicy::ChangeKind::NominalQsy
-        ? configured_mode () : Transceiver::UNK);
+      // The transceiver holds the mode while the Rx request is deferred, so
+      // the mode goes with every Rx request after a nominal QSY until one is
+      // established, a replacement included, unless the radio already reports
+      // the configured mode.
+      auto const index = path == RigFrequency::Path::Rx ? 0 : 1;
+      auto mode = Transceiver::UNK;
+      if (frequency_kinds_[index] == RigFrequencyChangePolicy::ChangeKind::NominalQsy)
+        {
+          mode = configured_mode ();
+          if (path == RigFrequency::Path::Rx) mode_awaits_frequency_ = true;
+        }
+      else if (path == RigFrequency::Path::Rx && mode_awaits_frequency_)
+        {
+          if (self_->radio_mode_ready ()) mode_awaits_frequency_ = false;
+          else mode = configured_mode ();
+        }
+      if (path == RigFrequency::Path::Rx && mode != Transceiver::UNK) mode_held_by_deferral_ = false;
+      send_transceiver (mode);
     }
 }
 
@@ -7822,10 +7846,28 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
 {
   auto translated = frequency_adapter_.complete (result);
   if (!translated) return;
+  // The flag is cleared before the result is emitted: a QSY dispatched from the
+  // signal sets it again. A mode the transceiver held while the Rx request
+  // waited is applied by the retry; when the request is established some other
+  // way (the radio caught up), the mode is sent on its own.
+  auto send_held_mode = false;
+  if (translated->request.path == RigFrequency::Path::Rx)
+    {
+      if (translated->outcome == RigFrequency::Outcome::Deferred)
+        mode_held_by_deferral_ = !radio_mode_policy_.ready () && !radio_mode_policy_.yielded ();
+      else if (translated->outcome == RigFrequency::Outcome::Established)
+        {
+          mode_awaits_frequency_ = false;
+          send_held_mode = std::exchange (mode_held_by_deferral_, false);
+        }
+    }
   if (result.outcome != RigFrequency::Outcome::Pending
       && RigFrequency::same_operation (cached_rig_state_.frequency_request (result.request.path), result.request))
     cached_rig_state_.frequency_request (result.request.path, {});
   Q_EMIT self_->frequency_result (*translated);
+  if (send_held_mode && !mode_awaits_frequency_
+      && !radio_mode_policy_.ready () && !radio_mode_policy_.yielded ())
+    send_transceiver (configured_mode ());
   if (translated->outcome == RigFrequency::Outcome::Deferred && !deferred_frequency_retry_scheduled_)
     {
       deferred_frequency_retry_scheduled_ = true;
