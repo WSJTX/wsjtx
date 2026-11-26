@@ -28,6 +28,7 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
   idfmax=1
   idtmax=1
   maxdist=4
+  ! Retry widths are centered on the trial list, so extending either end can shift the search.
   ibw0=(ibwa+ibwb)/2
   if(iand(ndepth,3).eq.2) then
      idfmax=3
