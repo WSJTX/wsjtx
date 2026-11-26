@@ -99,6 +99,9 @@ private:
   {
     Delta desiredCorrection = 0;
     std::optional<Mapping> pending;
+    // A deferred request that Configuration will retry: it blocks nothing,
+    // but its confirmation is still matched to it.
+    std::optional<Mapping> retrying;
     std::optional<Mapping> established;
     quint64 lastEvidenceSerial = 0;
     quint64 lastExternalResult = 0;

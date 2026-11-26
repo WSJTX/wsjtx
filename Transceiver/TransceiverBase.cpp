@@ -1,5 +1,6 @@
 #include "TransceiverBase.hpp"
 
+#include <algorithm>
 #include <exception>
 
 #include <QString>
@@ -43,10 +44,91 @@ void TransceiverBase::start (unsigned sequence_number) noexcept
     }
 }
 
+// States held while another set () was in a wait run in order when that set ()
+// returns: a PTT-on that arrived during a wait it must not run inside
+// (ptt_on_must_wait), and every state that arrived while a key change was
+// waiting for its acknowledgement (ptt_acknowledgement_pending). A PTT set
+// that arrives meanwhile waits behind them. A PTT-off drops the held PTT-ons
+// but not an earlier held PTT-off; shutting down or going offline drops all.
+void TransceiverBase::run_postponed ()
+{
+  if (postponed_.isEmpty ()) return;
+  if (!requested_.online ())
+    {
+      postponed_.clear ();
+      return;
+    }
+  if (set_depth_ > 0)
+    {
+      QTimer::singleShot (20, this, [this] {run_postponed ();});
+      return;
+    }
+  auto const next = postponed_.takeFirst ();
+  replaying_ = true;
+  set (next.first, next.second);
+  if (!postponed_.isEmpty ())
+    {
+      QTimer::singleShot (0, this, [this] {run_postponed ();});
+    }
+}
+
 void TransceiverBase::set (TransceiverState const& s,
                            unsigned sequence_number) noexcept
 {
   CAT_TRACE ("#: " << s);
+  bool const replay {replaying_};
+  replaying_ = false;
+  if (!replay)
+    {
+      auto const hold = [this, &s, sequence_number] {
+        bool const first {postponed_.isEmpty ()};
+        postponed_.append ({s, sequence_number});
+        // the replay runs from the event loop, after the outer set () returns
+        if (first) QTimer::singleShot (20, this, [this] {run_postponed ();});
+      };
+      bool const waiting_for_ack {set_depth_ > 0 && ptt_acknowledgement_pending ()};
+      if (!s.ptt ())
+        {
+          bool const halt_held {std::any_of (
+            postponed_.cbegin (), postponed_.cend (),
+            [] (auto const& held) {return !held.first.ptt ();})};
+          // A PTT-off drops the held PTT-ons, but not a held PTT-off.
+          if (halt_held)
+            postponed_.erase (std::remove_if (postponed_.begin (), postponed_.end (),
+                                              [] (auto const& held) {return held.first.ptt ();}),
+                              postponed_.end ());
+          else
+            postponed_.clear ();
+          if (waiting_for_ack || halt_held
+              || (set_depth_ > 0 && requested_.ptt () && !actual_.ptt () && frequency_wait_active ()))
+            {
+              // A key change is waiting for its acknowledgement, a held halt
+              // has not been sent, or a PTT-on is being prepared inside a
+              // frequency wait. In the first two nothing can be sent to the
+              // radio yet and the radio may be keyed, so the held state waits
+              // until the set () that waits returns, and none of its
+              // operations can fail while no unkey can be sent. In the third
+              // the radio is not keyed yet: a PTT-off cancels the keying, and
+              // holding it keeps the split-off it carries and avoids
+              // re-entering the Tx wait.
+              if (requested_.ptt ()) requested_.ptt (false);
+              hold ();
+              return;
+            }
+        }
+      else if (!postponed_.isEmpty () || waiting_for_ack
+               || (set_depth_ > 0 && !requested_.ptt () && ptt_on_must_wait (s)))
+        {
+          hold ();
+          return;
+        }
+    }
+  struct depth_guard
+  {
+    unsigned& depth;
+    explicit depth_guard (unsigned& d) : depth {d} {++depth;}
+    ~depth_guard () {--depth;}
+  } guard {set_depth_};
 
   try {
         do_txvolume (s.txvolume());
@@ -75,6 +157,7 @@ void TransceiverBase::set (TransceiverState const& s,
         {
           bool const prepare_mode = s.mode () != UNK && !s.ptt ();
           if (prepare_mode) begin_mode_command (s, sequence_number);
+          bool mode_deferred {false};
           bool audio_cmd {false};
           if (requested_.receive_policy () != s.receive_policy ()) {
             do_receive_policy (s.receive_policy ());
@@ -143,6 +226,30 @@ void TransceiverBase::set (TransceiverState const& s,
                 ptt_on = s.ptt ();
                 ptt_off = !s.ptt ();
               }
+            if (s.ptt ())
+              {
+                // A keying attempt keeps its target: only the PTT-on itself,
+                // or a newer accepted request for the path, replaces it.
+                auto const tx_request = s.frequency_request (RigFrequency::Path::Tx);
+                if (ptt_on
+                    || (tx_request && !RigFrequency::same_operation (tx_request, key_tx_request_)))
+                  {
+                    key_tx_frequency_ = s.tx_frequency ();
+                    key_tx_request_ = tx_request;
+                  }
+                auto const rx_request = s.frequency_request (RigFrequency::Path::Rx);
+                if (ptt_on
+                    || (rx_request && !RigFrequency::same_operation (rx_request, key_rx_request_)))
+                  {
+                    key_rx_frequency_ = s.frequency ();
+                    key_rx_request_ = rx_request;
+                  }
+              }
+            if (ptt_on) requested_.ptt (true);
+            // A replayed state that was held behind a PTT-off is treated like a
+            // PTT-off, and so is the held PTT-off itself, whose own request
+            // flag was cleared when it was held.
+            bool const key_up {ptt_off || (replay && !s.ptt ())};
             if (ptt_off)
               {
                 do_ptt (false);
@@ -150,14 +257,24 @@ void TransceiverBase::set (TransceiverState const& s,
                 if (!requested_.audio()) QThread::msleep (100); // some rigs cannot process CAT
                                        // commands while switching from
                                        // Tx to Rx
+                requested_.ptt (false);
               }
 
           if (s.frequency_request (RigFrequency::Path::Rx)
               || s.frequency_request (RigFrequency::Path::Tx))
             {
-              apply_frequency (s, RigFrequency::Path::Rx, ptt_off);
+              apply_frequency (s, RigFrequency::Path::Rx, key_up);
               apply_frequency (s, RigFrequency::Path::Tx, ptt_on);
-              if (s.mode () != UNK && s.mode () != requested_.mode ())
+              // A mode that comes with a frequency request waits while the Rx
+              // request is deferred; the retry carries the mode again. A
+              // deferred Tx request does not hold it: some rigs defer Tx until
+              // the key goes down.
+              auto const rx_request = s.frequency_request (RigFrequency::Path::Rx);
+              auto const& rx_result = frequency_results_[0];
+              mode_deferred = rx_request
+                && RigFrequency::same_operation (rx_request, rx_result.request)
+                && rx_result.outcome == RigFrequency::Outcome::Deferred;
+              if (!mode_deferred && s.mode () != UNK && s.mode () != requested_.mode ())
                 {
                   do_mode (s.mode ());
                   do_post_mode (s.mode ());
@@ -172,7 +289,7 @@ void TransceiverBase::set (TransceiverState const& s,
             {
                 requested_.frequency (s.frequency ());
                 requested_.mode (s.mode ());
-              do_frequency (s.frequency (), s.mode (), ptt_off);
+              do_frequency (s.frequency (), s.mode (), key_up);
               do_post_frequency (s.frequency (), s.mode ());
 
               // record what actually changed
@@ -198,14 +315,27 @@ void TransceiverBase::set (TransceiverState const& s,
                   requested_.split (actual_.split ());
                 }
             }
-          if (prepare_mode) finish_mode_command (sequence_number);
-          if (ptt_on)
+          if (prepare_mode)
+            {
+              if (mode_deferred) hold_mode_command (sequence_number);
+              else finish_mode_command (sequence_number);
+            }
+          if (ptt_on && requested_.ptt ())
             {
               do_ptt (true);
-              do_post_ptt (true);
-              QThread::msleep (100); // some rigs cannot process CAT
-                                     // commands while switching from
-                                     // Rx to Tx
+              if (requested_.ptt ())
+                {
+                  do_post_ptt (true);
+                  QThread::msleep (100); // some rigs cannot process CAT
+                                         // commands while switching from
+                                         // Rx to Tx
+                }
+              else if (actual_.ptt ())
+                {
+                  // cancelled while the key-down was being acknowledged
+                  do_ptt (false);
+                  do_post_ptt (false);
+                }
             }
 
           // record what actually changed
@@ -296,10 +426,12 @@ void TransceiverBase::startup ()
 
 void TransceiverBase::shutdown ()
 {
+  postponed_.clear ();
   CAT_TRACE ("shutdown\n");
   if (mode_timer_) mode_timer_->stop ();
   mode_command_active_ = false;
   mode_settling_ = false;
+  mode_held_ = false;
   mode_observation_pending_ = false;
   mode_expected_ = UNK;
   mode_observed_ = UNK;
@@ -379,6 +511,7 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
       && cached.outcome != Outcome::Deferred
       && (cached.outcome != Outcome::Established || (current == value && arrangement_matches && !force)))
     {
+      if (cached.outcome == Outcome::Established) frequency_established (path);
       Q_EMIT frequency_result (cached);
       return;
     }
@@ -401,6 +534,7 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
     {
       result = {request, Outcome::Established, frequency_basis_[index], current};
       frequency_results_[index] = result;
+      frequency_established (path);
       Q_EMIT frequency_result (result);
       return;
     }
@@ -489,6 +623,7 @@ void TransceiverBase::frequency_evidence (RigFrequency::Path path, Frequency val
       && within_resolution (value, pending.target, frequency_resolution_))
     {
       result = {pending, Outcome::Established, basis, value};
+      frequency_established (path);
       if (!operation) Q_EMIT frequency_result (result);
     }
 }
@@ -541,6 +676,7 @@ void TransceiverBase::begin_mode_command (TransceiverState const& s, unsigned se
   mode_frequency_ = s.frequency ();
   mode_sequence_ = sequence_number;
   mode_command_active_ = true;
+  mode_held_ = false;
   mode_observation_pending_ = false;
   publish_mode_status (mode_expected_, ModeStatusKind::Preparing, sequence_number);
   if (same_pending) return;
@@ -553,6 +689,17 @@ void TransceiverBase::begin_mode_command (TransceiverState const& s, unsigned se
   mode_settling_ = true;
   mode_timer_->stop ();
   mode_settling_started_.reset ();
+}
+
+void TransceiverBase::hold_mode_command (unsigned sequence_number)
+{
+  if (!mode_command_active_ || sequence_number != mode_sequence_) return;
+  // No mode was sent, so nothing settles. The radio is still on the old
+  // frequency, and what it reports says nothing about the mode it will have
+  // there, so no observation is published until a mode command runs.
+  mode_command_active_ = false;
+  mode_held_ = true;
+  if (mode_timer_) mode_timer_->stop ();
 }
 
 void TransceiverBase::finish_mode_command (unsigned sequence_number)
@@ -593,7 +740,7 @@ void TransceiverBase::settle_mode ()
 
 void TransceiverBase::publish_mode_observation ()
 {
-  if (!mode_observation_pending_ || mode_command_active_) return;
+  if (!mode_observation_pending_ || mode_command_active_ || mode_held_) return;
   if (!actual_.online () || actual_.ptt ())
     {
       mode_observation_pending_ = false;

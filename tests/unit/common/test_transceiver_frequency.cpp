@@ -570,6 +570,72 @@ private Q_SLOTS:
     QCOMPARE (rig.rx_commands, 1);
   }
 
+  void mode_is_applied_while_a_transmit_request_stays_deferred ()
+  {
+    using Kind = Transceiver::ModeStatusKind;
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.tx_operation = [&] (Radio::Frequency) {rig.defer_tx ();};
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    auto state = request (10, 14074100, 14075200);
+    state.mode (Transceiver::DIG_U);
+    for (unsigned sequence = 2; sequence < 5; ++sequence)
+      {
+        statuses.clear ();
+        rig.set (state, sequence);
+        QVERIFY2 (!statuses.isEmpty (), "no mode status after the command");
+        auto const kind = qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).kind;
+        QVERIFY2 (kind == Kind::Applied,
+                  qPrintable (QStringLiteral ("set %1: mode status kind %2, mode commands %3")
+                              .arg (sequence).arg (static_cast<int> (kind)).arg (rig.mode_commands)));
+      }
+    QCOMPARE (rig.mode_commands, 1);
+  }
+
+  void mode_waits_while_an_rx_request_is_deferred ()
+  {
+    using Kind = Transceiver::ModeStatusKind;
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.rx_operation = [&] (Radio::Frequency) {rig.defer_rx ();};
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    auto state = request (10, 14074100, 14075200);
+    state.mode (Transceiver::DIG_U);
+    rig.set (state, 2);
+    QCOMPARE (rig.mode_commands, 0);
+    QVERIFY (!statuses.isEmpty ());
+    QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).kind, Kind::Preparing);
+    rig.rx_operation = {};
+    statuses.clear ();
+    rig.set (state, 3);
+    QCOMPARE (rig.mode_commands, 1);
+    QVERIFY (!statuses.isEmpty ());
+    QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).kind, Kind::Applied);
+  }
+
+  void held_mode_is_not_observed_from_the_old_frequency ()
+  {
+    using Kind = Transceiver::ModeStatusKind;
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.mode_readable = true;
+    rig.mode_refresh = [&] {rig.report_mode (Transceiver::DIG_U);};
+    rig.rx_operation = [&] (Radio::Frequency) {rig.defer_rx ();};
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    auto state = request (10, 14074100, 14075200);
+    state.mode (Transceiver::DIG_U);
+    rig.set (state, 2);
+    // The radio is still on the old band and reports the mode that is wanted.
+    rig.report_mode (Transceiver::DIG_U);
+    rig.report_mode (Transceiver::DIG_U);
+    for (auto const& status : statuses)
+      QVERIFY2 (qvariant_cast<Transceiver::ModeStatus> (status.at (0)).kind == Kind::Preparing,
+                "a mode was published while the QSY waited");
+  }
+
   void pending_readback_and_terminal_failure_are_distinct ()
   {
     Transceiver::logger_type logger;

@@ -428,6 +428,104 @@ private slots:
     QCOMPARE (frequency.remembered (), rf);
   }
 
+  void deferredRequestThatWillBeRetried_data ()
+  {
+    QTest::addColumn<bool> ("retry");
+    QTest::newRow ("retry-expected") << true;
+    QTest::newRow ("cancelled") << false;
+  }
+
+  void deferredRequestThatWillBeRetried ()
+  {
+    QFETCH (bool, retry);
+    Owner frequency {rf};
+    connectOwner (frequency);
+    IndependentRig rig;
+    QVERIFY (frequency.requestNominal (intermediate, std::ref (rig)));
+    auto const request = rig.commands.at (0);
+    RigFrequency::Result deferred {request, Outcome::Deferred, Basis::Retained, 0};
+    deferred.retry = retry;
+    frequency.handleResult (deferred);
+    // A deferred request does not block a newer one either way.
+    QVERIFY (!frequency.snapshot ().pendingRx);
+    QVERIFY (!frequency.recoveryRequired ());
+    rig.appliedRx = request.target;
+    frequency.observe (rig.evidence (Path::Rx, request), monitoring ());
+    QVERIFY (!frequency.recoveryRequired ());
+    // The retry's confirmation completes the request only when it was kept.
+    QCOMPARE (frequency.remembered (), retry ? intermediate : rf);
+    QCOMPARE (frequency.snapshot ().establishedRxBasis, retry ? Basis::Readback : Basis::Retained);
+  }
+
+  void aRetryIsDroppedWhenANewerRequestIsDispatched ()
+  {
+    Owner frequency {rf};
+    connectOwner (frequency);
+    IndependentRig rig;
+    QVERIFY (frequency.requestNominal (intermediate, std::ref (rig)));
+    auto const first = rig.commands.at (0);
+    RigFrequency::Result deferred {first, Outcome::Deferred, Basis::Retained, 0};
+    deferred.retry = true;
+    frequency.handleResult (deferred);
+    QVERIFY (frequency.requestNominal (432200000, std::ref (rig)));
+    auto const second = rig.commands.at (1);
+    // The older request's late confirmation says nothing about the newer one.
+    rig.appliedRx = first.target;
+    frequency.observe (rig.evidence (Path::Rx, first), monitoring ());
+    QVERIFY (frequency.snapshot ().pendingRx);
+    QCOMPARE (frequency.remembered (), rf);
+    rig.appliedRx = second.target;
+    frequency.observe (rig.evidence (Path::Rx, second), monitoring ());
+    QVERIFY (!frequency.snapshot ().pendingRx);
+    QCOMPARE (frequency.remembered (), 432200000ULL);
+    // Nor can it complete in the newer request's place afterwards.
+    rig.appliedRx = first.target;
+    frequency.observe (rig.evidence (Path::Rx, first), monitoring ());
+    QVERIFY (!frequency.recoveryRequired ());
+    QCOMPARE (frequency.remembered (), 432200000ULL);
+    QCOMPARE (frequency.correctedRx (), 432200000ULL);
+    // The newer request is still the established one: asking again sends nothing.
+    QVERIFY (frequency.requestNominal (432200000, std::ref (rig)));
+    QCOMPARE (rig.commands.size (), 2);
+  }
+
+  void aRefusedRequestKeepsTheRetry ()
+  {
+    Owner frequency {rf};
+    connectOwner (frequency);
+    IndependentRig rig;
+    QVERIFY (frequency.requestNominal (intermediate, std::ref (rig)));
+    auto const request = rig.commands.at (0);
+    RigFrequency::Result deferred {request, Outcome::Deferred, Basis::Retained, 0};
+    deferred.retry = true;
+    frequency.handleResult (deferred);
+    rig.accepted = false;
+    QVERIFY (!frequency.requestNominal (432200000, std::ref (rig)));
+    // Configuration still retries the first request, so it still completes it.
+    rig.appliedRx = request.target;
+    frequency.observe (rig.evidence (Path::Rx, request), monitoring ());
+    QCOMPARE (frequency.remembered (), intermediate);
+  }
+
+  void returningToTheEstablishedFrequencyDuringARetryReplacesTheRetry ()
+  {
+    Owner frequency {rf};
+    connectOwner (frequency);
+    IndependentRig rig;
+    QVERIFY (frequency.requestNominal (intermediate, std::ref (rig)));
+    rig.establish (frequency, 0);
+    QVERIFY (frequency.requestNominal (432200000, std::ref (rig)));
+    RigFrequency::Result deferred {rig.commands.at (1), Outcome::Deferred, Basis::Retained, 0};
+    deferred.retry = true;
+    frequency.handleResult (deferred);
+    QCOMPARE (rig.commands.size (), 2);
+    // Asking for the established frequency again must not leave the radio
+    // to the retry of the one that was abandoned.
+    QVERIFY (frequency.requestNominal (intermediate, std::ref (rig)));
+    QCOMPARE (rig.commands.size (), 3);
+    QCOMPARE (rig.commands.last ().target, intermediate);
+  }
+
   void independentPathResults_data ()
   {
     QTest::addColumn<bool> ("rxFirst");
