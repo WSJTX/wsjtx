@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFontMetrics>
 #include <QLabel>
 #include <QLineEdit>
 #include <QRegularExpression>
@@ -270,6 +271,29 @@ private Q_SLOTS:
     QVERIFY (d.grab ().save (path));
   }
 
+  // The dialog stays compact (in lines of text) whatever the font size.
+  void dialog_is_compact_at_any_font_size ()
+  {
+    auto const original = QApplication::font ();
+    for (double pt : {8.0, 10.0, 14.0})
+      {
+        auto font = original;
+        font.setPointSizeF (pt);
+        QApplication::setFont (font);
+        QTemporaryDir dir;
+        QSettings settings {dir.filePath ("f.ini"), QSettings::IniFormat};
+        SunNoiseDialog d {&settings};
+        d.learmonth_page (page);
+        d.show ();
+        QTest::qWait (50);
+        auto const line_height = QFontMetrics {d.font ()}.height ();
+        QVERIFY2 (d.sizeHint ().height () < 55 * line_height,
+                  qPrintable (QStringLiteral ("%1 pt: preferred height %2 px, one line %3 px")
+                              .arg (pt).arg (d.sizeHint ().height ()).arg (line_height)));
+      }
+    QApplication::setFont (original);
+  }
+
   void dialog_is_compact_and_resizable ()
   {
     QTemporaryDir dir;
@@ -279,8 +303,13 @@ private Q_SLOTS:
     d.learmonth_page (page);
     d.show ();
     QTest::qWait (100);
-    // wide rather than tall, and the user can make it narrower or wider
-    QVERIFY (d.sizeHint ().height () < 700);
+    // compact, and the user can make it narrower or wider. How tall is "compact"
+    // depends on the font (about 36 lines of text here; the single-column layout
+    // it replaced was about 66), so measure in text lines, not pixels.
+    auto const line_height = QFontMetrics {d.font ()}.height ();
+    QVERIFY2 (d.sizeHint ().height () < 55 * line_height,
+              qPrintable (QStringLiteral ("preferred height %1 px, one line %2 px")
+                          .arg (d.sizeHint ().height ()).arg (line_height)));
     QVERIFY (d.minimumSizeHint ().width () < d.sizeHint ().width () + 1);
     auto const w = d.sizeHint ().width ();
     d.resize (w + 250, d.sizeHint ().height ());
