@@ -650,8 +650,8 @@ real function q65_likelihood_width(trial) result(width)
   integer, intent(in) :: trial
   integer, parameter :: wide_indices(9)=[1,3,5,6,7,8,10,11,12]
 
-  ! Cover lightly and heavily spread D/E signals within the bandwidth trial budget.
-  if(mode_q65.eq.8.or.mode_q65.eq.16) then
+  ! Cover lightly and heavily spread D/E/F signals within the bandwidth trial budget.
+  if(mode_q65.eq.8.or.mode_q65.eq.16.or.mode_q65.eq.32) then
      width=1.72**wide_indices(trial)
   else
      width=1.72**trial
