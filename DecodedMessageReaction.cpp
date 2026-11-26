@@ -248,6 +248,42 @@ namespace
       || messageWords.contains("DE");
   }
 
+  bool appendCallFrequencyAndPeriod(DecodedText const& message, QsoReactionSnapshot const& snapshot,
+                                    QsoReactionPlan& plan, bool changesOnly)
+  {
+    auto const parts = message.payloadWords();
+    if (parts.size() >= 2 && snapshot.fastMode && parts[0] == "CQ" && snapshot.transceiverOnline) {
+      bool ok = false;
+      auto const kHz = parts[1].toUInt(&ok);
+      auto const dialFrequency = snapshot.nominalFrequency / 1000000 * 1000000 + 1000 * kHz;
+      if (ok && kHz >= 10 && parts[1].size() == 3 && (!changesOnly || dialFrequency != snapshot.nominalFrequency)) {
+        if (snapshot.nominalQsyAllowed) {
+          QsoReactionEffect effect;
+          effect.kind = QsoReactionEffect::Kind::ApplyFastCqQsy;
+          effect.frequency = dialFrequency;
+          effect.text = QString {"QSY %1"}.arg(snapshot.nominalFrequency / 1e6, 7, 'f', 3);
+          effect.boolValue = snapshot.mode == "MSK144";
+          effect.userInitiated = snapshot.selectionOrigin == DecodedMessageReaction::SelectionOrigin::ManualLeftPane
+            || snapshot.selectionOrigin == DecodedMessageReaction::SelectionOrigin::ManualRightPane;
+          plan.effects.append(effect);
+        } else if (changesOnly) {
+          return false;
+        } else if (snapshot.selectionOrigin != DecodedMessageReaction::SelectionOrigin::None) {
+          appendEffect(plan, QsoReactionEffect::Kind::RejectNominalQsy);
+          return false;
+        }
+      }
+    }
+
+    int const nmod = fmod(double(message.timeInSeconds()), 2.0 * snapshot.trPeriod);
+    bool txFirst = nmod != 0;
+    if (snapshot.specOp == SpecOp::HOUND) txFirst = false;
+    if (snapshot.specOp == SpecOp::FOX) txFirst = true;
+    if (!changesOnly || txFirst != snapshot.txFirst)
+      appendBoolEffect(plan, QsoReactionEffect::Kind::SetTxFirst, txFirst);
+    return true;
+  }
+
   struct EntryAnalysis
   {
     bool continueProcessing {false};
@@ -301,34 +337,10 @@ namespace
       return analysis;
     }
 
-    auto const parts = message.payloadWords();
-    if (parts.size() >= 2 && snapshot.fastMode && parts[0] == "CQ" && snapshot.transceiverOnline) {
-      bool ok = false;
-      auto const kHz = parts[1].toUInt(&ok);
-      if (ok && kHz >= 10 && parts[1].size() == 3) {
-        if (snapshot.nominalQsyAllowed) {
-          auto const dialFrequency = snapshot.nominalFrequency / 1000000 * 1000000 + 1000 * kHz;
-          QsoReactionEffect effect;
-          effect.kind = QsoReactionEffect::Kind::ApplyFastCqQsy;
-          effect.frequency = dialFrequency;
-          effect.text = QString {"QSY %1"}.arg(snapshot.nominalFrequency / 1e6, 7, 'f', 3);
-          effect.boolValue = snapshot.mode == "MSK144";
-          effect.userInitiated = snapshot.selectionOrigin == DecodedMessageReaction::SelectionOrigin::ManualLeftPane
-            || snapshot.selectionOrigin == DecodedMessageReaction::SelectionOrigin::ManualRightPane;
-          plan.effects.append(effect);
-        } else if (snapshot.selectionOrigin != DecodedMessageReaction::SelectionOrigin::None) {
-          appendEffect(plan, QsoReactionEffect::Kind::RejectNominalQsy);
-          analysis.reason = "fast CQ requires a blocked nominal QSY";
-          return analysis;
-        }
-      }
+    if (!appendCallFrequencyAndPeriod(message, snapshot, plan, false)) {
+      analysis.reason = "fast CQ requires a blocked nominal QSY";
+      return analysis;
     }
-
-    int const nmod = fmod(double(message.timeInSeconds()), 2.0 * snapshot.trPeriod);
-    bool txFirst = nmod != 0;
-    if (snapshot.specOp == SpecOp::HOUND) txFirst = false;
-    if (snapshot.specOp == SpecOp::FOX) txFirst = true;
-    appendBoolEffect(plan, QsoReactionEffect::Kind::SetTxFirst, txFirst);
 
     analysis.messageWords = message.messageWords();
     if (analysis.messageWords.size() < 3) {
@@ -921,7 +933,7 @@ namespace DecodedMessageReaction
         && !messageWords.at(2).startsWith("CQ") && !messageWords.at(2).startsWith("QRZ")
         && !sameStation(messageWords.at(2), snapshot.baseCall)
         && sameStation(messageWords.at(3), snapshot.dxCall)) {
-      appendEffect(plan, QsoReactionEffect::Kind::ClickStopTx);
+      appendEffect(plan, QsoReactionEffect::Kind::YieldTxForQrm);
       appendEffect(plan, QsoReactionEffect::Kind::LogStopped);
       plan.disposition = ReactionDisposition::Reacted;
       plan.reason = "reply from QSO partner appears directed to another caller";
@@ -1084,6 +1096,8 @@ namespace DecodedMessageReaction
       appendEffect(plan, QsoReactionEffect::Kind::ResetWatchdog);
       appendEffect(plan, QsoReactionEffect::Kind::ProcessAutomaticSelectionNow);
       appendBoolEffect(plan, QsoReactionEffect::Kind::SetAutoEnabled, true);
+      if (slowPolicy && snapshot.waitAndCallControlChecked && !snapshot.autoButtonChecked)
+        appendEffect(plan, QsoReactionEffect::Kind::DisableWaitAndCallControl);
       if (nccc) {
         appendEffect(plan, QsoReactionEffect::Kind::RequestLogQsoUnlessSuppressed);
       } else if (snapshot.waitFeaturesEnabled) {
@@ -1093,24 +1107,24 @@ namespace DecodedMessageReaction
       plan.disposition = ReactionDisposition::Reacted;
     }
 
-    bool call = false;
-    if (!direct && snapshot.waitAndCall && snapshot.specOp != SpecOp::FOX && snapshot.autoSequenceChecked
-        && snapshot.waitFeaturesEnabled && (fastPolicy || !snapshot.noWaitAndCall)) {
-      bool const callTrigger = fields.cq || fields.exchange == "RR73"
-        || fields.exchange == "RRR" || fields.exchange == "73";
-      call = callTrigger && !fullDuplexBlocked;
-    }
-
-    if (call) {
-      if (slowPolicy && !direct) {
-        appendBoolEffect(plan, QsoReactionEffect::Kind::SetBlockRightDisplay, true);
+    bool const opening = fields.cq || fields.exchange == "RR73"
+      || fields.exchange == "RRR" || fields.exchange == "73";
+    bool const initialCall = (snapshot.selectedTxMessage == 1 && snapshot.qsoProgress <= QsoProgress::Replying)
+      || (!snapshot.tx1Enabled && snapshot.selectedTxMessage == 2 && snapshot.qsoProgress <= QsoProgress::Report);
+    if (!direct && opening && !fullDuplexBlocked && snapshot.waitAndCall
+        && (!snapshot.autoButtonChecked || initialCall) && snapshot.waitCallTransmissionsRemaining > 0
+        && snapshot.specOp != SpecOp::FOX && snapshot.autoSequenceChecked && snapshot.waitFeaturesEnabled) {
+      if (!snapshot.noWaitAndCall) {
+        if (slowPolicy) appendBoolEffect(plan, QsoReactionEffect::Kind::SetBlockRightDisplay, true);
+        appendEffect(plan, QsoReactionEffect::Kind::ProcessAutomaticSelectionNow);
+        appendBoolEffect(plan, QsoReactionEffect::Kind::SetAutoEnabled, true);
+        appendBoolEffect(plan, QsoReactionEffect::Kind::SetNoWaitAndCall, true);
+        appendIntEffect(plan, QsoReactionEffect::Kind::StartWaitCallTimer,
+                        int((2000.0 * snapshot.waitCallTransmissionsRemaining + 200.0) * snapshot.trPeriod));
+        plan.disposition = ReactionDisposition::WaitCallOpening;
+      } else if (fastPolicy && appendCallFrequencyAndPeriod(message, snapshot, plan, true)) {
+        plan.disposition = ReactionDisposition::WaitCallOpening;
       }
-      appendEffect(plan, QsoReactionEffect::Kind::ProcessAutomaticSelectionNow);
-      appendBoolEffect(plan, QsoReactionEffect::Kind::SetAutoEnabled, true);
-      appendBoolEffect(plan, QsoReactionEffect::Kind::SetNoWaitAndCall, true);
-      appendIntEffect(plan, QsoReactionEffect::Kind::StartWaitCallTimer,
-                      int(6200.0 * snapshot.trPeriod));
-      plan.disposition = ReactionDisposition::Reacted;
     }
 
     if (plan.disposition == ReactionDisposition::NoReaction) {

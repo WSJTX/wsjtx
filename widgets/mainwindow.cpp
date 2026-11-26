@@ -1213,8 +1213,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
   set_dateTimeQSO(-1);
   connect (m_tx_message_button_group, QOverload<QAbstractButton *>::of (&QButtonGroup::buttonClicked),
            this, [this] (QAbstractButton *button) {
-             cancelAutomaticCQSelection ();
-             set_ntx(m_tx_message_button_group->id(button));
+             int const n = m_tx_message_button_group->id(button);
+             cancelAutomaticSelectionForTxMessage (n);
+             set_ntx(n);
            });
   connect (ui->decodedTextBrowser, &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnCall2);
   connect (ui->decodedTextBrowser2, &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnCall);
@@ -3150,9 +3151,9 @@ void MainWindow::fastSink(qint64 frames)
       }
     }
 
-    if (processWaitReplyCall(
-          decodedtext, DecodedMessageReaction::WaitDecodeSource::Msk144FastDecoder)
-        == DecodedMessageReaction::ReactionDisposition::IgnoreDecode) return;
+    auto const waitReaction = processWaitReplyCall(
+      decodedtext, DecodedMessageReaction::WaitDecodeSource::Msk144FastDecoder);
+    if (waitReaction == WaitReaction::IgnoreDecode) return;
 
     updateRespondTarget(decodedtext, pounce, m_dateTimeSeqStart, m_diskData);
     // show distance and bearing for MSK144
@@ -3276,7 +3277,8 @@ void MainWindow::fastSink(qint64 frames)
     play_Wanted = play_DXcall = false;
 
     m_bDecoded=true;
-    auto_sequence (decodedtext, ui->sbFtol->value (), std::numeric_limits<unsigned>::max ());
+    if (waitReaction != WaitReaction::WaitCallOpening)
+      auto_sequence (decodedtext, ui->sbFtol->value (), std::numeric_limits<unsigned>::max ());
     postDecode (true, decodedtext.string ());
 //    writeAllTxt(message);
     write_all("Rx",message);
@@ -4229,23 +4231,20 @@ void MainWindow::dispatchWaitRetryTimeout(bool reply, quint64 generation)
   else stopWCTimeout();
 }
 
-void MainWindow::acknowledgeWaitReply(DecodedText const& message, QDateTime const& receivedPeriod)
+void MainWindow::acknowledgeWaitReply(DecodedText const& message, QDateTime const& receivedPeriod,
+                                      bool sequencedReply)
 {
   auto const& fields = message.fields();
   if (m_mode == "FT8" && m_specOp == SpecOp::HOUND
       && message.timeInSeconds() % 30 != 0) return;
   if (m_mode == "MSK144" && ui->actionFull_Duplex_Mode->isChecked() && m_txing) return;
-  if (!message.isStandardMessage() || message.isTX() || m_tune
-      || fields.sender == "..." || fields.destination == "..."
-      || Radio::base_callsign(fields.sender) != Radio::base_callsign(m_hisCall)
-      || Radio::base_callsign(fields.destination) != m_baseCall) return;
-  if (m_mode == "MSK144" && ui->DX_Call_Button->isChecked()) {
-    if (m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall) cancelWaitRetry(false);
-    QSignalBlocker const blocker {ui->DX_Call_Button};
-    ui->DX_Call_Button->setChecked(false);
-    wait_and_call = false;
-    no_wait_and_call = false;
-    check_button_color();
+  if (message.isTX() || m_tune) return;
+  bool const directed = message.isStandardMessage() && fields.sender != "..." && fields.destination != "..."
+    && Radio::base_callsign(fields.sender) == Radio::base_callsign(m_hisCall)
+    && Radio::base_callsign(fields.destination) == m_baseCall;
+  if (!directed && !sequencedReply) return;
+  if (directed && m_mode == "MSK144" && ui->DX_Call_Button->isChecked()) {
+    disarmWaitAndCall ();
   }
   auto acknowledge = [&] (bool reply, std::optional<WaitRetryContext> const& attempt) {
     if (!attempt || !attempt->acknowledgeReply || !receivedPeriod.isValid()
@@ -4254,11 +4253,12 @@ void MainWindow::acknowledgeWaitReply(DecodedText const& message, QDateTime cons
     if (attempt->call != Radio::base_callsign(m_hisCall) || attempt->mode != m_mode
         || attempt->band != nominalRxBand () || attempt->period != m_TRperiod) return;
     bool const waitCall = !reply && m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall;
-    cancelWaitRetry(reply);
-    if (waitCall && ui->DX_Call_Button->isChecked()) ui->DX_Call_Button->click();
+    if (waitCall) disarmWaitAndCall ();
+    else cancelWaitRetry (reply);
   };
-  acknowledge(true, m_waitReplyAttempt);
-  acknowledge(false, m_waitCallAttempt);
+  if (directed) acknowledge(true, m_waitReplyAttempt);
+  if (directed || m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall)
+    acknowledge(false, m_waitCallAttempt);
 }
 
 void MainWindow::stopWRTimeout()
@@ -7734,11 +7734,12 @@ void MainWindow::readFromStdout()                             //readFromStdout
       applyExperimentalFT8Filter(decodedtext, filtered);
 
       processFoxSignals(decodedtext);
-      if (!decodeContext.diskData && !deferCQSelection
-          && !(m_mode == "FT8" && m_specOp == SpecOp::FOX)
-          && processWaitReplyCall(decodedtext0, DecodedMessageReaction::WaitDecodeSource::SlowDecoder,
-                                  &block_right_display)
-             == DecodedMessageReaction::ReactionDisposition::IgnoreDecode) return;
+      auto const waitReaction = !decodeContext.diskData && !deferCQSelection
+        && !(m_mode == "FT8" && m_specOp == SpecOp::FOX)
+        ? processWaitReplyCall(decodedtext0, DecodedMessageReaction::WaitDecodeSource::SlowDecoder,
+                               &block_right_display)
+        : WaitReaction::NoReaction;
+      if (waitReaction == WaitReaction::IgnoreDecode) return;
 
 //Left (Band activity) window
       if(!bAvgMsg) {
@@ -7935,7 +7936,8 @@ void MainWindow::readFromStdout()                             //readFromStdout
 
 //### I think this is where we are preventing Hounds from spotting Fox ###
       if(m_mode!="FT8" or (SpecOp::HOUND != m_specOp) or (SpecOp::HOUND == m_specOp and m_config.superFox())) {
-        if (!deferCQSelection && (m_mode=="FT8" or m_mode=="FT4" or m_mode=="Q65"
+        if (!deferCQSelection && waitReaction != WaitReaction::WaitCallOpening
+            && (m_mode=="FT8" or m_mode=="FT4" or m_mode=="Q65"
            or m_mode=="JT4" or m_mode=="JT65" or m_mode=="JT9" or m_mode=="FST4")) {
           auto_sequence (decodedtext, 25, 50);
         }
@@ -8090,6 +8092,11 @@ void MainWindow::rx_frequency_activity_cleared ()
 //------------------------------------------------------------- //guiUpdate()
 void MainWindow::guiUpdate()
 {
+  guiUpdateAt (QDateTime::currentDateTimeUtc ());
+}
+
+void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
+{
   if (jttyDrainInProgress()) return;
   static char message[38];
   static char msgsent[38];
@@ -8109,7 +8116,6 @@ void MainWindow::guiUpdate()
     tx2 += m_TRperiod;
   }
 
-  auto const nowUtc = QDateTime::currentDateTimeUtc();
   qint64 ms = nowUtc.toMSecsSinceEpoch() % 86400000;
   int nsec=ms/1000;
   double tsec=0.001*ms;
@@ -8214,8 +8220,12 @@ void MainWindow::guiUpdate()
     int msgLength=txMsg.trimmed().length();
     if(should_stop_for_missing_tx_payload (m_mode, msgLength, m_tune)) on_stopTxButton_clicked();
 
-    if(g_iptt==0 && m_config.radio_mode_ready ()
-       && can_start_transmit (m_mode, m_bTxTime, fTR, msgLength, m_tune)) {
+    bool const startTransmit = g_iptt == 0 && m_config.radio_mode_ready ()
+      && can_start_transmit (m_mode, m_bTxTime, fTR, msgLength, m_tune);
+    if (startTransmit && m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall
+        && m_waitCallTransmissionsRemaining == 0) {
+      stopWCTimeout ();
+    } else if (startTransmit) {
       setBestSPArmed (false);
       //### Allow late starts
       icw[0]=m_ncw;
@@ -9046,6 +9056,9 @@ bool MainWindow::startTx2()
     auto const beaconMessage = !m_tune
       && m_beaconTxController.txLifecycle () == BeaconTx::TxLifecycle::StartRequested;
     transmit (snr);
+    if (!m_tune && m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall
+        && m_waitCallTransmissionsRemaining > 0)
+      --m_waitCallTransmissionsRemaining;
     if (beaconMessage)
       {
         processBeaconActions (m_beaconTxController.txStartResult (beaconPlanId, true));
@@ -9166,6 +9179,7 @@ void MainWindow::noteTxModeChange (QString const& mode)
   }
   if (mode != m_mode)
     {
+      cancelWaitAndCallForContextChange ();
       cancelPendingFt8Decode ("mode changed");
       setBestSPArmed (false);
     }
@@ -9743,6 +9757,7 @@ DecodedMessageReaction::QsoReactionSnapshot MainWindow::qsoReactionSnapshot(
   snapshot.hisGrid = m_hisGrid;
   snapshot.respondPolicy = autoRespondPolicy ();
   snapshot.trPeriod = m_TRperiod;
+  snapshot.txFirst = m_txFirst;
   snapshot.nominalFrequency = m_operatingFrequency.rx ();
   snapshot.rxFrequency = ui->RxFreqSpinBox->value();
   snapshot.txFrequency = ui->TxFreqSpinBox->value();
@@ -9801,6 +9816,7 @@ DecodedMessageReaction::QsoReactionSnapshot MainWindow::qsoReactionSnapshot(
   snapshot.waitFeaturesEnabled = m_config.Wait_features_enabled();
   snapshot.waitAndCall = wait_and_call;
   snapshot.noWaitAndCall = no_wait_and_call;
+  snapshot.waitCallTransmissionsRemaining = m_waitCallTransmissionsRemaining;
   snapshot.waitAndCallControlChecked = ui->DX_Call_Button->isChecked();
   snapshot.fullDuplexEnabled = ui->actionFull_Duplex_Mode->isChecked();
   snapshot.txing = m_txing;
@@ -9810,6 +9826,7 @@ DecodedMessageReaction::QsoReactionSnapshot MainWindow::qsoReactionSnapshot(
 bool MainWindow::applyQsoReactionPlan(DecodedMessageReaction::QsoReactionPlan const& plan,
                                       DecodedText const& message, bool * block_right_display)
 {
+  bool const selectingFox = m_bDoubleClicked && isSuperHoundOperation () && !message.isTX ();
   bool accepted = true;
   bool contestHintQueued = false;
   DecodedMessageReaction::ContestHint contestHint {};
@@ -9827,6 +9844,9 @@ bool MainWindow::applyQsoReactionPlan(DecodedMessageReaction::QsoReactionPlan co
     QTimer::singleShot(0, this, [this, contestHint] {showContestHint(contestHint);});
     m_contestModeHintShown = true;
   }
+  if (selectingFox && accepted && plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted
+      && !m_hisCall.isEmpty () && Radio::base_callsign (message.fields ().sender) == Radio::base_callsign (m_hisCall))
+    m_superHoundFoxSelection = SuperHoundFoxSelection::Decoded;
   return accepted;
 }
 
@@ -10002,6 +10022,9 @@ bool MainWindow::applyQsoReactionEffect(DecodedMessageReaction::QsoReactionEffec
   case Effect::Kind::ClickStopTx:
     ui->stopTxButton->click();
     break;
+  case Effect::Kind::YieldTxForQrm:
+    requestTxStop (TxEvidence::TxStopReason::QrmYield);
+    break;
   case Effect::Kind::LogStopped:
     LOG_INFO("STOPPED!");
     break;
@@ -10108,7 +10131,13 @@ void MainWindow::processSyntheticMessage(DecodedText const& message,
                                          DecodedMessageReaction::SelectionOrigin origin)
 {
   auto const snapshot = qsoReactionSnapshot(Qt::NoModifier, origin);
-  applyQsoReactionPlan(DecodedMessageReaction::planProcessMessage(message, snapshot), message);
+  auto const plan = DecodedMessageReaction::planProcessMessage(message, snapshot);
+  if (applyQsoReactionPlan(plan, message) && plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted
+      && origin == DecodedMessageReaction::SelectionOrigin::Synthetic && !m_diskData
+      && m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall && m_ntx > (snapshot.tx1Enabled ? 1 : 2)) {
+    auto const receivedPeriod = m_mode == "MSK144" ? m_dateTimeSeqStart : m_activeJt9Decode.context.sequenceStart;
+    acknowledgeWaitReply(message, receivedPeriod, true);
+  }
 }
 void MainWindow::setTxMsg(int n)
 {
@@ -10974,6 +11003,9 @@ void MainWindow::on_dxCallEntry_textChanged (QString const& call)
   }
   set_dateTimeQSO (-1);  // reset the QSO start time when DXCall changes
   m_hisCall = call;
+  bool const awaitingFox = isSuperHoundOperation () && !call.isEmpty ()
+    && (ui->DX_Call_Button->isChecked () || m_superHoundFoxSelection == SuperHoundFoxSelection::AwaitingDecode);
+  m_superHoundFoxSelection = awaitingFox ? SuperHoundFoxSelection::AwaitingDecode : SuperHoundFoxSelection::None;
   if (ui->jttyCallEntry->text () != call) ui->jttyCallEntry->setText (call);
   if (m_mode=="JTTY") {
     m_jttyHisCallSnr = -10;  // stale SNR belonged to the previous DX call
@@ -13229,6 +13261,7 @@ void MainWindow::on_sbTR_valueChanged(int value)
   if (value != m_TRperiod) endQsoRepeat (QsoRepeatEnd::Superseded);
   //  if(!m_bFastMode and n>m_nSubMode) m_MinW=m_nSubMode;
   if(m_bFastMode or m_mode=="FreqCal" or m_mode=="FST4" or m_mode=="FST4W" or m_mode=="Q65") {
+    if (value != m_TRperiod) cancelWaitAndCallForContextChange ();
     m_TRperiod = value;
     if (m_mode == "FST4" || m_mode == "FST4W" || m_mode=="Q65")
       {
@@ -14352,6 +14385,7 @@ void MainWindow::tx_watchdog (bool triggered)
       noteTxStopReason (TxEvidence::TxStopReason::Watchdog);
       m_bTxTime=false;
       if (m_tune) stop_tuning ();
+      if (!prior && wait_and_call) disarmWaitAndCall ();
       if (m_auto) auto_tx_mode (false);
       // Highlight watchdog label red when watchdog stops TXing, and keep the value
       if ((m_config.watchdog () && m_mode!="WSPR" && m_mode!="FST4W") && !m_config.button_coloring_disabled()) {
@@ -16787,11 +16821,11 @@ void MainWindow::processSFoxVerification(const DecodedText& decodedtext0, bool& 
 #endif
 }
 
-DecodedMessageReaction::ReactionDisposition MainWindow::processWaitReplyCall(
+MainWindow::WaitReaction MainWindow::processWaitReplyCall(
   DecodedText const& message, DecodedMessageReaction::WaitDecodeSource source,
   bool * block_right_display)
 {
-  if (m_hisCall.isEmpty() || m_diskData) return DecodedMessageReaction::ReactionDisposition::NoReaction;
+  if (m_hisCall.isEmpty() || m_diskData) return WaitReaction::NoReaction;
   auto const receivedPeriod = source == DecodedMessageReaction::WaitDecodeSource::SlowDecoder
     ? m_activeJt9Decode.context.sequenceStart : m_dateTimeSeqStart;
   auto stale = [this] (std::optional<WaitRetryContext> const& attempt) {
@@ -16825,7 +16859,7 @@ DecodedMessageReaction::ReactionDisposition MainWindow::processWaitReplyCall(
     eligible = m_mode == "MSK144"
       && (waitReply || waitCall || ui->DX_Call_Button->isChecked());
   }
-  if (!eligible) return DecodedMessageReaction::ReactionDisposition::NoReaction;
+  if (!eligible) return WaitReaction::NoReaction;
 
   auto snapshot = qsoReactionSnapshot();
   auto const& sender = message.fields().sender;
@@ -16840,7 +16874,7 @@ DecodedMessageReaction::ReactionDisposition MainWindow::processWaitReplyCall(
   }
   auto const plan = DecodedMessageReaction::planWaitReplyCall(message, snapshot, source);
   if (!applyWaitReactionPlan(plan, message, block_right_display))
-    return DecodedMessageReaction::ReactionDisposition::NoReaction;
+    return WaitReaction::NoReaction;
   return plan.disposition;
 }
 bool MainWindow::applyFiltering(const DecodedText& decodedtext, bool& filtered,

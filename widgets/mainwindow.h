@@ -480,7 +480,7 @@ private slots:
   void on_pb24G_clicked();
   void check_button_color();
   void refreshWaitFeatureControls();
-  void reset_transmit_controls_after_stop ();
+  void reset_transmit_controls_after_stop (bool keepWaitAndCall = false);
   void stopWRTimeout();
   void stopWCTimeout();
   void bandHoppingTimer();
@@ -824,7 +824,8 @@ private:
   void applyQ65StationSelection (Q65StationSelection const& selection);
   void processFoxSignals(const DecodedText& dt);
   void processSFoxVerification(const DecodedText& dt, bool& filtered);
-  DecodedMessageReaction::ReactionDisposition processWaitReplyCall(
+  using WaitReaction = DecodedMessageReaction::ReactionDisposition;
+  WaitReaction processWaitReplyCall(
     DecodedText const& dt, DecodedMessageReaction::WaitDecodeSource source,
     bool * block_right_display = nullptr);
   bool applyFiltering(const DecodedText& dt, bool& filtered, DecodeClassification const * classification = nullptr);
@@ -832,6 +833,7 @@ private:
     DecodedText const&, bool initiallyFiltered, DecodeClassification const *) const;
   void setBestSPArmed (bool armed, QString const& feedback = {});
   void cancelAutomaticCQSelection ();
+  void cancelAutomaticSelectionForTxMessage (int message);
   void selectTx6Message ();
   enum class CompetingCQSelection {None, WaitAndCall, WaitAndPounce};
   CompetingCQSelection competingCQSelection () const;
@@ -900,7 +902,7 @@ private:
   enum class TxEnableIntent { Ordinary, DecodedSelection };
   bool canEnableAutoTx (TxControlOrigin, TxEnableIntent = TxEnableIntent::Ordinary) const;
   bool prepareAutoTxEnable (TxControlOrigin, TxEnableIntent = TxEnableIntent::Ordinary);
-  bool installAutoTxEnabled (bool);
+  bool installAutoTxEnabled (bool checked, bool keepWaitAndCall = false);
   bool setAutoTxEnabled (bool, TxControlOrigin, TxEnableIntent = TxEnableIntent::Ordinary);
   bool tryAutomaticSelection (DecodedText const&, bool * block_right_display = nullptr);
   bool applyWaitReactionPlan (DecodedMessageReaction::QsoReactionPlan const&, DecodedText const&,
@@ -918,6 +920,7 @@ private:
   void recordRawTxPlayout (TxEvidence::TxRawPlayoutSnapshot const& snapshot);
   void noteTxStopReason (TxEvidence::TxStopReason reason);
   void requestTxStop (TxEvidence::TxStopReason reason);
+  void guiUpdateAt (QDateTime const& nowUtc);
   void noteTxModeChange (QString const& mode);
   void updateModeControlLock ();
   int txStopTailMs (bool tciAudio) const;
@@ -1512,6 +1515,7 @@ private:
   WaitCallTimeoutOwner m_waitCallTimeoutOwner {WaitCallTimeoutOwner::None};
   std::optional<WaitRetryContext> m_waitReplyAttempt;
   std::optional<WaitRetryContext> m_waitCallAttempt;
+  int m_waitCallTransmissionsRemaining {0};
   quint64 m_waitRetryGeneration {0};
   QTimer ptt1Timer;                 //StartTx delay
   QTimer ptt0Timer;                 //StopTx delay
@@ -1549,6 +1553,8 @@ private:
   QString m_path;
   QString m_baseCall;
   QString m_hisCall;
+  enum class SuperHoundFoxSelection {None, AwaitingDecode, Decoded};
+  SuperHoundFoxSelection m_superHoundFoxSelection {SuperHoundFoxSelection::None};
   QString m_hisGrid;
   int m_jttyHisCallSnr = -10;  // SNR of the decode selected as DX call, for %R; cleared when the DX call changes
   Jtty::MacroLibrary m_jttyMacros;
@@ -1857,8 +1863,10 @@ private:
                        bool acknowledge = true,
                        WaitCallTimeoutOwner owner = WaitCallTimeoutOwner::WaitAndCall);
   void cancelWaitRetry (bool reply);
+  void disarmWaitAndCall ();
+  void cancelWaitAndCallForContextChange ();
   void dispatchWaitRetryTimeout (bool reply, quint64 generation);
-  void acknowledgeWaitReply (DecodedText const&, QDateTime const&);
+  void acknowledgeWaitReply (DecodedText const&, QDateTime const&, bool sequencedReply = false);
   void invalidateWaitRetries ();
   void showContestHint(DecodedMessageReaction::ContestHint hint);
   void refreshQsoPane(DecodedText const& message);

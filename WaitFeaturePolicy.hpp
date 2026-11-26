@@ -5,6 +5,8 @@
 
 #include "SpecialOperatingActivity.hpp"
 
+constexpr int wait_and_call_max_transmissions = 3;
+
 struct WaitFeatureContext
 {
   WaitFeatureContext (QString const& mode,

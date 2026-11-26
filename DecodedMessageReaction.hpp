@@ -6,6 +6,7 @@
 #include "Radio.hpp"
 #include "SpecialOperatingActivity.hpp"
 #include "AutoRespondPolicy.hpp"
+#include "WaitFeaturePolicy.hpp"
 
 #include <functional>
 #include <QString>
@@ -19,7 +20,8 @@ namespace DecodedMessageReaction
   {
     NoReaction,
     Reacted,
-    IgnoreDecode
+    IgnoreDecode,
+    WaitCallOpening  // Auto Seq must not yield to the closing message that opened this call.
   };
 
   enum class WaitDecodeSource
@@ -103,6 +105,7 @@ namespace DecodedMessageReaction
     bool holdTxFrequency {false};
     bool rxFrequencyEnabled {true};
     bool tx1Enabled {true};
+    bool txFirst {false};
 
     bool autoEnabled {false};
     bool autoButtonChecked {false};
@@ -125,6 +128,7 @@ namespace DecodedMessageReaction
     bool waitStationIgnored {false};
     bool waitAndCall {false};
     bool noWaitAndCall {false};
+    int waitCallTransmissionsRemaining {wait_and_call_max_transmissions};
     bool waitAndCallControlChecked {false};
     bool fullDuplexEnabled {false};
     bool txing {false};
@@ -179,6 +183,7 @@ namespace DecodedMessageReaction
       FinishRepeat,
       StopTx,
       ClickStopTx,
+      YieldTxForQrm,
       LogStopped,
       StartTxAgainTimer,
       ResetWatchdog,
