@@ -4,6 +4,7 @@
 #include <limits>
 #include <vector>
 #include <QDateTime>
+#include <QHash>
 #include <QRegularExpression>
 #include <QStringList>
 
@@ -42,6 +43,19 @@ void HeardByModel::set_only_sender (QString const& call)
   auto const c = call.trimmed ().toUpper ();
   if (c == only_sender_) return;
   only_sender_ = c;
+  refresh (now_ ? now_ : -1);
+}
+
+void HeardByModel::set_only_wanted (Wanted wanted)
+{
+  wanted_ = std::move (wanted);
+  refresh (now_ ? now_ : -1);
+}
+
+void HeardByModel::set_keep_seconds (int n)
+{
+  if (n == keep_seconds_) return;
+  keep_seconds_ = n;
   refresh (now_ ? now_ : -1);
 }
 
@@ -342,7 +356,7 @@ void HeardByModel::refresh (qint64 now_secs)
   now_ = now_secs >= 0 ? now_secs : QDateTime::currentSecsSinceEpoch ();
   for (auto it = groups_.begin (); it != groups_.end ();)
     {
-      if (now_ - it->when > keep_seconds)
+      if (now_ - it->when > keep_seconds_)
         {
           it = groups_.erase (it);
           continue;
@@ -352,7 +366,7 @@ void HeardByModel::refresh (qint64 now_secs)
         {
           auto const before = it->spots.size ();
           it->spots.erase (std::remove_if (it->spots.begin (), it->spots.end (),
-                                           [this] (Spot const& s) {return now_ - s.when () > keep_seconds;}),
+                                           [this] (Spot const& s) {return now_ - s.when () > keep_seconds_;}),
                            it->spots.end ());
           if (it->spots.size () != before) summarize (*it);       // the grid may have been an expired spot's
         }
@@ -362,7 +376,7 @@ void HeardByModel::refresh (qint64 now_secs)
   next_expiry_ = std::numeric_limits<qint64>::max ();
   for (auto const& r : qAsConst (groups_))
     for (auto const& s : r.spots)
-      next_expiry_ = qMin (next_expiry_, s.when () + keep_seconds + 1);
+      next_expiry_ = qMin (next_expiry_, s.when () + keep_seconds_ + 1);
   dirty_ = false;
   last_tick_ = now_;
   // One candidate for each spot the chosen sources have reported; only the newest max_shown_ of
@@ -375,9 +389,18 @@ void HeardByModel::refresh (qint64 now_secs)
     quint64 frequency;
   };
   std::vector<Candidate> candidates;
+  // the same sender on the same band comes in many groups (receivers, modes): asked once
+  QHash<QString, bool> wanted_answers;
+  auto const wanted = [this, &wanted_answers] (Row const& r) {
+      if (!wanted_ || r.sender.isEmpty ()) return true;
+      auto const key = r.sender + '|' + r.band;
+      auto it = wanted_answers.find (key);
+      if (it == wanted_answers.end ()) it = wanted_answers.insert (key, wanted_ (r.sender, r.band));
+      return it.value ();
+    };
   for (auto const& r : qAsConst (groups_))
     {
-      if (!row_listed (r)) continue;
+      if (!row_listed (r) || !wanted (r)) continue;
       for (auto const& s : r.spots)
         {
           if (!spot_allowed (s) || s.cleared) continue;
@@ -463,14 +486,14 @@ void HeardByModel::clear ()
   drop_all ();
 }
 
-void HeardByModel::clear_through_newest ()
+void HeardByModel::clear_through_newest (bool every_sender)
 {
   // a spot dated ahead (a clock that is fast) is cleared but sets no cutoff: it would hide the
   // real spots that follow
   auto const cap = now_ ? now_ : QDateTime::currentSecsSinceEpoch ();
   for (auto & row : groups_)
     {
-      if (!row_listed (row)) continue;
+      if (!every_sender && !row_listed (row)) continue;
       for (auto & s : row.spots)
         {
           s.before_clear = true;
@@ -488,7 +511,7 @@ void HeardByModel::clear_through_newest ()
   // spots a source choice hid that are no newer than the cutoffs would come back with the source
   for (auto & row : groups_)
     {
-      if (!row_listed (row)) continue;
+      if (!every_sender && !row_listed (row)) continue;
       for (auto & s : row.spots)
         if ((!s.psk_when || s.psk_when <= psk_ignore_through_) && (!s.livecq_when || s.livecq_when <= livecq_ignore_through_))
           s.cleared = true;

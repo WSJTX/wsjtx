@@ -242,6 +242,7 @@ set (wsjtx_CXXSRCS
   widgets/QSYMessageCreator.cpp
   widgets/qsymonitor.cpp
   widgets/HeardByWindow.cpp
+  widgets/LiveCQViewWindow.cpp
   widgets/MMTTYIF.cpp
   )
 
