@@ -108,6 +108,30 @@ DecodeHighlightingListView::DecodeHighlightingListView (QWidget * parent)
     });
 }
 
+void DecodeHighlightingListView::setModel (QAbstractItemModel * next_model)
+{
+  if (auto * previous = model ())
+    {
+      disconnect (previous, nullptr, this, nullptr);
+    }
+  QListView::setModel (next_model);
+  if (next_model)
+    {
+      auto const refresh_geometry = [this] { updateGeometry (); };
+      connect (next_model, &QAbstractItemModel::modelReset, this, refresh_geometry);
+      connect (next_model, &QAbstractItemModel::layoutChanged, this, refresh_geometry);
+      connect (next_model, &QAbstractItemModel::rowsInserted, this, refresh_geometry);
+      connect (next_model, &QAbstractItemModel::rowsRemoved, this, refresh_geometry);
+    }
+  updateGeometry ();
+}
+
+void DecodeHighlightingListView::reset ()
+{
+  QListView::reset ();
+  updateGeometry ();
+}
+
 void DecodeHighlightingListView::refreshThemeColors ()
 {
   auto const editing = !Theme::nightRendering ();
@@ -124,6 +148,7 @@ void DecodeHighlightingListView::refreshThemeColors ()
 
 QSize DecodeHighlightingListView::sizeHint () const
 {
+  if (!model ()) return QListView::sizeHint ();
   auto item_height = sizeHintForRow (0);
   if (item_height >= 0)
     {

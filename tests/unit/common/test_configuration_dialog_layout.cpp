@@ -699,11 +699,26 @@ void TestConfigurationDialogLayout::wheelEventsScrollThePage ()
 
 void TestConfigurationDialogLayout::colorsPageOwnsVerticalScrolling ()
 {
-  DialogFixture fixture;
-  auto& dialog = fixture.dialog;
-  auto& ui = fixture.ui;
+  // Match Configuration::impl::impl, which installs page scroll areas before attaching models.
+  QDialog dialog;
+  Ui::configuration_dialog ui;
+  ui.setupUi (&dialog);
+  SettingsDialogLayout::install (ui);
+  DecodeHighlightingModel highlighting_model;
+  highlighting_model.set_font (dialog.font ());
+  ui.highlighting_list_view->setModel (&highlighting_model);
+
   ui.configuration_tabs->setCurrentWidget (ui.colors_tab);
-  showDialog (dialog, {620, 360});
+  showDialog (dialog, {900, 920});
+  auto const * model = ui.highlighting_list_view->model ();
+  QVERIFY (model);
+  auto const last_row = model->index (model->rowCount () - 1, 0);
+  QVERIFY (last_row.isValid ());
+  QVERIFY (ui.highlighting_list_view->viewport ()->rect ().contains (
+    ui.highlighting_list_view->visualRect (last_row)));
+
+  dialog.resize ({620, 360});
+  settleLayouts ();
 
   auto * page_scroll_area = SettingsDialogLayout::pageScrollArea (ui.colors_tab);
   auto * page_scroll_bar = page_scroll_area->verticalScrollBar ();
@@ -711,6 +726,8 @@ void TestConfigurationDialogLayout::colorsPageOwnsVerticalScrolling ()
   QCOMPARE (ui.highlighting_list_view->verticalScrollBarPolicy (), Qt::ScrollBarAlwaysOff);
   QCOMPARE (ui.highlighting_list_view->verticalScrollBar ()->maximum (), 0);
   QVERIFY (page_scroll_bar->maximum () > 0);
+  QVERIFY (ui.highlighting_list_view->viewport ()->rect ().contains (
+    ui.highlighting_list_view->visualRect (last_row)));
 
   page_scroll_bar->setValue (page_scroll_bar->minimum ());
   sendWheelEvent (ui.highlighting_list_view->viewport (), {0, -120});
