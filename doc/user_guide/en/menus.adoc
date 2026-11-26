@@ -43,6 +43,13 @@ in this guide; additional details for others are included below.
 
 image::view-menu.png[align="left",alt="View Menu"]
 
+.Color highlighting scheme
+
+*Color highlighting scheme* opens a small reference window showing all
+decode-highlighting rules in their current priority order and active
+theme colors, with disabled rules dimmed. Configure rules and presets on
+the <<COLORS,*File | Settings | Colors*>> tab.
+
 [[ACTIVE_STATIONS]]
 .Active Stations
 
@@ -270,14 +277,6 @@ the relevant *Pref* boxes on the <<BAND_SETTINGS,*File | Settings |
 Frequencies*>> tab.
 
 image::bandbutton1.png[align="center",alt="bandbutton1"]
-
-.Dark Style
-
-Select *Dark Style* to switch to a dark-background theme for all
-windows.  To make it effective you will probably want to redefine your
-color settings.
-
-image::dark.png[align="center"]
 
 [[FILTERS_MENU]]
 === Filters Menu

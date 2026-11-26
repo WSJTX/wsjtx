@@ -12,6 +12,36 @@ preferences later.
 
 image::settings-general.png[align="center",alt="Settings Window"]
 
+.Display
+
+Under *Display*, select an *Interface theme* to control the appearance
+of _WSJT-X_ windows, operating indicators, decoded text, and the *Wide
+Graph* and *Echo Graph* displays. Theme selections preview immediately
+while *Settings* is open; click *OK* to save the choice for the current
+configuration, or *Cancel* to restore the previous theme.
+
+* *Follow system* matches your desktop light or dark appearance and
+  honors operating-system high-contrast or increased-contrast settings.
+
+* *Light* uses the standard light interface and traditional operating
+  colors (the default for new configurations).
+
+* *Dark* uses a dark interface with muted control and plot colors
+  while keeping your chosen waterfall palette and decode highlight
+  rules.
+
+* *Dark (red-green friendly)* uses a dark palette that separates
+  operating states for red-green color vision, shows explicit *Wait &
+  Pounce* and warning text on *Enable Tx*, draws a solid cyan Rx marker
+  and dashed coral Tx marker on the *Wide Graph*, and adapts default
+  decode-highlighting colors without overwriting your saved rules (see
+  <<COLORS,*Colors*>>).
+
+* *Night (Red)* renders controls, decoded text, file dialogs, and *Wide
+  Graph* and *Echo Graph* plots in red-only tones to preserve dark
+  adaptation, restoring your saved decode colors and waterfall palette
+  when you switch to another theme.
+
 NOTE: If you are using a callsign with an add-on prefix or suffix, or
 wish to work a station using such a call, be sure to read the section
 <<COMP-CALL,Nonstandard Callsigns>>.
