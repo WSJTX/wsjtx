@@ -1992,6 +1992,7 @@ MainWindow::~MainWindow()
   if(m_QSYMessageWidget) m_QSYMessageWidget.reset ();
   if(m_qsymonitorWidget) m_qsymonitorWidget.reset ();
   if(m_heardByWindow) m_heardByWindow.reset ();
+  if(m_liveCQViewWindow) m_liveCQViewWindow.reset ();
   {
     PerformanceTrace::Phase wisdom_export {"fft_wisdom.export"};
     auto fname {QDir::toNativeSeparators(m_config.writeable_data_dir ().absoluteFilePath ("wsjtx_wisdom.dat"))};
@@ -2533,6 +2534,7 @@ void MainWindow::setDecodedTextFont (QFont const& font)
     m_ActiveStationsWidget->changeFont(font);
   }
   if (m_heardByWindow) m_heardByWindow->change_font (font);
+  if (m_liveCQViewWindow) m_liveCQViewWindow->change_font (font);
   updateGeometry ();
 }
 
@@ -4701,6 +4703,11 @@ void MainWindow::closeEvent(QCloseEvent * e)
     QApplication::sendEvent (m_heardByWindow.data (), &closeEvent);
     m_heardByWindow.reset ();
   }
+  if (m_liveCQViewWindow) {
+    QCloseEvent closeEvent;
+    QApplication::sendEvent (m_liveCQViewWindow.data (), &closeEvent);
+    m_liveCQViewWindow.reset ();
+  }
   if(m_qsymonitorWidget) {
     QCloseEvent closeEvent;
     QApplication::sendEvent(m_qsymonitorWidget.data(), &closeEvent);
@@ -5102,6 +5109,38 @@ void MainWindow::on_actionMessage_averaging_triggered()
   m_msgAvgWidget->activateWindow();
 }
 
+bool MainWindow::azimuth_and_km (QString const& grid, int& az, int& km) const
+{
+  auto const mine = m_config.my_grid ();
+  // receivers may report 8 or 10 characters; the first 6 are enough here
+  auto const theirs = grid.left (6);
+  if (mine.length () < 4 || !theirs.contains (grid_regexp)) return false;
+  double utch = 0.0;
+  int nEl, nDmiles, nHotAz, nHotABetter;
+  auto const my_grid = (mine + "      ").left (6).toLatin1 ();
+  auto const his_grid = (theirs + "      ").left (6).toLatin1 ();
+  azdist_ (const_cast<char *> (my_grid.constData ()), const_cast<char *> (his_grid.constData ()), &utch,
+           &az, &nEl, &nDmiles, &km, &nHotAz, &nHotABetter, (fortran_charlen_t)6, (fortran_charlen_t)6);
+  return true;
+}
+
+std::function<double (QString const&)> MainWindow::distance_to_grid () const
+{
+  return [this] (QString const& grid) {
+    int az, km;
+    return azimuth_and_km (grid, az, km) ? static_cast<double> (km) : -1.0;
+  };
+}
+
+std::function<double (QString const&)> MainWindow::bearing_to_grid () const
+{
+  return [this] (QString const& grid) {
+    int az, km;
+    // the same spot has no direction
+    return azimuth_and_km (grid, az, km) && km > 0 ? static_cast<double> (az) : -1.0;
+  };
+}
+
 void MainWindow::on_actionHeard_by_triggered(bool checked)
 {
   if (!checked) {
@@ -5121,33 +5160,11 @@ void MainWindow::on_actionHeard_by_triggered(bool checked)
                                      , static_cast<quint64> (m_operatingFrequency.rx ())};
     };
     auto band_of = [this] (quint64 frequency) {return m_config.bands ()->find (frequency);};
-    // true azimuth (degrees) and distance (km) from our grid to a locator;
-    // false if either grid is unusable
-    auto azimuth_and_km = [this] (QString const& grid, int& az, int& km) {
-      auto const mine = m_config.my_grid ();
-      // receivers may report 8 or 10 characters; the first 6 are enough here
-      auto const theirs = grid.left (6);
-      if (mine.length () < 4 || !theirs.contains (MainWindow::grid_regexp)) return false;
-      double utch = 0.0;
-      int nEl, nDmiles, nHotAz, nHotABetter;
-      auto const my_grid = (mine + "      ").left (6).toLatin1 ();
-      auto const his_grid = (theirs + "      ").left (6).toLatin1 ();
-      azdist_ (const_cast<char *> (my_grid.constData ()), const_cast<char *> (his_grid.constData ()), &utch,
-               &az, &nEl, &nDmiles, &km, &nHotAz, &nHotABetter, (fortran_charlen_t)6, (fortran_charlen_t)6);
-      return true;
-    };
-    auto distance_to = [azimuth_and_km] (QString const& grid) {
-      int az, km;
-      return azimuth_and_km (grid, az, km) ? static_cast<double> (km) : -1.0;
-    };
-    auto bearing_to = [azimuth_and_km] (QString const& grid) {
-      int az, km;
-      // the same spot has no direction
-      return azimuth_and_km (grid, az, km) && km > 0 ? static_cast<double> (az) : -1.0;
-    };
     m_heardByWindow.reset (new HeardByWindow {m_settings, m_config.decoded_text_font (),
-                                              context, band_of, distance_to, bearing_to});
+                                              context, band_of, distance_to_grid (), bearing_to_grid ()});
     m_heardByWindow->set_user_agent (http_user_agent ().toUtf8 ());
+    if (!m_liveCqShare) m_liveCqShare = new LiveCQSpotsShare {this};
+    m_heardByWindow->livecq ()->set_share (m_liveCqShare);
     connect (this, &MainWindow::finished, m_heardByWindow.data (), &HeardByWindow::close);
     // the View menu item follows the window, also when it is closed with its own X
     connect (m_heardByWindow.data (), &HeardByWindow::visibility_changed, this, [this] (bool shown) {
@@ -5158,6 +5175,67 @@ void MainWindow::on_actionHeard_by_triggered(bool checked)
   m_heardByWindow->showNormal ();
   m_heardByWindow->raise ();
   m_heardByWindow->activateWindow ();
+}
+
+void MainWindow::on_actionLiveCQView_triggered(bool checked)
+{
+  if (!checked) {
+    if (m_liveCQViewWindow && m_liveCQViewWindow->isMinimized ()) {      // the item was still checked: bring it back
+      ui->actionLiveCQView->setChecked (true);
+      m_liveCQViewWindow->showNormal ();
+      m_liveCQViewWindow->raise ();
+      m_liveCQViewWindow->activateWindow ();
+    } else if (m_liveCQViewWindow) {
+      m_liveCQViewWindow->close ();
+    }
+    return;
+  }
+  if (!m_liveCQViewWindow) {
+    auto context = [this] {
+      return LiveCQViewWindow::Context {m_config.my_callsign (), m_config.my_grid (), m_mode, nominalRxBand ()
+                                        , static_cast<quint64> (m_operatingFrequency.rx ())};
+    };
+    auto band_of = [this] (quint64 frequency) {return m_config.bands ()->find (frequency);};
+    m_liveCQViewWindow.reset (new LiveCQViewWindow {m_settings, m_config.decoded_text_font (),
+                                                    context, band_of, distance_to_grid (), bearing_to_grid ()});
+    m_liveCQViewWindow->set_user_agent (http_user_agent ().toUtf8 ());
+    if (!m_liveCqShare) m_liveCqShare = new LiveCQSpotsShare {this};
+    m_liveCQViewWindow->livecq ()->set_share (m_liveCqShare);
+    // Wanted: not worked on the band (log and history files), on the days chosen in Active Stations
+    // (as its Q65 list does; with no band nothing counts as worked)
+    m_liveCQViewWindow->set_wanted ([this, cache = std::make_shared<std::pair<QElapsedTimer, QSet<QDate>>> ()]
+                                    (QString const& call, QString const& band) {
+      // Active Stations' own choice, also before that window has been opened in this run.
+      // Asked once for each sender and band at every rebuild of the list, so the days are read
+      // at most every 2 s.
+      auto & days = cache->second;
+      if (!cache->first.isValid () || cache->first.elapsed () > 2000) {
+        cache->first.start ();
+        days.clear ();
+        if (m_ActiveStationsWidget) {
+          days = m_ActiveStationsWidget->wantedDays ();
+        } else {
+          SettingsGroup group {m_settings, "ActiveStations"};
+          if (m_settings->value ("WantedDays", false).toBool ()) {
+            for (auto const& text : m_settings->value ("WantedDayList").toStringList ()) {
+              auto const day = QDate::fromString (text, Qt::ISODate);
+              if (day.isValid ()) days.insert (day);
+            }
+          }
+        }
+      }
+      return band.isEmpty () || !m_logBook.call_worked_on_band (call, band, days);
+    });
+    connect (this, &MainWindow::finished, m_liveCQViewWindow.data (), &LiveCQViewWindow::close);
+    // the View menu item follows the window, also when it is closed with its own X
+    connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::visibility_changed, this, [this] (bool shown) {
+      QSignalBlocker block {ui->actionLiveCQView};
+      ui->actionLiveCQView->setChecked (shown);
+    });
+  }
+  m_liveCQViewWindow->showNormal ();
+  m_liveCQViewWindow->raise ();
+  m_liveCQViewWindow->activateWindow ();
 }
 
 void MainWindow::on_actionActiveStations_triggered()

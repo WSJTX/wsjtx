@@ -88,6 +88,9 @@ public:
   static int constexpr same_spot_seconds = 20;
   static int constexpr late_decode_seconds = 5;
 
+  // A predicate on (call, band): true = listed.  The window decides what "wanted" means.
+  using Wanted = std::function<bool (QString const& call, QString const& band)>;
+
   explicit HeardByModel (QObject * parent = nullptr);
 
   // Our call: a row whose sender is this call is a report of us, and its
@@ -96,10 +99,14 @@ public:
   void set_my_call (QString const&);
   // Show only the spots of this sender (empty = all); reports with no sender are kept too.
   void set_only_sender (QString const&);
+  // With a predicate, show only the calls it says are wanted.
+  void set_only_wanted (Wanted);
   // Show only the spots that these sources have reported.
   void set_sources (bool psk_reporter, bool livecq);
   // List at most this many rows, the newest (default max_shown); tests raise it.
   void set_max_shown (int);
+  // how long spots are kept (seconds, default keep_seconds)
+  void set_keep_seconds (int);
 
   void set_band_of (BandOf);
   void set_distance_to (DistanceTo);
@@ -141,7 +148,9 @@ public:
   // call: a spot is dated at its period's start.  Spots a source choice hid are cleared too if
   // they are no newer than the cutoffs, the others stay held.  A spot not cleared is matched
   // before a cleared one that also fits.
-  void clear_through_newest ();
+  // With every_sender every row held is cleared and sets the cutoffs, whatever the sender, mode
+  // and band filters list.
+  void clear_through_newest (bool every_sender = false);
   // True if the report would not be listed: dated within the cutoff and not the other half of
   // a spot that came after Clear, or the other half of a cleared spot (the decision add_report makes).
   bool ignored_since_clear (HeardByReport const&) const;
@@ -180,9 +189,11 @@ private:
   QSet<qint64> seen_;
   QString my_call_;
   int max_shown_ {max_shown};
+  int keep_seconds_ {keep_seconds};
   QString only_sender_;
   bool want_psk_ {true};
   bool want_livecq_ {true};
+  Wanted wanted_;
   QString mode_filter_;
   QStringList band_filter_;
   BandOf band_of_;

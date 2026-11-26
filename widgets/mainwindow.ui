@@ -5421,6 +5421,7 @@ QPushButton[state=&quot;ok&quot;] {
     <addaction name="actionColors"/>
     <addaction name="actionActiveStations"/>
     <addaction name="actionHeard_by"/>
+    <addaction name="actionLiveCQView"/>
     <addaction name="actionSWL_Mode"/>
     <addaction name="actionQSYMessage_Creator"/>
     <addaction name="actionQSY_Monitor"/>
@@ -6463,6 +6464,17 @@ QPushButton[state=&quot;ok&quot;] {
    </property>
    <property name="toolTip">
     <string>Spots of your signal on the band in use (LiveCQ and PSK Reporter)</string>
+   </property>
+  </action>
+  <action name="actionLiveCQView">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>LiveCQView</string>
+   </property>
+   <property name="toolTip">
+    <string>LiveCQ's spots on the band in use</string>
    </property>
   </action>
   <action name="actionQSY_Monitor">
