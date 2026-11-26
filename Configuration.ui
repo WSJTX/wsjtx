@@ -3065,7 +3065,7 @@ comments field.</string>
              </spacer>
             </item>
             <item>
-             <widget class="QToolButton" name="frequencies_actions_tool_button">
+             <widget class="QPushButton" name="frequencies_actions_tool_button">
               <property name="toolTip">
                <string>Insert, delete, load, save, merge, or reset working frequencies.</string>
               </property>
@@ -3075,20 +3075,14 @@ comments field.</string>
               <property name="accessibleDescription">
                <string>Insert, delete, load, save, merge, or reset working frequencies.</string>
               </property>
-             <property name="focusPolicy">
-              <enum>Qt::StrongFocus</enum>
-             </property>
-              <property name="styleSheet">
-               <string notr="true">QToolButton:focus {
-  border: 2px solid palette(highlight);
-  padding: 2px;
-}</string>
+              <property name="focusPolicy">
+               <enum>Qt::StrongFocus</enum>
               </property>
               <property name="text">
                <string>Actions...</string>
               </property>
-              <property name="popupMode">
-               <enum>QToolButton::InstantPopup</enum>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
@@ -3163,7 +3157,7 @@ QTableView::item:focus {
              </spacer>
             </item>
             <item>
-             <widget class="QToolButton" name="stations_actions_tool_button">
+             <widget class="QPushButton" name="stations_actions_tool_button">
               <property name="toolTip">
                <string>Insert or delete station information rows.</string>
               </property>
@@ -3173,20 +3167,14 @@ QTableView::item:focus {
               <property name="accessibleDescription">
                <string>Insert or delete station information rows.</string>
               </property>
-             <property name="focusPolicy">
-              <enum>Qt::StrongFocus</enum>
-             </property>
-              <property name="styleSheet">
-               <string notr="true">QToolButton:focus {
-  border: 2px solid palette(highlight);
-  padding: 2px;
-}</string>
+              <property name="focusPolicy">
+               <enum>Qt::StrongFocus</enum>
               </property>
               <property name="text">
                <string>Actions...</string>
               </property>
-              <property name="popupMode">
-               <enum>QToolButton::InstantPopup</enum>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
@@ -3284,15 +3272,18 @@ Right click for insert and delete options.</string>
           <item row="2" column="0" colspan="2">
            <layout class="QHBoxLayout" name="horizontalLayout_20">
             <item>
-             <widget class="QToolButton" name="highlighting_actions_tool_button">
+             <widget class="QPushButton" name="highlighting_actions_tool_button">
               <property name="toolTip">
                <string>Change colors, or restore the selected highlighting rule to its Default 1 colors and enabled state.</string>
+              </property>
+              <property name="focusPolicy">
+               <enum>Qt::StrongFocus</enum>
               </property>
               <property name="text">
                <string>Actions...</string>
               </property>
-              <property name="popupMode">
-               <enum>QToolButton::InstantPopup</enum>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
@@ -3304,6 +3295,9 @@ Right click for insert and delete options.</string>
               <property name="text">
                <string>Move Up</string>
               </property>
+              <property name="autoDefault">
+               <bool>false</bool>
+              </property>
              </widget>
             </item>
             <item>
@@ -3313,6 +3307,9 @@ Right click for insert and delete options.</string>
               </property>
               <property name="text">
                <string>Move Down</string>
+              </property>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
@@ -3334,28 +3331,34 @@ Right click for insert and delete options.</string>
           <item row="3" column="0" colspan="2">
            <layout class="QHBoxLayout" name="highlighting_global_actions_layout">
             <item>
-             <widget class="QToolButton" name="color_presets_tool_button">
+             <widget class="QPushButton" name="color_presets_tool_button">
               <property name="toolTip">
                <string>Apply a predefined color scheme without changing enabled rules or priority.</string>
+              </property>
+              <property name="focusPolicy">
+               <enum>Qt::StrongFocus</enum>
               </property>
               <property name="text">
                <string>Color presets...</string>
               </property>
-              <property name="popupMode">
-               <enum>QToolButton::InstantPopup</enum>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
             <item>
-             <widget class="QToolButton" name="reset_highlighting_tool_button">
+             <widget class="QPushButton" name="reset_highlighting_tool_button">
               <property name="toolTip">
                <string>Restore colors, enabled rules, and priority order to a complete default configuration.</string>
+              </property>
+              <property name="focusPolicy">
+               <enum>Qt::StrongFocus</enum>
               </property>
               <property name="text">
                <string>Reset highlighting...</string>
               </property>
-              <property name="popupMode">
-               <enum>QToolButton::InstantPopup</enum>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>

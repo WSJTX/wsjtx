@@ -5,8 +5,11 @@
 #include <QEvent>
 #include <QFont>
 #include <QPainter>
+#include <QProxyStyle>
 #include <QStyle>
+#include <QStyleFactory>
 #include <QStyleHints>
+#include <QStyleOption>
 #include <QVariant>
 #include <QWidget>
 
@@ -158,7 +161,7 @@ namespace
     return ThemeSpec {
       true, true, State::Idle,
       PaletteTokens {
-        window, base, control, midlight, QColor {"#454545"}, QColor {"#616161"}, QColor {"#101010"},
+        window, base, control, midlight, QColor {"#454545"}, QColor {"#787878"}, QColor {"#101010"},
         text, QColor {"#a6a6a6"}, Qt::white,
         QColor {"#69aaf5"}, base, QColor {"#91a8bf"}, QColor {"#414141"}, text, QColor {"#c5a6ee"},
       },
@@ -234,7 +237,7 @@ namespace
     return ThemeSpec {
       true, true, State::Idle,
       PaletteTokens {
-        QColor {"#202020"}, QColor {"#181818"}, QColor {"#2a2a2a"}, QColor {"#383838"}, QColor {"#454545"}, QColor {"#616161"}, QColor {"#101010"},
+        QColor {"#202020"}, QColor {"#181818"}, QColor {"#2a2a2a"}, QColor {"#383838"}, QColor {"#454545"}, QColor {"#787878"}, QColor {"#101010"},
         QColor {"#eff4f8"}, QColor {"#b5bdc7"}, QColor {"#ffffff"},
         QColor {"#69aaf5"}, QColor {"#181818"}, QColor {"#91a8bf"}, QColor {"#414141"}, QColor {"#eff4f8"}, QColor {"#c5a6ee"},
       },
@@ -280,7 +283,7 @@ namespace
     return ThemeSpec {
       true, true, State::Idle,
       PaletteTokens {
-        QColor {"#100000"}, QColor {"#000000"}, QColor {"#180000"}, QColor {"#1a0000"}, QColor {"#4a0000"}, QColor {"#740000"}, QColor {"#080000"},
+        QColor {"#100000"}, QColor {"#000000"}, QColor {"#180000"}, QColor {"#1a0000"}, QColor {"#4a0000"}, QColor {"#bc0000"}, QColor {"#080000"},
         QColor {"#f90000"}, QColor {"#f40000"}, QColor {"#ff0000"},
         QColor {"#f70000"}, QColor {"#000000"}, QColor {"#f00000"}, QColor {"#1c0000"}, QColor {"#f90000"}, QColor {"#f20000"},
       },
@@ -478,6 +481,7 @@ namespace
     palette.setColor (QPalette::Light, tokens.light);
     palette.setColor (QPalette::Midlight, tokens.midlight);
     palette.setColor (QPalette::Mid, tokens.mid);
+    palette.setColor (QPalette::Disabled, QPalette::Mid, tokens.light);
     palette.setColor (QPalette::Dark, tokens.base);
     palette.setColor (QPalette::Shadow, tokens.shadow);
     palette.setColor (QPalette::BrightText, tokens.bright_text);
@@ -498,6 +502,87 @@ namespace
       palette.setColor (QPalette::Disabled, role, tokens.muted_text);
     return palette;
   }
+
+  QColor control_border_color (QStyleOption const * option)
+  {
+    auto const enabled = option->state.testFlag (QStyle::State_Enabled);
+    auto const group = enabled
+      ? (option->state.testFlag (QStyle::State_Active) ? QPalette::Active : QPalette::Inactive)
+      : QPalette::Disabled;
+    if (enabled && option->state.testFlag (QStyle::State_HasFocus))
+      return option->palette.color (group, QPalette::Highlight);
+    return option->palette.color (group, QPalette::Mid);
+  }
+
+  class DarkFusionStyle final : public QProxyStyle
+  {
+  public:
+    DarkFusionStyle ()
+      : QProxyStyle {QStyleFactory::create (QStringLiteral ("Fusion"))}
+    {
+    }
+
+    void drawPrimitive (PrimitiveElement element, QStyleOption const * option,
+                        QPainter * painter, QWidget const * widget) const override
+    {
+      QProxyStyle::drawPrimitive (element, option, painter, widget);
+      if (!option || !painter || option->rect.width () <= 2 || option->rect.height () <= 2) return;
+      switch (element)
+        {
+        case PE_IndicatorCheckBox:
+        case PE_IndicatorItemViewItemCheck:
+          painter->save ();
+          painter->setRenderHint (QPainter::Antialiasing, false);
+          painter->setPen (QPen {control_border_color (option), 1});
+          painter->setBrush (Qt::NoBrush);
+          painter->drawRect (option->rect.adjusted (0, 0, -1, -1));
+          painter->restore ();
+          break;
+        case PE_IndicatorRadioButton:
+          {
+            painter->save ();
+            painter->setRenderHint (QPainter::Antialiasing, true);
+            painter->setPen (QPen {control_border_color (option), 1});
+            painter->setBrush (Qt::NoBrush);
+            QPointF const center {option->rect.center () + QPoint {1, 1}};
+            qreal const radius = (option->rect.width () + (option->rect.width () + 1) % 2) / 2.0 - 1.0;
+            painter->drawEllipse (center, radius, radius);
+            painter->restore ();
+            break;
+          }
+        case PE_FrameLineEdit:
+          if (!option->state.testFlag (State_HasFocus))
+            {
+              painter->save ();
+              painter->setRenderHint (QPainter::Antialiasing, true);
+              painter->setPen (QPen {control_border_color (option), 1});
+              painter->setBrush (Qt::NoBrush);
+              painter->drawRoundedRect (QRectF {option->rect}.adjusted (0.5, 0.5, -0.5, -0.5), 2.0, 2.0);
+              painter->restore ();
+            }
+          break;
+        default:
+          break;
+        }
+    }
+
+    void drawComplexControl (ComplexControl control, QStyleOptionComplex const * option,
+                             QPainter * painter, QWidget const * widget) const override
+    {
+      QProxyStyle::drawComplexControl (control, option, painter, widget);
+      if (control == CC_SpinBox && option && painter
+          && !option->state.testFlag (State_HasFocus)
+          && option->rect.width () > 2 && option->rect.height () > 2)
+        {
+          painter->save ();
+          painter->setRenderHint (QPainter::Antialiasing, true);
+          painter->setPen (QPen {control_border_color (option), 1});
+          painter->setBrush (Qt::NoBrush);
+          painter->drawRoundedRect (QRectF {option->rect}.adjusted (0.5, 0.5, -0.5, -0.5), 2.0, 2.0);
+          painter->restore ();
+        }
+    }
+  };
 
   QString style_sheet (ThemeSpec const& spec, QFont const& font, bool system_contrast)
   {
@@ -879,7 +964,8 @@ void Theme::apply (std::optional<Id> requested, QFont const& font)
     }
   else if (changed || (!spec.palette && app_.palette () != light_palette_))
     {
-      app_.setStyle (spec.uses_fusion_style ? QStringLiteral ("Fusion") : light_style_);
+      if (spec.uses_fusion_style) app_.setStyle (new DarkFusionStyle);
+      else app_.setStyle (light_style_);
       app_.setPalette (spec.palette ? make_palette (*spec.palette) : light_palette_);
     }
   if (app_.font () != font) app_.setFont (font);

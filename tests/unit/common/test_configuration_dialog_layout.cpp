@@ -6,6 +6,7 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QLayout>
+#include <QMenu>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollArea>
@@ -164,6 +165,7 @@ private Q_SLOTS:
   void wheelEventsScrollThePage ();
   void colorsPageOwnsVerticalScrolling ();
   void audioPathsFollowInterfaceTheme ();
+  void menuActionButtonsReservePopupIndicatorSpace ();
 };
 
 void TestConfigurationDialogLayout::interfaceSelectorsHaveLabelsAndRemainReachable_data ()
@@ -742,6 +744,62 @@ void TestConfigurationDialogLayout::audioPathsFollowInterfaceTheme ()
                     qApp->palette ().color (QPalette::Base));
           QCOMPARE (label->palette ().color (QPalette::WindowText),
                     qApp->palette ().color (QPalette::Text));
+        }
+    }
+}
+
+void TestConfigurationDialogLayout::menuActionButtonsReservePopupIndicatorSpace ()
+{
+  DialogFixture fixture;
+  auto& ui = fixture.ui;
+  auto const original_sheet = qApp->styleSheet ();
+  auto const font = qApp->font ();
+  Theme theme {*qApp};
+  auto const restore = qScopeGuard ([&] {
+    theme.apply (Theme::Id::Light, font);
+    qApp->setStyleSheet (original_sheet);
+  });
+
+  QPushButton * const buttons[] {
+    ui.frequencies_actions_tool_button,
+    ui.stations_actions_tool_button,
+    ui.highlighting_actions_tool_button,
+    ui.color_presets_tool_button,
+    ui.reset_highlighting_tool_button,
+  };
+  for (auto * button : buttons)
+    {
+      QVERIFY (!button->autoDefault ());
+      auto * menu = new QMenu {button};
+      menu->addAction (QStringLiteral ("Item"));
+      button->setMenu (menu);
+    }
+
+  for (auto id : {Theme::Id::Light, Theme::Id::Dark, Theme::Id::ColorblindSafe})
+    {
+      theme.apply (id, font);
+      showDialog (fixture.dialog, {900, 760});
+      for (auto * button : buttons)
+        {
+          QPushButton plain {button->text (), &fixture.dialog};
+          plain.setAutoDefault (false);
+          plain.ensurePolished ();
+          button->ensurePolished ();
+          auto const text_width = button->fontMetrics ().horizontalAdvance (button->text ());
+          auto const indicator = button->style ()->pixelMetric (QStyle::PM_MenuButtonIndicator, nullptr, button);
+          QVERIFY2 (button->sizeHint ().width () >= text_width + qMax (0, indicator),
+                    qPrintable (QString {"%1 menuHint=%2 textWidth=%3 indicator=%4"}
+                      .arg (button->objectName ())
+                      .arg (button->sizeHint ().width ())
+                      .arg (text_width)
+                      .arg (indicator)));
+          if (plain.sizeHint ().width () > 80 && indicator > 0)
+            QVERIFY2 (button->sizeHint ().width () > plain.sizeHint ().width (),
+                      qPrintable (QString {"%1 menuHint=%2 plainHint=%3 indicator=%4"}
+                        .arg (button->objectName ())
+                        .arg (button->sizeHint ().width ())
+                        .arg (plain.sizeHint ().width ())
+                        .arg (indicator)));
         }
     }
 }

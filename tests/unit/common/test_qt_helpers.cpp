@@ -7,10 +7,13 @@
 #include <QLabel>
 #include <QPixmap>
 #include <QProgressBar>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QScopeGuard>
 #include <QSpinBox>
 #include <QStyle>
@@ -1178,6 +1181,73 @@ private:
     QVERIFY (button.styleSheet ().isEmpty ());
     theme.apply (Theme::Id::Light, font);
     qApp->setStyleSheet ({});
+  }
+
+  Q_SLOT void dark_themes_keep_unchecked_indicators_and_inputs_legible ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+    auto const max_contrast = [] (QImage const& image, QRect const& area, QColor const& reference) {
+      double best {};
+      auto const clipped = area.intersected (image.rect ());
+      for (int y = clipped.top (); y <= clipped.bottom (); ++y)
+        for (int x = clipped.left (); x <= clipped.right (); ++x)
+          best = std::max (best, Theme::contrastRatio (image.pixelColor (x, y), reference));
+      return best;
+    };
+    auto const is_red = [] (QColor const& color) {
+      return color.isValid () && !color.green () && !color.blue ();
+    };
+
+    for (auto id : {Theme::Id::Dark, Theme::Id::ColorblindSafe, Theme::Id::NightRed})
+      {
+        theme.apply (id, font);
+        auto const window_color = qApp->palette ().color (QPalette::Window);
+        auto const base_color = qApp->palette ().color (QPalette::Base);
+
+        QCheckBox check_box {QStringLiteral ("Option")};
+        check_box.resize (120, 28);
+        QRadioButton radio_button {QStringLiteral ("Choice")};
+        radio_button.resize (120, 28);
+        QLineEdit line_edit;
+        line_edit.resize (120, 28);
+        QSpinBox spin_box;
+        spin_box.resize (120, 28);
+        QListWidget list;
+        list.resize (180, 40);
+        auto * row = new QListWidgetItem {QStringLiteral ("New Grid"), &list};
+        row->setFlags (row->flags () | Qt::ItemIsUserCheckable);
+        row->setCheckState (Qt::Unchecked);
+        row->setBackground (Qt::black);
+
+        for (QWidget * widget : {static_cast<QWidget *> (&check_box),
+                                 static_cast<QWidget *> (&radio_button),
+                                 static_cast<QWidget *> (&line_edit),
+                                 static_cast<QWidget *> (&spin_box),
+                                 static_cast<QWidget *> (&list)})
+          {
+            auto const image = widget->grab ().toImage ();
+            QRect const probe {0, 0, std::min (32, image.width ()), image.height ()};
+            QVERIFY (max_contrast (image, probe, window_color) >= 3.0);
+            QVERIFY (max_contrast (image, probe, base_color) >= 3.0);
+            if (widget == &list)
+              QVERIFY (max_contrast (image, probe, Qt::black) >= 3.0);
+            if (id == Theme::Id::NightRed)
+              {
+                auto const red_bounds = widget == &spin_box ? probe : image.rect ();
+                for (int y = red_bounds.top (); y <= red_bounds.bottom (); ++y)
+                  for (int x = red_bounds.left (); x <= red_bounds.right (); ++x)
+                    QVERIFY2 (is_red (image.pixelColor (x, y)),
+                              qPrintable (QStringLiteral ("%1 (%2,%3)=%4")
+                                .arg (QLatin1String {widget->metaObject ()->className ()})
+                                .arg (x).arg (y).arg (image.pixelColor (x, y).name ())));
+              }
+          }
+      }
   }
 
 #if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)

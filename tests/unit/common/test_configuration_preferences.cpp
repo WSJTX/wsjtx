@@ -16,7 +16,6 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QToolButton>
 #include <QTranslator>
 #include <memory>
 
@@ -120,7 +119,7 @@ private Q_SLOTS:
   void colorPresetMenuReflectsPendingHighlightColors ()
   {
     loadConfiguration ();
-    auto button = dialog_->findChild<QToolButton *> ("color_presets_tool_button");
+    auto button = dialog_->findChild<QPushButton *> ("color_presets_tool_button");
     QVERIFY (button);
     auto menu = button->menu ();
     QVERIFY (menu);
