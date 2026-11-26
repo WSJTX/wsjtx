@@ -510,6 +510,18 @@ void DecodeHighlightingModel::items (HighlightItems const& items)
     }
 }
 
+bool DecodeHighlightingModel::matches_color_preset (ColorPreset const& preset) const
+{
+  return !m_->data_.isEmpty ()
+    && std::all_of (m_->data_.cbegin (), m_->data_.cend (), [&preset] (auto const& item) {
+        auto const colors = std::find_if (preset.cbegin (), preset.cend (), [&item] (auto const& entry) {
+            return entry.type_ == item.type_;
+          });
+        return colors != preset.cend () && colors->foreground_ == item.foreground_
+          && colors->background_ == item.background_;
+      });
+}
+
 bool DecodeHighlightingModel::apply_color_preset (ColorPreset const& preset)
 {
   if (m_->data_.isEmpty ())

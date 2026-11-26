@@ -80,6 +80,7 @@ public:
   static Theme::TextStyle presentation (ResolvedHighlight const&, std::optional<Theme::Text> role = {});
   HighlightItems const& items () const;
   void items (HighlightItems const&);
+  bool matches_color_preset (ColorPreset const&) const;
   bool apply_color_preset (ColorPreset const&);
 
   void set_font (QFont const&);

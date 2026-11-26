@@ -6,6 +6,8 @@
 #include <QFontDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListView>
+#include <QMenu>
 #include <QNetworkAccessManager>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -14,6 +16,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QTranslator>
 #include <memory>
 
@@ -112,6 +115,48 @@ private Q_SLOTS:
   {
     configuration_.reset ();
     settings_.reset ();
+  }
+
+  void colorPresetMenuReflectsPendingHighlightColors ()
+  {
+    loadConfiguration ();
+    auto button = dialog_->findChild<QToolButton *> ("color_presets_tool_button");
+    QVERIFY (button);
+    auto menu = button->menu ();
+    QVERIFY (menu);
+    auto view = dialog_->findChild<QListView *> ("highlighting_list_view");
+    QVERIFY (view);
+    auto model = view->model ();
+    QVERIFY (model);
+    auto const my_call = model->index (0, 0);
+    QVERIFY (my_call.isValid ());
+
+    auto checked_presets = [menu] {
+        menu->popup (QPoint {});
+        QStringList checked;
+        for (auto action : menu->actions ())
+          if (action->isChecked ()) checked.append (action->text ());
+        menu->hide ();
+        return checked;
+      };
+
+    QString const default_preset {"Default 1 colors (original)"};
+    QString const red_green {"Red/green color-vision friendly"};
+    QCOMPARE (checked_presets (), QStringList {default_preset});
+    QAction * red_green_action = nullptr;
+    for (auto action : menu->actions ())
+      if (action->text () == red_green) red_green_action = action;
+    QVERIFY (red_green_action);
+    red_green_action->trigger ();
+    QCOMPARE (checked_presets (), QStringList {red_green});
+
+    QVERIFY (model->setData (my_call, Qt::Unchecked, Qt::CheckStateRole));
+    QCOMPARE (checked_presets (), QStringList {red_green});
+    QVERIFY (model->setData (my_call, QBrush {Qt::magenta}, Qt::BackgroundRole));
+    QVERIFY (checked_presets ().isEmpty ());
+
+    dialog_->reject ();
+    QCOMPARE (checked_presets (), QStringList {default_preset});
   }
 
   void cancellingDecodedFontChooserKeepsPendingChoice ()

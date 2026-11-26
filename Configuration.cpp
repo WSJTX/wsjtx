@@ -3450,39 +3450,40 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   ui_->highlighting_actions_tool_button->setMenu (highlighting_actions_menu);
 
   auto color_presets_menu = new QMenu {ui_->color_presets_tool_button};
-  auto default_colors_action = color_presets_menu->addAction (tr ("Default 1 colors (original)"));
-  connect (default_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::default_color_preset ());
-    });
-  auto default2_colors_action = color_presets_menu->addAction (tr ("Default 2 colors (alternative)"));
-  connect (default2_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::default2_color_preset ());
-    });
+  using Preset = DecodeHighlightingModel::ColorPreset;
+  std::vector<std::pair<QAction *, Preset const *>> color_presets;
+  auto add_color_preset = [this, color_presets_menu, &color_presets] (QString const& label, Preset const& preset) {
+      auto action = color_presets_menu->addAction (label);
+      action->setCheckable (true);
+      color_presets.emplace_back (action, &preset);
+      connect (action, &QAction::triggered, this, [this, colors = &preset] {
+          apply_color_preset (*colors);
+        });
+    };
+  add_color_preset (tr ("Default 1 colors (original)"), DecodeHighlightingModel::default_color_preset ());
+  add_color_preset (tr ("Default 2 colors (alternative)"), DecodeHighlightingModel::default2_color_preset ());
   color_presets_menu->addSeparator ();
-  auto red_green_colors_action = color_presets_menu->addAction (tr ("Red/green color-vision friendly"));
-  connect (red_green_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::red_green_color_vision_preset ());
-    });
-  auto blue_yellow_colors_action = color_presets_menu->addAction (tr ("Blue/yellow color-vision friendly"));
-  connect (blue_yellow_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::blue_yellow_color_vision_preset ());
-    });
-  auto high_contrast_colors_action = color_presets_menu->addAction (tr ("High contrast"));
-  connect (high_contrast_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::high_contrast_color_preset ());
-    });
+  add_color_preset (tr ("Red/green color-vision friendly"), DecodeHighlightingModel::red_green_color_vision_preset ());
+  add_color_preset (tr ("Blue/yellow color-vision friendly"), DecodeHighlightingModel::blue_yellow_color_vision_preset ());
+  add_color_preset (tr ("High contrast"), DecodeHighlightingModel::high_contrast_color_preset ());
   color_presets_menu->addSeparator ();
-  auto dark_shack_colors_action = color_presets_menu->addAction (tr ("Dark shack"));
-  connect (dark_shack_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::dark_shack_color_preset ());
-    });
-  auto solarized_colors_action = color_presets_menu->addAction (tr ("Solarized"));
-  connect (solarized_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::solarized_color_preset ());
-    });
-  auto monochrome_colors_action = color_presets_menu->addAction (tr ("Monochrome"));
-  connect (monochrome_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::monochrome_color_preset ());
+  add_color_preset (tr ("Dark shack"), DecodeHighlightingModel::dark_shack_color_preset ());
+  add_color_preset (tr ("Solarized"), DecodeHighlightingModel::solarized_color_preset ());
+  add_color_preset (tr ("Monochrome"), DecodeHighlightingModel::monochrome_color_preset ());
+  connect (color_presets_menu, &QMenu::aboutToShow, this, [this, color_presets] {
+      QAction * matching_action = nullptr;
+      for (auto const& [action, preset] : color_presets)
+        if (next_decode_highlighing_model_.matches_color_preset (*preset))
+          {
+            if (matching_action)
+              {
+                matching_action = nullptr;
+                break;
+              }
+            matching_action = action;
+          }
+      for (auto const& entry : color_presets)
+        entry.first->setChecked (entry.first == matching_action);
     });
   ui_->color_presets_tool_button->setMenu (color_presets_menu);
 
