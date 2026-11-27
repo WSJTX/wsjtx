@@ -133,7 +133,10 @@ QString FoxVerifier::normalize_url(QString const& text) {
   if (trimmed.isEmpty()) {
     return default_url();
   }
-  QUrl url {QUrl::fromUserInput(trimmed)};
+  // On Windows, fromUserInput can mistake an address like [::1]:8080 for a drive path.
+  QUrl url = trimmed.startsWith(QLatin1Char {'['})
+    ? QUrl {QLatin1String {"http://"} + trimmed}
+    : QUrl::fromUserInput(trimmed);
   if (!url.isValid() || url.host().isEmpty()
       || (url.scheme() != QLatin1String {"http"} && url.scheme() != QLatin1String {"https"})) {
     return {};

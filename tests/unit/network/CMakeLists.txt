@@ -18,7 +18,7 @@ add_executable (test_fox_verifier_url
   ${CMAKE_SOURCE_DIR}/Logger.cpp
 )
 target_link_libraries (test_fox_verifier_url wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
-add_test (NAME test_fox_verifier_url COMMAND test_fox_verifier_url)
+wsjt_add_qt_test (test_fox_verifier_url test_fox_verifier_url)
 
 add_executable (test_pskreporter_ipfix
   test_pskreporter_ipfix.cpp
