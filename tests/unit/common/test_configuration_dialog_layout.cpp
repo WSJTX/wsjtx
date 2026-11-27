@@ -146,9 +146,11 @@ class TestConfigurationDialogLayout final
 
 private Q_SLOTS:
   void pagesRetainIdentityAndScrollingPolicy ();
+  void wrappingPagesPreservesTabOrder ();
   void languageControlHasLabelAndRemainsReachable_data ();
   void languageControlHasLabelAndRemainsReachable ();
   void windowSizeIsBoundedByAvailableGeometry ();
+  void framePositionIsBoundedByAvailableGeometry ();
   void compactControlsKeepNaturalGeometry_data ();
   void compactControlsKeepNaturalGeometry ();
   void constrainedDialogKeepsNavigationAndActionsReachable_data ();
@@ -156,6 +158,7 @@ private Q_SLOTS:
   void preferredDialogSizeKeepsPagesUsable_data ();
   void preferredDialogSizeKeepsPagesUsable ();
   void keyboardFocusRevealsOffscreenControls ();
+  void queuedRevealIgnoresUnfocusedControl ();
   void wheelEventsScrollThePage ();
   void colorsPageOwnsVerticalScrolling ();
 };
@@ -258,6 +261,32 @@ void TestConfigurationDialogLayout::pagesRetainIdentityAndScrollingPolicy ()
   QVERIFY (ui.configuration_tabs->tabBar ()->usesScrollButtons ());
 }
 
+void TestConfigurationDialogLayout::wrappingPagesPreservesTabOrder ()
+{
+  QDialog dialog;
+  Ui::configuration_dialog ui;
+  ui.setupUi (&dialog);
+
+  auto const tab_stops = [&dialog] {
+    QList<QWidget *> result;
+    for (auto * widget = dialog.nextInFocusChain (); widget != &dialog;
+         widget = widget->nextInFocusChain ())
+      {
+        if (widget->focusPolicy () & Qt::TabFocus)
+          {
+            result.append (widget);
+          }
+      }
+    return result;
+  };
+
+  auto const expected = tab_stops ();
+  QVERIFY (expected.contains (ui.callsign_line_edit));
+  QVERIFY (expected.contains (ui.configuration_dialog_button_box->button (QDialogButtonBox::Ok)));
+  SettingsDialogLayout::install (ui);
+  QCOMPARE (tab_stops (), expected);
+}
+
 void TestConfigurationDialogLayout::windowSizeIsBoundedByAvailableGeometry ()
 {
   QMargins const frame_margins {10, 20, 10, 20};
@@ -271,6 +300,19 @@ void TestConfigurationDialogLayout::windowSizeIsBoundedByAvailableGeometry ()
             QSize (1180, 500));
   QCOMPARE (SettingsDialogLayout::boundedWindowSize ({100, 100}, {10, 10}, frame_margins),
             QSize (1, 1));
+}
+
+void TestConfigurationDialogLayout::framePositionIsBoundedByAvailableGeometry ()
+{
+  QRect const available {-1200, 30, 1200, 870};
+  QCOMPARE (SettingsDialogLayout::boundedFramePosition ({-1100, 60, 800, 700}, available),
+            QPoint (-1100, 60));
+  QCOMPARE (SettingsDialogLayout::boundedFramePosition ({-700, 290, 800, 700}, available),
+            QPoint (-800, 200));
+  QCOMPARE (SettingsDialogLayout::boundedFramePosition ({-1250, 0, 800, 700}, available),
+            available.topLeft ());
+  QCOMPARE (SettingsDialogLayout::boundedFramePosition ({-900, 200, 1250, 900}, available),
+            available.topLeft ());
 }
 
 void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry_data ()
@@ -593,6 +635,36 @@ void TestConfigurationDialogLayout::keyboardFocusRevealsOffscreenControls ()
   QTRY_VERIFY2_WITH_TIMEOUT (QApplication::focusWidget () == ui.move_highlighting_down_push_button,
                             qPrintable (focus_diagnostics (ui.move_highlighting_down_push_button)), 10000);
   QTRY_VERIFY (isFullyVisible (ui.move_highlighting_down_push_button, colors_scroll_area));
+}
+
+void TestConfigurationDialogLayout::queuedRevealIgnoresUnfocusedControl ()
+{
+  DialogFixture fixture;
+  auto& dialog = fixture.dialog;
+  auto& ui = fixture.ui;
+  ui.configuration_tabs->setCurrentWidget (ui.advanced_tab);
+  showDialog (dialog, {620, 360});
+  dialog.raise ();
+  dialog.activateWindow ();
+  QTRY_VERIFY (dialog.isActiveWindow ());
+
+  auto * footer_button = ui.configuration_dialog_button_box->button (QDialogButtonBox::Ok);
+  footer_button->setFocus ();
+  QCOMPARE (QApplication::focusWidget (), footer_button);
+  auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.advanced_tab);
+  QCoreApplication::sendPostedEvents (scroll_area, QEvent::MetaCall);
+  auto * scroll_bar = scroll_area->verticalScrollBar ();
+  QVERIFY (scroll_bar->maximum () > scroll_bar->minimum ());
+  scroll_bar->setValue (scroll_bar->minimum ());
+  auto * target = ui.pbTestCloudlog;
+  QVERIFY (!isFullyVisible (target, scroll_area));
+
+  target->setFocus (Qt::TabFocusReason);
+  QCOMPARE (QApplication::focusWidget (), target);
+  footer_button->setFocus (Qt::TabFocusReason);
+  QCOMPARE (QApplication::focusWidget (), footer_button);
+  QCoreApplication::sendPostedEvents (scroll_area, QEvent::MetaCall);
+  QCOMPARE (scroll_bar->value (), scroll_bar->minimum ());
 }
 
 void TestConfigurationDialogLayout::wheelEventsScrollThePage ()

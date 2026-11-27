@@ -2344,12 +2344,20 @@ void Configuration::impl::showEvent (QShowEvent * event)
   auto const requested_size = use_default_geometry_
     ? SettingsDialogLayout::preferredWindowSize (*this, *ui_) : size ();
   use_default_geometry_ = false;
+  auto const available = screen->availableGeometry ();
   auto const bounded_size = SettingsDialogLayout::boundedWindowSize (
-    requested_size, screen->availableGeometry ().size (),
+    requested_size, available.size (),
     window ? window->frameMargins () : QMargins {});
   if (bounded_size != size ())
     {
       resize (bounded_size);
+    }
+
+  auto const frame = frameGeometry ();
+  auto const bounded_position = SettingsDialogLayout::boundedFramePosition (frame, available);
+  if (bounded_position != frame.topLeft ())
+    {
+      move (pos () + (bounded_position - frame.topLeft ()));
     }
 }
 
