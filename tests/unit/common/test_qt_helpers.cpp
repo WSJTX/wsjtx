@@ -940,6 +940,27 @@ private:
     for (auto y = 0; y < image.height (); ++y)
       for (auto x = 0; x < image.width (); ++x)
         QVERIFY (is_red (image.pixelColor (x, y)));
+
+    for (auto const * name : {"pbAlerts", "test_PTT_push_button"})
+      {
+        QPushButton button {QStringLiteral ("Toggle")};
+        button.setObjectName (QLatin1String {name});
+        button.setCheckable (true);
+        button.setChecked (true);
+        button.resize (140, 32);
+        auto const button_image = button.grab ().toImage ();
+        for (auto y = 0; y < button_image.height (); ++y)
+          for (auto x = 0; x < button_image.width (); ++x)
+            QVERIFY2 (is_red (button_image.pixelColor (x, y)), name);
+      }
+
+    QLabel warning {QStringLiteral ("Silent feed")};
+    Theme::setState (&warning, Theme::State::InvalidInput);
+    warning.resize (140, 24);
+    auto const warning_image = warning.grab ().toImage ();
+    for (auto y = 0; y < warning_image.height (); ++y)
+      for (auto x = 0; x < warning_image.width (); ++x)
+        QVERIFY (is_red (warning_image.pixelColor (x, y)));
   }
 
   Q_SLOT void active_theme_is_independent_of_application_palette ()

@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QDateTime>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 
@@ -19,6 +20,7 @@
 #include <QPlainTextEdit>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
@@ -41,6 +43,75 @@ namespace
   QString fixed_font_style_sheet ()
   {
     return font_as_stylesheet (QFontDatabase::systemFont (QFontDatabase::FixedFont));
+  }
+
+  enum class StatusTone {Error, Caution, Accepted};
+
+  QColor status_color (StatusTone tone)
+  {
+    switch (Theme::activeId ())
+      {
+      case Theme::Id::Light:
+        switch (tone)
+          {
+          case StatusTone::Error: return QColor {"#b40000"};
+          case StatusTone::Caution: return QColor {"#8a4b00"};
+          case StatusTone::Accepted: return QColor {"#007000"};
+          }
+        break;
+      case Theme::Id::Dark:
+        switch (tone)
+          {
+          case StatusTone::Error: return Theme::colors (Theme::State::InvalidInput).foreground;
+          case StatusTone::Caution: return Theme::colors (Theme::State::Warning).foreground;
+          case StatusTone::Accepted: return Theme::colors (Theme::State::Active).foreground;
+          }
+        break;
+      case Theme::Id::ColorblindSafe:
+        switch (tone)
+          {
+          case StatusTone::Error: return Theme::colors (Theme::State::InvalidInput).foreground;
+          case StatusTone::Caution: return Theme::colors (Theme::State::Armed).foreground;
+          case StatusTone::Accepted: return Theme::colors (Theme::State::Information).foreground;
+          }
+        break;
+      case Theme::Id::NightRed:
+        switch (tone)
+          {
+          case StatusTone::Error: return Theme::colors (Theme::State::InvalidInput).foreground;
+          case StatusTone::Caution: return Theme::colors (Theme::State::Waiting).foreground;
+          case StatusTone::Accepted: return Theme::colors (Theme::State::Information).foreground;
+          }
+        break;
+      case Theme::Id::Count:
+        break;
+      }
+    return {};
+  }
+
+  QString status_style_sheet (StatusTone tone)
+  {
+    if (Theme::systemContrast ()) return {};
+    return QStringLiteral ("color:%1").arg (status_color (tone).name ());
+  }
+
+  QString invalid_grid_style_sheet ()
+  {
+    auto const fixed = fixed_font_style_sheet ();
+    if (Theme::systemContrast ()) return fixed;
+    auto const colors = Theme::activeId () == Theme::Id::Light
+      ? StateColors {QColor {"#ffd0d0"}, Qt::black}
+      : Theme::colors (Theme::State::Error);
+    return fixed + QStringLiteral ("background-color:%1;color:%2;").arg (
+      colors.background.name (), colors.foreground.name ());
+  }
+
+  bool is_valid_typed_grid (QString const& raw)
+  {
+    auto const text = raw.trimmed ().toUpper ();
+    if (text.isEmpty ()) return true;
+    static QRegularExpression const grid {QStringLiteral ("\\A[A-R]{2}[0-9]{2}([A-X]{2})?\\z")};
+    return grid.match (text).hasMatch () && !EmeCabrillo::grid4 (text).isEmpty ();
   }
 
   QString escaped (QString const& text) {return text.toHtmlEscaped ();}
@@ -209,6 +280,18 @@ EmeCabrilloDialog::EmeCabrilloDialog (QSettings * settings, QString const& adif_
 EmeCabrilloDialog::~EmeCabrilloDialog ()
 {
   write_settings ();
+}
+
+void EmeCabrilloDialog::changeEvent (QEvent * event)
+{
+  QDialog::changeEvent (event);
+  if (!refreshing_theme_
+      && (event->type () == QEvent::PaletteChange || event->type () == QEvent::StyleChange))
+    {
+      QScopedValueRollback<bool> guard {refreshing_theme_, true};
+      show_logs ();
+      refresh ();
+    }
 }
 
 void EmeCabrilloDialog::read_settings ()
@@ -384,14 +467,18 @@ void EmeCabrilloDialog::show_logs ()
 {
   while (auto item = logs_layout_->takeAt (0))
     {
-      if (item->widget ()) item->widget ()->deleteLater ();
+      if (auto * widget = item->widget ())
+        {
+          widget->setParent (nullptr);
+          widget->deleteLater ();
+        }
       delete item;
     }
   auto parent = logs_layout_->parentWidget ();
   if (logs_.isEmpty ())
     {
       auto none = new QLabel {tr ("No log chosen - add one."), parent};
-      none->setStyleSheet ("color:#c00000");
+      none->setStyleSheet (status_style_sheet (StatusTone::Error));
       logs_layout_->addWidget (none, 0, 0);
     }
   for (int i = 0; i < logs_.size (); ++i)
@@ -406,7 +493,8 @@ void EmeCabrilloDialog::show_logs ()
       name->setTextInteractionFlags (Qt::TextSelectableByMouse);
       logs_layout_->addWidget (name, i, 0);
       auto what = new QLabel {log_info_.value (i), parent};
-      if (log_state_.value (i) == 2 || what->text ().contains ("WITHOUT")) what->setStyleSheet ("color:#c00000");
+      if (log_state_.value (i) == 2 || what->text ().contains ("WITHOUT"))
+        what->setStyleSheet (status_style_sheet (StatusTone::Error));
       logs_layout_->addWidget (what, i, 1);
       auto remove = new QPushButton {tr ("Remove"), parent};
       remove->setAutoDefault (false);
@@ -550,7 +638,8 @@ void EmeCabrilloDialog::refresh ()
   QString html, table;
   QStringList note_lines;              // one paragraph, so the lines sit together
   for (auto const& w : warnings)
-    note_lines << "<span style='color:#c00000'>" + escaped (w) + "</span>";
+    note_lines << (Theme::systemContrast () ? "<b>" + escaped (w) + "</b>"
+      : "<span style='color:" + status_color (StatusTone::Error).name () + "'>" + escaped (w) + "</span>");
   if (selection_.qsos.size ())
     {
       auto const s = EmeCabrillo::score (selection_.qsos);
@@ -692,28 +781,28 @@ void EmeCabrilloDialog::show_bands ()
 
 void EmeCabrilloDialog::show_grid_rows ()
 {
-  auto state_of = [] (EmeCabrillo::Qso const& qso, QString& colour) {
+  auto state_of = [] (EmeCabrillo::Qso const& qso, StatusTone& tone) {
     if (!qso.grid2.isEmpty () && !qso.entered)  // the logs disagree: the user settles it
       {
-        colour = "#c00000";
+        tone = StatusTone::Error;
         return tr ("logs disagree: %1 or %2").arg (qso.grid, qso.grid2);
       }
     if (qso.dupe)                       // that grid makes it a repeat: say so, keep the row
       {
-        colour = "#b06000";
+        tone = StatusTone::Caution;
         return tr ("%1? Dupe?").arg (qso.grid);
       }
     if (qso.entered)
       {
-        colour = "#008000";
+        tone = StatusTone::Accepted;
         return QString {QChar {0x2713}};        // a tick: typed in and accepted
       }
     if (qso.filled)
       {
-        colour = "#b06000";
+        tone = StatusTone::Caution;
         return tr ("%1? check").arg (qso.grid);
       }
-    colour = "#c00000";
+    tone = StatusTone::Error;
     return tr ("needed");
   };
   // one row per QSO key: the same call logged twice in a minute shares a box
@@ -727,12 +816,15 @@ void EmeCabrilloDialog::show_grid_rows ()
       }
   if (keys == grid_keys_)
     {
+      auto const fixed = fixed_font_style_sheet ();
       for (auto const& qso : rows)
         {
-          QString colour;
+          StatusTone tone {StatusTone::Error};
           auto label = grid_states_.value (qso.key);
-          label->setText (state_of (qso, colour));
-          label->setStyleSheet ("color:" + colour);
+          label->setText (state_of (qso, tone));
+          label->setStyleSheet (status_style_sheet (tone));
+          if (auto edit = grid_edits_.value (qso.key))
+            edit->setStyleSheet (is_valid_typed_grid (edit->text ()) ? fixed : invalid_grid_style_sheet ());
         }
       return;
     }
@@ -758,13 +850,13 @@ void EmeCabrilloDialog::show_grid_rows ()
       auto edit = new QLineEdit {typed.value (qso.key, fixes_.value (qso.key)), grids_box_};
       edit->setObjectName ("grid_" + qso.call);
       edit->setMaximumWidth (80);
-      edit->setStyleSheet (fixed);
+      edit->setStyleSheet (is_valid_typed_grid (edit->text ()) ? fixed : invalid_grid_style_sheet ());
       auto const key = qso.key;
       connect (edit, &QLineEdit::editingFinished, this, [this, key] {grid_typed (key);});
       grids_layout_->addWidget (edit, row, 1);
-      QString colour;
-      auto state = new QLabel {state_of (qso, colour), grids_box_};
-      state->setStyleSheet ("color:" + colour);
+      StatusTone tone {StatusTone::Error};
+      auto state = new QLabel {state_of (qso, tone), grids_box_};
+      state->setStyleSheet (status_style_sheet (tone));
       grids_layout_->addWidget (state, row, 2);
       grid_edits_[key] = edit;
       grid_states_[key] = state;
@@ -778,22 +870,21 @@ void EmeCabrilloDialog::grid_typed (QString const& key)
   auto edit = grid_edits_.value (key);
   if (!edit) return;
   auto const text = edit->text ().trimmed ().toUpper ();
-  static QRegularExpression const grid {QStringLiteral ("\\A[A-R]{2}[0-9]{2}([A-X]{2})?\\z")};
   if (text.isEmpty ())
     {
       fixes_.remove (key);
       edit->setStyleSheet (fixed_font_style_sheet ());
     }
-  else if (grid.match (text).hasMatch () && !EmeCabrillo::grid4 (text).isEmpty ())
+  else if (is_valid_typed_grid (text))
     {
       fixes_[key] = text;
       if (edit->text () != text) edit->setText (text);
       edit->setStyleSheet (fixed_font_style_sheet ());
     }
-  else                                  // not a grid: ignored, shown pink
+  else                                  // not a grid: ignored, highlighted as invalid
     {
       fixes_.remove (key);
-      edit->setStyleSheet (fixed_font_style_sheet () + "background:#ffd0d0;");
+      edit->setStyleSheet (invalid_grid_style_sheet ());
     }
   refresh ();
 }

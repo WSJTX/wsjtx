@@ -27,6 +27,7 @@ public:
   void displayRecentStations(DisplayMode, QString const&);
   void setupUi(DisplayMode);
   void changeFont (QFont const&);
+  void refreshThemeColors ();
   int  maxRecent();
   int  maxAge();
   void setClickOK(bool b);
@@ -52,6 +53,7 @@ public:
 private:
   void read_settings ();
   void write_settings ();
+  void applyLineFormatting ();
   Q_SIGNAL void callSandP(int nline);
   Q_SIGNAL void activeStationsDisplay();
   Q_SIGNAL void cursorPositionChanged();

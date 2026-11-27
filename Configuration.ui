@@ -1438,17 +1438,6 @@ output since there is no audio being generated at this time.
 Check that any Tx indication on your radio and/or your
 radio interface behave as expected.</string>
              </property>
-             <property name="styleSheet">
-              <string notr="true">QPushButton:checked {
-	background-color: red;
-	border-style	: outset;
-	border-width: 1px;
-	border-radius: 5px;
-	border-color: black;
-	min-width: 5em;
-	padding: 3px;
-}</string>
-             </property>
              <property name="text">
               <string>Test PTT</string>
              </property>
@@ -5348,18 +5337,6 @@ Right click for insert and delete options.</string>
            </property>
            <property name="toolTip">
             <string>Toggle Audio Alerts on/off. Alerts will be played on &quot;DefaultAudioDevice&quot;. DON'T ENABLE AUDIO ALERTS WHEN YOUR RIG IS CONNECTED VIA THIS SOUNDCARD !!!</string>
-           </property>
-           <property name="styleSheet">
-            <string notr="true">QPushButton:checked {
-    color: #000000;
-	background-color: #00ff00;
-    border-style: outset;
-	border-width: 1px;
-	border-radius: 5px;
-    border-color: black;
-	min-width: 5em;
-	padding: 3px;
-}</string>
            </property>
            <property name="text">
             <string>Enable Audio Alerts</string>

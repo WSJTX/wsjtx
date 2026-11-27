@@ -280,8 +280,8 @@ namespace
     return "Unknown";
   }
 
-  // The legacy Boolean key stores an InterfaceTheme integer after migration in read_interface_theme().
-  constexpr char interface_theme_key[] {"Common/DarkStyle"};
+  constexpr char interface_theme_key[] {"Common/InterfaceTheme"};
+  constexpr char legacy_dark_style_key[] {"Common/DarkStyle"};
 
   bool is_psk_reporter_destination (QString host)
   {
@@ -1382,21 +1382,30 @@ void Configuration::set_ui_language_preference (QString const& language)
 
 Configuration::InterfaceTheme Configuration::read_interface_theme (QSettings& settings)
 {
-  auto const stored = settings.value (interface_theme_key).toString ();
-  if (stored == "true" || stored == "false")
+  auto const parse_theme = [] (int value) {
+    switch (value)
+      {
+      case static_cast<int> (InterfaceTheme::Dark): return InterfaceTheme::Dark;
+      case static_cast<int> (InterfaceTheme::FollowSystem): return InterfaceTheme::FollowSystem;
+      case static_cast<int> (InterfaceTheme::ColorblindSafe): return InterfaceTheme::ColorblindSafe;
+      case static_cast<int> (InterfaceTheme::NightRed): return InterfaceTheme::NightRed;
+      default: return InterfaceTheme::Light;
+      }
+  };
+  if (settings.contains (interface_theme_key))
     {
-      auto const theme = stored == "true" ? InterfaceTheme::Dark : InterfaceTheme::Light;
-      settings.setValue (interface_theme_key, static_cast<int> (theme));
-      return theme;
+      return parse_theme (settings.value (interface_theme_key).toInt ());
     }
-  switch (stored.toInt ())
+  if (!settings.contains (legacy_dark_style_key)) return InterfaceTheme::Light;
+  auto const stored = settings.value (legacy_dark_style_key).toString ();
+  auto const theme = stored == "true" ? InterfaceTheme::Dark
+    : (stored == "false" ? InterfaceTheme::Light : parse_theme (stored.toInt ()));
+  settings.setValue (interface_theme_key, static_cast<int> (theme));
+  if (stored != "true" && stored != "false")
     {
-    case static_cast<int> (InterfaceTheme::Dark): return InterfaceTheme::Dark;
-    case static_cast<int> (InterfaceTheme::FollowSystem): return InterfaceTheme::FollowSystem;
-    case static_cast<int> (InterfaceTheme::ColorblindSafe): return InterfaceTheme::ColorblindSafe;
-    case static_cast<int> (InterfaceTheme::NightRed): return InterfaceTheme::NightRed;
-    default: return InterfaceTheme::Light;
+      settings.setValue (legacy_dark_style_key, theme == InterfaceTheme::Dark);
     }
+  return theme;
 }
 
 std::optional<Theme::Id> Configuration::interface_theme_request (InterfaceTheme theme)

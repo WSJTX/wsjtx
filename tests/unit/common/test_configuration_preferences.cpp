@@ -216,14 +216,18 @@ private Q_SLOTS:
   {
     QTest::addColumn<QString> ("legacy_value");
     QTest::addColumn<int> ("expected");
-    QTest::newRow ("dark") << QString {"true"} << 1;
-    QTest::newRow ("light") << QString {"false"} << 0;
+    QTest::addColumn<bool> ("expected_legacy_bool");
+    QTest::newRow ("dark") << QString {"true"} << 1 << true;
+    QTest::newRow ("light") << QString {"false"} << 0 << false;
+    QTest::newRow ("follow-system-int") << QString {"2"} << 2 << false;
+    QTest::newRow ("night-int") << QString {"4"} << 4 << false;
   }
 
   void interfaceThemeMigratesLegacyPreference ()
   {
     QFETCH (QString, legacy_value);
     QFETCH (int, expected);
+    QFETCH (bool, expected_legacy_bool);
     settings_->setValue ("Common/DarkStyle", legacy_value);
     settings_->sync ();
     loadConfiguration ();
@@ -231,7 +235,8 @@ private Q_SLOTS:
     QVERIFY (theme);
     QCOMPARE (theme->currentData ().toInt (), expected);
     QCOMPARE (static_cast<int> (configuration_->interface_theme ()), expected);
-    QCOMPARE (settings_->value ("Common/DarkStyle").toString (), QString::number (expected));
+    QCOMPARE (settings_->value ("Common/InterfaceTheme").toInt (), expected);
+    QCOMPARE (settings_->value ("Common/DarkStyle").toBool (), expected_legacy_bool);
   }
 
   void interfaceThemePreviewsAndCommitsOnAcceptance_data ()
@@ -248,6 +253,11 @@ private Q_SLOTS:
     using Theme = Configuration::InterfaceTheme;
     auto * theme = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
     QVERIFY (theme);
+    auto * alerts = dialog_->findChild<QPushButton *> ("pbAlerts");
+    auto * test_ptt = dialog_->findChild<QPushButton *> ("test_PTT_push_button");
+    QVERIFY (alerts && test_ptt);
+    QVERIFY (alerts->styleSheet ().isEmpty ());
+    QVERIFY (test_ptt->styleSheet ().isEmpty ());
     auto const accessible_description = theme->accessibleDescription ();
     if (custom_stylesheet)
       configuration_->set_interface_theme_custom_stylesheet_notice ();
@@ -264,21 +274,22 @@ private Q_SLOTS:
     theme->setCurrentIndex (theme->findData (1));
     QCOMPARE (changes.count (), 1);
     QCOMPARE (configuration_->interface_theme (), Theme::Dark);
-    QVERIFY (!settings_->contains ("Common/DarkStyle"));
+    QVERIFY (!settings_->contains ("Common/InterfaceTheme"));
     dialog_->reject ();
     QCOMPARE (changes.count (), 2);
     QCOMPARE (configuration_->interface_theme (), Theme::Light);
     theme->setCurrentIndex (theme->findData (1));
     dialog_->accept ();
     QCOMPARE (changes.count (), 3);
-    QCOMPARE (settings_->value ("Common/DarkStyle").toInt (), 1);
+    QCOMPARE (settings_->value ("Common/InterfaceTheme").toInt (), 1);
+    QVERIFY (!settings_->contains ("Common/DarkStyle"));
     loadConfiguration ();
     QCOMPARE (configuration_->interface_theme (), Theme::Dark);
   }
 
   void followSystemPreferenceSurvivesOpeningAndSavingSettings ()
   {
-    settings_->setValue ("Common/DarkStyle", 2);
+    settings_->setValue ("Common/InterfaceTheme", 2);
     loadConfiguration ();
     using Theme = Configuration::InterfaceTheme;
     auto * theme = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
@@ -288,10 +299,11 @@ private Q_SLOTS:
     QVERIFY (!Configuration::interface_theme_request (configuration_->interface_theme ()));
     QCOMPARE (configuration_->interface_theme (), Theme::FollowSystem);
     dialog_->accept ();
-    QCOMPARE (settings_->value ("Common/DarkStyle").toInt (), 2);
+    QCOMPARE (settings_->value ("Common/InterfaceTheme").toInt (), 2);
+    QVERIFY (!settings_->value ("Common/DarkStyle").toBool ());
     theme->setCurrentIndex (theme->findData (0));
     dialog_->accept ();
-    QCOMPARE (settings_->value ("Common/DarkStyle").toInt (), 0);
+    QCOMPARE (settings_->value ("Common/InterfaceTheme").toInt (), 0);
   }
 
   void stationFieldsFollowThemeThroughPreviewAndCancel_data ()
@@ -403,10 +415,11 @@ private Q_SLOTS:
     QCOMPARE (static_cast<int> (configuration_->interface_theme ()), stored);
     dialog_->reject ();
     QCOMPARE (static_cast<int> (configuration_->interface_theme ()), 0);
-    QVERIFY (!settings_->contains ("Common/DarkStyle"));
+    QVERIFY (!settings_->contains ("Common/InterfaceTheme"));
     selector->setCurrentIndex (selector->findData (stored));
     dialog_->accept ();
-    QCOMPARE (settings_->value ("Common/DarkStyle").toInt (), stored);
+    QCOMPARE (settings_->value ("Common/InterfaceTheme").toInt (), stored);
+    QVERIFY (!settings_->value ("Common/DarkStyle").toBool ());
     loadConfiguration ();
     QCOMPARE (static_cast<int> (configuration_->interface_theme ()), stored);
   }

@@ -577,7 +577,7 @@ void HeardByWindow::update_status ()
 
   // is the feed delivering?
   QString banner;
-  QString style;
+  bool silent_banner {false};
   auto const t = clock_.elapsed ();
   if (!last_.call.trimmed ().isEmpty () && mqtt_.subscribed ())
     {
@@ -586,7 +586,7 @@ void HeardByWindow::update_status ()
           banner = tr ("PSK Reporter's live feed is silent (checked %1 UTC), so its reports of you cannot "
                        "be shown until it recovers.").arg (feed_checked_);
           if (reconnected_) banner += tr (" Reconnected to try another server.");
-          style = "color: #b00020; font-weight: bold";
+          silent_banner = true;
         }
       else if (mqtt_.checking ())
         {
@@ -600,6 +600,13 @@ void HeardByWindow::update_status ()
         }
     }
   banner_->setText (banner);
-  banner_->setStyleSheet (style);
+  auto const desired_state = silent_banner ? QVariant {QStringLiteral ("invalidInput")} : QVariant {};
+  if (banner_->property ("wsjtxState") != desired_state)
+    {
+      banner_->setProperty ("wsjtxState", desired_state);
+      banner_->style ()->unpolish (banner_);
+      banner_->style ()->polish (banner_);
+    }
+  banner_->setStyleSheet (silent_banner ? QStringLiteral ("font-weight: bold") : QString {});
   banner_->setVisible (!banner.isEmpty ());
 }

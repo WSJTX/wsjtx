@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QDir>
 #include <QFile>
+#include <QLabel>
 #include <QPushButton>
 #include <QLineEdit>
 #include <QSettings>
@@ -14,6 +15,7 @@
 
 #include "logbook/EmeCabrillo.hpp"
 #include "widgets/EmeCabrilloDialog.hpp"
+#include "widgets/Theme.hpp"
 
 namespace
 {
@@ -80,6 +82,7 @@ private slots:
   void dialog_keeps_typed_grids ();
   void dialog_keeps_own_days ();
   void buttons_stay_in_view ();
+  void dialog_follows_dark_and_night_red_themes ();
   void real_log ();
   void dummy_logs ();
   void timing ();
@@ -867,6 +870,57 @@ void TestEmeCabrillo::dialog ()
   QVERIFY (log.open (QIODevice::ReadOnly));
   QCOMPARE (log.readAll (), contest_log ());
   QVERIFY (changed.isEmpty ());         // days not touched
+}
+
+void TestEmeCabrillo::dialog_follows_dark_and_night_red_themes ()
+{
+  Theme theme {*qApp};
+  auto const font = qApp->font ();
+  auto const restore = qScopeGuard ([&] {
+    theme.apply (Theme::Id::Light, font);
+    qApp->setStyleSheet ({});
+  });
+
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  auto const adif = directory.filePath ("wsjtx_log.adi");
+  {
+    QFile file {adif};
+    QVERIFY (file.open (QIODevice::WriteOnly));
+    file.write (contest_log ());
+  }
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+
+  theme.apply (Theme::Id::Dark, font);
+  EmeCabrilloDialog dialog {&settings, adif, "K1ABC", "FN42", contest_days (), directory.path ()};
+  dialog.resize (760, 620);
+  auto * invalid_edit = dialog.findChild<QLineEdit *> ("grid_G4CCH");
+  QVERIFY (invalid_edit);
+  invalid_edit->setText ("XX");
+  Q_EMIT invalid_edit->editingFinished ();
+  invalid_edit->ensurePolished ();
+  QVERIFY (!invalid_edit->styleSheet ().contains ("#ffd0d0"));
+  QVERIFY (Theme::contrastRatio (invalid_edit->palette ().color (QPalette::Base),
+                                 invalid_edit->palette ().color (QPalette::Text)) >= 4.5);
+
+  theme.apply (Theme::Id::NightRed, font);
+  auto const is_red = [] (QColor const& color) {
+    return color.isValid () && !color.green () && !color.blue ();
+  };
+  for (auto * label : dialog.findChildren<QLabel *> ())
+    {
+      auto const image = label->grab ().toImage ();
+      for (int y = 0; y < image.height (); ++y)
+        for (int x = 0; x < image.width (); ++x)
+          QVERIFY2 (is_red (image.pixelColor (x, y)), qPrintable (label->text ()));
+    }
+  for (auto * edit : dialog.findChildren<QLineEdit *> ())
+    {
+      auto const image = edit->grab ().toImage ();
+      for (int y = 0; y < image.height (); ++y)
+        for (int x = 0; x < image.width (); ++x)
+          QVERIFY2 (is_red (image.pixelColor (x, y)), qPrintable (edit->objectName ()));
+    }
 }
 
 QTEST_MAIN (TestEmeCabrillo)

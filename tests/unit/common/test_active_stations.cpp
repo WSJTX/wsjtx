@@ -1,11 +1,18 @@
 #include <QtTest>
+#include <QApplication>
 #include <QCheckBox>
+#include <QDateTime>
+#include <QFrame>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QToolButton>
 
 #include "widgets/activeStations.h"
+#include "widgets/DaysCalendar.hpp"
+#include "widgets/Theme.hpp"
 #include "lib/qra/q65/q65_limits.h"
 
 class TestActiveStations : public QObject
@@ -17,6 +24,7 @@ private slots:
   void clickRouting();
   void fullPileupSelection();
   void filterToggleRequestsOneRedraw();
+  void themeFormattingAndDaysCalendarFollowNightRed();
 };
 
 void TestActiveStations::transitions()
@@ -133,6 +141,88 @@ void TestActiveStations::filterToggleRequestsOneRedraw()
     box->toggle();
     QCOMPARE(redraws.count(), 2);
   }
+}
+
+void TestActiveStations::themeFormattingAndDaysCalendarFollowNightRed()
+{
+  Theme theme{*qApp};
+  auto const font = qApp->font();
+  auto const restore = qScopeGuard([&] {
+    theme.apply(Theme::Id::Light, font);
+    qApp->setStyleSheet({});
+  });
+
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+  ActiveStations widget(&settings, font);
+  widget.resize(480, 260);
+  auto * editor = widget.findChild<QPlainTextEdit *>("RecentStationsPlainTextEdit");
+  QVERIFY(editor);
+
+  QString const sample =
+    " 1.  1200  1200  -14  60A  K1ABC   FN42  1  2\n"
+    " 2.  1500  1500  -11  30A  W9XYZ   EN52  1  1\n";
+
+  theme.apply(Theme::Id::Light, font);
+  widget.displayRecentStations(ActiveStations::DisplayMode::Q65, sample);
+  auto firstBlock = editor->document()->firstBlock();
+  auto secondBlock = firstBlock.next();
+  QVERIFY(firstBlock.isValid() && secondBlock.isValid());
+  QTextCursor cursor(editor->document());
+  cursor.setPosition(firstBlock.position() + 1);
+  QCOMPARE(cursor.charFormat().background().style(), Qt::NoBrush);
+  QCOMPARE(cursor.charFormat().foreground().style(), Qt::NoBrush);
+  cursor.setPosition(secondBlock.position() + 1);
+  QCOMPARE(cursor.charFormat().background().color(), QColor{Qt::yellow});
+  QCOMPARE(cursor.charFormat().foreground().color(), QColor{Qt::black});
+
+  theme.apply(Theme::Id::Dark, font);
+  widget.refreshThemeColors();
+  cursor.setPosition(secondBlock.position() + 1);
+  QCOMPARE(cursor.charFormat().background().color(),
+           Theme::textColors(Theme::Text::Transmitted, Theme::Id::Dark).background);
+  QCOMPARE(cursor.charFormat().foreground().color(),
+           Theme::textColors(Theme::Text::Transmitted, Theme::Id::Dark).foreground);
+
+  theme.apply(Theme::Id::NightRed, font);
+  widget.refreshThemeColors();
+  auto const isRedOnly = [](QColor const& c) { return c.isValid() && !c.green() && !c.blue(); };
+  auto const stationImage = editor->viewport()->grab().toImage();
+  for (int y = 0; y < stationImage.height(); ++y) {
+    for (int x = 0; x < stationImage.width(); ++x) {
+      auto const px = stationImage.pixelColor(x, y);
+      QVERIFY2(isRedOnly(px), qPrintable(QString("(%1,%2) %3").arg(x).arg(y).arg(px.name())));
+    }
+  }
+
+  auto const today = QDateTime::currentDateTimeUtc().date();
+  QSet<QDate> days{today.addDays(-1)};
+  auto * anchor = widget.findChild<QToolButton *>("pbWantedDays");
+  QVERIFY(anchor);
+  DaysCalendar::show(anchor, &days, {}, "none");
+  QFrame * popup = nullptr;
+  for (auto * top : QApplication::topLevelWidgets()) {
+    if (auto * frame = qobject_cast<QFrame *>(top); frame && frame->windowType() == Qt::Popup) {
+      popup = frame;
+      break;
+    }
+  }
+  QVERIFY(popup);
+  auto const cells = popup->findChildren<QToolButton *>();
+  QVERIFY(!cells.isEmpty());
+  for (auto * cell : cells) {
+    if (!cell->property("day").toDate().isValid()) continue;
+    auto const cellImage = cell->grab().toImage();
+    for (int y = 0; y < cellImage.height(); ++y) {
+      for (int x = 0; x < cellImage.width(); ++x) {
+        auto const px = cellImage.pixelColor(x, y);
+        QVERIFY2(isRedOnly(px), qPrintable(QString("%1 (%2,%3) %4")
+          .arg(cell->text()).arg(x).arg(y).arg(px.name())));
+      }
+    }
+  }
+  popup->close();
 }
 
 QTEST_MAIN(TestActiveStations)

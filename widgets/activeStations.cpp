@@ -2,6 +2,7 @@
 
 #include <QSettings>
 #include <QApplication>
+#include <QTextBlock>
 #include <QTextCharFormat>
 #include <QDateTime>
 #include <QDebug>
@@ -159,39 +160,41 @@ void ActiveStations::displayRecentStations(DisplayMode mode, QString const& t)
   bool bClickOK=m_clickOK;
   m_clickOK=false;
   ui->RecentStationsPlainTextEdit->setPlainText(t);
-
-  int i0=0;
-  int i1=0;
-  int nlines=t.count("\n");
-  QTextCursor cursor=ui->RecentStationsPlainTextEdit->textCursor();
-  QTextCharFormat fmt;
-
-  // Use a regular expression matcher to find the text pattern within each line bounds
-  QRegularExpression regex(" 30[ABCD] ");
-
-  for(int i=0; i<nlines; i++) {
-    i1=t.indexOf("\n",i0);
-    // Isolate the current line to check for the match
-    QString currentLine = t.mid(i0, i1 - i0);
-    bool hasMatch = currentLine.contains(regex);
-
-    // Move the cursor to the current line we are processing
-    cursor.setPosition(i0);
-    cursor.select(QTextCursor::LineUnderCursor);
-
-    if(hasMatch) {
-      fmt.setBackground(QBrush(Qt::yellow));
-      fmt.setForeground(QBrush(Qt::black));
-    } else {
-      // Explicitly force the background back to white
-      fmt.setBackground(QBrush(Qt::white));
-      fmt.setForeground(QBrush(Qt::black));
-    }
-
-    cursor.setCharFormat(fmt);
-    i0=i1+1;
-  }
+  applyLineFormatting ();
   m_clickOK=bClickOK;
+}
+
+void ActiveStations::refreshThemeColors ()
+{
+  bool const clickOK = m_clickOK;
+  m_clickOK = false;
+  applyLineFormatting ();
+  m_clickOK = clickOK;
+}
+
+void ActiveStations::applyLineFormatting ()
+{
+  static QRegularExpression const regex {QStringLiteral (" 30[ABCD] ")};
+  auto const matchColors = Theme::systemContrast ()
+    ? Theme::systemColors (QPalette::Highlight, QPalette::HighlightedText)
+    : Theme::textColors (Theme::Text::Transmitted);
+
+  QTextCursor cursor {ui->RecentStationsPlainTextEdit->document ()};
+  for (auto block = ui->RecentStationsPlainTextEdit->document ()->begin ();
+       block.isValid (); block = block.next ())
+    {
+      auto const text = block.text ();
+      if (text.isEmpty ()) continue;
+      cursor.setPosition (block.position ());
+      cursor.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+      QTextCharFormat fmt;
+      if (text.contains (regex))
+        {
+          fmt.setBackground (matchColors.background);
+          fmt.setForeground (matchColors.foreground);
+        }
+      cursor.setCharFormat (fmt);
+    }
 }
 
 int ActiveStations::maxRecent()

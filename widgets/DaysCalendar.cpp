@@ -7,12 +7,15 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QPalette>
 #include <QPushButton>
 #include <QStringList>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <memory>
+
+#include "Theme.hpp"
 
 namespace DaysCalendar
 {
@@ -98,6 +101,9 @@ namespace DaysCalendar
     auto refresh = [=] {
       title->setText (english.toString (*month, "MMMM yyyy"));
       auto const first = month->addDays (-((month->dayOfWeek () - week_start + 7) % 7));
+      auto const light = Theme::activeId () == Theme::Id::Light && !Theme::systemContrast ();
+      auto const accent = light ? QColor {"#0050c0"} : popup->palette ().color (QPalette::Highlight);
+      auto const accent_text = light ? QColor {Qt::white} : popup->palette ().color (QPalette::HighlightedText);
       for (int i = 0; i < cells.size (); ++i)
         {
           auto const day = first.addDays (i);
@@ -108,9 +114,9 @@ namespace DaysCalendar
           cell->setProperty ("day", day);
           QString style;
           if (inMonth && days->contains (day))
-            style = "QToolButton{background:#0050c0;color:white;font-weight:bold}";
+            style = QStringLiteral ("QToolButton{background:%1;color:%2;font-weight:bold}").arg (accent.name (), accent_text.name ());
           else if (inMonth && day == today)
-            style = "QToolButton{border:1px solid #0050c0}";
+            style = QStringLiteral ("QToolButton{border:1px solid %1}").arg (accent.name ());
           cell->setStyleSheet (style);
         }
       list->setText (days->isEmpty () ? none_text : text (*days, {}));

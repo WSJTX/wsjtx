@@ -2342,6 +2342,10 @@ void MainWindow::applyApplicationStyle (QFont const& font)
         }
       if (m_colorHighlighting) m_colorHighlighting->set_items (m_config.decode_highlighting ());
     }
+  if ((previous_theme != Theme::activeId () || previous_contrast != contrast) && m_ActiveStationsWidget)
+    {
+      m_ActiveStationsWidget->refreshThemeColors ();
+    }
   m_config.refresh_theme_colors ();
   ui->tabWidget->setTabShape (fusion ? QTabWidget::Rounded : QTabWidget::Triangular);
   check_button_color ();

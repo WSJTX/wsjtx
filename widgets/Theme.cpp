@@ -407,7 +407,7 @@ namespace
         switch (style.paint)
           {
           case Paint::Pair: selector.prepend ('*'); break;
-          case Paint::Foreground: selector = "QLineEdit" + selector + ":enabled"; break;
+          case Paint::Foreground: selector = "QLineEdit" + selector + ":enabled, QLabel" + selector + ":enabled"; break;
           case Paint::Progress: selector.prepend ("QProgressBar"); break;
           }
         visit (ColorRule {selector, spec.widgets.*style.role, style.paint});
@@ -427,7 +427,8 @@ namespace
     visit (ColorRule {"QLabel#lh_decodes_headings_label, QLabel#rh_decodes_headings_label", widgets.decode_heading});
     visit (ColorRule {"QLabel#labUTC", widgets.readout});
     visit (ColorRule {"QPushButton#DecodeButton:checked", widgets.information});
-    visit (ColorRule {"QPushButton#tuneButton:checked, QPushButton#pbTxNext:checked", widgets.transmit});
+    visit (ColorRule {"QPushButton#pbAlerts:checked", widgets.success});
+    visit (ColorRule {"QPushButton#tuneButton:checked, QPushButton#pbTxNext:checked, QPushButton#test_PTT_push_button:checked", widgets.transmit});
     visit (ColorRule {"QCheckBox#cbUploadWSPR_Spots:unchecked", widgets.warning});
     visit (ColorRule {"QLineEdit[wsjtxShorthand=\"true\"]", widgets.information});
     visit (ColorRule {"QComboBox#tx5[wsjtxShorthand=\"true\"]", widgets.information});
@@ -590,7 +591,8 @@ namespace
     if (system_contrast)
       return sheet + "\nQLabel#labelJttyPttState[wsjtxState] {font-weight: bold; font-size: 14pt; padding: 2px 8px;}";
     sheet += "\nQPushButton[wsjtxState], QPushButton#monitorButton, QPushButton#DX_Call_Button, "
-             "QPushButton#DecodeButton:checked, QPushButton#tuneButton:checked, QPushButton#pbTxNext:checked {"
+             "QPushButton#DecodeButton:checked, QPushButton#pbAlerts:checked, "
+             "QPushButton#tuneButton:checked, QPushButton#pbTxNext:checked, QPushButton#test_PTT_push_button:checked {"
              "border: 1px solid palette(mid); border-radius: 4px; padding: 3px;}"
              "\nQPushButton[wsjtxState]:focus, QPushButton#monitorButton:focus, "
              "QPushButton#DX_Call_Button:focus {border-color: palette(highlight);}"
