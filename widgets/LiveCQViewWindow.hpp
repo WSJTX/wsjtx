@@ -1,0 +1,132 @@
+#ifndef LIVE_CQ_VIEW_WINDOW_HPP__
+#define LIVE_CQ_VIEW_WINDOW_HPP__
+
+#include <functional>
+#include <QElapsedTimer>
+#include <QString>
+#include <QTimer>
+#include <QWidget>
+
+#include "Network/LiveCQSpots.hpp"
+#include "models/HeardByModel.hpp"
+
+class QCheckBox;
+class QFont;
+class QHBoxLayout;
+class QLabel;
+class QPushButton;
+class QSettings;
+class QTableView;
+
+//
+// LiveCQViewWindow - LiveCQ's spots on the band in use.
+//
+// Only LiveCQ is used (no PSK Reporter).  The list is the band of the main
+// window and nothing else is asked or kept: LiveCQ is asked for that band only,
+// and the list starts again when the band changes.  "Only my call" (checked by
+// default) limits the spots to our call; unchecked, every station's spots are
+// listed with the sender's call and grid, and "Only wanted" hides the calls
+// already worked on the band, according to the log and history files, on the
+// days chosen in Active Stations if its "On days" box is checked.
+// LiveCQ is asked once a minute, only while the window is shown and the main
+// window is at 50 MHz or higher (it has no spots below). A changed call, and showing the
+// window again, ask at once; a changed band or choice asks once livecq_min_gap_ms has
+// passed since the last request.
+//
+class LiveCQViewWindow final
+  : public QWidget
+{
+  Q_OBJECT
+
+public:
+  struct Timing
+  {
+    int livecq_every_ms {60 * 1000};        // between two requests to LiveCQ
+    int livecq_min_gap_ms {5 * 1000};       // a changed question (band or choice) asks again, but not sooner
+    int wanted_recheck_ms {5 * 1000};       // Only wanted is judged again (the log may have changed) this often
+    int width_limit {0};                    // the widest the window is made again (0: the screen's)
+  };
+
+  struct Context
+  {
+    QString call;
+    QString grid;
+    QString mode;               // e.g. "Q65", "FT8"
+    QString band;               // WSJT-X band name of the Rx frequency
+    quint64 dial_hz {0};        // the Rx dial frequency
+  };
+  using ContextProvider = std::function<Context ()>;
+
+  LiveCQViewWindow (QSettings *, QFont const&, ContextProvider,
+                    HeardByModel::BandOf, HeardByModel::DistanceTo,
+                    HeardByModel::BearingTo = {}, QWidget * parent = nullptr);
+
+  ~LiveCQViewWindow () override;
+
+  void change_font (QFont const&);
+  void set_wanted (HeardByModel::Wanted);
+  void set_user_agent (QByteArray const& agent) {livecq_.set_user_agent (agent);}
+
+  // the boxes' choices, and for tests
+  HeardByModel * model () {return &model_;}
+  LiveCQSpots * livecq () {return &livecq_;}
+  void set_timing (Timing const& t) {timing_ = t;}
+  void set_only_my_call (bool);
+  void set_only_wanted (bool);
+  QString status_text () const;
+  QString in_use_text () const;
+  void tick ();                 // what the once-a-second timer does
+
+  // true when the window is shown, false when it is hidden or closed
+  Q_SIGNAL void visibility_changed (bool shown);
+
+protected:
+  void showEvent (QShowEvent *) override;
+  void hideEvent (QHideEvent *) override;
+  void closeEvent (QCloseEvent *) override;
+  void resizeEvent (QResizeEvent *) override;
+
+private:
+  void read_settings ();
+  void write_settings ();
+  void update_status ();
+  void fit_width ();            // no wider than the columns need
+  void apply_choices ();        // the model follows the boxes
+  void fit_row_height ();
+  void ask_livecq (Context const&);
+  void stop_asking ();
+
+  QSettings * settings_;
+  ContextProvider context_;
+  HeardByModel::BandOf band_of_;
+  LiveCQSpots livecq_;
+  Timing timing_;
+  HeardByModel model_;
+  QTableView * table_;
+  QHBoxLayout * second_ {nullptr};   // mode and band, and "Only my call" and "Only wanted"
+  QLabel * status_;
+  QLabel * credit_;
+  QLabel * in_use_;             // mode and band read from the main window
+  QCheckBox * my_call_box_;
+  QCheckBox * wanted_box_;
+  QLabel * livecq_status_;
+  QPushButton * clear_button_;
+  HeardByModel::Wanted wanted_;
+  bool only_my_call_ {true};
+  bool only_wanted_ {false};
+  int user_width_ {0};          // the width the user (or the saved window) has, kept while the
+                                // columns, and so the cap fit_width () sets, change
+  bool fitting_ {false};        // fit_width () is resizing the window
+  bool wanted_applied_ {false}; // what the model was last told
+  QString livecq_key_;          // the last question asked
+  QString held_band_;           // the band of the spots held
+  qint64 livecq_asked_ms_ {-1};
+  QString livecq_text_;
+  QString livecq_count_text_;   // the last "n spots in the reply" text
+  qint64 wanted_checked_ms_ {0};
+  QTimer timer_;
+  Context last_;
+  QElapsedTimer clock_;
+};
+
+#endif

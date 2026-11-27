@@ -261,6 +261,7 @@ private:
     QCOMPARE (results.size (), 1);
     QCOMPARE (results.last ().request.path, Path::Tx);
     QCOMPARE (results.last ().basis, Basis::Emulated);
+    QVERIFY (!results.last ().start_serial);
     QVERIFY (!fake->last_state.frequency_request (Path::Tx));
     fake->send_result ({rx, Outcome::Established, Basis::Readback, rx.target});
     state.frequency_request (Path::Rx, {});
@@ -271,13 +272,17 @@ private:
     QVERIFY (same_operation (physical, tx));
     QCOMPARE (physical.target, tx.target);
     QCOMPARE (results.last ().request.path, Path::Rx);
-    fake->send_result ({tx, Outcome::Established, Basis::Readback, tx.target});
+    fake->send_result ({tx, Outcome::Established, Basis::Readback, tx.target, 0});
+    QVERIFY (same_operation (results.last ().request, tx));
+    QVERIFY (results.last ().start_serial && *results.last ().start_serial == 0);
     fake->send_observation ({7, 1, Path::Rx, tx.target, Basis::Readback, {}});
     QCOMPARE (observations.last ().path, Path::Tx);
     QCOMPARE (observations.last ().value, tx.target);
     state.ptt (false);
     transceiver.set (state, 3);
-    fake->send_result ({rx, Outcome::Established, Basis::Readback, rx.target});
+    fake->send_result ({rx, Outcome::Established, Basis::Readback, rx.target, 1});
+    QVERIFY (same_operation (results.last ().request, rx));
+    QVERIFY (results.last ().start_serial && *results.last ().start_serial == 1);
     fake->send_observation ({7, 2, Path::Rx, rx.target + 1000, Basis::Readback, {}});
     QCOMPARE (observations.last ().path, Path::Rx);
     QCOMPARE (observations.last ().value, rx.target + 1000);

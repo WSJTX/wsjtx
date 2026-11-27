@@ -6,7 +6,8 @@ subroutine freqcal(id2,k,nkhz,noffset,ntol,line)
   real x(0:NFFT-1)
   real xi(0:NFFT-1)
   real w(0:NFFT-1)                      !Window function
-  real s(0:NH)
+! Measurements are serialized within each process by the GUI or codec stream.
+  real, save :: s(0:NH)
   character line*80,cflag*1
   logical first
   complex cx(0:NH)

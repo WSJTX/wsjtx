@@ -80,6 +80,7 @@ namespace DecoderIpc {class Session;}
 #include "widgets/displaytext.h"
 #include "widgets/qsymonitor.h"
 #include "widgets/HeardByWindow.hpp"
+#include "widgets/LiveCQViewWindow.hpp"
 #include "MessageBox.hpp"
 #include "Network/NetworkAccessManager.hpp"
 #include "AutoRespondSelectionLatch.hpp"
@@ -217,7 +218,7 @@ public:
   explicit MainWindow(QDir const& temp_directory, MultiSettings *,
                       DecoderIpc::Session& decoderSession, unsigned downSampleFactor,
                       QSplashScreen *, QProcessEnvironment const&, bool automated_test,
-                      QString base_style_sheet,
+                      HamlibUpdateState& hamlib_update, QString base_style_sheet,
                       std::unique_ptr<AudioInputSource> audio_input_source = {},
                       std::unique_ptr<AudioOutputSink> sound_output = {},
                       QString decoder_data_path = {},
@@ -683,6 +684,7 @@ private slots:
   void on_actionMessage_averaging_triggered();
   void on_actionActiveStations_triggered();
   void on_actionHeard_by_triggered(bool checked);
+  void on_actionLiveCQView_triggered(bool checked);
   void on_contest_log_action_triggered ();
   void on_fox_log_action_triggered ();
   void on_actionColors_triggered();
@@ -1110,7 +1112,13 @@ private:
   QScopedPointer<HelpTextWindow> m_mouseCmnds;
   QScopedPointer<MessageAveraging> m_msgAvgWidget;
   QScopedPointer<ActiveStations> m_ActiveStationsWidget;
+  // great-circle azimuth (degrees) and distance (km) from our grid to a locator; false if either is unusable
+  bool azimuth_and_km (QString const& grid, int& az, int& km) const;
+  std::function<double (QString const&)> distance_to_grid () const;
+  std::function<double (QString const&)> bearing_to_grid () const;
+  LiveCQSpotsShare * m_liveCqShare {nullptr};   // Heard by and LiveCQView ask LiveCQ once for the same question
   QScopedPointer<HeardByWindow> m_heardByWindow;
+  QScopedPointer<LiveCQViewWindow> m_liveCQViewWindow;
   QScopedPointer<FoxLogWindow> m_foxLogWindow;
   QScopedPointer<CabrilloLogWindow> m_contestLogWindow;
   QScopedPointer<ColorHighlighting> m_colorHighlighting;

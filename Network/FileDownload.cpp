@@ -11,6 +11,14 @@
 #include "qt_helpers.hpp"
 #include "Logger.hpp"
 
+namespace
+{
+  bool is_supported_scheme (QUrl const& url)
+  {
+    return url.scheme () == QLatin1String {"http"} || url.scheme () == QLatin1String {"https"};
+  }
+}
+
 FileDownload::FileDownload() : QObject(nullptr)
 {
   redirect_count_ = 0;
@@ -24,7 +32,10 @@ FileDownload::~FileDownload()
 void FileDownload::errorOccurred(QNetworkReply::NetworkError code)
 {
   LOG_INFO(QString{"FileDownload [%1]: errorOccurred %2 -> %3"}.arg(user_agent_).arg(code).arg(reply_->errorString()));
-  Q_EMIT error (reply_->errorString ());
+  if (!error_emitted_)
+    {
+      Q_EMIT error (reply_->errorString ());
+    }
   destfile_.cancelWriting ();
   destfile_.commit ();
 }
@@ -32,7 +43,10 @@ void FileDownload::errorOccurred(QNetworkReply::NetworkError code)
 void FileDownload::obsoleteError()
 {
   LOG_INFO(QString{"FileDownload [%1]: error -> %3"}.arg(user_agent_).arg(reply_->errorString()));
-  Q_EMIT error (reply_->errorString ());
+  if (!error_emitted_)
+    {
+      Q_EMIT error (reply_->errorString ());
+    }
   destfile_.cancelWriting ();
   destfile_.commit ();
 }
@@ -48,16 +62,43 @@ void FileDownload::configure(QNetworkAccessManager *network_manager, const QStri
 
 void FileDownload::store()
 {
-  if (destfile_.isOpen())
-    destfile_.write (reply_->read (reply_->bytesAvailable ()));
-  else
-    LOG_INFO(QString{ "FileDownload [%1]: file is not open."}.arg(user_agent_));
+  if (!destfile_.isOpen())
+    {
+      LOG_INFO(QString{ "FileDownload [%1]: file is not open."}.arg(user_agent_));
+      return;
+    }
+
+  qint64 const available = reply_->bytesAvailable ();
+  if (available <= 0)
+    {
+      return;
+    }
+
+  if (bytes_received_ + available > max_download_bytes)
+    {
+      error_emitted_ = true;
+      LOG_INFO(QString{ "FileDownload [%1]: download exceeded %2 bytes"}.arg(user_agent_).arg(max_download_bytes));
+      reply_->abort ();
+      fail_download (tr ("Network Error - download exceeds the %1 MiB limit")
+                     .arg (max_download_bytes / (1024 * 1024)));
+      return;
+    }
+
+  QByteArray const chunk = reply_->read (available);
+  if (destfile_.write (chunk) != chunk.size ())
+    {
+      error_emitted_ = true;
+      LOG_INFO(QString{ "FileDownload [%1]: write failed: %2"}.arg(user_agent_).arg(destfile_.errorString()));
+      reply_->abort ();
+      fail_download (tr ("File System Error - cannot write:\n\'%1\'")
+                     .arg (destfile_.fileName ()));
+      return;
+    }
+  bytes_received_ += chunk.size ();
 }
 
 void FileDownload::replyComplete()
 {
-  QFileInfo destination_file(destination_filename_);
-  QDir tmpdir_(destination_file.absoluteFilePath());
 
   LOG_DEBUG(QString{ "FileDownload [%1]: replyComplete"}.arg(user_agent_));
   if (!reply_)
@@ -70,24 +111,28 @@ void FileDownload::replyComplete()
 
   if (reply_->error () == QNetworkReply::NoError && !redirect_url.isEmpty ())
   {
-    if ("https" == redirect_url.scheme () && !QSslSocket::supportsSsl ())
+    QUrl const resolved_redirect {reply_->url ().resolved (redirect_url)};
+    if (!is_supported_scheme (resolved_redirect)
+        || (request_.url ().scheme () == QLatin1String {"https"}
+            && resolved_redirect.scheme () == QLatin1String {"http"}))
     {
-      Q_EMIT download_error (tr ("Network Error - SSL/TLS support not installed, cannot fetch:\n\'%1\'")
-                                              .arg (redirect_url.toDisplayString ()));
-      url_valid_ = false; // reset
-      Q_EMIT load_finished ();
+      fail_download (tr ("Network Error - refusing redirect to:\n\'%1\'")
+                     .arg (resolved_redirect.toDisplayString ()));
+    }
+    else if ("https" == resolved_redirect.scheme () && !QSslSocket::supportsSsl ())
+    {
+      fail_download (tr ("Network Error - SSL/TLS support not installed, cannot fetch:\n\'%1\'")
+                     .arg (resolved_redirect.toDisplayString ()));
     }
     else if (++redirect_count_ < 10) // maintain sanity
     {
       // follow redirect
-      download (reply_->url ().resolved (redirect_url));
+      download (resolved_redirect);
     }
     else
     {
-      Q_EMIT download_error (tr ("Network Error - Too many redirects:\n\'%1\'")
-                                              .arg (redirect_url.toDisplayString ()));
-      url_valid_ = false; // reset
-      Q_EMIT load_finished ();
+      fail_download (tr ("Network Error - Too many redirects:\n\'%1\'")
+                     .arg (resolved_redirect.toDisplayString ()));
     }
   }
   else if (reply_->error () != QNetworkReply::NoError)
@@ -114,11 +159,10 @@ void FileDownload::replyComplete()
       else // the body has completed. Save it.
       {
         url_valid_ = false; // reset
-        // load the database asynchronously
-        // future_load_ = std::async (std::launch::async, &LotWUsers::impl::load_dictionary, this, csv_file_.fileName ());
-        LOG_INFO(QString{ "FileDownload [%1]: complete. File path is %2"}.arg(user_agent_).arg(destfile_.fileName()));
-        destfile_.commit();
-        emit complete(destination_filename_);
+        if (destfile_.commit ())
+          Q_EMIT complete (destination_filename_);
+        else
+          fail_download (tr ("Could not save %1: %2").arg (destination_filename_, destfile_.errorString ()));
       }
   }
 
@@ -159,11 +203,21 @@ void FileDownload::downloadComplete(QNetworkReply *data)
 void FileDownload::start_download()
 {
   url_valid_ = false;
+  redirect_count_ = 0;
+  bytes_received_ = 0;
+  error_emitted_ = false;
   download(QUrl(source_url_));
 }
 
 void FileDownload::download(QUrl qurl)
 {
+  if (!is_supported_scheme (qurl))
+    {
+      LOG_INFO(QString{"FileDownload [%1]: unsupported URL scheme for %2"}.arg(user_agent_).arg(qurl.toDisplayString()));
+      fail_download (tr ("Network Error - unsupported URL scheme: %1").arg (qurl.toDisplayString ()));
+      return;
+    }
+
   request_.setUrl(qurl);
 
 #if QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
@@ -187,6 +241,14 @@ void FileDownload::download(QUrl qurl)
   }
   else
   {
+    QFileInfo const destination {destination_filename_};
+    QDir {}.mkpath (destination.absolutePath ());
+    destfile_.setFileName (destination.absoluteFilePath ());
+    if (!destfile_.open (QIODevice::WriteOnly))
+    {
+      fail_download (tr ("Could not open %1: %2").arg (destination_filename_, destfile_.errorString ()));
+      return;
+    }
     reply_ = manager_->get (request_);
   }
 
@@ -199,25 +261,19 @@ void FileDownload::download(QUrl qurl)
   QObject::connect(reply_, QOverload<QNetworkReply::NetworkError>::of(&QNetworkReply::error), this, &FileDownload::obsoleteError, Qt::UniqueConnection);
 #endif
   QObject::connect(reply_, &QNetworkReply::readyRead, this, &FileDownload::store, Qt::UniqueConnection);
+}
 
-  QFileInfo destination_file(destination_filename_);
-  QString const tmpfile_base = destination_file.fileName();
-  QString const &tmpfile_path = destination_file.absolutePath();
-  QDir tmpdir{};
-  if (!tmpdir.mkpath(tmpfile_path))
+void FileDownload::fail_download (QString const& reason)
+{
+  if (destfile_.isOpen ())
   {
-      LOG_INFO(QString{"FileDownload [%1]: Directory %2 does not exist"}.arg(user_agent_).arg(tmpfile_path).arg(
-              destfile_.errorString()));
+    destfile_.cancelWriting ();
+    destfile_.commit ();
   }
-  
-  if (url_valid_) {
-      destfile_.setFileName(destination_file.absoluteFilePath());
-      if (!destfile_.open(QSaveFile::WriteOnly | QIODevice::WriteOnly)) {
-          LOG_INFO(QString{"FileDownload [%1]: Unable to open %2: %3"}.arg(user_agent_).arg(destfile_.fileName()).arg(
-                  destfile_.errorString()));
-          return;
-      }
-  }
+  url_valid_ = false;
+  Q_EMIT error (reason);
+  Q_EMIT download_error (reason);
+  Q_EMIT load_finished ();
 }
 
 void FileDownload::downloadProgress(qint64 received, qint64 total)

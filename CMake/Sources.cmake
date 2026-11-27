@@ -22,6 +22,7 @@ set (wsjt_qt_CXXSRCS
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
   Network/DecodedTime.cpp
+  HamlibLibraryFiles.cpp
   revision_utils.cpp
   L10nLoader.cpp
   WFPalette.cpp
@@ -244,6 +245,7 @@ set (wsjtx_CXXSRCS
   widgets/QSYMessageCreator.cpp
   widgets/qsymonitor.cpp
   widgets/HeardByWindow.cpp
+  widgets/LiveCQViewWindow.cpp
   widgets/MMTTYIF.cpp
   )
 
@@ -450,7 +452,6 @@ set (wsjt_FSRCS
   lib/fil4.f90
   lib/fil6521.f90
   lib/filbig.f90
-  lib/ft8/filt8.f90
   lib/fitcal.f90
   lib/flat1.f90
   lib/flat1a.f90
@@ -617,7 +618,6 @@ set (wsjt_FSRCS
   lib/fst4/gen_fst4wave.f90
   lib/fst4/genfst4.f90
   lib/fst4/get_fst4_bitmetrics.f90
-  lib/fst4/get_fst4_bitmetrics2.f90
   lib/fst4/ldpcsim240_101.f90
   lib/fst4/ldpcsim240_74.f90
   lib/fst4/osd240_101.f90

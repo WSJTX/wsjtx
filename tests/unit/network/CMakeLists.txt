@@ -2,12 +2,23 @@ add_executable (test_linrad_packet test_linrad_packet.cpp)
 target_link_libraries (test_linrad_packet Qt5::Test Qt5::Network)
 wsjt_add_qt_test (test_linrad_packet test_linrad_packet)
 
+add_executable (test_file_download test_file_download.cpp ${CMAKE_SOURCE_DIR}/Logger.cpp)
+target_link_libraries (test_file_download wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
+add_test (NAME test_file_download COMMAND test_file_download)
+
 add_executable (test_lotw_users
   test_lotw_users.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp
 )
 target_link_libraries (test_lotw_users wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
 wsjt_add_qt_test (test_lotw_users test_lotw_users)
+
+add_executable (test_fox_verifier_url
+  test_fox_verifier_url.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp
+)
+target_link_libraries (test_fox_verifier_url wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
+add_test (NAME test_fox_verifier_url COMMAND test_fox_verifier_url)
 
 add_executable (test_pskreporter_ipfix
   test_pskreporter_ipfix.cpp
@@ -63,6 +74,18 @@ target_include_directories (test_heard_by_window PRIVATE ${CMAKE_SOURCE_DIR} ${C
 target_link_libraries (test_heard_by_window Qt5::Test Qt5::Network Qt5::Widgets)
 wsjt_add_qt_test (test_heard_by_window test_heard_by_window)
 set_tests_properties (test_heard_by_window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+
+add_executable (test_livecqview_window
+  test_livecqview_window.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/LiveCQViewWindow.cpp
+  ${CMAKE_SOURCE_DIR}/Network/LiveCQSpots.cpp
+  ${CMAKE_SOURCE_DIR}/models/HeardByModel.cpp
+  ${CMAKE_SOURCE_DIR}/qt_helpers.cpp
+  )
+target_include_directories (test_livecqview_window PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/widgets ${CMAKE_BINARY_DIR})
+target_link_libraries (test_livecqview_window Qt5::Test Qt5::Network Qt5::Widgets)
+add_test (NAME test_livecqview_window COMMAND test_livecqview_window)
+set_tests_properties (test_livecqview_window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
 add_executable (test_map65_pskreporter_settings
   test_map65_pskreporter_settings.cpp

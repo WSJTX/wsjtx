@@ -47,6 +47,7 @@
 #include <QProgressDialog>
 
 #include "ExceptionCatchingApplication.hpp"
+#include "HamlibLibraryFiles.hpp"
 #include "Logger.hpp"
 #include "PerformanceTrace.hpp"
 #include "prerelease_expiry.h"
@@ -946,6 +947,7 @@ int main(int argc, char *argv[])
         if (a.font () != font) a.setFont (font);
         if (a.styleSheet () != style_sheet) a.setStyleSheet (style_sheet);
       };
+      HamlibUpdateState hamlib_update {QDir {QCoreApplication::applicationDirPath ()}};
       do
         {
           PerformanceTrace::Phase runtime_prepare {"runtime.prepare"};
@@ -1118,7 +1120,7 @@ int main(int argc, char *argv[])
             }
 #endif
           MainWindow w(temp_dir, &multi_settings, decoderSession, downSampleFactor, &splash, env,
-                       automated_test, original_style_sheet, std::move (audio_input),
+                       automated_test, hamlib_update, original_style_sheet, std::move (audio_input),
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
                        std::move (sound_output),
 #else

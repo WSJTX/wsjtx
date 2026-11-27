@@ -94,11 +94,15 @@ private:
     Frequency nominal = 0;
     Delta correction = 0;
     RigFrequency::Basis basis = RigFrequency::Basis::Retained;
+    std::optional<bool> observedWhileMonitoring {};
   };
   struct PathState
   {
     Delta desiredCorrection = 0;
     std::optional<Mapping> pending;
+    // A deferred request that Configuration will retry: it blocks nothing,
+    // but its confirmation is still matched to it.
+    std::optional<Mapping> retrying;
     std::optional<Mapping> established;
     quint64 lastEvidenceSerial = 0;
     quint64 lastExternalResult = 0;
@@ -108,6 +112,7 @@ private:
   PathState& state (Path path) { return path == Path::Rx ? rxState_ : txState_; }
   PathState const& state (Path path) const { return path == Path::Rx ? rxState_ : txState_; }
   bool dispatch (Path, Frequency nominal, Dispatch const&);
+  void recordEstablishedObservation (Mapping const&, bool monitoring);
   Transition transition () const { return {snapshot (), snapshot (), std::nullopt}; }
   Frequency rx_ = 0;
   Frequency tx_ = 0;

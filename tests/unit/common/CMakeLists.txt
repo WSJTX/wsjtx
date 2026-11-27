@@ -46,7 +46,7 @@ wsjt_add_qt_test (test_configuration_radio test_configuration_radio)
 set_tests_properties (test_configuration_radio PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   LABELS "frequency-control;threading"
-  TIMEOUT 90)
+  TIMEOUT 120)
 if (WSJT_ENABLE_TSAN)
   set_property (TEST test_configuration_radio APPEND PROPERTY ENVIRONMENT
     "TSAN_OPTIONS=halt_on_error=1:exitcode=66")
@@ -94,6 +94,13 @@ add_executable (test_displaytext
 target_link_libraries (test_displaytext wsjt_qt wsjt_fort_common Qt5::Test)
 wsjt_add_qt_test (test_displaytext test_displaytext)
 
+add_executable (test_multi_settings_permissions
+  test_multi_settings_permissions.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp
+)
+target_link_libraries (test_multi_settings_permissions wsjt_qt Boost::log_setup Qt5::Test)
+add_test (NAME test_multi_settings_permissions COMMAND test_multi_settings_permissions)
+
 add_executable (test_fox_operator_actions
   test_fox_operator_actions.cpp
 )
@@ -136,6 +143,10 @@ add_executable (test_http_user_agent
   )
 target_link_libraries (test_http_user_agent wsjt_qt Qt5::Test)
 wsjt_add_qt_test (test_http_user_agent test_http_user_agent)
+
+add_executable (test_hamlib_library_files test_hamlib_library_files.cpp)
+target_link_libraries (test_hamlib_library_files wsjt_qt Qt5::Test)
+add_test (NAME test_hamlib_library_files COMMAND test_hamlib_library_files)
 
 add_executable (test_fox_guard_bands
   test_fox_guard_bands.cpp

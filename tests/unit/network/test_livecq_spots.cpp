@@ -192,6 +192,145 @@ private Q_SLOTS:
       QVERIFY (failed.at (0).at (0).toString ().contains ("unexpected"));
     }
   }
+
+  // Two askers with one share: the same question is sent once and both are answered; a reply a moment
+  // old answers a later one; another question is sent.
+  void a_share_sends_one_question_for_two_askers ()
+  {
+    LiveCQFakeServer server {reply_json};
+    LiveCQSpotsShare share;
+    LiveCQSpots a, b;
+    for (auto * s : {&a, &b})
+      {
+        QVERIFY (s->set_endpoint (server.url ()));
+        s->set_share (&share);
+      }
+    QSignalSpy got_a {&a, &LiveCQSpots::spots}, got_b {&b, &LiveCQSpots::spots};
+    LiveCQSpots::Query q;
+    q.band_sum = 2;
+    a.fetch (q);
+    b.fetch (q);                                             // while a's is in flight
+    QVERIFY (a.busy () && b.busy ());
+    QTRY_COMPARE (got_a.count (), 1);
+    QCOMPARE (got_b.count (), 1);
+    QCOMPARE (got_b.at (0).at (0).value<QList<HeardByReport>> ().size (), 2);
+    QCOMPARE (server.requests ().size (), 1);
+    QVERIFY (!a.busy () && !b.busy ());
+
+    b.fetch (q);                                             // a reply of a moment ago answers it
+    QVERIFY (b.busy ());
+    QTRY_COMPARE (got_b.count (), 2);
+    QCOMPARE (server.requests ().size (), 1);
+    QVERIFY (!b.busy ());
+
+    LiveCQSpots::Query other;
+    other.band_sum = 2;
+    other.callsign = "K1ABC";                                // another question
+    b.fetch (other);
+    QTRY_COMPARE (got_b.count (), 3);
+    QCOMPARE (server.requests ().size (), 2);
+    QCOMPARE (got_a.count (), 1);
+  }
+
+  void a_share_serves_the_follower_when_the_leader_gives_up ()
+  {
+    LiveCQFakeServer server {reply_json};
+    LiveCQSpotsShare share;
+    LiveCQSpots a, b;
+    for (auto * s : {&a, &b})
+      {
+        QVERIFY (s->set_endpoint (server.url ()));
+        s->set_share (&share);
+      }
+    QSignalSpy got_a {&a, &LiveCQSpots::spots}, got_b {&b, &LiveCQSpots::spots};
+    LiveCQSpots::Query q;
+    q.band_sum = 4;
+    // a question dropped before anyone joined it is not left standing: the next asker sends it
+    a.fetch (q);
+    a.abort ();
+    b.fetch (q);
+    QTRY_COMPARE (got_b.count (), 1);
+    q.band_sum = 5;
+    a.fetch (q);
+    b.fetch (q);
+    a.abort ();                                              // not wanted any more by a
+    QVERIFY (!a.busy ());
+    QVERIFY (b.busy ());
+    QTRY_COMPARE (got_b.count (), 2);
+    QCOMPARE (got_a.count (), 0);
+
+    // the follower gives up: the leader's reply still comes, only to the leader
+    q.band_sum = 8;
+    a.fetch (q);
+    b.fetch (q);
+    b.abort ();
+    QVERIFY (!b.busy ());
+    QTRY_COMPARE (got_a.count (), 1);
+    QCOMPARE (got_b.count (), 2);
+
+    // a failure goes to both, and is not kept
+    LiveCQFakeServer bad {"nope", 503};
+    for (auto * s : {&a, &b})
+      QVERIFY (s->set_endpoint (bad.url ()));
+    QSignalSpy failed_a {&a, &LiveCQSpots::failed}, failed_b {&b, &LiveCQSpots::failed};
+    q.band_sum = 16;
+    a.fetch (q);
+    b.fetch (q);
+    QTRY_COMPARE (failed_a.count (), 1);
+    QCOMPARE (failed_b.count (), 1);
+    QCOMPARE (bad.requests ().size (), 1);
+    a.fetch (q);
+    QTRY_COMPARE (failed_a.count (), 2);
+    QCOMPARE (bad.requests ().size (), 2);
+  }
+
+  // A reply older than the share's freshness is not served again; the question is sent, and a
+  // leader that has answered no longer holds it.
+  void a_share_serves_a_reply_only_while_it_is_fresh ()
+  {
+    LiveCQFakeServer server {reply_json};
+    LiveCQSpotsShare share;
+    share.set_fresh_ms (0);                                  // a reply is stale at once
+    LiveCQSpots a, b;
+    for (auto * s : {&a, &b})
+      {
+        QVERIFY (s->set_endpoint (server.url ()));
+        s->set_share (&share);
+      }
+    QSignalSpy got_a {&a, &LiveCQSpots::spots}, got_b {&b, &LiveCQSpots::spots};
+    LiveCQSpots::Query q;
+    q.band_sum = 2;
+    a.fetch (q);
+    QTRY_COMPARE (got_a.count (), 1);
+    b.fetch (q);
+    QTRY_COMPARE (got_b.count (), 1);
+    QCOMPARE (server.requests ().size (), 2);
+  }
+
+  // A stored reply on its way to an asker that gives up is not delivered.
+  void a_stored_reply_is_not_delivered_to_an_asker_that_gave_up ()
+  {
+    LiveCQFakeServer server {reply_json};
+    LiveCQSpotsShare share;
+    LiveCQSpots a, b;
+    for (auto * s : {&a, &b})
+      {
+        QVERIFY (s->set_endpoint (server.url ()));
+        s->set_share (&share);
+      }
+    QSignalSpy got_a {&a, &LiveCQSpots::spots}, got_b {&b, &LiveCQSpots::spots};
+    LiveCQSpots::Query q;
+    q.band_sum = 2;
+    a.fetch (q);
+    QTRY_COMPARE (got_a.count (), 1);
+    b.fetch (q);                                             // answered from the store, a moment later
+    QVERIFY (b.busy ());
+    b.abort ();
+    QVERIFY (!b.busy ());
+    QTest::qWait (20);
+    QCOMPARE (got_b.count (), 0);
+    QCOMPARE (server.requests ().size (), 1);
+  }
 };
 
 QTEST_MAIN (TestLiveCQSpots)

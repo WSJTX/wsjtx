@@ -169,7 +169,7 @@ public:
   //
   std::unique_ptr<Transceiver> create (ParameterPack const&, QThread * target_thread = nullptr);
   
-  //w3sz using logger_type = boost::log::sources::severity_channel_logger_mt<boost::log::trivial::severity_level>;
+  Transceiver::logger_type& logger () { return logger_; }
   
 private:
   Transceiver::logger_type mutable logger_;

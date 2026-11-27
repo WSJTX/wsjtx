@@ -211,6 +211,7 @@
 #include <iostream>
 
 #include "pimpl_impl.hpp"
+#include "HamlibLibraryFiles.hpp"
 #include "Logger.hpp"
 #include "L10nLoader.hpp"
 #include "PerformanceTrace.hpp"
@@ -252,6 +253,33 @@
 
 namespace
 {
+  char const * frequency_outcome_name (RigFrequency::Outcome outcome)
+  {
+    using RigFrequency::Outcome;
+    switch (outcome)
+      {
+      case Outcome::Pending: return "Pending";
+      case Outcome::Deferred: return "Deferred";
+      case Outcome::Established: return "Established";
+      case Outcome::Rejected: return "Rejected";
+      case Outcome::Failed: return "Failed";
+      }
+    return "Unknown";
+  }
+
+  char const * frequency_basis_name (RigFrequency::Basis basis)
+  {
+    using RigFrequency::Basis;
+    switch (basis)
+      {
+      case Basis::Retained: return "Retained";
+      case Basis::BackendOperation: return "BackendOperation";
+      case Basis::Readback: return "Readback";
+      case Basis::Emulated: return "Emulated";
+      }
+    return "Unknown";
+  }
+
   bool is_psk_reporter_destination (QString host)
   {
     host = host.trimmed ();
@@ -673,7 +701,7 @@ public:
                  , QDir const& temp_directory
                  , QSettings * settings
                  , LogBook * logbook
-                 , QWidget * parent, SerialPortEnumerator enumerate_ports);
+                 , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib);
   ~impl ();
 
   bool have_rig ();
@@ -843,8 +871,8 @@ private:
   void after_CTY_downloaded();
   void set_CTY_DAT_version(QString const& version);
   void error_during_CTY_download (QString const& reason);
-  void after_CALL3_downloaded();
-  void error_during_CALL3_download (QString const& reason);
+  void start_CALL3_download (QString const& filename);
+  void finish_CALL3_download (bool saved);
   void read_CALL3_version();
   Q_SLOT void on_udp_server_line_edit_textChanged (QString const&);
   Q_SLOT void on_udp_server_line_edit_editingFinished ();
@@ -877,8 +905,9 @@ private:
   Q_SLOT void on_LotW_CSV_fetch_push_button_clicked (bool);
   Q_SLOT void on_hamlib_download_button_clicked (bool);
   Q_SLOT void on_revert_update_button_clicked (bool);
-  void error_during_hamlib_download (QString const& reason);
-  void after_hamlib_downloaded();
+#ifdef WIN32
+  void finish_hamlib_download (bool saved);
+#endif
   void display_file_information();
   void check_visibility();
 
@@ -1008,7 +1037,16 @@ private:
   FrequencyAdapter frequency_adapter_;
   RadioModePolicy radio_mode_policy_;
   TestPttState test_ptt_state_ = TestPttState::Idle;
-  Frequency observed_rx_frequency_ = 0;
+  bool ptt_command_sent_ = false;  // the last command sent had PTT on
+  Radio::Frequency tx_plan_vfo_a_ = 0;  // cached Rx frequency when the latest Tx request was accepted
+  // Rx path: the mode of a nominal QSY has not yet gone out with an
+  // established request.
+  bool mode_awaits_frequency_ {false};
+  // The mode policy was preparing when an Rx request was deferred; the mode is
+  // sent on its own once that request is established, unless a retry carried it.
+  bool mode_held_by_deferral_ {false};
+  Frequency rig_rx_frequency_ = 0;
+  quint64 rig_rx_frequency_serial_ = 0;
   bool deferred_frequency_retry_scheduled_ = false;
   std::function<RigFrequencyChangePolicy::Activity ()> frequency_activity_provider_;
   quint64 legacy_frequency_id_ = quint64 {1} << 63;
@@ -1133,7 +1171,6 @@ private:
   QString Territory4_;
   QString highlight_orange_callsigns_;
   QString highlight_blue_callsigns_;
-  QString hamlib_backed_up_;
   QString cloudLogApiUrl_;
   QString cloudLogApiKey_;
   QString cloudLogRadioName_;
@@ -1277,7 +1314,14 @@ private:
   AudioDevice::Channel next_audio_output_channel_;
   FileDownload cty_download_;
   FileDownload call3_download_;
+  bool call3_download_active_ {false};
+  QString call3_download_error_;
+#ifdef WIN32
+  HamlibUpdateState * hamlib_;
+  std::unique_ptr<HamlibLibraryFiles> hamlib_update_files_;
   FileDownload hamlib_download_;
+  QString hamlib_download_error_;
+#endif
   
   bool default_audio_input_device_selected_;
   bool default_audio_output_device_selected_;
@@ -1291,8 +1335,8 @@ private:
 // delegate to implementation class
 Configuration::Configuration (QNetworkAccessManager * network_manager, QDir const& temp_directory,
                               QSettings * settings, LogBook * logbook, QWidget * parent,
-                              SerialPortEnumerator enumerate_ports)
-  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports}
+                              SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib)
+  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports, hamlib}
 {
 }
 
@@ -1691,6 +1735,7 @@ void Configuration::transceiver_receive_discontinuity (JttyReceiveReason reason)
 
 void Configuration::transceiver_receive_context (quint64 context)
 {
+  if (context == m_->cached_rig_state_.receive_context ()) return;
   m_->cached_rig_state_.receive_context (context);
   if (m_->cached_rig_state_.online () && m_->can_control_rig ("transceiver_receive_context"))
     m_->send_transceiver ();
@@ -2403,7 +2448,7 @@ bool Configuration::impl::move_settings_focus (QList<QWidget *> const& path, int
 
 Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network_manager
                            , QDir const& temp_directory, QSettings * settings, LogBook * logbook
-                           , QWidget * parent, SerialPortEnumerator enumerate_ports)
+                           , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib)
   : QDialog {parent}
   , construction_trace_ {"configuration.construct"}
   , self_ {self}
@@ -2458,6 +2503,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , next_audio_input_channel_ {AudioDevice::Mono}
   , audio_output_channel_ {AudioDevice::Mono}
   , next_audio_output_channel_ {AudioDevice::Mono}
+#ifdef WIN32
+  , hamlib_ {hamlib}
+#endif
   , default_audio_input_device_selected_ {false}
   , default_audio_output_device_selected_ {false}
 {
@@ -2465,6 +2513,19 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     PerformanceTrace::Phase ui_setup {"configuration.ui_setup"};
     ui_->setupUi (this);
   }
+
+  connect (&call3_download_, &FileDownload::error, this,
+           [this] (QString const& reason) { call3_download_error_ = reason; });
+  connect (&call3_download_, &FileDownload::complete, this, [this] { finish_CALL3_download (true); });
+  connect (&call3_download_, &FileDownload::load_finished, this, [this] { finish_CALL3_download (false); });
+#ifdef WIN32
+  connect (&hamlib_download_, &FileDownload::error, this,
+           [this] (QString const& reason) { hamlib_download_error_ = reason; });
+  connect (&hamlib_download_, &FileDownload::complete, this, [this] { finish_hamlib_download (true); });
+  connect (&hamlib_download_, &FileDownload::load_finished, this, [this] { finish_hamlib_download (false); });
+#else
+  Q_UNUSED (hamlib);
+#endif
 
   ui_->language_combo_box->addItem (tr ("System default"), QString {});
   ui_->language_combo_box->addItem (tr ("English"), QStringLiteral ("en"));
@@ -3393,6 +3454,11 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
 
 Configuration::impl::~impl ()
 {
+  call3_download_.abort ();
+#ifdef WIN32
+  disconnect (&hamlib_download_, nullptr, this, nullptr);
+  hamlib_download_.abort ();
+#endif
   {
     PerformanceTrace::Phase transceiver_thread {"transceiver_thread.shutdown"};
     transceiver_thread_->quit ();
@@ -3741,7 +3807,6 @@ void Configuration::impl::read_settings ()
   Territory4_ = settings_->value ("Territory4",QString {}).toString ();
   highlight_orange_callsigns_ = settings_->value ("HighlightOrangeCallsigns",QString {}).toString ();
   highlight_blue_callsigns_ = settings_->value ("HighlightBlueCallsigns",QString {}).toString ();
-  hamlib_backed_up_ = settings_->value ("HamlibBackedUp",QString {}).toString ();
   ui_->Blacklist1->setText(Blacklist1_);
   ui_->Blacklist2->setText(Blacklist2_);
   ui_->Blacklist3->setText(Blacklist3_);
@@ -3788,7 +3853,11 @@ void Configuration::impl::read_settings ()
   check_SWR_ = settings_->value ("CheckSWR", false).toBool ();
 
   OTPinterval_ = settings_->value ("OTPinterval", 1).toUInt ();
-  OTPUrl_ = settings_->value ("OTPUrl", FoxVerifier::default_url()).toString ();
+  OTPUrl_ = FoxVerifier::normalize_url (settings_->value ("OTPUrl", FoxVerifier::default_url()).toString ());
+  if (OTPUrl_.isEmpty ())
+    {
+      OTPUrl_ = FoxVerifier::default_url ();
+    }
   OTPSeed_ = settings_->value ("OTPSeed", QString {}).toString ();
   OTPEnabled_ = settings_->value ("OTPEnabled", false).toBool ();
   ShowOTP_ = settings_->value ("ShowOTP", false).toBool ();
@@ -4095,9 +4164,7 @@ void Configuration::impl::read_settings ()
     rig_params_.rig_name = "None";
     if (rig_params_.ptt_type == TransceiverFactory::PTT_method_CAT) rig_params_.ptt_type = TransceiverFactory::PTT_method_VOX;
   }
-#ifdef WIN32
-  QTimer::singleShot (2500, this, &Configuration::impl::display_file_information);
-#else
+#ifndef WIN32
   ui_->hamlib_groupBox->setTitle("Hamlib Version");
   ui_->rbHamlib64->setVisible(false);
   ui_->rbHamlib32->setVisible(false);
@@ -4105,7 +4172,6 @@ void Configuration::impl::read_settings ()
   ui_->revert_update_button->setVisible(false);
   ui_->backed_up_text->setVisible(false);
   ui_->backed_up->setVisible(false);
-  QTimer::singleShot (2500, this, &Configuration::impl::display_file_information);
 #endif
 }
 
@@ -4798,6 +4864,8 @@ int Configuration::impl::exec ()
   fill_port_combo_box (ui_->footswitch_port_combo_box, ports);
 
   initialize_models (&ports);
+  // The Windows Hamlib backup is created after construction, so read file details on each open.
+  display_file_information ();
 
   return QDialog::exec();
 }
@@ -5134,7 +5202,9 @@ void Configuration::impl::accept ()
   opCall_=ui_->opCallEntry->text();
   OTPinterval_=ui_->sbOTPinterval->value();
   OTPSeed_=ui_->OTPSeed->text();
-  OTPUrl_=ui_->OTPUrl->text();
+  auto const otp_url = FoxVerifier::normalize_url (ui_->OTPUrl->text ());
+  OTPUrl_ = otp_url.isEmpty () ? FoxVerifier::default_url () : otp_url;
+  ui_->OTPUrl->setText (OTPUrl_);
   OTPEnabled_=ui_->cbOTP->isChecked();
   ShowOTP_=ui_->cbShowOTP->isChecked();
 
@@ -5685,7 +5755,7 @@ void Configuration::impl::on_CTY_download_button_clicked (bool /*clicked*/)
   ui_->CTY_download_button->setEnabled (false); // disable button until download is complete
   QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
   cty_download_.configure(network_manager_,
-                          "http://www.country-files.com/bigcty/cty.dat",
+                          "https://www.country-files.com/bigcty/cty.dat",
                           dataPath.absoluteFilePath("cty.dat"),
                           "WSJT-X CTY Downloader");
 
@@ -5716,80 +5786,62 @@ void Configuration::impl::after_CTY_downloaded ()
 
 void Configuration::impl::on_CALL3_download_button_clicked (bool /*clicked*/)
 {
-  ui_->CALL3_download_button->setEnabled (false); // disable button until download is complete
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  if (g.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  QFile f {dataPath.absolutePath() + "/" + "CALL3.TXT"};
-  if (f.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  call3_download_.configure(network_manager_,
-                            "https://wsjt-x-improved.sourceforge.io/CALL3.TXT",
-                            dataPath.absoluteFilePath("CALL3.TXT"),
-                            "Downloading latest CALL3.TXT file");
-
-  connect (&call3_download_, &FileDownload::complete, this, &Configuration::impl::after_CALL3_downloaded, Qt::UniqueConnection);
-  connect (&call3_download_, &FileDownload::error, this, &Configuration::impl::error_during_CALL3_download, Qt::UniqueConnection);
-  call3_download_.start_download();
-  ui_->CALL3_file_label->setText("Downloading ...");
+  start_CALL3_download ("CALL3.TXT");
 }
 
 void Configuration::impl::on_CALL3_EME_download_button_clicked (bool /*clicked*/)
 {
-  ui_->CALL3_EME_download_button->setEnabled (false); // disable button until download is complete
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  if (g.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  QFile f {dataPath.absolutePath() + "/" + "CALL3.TXT"};
-  if (f.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  call3_download_.configure(network_manager_,
-                            "https://wsjt-x-improved.sourceforge.io/CALL3_EME.TXT",
-                            dataPath.absoluteFilePath("CALL3.TXT"),
-                            "Downloading latest CALL3.TXT file");
-
-  connect (&call3_download_, &FileDownload::complete, this, &Configuration::impl::after_CALL3_downloaded, Qt::UniqueConnection);
-  connect (&call3_download_, &FileDownload::error, this, &Configuration::impl::error_during_CALL3_download, Qt::UniqueConnection);
-  call3_download_.start_download();
-  ui_->CALL3_file_label->setText("Downloading ...");
+  start_CALL3_download ("CALL3_EME.TXT");
 }
 
-void Configuration::impl::error_during_CALL3_download (QString const& reason)
+void Configuration::impl::start_CALL3_download (QString const& filename)
 {
-  MessageBox::warning_message (this, tr ("Error Loading CALL3.TXT file"), reason);
-  ui_->CALL3_download_button->setEnabled (true);
-  ui_->CALL3_EME_download_button->setEnabled (true);
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile f {dataPath.absolutePath() + "/" + "CALL3.TXT"};
-  if (!f.exists()) QFile::copy(dataPath.absolutePath() + "/" + "CALL3_backup.TXT", dataPath.absolutePath() + "/" + "CALL3.TXT");
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  QFile h {dataPath.absolutePath() + "/" + "CALL3_backup.tmp"};
-  if (!g.exists() and h.exists()) {
-    QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.tmp", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  } else {
-    if (h.exists()) QFile::remove(dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  }
-  read_CALL3_version ();
+  if (call3_download_active_) return;
+  call3_download_active_ = true;
+  call3_download_error_.clear ();
+  ui_->CALL3_download_button->setEnabled (false);
+  ui_->CALL3_EME_download_button->setEnabled (false);
+
+  auto const current = writeable_data_dir_.absoluteFilePath ("CALL3.TXT");
+  auto const backup = writeable_data_dir_.absoluteFilePath ("CALL3_backup.TXT");
+  auto const previous = writeable_data_dir_.absoluteFilePath ("CALL3_backup.tmp");
+  if (QFile::exists (backup)) QFile::rename (backup, previous);
+  if (QFile::exists (current)) QFile::rename (current, backup);
+  call3_download_.configure (network_manager_, "https://wsjt-x-improved.sourceforge.io/" + filename,
+                            current, "Downloading latest CALL3.TXT file");
+  ui_->CALL3_file_label->setText (tr ("Downloading ..."));
+  call3_download_.start_download ();
 }
 
-void Configuration::impl::after_CALL3_downloaded ()
+void Configuration::impl::finish_CALL3_download (bool saved)
 {
+  if (!call3_download_active_) return;
+  auto const current = writeable_data_dir_.absoluteFilePath ("CALL3.TXT");
+  auto const backup = writeable_data_dir_.absoluteFilePath ("CALL3_backup.TXT");
+  auto const previous = writeable_data_dir_.absoluteFilePath ("CALL3_backup.tmp");
+  if (!saved && !QFile::exists (current)) QFile::copy (backup, current);
+  if (QFile::exists (previous))
+    {
+      if (QFile::exists (backup)) QFile::remove (previous);
+      else QFile::rename (previous, backup);
+    }
+  read_CALL3_version ();
+  call3_download_active_ = false;
   ui_->CALL3_download_button->setEnabled (true);
   ui_->CALL3_EME_download_button->setEnabled (true);
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  QFile h {dataPath.absolutePath() + "/" + "CALL3_backup.tmp"};
-  if (!g.exists() and h.exists()) {
-    QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.tmp", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  } else {
-    if (h.exists()) QFile::remove(dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  }
-  read_CALL3_version ();
+  if (!saved)
+    {
+      auto const reason = call3_download_error_;
+      QMetaObject::invokeMethod (this, [this, reason] {
+        MessageBox::warning_message (this, tr ("Error Loading CALL3.TXT file"), reason);
+      }, Qt::QueuedConnection);
+    }
 }
 
 void Configuration::impl::read_CALL3_version ()
 {
   QString text;
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile call3file {dataPath.absolutePath() + "/" + "CALL3.TXT"};
+  QFile call3file {writeable_data_dir_.absoluteFilePath ("CALL3.TXT")};
     QTextStream call3stream(&call3file);
     if(call3file.open (QIODevice::ReadOnly | QIODevice::Text)) {
         while (!call3stream.atEnd()) {
@@ -5823,91 +5875,110 @@ void Configuration::impl::on_decoded_text_font_push_button_clicked ()
 void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
 {
 #ifdef WIN32
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  SettingsGroup g {settings_, "Configuration"};
-  settings_->setValue ("HamlibBackedUp", hamlib);
-  settings_->sync ();
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  QFile f1 {dataPath.absolutePath() + "/" + "libhamlib-4_old.dll"};
-  QFile f2 {dataPath.absolutePath() + "/" + "libhamlib-4_new.dll"};
-  if (f1.exists()) f1.remove();
-  if (f2.exists()) f2.remove();
-  ui_->hamlib_download_button->setEnabled (false);
-  ui_->revert_update_button->setEnabled (false);
-  if (ui_->rbHamlib32->isChecked()) {
-    hamlib_download_.configure(network_manager_,
-                               "https://hamlib.sourceforge.net/snapshots-4.7/dll32/libhamlib-4.dll",
-                               dataPath.absoluteFilePath("libhamlib-4_new.dll"),
-                               "Downloading latest libhamlib-4.dll");
-  } else {
-    hamlib_download_.configure(network_manager_,
-                               "https://hamlib.sourceforge.net/snapshots-4.7/dll64/libhamlib-4.dll",
-                               dataPath.absoluteFilePath("libhamlib-4_new.dll"),
-                               "Downloading latest libhamlib-4.dll");
-  }
-  connect (&hamlib_download_, &FileDownload::complete, this, &Configuration::impl::after_hamlib_downloaded, Qt::UniqueConnection);
-  connect (&hamlib_download_, &FileDownload::error, this, &Configuration::impl::error_during_hamlib_download, Qt::UniqueConnection);
-  ui_->in_use->setText("Downloading ...");
+  if (!hamlib_ || hamlib_update_files_ || hamlib_->update_requires_exit ()) return;
 
-  hamlib_download_.start_download();
+  auto files = std::make_unique<HamlibLibraryFiles> (hamlib_->directory ());
+  auto error = files->acquire ();
+  if (error.isEmpty ())
+    {
+      using Installed = HamlibUpdateState::Installed;
+      switch (hamlib_->installed_library (*files))
+        {
+        case Installed::Current: break;
+        case Installed::RestartNeeded:
+          error = tr ("Restart WSJT-X to load the installed Hamlib before updating it.");
+          break;
+        case Installed::Unknown:
+          error = tr ("Could not verify that the installed Hamlib DLL is the one in use.");
+          break;
+        }
+    }
+  if (!error.isEmpty ())
+    {
+      files.reset ();
+      display_file_information ();
+      MessageBox::warning_message (this, tr ("Hamlib update unavailable"), error);
+      return;
+    }
+
+  auto const url = ui_->rbHamlib32->isChecked ()
+    ? "https://hamlib.sourceforge.net/snapshots-4.7/dll32/libhamlib-4.dll"
+    : "https://hamlib.sourceforge.net/snapshots-4.7/dll64/libhamlib-4.dll";
+  hamlib_download_.configure (network_manager_, url, files->staged_path (), "Downloading latest libhamlib-4.dll");
+  hamlib_update_files_ = std::move (files);
+  hamlib_download_error_.clear ();
+  display_file_information ();
+  hamlib_download_.start_download ();
 #else
   MessageBox::warning_message (this, tr ("Hamlib update only available on Windows."));
 #endif
 }
 
-void Configuration::impl::error_during_hamlib_download (QString const& reason)
-{
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  MessageBox::warning_message (this, tr ("Error Loading libhamlib-4.dll"), reason);
-  ui_->hamlib_download_button->setEnabled (true);
-  ui_->revert_update_button->setEnabled (true);
 #ifdef WIN32
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
-#else
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
-#endif
-}
-
-void Configuration::impl::after_hamlib_downloaded ()
+void Configuration::impl::finish_hamlib_download (bool saved)
 {
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  QFile::rename(dataPath.absolutePath() + "/" + "libhamlib-4.dll", dataPath.absolutePath() + "/" + "libhamlib-4_old.dll");
-  QTimer::singleShot (1000, this, [=] {
-    QFile::rename(dataPath.absolutePath() + "/" + "libhamlib-4_new.dll", dataPath.absolutePath() + "/" + "libhamlib-4.dll");
-    ui_->in_use->setText("Download completed. Restart the program.");
-  });
-  QTimer::singleShot (1500, this, [=] {
-    MessageBox::information_message (this, tr ("Hamlib Update successful \n\nNew Hamlib will be used after restart"));
-    ui_->revert_update_button->setEnabled (true);
-    ui_->hamlib_download_button->setEnabled (true);
-  });
+  if (!hamlib_update_files_) return;
+  using Outcome = HamlibLibraryFiles::Outcome;
+  auto const result = saved ? hamlib_update_files_->install_staged ()
+    : HamlibLibraryFiles::Result {Outcome::Failed, hamlib_download_error_};
+  if (result.outcome == Outcome::Changed)
+    {
+      extern char* hamlib_version2;
+      SettingsGroup g {settings_, "Configuration"};
+      settings_->setValue ("HamlibBackedUp", QString::fromLatin1 (hamlib_version2));
+      hamlib_->record_update ();
+      hamlib_->installed_library (*hamlib_update_files_);
+    }
+  hamlib_update_files_.reset ();
+  display_file_information ();
+  QMetaObject::invokeMethod (this, [this, result] {
+    switch (result.outcome)
+      {
+      case Outcome::Changed:
+        MessageBox::information_message (this, tr ("Hamlib update installed successfully."));
+        break;
+      case Outcome::AlreadyMatches:
+        MessageBox::information_message (this, tr ("Hamlib is already up to date."));
+        break;
+      case Outcome::Failed:
+        MessageBox::warning_message (this, tr ("Hamlib update failed"), result.detail);
+        break;
+      }
+  }, Qt::QueuedConnection);
 }
+#endif
 
 void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 {
 #ifdef WIN32
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  QFile f {dataPath.absolutePath() + "/" + "libhamlib-4_old.dll"};
-  if (f.exists()) {
-    ui_->revert_update_button->setEnabled (false);
-    ui_->hamlib_download_button->setEnabled (false);
-    QFile::rename(dataPath.absolutePath() + "/" + "libhamlib-4.dll", dataPath.absolutePath() + "/" + "libhamlib-4_new.dll");
-    QTimer::singleShot (1000, this, [=] {
-      QFile::copy(dataPath.absolutePath() + "/" + "libhamlib-4_old.dll", dataPath.absolutePath() + "/" + "libhamlib-4.dll");
-    });
-    QTimer::singleShot (2000, this, [=] {
-      MessageBox::information_message (this, tr ("Hamlib successfully reverted \n\nReverted Hamlib will be used after restart"));
-      ui_->revert_update_button->setEnabled (true);
-      ui_->hamlib_download_button->setEnabled (true);
-    });
-  } else {
-    MessageBox::warning_message (this, tr ("No Hamlib update found that could be reverted"));
-  }
+  if (!hamlib_ || hamlib_update_files_) return;
+  using Outcome = HamlibLibraryFiles::Outcome;
+  using Installed = HamlibUpdateState::Installed;
+  auto installed = Installed::Unknown;
+  auto const result = [&] {
+    HamlibLibraryFiles const files {hamlib_->directory ()};
+    auto const restored = files.restore_backup ();
+    if (restored.outcome == Outcome::Changed) installed = hamlib_->installed_library (files);
+    return restored;
+  }();
+  display_file_information ();
+  switch (result.outcome)
+    {
+    case Outcome::AlreadyMatches:
+      MessageBox::information_message (this, tr ("The installed Hamlib DLL already matches the backup."));
+      break;
+    case Outcome::Failed:
+      MessageBox::warning_message (this, tr ("Hamlib revert failed"), result.detail);
+      break;
+    case Outcome::Changed:
+      if (installed == Installed::Current)
+        MessageBox::information_message (this, tr ("Hamlib backup restored. WSJT-X is already using this version."));
+      else if (installed == Installed::RestartNeeded)
+        MessageBox::information_message (this, tr ("Hamlib backup restored. Restart WSJT-X to use it."));
+      else
+        MessageBox::information_message (this, tr ("Hamlib backup restored on disk."));
+      break;
+    }
 #else
   MessageBox::warning_message (this, tr ("Hamlib update only available on Windows."));
 #endif
@@ -5915,27 +5986,43 @@ void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 
 void Configuration::impl::display_file_information ()
 {
+  extern char* hamlib_version2;
+  ui_->in_use->setText (QString::fromLatin1 (hamlib_version2));
 #ifdef WIN32
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
-  QFileInfo fi2(dataPath.absolutePath() + "/" + "libhamlib-4_old.dll");
-  QString birthTime2 = fi2.birthTime().toString("yyyy-MM-dd hh:mm");
-  QFile f {dataPath.absolutePath() + "/" + "libhamlib-4_old.dll"};
-  if (f.exists()) {
-    if (hamlib_backed_up_=="") {
-      ui_->backed_up->setText(QString{"no hamlib data available, file saved %1"}.arg(birthTime2));
-    } else {
-      ui_->backed_up->setText(hamlib_backed_up_);
+  if (!hamlib_)
+    {
+      ui_->hamlib_download_button->setEnabled (false);
+      ui_->revert_update_button->setEnabled (false);
+      return;
     }
-  } else {
-      ui_->backed_up->setText("");
-  }
-#else
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
+  HamlibLibraryFiles const files {hamlib_->directory ()};
+  using Installed = HamlibUpdateState::Installed;
+  auto const downloading = bool (hamlib_update_files_);
+  auto const installed = downloading ? Installed::Unknown : hamlib_->installed_library (files);
+  auto const update_requires_exit = hamlib_->update_requires_exit ();
+  ui_->hamlib_download_button->setEnabled (!downloading && !update_requires_exit
+                                          && installed != Installed::RestartNeeded);
+  ui_->revert_update_button->setEnabled (!downloading);
+  if (downloading)
+    ui_->in_use->setText (tr ("Downloading ..."));
+  else if (installed == Installed::RestartNeeded)
+    ui_->in_use->setText (tr ("Restart WSJT-X to use the installed Hamlib DLL."));
+  else if (installed == Installed::Current && update_requires_exit)
+    ui_->in_use->setText (tr ("%1 (restart WSJT-X before updating again)").arg (ui_->in_use->text ()));
+
+  QFileInfo const backup {files.backup_path ()};
+  if (backup.exists ())
+    {
+      SettingsGroup g {settings_, "Configuration"};
+      auto const version = settings_->value ("HamlibBackedUp").toString ();
+      ui_->backed_up->setText (version.isEmpty ()
+          ? tr ("no hamlib data available, file saved %1").arg (backup.birthTime ().toString ("yyyy-MM-dd hh:mm"))
+          : version);
+    }
+  else
+    {
+      ui_->backed_up->clear ();
+    }
 #endif
 }
 
@@ -7405,6 +7492,10 @@ void Configuration::impl::mark_rig_offline ()
 {
   cached_rig_state_.online (false);
   cached_rig_state_.ptt (false);
+  ptt_command_sent_ = false;
+  tx_plan_vfo_a_ = 0;
+  mode_awaits_frequency_ = false;
+  mode_held_by_deferral_ = false;
   cached_rig_state_.tune (false);
   cached_rig_state_.audio (false);
   cached_rig_state_.tx_audio (false);
@@ -7639,9 +7730,11 @@ void Configuration::impl::notify_mode_control (RadioModePolicy::State previous)
   if (radio_mode_policy_.yielded () && previous != RadioModePolicy::State::Yielded)
     {
       auto const cancelled = frequency_adapter_.cancel_pending ();
+      mode_awaits_frequency_ = false;
+      mode_held_by_deferral_ = false;
       cached_rig_state_.frequency_request (RigFrequency::Path::Rx, {});
       cached_rig_state_.frequency_request (RigFrequency::Path::Tx, {});
-      if (observed_rx_frequency_) cached_rig_state_.frequency (observed_rx_frequency_);
+      if (rig_rx_frequency_) cached_rig_state_.frequency (rig_rx_frequency_);
       if (test_ptt_state_ == TestPttState::Active) stop_test_ptt ();
       for (auto const& request : cancelled)
         Q_EMIT self_->frequency_result (
@@ -7657,6 +7750,53 @@ void Configuration::impl::send_transceiver (MODE mode)
   auto command = cached_rig_state_;
   command.mode (mode);
   auto const sequence = ++transceiver_command_number_;
+  bool const keying = command.ptt () && !ptt_command_sent_
+    && test_ptt_state_ == TestPttState::Idle;
+  ptt_command_sent_ = command.ptt ();
+  if (keying)
+    {
+      // The command that turns PTT on carries the Tx frequency of the latest
+      // accepted Tx request. That can be newer than the request being
+      // completed, which keeps its own bookkeeping and is not carried by this
+      // command when the two differ. The Rx frequency is left to the normal
+      // dispatch, which holds a queued nominal QSY while transmitting is
+      // requested. The Test PTT button keys on what the radio shows. A Tx
+      // request that has finished is used only while VFO A is where the
+      // application put it: at its latest Rx request, or, with none, where it
+      // was when the Tx request was accepted. An unfinished Rx request that
+      // VFO A has not reached also counts as not there.
+      auto const rx_plan = frequency_adapter_.snapshot (RigFrequency::Path::Rx);
+      bool const rx_requested = rx_plan.queued || rx_plan.pending || rx_plan.established;
+      // While an Rx request is unfinished the cached VFO A is normally that
+      // request's target (set at dispatch), so VFO A is judged by the radio's
+      // last report, when there is one.
+      bool const rx_unfinished = rx_plan.queued || rx_plan.pending;
+      auto const vfo_a = rx_unfinished && rig_rx_frequency_
+        ? rig_rx_frequency_ : command.frequency ();
+      bool const rx_follows_plan = rx_requested
+        ? !frequency_adapter_.intent (RigFrequency::Path::Rx, vfo_a, true)
+        : tx_plan_vfo_a_
+          && RigFrequency::within_resolution (
+               command.frequency (), tx_plan_vfo_a_,
+               FrequencyAdapter::resolution_hz (rig_resolution_));
+      if (auto const tx = frequency_adapter_.intent (
+            RigFrequency::Path::Tx, command.tx_frequency (), rx_follows_plan))
+        {
+          // A request that carries another target would be rejected next to
+          // this value, so the key-down and the commands after it drop it.
+          if (command.frequency_request (RigFrequency::Path::Tx))
+            {
+              command.frequency_request (RigFrequency::Path::Tx, {});
+              cached_rig_state_.frequency_request (RigFrequency::Path::Tx, {});
+            }
+          command.tx_frequency (*tx);
+          command.split (*tx != 0);
+        }
+      // The commands that follow (the PTT-off) must not send the radio back to
+      // the values this one replaced.
+      cached_rig_state_.tx_frequency (command.tx_frequency ());
+      cached_rig_state_.split (command.split ());
+    }
   if (mode != Transceiver::UNK && !command.ptt ())
     {
       auto const previous = radio_mode_policy_.state ();
@@ -7738,6 +7878,7 @@ bool Configuration::impl::request_frequency (
   projection.slope_ppm = calibration_.slope_ppm;
   projection.calibrated = !frequency_calibration_disabled_;
   if (!frequency_adapter_.submit (request, projection)) return false;
+  if (request.path == RigFrequency::Path::Tx) tx_plan_vfo_a_ = cached_rig_state_.frequency ();
   frequency_kinds_[request.path == RigFrequency::Path::Rx ? 0 : 1] = kind;
   dispatch_frequencies ();
   return true;
@@ -7759,21 +7900,69 @@ void Configuration::impl::dispatch_frequencies ()
           cached_rig_state_.tx_frequency (command->target);
           cached_rig_state_.split (command->target != 0);
         }
-      send_transceiver (
-        frequency_kinds_[path == RigFrequency::Path::Rx ? 0 : 1]
-          == RigFrequencyChangePolicy::ChangeKind::NominalQsy
-        ? configured_mode () : Transceiver::UNK);
+      // The transceiver holds the mode while the Rx request is deferred, so
+      // the mode goes with every Rx request after a nominal QSY until one is
+      // established, a replacement included, unless the radio already reports
+      // the configured mode.
+      auto const index = path == RigFrequency::Path::Rx ? 0 : 1;
+      auto mode = Transceiver::UNK;
+      if (frequency_kinds_[index] == RigFrequencyChangePolicy::ChangeKind::NominalQsy)
+        {
+          mode = configured_mode ();
+          if (path == RigFrequency::Path::Rx) mode_awaits_frequency_ = true;
+        }
+      else if (path == RigFrequency::Path::Rx && mode_awaits_frequency_)
+        {
+          if (self_->radio_mode_ready ()) mode_awaits_frequency_ = false;
+          else mode = configured_mode ();
+        }
+      if (path == RigFrequency::Path::Rx && mode != Transceiver::UNK) mode_held_by_deferral_ = false;
+      send_transceiver (mode);
     }
 }
 
 void Configuration::impl::handle_frequency_result (RigFrequency::Result const& result)
 {
   auto translated = frequency_adapter_.complete (result);
+  LOG_LOG_LOCATION (transceiver_factory_.logger (), trace,
+    "frequency result generation=" << result.request.generation << " id=" << result.request.id
+    << " path=" << (result.request.path == RigFrequency::Path::Rx ? "RX" : "TX")
+    << " target=" << result.request.target << " applied=" << result.applied
+    << " basis=" << frequency_basis_name (result.basis)
+    << " start_serial=" << (result.start_serial ? std::to_string (*result.start_serial) : "unknown")
+    << " backend=" << frequency_outcome_name (result.outcome)
+    << " adapter=" << (translated ? frequency_outcome_name (translated->outcome) : "ignored"));
   if (!translated) return;
+  // The flag is cleared before the result is emitted: a QSY dispatched from the
+  // signal sets it again. A mode the transceiver held while the Rx request
+  // waited is applied by the retry; when the request is established some other
+  // way (the radio caught up), the mode is sent on its own.
+  auto send_held_mode = false;
+  if (translated->request.path == RigFrequency::Path::Rx)
+    {
+      if (translated->outcome == RigFrequency::Outcome::Deferred)
+        mode_held_by_deferral_ = !radio_mode_policy_.ready () && !radio_mode_policy_.yielded ();
+      else if (translated->outcome == RigFrequency::Outcome::Established)
+        {
+          mode_awaits_frequency_ = false;
+          send_held_mode = std::exchange (mode_held_by_deferral_, false);
+        }
+    }
+  if (translated->outcome == RigFrequency::Outcome::Established
+      && result.request.path == RigFrequency::Path::Rx
+      && result.applied && result.start_serial && *result.start_serial >= rig_rx_frequency_serial_)
+    {
+      // A successful write supersedes readback from before its attempt.
+      rig_rx_frequency_ = result.applied;
+      rig_rx_frequency_serial_ = *result.start_serial;
+    }
   if (result.outcome != RigFrequency::Outcome::Pending
       && RigFrequency::same_operation (cached_rig_state_.frequency_request (result.request.path), result.request))
     cached_rig_state_.frequency_request (result.request.path, {});
   Q_EMIT self_->frequency_result (*translated);
+  if (send_held_mode && !mode_awaits_frequency_
+      && !radio_mode_policy_.ready () && !radio_mode_policy_.yielded ())
+    send_transceiver (configured_mode ());
   if (translated->outcome == RigFrequency::Outcome::Deferred && !deferred_frequency_retry_scheduled_)
     {
       deferred_frequency_retry_scheduled_ = true;
@@ -7798,10 +7987,21 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
 
 void Configuration::impl::handle_frequency_observation (RigFrequency::Evidence const& evidence)
 {
-  if (evidence.path == RigFrequency::Path::Rx
-      && evidence.basis == RigFrequency::Basis::Readback && evidence.value)
-    observed_rx_frequency_ = evidence.value;
+  if (evidence.generation == frequency_adapter_.generation ()
+      && evidence.path == RigFrequency::Path::Rx
+      && evidence.basis == RigFrequency::Basis::Readback && evidence.value
+      && (!evidence.serial || evidence.serial > rig_rx_frequency_serial_))
+    {
+      // Mode yield needs dial readback even while a frequency request is pending.
+      rig_rx_frequency_ = evidence.value;
+      rig_rx_frequency_serial_ = std::max (rig_rx_frequency_serial_, evidence.serial);
+    }
   auto translated = frequency_adapter_.observe (evidence);
+  LOG_LOG_LOCATION (transceiver_factory_.logger (), trace,
+    "frequency observation generation=" << evidence.generation << " id=" << evidence.operation.id
+    << " path=" << (evidence.path == RigFrequency::Path::Rx ? "RX" : "TX")
+    << " serial=" << evidence.serial << " value=" << evidence.value
+    << " basis=" << frequency_basis_name (evidence.basis));
   if (!translated) return;
   if (!translated->operation)
     {
@@ -8126,7 +8326,8 @@ void Configuration::impl::close_rig (bool failed)
   // Frequency owners must record an interrupted request before mode yield cancels it.
   if (radio_mode_policy_.state () == RadioModePolicy::State::Preparing)
     handle_mode_status ({Transceiver::UNK, Transceiver::ModeStatusKind::Unavailable}, transceiver_command_number_);
-  observed_rx_frequency_ = 0;
+  rig_rx_frequency_ = 0;
+  rig_rx_frequency_serial_ = 0;
   ++tx_inhibit_generation_;
   tx_inhibit_active_ = false;
   if (tx_inhibit_status_forwarded_)
