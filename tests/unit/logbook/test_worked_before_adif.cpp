@@ -110,6 +110,7 @@ private Q_SLOTS:
 
   void domain_history_uses_entity_scope_and_immutable_snapshots ();
   void domain_history_preserves_precision_time_and_exact_modes ();
+  void adif_timestamps_preserve_worked_dates_and_history_precision ();
   void domain_history_normalizes_mode_aliases_without_inventing_submodes ();
   void domain_history_indexes_unsorted_and_live_contact_times ();
   void domain_history_qualifies_subdivisions_and_tracks_coverage ();
@@ -2067,6 +2068,44 @@ void TestWorkedBeforeAdif::domain_history_preserves_precision_time_and_exact_mod
   QVERIFY (missing_mode.provenance_.detail_.contains ("mode/submode evidence"));
   query.mode_selector_.kind_ = ScopeSelector::Kind::CurrentReception;
   QVERIFY (!coarse_time.query_ (station, query).known_);
+}
+
+void TestWorkedBeforeAdif::adif_timestamps_preserve_worked_dates_and_history_precision ()
+{
+  using namespace DecodeRules;
+  QVERIFY (write_data_file ("wsjtx_log.adi",
+      "<CALL:5>K1UTC<QSO_DATE:8>20000229<TIME_ON:6>235959<EOR>"
+      "<CALL:5>K2PAD<QSO_DATE:10> 20000229 <TIME_ON:6>235959<EOR>"
+      "<CALL:5>K3DAY<QSO_DATE:8>20000229<TIME_ON:6>235960<EOR>"
+      "<CALL:5>K4BAD<QSO_DATE:8>19000229<TIME_ON:6>235959<EOR>"));
+  WorkedBefore worked {configuration_.get ()};
+  int count {0};
+  QString error;
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  QCOMPARE (count, 4);
+  QDate const day {2000, 2, 29};
+  QVERIFY (worked.call_worked_on_days ("K1UTC", {}, {}, {day}));
+  QVERIFY (!worked.call_worked_on_days ("K2PAD", {}, {}, {day}));
+  auto const snapshot = worked.history_snapshot ();
+  HistoryQuery query;
+  query.since_ = QDateTime {day, QTime {23, 59, 59}, Qt::UTC};
+  query.until_ = query.since_.addSecs (1);
+  auto evidence = [&] (QString const& call) {
+    CallCandidate station;
+    station.full_callsign_ = call;
+    return snapshot.query_ (station, query);
+  };
+  QVERIFY (evidence ("K1UTC").value_);
+  QVERIFY (evidence ("K2PAD").value_);
+  QVERIFY (!evidence ("K3DAY").known_);
+  query.since_ = QDateTime {day, QTime {0, 0}, Qt::UTC};
+  QVERIFY (evidence ("K3DAY").value_);
+  query.since_ = query.until_;
+  query.until_ = query.since_.addDays (1);
+  auto const next_day = evidence ("K3DAY");
+  QVERIFY (next_day.known_);
+  QVERIFY (!next_day.value_);
+  QVERIFY (!evidence ("K4BAD").known_);
 }
 
 void TestWorkedBeforeAdif::domain_history_qualifies_subdivisions_and_tracks_coverage ()

@@ -678,10 +678,47 @@ namespace
     return record;
   }
 
-  QDate adif_record_date (adif_record const& record)
+  int ascii_decimal (QString const& text)
   {
-    auto date = QDate::fromString (record.fields.value ("QSO_DATE"), "yyyyMMdd");
-    return date.isValid () ? date : QDateTime::currentDateTimeUtc ().date ();
+    int value {0};
+    for (auto ch : text)
+      {
+        int const digit = ch.unicode () - '0';
+        if (digit < 0 || digit > 9) return -1;
+        value = 10 * value + digit;
+      }
+    return value;
+  }
+
+  QDate adif_date (QString const& text)
+  {
+    if (text.isEmpty ()) return {};
+    if (text.size () == 8)
+      {
+        int const value = ascii_decimal (text);
+        if (value >= 0)
+          {
+            QDate const date {value / 10000, value / 100 % 100, value % 100};
+            if (date.isValid ()) return date;
+          }
+      }
+    return QDate::fromString (text, "yyyyMMdd");
+  }
+
+  QTime adif_time (QString const& text)
+  {
+    if (text.isEmpty ()) return {};
+    if (text.size () == 4 || text.size () == 6)
+      {
+        int value = ascii_decimal (text);
+        if (value >= 0)
+          {
+            if (text.size () == 4) value *= 100;
+            QTime const time {value / 10000, value / 100 % 100, value % 100};
+            if (time.isValid ()) return time;
+          }
+      }
+    return QTime::fromString (text, text.size () == 4 ? "HHmm" : "HHmmss");
   }
 
   enum class source_status {Complete, Warnings, Incomplete, Failed};
@@ -705,7 +742,7 @@ namespace
     bool minute_precision {false};
   };
 
-  history_entry history_record (adif_record const& record, AD1CCty::Record const& entity, QString const& source)
+  history_entry history_record (adif_record const& record, AD1CCty::Record const& entity, QString const& source, QDate date)
   {
     auto field = [&record] (char const * name) {return record.fields.value (name).trimmed ().toUpper ();};
     history_entry result;
@@ -729,10 +766,11 @@ namespace
     static QRegularExpression const subdivision_code {QStringLiteral ("\\A[A-Z0-9]+(?:-[A-Z0-9]+)*\\z")};
     if (valid_country && country > 0 && subdivision_code.match (state).hasMatch ())
       result.subdivision = QString::number (country) + ':' + state;
-    auto const date = QDate::fromString (field ("QSO_DATE"), "yyyyMMdd");
+    // Scoped history also accepts a date padded with whitespace.
+    if (!date.isValid ()) date = adif_date (field ("QSO_DATE"));
     result.date = date;
     auto const time_text = record.history_fields.value ("TIME_ON");
-    auto const time = QTime::fromString (time_text, time_text.size () == 4 ? "HHmm" : "HHmmss");
+    auto const time = adif_time (time_text);
     if (date.isValid () && time.isValid ())
       {
         result.time = QDateTime {date, time, Qt::UTC};
@@ -898,10 +936,11 @@ namespace
                         if (!call.trimmed ().isEmpty ())
                           {
                             auto const& entity = prefixes->lookup (call);
+                            auto const date = adif_date (record.fields.value ("QSO_DATE"));
                             insert_worked (worked, worked_entry {call.toUpper (), record.fields.value ("GRIDSQUARE").left (4).toUpper (),
                               record.fields.value ("BAND").toUpper (), record.mode (), entity,
-                              QDate::fromString (record.fields.value ("QSO_DATE"), "yyyyMMdd")});
-                            result.evidence.append (history_record (record, entity, path));
+                              date});
+                            result.evidence.append (history_record (record, entity, path, date));
                             ++result.imported_records;
                             if (record.partial) ++result.partial_records;
                             outcome = record.partial ? QCoreApplication::translate ("WorkedBefore", "Contact imported with unavailable fields")
@@ -1969,9 +2008,10 @@ bool WorkedBefore::add (QString const& call
         }
       std::atomic_bool const no_stop {false};
       auto const record = inspect_adif_record (QString::fromUtf8 (ADIF_record), no_stop);
+      auto const date = adif_date (record.fields.value ("QSO_DATE"));
       worked_entry entry {call.toUpper (), grid.left (4).toUpper (), band.toUpper (), mode.toUpper ()
-                          , entity, adif_record_date (record)};
-      auto evidence = history_record (record, entity, m_->path_);
+                          , entity, date.isValid () ? date : QDateTime::currentDateTimeUtc ().date ()};
+      auto evidence = history_record (record, entity, m_->path_, date);
       evidence.call = call.trimmed ().toUpper ();
       evidence.grid = grid.trimmed ().toUpper ();
       evidence.band = band.trimmed ().toUpper ();
