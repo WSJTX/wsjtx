@@ -151,6 +151,7 @@ class MessageAveraging;
 class ActiveStations;
 class FoxLogWindow;
 class CabrilloLogWindow;
+class SunNoiseDialog;
 class ColorHighlighting;
 class MessageClient;
 class QTime;
@@ -627,6 +628,7 @@ private slots:
   void on_actionErase_list_of_Q65_callers_triggered();
   void on_actionExport_Cabrillo_log_triggered();
   void on_actionExport_EME_Cabrillo_log_triggered();
+  void on_actionSun_noise_predictor_triggered();
   bool startTx2();
   void startP1();
   void stopTx();
@@ -1103,6 +1105,7 @@ private:
   QScopedPointer<FastGraph> m_fastGraph;
   QScopedPointer<LogQSO> m_logDlg;
   QScopedPointer<Astro> m_astroWidget;
+  QScopedPointer<SunNoiseDialog> m_sunNoiseDialog;
   QScopedPointer<QSYMessageCreator> m_QSYMessageCreatorWidget;
   QScopedPointer<QSYMessage> m_QSYMessageWidget;
   QScopedPointer<QSYMonitor> m_qsymonitorWidget;

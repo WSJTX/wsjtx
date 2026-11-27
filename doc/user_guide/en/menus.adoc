@@ -350,6 +350,53 @@ image::diagnostic.png[align="center",alt="Diagnostic mode"]
 === Tools Menu
 image::tools-menu.png[align="left",alt="Tools Menu"]
 
+[[SUN_NOISE]]
+*Sun and Moon noise predictor ...* is for EME stations with a dish, at 1 GHz and
+above. It predicts how many dB the noise rises when the dish is pointed
+at the Sun, and at the Moon, instead of at cold sky, so you can compare
+it with what you measure and see whether your receive system is
+performing as it should. The answers update as you type. The predictor
+is an ordinary window, like Astronomical Data: you can leave it open and
+carry on using WSJT-X and its other windows.
+
+The window has three tabs. *Predict* holds what you change from day to
+day: the frequency, the dish diameter and efficiency, the loss ahead of
+the preamp, the preamp noise figure, and the antenna temperature on cold
+sky (spillover, ground and sky, without the receiver). The two answers
+are shown here in large type, with the flux used and the Moon's distance
+below them, and a red line for anything that makes them less reliable.
+*Settings* holds what you set once and rarely touch. *Details* shows the
+full working.
+
+The quiet-Sun flux at your frequency comes from the four quiet-Sun fluxes
+published by the Learmonth Solar Observatory (1415, 2695, 4995 and
+15400 MHz), interpolated between the nearest two on log-log axes, the
+same way Learmonth does. Nothing is fetched until you ask: *Fetch from
+Learmonth* on the Predict tab reads the current values from the Bureau
+of Meteorology's Space Weather Services page and fills in the four boxes
+on the Settings tab. You can also type the values in. Below 1415 MHz and
+above 15400 MHz the flux is extrapolated, and a warning says so.
+
+When the dish beam is not much wider than the Sun, the Sun no longer
+behaves as a point source and its noise is reduced. For a dish of a few
+metres this starts to matter from about 5 GHz upward. It is allowed for
+by default (*Apply beam fill to the Sun*). The beam width is estimated
+from the wavelength and the dish diameter, and the Sun's radio disk size
+is estimated too; you can type a diameter for the Sun to override that.
+
+The Moon's noise is its brightness temperature (240 K to start with, the
+same on every band) times the share of the beam it fills, so it depends
+on how large the Moon looks. By default the Moon's distance is taken from
+your station and the present time, the same way as in the Astronomical
+Data window, and kept up to date; untick *Moon distance now* on the
+Settings tab to type a distance instead (about 356500 km at perigee and
+406700 km at apogee). The Moon is larger, and so gives more noise, when
+it is closer.
+
+The prediction assumes a single-polarisation receiver. It does not allow
+for atmospheric loss, nor for the small change in the Sun's flux and
+apparent size as the Earth-Sun distance varies through the year.
+
 [[HELP_MENU]]
 === Help Menu
 image::help-menu.png[align="left",alt="Help Menu"]

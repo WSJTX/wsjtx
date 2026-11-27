@@ -139,6 +139,7 @@
 #include "CabrilloLogWindow.hpp"
 #include "ExportCabrillo.h"
 #include "EmeCabrilloDialog.hpp"
+#include "SunNoiseDialog.hpp"
 #include "SettingsGroup.hpp"
 #include "HamlibLibraryFiles.hpp"
 #include "Network/Cloudlog.hpp"
@@ -1998,6 +1999,7 @@ MainWindow::~MainWindow()
     m_wav_load_coordinator.waitForFinished ();
   }
   if(m_astroWidget) m_astroWidget.reset ();
+  if(m_sunNoiseDialog) m_sunNoiseDialog.reset ();
   if(m_QSYMessageCreatorWidget) m_QSYMessageCreatorWidget.reset ();
   if(m_QSYMessageWidget) m_QSYMessageWidget.reset ();
   if(m_qsymonitorWidget) m_qsymonitorWidget.reset ();
@@ -4698,6 +4700,7 @@ void MainWindow::closeEvent(QCloseEvent * e)
     writeSettings ();
   }
   if(m_astroWidget) m_astroWidget.reset ();
+  if(m_sunNoiseDialog) m_sunNoiseDialog.reset ();
   if(m_QSYMessageCreatorWidget) {
     QCloseEvent closeEvent;
     QApplication::sendEvent(m_QSYMessageCreatorWidget.data(), &closeEvent);
@@ -11964,6 +11967,39 @@ void MainWindow::on_actionExport_EME_Cabrillo_log_triggered()
   EmeCabrilloDialog dialog {m_settings, adif, m_config.my_callsign (), m_config.my_grid (), days,
                             QFileInfo {adif}.absolutePath (), this};
   dialog.exec ();
+}
+
+void MainWindow::on_actionSun_noise_predictor_triggered()
+{
+  // An ordinary window, like the Astronomical Data window: it stays open beside
+  // the other windows and does not block them.
+  if (!m_sunNoiseDialog)
+    {
+      // The Moon's distance from this station. While the Astronomical Data window
+      // is open its own figures are used (asking astrosub as well would disturb the
+      // Doppler rate it keeps between updates); otherwise ask astrosub directly.
+      m_sunNoiseDialog.reset (new SunNoiseDialog {m_settings, [this] () {
+        SunNoise::MoonNow now;
+        auto const utc = QDateTime::currentDateTimeUtc ();
+        double distance {0.0}, elevation {0.0};
+        QDateTime when;
+        if (m_astroWidget && m_astroWidget->moon_distance_elevation (distance, elevation, &when)
+            && when.secsTo (utc) <= 5)
+          now = SunNoise::MoonNow {true, distance, elevation};
+        else if (Astro::moon_now (utc, m_config.my_grid (),
+                                  m_config.has_precise_home_coordinates (), m_config.home_latitude (),
+                                  m_config.home_longitude (),
+                                  m_config.data_dir ().absoluteFilePath ("JPLEPH"),
+                                  distance, elevation))
+          now = SunNoise::MoonNow {true, distance, elevation};
+        return now;
+      }});
+      m_sunNoiseDialog->setAttribute (Qt::WA_QuitOnClose, false);
+      connect (this, &MainWindow::finished, m_sunNoiseDialog.data (), &SunNoiseDialog::close);
+    }
+  m_sunNoiseDialog->showNormal ();
+  m_sunNoiseDialog->raise ();
+  m_sunNoiseDialog->activateWindow ();
 }
 
 
