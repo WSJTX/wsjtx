@@ -789,7 +789,7 @@ private:
     return operating_rig_params ().rig_name == TransceiverFactory::basic_transceiver_name_;
   }
   MODE configured_mode () const;
-  void send_transceiver (MODE = Transceiver::UNK);
+  void send_transceiver (MODE = Transceiver::UNK, MODE tx_mode = Transceiver::UNK);
   bool prepare_radio_mode ();
   void handle_mode_status (Transceiver::ModeStatus const&, unsigned);
   void notify_mode_control (RadioModePolicy::State);
@@ -7753,10 +7753,11 @@ void Configuration::impl::notify_mode_control (RadioModePolicy::State previous)
       radio_mode_policy_.yielded (), radio_mode_policy_.ready ());
 }
 
-void Configuration::impl::send_transceiver (MODE mode)
+void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode)
 {
   auto command = cached_rig_state_;
   command.mode (mode);
+  command.tx_mode (tx_mode);
   auto const sequence = ++transceiver_command_number_;
   bool const keying = command.ptt () && !ptt_command_sent_
     && test_ptt_state_ == TestPttState::Idle;
@@ -7925,7 +7926,13 @@ void Configuration::impl::dispatch_frequencies ()
           else mode = configured_mode ();
         }
       if (path == RigFrequency::Path::Rx && mode != Transceiver::UNK) mode_held_by_deferral_ = false;
-      send_transceiver (mode);
+      // A split-frequency correction may need to prepare VFO B after band recall.
+      // Keep that mode separate from receive-mode preparation and its readiness gate.
+      auto const& rig = operating_rig_params ();
+      auto const prepare_tx = path == RigFrequency::Path::Tx && command->target
+        && !cached_rig_state_.ptt () && rig.split_mode == TransceiverFactory::split_mode_rig
+        && transceiver_factory_.supported_transceivers ()[rig.rig_name].can_set_split_mode_;
+      send_transceiver (mode, prepare_tx ? configured_mode () : Transceiver::UNK);
     }
 }
 

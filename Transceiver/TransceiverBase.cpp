@@ -552,8 +552,8 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
     {
       if (index)
         {
-          do_tx_frequency (value, s.mode (), force);
-          if (result.outcome != Outcome::Deferred) do_post_tx_frequency (value, s.mode ());
+          do_tx_frequency (value, s.tx_mode (), force);
+          if (result.outcome != Outcome::Deferred) do_post_tx_frequency (value, s.tx_mode ());
         }
       else
         {

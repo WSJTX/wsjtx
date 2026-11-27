@@ -22,6 +22,7 @@ namespace
     std::function<void ()> mode_refresh;
     int rx_commands = 0;
     int tx_commands = 0;
+    MODE last_tx_mode = UNK;
     int mode_commands = 0;
     bool readback_expected = false;
     bool mode_readable = false;
@@ -51,8 +52,9 @@ namespace
       if (rx_operation) rx_operation (value);
       else update_rx_frequency (value);
     }
-    void do_tx_frequency (Frequency value, MODE, bool) override
+    void do_tx_frequency (Frequency value, MODE mode, bool) override
     {
+      last_tx_mode = mode;
       ++tx_commands;
       if (tx_operation) tx_operation (value);
       else {update_other_frequency (value); update_split (value != 0);}
@@ -82,6 +84,24 @@ class TestTransceiverFrequency : public QObject
   Q_OBJECT
 
 private Q_SLOTS:
+  void split_frequency_mode_only_prepares_the_tx_vfo ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    auto state = rig.state ();
+    state.tx_frequency (14074500);
+    state.frequency_request ({1, 1, Path::Tx, 14074500});
+    state.tx_mode (Transceiver::DIG_U);
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    rig.set (state, 2);
+    QCOMPARE (rig.tx_commands, 1);
+    QCOMPARE (rig.last_tx_mode, Transceiver::DIG_U);
+    QCOMPARE (rig.rx_commands, 0);
+    QCOMPARE (rig.mode_commands, 0);
+    QVERIFY (statuses.isEmpty ());
+  }
+
   void mode_preparation_is_not_lost_when_audio_changes ()
   {
     Transceiver::logger_type logger;
