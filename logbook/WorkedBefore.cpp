@@ -1125,7 +1125,7 @@ namespace
       if (!query.since_.isValid () && !query.until_.isValid () && !undated.isEmpty ()) return undated;
       auto const first = query.since_.isValid () ? dated.lower_bound (query.since_.toMSecsSinceEpoch ()) : dated.begin ();
       if (first != dated.end () && (!query.until_.isValid () || first->first < query.until_.toMSecsSinceEpoch ())) return first->second;
-      for (auto const& range : {std::make_pair (&minutes, qint64 {60000}), std::make_pair (&days, qint64 {86400000})})
+      for (auto const range : {std::pair<history_times const *, qint64> {&minutes, 60000}, std::pair<history_times const *, qint64> {&days, 86400000}})
         {
           auto const complete = query.since_.isValid () ? range.first->lower_bound (query.since_.toMSecsSinceEpoch ()) : range.first->begin ();
           if (complete != range.first->end () && (!query.until_.isValid () || complete->first + range.second <= query.until_.toMSecsSinceEpoch ())) return complete->second;
@@ -1136,7 +1136,7 @@ namespace
     bool uncertain (DecodeRules::HistoryQuery const& query) const
     {
       if (!undated.isEmpty ()) return true;
-      for (auto const& range : {std::make_pair (&minutes, qint64 {60000}), std::make_pair (&days, qint64 {86400000})})
+      for (auto const range : {std::pair<history_times const *, qint64> {&minutes, 60000}, std::pair<history_times const *, qint64> {&days, 86400000}})
         {
           auto const overlap = query.since_.isValid () ? range.first->upper_bound (query.since_.toMSecsSinceEpoch () - range.second) : range.first->begin ();
           if (overlap != range.first->end () && (!query.until_.isValid () || overlap->first < query.until_.toMSecsSinceEpoch ())) return true;
