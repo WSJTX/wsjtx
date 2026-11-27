@@ -151,6 +151,7 @@ class MessageAveraging;
 class ActiveStations;
 class FoxLogWindow;
 class CabrilloLogWindow;
+class SunNoiseDialog;
 class ColorHighlighting;
 class MessageClient;
 class QTime;
@@ -1104,6 +1105,7 @@ private:
   QScopedPointer<FastGraph> m_fastGraph;
   QScopedPointer<LogQSO> m_logDlg;
   QScopedPointer<Astro> m_astroWidget;
+  QScopedPointer<SunNoiseDialog> m_sunNoiseDialog;
   QScopedPointer<QSYMessageCreator> m_QSYMessageCreatorWidget;
   QScopedPointer<QSYMessage> m_QSYMessageWidget;
   QScopedPointer<QSYMonitor> m_qsymonitorWidget;

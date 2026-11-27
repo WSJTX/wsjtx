@@ -10,6 +10,7 @@
 #include <QLineEdit>
 #include <QRegularExpression>
 #include <QTabWidget>
+#include <QTimer>
 #include <QSettings>
 #include <QTemporaryDir>
 
@@ -391,6 +392,7 @@ private Q_SLOTS:
     QVERIFY (dir.isValid ());
     QSettings settings {dir.filePath ("t2.ini"), QSettings::IniFormat};
     SunNoiseDialog d {&settings, [] () {return SunNoise::MoonNow {true, 358820.0, 6.0};}};
+    d.show ();                     // the Moon's distance is asked for while it is on screen
     d.learmonth_page (page);
     // the working is a table, so the numbers line up whatever the font
     QString html;
@@ -414,7 +416,9 @@ private Q_SLOTS:
       ++asked;
       return SunNoise::MoonNow {true, 356000.0, 33.0};
     }};
-    QVERIFY (asked >= 1);
+    QCOMPARE (asked, 0);           // a window that is not on screen does not ask
+    d.show ();
+    QVERIFY (asked >= 1);          // ... but does as soon as it is shown
     d.learmonth_page (page);
     // the Moon's apparent size comes from the distance the station gave
     QVERIFY (d.result ().moon_valid && d.result ().sun_valid);
@@ -435,6 +439,44 @@ private Q_SLOTS:
     QVERIFY (alone.result ().moon_valid);
     QVERIFY (std::abs (alone.result ().moon_deg
                        - SunNoise::moon_angle_deg (SunNoise::mean_moon_distance_km)) < 1e-9);
+  }
+
+  // The window stays alive when it is closed, so it must not keep asking for the
+  // Moon while hidden, and must catch up when it is shown again.
+  void moon_distance_only_while_visible ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("v.ini"), QSettings::IniFormat};
+    int asked {0};
+    SunNoiseDialog d {&settings, [&asked] () {
+      ++asked;
+      return SunNoise::MoonNow {true, 360000.0, 20.0};
+    }};
+    // the once-a-minute timer, made quick for the test
+    QTimer * timer {nullptr};
+    for (auto * t : d.findChildren<QTimer *> ())
+      if (t->interval () == 60 * 1000) timer = t;
+    QVERIFY (timer);
+    timer->setInterval (20);
+
+    QTest::qWait (150);
+    QCOMPARE (asked, 0);           // never shown: nothing asked, whatever the timer does
+
+    d.show ();
+    QVERIFY (asked >= 1);
+    asked = 0;
+    QTest::qWait (150);
+    QVERIFY (asked >= 2);          // on screen: the timer keeps the distance fresh
+
+    d.hide ();
+    QTest::qWait (30);
+    asked = 0;
+    QTest::qWait (150);
+    QCOMPARE (asked, 0);           // closed: silent again
+
+    d.show ();
+    QVERIFY (asked >= 1);          // shown again: brought up to date at once
   }
 };
 

@@ -17,6 +17,7 @@
 #include <QNetworkRequest>
 #include <QPushButton>
 #include <QSettings>
+#include <QShowEvent>
 #include <QTabWidget>
 #include <QTimer>
 #include <QUrl>
@@ -299,10 +300,11 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   connect (fetch_button_, &QPushButton::clicked, this, &SunNoiseDialog::fetch);
   connect (this, &QDialog::finished, this, [this] (int) {write_settings ();});
 
-  // the Moon moves: keep its distance up to date
+  // the Moon moves: keep its distance up to date, but only while the window is
+  // on screen (it stays alive when closed; showEvent catches up on reopening)
   moon_timer_->setInterval (60 * 1000);
   connect (moon_timer_, &QTimer::timeout, this, [this] {
-    if (moon_auto_->isChecked () && moon_now_) recalculate ();
+    if (isVisible () && moon_auto_->isChecked () && moon_now_) recalculate ();
   });
   moon_timer_->start ();
 
@@ -412,6 +414,12 @@ void SunNoiseDialog::learmonth_page (QString const& page)
   recalculate ();
 }
 
+void SunNoiseDialog::showEvent (QShowEvent * event)
+{
+  QDialog::showEvent (event);
+  recalculate ();        // the Moon has moved since the window was last on screen
+}
+
 double SunNoiseDialog::frequency () const
 {
   return QLocale::c ().toDouble (freq_->currentText ().trimmed ());
@@ -482,9 +490,10 @@ void SunNoiseDialog::recalculate ()
         }
     }
 
-  // the Moon's distance: from the station now when asked and known
+  // the Moon's distance: from the station now when asked and known, and only
+  // while the window is visible (a hidden one does not ask)
   bool from_station {false};
-  if (moon_auto_->isChecked () && moon_now_)
+  if (moon_auto_->isChecked () && moon_now_ && isVisible ())
     {
       auto const now = moon_now_ ();
       if (now.valid)
@@ -498,7 +507,7 @@ void SunNoiseDialog::recalculate ()
           if (now.elevation_deg < 0.0) warnings << tr ("The Moon is below the horizon now.");
         }
     }
-  if (moon_auto_->isChecked () && !from_station)
+  if (moon_auto_->isChecked () && !from_station && isVisible ())
     moon_note = tr ("The Moon's distance from your station is not available; the typed distance is used.");
   moon_km_->setEnabled (!from_station);
 

@@ -40,6 +40,7 @@ namespace
   constexpr int ephemeris_analytic_fallback = 1;
   constexpr int ephemeris_invalid_input = 2;
   constexpr int ephemeris_unavailable = 3;
+  constexpr double half_light_second_km = 149896.229;   // echo delay -> distance
 }
 
 Astro::Astro(QSettings * settings, Configuration const * configuration, QWidget * parent)
@@ -176,8 +177,17 @@ bool Astro::moon_now (QDateTime const& t, QString const& mygrid, bool use_home_c
   if (ephemeris_result == ephemeris_invalid_input || ephemeris_result == ephemeris_unavailable
       || techo <= 0.0)
     return false;
-  distance_km = techo * 149896.229;     // half the round trip at the speed of light
+  distance_km = techo * half_light_second_km;   // half the round trip at the speed of light
   elevation_deg = elmoon;
+  return true;
+}
+
+bool Astro::moon_distance_elevation (double& distance_km, double& elevation_deg, QDateTime * when) const
+{
+  if (!m_moon_known) return false;
+  distance_km = m_moon_distance_km;
+  elevation_deg = m_moon_elevation_deg;
+  if (when) *when = m_moon_time;
   return true;
 }
 
@@ -199,8 +209,12 @@ auto Astro::astroUpdate(QDateTime const& t, QString const& mygrid, QString const
   double sec {t.time().second() + 0.001*t.time().msec()};
   double uth {nhr + nmin/60.0 + sec/3600.0};
   if(freq_moon < 1) freq_moon = 144000000;
-  auto const& AzElFileName = QDir::toNativeSeparators (configuration_->azel_directory ().absoluteFilePath ("azel.dat"));
-  auto const& jpleph = configuration_->data_dir ().absoluteFilePath ("JPLEPH");
+  // (without a configuration, as in the unit tests, there is no azel.dat to write
+  // and no JPLEPH to find: the analytic ephemeris is used)
+  QString const AzElFileName = configuration_
+    ? QDir::toNativeSeparators (configuration_->azel_directory ().absoluteFilePath ("azel.dat"))
+    : QString {};
+  QString const jpleph = configuration_ ? configuration_->data_dir ().absoluteFilePath ("JPLEPH") : QString {};
   SettingsGroup g (settings_, "Configuration");
   bool extraazel=settings_->value("AzElExtraLines",false).toBool();
   
@@ -212,8 +226,18 @@ auto Astro::astroUpdate(QDateTime const& t, QString const& mygrid, QString const
            &azmoondx, &elmoondx, &ntsky, &m_dop, &m_dop00, &ramoon, &decmoon,
            &m_dgrd, &poloffset, &xnr, extraazel, &techo, &width1, &width2,
            bTx,
-           AzElFileName.toLocal8Bit ().constData (),
+           configuration_ ? AzElFileName.toLocal8Bit ().constData () : nullptr,
            jpleph.toLocal8Bit ().constData (), &ephemeris_result);
+
+  // keep the Moon figures of this update for others (before techo is reused below)
+  m_moon_known = ephemeris_result != ephemeris_invalid_input
+    && ephemeris_result != ephemeris_unavailable && techo > 0.0;
+  if (m_moon_known)
+    {
+      m_moon_distance_km = techo * half_light_second_km;
+      m_moon_elevation_deg = elmoon;
+      m_moon_time = t;
+    }
 
   auto report_ephemeris_transition = [this] (int result)
     {
@@ -442,7 +466,7 @@ double Astro::getDgrd() const
 void Astro::check_split ()
 {
   /*  TEMPORARILY DISABLE
-  if (doppler_tracking () && !configuration_->split_mode ())
+  if (doppler_tracking () && configuration_ && !configuration_->split_mode ())
     {
       MessageBox::warning_message (this, tr ("Doppler Tracking Error"),
                                    tr ("Split operating is required for Doppler tracking"),

@@ -16,6 +16,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QNetworkAccessManager;
 class QPushButton;
+class QShowEvent;
 class QTimer;
 
 //! Tools | Sun noise predictor: the expected cold-sky-to-Sun and
@@ -31,7 +32,8 @@ class SunNoiseDialog final
 
 public:
   //! moon_now, if given, says how far away the Moon is from the station now;
-  //! it is asked once a minute while "Moon distance now" is ticked.
+  //! it is asked once a minute while "Moon distance now" is ticked and the
+  //! window is visible, and not at all while it is hidden.
   using MoonNowFunction = std::function<SunNoise::MoonNow ()>;
 
   explicit SunNoiseDialog (QSettings *, MoonNowFunction moon_now = {}, QWidget * parent = nullptr);
@@ -42,6 +44,11 @@ public:
   double flux () const {return flux_;}
   //! Feed a fetched Learmonth page as if it had just arrived.
   void learmonth_page (QString const& page);
+
+protected:
+  //! The window stays alive when closed, so the Moon's distance is brought up
+  //! to date each time it is shown again.
+  void showEvent (QShowEvent *) override;
 
 private:
   void read_settings ();

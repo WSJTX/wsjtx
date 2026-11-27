@@ -3,6 +3,7 @@
 #include <QLabel>
 #include <QScreen>
 #include <QRegion>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTemporaryDir>
 
@@ -22,7 +23,49 @@ private slots:
   void recovers_unavailable_position_data ();
   void recovers_unavailable_position ();
   void keeps_title_bar_visible_after_layout_growth ();
+  void moon_now_agrees_with_the_window ();
 };
+
+// Astro::moon_now (used by the Sun and Moon noise predictor) must give the
+// distance and elevation the Astronomical Data window itself works out and shows.
+void TestAstro::moon_now_agrees_with_the_window ()
+{
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  Astro window {&settings, nullptr};     // no configuration: analytic ephemeris, no azel.dat
+  QDateTime const t {QDate {2026, 11, 27}, QTime {12, 30, 0}, Qt::UTC};
+
+  double window_distance {0.0}, window_elevation {0.0};
+  QVERIFY (!window.moon_distance_elevation (window_distance, window_elevation));   // nothing yet
+  window.astroUpdate (t, "JN68lm", "", false, 0.0, 0.0, 10368000000ull,
+                      false, false, false, false, 60.0);
+  QDateTime when;
+  QVERIFY (window.moon_distance_elevation (window_distance, window_elevation, &when));
+  QCOMPARE (when, t);
+
+  double distance {0.0}, elevation {0.0};
+  QVERIFY (Astro::moon_now (t, "JN68lm", false, 0.0, 0.0, QString {}, distance, elevation));
+  QCOMPARE (distance, window_distance);
+  QCOMPARE (elevation, window_elevation);
+
+  // ... and they are what the window prints (El: in degrees, Dist: in whole km)
+  auto const text = window.findChild<QLabel *> ("text_label")->text ();
+  auto const shown_elevation = QRegularExpression {R"(El:\s+(-?\d+\.\d))"}.match (text);
+  auto const shown_distance = QRegularExpression {R"(Dist:\s+(\d+))"}.match (text);
+  QVERIFY2 (shown_elevation.hasMatch () && shown_distance.hasMatch (), qPrintable (text));
+  QVERIFY (std::abs (shown_elevation.captured (1).toDouble () - elevation) < 0.06);
+  QVERIFY (std::abs (shown_distance.captured (1).toDouble () - distance) < 1.0);
+
+  // a real Moon: 356000-407000 km from the Earth's centre, give or take the
+  // observer's radius; the elevation is an elevation
+  QVERIFY (distance > 350000.0 && distance < 410000.0);
+  QVERIFY (elevation >= -90.0 && elevation <= 90.0);
+
+  // an unusable ephemeris or date gives nothing, not nonsense
+  QVERIFY (!Astro::moon_now (QDateTime {QDate {}, QTime {}, Qt::UTC}, "JN68lm", false, 0.0, 0.0,
+                             QString {}, distance, elevation));
+}
 
 void TestAstro::restores_visible_position ()
 {

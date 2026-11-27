@@ -355,7 +355,9 @@ image::tools-menu.png[align="left",alt="Tools Menu"]
 above. It predicts how many dB the noise rises when the dish is pointed
 at the Sun, and at the Moon, instead of at cold sky, so you can compare
 it with what you measure and see whether your receive system is
-performing as it should. The answers update as you type.
+performing as it should. The answers update as you type. The predictor
+is an ordinary window, like Astronomical Data: you can leave it open and
+carry on using WSJT-X and its other windows.
 
 The window has three tabs. *Predict* holds what you change from day to
 day: the frequency, the dish diameter and efficiency, the loss ahead of
