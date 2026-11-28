@@ -268,6 +268,7 @@ void ActiveStations::wantedDaysChanged()
 {
   showWantedDays ();
   emit activeStationsDisplay();
+  emit wantedDaysEdited();
 }
 
 // The day button's text and tooltip: how many days are chosen, and which.
@@ -287,12 +288,31 @@ void ActiveStations::chooseWantedDays()
   DaysCalendar::show (ui->pbWantedDays, &m_wantedDays, [this] {
       showWantedDays ();
       emit activeStationsDisplay ();
+      emit wantedDaysEdited ();
     }, tr ("No days chosen: every QSO counts."));
 }
 
 QSet<QDate> ActiveStations::chosenDays() const
 {
   return m_wantedDays;
+}
+
+bool ActiveStations::wantedDaysOn() const
+{
+  return ui->cbWantedDays->isChecked ();
+}
+
+void ActiveStations::setWantedDays(bool on, QSet<QDate> const& days)
+{
+  if (on == ui->cbWantedDays->isChecked () && days == m_wantedDays) return;
+  m_wantedDays = days;
+  {
+    QSignalBlocker block {ui->cbWantedDays};
+    ui->cbWantedDays->setChecked (on);
+  }
+  showWantedDays ();
+  // the days matter to the Q65 list only; the other views have no such box and are not redrawn for them
+  if (DisplayMode::Q65 == m_displayMode) emit activeStationsDisplay();
 }
 
 void ActiveStations::setRate(int n)

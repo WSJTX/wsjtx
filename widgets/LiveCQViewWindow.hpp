@@ -2,7 +2,9 @@
 #define LIVE_CQ_VIEW_WINDOW_HPP__
 
 #include <functional>
+#include <QDate>
 #include <QElapsedTimer>
+#include <QSet>
 #include <QString>
 #include <QTimer>
 #include <QWidget>
@@ -17,6 +19,7 @@ class QLabel;
 class QPushButton;
 class QSettings;
 class QTableView;
+class WantedDaysControl;
 
 //
 // LiveCQViewWindow - LiveCQ's spots on the band in use.
@@ -27,8 +30,9 @@ class QTableView;
 // default) limits the spots to our call; unchecked, every station's spots are
 // listed with the sender's call and grid, and "Only wanted" hides the calls
 // already worked on the band, according to the log and history files, on the
-// days chosen in Active Stations if its "On days" box is checked.  "Most Recent" lists
-// the newest spot of each transmitting station.
+// days chosen with its "On days" box, if that box is checked (the box and the days are
+// Active Stations' own: a change in either window is made in the other).
+// "Most Recent" lists the newest spot of each transmitting station.
 // LiveCQ is asked once a minute, only while the window is shown and the main
 // window is at 50 MHz or higher (it has no spots below). A changed call, and showing the
 // window again, ask at once; a changed band or "Only my call" asks once livecq_min_gap_ms has
@@ -64,6 +68,14 @@ public:
 
   void change_font (QFont const&);
   void set_wanted (HeardByModel::Wanted);
+  // The days that count as worked for Only wanted: the chosen ones when "On days" is checked, else
+  // none (every QSO counts).
+  QSet<QDate> wanted_days () const;
+  // Set the box and the days from outside (Active Stations shares them); wanted_days_changed ()
+  // is not emitted for it.
+  void set_wanted_days (bool on, QSet<QDate> const&);
+  // "On days" or the chosen days were changed here.
+  Q_SIGNAL void wanted_days_changed (bool on, QSet<QDate> const& days);
   void set_user_agent (QByteArray const& agent) {livecq_.set_user_agent (agent);}
 
   // the boxes' choices, and for tests
@@ -109,6 +121,7 @@ private:
   QLabel * in_use_;             // mode and band read from the main window
   QCheckBox * my_call_box_;
   QCheckBox * wanted_box_;
+  WantedDaysControl * days_box_;
   QCheckBox * latest_box_;
   QLabel * livecq_status_;
   QPushButton * clear_button_;

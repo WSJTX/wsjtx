@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 
 #include "SettingsGroup.hpp"
+#include "WantedDaysControl.hpp"
 #include "qt_helpers.hpp"
 
 namespace
@@ -48,6 +49,7 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   , in_use_ {new QLabel}
   , my_call_box_ {new QCheckBox {tr ("Only my call")}}
   , wanted_box_ {new QCheckBox {tr ("Only wanted")}}
+  , days_box_ {new WantedDaysControl}
   , latest_box_ {new QCheckBox {tr ("Most Recent")}}
   , livecq_status_ {new QLabel}
   , clear_button_ {new QPushButton {tr ("Clear")}}
@@ -99,7 +101,7 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   my_call_box_->setToolTip (tr ("Only the spots of your own call.  "
                                 "Unchecked: the spots of all stations on the band of the main window."));
   wanted_box_->setToolTip (tr ("Only calls not worked on this band, according to your log and history files, "
-                               "on the days chosen in Active Stations if its \"On days\" box (Q65 view) is checked.  "
+                               "on the days chosen with \"On days\" if it is checked.  "
                                "Shown while \"Only my call\" is unchecked."));
   latest_box_->setToolTip (tr ("Only the most recent spot of each transmitting station, whoever heard it.  "
                                "Unchecked: every spot the other choices allow."));
@@ -112,6 +114,7 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   second->addWidget (in_use_);
   second->addWidget (my_call_box_);
   second->addWidget (wanted_box_);
+  second->addWidget (days_box_);
   second->addWidget (latest_box_);
   second->addStretch (1);
   clear_button_->setObjectName ("clear");
@@ -148,6 +151,11 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   connect (my_call_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_my_call);
   connect (wanted_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_wanted);
   connect (latest_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_latest_only);
+  connect (days_box_, &WantedDaysControl::changed, this, [this] {
+      if (wanted_applied_) model_.refresh ();        // the calls wanted are those not worked on the days
+      update_status ();
+      Q_EMIT wanted_days_changed (days_box_->on (), days_box_->choice ().days);
+    });
   connect (&livecq_, &LiveCQSpots::spots, this, [this] (QList<HeardByReport> const& list) {
       int kept = 0;
       for (auto const& r : list)
@@ -204,6 +212,19 @@ void LiveCQViewWindow::set_wanted (HeardByModel::Wanted wanted)
   apply_choices ();
 }
 
+QSet<QDate> LiveCQViewWindow::wanted_days () const
+{
+  return days_box_->days ();
+}
+
+void LiveCQViewWindow::set_wanted_days (bool on, QSet<QDate> const& days)
+{
+  if (days_box_->on () == on && days_box_->choice ().days == days) return;
+  days_box_->set ({on, days});
+  if (wanted_applied_) model_.refresh ();
+  update_status ();
+}
+
 void LiveCQViewWindow::set_only_my_call (bool on)
 {
   only_my_call_ = on;
@@ -250,6 +271,7 @@ void LiveCQViewWindow::apply_choices ()
       model_.set_only_wanted (applies ? wanted_ : HeardByModel::Wanted {});
     }
   wanted_box_->setVisible (!only_my_call_);
+  days_box_->setVisible (!only_my_call_);
   // who heard us is what the list is about when it is our call: the call and grid are ours
   table_->setColumnHidden (HeardByModel::Sender, only_my_call_);
   table_->setColumnHidden (HeardByModel::SenderGrid, only_my_call_);
@@ -384,8 +406,8 @@ void LiveCQViewWindow::tick ()
                     .arg (c.mode.isEmpty () ? tr ("no mode") : c.mode,
                           c.band.isEmpty () ? tr ("no band") : c.band));
   model_.tick ();                                 // rebuilds only when spots came, changed or expired
-  // Only wanted depends on the log and history files and the days of Active Stations, which
-  // tell the model nothing: asked again now and then, and only while it applies.
+  // Only wanted depends on the log and history files, which tell the model nothing: asked
+  // again now and then, and only while it applies.
   if (wanted_applied_ && clock_.elapsed () - wanted_checked_ms_ >= timing_.wanted_recheck_ms)
     {
       wanted_checked_ms_ = clock_.elapsed ();

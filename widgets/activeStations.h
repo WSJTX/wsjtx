@@ -40,6 +40,13 @@ public:
   // The chosen days themselves, whether or not "on days" is checked (the
   // ARRL EME Cabrillo dialog's first suggestion; it keeps its own after).
   QSet<QDate> chosenDays() const;
+  // Whether the "on days" box is checked.
+  bool wantedDaysOn() const;
+  // Set the box and the days from outside (LiveCQView shares them), as a click would;
+  // wantedDaysEdited () is not emitted for it.
+  void setWantedDays(bool on, QSet<QDate> const& days);
+  // The box or the days were changed in this window.
+  Q_SIGNAL void wantedDaysEdited();
   void setRate(int n);
   void setBandChanges(int n);
   void setScore(int n);

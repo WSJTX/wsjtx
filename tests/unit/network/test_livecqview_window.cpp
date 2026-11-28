@@ -1,8 +1,10 @@
 // Tests for LiveCQViewWindow: nothing is asked until it is shown, LiveCQ is asked for the
 // band in use only, nothing of another band is kept, a changed call or Only my call keeps the
-// spots held, Clear empties the list, Most Recent lists a station once, and the columns.
+// spots held, Clear empties the list, Most Recent lists a station once, the columns, and On days.
+#include <QApplication>
 #include <QCheckBox>
 #include <QDateTime>
+#include <QFrame>
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
@@ -11,9 +13,11 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QToolButton>
 #include <QtTest>
 
 #include "widgets/LiveCQViewWindow.hpp"
+#include "widgets/WantedDaysControl.hpp"
 #include "livecq_fake_server.hpp"
 
 Q_DECLARE_METATYPE (QList<HeardByReport>)
@@ -63,7 +67,11 @@ class TestLiveCQViewWindow : public QObject
   Q_OBJECT
 
 private Q_SLOTS:
-  void initTestCase () {qRegisterMetaType<QList<HeardByReport>> ();}
+  void initTestCase ()
+  {
+    qRegisterMetaType<QList<HeardByReport>> ();
+    qRegisterMetaType<QSet<QDate>> ("QSet<QDate>");
+  }
 
   // Only what is on the band in use is kept; the list starts again on another band.
   void the_list_is_the_band_in_use_and_starts_again_when_it_changes ()
@@ -200,6 +208,9 @@ private Q_SLOTS:
       w.tick ();
       for (auto * box : w.findChildren<QCheckBox *> ())
         QVERIFY2 (box->width () >= box->sizeHint ().width (), qPrintable (box->text ()));
+      auto * days_button = w.findChild<QToolButton *> ("wantedDaysButton");
+      QVERIFY (days_button);
+      QVERIFY (days_button->width () >= days_button->sizeHint ().width ());
       w.close ();                                          // saves
     }
     QSettings settings {path, QSettings::IniFormat};
@@ -651,6 +662,127 @@ private Q_SLOTS:
     QCOMPARE (w.model ()->visible (0).sender, QString {"K1ABC"});  // (its newest, of 20 s)
     QCOMPARE (w.model ()->visible (1).sender, QString {"VE3WY"});  // once, the newest of 60 s
     w.close ();
+  }
+
+  // On days: the box and the days that count as worked for Only wanted.  Set from outside they
+  // make no signal, changed here they do, and the calls wanted are judged again either way.
+  void on_days_are_set_from_outside_and_changed_here ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
+    // wanted while no day is chosen and not wanted once days are chosen, which is what a log with
+    // QSOs on them would give: it follows the days the window holds when it is asked
+    int asked = 0;
+    QSet<QDate> seen;
+    w.set_wanted ([&] (QString const&, QString const&) {
+        ++asked;
+        seen = w.wanted_days ();
+        return w.wanted_days ().isEmpty ();
+      });
+    w.set_only_my_call (false);
+    w.set_only_wanted (true);
+    w.tick ();                                                     // the band in use
+    HeardByReport r;
+    r.sender = "VE3WY";
+    r.receiver = "W9IP";
+    r.mode = "Q65-60B";
+    r.frequency = 144120478;
+    r.when = QDateTime::currentSecsSinceEpoch () - 100;
+    r.source = HeardByReport::Source::LiveCq;
+    r.id = HeardByReport::id_of (r.receiver, r.when, r.frequency, r.sender);
+    QVERIFY (w.model ()->add_report (r));
+    w.model ()->refresh ();
+    QCOMPARE (w.model ()->rowCount (), 1);
+    QVERIFY (w.wanted_days ().isEmpty ());                         // off
+
+    auto * control = w.findChild<WantedDaysControl *> ();
+    QVERIFY (control);
+    auto * box = control->findChild<QCheckBox *> ("wantedDaysBox");
+    auto * button = control->findChild<QToolButton *> ("wantedDaysButton");
+    QVERIFY (box && button);
+    QVERIFY (!button->isEnabled ());
+    QSignalSpy changed {&w, &W::wanted_days_changed};
+    QSet<QDate> const days {QDate {2026, 11, 28}, QDate {2026, 11, 29}};
+    auto before = asked;
+    w.set_wanted_days (true, days);                                // from outside: Active Stations
+    QCOMPARE (w.wanted_days (), days);
+    QVERIFY (box->isChecked ());
+    QCOMPARE (button->text (), QString {"2 days"});
+    QVERIFY (button->isEnabled ());
+    QCOMPARE (changed.count (), 0);                                // no signal for it
+    QVERIFY (asked > before);                                      // judged again, with the new days
+    QCOMPARE (seen, days);
+    QCOMPARE (w.model ()->rowCount (), 0);                         // and the list and its count follow at once
+    QVERIFY (w.status_text ().startsWith ("0 spots"));
+
+    before = asked;
+    w.set_wanted_days (true, days);                                // as it is: nothing
+    QCOMPARE (asked, before);
+    QCOMPARE (changed.count (), 0);
+
+    QSet<QDate> const other {QDate {2026, 11, 30}};
+    w.set_wanted_days (true, other);                               // the days alone changed
+    QCOMPARE (w.wanted_days (), other);
+    QCOMPARE (button->text (), QString {"1 day"});
+    QCOMPARE (seen, other);
+    QCOMPARE (changed.count (), 0);
+
+    box->setChecked (false);                                       // the user
+    QCOMPARE (changed.count (), 1);
+    QCOMPARE (changed.at (0).at (0).toBool (), false);
+    QCOMPARE (changed.at (0).at (1).value<QSet<QDate>> (), other); // the days are kept
+    QVERIFY (w.wanted_days ().isEmpty ());
+    QVERIFY (!button->isEnabled ());
+    QCOMPARE (w.model ()->rowCount (), 1);
+    QVERIFY (w.status_text ().startsWith ("1 spot"));
+
+    box->setChecked (true);
+    QCOMPARE (changed.count (), 2);
+    button->click ();                                              // the calendar: a day is added
+    QFrame * popup = nullptr;
+    for (auto * top : QApplication::topLevelWidgets ())
+      if (auto * frame = qobject_cast<QFrame *> (top); frame && frame->windowType () == Qt::Popup)
+        popup = frame;
+    QVERIFY (popup);
+    for (auto * cell : popup->findChildren<QToolButton *> ())
+      {
+        auto const day = cell->property ("day").toDate ();
+        if (day.isValid () && !other.contains (day))
+          {
+            cell->click ();
+            break;
+          }
+      }
+    popup->close ();
+    QCOMPARE (changed.count (), 3);
+    QCOMPARE (w.wanted_days ().size (), 2);
+    QVERIFY (w.wanted_days ().contains (QDate {2026, 11, 30}));
+
+    // shown with Only wanted, that is while Only my call is unchecked
+    QVERIFY (!control->isHidden ());
+    w.set_only_my_call (true);
+    QVERIFY (control->isHidden ());
+  }
+
+  // The box and the days are kept in Active Stations' settings group when that window is not open.
+  void on_days_load_and_save_as_active_stations_keeps_them ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    QVERIFY (!WantedDaysControl::load (&settings, "ActiveStations").on);
+    QVERIFY (WantedDaysControl::load (&settings, "ActiveStations").days.isEmpty ());
+    QSet<QDate> const days {QDate {2026, 11, 28}, QDate {2026, 11, 29}};
+    WantedDaysControl::save (&settings, "ActiveStations", {true, days});
+    auto const loaded = WantedDaysControl::load (&settings, "ActiveStations");
+    QVERIFY (loaded.on);
+    QCOMPARE (loaded.days, days);
+    QCOMPARE (settings.value ("ActiveStations/WantedDayList").toStringList (),
+              (QStringList {"2026-11-28", "2026-11-29"}));
+    settings.setValue ("ActiveStations/WantedDayList", QStringList {"2026-11-28", "not a day"});
+    QCOMPARE (WantedDaysControl::load (&settings, "ActiveStations").days, (QSet<QDate> {QDate {2026, 11, 28}}));
   }
 
   // With no call, Only my call lists nothing: every station's spots held are not ours.

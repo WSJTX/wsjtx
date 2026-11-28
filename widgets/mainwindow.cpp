@@ -143,6 +143,7 @@
 #include "EmeCabrilloDialog.hpp"
 #include "SunNoiseDialog.hpp"
 #include "SettingsGroup.hpp"
+#include "widgets/WantedDaysControl.hpp"
 #include "HamlibLibraryFiles.hpp"
 #include "Network/Cloudlog.hpp"
 #include "ui_mainwindow.h"
@@ -5099,31 +5100,32 @@ void MainWindow::on_actionLiveCQView_triggered(bool checked)
     m_liveCQViewWindow->set_user_agent (http_user_agent ().toUtf8 ());
     if (!m_liveCqShare) m_liveCqShare = new LiveCQSpotsShare {this};
     m_liveCQViewWindow->livecq ()->set_share (m_liveCqShare);
-    // Wanted: not worked on the band (log and history files), on the days chosen in Active Stations
-    // (as its Q65 list does; with no band nothing counts as worked)
-    m_liveCQViewWindow->set_wanted ([this, cache = std::make_shared<std::pair<QElapsedTimer, QSet<QDate>>> ()]
-                                    (QString const& call, QString const& band) {
-      // Active Stations' own choice, also before that window has been opened in this run.
-      // Asked once for each sender and band at every rebuild of the list, so the days are read
-      // at most every 2 s.
-      auto & days = cache->second;
-      if (!cache->first.isValid () || cache->first.elapsed () > 2000) {
-        cache->first.start ();
-        days.clear ();
-        if (m_ActiveStationsWidget) {
-          days = m_ActiveStationsWidget->wantedDays ();
-        } else {
-          SettingsGroup group {m_settings, "ActiveStations"};
-          if (m_settings->value ("WantedDays", false).toBool ()) {
-            for (auto const& text : m_settings->value ("WantedDayList").toStringList ()) {
-              auto const day = QDate::fromString (text, Qt::ISODate);
-              if (day.isValid ()) days.insert (day);
-            }
-          }
-        }
-      }
-      return band.isEmpty () || !m_logBook.call_worked_on_band (call, band, days);
+    // Wanted: not worked on the band (log and history files), on the days chosen with the window's
+    // "On days" (with no band nothing counts as worked).  The box and the days are Active Stations'
+    // too: they start as it has them (its saved choice if that window has not been opened in this
+    // run), and a change in either window is made in the other.
+    m_liveCQViewWindow->set_wanted ([this] (QString const& call, QString const& band) {
+      return band.isEmpty () || !m_logBook.call_worked_on_band (call, band, m_liveCQViewWindow->wanted_days ());
     });
+    {
+      auto const shared = m_ActiveStationsWidget
+        ? WantedDaysControl::Choice {m_ActiveStationsWidget->wantedDaysOn (), m_ActiveStationsWidget->chosenDays ()}
+        : WantedDaysControl::load (m_settings, "ActiveStations");
+      m_liveCQViewWindow->set_wanted_days (shared.on, shared.days);
+    }
+    connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::wanted_days_changed, this,
+             [this] (bool on, QSet<QDate> const& days) {
+      if (m_ActiveStationsWidget) {
+        m_ActiveStationsWidget->setWantedDays (on, days);
+      } else {
+        WantedDaysControl::save (m_settings, "ActiveStations", {on, days});
+      }
+    });
+    if (m_ActiveStationsWidget) {
+      connect (m_ActiveStationsWidget.data (), &ActiveStations::wantedDaysEdited, m_liveCQViewWindow.data (), [this] {
+        m_liveCQViewWindow->set_wanted_days (m_ActiveStationsWidget->wantedDaysOn (), m_ActiveStationsWidget->chosenDays ());
+      });
+    }
     connect (this, &MainWindow::finished, m_liveCQViewWindow.data (), &LiveCQViewWindow::close);
     // the View menu item follows the window, also when it is closed with its own X
     connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::visibility_changed, this, [this] (bool shown) {
@@ -5142,6 +5144,12 @@ void MainWindow::on_actionActiveStations_triggered()
     m_ActiveStationsWidget.reset (new ActiveStations {m_settings, m_config.decoded_text_font ()});
     // Connect signals from Message Averaging window
     connect (this, &MainWindow::finished, m_ActiveStationsWidget.data (), &ActiveStations::close);
+    // LiveCQView shares the "on days" box and the days
+    if (m_liveCQViewWindow) {
+      connect (m_ActiveStationsWidget.data (), &ActiveStations::wantedDaysEdited, m_liveCQViewWindow.data (), [this] {
+        m_liveCQViewWindow->set_wanted_days (m_ActiveStationsWidget->wantedDaysOn (), m_ActiveStationsWidget->chosenDays ());
+      });
+    }
   }
   m_ActiveStationsWidget->showNormal();
   m_ActiveStationsWidget->raise();

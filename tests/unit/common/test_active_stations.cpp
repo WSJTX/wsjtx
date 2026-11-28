@@ -12,6 +12,7 @@
 
 #include "widgets/activeStations.h"
 #include "widgets/DaysCalendar.hpp"
+#include "widgets/WantedDaysControl.hpp"
 #include "widgets/Theme.hpp"
 #include "lib/qra/q65/q65_limits.h"
 
@@ -24,6 +25,8 @@ private slots:
   void clickRouting();
   void fullPileupSelection();
   void filterToggleRequestsOneRedraw();
+  void wantedDaysCanBeSetFromOutside();
+  void wantedDaysKeysAreTheOnesActiveStationsUses();
   void themeFormattingAndDaysCalendarFollowNightRed();
 };
 
@@ -141,6 +144,82 @@ void TestActiveStations::filterToggleRequestsOneRedraw()
     box->toggle();
     QCOMPARE(redraws.count(), 2);
   }
+}
+
+// LiveCQView shares the "on days" box and the days: set from outside they update the window as a
+// click does (a redraw in the Q65 view, the only one that has the box), without saying that they
+// were edited here; edits here are signalled, from the box and from the calendar.
+void TestActiveStations::wantedDaysCanBeSetFromOutside()
+{
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+  ActiveStations widget(&settings, QFont{});
+  QSet<QDate> const days {QDate(2026, 11, 28)};
+  QSignalSpy edited(&widget, &ActiveStations::wantedDaysEdited);
+  QSignalSpy display(&widget, SIGNAL(activeStationsDisplay()));
+  widget.setWantedDays(true, days);                // the standard view has no such box: no redraw
+  QVERIFY(widget.wantedDaysOn());
+  QCOMPARE(widget.wantedDays(), days);
+  QCOMPARE(widget.chosenDays(), days);
+  QCOMPARE(widget.findChild<QToolButton *>("pbWantedDays")->text(), QString("1 day"));
+  QVERIFY(widget.findChild<QToolButton *>("pbWantedDays")->isEnabled());
+  QCOMPARE(edited.count(), 0);
+  QCOMPARE(display.count(), 0);
+
+  widget.setupUi(ActiveStations::DisplayMode::Q65);
+  auto const redraws = display.count();
+  QSet<QDate> const other {QDate(2026, 11, 29), QDate(2026, 11, 30)};
+  widget.setWantedDays(true, other);               // the days alone changed
+  QCOMPARE(widget.wantedDays(), other);
+  QCOMPARE(widget.findChild<QToolButton *>("pbWantedDays")->text(), QString("2 days"));
+  QCOMPARE(display.count(), redraws + 1);          // redrawn, as for a click
+  QCOMPARE(edited.count(), 0);
+  widget.setWantedDays(true, other);               // as it is: nothing
+  QCOMPARE(display.count(), redraws + 1);
+
+  widget.findChild<QCheckBox *>("cbWantedDays")->setChecked(false);      // the user
+  QCOMPARE(edited.count(), 1);
+  QVERIFY(widget.wantedDays().isEmpty());
+  QCOMPARE(widget.chosenDays(), other);
+
+  widget.findChild<QCheckBox *>("cbWantedDays")->setChecked(true);
+  QCOMPARE(edited.count(), 2);
+  widget.findChild<QToolButton *>("pbWantedDays")->click();             // the calendar: a day is added
+  QFrame * popup = nullptr;
+  for (auto * top : QApplication::topLevelWidgets()) {
+    if (auto * frame = qobject_cast<QFrame *>(top); frame && frame->windowType() == Qt::Popup) popup = frame;
+  }
+  QVERIFY(popup);
+  for (auto * cell : popup->findChildren<QToolButton *>()) {
+    auto const day = cell->property("day").toDate();
+    if (day.isValid() && !other.contains(day)) {
+      cell->click();
+      break;
+    }
+  }
+  popup->close();
+  QCOMPARE(edited.count(), 3);
+  QCOMPARE(widget.chosenDays().size(), 3);
+}
+
+// The keys WantedDaysControl keeps are the ones Active Stations reads and writes.
+void TestActiveStations::wantedDaysKeysAreTheOnesActiveStationsUses()
+{
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+  QSet<QDate> const days {QDate(2026, 11, 28), QDate(2026, 11, 29)};
+  WantedDaysControl::save(&settings, "ActiveStations", {true, days});
+  {
+    ActiveStations widget(&settings, QFont{});
+    QVERIFY(widget.wantedDaysOn());
+    QCOMPARE(widget.chosenDays(), days);
+    widget.setWantedDays(false, {QDate(2026, 12, 1)});
+  }                                                // writes its settings
+  auto const loaded = WantedDaysControl::load(&settings, "ActiveStations");
+  QVERIFY(!loaded.on);
+  QCOMPARE(loaded.days, (QSet<QDate> {QDate(2026, 12, 1)}));
 }
 
 void TestActiveStations::themeFormattingAndDaysCalendarFollowNightRed()
