@@ -26,7 +26,8 @@ namespace DecodeRules
                                        ContextInputs const& inputs)
     {
       DecodeContext result;
-      result.message_ = decoded.message ();
+      result.message_ = decoded.payload ();
+      result.message_.remove ('<').remove ('>');
       result.receiver_id_ = inputs.receiver_id_;
       result.session_id_ = inputs.session_id_;
       result.reception_utc_ = operating.sequenceStart.toUTC ();
@@ -115,15 +116,11 @@ namespace DecodeRules
       found->is_target_ = found->is_target_ || is_target;
       if (!grid.isEmpty ())
         {
-          auto const grid_start = result.message_.indexOf (grid, start + call.size (), Qt::CaseInsensitive);
-          if (grid_start >= 0)
-            {
-              found->grid_ = grid.toUpper ();
-              found->grid_start_ = grid_start;
-              found->grid_length_ = grid.size ();
-              found->provenance_[Field::Grid] = {FactSource::Decode, {}};
-              found->provenance_[Field::ReportedGrid] = {FactSource::Decode, result.observation_id_, result.observation_utc_, grid.size ()};
-            }
+          found->grid_ = grid.toUpper ();
+          found->provenance_[Field::Grid] = {FactSource::Decode, {}};
+          found->provenance_[Field::ReportedGrid] = {FactSource::Decode, result.observation_id_, result.observation_utc_, grid.size ()};
+          found->grid_start_ = message_token_start (result.message_, grid, start + call.size ());
+          if (found->grid_start_ >= 0) found->grid_length_ = grid.size ();
         }
 
     };

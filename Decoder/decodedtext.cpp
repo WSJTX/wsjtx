@@ -191,28 +191,13 @@ DecodedText::DecodedText (QString const& the_string)
   fields_ = qt_fields (parsed);
   message_ = clean_string_.mid (payload_offset_).trimmed ();
 
-//  qDebug () << "DecodedText: the_string:" << the_string << "Nbsp pos:" << the_string.indexOf (QChar::Nbsp);
-  if (message_.length() >= 1)
+  if (!message_.isEmpty ())
     {
-// remove appended confidence (?) and ap designators before truncating the message
-       message0_ = message_.left(37);
-       message_ = (payload_.size () > 37 ? payload_ : message_.left (37)).remove (angle_bracket_re);
-      int i1 = message_.indexOf ('\r');
-      if (i1 > 0)
-        {
-          message_ = message_.left (i1 - 1);
-        }
-      if (message_.contains (cq_qrz_re))
-        {
-          // TODO this magic position 16 is guaranteed to be after the
-          // last space in a decoded CQ or QRZ message but before any
-          // appended DXCC entity name or worked before information
-          auto eom_pos = message_.indexOf (' ', 16);
-          // we always want at least the characters to position 16
-          if (eom_pos < 16) eom_pos = message_.size () - 1;
-          // remove DXCC entity and worked B4 status. TODO need a better way to do this
-          message_ = message_.left (eom_pos + 1);
-        }
+      message0_ = message_.left (37);
+      message_ = payload_.contains (cq_qrz_re) || payload_.size () > 37 ? payload_ : message0_;
+      message_.remove (angle_bracket_re);
+      auto const cr = message_.indexOf ('\r');
+      if (cr >= 0) message_.truncate (cr);
       bool const legacy = mode_marker_ == "$" || mode_marker_ == "@" || mode_marker_ == "#";
       is_standard_ = valid_header_ && payload_.size () <= 37 && !fields_.hasMalformedCalls
         && (legacy ? standard_payload (message0_, mode_marker_) : parsed.structured != 0);

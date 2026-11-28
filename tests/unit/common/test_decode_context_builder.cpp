@@ -26,21 +26,37 @@ private Q_SLOTS:
     auto const result = DecodeRules::RuleSet {DecodeRules::definitions_for (rules)}.evaluate (context);
     QVERIFY (!result.matched_);
 
-    DecodedText grid {"123456 -10  0.2 1000 ~  K1ABC W9XYZ FN42"};
+    QString const payload {"CQ POTA PA3XYZ/P FN42"};
+    DecodedText grid {QString {"123456 -10  0.2 1000 ~  "} + payload};
     auto const grid_context = DecodeRules::build_context (grid, {});
-    QCOMPARE (grid_context.legacy_exchange_, QString {"FN42"});
-    auto const grid_rules = DecodeRules::parseLegacyEntries ("FN42,", DecodeRules::Color::Orange);
-    auto const grid_result = DecodeRules::RuleSet {DecodeRules::definitions_for (grid_rules)}.evaluate (grid_context);
-    QVERIFY (grid_result.matched_);
-    QCOMPARE (grid_result.matches_.first ().spans_.size (), 1);
-    auto const span = grid_result.matches_.first ().spans_.first ();
-    QCOMPARE (grid_context.message_.mid (span.start_, span.length_), QString {"FN42"});
+    QCOMPARE (grid.message (), payload);
+    QCOMPARE (grid_context.message_, payload);
+    QCOMPARE (grid_context.calls_.size (), 1);
+    auto const& sender = grid_context.calls_.first ();
+    QVERIFY (sender.is_target_);
+    QCOMPARE (sender.full_callsign_, QString {"PA3XYZ/P"});
+    QCOMPARE (sender.grid_, QString {"FN42"});
+    DecodedText directed {"123456 -10  0.2 1000 ~  K1ABC W9XYZ FN42"};
+    auto const entries = DecodeRules::parseLegacyEntries ("FN42,", DecodeRules::Color::Orange);
+    DecodeRules::RuleSet const grid_rules {DecodeRules::definitions_for (entries)};
+    for (auto const& reception : {DecodeRules::build_context (directed, {}), grid_context})
+      {
+        QCOMPARE (reception.legacy_exchange_, QString {"FN42"});
+        auto const result = grid_rules.evaluate (reception);
+        QVERIFY (result.matched_);
+        QCOMPARE (result.matches_.first ().spans_.size (), 1);
+        auto const span = result.matches_.first ().spans_.first ();
+        QCOMPARE (reception.message_.mid (span.start_, span.length_), QString {"FN42"});
+      }
 
     DecodedText suffix {"123456 -10  0.2 1000 ~  EW9XYZ W9XYZ -10"};
     auto const suffix_context = DecodeRules::build_context (suffix, {});
     QCOMPARE (suffix_context.calls_.size (), 2);
     QCOMPARE (suffix_context.calls_.at (1).call_start_, 7);
     QVERIFY (suffix_context.calls_.at (1).is_target_);
+
+    DecodedText embedded_cr {"123456 -10  0.2 1000 ~  K1ABC W9XYZ -10\rEXTRA"};
+    QCOMPARE (embedded_cr.message (), QString {"K1ABC W9XYZ -10"});
   }
 
   void retained_playback_after_monitoring_resumes_cannot_seed_live_grids ()

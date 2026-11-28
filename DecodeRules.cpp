@@ -925,7 +925,7 @@ namespace DecodeRules
                 if (legacy.matches_call (context.legacy_sender_)) add (context.legacy_sender_, sender_start);
                 if (context.legacy_exchange_.size () > 3 && compiled.rule_.pattern_.contains (context.legacy_exchange_))
                   add (context.legacy_exchange_, message_token_start (context.message_, context.legacy_exchange_,
-                    sender_start + context.legacy_sender_.size ()));
+                    sender_start < 0 ? 0 : sender_start + context.legacy_sender_.size ()));
                 static QRegularExpression const cq_re {QStringLiteral (R"(\ACQ +([^ ]+) +[^ ])")};
                 auto const cq = cq_re.match (context.message_);
                 if (cq.hasMatch () && legacy.directions_.contains (cq.captured (1).toUpper ()))
