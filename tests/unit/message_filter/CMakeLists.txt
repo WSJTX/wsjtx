@@ -25,4 +25,4 @@ add_executable (test_msk144_filter_logic
   test_msk144_filter_logic.cpp
 )
 target_link_libraries (test_msk144_filter_logic wsjt_qt wsjt_fort_common Qt5::Test)
-add_test (NAME test_msk144_filter_logic COMMAND test_msk144_filter_logic)
+wsjt_add_qt_test (test_msk144_filter_logic test_msk144_filter_logic)

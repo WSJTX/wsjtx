@@ -171,11 +171,11 @@ wsjt_add_qt_test (test_highlighting_rules test_highlighting_rules)
 
 add_executable (test_decode_context_builder test_decode_context_builder.cpp)
 target_link_libraries (test_decode_context_builder wsjt_qt wsjt_fort_common Qt5::Test)
-add_test (NAME test_decode_context_builder COMMAND test_decode_context_builder)
+wsjt_add_qt_test (test_decode_context_builder test_decode_context_builder)
 
 add_executable (test_decode_observations test_decode_observations.cpp)
 target_link_libraries (test_decode_observations Qt5::Test Qt5::Gui)
-add_test (NAME test_decode_observations COMMAND test_decode_observations)
+wsjt_add_qt_test (test_decode_observations test_decode_observations)
 
 add_executable (test_decode_rule_actions
   test_decode_rule_actions.cpp
@@ -183,7 +183,7 @@ add_executable (test_decode_rule_actions
   ${CMAKE_SOURCE_DIR}/DecodeRules.cpp
 )
 target_link_libraries (test_decode_rule_actions Qt5::Test Qt5::Gui)
-add_test (NAME test_decode_rule_actions COMMAND test_decode_rule_actions)
+wsjt_add_qt_test (test_decode_rule_actions test_decode_rule_actions)
 
 add_executable (test_highlight_policies
   test_highlight_policies.cpp
@@ -191,7 +191,7 @@ add_executable (test_highlight_policies
   ${CMAKE_SOURCE_DIR}/DecodeRules.cpp
 )
 target_link_libraries (test_highlight_policies Qt5::Test Qt5::Gui)
-add_test (NAME test_highlight_policies COMMAND test_highlight_policies)
+wsjt_add_qt_test (test_highlight_policies test_highlight_policies)
 
 add_executable (test_tx_start_policy
   test_tx_start_policy.cpp
