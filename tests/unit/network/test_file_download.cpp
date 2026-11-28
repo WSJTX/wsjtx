@@ -49,8 +49,10 @@ private slots:
     connect (&server, &QTcpServer::newConnection, &server, [&server] {
       while (auto * socket = server.nextPendingConnection ())
         {
-          connect (socket, &QTcpSocket::readyRead, socket, [socket] {
-            auto const request = socket->readAll ();
+          connect (socket, &QTcpSocket::readyRead, socket, [socket, request = QByteArray {}] () mutable {
+            request += socket->readAll ();
+            if (!request.contains ("\r\n\r\n")) return;
+            disconnect (socket, &QTcpSocket::readyRead, socket, nullptr);
             bool const head = request.startsWith ("HEAD ");
             QByteArray response {"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n"};
             if (!head) response += "new";
