@@ -927,6 +927,15 @@ subroutine q65_ccf_22(s1,iz,jz,nfqso,ntol,ipk,jpk,f0,xdt,ccf2)
   call pctile(ccf2(ia:ib),jzz,50,ave)
   call pctile(ccf2(ia:ib),jzz,84,base)
   rms=base-ave
+
+! For wide submodes (E/F) on long periods without drift search, check a ~90 Hz
+! FWHM smoothed 22-symbol sync correlation alongside the default nsmo curve so
+! widely spread (200-500+ Hz) signals do not lose sync acquisition.
+  if(mode_q65.ge.16 .and. nsps.ge.7200 .and. max_drift.eq.0 .and. jzz.gt.16) then
+     call q65_ccf_22_wide(s1,s1avg,iz,jz,ia,ib,nfqso,ave,rms,ccfbest, &
+          ipk,jpk,f0,xdt)
+  endif
+
   ncand=0
   candidates=0.
   if(rms<=0.) return
@@ -959,6 +968,95 @@ subroutine q65_ccf_22(s1,iz,jz,nfqso,ntol,ipk,jpk,f0,xdt,ccf2)
 
   return
 end subroutine q65_ccf_22
+
+subroutine q65_ccf_22_wide(s1,s1avg,iz,jz,ia,ib,nfqso,ave1,rms1,ccfbest1, &
+     ipk,jpk,f0,xdt)
+
+! Evaluate a wider (~90 Hz FWHM) 2-pass boxcar-smoothed 22-symbol sync curve
+! and adopt its peak inside nfqso +/- ftol when its normalized SNR clearly
+! exceeds the default sync peak.
+
+  integer, intent(in) :: iz,jz,ia,ib,nfqso
+  real, intent(in) :: s1(iz,jz),s1avg(iz),ave1,rms1,ccfbest1
+  integer, intent(inout) :: ipk,jpk
+  real, intent(inout) :: f0,xdt
+
+  real, allocatable :: row(:),pref(:),tmp(:),ccfw(:)
+  integer, allocatable :: lagw(:)
+  integer :: nlen,hw,lag,kk,k,n,j,i,ilo,ihi,ibest_w,lagbest_w,pass
+  real :: invw,ccfbest_w,ave_w,base_w,rms_w,z1,z2
+
+  nlen=ib-ia+1
+  hw=nint(45.0/df)
+  if(hw.lt.2 .or. 2*hw+1.ge.nlen) return
+
+  allocate(row(nlen),pref(0:nlen),tmp(nlen),ccfw(nlen),lagw(nlen))
+  ccfw=-1.0e30
+  lagw=0
+
+  do lag=lag1,lag2
+     row=-(22.0/real(jz))*s1avg(ia:ib)
+     do kk=1,22
+        k=isync(kk)
+        n=NSTEP*(k-1) + 1
+        j=n+lag+j0
+        if(j.ge.1 .and. j.le.jz) row=row + s1(ia:ib,j)
+     enddo
+
+     ! Two boxcar passes give a triangular (~90 Hz FWHM) frequency filter in O(nlen).
+     do pass=1,2
+        pref(0)=0.0
+        do i=1,nlen
+           pref(i)=pref(i-1)+row(i)
+        enddo
+        do i=1,nlen
+           ilo=max(1,i-hw)
+           ihi=min(nlen,i+hw)
+           invw=1.0/real(ihi-ilo+1)
+           tmp(i)=(pref(ihi)-pref(ilo-1))*invw
+        enddo
+        row=tmp
+     enddo
+
+     do i=1,nlen
+        if(row(i).gt.ccfw(i)) then
+           ccfw(i)=row(i)
+           lagw(i)=lag
+        endif
+     enddo
+  enddo
+
+  call pctile(ccfw,nlen,50,ave_w)
+  call pctile(ccfw,nlen,84,base_w)
+  rms_w=base_w-ave_w
+  if(rms_w.gt.0.0) then
+     ccfbest_w=-1.0e30
+     ibest_w=0
+     lagbest_w=0
+     do i=1,nlen
+        if(abs((ia+i-1)*df-nfqso).le.ftol) then
+           if(ccfw(i).gt.ccfbest_w) then
+              ccfbest_w=ccfw(i)
+              ibest_w=ia+i-1
+              lagbest_w=lagw(i)
+           endif
+        endif
+     enddo
+     if(ibest_w.gt.0) then
+        z1=0.0
+        if(rms1.gt.0.0) z1=(ccfbest1-ave1)/rms1
+        z2=(ccfbest_w-ave_w)/rms_w
+        if(z2.gt.z1+0.5) then
+           ipk=ibest_w - i0
+           jpk=lagbest_w
+           f0=nfqso + ipk*df
+           xdt=jpk*dtstep
+        endif
+     endif
+  endif
+
+  deallocate(row,pref,tmp,ccfw,lagw)
+end subroutine q65_ccf_22_wide
 
 subroutine q65_dec1(s3,nsubmode,b90ts,esnodb,irc,dat4,decoded)
 
