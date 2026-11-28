@@ -321,6 +321,7 @@ private:
   qint64 rx_miss_time_ {0};
   int rx_confirm_timeout_ms_ {2000};  // Rx VFO confirmation wait; tests shorten it
   int tx_confirm_timeout_ms_ {1000};  // Tx VFO confirmation wait; tests shorten it
+  int split_confirm_timeout_ms_ {500};
   bool busy_split_;
   bool busy_drive_;
   bool busy_PTT_; 

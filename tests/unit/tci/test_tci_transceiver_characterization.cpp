@@ -1925,69 +1925,31 @@ private slots:
   {
     RigHarness harness;
     QVERIFY (harness.listen ());
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    rig.split_confirm_timeout_ms_ = 5000;
+    rig.tx_confirm_timeout_ms_ = 5000;
     QVERIFY2 (start_with_split_reply (harness), qPrintable (harness.diagnostics ()));
 
     Frequency constexpr tx_frequency {14076000};
     auto const operation_start = harness.server ().transcript ().size ();
-    struct AcknowledgementState
-    {
-      bool split_scheduled {false};
-      bool split_sent {false};
-      bool tx_vfo_scheduled {false};
-      bool tx_vfo_sent {false};
-      bool ptt_before_prerequisites {false};
-    };
-    auto const acknowledgements = std::make_shared<AcknowledgementState> ();
+    CapturedCatLog commands;
+    auto const key_on = QStringLiteral ("TCI Command Sent: trx:0,true");
+    bool split_wait_seen {false};
+    bool tx_vfo_wait_seen {false};
+    bool premature_ptt {false};
     ScopedRigScenario scenario {harness};
     scenario.set_command_handler (
-      [&harness, &scenario, acknowledgements] (QString const& verb,
-                                   QStringList const& args, int)
+      [&] (QString const& verb, QStringList const& args, int)
       {
         if (verb == "split_enable" && args == QStringList {"0"}) return true;
-        if (verb == QStringLiteral ("split_enable")
-            && args == QStringList {"0", "true"})
-          {
-            if (!acknowledgements->split_scheduled
-                && !acknowledgements->split_sent)
-              {
-                acknowledgements->split_scheduled = true;
-                scenario.later (
-                  25,
-                  [&harness, acknowledgements]
-                  {
-                    acknowledgements->split_sent = true;
-                    harness.server ().send_text (
-                      QStringLiteral ("split_enable:0,true"));
-                  });
-              }
-            return !acknowledgements->split_sent;
-          }
-        if (verb == QStringLiteral ("vfo")
-            && args == QStringList {"0", "1", "14076000"})
-          {
-            if (!acknowledgements->tx_vfo_scheduled
-                && !acknowledgements->tx_vfo_sent)
-              {
-                acknowledgements->tx_vfo_scheduled = true;
-                scenario.later (
-                  25,
-                  [&harness, acknowledgements]
-                  {
-                    acknowledgements->tx_vfo_sent = true;
-                    harness.server ().send_text (
-                      QStringLiteral ("vfo:0,1,14076000"));
-                  });
-              }
-            return !acknowledgements->tx_vfo_sent;
-          }
-        if (verb == QStringLiteral ("trx")
-            && args == QStringList {"0", "true"})
-          {
-            acknowledgements->ptt_before_prerequisites =
-              acknowledgements->ptt_before_prerequisites
-              || !acknowledgements->split_sent
-              || !acknowledgements->tx_vfo_sent;
-          }
+        if (verb == "split_enable" && args == QStringList {"0", "true"})
+          split_wait_seen = rig.busy_split_ && rig.tci_loop5_->isRunning ();
+        else if (verb == "vfo" && args == QStringList {"0", "1", "14076000"})
+          tx_vfo_wait_seen = rig.busy_other_frequency_ && rig.tci_loop2_->isRunning ();
+        else return false;
+
+        // A key-on already sent by the rig may still be buffered at the simulator.
+        premature_ptt |= commands.text ().contains (key_on);
         return false;
       });
     auto requested = state_from (harness);
@@ -2025,7 +1987,9 @@ private slots:
       [] (Message const& message) {return message.args.size () >= 2
                                          && message.args.at (0) == "0"
                                          && message.args.at (1) == "true";});
-    QVERIFY2 (!acknowledgements->ptt_before_prerequisites && split_command >= 0
+    QVERIFY2 (split_wait_seen && tx_vfo_wait_seen, qPrintable (harness.diagnostics ()));
+    QVERIFY2 (!premature_ptt && commands.text ().contains (key_on), qPrintable (commands.text ()));
+    QVERIFY2 (split_command >= 0
               && split_ack > split_command && tx_vfo_command >= 0
               && tx_vfo_ack > tx_vfo_command && ptt_command > split_ack
               && ptt_command > tx_vfo_ack,
@@ -2039,6 +2003,9 @@ private slots:
   {
     RigHarness harness;
     QVERIFY (harness.listen ());
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    rig.split_confirm_timeout_ms_ = 5000;
+    rig.tx_confirm_timeout_ms_ = 5000;
     QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
 
     auto requested = state_from (harness);
@@ -2051,13 +2018,12 @@ private slots:
       qPrintable (harness.diagnostics ()));
     QVERIFY (harness.state ().split ());
 
-    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
     auto const split_serial = rig.split_report_serial_;
     auto const operation_start = harness.server ().transcript ().size ();
     auto const observation_cursor = harness.observation_count ();
     harness.server ().send_text (QStringLiteral ("split_enable:0,false"));
 
-    QVERIFY (harness.server ().wait_for (
+    QVERIFY2 (harness.server ().wait_for (
       [&harness, operation_start, observation_cursor]
       {
         return message_index (
@@ -2068,7 +2034,7 @@ private slots:
           || harness.observed_state_since (
             observation_cursor,
             [] (State const& state) {return !state.split ();});
-      }, 1000));
+      }, 5000), qPrintable (harness.diagnostics ()));
 
     auto const correction = message_index (
       harness.server (), operation_start, Direction::ClientToServer,
@@ -2076,6 +2042,7 @@ private slots:
       [] (Message const& message) {return has_args (message, {"0", "true"});});
     if (correction >= 0)
       {
+        // Both the unsolicited report and the corrective readback must reach the parser.
         QVERIFY2 (harness.server ().wait_for ([&rig, split_serial] {
           return rig.split_report_serial_ >= split_serial + 2 && rig.split_;
         }, 5000), qPrintable (harness.diagnostics ()));

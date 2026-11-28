@@ -1314,7 +1314,7 @@ TCITransceiver::SplitWait TCITransceiver::wait_for_split (bool desired, quint64 
   split_wait_active_ = true;
   busy_split_ = true;
   split_wait_expired_ = false;
-  tci_timer5_->start (500);
+  tci_timer5_->start (split_confirm_timeout_ms_);
   SplitWait result;
   for (;;) {
     if (lifecycle != split_lifecycle_) {
