@@ -669,6 +669,7 @@ void TestConfigurationDialogLayout::queuedRevealIgnoresUnfocusedControl ()
   auto * target = ui.pbTestCloudlog;
   QVERIFY (!isFullyVisible (target, scroll_area));
 
+  // Move focus away before the queued reveal gets a chance to scroll.
   target->setFocus (Qt::TabFocusReason);
   QCOMPARE (QApplication::focusWidget (), target);
   footer_button->setFocus (Qt::TabFocusReason);
