@@ -466,7 +466,13 @@ subroutine q65_dec0(iavg,iwave,ntrperiod,nfqso,ntol,lclearave,  &
      if(better.ge.1.10 .or. mode_q65.ge.8) then
         call timer('list_dec',0)
         if(iavg.eq.0 .and. nsmo.ge.8 .and. allocated(q65_work%raw_prepared)) then
+           ! Try unsmoothed spectra first so narrow/wide templates avoid double-smoothing,
+           ! then fall back to smoothed s1 for mid-spread signals where q3's low-SNR
+           ! plog threshold benefits from nsmo variance reduction.
            call q65_dec_q3(q65_work%raw_prepared,iz,jz,s3,LL,ipk,jpk,snr2,dat4,idec,decoded)
+           if(idec.lt.0) then
+              call q65_dec_q3(s1,iz,jz,s3,LL,ipk,jpk,snr2,dat4,idec,decoded)
+           endif
         else
            call q65_dec_q3(s1,iz,jz,s3,LL,ipk,jpk,snr2,dat4,idec,decoded)
         endif
