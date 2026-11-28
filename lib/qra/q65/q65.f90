@@ -68,7 +68,7 @@ module q65
     logical :: lnewdat=.false.,spectra_valid=.false.,analytic_valid=.false.,legacy_output=.true.
     character(len=37) :: history(100)
     complex, allocatable :: symbol_fft(:),analytic(:)
-    real, allocatable :: prepared(:,:),symbol_energies(:,:),correlation(:),list_correlation(:,:),best_list(:)
+    real, allocatable :: prepared(:,:),raw_prepared(:,:),symbol_energies(:,:),correlation(:),list_correlation(:,:),best_list(:)
     real, allocatable :: timing(:),spectrum_average(:),snr_spectrum(:)
     integer, allocatable :: ordering(:),birdie_histogram(:)
     type(pack77_state), pointer :: knowledge=>null()
@@ -465,7 +465,11 @@ subroutine q65_dec0(iavg,iwave,ntrperiod,nfqso,ntol,lclearave,  &
 
      if(better.ge.1.10 .or. mode_q65.ge.8) then
         call timer('list_dec',0)
-        call q65_dec_q3(s1,iz,jz,s3,LL,ipk,jpk,snr2,dat4,idec,decoded)
+        if(iavg.eq.0 .and. nsmo.ge.8 .and. allocated(q65_work%raw_prepared)) then
+           call q65_dec_q3(q65_work%raw_prepared,iz,jz,s3,LL,ipk,jpk,snr2,dat4,idec,decoded)
+        else
+           call q65_dec_q3(s1,iz,jz,s3,LL,ipk,jpk,snr2,dat4,idec,decoded)
+        endif
         call timer('list_dec',1)
      endif
 ! If idec=3 we have a q3 decode.  Continue to compute sync curve for plotting.
@@ -498,7 +502,11 @@ subroutine q65_dec0(iavg,iwave,ntrperiod,nfqso,ntol,lclearave,  &
   if(idec.le.0) then
 ! The q3 decode attempt failed. Copy synchronized symbol energies from s1
 ! into s3 and prepare to try a more general decode.
-     call q65_s1_to_s3(s1,iz,jz,ipk,jpk,LL,mode_q65,sync,s3)
+     if(iavg.eq.0 .and. nsmo.ge.8 .and. allocated(q65_work%raw_prepared)) then
+        call q65_s1_to_s3(q65_work%raw_prepared,iz,jz,ipk,jpk,LL,mode_q65,sync,s3)
+     else
+        call q65_s1_to_s3(s1,iz,jz,ipk,jpk,LL,mode_q65,sync,s3)
+     endif
   endif
 
   smax=maxval(ccf1)
@@ -604,6 +612,14 @@ subroutine q65_symspec(iwave,nmax,iz,jz,s1)
      !$omp end critical(fftw)
      q65_work%symbol_length=nfft
   endif
+  if(nsmo.ge.8) then
+     if(allocated(q65_work%raw_prepared)) then
+        if(any(shape(q65_work%raw_prepared)/=[iz,jz])) deallocate(q65_work%raw_prepared)
+     endif
+     if(.not.allocated(q65_work%raw_prepared)) allocate(q65_work%raw_prepared(iz,jz))
+  else if(allocated(q65_work%raw_prepared)) then
+     deallocate(q65_work%raw_prepared)
+  endif
   fac=1/32767.0
   do j=1,jz,2                     !Compute symbol spectra at 2*step size
      i1=(j-1)*istep
@@ -622,6 +638,11 @@ subroutine q65_symspec(iwave,nmax,iz,jz,s1)
      do i=1,iz
         s1(i,j)=real(c0(i))**2 + aimag(c0(i))**2
      enddo
+     if(nsmo.ge.8) then
+        q65_work%raw_prepared(1:iz,j)=s1(1:iz,j)
+        if(j.ge.3) q65_work%raw_prepared(1:iz,j-1)= &
+             0.5*(q65_work%raw_prepared(1:iz,j-2)+q65_work%raw_prepared(1:iz,j))
+     endif
      if(nsmo.ge.32) then
         ! Each pass reads the previous spectrum, with the end bins held fixed.
         smoothed(1)=s1(1,j)
