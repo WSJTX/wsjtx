@@ -27,10 +27,11 @@ class QTableView;
 // default) limits the spots to our call; unchecked, every station's spots are
 // listed with the sender's call and grid, and "Only wanted" hides the calls
 // already worked on the band, according to the log and history files, on the
-// days chosen in Active Stations if its "On days" box is checked.
+// days chosen in Active Stations if its "On days" box is checked.  "Most Recent" lists
+// the newest spot of each transmitting station.
 // LiveCQ is asked once a minute, only while the window is shown and the main
 // window is at 50 MHz or higher (it has no spots below). A changed call, and showing the
-// window again, ask at once; a changed band or choice asks once livecq_min_gap_ms has
+// window again, ask at once; a changed band or "Only my call" asks once livecq_min_gap_ms has
 // passed since the last request.
 //
 class LiveCQViewWindow final
@@ -50,7 +51,6 @@ public:
   struct Context
   {
     QString call;
-    QString grid;
     QString mode;               // e.g. "Q65", "FT8"
     QString band;               // WSJT-X band name of the Rx frequency
     quint64 dial_hz {0};        // the Rx dial frequency
@@ -58,8 +58,7 @@ public:
   using ContextProvider = std::function<Context ()>;
 
   LiveCQViewWindow (QSettings *, QFont const&, ContextProvider,
-                    HeardByModel::BandOf, HeardByModel::DistanceTo,
-                    HeardByModel::BearingTo = {}, QWidget * parent = nullptr);
+                    HeardByModel::BandOf, QWidget * parent = nullptr);
 
   ~LiveCQViewWindow () override;
 
@@ -73,6 +72,7 @@ public:
   void set_timing (Timing const& t) {timing_ = t;}
   void set_only_my_call (bool);
   void set_only_wanted (bool);
+  void set_latest_only (bool);
   QString status_text () const;
   QString in_use_text () const;
   void tick ();                 // what the once-a-second timer does
@@ -109,11 +109,13 @@ private:
   QLabel * in_use_;             // mode and band read from the main window
   QCheckBox * my_call_box_;
   QCheckBox * wanted_box_;
+  QCheckBox * latest_box_;
   QLabel * livecq_status_;
   QPushButton * clear_button_;
   HeardByModel::Wanted wanted_;
   bool only_my_call_ {true};
   bool only_wanted_ {false};
+  bool latest_only_ {false};
   int user_width_ {0};          // the width the user (or the saved window) has, kept while the
                                 // columns, and so the cap fit_width () sets, change
   bool fitting_ {false};        // fit_width () is resizing the window

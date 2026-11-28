@@ -920,6 +920,113 @@ private Q_SLOTS:
     QCOMPARE (m.rowCount (), 0);
   }
 
+  // LiveCQ's own sked frequency, audio offset and dT are carried to the row as given, and a column's title can be set.
+  void livecqs_own_values_are_listed_as_given ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    auto r = spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 100, "Q65-60B");
+    r.sked = "1296.070";
+    r.rx_offset = "-1234";
+    r.dt = "2.50";
+    QVERIFY (m.add_report (r));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.index (0, HeardByModel::SkedFreq).data ().toString (), QString {"1296.070"});
+    QCOMPARE (m.index (0, HeardByModel::RxFreq).data ().toString (), QString {"-1234"});
+    QCOMPARE (m.index (0, HeardByModel::Dt).data ().toString (), QString {"2.50"});
+    QCOMPARE (m.headerData (HeardByModel::Dt, Qt::Horizontal, Qt::DisplayRole).toString (), QString {"dT"});
+    QCOMPARE (m.headerData (HeardByModel::Locator, Qt::Horizontal, Qt::DisplayRole).toString (), QString {"Rx grid"});
+    m.set_header_label (HeardByModel::Locator, "Rx Grid");
+    QCOMPARE (m.headerData (HeardByModel::Locator, Qt::Horizontal, Qt::DisplayRole).toString (), QString {"Rx Grid"});
+    // a row listed for PSK Reporter alone has none of LiveCQ's values
+    HeardByModel p;
+    p.set_band_of (band_of);
+    p.set_sources (true, false);
+    p.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::PskReporter, now - 100, "Q65"));
+    auto both = spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 100, "Q65-60B");
+    both.sked = "1296.070";
+    both.dt = "2.50";
+    p.add_report (both);
+    p.refresh (now);
+    QCOMPARE (p.rowCount (), 1);
+    QCOMPARE (p.visible (0).source, HeardByReport::Source::PskReporter);
+    QCOMPARE (p.visible (0).sked, QString {});
+    QCOMPARE (p.visible (0).dt, QString {});
+  }
+
+  // One row for each transmitting station; the stations that heard it make no difference.
+  void most_recent_only_lists_the_newest_spot_of_each_station ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 300, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 100, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "FN04", "G4XYZ", "IO91", S::LiveCq, now - 200, "JT65B"));   // another receiver and mode
+    m.add_report (spot ("N1AA", "FN31", "W9IP", "FN12", S::LiveCq, now - 250, "Q65-60B"));
+    m.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 150, "Q65-60B"));
+    m.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 50, "Q65-60B"));
+    m.add_report (spot ("K1ABC", "FN42", "DK3RW", "JO40", S::LiveCq, now - 80, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 7);
+    m.set_latest_per_call (true);
+    QCOMPARE (m.rowCount (), 3);                                                 // K1ABC, VE3WY, N1AA
+    QCOMPARE (m.visible (0).sender, QString {"K1ABC"});
+    QCOMPARE (m.visible (0).when, now - 50);
+    QCOMPARE (m.visible (1).sender, QString {"VE3WY"});                          // the newest of the three
+    QCOMPARE (m.visible (1).when, now - 100);
+    QCOMPARE (m.visible (2).sender, QString {"N1AA"});
+    m.set_only_sender ("K1ABC");                                                 // our own spots, heard by two stations
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.visible (0).receiver, QString {"W9IP"});
+    QCOMPARE (m.visible (0).when, now - 50);
+    m.set_only_sender ({});
+    m.set_latest_per_call (false);
+    QCOMPARE (m.rowCount (), 7);                                                 // all the spots again
+  }
+
+  // The newest spot of each sender is taken before the newest max_shown rows: the busy stations do not crowd the others out.
+  void most_recent_only_is_applied_before_the_row_limit ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_max_shown (3);
+    m.set_latest_per_call (true);
+    m.add_report (spot ("N1AA", "FN31", "W9IP", "FN12", S::LiveCq, now - 250, "Q65-60B"));
+    for (auto const age : {10, 20, 30, 40})
+      m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - age, "Q65-60B"));
+    m.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 60, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 3);
+    QCOMPARE (m.visible (0).sender, QString {"VE3WY"});
+    QCOMPARE (m.visible (1).sender, QString {"K1ABC"});
+    QCOMPARE (m.visible (2).sender, QString {"N1AA"});
+  }
+
+  // One transmission, dated alike, heard by several stations: one row.
+  void a_transmission_heard_by_several_stations_is_one_row_under_most_recent ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 60, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "FN04", "DK3RW", "JO40", S::LiveCq, now - 60, "Q65-60B"));
+    m.add_report (spot ("VE3WY", "FN04", "AA1XX", "FN20", S::LiveCq, now - 60, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.rowCount (), 3);
+    m.set_latest_per_call (true);
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.visible (0).receiver, QString {"AA1XX"});                        // the first by call
+    // the same receiver, time and frequency in two modes: the same row every run
+    HeardByModel n;
+    n.set_band_of (band_of);
+    n.set_latest_per_call (true);
+    n.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 60, "Q65-60B"));
+    n.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 60, "JT65B"));
+    n.refresh (now);
+    QCOMPARE (n.rowCount (), 1);
+    QCOMPARE (n.visible (0).mode, QString {"JT65B"});
+  }
+
   void distance_and_bearing_are_to_the_sender_unless_the_sender_is_us ()
   {
     HeardByModel m;

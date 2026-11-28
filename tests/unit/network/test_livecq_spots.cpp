@@ -80,6 +80,11 @@ private Q_SLOTS:
     auto const expected = QDateTime {QDate {2026, 11, 23}, QTime {14, 4, 0}, Qt::UTC}.toSecsSinceEpoch ();
     QCOMPARE (a.when, expected);
     QCOMPARE (a.frequency, quint64 {144120478});
+    QCOMPARE (a.sked, QString {"144.120"});                         // LiveCQ's own values, as given
+    QCOMPARE (a.rx_offset, QString {"478"});
+    QCOMPARE (a.dt, QString {"0.3"});
+    QCOMPARE (spots.at (1).sked, QString {"1296.-40"});
+    QCOMPARE (spots.at (1).dt, QString {});                         // none given
     QVERIFY (HeardByReport::Source::LiveCq == a.source);
     QVERIFY (a.id != 0);
     // QMAP's "1296.-40" is 1296 MHz with a signed offset of -40 kHz

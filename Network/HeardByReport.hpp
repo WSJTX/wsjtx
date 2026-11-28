@@ -19,6 +19,9 @@ struct HeardByReport
   quint64 frequency {0};      // Hz
   int snr {0};
   qint64 when {0};            // epoch seconds
+  QString sked;               // LiveCQ's own skedfreq, rxfreq and dt, as the feed gives them
+  QString rx_offset;
+  QString dt;
   qint64 id {0};              // PSK Reporter: receiver, time, frequency and sender; LiveCQ: receiver, time,
                               // sender, mode and band (not the audio offset)
   Source source {Source::PskReporter};

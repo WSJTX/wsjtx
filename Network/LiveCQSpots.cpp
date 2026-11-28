@@ -92,6 +92,9 @@ bool LiveCQSpots::parse (QByteArray const& reply, QList<HeardByReport>& out)
       r.locator = o["spottergrid"].toString ().trimmed ();
       r.mode = o["mode"].toString ().trimmed ();
       r.snr = qRound (o["dB"].toVariant ().toDouble ());
+      r.sked = o["skedfreq"].toVariant ().toString ().trimmed ();
+      r.rx_offset = o["rxfreq"].toVariant ().toString ().trimmed ();
+      r.dt = o["dt"].toVariant ().toString ().trimmed ();
       // "0000-00-00 00:00:00" (a date the server could not read) is not a time
       auto const text = o["utcdatetime"].toString ().trimmed ();
       auto const date = QDate::fromString (text.left (10), "yyyy-MM-dd");
@@ -99,7 +102,7 @@ bool LiveCQSpots::parse (QByteArray const& reply, QList<HeardByReport>& out)
       if (r.sender.isEmpty () || r.receiver.isEmpty () || !date.isValid () || !time.isValid ()) continue;
       r.when = QDateTime {date, time, Qt::UTC}.toSecsSinceEpoch ();     // (not via local time: no DST gap)
       // sked frequency (MHz) plus the audio offset
-      auto const sked = o["skedfreq"].toVariant ().toString ().trimmed ();
+      auto const& sked = r.sked;
       bool ok = false;
       auto mhz = sked.toDouble (&ok);
       // QMAP writes the MHz and a negative kHz offset side by side, the offset padded with a

@@ -37,8 +37,7 @@ static bool valid_call (QString const& call)
 
 LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
                                     ContextProvider context, HeardByModel::BandOf band_of,
-                                    HeardByModel::DistanceTo distance_to,
-                                    HeardByModel::BearingTo bearing_to, QWidget * parent)
+                                    QWidget * parent)
   : QWidget {parent}
   , settings_ {settings}
   , context_ {std::move (context)}
@@ -49,6 +48,7 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   , in_use_ {new QLabel}
   , my_call_box_ {new QCheckBox {tr ("Only my call")}}
   , wanted_box_ {new QCheckBox {tr ("Only wanted")}}
+  , latest_box_ {new QCheckBox {tr ("Most Recent")}}
   , livecq_status_ {new QLabel}
   , clear_button_ {new QPushButton {tr ("Clear")}}
 {
@@ -58,8 +58,6 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   credit_->setOpenExternalLinks (true);
   credit_->setWordWrap (true);               // so it can shrink with the window
   model_.set_band_of (std::move (band_of));
-  model_.set_distance_to (std::move (distance_to));
-  model_.set_bearing_to (std::move (bearing_to));
   model_.set_sources (false, true);
   model_.set_keep_seconds (3600);                // LiveCQ is asked for the last hour: nothing older is held
   table_->setModel (&model_);
@@ -71,6 +69,20 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   table_->horizontalHeader ()->setStretchLastSection (false);
   table_->horizontalHeader ()->setSectionResizeMode (QHeaderView::ResizeToContents);
   table_->setColumnHidden (HeardByModel::Origin, true);                   // always LiveCQ
+  // LiveCQ's own values are shown, not the distance, band, frequency and bearing the other lists work out
+  for (auto c : {HeardByModel::Distance, HeardByModel::Band, HeardByModel::Mhz, HeardByModel::Bearing})
+    table_->setColumnHidden (c, true);
+  model_.set_header_label (HeardByModel::Receiver, tr ("Spotter"));
+  model_.set_header_label (HeardByModel::Locator, tr ("Rx Grid"));
+  {
+    static HeardByModel::Column const order[] = {
+      HeardByModel::When, HeardByModel::Ago, HeardByModel::SkedFreq, HeardByModel::RxFreq, HeardByModel::Snr,
+      HeardByModel::Dt, HeardByModel::Sender, HeardByModel::SenderGrid, HeardByModel::Mode,
+      HeardByModel::Receiver, HeardByModel::Locator};
+    auto * header = table_->horizontalHeader ();
+    int position = 0;
+    for (auto c : order) header->moveSection (header->visualIndex (c), position++);
+  }
   connect (table_->horizontalHeader (), &QHeaderView::sectionResized, this, [this] {fit_width (); });
   // The window may be narrowed until only the first columns show (the
   // table then scrolls), so no label sets a minimum width.
@@ -83,19 +95,24 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   livecq_status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
   my_call_box_->setObjectName ("mycall");
   wanted_box_->setObjectName ("wanted");
+  latest_box_->setObjectName ("latest");
   my_call_box_->setToolTip (tr ("Only the spots of your own call.  "
                                 "Unchecked: the spots of all stations on the band of the main window."));
   wanted_box_->setToolTip (tr ("Only calls not worked on this band, according to your log and history files, "
                                "on the days chosen in Active Stations if its \"On days\" box (Q65 view) is checked.  "
                                "Shown while \"Only my call\" is unchecked."));
+  latest_box_->setToolTip (tr ("Only the most recent spot of each transmitting station, whoever heard it.  "
+                               "Unchecked: every spot the other choices allow."));
   // these keep their natural width but may be squeezed (a minimum of 0 would mean "not set")
-  for (QWidget * w : {static_cast<QWidget *> (my_call_box_), static_cast<QWidget *> (wanted_box_)})
+  for (QWidget * w : {static_cast<QWidget *> (my_call_box_), static_cast<QWidget *> (wanted_box_),
+                      static_cast<QWidget *> (latest_box_)})
     w->setMinimumWidth (1);
   auto * second = new QHBoxLayout;             // what the main window uses, and the choices for the list
   second_ = second;
   second->addWidget (in_use_);
   second->addWidget (my_call_box_);
   second->addWidget (wanted_box_);
+  second->addWidget (latest_box_);
   second->addStretch (1);
   clear_button_->setObjectName ("clear");
   clear_button_->setMinimumWidth (1);             // may be squeezed, like the other controls
@@ -123,12 +140,14 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   change_font (font);
   read_settings ();
   {
-    QSignalBlocker b1 {my_call_box_}, b2 {wanted_box_};
+    QSignalBlocker b1 {my_call_box_}, b2 {wanted_box_}, b3 {latest_box_};
     my_call_box_->setChecked (only_my_call_);
     wanted_box_->setChecked (only_wanted_);
+    latest_box_->setChecked (latest_only_);
   }
   connect (my_call_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_my_call);
   connect (wanted_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_wanted);
+  connect (latest_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_latest_only);
   connect (&livecq_, &LiveCQSpots::spots, this, [this] (QList<HeardByReport> const& list) {
       int kept = 0;
       for (auto const& r : list)
@@ -207,9 +226,18 @@ void LiveCQViewWindow::set_only_wanted (bool on)
   update_status ();
 }
 
+void LiveCQViewWindow::set_latest_only (bool on)
+{
+  latest_only_ = on;
+  QSignalBlocker block {latest_box_};
+  latest_box_->setChecked (on);
+  apply_choices ();
+  update_status ();
+}
+
 void LiveCQViewWindow::apply_choices ()
 {
-  model_.set_my_call (last_.call);
+  model_.set_latest_per_call (latest_only_);
   // with no call to ask for nothing matches, whereas an empty filter would list every sender
   model_.set_only_sender (!only_my_call_ ? QString {} : last_.call.trimmed ().isEmpty () ? QString {"?"} : last_.call);
   // the band in use; with none (the rig is outside every band) nothing matches, whereas an
@@ -285,6 +313,7 @@ void LiveCQViewWindow::read_settings ()
   if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
   only_my_call_ = settings_->value ("onlyMyCall", true).toBool ();
   only_wanted_ = settings_->value ("onlyWanted", false).toBool ();
+  latest_only_ = settings_->value ("latestOnly", false).toBool ();
 }
 
 void LiveCQViewWindow::write_settings ()
@@ -295,6 +324,7 @@ void LiveCQViewWindow::write_settings ()
   settings_->setValue ("userWidth", qMax (user_width_, width ()));    // the window may be capped narrow now
   settings_->setValue ("onlyMyCall", only_my_call_);
   settings_->setValue ("onlyWanted", only_wanted_);
+  settings_->setValue ("latestOnly", latest_only_);
 }
 
 void LiveCQViewWindow::showEvent (QShowEvent * e)
@@ -332,7 +362,6 @@ void LiveCQViewWindow::closeEvent (QCloseEvent * e)
 void LiveCQViewWindow::tick ()
 {
   auto const c = context_ ();
-  auto const grid_changed = c.grid != last_.grid;
   auto const call_changed = c.call != last_.call;
   // a moment outside every band does not clear the list; another band does
   auto const band_changed = !c.band.isEmpty () && c.band != held_band_;
@@ -341,7 +370,7 @@ void LiveCQViewWindow::tick ()
   if (own_call_changed || band_changed) held_band_ = c.band;
   // The question of every station's spots does not name our call: when only the call changes
   // the spots held and the schedule stand (a spot that has left LiveCQ's newest 200 would not
-  // come back), and only the rows that use our call (distance and bearing to the receiver) change.
+  // come back).
   if (own_call_changed || band_changed)
     {
       livecq_.abort ();                           // a reply for the old call or band must not arrive
@@ -350,7 +379,6 @@ void LiveCQViewWindow::tick ()
       model_.clear ();                            // the list starts again
       livecq_text_.clear ();
     }
-  if (grid_changed) model_.recompute_distances ();
   apply_choices ();
   in_use_->setText (tr ("%1 on %2")
                     .arg (c.mode.isEmpty () ? tr ("no mode") : c.mode,

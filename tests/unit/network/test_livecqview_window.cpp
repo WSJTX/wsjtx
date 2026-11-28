@@ -1,8 +1,9 @@
 // Tests for LiveCQViewWindow: nothing is asked until it is shown, LiveCQ is asked for the
 // band in use only, nothing of another band is kept, a changed call or Only my call keeps the
-// spots held, and Clear empties the list.
+// spots held, Clear empties the list, Most Recent lists a station once, and the columns.
 #include <QCheckBox>
 #include <QDateTime>
+#include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
 #include <QSettings>
@@ -27,9 +28,18 @@ namespace
   QString one (QString const& sender, QString const& skedfreq, int band)
   {
     static auto const stamp = QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-dd HH:mm:ss");   // one time for every spot
-    return QString {"{\"skedfreq\":\"%1\",\"rxfreq\":478,\"dB\":-13,\"callsign\":\"%2\",\"grid\":\"FN04\","
+    return QString {"{\"skedfreq\":\"%1\",\"rxfreq\":478,\"dt\":\"2.50\",\"dB\":-13,\"callsign\":\"%2\",\"grid\":\"FN04\","
                     "\"mode\":\"Q65-60B\",\"utcdatetime\":\"%3\",\"spotter\":\"W9IP\",\"spottergrid\":\"FN12XX\",\"band\":%4}"}
       .arg (skedfreq, sender, stamp).arg (band);
+  }
+
+  // a spot of the sender, heard by the spotter, so many seconds ago
+  QString at (QString const& sender, QString const& spotter, int seconds_ago)
+  {
+    auto const stamp = QDateTime::currentDateTimeUtc ().addSecs (-seconds_ago).toString ("yyyy-MM-dd HH:mm:ss");
+    return QString {"{\"skedfreq\":\"144.120\",\"rxfreq\":478,\"dB\":-13,\"callsign\":\"%1\",\"grid\":\"FN04\","
+                    "\"mode\":\"Q65-60B\",\"utcdatetime\":\"%2\",\"spotter\":\"%3\",\"spottergrid\":\"FN12XX\",\"band\":144}"}
+      .arg (sender, stamp, spotter);
   }
 
   // what the server gives for our call alone
@@ -45,7 +55,7 @@ namespace
   }
 
   using W = LiveCQViewWindow;
-  W::Context const context {"K1ABC", "FN42", "Q65", "2m", 144120000};
+  W::Context const context {"K1ABC", "Q65", "2m", 144120000};
 }
 
 class TestLiveCQViewWindow : public QObject
@@ -63,7 +73,7 @@ private Q_SLOTS:
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     W::Timing timing;
     timing.livecq_min_gap_ms = 0;
     w.set_timing (timing);
@@ -100,7 +110,7 @@ private Q_SLOTS:
     QTemporaryFile ini;
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
-    W w {&settings, QFont {}, [] {return context;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
     W::Timing timing;
     timing.livecq_min_gap_ms = 0;
     timing.wanted_recheck_ms = 0;
@@ -157,7 +167,7 @@ private Q_SLOTS:
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
     w.tick ();
     QVERIFY (!w.livecq ()->busy ());                       // hidden
@@ -180,10 +190,11 @@ private Q_SLOTS:
     LiveCQFakeServer livecq {"[]"};
     {
       QSettings settings {path, QSettings::IniFormat};
-      W w {&settings, QFont {}, [] {return context;}, band_of, [] (QString const&) {return -1.0;}};
+      W w {&settings, QFont {}, [] {return context;}, band_of};
       QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
       w.set_only_my_call (false);
       w.set_only_wanted (true);
+      w.set_latest_only (true);
       w.show ();
       w.resize (w.sizeHint ());
       w.tick ();
@@ -192,9 +203,27 @@ private Q_SLOTS:
       w.close ();                                          // saves
     }
     QSettings settings {path, QSettings::IniFormat};
-    W w {&settings, QFont {}, [] {return context;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
     QVERIFY (!w.findChild<QCheckBox *> ("mycall")->isChecked ());
     QVERIFY (w.findChild<QCheckBox *> ("wanted")->isChecked ());
+    QVERIFY (w.findChild<QCheckBox *> ("latest")->isChecked ());
+    // and the list follows it: two spots of one sender are one row
+    w.tick ();
+    auto const when = QDateTime::currentSecsSinceEpoch ();
+    for (auto const age : {100, 200})
+      {
+        HeardByReport r;
+        r.sender = "VE3WY";
+        r.receiver = "W9IP";
+        r.mode = "Q65-60B";
+        r.frequency = 144120478;
+        r.when = when - age;
+        r.source = HeardByReport::Source::LiveCq;
+        r.id = HeardByReport::id_of (r.receiver, r.when, r.frequency, r.sender);
+        QVERIFY (w.model ()->add_report (r));
+      }
+    w.model ()->refresh ();
+    QCOMPARE (w.model ()->rowCount (), 1);
   }
 
   // Every question is asked once, then again every interval, not at every tick; a changed question
@@ -206,7 +235,7 @@ private Q_SLOTS:
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     W::Timing timing;
     timing.livecq_every_ms = 600000;
     timing.livecq_min_gap_ms = 600000;                     // (no clock to wait on: the gap is shortened below)
@@ -258,7 +287,7 @@ private Q_SLOTS:
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
     ctx.call.clear ();
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
     w.show ();
     QVERIFY (!w.livecq ()->busy ());
@@ -282,7 +311,7 @@ private Q_SLOTS:
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     w.set_only_my_call (false);
     QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
     QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
@@ -311,7 +340,7 @@ private Q_SLOTS:
     QTemporaryFile ini;
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
-    W w {&settings, QFont {}, [] {return context;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
     QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
     QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
     w.show ();
@@ -332,7 +361,7 @@ private Q_SLOTS:
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
     ctx.call = "K1ABC+";
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
     w.show ();
     QVERIFY (!w.livecq ()->busy ());
@@ -352,7 +381,7 @@ private Q_SLOTS:
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     settings.setValue ("LiveCQView/onlyMyCall", false);
     settings.setValue ("LiveCQView/onlyWanted", true);
-    W w {&settings, QFont {}, [] {return context;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
     W::Timing timing;
     timing.livecq_min_gap_ms = 0;
     w.set_timing (timing);
@@ -373,7 +402,7 @@ private Q_SLOTS:
     QTemporaryFile ini;
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
-    W w {&settings, QFont {}, [] {return context;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
     W::Timing timing;
     timing.livecq_every_ms = 0;
     w.set_timing (timing);
@@ -390,8 +419,8 @@ private Q_SLOTS:
   }
 
   // With every station's spots listed, the question does not name our call: a changed call keeps
-  // the spots and the schedule (a spot that has left the newest 200 would not come back) and only
-  // the rows that use our call are worked out again.  Our call's own question starts again.
+  // the spots and the schedule (a spot that has left the newest 200 would not come back).  Our
+  // call's own question starts again.
   void a_changed_call_keeps_the_spots_when_only_my_call_is_off ()
   {
     LiveCQFakeServer livecq {reply ()};
@@ -400,9 +429,7 @@ private Q_SLOTS:
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
-    // to the receiver (FN12XX) 50 km, to the sender (FN04) 20 km
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of,
-         [] (QString const& grid) {return grid.startsWith ("FN12") ? 50.0 : 20.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     W::Timing timing;
     timing.livecq_min_gap_ms = 0;
     w.set_timing (timing);
@@ -413,21 +440,12 @@ private Q_SLOTS:
     QTRY_COMPARE (got.count (), 1);
     w.tick ();
     QCOMPARE (w.model ()->rowCount (), 2);
-    auto const distance_of = [&w] (QString const& sender) {
-        for (int i = 0; i < w.model ()->rowCount (); ++i)
-          if (w.model ()->visible (i).sender == sender) return w.model ()->visible (i).distance;
-        return -2.0;
-      };
-    QCOMPARE (distance_of ("K1ABC"), 50.0);                        // our call: to the receiver
-    QCOMPARE (distance_of ("VE3WY"), 20.0);
     auto const asked = livecq.requests ().size ();
 
     ctx.call = "W3SZ";
     w.tick ();
     QCOMPARE (w.model ()->rowCount (), 2);                         // kept
     QVERIFY (!w.livecq ()->busy ());                               // nothing dropped, nothing asked again
-    QCOMPARE (distance_of ("K1ABC"), 20.0);                        // no longer ours: to the sender
-    QCOMPARE (distance_of ("VE3WY"), 20.0);
 
     // and a call that is not a callsign does not stop a question that does not name it
     ctx.call = "W3SZ+";
@@ -470,7 +488,7 @@ private Q_SLOTS:
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     W::Timing timing;
     timing.livecq_min_gap_ms = 0;
     timing.livecq_every_ms = 0;
@@ -517,7 +535,7 @@ private Q_SLOTS:
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     W::Timing timing;
     timing.livecq_min_gap_ms = 0;
     timing.livecq_every_ms = 0;
@@ -550,6 +568,91 @@ private Q_SLOTS:
     w.close ();
   }
 
+  // The columns: LiveCQ's own sked frequency, audio offset and dT, in the window's order; none of the
+  // distance, band, MHz and bearing columns of the other lists.
+  void the_columns_are_livecqs_own_values_in_order ()
+  {
+    LiveCQFakeServer livecq {reply ()};
+    livecq.set_call_body (own_reply ());
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
+    W::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    w.set_timing (timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
+    w.show ();
+    QTRY_COMPARE (got.count (), 1);
+    w.tick ();
+    auto * table = w.findChild<QTableView *> ();
+    auto const shown = [&w, table] {
+      QStringList names;
+      auto * header = table->horizontalHeader ();
+      for (int v = 0; v < header->count (); ++v)
+        {
+          auto const logical = header->logicalIndex (v);
+          if (!table->isColumnHidden (logical))
+            names << w.model ()->headerData (logical, Qt::Horizontal, Qt::DisplayRole).toString ();
+        }
+      return names;
+    };
+    // our call: the sender is ours, so its columns are not shown
+    QCOMPARE (shown (), (QStringList {"UTC", "Ago", "SkedFreq", "RxFreq", "dB", "dT", "Mode", "Spotter", "Rx Grid"}));
+    QCOMPARE (w.model ()->rowCount (), 1);
+    QCOMPARE (w.model ()->index (0, HeardByModel::SkedFreq).data ().toString (), QString {"144.120"});
+    QCOMPARE (w.model ()->index (0, HeardByModel::RxFreq).data ().toString (), QString {"478"});
+    QCOMPARE (w.model ()->index (0, HeardByModel::Dt).data ().toString (), QString {"2.50"});
+    w.set_only_my_call (false);
+    QCOMPARE (shown (), (QStringList {"UTC", "Ago", "SkedFreq", "RxFreq", "dB", "dT", "Call", "Grid", "Mode", "Spotter", "Rx Grid"}));
+    QCOMPARE (w.findChild<QCheckBox *> ("latest")->text (), QString {"Most Recent"});
+    w.close ();
+  }
+
+  // Most Recent: one row for each transmitting station, whoever heard it; unchecked, every spot again.
+  void most_recent_only_lists_one_spot_for_each_station ()
+  {
+    auto const everyone = ("[" + at ("VE3WY", "W9IP", 300) + "," + at ("VE3WY", "W9IP", 60) + ","
+                           + at ("K1ABC", "W9IP", 120) + "]").toLatin1 ();
+    auto const ours = ("[" + at ("K1ABC", "W9IP", 200) + "," + at ("K1ABC", "W9IP", 20) + ","
+                       + at ("K1ABC", "DK3RW", 100) + "]").toLatin1 ();
+    LiveCQFakeServer livecq {everyone};
+    livecq.set_call_body (ours);
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
+    W::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    w.set_timing (timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    QSignalSpy got {w.livecq (), &LiveCQSpots::spots};
+    auto * latest = w.findChild<QCheckBox *> ("latest");
+    QVERIFY (latest);
+    QVERIFY (!latest->isChecked ());                               // off by default
+    w.show ();
+    QTRY_COMPARE (got.count (), 1);
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 3);                         // our call: every spot
+    latest->setChecked (true);
+    QCOMPARE (w.model ()->rowCount (), 1);                         // our newest, whoever heard it
+    QCOMPARE (w.model ()->visible (0).receiver, QString {"W9IP"});
+    QVERIFY (w.status_text ().startsWith ("1 spot of K1ABC"));
+    latest->setChecked (false);
+    QCOMPARE (w.model ()->rowCount (), 3);
+
+    w.set_only_my_call (false);
+    QTRY_COMPARE (got.count (), 2);                                // every station's spots are added
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 6);                         // the spots of our call are among them
+    latest->setChecked (true);
+    QCOMPARE (w.model ()->rowCount (), 2);                         // one for each sender
+    QCOMPARE (w.model ()->visible (0).sender, QString {"K1ABC"});  // (its newest, of 20 s)
+    QCOMPARE (w.model ()->visible (1).sender, QString {"VE3WY"});  // once, the newest of 60 s
+    w.close ();
+  }
+
   // With no call, Only my call lists nothing: every station's spots held are not ours.
   void an_empty_call_lists_nothing_when_only_my_call_is_checked ()
   {
@@ -558,7 +661,7 @@ private Q_SLOTS:
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     W::Timing timing;
     timing.livecq_min_gap_ms = 0;
     w.set_timing (timing);
@@ -585,7 +688,7 @@ private Q_SLOTS:
     QVERIFY (ini.open ());
     QSettings settings {ini.fileName (), QSettings::IniFormat};
     auto ctx = context;
-    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of};
     W::Timing timing;
     timing.livecq_min_gap_ms = 0;
     w.set_timing (timing);

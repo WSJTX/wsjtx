@@ -86,9 +86,17 @@ private Q_SLOTS:
     QCOMPARE (w.model ()->rowCount (), 1);
     // columns: the ones an operator wants first, band, MHz and mode, then the bearing
     QStringList heads;
-    for (int c = 0; c < w.model ()->columnCount (); ++c)
+    for (int c = 0; c < HeardByModel::SkedFreq; ++c)
       heads << w.model ()->headerData (c, Qt::Horizontal, Qt::DisplayRole).toString ();
     QCOMPARE (heads, (QStringList {"UTC", "Ago", "Call", "Grid", "Heard by", "Rx grid", "dB", "km", "Band", "MHz", "Mode", "Brg", "Source"}));
+    // LiveCQ's own columns are for LiveCQView
+    for (auto c : {HeardByModel::SkedFreq, HeardByModel::RxFreq, HeardByModel::Dt})
+      QVERIFY (w.findChild<QTableView *> ()->isColumnHidden (c));
+    // and the user sees the others, as before (the call and grid are always ours)
+    QStringList listed;
+    for (int c = 0; c < HeardByModel::SkedFreq; ++c)
+      if (!w.findChild<QTableView *> ()->isColumnHidden (c)) listed << heads.at (c);
+    QCOMPARE (listed, (QStringList {"UTC", "Ago", "Heard by", "Rx grid", "dB", "km", "Band", "MHz", "Mode", "Brg", "Source"}));
     QCOMPARE (w.model ()->index (0, HeardByModel::Ago).data ().toString (), QString {"0m"});   // as "12m"
     ctx.call = "";
     w.tick ();

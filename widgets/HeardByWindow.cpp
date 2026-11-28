@@ -270,6 +270,9 @@ void HeardByWindow::apply_choices ()
   // who heard us is what the list is about: the call and grid are always ours
   table_->setColumnHidden (HeardByModel::Sender, true);
   table_->setColumnHidden (HeardByModel::SenderGrid, true);
+  // LiveCQ's own values are for LiveCQView
+  for (auto c : {HeardByModel::SkedFreq, HeardByModel::RxFreq, HeardByModel::Dt})
+    table_->setColumnHidden (c, true);
 }
 
 void HeardByWindow::ask_livecq (Context const& c)

@@ -5090,12 +5090,12 @@ void MainWindow::on_actionLiveCQView_triggered(bool checked)
   }
   if (!m_liveCQViewWindow) {
     auto context = [this] {
-      return LiveCQViewWindow::Context {m_config.my_callsign (), m_config.my_grid (), m_mode, nominalRxBand ()
+      return LiveCQViewWindow::Context {m_config.my_callsign (), m_mode, nominalRxBand ()
                                         , static_cast<quint64> (m_operatingFrequency.rx ())};
     };
     auto band_of = [this] (quint64 frequency) {return m_config.bands ()->find (frequency);};
     m_liveCQViewWindow.reset (new LiveCQViewWindow {m_settings, m_config.decoded_text_font (),
-                                                    context, band_of, distance_to_grid (), bearing_to_grid ()});
+                                                    context, band_of});
     m_liveCQViewWindow->set_user_agent (http_user_agent ().toUtf8 ());
     if (!m_liveCqShare) m_liveCqShare = new LiveCQSpotsShare {this};
     m_liveCQViewWindow->livecq ()->set_share (m_liveCqShare);
