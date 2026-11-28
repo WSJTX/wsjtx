@@ -28,6 +28,8 @@
 
 #include "commons.h"
 #include "Configuration.hpp"
+#include "DecodeContextBuilder.hpp"
+#include "DecodeOperatingContext.hpp"
 #include "MetaDataRegistry.hpp"
 #include "JttyReceiveLine.hpp"
 #include "Decoder/decodedtext.h"
@@ -213,6 +215,106 @@ private:
   }
 
 private slots:
+  void decodeSpanHighlightUsesVisiblePayload_data ()
+  {
+    QTest::addColumn<QString> ("mode");
+    QTest::addColumn<QString> ("header");
+    QTest::addColumn<QString> ("region");
+    QTest::addColumn<QString> ("token");
+    QTest::newRow ("digits-also-in-utc") << "JT65" << "0730 -10  0.3 1500 #  "
+                                         << "73" << "73";
+    QTest::newRow ("jt4-dxcc-crop") << "JT4" << "0730 -10  0.3 1500 $* "
+                                    << (QString {"W1AW K1ABC R-10"}.leftJustified (22, ' ') + " d4 ")
+                                    << "K1ABC";
+    QTest::newRow ("ft8-hidden-ap") << "FT8" << "073000 -10  0.3 1500 ~  "
+                                    << (QString {"W1AW <K1ABC> R-10"}.leftJustified (36, ' ') + "? a3")
+                                    << "K1ABC";
+  }
+
+  void decodeSpanHighlightUsesVisiblePayload ()
+  {
+    QFETCH (QString, mode);
+    QFETCH (QString, header);
+    QFETCH (QString, region);
+    QFETCH (QString, token);
+    DecodedText const decoded {header + region};
+    auto const context = DecodeRules::build_context (decoded, {});
+    auto line = decoded.string ();
+    if (mode == "JT4")
+      {
+        QVERIFY (line.trimmed ().endsWith ("d4"));
+        line = line.left (44) + line.mid (62, 2);
+        QVERIFY (!line.contains ("d4"));
+      }
+    if (mode == "FT8")
+      {
+        QVERIFY (decoded.isLowConfidence ());
+        line = decoded.withoutAnnotations ();
+        QVERIFY (!line.contains ('?') && !line.contains ("a3"));
+      }
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    QVERIFY (display.displayDecodedText (decoded.withDisplayString (line), "W9XYZ", mode,
+                                         mode == "JT4", logbook, "20m"));
+
+    auto const block = display.document ()->firstBlock ();
+    auto const formatAt = [&] (int offset) {
+      QTextCursor cursor {block};
+      cursor.setPosition (block.position () + offset + 1);
+      return cursor.charFormat ();
+    };
+    QCOMPARE (block.text ().mid (1, 2), QString {"73"});
+    auto const firstUtcFormat = formatAt (1);
+    auto const secondUtcFormat = formatAt (2);
+    DecodeRules::HighlightingRule rule;
+    rule.id_ = "payload-token";
+    rule.pattern_ = token;
+    auto const evaluation = DecodeRules::RuleSet {{rule}}.evaluate (context);
+    auto const highlighting = DecodeRules::apply_highlighting ({rule}, evaluation);
+    QCOMPARE (highlighting.matches_.size (), 1);
+    display.highlight_decoded_matches (context.message_, highlighting.matches_);
+
+    QCOMPARE (formatAt (1), firstUtcFormat);
+    QCOMPARE (formatAt (2), secondUtcFormat);
+    auto const start = header.size () + region.indexOf (token);
+    QCOMPARE (block.text ().mid (start, token.size ()), token);
+    for (int i = 0; i < token.size (); ++i)
+      QCOMPARE (formatAt (start + i).background (), QBrush {Theme::textColors (Theme::Text::Match).background});
+  }
+
+  void decodeSpanHighlightRejectsMismatchedPayload ()
+  {
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    auto const formatAt = [&] (QTextBlock const& block, int offset) {
+      QTextCursor cursor {block};
+      cursor.setPosition (block.position () + offset + 1);
+      return cursor.charFormat ();
+    };
+
+    DecodedText const decoded {"073000 -10  0.3 1500 ~  CQ K1ABC FN42"};
+    QVERIFY (display.displayDecodedText (decoded, "W9XYZ", "FT8", false, logbook, "20m"));
+    auto const block = display.document ()->lastBlock ();
+    auto const callStart = block.text ().indexOf ("K1ABC");
+    auto const before = formatAt (block, callStart);
+    display.highlight_decoded_matches ("CQ K1ABC EM12", {{3, 5, HighlightingRules::Color::Orange}});
+    for (int i = 0; i < 5; ++i)
+      QCOMPARE (formatAt (block, callStart + i), before);
+
+    DecodedText const trailingBracket {"073000 -10  0.3 1500 ~  QRZ DX <W1AW>"};
+    QVERIFY (display.displayDecodedText (trailingBracket, "W9XYZ", "FT8", false, logbook, "20m"));
+    auto const bracketBlock = display.document ()->lastBlock ();
+    auto const bracketCallStart = bracketBlock.text ().indexOf ("W1AW");
+    display.highlight_decoded_matches ("QRZ DX W1AW", {{7, 4, HighlightingRules::Color::Orange}});
+    for (int i = 0; i < 4; ++i)
+      QCOMPARE (formatAt (bracketBlock, bracketCallStart + i).background (),
+                QBrush {Theme::textColors (Theme::Text::Match).background});
+  }
+
   void decodeSpanHighlightSurvivesBlockTrimming_data ()
   {
     QTest::addColumn<bool> ("fromTop");

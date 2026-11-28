@@ -114,6 +114,8 @@ private:
   int live_scroll_position_;
   QTextCursor last_insert_cursor_;
   QTextCursor last_decoded_cursor_;
+  int last_decoded_payload_start_ {};
+  int last_decoded_payload_end_ {};
 };
 
 #endif // DISPLAYTEXT_H

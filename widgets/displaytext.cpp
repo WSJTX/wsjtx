@@ -731,6 +731,8 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
       message.chop (annotations.suffix.size ());
       message = message.trimmed ();
     }
+  auto const payload_start = decodedText.payloadOffset ();
+  auto const payload_end = std::min (message.size (), payload_start + decodedText.payload ().size ());
   if (CQcall || (is_73 && m_config->highlight_73()) || (mode == "FT4" && m_config->highlight_73() && m_config->NCCC_Sprint()
       && (SpecOp::NA_VHF == m_config->special_op_id()) && fields.exchange == "R"))
     {
@@ -841,8 +843,12 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
     }
   }
 
-  insertStyledText (message.trimmed (), DecodeHighlightingModel::presentation (colors), decodedText.call (), dxCall);
+  message = message.trimmed ();
+  insertStyledText (message, DecodeHighlightingModel::presentation (colors), decodedText.call (), dxCall);
   last_decoded_cursor_ = last_insert_cursor_;
+  last_decoded_payload_start_ = payload_start;
+  auto const appendage = message.indexOf (QChar::Nbsp);
+  last_decoded_payload_end_ = std::min (payload_end, appendage >= 0 ? appendage : message.size ());
   return true;
 }
 
@@ -1140,47 +1146,25 @@ void DisplayText::highlight_decoded_matches (QString const& message,
   if (!block.isValid ()) return;
 
   auto const displayed = block.text ();
+  auto index = last_decoded_payload_start_;
+  auto const end = std::min (last_decoded_payload_end_, displayed.size ());
+  // The logic message can omit the contest acknowledgement shown in the pane.
+  if (!message.startsWith ("TU; ") && displayed.midRef (index, 4) == "TU; ")
+    {
+      index += 4;
+      while (index < end && displayed.at (index).isSpace ()) ++index;
+    }
   QVector<int> message_positions;
-  auto message_start = displayed.indexOf (message);
-  if (message_start >= 0)
+  for (; index < end && message_positions.size () < message.size (); ++index)
     {
-      message_positions.reserve (message.size ());
-      for (auto index = 0; index < message.size (); ++index) message_positions << message_start + index;
+      auto const ch = displayed.at (index);
+      if (ch == message.at (message_positions.size ())) message_positions << index;
+      else if (ch != '<' && ch != '>') return;
     }
-  else
-    {
-      for (auto candidate_start = 0; candidate_start < displayed.size (); ++candidate_start)
-        {
-          QVector<int> positions;
-          auto display_index = candidate_start;
-          auto message_index = 0;
-          while (display_index < displayed.size () && message_index < message.size ())
-            {
-              if (displayed.at (display_index) == message.at (message_index))
-                {
-                  positions << display_index;
-                  ++display_index;
-                  ++message_index;
-                }
-              else if (displayed.at (display_index) == QChar {'<'} || displayed.at (display_index) == QChar {'>'})
-                {
-                  ++display_index;
-                }
-              else break;
-            }
-          if (message_index == message.size ())
-            {
-              message_start = candidate_start;
-              message_positions = positions;
-              break;
-            }
-        }
-    }
-  if (message_start < 0 || message_positions.size () != message.size ()) return;
   auto const block_start = block.position ();
   for (auto const& match : matches)
     {
-      if (match.start_ < 0 || match.length_ <= 0 || match.start_ + match.length_ > message.size ()) continue;
+      if (match.start_ < 0 || match.length_ <= 0 || match.start_ > message_positions.size () - match.length_) continue;
 
       auto const start = message_positions.at (match.start_);
       auto const end = message_positions.at (match.start_ + match.length_ - 1) + 1;

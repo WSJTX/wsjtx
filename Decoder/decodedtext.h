@@ -69,6 +69,7 @@ public:
   QString clean_string() const { return clean_string_; };
   QString message() const { return message_; };
   QString const& payload() const { return payload_; }
+  int payloadOffset() const { return payload_offset_; }
   QStringList const& payloadWords() const { return fields_.payloadWords; }
   DecodedMessageFields const& fields() const { return fields_; }
   bool hasValidHeader() const { return valid_header_; }
