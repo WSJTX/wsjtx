@@ -2,6 +2,7 @@
 #define LIVE_CQ_VIEW_WINDOW_HPP__
 
 #include <functional>
+#include <optional>
 #include <QDate>
 #include <QElapsedTimer>
 #include <QSet>
@@ -32,7 +33,8 @@ class WantedDaysControl;
 // already worked on the band, according to the log and history files, on the
 // days chosen with its "On days" box, if that box is checked (the box and the days are
 // Active Stations' own: a change in either window is made in the other).
-// "Most Recent" lists the newest spot of each transmitting station.
+// "Most Recent" lists the newest spot of each transmitting station.  With "Only my call"
+// unchecked a click on a row selects its station (station_clicked).
 // LiveCQ is asked once a minute, only while the window is shown and the main
 // window is at 50 MHz or higher (it has no spots below). A changed call, and showing the
 // window again, ask at once; a changed band or "Only my call" asks once livecq_min_gap_ms has
@@ -61,6 +63,31 @@ public:
   };
   using ContextProvider = std::function<Context ()>;
 
+  // The station of a row that was clicked: what is needed to call it.
+  struct Selection
+  {
+    QString call;
+    QString grid;
+    QString mode;               // as LiveCQ names it: "Q65-60B", "JT65B"
+    QString sked;               // LiveCQ's skedfreq (MHz), as it gives it
+    qint64 when {0};            // epoch seconds; a spot is dated at the start of its period
+  };
+
+  // What calling the station means for the main window.
+  struct StationPlan
+  {
+    QString mode;               // "Q65" or "JT65"
+    int period {60};            // seconds
+    int submode {0};            // 0 for A
+    bool tx_first {false};      // we transmit in the first (even) period: the opposite of the station's
+    quint64 sked_hz {0};
+  };
+
+  // Nothing is planned for a station with no call, our own call (my_call), no usable sked frequency,
+  // or a mode that is not Q65 or JT65.  A Q65 mode with no period ("Q65B") has 30 s if
+  // current_period is 30, else 60 s.
+  static std::optional<StationPlan> plan (Selection const&, int current_period = 60, QString const& my_call = {});
+
   LiveCQViewWindow (QSettings *, QFont const&, ContextProvider,
                     HeardByModel::BandOf, QWidget * parent = nullptr);
 
@@ -76,6 +103,9 @@ public:
   void set_wanted_days (bool on, QSet<QDate> const&);
   // "On days" or the chosen days were changed here.
   Q_SIGNAL void wanted_days_changed (bool on, QSet<QDate> const& days);
+  // A row was clicked (left button), with Only my call unchecked: the rows are then the stations that
+  // call CQ or QRZ.  With Only my call checked a click does nothing: the rows are our own spots.
+  Q_SIGNAL void station_clicked (Selection const&);
   void set_user_agent (QByteArray const& agent) {livecq_.set_user_agent (agent);}
 
   // the boxes' choices, and for tests

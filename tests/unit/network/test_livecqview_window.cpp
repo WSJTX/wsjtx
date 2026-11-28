@@ -21,6 +21,7 @@
 #include "livecq_fake_server.hpp"
 
 Q_DECLARE_METATYPE (QList<HeardByReport>)
+Q_DECLARE_METATYPE (LiveCQViewWindow::Selection)
 
 namespace
 {
@@ -71,6 +72,7 @@ private Q_SLOTS:
   {
     qRegisterMetaType<QList<HeardByReport>> ();
     qRegisterMetaType<QSet<QDate>> ("QSet<QDate>");
+    qRegisterMetaType<LiveCQViewWindow::Selection> ("Selection");     // as the signal names it
   }
 
   // Only what is on the band in use is kept; the list starts again on another band.
@@ -783,6 +785,121 @@ private Q_SLOTS:
               (QStringList {"2026-11-28", "2026-11-29"}));
     settings.setValue ("ActiveStations/WantedDayList", QStringList {"2026-11-28", "not a day"});
     QCOMPARE (WantedDaysControl::load (&settings, "ActiveStations").days, (QSet<QDate> {QDate {2026, 11, 28}}));
+  }
+
+  // What calling a row's station means: the mode and submode, the period, which period is ours (the
+  // opposite of the station's) and the sked frequency.
+  void the_plan_for_a_station_follows_its_spot ()
+  {
+    qint64 const even = 1795011000 - 1795011000 % 120;               // a minute that starts a pair of periods
+    auto const plan = [] (QString const& mode, QString const& sked, qint64 when, int period = 60) {
+      return W::plan ({"VE3WY", "FN04", mode, sked, when}, period, "K1ABC");
+    };
+    auto p = plan ("Q65-60B", "144.120", even);
+    QVERIFY (p);
+    QCOMPARE (p->mode, QString {"Q65"});
+    QCOMPARE (p->period, 60);
+    QCOMPARE (p->submode, 1);
+    QVERIFY (!p->tx_first);                                           // it started in the even period: we use the odd
+    QCOMPARE (p->sked_hz, quint64 {144120000});
+    p = plan ("Q65-60B", "144.120", even + 60);
+    QVERIFY (p);
+    QVERIFY (p->tx_first);
+    for (auto const& letter : {"A", "B", "C", "D", "E", "F"})          // every Q65 submode
+      {
+        p = plan (QString {"Q65-60"} + letter, "144.120", even);
+        QVERIFY (p);
+        QCOMPARE (p->submode, QString {letter}.at (0).unicode () - 'A');
+      }
+    p = plan ("Q65-30C", "1296.070", even);
+    QVERIFY (p);
+    QCOMPARE (p->period, 30);
+    QCOMPARE (p->submode, 2);
+    QVERIFY (!p->tx_first);
+    QCOMPARE (p->sked_hz, quint64 {1296070000});
+    p = plan ("Q65-30C", "1296.070", even + 60);
+    QVERIFY (p);
+    QVERIFY (!p->tx_first);
+    p = plan ("Q65-30C", "1296.070", even + 30);
+    QVERIFY (p);
+    QVERIFY (p->tx_first);
+    for (auto const& letter : {"A", "B", "C"})                         // every JT65 submode, whatever the main window's period
+      {
+        p = plan (QString {"JT65"} + letter, "144.120", even + 60, 30);
+        QVERIFY (p);
+        QCOMPARE (p->mode, QString {"JT65"});
+        QCOMPARE (p->period, 60);
+        QCOMPARE (p->submode, QString {letter}.at (0).unicode () - 'A');
+        QVERIFY (p->tx_first);
+      }
+    p = plan ("JT65", "144.120", even);
+    QVERIFY (p);
+    QCOMPARE (p->submode, 0);
+    p = plan ("Q65A", "144.120", even, 30);                           // no period named: the main window's
+    QVERIFY (p);
+    QCOMPARE (p->period, 30);
+    p = plan ("Q65A", "144.120", even, 15);
+    QVERIFY (p);
+    QCOMPARE (p->period, 60);
+    QVERIFY (!plan ("Q65-60B", "x", even));                           // no frequency to go to
+    QVERIFY (!plan ("Q65-60B", "", even));
+    QVERIFY (!plan ("Q65-60B", "0", even));
+    QVERIFY (!plan ("FT8", "144.120", even));                         // not a mode to switch to
+    QVERIFY (!W::plan ({"", "FN04", "Q65-60B", "144.120", even}, 60, "K1ABC"));         // no station
+    QVERIFY (!W::plan ({"k1abc", "FN42", "Q65-60B", "144.120", even}, 60, "K1ABC"));    // our own call
+    QVERIFY (W::plan ({"k1abc", "FN42", "Q65-60B", "144.120", even}));                  // (no call of ours given)
+  }
+
+  // A left click on a row hands its station on, with Only my call unchecked; with it checked the rows
+  // are our own spots and nothing is selected.
+  void clicking_a_row_selects_its_station ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
+    w.set_only_my_call (false);
+    w.tick ();                                                     // the band in use
+    auto const when = QDateTime::currentSecsSinceEpoch () - 100;
+    auto const add = [&w, when] (QString const& sender, QString const& grid) {
+      HeardByReport r;
+      r.sender = sender;
+      r.sender_grid = grid;
+      r.receiver = "W9IP";
+      r.mode = "Q65-60B";
+      r.frequency = 144120478;
+      r.when = when;
+      r.sked = "144.120";
+      r.source = HeardByReport::Source::LiveCq;
+      r.id = HeardByReport::id_of (r.receiver, r.when, r.frequency, r.sender);
+      QVERIFY (w.model ()->add_report (r));
+    };
+    add ("VE3WY", "FN04");
+    add ("K1ABC", "FN42");
+    w.model ()->refresh ();
+    QCOMPARE (w.model ()->rowCount (), 2);
+    auto * table = w.findChild<QTableView *> ();
+    QVERIFY (table);
+    QSignalSpy clicked {&w, &W::station_clicked};
+    int ve3wy = 0;
+    for (int i = 0; i < w.model ()->rowCount (); ++i)
+      if (w.model ()->visible (i).sender == "VE3WY") ve3wy = i;
+    Q_EMIT table->clicked (w.model ()->index (ve3wy, 0));
+    QCOMPARE (clicked.count (), 1);
+    auto const selected = clicked.at (0).at (0).value<W::Selection> ();
+    QCOMPARE (selected.call, QString {"VE3WY"});
+    QCOMPARE (selected.grid, QString {"FN04"});
+    QCOMPARE (selected.mode, QString {"Q65-60B"});
+    QCOMPARE (selected.sked, QString {"144.120"});
+    QCOMPARE (selected.when, when);
+    Q_EMIT table->clicked (QModelIndex {});                       // not a row
+    QCOMPARE (clicked.count (), 1);
+
+    w.set_only_my_call (true);                                    // our own spots: nothing to call
+    w.model ()->refresh ();
+    QVERIFY (w.model ()->rowCount () >= 1);
+    Q_EMIT table->clicked (w.model ()->index (0, 0));
+    QCOMPARE (clicked.count (), 1);
   }
 
   // With no call, Only my call lists nothing: every station's spots held are not ours.

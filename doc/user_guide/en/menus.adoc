@@ -210,6 +210,19 @@ sender, not that you can, and calling a station you have not copied
 and *Rx* so that you receive on the spot's frequency, enter the call as
 *DX Call* and listen for it with AP decoding enabled.
 
+With *Only my call* unchecked, left-clicking a row does most of these
+steps for you, as a single click on a station in the _QMAP_ view of *Active
+Stations* does. The call becomes the *DX Call* and the grid the *DX Grid*, the sked
+frequency of the row is requested, the mode (Q65 or JT65), the submode and, for
+Q65, the period are set to those of the row, *Tx even/1st* is set to the period
+opposite to the one the station used, and the first Tx message (Tx1) is
+selected. The report already set is used. *Enable Tx* is not turned on, and is
+turned off if it was on, so that you can listen first. A click does nothing for
+a row without a sked frequency, for a row in another mode, for your own call,
+while a special operating activity (*Settings | Advanced*) is selected, and,
+when it would change the mode, while transmitting or while the mode cannot be
+changed.
+
 .SWL Mode
 
 *SWL Mode* reduces the main window to show just the menus, decodes

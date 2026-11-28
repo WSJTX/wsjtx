@@ -64,6 +64,8 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   model_.set_keep_seconds (3600);                // LiveCQ is asked for the last hour: nothing older is held
   table_->setModel (&model_);
   table_->setSelectionMode (QAbstractItemView::NoSelection);
+  table_->setToolTip (tr ("With \"Only my call\" unchecked, click a row to select its station: its call and grid, "
+                          "sked frequency, mode and period.  Tx is not enabled."));
   table_->setEditTriggers (QAbstractItemView::NoEditTriggers);
   table_->setShowGrid (false);
   table_->verticalHeader ()->hide ();
@@ -151,6 +153,11 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   connect (my_call_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_my_call);
   connect (wanted_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_wanted);
   connect (latest_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_latest_only);
+  connect (table_, &QTableView::clicked, this, [this] (QModelIndex const& index) {
+      if (only_my_call_ || !index.isValid () || index.row () >= model_.rowCount ()) return;
+      auto const& row = model_.visible (index.row ());
+      Q_EMIT station_clicked ({row.sender, row.sender_grid, row.mode, row.sked, row.when});
+    });
   connect (days_box_, &WantedDaysControl::changed, this, [this] {
       if (wanted_applied_) model_.refresh ();        // the calls wanted are those not worked on the days
       update_status ();
@@ -210,6 +217,40 @@ void LiveCQViewWindow::set_wanted (HeardByModel::Wanted wanted)
   wanted_applied_ = !only_my_call_ && only_wanted_;
   model_.set_only_wanted (wanted_applied_ ? wanted_ : HeardByModel::Wanted {});
   apply_choices ();
+}
+
+std::optional<LiveCQViewWindow::StationPlan> LiveCQViewWindow::plan (Selection const& selection, int current_period,
+                                                                      QString const& my_call)
+{
+  static QRegularExpression const q65 {R"(^Q65(?:-(30|60))?([A-F])$)"};
+  static QRegularExpression const jt65 {R"(^JT65([A-C])?$)"};
+  if (selection.call.trimmed ().isEmpty ()
+      || 0 == selection.call.trimmed ().compare (my_call.trimmed (), Qt::CaseInsensitive)) return std::nullopt;
+  auto const mode = selection.mode.trimmed ().toUpper ();
+  StationPlan result;
+  if (auto const m = q65.match (mode); m.hasMatch ())
+    {
+      result.mode = "Q65";
+      result.period = m.captured (1).isEmpty () ? (30 == current_period ? 30 : 60) : m.captured (1).toInt ();
+      result.submode = m.captured (2).at (0).unicode () - 'A';
+    }
+  else if (auto const m = jt65.match (mode); m.hasMatch ())
+    {
+      result.mode = "JT65";
+      result.period = 60;
+      result.submode = m.captured (1).isEmpty () ? 0 : m.captured (1).at (0).unicode () - 'A';
+    }
+  else
+    {
+      return std::nullopt;
+    }
+  // the station transmits in the even period when its spot starts at a multiple of two periods
+  result.tx_first = 0 != selection.when % (2 * result.period);
+  bool ok = false;
+  auto const mhz = selection.sked.trimmed ().toDouble (&ok);
+  if (!ok || mhz <= 0) return std::nullopt;                      // no frequency to go to
+  result.sked_hz = static_cast<quint64> (qRound64 (mhz * 1e6));
+  return result;
 }
 
 QSet<QDate> LiveCQViewWindow::wanted_days () const

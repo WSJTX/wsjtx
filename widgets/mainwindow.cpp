@@ -5113,6 +5113,7 @@ void MainWindow::on_actionLiveCQView_triggered(bool checked)
         : WantedDaysControl::load (m_settings, "ActiveStations");
       m_liveCQViewWindow->set_wanted_days (shared.on, shared.days);
     }
+    connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::station_clicked, this, &MainWindow::liveCQStationClicked);
     connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::wanted_days_changed, this,
              [this] (bool on, QSet<QDate> const& days) {
       if (m_ActiveStationsWidget) {
@@ -7237,6 +7238,51 @@ void MainWindow::qmapCallSandP(QMapDecodeRecord const& record, bool doubleClick)
     ui->autoButton->click();
   }
   if(completedClickPolicy.restartTransmission) m_restart=true;
+}
+
+// A click on a station of LiveCQView: as a single click on the QMAP list of Active Stations selects
+// its station (DX call and grid, the sked frequency, the submode and period, the Tx period opposite
+// to the station's, Tx1), except that the mode may be switched, and the report already set is kept
+// (the row's dB is the spotter's).  A change of mode is refused while the Mode menu is.
+void MainWindow::liveCQStationClicked (LiveCQViewWindow::Selection const& selection)
+{
+  m_specOp = m_config.special_op_id ();
+  if (SpecOp::NONE != m_specOp || !LiveCQ::isValidCallsign (selection.call)) return;
+  auto const plan = LiveCQViewWindow::plan (selection, m_TRperiod, m_config.my_callsign ());
+  if (!plan) return;
+  bool const mode_change = m_modeEntries.active () || plan->mode != m_mode;
+  if (mode_change && !ui->menuMode->isEnabled ()) {
+    showStatusMessage (tr ("The mode cannot be changed now (transmitting, or the mode is locked)"));
+    return;
+  }
+  auto const call = selection.call;
+  auto grid = selection.grid;
+  if (grid.isEmpty ()) grid = m_EMECall.value (call).grid4;       // as the QMAP click does
+  auto const apply = [this, call, grid, plan = *plan] {
+    auto const frequency_changed = requestNominalFrequencyChange (plan.sked_hz, FrequencyRequestOrigin::User);
+    // the report is the one already set: the row's dB is how the spotter heard the station
+    applyQ65StationSelection ({call, grid, QString {"%1%2"}.arg (plan.period).arg (QChar ('A' + plan.submode)),
+                               QString::number (ui->rptSpinBox->value ()), plan.tx_first});
+    if (frequency_changed) {
+      // setXIT does nothing while a mode is being set up
+      if (m_modeSetupActive) {
+        QTimer::singleShot (0, this, [this] {setXIT (ui->TxFreqSpinBox->value ());});
+      } else {
+        setXIT (ui->TxFreqSpinBox->value ());
+      }
+    }
+    auto const policy = qmapClickPolicy (false, frequency_changed, ui->autoButton->isChecked (), m_transmitting);
+    if (policy.disableAutoTx && ui->autoButton->isChecked ()) {
+      ui->autoButton->click ();                     // never carry a transmission over to another station
+    }
+    if (policy.restartTransmission) m_restart = true;
+  };
+  if (mode_change) {
+    // the dial is left where it is by the mode change: the sked frequency is requested after it
+    requestModeChange ({plan->mode, ModeEntry::RetunePolicy::Preserve, {}, true, true}, apply);
+  } else {
+    apply ();
+  }
 }
 
 void MainWindow::activeWorked(QString call, QString band)

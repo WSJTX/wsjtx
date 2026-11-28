@@ -814,6 +814,7 @@ private:
 
   void applyExperimentalFT8Filter(const DecodedText& dt, bool& filtered);
   void applyQ65StationSelection (Q65StationSelection const& selection);
+  void liveCQStationClicked (LiveCQViewWindow::Selection const&);
   void processFoxSignals(const DecodedText& dt);
   void processSFoxVerification(const DecodedText& dt, bool& filtered);
   DecodedMessageReaction::ReactionDisposition processWaitReplyCall(
