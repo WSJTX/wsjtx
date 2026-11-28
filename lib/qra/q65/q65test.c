@@ -424,7 +424,7 @@ void wer_test_thread_ff(wer_test_ds *pdata)
 
 
 	nBinsPerTone   = 1<<submode;
-	nBinsPerSymbol = nM*(2+nBinsPerTone); 
+	nBinsPerSymbol = nM*nBinsPerTone + 2*Q65_GUARD_BINS;
 	nSamples = nN*nBinsPerSymbol;
 
 	// sets the AP mask to be used for this simulation
@@ -478,8 +478,8 @@ void wer_test_thread_ff(wer_test_ds *pdata)
 		// Just place the tones in the appropriate central bins
 		// ot the received signal
 		for (k=0;k<nN;k++) {
-			rp[k*nBinsPerSymbol+y[k]*nBinsPerTone+nM]+=A*chp[k];
-			rq[k*nBinsPerSymbol+y[k]*nBinsPerTone+nM]+=A*chq[k];
+			rp[k*nBinsPerSymbol+y[k]*nBinsPerTone+Q65_GUARD_BINS]+=A*chp[k];
+			rq[k*nBinsPerSymbol+y[k]*nBinsPerTone+Q65_GUARD_BINS]+=A*chq[k];
 			}
 
 		// compute the received energies

@@ -86,7 +86,7 @@ static void check_wide_fading_extension (void)
 {
   q65_codec_ds codec;
   const int submode = 5; // Q65F (32 bins/tone)
-  const int bins_per_symbol = 64 * (2 + (1 << submode));
+  const int bins_per_symbol = 64 * (1 << submode) + 2 * Q65_GUARD_BINS;
   const int total_bins = 63 * bins_per_symbol;
   float * energies = malloc ((size_t) total_bins * sizeof *energies);
   float intrinsics[63 * 64];
@@ -124,6 +124,8 @@ static void check_wide_fading_extension (void)
       require (q65_intrinsics_fastfading (&codec, intrinsics, energies,
                                           submode, 400.0f, model) > 0,
                "wide analytical intrinsics failed at B90Ts=400");
+      require (codec.nWeights == Q65_FASTFADING_MAXWEIGTHS,
+               "wide analytical intrinsics did not utilize full guard-band window");
       float w_center_400 = codec.ffWeight[codec.nWeights - 1];
       float ratio_140 = w_center_ana / w_edge_ana;
       float ratio_400 = w_center_400 / codec.ffWeight[0];

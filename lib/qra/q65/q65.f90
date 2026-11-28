@@ -8,6 +8,7 @@ module q65
   use q65_codec, only: q65_enc,q65_intrinsics_ff,q65_dec,q65_dec_fullaplist
 
   integer, parameter :: NSTEP=8
+  integer, parameter :: Q65_GUARD_BINS=128
   real, parameter :: PLOG_MIN=-242.0
   integer, parameter :: isync(22) = [1,9,12,13,15,22,23,26,27,33,35, &
        38,46,50,55,60,62,66,69,74,76,85]
@@ -348,7 +349,7 @@ subroutine q65_dec0(iavg,iwave,ntrperiod,nfqso,ntol,lclearave,  &
   use packjt77
   use timer_module, only: timer
 
-  parameter (LN=2176*63)           !LN=LL*NN; LL=64*(mode_q65+2), NN=63
+  ! LL = 64*mode_q65 + 2*Q65_GUARD_BINS, NN = 63
   integer*2 iwave(0:12000*ntrperiod-1)   !Raw data
   integer dat4(13)
   character*37 decoded
@@ -368,7 +369,7 @@ subroutine q65_dec0(iavg,iwave,ntrperiod,nfqso,ntol,lclearave,  &
   idec=-1
   snr1=0.
   dat4=0
-  LL=64*(2+mode_q65)
+  LL=64*mode_q65 + 2*Q65_GUARD_BINS
   nfft=nsps
   df=12000.0/nfft                        !Freq resolution = baud
   istep=nsps/NSTEP
@@ -386,7 +387,9 @@ subroutine q65_dec0(iavg,iwave,ntrperiod,nfqso,ntol,lclearave,  &
   if(allocated(q65_work%symbol_energies)) then
      if(size(q65_work%symbol_energies,1)/=LL) deallocate(q65_work%symbol_energies)
   endif
-  if(.not.allocated(q65_work%symbol_energies)) allocate(q65_work%symbol_energies(-64:LL-65,63))
+  if(.not.allocated(q65_work%symbol_energies)) then
+     allocate(q65_work%symbol_energies(-Q65_GUARD_BINS:LL-Q65_GUARD_BINS-1,63))
+  endif
   if(allocated(q65_work%correlation)) then
      if(size(q65_work%correlation)/=2*ia2+1) deallocate(q65_work%correlation)
   endif
@@ -665,7 +668,7 @@ subroutine q65_dec_q3(s1,iz,jz,s3,LL,ipk,jpk,snr2,dat4,idec,decoded)
   character*37 decoded
   integer dat4(13)
   real s1(iz,jz)
-  real s3(-64:LL-65,63)
+  real s3(-Q65_GUARD_BINS:LL-Q65_GUARD_BINS-1,63)
 
   call q65_s1_to_s3(s1,iz,jz,ipk,jpk,LL,mode_q65,sync,s3)
 
@@ -699,7 +702,7 @@ subroutine q65_dec_q012(s3,LL,snr2,dat4,idec,decoded)
   character*37 decoded
   character*78 c78
   integer dat4(13)
-  real s3(-64:LL-65,63)
+  real s3(-Q65_GUARD_BINS:LL-Q65_GUARD_BINS-1,63)
   logical lapcqonly
 
   nsubmode=0
@@ -961,7 +964,7 @@ subroutine q65_dec1(s3,nsubmode,b90ts,esnodb,irc,dat4,decoded)
 ! Attmpt a full-AP list decode.
 
   use packjt77
-  real s3(64*(2+2**nsubmode),63)
+  real s3(64*(2**nsubmode)+2*Q65_GUARD_BINS,63)
   real s3prob(0:63,63)                   !Symbol-value probabilities
   integer dat4(13)
   character c77*77,decoded*37
@@ -995,7 +998,7 @@ subroutine q65_dec2(s3,nsubmode,b90ts,esnodb,irc,dat4,decoded)
 ! Attempt a q0, q1, or q2 decode using spcified AP information.
 
   use packjt77
-  real s3(64*(2+2**nsubmode),63)
+  real s3(64*(2**nsubmode)+2*Q65_GUARD_BINS,63)
   real s3prob(0:63,63)                   !Symbol-value probabilities
   integer dat4(13)
   character c77*77,decoded*37
@@ -1025,12 +1028,16 @@ subroutine q65_s1_to_s3(s1,iz,jz,ipk,jpk,LL,mode_q65,sync,s3)
 ! Copy synchronized symbol energies from s1 (or s1a) into s3.
 
   real s1(iz,jz)
-  real s3(-64:LL-65,63)
+  real s3(-Q65_GUARD_BINS:LL-Q65_GUARD_BINS-1,63)
   real sync(85)                          !sync vector
-  
-  i1=i0+ipk-64 + mode_q65
+
+  i1=i0+ipk-Q65_GUARD_BINS + mode_q65
   i2=i1+LL-1
-  if(i1.ge.1 .and. i2.le.iz) then
+  ia_s1=max(1,i1)
+  ib_s1=min(iz,i2)
+  if(ia_s1.le.ib_s1) then
+     ka=ia_s1 - i1 - Q65_GUARD_BINS
+     kb=ib_s1 - i1 - Q65_GUARD_BINS
      j=j0+jpk-7
      n=0
      do k=1,85
@@ -1039,7 +1046,14 @@ subroutine q65_s1_to_s3(s1,iz,jz,ipk,jpk,LL,mode_q65,sync,s3)
            cycle
         endif
         n=n+1
-        if(j.ge.1 .and. j.le.jz) s3(-64:LL-65,n)=s1(i1:i2,j)
+        if(j.ge.1 .and. j.le.jz) then
+           s3(ka:kb,n)=s1(ia_s1:ib_s1,j)
+           if(ia_s1.gt.i1 .or. ib_s1.lt.i2) then
+              sbase=sum(s1(ia_s1:ib_s1,j))/real(ib_s1-ia_s1+1)
+              if(ka.gt.-Q65_GUARD_BINS) s3(-Q65_GUARD_BINS:ka-1,n)=sbase
+              if(kb.lt.LL-Q65_GUARD_BINS-1) s3(kb+1:LL-Q65_GUARD_BINS-1,n)=sbase
+           endif
+        endif
      enddo
   endif
   call q65_bzap(s3,LL)                   !Zap birdies
@@ -1100,23 +1114,25 @@ end subroutine q65_sync_curve
 subroutine q65_bzap(s3,LL)
 
   parameter (NBZAP=15)
-  real s3(-64:LL-65,63)
+  real s3(-Q65_GUARD_BINS:LL-Q65_GUARD_BINS-1,63)
   integer ipk1(1)
   integer, pointer :: hist(:)
 
   if(allocated(q65_work%birdie_histogram)) then
      if(size(q65_work%birdie_histogram)<LL) deallocate(q65_work%birdie_histogram)
   endif
-  if(.not.allocated(q65_work%birdie_histogram)) allocate(q65_work%birdie_histogram(-64:LL-65))
-  hist(-64:)=>q65_work%birdie_histogram(-64:LL-65)
+  if(.not.allocated(q65_work%birdie_histogram)) then
+     allocate(q65_work%birdie_histogram(-Q65_GUARD_BINS:LL-Q65_GUARD_BINS-1))
+  endif
+  hist(-Q65_GUARD_BINS:)=>q65_work%birdie_histogram(-Q65_GUARD_BINS:LL-Q65_GUARD_BINS-1)
   hist=0
   do j=1,63
      ipk1=maxloc(s3(:,j))
-     i=ipk1(1) - 65
+     i=ipk1(1) - Q65_GUARD_BINS - 1
      hist(i)=hist(i)+1
   enddo
   if(maxval(hist).gt.NBZAP) then
-     do i=-64,LL-65
+     do i=-Q65_GUARD_BINS,LL-Q65_GUARD_BINS-1
         if(hist(i).gt.NBZAP) s3(i,1:63)=1.0
      enddo
   endif

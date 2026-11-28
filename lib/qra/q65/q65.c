@@ -403,7 +403,7 @@ int q65_intrinsics_fastfading(q65_codec_ds *pCodec,
 	nN = q65_get_codeword_length(pCodec);
 	nBinsPerTone   = 1<<submode;
 
-	nBinsPerSymbol = nM*(2+nBinsPerTone);
+	nBinsPerSymbol = nM*nBinsPerTone + 2*Q65_GUARD_BINS;
 	nBinsPerCodeword = nN*nBinsPerSymbol;
 
 	// In the fast fading case , the intrinsic probabilities can be computed only
@@ -460,7 +460,7 @@ int q65_intrinsics_fastfading(q65_codec_ds *pCodec,
 		}
 
 	// Compute now the instrinsics as indicated above
-	pCurSym = pInputEnergies + nM;	// point to the central bin of the the first symbol tone
+	pCurSym = pInputEnergies + Q65_GUARD_BINS;	// point to the central bin of the first symbol tone
 	pCurIx  = pIntrinsics;			// point to the first intrinsic
 
 	hhsz  = hlen-1;		// number of symmetric taps
@@ -519,7 +519,7 @@ int q65_esnodb_fastfading(
 	// Estimate the Es/No ratio of the decoded codeword
 
 	int n,j;
-	int nN, nM, nBinsPerSymbol, nBinsPerTone, nWeights, nTotWeights;
+	int nN, nBinsPerSymbol, nBinsPerTone, nWeights, nTotWeights;
 	const float *pCurSym, *pCurTone, *pCurBin;
 	float EsPlusWNo,u, minu, ffNoiseVar, ffEsNoMetric;
 
@@ -527,7 +527,6 @@ int q65_esnodb_fastfading(
 		return Q65_DECODE_INVPARAMS;
 
 	nN = q65_get_codeword_length(pCodec);
-	nM = q65_get_alphabet_size(pCodec);
 
 	nBinsPerTone   = pCodec->nBinsPerTone;
 	nBinsPerSymbol = pCodec->nBinsPerSymbol;
@@ -540,7 +539,7 @@ int q65_esnodb_fastfading(
 	// energies pertaining to the decoded symbols in the codeword
 
 	EsPlusWNo = 0.0f;
-	pCurSym = pInputEnergies + nM;	// point to first central bin of first symbol tone
+	pCurSym = pInputEnergies + Q65_GUARD_BINS;	// point to first central bin of first symbol tone
 	for (n=0;n<nN;n++) {					
 		pCurTone = pCurSym + ydec[n]*nBinsPerTone;	 // point to the central bin of the current decoded symbol
 		pCurBin  = pCurTone - nWeights+1;			 // point to first bin 

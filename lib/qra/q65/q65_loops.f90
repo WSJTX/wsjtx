@@ -7,7 +7,6 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
   use q65_workspace, only: q65_workspace_type
   
   parameter (NN=63)
-  parameter (LN=2176*63)           !LN=LL*NN; LL=64*(mode_q65+2), NN=63
   type(q65_workspace_type), intent(inout) :: workspace
   complex c00(0:npts2-1)           !Analytic representation of dd(), 6000 Hz
   character decoded*37
@@ -16,7 +15,7 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
   integer nap(0:11)                !AP return codes
   data nap/0,2,3,2,3,4,2,3,6,4,6,6/
 
-  LL=64*(mode_q65+2)
+  LL=64*mode_q65 + 2*Q65_GUARD_BINS
   call workspace%ensure(npts2,LL)
   call workspace%prepare_fft(nsps2)
   idec=-1
