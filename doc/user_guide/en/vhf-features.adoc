@@ -332,10 +332,12 @@ and *Split operation* activated on the *File | Settings | Radio* tab.
 - Normally WSJT-X will send only one 73 message. When copy is marginal
 and repeat transmissions often required, it may be desirable to send
 more than one. Check the box *MSK144/Q65: Tx until 73 is received* in
-the *File | Settings | General* Behavior group. A maximum of ten
-attempts will be made before it times out if a 73 message has not yet
-been received. You can use *Wait & Reply* in case this is still
-not enough.
+the *File | Settings | General* Behavior group. The repeating times out
+if a 73 message has not been received within the time set in the box
+beside it, 30 minutes by default and at most 60. The *Tx watchdog* does
+not affect this time. A received 73, *Halt Tx* or a change of QSO stops
+the repeat sooner. You can use *Wait & Reply* in case this is still not
+enough.
 
 For RR73 repeats, logging is offered on the first transmission. Receiving
 the other station's directed 73 stops the repeat independently of *Auto Seq*.

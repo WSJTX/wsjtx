@@ -477,14 +477,46 @@ text message.</string>
            </widget>
           </item>
           <item row="0" column="2" colspan="2">
-           <widget class="QCheckBox" name="repeat_Tx_check_box">
-            <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Tx until 73 is received when in MSK144 or Q65 mode. &lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-            </property>
-            <property name="text">
-             <string>MSK144/Q65: Tx until 73 is received</string>
-            </property>
-           </widget>
+           <layout class="QHBoxLayout" name="repeat_Tx_layout">
+            <item>
+             <widget class="QCheckBox" name="repeat_Tx_check_box">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Tx until 73 is received when in MSK144 or Q65 mode. &lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>MSK144/Q65: Tx until 73 is received</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="repeat_Tx_limit_spin_box">
+              <property name="enabled">
+               <bool>false</bool>
+              </property>
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Longest time the final message is repeated while waiting for 73. A received 73, Halt Tx or a changed QSO ends it sooner.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="accessibleName">
+               <string>Tx until 73 time limit</string>
+              </property>
+              <property name="prefix">
+               <string>limit </string>
+              </property>
+              <property name="suffix">
+               <string> minutes</string>
+              </property>
+              <property name="minimum">
+               <number>1</number>
+              </property>
+              <property name="maximum">
+               <number>60</number>
+              </property>
+              <property name="value">
+               <number>30</number>
+              </property>
+             </widget>
+            </item>
+           </layout>
           </item>
           <item row="4" column="2" colspan="2">
            <widget class="QCheckBox" name="kHz_without_k_check_box">

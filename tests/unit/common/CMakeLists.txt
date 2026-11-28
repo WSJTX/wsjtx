@@ -381,6 +381,12 @@ add_executable (test_rr73_policy
 target_link_libraries (test_rr73_policy Qt5::Test)
 wsjt_add_qt_test (test_rr73_policy test_rr73_policy)
 
+add_executable (test_qso_repeat_budget
+  test_qso_repeat_budget.cpp
+)
+target_link_libraries (test_qso_repeat_budget Qt5::Test)
+wsjt_add_qt_test (test_qso_repeat_budget test_qso_repeat_budget)
+
 add_executable (test_qso_reaction
   test_qso_reaction.cpp
 )
