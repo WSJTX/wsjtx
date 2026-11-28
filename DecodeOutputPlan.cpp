@@ -150,7 +150,7 @@ namespace DecodeOutputPlan
     if (auto p = std::strpbrk(result.normalizedLine.constData(), "\n\r")) {
       result.normalizedLine = result.normalizedLine.left(p - result.normalizedLine.constData());
     }
-    DecodedText const rawMessage {QString::fromUtf8(result.normalizedLine)};
+    DecodedText const rawMessage {QString::fromUtf8(result.normalizedLine), context.mode};
     if (context.mode == "FT8" && context.specOp == SpecOp::FOX
         && context.activeStationsAvailable
         && (!context.activeStationsWantedOnly
@@ -192,14 +192,14 @@ namespace DecodeOutputPlan
 
     result.decodedOriginal = QString::fromUtf8(result.normalizedLine.constData());
     result.originalMessage = result.decodedOriginal == rawMessage.string()
-      ? rawMessage : DecodedText {result.decodedOriginal};
+      ? rawMessage : DecodedText {result.decodedOriginal, context.mode};
     result.decodedForLogic = result.decodedOriginal;
     if (rawMessage.payload().startsWith("TU; ")) {
       auto const position = result.decodedForLogic.indexOf(rawMessage.payload());
       if (position >= 0) result.decodedForLogic.remove(position, 4);
     }
     result.logicMessage = result.decodedForLogic == rawMessage.string()
-      ? rawMessage : DecodedText {result.decodedForLogic};
+      ? rawMessage : DecodedText {result.decodedForLogic, context.mode};
     if (isFalseDecode(result.logicMessage, context, result.reason)) {
       result.disposition = LineDisposition::Ignore;
       return result;

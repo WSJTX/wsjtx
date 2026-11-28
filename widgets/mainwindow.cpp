@@ -13214,7 +13214,7 @@ void MainWindow::replyToCQ (QTime time, qint32 snr, float delta_time, quint32 de
       showNormal ();
       raise ();
     }
-  DecodedText message {message_line};
+  DecodedText message {message_line, m_mode};
   auto const& fields = message.fields();
   if (fields.cq || fields.destination == "QRZ" || fields.exchange == "73"
       || fields.exchange == "RR73" || ui->cbHoldTxFreq->isChecked ()) {

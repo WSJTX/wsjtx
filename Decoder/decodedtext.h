@@ -63,7 +63,7 @@ DecodedMessageFields parseDecodedMessage (QString message);
 class DecodedText
 {
 public:
-  explicit DecodedText (QString const& message);
+  explicit DecodedText (QString const& message, QString const& receive_mode = {});
 
   QString string() const { return string_; };
   QString clean_string() const { return clean_string_; };

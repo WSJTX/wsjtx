@@ -290,6 +290,59 @@ private slots:
     QCOMPARE(actionNames(plan.actions), expectedActions);
   }
 
+  void preparedMessageFields_data()
+  {
+    QTest::addColumn<QByteArray>("line");
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<QString>("destination");
+    QTest::addColumn<QString>("sender");
+    QTest::addColumn<QString>("grid");
+    QTest::addColumn<int>("exchangeKind");
+    QTest::addColumn<QString>("exchange");
+
+    QTest::newRow("JT65 shorthand")
+      << QByteArray {"2343 -11  0.8 1259 #  73"} << QString {}
+      << int(DECODER_MESSAGE_TEXT) << QString {} << QString {} << QString {}
+      << int(DECODER_EXCHANGE_SIGNOFF) << QString {"73"};
+    auto const spreadLine = QByteArray {"0058 -20  0.4 1500 `  PJ2/W1AW FN42 30"}.leftJustified(64, ' ') + " 1.250";
+    QTest::newRow("FST4W beacon with frequency spread")
+      << spreadLine << QString {"FST4W"} << int(DECODER_MESSAGE_BEACON)
+      << QString {} << QString {"PJ2/W1AW"} << QString {"FN42"}
+      << int(DECODER_EXCHANGE_POWER) << QString {"30"};
+    QTest::newRow("FST4 directed with frequency spread")
+      << spreadLine << QString {"FST4"} << int(DECODER_MESSAGE_DIRECTED)
+      << QString {"PJ2/W1AW"} << QString {"FN42"} << QString {}
+      << int(DECODER_EXCHANGE_OTHER) << QString {"30"};
+  }
+
+  void preparedMessageFields()
+  {
+    QFETCH(QByteArray, line);
+    QFETCH(QString, mode);
+    QFETCH(int, kind);
+    QFETCH(QString, destination);
+    QFETCH(QString, sender);
+    QFETCH(QString, grid);
+    QFETCH(int, exchangeKind);
+    QFETCH(QString, exchange);
+
+    auto context = preparationContext();
+    context.mode = mode;
+    auto const plan = DecodeOutputPlan::prepareLine(line, context);
+    QCOMPARE(plan.disposition, DecodeOutputPlan::LineDisposition::Decode);
+    QCOMPARE(plan.haveFrequencySpread, mode.startsWith("FST4"));
+    for (auto const* message : {&plan.originalMessage, &plan.logicMessage}) {
+      auto const& fields = message->fields();
+      QCOMPARE(fields.kind, kind);
+      QCOMPARE(fields.destination, destination);
+      QCOMPARE(fields.sender, sender);
+      QCOMPARE(fields.grid, grid);
+      QCOMPARE(fields.exchangeKind, exchangeKind);
+      QCOMPARE(fields.exchange, exchange);
+    }
+  }
+
   void validityRejectionMatrix_data()
   {
     QTest::addColumn<QByteArray>("rawLine");

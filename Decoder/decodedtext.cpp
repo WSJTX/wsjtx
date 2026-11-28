@@ -1,6 +1,6 @@
 #include "decodedtext.h"
 #include "DecoderAnnotations.hpp"
-#include "DecoderMessage.h"
+#include "DecoderEngine.h"
 
 #include <QStringList>
 #include <QRegularExpression>
@@ -74,7 +74,27 @@ namespace
     return fields;
   }
 
-  decoder_message_fields parsed_payload (QString const& payload, int mode = 0)
+  int payload_mode (QString const& marker, QString const& receive_mode)
+  {
+    if (marker == "$") return DECODER_MODE_JT4;
+    if (marker == "#") return DECODER_MODE_JT65;
+    if (marker == "@") return DECODER_MODE_JT9;
+    if (marker == "~") return DECODER_MODE_FT8;
+    if (marker == "+") return DECODER_MODE_FT4;
+    if (marker == ":") return DECODER_MODE_Q65;
+    if (marker == "`") {
+      if (receive_mode == "FST4W") return DECODER_MODE_FST4W;
+      if (receive_mode == "FST4") return DECODER_MODE_FST4;
+    }
+    return 0;
+  }
+
+  bool legacy_mode (int mode)
+  {
+    return mode == DECODER_MODE_JT4 || mode == DECODER_MODE_JT65 || mode == DECODER_MODE_JT9;
+  }
+
+  decoder_message_fields parsed_payload (QString const& payload, int mode)
   {
     decoder_message_fields parsed {};
     auto const text = payload.toLatin1 ();
@@ -82,25 +102,25 @@ namespace
     return parsed;
   }
 
-  bool standard_payload (QString const& payload, QString const& marker)
+  bool standard_payload (QString const& payload, int mode)
   {
     if (payload.isEmpty () || payload.size () > 37) return false;
     auto text = payload.toLocal8Bit ();
     if (text.size () > 37) return false;
     text += QByteArray {37 - text.size (), ' '};
-    if (marker == "$" || marker == "@" || marker == "#") {
-      bool is_jt65 = marker == "#";
+    if (legacy_mode (mode)) {
+      bool is_jt65 = mode == DECODER_MODE_JT65;
       return stdmsg72_ (text.constData (), &is_jt65, 37);
     }
-    return parsed_payload (payload).structured != 0;
+    return parsed_payload (payload, mode).structured != 0;
   }
 
-  bool annotation_payload (QString const& payload, QString const& marker)
+  bool annotation_payload (QString const& payload, int mode)
   {
-    if (standard_payload (payload, marker)
-        || ((marker == "$" || marker == "#")
+    if (standard_payload (payload, mode)
+        || ((mode == DECODER_MODE_JT4 || mode == DECODER_MODE_JT65)
             && (payload == "RO" || payload == "RRR" || payload == "73"))) return true;
-    auto const fields = parseDecodedMessage (payload);
+    auto const fields = qt_fields (parsed_payload (payload, mode));
     static QRegularExpression const call_letter_digit {"[A-Z][0-9]|[0-9][A-Z]"};
     auto const resolved_call = [&] (QString const& call, DecodedCallState state) {
       return (state == DecodedCallState::Literal || state == DecodedCallState::ResolvedHash)
@@ -120,10 +140,10 @@ namespace
 
 DecodedMessageFields parseDecodedMessage (QString message)
 {
-  return qt_fields (parsed_payload (message.trimmed ()));
+  return qt_fields (parsed_payload (message.trimmed (), 0));
 }
 
-DecodedText::DecodedText (QString const& the_string)
+DecodedText::DecodedText (QString const& the_string, QString const& receive_mode)
   : string_ {the_string.left (the_string.indexOf (QChar::Nbsp))} // discard appended info
   , clean_string_ {string_}
   , padding_ {string_.indexOf (" ") > 4 ? 2 : 0} // allow for
@@ -133,6 +153,7 @@ DecodedText::DecodedText (QString const& the_string)
 {
   auto const time_width = padding_ ? 6 : 4;
   mode_marker_ = string_.mid (column_mode + padding_, 1);
+  int const mode = payload_mode (mode_marker_, receive_mode);
   payload_offset_ = column_mode + padding_ + 1;
   if (payload_offset_ < string_.size () && (mode_marker_ == "#" || mode_marker_ == "$")
       && (string_.at (payload_offset_) == '*' || string_.at (payload_offset_) == '#')) ++payload_offset_;
@@ -159,7 +180,7 @@ DecodedText::DecodedText (QString const& the_string)
   QString region = string_.mid (payload_offset_);
   auto const newline = region.indexOf (QRegularExpression {"[\\r\\n]"});
   if (newline >= 0) region.truncate (newline);
-  int const source_width = mode_marker_ == "#" || mode_marker_ == "$" || mode_marker_ == "@" ? 22 : 37;
+  int const source_width = legacy_mode (mode) ? 22 : 37;
   static QRegularExpression const suffix_pattern {
     "(?:^|\\s)(?<suffix>" + DecoderAnnotations::suffix_pattern () + ")\\s*$"};
   auto suffix = suffix_pattern.match (region, source_width);
@@ -167,7 +188,7 @@ DecodedText::DecodedText (QString const& the_string)
   if (suffix.hasMatch ()) {
     auto const start = suffix.capturedStart ("suffix");
     auto const candidate = region.left (suffix.capturedStart ()).trimmed ();
-    if (start >= source_width || annotation_payload (candidate, mode_marker_)) {
+    if (start >= source_width || annotation_payload (candidate, mode)) {
       annotations_ = DecoderAnnotations::parse (suffix.captured ("suffix"));
       auto qualifier = annotations_.suffix;
       if (qualifier.startsWith ('?')) qualifier = qualifier.mid (1).trimmed ();
@@ -182,12 +203,12 @@ DecodedText::DecodedText (QString const& the_string)
     region[source_width - 1] = ' ';
   }
   auto trimmed = region.trimmed ();
-  if (trimmed.endsWith ('?') && annotation_payload (trimmed.left (trimmed.size () - 1).trimmed (), mode_marker_)) {
+  if (trimmed.endsWith ('?') && annotation_payload (trimmed.left (trimmed.size () - 1).trimmed (), mode)) {
     annotations_.lowConfidence = true;
     trimmed.chop (1);
   }
   payload_ = trimmed.trimmed ();
-  auto const parsed = parsed_payload (payload_);
+  auto const parsed = parsed_payload (payload_, mode);
   fields_ = qt_fields (parsed);
   message_ = clean_string_.mid (payload_offset_).trimmed ();
 
@@ -198,9 +219,8 @@ DecodedText::DecodedText (QString const& the_string)
       message_.remove (angle_bracket_re);
       auto const cr = message_.indexOf ('\r');
       if (cr >= 0) message_.truncate (cr);
-      bool const legacy = mode_marker_ == "$" || mode_marker_ == "@" || mode_marker_ == "#";
       is_standard_ = valid_header_ && payload_.size () <= 37 && !fields_.hasMalformedCalls
-        && (legacy ? standard_payload (message0_, mode_marker_) : parsed.structured != 0);
+        && (legacy_mode (mode) ? standard_payload (message0_, mode) : parsed.structured != 0);
     }
   cacheLegacyCaptures ();
 };
