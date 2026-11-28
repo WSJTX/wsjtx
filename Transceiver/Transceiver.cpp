@@ -33,13 +33,25 @@ Transceiver::DeferredDeleteHold::DeferredDeleteHold ()
 
 Transceiver::DeferredDeleteHold::~DeferredDeleteHold ()
 {
-  if (--deferred_delete_holds) return;
+  if (--deferred_delete_holds || held_deletes.isEmpty ()) return;
   QVector<QPointer<QObject>> pending;
   pending.swap (held_deletes);
-  for (auto const& object : pending)
-    {
-      if (object) object->deleteLater ();
-    }
+
+  // Qt 6.7+ coalesces subsequent deleteLater() calls on the original object.
+  auto * relay = new QObject;
+  QObject::connect (relay, &QObject::destroyed, [pending = std::move (pending)] {
+    for (auto const& object : pending)
+      {
+        if (!object) continue;
+        if (deferred_delete_holds)
+          {
+            held_deletes.append (object);
+            ++deferred_deletes_held;
+          }
+        else delete object.data ();
+      }
+  });
+  relay->deleteLater ();
 }
 
 unsigned long long Transceiver::DeferredDeleteHold::held_count ()
@@ -47,8 +59,6 @@ unsigned long long Transceiver::DeferredDeleteHold::held_count ()
   return deferred_deletes_held;
 }
 
-// Qt 6.7 and later ignore a second deleteLater() on an object, which would
-// make the post above a no-op for an object whose first one was held back.
 bool Transceiver::event (QEvent * e)
 {
   if (e->type () == QEvent::DeferredDelete && deferred_delete_holds)
