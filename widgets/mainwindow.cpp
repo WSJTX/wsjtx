@@ -13216,7 +13216,7 @@ void MainWindow::replyToCQ (QTime time, qint32 snr, float delta_time, quint32 de
     }
   DecodedText message {message_line, m_mode};
   auto const& fields = message.fields();
-  if (fields.cq || fields.destination == "QRZ" || fields.exchange == "73"
+  if (fields.cq || fields.destination.section (' ', 0, 0) == "QRZ" || fields.exchange == "73"
       || fields.exchange == "RR73" || ui->cbHoldTxFreq->isChecked ()) {
     // a message we are willing to accept and auto reply to
     m_bDoubleClicked = true;

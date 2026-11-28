@@ -656,7 +656,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
       if (!muted) play_CQ = true;
     }
   }
-  bool const CQcall = fields.cq || fields.destination == "QRZ"
+  bool const CQcall = fields.cq || fields.destination.section (' ', 0, 0) == "QRZ"
     || (is_73 && m_config->highlight_73 ());
   if (!CQcall && bCQonly) return false;
   auto message = decodedText.string();

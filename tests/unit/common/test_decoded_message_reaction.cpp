@@ -757,6 +757,21 @@ private slots:
     QVERIFY(decision.disposition == DecodedMessageReaction::ReactionDisposition::Reacted);
     QVERIFY(!hasEffect(decision, Effect::Kind::SetDxCall));
   }
+
+  void directionalQrzPicksTxFrequency()
+  {
+    auto context = baseContext();
+    context.doubleClicked = true;
+    context.selectionOrigin = DecodedMessageReaction::SelectionOrigin::ManualLeftPane;
+    DecodedText const message {"060522 -10  0.3 0815 ~  QRZ DX <W1AW>"};
+    QCOMPARE(message.fields().destination, QString {"QRZ DX"});
+
+    auto const decision = DecodedMessageReaction::planProcessMessage(message, context);
+
+    QCOMPARE(decision.disposition, DecodedMessageReaction::ReactionDisposition::Reacted);
+    QVERIFY(hasEffect(decision, Effect::Kind::SetTxFrequency));
+    QCOMPARE(intEffect(decision, Effect::Kind::SetTxFrequency), 815);
+  }
 };
 
 QTEST_MAIN(TestDecodedMessageReaction)

@@ -406,6 +406,8 @@ namespace
     }
     if (analysis.firstCall.length() >= 4 && analysis.firstCall.mid(0, 3) == "CQ ") {
       analysis.firstCall = "CQ";
+    } else if (analysis.firstCall.startsWith("QRZ ")) {
+      analysis.firstCall = "QRZ";
     }
     if (!snapshot.fastMode
         && (!snapshot.enableVhfFeatures || snapshot.mode == "FT8"

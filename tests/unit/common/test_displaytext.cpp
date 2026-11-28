@@ -619,6 +619,18 @@ private slots:
     QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}.filePath ("cty.dat"));
   }
 
+  void cqOnlyAcceptsDirectionalQrz ()
+  {
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    DecodedText const qrz {"060522 -10  0.3  815 ~  QRZ DX K1ABC"};
+    DecodedText const directed {"060522 -10  0.3  815 ~  W1QRZ K1ABC -10"};
+    QVERIFY (display.displayDecodedText (qrz, "W1AAA", "FT8", false, logbook, "20m", false, true));
+    QVERIFY (!display.displayDecodedText (directed, "W1AAA", "FT8", false, logbook, "20m", false, true));
+  }
+
   void countryLabelsRespectEntityView_data ()
   {
     QTest::addColumn<bool> ("include_wae");
