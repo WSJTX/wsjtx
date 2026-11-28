@@ -17,6 +17,8 @@
 #include <QScopeGuard>
 #include <QSpinBox>
 #include <QStyle>
+#include <QStyleOptionButton>
+#include <QStyleOptionViewItem>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -1199,14 +1201,6 @@ private:
   {
     ScopedTestTheme theme;
     auto const font = qApp->font ();
-    auto const max_contrast = [] (QImage const& image, QRect const& area, QColor const& reference) {
-      double best {};
-      auto const clipped = area.intersected (image.rect ());
-      for (int y = clipped.top (); y <= clipped.bottom (); ++y)
-        for (int x = clipped.left (); x <= clipped.right (); ++x)
-          best = std::max (best, Theme::contrastRatio (image.pixelColor (x, y), reference));
-      return best;
-    };
     auto const is_red = [] (QColor const& color) {
       return color.isValid () && !color.green () && !color.blue ();
     };
@@ -1232,28 +1226,67 @@ private:
         row->setCheckState (Qt::Unchecked);
         row->setBackground (Qt::black);
 
+        auto const has_contrast = [&] (QWidget& widget, QRect const& probe) {
+          if (!probe.isValid () || !widget.rect ().contains (probe)) return false;
+          auto const image = widget.grab (probe).toImage ();
+          for (int y = 0; y < image.height (); ++y)
+            for (int x = 0; x < image.width (); ++x)
+              {
+                auto const color = image.pixelColor (x, y);
+                if (Theme::contrastRatio (color, window_color) >= 3.0
+                    && Theme::contrastRatio (color, base_color) >= 3.0
+                    && (&widget != &list || Theme::contrastRatio (color, Qt::black) >= 3.0))
+                  return true;
+              }
+          return false;
+        };
+        auto const button_indicator = [] (QAbstractButton& button, QStyle::SubElement element) {
+          button.ensurePolished ();
+          QStyleOptionButton option;
+          option.initFrom (&button);
+          return button.style ()->subElementRect (element, &option, &button);
+        };
+        QVERIFY (has_contrast (check_box, button_indicator (check_box, QStyle::SE_CheckBoxIndicator)));
+        QVERIFY (has_contrast (radio_button, button_indicator (radio_button, QStyle::SE_RadioButtonIndicator)));
+
+        list.ensurePolished ();
+        list.doItemsLayout ();
+        QStyleOptionViewItem option;
+        option.initFrom (&list);
+        option.widget = &list;
+        option.rect = list.visualItemRect (row);
+        option.features = QStyleOptionViewItem::HasCheckIndicator | QStyleOptionViewItem::HasDisplay;
+        option.checkState = row->checkState ();
+        option.text = row->text ();
+        auto const indicator = list.style ()->subElementRect (QStyle::SE_ItemViewItemCheckIndicator, &option, &list);
+        QVERIFY (has_contrast (list, indicator.translated (list.viewport ()->mapTo (&list, QPoint {}))));
+
+        auto const top_frame = [] (QWidget const& widget) {
+          return QRect {widget.width () / 4, 0, widget.width () / 2, 1};
+        };
+        QVERIFY (has_contrast (line_edit, top_frame (line_edit)));
+        QVERIFY (has_contrast (spin_box, top_frame (spin_box)));
+
+        if (id != Theme::Id::NightRed) continue;
         for (QWidget * widget : {static_cast<QWidget *> (&check_box),
                                  static_cast<QWidget *> (&radio_button),
                                  static_cast<QWidget *> (&line_edit),
                                  static_cast<QWidget *> (&spin_box),
                                  static_cast<QWidget *> (&list)})
           {
-            auto const image = widget->grab ().toImage ();
-            QRect const probe {0, 0, std::min (32, image.width ()), image.height ()};
-            QVERIFY (max_contrast (image, probe, window_color) >= 3.0);
-            QVERIFY (max_contrast (image, probe, base_color) >= 3.0);
-            if (widget == &list)
-              QVERIFY (max_contrast (image, probe, Qt::black) >= 3.0);
-            if (id == Theme::Id::NightRed)
+            auto bounds = widget->rect ();
+            if (widget == &spin_box)
               {
-                auto const red_bounds = widget == &spin_box ? probe : image.rect ();
-                for (int y = red_bounds.top (); y <= red_bounds.bottom (); ++y)
-                  for (int x = red_bounds.left (); x <= red_bounds.right (); ++x)
-                    QVERIFY2 (is_red (image.pixelColor (x, y)),
-                              qPrintable (QStringLiteral ("%1 (%2,%3)=%4")
-                                .arg (QLatin1String {widget->metaObject ()->className ()})
-                                .arg (x).arg (y).arg (image.pixelColor (x, y).name ())));
+                bounds.setWidth (bounds.width () / 2);
+                bounds = QStyle::visualRect (spin_box.layoutDirection (), spin_box.rect (), bounds);
               }
+            auto const image = widget->grab (bounds).toImage ();
+            for (int y = 0; y < image.height (); ++y)
+              for (int x = 0; x < image.width (); ++x)
+                QVERIFY2 (is_red (image.pixelColor (x, y)),
+                          qPrintable (QStringLiteral ("%1 (%2,%3)=%4")
+                            .arg (QLatin1String {widget->metaObject ()->className ()})
+                            .arg (x).arg (y).arg (image.pixelColor (x, y).name ())));
           }
       }
   }

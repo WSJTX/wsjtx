@@ -543,7 +543,7 @@ namespace
           {
             painter->save ();
             painter->setRenderHint (QPainter::Antialiasing, true);
-            painter->setPen (QPen {control_border_color (option), 1});
+            painter->setPen (QPen {control_border_color (option), Theme::nightRendering () ? 2.0 : 1.0});
             painter->setBrush (Qt::NoBrush);
             QPointF const center {option->rect.center () + QPoint {1, 1}};
             qreal const radius = (option->rect.width () + (option->rect.width () + 1) % 2) / 2.0 - 1.0;
