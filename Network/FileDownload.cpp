@@ -32,10 +32,7 @@ FileDownload::~FileDownload()
 void FileDownload::errorOccurred(QNetworkReply::NetworkError code)
 {
   LOG_INFO(QString{"FileDownload [%1]: errorOccurred %2 -> %3"}.arg(user_agent_).arg(code).arg(reply_->errorString()));
-  if (!error_emitted_)
-    {
-      Q_EMIT error (reply_->errorString ());
-    }
+  Q_EMIT error (reply_->errorString ());
   destfile_.cancelWriting ();
   destfile_.commit ();
 }
@@ -43,10 +40,7 @@ void FileDownload::errorOccurred(QNetworkReply::NetworkError code)
 void FileDownload::obsoleteError()
 {
   LOG_INFO(QString{"FileDownload [%1]: error -> %3"}.arg(user_agent_).arg(reply_->errorString()));
-  if (!error_emitted_)
-    {
-      Q_EMIT error (reply_->errorString ());
-    }
+  Q_EMIT error (reply_->errorString ());
   destfile_.cancelWriting ();
   destfile_.commit ();
 }
@@ -76,22 +70,18 @@ void FileDownload::store()
 
   if (bytes_received_ + available > max_download_bytes)
     {
-      error_emitted_ = true;
       LOG_INFO(QString{ "FileDownload [%1]: download exceeded %2 bytes"}.arg(user_agent_).arg(max_download_bytes));
-      reply_->abort ();
-      fail_download (tr ("Network Error - download exceeds the %1 MiB limit")
-                     .arg (max_download_bytes / (1024 * 1024)));
+      abort_failed_download (tr ("Network Error - download exceeds the %1 MiB limit")
+                             .arg (max_download_bytes / (1024 * 1024)));
       return;
     }
 
   QByteArray const chunk = reply_->read (available);
   if (destfile_.write (chunk) != chunk.size ())
     {
-      error_emitted_ = true;
       LOG_INFO(QString{ "FileDownload [%1]: write failed: %2"}.arg(user_agent_).arg(destfile_.errorString()));
-      reply_->abort ();
-      fail_download (tr ("File System Error - cannot write:\n\'%1\'")
-                     .arg (destfile_.fileName ()));
+      abort_failed_download (tr ("File System Error - cannot write:\n\'%1\'")
+                             .arg (destfile_.fileName ()));
       return;
     }
   bytes_received_ += chunk.size ();
@@ -205,7 +195,6 @@ void FileDownload::start_download()
   url_valid_ = false;
   redirect_count_ = 0;
   bytes_received_ = 0;
-  error_emitted_ = false;
   download(QUrl(source_url_));
 }
 
@@ -261,6 +250,17 @@ void FileDownload::download(QUrl qurl)
   QObject::connect(reply_, QOverload<QNetworkReply::NetworkError>::of(&QNetworkReply::error), this, &FileDownload::obsoleteError, Qt::UniqueConnection);
 #endif
   QObject::connect(reply_, &QNetworkReply::readyRead, this, &FileDownload::store, Qt::UniqueConnection);
+}
+
+void FileDownload::abort_failed_download (QString const& reason)
+{
+  auto * failed_reply = reply_.data ();
+  reply_.clear ();
+  // abort() can emit finished() synchronously.
+  disconnect (failed_reply, nullptr, this, nullptr);
+  failed_reply->abort ();
+  failed_reply->deleteLater ();
+  fail_download (reason);
 }
 
 void FileDownload::fail_download (QString const& reason)

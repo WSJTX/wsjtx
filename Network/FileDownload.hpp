@@ -21,6 +21,7 @@ public:
     static constexpr qint64 max_download_bytes {256 * 1024 * 1024};
 
 private:
+    void abort_failed_download (QString const& reason);
     void fail_download (QString const& reason);
     QNetworkAccessManager *manager_;
     QString source_url_;
@@ -32,7 +33,6 @@ private:
     bool url_valid_;
     int redirect_count_;
     qint64 bytes_received_ {0};
-    bool error_emitted_ {false};
 signals:
             void complete(QString filename);
             void progress(QString filename);
