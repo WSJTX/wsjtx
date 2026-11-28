@@ -757,6 +757,7 @@ int main(int argc, char *argv[])
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
       if (fox_hound_exchange_test)
         {
+          qputenv ("WSJT_QMAP_SHARED_MEMORY_KEY", a.applicationName ().toUtf8 ());
           auto * settings = multi_settings.settings ();
           auto const error = BestSPApplicationTestController::prepareSettings (settings);
           if (!error.isEmpty ()) throw std::runtime_error {error.toStdString ()};

@@ -1422,7 +1422,7 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS)
   add_test (NAME test_wsjtx_fox_hound_exchange
     COMMAND $<TARGET_FILE:wsjtx> --fox-hound-exchange-test fox --rig-name CTEST-FOX)
   set_tests_properties (test_wsjtx_fox_hound_exchange PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_fox"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     LABELS "gui;qso;ft8;integration" PROCESSORS 3 TIMEOUT 90)
 
   foreach (profile IN ITEMS automatic prompt disabled automatic-keep prompt-keep disabled-keep
