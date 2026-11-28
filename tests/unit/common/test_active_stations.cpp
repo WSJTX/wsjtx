@@ -193,7 +193,7 @@ void TestActiveStations::wantedDaysCanBeSetFromOutside()
   QVERIFY(popup);
   for (auto * cell : popup->findChildren<QToolButton *>()) {
     auto const day = cell->property("day").toDate();
-    if (day.isValid() && !other.contains(day)) {
+    if (cell->isEnabled() && day == QDate(2026, 11, 15)) {   // the month of the newest chosen day is shown
       cell->click();
       break;
     }
