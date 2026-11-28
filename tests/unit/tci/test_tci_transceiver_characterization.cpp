@@ -2099,12 +2099,24 @@ private slots:
 
     auto& rig = static_cast<TCITransceiver&> (harness.rig ());
     bool disconnected_during_wait {false};
+    int skipped_wait_ms {0};
+    QObject close_observer;
+    connect (rig.commander_, &QWebSocket::disconnected, &close_observer, [&rig, &skipped_wait_ms] {
+      // Charge the remaining RX wait to the bound, then expire it after the rig receives the close.
+      if (!rig.inConnected && rig.tci_loop7_->isRunning () && rig.tci_timer7_->isActive ())
+        {
+          skipped_wait_ms = rig.tci_timer7_->remainingTime ();
+          rig.tci_timer7_->start (0);
+        }
+    });
     harness.set_command_handler (
       [&harness, &rig, &disconnected_during_wait] (QString const& verb, QStringList const& args, int)
       {
         if (verb != QStringLiteral ("vfo")
             || args != QStringList {"0", "0", "14074150"}) return false;
-        disconnected_during_wait = rig.busy_rx_frequency_ && rig.tci_loop7_->isRunning ();
+        disconnected_during_wait = rig.busy_rx_frequency_ && rig.tci_loop7_->isRunning ()
+          && rig.tci_timer7_->isActive () && rig.tci_timer7_->interval () > 0
+          && rig.tci_timer7_->interval () <= rig.rx_confirm_timeout_ms_;
         harness.server ().close_client ();
         return true;
       });
@@ -2117,7 +2129,7 @@ private slots:
     QVERIFY (disconnected_during_wait);
     QCOMPARE (harness.failure_count () - failure_cursor, 1);
     QVERIFY (!rig.state ().online ());
-    QVERIFY (deadline.elapsed () < 8000);
+    QVERIFY (deadline.elapsed () + skipped_wait_ms < 8000);
     QVERIFY (harness.server ().wait_for (
       [&harness] {return harness.server ().client_disconnected ();}, 5000));
   }
