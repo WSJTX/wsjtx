@@ -82,6 +82,71 @@ static void check_full_ap_list (void)
   free (codewords);
 }
 
+static void check_wide_fading_extension (void)
+{
+  q65_codec_ds codec;
+  const int submode = 5; // Q65F (32 bins/tone)
+  const int bins_per_symbol = 64 * (2 + (1 << submode));
+  const int total_bins = 63 * bins_per_symbol;
+  float * energies = malloc ((size_t) total_bins * sizeof *energies);
+  float intrinsics[63 * 64];
+
+  require (energies != NULL, "wide-fading energy buffer allocation failed");
+  for (int i = 0; i < total_bins; ++i)
+    energies[i] = 1.0f;
+
+  require (q65_init (&codec, &qra15_65_64_irr_e23) >= 0,
+           "Q65 codec initialization failed for wide fading test");
+
+  for (int model = 0; model <= 1; ++model)
+    {
+      // Just below vs just above the hidx = 63 -> 64 boundary (B90Ts ~ 149.47).
+      require (q65_intrinsics_fastfading (&codec, intrinsics, energies,
+                                          submode, 148.0f, model) > 0,
+               "table boundary intrinsics failed");
+      int n_table = codec.nWeights;
+      float w_center_table = codec.ffWeight[n_table - 1];
+      float w_edge_table = codec.ffWeight[0];
+
+      require (q65_intrinsics_fastfading (&codec, intrinsics, energies,
+                                          submode, 151.0f, model) > 0,
+               "analytical boundary intrinsics failed");
+      int n_ana = codec.nWeights;
+      float w_center_ana = codec.ffWeight[n_ana - 1];
+      float w_edge_ana = codec.ffWeight[0];
+      require (n_ana >= n_table, "boundary tap count shrank across hidx=63->64");
+      require (fabsf (w_center_ana - w_center_table) / w_center_table < 0.15f,
+               "center weight discontinuous across hidx=63->64");
+      require (fabsf (w_edge_ana - w_edge_table) / w_edge_table < 0.25f,
+               "edge weight discontinuous across hidx=63->64");
+
+      // Wider spreads must flatten the weight profile instead of freezing at hidx=63.
+      require (q65_intrinsics_fastfading (&codec, intrinsics, energies,
+                                          submode, 400.0f, model) > 0,
+               "wide analytical intrinsics failed at B90Ts=400");
+      float w_center_400 = codec.ffWeight[codec.nWeights - 1];
+      float ratio_140 = w_center_ana / w_edge_ana;
+      float ratio_400 = w_center_400 / codec.ffWeight[0];
+      require (ratio_400 < ratio_140 * 0.7f,
+               "wide spread weight profile did not flatten past hidx=63");
+
+      require (q65_intrinsics_fastfading (&codec, intrinsics, energies,
+                                          submode, 900.0f, model) > 0,
+               "wide analytical intrinsics failed at B90Ts=900");
+      float w_center_900 = codec.ffWeight[codec.nWeights - 1];
+      float ratio_900 = w_center_900 / codec.ffWeight[0];
+      require (ratio_900 >= 1.0f && ratio_900 < ratio_400 && w_center_900 < w_center_400,
+               "very wide spread weight profile did not continue flattening");
+    }
+
+  require (q65_intrinsics_fastfading (&codec, intrinsics, energies,
+                                      submode, 0.0f, 1) == Q65_DECODE_INVPARAMS,
+           "non-positive B90Ts accepted");
+
+  q65_free (&codec);
+  free (energies);
+}
+
 int main (void)
 {
   float intrinsics[64] = {0};
@@ -108,5 +173,6 @@ int main (void)
            "out-of-range codeword symbol left LLH undefined");
 
   check_full_ap_list ();
+  check_wide_fading_extension ();
   return 0;
 }

@@ -285,16 +285,54 @@ int q65_esnodb(const q65_codec_ds *pCodec, float *pEsNodB, const int *ydec, cons
 // corresponding to a given B90 must be scaled appropriately.
 // See below.
 
+static int q65_analytical_fading_taps(int fadingModel, float B90Ts, int maxHalfLen,
+									  float *gbuf)
+{
+	const float PI_F = 3.14159265f;
+	// B90 / HWHM for Lorentzian is 2 * tan(0.45 * pi) = 12.627503;
+	// B90 / sigma for Gaussian is 2 * Phi^-1(0.95) = 3.2897072.
+	const float LORENTZ_B90_PER_GAMMA = 12.627503f;
+	const float GAUSS_B90_PER_SIGMA = 3.2897072f;
+	const float SQRT2_F = 1.41421356f;
+	int hlen, k;
+
+	hlen = (int)ceilf(0.5f * B90Ts) + 1;
+	if (hlen < 2)
+		hlen = 2;
+	if (hlen > maxHalfLen)
+		hlen = maxHalfLen;
+
+	if (fadingModel == 0) {
+		float sigma = B90Ts / GAUSS_B90_PER_SIGMA;
+		float inv_scale = 1.0f / (SQRT2_F * sigma);
+		for (k = 0; k < hlen; k++) {
+			float off = (float)(hlen - 1 - k);
+			gbuf[k] = 0.5f * (erff((off + 0.5f) * inv_scale) -
+							  erff((off - 0.5f) * inv_scale));
+		}
+	} else {
+		float gamma = B90Ts / LORENTZ_B90_PER_GAMMA;
+		float inv_gamma = 1.0f / gamma;
+		for (k = 0; k < hlen; k++) {
+			float off = (float)(hlen - 1 - k);
+			gbuf[k] = (atanf((off + 0.5f) * inv_gamma) -
+					   atanf((off - 0.5f) * inv_gamma)) / PI_F;
+		}
+	}
+	return hlen;
+}
+
 int q65_intrinsics_fastfading(q65_codec_ds *pCodec, 
 								float *pIntrinsics,				// intrinsic symbol probabilities output
 								const float *pInputEnergies,	// received energies input
-								const int submode,				// submode idx (0=A ... 4=E)
+								const int submode,				// submode idx (0=A ... 5=F)
 								const float B90Ts,				// spread bandwidth (90% fractional energy)
 								const int fadingModel)			// 0=Gaussian 1=Lorentzian fade model
 {
 	int n, k, j;
 	int nM, nN, nBinsPerTone, nBinsPerSymbol, nBinsPerCodeword;
 	int hidx, hlen, hhsz, hlast;
+	float gbuf[Q65_FASTFADING_MAXWEIGTHS];
 	const float *hptr;
 	float fTemp, fNoiseVar, sumix, maxlogp;
 	float EsNoMetric,B90;
@@ -310,34 +348,37 @@ int q65_intrinsics_fastfading(q65_codec_ds *pCodec,
 	if (submode<0 || submode>5)
 		return Q65_DECODE_INVPARAMS;	// invalid submode
 
+	if (fadingModel!=0 && fadingModel!=1)
+		return Q65_DECODE_INVPARAMS;	 // invalid fading model
+
+	if (!(B90Ts > 0.0f))
+		return Q65_DECODE_INVPARAMS;
+
 	// As the symbol duration in q65 is different than in QRA64,
 	// the fading tables continue to be valid if the B90Ts parameter 
-	// is properly scaled to the QRA64 symbol interval
-	// Compute index to most appropriate weighting function coefficients
+	// is properly scaled to the QRA64 symbol interval.
+	// Beyond the precomputed QRA64 table ceiling (hidx > 63), compute exact
+	// analytical bin-integrated taps up to the guard-band limit rather than
+	// clamping the template shape to hidx = 63.
 	B90 = B90Ts/TS_QRA64;
-    hidx = (int)(logf(B90)/logf(1.09f) - 0.499f);
+	hidx = (int)(logf(B90)/logf(1.09f) - 0.499f);
 
-	// Unlike in QRA64 we accept any B90, anyway limiting it to
-	// the extreme cases (0.9 to 210 Hz approx.)
 	if (hidx<0)
 		hidx = 0;
-	else
-	  if (hidx > 63)   //Changed by K1JT: previously max was 64.
-	    hidx=63;       //Changed by K1JT: previously max was 64.
 
-	// select the appropriate weighting fading coefficients array
-	if (fadingModel==0) {	 // gaussian fading model
-		// point to gaussian energy weighting taps
-		hlen = glen_tab_gauss[hidx];	 // hlen = (L+1)/2 (where L=(odd) number of taps of w fun)
-		hptr = gptr_tab_gauss[hidx];     // pointer to the first (L+1)/2 coefficients of w fun
+	if (hidx <= 63) {
+		if (fadingModel==0) {	 // gaussian fading model
+			hlen = glen_tab_gauss[hidx];
+			hptr = gptr_tab_gauss[hidx];
+		} else {				 // lorentzian fading model
+			hlen = glen_tab_lorentz[hidx];
+			hptr = gptr_tab_lorentz[hidx];
 		}
-	else if (fadingModel==1) {
-		// point to lorentzian energy weighting taps
-		hlen = glen_tab_lorentz[hidx];	 // hlen = (L+1)/2 (where L=(odd) number of taps of w fun)
-		hptr = gptr_tab_lorentz[hidx];   // pointer to the first (L+1)/2 coefficients of w fun
-		}
-	else 
-		return Q65_DECODE_INVPARAMS;	 // invalid fading model
+	} else {
+		hlen = q65_analytical_fading_taps(fadingModel, B90Ts,
+										  Q65_FASTFADING_MAXWEIGTHS, gbuf);
+		hptr = gbuf;
+	}
 
 	// compute (euristically) the optimal decoder metric accordingly the given spread amount
 	// We assume that the decoder 50% decoding threshold is:
