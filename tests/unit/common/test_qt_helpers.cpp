@@ -35,6 +35,40 @@
 #include <QtCore/qt_windows.h>
 #endif
 
+namespace
+{
+  struct ApplicationAppearance
+  {
+    Theme::Id id {Theme::activeId ()};
+    QFont font {qApp->font ()};
+    QPalette palette {qApp->palette ()};
+    QString style {qApp->style ()->objectName ()};
+    QString sheet {qApp->styleSheet ()};
+  };
+
+  class ScopedTestTheme final : public Theme
+  {
+  public:
+    explicit ScopedTestTheme (ApplicationAppearance original = {})
+      : Theme {*qApp}, original_ {std::move (original)}
+    {
+    }
+
+    ~ScopedTestTheme () override
+    {
+      apply (original_.id, original_.font);
+      qApp->setStyleSheet ({});
+      if (!original_.style.isEmpty () && qApp->style ()->objectName () != original_.style)
+        qApp->setStyle (original_.style);
+      qApp->setPalette (original_.palette);
+      qApp->setStyleSheet (original_.sheet);
+    }
+
+  private:
+    ApplicationAppearance original_;
+  };
+}
+
 class TestQtHelpers
   : public QObject
 {
@@ -618,13 +652,7 @@ private:
   Q_SLOT void theme_preserves_font_hierarchy ()
   {
     QFETCH (bool, dark);
-    auto const original_font = qApp->font ();
-    auto const original_sheet = qApp->styleSheet ();
-    Theme theme {*qApp};
-    auto const restore_appearance = qScopeGuard ([&] {
-      theme.apply (Theme::Id::Light, original_font);
-      qApp->setStyleSheet (original_sheet);
-    });
+    ScopedTestTheme theme;
     theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, QFont {"Arial", 10});
     QWidget window;
     QLabel ordinary {&window};
@@ -665,31 +693,22 @@ private:
   Q_SLOT void theme_restores_startup_palette_and_style ()
   {
     QFETCH (bool, dark_startup);
-    auto const original_palette = qApp->palette ();
-    auto const original_style = qApp->style ()->objectName ();
-    auto const original_font = qApp->font ();
-    auto const original_sheet = qApp->styleSheet ();
-    auto const restore_appearance = qScopeGuard ([&] {
-      qApp->setStyleSheet (original_sheet);
-      qApp->setStyle (original_style);
-      qApp->setPalette (original_palette);
-      qApp->setFont (original_font);
-    });
-    auto startup_palette = original_palette;
+    ApplicationAppearance const original;
+    auto startup_palette = original.palette;
     startup_palette.setColor (QPalette::Window, dark_startup ? Qt::black : Qt::white);
     startup_palette.setColor (QPalette::WindowText, dark_startup ? Qt::white : Qt::black);
     qApp->setPalette (startup_palette);
     auto const expected_startup_palette = qApp->palette ();
-    Theme theme {*qApp};
-    theme.apply (Theme::Id::Light, original_font);
-    auto const light_style = dark_startup ? QStringLiteral ("fusion") : original_style;
+    ScopedTestTheme theme {original};
+    theme.apply (Theme::Id::Light, original.font);
+    auto const light_style = dark_startup ? QStringLiteral ("fusion") : original.style;
     auto const light_palette = dark_startup ? QPalette {QColor {"#efefef"}} : expected_startup_palette;
     QCOMPARE (qApp->palette (), light_palette);
-    theme.apply (Theme::Id::Dark, original_font);
+    theme.apply (Theme::Id::Dark, original.font);
     QWidget window;
     QCOMPARE (qApp->palette ().color (QPalette::Window), QColor {"#202020"});
     QCOMPARE (window.palette ().color (QPalette::Window), QColor {"#202020"});
-    theme.apply (Theme::Id::Light, original_font);
+    theme.apply (Theme::Id::Light, original.font);
     qApp->setStyleSheet ({});
     QCOMPARE (qApp->style ()->objectName (), light_style);
     QCOMPARE (qApp->palette (), light_palette);
@@ -698,7 +717,7 @@ private:
 
   Q_SLOT void theme_repolishes_state_changes ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     QVERIFY (!theme.hasExternalStyleSheet ());
     theme.apply (Theme::Id::Light, qApp->font ());
     QPushButton button;
@@ -711,7 +730,6 @@ private:
     Theme::setState (&button, Theme::State::Normal);
     QCOMPARE (button.palette ().color (QPalette::ButtonText), ordinary);
     QVERIFY (button.styleSheet ().isEmpty ());
-    qApp->setStyleSheet ({});
   }
 
   Q_SLOT void custom_stylesheet_replaces_builtin_rules_and_resolves_relative_assets ()
@@ -731,10 +749,12 @@ private:
                 "QSpinBox[wsjtxState=noTxPercentage]:enabled { color: #374859; }");
     file.close ();
 
+    ApplicationAppearance const original;
     auto const original_directory = QDir::currentPath ();
+    auto const restore_directory = qScopeGuard ([&] { QDir::setCurrent (original_directory); });
     QVERIFY (QDir::setCurrent (files.path ()));
     qApp->setStyleSheet ("file:///custom.qss");
-    Theme theme {*qApp};
+    ScopedTestTheme theme {original};
     QVERIFY (theme.hasExternalStyleSheet ());
     QVERIFY (QDir::setCurrent (original_directory));
 
@@ -766,12 +786,11 @@ private:
         Theme::setState (&percentage, Theme::State::Warning);
         QCOMPARE (percentage.palette ().color (QPalette::Text), QColor {"#374859"});
       }
-    qApp->setStyleSheet ({});
   }
 
   Q_SLOT void mode_badges_use_mode_names_and_theme_colors ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     theme.apply (Theme::Id::Light, qApp->font ());
     QLabel badge;
     badge.resize (80, 24);
@@ -805,13 +824,11 @@ private:
       }
     Theme::setMode (&badge, {});
     QVERIFY (!badge.property ("wsjtxState").isValid ());
-    theme.apply (Theme::Id::Light, qApp->font ());
-    qApp->setStyleSheet ({});
   }
 
   Q_SLOT void operating_controls_keep_light_fills_and_use_darker_fills_in_dark_mode ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     theme.apply (Theme::Id::Light, qApp->font ());
     QPushButton button;
     button.resize (80, 30);
@@ -838,8 +855,6 @@ private:
         QCOMPARE (fill, Theme::colors (state, Theme::Id::Dark).background);
         QVERIFY (Theme::contrastRatio (fill, Qt::black) < Theme::contrastRatio (light_fill, Qt::black));
       }
-    theme.apply (Theme::Id::Light, qApp->font ());
-    qApp->setStyleSheet ({});
   }
 
   Q_SLOT void builtin_theme_pairs_have_readable_contrast ()
@@ -912,12 +927,8 @@ private:
 
   Q_SLOT void night_mode_uses_red_only_and_themed_file_dialogs ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     auto const font = qApp->font ();
-    auto const restore = qScopeGuard ([&] {
-      theme.apply (Theme::Id::Light, font);
-      qApp->setStyleSheet ({});
-    });
     QVERIFY (theme.suppressStartupArtwork (Theme::Id::NightRed));
     QVERIFY (!theme.suppressStartupArtwork (Theme::Id::Dark));
     auto const flags = QFileDialog::DontResolveSymlinks;
@@ -965,12 +976,8 @@ private:
 
   Q_SLOT void active_theme_is_independent_of_application_palette ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     auto const font = qApp->font ();
-    auto const restore = qScopeGuard ([&] {
-      theme.apply (Theme::Id::Light, font);
-      qApp->setStyleSheet ({});
-    });
     for (auto id : {Theme::Id::Light, Theme::Id::Dark})
       {
         theme.apply (id, font);
@@ -1009,12 +1016,8 @@ private:
       {State::Finishing, "jttyFinishing", {QColor {"#ff9999"}, Qt::black},
        {QColor {"#513042"}, QColor {"#f7d5df"}}},
     };
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     auto const font = qApp->font ();
-    auto const restore = qScopeGuard ([&] {
-      theme.apply (Theme::Id::Light, font);
-      qApp->setStyleSheet ({});
-    });
     QLabel pill;
     pill.setObjectName ("labelJttyPttState");
     pill.resize (160, 40);
@@ -1042,13 +1045,8 @@ private:
 
   Q_SLOT void main_window_chrome_uses_theme_colors_and_decoded_font ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     auto const font = qApp->font ();
-    auto const original_sheet = qApp->styleSheet ();
-    auto const restore_appearance = qScopeGuard ([&] {
-      theme.apply (Theme::Id::Light, font);
-      qApp->setStyleSheet (original_sheet);
-    });
     QLabel utc;
     utc.setObjectName ("labUTC");
     utc.resize (80, 24);
@@ -1094,7 +1092,7 @@ private:
 
   Q_SLOT void disabled_tx_percentage_uses_normal_colors_until_reenabled ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     auto const font = qApp->font ();
     QSpinBox percentage;
     percentage.setObjectName ("sbTxPercent");
@@ -1113,13 +1111,11 @@ private:
         percentage.setEnabled (true);
         QCOMPARE (percentage.palette ().color (QPalette::Base), warning.background);
       }
-    theme.apply (Theme::Id::Light, font);
-    qApp->setStyleSheet ({});
   }
 
   Q_SLOT void transmit_message_state_overrides_shorthand_background ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     theme.apply (Theme::Id::Light, qApp->font ());
     QLineEdit editor;
     QComboBox tx5;
@@ -1138,12 +1134,11 @@ private:
             QCOMPARE (field->palette ().color (QPalette::Base), expected.background);
           }
       }
-    qApp->setStyleSheet ({});
   }
 
   Q_SLOT void progress_text_contrasts_with_rendered_track_and_fill ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     auto const font = qApp->font ();
     QProgressBar bar;
     bar.resize (100, 20);
@@ -1166,13 +1161,11 @@ private:
             QVERIFY (Theme::contrastRatio (fill, text) >= 4.5);
           }
       }
-    theme.apply (Theme::Id::Light, font);
-    qApp->setStyleSheet ({});
   }
 
   Q_SLOT void checked_jtty_macro_uses_application_theme ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     auto const font = qApp->font ();
     QPushButton button {QString (4, QChar {0x2588})};
     button.setProperty ("macroSet", QStringLiteral ("Run"));
@@ -1200,18 +1193,12 @@ private:
         QVERIFY (button.grab ().toImage ().pixelColor (10, 10) != fill);
       }
     QVERIFY (button.styleSheet ().isEmpty ());
-    theme.apply (Theme::Id::Light, font);
-    qApp->setStyleSheet ({});
   }
 
   Q_SLOT void dark_themes_keep_unchecked_indicators_and_inputs_legible ()
   {
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     auto const font = qApp->font ();
-    auto const restore = qScopeGuard ([&] {
-      theme.apply (Theme::Id::Light, font);
-      qApp->setStyleSheet ({});
-    });
     auto const max_contrast = [] (QImage const& image, QRect const& area, QColor const& reference) {
       double best {};
       auto const clipped = area.intersected (image.rect ());
@@ -1295,7 +1282,7 @@ private:
       return sample.isNull () ? QColor {} : sample.pixelColor (0, 0);
     };
 
-    Theme theme {*qApp};
+    ScopedTestTheme theme;
     auto const font = qApp->font ();
     QWidget main_window {nullptr, Qt::WindowStaysOnTopHint};
     main_window.setGeometry (QRect {origin, QSize {380, 160}});
@@ -1352,7 +1339,6 @@ private:
       return actual.isValid () && Theme::contrastRatio (actual, light_caption) < 1.1;
     };
     QTRY_VERIFY (system_caption_restored ());
-    qApp->setStyleSheet ({});
   }
 #endif
 
