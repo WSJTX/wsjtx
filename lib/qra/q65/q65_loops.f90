@@ -70,9 +70,10 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
         call q65_bzap(workspace%s3(1:LL*NN),LL) !Zap birdies
         do ibw=ibwa,ibwb
            ndist=ndf**2 + ndt**2 + (ibw-ibw0)**2
-           if(ndist.gt.maxdist) cycle
+           if((ndf.ne.0 .or. ndt.ne.0 .or. mode_q65.lt.8) .and. ndist.gt.maxdist) cycle
            b90=q65_likelihood_width(ibw)
-           if(b90.gt.345.0) cycle
+           if(mode_q65.lt.8 .and. b90.gt.345.0) cycle
+           if(b90.gt.700.0) cycle
            b90ts = b90/baud
            call timer('dec2    ',0)
            call q65_dec2(workspace%s3(1:LL*NN),nsubmode,b90ts,esnodb,irc,dat4,decoded)
