@@ -710,6 +710,7 @@ subroutine q65_dec_q012(s3,LL,snr2,dat4,idec,decoded)
   if(mode_q65.eq.4) nsubmode=2
   if(mode_q65.eq.8) nsubmode=3
   if(mode_q65.eq.16) nsubmode=4
+  if(mode_q65.eq.32) nsubmode=5
   
   baud=12000.0/nsps
   iaptype=0
