@@ -143,6 +143,31 @@ static void check_wide_fading_extension (void)
                                       submode, 0.0f, 1) == Q65_DECODE_INVPARAMS,
            "non-positive B90Ts accepted");
 
+  // Sub-unit B90 (hidx clamped to 0) must not depress EsNoMetric below the AWGN floor.
+  require (q65_intrinsics_fastfading (&codec, intrinsics, energies,
+                                      submode, 0.1f, 1) > 0,
+           "narrow B90Ts intrinsics failed");
+  require (fabsf (codec.ffEsNoMetric - codec.decoderEsNoMetric) < 1.0e-5f,
+           "sub-unit B90 depressed EsNoMetric below AWGN floor");
+
+  // When B90 exceeds the active guard-band window (maxWindowB90), EsNoMetric
+  // must saturate instead of inflating for uncaptured tails.
+  const float max_window_b90 =
+    (2.0f * (Q65_FASTFADING_MAXWEIGTHS - 1)) / 0.576f > 240.0f
+      ? (2.0f * (Q65_FASTFADING_MAXWEIGTHS - 1)) / 0.576f
+      : 240.0f;
+  const float b90ts_at_cap = max_window_b90 * 0.576f;
+  require (q65_intrinsics_fastfading (&codec, intrinsics, energies,
+                                      submode, b90ts_at_cap, 1) > 0,
+           "window-cap intrinsics failed");
+  float esno_cap = codec.ffEsNoMetric;
+  require (q65_intrinsics_fastfading (&codec, intrinsics, energies,
+                                      submode, b90ts_at_cap * 3.0f, 1) > 0,
+           "beyond-cap intrinsics failed");
+  float esno_beyond = codec.ffEsNoMetric;
+  require (fabsf (esno_beyond - esno_cap) < 1.0e-4f,
+           "EsNoMetric inflated beyond the active guard-band window");
+
   q65_free (&codec);
   free (energies);
 }

@@ -380,13 +380,24 @@ int q65_intrinsics_fastfading(q65_codec_ds *pCodec,
 		hptr = gbuf;
 	}
 
-	// compute (euristically) the optimal decoder metric accordingly the given spread amount
-	// We assume that the decoder 50% decoding threshold is:
-	// Es/No(dB) = Es/No(AWGN)(dB) + 8*log(B90)/log(240)(dB)
-	// that's to say, at the maximum Doppler spread bandwidth (240 Hz for QRA64) 
-	// there's a ~8 dB Es/No degradation over the AWGN case
-	fTemp = 8.0f*logf(B90)/logf(240.0f); // assumed Es/No degradation for the given fading bandwidth
-	EsNoMetric = pCodec->decoderEsNoMetric*powf(10.0f,fTemp/10.0f);
+	// compute (heuristically) the optimal decoder metric according to the given spread amount.
+	// Keep B90Metric within [1.0, maxWindowB90] so:
+	//  - below the table floor (hidx == 0), EsNoMetric stays at the AWGN design floor, and
+	//  - when the requested spread exceeds the active guard-band window (hlen capped at
+	//    Q65_FASTFADING_MAXWEIGTHS), EsNoMetric does not keep inflating for uncaptured tails
+	//    and overheat soft log-likelihoods on weak signals.
+	{
+		float B90Metric = B90;
+		float maxWindowB90 = (2.0f * (Q65_FASTFADING_MAXWEIGTHS - 1)) / (float)TS_QRA64;
+		if (maxWindowB90 < 240.0f)
+			maxWindowB90 = 240.0f;
+		if (B90Metric < 1.0f)
+			B90Metric = 1.0f;
+		if (B90Metric > maxWindowB90)
+			B90Metric = maxWindowB90;
+		fTemp = 8.0f*logf(B90Metric)/logf(240.0f);
+		EsNoMetric = pCodec->decoderEsNoMetric*powf(10.0f,fTemp/10.0f);
+	}
 
 	nM = q65_get_alphabet_size(pCodec);
 	nN = q65_get_codeword_length(pCodec);
@@ -426,6 +437,8 @@ int q65_intrinsics_fastfading(q65_codec_ds *pCodec,
 	// The noise spectral density so computed includes also the signal power.
 	// Therefore we scale it accordingly to the Es/No assumed by the decoder
 	fNoiseVar = fNoiseVar/(1.0f+EsNoMetric/nBinsPerSymbol); 
+	if (!(fNoiseVar > 0.0f))
+		return Q65_DECODE_INVPARAMS;
 	// The value so computed is an overestimate of the true noise spectral density
 	// by the (unknown) factor (1+Es/No(true)/nBinsPerSymbol)/(1+EsNoMetric/nBinsPerSymbol)
 	// We will take this factor in account when computing the true Es/No ratio
@@ -560,7 +573,12 @@ int q65_esnodb_fastfading(
 	if (u<minu)
 		u = minu;		// Limit the minimum Es/No to -5 dB approx.
 
-	u = (u-nTotWeights)/(1.0f -u/nBinsPerSymbol);  // linear scale Es/No
+	{
+		float denom = 1.0f - u/nBinsPerSymbol;
+		if (denom < 1.0e-4f)
+			denom = 1.0e-4f;
+		u = (u-nTotWeights)/denom;  // linear scale Es/No
+	}
 	*pEsNodB = 10.0f*log10f(u);
 
 	return 1;
