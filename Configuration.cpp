@@ -183,6 +183,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QStandardPaths>
+#include <QOperatingSystemVersion>
 #include <QFont>
 #include <QFontDialog>
 #include <QComboBox>
@@ -254,6 +255,18 @@
 
 namespace
 {
+  QFontDialog::FontDialogOptions font_dialog_options (QFontDialog::FontDialogOptions options = {})
+  {
+#ifdef Q_OS_MACOS
+    // The native panel cannot accept a modal font selection on macOS 27 (QTBUG-151608).
+    if (QOperatingSystemVersion::current () >= QOperatingSystemVersion {QOperatingSystemVersion::MacOS, 27})
+      {
+        options |= QFontDialog::DontUseNativeDialog;
+      }
+#endif
+    return options;
+  }
+
   char const * frequency_outcome_name (RigFrequency::Outcome outcome)
   {
     using RigFrequency::Outcome;
@@ -5535,7 +5548,7 @@ void Configuration::impl::reject ()
 
 void Configuration::impl::on_font_push_button_clicked ()
 {
-  next_font_ = QFontDialog::getFont (0, next_font_, this);
+  next_font_ = QFontDialog::getFont (nullptr, next_font_, this, QString {}, font_dialog_options ());
 }
 
 void Configuration::impl::apply_color_preset (DecodeHighlightingModel::ColorPreset const& preset)
@@ -6007,10 +6020,9 @@ void Configuration::impl::on_LotW_CSV_fetch_push_button_clicked (bool /*checked*
 
 void Configuration::impl::on_decoded_text_font_push_button_clicked ()
 {
-  next_decoded_text_font_ = QFontDialog::getFont (0, next_decoded_text_font_, this
-                                                  , tr ("WSJT-X Decoded Text Font Chooser")
-                                                  , QFontDialog::MonospacedFonts
-                                                  );
+  next_decoded_text_font_ = QFontDialog::getFont (nullptr, next_decoded_text_font_, this,
+                                                 tr ("WSJT-X Decoded Text Font Chooser"),
+                                                 font_dialog_options (QFontDialog::MonospacedFonts));
 }
 
 void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
