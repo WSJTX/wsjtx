@@ -1670,6 +1670,89 @@ private slots:
     QCOMPARE (harness.failure_count (), 1);
   }
 
+  void split_power_off_defers_frequency_request_data ()
+  {
+    QTest::addColumn<bool> ("desired");
+    QTest::newRow ("enable") << true;
+    QTest::newRow ("disable") << false;
+  }
+
+  void split_power_off_defers_frequency_request ()
+  {
+    using namespace RigFrequency;
+    QFETCH (bool, desired);
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (start_with_split_reply (harness), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+    Frequency constexpr split_frequency {14076000};
+    if (!desired) {
+      auto initial = state_from (harness);
+      initial.tx_frequency (split_frequency);
+      initial.split (true);
+      initial.frequency_request ({10, 1, Path::Tx, split_frequency});
+      harness.set_now (initial, 2);
+      QVERIFY (!results.isEmpty ());
+      QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Established);
+    }
+    auto const retained = rig.state ().tx_frequency ();
+    QCOMPARE (retained, desired ? Frequency {0} : split_frequency);
+    QCOMPARE (rig.state ().split (), !desired);
+    results.clear ();
+
+    // A poll can tear down the rig and wake loop 5 independently of the stop message.
+    rig.do_post_stop ();
+    rig.split_confirm_timeout_ms_ = 30000;
+    QSignalSpy expiries {rig.tci_timer5_, &QTimer::timeout};
+    QTimer watchdog;
+    watchdog.setSingleShot (true);
+    connect (&watchdog, &QTimer::timeout, &rig, [&rig] {rig.abort_split_wait ();});
+    bool setter_seen {false};
+    bool stop_sent_during_wait {false};
+    ScopedRigScenario scenario {harness};
+    auto& server = harness.server ();
+    scenario.set_command_handler ([&] (QString const& verb, QStringList const& args, int) {
+      if (verb != "split_enable") return false;
+      if (args == QStringList {"0", desired ? "true" : "false"}) setter_seen = true;
+      if (args == QStringList {"0"} && setter_seen && !stop_sent_during_wait
+          && rig.busy_split_ && rig.tci_loop5_->isRunning () && rig.tci_timer5_->isActive ()) {
+        stop_sent_during_wait = true;
+        server.send_text (QStringLiteral ("stop;"));
+      }
+      return true;
+    });
+    auto requested = state_from (harness);
+    auto const target = desired ? split_frequency : Frequency {0};
+    requested.tx_frequency (target);
+    requested.split (desired);
+    requested.frequency_request ({10, 2, Path::Tx, target});
+    watchdog.start (5000);
+    harness.set_now (requested, 3);
+    QVERIFY (stop_sent_during_wait);
+    QVERIFY (!rig._power_);
+    QVERIFY2 (watchdog.isActive (), "The watchdog had to wake the split wait");
+    watchdog.stop ();
+    QCOMPARE (expiries.count (), 0);
+    QVERIFY (rig.inConnected && server.client_connected ());
+    QCOMPARE (harness.failure_count (), 0);
+    QCOMPARE (results.count (), 2);
+    QCOMPARE (qvariant_cast<Result> (results.first ().at (0)).outcome, Outcome::Pending);
+    auto const result = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (result.request.generation, quint64 {10});
+    QCOMPARE (result.request.id, quint64 {2});
+    QCOMPARE (result.request.path, Path::Tx);
+    QCOMPARE (result.request.target, target);
+    QCOMPARE (result.outcome, Outcome::Deferred);
+    QCOMPARE (result.basis, Basis::Retained);
+    QCOMPARE (result.applied, retained);
+
+    QVERIFY (QMetaObject::invokeMethod (&rig, "handle_timeout", Qt::DirectConnection));
+    QCOMPARE (harness.failure_count (), 1);
+    QVERIFY2 (server.wait_for ([&] {return server.client_disconnected ();}, 5000),
+              qPrintable (harness.diagnostics ()));
+  }
+
   void silent_split_confirmation_prevents_ptt ()
   {
     RigHarness harness;
@@ -1783,6 +1866,7 @@ private slots:
     QTest::newRow ("reentered") << 0;
     QTest::newRow ("reset-preserves-new-owner") << 1;
     QTest::newRow ("stop-and-restart") << 2;
+    QTest::newRow ("power-off-then-poll-before-unwind") << 3;
   }
 
   void split_wait_reentry_and_lifecycle ()
@@ -1809,7 +1893,11 @@ private slots:
             rig.abort_split_wait ();
             rig.busy_split_ = true;
             rig.last_sent_split_ = false;
-          } else rig.do_stop ();
+          } else if (action == 2) rig.do_stop ();
+          else {
+            rig.onMessageReceived (QStringLiteral ("stop;"));
+            QVERIFY (QMetaObject::invokeMethod (&rig, "handle_timeout", Qt::DirectConnection));
+          }
         });
       }
       return true;
@@ -1817,7 +1905,11 @@ private slots:
     CapturedCatLog commands;
     auto const result = rig.rig_split ();
     QVERIFY (*entered);
-    QCOMPARE (result, action == 0 ? TCITransceiver::SplitWait::Observed : TCITransceiver::SplitWait::Aborted);
+    if (action == 3) {
+      QCOMPARE (harness.failure_count (), 1);
+      QVERIFY (!rig.inConnected);
+      QCOMPARE (result, TCITransceiver::SplitWait::PoweredOff);
+    } else QCOMPARE (result, action == 0 ? TCITransceiver::SplitWait::Observed : TCITransceiver::SplitWait::Aborted);
     if (action == 0) QCOMPARE (*nested, TCITransceiver::SplitWait::Reentered);
     if (action == 1) {
       QVERIFY (rig.busy_split_);

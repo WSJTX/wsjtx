@@ -168,7 +168,7 @@ protected:
   void do_modulator_stop(bool quick = false) override;
   
   void rx2_enable (bool on);
-  enum class SplitWait {Observed, Timeout, Reentered, Aborted};
+  enum class SplitWait {Observed, Timeout, Reentered, PoweredOff, Aborted};
   SplitWait rig_split ();
   bool tx_miss_is_fatal (bool no_ignore);
   bool rx_miss_is_fatal ();
@@ -258,6 +258,7 @@ private:
   std::optional<bool> last_sent_split_;
   quint64 split_report_serial_ {0};
   quint64 split_lifecycle_ {0};
+  std::optional<quint64> powered_off_split_lifecycle_;
   quint64 split_session_ {0};
   bool split_wait_expired_ {false};
   bool split_wait_active_ {false};

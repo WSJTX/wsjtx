@@ -923,6 +923,10 @@ void TCITransceiver::onMessageReceived(const QString &str)
         break;
       case Cmd_Stop:
         printf("%s CmdStop : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
+        if (split_wait_active_ && busy_split_) {
+          powered_off_split_lifecycle_ = split_lifecycle_;
+          abort_split_wait ();
+        }
         if (tci_Ready && PTT_) {
           PTT_ = false;
           requested_PTT_ = PTT_;
@@ -1319,7 +1323,8 @@ TCITransceiver::SplitWait TCITransceiver::wait_for_split (bool desired, quint64 
   for (;;) {
     if (lifecycle != split_lifecycle_) {
       split_wait_active_ = false;
-      return SplitWait::Aborted;
+      // Teardown can invalidate the lifecycle again before this wait returns.
+      return powered_off_split_lifecycle_ == lifecycle ? SplitWait::PoweredOff : SplitWait::Aborted;
     }
     if (!inConnected || !tci_Ready || !error_.isEmpty ()) {
       tci_timer5_->stop ();
@@ -1759,14 +1764,16 @@ void TCITransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore)
       if (split_preparation_required ()) {
         auto const session = split_session_;
         auto const result = rig_split ();
+        if (session != split_session_) return;
         if (result == SplitWait::Aborted) {
-          if (session == split_session_) {
-            if (!error_.isEmpty ()) throw error {error_};
-            if (tci_Ready && !inConnected) throw error {tr ("TCI connection closed")};
-          }
+          if (!error_.isEmpty ()) throw error {error_};
+          if (tci_Ready && !inConnected) throw error {tr ("TCI connection closed")};
           return;
         }
-        if (result == SplitWait::Reentered) {defer_frequency (RigFrequency::Path::Tx); return;}
+        if (result == SplitWait::Reentered || result == SplitWait::PoweredOff) {
+          defer_frequency (RigFrequency::Path::Tx);
+          return;
+        }
         if (result == SplitWait::Timeout) {defer_split (); return;}
       }
       else update_split (split_);
@@ -1823,14 +1830,16 @@ void TCITransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore)
       if (split_preparation_required ()) {
         auto const session = split_session_;
         auto const result = rig_split ();
+        if (session != split_session_) return;
         if (result == SplitWait::Aborted) {
-          if (session == split_session_) {
-            if (!error_.isEmpty ()) throw error {error_};
-            if (tci_Ready && !inConnected) throw error {tr ("TCI connection closed")};
-          }
+          if (!error_.isEmpty ()) throw error {error_};
+          if (tci_Ready && !inConnected) throw error {tr ("TCI connection closed")};
           return;
         }
-        if (result == SplitWait::Reentered) {defer_frequency (RigFrequency::Path::Tx); return;}
+        if (result == SplitWait::Reentered || result == SplitWait::PoweredOff) {
+          defer_frequency (RigFrequency::Path::Tx);
+          return;
+        }
         if (result == SplitWait::Timeout) throw error {tr ("TCI failed to disable split")};
       }
       else update_split (split_);
