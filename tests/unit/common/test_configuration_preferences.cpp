@@ -9,6 +9,7 @@
 #include <QListView>
 #include <QMenu>
 #include <QNetworkAccessManager>
+#include <QNetworkRequest>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
@@ -17,6 +18,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTranslator>
+#include <algorithm>
 #include <memory>
 
 #include "Configuration.hpp"
@@ -32,8 +34,27 @@ class TestConfigurationPreferences final : public QObject
 {
   Q_OBJECT
 
+  class PreferencesNetwork : public QNetworkAccessManager
+  {
+  public:
+    QByteArray cloudlogAuthReply;
+    int cloudlogRequests {};
+
+  protected:
+    QNetworkReply * createRequest (Operation op, QNetworkRequest const& request, QIODevice * data) override
+    {
+      if (request.url ().host () == QStringLiteral ("cloudlog.test"))
+        {
+          ++cloudlogRequests;
+          QNetworkRequest reply {QUrl::fromEncoded ("data:application/json;base64," + cloudlogAuthReply.toBase64 ())};
+          return QNetworkAccessManager::createRequest (GetOperation, reply, nullptr);
+        }
+      return QNetworkAccessManager::createRequest (op, request, data);
+    }
+  };
+
   QTemporaryDir directory_;
-  QNetworkAccessManager network_;
+  PreferencesNetwork network_;
   std::unique_ptr<QSettings> settings_;
   std::unique_ptr<Configuration> configuration_;
   QDialog * dialog_ {};
@@ -362,6 +383,82 @@ private Q_SLOTS:
         QVERIFY (Theme::contrastRatio (palette.color (QPalette::Active, QPalette::Base),
                                        palette.color (QPalette::Active, QPalette::Text)) >= 4.5);
       }
+  }
+
+  void cloudlogTestResultFollowsThemePreview ()
+  {
+    auto const font = qApp->font ();
+    auto const original_sheet = qApp->styleSheet ();
+    Theme theme {*qApp};
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet (original_sheet);
+    });
+    theme.apply (Theme::Id::Light, font);
+    loadConfiguration ();
+    auto * selector = dialog_->findChild<QComboBox *> ("interface_theme_combo_box");
+    auto * radio = dialog_->findChild<QCheckBox *> ("cbCloudlogRadio");
+    auto * url = dialog_->findChild<QLineEdit *> ("leCloudlogApiUrl");
+    auto * key = dialog_->findChild<QLineEdit *> ("leCloudlogApiKey");
+    auto * button = dialog_->findChild<QPushButton *> ("pbTestCloudlog");
+    QVERIFY (selector && radio && url && key && button);
+    connect (configuration_.get (), &Configuration::interface_theme_changed, &theme, [&] {
+      theme.apply (Configuration::interface_theme_request (configuration_->interface_theme ()), font);
+      configuration_->refresh_theme_colors ();
+    });
+    auto const select = [&] (Configuration::InterfaceTheme id) {
+      selector->setCurrentIndex (selector->findData (static_cast<int> (id)));
+    };
+    auto const checkDarkResult = [&] (char const * state, Theme::State role) {
+      QCOMPARE (button->property ("wsjtxState").toString (), QLatin1String {state});
+      auto const colors = Theme::colors (role, Theme::Id::Dark);
+      auto const image = button->grab ().toImage ();
+      QCOMPARE (button->palette ().color (QPalette::Button), colors.background);
+      QCOMPARE (button->palette ().color (QPalette::ButtonText), colors.foreground);
+      bool sawFill = false;
+      double contrast = 0;
+      for (int y = image.height () / 4; y < 3 * image.height () / 4; ++y)
+        for (int x = image.width () / 4; x < 3 * image.width () / 4; ++x)
+          {
+            auto const pixel = image.pixelColor (x, y);
+            sawFill |= pixel == colors.background;
+            contrast = std::max (contrast, Theme::contrastRatio (colors.background, pixel));
+          }
+      QVERIFY (sawFill);
+      QVERIFY (contrast >= 4.5);
+    };
+
+    select (Configuration::InterfaceTheme::Dark);
+    radio->setChecked (true);
+    QVERIFY (button->isEnabled ());
+    url->clear ();
+    button->click ();
+    checkDarkResult ("error", Theme::State::Error);
+
+    url->setText ("https://cloudlog.test");
+    key->setText ("test-key");
+    auto const error = button->toolTip ();
+    network_.cloudlogAuthReply = R"({"status":"valid","rights":"r"})";
+    button->click ();
+    QTRY_VERIFY (button->toolTip () != error);
+    checkDarkResult ("warning", Theme::State::Warning);
+    auto const result = button->toolTip ();
+    auto const requests = network_.cloudlogRequests;
+    select (Configuration::InterfaceTheme::Light);
+    QVERIFY (!button->property ("wsjtxState").isValid ());
+    QCOMPARE (button->palette ().color (QPalette::Button), QColor {"orange"});
+    select (Configuration::InterfaceTheme::Dark);
+    checkDarkResult ("warning", Theme::State::Warning);
+    QCOMPARE (button->toolTip (), result);
+    QCOMPARE (network_.cloudlogRequests, requests);
+
+    network_.cloudlogAuthReply = R"({"status":"valid","rights":"rw"})";
+    button->click ();
+    QTRY_VERIFY (button->toolTip () != result);
+    checkDarkResult ("active", Theme::State::Active);
+    radio->setChecked (false);
+    QVERIFY (!button->property ("wsjtxState").isValid ());
+    QVERIFY (button->styleSheet ().isEmpty ());
   }
 
   void decodeHighlightingNoteFollowsThemePreviewAndCancel ()

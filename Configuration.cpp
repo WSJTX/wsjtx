@@ -497,7 +497,7 @@ namespace
 
   void apply_connection_test_colors (QPushButton * button, Theme::State state, QString legacy)
   {
-    auto const themed = Theme::systemContrast () || Theme::nightRendering () || Theme::activeId () == Theme::Id::ColorblindSafe;
+    auto const themed = Theme::systemContrast () || Theme::activeId () != Theme::Id::Light;
     if (themed) legacy.clear ();
     else
       switch (state)
