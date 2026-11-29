@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QScopedPointer>
 #include <QSettings>
+#include <QTextDocument>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QtTest>
@@ -55,6 +56,25 @@ class TestHeardByWindow : public QObject
 
 private Q_SLOTS:
   void initTestCase () {qRegisterMetaType<QList<HeardByReport>> ();}
+
+  // Qt does not word-wrap a plain-text tooltip, so a long one runs across the screen; a rich-text one wraps.
+  void the_tooltips_are_rich_text_so_that_they_wrap ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "FT8", "3cm"};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, [] (QString const&) {return -1.0;}};
+    int with_tooltip = 0;
+    for (auto * control : w.findChildren<QWidget *> ())
+      {
+        if (control->toolTip ().isEmpty ()) continue;
+        ++with_tooltip;
+        QVERIFY2 (Qt::mightBeRichText (control->toolTip ()), qPrintable (control->toolTip ()));
+      }
+    QCOMPARE (with_tooltip, 3);                            // Clear, TLS and the source
+  }
 
   void shows_every_report_and_the_label_follows_the_main_window ()
   {

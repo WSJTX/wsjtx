@@ -89,11 +89,13 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   auto * bottom = new QHBoxLayout;
   clear_button_->setObjectName ("clear");
   clear_button_->setMinimumWidth (1);             // may be squeezed, like the other controls
-  clear_button_->setToolTip (tr ("Empty the list. Spots dated no later than the newest one listed from the "
-                                 "same service (a service that listed none takes the other's time) are ignored "
-                                 "from here on, until the band or call changes or WSJT-X restarts, so that the "
-                                 "same spots do not come back. Reports that arrive late for spots dated up to "
-                                 "that time are lost too."));
+  clear_button_->setToolTip (tr ("<html><head/><body><p>Empty the list.</p>"
+                                 "<p>Spots dated no later than the newest one listed from the same service (a service "
+                                 "that listed none takes the other's time) are ignored from here on, so that the same "
+                                 "spots do not come back. This lasts until the band or call changes or WSJT-X "
+                                 "restarts.</p>"
+                                 "<p>Reports that arrive late for spots dated up to that time are lost too.</p>"
+                                 "</body></html>"));
   connect (clear_button_, &QPushButton::clicked, this, [this] {
       model_.tick ();                             // brings the clock up to date: a spot dated ahead is judged by it
       model_.clear_through_newest ();
@@ -103,13 +105,17 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   bottom->addWidget (clear_button_);
   bottom->addWidget (status_, 1);
   credit_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
-  tls_box_->setToolTip (tr ("Connect to PSK Reporter's feed over TLS (port 1884), checking its certificate. "
-                            "If the encrypted connection cannot be made it is NOT replaced by a plain one."));
+  tls_box_->setToolTip (tr ("<html><head/><body><p>Connect to PSK Reporter's feed over TLS (port 1884), checking its "
+                            "certificate.</p>"
+                            "<p>If the encrypted connection cannot be made it is <b>not</b> replaced by a "
+                            "plain one.</p>"
+                            "</body></html>"));
   tls_box_->setObjectName ("tls");
   source_box_->addItem (tr ("LiveCQ + PSK Reporter"), int (Source::Both));
   source_box_->addItem (tr ("LiveCQ"), int (Source::LiveCq));
   source_box_->addItem (tr ("PSK Reporter"), int (Source::PskReporter));
-  source_box_->setToolTip (tr ("Where the spots come from. A spot that both report is listed once."));
+  source_box_->setToolTip (tr ("<html><head/><body><p>Where the spots come from.</p>"
+                               "<p>A spot that both report is listed once.</p></body></html>"));
   // the window may be narrowed until only the first columns show: these keep
   // their natural width but may be squeezed (a minimum of 0 would mean "not set")
   for (QWidget * w : {static_cast<QWidget *> (tls_box_), static_cast<QWidget *> (source_box_)})
