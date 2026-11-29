@@ -221,6 +221,15 @@ option (WSJT_RIG_NONE_CAN_SPLIT "Allow split operation with \"None\" as rig.")
 option (WSJT_TRACE_UDP "Debugging option that turns on UDP message protocol diagnostics.")
 option (WSJT_BUILD_UTILS "Build simulators and code demonstrators." ON)
 option (WSJT_FOX_OTP "Enable Fox OTP Verification Messages." ON)
+# Linux distribution, Flatpak, Homebrew, and other downstream package maintainers
+# can set WSJT_ENABLE_UPDATE_CHECK=OFF when the system package manager owns
+# upgrades so WSJT-X does not poll GitHub or prompt users to download upstream
+# installers.
+option (WSJT_ENABLE_UPDATE_CHECK
+  "Enable automatic and manual checks for newer WSJT-X releases on GitHub." ON)
+set (WSJT_UPDATE_RELEASES_API_URL
+  "https://api.github.com/repos/WSJTX/wsjtx/releases?per_page=20" CACHE STRING
+  "GitHub Releases API endpoint queried when checking for WSJT-X updates.")
 option (WSJT_SKIP_BUNDLE_FIXUP "Skip install-time bundle dependency fixup." OFF)
 option (WSJT_MACOS_INSTALL_TIME_FIXUP
   "Run legacy install-time BundleUtilities fixup for macOS bundles." OFF)
@@ -1256,6 +1265,14 @@ if (WSJT_ENABLE_TESTS)
     WaitFeaturesApplicationTestController.cpp
     OperatingBandApplicationTestController.cpp)
   target_compile_definitions (wsjtx PRIVATE WSJT_ENABLE_LIVE_AUDIO_TEST=1)
+  if (WSJT_ENABLE_UPDATE_CHECK)
+    target_sources (wsjtx PRIVATE tests/integration/update_check/preferences.cpp)
+    add_test (NAME test_wsjtx_update_preferences
+      COMMAND $<TARGET_FILE:wsjtx> --update-check-test --rig-name CTEST-UPDATE)
+    set_tests_properties (test_wsjtx_update_preferences PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_update"
+      LABELS "gui;network;integration" TIMEOUT 45)
+  endif ()
   add_test (NAME test_wsjtx_best_sp
     COMMAND $<TARGET_FILE:wsjtx> --best-sp-test --rig-name CTEST-BEST-SP)
   set_tests_properties (test_wsjtx_best_sp PROPERTIES

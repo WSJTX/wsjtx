@@ -310,6 +310,7 @@ int main(int argc, char *argv[])
   bool best_sp_test {false};
   bool wait_features_test {false};
   bool operating_band_test {false};
+  bool update_check_test {false};
   bool jt4_wav_test {false};
   bool jt9_wav_test {false};
   bool jt65_wav_test {false};
@@ -438,6 +439,11 @@ int main(int argc, char *argv[])
         QStringList {} << "operating-band-test",
         "Exercise operating-band transitions and frequency-editor presentation with isolated fixtures.");
       parser.addOption (operating_band_test_option);
+#if WSJT_ENABLE_UPDATE_CHECK
+      QCommandLineOption update_check_test_option {"update-check-test",
+        "Exercise update scheduling and banner presentation with local release fixtures."};
+      parser.addOption (update_check_test_option);
+#endif
       QCommandLineOption jt4_wav_test_option (
         QStringList {} << "jt4-wav-test",
         "Decode a JT4 WAV through the application and repeat the decode.", "wav-path");
@@ -564,6 +570,9 @@ int main(int argc, char *argv[])
       best_sp_test = parser.isSet (best_sp_test_option);
       wait_features_test = parser.isSet (wait_features_test_option);
       operating_band_test = parser.isSet (operating_band_test_option);
+#if WSJT_ENABLE_UPDATE_CHECK
+      update_check_test = parser.isSet (update_check_test_option);
+#endif
       jt4_wav_test = parser.isSet (jt4_wav_test_option);
       jt9_wav_test = parser.isSet (jt9_wav_test_option);
       jt65_wav_test = parser.isSet (jt65_wav_test_option);
@@ -653,7 +662,7 @@ int main(int argc, char *argv[])
           + (jt4_wav_test ? 1 : 0) + (jt9_wav_test ? 1 : 0)
           + (best_sp_test ? 1 : 0)
           + (wait_features_test ? 1 : 0)
-          + (operating_band_test ? 1 : 0)
+          + (operating_band_test ? 1 : 0) + (update_check_test ? 1 : 0)
           + (jt65_wav_test ? 1 : 0) + (q65_wav_test ? 1 : 0) + (fst4_wav_test ? 1 : 0)
           + (fst4w_wav_test ? 1 : 0) > 1)
         {
@@ -677,7 +686,7 @@ int main(int argc, char *argv[])
       automated_test = startup_smoke_test || live_audio_test
         || jtty_live_audio_test || jtty_tx_loopback_test || ft8_tx_loopback_test
         || receive_handoff_test || qso_completion_test || fox_hound_exchange_test
-        || best_sp_test || wait_features_test || operating_band_test
+        || best_sp_test || wait_features_test || operating_band_test || update_check_test
         || jt4_wav_test || jt9_wav_test || jt65_wav_test || q65_wav_test || fst4_wav_test || fst4w_wav_test;
 #else
       automated_test = startup_smoke_test;
@@ -713,13 +722,15 @@ int main(int argc, char *argv[])
         }
 
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
-      if (best_sp_test || wait_features_test || operating_band_test || qso_completion_test || fox_hound_exchange_test)
+      bool const scripted_radio_test = best_sp_test || wait_features_test || operating_band_test || update_check_test;
+      if (scripted_radio_test || qso_completion_test || fox_hound_exchange_test)
         a.setApplicationName (a.applicationName () + (qso_completion_test ? " - QsoCompletion-"
                               : fox_hound_exchange_test ? " - FoxHound-"
+                              : update_check_test ? " - UpdateCheck-"
                               : operating_band_test ? " - OperatingBand-"
                               : wait_features_test ? " - WaitFeatures-" : " - BestSP-")
                               + QUuid::createUuid ().toString (QUuid::WithoutBraces));
-      auto scripted_test_environment = best_sp_test || wait_features_test || operating_band_test
+      auto scripted_test_environment = scripted_radio_test
         || qso_completion_test || fox_hound_exchange_test
         ? std::make_unique<BestSPTestEnvironment> () : nullptr;
 #endif
@@ -743,7 +754,7 @@ int main(int argc, char *argv[])
 #endif
       MultiSettings multi_settings {parser.value (cfg_option), settings_file};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
-      if (best_sp_test || wait_features_test || operating_band_test)
+      if (scripted_radio_test)
         {
           auto const error = operating_band_test
             ? OperatingBandApplicationTestController::prepareSettings (multi_settings.settings ())
@@ -755,6 +766,12 @@ int main(int argc, char *argv[])
 #endif
 
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+      if (update_check_test)
+        {
+          multi_settings.set_common_value ("UpdateCheckEnabled", false);
+          multi_settings.set_common_value ("UpdateCheckChannel", "stable");
+          multi_settings.set_common_value ("UpdateCheckLastCheckedUtc", QDateTime::currentDateTimeUtc ().toString (Qt::ISODate));
+        }
       if (fox_hound_exchange_test)
         {
           qputenv ("WSJT_QMAP_SHARED_MEMORY_KEY", a.applicationName ().toUtf8 ());
@@ -921,6 +938,9 @@ int main(int argc, char *argv[])
       int result;
       bool startup_smoke_ready {false};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+#if WSJT_ENABLE_UPDATE_CHECK
+      bool update_check_succeeded {false};
+#endif
       bool qso_completion_succeeded {false};
       bool fox_hound_exchange_succeeded {false};
 #endif
@@ -1056,7 +1076,7 @@ int main(int argc, char *argv[])
           std::unique_ptr<AudioOutputSink> sound_output;
           std::unique_ptr<DecoderBackend> decoder_backend;
           DecoderBackend * scripted_test_backend {nullptr};
-          if (best_sp_test || wait_features_test || operating_band_test || fox_hound_exchange_test)
+          if (scripted_radio_test || fox_hound_exchange_test)
             {
               audio_input = makeBestSPTestAudioInput ();
               sound_output = makeBestSPTestAudioOutput ();
@@ -1192,6 +1212,19 @@ int main(int argc, char *argv[])
               auto * controller = wait_features_controller.get ();
               QTimer::singleShot (0, controller, [controller] {controller->begin ();});
             }
+#if WSJT_ENABLE_UPDATE_CHECK
+          if (update_check_test)
+            {
+              a.setQuitOnLastWindowClosed (false);
+              QTimer::singleShot (0, &w, [&] {
+                auto const error = w.checkUpdatePreferencesTest ();
+                update_check_succeeded = error.isEmpty ();
+                if (!update_check_succeeded) std::cerr << error.toStdString () << std::endl;
+                w.close ();
+                a.exit (update_check_succeeded ? EXIT_SUCCESS : EXIT_FAILURE);
+              });
+            }
+#endif
           if (operating_band_test)
             {
               a.setQuitOnLastWindowClosed (false);
@@ -1361,6 +1394,9 @@ int main(int argc, char *argv[])
               result = EXIT_FAILURE;
             }
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+#if WSJT_ENABLE_UPDATE_CHECK
+          if (update_check_test && !update_check_succeeded) result = EXIT_FAILURE;
+#endif
           if (qso_completion_test && !qso_completion_succeeded) result = EXIT_FAILURE;
           if (fox_hound_exchange_test && !fox_hound_exchange_succeeded) result = EXIT_FAILURE;
           if ((live_audio_test || jtty_live_audio_test)

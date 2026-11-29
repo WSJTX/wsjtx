@@ -5319,6 +5319,7 @@ Double-click to reset to the standard 73 message</string>
     <addaction name="actionCopyright_Notice"/>
     <addaction name="actionTrademark_Policy"/>
     <addaction name="separator"/>
+    <addaction name="actionCheck_for_Updates"/>
     <addaction name="actionAbout"/>
    </widget>
    <widget class="QMenu" name="menuMode">
@@ -5388,6 +5389,14 @@ Double-click to reset to the standard 73 message</string>
    </property>
    <property name="menuRole">
     <enum>QAction::AboutRole</enum>
+   </property>
+  </action>
+  <action name="actionCheck_for_Updates">
+   <property name="text">
+    <string>Check for Updates...</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::ApplicationSpecificRole</enum>
    </property>
   </action>
   <action name="actionWide_Waterfall">

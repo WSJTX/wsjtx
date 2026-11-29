@@ -1032,6 +1032,8 @@ private:
   QNetworkAccessManager * network_manager_;
   QSettings * settings_;
   QString ui_language_preference_;
+  bool update_check_enabled_ {true};
+  QString update_check_channel_ {QStringLiteral ("stable")};
   InterfaceTheme interface_theme_ {InterfaceTheme::Light};
   Theme::State cat_test_state_ {Theme::State::Normal};
   Theme::State cloudlog_test_state_ {Theme::State::Normal};
@@ -1395,6 +1397,15 @@ void Configuration::set_ui_language_preference (QString const& language)
   auto const index = m_->ui_->language_combo_box->findData (language);
   m_->ui_language_preference_ = index < 0 ? QString {} : language;
   m_->ui_->language_combo_box->setCurrentIndex (index < 0 ? 0 : index);
+}
+
+void Configuration::set_update_check_preferences (bool enabled, QString const& channel_key)
+{
+  m_->update_check_enabled_ = enabled;
+  m_->ui_->auto_update_check_box->setChecked (enabled);
+  auto const index = m_->ui_->update_channel_combo_box->findData (channel_key);
+  m_->update_check_channel_ = index < 0 ? QStringLiteral ("stable") : channel_key;
+  m_->ui_->update_channel_combo_box->setCurrentIndex (index < 0 ? 0 : index);
 }
 
 Configuration::InterfaceTheme Configuration::read_interface_theme (QSettings& settings)
@@ -2660,6 +2671,12 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   for (auto const& language : languages)
     ui_->language_combo_box->addItem (language.first, language.second);
 
+  ui_->update_channel_combo_box->addItem (tr ("Stable"), QStringLiteral ("stable"));
+  ui_->update_channel_combo_box->addItem (tr ("Beta (Release Candidates)"), QStringLiteral ("beta"));
+#if !WSJT_ENABLE_UPDATE_CHECK
+  ui_->software_updates_group_box->setVisible (false);
+#endif
+
   SettingsDialogLayout::install (*ui_);
 
   connect (ui_->n1mm_server_name_line_edit, &QLineEdit::editingFinished, this, [this] {
@@ -2883,6 +2900,10 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->cb_Align,
     ui_->align_spin_box,
     ui_->align_spin_box2,
+#if WSJT_ENABLE_UPDATE_CHECK
+    ui_->auto_update_check_box,
+    ui_->update_channel_combo_box,
+#endif
   });
 
   register_settings_focus_page (ui_->radio_tab, {
@@ -3600,6 +3621,11 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->interface_theme_combo_box->setCurrentIndex (
     ui_->interface_theme_combo_box->findData (static_cast<int> (interface_theme_)));
   ui_->language_combo_box->setCurrentIndex (ui_->language_combo_box->findData (ui_language_preference_));
+  ui_->auto_update_check_box->setChecked (update_check_enabled_);
+  {
+    auto const update_channel_index = ui_->update_channel_combo_box->findData (update_check_channel_);
+    ui_->update_channel_combo_box->setCurrentIndex (update_channel_index < 0 ? 0 : update_channel_index);
+  }
   next_audio_input_device_ = audio_input_device_;
   next_audio_input_channel_ = audio_input_channel_;
   next_audio_output_device_ = audio_output_device_;
@@ -5481,6 +5507,15 @@ void Configuration::impl::accept ()
     {
       ui_language_preference_ = language;
       Q_EMIT self_->ui_language_preference_changed (language);
+    }
+
+  bool const update_enabled = ui_->auto_update_check_box->isChecked ();
+  auto const update_channel = ui_->update_channel_combo_box->currentData ().toString ();
+  if (update_enabled != update_check_enabled_ || update_channel != update_check_channel_)
+    {
+      update_check_enabled_ = update_enabled;
+      update_check_channel_ = update_channel;
+      Q_EMIT self_->update_check_preferences_changed (update_enabled, update_channel);
     }
 
   auto const adif_log_file = next_adif_log_file_.trimmed ().isEmpty ()

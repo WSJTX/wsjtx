@@ -111,6 +111,8 @@
 #include "fastgraph.h"
 #include "otpgenerator.h"
 #include "about.h"
+#include "UpdateBanner.hpp"
+#include "UpdateDialog.hpp"
 #include "messageaveraging.h"
 #include "activeStations.h"
 #include "colorhighlighting.h"
@@ -1232,6 +1234,12 @@ MainWindow::MainWindow(QDir const& temp_directory,
       m_multi_settings->set_common_value ("UiLanguage", language);
       m_settings->sync ();
     });
+
+#if WSJT_ENABLE_UPDATE_CHECK
+  initializeUpdateChecker ();
+#else
+  ui->actionCheck_for_Updates->setVisible (false);
+#endif
 
   // Native menu fonts require a refresh after main window construction.
   QTimer::singleShot (0, this, SLOT (initialize_fonts ()));
@@ -3597,6 +3605,253 @@ void MainWindow::on_actionAbout_triggered()                  //Display "About"
 {
   CAboutDlg {this}.exec ();
 }
+
+void MainWindow::on_actionCheck_for_Updates_triggered ()
+{
+#if WSJT_ENABLE_UPDATE_CHECK
+  if (!m_updateChecker) return;
+  m_updateCheckStatusMessage = tr ("Checking for updates...");
+  statusBar ()->showMessage (m_updateCheckStatusMessage, 5000);
+  m_updateChecker->check_for_updates (m_updateChannel, true);
+#endif
+}
+
+#if WSJT_ENABLE_UPDATE_CHECK
+namespace
+{
+  QString lastUpdateCheckKey (UpdateChecker::Channel channel)
+  {
+    return QStringLiteral ("UpdateCheckLastCheckedUtc-") + UpdateChecker::channel_to_key (channel);
+  }
+}
+
+void MainWindow::initializeUpdateChecker ()
+{
+  constexpr char enabled_key[] {"UpdateCheckEnabled"};
+  constexpr char channel_key[] {"UpdateCheckChannel"};
+
+  auto const default_channel = UpdateChecker::default_channel_for_current_build ();
+  m_updateAutoCheckEnabled = m_multi_settings->common_value (enabled_key, true).toBool ();
+  m_updateChannel = UpdateChecker::channel_from_key (
+    m_multi_settings->common_value (channel_key).toString (), default_channel);
+
+  auto const legacy = m_multi_settings->common_value ("UpdateCheckLastCheckedUtc");
+  if (legacy.isValid ())
+    {
+      auto const key = lastUpdateCheckKey (m_updateChannel);
+      if (!m_multi_settings->common_value (key).isValid ())
+        m_multi_settings->set_common_value (key, legacy);
+      m_multi_settings->remove_common_value ("UpdateCheckLastCheckedUtc");
+      m_settings->sync ();
+    }
+
+  m_config.set_update_check_preferences (
+    m_updateAutoCheckEnabled, UpdateChecker::channel_to_key (m_updateChannel));
+  connect (&m_config, &Configuration::update_check_preferences_changed,
+           this, &MainWindow::applyUpdatePreferences);
+
+  m_updateBanner = new UpdateBanner {ui->centralWidget};
+  ui->verticalLayout_6->insertWidget (0, m_updateBanner);
+  connect (m_updateBanner, &UpdateBanner::details_requested,
+           this, &MainWindow::showUpdateDetailsDialog);
+  connect (m_updateBanner, &UpdateBanner::skip_version_requested,
+           this, &MainWindow::skipUpdateVersion);
+  connect (m_updateBanner, &UpdateBanner::dismissed,
+           this, &MainWindow::dismissUpdateForSession);
+
+  // Use a dedicated QNetworkAccessManager (nullptr) so background update checks
+  // reject TLS errors silently instead of opening m_network_manager's modal
+  // certificate prompt during operation.
+  m_updateChecker.reset (new UpdateChecker {nullptr, this});
+
+  connect (m_updateChecker.data (), &UpdateChecker::check_completed_utc, this,
+           [this] (QDateTime const& checked_at_utc, UpdateChecker::Channel channel) {
+             m_multi_settings->set_common_value (
+               lastUpdateCheckKey (channel), checked_at_utc.toUTC ().toString (Qt::ISODate));
+             m_settings->sync ();
+           });
+
+  connect (m_updateChecker.data (), &UpdateChecker::update_available, this,
+           [this] (UpdateChecker::ReleaseInfo const& release, bool manual) {
+             reconcileUpdateResult (release.version_string);
+             if (manual)
+               {
+                 clearUpdateCheckStatusMessage ();
+                 showUpdateDetailsDialog (release);
+                 return;
+               }
+             if (!shouldNotifyBackgroundUpdate (release))
+               {
+                 return;
+               }
+             m_notifiedUpdateRelease = release;
+             showPendingUpdateBannerIfIdle ();
+           });
+
+  connect (m_updateChecker.data (), &UpdateChecker::no_update_available, this,
+           [this] (bool manual, QString const& message) {
+             reconcileUpdateResult ({});
+             if (!manual) return;
+             clearUpdateCheckStatusMessage ();
+             MessageBox::information_message (this, message);
+           });
+
+  connect (m_updateChecker.data (), &UpdateChecker::check_failed, this,
+           [this] (QString const& reason, bool manual) {
+             if (!manual) return;
+             clearUpdateCheckStatusMessage ();
+             MessageBox::warning_message (this, tr ("Update Check Failed"), reason);
+           });
+
+  m_updatePollTimer.setInterval (UpdateChecker::poll_timer_interval_ms);
+  connect (&m_updatePollTimer, &QTimer::timeout, this, &MainWindow::maybeRunScheduledUpdateCheck);
+
+  if (!m_automated_test)
+    {
+      m_updatePollTimer.start ();
+      QTimer::singleShot (5000, this, &MainWindow::maybeRunScheduledUpdateCheck);
+    }
+}
+
+void MainWindow::maybeRunScheduledUpdateCheck ()
+{
+  if (!m_updateAutoCheckEnabled || !m_updatePollTimer.isActive () || m_updateChecker->is_checking ()) return;
+  auto const now_utc = QDateTime::currentDateTimeUtc ();
+  auto const key = lastUpdateCheckKey (m_updateChannel);
+  auto const last_str = m_multi_settings->common_value (key).toString ();
+  auto const last_utc = QDateTime::fromString (last_str, Qt::ISODate);
+  if (!UpdateChecker::is_check_due (last_utc, now_utc))
+    {
+      return;
+    }
+  // Record the automatic check attempt at dispatch time so offline or
+  // rate-limited environments still honor the 24-hour cap across restarts.
+  m_multi_settings->set_common_value (
+    key, now_utc.toString (Qt::ISODate));
+  m_settings->sync ();
+  m_updateChecker->check_for_updates (m_updateChannel, false);
+}
+
+bool MainWindow::shouldNotifyBackgroundUpdate (UpdateChecker::ReleaseInfo const& release) const
+{
+  if (!m_updateAutoCheckEnabled) return false;
+  if (m_updateChannel == UpdateChecker::Channel::Stable && release.prerelease) return false;
+  if (!m_sessionDismissedUpdateVersion.isEmpty ()
+      && m_sessionDismissedUpdateVersion == release.version_string)
+    {
+      return false;
+    }
+  auto const skipped = m_multi_settings->common_value ("UpdateCheckSkippedVersion").toString ();
+  if (!skipped.isEmpty () && skipped == release.version_string)
+    {
+      return false;
+    }
+  return true;
+}
+
+void MainWindow::clearUpdateCheckStatusMessage ()
+{
+  if (!m_updateCheckStatusMessage.isEmpty ()
+      && statusBar ()->currentMessage () == m_updateCheckStatusMessage)
+    {
+      statusBar ()->clearMessage ();
+    }
+  m_updateCheckStatusMessage.clear ();
+}
+
+void MainWindow::showPendingUpdateBannerIfIdle ()
+{
+  if (!m_notifiedUpdateRelease) return;
+  if (!shouldNotifyBackgroundUpdate (*m_notifiedUpdateRelease))
+    {
+      clearUpdateNotification ();
+      return;
+    }
+  if (m_transmitting)
+    {
+      QTimer::singleShot (5000, this, &MainWindow::showPendingUpdateBannerIfIdle);
+      return;
+    }
+  m_updateBanner->show_release (*m_notifiedUpdateRelease);
+}
+
+void MainWindow::clearUpdateNotification ()
+{
+  m_notifiedUpdateRelease.reset ();
+  m_updateBanner->hide ();
+}
+
+void MainWindow::reconcileUpdateResult (QString const& version)
+{
+  if (m_notifiedUpdateRelease && m_notifiedUpdateRelease->version_string != version)
+    clearUpdateNotification ();
+  if (m_updateDialog && m_updateDialog->version_string () != version)
+    m_updateDialog->close ();
+}
+
+void MainWindow::showUpdateDetailsDialog (UpdateChecker::ReleaseInfo const& release)
+{
+  if (m_updateDialog) m_updateDialog->close ();
+  auto const current = m_updateChecker
+    ? m_updateChecker->current_version ().normalized_string ()
+    : UpdateChecker::SemanticVersion::current_build_version ().normalized_string ();
+  auto * dialog = new UpdateDialog {release, current, m_updateAutoCheckEnabled, this};
+  m_updateDialog = dialog;
+  connect (dialog, &UpdateDialog::skip_version_requested, this, &MainWindow::skipUpdateVersion);
+  connect (dialog, &UpdateDialog::remind_later_requested, this, &MainWindow::dismissUpdateForSession);
+  connect (dialog, &UpdateDialog::auto_check_toggled, this, [this] (bool enabled) {
+    applyUpdatePreferences (enabled, UpdateChecker::channel_to_key (m_updateChannel));
+    m_config.set_update_check_preferences (
+      m_updateAutoCheckEnabled, UpdateChecker::channel_to_key (m_updateChannel));
+  });
+  dialog->show ();
+}
+
+void MainWindow::applyUpdatePreferences (bool enabled, QString const& channel_key)
+{
+  auto const new_channel = UpdateChecker::channel_from_key (
+    channel_key, UpdateChecker::default_channel_for_current_build ());
+  bool const channel_changed = new_channel != m_updateChannel;
+  bool const reenabled = enabled && !m_updateAutoCheckEnabled;
+
+  m_updateAutoCheckEnabled = enabled;
+  m_updateChannel = new_channel;
+
+  m_multi_settings->set_common_value ("UpdateCheckEnabled", m_updateAutoCheckEnabled);
+  m_multi_settings->set_common_value ("UpdateCheckChannel",
+                                      UpdateChecker::channel_to_key (m_updateChannel));
+  if (channel_changed)
+    {
+      m_updateChecker->abort ();
+      clearUpdateCheckStatusMessage ();
+      if (m_updateDialog) m_updateDialog->close ();
+      if (m_updateChannel == UpdateChecker::Channel::Stable
+          && m_notifiedUpdateRelease && m_notifiedUpdateRelease->prerelease)
+        clearUpdateNotification ();
+    }
+  if (!m_updateAutoCheckEnabled)
+    {
+      clearUpdateNotification ();
+    }
+  m_settings->sync ();
+  if (enabled && (channel_changed || reenabled)) maybeRunScheduledUpdateCheck ();
+}
+
+void MainWindow::dismissUpdateForSession (QString const& version_string)
+{
+  m_sessionDismissedUpdateVersion = version_string;
+  if (m_notifiedUpdateRelease && m_notifiedUpdateRelease->version_string == version_string)
+    clearUpdateNotification ();
+}
+
+void MainWindow::skipUpdateVersion (QString const& version_string)
+{
+  if (m_notifiedUpdateRelease && m_notifiedUpdateRelease->version_string == version_string)
+    clearUpdateNotification ();
+  m_multi_settings->set_common_value ("UpdateCheckSkippedVersion", version_string);
+  m_settings->sync ();
+}
+#endif
 
 
 void MainWindow::on_sbTxPercent_valueChanged (int n)

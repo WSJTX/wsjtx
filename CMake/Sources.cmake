@@ -95,6 +95,7 @@ set (wsjt_qt_CXXSRCS
   mycustomspinbox.cpp
   Network/LotWUsers.cpp
   Network/FileDownload.cpp
+  Network/UpdateChecker.cpp
   Network/FoxVerifier.cpp
   Network/Cloudlog.cpp
   Network/eqsl.cpp
@@ -205,6 +206,8 @@ set (wsjtx_CXXSRCS
   widgets/fastgraph.cpp
   widgets/fastplot.cpp
   widgets/about.cpp
+  widgets/UpdateBanner.cpp
+  widgets/UpdateDialog.cpp
   widgets/astro.cpp
   widgets/messageaveraging.cpp
   widgets/activeStations.cpp

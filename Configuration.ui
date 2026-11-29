@@ -811,6 +811,61 @@ quiet period when decoding is done.</string>
         </widget>
        </item>
        <item>
+        <widget class="QGroupBox" name="software_updates_group_box">
+         <property name="title">
+          <string>Software Updates</string>
+         </property>
+         <layout class="QHBoxLayout" name="software_updates_layout">
+          <item>
+           <widget class="QCheckBox" name="auto_update_check_box">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Periodically check GitHub for newer WSJT-X releases (at most once every 24 hours). You can also use Check for Updates at any time.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="text">
+             <string>Automatically check for updates</string>
+            </property>
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="update_channel_label">
+            <property name="text">
+             <string>Update channel:</string>
+            </property>
+            <property name="buddy">
+             <cstring>update_channel_combo_box</cstring>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QComboBox" name="update_channel_combo_box">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Choose whether update checks track official Stable releases only, or also include Beta and Release Candidate builds.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="accessibleName">
+             <string>Update channel</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="software_updates_spacer">
+            <property name="orientation">
+             <enum>Qt::Horizontal</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>40</width>
+              <height>20</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
         <spacer name="general_bottom_spacer">
          <property name="orientation">
           <enum>Qt::Vertical</enum>

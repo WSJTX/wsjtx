@@ -6,6 +6,15 @@ add_executable (test_file_download test_file_download.cpp ${CMAKE_SOURCE_DIR}/Lo
 target_link_libraries (test_file_download wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
 add_test (NAME test_file_download COMMAND test_file_download)
 
+add_executable (test_update_checker
+  test_update_checker.cpp
+  ${CMAKE_SOURCE_DIR}/Network/UpdateChecker.cpp
+)
+target_include_directories (test_update_checker PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+target_link_libraries (test_update_checker Qt5::Test Qt5::Network)
+wsjt_add_qt_test (test_update_checker test_update_checker)
+set_tests_properties (test_update_checker PROPERTIES TIMEOUT 30)
+
 add_executable (test_lotw_users
   test_lotw_users.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp

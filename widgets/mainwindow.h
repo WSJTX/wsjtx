@@ -2,6 +2,7 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include "wsjtx_config.h"
 #include <QMainWindow>
 #include <QByteArray>
 #include <QString>
@@ -73,6 +74,7 @@ namespace DecoderIpc {class Session;}
 #include "DisplayManual.hpp"
 #include "Network/PSKReporter.hpp"
 #include "Network/Cloudlog.hpp"
+#include "Network/UpdateChecker.hpp"
 #include "logbook/logbook.h"
 #include "astro.h"
 #include "qtextbrowser.h"
@@ -179,6 +181,8 @@ namespace DecodedMessageReaction
   struct QsoReactionSnapshot;
 }
 class EqualizationToolsDialog;
+class UpdateBanner;
+class UpdateDialog;
 class DecodedText;
 class Cloudlog;
 
@@ -285,6 +289,9 @@ public:
   QString checkLiveAudioTestJttyMailboxOverflow();
   QString checkLiveAudioTestJttyDrain();
   QString checkLiveAudioTestOutputFaults ();
+#if WSJT_ENABLE_UPDATE_CHECK
+  QString checkUpdatePreferencesTest ();
+#endif
   QString checkQsoCompletionTest (QString const& requestedProfile);
   QString checkFoxHoundExchangeTest (QString const& station);
   bool liveAudioTestJttyStreamActive () const
@@ -501,6 +508,7 @@ private slots:
   void on_actionSettings_triggered();
   void on_monitorButton_clicked (bool);
   void on_actionAbout_triggered();
+  void on_actionCheck_for_Updates_triggered();
   void on_autoButton_clicked (bool);
   void on_stopTxButton_clicked();
   void on_stopButton_clicked();
@@ -1115,6 +1123,28 @@ private:
   MessageBox m_rigErrorMessageBox;
   QScopedPointer<SampleDownloader> m_sampleDownloader;
   QScopedPointer<EqualizationToolsDialog> m_equalizationToolsDialog;
+#if WSJT_ENABLE_UPDATE_CHECK
+  QScopedPointer<UpdateChecker> m_updateChecker;
+  UpdateBanner * m_updateBanner {nullptr};
+  QPointer<UpdateDialog> m_updateDialog;
+  QTimer m_updatePollTimer;
+  bool m_updateAutoCheckEnabled {true};
+  UpdateChecker::Channel m_updateChannel {UpdateChecker::Channel::Stable};
+  std::optional<UpdateChecker::ReleaseInfo> m_notifiedUpdateRelease;
+  QString m_sessionDismissedUpdateVersion;
+  QString m_updateCheckStatusMessage;
+  void initializeUpdateChecker ();
+  void maybeRunScheduledUpdateCheck ();
+  bool shouldNotifyBackgroundUpdate (UpdateChecker::ReleaseInfo const& release) const;
+  void clearUpdateCheckStatusMessage ();
+  void clearUpdateNotification ();
+  void reconcileUpdateResult (QString const& version);
+  void showPendingUpdateBannerIfIdle ();
+  void showUpdateDetailsDialog (UpdateChecker::ReleaseInfo const& release);
+  void applyUpdatePreferences (bool enabled, QString const& channel_key);
+  void dismissUpdateForSession (QString const& version_string);
+  void skipUpdateVersion (QString const& version_string);
+#endif
 
   QScopedPointer<WideGraph> m_wideGraph;
   QScopedPointer<EchoGraph> m_echoGraph;

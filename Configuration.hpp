@@ -104,6 +104,9 @@ public:
   void set_ui_language_preference (QString const&);
   Q_SIGNAL void ui_language_preference_changed (QString const&) const;
 
+  void set_update_check_preferences (bool enabled, QString const& channel_key);
+  Q_SIGNAL void update_check_preferences_changed (bool enabled, QString const& channel_key) const;
+
   static InterfaceTheme read_interface_theme (QSettings&);
   static std::optional<Theme::Id> interface_theme_request (InterfaceTheme);
   InterfaceTheme interface_theme () const;
