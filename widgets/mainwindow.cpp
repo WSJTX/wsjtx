@@ -7264,32 +7264,34 @@ void MainWindow::liveCQStationClicked (LiveCQViewWindow::Selection const& select
   auto const call = selection.call;
   auto grid = selection.grid;
   if (grid.isEmpty ()) grid = m_EMECall.value (call).grid4;       // as the QMAP click does
-  auto const apply = [this, call, grid, plan = *plan] {
-    auto const frequency_changed = requestNominalFrequencyChange (plan.sked_hz, FrequencyRequestOrigin::User);
-    // the report is the one already set: the row's dB is how the spotter heard the station
+  // The station: its call and grid, the Tx period, Tx1, and for Q65 the period and submode, which need the
+  // mode to be set up.  Tx is turned off if it was on, as a single click does: a transmission is never
+  // carried over to another station.  The report is the one already set (the row's dB is the spotter's).
+  auto const select = [this, call, grid, plan = *plan] {
     bool const jt65 = "JT65" == plan.mode;           // its period is fixed, and its submode control exists only with the VHF features
     applyQ65StationSelection ({call, grid, jt65 ? QString {} : QString {"%1%2"}.arg (plan.period).arg (QChar ('A' + plan.submode)),
                                QString::number (ui->rptSpinBox->value ()), plan.tx_first});
     if (jt65 && m_config.enable_VHF_features ()) ui->sbSubmode->setValue (plan.submode);
-    if (frequency_changed) {
-      // setXIT does nothing while a mode is being set up
-      if (m_modeSetupActive) {
-        QTimer::singleShot (0, this, [this] {setXIT (ui->TxFreqSpinBox->value ());});
-      } else {
-        setXIT (ui->TxFreqSpinBox->value ());
-      }
+    if (ui->autoButton->isChecked ()) ui->autoButton->click ();
+  };
+  // The sked frequency, as the QMAP click requests it.
+  auto const tune = [this, sked_hz = plan->sked_hz] {
+    auto const frequency_changed = requestNominalFrequencyChange (sked_hz, FrequencyRequestOrigin::User);
+    if (frequency_changed) setXIT (ui->TxFreqSpinBox->value ());
+    if (qmapClickPolicy (false, frequency_changed, ui->autoButton->isChecked (), m_transmitting).restartTransmission) {
+      m_restart = true;
     }
-    auto const policy = qmapClickPolicy (false, frequency_changed, ui->autoButton->isChecked (), m_transmitting);
-    if (policy.disableAutoTx && ui->autoButton->isChecked ()) {
-      ui->autoButton->click ();                     // never carry a transmission over to another station
-    }
-    if (policy.restartTransmission) m_restart = true;
   };
   if (mode_change) {
-    // the dial is left where it is by the mode change: the sked frequency is requested after it
-    requestModeChange ({plan->mode, ModeEntry::RetunePolicy::Preserve, {}, true, true}, apply);
+    // The dial is left where it is by the mode change, and the sked frequency is requested once the mode
+    // is set up: until then the band's state is judged in the context of the old mode.
+    requestModeChange ({plan->mode, ModeEntry::RetunePolicy::Preserve, {}, true, true}, [this, select, tune] {
+      select ();
+      QTimer::singleShot (0, this, tune);
+    });
   } else {
-    apply ();
+    tune ();
+    select ();
   }
 }
 
