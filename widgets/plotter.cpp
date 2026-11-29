@@ -174,7 +174,7 @@ void CPlotter::resizeEvent(QResizeEvent* )                    //resizeEvent()
   }
   DrawOverlay();
   if(m_bScaleOK) drawSavedWaterfall();
-  else if (m_plotTheme == Theme::Id::Dark || colorblindPlot ()) m_2DPixmap = m_OverlayPixmap;
+  else if (m_plotTheme == Theme::Id::Dark || colorblindPlot () || monochromePlot ()) m_2DPixmap = m_OverlayPixmap;
 }
 
 void CPlotter::paintEvent(QPaintEvent *)                                // paintEvent()

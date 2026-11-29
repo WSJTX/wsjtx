@@ -167,6 +167,61 @@ private Q_SLOTS:
     QCOMPARE (settings.value ("WideGraph/WaterfallPalette").toString (), QString {"User Defined"});
   }
 
+  void idleSpectrumGridSurvivesResize_data ()
+  {
+    QTest::addColumn<int> ("theme");
+    QTest::addColumn<bool> ("contrast");
+    QTest::newRow ("night red") << int (Theme::Id::NightRed) << false;
+    QTest::newRow ("high contrast light") << int (Theme::Id::Light) << true;
+    QTest::newRow ("high contrast dark") << int (Theme::Id::Dark) << true;
+  }
+
+  void idleSpectrumGridSurvivesResize ()
+  {
+    QFETCH (int, theme);
+    QFETCH (bool, contrast);
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    settings.setValue ("WideGraph/HideControls", true);
+    settings.setValue ("WideGraph/Percent2D", 30);
+    settings.setValue ("WideGraph/Bars", false);
+    WideGraph window {&settings};
+    auto * plotter = window.findChild<CPlotter *> ("widePlot");
+    QVERIFY (plotter);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.resize (800, 400);
+    window.show ();
+
+    QPalette palette;
+    palette.setColor (QPalette::Base, QColor {"#080818"});
+    palette.setColor (QPalette::Text, QColor {"#ffff80"});
+    window.setPlotAppearance (static_cast<Theme::Id> (theme), contrast ? std::optional<QPalette> {palette} : std::nullopt);
+    auto const grid = contrast ? palette.color (QPalette::Text) : QColor {"#740000"};
+    auto const background = contrast ? palette.color (QPalette::Base) : QColor {Qt::black};
+    auto const checkGrid = [&] {
+      QVERIFY (!plotter->scaleOK ());
+      auto const image = renderPlot (*plotter);
+      int const spectrumHeight = image.height () * 30 / 100;
+      int const y = image.height () - spectrumHeight + spectrumHeight / VERT_DIVS;
+      int dots = 0;
+      int gaps = 0;
+      for (int x = 10; x < 100; ++x)
+        {
+          auto const pixel = image.pixelColor (x, y);
+          if (pixel == grid) ++dots;
+          if (pixel == background) ++gaps;
+        }
+      QVERIFY (dots > 5 && gaps > 5);
+    };
+
+    checkGrid ();
+    auto const height = plotter->height ();
+    window.resize (window.width (), window.height () + 100);
+    QTRY_VERIFY (plotter->height () > height);
+    checkGrid ();
+  }
+
   void themeSwitchRepaintsWideGraphAndDistinguishesOverlappingGuides ()
   {
     QTemporaryDir directory;
