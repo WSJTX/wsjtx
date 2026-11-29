@@ -556,8 +556,14 @@ namespace DecodedMessageReaction
     auto const& fields = message.fields();
     bool const acknowledgesUs = isResolvedCall(fields.acknowledgedRecipientState)
       && sameStation(fields.acknowledgedRecipient, snapshot.baseCall);
+    bool const deSignoff = analysis.firstCall == "DE"
+      && analysis.messageWords.size() > 4 && analysis.messageWords.at(4) == "73";
+    bool const partnerDeSignoff = deSignoff && progress == QsoProgress::Rogers
+      && sameStation(analysis.hisCall, snapshot.dxCall);
     bool const addressed = sameStation(fields.destination, snapshot.baseCall) || acknowledgesUs
-      || analysis.firstCall == "DE";
+      || (analysis.firstCall == "DE"
+          && (!deSignoff || partnerDeSignoff
+              || !isExplicitStationSelection(snapshot.selectionOrigin)));
 
     if (analysis.is73 && !message.isStandardMessage()) {
       selectMessage(plan, 5);
@@ -793,18 +799,6 @@ namespace DecodedMessageReaction
           reacted = true;
         }
       }
-    } else if (analysis.firstCall == "DE" && analysis.messageWords.size() > 4
-               && analysis.messageWords.at(4) == "73") {
-      if (progress >= QsoProgress::Rogers
-          && analysis.hisBaseCall == analysis.qsoPartnerBaseCall && snapshot.currentMessageType) {
-        selectMessage(plan, 5);
-        setProgress(plan, progress, QsoProgress::Signoff);
-      } else if (snapshot.tx1Enabled) {
-        selectMessageWithProgressBetween(plan, progress, 1, QsoProgress::Replying);
-      } else {
-        selectMessageWithProgressBetween(plan, progress, 2, QsoProgress::Report);
-      }
-      reacted = true;
     } else if (isExplicitStationSelection(snapshot.selectionOrigin)
                || !(snapshot.autoEnabled && snapshot.selectedTxMessage == 3
                  && analysis.is73)) {
