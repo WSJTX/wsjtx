@@ -52,7 +52,6 @@ static int pack_base_call(const char *call, uint32_t *packed)
         if (start + len > sizeof field) return 0;
         memcpy(field + start, call, len);
     }
-    for (size_t i = 0; i < sizeof field; ++i) field[i] = upper(field[i]);
 
     int second = call_code(field[1]);
     if (call_code(field[0]) < 0 || second < 0 || second >= 36 || !is_digit(field[2])) return 0;
@@ -107,7 +106,7 @@ static int pack_hashed(const char *call, const char *grid, uint32_t *locator, ui
     size_t grid_len = strlen(grid);
     if (call_len < 3 || call_len > 14 || call[call_len - 1] != '>') return 0;
     for (size_t i = 1; i < call_len - 1; ++i) {
-        int code = call_code(upper(call[i]));
+        int code = call_code(call[i]);
         if (code < 0 && call[i] != '/') return 0;
     }
     if (grid_len != 4 && grid_len != 6) return 0;
@@ -171,6 +170,7 @@ int wspr_pack_message(const char *message, size_t length, void *data)
 
     uint32_t n, grid;
     char *call = fields[0];
+    for (char *c = call; *c; ++c) *c = upper(*c);
     char *slash = strchr(call, '/');
     if (call[0] == '<') {
         if (count != 3 || !pack_hashed(call, fields[1], &n, &grid)) return WSPR_PACK_INVALID;
