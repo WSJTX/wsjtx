@@ -1171,6 +1171,83 @@ private slots:
     QCOMPARE(decision.reason, QString {"geography or worked-before filter"});
   }
 
+  void workedTodayRequiresResolvedSender_data()
+  {
+    QTest::addColumn<QString>("senderToken");
+    QTest::addColumn<QString>("loggedCall");
+    QTest::addColumn<bool>("filtered");
+
+    QTest::newRow("unrelated station") << QString {"<...>"} << QString {"W1A"} << false;
+    QTest::newRow("literal placeholder") << QString {"<...>"} << QString {"..."} << false;
+    QTest::newRow("literal sender") << QString {"W1A"} << QString {"W1A"} << true;
+    QTest::newRow("resolved hash") << QString {"<W1A>"} << QString {"W1A"} << true;
+  }
+
+  void workedTodayRequiresResolvedSender()
+  {
+    QFETCH(QString, senderToken);
+    QFETCH(QString, loggedCall);
+    QFETCH(bool, filtered);
+
+    DecodedText const message {QString {"140615 -13  0.1  878 ~  C8K %1 R-13"}.arg(senderToken), "FT8"};
+    if (senderToken == "<...>") {
+      QCOMPARE(message.fields().sender, QString {"..."});
+      QCOMPARE(message.fields().senderState, DecodedCallState::UnresolvedHash);
+    }
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideWorkedToday = true;
+    context.today = "2026-07-11";
+    context.txLog = QString {"2026-07-10,23:59:45,2026-07-11,00:00:15,%1,FN31,14.074000,FT8,-13,-10,,,,,,,\n"}.arg(loggedCall);
+
+    auto const decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QCOMPARE(decision.filtered, filtered);
+    QCOMPARE(decision.reason, filtered ? QString {"recently-worked filter"} : QString {});
+  }
+
+  void ignoreListRequiresSender()
+  {
+    DecodedText const message {"2343 -11  0.8 1259 #  RRR", "JT65"};
+    QCOMPARE(message.fields().exchangeKind, int(DECODER_EXCHANGE_RRR));
+    QCOMPARE(message.fields().senderState, DecodedCallState::Missing);
+    QVERIFY(message.fields().sender.isEmpty());
+
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideIgnored = true;
+    context.ignoreList = "K1ABC,\n";
+    auto const decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(!decision.filtered);
+    QVERIFY(decision.reason.isEmpty());
+  }
+
+  void ignoreListMatchesWholeEntries()
+  {
+    DecodedText const message {"140615 -13  0.1  878 ~  C8K <W1A> R-13", "FT8"};
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideIgnored = true;
+    context.ignoreList = "KW1A,\nEA8/W1A,\nw1a,\n";
+    auto decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(!decision.filtered);
+    QVERIFY(decision.reason.isEmpty());
+
+    context.ignoreList = "K1ABC,\nW1A,\n";
+    decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(decision.filtered);
+    QCOMPARE(decision.reason, QString {"ignore-list filter"});
+  }
+
+  void unresolvedSenderStillEvaluatesContinent()
+  {
+    DecodedText const message {"140615 -13  0.1  878 ~  C8K <...> R-13", "FT8"};
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideEurope = true;
+    context.continent = [] (QString const&) { return QString {"EU"}; };
+    context.hideWorkedToday = true;
+
+    auto const decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(decision.filtered);
+    QCOMPARE(decision.reason, QString {"geography or worked-before filter"});
+  }
+
   void recentlyWorkedFilterHonorsIncludeYesterday()
   {
     DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
@@ -1178,7 +1255,7 @@ private slots:
     context.hideWorkedToday = true;
     context.today = "2026-07-11";
     context.yesterday = "2026-07-10";
-    context.txLog = "2026-07-10,12:34:56,W1AW,FN31";
+    context.txLog = "2026-07-10,12:33:40,2026-07-10,12:34:56,W1AW,FN31,14.074000,FT8,-13,-10,,,,,,,\n";
 
     auto decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
     QVERIFY(!decision.filtered);

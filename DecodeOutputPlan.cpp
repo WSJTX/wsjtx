@@ -373,14 +373,19 @@ namespace DecodeOutputPlan
     }
     decodeContext.calls_ << candidate;
     if (context.workedBeforeOnBand) decodeContext.worked_before_ = context.workedBeforeOnBand;
-    if (context.hideIgnored)
+    bool const resolvedSender = isResolvedCall(deCall, message.fields().senderState);
+    if (context.hideIgnored && resolvedSender)
       decodeContext.ignored_ = [&context] (QString const& call) {
-        return context.ignoreList.contains(call + ",");
+        for (auto const& entry : context.ignoreList.splitRef(',', SkipEmptyParts)) {
+          if (entry.trimmed() == call) return true;
+        }
+        return false;
       };
-    if (context.hideWorkedToday)
+    if (context.hideWorkedToday && resolvedSender)
       decodeContext.worked_today_ = [&context] (QString const& call) {
-        QRegularExpression const today {context.today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + call + ","};
-        QRegularExpression const yesterday {context.yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + call + ","};
+        QString const timeAndCall = ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + QRegularExpression::escape(call) + ",";
+        QRegularExpression const today {context.today + timeAndCall};
+        QRegularExpression const yesterday {context.yesterday + timeAndCall};
         return context.txLog.contains(today)
           || (context.includeYesterday && context.txLog.contains(yesterday));
       };
