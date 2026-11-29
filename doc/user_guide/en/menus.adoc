@@ -185,9 +185,10 @@ worked on the band according to your log and history files, counting only
 the days chosen with *On days*, beside it, if that box is checked; *On days* and
 the days are the same as in *Active Stations* (Q65 view), and a change in either
 window shows in the other. The
-columns are *UTC*, *Ago*, *SkedFreq*, *RxFreq* and *dT* (LiveCQ's sked
-frequency, audio offset and dT as it gives them), *dB*, *Call* and *Grid* (not with
-*Only my call*), *Mode*, *Spotter* and *Rx Grid*. *Most Recent* lists
+columns are *UTC*, *Ago*, *SkedFreq* and *RxFreq* (LiveCQ's sked
+frequency and audio offset as it gives them), *Call* and *Grid* (not with
+*Only my call*), *Mode*, *dB* and *dT* (as LiveCQ gives them), *Spotter* and
+*Rx Grid*. *Most Recent* lists
 the newest spot of each transmitting station, whoever heard it; unchecked, every
 spot the other choices allow is listed again. Changing *Only my call*
 or *Only wanted* keeps the spots already held and filters them; LiveCQ's

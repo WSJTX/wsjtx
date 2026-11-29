@@ -612,13 +612,13 @@ private Q_SLOTS:
       return names;
     };
     // our call: the sender is ours, so its columns are not shown
-    QCOMPARE (shown (), (QStringList {"UTC", "Ago", "SkedFreq", "RxFreq", "dB", "dT", "Mode", "Spotter", "Rx Grid"}));
+    QCOMPARE (shown (), (QStringList {"UTC", "Ago", "SkedFreq", "RxFreq", "Mode", "dB", "dT", "Spotter", "Rx Grid"}));
     QCOMPARE (w.model ()->rowCount (), 1);
     QCOMPARE (w.model ()->index (0, HeardByModel::SkedFreq).data ().toString (), QString {"144.120"});
     QCOMPARE (w.model ()->index (0, HeardByModel::RxFreq).data ().toString (), QString {"478"});
     QCOMPARE (w.model ()->index (0, HeardByModel::Dt).data ().toString (), QString {"2.50"});
     w.set_only_my_call (false);
-    QCOMPARE (shown (), (QStringList {"UTC", "Ago", "SkedFreq", "RxFreq", "dB", "dT", "Call", "Grid", "Mode", "Spotter", "Rx Grid"}));
+    QCOMPARE (shown (), (QStringList {"UTC", "Ago", "SkedFreq", "RxFreq", "Call", "Grid", "Mode", "dB", "dT", "Spotter", "Rx Grid"}));
     QCOMPARE (w.findChild<QCheckBox *> ("latest")->text (), QString {"Most Recent"});
     w.close ();
   }

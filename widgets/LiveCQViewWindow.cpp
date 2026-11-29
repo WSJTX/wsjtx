@@ -81,8 +81,8 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   model_.set_header_label (HeardByModel::Locator, tr ("Rx Grid"));
   {
     static HeardByModel::Column const order[] = {
-      HeardByModel::When, HeardByModel::Ago, HeardByModel::SkedFreq, HeardByModel::RxFreq, HeardByModel::Snr,
-      HeardByModel::Dt, HeardByModel::Sender, HeardByModel::SenderGrid, HeardByModel::Mode,
+      HeardByModel::When, HeardByModel::Ago, HeardByModel::SkedFreq, HeardByModel::RxFreq,
+      HeardByModel::Sender, HeardByModel::SenderGrid, HeardByModel::Mode, HeardByModel::Snr, HeardByModel::Dt,
       HeardByModel::Receiver, HeardByModel::Locator};
     auto * header = table_->horizontalHeader ();
     int position = 0;
