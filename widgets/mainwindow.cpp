@@ -7193,6 +7193,7 @@ void MainWindow::applyQ65StationSelection (Q65StationSelection const& selection)
   m_txFirst=selection.txFirst;
   if (!selection.submode.isEmpty ()) {              // Q65: with none the period and submode are left alone
     ui->sbTR->setValue (selection.submode.startsWith ("30") ? 30 : 60);
+    on_sbTR_valueChanged (ui->sbTR->value ());      // the submode's maximum follows the period, also when it did not change
     auto const submode = QString {"ABCDEF"}.indexOf (selection.submode.right (1));
     if (submode >= 0) ui->sbSubmode->setValue (submode);
   }
@@ -7243,55 +7244,63 @@ void MainWindow::qmapCallSandP(QMapDecodeRecord const& record, bool doubleClick)
 }
 
 // A click on a station of LiveCQView: as a single click on the QMAP list of Active Stations selects
-// its station (DX call and grid, the sked frequency, the submode and period, the Tx period opposite
-// to the station's, Tx1), except that the mode may be switched, and the report already set is kept
-// (the row's dB is the spotter's).  A change of mode is refused while the Mode menu is.
+// its station (DX call and grid, the sked frequency, for Q65 the submode and period, the Tx period
+// opposite to the station's, Tx1).  It differs from that click in these ways: the mode (Q65 or JT65)
+// is switched when it is another, JT65B and C need the VHF features (JT65 has no period to set), the
+// report already set is kept (the row's dB is the spotter's), and nothing is done while transmitting,
+// when the dial cannot be moved.  A change of mode is refused while the Mode menu is.
 void MainWindow::liveCQStationClicked (LiveCQViewWindow::Selection const& selection)
 {
   m_specOp = m_config.special_op_id ();
   if (SpecOp::NONE != m_specOp || !LiveCQ::isValidCallsign (selection.call)) return;
   auto const plan = LiveCQViewWindow::plan (selection, m_TRperiod, m_config.my_callsign ());
   if (!plan) return;
+  if (m_transmitting) {
+    showStatusMessage (tr ("Stop transmitting before selecting a station"));
+    return;
+  }
   if (plan->needs_vhf_features && !m_config.enable_VHF_features ()) {
     showStatusMessage (tr ("JT65B and JT65C need \"Enable VHF and submode features\" (Settings | General)"));
     return;
   }
   bool const mode_change = m_modeEntries.active () || plan->mode != m_mode;
   if (mode_change && !ui->menuMode->isEnabled ()) {
-    showStatusMessage (tr ("The mode cannot be changed now (transmitting, or the mode is locked)"));
+    showStatusMessage (tr ("The mode cannot be changed now (the mode is locked, or JTTY is transmitting)"));
     return;
   }
   auto const call = selection.call;
   auto grid = selection.grid;
   if (grid.isEmpty ()) grid = m_EMECall.value (call).grid4;       // as the QMAP click does
-  // The station: its call and grid, the Tx period, Tx1, and for Q65 the period and submode, which need the
-  // mode to be set up.  Tx is turned off if it was on, as a single click does: a transmission is never
-  // carried over to another station.  The report is the one already set (the row's dB is the spotter's).
+  // The station: its call and grid, the Tx period, Tx1 and, for Q65, the period and submode, which need
+  // the mode to be set up.  JT65 has no period to set, and its submode is set only with the VHF features
+  // (without them the control is hidden and the submode is A).  Tx is turned off if it was on, as a single
+  // click does: a transmission is never carried over to another station.  The report is the one already
+  // set.
   auto const select = [this, call, grid, plan = *plan] {
-    bool const jt65 = "JT65" == plan.mode;           // its period is fixed, and its submode control exists only with the VHF features
-    applyQ65StationSelection ({call, grid, jt65 ? QString {} : QString {"%1%2"}.arg (plan.period).arg (QChar ('A' + plan.submode)),
-                               QString::number (ui->rptSpinBox->value ()), plan.tx_first});
+    bool const jt65 = "JT65" == plan.mode;
+    auto const submode = jt65 ? QString {} : QString {"%1%2"}.arg (plan.period).arg (QChar ('A' + plan.submode));
+    applyQ65StationSelection ({call, grid, submode, QString::number (ui->rptSpinBox->value ()), plan.tx_first});
     if (jt65 && m_config.enable_VHF_features ()) ui->sbSubmode->setValue (plan.submode);
     if (ui->autoButton->isChecked ()) ui->autoButton->click ();
   };
   // The sked frequency, as the QMAP click requests it.
   auto const tune = [this, sked_hz = plan->sked_hz] {
-    auto const frequency_changed = requestNominalFrequencyChange (sked_hz, FrequencyRequestOrigin::User);
-    if (frequency_changed) setXIT (ui->TxFreqSpinBox->value ());
-    if (qmapClickPolicy (false, frequency_changed, ui->autoButton->isChecked (), m_transmitting).restartTransmission) {
-      m_restart = true;
-    }
+    if (requestNominalFrequencyChange (sked_hz, FrequencyRequestOrigin::User)) setXIT (ui->TxFreqSpinBox->value ());
   };
   if (mode_change) {
     // The dial is left where it is by the mode change, and the sked frequency is requested once the mode
-    // is set up: until then the band's state is judged in the context of the old mode.
-    requestModeChange ({plan->mode, ModeEntry::RetunePolicy::Preserve, {}, true, true}, [this, select, tune] {
+    // is set up: until then the band's state is judged in the context of the old mode.  Not if another
+    // mode or station was chosen in the meantime.
+    requestModeChange ({plan->mode, ModeEntry::RetunePolicy::Preserve, {}, true, true},
+                       [this, select, tune, mode = plan->mode, call] {
       select ();
-      QTimer::singleShot (0, this, tune);
+      QTimer::singleShot (0, this, [this, tune, mode, call] {
+        if (m_mode == mode && m_deCall == call) tune ();
+      });
     });
   } else {
-    tune ();
     select ();
+    tune ();
   }
 }
 

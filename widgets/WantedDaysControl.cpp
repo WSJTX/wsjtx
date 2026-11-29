@@ -41,9 +41,10 @@ WantedDaysControl::WantedDaysControl (QWidget * parent)
 {
   box_->setObjectName ("wantedDaysBox");
   button_->setObjectName ("wantedDaysButton");
-  box_->setToolTip (tr ("Check to count only QSOs made on the chosen days (UTC) as worked, for example "
-                        "the days of a contest.  Only wanted then means not worked on this band on those days.  "
-                        "The box and the days are shared with Active Stations."));
+  box_->setToolTip (tr ("<html><head/><body><p>Check to count only QSOs made on the chosen days (UTC) as worked, "
+                        "for example the days of a contest. <i>Only wanted</i> then means not worked on this "
+                        "band on those days.</p><p>The box and the days are shared with Active Stations.</p>"
+                        "</body></html>"));
   box_->setMinimumWidth (1);               // may be squeezed, like the other controls
   button_->setMinimumWidth (1);
   auto * layout = new QHBoxLayout {this};
@@ -93,7 +94,8 @@ void WantedDaysControl::show_days ()
 {
   auto const n = days_.size ();
   button_->setText (n == 0 ? tr ("Choose days …") : n == 1 ? tr ("1 day") : tr ("%1 days").arg (n));
-  button_->setToolTip (tr ("Days (UTC) whose QSOs count as worked: %1. Click to change.")
+  button_->setToolTip (tr ("<html><head/><body><p>Days (UTC) whose QSOs count as worked: %1.</p>"
+                           "<p>Click to change.</p></body></html>")
                        .arg (DaysCalendar::text (days_, tr ("none"))));
   button_->setEnabled (box_->isChecked ());
 }

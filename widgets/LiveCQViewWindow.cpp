@@ -1,7 +1,5 @@
 #include "LiveCQViewWindow.hpp"
 
-#include <cmath>
-
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -66,8 +64,9 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   model_.set_keep_seconds (3600);                // LiveCQ is asked for the last hour: nothing older is held
   table_->setModel (&model_);
   table_->setSelectionMode (QAbstractItemView::NoSelection);
-  table_->setToolTip (tr ("With \"Only my call\" unchecked, click a row to select its station: its call and grid, "
-                          "sked frequency, mode and period.  Tx is not enabled."));
+  table_->setToolTip (tr ("<html><head/><body><p>With <i>Only my call</i> unchecked, click a row to select that station.</p>"
+                          "<p>Its call, grid, sked frequency, mode and period are transferred to WSJT-X. "
+                          "Tx is not enabled.</p></body></html>"));
   table_->setEditTriggers (QAbstractItemView::NoEditTriggers);
   table_->setShowGrid (false);
   table_->verticalHeader ()->hide ();
@@ -102,13 +101,16 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   my_call_box_->setObjectName ("mycall");
   wanted_box_->setObjectName ("wanted");
   latest_box_->setObjectName ("latest");
-  my_call_box_->setToolTip (tr ("Only the spots of your own call.  "
-                                "Unchecked: the spots of all stations on the band of the main window."));
-  wanted_box_->setToolTip (tr ("Only calls not worked on this band, according to your log and history files, "
-                               "on the days chosen with \"On days\" if it is checked.  "
-                               "Shown while \"Only my call\" is unchecked."));
-  latest_box_->setToolTip (tr ("Only the most recent spot of each transmitting station, whoever heard it.  "
-                               "Unchecked: every spot the other choices allow."));
+  my_call_box_->setToolTip (tr ("<html><head/><body><p>Check to show only the spots of your own call.</p>"
+                                "<p>Unchecked, the spots of all stations on the band of the main window are shown.</p>"
+                                "</body></html>"));
+  wanted_box_->setToolTip (tr ("<html><head/><body><p>Check to hide calls already worked on this band, according to "
+                               "your log and history files.</p>"
+                               "<p>If <i>On days</i> is checked, only the QSOs made on those days count.</p>"
+                               "<p>Shown while <i>Only my call</i> is unchecked.</p></body></html>"));
+  latest_box_->setToolTip (tr ("<html><head/><body><p>Check to show only the most recent spot of each transmitting "
+                               "station, whoever heard it.</p>"
+                               "<p>Unchecked, every spot the other choices allow is shown.</p></body></html>"));
   // these keep their natural width but may be squeezed (a minimum of 0 would mean "not set")
   for (QWidget * w : {static_cast<QWidget *> (my_call_box_), static_cast<QWidget *> (wanted_box_),
                       static_cast<QWidget *> (latest_box_)})
@@ -123,11 +125,12 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   second->addStretch (1);
   clear_button_->setObjectName ("clear");
   clear_button_->setMinimumWidth (1);             // may be squeezed, like the other controls
-  clear_button_->setToolTip (tr ("Empty the list.  Spots dated no later than the newest one held "
-                                 "(of any station) are ignored from here on, until the band changes, or "
-                                 "the call does with \"Only my call\" checked, or WSJT-X restarts, so that "
-                                 "the same spots do not come back.  Reports that arrive late for spots "
-                                 "dated up to that time are lost too."));
+  clear_button_->setToolTip (tr ("<html><head/><body><p>Empty the list.</p>"
+                                 "<p>Spots dated no later than the newest one held (of any station) are ignored from "
+                                 "here on, so that the same spots do not come back. This lasts until the band changes, "
+                                 "the call changes with <i>Only my call</i> checked, or WSJT-X restarts.</p>"
+                                 "<p>Reports that arrive late for spots dated up to that time are lost too.</p>"
+                                 "</body></html>"));
   connect (clear_button_, &QPushButton::clicked, this, [this] {
       model_.tick ();                             // brings the clock up to date: a spot dated ahead is judged by it
       model_.clear_through_newest (true);         // every station's held spots, whichever are listed
@@ -255,7 +258,7 @@ std::optional<LiveCQViewWindow::StationPlan> LiveCQViewWindow::plan (Selection c
   result.tx_first = 0 != (selection.when / result.period) % 2;
   bool ok = false;
   auto const mhz = selection.sked.trimmed ().toDouble (&ok);
-  if (!ok || !std::isfinite (mhz) || mhz < 1 || mhz >= 1e6) return std::nullopt;     // no frequency to go to
+  if (!ok || !LiveCQSpots::usable_sked_mhz (mhz)) return std::nullopt;     // no frequency to go to
   result.sked_hz = static_cast<quint64> (qRound64 (mhz * 1e6));
   return result;
 }

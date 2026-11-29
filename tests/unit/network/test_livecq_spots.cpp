@@ -116,6 +116,28 @@ private Q_SLOTS:
       "{\"skedfreq\":\"1e300\",\"rxfreq\":0,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
       "\"utcdatetime\":\"2026-11-23 14:08:00\",\"spotter\":\"DK3RW\",\"band\":1e300}]", odd));
     QCOMPARE (odd.size (), 0);
+    // what is usable: 6 m and the bounds of the sked frequency and of the audio offset, and a dB that is a number
+    auto const row = [] (QString const& sked, QString const& audio, QString const& db) {
+      return QString {"{\"skedfreq\":\"%1\",\"rxfreq\":%2,\"dB\":%3,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+                      "\"utcdatetime\":\"2026-11-23 14:03:00\",\"spotter\":\"DK3RW\",\"band\":50}"}.arg (sked, audio, db);
+    };
+    auto const frequencies = [&row] (QStringList const& rows) {
+      QList<HeardByReport> got;
+      [&] {QVERIFY (LiveCQSpots::parse (("[" + rows.join (',') + "]").toLatin1 (), got));} ();
+      QList<quint64> result;
+      for (auto const& r : got) result << r.frequency;
+      return result;
+    };
+    QCOMPARE (frequencies ({row ("50.313", "0", "-10")}), (QList<quint64> {50313000}));       // 6 m
+    QCOMPARE (frequencies ({row ("1", "0", "0")}), (QList<quint64> {1000000}));
+    QCOMPARE (frequencies ({row ("0.999", "0", "0"), row ("1000000", "0", "0")}), (QList<quint64> {}));
+    QCOMPARE (frequencies ({row ("999999.9", "0", "0")}), (QList<quint64> {999999900000}));
+    QCOMPARE (frequencies ({row ("144.120", "1000000", "0"), row ("144.120", "-1000000", "0")}),
+              (QList<quint64> {145120000, 143120000}));
+    QCOMPARE (frequencies ({row ("144.120", "1000001", "0"), row ("144.120", "-1000001", "0"),
+                            row ("144.120", "-1e300", "0")}), (QList<quint64> {}));
+    QCOMPARE (frequencies ({row ("144.120", "0", "\"nan\""), row ("144.120", "0", "1e300"),
+                            row ("144.120", "0", "-1e300")}), (QList<quint64> {}));
     QCOMPARE (spots.at (1).snr, -20);              // dB as a string
     QVERIFY (a.id != spots.at (1).id);
     QVERIFY (!LiveCQSpots::parse ("<html>", spots));

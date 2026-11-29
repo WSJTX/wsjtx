@@ -807,7 +807,7 @@ private:
   {
     QString call;
     QString grid;
-    QString submode;
+    QString submode;            // "30B", "60D"; empty: the period and submode are left alone
     QString report;
     bool txFirst;
   };

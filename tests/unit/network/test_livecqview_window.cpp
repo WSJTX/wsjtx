@@ -821,7 +821,10 @@ private Q_SLOTS:
     QVERIFY (!plan ("Q65-30E", "144.120", even));
     QVERIFY (!plan ("Q65-30F", "144.120", even));
     QVERIFY (!plan ("Q65E", "144.120", even, 30));                    // no period named: the main window's
-    QVERIFY (plan ("Q65E", "144.120", even, 60));
+    p = plan ("Q65E", "144.120", even, 60);
+    QVERIFY (p);
+    QCOMPARE (p->period, 60);
+    QCOMPARE (p->submode, 4);
     QVERIFY (!p->needs_vhf_features);
     for (auto const second : {1, 30, 59})                             // a spot dated some way into its period
       {
@@ -883,6 +886,13 @@ private Q_SLOTS:
     QVERIFY (!plan ("Q65-60B", "", even));
     QVERIFY (!plan ("Q65-60B", "0", even));
     QVERIFY (!plan ("Q65-60B", "0.01", even));                        // the server's placeholder
+    QVERIFY (!plan ("Q65-60B", "0.999", even));
+    QVERIFY (!plan ("Q65-60B", "1000000", even));
+    p = plan ("Q65-60B", "50.313", even);                             // 6 m, and the bounds of what is usable
+    QVERIFY (p);
+    QCOMPARE (p->sked_hz, quint64 {50313000});
+    QVERIFY (plan ("Q65-60B", "1", even));
+    QVERIFY (plan ("Q65-60B", "999999", even));
     QVERIFY (!plan ("Q65-60B", "inf", even));                         // not a frequency
     QVERIFY (!plan ("Q65-60B", "nan", even));
     QVERIFY (!plan ("Q65-60B", "1e300", even));
