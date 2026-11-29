@@ -1,5 +1,7 @@
 #include "LiveCQViewWindow.hpp"
 
+#include <functional>
+
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -14,6 +16,7 @@
 #include <QScreen>
 #include <QSettings>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTableView>
 #include <QVBoxLayout>
 
@@ -27,6 +30,34 @@ namespace
   {
     return QDateTime::currentDateTimeUtc ().toString ("HH:mm");
   }
+
+  // Rows of our own call are drawn in italics and with the text colour halfway to the background
+  // colour: less prominent than the others, whatever the colours of the style in use are.
+  class OwnCallDelegate final : public QStyledItemDelegate
+  {
+  public:
+    OwnCallDelegate (std::function<bool (int)> own, QObject * parent)
+      : QStyledItemDelegate {parent}
+      , own_ {std::move (own)}
+    {
+    }
+
+  protected:
+    void initStyleOption (QStyleOptionViewItem * option, QModelIndex const& index) const override
+    {
+      QStyledItemDelegate::initStyleOption (option, index);
+      if (!own_ (index.row ())) return;
+      option->font.setItalic (true);
+      auto const text = option->palette.color (QPalette::Text);
+      auto const base = option->palette.color (QPalette::Base);
+      option->palette.setColor (QPalette::Text, QColor {(text.red () + base.red ()) / 2,
+                                                        (text.green () + base.green ()) / 2,
+                                                        (text.blue () + base.blue ()) / 2});
+    }
+
+  private:
+    std::function<bool (int)> own_;
+  };
 }
 
 // A call goes to LiveCQ only if it is one (as Heard by does for its feed).
@@ -65,6 +96,10 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   model_.set_keep_seconds (3600);                // LiveCQ is asked for the last hour: nothing older is held
   table_->setModel (&model_);
   table_->setSelectionMode (QAbstractItemView::NoSelection);
+  table_->setItemDelegate (new OwnCallDelegate {[this] (int row) {
+      return !only_my_call_ && row >= 0 && row < model_.rowCount ()
+        && 0 == model_.visible (row).sender.compare (last_.call.trimmed (), Qt::CaseInsensitive);
+    }, table_});
   table_->setToolTip (tr ("<html><head/><body><p>With <i>Only my call</i> unchecked, click a row to select that station.</p>"
                           "<p>Its call, grid, sked frequency, mode and period are transferred to WSJT-X. "
                           "Tx is not enabled.</p></body></html>"));
