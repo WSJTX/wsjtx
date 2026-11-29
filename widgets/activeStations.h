@@ -42,8 +42,8 @@ public:
   QSet<QDate> chosenDays() const;
   // Whether the "on days" box is checked.
   bool wantedDaysOn() const;
-  // Set the box and the days from outside (LiveCQView shares them), as a click would;
-  // wantedDaysEdited () is not emitted for it.
+  // Set the box and the days from outside (LiveCQView shares them); wantedDaysEdited () is not emitted
+  // for it, and the display is redrawn only in the Q65 view.
   void setWantedDays(bool on, QSet<QDate> const& days);
   // The box or the days were changed in this window.
   Q_SIGNAL void wantedDaysEdited();

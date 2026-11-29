@@ -193,7 +193,7 @@ out the spots of your own call; while it is unchecked those rows are shown in
 italics and paler than the others. *Most Recent* lists the newest spot of each
 transmitting station, whoever heard it; unchecked, every spot the other choices
 allow is listed again. Changing *Only my call*, *Only wanted* or *Hide my call*
-keeps the spots already held and filters them; LiveCQ's
+keeps the spots already held and filters them; for *Only my call*, LiveCQ's
 reply to the new question adds the rest. LiveCQ gives at most 200
 spots in each reply and the window lists the newest 200; a minimized
 window still counts as shown. LiveCQ is not asked while _WSJT-X_ is on a
@@ -222,10 +222,11 @@ the period opposite to the one the station used, and the first Tx message (Tx1)
 is selected. The report already set is used. *Enable Tx* is not turned on, and
 is turned off if it was on, so that you can listen first. A click does nothing
 for a row in another mode, for a Q65 submode the period does not have (A to D
-at 30 s, A to E at 60 s), for a JT65B or JT65C row unless *Enable VHF and
-submode features* is checked (*Settings | General*), for your own call, while
-transmitting, while a special operating activity (*Settings | Advanced*) is
-selected, and, when it would change the mode, while the mode cannot be changed.
+at 30 s, A to E at 60 s), for your own call, and while a special operating
+activity (*Settings | Advanced*) is selected. While transmitting, for a JT65B
+or JT65C row unless *Enable VHF and submode features* is checked (*Settings |
+General*), and, when it would change the mode, while the mode cannot be
+changed, it shows a message in the status bar instead.
 
 .SWL Mode
 

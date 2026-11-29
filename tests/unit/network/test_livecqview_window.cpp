@@ -457,8 +457,11 @@ private Q_SLOTS:
     QCOMPARE (w.model ()->rowCount (), 2);
     auto const asked = livecq.requests ().size ();
 
+    QSignalSpy redrawn {w.model (), &QAbstractItemModel::dataChanged};
+    redrawn.clear ();
     ctx.call = "W3SZ";
     w.tick ();
+    QVERIFY (redrawn.count () > 0);                                // the rows of our call are drawn apart
     QCOMPARE (w.model ()->rowCount (), 2);                         // kept
     QVERIFY (!w.livecq ()->busy ());                               // nothing dropped, nothing asked again
 

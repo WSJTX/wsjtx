@@ -7193,7 +7193,7 @@ void MainWindow::applyQ65StationSelection (Q65StationSelection const& selection)
   m_txFirst=selection.txFirst;
   if (!selection.submode.isEmpty ()) {              // Q65: with none the period and submode are left alone
     auto const period = selection.submode.startsWith ("30") ? 30 : 60;
-    // the submode's maximum follows the period; when it does not change, so does no handler run
+    // on_sbTR_valueChanged sets the submode's maximum for the period, but only runs when the period changes
     if (period == ui->sbTR->value ()) ui->sbSubmode->setMaximum (30 == period ? 3 : 4);
     else ui->sbTR->setValue (period);
     auto const submode = QString {"ABCDEF"}.indexOf (selection.submode.right (1));
@@ -7256,7 +7256,7 @@ void MainWindow::liveCQStationClicked (LiveCQViewWindow::Selection const& select
   m_specOp = m_config.special_op_id ();
   if (SpecOp::NONE != m_specOp || !LiveCQ::isValidCallsign (selection.call)) return;
   auto const plan = LiveCQViewWindow::plan (
-    selection, "Q65" == m_mode ? m_TRperiod : m_settings->value ("TRPeriod_Q65", 60).toInt (), m_config.my_callsign ());
+    selection, "Q65" == m_mode ? m_TRperiod : m_settings->value ("TRPeriod_Q65", 30).toInt (), m_config.my_callsign ());
   if (!plan) return;
   if (m_transmitting) {
     showStatusMessage (tr ("Stop transmitting before selecting a station"));
@@ -7268,7 +7268,7 @@ void MainWindow::liveCQStationClicked (LiveCQViewWindow::Selection const& select
   }
   bool const mode_change = m_modeEntries.active () || plan->mode != m_mode;
   if (mode_change && !ui->menuMode->isEnabled ()) {
-    showStatusMessage (tr ("The mode cannot be changed now (the mode is locked, or a JTTY or MMTTY transmission is in progress)"));
+    showStatusMessage (tr ("The mode cannot be changed now (the mode is locked, or JTTY or MMTTY is busy)"));
     return;
   }
   auto const call = selection.call;

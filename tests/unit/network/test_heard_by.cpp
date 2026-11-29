@@ -985,6 +985,26 @@ private Q_SLOTS:
     QCOMPARE (m.rowCount (), 7);                                                 // all the spots again
   }
 
+  // A hidden sender is left out before the newest max_shown rows are taken, and before the newest of each sender.
+  void a_hidden_sender_is_left_out_before_the_row_limit ()
+  {
+    HeardByModel m;
+    m.set_band_of (band_of);
+    m.set_max_shown (1);
+    m.add_report (spot ("VE3WY", "FN04", "W9IP", "FN12", S::LiveCq, now - 200, "Q65-60B"));
+    m.add_report (spot ("K1ABC", "FN42", "W9IP", "FN12", S::LiveCq, now - 20, "Q65-60B"));
+    m.refresh (now);
+    QCOMPARE (m.visible (0).sender, QString {"K1ABC"});
+    m.set_hidden_sender ("k1abc");
+    QCOMPARE (m.rowCount (), 1);
+    QCOMPARE (m.visible (0).sender, QString {"VE3WY"});                          // not an empty list
+    m.set_max_shown (10);
+    m.set_latest_per_call (true);
+    QCOMPARE (m.rowCount (), 1);
+    m.set_hidden_sender ({});
+    QCOMPARE (m.rowCount (), 2);
+  }
+
   // The newest spot of each sender is taken before the newest max_shown rows: the busy stations do not crowd the others out.
   void most_recent_only_is_applied_before_the_row_limit ()
   {
