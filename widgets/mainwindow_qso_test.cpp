@@ -17,6 +17,7 @@
 #include <QNetworkDatagram>
 #include <QRegularExpression>
 #include <QUdpSocket>
+#include <QWindow>
 #include <algorithm>
 #include <limits>
 
@@ -29,6 +30,17 @@ QString MainWindow::checkQsoCompletionTest (QString const& requestedProfile)
       || !qobject_cast<FixtureAudioInput *> (m_soundInput)
       || !qobject_cast<FixtureSoundOutput *> (m_soundOutput))
     return "QSO completion checks require the isolated dummy-rig audio fixtures.";
+
+  if (m_logDlg->parentWidget () != this)
+    return "Log QSO dialog must be owned by MainWindow.";
+  if ((m_logDlg->windowFlags () & Qt::WindowType_Mask) != Qt::Dialog)
+    return "Log QSO dialog must retain the Qt::Dialog window type.";
+  if (m_logDlg->windowModality () != Qt::NonModal)
+    return "Log QSO dialog must remain modeless.";
+  if (m_logDlg->windowFlags () & Qt::WindowStaysOnTopHint)
+    return "Log QSO dialog must not use WindowStaysOnTopHint.";
+  if (m_rigErrorMessageBox.parentWidget () != this)
+    return "Rig error alert must be owned by MainWindow.";
 
   m_guiTimer.stop ();
   QObject scope;
@@ -199,6 +211,11 @@ QString MainWindow::checkQsoCompletionTest (QString const& requestedProfile)
     }
     if (prompting) {
       if (!m_openLogQso) return false;
+      if (!m_logDlg->windowHandle () || !windowHandle ()
+          || m_logDlg->windowHandle ()->transientParent () != windowHandle ()) {
+        logFailure = " Open Log QSO dialog did not bind MainWindow as its transient parent.";
+        return false;
+      }
       m_logDlg->accept ();
       if (!settleLogs ()) return false;
     }

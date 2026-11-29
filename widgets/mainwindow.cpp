@@ -538,12 +538,11 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_cloudlog {&m_config, &m_network_manager},
   m_WSPR_band_hopping {m_settings, &m_config, this},
   m_rigErrorMessageBox {MessageBox::Critical, tr ("Rig Control Error")
-      , MessageBox::Cancel | MessageBox::Ok | MessageBox::Retry},
+      , MessageBox::Cancel | MessageBox::Ok | MessageBox::Retry, this},
   m_wideGraph (new WideGraph(m_settings)),
   m_echoGraph (new EchoGraph(m_settings)),
   m_fastGraph (new FastGraph(m_settings)),
-  // no parent so that it has a taskbar icon
-  m_logDlg (new LogQSO (program_title (), m_settings, &m_config, &m_logBook, nullptr)),
+  m_logDlg (new LogQSO (program_title (), m_settings, &m_config, &m_logBook, this)),
   m_dialFreqRxWSPR {0},
   m_detector {new Detector {RX_SAMPLE_RATE, double(NTMAX), downSampleFactor}},
   m_FFTSize {6192 / 2},         // conservative value to avoid buffer overruns
