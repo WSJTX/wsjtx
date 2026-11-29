@@ -844,6 +844,10 @@ private Q_SLOTS:
     QVERIFY (!plan ("Q65-60B", "x", even));                           // no frequency to go to
     QVERIFY (!plan ("Q65-60B", "", even));
     QVERIFY (!plan ("Q65-60B", "0", even));
+    QVERIFY (!plan ("Q65-60B", "0.01", even));                        // the server's placeholder
+    QVERIFY (!plan ("Q65-60B", "inf", even));                         // not a frequency
+    QVERIFY (!plan ("Q65-60B", "nan", even));
+    QVERIFY (!plan ("Q65-60B", "1e300", even));
     QVERIFY (!plan ("FT8", "144.120", even));                         // not a mode to switch to
     QVERIFY (!W::plan ({"", "FN04", "Q65-60B", "144.120", even}, 60, "K1ABC"));         // no station
     QVERIFY (!W::plan ({"k1abc", "FN42", "Q65-60B", "144.120", even}, 60, "K1ABC"));    // our own call

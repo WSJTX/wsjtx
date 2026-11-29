@@ -1,5 +1,7 @@
 #include "LiveCQViewWindow.hpp"
 
+#include <cmath>
+
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -248,7 +250,7 @@ std::optional<LiveCQViewWindow::StationPlan> LiveCQViewWindow::plan (Selection c
   result.tx_first = 0 != selection.when % (2 * result.period);
   bool ok = false;
   auto const mhz = selection.sked.trimmed ().toDouble (&ok);
-  if (!ok || mhz <= 0) return std::nullopt;                      // no frequency to go to
+  if (!ok || !std::isfinite (mhz) || mhz < 1 || mhz >= 1e6) return std::nullopt;     // no frequency to go to
   result.sked_hz = static_cast<quint64> (qRound64 (mhz * 1e6));
   return result;
 }

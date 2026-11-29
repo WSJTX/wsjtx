@@ -1,5 +1,6 @@
 #include "LiveCQSpots.hpp"
 
+#include <cmath>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -7,7 +8,6 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QRegularExpression>
 #include <QUrlQuery>
 
 namespace
@@ -104,19 +104,11 @@ bool LiveCQSpots::parse (QByteArray const& reply, QList<HeardByReport>& out)
       // sked frequency (MHz) plus the audio offset
       auto const& sked = r.sked;
       bool ok = false;
-      auto mhz = sked.toDouble (&ok);
-      // QMAP writes the MHz and a negative kHz offset side by side, the offset padded with a
-      // zero to three characters: "1296.-40" is 1296 MHz - 40 kHz, "1296.0-5" 1296 MHz - 5 kHz
-      static QRegularExpression const mhz_and_khz {R"(^(\d+)\.0*(-\d+)$)"};
-      auto const split = mhz_and_khz.match (sked);
-      if (split.hasMatch ())
-        {
-          mhz = split.captured (1).toDouble () + split.captured (2).toDouble () / 1000.0;
-          ok = true;
-        }
-      if (!ok || mhz <= 0) mhz = o["band"].toVariant ().toDouble ();
-      if (mhz < 1) continue;                     // the server's placeholder rows (0.01)
-      r.frequency = static_cast<quint64> (qMax (0.0, mhz * 1e6 + o["rxfreq"].toVariant ().toDouble ()));
+      auto const mhz = sked.toDouble (&ok);
+      if (!ok || !std::isfinite (mhz) || mhz < 1 || mhz >= 1e6) continue;     // no frequency (the server's placeholder rows are 0.01)
+      auto const audio = o["rxfreq"].toVariant ().toDouble ();
+      if (!std::isfinite (audio) || std::fabs (audio) > 1e6) continue;
+      r.frequency = static_cast<quint64> (qMax (0.0, mhz * 1e6 + audio));
       // the same spot has the same id in every reply: receiver, time, sender, mode and band;
       // the audio offset may differ
       r.id = HeardByReport::id_of (r.receiver, r.when, 0, r.sender + "|" + r.mode + "|" + o["band"].toVariant ().toString ());
