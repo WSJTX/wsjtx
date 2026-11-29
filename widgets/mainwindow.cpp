@@ -2333,14 +2333,13 @@ void MainWindow::applyApplicationStyle (QFont const& font)
   m_theme.apply (Configuration::interface_theme_request (m_config.interface_theme ()), font);
   auto const fusion = Theme::usesFusionStyling ();
   ui->outAttenuation->setUsesFusionStyling (fusion);
+  auto const theme = Theme::activeId ();
   auto const contrast = Theme::systemContrast ();
   auto const night = Theme::nightRendering ();
   auto const system_palette = contrast ? std::optional<QPalette> {qApp->palette ()} : std::nullopt;
-  m_wideGraph->setPlotAppearance (Theme::activeId (), system_palette);
+  m_wideGraph->setPlotAppearance (theme, system_palette);
   m_echoGraph->setPlotAppearance (night, system_palette);
-  auto const is_special = [] (Theme::Id id) {return id == Theme::Id::ColorblindSafe || id == Theme::Id::NightRed;};
-  if (previous_contrast != contrast || (previous_theme != Theme::activeId ()
-      && (is_special (previous_theme) || is_special (Theme::activeId ()))))
+  if (previous_theme != theme || previous_contrast != contrast)
     {
       ui->decodedTextBrowser->refreshThemeColors ();
       ui->decodedTextBrowser2->refreshThemeColors ();
@@ -2349,11 +2348,10 @@ void MainWindow::applyApplicationStyle (QFont const& font)
           QScopedValueRollback<bool> guard {m_guardingJttyLiveEntryLock, true};
           applyJttyLiveEntryFormatting ();
         }
-      if (m_colorHighlighting) m_colorHighlighting->set_items (m_config.decode_highlighting ());
-    }
-  if ((previous_theme != Theme::activeId () || previous_contrast != contrast) && m_ActiveStationsWidget)
-    {
-      m_ActiveStationsWidget->refreshThemeColors ();
+      if (m_ActiveStationsWidget) m_ActiveStationsWidget->refreshThemeColors ();
+      auto const is_special = [] (Theme::Id id) {return id == Theme::Id::ColorblindSafe || id == Theme::Id::NightRed;};
+      if (m_colorHighlighting && (previous_contrast != contrast || is_special (previous_theme) || is_special (theme)))
+        m_colorHighlighting->set_items (m_config.decode_highlighting ());
     }
   m_config.refresh_theme_colors ();
   ui->tabWidget->setTabShape (fusion ? QTabWidget::Rounded : QTabWidget::Triangular);

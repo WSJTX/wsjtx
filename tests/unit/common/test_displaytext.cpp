@@ -716,6 +716,7 @@ private slots:
     display.highlight_callsign ("K1ABC", Qt::cyan, Qt::black, false);
     display.insertText ("Custom highlight", Qt::magenta, Qt::black);
     display.insertText ("Plain decode");
+    display.insertLineSpacer ("Period boundary");
     auto const chosen = display.document ()->find ("Custom");
     QVERIFY (!chosen.isNull ());
     display.setTextCursor (chosen);
@@ -734,7 +735,24 @@ private slots:
       QCOMPARE (display.textCursor ().anchor (), anchor);
     };
 
-    check (factory_rule.background_, Qt::cyan, Qt::magenta);
+    for (auto id : {Theme::Id::Dark, Theme::Id::Light})
+      {
+        theme.apply (id, font);
+        display.refreshThemeColors ();
+        DisplayText fresh;
+        fresh.insertLineSpacer ("Period boundary");
+        auto const old_row = display.document ()->lastBlock ();
+        auto const new_row = fresh.document ()->firstBlock ();
+        auto const expected = Theme::textColors (Theme::Text::Separator, id);
+        QCOMPARE (old_row.text (), new_row.text ());
+        QCOMPARE (old_row.blockFormat ().background (), QBrush {expected.background});
+        QCOMPARE (old_row.blockFormat ().background (), new_row.blockFormat ().background ());
+        QCOMPARE (old_row.begin ().fragment ().charFormat ().foreground (), QBrush {expected.foreground});
+        QCOMPARE (old_row.begin ().fragment ().charFormat ().foreground (),
+                  new_row.begin ().fragment ().charFormat ().foreground ());
+        check (factory_rule.background_, Qt::cyan, Qt::magenta);
+      }
+
     theme.apply (Theme::Id::NightRed, font);
     display.refreshThemeColors ();
     check (QColor {"#0c0000"}, QColor {"#1c0000"}, QColor {"#1c0000"});
