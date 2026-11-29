@@ -823,6 +823,29 @@ private Q_SLOTS:
     QVERIFY (!plan ("Q65E", "144.120", even, 30));                    // no period named: the main window's
     QVERIFY (plan ("Q65E", "144.120", even, 60));
     QVERIFY (!p->needs_vhf_features);
+    for (auto const second : {1, 30, 59})                             // a spot dated some way into its period
+      {
+        p = plan ("Q65-60B", "144.120", even + second);
+        QVERIFY (p);
+        QVERIFY (!p->tx_first);
+        p = plan ("Q65-60B", "144.120", even + 60 + second);
+        QVERIFY (p);
+        QVERIFY (p->tx_first);
+      }
+    for (auto const second : {1, 15, 29})                             // and of 30 s
+      {
+        p = plan ("Q65-30B", "144.120", even + second);
+        QVERIFY (p);
+        QVERIFY (!p->tx_first);
+        p = plan ("Q65-30B", "144.120", even + 30 + second);
+        QVERIFY (p);
+        QVERIFY (p->tx_first);
+        p = plan ("Q65-30B", "144.120", even + 60 + second);
+        QVERIFY (p);
+        QVERIFY (!p->tx_first);
+      }
+    QVERIFY (!plan ("Q65-60B", "144.120", 0));                        // no time
+    QVERIFY (!plan ("Q65-60B", "144.120", -60));
     p = plan ("Q65-30C", "1296.070", even);
     QVERIFY (p);
     QVERIFY (!p->needs_vhf_features);

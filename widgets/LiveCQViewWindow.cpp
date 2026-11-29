@@ -249,8 +249,10 @@ std::optional<LiveCQViewWindow::StationPlan> LiveCQViewWindow::plan (Selection c
     {
       return std::nullopt;
     }
-  // the station transmits in the even period when its spot starts at a multiple of two periods
-  result.tx_first = 0 != selection.when % (2 * result.period);
+  // the station transmits in the even period when the period its spot falls in is an even one, whatever
+  // second of it the spot is dated; we take the other
+  if (selection.when <= 0) return std::nullopt;
+  result.tx_first = 0 != (selection.when / result.period) % 2;
   bool ok = false;
   auto const mhz = selection.sked.trimmed ().toDouble (&ok);
   if (!ok || !std::isfinite (mhz) || mhz < 1 || mhz >= 1e6) return std::nullopt;     // no frequency to go to

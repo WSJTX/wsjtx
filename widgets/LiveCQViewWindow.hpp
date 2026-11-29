@@ -70,7 +70,7 @@ public:
     QString grid;
     QString mode;               // as LiveCQ names it: "Q65-60B", "JT65B"
     QString sked;               // LiveCQ's skedfreq (MHz), as it gives it
-    qint64 when {0};            // epoch seconds; a spot is dated at the start of its period
+    qint64 when {0};            // epoch seconds, within the period of the spot
   };
 
   // What calling the station means for the main window.
