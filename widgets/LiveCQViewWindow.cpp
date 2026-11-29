@@ -100,8 +100,9 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
       return !only_my_call_ && row >= 0 && row < model_.rowCount ()
         && 0 == model_.visible (row).sender.compare (last_.call.trimmed (), Qt::CaseInsensitive);
     }, table_});
-  table_->setToolTip (tr ("<html><head/><body><p>With <i>Only my call</i> unchecked, click a row to select that station.</p>"
-                          "<p>Its call, grid, sked frequency, mode and period are transferred to WSJT-X. "
+  table_->setToolTip (tr ("<html><head/><body>"
+                          "<p>With <i>Only my call</i> unchecked, click a row to select that station.</p>"
+                          "<p>Its call, grid, sked frequency, mode and period are transferred to the main window. "
                           "Tx is not enabled.</p></body></html>"));
   table_->setEditTriggers (QAbstractItemView::NoEditTriggers);
   table_->setShowGrid (false);
@@ -144,9 +145,9 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   wanted_box_->setToolTip (tr ("<html><head/><body><p>Check to hide calls already worked on this band, according to "
                                "your log and history files.</p>"
                                "<p>If <i>On days</i> is checked, only the QSOs made on those days count.</p>"
-                               "<p>Shown while <i>Only my call</i> is unchecked.</p></body></html>"));
+                               "</body></html>"));
   hide_mine_box_->setToolTip (tr ("<html><head/><body><p>Check to hide the spots of your own call.</p>"
-                                  "<p>Shown while <i>Only my call</i> is unchecked.</p></body></html>"));
+                                  "</body></html>"));
   latest_box_->setToolTip (tr ("<html><head/><body><p>Check to show only the most recent spot of each transmitting "
                                "station, whoever heard it.</p>"
                                "<p>Unchecked, every spot the other choices allow is shown.</p></body></html>"));
@@ -494,6 +495,7 @@ void LiveCQViewWindow::tick ()
   // a moment outside every band does not clear the list; another band does
   auto const band_changed = !c.band.isEmpty () && c.band != held_band_;
   last_ = c;
+  if (call_changed && !only_my_call_) model_.refresh ();       // the rows of our call are drawn apart
   auto const own_call_changed = call_changed && only_my_call_;
   if (own_call_changed || band_changed) held_band_ = c.band;
   // The question of every station's spots does not name our call: when only the call changes

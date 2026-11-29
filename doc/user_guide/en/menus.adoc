@@ -187,12 +187,13 @@ the days are the same as in *Active Stations* (Q65 view), and a change in either
 window shows in the other. The
 columns are *UTC*, *Ago*, *SkedFreq* and *RxFreq* (LiveCQ's sked
 frequency and audio offset as it gives them), *Call* and *Grid* (not with
-*Only my call*), *Mode*, *dB* and *dT* (as LiveCQ gives them), *Spotter* and
+*Only my call*), *Mode*, *dB* (rounded) and *dT* (as LiveCQ gives it), *Spotter* and
 *Rx Grid*. *Hide my call*, which is there with *Only my call* unchecked, leaves
-out the spots of your own call. *Most Recent* lists the newest spot of each
+out the spots of your own call; while it is unchecked those rows are shown in
+italics and paler than the others. *Most Recent* lists the newest spot of each
 transmitting station, whoever heard it; unchecked, every spot the other choices
-allow is listed again. Changing *Only my call*
-or *Only wanted* keeps the spots already held and filters them; LiveCQ's
+allow is listed again. Changing *Only my call*, *Only wanted* or *Hide my call*
+keeps the spots already held and filters them; LiveCQ's
 reply to the new question adds the rest. LiveCQ gives at most 200
 spots in each reply and the window lists the newest 200; a minimized
 window still counts as shown. LiveCQ is not asked while _WSJT-X_ is on a
@@ -220,7 +221,8 @@ and, for Q65, the period are set to those of the row, *Tx even/1st* is set to
 the period opposite to the one the station used, and the first Tx message (Tx1)
 is selected. The report already set is used. *Enable Tx* is not turned on, and
 is turned off if it was on, so that you can listen first. A click does nothing
-for a row in another mode, for a JT65B or JT65C row unless *Enable VHF and
+for a row in another mode, for a Q65 submode the period does not have (A to D
+at 30 s, A to E at 60 s), for a JT65B or JT65C row unless *Enable VHF and
 submode features* is checked (*Settings | General*), for your own call, while
 transmitting, while a special operating activity (*Settings | Advanced*) is
 selected, and, when it would change the mode, while the mode cannot be changed.

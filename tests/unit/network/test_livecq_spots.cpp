@@ -136,6 +136,9 @@ private Q_SLOTS:
               (QList<quint64> {145120000, 143120000}));
     QCOMPARE (frequencies ({row ("144.120", "1000001", "0"), row ("144.120", "-1000001", "0"),
                             row ("144.120", "-1e300", "0")}), (QList<quint64> {}));
+    QCOMPARE (frequencies ({row ("144.120", "0", "1000000"), row ("144.120", "0", "-1000000")}),
+              (QList<quint64> {144120000, 144120000}));
+    QCOMPARE (frequencies ({row ("144.120", "0", "1000001"), row ("144.120", "0", "-1000001")}), (QList<quint64> {}));
     QCOMPARE (frequencies ({row ("144.120", "0", "\"nan\""), row ("144.120", "0", "1e300"),
                             row ("144.120", "0", "-1e300")}), (QList<quint64> {}));
     QCOMPARE (spots.at (1).snr, -20);              // dB as a string

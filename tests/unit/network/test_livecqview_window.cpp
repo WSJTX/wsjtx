@@ -205,6 +205,7 @@ private Q_SLOTS:
       w.set_only_my_call (false);
       w.set_only_wanted (true);
       w.set_latest_only (true);
+      w.set_hide_my_call (true);
       w.show ();
       w.resize (w.sizeHint ());
       w.tick ();
@@ -220,6 +221,7 @@ private Q_SLOTS:
     QVERIFY (!w.findChild<QCheckBox *> ("mycall")->isChecked ());
     QVERIFY (w.findChild<QCheckBox *> ("wanted")->isChecked ());
     QVERIFY (w.findChild<QCheckBox *> ("latest")->isChecked ());
+    QVERIFY (w.findChild<QCheckBox *> ("hidemine")->isChecked ());
     // and the list follows it: two spots of one sender are one row
     w.tick ();
     auto const when = QDateTime::currentSecsSinceEpoch ();

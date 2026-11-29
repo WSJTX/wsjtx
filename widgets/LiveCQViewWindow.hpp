@@ -156,7 +156,8 @@ private:
   QCheckBox * wanted_box_;
   WantedDaysControl * days_box_;
   QCheckBox * hide_mine_box_;
-  QCheckBox * latest_box_;  QLabel * livecq_status_;
+  QCheckBox * latest_box_;
+  QLabel * livecq_status_;
   QPushButton * clear_button_;
   HeardByModel::Wanted wanted_;
   bool only_my_call_ {true};
