@@ -116,6 +116,7 @@ public:
   void set_timing (Timing const& t) {timing_ = t;}
   void set_only_my_call (bool);
   void set_only_wanted (bool);
+  void set_hide_my_call (bool);
   void set_latest_only (bool);
   QString status_text () const;
   QString in_use_text () const;
@@ -154,12 +155,13 @@ private:
   QCheckBox * my_call_box_;
   QCheckBox * wanted_box_;
   WantedDaysControl * days_box_;
-  QCheckBox * latest_box_;
-  QLabel * livecq_status_;
+  QCheckBox * hide_mine_box_;
+  QCheckBox * latest_box_;  QLabel * livecq_status_;
   QPushButton * clear_button_;
   HeardByModel::Wanted wanted_;
   bool only_my_call_ {true};
   bool only_wanted_ {false};
+  bool hide_my_call_ {false};
   bool latest_only_ {false};
   int user_width_ {0};          // the width the user (or the saved window) has, kept while the
                                 // columns, and so the cap fit_width () sets, change

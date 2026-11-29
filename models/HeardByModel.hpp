@@ -108,6 +108,8 @@ public:
   void set_my_call (QString const&);
   // Show only the spots of this sender (empty = all); reports with no sender are kept too.
   void set_only_sender (QString const&);
+  // Hide the spots of this sender (empty = none); reports with no sender are kept.
+  void set_hidden_sender (QString const&);
   // With a predicate, show only the calls it says are wanted.
   void set_only_wanted (Wanted);
   // Show only the spots that these sources have reported.
@@ -209,6 +211,7 @@ private:
   bool latest_per_call_ {false};
   QHash<int, QString> header_labels_;
   QString only_sender_;
+  QString hidden_sender_;
   bool want_psk_ {true};
   bool want_livecq_ {true};
   Wanted wanted_;

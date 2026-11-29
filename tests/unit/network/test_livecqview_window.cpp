@@ -666,6 +666,52 @@ private Q_SLOTS:
     w.close ();
   }
 
+  // Hide my call: the spots of our own call are left out of every station's list, and the box
+  // is there only with Only my call unchecked.
+  void hide_my_call_leaves_our_spots_out ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
+    w.set_only_my_call (false);
+    w.tick ();
+    auto const when = QDateTime::currentSecsSinceEpoch () - 100;
+    auto const add = [&w, when] (QString const& sender) {
+      HeardByReport r;
+      r.sender = sender;
+      r.sender_grid = "FN04";
+      r.receiver = "W9IP";
+      r.mode = "Q65-60B";
+      r.frequency = 144120478;
+      r.when = when;
+      r.sked = "144.120";
+      r.source = HeardByReport::Source::LiveCq;
+      r.id = HeardByReport::id_of (r.receiver, r.when, r.frequency, r.sender);
+      QVERIFY (w.model ()->add_report (r));
+    };
+    add ("K1ABC");
+    add ("VE3WY");
+    w.model ()->refresh ();
+    w.show ();
+    auto * box = w.findChild<QCheckBox *> ("hidemine");
+    QVERIFY (box);
+    QVERIFY (!box->isChecked ());                                  // off by default
+    QVERIFY (box->isVisible ());
+    QCOMPARE (w.model ()->rowCount (), 2);
+    box->setChecked (true);
+    QCOMPARE (w.model ()->rowCount (), 1);
+    QCOMPARE (w.model ()->visible (0).sender, QString {"VE3WY"});
+    box->setChecked (false);
+    QCOMPARE (w.model ()->rowCount (), 2);
+    box->setChecked (true);
+    w.set_only_my_call (true);                                     // our own spots: the box does not apply
+    QVERIFY (!box->isVisible ());
+    QCOMPARE (w.model ()->rowCount (), 1);
+    QCOMPARE (w.model ()->visible (0).sender, QString {"K1ABC"});
+    w.close ();
+  }
+
   // On days: the box and the days that count as worked for Only wanted.  Set from outside they
   // make no signal, changed here they do, and the calls wanted are judged again either way.
   void on_days_are_set_from_outside_and_changed_here ()

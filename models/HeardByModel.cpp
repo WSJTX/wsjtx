@@ -46,6 +46,14 @@ void HeardByModel::set_only_sender (QString const& call)
   refresh (now_ ? now_ : -1);
 }
 
+void HeardByModel::set_hidden_sender (QString const& call)
+{
+  auto const c = call.trimmed ().toUpper ();
+  if (c == hidden_sender_) return;
+  hidden_sender_ = c;
+  refresh (now_ ? now_ : -1);
+}
+
 void HeardByModel::set_only_wanted (Wanted wanted)
 {
   wanted_ = std::move (wanted);
@@ -515,6 +523,7 @@ bool HeardByModel::row_listed (Row const& r) const
 {
   // a report with no sender (the feed's "sc" missing) is taken as ours
   if (!only_sender_.isEmpty () && !r.sender.isEmpty () && r.sender != only_sender_) return false;
+  if (!hidden_sender_.isEmpty () && r.sender == hidden_sender_) return false;
   if (!mode_filter_.isEmpty () && base_mode (r.mode) != mode_filter_) return false;
   return band_filter_.isEmpty () || band_filter_.contains (r.band);
 }

@@ -50,6 +50,7 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   , my_call_box_ {new QCheckBox {tr ("Only my call")}}
   , wanted_box_ {new QCheckBox {tr ("Only wanted")}}
   , days_box_ {new WantedDaysControl}
+  , hide_mine_box_ {new QCheckBox {tr ("Hide my call")}}
   , latest_box_ {new QCheckBox {tr ("Most Recent")}}
   , livecq_status_ {new QLabel}
   , clear_button_ {new QPushButton {tr ("Clear")}}
@@ -100,6 +101,7 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   livecq_status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
   my_call_box_->setObjectName ("mycall");
   wanted_box_->setObjectName ("wanted");
+  hide_mine_box_->setObjectName ("hidemine");
   latest_box_->setObjectName ("latest");
   my_call_box_->setToolTip (tr ("<html><head/><body><p>Check to show only the spots of your own call.</p>"
                                 "<p>Unchecked, the spots of all stations on the band of the main window are shown.</p>"
@@ -108,12 +110,14 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
                                "your log and history files.</p>"
                                "<p>If <i>On days</i> is checked, only the QSOs made on those days count.</p>"
                                "<p>Shown while <i>Only my call</i> is unchecked.</p></body></html>"));
+  hide_mine_box_->setToolTip (tr ("<html><head/><body><p>Check to hide the spots of your own call.</p>"
+                                  "<p>Shown while <i>Only my call</i> is unchecked.</p></body></html>"));
   latest_box_->setToolTip (tr ("<html><head/><body><p>Check to show only the most recent spot of each transmitting "
                                "station, whoever heard it.</p>"
                                "<p>Unchecked, every spot the other choices allow is shown.</p></body></html>"));
   // these keep their natural width but may be squeezed (a minimum of 0 would mean "not set")
   for (QWidget * w : {static_cast<QWidget *> (my_call_box_), static_cast<QWidget *> (wanted_box_),
-                      static_cast<QWidget *> (latest_box_)})
+                      static_cast<QWidget *> (hide_mine_box_), static_cast<QWidget *> (latest_box_)})
     w->setMinimumWidth (1);
   auto * second = new QHBoxLayout;             // what the main window uses, and the choices for the list
   second_ = second;
@@ -121,6 +125,7 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   second->addWidget (my_call_box_);
   second->addWidget (wanted_box_);
   second->addWidget (days_box_);
+  second->addWidget (hide_mine_box_);
   second->addWidget (latest_box_);
   second->addStretch (1);
   clear_button_->setObjectName ("clear");
@@ -150,13 +155,15 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   change_font (font);
   read_settings ();
   {
-    QSignalBlocker b1 {my_call_box_}, b2 {wanted_box_}, b3 {latest_box_};
+    QSignalBlocker b1 {my_call_box_}, b2 {wanted_box_}, b3 {latest_box_}, b4 {hide_mine_box_};
+    hide_mine_box_->setChecked (hide_my_call_);
     my_call_box_->setChecked (only_my_call_);
     wanted_box_->setChecked (only_wanted_);
     latest_box_->setChecked (latest_only_);
   }
   connect (my_call_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_my_call);
   connect (wanted_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_wanted);
+  connect (hide_mine_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_hide_my_call);
   connect (latest_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_latest_only);
   connect (table_, &QTableView::clicked, this, [this] (QModelIndex const& index) {
       if (only_my_call_ || !index.isValid () || index.row () >= model_.rowCount ()) return;
@@ -298,6 +305,15 @@ void LiveCQViewWindow::set_only_wanted (bool on)
   update_status ();
 }
 
+void LiveCQViewWindow::set_hide_my_call (bool on)
+{
+  hide_my_call_ = on;
+  QSignalBlocker block {hide_mine_box_};
+  hide_mine_box_->setChecked (on);
+  apply_choices ();
+  update_status ();
+}
+
 void LiveCQViewWindow::set_latest_only (bool on)
 {
   latest_only_ = on;
@@ -315,6 +331,7 @@ void LiveCQViewWindow::apply_choices ()
   // the band in use; with none (the rig is outside every band) nothing matches, whereas an
   // empty filter would list every band
   model_.set_filter ({}, last_.band.isEmpty () ? QString {"?"} : last_.band);
+  model_.set_hidden_sender (hide_my_call_ && !only_my_call_ ? last_.call : QString {});
   auto const applies = only_wanted_ && !only_my_call_;
   if (applies != wanted_applied_)
     {
@@ -323,6 +340,7 @@ void LiveCQViewWindow::apply_choices ()
     }
   wanted_box_->setVisible (!only_my_call_);
   days_box_->setVisible (!only_my_call_);
+  hide_mine_box_->setVisible (!only_my_call_);
   // who heard us is what the list is about when it is our call: the call and grid are ours
   table_->setColumnHidden (HeardByModel::Sender, only_my_call_);
   table_->setColumnHidden (HeardByModel::SenderGrid, only_my_call_);
@@ -386,6 +404,7 @@ void LiveCQViewWindow::read_settings ()
   if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
   only_my_call_ = settings_->value ("onlyMyCall", true).toBool ();
   only_wanted_ = settings_->value ("onlyWanted", false).toBool ();
+  hide_my_call_ = settings_->value ("hideMyCall", false).toBool ();
   latest_only_ = settings_->value ("latestOnly", false).toBool ();
 }
 
@@ -397,6 +416,7 @@ void LiveCQViewWindow::write_settings ()
   settings_->setValue ("userWidth", qMax (user_width_, width ()));    // the window may be capped narrow now
   settings_->setValue ("onlyMyCall", only_my_call_);
   settings_->setValue ("onlyWanted", only_wanted_);
+  settings_->setValue ("hideMyCall", hide_my_call_);
   settings_->setValue ("latestOnly", latest_only_);
 }
 

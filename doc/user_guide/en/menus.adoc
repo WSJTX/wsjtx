@@ -188,9 +188,10 @@ window shows in the other. The
 columns are *UTC*, *Ago*, *SkedFreq* and *RxFreq* (LiveCQ's sked
 frequency and audio offset as it gives them), *Call* and *Grid* (not with
 *Only my call*), *Mode*, *dB* and *dT* (as LiveCQ gives them), *Spotter* and
-*Rx Grid*. *Most Recent* lists
-the newest spot of each transmitting station, whoever heard it; unchecked, every
-spot the other choices allow is listed again. Changing *Only my call*
+*Rx Grid*. *Hide my call*, which is there with *Only my call* unchecked, leaves
+out the spots of your own call. *Most Recent* lists the newest spot of each
+transmitting station, whoever heard it; unchecked, every spot the other choices
+allow is listed again. Changing *Only my call*
 or *Only wanted* keeps the spots already held and filters them; LiveCQ's
 reply to the new question adds the rest. LiveCQ gives at most 200
 spots in each reply and the window lists the newest 200; a minimized
