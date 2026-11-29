@@ -811,8 +811,10 @@ private Q_SLOTS:
         QVERIFY (p);
         QCOMPARE (p->submode, QString {letter}.at (0).unicode () - 'A');
       }
+    QVERIFY (!p->needs_vhf_features);
     p = plan ("Q65-30C", "1296.070", even);
     QVERIFY (p);
+    QVERIFY (!p->needs_vhf_features);
     QCOMPARE (p->period, 30);
     QCOMPARE (p->submode, 2);
     QVERIFY (!p->tx_first);
@@ -831,10 +833,12 @@ private Q_SLOTS:
         QCOMPARE (p->period, 60);
         QCOMPARE (p->submode, QString {letter}.at (0).unicode () - 'A');
         QVERIFY (p->tx_first);
+        QCOMPARE (p->needs_vhf_features, QString {letter} != "A");      // plain JT65 is JT65A
       }
     p = plan ("JT65", "144.120", even);
     QVERIFY (p);
     QCOMPARE (p->submode, 0);
+    QVERIFY (!p->needs_vhf_features);
     p = plan ("Q65A", "144.120", even, 30);                           // no period named: the main window's
     QVERIFY (p);
     QCOMPARE (p->period, 30);

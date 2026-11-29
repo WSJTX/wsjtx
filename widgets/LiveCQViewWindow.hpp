@@ -80,6 +80,7 @@ public:
     int period {60};            // seconds
     int submode {0};            // 0 for A
     bool tx_first {false};      // we transmit in the first (even) period: the opposite of the station's
+    bool needs_vhf_features {false};   // JT65B and C: the submode exists only with "Enable VHF and submode features"
     quint64 sked_hz {0};
   };
 

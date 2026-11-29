@@ -241,6 +241,7 @@ std::optional<LiveCQViewWindow::StationPlan> LiveCQViewWindow::plan (Selection c
       result.mode = "JT65";
       result.period = 60;
       result.submode = m.captured (1).isEmpty () ? 0 : m.captured (1).at (0).unicode () - 'A';
+      result.needs_vhf_features = 0 != result.submode;
     }
   else
     {

@@ -7191,9 +7191,11 @@ void MainWindow::applyQ65StationSelection (Q65StationSelection const& selection)
   m_deCall=selection.call;
   m_deGrid=selection.grid;
   m_txFirst=selection.txFirst;
-  ui->sbTR->setValue (selection.submode.startsWith ("30") ? 30 : 60);
-  auto const submode = QString {"ABCDEF"}.indexOf (selection.submode.right (1));
-  if (submode >= 0) ui->sbSubmode->setValue (submode);
+  if (!selection.submode.isEmpty ()) {              // Q65: with none the period and submode are left alone
+    ui->sbTR->setValue (selection.submode.startsWith ("30") ? 30 : 60);
+    auto const submode = QString {"ABCDEF"}.indexOf (selection.submode.right (1));
+    if (submode >= 0) ui->sbSubmode->setValue (submode);
+  }
 
   m_bDoubleClicked=true;
   setDXInfo(m_deCall, m_deGrid);
@@ -7250,6 +7252,10 @@ void MainWindow::liveCQStationClicked (LiveCQViewWindow::Selection const& select
   if (SpecOp::NONE != m_specOp || !LiveCQ::isValidCallsign (selection.call)) return;
   auto const plan = LiveCQViewWindow::plan (selection, m_TRperiod, m_config.my_callsign ());
   if (!plan) return;
+  if (plan->needs_vhf_features && !m_config.enable_VHF_features ()) {
+    showStatusMessage (tr ("JT65B and JT65C need \"Enable VHF and submode features\" (Settings | General)"));
+    return;
+  }
   bool const mode_change = m_modeEntries.active () || plan->mode != m_mode;
   if (mode_change && !ui->menuMode->isEnabled ()) {
     showStatusMessage (tr ("The mode cannot be changed now (transmitting, or the mode is locked)"));
@@ -7261,8 +7267,10 @@ void MainWindow::liveCQStationClicked (LiveCQViewWindow::Selection const& select
   auto const apply = [this, call, grid, plan = *plan] {
     auto const frequency_changed = requestNominalFrequencyChange (plan.sked_hz, FrequencyRequestOrigin::User);
     // the report is the one already set: the row's dB is how the spotter heard the station
-    applyQ65StationSelection ({call, grid, QString {"%1%2"}.arg (plan.period).arg (QChar ('A' + plan.submode)),
+    bool const jt65 = "JT65" == plan.mode;           // its period is fixed, and its submode control exists only with the VHF features
+    applyQ65StationSelection ({call, grid, jt65 ? QString {} : QString {"%1%2"}.arg (plan.period).arg (QChar ('A' + plan.submode)),
                                QString::number (ui->rptSpinBox->value ()), plan.tx_first});
+    if (jt65 && m_config.enable_VHF_features ()) ui->sbSubmode->setValue (plan.submode);
     if (frequency_changed) {
       // setXIT does nothing while a mode is being set up
       if (m_modeSetupActive) {

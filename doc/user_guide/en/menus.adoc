@@ -218,8 +218,9 @@ Q65, the period are set to those of the row, *Tx even/1st* is set to the period
 opposite to the one the station used, and the first Tx message (Tx1) is
 selected. The report already set is used. *Enable Tx* is not turned on, and is
 turned off if it was on, so that you can listen first. A click does nothing for
-a row without a sked frequency, for a row in another mode, for your own call,
-while a special operating activity (*Settings | Advanced*) is selected, and,
+a row without a sked frequency, for a row in another mode, for a JT65B or JT65C
+row unless *Enable VHF and submode features* is checked (*Settings | General*),
+for your own call, while a special operating activity (*Settings | Advanced*) is selected, and,
 when it would change the mode, while transmitting or while the mode cannot be
 changed.
 
