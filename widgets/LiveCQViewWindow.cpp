@@ -235,6 +235,8 @@ std::optional<LiveCQViewWindow::StationPlan> LiveCQViewWindow::plan (Selection c
       result.mode = "Q65";
       result.period = m.captured (1).isEmpty () ? (30 == current_period ? 30 : 60) : m.captured (1).toInt ();
       result.submode = m.captured (2).at (0).unicode () - 'A';
+      // the highest submode the main window allows for the period (on_sbTR_valueChanged): A-D at 30 s, A-E at 60 s
+      if (result.submode > (30 == result.period ? 3 : 4)) return std::nullopt;
     }
   else if (auto const m = jt65.match (mode); m.hasMatch ())
     {

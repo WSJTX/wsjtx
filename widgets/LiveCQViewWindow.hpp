@@ -85,8 +85,9 @@ public:
   };
 
   // Nothing is planned for a station with no call, our own call (my_call), no usable sked frequency,
-  // or a mode that is not Q65 or JT65.  A Q65 mode with no period ("Q65B") has 30 s if
-  // current_period is 30, else 60 s.
+  // or a mode that is not Q65 or JT65, nor for a Q65 submode the main window does not allow for the
+  // period (A-D at 30 s, A-E at 60 s).  A Q65 mode with no period ("Q65B") has 30 s if current_period
+  // is 30, else 60 s.
   static std::optional<StationPlan> plan (Selection const&, int current_period = 60, QString const& my_call = {});
 
   LiveCQViewWindow (QSettings *, QFont const&, ContextProvider,

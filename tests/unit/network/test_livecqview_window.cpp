@@ -805,12 +805,23 @@ private Q_SLOTS:
     p = plan ("Q65-60B", "144.120", even + 60);
     QVERIFY (p);
     QVERIFY (p->tx_first);
-    for (auto const& letter : {"A", "B", "C", "D", "E", "F"})          // every Q65 submode
+    for (auto const& letter : {"A", "B", "C", "D", "E"})               // the submodes of Q65-60
       {
         p = plan (QString {"Q65-60"} + letter, "144.120", even);
         QVERIFY (p);
         QCOMPARE (p->submode, QString {letter}.at (0).unicode () - 'A');
       }
+    for (auto const& letter : {"A", "B", "C", "D"})                    // and of Q65-30
+      {
+        p = plan (QString {"Q65-30"} + letter, "144.120", even);
+        QVERIFY (p);
+        QCOMPARE (p->submode, QString {letter}.at (0).unicode () - 'A');
+      }
+    QVERIFY (!plan ("Q65-60F", "144.120", even));                     // beyond what the main window allows
+    QVERIFY (!plan ("Q65-30E", "144.120", even));
+    QVERIFY (!plan ("Q65-30F", "144.120", even));
+    QVERIFY (!plan ("Q65E", "144.120", even, 30));                    // no period named: the main window's
+    QVERIFY (plan ("Q65E", "144.120", even, 60));
     QVERIFY (!p->needs_vhf_features);
     p = plan ("Q65-30C", "1296.070", even);
     QVERIFY (p);
