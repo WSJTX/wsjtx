@@ -950,7 +950,8 @@ contains
 ! A standard /P call is sent as a type 2 message, so the CQ AP template must
 ! be built for it and its type bits must be 010, not the type 1 pattern 001.
 ! For a /P DX call nothing after the CQ template is rebuilt in the same call, so
-! the other templates keep what they held (the checks below preset them).
+! the other templates keep what they held (the checks below preset them); when
+! MyCall or the hound setting changed in that call they are rebuilt by the next.
     logical(1) :: lmycallstd, lhiscallstd
     character(len=77) :: c77
     integer :: i3,n3,expected(77)
@@ -1004,6 +1005,26 @@ contains
     call assert_true('CQ template follows the grid cleared again', &
          all(apcqsym.eq.2*expected-1))
 
+! MyCall and the DX call change in the same decode, the new DX call being /P:
+! the MyCall template is rebuilt by the next decode (a /P call is not built
+! yet, so it is marked invalid), not left as it was.
+    call clear_all_state('N0AAA','K1ABC')
+    knowledge%dxcall13='K1ABC'
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    apsym=7.0
+    mycall='N0CCC       '
+    mybcall='N0CCC       '
+    hiscall='K1ABC/P     '
+    hisbcall='K1ABC/P     '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('MyCall template rebuilt after MyCall and the DX call changed together', &
+         apsym(1).eq.99)
+    mycall='N0AAA       '
+    mybcall='N0AAA       '
+
 ! A grid entered after a plain (type 1) DX call is picked up as well.
     call clear_all_state('N0AAA','K1ABC')
     knowledge%dxcall13='K1ABC'
@@ -1018,6 +1039,30 @@ contains
     call assert_true('CQ template follows the grid entered after a plain call', &
          all(apcqsym.eq.2*expected-1))
     hisgrid4='    '
+
+! A CQ that cannot be packed (the GUI accepts Q1ABC, the packer does not) also
+! leaves the MyCall templates due for the next decode.
+    lmycallstd=.false.
+    mycall='PJ4/N0AAA   '
+    mybcall='N0AAA       '
+    call clear_all_state('PJ4/N0AAA','K1ABC')
+    knowledge%mycall13='PJ4/N0AAA'
+    knowledge%dxcall13='K1ABC'
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    apsymmyns2=7.0
+    mycall='PJ4/N0BBB   '
+    hiscall='Q1ABC       '
+    hisbcall='Q1ABC       '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('MyCall template rebuilt after an unpackable CQ', apsymmyns2(1).eq.99)
+    lmycallstd=.true.
+    mycall='N0AAA       '
+    mybcall='N0AAA       '
+    hiscall='K1ABC/P     '
+    hisbcall='K1ABC/P     '
 
 ! Nonstandard MyCall and hound mode also leave their templates alone for a /P DX call.
     hisgrid4='    '

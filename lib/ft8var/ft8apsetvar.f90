@@ -9,6 +9,9 @@ subroutine ft8apsetvar(lmycallstd,lhiscallstd,numthreads,knowledge)
   character*37 msg,msgchk
   character*12 hiscallt,mycallprev,hiscallprev
   character*4 hisgrid4prev
+  character*12 mycallsave
+  logical(1) lhoundsave
+  logical firstsave
   integer :: i1,i3,n3,nlenmyc
   logical lnohiscall,unpk77_successvar,first
   logical(1) lhoundprev
@@ -49,6 +52,7 @@ entry reset_ft8apsetvar()
   if(hiscall.ne.hiscallprev .or. hisgrid4.ne.hisgrid4prev .or. mycall.ne.mycallprev .or. &
        (lhound.neqv.lhoundprev) .or. first) then ! first for lhound triggered
 
+    mycallsave=mycallprev; lhoundsave=lhoundprev; firstsave=first
     first=.false.; mycallprev=mycall; lhoundprev=lhound
 
 ! shall hash both callsigns for making AP masks with nonstandard callsign message
@@ -78,9 +82,12 @@ entry reset_ft8apsetvar()
              (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 1
         read(c77,'(77i1)',err=1) apcqsym(1:77)
         apcqsym=2*apcqsym-1
-! For a /P call nothing below is rebuilt in this call; those templates keep
-! whatever they held before.
-        if(i3.eq.2) go to 32
+! For a /P call nothing below is rebuilt in this call, so the MyCall and hound
+! templates stay due for the next one.
+        if(i3.eq.2) then
+          mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
+          go to 32
+        endif
       endif
 
       if(lhiscallstd .and. .not.lmycallstd) then
@@ -231,7 +238,9 @@ entry reset_ft8apsetvar()
 
   go to 32
 
-1 apcqsym=0; apcqsym(1)=99; apcqsym(30)=99; go to 32
+1 apcqsym=0; apcqsym(1)=99; apcqsym(30)=99
+  mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
+  go to 32
 2 apsymdxstd=0; apsymdxstd(1)=99; apsymdxstd(30)=99; go to 32
 3 apsymdxnsrr73=0; apsymdxnsrr73(1)=99; apsymdxnsrr73(30)=99; go to 32
 4 apsymdxns73=0; apsymdxns73(1)=99; apsymdxns73(30)=99; go to 32
