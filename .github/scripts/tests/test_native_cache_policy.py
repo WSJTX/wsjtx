@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 import re
+import shutil
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -14,6 +16,61 @@ SPEC.loader.exec_module(summary)
 
 
 class NativeCachePolicyTests(unittest.TestCase):
+    def test_controlled_qt6_cache_tracks_recipe_and_sdk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            for name in ("macos-qt6-cache-key.sh", "macos-qt-cache-key.sh",
+                         "build-qt6.sh", "qt6-source-modules.tsv"):
+                shutil.copy2(ROOT / ".github/scripts" / name, scripts / name)
+            patch_path = root / "patches/qt6/qt6.8.5-apple-clang-qyield.patch"
+            patch_path.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / ".github" / patch_path.relative_to(root), patch_path)
+            tools = root / "tools"
+            tools.mkdir()
+            (tools / "xcodebuild").write_text("#!/bin/sh\necho Xcode-16.4\n")
+            (tools / "xcrun").write_text(
+                '#!/bin/sh\ncase "$*" in\n'
+                '  "--sdk macosx --show-sdk-version") echo "${TEST_SDK_VERSION:-15.5}" ;;\n'
+                '  "clang --version") echo AppleClang-16 ;;\n'
+                '  *) exit 2 ;;\nesac\n')
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+            environment = dict(os.environ, PATH=str(tools) + ":" + os.environ["PATH"])
+
+            def key(env, arch="arm64", runner="macos-15"):
+                command = ["bash", str(scripts / "macos-qt6-cache-key.sh"), "--arch", arch,
+                           "--runner", runner, "--deployment-target", "12.0"]
+                return subprocess.check_output(command, env=env, text=True).strip()
+
+            original = key(environment)
+            self.assertTrue(original.startswith("qt6-macos-arm64-macos-15-6.8.5-min12.0-controlled-"))
+            intel = key(environment, "x86_64", "macos-15-intel")
+            self.assertTrue(intel.startswith("qt6-macos-x86_64-macos-15-intel-6.8.5-min12.0-controlled-"))
+            self.assertEqual(original, key(environment))
+            self.assertNotEqual(original, key(dict(environment, TEST_SDK_VERSION="16.0")))
+            with patch_path.open("a") as stream:
+                stream.write("\n# A different Apple Clang patch.\n")
+            patched = key(environment)
+            self.assertNotEqual(original, patched)
+            self.assertEqual(intel, key(environment, "x86_64", "macos-15-intel"))
+            with (scripts / "build-qt6.sh").open("a") as stream:
+                stream.write("\n# A different dependency recipe.\n")
+            self.assertNotEqual(patched, key(environment))
+
+    def test_controlled_qt6_cache_rejects_other_deployment_tuples(self):
+        for arch, runner, target in (("x86_64", "macos-15-intel", "10.13"),
+                                     ("arm64", "macos-15", "11.0"),
+                                     ("x86_64", "macos-15", "12.0")):
+            with self.subTest(arch=arch, target=target):
+                result = subprocess.run(
+                    ["bash", str(ROOT / ".github/scripts/macos-qt6-cache-key.sh"),
+                     "--arch", arch, "--runner", runner, "--deployment-target", target],
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("requires arm64:macos-15:12.0 or x86_64:macos-15-intel:12.0", result.stderr)
+
     def test_compiler_only_command(self):
         result = subprocess.run(
             [sys.executable, str(SPEC.origin), "--compiler"],
@@ -152,6 +209,11 @@ class NativeCachePolicyTests(unittest.TestCase):
 
         self.assertEqual(set(caches(action)[1]),
                          {f"{name}-cache" for name in ("qt", "libusb", "portaudio", "fftw", "boost", "hamlib")})
+        warmer = (ROOT / ".github/workflows/warm-dependency-caches.yml").read_text()
+        self.assertRegex(build.split("  workflow_call:", 1)[1],
+                         r"qt_major:\n(?:[ ]{8,}[^\n]*\n)*? {8}default: ['\"]5['\"]")
+        self.assertNotRegex(warmer, r"(?m)^\s+qt_major:")
+        build = build.replace("inputs.qt_major == '6' && steps.qt6-key.outputs.key || ", "")
         self.assertEqual(caches(action), caches(build))
 
     def test_boost_caches_track_the_queue_publication_patch(self):

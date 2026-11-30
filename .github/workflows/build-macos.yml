@@ -27,6 +27,11 @@ on:
         description: "macOS deployment target version"
         required: true
         type: string
+      qt_major:
+        description: "Qt major version; Qt 6 packages are for validation only"
+        required: false
+        type: string
+        default: "5"
       cold_build:
         description: "Bypass workflow dependency and compiler caches without saving them"
         required: false
@@ -111,6 +116,14 @@ on:
           - arm64
           - x86_64
         default: "arm64"
+      qt_major:
+        description: "Qt major version; Qt 6 packages are for validation only"
+        required: false
+        type: choice
+        options:
+          - "5"
+          - "6"
+        default: "5"
       cold_build:
         description: "Bypass workflow dependency and compiler caches without saving them"
         required: false
@@ -182,7 +195,9 @@ jobs:
     timeout-minutes: 360
     env:
       RUNNER: ${{ inputs.runner || (inputs.arch == 'x86_64' && 'macos-15-intel' || 'macos-15') }}
-      DEPLOYMENT_TARGET: ${{ inputs.deployment_target || (inputs.arch == 'x86_64' && '10.13' || '11.0') }}
+      DEPLOYMENT_TARGET: ${{ inputs.deployment_target || (inputs.qt_major == '6' && '12.0' || (inputs.arch == 'x86_64' && '10.13' || '11.0')) }}
+      QT_MAJOR: ${{ inputs.qt_major || '5' }}
+      QT_ARTIFACT_SUFFIX: ${{ inputs.qt_major == '6' && '-qt6-prototype' || '' }}
       VERSION: ${{ inputs.version }}
       HAMLIB_BRANCH: ${{ inputs.hamlib_branch }}
       WSJT_RELEASE_CHANNEL: ${{ inputs.release_channel }}
@@ -200,19 +215,24 @@ jobs:
 
       - name: Verify macOS build tuple
         run: |
-          case "${ARCH}:${RUNNER}:${DEPLOYMENT_TARGET}" in
-            arm64:macos-15:11.0|x86_64:macos-15-intel:10.13)
+          case "${QT_MAJOR}:${ARCH}:${RUNNER}:${DEPLOYMENT_TARGET}" in
+            5:arm64:macos-15:11.0|5:x86_64:macos-15-intel:10.13|6:arm64:macos-15:12.0|6:x86_64:macos-15-intel:12.0)
               echo "Using supported macOS build tuple: ${ARCH} on ${RUNNER} targeting ${DEPLOYMENT_TARGET}"
               ;;
             *)
               echo "::error::Unsupported macOS build tuple: arch=${ARCH}, runner=${RUNNER}, deployment_target=${DEPLOYMENT_TARGET}"
-              echo "::error::Use arm64:macos-15:11.0 or x86_64:macos-15-intel:10.13 for deployable macOS artifacts."
+              echo "::error::Qt 5 requires arm64:macos-15:11.0 or x86_64:macos-15-intel:10.13."
+              echo "::error::Qt 6 validation requires arm64:macos-15:12.0 or x86_64:macos-15-intel:12.0."
               exit 1
               ;;
           esac
 
       - name: Validate signing policy
         run: |
+          if [ "$QT_MAJOR" = 6 ] && [ "$SIGNING_MODE" != validation ]; then
+            echo "::error::Qt 6 packages are validation-only; distribution signing is not enabled."
+            exit 1
+          fi
           case "$SIGNING_MODE" in
             validation)
               echo "macOS signing mode: validation (ad-hoc app signature and explicitly unsigned package)"
@@ -230,7 +250,9 @@ jobs:
         run: echo "HOMEBREW_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
 
       - name: Install dependencies
-        run: brew install cmake autoconf automake libtool asciidoctor ccache pkg-config
+        run: |
+          brew install cmake autoconf automake libtool asciidoctor ccache pkg-config
+          if [ "$QT_MAJOR" = 6 ]; then brew install ninja; fi
 
       - name: Select ccache key
         id: ccache-key
@@ -244,9 +266,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: ccache-macos-${{ inputs.arch }}-appleclang-${{ github.sha }}${{ steps.ccache-key.outputs.suffix }}
+          key: ccache-macos-${{ inputs.arch }}-appleclang-${{ inputs.qt_major == '6' && 'qt6.8.5-' || '' }}${{ github.sha }}${{ steps.ccache-key.outputs.suffix }}
           restore-keys: |
-            ccache-macos-${{ inputs.arch }}-appleclang-
+            ccache-macos-${{ inputs.arch }}-appleclang-${{ inputs.qt_major == '6' && 'qt6.8.5-' || '' }}
 
       - name: Configure ccache
         run: |
@@ -264,13 +286,22 @@ jobs:
           ccache --version
           ccache --zero-stats
 
-      - name: Compute Qt cache key
+      - name: Compute Qt 5 cache key
         id: qt-key
+        if: inputs.qt_major == '5'
         run: |
           .github/scripts/macos-qt-cache-key.sh \
             --arch "${{ inputs.arch }}" \
             --runner "${{ env.RUNNER }}" \
             --deployment-target "${{ env.DEPLOYMENT_TARGET }}" \
+            --github-output
+
+      - name: Compute Qt 6 cache key
+        id: qt6-key
+        if: inputs.qt_major == '6'
+        run: |
+          bash .github/scripts/macos-qt6-cache-key.sh \
+            --arch "$ARCH" --runner "$RUNNER" --deployment-target "$DEPLOYMENT_TARGET" \
             --github-output
 
       - name: Restore Qt cache
@@ -279,16 +310,34 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: qt-prefix
-          key: ${{ steps.qt-key.outputs.key }}
+          key: ${{ inputs.qt_major == '6' && steps.qt6-key.outputs.key || steps.qt-key.outputs.key }}
 
       - name: Build Qt
         id: qt-build
         if: steps.qt-cache.outputs.cache-hit != 'true'
         run: |
-          .github/scripts/build-qt-macos.sh \
-            --arch "${{ inputs.arch }}" \
-            --deployment-target "${{ env.DEPLOYMENT_TARGET }}" \
-            --prefix "${GITHUB_WORKSPACE}/qt-prefix"
+          if [ "$QT_MAJOR" = 5 ]; then
+            .github/scripts/build-qt-macos.sh \
+              --arch "${{ inputs.arch }}" \
+              --deployment-target "${{ env.DEPLOYMENT_TARGET }}" \
+              --prefix "${GITHUB_WORKSPACE}/qt-prefix"
+          else
+            bash .github/scripts/build-qt6.sh \
+              --controlled-macos --deployment-target "$DEPLOYMENT_TARGET" \
+              --prefix "${GITHUB_WORKSPACE}/qt-prefix" \
+              --work-root "${RUNNER_TEMP}/qt6-controlled-work" --jobs 2
+          fi
+
+      - name: Verify controlled Qt 6 prefix
+        if: inputs.qt_major == '6'
+        run: |
+          test "$("${GITHUB_WORKSPACE}/qt-prefix/bin/qtpaths" --qt-version)" = 6.8.5
+          awk '$0 == "controlled_macos=1" { found=1 } END { exit !found }' \
+            qt-prefix/qt6-recipe-inputs.txt
+          test -s qt-prefix/qt6-controlled-runtime-audit.json
+          .github/scripts/verify-macos-artifacts.sh \
+            --target "$DEPLOYMENT_TARGET" --arch "$ARCH" \
+            --allow-prefix "${GITHUB_WORKSPACE}/qt-prefix" "${GITHUB_WORKSPACE}/qt-prefix"
 
       - name: Save Qt cache
         if: ${{ !inputs.cold_build && steps.qt-cache.outputs.cache-hit != 'true' }}
@@ -537,6 +586,7 @@ jobs:
           PKG_CONFIG_PATH: ${{ github.workspace }}/qt-prefix/lib/pkgconfig:${{ github.workspace }}/boost-static-prefix/lib/pkgconfig:${{ github.workspace }}/fftw-prefix/lib/pkgconfig:${{ github.workspace }}/libusb-prefix/lib/pkgconfig:${{ github.workspace }}/portaudio-prefix/lib/pkgconfig:${{ github.workspace }}/hamlib-prefix/lib/pkgconfig
         run: |
           cmake -S . -B wsjtx-build \
+            -DWSJTX_QT_MAJOR="$QT_MAJOR" \
             -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/qt-prefix;${GITHUB_WORKSPACE}/boost-static-prefix;${GITHUB_WORKSPACE}/fftw-prefix;${GITHUB_WORKSPACE}/libusb-prefix;${GITHUB_WORKSPACE}/portaudio-prefix;${GITHUB_WORKSPACE}/hamlib-prefix" \
             -DBoost_USE_STATIC_LIBS=ON \
             -DBOOST_ROOT="${GITHUB_WORKSPACE}/boost-static-prefix" \
@@ -751,6 +801,28 @@ jobs:
             --gcc-lib "${{ steps.fc.outputs.runtime_lib_dir }}" \
             --homebrew-prefix "${HOMEBREW_PREFIX}"
 
+      - name: Record Qt 6 qualification provenance
+        if: inputs.qt_major == '6'
+        run: |
+          APP="${{ steps.collect.outputs.stage_dir }}/wsjtx.app"
+          DOCDIR="$APP/Contents/Resources/doc/wsjtx/qt6-prototype"
+          mkdir -p "$DOCDIR"
+          for receipt in qt6-source-modules.tsv qt6-built-modules.tsv qt6-recipe-inputs.txt qt6-patches.txt qt6-controlled-runtime-audit.json; do
+            cp "qt-prefix/$receipt" "$DOCDIR/"
+          done
+          FRAMEWORK_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
+            "$APP/Contents/Frameworks/QtCore.framework/Resources/Info.plist")
+          case "$FRAMEWORK_VERSION" in
+            6.*) ;;
+            *) echo "::error::Bundled QtCore framework is not Qt 6: $FRAMEWORK_VERSION"; exit 1 ;;
+          esac
+          jq -n --arg qt_version "$(qt-prefix/bin/qtpaths --qt-version)" \
+            --arg framework_version "$FRAMEWORK_VERSION" \
+            --arg deployment_target "$DEPLOYMENT_TARGET" \
+            '{qt_major: 6, qt_version: $qt_version, framework_version: $framework_version,
+              deployment_target: $deployment_target, validation_only: true, publishable: false,
+              license_audit_complete: false}' > "$DOCDIR/qualification.json"
+
       - name: Verify bundled macOS deployment targets
         run: |
           STAGE="${{ steps.collect.outputs.stage_dir }}"
@@ -887,12 +959,12 @@ jobs:
         if: inputs.signing_mode == 'validation'
         id: package
         run: |
-          PKG_OUT="wsjtx-${VERSION}-${ARCH}-macOS.pkg"
+          PKG_OUT="wsjtx-${VERSION}-${ARCH}-macOS${QT_ARTIFACT_SUFFIX}.pkg"
           productbuild \
             --package "$RUNNER_TEMP/wsjtx-component.pkg" \
             "$PKG_OUT"
           echo "path=$PKG_OUT" >> "$GITHUB_OUTPUT"
-          echo "artifact_name=wsjtx-${VERSION}-${ARCH}-macOS-unsigned.pkg" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=wsjtx-${VERSION}-${ARCH}-macOS${QT_ARTIFACT_SUFFIX}-unsigned.pkg" >> "$GITHUB_OUTPUT"
 
       - name: Verify unsigned validation package
         if: inputs.signing_mode == 'validation'
@@ -907,6 +979,9 @@ jobs:
           test -x "$CHECK_PAYLOAD/wsjtx-component.pkg/Payload/Applications/wsjtx.app/Contents/MacOS/map65"
           APP_PAYLOAD="$CHECK_PAYLOAD/wsjtx-component.pkg/Payload/Applications/wsjtx.app"
           test -s "${APP_PAYLOAD}/Contents/Resources/doc/wsjtx/BOOST-LICENSE.txt"
+          if [ "$QT_MAJOR" = 6 ]; then
+            test -s "$APP_PAYLOAD/Contents/Resources/doc/wsjtx/qt6-prototype/qualification.json"
+          fi
           SOUNDDIR="${APP_PAYLOAD}/Contents/Resources/sounds"
           set -- "${APP_PAYLOAD}/Contents/Resources/doc/wsjtx/wsjtx-main"*.html
           if [ "$#" -lt 1 ] || [ ! -f "$1" ]; then
@@ -976,7 +1051,7 @@ jobs:
         if: inputs.signing_mode == 'validation'
         uses: actions/upload-artifact@v7
         with:
-          name: macos-signing-report-${{ inputs.version }}-${{ inputs.arch }}
+          name: macos-signing-report-${{ inputs.version }}-${{ inputs.arch }}${{ env.QT_ARTIFACT_SUFFIX }}
           path: macos-signing-report.json
 
       - name: Package individual binaries
@@ -989,7 +1064,7 @@ jobs:
           for bin in "${ASSETS}"/*; do
             [ -f "$bin" ] && [ -x "$bin" ] || continue
             name=$(basename "$bin")
-            arch_name="${name}-${ARCH}"
+            arch_name="${name}-${ARCH}${QT_ARTIFACT_SUFFIX}"
             dir="${PKGS}/${arch_name}"
             mkdir -p "${dir}"
             cp "$bin" "${dir}/"
@@ -1000,9 +1075,10 @@ jobs:
           done
 
       - name: Upload individual binaries
+        if: inputs.qt_major != '6'
         uses: actions/upload-artifact@v7
         with:
-          name: individual-binaries-macos-${{ inputs.arch }}
+          name: individual-binaries-macos-${{ inputs.arch }}${{ env.QT_ARTIFACT_SUFFIX }}
           path: packages/*.tar.gz
           retention-days: ${{ inputs.artifact_retention_days }}
 
@@ -1010,7 +1086,7 @@ jobs:
         run: |
           .github/scripts/package-cli-tools.sh \
             --platform macos \
-            --version "${{ inputs.version }}" \
+            --version "${VERSION}${QT_ARTIFACT_SUFFIX}" \
             --arch "${{ inputs.arch }}" \
             --groups CMake/release-tarballs.txt \
             --source "${{ steps.collect.outputs.assets_dir }}" \
@@ -1021,12 +1097,13 @@ jobs:
         run: |
           .github/scripts/smoke-release-tarballs.sh \
             --platform macos \
-            --version "${{ inputs.version }}" \
+            --version "${VERSION}${QT_ARTIFACT_SUFFIX}" \
             --target "${{ inputs.arch }}-macOS" \
             --groups CMake/release-tarballs.txt \
             --dir release-tarballs
 
       - name: Upload release tarballs
+        if: inputs.qt_major != '6'
         uses: ./.github/actions/upload-release-tarballs
         with:
           version: ${{ inputs.version }}
@@ -1084,7 +1161,7 @@ jobs:
         run: python3 .github/scripts/summarize-native-caches.py --compiler qt libusb portaudio fftw boost hamlib >> "$GITHUB_STEP_SUMMARY"
 
   sign_distribution:
-    if: inputs.signing_mode == 'distribution'
+    if: inputs.signing_mode == 'distribution' && inputs.qt_major != '6'
     needs: build
     runs-on: ${{ inputs.runner || (inputs.arch == 'x86_64' && 'macos-15-intel' || 'macos-15') }}
     timeout-minutes: 30

@@ -377,16 +377,38 @@ bundled_libraries() {
 }
 
 write_notices() {
-  local file name pattern component license url matched unknown=()
+  local file name lookup_name pattern component license url matched qt_id qt_version unknown=()
   : > "${WORK}/notices.tsv"
   shopt -s nocasematch   # Windows DLL names vary in case
   while IFS= read -r file; do
     name="${file##*/}"
+    lookup_name="$name"
+    if [ "$PLATFORM" = macos ] && [ "$name" = QtCore ]; then
+      qt_id=$(otool -D "$file" | awk 'NR == 2 { print; exit }')
+      qt_version=$(otool -L "$file" | awk -v id="$qt_id" '
+        $1 == id {
+          for (i = 1; i < NF; i++) {
+            if ($i == "version") {
+              value = $(i + 1)
+              sub(/[),].*$/, "", value)
+              if ($(i - 1) == "current") { print value; exit }
+              fallback = value
+            }
+          }
+          print fallback
+          exit
+        }')
+      case "$qt_version" in
+        5.*) ;;
+        6.*) lookup_name=Qt6Core.framework ;;
+        *) fail "Cannot identify the QtCore framework major version: $file" ;;
+      esac
+    fi
     matched=""
     while IFS=$'\t' read -r pattern component license url; do
       case "$pattern" in ''|'#'*) continue ;; esac
       # shellcheck disable=SC2254 # table entries are glob patterns
-      case "$name" in
+      case "$lookup_name" in
         $pattern) printf '%s\t%s\t%s\t%s\n' "$component" "$license" "$url" "$name" >> "${WORK}/notices.tsv"; matched=1; break ;;
       esac
     done < "$NOTICES_TABLE"

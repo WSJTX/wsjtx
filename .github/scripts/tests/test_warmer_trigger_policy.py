@@ -78,6 +78,9 @@ def dependency_key_inputs(path):
     chunks = re.split(r"(?m)^(?=\s+- [A-Za-z_-]+:(?: |$))", text)
     by_id = {}
     for chunk in chunks:
+        # The macOS cache warmer calls build-macos.yml with its Qt 5 default.
+        if re.search(r"^\s+if: inputs\.qt_major == '6'\s*$", chunk, re.MULTILINE):
+            continue
         step_id = re.search(r"^\s+(?:- )?id: ([A-Za-z0-9_-]+)\s*$", chunk, re.MULTILINE)
         if step_id:
             by_id[step_id[1]] = chunk
@@ -193,6 +196,7 @@ class WarmerTriggerPolicyTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(path, self.inputs)
         for path in (".github/scripts/select-ccache-key-suffix.sh", ".github/workflows/build-macos.yml",
+                     ".github/scripts/macos-qt6-cache-key.sh",
                      "CMakeLists.txt", ".github/scripts/build-linux-armhf-cross.sh"):
             with self.subTest(path=path):
                 self.assertNotIn(path, self.inputs)

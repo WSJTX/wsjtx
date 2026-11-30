@@ -3,6 +3,7 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 
@@ -126,6 +127,62 @@ esac
         result = self.run_archive_check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("requires macOS 12.0", result.stdout)
+
+    def workflow_step(self, name):
+        workflow = (SCRIPTS.parent / "workflows/build-macos.yml").read_text()
+        step = workflow.split("      - name: " + name + "\n", 1)[1]
+        script = step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0]
+        return textwrap.dedent(script)
+
+    def test_selected_qt_major_controls_supported_build_tuple(self):
+        cases = [
+            ("5", "arm64", "macos-15", "11.0", 0),
+            ("5", "x86_64", "macos-15-intel", "10.13", 0),
+            ("6", "arm64", "macos-15", "12.0", 0),
+            ("6", "arm64", "macos-15", "11.0", 1),
+            ("6", "x86_64", "macos-15-intel", "10.13", 1),
+            ("7", "arm64", "macos-15", "12.0", 1),
+        ]
+        for major, arch, runner, target, expected in cases:
+            with self.subTest(major=major, arch=arch, target=target):
+                result = subprocess.run(
+                    ["bash", "-c", self.workflow_step("Verify macOS build tuple")],
+                    env=dict(self.env, QT_MAJOR=major, ARCH=arch, RUNNER=runner,
+                             DEPLOYMENT_TARGET=target), capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_qt6_distribution_signing_is_rejected(self):
+        for major, mode, expected in (("5", "distribution", 0),
+                                      ("6", "validation", 0), ("6", "distribution", 1)):
+            with self.subTest(major=major, mode=mode):
+                result = subprocess.run(
+                    ["bash", "-c", self.workflow_step("Validate signing policy")],
+                    env=dict(self.env, QT_MAJOR=major, SIGNING_MODE=mode),
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_monterey_target_checks_nested_plugins(self):
+        plugin = self.stage / "wsjtx.app/Contents/PlugIns/multimedia/backend.dylib"
+        plugin.parent.mkdir(parents=True)
+        plugin.write_bytes(b"plugin")
+        self.env["TEST_MINOS"] = "12.0"
+        result = self.run_check("verify-macos-artifacts.sh", "--target", "12.0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.env["TEST_MINOS"] = "13.0"
+        result = self.run_check("verify-macos-artifacts.sh", "--target", "12.0")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(str(plugin), result.stdout)
+
+    def test_controlled_arm_fortran_accepts_monterey_without_downloading(self):
+        self.tool("curl", 'echo "Fixture blocks downloads" >&2; exit 78')
+        result = subprocess.run(
+            ["bash", str(SCRIPTS / "install-r-macos-gfortran.sh"), "--arch", "arm64",
+             "--target", "12.0", "--work-dir", str(self.root / "work"),
+             "--prefix", str(self.root / "prefix")],
+            env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 78, result.stdout + result.stderr)
+        self.assertIn("Fixture blocks downloads", result.stderr)
+        self.assertNotIn("Unsupported", result.stderr)
 
 
 if __name__ == "__main__":
