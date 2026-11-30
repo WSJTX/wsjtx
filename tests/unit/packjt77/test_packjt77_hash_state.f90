@@ -952,6 +952,8 @@ contains
 ! For a /P DX call nothing after the CQ template is rebuilt in the same call, so
 ! the other templates keep what they held (the checks below preset them).
     logical(1) :: lmycallstd, lhiscallstd
+    character(len=77) :: c77
+    integer :: i3,n3,expected(77)
 
     type(pack77_state), target :: knowledge
 
@@ -987,11 +989,35 @@ contains
     call clear_all_state('N0AAA','K1ABC/P')
     knowledge%dxcall13='K1ABC/P'
     hisgrid4='FN42'
-    call reset_ft8apsetvar()
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call assert_true('CQ /P grid template built',apcqsym(1).ne.99)
     call assert_true('CQ /P grid type bits 010', &
          apcqsym(75).eq.-1 .and. apcqsym(76).eq.1 .and. apcqsym(77).eq.-1)
+    call pack77_for_state(knowledge,'CQ K1ABC/P FN42',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('CQ template follows the grid entered after the call', &
+         all(apcqsym.eq.2*expected-1))
+    hisgrid4='    '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call pack77_for_state(knowledge,'CQ K1ABC/P',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('CQ template follows the grid cleared again', &
+         all(apcqsym.eq.2*expected-1))
+
+! A grid entered after a plain (type 1) DX call is picked up as well.
+    call clear_all_state('N0AAA','K1ABC')
+    knowledge%dxcall13='K1ABC'
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    hisgrid4='    '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    hisgrid4='FN42'
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call pack77_for_state(knowledge,'CQ K1ABC FN42',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('CQ template follows the grid entered after a plain call', &
+         all(apcqsym.eq.2*expected-1))
+    hisgrid4='    '
 
 ! Nonstandard MyCall and hound mode also leave their templates alone for a /P DX call.
     hisgrid4='    '

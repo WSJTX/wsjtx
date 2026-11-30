@@ -8,6 +8,7 @@ subroutine ft8apsetvar(lmycallstd,lhiscallstd,numthreads,knowledge)
   character*77 c77
   character*37 msg,msgchk
   character*12 hiscallt,mycallprev,hiscallprev
+  character*4 hisgrid4prev
   integer :: i1,i3,n3,nlenmyc
   logical lnohiscall,unpk77_successvar,first
   logical(1) lhoundprev
@@ -18,13 +19,15 @@ subroutine ft8apsetvar(lmycallstd,lhiscallstd,numthreads,knowledge)
   type(pack77_state), pointer :: codec
   data mycallprev/'QQ2QQ'/
   data hiscallprev/'QQ1QQ'/
+  data hisgrid4prev/'????'/
   data lhoundprev/.false./
   data first/.true./
-  save hiscallprev,mycallprev,lhoundprev,first
+  save hiscallprev,hisgrid4prev,mycallprev,lhoundprev,first
 
   go to 900
 entry reset_ft8apsetvar()
   hiscallprev='QQ1QQ'
+  hisgrid4prev='????'
   mycallprev='QQ2QQ'
   lhoundprev=.false.
   first=.true.
@@ -43,7 +46,8 @@ entry reset_ft8apsetvar()
        record_recent_calls=.false.)
   no_tx_hash_options=pack77_options(record_tx_hashes=.false.)
 
-  if(hiscall.ne.hiscallprev .or. mycall.ne.mycallprev .or. (lhound.neqv.lhoundprev) .or. first) then ! first for lhound triggered
+  if(hiscall.ne.hiscallprev .or. hisgrid4.ne.hisgrid4prev .or. mycall.ne.mycallprev .or. &
+       (lhound.neqv.lhoundprev) .or. first) then ! first for lhound triggered
 
     first=.false.; mycallprev=mycall; lhoundprev=lhound
 
@@ -57,8 +61,9 @@ entry reset_ft8apsetvar()
       lnohiscall=.true.
     endif
 
-    if(hiscall.ne.hiscallprev) then
+    if(hiscall.ne.hiscallprev .or. hisgrid4.ne.hisgrid4prev) then
       hiscallprev=hiscall
+      hisgrid4prev=hisgrid4
 ! Encode a dummy CQ message: type 1, or type 2 for a /P call (type 4 for a
 ! nonstandard DX call)
       if(len_trim(hiscall).gt.2) then
