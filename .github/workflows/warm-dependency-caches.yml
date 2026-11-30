@@ -573,14 +573,15 @@ jobs:
     needs: detect
     if: needs.detect.outputs.macos_arm64 == 'true'
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/warm-macos-deps
         with:
           arch: arm64
           runner: macos-15
-          deployment_target: "11.0"
+          deployment_target: "12.0"
+          qt_major: "6"
           hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
 
   warm-macos-x86_64-deps:
@@ -597,7 +598,8 @@ jobs:
         with:
           arch: x86_64
           runner: macos-15-intel
-          deployment_target: "10.13"
+          deployment_target: "12.0"
+          qt_major: "6"
           hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
 
   warm-macos-arm64-ccache:
@@ -612,7 +614,8 @@ jobs:
       hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
       arch: arm64
       runner: macos-15
-      deployment_target: "11.0"
+      deployment_target: "12.0"
+      qt_major: "6"
       save_ccache: true
       artifact_retention_days: 1
 
@@ -628,7 +631,8 @@ jobs:
       hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
       arch: x86_64
       runner: macos-15-intel
-      deployment_target: "10.13"
+      deployment_target: "12.0"
+      qt_major: "6"
       save_ccache: true
       artifact_retention_days: 1
 

@@ -1,5 +1,20 @@
 # Qt 6.8 SDK and Packaging Recipes
 
+## Release defaults
+
+The candidate and public release workflows select Qt 6.8.5 on macOS
+(Apple Silicon and Intel, targeting macOS 12.0), Windows x64 (UCRT64 with
+Schannel TLS and Windows 10 API floor `0x0A00`), Linux x86-64 (Jammy),
+Linux ARM64 (Bookworm), and Linux ARMHF (Bookworm and Trixie). Linux jobs
+require a prepared image generation containing the matching Qt 6 SDK and
+runtime.
+
+Release SDKs apply the SHA-256-pinned security backports in
+`.github/scripts/qt6-security-patches.tsv` and the Linux PulseAudio patch.
+Packaged notices record the exact inputs used, and public release assembly
+publishes the matching `wsjtx-<version>-qt6-src.tar` companion archive
+alongside the WSJT-X source and binaries.
+
 ## Pinned public Qt source
 
 `.github/scripts/build-qt6.sh` builds the required modules from public

@@ -13,8 +13,7 @@ inputs:
     required: true
   qt_major:
     description: "Qt major version used by the paired build"
-    required: false
-    default: "5"
+    required: true
   hamlib_branch:
     description: "Hamlib branch to build"
     required: true

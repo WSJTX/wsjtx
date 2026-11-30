@@ -27,8 +27,8 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         for workflow, gate in ((release, "candidate-ready"), (PUBLIC, "assemble")):
             self.assertIn("needs: [prepare, macos, macos-intel, linux, linux-arm, linux-armhf, windows]", job(workflow, gate))
             for name, arch, runner, target in (
-                ("macos", "arm64", "macos-15", "11.0"),
-                ("macos-intel", "x86_64", "macos-15-intel", "10.13"),
+                ("macos", "arm64", "macos-15", "12.0"),
+                ("macos-intel", "x86_64", "macos-15-intel", "12.0"),
             ):
                 body = job(workflow, name)
                 needs = "needs: [prepare, macos-intel-deps]" if (gate, name) == ("assemble", "macos-intel") else "needs: prepare\n"
@@ -38,6 +38,7 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
                 self.assertIn(f"arch: {arch}", body)
                 self.assertIn(f"runner: {runner}", body)
                 self.assertIn(f'deployment_target: "{target}"', body)
+                self.assertIn('qt_major: "6"', body)
                 self.assertNotIn("rc_number:", body)
                 self.assertNotIn("release_channel:", body)
                 signing = "validation" if gate == "candidate-ready" else "${{ needs.prepare.outputs.macos_sign_mode }}"
@@ -50,7 +51,7 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         self.assertNotIn("    if:", deps)
         self.assertIn("runs-on: macos-15-intel", deps)
         self.assertIn("uses: ./.github/actions/warm-macos-deps", deps)
-        for key in ("arch", "runner", "deployment_target", "hamlib_branch"):
+        for key in ("arch", "runner", "deployment_target", "qt_major", "hamlib_branch"):
             value = re.search(rf"\n      {key}: (.+)\n", build).group(1)
             self.assertIn(f"\n          {key}: {value}\n", deps)
 
@@ -64,12 +65,13 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         selected = (ROOT / ".github/workflows/build-selected-artifacts.yml").read_text()
         self.assertIn("          - macos-x64\n", selected)
         body = job(selected, "macos-x64")
-        self.assertIn("(inputs.targets == 'macos-x64' || inputs.targets == 'all')", body)
+        self.assertIn("(inputs.targets == 'macos-x64' || inputs.targets == 'macos-and-windows' || inputs.targets == 'all')", body)
         self.assertIn("needs: [prepare, linux-smoke-x64]", body)
         for body in (intel, body):
             self.assertIn('arch: "x86_64"', body)
             self.assertIn('runner: "macos-15-intel"', body)
-            self.assertIn('deployment_target: "10.13"', body)
+            self.assertIn('deployment_target: "12.0"', body)
+            self.assertIn('qt_major: "6"', body)
             self.assertNotIn("release_channel:", body)
             self.assertNotIn("rc_number:", body)
 
@@ -111,7 +113,8 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
             self.assertIn("if: needs.detect.outputs.macos_x86_64 == 'true'", body)
             self.assertIn("arch: x86_64", body)
             self.assertIn("runner: macos-15-intel", body)
-            self.assertIn('deployment_target: "10.13"', body)
+            self.assertIn('deployment_target: "12.0"', body)
+            self.assertIn('qt_major: "6"', body)
         self.assertIn("runs-on: macos-15-intel", deps)
         self.assertIn("save_ccache: true", compiler)
         summary = job(warm, "summary")

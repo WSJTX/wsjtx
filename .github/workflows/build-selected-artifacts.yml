@@ -11,6 +11,7 @@ on:
           - macos-arm64
           - windows-x64
           - macos-arm64-windows-x64
+          - macos-and-windows
           - linux-x64
           - linux-arm64
           - linux-armhf-bookworm
@@ -236,6 +237,7 @@ jobs:
       (
         inputs.targets == 'macos-arm64' ||
         inputs.targets == 'macos-arm64-windows-x64' ||
+        inputs.targets == 'macos-and-windows' ||
         inputs.targets == 'all'
       )
     uses: ./.github/workflows/build-macos.yml
@@ -244,7 +246,8 @@ jobs:
       hamlib_branch: "4.7.2"
       arch: "arm64"
       runner: "macos-15"
-      deployment_target: "11.0"
+      deployment_target: "12.0"
+      qt_major: "6"
       recache: ${{ inputs.recache }}
 
   macos-x64:
@@ -254,14 +257,15 @@ jobs:
       !cancelled() &&
       needs.prepare.result == 'success' &&
       (needs.linux-smoke-x64.result == 'success' || needs.linux-smoke-x64.result == 'skipped') &&
-      (inputs.targets == 'macos-x64' || inputs.targets == 'all')
+      (inputs.targets == 'macos-x64' || inputs.targets == 'macos-and-windows' || inputs.targets == 'all')
     uses: ./.github/workflows/build-macos.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
       hamlib_branch: "4.7.2"
       arch: "x86_64"
       runner: "macos-15-intel"
-      deployment_target: "10.13"
+      deployment_target: "12.0"
+      qt_major: "6"
       recache: ${{ inputs.recache }}
 
   windows-x64:
@@ -274,6 +278,7 @@ jobs:
       (
         inputs.targets == 'windows-x64' ||
         inputs.targets == 'macos-arm64-windows-x64' ||
+        inputs.targets == 'macos-and-windows' ||
         inputs.targets == 'all'
       )
     uses: ./.github/workflows/build-windows.yml
