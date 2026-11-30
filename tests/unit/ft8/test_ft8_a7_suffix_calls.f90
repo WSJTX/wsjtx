@@ -1,7 +1,8 @@
 program test_ft8_a7_suffix_calls
-! The FT8 a7/a8 candidate list must hold the Type 1 messages a station
-! actually sends.  A standard call with a /R or /P suffix is still standard,
-! so getmsg must not turn it into a <hashed> nonstandard form.
+! The FT8 a8 candidate list must hold the messages a station actually sends.
+! A standard call with a /R or /P suffix is still standard (type 1 for /R,
+! type 2 for /P), so getmsg must not turn it into a <hashed> nonstandard form;
+! any other suffix (/M) makes the call nonstandard.
 
   use ft8_a7, only: getmsg
   implicit none
@@ -13,6 +14,11 @@ program test_ft8_a7_suffix_calls
   call check_calls('DL3WDG/P')
   call check_calls('K1ABC/R')
   call check_calls('W3SZ/R')
+  call check_compound('K1AB/M')
+  call check_compound('W1AW/M')
+  call check_compound('K1A/MM')
+  call check_compound('K1AB/A')
+  call check_compound_mycall()
 
   if(nfail.ne.0) then
      print *, 'FT8 a7 suffix call tests FAILED:',nfail
@@ -107,6 +113,44 @@ contains
        call expect(msg,'')
     endif
   end subroutine check_calls
+
+  subroutine check_compound(dx)
+! A suffix other than /R or /P makes the call nonstandard, so getmsg builds the
+! nonstandard-call forms (hashed call, CQ without grid) and nothing at 207.
+    character(len=*), intent(in) :: dx
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    character(len=37) :: msg
+    mycall='K1JT'
+    hiscall=dx
+    hisgrid='JN68'
+    call getmsg(1,mycall,hiscall,hisgrid,msg)
+    call expect(msg,'<K1JT> '//trim(dx))
+    call getmsg(2,mycall,hiscall,hisgrid,msg)
+    call expect(msg,'<K1JT> '//trim(dx)//' RRR')
+    call getmsg(5,mycall,hiscall,hisgrid,msg)
+    call expect(msg,'CQ '//trim(dx))
+    call getmsg(47,mycall,hiscall,hisgrid,msg)
+    call expect(msg,'K1JT <'//trim(dx)//'> -30')
+    call getmsg(207,mycall,hiscall,hisgrid,msg)
+    call expect(msg,'')
+  end subroutine check_compound
+
+  subroutine check_compound_mycall()
+! The same rule applies to MyCall: a /M MyCall is nonstandard.
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    character(len=37) :: msg
+    mycall='W1AW/M'
+    hiscall='K1ABC'
+    hisgrid='JN68'
+    call getmsg(1,mycall,hiscall,hisgrid,msg)
+    call expect(msg,'<W1AW/M> K1ABC')
+    call getmsg(47,mycall,hiscall,hisgrid,msg)
+    call expect(msg,'<W1AW/M> K1ABC -30')
+    call getmsg(207,mycall,hiscall,hisgrid,msg)
+    call expect(msg,'')
+  end subroutine check_compound_mycall
 
   subroutine expect(got,want)
     character(len=*), intent(in) :: got,want

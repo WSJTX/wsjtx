@@ -1,11 +1,12 @@
 program test_q65_set_list_suffix
 ! The full-AP candidate list must contain the exact codewords of the messages
 ! a station sends.  A standard callsign with a /R or /P suffix is still a
-! standard callsign (Type 1 message, ipa/ipb flag), so the list must hold the
-! suffixed Type 1 messages, not nonstandard <hashed> forms.
+! standard callsign (type 1 for /R, type 2 for /P), so the list must hold the
+! suffixed messages, not nonstandard <hashed> forms.  Any other suffix (/M)
+! makes the call nonstandard.
 
   implicit none
-  external :: genq65,q65_set_list,q65_stdcall
+  external :: genq65,q65_set_list,stdcall_suffix
   integer, parameter :: MAX_NCW=411
   integer :: codewords(63,MAX_NCW)
   integer :: ncw,nfail
@@ -19,12 +20,17 @@ program test_q65_set_list_suffix
   call check_stdcall('K1ABC/P',.true.)
   call check_stdcall('PJ4/K1ABC',.false.)
   call check_stdcall('K1ABC/QRP',.false.)
+  call check_stdcall('K1AB/M',.false.)
+  call check_stdcall('W1AW/M',.false.)
+  call check_stdcall('K1A/MM',.false.)
+  call check_stdcall('K1AB/A',.false.)
   call check_stdcall('/R',.false.)
 
   call check_list('DL3WDG')
   call check_list('DL3WDG/R')
   call check_list('DL3WDG/P')
   call check_list('K1ABC/R')
+  call check_list_compound('K1AB/M')
 
   if(nfail.ne.0) then
      print *, 'Q65 set_list suffix tests FAILED:',nfail
@@ -39,9 +45,9 @@ contains
     logical, intent(in) :: expected
     character(len=12) :: c12
     c12=call0
-    call q65_stdcall(c12,std)
+    call stdcall_suffix(c12,std)
     if(std.neqv.expected) then
-       print *, 'stdcall(',trim(call0),') =',std,' expected ',expected
+       print *, 'stdcall_suffix(',trim(call0),') =',std,' expected ',expected
        nfail=nfail+1
     endif
   end subroutine check_stdcall
@@ -100,6 +106,31 @@ contains
        nfail=nfail+1
     endif
   end subroutine check_list
+
+  subroutine check_list_compound(dxcall)
+! A call with another suffix is nonstandard: the list holds the compound
+! forms and none of the 207-411 extras.
+    character(len=*), intent(in) :: dxcall
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    character(len=37) :: extra
+    mycall='K1JT'
+    hiscall=dxcall
+    hisgrid='JN68'
+    call q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
+    extra='<K1JT> '//trim(dxcall)
+    call expect_in_list(extra)
+    extra='<K1JT> '//trim(dxcall)//' RRR'
+    call expect_in_list(extra)
+    extra='CQ '//trim(dxcall)
+    call expect_in_list(extra)
+    extra='K1JT <'//trim(dxcall)//'> -10'
+    call expect_in_list(extra)
+    if(ncw.ne.206) then
+       print *, 'ncw =',ncw,' expected 206 for ',trim(dxcall)
+       nfail=nfail+1
+    endif
+  end subroutine check_list_compound
 
   subroutine expect_in_list(msg)
     character(len=37), intent(in) :: msg
