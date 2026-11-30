@@ -1637,12 +1637,13 @@ MainWindow::MainWindow(QDir const& temp_directory,
              doubleClickOnCall2 (line, QString {}, modifiers, QString {});
            });
   // A click on a callsign label on the waterfall: the Rx frequency goes to that
-  // signal (the plotter does that). In JTTY it also sets DX Call. In JTTY and
-  // FT8, if the Wide Graph box asks for it, the Tx frequency follows.
+  // signal (the plotter does that). In JTTY it also sets DX Call, and the Tx
+  // frequency if the Wide Graph box "Tx on call" asks for it. That box is a
+  // JTTY option; in FT8 and FT4 a click does not touch DX Call or Tx.
   connect (m_wideGraph.data (), &WideGraph::callClicked, this,
            [this] (QString const& call, int frequency, bool setTx) {
-             if (m_mode != "JTTY" && m_mode != "FT8" && m_mode != "FT4") return;
-             if (m_mode == "JTTY") ui->dxCallEntry->setText (call);
+             if (m_mode != "JTTY") return;
+             ui->dxCallEntry->setText (call);
              if (setTx && ui->TxFreqSpinBox->isEnabled ()) ui->TxFreqSpinBox->setValue (frequency);
            });
 
