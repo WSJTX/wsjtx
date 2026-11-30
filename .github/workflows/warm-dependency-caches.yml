@@ -323,6 +323,7 @@ jobs:
       needs.detect.outputs.image_set == 'normal-and-tsan'
     uses: ./.github/workflows/publish-linux-ci-images.yml
     permissions:
+      actions: write
       contents: read
       packages: write
     with:
@@ -339,6 +340,8 @@ jobs:
       needs.detect.outputs.image_set == 'normal-and-tsan'
     uses: ./.github/workflows/publish-linux-ci-images.yml
     permissions:
+      # Reusable workflow permissions are validated even for skipped jobs.
+      actions: write
       contents: read
       packages: write
     with:
