@@ -89,10 +89,9 @@ add_executable (test_livecqview_window
   ${CMAKE_SOURCE_DIR}/widgets/LiveCQViewWindow.cpp
   ${CMAKE_SOURCE_DIR}/Network/LiveCQSpots.cpp
   ${CMAKE_SOURCE_DIR}/models/HeardByModel.cpp
-  ${CMAKE_SOURCE_DIR}/qt_helpers.cpp
   )
 target_include_directories (test_livecqview_window PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/widgets ${CMAKE_BINARY_DIR})
-target_link_libraries (test_livecqview_window Qt5::Test Qt5::Network Qt5::Widgets)
+target_link_libraries (test_livecqview_window wsjt_qt Qt5::Test Qt5::Network Qt5::Widgets)
 add_test (NAME test_livecqview_window COMMAND test_livecqview_window)
 set_tests_properties (test_livecqview_window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 

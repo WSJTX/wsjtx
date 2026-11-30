@@ -46,6 +46,14 @@ void HeardByModel::set_only_sender (QString const& call)
   refresh (now_ ? now_ : -1);
 }
 
+void HeardByModel::set_hidden_sender (QString const& call)
+{
+  auto const c = call.trimmed ().toUpper ();
+  if (c == hidden_sender_) return;
+  hidden_sender_ = c;
+  refresh (now_ ? now_ : -1);
+}
+
 void HeardByModel::set_only_wanted (Wanted wanted)
 {
   wanted_ = std::move (wanted);
@@ -57,6 +65,20 @@ void HeardByModel::set_keep_seconds (int n)
   if (n == keep_seconds_) return;
   keep_seconds_ = n;
   refresh (now_ ? now_ : -1);
+}
+
+void HeardByModel::set_latest_per_call (bool on)
+{
+  if (on == latest_per_call_) return;
+  latest_per_call_ = on;
+  refresh (now_ ? now_ : -1);
+}
+
+void HeardByModel::set_header_label (int column, QString const& label)
+{
+  if (column < 0 || column >= ColumnCount) return;
+  header_labels_[column] = label;
+  Q_EMIT headerDataChanged (Qt::Horizontal, column, column);
 }
 
 void HeardByModel::set_max_shown (int n)
@@ -286,6 +308,9 @@ bool HeardByModel::add_report (HeardByReport const& report)
           match->mode = report.mode;
           match->frequency = report.frequency;
           match->snr = report.snr;
+          match->sked = report.sked;
+          match->rx_offset = report.rx_offset;
+          match->dt = report.dt;
         }
       else
         {
@@ -317,6 +342,12 @@ bool HeardByModel::add_report (HeardByReport const& report)
   spot.mode = report.mode;
   spot.frequency = report.frequency;
   spot.snr = report.snr;
+  if (livecq)
+    {
+      spot.sked = report.sked;
+      spot.rx_offset = report.rx_offset;
+      spot.dt = report.dt;
+    }
   spot.sender_grid = sender_grid;
   if (!livecq) set_psk (spot);
   it->spots.append (spot);
@@ -413,8 +444,23 @@ void HeardByModel::refresh (qint64 now_secs)
       if (a.when != b.when) return a.when > b.when;
       if (a.group->sender != b.group->sender) return a.group->sender < b.group->sender;
       if (a.group->receiver != b.group->receiver) return a.group->receiver < b.group->receiver;
-      return a.frequency < b.frequency;
+      if (a.frequency != b.frequency) return a.frequency < b.frequency;
+      return a.group->mode < b.group->mode;
     };
+  if (latest_per_call_)
+    {
+      QHash<QString, std::size_t> newest;
+      for (std::size_t i = 0; i < candidates.size (); ++i)
+        {
+          auto it = newest.find (candidates[i].group->sender);
+          if (it == newest.end ()) newest.insert (candidates[i].group->sender, i);
+          else if (newest_first (candidates[i], candidates[it.value ()])) it.value () = i;
+        }
+      std::vector<Candidate> latest;
+      latest.reserve (newest.size ());
+      for (auto i : qAsConst (newest)) latest.push_back (candidates[i]);
+      candidates.swap (latest);
+    }
   auto const wanted_rows = std::min<std::size_t> (candidates.size (), max_shown_);
   // only the newest are listed: no need to order the rest
   std::partial_sort (candidates.begin (), candidates.begin () + wanted_rows, candidates.end (), newest_first);
@@ -429,6 +475,9 @@ void HeardByModel::refresh (qint64 now_secs)
       shown.mode = s.mode;
       shown.frequency = s.frequency;
       shown.snr = s.snr;
+      shown.sked = s.sked;
+      shown.rx_offset = s.rx_offset;
+      shown.dt = s.dt;
       shown.sender_grid = s.sender_grid.isEmpty () ? r.sender_grid : s.sender_grid;
       shown.source = s.livecq_when ? HeardByReport::Source::LiveCq : HeardByReport::Source::PskReporter;
       if (!want_livecq_ && s.psk_when)
@@ -437,6 +486,9 @@ void HeardByModel::refresh (qint64 now_secs)
           shown.mode = s.psk_mode;
           shown.frequency = s.psk_frequency;
           shown.snr = s.psk_snr;
+          shown.sked.clear ();                    // LiveCQ's values are not this source's
+          shown.rx_offset.clear ();
+          shown.dt.clear ();
           shown.source = HeardByReport::Source::PskReporter;
         }
       else if (!want_psk_ && s.livecq_when)
@@ -471,6 +523,7 @@ bool HeardByModel::row_listed (Row const& r) const
 {
   // a report with no sender (the feed's "sc" missing) is taken as ours
   if (!only_sender_.isEmpty () && !r.sender.isEmpty () && r.sender != only_sender_) return false;
+  if (!hidden_sender_.isEmpty () && r.sender == hidden_sender_) return false;
   if (!mode_filter_.isEmpty () && base_mode (r.mode) != mode_filter_) return false;
   return band_filter_.isEmpty () || band_filter_.contains (r.band);
 }
@@ -532,8 +585,13 @@ QVariant HeardByModel::headerData (int section, Qt::Orientation orientation, int
 {
   if (Qt::Horizontal == orientation && Qt::DisplayRole == role)
     {
+      auto const label = header_labels_.constFind (section);
+      if (label != header_labels_.constEnd ()) return *label;
       switch (section)
         {
+        case SkedFreq: return tr ("SkedFreq");
+        case RxFreq: return tr ("RxFreq");
+        case Dt: return tr ("dT");
         case When: return tr ("UTC");
         case Ago: return tr ("Ago");
         case Sender: return tr ("Call");
@@ -560,7 +618,7 @@ QVariant HeardByModel::data (QModelIndex const& index, int role) const
     {
       switch (index.column ())
         {
-        case Ago: case Mhz: case Snr: case Distance: case Bearing:
+        case Ago: case Mhz: case Snr: case Distance: case Bearing: case SkedFreq: case RxFreq: case Dt:
           return int (Qt::AlignRight | Qt::AlignVCenter);
         default: return int (Qt::AlignLeft | Qt::AlignVCenter);
         }
@@ -585,6 +643,9 @@ QVariant HeardByModel::data (QModelIndex const& index, int role) const
     case Snr: return r.snr;
     case Distance: return r.distance < 0 ? QVariant {QString {}} : QVariant {qRound (r.distance)};
     case Bearing: return r.bearing < 0 ? QString {} : tr ("%1°").arg (qRound (r.bearing) % 360);
+    case SkedFreq: return r.sked;
+    case RxFreq: return r.rx_offset;
+    case Dt: return r.dt;
     }
   return {};
 }

@@ -145,6 +145,7 @@
 #include "EmeCabrilloDialog.hpp"
 #include "SunNoiseDialog.hpp"
 #include "SettingsGroup.hpp"
+#include "widgets/WantedDaysControl.hpp"
 #include "HamlibLibraryFiles.hpp"
 #include "Network/Cloudlog.hpp"
 #include "ui_mainwindow.h"
@@ -5342,40 +5343,42 @@ void MainWindow::on_actionLiveCQView_triggered(bool checked)
   }
   if (!m_liveCQViewWindow) {
     auto context = [this] {
-      return LiveCQViewWindow::Context {m_config.my_callsign (), m_config.my_grid (), m_mode, nominalRxBand ()
+      return LiveCQViewWindow::Context {m_config.my_callsign (), m_mode, nominalRxBand ()
                                         , static_cast<quint64> (m_operatingFrequency.rx ())};
     };
     auto band_of = [this] (quint64 frequency) {return m_config.bands ()->find (frequency);};
     m_liveCQViewWindow.reset (new LiveCQViewWindow {m_settings, m_config.decoded_text_font (),
-                                                    context, band_of, distance_to_grid (), bearing_to_grid ()});
+                                                    context, band_of});
     m_liveCQViewWindow->set_user_agent (http_user_agent ().toUtf8 ());
     if (!m_liveCqShare) m_liveCqShare = new LiveCQSpotsShare {this};
     m_liveCQViewWindow->livecq ()->set_share (m_liveCqShare);
-    // Wanted: not worked on the band (log and history files), on the days chosen in Active Stations
-    // (as its Q65 list does; with no band nothing counts as worked)
-    m_liveCQViewWindow->set_wanted ([this, cache = std::make_shared<std::pair<QElapsedTimer, QSet<QDate>>> ()]
-                                    (QString const& call, QString const& band) {
-      // Active Stations' own choice, also before that window has been opened in this run.
-      // Asked once for each sender and band at every rebuild of the list, so the days are read
-      // at most every 2 s.
-      auto & days = cache->second;
-      if (!cache->first.isValid () || cache->first.elapsed () > 2000) {
-        cache->first.start ();
-        days.clear ();
-        if (m_ActiveStationsWidget) {
-          days = m_ActiveStationsWidget->wantedDays ();
-        } else {
-          SettingsGroup group {m_settings, "ActiveStations"};
-          if (m_settings->value ("WantedDays", false).toBool ()) {
-            for (auto const& text : m_settings->value ("WantedDayList").toStringList ()) {
-              auto const day = QDate::fromString (text, Qt::ISODate);
-              if (day.isValid ()) days.insert (day);
-            }
-          }
-        }
-      }
-      return band.isEmpty () || !m_logBook.call_worked_on_band (call, band, days);
+    // Wanted: not worked on the band (log and history files), on the days chosen with the window's
+    // "On days" (with no band nothing counts as worked).  The box and the days are Active Stations'
+    // too: they start as it has them (its saved choice if that window has not been opened in this
+    // run), and a change in either window is made in the other.
+    m_liveCQViewWindow->set_wanted ([this] (QString const& call, QString const& band) {
+      return band.isEmpty () || !m_logBook.call_worked_on_band (call, band, m_liveCQViewWindow->wanted_days ());
     });
+    {
+      auto const shared = m_ActiveStationsWidget
+        ? WantedDaysControl::Choice {m_ActiveStationsWidget->wantedDaysOn (), m_ActiveStationsWidget->chosenDays ()}
+        : WantedDaysControl::load (m_settings, "ActiveStations");
+      m_liveCQViewWindow->set_wanted_days (shared.on, shared.days);
+    }
+    connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::station_clicked, this, &MainWindow::liveCQStationClicked);
+    connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::wanted_days_changed, this,
+             [this] (bool on, QSet<QDate> const& days) {
+      if (m_ActiveStationsWidget) {
+        m_ActiveStationsWidget->setWantedDays (on, days);
+      } else {
+        WantedDaysControl::save (m_settings, "ActiveStations", {on, days});
+      }
+    });
+    if (m_ActiveStationsWidget) {
+      connect (m_ActiveStationsWidget.data (), &ActiveStations::wantedDaysEdited, m_liveCQViewWindow.data (), [this] {
+        m_liveCQViewWindow->set_wanted_days (m_ActiveStationsWidget->wantedDaysOn (), m_ActiveStationsWidget->chosenDays ());
+      });
+    }
     connect (this, &MainWindow::finished, m_liveCQViewWindow.data (), &LiveCQViewWindow::close);
     // the View menu item follows the window, also when it is closed with its own X
     connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::visibility_changed, this, [this] (bool shown) {
@@ -5394,6 +5397,12 @@ void MainWindow::on_actionActiveStations_triggered()
     m_ActiveStationsWidget.reset (new ActiveStations {m_settings, m_config.decoded_text_font ()});
     // Connect signals from Message Averaging window
     connect (this, &MainWindow::finished, m_ActiveStationsWidget.data (), &ActiveStations::close);
+    // LiveCQView shares the "on days" box and the days
+    if (m_liveCQViewWindow) {
+      connect (m_ActiveStationsWidget.data (), &ActiveStations::wantedDaysEdited, m_liveCQViewWindow.data (), [this] {
+        m_liveCQViewWindow->set_wanted_days (m_ActiveStationsWidget->wantedDaysOn (), m_ActiveStationsWidget->chosenDays ());
+      });
+    }
   }
   m_ActiveStationsWidget->showNormal();
   m_ActiveStationsWidget->raise();
@@ -7434,9 +7443,14 @@ void MainWindow::applyQ65StationSelection (Q65StationSelection const& selection)
   m_deCall=selection.call;
   m_deGrid=selection.grid;
   m_txFirst=selection.txFirst;
-  ui->sbTR->setValue (selection.submode.startsWith ("30") ? 30 : 60);
-  auto const submode = QString {"ABCDEF"}.indexOf (selection.submode.right (1));
-  if (submode >= 0) ui->sbSubmode->setValue (submode);
+  if (!selection.submode.isEmpty ()) {              // Q65: with none the period and submode are left alone
+    auto const period = selection.submode.startsWith ("30") ? 30 : 60;
+    // on_sbTR_valueChanged sets the submode's maximum for the period, but only runs when the period changes
+    if (period == ui->sbTR->value ()) ui->sbSubmode->setMaximum (30 == period ? 3 : 4);
+    else ui->sbTR->setValue (period);
+    auto const submode = QString {"ABCDEF"}.indexOf (selection.submode.right (1));
+    if (submode >= 0) ui->sbSubmode->setValue (submode);
+  }
 
   m_bDoubleClicked=true;
   setDXInfo(m_deCall, m_deGrid);
@@ -7481,6 +7495,68 @@ void MainWindow::qmapCallSandP(QMapDecodeRecord const& record, bool doubleClick)
     ui->autoButton->click();
   }
   if(completedClickPolicy.restartTransmission) m_restart=true;
+}
+
+// A click on a station of LiveCQView: as a single click on the QMAP list of Active Stations selects
+// its station (DX call and grid, the sked frequency, for Q65 the submode and period, the Tx period
+// opposite to the station's, Tx1).  It differs from that click in these ways: the mode (Q65 or JT65)
+// is switched when it is another, JT65B and C need the VHF features (JT65 has no period to set), the
+// report already set is kept (the row's dB is the spotter's), and nothing is done while transmitting,
+// when the dial cannot be moved.  A change of mode is refused while the Mode menu is disabled.
+void MainWindow::liveCQStationClicked (LiveCQViewWindow::Selection const& selection)
+{
+  m_specOp = m_config.special_op_id ();
+  if (SpecOp::NONE != m_specOp || !LiveCQ::isValidCallsign (selection.call)) return;
+  auto const plan = LiveCQViewWindow::plan (
+    selection, "Q65" == m_mode ? m_TRperiod : m_settings->value ("TRPeriod_Q65", 30).toInt (), m_config.my_callsign ());
+  if (!plan) return;
+  if (m_transmitting) {
+    showStatusMessage (tr ("Stop transmitting before selecting a station"));
+    return;
+  }
+  if (plan->needs_vhf_features && !m_config.enable_VHF_features ()) {
+    showStatusMessage (tr ("JT65B and JT65C need \"Enable VHF and submode features\" (Settings | General)"));
+    return;
+  }
+  bool const mode_change = m_modeEntries.active () || plan->mode != m_mode;
+  if (mode_change && !ui->menuMode->isEnabled ()) {
+    showStatusMessage (tr ("The mode cannot be changed now (the mode is locked, or JTTY or MMTTY is busy)"));
+    return;
+  }
+  auto const call = selection.call;
+  auto grid = selection.grid;
+  if (grid.isEmpty ()) grid = m_EMECall.value (call).grid4;       // as the QMAP click does
+  // The station: its call and grid, the Tx period, Tx1 and, for Q65, the period and submode, which need
+  // the mode to be set up.  JT65 has no period to set, and its submode is set only with the VHF features
+  // (without them the control is hidden and the submode is A).  Tx is turned off if it was on, as a single
+  // click does: a transmission is never carried over to another station.  The report is the one already
+  // set.
+  auto const select = [this, call, grid, plan = *plan] {
+    bool const jt65 = "JT65" == plan.mode;
+    auto const submode = jt65 ? QString {} : QString {"%1%2"}.arg (plan.period).arg (QChar ('A' + plan.submode));
+    applyQ65StationSelection ({call, grid, submode, QString::number (ui->rptSpinBox->value ()), plan.tx_first});
+    if (jt65 && m_config.enable_VHF_features ()) ui->sbSubmode->setValue (plan.submode);
+    if (ui->autoButton->isChecked ()) ui->autoButton->click ();
+  };
+  // The sked frequency, as the QMAP click requests it.
+  auto const tune = [this, sked_hz = plan->sked_hz] {
+    if (requestNominalFrequencyChange (sked_hz, FrequencyRequestOrigin::User)) setXIT (ui->TxFreqSpinBox->value ());
+  };
+  if (mode_change) {
+    // The dial is left where it is by the mode change, and the sked frequency is requested once the mode
+    // is set up: until then the band's state is judged in the context of the old mode.  Not if another
+    // mode or station was chosen in the meantime.
+    requestModeChange ({plan->mode, ModeEntry::RetunePolicy::Preserve, {}, true, true},
+                       [this, select, tune, mode = plan->mode, call] {
+      select ();
+      QTimer::singleShot (0, this, [this, tune, mode, call] {
+        if (m_mode == mode && m_deCall == call) tune ();
+      });
+    });
+  } else {
+    select ();
+    tune ();
+  }
 }
 
 void MainWindow::activeWorked(QString call, QString band)

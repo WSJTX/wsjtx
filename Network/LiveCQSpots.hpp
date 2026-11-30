@@ -76,6 +76,8 @@ public:
   static QUrl url_for (QUrl const& endpoint, Query const&);
   // The spots in a reply; false (and no spots) if it is not the expected JSON.
   static bool parse (QByteArray const& reply, QList<HeardByReport>& spots);
+  // A sked frequency the feed could have sent: a finite number of MHz from 1 up to (not including) 1e6.
+  static bool usable_sked_mhz (double mhz);
 
   // Ask now; an earlier request still waiting is dropped.  With a share, a question that is
   // already in flight or was answered a moment ago is not sent again.

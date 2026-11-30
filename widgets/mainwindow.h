@@ -815,13 +815,14 @@ private:
   {
     QString call;
     QString grid;
-    QString submode;
+    QString submode;            // "30B", "60D"; empty: the period and submode are left alone
     QString report;
     bool txFirst;
   };
 
   void applyExperimentalFT8Filter(const DecodedText& dt, bool& filtered);
   void applyQ65StationSelection (Q65StationSelection const& selection);
+  void liveCQStationClicked (LiveCQViewWindow::Selection const&);
   void processFoxSignals(const DecodedText& dt);
   void processSFoxVerification(const DecodedText& dt, bool& filtered);
   using WaitReaction = DecodedMessageReaction::ReactionDisposition;

@@ -84,6 +84,7 @@ set (wsjt_qt_CXXSRCS
   logbook/SunNoise.cpp
   widgets/SunNoiseDialog.cpp
   widgets/DaysCalendar.cpp
+  widgets/WantedDaysControl.cpp
   widgets/EmeCabrilloDialog.cpp
   MultiSettings.cpp
   validators/MaidenheadLocatorValidator.cpp

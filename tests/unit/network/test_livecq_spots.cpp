@@ -15,7 +15,7 @@ namespace
     "[{\"skedfreq\":\"144.120\",\"rxfreq\":478,\"rpol\":\"14\",\"dt\":\"0.3\",\"dB\":-13,\"msgtype\":\"CQ\","
     "\"callsign\":\"ve3wy\",\"grid\":\"FN04\",\"mode\":\"Q65-60B\",\"utcdatetime\":\"2026-11-23 14:04:00\","
     "\"spotter\":\"W9IP\",\"spottergrid\":\"FN12XX\",\"txpol\":\"--\",\"apptype\":\"QMAP\",\"band\":144},"
-    "{\"skedfreq\":\"1296.-40\",\"rxfreq\":0,\"dB\":\"-20\",\"callsign\":\"K1ABC\",\"grid\":\"FN42\",\"mode\":\"JT65B\","
+    "{\"skedfreq\":\"1295.960\",\"rxfreq\":0,\"dB\":\"-20\",\"callsign\":\"K1ABC\",\"grid\":\"FN42\",\"mode\":\"JT65B\","
     "\"utcdatetime\":\"2026-11-23 14:03:00\",\"spotter\":\"DK3RW\",\"spottergrid\":\"JO40\",\"band\":1290},"
     "{\"skedfreq\":\"0.01\",\"rxfreq\":0,\"dB\":0,\"callsign\":\"K9XX\",\"mode\":\"JT65B\","
     "\"utcdatetime\":\"2026-11-23 14:00:00\",\"spotter\":\"W9IP\",\"band\":0},"
@@ -80,23 +80,67 @@ private Q_SLOTS:
     auto const expected = QDateTime {QDate {2026, 11, 23}, QTime {14, 4, 0}, Qt::UTC}.toSecsSinceEpoch ();
     QCOMPARE (a.when, expected);
     QCOMPARE (a.frequency, quint64 {144120478});
+    QCOMPARE (a.sked, QString {"144.120"});                         // LiveCQ's own values, as given
+    QCOMPARE (a.rx_offset, QString {"478"});
+    QCOMPARE (a.dt, QString {"0.3"});
+    QCOMPARE (spots.at (1).sked, QString {"1295.960"});
+    QCOMPARE (spots.at (1).dt, QString {});                         // none given
     QVERIFY (HeardByReport::Source::LiveCq == a.source);
     QVERIFY (a.id != 0);
-    // QMAP's "1296.-40" is 1296 MHz with a signed offset of -40 kHz
     QCOMPARE (spots.at (1).frequency, quint64 {1295960000});
-    // the audio offset is added to it, and a sked frequency that is not a number falls back to the band
+    // the audio offset is added to it, and a row whose sked frequency is not a usable number is dropped
     QList<HeardByReport> more;
     QVERIFY (LiveCQSpots::parse (
-      "[{\"skedfreq\":\"1296.-40\",\"rxfreq\":1500,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "[{\"skedfreq\":\"1295.960\",\"rxfreq\":1500,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
       "\"utcdatetime\":\"2026-11-23 14:03:00\",\"spotter\":\"DK3RW\",\"band\":1290},"
-      "{\"skedfreq\":\"1296.0-5\",\"rxfreq\":0,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "{\"skedfreq\":\"1295.995\",\"rxfreq\":0,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
       "\"utcdatetime\":\"2026-11-23 14:05:00\",\"spotter\":\"DK3RW\",\"band\":1290},"
       "{\"skedfreq\":\"x\",\"rxfreq\":0,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
       "\"utcdatetime\":\"2026-11-23 14:04:00\",\"spotter\":\"DK3RW\",\"band\":1290}]", more));
-    QCOMPARE (more.size (), 3);
+    QCOMPARE (more.size (), 2);
     QCOMPARE (more.at (0).frequency, quint64 {1295961500});
-    QCOMPARE (more.at (1).frequency, quint64 {1295995000});         // QMAP pads a one-digit offset to "0-5"
-    QCOMPARE (more.at (2).frequency, quint64 {1290000000});
+    QCOMPARE (more.at (1).frequency, quint64 {1295995000});
+    // a sked or an offset the feed could not have sent: the row is dropped, with no frequency guessed
+    QList<HeardByReport> odd;
+    QVERIFY (LiveCQSpots::parse (
+      "[{\"skedfreq\":\"inf\",\"rxfreq\":0,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "\"utcdatetime\":\"2026-11-23 14:03:00\",\"spotter\":\"DK3RW\",\"band\":1290},"
+      "{\"skedfreq\":\"nan\",\"rxfreq\":0,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "\"utcdatetime\":\"2026-11-23 14:04:00\",\"spotter\":\"DK3RW\",\"band\":1290},"
+      "{\"skedfreq\":\"1e300\",\"rxfreq\":0,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "\"utcdatetime\":\"2026-11-23 14:05:00\",\"spotter\":\"DK3RW\",\"band\":1290},"
+      "{\"skedfreq\":\"1296.070\",\"rxfreq\":1e300,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "\"utcdatetime\":\"2026-11-23 14:06:00\",\"spotter\":\"DK3RW\",\"band\":1290},"
+      "{\"skedfreq\":\"1296.070\",\"rxfreq\":\"nan\",\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "\"utcdatetime\":\"2026-11-23 14:07:00\",\"spotter\":\"DK3RW\",\"band\":1290},"
+      "{\"skedfreq\":\"1e300\",\"rxfreq\":0,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+      "\"utcdatetime\":\"2026-11-23 14:08:00\",\"spotter\":\"DK3RW\",\"band\":1e300}]", odd));
+    QCOMPARE (odd.size (), 0);
+    // what is usable: 6 m and the bounds of the sked frequency and of the audio offset, and a dB that is a number
+    auto const row = [] (QString const& sked, QString const& audio, QString const& db) {
+      return QString {"{\"skedfreq\":\"%1\",\"rxfreq\":%2,\"dB\":%3,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
+                      "\"utcdatetime\":\"2026-11-23 14:03:00\",\"spotter\":\"DK3RW\",\"band\":50}"}.arg (sked, audio, db);
+    };
+    auto const frequencies = [&row] (QStringList const& rows) {
+      QList<HeardByReport> got;
+      [&] {QVERIFY (LiveCQSpots::parse (("[" + rows.join (',') + "]").toLatin1 (), got));} ();
+      QList<quint64> result;
+      for (auto const& r : got) result << r.frequency;
+      return result;
+    };
+    QCOMPARE (frequencies ({row ("50.313", "0", "-10")}), (QList<quint64> {50313000}));       // 6 m
+    QCOMPARE (frequencies ({row ("1", "0", "0")}), (QList<quint64> {1000000}));
+    QCOMPARE (frequencies ({row ("0.999", "0", "0"), row ("1000000", "0", "0")}), (QList<quint64> {}));
+    QCOMPARE (frequencies ({row ("999999.9", "0", "0")}), (QList<quint64> {999999900000}));
+    QCOMPARE (frequencies ({row ("144.120", "1000000", "0"), row ("144.120", "-1000000", "0")}),
+              (QList<quint64> {145120000, 143120000}));
+    QCOMPARE (frequencies ({row ("144.120", "1000001", "0"), row ("144.120", "-1000001", "0"),
+                            row ("144.120", "-1e300", "0")}), (QList<quint64> {}));
+    QCOMPARE (frequencies ({row ("144.120", "0", "1000000"), row ("144.120", "0", "-1000000")}),
+              (QList<quint64> {144120000, 144120000}));
+    QCOMPARE (frequencies ({row ("144.120", "0", "1000001"), row ("144.120", "0", "-1000001")}), (QList<quint64> {}));
+    QCOMPARE (frequencies ({row ("144.120", "0", "\"nan\""), row ("144.120", "0", "1e300"),
+                            row ("144.120", "0", "-1e300")}), (QList<quint64> {}));
     QCOMPARE (spots.at (1).snr, -20);              // dB as a string
     QVERIFY (a.id != spots.at (1).id);
     QVERIFY (!LiveCQSpots::parse ("<html>", spots));

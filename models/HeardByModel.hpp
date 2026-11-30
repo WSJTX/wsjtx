@@ -12,7 +12,8 @@
 #include "Network/HeardByReport.hpp"
 
 //
-// HeardByModel - spots: one row for every spot, newest first.  The reports
+// HeardByModel - spots: one row for every spot (or every sender's newest, see
+// set_latest_per_call), newest first.  The reports
 // come from PSK Reporter and from LiveCQ; the same spot from both is one
 // spot.  Spots are kept per sender, receiver, band and mode (the group),
 // and a group's grid and distances are those of its newest spot with a grid.
@@ -27,7 +28,9 @@ class HeardByModel final
   Q_OBJECT
 
 public:
-  enum Column {When, Ago, Sender, SenderGrid, Receiver, Locator, Snr, Distance, Band, Mhz, Mode, Bearing, Origin, ColumnCount};
+  // SkedFreq, RxFreq and Dt are LiveCQ's own values, as its feed gives them
+  enum Column {When, Ago, Sender, SenderGrid, Receiver, Locator, Snr, Distance, Band, Mhz, Mode, Bearing, Origin,
+               SkedFreq, RxFreq, Dt, ColumnCount};
 
   // One spot.  Each source's time for it is kept (0 if that source has not reported
   // it), to tell the same spot from two spots of one.  mode, frequency and snr are
@@ -44,6 +47,9 @@ public:
     QString psk_mode;
     quint64 psk_frequency {0};
     int psk_snr {0};
+    QString sked;               // LiveCQ's skedfreq, rxfreq and dt
+    QString rx_offset;
+    QString dt;
     bool cleared {false};       // cleared by clear_through_newest (): not listed; a report of the other source that is not
                                 // dated within the cutoff joins it
     bool before_clear {false};  // held when clear_through_newest () was last called
@@ -62,6 +68,9 @@ public:
     QString mode;
     quint64 frequency {0};
     int snr {0};
+    QString sked;               // LiveCQ's values, set on the rows listed only
+    QString rx_offset;
+    QString dt;
     qint64 when {0};            // epoch seconds
     double distance {-1};       // km to the other station, < 0 unknown
     double bearing {-1};        // true bearing from us, degrees 0-359, < 0 unknown
@@ -99,6 +108,8 @@ public:
   void set_my_call (QString const&);
   // Show only the spots of this sender (empty = all); reports with no sender are kept too.
   void set_only_sender (QString const&);
+  // Hide the spots of this sender (empty = none); reports with no sender are kept.
+  void set_hidden_sender (QString const&);
   // With a predicate, show only the calls it says are wanted.
   void set_only_wanted (Wanted);
   // Show only the spots that these sources have reported.
@@ -107,6 +118,13 @@ public:
   void set_max_shown (int);
   // how long spots are kept (seconds, default keep_seconds)
   void set_keep_seconds (int);
+  // List only the newest spot of each transmitting station (the sender), whatever its band, mode
+  // or receiver.  Of spots of a sender dated alike (one transmission heard by several stations,
+  // which LiveCQ dates at the start of its slot) the one listed is that of the receiver whose
+  // call comes first alphabetically.
+  void set_latest_per_call (bool);
+  // A column's title in place of the usual one.
+  void set_header_label (int column, QString const&);
 
   void set_band_of (BandOf);
   void set_distance_to (DistanceTo);
@@ -190,7 +208,10 @@ private:
   QString my_call_;
   int max_shown_ {max_shown};
   int keep_seconds_ {keep_seconds};
+  bool latest_per_call_ {false};
+  QHash<int, QString> header_labels_;
   QString only_sender_;
+  QString hidden_sender_;
   bool want_psk_ {true};
   bool want_livecq_ {true};
   Wanted wanted_;
