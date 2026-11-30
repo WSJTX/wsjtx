@@ -78,9 +78,6 @@ def dependency_key_inputs(path):
     chunks = re.split(r"(?m)^(?=\s+- [A-Za-z_-]+:(?: |$))", text)
     by_id = {}
     for chunk in chunks:
-        # The macOS cache warmer calls build-macos.yml with its Qt 5 default.
-        if re.search(r"^\s+if: inputs\.qt_major == '6'\s*$", chunk, re.MULTILINE):
-            continue
         step_id = re.search(r"^\s+(?:- )?id: ([A-Za-z0-9_-]+)\s*$", chunk, re.MULTILINE)
         if step_id:
             by_id[step_id[1]] = chunk
@@ -112,6 +109,8 @@ def dependency_key_inputs(path):
     for script in [item for item in inputs if item.endswith(".sh")]:
         for names in re.findall(r"for script in ([^;]+); do", (ROOT / script).read_text()):
             inputs.update(f".github/scripts/{name}" for name in names.split())
+    if ".github/scripts/macos-qt6-cache-key.sh" in inputs:
+        inputs.add(".github/patches/qt6/qt6.8.5-apple-clang-qyield.patch")
     return inputs
 
 
@@ -190,13 +189,14 @@ class WarmerTriggerPolicyTests(unittest.TestCase):
             ".github/scripts/build-qt-linux.sh",                    # Jammy image fingerprint
             ".github/scripts/macos-qt-cache-key.sh",                # step output is the Qt key
             ".github/scripts/build-qt-macos.sh",                    # hashed by the Qt key script
+            ".github/scripts/macos-qt6-cache-key.sh",                # Qt 6 release cache
+            ".github/scripts/qt6-security-patches.tsv",              # hashed by both Qt 6 SDK keys
             ".github/actions/warm-macos-deps/action.yml",           # holds dependency keys
             ".github/actions/build-windows-deps/action.yml",        # holds dependency keys
         ):
             with self.subTest(path=path):
                 self.assertIn(path, self.inputs)
         for path in (".github/scripts/select-ccache-key-suffix.sh", ".github/workflows/build-macos.yml",
-                     ".github/scripts/macos-qt6-cache-key.sh",
                      "CMakeLists.txt", ".github/scripts/build-linux-armhf-cross.sh"):
             with self.subTest(path=path):
                 self.assertNotIn(path, self.inputs)

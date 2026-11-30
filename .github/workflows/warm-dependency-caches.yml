@@ -55,6 +55,13 @@ on:
       - ".github/scripts/build-*-macos.sh"
       - ".github/scripts/build-*-windows.sh"
       - ".github/scripts/macos-qt-cache-key.sh"
+      - ".github/scripts/build-qt6.sh"
+      - ".github/scripts/qt6-source-modules.tsv"
+      - ".github/scripts/apply-qt6-security-patches.sh"
+      - ".github/scripts/qt6-security-patches.tsv"
+      - ".github/scripts/package-qt6-release-source.py"
+      - ".github/scripts/macos-qt6-cache-key.sh"
+      - ".github/patches/qt6/**"
   schedule:
     - cron: "23 10 * * 1"
     - cron: "17 9 1 * *"
@@ -240,7 +247,12 @@ jobs:
                   .github/actions/build-windows-deps/*|.github/scripts/build-boost-windows.sh|.github/scripts/build-hamlib-windows.sh|.github/scripts/install-fftw-windows.sh|.github/patches/hamlib-funcube-windows-hid.patch|.github/patches/hamlib-windows-precise-time.patch|.github/scripts/tests/test_hamlib_funcube_patch.py|.github/scripts/tests/test_hamlib_precise_time.c)
                     windows=true
                     ;;
-                  .github/actions/warm-macos-deps/*|.github/scripts/build-*-macos.sh|.github/scripts/macos-qt-cache-key.sh)
+                  .github/scripts/build-qt6.sh|.github/scripts/qt6-source-modules.tsv|.github/scripts/apply-qt6-security-patches.sh|.github/scripts/qt6-security-patches.tsv|.github/scripts/package-qt6-release-source.py)
+                    windows=true
+                    macos_arm64=true
+                    macos_x86_64=true
+                    ;;
+                  .github/actions/warm-macos-deps/*|.github/scripts/build-*-macos.sh|.github/scripts/macos-qt-cache-key.sh|.github/scripts/macos-qt6-cache-key.sh|.github/patches/qt6/qt6.8.5-apple-clang-qyield.patch)
                     macos_arm64=true
                     macos_x86_64=true
                     ;;

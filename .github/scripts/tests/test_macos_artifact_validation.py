@@ -139,6 +139,7 @@ esac
             ("5", "arm64", "macos-15", "11.0", 0),
             ("5", "x86_64", "macos-15-intel", "10.13", 0),
             ("6", "arm64", "macos-15", "12.0", 0),
+            ("6", "x86_64", "macos-15-intel", "12.0", 0),
             ("6", "arm64", "macos-15", "11.0", 1),
             ("6", "x86_64", "macos-15-intel", "10.13", 1),
             ("7", "arm64", "macos-15", "12.0", 1),
@@ -151,13 +152,12 @@ esac
                              DEPLOYMENT_TARGET=target), capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
-    def test_qt6_distribution_signing_is_rejected(self):
-        for major, mode, expected in (("5", "distribution", 0),
-                                      ("6", "validation", 0), ("6", "distribution", 1)):
-            with self.subTest(major=major, mode=mode):
+    def test_distribution_and_validation_signing_modes_are_accepted(self):
+        for mode, expected in (("distribution", 0), ("validation", 0), ("unknown", 1)):
+            with self.subTest(mode=mode):
                 result = subprocess.run(
                     ["bash", "-c", self.workflow_step("Validate signing policy")],
-                    env=dict(self.env, QT_MAJOR=major, SIGNING_MODE=mode),
+                    env=dict(self.env, SIGNING_MODE=mode),
                     capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 

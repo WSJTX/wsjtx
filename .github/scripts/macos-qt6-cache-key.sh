@@ -26,20 +26,20 @@ done
 case "$arch:$runner:$deployment_target" in
   arm64:macos-15:12.0|x86_64:macos-15-intel:12.0) ;;
   *)
-    echo "Controlled Qt 6 validation requires arm64:macos-15:12.0 or x86_64:macos-15-intel:12.0" >&2
+    echo "Controlled Qt 6 requires arm64:macos-15:12.0 or x86_64:macos-15-intel:12.0" >&2
     exit 2
     ;;
 esac
 recipe_hash="$(
   {
-    for input in build-qt6.sh qt6-source-modules.tsv macos-qt6-cache-key.sh; do
-      printf '%s  %s\n' "$(macos_qt_sha256_file "$script_dir/$input")" "$input"
+    for script in build-qt6.sh qt6-source-modules.tsv macos-qt6-cache-key.sh apply-qt6-security-patches.sh qt6-security-patches.tsv package-qt6-release-source.py; do
+      printf '%s  %s\n' "$(macos_qt_sha256_file "$script_dir/$script")" "$script"
     done
     if [ "$arch" = arm64 ]; then
       input=qt6.8.5-apple-clang-qyield.patch
       printf '%s  %s\n' "$(macos_qt_sha256_file "$script_dir/../patches/qt6/$input")" "$input"
     fi
-    printf 'controlled_macos=1\n'
+    printf 'controlled_macos=1\nrelease_security_fixes=1\n'
     xcodebuild -version
     xcrun --sdk macosx --show-sdk-version
     xcrun clang --version

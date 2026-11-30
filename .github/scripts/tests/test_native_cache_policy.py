@@ -22,7 +22,9 @@ class NativeCachePolicyTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             for name in ("macos-qt6-cache-key.sh", "macos-qt-cache-key.sh",
-                         "build-qt6.sh", "qt6-source-modules.tsv"):
+                         "build-qt6.sh", "qt6-source-modules.tsv",
+                         "apply-qt6-security-patches.sh", "qt6-security-patches.tsv",
+                         "package-qt6-release-source.py"):
                 shutil.copy2(ROOT / ".github/scripts" / name, scripts / name)
             patch_path = root / "patches/qt6/qt6.8.5-apple-clang-qyield.patch"
             patch_path.parent.mkdir(parents=True)
@@ -209,11 +211,6 @@ class NativeCachePolicyTests(unittest.TestCase):
 
         self.assertEqual(set(caches(action)[1]),
                          {f"{name}-cache" for name in ("qt", "libusb", "portaudio", "fftw", "boost", "hamlib")})
-        warmer = (ROOT / ".github/workflows/warm-dependency-caches.yml").read_text()
-        self.assertRegex(build.split("  workflow_call:", 1)[1],
-                         r"qt_major:\n(?:[ ]{8,}[^\n]*\n)*? {8}default: ['\"]5['\"]")
-        self.assertNotRegex(warmer, r"(?m)^\s+qt_major:")
-        build = build.replace("inputs.qt_major == '6' && steps.qt6-key.outputs.key || ", "")
         self.assertEqual(caches(action), caches(build))
 
     def test_boost_caches_track_the_queue_publication_patch(self):

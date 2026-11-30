@@ -84,19 +84,20 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         action = (ROOT / ".github/actions/warm-macos-deps/action.yml").read_text()
         self.assertIn("5:arm64:macos-15:11.0|5:x86_64:macos-15-intel:10.13|"
                       "6:arm64:macos-15:12.0|6:x86_64:macos-15-intel:12.0)", build)
-        self.assertIn("arm64:macos-15:11.0|x86_64:macos-15-intel:10.13)", action)
+        self.assertIn("6:arm64:macos-15:12.0|6:x86_64:macos-15-intel:12.0)", action)
         for text in (build, action):
             self.assertIn("if: inputs.arch == 'x86_64'", text)
             self.assertIn(".github/scripts/install-xpack-gfortran-macos.sh", text)
             self.assertIn('if [ "${{ inputs.arch }}" = "x86_64" ]; then', text)
             self.assertIn("steps.controlled-intel-fc.outputs.runtime_archives", text)
 
-    def test_qt6_validation_does_not_upload_release_cli_families(self):
+    def test_qt6_builds_use_the_release_artifact_names_and_cli_uploads(self):
         build = (ROOT / ".github/workflows/build-macos.yml").read_text()
+        self.assertNotIn("QT_ARTIFACT_SUFFIX", build)
         for name in ("Upload individual binaries", "Upload release tarballs"):
             with self.subTest(step=name):
-                step = build.split("      - name: " + name + "\n", 1)[1].split("\n      - name:", 1)[0]
-                self.assertIn("if: inputs.qt_major != '6'", step)
+                self.assertNotIn("if:", step(build, name))
+        self.assertIn("if: inputs.signing_mode == 'distribution'", job(build, "sign_distribution"))
 
     def test_intel_cache_jobs_outputs_and_summary_are_connected(self):
         warm = (ROOT / ".github/workflows/warm-dependency-caches.yml").read_text()
