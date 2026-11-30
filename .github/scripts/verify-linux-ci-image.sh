@@ -118,6 +118,16 @@ case "$expected_flavor" in
         [[ "$(cmake --version | awk 'NR == 1 {print $3}')" == 3.22.* ]]
       fi
     fi
+    if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
+      qt6_prefix="$image_prefix/qt6"
+      require_equal qt6_version 6.8.5 "${qt6_version:-}"
+      require_sha256 qt6_core_sha256 "${qt6_core_sha256:-}"
+      require_equal qt6_version "$qt6_version" "$("$qt6_prefix/bin/qtpaths" --qt-version)"
+      require_equal qt6_core_sha256 "$qt6_core_sha256" "$(sha256sum "$qt6_prefix/lib/libQt6Core.so.6" | awk '{print $1}')"
+      test -f "$qt6_prefix/lib/cmake/Qt6Multimedia/Qt6MultimediaConfig.cmake"
+      test -f "$qt6_prefix/plugins/platforms/libqxcb.so"
+      test -f "$qt6_prefix/plugins/sqldrivers/libqsqlite.so"
+    fi
     hamlib_prefix=$image_prefix/hamlib
     ;;
   tsan)
@@ -244,7 +254,8 @@ if [ "${WSJTX_CI_IMAGE_SKIP_RUNTIME_CHECKS:-false}" != true ]; then
 cmake_minimum_required(VERSION 3.16)
 project(wsjt_ci_image_smoke LANGUAGES CXX)
 
-find_package(Qt5 REQUIRED COMPONENTS Core)
+set(qt_package "Qt${WSJTX_BUILD_QT_MAJOR}")
+find_package(${qt_package} REQUIRED COMPONENTS Core)
 find_package(Boost REQUIRED COMPONENTS log_setup log)
 find_package(PkgConfig REQUIRED)
 set(PKG_CONFIG_USE_STATIC_LIBS TRUE)
@@ -252,7 +263,7 @@ pkg_check_modules(HAMLIB REQUIRED IMPORTED_TARGET hamlib)
 
 add_executable(wsjt_ci_image_smoke main.cpp)
 target_include_directories(wsjt_ci_image_smoke PRIVATE "${WSJTX_HAMLIB_PREFIX}/include")
-target_link_libraries(wsjt_ci_image_smoke PRIVATE Qt5::Core Boost::log_setup Boost::log PkgConfig::HAMLIB)
+target_link_libraries(wsjt_ci_image_smoke PRIVATE ${qt_package}::Core Boost::log_setup Boost::log PkgConfig::HAMLIB)
 EOF
   cat > "$smoke_dir/main.cpp" <<'EOF'
 #include <iostream>
@@ -273,6 +284,7 @@ EOF
     -S "$smoke_dir"
     -B "$smoke_dir/build"
     -DCMAKE_BUILD_TYPE=Release
+    "-DWSJTX_BUILD_QT_MAJOR=${WSJTX_BUILD_QT_MAJOR:-5}"
     "-DCMAKE_CXX_COMPILER=${CXX:-g++}"
     "-DWSJTX_HAMLIB_PREFIX=$hamlib_prefix"
   )
@@ -302,7 +314,9 @@ EOF
       -DBoost_NO_BOOST_CMAKE=OFF
     )
   fi
-  if [ "$profile" = normal-jammy ]; then
+  if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
+    cmake_args+=("-DCMAKE_PREFIX_PATH=$qt6_prefix;$hamlib_prefix")
+  elif [ "$profile" = normal-jammy ]; then
     cmake_args+=("-DCMAKE_PREFIX_PATH=$image_prefix/qt;$hamlib_prefix")
   fi
   export PKG_CONFIG_PATH="$hamlib_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -334,8 +348,12 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
     printf 'fftw_version=%s\n' "$FFTW_VERSION"
     printf 'fftw_prefix=%s\n' "$image_prefix/fftw"
     if [ "$expected_flavor" = normal ]; then
-      if [ "$profile" = normal-jammy ]; then
+      if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
+        printf 'qt_prefix=%s\n' "$qt6_prefix"
+      elif [ "$profile" = normal-jammy ]; then
         printf 'qt_prefix=%s\n' "$image_prefix/qt"
+      fi
+      if [ "$profile" = normal-jammy ]; then
         printf 'glibc_ceiling=2.35\n'
       fi
       printf 'hamlib_prefix=%s\n' "$hamlib_prefix"

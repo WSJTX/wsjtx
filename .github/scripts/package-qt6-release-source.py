@@ -24,6 +24,7 @@ RECIPES = (
     ".github/scripts/package-qt6-release-source.py",
     ".github/actions/build-windows-deps/qt6-toolchain.cmake",
     ".github/scripts/run-apt-get.sh",
+    ".github/scripts/build-qt6-linux-armhf.sh",
     ".github/scripts/armhf-ci-image-config.sh",
     ".github/scripts/armhf-toolchain-config.sh",
     ".github/cmake/armhf-toolchain.cmake",
@@ -35,6 +36,7 @@ RECIPES = (
     ".github/images/linux-ci/Dockerfile.bookworm",
     ".github/images/linux-ci/Dockerfile.jammy",
     ".github/images/linux-ci/install-packages.sh",
+    ".github/images/linux-ci/qt6-sdk-packages.sh",
 )
 RECEIPTS = ("qt6-source-modules.tsv", "qt6-built-modules.tsv", "qt6-applied-patches.tsv")
 RECIPE_KEYS = {
@@ -253,6 +255,8 @@ def write_source(version, output, archives, download):
             "--controlled-macos --deployment-target 12.0. Linux desktop builds use\n"
             "--pulse-device-fixes. Windows builds use an MSYS2 UCRT64 shell with\n"
             "CMAKE_TOOLCHAIN_FILE=.github/actions/build-windows-deps/qt6-toolchain.cmake.\n"
+            "The Linux ARMHF cross-build uses build-qt6-linux-armhf.sh and the matching\n"
+            "Dockerfile.armhf-cross recipe. Use build inputs for your package's architecture.\n"
             "Match your package's qt6-build-inputs.json and qt6-applied-patches.tsv.\n"
             "To build WSJT-X against your Qt build, unpack the separate WSJT-X source\n"
             "archive from the same release. Configure CMake with -DWSJTX_QT_MAJOR=6 and\n"

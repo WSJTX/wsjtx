@@ -13,6 +13,9 @@ on:
           - macos-arm64-windows-x64
           - linux-x64
           - linux-arm64
+          - linux-armhf-bookworm
+          - linux-armhf-trixie
+          - linux-all
           - macos-x64
           - all
         default: macos-arm64
@@ -62,6 +65,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - id: linux-image
         name: Resolve Linux CI image generation
+        if: inputs.mode == 'linux-smoke-first' || startsWith(inputs.targets, 'linux-') || inputs.targets == 'all'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REQUESTED_TAG: ${{ inputs.image_tag }}
@@ -91,7 +95,7 @@ jobs:
               ("x86_64", "linux-x64", "ubuntu-24.04"),
               ("aarch64", "linux-arm64", "ubuntu-24.04-arm"),
           ):
-              if targets not in (target, "all") and not (arch == "x86_64" and os.environ["MODE"] == "linux-smoke-first"):
+              if targets not in (target, "linux-all", "all") and not (arch == "x86_64" and os.environ["MODE"] == "linux-smoke-first"):
                   continue
               images = [("ubuntu", "24.04", "deb"), ("ubuntu", "26.10", "deb"), ("fedora", "44", "rpm")]
               if arch == "x86_64":
@@ -161,6 +165,7 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       hamlib_branch: "4.7.2"
       arch: "x86_64"
+      qt_major: "6"
       image_tag: ${{ needs.prepare.outputs.linux_image_tag }}
       save_ccache: ${{ github.ref == 'refs/heads/develop' }}
       recache: ${{ inputs.recache }}
@@ -169,12 +174,13 @@ jobs:
     needs: [prepare]
     if: >-
       inputs.mode != 'linux-smoke-first' &&
-      (inputs.targets == 'linux-x64' || inputs.targets == 'all')
+      (inputs.targets == 'linux-x64' || inputs.targets == 'linux-all' || inputs.targets == 'all')
     uses: ./.github/workflows/build-linux.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
       hamlib_branch: "4.7.2"
       arch: "x86_64"
+      qt_major: "6"
       image_tag: ${{ needs.prepare.outputs.linux_image_tag }}
       save_ccache: ${{ github.ref == 'refs/heads/develop' }}
       recache: ${{ inputs.recache }}
@@ -186,12 +192,36 @@ jobs:
       !cancelled() &&
       needs.prepare.result == 'success' &&
       (needs.linux-smoke-x64.result == 'success' || needs.linux-smoke-x64.result == 'skipped') &&
-      (inputs.targets == 'linux-arm64' || inputs.targets == 'all')
+      (inputs.targets == 'linux-arm64' || inputs.targets == 'linux-all' || inputs.targets == 'all')
     uses: ./.github/workflows/build-linux.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
       hamlib_branch: "4.7.2"
       arch: "aarch64"
+      qt_major: "6"
+      image_tag: ${{ needs.prepare.outputs.linux_image_tag }}
+      save_ccache: ${{ github.ref == 'refs/heads/develop' }}
+      recache: ${{ inputs.recache }}
+
+  linux-armhf:
+    needs: [prepare, linux-smoke-x64]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.prepare.result == 'success' &&
+      (needs.linux-smoke-x64.result == 'success' || needs.linux-smoke-x64.result == 'skipped') &&
+      (inputs.targets == 'linux-armhf-bookworm' || inputs.targets == 'linux-armhf-trixie' || inputs.targets == 'linux-all' || inputs.targets == 'all')
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ${{ fromJSON(inputs.targets == 'linux-armhf-bookworm' && '["bookworm"]' || inputs.targets == 'linux-armhf-trixie' && '["trixie"]' || '["bookworm","trixie"]') }}
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      hamlib_branch: "4.7.2"
+      arch: armhf
+      qt_major: "6"
+      armhf_distro: ${{ matrix.distro }}
       image_tag: ${{ needs.prepare.outputs.linux_image_tag }}
       save_ccache: ${{ github.ref == 'refs/heads/develop' }}
       recache: ${{ inputs.recache }}

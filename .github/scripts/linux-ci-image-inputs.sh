@@ -4,6 +4,7 @@
 linux_ci_image_inputs() {
   local profile=$1
   local common=(
+    .github/images/linux-ci/qt6-sdk-packages.sh
     .github/images/linux-ci/install-packages.sh
     .github/images/linux-ci/write-manifest.sh
     .github/scripts/linux-ci-image-fingerprint.sh
@@ -23,6 +24,16 @@ linux_ci_image_inputs() {
     .github/scripts/verify-linux-ci-image.sh
   )
 
+  local qt6_source=(
+    .github/scripts/build-qt6.sh
+    .github/scripts/qt6-source-modules.tsv
+    .github/scripts/apply-qt6-security-patches.sh
+    .github/scripts/qt6-security-patches.tsv
+    .github/scripts/package-qt6-release-source.py
+  )
+  while IFS= read -r path; do
+    qt6_source+=("$path")
+  done < <(printf '%s\n' .github/patches/qt6/*.patch .github/patches/qt6/security/*.patch | LC_ALL=C sort)
   case "$profile" in
     normal-noble)
       printf '%s\n' \
@@ -33,6 +44,7 @@ linux_ci_image_inputs() {
     normal-jammy)
       printf '%s\n' \
         "${common[@]}" \
+        "${qt6_source[@]}" \
         .github/images/linux-ci/Dockerfile.jammy \
         .github/scripts/qt5-source-config.sh \
         .github/scripts/build-qt-linux.sh \
@@ -41,6 +53,7 @@ linux_ci_image_inputs() {
     normal-bookworm)
       printf '%s\n' \
         "${common[@]}" \
+        "${qt6_source[@]}" \
         .github/images/linux-ci/Dockerfile.bookworm \
         .github/scripts/build-hamlib-linux.sh
       ;;
@@ -51,6 +64,10 @@ linux_ci_image_inputs() {
         printf '%s\n' .github/images/linux-ci/Dockerfile.armhf-cross-trixie
       fi
       printf '%s\n' \
+        "${qt6_source[@]}" \
+        .github/scripts/build-qt6-linux-armhf.sh \
+        .github/cmake/armhf-toolchain.cmake \
+        .github/images/linux-ci/qt6-sdk-packages.sh \
         .github/images/linux-ci/install-armhf-sysroot.sh \
         .github/scripts/armhf-toolchain-config.sh \
         .github/scripts/armhf-ci-image-config.sh \
@@ -77,6 +94,7 @@ linux_ci_image_inputs() {
     armhf-runtime-bookworm|armhf-runtime-trixie)
       printf '%s\n' \
         .github/images/linux-ci/Dockerfile.armhf-runtime \
+        .github/images/linux-ci/qt6-sdk-packages.sh \
         .github/images/linux-ci/install-armhf-runtime-packages.sh \
         .github/scripts/armhf-toolchain-config.sh \
         .github/scripts/armhf-ci-image-config.sh \

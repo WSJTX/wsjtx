@@ -265,10 +265,29 @@ case "$expected_role" in
     ;;
 esac
 
+if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
+  qt6_prefix="$ARMHF_QT6_PREFIX"
+  if [ "$expected_role" = cross-builder ]; then
+    qt6_prefix="$ARMHF_SYSROOT$qt6_prefix"
+    require_equal host_qt6_version 6.8.5 "$("$ARMHF_QT6_HOST_PREFIX/bin/qtpaths" --qt-version)"
+  else
+    require_equal runtime_qt6_version 6.8.5 "$("$qt6_prefix/bin/qmake" -query QT_VERSION)"
+  fi
+  require_sha256 qt6_core_sha256 "${qt6_core_sha256:-}"
+  require_equal qt6_core_sha256 "$qt6_core_sha256" "$(sha256sum "$qt6_prefix/lib/libQt6Core.so.6" | awk '{print $1}')"
+  for path in lib/libQt6Core.so.6 lib/libQt6Multimedia.so.6 plugins/platforms/libqxcb.so plugins/sqldrivers/libqsqlite.so; do
+    require_armhf_elf "$qt6_prefix/$path"
+    verify_glibc_ceiling "$qt6_prefix/$path"
+  done
+fi
+
 echo "ARMHF CI image: $role ${generation:-unknown} (${toolchain_id:-${cross_toolchain_id:-unknown}})"
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   output_prefix=${WSJTX_CI_OUTPUT_PREFIX:-}
   {
+    if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
+      printf '%sqt6_core_sha256=%s\n' "$output_prefix" "$qt6_core_sha256"
+    fi
     printf '%sgeneration=%s\n' "$output_prefix" "$generation"
     printf '%srecipe_match=%s\n' "$output_prefix" "$recipe_match"
     printf '%sfftw_version=%s\n' "$output_prefix" "$FFTW_VERSION"

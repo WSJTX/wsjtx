@@ -211,6 +211,35 @@ class LinuxArtifactValidationTests(unittest.TestCase):
                 )
                 self.assertNotEqual(result.returncode, 0)
 
+    def test_qt6_artifact_uses_its_own_runtime(self):
+        temporary, root = self.make_application_tree()
+        self.addCleanup(temporary.cleanup)
+        libraries = root / "usr/lib"
+        for library in libraries.glob("libQt5*.so.5"):
+            library.unlink()
+        for module in ("Core", "DBus", "Widgets", "Multimedia"):
+            (libraries / f"libQt6{module}.so.6").touch()
+        (root / "usr/plugins/platforms/libqoffscreen.so").touch()
+        bin_dir = root / "fixture-bin"
+        bin_dir.mkdir()
+        ldd = bin_dir / "ldd"
+        ldd.write_text(
+            '#!/bin/sh\n'
+            'printf "libQt6Core.so.6 => %s (fixture)\\n" "$QT_LIBRARY"\n'
+        )
+        ldd.chmod(0o755)
+        command = 'validate_linux_application_layout "$TREE" appimage'
+        env = dict(TREE=root, PATH=f"{bin_dir}:{os.environ['PATH']}", WSJTX_BUILD_QT_MAJOR=6)
+        bundled = libraries / "libQt6Core.so.6"
+        result = self.run_helper(command, QT_LIBRARY=bundled, **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        system = root / "external/libQt6Core.so.6"
+        system.parent.mkdir()
+        system.touch()
+        result = self.run_helper(command, QT_LIBRARY=system, **env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("resolves Qt outside the bundled Qt 6 runtime", result.stderr)
+
     def test_armhf_elf_metadata_accepts_eabi5_hard_float_loader(self):
         result = self.run_helper(
             'validate_elf_metadata armhf fixture "$FILE_OUT" "$HEADER_OUT" "$PROGRAM_OUT"',

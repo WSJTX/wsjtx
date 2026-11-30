@@ -19,9 +19,24 @@ ENV DEBIAN_FRONTEND=noninteractive CC=/usr/bin/gcc-12 CXX=/usr/bin/g++-12 FC=/us
 
 COPY .github/scripts/run-apt-get.sh /usr/local/bin/run-apt-get
 COPY .github/images/linux-ci/install-packages.sh /usr/local/bin/install-packages
+COPY .github/images/linux-ci/qt6-sdk-packages.sh /usr/local/share/wsjtx-ci/
 RUN chmod +x /usr/local/bin/run-apt-get /usr/local/bin/install-packages \
     && test -n "$IMAGE_REFRESH_EPOCH" \
     && /usr/local/bin/install-packages normal
+
+
+ENV WSJTX_QT6_PREFIX=/opt/wsjtx/qt6
+COPY .github/scripts/build-qt6.sh \
+     .github/scripts/qt6-source-modules.tsv \
+     .github/scripts/package-qt6-release-source.py \
+     .github/scripts/apply-qt6-security-patches.sh \
+     .github/scripts/qt6-security-patches.tsv \
+     /tmp/wsjtx-qt6-recipe/.github/scripts/
+COPY .github/patches/qt6 /tmp/wsjtx-qt6-recipe/.github/patches/qt6
+RUN bash /tmp/wsjtx-qt6-recipe/.github/scripts/build-qt6.sh \
+      --prefix "$WSJTX_QT6_PREFIX" --work-root /tmp/wsjtx-qt6-build \
+      --release-security-fixes --pulse-device-fixes --clean-build-dirs --jobs "$(nproc)" \
+    && rm -rf /tmp/wsjtx-qt6-recipe /tmp/wsjtx-qt6-build
 
 COPY .github/scripts/linux-ci-image-config.sh \
      .github/scripts/linux-boost-config.sh \

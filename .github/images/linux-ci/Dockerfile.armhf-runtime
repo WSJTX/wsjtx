@@ -11,6 +11,7 @@ ARG ARMHF_DISTRO
 ENV DEBIAN_FRONTEND=noninteractive ARMHF_DISTRO=${ARMHF_DISTRO}
 
 COPY .github/scripts/run-apt-get.sh /usr/local/bin/run-apt-get
+COPY .github/images/linux-ci/qt6-sdk-packages.sh /usr/local/share/wsjtx-ci/
 COPY .github/images/linux-ci/install-armhf-runtime-packages.sh \
      /usr/local/bin/install-armhf-runtime-packages
 RUN chmod +x /usr/local/bin/run-apt-get /usr/local/bin/install-armhf-runtime-packages \
@@ -28,6 +29,7 @@ COPY .github/scripts/linux-ci-image-config.sh \
      /usr/local/share/wsjtx-ci/
 COPY tests/dependencies/test_fftw_runtime.c /usr/local/share/wsjtx-ci/
 COPY --from=cross_builder /opt/wsjtx/armhf-runtime /opt/wsjtx/armhf-runtime
+COPY --from=cross_builder /opt/wsjtx/armhf-qt6-runtime /opt/wsjtx/qt6
 COPY --from=cross_builder /opt/wsjtx-ci/toolchain-smoke /opt/wsjtx-ci/toolchain-smoke
 COPY --from=cross_builder /opt/wsjtx-ci/image.env \
      /usr/local/share/wsjtx-ci/cross-builder.env

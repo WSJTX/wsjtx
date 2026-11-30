@@ -21,14 +21,19 @@ cd /work
 source .github/scripts/armhf-ci-image-config.sh
 .github/scripts/verify-armhf-ci-image.sh runtime "$ARCH" "$HAMLIB_BRANCH"
 
+export LD_LIBRARY_PATH="$ARMHF_RUNTIME_PREFIX"
+if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
+  export LD_LIBRARY_PATH="$ARMHF_QT6_PREFIX/lib:$LD_LIBRARY_PATH"
+  export QT_PLUGIN_PATH="$ARMHF_QT6_PREFIX/plugins"
+fi
+
 if [ "$phase" = all ] || [ "$phase" = test ]; then
   echo "::group::ARMHF CTest"
   started="$(date +%s)"
   set +e
   (
     cd wsjtx-build
-    LD_LIBRARY_PATH="$ARMHF_RUNTIME_PREFIX" \
-      QT_QPA_PLATFORM=xcb \
+    QT_QPA_PLATFORM=xcb \
       xvfb-run -a -s "-screen 0 1280x1024x24" \
       ctest --parallel 3 -LE decode-thread-long --output-on-failure --output-junit ctest-results.xml
   ) 2>&1 | tee wsjtx-build/ctest-armhf.log

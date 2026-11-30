@@ -16,9 +16,20 @@ source .github/scripts/armhf-ci-image-config.sh
 # shellcheck source=.github/scripts/linux-artifact-validation.sh
 source .github/scripts/linux-artifact-validation.sh
 TARGET="linux-${ARCH}-${ARMHF_DISTRO:-bookworm}"
-export LD_LIBRARY_PATH="$ARMHF_RUNTIME_PREFIX"
+qt_major=${WSJTX_BUILD_QT_MAJOR:-5}
+if [ "$qt_major" = 6 ]; then
+  export LD_LIBRARY_PATH="$ARMHF_QT6_PREFIX/lib:$ARMHF_RUNTIME_PREFIX"
+  export ARMHF_STATIC_LDD_LIBRARY_PATH="$ARMHF_QT6_PREFIX/lib"
+  export QMAKE="$ARMHF_QT6_PREFIX/bin/qmake"
+  python3 .github/scripts/package-linux-qt6-native.py \
+    --build-dir wsjtx-build --appdir AppDir --qt-prefix "$ARMHF_QT6_PREFIX" \
+    --name "wsjtx-$VERSION-$TARGET"
+else
+  export LD_LIBRARY_PATH="$ARMHF_RUNTIME_PREFIX"
+fi
 
 echo "::group::Package .deb"
+if [ "$qt_major" = 5 ]; then
 (
   cd wsjtx-build
   cpack -G DEB \
@@ -26,6 +37,7 @@ echo "::group::Package .deb"
     -D "CPACK_INSTALL_CMAKE_PROJECTS=" \
     -D "CPACK_INSTALLED_DIRECTORIES=/work/AppDir;/"
 )
+fi
 DEB="wsjtx-build/wsjtx-${VERSION}-${TARGET}.deb"
 if [ ! -f "$DEB" ]; then
   echo "::error::cpack -G DEB produced no package at $DEB"
@@ -41,6 +53,7 @@ validate_deb_package "$DEB"
 echo "::endgroup::"
 
 echo "::group::Package RPM"
+if [ "$qt_major" = 5 ]; then
 (
   cd wsjtx-build
   cpack -G RPM \
@@ -48,6 +61,7 @@ echo "::group::Package RPM"
     -D "CPACK_INSTALL_CMAKE_PROJECTS=" \
     -D "CPACK_INSTALLED_DIRECTORIES=/work/AppDir;/"
 )
+fi
 RPM="wsjtx-build/wsjtx-${VERSION}-${TARGET}.rpm"
 if [ ! -f "$RPM" ]; then
   echo "::error::cpack -G RPM produced no package"
@@ -107,6 +121,9 @@ done
 export APPIMAGE_EXTRACT_AND_RUN=1
 export OUTPUT="wsjtx-${VERSION}-${TARGET}.AppImage"
 extra_libraries=()
+if [ "$qt_major" = 6 ]; then
+  linux_qt6_appimage_tls_libraries extra_libraries "$ARMHF_QT6_PREFIX"
+fi
 # linuxdeploy excludes libgpg-error even when bundled libgcrypt needs it.
 gpg_error=$(wsjtx-build/appimage-tools/ldd AppDir/usr/bin/wsjtx | awk '$1 == "libgpg-error.so.0" && $2 == "=>" { print $3 }')
 if [ -n "$gpg_error" ]; then
@@ -140,12 +157,17 @@ run_packaged_appimage_startup_smoke \
 echo "::endgroup::"
 
 echo "::group::Package release tarballs"
+qt_cli_metadata=()
+if [ "$qt_major" = 6 ]; then
+  qt_cli_metadata=(--qt-metadata-dir /work/AppDir/usr/share/doc/wsjtx/qt6)
+fi
 PATH="/work/wsjtx-build/appimage-tools:$PATH" .github/scripts/package-cli-tools.sh \
   --platform linux \
   --version "$VERSION" \
   --arch "$ARCH" \
   --distro "${ARMHF_DISTRO:-bookworm}" \
   --groups CMake/release-tarballs.txt \
+  "${qt_cli_metadata[@]}" \
   --source wsjtx-build \
   --linuxdeploy /work/linuxdeploy.AppImage \
   --out release-tarballs

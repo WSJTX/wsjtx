@@ -62,6 +62,8 @@ on:
       - ".github/scripts/package-qt6-release-source.py"
       - ".github/scripts/macos-qt6-cache-key.sh"
       - ".github/patches/qt6/**"
+      - ".github/scripts/build-qt6-linux-armhf.sh"
+      - ".github/cmake/armhf-toolchain.cmake"
   schedule:
     - cron: "23 10 * * 1"
     - cron: "17 9 1 * *"
@@ -453,6 +455,7 @@ jobs:
       version: ${{ needs.detect.outputs.version }}
       hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
       arch: aarch64
+      qt_major: "6"
       save_ccache: true
       artifact_retention_days: 1
 
@@ -478,6 +481,7 @@ jobs:
       version: ${{ needs.detect.outputs.version }}
       hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
       arch: armhf
+      qt_major: "6"
       armhf_distro: ${{ matrix.distro }}
       armhf_build_only: true
       allow_stale_image: false

@@ -475,6 +475,8 @@ jobs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
+      - name: Free runner disk space for ARMHF Qt 6 cross-build
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: docker/setup-qemu-action@v4
         with:
           image: tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -564,6 +566,8 @@ jobs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
+      - name: Free runner disk space for ARMHF Qt 6 cross-build
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: docker/setup-qemu-action@v4
         with:
           image: tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -659,6 +663,7 @@ jobs:
       version: ${{ needs.metadata.outputs.version }}
       hamlib_branch: ${{ needs.metadata.outputs.normal_hamlib_ref }}
       arch: x86_64
+      qt_major: "6"
       image_tag: ${{ needs.metadata.outputs.build_tag }}
       allow_stale_image: false
       recache: false
@@ -679,6 +684,7 @@ jobs:
       version: ${{ needs.metadata.outputs.version }}
       hamlib_branch: ${{ needs.metadata.outputs.normal_hamlib_ref }}
       arch: aarch64
+      qt_major: "6"
       image_tag: ${{ needs.metadata.outputs.build_tag }}
       allow_stale_image: false
       recache: false
@@ -895,6 +901,7 @@ jobs:
       version: ${{ needs.metadata.outputs.version }}
       hamlib_branch: ${{ needs.metadata.outputs.normal_hamlib_ref }}
       arch: armhf
+      qt_major: "6"
       armhf_distro: ${{ matrix.distro }}
       image_tag: ${{ needs.metadata.outputs.build_tag }}
       armhf_build_only: true

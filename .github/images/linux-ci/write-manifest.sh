@@ -79,6 +79,10 @@ mkdir -p /opt/wsjtx-ci
     printf 'qt_core_sha256=%s\n' "$(sha256sum /opt/wsjtx/qt/lib/libQt5Core.so.5 | awk '{print $1}')"
   fi
   if [ "$flavor" = normal ]; then
+    if [ -n "${WSJTX_QT6_PREFIX:-}" ]; then
+      printf 'qt6_version=%s\n' "$("$WSJTX_QT6_PREFIX/bin/qtpaths" --qt-version)"
+      printf 'qt6_core_sha256=%s\n' "$(sha256sum "$WSJTX_QT6_PREFIX/lib/libQt6Core.so.6" | awk '{print $1}')"
+    fi
     printf 'hamlib_ref=%s\n' "$LINUX_HAMLIB_REF"
     printf 'hamlib_commit=%s\n' "$LINUX_HAMLIB_COMMIT"
   else
