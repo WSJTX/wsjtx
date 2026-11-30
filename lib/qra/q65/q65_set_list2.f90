@@ -61,6 +61,12 @@ subroutine q65_set_list2(mycall,hiscall,hisgrid,callers,nhist2,codewords,ncw)
         do iflag=0,1
            i=i+1
            call genq65(msg,0,msgsent,itone,i3,n3,iflag)
+! Not a candidate: bad message, or a message that fell back to free text
+           if(i3.lt.0 .or. (i3.eq.0 .and. n3.eq.0) .or.                   &
+                msgsent(1:3).eq.'***') then
+              i=i-1
+              cycle
+           endif
            i0=1
            jj=0
            do kk=1,85
