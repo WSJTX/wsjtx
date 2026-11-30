@@ -155,15 +155,18 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   for (QWidget * w : {static_cast<QWidget *> (my_call_box_), static_cast<QWidget *> (wanted_box_),
                       static_cast<QWidget *> (hide_mine_box_), static_cast<QWidget *> (latest_box_)})
     w->setMinimumWidth (1);
-  auto * second = new QHBoxLayout;             // what the main window uses, and the choices for the list
+  auto * second = new QHBoxLayout;             // what the main window uses, and the first two choices
   second_ = second;
   second->addWidget (in_use_);
   second->addWidget (my_call_box_);
   second->addWidget (wanted_box_);
-  second->addWidget (days_box_);
-  second->addWidget (hide_mine_box_);
-  second->addWidget (latest_box_);
   second->addStretch (1);
+  auto * third = new QHBoxLayout;              // the other choices
+  third_ = third;
+  third->addWidget (days_box_);
+  third->addWidget (hide_mine_box_);
+  third->addWidget (latest_box_);
+  third->addStretch (1);
   clear_button_->setObjectName ("clear");
   clear_button_->setMinimumWidth (1);             // may be squeezed, like the other controls
   clear_button_->setToolTip (tr ("<html><head/><body><p>Empty the list.</p>"
@@ -183,6 +186,7 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   bottom->addWidget (status_, 1);
   auto * layout = new QVBoxLayout {this};
   layout->addLayout (second);
+  layout->addLayout (third);
   layout->addWidget (table_);
   layout->addLayout (bottom);
   layout->addWidget (livecq_status_);
@@ -547,7 +551,9 @@ void LiveCQViewWindow::fit_width ()
     + style ()->pixelMetric (QStyle::PM_ScrollBarExtent);        // room for the vertical bar
   // (but not narrower than the controls above it)
   if (second_) second_->invalidate ();
-  auto const cap = qMax (table, second_ ? second_->sizeHint ().width () : 0) + margins.left () + margins.right ();
+  if (third_) third_->invalidate ();
+  auto const controls = qMax (second_ ? second_->sizeHint ().width () : 0, third_ ? third_->sizeHint ().width () : 0);
+  auto const cap = qMax (table, controls) + margins.left () + margins.right ();
   // The cap follows the columns (the ones for other stations' calls come and go, and rows
   // arrive after the window is made), so the window goes back to the width it had when the
   // cap allows it again.
