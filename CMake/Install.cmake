@@ -168,8 +168,8 @@ if (WIN32)
 
   _add_openssl_runtime_dir ("${WSJT_OPENSSL_RUNTIME_DIR}")
 
-  if (TARGET Qt5::Core)
-    get_target_property (_qt_core_runtime Qt5::Core LOCATION)
+  if (TARGET ${WSJT_QT_PACKAGE}::Core)
+    get_target_property (_qt_core_runtime ${WSJT_QT_PACKAGE}::Core LOCATION)
     if (_qt_core_runtime)
       get_filename_component (_qt_core_runtime_dir "${_qt_core_runtime}" DIRECTORY)
       _add_openssl_runtime_dir ("${_qt_core_runtime_dir}")

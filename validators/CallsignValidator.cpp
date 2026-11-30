@@ -12,7 +12,7 @@ QString CallsignValidator::normalizeStoredInput (QString input, int max_length,
   input = input.trimmed ();
   input.truncate (max_length);
   CallsignValidator validator {nullptr, allow_compound};
-  auto pos = input.size ();
+  int pos = static_cast<int> (input.size ());
   if (Invalid == validator.validate (input, pos)) input.clear ();
   return input;
 }

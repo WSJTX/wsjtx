@@ -34,6 +34,11 @@ public:
   explicit JttyTxStream (TxAudioQueue& queue, QObject * parent = nullptr);
 
   bool isActive () const {return m_active;}
+  qint64 bytesAvailable () const override
+  {
+    return AudioDevice::bytesAvailable ()
+      + (m_active.load (std::memory_order_acquire) ? (1 << 16) : 0);
+  }
 
   Q_SLOT void start (TxEvidence::TxRequest request, AudioOutputSink * stream);
   Q_SLOT void stop ();

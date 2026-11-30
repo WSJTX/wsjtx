@@ -97,7 +97,7 @@ namespace
 
   QRect geometryIn (QWidget const * widget, QWidget const * ancestor)
   {
-    return {widget->mapTo (ancestor, {}), widget->size ()};
+    return {widget->mapTo (ancestor, QPoint {}), widget->size ()};
   }
 
   bool isFullyInside (QWidget const * widget, QWidget const * ancestor)

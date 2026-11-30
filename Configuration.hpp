@@ -18,6 +18,7 @@
 #include "Audio/TxRequest.hpp"
 #include "models/IARURegions.hpp"
 #include "Audio/AudioDevice.hpp"
+#include "Audio/AudioDeviceInfo.hpp"
 #include "Transceiver/Transceiver.hpp"
 #include "Network/CloudlogConfiguration.hpp"
 #include "logbook/HistoryFolder.hpp"
@@ -36,7 +37,6 @@ using TxRawPlayoutSnapshot = TxEvidence::TxRawPlayoutSnapshot;
 class QSerialPortInfo;
 class QSettings;
 class QWidget;
-class QAudioDeviceInfo;
 class QDir;
 class QNetworkAccessManager;
 class Bands;
@@ -126,9 +126,9 @@ public:
   QDir data_dir () const;
   QDir writeable_data_dir () const;
 
-  QAudioDeviceInfo const& audio_input_device () const;
+  AudioDeviceInfo const& audio_input_device () const;
   AudioDevice::Channel audio_input_channel () const;
-  QAudioDeviceInfo const& audio_output_device () const;
+  AudioDeviceInfo const& audio_output_device () const;
   AudioDevice::Channel audio_output_channel () const;
   qint32 hamlib_audio_rx_attenuation_db () const;
   bool hamlib_audio_rx () const;

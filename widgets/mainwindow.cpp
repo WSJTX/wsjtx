@@ -6,8 +6,7 @@
 
 #include <array>
 #include <QAudio>
-#include <QAudioOutput>
-#include <QSound>
+#include "widgets/AlertSound.hpp"
 #include <QCoreApplication>
 #include <cstring>
 #include <cmath>
@@ -37,8 +36,7 @@
 #include <QFrame>
 #include <QWidget>
 #include <QTabBar>
-#include <QRegExpValidator>
-#include <QRegExp>
+#include <QRegularExpressionValidator>
 #include <QRegularExpression>
 #include <QDesktopServices>
 #include <QNetworkAccessManager> // TCI
@@ -68,7 +66,6 @@
 #include <QUdpSocket>
 #include <QAbstractItemView>
 #include <QInputDialog>
-#include <QSound> // TCI
 #include <QtMath> // TCI
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
 #include <QEventLoop>
@@ -522,7 +519,8 @@ namespace
   }
 }
 
-QRegExp const MainWindow::message_alphabet {"[- @A-Za-z0-9+./?#<>;$]*"};
+QRegularExpression const MainWindow::message_alphabet {
+  QRegularExpression::anchoredPattern ("[- @A-Za-z0-9+./?#<>;$]*")};
 QRegularExpression const MainWindow::grid_regexp {Radio::decoded_grid_pattern()};
 QRegularExpression const MainWindow::non_r_db_regexp {"\\A[-+]{1}[0-9]{1,2}\\z"};
 constexpr int MainWindow::MaxActiveStationRows;
@@ -941,6 +939,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
                  PerformanceTrace::milestone (m_startup_trace_run, "audio.input_ready");
                }
            });
+  connect (m_soundInput, &AudioInputSource::deviceUnavailable, this, [this] {
+    requestTxStop (TxEvidence::TxStopReason::Error);
+  });
   if (!m_automated_test)
     {
       connect(m_soundInput, &AudioInputSource::error, this, &MainWindow::showSoundInError);
@@ -1110,7 +1111,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
     });
   connect (m_messageClient, &MessageClient::error, this, &MainWindow::networkError);
   connect (m_messageClient, &MessageClient::free_text, [this] (QString const& text, bool send) {
-      if (!MainWindow::message_alphabet.exactMatch (text)) {
+      if (!MainWindow::message_alphabet.match (text).hasMatch ()) {
         qWarning () << "Ignoring UDP FreeText request with invalid message characters";
         return;
       }
@@ -1606,12 +1607,12 @@ MainWindow::MainWindow(QDir const& temp_directory,
                                                             , QMessageBox::ActionRole);
 
   // set up message text validators
-  ui->tx1->setValidator (new QRegExpValidator {MainWindow::message_alphabet, this});
-  ui->tx2->setValidator (new QRegExpValidator {MainWindow::message_alphabet, this});
-  ui->tx3->setValidator (new QRegExpValidator {MainWindow::message_alphabet, this});
-  ui->tx4->setValidator (new QRegExpValidator {MainWindow::message_alphabet, this});
-  ui->tx5->setValidator (new QRegExpValidator {MainWindow::message_alphabet, this});
-  ui->tx6->setValidator (new QRegExpValidator {MainWindow::message_alphabet, this});
+  ui->tx1->setValidator (new QRegularExpressionValidator {MainWindow::message_alphabet, this});
+  ui->tx2->setValidator (new QRegularExpressionValidator {MainWindow::message_alphabet, this});
+  ui->tx3->setValidator (new QRegularExpressionValidator {MainWindow::message_alphabet, this});
+  ui->tx4->setValidator (new QRegularExpressionValidator {MainWindow::message_alphabet, this});
+  ui->tx5->setValidator (new QRegularExpressionValidator {MainWindow::message_alphabet, this});
+  ui->tx6->setValidator (new QRegularExpressionValidator {MainWindow::message_alphabet, this});
 
   // Free text macros model to widget hook up.
   ui->tx5->setModel (m_config.macros ());
@@ -4050,7 +4051,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
       case Qt::Key_Return:
       case Qt::Key_Enter:
         doubleClickOnCall2(ui->decodedTextBrowser->document()->firstBlock().text(), QString {},
-                           Qt::KeyboardModifier(Qt::ShiftModifier + Qt::ControlModifier + Qt::AltModifier),
+                           Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier,
                            QString {});
         return;
       case Qt::Key_Backspace:
@@ -8255,7 +8256,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
           if(f.open(QIODevice::ReadOnly | QIODevice::Text)) {
             QTextStream s(&f);
             QString t=s.readAll();
-            if (t != NULL) m_msgAvgWidget->displayAvg(t);
+            if (!t.isEmpty ()) m_msgAvgWidget->displayAvg(t);
             else qDebug() << "tmp==NULL at s.readAll";
           }
         }
@@ -10024,7 +10025,7 @@ void MainWindow::handleDecodeSelection(
   if(SpecOp::FOX==m_specOp
      && selection_origin == DecodedMessageReaction::SelectionOrigin::ManualLeftPane) {
     if(m_houndQueue.count()<10 and m_nSortedHounds>0) {
-      auto const hound_line = modifiers==(Qt::ShiftModifier + Qt::ControlModifier + Qt::AltModifier)
+      auto const hound_line = modifiers==(Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier)
         ? ui->decodedTextBrowser->document()->firstBlock().text()
         : line;
       selectHound(hound_line, modifiers==(Qt::AltModifier));  // alt double-click gets put at top of queue
@@ -10064,7 +10065,7 @@ void MainWindow::handleDecodeSelection(
     }
     // MSK144 QSY: set RF freq so next received MSK144 signal is at 1500 Hz
     if(m_mode=="MSK144" && hasMsk144BaseFrequency () && message.frequencyOffset() > 0
-       && (modifiers==Qt::ControlModifier or modifiers==(Qt::ControlModifier+Qt::AltModifier))) {
+       && (modifiers==Qt::ControlModifier or modifiers==(Qt::ControlModifier | Qt::AltModifier))) {
       Frequency dial_frequency = m_msk144basefreq + (message.frequencyOffset() - 1500);
       if (nominalFrequencyChangeAllowed (FrequencyRequestOrigin::User))
         {
@@ -10078,7 +10079,7 @@ void MainWindow::handleDecodeSelection(
             }
           keep_msk144_frequency = false;
         }
-      if(modifiers==Qt::AltModifier or modifiers==(Qt::ControlModifier+Qt::AltModifier)) {
+      if(modifiers==Qt::AltModifier or modifiers==(Qt::ControlModifier | Qt::AltModifier)) {
         m_bDoubleClicked = false;
         if (m_auto) auto_tx_mode (false);
       }
@@ -11030,8 +11031,8 @@ void MainWindow::on_tx6_editingFinished()                       //tx6 edited
   QString t=ui->tx6->text().toUpper();
   if(t.indexOf(" ")>0) {
     QString t1=t.split(" ").at(1);
-    QRegExp AZ4("^[A-Z]{1,4}$");
-    QRegExp NN3("^[0-9]{1,3}$");
+    QRegularExpression AZ4("^[A-Z]{1,4}$");
+    QRegularExpression NN3("^[0-9]{1,3}$");
     m_CQtype="CQ";
     if(t1.size()<=4 and t1.contains(AZ4)) m_CQtype="CQ " + t1;
     if(t1.size()<=3 and t1.contains(NN3)) m_CQtype="CQ " + t1;
@@ -11318,24 +11319,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
       bandHopping(true);  // Force band hopping to switch to the next selected frequency
     } else {
       // Testing the default audio device
-#ifdef WIN32
-      QAudioOutput info(QAudioDeviceInfo::defaultOutputDevice());
-      QString audioPath = m_config.voice_directory ().absolutePath ();
-      QAudioFormat format;
-      format.setCodec("audio/pcm");
-      format.setSampleRate (48000);
-      format.setChannelCount (1);
-      format.setSampleSize (16);
-      format.setSampleType(QAudioFormat::SignedInt);
-      QAudioOutput* audio;
-      audio = new QAudioOutput(format, this);
-      QFile *effect = new QFile(this);
-      effect->setFileName(QString("%1/%2").arg(audioPath, "Testing_long.wav"));
-      effect->open(QIODevice::ReadOnly);
-      audio->start(effect);
-#else
-      QSound::play (m_config.voice_directory ().absoluteFilePath ("Testing_long.wav"));  // for Linux and macOS
-#endif
+      playAlertSound (m_config.voice_directory ().absoluteFilePath ("Testing_long.wav"), this);
     }
     ui->pbBandHopping->clearFocus();
   }
@@ -13736,7 +13720,7 @@ QChar MainWindow::current_submode () const
   if (m_mode.contains (QRegularExpression {R"(^(JT65|JT9|JT4|Q65)$)"})
       && (m_config.enable_VHF_features () || "JT4" == m_mode || "Q65" == m_mode))
     {
-      submode = m_nSubMode + 65;
+      submode = QChar {static_cast<ushort> (m_nSubMode + 'A')};
     }
   return submode;
 }
@@ -14070,8 +14054,8 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
     } else {
       int n=t.length();
       t=t.mid(0,n-2) + "                                                  ";
-      t.remove(QRegExp("\\s+$"));
-      QStringList rxFields = t.split(QRegExp("\\s+"));
+      t.remove(QRegularExpression("\\s+$", QRegularExpression::UseUnicodePropertiesOption));
+      QStringList rxFields = t.split(QRegularExpression("\\s+", QRegularExpression::UseUnicodePropertiesOption));
       QString rxLine;
       QString grid="";
       if ( rxFields.count() == 8 ) {
@@ -15610,7 +15594,7 @@ bool MainWindow::foxTxSequencer()
           qso.sent = record.report;
           qso.ncall = 0;
           qso.nRR73 = 0;
-          qso.rcvd = -99;
+          qso.rcvd = QChar {static_cast<ushort> (-99)};
           qso.tFoxRrpt = -1;
           qso.tFoxTxRR73 = -1;
           queuedReportsToRemove++;
@@ -15808,7 +15792,7 @@ list1Done:
     m_foxQSO[hc].sent=rpt;                //Report to send him
     m_foxQSO[hc].ncall=0;                 //Start a new Hound
     m_foxQSO[hc].nRR73 = 0;               //Have not sent RR73
-    m_foxQSO[hc].rcvd = -99;              //Have not received R+rpt
+    m_foxQSO[hc].rcvd = QChar {static_cast<ushort> (-99)}; //Have not received R+rpt
     m_foxQSO[hc].tFoxRrpt = -1;           //Have not received R+rpt
     m_foxQSO[hc].tFoxTxRR73 = -1;         //Have not sent RR73
     refreshHoundQueueDisplay();
@@ -16057,7 +16041,8 @@ void MainWindow::writeFoxTxMsgs() {
   void MainWindow::writeFoxQSO(QString const& msg)
 {
   QString t;
-  t = t.asprintf("%3d%3d%3d",m_houndQueue.count(),m_foxQSOinProgress.count(),m_foxQSO.count());
+  t = QString {"%1%2%3"}.arg (m_houndQueue.count (), 3)
+    .arg (m_foxQSOinProgress.count (), 3).arg (m_foxQSO.count (), 3);
   QFile f {m_config.writeable_data_dir ().absoluteFilePath ("FoxQSO.txt")};
   if (f.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Append)) {
     QTextStream out(&f);
@@ -16162,9 +16147,9 @@ void MainWindow::foxTest()
     if(line.contains("Tx1:")) {
       if (!foxTxSequencer()) return;
     } else {
-      t = t.asprintf("%3d %3d %3d %3d %5d   ",m_houndQueue.count(),
-                m_foxQSOinProgress.count(),m_foxQSO.count(),
-                m_loggedByFox.count(),m_tFoxTx);
+      t = QString {"%1 %2 %3 %4 %5   "}.arg (m_houndQueue.count (), 3)
+        .arg (m_foxQSOinProgress.count (), 3).arg (m_foxQSO.count (), 3)
+        .arg (m_loggedByFox.count (), 3).arg (m_tFoxTx, 5);
       sdiag << t << line.mid(37).trimmed() << "\n";
     }
   }
@@ -16206,7 +16191,7 @@ void MainWindow::write_all(QString txRx, QString message,
     } else if(mode=="Q65") {
       auto const period = context ? context->trPeriod : m_TRperiod;
       auto const submode = context ? context->submode : m_nSubMode;
-      mode_string = "Q65-" + QString::number(period) + QChar('A' + submode);
+      mode_string = "Q65-" + QString::number(period) + QChar {static_cast<ushort> ('A' + submode)};
     } else {
       mode_string=mode.leftJustified(6,' ');
     }
@@ -16557,7 +16542,7 @@ bool MainWindow::sfox_tx() {
 void MainWindow::on_actionDefault_event_logging_triggered()
 {
 #if defined(Q_OS_WIN)
-    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}.absoluteFilePath ("wsjtx_log_config.ini"));
+    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.absoluteFilePath ("wsjtx_log_config.ini"));
 #else
     QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::ConfigLocation)}.absoluteFilePath ("wsjtx_log_config.ini"));
 #endif
@@ -16566,7 +16551,7 @@ void MainWindow::on_actionDefault_event_logging_triggered()
 void MainWindow::on_actionDiagnostic_mode_triggered()
 {
 #if defined(Q_OS_WIN)
-    static QFile f {QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}.absoluteFilePath ("wsjtx_log_config.ini")};
+    static QFile f {QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.absoluteFilePath ("wsjtx_log_config.ini")};
 #else
     static QFile f {QDir {QStandardPaths::writableLocation (QStandardPaths::ConfigLocation)}.absoluteFilePath ("wsjtx_log_config.ini")};
 #endif
@@ -16577,7 +16562,7 @@ void MainWindow::on_actionDiagnostic_mode_triggered()
       return;
     }
     QString instance = "";
-    QString path = QStandardPaths::writableLocation (QStandardPaths::DataLocation);
+    QString path = QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation);
     QStringList tw;
     if (path.contains("/WSJT-X")) tw=path.split("/WSJT-X");
     if (tw.size () > 1 && tw[1].remove(" - ") != "") instance = tw[1].remove(" - ") + "/";
@@ -16626,7 +16611,7 @@ void MainWindow::on_actionDiagnostic_mode_triggered()
 void MainWindow::on_actionDisable_event_logging_triggered()
 {
 #if defined(Q_OS_WIN)
-    static QFile f {QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}.absoluteFilePath ("wsjtx_log_config.ini")};
+    static QFile f {QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.absoluteFilePath ("wsjtx_log_config.ini")};
 #else
     static QFile f {QDir {QStandardPaths::writableLocation (QStandardPaths::ConfigLocation)}.absoluteFilePath ("wsjtx_log_config.ini")};
 #endif
@@ -16643,7 +16628,7 @@ void MainWindow::on_actionDisable_event_logging_triggered()
     QTextStream out(&f);
     out << EventConfig;
     f.close();
-    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}.absoluteFilePath ("wsjtx_syslog.log"));
+    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.absoluteFilePath ("wsjtx_syslog.log"));
 }
 
 void MainWindow:: on_actionBand_Buttons_triggered ()
@@ -17119,24 +17104,7 @@ void MainWindow::remove_old_files(const QString &directoryPath, int daysOld)
 
 void MainWindow::alertQSYmessage ()
 {
-#ifdef WIN32
-  QAudioOutput info(QAudioDeviceInfo::defaultOutputDevice());
-  QAudioFormat format;
-  format.setCodec("audio/pcm");
-  format.setSampleRate (48000);
-  format.setChannelCount (1);
-  format.setSampleSize (16);
-  format.setSampleType(QAudioFormat::SignedInt);
-  QAudioOutput* audio;
-  audio = new QAudioOutput(format, this);
-  connect(audio, SIGNAL(stateChanged(QAudio::State)), this, SLOT(handleStateChanged(QAudio::State)));
-  QFile *effect1 = new QFile(this);
-  effect1->setFileName (app_sounds_directory ().absoluteFilePath ("Message.wav"));
-  effect1->open(QIODevice::ReadOnly);
-  audio->start(effect1);
-#else
-  QSound::play (app_sounds_directory ().absoluteFilePath ("Message.wav"));  // for Linux and macOS
-#endif
+  playAlertSound (app_sounds_directory ().absoluteFilePath ("Message.wav"), this);
 }
 
 void MainWindow::applyExperimentalFT8Filter(const DecodedText& decodedtext, bool& filtered)
@@ -17613,27 +17581,8 @@ void MainWindow::playDecodeAlertSound(DecodeAlertSound sound)
 {
   if (sound == DecodeAlertSound::None) return;
 
-#ifdef WIN32
-  QAudioOutput info(QAudioDeviceInfo::defaultOutputDevice());
-  QString audioPath = m_config.voice_directory ().absolutePath ();
-  QAudioFormat format;
-  format.setCodec("audio/pcm");
-  format.setSampleRate (48000);
-  format.setChannelCount (1);
-  format.setSampleSize (16);
-  format.setSampleType(QAudioFormat::SignedInt);
-  QAudioOutput* audio;
-  audio = new QAudioOutput(format, this);
-  connect(audio, SIGNAL(stateChanged(QAudio::State)), this, SLOT(handleStateChanged(QAudio::State)));
-  QFile *effect1 = new QFile(this);
-  if (sound == DecodeAlertSound::DXcall) effect1->setFileName(QString("%1/%2").arg(audioPath, "DXcall.wav"));
-  else if (sound == DecodeAlertSound::Wanted) effect1->setFileName(QString("%1/%2").arg(audioPath, "Wanted.wav"));
-  effect1->open(QIODevice::ReadOnly);
-  audio->start(effect1);
-#else
-  if (sound == DecodeAlertSound::DXcall) QSound::play (m_config.voice_directory ().absoluteFilePath ("DXcall.wav"));  // for Linux and macOS
-  else if (sound == DecodeAlertSound::Wanted) QSound::play (m_config.voice_directory ().absoluteFilePath ("Wanted.wav"));  // for Linux and macOS
-#endif
+  if (sound == DecodeAlertSound::DXcall) playAlertSound (m_config.voice_directory ().absoluteFilePath ("DXcall.wav"), this);
+  else if (sound == DecodeAlertSound::Wanted) playAlertSound (m_config.voice_directory ().absoluteFilePath ("Wanted.wav"), this);
 }
 
 MainWindow::DecodeAlertSound MainWindow::selectDecodeAlertSound(bool alertsEnabled, bool dxCallAlertEnabled,

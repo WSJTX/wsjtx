@@ -75,7 +75,11 @@ private Q_SLOTS:
   {
     auto const file_name = write_palette (palette_body (257));
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    QVERIFY_THROWS_EXCEPTION (std::runtime_error, WFPalette {file_name});
+#else
     QVERIFY_EXCEPTION_THROWN (WFPalette {file_name}, std::runtime_error);
+#endif
 
     remove_file (file_name);
   }
@@ -84,7 +88,11 @@ private Q_SLOTS:
   {
     auto const file_name = write_palette ("0;1\n");
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    QVERIFY_THROWS_EXCEPTION (std::runtime_error, WFPalette {file_name});
+#else
     QVERIFY_EXCEPTION_THROWN (WFPalette {file_name}, std::runtime_error);
+#endif
 
     remove_file (file_name);
   }
@@ -93,7 +101,11 @@ private Q_SLOTS:
   {
     auto const file_name = write_palette ("0;1;256\n");
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    QVERIFY_THROWS_EXCEPTION (std::runtime_error, WFPalette {file_name});
+#else
     QVERIFY_EXCEPTION_THROWN (WFPalette {file_name}, std::runtime_error);
+#endif
 
     remove_file (file_name);
   }
@@ -104,7 +116,11 @@ private Q_SLOTS:
       QUuid::createUuid ().toString (QUuid::WithoutBraces) + ".pal");
     QVERIFY (!QFile::exists (file_name));
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    QVERIFY_THROWS_EXCEPTION (std::runtime_error, WFPalette {file_name});
+#else
     QVERIFY_EXCEPTION_THROWN (WFPalette {file_name}, std::runtime_error);
+#endif
   }
 };
 

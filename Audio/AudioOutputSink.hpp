@@ -7,8 +7,8 @@
 #include <QtGlobal>
 
 #include "Audio/TxPlaybackEvidence.hpp"
+#include "Audio/AudioDeviceInfo.hpp"
 
-class QAudioDeviceInfo;
 class QIODevice;
 
 class AudioOutputSink
@@ -24,7 +24,7 @@ public:
 
   ~AudioOutputSink () override = default;
 
-  Q_SLOT virtual void setFormat (QAudioDeviceInfo const&, unsigned channels,
+  Q_SLOT virtual void setFormat (AudioDeviceInfo const&, unsigned channels,
                                   int frames_buffered = 0) = 0;
   Q_SLOT virtual void restart (QIODevice *, TxEvidence::TxPlaybackContext,
                               qint64 period_offset_ms = -1) = 0;

@@ -15,10 +15,9 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QMap>
-#include <QRegExp>
 #include <QRegularExpression>
 #include <QList>
-#include <QAudioDeviceInfo>
+#include "Audio/AudioDeviceInfo.hpp"
 #include <QStringList>
 #include <QScopedPointer>
 #include <QDir>
@@ -222,7 +221,7 @@ public:
   };
   Q_ENUM(JttyTxRejectReason)
 
-  static QRegExp const message_alphabet;
+  static QRegularExpression const message_alphabet;
   static QRegularExpression const grid_regexp;
   static QRegularExpression const non_r_db_regexp;
 
@@ -875,10 +874,10 @@ private:
   void processSuperHoundVerification(const DecodedText& dt);
 
 private:
-  Q_SIGNAL void initializeAudioOutputStream (QAudioDeviceInfo,
+  Q_SIGNAL void initializeAudioOutputStream (AudioDeviceInfo,
       unsigned channels, unsigned msBuffered) const;
   Q_SIGNAL void stopAudioOutputStream () const;
-  Q_SIGNAL void startAudioInputStream (QAudioDeviceInfo const&,
+  Q_SIGNAL void startAudioInputStream (AudioDeviceInfo const&,
       int framesPerBuffer, AudioDevice * sink,
       unsigned downSampleFactor, AudioDevice::Channel) const;
   Q_SIGNAL void suspendAudioInputStream () const;

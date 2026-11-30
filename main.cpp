@@ -19,6 +19,12 @@
 #include <QLocale>
 #include <QTranslator>
 #include <QCoreApplication>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#if QT_CONFIG(permissions)
+#include <QPermissions>
+#include <QEventLoop>
+#endif
+#endif
 #include <QRegularExpression>
 #include <QObject>
 #include <QSettings>
@@ -38,6 +44,9 @@
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QVariant>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QSequentialIterable>
+#endif
 #include <QByteArray>
 #include <QBitArray>
 #include <QMetaType>
@@ -107,7 +116,7 @@ namespace
 
   void safe_stream_QVariant (boost::log::record_ostream& os, QVariant const& v)
   {
-    switch (static_cast<QMetaType::Type> (v.type ()))
+    switch (static_cast<QMetaType::Type> (v.userType ()))
       {
       case QMetaType::QByteArray:
         os << "0x"
@@ -291,7 +300,9 @@ int main(int argc, char *argv[])
   register_types ();
 
   if (test_mode_requested (argc, argv)) QStandardPaths::setTestModeEnabled (true);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
   QApplication::setAttribute (Qt::AA_EnableHighDpiScaling);
+#endif
 
   auto const env = QProcessEnvironment::systemEnvironment ();
 
@@ -908,7 +919,7 @@ int main(int argc, char *argv[])
       }
 
       // create writeable data directory if not already there
-      auto writeable_data_dir = QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
+      auto writeable_data_dir = QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
       if (!writeable_data_dir.mkpath ("."))
         {
           MessageBox::critical_message (nullptr, a.translate ("main", "Failed to create data directory"),
@@ -932,7 +943,7 @@ int main(int argc, char *argv[])
       // on system crash or application crash
       // db.exec ("PRAGMA synchronous=OFF"); // system crash risk
       // db.exec ("PRAGMA journal_mode=MEMORY"); // application crash risk
-      db.exec ("PRAGMA locking_mode=EXCLUSIVE");
+      QSqlQuery {db}.exec ("PRAGMA locking_mode=EXCLUSIVE");
       process_prepare.finish ();
 
       int result;
@@ -1129,6 +1140,29 @@ int main(int argc, char *argv[])
               settings->setValue ("Configuration/clear_DXcall", !qso_keep_call);
               settings->setValue ("Configuration/clear_DXgrid", !qso_keep_grid);
             }
+#endif
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#if QT_CONFIG(permissions)
+          if (!automated_test)
+            {
+              QMicrophonePermission permission;
+              auto status = a.checkPermission (permission);
+              if (status == Qt::PermissionStatus::Undetermined)
+                {
+                  QEventLoop permission_loop;
+                  bool completed {false};
+                  a.requestPermission (permission, &permission_loop, [&] (QPermission const& result) {
+                    status = result.status ();
+                    completed = true;
+                    permission_loop.quit ();
+                  });
+                  if (!completed) permission_loop.exec ();
+                }
+              if (status == Qt::PermissionStatus::Denied)
+                MessageBox::warning_message (nullptr, QObject::tr ("Microphone access denied"),
+                  QObject::tr ("Audio input is unavailable. Allow microphone access in system privacy settings, then restart WSJT-X."));
+            }
+#endif
 #endif
           MainWindow w(temp_dir, &multi_settings, decoderSession, downSampleFactor, splash.get (), env,
                        automated_test, hamlib_update, theme, std::move (audio_input),

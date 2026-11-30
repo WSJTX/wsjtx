@@ -24,7 +24,28 @@ namespace
   // QString::fromUcs4 reads U+FEFF as a byte order mark.
   QString character (uint code)
   {
-    return code < 0x10000 ? QString (QChar (char16_t (code))) : QString::fromUcs4 (&code, 1);
+    char32_t const scalar = code;
+    return code < 0x10000 ? QString (QChar (char16_t (code))) : QString::fromUcs4 (&scalar, 1);
+  }
+
+  QString expectedUppercase (uint code)
+  {
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+    // Uppercase mappings added between Qt 5.15 (Unicode 13) and Qt 6.8 (Unicode 16).
+    struct Range { uint first, last, upperFirst; };
+    static constexpr Range additions[] {
+      {0x019B, 0x019B, 0xA7DC}, {0x0264, 0x0264, 0xA7CB}, {0x1C8A, 0x1C8A, 0x1C89},
+      {0x2C5F, 0x2C5F, 0x2C2F}, {0xA7C1, 0xA7C1, 0xA7C0}, {0xA7CD, 0xA7CD, 0xA7CC},
+      {0xA7D1, 0xA7D1, 0xA7D0}, {0xA7D7, 0xA7D7, 0xA7D6}, {0xA7D9, 0xA7D9, 0xA7D8},
+      {0xA7DB, 0xA7DB, 0xA7DA}, {0x10597, 0x105A1, 0x10570}, {0x105A3, 0x105B1, 0x1057C},
+      {0x105B3, 0x105B9, 0x1058C}, {0x105BB, 0x105BC, 0x10594}, {0x10D70, 0x10D85, 0x10D50}
+    };
+    for (auto const& range : additions) {
+      if (range.first <= code && code <= range.last)
+        return character (range.upperFirst + (code - range.first));
+    }
+#endif
+    return character (code).toUpper ();
   }
 
   // After a letter, so that a leading U+FEFF is compared as a character.
@@ -46,7 +67,7 @@ private Q_SLOTS:
     for (uint code = 0; code <= 0x10FFFF; ++code) {
       if (code >= 0xD800 && code <= 0xDFFF) continue;
       QString const text = character (code);
-      if (toUpper (units (text)) != units (text.toUpper ())) {
+      if (toUpper (units (text)) != units (expectedUppercase (code))) {
         QFAIL (qPrintable (QString::number (code, 16)));
       }
     }

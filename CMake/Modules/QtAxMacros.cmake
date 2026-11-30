@@ -5,9 +5,17 @@
 if (WIN32)
   include (CMakeParseArguments)
 
-  find_program (DUMPCPP_Executable NAMES dumpcpp-qt5 dumpcpp)
+  if (TARGET ${WSJT_QT_PACKAGE}::dumpcpp)
+    get_target_property (DUMPCPP_Executable ${WSJT_QT_PACKAGE}::dumpcpp LOCATION)
+  else ()
+    get_target_property (_qt_qmake ${WSJT_QT_PACKAGE}::qmake LOCATION)
+    get_filename_component (_qt_tools_dir "${_qt_qmake}" DIRECTORY)
+    find_program (DUMPCPP_Executable
+      NAMES dumpcpp-qt${WSJTX_QT_MAJOR} dumpcpp
+      PATHS "${_qt_tools_dir}" NO_DEFAULT_PATH)
+  endif ()
   if (NOT DUMPCPP_Executable)
-    message (FATAL_ERROR "dumpcpp tool not found")
+    message (FATAL_ERROR "dumpcpp was not found in the selected ${WSJT_QT_PACKAGE} installation")
   endif ()
 
   # wrap_ax_server (outfiles inputfile ...)

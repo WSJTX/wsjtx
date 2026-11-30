@@ -161,11 +161,11 @@ namespace Jtty::Encoder
   std::u16string fromUtf8 (std::string const& text);
   std::string toUtf8 (std::u16string const& text);
 
-  // QChar::isSpace, QString::trimmed, QString::simplified and QString::toUpper
-  // as Qt 5 has them.
+  // Whitespace handling follows Qt 5.15.
   bool isSpace (char16_t c);
   std::u16string trimmed (std::u16string const& text);
   std::u16string simplified (std::u16string const& text);
+  // Full Unicode 16 uppercase mapping as used by Qt 6.8.
   std::u16string toUpper (std::u16string const& text);
 
   struct PreparedTransmitText

@@ -8,12 +8,22 @@
 #include <QSemaphore>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QTimeZone>
 
 #include "Audio/WavInputLoader.hpp"
 #include "Audio/BWFFile.hpp"
 
 namespace
 {
+QDateTime utc_date_time (QDate date, QTime time)
+{
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  return {date, time, QTimeZone {QTimeZone::UTC}};
+#else
+  return {date, time, Qt::UTC};
+#endif
+}
+
 QByteArray le16 (quint16 value)
 {
   QByteArray bytes (2, '\0');
@@ -128,15 +138,10 @@ private:
     QTemporaryDir directory;
     QVERIFY (directory.isValid ());
     auto const name = directory.filePath (QStringLiteral ("260101_000000.wav"));
-    QAudioFormat format;
-    format.setCodec (QStringLiteral ("audio/pcm"));
-    format.setSampleRate (sampleRate);
-    format.setChannelCount (1);
-    format.setSampleSize (16);
-    format.setSampleType (QAudioFormat::SignedInt);
+    BWFFile::PcmFormat const format {sampleRate, 1, 16, QSysInfo::ByteOrder};
     BWFFile file {format, name};
     QVERIFY (file.open (QIODevice::WriteOnly));
-    QDateTime const date {QDate {2026, 9, 12}, QTime {0, 0}, Qt::UTC};
+    auto const date = utc_date_time (QDate {2026, 9, 12}, QTime {0, 0});
     auto const reference = quint64 (sampleRate / 2 + 7);
     file.bext_origination_date_time (date);
     file.bext_time_reference (reference);
@@ -159,15 +164,10 @@ private:
     QTemporaryDir directory;
     QVERIFY (directory.isValid ());
     auto const name = directory.filePath (QStringLiteral ("260911_235958.wav"));
-    QAudioFormat format;
-    format.setCodec (QStringLiteral ("audio/pcm"));
-    format.setSampleRate (12000);
-    format.setChannelCount (1);
-    format.setSampleSize (16);
-    format.setSampleType (QAudioFormat::SignedInt);
+    BWFFile::PcmFormat const format {12000, 1, 16, QSysInfo::ByteOrder};
     BWFFile file {format, name};
     QVERIFY (file.open (QIODevice::WriteOnly));
-    file.bext_origination_date_time (QDateTime {QDate {2026, 9, 11}, QTime {23, 59, 58}, Qt::UTC});
+    file.bext_origination_date_time (utc_date_time (QDate {2026, 9, 11}, QTime {23, 59, 58}));
     file.bext_time_reference (quint64 {86400} * 12000);
     QCOMPARE (file.write (signed_samples (100)), qint64 {200});
     QVERIFY (file.finalize ());

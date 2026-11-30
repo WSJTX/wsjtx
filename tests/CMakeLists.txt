@@ -1,4 +1,4 @@
-find_package (Qt5Test 5 REQUIRED)
+find_package (${WSJT_QT_PACKAGE} COMPONENTS Test REQUIRED)
 
 option (WSJT_CAPTURE_QTTEST_REPORTS "Write a native QtTest report for each CTest invocation." OFF)
 if (WSJT_CAPTURE_QTTEST_REPORTS)

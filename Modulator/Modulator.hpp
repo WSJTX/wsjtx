@@ -29,6 +29,10 @@ public:
   Modulator (unsigned frameRate, double periodLengthInSeconds, QObject * parent = nullptr);
 
   void close () override;
+  qint64 bytesAvailable () const override
+  {
+    return AudioDevice::bytesAvailable () + (Idle == m_state ? 0 : (1 << 16));
+  }
 
   bool isTuning () const {return m_tuning;}
   double frequency () const {return m_frequency;}

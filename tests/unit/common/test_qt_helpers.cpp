@@ -3,6 +3,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFont>
 #include <QLabel>
 #include <QPixmap>
@@ -708,6 +709,7 @@ private:
     QCOMPARE (qApp->palette (), light_palette);
     theme.apply (Theme::Id::Dark, original.font);
     QWidget window;
+    window.ensurePolished ();
     QCOMPARE (qApp->palette ().color (QPalette::Window), QColor {"#202020"});
     QCOMPARE (window.palette ().color (QPalette::Window), QColor {"#202020"});
     theme.apply (Theme::Id::Light, original.font);
@@ -755,7 +757,8 @@ private:
     auto const original_directory = QDir::currentPath ();
     auto const restore_directory = qScopeGuard ([&] { QDir::setCurrent (original_directory); });
     QVERIFY (QDir::setCurrent (files.path ()));
-    qApp->setStyleSheet ("file:///custom.qss");
+    auto const prefix = QStringLiteral ("file:///");
+    qApp->setStyleSheet (prefix + QStringLiteral ("custom.qss"));
     ScopedTestTheme theme {original};
     QVERIFY (theme.hasExternalStyleSheet ());
     QVERIFY (QDir::setCurrent (original_directory));
@@ -764,7 +767,11 @@ private:
     for (bool dark : {false, true, false})
       {
         theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
-        QCOMPARE (qApp->styleSheet (), "file:///" + file.fileName ());
+        auto const sheet = qApp->styleSheet ();
+        QVERIFY (sheet.startsWith (prefix));
+        QFileInfo const sheet_file {sheet.mid (prefix.size ())};
+        QVERIFY (sheet_file.isAbsolute ());
+        QCOMPARE (sheet_file.canonicalFilePath (), QFileInfo {file}.canonicalFilePath ());
         QPushButton button;
         Theme::setState (&button, Theme::State::Warning);
         button.resize (80, 30);

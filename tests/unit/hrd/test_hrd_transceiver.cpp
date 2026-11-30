@@ -427,7 +427,7 @@ private slots:
     QCoreApplication::setOrganizationName ("WSJT-X tests");
     QCoreApplication::setApplicationName ("HRD transceiver");
     QVERIFY (QDir {}.mkpath (
-        QStandardPaths::writableLocation (QStandardPaths::DataLocation)));
+        QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)));
   }
 
   void exchangesFramedStartupAndPollCommands_data ()

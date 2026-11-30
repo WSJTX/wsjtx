@@ -169,6 +169,9 @@ MainWindow::MainWindow(QWidget *parent) :
   {
     // Restore each waterfall's visibility from its last-exit setting.
     QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    settings.setIniCodec ("UTF-8");
+#endif
     bool wideVisible, vertVisible;
     {
       SettingsGroup g {&settings, "MainWindow"};
@@ -284,6 +287,9 @@ MainWindow::~MainWindow()
 void MainWindow::writeSettings()
 {
   QSettings settings(m_settings_filename, QSettings::IniFormat);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   {
     SettingsGroup g {&settings, "MainWindow"};
     settings.setValue("geometry", saveGeometry());
@@ -328,6 +334,9 @@ void MainWindow::writeSettings()
 void MainWindow::readSettings()
 {
   QSettings settings(m_settings_filename, QSettings::IniFormat);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   {
     SettingsGroup g {&settings, "MainWindow"};
     restoreGeometry(settings.value("geometry").toByteArray());
@@ -763,6 +772,9 @@ void MainWindow::closeEvent (QCloseEvent * e)
   // would otherwise clobber this with isVisible()==false).
   {
     QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    settings.setIniCodec ("UTF-8");
+#endif
     {
       SettingsGroup g {&settings, "MainWindow"};
       settings.setValue ("WideGraphVisible", m_wide_graph_window && m_wide_graph_window->isVisible ());

@@ -84,9 +84,9 @@ LiveAudioTestController::LiveAudioTestController (
       if (!m_expectedJtty.isEmpty ())
         {
           auto const& first = m_expectedJtty.constFirst ();
-          auto const prefixLength = std::max (4, first.size () / 2);
+          auto const prefixLength = std::max<qsizetype> (4, first.size () / 2);
           m_expectedJttyPrefix = first.left (
-            std::min (prefixLength, std::max (0, first.size () - 1)));
+            std::min (prefixLength, std::max<qsizetype> (0, first.size () - 1)));
         }
     }
 
@@ -905,7 +905,7 @@ void LiveAudioTestController::prepareJttyWhenReady ()
   auto * savePath = m_window->findChild<QLabel *> ("save_path_display_label");
   auto * saveDecoded = m_window->findChild<QAction *> ("actionSave_decoded");
   auto * unsplitLog = m_window->findChild<QAction *> ("actionDon_t_split_ALL_TXT");
-  QDir const dataDirectory {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
+  QDir const dataDirectory {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
   if (!savePath || !saveDecoded || !unsplitLog) {
     fail (tr ("JTTY recording or logging controls were not found."));
     return;

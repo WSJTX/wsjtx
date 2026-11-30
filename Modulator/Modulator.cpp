@@ -1,5 +1,6 @@
 #include "Modulator.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <qmath.h>
@@ -471,7 +472,7 @@ qint64 Modulator::readDataAt (char * data, qint64 maxSize, qint64 utcMs)
             float amp=32767.0;
             float x=0;
             if(m_ramp!=0) {
-              x=qSin(float(m_phi));
+              x = std::sin (double (float (m_phi)));
               if(SOFT_KEYING) {
                 amp=qAbs(qint32(m_ramp));
                 if(amp>32767.0) amp=32767.0;
@@ -555,7 +556,7 @@ qint64 Modulator::readDataAt (char * data, qint64 maxSize, qint64 utcMs)
             if (m_fSpread > 0.0) n = std::min (n, 480 - m_ic % 480);
             wsjt_render_tone (&m_phi, m_dphi, int (n), 1, wave);
             for (unsigned i = 0; i < n; ++i) {
-              sample = qRound (m_amp * wave[i]);
+              sample = static_cast<qint16> (std::lround (m_amp * wave[i]));
               samples = load (postProcessSample (sample), samples);
             }
             framesGenerated += n;
@@ -571,11 +572,11 @@ qint64 Modulator::readDataAt (char * data, qint64 maxSize, qint64 utcMs)
 //Here's where we transmit from a precomputed wave[] array:
           if(!m_tuning and (m_toneSpacing < 0) and (itone[0]<100)) {
             m_amp=32767.0;
-            sample=qRound(m_amp*foxcom_.wave[m_ic]);
+            sample = static_cast<qint16> (std::lround (m_amp * foxcom_.wave[m_ic]));
             m_icmin=qMin(m_ic,m_icmin);
             m_icmax=qMax(m_ic,m_icmax);
           } else {
-            sample=qRound(m_amp*qSin(m_phi));
+            sample = static_cast<qint16> (std::lround (m_amp * qSin (m_phi)));
           }
 /*
           if((m_ic<1000 or (4*m_symbolsLength*m_nsps - m_ic) < 1000) and (m_ic%10)==0) {

@@ -9,7 +9,6 @@
 
 #include <QTimer>
 #include <QFile>
-#include <QRegExp>
 #include <QRegularExpression>
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
@@ -515,7 +514,7 @@ bool WSPRNet::replyAccepted (PendingUpload const& upload, QNetworkReply *reply, 
     }
   server_response = reply->readAll ();
   return PayloadKind::Status == upload.kind
-    || server_response.contains (QRegExp ("spot\\(s\\) added"));
+    || server_response.contains (QRegularExpression ("spot\\(s\\) added"));
 }
 
 bool WSPRNet::canRetry (PendingUpload const& upload, QDateTime const& now, int retry_delay_ms) const

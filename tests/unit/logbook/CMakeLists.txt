@@ -2,11 +2,11 @@ add_executable (test_logbook_adif
   test_logbook_adif.cpp
   ${CMAKE_SOURCE_DIR}/logbook/AdifQso.cpp
 )
-target_link_libraries (test_logbook_adif Qt5::Test)
+target_link_libraries (test_logbook_adif ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_logbook_adif test_logbook_adif)
 
 add_executable (test_worked_before_load_state test_worked_before_load_state.cpp)
-target_link_libraries (test_worked_before_load_state Qt5::Test)
+target_link_libraries (test_worked_before_load_state ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_worked_before_load_state test_worked_before_load_state)
 
 add_executable (test_worked_before_adif test_worked_before_adif.cpp)
@@ -16,7 +16,7 @@ target_include_directories (test_worked_before_adif PRIVATE
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include_$<CONFIG>)
 target_link_libraries (test_worked_before_adif wsjt_qt wsjt_cxx wsjt_fort_common
-  Boost::log_setup Qt5::Test)
+  Boost::log_setup ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_worked_before_adif test_worked_before_adif)
 set_tests_properties (test_worked_before_adif PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
@@ -29,7 +29,7 @@ target_include_directories (test_ad1c_cty PRIVATE
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include_$<CONFIG>)
 target_link_libraries (test_ad1c_cty wsjt_qt wsjt_cxx wsjt_fort_common
-  Boost::log_setup Qt5::Test)
+  Boost::log_setup ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_ad1c_cty test_ad1c_cty)
 set_tests_properties (test_ad1c_cty PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
@@ -42,7 +42,7 @@ target_include_directories (test_cabrillo_log PRIVATE
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include_$<CONFIG>)
 target_link_libraries (test_cabrillo_log wsjt_qt wsjt_cxx wsjt_fort_common
-  Boost::log_setup Qt5::Test Qt5::Sql)
+  Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Sql)
 wsjt_add_qt_test (test_cabrillo_log test_cabrillo_log)
 set_tests_properties (test_cabrillo_log PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
@@ -55,7 +55,7 @@ target_include_directories (test_eme_cabrillo PRIVATE
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include_$<CONFIG>)
 target_link_libraries (test_eme_cabrillo wsjt_qt wsjt_cxx wsjt_fort_common
-  Boost::log_setup Qt5::Test Qt5::Widgets)
+  Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_eme_cabrillo test_eme_cabrillo)
 set_tests_properties (test_eme_cabrillo PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
@@ -68,7 +68,7 @@ target_include_directories (test_sun_noise PRIVATE
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include_$<CONFIG>)
 target_link_libraries (test_sun_noise wsjt_qt wsjt_cxx wsjt_fort_common
-  Boost::log_setup Qt5::Test Qt5::Widgets)
+  Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_sun_noise test_sun_noise)
 set_tests_properties (test_sun_noise PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"

@@ -2,6 +2,7 @@
 
 #include <QFile>
 #include <QTemporaryFile>
+#include <QTemporaryDir>
 #include <QtMultimedia/QAudioFormat>
 
 #include "Audio/BWFFile.hpp"
@@ -110,16 +111,9 @@ namespace
     return QByteArray (604, '\0');
   }
 
-  QAudioFormat default_format ()
+  BWFFile::PcmFormat default_format ()
   {
-    QAudioFormat format;
-    format.setByteOrder (QAudioFormat::LittleEndian);
-    format.setChannelCount (1);
-    format.setCodec ("audio/pcm");
-    format.setSampleRate (12000);
-    format.setSampleSize (16);
-    format.setSampleType (QAudioFormat::SignedInt);
-    return format;
+    return {12000, 1, 16, QSysInfo::LittleEndian};
   }
 
   QString write_temp_file (QByteArray const& data)
@@ -148,6 +142,49 @@ class TestBWFFile
   Q_OBJECT
 
 private:
+  Q_SLOT void preserves_pcm_metadata_outside_device_formats_data ()
+  {
+    QTest::addColumn<int> ("byteOrder");
+    QTest::newRow ("RIFF-24") << int (QSysInfo::LittleEndian);
+    QTest::newRow ("RIFX-24") << int (QSysInfo::BigEndian);
+  }
+
+  Q_SLOT void preserves_pcm_metadata_outside_device_formats ()
+  {
+    QFETCH (int, byteOrder);
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    auto const name = directory.filePath ("pcm.wav");
+    BWFFile::PcmFormat const pcm {48000, 2, 24,
+      static_cast<QSysInfo::Endian> (byteOrder)};
+    QByteArray const samples = QByteArray::fromHex ("010203fdfcfb");
+    {
+      BWFFile file {pcm, name};
+      QVERIFY (file.open (QIODevice::WriteOnly));
+      QCOMPARE (file.write (samples), qint64 (samples.size ()));
+      QVERIFY (file.finalize ());
+    }
+    QFile raw {name};
+    QVERIFY (raw.open (QIODevice::ReadOnly));
+    QCOMPARE (raw.read (4), byteOrder == QSysInfo::BigEndian
+              ? QByteArray {"RIFX"} : QByteArray {"RIFF"});
+    raw.close ();
+
+    BWFFile file {QAudioFormat {}, name};
+    QVERIFY (file.open (QIODevice::ReadOnly));
+    QCOMPARE (file.pcmFormat ().sample_rate, 48000);
+    QCOMPARE (file.pcmFormat ().channel_count, 2);
+    QCOMPARE (file.pcmFormat ().bits_per_sample, 24);
+    QCOMPARE (int (file.pcmFormat ().byte_order), byteOrder);
+    QCOMPARE (file.readAll (), samples);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    QVERIFY (!file.format ().isValid ());
+#else
+    QCOMPARE (file.format ().sampleSize (), 24);
+#endif
+    QVERIFY (!Radio::WavFile::load (name, 10).isValid ());
+  }
+
   Q_SLOT void opens_valid_pcm_wave ()
   {
     auto const name = write_temp_file (wave_file ({fmt_chunk (), data_chunk ()}));
@@ -206,7 +243,7 @@ private:
 
     BWFFile parsed {QAudioFormat {}, name};
     QVERIFY (parsed.open (QIODevice::ReadOnly));
-    QCOMPARE (parsed.format ().channelCount (), 2000);
+    QCOMPARE (parsed.pcmFormat ().channel_count, 2000);
     parsed.close ();
 
     auto const result = Radio::WavFile::load (name, 36000);
@@ -412,7 +449,7 @@ private:
     BWFFile file {default_format (), name};
     QVERIFY (file.open (QIODevice::ReadOnly));
     QCOMPARE (file.format ().sampleRate (), 12000);
-    QCOMPARE (file.format ().sampleSize (), 16);
+    QCOMPARE (file.pcmFormat ().bits_per_sample, 16);
     file.close ();
     QFile::remove (name);
   }

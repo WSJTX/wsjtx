@@ -1,5 +1,19 @@
 cmake_minimum_required (VERSION 3.12 FATAL_ERROR)
 
+set (WSJTX_QT_MAJOR "5" CACHE STRING "Qt major version used by every target (5 or 6)")
+set_property (CACHE WSJTX_QT_MAJOR PROPERTY STRINGS 5 6)
+if (NOT WSJTX_QT_MAJOR MATCHES "^[56]$")
+  message (FATAL_ERROR "WSJTX_QT_MAJOR must be 5 or 6")
+endif ()
+if (WSJTX_QT_MAJOR STREQUAL "6" AND CMAKE_VERSION VERSION_LESS 3.16)
+  message (FATAL_ERROR "Qt 6 builds require CMake 3.16 or newer")
+endif ()
+set (WSJT_QT_PACKAGE "Qt${WSJTX_QT_MAJOR}")
+if (DEFINED WSJT_CONFIGURED_QT_MAJOR AND NOT WSJT_CONFIGURED_QT_MAJOR STREQUAL WSJTX_QT_MAJOR)
+  message (FATAL_ERROR "Use a separate build directory when changing WSJTX_QT_MAJOR")
+endif ()
+set (WSJT_CONFIGURED_QT_MAJOR "${WSJTX_QT_MAJOR}" CACHE INTERNAL "Qt major selected for this build directory")
+
 if (APPLE)
   #
   # The following variables define the portability and compatability attributes of the Mac macOS build
@@ -30,7 +44,9 @@ if (APPLE)
           OUTPUT_STRIP_TRAILING_WHITESPACE)
       endif ()
 
-      if (_WSJTX_MACOS_ARCHITECTURES MATCHES "(^|;)arm64($|;)")
+      if (WSJTX_QT_MAJOR STREQUAL "6")
+        set (_WSJTX_MACOS_DEPLOYMENT_TARGET 12.0)
+      elseif (_WSJTX_MACOS_ARCHITECTURES MATCHES "(^|;)arm64($|;)")
         set (_WSJTX_MACOS_DEPLOYMENT_TARGET 11.0)
       else ()
         set (_WSJTX_MACOS_DEPLOYMENT_TARGET 10.13)
@@ -39,6 +55,10 @@ if (APPLE)
 
     set (CMAKE_OSX_DEPLOYMENT_TARGET "${_WSJTX_MACOS_DEPLOYMENT_TARGET}"
       CACHE STRING "Earliest macOS version supported by the target architecture")
+  endif ()
+
+  if (WSJTX_QT_MAJOR STREQUAL "6" AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS 12.0)
+    message (FATAL_ERROR "Qt 6.8 requires a macOS deployment target of 12.0 or newer")
   endif ()
 
   set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-headerpad_max_install_names -Wl,-dead_strip_dylibs")
@@ -317,13 +337,13 @@ endif (APPLE)
 include (CMake/Dependencies.cmake)
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  find_package (Qt5DBus QUIET)
+  find_package (${WSJT_QT_PACKAGE}DBus QUIET)
 endif ()
 
 function (wsjt_link_system_appearance target)
   target_sources (${target} PRIVATE ${CMAKE_SOURCE_DIR}/widgets/SystemAppearance.cpp)
-  if (TARGET Qt5::DBus)
-    target_link_libraries (${target} Qt5::DBus)
+  if (TARGET ${WSJT_QT_PACKAGE}::DBus)
+    target_link_libraries (${target} ${WSJT_QT_PACKAGE}::DBus)
     target_compile_definitions (${target} PRIVATE WSJTX_HAVE_APPEARANCE_DBUS)
   elseif (WIN32)
     target_link_libraries (${target} advapi32)
@@ -363,7 +383,7 @@ else ()
 endif ()
 
 # project definitions
-add_definitions (-DQT5 -DCMAKE_BUILD -DBIGSYM=1)
+add_definitions (-DCMAKE_BUILD -DBIGSYM=1)
 if (NOT Boost_USE_STATIC_LIBS)
   add_definitions (-DBOOST_ALL_DYN_LINK)
 endif ()
@@ -672,13 +692,13 @@ foreach (lang_ ${LANGUAGES})
 endforeach ()
 if (UPDATE_TRANSLATIONS)
   message (STATUS "UPDATE_TRANSLATIONS option is set.")
-  qt5_create_translation (
+  wsjt_qt_create_translation (
     QM_FILES ${wsjt_qt_UISRCS} ${wsjtx_UISRCS} ${wsjt_qt_CXXSRCS} ${wsjtx_CXXSRCS}
     ${TS_FILES}
     OPTIONS -I${CMAKE_CURRENT_SOURCE_DIR}
     )
 else ()
-  qt5_add_translation (QM_FILES ${TS_FILES})
+  wsjt_qt_add_translation (QM_FILES ${TS_FILES})
 endif ()
 add_custom_target (translations DEPENDS ${QM_FILES})
 set_property (DIRECTORY PROPERTY CLEAN_NO_CUSTOM TRUE)
@@ -705,11 +725,11 @@ add_resources (wsjtx_RESOURCES /Translations ${QM_FILES})
 configure_file (wsjtx.qrc.in wsjtx.qrc @ONLY)
 
 # UI generation
-qt5_wrap_ui (wsjt_qt_GENUISRCS ${wsjt_qt_UISRCS})
-qt5_wrap_ui (wsjtx_GENUISRCS ${wsjtx_UISRCS})
+wsjt_qt_wrap_ui (wsjt_qt_GENUISRCS ${wsjt_qt_UISRCS})
+wsjt_qt_wrap_ui (wsjtx_GENUISRCS ${wsjtx_UISRCS})
 
 # Resource generation
-qt5_add_resources (wsjtx_RESOURCES_RCC
+wsjt_qt_add_resources (wsjtx_RESOURCES_RCC
   ${CMAKE_BINARY_DIR}/wsjtx.qrc
   contrib/QDarkStyleSheet/qdarkstyle/style.qrc
   )
@@ -717,6 +737,22 @@ qt5_add_resources (wsjtx_RESOURCES_RCC
 # AX COM servers
 if (WIN32)
   include (QtAxMacros)
+  if (OMNIRIG_TYPE_LIB)
+    file (TO_CMAKE_PATH "${OMNIRIG_TYPE_LIB}" AXSERVERSRCS)
+    message (STATUS "Using OmniRig type library: ${AXSERVERSRCS}")
+  else ()
+    execute_process (
+      COMMAND "${DUMPCPP_Executable}" -getfile {4FE359C5-A58F-459D-BE95-CA559FB4F270}
+      OUTPUT_VARIABLE AXSERVER
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      )
+    string (STRIP "${AXSERVER}" AXSERVER)
+    if (NOT AXSERVER)
+      message (FATAL_ERROR "You need to install OmniRig on this computer, or pass -DOMNIRIG_TYPE_LIB=<path>")
+    endif ()
+    string (REPLACE "\"" "" AXSERVER "${AXSERVER}")
+    file (TO_CMAKE_PATH "${AXSERVER}" AXSERVERSRCS)
+  endif ()
   wrap_ax_server (GENAXSRCS ${AXSERVERSRCS})
 endif (WIN32)
 
@@ -728,7 +764,7 @@ endif (WIN32)
 add_library (qcp STATIC ${qcp_CXXSRCS})
 wsjt_enable_qt_automoc (qcp)
 target_include_directories (qcp PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/qcustomplot-source>)
-target_link_libraries (qcp Qt5::Widgets Qt5::PrintSupport)
+target_link_libraries (qcp ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::PrintSupport)
 
 if (APPLE)
   find_library (APPKIT_FRAMEWORK AppKit)
@@ -744,9 +780,12 @@ wsjt_enable_qt_automoc (wsjt_qt)
 wsjt_link_system_appearance (wsjt_qt)
 # set wsjtx_udp exports to static variants
 target_compile_definitions (wsjt_qt PUBLIC UDP_STATIC_DEFINE)
-target_link_libraries (wsjt_qt Hamlib::Hamlib Boost::log qcp Qt5::Widgets Qt5::Network Qt5::Multimedia Qt5::SerialPort Qt5::Sql Qt5::WebSockets Qt5::Concurrent)
+target_link_libraries (wsjt_qt Hamlib::Hamlib Boost::log qcp ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Multimedia ${WSJT_QT_PACKAGE}::SerialPort ${WSJT_QT_PACKAGE}::Sql ${WSJT_QT_PACKAGE}::WebSockets ${WSJT_QT_PACKAGE}::Concurrent)
 if (WIN32)
-  target_link_libraries (wsjt_qt Qt5::AxContainer Qt5::AxBase dwmapi)
+  target_link_libraries (wsjt_qt ${WSJT_QT_PACKAGE}::AxContainer dwmapi)
+  if (WSJTX_QT_MAJOR STREQUAL "5")
+    target_link_libraries (wsjt_qt Qt5::AxBase)
+  endif ()
 elseif (APPLE)
   target_link_libraries (wsjt_qt wsjt_macos_appearance)
 endif ()
@@ -754,7 +793,7 @@ endif ()
 # build a library of WSJT Qt multimedia components
 add_library (wsjt_qtmm STATIC ${wsjt_qtmm_CXXSRCS} ${wsjt_qtmm_GENUISRCS})
 wsjt_enable_qt_automoc (wsjt_qtmm)
-target_link_libraries (wsjt_qtmm Qt5::Multimedia)
+target_link_libraries (wsjt_qtmm ${WSJT_QT_PACKAGE}::Multimedia)
 
 # build the jt9 slow mode decoder driver
 generate_version_info (jt9_VERSION_RESOURCES
@@ -1263,6 +1302,7 @@ add_executable (wsjtx MACOSX_BUNDLE
   )
 
 add_dependencies (wsjtx jt9 wsprd)
+wsjt_qt_link_gui_entrypoint (wsjtx)
 wsjt_enable_qt_automoc (wsjtx)
 target_sources (wsjtx PRIVATE widgets/mainwindow_qso.cpp)
 
@@ -1350,7 +1390,7 @@ set_target_properties (wsjtx PROPERTIES
 
 target_include_directories (wsjtx PRIVATE ${FFTW3_INCLUDE_DIRS})
 # Static Qt consumers must precede the selected Fortran archive.
-target_link_libraries (wsjtx Qt5::SerialPort Qt5::Network wsjt_cxx wsjt_qt wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
+target_link_libraries (wsjtx ${WSJT_QT_PACKAGE}::SerialPort ${WSJT_QT_PACKAGE}::Network wsjt_cxx wsjt_qt wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
 # On macOS the app links the non-OpenMP variant while jt9 carries the GNU
 # OpenMP runtime separately; this keeps Apple Clang libomp out of the bundle.
 if ((NOT WSJT_BUILD_FORTRAN_OPENMP) OR APPLE)
@@ -1784,7 +1824,7 @@ set_target_properties (wsjtx_udp-static PROPERTIES
   OUTPUT_NAME wsjtx_udp
   )
 target_compile_definitions (wsjtx_udp-static PUBLIC UDP_STATIC_DEFINE)
-target_link_libraries (wsjtx_udp-static Qt5::Network Qt5::Gui)
+target_link_libraries (wsjtx_udp-static ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Gui)
 generate_export_header (wsjtx_udp-static BASE_NAME udp)
 
 generate_version_info (udp_daemon_VERSION_RESOURCES
@@ -1814,7 +1854,7 @@ generate_version_info (message_aggregator_VERSION_RESOURCES
   )
 add_resources (message_aggregator_RESOURCES /qss ${message_aggregator_STYLESHEETS})
 configure_file (UDPExamples/message_aggregator.qrc.in message_aggregator.qrc @ONLY)
-qt5_add_resources (message_aggregator_RESOURCES_RCC
+wsjt_qt_add_resources (message_aggregator_RESOURCES_RCC
   ${CMAKE_CURRENT_BINARY_DIR}/message_aggregator.qrc
   contrib/QDarkStyleSheet/qdarkstyle/style.qrc
   )
@@ -1823,8 +1863,9 @@ add_executable (message_aggregator
   ${message_aggregator_RESOURCES_RCC}
   ${message_aggregator_VERSION_RESOURCES}
   )
+wsjt_qt_link_gui_entrypoint (message_aggregator)
 wsjt_enable_qt_automoc (message_aggregator)
-target_link_libraries (message_aggregator wsjt_qt Qt5::Widgets wsjtx_udp-static)
+target_link_libraries (message_aggregator wsjt_qt ${WSJT_QT_PACKAGE}::Widgets wsjtx_udp-static)
 
 if (WSJT_CREATE_WINMAIN)
   set_target_properties (message_aggregator PROPERTIES WIN32_EXECUTABLE ON)
@@ -1986,12 +2027,16 @@ endif ()
 set (CPACK_DEBIAN_PACKAGE_VERSION "${wsjtx_PACKAGE_VERSION}")
 set (CPACK_DEBIAN_PACKAGE_HOMEPAGE "${PROJECT_HOMEPAGE}")
 set (CPACK_DEBIAN_PACKAGE_SECTION "hamradio")
-set (CPACK_DEBIAN_PACKAGE_DEPENDS "libgfortran5 (>=8.3) | libgfortran4 (>=7.3) | libgfortran3 (>=6.3), libfftw3-single3 (>=3.3), libgomp1 (>=6), libqt5serialport5 (>=5.7), libqt5multimedia5-plugins (>=5.7), libqt5widgets5 (>=5.7), libqt5network5 (>=5.7), libqt5printsupport5 (>=5.7), libqt5websockets5 (>=5.7),  libqt5sql5-sqlite (>=5.7), libusb-1.0-0 (>=1.0.21)")
+if (WSJTX_QT_MAJOR STREQUAL "6")
+  set (CPACK_DEBIAN_PACKAGE_DEPENDS "libgfortran5 (>=8.3), libfftw3-single3 (>=3.3), libgomp1 (>=6), libqt6serialport6 (>=6.8), libqt6multimedia6 (>=6.8), libqt6widgets6 (>=6.8), libqt6network6 (>=6.8), libqt6printsupport6 (>=6.8), libqt6websockets6 (>=6.8), libqt6sql6-sqlite (>=6.8), qt6-qpa-plugins (>=6.8), libusb-1.0-0 (>=1.0.21)")
+else ()
+  set (CPACK_DEBIAN_PACKAGE_DEPENDS "libgfortran5 (>=8.3) | libgfortran4 (>=7.3) | libgfortran3 (>=6.3), libfftw3-single3 (>=3.3), libgomp1 (>=6), libqt5serialport5 (>=5.7), libqt5multimedia5-plugins (>=5.7), libqt5widgets5 (>=5.7), libqt5network5 (>=5.7), libqt5printsupport5 (>=5.7), libqt5websockets5 (>=5.7),  libqt5sql5-sqlite (>=5.7), libusb-1.0-0 (>=1.0.21)")
+endif ()
 if (NOT Boost_USE_STATIC_LIBS)
   string (APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", libboost-log1.62.0 (>=1.62.0) | libboost-log1.65.1 (>=1.65.1) | libboost-log1.67.0 (>=1.67.0) | libboost-log1.71.0 (>=1.71.0) | libboost-log1.74.0 (>=1.74.0) | libboost-log1.81.0 (>=1.81.0) | libboost-log1.83.0 (>=1.83.0) | libboost-log1.85.0 (>=1.85.0)")
 endif ()
 set (CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-if (CPACK_DEBIAN_PACKAGE_ARCHITECTURE STREQUAL "armhf")
+if (CPACK_DEBIAN_PACKAGE_ARCHITECTURE STREQUAL "armhf" AND WSJTX_QT_MAJOR STREQUAL "5")
   # Private-prefix FFTW and runtime-loaded plugins need explicit dependencies.
   set (CPACK_DEBIAN_PACKAGE_DEPENDS "libfftw3-single3 (>=3.3), libqt5multimedia5-plugins (>=5.7), libqt5sql5-sqlite (>=5.7)")
 endif ()
@@ -2010,7 +2055,11 @@ if (NOT CPACK_RPM_PACKAGE_ARCHITECTURE)
   set (CPACK_RPM_PACKAGE_ARCHITECTURE ${CMAKE_SYSTEM_PROCESSOR})
 endif ()
 set (CPACK_RPM_PACKAGE_VERSION "${wsjtx_PACKAGE_VERSION}")
-set (CPACK_RPM_PACKAGE_REQUIRES "qt5-qtbase >= 5.9, qt5-qtserialport >= 5.9, qt5-qtmultimedia >= 5.9, qt5-qtwebsockets >= 5.9, qt5-qtsvg >= 5.9, libusbx >= 1.0.22, libgfortran >= 7, libgomp >= 7, fftw-libs-single >= 3.3")
+if (WSJTX_QT_MAJOR STREQUAL "6")
+  set (CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase >= 6.8, qt6-qtserialport >= 6.8, qt6-qtmultimedia >= 6.8, qt6-qtwebsockets >= 6.8, qt6-qtsvg >= 6.8, libusbx >= 1.0.22, libgfortran >= 7, libgomp >= 7, fftw-libs-single >= 3.3")
+else ()
+  set (CPACK_RPM_PACKAGE_REQUIRES "qt5-qtbase >= 5.9, qt5-qtserialport >= 5.9, qt5-qtmultimedia >= 5.9, qt5-qtwebsockets >= 5.9, qt5-qtsvg >= 5.9, libusbx >= 1.0.22, libgfortran >= 7, libgomp >= 7, fftw-libs-single >= 3.3")
+endif ()
 if (NOT Boost_USE_STATIC_LIBS)
   string (APPEND CPACK_RPM_PACKAGE_REQUIRES ", boost-log >= 1.62")
 endif ()

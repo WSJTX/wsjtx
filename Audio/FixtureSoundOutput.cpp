@@ -45,7 +45,7 @@ int FixtureSoundOutput::bufferSize () const
   return simulatedBufferBytes;
 }
 
-void FixtureSoundOutput::setFormat (QAudioDeviceInfo const&, unsigned, int)
+void FixtureSoundOutput::setFormat (AudioDeviceInfo const&, unsigned, int)
 {
 }
 
@@ -109,12 +109,16 @@ void FixtureSoundOutput::restart (QIODevice * source,
     }
 
   QAudioFormat format;
-  format.setByteOrder (QAudioFormat::LittleEndian);
   format.setChannelCount (1);
-  format.setCodec ("audio/pcm");
   format.setSampleRate (sampleRate);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  format.setSampleFormat (QAudioFormat::Int16);
+#else
+  format.setByteOrder (QAudioFormat::LittleEndian);
+  format.setCodec ("audio/pcm");
   format.setSampleSize (16);
   format.setSampleType (QAudioFormat::SignedInt);
+#endif
   m_capture.reset (new BWFFile {format, m_capturePath});
   if (!m_capture->open (BWFFile::WriteOnly))
     {

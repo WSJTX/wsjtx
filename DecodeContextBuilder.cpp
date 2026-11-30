@@ -59,7 +59,7 @@ namespace DecodeRules
     sender.full_callsign_ = fields.sender.trimmed ().toUpper ();
     sender.grid_ = fields.grid.toUpper ();
     sender.is_target_ = true;
-    sender.provenance_[Field::Grid] = {FactSource::Decode, result.observation_id_, result.observation_utc_, sender.grid_.size ()};
+    sender.provenance_[Field::Grid] = {FactSource::Decode, result.observation_id_, result.observation_utc_, static_cast<int> (sender.grid_.size ())};
     result.calls_ << sender;
     return result;
   }
@@ -116,11 +116,12 @@ namespace DecodeRules
       found->is_target_ = found->is_target_ || is_target;
       if (!grid.isEmpty ())
         {
+          auto const grid_length = static_cast<int> (grid.size ());
           found->grid_ = grid.toUpper ();
           found->provenance_[Field::Grid] = {FactSource::Decode, {}};
-          found->provenance_[Field::ReportedGrid] = {FactSource::Decode, result.observation_id_, result.observation_utc_, grid.size ()};
+          found->provenance_[Field::ReportedGrid] = {FactSource::Decode, result.observation_id_, result.observation_utc_, grid_length};
           found->grid_start_ = message_token_start (result.message_, grid, start + call.size ());
-          if (found->grid_start_ >= 0) found->grid_length_ = grid.size ();
+          if (found->grid_start_ >= 0) found->grid_length_ = grid_length;
         }
 
     };

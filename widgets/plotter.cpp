@@ -1153,26 +1153,31 @@ void CPlotter::leaveEvent(QEvent *event)
 
 void CPlotter::mouseMoveEvent (QMouseEvent * event)
 {
-  int x=event->x();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  auto const global_position = event->globalPosition().toPoint();
+#else
+  auto const global_position = event->globalPos();
+#endif
+  int x=event->pos().x();
   if(x < 0) x = 0;
   if(x>m_Size.width()) x = m_Size.width();
-  if(m_freq) m_pos = event->globalPos();
+  if(m_freq) m_pos = global_position;
   m_lastMouseX = x;
   update();
 
   event->ignore();
   if(m_freq) {
     if (!m_bTotalPower){
-        QToolTip::showText(event->globalPos(),QString::number(int(FreqfromX(x))),this);
+        QToolTip::showText(global_position,QString::number(int(FreqfromX(x))),this);
     } else {
-        int y=event->y();
+        int y=event->pos().y();
         float pdB=10.0*(m_h-y)/m_vpixperdiv + 20.0;
         if(y<(m_h-m_h2)) {
-            QToolTip::showText(event->globalPos(),QString::number(int(FreqfromX(x))),this);
+            QToolTip::showText(global_position,QString::number(int(FreqfromX(x))),this);
         } else {
             QString t;
             t=t.asprintf("%4.1f dB",pdB);
-            QToolTip::showText(event->globalPos(),t,this);
+            QToolTip::showText(global_position,t,this);
         }
     }
   }
@@ -1189,7 +1194,7 @@ void CPlotter::mouseReleaseEvent (QMouseEvent * event)
      shift = true;
   }
   if (leftbutton) {
-    int x=event->x();
+    int x=event->pos().x();
     if(x<0) x=0;
     if(x>m_Size.width()) x=m_Size.width();
     bool ctrl = (event->modifiers() & Qt::ControlModifier);
@@ -1244,7 +1249,7 @@ void CPlotter::mouseDoubleClickEvent (QMouseEvent * event)
     }
   }
   if (leftbutton and m_mode=="JTTY" and !ctrl) {
-    int const row = event->y() - waterfallTop();
+    int const row = event->pos().y() - waterfallTop();
     bool const onLabel = isOnCallLabel (event->pos ());       // a label covers that row
     if (!onLabel && row >= 0 && static_cast<std::size_t> (row) < m_waterfallRows.size ()) {
       auto const& audio = m_waterfallRows[row].audio;
@@ -1255,7 +1260,7 @@ void CPlotter::mouseDoubleClickEvent (QMouseEvent * event)
     if(ctrl) n+=100;
     emit freezeDecode1(n);
   } else if (rightbutton) {
-      int x=event->x();
+      int x=event->pos().x();
       if(x<0) x=0;
       if(x>m_Size.width()) x=m_Size.width();
       int newFreq = int(FreqfromX(x)+0.5);

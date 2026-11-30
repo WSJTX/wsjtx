@@ -15,6 +15,7 @@
 #include <QStyleOptionButton>
 #include <QTranslator>
 #include <cstring>
+#include <QUuid>
 #include <functional>
 #include <hamlib/rig.h>
 #ifdef Q_OS_WIN
@@ -665,6 +666,80 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
     QVERIFY (configuration_->is_dummy_rig ());
     QCOMPARE (settings_->value ("Configuration/Rig").toString (), QString {"None"});
+  }
+
+  void missingAudioDeviceRemainsUnavailableAfterRefresh ()
+  {
+    auto& d = dialog ();
+    d.tci_audio_ = false;
+    d.is_tci_ = false;
+    QString const missing = "wsjtx-missing-" + QUuid::createUuid ().toString (QUuid::WithoutBraces);
+    for (auto direction : {AudioDirection::Input, AudioDirection::Output})
+      for (bool sorted : {false, true})
+        {
+          QComboBox devices;
+          auto device = d.find_audio_device (direction, &devices, missing);
+          QVERIFY (device.isNull ());
+          QVERIFY (devices.currentText ().startsWith (missing));
+          auto const placeholder = devices.currentText ();
+          d.sortAlphabetically_ = sorted;
+          d.load_audio_devices (direction, &devices, &device);
+          QCOMPARE (devices.currentText (), placeholder);
+          QVERIFY (devices.currentData ().value<Configuration::impl::audio_info_type> ().first.isNull ());
+        }
+  }
+
+  void pulseAudioNamesRoundTripThroughConfiguration ()
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
+    auto& d = dialog ();
+    d.tci_audio_ = false;
+    d.is_tci_ = false;
+    d.hideCARD_ = false;
+    bool checked {false};
+    for (auto direction : {AudioDirection::Input, AudioDirection::Output})
+      {
+        auto const devices = available_audio_devices (direction);
+        auto candidate = std::find_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& device) {
+          auto const label = device.description ();
+          return supports_audio_pcm (device)
+            && QString::fromUtf8 (device.id ()) != label
+            && std::count_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& other) {
+              return other.description () == label;
+            }) == 1
+            && std::none_of (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& other) {
+              return QString::fromUtf8 (other.id ()) == label;
+            });
+        });
+        if (candidate == devices.cend ()) continue;
+        checked = true;
+        auto const name = QString::fromUtf8 (candidate->id ());
+        QComboBox choices;
+        auto restored = d.find_audio_device (direction, &choices, name);
+        QVERIFY (restored == *candidate);
+        QCOMPARE (choices.currentText (), candidate->description ());
+        QComboBox description_choices;
+        QVERIFY (d.find_audio_device (direction, &description_choices, candidate->description ()) == *candidate);
+        for (bool sorted : {false, true})
+          {
+            d.sortAlphabetically_ = sorted;
+            AudioDeviceInfo previous_selection;
+            d.load_audio_devices (direction, &choices, &previous_selection);
+            QVERIFY (previous_selection.isNull ());
+            QVERIFY (choices.currentData ().value<Configuration::impl::audio_info_type> ().first == *candidate);
+            QCOMPARE (choices.currentText (), candidate->description ());
+          }
+        if (direction == AudioDirection::Input) d.audio_input_device_ = restored;
+        else d.audio_output_device_ = restored;
+        d.write_settings ();
+        auto const key = direction == AudioDirection::Input
+          ? "Configuration/SoundInName" : "Configuration/SoundOutName";
+        QCOMPARE (settings_->value (key).toString (), name);
+      }
+    if (!checked) QSKIP ("Requires a PulseAudio device with distinct native ID and description.");
+#else
+    QSKIP ("This check exercises Qt 6 Linux PulseAudio device identities.");
+#endif
   }
 
   void baudRatePresetsRemainCanonicalAcrossTranslations ()
@@ -4895,7 +4970,7 @@ private slots:
         QVERIFY (buttons);
         QVERIFY (recursive);
         auto const geometry_in = [] (QWidget * widget, QWidget * ancestor) {
-            return QRect {widget->mapTo (ancestor, {}), widget->size ()};
+            return QRect {widget->mapTo (ancestor, QPoint {}), widget->size ()};
           };
         nested.resize ({650, 680});
         nested.layout ()->activate ();

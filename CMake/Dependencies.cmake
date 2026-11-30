@@ -203,26 +203,40 @@ if (WSJT_FOX_OTP)
 endif ()
 
 #
-# Qt5 setup
+# Selected Qt major
 #
 
-# Widgets finds its own dependencies.
-find_package (Qt5 COMPONENTS Widgets SerialPort Multimedia PrintSupport Sql LinguistTools WebSockets Concurrent REQUIRED)
+set (QT_DEFAULT_MAJOR_VERSION ${WSJTX_QT_MAJOR})
+if (WSJTX_QT_MAJOR STREQUAL "6")
+  if (CMAKE_CROSSCOMPILING AND NOT QT_HOST_PATH)
+    message (FATAL_ERROR
+      "Qt 6 cross-builds require QT_HOST_PATH pointing to matching native Qt 6 tools")
+  endif ()
+  find_package (Qt6 6.8 COMPONENTS Widgets SerialPort Multimedia PrintSupport Sql LinguistTools WebSockets Concurrent REQUIRED)
+  add_compile_definitions (QT_WARN_DEPRECATED_UP_TO=0x060800)
+  if (WIN32 AND Boost_USE_STATIC_LIBS)
+    target_link_libraries (Boost::log INTERFACE synchronization)
+  endif ()
+else ()
+  find_package (Qt5 5.15 COMPONENTS Widgets SerialPort Multimedia PrintSupport Sql LinguistTools WebSockets Concurrent REQUIRED)
+endif ()
+message (STATUS "Using ${WSJT_QT_PACKAGE} ${${WSJT_QT_PACKAGE}Core_VERSION}")
+include (QtCompat)
 
-if (CMAKE_CROSSCOMPILING)
+if (CMAKE_CROSSCOMPILING AND WSJTX_QT_MAJOR STREQUAL "5")
   if (NOT WSJT_QT_HOST_PATH)
     message (FATAL_ERROR
       "WSJT_QT_HOST_PATH is required when cross-compiling with Qt 5")
   endif ()
   foreach (_qt_tool IN ITEMS qmake moc uic rcc lrelease lupdate lconvert)
-    if (TARGET Qt5::${_qt_tool})
+    if (TARGET ${WSJT_QT_PACKAGE}::${_qt_tool})
       set (_qt_host_tool "${WSJT_QT_HOST_PATH}/${_qt_tool}${CMAKE_HOST_EXECUTABLE_SUFFIX}")
       if (NOT EXISTS "${_qt_host_tool}")
         message (FATAL_ERROR "Native Qt tool not found: ${_qt_host_tool}")
       endif ()
-      set_property (TARGET Qt5::${_qt_tool} PROPERTY IMPORTED_LOCATION "${_qt_host_tool}")
+      set_property (TARGET ${WSJT_QT_PACKAGE}::${_qt_tool} PROPERTY IMPORTED_LOCATION "${_qt_host_tool}")
       foreach (_qt_config IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-        set_property (TARGET Qt5::${_qt_tool} PROPERTY
+        set_property (TARGET ${WSJT_QT_PACKAGE}::${_qt_tool} PROPERTY
           IMPORTED_LOCATION_${_qt_config} "${_qt_host_tool}")
       endforeach ()
     endif ()
@@ -233,8 +247,10 @@ if (CMAKE_CROSSCOMPILING)
 endif ()
 
 if (WIN32)
-  add_definitions (-DQT_NEEDS_QTMAIN)
-  find_package (Qt5AxContainer REQUIRED)
+  if (WSJTX_QT_MAJOR STREQUAL "5")
+    add_definitions (-DQT_NEEDS_QTMAIN)
+  endif ()
+  find_package (${WSJT_QT_PACKAGE} COMPONENTS AxContainer REQUIRED)
 endif (WIN32)
 
 #

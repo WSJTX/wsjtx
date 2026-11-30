@@ -154,7 +154,7 @@ namespace
   class SilentAudioInput final : public AudioInputSource
   {
   public:
-    void start (QAudioDeviceInfo const&, int, AudioDevice *, unsigned,
+    void start (AudioDeviceInfo const&, int, AudioDevice *, unsigned,
                 AudioDevice::Channel) override {}
     void suspend () override {}
     void resume () override {}
@@ -165,7 +165,7 @@ namespace
   class SilentAudioOutput final : public AudioOutputSink
   {
   public:
-    void setFormat (QAudioDeviceInfo const&, unsigned, int) override {}
+    void setFormat (AudioDeviceInfo const&, unsigned, int) override {}
     void restart (QIODevice *, TxEvidence::TxPlaybackContext, qint64) override {}
     void suspend () override {}
     void resume () override {}
@@ -205,7 +205,7 @@ void completeScriptedTestDecode (DecoderBackend * backend)
 BestSPTestEnvironment::BestSPTestEnvironment ()
   : settingsPath_ {QDir {QStandardPaths::writableLocation (QStandardPaths::ConfigLocation)}
       .filePath (QCoreApplication::applicationName () + ".ini")}
-  , dataPath_ {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}
+  , dataPath_ {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}
 {
 }
 
@@ -240,7 +240,7 @@ QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
   settings->setValue ("Tune/Monitor", false);
   settings->setValue ("Common/Splash_v1.7", false);
   settings->sync ();
-  QDir const data {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
+  QDir const data {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
   if (!QDir {}.mkpath (data.path ())) return "Cannot create isolated Best S+P data directory.";
   QFile countries {data.filePath ("cty.dat")};
   if (!countries.open (QIODevice::WriteOnly | QIODevice::Text)) return countries.errorString ();
@@ -575,11 +575,13 @@ bool BestSPApplicationTestController::competingCQSelections ()
       }
     selectPolicy (AutoRespondPolicy::First);
     window_->ui->respondComboBox->setVisible (true);
-    QApplication::setActiveWindow (window_);
+    window_->activateWindow ();
     window_->ui->autoButton->setFocus ();
+    QApplication::processEvents (QEventLoop::ExcludeUserInputEvents);
     if (!require (window_->ui->autoButton->hasFocus (),
                   "The Pounce activation control did not receive focus.")) return false;
-    QMouseEvent event {QEvent::MouseButtonPress, QPointF {}, Qt::RightButton,
+    QMouseEvent event {QEvent::MouseButtonPress, QPointF {},
+                       QPointF {window_->mapToGlobal (QPoint {})}, Qt::RightButton,
                        Qt::RightButton, Qt::NoModifier};
     QApplication::sendEvent (window_, &event);
     return require (pounce, "Right-click did not activate Wait and Pounce.");
@@ -691,7 +693,7 @@ bool BestSPApplicationTestController::settingsCQSelection ()
         {
           auto * devices = dialog->findChild<QComboBox *> (name);
           if (devices && devices->currentIndex () < 0)
-            devices->addItem ("Silent test device", QVariant::fromValue (QAudioDeviceInfo {}));
+            devices->addItem ("Silent test device", QVariant::fromValue (AudioDeviceInfo {}));
         }
       if (accept) dialog->accept ();
       else dialog->reject ();
@@ -703,11 +705,13 @@ bool BestSPApplicationTestController::settingsCQSelection ()
     return require (visited && !timedOut, "The isolated Wait-features Settings edit did not finish.");
   };
   auto const armPounce = [this] {
-    QApplication::setActiveWindow (window_);
+    window_->activateWindow ();
     window_->ui->autoButton->setFocus ();
+    QApplication::processEvents (QEventLoop::ExcludeUserInputEvents);
     if (!require (window_->ui->autoButton->hasFocus (),
                   "The Pounce activation control did not receive focus.")) return false;
-    QMouseEvent event {QEvent::MouseButtonPress, QPointF {}, Qt::RightButton,
+    QMouseEvent event {QEvent::MouseButtonPress, QPointF {},
+                       QPointF {window_->mapToGlobal (QPoint {})}, Qt::RightButton,
                        Qt::RightButton, Qt::NoModifier};
     QApplication::sendEvent (window_, &event);
     return require (pounce, "Right-click did not arm Pounce.");
@@ -741,11 +745,13 @@ bool BestSPApplicationTestController::pounceSelections ()
 {
   auto * scripted = static_cast<ScriptedDecoderBackend *> (backend_);
   auto const arm = [this] {
-    QApplication::setActiveWindow (window_);
+    window_->activateWindow ();
     window_->ui->autoButton->setFocus ();
+    QApplication::processEvents (QEventLoop::ExcludeUserInputEvents);
     if (!require (window_->ui->autoButton->hasFocus (),
                   "The Pounce activation control did not receive focus.")) return false;
-    QMouseEvent event {QEvent::MouseButtonPress, QPointF {}, Qt::RightButton,
+    QMouseEvent event {QEvent::MouseButtonPress, QPointF {},
+                       QPointF {window_->mapToGlobal (QPoint {})}, Qt::RightButton,
                        Qt::RightButton, Qt::NoModifier};
     QApplication::sendEvent (window_, &event);
     return require (pounce, "Right-click did not arm Pounce.");

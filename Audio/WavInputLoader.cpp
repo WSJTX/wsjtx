@@ -62,7 +62,11 @@ WavInputResult load_wav_input (QString const& name, int sample_limit)
       if (11025 == wav.format.sampleRate ())
         {
           result.samples.resize (std::max (sample_limit, wav12_output_capacity), 0);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+          short sample_size = wav.format.bytesPerSample () * 8;
+#else
           short sample_size = wav.format.sampleSize ();
+#endif
           {
             std::lock_guard<std::mutex> lock {wav12_mutex};
             wav12_ (result.samples.data (), result.samples.data (), &frames_read, &sample_size);

@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <sstream>
 
@@ -621,13 +623,41 @@ namespace
 
     float sample (int frame, int channel = 0) const
     {
-      return TciStream::float_payload (packet)[frame * TciStream::header (packet)->channels + channel];
+      auto const * header = TciStream::header (packet);
+      if (!header || header->channels < 1 || header->channels > 2
+          || !TciStream::has_complete_float_payload (packet, header->length)
+          || header->length % header->channels || frame < 0 || channel < 0
+          || quint32 (channel) >= header->channels
+          || quint32 (frame) >= header->length / header->channels)
+        {
+          QTest::qFail ("Invalid TCI audio sample range", __FILE__, __LINE__);
+          return std::numeric_limits<float>::quiet_NaN ();
+        }
+      auto const offset = TciStream::HeaderSize
+        + (quint64 (frame) * header->channels + quint32 (channel)) * sizeof (float);
+      float value;
+      std::memcpy (&value, packet.constData () + offset, sizeof (value));
+      return value;
     }
 
     double rms (int first = 0, int count = -1) const
     {
       auto const * header = TciStream::header (packet);
-      if (count < 0) count = int (header->length / header->channels) - first;
+      if (!header || header->channels < 1 || header->channels > 2
+          || !TciStream::has_complete_float_payload (packet, header->length)
+          || header->length % header->channels || first < 0
+          || quint32 (first) > header->length / header->channels)
+        {
+          QTest::qFail ("Invalid TCI audio RMS range", __FILE__, __LINE__);
+          return std::numeric_limits<double>::quiet_NaN ();
+        }
+      auto const remaining = int (header->length / header->channels) - first;
+      if (count < 0) count = remaining;
+      if (count <= 0 || count > remaining)
+        {
+          QTest::qFail ("Invalid TCI audio RMS sample count", __FILE__, __LINE__);
+          return std::numeric_limits<double>::quiet_NaN ();
+        }
       double energy {0};
       for (int i = first; i < first + count; ++i) energy += sample (i) * sample (i);
       return std::sqrt (energy / count);

@@ -16,7 +16,7 @@ namespace
   QString sanitize_holder (QString const& value)
   {
     QString result;
-    result.reserve (std::min (value.size (), 64));
+    result.reserve (std::min<decltype (value.size ())> (value.size (), 64));
     for (auto const character : value.left (64))
       {
         if (character.isPrint ()) result.append (character);
