@@ -149,6 +149,7 @@ private:
   HeardByModel model_;
   QTableView * table_;
   QHBoxLayout * second_ {nullptr};   // mode and band, and "Only my call" and "Only wanted"
+  QHBoxLayout * third_ {nullptr};    // "On days", "Hide my call" and "Most Recent"
   QLabel * status_;
   QLabel * credit_;
   QLabel * in_use_;             // mode and band read from the main window
