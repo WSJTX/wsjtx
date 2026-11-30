@@ -59,7 +59,8 @@ entry reset_ft8apsetvar()
 
     if(hiscall.ne.hiscallprev) then
       hiscallprev=hiscall
-! Encode a dummy standard message: i3=1, 28 1 28 1 1 15
+! Encode a dummy CQ message: type 1, or type 2 for a /P call (type 4 for a
+! nonstandard DX call)
       if(len_trim(hiscall).gt.2) then
         if(lhiscallstd .and. len_trim(hisgrid4).eq.4) then; msg='CQ '//trim(hiscall)//' '//trim(hisgrid4)
         else; msg='CQ '//trim(hiscall)
@@ -68,9 +69,13 @@ entry reset_ft8apsetvar()
         call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
         call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
 !read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
-        if(lhiscallstd .and. i3.ne.1 .or. .not.lhiscallstd .and. i3.ne.4 .or. (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 1
+        if(lhiscallstd .and. i3.ne.1 .and. i3.ne.2 .or. .not.lhiscallstd .and. i3.ne.4 .or. &
+             (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 1
         read(c77,'(77i1)',err=1) apcqsym(1:77)
         apcqsym=2*apcqsym-1
+! For a /P call nothing below is rebuilt in this call; those templates keep
+! whatever they held before.
+        if(i3.eq.2) go to 32
       endif
 
       if(lhiscallstd .and. .not.lmycallstd) then
