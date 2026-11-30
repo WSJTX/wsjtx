@@ -2,8 +2,8 @@ program test_packjt77_hash_state
 
   use packjt77
   use packjt77_test_helpers
-  use ft8_mod1, only : mycall, hiscall, lhound, mybcall, hisbcall, hisgrid4, apcqsym, apsym, &
-       apsymmyns2, apsymsp
+  use ft8_mod1, only : mycall, hiscall, lhound, mybcall, hisbcall, hisgrid4, apcqsym, apsym, aptypebits, &
+       apsymmyns2, apsymsp, aptypebitsmy, aptypebitsdx
   implicit none
 
   integer :: ntests
@@ -47,7 +47,7 @@ program test_packjt77_hash_state
   call expect_dx_macro_option_uses_explicit_base()
   call expect_failed_pack77_candidates_do_not_record_hashes()
   call expect_ft8apsetvar_does_not_record_template_hashes()
-  call expect_ft8apsetvar_cq_mask_carries_message_type()
+  call expect_ft8apsetvar_templates_carry_message_type()
   call expect_var_tx_rx_separation()
   call expect_mycall_dxcall_substitutions()
   call expect_invalid_standard_call_decode_failure()
@@ -946,12 +946,13 @@ contains
     ntests=ntests+1
   end subroutine expect_ft8apsetvar_does_not_record_template_hashes
 
-  subroutine expect_ft8apsetvar_cq_mask_carries_message_type()
-! A standard /P call is sent as a type 2 message, so the CQ AP template must
-! be built for it and its type bits must be 010, not the type 1 pattern 001.
-! For a /P DX call nothing after the CQ template is rebuilt in the same call, so
-! the other templates keep what they held (the checks below preset them); when
-! MyCall or the hound setting changed in that call they are rebuilt by the next.
+  subroutine expect_ft8apsetvar_templates_carry_message_type()
+! A standard /P call is sent as a type 2 message, so the AP templates built for
+! it carry the type bits 010 (not the type 1 pattern 001) and the /P flag.
+! With a nonstandard MyCall, or in hound mode, nothing after the CQ template is
+! rebuilt for a /P DX call in the same call: the other templates keep what they
+! held (the checks below preset them); when MyCall or the hound setting changed in
+! that call they are rebuilt by the next.
     logical(1) :: lmycallstd, lhiscallstd
     character(len=77) :: c77
     integer :: i3,n3,expected(77)
@@ -974,6 +975,9 @@ contains
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call assert_true('CQ plain type bits 001', &
          apcqsym(75).eq.-1 .and. apcqsym(76).eq.-1 .and. apcqsym(77).eq.1)
+    call assert_true('MyCall and DX call template built, plain', apsym(1).ne.99 .and. apsym(58).eq.-1)
+    call assert_true('MyCall and DX call type bits 001', &
+         aptypebits(1).eq.-1 .and. aptypebits(2).eq.-1 .and. aptypebits(3).eq.1)
 
     apsym=7.0
     call clear_all_state('N0AAA','K1ABC/P')
@@ -984,8 +988,49 @@ contains
     call assert_true('CQ /P template built',apcqsym(1).ne.99)
     call assert_true('CQ /P type bits 010', &
          apcqsym(75).eq.-1 .and. apcqsym(76).eq.1 .and. apcqsym(77).eq.-1)
-    call assert_true('other templates left alone for a /P DX call', &
-         all(apsym.eq.7.0))
+    call assert_true('MyCall and DX call template rebuilt for a /P DX call', apsym(1).ne.99 .and. apsym(58).eq.1)
+    call assert_true('MyCall and DX call type bits 010 for a /P DX call', &
+         aptypebits(1).eq.-1 .and. aptypebits(2).eq.1 .and. aptypebits(3).eq.-1)
+    call assert_true('MyCall alone stays type 1 for a /P DX call', &
+         aptypebitsmy(1).eq.-1 .and. aptypebitsmy(2).eq.-1 .and. aptypebitsmy(3).eq.1)
+    call assert_true('DX call alone is type 2 for a /P DX call', &
+         aptypebitsdx(1).eq.-1 .and. aptypebitsdx(2).eq.1 .and. aptypebitsdx(3).eq.-1)
+
+! A /P MyCall with a plain DX call: the pair and MyCall alone are type 2, the
+! DX call alone is type 1.
+    mycall='N0AAA/P     '
+    mybcall='N0AAA       '
+    call clear_all_state('N0AAA/P','K1ABC')
+    knowledge%mycall13='N0AAA/P'
+    knowledge%dxcall13='K1ABC'
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('pair type bits 010 for a /P MyCall', &
+         aptypebits(2).eq.1 .and. aptypebits(3).eq.-1)
+    call assert_true('MyCall alone is type 2 for a /P MyCall', &
+         aptypebitsmy(1).eq.-1 .and. aptypebitsmy(2).eq.1 .and. aptypebitsmy(3).eq.-1)
+    call assert_true('DX call alone stays type 1 for a /P MyCall', &
+         aptypebitsdx(1).eq.-1 .and. aptypebitsdx(2).eq.-1 .and. aptypebitsdx(3).eq.1)
+    mycall='N0AAA       '
+    call clear_all_state('N0AAA','K1ABC/P')
+    knowledge%mycall13='N0AAA'
+    knowledge%dxcall13='K1ABC/P'
+    hiscall='K1ABC/P     '
+    hisbcall='K1ABC/P     '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+
+    call clear_all_state('N0AAA','K1ABC')
+    knowledge%dxcall13='K1ABC'
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('type bits back to 001 for a plain DX call', &
+         aptypebits(2).eq.-1 .and. aptypebits(3).eq.1 .and. apsym(58).eq.-1)
+    call assert_true('MyCall alone and DX call alone back to 001', &
+         aptypebitsmy(3).eq.1 .and. aptypebitsdx(3).eq.1)
+    hiscall='K1ABC/P     '
+    hisbcall='K1ABC/P     '
 
     call clear_all_state('N0AAA','K1ABC/P')
     knowledge%dxcall13='K1ABC/P'
@@ -1006,8 +1051,7 @@ contains
          all(apcqsym.eq.2*expected-1))
 
 ! MyCall and the DX call change in the same decode, the new DX call being /P:
-! the MyCall template is rebuilt by the next decode (a /P call is not built
-! yet, so it is marked invalid), not left as it was.
+! the MyCall and DX call template is built for the new pair at once (type 2).
     call clear_all_state('N0AAA','K1ABC')
     knowledge%dxcall13='K1ABC'
     hiscall='K1ABC       '
@@ -1019,9 +1063,33 @@ contains
     hiscall='K1ABC/P     '
     hisbcall='K1ABC/P     '
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('MyCall and DX call template built after both changed together', &
+         apsym(1).ne.99 .and. apsym(58).eq.1)
+    mycall='N0AAA       '
+    mybcall='N0AAA       '
+
+! The same with a nonstandard MyCall: nothing after the CQ template is built
+! for a /P DX call, so the MyCall template keeps what it held. The next decode
+! rebuilds it, and a /P report to a hashed MyCall cannot be packed, so it is
+! then marked invalid.
+    lmycallstd=.false.
+    mycall='PJ4/N0AAA   '
+    mybcall='N0AAA       '
+    call clear_all_state('PJ4/N0AAA','K1ABC')
+    knowledge%mycall13='PJ4/N0AAA'
+    knowledge%dxcall13='K1ABC'
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
-    call assert_true('MyCall template rebuilt after MyCall and the DX call changed together', &
-         apsym(1).eq.99)
+    apsymmyns2=7.0
+    mycall='PJ4/N0BBB   '
+    hiscall='K1ABC/P     '
+    hisbcall='K1ABC/P     '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('nonstandard-MyCall template rebuilt (invalid: a /P report cannot be packed) after MyCall and the DX call changed together', &
+         apsymmyns2(1).eq.99)
+    lmycallstd=.true.
     mycall='N0AAA       '
     mybcall='N0AAA       '
 
@@ -1052,12 +1120,14 @@ contains
     hisbcall='K1ABC       '
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     apsymmyns2=7.0
+    apsym=7.0
     mycall='PJ4/N0BBB   '
     hiscall='Q1ABC       '
     hisbcall='Q1ABC       '
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call assert_true('MyCall template rebuilt after an unpackable CQ', apsymmyns2(1).eq.99)
+    call assert_true('MyCall and DX call template invalid after an unpackable CQ', apsym(1).eq.99)
     lmycallstd=.true.
     mycall='N0AAA       '
     mybcall='N0AAA       '
@@ -1074,10 +1144,12 @@ contains
     knowledge%dxcall13='K1ABC/P'
     call reset_ft8apsetvar()
     apsymmyns2=7.0
+    apsym=7.0
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call assert_true('CQ /P template built, nonstandard MyCall',apcqsym(1).ne.99)
     call assert_true('nonstandard-MyCall templates left alone for a /P DX call', &
          all(apsymmyns2.eq.7.0))
+    call assert_true('MyCall and DX call template not built for this DX call (invalid)', apsym(1).eq.99)
 
     lmycallstd=.true.
     lhound=.true.
@@ -1088,9 +1160,11 @@ contains
     hisbcall='K1ABC       '
     call reset_ft8apsetvar()
     apsymsp=7.0
+    apsym=7.0
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call assert_true('hound templates left alone for a /P DX call', &
          all(apsymsp.eq.7.0))
+    call assert_true('hound MyCall and DX call template not built for this DX call (invalid)', apsym(1).eq.99)
     lhound=.false.
 
     hisgrid4='    '
@@ -1099,7 +1173,7 @@ contains
     call reset_ft8apsetvar()
 
     ntests=ntests+1
-  end subroutine expect_ft8apsetvar_cq_mask_carries_message_type
+  end subroutine expect_ft8apsetvar_templates_carry_message_type
 
   subroutine expect_var_tx_rx_separation()
     character(len=37) :: input

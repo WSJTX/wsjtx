@@ -4,7 +4,7 @@ subroutine ft8apsetvar(lmycallstd,lhiscallstd,numthreads,knowledge)
   use ft8_codec_context, only: get_ft8_codec_state
   use ft8_mod1, only : apsym,mycall,hiscall,apsymsp,lhound,apsymdxns1,apsymdxnsrrr,mybcall,hisbcall,apcqsym,hisgrid4,     &
                        apsymdxnsrr73,apsymdxns73,apsymmyns1,apsymmyns2,apsymmynsrr73,apsymmyns73,apsymdxstd,apsymdxnsr73, &
-                       apsymdxns732,apsymmynsrrr
+                       apsymdxns732,apsymmynsrrr,aptypebits,aptypebitsmy,aptypebitsdx
   character*77 c77
   character*37 msg,msgchk
   character*12 hiscallt,mycallprev,hiscallprev
@@ -12,7 +12,7 @@ subroutine ft8apsetvar(lmycallstd,lhiscallstd,numthreads,knowledge)
   character*12 mycallsave
   logical(1) lhoundsave
   logical firstsave
-  integer :: i1,i3,n3,nlenmyc
+  integer :: i1,i3,n3,nlenmyc,nlen
   logical lnohiscall,unpk77_successvar,first
   logical(1) lhoundprev
   logical(1), intent(in) :: lmycallstd,lhiscallstd
@@ -54,6 +54,7 @@ entry reset_ft8apsetvar()
 
     mycallsave=mycallprev; lhoundsave=lhoundprev; firstsave=first
     first=.false.; mycallprev=mycall; lhoundprev=lhound
+    aptypebits=[-1,-1,1]; aptypebitsmy=[-1,-1,1]; aptypebitsdx=[-1,-1,1]
 
 ! shall hash both callsigns for making AP masks with nonstandard callsign message
     if(.not.lhound) call fold_queued_calls_for_state(codec,numthreads)
@@ -82,10 +83,11 @@ entry reset_ft8apsetvar()
              (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 1
         read(c77,'(77i1)',err=1) apcqsym(1:77)
         apcqsym=2*apcqsym-1
-! For a /P call nothing below is rebuilt in this call, so the MyCall and hound
-! templates stay due for the next one.
-        if(i3.eq.2) then
+! For a /P DX call with a nonstandard MyCall (or hound mode) nothing below is
+! rebuilt in this call, so the MyCall and hound templates stay due for the next one.
+        if(i3.eq.2 .and. .not.(lmycallstd .and. lhiscallstd .and. .not.lhound)) then
           mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
+          apsym=0; apsym(1)=99; apsym(30)=99 ! not built for this DX call
           go to 32
         endif
       endif
@@ -169,9 +171,18 @@ entry reset_ft8apsetvar()
       call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
       call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
 !read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
-      if(i3.ne.1 .or. (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 9
+      if((i3.ne.1 .and. i3.ne.2) .or. (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 9
       read(c77,'(58i1)',err=9) apsym(1:58)
       apsym=2*apsym-1; if(lnohiscall) apsym(30)=99
+      if(i3.eq.2) aptypebits=[-1,1,-1]
+      nlen=len_trim(mycall)
+      if(nlen.gt.2) then
+        if(mycall(nlen-1:nlen).eq.'/P') aptypebitsmy=[-1,1,-1]
+      endif
+      nlen=len_trim(hiscallt)
+      if(nlen.gt.2) then
+        if(hiscallt(nlen-1:nlen).eq.'/P') aptypebitsdx=[-1,1,-1]
+      endif
     endif
 
     if(lhound) then
@@ -240,6 +251,7 @@ entry reset_ft8apsetvar()
 
 1 apcqsym=0; apcqsym(1)=99; apcqsym(30)=99
   mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
+  apsym=0; apsym(1)=99; apsym(30)=99 ! not built: the CQ cannot be packed
   go to 32
 2 apsymdxstd=0; apsymdxstd(1)=99; apsymdxstd(30)=99; go to 32
 3 apsymdxnsrr73=0; apsymdxnsrr73(1)=99; apsymdxnsrr73(30)=99; go to 32

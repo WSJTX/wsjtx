@@ -31,7 +31,7 @@ module ft8_mod1
        apsymmyns2(58),apsymmynsrr73(77),apsymmyns73(77),                  &
        nmycnsaptypes(0:5,27),apsymdxstd(58),apsymdxnsr73(77),             &
        apsymdxns732(77),apsymmynsrrr(77),idtonedxcns73(58),               &
-       idtonefox73(58),idtonespec(58),nintcount
+       idtonefox73(58),idtonespec(58),nintcount,aptypebits(3),aptypebitsmy(3),aptypebitsdx(3)
   integer, parameter :: mrr73(19)=2*PACK77_TYPE1_RR73_TAIL-1
   integer*1 gen(91,174)
   logical one(0:511,0:8),first_osd
@@ -46,6 +46,13 @@ module ft8_mod1
   data     mcq/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0/
   data    mrrr/0,1,1,1,1,1,1,0,1,0,0,1,0,0,1,0,0,0,1/
   data     m73/0,1,1,1,1,1,1,0,1,0,0,1,0,1,0,0,0,0,1/
+! Message type bits (75:77), as +-1 signs, of the AP templates built from MyCall
+! and DxCall: 001 (type 1) unless the message is type 2 (a /P call), 010.
+! aptypebits: the pair (MyCall DxCall ...); aptypebitsmy: MyCall alone
+! (MyCall ??? ???); aptypebitsdx: DxCall alone (??? DxCall ...).
+  data aptypebits/-1,-1,1/
+  data aptypebitsmy/-1,-1,1/
+  data aptypebitsdx/-1,-1,1/
   data   icos7/3,1,4,0,6,5,2/
   data graymap/0,1,3,2,5,6,4,7/
   data mycall12_0/'dummy'/
