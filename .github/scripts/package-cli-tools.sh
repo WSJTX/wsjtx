@@ -4,7 +4,8 @@
 #
 #   package-cli-tools.sh --platform macos|linux|windows --version V --arch A \
 #       --groups FILE --source DIR --out DIR \
-#       [--dll-dir DIR --system-dir DIR] [--linuxdeploy COMMAND] [--distro bookworm|trixie]
+#       [--dll-dir DIR --system-dir DIR [--windows-api-floor 0x0A00]] \
+#       [--linuxdeploy COMMAND] [--distro bookworm|trixie] \
 #       [--qt-metadata-dir DIR]
 #
 # wsjtx-V-<target>-<tarball>.tar.gz holds one directory of the same name: the
@@ -39,6 +40,7 @@ set -euo pipefail
 PLATFORM=""; VERSION=""; ARCH=""; GROUPS_FILE=""; SOURCE=""; OUT=""; DLL_DIR=""; SYSTEM_DIR=""; LINUXDEPLOY=""
 DISTRO=""
 QT_METADATA_DIR=""
+WINDOWS_API_FLOOR="0x0A00"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --platform) PLATFORM="$2"; shift 2 ;;
@@ -50,11 +52,16 @@ while [ "$#" -gt 0 ]; do
     --out) OUT="$2"; shift 2 ;;
     --dll-dir) DLL_DIR="$2"; shift 2 ;;
     --system-dir) SYSTEM_DIR="$2"; shift 2 ;;
+    --windows-api-floor) WINDOWS_API_FLOOR="$2"; shift 2 ;;
     --linuxdeploy) LINUXDEPLOY="$2"; shift 2 ;;
     --qt-metadata-dir) QT_METADATA_DIR="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+case "$WINDOWS_API_FLOOR" in
+  0x0A00) ;;
+  *) echo "unsupported --windows-api-floor: $WINDOWS_API_FLOOR" >&2; exit 2 ;;
+esac
 if [ -n "$DISTRO" ]; then
   case "$PLATFORM:$ARCH:$DISTRO" in
     linux:armhf:bookworm|linux:armhf:trixie) ;;

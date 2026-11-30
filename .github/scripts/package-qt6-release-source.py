@@ -22,6 +22,7 @@ RECIPES = (
     ".github/scripts/apply-qt6-security-patches.sh",
     ".github/scripts/build-qt6.sh",
     ".github/scripts/package-qt6-release-source.py",
+    ".github/actions/build-windows-deps/qt6-toolchain.cmake",
     ".github/scripts/run-apt-get.sh",
     ".github/scripts/armhf-ci-image-config.sh",
     ".github/scripts/armhf-toolchain-config.sh",
@@ -250,7 +251,8 @@ def write_source(version, output, archives, download):
             "Use --release-security-fixes and the platform options listed in your\n"
             "package's qt6-build-inputs.json. Controlled macOS builds use\n"
             "--controlled-macos --deployment-target 12.0. Linux desktop builds use\n"
-            "--pulse-device-fixes. Windows builds use an MSYS2 UCRT64 shell.\n"
+            "--pulse-device-fixes. Windows builds use an MSYS2 UCRT64 shell with\n"
+            "CMAKE_TOOLCHAIN_FILE=.github/actions/build-windows-deps/qt6-toolchain.cmake.\n"
             "Match your package's qt6-build-inputs.json and qt6-applied-patches.tsv.\n"
             "To build WSJT-X against your Qt build, unpack the separate WSJT-X source\n"
             "archive from the same release. Configure CMake with -DWSJTX_QT_MAJOR=6 and\n"

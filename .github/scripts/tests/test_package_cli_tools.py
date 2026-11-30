@@ -551,6 +551,7 @@ class PackageCliToolsTests(unittest.TestCase):
         result = self.package(
             "windows", ["jt9 jt9", "utilities encode77"],
             "--dll-dir", str(self.root / "dlls"), "--system-dir", str(self.root / "system"),
+            "--windows-api-floor", "0x0A00",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(

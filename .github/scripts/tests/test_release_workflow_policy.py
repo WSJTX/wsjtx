@@ -118,6 +118,20 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         self.assertIn("- warm-macos-x86_64-deps", summary)
         self.assertIn("- warm-macos-x86_64-ccache", summary)
 
+    def test_signed_installers_are_smoke_tested_in_jobs_without_signing_credentials(self):
+        macos = (ROOT / ".github/workflows/build-macos.yml").read_text()
+        for workflow, name, dependency, smoke in (
+            (macos, "verify_distribution_package", "sign_distribution", "smoke-macos-release-app.sh"),
+            (SIGN, "verify_installed_package", "verify", "smoke-windows-release-install.sh"),
+        ):
+            with self.subTest(job=name):
+                body = job(workflow, name)
+                self.assertIn(f"needs: {dependency}", body)
+                self.assertIn("uses: actions/download-artifact@", body)
+                self.assertIn(smoke, body)
+                self.assertNotIn("environment:", body)
+                self.assertNotIn("secrets.", body)
+
     def test_public_release_marks_every_non_ga_channel_prerelease_and_latest_stays_ga_only(self):
         publish = step(PUBLIC, "Publish public GitHub Release")
         self.assertRegex(publish, r'if \[ "\$CHANNEL" != GA \]; then\s+EXPECTED_PRERELEASE=true\s+fi')
