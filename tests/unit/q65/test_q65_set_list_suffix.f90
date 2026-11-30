@@ -3,10 +3,14 @@ program test_q65_set_list_suffix
 ! a station sends.  A standard callsign with a /R or /P suffix is still a
 ! standard callsign (type 1 for /R, type 2 for /P), so the list must hold the
 ! suffixed messages, not nonstandard <hashed> forms.  Any other suffix (/M)
-! makes the call nonstandard.
+! makes the call nonstandard.  The contest-mode list (q65_set_list2) adds the
+! current call only when a grid is given, the call is standard and it fits the
+! six-character field the list uses.
 
+  use types, only: q3list
+  use q65_callers, only: Q65_MAX_CALLERS,Q65_MAX_CODEWORDS
   implicit none
-  external :: genq65,q65_set_list,stdcall_suffix
+  external :: genq65,q65_set_list,q65_set_list2,stdcall_suffix
   integer, parameter :: MAX_NCW=411
   integer :: codewords(63,MAX_NCW)
   integer :: ncw,nfail
@@ -42,6 +46,15 @@ program test_q65_set_list_suffix
   call check_not_in_list('K1ABC','JN6','CQ K1ABC JN6')
   call check_not_in_list('K1ABC','JN6','K1JT K1ABC JN6')
 
+! Contest-mode list: with a grid given, the current call is added only when it
+! is standard and has at most six characters.
+  call check_list2_current('K1AB/P',11)
+  call check_list2_current('K1AB/R',11)
+  call check_list2_current('K1AB/M',1)
+  call check_list2_current('KA1AB/P',1)
+  call check_list2_current('K1ABC/P',1)
+  call check_list2_current('K1ABC',11)
+
   if(nfail.ne.0) then
      print *, 'Q65 set_list suffix tests FAILED:',nfail
      error stop 1
@@ -49,6 +62,25 @@ program test_q65_set_list_suffix
   print *, 'Q65 set_list suffix tests passed'
 
 contains
+
+  subroutine check_list2_current(call0,expected_ncw)
+    character(len=*), intent(in) :: call0
+    integer, intent(in) :: expected_ncw
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    type(q3list) :: callers(Q65_MAX_CALLERS)
+    integer, allocatable :: cw(:,:)
+    integer :: ncw2
+    allocate(cw(63,Q65_MAX_CODEWORDS))
+    mycall='K1JT'
+    hiscall=call0
+    hisgrid='FN42'
+    call q65_set_list2(mycall,hiscall,hisgrid,callers,0,cw,ncw2)
+    if(ncw2.ne.expected_ncw) then
+       print *, 'q65_set_list2 with current call ',trim(call0),': ncw =',ncw2,' expected ',expected_ncw
+       nfail=nfail+1
+    endif
+  end subroutine check_list2_current
 
   subroutine check_stdcall(call0,expected)
     character(len=*), intent(in) :: call0

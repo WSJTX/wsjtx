@@ -21,7 +21,10 @@ subroutine q65_set_list2(mycall,hiscall,hisgrid,callers,nhist2,codewords,ncw)
   ncw=0
   if(nhist2.lt.0 .or. nhist2.gt.Q65_MAX_CALLERS) return
 
-  call stdcall(hiscall,std)
+  call stdcall_suffix(hiscall,std)
+! The current call is listed through the six-character field c6 below, so a
+! longer call cannot be listed.
+  if(len_trim(hiscall).gt.6) std=.false.
   jmax=nhist2
   if(std .and. isgrid(hisgrid(1:4))) then
      jmax=nhist2+1
