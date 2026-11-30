@@ -232,6 +232,21 @@ class PackageCliToolsTests(unittest.TestCase):
         self.assertNotIn("Qt 5 Core", notice)
         self.assertIn("Files: QtCore", notice)
 
+    def test_qt6_release_metadata_follows_bundled_runtime(self):
+        self.macos_assets()
+        self.fixture("otool.refs.QtCore", [
+            "\t@rpath/QtCore (compatibility version 6.0.0, current version 6.8.5)",
+        ])
+        metadata = self.root / "Qt metadata"
+        self.files(metadata, ["NOTICE.txt", "qt6-built-modules.tsv"])
+        self.files(metadata / "licenses/qtbase", ["LGPL-3.0-only.txt"])
+        result = self.package("macos", self.MACOS_GROUPS, "--qt-metadata-dir", str(metadata))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        decoder = "wsjtx-9.9.9-x86_64-macOS-jt9"
+        self.assertIn("qt6/licenses/qtbase/LGPL-3.0-only.txt", self.members(decoder))
+        self.assertIn("qt6/NOTICE.txt", self.text(decoder, "THIRD-PARTY.txt"))
+        self.assertNotIn("qt6/NOTICE.txt", self.members("wsjtx-9.9.9-x86_64-macOS-codec"))
+
     def test_macos_qt_framework_without_version_is_not_mislabeled(self):
         self.macos_assets()
         self.fixture("otool.refs.QtCore", ["\t@rpath/QtCore"])

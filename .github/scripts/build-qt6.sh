@@ -4,12 +4,13 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 Usage: build-qt6.sh --prefix PATH --work-root PATH [--jobs N] [--deployment-target 12.0]
-                    [--controlled-macos] [--pulse-device-fixes] [--clean-build-dirs]
-                    [--resume-recipe-update REASON]
+                    [--controlled-macos] [--pulse-device-fixes] [--release-security-fixes]
+                    [--clean-build-dirs] [--resume-recipe-update REASON]
 
 Builds public Qt 6.8.5 for native Linux, macOS, or MSYS2 UCRT64.
 Sources, configure/build logs and resumable Ninja trees remain in --work-root unless
 --clean-build-dirs removes each module's archive and Ninja build directory after install.
+--release-security-fixes applies the pinned public security backports and stages license files.
 --pulse-device-fixes selects the Linux WSJT-X PulseAudio patch.
 USAGE
 }
@@ -25,6 +26,7 @@ resume_reason=""
 controlled_macos=0
 pulse_device_fixes=0
 clean_build_dirs=0
+release_security_fixes=0
 pulse_patch_sha256=b26e3b6872df720303d0a02f54a66693596519304df99bdeced49c39d2917d9b
 pulse_patch="$script_dir/../patches/qt6/qt6.8.5-pulse-device-fixes.patch"
 apple_yield_patch="$script_dir/../patches/qt6/qt6.8.5-apple-clang-qyield.patch"
@@ -44,6 +46,7 @@ while [ "$#" -gt 0 ]; do
     --controlled-macos) controlled_macos=1; shift ;;
     --pulse-device-fixes) pulse_device_fixes=1; shift ;;
     --clean-build-dirs) clean_build_dirs=1; shift ;;
+    --release-security-fixes) release_security_fixes=1; shift ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
@@ -165,6 +168,10 @@ if [ "$platform:$architecture" = Darwin:arm64 ]; then
   apple_yield_patch_sha256="$(hash_file "$apple_yield_patch")"
 fi
 
+if [ "$release_security_fixes" = 1 ]; then
+  command -v patch >/dev/null
+fi
+
 input_file="$work_root/recipe-inputs.new"
 {
   printf 'version=%s\nprefix=%s\nplatform=%s\narchitecture=%s\ndeployment_target=%s\n' \
@@ -190,6 +197,12 @@ input_file="$work_root/recipe-inputs.new"
   fi
   if [ -n "$apple_yield_patch_sha256" ]; then
     printf 'apple_clang_qyield_patch_sha256=%s\n' "$apple_yield_patch_sha256"
+  fi
+  if [ "$release_security_fixes" = 1 ]; then
+    printf 'security_manifest_sha256=%s\nsecurity_applier_sha256=%s\n' \
+      "$(hash_file "$script_dir/qt6-security-patches.tsv")" \
+      "$(hash_file "$script_dir/apply-qt6-security-patches.sh")"
+    printf 'license_packager_sha256=%s\n' "$(hash_file "$script_dir/package-qt6-release-source.py")"
   fi
 } > "$input_file"
 if [ -f "$work_root/recipe-inputs.txt" ]; then
@@ -235,6 +248,7 @@ fi
 exec > >(tee -a "$work_root/build.log") 2>&1
 mkdir -p "$work_root/archives" "$work_root/sources" "$work_root/build"
 : > "$work_root/built-modules.tsv"
+: > "$work_root/qt6-applied-patches.tsv"
 base_url="https://download.qt.io/archive/qt/6.8/$version/submodules"
 while IFS=$'\t' read -r module checksum; do
   [[ -z "$module" || "$module" == \#* ]] && continue
@@ -283,6 +297,14 @@ while IFS=$'\t' read -r module checksum; do
       patch --directory "$source_dir" --batch --forward --fuzz=0 -p1 --input "$module_patch"
       printf '%s\n' "$module_patch_sha256" > "$patch_stamp"
     fi
+    mkdir -p "$work_root/qt6-applied-patches"
+    cp "$module_patch" "$work_root/qt6-applied-patches/${module_patch##*/}"
+    printf '%s\t%s\t.github/patches/qt6/%s\n' \
+      "$module" "$module_patch_sha256" "${module_patch##*/}" >> "$work_root/qt6-applied-patches.tsv"
+  fi
+  if [ "$release_security_fixes" = 1 ]; then
+    bash "$script_dir/apply-qt6-security-patches.sh" "$module" "$source_dir" "$work_root" \
+      >> "$work_root/qt6-applied-patches.tsv"
   fi
   build_dir="$work_root/build/$module"
   module_args=()
@@ -366,7 +388,11 @@ if not files:
 PY
 fi
 {
-  printf 'No additional security patches applied.\n'
+  if [ "$release_security_fixes" = 1 ]; then
+    printf 'security_manifest_sha256=%s\n' "$(hash_file "$script_dir/qt6-security-patches.tsv")"
+  else
+    printf 'No additional security patches applied.\n'
+  fi
   if [ "$pulse_device_fixes" = 1 ]; then
     printf 'wsjtx_audio_patch=qt6.8.5-pulse-device-fixes.patch\nwsjtx_audio_patch_sha256=%s\n' "$pulse_patch_sha256"
     cp "$pulse_patch" "$prefix/qt6.8.5-pulse-device-fixes.patch"
@@ -378,5 +404,14 @@ fi
     cp "$apple_yield_patch" "$prefix/qt6.8.5-apple-clang-qyield.patch"
   fi
 } > "$prefix/qt6-patches.txt"
+cp "$work_root/qt6-applied-patches.tsv" "$prefix/qt6-applied-patches.tsv"
+if [ -d "$work_root/qt6-applied-patches" ]; then
+  mkdir -p "$prefix/qt6-applied-patches"
+  cp "$work_root"/qt6-applied-patches/*.patch "$prefix/qt6-applied-patches/"
+fi
+if [ "$release_security_fixes" = 1 ]; then
+  cp "$script_dir/qt6-security-patches.tsv" "$prefix/qt6-security-patches.tsv"
+  python3 "$script_dir/package-qt6-release-source.py" sdk-licenses --qt-prefix "$prefix" --sources "$work_root/sources"
+fi
 printf '%s\n' "$actual_version" > "$work_root/complete"
 echo "Installed Qt $version at $prefix"

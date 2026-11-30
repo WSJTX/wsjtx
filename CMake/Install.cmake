@@ -114,6 +114,18 @@ install (FILES
   #COMPONENT runtime
   )
 
+set (WSJTX_QT_RELEASE_METADATA_DIR "" CACHE PATH "Generated Qt 6 release notices and source receipts")
+if (WSJTX_QT_RELEASE_METADATA_DIR)
+  if (NOT WSJTX_QT_MAJOR STREQUAL "6"
+      OR NOT EXISTS "${WSJTX_QT_RELEASE_METADATA_DIR}/NOTICE.txt"
+      OR NOT EXISTS "${WSJTX_QT_RELEASE_METADATA_DIR}/qt6-built-modules.tsv")
+    message (FATAL_ERROR "WSJTX_QT_RELEASE_METADATA_DIR requires generated metadata for a Qt 6 build")
+  endif ()
+  install (DIRECTORY "${WSJTX_QT_RELEASE_METADATA_DIR}/"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/qt6"
+    )
+endif ()
+
 install (FILES
   ${WSJTX_DATA_FILES}
   DESTINATION ${WSJT_DATA_DESTINATION}

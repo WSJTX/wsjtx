@@ -1,0 +1,18 @@
+# Public Qt 6.8.5 security backports. Apply rows in order.
+# Module, SHA-256, repository-relative patch path (tab-separated).
+qtbase	4981dd168ece9198237cbe0a2d7c83fbb2bd7b95084951a30ae8030cd1280d21	.github/patches/qt6/security/CVE-2026-16762-qtbase-6.8.5.patch
+qtbase	92d14c7359222c250b0cdab6ca334271ecde7b77cda4e65b08409b48fb64032e	.github/patches/qt6/security/CVE-2026-19248-qtbase-6.8.5.patch
+qtbase	a3e3243c667f11c23c0904e2319707d34934ad066a05c0def8d348ea47b2e778	.github/patches/qt6/security/CVE-2026-76151-qtbase-6.8.5.patch
+qtbase	a5d94fae6d28a5764852be435f1b4850ac615769b13fe0f00da760127a6302e3	.github/patches/qt6/security/CVE-2026-78253-qtbase-6.8.5.patch
+qtbase	5c63bbf07eea701824f8ac47617e2491ece0b6b0880abbbe54d35eb68f47f900	.github/patches/qt6/security/CVE-2026-82292-qtbase-6.8.5.patch
+qtbase	9a6daa78bd227106b31ab03232c1c897344209927e49ed5a12e5a58989bc175b	.github/patches/qt6/security/CVE-2026-96432-qtbase-6.8.5.patch
+qtbase	72ce84f87ec5d8bd67381bd2af91e57238c4f055a94a9b6b0f534725c0226215	.github/patches/qt6/security/CVE-2026-105923-qtbase-6.8.5.patch
+qtbase	7e7ca0af7301403b0fa492aba1d3a70879ff904853553158a948169143213646	.github/patches/qt6/security/CVE-2026-105924-qtbase-6.8.5.patch
+qtbase	cc0b513e1a770c63bc982ef2d49667f5156a0a0d783daf701e17e8d443b32987	.github/patches/qt6/security/CVE-2026-105946-qtbase-6.8.5.patch
+qtbase	8ba99f3d36e5ef0cde7c69d955ed671bcd5c25f2b3649150425809a2f50ed2cf	.github/patches/qt6/security/CVE-2026-105943-qtbase-6.8.5.patch
+qtbase	a0fa9d8cfa5f8cd532c97742eba533fea5f85c1fa383505394ec71a1c05887da	.github/patches/qt6/security/CVE-2026-107157-qtbase-6.8.5.patch
+qtbase	1ef00c4f7ca7ae90e01df4b80b4ac9300bddab73819eb51caede0d3463a8e0a5	.github/patches/qt6/security/CVE-2026-116337-qtbase-6.8.5.patch
+qtsvg	d0a93ceb4c9d0c73caa0f306199952177da0d5366ca112f83768abdf5da98f4d	.github/patches/qt6/security/CVE-2026-6210-qtsvg-6.8.5.patch
+qtsvg	7923b6e813679f55b7ad0d8889420235c13143c93e5cdc258ff826b129b79e50	.github/patches/qt6/security/CVE-2026-8168-qtsvg-6.8.5.patch
+qtwebsockets	8b04d5e129b2947c74b514b4b4eb98e428e27461aa76619dab3f83f007e83f68	.github/patches/qt6/security/CVE-2026-114366-qtwebsockets-6.8.5.patch
+qtwebsockets	1d687aa9620888dfaf71fa9e230c670c62a25916acdb7443732ee5e9c32cf9b6	.github/patches/qt6/security/CVE-2026-114369-qtwebsockets-6.8.5.patch
