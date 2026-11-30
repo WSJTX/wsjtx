@@ -409,7 +409,7 @@ bool WaitFeaturesApplicationTestController::qrmYieldScenarios ()
 {
   auto const armed = [this] {
     return wait_and_call && window_->ui->DX_Call_Button->isChecked ()
-      && window_->ui->DX_Call_Button->property ("wsjtxState").toString () == "active";
+      && window_->ui->DX_Call_Button->property ("wsjtxState").toString () == "transmit";
   };
   auto const startManualCall = [this] {
     window_->setTxMsg (1);
