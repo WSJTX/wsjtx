@@ -43,10 +43,12 @@ namespace WaterfallCalls
   constexpr float jttySignalWidth = 3 * 31.25f;
   // A label is dropped this long after the last update of its message.
   constexpr qint64 holdMs = 60000;
-  // FT8: 8-GFSK, 6.25 Hz tone spacing, so 8 tones span 50 Hz.
-  constexpr float ft8SignalWidth = 50.0f;
-  // FT4: 4-GFSK, 20.8333 Hz tone spacing, so 4 tones span 83 Hz.
-  constexpr float ft4SignalWidth = 83.0f;
+  // As for JTTY, the width is the span from the lowest to the highest tone, so
+  // that a label is centred on the tones and not on the occupied bandwidth.
+  // FT8: 8-GFSK, tone spacing 6.25 Hz: 7 x 6.25 Hz.
+  constexpr float ft8SignalWidth = 7 * 6.25f;
+  // FT4: 4-GFSK, tone spacing 20.8333 Hz: 3 x 20.8333 Hz.
+  constexpr float ft4SignalWidth = 3 * (12000.0f / 576.0f);
   // FT8 label hold: two transmit periods and a little, so a station that
   // calls every other period keeps its label, a gone one does not linger.
   inline qint64 holdForPeriod (double periodSeconds)

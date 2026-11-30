@@ -174,7 +174,7 @@ private slots:
 
   void aCrowdedBandKeepsTheImportantOnes ()
   {
-    // 50 Hz wide FT8 signals 40 Hz apart: the labels (about 45 px) overlap
+    // FT8 signals 40 Hz apart: the labels (about 45 px) overlap
     Board board;
     qint64 const hold = holdForPeriod (15.0);
     board.updateCall (callOf ("K1ABC W1AW -10"), 1000, 0, hold);         // other
@@ -196,7 +196,7 @@ private slots:
     auto const placed = place ({l}, [] (double f) {return f;},
                                [] (QString const&) {return 40.0;}, 3000);
     QCOMPARE (placed.size (), 1);
-    QCOMPARE (placed[0].xCentre, 1025.0);       // the middle of the 50 Hz signal
+    QCOMPARE (placed[0].xCentre, 1021.875);      // midway between tones 4 and 5 of 8 (lowest + 3.5 x 6.25 Hz)
   }
 };
 

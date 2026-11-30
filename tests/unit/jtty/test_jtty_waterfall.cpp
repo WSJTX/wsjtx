@@ -271,7 +271,7 @@ private slots:
     QSignalSpy freq (&plotter, &CPlotter::setFreq1);
     QSignalSpy clicked (&plotter, &CPlotter::callClicked);
     auto const rect = plotter.callLabelRect ("K1ABC");
-    // the label is centred on the 50 Hz signal, so its middle is off the tone
+    // the label is centred on the signal, so its middle is off the lowest tone
     QMouseEvent click {QEvent::MouseButtonRelease, QPointF (rect.center ()),
                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
     plotter.mouseReleaseEvent (&click);
