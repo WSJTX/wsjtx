@@ -69,14 +69,16 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
 
   connect (ui->widePlot, &CPlotter::jttyDecodeAgainAtSample,
            this, &WideGraph::jttyDecodeAgainAtSample);
-  connect (ui->widePlot, &CPlotter::jttyCallClicked, this, [this] (QString const& call, int frequency) {
-      emit jttyCallClicked (call, frequency, ui->cbCallTx->isChecked ());
+  connect (ui->widePlot, &CPlotter::callClicked, this, [this] (QString const& call, int frequency) {
+      emit callClicked (call, frequency, ui->cbCallTx->isChecked ());
     });
+
+  connect (ui->widePlot, &CPlotter::callDoubleClicked, this, &WideGraph::callDoubleClicked);
 
   // labels expire on their own, whether or not anything new is decoded
   auto * callTimer = new QTimer {this};
   callTimer->setInterval (1000);
-  connect (callTimer, &QTimer::timeout, this, &WideGraph::refreshJttyCalls);
+  connect (callTimer, &QTimer::timeout, this, &WideGraph::refreshCalls);
   callTimer->start ();
 
   {
@@ -101,6 +103,8 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
     m_freq=m_settings->value("Freq",true).toBool();
     ui->cbFreq->setChecked(m_freq);
     ui->cbCallTx->setChecked (m_settings->value ("CallClickSetsTx", false).toBool ());
+    ui->cbCalls->setChecked (m_settings->value ("CallLabels", true).toBool ());
+    ui->widePlot->setCallsEnabled (ui->cbCalls->isChecked ());
     ui->widePlot->showFreq(m_freq);
     int n = m_settings->value("BinsPerPixel",5).toInt();
     m_bFlatten=m_settings->value("Flatten",true).toBool();
@@ -200,6 +204,7 @@ void WideGraph::saveSettings()                                           //saveS
   m_settings->setValue ("Bars", m_bars);
   m_settings->setValue ("Freq", m_freq);
   m_settings->setValue ("CallClickSetsTx", ui->cbCallTx->isChecked ());
+  m_settings->setValue ("CallLabels", ui->cbCalls->isChecked ());
 }
 
 void WideGraph::drawRed(int ia, int ib)
@@ -404,33 +409,46 @@ void WideGraph::jttyCallUpdate (qint64 messageId, QString const& text, float fre
                                 bool growing, QString const& myCall)
 {
   if (m_mode != "JTTY") return;
-  if (m_jttyCalls.update (messageId, text, frequency, growing, myCall,
+  if (m_calls.update (messageId, text, frequency, growing, myCall,
                           QDateTime::currentMSecsSinceEpoch ())) {
-    refreshJttyCalls ();
+    refreshCalls ();
   }
 }
 
-void WideGraph::clearJttyCalls ()
+void WideGraph::callUpdate (QString const& destination, QString const& sender, bool cq,
+                            float frequency, double periodSeconds, QString const& myCall,
+                            QString const& line)
 {
-  m_jttyCalls.clear ();
+  if (!callsMode ()) return;
+  if (m_calls.updateCall (WaterfallCalls::messageCall (destination, sender, cq, myCall),
+                          frequency, QDateTime::currentMSecsSinceEpoch (),
+                          WaterfallCalls::holdForPeriod (periodSeconds),
+                          m_mode == "FT4" ? WaterfallCalls::ft4SignalWidth
+                                          : WaterfallCalls::ft8SignalWidth, line)) {
+    refreshCalls ();
+  }
+}
+
+void WideGraph::clearCalls ()
+{
+  m_calls.clear ();
   ui->widePlot->setCallLabels ({});
 }
 
-void WideGraph::refreshJttyCalls ()
+void WideGraph::refreshCalls ()
 {
-  ui->widePlot->setCallLabels (m_mode == "JTTY"
-                               ? m_jttyCalls.labels (QDateTime::currentMSecsSinceEpoch ())
+  ui->widePlot->setCallLabels (m_mode == "JTTY" || (callsMode () && ui->cbCalls->isChecked ())
+                               ? m_calls.labels (QDateTime::currentMSecsSinceEpoch ())
                                : QVector<WaterfallCalls::Label> {});
 }
 
 void WideGraph::setMode(QString mode)                              //setMode
 {
-  if (m_mode == "JTTY" && mode != m_mode) {
-    jttyReceptionEnded ();
-    clearJttyCalls ();
-  }
+  if (m_mode == "JTTY" && mode != m_mode) jttyReceptionEnded ();
+  if (mode != m_mode) clearCalls ();        // labels belong to one mode
   m_mode=mode;
   ui->cbCallTx->setVisible(m_mode == "JTTY");    // only used by the JTTY call labels
+  ui->cbCalls->setVisible (callsMode ());        // JTTY always has its labels
   ui->labTime->setVisible(!m_mode.startsWith("FST4"));
   ui->timestampComboBox->setVisible(!m_mode.startsWith("FST4"));
   ui->widePlot->setMode(mode);
@@ -492,7 +510,7 @@ void WideGraph::setDialFreq(double d)                             //setDialFreq
 
 void WideGraph::setRxBand (QString const& band)
 {
-  if (band != m_rxBand) clearJttyCalls ();       // labels of the old band are not valid
+  if (band != m_rxBand) clearCalls ();      // other band, other stations
   m_rxBand = band;
   ui->widePlot->setRxBand(band);
 }
@@ -564,6 +582,13 @@ void WideGraph::on_cbBars_toggled(bool b)
 {
   m_bars = b;
   ui->widePlot->setBars(m_bars);
+}
+
+
+void WideGraph::on_cbCalls_toggled(bool b)
+{
+  ui->widePlot->setCallsEnabled (b);
+  refreshCalls ();
 }
 
 void WideGraph::on_cbFreq_toggled(bool b)

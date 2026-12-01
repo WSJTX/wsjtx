@@ -367,10 +367,29 @@
            </size>
           </property>
           <property name="toolTip">
-           <string>JTTY: a click on a callsign label also sets the Tx frequency to that signal</string>
+           <string>A click on a callsign label also sets the Tx frequency to that signal</string>
           </property>
           <property name="text">
            <string>Tx on call</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="cbCalls">
+          <property name="maximumSize">
+           <size>
+            <width>16777215</width>
+            <height>16777215</height>
+           </size>
+          </property>
+          <property name="toolTip">
+           <string>FT8, FT4: show the callsigns of decoded stations above the waterfall; a double-click on one starts a QSO (JTTY always shows them)</string>
+          </property>
+          <property name="text">
+           <string>Calls</string>
+          </property>
+          <property name="checked">
+           <bool>true</bool>
           </property>
          </widget>
         </item>

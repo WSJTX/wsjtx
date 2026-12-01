@@ -1629,9 +1629,18 @@ MainWindow::MainWindow(QDir const& temp_directory,
 
   connect(m_wideGraph.data (), SIGNAL(setFreq3(int,int)),this,
           SLOT(setFreq4(int,int)));
-  // JTTY: a click on a callsign label on the waterfall also sets DX Call, and
-  // (if the Wide Graph box asks for it) the Tx frequency
-  connect (m_wideGraph.data (), &WideGraph::jttyCallClicked, this,
+  // A double-click on a callsign label (FT8, FT4) does what a double-click on the
+  // decode line it came from does: it starts the QSO.
+  connect (m_wideGraph.data (), &WideGraph::callDoubleClicked, this,
+           [this] (QString const& line, Qt::KeyboardModifiers modifiers) {
+             if (m_mode != "FT8" && m_mode != "FT4") return;
+             doubleClickOnCall2 (line, QString {}, modifiers, QString {});
+           });
+  // A click on a callsign label on the waterfall: the Rx frequency goes to that
+  // signal (the plotter does that). In JTTY it also sets DX Call, and the Tx
+  // frequency if the Wide Graph box "Tx on call" asks for it. That box is a
+  // JTTY option; in FT8 and FT4 a click does not touch DX Call or Tx.
+  connect (m_wideGraph.data (), &WideGraph::callClicked, this,
            [this] (QString const& call, int frequency, bool setTx) {
              if (m_mode != "JTTY") return;
              ui->dxCallEntry->setText (call);
@@ -7886,6 +7895,18 @@ void MainWindow::readFromStdout()                             //readFromStdout
           QString distance = calculateDistanceAndBearing(decodedtext);
           displayed = displayDecodedTextLine(decodedtext1, line_read, distance, haveFSpread, fSpread, bDisplayPoints, classification);
           if(m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
+        }
+        // Callsign labels on the Wide Graph: only a live decode that Band Activity
+        // shows, so a station hidden or ignored there (worked today, ignore list,
+        // territory, keywords, CQ only, ...) gets no label and cannot be called
+        // from one.
+        if (displayed && !decodeContext.diskData
+            && (decodeContext.mode == "FT8" || decodeContext.mode == "FT4")
+            && m_mode == decodeContext.mode && decodeContext.specOp != SpecOp::FOX) {
+          auto const& fields = decodedtext0.fields ();
+          m_wideGraph->callUpdate (fields.destination, fields.sender, fields.cq,
+                                   decodedtext0.frequencyOffset (), decodeContext.trPeriod,
+                                   decodeContext.myCall, decodedtext0.string ());
         }
         if (displayed || (m_config.alert_Enabled() && !m_muted))
           applyHighlighting(decodedtext, displayed ? ui->decodedTextBrowser : nullptr, true, play_Wanted, play_DXcall,

@@ -110,8 +110,10 @@ public:
   void setJttySpectrum (std::array<float, JttySpectrumFrame::BinCount> const& cumulative,
                         std::array<float, JttySpectrumFrame::BinCount> const& linearAverage);
 
-  // JTTY: the callsign strip above the spectrum.
+  // The callsign strip: always in JTTY, in FT8 and FT4 when the Wide Graph's
+  // "Calls" box is ticked.
   static constexpr int callStripHeight = 32;
+  void setCallsEnabled (bool enabled);                // the FT8/FT4 strip on or off
   void setCallLabels (QVector<WaterfallCalls::Label> const& labels);
   QStringList shownCallLabels () const;               // placed, in priority order
   QRect callLabelRect (QString const& call) const;    // in widget coordinates
@@ -126,7 +128,9 @@ signals:
   void freezeDecode1(int n);
   void setFreq1(int rxFreq, int txFreq);
   void jttyDecodeAgainAtSample (quint64 reception, qint64 endSample);
-  void jttyCallClicked (QString const& call, int frequency);   // a click on a call label
+  void callClicked (QString const& call, int frequency);   // a click on a call label
+  // A double-click on a call label (FT8, FT4): the decoded line behind it
+  void callDoubleClicked (QString const& line, Qt::KeyboardModifiers modifiers);
 
 protected:
   //re-implemented widget event handlers
@@ -150,7 +154,11 @@ private:
   void drawWaterfallRow (QPainter&, float const *, int row, int visible);
   void drawWaterfallLabel (QPainter&, int row, QString const&);
   void drawJttyLabels (QPainter& painter, bool newestOnly);
-  bool hasCallStrip () const {return m_mode == "JTTY";}
+  bool hasCallStrip () const
+  {
+    return m_mode == "JTTY" || ((m_mode == "FT8" || m_mode == "FT4") && m_callsEnabled);
+  }
+  bool m_callsEnabled {false};
   struct PlacedCall {
     WaterfallCalls::Label label;
     QRect rect;                 // widget coordinates
