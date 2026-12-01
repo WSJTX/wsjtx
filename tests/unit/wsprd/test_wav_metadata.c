@@ -26,8 +26,10 @@ static void put_chunk(FILE *fp, const char *id, const char *payload, size_t size
 }
 
 // Writes a 2-sample WAV, optionally followed by a LIST-INFO chunk holding
-// `comment` as its 'ICMT' entry.
-static int write_wav(const char *path, const char *comment)
+// `comment` as its 'ICMT' entry. riff_size is the value to declare in the
+// header; -1 declares the conforming one, everything after the first eight
+// bytes.
+static int write_wav_sized(const char *path, const char *comment, long riff_size)
 {
     static const unsigned char fmt[16]={1,0,1,0,0x20,0x2e,0,0,0x40,0x5c,0,0,2,0,16,0};
     static const unsigned char samples[4]={0,0,0,0};
@@ -50,8 +52,21 @@ static int write_wav(const char *path, const char *comment)
         memcpy(list+size,comment,length); size += length;
         put_chunk(fp,"LIST",list,size);
     }
+    {
+        long total=ftell(fp);
+        unsigned char size[4];
+        if (total < 8) {fclose(fp);return -1;}
+        put_u32(size,(unsigned long)(riff_size < 0 ? total-8 : riff_size));
+        if (fseek(fp,4,SEEK_SET) != 0) {fclose(fp);return -1;}
+        fwrite(size,1,sizeof size,fp);
+    }
     fclose(fp);
     return 0;
+}
+
+static int write_wav(const char *path, const char *comment)
+{
+    return write_wav_sized(path,comment,-1);
 }
 
 static void expect_frequency(const char *label, const char *comment,
@@ -106,6 +121,52 @@ int main(void)
     expect_frequency("no LIST chunk",NULL,-1,0);
     expect_frequency("no Freq field","Mode=WSPR",-1,0);
     expect_frequency("empty Freq field","Mode=WSPR; Freq=",-1,0);
+
+    // WSJT-X leaves the pad byte of an odd-length trailing LIST out of the
+    // RIFF size, so that chunk ends exactly on the bound. It must still read.
+    {
+        const char *path="test_wav_metadata_pad.wav";
+        // 24 characters, so the LIST payload is odd and carries a pad byte.
+        if (!write_wav(path,"Mode=WSPR; Freq=7.040000")) {
+            FILE *fp=fopen(path,"r+b");
+            long total = fp && fseek(fp,0,SEEK_END) == 0 ? ftell(fp) : 0;
+            if (total > 9 && fseek(fp,4,SEEK_SET) == 0) {
+                unsigned char size[4];
+                put_u32(size,(unsigned long)(total-9));   // pad byte left out
+                fwrite(size,1,sizeof size,fp);
+            }
+            if (fp) fclose(fp);
+            double freq=-1;
+            int status=wav_metadata_dial_frequency_MHz(path,&freq);
+            if (status || freq-7.04 > 5.0e-7 || 7.04-freq > 5.0e-7) {
+                fprintf(stderr,"pad byte outside RIFF size: expected 7.040000 MHz,"
+                        " got %.6f MHz (status %d)\n",freq,status);
+                failures++;
+            }
+            remove(path);
+        } else {
+            fprintf(stderr,"pad byte outside RIFF size: cannot write %s\n",path);
+            failures++;
+        }
+    }
+
+    // A LIST appended past the declared container is not this file's metadata.
+    {
+        const char *path="test_wav_metadata_outside.wav";
+        // 40 covers the fmt and data chunks and ends where the LIST begins.
+        if (!write_wav_sized(path,"Mode=WSPR; Freq=14.097100",40)) {
+            double freq=-1;
+            if (wav_metadata_dial_frequency_MHz(path,&freq) != -1 || freq != -1) {
+                fprintf(stderr,"LIST outside the container: expected failure,"
+                        " frequency untouched\n");
+                failures++;
+            }
+            remove(path);
+        } else {
+            fprintf(stderr,"LIST outside the container: cannot write %s\n",path);
+            failures++;
+        }
+    }
 
     // A chunk declaring nearly 4 GiB must end the scan, not overflow it.
     {

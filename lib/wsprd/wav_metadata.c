@@ -142,14 +142,23 @@ int wav_metadata_dial_frequency_MHz(const char *filename, double *freq_MHz)
     int big_endian = !memcmp(header,"RIFX",4);
     if (!big_endian && memcmp(header,"RIFF",4)) {fclose(fp);return -1;}
 
+    // Anything after the RIFF size is outside the container and is not this
+    // file's metadata. WSJT-X leaves the pad byte of an odd-length trailing
+    // chunk out of that size, so a chunk may end exactly on this bound but
+    // never past it. A zero size declares nothing, and the file itself bounds
+    // the scan.
+    uint32_t declared=chunk_size(header+4,big_endian);
+    long container=LONG_MAX;
+    if (declared && (uint64_t)declared <= (uint64_t)(LONG_MAX-8)) container=8+(long)declared;
+
     int status=-1;
     long offset=12;
     unsigned char desc[8];
     // Each step is checked before it is added: long is 32 bits on Windows.
-    while (LONG_MAX-offset >= 8 && fseek(fp,offset,SEEK_SET) == 0 && fread(desc,1,8,fp) == 8) {
+    while (container-offset >= 8 && fseek(fp,offset,SEEK_SET) == 0 && fread(desc,1,8,fp) == 8) {
         uint32_t size=chunk_size(desc+4,big_endian);
         long payload=offset+8;
-        if ((uint64_t)size+1 > (uint64_t)(LONG_MAX-payload)) break;
+        if ((uint64_t)size > (uint64_t)(container-payload)) break;
         if (!memcmp(desc,"LIST",4) && size >= 4) {
             char form[4];
             if (fread(form,1,sizeof form,fp) != sizeof form) break;
@@ -158,7 +167,8 @@ int wav_metadata_dial_frequency_MHz(const char *filename, double *freq_MHz)
                 if (!status) break;
             }
         }
-        offset = payload + size + (size&1);
+        offset = payload + size;
+        if ((size&1) && offset < container) offset++;   // chunks are padded to even length
     }
     fclose(fp);
     return status;

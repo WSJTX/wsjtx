@@ -1269,6 +1269,10 @@ private:
 
   bool    m_btxok;		//True if OK to transmit
   bool    m_diskData;
+  // m_diskData as it stood when the running wsprd decode was queued. Monitor
+  // clears m_diskData at once, so a replay interrupted part way through would
+  // otherwise finish as though it had been received live.
+  bool    m_wsprDecodeIsReplay;
   bool    m_loopall;
   DecodeOwner m_decodeOwner=DecodeOwner::None;
   bool    m_modeLocked = false;

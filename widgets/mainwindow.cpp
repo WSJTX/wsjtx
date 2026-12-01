@@ -609,6 +609,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_position {0},
   m_btxok {false},
   m_diskData {false},
+  m_wsprDecodeIsReplay {false},
   m_loopall {false},
   m_txFirst {false},
   m_auto {false},
@@ -2944,6 +2945,7 @@ void MainWindow::dataSink(qint64 frames)
       QStringList degrade;
       degrade << "-d" << QString {"%1"}.arg (m_config.degrade(), 4, 'f', 1);
       m_cmndP1.clear ();
+      m_wsprDecodeIsReplay = m_diskData;
       if(m_diskData) {
         m_cmndP1 << depth_args << "-a"
                  << QDir::toNativeSeparators (m_config.writeable_data_dir ().absolutePath()) << m_path;
@@ -13369,7 +13371,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
     }
     if(t.indexOf("<DecodeFinished>") >= 0) {
       m_bDecoded = m_nWSPRdecodes > 0;
-      if(!m_diskData) {
+      if(!m_wsprDecodeIsReplay) {
         WSPR_history(m_dialFreqRxWSPR, m_nWSPRdecodes);
         if(m_nWSPRdecodes==0 and ui->band_hopping_group_box->isChecked()) {
           t = " " + tr ("Receiving") + " " + m_mode + " ----------------------- " +
@@ -13383,7 +13385,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
       m_nWSPRdecodes=0;
       ui->DecodeButton->setChecked (false);
       // Replayed spots must never reach WSPRnet.
-      if(m_uploadWSPRSpots && m_config.is_transceiver_online() && !m_diskData) { // need working rig control
+      if(m_uploadWSPRSpots && m_config.is_transceiver_online() && !m_wsprDecodeIsReplay) { // need working rig control
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
         uploadTimer.start(QRandomGenerator::global ()->bounded (0, 20000)); // Upload delay
 #else
