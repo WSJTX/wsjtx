@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QLineEdit>
 
+#include "widgets/Theme.hpp"
 #include "models/Bands.hpp"
 #include "models/FrequencyList.hpp"
 
@@ -97,14 +98,8 @@ void LiveFrequencyValidator::fixup (QString& input) const
           has_requested_frequency = true;
         }
 
-      if (bands_->oob () == input)
-        {
-          combo_box_->lineEdit ()->setStyleSheet ("QLineEdit {color: yellow; background-color : red;}");
-        }
-      else
-        {
-          combo_box_->lineEdit ()->setStyleSheet ({});
-        }
+      Theme::setState (combo_box_, bands_->oob () == input
+                       ? Theme::State::OutOfBand : Theme::State::Normal);
       combo_box_->setCurrentText (input);
       if (user_edited && has_requested_frequency) Q_EMIT valid (requested_frequency);
     }

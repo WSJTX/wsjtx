@@ -27,6 +27,7 @@ public:
   void displayRecentStations(DisplayMode, QString const&);
   void setupUi(DisplayMode);
   void changeFont (QFont const&);
+  void refreshThemeColors ();
   int  maxRecent();
   int  maxAge();
   void setClickOK(bool b);
@@ -39,6 +40,13 @@ public:
   // The chosen days themselves, whether or not "on days" is checked (the
   // ARRL EME Cabrillo dialog's first suggestion; it keeps its own after).
   QSet<QDate> chosenDays() const;
+  // Whether the "on days" box is checked.
+  bool wantedDaysOn() const;
+  // Set the box and the days from outside (LiveCQView shares them); wantedDaysEdited () is not emitted
+  // for it, and the display is redrawn only in the Q65 view.
+  void setWantedDays(bool on, QSet<QDate> const& days);
+  // The box or the days were changed in this window.
+  Q_SIGNAL void wantedDaysEdited();
   void setRate(int n);
   void setBandChanges(int n);
   void setScore(int n);
@@ -52,6 +60,7 @@ public:
 private:
   void read_settings ();
   void write_settings ();
+  void applyLineFormatting ();
   Q_SIGNAL void callSandP(int nline);
   Q_SIGNAL void activeStationsDisplay();
   Q_SIGNAL void cursorPositionChanged();

@@ -200,7 +200,13 @@ subroutine decoder_engine_test_fst4_workspace() bind(C)
   options%measure_doppler=.true.
   allocate(samples(options%period*12000))
   call fst4_engine_make_signal(240,options%period,1500.0,300.0,0,-1,samples)
-  do attempt=1,4
+  call decode_long_period()
+  big_plan=decoder%big_plan
+  baseband_plan=decoder%baseband_plan
+  dop_plan=decoder%dop_plan
+  baseband=c_loc(decoder%baseband(1))
+  frame=c_loc(decoder%frame(1))
+  do attempt=2,4
      if(attempt==3) then
         call decoder%reset()
         call require(c_associated(decoder%big_plan,big_plan).and. &
@@ -215,32 +221,12 @@ subroutine decoder_engine_test_fst4_workspace() bind(C)
         decoder%baseband_plan=c_null_ptr
         decoder%dop_plan=c_null_ptr
      endif
-     decoder%observations=0
-     decoder%expected_doppler=options%measure_doppler
-     call decoder%decode_pcm(observe,samples,size(samples),options,status)
-     call require(status==0.and.decoder%observations==1,'one result after workspace reacquisition')
-     call require(.not.associated(decoder%big),'release long-period FFT scratch')
-     call require(.not.associated(decoder%dopgain).and..not.associated(decoder%dopwave), &
-          'release long-period Doppler scratch')
-     call require(.not.allocated(decoder%candidate_s).and..not.allocated(decoder%candidate_s2).and. &
-          .not.allocated(decoder%candidate_base).and..not.allocated(decoder%baseline_scratch), &
-          'release long-period candidate scratch')
-     call require(c_associated(decoder%big_plan).and.c_associated(decoder%baseband_plan).and. &
-          c_associated(decoder%dop_plan),'retain valid FFT plans')
-     call require(associated(decoder%baseband).and.associated(decoder%frame),'retain smaller work buffers')
-     if(attempt==1) then
-        big_plan=decoder%big_plan
-        baseband_plan=decoder%baseband_plan
-        dop_plan=decoder%dop_plan
-        baseband=c_loc(decoder%baseband(1))
-        frame=c_loc(decoder%frame(1))
-     else
-        if(attempt<4) call require(c_associated(decoder%big_plan,big_plan).and. &
-             c_associated(decoder%baseband_plan,baseband_plan).and.c_associated(decoder%dop_plan,dop_plan), &
-             'repeat and reset retain the same FFT plans')
-        call require(c_associated(c_loc(decoder%baseband(1)),baseband).and. &
-             c_associated(c_loc(decoder%frame(1)),frame),'repeat and reset retain smaller allocations')
-     endif
+     call decode_long_period()
+     if(attempt<4) call require(c_associated(decoder%big_plan,big_plan).and. &
+          c_associated(decoder%baseband_plan,baseband_plan).and.c_associated(decoder%dop_plan,dop_plan), &
+          'repeat and reset retain the same FFT plans')
+     call require(c_associated(c_loc(decoder%baseband(1)),baseband).and. &
+          c_associated(c_loc(decoder%frame(1)),frame),'repeat and reset retain smaller allocations')
   enddo
   options%period=15
   call fst4_engine_make_signal(240,options%period,1500.0,300.0,0,-1,samples(1:15*12000))
@@ -283,4 +269,24 @@ subroutine decoder_engine_test_fst4_workspace() bind(C)
      endif
   enddo
   call decoder%destroy()
+
+contains
+
+  subroutine decode_long_period()
+    integer :: decode_status
+
+    decoder%observations=0
+    decoder%expected_doppler=options%measure_doppler
+    call decoder%decode_pcm(observe,samples,size(samples),options,decode_status)
+    call require(decode_status==0.and.decoder%observations==1,'one result after workspace reacquisition')
+    call require(.not.associated(decoder%big),'release long-period FFT scratch')
+    call require(.not.associated(decoder%dopgain).and..not.associated(decoder%dopwave), &
+         'release long-period Doppler scratch')
+    call require(.not.allocated(decoder%candidate_s).and..not.allocated(decoder%candidate_s2).and. &
+         .not.allocated(decoder%candidate_base).and..not.allocated(decoder%baseline_scratch), &
+         'release long-period candidate scratch')
+    call require(c_associated(decoder%big_plan).and.c_associated(decoder%baseband_plan).and. &
+         c_associated(decoder%dop_plan),'retain valid FFT plans')
+    call require(associated(decoder%baseband).and.associated(decoder%frame),'retain smaller work buffers')
+  end subroutine decode_long_period
 end subroutine decoder_engine_test_fst4_workspace

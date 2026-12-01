@@ -147,6 +147,7 @@ public:
     { return frequency_requests_[path == RigFrequency::Path::Tx]; }
     bool split () const {return Split::on == split_;}
     MODE mode () const {return mode_;}
+    MODE tx_mode () const {return tx_mode_ == UNK ? mode_ : tx_mode_;}
     bool ptt () const {return ptt_;}
     bool audio () const {return audio_;}
     bool tx_audio () const {return tx_audio_;}
@@ -186,6 +187,7 @@ public:
     { frequency_requests_[slot == RigFrequency::Path::Tx] = request; }
     void split (bool state) {split_ = state ? Split::on : Split::off;}
     void mode (MODE m) {mode_ = m;}
+    void tx_mode (MODE m) {tx_mode_ = m;}
     void ptt (bool state) {ptt_ = state;}
     void audio (bool state) {audio_ = state;}
     void tx_audio (bool state) {tx_audio_ = state;}
@@ -222,6 +224,7 @@ public:
     Frequency tx_frequency_;    // 0 means use Rx
     RigFrequency::Request frequency_requests_[2];
     MODE mode_;
+    MODE tx_mode_ = UNK;
     enum class Split {unknown, off, on} split_;
     bool ptt_;
     bool audio_;

@@ -402,7 +402,15 @@ auto DecodeHighlightingModel::monochrome_color_preset () -> ColorPreset const&
 auto DecodeHighlightingModel::resolve_colors (HighlightItems const& items, HighlightTypes const& types,
                                               QColor background, QColor foreground) -> ResolvedHighlight
 {
-  ResolvedHighlight result {Highlight::CQ, background, foreground};
+  return resolve_colors (items, types, ResolvedHighlight {Highlight::CQ, background, foreground});
+}
+
+auto DecodeHighlightingModel::resolve_colors (HighlightItems const& items, HighlightTypes const& types,
+                                              ResolvedHighlight const& previous) -> ResolvedHighlight
+{
+  auto result = previous;
+  HighlightInfo const * background_source {};
+  HighlightInfo const * foreground_source {};
   QListIterator<HighlightInfo> it {items};
   // Earlier rows have higher priority, so apply matching rules from last to first.
   it.toBack ();
@@ -414,13 +422,66 @@ auto DecodeHighlightingModel::resolve_colors (HighlightItems const& items, Highl
           if (item.background_.style () != Qt::NoBrush)
             {
               result.background_ = item.background_.color ();
+              result.background_source_ = item.type_;
+              background_source = &item;
             }
           if (item.foreground_.style () != Qt::NoBrush)
             {
               result.foreground_ = item.foreground_.color ();
+              result.foreground_source_ = item.type_;
+              foreground_source = &item;
             }
           result.type_ = item.type_;
         }
+    }
+  auto const matches_factory = [] (HighlightInfo const * item) {
+    if (!item) return true;
+    auto const matches = [&] (ColorPreset const& preset) {
+      return std::any_of (preset.cbegin (), preset.cend (), [&] (HighlightColors const& colors) {
+        return item->type_ == colors.type_ && item->background_ == colors.background_
+          && item->foreground_ == colors.foreground_;
+      });
+    };
+    return matches (default_color_preset ()) || matches (default2_color_preset ());
+  };
+  if (background_source) result.background_factory_ = matches_factory (background_source);
+  if (foreground_source) result.foreground_factory_ = matches_factory (foreground_source);
+  return result;
+}
+
+Theme::TextStyle DecodeHighlightingModel::presentation (HighlightInfo const& item)
+{
+  auto preview = item;
+  preview.enabled_ = true;
+  return presentation (resolve_colors ({preview}, {item.type_}, {}, {}));
+}
+
+Theme::TextStyle DecodeHighlightingModel::presentation (ResolvedHighlight const& resolved, std::optional<Theme::Text> role)
+{
+  Theme::TextStyle result {{resolved.background_, resolved.foreground_}, role};
+  auto const source = resolved.background_source_ ? resolved.background_source_ : resolved.foreground_source_;
+  if (source && (!resolved.background_.isValid () || resolved.background_factory_)
+      && (!resolved.foreground_.isValid () || resolved.foreground_factory_))
+    {
+      auto const& preset = red_green_color_vision_preset ();
+      auto const match = std::find_if (preset.cbegin (), preset.cend (), [source] (HighlightColors const& colors) {
+        return colors.type_ == *source;
+      });
+      if (match != preset.cend ())
+        result.colorblind = StateColors {match->background_.color (), match->foreground_.color ()};
+    }
+  if (!source) return result;
+  switch (*source)
+    {
+    case Highlight::CQ: result.night_role = Theme::Text::Hound; break;
+    case Highlight::MyCall: result.night_role = Theme::Text::DxCall; break;
+    case Highlight::Tx: result.night_role = Theme::Text::Transmitted; break;
+    case Highlight::Grid:
+    case Highlight::GridBand: result.night_role = Theme::Text::GridMatch; break;
+    case Highlight::Call:
+    case Highlight::CallBand: result.night_role = Theme::Text::Whitelist; break;
+    case Highlight::LotW: result.night_role = Theme::Text::Worked; break;
+    default: result.night_role = Theme::Text::Ignored; break;
     }
   return result;
 }
@@ -447,6 +508,18 @@ void DecodeHighlightingModel::items (HighlightItems const& items)
       roles << Qt::DisplayRole << Qt::CheckStateRole << Qt::ForegroundRole << Qt::BackgroundRole << TypeRole;
       Q_EMIT dataChanged (index (0, 0), index (rowCount () - 1, 0), roles);
     }
+}
+
+bool DecodeHighlightingModel::matches_color_preset (ColorPreset const& preset) const
+{
+  return !m_->data_.isEmpty ()
+    && std::all_of (m_->data_.cbegin (), m_->data_.cend (), [&preset] (auto const& item) {
+        auto const colors = std::find_if (preset.cbegin (), preset.cend (), [&item] (auto const& entry) {
+            return entry.type_ == item.type_;
+          });
+        return colors != preset.cend () && colors->foreground_ == item.foreground_
+          && colors->background_ == item.background_;
+      });
 }
 
 bool DecodeHighlightingModel::apply_color_preset (ColorPreset const& preset)

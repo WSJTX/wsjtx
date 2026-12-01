@@ -122,6 +122,94 @@ private:
     QVERIFY (!adapter.complete ({old, Outcome::Established, Basis::Readback, old.target}));
   }
 
+  Q_SLOT void intentIsTheLatestAcceptedRequest ()
+  {
+    FrequencyAdapter adapter;
+    QVERIFY (!adapter.intent (Path::Tx, 0, true));
+    auto const first = submit (adapter, 1, Path::Tx, 7075000);
+    QCOMPARE (*adapter.intent (Path::Tx, 0, true), Radio::Frequency {7075000});
+    QVERIFY (adapter.complete ({first, Outcome::Established, Basis::Readback, first.target}));
+    // Established counts only when asked for, and not once the radio is there.
+    QCOMPARE (*adapter.intent (Path::Tx, 7076000, true), Radio::Frequency {7075000});
+    QVERIFY (!adapter.intent (Path::Tx, 7076000, false));
+    QVERIFY (!adapter.intent (Path::Tx, 7075000, true));
+    // A pending request replaces it, and a queued one replaces that.
+    QVERIFY (adapter.submit ({adapter.generation (), 2, Path::Tx, 7077000}, {}));
+    QCOMPARE (*adapter.intent (Path::Tx, 0, false), Radio::Frequency {7077000});
+    QVERIFY (adapter.submit ({adapter.generation (), 3, Path::Tx, 7078000}, {}));
+    QCOMPARE (*adapter.intent (Path::Tx, 0, false), Radio::Frequency {7078000});
+    // Within the readback resolution of the current value there is nothing to do.
+    adapter.resolution (100);
+    QVERIFY (!adapter.intent (Path::Tx, 7078060, false));
+    QCOMPARE (*adapter.intent (Path::Tx, 7078200, false), Radio::Frequency {7078000});
+    QVERIFY (!adapter.intent (Path::Rx, 0, true));
+  }
+
+  Q_SLOT void intentIsEmptyAfterAFailure ()
+  {
+    FrequencyAdapter adapter;
+    auto const first = submit (adapter, 1, Path::Rx, 7074000);
+    QVERIFY (adapter.complete ({first, Outcome::Established, Basis::Readback, first.target}));
+    QCOMPARE (*adapter.intent (Path::Rx, 0, true), Radio::Frequency {7074000});
+    auto const second = submit (adapter, 2, Path::Rx, 7075000);
+    QVERIFY (adapter.complete ({second, Outcome::Failed, Basis::Retained, 0}));
+    QVERIFY (!adapter.intent (Path::Rx, 0, true));
+  }
+
+  Q_SLOT void intentIsTheRigFrequencyNotTheDialFrequency ()
+  {
+    FrequencyAdapter adapter;
+    FrequencyAdapter::Projection projection {-116000000, 0., 0., true};
+    auto const command = submit (adapter, 1, Path::Tx, 144174000, projection);
+    QCOMPARE (command.target, Radio::Frequency {28174000});
+    QCOMPARE (*adapter.intent (Path::Tx, 0, false), Radio::Frequency {28174000});
+    QVERIFY (adapter.complete ({command, Outcome::Established, Basis::Readback, command.target}));
+    QCOMPARE (*adapter.intent (Path::Tx, 0, true), Radio::Frequency {28174000});
+  }
+
+  Q_SLOT void aDeferredResultSaysTheRequestWillBeRetried ()
+  {
+    FrequencyAdapter adapter;
+    auto const command = submit (adapter, 1, Path::Rx, 7074000);
+    auto const deferred = adapter.complete ({command, Outcome::Deferred, Basis::Retained, 0});
+    QVERIFY (deferred);
+    QVERIFY (deferred->retry);
+    adapter.resume_deferred ();
+    auto const retry = *adapter.take_dispatch (Path::Rx);
+    auto const done = adapter.complete ({retry, Outcome::Established, Basis::Readback, retry.target});
+    QVERIFY (done);
+    QVERIFY (!done->retry);
+  }
+
+  Q_SLOT void aReportBeforeTheRetryIsDispatchedRaisesNoDoubt ()
+  {
+    FrequencyAdapter adapter;
+    auto const command = submit (adapter, 1, Path::Rx, 7074000);
+    QVERIFY (adapter.complete ({command, Outcome::Deferred, Basis::Retained, 0}));
+    adapter.resume_deferred ();
+    // Dispatch is held: no attempt is in flight, so an off-target report
+    // belongs to none.
+    QVERIFY (!adapter.observe ({0, 1, Path::Rx, 7075000, Basis::Readback, {}}));
+    auto const result = adapter.complete ({command, Outcome::Established, Basis::Readback, command.target});
+    QVERIFY (result);
+    QCOMPARE (result->outcome, Outcome::Established);
+  }
+
+  Q_SLOT void aRetryThatFindsTheRadioAtTheTargetIsEstablished ()
+  {
+    FrequencyAdapter adapter;
+    auto const command = submit (adapter, 1, Path::Rx, 7074000);
+    QVERIFY (adapter.complete ({command, Outcome::Deferred, Basis::Retained, 0}));
+    // The radio reports another frequency while the request waits.
+    QVERIFY (!adapter.observe ({0, 1, Path::Rx, 7075000, Basis::Readback, {}}));
+    adapter.resume_deferred ();
+    auto const retry = *adapter.take_dispatch (Path::Rx);
+    // The radio is then found at the target without an echo of the command.
+    auto const result = adapter.complete ({retry, Outcome::Established, Basis::Readback, retry.target});
+    QVERIFY (result);
+    QCOMPARE (result->outcome, Outcome::Established);
+  }
+
   Q_SLOT void partialResultsAreIndependent ()
   {
     FrequencyAdapter adapter;
@@ -227,7 +315,7 @@ private:
     auto const stale = submit (adapter, 1, Path::Rx, 7074000);
     adapter.new_connection ();
     auto const current = submit (adapter, 2, Path::Rx, 14074000);
-    QVERIFY (!adapter.complete ({stale, Outcome::Established, Basis::Readback, stale.target}));
+    QVERIFY (!adapter.complete ({stale, Outcome::Established, Basis::Readback, stale.target, 50}));
     QVERIFY (!adapter.observe ({0, 10, Path::Rx, stale.target, Basis::Readback, stale}));
     QVERIFY (!adapter.observe ({1, 11, Path::Rx, current.target, Basis::Retained, {}}));
     QVERIFY (adapter.complete ({current, Outcome::Established, Basis::Readback, current.target}));
@@ -299,6 +387,28 @@ private:
     QVERIFY (rejection);
     QCOMPARE (rejection->outcome, Outcome::Rejected);
     QVERIFY (!adapter.submit ({adapter.generation (), 6, Path::Tx, 7075600}, {}));
+  }
+
+  Q_SLOT void onlyPreAttemptConflictsAreExcluded_data ()
+  {
+    QTest::addColumn<quint64> ("serial");
+    QTest::addColumn<bool> ("established");
+    QTest::newRow ("before-attempt") << quint64 {8} << true;
+    QTest::newRow ("after-attempt") << quint64 {9} << false;
+    QTest::newRow ("unknown-order") << quint64 {0} << false;
+  }
+
+  Q_SLOT void onlyPreAttemptConflictsAreExcluded ()
+  {
+    QFETCH (quint64, serial);
+    QFETCH (bool, established);
+    FrequencyAdapter adapter;
+    auto const command = submit (adapter, 1, Path::Rx, 7074000);
+    QVERIFY (!adapter.observe ({0, serial, Path::Rx, 14074000, Basis::Readback, {}}));
+    auto const result = adapter.complete ({command, Outcome::Established, Basis::BackendOperation,
+                                           command.target, 8});
+    QVERIFY (result);
+    QCOMPARE (result->outcome, established ? Outcome::Established : Outcome::Failed);
   }
 
   Q_SLOT void matchedReadbackResolvesIntermediateAmbiguity ()

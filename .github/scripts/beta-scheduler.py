@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 from datetime import datetime, timedelta, timezone
 import importlib.util
@@ -61,7 +62,7 @@ PUBLISHER = "publish-linux-ci-images.yml"
 PUBLICATION = "public-release.yml"
 BETA_CUT = "beta-cut.yml"
 IMAGE_REFRESH_JOB = "refresh-linux-images"
-NORMAL_IMAGES_JOB = "build-normal"
+NORMAL_IMAGES_JOB = "build-x64"
 CANDIDATE_TITLE = re.compile(r"Prepare Release Candidate build/v(?P<version>\S+) \((?P<operation>validate|create)\)")
 PREPARATION_TITLE = re.compile(r"Prepare Release Dependencies (?P<source>\S+) (?P<generation>\S+)")
 GENERATION_TAG = re.compile(r"validated-build-\d{8}-(?P<run>\d+)-(?P<attempt>\d+)")
@@ -71,6 +72,8 @@ COUNTED_CONCLUSIONS = ("success", "failure")
 RESTART_DAYS = {2, 3}
 # The continuation starts within minutes of the run it follows; a longer gap means it was lost.
 LOST_AFTER = timedelta(minutes=15)
+# Nothing else reports a failed public build, so a restart reports it and leaves its number this long for a re-run.
+PUBLIC_HOLD = timedelta(days=1)
 
 
 class Skip(Exception):
@@ -97,10 +100,11 @@ class Undispatched(Stop):
 class Spent(Exception):
     """The candidate or the public build failed after its tag was pushed; tags never move, so the number is used up."""
 
-    def __init__(self, stage: str, reason: str, link: str | None = None) -> None:
+    def __init__(self, stage: str, reason: str, run: dict) -> None:
         super().__init__(reason)
         self.stage = stage
-        self.link = link
+        self.run = run
+        self.link = run.get("html_url")
 
 
 class Line(NamedTuple):
@@ -140,11 +144,17 @@ def counted(run: dict) -> bool:
     return run.get("status") == "completed" and run.get("conclusion") in COUNTED_CONCLUSIONS
 
 
-def finished_before(run: dict, moment: datetime) -> bool:
+def finished_at(run: dict) -> datetime | None:
     # A completed run's updated_at is when it finished; the API reports no completion time for runs.
     updated = run.get("updated_at")
-    return (not in_flight(run) and bool(updated)
-            and datetime.fromisoformat(updated.replace("Z", "+00:00")) < moment)
+    if in_flight(run) or not updated:
+        return None
+    return datetime.fromisoformat(updated.replace("Z", "+00:00"))
+
+
+def finished_before(run: dict, moment: datetime) -> bool:
+    finished = finished_at(run)
+    return finished is not None and finished < moment
 
 
 def newest(runs: list[dict]) -> dict | None:
@@ -275,6 +285,16 @@ class Scheduler:
                     and finished_before(outcome.run, now - LOST_AFTER)):
                 raise outcome
             raise Skip(f"Nothing is spent, so the restart leaves {version} as it is: {outcome}")
+        failed = finished_at(outcome.run) if outcome.stage == "publication" else None
+        if failed is not None and now - failed < PUBLIC_HOLD:
+            held = failed + PUBLIC_HOLD
+            raise Stop("publication", f"The public release run for `{public_tag}` concluded "
+                                      f"{outcome.run.get('conclusion')} at {failed:%Y-%m-%d %H:%M} UTC. Re-run its "
+                                      "failed jobs if the failure was transient: a re-run that succeeds publishes "
+                                      f"{version}. The restart leaves {version} until {held:%Y-%m-%d %H:%M} UTC, "
+                                      "a day after the failure. After that a restart, which runs only on Wednesday or "
+                                      "Thursday, treats it as spent; a cut, on Tuesday or dispatched, does so at once.",
+                                      outcome.link)
         previous = line.prerelease(line.number - 1)
         if line.number > 1 and not self.public.release_published(f"v{previous}"):
             raise Skip(f"{outcome} {previous} was not published either, so after two spent numbers the restart "
@@ -392,7 +412,7 @@ class Scheduler:
             return Spent("candidate",
                          f"The candidate run for `{candidate_tag(version)}` concluded {failed.get('conclusion')} after "
                          f"the tag was pushed. Build tags never move, so {version} is spent and the next cut is "
-                         f"BETA {line.number + 1}.", failed.get("html_url"))
+                         f"BETA {line.number + 1}.", failed)
         promotion = promoted or newest(stages["promotion"])
         if promotion is None:
             return Undispatched("promotion", f"The candidate for {version} succeeded, but Promote Release Source was "
@@ -408,7 +428,7 @@ class Scheduler:
         if publication.get("conclusion") != "success":
             return Spent("publication", f"The public release run for `{public_tag}` concluded "
                                         f"{publication.get('conclusion')}. Tags never move, so {version} is spent and "
-                                        f"the next cut is BETA {line.number + 1}.", publication.get("html_url"))
+                                        f"the next cut is BETA {line.number + 1}.", publication)
         return Stop("publication", f"The public release run for `{public_tag}` succeeded, but the release is not "
                                    "published.", publication.get("html_url"))
 
@@ -501,8 +521,9 @@ class Scheduler:
         if wanted is None:
             raise RuntimeError(f"develop commit {target} is missing from the checkout")
         if set(wanted) != set(images.IMAGES):
-            raise Skip(f"Newest develop commit that passed CI and Nightly Tests, {target}, predates dual-distro ARMHF "
-                       "images; wait for CI and Nightly Tests to pass on a commit with Bookworm and Trixie support.")
+            raise Skip(f"Newest develop commit that passed CI and Nightly Tests, {target}, "
+                       "predates the current Linux release image selection; wait for CI and Nightly Tests "
+                       "to pass on a commit with the current image profiles.")
         current = self.repository.read(line.tip, LOCK_FILE)
         if current is not None and lock_recipes(current) == wanted:
             self.notes.append(f"Linux image lock: kept; develop's recipe fingerprints match {line.branch}'s lock.")
@@ -754,6 +775,17 @@ class Repository:
         with tempfile.TemporaryDirectory() as directory:
             subprocess.run(["tar", "-x", "-f", "-", "-C", directory], input=archive, check=True, capture_output=True)
             profiles = images.IMAGES
+            source = Path(directory) / ".github/scripts/release-linux-images.py"
+            if not source.exists():
+                return {}
+            module = ast.parse(source.read_text(encoding="utf-8"))
+            historical_images = next(
+                ast.literal_eval(node.value) for node in module.body
+                if isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == "IMAGES" for target in node.targets)
+            )
+            if historical_images["x86_64"][:2] != profiles["x86_64"][:2]:
+                profiles = {key: spec for key, spec in profiles.items() if key != "x86_64"}
             if not (Path(directory) / ".github/images/linux-ci/Dockerfile.armhf-cross-trixie").exists():
                 profiles = {key: spec for key, spec in profiles.items() if not key.startswith("armhf_trixie")}
             return {
@@ -829,9 +861,10 @@ class GitHub:
             with urllib.request.urlopen(self.request(method, path, params=params, body=body), timeout=60) as response:
                 payload = response.read()
         except urllib.error.HTTPError as error:
-            if missing_ok and error.code == 404:
-                return None
-            raise RuntimeError(f"{method} {path} failed with HTTP {error.code}") from error
+            with error:
+                if missing_ok and error.code == 404:
+                    return None
+                raise RuntimeError(f"{method} {path} failed with HTTP {error.code}") from error
         return json.loads(payload) if payload else None
 
     def runs(self, workflow: str, **filters: str) -> list[dict]:
@@ -868,9 +901,10 @@ class GitHub:
             with urllib.request.build_opener(KeepRedirect).open(self.request("GET", path), timeout=60) as response:
                 return response.read()
         except urllib.error.HTTPError as redirect:
-            location = redirect.headers.get("Location")
-            if redirect.code not in (301, 302, 303, 307, 308) or not location:
-                raise RuntimeError(f"GET {path} failed with HTTP {redirect.code}") from redirect
+            with redirect:
+                location = redirect.headers.get("Location")
+                if redirect.code not in (301, 302, 303, 307, 308) or not location:
+                    raise RuntimeError(f"GET {path} failed with HTTP {redirect.code}") from redirect
         # The signed storage URL must not receive the API token.
         with urllib.request.urlopen(location, timeout=120) as response:
             return response.read()

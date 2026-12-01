@@ -166,7 +166,8 @@ void WavDecodeTestController::prepareWhenReady ()
       return;
     }
   // Rig startup can change the dial frequency and resume monitoring.
-  if (rigStatus->property ("state").toString () != QStringLiteral ("ok")
+  // readFreq reports its ready state through the theme's wsjtxState property.
+  if (rigStatus->property ("wsjtxState").toString () != QStringLiteral ("active")
       || !m_window->decoderBackendRunning () || m_window->decoderBusy ()
       || !mode->isEnabled ()
       || (!decode->isEnabled () && !(m_configured && m_mode == Mode::Fst4w)))

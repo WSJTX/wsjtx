@@ -1,6 +1,7 @@
 #ifndef FREQUENCY_ADAPTER_HPP
 #define FREQUENCY_ADAPTER_HPP
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <optional>
@@ -89,6 +90,8 @@ public:
     auto& path = slot (which);
     if (failed_ || !path.state.pending || path.sent || path.deferred) return {};
     path.sent = true;
+    // Doubt is collected only while an attempt is in flight.
+    path.conflict_serial.reset ();
     return path.state.pending->command;
   }
 
@@ -111,12 +114,20 @@ public:
     auto translated = result;
     translated.request = path.state.pending->request;
     translated.applied = path.state.pending->projection.decode (result.applied);
+    if (result.start_serial)
+      {
+        // Queued reports emitted before the attempt cannot contradict its outcome.
+        path.serial = std::max (path.serial, *result.start_serial);
+        if (path.conflict_serial && *path.conflict_serial && *path.conflict_serial <= *result.start_serial)
+          path.conflict_serial.reset ();
+      }
     if (result.outcome == RigFrequency::Outcome::Pending) return translated;
     if (result.outcome == RigFrequency::Outcome::Deferred)
       {
         path.sent = false;
         path.deferred = true;
-        path.ambiguous = false;
+        translated.retry = true;
+        path.conflict_serial.reset ();
         return translated;
       }
     auto const target = path.state.pending->command.target;
@@ -124,7 +135,7 @@ public:
     if (result.outcome == RigFrequency::Outcome::Established && matched)
       translated.applied = translated.request.target;
     if (result.outcome == RigFrequency::Outcome::Established
-        && (path.ambiguous || !matched || result.basis == RigFrequency::Basis::Retained))
+        && (path.conflict_serial || !matched || result.basis == RigFrequency::Basis::Retained))
       {
         translated.outcome = RigFrequency::Outcome::Failed;
       }
@@ -136,7 +147,7 @@ public:
     path.state.pending = path.state.queued;
     path.state.queued.reset ();
     path.sent = false;
-    path.ambiguous = false;
+    path.conflict_serial.reset ();
     if (translated.outcome == RigFrequency::Outcome::Failed
         || translated.outcome == RigFrequency::Outcome::Rejected) failed_ = true;
     return translated;
@@ -151,6 +162,9 @@ public:
           if (path.state.queued) path.state.pending = path.state.queued;
           path.state.queued.reset ();
           path.deferred = false;
+          // Doubt is collected only while an attempt is in flight; none is
+          // carried into the retry.
+          path.conflict_serial.reset ();
         }
   }
 
@@ -163,7 +177,8 @@ public:
         if (path.state.queued) cancelled.push_back (path.state.queued->request);
         path.state.pending.reset ();
         path.state.queued.reset ();
-        path.sent = path.ambiguous = path.deferred = false;
+        path.sent = path.deferred = false;
+        path.conflict_serial.reset ();
       }
     return cancelled;
   }
@@ -172,8 +187,11 @@ public:
   {
     if (evidence.generation != generation_ || evidence.basis == RigFrequency::Basis::Retained) return {};
     auto& path = slot (evidence.path);
-    if (evidence.serial && evidence.serial <= path.serial) return {};
-    path.serial = evidence.serial;
+    if (evidence.serial)
+      {
+        if (evidence.serial <= path.serial) return {};
+        path.serial = evidence.serial;
+      }
     auto translated = evidence;
     Mapping const * mapping = nullptr;
     if (evidence.operation)
@@ -187,16 +205,17 @@ public:
         if (mapping == (path.state.pending ? &*path.state.pending : nullptr)
             && evidence.basis == RigFrequency::Basis::Readback
             && RigFrequency::within_resolution (evidence.value, mapping->command.target, resolution_))
-          path.ambiguous = false;
+          path.conflict_serial.reset ();
       }
     else
       {
         // A report during an operation cannot distinguish its echo from dial tuning.
         if (path.state.pending)
           {
-            if (evidence.value != path.state.pending->command.target
-                && (!path.state.established || evidence.value != path.state.established->command.target))
-              path.ambiguous = true;
+            if (path.sent && evidence.value != path.state.pending->command.target
+                && (!path.state.established || evidence.value != path.state.established->command.target)
+                && path.conflict_serial != 0)
+              path.conflict_serial = evidence.serial;
             return {};
           }
         if (path.state.established) mapping = &*path.state.established;
@@ -220,6 +239,22 @@ public:
   }
   Snapshot snapshot (RigFrequency::Path which) const { return slot (which).state; }
 
+  // The rig frequency of the latest request accepted for a path (queued, else
+  // pending, else, when include_established, established), if it differs from
+  // current by more than the resolution. Nothing once the adapter has failed.
+  std::optional<Radio::Frequency> intent (RigFrequency::Path which, Radio::Frequency current,
+                                          bool include_established) const
+  {
+    if (failed_) return {};
+    auto const& state = slot (which).state;
+    std::optional<Radio::Frequency> target;
+    if (state.queued) target = state.queued->command.target;
+    else if (state.pending) target = state.pending->command.target;
+    else if (include_established && state.established) target = state.established->command.target;
+    if (target && RigFrequency::within_resolution (current, *target, resolution_)) return {};
+    return target;
+  }
+
 private:
   struct PathState
   {
@@ -227,7 +262,8 @@ private:
     std::optional<Projection> baseline;
     quint64 serial = 0;
     bool sent = false;
-    bool ambiguous = false;
+    // Zero denotes a conflict without backend ordering information.
+    std::optional<quint64> conflict_serial;
     bool deferred = false;
   };
   PathState& slot (RigFrequency::Path path) { return paths_[path == RigFrequency::Path::Rx ? 0 : 1]; }

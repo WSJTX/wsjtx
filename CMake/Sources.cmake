@@ -4,16 +4,26 @@
 # so CMAKE_CURRENT_SOURCE_DIR stays the project root and all paths below
 # remain relative to it, exactly as when this content was inline.
 #
+# Legacy render callbacks and jt9 rejection stubs retain shared interfaces.
+set_property (SOURCE
+  lib/superfox/sfox_unpack.f90
+  lib/jt9_stream_stub.f90
+  lib/jt9_wspr_stub.f90
+  APPEND PROPERTY COMPILE_OPTIONS
+  "$<$<COMPILE_LANG_AND_ID:Fortran,GNU>:-Wno-unused-dummy-argument>")
+
 set (wsjt_qt_CXXSRCS
   ActiveStationList.cpp
   DecDataMutex.cpp
   helper_functions.cpp
   qt_helpers.cpp
+  widgets/Theme.cpp
   widgets/MessageBox.cpp
   widgets/SuggestedFrequenciesDialog.cpp
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
   Network/DecodedTime.cpp
+  HamlibLibraryFiles.cpp
   revision_utils.cpp
   L10nLoader.cpp
   WFPalette.cpp
@@ -71,7 +81,10 @@ set (wsjt_qt_CXXSRCS
   logbook/logbook.cpp
   logbook/AdifQso.cpp
   logbook/EmeCabrillo.cpp
+  logbook/SunNoise.cpp
+  widgets/SunNoiseDialog.cpp
   widgets/DaysCalendar.cpp
+  widgets/WantedDaysControl.cpp
   widgets/EmeCabrilloDialog.cpp
   MultiSettings.cpp
   validators/MaidenheadLocatorValidator.cpp
@@ -83,11 +96,16 @@ set (wsjt_qt_CXXSRCS
   mycustomspinbox.cpp
   Network/LotWUsers.cpp
   Network/FileDownload.cpp
+  Network/UpdateChecker.cpp
   Network/FoxVerifier.cpp
   Network/Cloudlog.cpp
   Network/eqsl.cpp
   models/DecodeHighlightingModel.cpp
   widgets/DecodeHighlightingListView.cpp
+  DecodeRules.cpp
+  DecodeContextBuilder.cpp
+  DecodeRuleActions.cpp
+  HighlightPolicies.cpp
   models/FoxLog.cpp
   widgets/AbstractLogWindow.cpp
   widgets/FoxLogWindow.cpp
@@ -110,6 +128,7 @@ set (wsjt_qt_CXXSRCS
   MessageFilter.cpp
   MessageFilterRules.cpp
   MessageFilterLogic.cpp
+  MessageFilterVisibility.cpp
   DecodeOutputPlan.cpp
   DecodeEventLine.cpp
   DecodedGridHistory.cpp
@@ -162,6 +181,9 @@ set (wsjtx_CXXSRCS
   Network/PSKReporter.cpp
   Network/PSKReporterConfiguration.cpp
   Network/PSKReporterIPFIX.cpp
+  Network/HeardByMqtt.cpp
+  Network/LiveCQSpots.cpp
+  models/HeardByModel.cpp
   Audio/WavLoadCoordinator.cpp
   Audio/WavInputLoader.cpp
   Modulator/Modulator.cpp
@@ -185,6 +207,8 @@ set (wsjtx_CXXSRCS
   widgets/fastgraph.cpp
   widgets/fastplot.cpp
   widgets/about.cpp
+  widgets/UpdateBanner.cpp
+  widgets/UpdateDialog.cpp
   widgets/astro.cpp
   widgets/messageaveraging.cpp
   widgets/activeStations.cpp
@@ -193,7 +217,6 @@ set (wsjtx_CXXSRCS
   BeaconTxController.cpp
   AutoRespondPeriod.cpp
   AutoRespondSelectionLatch.cpp
-  HighlightingRules.cpp
   Rr73Policy.cpp
   HoundTransmissionPolicy.cpp
   SuperFoxTxPlanner.cpp
@@ -230,6 +253,8 @@ set (wsjtx_CXXSRCS
   widgets/QSYMessageParser.cpp
   widgets/QSYMessageCreator.cpp
   widgets/qsymonitor.cpp
+  widgets/HeardByWindow.cpp
+  widgets/LiveCQViewWindow.cpp
   widgets/MMTTYIF.cpp
   )
 
@@ -312,6 +337,7 @@ set (wsjt_FSRCS
   lib/packjt.f90
   lib/77bit/packjt77_schema.f90
   lib/77bit/packjt77_grammar.f90
+  lib/decoded_message.f90
   lib/77bit/packjt77.f90
   lib/qra/q65/q65_workspace.f90
   lib/q65_codec.f90
@@ -350,6 +376,8 @@ set (wsjt_FSRCS
   lib/jtty/jtty_receive_context.f90
   lib/jtty/jtty_filler.f90
   lib/spectrum_rows.f90
+  lib/streaming_jtty_width.f90
+  lib/stream_fst4_window.f90
   lib/streaming_jtty.f90
   lib/streaming_encode.f90
   lib/refspectrum.f90
@@ -433,7 +461,6 @@ set (wsjt_FSRCS
   lib/fil4.f90
   lib/fil6521.f90
   lib/filbig.f90
-  lib/ft8/filt8.f90
   lib/fitcal.f90
   lib/flat1.f90
   lib/flat1a.f90
@@ -525,6 +552,7 @@ set (wsjt_FSRCS
   lib/ft4/ft4_downsample.f90
   lib/77bit/my_hash.f90
   lib/wsprd/osdwspr.f90
+  lib/wsprd/wspr_parallel.f90
   lib/ft8/osd174_91.f90
   lib/osd128_90.f90
   lib/pctile.f90
@@ -599,7 +627,6 @@ set (wsjt_FSRCS
   lib/fst4/gen_fst4wave.f90
   lib/fst4/genfst4.f90
   lib/fst4/get_fst4_bitmetrics.f90
-  lib/fst4/get_fst4_bitmetrics2.f90
   lib/fst4/ldpcsim240_101.f90
   lib/fst4/ldpcsim240_74.f90
   lib/fst4/osd240_101.f90
@@ -710,6 +737,7 @@ set (qra_CSRCS
 
 set (wsjt_CSRCS
   ${ka9q_CSRCS}
+  lib/fftw_plan_inplace.c
   lib/lookup3.c
   lib/ft8var/ft8_tsan.c
   lib/ftrsd/ftrsdap.c
@@ -751,7 +779,7 @@ set (wsprsim_CSRCS
   lib/lookup3.c
   lib/wsprd/wsprsim.c
   lib/wsprd/wsprsim_utils.c
-  lib/wsprd/wsprd_utils.c
+  lib/wsprd/wspr_pack.c
   lib/wsprd/fano.c
   lib/wsprd/tab.c
   lib/wsprd/nhash.c
@@ -759,7 +787,11 @@ set (wsprsim_CSRCS
 
 set (wspr_decoder_CSRCS
   lib/wsprd/wspr_decoder.c
+  lib/wsprd/wspr_tsan.c
+  lib/wsprd/wspr_noncoherent.c
+  lib/wsprd/wspr_demodulation.c
   lib/wsprd/wsprsim_utils.c
+  lib/wsprd/wspr_pack.c
   lib/wsprd/wsprd_utils.c
   lib/wsprd/fano.c
   lib/wsprd/jelinek.c

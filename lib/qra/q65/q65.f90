@@ -583,7 +583,7 @@ subroutine q65_symspec(iwave,nmax,iz,jz,s1)
 ! Compute symbol spectra with NSTEP time-steps per symbol.
   
   integer*2 iwave(0:nmax-1)              !Raw data
-  real s1(iz,jz)
+  real s1(iz,jz),smoothed(iz)
   complex, pointer :: c0(:)
   integer flags
 
@@ -619,11 +619,20 @@ subroutine q65_symspec(iwave,nmax,iz,jz,s1)
      do i=1,iz
         s1(i,j)=real(c0(i))**2 + aimag(c0(i))**2
      enddo
-! For large Doppler spreads, should we smooth the spectra here?
-     if(nsmo.le.1) nsmo=0
-     do i=1,nsmo
-        call smo121(s1(1:iz,j),iz)
-     enddo
+     if(nsmo.ge.32) then
+        ! Each pass reads the previous spectrum, with the end bins held fixed.
+        smoothed(1)=s1(1,j)
+        smoothed(iz)=s1(iz,j)
+        do i=1,nsmo/2
+           smoothed(2:iz-1)=0.5*s1(2:iz-1,j) + 0.25*(s1(1:iz-2,j)+s1(3:iz,j))
+           s1(2:iz-1,j)=0.5*smoothed(2:iz-1) + 0.25*(smoothed(1:iz-2)+smoothed(3:iz))
+        enddo
+     else
+        if(nsmo.le.1) nsmo=0
+        do i=1,nsmo
+           call smo121(s1(1:iz,j),iz)
+        enddo
+     endif
 ! Interpolate to fill in the skipped-over spectra.
      if(j.ge.3) s1(1:iz,j-1)=0.5*(s1(1:iz,j-2)+s1(1:iz,j))
   enddo
@@ -636,6 +645,18 @@ subroutine q65_symspec(iwave,nmax,iz,jz,s1)
 
   return
 end subroutine q65_symspec
+
+real function q65_likelihood_width(trial) result(width)
+  integer, intent(in) :: trial
+  integer, parameter :: wide_indices(9)=[1,3,5,6,7,8,10,11,12]
+
+  ! Cover lightly and heavily spread D/E/F signals within the bandwidth trial budget.
+  if(mode_q65.eq.8.or.mode_q65.eq.16.or.mode_q65.eq.32) then
+     width=1.72**wide_indices(trial)
+  else
+     width=1.72**trial
+  endif
+end function q65_likelihood_width
 
 subroutine q65_dec_q3(s1,iz,jz,s3,LL,ipk,jpk,snr2,dat4,idec,decoded)
 
@@ -657,7 +678,7 @@ subroutine q65_dec_q3(s1,iz,jz,s3,LL,ipk,jpk,snr2,dat4,idec,decoded)
   baud=12000.0/nsps
 
   do ibw=ibwa,ibwb
-     b90=1.72**ibw
+     b90=q65_likelihood_width(ibw)
      b90ts=b90/baud
      call q65_dec1(s3,nsubmode,b90ts,esnodb,irc,dat4,decoded)
      nrc=irc
@@ -709,7 +730,7 @@ subroutine q65_dec_q012(s3,LL,snr2,dat4,idec,decoded)
      endif
 
      do ibw=ibwa,ibwb
-        b90=1.72**ibw
+        b90=q65_likelihood_width(ibw)
         b90ts=b90/baud
         call q65_dec2(s3,nsubmode,b90ts,esnodb,irc,dat4,decoded)
         nrc=irc

@@ -3,9 +3,11 @@
 #include <QPixmap>
 #include <QVBoxLayout>
 #include <QCheckBox>
+#include <QColor>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QKeyEvent>
+#include <QPalette>
 
 #include "revision_utils.hpp"
 #include "pimpl_impl.hpp"
@@ -40,6 +42,12 @@ SplashScreen::SplashScreen ()
   m_->checkbox_.setObjectName ("doNotShowSplashAgain");
   m_->checkbox_.setAccessibleName (m_->checkbox_.text ());
 
+  // The splash artwork stays light in every interface theme.
+  QColor const artwork_text {QStringLiteral ("#171717")};
+  auto checkbox_palette = m_->checkbox_.palette ();
+  checkbox_palette.setColor (QPalette::WindowText, artwork_text);
+  m_->checkbox_.setPalette (checkbox_palette);
+
   // A QSplashScreen is a non-activating window and never becomes the key
   // window, so a key press event override would never fire. Filter the
   // application instead so Escape dismisses the splash regardless of which
@@ -47,14 +55,15 @@ SplashScreen::SplashScreen ()
   // path that the mouse-only click-to-dismiss does not.
   QCoreApplication::instance ()->installEventFilter (this);
 
-  showMessage ("<h2>" + QString {"WSJT-X™ v" +
+  showMessage (QStringLiteral ("<div style=\"color:%1\"><h2>").arg (artwork_text.name ())
+        + QString {"WSJT-X™ v" +
         QCoreApplication::applicationVersion() + " " +
         revision ()}.simplified () + "</h2>"
     "Send issue reports to https://wsjtx.groups.io, and be sure to save .wav<br />"
     "files where appropriate.<br /><br />"
     "<b>Open the Help menu and select Release Notes for more details.</b><br />"
     "<img src=\":/icon_128x128.png\" />"
-    "<img src=\":/gpl-v3-logo.svg\" height=\"80\" />", Qt::AlignCenter);
+    "<img src=\":/gpl-v3-logo.svg\" height=\"80\" /></div>", Qt::AlignCenter, artwork_text);
   connect (&m_->checkbox_, &QCheckBox::stateChanged, [this] (int s) {
       if (Qt::Checked == s) Q_EMIT disabled ();
     });

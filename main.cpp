@@ -29,7 +29,6 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QStringList>
-#include <QTextStream>
 #include <QLockFile>
 #include <QSplashScreen>
 #include <QCommandLineParser>
@@ -47,6 +46,7 @@
 #include <QProgressDialog>
 
 #include "ExceptionCatchingApplication.hpp"
+#include "HamlibLibraryFiles.hpp"
 #include "Logger.hpp"
 #include "PerformanceTrace.hpp"
 #include "prerelease_expiry.h"
@@ -58,6 +58,7 @@
 //#include "TraceFile.hpp"
 #include "WSJTXLogging.hpp"
 #include "MultiSettings.hpp"
+#include "widgets/Theme.hpp"
 #include "widgets/mainwindow.h"
 #include "Audio/AudioInputSource.hpp"
 #include "Audio/soundout.h"
@@ -295,6 +296,7 @@ int main(int argc, char *argv[])
   auto const env = QProcessEnvironment::systemEnvironment ();
 
   ExceptionCatchingApplication a(argc, argv);
+  Theme theme {a};
   bool startup_smoke_test {false};
   bool automated_test {false};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
@@ -304,9 +306,11 @@ int main(int argc, char *argv[])
   bool ft8_tx_loopback_test {false};
   bool receive_handoff_test {false};
   bool qso_completion_test {false};
+  bool fox_hound_exchange_test {false};
   bool best_sp_test {false};
   bool wait_features_test {false};
   bool operating_band_test {false};
+  bool update_check_test {false};
   bool jt4_wav_test {false};
   bool jt9_wav_test {false};
   bool jt65_wav_test {false};
@@ -419,6 +423,10 @@ int main(int argc, char *argv[])
         QStringList {} << "qso-completion-test",
         "Exercise QSO completion with automatic, prompt, or disabled logging; append -keep, -keep-call, or -keep-grid to retain fields.", "profile");
       parser.addOption (qso_completion_test_option);
+      QCommandLineOption fox_hound_exchange_test_option (
+        QStringList {} << "fox-hound-exchange-test",
+        "Run the isolated classic Fox/Hound audio exchange test.", "station", "fox");
+      parser.addOption (fox_hound_exchange_test_option);
       QCommandLineOption best_sp_test_option (
         QStringList {} << "best-sp-test",
         "Exercise Best S+P through the application with a scripted decoder and silent audio.");
@@ -431,6 +439,11 @@ int main(int argc, char *argv[])
         QStringList {} << "operating-band-test",
         "Exercise operating-band transitions and frequency-editor presentation with isolated fixtures.");
       parser.addOption (operating_band_test_option);
+#if WSJT_ENABLE_UPDATE_CHECK
+      QCommandLineOption update_check_test_option {"update-check-test",
+        "Exercise update scheduling and banner presentation with local release fixtures."};
+      parser.addOption (update_check_test_option);
+#endif
       QCommandLineOption jt4_wav_test_option (
         QStringList {} << "jt4-wav-test",
         "Decode a JT4 WAV through the application and repeat the decode.", "wav-path");
@@ -534,6 +547,14 @@ int main(int argc, char *argv[])
       ft8_tx_loopback_test = parser.isSet (ft8_tx_loopback_test_option);
       receive_handoff_test = parser.isSet (receive_handoff_test_option);
       qso_completion_test = parser.isSet (qso_completion_test_option);
+      fox_hound_exchange_test = parser.isSet (fox_hound_exchange_test_option);
+      auto const fox_hound_station = parser.value (fox_hound_exchange_test_option);
+      if (fox_hound_exchange_test
+          && !QStringList {"fox", "hound", "compound"}.contains (fox_hound_station))
+        {
+          std::cerr << "--fox-hound-exchange-test requires fox, hound, or compound" << std::endl;
+          return EXIT_FAILURE;
+        }
       auto const qso_completion_profile = parser.value (qso_completion_test_option);
       auto const qso_logging_profile = qso_completion_profile.section ('-', 0, 0);
       auto const qso_field_profile = qso_completion_profile.mid (qso_logging_profile.size ());
@@ -549,6 +570,9 @@ int main(int argc, char *argv[])
       best_sp_test = parser.isSet (best_sp_test_option);
       wait_features_test = parser.isSet (wait_features_test_option);
       operating_band_test = parser.isSet (operating_band_test_option);
+#if WSJT_ENABLE_UPDATE_CHECK
+      update_check_test = parser.isSet (update_check_test_option);
+#endif
       jt4_wav_test = parser.isSet (jt4_wav_test_option);
       jt9_wav_test = parser.isSet (jt9_wav_test_option);
       jt65_wav_test = parser.isSet (jt65_wav_test_option);
@@ -634,10 +658,11 @@ int main(int argc, char *argv[])
           + (jtty_tx_loopback_test ? 1 : 0)
           + (ft8_tx_loopback_test ? 1 : 0)
           + (receive_handoff_test ? 1 : 0) + (qso_completion_test ? 1 : 0)
+          + (fox_hound_exchange_test ? 1 : 0)
           + (jt4_wav_test ? 1 : 0) + (jt9_wav_test ? 1 : 0)
           + (best_sp_test ? 1 : 0)
           + (wait_features_test ? 1 : 0)
-          + (operating_band_test ? 1 : 0)
+          + (operating_band_test ? 1 : 0) + (update_check_test ? 1 : 0)
           + (jt65_wav_test ? 1 : 0) + (q65_wav_test ? 1 : 0) + (fst4_wav_test ? 1 : 0)
           + (fst4w_wav_test ? 1 : 0) > 1)
         {
@@ -660,7 +685,8 @@ int main(int argc, char *argv[])
         }
       automated_test = startup_smoke_test || live_audio_test
         || jtty_live_audio_test || jtty_tx_loopback_test || ft8_tx_loopback_test
-        || receive_handoff_test || qso_completion_test || best_sp_test || wait_features_test || operating_band_test
+        || receive_handoff_test || qso_completion_test || fox_hound_exchange_test
+        || best_sp_test || wait_features_test || operating_band_test || update_check_test
         || jt4_wav_test || jt9_wav_test || jt65_wav_test || q65_wav_test || fst4_wav_test || fst4w_wav_test;
 #else
       automated_test = startup_smoke_test;
@@ -696,12 +722,16 @@ int main(int argc, char *argv[])
         }
 
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
-      if (best_sp_test || wait_features_test || operating_band_test || qso_completion_test)
+      bool const scripted_radio_test = best_sp_test || wait_features_test || operating_band_test || update_check_test;
+      if (scripted_radio_test || qso_completion_test || fox_hound_exchange_test)
         a.setApplicationName (a.applicationName () + (qso_completion_test ? " - QsoCompletion-"
+                              : fox_hound_exchange_test ? " - FoxHound-"
+                              : update_check_test ? " - UpdateCheck-"
                               : operating_band_test ? " - OperatingBand-"
                               : wait_features_test ? " - WaitFeatures-" : " - BestSP-")
                               + QUuid::createUuid ().toString (QUuid::WithoutBraces));
-      auto scripted_test_environment = best_sp_test || wait_features_test || operating_band_test || qso_completion_test
+      auto scripted_test_environment = scripted_radio_test
+        || qso_completion_test || fox_hound_exchange_test
         ? std::make_unique<BestSPTestEnvironment> () : nullptr;
 #endif
       // now we have the application name we can open the logging and settings
@@ -713,7 +743,7 @@ int main(int argc, char *argv[])
       QString settings_file;
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
       std::unique_ptr<QTemporaryDir> qso_test_directory;
-      if (qso_completion_test)
+      if (qso_completion_test || fox_hound_exchange_test)
         {
           qso_test_directory = std::make_unique<QTemporaryDir> (
             QDir::tempPath () + "/wsjtx-qso-completion-XXXXXX");
@@ -724,7 +754,7 @@ int main(int argc, char *argv[])
 #endif
       MultiSettings multi_settings {parser.value (cfg_option), settings_file};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
-      if (best_sp_test || wait_features_test || operating_band_test)
+      if (scripted_radio_test)
         {
           auto const error = operating_band_test
             ? OperatingBandApplicationTestController::prepareSettings (multi_settings.settings ())
@@ -732,6 +762,33 @@ int main(int argc, char *argv[])
             ? WaitFeaturesApplicationTestController::prepareSettings (multi_settings.settings ())
             : BestSPApplicationTestController::prepareSettings (multi_settings.settings ());
           if (!error.isEmpty ()) throw std::runtime_error {error.toStdString ()};
+        }
+#endif
+
+#ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+      if (update_check_test)
+        {
+          multi_settings.set_common_value ("UpdateCheckEnabled", false);
+          multi_settings.set_common_value ("UpdateCheckChannel", "stable");
+          multi_settings.set_common_value ("UpdateCheckLastCheckedUtc", QDateTime::currentDateTimeUtc ().toString (Qt::ISODate));
+        }
+      if (fox_hound_exchange_test)
+        {
+          qputenv ("WSJT_QMAP_SHARED_MEMORY_KEY", a.applicationName ().toUtf8 ());
+          auto * settings = multi_settings.settings ();
+          auto const error = BestSPApplicationTestController::prepareSettings (settings);
+          if (!error.isEmpty ()) throw std::runtime_error {error.toStdString ()};
+          bool const fox = fox_hound_station == "fox";
+          settings->setValue ("Configuration/MyCall",
+            fox ? "K1ABC" : fox_hound_station == "compound" ? "PJ2/W1AW" : "W9XYZ");
+          settings->setValue ("Configuration/AutoLog", true);
+          settings->setValue ("Configuration/ContestingOnly", false);
+          settings->setValue ("Configuration/clear_DXcall", false);
+          settings->setValue ("Configuration/SpecialOpActivity", fox);
+          settings->setValue ("Configuration/SelectedActivity", static_cast<int> (
+            fox ? SpecialOperatingActivity::FOX : SpecialOperatingActivity::HOUND));
+          settings->setValue ("Configuration/SuperFox", false);
+          settings->setValue ("Common/Mode", "FT8");
         }
 #endif
 
@@ -822,7 +879,9 @@ int main(int argc, char *argv[])
         }
       while (!temp_ok);
 
-      SplashScreen splash;
+      auto const startup_theme = Configuration::interface_theme_request (
+        Configuration::read_interface_theme (*multi_settings.settings ()));
+      std::unique_ptr<SplashScreen> splash;
       {
         // change this key if you want to force a new splash screen
         // for a new version, the user will be able to re-disable it
@@ -834,14 +893,16 @@ int main(int argc, char *argv[])
 #else
         auto const skip_splash = false;
 #endif
-        if (!skip_splash
+        auto const suppress_artwork = theme.suppressStartupArtwork (startup_theme);
+        if (!skip_splash && !suppress_artwork
             && multi_settings.common_value (splash_flag_name, true).toBool ())
           {
-            QObject::connect (&splash, &SplashScreen::disabled, [&, splash_flag_name] {
+            splash = std::make_unique<SplashScreen> ();
+            QObject::connect (splash.get (), &SplashScreen::disabled, [&, splash_flag_name] {
                 multi_settings.set_common_value (splash_flag_name, false);
-                splash.close ();
+                splash->close ();
               });
-            splash.show ();
+            splash->show ();
             a.processEvents ();
           }
       }
@@ -877,11 +938,14 @@ int main(int argc, char *argv[])
       int result;
       bool startup_smoke_ready {false};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+#if WSJT_ENABLE_UPDATE_CHECK
+      bool update_check_succeeded {false};
+#endif
       bool qso_completion_succeeded {false};
+      bool fox_hound_exchange_succeeded {false};
 #endif
       auto const prerelease_expiration = QDateTime::fromSecsSinceEpoch (WSJT_PRERELEASE_EXPIRY, Qt::UTC);
       bool prerelease_notice_pending = WSJT_PRERELEASE_EXPIRY > 0;
-      auto const original_style_sheet = a.styleSheet ();
       auto const original_font = a.font ();
       auto const apply_application_appearance = [&] {
         auto font = original_font;
@@ -891,23 +955,10 @@ int main(int argc, char *argv[])
             font = original_font;
           }
 
-        auto const dark_style = multi_settings.settings ()->value (
-          "Common/DarkStyle", false).toBool ();
-        QString dark_style_sheet;
-        if (dark_style)
-          {
-            QFile file {":qdarkstyle/style.qss"};
-            if (file.open (QFile::ReadOnly | QFile::Text))
-              {
-                dark_style_sheet = QTextStream {&file}.readAll ();
-              }
-          }
-
-        auto const style_sheet = main_window_style_sheet (
-          original_style_sheet, dark_style_sheet, dark_style, font);
-        if (a.font () != font) a.setFont (font);
-        if (a.styleSheet () != style_sheet) a.setStyleSheet (style_sheet);
+        auto const preference = Configuration::read_interface_theme (*multi_settings.settings ());
+        theme.apply (Configuration::interface_theme_request (preference), font);
       };
+      HamlibUpdateState hamlib_update {QDir {QCoreApplication::applicationDirPath ()}};
       do
         {
           PerformanceTrace::Phase runtime_prepare {"runtime.prepare"};
@@ -957,7 +1008,7 @@ int main(int argc, char *argv[])
                         << std::endl;
               if (!automated_test)
                 {
-                  splash.hide ();
+                  if (splash) splash->hide ();
                   MessageBox::critical_message (
                     nullptr, a.translate ("main", "Shared memory error"),
                     decoderSession.errorString ());
@@ -1025,7 +1076,7 @@ int main(int argc, char *argv[])
           std::unique_ptr<AudioOutputSink> sound_output;
           std::unique_ptr<DecoderBackend> decoder_backend;
           DecoderBackend * scripted_test_backend {nullptr};
-          if (best_sp_test || wait_features_test || operating_band_test)
+          if (scripted_radio_test || fox_hound_exchange_test)
             {
               audio_input = makeBestSPTestAudioInput ();
               sound_output = makeBestSPTestAudioOutput ();
@@ -1079,8 +1130,8 @@ int main(int argc, char *argv[])
               settings->setValue ("Configuration/clear_DXgrid", !qso_keep_grid);
             }
 #endif
-          MainWindow w(temp_dir, &multi_settings, decoderSession, downSampleFactor, &splash, env,
-                       automated_test, original_style_sheet, std::move (audio_input),
+          MainWindow w(temp_dir, &multi_settings, decoderSession, downSampleFactor, splash.get (), env,
+                       automated_test, hamlib_update, theme, std::move (audio_input),
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
                        std::move (sound_output),
 #else
@@ -1161,6 +1212,19 @@ int main(int argc, char *argv[])
               auto * controller = wait_features_controller.get ();
               QTimer::singleShot (0, controller, [controller] {controller->begin ();});
             }
+#if WSJT_ENABLE_UPDATE_CHECK
+          if (update_check_test)
+            {
+              a.setQuitOnLastWindowClosed (false);
+              QTimer::singleShot (0, &w, [&] {
+                auto const error = w.checkUpdatePreferencesTest ();
+                update_check_succeeded = error.isEmpty ();
+                if (!update_check_succeeded) std::cerr << error.toStdString () << std::endl;
+                w.close ();
+                a.exit (update_check_succeeded ? EXIT_SUCCESS : EXIT_FAILURE);
+              });
+            }
+#endif
           if (operating_band_test)
             {
               a.setQuitOnLastWindowClosed (false);
@@ -1228,6 +1292,19 @@ int main(int argc, char *argv[])
                           << error.toStdString () << std::endl;
                 w.close ();
                 a.exit (qso_completion_succeeded ? EXIT_SUCCESS : EXIT_FAILURE);
+              });
+            }
+          if (fox_hound_exchange_test)
+            {
+              a.setQuitOnLastWindowClosed (false);
+              QTimer::singleShot (0, &w, [&a, &w, &fox_hound_exchange_succeeded, fox_hound_station] {
+                auto const error = w.checkFoxHoundExchangeTest (fox_hound_station);
+                fox_hound_exchange_succeeded = error.isEmpty ();
+                std::cerr << "Classic Fox/Hound " << fox_hound_station.toStdString ()
+                          << (error.isEmpty () ? " passed" : " failed: ")
+                          << error.toStdString () << std::endl;
+                w.close ();
+                a.exit (fox_hound_exchange_succeeded ? EXIT_SUCCESS : EXIT_FAILURE);
               });
             }
           if (jtty_tx_loopback_test)
@@ -1307,7 +1384,7 @@ int main(int argc, char *argv[])
                   }
               });
             }
-          splash.raise ();
+          if (splash) splash->raise ();
           QObject::connect (&a, SIGNAL (lastWindowClosed()), &a, SLOT (quit()));
           result = a.exec();
           PerformanceTrace::milestone ("event_loop.exit");
@@ -1317,7 +1394,11 @@ int main(int argc, char *argv[])
               result = EXIT_FAILURE;
             }
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+#if WSJT_ENABLE_UPDATE_CHECK
+          if (update_check_test && !update_check_succeeded) result = EXIT_FAILURE;
+#endif
           if (qso_completion_test && !qso_completion_succeeded) result = EXIT_FAILURE;
+          if (fox_hound_exchange_test && !fox_hound_exchange_succeeded) result = EXIT_FAILURE;
           if ((live_audio_test || jtty_live_audio_test)
               && (!live_audio_controller || !live_audio_controller->succeeded ()))
             {

@@ -3,6 +3,9 @@
 #include <QTemporaryDir>
 #include <QSemaphore>
 #include <atomic>
+#include <boost/log/core.hpp>
+#include <boost/log/expressions.hpp>
+#include <boost/log/trivial.hpp>
 #include "OperatingFrequency.hpp"
 #include "TciSimServer.hpp"
 #include "TciSimScript.hpp"
@@ -11,6 +14,7 @@
 #include <QSet>
 #include <QStyleOptionButton>
 #include <QTranslator>
+#include <cstring>
 #include <functional>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -177,6 +181,78 @@ struct FrequencySession final : QObject
   }
 };
 
+class ControlledDownloadReply final : public QNetworkReply
+{
+public:
+  ControlledDownloadReply (QNetworkAccessManager::Operation operation, QNetworkRequest const& request, QObject * parent)
+    : QNetworkReply {parent}
+  {
+    setOperation (operation);
+    setRequest (request);
+    setUrl (request.url ());
+    open (ReadOnly | Unbuffered);
+  }
+
+  void send (QByteArray const& bytes)
+  {
+    unread_ = bytes;
+    Q_EMIT readyRead ();
+  }
+
+  void report_error (NetworkError code)
+  {
+    setError (code, "Download interrupted");
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+    Q_EMIT errorOccurred (code);
+#else
+    Q_EMIT error (code);
+#endif
+  }
+
+  void finish ()
+  {
+    setFinished (true);
+    Q_EMIT finished ();
+  }
+
+  void abort () override
+  {
+    if (!isRunning ()) return;
+    report_error (OperationCanceledError);
+    finish ();
+  }
+
+  qint64 bytesAvailable () const override { return unread_.size () + QNetworkReply::bytesAvailable (); }
+
+protected:
+  qint64 readData (char * destination, qint64 limit) override
+  {
+    auto const count = std::min (limit, qint64 {unread_.size ()});
+    if (!count) return -1;
+    std::memcpy (destination, unread_.constData (), count);
+    unread_.remove (0, static_cast<int> (count));
+    return count;
+  }
+
+private:
+  QByteArray unread_;
+};
+
+class ControlledDownloadNetwork final : public QNetworkAccessManager
+{
+public:
+  QPointer<ControlledDownloadReply> reply;
+  int requests {0};
+
+protected:
+  QNetworkReply * createRequest (Operation operation, QNetworkRequest const& request, QIODevice *) override
+  {
+    ++requests;
+    reply = new ControlledDownloadReply {operation, request, this};
+    return reply;
+  }
+};
+
 class TestConfigurationRadio final : public QObject
 {
   Q_OBJECT
@@ -194,7 +270,7 @@ class TestConfigurationRadio final : public QObject
   Configuration::impl& dialog () { return *configuration_->m_; }
   Ui::configuration_dialog& ui () { return *dialog ().ui_; }
 
-  bool openFrequencySession ()
+  bool openFrequencySession (bool testCat = false)
   {
     auto& session = *session_;
     ui ().rig_combo_box->setCurrentText ("TCI Client RX1");
@@ -203,15 +279,20 @@ class TestConfigurationRadio final : public QObject
     ui ().split_rig_radio_button->setChecked (true);
     ui ().tci_audio_check_box->setChecked (false);
     ui ().CAT_poll_interval_spin_box->setValue (0);
-    dialog ().rig_params_ = dialog ().gather_rig_data ();
-    dialog ().rig_is_dummy_ = false;
-    if (!dialog ().open_rig ()) return false;
+    if (testCat)
+      ui ().test_CAT_push_button->click ();
+    else
+      {
+        dialog ().rig_params_ = dialog ().gather_rig_data ();
+        dialog ().rig_is_dummy_ = false;
+        if (!dialog ().open_rig ()) return false;
+      }
     session.frequency.setConnectionGeneration (configuration_->frequency_generation ());
     return session.server.wait_for ([&] { return session.previous.online || !session.failures.isEmpty (); }, 7000)
       && session.previous.online && session.failures.isEmpty ();
   }
 
-  bool openPttTestWithLatchedYield ()
+  bool openPttTestWithLatchedYield (bool testCat = false)
   {
     dialog ().data_mode_ = Configuration::data_mode_data;
     ui ().mode_data_radio_button->setChecked (true);
@@ -223,7 +304,7 @@ class TestConfigurationRadio final : public QObject
     dialog ().radio_mode_policy_.prepare (dialog ().transceiver_command_number_);
     dialog ().handle_mode_status ({Transceiver::CW, Transceiver::ModeStatusKind::Observed},
       dialog ().transceiver_command_number_);
-    if (!s.server.listen () || !openFrequencySession ()) return false;
+    if (!s.server.listen () || !openFrequencySession (testCat)) return false;
     dialog ().have_rig_ = true;
     dialog ().rig_changed_ = false;
     return configuration_->radio_mode_yielded () && !configuration_->radio_mode_ready ()
@@ -236,7 +317,7 @@ class TestConfigurationRadio final : public QObject
     d.data_mode_ = Configuration::data_mode_data;
     ui ().mode_data_radio_button->setChecked (true);
     d.show ();
-    d.rig_params_ = d.saved_rig_params_ = d.gather_rig_data ();
+    d.rig_params_ = d.opened_rig_params_ = d.gather_rig_data ();
     d.rig_active_ = d.have_rig_ = true;
     d.rig_changed_ = d.rig_is_dummy_ = false;
     Transceiver::TransceiverState observed;
@@ -322,7 +403,12 @@ private slots:
     app.wrongThread.store (false);
     settings_.reset (new QSettings {directory_.filePath ("settings.ini"), QSettings::IniFormat});
     settings_->clear ();
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    auto ports = [] {
+      static auto const snapshot = QSerialPortInfo::availablePorts ();
+      return snapshot;
+    };
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (),
+                                             nullptr, nullptr, ports});
     auto& d = dialog ();
     auto& rigs = const_cast<TransceiverFactory::Transceivers&> (d.transceiver_factory_.supported_transceivers ());
     using Caps = TransceiverFactory::Capabilities;
@@ -335,8 +421,10 @@ private slots:
     QVERIFY (!network_rig_.isEmpty ());
     // OmniRig's Windows COM transport is unavailable here; use its registered capabilities.
     if (!rigs.contains ("OmniRig Rig 1"))
-      rigs.insert ("OmniRig Rig 1", Caps {99904, Caps::none, true, false, true, true});
-    d.enumerate_rigs ();
+      {
+        rigs.insert ("OmniRig Rig 1", Caps {99904, Caps::none, true, false, true, true});
+        ui ().rig_combo_box->addItem ("OmniRig Rig 1", 99904);
+      }
     d.rig_params_.rig_name = serial_rig_;
     d.rig_params_.serial_port = "/dev/test-cat";
     d.rig_params_.network_port = "localhost:4532";
@@ -367,6 +455,150 @@ private slots:
     configuration_.reset ();
     session_.reset ();
     settings_.reset ();
+  }
+
+  void acceptingUnrelatedSettingsPreservesRigConnection_data ()
+  {
+    QTest::addColumn<bool> ("online");
+    QTest::newRow ("offline") << false;
+    QTest::newRow ("online") << true;
+  }
+
+  void acceptingUnrelatedSettingsPreservesRigConnection ()
+  {
+    QFETCH (bool, online);
+    auto& d = dialog ();
+    d.rig_params_.rig_name = TransceiverFactory::basic_transceiver_name_;
+    d.rig_params_.ptt_type = TransceiverFactory::PTT_method_VOX;
+    d.rig_params_.poll_interval = 0;
+    d.initialize_models ();
+    QCOMPARE (d.gather_rig_data ().poll_interval, 1);
+    if (online)
+      {
+        QVERIFY (configuration_->transceiver_online ());
+        QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
+      }
+    auto const generation = configuration_->frequency_generation ();
+    QTimer::singleShot (0, &d, [&] {
+      ui ().best_sp_new_dxcc_check_box->setChecked (!configuration_->best_sp_new_dxcc ());
+      d.accept ();
+    });
+    auto const previous = configuration_->best_sp_new_dxcc ();
+    QCOMPARE (configuration_->exec (), int (QDialog::Accepted));
+    QCOMPARE (configuration_->best_sp_new_dxcc (), !previous);
+    QCOMPARE (configuration_->is_transceiver_online (), online);
+    QCOMPARE (configuration_->frequency_generation (), generation);
+
+    // The main window requests an online rig after Settings OK.
+    QVERIFY (configuration_->transceiver_online ());
+    QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
+    if (online) QCOMPARE (configuration_->frequency_generation (), generation);
+    else QVERIFY (configuration_->frequency_generation () != generation);
+  }
+
+  void acceptingDefaultPortsKeepsSerialRigOffline ()
+  {
+    auto& d = dialog ();
+    d.rig_params_.poll_interval = 1;
+    d.rig_params_.serial_port.clear ();
+    d.rig_params_.ptt_port.clear ();
+    ui ().PTT_port_combo_box->insertItem (0, "/dev/test-default-ptt");
+    d.initialize_models ();
+    auto expected = d.rig_params_;
+    expected.serial_port = ui ().CAT_port_combo_box->itemText (0);
+    expected.ptt_port = "/dev/test-default-ptt";
+    QVERIFY (!expected.serial_port.isEmpty ());
+    QVERIFY (d.gather_rig_data () == expected);
+    QVERIFY (!d.rig_active_);
+    auto const generation = configuration_->frequency_generation ();
+    d.accept ();
+    QCOMPARE (d.result (), int (QDialog::Accepted));
+    QCOMPARE (configuration_->frequency_generation (), generation);
+    QVERIFY (!d.rig_active_);
+  }
+
+  void testCatReopensUnchangedConnection ()
+  {
+    auto& d = dialog ();
+    auto& rigs = const_cast<TransceiverFactory::Transceivers&> (d.transceiver_factory_.supported_transceivers ());
+    auto const dummy = rigs.value (TransceiverFactory::basic_transceiver_name_);
+    auto const name = QStringLiteral ("Test CAT dummy");
+    rigs.insert (name, dummy);
+    ui ().rig_combo_box->addItem (name, dummy.model_number_);
+    ui ().rig_combo_box->setCurrentText (name);
+    ui ().PTT_VOX_radio_button->setChecked (true);
+    QVERIFY (configuration_->transceiver_online ());
+    QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
+    auto const generation = configuration_->frequency_generation ();
+    ui ().test_CAT_push_button->click ();
+    QVERIFY (configuration_->frequency_generation () != generation);
+    QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
+  }
+
+  void testCatRestoresOriginalConnection_data ()
+  {
+    QTest::addColumn<bool> ("cancel");
+    QTest::newRow ("cancel while testing alternate") << true;
+    QTest::newRow ("select original and accept") << false;
+  }
+
+  void testCatRestoresOriginalConnection ()
+  {
+    QFETCH (bool, cancel);
+    session_.reset (new FrequencySession {*configuration_});
+    auto& original = session_->server;
+    QVERIFY (original.listen ());
+    QVERIFY (openFrequencySession ());
+    auto const originalPort = ui ().CAT_port_combo_box->currentText ();
+    TciSimServer alternate;
+    QVERIFY (alternate.listen ());
+    connect (&alternate, &TciSimServer::client_arrived, &alternate, [&] (int) {
+      for (auto const& message : TciSimScript::greeting_messages (TciSimGreeting::Thetis))
+        alternate.send_text (message);
+    });
+    auto& d = dialog ();
+    QVERIFY (configuration_->split_mode ());
+    bool alternateSplit = true;
+    bool tested = false;
+    QTimer::singleShot (0, &d, [&] {
+      ui ().split_none_radio_button->setChecked (true);
+      ui ().CAT_port_combo_box->setEditText (QString {"127.0.0.1:%1"}.arg (alternate.port ()));
+      ui ().test_CAT_push_button->click ();
+      tested = alternate.wait_for ([&] {
+        return alternate.client_connected () && original.client_disconnected () && d.cached_rig_state_.online ();
+      }, 8000);
+      alternateSplit = configuration_->split_mode ();
+      if (cancel || !tested) d.reject ();
+      else
+        {
+          ui ().split_rig_radio_button->setChecked (true);
+          ui ().CAT_port_combo_box->setEditText (originalPort);
+          d.accept ();
+        }
+    });
+    auto const result = configuration_->exec ();
+    QVERIFY (tested);
+    QVERIFY (!alternateSplit);
+    QCOMPARE (result, int (cancel ? QDialog::Rejected : QDialog::Accepted));
+    QCOMPARE (ui ().CAT_port_combo_box->currentText (), originalPort);
+    QVERIFY (configuration_->split_mode ());
+    QVERIFY (original.wait_for ([&] {
+      return original.connection_count () == 2 && original.client_connected ()
+        && alternate.client_disconnected () && d.cached_rig_state_.online ();
+    }, 8000));
+  }
+
+  void acceptingChangedRigOpensSelectedRig ()
+  {
+    auto& d = dialog ();
+    QVERIFY (!configuration_->is_transceiver_online ());
+    ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    ui ().PTT_VOX_radio_button->setChecked (true);
+    d.accept ();
+    QCOMPARE (d.result (), int (QDialog::Accepted));
+    QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
+    QVERIFY (configuration_->is_dummy_rig ());
+    QCOMPARE (settings_->value ("Configuration/Rig").toString (), QString {"None"});
   }
 
   void baudRatePresetsRemainCanonicalAcrossTranslations ()
@@ -452,6 +684,39 @@ private slots:
     QCOMPARE (s.frequency.rx (), FrequencySession::nominal);
     QCOMPARE (s.frequency.tx (), FrequencySession::nominal);
     QCOMPARE (s.frequency.remembered (), FrequencySession::nominal);
+    QVERIFY (s.failures.isEmpty ());
+    QVERIFY (!s.wrongThread);
+    auto& app = *static_cast<RadioTestApplication *> (qApp);
+    QCOMPARE (app.catThread.load (), dialog ().transceiver_thread_);
+    QVERIFY (app.catThread.load () != QThread::currentThread ());
+    QVERIFY (!app.wrongThread.load ());
+  }
+
+  void threadedTciPollPublishesTransmitMeters ()
+  {
+    session_.reset (new FrequencySession {*configuration_});
+    auto& s = *session_;
+    ui ().PWR_and_SWR_check_box->setChecked (true);
+    Transceiver::TransceiverState latest;
+    QObject observer;
+    connect (configuration_.get (), &Configuration::transceiver_update, &observer,
+      [&latest] (Transceiver::TransceiverState const& state) { latest = state; });
+
+    QVERIFY (s.server.listen ());
+    QVERIFY (openFrequencySession ());
+    QVERIFY (s.server.wait_for ([&] { return configuration_->radio_mode_ready (); }, 5000));
+    configuration_->transceiver_ptt (true);
+    QVERIFY (s.server.wait_for ([&] { return latest.ptt (); }, 5000));
+
+    s.server.send_text (QStringLiteral ("tx_power:12.3;tx_swr:1.5;"));
+    // These meter reports are published only when the transceiver polls.
+    QVERIFY2 (s.server.wait_for ([&] {
+      return latest.online () && latest.ptt () && latest.power () == 12300 && latest.swr () == 150;
+    }, 5000), qPrintable (QString {"Last update had power %1 and SWR %2"}
+      .arg (latest.power ()).arg (latest.swr ())));
+
+    configuration_->transceiver_ptt (false);
+    QVERIFY (s.server.wait_for ([&] { return latest.online () && !latest.ptt (); }, 5000));
     QVERIFY (s.failures.isEmpty ());
     QVERIFY (!s.wrongThread);
     auto& app = *static_cast<RadioTestApplication *> (qApp);
@@ -770,9 +1035,25 @@ private slots:
     QVERIFY (!s.wrongThread);
   }
 
+  void testPttPreparesModeBeforeKeying_data ()
+  {
+    QTest::addColumn<bool> ("testCat");
+    QTest::newRow ("configured rig") << false;
+    QTest::newRow ("Test CAT with None saved") << true;
+  }
+
   void testPttPreparesModeBeforeKeying ()
   {
-    QVERIFY (openPttTestWithLatchedYield ());
+    QFETCH (bool, testCat);
+    if (testCat)
+      {
+        ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+        ui ().PTT_VOX_radio_button->setChecked (true);
+        dialog ().accept ();
+        QCOMPARE (dialog ().result (), int (QDialog::Accepted));
+      }
+    QVERIFY (openPttTestWithLatchedYield (testCat));
+    if (testCat) QCOMPARE (configuration_->rig_name (), QString {"None"});
     auto& s = *session_;
     auto const dial = s.appliedRx;
     auto const writes = s.modeWrites ();
@@ -808,6 +1089,36 @@ private slots:
     ui ().test_PTT_push_button->click ();
     QVERIFY (s.server.wait_for ([&] { return !s.activity.rigPtt; }, 3000));
     QVERIFY (s.failures.isEmpty ());
+  }
+
+  void receiveContextDispatchesOnlyChanges ()
+  {
+    auto& d = dialog ();
+    d.rig_params_.rig_name = TransceiverFactory::basic_transceiver_name_;
+    d.rig_params_.ptt_type = TransceiverFactory::PTT_method_VOX;
+    d.initialize_models ();
+    QVERIFY (configuration_->transceiver_online ());
+    QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
+
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    QVERIFY (commands.isValid ());
+
+    configuration_->transceiver_receive_context (0);
+    QVERIFY (commands.isEmpty ());
+
+    configuration_->transceiver_receive_context (1);
+    configuration_->transceiver_receive_context (1);
+    configuration_->transceiver_receive_context (2);
+    configuration_->transceiver_receive_context (0);
+    configuration_->transceiver_receive_context (0);
+
+    QCOMPARE (commands.size (), 3);
+    quint64 const expected[] {1, 2, 0};
+    for (int i = 0; i < commands.size (); ++i)
+      {
+        QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.at (i).at (0)).receive_context (),
+                  expected[i]);
+      }
   }
 
   void testPttOffDoesNotSendToOfflineRig ()
@@ -958,6 +1269,67 @@ private slots:
     QVERIFY (s.failures.isEmpty ());
   }
 
+  void modePreparationUsesLatestEstablishedRxDial_data ()
+  {
+    QTest::addColumn<bool> ("dial_changed_during_next_write");
+    QTest::newRow ("queued-startup-readback") << false;
+    QTest::newRow ("readback-during-cancelled-write") << true;
+  }
+
+  void modePreparationUsesLatestEstablishedRxDial ()
+  {
+    QFETCH (bool, dial_changed_during_next_write);
+    using namespace RigFrequency;
+    auto& d = dialog ();
+    d.data_mode_ = Configuration::data_mode_data;
+    d.rig_params_ = d.opened_rig_params_ = d.gather_rig_data ();
+    d.rig_active_ = true;
+    d.rig_is_dummy_ = false;
+    d.frequency_adapter_.resolution (10);
+
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    QSignalSpy results {configuration_.get (), &Configuration::frequency_result};
+    auto const generation = configuration_->frequency_generation ();
+    auto const kind = RigFrequencyChangePolicy::ChangeKind::NominalQsy;
+    auto const command = [&] {
+      return qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0));
+    };
+    QVERIFY (configuration_->request_frequency ({generation, 1, Path::Rx, 7074000}, kind));
+    QCOMPARE (commands.size (), 1);
+    auto const qsy = command ().frequency_request (Path::Rx);
+    QVERIFY (qsy);
+    auto const applied = qsy.target + 3;
+
+    d.handle_frequency_observation ({generation, 10, Path::Rx, 14074000, Basis::Readback, {}});
+    d.handle_frequency_result ({qsy, Outcome::Pending, Basis::Retained, 14074000, 10});
+    d.handle_frequency_observation ({generation, 11, Path::Rx, applied, Basis::BackendOperation, qsy});
+    d.handle_frequency_result ({qsy, Outcome::Established, Basis::BackendOperation, applied, 10});
+    QCOMPARE (results.size (), 2);
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Established);
+
+    Radio::Frequency expected = applied;
+    if (dial_changed_during_next_write)
+      {
+        QVERIFY (configuration_->request_frequency ({generation, 2, Path::Rx, 10136000}, kind));
+        QCOMPARE (commands.size (), 2);
+        auto const next = command ().frequency_request (Path::Rx);
+        QVERIFY (next);
+        expected = 7075000;
+        d.handle_frequency_observation ({generation, 12, Path::Rx, expected, Basis::Readback, {}});
+        d.handle_frequency_result ({next, Outcome::Pending, Basis::Retained, expected, 12});
+      }
+
+    d.handle_mode_status ({Transceiver::CW, Transceiver::ModeStatusKind::Observed},
+                          d.transceiver_command_number_);
+    QVERIFY (configuration_->radio_mode_yielded ());
+    commands.clear ();
+    QVERIFY (configuration_->prepare_radio_mode ());
+    QCOMPARE (commands.size (), 1);
+    QCOMPARE (command ().mode (), Transceiver::DIG_U);
+    QVERIFY (!command ().frequency_request (Path::Rx));
+    QCOMPARE (command ().frequency (), expected);
+  }
+
   void modeNoneAfterYieldAllowsQsyWithoutChangingPhysicalMode ()
   {
     dialog ().data_mode_ = Configuration::data_mode_data;
@@ -1008,6 +1380,574 @@ private slots:
     QCOMPARE (s.appliedMode, QString {"digu"});
     QVERIFY (configuration_->radio_mode_ready ());
     QVERIFY (s.failures.isEmpty ());
+  }
+
+  void keyingUsesTheLatestAcceptedTxFrequencyAfterADeferral ()
+  {
+    session_.reset (new FrequencySession {*configuration_});
+    auto& s = *session_;
+    QVERIFY (s.server.listen ());
+    QVERIFY (openFrequencySession ());
+    auto const first = s.appliedTx + 1000;
+    auto const latest = s.appliedTx + 2000;
+    QVector<Transceiver::TransceiverState> commands;
+    QObject capture;
+    connect (&dialog (), &Configuration::impl::set_transceiver, &capture,
+      [&] (Transceiver::TransceiverState const& state, unsigned) { commands.push_back (state); });
+    // The radio does not follow the first Tx frequency, so its request is deferred.
+    s.withheldTarget = first;
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      first, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    QVERIFY (s.server.wait_for ([&]
+      {
+        for (auto const& result : s.results)
+          if (result.request.path == RigFrequency::Path::Tx
+              && result.outcome == RigFrequency::Outcome::Deferred) return true;
+        return false;
+      }, 5000));
+    // A newer Tx frequency is accepted and queued behind it, then the
+    // transmission starts before the retry.
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      latest, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!commands.isEmpty ());
+    QVERIFY (commands.last ().ptt ());
+    QCOMPARE (commands.last ().tx_frequency (), latest);
+    QVERIFY (commands.last ().split ());
+    QVERIFY (s.server.wait_for ([&] { return s.activity.rigPtt; }, 5000));
+    QCOMPARE (s.appliedTx, latest);
+    QVERIFY (s.failures.isEmpty ());
+    // The PTT-off keeps the value that was keyed, so it does not send VFO B
+    // back to the superseded one.
+    commands.clear ();
+    configuration_->transceiver_ptt (false);
+    QVERIFY (!commands.isEmpty ());
+    QVERIFY (!commands.last ().ptt ());
+    QCOMPARE (commands.last ().tx_frequency (), latest);
+    QVERIFY (commands.last ().split ());
+    QVERIFY (s.server.wait_for ([&] { return !s.activity.rigPtt; }, 3000));
+    // The deferred request is then replaced by the newer one, which finds the
+    // radio already there; that must not read as a failure.
+    QVERIFY (s.server.wait_for ([&]
+      {
+        for (auto const& result : s.results)
+          if (result.request.path == RigFrequency::Path::Tx && result.request.target == latest
+              && result.outcome == RigFrequency::Outcome::Established) return true;
+        return false;
+      }, 5000));
+    QVERIFY (s.failures.isEmpty ());
+  }
+
+private:
+  // Without a transport: the Configuration under test sends its commands to a
+  // list and every request is answered by hand.
+  struct Keying
+  {
+    Keying (Configuration& configuration, Configuration::impl& impl, int splitMode,
+            Radio::Frequency vfoA)
+      : d {impl}
+    {
+      d.rig_params_.split_mode = TransceiverFactory::SplitMode (splitMode);
+      d.opened_rig_params_ = d.rig_params_;
+      d.rig_active_ = d.have_rig_ = true;
+      d.rig_changed_ = d.rig_is_dummy_ = false;
+      Transceiver::TransceiverState observed;
+      observed.online (true);
+      observed.frequency (vfoA);
+      d.cached_rig_state_ = observed;
+      QObject::connect (&d, &Configuration::impl::set_transceiver, &capture,
+        [this] (Transceiver::TransceiverState const& state, unsigned) {commands.push_back (state);});
+      QObject::connect (&configuration, &Configuration::frequency_failure, &capture,
+        [this] (QString const&) {++failures;});
+    }
+
+    void answer (Transceiver::TransceiverState const& command,
+                 RigFrequency::Outcome outcome = RigFrequency::Outcome::Established)
+    {
+      bool const established = outcome == RigFrequency::Outcome::Established;
+      for (auto path : {RigFrequency::Path::Rx, RigFrequency::Path::Tx})
+        if (auto const request = command.frequency_request (path))
+          d.handle_frequency_result ({request, outcome,
+                                      established ? RigFrequency::Basis::Readback
+                                                  : RigFrequency::Basis::Retained,
+                                      established ? request.target : 0});
+    }
+    void answer (RigFrequency::Outcome outcome = RigFrequency::Outcome::Established)
+    {
+      answer (commands.last (), outcome);
+    }
+
+    Configuration::impl& d;
+    QVector<Transceiver::TransceiverState> commands;
+    QObject capture;
+    int failures {0};
+  };
+
+private slots:
+  void keyingUsesTheRequestedTxFrequencyAfterAnUnsolicitedVfoBReport ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_rig, 14074000};
+    auto const requested = Radio::Frequency {14076000};
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      requested, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    k.answer ();
+    // The radio moves VFO B on its own; the application's request is unchanged.
+    dialog ().cached_rig_state_.tx_frequency (14079000);
+    k.commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!k.commands.isEmpty ());
+    QVERIFY (k.commands.last ().ptt ());
+    QCOMPARE (k.commands.last ().tx_frequency (), requested);
+    // Only the command that turns PTT on is rewritten: a later command sent
+    // while keyed carries what the radio reports.
+    auto const movedAgain = Radio::Frequency {14077000};
+    dialog ().cached_rig_state_.tx_frequency (movedAgain);
+    k.commands.clear ();
+    dialog ().transceiver_period (15.);
+    QVERIFY (!k.commands.isEmpty ());
+    QVERIFY (k.commands.last ().ptt ());
+    QCOMPARE (k.commands.last ().tx_frequency (), movedAgain);
+    configuration_->transceiver_ptt (false);
+    QCOMPARE (k.failures, 0);
+  }
+
+  void keyingFollowsTheLatestAcceptedTxFrequencyWhileAnEarlierRequestIsInFlight_data ()
+  {
+    QTest::addColumn<bool> ("afterDeferral");
+    QTest::newRow ("dispatched") << false;
+    QTest::newRow ("retried-after-deferral") << true;
+  }
+
+  // A Tx request is in flight (dispatched, or retried after a deferral) and a
+  // newer one is accepted behind it: the key-down follows the newer one, and the
+  // request in flight still completes without a failure.
+  void keyingFollowsTheLatestAcceptedTxFrequencyWhileAnEarlierRequestIsInFlight ()
+  {
+    QFETCH (bool, afterDeferral);
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_rig, 14074000};
+    auto const inFlight = Radio::Frequency {14076000};
+    auto const newer = Radio::Frequency {14077000};
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      inFlight, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    if (afterDeferral)
+      {
+        k.answer (RigFrequency::Outcome::Deferred);
+        dialog ().frequency_adapter_.resume_deferred ();
+        dialog ().dispatch_frequencies ();
+        QVERIFY (k.commands.last ().frequency_request (RigFrequency::Path::Tx));
+      }
+    auto const dispatched = k.commands.last ();
+    QCOMPARE (dispatched.frequency_request (RigFrequency::Path::Tx).target, inFlight);
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      newer, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    k.commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!k.commands.isEmpty ());
+    auto const keyed = k.commands.last ();
+    QVERIFY (keyed.ptt ());
+    QCOMPARE (keyed.tx_frequency (), newer);
+    QVERIFY (keyed.split ());
+    QVERIFY (!keyed.frequency_request (RigFrequency::Path::Tx));
+    // The command after it keeps the value and carries no request for another one.
+    k.commands.clear ();
+    configuration_->transceiver_ptt (false);
+    QVERIFY (!k.commands.isEmpty ());
+    QCOMPARE (k.commands.first ().tx_frequency (), newer);
+    QVERIFY (!k.commands.first ().frequency_request (RigFrequency::Path::Tx));
+    // The request in flight completes, and the newer one follows it.
+    k.answer (dispatched);
+    QCOMPARE (k.failures, 0);
+  }
+
+  void modeStaysWithTheRequestsOfANominalQsyUntilOneIsEstablished_data ()
+  {
+    QTest::addColumn<bool> ("replaced");
+    QTest::addColumn<bool> ("radioInMode");
+    QTest::newRow ("same-request") << false << false;
+    QTest::newRow ("replaced-while-deferred") << true << false;
+    QTest::newRow ("radio-reports-the-mode-while-deferred") << true << true;
+  }
+
+  // The transceiver holds the mode while its request is deferred, so every
+  // request for the path carries it until one is established, unless the
+  // radio has already reported the mode.
+  void modeStaysWithTheRequestsOfANominalQsyUntilOneIsEstablished ()
+  {
+    QFETCH (bool, replaced);
+    QFETCH (bool, radioInMode);
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_none, 14074000};
+    dialog ().data_mode_ = Configuration::data_mode_data;
+    QVERIFY (configuration_->radio_mode_ready ());
+    QVERIFY (configuration_->transceiver_frequency (
+      14075500, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    QCOMPARE (k.commands.last ().mode (), Transceiver::DIG_U);
+    QVERIFY (!configuration_->radio_mode_ready ());
+    k.answer (RigFrequency::Outcome::Deferred);
+    if (radioInMode)
+      {
+        dialog ().handle_mode_status ({Transceiver::DIG_U, Transceiver::ModeStatusKind::Observed},
+                                      dialog ().transceiver_command_number_);
+        QVERIFY (configuration_->radio_mode_ready ());
+      }
+    if (replaced)
+      QVERIFY (configuration_->transceiver_frequency (
+        14075600, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    dialog ().frequency_adapter_.resume_deferred ();
+    dialog ().dispatch_frequencies ();
+    QVERIFY (k.commands.last ().frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (k.commands.last ().mode (),
+              radioInMode ? Transceiver::UNK : Transceiver::DIG_U);
+    QCOMPARE (configuration_->radio_mode_ready (), radioInMode);
+    auto const sent = k.commands.size ();
+    k.answer ();
+    // The retry carried the mode, so nothing is sent on its own.
+    QCOMPARE (k.commands.size (), sent);
+    // The mode went out with the established request: a later correction has none.
+    QVERIFY (configuration_->transceiver_frequency (
+      14075700, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    QVERIFY (k.commands.last ().frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (k.commands.last ().mode (), Transceiver::UNK);
+    QCOMPARE (k.failures, 0);
+  }
+
+  // A mode change that waits for an Rx correction the transceiver defers is
+  // held with it. The correction's retry carries no mode, so the mode is sent
+  // on its own once the request is established.
+  void modeIsSentOnItsOwnWhenADeferredCorrectionIsEstablished ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_none, 14074000};
+    dialog ().data_mode_ = Configuration::data_mode_data;
+    dialog ().radio_mode_policy_.configure (Transceiver::DIG_U);
+    dialog ().radio_mode_policy_.prepare (dialog ().transceiver_command_number_);
+    QVERIFY (!configuration_->radio_mode_ready () && !configuration_->radio_mode_yielded ());
+    QVERIFY (configuration_->transceiver_frequency (
+      14075500, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    QCOMPARE (k.commands.last ().mode (), Transceiver::UNK);
+    k.answer (RigFrequency::Outcome::Deferred);
+    dialog ().frequency_adapter_.resume_deferred ();
+    dialog ().dispatch_frequencies ();
+    QVERIFY (k.commands.last ().frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (k.commands.last ().mode (), Transceiver::UNK);
+    auto const sent = k.commands.size ();
+    k.answer ();
+    QCOMPARE (k.commands.size (), sent + 1);
+    QCOMPARE (k.commands.last ().mode (), Transceiver::DIG_U);
+    QVERIFY (!k.commands.last ().frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (k.failures, 0);
+  }
+
+  void noExtraModeCommandWhenTheQsyIsEstablishedAtOnce ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_none, 14074000};
+    dialog ().data_mode_ = Configuration::data_mode_data;
+    QVERIFY (configuration_->transceiver_frequency (
+      14075500, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    auto const sent = k.commands.size ();
+    k.answer ();
+    QCOMPARE (k.commands.size (), sent);
+  }
+
+  // The key-down does not apply a queued Rx frequency: the normal dispatch
+  // holds a queued nominal QSY while transmitting is requested.
+  void keyingLeavesAQueuedRxFrequencyToTheNormalDispatch ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_none, 14074000};
+    auto const inFlight = Radio::Frequency {14075500};
+    auto const newer = Radio::Frequency {14076500};
+    QVERIFY (configuration_->transceiver_frequency (
+      inFlight, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    QVERIFY (configuration_->transceiver_frequency (
+      newer, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    k.commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!k.commands.isEmpty ());
+    auto const keyed = k.commands.last ();
+    QVERIFY (keyed.ptt ());
+    QVERIFY (keyed.frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (keyed.frequency_request (RigFrequency::Path::Rx).target, inFlight);
+    QCOMPARE (keyed.frequency (), inFlight);
+    configuration_->transceiver_ptt (false);
+    QCOMPARE (k.failures, 0);
+  }
+
+  // With an Rx request on record and VFO A where it put it, the keying command
+  // carries the requested Tx frequency, and it does so on every key-down.
+  void keyingWithAnRxRequestRestoresTheRequestedTxEachTime ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_rig, 14074000};
+    auto const requested = Radio::Frequency {14076000};
+    QVERIFY (configuration_->transceiver_frequency (
+      14074500, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    k.answer ();
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      requested, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    k.answer ();
+    for (int round = 0; round < 2; ++round)
+      {
+        dialog ().cached_rig_state_.tx_frequency (requested + 3000 + 1000 * round);
+        k.commands.clear ();
+        configuration_->transceiver_ptt (true);
+        QVERIFY (!k.commands.isEmpty ());
+        QVERIFY (k.commands.last ().ptt ());
+        QCOMPARE (k.commands.last ().tx_frequency (), requested);
+        configuration_->transceiver_ptt (false);
+      }
+    QCOMPARE (k.failures, 0);
+  }
+
+  // Without a transport: while an Rx request is unfinished VFO A is judged by
+  // the radio's last report, not by the cached value (the request's target).
+  void keyingJudgesVfoAByTheRadiosReportWhileAnRxRequestIsUnfinished ()
+  {
+    auto& d = dialog ();
+    d.rig_params_.split_mode = TransceiverFactory::split_mode_rig;
+    d.opened_rig_params_ = d.rig_params_;
+    d.rig_active_ = d.have_rig_ = true;
+    d.rig_changed_ = d.rig_is_dummy_ = false;
+    Transceiver::TransceiverState observed;
+    observed.online (true);
+    observed.frequency (14074000);
+    d.cached_rig_state_ = observed;
+    QVector<Transceiver::TransceiverState> commands;
+    QObject capture;
+    connect (&d, &Configuration::impl::set_transceiver, &capture,
+      [&] (Transceiver::TransceiverState const& state, unsigned) { commands.push_back (state); });
+    auto answer = [&d] (Transceiver::TransceiverState const& command)
+      {
+        for (auto path : {RigFrequency::Path::Rx, RigFrequency::Path::Tx})
+          if (auto const request = command.frequency_request (path))
+            d.handle_frequency_result ({request, RigFrequency::Outcome::Established,
+                                        RigFrequency::Basis::Readback, request.target});
+      };
+    auto const tx = Radio::Frequency {14076000};
+    auto const moved = Radio::Frequency {14079000};
+    QVERIFY (configuration_->transceiver_frequency (
+      14074500, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    answer (commands.last ());
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      tx, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    answer (commands.last ());
+    // A newer Rx request is dispatched and not answered.
+    QVERIFY (configuration_->transceiver_frequency (
+      14075500, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    auto const target = commands.last ().frequency ();
+    auto key = [&] (Radio::Frequency vfoA)
+      {
+        d.rig_rx_frequency_ = vfoA;
+        d.cached_rig_state_.tx_frequency (moved);
+        commands.clear ();
+        configuration_->transceiver_ptt (true);
+        auto const keyed = commands.isEmpty () ? Radio::Frequency {0}
+                                               : commands.last ().tx_frequency ();
+        configuration_->transceiver_ptt (false);
+        return keyed;
+      };
+    // VFO A is at the request's target: the plan is followed, Tx is restored.
+    QCOMPARE (key (target), tx);
+    // The operator moved VFO A away: the key-down keeps what the radio shows.
+    QCOMPARE (key (target + 500000), moved);
+    // No report yet: the cached value (the target) is used.
+    QCOMPARE (key (0), tx);
+  }
+
+  void keyingLeavesTheFrequenciesAloneInNormalOperation_data ()
+  {
+    QTest::addColumn<int> ("splitMode");
+    QTest::newRow ("split-none") << int (TransceiverFactory::split_mode_none);
+    QTest::newRow ("split-rig") << int (TransceiverFactory::split_mode_rig);
+    QTest::newRow ("split-fake-it") << int (TransceiverFactory::split_mode_emulate);
+  }
+
+  // Without a transport, for split off and on: when every request has been
+  // answered, the PTT-on and PTT-off commands carry the frequencies the
+  // commands before them carried. Fake It differs from Rig only below this
+  // layer, in EmulateSplitTransceiver, which this test does not reach.
+  void keyingLeavesTheFrequenciesAloneInNormalOperation ()
+  {
+    QFETCH (int, splitMode);
+    bool const split = splitMode != int (TransceiverFactory::split_mode_none);
+    auto& d = dialog ();
+    d.rig_params_.split_mode = TransceiverFactory::SplitMode (splitMode);
+    d.opened_rig_params_ = d.rig_params_;
+    d.rig_active_ = d.have_rig_ = true;
+    d.rig_changed_ = d.rig_is_dummy_ = false;
+    Transceiver::TransceiverState observed;
+    observed.online (true);
+    observed.frequency (14074000);
+    d.cached_rig_state_ = observed;
+    QVector<Transceiver::TransceiverState> commands;
+    QObject capture;
+    connect (&d, &Configuration::impl::set_transceiver, &capture,
+      [&] (Transceiver::TransceiverState const& state, unsigned) { commands.push_back (state); });
+    auto answer = [&d] (Transceiver::TransceiverState const& command)
+      {
+        for (auto path : {RigFrequency::Path::Rx, RigFrequency::Path::Tx})
+          if (auto const request = command.frequency_request (path))
+            d.handle_frequency_result ({request, RigFrequency::Outcome::Established,
+                                        RigFrequency::Basis::Readback, request.target});
+      };
+    auto const rx = Radio::Frequency {14074500};
+    auto const tx = split ? Radio::Frequency {14076000} : Radio::Frequency {0};
+    QVERIFY (configuration_->transceiver_frequency (
+      rx, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    QVERIFY (!commands.isEmpty ());
+    answer (commands.last ());
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      tx, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    answer (commands.last ());
+    commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!commands.isEmpty ());
+    auto const keyed = commands.last ();
+    QVERIFY (keyed.ptt ());
+    QCOMPARE (keyed.frequency (), rx);
+    QCOMPARE (keyed.tx_frequency (), tx);
+    QCOMPARE (keyed.split (), split);
+    commands.clear ();
+    configuration_->transceiver_ptt (false);
+    QVERIFY (!commands.isEmpty ());
+    auto const unkeyed = commands.first ();
+    QVERIFY (!unkeyed.ptt ());
+    QCOMPARE (unkeyed.frequency (), rx);
+    QCOMPARE (unkeyed.tx_frequency (), tx);
+    QCOMPARE (unkeyed.split (), split);
+  }
+
+  void keyingKeepsTheRadiosTxAfterTheOperatorRetunedVfoA_data ()
+  {
+    QTest::addColumn<bool> ("withRxRequest");
+    QTest::newRow ("with-rx-request") << true;
+    QTest::newRow ("without-rx-request") << false;
+  }
+
+  void keyingKeepsTheRadiosTxAfterTheOperatorRetunedVfoA ()
+  {
+    QFETCH (bool, withRxRequest);
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_rig, 14074000};
+    if (withRxRequest)
+      {
+        QVERIFY (configuration_->transceiver_frequency (
+          14074500, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+        k.answer ();
+      }
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      14076000, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    k.answer ();
+    // The operator changes band on the radio: both VFOs move, and the
+    // application has issued no new request.
+    auto const newTx = Radio::Frequency {21076000};
+    dialog ().cached_rig_state_.frequency (21074000);
+    dialog ().cached_rig_state_.tx_frequency (newTx);
+    k.commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!k.commands.isEmpty ());
+    QVERIFY (k.commands.last ().ptt ());
+    QCOMPARE (k.commands.last ().tx_frequency (), newTx);
+    configuration_->transceiver_ptt (false);
+  }
+
+  // The Rx request is established after the Tx request: VFO A is where the
+  // application put it, so the override still applies.
+  void keyingUsesTheRequestedTxFrequencyWhenAnRxRequestIsEstablishedAfterIt ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_rig, 14074000};
+    auto const requested = Radio::Frequency {14076000};
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      requested, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    k.answer ();
+    QVERIFY (configuration_->transceiver_frequency (
+      14074500, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    k.answer ();
+    dialog ().cached_rig_state_.tx_frequency (14079000);
+    k.commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!k.commands.isEmpty ());
+    QVERIFY (k.commands.last ().ptt ());
+    QCOMPARE (k.commands.last ().tx_frequency (), requested);
+    configuration_->transceiver_ptt (false);
+    QCOMPARE (k.failures, 0);
+  }
+
+  // A Tx request accepted while VFO A is not known leaves no reference, so the
+  // keying command keeps what the radio reports.
+  void keyingDoesNotOverrideTxWhenTheRxReferenceIsUnknown ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_rig, 0};
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      14076000, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    k.answer ();
+    // VFO A is still unknown when the radio's VFO B moves.
+    auto const moved = Radio::Frequency {14079000};
+    dialog ().cached_rig_state_.tx_frequency (moved);
+    k.commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!k.commands.isEmpty ());
+    QVERIFY (k.commands.last ().ptt ());
+    QCOMPARE (k.commands.last ().tx_frequency (), moved);
+    configuration_->transceiver_ptt (false);
+  }
+
+  void testPttKeysOnWhatTheRadioShows ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_rig, 14074000};
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      14076000, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    k.answer ();
+    auto const moved = Radio::Frequency {14079000};
+    dialog ().cached_rig_state_.tx_frequency (moved);
+    // The Test PTT button does not rewrite the command.
+    dialog ().test_ptt_state_ = Configuration::impl::TestPttState::Active;
+    k.commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!k.commands.isEmpty ());
+    QVERIFY (k.commands.last ().ptt ());
+    QCOMPARE (k.commands.last ().tx_frequency (), moved);
+    dialog ().test_ptt_state_ = Configuration::impl::TestPttState::Idle;
+    configuration_->transceiver_ptt (false);
+  }
+
+  void keyingWithoutSplitDoesNotApplyAQueuedRxFrequencyAfterADeferral ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_none, 14074000};
+    auto const first = Radio::Frequency {14075500};
+    auto const latest = Radio::Frequency {14076500};
+    // The radio does not follow the first Rx frequency, so its request is deferred,
+    // and a newer one is queued behind it.
+    QVERIFY (configuration_->transceiver_frequency (
+      first, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    k.answer (RigFrequency::Outcome::Deferred);
+    QVERIFY (configuration_->transceiver_frequency (
+      latest, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    k.commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!k.commands.isEmpty ());
+    QVERIFY (k.commands.last ().ptt ());
+    QCOMPARE (k.commands.last ().frequency (), first);
+    QVERIFY (!k.commands.last ().split ());
+    k.commands.clear ();
+    configuration_->transceiver_ptt (false);
+    QVERIFY (!k.commands.isEmpty ());
+    QVERIFY (!k.commands.first ().ptt ());
+    QCOMPARE (k.commands.first ().frequency (), first);
+    QCOMPARE (k.failures, 0);
+  }
+
+  void keyingWithoutSplitKeepsTheVfoAThatTheOperatorTuned ()
+  {
+    Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_none, 14074000};
+    QVERIFY (configuration_->transceiver_frequency (
+      14075000, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    k.answer ();
+    // The operator turns VFO A on the radio; the finished request is not the plan.
+    auto const tuned = Radio::Frequency {14079000};
+    dialog ().cached_rig_state_.frequency (tuned);
+    k.commands.clear ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (!k.commands.isEmpty ());
+    QVERIFY (k.commands.last ().ptt ());
+    QCOMPARE (k.commands.last ().frequency (), tuned);
+    configuration_->transceiver_ptt (false);
   }
 
   void proxyCatBecomesExplicitSerialSelection_data ()
@@ -1150,6 +2090,72 @@ private slots:
     QVERIFY (!u.force_RTS_combo_box->isEnabled ());
   }
 
+  void rebuildingRigListPreservesEntriesWithoutApplyingRigChanges ()
+  {
+    auto& d = dialog ();
+    auto rigs = d.transceiver_factory_.supported_transceivers ();
+    using Caps = TransceiverFactory::Capabilities;
+    rigs.insert ("Test Rig", Caps {99001, Caps::serial});
+    rigs.insert ("test rig", Caps {99002, Caps::network});
+    QComboBox combo;
+    QSignalSpy changes {&combo, QOverload<int>::of (&QComboBox::currentIndexChanged)};
+    d.populate_rig_selector (combo, rigs, "test rig");
+    QCOMPARE (changes.count (), 0);
+    QCOMPARE (combo.count (), rigs.size ());
+    QCOMPARE (combo.itemText (0), QString {"None"});
+    QCOMPARE (combo.currentText (), QString {"test rig"});
+    auto index = combo.currentIndex ();
+    QCOMPARE (combo.itemData (index).toUInt (), 99002u);
+    QCOMPARE (combo.itemText (index + 1), QString {"Test Rig"});
+    QCOMPARE (combo.itemData (index + 1).toUInt (), 99001u);
+
+    d.populate_rig_selector (combo, rigs, "Missing test rig");
+    QCOMPARE (combo.currentText (), rigs.firstKey ());
+    QCOMPARE (changes.count (), 0);
+  }
+
+  void startupWithoutRigRetainsConfiguredSerialPort ()
+  {
+    configuration_.reset ();
+    settings_->setValue ("Configuration/Rig", "None");
+    settings_->setValue ("Configuration/CATSerialPort", "/dev/saved-cat");
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    QCOMPARE (ui ().rig_combo_box->currentText (), QString {"None"});
+    QCOMPARE (dialog ().gather_rig_data ().serial_port, QString {"/dev/saved-cat"});
+    ui ().rig_combo_box->setCurrentText (serial_rig_);
+    QCOMPARE (ui ().CAT_port_combo_box->currentText (), QString {"/dev/saved-cat"});
+  }
+
+  void noneAfterNetworkRigKeepsSerialPortOnAccept ()
+  {
+    auto& u = ui ();
+    u.rig_combo_box->setCurrentText (network_rig_);
+    QCOMPARE (u.CAT_port_combo_box->currentText (), QString {"localhost:4532"});
+    u.rig_combo_box->setCurrentText ("None");
+    u.PTT_VOX_radio_button->setChecked (true);
+    dialog ().accept ();
+    QCOMPARE (dialog ().result (), int (QDialog::Accepted));
+    QCOMPARE (settings_->value ("Configuration/CATSerialPort").toString (), QString {"/dev/test-cat"});
+    u.rig_combo_box->setCurrentText (serial_rig_);
+    QCOMPARE (u.CAT_port_combo_box->currentText (), QString {"/dev/test-cat"});
+  }
+
+  void serialRigSharesDiscoveryDuringStartupAndOpen ()
+  {
+    configuration_.reset ();
+    settings_->setValue ("Configuration/Rig", serial_rig_);
+    static int scans;
+    scans = 0;
+    auto ports = [] { ++scans; return QList<QSerialPortInfo> {}; };
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (),
+                                             nullptr, nullptr, ports});
+    QCOMPARE (scans, 1);
+    scans = 0;
+    QTimer::singleShot (0, &dialog (), [&] { dialog ().done (QDialog::Rejected); });
+    configuration_->exec ();
+    QCOMPARE (scans, 1);
+  }
+
   void noneRetainsSerialPortSelection ()
   {
     auto& u = ui ();
@@ -1159,11 +2165,157 @@ private slots:
     QCOMPARE (u.CAT_port_combo_box->currentText (), QString {"/dev/edited-cat"});
   }
 
-  void destructionCancelsDeferredFileInformation ()
+  void openingSettingsShowsLoadedHamlibVersion ()
   {
-    configuration_.reset ();
-    QTest::qWait (3000);
+    extern char * hamlib_version2;
+    QString visible_version;
+    QTimer::singleShot (0, &dialog (), [this, &visible_version] {
+      visible_version = ui ().in_use->text ();
+      dialog ().reject ();
+    });
+    QCOMPARE (configuration_->exec (), int (QDialog::Rejected));
+    QCOMPARE (visible_version, QString {QLatin1String (hamlib_version2)});
   }
+
+  void CALL3DownloadKeepsBothButtonsDisabled_data ()
+  {
+    QTest::addColumn<bool> ("success");
+    QTest::newRow ("saved") << true;
+    QTest::newRow ("failed") << false;
+  }
+
+  void CALL3DownloadKeepsBothButtonsDisabled ()
+  {
+    QFETCH (bool, success);
+    QTemporaryDir call3;
+    QVERIFY (call3.isValid ());
+    auto const current = call3.filePath ("CALL3.TXT");
+    auto const backup = call3.filePath ("CALL3_backup.TXT");
+    QByteArray const old_data {"// Version: previous\n"};
+    QByteArray const new_data {"// Version: candidate\n"};
+    QVERIFY (writeHistoryFile (current, old_data));
+
+    ControlledDownloadNetwork network;
+    auto& d = dialog ();
+    QScopedValueRollback<QNetworkAccessManager *> manager {d.network_manager_, &network};
+    QScopedValueRollback<QDir> path {d.writeable_data_dir_, QDir {call3.path ()}};
+    auto& controls = ui ();
+    auto both_enabled = [&] {
+      return controls.CALL3_download_button->isEnabled () && controls.CALL3_EME_download_button->isEnabled ();
+    };
+    auto both_disabled = [&] {
+      return !controls.CALL3_download_button->isEnabled () && !controls.CALL3_EME_download_button->isEnabled ();
+    };
+    QTimer dismiss;
+    bool warned = false;
+    connect (&dismiss, &QTimer::timeout, this, [&] {
+      if (auto warning = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
+        {
+          warned = true;
+          warning->accept ();
+        }
+    });
+    dismiss.start (0);
+
+    QVERIFY (both_enabled ());
+    controls.CALL3_download_button->click ();
+    QVERIFY (both_disabled ());
+    QVERIFY (network.reply);
+    QCOMPARE (network.reply->operation (), QNetworkAccessManager::HeadOperation);
+    network.reply->finish ();
+    QVERIFY (network.reply);
+    QCOMPARE (network.reply->operation (), QNetworkAccessManager::GetOperation);
+    QCOMPARE (network.reply->url ().fileName (), QString {"CALL3.TXT"});
+    d.on_CALL3_EME_download_button_clicked (false);
+    QCOMPARE (network.requests, 2);
+    QCOMPARE (historyFileContents (backup), old_data);
+    network.reply->send (new_data);
+    if (!success)
+      {
+        network.reply->report_error (QNetworkReply::RemoteHostClosedError);
+        QVERIFY (both_disabled ());
+      }
+    network.reply->finish ();
+    QVERIFY (both_enabled ());
+    if (!success) QTRY_VERIFY (warned);
+    QCOMPARE (historyFileContents (current), success ? new_data : old_data);
+    QCOMPARE (historyFileContents (backup), old_data);
+
+    controls.CALL3_EME_download_button->click ();
+    QVERIFY (both_disabled ());
+    QVERIFY (network.reply);
+    QCOMPARE (network.reply->url ().fileName (), QString {"CALL3_EME.TXT"});
+    network.reply->finish ();
+    network.reply->send (new_data);
+    network.reply->finish ();
+    QCOMPARE (historyFileContents (current), new_data);
+  }
+
+#ifdef Q_OS_WIN
+  void recreatedSettingsKeepsHamlibRestartState ()
+  {
+    QTemporaryDir installation;
+    QVERIFY (installation.isValid ());
+    auto const module = GetModuleHandleW (L"libhamlib-4.dll");
+    QVERIFY (module);
+    wchar_t path[32768];
+    auto const length = GetModuleFileNameW (module, path, sizeof path / sizeof *path);
+    QVERIFY (length && length < sizeof path / sizeof *path);
+    auto const loaded = historyFileContents (QString::fromWCharArray (path, static_cast<int> (length)));
+    QVERIFY (!loaded.isEmpty ());
+    auto const installed = installation.filePath ("libhamlib-4.dll");
+    auto const backup = installation.filePath ("libhamlib-4_old.dll");
+    QByteArray const replacement = loaded + "test snapshot";
+    QVERIFY (writeHistoryFile (installed, loaded));
+    QVERIFY (writeHistoryFile (backup, loaded + "previous snapshot"));
+    HamlibUpdateState update_state {QDir {installation.path ()}};
+    ControlledDownloadNetwork network;
+    {
+      Configuration first {&network, QDir {directory_.path ()}, settings_.get (), nullptr, nullptr, nullptr, &update_state};
+      first.m_->display_file_information ();
+      first.m_->ui_->hamlib_download_button->click ();
+      QVERIFY (network.reply);
+      QCOMPARE (network.reply->operation (), QNetworkAccessManager::HeadOperation);
+      network.reply->finish ();
+      QVERIFY (network.reply);
+      QCOMPARE (network.reply->operation (), QNetworkAccessManager::GetOperation);
+      network.reply->send (replacement);
+      network.reply->finish ();
+      QCOMPARE (historyFileContents (installed), replacement);
+      QCOMPARE (historyFileContents (backup), loaded);
+    }
+
+    QSettings other_settings {directory_.filePath ("hamlib-alternate.ini"), QSettings::IniFormat};
+    Configuration other {&network, QDir {directory_.path ()}, &other_settings, nullptr, nullptr, nullptr, &update_state};
+    auto& dialog = *other.m_;
+    auto& controls = *dialog.ui_;
+    QString status;
+    bool update_enabled = true;
+    QTimer::singleShot (0, &dialog, [&] {
+      status = controls.in_use->text ();
+      update_enabled = controls.hamlib_download_button->isEnabled ();
+      dialog.reject ();
+    });
+    QCOMPARE (other.exec (), int (QDialog::Rejected));
+    QCOMPARE (status, Configuration::impl::tr ("Restart WSJT-X to use the installed Hamlib DLL."));
+    QVERIFY (!update_enabled);
+
+    QString notice;
+    QTimer dismiss;
+    connect (&dismiss, &QTimer::timeout, this, [&] {
+      if (auto message = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
+        {
+          notice = message->text ();
+          message->accept ();
+        }
+    });
+    dismiss.start (0);
+    controls.revert_update_button->click ();
+    QCOMPARE (notice, Configuration::impl::tr ("Hamlib backup restored. WSJT-X is already using this version."));
+    QCOMPARE (historyFileContents (installed), loaded);
+    QVERIFY (!controls.hamlib_download_button->isEnabled ());
+  }
+#endif
 
   void combinedHistoryPreservesLookupSemantics ()
   {
@@ -2118,6 +3270,8 @@ private slots:
 
 int main (int argc, char ** argv)
 {
+  if (!qEnvironmentVariableIsSet ("WSJTX_TEST_RIG_TRACE"))
+    boost::log::core::get ()->set_filter (boost::log::trivial::severity >= boost::log::trivial::warning);
   RadioTestApplication application {argc, argv};
   // The platform is loaded; loopback CAT and synthetic audio need no device plugins.
   QCoreApplication::setLibraryPaths ({});

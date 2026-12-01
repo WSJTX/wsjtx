@@ -3,6 +3,7 @@
 
 #include <QDateTime>
 #include <QString>
+#include <cmath>
 
 #include "Radio.hpp"
 #include "SpecialOperatingActivity.hpp"
@@ -14,6 +15,7 @@ struct DecodeOperatingContext
   Radio::Frequency periodFrequency {0};
   QString band;
   QDateTime sequenceStart;
+  QDateTime receptionEnd;
   double trPeriod {0.0};
   int submode {0};
   bool diskData {false};
@@ -31,6 +33,40 @@ struct DecodeOperatingContext
   bool ft8ApEnabled {false};
   bool superFox {false};
   QString myCall;
+
+  // Attribute freshness to captured 12 kHz audio, independently of decoder latency.
+  void captureReceivedSamples (int samples)
+  {
+    receptionEnd = {};
+    if (!sequenceStart.isValid () || samples <= 0 || !std::isfinite (trPeriod) || trPeriod < 0.) return;
+    auto duration = qint64 {samples} * 1000 / 12000;
+    if (trPeriod > 0. && trPeriod * 1000 < duration)
+      duration = static_cast<qint64> (trPeriod * 1000);
+    receptionEnd = sequenceStart.addMSecs (duration);
+  }
+
+  // Attribute retained audio to its original reception while keeping requested decoder controls.
+  DecodeOperatingContext withRetainedReception (DecodeOperatingContext const& retained) const
+  {
+    auto result = *this;
+    if (retained.mode.isEmpty ())
+      {
+        // Missing source identity must not turn retained audio into live evidence.
+        result.sequenceStart = {};
+        result.receptionEnd = {};
+        result.diskData = true;
+        return result;
+      }
+    result.mode = retained.mode;
+    result.periodFrequency = retained.periodFrequency;
+    result.band = retained.band;
+    result.sequenceStart = retained.sequenceStart;
+    result.receptionEnd = retained.receptionEnd;
+    result.trPeriod = retained.trPeriod;
+    result.submode = retained.submode;
+    result.diskData = retained.diskData;
+    return result;
+  }
 
   bool hasSameDecodeIdentity (DecodeOperatingContext const& other) const
   {

@@ -1,5 +1,7 @@
 #include <QtTest>
 
+#include <functional>
+
 #include "DecodeOutputPlan.hpp"
 #include "Decoder/decodedtext.h"
 
@@ -172,6 +174,12 @@ private slots:
            q65Average.left(q65Average.size() - 1),
            "Q65", SpecOp::NONE, false, Disposition::Decode,
            true, 3, false, 0.0f, false, 0, 0, decodeActions);
+    auto q65CopiedAverage = q65Average;
+    q65CopiedAverage.replace("q23", "q23#");
+    addRow("short-period copied averaged Q65", q65CopiedAverage,
+           q65CopiedAverage.left(q65CopiedAverage.size() - 1),
+           "Q65", SpecOp::NONE, false, Disposition::Decode,
+           true, 3, false, 0.0f, false, 0, 0, decodeActions);
 
     QByteArray const fst4Short = QByteArray {"060500 -18  0.3 1500 `  "}
       .append(QByteArray {"CQ W1AW FN31"}.leftJustified(37, ' '))
@@ -280,6 +288,59 @@ private slots:
     QCOMPARE(plan.q65SingleDecodes, expectedSingleDecodes);
     QCOMPARE(plan.q65AveragedDecodes, expectedAveragedDecodes);
     QCOMPARE(actionNames(plan.actions), expectedActions);
+  }
+
+  void preparedMessageFields_data()
+  {
+    QTest::addColumn<QByteArray>("line");
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<QString>("destination");
+    QTest::addColumn<QString>("sender");
+    QTest::addColumn<QString>("grid");
+    QTest::addColumn<int>("exchangeKind");
+    QTest::addColumn<QString>("exchange");
+
+    QTest::newRow("JT65 shorthand")
+      << QByteArray {"2343 -11  0.8 1259 #  73"} << QString {}
+      << int(DECODER_MESSAGE_TEXT) << QString {} << QString {} << QString {}
+      << int(DECODER_EXCHANGE_SIGNOFF) << QString {"73"};
+    auto const spreadLine = QByteArray {"0058 -20  0.4 1500 `  PJ2/W1AW FN42 30"}.leftJustified(64, ' ') + " 1.250";
+    QTest::newRow("FST4W beacon with frequency spread")
+      << spreadLine << QString {"FST4W"} << int(DECODER_MESSAGE_BEACON)
+      << QString {} << QString {"PJ2/W1AW"} << QString {"FN42"}
+      << int(DECODER_EXCHANGE_POWER) << QString {"30"};
+    QTest::newRow("FST4 directed with frequency spread")
+      << spreadLine << QString {"FST4"} << int(DECODER_MESSAGE_DIRECTED)
+      << QString {"PJ2/W1AW"} << QString {"FN42"} << QString {}
+      << int(DECODER_EXCHANGE_OTHER) << QString {"30"};
+  }
+
+  void preparedMessageFields()
+  {
+    QFETCH(QByteArray, line);
+    QFETCH(QString, mode);
+    QFETCH(int, kind);
+    QFETCH(QString, destination);
+    QFETCH(QString, sender);
+    QFETCH(QString, grid);
+    QFETCH(int, exchangeKind);
+    QFETCH(QString, exchange);
+
+    auto context = preparationContext();
+    context.mode = mode;
+    auto const plan = DecodeOutputPlan::prepareLine(line, context);
+    QCOMPARE(plan.disposition, DecodeOutputPlan::LineDisposition::Decode);
+    QCOMPARE(plan.haveFrequencySpread, mode.startsWith("FST4"));
+    for (auto const* message : {&plan.originalMessage, &plan.logicMessage}) {
+      auto const& fields = message->fields();
+      QCOMPARE(fields.kind, kind);
+      QCOMPARE(fields.destination, destination);
+      QCOMPARE(fields.sender, sender);
+      QCOMPARE(fields.grid, grid);
+      QCOMPARE(fields.exchangeKind, exchangeKind);
+      QCOMPARE(fields.exchange, exchange);
+    }
   }
 
   void validityRejectionMatrix_data()
@@ -534,6 +595,7 @@ private slots:
 
     QCOMPARE(plan.disposition, DecodeOutputPlan::LineDisposition::Ignore);
     QCOMPARE(actionNames(plan.actions), QStringList({"qsy"}));
+
   }
 
   void legacyPaddingDoesNotChangeDecodedRepresentations()
@@ -557,20 +619,42 @@ private slots:
     auto context = preparationContext();
     context.nominalFrequency = 50313000;
     QByteArray const line {"060500 -20  0.3 1500 ~  CQ W1AW FN31"};
-    context.earlyDecodes = QString::fromUtf8(line.mid(23, 19));
+    context.earlyDecodeKeys.insert(DecodeOutputPlan::duplicateKey(DecodedText {QString::fromUtf8(line)}));
 
     auto const plan = DecodeOutputPlan::prepareLine(line, context);
 
     QCOMPARE(plan.disposition, DecodeOutputPlan::LineDisposition::Ignore);
     QCOMPARE(plan.reason, QString {"early duplicate rejected"});
     QCOMPARE(actionNames(plan.actions), QStringList({"qsy"}));
+
+    auto const annotated = line + QByteArray {" a3"};
+    auto const annotatedPlan = DecodeOutputPlan::prepareLine(annotated, context);
+    QCOMPARE(annotatedPlan.disposition, DecodeOutputPlan::LineDisposition::Ignore);
+
+    context.earlyDecodeKeys.clear();
+    context.earlyDecodeKeys.insert("K1ABC OH6OKSA R-13");
+    auto const distinctReport = DecodeOutputPlan::prepareLine(
+      "060500 -20  0.3 1500 ~  K1ABC OH6OKSA R-15", context);
+    QCOMPARE(distinctReport.disposition, DecodeOutputPlan::LineDisposition::Decode);
+
+    context.earlyDecodeKeys.clear();
+    auto const malformed = DecodeOutputPlan::prepareLine(
+      "060500 -10  0.3 1500 ~  C8K <<OH6OKSA>> R-13", context);
+    auto const malformedKey = DecodeOutputPlan::duplicateKey(malformed.logicMessage);
+    QVERIFY(malformedKey.isEmpty());
+    context.earlyDecodeKeys.insert(malformedKey);
+    auto const validAcknowledgement = DecodeOutputPlan::prepareLine(
+      "060500 -10  0.3 1500 ~  C8K <OH6OKSA> R-13", context);
+    QCOMPARE(validAcknowledgement.disposition, DecodeOutputPlan::LineDisposition::Decode);
+    QCOMPARE(DecodeOutputPlan::duplicateKey(validAcknowledgement.logicMessage),
+             QString {"C8K OH6OKSA R-13"});
   }
 
   void shortLineIsNotAnEarlyDuplicate()
   {
     auto context = preparationContext();
     context.nominalFrequency = 50313000;
-    context.earlyDecodes = "060500 -20  0.3 1500 ~  CQ W1AW FN31";
+    context.earlyDecodeKeys.insert("CQ W1AW FN31");
     QByteArray const line {"060500 -20  0.3 1500"};
 
     auto const plan = DecodeOutputPlan::prepareLine(line, context);
@@ -583,7 +667,7 @@ private slots:
     auto context = preparationContext();
     context.nominalFrequency = 50313000;
     QByteArray const line {"<DecodeFinished>   1   6     2003"};
-    context.earlyDecodes = QString::fromUtf8(line);
+    context.earlyDecodeKeys.insert(QString::fromUtf8(line));
 
     auto const plan = DecodeOutputPlan::prepareLine(line, context);
 
@@ -648,6 +732,56 @@ private slots:
     QCOMPARE(actionNames(plan.actions), QStringList({"qsy"}));
   }
 
+  void keywordFiltersPreserveLiteralValues_data()
+  {
+    QTest::addColumn<QString>("message");
+    QTest::addColumn<QString>("keyword");
+    QTest::addColumn<bool>("payloadOnly");
+    QTest::addColumn<bool>("matched");
+
+    QTest::newRow("space excludes RR73") << "K1ABC W1AW RR73" << " 73" << false << false;
+    QTest::newRow("space includes 73") << "K1ABC W1AW 73" << " 73" << false << true;
+    QTest::newRow("whitespace is literal") << "CQ W1AW FN31" << " " << false << true;
+    QTest::newRow("empty is ignored") << "CQ W1AW FN31" << "" << false << false;
+    QTest::newRow("case is significant") << "CQ W1AW FN31" << "w1aw" << false << false;
+    QTest::newRow("metacharacters are literal") << "CQ W1AW FN31" << "W1.*" << false << false;
+    QTest::newRow("payload prefix") << "CQ W1AW FN31" << "W1" << true << true;
+    QTest::newRow("payload leading space") << "CQ W1AW FN31" << " W1" << true << false;
+    QTest::newRow("payload trailing space") << "CQ W1AW FN31" << "W1 " << true << false;
+    QTest::newRow("payload empty is ignored") << "CQ W1AW FN31" << "" << true << false;
+  }
+
+  void keywordFiltersPreserveLiteralValues()
+  {
+    QFETCH(QString, message);
+    QFETCH(QString, keyword);
+    QFETCH(bool, payloadOnly);
+    QFETCH(bool, matched);
+
+    DecodedText const decoded {QStringLiteral("060500 -10  0.3 1500 ~  ") + message};
+    DecodeOutputPlan::KeywordFilterContext context;
+    context.mode = "FT8";
+    context.filterBySecondWord = payloadOnly;
+    context.blacklistEnabled = true;
+    context.blacklistKeywords = QStringList {QString {}, keyword};
+    auto decision = DecodeOutputPlan::decideKeywordFilter(decoded, context);
+    QCOMPARE(decision.filtered, matched);
+    QCOMPARE(decision.continueProcessing, !matched);
+
+    context.blacklistEnabled = false;
+    context.whitelistEnabled = true;
+    context.whitelistKeywords = context.blacklistKeywords;
+    decision = DecodeOutputPlan::decideKeywordFilter(decoded, context);
+    QCOMPARE(decision.filtered, !matched);
+    QCOMPARE(decision.continueProcessing, matched);
+
+    context.alwaysPass = true;
+    context.passKeywords = context.blacklistKeywords;
+    decision = DecodeOutputPlan::decideKeywordFilter(decoded, context);
+    QCOMPARE(decision.alwaysPassed, matched);
+    QCOMPARE(decision.filtered, !matched);
+  }
+
   void blacklistCanRejectOrContinueWithScoreReset()
   {
     DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
@@ -668,6 +802,49 @@ private slots:
     QVERIFY(decision.filtered);
     QVERIFY(decision.continueProcessing);
     QVERIFY(decision.resetPounceScores);
+
+    context.waitAndPounceOnly = false;
+    for (QString const& keyword : {QString {"060500"}, QString {"1500"}, QString {"a3"}}) {
+      context.blacklistKeywords = QStringList {keyword};
+      DecodedText const annotated {"060500 -10  0.3 1500 ~  CQ W1AW FN31 a3"};
+      auto const metadataDecision = DecodeOutputPlan::decideKeywordFilter(annotated, context);
+      QVERIFY(!metadataDecision.filtered);
+      QVERIFY(metadataDecision.continueProcessing);
+    }
+  }
+
+  void keywordListsRespectEnablementAndSpecialModes()
+  {
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    DecodeOutputPlan::KeywordFilterContext context;
+    context.mode = "FT8";
+    context.passKeywords = QStringList {"W1AW"};
+    context.blacklistKeywords = QStringList {"W1AW"};
+    context.whitelistKeywords = QStringList {"N0ONE"};
+    auto decision = DecodeOutputPlan::decideKeywordFilter(message, context);
+    QVERIFY(!decision.alwaysPassed);
+    QVERIFY(!decision.filtered);
+    QVERIFY(decision.continueProcessing);
+
+    context.alwaysPass = true;
+    context.blacklistEnabled = true;
+    context.whitelistEnabled = true;
+    decision = DecodeOutputPlan::decideKeywordFilter(message, context);
+    QVERIFY(decision.alwaysPassed);
+    QVERIFY(!decision.filtered);
+
+    context.specOp = SpecOp::HOUND;
+    decision = DecodeOutputPlan::decideKeywordFilter(message, context);
+    QVERIFY(!decision.alwaysPassed);
+    QVERIFY(decision.filtered);
+    QVERIFY(!decision.continueProcessing);
+    QCOMPARE(decision.reason, QString {"blacklist matched"});
+
+    context.specOp = SpecOp::FOX;
+    decision = DecodeOutputPlan::decideKeywordFilter(message, context);
+    QVERIFY(!decision.alwaysPassed);
+    QVERIFY(!decision.filtered);
+    QVERIFY(decision.continueProcessing);
   }
 
   void filterPrecedenceMatrix_data()
@@ -807,6 +984,43 @@ private slots:
     QCOMPARE(continentLookups, 0);
   }
 
+  void territoryFiltersPreserveLiteralWhitespaceAndMetacharacters()
+  {
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    for (auto const& territory : QStringList {" ", " United", "States ", "United States", "United.*", "[States]", "\\E"}) {
+      DecodeOutputPlan::VisibilityFilterContext context;
+      context.hideTerritory1 = true;
+      context.territory1 = territory;
+      QString const country {"United States"};
+      context.countryName = [country] (QString const&) { return country; };
+      auto decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+      QCOMPARE(decision.filtered, country.contains(territory));
+
+      context.hideIgnored = true;
+      context.ignoreList = "W1AW,";
+      decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+      QVERIFY(decision.filtered);
+      QCOMPARE(decision.reason, country.contains(territory)
+               ? QString {"geography or worked-before filter"} : QString {"ignore-list filter"});
+    }
+  }
+
+  void overlongTerritoryDoesNotDisableIgnoreList()
+  {
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideTerritory1 = true;
+    context.territory1 = QString(4097, 'x');
+    context.countryName = [] (QString const&) { return QString {"United States"}; };
+    QVERIFY(!DecodeOutputPlan::decideVisibilityFilter(message, context).filtered);
+
+    context.hideIgnored = true;
+    context.ignoreList = "W1AW,";
+    auto const decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(decision.filtered);
+    QCOMPARE(decision.reason, QString {"ignore-list filter"});
+  }
+
   void geographyAndRecentLogFiltersAreCharacterized()
   {
     DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
@@ -846,6 +1060,210 @@ private slots:
     decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
     QVERIFY(decision.filtered);
     QCOMPARE(lookups, 1);
+  }
+
+  void knownFalseStatusDoesNotHideDecode()
+  {
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideWorkedBefore = true;
+    context.workedBeforeOnBand = [] (QString const&, QString const&) { return false; };
+    context.hideIgnored = true;
+    context.ignoreList = "K1ABC,";
+    context.hideWorkedToday = true;
+    context.today = "2026-07-11";
+    context.txLog = "2026-07-11,12:34:56,K1ABC,FN42";
+    QVERIFY(!DecodeOutputPlan::decideVisibilityFilter(message, context).filtered);
+  }
+
+  void territoryFiltersHideMatchingCountryNames()
+  {
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideTerritory1 = true;
+    context.territory1 = "United States";
+    int lookups = 0;
+    context.countryName = [&lookups] (QString const&) {
+      ++lookups;
+      return QString {"United States"};
+    };
+
+    auto decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(decision.filtered);
+    QCOMPARE(decision.reason, QString {"geography or worked-before filter"});
+    QCOMPARE(lookups, 1);
+
+    context.hideTerritory2 = true;
+    QVERIFY(DecodeOutputPlan::decideVisibilityFilter(message, context).filtered);
+
+    context.territory1 = "Canada";
+    decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(!decision.filtered);
+  }
+
+  void eachTerritorySlotHidesItsOwnEntry()
+  {
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    auto hides = [&message] (int slot) {
+      DecodeOutputPlan::VisibilityFilterContext context;
+      context.hideTerritory1 = slot == 1;
+      context.territory1 = slot == 1 ? QString {"United States"} : QString {};
+      context.hideTerritory2 = slot == 2;
+      context.territory2 = slot == 2 ? QString {"United States"} : QString {};
+      context.hideTerritory3 = slot == 3;
+      context.territory3 = slot == 3 ? QString {"United States"} : QString {};
+      context.hideTerritory4 = slot == 4;
+      context.territory4 = slot == 4 ? QString {"United States"} : QString {};
+      context.countryName = [] (QString const&) { return QString {"United States"}; };
+      return DecodeOutputPlan::decideVisibilityFilter(message, context).filtered;
+    };
+    for (int slot = 1; slot <= 4; ++slot) QVERIFY (hides (slot));
+  }
+
+  void eachContinentFlagHidesItsOwnCode()
+  {
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    using Context = DecodeOutputPlan::VisibilityFilterContext;
+    using Flag = void (*) (Context&);
+    auto hides = [&message] (QString const& continent, Flag set_flag) {
+      Context context;
+      set_flag (context);
+      context.continent = [&continent] (QString const&) { return continent; };
+      return DecodeOutputPlan::decideVisibilityFilter(message, context).filtered;
+    };
+
+    QVERIFY (hides ("EU", [] (Context& c) { c.hideEurope = true; }));
+    QVERIFY (hides ("AS", [] (Context& c) { c.hideAsia = true; }));
+    QVERIFY (hides ("NA", [] (Context& c) { c.hideNorthAmerica = true; }));
+    QVERIFY (hides ("SA", [] (Context& c) { c.hideSouthAmerica = true; }));
+    QVERIFY (hides ("AF", [] (Context& c) { c.hideAfrica = true; }));
+    QVERIFY (hides ("OC", [] (Context& c) { c.hideOceania = true; }));
+    QVERIFY (hides ("AN", [] (Context& c) { c.hideAntarctica = true; }));
+
+    QVERIFY (!hides ("EU", [] (Context& c) { c.hideAsia = true; }));
+    QVERIFY (!hides ("OC", [] (Context& c) { c.hideAfrica = true; }));
+  }
+
+  void geographyFlagsWithoutResolversDoNotFilter()
+  {
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideEurope = true;
+    context.hideTerritory1 = true;
+    context.territory1 = "United States";
+
+    auto const decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(!decision.filtered);
+  }
+
+  void geographyReasonTakesPrecedenceOverIgnoreList()
+  {
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideTerritory1 = true;
+    context.territory1 = "United States";
+    context.countryName = [] (QString const&) { return QString {"United States"}; };
+    context.hideIgnored = true;
+    context.ignoreList = "W1AW,";
+
+    auto const decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(decision.filtered);
+    QCOMPARE(decision.reason, QString {"geography or worked-before filter"});
+  }
+
+  void workedTodayRequiresResolvedSender_data()
+  {
+    QTest::addColumn<QString>("senderToken");
+    QTest::addColumn<QString>("loggedCall");
+    QTest::addColumn<bool>("filtered");
+
+    QTest::newRow("unrelated station") << QString {"<...>"} << QString {"W1A"} << false;
+    QTest::newRow("literal placeholder") << QString {"<...>"} << QString {"..."} << false;
+    QTest::newRow("literal sender") << QString {"W1A"} << QString {"W1A"} << true;
+    QTest::newRow("resolved hash") << QString {"<W1A>"} << QString {"W1A"} << true;
+  }
+
+  void workedTodayRequiresResolvedSender()
+  {
+    QFETCH(QString, senderToken);
+    QFETCH(QString, loggedCall);
+    QFETCH(bool, filtered);
+
+    DecodedText const message {QString {"140615 -13  0.1  878 ~  C8K %1 R-13"}.arg(senderToken), "FT8"};
+    if (senderToken == "<...>") {
+      QCOMPARE(message.fields().sender, QString {"..."});
+      QCOMPARE(message.fields().senderState, DecodedCallState::UnresolvedHash);
+    }
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideWorkedToday = true;
+    context.today = "2026-07-11";
+    context.txLog = QString {"2026-07-10,23:59:45,2026-07-11,00:00:15,%1,FN31,14.074000,FT8,-13,-10,,,,,,,\n"}.arg(loggedCall);
+
+    auto const decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QCOMPARE(decision.filtered, filtered);
+    QCOMPARE(decision.reason, filtered ? QString {"recently-worked filter"} : QString {});
+  }
+
+  void ignoreListRequiresSender()
+  {
+    DecodedText const message {"2343 -11  0.8 1259 #  RRR", "JT65"};
+    QCOMPARE(message.fields().exchangeKind, int(DECODER_EXCHANGE_RRR));
+    QCOMPARE(message.fields().senderState, DecodedCallState::Missing);
+    QVERIFY(message.fields().sender.isEmpty());
+
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideIgnored = true;
+    context.ignoreList = "K1ABC,\n";
+    auto const decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(!decision.filtered);
+    QVERIFY(decision.reason.isEmpty());
+  }
+
+  void ignoreListMatchesWholeEntries()
+  {
+    DecodedText const message {"140615 -13  0.1  878 ~  C8K <W1A> R-13", "FT8"};
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideIgnored = true;
+    context.ignoreList = "KW1A,\nEA8/W1A,\nw1a,\n";
+    auto decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(!decision.filtered);
+    QVERIFY(decision.reason.isEmpty());
+
+    context.ignoreList = "K1ABC,\nW1A,\n";
+    decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(decision.filtered);
+    QCOMPARE(decision.reason, QString {"ignore-list filter"});
+  }
+
+  void unresolvedSenderStillEvaluatesContinent()
+  {
+    DecodedText const message {"140615 -13  0.1  878 ~  C8K <...> R-13", "FT8"};
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideEurope = true;
+    context.continent = [] (QString const&) { return QString {"EU"}; };
+    context.hideWorkedToday = true;
+
+    auto const decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(decision.filtered);
+    QCOMPARE(decision.reason, QString {"geography or worked-before filter"});
+  }
+
+  void recentlyWorkedFilterHonorsIncludeYesterday()
+  {
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    DecodeOutputPlan::VisibilityFilterContext context;
+    context.hideWorkedToday = true;
+    context.today = "2026-07-11";
+    context.yesterday = "2026-07-10";
+    context.txLog = "2026-07-10,12:33:40,2026-07-10,12:34:56,W1AW,FN31,14.074000,FT8,-13,-10,,,,,,,\n";
+
+    auto decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(!decision.filtered);
+
+    context.includeYesterday = true;
+    decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
+    QVERIFY(decision.filtered);
+    QCOMPARE(decision.reason, QString {"recently-worked filter"});
   }
 
   void experimentalFilterMarksUnknownLowSnrPayload()
@@ -1015,6 +1433,9 @@ private slots:
     addRow("Hound retains decode for operator",
            "060500 -10  0.3 1900 ~  K1ABC W1AW R-10", "FT8", SpecOp::HOUND,
            "K1ABC", "K1ABC", "W1AW", 1500, 1500, false, false, true, true);
+    addRow("Fox does not claim longer callsign prefix",
+           "060500 -10  0.3 1900 ~  K1ABCD W1AW R-10", "FT8", SpecOp::FOX,
+           "K1ABC", "K1ABC", "W1AW", 1500, 1500, false, false, false, false);
   }
 
   void routingOperatorIntentMatrix()
@@ -1049,6 +1470,66 @@ private slots:
     QCOMPARE(decision.displayRight, expectedDisplayRight);
   }
 
+  void foxAcknowledgementIdentifiesOneActiveHound_data()
+  {
+    QTest::addColumn<QString>("line");
+    QTest::addColumn<QString>("myCall");
+    QTest::addColumn<QStringList>("activeHounds");
+    QTest::addColumn<QString>("expectedHound");
+    QTest::addColumn<QString>("expectedReport");
+
+    auto addRow = [] (char const* name, QString const& payload, QStringList const& active,
+                     QString const& hound = {}, QString const& report = {}, QString const& myCall = "C8K") {
+      QTest::newRow(name) << QString {"140615 -13  0.1  878 ~  "} + payload
+                          << myCall << active << hound << report;
+    };
+    QStringList const nonstandard {"OH6OKSA", "EA8/W1ABC"};
+    addRow("nonstandard-no-slash", "C8K <OH6OKSA> R-13", nonstandard, "OH6OKSA", "-13");
+    addRow("bracketed-fox", "<C8K> <OH6OKSA> R-13", nonstandard, "OH6OKSA", "-13");
+    addRow("annotated-padded", QString {"C8K <OH6OKSA> R-13"}.leftJustified(36, ' ') + "? a3",
+           nonstandard, "OH6OKSA", "-13");
+    addRow("unresolved-sender", "C8K <...> R-13", nonstandard);
+    addRow("missing-sender", "C8K <> R-13", nonstandard);
+    addRow("malformed-brackets", "C8K <<OH6OKSA>> R-13", nonstandard);
+    addRow("unresolved-fox", "<...> OH6OKSA R-13", nonstandard);
+    addRow("different-fox", "C8KA <OH6OKSA> R-13", nonstandard);
+    addRow("report-junk", "C8K <OH6OKSA> R-13X", nonstandard);
+    addRow("report-punctuation", "C8K <OH6OKSA> R-13!", nonstandard);
+    addRow("extra-field", "C8K <OH6OKSA> R-13 X", nonstandard);
+    addRow("report-without-ack", "C8K <OH6OKSA> -13", nonstandard);
+    addRow("inactive-hound", "C8K W9XYZ R-13", nonstandard);
+    addRow("unique-base", "C8K W1ABC R-13", {"EA8/W1ABC"}, "EA8/W1ABC", "-13");
+    addRow("compound-sender", "C8K <EA8/W1ABC> R-13", {"EA8/W1ABC"}, "EA8/W1ABC", "-13");
+    addRow("legacy-de", "DE W1ABC R-13", {"EA8/W1ABC"}, "EA8/W1ABC", "-13");
+    addRow("ambiguous-base", "C8K W1ABC R-13", {"EA8/W1ABC", "KH1/W1ABC"});
+    addRow("exact-precedes-base", "C8K W1ABC R-13", {"W1ABC", "EA8/W1ABC"}, "W1ABC", "-13");
+    addRow("different-compound", "C8K <EA8/W1ABC> R-13", {"KH1/W1ABC"});
+    addRow("prefix-collision", "C8K W1ABC R-13", {"EA8/W1ABCD"});
+    addRow("minimum-report", "C8K <OH6OKSA> R-50", nonstandard, "OH6OKSA", "-50");
+    addRow("maximum-report", "C8K <OH6OKSA> R+49", nonstandard, "OH6OKSA", "+49");
+    addRow("report-below-range", "C8K <OH6OKSA> R-51", nonstandard);
+    addRow("report-above-range", "C8K <OH6OKSA> R+50", nonstandard);
+    addRow("fox-base-form", "C8K <OH6OKSA> R-13", nonstandard, "OH6OKSA", "-13", "C8K/P");
+    QTest::newRow("invalid-header") << QString {"C8K <OH6OKSA> R-13"} << QString {"C8K"}
+                                    << nonstandard << QString {} << QString {};
+  }
+
+  void foxAcknowledgementIdentifiesOneActiveHound()
+  {
+    QFETCH(QString, line);
+    QFETCH(QString, myCall);
+    QFETCH(QStringList, activeHounds);
+    QFETCH(QString, expectedHound);
+    QFETCH(QString, expectedReport);
+    DecodedText const message {line};
+    DecodeOutputPlan::FoxReportContext context {myCall, activeHounds};
+
+    auto const decision = DecodeOutputPlan::decideFoxReport(message, context);
+
+    QCOMPARE(decision.houndCall, expectedHound);
+    QCOMPARE(decision.report, expectedReport);
+  }
+
   void foxReportRequiresStandaloneReportToken_data()
   {
     QTest::addColumn<QString>("line");
@@ -1057,6 +1538,10 @@ private slots:
       << QString {"060500 -10  0.3 1900 ~  K1ABC W1AW R-10"} << true;
     QTest::newRow("embedded-report-shape")
       << QString {"060500 -10  0.3 1900 ~  K1ABC W1AW XR-10"} << false;
+    QTest::newRow("report-with-junk")
+      << QString {"060500 -10  0.3 1900 ~  K1ABC W1AW R-10X"} << false;
+    QTest::newRow("report-with-extra-payload")
+      << QString {"060500 -10  0.3 1900 ~  K1ABC W1AW R-10 X"} << false;
   }
 
   void foxReportRequiresStandaloneReportToken()

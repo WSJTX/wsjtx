@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <functional>
 
 #include "TransceiverFactory.hpp"
@@ -142,6 +143,10 @@ protected:
   void do_tx_frequency (Frequency, MODE, bool no_ignore) override;
   void do_mode (MODE) override;
   void do_ptt (bool on) override;
+  bool ptt_on_must_wait (TransceiverState const& keying) const override;
+  bool frequency_wait_active () const override {return tx_wait_active_;}
+  bool ptt_acknowledgement_pending () const override;
+  void frequency_established (RigFrequency::Path) override;
 
   void do_poll () override;
   void do_audio (bool on) override;
@@ -163,7 +168,13 @@ protected:
   void do_modulator_stop(bool quick = false) override;
   
   void rx2_enable (bool on);
-  void rig_split ();
+  enum class SplitWait {Observed, Timeout, Reentered, PoweredOff, Aborted};
+  SplitWait rig_split ();
+  bool tx_miss_is_fatal (bool no_ignore);
+  bool rx_miss_is_fatal ();
+  bool miss_is_fatal (int& count, QString& target, qint64& time,
+                      QString const& current, bool fatal_now, bool fatal_while_keyed);
+  static qint64 monotonic_ms ();
   void rig_power (bool on);
   void stream_audio (bool on);
   static qint16 tci_audio_sample_to_int16 (float sample)
@@ -198,6 +209,10 @@ protected:
 
 private:
   friend class TestTciTransceiverCharacterization;
+  SplitWait wait_for_split (bool, quint64, quint64);
+  void send_split (bool, bool indexed = true);
+  void abort_split_wait ();
+  bool split_preparation_required () const;
 
   MODE get_mode (bool requested = false);
   QString frequency_to_string (Frequency) const;
@@ -206,7 +221,6 @@ private:
   void mysleep2 (int ms = 1);
   void mysleep3 (int ms = 1);
   void mysleep4 (int ms = 1);
-  void mysleep5 (int ms = 1);
   void mysleep6 (int ms = 1);
   void mysleep7 (int ms = 1);
   void mysleep8 (int ms = 1);
@@ -216,7 +230,7 @@ private:
   void wait_exec (QEventLoop *);
   QString mode_to_command (QString) const;
   std::unique_ptr<TransceiverBase> wrapped_; // may be null
-  QString rx_;
+  QString const rx_;
   QString server_;
   bool use_for_ptt_;
   QStringList errortable;
@@ -227,6 +241,8 @@ private:
   bool rig_power_off_;
   bool tci_audio_;
   bool _power_;
+  // The socket, poll timer, and protocol state belong to the transceiver thread.
+  // Nested acknowledgement waits dispatch callbacks on that same thread.
   QWebSocket * commander_;
   QTimer * tci_timer1_;
   QEventLoop * tci_loop1_;
@@ -238,6 +254,15 @@ private:
   QEventLoop * tci_loop4_;
   QTimer * tci_timer5_;
   QEventLoop * tci_loop5_;
+  QTimer * split_correction_throttle_ {nullptr};
+  std::optional<bool> last_sent_split_;
+  quint64 split_report_serial_ {0};
+  quint64 split_lifecycle_ {0};
+  std::optional<quint64> powered_off_split_lifecycle_;
+  quint64 split_session_ {0};
+  bool split_wait_expired_ {false};
+  bool split_wait_active_ {false};
+  bool tx_wait_active_ {false};   // inside do_tx_frequency (settle sleep, split wait, VFO B wait, split-off sleep)
   QTimer * tci_timer6_;
   QEventLoop * tci_loop6_;
   QTimer * tci_timer7_;
@@ -289,6 +314,15 @@ private:
   bool busy_rx_frequency_;
   bool busy_mode_;  
   bool busy_other_frequency_;
+  int tx_unconfirmed_ {0};
+  QString tx_miss_target_;
+  qint64 tx_miss_time_ {0};
+  int rx_unconfirmed_ {0};
+  QString rx_miss_target_;
+  qint64 rx_miss_time_ {0};
+  int rx_confirm_timeout_ms_ {2000};  // Rx VFO confirmation wait; tests shorten it
+  int tx_confirm_timeout_ms_ {1000};  // Tx VFO confirmation wait; tests shorten it
+  int split_confirm_timeout_ms_ {500};
   bool busy_split_;
   bool busy_drive_;
   bool busy_PTT_; 

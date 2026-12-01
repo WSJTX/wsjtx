@@ -59,6 +59,9 @@ public:
   //! The chosen contest days changed (the dialog's own days).
   Q_SIGNAL void days_changed (QSet<QDate> const&);
 
+protected:
+  void changeEvent (QEvent *) override;
+
 private:
   void read_settings ();
   void write_settings ();
@@ -90,6 +93,7 @@ private:
   QVector<EmeCabrillo::Record> copies_; // the same QSO in a later log
   QStringList load_errors_;
   bool operators_filled_ {false};
+  bool refreshing_theme_ {false};
   QHash<QString, QString> fixes_;       // record key -> grid typed in
   QMap<QString, QCheckBox *> band_boxes_;
   QSet<QString> bands_off_;

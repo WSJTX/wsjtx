@@ -2,7 +2,6 @@
 #define FREQUENCY_DELTA_LINE_EDIT_HPP_
 
 #include <QLineEdit>
-#include <QPalette>
 
 #include "Radio.hpp"
 
@@ -29,8 +28,6 @@ public:
 
 private:
   void update_input_feedback ();
-
-  QPalette default_palette_;
 };
 
 #endif

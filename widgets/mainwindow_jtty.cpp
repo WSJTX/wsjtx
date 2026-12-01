@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "Theme.hpp"
 #include "ui_mainwindow.h"
 #include "widegraph.h"
 #include "commons.h"
@@ -32,6 +33,14 @@ extern qint32 g_iptt;
 
 namespace
 {
+  Theme::TextStyle jttyTransmittedStyle (Configuration const& configuration)
+  {
+    auto const resolved = DecodeHighlightingModel::resolve_colors (
+      configuration.decode_highlighting ().items (),
+      {DecodeHighlightingModel::Highlight::Tx}, {}, {});
+    return DecodeHighlightingModel::presentation (resolved, Theme::Text::Transmitted);
+  }
+
   Jtty::NativeExchangeProfile jttyExchangeProfile(Configuration const& configuration)
   {
     switch (configuration.special_op_id()) {
@@ -120,6 +129,7 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
     }
     setXIT (ui->TxFreqSpinBox->value ());
     m_jttyLiveEntryArmed = true;
+    m_jttyOverPrefixed = false;   // a new over: it may get the MyCall prefix
     m_jttyDiddling = false;   // stale from the previous session's last filler
     m_jttyDiddleFrames = 0;
     // Nothing committable (empty box or half-typed word): key with diddle.
@@ -245,6 +255,33 @@ void MainWindow::sendJttyFillerPadding()
   execute_jtty_tx (requestId, Jtty::jttyFillerText, /*isFinal=*/false);
 }
 
+// Chat: the first text of an over gets "MYCALL: " in front unless all that is
+// typed so far (uncommitted) already names the station. "First text of the
+// over" is that nothing of the box is committed or pending and no slice has
+// been prefixed yet (m_jttyOverPrefixed, cleared by PTT on and by clearing the
+// box); whether the transmitter is already keyed with diddle does not matter.
+// The flag only counts while PTT is armed: Enter/Send while not armed is an
+// over of its own and never reset the flag, so after an F9 over it stayed set
+// and the next Enter send went out without the prefix.
+// The one place that decides, used by the commit and by the frame estimate so
+// the two cannot drift apart. `expanded` is the macro-expanded text of the slice.
+QString MainWindow::withJttyOverPrefix(QString const& expanded, QString const& uncommitted,
+                                       bool * added)
+{
+  if (added) *added = false;
+  if (Jtty::overPrefixDue (ui->cbJttyMyCallPrefix->isChecked (),
+                           m_jttyMacros.current ().enterRole == Jtty::EnterRole::Off,
+                           m_jttyLiveEntryCommitted, m_jttyLiveEntryPending.isEmpty (),
+                           m_jttyOverPrefixed, m_jttyLiveEntryArmed,
+                           Jtty::textHasCall (jtty_msg_expand (uncommitted),
+                                              m_config.my_callsign ()))) {
+    auto const prefixed = Jtty::withMyCallPrefix (expanded, m_config.my_callsign ());
+    if (added) *added = prefixed != expanded;
+    return prefixed;
+  }
+  return expanded;
+}
+
 bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, bool isFinal)
 {
   QString const uncommitted = ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted);
@@ -252,6 +289,9 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
   if (plan.text.trimmed ().isEmpty ()) return false;
 
   QString expanded = jtty_msg_expand (plan.text);
+  bool prefixAdded = false;
+  expanded = withJttyOverPrefix (expanded, uncommitted, &prefixAdded);
+  if (prefixAdded) m_jttyOverPrefixed = true;
   if (ui->cbLowerCase->isChecked ()) expanded = expanded.toLower ();
   expanded = Jtty::prepareTransmitText (expanded).text;
 
@@ -295,6 +335,7 @@ void MainWindow::clearJttyLiveEntry()
   }
   m_jttyLiveEntryPending.clear ();
   m_jttyLiveEntryCommitted = 0;
+  m_jttyOverPrefixed = false;
   m_jttyLiveEntryFramesSent = 0;
   m_jttyLiveEntryArmed = false;
   m_jttyDiddling = false;
@@ -425,6 +466,7 @@ void MainWindow::updateJttyLiveEntryFrameLabel()
   int uncommittedFrames = 0;
   if (!uncommitted.trimmed ().isEmpty ()) {
     QString probe = jtty_msg_expand (uncommitted);
+    probe = withJttyOverPrefix (probe, uncommitted);
     if (ui->cbLowerCase->isChecked ()) probe = probe.toLower ();
     probe = Jtty::prepareTransmitText (probe).text;
     uncommittedFrames = countJttyTransmitFrames (probe);
@@ -447,16 +489,15 @@ void MainWindow::applyJttyLiveEntryFormatting()
   all.select (QTextCursor::Document);
   all.setCharFormat (QTextCharFormat {});
 
-  // "Sent" uses the same Tx highlight as an echoed Tx line in the QSO Frequency pane, distinct from plain-gray "queued."
-  auto const resolved = DecodeHighlightingModel::resolve_colors (
-    m_config.decode_highlighting ().items (),
-    {DecodeHighlightingModel::Highlight::Tx}, QColor (Qt::yellow),
-    QColor (Qt::black));
+  // Sent text uses the same Tx highlight as the echo in the QSO Frequency pane.
+  auto const colors = Theme::renderText (jttyTransmittedStyle (m_config));
   QTextCharFormat sentFormat;
-  sentFormat.setBackground (resolved.background_);
-  sentFormat.setForeground (resolved.foreground_);
+  if (colors.background.isValid ()) sentFormat.setBackground (colors.background);
+  if (colors.foreground.isValid ()) sentFormat.setForeground (colors.foreground);
   QTextCharFormat queuedFormat;
-  queuedFormat.setForeground (QColor (Qt::gray));
+  auto const queuedColors = Theme::renderText ({{}, Theme::Text::Queued});
+  if (queuedColors.background.isValid ()) queuedFormat.setBackground (queuedColors.background);
+  if (queuedColors.foreground.isValid ()) queuedFormat.setForeground (queuedColors.foreground);
 
   auto paintSent = [&] (int from, int to) {
     if (to <= from) return;
@@ -772,14 +813,14 @@ void MainWindow::updateJttyTransmitDisplay(qint64 servedSamples)
     m_jttyTxEchoLine = std::make_shared<JttyReceiveLine> ();
     m_jttyTxEchoStart = QDateTime::currentDateTimeUtc ();
   }
-  auto const resolved = DecodeHighlightingModel::resolve_colors (
-    m_config.decode_highlighting ().items (),
-    {DecodeHighlightingModel::Highlight::Tx}, QColor (Qt::yellow),
-    QColor (Qt::black));
   JttyReceiveLine::Presentation const presentation {
     0, m_jttyTxEcho.firstRequestId (), m_jttyTxEchoStart, 0.0,
-    m_jttyTxEcho.frequency (), m_jttyTxEcho.text (), -10, true,
-    resolved.background_, resolved.foreground_};
+    m_jttyTxEcho.frequency (), m_jttyTxEcho.text (), -10, true, {}, {},
+    [style = jttyTransmittedStyle (m_config)] {
+      QTextCharFormat format;
+      DisplayText::setThemeSpanFormat (format, style);
+      return format;
+    }};
   JttyReceiveLine::Options const options {ui->cbLowerCase->isChecked ()};
   auto const cursor = m_jttyTxEchoLine->render (*ui->decodedTextBrowser2->document (),
     presentation, options, ui->decodedTextBrowser2->contentFont ());
@@ -887,35 +928,23 @@ void MainWindow::updateJttySendButton()
 
 void MainWindow::updateJttyPttStateLabel()
 {
-  if (m_mode != "JTTY") {
-    ui->labelJttyPttState->clear ();
-    ui->labelJttyPttState->setStyleSheet (QString {});
-    return;
-  }
-
-  // Large and colour-coded, readable at a glance from across the shack.
-  auto const style = [] (char const * background) {
-    return QStringLiteral ("QLabel{background-color: %1; color: black; font-weight: bold;"
-                           " font-size: 14pt; border-radius: 4px; padding: 2px 8px}")
-      .arg (QLatin1String {background});
-  };
+  using State = Theme::State;
   QString text;
-  QString sheet;
-  if (m_jttyLiveEntryArmed) {
-    text = m_jttyDiddling ? tr ("Diddle") : tr ("Tx");
-    sheet = style (m_jttyDiddling ? "#ffb266" : "#ff6666");
-  } else if (m_jttyTxLifecycle.active ()) {
-    // PTT is off (or a one-shot send) and queued text is still going out.
-    text = tr ("Tx → Rx");
-    sheet = style ("#ff9999");
-  } else if (m_monitoring) {
-    text = tr ("Rx");
-    sheet = style ("#99dd99");
+  auto state = State::Normal;
+  if (m_mode == "JTTY") {
+    if (m_jttyLiveEntryArmed) {
+      text = m_jttyDiddling ? tr ("Diddle") : tr ("Tx");
+      state = m_jttyDiddling ? State::Waiting : State::Transmit;
+    } else if (m_jttyTxLifecycle.active ()) {
+      text = tr ("Tx → Rx");
+      state = State::Finishing;
+    } else if (m_monitoring) {
+      text = tr ("Rx");
+      state = State::Active;
+    }
   }
-  if (ui->labelJttyPttState->text () != text) {
-    ui->labelJttyPttState->setText (text);
-    ui->labelJttyPttState->setStyleSheet (sheet);
-  }
+  if (ui->labelJttyPttState->text () != text) ui->labelJttyPttState->setText (text);
+  Theme::setState (ui->labelJttyPttState, state);
 }
 
 // %L: log the QSO with the exchange just sent, then bump the serial number.
@@ -1456,24 +1485,18 @@ void MainWindow::on_sbFtol_2_valueChanged (int n)
   m_wideGraph->setTol(n);
 }
 
-void MainWindow::on_comboBoxJttyStyle_currentIndexChanged(int index)
-{
-  if (index < 0 || index == m_jttyMacros.currentIndex ()) return;
-  m_jttyMacros.setCurrentIndex (index);
-  refreshJttyMacroControls ();
-}
-
 void MainWindow::refreshJttyMacroControls()
 {
-  {
-    QSignalBlocker const blocker {ui->comboBoxJttyStyle};
-    ui->comboBoxJttyStyle->clear ();
-    for (auto const& set : m_jttyMacros.sets ()) ui->comboBoxJttyStyle->addItem (set.name);
-    for (int i = 0; i < ui->comboBoxJttyStyle->count (); ++i) {
-      ui->comboBoxJttyStyle->setItemData (i, Qt::AlignCenter, Qt::TextAlignmentRole);
-    }
-    ui->comboBoxJttyStyle->setCurrentIndex (m_jttyMacros.currentIndex ());
+  // Check the button of the current set. A user set has no button: the group
+  // is exclusive, so it has to be let go of before every button can be cleared.
+  QString const setName = m_jttyMacros.current ().name;
+  bool const builtInSet = m_jttyMacros.current ().isBuiltIn ();
+  ui->buttonGroupJttyStyle->setExclusive (false);
+  for (auto * const button : ui->buttonGroupJttyStyle->buttons ()) {
+    button->setChecked (builtInSet && button->property ("macroSet").toString () == setName);
   }
+  ui->buttonGroupJttyStyle->setExclusive (true);
+  ui->cbJttyMyCallPrefix->setEnabled (m_jttyMacros.current ().enterRole == Jtty::EnterRole::Off);
   QPushButton * const buttons[Jtty::macroKeyCount] {
     ui->pbF1, ui->pbF2, ui->pbF3, ui->pbF4, ui->pbF5, ui->pbF6, ui->pbF7, ui->pbF8,
     ui->pbSF1, ui->pbSF2, ui->pbSF3, ui->pbSF4, ui->pbSF5, ui->pbSF6, ui->pbSF7, ui->pbSF8};

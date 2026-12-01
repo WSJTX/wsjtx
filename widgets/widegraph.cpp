@@ -1,4 +1,5 @@
 #include "widegraph.h"
+#include <utility>
 
 #include <algorithm>
 #include <QApplication>
@@ -6,6 +7,7 @@
 #include <QDateTime>
 #include <QKeyEvent>
 #include <QTranslator>
+#include <QTimer>
 #include <math.h>
 #include "ui_widegraph.h"
 #include "commons.h"
@@ -46,6 +48,7 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
 {
   PerformanceTrace::Phase construction {"widegraph.construct"};
   ui->setupUi(this);
+  m_paletteEditorTooltip = ui->adjust_palette_push_button->toolTip ();
 
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Wide Graph"));
   setWindowFlags (Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
@@ -66,6 +69,17 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
 
   connect (ui->widePlot, &CPlotter::jttyDecodeAgainAtSample,
            this, &WideGraph::jttyDecodeAgainAtSample);
+  connect (ui->widePlot, &CPlotter::callClicked, this, [this] (QString const& call, int frequency) {
+      emit callClicked (call, frequency, ui->cbCallTx->isChecked ());
+    });
+
+  connect (ui->widePlot, &CPlotter::callDoubleClicked, this, &WideGraph::callDoubleClicked);
+
+  // labels expire on their own, whether or not anything new is decoded
+  auto * callTimer = new QTimer {this};
+  callTimer->setInterval (1000);
+  connect (callTimer, &QTimer::timeout, this, &WideGraph::refreshCalls);
+  callTimer->start ();
 
   {
     //Restore user's settings
@@ -88,6 +102,9 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
     ui->widePlot->setBars(m_bars);
     m_freq=m_settings->value("Freq",true).toBool();
     ui->cbFreq->setChecked(m_freq);
+    ui->cbCallTx->setChecked (m_settings->value ("CallClickSetsTx", false).toBool ());
+    ui->cbCalls->setChecked (m_settings->value ("CallLabels", true).toBool ());
+    ui->widePlot->setCallsEnabled (ui->cbCalls->isChecked ());
     ui->widePlot->showFreq(m_freq);
     int n = m_settings->value("BinsPerPixel",5).toInt();
     m_bFlatten=m_settings->value("Flatten",true).toBool();
@@ -122,7 +139,6 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
     ui->fStartSpinBox->setValue(ui->widePlot->startFreq());
     m_waterfallPalette=m_settings->value("WaterfallPalette","Default").toString();
     m_userPalette = WFPalette {m_settings->value("UserPalette").value<WFPalette::Colours> ()};
-    m_fMinPerBand = m_settings->value ("FminPerBand").toHash ();
     ui->controls_widget->setVisible(!m_settings->value("HideControls",false).toBool());
     ui->cbControls->setChecked(!m_settings->value("HideControls",false).toBool());
   }
@@ -187,7 +203,8 @@ void WideGraph::saveSettings()                                           //saveS
   m_settings->setValue ("Timestamp",m_timestamp);
   m_settings->setValue ("Bars", m_bars);
   m_settings->setValue ("Freq", m_freq);
-  m_settings->setValue ("FminPerBand", m_fMinPerBand);
+  m_settings->setValue ("CallClickSetsTx", ui->cbCallTx->isChecked ());
+  m_settings->setValue ("CallLabels", ui->cbCalls->isChecked ());
 }
 
 void WideGraph::drawRed(int ia, int ib)
@@ -354,11 +371,6 @@ void WideGraph::wideFreezeDecode(int n)                              //wideFreez
   emit freezeDecode2(n);
 }
 
-int WideGraph::Fmin()                                              //Fmin
-{
-  return "60m" == m_rxBand ? 0 : m_fMinPerBand.value (m_rxBand, 2500).toUInt ();
-}
-
 int WideGraph::Fmax()                                              //Fmax
 {
   return std::min(5000,ui->widePlot->Fmax());
@@ -393,12 +405,50 @@ void WideGraph::setTxFreq(int n)                                   //setTxFreq
   ui->widePlot->setTxFreq(n);
 }
 
+void WideGraph::jttyCallUpdate (qint64 messageId, QString const& text, float frequency,
+                                bool growing, QString const& myCall)
+{
+  if (m_mode != "JTTY") return;
+  if (m_calls.update (messageId, text, frequency, growing, myCall,
+                          QDateTime::currentMSecsSinceEpoch ())) {
+    refreshCalls ();
+  }
+}
+
+void WideGraph::callUpdate (QString const& destination, QString const& sender, bool cq,
+                            float frequency, double periodSeconds, QString const& myCall,
+                            QString const& line)
+{
+  if (!callsMode ()) return;
+  if (m_calls.updateCall (WaterfallCalls::messageCall (destination, sender, cq, myCall),
+                          frequency, QDateTime::currentMSecsSinceEpoch (),
+                          WaterfallCalls::holdForPeriod (periodSeconds),
+                          m_mode == "FT4" ? WaterfallCalls::ft4SignalWidth
+                                          : WaterfallCalls::ft8SignalWidth, line)) {
+    refreshCalls ();
+  }
+}
+
+void WideGraph::clearCalls ()
+{
+  m_calls.clear ();
+  ui->widePlot->setCallLabels ({});
+}
+
+void WideGraph::refreshCalls ()
+{
+  ui->widePlot->setCallLabels (m_mode == "JTTY" || (callsMode () && ui->cbCalls->isChecked ())
+                               ? m_calls.labels (QDateTime::currentMSecsSinceEpoch ())
+                               : QVector<WaterfallCalls::Label> {});
+}
+
 void WideGraph::setMode(QString mode)                              //setMode
 {
   if (m_mode == "JTTY" && mode != m_mode) jttyReceptionEnded ();
+  if (mode != m_mode) clearCalls ();        // labels belong to one mode
   m_mode=mode;
-  ui->fSplitSpinBox->setVisible(m_mode.startsWith("FST4"));
-  ui->fSplitSpinBox->setEnabled(m_mode.startsWith("FST4"));
+  ui->cbCallTx->setVisible(m_mode == "JTTY");    // only used by the JTTY call labels
+  ui->cbCalls->setVisible (callsMode ());        // JTTY always has its labels
   ui->labTime->setVisible(!m_mode.startsWith("FST4"));
   ui->timestampComboBox->setVisible(!m_mode.startsWith("FST4"));
   ui->widePlot->setMode(mode);
@@ -448,11 +498,6 @@ void WideGraph::on_spec2dComboBox_currentIndexChanged(int index)
   replot();
 }
 
-void WideGraph::on_fSplitSpinBox_valueChanged(int n)              //fSplit
-{
-  if (m_rxBand != "60m") m_fMinPerBand[m_rxBand] = n;
-}
-
 void WideGraph::setFreq2(int rxFreq, int txFreq)                  //setFreq2
 {
   emit setFreq3(rxFreq,txFreq);
@@ -465,17 +510,8 @@ void WideGraph::setDialFreq(double d)                             //setDialFreq
 
 void WideGraph::setRxBand (QString const& band)
 {
+  if (band != m_rxBand) clearCalls ();      // other band, other stations
   m_rxBand = band;
-  if ("60m" == m_rxBand)
-    {
-      ui->fSplitSpinBox->setEnabled (false);
-      ui->fSplitSpinBox->setValue (0);
-    }
-  else
-    {
-      ui->fSplitSpinBox->setValue (m_fMinPerBand.value (band, 2500).toUInt ());
-      ui->fSplitSpinBox->setEnabled (m_mode.startsWith("FST4"));
-    }
   ui->widePlot->setRxBand(band);
 }
 
@@ -546,6 +582,13 @@ void WideGraph::on_cbBars_toggled(bool b)
 {
   m_bars = b;
   ui->widePlot->setBars(m_bars);
+}
+
+
+void WideGraph::on_cbCalls_toggled(bool b)
+{
+  ui->widePlot->setCallsEnabled (b);
+  refreshCalls ();
 }
 
 void WideGraph::on_cbFreq_toggled(bool b)
@@ -703,9 +746,13 @@ void WideGraph::setDiskUTC(int nutc)
   ui->widePlot->setDiskUTC(nutc);
 }
 
-void WideGraph::setDarkStyle(bool b)
+void WideGraph::setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast)
 {
-  ui->widePlot->setDarkStyle(b);
+  auto const night = theme == Theme::Id::NightRed;
+  ui->adjust_palette_push_button->setEnabled (!night);
+  ui->adjust_palette_push_button->setToolTip (night
+    ? tr ("Switch interface theme to edit the waterfall palette.") : m_paletteEditorTooltip);
+  ui->widePlot->setPlotAppearance (theme, std::move (systemContrast));
 }
 
 void WideGraph::restartTotalPower()

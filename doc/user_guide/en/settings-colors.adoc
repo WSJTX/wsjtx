@@ -2,18 +2,51 @@ image::colors.png[align="center",alt="Colors Screen"]
 
 .Decode Highlighting
 
-* _WSJT-X_ uses colors to highlight decoded CQ messages of particular
-  interest.  Check the box *Show DXCC, grid, and worked-before status*
-  on the *File |Settings | General* tab, and any boxes of interest to you on
-  the *Colors* tab.  You can drag any line up or down to raise or
-  lower its logical priority.  Right-click any line to set a new
-  foreground or background color.  Foreground and background colors
-  are applied separately, and careful choices of foreground,
-  background, and priority can provide two indications of
-  worked-before status.
+* _WSJT-X_ uses colors to highlight decoded messages of interest.
+  *My Call in message*, *CQ in message*, *LoTW User*, and *Transmitted
+  message* do not require worked-before lookup; check *Show DXCC, grid,
+  and worked-before status* on the <<GENERAL,*File | Settings |
+  General*>> tab to evaluate the worked-before continent, DXCC, zone,
+  grid, and callsign categories on CQ and QRZ messages. Check any rules
+  of interest on the *Colors* tab. Higher lines have higher priority:
+  drag a line up or down, or select it and click *Move Up* or *Move
+  Down*, to change its priority. Foreground and background colors are
+  applied separately across matching enabled rules; an unset color
+  (`[f/g unset]` or `[b/g unset]`) leaves that role to a lower-priority
+  matching rule, so combining a foreground-only rule (such as *LoTW
+  User*) with background rules can show two independent indications on
+  one decode.
 
-* Press the *Reset Highlighting* button to reset all of the color
-  settings to default values.
+* Select a rule and click *Actions...*, or right-click it, to set or
+  unset its foreground or background color, or choose *Reset this item
+  to Default 1* to restore that rule's Default 1 colors and enabled
+  state. (While the *Night (Red)* interface theme is active, switch to
+  another theme before editing saved RGB colors.)
+
+* Use *Color presets...* to apply a predefined color scheme (*Default 1
+  colors (original)*, *Default 2 colors (alternative)*, *Red/green
+  color-vision friendly*, *Blue/yellow color-vision friendly*, *High
+  contrast*, *Dark shack*, *Solarized*, or *Monochrome*) to all rules
+  without changing which rules are enabled or their priority order.
+  Changes preview in the list; click *OK* to save them or *Cancel* to
+  discard them. You can still edit individual rules afterward. A
+  checkmark marks the preset matching the current rule colors (ignoring
+  rule order and enabled checkboxes) and clears if you edit an
+  individual rule's color; in *Dark (red-green friendly)*, it reflects
+  your saved rule colors rather than the theme's display adaptation.
+
+* Use *Reset highlighting...* to restore colors, enabled checkboxes,
+  and priority order to the complete *Default 1* or *Default 2*
+  configuration. For example, *Default 2* enables all rules and places
+  *LoTW User* first so LoTW stations appear in black text and other
+  stations in dark red over worked-before background colors.
+
+* When the *Dark (red-green friendly)* interface theme is selected on
+  <<GENERAL,*File | Settings | General*>>, a note appears above the rule
+  list and any rules still using factory *Default 1* or *Default 2*
+  colors are displayed using the *Red/green color-vision friendly*
+  palette without changing your saved colors. To use different colors,
+  choose another preset in *Color presets...* or edit individual rules.
 
 * Check *Highlight by Mode* if you wish worked-before status to be per
   <<INTRO,mode>>.
@@ -24,6 +57,10 @@ image::colors.png[align="center",alt="Colors Screen"]
 
 * Check *Include extra WAE entities* if you are interested in the
   extra entities defined for DARC WAE and CQ Marathon awards.
+
+* Check *Highlight also messages with 73 or RR73* to apply CQ and
+  worked-before highlighting to sign-off messages as well (this also
+  changes the main-window *CQ only* checkbox to *CQ/73*).
 
 * Worked-before status includes your _WSJT-X_ ADIF log, by default
 `wsjtx_log.adi` in your log directory. This is the writable primary log:
@@ -147,19 +184,9 @@ this is available online.
   which a station must have uploaded their log to LoTW to trigger
   highlighting.
 
-.Alternative Highlighting
+.Callsign, Grid, Prefix, and Directional CQ Highlighting
 
-Some users find an alternative color scheme with pastel-like colors
-easier on the eyes and more suitable for the dark style. You can
-select either the original _WSJT-X_ or the alternative style.  With
-the alternative style, stations uploading their logbook to LoTW will
-have black foreground color, others red. Stations worked-before are
-displayed with grey background.
-
-image::highlighting.png[align="center",alt="Decode Highlighting"]
-
-It is still possible for you to customize the color scheme according
-to your own preferences. In addition, you can highlight individual
+Check *Highlight orange:* or *Highlight blue:* to highlight individual
 callsigns, grids, prefixes, or directional CQ calls such as DX, POTA,
 and SOTA with an orange or blue background. Callsigns, grids, and
 directional calls are separated by commas and can be mixed (e.g.
@@ -168,5 +195,8 @@ allowed. Directional calls are matched as whole list items, so list
 order has no effect and no leading comma is needed. A single
 directional call does not need a comma. You must include a comma after
 each callsign or grid, and also at the end of the line.
-Prefixes must be followed by a semicolon (e.g. "VK;ZL;T88;"). The
-Wanted audible alert uses the same orange and blue entries.
+Prefixes must be followed by a semicolon (e.g. "VK;ZL;T88;"); append
+`*` to a single-character prefix to include compound prefixes, and
+enclose a 2- or 3-character prefix in exclamation marks to exclude it
+(e.g. `;K*;!KH6!KL!KP!`). The Wanted audible alert uses the same orange
+and blue entries.

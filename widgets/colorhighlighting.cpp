@@ -5,9 +5,19 @@
 
 #include "SettingsGroup.hpp"
 #include "models/DecodeHighlightingModel.hpp"
+#include "Theme.hpp"
 
 #include "ui_colorhighlighting.h"
 #include "moc_colorhighlighting.cpp"
+
+namespace
+{
+  QString css_color (QColor const& color)
+  {
+    return QStringLiteral ("rgba(%1, %2, %3, %4)")
+      .arg (color.red ()).arg (color.green ()).arg (color.blue ()).arg (color.alpha ());
+  }
+}
 
 ColorHighlighting::ColorHighlighting (QSettings * settings, DecodeHighlightingModel const& highlight_model, QWidget * parent)
   : QDialog {parent}
@@ -114,14 +124,11 @@ void ColorHighlighting::set_items (DecodeHighlightingModel const& highlighting_m
           continue;
         }
       auto style_sheet = example->parentWidget ()->styleSheet ();
-      if (Qt::NoBrush != item.background_.style ())
-        {
-          style_sheet += QString {"; background-color: #%1"}.arg (item.background_.color ().rgb (), 8, 16, QLatin1Char {'0'});
-        }
-      if (Qt::NoBrush != item.foreground_.style ())
-        {
-          style_sheet += QString {"; color: #%1"}.arg (item.foreground_.color ().rgb (), 8, 16, QLatin1Char {'0'});
-        }
+      auto const colors = Theme::renderText (DecodeHighlightingModel::presentation (item));
+      auto const& bg = colors.background;
+      auto const fg = Theme::effectiveForeground (bg, colors.foreground);
+      if (bg.isValid ()) style_sheet += "; background-color: " + css_color (bg);
+      if (fg.isValid ()) style_sheet += "; color: " + css_color (fg);
       example->setStyleSheet (style_sheet);
       example->setEnabled (item.enabled_);
       label->setText (DecodeHighlightingModel::highlight_name (item.type_));

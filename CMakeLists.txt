@@ -90,6 +90,13 @@ project (wsjtx
   LANGUAGES C CXX Fortran
   )
 
+if (APPLE)
+  if (CMAKE_VERSION VERSION_LESS 3.16)
+    message (FATAL_ERROR "macOS builds require CMake 3.16 or later for Objective-C++ support")
+  endif ()
+  enable_language (OBJCXX)
+endif ()
+
 set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
 set (CMAKE_CXX_EXTENSIONS ON)
@@ -214,6 +221,15 @@ option (WSJT_RIG_NONE_CAN_SPLIT "Allow split operation with \"None\" as rig.")
 option (WSJT_TRACE_UDP "Debugging option that turns on UDP message protocol diagnostics.")
 option (WSJT_BUILD_UTILS "Build simulators and code demonstrators." ON)
 option (WSJT_FOX_OTP "Enable Fox OTP Verification Messages." ON)
+# Linux distribution, Flatpak, Homebrew, and other downstream package maintainers
+# can set WSJT_ENABLE_UPDATE_CHECK=OFF when the system package manager owns
+# upgrades so WSJT-X does not poll GitHub or prompt users to download upstream
+# installers.
+option (WSJT_ENABLE_UPDATE_CHECK
+  "Enable automatic and manual checks for newer WSJT-X releases on GitHub." ON)
+set (WSJT_UPDATE_RELEASES_API_URL
+  "https://api.github.com/repos/WSJTX/wsjtx/releases?per_page=20" CACHE STRING
+  "GitHub Releases API endpoint queried when checking for WSJT-X updates.")
 option (WSJT_SKIP_BUNDLE_FIXUP "Skip install-time bundle dependency fixup." OFF)
 option (WSJT_MACOS_INSTALL_TIME_FIXUP
   "Run legacy install-time BundleUtilities fixup for macOS bundles." OFF)
@@ -299,6 +315,21 @@ endif (APPLE)
 
 
 include (CMake/Dependencies.cmake)
+
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package (Qt5DBus QUIET)
+endif ()
+
+function (wsjt_link_system_appearance target)
+  target_sources (${target} PRIVATE ${CMAKE_SOURCE_DIR}/widgets/SystemAppearance.cpp)
+  if (TARGET Qt5::DBus)
+    target_link_libraries (${target} Qt5::DBus)
+    target_compile_definitions (${target} PRIVATE WSJTX_HAVE_APPEARANCE_DBUS)
+  elseif (WIN32)
+    target_link_libraries (${target} advapi32)
+  endif ()
+endfunction ()
+
 
 if (WSJT_ENABLE_TSAN)
   # CTest ENVIRONMENT replaces inherited TSAN_OPTIONS, so every scoped file
@@ -431,7 +462,10 @@ endif ()
 
 # build a library of package functionality (without and optionally with OpenMP support)
 add_library (wsjt_cxx STATIC ${wsjt_CSRCS} ${wsjt_CXXSRCS})
-target_link_libraries (wsjt_cxx Boost::log_setup ${LIBM_LIBRARIES})
+target_include_directories (wsjt_cxx PRIVATE ${FFTW3_INCLUDE_DIRS})
+target_link_libraries (wsjt_cxx
+  PUBLIC Boost::log_setup ${LIBM_LIBRARIES}
+  PRIVATE ${FFTW3F_LIBRARY})
 if (UNIX)
   include (CheckCXXSymbolExists)
   check_cxx_symbol_exists (shm_open "sys/mman.h" WSJT_SHM_OPEN_IN_LIBC)
@@ -441,7 +475,7 @@ if (UNIX)
     if (NOT WSJT_SHM_OPEN_IN_LIBRT)
       message (FATAL_ERROR "POSIX shared memory requires shm_open in libc or librt")
     endif ()
-    target_link_libraries (wsjt_cxx rt)
+    target_link_libraries (wsjt_cxx PUBLIC rt)
   endif ()
 endif ()
 
@@ -566,6 +600,9 @@ add_executable(wsprd
   $<TARGET_OBJECTS:wsjt_wspr>
   lib/indexx.f90
   lib/wsprd/osdwspr.f90
+  # Without OpenMP flags: wsprd decodes on one thread (wsjt-codec takes the
+  # OpenMP build of the same file from wsjt_fort_omp).
+  lib/wsprd/wspr_parallel.f90
 )
 
 if(WIN32)
@@ -687,16 +724,26 @@ wsjt_enable_qt_automoc (qcp)
 target_include_directories (qcp PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/qcustomplot-source>)
 target_link_libraries (qcp Qt5::Widgets Qt5::PrintSupport)
 
+if (APPLE)
+  find_library (APPKIT_FRAMEWORK AppKit)
+  add_library (wsjt_macos_appearance STATIC Darwin/NativeAppearance.mm)
+  set_target_properties (wsjt_macos_appearance PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON)
+  target_link_libraries (wsjt_macos_appearance PRIVATE ${APPKIT_FRAMEWORK})
+endif ()
+
 # build a library of package Qt functionality
 add_library (wsjt_qt STATIC ${wsjt_qt_CXXSRCS} ${wsjt_qt_GENUISRCS} ${GENAXSRCS}
   DecoderDiagnostics.cpp)
 wsjt_enable_qt_automoc (wsjt_qt)
+wsjt_link_system_appearance (wsjt_qt)
 # set wsjtx_udp exports to static variants
 target_compile_definitions (wsjt_qt PUBLIC UDP_STATIC_DEFINE)
 target_link_libraries (wsjt_qt Hamlib::Hamlib Boost::log qcp Qt5::Widgets Qt5::Network Qt5::Multimedia Qt5::SerialPort Qt5::Sql Qt5::WebSockets Qt5::Concurrent)
 if (WIN32)
-  target_link_libraries (wsjt_qt Qt5::AxContainer Qt5::AxBase)
-endif (WIN32)
+  target_link_libraries (wsjt_qt Qt5::AxContainer Qt5::AxBase dwmapi)
+elseif (APPLE)
+  target_link_libraries (wsjt_qt wsjt_macos_appearance)
+endif ()
 
 # build a library of WSJT Qt multimedia components
 add_library (wsjt_qtmm STATIC ${wsjt_qtmm_CXXSRCS} ${wsjt_qtmm_GENUISRCS})
@@ -1214,9 +1261,18 @@ wsjt_enable_qt_automoc (wsjtx)
 target_sources (wsjtx PRIVATE widgets/mainwindow_qso.cpp)
 
 if (WSJT_ENABLE_TESTS)
-  target_sources (wsjtx PRIVATE widgets/mainwindow_qso_test.cpp WaitFeaturesApplicationTestController.cpp
+  target_sources (wsjtx PRIVATE widgets/mainwindow_qso_test.cpp widgets/mainwindow_fox_hound_test.cpp
+    WaitFeaturesApplicationTestController.cpp
     OperatingBandApplicationTestController.cpp)
   target_compile_definitions (wsjtx PRIVATE WSJT_ENABLE_LIVE_AUDIO_TEST=1)
+  if (WSJT_ENABLE_UPDATE_CHECK)
+    target_sources (wsjtx PRIVATE tests/integration/update_check/preferences.cpp)
+    add_test (NAME test_wsjtx_update_preferences
+      COMMAND $<TARGET_FILE:wsjtx> --update-check-test --rig-name CTEST-UPDATE)
+    set_tests_properties (test_wsjtx_update_preferences PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_update"
+      LABELS "gui;network;integration" TIMEOUT 45)
+  endif ()
   add_test (NAME test_wsjtx_best_sp
     COMMAND $<TARGET_FILE:wsjtx> --best-sp-test --rig-name CTEST-BEST-SP)
   set_tests_properties (test_wsjtx_best_sp PROPERTIES
@@ -1230,7 +1286,7 @@ if (WSJT_ENABLE_TESTS)
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_wait_features"
     LABELS "gui;qso;integration"
     PROCESSORS 1
-    TIMEOUT 30)
+    TIMEOUT 90)
   add_test (NAME test_wsjtx_operating_band
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND)
   set_tests_properties (test_wsjtx_operating_band PROPERTIES
@@ -1245,6 +1301,17 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;frequency-control;integration"
     PROCESSORS 1
     TIMEOUT 30)
+  foreach (mode IN ITEMS FT8 FST4W)
+    string (TOLOWER "${mode}" mode_suffix)
+    set (test_name "test_wsjtx_operating_band_rx_offsets_${mode_suffix}")
+    add_test (NAME ${test_name}
+      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-RX-OFFSETS-${mode})
+    set_tests_properties (${test_name} PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-${test_name};WSJT_OPERATING_BAND_RX_OFFSET_MODE=${mode}"
+      LABELS "gui;frequency-control;integration"
+      PROCESSORS 1
+      TIMEOUT 30)
+  endforeach ()
 endif ()
 
 if (APPLE)
@@ -1276,6 +1343,8 @@ set_target_properties (wsjtx PROPERTIES
   )
 
 target_include_directories (wsjtx PRIVATE ${FFTW3_INCLUDE_DIRS})
+# Static Qt consumers must precede the selected Fortran archive.
+target_link_libraries (wsjtx Qt5::SerialPort Qt5::Network wsjt_cxx wsjt_qt wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
 # On macOS the app links the non-OpenMP variant while jt9 carries the GNU
 # OpenMP runtime separately; this keeps Apple Clang libomp out of the bundle.
 if ((NOT WSJT_BUILD_FORTRAN_OPENMP) OR APPLE)
@@ -1287,7 +1356,6 @@ else ()
       LINK_FLAGS " -Wl,--stack,0x1000000,--heap,0x20000000")
   endif ()
 endif ()
-target_link_libraries (wsjtx Qt5::SerialPort Qt5::Network wsjt_cxx wsjt_qt wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
 
 if (WSJT_ENABLE_TSAN)
   target_compile_definitions (wsjtx PRIVATE WSJT_TSAN_TEST_PROFILE)
@@ -1368,6 +1436,12 @@ if (WSJT_ENABLE_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSS
 endif ()
 
 if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS)
+  add_test (NAME test_wsjtx_fox_hound_exchange
+    COMMAND $<TARGET_FILE:wsjtx> --fox-hound-exchange-test fox --rig-name CTEST-FOX)
+  set_tests_properties (test_wsjtx_fox_hound_exchange PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    LABELS "gui;qso;ft8;integration" PROCESSORS 3 TIMEOUT 90)
+
   foreach (profile IN ITEMS automatic prompt disabled automatic-keep prompt-keep disabled-keep
       automatic-keep-call automatic-keep-grid)
     set (qso_test_root "${CMAKE_BINARY_DIR}/Testing/QsoCompletion/${profile}")

@@ -11,6 +11,9 @@
 #include <QSize>
 #include <QImage>
 #include <QString>
+#include <QPalette>
+
+#include <optional>
 
 #define VERT_DIVS 7	//specify grid screen divisions
 #define HORZ_DIVS 20
@@ -51,6 +54,7 @@ public:
   int  getSmooth();
   void setColors(qint32 n);
   void setBaseline(bool b);
+  void setPlotAppearance (bool night, std::optional<QPalette> systemContrast);
 
 //  void SetPercent2DScreen(int percent){m_Percent2DScreen=percent;}
 
@@ -65,6 +69,12 @@ private:
   int XfromFreq(float f);
   float FreqfromX(int x);
   qint64 RoundFreq(qint64 freq, int resolution);
+
+  QColor plotForeground (QColor const& legacy) const;
+  QColor plotBackground (QColor const& legacy) const;
+  bool monochromePlot () const {return m_nightPlot || m_systemContrast.has_value ();}
+  bool m_nightPlot = false;
+  std::optional<QPalette> m_systemContrast;
 
   QPixmap m_2DPixmap;
   QPixmap m_ScalePixmap;

@@ -2,10 +2,12 @@
 #include "Transceiver/TCIProtocol.hpp"
 
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 #include <QThread>
 #include <qmath.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -37,6 +39,11 @@ namespace
   char const * const TCI_transceiver_2_name {"TCI Client RX2"};
   // Exactly 1 MHz remains within the current band.
   quint64 constexpr band_change_threshold_hz {1000000u};
+  // See TCITransceiver::miss_is_fatal.
+  int constexpr max_unconfirmed {5};
+  qint64 constexpr miss_memory_ms {10000};
+  // The range in which a VFO command is sent.
+  bool vfo_command_frequency (Radio::Frequency f) {return f > 100000 && f < 250000000000;}
 
   bool has_required_args (QStringList const& args, int required)
   {
@@ -313,12 +320,15 @@ TCITransceiver::TCITransceiver (logger_type * logger, std::unique_ptr<Transceive
 
 void TCITransceiver::onConnected()
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   inConnected = true;
   CAT_TRACE ("TCITransceiver entered TCI onConnected and inConnected==true\n");
 }
 
 void TCITransceiver::onDisconnected()
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
+  abort_split_wait ();
   inConnected = false;
   receive_discontinuity (JttyReceiveReason::InputError);
   CAT_TRACE ("TCITransceiver entered TCI onDisonnected and inConnected==false\n");
@@ -327,6 +337,8 @@ void TCITransceiver::onDisconnected()
 
 void TCITransceiver::onError(QAbstractSocket::SocketError err)
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
+  abort_split_wait ();
   receive_discontinuity (JttyReceiveReason::InputError);
   qDebug() << "WebInThread::onError";
   CAT_TRACE ("TCITransceiver entered TCI onError and ErrorNumber is " + QString::number(err) + '\n');
@@ -339,6 +351,9 @@ void TCITransceiver::onError(QAbstractSocket::SocketError err)
 
 int TCITransceiver::do_start ()
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
+  ++split_session_;
+  abort_split_wait ();
   if (tci_audio_) QThread::currentThread()->setPriority(QThread::HighPriority);
   CAT_TRACE ("TCITransceiver entered TCI do_start and tci_Ready is " + QString::number(tci_Ready) + '\n');
   qDebug () << "qDebug says do_start tci_Ready is: " << tci_Ready;
@@ -348,7 +363,7 @@ int TCITransceiver::do_start ()
   if (url_.port() == -1) url_.setPort(40001);
 
   if (!commander_) {
-    commander_ = new QWebSocket {};
+    commander_ = new QWebSocket {QString {}, QWebSocketProtocol::VersionLatest, this};
     CAT_TRACE ("TCITransceiver entered TCI do_start and commander created\n");
     connect(commander_,SIGNAL(connected()),this,SLOT(onConnected()));
     connect(commander_,SIGNAL(disconnected()),this,SLOT(onDisconnected()));
@@ -398,8 +413,15 @@ int TCITransceiver::do_start ()
   if (!tci_timer5_) {
     tci_timer5_ = new QTimer {this};
     tci_timer5_ -> setSingleShot(true);
-    connect( tci_timer5_, &QTimer::timeout, tci_loop5_, &QEventLoop::quit);
+    connect (tci_timer5_, &QTimer::timeout, this, [this] {
+      split_wait_expired_ = true;
+      tci_loop5_->quit ();
+    });
     connect( this, &TCITransceiver::tci_done5, tci_loop5_, &QEventLoop::quit);
+  }
+  if (!split_correction_throttle_) {
+    split_correction_throttle_ = new QTimer {this};
+    split_correction_throttle_->setSingleShot (true);
   }
   if (!tci_loop6_) {
     tci_loop6_ = new QEventLoop  {this};
@@ -440,6 +462,8 @@ int TCITransceiver::do_start ()
   busy_rx_frequency_ = false;
   busy_mode_ = false;
   busy_other_frequency_ = false;
+  tx_unconfirmed_ = 0;
+  rx_unconfirmed_ = 0;
   busy_split_ = false;
   busy_drive_ = false;
   busy_PTT_ = false;
@@ -477,8 +501,7 @@ int TCITransceiver::do_start ()
   commander_->open (url_);
   mysleep7(2000);
   busy_split_ = true;
-  const QString cmd = CmdSplitEnable + SmDP + "false" + SmTZ;
-  sendTextMessage(cmd);
+  send_split (false, false);
   busy_split_ = false;
   if (error_.isEmpty()) {
     tci_Ready = true;
@@ -549,6 +572,9 @@ int TCITransceiver::do_start ()
 
 void TCITransceiver::do_stop ()
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
+  abort_split_wait ();
+  auto const session = split_session_;
   bool const endingContinuous = m_receivePolicy == ReceivePolicy::ContinuousJtty;
   if (m_receivePolicy == ReceivePolicy::ContinuousJtty) audio_ = false;
   receive_discontinuity (JttyReceiveReason::SourceChanged);
@@ -565,13 +591,15 @@ void TCITransceiver::do_stop ()
   }
   if (tci_Ready && inConnected && _power_) {
     requested_other_frequency_ = "";
-    busy_split_ = true;
-    const QString cmd = CmdSplitEnable + SmDP + "false" + SmTZ;
-    sendTextMessage(cmd);
-    mysleep5(500);
-    busy_split_ = false;
     requested_split_ = false;
-    rig_split();
+    for (bool indexed : {false, true}) {
+      auto const lifecycle = split_lifecycle_;
+      auto const report = split_report_serial_;
+      send_split (false, indexed);
+      sendTextMessage (CmdSplitEnable + SmDP + rx_ + SmTZ);
+      wait_for_split (false, report, lifecycle);
+      if (session != split_session_) return;
+    }
     if (!started_rx2_ && rx2_) {
       rx2_enable (false);
     }
@@ -677,13 +705,14 @@ void TCITransceiver::do_stop ()
 
 void TCITransceiver::onMessageReceived(const QString &str)
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   qDebug() << "From WEB" << str;
   QStringList cmd_list = str.split(";", SkipEmptyParts);
   for (QString cmds : cmd_list){
     QStringList cmd = cmds.split(":", SkipEmptyParts);
     if (cmd.isEmpty ()) continue;
     QStringList args = cmd.last().split(",", SkipEmptyParts);
-    Tci_Cmd idCmd = mapCmd_[cmd.first()];
+    Tci_Cmd const idCmd = mapCmd_.value (cmd.first (), Cmd_Unknown);
     if (idCmd != Cmd_Power && idCmd != Cmd_SWR && idCmd != Cmd_Smeter && idCmd != Cmd_AppFocus && idCmd != Cmd_RxSensors && idCmd != Cmd_TxSensors) { printf("%s TCI message received:|%s| ",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),str.toStdString().c_str()); printf("idCmd : %d args : %s\n",idCmd,args.join("|").toStdString().c_str());}
     qDebug() << cmds << idCmd;
     if (idCmd <=0) continue;
@@ -812,12 +841,15 @@ void TCITransceiver::onMessageReceived(const QString &str)
         if(args.at(0)==rx_) {
           if (args.at(1) == "false") split_ = false;
           else if (args.at(1) == "true") split_ = true;
+          else break;
+          ++split_report_serial_;
           if (!tci_Ready) {started_split_ = split_;}
-          else if (busy_split_) tci_done5();
-          else if (requested_split_ != split_ && !tci_timer5_->isActive()) {
-              CAT_TRACE("tci_timer5 started in onMessageReceived-Cmd_SplitEnable");
-            tci_timer5_->start(210);
-            rig_split();
+          else if (busy_split_) {
+            if (requested_split_ == split_) tci_done5();
+          }
+          else if (requested_split_ != split_ && !split_correction_throttle_->isActive()) {
+            split_correction_throttle_->start(210);
+            send_split (requested_split_);
           }
         }
         break;
@@ -891,6 +923,10 @@ void TCITransceiver::onMessageReceived(const QString &str)
         break;
       case Cmd_Stop:
         printf("%s CmdStop : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
+        if (split_wait_active_ && busy_split_) {
+          powered_off_split_lifecycle_ = split_lifecycle_;
+          abort_split_wait ();
+        }
         if (tci_Ready && PTT_) {
           PTT_ = false;
           requested_PTT_ = PTT_;
@@ -936,6 +972,7 @@ void TCITransceiver::onMessageReceived(const QString &str)
 
 void TCITransceiver::sendTextMessage(const QString &message)
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   if (inConnected) {
     commander_->sendTextMessage(message);
     CAT_TRACE ("TCI Command Sent: " + message + '\n');
@@ -944,6 +981,7 @@ void TCITransceiver::sendTextMessage(const QString &message)
 
 void TCITransceiver::onBinaryReceived(const QByteArray &data)
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   auto const * pStream = TciStream::header (data);
   if (!pStream) {
     return;
@@ -1248,17 +1286,123 @@ void TCITransceiver::rx2_enable (bool on)
   busy_rx2_ = false;
 }
 
-void TCITransceiver::rig_split ()
+void TCITransceiver::send_split (bool enabled, bool indexed)
 {
-  printf("%s TCI rig_split:%d->%d busy:%d\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),split_,requested_split_,busy_split_);
-  if (busy_split_) return;
-  if (tci_timer5_->isActive()) mysleep5(0);
-  busy_split_ = true;
-  const QString cmd = CmdSplitEnable + SmDP + rx_ + SmCM + (requested_split_ ? "true" : "false") + SmTZ;
-  sendTextMessage(cmd);
-  mysleep5(500);
+  if (inConnected) last_sent_split_ = enabled;
+  sendTextMessage (CmdSplitEnable + SmDP + (indexed ? rx_ + SmCM : QString {})
+                   + (enabled ? "true" : "false") + SmTZ);
+}
+
+bool TCITransceiver::split_preparation_required () const
+{
+  // A matching report can precede our own outstanding opposite-state command.
+  return requested_split_ != split_
+    || (last_sent_split_ && *last_sent_split_ != requested_split_);
+}
+
+void TCITransceiver::abort_split_wait ()
+{
+  ++split_lifecycle_;
+  last_sent_split_.reset ();
   busy_split_ = false;
-  if (requested_split_ == split_) update_split (split_);
+  if (split_correction_throttle_) split_correction_throttle_->stop ();
+  if (tci_timer5_) tci_timer5_->stop ();
+  if (tci_loop5_) tci_loop5_->quit ();
+}
+
+TCITransceiver::SplitWait TCITransceiver::wait_for_split (bool desired, quint64 report, quint64 lifecycle)
+{
+  if (lifecycle != split_lifecycle_) return SplitWait::Aborted;
+  if (!inConnected || !tci_Ready || !error_.isEmpty ()) return SplitWait::Aborted;
+  if (split_wait_active_) return SplitWait::Reentered;
+  split_wait_active_ = true;
+  busy_split_ = true;
+  split_wait_expired_ = false;
+  tci_timer5_->start (split_confirm_timeout_ms_);
+  SplitWait result;
+  for (;;) {
+    if (lifecycle != split_lifecycle_) {
+      split_wait_active_ = false;
+      // Teardown can invalidate the lifecycle again before this wait returns.
+      return powered_off_split_lifecycle_ == lifecycle ? SplitWait::PoweredOff : SplitWait::Aborted;
+    }
+    if (!inConnected || !tci_Ready || !error_.isEmpty ()) {
+      tci_timer5_->stop ();
+      busy_split_ = false;
+      split_wait_active_ = false;
+      return SplitWait::Aborted;
+    }
+    if (split_report_serial_ > report && split_ == desired) {result = SplitWait::Observed; break;}
+    if (split_wait_expired_) {result = SplitWait::Timeout; break;}
+    wait_exec (tci_loop5_);
+  }
+  tci_timer5_->stop ();
+  busy_split_ = false;
+  split_wait_active_ = false;
+  return result;
+}
+
+qint64 TCITransceiver::monotonic_ms ()
+{
+  return std::chrono::duration_cast<std::chrono::milliseconds> (
+    std::chrono::steady_clock::now ().time_since_epoch ()).count ();
+}
+
+// A missed VFO A, VFO B or split confirmation for the current request. While
+// receiving it is retried; it is fatal when the miss matters for transmitting
+// (fatal_now: about to transmit, fatal_while_keyed: already transmitting),
+// after a lost connection or a transceiver error, and after repeated misses
+// for the same target. A new target, or a miss long after the last one, starts
+// a new count; a confirmation (including a late readback, or a request that
+// is established because the radio is already there), turning split off, a
+// fatal miss or a reconnect resets it.
+bool TCITransceiver::miss_is_fatal (int& count, QString& target, qint64& time,
+                                    QString const& current, bool fatal_now,
+                                    bool fatal_while_keyed)
+{
+  auto const now = monotonic_ms ();
+  if (target != current || now - time > miss_memory_ms)
+    {
+      target = current;
+      count = 0;
+    }
+  time = now;
+  if (fatal_now || (fatal_while_keyed && (PTT_ || state ().ptt ()))
+      || !inConnected || !error_.isEmpty () || ++count >= max_unconfirmed)
+    {
+      count = 0;
+      return true;
+    }
+  return false;
+}
+
+bool TCITransceiver::tx_miss_is_fatal (bool no_ignore)
+{
+  return miss_is_fatal (tx_unconfirmed_, tx_miss_target_, tx_miss_time_,
+                        requested_other_frequency_, no_ignore && ptt_request_pending (), true);
+}
+
+// VFO A carries the transmission only when split is off: the radio's split
+// state, or the keying command's while a PTT-on is requested.
+bool TCITransceiver::rx_miss_is_fatal ()
+{
+  bool const transmits_on_vfo_a = ptt_request_pending () ? key_tx_frequency () == 0 : !split_;
+  return miss_is_fatal (rx_unconfirmed_, rx_miss_target_, rx_miss_time_,
+                        requested_rx_frequency_,
+                        transmits_on_vfo_a && ptt_request_pending (), transmits_on_vfo_a);
+}
+
+TCITransceiver::SplitWait TCITransceiver::rig_split ()
+{
+  if (busy_split_ || split_wait_active_) return SplitWait::Reentered;
+  auto const lifecycle = split_lifecycle_;
+  auto const report = split_report_serial_;
+  auto const desired = requested_split_;
+  send_split (desired);
+  sendTextMessage (CmdSplitEnable + SmDP + rx_ + SmTZ);
+  auto const result = wait_for_split (desired, report, lifecycle);
+  if (result == SplitWait::Observed) update_split (split_);
+  return result;
 }
 
 void TCITransceiver::rig_power (bool on)
@@ -1381,10 +1525,93 @@ void TCITransceiver::do_blocksize (qint32 blocksize)
   m_samplesPerFFT = blocksize;
 }
 
+// True during the Tx frequency operation (settle sleep, split wait, VFO B wait
+// and the band-change sleep of a split-off request), during a VFO A wait
+// without split (VFO A carries the transmission, by the radio's split state or
+// by the keying command being simplex), and while a key-down or key-up command
+// waits for its acknowledgement. A PTT-on that arrives in one of them is held
+// until the set that is waiting returns, so the pre-key check runs on an idle
+// rig and a PTT-on that follows a cancelled one is not lost.
+bool TCITransceiver::ptt_on_must_wait (TransceiverState const& keying) const
+{
+  return tx_wait_active_ || split_wait_active_ || busy_PTT_
+    || (busy_rx_frequency_ && (!split_ || keying.tx_frequency () == 0));
+}
+
+// A key-down or key-up command is waiting for its acknowledgement.
+bool TCITransceiver::ptt_acknowledgement_pending () const
+{
+  return busy_PTT_;
+}
+
+// An established operation ends the run of misses for its path, however it
+// was established.
+void TCITransceiver::frequency_established (RigFrequency::Path path)
+{
+  if (path == RigFrequency::Path::Tx) tx_unconfirmed_ = 0;
+  else rx_unconfirmed_ = 0;
+}
+
 void TCITransceiver::do_ptt (bool on)
 {
   TRACE_CAT ("TCITransceiver", on << state ());
   if (use_for_ptt_) {
+    // Keying must not go out with an arrangement other than the one the
+    // keying command asks for: confirm it first, or fail the rig before any
+    // trx is sent. With a Tx frequency that is split on and VFO B at that
+    // frequency; without one it is split off and VFO A at the key Rx
+    // frequency. A split command of the opposite state that is still
+    // outstanding counts as unconfirmed. A PTT-off arriving during a wait
+    // cancels the keying, and the PTT-on request and the arrangement are both
+    // checked again after the waits.
+    auto const split_unverified = [this] (bool want) {
+      return split_ != want || (last_sent_split_ && *last_sent_split_ != want);
+    };
+    auto const vfo_a_unverified = [this] {
+      auto const key_rx = key_rx_frequency ();
+      return vfo_command_frequency (key_rx) && string_to_frequency (rx_frequency_) != key_rx;
+    };
+    auto const unverified = [this, &split_unverified, &vfo_a_unverified] {
+      auto const key_tx = key_tx_frequency ();
+      if (key_tx == 0) return split_unverified (false) || vfo_a_unverified ();
+      return vfo_command_frequency (key_tx)
+        && (split_unverified (true) || string_to_frequency (other_frequency_) != key_tx);
+    };
+    if (on && on != PTT_ && tci_Ready && _power_ && unverified ())
+      {
+        // A state that arrives during a wait can accept a newer target, so
+        // reconcile again, a few times at most.
+        for (int round = 0; round < 3 && unverified (); ++round)
+          {
+            if (!ptt_request_pending ()) return;
+            try {
+              if (key_tx_frequency () != 0)
+                do_tx_frequency (key_tx_frequency (), UNK, true);
+              else
+                {
+                  if (split_unverified (false)) do_tx_frequency (0, UNK, true);
+                  if (ptt_request_pending () && key_tx_frequency () == 0 && vfo_a_unverified ())
+                    do_frequency (key_rx_frequency (), UNK, true);
+                }
+            } catch (error const&) {
+              if (!ptt_request_pending () && inConnected && error_.isEmpty ()) return;
+              throw;
+            }
+          }
+        if (!ptt_request_pending ()) return;
+        if (unverified ())
+          {
+            QString what;
+            if (key_tx_frequency () == 0)
+              what = split_unverified (false) ? tr ("TCI failed to disable split")
+                                              : tr ("TCI failed set rxfreq");
+            else
+              what = split_unverified (true) ? tr ("TCI failed to enable split")
+                                             : tr ("TCI failed set txfreq");
+            CAT_TRACE("TCI keying not confirmed");
+            throw error {what};
+          }
+      }
     if (on != PTT_) {
       if (!inConnected && !error_.isEmpty()) throw error {error_};
       else if (busy_PTT_ || !tci_Ready || !_power_) return;
@@ -1442,28 +1669,42 @@ void TCITransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
       band_change = TciProtocol::frequency_difference_exceeds (
         string_to_frequency (rx_frequency_), f, band_change_threshold_hz);
       const QString cmd = CmdVFO + SmDP + rx_ + SmCM + "0" + SmCM + requested_rx_frequency_ + SmTZ;
-      if(f > 100000 && f< 250000000000) sendTextMessage(cmd);
+      if (vfo_command_frequency (f)) sendTextMessage(cmd);
       QElapsedTimer deadline;
       deadline.start ();
       while (string_to_frequency (rx_frequency_) != f && inConnected
-             && error_.isEmpty () && deadline.elapsed () < 2000)
-        mysleep7 (static_cast<int> (2000 - deadline.elapsed ()));
+             && error_.isEmpty ()) {
+        auto const remaining = rx_confirm_timeout_ms_ - deadline.elapsed ();
+        if (remaining <= 0) break;
+        mysleep7 (static_cast<int> (remaining));
+      }
       band_change2 = string_to_frequency (rx_frequency_) != f;
-      if (!band_change2) update_rx_frequency (f, RigFrequency::Basis::Readback);
-      else {
-        printf("%s TCI failed set rxfreq:%s->%s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),rx_frequency_.toStdString().c_str(),requested_rx_frequency_.toStdString().c_str());
-        error_ = tr ("TCI failed set rxfreq");
-        CAT_TRACE("TCI failed set rxfreq.  Rx freq is:");
-        CAT_TRACE(rx_frequency_);
-        CAT_TRACE("TCI failed set rxfreq.  Requested Rx freq is:");
-        CAT_TRACE(requested_rx_frequency_);
-        printf("rx_frequency is %s and requested_rx_frequency is %s\n",rx_frequency_.toStdString().c_str(),requested_rx_frequency_.toStdString().c_str());
-        tci_Ready = false;
+      if (!band_change2) {
+        rx_unconfirmed_ = 0;
+        update_rx_frequency (f, RigFrequency::Basis::Readback);
+      } else {
         busy_rx_frequency_ = false;
-        throw error {tr ("TCI failed set rxfreq")};
+        // The radio may not follow VFO A while it is being tuned.
+        if (rx_miss_is_fatal ())
+          {
+            printf("%s TCI failed set rxfreq:%s->%s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),rx_frequency_.toStdString().c_str(),requested_rx_frequency_.toStdString().c_str());
+            error_ = tr ("TCI failed set rxfreq");
+            CAT_TRACE("TCI failed set rxfreq.  Rx freq is:");
+            CAT_TRACE(rx_frequency_);
+            CAT_TRACE("TCI failed set rxfreq.  Requested Rx freq is:");
+            CAT_TRACE(requested_rx_frequency_);
+            printf("rx_frequency is %s and requested_rx_frequency is %s\n",rx_frequency_.toStdString().c_str(),requested_rx_frequency_.toStdString().c_str());
+            tci_Ready = false;
+            throw error {tr ("TCI failed set rxfreq")};
+          }
+        defer_frequency (RigFrequency::Path::Rx);
+        return;
       }
       busy_rx_frequency_ = false;
-    } else update_rx_frequency (string_to_frequency (rx_frequency_), RigFrequency::Basis::Readback);
+    } else {
+      rx_unconfirmed_ = 0;
+      update_rx_frequency (string_to_frequency (rx_frequency_), RigFrequency::Basis::Readback);
+    }
 
     if (m != UNK && !requested_mode_.isEmpty() && requested_mode_ != mode_ && !busy_mode_) {
       busy_mode_ = true;
@@ -1489,7 +1730,13 @@ void TCITransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore)
       CAT_TRACE("TCI do_txfrequency critical no_ignore set tx vfo will be missed\n");
     printf("%s TCI do_txfrequency critical no_ignore set tx vfo will be missed\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str());
   }
-  if (busy_other_frequency_ || busy_split_) { defer_frequency (RigFrequency::Path::Tx); return; }
+  // A request arriving inside the Tx VFO wait or the sleeps before it (a Halt Tx
+  // carrying the deferred target) must not enter them again. This covers all of
+  // do_tx_frequency, including the band-change sleep. A flag, because
+  // QEventLoop::isRunning () is false between quit () and the return of exec ().
+  if (busy_other_frequency_ || busy_split_ || tx_wait_active_)
+    { defer_frequency (RigFrequency::Path::Tx); return; }
+  QScopedValueRollback<bool> tx_wait {tx_wait_active_, true};
   requested_other_frequency_ = f_string;
   if (mode != UNK) requested_mode_ = map_mode (mode);
   if (tx) {
@@ -1504,29 +1751,67 @@ void TCITransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore)
       } else {
         if (tci_timer2_->isActive()) mysleep2(0);
       }
-      if (requested_split_ != split_) rig_split();
+      // A radio that clears split itself on a band change can take longer than
+      // one wait to accept it again.
+      auto const defer_split = [&] {
+        if (tx_miss_is_fatal (no_ignore))
+          {
+            CAT_TRACE("TCI failed to enable split");
+            throw error {tr ("TCI failed to enable split")};
+          }
+        defer_frequency (RigFrequency::Path::Tx);
+      };
+      if (split_preparation_required ()) {
+        auto const session = split_session_;
+        auto const result = rig_split ();
+        if (session != split_session_) return;
+        if (result == SplitWait::Aborted) {
+          if (!error_.isEmpty ()) throw error {error_};
+          if (tci_Ready && !inConnected) throw error {tr ("TCI connection closed")};
+          return;
+        }
+        if (result == SplitWait::Reentered || result == SplitWait::PoweredOff) {
+          defer_frequency (RigFrequency::Path::Tx);
+          return;
+        }
+        if (result == SplitWait::Timeout) {defer_split (); return;}
+      }
       else update_split (split_);
       if (!split_) throw error {tr ("TCI failed to enable split")};
       if (other_frequency_ != requested_other_frequency_) {
         busy_other_frequency_ = true;
         printf("%s TCI VFO1 command sent\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str());
         const QString cmd = CmdVFO + SmDP + rx_ + SmCM + "1" + SmCM + requested_other_frequency_ + SmTZ;
-        if(tx > 100000 && tx < 250000000000) sendTextMessage(cmd);
+        if (vfo_command_frequency (tx)) sendTextMessage(cmd);
         QElapsedTimer deadline;
         deadline.start ();
         while (string_to_frequency (other_frequency_) != tx && inConnected
-               && error_.isEmpty () && deadline.elapsed () < 1000)
-          mysleep2 (static_cast<int> (1000 - deadline.elapsed ()));
+               && error_.isEmpty ()) {
+          auto const remaining = tx_confirm_timeout_ms_ - deadline.elapsed ();
+          if (remaining <= 0) break;
+          mysleep2 (static_cast<int> (remaining));
+        }
         other_band_change = string_to_frequency (other_frequency_) != tx;
-        if (!other_band_change) update_other_frequency (tx, RigFrequency::Basis::Readback);
-        else {
-          printf("%s TCI failed set txfreq:%s->%s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),other_frequency_.toStdString().c_str(),requested_other_frequency_.toStdString().c_str());
-          CAT_TRACE("TCI failed set txfreq");
+        if (!other_band_change) {
+          tx_unconfirmed_ = 0;
+          update_other_frequency (tx, RigFrequency::Basis::Readback);
+        } else {
           busy_other_frequency_ = false;
-          throw error {tr ("TCI failed set txfreq")};
+          // The radio may not follow VFO B while its VFO A is being tuned.
+          if (tx_miss_is_fatal (no_ignore))
+            {
+              printf("%s TCI failed set txfreq:%s->%s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),other_frequency_.toStdString().c_str(),requested_other_frequency_.toStdString().c_str());
+              CAT_TRACE("TCI failed set txfreq");
+              throw error {tr ("TCI failed set txfreq")};
+            }
+          defer_frequency (RigFrequency::Path::Tx);
+          return;
         }
         busy_other_frequency_ = false;
-      } else update_other_frequency (string_to_frequency (other_frequency_), RigFrequency::Basis::Readback);
+      } else {
+        tx_unconfirmed_ = 0;
+        update_other_frequency (string_to_frequency (other_frequency_), RigFrequency::Basis::Readback);
+      }
 
     } else {
       defer_frequency (RigFrequency::Path::Tx);
@@ -1535,13 +1820,28 @@ void TCITransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore)
   else {
     requested_split_ = false;
     requested_other_frequency_ = "";
+    tx_unconfirmed_ = 0;
     if (tci_Ready && _power_) {
       if (band_change) {
         mysleep2(2000);
         if (!HPSDR) mysleep2(200);
       }
       if (tci_timer2_->isActive()) mysleep2(0);
-      if (requested_split_ != split_) rig_split();
+      if (split_preparation_required ()) {
+        auto const session = split_session_;
+        auto const result = rig_split ();
+        if (session != split_session_) return;
+        if (result == SplitWait::Aborted) {
+          if (!error_.isEmpty ()) throw error {error_};
+          if (tci_Ready && !inConnected) throw error {tr ("TCI connection closed")};
+          return;
+        }
+        if (result == SplitWait::Reentered || result == SplitWait::PoweredOff) {
+          defer_frequency (RigFrequency::Path::Tx);
+          return;
+        }
+        if (result == SplitWait::Timeout) throw error {tr ("TCI failed to disable split")};
+      }
       else update_split (split_);
       if (split_) throw error {tr ("TCI failed to disable split")};
       update_other_frequency (tx);
@@ -1572,6 +1872,7 @@ void TCITransceiver::do_mode (MODE m)
 
 void TCITransceiver::do_poll ()
 {
+  Q_ASSERT (QThread::currentThread () == thread ());
   if (!error_.isEmpty()) {tci_Ready = false; throw error {error_};}
   else if (!tci_Ready) throw error {tr ("TCI could not be opened")};
   update_split(split_);
@@ -1712,13 +2013,6 @@ void TCITransceiver::mysleep4 (int ms)
   if (ms) tci_timer4_->start(ms);
   wait_exec (tci_loop4_);
   if (tci_timer4_->isActive()) tci_timer4_->stop();
-}
-void TCITransceiver::mysleep5 (int ms)
-{
-  if((tci_loop5_ && (tci_loop5_->isRunning())) || (tci_timer5_ && tci_timer5_->isActive())) return;
-  if (ms) tci_timer5_->start(ms);
-  wait_exec (tci_loop5_);
-  if (tci_timer5_->isActive()) tci_timer5_->stop();
 }
 void TCITransceiver::mysleep6 (int ms)
 {

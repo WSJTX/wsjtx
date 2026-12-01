@@ -73,6 +73,41 @@ int encode(
   return 0;
 }
 
+/* A one bit contributes 32 consecutive two-bit outputs. The low pair is due
+ * now; shifting by two advances the response by one trellis step. */
+static inline uint64_t encoder_impulse(void)
+{
+  uint64_t impulse = 0;
+  for (unsigned int tap = 0; tap < 32; ++tap) {
+    unsigned int pair = (((POLY1 >> tap) & 1U) << 1) | ((POLY2 >> tap) & 1U);
+    impulse |= (uint64_t)pair << (2 * tap);
+  }
+  return impulse;
+}
+
+/* Both generators have an odd low tap, so the one branch emits the
+ * complement of the zero branch. Ties favor the one branch in either order. */
+static inline void rank_complementary_metrics(struct fano_node *node, unsigned int pair)
+{
+  unsigned int other = pair ^ 3U;
+  int a = node->metrics[pair];
+  int b = node->metrics[other];
+  node->prefer_one |= ((a <= b) << pair) | ((b <= a) << other);
+  node->metrics[pair] = a > b ? a : b;
+  node->metrics[other] = a > b ? b : a;
+}
+
+static inline void select_best_branch(struct fano_node *node, unsigned int zero_pair,
+                                      uint64_t impulse)
+{
+  unsigned int bit = (node->prefer_one >> zero_pair) & 1U;
+  unsigned int pair = zero_pair < 2 ? zero_pair : (zero_pair ^ 3U);
+  node->encstate |= bit;
+  node->response ^= bit ? impulse : 0;
+  node->tm[0] = node->metrics[pair];
+  node->tm[1] = node->metrics[pair ^ 3U];
+}
+
 /* Decode packet with the Fano algorithm.
  * Return 0 on success, -1 on timeout
  */
@@ -91,14 +126,13 @@ int fano_with_workspace(
   struct fano_node *lastnode;	   // Last node
   struct fano_node *tail;		   // First node of tail
   int t;			   // Threshold
-  int  m0,m1;
+  const uint64_t impulse = encoder_impulse();
   int ngamma;
-  unsigned int lsym;
   unsigned int i;
 
   lastnode = &nodes[nbits-1];
   tail = &nodes[nbits-31];
-  *maxnp = 0;
+  struct fano_node *highest = nodes;
 
 /* Compute all possible branch metrics for each symbol pair
  * This is the only place we actually look at the raw input symbols
@@ -108,81 +142,48 @@ int fano_with_workspace(
     np->metrics[1] = mettab[0][symbols[0]] + mettab[1][symbols[1]];
     np->metrics[2] = mettab[1][symbols[0]] + mettab[0][symbols[1]];
     np->metrics[3] = mettab[1][symbols[0]] + mettab[1][symbols[1]];
+    if (np < tail || np == nodes) {
+      np->prefer_one = 0;
+      rank_complementary_metrics(np, 0);
+      rank_complementary_metrics(np, 1);
+    }
     symbols += 2;
   }
   np = nodes;
   np->encstate = 0;
 
-// Compute and sort branch metrics from root node */
-  ENCODE(lsym,np->encstate);	// 0-branch (LSB is 0)
-  m0 = np->metrics[lsym];
-
-/* Now do the 1-branch. To save another ENCODE call here and
- * inside the loop, we assume that both polynomials are odd,
- * providing complementary pairs of branch symbols.
-
- * This code should be modified if a systematic code were used.
- */
-
-  m1 = np->metrics[3^lsym];
-  if(m0 > m1) {
-    np->tm[0] = m0;                             // 0-branch has better metric
-    np->tm[1] = m1;
-  } else {
-    np->tm[0] = m1;                             // 1-branch is better
-    np->tm[1] = m0;
-    np->encstate++;	                        // Set low bit
-  }
+  np->response = 0;
+  select_best_branch(np, 0, impulse);
   np->i = 0;	                                // Start with best branch
   maxcycles *= nbits;
   np->gamma = t = 0;
 
   // Start the Fano decoder
   for(i=1;i <= maxcycles;i++) {
-    if((int)(np-nodes) > (int)*maxnp) *maxnp=(int)(np-nodes);
+    if (np > highest) highest = np;
 #ifdef	debug
     printf("k=%ld, g=%ld, t=%d, m[%d]=%d, maxnp=%d, encstate=%lx\n",
-	   np-nodes,np->gamma,t,np->i,np->tm[np->i],*maxnp,np->encstate);
+	   np-nodes,np->gamma,t,np->i,np->tm[np->i],(unsigned int)(highest - nodes),(unsigned long)np->encstate);
 #endif
 // Look forward */
     ngamma = np->gamma + np->tm[np->i];
     if(ngamma >= t) {
-      if(np->gamma < t + delta) {               // Node is acceptable
-	/* First time we've visited this node;
-	 * Tighten threshold.
-	 *
-	 * This loop could be replaced with
-	 *   t += delta * ((ngamma - t)/delta);
-	 * but the multiply and divide are slower.
-	 */
-	while(ngamma >= t + delta) t += delta;
+      if (np->gamma < t + delta && ngamma >= t + delta) {
+        t += delta;
+        while (ngamma >= t + delta) t += delta;
       }
       np[1].gamma = ngamma;                     // Move forward
       np[1].encstate = np->encstate << 1;
+      np[1].response = np->response >> 2;
       if( ++np == (lastnode+1) ) {
 	break;	                                // Done!
       }
 
-      /* Compute and sort metrics, starting with the 
-       * zero branch
-       */
-      ENCODE(lsym,np->encstate);
-      if(np >= tail) {
-	/* The tail must be all zeroes, so don't 
-	 * bother computing the 1-branches here.
-	 */
-	np->tm[0] = np->metrics[lsym];
+      unsigned int zero_pair = np->response & 3U;
+      if (np >= tail) {
+        np->tm[0] = np->metrics[zero_pair];
       } else {
-	m0 = np->metrics[lsym];
-	m1 = np->metrics[3^lsym];
-	if(m0 > m1) {
-	  np->tm[0] = m0;                       // 0-branch is better
-	  np->tm[1] = m1;
-	} else {
-	  np->tm[0] = m1;                       // 1-branch is better
-	  np->tm[1] = m0;
-	  np->encstate++;	                // Set low bit
-	}
+        select_best_branch(np, zero_pair, impulse);
       }
       np->i = 0;	                        // Start with best branch
       continue;
@@ -198,6 +199,7 @@ int fano_with_workspace(
 	if(np->i != 0) {
 	  np->i = 0;
 	  np->encstate ^= 1;
+	  np->response ^= impulse;
 	}
 	break;
       }
@@ -205,10 +207,12 @@ int fano_with_workspace(
       if(--np < tail && np->i != 1) {
 	np->i++;                          // Search next best branch
 	np->encstate ^= 1;
+	np->response ^= impulse;
 	break;
       }                                   // else keep looking back
     }
   }
+  *maxnp = (unsigned int)(highest - nodes);
   *metric =  np->gamma;	                  // Return the final path metric  
 
   // Copy decoded data to user's buffer

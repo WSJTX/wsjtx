@@ -11,12 +11,18 @@
 #include <QFrame>
 #include <QSize>
 #include <QImage>
+#include <QPalette>
+
+#include <deque>
+#include <optional>
 #include <QVector>
 #include <QColor>
 #include <QToolTip>
 
 #include "WaterfallScale.hpp"
 #include "JttySpectrum.hpp"
+#include "WaterfallCalls.hpp"
+#include "Theme.hpp"
 
 #define VERT_DIVS 7	//specify grid screen divisions
 
@@ -99,15 +105,32 @@ public:
   void setDiskUTC(int nutc);
   void restartTotalPower();
   bool scaleOK () const {return m_bScaleOK;}
-  void setDarkStyle(bool b);
+  void setPlotAppearance (Theme::Id, std::optional<QPalette> systemContrast = {});
   void setJttyRow (JttyWaterfallRow const& row) { m_pendingJttyRow = row; }
   void setJttySpectrum (std::array<float, JttySpectrumFrame::BinCount> const& cumulative,
                         std::array<float, JttySpectrumFrame::BinCount> const& linearAverage);
+
+  // The callsign strip: always in JTTY, in FT8 and FT4 when the Wide Graph's
+  // "Calls" box is ticked.
+  static constexpr int callStripHeight = 32;
+  void setCallsEnabled (bool enabled);                // the FT8/FT4 strip on or off
+  void setCallLabels (QVector<WaterfallCalls::Label> const& labels);
+  QStringList shownCallLabels () const;               // placed, in priority order
+  QRect callLabelRect (QString const& call) const;    // in widget coordinates
+  bool isOnCallLabel (QPoint const& pos) const;       // on a label's dark box
+  int  waterfallTop () const;                         // y of the first waterfall row
+  // y of the top of the label rows: on the lower edge of the waterfall, just
+  // above the spectrum (or above the controls when the spectrum is 0 %). The
+  // waterfall keeps its place; only a label's own box covers it.
+  int  callStripTop () const;
 
 signals:
   void freezeDecode1(int n);
   void setFreq1(int rxFreq, int txFreq);
   void jttyDecodeAgainAtSample (quint64 reception, qint64 endSample);
+  void callClicked (QString const& call, int frequency);   // a click on a call label
+  // A double-click on a call label (FT8, FT4): the decoded line behind it
+  void callDoubleClicked (QString const& line, Qt::KeyboardModifiers modifiers);
 
 protected:
   //re-implemented widget event handlers
@@ -122,7 +145,29 @@ private:
   int XfromFreq(float f);
   float FreqfromX(int x);
   void drawSavedWaterfall();
+  double waterfallGain () const;
+  QColor plotForeground (QColor const& legacy) const;
+  QColor plotBackground (QColor const& legacy) const;
+  bool nightPlot () const {return m_plotTheme == Theme::Id::NightRed;}
+  bool colorblindPlot () const {return m_plotTheme == Theme::Id::ColorblindSafe && !m_systemContrast;}
+  bool monochromePlot () const {return nightPlot () || m_systemContrast.has_value ();}
+  void drawWaterfallRow (QPainter&, float const *, int row, int visible);
+  void drawWaterfallLabel (QPainter&, int row, QString const&);
   void drawJttyLabels (QPainter& painter, bool newestOnly);
+  bool hasCallStrip () const
+  {
+    return m_mode == "JTTY" || ((m_mode == "FT8" || m_mode == "FT4") && m_callsEnabled);
+  }
+  bool m_callsEnabled {false};
+  struct PlacedCall {
+    WaterfallCalls::Label label;
+    QRect rect;                 // widget coordinates
+  };
+  static QFont callLabelFont ();
+  QVector<PlacedCall> layoutCallLabels () const;
+  static QRect callLabelBox (QRect const& textRect);
+  void drawCallStrip (QPainter& painter);
+  QVector<WaterfallCalls::Label> m_callLabels;
 
   QAction * m_set_freq_action;
 
@@ -144,7 +189,9 @@ private:
   bool    m_freq=false;
   float   m_pdB=0.0;
   float   m_vpixperdiv;
-  bool	  m_useDarkStyle=false;
+  Theme::Id m_plotTheme = Theme::Id::Light;
+  std::optional<QPalette> m_systemContrast;
+  QVector<QColor> m_appearanceColors;
 
   qint32  m_plotZero;
   qint32  m_plotGain;
@@ -173,11 +220,12 @@ private:
   QVector<float> m_swideDisplay;
   QVector<float> m_savgDisplay;
   QVector<float> m_replotRow;
-  struct JttyRowHistory {
+  struct WaterfallRow {
     JttyWaterfallRow audio;
     bool timestamp = false;
+    QString intervalLabel;
   };
-  QVector<JttyRowHistory> m_jttyRows;
+  std::deque<WaterfallRow> m_waterfallRows;
   JttyWaterfallRow m_pendingJttyRow;
   std::array<float, JttySpectrumFrame::BinCount> m_jttyCumulative {};
   std::array<float, JttySpectrumFrame::BinCount> m_jttyLinearAverage {};
@@ -213,7 +261,7 @@ private:
   qint32  m_tol;
   qint32  m_lastMouseX;
   qint32  m_lastPaintedX;
-  qint32  m_j;
+  qint32  m_j = 0;
   char    m_sutc[6];
 
   WaterfallScale m_scale;
