@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 
 namespace WaterfallCalls
 {
@@ -106,9 +107,11 @@ namespace WaterfallCalls
     bool valid () const {return !call.isEmpty ();}
   };
 
-  // Only two forms are labelled, not every message that names a call:
+  // Only these forms are labelled, not every message that names a call:
   //   "CQ [DX] CALL ..."  the first call after CQ
   //   "CALL: text"        the call in front of the colon
+  //   "... DE CALL ..."   the call after DE (the sender)
+  //   "CALL1 CALL2 ..."   CALL2 (the sender), as in FT8, when there is no DE
   // A call counts only once a word follows it or the message has stopped
   // growing, so a call cut off by the end of the text so far is never shown.
   inline JttyCall jttyCall (QString const& message, bool growing, QString const& myCall)
@@ -139,6 +142,36 @@ namespace WaterfallCalls
           if (sameStation (stripBrackets (words[i]), mine)) {
             result.kind = Kind::Me;
             break;
+          }
+        }
+      } else {
+        // "... DE CALL": the sender; to us if our call comes before DE
+        bool de = false;
+        for (int i = 0; i + 1 < words.size (); ++i) {
+          if (words[i] != QLatin1String ("DE")) continue;
+          auto const w = stripBrackets (words[i + 1]);
+          // "DE JOE" signs off with a name: not this form, so keep looking and
+          // let a line that opens with two calls still be read as one.
+          if (!isCallsign (w)) continue;
+          de = true;
+          if (i + 2 < words.size () || !growing) {
+            result.call = w;
+            for (int j = 0; j < i && !mine.isEmpty (); ++j) {
+              if (sameStation (stripBrackets (words[j]), mine)) {
+                result.kind = Kind::Me;
+                break;
+              }
+            }
+          }
+          break;
+        }
+        // "CALL1 CALL2 ...": to CALL1 from CALL2
+        if (!de && words.size () >= 2) {
+          auto const to = stripBrackets (words[0]);
+          auto const from = stripBrackets (words[1]);
+          if (isCallsign (to) && isCallsign (from) && (words.size () > 2 || !growing)) {
+            result.call = from;
+            if (!mine.isEmpty () && sameStation (to, mine)) result.kind = Kind::Me;
           }
         }
       }
@@ -172,10 +205,20 @@ namespace WaterfallCalls
   }
 
   // The labels now on show. Kept per message id: a message that grows
-  // replaces its own label, and a label is gone holdMs after its last update.
+  // replaces its own label, and a live label is gone holdMs after its last
+  // update. A WAV file decodes faster than real time, so its labels stay until
+  // the next file, or until live decodes start.
   class Board
   {
   public:
+    // Switching between live and file decodes drops the other's labels.
+    void setFromFile (bool fromFile)
+    {
+      if (fromFile != fromFile_) entries_.clear ();
+      fromFile_ = fromFile;
+    }
+    bool fromFile () const {return fromFile_;}
+
     // Returns true if what is shown may have changed.
     bool update (qint64 id, QString const& message, float freq, bool growing,
                  QString const& myCall, qint64 nowMs, float width = jttySignalWidth)
@@ -191,7 +234,7 @@ namespace WaterfallCalls
       label.heardMs = nowMs;
       auto const old = entries_.constFind (id);
       label.firstMs = old != entries_.constEnd () ? old->firstMs : nowMs;
-      label.untilMs = nowMs + holdMs;
+      label.untilMs = fromFile_ ? std::numeric_limits<qint64>::max () : nowMs + holdMs;
       entries_[id] = label;
       return true;
     }
@@ -270,6 +313,7 @@ namespace WaterfallCalls
   private:
     QHash<qint64, Label> entries_;      // JTTY: by message id
     QHash<QString, Label> byCall_;      // FT8: by call
+    bool fromFile_ {};                  // JTTY: labels from a WAV file do not expire
   };
 
   struct Placed

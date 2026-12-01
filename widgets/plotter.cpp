@@ -553,7 +553,7 @@ void CPlotter::drawJttyLabels (QPainter& painter, bool newestOnly)
     auto const& saved = m_waterfallRows[row];
     if (!saved.audio.reception || (!saved.timestamp && !saved.audio.gap)) continue;
     QString label = QDateTime::fromMSecsSinceEpoch (saved.audio.utcEndMs, Qt::UTC).toString ("hh:mm:ss");
-    if (saved.audio.gap) label += "  " + tr ("Input interrupted");
+    if (saved.audio.gap && !saved.audio.endOfFile) label += "  " + tr ("Input interrupted");
     drawWaterfallLabel (painter, row, label);
   }
 }

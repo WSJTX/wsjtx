@@ -309,13 +309,14 @@ void WideGraph::drawJttyAverage ()
   m_jttySpectrumSum.fill (0);
 }
 
-void WideGraph::jttyReceptionEnded ()
+void WideGraph::jttyReceptionEnded (bool endOfFile)
 {
   drawJttyAverage ();
   if (m_jttyLastRow.reception) {
     auto gap = m_jttyLastRow;
     gap.beginSample = gap.endSample;
     gap.gap = true;
+    gap.endOfFile = endOfFile;
     std::fill (std::begin (m_swide), std::end (m_swide), 1.0e30f);
     ui->widePlot->setJttyRow (gap);
     ui->widePlot->draw (m_swide, true, false);
@@ -406,9 +407,10 @@ void WideGraph::setTxFreq(int n)                                   //setTxFreq
 }
 
 void WideGraph::jttyCallUpdate (qint64 messageId, QString const& text, float frequency,
-                                bool growing, QString const& myCall)
+                                bool growing, QString const& myCall, bool fromFile)
 {
   if (m_mode != "JTTY") return;
+  setJttyCallsFromFile (fromFile);
   if (m_calls.update (messageId, text, frequency, growing, myCall,
                           QDateTime::currentMSecsSinceEpoch ())) {
     refreshCalls ();
@@ -433,6 +435,13 @@ void WideGraph::clearCalls ()
 {
   m_calls.clear ();
   ui->widePlot->setCallLabels ({});
+}
+
+void WideGraph::setJttyCallsFromFile (bool fromFile)
+{
+  if (fromFile == m_calls.fromFile ()) return;
+  m_calls.setFromFile (fromFile);
+  refreshCalls ();
 }
 
 void WideGraph::refreshCalls ()

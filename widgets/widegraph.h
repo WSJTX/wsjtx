@@ -32,10 +32,10 @@ public:
 
   void   dataSink2(float s[], float df3, int ihsym, int ndiskdata, float pdB);
   void   jttyDataSink (JttySpectrumFrame const& frame);
-  void   jttyReceptionEnded ();
-  // Callsign labels on the waterfall (JTTY): fed with every live decode update.
+  void   jttyReceptionEnded (bool endOfFile = false);
+  // Callsign labels on the waterfall (JTTY): fed with live and WAV decode updates.
   void   jttyCallUpdate (qint64 messageId, QString const& text, float frequency,
-                         bool growing, QString const& myCall);
+                         bool growing, QString const& myCall, bool fromFile = false);
   // FT8, FT4: the fields of one decoded message (see parseDecodedMessage), its
   // frequency (lowest tone), the length of the transmit period and the whole
   // decoded line (what a double-click on the label acts on).
@@ -43,6 +43,8 @@ public:
                      float frequency, double periodSeconds, QString const& myCall,
                      QString const& line);
   void   clearCalls ();
+  // JTTY: a WAV file's labels stay until the next file or until live decodes.
+  void   setJttyCallsFromFile (bool fromFile);
   void   setRxFreq(int n);
   int    rxFreq();
   int    nStartFreq();

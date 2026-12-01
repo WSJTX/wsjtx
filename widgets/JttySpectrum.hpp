@@ -12,6 +12,7 @@ struct JttyWaterfallRow
   qint64 endSample = 0;
   qint64 utcEndMs = 0;
   bool gap = false;
+  bool endOfFile = false;     // a gap that marks the end of a WAV file, not lost input
 
   bool hasAudio () const { return reception != 0 && !gap && endSample > beginSample; }
 };
