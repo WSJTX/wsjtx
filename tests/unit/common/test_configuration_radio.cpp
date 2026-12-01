@@ -1462,7 +1462,9 @@ private:
         [this] (QString const&) {++failures;});
     }
 
-    void answer (Transceiver::TransceiverState const& command,
+    // Take command by value: handle_frequency_result can synchronously emit
+    // set_transceiver and append to commands, invalidating references into it.
+    void answer (Transceiver::TransceiverState command,
                  RigFrequency::Outcome outcome = RigFrequency::Outcome::Established)
     {
       bool const established = outcome == RigFrequency::Outcome::Established;
