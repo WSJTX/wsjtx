@@ -82,8 +82,9 @@ signals:
   void setXIT2(int n);
   void setFreq3(int rxFreq, int txFreq);
   void jttyDecodeAgainAtSample (quint64 reception, qint64 endSample);
-  // A click on a callsign label (JTTY, FT8): the call, its frequency, and
-  // whether the "Tx on call" box asks for the Tx frequency to follow.
+  // A click on a callsign label: the call, its frequency, and whether the
+  // "Tx on call" box asks for the Tx frequency to follow. Only JTTY acts on the
+  // call and on setTx; in FT8 and FT4 the plotter has already moved Rx.
   void callClicked (QString const& call, int frequency, bool setTx);
   // A double-click on a call label (FT8, FT4): the decoded line to start a QSO from.
   void callDoubleClicked (QString const& line, Qt::KeyboardModifiers modifiers);
@@ -109,7 +110,6 @@ private slots:
   void on_cbControls_toggled(bool b);
   void on_cbBars_toggled(bool b);
   void on_cbFreq_toggled(bool b);
-  void on_cbCallTx_toggled(bool b);
   void on_cbCalls_toggled(bool b);
   void on_adjust_palette_push_button_clicked (bool);
   void on_gainSlider_valueChanged(int value);

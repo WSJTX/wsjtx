@@ -7780,14 +7780,6 @@ void MainWindow::readFromStdout()                             //readFromStdout
       if (!ruleContext) ruleContext = decodeRuleContext (decodedtext, &decodeContext, &classification);
       return &*ruleContext;
     };
-    if (!decodeContext.diskData && (decodeContext.mode == "FT8" || decodeContext.mode == "FT4")
-        && m_mode == decodeContext.mode && decodeContext.specOp != SpecOp::FOX) {
-      // callsign labels on the Wide Graph: live decodes of the sending station
-      auto const& fields = decodedtext0.fields ();
-      m_wideGraph->callUpdate (fields.destination, fields.sender, fields.cq,
-                               decodedtext0.frequencyOffset (), decodeContext.trPeriod,
-                               decodeContext.myCall, decodedtext0.string ());
-    }
     Q_EMIT decodedMessageProcessed (decodedtext.message ().simplified ());
 
     if (m_mode=="Q65" && m_specOp==SpecOp::Q65_PILEUP) {
@@ -7903,6 +7895,18 @@ void MainWindow::readFromStdout()                             //readFromStdout
           QString distance = calculateDistanceAndBearing(decodedtext);
           displayed = displayDecodedTextLine(decodedtext1, line_read, distance, haveFSpread, fSpread, bDisplayPoints, classification);
           if(m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
+        }
+        // Callsign labels on the Wide Graph: only a live decode that Band Activity
+        // shows, so a station hidden or ignored there (worked today, ignore list,
+        // territory, keywords, CQ only, ...) gets no label and cannot be called
+        // from one.
+        if (displayed && !decodeContext.diskData
+            && (decodeContext.mode == "FT8" || decodeContext.mode == "FT4")
+            && m_mode == decodeContext.mode && decodeContext.specOp != SpecOp::FOX) {
+          auto const& fields = decodedtext0.fields ();
+          m_wideGraph->callUpdate (fields.destination, fields.sender, fields.cq,
+                                   decodedtext0.frequencyOffset (), decodeContext.trPeriod,
+                                   decodeContext.myCall, decodedtext0.string ());
         }
         if (displayed || (m_config.alert_Enabled() && !m_muted))
           applyHighlighting(decodedtext, displayed ? ui->decodedTextBrowser : nullptr, true, play_Wanted, play_DXcall,

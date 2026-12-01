@@ -1196,7 +1196,7 @@ void CPlotter::mouseReleaseEvent (QMouseEvent * event)
     if(!shift and m_mode=="FST4W") return;
     int newFreq = int(FreqfromX(x)+0.5);
     // A click on a call label = that signal. Keep this block above the read
-    // of m_txFreq below: jttyCallClicked's slot in MainWindow sets the Tx
+    // of m_txFreq below: callClicked's slot in MainWindow sets the Tx
     // frequency (Tx on call) before oldTxFreq is read, and that is the only
     // reason setFreq1 (newFreq, oldTxFreq) does not put the old Tx frequency back.
     if (hasCallStrip ()) {
@@ -1237,7 +1237,7 @@ void CPlotter::mouseDoubleClickEvent (QMouseEvent * event)
   // as a double-click on its decode line does; the waterfall is not involved
   if (leftbutton && hasCallStrip () && m_mode != "JTTY") {
     for (auto const& p : layoutCallLabels ()) {
-      if (p.rect.adjusted (-2, 0, 2, 0).contains (event->pos ())) {
+      if (callLabelBox (p.rect).contains (event->pos ())) {
         if (!p.label.line.isEmpty ()) emit callDoubleClicked (p.label.line, event->modifiers ());
         return;
       }

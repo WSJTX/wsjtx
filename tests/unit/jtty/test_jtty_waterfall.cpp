@@ -330,6 +330,20 @@ private slots:
       QCOMPARE (line.size (), 1);
       QCOMPARE (decode.size (), 1);
       QCOMPARE (decode[0][0].toInt (), 2);
+      // the double-click box is the click box: 3 px beside the text still counts
+      // as the label, 5 px beside it is the waterfall's "decode here"
+      QMouseEvent edge {QEvent::MouseButtonDblClick,
+                        QPointF (rect.left () - 3.0, rect.center ().y ()),
+                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+      plotter.mouseDoubleClickEvent (&edge);
+      QCOMPARE (line.size (), 2);
+      QCOMPARE (decode.size (), 1);
+      QMouseEvent outside {QEvent::MouseButtonDblClick,
+                           QPointF (rect.left () - 5.0, rect.center ().y ()),
+                           Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+      plotter.mouseDoubleClickEvent (&outside);
+      QCOMPARE (line.size (), 2);
+      QCOMPARE (decode.size (), 2);
     }
   }
 

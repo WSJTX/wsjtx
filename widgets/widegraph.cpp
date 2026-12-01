@@ -448,6 +448,7 @@ void WideGraph::setMode(QString mode)                              //setMode
   if (mode != m_mode) clearCalls ();        // labels belong to one mode
   m_mode=mode;
   ui->cbCallTx->setVisible(m_mode == "JTTY");    // only used by the JTTY call labels
+  ui->cbCalls->setVisible (callsMode ());        // JTTY always has its labels
   ui->labTime->setVisible(!m_mode.startsWith("FST4"));
   ui->timestampComboBox->setVisible(!m_mode.startsWith("FST4"));
   ui->widePlot->setMode(mode);
@@ -583,10 +584,6 @@ void WideGraph::on_cbBars_toggled(bool b)
   ui->widePlot->setBars(m_bars);
 }
 
-void WideGraph::on_cbCallTx_toggled(bool)
-{
-  // read when a call label is clicked; saved with the other settings
-}
 
 void WideGraph::on_cbCalls_toggled(bool b)
 {
