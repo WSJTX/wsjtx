@@ -10,6 +10,10 @@ private Q_SLOTS:
   void identityMatchesEquivalentContext ();
   void sequenceStartIsAttributionOnly ();
   void receiveRolloverPreservesPendingSnapshot ();
+  void audioCompletionSurvivesReceiverRollover ();
+  void invalidAudioCannotRetainCompletion ();
+  void retainedReceptionPreservesSourceAndRequestedControls ();
+  void unidentifiedRetainedReceptionCannotBecomeLive ();
   void identityChangeMakesContextObsolete_data ();
   void identityChangeMakesContextObsolete ();
   void ft8PendingIdentityChangeMakesSnapshotObsolete_data ();
@@ -70,6 +74,82 @@ void TestDecodeOperatingContext::receiveRolloverPreservesPendingSnapshot ()
   current.sequenceStart = current.sequenceStart.addSecs (15);
 
   QVERIFY (captured.hasSameFt8PendingIdentity (current));
+}
+
+void TestDecodeOperatingContext::audioCompletionSurvivesReceiverRollover ()
+{
+  auto current = context ();
+  current.mode = "FST4";
+  current.trPeriod = 1800.;
+  current.captureReceivedSamples (1795 * 12000);
+  auto const captured = current;
+  QCOMPARE (captured.receptionEnd, captured.sequenceStart.addSecs (1795));
+
+  current.sequenceStart = current.sequenceStart.addSecs (1800);
+  current.captureReceivedSamples (12 * 12000);
+  QCOMPARE (captured.receptionEnd, captured.sequenceStart.addSecs (1795));
+  QVERIFY (captured.hasSameDecodeIdentity (current));
+  QVERIFY (captured.receptionEnd != current.receptionEnd);
+
+  auto early = context ();
+  early.captureReceivedSamples (12 * 12000);
+  auto final = early;
+  final.captureReceivedSamples (14 * 12000);
+  QVERIFY (early.hasSameFt8PendingIdentity (final));
+  QCOMPARE (early.receptionEnd, early.sequenceStart.addSecs (12));
+  QCOMPARE (final.receptionEnd, final.sequenceStart.addSecs (14));
+}
+
+void TestDecodeOperatingContext::invalidAudioCannotRetainCompletion ()
+{
+  auto captured = context ();
+  captured.captureReceivedSamples (20 * 12000);
+  QCOMPARE (captured.receptionEnd, captured.sequenceStart.addSecs (15));
+  captured.captureReceivedSamples (0);
+  QVERIFY (!captured.receptionEnd.isValid ());
+  captured.captureReceivedSamples (12 * 12000);
+  captured.captureReceivedSamples (-1);
+  QVERIFY (!captured.receptionEnd.isValid ());
+  captured.sequenceStart = {};
+  captured.captureReceivedSamples (12 * 12000);
+  QVERIFY (!captured.receptionEnd.isValid ());
+}
+
+void TestDecodeOperatingContext::retainedReceptionPreservesSourceAndRequestedControls ()
+{
+  auto captured = context ();
+  captured.diskData = true;
+  captured.captureReceivedSamples (14 * 12000);
+  auto current = context ();
+  current.mode = "Q65";
+  current.periodFrequency = 50313000;
+  current.band = "6m";
+  current.sequenceStart = current.sequenceStart.addSecs (60);
+  current.trPeriod = 60;
+  current.submode = 2;
+  current.decodeDepth = 1;
+  current.myCall = "W1AW";
+
+  auto const redecode = current.withRetainedReception (captured);
+  QVERIFY (redecode.diskData);
+  QCOMPARE (redecode.mode, captured.mode);
+  QCOMPARE (redecode.periodFrequency, captured.periodFrequency);
+  QCOMPARE (redecode.band, captured.band);
+  QCOMPARE (redecode.sequenceStart, captured.sequenceStart);
+  QCOMPARE (redecode.receptionEnd, captured.receptionEnd);
+  QCOMPARE (redecode.trPeriod, captured.trPeriod);
+  QCOMPARE (redecode.submode, captured.submode);
+  QCOMPARE (redecode.decodeDepth, current.decodeDepth);
+  QCOMPARE (redecode.myCall, current.myCall);
+  QVERIFY (!redecode.hasSameDecodeIdentity (current));
+}
+
+void TestDecodeOperatingContext::unidentifiedRetainedReceptionCannotBecomeLive ()
+{
+  auto const redecode = context ().withRetainedReception ({});
+  QVERIFY (redecode.diskData);
+  QVERIFY (!redecode.sequenceStart.isValid ());
+  QVERIFY (!redecode.receptionEnd.isValid ());
 }
 
 void TestDecodeOperatingContext::identityChangeMakesContextObsolete_data ()

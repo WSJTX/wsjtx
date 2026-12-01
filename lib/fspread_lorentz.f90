@@ -1,4 +1,4 @@
-subroutine fspread_lorentz(cdat,fspread)
+subroutine fspread_lorentz(cdat,fspread,cspread)
 
   parameter (NZ=3*12000)
   complex cdat(0:NZ-1)

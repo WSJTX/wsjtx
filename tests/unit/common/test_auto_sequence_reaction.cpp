@@ -413,7 +413,8 @@ private slots:
       message, snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode, 25, 50);
 
     QCOMPARE(plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted, stops);
-    QCOMPARE(hasEffect(plan, Effect::Kind::ClickStopTx), stops);
+    QCOMPARE(hasEffect(plan, Effect::Kind::YieldTxForQrm), stops);
+    QVERIFY(!hasEffect(plan, Effect::Kind::ClickStopTx));
     QCOMPARE(hasEffect(plan, Effect::Kind::LogStopped), stops);
     QVERIFY(!hasEffect(plan, Effect::Kind::ProcessSyntheticMessageNow));
     QVERIFY(!hasEffect(plan, Effect::Kind::RequestLogQso));
@@ -469,7 +470,7 @@ private slots:
     auto const plan = DecodedMessageReaction::planAutoSequence(
       message, snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode,
       25, stopTolerance);
-    QCOMPARE(hasEffect(plan, Effect::Kind::ClickStopTx), stops);
+    QCOMPARE(hasEffect(plan, Effect::Kind::YieldTxForQrm), stops);
     QCOMPARE(hasEffect(plan, Effect::Kind::LogStopped), stops);
     QVERIFY(!hasEffect(plan, Effect::Kind::ProcessSyntheticMessageNow));
   }
@@ -563,7 +564,7 @@ private slots:
     QVERIFY(message.isStandardMessage());
     auto const plan = DecodedMessageReaction::planAutoSequence(
       message, snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode, 25, 50);
-    QCOMPARE(hasEffect(plan, Effect::Kind::ClickStopTx), stops);
+    QCOMPARE(hasEffect(plan, Effect::Kind::YieldTxForQrm), stops);
   }
 
   void standard73DoesNotTreatEmptyDxCallAsMatch_data()
@@ -866,13 +867,18 @@ private slots:
   {
     auto snapshot = baseSnapshot();
     snapshot.mode = "MSK144";
-    DecodedText message {"060522 -10  0.3 1500 &  <K1ABC> W1AW 520001 FN31 W1AW R X"};
+    DecodedText message {"060522 -10  0.3 1500 &  <K1ABC> <W1AW> 520001 FN31AA"};
 
     auto const plan = DecodedMessageReaction::planAutoSequence(
       message, snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode, 25, 50);
 
     QCOMPARE(textEffect(plan, Effect::Kind::SetReceivedExchange),
-             message.clean_string().trimmed().right(13));
+             QString {"520001 FN31AA"});
+
+    auto const malformed = DecodedMessageReaction::planAutoSequence(
+      decode("<K1ABC> W1AW 520001 FN31 W1AW R X", "&", "060522"), snapshot,
+      DecodedMessageReaction::AutoSequencePhase::StandardDecode, 25, 50);
+    QVERIFY(textEffect(malformed, Effect::Kind::SetReceivedExchange).isEmpty());
   }
 
   void ignoresEuVhfExchangeForRejectedDecode()
@@ -895,6 +901,7 @@ private slots:
     QTest::newRow("ro") << "RO" << 4;
     QTest::newRow("rrr") << "RRR" << 5;
     QTest::newRow("73") << "73" << 5;
+    QTest::newRow("ooo-annotated") << "K1ABC W1AW OOO a3" << 3;
   }
 
   void legacyShortMessages()

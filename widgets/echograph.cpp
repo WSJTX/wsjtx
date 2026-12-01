@@ -3,6 +3,7 @@
 #include <QSettings>
 #include <QApplication>
 #include <QDebug>
+#include <utility>
 #include "echoplot.h"
 #include "ui_echograph.h"
 #include "moc_echograph.cpp"
@@ -68,6 +69,11 @@ void EchoGraph::saveSettings()
   m_settings->setValue("EchoColors",m_nColor);
   m_settings->setValue("Baseline",ui->cbBaseline->isChecked());
   m_settings->endGroup();
+}
+
+void EchoGraph::setPlotAppearance (bool night, std::optional<QPalette> systemContrast)
+{
+  ui->echoPlot->setPlotAppearance (night, std::move (systemContrast));
 }
 
 void EchoGraph::plotSpec()

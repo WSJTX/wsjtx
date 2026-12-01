@@ -4,6 +4,10 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QMessageBox>
+#include <QPushButton>
+
+#include <algorithm>
+#include <array>
 #include <QLocale>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -13,6 +17,7 @@
 #include "Logger.hpp"
 #include "commons.h"
 #include "widgets/widegraph.h"
+#include "widgets/plotter.h"
 
 namespace
 {
@@ -20,6 +25,17 @@ namespace
 }
 dec_data_t& dec_data = decoder_data;
 QVector<QColor> g_ColorTbl;
+
+namespace
+{
+  QImage renderPlot (CPlotter& plotter)
+  {
+    QImage image (plotter.size (), QImage::Format_RGB32);
+    image.fill (Qt::black);
+    plotter.render (&image, {}, {}, QWidget::DrawWindowBackground);
+    return image;
+  }
+}
 
 class TestWideGraphPalette final : public QObject
 {
@@ -89,6 +105,248 @@ private Q_SLOTS:
         QCOMPARE (settings.value ("WideGraph/WaterfallPalette").toString (), expected_id);
         QCOMPARE (settings.value ("WideGraph/UserPalette").value<WFPalette::Colours> (), colours);
       }
+  }
+
+  void nightOverrideReplaysWaterfallAndRestoresPalette ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    WFPalette::Colours const colors {QColor {0, 50, 150}, QColor {50, 150, 200}};
+    settings.setValue ("WideGraph/WaterfallPalette", "User Defined");
+    settings.setValue ("WideGraph/UserPalette", QVariant::fromValue (colors));
+    WideGraph window {&settings};
+    auto * plotter = window.findChild<CPlotter *> ("widePlot");
+    auto * combo = window.findChild<QComboBox *> ("paletteComboBox");
+    auto * adjust = window.findChild<QPushButton *> ("adjust_palette_push_button");
+    QVERIFY (plotter && combo && adjust);
+    plotter->setMode ("FT8");
+    plotter->setNsps (15, 6912);
+    plotter->setFlatten (false, false);
+    plotter->setWaterfallAvg (2);
+    plotter->setBars (false);
+    plotter->setTimestamp (0);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    std::array<float, MAX_SCREENSIZE> samples {};
+    samples.fill (1.0);
+    plotter->draw (samples.data (), true, false);
+    samples.fill (8.0);
+    plotter->draw (samples.data (), true, false);
+
+    QPoint const newest {10, plotter->waterfallTop ()};
+    QPoint const older {10, plotter->waterfallTop () + 1};
+    auto const before = renderPlot (*plotter);
+    QVERIFY (before.pixelColor (newest) != before.pixelColor (older));
+    QVERIFY (before.pixelColor (older).blue () > 0);
+
+    window.setPlotAppearance (Theme::Id::NightRed);
+    QVERIFY (!adjust->isEnabled ());
+    auto const night = renderPlot (*plotter);
+    for (int y = 0; y < night.height (); ++y) {
+      for (int x = 0; x < night.width (); ++x) {
+        auto const pixel = night.pixel (x, y);
+        QVERIFY2 (!qGreen (pixel) && !qBlue (pixel),
+                  qPrintable (QString {"Unexpected %1 at (%2, %3)"}
+                    .arg (QColor::fromRgb (pixel).name ()).arg (x).arg (y)));
+      }
+    }
+    QVERIFY (night.pixelColor (newest).red () > night.pixelColor (older).red ());
+
+    window.setPlotAppearance (Theme::Id::Light);
+    QVERIFY (adjust->isEnabled ());
+    auto const restored = renderPlot (*plotter);
+    QCOMPARE (restored.pixelColor (newest), before.pixelColor (newest));
+    QCOMPARE (restored.pixelColor (older), before.pixelColor (older));
+    QCOMPARE (g_ColorTbl, WFPalette {colors}.interpolate ());
+    QCOMPARE (combo->currentData ().toString (), QString {"User Defined"});
+    window.saveSettings ();
+    QCOMPARE (settings.value ("WideGraph/UserPalette").value<WFPalette::Colours> (), colors);
+    QCOMPARE (settings.value ("WideGraph/WaterfallPalette").toString (), QString {"User Defined"});
+  }
+
+  void idleSpectrumGridSurvivesResize_data ()
+  {
+    QTest::addColumn<int> ("theme");
+    QTest::addColumn<bool> ("contrast");
+    QTest::newRow ("night red") << int (Theme::Id::NightRed) << false;
+    QTest::newRow ("high contrast light") << int (Theme::Id::Light) << true;
+    QTest::newRow ("high contrast dark") << int (Theme::Id::Dark) << true;
+  }
+
+  void idleSpectrumGridSurvivesResize ()
+  {
+    QFETCH (int, theme);
+    QFETCH (bool, contrast);
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    settings.setValue ("WideGraph/HideControls", true);
+    settings.setValue ("WideGraph/Percent2D", 30);
+    settings.setValue ("WideGraph/Bars", false);
+    WideGraph window {&settings};
+    auto * plotter = window.findChild<CPlotter *> ("widePlot");
+    QVERIFY (plotter);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.resize (800, 400);
+    window.show ();
+
+    QPalette palette;
+    palette.setColor (QPalette::Base, QColor {"#080818"});
+    palette.setColor (QPalette::Text, QColor {"#ffff80"});
+    window.setPlotAppearance (static_cast<Theme::Id> (theme), contrast ? std::optional<QPalette> {palette} : std::nullopt);
+    auto const grid = contrast ? palette.color (QPalette::Text) : QColor {"#740000"};
+    auto const background = contrast ? palette.color (QPalette::Base) : QColor {Qt::black};
+    auto const checkGrid = [&] {
+      QVERIFY (!plotter->scaleOK ());
+      auto const image = renderPlot (*plotter);
+      int const spectrumHeight = image.height () * 30 / 100;
+      int const y = image.height () - spectrumHeight + spectrumHeight / VERT_DIVS;
+      int dots = 0;
+      int gaps = 0;
+      for (int x = 10; x < 100; ++x)
+        {
+          auto const pixel = image.pixelColor (x, y);
+          if (pixel == grid) ++dots;
+          if (pixel == background) ++gaps;
+        }
+      QVERIFY (dots > 5 && gaps > 5);
+    };
+
+    checkGrid ();
+    auto const height = plotter->height ();
+    window.resize (window.width (), window.height () + 100);
+    QTRY_VERIFY (plotter->height () > height);
+    checkGrid ();
+  }
+
+  void themeSwitchRepaintsWideGraphAndDistinguishesOverlappingGuides ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    QColor const signal {255, 232, 195};
+    WFPalette::Colours const userPalette {signal, signal};
+    settings.setValue ("WideGraph/WaterfallPalette", "User Defined");
+    settings.setValue ("WideGraph/UserPalette", QVariant::fromValue (userPalette));
+    WideGraph window {&settings};
+    auto * plotter = window.findChild<CPlotter *> ("widePlot");
+    QVERIFY (plotter);
+    std::fill_n (dec_data.savg, NSMAX, 1.f);
+    plotter->setMode ("FT8");
+    plotter->setNsps (15, 6912);
+    plotter->setFlatten (false, false);
+    plotter->setTimestamp (0);
+    plotter->setBars (true);
+    plotter->setCurrent (false);
+    plotter->setCumulative (true);
+    plotter->setLinearAvg (false);
+    plotter->setReference (false);
+    plotter->setQ65_Sync (false);
+    plotter->setTotalPower (false);
+    plotter->setRxFreq (800);
+    plotter->setTxFreq (1400);
+    window.resize (900, 420);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    std::array<float, MAX_SCREENSIZE> samples;
+    samples.fill (1.f);
+    for (int row = 0; row < 40; ++row) plotter->draw (samples.data (), true, false);
+    samples.fill (1.e30f);
+    plotter->draw (samples.data (), true, false);
+    samples.fill (2.e30f);
+    plotter->draw (samples.data (), true, false);
+
+    WaterfallScale scale;
+    scale.setWidth (plotter->width ());
+    scale.setStartHz (plotter->startFreq ());
+    scale.setBinsPerPixel (plotter->binsPerPixel ());
+    scale.setFftBinWidthHz (plotter->fSpan () / (plotter->width () * plotter->binsPerPixel ()));
+    auto const rx = scale.xFromFreqHz (800);
+    auto const tx = scale.xFromFreqHz (1400);
+    auto const top = plotter->waterfallTop ();
+    auto const light = renderPlot (*plotter);
+    QCOMPARE (light.pixelColor (10, top), QColor {Qt::red});
+    QCOMPARE (light.pixelColor (10, top + 1), QColor {Qt::green});
+    QCOMPARE (light.pixelColor (10, top + 2), signal);
+
+    window.setPlotAppearance (Theme::Id::Dark);
+    auto const dark = renderPlot (*plotter);
+    QCOMPARE (dark.pixelColor (10, top), QColor {"#D9534F"});
+    QCOMPARE (dark.pixelColor (10, top + 1), QColor {"#2EA043"});
+    QCOMPARE (dark.pixelColor (10, top + 2), signal);
+    QCOMPARE (dark.pixelColor (rx, top + 6), QColor {"#3DDC84"});
+    QCOMPARE (dark.pixelColor (tx, top + 6), QColor {"#FF5C5C"});
+
+    window.setPlotAppearance (Theme::Id::ColorblindSafe);
+    auto const safe = renderPlot (*plotter);
+    QColor const cyan {"#4CC2FF"};
+    QColor const coral {"#FF7A59"};
+    for (int x = 10; x < 40; ++x) QCOMPARE (safe.pixelColor (x, top + 1), cyan);
+    bool sawBoundaryDash = false;
+    bool sawBoundaryGap = false;
+    for (int x = 10; x < 40; ++x) {
+      auto const pixel = safe.pixelColor (x, top);
+      QVERIFY (pixel == coral || pixel == Qt::black);
+      sawBoundaryDash |= pixel == coral;
+      sawBoundaryGap |= pixel == Qt::black;
+    }
+    QVERIFY (sawBoundaryDash && sawBoundaryGap);
+    QCOMPARE (safe.pixelColor (10, top + 2), signal);
+    QCOMPARE (safe.pixelColor (rx, 26), cyan);
+    QCOMPARE (safe.pixelColor (tx, 12), coral);
+    bool sawTx = false;
+    bool sawSignal = false;
+    for (int y = top + 2; y < top + 35; ++y) {
+      QCOMPARE (safe.pixelColor (rx, y), cyan);
+      QCOMPARE (safe.pixelColor (rx - 1, y), QColor {Qt::black});
+      auto const pixel = safe.pixelColor (tx, y);
+      QVERIFY (pixel == coral || pixel == signal);
+      sawTx |= pixel == coral;
+      sawSignal |= pixel == signal;
+    }
+    QVERIFY (sawTx && sawSignal);
+    auto const spectrumTop = plotter->height () * 7 / 10 + 1;
+    auto const spectrum = safe.copy (0, spectrumTop, 100, safe.height () - spectrumTop);
+    QVERIFY (spectrum != light.copy (0, spectrumTop, spectrum.width (), spectrum.height ()));
+    bool sawGrid = false;
+    bool sawTrace = false;
+    for (int y = 0; y < spectrum.height (); ++y)
+      for (int x = 0; x < spectrum.width (); ++x) {
+        auto const pixel = spectrum.pixelColor (x, y);
+        sawGrid |= pixel == QColor {"#5C6673"};
+        sawTrace |= pixel == cyan;
+      }
+    QVERIFY (sawGrid && sawTrace);
+
+    plotter->setTxFreq (800);
+    auto const shared = renderPlot (*plotter);
+    bool sawSharedRx = false;
+    bool sawSharedTx = false;
+    for (int y = top + 2; y < top + 35; ++y) {
+      auto const pixel = shared.pixelColor (rx, y);
+      QVERIFY (pixel == cyan || pixel == coral);
+      sawSharedRx |= pixel == cyan;
+      sawSharedTx |= pixel == coral;
+    }
+    QVERIFY (sawSharedRx && sawSharedTx);
+    plotter->setTxFreq (1400);
+
+    window.setPlotAppearance (Theme::Id::Light);
+    auto const restored = renderPlot (*plotter);
+    QCOMPARE (restored, light);
+
+    window.setPlotAppearance (Theme::Id::ColorblindSafe);
+    plotter->draw (samples.data (), true, false);  // another TX period
+    QCOMPARE (renderPlot (*plotter).copy (10, top, 30, 1), safe.copy (10, top, 30, 1));
+
+    window.saveSettings ();
+    QCOMPARE (settings.value ("WideGraph/WaterfallPalette").toString (), QString {"User Defined"});
+    QCOMPARE (settings.value ("WideGraph/UserPalette").value<WFPalette::Colours> (), userPalette);
   }
 
   void selectionUsesStableItemData ()

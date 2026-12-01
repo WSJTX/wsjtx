@@ -1,6 +1,7 @@
 module decoder_engine
   use, intrinsic :: iso_c_binding
   use decoder_engine_types
+  use decoded_message, only: parse_received_message
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use packjt77, only: pack77_state,initialize_pack77_state,reset_pack77_state
   use ft8_engine_kernel, only: ft8_kernel_state,params_block,run_ft8_kernel,reset_ft8_kernel,release_ft8_input
@@ -1279,8 +1280,8 @@ contains
        call c_f_pointer(entries,records,[count])
        do i=1,count
           call=transfer(records(i)%call,call)
-          if(len_trim(call)>6) return
-          callers(i)%call=call
+          if(len_trim(call)>len(callers(i)%call)) return
+          callers(i)%call=call(:len(callers(i)%call))
           callers(i)%grid=transfer(records(i)%grid,callers(i)%grid)
           callers(i)%nsec=records(i)%last_seen
           callers(i)%nfreq=records(i)%frequency_hz
@@ -1374,11 +1375,19 @@ contains
     type(engine_observation), intent(in) :: observation
     type(engine_observation) :: record
     procedure(observation_callback), pointer :: callback
+    character(len=37) :: payload
+    integer :: i
     if(.not.valid_handle(user)) return
     record=observation
     record%input_id=session%request%input_id
     record%analysis_id=session%request%analysis_id
     record%attempt_no=session%request%attempt_no
+    payload=''
+    do i=1,37
+       if(record%message(i)==c_null_char) exit
+       payload(i:i)=record%message(i)
+    enddo
+    call parse_received_message(record%mode,trim(payload),record%parsed_message)
     session%emitted=session%emitted+1
     if(session%retained<evidence_capacity) then
        session%retained=session%retained+1
@@ -1710,10 +1719,7 @@ contains
     endif
   end subroutine params_to_request
 
-  ! The engine option a decode with these params would be refused for, with
-  ! its range, or a blank field. JT65+JT9 decodes outside the engine
-  ! (decoder.f90); its JT65 decoder, which runs when the transmit mode is JT9,
-  ! is held to the engine's JT65 checks. Other modes are not the engine's.
+  ! Return the first invalid engine option, or a blank field.
   function engine_params_problem(params,check_utc) result(problem)
     type(params_block), intent(in) :: params
     logical, intent(in) :: check_utc
@@ -1721,9 +1727,6 @@ contains
     type(attempt_request) :: request
     problem=option_problem()
     select case(params%nmode)
-    case(65+9)
-       if(params%ntxmode/=9) return
-       request%mode=engine_mode_jt65
     case(engine_mode_ft8,engine_mode_ft4,engine_mode_jt4,engine_mode_jt9,engine_mode_jt65, &
          engine_mode_q65,engine_mode_fst4,engine_mode_fst4w)
        request%mode=params%nmode

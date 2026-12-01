@@ -70,7 +70,7 @@ contains
     integer :: gap_pos
     logical :: surviving_text_matches
 
-    pcm=reference_pcm
+    allocate(pcm,source=reference_pcm)
     idrop=nframes/2
 
     ! Zero out idrop..idrop+n_dropped-1's audio so those frames can't sync.

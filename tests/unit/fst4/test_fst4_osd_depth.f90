@@ -131,11 +131,11 @@ contains
        call get_fst4_bitmetrics_owned(fresh,frame,nss,reference,reference_power,reference_quality,reference_bad)
        call require(.not.reference_bad.and.reference_quality==quality,'fresh and reused cache sync quality')
        call require(all(metrics==reference).and.all(power==reference_power),'cache invalidation matches fresh workspace')
-       saved_wave=reused%ci(1:nss,:)
+       allocate(saved_wave,source=reused%ci(1:nss,:))
        call get_fst4_bitmetrics_owned(reused,frame,nss,metrics,power,quality,bad)
        call require(all(reused%ci(1:nss,:)==saved_wave),'same symbol size retains ideal waveforms')
        call require(all(metrics==reference),'same symbol size retains bit metrics')
-       deallocate(frame)
+       deallocate(frame,saved_wave)
     enddo
   end subroutine check_bitmetric_cache
 

@@ -24,6 +24,7 @@ public:
     bool finished();
     static QString formatDecodeMessage(QDateTime ts, QString callsign, unsigned int hz, QString const& verify_message);
     static QString default_url();
+    static QString normalize_url(QString const& text);
 
 private:
     QNetworkAccessManager* manager_;

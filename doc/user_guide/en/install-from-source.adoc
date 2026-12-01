@@ -35,14 +35,16 @@ explains the repository model and pull-request workflow.
 All platforms require:
 
 * Git and CMake 3.20 or later for the commands as written. The project
-  configuration retains CMake 3.12 as its minimum for older build
-  environments. With CMake 3.12, replace `cmake -S . -B build` with
+  configuration requires CMake 3.16 on macOS for Objective-C++ support and
+  retains CMake 3.12 on Linux and Windows. With CMake 3.12, replace `cmake -S . -B build` with
   `mkdir -p build && (cd build && cmake ..)`. With CMake 3.12 through 3.19,
   replace `ctest --test-dir build --output-on-failure` with
   `(cd build && ctest --output-on-failure)`.
 * Qt 5 Core, Widgets, Network, Multimedia, SerialPort, PrintSupport, Sql,
   LinguistTools, and WebSockets; Test when developer tests are enabled; and
-  ActiveQt AxContainer on Windows
+  ActiveQt AxContainer on Windows. On Linux, Qt 5 DBus optionally enables
+  live Follow system appearance through the desktop Settings portal. Builds
+  without DBus use the desktop palette captured at startup.
 * C and C++ compilers with C++17 support
 * a Fortran compiler, normally `gfortran`
 * FFTW 3, including the single-precision `libfftw3f` library
@@ -349,7 +351,7 @@ To rerun a single test, substitute its name below:
 ctest --test-dir build -R '^test_name$' --output-on-failure
 ----
 
-An ordinary local test run does not require a separate pFUnit installation.
+The Fortran unit tests are compiled directly and run by CTest.
 
 === Install and run
 

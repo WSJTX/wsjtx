@@ -5,11 +5,13 @@
 #include <QDialog>
 #include <QScopedPointer>
 #include <QDir>
-#include <QHash>
-#include <QVariant>
+#include <QPalette>
+
+#include <optional>
 #include "WFPalette.hpp"
 #include "JttySpectrum.hpp"
 #include "WaterfallCalls.hpp"
+#include "Theme.hpp"
 
 #define MAX_SCREENSIZE 2048
 
@@ -34,12 +36,18 @@ public:
   // Callsign labels on the waterfall (JTTY): fed with live and WAV decode updates.
   void   jttyCallUpdate (qint64 messageId, QString const& text, float frequency,
                          bool growing, QString const& myCall, bool fromFile = false);
-  void   clearJttyCalls ();
+  // FT8, FT4: the fields of one decoded message (see parseDecodedMessage), its
+  // frequency (lowest tone), the length of the transmit period and the whole
+  // decoded line (what a double-click on the label acts on).
+  void   callUpdate (QString const& destination, QString const& sender, bool cq,
+                     float frequency, double periodSeconds, QString const& myCall,
+                     QString const& line);
+  void   clearCalls ();
+  // JTTY: a WAV file's labels stay until the next file or until live decodes.
   void   setJttyCallsFromFile (bool fromFile);
   void   setRxFreq(int n);
   int    rxFreq();
   int    nStartFreq();
-  int    Fmin();
   int    Fmax();
   int    fSpan();
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
@@ -68,7 +76,7 @@ public:
   void   setSingleDecode(bool b);
   void   setDiskUTC(int nutc);
   void   restartTotalPower();
-  void	 setDarkStyle(bool b);
+  void setPlotAppearance (Theme::Id, std::optional<QPalette> systemContrast = {});
 
 signals:
   void freezeDecode2(int n);
@@ -77,8 +85,11 @@ signals:
   void setFreq3(int rxFreq, int txFreq);
   void jttyDecodeAgainAtSample (quint64 reception, qint64 endSample);
   // A click on a callsign label: the call, its frequency, and whether the
-  // "Tx on call" box asks for the Tx frequency to follow.
-  void jttyCallClicked (QString const& call, int frequency, bool setTx);
+  // "Tx on call" box asks for the Tx frequency to follow. Only JTTY acts on the
+  // call and on setTx; in FT8 and FT4 the plotter has already moved Rx.
+  void callClicked (QString const& call, int frequency, bool setTx);
+  // A double-click on a call label (FT8, FT4): the decoded line to start a QSO from.
+  void callDoubleClicked (QString const& line, Qt::KeyboardModifiers modifiers);
 
 public slots:
   void wideFreezeDecode(int n);
@@ -93,7 +104,6 @@ private slots:
   void on_waterfallAvgSpinBox_valueChanged(int arg1);
   void on_bppSpinBox_valueChanged(int arg1);
   void on_spec2dComboBox_currentIndexChanged(int);
-  void on_fSplitSpinBox_valueChanged(int n);
   void on_fStartSpinBox_valueChanged(int n);
   void on_paletteComboBox_activated(int index);
   void on_timestampComboBox_currentIndexChanged(int n);
@@ -102,6 +112,7 @@ private slots:
   void on_cbControls_toggled(bool b);
   void on_cbBars_toggled(bool b);
   void on_cbFreq_toggled(bool b);
+  void on_cbCalls_toggled(bool b);
   void on_adjust_palette_push_button_clicked (bool);
   void on_gainSlider_valueChanged(int value);
   void on_zeroSlider_valueChanged(int value);
@@ -114,15 +125,16 @@ private:
   void readPalette ();
   void replot();
   void drawJttyAverage ();
-  void refreshJttyCalls ();
-  WaterfallCalls::Board m_jttyCalls;
+  void refreshCalls ();
+  bool callsMode () const {return m_mode == "FT8" || m_mode == "FT4";}
+  WaterfallCalls::Board m_calls;
 
   QScopedPointer<Ui::WideGraph> ui;
 
   QSettings * m_settings;
   QDir m_palettes_path;
   WFPalette m_userPalette;
-  QHash<QString, QVariant> m_fMinPerBand;
+  QString m_paletteEditorTooltip;
 
   double m_tr0;
   double m_TRperiod;

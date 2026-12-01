@@ -2,6 +2,8 @@
 
 #include <QApplication>
 #include <QFileDialog>
+
+#include "Theme.hpp"
 #include <QDir>
 #include <QDebug>
 
@@ -77,7 +79,7 @@ void ExportCabrillo::save_log ()
   auto fname = QFileDialog::getSaveFileName (this
                                              , tr ("Save Log File")
                                              , configuration_->writeable_data_dir ().absolutePath ()
-                                             , tr ("Cabrillo Log (*.cbr)"));
+                                             , tr ("Cabrillo Log (*.cbr)"), nullptr, Theme::fileDialogOptions ());
   if (fname.size ())
     {
       QFile f {fname};

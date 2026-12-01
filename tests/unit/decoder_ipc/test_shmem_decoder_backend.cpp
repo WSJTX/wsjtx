@@ -202,8 +202,8 @@ void TestShmemDecoderBackend::handshakeFailures_data ()
   QTest::addColumn<int> ("kind");
   QTest::addColumn<int> ("code");
   QTest::addColumn<QString> ("reason");
-  QTest::newRow ("old version") << QByteArray {"<DecoderReady> version=3"}
-                                << int (FailureKind::HandshakeInvalid) << 3 << QString {};
+  QTest::newRow ("old version") << QByteArray {"<DecoderReady> version=4"}
+                                << int (FailureKind::HandshakeInvalid) << 4 << QString {};
   QTest::newRow ("contract refused") << QByteArray {"<DecoderError> status=layout-mismatch"}
                                      << int (FailureKind::HandshakeRefused) << 0
                                      << QStringLiteral ("layout-mismatch");
@@ -392,10 +392,12 @@ void TestShmemDecoderBackend::cycleDeliversRecordsCountsAndRetainedAudio ()
   QVERIFY (retained.fromCurrentInput);
 
   harness.data->params.nutc = 1235;
+  harness.data->params.kin = 12 * RX_SAMPLE_RATE;
   QVERIFY (harness.backend->submit (DecoderBackend::Audio::Retained));
   auto const again = harness.backend->activeRequest ();
   QVERIFY (again > request);
   QCOMPARE (harness.backend->lastSubmission ().params.nutc, 1235);
+  QCOMPARE (harness.backend->lastSubmission ().metadata.valid_samples, int32_t {60 * RX_SAMPLE_RATE});
   QVERIFY (DecoderIpc::claim (harness.shared (), claimed));
   QVERIFY (DecoderIpc::finish (harness.shared (), claimed));
   auto const repeated = QByteArray::number (again);

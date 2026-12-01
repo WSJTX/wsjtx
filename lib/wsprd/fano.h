@@ -12,10 +12,14 @@
 #ifndef FANO_H
 #define FANO_H
 
+#include <stdint.h>
+
 struct fano_node {
-    unsigned long encstate;
+    uint64_t response;
     long gamma;
-    int metrics[4], tm[2], i;
+    int metrics[4], tm[2];
+    uint32_t encstate;
+    unsigned char i, prefer_one;
 };
 
 /* Workspace contains nbits + 1 nodes. */

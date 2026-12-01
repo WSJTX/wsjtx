@@ -55,6 +55,7 @@ public:
     bool has_CAT_PTT_;
     bool has_CAT_PTT_mic_data_;
     bool has_CAT_indirect_serial_PTT_; // OmniRig controls RTS/DTR via COM interface
+    bool can_set_split_mode_ = false;
     bool asynchronous_;
   };
 
@@ -169,7 +170,7 @@ public:
   //
   std::unique_ptr<Transceiver> create (ParameterPack const&, QThread * target_thread = nullptr);
   
-  //w3sz using logger_type = boost::log::sources::severity_channel_logger_mt<boost::log::trivial::severity_level>;
+  Transceiver::logger_type& logger () { return logger_; }
   
 private:
   Transceiver::logger_type mutable logger_;

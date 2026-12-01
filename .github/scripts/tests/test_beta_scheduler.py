@@ -853,7 +853,7 @@ class ImageLockTest(SchedulerTestCase):
     def test_green_commit_before_dual_distro_support_defers_without_mutation(self):
         self.repo.recipes[GREEN] = {key: value for key, value in RECIPES.items()
                                     if not key.startswith("armhf_trixie")}
-        with self.assertRaisesRegex(beta.Skip, "predates dual-distro ARMHF"):
+        with self.assertRaisesRegex(beta.Skip, "predates the current Linux release image selection"):
             self.cut()
         self.assertEqual(self.packages.calls, [])
         self.assertEqual(self.internal.dispatches, [])
@@ -898,11 +898,11 @@ class ImageLockTest(SchedulerTestCase):
         for name, jobs, waits in (
             ("refresh skipped", [detect, {"name": "refresh-linux-images", "status": "completed",
                                           "conclusion": "skipped"}], False),
-            ("TSan image only", [detect, {"name": "refresh-linux-images / build-normal", "status": "completed",
+            ("TSan image only", [detect, {"name": "refresh-linux-images / build-x64", "status": "completed",
                                           "conclusion": "skipped"}], False),
-            ("normal images building", [detect, {"name": "refresh-linux-images / build-normal",
+            ("normal images building", [detect, {"name": "refresh-linux-images / build-x64",
                                                  "status": "in_progress", "conclusion": None}], True),
-            ("built, not yet promoted", [detect, {"name": "refresh-linux-images / build-normal",
+            ("built, not yet promoted", [detect, {"name": "refresh-linux-images / build-x64",
                                                   "status": "completed", "conclusion": "success"}], True),
             ("refresh pending", [detect, {"name": "refresh-linux-images", "status": "queued",
                                           "conclusion": None}], True),
@@ -944,7 +944,7 @@ class ImageLockTest(SchedulerTestCase):
                        status="in_progress", actor="dchristle")
         self.repo.recipes["c5" * 20] = dict(DRIFTED)
         self.internal.add(building)
-        self.internal.job_lists[building["id"]] = [{"name": "build-normal", "status": "in_progress",
+        self.internal.job_lists[building["id"]] = [{"name": "build-x64", "status": "in_progress",
                                                      "conclusion": None}]
         self.assertRefreshAlert(building)
 
@@ -1705,17 +1705,17 @@ class GitHubClientTest(unittest.TestCase):
     def test_missing_release_is_unpublished_and_other_errors_raise(self):
         github = beta.GitHub("token", "example/public")
 
-        def missing(request, timeout):
-            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
-        with patch("urllib.request.urlopen", missing):
+        missing_error = urllib.error.HTTPError("https://example.invalid", 404, "Not Found", {}, None)
+        with patch("urllib.request.urlopen", side_effect=missing_error):
             self.assertFalse(github.release_published("v3.3.0-beta2"))
+        self.assertTrue(missing_error.closed)
         with patch("urllib.request.urlopen", lambda request, timeout: FakeResponse(b'{"draft": false}')):
             self.assertTrue(github.release_published("v3.3.0-beta2"))
 
-        def denied(request, timeout):
-            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
-        with patch("urllib.request.urlopen", denied), self.assertRaisesRegex(RuntimeError, "HTTP 403"):
+        denied_error = urllib.error.HTTPError("https://example.invalid", 403, "Forbidden", {}, None)
+        with patch("urllib.request.urlopen", side_effect=denied_error), self.assertRaisesRegex(RuntimeError, "HTTP 403"):
             github.release_published("v3.3.0-beta2")
+        self.assertTrue(denied_error.closed)
 
     def test_run_and_job_listings_send_their_filters(self):
         requests = []
@@ -1744,11 +1744,13 @@ class GitHubClientTest(unittest.TestCase):
             archive.writestr(LOCK, lock())
         requests = []
 
+        redirect = urllib.error.HTTPError("https://example.invalid", 302, "Found",
+                                          {"Location": "https://blob.example.invalid/a"}, None)
+
         class Opener:
             def open(self, request, timeout):
                 requests.append(request)
-                location = {"Location": "https://blob.example.invalid/a"}
-                raise urllib.error.HTTPError(request.full_url, 302, "Found", location, None)
+                raise redirect
 
         def urlopen(request, timeout):
             requests.append(request)
@@ -1762,6 +1764,7 @@ class GitHubClientTest(unittest.TestCase):
         github = beta.GitHub("token", "example/internal")
         with patch("urllib.request.urlopen", urlopen), patch("urllib.request.build_opener", lambda *handlers: Opener()):
             self.assertEqual(github.artifact_file(77, beta.PREPARED_ARTIFACT, LOCK), lock())
+        self.assertTrue(redirect.closed)
         self.assertIn("/actions/runs/77/artifacts?", requests[0].full_url)
         self.assertTrue(requests[1].full_url.endswith("/actions/artifacts/8/zip"))
         self.assertEqual(requests[1].get_header("Authorization"), "Bearer token")
@@ -1895,9 +1898,9 @@ class RepositoryTest(unittest.TestCase):
         shutil.copytree(ROOT / "tests/dependencies", self.work / "tests/dependencies")
         recipes = self.commit("add the pipeline")
         self.git(self.work, "push", str(self.origin), f"{recipes}:refs/heads/develop")
-        dockerfile = self.work / ".github/images/linux-ci/Dockerfile.noble"
+        dockerfile = self.work / ".github/images/linux-ci/Dockerfile.jammy"
         dockerfile.write_text(dockerfile.read_text() + "# drift\n")
-        drifted = self.commit("drift the noble recipe")
+        drifted = self.commit("drift the Jammy recipe")
         self.git(self.work, "push", str(self.origin), f"{drifted}:refs/heads/develop")
         self.repository.sync()
         expected = {
@@ -1910,6 +1913,38 @@ class RepositoryTest(unittest.TestCase):
         self.assertNotEqual(changed["x86_64"], expected["x86_64"])
         self.assertEqual(changed["armhf_runtime"], expected["armhf_runtime"])
         self.assertIsNone(self.repository.fingerprints("0" * 40))
+
+    def test_fingerprints_skip_the_historical_x64_profile_but_report_broken_current_recipes(self):
+        shutil.copytree(ROOT / ".github", self.work / ".github")
+        shutil.copytree(ROOT / "tests/dependencies", self.work / "tests/dependencies")
+        image_script = self.work / ".github/scripts/release-linux-images.py"
+        current_mapping = image_script.read_text()
+        old_mapping = current_mapping.replace(
+            '"x86_64": ("linux-jammy", "normal-jammy"',
+            '"x86_64": ("linux-noble", "normal-noble"',
+        )
+        self.assertNotEqual(old_mapping, current_mapping)
+        image_script.write_text(old_mapping)
+        dockerfile = self.work / ".github/images/linux-ci/Dockerfile.jammy"
+        dockerfile.unlink()
+        historical = self.commit("use the older x64 image selection")
+        image_script.write_text(current_mapping)
+        broken = self.commit("select Jammy without its recipe")
+        image_script.write_text("IMAGES = {\n")
+        malformed = self.commit("malformed release image selection")
+        image_script.unlink()
+        pre_contract = self.commit("before release image selection")
+        self.git(self.work, "push", str(self.origin), f"{pre_contract}:refs/heads/develop")
+        self.repository.sync()
+
+        fingerprints = self.repository.fingerprints(historical)
+        self.assertNotIn("x86_64", fingerprints)
+        self.assertEqual(set(fingerprints), set(beta.images.IMAGES) - {"x86_64"})
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.repository.fingerprints(broken)
+        with self.assertRaises(SyntaxError):
+            self.repository.fingerprints(malformed)
+        self.assertEqual(self.repository.fingerprints(pre_contract), {})
 
     def test_lock_validation_runs_the_merged_trees_validator(self):
         shutil.copytree(ROOT / ".github", self.work / ".github")
@@ -1949,6 +1984,12 @@ class WorkflowWiringTest(unittest.TestCase):
         newest = subprocess.run(["jq", "-c", query], input=json.dumps(runs), capture_output=True, text=True,
                                 check=True).stdout
         self.assertEqual(json.loads(newest)["id"], 3)
+
+    def test_image_refresh_tracking_follows_the_x64_release_image(self):
+        workflow = (ROOT / ".github/workflows/publish-linux-ci-images.yml").read_text()
+        self.assertIn(beta.NORMAL_IMAGES_JOB, self.jobs(workflow))
+        output = workflow.split("      x86_64_digest:\n", 1)[1].split("        value: ", 1)[1].splitlines()[0]
+        self.assertEqual(output, "${{ jobs." + beta.NORMAL_IMAGES_JOB + ".outputs.digest }}")
 
     def test_candidate_run_name_is_what_the_continuation_parses(self):
         helper = (ROOT / ".github/workflows/release-tag-helper.yml").read_text()

@@ -6,7 +6,9 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QLayout>
+#include <QMenu>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStyle>
@@ -20,6 +22,7 @@
 
 #include "models/DecodeHighlightingModel.hpp"
 #include "widgets/SettingsDialogLayout.hpp"
+#include "widgets/Theme.hpp"
 
 #include "ui_Configuration.h"
 
@@ -146,9 +149,11 @@ class TestConfigurationDialogLayout final
 
 private Q_SLOTS:
   void pagesRetainIdentityAndScrollingPolicy ();
-  void languageControlHasLabelAndRemainsReachable_data ();
-  void languageControlHasLabelAndRemainsReachable ();
+  void wrappingPagesPreservesTabOrder ();
+  void interfaceSelectorsHaveLabelsAndRemainReachable_data ();
+  void interfaceSelectorsHaveLabelsAndRemainReachable ();
   void windowSizeIsBoundedByAvailableGeometry ();
+  void framePositionIsBoundedByAvailableGeometry ();
   void compactControlsKeepNaturalGeometry_data ();
   void compactControlsKeepNaturalGeometry ();
   void constrainedDialogKeepsNavigationAndActionsReachable_data ();
@@ -156,40 +161,48 @@ private Q_SLOTS:
   void preferredDialogSizeKeepsPagesUsable_data ();
   void preferredDialogSizeKeepsPagesUsable ();
   void keyboardFocusRevealsOffscreenControls ();
+  void queuedRevealIgnoresUnfocusedControl ();
   void wheelEventsScrollThePage ();
   void colorsPageOwnsVerticalScrolling ();
+  void audioPathsFollowInterfaceTheme ();
+  void menuActionButtonsReservePopupIndicatorSpace ();
 };
 
-void TestConfigurationDialogLayout::languageControlHasLabelAndRemainsReachable_data ()
+void TestConfigurationDialogLayout::interfaceSelectorsHaveLabelsAndRemainReachable_data ()
 {
   QTest::addColumn<QSize> ("dialog_size");
   QTest::newRow ("default-size") << QSize {700, 650};
   QTest::newRow ("constrained-size") << QSize {683, 439};
 }
 
-void TestConfigurationDialogLayout::languageControlHasLabelAndRemainsReachable ()
+void TestConfigurationDialogLayout::interfaceSelectorsHaveLabelsAndRemainReachable ()
 {
   QFETCH (QSize, dialog_size);
   DialogFixture fixture;
   auto& ui = fixture.ui;
+  QCOMPARE (ui.interface_theme_label->buddy (), ui.interface_theme_combo_box);
+  QVERIFY (!ui.interface_theme_combo_box->accessibleName ().isEmpty ());
+  QVERIFY (!ui.interface_theme_combo_box->accessibleDescription ().isEmpty ());
   QCOMPARE (ui.language_label->buddy (), ui.language_combo_box);
   QVERIFY (!ui.language_combo_box->accessibleName ().isEmpty ());
   QVERIFY (!ui.language_combo_box->accessibleDescription ().isEmpty ());
   ui.language_combo_box->addItem (QStringLiteral ("System default"));
+  ui.interface_theme_combo_box->addItem (QStringLiteral ("Dark (red-green friendly)"));
   ui.configuration_tabs->setCurrentWidget (ui.general_tab);
   showDialog (fixture.dialog, dialog_size);
   auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.general_tab);
+  auto const reveal = [&] (QWidget * control) {
+    scroll_area->ensureWidgetVisible (control);
+    settleLayouts ();
+    return isFullyVisible (control, scroll_area);
+  };
+  QTRY_VERIFY (reveal (ui.interface_theme_combo_box));
   auto const selector_width = ui.language_combo_box->sizeHint ().width ();
   auto const content_minimum_width = scroll_area->widget ()->minimumSizeHint ().width ();
   ui.language_combo_box->addItem (QString (60, QChar {'W'}));
   ui.language_combo_box->setCurrentIndex (ui.language_combo_box->count () - 1);
   settleLayouts ();
-  auto const reveal_language = [&] {
-    scroll_area->ensureWidgetVisible (ui.language_combo_box);
-    settleLayouts ();
-    return isFullyVisible (ui.language_combo_box, scroll_area);
-  };
-  QTRY_VERIFY2 (reveal_language (),
+  QTRY_VERIFY2 (reveal (ui.language_combo_box),
             qPrintable (scrollDiagnostics (ui.general_tab, fixture.dialog, scroll_area)
                         + QString {" control=%1,%2 %3x%4"}
                           .arg (geometryIn (ui.language_combo_box, scroll_area->viewport ()).x ())
@@ -258,6 +271,32 @@ void TestConfigurationDialogLayout::pagesRetainIdentityAndScrollingPolicy ()
   QVERIFY (ui.configuration_tabs->tabBar ()->usesScrollButtons ());
 }
 
+void TestConfigurationDialogLayout::wrappingPagesPreservesTabOrder ()
+{
+  QDialog dialog;
+  Ui::configuration_dialog ui;
+  ui.setupUi (&dialog);
+
+  auto const tab_stops = [&dialog] {
+    QList<QWidget *> result;
+    for (auto * widget = dialog.nextInFocusChain (); widget != &dialog;
+         widget = widget->nextInFocusChain ())
+      {
+        if (widget->focusPolicy () & Qt::TabFocus)
+          {
+            result.append (widget);
+          }
+      }
+    return result;
+  };
+
+  auto const expected = tab_stops ();
+  QVERIFY (expected.contains (ui.callsign_line_edit));
+  QVERIFY (expected.contains (ui.configuration_dialog_button_box->button (QDialogButtonBox::Ok)));
+  SettingsDialogLayout::install (ui);
+  QCOMPARE (tab_stops (), expected);
+}
+
 void TestConfigurationDialogLayout::windowSizeIsBoundedByAvailableGeometry ()
 {
   QMargins const frame_margins {10, 20, 10, 20};
@@ -271,6 +310,19 @@ void TestConfigurationDialogLayout::windowSizeIsBoundedByAvailableGeometry ()
             QSize (1180, 500));
   QCOMPARE (SettingsDialogLayout::boundedWindowSize ({100, 100}, {10, 10}, frame_margins),
             QSize (1, 1));
+}
+
+void TestConfigurationDialogLayout::framePositionIsBoundedByAvailableGeometry ()
+{
+  QRect const available {-1200, 30, 1200, 870};
+  QCOMPARE (SettingsDialogLayout::boundedFramePosition ({-1100, 60, 800, 700}, available),
+            QPoint (-1100, 60));
+  QCOMPARE (SettingsDialogLayout::boundedFramePosition ({-700, 290, 800, 700}, available),
+            QPoint (-800, 200));
+  QCOMPARE (SettingsDialogLayout::boundedFramePosition ({-1250, 0, 800, 700}, available),
+            available.topLeft ());
+  QCOMPARE (SettingsDialogLayout::boundedFramePosition ({-900, 200, 1250, 900}, available),
+            available.topLeft ());
 }
 
 void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry_data ()
@@ -595,6 +647,37 @@ void TestConfigurationDialogLayout::keyboardFocusRevealsOffscreenControls ()
   QTRY_VERIFY (isFullyVisible (ui.move_highlighting_down_push_button, colors_scroll_area));
 }
 
+void TestConfigurationDialogLayout::queuedRevealIgnoresUnfocusedControl ()
+{
+  DialogFixture fixture;
+  auto& dialog = fixture.dialog;
+  auto& ui = fixture.ui;
+  ui.configuration_tabs->setCurrentWidget (ui.advanced_tab);
+  showDialog (dialog, {620, 360});
+  dialog.raise ();
+  dialog.activateWindow ();
+  QTRY_VERIFY (dialog.isActiveWindow ());
+
+  auto * footer_button = ui.configuration_dialog_button_box->button (QDialogButtonBox::Ok);
+  footer_button->setFocus ();
+  QCOMPARE (QApplication::focusWidget (), footer_button);
+  auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.advanced_tab);
+  QCoreApplication::sendPostedEvents (scroll_area, QEvent::MetaCall);
+  auto * scroll_bar = scroll_area->verticalScrollBar ();
+  QVERIFY (scroll_bar->maximum () > scroll_bar->minimum ());
+  scroll_bar->setValue (scroll_bar->minimum ());
+  auto * target = ui.pbTestCloudlog;
+  QVERIFY (!isFullyVisible (target, scroll_area));
+
+  // Move focus away before the queued reveal gets a chance to scroll.
+  target->setFocus (Qt::TabFocusReason);
+  QCOMPARE (QApplication::focusWidget (), target);
+  footer_button->setFocus (Qt::TabFocusReason);
+  QCOMPARE (QApplication::focusWidget (), footer_button);
+  QCoreApplication::sendPostedEvents (scroll_area, QEvent::MetaCall);
+  QCOMPARE (scroll_bar->value (), scroll_bar->minimum ());
+}
+
 void TestConfigurationDialogLayout::wheelEventsScrollThePage ()
 {
   DialogFixture fixture;
@@ -617,11 +700,26 @@ void TestConfigurationDialogLayout::wheelEventsScrollThePage ()
 
 void TestConfigurationDialogLayout::colorsPageOwnsVerticalScrolling ()
 {
-  DialogFixture fixture;
-  auto& dialog = fixture.dialog;
-  auto& ui = fixture.ui;
+  // Match Configuration::impl::impl, which installs page scroll areas before attaching models.
+  QDialog dialog;
+  Ui::configuration_dialog ui;
+  ui.setupUi (&dialog);
+  SettingsDialogLayout::install (ui);
+  DecodeHighlightingModel highlighting_model;
+  highlighting_model.set_font (dialog.font ());
+  ui.highlighting_list_view->setModel (&highlighting_model);
+
   ui.configuration_tabs->setCurrentWidget (ui.colors_tab);
-  showDialog (dialog, {620, 360});
+  showDialog (dialog, {900, 920});
+  auto const * model = ui.highlighting_list_view->model ();
+  QVERIFY (model);
+  auto const last_row = model->index (model->rowCount () - 1, 0);
+  QVERIFY (last_row.isValid ());
+  QVERIFY (ui.highlighting_list_view->viewport ()->rect ().contains (
+    ui.highlighting_list_view->visualRect (last_row)));
+
+  dialog.resize ({620, 360});
+  settleLayouts ();
 
   auto * page_scroll_area = SettingsDialogLayout::pageScrollArea (ui.colors_tab);
   auto * page_scroll_bar = page_scroll_area->verticalScrollBar ();
@@ -629,11 +727,99 @@ void TestConfigurationDialogLayout::colorsPageOwnsVerticalScrolling ()
   QCOMPARE (ui.highlighting_list_view->verticalScrollBarPolicy (), Qt::ScrollBarAlwaysOff);
   QCOMPARE (ui.highlighting_list_view->verticalScrollBar ()->maximum (), 0);
   QVERIFY (page_scroll_bar->maximum () > 0);
+  QVERIFY (ui.highlighting_list_view->viewport ()->rect ().contains (
+    ui.highlighting_list_view->visualRect (last_row)));
 
   page_scroll_bar->setValue (page_scroll_bar->minimum ());
   sendWheelEvent (ui.highlighting_list_view->viewport (), {0, -120});
   QVERIFY (page_scroll_bar->value () > page_scroll_bar->minimum ());
   QCOMPARE (ui.highlighting_list_view->verticalScrollBar ()->value (), 0);
+}
+
+void TestConfigurationDialogLayout::audioPathsFollowInterfaceTheme ()
+{
+  DialogFixture fixture;
+  auto& ui = fixture.ui;
+  ui.configuration_tabs->setCurrentWidget (ui.audio_tab);
+  showDialog (fixture.dialog, {827, 705});
+
+  auto const original_sheet = qApp->styleSheet ();
+  auto const font = qApp->font ();
+  Theme theme {*qApp};
+  auto const restore_appearance = qScopeGuard ([&] {
+    theme.apply (Theme::Id::Light, font);
+    qApp->setStyleSheet (original_sheet);
+  });
+  for (auto const dark : {false, true, false})
+    {
+      theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
+      settleLayouts ();
+      for (auto * label : {ui.save_path_display_label, ui.azel_path_display_label})
+        {
+          auto const rendered = label->grab ().toImage ();
+          QVERIFY (!rendered.isNull ());
+          QCOMPARE (rendered.pixelColor (rendered.width () - 2, rendered.height () / 2),
+                    qApp->palette ().color (QPalette::Base));
+          QCOMPARE (label->palette ().color (QPalette::WindowText),
+                    qApp->palette ().color (QPalette::Text));
+        }
+    }
+}
+
+void TestConfigurationDialogLayout::menuActionButtonsReservePopupIndicatorSpace ()
+{
+  DialogFixture fixture;
+  auto& ui = fixture.ui;
+  auto const original_sheet = qApp->styleSheet ();
+  auto const font = qApp->font ();
+  Theme theme {*qApp};
+  auto const restore = qScopeGuard ([&] {
+    theme.apply (Theme::Id::Light, font);
+    qApp->setStyleSheet (original_sheet);
+  });
+
+  QPushButton * const buttons[] {
+    ui.frequencies_actions_tool_button,
+    ui.stations_actions_tool_button,
+    ui.highlighting_actions_tool_button,
+    ui.color_presets_tool_button,
+    ui.reset_highlighting_tool_button,
+  };
+  for (auto * button : buttons)
+    {
+      QVERIFY (!button->autoDefault ());
+      auto * menu = new QMenu {button};
+      menu->addAction (QStringLiteral ("Item"));
+      button->setMenu (menu);
+    }
+
+  for (auto id : {Theme::Id::Light, Theme::Id::Dark, Theme::Id::ColorblindSafe})
+    {
+      theme.apply (id, font);
+      showDialog (fixture.dialog, {900, 760});
+      for (auto * button : buttons)
+        {
+          QPushButton plain {button->text (), &fixture.dialog};
+          plain.setAutoDefault (false);
+          plain.ensurePolished ();
+          button->ensurePolished ();
+          auto const text_width = button->fontMetrics ().horizontalAdvance (button->text ());
+          auto const indicator = button->style ()->pixelMetric (QStyle::PM_MenuButtonIndicator, nullptr, button);
+          QVERIFY2 (button->sizeHint ().width () >= text_width + qMax (0, indicator),
+                    qPrintable (QString {"%1 menuHint=%2 textWidth=%3 indicator=%4"}
+                      .arg (button->objectName ())
+                      .arg (button->sizeHint ().width ())
+                      .arg (text_width)
+                      .arg (indicator)));
+          if (plain.sizeHint ().width () > 80 && indicator > 0)
+            QVERIFY2 (button->sizeHint ().width () > plain.sizeHint ().width (),
+                      qPrintable (QString {"%1 menuHint=%2 plainHint=%3 indicator=%4"}
+                        .arg (button->objectName ())
+                        .arg (button->sizeHint ().width ())
+                        .arg (plain.sizeHint ().width ())
+                        .arg (indicator)));
+        }
+    }
 }
 
 QTEST_MAIN (TestConfigurationDialogLayout)

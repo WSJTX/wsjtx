@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <math.h>
 #include <QPainter>
+#include <utility>
 #include <QPen>
 #include <QPolygon>
 #include <QDebug>
@@ -58,10 +59,10 @@ void EPlotter::resizeEvent(QResizeEvent* )                    //resizeEvent()
     m_h1=30;
     m_h2=m_h-m_h1;
     m_2DPixmap = QPixmap(m_Size.width(), m_h2);
-    m_2DPixmap.fill(Qt::black);
+    m_2DPixmap.fill (plotBackground (Qt::black));
     m_OverlayPixmap = QPixmap(m_Size.width(), m_h2);
     m_ScalePixmap = QPixmap(m_w,30);
-    m_ScalePixmap.fill(Qt::white);
+    m_ScalePixmap.fill (plotBackground (Qt::white));
     m_fSpan=m_w*m_fftBinWidth*m_binsPerPixel;
     m_StartFreq=50 * int((-0.5*m_fSpan)/50.0 - 0.5);
   }
@@ -79,24 +80,47 @@ void EPlotter::paintEvent(QPaintEvent *)                    // paintEvent()
   m_paintEventBusy=false;
 }
 
+QColor EPlotter::plotForeground (QColor const& legacy) const
+{
+  if (m_systemContrast) return m_systemContrast->color (QPalette::Text);
+  if (m_nightPlot) return {0xf4, 0, 0};
+  return legacy;
+}
+
+QColor EPlotter::plotBackground (QColor const& legacy) const
+{
+  if (m_systemContrast) return m_systemContrast->color (QPalette::Base);
+  if (m_nightPlot) return Qt::black;
+  return legacy;
+}
+
+void EPlotter::setPlotAppearance (bool night, std::optional<QPalette> systemContrast)
+{
+  if (m_nightPlot == night && m_systemContrast == systemContrast) return;
+  m_nightPlot = night;
+  m_systemContrast = std::move (systemContrast);
+  DrawOverlay ();
+  draw ();
+}
+
 void EPlotter::draw()                           //draw()
 {
   int i,j,y;
   float blue[4096] {},red[4096] {};
   float gain = pow(10.0,(m_plotGain/20.0));
-  QPen penBlue(QColor(0,255,255),1);
-  QPen penRed(Qt::red,1);
-  QPen penRed2(Qt::red,2);
-  QPen penBlack(Qt::black,1);
-  QPen penBlack2(Qt::black,2);
+  QPen penBlue (plotForeground (Qt::cyan), 1, monochromePlot () ? Qt::DashLine : Qt::SolidLine);
+  QPen penRed (plotForeground (Qt::red), 1);
+  QPen penRed2 (plotForeground (Qt::red), 2);
+  QPen penBlack (plotForeground (Qt::black), 1);
+  QPen penBlack2 (plotForeground (Qt::black), 2);
 
   if(m_2DPixmap.size().width()==0) return;
   QPainter painter2D(&m_2DPixmap);
   QRect tmp(0,0,m_w,m_h2);
   if(m_nColor < 2) {
-    painter2D.fillRect(tmp,Qt::black);
+    painter2D.fillRect (tmp, plotBackground (Qt::black));
   } else {
-    painter2D.fillRect(tmp,Qt::white);
+    painter2D.fillRect (tmp, plotBackground (Qt::white));
     painter2D.setPen(penBlack);
     painter2D.drawLine(0,0,m_w,0);
   }
@@ -165,8 +189,9 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
   QPainter painter(&m_OverlayPixmap);
   painter.setBackground (palette ().brush (backgroundRole ()));
   QLinearGradient gradient(0, 0, 0 ,m_h2);  //fill background with gradient
-  gradient.setColorAt(1, Qt::black);
-  gradient.setColorAt(0, Qt::darkBlue);
+  gradient.setColorAt (1, plotBackground (Qt::black));
+  gradient.setColorAt (0, plotBackground (Qt::darkBlue));
+  if (monochromePlot ()) painter.setPen (plotBackground (Qt::black));
   painter.setBrush(gradient);
   painter.drawRect(0, 0, m_w, m_h2);
   painter.setBrush(Qt::SolidPattern);
@@ -186,7 +211,7 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
 
   m_hdivs = m_w*m_fftBinWidth*m_binsPerPixel/m_freqPerDiv + 0.9999;
 
-  painter.setPen(QPen(Qt::white, 1,Qt::DotLine));
+  painter.setPen (QPen (m_nightPlot ? QColor {0x74, 0, 0} : plotForeground (Qt::white), 1, Qt::DotLine));
   for( int i=1; i<m_hdivs; i++)                   //draw vertical grids
   {
     x=int(i*pixPerHdiv);
@@ -200,6 +225,7 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
   }
 
   QRect rect0;
+  m_ScalePixmap.fill (plotBackground (Qt::white));
   QPainter painter0(&m_ScalePixmap);
   painter0.setBackground (palette ().brush (backgroundRole ()));
 
@@ -209,9 +235,7 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
   QFontMetrics metrics(Font);
   Font.setWeight(QFont::Normal);
   painter0.setFont(Font);
-  painter0.setPen(Qt::black);
-
-  m_ScalePixmap.fill(Qt::white);
+  painter0.setPen (plotForeground (Qt::black));
   painter0.drawRect(0, 0, m_w, 30);
 
 //draw tick marks on upper scale

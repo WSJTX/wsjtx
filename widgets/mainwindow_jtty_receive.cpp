@@ -854,7 +854,7 @@ void MainWindow::decodeJttyDisk(int k)
     state.diskSpectrum.begin(state.diskSpan.id, 0, state.diskSpan.anchor.toMSecsSinceEpoch());
     state.disk = true; state.diskK = 0;
     state.results.resetReplay();
-    m_wideGraph->clearJttyCalls();
+    m_wideGraph->clearCalls();
   }
   if (k > state.diskK)
     state.diskSpectrum.process(state.diskK, dec_data.d2 + state.diskK, k - state.diskK,

@@ -65,7 +65,9 @@ namespace TxEvidence
     UserHalt,
     Watchdog,
     Error,
-    ModeChange
+    ModeChange,
+    QrmYield,
+    BandChange
   };
 
   struct TxOutputError

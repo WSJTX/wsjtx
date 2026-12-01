@@ -2,6 +2,7 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include "wsjtx_config.h"
 #include <QMainWindow>
 #include <QByteArray>
 #include <QString>
@@ -9,7 +10,7 @@
 #include <QLabel>
 #include <QThread>
 #include <QProcess>
-#include <QProgressBar>
+#include "Theme.hpp"
 #include <QTimer>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -44,6 +45,7 @@ class WaitFeaturesApplicationTestController;
 namespace DecoderIpc {class Session;}
 
 #include "DecodedGridHistory.hpp"
+#include <QUuid>
 #include "MultiGeometryWidget.hpp"
 #include "NonInheritingProcess.hpp"
 #include "Audio/AudioDevice.hpp"
@@ -72,6 +74,7 @@ namespace DecoderIpc {class Session;}
 #include "DisplayManual.hpp"
 #include "Network/PSKReporter.hpp"
 #include "Network/Cloudlog.hpp"
+#include "Network/UpdateChecker.hpp"
 #include "logbook/logbook.h"
 #include "astro.h"
 #include "qtextbrowser.h"
@@ -79,6 +82,8 @@ namespace DecoderIpc {class Session;}
 #include "widgets/QSYMessage.h"
 #include "widgets/displaytext.h"
 #include "widgets/qsymonitor.h"
+#include "widgets/HeardByWindow.hpp"
+#include "widgets/LiveCQViewWindow.hpp"
 #include "MessageBox.hpp"
 #include "Network/NetworkAccessManager.hpp"
 #include "AutoRespondSelectionLatch.hpp"
@@ -94,6 +99,7 @@ namespace DecoderIpc {class Session;}
 #include "DecodeOperatingContext.hpp"
 #include "DecodeOutputPlan.hpp"
 #include "BestSPController.hpp"
+#include "HighlightPolicies.hpp"
 #include "DecoderBackend.hpp"
 #include "Ft8MtdDecodeCoordinator.hpp"
 #include "RigFrequencyChangePolicy.hpp"
@@ -149,6 +155,7 @@ class MessageAveraging;
 class ActiveStations;
 class FoxLogWindow;
 class CabrilloLogWindow;
+class SunNoiseDialog;
 class ColorHighlighting;
 class MessageClient;
 class QTime;
@@ -174,6 +181,8 @@ namespace DecodedMessageReaction
   struct QsoReactionSnapshot;
 }
 class EqualizationToolsDialog;
+class UpdateBanner;
+class UpdateDialog;
 class DecodedText;
 class Cloudlog;
 
@@ -185,6 +194,8 @@ class Cloudlog;
 #ifdef WIN32
 class MMTTYIF;
 #endif
+
+class Theme;
 
 class MainWindow
   : public MultiGeometryWidget<3, QMainWindow>
@@ -216,7 +227,7 @@ public:
   explicit MainWindow(QDir const& temp_directory, MultiSettings *,
                       DecoderIpc::Session& decoderSession, unsigned downSampleFactor,
                       QSplashScreen *, QProcessEnvironment const&, bool automated_test,
-                      QString base_style_sheet,
+                      HamlibUpdateState& hamlib_update, Theme&,
                       std::unique_ptr<AudioInputSource> audio_input_source = {},
                       std::unique_ptr<AudioOutputSink> sound_output = {},
                       QString decoder_data_path = {},
@@ -278,7 +289,11 @@ public:
   QString checkLiveAudioTestJttyMailboxOverflow();
   QString checkLiveAudioTestJttyDrain();
   QString checkLiveAudioTestOutputFaults ();
+#if WSJT_ENABLE_UPDATE_CHECK
+  QString checkUpdatePreferencesTest ();
+#endif
   QString checkQsoCompletionTest (QString const& requestedProfile);
+  QString checkFoxHoundExchangeTest (QString const& station);
   bool liveAudioTestJttyStreamActive () const
   {
     return m_jttyTxStream && m_jttyTxStream->isActive ();
@@ -413,6 +428,7 @@ private:
   struct ActiveJt9Decode
   {
     DecodeOperatingContext context;
+    DecodeOperatingContext requestContext;
     bool obsolete {false};
     Ft8MtdDecodeCoordinator::Stage ft8Stage {Ft8MtdDecodeCoordinator::Stage::None};
     qint64 ft8Period {-1};
@@ -434,7 +450,6 @@ private:
 private slots:
   void initialize_fonts ();
   void ScrollBarPosition(int n);
-  void on_actionUse_Dark_Style_triggered (bool checked);
   void on_actionBand_Buttons_triggered ();
   void on_actionVHF_UHF_Buttons_triggered ();
   void on_pb160_clicked();
@@ -465,7 +480,7 @@ private slots:
   void on_pb24G_clicked();
   void check_button_color();
   void refreshWaitFeatureControls();
-  void reset_transmit_controls_after_stop ();
+  void reset_transmit_controls_after_stop (bool keepWaitAndCall = false);
   void stopWRTimeout();
   void stopWCTimeout();
   void bandHoppingTimer();
@@ -493,6 +508,7 @@ private slots:
   void on_actionSettings_triggered();
   void on_monitorButton_clicked (bool);
   void on_actionAbout_triggered();
+  void on_actionCheck_for_Updates_triggered();
   void on_autoButton_clicked (bool);
   void on_stopTxButton_clicked();
   void on_stopButton_clicked();
@@ -624,6 +640,7 @@ private slots:
   void on_actionErase_list_of_Q65_callers_triggered();
   void on_actionExport_Cabrillo_log_triggered();
   void on_actionExport_EME_Cabrillo_log_triggered();
+  void on_actionSun_noise_predictor_triggered();
   bool startTx2();
   void startP1();
   void stopTx();
@@ -679,6 +696,8 @@ private slots:
   void auto_tx_mode(bool);
   void on_actionMessage_averaging_triggered();
   void on_actionActiveStations_triggered();
+  void on_actionHeard_by_triggered(bool checked);
+  void on_actionLiveCQView_triggered(bool checked);
   void on_contest_log_action_triggered ();
   void on_fox_log_action_triggered ();
   void on_actionColors_triggered();
@@ -796,16 +815,18 @@ private:
   {
     QString call;
     QString grid;
-    QString submode;
+    QString submode;            // "30B", "60D"; empty: the period and submode are left alone
     QString report;
     bool txFirst;
   };
 
   void applyExperimentalFT8Filter(const DecodedText& dt, bool& filtered);
   void applyQ65StationSelection (Q65StationSelection const& selection);
+  void liveCQStationClicked (LiveCQViewWindow::Selection const&);
   void processFoxSignals(const DecodedText& dt);
   void processSFoxVerification(const DecodedText& dt, bool& filtered);
-  DecodedMessageReaction::ReactionDisposition processWaitReplyCall(
+  using WaitReaction = DecodedMessageReaction::ReactionDisposition;
+  WaitReaction processWaitReplyCall(
     DecodedText const& dt, DecodedMessageReaction::WaitDecodeSource source,
     bool * block_right_display = nullptr);
   bool applyFiltering(const DecodedText& dt, bool& filtered, DecodeClassification const * classification = nullptr);
@@ -813,24 +834,37 @@ private:
     DecodedText const&, bool initiallyFiltered, DecodeClassification const *) const;
   void setBestSPArmed (bool armed, QString const& feedback = {});
   void cancelAutomaticCQSelection ();
+  void cancelAutomaticSelectionForTxMessage (int message);
   void selectTx6Message ();
   enum class CompetingCQSelection {None, WaitAndCall, WaitAndPounce};
   CompetingCQSelection competingCQSelection () const;
   void cancelBestSPForCQSelection ();
   void completeBestSP (quint64 backendRequest);
   void applyHighlighting(const DecodedText& dt, DisplayText * decodePane, bool updateAlertState,
-                         bool& play_Wanted, bool& play_DXcall, DecodeClassification const * classification = nullptr);
+                         bool& play_Wanted, bool& play_DXcall, DecodeOperatingContext const * operatingContext = nullptr,
+                         DecodeRules::DecodeContext const * ruleContext = nullptr);
+  DecodeRules::DecodeContext decodeRuleContext(DecodedText const&,
+                                               DecodeOperatingContext const * = nullptr,
+                                               DecodeClassification const * = nullptr);
+  void applyUserHighlighting(DecodeRules::DecodeContext const&, DisplayText * decodePane,
+                             bool updateAlertState, bool& play_Wanted);
+  void highlightWorkedStatus(DecodeRules::DecodeContext const&, DisplayText * decodePane);
+  bool workedStatusHighlightingEnabled () const;
+  bool userRuleHighlightingEnabled () const;
+  bool ruleHighlightingEnabled () const;
+  HighlightPolicies::WorkedStatusHighlighter m_workedStatusHighlighter;
+  QString m_ruleSession {QUuid::createUuid ().toString (QUuid::WithoutBraces)};
   void cycleRespondMode();
   static DecodeAlertSound selectDecodeAlertSound(bool alertsEnabled, bool dxCallAlertEnabled, bool wantedAlertEnabled,
                                                  bool play_Wanted, bool play_DXcall, bool hasDXCall);
   void playDecodeAlertSound(bool play_Wanted, bool play_DXcall);
   void playDecodeAlertSound(DecodeAlertSound sound);
-  void updateRespondTarget(const DecodedText& dt, const QString& text, bool pounce,
+  void updateRespondTarget(const DecodedText& dt, bool pounce,
                            QDateTime const& decodePeriodStart, bool diskData);
   QString selectedTxMessage() const;
   AutoRespondPolicy autoRespondPolicy() const;
   bool pendingCqAutoRespondIntent() const;
-  void displayDecodedTextLine(const DecodedText& dt, const QByteArray& line_read, const QString& distance,
+  bool displayDecodedTextLine(const DecodedText& dt, const QByteArray& line_read, const QString& distance,
                               bool haveFSpread, float fSpread, bool bDisplayPoints,
                               DecodeClassification const& classification);
   QString calculateDistanceAndBearing(const DecodedText& dt);
@@ -869,7 +903,7 @@ private:
   enum class TxEnableIntent { Ordinary, DecodedSelection };
   bool canEnableAutoTx (TxControlOrigin, TxEnableIntent = TxEnableIntent::Ordinary) const;
   bool prepareAutoTxEnable (TxControlOrigin, TxEnableIntent = TxEnableIntent::Ordinary);
-  bool installAutoTxEnabled (bool);
+  bool installAutoTxEnabled (bool checked, bool keepWaitAndCall = false);
   bool setAutoTxEnabled (bool, TxControlOrigin, TxEnableIntent = TxEnableIntent::Ordinary);
   bool tryAutomaticSelection (DecodedText const&, bool * block_right_display = nullptr);
   bool applyWaitReactionPlan (DecodedMessageReaction::QsoReactionPlan const&, DecodedText const&,
@@ -887,6 +921,7 @@ private:
   void recordRawTxPlayout (TxEvidence::TxRawPlayoutSnapshot const& snapshot);
   void noteTxStopReason (TxEvidence::TxStopReason reason);
   void requestTxStop (TxEvidence::TxStopReason reason);
+  void guiUpdateAt (QDateTime const& nowUtc);
   void noteTxModeChange (QString const& mode);
   void updateModeControlLock ();
   int txStopTailMs (bool tciAudio) const;
@@ -1070,7 +1105,7 @@ private:
   MultiSettings * m_multi_settings;
   QPushButton * m_configurations_button;
   QSettings * m_settings;
-  QString m_base_style_sheet;
+  Theme& m_theme;
   QScopedPointer<Ui::MainWindow> ui;
   QButtonGroup * m_tx_message_button_group {nullptr};
   QFocusFrame * m_main_window_focus_frame {nullptr};
@@ -1092,12 +1127,35 @@ private:
   MessageBox m_rigErrorMessageBox;
   QScopedPointer<SampleDownloader> m_sampleDownloader;
   QScopedPointer<EqualizationToolsDialog> m_equalizationToolsDialog;
+#if WSJT_ENABLE_UPDATE_CHECK
+  QScopedPointer<UpdateChecker> m_updateChecker;
+  UpdateBanner * m_updateBanner {nullptr};
+  QPointer<UpdateDialog> m_updateDialog;
+  QTimer m_updatePollTimer;
+  bool m_updateAutoCheckEnabled {true};
+  UpdateChecker::Channel m_updateChannel {UpdateChecker::Channel::Stable};
+  std::optional<UpdateChecker::ReleaseInfo> m_notifiedUpdateRelease;
+  QString m_sessionDismissedUpdateVersion;
+  QString m_updateCheckStatusMessage;
+  void initializeUpdateChecker ();
+  void maybeRunScheduledUpdateCheck ();
+  bool shouldNotifyBackgroundUpdate (UpdateChecker::ReleaseInfo const& release) const;
+  void clearUpdateCheckStatusMessage ();
+  void clearUpdateNotification ();
+  void reconcileUpdateResult (QString const& version);
+  void showPendingUpdateBannerIfIdle ();
+  void showUpdateDetailsDialog (UpdateChecker::ReleaseInfo const& release);
+  void applyUpdatePreferences (bool enabled, QString const& channel_key);
+  void dismissUpdateForSession (QString const& version_string);
+  void skipUpdateVersion (QString const& version_string);
+#endif
 
   QScopedPointer<WideGraph> m_wideGraph;
   QScopedPointer<EchoGraph> m_echoGraph;
   QScopedPointer<FastGraph> m_fastGraph;
   QScopedPointer<LogQSO> m_logDlg;
   QScopedPointer<Astro> m_astroWidget;
+  QScopedPointer<SunNoiseDialog> m_sunNoiseDialog;
   QScopedPointer<QSYMessageCreator> m_QSYMessageCreatorWidget;
   QScopedPointer<QSYMessage> m_QSYMessageWidget;
   QScopedPointer<QSYMonitor> m_qsymonitorWidget;
@@ -1106,6 +1164,13 @@ private:
   QScopedPointer<HelpTextWindow> m_mouseCmnds;
   QScopedPointer<MessageAveraging> m_msgAvgWidget;
   QScopedPointer<ActiveStations> m_ActiveStationsWidget;
+  // great-circle azimuth (degrees) and distance (km) from our grid to a locator; false if either is unusable
+  bool azimuth_and_km (QString const& grid, int& az, int& km) const;
+  std::function<double (QString const&)> distance_to_grid () const;
+  std::function<double (QString const&)> bearing_to_grid () const;
+  LiveCQSpotsShare * m_liveCqShare {nullptr};   // Heard by and LiveCQView ask LiveCQ once for the same question
+  QScopedPointer<HeardByWindow> m_heardByWindow;
+  QScopedPointer<LiveCQViewWindow> m_liveCQViewWindow;
   QScopedPointer<FoxLogWindow> m_foxLogWindow;
   QScopedPointer<CabrilloLogWindow> m_contestLogWindow;
   QScopedPointer<ColorHighlighting> m_colorHighlighting;
@@ -1287,6 +1352,7 @@ private:
   bool    m_generated_message_error;
   bool    m_startAnother;
   ActiveJt9Decode m_activeJt9Decode;
+  DecodeOperatingContext m_retainedRuleContext;
   Ft8MtdDecodeCoordinator m_ft8MtdDecodeCoordinator;
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
   qint64 m_liveAudioTestPendingFt8FinalPeriod {-1};
@@ -1401,7 +1467,7 @@ private:
   QLabel band_hopping_label;
   QLabel swr_label;
   QLabel ndecodes_label;
-  QProgressBar progressBar;
+  ThemeProgressBar progressBar;
   QLabel watchdog_label;
   QLabel * m_txFrequencyLabel {};
   QLabel * m_frequencyToleranceLabel {};
@@ -1450,6 +1516,7 @@ private:
   WaitCallTimeoutOwner m_waitCallTimeoutOwner {WaitCallTimeoutOwner::None};
   std::optional<WaitRetryContext> m_waitReplyAttempt;
   std::optional<WaitRetryContext> m_waitCallAttempt;
+  int m_waitCallTransmissionsRemaining {0};
   quint64 m_waitRetryGeneration {0};
   QTimer ptt1Timer;                 //StartTx delay
   QTimer ptt0Timer;                 //StopTx delay
@@ -1487,6 +1554,8 @@ private:
   QString m_path;
   QString m_baseCall;
   QString m_hisCall;
+  enum class SuperHoundFoxSelection {None, AwaitingDecode, Decoded};
+  SuperHoundFoxSelection m_superHoundFoxSelection {SuperHoundFoxSelection::None};
   QString m_hisGrid;
   int m_jttyHisCallSnr = -10;  // SNR of the decode selected as DX call, for %R; cleared when the DX call changes
   Jtty::MacroLibrary m_jttyMacros;
@@ -1513,7 +1582,6 @@ private:
   QString m_fm1;
   QString m_xSent;               //Contest exchange sent
   QMetaObject::Connection m_statusWarningConnection;
-  QString m_statusBarStyleBeforeWarning;
   QString m_xRcvd;               //Contest exchange received
   QString m_currentBandPeriod;
   QString m_nextCall;
@@ -1705,13 +1773,12 @@ private:
   QByteArray m_geometryNoControls;
   QVector<double> m_phaseEqCoefficients;
   bool m_block_udp_status_updates;
-  bool m_useDarkStyle;
 
   //---------------------------------------------------- private functions
   void readSettings();
   void configureModeControlsLayout();
   void updateModeControlsLayout();
-  void applyApplicationStyle(QFont const&, bool dark);
+  void applyApplicationStyle(QFont const&);
   void setTrPeriodVisible(bool);
   void set_application_font (QFont const&);
   void updateMainWindowControlSizes();
@@ -1747,6 +1814,7 @@ private:
   QString expandTxMacros(QString const& message) const;
   void ba2msg(QByteArray ba, char* message);
   void msgtype(QString t, QLineEdit* tx);
+  void setTxMessageStyle (QString const&, QLineEdit *);
   void show_generated_message_error ();
   void clear_generated_message_error ();
   void update_generated_message_error ();
@@ -1796,8 +1864,10 @@ private:
                        bool acknowledge = true,
                        WaitCallTimeoutOwner owner = WaitCallTimeoutOwner::WaitAndCall);
   void cancelWaitRetry (bool reply);
+  void disarmWaitAndCall ();
+  void cancelWaitAndCallForContextChange ();
   void dispatchWaitRetryTimeout (bool reply, quint64 generation);
-  void acknowledgeWaitReply (DecodedText const&, QDateTime const&);
+  void acknowledgeWaitReply (DecodedText const&, QDateTime const&, bool sequencedReply = false);
   void invalidateWaitRetries ();
   void showContestHint(DecodedMessageReaction::ContestHint hint);
   void refreshQsoPane(DecodedText const& message);
@@ -1920,7 +1990,7 @@ private:
   void houndCallers();
   void updateFoxQSOsInProgressDisplay();
   void foxQueueTopCallCommand();
-  void foxRxSequencer(QString msg, QString houndCall, QString rptRcvd);
+  void foxRxSequencer(DecodedText const& message);
   bool foxTxSequencer();
   void foxGenWaveform(int i,QString fm);
   void writeFoxQSO (QString const& msg);

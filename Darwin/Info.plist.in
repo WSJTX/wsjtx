@@ -39,8 +39,6 @@
     <string>NSApplication</string>
     <key>NSHighResolutionCapable</key>
     <string>True</string>
-    <key>NSRequiresAquaSystemAppearance</key>
-    <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>This app requires microphone access to receive signals.</string>
     <key>UIDesignRequiresCompatibility</key>
