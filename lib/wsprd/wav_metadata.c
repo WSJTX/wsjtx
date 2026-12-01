@@ -84,7 +84,12 @@ static int parse_frequency(const char *field, size_t length, double *value)
     }
     if (!digits || whole >= 1.0e6) return -1;
 
-    *value = whole + fraction/scale;
+    // A recording made with no dial frequency carries Freq=0.000000. There is
+    // nothing to apply, so leave the caller's own fallback in charge.
+    double result = whole + fraction/scale;
+    if (result <= 0.0) return -1;
+
+    *value = result;
     return 0;
 }
 
