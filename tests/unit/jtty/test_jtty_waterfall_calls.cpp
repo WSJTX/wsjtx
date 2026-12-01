@@ -55,6 +55,17 @@ private slots:
     QVERIFY (jttyCall ("K1JT DE VK6DW K", true, "K1JT").valid ());
     QVERIFY (!jttyCall ("GRUSS DE HAMBURG", false, "K1JT").valid ()); // not a call
     QVERIFY (!jttyCall ("K1JT DE", false, "K1JT").valid ());
+    // Signing off "DE <name>" is not this form, so a line that opens with two
+    // calls is still read as one.
+    QCOMPARE (jttyCall ("K1JT W3SZ TNX FER QSO DE BOB", false, "K1JT").call,
+              QString ("W3SZ"));
+    QCOMPARE (int (jttyCall ("K1JT W3SZ TNX FER QSO DE BOB", false, "K1JT").kind),
+              int (Kind::Me));
+    QCOMPARE (jttyCall ("W3SZ VK6DW RIG HERE IS A FT-1000 DE OM", false, "K1JT").call,
+              QString ("VK6DW"));
+    QCOMPARE (int (jttyCall ("W3SZ K1JT TNX DE JOE", false, "K1JT").kind),
+              int (Kind::Own));
+    QVERIFY (!jttyCall ("GRUSS AUS HAMBURG DE OM", false, "K1JT").valid ());
     // "CALL1 CALL2 ...": the second call is the sender
     QCOMPARE (jttyCall ("W8KMX WA8ZKR NICE, FT-891 50W HERE", false, "K1JT").call, QString ("WA8ZKR"));
     QCOMPARE (int (jttyCall ("W8KMX WA8ZKR TOO BROKEN UP", false, "K1JT").kind), int (Kind::Other));

@@ -136,9 +136,11 @@ namespace WaterfallCalls
         bool de = false;
         for (int i = 0; i + 1 < words.size (); ++i) {
           if (words[i] != QLatin1String ("DE")) continue;
-          de = true;
           auto const w = stripBrackets (words[i + 1]);
+          // "DE JOE" signs off with a name: not this form, so keep looking and
+          // let a line that opens with two calls still be read as one.
           if (!isCallsign (w)) continue;
+          de = true;
           if (i + 2 < words.size () || !growing) {
             result.call = w;
             for (int j = 0; j < i && !mine.isEmpty (); ++j) {
