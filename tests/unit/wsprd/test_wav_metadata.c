@@ -118,8 +118,7 @@ int main(void)
     expect_frequency("units in the value","Mode=WSPR; Freq=14.097100 MHz",-1,0);
     expect_frequency("negative value","Mode=WSPR; Freq=-14.097100",-1,0);
     // Recorded with no dial frequency known: nothing to apply.
-    expect_frequency("zero frequency",
-                     "Mode=JTTY; Sub Mode=11A; Freq=0.000000; DXCall=DB0QP",-1,0);
+    expect_frequency("zero frequency","Mode=WSPR; Freq=0.000000",-1,0);
 
     expect_frequency("no LIST chunk",NULL,-1,0);
     expect_frequency("no Freq field","Mode=WSPR",-1,0);
