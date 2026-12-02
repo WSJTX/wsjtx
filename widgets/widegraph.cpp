@@ -38,7 +38,7 @@ namespace
 }
 
 WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
-  QDialog(parent),
+  QWidget(parent),
   ui(new Ui::WideGraph),
   m_settings (settings),
   m_palettes_path {":/Palettes"},
@@ -171,7 +171,7 @@ WideGraph::~WideGraph ()
 void WideGraph::closeEvent (QCloseEvent * e)
 {
   saveSettings ();
-  QDialog::closeEvent (e);
+  QWidget::closeEvent (e);
 }
 
 void WideGraph::saveSettings()                                           //saveSettings
@@ -347,7 +347,7 @@ void WideGraph::keyPressEvent(QKeyEvent *e)                                 //F1
     emit f11f12(n);
     break;
   default:
-    QDialog::keyPressEvent (e);
+    QWidget::keyPressEvent (e);
   }
 }
 
