@@ -55,6 +55,8 @@ if [ "$qt_major" = 6 ]; then
   qt_args+=(
     -DQt6_DIR="$qt_prefix/lib/cmake/Qt6"
     -DQT_HOST_PATH="$ARMHF_QT6_HOST_PREFIX"
+    -DWSJT_QT_TARGET_PLUGINS_DIR="$qt_prefix/plugins"
+    -DWSJT_QT_TARGET_TRANSLATIONS_DIR="$qt_prefix/translations"
     -DWSJTX_QT_RELEASE_METADATA_DIR="$metadata"
   )
 fi
