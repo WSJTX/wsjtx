@@ -6,6 +6,7 @@
 #include <QSettings>
 #include <QDateTime>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QTranslator>
 #include <QTimer>
 #include <math.h>
@@ -51,7 +52,10 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   m_paletteEditorTooltip = ui->adjust_palette_push_button->toolTip ();
 
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Wide Graph"));
-  setWindowFlags (Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
+  if (isWindow ())
+    {
+      setWindowFlags (Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
+    }
   setMaximumWidth (MAX_SCREENSIZE);
   setMaximumHeight (880);
 
@@ -84,7 +88,10 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   {
     //Restore user's settings
     SettingsGroup g {m_settings, "WideGraph"};
-    restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+    if (isWindow ())
+      {
+        restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+      }
     ui->widePlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
     ui->widePlot->setPlotGain(m_settings->value("PlotGain", 0).toInt());
     ui->widePlot->setPlot2dGain(m_settings->value("Plot2dGain", 0).toInt());
@@ -177,7 +184,10 @@ void WideGraph::closeEvent (QCloseEvent * e)
 void WideGraph::saveSettings()                                           //saveSettings
 {
   SettingsGroup g {m_settings, "WideGraph"};
-  m_settings->setValue ("geometry", saveGeometry ());
+  if (isWindow ())
+    {
+      m_settings->setValue ("geometry", saveGeometry ());
+    }
   m_settings->setValue ("PlotZero", ui->widePlot->plotZero());
   m_settings->setValue ("PlotGain", ui->widePlot->plotGain());
   m_settings->setValue ("Plot2dGain", ui->widePlot->plot2dGain());
@@ -332,7 +342,12 @@ void WideGraph::on_waterfallAvgSpinBox_valueChanged(int n)                  //Na
 }
 
 void WideGraph::keyPressEvent(QKeyEvent *e)                                 //F11, F12
-{  
+{
+  if (isWindow () && e->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
+    }
   switch(e->key())
   {
   int n;

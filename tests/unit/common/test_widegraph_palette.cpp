@@ -3,6 +3,8 @@
 #include <QtTest>
 #include <QApplication>
 #include <QComboBox>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QMessageBox>
 #include <QPushButton>
 
@@ -372,6 +374,62 @@ private Q_SLOTS:
         window.saveSettings ();
         QCOMPARE (settings.value ("WideGraph/WaterfallPalette").toString (), QString {palette});
       }
+  }
+
+  void standaloneWindowAndKeyHandling ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    WideGraph window {&settings};
+    QVERIFY (window.isWindow ());
+    QCOMPARE (window.windowType (), Qt::Window);
+    QVERIFY (window.windowFlags ().testFlag (Qt::WindowCloseButtonHint));
+    QVERIFY (window.windowFlags ().testFlag (Qt::WindowMinimizeButtonHint));
+
+    QSignalSpy f11f12Spy {&window, &WideGraph::f11f12};
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    QTest::keyClick (&window, Qt::Key_F11);
+    QTest::keyClick (&window, Qt::Key_F12);
+    QTest::keyClick (&window, Qt::Key_F11, Qt::ControlModifier);
+    QTest::keyClick (&window, Qt::Key_F12, Qt::ControlModifier);
+    QCOMPARE (f11f12Spy.count (), 4);
+    QCOMPARE (f11f12Spy.at (0).at (0).toInt (), 11);
+    QCOMPARE (f11f12Spy.at (1).at (0).toInt (), 12);
+    QCOMPARE (f11f12Spy.at (2).at (0).toInt (), 111);
+    QCOMPARE (f11f12Spy.at (3).at (0).toInt (), 112);
+
+    QVERIFY (!settings.contains ("WideGraph/geometry"));
+    QTest::keyClick (&window, Qt::Key_Escape);
+    QVERIFY (!window.isVisible ());
+    QVERIFY (settings.contains ("WideGraph/geometry"));
+    auto const savedGeometry = settings.value ("WideGraph/geometry").toByteArray ();
+    QVERIFY (!savedGeometry.isEmpty ());
+
+    struct CancelHost final : QWidget
+    {
+      int cancels {0};
+      void keyPressEvent (QKeyEvent * event) override
+      {
+        if (event->matches (QKeySequence::Cancel)) ++cancels;
+        else QWidget::keyPressEvent (event);
+      }
+    } host;
+    host.setAttribute (Qt::WA_DontShowOnScreen);
+    WideGraph embedded {&settings, &host};
+    QVERIFY (!embedded.isWindow ());
+    QCOMPARE (embedded.windowFlags (), QWidget {&host}.windowFlags ());
+    host.show ();
+    embedded.show ();
+    QCoreApplication::processEvents ();
+    QTest::keyClick (&embedded, Qt::Key_Escape);
+    QVERIFY (embedded.isVisible ());
+    QCOMPARE (host.cancels, 1);
+    embedded.saveSettings ();
+    QCOMPARE (settings.value ("WideGraph/geometry").toByteArray (), savedGeometry);
   }
 };
 
