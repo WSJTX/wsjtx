@@ -55,6 +55,13 @@ entry reset_ft8apsetvar()
     mycallsave=mycallprev; lhoundsave=lhoundprev; firstsave=first
     first=.false.; mycallprev=mycall; lhoundprev=lhound
     aptypebits=[-1,-1,1]; aptypebitsmy=[-1,-1,1]; aptypebitsdx=[-1,-1,1]
+! The nonstandard MyCall templates are invalid until a rebuild has built them, so a
+! rebuild that stops early does not leave the previous DX call's templates.
+    apsymmyns2=0; apsymmyns2(1)=99; apsymmyns2(30)=99
+    apsymmynsrr73=0; apsymmynsrr73(1)=99; apsymmynsrr73(30)=99
+    apsymmyns73=0; apsymmyns73(1)=99; apsymmyns73(30)=99
+    apsymmynsrrr=0; apsymmynsrrr(1)=99; apsymmynsrrr(30)=99
+    apsymdxstd=0; apsymdxstd(1)=99; apsymdxstd(30)=99
 
 ! shall hash both callsigns for making AP masks with nonstandard callsign message
     if(.not.lhound) call fold_queued_calls_for_state(codec,numthreads)
@@ -83,24 +90,17 @@ entry reset_ft8apsetvar()
              (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 1
         read(c77,'(77i1)',err=1) apcqsym(1:77)
         apcqsym=2*apcqsym-1
-! For a /P DX call with a nonstandard MyCall (or hound mode) nothing below is
-! rebuilt in this call, so the MyCall and hound templates stay due for the next one.
+! A /P DX call in hound mode stops the rebuild here: the hound templates are
+! invalid, and MyCall and the hound setting stay due for the next rebuild. With a
+! nonstandard MyCall the rebuild goes on below.
         if(i3.eq.2 .and. .not.(lmycallstd .and. lhiscallstd .and. .not.lhound)) then
-          mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
           apsym=0; apsym(1)=99; apsym(30)=99 ! not built for this DX call
-          go to 32
+          if(lhound) then
+            apsymsp=0; apsymsp(1)=99; apsymsp(30)=99 ! not built for this DX call
+            mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
+            go to 32
+          endif
         endif
-      endif
-
-      if(lhiscallstd .and. .not.lmycallstd) then
-        msg=trim(hiscall)//' '//trim(hiscall)//' RRR'
-        i3=0; n3=0
-        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-!read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
-        if(i3.ne.1 .or. (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 2
-        read(c77,'(58i1)',err=2) apsymdxstd(1:58)
-        apsymdxstd=2*apsymdxstd-1
       endif
 
       if(.not.lhound .and. .not.lhiscallstd .and. len_trim(hiscall).gt.2) then
@@ -123,15 +123,26 @@ entry reset_ft8apsetvar()
       endif
     endif
 
+    if(.not.lhound .and. .not.lmycallstd .and. lhiscallstd) then
+! DX call template of types 35 and 36; it does not depend on MyCall
+      msg=trim(hiscall)//' '//trim(hiscall)//' RRR'
+      i3=0; n3=0
+      call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
+      call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
+      if(i3.eq.1 .and. msg.eq.msgchk .and. unpk77_successvar) then
+        read(c77,'(58i1)',iostat=ios) apsymdxstd(1:58)
+        if(ios.eq.0) then
+          apsymdxstd=2*apsymdxstd-1
+        else
+          apsymdxstd=0; apsymdxstd(1)=99; apsymdxstd(30)=99
+        endif
+      endif
+    endif
+
     if(.not.lhound .and. .not.lmycallstd .and. len_trim(mycall).gt.2) then
       if(lhiscallstd) then
-        msg='<'//trim(mycall)//'> '//trim(hiscall)//' -15'
-        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-        if(i3.ne.1 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 5
-        read(c77,'(58i1)',err=5) apsymmyns2(1:58)
-        apsymmyns2=2*apsymmyns2-1
-
+! The build stops at the first message the packer rejects, so the templates after it
+! stay invalid; the report, which the packer rejects for a /P DX call, comes last.
         nlenmyc=len_trim(mycall)
         msg=trim(mycall)//' <'//trim(hiscall)//'> RR73'
         call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
@@ -151,6 +162,13 @@ entry reset_ft8apsetvar()
         if(i3.ne.4 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 15
         read(c77,'(77i1)',err=15) apsymmynsrrr(1:77)
         apsymmynsrrr=2*apsymmynsrrr-1
+
+        msg='<'//trim(mycall)//'> '//trim(hiscall)//' -15'
+        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
+        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
+        if(i3.ne.1 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 5
+        read(c77,'(58i1)',err=5) apsymmyns2(1:58)
+        apsymmyns2=2*apsymmyns2-1
 
       else if(lnohiscall) then
 
@@ -253,7 +271,6 @@ entry reset_ft8apsetvar()
   mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
   apsym=0; apsym(1)=99; apsym(30)=99 ! not built: the CQ cannot be packed
   go to 32
-2 apsymdxstd=0; apsymdxstd(1)=99; apsymdxstd(30)=99; go to 32
 3 apsymdxnsrr73=0; apsymdxnsrr73(1)=99; apsymdxnsrr73(30)=99; go to 32
 4 apsymdxns73=0; apsymdxns73(1)=99; apsymdxns73(30)=99; go to 32
 5 apsymmyns2=0; apsymmyns2(1)=99; apsymmyns2(30)=99; go to 32

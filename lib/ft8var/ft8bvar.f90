@@ -1873,6 +1873,11 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     if(iaptype.eq.42 .and. .not.lqsorrr) cycle ! not RRR signal
                     if(iaptype.eq.43 .and. .not.lqso73) cycle ! not 73 signal
                     if(iaptype.eq.44 .and. .not.lqsorr73) cycle ! not RR73 signal
+                    if(iaptype.eq.41 .and. apsymmyns2(1).eq.99) cycle ! no valid template
+                    if(iaptype.eq.42 .and. apsymmynsrrr(1).eq.99) cycle
+                    if(iaptype.eq.43 .and. apsymmyns73(1).eq.99) cycle
+                    if(iaptype.eq.44 .and. apsymmynsrr73(1).eq.99) cycle
+                    if((iaptype.eq.35 .or. iaptype.eq.36) .and. apsymdxstd(1).eq.99) cycle ! no valid DX call template
                     if(iaptype.gt.39 .and. .not.lapmyc) cycle
                     if(lnomycall .and. iaptype.gt.39 .and. iaptype.lt.45) cycle ! skip QSO signals if mycall is empty
                     if(lnohiscall .and. iaptype.ne.1 .and. iaptype.ne.40) cycle ! skip DXCall masks if empty
@@ -2038,7 +2043,9 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                  if(iaptype.eq.111 .and. lapcqonly) cycle ! skip weak CQ signals with std call
                  if(iaptype.eq.31 .and. apcqsym(1).eq.99) cycle ! no valid CQ template
                  if((iaptype.eq.21 .or. iaptype.eq.23 .or. iaptype.eq.36) .and. &
-                      apsym(1).eq.99) cycle ! no valid MyCall and DX call template
+                      (apsym(1).eq.99 .or. apsym(30).eq.99)) cycle ! no valid MyCall and DX call template
+                 if((iaptype.eq.22 .or. iaptype.eq.24) .and. &
+                      apsymsp(1).eq.99) cycle ! no valid special message template
 
                  apmask=0
                  if(iaptype.eq.1) then ! CQ ??? ??? type 1 msg

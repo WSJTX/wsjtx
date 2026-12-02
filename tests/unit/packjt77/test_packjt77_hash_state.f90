@@ -3,7 +3,7 @@ program test_packjt77_hash_state
   use packjt77
   use packjt77_test_helpers
   use ft8_mod1, only : mycall, hiscall, lhound, mybcall, hisbcall, hisgrid4, apcqsym, apsym, aptypebits, &
-       apsymmyns2, apsymsp, idtone56_valid, idtone56, idtonecqdx_valid, idtonecqdx, &
+       apsymmyns2, apsymmynsrr73, apsymmyns73, apsymmynsrrr, apsymdxstd, apsymsp, idtone56_valid, idtone56, idtonecqdx_valid, idtonecqdx, &
        aptypebitsmy, aptypebitsdx
   implicit none
 
@@ -1004,10 +1004,10 @@ contains
   subroutine expect_ft8apsetvar_templates_carry_message_type()
 ! A standard /P call is sent as a type 2 message, so the AP templates built for
 ! it carry the type bits 010 (not the type 1 pattern 001) and the /P flag.
-! With a nonstandard MyCall, or in hound mode, nothing after the CQ template is
-! rebuilt for a /P DX call in the same call: the other templates keep what they
-! held (the checks below preset them); when MyCall or the hound setting changed in
-! that call they are rebuilt by the next.
+! In hound mode a /P DX call stops the rebuild after the CQ template and marks the
+! hound templates invalid; when MyCall or the hound setting changed in that call
+! they are rebuilt by the next. With a nonstandard MyCall the rebuild goes on and
+! builds its templates.
     logical(1) :: lmycallstd, lhiscallstd
     character(len=77) :: c77
     integer :: i3,n3,expected(77)
@@ -1123,10 +1123,8 @@ contains
     mycall='N0AAA       '
     mybcall='N0AAA       '
 
-! The same with a nonstandard MyCall: nothing after the CQ template is built
-! for a /P DX call, so the MyCall template keeps what it held. The next decode
-! rebuilds it, and a /P report to a hashed MyCall cannot be packed, so it is
-! then marked invalid.
+! A nonstandard MyCall and a /P DX call, MyCall and the DX call changing together:
+! a /P report to a hashed MyCall cannot be packed, so that template is invalid.
     lmycallstd=.false.
     mycall='PJ4/N0AAA   '
     mybcall='N0AAA       '
@@ -1140,7 +1138,6 @@ contains
     mycall='PJ4/N0BBB   '
     hiscall='K1ABC/P     '
     hisbcall='K1ABC/P     '
-    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call assert_true('nonstandard-MyCall template rebuilt (invalid: a /P report cannot be packed) after MyCall and the DX call changed together', &
          apsymmyns2(1).eq.99)
@@ -1189,7 +1186,8 @@ contains
     hiscall='K1ABC/P     '
     hisbcall='K1ABC/P     '
 
-! Nonstandard MyCall and hound mode also leave their templates alone for a /P DX call.
+! Nonstandard MyCall with a /P DX call: the templates are built for the pair. Hound
+! mode is checked after it.
     hisgrid4='    '
     lmycallstd=.false.
     mycall='PJ4/N0AAA   '
@@ -1199,12 +1197,125 @@ contains
     knowledge%dxcall13='K1ABC/P'
     call reset_ft8apsetvar()
     apsymmyns2=7.0
+    apsymmynsrr73=7.0
+    apsymmyns73=7.0
+    apsymmynsrrr=7.0
     apsym=7.0
+    call fillhashvar(1,.false.,knowledge)
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call assert_true('CQ /P template built, nonstandard MyCall',apcqsym(1).ne.99)
-    call assert_true('nonstandard-MyCall templates left alone for a /P DX call', &
-         all(apsymmyns2.eq.7.0))
     call assert_true('MyCall and DX call template not built for this DX call (invalid)', apsym(1).eq.99)
+    call assert_true('nonstandard-MyCall report template invalid for a /P DX call', apsymmyns2(1).eq.99)
+    call pack77_for_state(knowledge,'PJ4/N0AAA <K1ABC/P> RR73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('RR73 template built for a /P DX call, nonstandard MyCall', &
+         i3.eq.4 .and. all(apsymmynsrr73.eq.2*expected-1))
+    call pack77_for_state(knowledge,'PJ4/N0AAA <K1ABC/P> 73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('73 template built for a /P DX call, nonstandard MyCall', &
+         i3.eq.4 .and. all(apsymmyns73.eq.2*expected-1))
+    call pack77_for_state(knowledge,'PJ4/N0AAA <K1ABC/P> RRR',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('RRR template built for a /P DX call, nonstandard MyCall', &
+         i3.eq.4 .and. all(apsymmynsrrr.eq.2*expected-1))
+
+! MyCall changes while the /P DX call stays: the templates follow MyCall.
+    mycall='VE3/N0AAA   '
+    mybcall='N0AAA       '
+    call clear_all_state('VE3/N0AAA','K1ABC/P')
+    knowledge%mycall13='VE3/N0AAA'
+    knowledge%dxcall13='K1ABC/P'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call pack77_for_state(knowledge,'VE3/N0AAA <K1ABC/P> RR73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('RR73 template follows a MyCall change with the same /P DX call', &
+         i3.eq.4 .and. all(apsymmynsrr73.eq.2*expected-1))
+    mycall='PJ4/N0AAA   '
+    call clear_all_state('PJ4/N0AAA','K1ABC/P')
+    knowledge%mycall13='PJ4/N0AAA'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+
+! A /P DX call is entered in hound mode, then hound mode is switched off and MyCall
+! becomes nonstandard with that DX call: the templates are built for the pair.
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call clear_all_state('PJ4/N0AAA','K1ABC')
+    knowledge%dxcall13='K1ABC'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    lhound=.true.
+    lmycallstd=.true.
+    mycall='N0AAA       '
+    mybcall='N0AAA       '
+    hiscall='K1ABC/P     '
+    hisbcall='K1ABC       '
+    call clear_all_state('N0AAA','K1ABC/P')
+    knowledge%mycall13='N0AAA'
+    knowledge%dxcall13='K1ABC/P'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    lhound=.false.
+    lmycallstd=.false.
+    mycall='PJ4/N0AAA   '
+    hisbcall='K1ABC/P     '
+    call clear_all_state('PJ4/N0AAA','K1ABC/P')
+    knowledge%mycall13='PJ4/N0AAA'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call pack77_for_state(knowledge,'PJ4/N0AAA <K1ABC/P> RR73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('RR73 template built after hound mode was switched off', &
+         i3.eq.4 .and. all(apsymmynsrr73.eq.2*expected-1))
+
+! The DX call template of the 35 and 36 passes follows MyCall becoming nonstandard
+! with the DX call unchanged, and is invalid for a /P DX call.
+    lmycallstd=.true.
+    mycall='N0AAA       '
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call clear_all_state('N0AAA','K1ABC')
+    knowledge%mycall13='N0AAA'
+    knowledge%dxcall13='K1ABC'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    apsymdxstd=7.0
+    lmycallstd=.false.
+    mycall='PJ4/N0AAA   '
+    call clear_all_state('PJ4/N0AAA','K1ABC')
+    knowledge%mycall13='PJ4/N0AAA'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call pack77_for_state(knowledge,'K1ABC K1ABC RRR',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('DX call template rebuilt when MyCall became nonstandard', &
+         i3.eq.1 .and. all(apsymdxstd(1:58).eq.2*expected(1:58)-1))
+    hiscall='K1ABC/P     '
+    hisbcall='K1ABC/P     '
+    call clear_all_state('PJ4/N0AAA','K1ABC/P')
+    knowledge%mycall13='PJ4/N0AAA'
+    knowledge%dxcall13='K1ABC/P'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('DX call template invalid for a /P DX call', apsymdxstd(1).eq.99)
+
+! A DX call that is not /P afterwards gets the usual templates again.
+    call clear_all_state('PJ4/N0AAA','K1ABC')
+    knowledge%dxcall13='K1ABC'
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call pack77_for_state(knowledge,'PJ4/N0AAA <K1ABC> RR73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('RR73 template follows the DX call back to a plain call', &
+         all(apsymmynsrr73.eq.2*expected-1))
+    hiscall='K1ABC/P     '
+    hisbcall='K1ABC/P     '
+    call clear_all_state('PJ4/N0AAA','K1ABC/P')
+    knowledge%dxcall13='K1ABC/P'
 
     lmycallstd=.true.
     lhound=.true.
@@ -1217,10 +1328,78 @@ contains
     apsymsp=7.0
     apsym=7.0
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
-    call assert_true('hound templates left alone for a /P DX call', &
-         all(apsymsp.eq.7.0))
+    call assert_true('hound special message template invalid for a /P DX call', &
+         apsymsp(1).eq.99)
     call assert_true('hound MyCall and DX call template not built for this DX call (invalid)', apsym(1).eq.99)
+
+! MyCall and the /P DX call change in the same call, after a hound call that was
+! not stopped: the stop leaves the hound templates due, and the next call builds
+! them for the new MyCall.
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call clear_all_state('N0AAA','K1ABC')
+    knowledge%mycall13='N0AAA'
+    knowledge%dxcall13='K1ABC'
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    mycall='N0CCC       '
+    mybcall='N0CCC       '
+    hiscall='K1DEF/P     '
+    call clear_all_state('N0CCC','K1DEF/P')
+    knowledge%mycall13='N0CCC'
+    knowledge%dxcall13='K1DEF/P'
+    hisbcall='K1DEF       '
+    apsymsp=7.0
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('hound templates not rebuilt by the stopped call', apsymsp(1).eq.99)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('hound templates rebuilt by the next call', apsymsp(1).ne.99)
     lhound=.false.
+
+! A rebuild that stops early leaves the nonstandard MyCall templates invalid, not
+! those of the previous DX call: a MyCall that a type 4 message cannot carry, and a
+! DX call whose CQ cannot be packed.
+    lmycallstd=.false.
+    lhound=.false.
+    lhiscallstd=.true.
+    mycall='PJ4/N0AAA   '
+    mybcall='N0AAA       '
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call clear_all_state('PJ4/N0AAA','K1ABC')
+    knowledge%mycall13='PJ4/N0AAA'
+    knowledge%dxcall13='K1ABC'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('nonstandard MyCall templates built', &
+         apsymmynsrr73(1).ne.99 .and. apsymmyns2(1).ne.99 .and. apsymdxstd(1).ne.99)
+    mycall='PJ4/N0AAAXY1'
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('templates invalid when MyCall does not fit a type 4 message', &
+         apsymmynsrr73(1).eq.99 .and. apsymmyns2(1).eq.99)
+    mycall='PJ4/N0AAA   '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    hiscall='Q1ABC       '
+    hisbcall='Q1ABC       '
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('templates invalid after a CQ that cannot be packed', &
+         apsymmynsrr73(1).eq.99 .and. apsymmyns73(1).eq.99 .and. apsymmynsrrr(1).eq.99 .and. &
+         apsymmyns2(1).eq.99 .and. apsymdxstd(1).eq.99)
+! An empty MyCall still gets the DX call template of types 35 and 36.
+    mycall='            '
+    mybcall='            '
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call clear_all_state('','K1ABC')
+    knowledge%dxcall13='K1ABC'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call pack77_for_state(knowledge,'K1ABC K1ABC RRR',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('DX call template built with an empty MyCall', &
+         i3.eq.1 .and. all(apsymdxstd(1:58).eq.2*expected(1:58)-1))
+    lmycallstd=.true.
+    mycall='N0AAA       '
+    mybcall='N0AAA       '
 
     hisgrid4='    '
     hiscall='            '
