@@ -32,7 +32,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
        apcqsym,aptypebits,aptypebitsmy,aptypebitsdx,apsymdxnsrr73,apsymdxns73,mybcall,hisbcall,lskiptx1,nft8cycles,    &
        ctwkw,ctwkn,nincallthr,msgincall,xdtincall,maskincallthr,ctwk256,numcqsig, &
        numdeccq,evencq,oddcq,nummycsig,numdecmyc,evenmyc,oddmyc,idtone56,         &
-       idtone56_valid,                                                            &
+       idtone56_valid,idtonecqdx,idtonecqdx_valid,                                &
        idtonecqdxcns,evenqso,oddqso,nmycnsaptypes,apsymmyns1,apsymmyns2,          &
        apsymmynsrr73,apsymmyns73,apsymdxstd,apsymdxnsr73,apsymdxns732,ltxing,     &
        apsymmynsrrr,idtonedxcns73,idtonefox73,idtonespec  !ft8md added
@@ -865,6 +865,14 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
         endif
         if(ndxt.gt.3) ldxcsig=.true.
         if(lcqsignal .and. ldxcsig) lcqdxcsig=.true.
+        if(.not.idtone56_valid(1) .and. idtonecqdx_valid .and. lcqsignal) then
+           ncqt=0 ! not ndxt: the CQ signature is not a DX report signal
+           do k11=17,26
+              ip=maxloc(s8(:,k11))
+              if(ip(1).eq.idtonecqdx(k11-7)+1) ncqt=ncqt+1
+           enddo
+           if(ncqt.gt.3) lcqdxcsig=.true.
+        endif
      endif
 ! nonstd DXCall search in idle mode
      if(.not.lhiscallstd .and. len_trim(hiscall).gt.2) then ! nonstandard DXCall
@@ -1868,8 +1876,9 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     if(iaptype.gt.39 .and. .not.lapmyc) cycle
                     if(lnomycall .and. iaptype.gt.39 .and. iaptype.lt.45) cycle ! skip QSO signals if mycall is empty
                     if(lnohiscall .and. iaptype.ne.1 .and. iaptype.ne.40) cycle ! skip DXCall masks if empty
-                    if(iaptype.gt.30 .and. iaptype.lt.40 .and. .not.stophint) cycle ! in QSO, reduce number of CPU cycles
+                    if(iaptype.gt.30 .and. iaptype.lt.40 .and. .not.lenabledxcsearch) cycle ! DX Call search disabled
                     if(iaptype.eq.31 .and. .not.lcqdxcsig) cycle ! not CQ signal from std DXCall
+                    if(iaptype.eq.31 .and. apcqsym(1).eq.99) cycle ! no valid CQ template
                     if(iaptype.gt.34 .and. iaptype.lt.37 .and. (.not.ldxcsig .or. lapcqonly)) cycle ! not DXCall signal, skip weak CQ signals
                     if(iaptype.gt.30 .and. iaptype.lt.40 .and. .not.lwidedxcsearch .and. loutapwid) cycle ! if wideband DX search disabled
 

@@ -3,7 +3,8 @@ program test_packjt77_hash_state
   use packjt77
   use packjt77_test_helpers
   use ft8_mod1, only : mycall, hiscall, lhound, mybcall, hisbcall, hisgrid4, apcqsym, apsym, aptypebits, &
-       apsymmyns2, apsymsp, aptypebitsmy, aptypebitsdx
+       apsymmyns2, apsymsp, idtone56_valid, idtone56, idtonecqdx_valid, idtonecqdx, &
+       aptypebitsmy, aptypebitsdx
   implicit none
 
   integer :: ntests
@@ -13,6 +14,11 @@ program test_packjt77_hash_state
        import :: pack77_state
        integer, intent(in) :: numthreads
        logical, intent(in) :: lfill
+       type(pack77_state), target, optional, intent(inout) :: knowledge
+     end subroutine
+     subroutine tone8(lmycallstd,lhiscallstd,knowledge)
+       import :: pack77_state
+       logical(1), intent(in) :: lmycallstd,lhiscallstd
        type(pack77_state), target, optional, intent(inout) :: knowledge
      end subroutine
      subroutine ft8apsetvar(lmycallstd,lhiscallstd,numthreads,knowledge)
@@ -48,6 +54,7 @@ program test_packjt77_hash_state
   call expect_failed_pack77_candidates_do_not_record_hashes()
   call expect_ft8apsetvar_does_not_record_template_hashes()
   call expect_ft8apsetvar_templates_carry_message_type()
+  call expect_dx_signature_with_nonstandard_mycall()
   call expect_var_tx_rx_separation()
   call expect_mycall_dxcall_substitutions()
   call expect_invalid_standard_call_decode_failure()
@@ -945,6 +952,54 @@ contains
 
     ntests=ntests+1
   end subroutine expect_ft8apsetvar_does_not_record_template_hashes
+
+  subroutine expect_dx_signature_with_nonstandard_mycall()
+! A CQ from the DX station is searched for through tone slot 1 (the report
+! message).  A /P DX call cannot be sent in a report to a hashed MyCall, so its
+! CQ tones are kept apart from the report slots, which ft8svar would match as
+! a report the DX never sent.
+    logical(1) :: lmycallstd, lhiscallstd
+    character(len=37) :: input, msgsent
+    integer*1 :: msgbits(77)
+    integer :: itone(79), i3, n3
+    type(pack77_state), target :: knowledge
+
+    lmycallstd=.false.
+    lhiscallstd=.true.
+    lhound=.false.
+    mycall='PJ4/N0AAA   '
+    mybcall='N0AAA       '
+    call clear_all_state('PJ4/N0AAA','K1ABC')
+    knowledge%mycall13='PJ4/N0AAA'
+    knowledge%dxcall13='K1ABC'
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call tone8(lmycallstd,lhiscallstd,knowledge)
+    call assert_true('DX signature, plain DX call, nonstandard MyCall',logical(idtone56_valid(1)))
+    call assert_true('no CQ signature needed for a plain DX call',.not.logical(idtonecqdx_valid))
+
+    call clear_all_state('PJ4/N0AAA','K1ABC/P')
+    knowledge%dxcall13='K1ABC/P'
+    hiscall='K1ABC/P     '
+    hisbcall='K1ABC/P     '
+    call tone8(lmycallstd,lhiscallstd,knowledge)
+    call assert_true('no report slot for a /P DX call, nonstandard MyCall',.not.logical(idtone56_valid(1)))
+    call assert_true('CQ signature for a /P DX call, nonstandard MyCall',logical(idtonecqdx_valid))
+    input='CQ K1ABC/P'
+    call genft8(input,i3,n3,msgsent,msgbits,itone)
+    call assert_true('CQ signature holds the tones of the CQ', &
+         all(idtonecqdx(1:29).eq.itone(8:36)) .and. all(idtonecqdx(30:58).eq.itone(44:72)))
+
+    call clear_all_state('PJ4/N0AAA','K1ABC')
+    knowledge%dxcall13='K1ABC'
+    hiscall='K1ABC       '
+    hisbcall='K1ABC       '
+    call tone8(lmycallstd,lhiscallstd,knowledge)
+    call assert_true('CQ signature cleared by a plain DX call after a /P one',.not.logical(idtonecqdx_valid))
+    lmycallstd=.true.
+    mycall='N0AAA       '
+    mybcall='N0AAA       '
+  end subroutine expect_dx_signature_with_nonstandard_mycall
 
   subroutine expect_ft8apsetvar_templates_carry_message_type()
 ! A standard /P call is sent as a type 2 message, so the AP templates built for

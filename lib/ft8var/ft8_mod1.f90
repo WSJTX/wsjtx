@@ -31,7 +31,7 @@ module ft8_mod1
        apsymmyns2(58),apsymmynsrr73(77),apsymmyns73(77),                  &
        nmycnsaptypes(0:5,27),apsymdxstd(58),apsymdxnsr73(77),             &
        apsymdxns732(77),apsymmynsrrr(77),idtonedxcns73(58),               &
-       idtonefox73(58),idtonespec(58),nintcount,aptypebits(3),aptypebitsmy(3),aptypebitsdx(3)
+       idtonefox73(58),idtonespec(58),nintcount,aptypebits(3),aptypebitsmy(3),aptypebitsdx(3),idtonecqdx(58)
   integer, parameter :: mrr73(19)=2*PACK77_TYPE1_RR73_TAIL-1
   integer*1 gen(91,174)
   logical one(0:511,0:8),first_osd
@@ -40,7 +40,7 @@ module ft8_mod1
   logical(1) lapmyc,lagcc,lagccbail,lhound,lenabledxcsearch,              &
        lwidedxcsearch,lmultinst,lskiptx1,ltxing
   logical(1) idtone25_valid(25),idtone56_valid(56),idtone76_valid(76)
-  logical(1) csyncsd_valid,csyncsdcq_valid
+  logical(1) csyncsd_valid,csyncsdcq_valid,idtonecqdx_valid
   data maskincallthr/0,30,45,55,65,75,85,90,95,100,105,110,115,120,125,   &
        130,135,140,145,150,155,160,165,170,175/
   data     mcq/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0/
@@ -120,6 +120,7 @@ module ft8_mod1
   data idtone25_valid/25*.false./
   data idtone56_valid/56*.false./
   data idtone76_valid/76*.false./
+  data idtonecqdx_valid/.false./
   data csyncsd_valid/.false./
   data csyncsdcq_valid/.false./
 
@@ -614,6 +615,7 @@ contains
     idtone25_valid=.false.
     idtone56_valid=.false.
     idtone76_valid=.false.
+    idtonecqdx_valid=.false.
     csyncsd_valid=.false.
     csyncsdcq_valid=.false.
     first_osd=.true.
