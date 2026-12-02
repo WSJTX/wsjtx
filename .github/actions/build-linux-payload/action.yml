@@ -497,6 +497,8 @@ runs:
         source .github/scripts/linux-artifact-validation.sh
         if [ "$WSJTX_BUILD_QT_MAJOR" = 6 ]; then
           export QMAKE="$QT_PREFIX/bin/qmake"
+          export LD_LIBRARY_PATH="$QT_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export EXTRA_PLATFORM_PLUGINS=libqoffscreen.so
           linux_qt6_appimage_tls_libraries extra_libraries "$QT_PREFIX"
         fi
         # linuxdeploy excludes libgpg-error even when bundled libgcrypt needs it.

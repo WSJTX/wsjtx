@@ -122,6 +122,7 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 export OUTPUT="wsjtx-${VERSION}-${TARGET}.AppImage"
 extra_libraries=()
 if [ "$qt_major" = 6 ]; then
+  export EXTRA_PLATFORM_PLUGINS=libqoffscreen.so
   linux_qt6_appimage_tls_libraries extra_libraries "$ARMHF_QT6_PREFIX"
 fi
 # linuxdeploy excludes libgpg-error even when bundled libgcrypt needs it.
