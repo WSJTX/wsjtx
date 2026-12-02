@@ -21,6 +21,7 @@
 #include <QSettings>
 #include <QKeyEvent>
 #include <QPaintEvent>
+#include <QPainter>
 #include <QWheelEvent>
 #include <QProcessEnvironment>
 #include <QSharedMemory>
@@ -53,6 +54,7 @@
 #include <QVector>
 #include <QCursor>
 #include <QToolTip>
+#include <QToolButton>
 #include <QAction>
 #include <QButtonGroup>
 #include <QActionGroup>
@@ -191,6 +193,23 @@ namespace {
   int const ReferenceSpectrumMeasureSeconds = 7;
   // Bit 7 is unused by the legacy nexp_decode contest packing.
   int constexpr q65PileupDecodeFlag = 1 << 7;
+
+  class RecoveryStatusLabel final : public QLabel
+  {
+  public:
+    using QLabel::QLabel;
+
+  protected:
+    void paintEvent (QPaintEvent *) override
+    {
+      QPainter painter {this};
+      auto const bounds = contentsRect ();
+      style ()->drawItemText (&painter, bounds, alignment () | Qt::TextSingleLine,
+                              palette (), isEnabled (),
+                              fontMetrics ().elidedText (text (), Qt::ElideRight, bounds.width ()),
+                              foregroundRole ());
+    }
+  };
 
   QString decodeHeadingText(QString const& headings)
   {
@@ -1498,33 +1517,52 @@ MainWindow::MainWindow(QDir const& temp_directory,
     m_first_error = false;
     rigFailure (reason, true);
   });
-  auto * recovery_label = new QLabel {this};
+  auto * bar = statusBar ();
+  auto * recovery_label = new RecoveryStatusLabel {bar};
   recovery_label->setObjectName (QStringLiteral ("rigRecoveryStatus"));
-  recovery_label->setWordWrap (true);
-  recovery_label->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
-  recovery_label->setAccessibleName (tr ("Radio recovery status"));
-  auto * stop_recovery = new QPushButton {tr ("Stop trying"), this};
-  stop_recovery->setObjectName (QStringLiteral ("stopRigRecovery"));
-  stop_recovery->setAccessibleDescription (tr ("Stop automatic radio connection attempts."));
-  auto * retry_recovery = new QPushButton {tr ("Retry"), this};
-  retry_recovery->setObjectName (QStringLiteral ("retryRigRecovery"));
-  retry_recovery->setAccessibleDescription (tr ("Retry the radio connection."));
-  statusBar ()->addPermanentWidget (recovery_label, 1);
-  statusBar ()->addPermanentWidget (stop_recovery);
+  recovery_label->setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Preferred);
+  recovery_label->setMinimumWidth (1); // allow elision below QLabel's minimum text width
+  recovery_label->setTextFormat (Qt::PlainText);
   recovery_label->hide ();
-  stop_recovery->hide ();
-  statusBar ()->addPermanentWidget (retry_recovery);
-  retry_recovery->hide ();
-  connect (retry_recovery, &QPushButton::clicked, &m_config, &Configuration::retry_recovery);
-  connect (stop_recovery, &QPushButton::clicked, &m_config, &Configuration::stop_recovery);
+  auto recovery_button = [bar] (QString const& name, QString const& text, QString const& description) {
+    auto * button = new QToolButton {bar};
+    button->setObjectName (name);
+    button->setText (text);
+    button->setToolButtonStyle (Qt::ToolButtonTextOnly);
+    button->setFocusPolicy (Qt::StrongFocus);
+    button->setAccessibleDescription (description);
+    button->hide ();
+    return button;
+  };
+  auto * stop_recovery = recovery_button (QStringLiteral ("stopRigRecovery"), tr ("Stop trying"),
+                                          tr ("Stop automatic radio connection attempts."));
+  auto * retry_recovery = recovery_button (QStringLiteral ("retryRigRecovery"), tr ("Retry"),
+                                           tr ("Retry the radio connection."));
+  connect (retry_recovery, &QToolButton::clicked, &m_config, &Configuration::retry_recovery);
+  connect (stop_recovery, &QToolButton::clicked, &m_config, &Configuration::stop_recovery);
+  // QStatusBar includes registered hidden widgets when it calculates its minimum height.
+  auto set_present = [bar] (QWidget * widget, bool present) {
+    if (present && widget->isHidden ())
+      {
+        bar->addPermanentWidget (widget);
+        widget->show ();
+      }
+    else if (!present && !widget->isHidden ()) bar->removeWidget (widget);
+  };
+  auto const last_tx_width = last_tx_label.minimumWidth ();
   connect (&m_config, &Configuration::recovery_status, this,
-    [recovery_label, stop_recovery, retry_recovery] (QString const& text, Configuration::RecoveryStatus status) {
+    [this, recovery_label, stop_recovery, retry_recovery, set_present, last_tx_width]
+    (QString const& text, Configuration::RecoveryStatus status) {
       using Status = Configuration::RecoveryStatus;
+      // Let the recovery message use the space normally reserved for the last transmission.
+      bool const idle = status == Status::Inactive;
+      last_tx_label.setMinimumWidth (idle ? last_tx_width : 1);
       recovery_label->setText (text);
+      recovery_label->setToolTip (text);
       recovery_label->setAccessibleName (text);
-      recovery_label->setVisible (status != Status::Inactive);
-      stop_recovery->setVisible (status == Status::Recovering || status == Status::Paused);
-      retry_recovery->setVisible (status == Status::Stopped);
+      set_present (recovery_label, !idle);
+      set_present (stop_recovery, status == Status::Recovering || status == Status::Paused);
+      set_present (retry_recovery, status == Status::Stopped);
     });
   connect (&m_config, &Configuration::udp_server_changed, m_messageClient, &MessageClient::set_server);
   connect (&m_config, &Configuration::udp_server_port_changed, m_messageClient, &MessageClient::set_server_port);
