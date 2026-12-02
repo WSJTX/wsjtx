@@ -486,7 +486,13 @@ void MainWindow::on_addButton_clicked()                       //Add button
     if (f0.exists ()) f0.remove ();
     f1.copy (old_path);                       // copying as we want to
                                               // preserve symlinks
-    f1.open (QFile::WriteOnly | QFile::Text); // truncates
+    if (!f1.open (QFile::WriteOnly | QFile::Text)) {
+      m_call3Modified = false;
+      MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
+                                   , tr ("Cannot open \"%1\" for writing: %2")
+                                   .arg (f1.fileName ()).arg (f1.errorString ()));
+      return;
+    }
     f2.seek (0);
     QByteArray tmp = f2.readAll();
     if (tmp != (const char*)NULL) f1.write (tmp);                 // copy contents
