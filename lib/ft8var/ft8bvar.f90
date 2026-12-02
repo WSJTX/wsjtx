@@ -2109,11 +2109,11 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     llrz(74)=apmag*(+1)
                     llrz(75:77)=apmag*(-1)
                  else if(iaptype.eq.31) then ! CQ  DxCall Grid(???)
-                    if(isubp2.eq.23) then
+                    if(isubp2.eq.20) then
                        llrz=llrc
-                    else if(isubp2.eq.24) then
+                    else if(isubp2.eq.21) then
                        llrz=llrb
-                    else if(isubp2.eq.25) then
+                    else if(isubp2.eq.22) then
                        llrz=llra
                     endif
                     if(lhiscallstd) then
