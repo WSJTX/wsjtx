@@ -939,9 +939,10 @@ jobs:
           chmod +x "${SCRIPTS}/postinstall"
 
           pkgbuild --analyze --root "${PAYLOAD}" "$RUNNER_TEMP/components.plist"
-          /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$RUNNER_TEMP/components.plist" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Set :0:BundleIsVersionChecked false" "$RUNNER_TEMP/components.plist" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Set :0:BundleOverwriteAction upgrade" "$RUNNER_TEMP/components.plist" 2>/dev/null || true
+          test "$(plutil -extract 0.RootRelativeBundlePath raw "$RUNNER_TEMP/components.plist")" = Applications/wsjtx.app
+          plutil -replace 0.BundleIsRelocatable -bool NO "$RUNNER_TEMP/components.plist"
+          plutil -replace 0.BundleIsVersionChecked -bool NO "$RUNNER_TEMP/components.plist"
+          plutil -replace 0.BundleOverwriteAction -string upgrade "$RUNNER_TEMP/components.plist"
 
           pkgbuild \
             --root "${PAYLOAD}" \
