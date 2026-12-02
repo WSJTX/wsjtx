@@ -651,13 +651,16 @@ private Q_SLOTS:
       << Cloudlog::UploadStatus::Rejected
       << QStringLiteral ("bad ADIF");
 
+    QByteArray const malformedBody {"ok"};
+    QJsonParseError parseError;
+    QVERIFY (QJsonDocument::fromJson (malformedBody, &parseError).isNull ());
     QTest::newRow ("non-json success code")
       << 200
       << static_cast<int> (QNetworkReply::NoError)
       << QString {}
-      << QByteArray {"ok"}
+      << malformedBody
       << Cloudlog::UploadStatus::UnexpectedResponse
-      << QStringLiteral ("illegal value");
+      << parseError.errorString ();
   }
 
   void classifiesQsoUploadReplies ()
