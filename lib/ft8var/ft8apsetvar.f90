@@ -62,6 +62,10 @@ entry reset_ft8apsetvar()
     apsymmyns73=0; apsymmyns73(1)=99; apsymmyns73(30)=99
     apsymmynsrrr=0; apsymmynsrrr(1)=99; apsymmynsrrr(30)=99
     apsymdxstd=0; apsymdxstd(1)=99; apsymdxstd(30)=99
+! The nonstandard DX call templates are built below for a nonstandard DX call
+! outside hound mode, and are invalid otherwise.
+    apsymdxnsrr73=0; apsymdxnsrr73(1)=99; apsymdxnsrr73(30)=99
+    apsymdxns73=0; apsymdxns73(1)=99; apsymdxns73(30)=99
 
 ! shall hash both callsigns for making AP masks with nonstandard callsign message
     if(.not.lhound) call fold_queued_calls_for_state(codec,numthreads)
@@ -103,23 +107,32 @@ entry reset_ft8apsetvar()
         endif
       endif
 
-      if(.not.lhound .and. .not.lhiscallstd .and. len_trim(hiscall).gt.2) then
-! nonstandard DXCall searching
-        msg='<W9XYZ> '//trim(hiscall)//' RR73'
-        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-!read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
-        if(i3.ne.4 .or. .not.unpk77_successvar) go to 3
-        read(c77,'(77i1)',err=3) apsymdxnsrr73(1:77)
-        apsymdxnsrr73=2*apsymdxnsrr73-1
+    endif
 
-        msg='<W9XYZ> '//trim(hiscall)//' 73'
-        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-!read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
-        if(i3.ne.4 .or. .not.unpk77_successvar) go to 4
-        read(c77,'(77i1)',err=4) apsymdxns73(1:77)
-        apsymdxns73=2*apsymdxns73-1
+    if(.not.lhound .and. .not.lhiscallstd .and. len_trim(hiscall).gt.2) then
+! nonstandard DXCall searching: a template whose message cannot be packed stays invalid
+      msg='<W9XYZ> '//trim(hiscall)//' RR73'
+      call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
+      call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
+      if(i3.eq.4 .and. unpk77_successvar) then
+        read(c77,'(77i1)',iostat=ios) apsymdxnsrr73(1:77)
+        if(ios.eq.0) then
+          apsymdxnsrr73=2*apsymdxnsrr73-1
+        else
+          apsymdxnsrr73=0; apsymdxnsrr73(1)=99; apsymdxnsrr73(30)=99
+        endif
+      endif
+
+      msg='<W9XYZ> '//trim(hiscall)//' 73'
+      call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
+      call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
+      if(i3.eq.4 .and. unpk77_successvar) then
+        read(c77,'(77i1)',iostat=ios) apsymdxns73(1:77)
+        if(ios.eq.0) then
+          apsymdxns73=2*apsymdxns73-1
+        else
+          apsymdxns73=0; apsymdxns73(1)=99; apsymdxns73(30)=99
+        endif
       endif
     endif
 
@@ -271,8 +284,6 @@ entry reset_ft8apsetvar()
   mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
   apsym=0; apsym(1)=99; apsym(30)=99 ! not built: the CQ cannot be packed
   go to 32
-3 apsymdxnsrr73=0; apsymdxnsrr73(1)=99; apsymdxnsrr73(30)=99; go to 32
-4 apsymdxns73=0; apsymdxns73(1)=99; apsymdxns73(30)=99; go to 32
 5 apsymmyns2=0; apsymmyns2(1)=99; apsymmyns2(30)=99; go to 32
 6 apsymmynsrr73=0; apsymmynsrr73(1)=99; apsymmynsrr73(30)=99; go to 32
 7 apsymmyns73=0; apsymmyns73(1)=99; apsymmyns73(30)=99; go to 32

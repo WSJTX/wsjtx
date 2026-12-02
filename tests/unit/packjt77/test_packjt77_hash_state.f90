@@ -3,7 +3,7 @@ program test_packjt77_hash_state
   use packjt77
   use packjt77_test_helpers
   use ft8_mod1, only : mycall, hiscall, lhound, mybcall, hisbcall, hisgrid4, apcqsym, apsym, aptypebits, &
-       apsymmyns2, apsymmynsrr73, apsymmyns73, apsymmynsrrr, apsymdxstd, apsymsp, idtone56_valid, idtone56, idtonecqdx_valid, idtonecqdx, &
+       apsymmyns2, apsymmynsrr73, apsymmyns73, apsymmynsrrr, apsymdxstd, apsymdxnsrr73, apsymdxns73, apsymsp, idtone56_valid, idtone56, idtonecqdx_valid, idtonecqdx, &
        aptypebitsmy, aptypebitsdx
   implicit none
 
@@ -1400,6 +1400,56 @@ contains
     lmycallstd=.true.
     mycall='N0AAA       '
     mybcall='N0AAA       '
+
+! A nonstandard DX call: the 73 and RR73 templates of types 35 and 36 are built
+! for the DX call, are invalid while hound mode is on, and are built for the DX
+! call entered in hound mode when hound mode is switched off.
+    lmycallstd=.true.
+    lhound=.false.
+    mycall='N0AAA       '
+    mybcall='N0AAA       '
+    lhiscallstd=.false.
+    hiscall='PJ4/K1ABC   '
+    hisbcall='PJ4/K1ABC   '
+    call clear_all_state('N0AAA','PJ4/K1ABC')
+    knowledge%mycall13='N0AAA'
+    call fillhashvar(1,.false.,knowledge)
+    apsymdxnsrr73=7.0
+    apsymdxns73=7.0
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call pack77_for_state(knowledge,'<W9XYZ> PJ4/K1ABC RR73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('RR73 template built for a nonstandard DX call', &
+         i3.eq.4 .and. all(apsymdxnsrr73.eq.2*expected-1))
+    call pack77_for_state(knowledge,'<W9XYZ> PJ4/K1ABC 73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('73 template built for a nonstandard DX call', &
+         i3.eq.4 .and. all(apsymdxns73.eq.2*expected-1))
+    lhound=.true.
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('nonstandard DX call templates invalid in hound mode', &
+         apsymdxnsrr73(1).eq.99 .and. apsymdxns73(1).eq.99)
+! A new nonstandard DX call is entered in hound mode and hound mode is switched
+! off: the templates were never built for it.
+    hiscall='PJ4/K1XYZ   '
+    hisbcall='PJ4/K1XYZ   '
+    call clear_all_state('N0AAA','PJ4/K1XYZ')
+    knowledge%mycall13='N0AAA'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    lhound=.false.
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call pack77_for_state(knowledge,'<W9XYZ> PJ4/K1XYZ RR73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('RR73 template built for the DX call entered in hound mode', &
+         i3.eq.4 .and. all(apsymdxnsrr73.eq.2*expected-1))
+    call pack77_for_state(knowledge,'<W9XYZ> PJ4/K1XYZ 73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('73 template built for the DX call entered in hound mode', &
+         i3.eq.4 .and. all(apsymdxns73.eq.2*expected-1))
+    lhiscallstd=.true.
 
     hisgrid4='    '
     hiscall='            '
