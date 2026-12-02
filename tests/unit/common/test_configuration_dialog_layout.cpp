@@ -888,9 +888,11 @@ void TestConfigurationDialogLayout::menuActionButtonsReservePopupIndicatorSpace 
       showDialog (fixture.dialog, {900, 760});
       for (auto * button : buttons)
         {
-          QPushButton plain {button->text (), &fixture.dialog};
+          QPushButton plain {QStringLiteral ("."), button->parentWidget ()};
           plain.setAutoDefault (false);
           plain.ensurePolished ();
+          auto const short_label_width = plain.sizeHint ().width ();
+          plain.setText (button->text ());
           button->ensurePolished ();
           auto const text_width = button->fontMetrics ().horizontalAdvance (button->text ());
           auto const indicator = button->style ()->pixelMetric (QStyle::PM_MenuButtonIndicator, nullptr, button);
@@ -900,7 +902,7 @@ void TestConfigurationDialogLayout::menuActionButtonsReservePopupIndicatorSpace 
                       .arg (button->sizeHint ().width ())
                       .arg (text_width)
                       .arg (indicator)));
-          if (plain.sizeHint ().width () > 80 && indicator > 0)
+          if (plain.sizeHint ().width () > short_label_width && indicator > 0)
             QVERIFY2 (button->sizeHint ().width () > plain.sizeHint ().width (),
                       qPrintable (QString {"%1 menuHint=%2 plainHint=%3 indicator=%4"}
                         .arg (button->objectName ())
