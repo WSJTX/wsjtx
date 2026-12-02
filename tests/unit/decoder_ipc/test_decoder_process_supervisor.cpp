@@ -30,10 +30,10 @@ namespace
     termSeen = 1;
   }
 
-  void touch (QString const& path)
+  bool touch (QString const& path)
   {
     QFile file {path};
-    file.open (QIODevice::WriteOnly);
+    return file.open (QIODevice::WriteOnly);
   }
 
   // The test executable doubles as the decoder: --stub <behaviour> <directory>.
@@ -59,7 +59,7 @@ namespace
       }
     for (int tick = 0; tick < 600; ++tick)
       {
-        if (termSeen) touch (directory + "/term");
+        if (termSeen && !touch (directory + "/term")) return 1;
         if (QFile::exists (directory + "/stop"))
           {
             if ("crash" != behaviour) return 0;
@@ -84,7 +84,7 @@ namespace
     void requestStop () override
     {
       ++stops;
-      if (stopCooperates) touch (stopFile);
+      if (stopCooperates) QVERIFY (touch (stopFile));
     }
     bool prepareReplacement () override
     {
@@ -134,8 +134,9 @@ namespace
     ~Harness ()
     {
       supervisor.prepareForClose ();
-      touch (transport.stopFile);
+      bool const stopRequested = touch (transport.stopFile);
       supervisor.shutdownAtClose ();
+      QVERIFY (stopRequested);
     }
 
     DecoderBackend::Failure failure (int index = 0) const
@@ -250,7 +251,7 @@ void TestDecoderProcessSupervisor::unexpectedExitReportsCodeAndStderrTail ()
   harness.supervisor.start ();
   QTRY_COMPARE_WITH_TIMEOUT (harness.ready.count (), 1, 20000);
 
-  touch (harness.transport.stopFile);
+  QVERIFY (touch (harness.transport.stopFile));
   QTRY_COMPARE_WITH_TIMEOUT (harness.failures.count (), 1, 20000);
   auto const failure = harness.failure ();
   QCOMPARE (failure.kind, Kind::Exit);
@@ -306,7 +307,7 @@ void TestDecoderProcessSupervisor::restartOfAnExitedDecoderRelaunchesAtOnce ()
   Harness harness {"ready"};
   harness.supervisor.start ();
   QTRY_COMPARE_WITH_TIMEOUT (harness.ready.count (), 1, 20000);
-  touch (harness.transport.stopFile);
+  QVERIFY (touch (harness.transport.stopFile));
   QTRY_VERIFY_WITH_TIMEOUT (!harness.supervisor.running (), 20000);
   QFile::remove (harness.transport.stopFile);
   harness.transport.stopCooperates = false;
@@ -324,7 +325,7 @@ void TestDecoderProcessSupervisor::restartWithoutReplacementStateFails ()
   Harness harness {"ready"};
   harness.supervisor.start ();
   QTRY_COMPARE_WITH_TIMEOUT (harness.ready.count (), 1, 20000);
-  touch (harness.transport.stopFile);
+  QVERIFY (touch (harness.transport.stopFile));
   QTRY_VERIFY_WITH_TIMEOUT (!harness.supervisor.running (), 20000);
   auto const exits = harness.failures.count ();
 
@@ -382,7 +383,7 @@ void TestDecoderProcessSupervisor::closingSilencesProcessEvents ()
   QTRY_COMPARE_WITH_TIMEOUT (harness.ready.count (), 1, 20000);
 
   harness.supervisor.prepareForClose ();
-  touch (harness.transport.stopFile);
+  QVERIFY (touch (harness.transport.stopFile));
   QTRY_VERIFY_WITH_TIMEOUT (!harness.supervisor.running (), 20000);
   QTest::qWait (100);
   QCOMPARE (harness.failures.count (), 0);

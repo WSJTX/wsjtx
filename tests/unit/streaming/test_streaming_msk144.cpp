@@ -1208,7 +1208,11 @@ private slots:
         {
           auto const stamp = first.addSecs (second).toString ("_yyMMdd_HHmmss");
           QFile taken {QDir {directory}.filePath (match.captured (1) + stamp + ".pcoeff")};
-          if (!taken.exists ()) taken.open (QIODevice::WriteOnly);
+          if (!taken.exists () && !taken.open (QIODevice::WriteOnly))
+            {
+              QTest::qFail (qPrintable (taken.errorString ()), __FILE__, __LINE__);
+              return QJsonObject {};
+            }
         }
       return QJsonObject {{"train", true}};
     };

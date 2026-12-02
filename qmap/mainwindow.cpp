@@ -214,8 +214,7 @@ MainWindow::MainWindow(QWidget *parent) :
 
 // Create "m_worked", a dictionary of all calls in wsjt.log
   QFile f("wsjt.log");
-  f.open(QIODevice::ReadOnly);
-  if(f.isOpen()) {
+  if(f.open(QIODevice::ReadOnly)) {
     QTextStream in(&f);
     QString line,t,callsign;
     for(int i=0; i<99999; i++) {
