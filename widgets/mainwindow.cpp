@@ -721,7 +721,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   updateJttySendButton ();
   ui->Tx_Message->setToolTip (tr ("Ctrl+K sends now (one-shot). Alt+J starts a live session that keeps sending as you type, until Alt+K signs off. Ctrl+Shift+K clears the box. Ctrl+H inserts a chat opener. Ctrl+Up and Ctrl+Down recall earlier overs. Ctrl+= and Ctrl+- change the JTTY font size; Ctrl+0 restores it."));
   ui->Tx_Message->installEventFilter (this);
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
   // Qt maps the Command key to ControlModifier on macOS, so the shortcut is Cmd+right-click there
   ui->q65Button->setToolTip (tr ("<html><head/><body><p>Switch to Q65 mode.<br> Cmd+right-click to switch to Q65 Pileup mode.</p></body></html>"));
 #endif
@@ -9154,7 +9154,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
 
     progressBar.setVisible(m_mode != "JTTY");
     auto progressState = State::Normal;
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     progressState = State::ReceiveProgress;
 #endif
     if (m_config.progressBar_red () && m_transmitting) progressState = State::TransmitProgress;

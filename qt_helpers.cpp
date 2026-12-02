@@ -77,7 +77,7 @@ QString main_window_style_sheet ([[maybe_unused]] bool uses_fusion_style, QFont 
   else if (font.pixelSize () > 0) prominentFont.setPixelSize (qRound (font.pixelSize () * 1.6));
   auto styleSheet = "* {" + font_as_stylesheet (font) + '}'
     + "\nQLabel#labDialFreq, QLabel#labUTC {" + font_as_stylesheet (prominentFont) + '}';
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
   if (!uses_fusion_style)
     {
       styleSheet += "\nQPushButton[wsjtxCompact=\"true\"] {"
@@ -203,7 +203,7 @@ QDir resolve_installed_data_directory (QString const& application_directory,
 QDir installed_data_directory ()
 {
 #if CMAKE_BUILD
-#if defined (Q_OS_MAC)
+#if defined (Q_OS_MACOS)
   auto const relative_application_root = QStringLiteral ("../../..");
 #else
   auto const relative_application_root = QStringLiteral ("..");

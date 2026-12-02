@@ -681,7 +681,7 @@ private:
             QCOMPARE (readout->font ().pointSize (), size * 8 / 5);
           }
       }
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     QCOMPARE (qApp->styleSheet ().contains ("QPushButton[wsjtxCompact"), !dark);
 #endif
   }
