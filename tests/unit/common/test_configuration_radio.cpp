@@ -292,7 +292,7 @@ class TestConfigurationRadio final : public QObject
       ui ().sound_output_combo_box->addItem ("Test output");
     if (d.dns_lookup_id_ > -1) QHostInfo::abortHostLookup (d.dns_lookup_id_);
     d.dns_lookup_id_ = -1;
-    d.saved_rig_params_ = d.gather_rig_data ();
+    d.opened_rig_params_ = d.gather_rig_data ();
     d.rig_active_ = true;
     QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
     d.accept ();
