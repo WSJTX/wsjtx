@@ -58,13 +58,19 @@ def results(report, expected):
                 f"{name} failed or did not run")
         output = case.findtext("system-out", "")
         skips = re.findall(r"^SKIP\s*:\s*(.*)$", output, re.M)
-        allowed = ["TestConfigurationRadio::unavailableHamlibAudioFallsBackToLocalDevices() "
-                   "The selected Hamlib provides streaming"] if name == "test_configuration_radio" else []
-        require(skips == allowed, f"{name}: unexpected Qt skips: {skips}")
+        expected_skips = []
+        if name == "test_configuration_radio":
+            expected_skips.append("TestConfigurationRadio::unavailableHamlibAudioFallsBackToLocalDevices() "
+                                  "The selected Hamlib provides streaming")
+            permission_skip = ("TestConfigurationRadio::folderHistoryReportsUnreadableDirectories() "
+                               "This account can still read directories without read permission.")
+            if permission_skip in skips:
+                expected_skips.append(permission_skip)
+        require(sorted(skips) == sorted(expected_skips), f"{name}: unexpected Qt skips: {skips}")
         totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted", output, re.M)
         require(len(totals) == 1, f"{name}: missing or ambiguous Qt test totals")
         passed, failed, skipped, blacklisted = map(int, totals[0])
-        require(passed > 0 and failed == 0 and blacklisted == 0 and skipped == len(allowed),
+        require(passed > 0 and failed == 0 and blacklisted == 0 and skipped == len(skips),
                 f"{name}: unexpected Qt test totals: {totals[0]}")
         print(f"{name}: {passed} passed, {skipped} expected skips")
 

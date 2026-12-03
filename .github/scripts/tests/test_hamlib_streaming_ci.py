@@ -108,6 +108,21 @@ class StreamingChecks(unittest.TestCase):
             ci.results(self.report(name="test_configuration_radio", output=output.replace(
                 "unavailableHamlibAudioFallsBackToLocalDevices", "someOtherCase")), ["test_configuration_radio"])
 
+    def test_configuration_permission_skip_is_optional_and_specific(self):
+        name = "test_configuration_radio"
+        stub = ("SKIP   : TestConfigurationRadio::unavailableHamlibAudioFallsBackToLocalDevices() "
+                "The selected Hamlib provides streaming\n")
+        permission = ("SKIP   : TestConfigurationRadio::folderHistoryReportsUnreadableDirectories() "
+                      "This account can still read directories without read permission.\n")
+        totals = "Totals: 10 passed, 0 failed, 2 skipped, 0 blacklisted\n"
+        ci.results(self.report(name=name, output=permission + stub + totals), [name])
+        for invalid in (permission + totals.replace("2 skipped", "1 skipped"),
+                        stub + permission.replace("This account", "Another account") + totals,
+                        stub + permission * 2 + totals.replace("2 skipped", "3 skipped"),
+                        stub + permission + totals.replace("2 skipped", "1 skipped")):
+            with self.subTest(output=invalid), self.assertRaises(ValueError):
+                ci.results(self.report(name=name, output=invalid), [name])
+
     def test_rejects_router_hardware_skips(self):
         name = "test_audio_source_router"
         ci.results(self.report(name=name), [name])
