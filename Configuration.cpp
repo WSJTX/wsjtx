@@ -891,7 +891,6 @@ private:
   void apply_rig_power_restrictions ();
   Q_SLOT void on_refresh_push_button_clicked ();
   Q_SLOT void on_tci_audio_check_box_clicked(bool checked);
-  Q_SLOT void on_TCI_spin_box_valueChanged(double a);
   Q_SLOT void on_add_macro_push_button_clicked (bool = false);
   Q_SLOT void on_delete_macro_push_button_clicked (bool = false);
   Q_SLOT void on_move_macro_up_push_button_clicked (bool = false);
@@ -6544,12 +6543,6 @@ void Configuration::impl::on_tci_audio_check_box_clicked(bool checked)
     ui_->sound_output_channel_combo_box->setCurrentIndex (0);
   }
 }
-
-void Configuration::impl::on_TCI_spin_box_valueChanged(double a)
-{
-  volume_ = a;
-}
-
 
 void Configuration::impl::on_grid_line_edit_editingFinished ()
 {
