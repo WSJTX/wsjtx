@@ -3,6 +3,7 @@
 #include <QAudioDeviceInfo>
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QFileInfo>
 #include <QDir>
 #include <QElapsedTimer>
@@ -1665,13 +1666,22 @@ private slots:
                     QStringLiteral ("-T"), QStringLiteral ("127.0.0.1"),
                     QStringLiteral ("-t"), QString::number (port)});
     QVERIFY (rigctld.waitForStarted (5000));
-    QTcpSocket readiness;
-    QTRY_VERIFY_WITH_TIMEOUT (([&] {
-      readiness.abort ();
-      readiness.connectToHost (QHostAddress::LocalHost, port);
-      return readiness.waitForConnected (50);
-    }) (), 5000);
-    readiness.disconnectFromHost ();
+    auto const answersGetFrequency = [port] {
+      QTcpSocket probe;
+      probe.connectToHost (QHostAddress::LocalHost, port);
+      if (!probe.waitForConnected (250) || probe.write ("f\n") != 2) return false;
+      QDeadlineTimer deadline {250};
+      while (!probe.canReadLine ())
+        {
+          if (deadline.hasExpired () || !probe.waitForReadyRead (int (deadline.remainingTime ())))
+            return false;
+        }
+      bool valid {false};
+      auto const frequency = probe.readLine ().trimmed ().toULongLong (&valid);
+      return valid && frequency > 0;
+    };
+    QVERIFY2 (QTest::qWaitFor (answersGetFrequency, 5000),
+              "Dummy rigctld did not answer get_freq on its CAT port");
 
     Transceiver::logger_type logger {
       boost::log::keywords::channel = "TEST"};
