@@ -45,24 +45,33 @@ void EmulateSplitTransceiver::set (TransceiverState const& s, unsigned sequence_
 #if WSJT_TRACE_CAT
   qDebug () << "EmulateSplitTransceiver::set: state:" << s << "#:" << sequence_number;
 #endif
-  // save for use in updates
+  bool const apply_tx = s.tx_frequency_command () || (s.ptt () && !ptt_requested_);
+  ptt_requested_ = s.ptt ();
   rx_frequency_ = s.frequency ();
-  tx_frequency_ = s.tx_frequency ();
-  split_ = s.split ();
-  tx_requested_ = s.ptt () && split_;
+  if (apply_tx)
+    {
+      tx_frequency_ = s.tx_frequency ();
+      split_ = s.split ();
+    }
+  bool const on_tx_dial = ptt_requested_ && split_;
+  bool const keep_tx_dial = on_tx_dial && !apply_tx;
 
   TransceiverState emulated_state {s};
   auto const rx = s.frequency_request (RigFrequency::Path::Rx);
-  auto const tx = s.frequency_request (RigFrequency::Path::Tx);
+  auto const tx = s.tx_frequency_command ()
+    ? s.frequency_request (RigFrequency::Path::Tx) : RigFrequency::Request {};
   if (rx) logical_rx_ = rx;
   else if (logical_rx_.target != s.frequency ()) logical_rx_ = {};
   if (tx) logical_tx_ = tx;
-  else if (logical_tx_.target != s.tx_frequency ()) logical_tx_ = {};
+  else if (apply_tx && logical_tx_.target != tx_frequency_) logical_tx_ = {};
   emulated_state.frequency_request (RigFrequency::Path::Rx, logical_rx_);
-  if (tx_requested_)
+  if (on_tx_dial)
     {
-      emulated_state.frequency (s.tx_frequency ());
-      emulated_state.frequency_request (RigFrequency::Path::Rx, logical_tx_);
+      // A keyed settings update must leave the physical dial alone even when
+      // newer readback has not reached Configuration yet.
+      emulated_state.frequency (keep_tx_dial ? 0 : tx_frequency_);
+      emulated_state.frequency_request (RigFrequency::Path::Rx,
+                                       keep_tx_dial ? RigFrequency::Request {} : logical_tx_);
       if (rx)
         Q_EMIT frequency_result ({rx, RigFrequency::Outcome::Deferred,
                                  RigFrequency::Basis::Retained, 0});
@@ -74,7 +83,8 @@ void EmulateSplitTransceiver::set (TransceiverState const& s, unsigned sequence_
                                RigFrequency::Basis::Emulated, tx.target});
     }
   emulated_state.frequency_request (RigFrequency::Path::Tx, {});
-  physical_request_ = emulated_state.frequency_request (RigFrequency::Path::Rx);
+  emulated_state.tx_frequency_command (false);
+  if (!keep_tx_dial) physical_request_ = emulated_state.frequency_request (RigFrequency::Path::Rx);
   emulated_state.split (false);
   emulated_state.tx_frequency (0);
   wrapped_->set (emulated_state, sequence_number);
@@ -91,6 +101,8 @@ void EmulateSplitTransceiver::handle_frequency_result (RigFrequency::Result cons
 
 void EmulateSplitTransceiver::handle_frequency_observation (RigFrequency::Evidence const& report)
 {
+  // Fake It never uses physical VFO B; ignore unsolicited wrapped Tx reports.
+  if (!report.operation && report.path == RigFrequency::Path::Tx) return;
   auto logical = report;
   if (!logical.operation && logical.path == RigFrequency::Path::Rx)
     {
@@ -98,10 +110,14 @@ void EmulateSplitTransceiver::handle_frequency_observation (RigFrequency::Eviden
         report.value, rx_frequency_, frequency_resolution_);
       // A manual QSY can discard the logical RX request. Its legacy restore
       // then has no result, so wait for RX evidence before changing paths.
-      if (!tx_requested_ && !physical_request_ && rx_frequency_ && matches_rx
+      bool const on_tx_dial = ptt_requested_ && split_;
+      if (!on_tx_dial && !physical_request_ && rx_frequency_ && matches_rx
           && report.basis != RigFrequency::Basis::Retained)
         physical_path_ = RigFrequency::Path::Rx;
       logical.path = physical_path_;
+      if (on_tx_dial && logical.path == RigFrequency::Path::Tx
+          && logical.basis == RigFrequency::Basis::Readback)
+        tx_frequency_ = logical.value;
     }
   Q_EMIT frequency_observation (logical);
 }

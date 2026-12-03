@@ -11,12 +11,14 @@ class ReadbackTransceiver final : public TransceiverBase
 public:
   explicit ReadbackTransceiver (logger_type * logger) : TransceiverBase {logger, nullptr} {}
   bool delayed = false;
+  int resolution = 0;
+  qreal tx_volume = 0;
   Frequency commanded = 0;
   int commands = 0;
   void readback (Frequency value) { update_rx_frequency (value, RigFrequency::Basis::Readback); }
 
 private:
-  int do_start () override { readback (14074000); return 0; }
+  int do_start () override { readback (14074000); return resolution; }
   void do_stop () override {}
   void do_frequency (Frequency value, MODE, bool) override
   {
@@ -25,6 +27,7 @@ private:
     if (!delayed) readback (value);
   }
   void do_tx_frequency (Frequency, MODE, bool) override {}
+  void do_txvolume (qreal value) override { tx_volume = value; }
   void do_mode (MODE mode) override { update_mode (mode); }
   void do_ptt (bool value) override { update_PTT (value); }
   bool frequency_readback_expected (RigFrequency::Path, Frequency) const override { return true; }
@@ -237,6 +240,85 @@ private:
     QVERIFY (!frequency.recoveryRequired ());
   }
 
+  Q_SLOT void keyedVolumeLeavesPhysicalDialAlone_data ()
+  {
+    QTest::addColumn<quint64> ("dial");
+    QTest::newRow ("quantized") << quint64 {14076000};
+    QTest::newRow ("manually-tuned") << quint64 {14079000};
+  }
+
+  Q_SLOT void keyedVolumeLeavesPhysicalDialAlone ()
+  {
+    using namespace RigFrequency;
+    QFETCH (quint64, dial);
+    Transceiver::logger_type logger;
+    auto * rig = new ReadbackTransceiver {&logger};
+    rig->delayed = true;
+    rig->resolution = -1;
+    EmulateSplitTransceiver transceiver {&logger, std::unique_ptr<Transceiver> {rig}};
+    QVector<Result> results;
+    QVector<Evidence> observations;
+    connect (&transceiver, &Transceiver::frequency_result, this,
+             [&] (Result const& r) { results.append (r); });
+    connect (&transceiver, &Transceiver::frequency_observation, this,
+             [&] (Evidence const& e) { observations.append (e); });
+    transceiver.start (1);
+    Transceiver::TransceiverState state;
+    state.online (true);
+    state.frequency (14074000);
+    state.split (true);
+    Request const tx {1, 1, Path::Tx, 14076004};
+    state.tx_frequency (tx.target);
+    state.frequency_request (tx);
+    transceiver.set (state, 2);
+    state.frequency_request (Path::Tx, {});
+    // An unkeyed volume command was queued before the GUI received the
+    // emulated acknowledgement and still carries its former simplex state.
+    auto unkeyed_volume = state;
+    unkeyed_volume.tx_frequency_command (false);
+    unkeyed_volume.tx_frequency (0);
+    unkeyed_volume.split (false);
+    unkeyed_volume.txvolume (0.125);
+    transceiver.set (unkeyed_volume, 3);
+    QCOMPARE (rig->tx_volume, qreal {0.125});
+    state.ptt (true);
+    transceiver.set (state, 4);
+    QCOMPARE (rig->commanded, tx.target);
+    auto const keyed_writes = rig->commands;
+    state.tx_frequency_command (false);
+    state.txvolume (0.25);
+    transceiver.set (state, 5);
+    QCOMPARE (rig->commands, keyed_writes);
+    rig->readback (14076000);
+    QCOMPARE (results.last ().outcome, Outcome::Established);
+    QCOMPARE (results.last ().basis, Basis::Readback);
+    QVERIFY (same_operation (results.last ().request, tx));
+    rig->readback (dial);
+    QCOMPARE (observations.last ().path, Path::Tx);
+    QVERIFY (!observations.last ().operation);
+
+    // The queued volume command carries the pre-readback TX frequency.
+    state.txvolume (0.5);
+    transceiver.set (state, 6);
+    QCOMPARE (rig->tx_volume, qreal {0.5});
+    QCOMPARE (rig->commands, keyed_writes);
+
+    Request const rx {1, 2, Path::Rx, 14075000};
+    state.frequency_request (rx);
+    state.frequency (rx.target);
+    transceiver.set (state, 7);
+    QCOMPARE (results.last ().outcome, Outcome::Deferred);
+    QVERIFY (same_operation (results.last ().request, rx));
+    QCOMPARE (rig->commands, keyed_writes);
+    state.frequency_request (Path::Rx, {});
+    state.ptt (false);
+    transceiver.set (state, 8);
+    QCOMPARE (rig->commanded, rx.target);
+    rig->readback (rx.target);
+    QCOMPARE (results.last ().outcome, Outcome::Established);
+    QVERIFY (same_operation (results.last ().request, rx));
+  }
+
   Q_SLOT void logicalFrequencyEvidenceFollowsPhysicalPath ()
   {
     using namespace RigFrequency;
@@ -325,6 +407,7 @@ private:
 
     QCOMPARE (raw_fake->last_state.frequency (), requested.tx_frequency ());
     QCOMPARE (raw_fake->last_state.tx_frequency (), Transceiver::Frequency {0});
+    QVERIFY (!raw_fake->last_state.tx_frequency_command ());
     QVERIFY (!raw_fake->last_state.split ());
 
     Transceiver::TransceiverState wrapped_update;
@@ -372,6 +455,32 @@ private:
     QCOMPARE (published.tx_frequency (), requested.tx_frequency ());
     QVERIFY (published.split ());
     QVERIFY (!published.ptt ());
+  }
+
+  Q_SLOT void ignoresUnsolicitedWrappedTxObservations ()
+  {
+    using namespace RigFrequency;
+    auto * fake = new FakeTransceiver;
+    EmulateSplitTransceiver transceiver {nullptr, std::unique_ptr<Transceiver> {fake}};
+    QVector<Evidence> observations;
+    connect (&transceiver, &Transceiver::frequency_observation, this,
+             [&] (Evidence const& report) { observations.append (report); });
+
+    // Passive parked physical VFO B from the wrapped rig is ignored by Fake It.
+    fake->send_observation ({1, 1, Path::Tx, 147040000, Basis::Readback, {}});
+    QVERIFY (observations.isEmpty ());
+
+    // Operation-associated TX confirmations and RX reports still flow through.
+    Request const tx {1, 2, Path::Tx, 14076000};
+    fake->send_observation ({1, 2, Path::Tx, 14076000, Basis::Readback, tx});
+    QCOMPARE (observations.size (), 1);
+    QCOMPARE (observations.last ().path, Path::Tx);
+    QVERIFY (same_operation (observations.last ().operation, tx));
+
+    fake->send_observation ({1, 3, Path::Rx, 14074000, Basis::Readback, {}});
+    QCOMPARE (observations.size (), 2);
+    QCOMPARE (observations.last ().path, Path::Rx);
+    QCOMPARE (observations.last ().value, Radio::Frequency {14074000});
   }
 };
 

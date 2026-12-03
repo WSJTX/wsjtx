@@ -64,10 +64,15 @@ TxInhibitTransceiver::TxInhibitTransceiver (logger_type * logger,
 void TxInhibitTransceiver::set (TransceiverState const& state,
                                 unsigned sequence_number) noexcept
 {
+  if (!state.ptt ())
+    key_tx_.reset ();
+  else if (state.tx_frequency_command () || state.restore_partial_split ())
+    key_tx_ = KeyTx {state.tx_frequency (), state.frequency_request (RigFrequency::Path::Tx),
+                     state.tx_mode (), state.tx_frequency_command (), state.restore_partial_split ()};
   requested_ = state;
   sequence_number_ = sequence_number;
   have_requested_state_ = true;
-  apply_requested_state (state.ptt () ? UNK : state.mode ());
+  apply_requested_state (true);
 }
 
 void TxInhibitTransceiver::start (unsigned sequence_number) noexcept
@@ -89,6 +94,7 @@ void TxInhibitTransceiver::stop () noexcept
   started_ = false;
   emit_status ();
   wrapped_->stop ();
+  key_tx_.reset ();
   have_requested_state_ = false;
   have_effective_state_ = false;
 }
@@ -105,18 +111,25 @@ void TxInhibitTransceiver::clear_jtty_pcm (TxAudioQueueEpoch epoch) noexcept
   wrapped_->clear_jtty_pcm (epoch);
 }
 
-void TxInhibitTransceiver::apply_requested_state (MODE receive_mode) noexcept
+void TxInhibitTransceiver::apply_requested_state (bool fresh) noexcept
 {
   if (!have_requested_state_ || !started_) return;
 
   auto effective = requested_;
+  effective.restore_partial_split (false);
   if (!holds_.isEmpty ())
     {
       effective.ptt (false);
       effective.tune (false);
     }
 
-  if (!effective.ptt ()) effective.mode (receive_mode);
+  if (!effective.ptt () && (!fresh || requested_.ptt ())) effective.mode (UNK);
+  if (!fresh || (!effective.ptt () && requested_.ptt ()
+                 && !effective.frequency_request (RigFrequency::Path::Tx)))
+    {
+      effective.tx_frequency_command (false);
+      effective.frequency_request (RigFrequency::Path::Tx, {});
+    }
 
   auto const previous_ptt = have_effective_state_ && last_effective_.ptt ();
   auto final_sent = false;
@@ -132,12 +145,25 @@ void TxInhibitTransceiver::apply_requested_state (MODE receive_mode) noexcept
               prepare.mode (UNK);
               wrapped_->set (prepare, sequence_number_);
             }
+          // Settings can arrive while PTT is held. The physical key-down still
+          // uses the last TX target authorized for this keying attempt.
+          if (key_tx_) effective.restore_partial_split (key_tx_->restore_partial_split);
+          if (!fresh && key_tx_)
+            {
+              effective.tx_frequency (key_tx_->frequency);
+              effective.split (key_tx_->frequency != 0);
+              effective.tx_frequency_command (key_tx_->apply_frequency);
+              effective.frequency_request (RigFrequency::Path::Tx, key_tx_->request);
+              effective.tx_mode (key_tx_->mode);
+            }
         }
       else
         {
           auto unkey = last_effective_;
           unkey.mode (UNK);
           unkey.ptt (false);
+          unkey.tx_frequency_command (false);
+          unkey.restore_partial_split (false);
           wrapped_->set (unkey, sequence_number_);
           final_sent = unkey == effective;
         }
