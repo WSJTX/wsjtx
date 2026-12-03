@@ -1,7 +1,4 @@
 //---------------------------------------------------------- MainWindow
-#ifdef _WIN32
-#include <hamlib/rig.h>
-#endif
 #include "mainwindow.h"
 #include "Theme.hpp"
 #include "RoundRobinSelection.hpp"
@@ -2027,7 +2024,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
             SettingsGroup g {m_settings, "Configuration"};
             if (hamlib_update.installed_library (files) == HamlibUpdateState::Installed::Current)
               {
-                m_settings->setValue ("HamlibBackedUp", QString::fromLatin1 (hamlib_version2));
+                m_settings->setValue ("HamlibBackedUp", Configuration::hamlib_version_string ());
               }
             else m_settings->remove ("HamlibBackedUp");
           }

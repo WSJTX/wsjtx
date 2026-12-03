@@ -1539,6 +1539,11 @@ AudioDevice::Channel Configuration::audio_output_channel () const
 qint32 Configuration::hamlib_audio_rx_attenuation_db () const {return m_->hamlib_audio_rx_attenuation_db_;}
 bool Configuration::hamlib_audio_rx () const {return m_->rig_params_.hamlib_audio_rx;}
 bool Configuration::hamlib_audio_tx () const {return m_->rig_params_.hamlib_audio_tx;}
+QString Configuration::hamlib_version_string ()
+{
+  return QString::fromLatin1 (hamlib_version2);
+}
+
 bool Configuration::hamlib_updates_supported () const
 {
 #if defined(Q_OS_WIN) && !HAVE_HAMLIB_STREAM_API
@@ -6413,7 +6418,7 @@ void Configuration::impl::finish_hamlib_download (bool saved)
   if (result.outcome == Outcome::Changed)
     {
       SettingsGroup g {settings_, "Configuration"};
-      settings_->setValue ("HamlibBackedUp", QString::fromLatin1 (hamlib_version2));
+      settings_->setValue ("HamlibBackedUp", Configuration::hamlib_version_string ());
       hamlib_->record_update ();
       hamlib_->installed_library (*hamlib_update_files_);
     }
@@ -6475,7 +6480,7 @@ void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 
 void Configuration::impl::display_file_information ()
 {
-  ui_->in_use->setText (QString::fromLatin1 (hamlib_version2));
+  ui_->in_use->setText (Configuration::hamlib_version_string ());
 #ifdef WIN32
   if (!hamlib_ || !self_->hamlib_updates_supported ())
     {
