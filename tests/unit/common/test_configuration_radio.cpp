@@ -4001,7 +4001,6 @@ private slots:
 
   void openingSettingsShowsLoadedHamlibVersion ()
   {
-    extern char * hamlib_version2;
     QString visible_version;
     QTimer::singleShot (0, &dialog (), [this, &visible_version] {
       visible_version = ui ().in_use->text ();
