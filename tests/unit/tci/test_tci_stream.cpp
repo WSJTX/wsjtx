@@ -18,6 +18,32 @@ private slots:
     QCOMPARE (offsetof (TciStream::Header, channels), size_t {28});
   }
 
+  void readsOffsetWebSocketPayload ()
+  {
+    TciStream::Header source {};
+    source.receiver = 1;
+    source.sampleRate = 48000;
+    source.length = 2;
+    source.channels = 2;
+    float const samples[] {0.75f, -0.5f};
+    alignas (TciStream::Header) char storage[2 + sizeof (source) + sizeof (samples)];
+    auto * bytes = storage + 2;
+    std::memcpy (bytes, &source, sizeof (source));
+    std::memcpy (bytes + sizeof (source), samples, sizeof (samples));
+    auto const frame = QByteArray::fromRawData (bytes, sizeof (source) + sizeof (samples));
+
+    auto const header = TciStream::read_header (frame);
+    QVERIFY (header);
+    QCOMPARE (header->receiver, source.receiver);
+    QCOMPARE (header->sampleRate, source.sampleRate);
+    QCOMPARE (header->length, source.length);
+    QCOMPARE (header->channels, source.channels);
+    for (unsigned i = 0; i < 2; ++i)
+      QCOMPARE (TciStream::read_float (frame.constData () + TciStream::HeaderSize + i * sizeof (float)),
+                samples[i]);
+    QVERIFY (!TciStream::read_header (frame.left (TciStream::HeaderSize - 1)));
+  }
+
   void preparesExactZeroedFloatFrame ()
   {
     QByteArray frame (128, '\x7f');
@@ -149,7 +175,8 @@ private slots:
 
     QVERIFY (TciStream::prepare_tx_audio_frame (&response, chrono, 2u));
     QCOMPARE (response.size (), 8256);
-    auto const * header = TciStream::header (response);
+    auto const header = TciStream::read_header (response);
+    QVERIFY (header);
     QCOMPARE (header->receiver, quint32 {1});
     QCOMPARE (header->sampleRate, quint32 {48000});
     QCOMPARE (header->format, TciStream::Float32Format);
@@ -163,7 +190,7 @@ private slots:
       }
     for (quint32 i = 0u; i < header->length; ++i)
       {
-        QCOMPARE (TciStream::float_payload (response)[i], 0.0f);
+        QCOMPARE (TciStream::read_float (response.constData () + TciStream::HeaderSize + i * sizeof (float)), 0.0f);
       }
   }
 

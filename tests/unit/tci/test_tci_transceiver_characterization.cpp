@@ -566,7 +566,7 @@ namespace
       auto const scalar_count = quint64 (frames) * channels;
       bool accepted {false};
       auto const fail = [&] (QString const& stage) {
-        auto const * response = packets > previous ? TciStream::header (packet) : nullptr;
+        auto const response = packets > previous ? TciStream::read_header (packet) : std::nullopt;
         auto const framing = response
           ? QString {"type=%1 receiver=%2 rate=%3 format=%4 codec=%5 channels=%6 length=%7 bytes=%8"}
               .arg (response->type).arg (response->receiver).arg (response->sampleRate).arg (response->format)
@@ -608,7 +608,7 @@ namespace
       if (!harness_.server ().client_connected ())
         return fail (QStringLiteral ("connection lost while awaiting response"));
       if (packets != previous + 1) return fail (QStringLiteral ("unexpected response count"));
-      auto const * response = TciStream::header (packet);
+      auto const response = TciStream::read_header (packet);
       if (!response) return fail (QStringLiteral ("short response header"));
       if (response->type != TciStream::TxAudioStream || response->receiver != header->receiver
           || response->sampleRate != header->sampleRate || response->format != TciStream::Float32Format
@@ -623,7 +623,7 @@ namespace
 
     float sample (int frame, int channel = 0) const
     {
-      auto const * header = TciStream::header (packet);
+      auto const header = TciStream::read_header (packet);
       if (!header || header->channels < 1 || header->channels > 2
           || !TciStream::has_complete_float_payload (packet, header->length)
           || header->length % header->channels || frame < 0 || channel < 0
@@ -635,14 +635,12 @@ namespace
         }
       auto const offset = TciStream::HeaderSize
         + (quint64 (frame) * header->channels + quint32 (channel)) * sizeof (float);
-      float value;
-      std::memcpy (&value, packet.constData () + offset, sizeof (value));
-      return value;
+      return TciStream::read_float (packet.constData () + offset);
     }
 
     double rms (int first = 0, int count = -1) const
     {
-      auto const * header = TciStream::header (packet);
+      auto const header = TciStream::read_header (packet);
       if (!header || header->channels < 1 || header->channels > 2
           || !TciStream::has_complete_float_payload (packet, header->length)
           || header->length % header->channels || first < 0
@@ -757,6 +755,38 @@ private slots:
   void init ()
   {
     std::fill_n (itone, MAX_NUM_SYMBOLS, 0);
+  }
+
+  void delivers_offset_iq_payload_to_direct_receiver ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    TciStream::Header header {};
+    header.type = TciStream::IqStream;
+    header.receiver = 1;
+    header.length = 2;
+    float const expected[] {0.25f, -0.75f};
+    alignas (TciStream::Header) char storage[2 + sizeof (header) + sizeof (expected)];
+    auto * bytes = storage + 2;
+    std::memcpy (bytes, &header, sizeof (header));
+    std::memcpy (bytes + sizeof (header), expected, sizeof (expected));
+    auto const frame = QByteArray::fromRawData (bytes, sizeof (header) + sizeof (expected));
+
+    rig.onBinaryReceived (frame);
+    int calls = 0;
+    connect (&rig, &TCITransceiver::sendIqData, this,
+             [&] (int receiver, quint32 count, float * samples, bool first) {
+               ++calls;
+               QCOMPARE (receiver, 1);
+               QCOMPARE (count, 2u);
+               QVERIFY (!first);
+               QVERIFY (quintptr (samples) % alignof (float) == 0);
+               QCOMPARE (samples[0], expected[0]);
+               QCOMPARE (samples[1], expected[1]);
+             }, Qt::DirectConnection);
+    rig.onBinaryReceived (frame);
+    QCOMPARE (calls, 1);
   }
 
   void tune_starts_independently_of_period_data ()

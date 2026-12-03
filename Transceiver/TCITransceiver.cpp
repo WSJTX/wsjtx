@@ -1,6 +1,7 @@
 #include "Transceiver/TCITransceiver.hpp"
 #include "Transceiver/TCIProtocol.hpp"
 
+#include <QMetaMethod>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QThread>
@@ -29,6 +30,7 @@
 #include <QElapsedTimer>
 #include <QMutexLocker>
 #include <QTimer>
+#include <QVarLengthArray>
 #include <QVector>
 
 #include "DecDataMutex.hpp"
@@ -982,14 +984,11 @@ void TCITransceiver::sendTextMessage(const QString &message)
 void TCITransceiver::onBinaryReceived(const QByteArray &data)
 {
   Q_ASSERT (QThread::currentThread () == thread ());
-  auto const * pStream = TciStream::header (data);
+  auto const pStream = TciStream::read_header (data);
   if (!pStream) {
     return;
   }
 
-  if (pStream->type != last_type) {
-    last_type = pStream->type;
-  }
   if (pStream->type == TciStream::IqStream){
     if (!TciStream::has_complete_float_payload (data, pStream->length)) {
       return;
@@ -1004,15 +1003,20 @@ void TCITransceiver::onBinaryReceived(const QByteArray &data)
       trxB = 1;
     }
     printf("sendIqData\n");
-    emit sendIqData(pStream->receiver,pStream->length,
-                    const_cast<float *> (TciStream::float_payload (data)),tx);
+    static auto const iqSignal = QMetaMethod::fromSignal (&TCITransceiver::sendIqData);
+    if (isSignalConnected (iqSignal)) {
+      QVarLengthArray<float> samples (pStream->length);
+      std::memcpy (samples.data (), data.constData () + TciStream::HeaderSize,
+                   pStream->length * sizeof (float));
+      emit sendIqData (pStream->receiver, pStream->length, samples.data (), tx);
+    }
     qDebug() << "IQ" << data.size() << pStream->length;
   } else if (pStream->type == TciStream::RxAudioStream && audio_  && pStream->receiver == rx_.toUInt()) {
     if (!TciStream::has_complete_float_payload (data, pStream->length)) {
       receive_discontinuity (JttyReceiveReason::InputError);
       return;
     }
-    writeAudioData(const_cast<float *> (TciStream::float_payload (data)),pStream->length);
+    writeAudioData (data.constData () + TciStream::HeaderSize, pStream->length);
   } else if (pStream->type == TciStream::TxChrono) {
     Q_EMIT txChronoDiagnostic (QStringLiteral ("transceiver received request"),
                                data.size (), TciStream::HeaderSize);
@@ -1146,7 +1150,7 @@ void TCITransceiver::clear ()
   m_bufferPos = 0;
 }
 
-quint32 TCITransceiver::writeAudioData (float * data, qint32 maxSize)
+quint32 TCITransceiver::writeAudioData (char const * data, qint32 maxSize)
 {
   if (dec_data_input_blocked ())
     {
@@ -1213,7 +1217,7 @@ quint32 TCITransceiver::writeAudioData (float * data, qint32 maxSize)
                                        m_downSampleFactor - m_bufferPos, remaining));
 
       if(m_downSampleFactor > 1) {
-        store (&data[(framesAccepted - remaining) * rxChannels],
+        store (data + (framesAccepted - remaining) * rxChannels * sizeof (float),
               numFramesProcessed, &m_buffer[m_bufferPos], receiveGain);
         m_bufferPos += numFramesProcessed;
 
@@ -1244,7 +1248,7 @@ quint32 TCITransceiver::writeAudioData (float * data, qint32 maxSize)
         }
 
       } else {
-        store (&data[(framesAccepted - remaining) * rxChannels],
+        store (data + (framesAccepted - remaining) * rxChannels * sizeof (float),
               numFramesProcessed, continuous ? m_jttyOutput.data () + m_bufferPos
                 : &producer.d2[m_receiveAudioProducer.frames ()], receiveGain);
         m_bufferPos += numFramesProcessed;
