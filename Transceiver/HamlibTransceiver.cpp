@@ -231,6 +231,7 @@ public:
   unsigned model_;
   struct RIGDeleter {static void cleanup (RIG *);};
   QScopedPointer<RIG, RIGDeleter> rig_;
+  bool rig_open_ {false};
 
   bool ptt_only_;               // we can use a dummy device for PTT
   bool back_ptt_port_;
@@ -612,6 +613,7 @@ int HamlibTransceiver::do_start ()
     }
 
   m_->error_check (rig_open (m_->rig_.data ()), tr ("opening connection to rig"));
+  m_->rig_open_ = true;
 
   // A rig receives wherever it transmits, so the transmit ranges are added.
   // Hamlib (4.7.2 in our builds) swaps the second caps lists in when the first
@@ -869,19 +871,23 @@ int HamlibTransceiver::do_start ()
 
 void HamlibTransceiver::do_stop ()
 {
-  if (m_->is_dummy_ && !m_->ptt_only_)
+  if (m_->rig_open_ && m_->is_dummy_ && !m_->ptt_only_)
     {
-      rig_get_freq (m_->rig_.data (), RIG_VFO_CURR, &impl::dummy_frequency_);
-      impl::dummy_frequency_ = std::round (impl::dummy_frequency_);
+      freq_t frequency;
+      if (RIG_OK == rig_get_freq (m_->rig_.data (), RIG_VFO_CURR, &frequency))
+        impl::dummy_frequency_ = std::round (frequency);
       if (m_->mode_query_works_)
         {
+          rmode_t mode;
           pbwidth_t width;
-          rig_get_mode (m_->rig_.data (), RIG_VFO_CURR, &impl::dummy_mode_, &width);
+          if (RIG_OK == rig_get_mode (m_->rig_.data (), RIG_VFO_CURR, &mode, &width))
+            impl::dummy_mode_ = mode;
         }
     }
   if (m_->rig_)
     {
       rig_close (m_->rig_.data ());
+      m_->rig_open_ = false;
     }
 
   CAT_TRACE ("state: " << state () << " reversed=" << m_->vfo_roles_.reversed ());
