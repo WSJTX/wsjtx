@@ -6412,7 +6412,6 @@ void Configuration::impl::finish_hamlib_download (bool saved)
     : HamlibLibraryFiles::Result {Outcome::Failed, hamlib_download_error_};
   if (result.outcome == Outcome::Changed)
     {
-      extern char* hamlib_version2;
       SettingsGroup g {settings_, "Configuration"};
       settings_->setValue ("HamlibBackedUp", QString::fromLatin1 (hamlib_version2));
       hamlib_->record_update ();
@@ -6476,7 +6475,6 @@ void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 
 void Configuration::impl::display_file_information ()
 {
-  extern char* hamlib_version2;
   ui_->in_use->setText (QString::fromLatin1 (hamlib_version2));
 #ifdef WIN32
   if (!hamlib_ || !self_->hamlib_updates_supported ())
