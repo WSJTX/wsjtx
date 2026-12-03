@@ -918,8 +918,9 @@ void BWFFile::bext_origination_date_time (QDateTime const& dt)
 
 quint64 BWFFile::bext_time_reference () const
 {
-  if (!m_->bext ()) return 0;
-  return (quint64 (m_->bext ()->time_reference_high_) << 32) + m_->bext ()->time_reference_low_;
+  auto const * bext = m_->bext ();
+  if (!bext) return 0;
+  return (quint64 (bext->time_reference_high_) << 32) + bext->time_reference_low_;
 }
 
 void BWFFile::bext_time_reference (quint64 time_code)

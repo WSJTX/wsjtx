@@ -306,6 +306,22 @@ private:
     QVERIFY (file.open (QIODevice::ReadOnly));
     QCOMPARE (static_cast<int> (const_file.bext_version ()),
               static_cast<int> (BWFFile::BextVersion::v_0));
+    QCOMPARE (const_file.bext_time_reference (), quint64 {0});
+    file.close ();
+    QFile::remove (name);
+  }
+
+  Q_SLOT void bext_time_reference_reads_both_words ()
+  {
+    QByteArray bext = bare_bext_payload ();
+    bext.replace (340, 4, le32 (0x89abcdefu));
+    bext.replace (344, 4, le32 (0x01234567u));
+    auto const name = write_temp_file (wave_file ({fmt_chunk (), chunk ("bext", bext), data_chunk ()}));
+    QVERIFY (!name.isEmpty ());
+
+    BWFFile file {default_format (), name};
+    QVERIFY (file.open (QIODevice::ReadOnly));
+    QCOMPARE (file.bext_time_reference (), quint64 {0x0123456789abcdefULL});
     file.close ();
     QFile::remove (name);
   }
