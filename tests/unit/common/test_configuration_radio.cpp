@@ -2769,8 +2769,13 @@ private slots:
     // Greeting reported vfo:0,1,14075000 while Split Operation is None.
     QCOMPARE (dialog ().cached_rig_state_.tx_frequency (), Radio::Frequency {0});
     QVERIFY (!dialog ().cached_rig_state_.split ());
-    auto const startupSplitMessages =
-      s.server.messages (TciSimServer::Direction::ClientToServer, "split_enable").size ();
+    auto const fromClient = TciSimServer::Direction::ClientToServer;
+    auto cursor = s.server.cursor ();
+    TciSimServer::Message startupSplit;
+    QVERIFY (s.server.wait_for ([&] {
+      return s.server.consume (&cursor, fromClient, "split_enable", &startupSplit);
+    }, 5000));
+    QCOMPARE (startupSplit.raw, QStringLiteral ("split_enable:false"));
 
     // Perform an RX QSY, then key and unkey.
     QVERIFY (configuration_->transceiver_frequency (
@@ -2781,14 +2786,8 @@ private slots:
     configuration_->transceiver_ptt (false);
     QVERIFY (s.server.wait_for ([&] { return !s.activity.rigPtt; }, 5000));
 
-    // Neither a split_enable after startup nor any split_enable=true nor any VFO B write.
-    auto const splitMessages =
-      s.server.messages (TciSimServer::Direction::ClientToServer, "split_enable");
-    QCOMPARE (splitMessages.size (), startupSplitMessages);
-    for (auto const& msg : splitMessages)
-      QVERIFY2 (!msg.raw.contains (QStringLiteral ("true")),
-                qPrintable (QStringLiteral ("Unexpected split enable: %1").arg (msg.raw)));
-    for (auto const& msg : s.server.messages (TciSimServer::Direction::ClientToServer, "vfo"))
+    QCOMPARE (s.server.count (fromClient, "split_enable"), 1);
+    for (auto const& msg : s.server.messages (fromClient, "vfo"))
       QVERIFY2 (!(msg.args.size () == 3 && msg.args.at (1) == "1"),
                 qPrintable (QStringLiteral ("Unexpected VFO B write: %1").arg (msg.raw)));
     QCOMPARE (s.appliedTx, Radio::Frequency {14075000});
