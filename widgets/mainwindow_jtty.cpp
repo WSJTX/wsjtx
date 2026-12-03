@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "Theme.hpp"
 #include "ui_mainwindow.h"
 #include "widegraph.h"
 #include "commons.h"
@@ -32,6 +33,14 @@ extern qint32 g_iptt;
 
 namespace
 {
+  Theme::TextStyle jttyTransmittedStyle (Configuration const& configuration)
+  {
+    auto const resolved = DecodeHighlightingModel::resolve_colors (
+      configuration.decode_highlighting ().items (),
+      {DecodeHighlightingModel::Highlight::Tx}, {}, {});
+    return DecodeHighlightingModel::presentation (resolved, Theme::Text::Transmitted);
+  }
+
   Jtty::NativeExchangeProfile jttyExchangeProfile(Configuration const& configuration)
   {
     switch (configuration.special_op_id()) {
@@ -480,16 +489,15 @@ void MainWindow::applyJttyLiveEntryFormatting()
   all.select (QTextCursor::Document);
   all.setCharFormat (QTextCharFormat {});
 
-  // "Sent" uses the same Tx highlight as an echoed Tx line in the QSO Frequency pane, distinct from plain-gray "queued."
-  auto const resolved = DecodeHighlightingModel::resolve_colors (
-    m_config.decode_highlighting ().items (),
-    {DecodeHighlightingModel::Highlight::Tx}, QColor (Qt::yellow),
-    QColor (Qt::black));
+  // Sent text uses the same Tx highlight as the echo in the QSO Frequency pane.
+  auto const colors = Theme::renderText (jttyTransmittedStyle (m_config));
   QTextCharFormat sentFormat;
-  sentFormat.setBackground (resolved.background_);
-  sentFormat.setForeground (resolved.foreground_);
+  if (colors.background.isValid ()) sentFormat.setBackground (colors.background);
+  if (colors.foreground.isValid ()) sentFormat.setForeground (colors.foreground);
   QTextCharFormat queuedFormat;
-  queuedFormat.setForeground (QColor (Qt::gray));
+  auto const queuedColors = Theme::renderText ({{}, Theme::Text::Queued});
+  if (queuedColors.background.isValid ()) queuedFormat.setBackground (queuedColors.background);
+  if (queuedColors.foreground.isValid ()) queuedFormat.setForeground (queuedColors.foreground);
 
   auto paintSent = [&] (int from, int to) {
     if (to <= from) return;
@@ -805,14 +813,14 @@ void MainWindow::updateJttyTransmitDisplay(qint64 servedSamples)
     m_jttyTxEchoLine = std::make_shared<JttyReceiveLine> ();
     m_jttyTxEchoStart = QDateTime::currentDateTimeUtc ();
   }
-  auto const resolved = DecodeHighlightingModel::resolve_colors (
-    m_config.decode_highlighting ().items (),
-    {DecodeHighlightingModel::Highlight::Tx}, QColor (Qt::yellow),
-    QColor (Qt::black));
   JttyReceiveLine::Presentation const presentation {
     0, m_jttyTxEcho.firstRequestId (), m_jttyTxEchoStart, 0.0,
-    m_jttyTxEcho.frequency (), m_jttyTxEcho.text (), -10, true,
-    resolved.background_, resolved.foreground_};
+    m_jttyTxEcho.frequency (), m_jttyTxEcho.text (), -10, true, {}, {},
+    [style = jttyTransmittedStyle (m_config)] {
+      QTextCharFormat format;
+      DisplayText::setThemeSpanFormat (format, style);
+      return format;
+    }};
   JttyReceiveLine::Options const options {ui->cbLowerCase->isChecked ()};
   auto const cursor = m_jttyTxEchoLine->render (*ui->decodedTextBrowser2->document (),
     presentation, options, ui->decodedTextBrowser2->contentFont ());
@@ -920,35 +928,23 @@ void MainWindow::updateJttySendButton()
 
 void MainWindow::updateJttyPttStateLabel()
 {
-  if (m_mode != "JTTY") {
-    ui->labelJttyPttState->clear ();
-    ui->labelJttyPttState->setStyleSheet (QString {});
-    return;
-  }
-
-  // Large and colour-coded, readable at a glance from across the shack.
-  auto const style = [] (char const * background) {
-    return QStringLiteral ("QLabel{background-color: %1; color: black; font-weight: bold;"
-                           " font-size: 14pt; border-radius: 4px; padding: 2px 8px}")
-      .arg (QLatin1String {background});
-  };
+  using State = Theme::State;
   QString text;
-  QString sheet;
-  if (m_jttyLiveEntryArmed) {
-    text = m_jttyDiddling ? tr ("Diddle") : tr ("Tx");
-    sheet = style (m_jttyDiddling ? "#ffb266" : "#ff6666");
-  } else if (m_jttyTxLifecycle.active ()) {
-    // PTT is off (or a one-shot send) and queued text is still going out.
-    text = tr ("Tx → Rx");
-    sheet = style ("#ff9999");
-  } else if (m_monitoring) {
-    text = tr ("Rx");
-    sheet = style ("#99dd99");
+  auto state = State::Normal;
+  if (m_mode == "JTTY") {
+    if (m_jttyLiveEntryArmed) {
+      text = m_jttyDiddling ? tr ("Diddle") : tr ("Tx");
+      state = m_jttyDiddling ? State::Waiting : State::Transmit;
+    } else if (m_jttyTxLifecycle.active ()) {
+      text = tr ("Tx → Rx");
+      state = State::Finishing;
+    } else if (m_monitoring) {
+      text = tr ("Rx");
+      state = State::Active;
+    }
   }
-  if (ui->labelJttyPttState->text () != text) {
-    ui->labelJttyPttState->setText (text);
-    ui->labelJttyPttState->setStyleSheet (sheet);
-  }
+  if (ui->labelJttyPttState->text () != text) ui->labelJttyPttState->setText (text);
+  Theme::setState (ui->labelJttyPttState, state);
 }
 
 // %L: log the QSO with the exchange just sent, then bump the serial number.

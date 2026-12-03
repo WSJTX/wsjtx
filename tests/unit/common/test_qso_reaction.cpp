@@ -744,6 +744,8 @@ private slots:
     QTest::newRow("rr73") << "W9XYZ W1AW RR73" << "W1AW" << true << true;
     QTest::newRow("rrr") << "W9XYZ W1AW RRR" << "W1AW" << true << true;
     QTest::newRow("73") << "W9XYZ W1AW 73" << "W1AW" << true << true;
+    QTest::newRow("compound rr73 with report to another caller")
+      << "K1ABC RR73; W9XYZ <W1AW> -10" << "W1AW" << true << false;
     QTest::newRow("rr73 extension") << "W9XYZ W1AW RR73X" << "W1AW" << true << false;
     QTest::newRow("rrr extension") << "W9XYZ W1AW RRRX" << "W1AW" << true << false;
     QTest::newRow("73 extension") << "W9XYZ W1AW 73X" << "W1AW" << true << false;
@@ -772,7 +774,10 @@ private slots:
              : DecodedMessageReaction::WaitDecodeSource::SlowDecoder);
       QCOMPARE(hasEffect(plan, Effect::Kind::ProcessAutomaticSelectionNow), expectedReaction);
       QCOMPARE(hasEffect(plan, Effect::Kind::SetAutoEnabled), expectedReaction);
-      if (!expectedReaction) QVERIFY(plan.effects.isEmpty());
+      if (!expectedReaction) {
+        QCOMPARE(plan.disposition, DecodedMessageReaction::ReactionDisposition::NoReaction);
+        QVERIFY(plan.effects.isEmpty());
+      }
     }
   }
 
@@ -987,6 +992,64 @@ private slots:
     QVERIFY(!hasEffect(directReply, Effect::Kind::StopWaitCallTimer));
     QVERIFY(!hasEffect(directReply, Effect::Kind::DisableWaitAndCallControl));
     QVERIFY(!hasEffect(directReply, Effect::Kind::StartWaitCallTimer));
+  }
+
+  void armedManualCallAcceptsOpeningOnlyWhileCalling()
+  {
+    using namespace DecodedMessageReaction;
+    auto snapshot = baseSnapshot();
+    snapshot.waitFeaturesEnabled = snapshot.waitAndCall = snapshot.autoSequenceChecked = true;
+    snapshot.autoButtonChecked = true;
+    snapshot.qsoProgress = QsoProgress::Replying;
+    snapshot.selectedTxMessage = 1;
+    auto const cq = decode("CQ W1AW FN31", "~", "060515", 2100);
+    auto opening = [&] {return planWaitReplyCall(cq, snapshot, WaitDecodeSource::SlowDecoder);};
+    QCOMPARE(opening().disposition, ReactionDisposition::WaitCallOpening);
+    QVERIFY(hasEffect(opening(), Effect::Kind::StartWaitCallTimer));
+    snapshot.selectedTxMessage = 3;
+    QCOMPARE(opening().disposition, ReactionDisposition::NoReaction);
+    snapshot.selectedTxMessage = 2;
+    snapshot.qsoProgress = QsoProgress::Report;
+    QCOMPARE(opening().disposition, ReactionDisposition::NoReaction);
+    snapshot.tx1Enabled = false;
+    QCOMPARE(opening().disposition, ReactionDisposition::WaitCallOpening);
+  }
+
+  void msk144PingsTrackTheOpeningWithinTheCurrentAttempt()
+  {
+    using namespace DecodedMessageReaction;
+    auto snapshot = baseSnapshot();
+    snapshot.mode = "MSK144";
+    snapshot.fastMode = snapshot.transceiverOnline = snapshot.nominalQsyAllowed = true;
+    snapshot.waitFeaturesEnabled = snapshot.waitAndCall = snapshot.autoSequenceChecked = true;
+    snapshot.autoButtonChecked = snapshot.noWaitAndCall = true;
+    snapshot.qsoProgress = QsoProgress::Replying;
+    snapshot.selectedTxMessage = 1;
+    snapshot.nominalFrequency = 50260000;
+    snapshot.waitCallTransmissionsRemaining = 1;
+    auto ping = [&](QString const& payload, QString const& time) {
+      return planWaitReplyCall(decode(payload, "&", time), snapshot, WaitDecodeSource::Msk144FastDecoder);
+    };
+    auto const qsy = ping("CQ 280 W1AW FN31", "060515");
+    QCOMPARE(qsy.disposition, ReactionDisposition::WaitCallOpening);
+    QCOMPARE(qsy.effects.size(), 2);
+    QCOMPARE(qsy.effects[0].kind, Effect::Kind::ApplyFastCqQsy);
+    QCOMPARE(qsy.effects[0].frequency, Radio::Frequency {50280000});
+    QCOMPARE(qsy.effects[1].kind, Effect::Kind::SetTxFirst);
+    QVERIFY(qsy.effects[1].boolValue);
+    snapshot.nominalFrequency = qsy.effects[0].frequency;
+    snapshot.txFirst = true;
+    auto const duplicate = ping("CQ 280 W1AW FN31", "060515");
+    QCOMPARE(duplicate.disposition, ReactionDisposition::WaitCallOpening);
+    QVERIFY(duplicate.effects.isEmpty());
+    auto const closing = ping("K9XYZ W1AW RR73", "060500");
+    QCOMPARE(closing.disposition, ReactionDisposition::WaitCallOpening);
+    QCOMPARE(closing.effects.size(), 1);
+    QCOMPARE(closing.effects[0].kind, Effect::Kind::SetTxFirst);
+    QVERIFY(!closing.effects[0].boolValue);
+    QCOMPARE(ping("K9XYZ W1AW -10", "060500").disposition, ReactionDisposition::NoReaction);
+    snapshot.waitCallTransmissionsRemaining = 0;
+    QCOMPARE(ping("CQ 280 W1AW FN31", "060500").disposition, ReactionDisposition::NoReaction);
   }
 
   void msk144WaitPolicyRequiresFastDecoderSource()

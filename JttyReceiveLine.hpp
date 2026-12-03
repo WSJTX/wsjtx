@@ -10,6 +10,7 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -29,6 +30,7 @@ public:
     bool blankSnrColumn {false};  // a sent message has no measured SNR
     QColor background {};         // invalid QColor() means "no override"
     QColor foreground {};
+    std::function<QTextCharFormat ()> textFormat {};
   };
 
   struct Options {
@@ -199,9 +201,13 @@ private:
     record->first = cursor.block ();
     record->first.setUserData (new Tag (record, 0));
     QTextCharFormat format;
+    if (record->presentation.textFormat) {
+      format = record->presentation.textFormat ();
+    } else {
+      if (record->presentation.background.isValid ()) format.setBackground (record->presentation.background);
+      if (record->presentation.foreground.isValid ()) format.setForeground (record->presentation.foreground);
+    }
     format.setFont (font);
-    if (record->presentation.background.isValid ()) format.setBackground (record->presentation.background);
-    if (record->presentation.foreground.isValid ()) format.setForeground (record->presentation.foreground);
     cursor.insertText (text, format);
     auto const * firstTag = record->first.isValid ()
       ? dynamic_cast<Tag const *> (record->first.userData ()) : nullptr;

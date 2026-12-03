@@ -2,6 +2,7 @@
 // Implemented by Edson Pereira PY2SDR
 
 #include "meterwidget.h"
+#include "Theme.hpp"
 
 #include <QPainter>
 #include <QPolygon>
@@ -57,20 +58,25 @@ void MeterWidget::paintEvent (QPaintEvent * event)
   auto const& target = contentsRect ();
   QRect r {QPoint {target.left (), static_cast<int> (target.top () + target.height () - m_signal / (double)MAXDB * target.height ())}
     , QPoint {target.right (), target.bottom ()}};
-  p.setBrush (QColor(85,170,85));
-  if (m_sigPeak > 85) {
-      p.setBrush(Qt::red);
+  QColor fill {85, 170, 85};
+  QColor peakColor {Qt::black};
+  if (m_sigPeak > 85) fill = Qt::red;
+  else if (m_noisePeak < 15) fill = QColor {232, 81, 0};
+  if (Theme::systemContrast ()) {
+      auto const colors = Theme::systemColors (QPalette::Base, QPalette::Text);
+      fill = colors.foreground;
+      peakColor = colors.background;
+  } else if (Theme::nightRendering ()) {
+      fill = QColor {m_sigPeak > 85 ? 0xf8 : m_noisePeak < 15 ? 0x74 : 0xd0, 0, 0};
   }
-  else if (m_noisePeak < 15) {
-      p.setBrush(QColor(232,81,0));
-  }
+  p.setBrush (fill);
   p.drawRect (r);
 
   if (m_noisePeak)
     {
       // Draw peak hold indicator
       auto peak = static_cast<int> (target.top () + target.height () - m_noisePeak / (double)MAXDB * target.height ());
-      p.setBrush (Qt::black);
+      p.setBrush (peakColor);
       p.translate (target.left (), peak);
       p.drawPolygon (QPolygon {{{0, -4}, {0, 4}, {target.width (), 0}}});
     }

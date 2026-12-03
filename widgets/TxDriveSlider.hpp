@@ -13,6 +13,7 @@ class TxDriveSlider final
 
 public:
   explicit TxDriveSlider (QWidget * parent = nullptr);
+  void setUsesFusionStyling (bool);
   QSize sizeHint () const override;
   QSize minimumSizeHint () const override;
 

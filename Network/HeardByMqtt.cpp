@@ -90,6 +90,8 @@ QString HeardByMqtt::client_id (QString const& prefix, QString const& call)
 HeardByReport HeardByMqtt::report (QJsonObject const& spot)
 {
   HeardByReport r;
+  r.sender = spot["sc"].toString ();
+  r.sender_grid = spot["sl"].toString ();
   r.receiver = spot["rc"].toString ();
   r.locator = spot["rl"].toString ();
   r.mode = spot["md"].toString ();
@@ -97,7 +99,7 @@ HeardByReport HeardByMqtt::report (QJsonObject const& spot)
   r.snr = spot["rp"].toInt ();
   r.when = static_cast<qint64> (spot["t"].toDouble ());
   if (!r.when) r.when = static_cast<qint64> (spot["rx"].toDouble () / 1000.0);
-  if (!r.receiver.isEmpty () && r.when) r.id = HeardByReport::id_of (r.receiver, r.when, r.frequency);
+  if (!r.receiver.isEmpty () && r.when) r.id = HeardByReport::id_of (r.receiver, r.when, r.frequency, r.sender);
   return r;
 }
 

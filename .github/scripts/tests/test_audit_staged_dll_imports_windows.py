@@ -104,14 +104,14 @@ class StagedImportAuditTests(unittest.TestCase):
                 self.assertIn(f"Boost library must not be bundled in static release: {library}", result.stdout)
                 library.unlink()
 
-    def test_windows_api_floor_applies_to_every_linked_image(self):
+    def test_windows_10_floor_admits_the_wait_on_address_family(self):
+        # These exist from Windows 8 and the toolchain's own libwinpthread uses
+        # them. The floor is Windows 10, so they are no longer a reason to fail.
         for api in ("WaitOnAddress", "WakeByAddressSingle", "WakeByAddressAll", "api-ms-win-core-synch-l1-2-0.dll"):
             with self.subTest(api=api):
                 self.set_imports("plugins/helper.dll", f"DLL Name: KERNEL32.dll\n  1234 {api}\n")
                 result = self.audit("wsjtx.exe")
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn("helper.dll imports Windows 8+ synchronization APIs", result.stdout)
-                self.assertIn(api, result.stdout)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_static_boost_image_with_no_shared_imports_passes(self):
         self.set_imports("wsjtx.exe", "DLL Name: KERNEL32.dll\n")

@@ -107,24 +107,6 @@ for exe in "${images[@]}"; do
       ;;
   esac
 
-  win7_blocked_imports=$(
-    printf '%s\n' "$import_metadata" |
-      awk '
-        /DLL Name:/ { dll=tolower($3) }
-        /api-ms-win-core-synch-l1-2-0\.dll/ { print "api-ms-win-core-synch-l1-2-0.dll" }
-        /WaitOnAddress/ { print dll "::WaitOnAddress" }
-        /WakeByAddressSingle/ { print dll "::WakeByAddressSingle" }
-        /WakeByAddressAll/ { print dll "::WakeByAddressAll" }
-      ' |
-      sort -u
-  )
-
-  if [ -n "$win7_blocked_imports" ]; then
-    echo "::error::$exe imports Windows 8+ synchronization APIs that block Windows 7 compatibility:"
-    echo "$win7_blocked_imports"
-    fail=1
-  fi
-
   high_risk=$(
     echo "$imports" |
       awk '{ lower=tolower($0); if (lower ~ /^(libgomp|libgfortran|libgcc_s|libquadmath|libportaudio|libhamlib|libfftw|qt5.*\.dll)/) print lower }' |

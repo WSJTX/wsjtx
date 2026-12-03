@@ -1,0 +1,256 @@
+#include "DecodeRuleActions.hpp"
+
+#include <QSet>
+#include <algorithm>
+#include <map>
+#include <set>
+#include <tuple>
+
+namespace
+{
+  int channel (DecodeRules::PolicyActionKind kind)
+  {
+    using Kind = DecodeRules::PolicyActionKind;
+    switch (kind)
+      {
+      case Kind::AllowVisibility:
+      case Kind::SuppressVisibility: return 0;
+      case Kind::AllowReporting:
+      case Kind::SuppressReporting: return 1;
+      case Kind::Notify: return 2;
+      case Kind::Foreground: return 3;
+      case Kind::Background: return 4;
+      }
+    return -1;
+  }
+
+  bool has_candidate_predicate (DecodeRules::RuleDefinition const& rule)
+  {
+    if (rule.expression_.kind_ == DecodeRules::Expression::Kind::Unset)
+      return rule.conditions_.size () <= 512 && std::any_of (rule.conditions_.cbegin (), rule.conditions_.cend (), [] (DecodeRules::Condition const& condition) {
+        return DecodeRules::is_call_field (condition.field_);
+      });
+    QList<DecodeRules::Expression const *> pending {&rule.expression_};
+    int visited = 0;
+    while (!pending.isEmpty () && ++visited <= 512)
+      {
+        auto const node = pending.takeLast ();
+        if (node->kind_ == DecodeRules::Expression::Kind::Predicate && DecodeRules::is_call_field (node->condition_.field_)) return true;
+        if (node->children_.size () > 512 - visited - pending.size ()) return false;
+        for (auto const& child : node->children_) pending << &child;
+      }
+    return false;
+  }
+
+  using DecisionKey = std::tuple<int, QString, int, int, QString, QString>;
+
+  DecisionKey decision_key (DecodeRules::ActionProposal const& proposal)
+  {
+    auto const notification = proposal.action_.kind_ == DecodeRules::PolicyActionKind::Notify;
+    return std::make_tuple (channel (proposal.action_.kind_), proposal.action_.target_,
+                            static_cast<int> (proposal.action_.scope_), proposal.candidate_index_,
+                            notification ? proposal.match_.rule_id_ : QString {},
+                            notification ? proposal.action_.id_ : QString {});
+  }
+
+}
+
+namespace DecodeRules
+{
+  bool operator == (AnnotationDefinition const& lhs, AnnotationDefinition const& rhs)
+  {
+    return lhs.category_ == rhs.category_ && lhs.query_ == rhs.query_;
+  }
+
+  bool operator == (PolicyAction const& lhs, PolicyAction const& rhs)
+  {
+    return lhs.id_ == rhs.id_ && lhs.kind_ == rhs.kind_ && lhs.scope_ == rhs.scope_
+      && lhs.target_ == rhs.target_ && lhs.color_ == rhs.color_;
+  }
+
+  bool operator == (PolicyRule const& lhs, PolicyRule const& rhs)
+  {
+    return lhs.definition_ == rhs.definition_ && lhs.priority_ == rhs.priority_ && lhs.actions_ == rhs.actions_
+      && lhs.annotations_ == rhs.annotations_;
+  }
+
+  PolicySet::PolicySet (QList<PolicyRule> const& rules)
+    : rules_ {rules}
+  {
+    if (rules_.size () > maximum_rules)
+      {errors_ << QStringLiteral ("Policy rule count exceeds its limit."); return;}
+    RuleDefinitions definitions;
+    QSet<QString> ids;
+    for (auto const& rule : rules_)
+      {
+        auto const& id = rule.definition_.id_;
+        if (id.trimmed ().isEmpty () || ids.contains (id))
+          errors_ << QStringLiteral ("Policy rule IDs must be nonempty and unique: %1").arg (id);
+        ids.insert (id);
+        if (rule.actions_.isEmpty () && rule.annotations_.isEmpty ()) errors_ << QStringLiteral ("Policy rule %1 has no actions or annotations.").arg (id);
+        if (rule.actions_.size () + rule.annotations_.size () > maximum_actions_per_rule)
+          {errors_ << QStringLiteral ("Policy action count exceeds its limit."); continue;}
+        auto const candidate_predicate = has_candidate_predicate (rule.definition_);
+        for (auto const& annotation : rule.annotations_)
+          {
+            QString error;
+            if (!candidate_predicate)
+              errors_ << QStringLiteral ("Annotation in rule %1 requires a candidate predicate.").arg (id);
+            if (static_cast<unsigned> (annotation.category_) > static_cast<unsigned> (AnnotationCategory::UserWanted))
+              errors_ << QStringLiteral ("Rule %1 has an unsupported annotation category.").arg (id);
+            if (!validate_history_query (annotation.query_, &error)) errors_ << error;
+          }
+        QSet<QString> action_ids;
+        for (auto const& action : rule.actions_)
+          {
+            if (action.id_.trimmed ().isEmpty () || action_ids.contains (action.id_))
+              errors_ << QStringLiteral ("Action IDs must be nonempty and unique within rule %1.").arg (id);
+            action_ids.insert (action.id_);
+            if (channel (action.kind_) < 0)
+              errors_ << QStringLiteral ("Rule %1 has an unsupported action.").arg (id);
+            if (action.scope_ != ActionScope::Decode && action.scope_ != ActionScope::Candidate)
+              errors_ << QStringLiteral ("Rule %1 has an unsupported action scope.").arg (id);
+            if (action.scope_ == ActionScope::Candidate && !candidate_predicate)
+              errors_ << QStringLiteral ("Candidate action in rule %1 requires a candidate predicate.").arg (id);
+            if (action.target_.trimmed ().isEmpty ())
+              errors_ << QStringLiteral ("Rule %1 has an empty action target.").arg (id);
+            bool const is_color = action.kind_ == PolicyActionKind::Foreground || action.kind_ == PolicyActionKind::Background;
+            if (is_color != action.color_.isValid ())
+              errors_ << QStringLiteral ("Rule %1 must supply a color only for a color action.").arg (id);
+          }
+        if (rule.definition_.enabled_ && !rule.annotations_.isEmpty ()) annotation_rules_.insert (definitions.size ());
+        definitions << rule.definition_;
+      }
+    matcher_ = RuleSet {definitions};
+    errors_ << matcher_.errors ();
+  }
+
+  ActionPlan PolicySet::evaluate (DecodeContext const& context, bool explain) const
+  {
+    ActionPlan plan;
+    plan.errors_ = errors_;
+    if (!valid ()) return plan;
+    if (context.calls_.size () > maximum_candidates)
+      {plan.errors_ << QStringLiteral ("Decode candidate count exceeds its limit."); return plan;}
+    EvaluationOptions evaluation_options;
+    evaluation_options.include_diagnostics_ = explain;
+    evaluation_options.maximum_explanations_ = maximum_annotation_explanations;
+    evaluation_options.evidence_rules_ = annotation_rules_;
+    plan.evaluation_ = matcher_.evaluate (context, evaluation_options);
+    if (!plan.evaluation_.errors_.isEmpty ())
+      {plan.errors_ << plan.evaluation_.errors_; return plan;}
+    using EvidenceKey = std::pair<int, int>;
+    std::map<EvidenceKey, QList<Explanation const *>> evidence_by_match;
+    for (auto const& evidence : plan.evaluation_.matched_evidence_)
+      evidence_by_match[{evidence.rule_index_, evidence.candidate_index_}] << &evidence;
+    using AnnotationKey = std::tuple<AnnotationCategory, QString, QString, QString>;
+    std::map<AnnotationKey, int> annotation_indexes;
+    std::set<std::pair<int, int>> source_rules;
+    std::set<std::tuple<int, int, int>> evidence_contributors;
+    int contribution_count = 0;
+    int annotation_explanation_count = 0;
+    auto fail = [&] (QString const& error) {
+      plan.errors_ << error;
+      plan.proposals_.clear ();
+      plan.annotations_.clear ();
+      plan.decisions_.clear ();
+    };
+    auto reserve_contribution = [&] {
+      if (contribution_count >= maximum_proposals)
+        {
+          fail (QStringLiteral ("Action and annotation proposal count exceeds its limit."));
+          return false;
+        }
+      ++contribution_count;
+      return true;
+    };
+    for (auto const& match : plan.evaluation_.matches_)
+      {
+        if (match.rule_index_ < 0 || match.rule_index_ >= rules_.size ()) continue;
+        auto const& rule = rules_.at (match.rule_index_);
+        for (auto const& definition : rule.annotations_)
+          {
+            if (!reserve_contribution ()) return plan;
+            if (match.candidate_index_ < 0 || match.candidate_index_ >= context.calls_.size ())
+              {
+                fail (QStringLiteral ("Annotation in rule %1 has no bound station.").arg (match.rule_id_));
+                return plan;
+              }
+            HistoryQuery resolved;
+            if (!resolve_history_query (definition.query_, context, &resolved)) continue;
+            auto const& candidate = context.calls_.at (match.candidate_index_);
+            auto const subject = history_subject (candidate, resolved);
+            if (subject.isEmpty ()) continue;
+            auto const station = candidate.full_callsign_.isEmpty () ? candidate.callsign_ : candidate.full_callsign_;
+            auto const key = std::make_tuple (definition.category_, station, subject, history_query_key (resolved));
+            auto const indexed = annotation_indexes.emplace (key, plan.annotations_.size ());
+            auto const annotation_index = indexed.first->second;
+            if (indexed.second)
+              {
+                SemanticAnnotation annotation;
+                annotation.category_ = definition.category_;
+                annotation.candidate_index_ = match.candidate_index_;
+                annotation.station_ = station;
+                annotation.subject_ = subject;
+                annotation.scope_ = resolved;
+                plan.annotations_ << annotation;
+              }
+            auto& annotation = plan.annotations_[annotation_index];
+            if (source_rules.emplace (annotation_index, match.rule_index_).second)
+              annotation.source_rules_ << match.rule_id_;
+            auto const evidence = evidence_by_match.find ({match.rule_index_, match.candidate_index_});
+            if (evidence != evidence_by_match.end ()
+                && evidence_contributors.emplace (annotation_index, match.rule_index_, match.candidate_index_).second)
+              {
+                if (evidence->second.size () > maximum_annotation_explanations - annotation_explanation_count)
+                  {
+                    fail (QStringLiteral ("Annotation explanation count exceeds its limit."));
+                    return plan;
+                  }
+                annotation_explanation_count += evidence->second.size ();
+                for (auto item : evidence->second) annotation.explanations_ << *item;
+              }
+          }
+        for (int action_index = 0; action_index < rule.actions_.size (); ++action_index)
+          {
+            if (!reserve_contribution ()) return plan;
+            auto const& action = rule.actions_.at (action_index);
+            ActionProposal proposal;
+            proposal.match_ = match;
+            proposal.action_ = action;
+            proposal.priority_ = rule.priority_;
+            proposal.action_index_ = action_index;
+            if (action.scope_ == ActionScope::Candidate)
+              {
+                if (match.candidate_index_ < 0 || match.candidate_index_ >= context.calls_.size ())
+                  {
+                    fail (QStringLiteral ("Candidate action %1 in rule %2 has no bound station.").arg (action.id_, match.rule_id_));
+                    return plan;
+                  }
+                proposal.candidate_index_ = match.candidate_index_;
+                auto const& candidate = context.calls_.at (match.candidate_index_);
+                proposal.station_ = candidate.full_callsign_.isEmpty () ? candidate.callsign_ : candidate.full_callsign_;
+              }
+            plan.proposals_ << proposal;
+          }
+      }
+    QList<int> order;
+    for (int i = 0; i < plan.proposals_.size (); ++i) order << i;
+    std::stable_sort (order.begin (), order.end (), [&plan] (int lhs, int rhs) {
+      auto const& left = plan.proposals_.at (lhs);
+      auto const& right = plan.proposals_.at (rhs);
+      if (left.priority_ != right.priority_) return left.priority_ > right.priority_;
+      if (left.match_.rule_index_ != right.match_.rule_index_) return left.match_.rule_index_ < right.match_.rule_index_;
+      return left.action_index_ < right.action_index_;
+    });
+    std::set<DecisionKey> selected;
+    for (auto index : order)
+      {
+        auto& proposal = plan.proposals_[index];
+        if (!selected.insert (decision_key (proposal)).second) continue;
+        proposal.selected_ = true;
+        plan.decisions_ << proposal;
+      }
+    return plan;
+  }
+}

@@ -8,6 +8,10 @@
 #include "AD1CCty.hpp"
 #include "HistoryFolder.hpp"
 #include "pimpl_h.hpp"
+#include "DecodeHistory.hpp"
+#include <functional>
+
+namespace DecodeRules {struct CallCandidate;}
 
 class Configuration;
 class CountryDat;
@@ -60,6 +64,15 @@ public:
   bool CQ_zone_worked (int CQ_zone, QString const& mode, QString const& band) const;
   bool ITU_zone_worked (int ITU_zone, QString const& mode, QString const& band) const;
   QString cty_version () const;
+
+  struct HistorySnapshot final
+  {
+    quint64 revision_ {0};
+    std::function<DecodeRules::HistoryFact (DecodeRules::CallCandidate const&,
+                                           DecodeRules::HistoryQuery const&)> query_;
+  };
+  // Captured queries retain their data across asynchronous reloads and live additions.
+  HistorySnapshot history_snapshot () const;
 
   Q_SIGNAL void finished_loading (int worked_before_record_count, QString const, QString const& error) const;
   Q_SIGNAL void loading_started () const;

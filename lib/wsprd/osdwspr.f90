@@ -1,4 +1,4 @@
-subroutine osdwspr(ss,apmask,ndeep,cw,nhardmin,dmin,boxes)
+subroutine osdwspr(ss,apmask,ndeep,cw,nhardmin,dmin,head)
 ! 
 use iso_c_binding
 parameter (N=162, K=50, L=32)
@@ -10,25 +10,24 @@ real ss(N)
 integer*1 apmask(N),apmaskr(N)
 integer*1 gen(K,N)
 integer*1 genmrb(K,N),g2(N,K)
-integer*1 temp(K),m0(K),me(K),mi(K),misub(K),e2sub(N-K),e2(N-K),ui(N-K)
-integer*1 r2pat(N-K)
+integer*1 temp(K),m0(K),me(K),mi(K),misub(K),e2sub(N-K),e2(N-K)
 integer indices(N),nxor(N)
 integer*1 cw(N),ce(N),c0(N),hdec(N)
 integer indx(N),ndeep,nhardmin
 real rx(N),absrx(N),dmin
-logical first,reset,systematic
+integer, parameter :: NPAIR=K*(K-1)/2
+integer ckey(K),pkey(NPAIR),nxt(NPAIR),pi1(NPAIR),pi2(NPAIR)
+! The caller reserves one int for each possible 16-bit key at depth 3
+! and up (WSPR_OSD_BOX_INTS in wspr_decoder.h).
+integer head(0:*)
+integer e20,ekey,ipat,ip,lastpat,inext
+logical first,systematic
 data first/.true./
 data gg/1,1,0,1,0,1,0,0,1,0,0,0,1,1,0,0,1,0,1,0,0,1,0,1,1,1,0,1,1,0,0,0, &
         0,1,0,0,0,0,0,0,1,0,0,1,1,1,1,0,0,0,1,0,0,1,0,0,1,0,1,1,1,1,1,1/
 
 save first,gen
-! The pattern boxes boxit fills and fetchit reads at depth 3 and up (npre2):
-! indexes(4000,2), fp(0:525000) and np(4000) in turn, 537,001 integers
-! (2.1 MB, WSPR_OSD_BOX_INTS in lib/wsprd/wspr_decoder.h). The caller's:
-! WSPR's decoder allocates each thread's before a decode starts, so that a
-! decode without them fails before it changes anything. Not read below
-! depth 3.
-integer boxes(*)
+
 interface   ! ThreadSanitizer's view of the lock (lib/wsprd/wspr_tsan.c)
   subroutine wspr_tsan_acquire_generator() bind(C)
   end subroutine wspr_tsan_acquire_generator
@@ -38,8 +37,7 @@ end interface
 
 ! Built with OpenMP (wsjt-codec), WSPR's decoder runs this on several threads
 ! at once (lib/wsprd/wspr_parallel.f90): the first fills the generator matrix,
-! under a lock, fetchit's place is each thread's, and each thread passes
-! pattern boxes of its own.
+! under a lock. Each thread provides its own bucket heads.
 !$omp critical (osdwspr_generator)
 call wspr_tsan_acquire_generator()
 if( first ) then ! fill the generator matrix
@@ -176,7 +174,8 @@ do iorder=1,nord
          ntotal=ntotal+1
          me=ieor(m0,mi)
          if(n1.eq.iflag) then
-            call mrbencode(me,ce,g2,N,K)
+            call mrbencode(mi,ce,g2,N,K)
+            ce=ieor(c0,ce)
             e2sub=ieor(ce(K+1:N),hdec(K+1:N))
             e2=e2sub
             nd1Kpt=sum(e2sub(1:nt))+1
@@ -186,7 +185,8 @@ do iorder=1,nord
             nd1Kpt=sum(e2(1:nt))+2
          endif
          if(nd1Kpt .le. ntheta) then
-            call mrbencode(me,ce,g2,N,K)
+            call mrbencode(mi,ce,g2,N,K)
+            ce=ieor(c0,ce)
             nxor=ieor(ce,hdec)
             if(.not.systematic) then
                dd=sum(nxor*absrx)
@@ -212,42 +212,74 @@ do iorder=1,nord
 enddo
 
 if(npre2.eq.1) then
-   reset=.true.
+   do j=1,K
+      ckey(j)=0
+      do i=1,ntau
+         if(g2(K+i,j).eq.1) ckey(j)=ibset(ckey(j),ntau-i)
+      enddo
+   enddo
    ntotal=0
    do i1=K,1,-1
       do i2=i1-1,1,-1
          ntotal=ntotal+1
-         mi(1:ntau)=ieor(g2(K+1:K+ntau,i1),g2(K+1:K+ntau,i2))
-         call boxit(reset,mi(1:ntau),ntau,ntotal,i1,i2,boxes(1),boxes(8001),boxes(533002))
+         pkey(ntotal)=ieor(ckey(i1),ckey(i2))
+         pi1(ntotal)=i1
+         pi2(ntotal)=i2
       enddo
+   enddo
+   ! Reverse insertion preserves the original FIFO order within each bucket.
+   head(0:2**ntau-1)=0
+   do i=ntotal,1,-1
+      nxt(i)=head(pkey(i))
+      head(pkey(i))=i
+   enddo
+   e20=0
+   do i=1,ntau
+      if(ieor(c0(K+i),hdec(K+i)).eq.1) e20=ibset(e20,ntau-i)
    enddo
 
    ncount2=0
    ntotal2=0
-   reset=.true.
+   lastpat=-1
+   inext=0
 ! Now run through again and do the second pre-processing rule
    misub(1:K-nord)=0
    misub(K-nord+1:K)=1
    iflag=K-nord+1
    do while(iflag .ge.0)
-      me=ieor(m0,misub)
-      call mrbencode(me,ce,g2,N,K)
-      e2sub=ieor(ce(K+1:N),hdec(K+1:N))
+      ekey=e20
+      do j=1,K
+         if(misub(j).eq.1) ekey=ieor(ekey,ckey(j))
+      enddo
       do i2=0,ntau
          ntotal2=ntotal2+1
-         ui=0 
-         if(i2.gt.0) ui(i2)=1 
-         r2pat=ieor(e2sub,ui)
+         ipat=ekey
+         if(i2.gt.0) ipat=ieor(ipat,ishft(1,ntau-i2))
 778      continue 
-            call fetchit(reset,r2pat(1:ntau),ntau,in1,in2,boxes(1),boxes(8001),boxes(533002))
+            ip=head(ipat)
+            ! Consecutive equal keys continue the previous bucket cursor.
+            if(lastpat.ne.ipat .and. ip.gt.0) then
+               in1=pi1(ip)
+               in2=pi2(ip)
+               inext=nxt(ip)
+            elseif(lastpat.eq.ipat .and. inext.gt.0) then
+               in1=pi1(inext)
+               in2=pi2(inext)
+               inext=nxt(inext)
+            else
+               in1=-1
+               in2=-1
+               inext=0
+            endif
+            lastpat=ipat
             if(in1.gt.0.and.in2.gt.0) then
                ncount2=ncount2+1
                mi=misub               
                mi(in1)=1
                mi(in2)=1
                if(sum(mi).lt.nord+npre1+npre2.or.any(iand(apmaskr(1:K),mi).eq.1)) cycle
-               me=ieor(m0,mi)
-               call mrbencode(me,ce,g2,N,K)
+               call mrbencode(mi,ce,g2,N,K)
+               ce=ieor(c0,ce)
                nxor=ieor(ce,hdec)
                dd=sum(nxor*absrx)
                if( dd .lt. dmin ) then
@@ -309,77 +341,3 @@ subroutine nextpat(mi,k,iorder,iflag)
   enddo
   return
 end subroutine nextpat
-
-subroutine boxit(reset,e2,ntau,npindex,i1,i2,indexes,fp,np)
-  integer*1 e2(1:ntau)
-  integer   indexes(4000,2),fp(0:525000),np(4000)
-  logical reset
-
-  if(reset) then
-    patterns=-1
-    fp=-1
-    np=-1
-    sc=-1
-    indexes=-1
-    reset=.false.
-  endif
- 
-  indexes(npindex,1)=i1
-  indexes(npindex,2)=i2
-  ipat=0
-  do i=1,ntau
-    if(e2(i).eq.1) then
-      ipat=ipat+ishft(1,ntau-i)
-    endif
-  enddo
-
-  ip=fp(ipat)   ! see what's currently stored in fp(ipat)
-  if(ip.eq.-1) then
-    fp(ipat)=npindex
-  else
-     do while (np(ip).ne.-1)
-      ip=np(ip) 
-     enddo  
-     np(ip)=npindex
-  endif
-  return
-end subroutine boxit
-
-subroutine fetchit(reset,e2,ntau,i1,i2,indexes,fp,np)
-  integer   indexes(4000,2),fp(0:525000),np(4000)
-  integer   lastpat
-  integer*1 e2(ntau)
-  logical reset
-  save lastpat,inext
-  !$omp threadprivate(lastpat,inext)
-
-  if(reset) then
-    lastpat=-1
-    reset=.false.
-  endif
-
-  ipat=0
-  do i=1,ntau
-    if(e2(i).eq.1) then
-      ipat=ipat+ishft(1,ntau-i)
-    endif
-  enddo
-  index=fp(ipat)
-
-  if(lastpat.ne.ipat .and. index.gt.0) then ! return first set of indices
-     i1=indexes(index,1)
-     i2=indexes(index,2)
-     inext=np(index)
-  elseif(lastpat.eq.ipat .and. inext.gt.0) then
-     i1=indexes(inext,1)
-     i2=indexes(inext,2)
-     inext=np(inext)
-  else
-     i1=-1
-     i2=-1
-     inext=-1
-  endif
-  lastpat=ipat
-  return
-end subroutine fetchit
- 

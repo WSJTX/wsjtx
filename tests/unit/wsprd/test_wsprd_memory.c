@@ -56,8 +56,7 @@ static int failures;
     } \
 } while (0)
 
-/* One thread's OSD pattern boxes: osdwspr's indexes(4000,2), fp(0:525000)
-   and np(4000), a size no other decoder allocation has. */
+/* The size of one worker's OSD bucket heads is unique among decoder allocations. */
 static size_t const box_bytes = WSPR_OSD_BOX_INTS * sizeof(int);
 
 /* The decoder's allocations: counted, and from the deny_from'th after

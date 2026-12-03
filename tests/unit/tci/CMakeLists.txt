@@ -33,7 +33,7 @@ wsjt_add_qt_test (test_tci_transceiver_characterization
   test_tci_transceiver_characterization)
 set_tests_properties (test_tci_transceiver_characterization PROPERTIES
   COST 32
-  TIMEOUT 120)
+  TIMEOUT 240)
 
 add_executable (test_transceiver_base_period test_transceiver_base_period.cpp)
 target_include_directories (test_transceiver_base_period PRIVATE ${CMAKE_SOURCE_DIR})

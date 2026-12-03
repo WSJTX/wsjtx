@@ -757,6 +757,93 @@ private slots:
     QVERIFY(decision.disposition == DecodedMessageReaction::ReactionDisposition::Reacted);
     QVERIFY(!hasEffect(decision, Effect::Kind::SetDxCall));
   }
+
+  void directionalQrzPicksTxFrequency()
+  {
+    auto context = baseContext();
+    context.doubleClicked = true;
+    context.selectionOrigin = DecodedMessageReaction::SelectionOrigin::ManualLeftPane;
+    DecodedText const message {"060522 -10  0.3 0815 ~  QRZ DX <W1AW>"};
+    QCOMPARE(message.fields().destination, QString {"QRZ DX"});
+
+    auto const decision = DecodedMessageReaction::planProcessMessage(message, context);
+
+    QCOMPARE(decision.disposition, DecodedMessageReaction::ReactionDisposition::Reacted);
+    QVERIFY(hasEffect(decision, Effect::Kind::SetTxFrequency));
+    QCOMPARE(intEffect(decision, Effect::Kind::SetTxFrequency), 815);
+  }
+
+  void doubleClickDeSignoffStartsCall()
+  {
+    DecodedText const message {"0605 -10  0.3 1500 #  DE G0XYZ/W4 73"};
+    QVERIFY(message.isStandardMessage());
+
+    for (bool const tx1Enabled : {true, false}) {
+      auto context = baseContext();
+      context.mode = "JT65";
+      context.dxCall = "W9XYZ";
+      context.qsoProgress = QsoProgress::Rogers;
+      context.tx1Enabled = tx1Enabled;
+      context.doubleClicked = true;
+      context.selectionOrigin = DecodedMessageReaction::SelectionOrigin::ManualLeftPane;
+
+      auto const decision = DecodedMessageReaction::planProcessMessage(message, context);
+
+      QCOMPARE(decision.disposition, DecodedMessageReaction::ReactionDisposition::Reacted);
+      QCOMPARE(intEffect(decision, Effect::Kind::SetTxMessageIndex), tx1Enabled ? 1 : 2);
+      QCOMPARE(intEffect(decision, Effect::Kind::CheckTxMessage), tx1Enabled ? 1 : 2);
+      int const progressIndex = effectIndex(decision, Effect::Kind::SetQsoProgress);
+      QVERIFY(progressIndex >= 0);
+      QCOMPARE(decision.effects.at(progressIndex).progress,
+               tx1Enabled ? QsoProgress::Replying : QsoProgress::Report);
+      QCOMPARE(textEffect(decision, Effect::Kind::SetDxCall), QString {"G0XYZ/W4"});
+    }
+  }
+
+  void inQsoDeSignoffAtRogersFinishesQso()
+  {
+    DecodedText const message {"0605 -10  0.3 1500 #  DE G0XYZ/W4 73"};
+    QVERIFY(message.isStandardMessage());
+
+    for (auto const origin : {DecodedMessageReaction::SelectionOrigin::Synthetic,
+                              DecodedMessageReaction::SelectionOrigin::ManualLeftPane}) {
+      auto context = baseContext();
+      context.mode = "JT65";
+      context.dxCall = "G0XYZ/W4";
+      context.qsoProgress = QsoProgress::Rogers;
+      context.loggingEnabled = true;
+      context.doubleClicked = origin == DecodedMessageReaction::SelectionOrigin::ManualLeftPane;
+      context.selectionOrigin = origin;
+
+      auto const decision = DecodedMessageReaction::planProcessMessage(message, context);
+
+      QCOMPARE(decision.disposition, DecodedMessageReaction::ReactionDisposition::Reacted);
+      QVERIFY(hasEffect(decision, Effect::Kind::RequestLogQso));
+      QCOMPARE(intEffect(decision, Effect::Kind::SetTxMessageIndex), 6);
+      int const progressIndex = effectIndex(decision, Effect::Kind::SetQsoProgress);
+      QVERIFY(progressIndex >= 0);
+      QCOMPARE(decision.effects.at(progressIndex).progress, QsoProgress::Signoff);
+    }
+  }
+
+  void syntheticDeSignoffBeforeRogersDoesNotRewindQso()
+  {
+    DecodedText const message {"0605 -10  0.3 1500 #  DE G0XYZ/W4 73"};
+    QVERIFY(message.isStandardMessage());
+
+    auto context = baseContext();
+    context.mode = "JT65";
+    context.dxCall = "G0XYZ/W4";
+    context.qsoProgress = QsoProgress::Report;
+    context.autoEnabled = true;
+    context.selectedTxMessage = 2;
+    context.selectionOrigin = DecodedMessageReaction::SelectionOrigin::Synthetic;
+
+    auto const decision = DecodedMessageReaction::planProcessMessage(message, context);
+
+    QVERIFY(!hasEffect(decision, Effect::Kind::SetTxMessageIndex));
+    QVERIFY(!hasEffect(decision, Effect::Kind::SetQsoProgress));
+  }
 };
 
 QTEST_MAIN(TestDecodedMessageReaction)

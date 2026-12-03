@@ -17,11 +17,13 @@ set (wsjt_qt_CXXSRCS
   DecDataMutex.cpp
   helper_functions.cpp
   qt_helpers.cpp
+  widgets/Theme.cpp
   widgets/MessageBox.cpp
   widgets/SuggestedFrequenciesDialog.cpp
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
   Network/DecodedTime.cpp
+  HamlibLibraryFiles.cpp
   revision_utils.cpp
   L10nLoader.cpp
   WFPalette.cpp
@@ -79,7 +81,10 @@ set (wsjt_qt_CXXSRCS
   logbook/logbook.cpp
   logbook/AdifQso.cpp
   logbook/EmeCabrillo.cpp
+  logbook/SunNoise.cpp
+  widgets/SunNoiseDialog.cpp
   widgets/DaysCalendar.cpp
+  widgets/WantedDaysControl.cpp
   widgets/EmeCabrilloDialog.cpp
   MultiSettings.cpp
   validators/MaidenheadLocatorValidator.cpp
@@ -91,11 +96,16 @@ set (wsjt_qt_CXXSRCS
   mycustomspinbox.cpp
   Network/LotWUsers.cpp
   Network/FileDownload.cpp
+  Network/UpdateChecker.cpp
   Network/FoxVerifier.cpp
   Network/Cloudlog.cpp
   Network/eqsl.cpp
   models/DecodeHighlightingModel.cpp
   widgets/DecodeHighlightingListView.cpp
+  DecodeRules.cpp
+  DecodeContextBuilder.cpp
+  DecodeRuleActions.cpp
+  HighlightPolicies.cpp
   models/FoxLog.cpp
   widgets/AbstractLogWindow.cpp
   widgets/FoxLogWindow.cpp
@@ -118,6 +128,7 @@ set (wsjt_qt_CXXSRCS
   MessageFilter.cpp
   MessageFilterRules.cpp
   MessageFilterLogic.cpp
+  MessageFilterVisibility.cpp
   DecodeOutputPlan.cpp
   DecodeEventLine.cpp
   DecodedGridHistory.cpp
@@ -171,6 +182,7 @@ set (wsjtx_CXXSRCS
   Network/PSKReporterConfiguration.cpp
   Network/PSKReporterIPFIX.cpp
   Network/HeardByMqtt.cpp
+  Network/LiveCQSpots.cpp
   models/HeardByModel.cpp
   Audio/WavLoadCoordinator.cpp
   Audio/WavInputLoader.cpp
@@ -195,6 +207,8 @@ set (wsjtx_CXXSRCS
   widgets/fastgraph.cpp
   widgets/fastplot.cpp
   widgets/about.cpp
+  widgets/UpdateBanner.cpp
+  widgets/UpdateDialog.cpp
   widgets/astro.cpp
   widgets/messageaveraging.cpp
   widgets/activeStations.cpp
@@ -203,7 +217,6 @@ set (wsjtx_CXXSRCS
   BeaconTxController.cpp
   AutoRespondPeriod.cpp
   AutoRespondSelectionLatch.cpp
-  HighlightingRules.cpp
   Rr73Policy.cpp
   HoundTransmissionPolicy.cpp
   SuperFoxTxPlanner.cpp
@@ -241,6 +254,7 @@ set (wsjtx_CXXSRCS
   widgets/QSYMessageCreator.cpp
   widgets/qsymonitor.cpp
   widgets/HeardByWindow.cpp
+  widgets/LiveCQViewWindow.cpp
   widgets/MMTTYIF.cpp
   )
 
@@ -447,7 +461,6 @@ set (wsjt_FSRCS
   lib/fil4.f90
   lib/fil6521.f90
   lib/filbig.f90
-  lib/ft8/filt8.f90
   lib/fitcal.f90
   lib/flat1.f90
   lib/flat1a.f90
@@ -614,7 +627,6 @@ set (wsjt_FSRCS
   lib/fst4/gen_fst4wave.f90
   lib/fst4/genfst4.f90
   lib/fst4/get_fst4_bitmetrics.f90
-  lib/fst4/get_fst4_bitmetrics2.f90
   lib/fst4/ldpcsim240_101.f90
   lib/fst4/ldpcsim240_74.f90
   lib/fst4/osd240_101.f90

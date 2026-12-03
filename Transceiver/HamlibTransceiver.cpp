@@ -123,6 +123,11 @@ namespace
                                                      && (RIG_PTT_RIG == ptt_type
                                                          || RIG_PTT_RIG_MICDATA == ptt_type)
                                                      , RIG_PTT_RIG_MICDATA == ptt_type);
+    (*rigs)[key].can_set_split_mode_ =
+      rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_SPLIT_FREQ_MODE)
+      || rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_SPLIT_MODE)
+      || ((rig_get_caps_int (rig_model, RIG_CAPS_TARGETABLE_VFO) & RIG_TARGETABLE_MODE)
+          && rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_MODE));
 
     return 1;			// keep them coming
   }
@@ -973,33 +978,18 @@ void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore
 
       if (tx)
         {
-          // Doing set split for the 1st of two times, this one
-          // ensures that the internal Hamlib state is correct
-          // otherwise rig_set_split_freq() will target the wrong VFO
-          // on some rigs
-
+          // The combined operation lets Hamlib prepare the transmit VFO before
+          // enabling split. Other paths still need their initial routing set up.
           if (m_->tickle_hamlib_)
             {
-              // This potentially causes issues with the Elecraft K3
-              // which will block setting split mode when it deems
-              // cross mode split operation not possible. There's not
-              // much we can do since the Hamlib Library needs this
-              // call at least once to establish the Tx VFO. Best we
-              // can do is only do this once per session.
-              CAT_TRACE ("rig_set_split_vfo split=" << split);
-              auto rc = rig_set_split_vfo (m_->rig_.data (), RIG_VFO_CURR, split, tx_vfo);
-              if (tx || (-RIG_ENAVAIL != rc && -RIG_ENIMPL != rc))
+              if (m_->one_VFO_ || state ().ptt () || state ().split () || mode == UNK)
                 {
-                  // On rigs that can't have split controlled only throw an
-                  // exception when an error other than command not accepted
-                  // is returned when trying to leave split mode. This allows
-                  // fake split mode and non-split mode to work without error
-                  // on such rigs without having to know anything about the
-                  // specific rig.
-                  m_->error_check (rc, tr ("setting/unsetting split mode"));
+                  CAT_TRACE ("rig_set_split_vfo split=" << split);
+                  m_->error_check (rig_set_split_vfo (m_->rig_.data (), RIG_VFO_CURR, split, tx_vfo),
+                                   tr ("setting/unsetting split mode"));
+                  update_split (tx);
                 }
               m_->tickle_hamlib_ = false;
-              update_split (tx);
             }
 
           // just change current when transmitting with single VFO

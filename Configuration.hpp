@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <functional>
+#include <optional>
 #include <QByteArray>
 #include <QFont>
 #include <QString>
@@ -18,6 +19,8 @@
 #include "Transceiver/Transceiver.hpp"
 #include "Network/CloudlogConfiguration.hpp"
 #include "logbook/HistoryFolder.hpp"
+#include "DecodeRules.hpp"
+#include "widgets/Theme.hpp"
 
 // Qt 5 moc generates unqualified argument names for these value types.
 using TxSessionId = TxEvidence::TxSessionId;
@@ -42,6 +45,7 @@ class LotWUsers;
 class Cloudlog;
 class DecodeHighlightingModel;
 class LogBook;
+class HamlibUpdateState;
 
 //
 // Class Configuration
@@ -90,14 +94,25 @@ public:
   Q_ENUM (DataMode)
   enum Type2MsgGen {type_2_msg_1_full, type_2_msg_3_full, type_2_msg_5_only};
   Q_ENUM (Type2MsgGen)
+  enum class InterfaceTheme {Light = 0, Dark = 1, FollowSystem = 2, ColorblindSafe = 3, NightRed = 4};
 
   explicit Configuration (QNetworkAccessManager *, QDir const& temp_directory, QSettings * settings,
                           LogBook * logbook, QWidget * parent = nullptr,
-                          SerialPortEnumerator enumerate_ports = nullptr);
+                          SerialPortEnumerator enumerate_ports = nullptr, HamlibUpdateState * hamlib = nullptr);
   ~Configuration ();
 
   void set_ui_language_preference (QString const&);
   Q_SIGNAL void ui_language_preference_changed (QString const&) const;
+
+  void set_update_check_preferences (bool enabled, QString const& channel_key);
+  Q_SIGNAL void update_check_preferences_changed (bool enabled, QString const& channel_key) const;
+
+  static InterfaceTheme read_interface_theme (QSettings&);
+  static std::optional<Theme::Id> interface_theme_request (InterfaceTheme);
+  InterfaceTheme interface_theme () const;
+  void refresh_theme_colors ();
+  void set_interface_theme_custom_stylesheet_notice ();
+  Q_SIGNAL void interface_theme_changed () const;
 
   void select_tab (int);
   int exec ();
@@ -171,6 +186,8 @@ public:
   QString Territory4() const;
   QString highlight_orange_callsigns() const;
   QString highlight_blue_callsigns() const;
+  HighlightingRules::RuleSet const& highlighting_rules () const;
+  HighlightingRules::HighlightingRuleItems const& highlighting_rule_items () const;
   QStringList pass_keywords () const;
   QStringList blacklist_keywords () const;
   QStringList whitelist_keywords () const;
@@ -248,6 +265,7 @@ public:
   bool showAzimuth() const ;
   bool align() const;
   bool repeat_Tx () const;
+  int repeat_Tx_limit () const;
   bool auto_astro () const;
   bool single_decode () const;
   bool twoPass() const;

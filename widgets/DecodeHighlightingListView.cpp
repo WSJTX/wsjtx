@@ -2,16 +2,42 @@
 
 #include <QAction>
 #include <QColorDialog>
+#include <QStyledItemDelegate>
 
 #include "models/DecodeHighlightingModel.hpp"
 #include "MessageBox.hpp"
+#include "Theme.hpp"
 
 #include "moc_DecodeHighlightingListView.cpp"
+
+namespace
+{
+  class HighlightPreviewDelegate final : public QStyledItemDelegate
+  {
+  public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+  protected:
+    void initStyleOption (QStyleOptionViewItem * option, QModelIndex const& index) const override
+    {
+      QStyledItemDelegate::initStyleOption (option, index);
+      DecodeHighlightingModel::HighlightInfo const item {
+        static_cast<DecodeHighlightingModel::Highlight> (index.data (DecodeHighlightingModel::TypeRole).toInt ()),
+        true, index.data (Qt::ForegroundRole).value<QBrush> (), option->backgroundBrush};
+      auto const colors = Theme::renderText (DecodeHighlightingModel::presentation (item));
+      option->backgroundBrush = colors.background.isValid () ? QBrush {colors.background} : QBrush {};
+      auto const foreground = Theme::effectiveForeground (colors.background, colors.foreground);
+      if (foreground.isValid ()) option->palette.setColor (QPalette::Text, foreground);
+    }
+  };
+}
 
 DecodeHighlightingListView::DecodeHighlightingListView (QWidget * parent)
   : QListView {parent}
 {
+  setItemDelegate (new HighlightPreviewDelegate {this});
   auto * fg_colour_action = new QAction {tr ("&Foreground color ..."), this};
+  fg_colour_action->setProperty ("opensColorPicker", true);
   addAction (fg_colour_action);
   connect (fg_colour_action, &QAction::triggered, [this] (bool /*checked*/) {
       auto const& index = currentIndex ();
@@ -40,6 +66,7 @@ DecodeHighlightingListView::DecodeHighlightingListView (QWidget * parent)
     });
 
   auto * bg_colour_action = new QAction {tr ("&Background color ..."), this};
+  bg_colour_action->setProperty ("opensColorPicker", true);
   addAction (bg_colour_action);
   connect (bg_colour_action, &QAction::triggered, [this] (bool /*checked*/) {
       auto const& index = currentIndex ();
@@ -81,8 +108,47 @@ DecodeHighlightingListView::DecodeHighlightingListView (QWidget * parent)
     });
 }
 
+void DecodeHighlightingListView::setModel (QAbstractItemModel * next_model)
+{
+  if (auto * previous = model ())
+    {
+      disconnect (previous, nullptr, this, nullptr);
+    }
+  QListView::setModel (next_model);
+  if (next_model)
+    {
+      auto const refresh_geometry = [this] { updateGeometry (); };
+      connect (next_model, &QAbstractItemModel::modelReset, this, refresh_geometry);
+      connect (next_model, &QAbstractItemModel::layoutChanged, this, refresh_geometry);
+      connect (next_model, &QAbstractItemModel::rowsInserted, this, refresh_geometry);
+      connect (next_model, &QAbstractItemModel::rowsRemoved, this, refresh_geometry);
+    }
+  updateGeometry ();
+}
+
+void DecodeHighlightingListView::reset ()
+{
+  QListView::reset ();
+  updateGeometry ();
+}
+
+void DecodeHighlightingListView::refreshThemeColors ()
+{
+  auto const editing = !Theme::nightRendering ();
+  auto const notice = editing ? QString {} : tr ("Choose another interface theme to edit saved RGB colors.");
+  for (auto * action : actions ())
+    if (action->property ("opensColorPicker").toBool ())
+      {
+        action->setEnabled (editing);
+        action->setToolTip (notice);
+      }
+  setToolTip (notice);
+  viewport ()->update ();
+}
+
 QSize DecodeHighlightingListView::sizeHint () const
 {
+  if (!model ()) return QListView::sizeHint ();
   auto item_height = sizeHintForRow (0);
   if (item_height >= 0)
     {

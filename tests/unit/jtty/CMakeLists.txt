@@ -312,6 +312,10 @@ target_link_libraries (test_jtty_waterfall_calls PRIVATE Qt5::Test)
 wsjt_link_common_fortran (test_jtty_waterfall_calls)
 wsjt_add_qt_test (test_jtty_waterfall_calls test_jtty_waterfall_calls)
 
+add_executable (test_waterfall_calls_ft8 test_waterfall_calls_ft8.cpp)
+target_link_libraries (test_waterfall_calls_ft8 wsjt_qt wsjt_fort_common Qt5::Test)
+add_test (NAME test_waterfall_calls_ft8 COMMAND test_waterfall_calls_ft8)
+
 add_executable (test_jtty_n1mm test_jtty_n1mm.cpp)
 target_link_libraries (test_jtty_n1mm PRIVATE Qt5::Test)
 wsjt_link_common_fortran (test_jtty_n1mm)

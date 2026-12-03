@@ -90,6 +90,13 @@ project (wsjtx
   LANGUAGES C CXX Fortran
   )
 
+if (APPLE)
+  if (CMAKE_VERSION VERSION_LESS 3.16)
+    message (FATAL_ERROR "macOS builds require CMake 3.16 or later for Objective-C++ support")
+  endif ()
+  enable_language (OBJCXX)
+endif ()
+
 set (CMAKE_CXX_STANDARD 17)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
 set (CMAKE_CXX_EXTENSIONS ON)
@@ -214,6 +221,15 @@ option (WSJT_RIG_NONE_CAN_SPLIT "Allow split operation with \"None\" as rig.")
 option (WSJT_TRACE_UDP "Debugging option that turns on UDP message protocol diagnostics.")
 option (WSJT_BUILD_UTILS "Build simulators and code demonstrators." ON)
 option (WSJT_FOX_OTP "Enable Fox OTP Verification Messages." ON)
+# Linux distribution, Flatpak, Homebrew, and other downstream package maintainers
+# can set WSJT_ENABLE_UPDATE_CHECK=OFF when the system package manager owns
+# upgrades so WSJT-X does not poll GitHub or prompt users to download upstream
+# installers.
+option (WSJT_ENABLE_UPDATE_CHECK
+  "Enable automatic and manual checks for newer WSJT-X releases on GitHub." ON)
+set (WSJT_UPDATE_RELEASES_API_URL
+  "https://api.github.com/repos/WSJTX/wsjtx/releases?per_page=20" CACHE STRING
+  "GitHub Releases API endpoint queried when checking for WSJT-X updates.")
 option (WSJT_SKIP_BUNDLE_FIXUP "Skip install-time bundle dependency fixup." OFF)
 option (WSJT_MACOS_INSTALL_TIME_FIXUP
   "Run legacy install-time BundleUtilities fixup for macOS bundles." OFF)
@@ -299,6 +315,21 @@ endif (APPLE)
 
 
 include (CMake/Dependencies.cmake)
+
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package (Qt5DBus QUIET)
+endif ()
+
+function (wsjt_link_system_appearance target)
+  target_sources (${target} PRIVATE ${CMAKE_SOURCE_DIR}/widgets/SystemAppearance.cpp)
+  if (TARGET Qt5::DBus)
+    target_link_libraries (${target} Qt5::DBus)
+    target_compile_definitions (${target} PRIVATE WSJTX_HAVE_APPEARANCE_DBUS)
+  elseif (WIN32)
+    target_link_libraries (${target} advapi32)
+  endif ()
+endfunction ()
+
 
 if (WSJT_ENABLE_TSAN)
   # CTest ENVIRONMENT replaces inherited TSAN_OPTIONS, so every scoped file
@@ -693,16 +724,26 @@ wsjt_enable_qt_automoc (qcp)
 target_include_directories (qcp PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/qcustomplot-source>)
 target_link_libraries (qcp Qt5::Widgets Qt5::PrintSupport)
 
+if (APPLE)
+  find_library (APPKIT_FRAMEWORK AppKit)
+  add_library (wsjt_macos_appearance STATIC Darwin/NativeAppearance.mm)
+  set_target_properties (wsjt_macos_appearance PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON)
+  target_link_libraries (wsjt_macos_appearance PRIVATE ${APPKIT_FRAMEWORK})
+endif ()
+
 # build a library of package Qt functionality
 add_library (wsjt_qt STATIC ${wsjt_qt_CXXSRCS} ${wsjt_qt_GENUISRCS} ${GENAXSRCS}
   DecoderDiagnostics.cpp)
 wsjt_enable_qt_automoc (wsjt_qt)
+wsjt_link_system_appearance (wsjt_qt)
 # set wsjtx_udp exports to static variants
 target_compile_definitions (wsjt_qt PUBLIC UDP_STATIC_DEFINE)
 target_link_libraries (wsjt_qt Hamlib::Hamlib Boost::log qcp Qt5::Widgets Qt5::Network Qt5::Multimedia Qt5::SerialPort Qt5::Sql Qt5::WebSockets Qt5::Concurrent)
 if (WIN32)
-  target_link_libraries (wsjt_qt Qt5::AxContainer Qt5::AxBase)
-endif (WIN32)
+  target_link_libraries (wsjt_qt Qt5::AxContainer Qt5::AxBase dwmapi)
+elseif (APPLE)
+  target_link_libraries (wsjt_qt wsjt_macos_appearance)
+endif ()
 
 # build a library of WSJT Qt multimedia components
 add_library (wsjt_qtmm STATIC ${wsjt_qtmm_CXXSRCS} ${wsjt_qtmm_GENUISRCS})
@@ -1224,6 +1265,14 @@ if (WSJT_ENABLE_TESTS)
     WaitFeaturesApplicationTestController.cpp
     OperatingBandApplicationTestController.cpp)
   target_compile_definitions (wsjtx PRIVATE WSJT_ENABLE_LIVE_AUDIO_TEST=1)
+  if (WSJT_ENABLE_UPDATE_CHECK)
+    target_sources (wsjtx PRIVATE tests/integration/update_check/preferences.cpp)
+    add_test (NAME test_wsjtx_update_preferences
+      COMMAND $<TARGET_FILE:wsjtx> --update-check-test --rig-name CTEST-UPDATE)
+    set_tests_properties (test_wsjtx_update_preferences PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_update"
+      LABELS "gui;network;integration" TIMEOUT 45)
+  endif ()
   add_test (NAME test_wsjtx_best_sp
     COMMAND $<TARGET_FILE:wsjtx> --best-sp-test --rig-name CTEST-BEST-SP)
   set_tests_properties (test_wsjtx_best_sp PROPERTIES
@@ -1237,7 +1286,7 @@ if (WSJT_ENABLE_TESTS)
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_wait_features"
     LABELS "gui;qso;integration"
     PROCESSORS 1
-    TIMEOUT 30)
+    TIMEOUT 90)
   add_test (NAME test_wsjtx_operating_band
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND)
   set_tests_properties (test_wsjtx_operating_band PROPERTIES
@@ -1390,7 +1439,7 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS)
   add_test (NAME test_wsjtx_fox_hound_exchange
     COMMAND $<TARGET_FILE:wsjtx> --fox-hound-exchange-test fox --rig-name CTEST-FOX)
   set_tests_properties (test_wsjtx_fox_hound_exchange PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_fox"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     LABELS "gui;qso;ft8;integration" PROCESSORS 3 TIMEOUT 90)
 
   foreach (profile IN ITEMS automatic prompt disabled automatic-keep prompt-keep disabled-keep

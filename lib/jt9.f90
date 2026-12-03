@@ -475,12 +475,13 @@ program jt9
   ntol=cli_tolerance(mode,ntol,have_ntol)
   nexp_decode=cli_exp_decode(mode,nexp_decode,nexp_decode_set)
 
-  allocate(wav_samples(NMAX))
   nflatten=0
   ! -a is checked as wsprd checks it, before timer.out opens there, so an
   ! unusable one gets wsprd's message and status 1, as wsprd gives.
   if (mode == MODE_WSPR) then
      if (wspr_data_dir(trim(data_dir)//c_null_char) /= 0) stop 1
+  else
+     allocate(wav_samples(NMAX))
   end if
   do iarg = offset + 1, offset + remain
      call get_command_argument (iarg, optarg, arglen)

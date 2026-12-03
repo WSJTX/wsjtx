@@ -57,13 +57,15 @@ private Q_SLOTS:
   {
     QCOMPARE (HeardByMqtt::topic_for_sender ("pj4/k1abc"), QString {"pskr/filter/v2/+/+/PJ4.K1ABC/+/+/+/+/+"});
     QCOMPARE (HeardByMqtt::topic_for_sender (" k1abc "), QString {"pskr/filter/v2/+/+/K1ABC/+/+/+/+/+"});
+    QCOMPARE (HeardByMqtt::encode_length (127).toHex (), QByteArray ("7f"));
+    QCOMPARE (HeardByMqtt::encode_length (128).toHex (), QByteArray ("8001"));
     QCOMPARE (HeardByMqtt::topic_for_sender ("K1JT").split ('/').size (), 11);   // as the live feed
     auto const id = HeardByMqtt::client_id ("WSJT-X", "pj4/k1abc");
     QVERIFY2 (QRegularExpression {"^WSJT-X-PJ4\\.K1ABC-[0-9a-f]{6}$"}.match (id).hasMatch (), qPrintable (id));
     QVERIFY (HeardByMqtt::client_id ("WSJT-X", "K1ABC") != HeardByMqtt::client_id ("WSJT-X", "K1ABC"));
     QCOMPARE (HeardByMqtt::Options {}.backoff_max_ms, 120000);
     // a spot becomes a report with a stable id
-    QJsonObject s {{"sc", "K1ABC"}, {"rc", "F6BLP"}, {"rl", "IN94KP"}, {"md", "FT8"},
+    QJsonObject s {{"sc", "K1ABC"}, {"sl", "FN42"}, {"rc", "F6BLP"}, {"rl", "IN94KP"}, {"md", "FT8"},
                    {"f", 10489541745.0}, {"rp", 11}, {"t", 1763460000.0}};
     auto const r = HeardByMqtt::report (s);
     QCOMPARE (r.receiver, QString {"F6BLP"});
@@ -72,7 +74,9 @@ private Q_SLOTS:
     QCOMPARE (r.frequency, quint64 {10489541745ULL});
     QCOMPARE (r.snr, 11);
     QCOMPARE (r.when, qint64 {1763460000});
-    QCOMPARE (r.id, HeardByReport::id_of ("F6BLP", 1763460000, 10489541745ULL));
+    QCOMPARE (r.sender, QString {"K1ABC"});
+    QCOMPARE (r.sender_grid, QString {"FN42"});
+    QCOMPARE (r.id, HeardByReport::id_of ("F6BLP", 1763460000, 10489541745ULL, "K1ABC"));
   }
 
   void pieces_glued_long_bad_retained ()
@@ -423,6 +427,30 @@ private Q_SLOTS:
     qInfo () << "LIVE TLS:" << c.status () << "spots" << spy.count () << "failures" << c.stats ().failures;
     QVERIFY2 (0 == c.stats ().failures, qPrintable (c.stats ().last_error));
     c.stop ();
+  }
+
+  // With TLS on, a client never talks plain MQTT, not even to a broker that would answer it.
+  void tls_client_never_falls_back_to_plain ()
+  {
+    if (!QSslSocket::supportsSsl ()) QSKIP ("no OpenSSL here");
+    std::atomic<int> plain_connects {0};
+    auto const script = [&plain_connects] (Broker& br, Conn& c) {
+        Packet p;
+        if (br.read (c, p) && 1 == p.type && p.body.mid (2, 4) == "MQTT") ++plain_connects;   // a real CONNECT
+        br.listen (c, 500);
+      };
+    Broker b {{script, script, script, script}};          // a broker without TLS
+    b.start_and_wait ();
+    auto o = fast (b.port ());
+    o.tls = true;
+    HeardByMqtt c {o};
+    c.start ("t", "K1ABC");
+    QTRY_VERIFY_WITH_TIMEOUT (c.stats ().failures >= 2, 8000);
+    QVERIFY (b.connections () >= 2);                      // it did try, with a TLS ClientHello
+    QCOMPARE (plain_connects.load (), 0);
+    QVERIFY (!c.subscribed ());
+    c.stop ();
+    b.finish ();
   }
 
   // An untrusted certificate, or one for another name, is a failed connection

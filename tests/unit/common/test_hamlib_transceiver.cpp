@@ -354,6 +354,51 @@ private:
     QTest::newRow ("MAIN-receives-SUB-transmits") << int {RIG_VFO_MAIN} << true;
   }
 
+  Q_SLOT void firstSplitRequestTargetsOtherVfo_data ()
+  {
+    splitModeIsEstablishedBeforePtt_data ();
+  }
+
+  Q_SLOT void firstSplitRequestTargetsOtherVfo ()
+  {
+    QFETCH (int, receive_vfo);
+    QFETCH (bool, main_sub);
+    RigFixture fixture {vfo_t (receive_vfo), main_sub};
+    QVERIFY (fixture.registered);
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (!fixture.state.split ());
+
+    freq_t rx_before;
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &rx_before), RIG_OK);
+    rmode_t rx_mode;
+    pbwidth_t width;
+    QCOMPARE (fixture.original.get_mode (fixture.rig, fixture.rx_vfo, &rx_mode, &width), RIG_OK);
+    auto const target = Radio::Frequency {14075500};
+    fixture.state.tx_frequency (target);
+    fixture.state.frequency_request ({1, 1, RigFrequency::Path::Tx, target});
+    fixture.state.tx_mode (Transceiver::DIG_U);
+    fixture.state.split (true);
+    fixture.transceiver->set (fixture.state, 2);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    split_t split;
+    vfo_t transmitter;
+    QCOMPARE (fixture.original.get_split_vfo (fixture.rig, fixture.rx_vfo, &split, &transmitter), RIG_OK);
+    QCOMPARE (split, RIG_SPLIT_ON);
+    QCOMPARE (transmitter, fixture.tx_vfo);
+    freq_t actual;
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.tx_vfo, &actual), RIG_OK);
+    QCOMPARE (actual, freq_t (target));
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &actual), RIG_OK);
+    QCOMPARE (actual, rx_before);
+    rmode_t mode;
+    QCOMPARE (fixture.original.get_mode (fixture.rig, fixture.tx_vfo, &mode, &width), RIG_OK);
+    QCOMPARE (mode, rmode_t {RIG_MODE_PKTUSB});
+    QCOMPARE (fixture.original.get_mode (fixture.rig, fixture.rx_vfo, &mode, &width), RIG_OK);
+    QCOMPARE (mode, rx_mode);
+  }
+
   Q_SLOT void splitModeIsEstablishedBeforePtt ()
   {
     QFETCH (int, receive_vfo);

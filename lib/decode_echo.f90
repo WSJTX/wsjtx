@@ -10,9 +10,10 @@ subroutine decode_echo(id2,searching,rxcall)
   integer itone(6)         !Tone offsets corresponding to ransmitted callsign
   integer ipk(1)
   logical searching
-  complex c0(0:NZ)         !Analytic data, 12000 Hz sample rate
-  complex c1(0:NSPS-1)     !Data for a single echo character
-  complex c2(0:NZ)         !Analytic data with shifted tone freqs
+! Echo receive is serialized within each process. FFTW plans retain c0 and c1 addresses.
+  complex, save :: c0(0:NZ)         !Analytic data, 12000 Hz sample rate
+  complex, save :: c1(0:NSPS-1)     !Data for a single echo character
+  complex, save :: c2(0:NZ)         !Analytic data with shifted tone freqs
   character*6 rxcall       !The recovered callsign
   real s(0:NSPS-1)         !Spectrum for one received character
   real, save :: p(0:NSPS-1,6)=0. !Summed spectra for six characters

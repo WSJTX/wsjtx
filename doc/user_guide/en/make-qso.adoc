@@ -137,18 +137,23 @@ or right-click on the *DX Call* button.
 .Wait and Call
 
 *Wait and Call* is useful if the station you wish to work disappears
-for a time, perhaps in a deep fade. To enable the feature, click on the
-*DX Call* label, which will turn red if a callsign is present in the
-*DX Call* field. When the station is decoded again sending a message
-containing CQ, RR73, RRR or 73, you will call him automatically up to
-three times. Any manual intervention, such as pressing the *Halt Tx*
-or *Stop* buttons, will disable *Wait and Call* and give you the
-normal manual control over the QSO. CQ messages with a directional or
-contest qualifier, such as `CQ EU` or `CQ TEST`, can also trigger the
-call. Once the selected station answers you,
-the initial calling timeout no longer limits the continuing QSO. In
-MSK144, a directed answer also disarms *Wait and Call* when the station
-answers before the first automatic call has been sent.
+for a time, perhaps in a deep fade, or is busy working another station.
+Click the *DX Call* label to arm the feature for the callsign in the
+*DX Call* field. The label turns red. When the station sends CQ, RR73,
+RRR or 73, you will call automatically up to three times per arming.
+A qualified CQ such as `CQ EU` or `CQ TEST` can also trigger a call.
+You can arm *DX Call* while making a manual call. That call leaves all
+three automatic calls available.
+
+If the station answers another caller close to your transmit frequency
+and Auto Seq stops transmission to avoid interference, *Enable Tx* turns
+off. *DX Call* stays red while automatic calls remain. Listening to the
+other QSO uses none of those calls. Once the station answers you, or
+you select the next exchange yourself, the initial calling timeout ends.
+Pressing *Halt Tx* or *Stop*, or manually turning off *Enable Tx*,
+cancels *Wait and Call*. In MSK144, a directed answer also disarms
+*Wait and Call* when the station answers before the first automatic
+call has been sent.
 
 In SuperHound operation, an eligible decoded Fox can trigger *Wait and
 Call* with *Quick Call* either enabled or disabled. Entering a Fox

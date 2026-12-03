@@ -35,6 +35,7 @@ namespace
   {
     dictionary users;
     QString error;
+    QDateTime modified_utc;
   };
 
   // Upload times and any additional fields are not needed for date lookups.
@@ -49,6 +50,7 @@ namespace
             result.error = QObject::tr ("Failed to open LotW users CSV file: '%1'").arg (f.fileName ());
             return result;
           }
+        result.modified_utc = QFileInfo {f}.lastModified ().toUTC ();
         QTextStream s {&f};
         for (auto l = s.readLine (); !l.isNull (); l = s.readLine ())
           {
@@ -58,7 +60,7 @@ namespace
             auto const date_field = date_end < 0 ? l.mid (pos + 1) : l.mid (pos + 1, date_end - pos - 1);
             auto const call = l.left (pos).trimmed ();
             auto const date = QDate::fromString (date_field.trimmed (), "yyyy-MM-dd");
-            if (!call.isEmpty () && date.isValid ()) result.users[call] = date;
+            if (!call.isEmpty () && (date.isValid () || !result.users.contains (call))) result.users[call] = date;
           }
         if (f.error () != QFileDevice::NoError)
           {
@@ -99,7 +101,7 @@ public:
               if (result.error.isEmpty ())
                 {
                   // Keep the cached snapshot available while the downloaded file is parsed.
-                  last_uploaded_ = std::move (result.users);
+                  publish (std::move (result));
                 }
             }
           auto const next_file = std::exchange (pending_file_, QString {});
@@ -117,12 +119,13 @@ public:
       QPointer<LotWUsers> owner {self_};
       if (result.error.isEmpty ())
         {
-          last_uploaded_ = std::move (result.users);
+          publish (std::move (result));
           LOG_INFO (QString {"LotWUsers: Loaded %1 records from %2"}.arg (last_uploaded_.size ()).arg (active_file_));
           Q_EMIT owner->progress (QString {"Loaded %1 records from LotW."}.arg (last_uploaded_.size ()));
         }
       else
         {
+          error_ = result.error;
           Q_EMIT owner->LotW_users_error (result.error);
         }
       if (owner && should_finish) Q_EMIT owner->load_finished ();
@@ -131,6 +134,7 @@ public:
 
   void load (QString const& url, bool fetch, bool forced_fetch)
   {
+    error_.clear ();
     auto csv_file_name = csv_file_.fileName ();
     auto exists = QFileInfo::exists (csv_file_name);
     auto const downloading = fetch && (!exists || forced_fetch);
@@ -162,6 +166,7 @@ public:
             request_load (file_name);
         });
         connect(&lotw_downloader_, &FileDownload::download_error, this, [this] (QString const& msg) {
+            error_ = msg;
             LOG_INFO(QString{"LotWUsers: Error downloading LotW file: %1"}.arg(msg));
             Q_EMIT self_->LotW_users_error (msg);
         });
@@ -183,6 +188,10 @@ public:
         if (exists)
           {
             request_load (csv_file_name);
+          }
+        else
+          {
+            error_ = QObject::tr ("LotW users CSV file is unavailable: '%1'").arg (csv_file_name);
           }
       }
   }
@@ -212,6 +221,16 @@ public:
     loader_watcher_.setFuture (QtConcurrent::run ([file_name] { return load_dictionary (file_name); }));
   }
 
+  void publish (load_result result)
+  {
+    last_uploaded_ = std::move (result.users);
+    available_ = true;
+    ++revision_;
+    source_id_ = active_file_;
+    directory_modified_utc_ = result.modified_utc;
+    loaded_utc_ = QDateTime::currentDateTimeUtc ();
+  }
+
   LotWUsers * self_;
   QNetworkAccessManager * network_manager_;
   QSaveFile csv_file_;
@@ -227,6 +246,12 @@ public:
   QString active_file_;
   QString pending_file_;
   dictionary last_uploaded_;
+  bool available_ {false};
+  quint64 revision_ {0};
+  QString source_id_;
+  QDateTime directory_modified_utc_;
+  QDateTime loaded_utc_;
+  QString error_;
   qint64 age_constraint_;       // days
   FileDownload lotw_downloader_;
   bool connected_;
@@ -272,4 +297,27 @@ bool LotWUsers::user (QString const& call) const
         }
     }
   return false;
+}
+
+LotWUsers::Snapshot LotWUsers::snapshot () const
+{
+  Snapshot result;
+  result.users_ = m_->last_uploaded_;
+  result.status_.available = m_->available_;
+  result.status_.revision = m_->revision_;
+  result.status_.source_id = m_->source_id_;
+  result.status_.directory_modified_utc = m_->directory_modified_utc_;
+  result.status_.loaded_utc = m_->loaded_utc_;
+  result.status_.refreshing = m_->loading_ || m_->download_active_;
+  result.status_.error = m_->error_;
+  return result;
+}
+
+LotWUsers::Activity LotWUsers::Snapshot::lookup (QString const& call) const
+{
+  auto result = status_;
+  auto const entry = users_.constFind (call);
+  result.listed = result.available && entry != users_.cend ();
+  if (result.listed) result.last_upload_utc = entry.value ();
+  return result;
 }

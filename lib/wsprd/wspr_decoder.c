@@ -52,10 +52,7 @@ typedef void (*wspr_parallel_body)(void *arg, int index, int thread);
 extern int wspr_parallel_threads(int requested);
 /* Returns the number of threads that ran the indices. */
 extern int wspr_parallel_for(int count, int threads, wspr_parallel_body body, void *arg);
-/* lib/wsprd/osdwspr.f90: its fetchit's place is each thread's in the OpenMP
-   build, and its pattern boxes (WSPR_OSD_BOX_INTS) are the caller's. Each
-   call rebuilds the boxes it reads, so its result depends only on its
-   arguments, whichever thread calls it. */
+/* Each OSD call rebuilds the bucket heads in its worker's scratch storage. */
 extern void osdwspr_(float [], unsigned char [], int *, unsigned char [], int *, float *, int []);
 
 /* What one thread decodes a candidate with: the demodulator's cache, the
@@ -705,11 +702,6 @@ static void coarse_candidate(void *arg, int j, int thread)
                         p2=ps[ifd+1][kindex];
                         p3=ps[ifd+3][kindex];
 
-                        p0=sqrt(p0);
-                        p1=sqrt(p1);
-                        p2=sqrt(p2);
-                        p3=sqrt(p3);
-
                         ss=ss+(2*pr3[k]-1)*((p1+p3)-(p0+p2));
                         pow=pow+p0+p1+p2+p3;
                     }
@@ -1233,6 +1225,20 @@ int32_t wspr_decoder_run(wspr_decoder *ctx, const decoder_wspr_options *options,
          span of 162 symbols, with deviation equal to 0 at the center of the
          signal vector.
          */
+
+        /* Peak selection uses power. Convert each needed row once before
+           publishing the read-only magnitudes to the coarse-search workers. */
+        unsigned char magnitude_ready[512] = {0};
+        const int magnitude_radius = 2 + 3 + (int)ceil(maxdrift / (2.0 * df));
+        for (j=0; j<npk; j++) {
+            int center = candidates[j].freq / df + 256;
+            for (int bin = center - magnitude_radius; bin <= center + magnitude_radius; ++bin) {
+                if (magnitude_ready[bin]) continue;
+                for (int frame = 0; frame < nffts; ++frame)
+                    ps[bin][frame] = sqrt(ps[bin][frame]);
+                magnitude_ready[bin] = 1;
+            }
+        }
 
         struct coarse_job coarse = {candidates, ctx->spectrum, nffts, maxdrift, df};
         ran_on(ctx, wspr_parallel_for(npk, threads, coarse_candidate, &coarse));

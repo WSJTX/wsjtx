@@ -23,11 +23,13 @@
 #include "BestSPApplicationTestController.hpp"
 #include "DecoderBackend.hpp"
 #include "DecodedMessageReaction.hpp"
+#include "Modulator/Modulator.hpp"
 #include "OperatingFrequency.hpp"
 #include "QsoCompletion.hpp"
 #include "commons.h"
 #include "models/Bands.hpp"
 #include "ui_mainwindow.h"
+#include "widgets/Theme.hpp"
 #include "widgets/mainwindow.h"
 
 extern dec_data_t& dec_data;
@@ -131,9 +133,7 @@ bool WaitFeaturesApplicationTestController::startReception (
         return !state.pendingRx && !state.pendingTx && !window_->m_pendingModeRetune.pending ()
           && !window_->m_modeEntries.active ();
       }, "Mode entry did not settle before preparing the scripted reception.")) return false;
-  window_->m_operatingFrequency = OperatingFrequency {14074000};
-  window_->m_operatingFrequency.requestNominal (14074000, {}, false);
-  window_->m_freqNominalPeriod = 14074000;
+  window_->m_freqNominalPeriod = window_->m_operatingFrequency.rx ();
   window_->m_currentBandPeriod = window_->nominalRxBand ();
   window_->m_dateTimeSeqStart = QDateTime {QDate {2026, 11, 8}, QTime {12, 0}, Qt::UTC};
   window_->m_diskData = false;
@@ -214,8 +214,12 @@ void WaitFeaturesApplicationTestController::record (
 
 bool WaitFeaturesApplicationTestController::enableTxIs (bool enabled) const
 {
-  return window_->m_auto == enabled && window_->ui->autoButton->isChecked () == enabled
-    && window_->ui->autoButton->styleSheet ().contains (enabled ? "#ff0000" : "#ffff00");
+  auto const * button = window_->ui->autoButton;
+  auto const colors = Theme::colors (enabled ? Theme::State::Transmit : Theme::State::Warning);
+  auto const palette = button->palette ();
+  return window_->m_auto == enabled && button->isChecked () == enabled
+    && palette.color (QPalette::Button) == colors.background
+    && palette.color (QPalette::ButtonText) == colors.foreground;
 }
 
 bool WaitFeaturesApplicationTestController::run ()
@@ -398,7 +402,224 @@ bool WaitFeaturesApplicationTestController::run ()
   if (!waitUntil ([this] {
         return enableTxIs (false) && !window_->stopWRTimer.isActive () && !window_->m_waitReplyAttempt;
       }, "The replacement reply deadline did not complete through its timer callback.")) return false;
-  return correctionScenarios ();
+  return qrmYieldScenarios () && callingBudgetScenarios () && correctionScenarios ();
+}
+
+bool WaitFeaturesApplicationTestController::qrmYieldScenarios ()
+{
+  auto const armed = [this] {
+    return wait_and_call && window_->ui->DX_Call_Button->isChecked ()
+      && window_->ui->DX_Call_Button->property ("wsjtxState").toString () == "transmit";
+  };
+  auto const startManualCall = [this] {
+    window_->setTxMsg (1);
+    window_->m_QSOProgress = QsoProgress::Replying;
+    window_->ui->autoButton->click ();
+    window_->ui->DX_Call_Button->click ();
+  };
+  auto const yielded = [&] {
+    return armed () && enableTxIs (false) && !window_->stopWCTimer.isActive ()
+      && !window_->m_waitCallAttempt && !no_wait_and_call;
+  };
+  auto const pttReleased = [this] {
+    return !window_->ptt0Timer.isActive () && !window_->m_rigState.ptt ();
+  };
+  auto const startDelayCleared = [this] {
+    return !window_->m_tx_when_ready && !window_->ptt1Timer.isActive () && !g_iptt;
+  };
+
+  if (!startReception ("FT8", "QRM yield during an operator-initiated call")) return false;
+  startManualCall ();
+  window_->m_tx_when_ready = true;
+  window_->ptt1Timer.start (30000);
+  record ("K9XYZ W1AW -10", 1499);
+  if (!require (yielded () && startDelayCleared (),
+                "The yield did not cancel the pending start and keep DX Call armed.")) return false;
+  if (!waitUntil (pttReleased, "The pending start did not finish PTT cleanup.")) return false;
+
+  if (!nextReception ()) return false;
+  record ("CQ W1AW FN31");
+  if (!require (enableTxIs (true) && window_->m_waitCallAttempt,
+                "The initial automatic call was not scheduled.")) return false;
+  auto priorGeneration = window_->m_waitCallAttempt->generation;
+  window_->m_tx_when_ready = true;
+  window_->ptt1Timer.start (30000);
+  if (!nextReception ()) return false;
+  record ("K9XYZ W1AW -10", 1499);
+  if (!require (yielded () && startDelayCleared (),
+                "The yield did not cancel the pending automatic call.")) return false;
+  if (!waitUntil (pttReleased, "The automatic call did not finish PTT cleanup.")) return false;
+
+  int audioStarts = 0;
+  int audioStops = 0;
+  QObject audioObserver;
+  connect (window_->m_modulator, &Modulator::txSourceCommitted, &audioObserver, [&] {++audioStarts;});
+  connect (window_, &MainWindow::endTransmitMessage, &audioObserver, [&] {++audioStops;});
+  int const expectedTimeouts[] {93000, 63000, 33000};
+  for (int const milliseconds : expectedTimeouts) {
+    if (!nextReception ()) return false;
+    record ("K9XYZ W1AW RR73");
+    if (!require (enableTxIs (true) && armed () && window_->m_waitCallAttempt
+                  && window_->stopWCTimer.interval () == milliseconds,
+                  "The opening did not start a call with its remaining retry time.")) return false;
+    window_->dispatchWaitRetryTimeout (false, priorGeneration);
+    if (!require (enableTxIs (true) && window_->stopWCTimer.isActive (),
+                  "A yielded attempt's deadline stopped the replacement call.")) return false;
+    priorGeneration = window_->m_waitCallAttempt->generation;
+
+    // Dispatch audio through the normal PTT-delay callback with the GUI clock stopped.
+    int const started = audioStarts + 1;
+    window_->beginTxEvidenceSession ();
+    window_->ptt1Timer.start (0);
+    if (!waitUntil ([&] {return audioStarts == started;},
+                    "The modulator did not start audio after the PTT delay.")) return false;
+    window_->m_transmitting = true;
+    g_iptt = 1;
+    if (!nextReception ()) return false;
+    record ("K9XYZ W1AW -10", 1499);
+    if (!require (audioStops == started && startDelayCleared () && !window_->m_transmitting,
+                  "The QRM yield did not abort active transmit audio.")) return false;
+    if (!waitUntil (pttReleased, "The active transmission did not finish PTT cleanup.")) return false;
+    if (started < 3 && !require (yielded (), "The yield discarded unused automatic calls.")) return false;
+  }
+  if (!require (enableTxIs (false) && !armed () && !window_->ui->DX_Call_Button->isChecked ()
+                && !window_->stopWCTimer.isActive (), "The third call did not exhaust the arming.")) return false;
+  if (!nextReception ()) return false;
+  record ("CQ W1AW FN31");
+  if (!require (enableTxIs (false) && audioStarts == 3,
+                "An opening restarted calling after the budget was exhausted.")) return false;
+
+  if (!startReception ("FT8", "an off-frequency reply preserves the current call")) return false;
+  startManualCall ();
+  window_->ui->cbHoldTxFreq->setChecked (true);
+  window_->ui->TxFreqSpinBox->setValue (1750);
+  record ("K9XYZ W1AW -10");
+  if (!require (enableTxIs (true) && armed (), "An off-frequency reply stopped transmission.")) return false;
+  window_->ui->cbHoldTxFreq->setChecked (false);
+  window_->ui->txFirstCheckBox->setChecked (true);
+  if (!nextReception ()) return false;
+  record ("CQ W1AW FN31", 2100);
+  if (!require (armed () && enableTxIs (true) && window_->m_waitCallAttempt
+                && window_->stopWCTimer.interval () == 93000 && !window_->m_txFirst
+                && window_->ui->RxFreqSpinBox->value () == 2100
+                && window_->ui->TxFreqSpinBox->value () == 2100,
+                "The opening failed to align the manual call and start its full retry allowance.")) return false;
+  window_->ui->autoButton->click ();
+  if (!require (enableTxIs (false) && !armed (), "Manual Enable Tx off left DX Call armed.")) return false;
+
+  if (!startReception ("FT8", "a directed reply after yielding resumes the QSO")) return false;
+  startManualCall ();
+  record ("K9XYZ W1AW -10");
+  if (!require (yielded (), "The call did not yield before the directed reply.")) return false;
+  if (!nextReception ()) return false;
+  record ("K1ABC W1AW -10");
+  if (!require (enableTxIs (true) && !armed () && window_->stopWRTimer.isActive ()
+                && !window_->stopWCTimer.isActive (), "The directed reply did not take over the QSO.")) return false;
+
+  for (auto * button : {window_->ui->stopTxButton, window_->ui->stopButton}) {
+    if (!startReception ("FT8", button->text () + " cancels an idle QRM yield")) return false;
+    startManualCall ();
+    record ("K9XYZ W1AW -10");
+    if (!require (yielded (), "The call did not yield before the operator stopped it.")) return false;
+    button->click ();
+    if (!nextReception ()) return false;
+    record ("CQ W1AW FN31");
+    if (!require (enableTxIs (false) && !armed () && !window_->stopWCTimer.isActive (),
+                  "A later opening restarted Wait and Call after an operator stop.")) return false;
+  }
+
+  if (!startReception ("FT8", "band selection preserves an armed Wait and Call")) return false;
+  window_->ui->DX_Call_Button->click ();
+  record ("CQ W1AW FN31");
+  if (!require (window_->m_auto && window_->m_waitCallAttempt,
+                "The old-band retry did not start.")) return false;
+  auto const oldBandAttempt = window_->m_waitCallAttempt->generation;
+  if (!waitUntil ([this] {
+        auto const state = window_->m_operatingFrequency.snapshot ();
+        return !state.pendingRx && !state.pendingTx;
+      }, "Frequency requests from the opening did not settle.")) return false;
+  window_->guiUpdateAt (window_->m_dateTimeSeqStart.addSecs (16));
+  if (!waitUntil ([this] {return window_->m_waitCallTransmissionsRemaining == 2;},
+                  "The first old-band call did not reach audio dispatch.")) return false;
+  window_->guiUpdateAt (window_->m_dateTimeSeqStart.addSecs (30));
+  if (!waitUntil (pttReleased, "The old-band call did not release PTT.")) return false;
+  for (Radio::Frequency frequency : {7074000, 14074000}) {
+    if (!require (window_->requestBandChange (frequency, MainWindow::FrequencyRequestOrigin::User),
+                  "The FT8 band selection was rejected.")) return false;
+    if (!waitUntil ([&] {
+          auto const state = window_->m_operatingFrequency.snapshot ();
+          return state.rx == frequency && !state.pendingRx && !state.pendingTx;
+        }, "The FT8 band selection did not settle.")) return false;
+    if (!require (yielded () && window_->m_hisCall == "W1AW",
+                  "A band selection lost the arming or continued the old-band retry.")) return false;
+  }
+  if (!nextReception ()) return false;
+  record ("CQ W1AW FN31");
+  window_->dispatchWaitRetryTimeout (false, oldBandAttempt);
+  if (!require (window_->m_auto && window_->m_waitCallAttempt && window_->stopWCTimer.interval () == 63000,
+                "The preserved arming failed to start a fresh retry after changing bands.")) return false;
+
+  if (!startReception ("FT8", "a mode change cancels an automatic call")) return false;
+  window_->ui->DX_Call_Button->click ();
+  record ("CQ W1AW FN31");
+  if (!require (enableTxIs (true) && armed () && window_->stopWCTimer.isActive (),
+                "Wait and Call did not start before the mode change.")) return false;
+  window_->on_actionFT4_triggered ();
+  return require (window_->m_mode == "FT4" && !window_->m_auto && !armed ()
+                  && !window_->stopWCTimer.isActive (),
+                  "The mode change carried over the automatic call.");
+}
+
+bool WaitFeaturesApplicationTestController::callingBudgetScenarios ()
+{
+  enum class Reply {None, DeReport, Tx3Button, Tx3Selector};
+  for (auto const reply : {Reply::None, Reply::DeReport, Reply::Tx3Button, Reply::Tx3Selector}) {
+    if (!startReception ("FT8", "transmit opportunity after three automatic calls")) return false;
+    window_->ui->DX_Call_Button->click ();
+    record ("CQ W1AW FN31");
+    if (!require (window_->m_waitCallAttempt && !window_->m_txFirst,
+                  "The opening did not schedule a call in the second slot.")) return false;
+    auto const generation = window_->m_waitCallAttempt->generation;
+    int audioStarts = 0;
+    QObject scope;
+    connect (window_->m_modulator, &Modulator::txSourceCommitted, &scope, [&] {++audioStarts;});
+    auto const endSlot = [this] {
+      window_->guiUpdateAt (window_->m_dateTimeSeqStart.addSecs (30));
+      return waitUntil ([this] {
+        return !window_->m_transmitting && !g_iptt && !window_->ptt0Timer.isActive ()
+          && !window_->m_rigState.ptt ();
+      }, "The transmission did not finish and release PTT.");
+    };
+    for (int call = 1; call <= 3; ++call) {
+      window_->guiUpdateAt (window_->m_dateTimeSeqStart.addSecs (16));
+      if (!waitUntil ([&] {return audioStarts == call;},
+                      "An authorized call did not reach the modulator.")) return false;
+      if (!endSlot () || !nextReception ()) return false;
+    }
+    if (!require (window_->m_waitCallTransmissionsRemaining == 0 && window_->stopWCTimer.isActive (),
+                  "Three calls failed to exhaust the active retry.")) return false;
+    if (reply == Reply::DeReport) record ("DE W1AW -10");
+    else if (reply == Reply::Tx3Button) window_->ui->txb3->click ();
+    else if (reply == Reply::Tx3Selector) window_->ui->txrb3->click ();
+    if (reply != Reply::None) {
+      if (!require (enableTxIs (true) && window_->m_ntx == 3 && !window_->m_waitCallAttempt
+                    && !window_->stopWCTimer.isActive (),
+                    "Selecting Tx3 left the initial calling deadline armed.")) return false;
+      window_->dispatchWaitRetryTimeout (false, generation);
+    }
+    window_->guiUpdateAt (window_->m_dateTimeSeqStart.addSecs (16));
+    if (reply == Reply::None) {
+      if (!require (enableTxIs (false) && !g_iptt && !window_->m_tx_when_ready
+                    && !window_->ptt1Timer.isActive () && !window_->m_waitCallAttempt,
+                    "An unanswered fourth call was scheduled.")) return false;
+    } else {
+      if (!waitUntil ([&] {return audioStarts == 4;}, "The selected Tx3 failed to start.")) return false;
+      if (!require (window_->m_currentMessage.trimmed () == window_->ui->tx3->text ().trimmed (),
+                    "The continuing QSO transmitted a different message from Tx3.")) return false;
+      if (!endSlot ()) return false;
+    }
+  }
+  return true;
 }
 
 bool WaitFeaturesApplicationTestController::waitUntil (
@@ -580,6 +801,17 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
     window_->ui->DX_Call_Button->click ();
     if (!require (wait_and_call && window_->m_hisCall == "W1AW",
                   "SuperHound Wait and Call did not arm the typed Fox.")) return false;
+    if (!quickCall) {
+      window_->tx_watchdog (true);
+      if (!require (!wait_and_call && !window_->ui->DX_Call_Button->isChecked ()
+                    && window_->ui->dxCallEntry->text () == "W1AW" && window_->m_hisCall == "W1AW",
+                    "The watchdog erased the typed Fox when disarming SuperHound.")) return false;
+      window_->tx_watchdog (false);
+      window_->on_genStdMsgsPushButton_clicked ();
+      if (!require (!window_->setAutoTxEnabled (true, MainWindow::TxControlOrigin::Local)
+                    && !window_->m_auto, "Disarming Wait authorized the typed Fox.")) return false;
+      window_->ui->DX_Call_Button->click ();
+    }
     if (!require (!window_->setAutoTxEnabled (true, MainWindow::TxControlOrigin::Local)
                   && !window_->m_auto && !window_->ui->autoButton->isChecked (),
                   "A typed Fox alone authorized SuperHound transmission.")) return false;
@@ -597,6 +829,19 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
                   && window_->ui->tx3->text ().contains ("W1AW/P")
                   && window_->m_waitCallAttempt,
                   "An eligible SuperHound selection failed or its generated exchange was cleared.")) return false;
+    window_->ui->autoButton->click ();
+    if (!require (window_->setAutoTxEnabled (true, MainWindow::TxControlOrigin::Local),
+                  "A decoded Fox could not be called again.")) return false;
+    window_->ui->autoButton->click ();
+    window_->ui->DX_Call_Button->click ();
+    window_->ui->dxCallEntry->setText ("W1AW");
+    window_->tx_watchdog (true);
+    window_->tx_watchdog (false);
+    if (!require (!window_->setAutoTxEnabled (true, MainWindow::TxControlOrigin::Local),
+                  "Editing the Fox retained a previous decoded selection.")) return false;
+    window_->doubleClickOnCall2 ("120000 -10  0.3 1500 ~  CQ W1AW FN31", "W1AW", Qt::NoModifier, "W1AW");
+    if (!require (window_->m_auto == quickCall && window_->setAutoTxEnabled (true, MainWindow::TxControlOrigin::Local),
+                  "Selecting the already typed Fox did not authorize a call.")) return false;
     window_->m_config.setSpecial_None ();
     window_->m_specOp = MainWindow::SpecOp::NONE;
   }

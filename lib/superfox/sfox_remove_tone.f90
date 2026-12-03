@@ -12,7 +12,8 @@ subroutine sfox_remove_tone(c0,fsync)
    integer ipk(1)
    logical first
    data first/.true./
-   save cwindow,first,pi
+! The decoder worker and standalone sfrx each process one receive at a time.
+   save cwindow,cref,cfilt,s,first,pi
 
    if(fsync.gt.1400.0) return     !Avoid a potential bounds error
 

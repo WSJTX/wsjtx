@@ -40,6 +40,7 @@ namespace
   constexpr int periodSamples = 15 * sampleRate;
   constexpr int waveformSamples = 79 * 1920;
   constexpr int foxFrequency = 500;
+  constexpr int peerWatchdogMs = 60000;
   using AudioPeriod = std::vector<int16_t>;
 
   void require (bool condition, QString const& failure)
@@ -47,7 +48,7 @@ namespace
     if (!condition) throw std::runtime_error {failure.toStdString ()};
   }
 
-  bool waitFor (std::function<bool ()> const& ready)
+  bool waitFor (std::function<bool ()> const& ready, int watchdogMs = 15000)
   {
     if (ready ()) return true;
     QEventLoop loop;
@@ -58,7 +59,7 @@ namespace
     });
     QObject::connect (&watchdog, &QTimer::timeout, &loop, &QEventLoop::quit);
     watchdog.setSingleShot (true);
-    watchdog.start (15000);
+    watchdog.start (watchdogMs);
     check.start (10);
     loop.exec ();
     return ready ();
@@ -91,10 +92,16 @@ namespace
     sendWaveform (path, waveform.data (), 1);
   }
 
-  AudioPeriod awaitWaveform (QString const& path)
+  AudioPeriod awaitWaveform (QString const& path, QProcess const * producer)
   {
     QFile file {path};
-    require (waitFor ([&] {return file.exists ();}), "Timed out waiting for audio period: " + path);
+    require (waitFor ([&] {
+      return file.exists () || (producer && producer->state () == QProcess::NotRunning);
+    }, peerWatchdogMs), "Timed out waiting for audio period: " + path);
+    if (producer && !file.exists ())
+      throw std::runtime_error {QString {"Hound %1 before publishing %2."}
+        .arg (producer->exitStatus () == QProcess::CrashExit ? QString {"crashed"}
+              : QString {"exited with code %1"}.arg (producer->exitCode ()), path).toStdString ()};
     AudioPeriod pcm (periodSamples);
     auto const bytes = static_cast<qint64> (pcm.size () * sizeof (pcm.front ()));
     require (file.open (QIODevice::ReadOnly) && file.size () == bytes
@@ -201,8 +208,8 @@ QString MainWindow::checkFoxHoundExchangeTest (QString const& station)
 
       Ft8Receiver receiver;
       // Exercise the application's normal text receive path using the native decoder's observations.
-      auto receive = [&] (QString const& path, int utc) {
-        auto const lines = receiver.decode (awaitWaveform (path), myCall, fox ? QString {} : foxCall, utc);
+      auto receive = [&] (QString const& path, int utc, QProcess const * producer = nullptr) {
+        auto const lines = receiver.decode (awaitWaveform (path, producer), myCall, fox ? QString {} : foxCall, utc);
         require (!lines.isEmpty (), "FT8 decoder produced no messages for " + path);
         dec_data.params = {};
         dec_data.params.nmode = 8;
@@ -243,7 +250,6 @@ QString MainWindow::checkFoxHoundExchangeTest (QString const& station)
               auto const role = child == &hound ? QString {"hound"} : QString {"compound"};
               auto environment = QProcessEnvironment::systemEnvironment ();
               environment.insert ("WSJTX_FOX_HOUND_AUDIO", audio.path ());
-              environment.insert ("WSJT_QMAP_SHARED_MEMORY_KEY", "mem_qmap-test_" + role);
               child->setProcessEnvironment (environment);
               child->setProcessChannelMode (QProcess::ForwardedChannels);
               child->start (QCoreApplication::applicationFilePath (),
@@ -254,8 +260,9 @@ QString MainWindow::checkFoxHoundExchangeTest (QString const& station)
             require (foxTxSequencer (), "Classic Fox could not prepare " + name);
             sendWaveform (audio.filePath (name), foxcom_.wave, 4);
           };
-          auto queueCaller = [&] (QString const& name, QString const& call, QString const& report, int utc) {
-            auto const lines = receive (audio.filePath (name), utc);
+          auto queueCaller = [&] (QProcess const& hound, QString const& name, QString const& call,
+                                  QString const& report, int utc) {
+            auto const lines = receive (audio.filePath (name), utc, &hound);
             auto const found = std::any_of (lines.cbegin (), lines.cend (), [&](QString const& line) {
               return DecodedText {line}.fields ().sender == call;
             });
@@ -268,15 +275,15 @@ QString MainWindow::checkFoxHoundExchangeTest (QString const& station)
           ui->cbSendMsg->setChecked (false);
           ui->sbNslots->setValue (1);
           transmit ("cq.pcm");
-          queueCaller ("hound-call.pcm", standardCall, "-12", 120015);
+          queueCaller (hound, "hound-call.pcm", standardCall, "-12", 120015);
           transmit ("report.pcm");
-          receive (audio.filePath ("hound-ack.pcm"), 120045);
+          receive (audio.filePath ("hound-ack.pcm"), 120045, &hound);
           auto const first = m_foxQSO.value (standardCall);
           require (first.tFoxRrpt > 0, "The first Hound's acknowledgement did not reach its slot.");
           sendFt8Message (audio.filePath ("wrong-fox.pcm"), standardCall + " K1ABD RR73", foxFrequency);
-          queueCaller ("compound-call.pcm", compoundCall, "-18", 120115);
+          queueCaller (compoundHound, "compound-call.pcm", compoundCall, "-18", 120115);
           transmit ("combined.pcm");
-          auto compoundLines = receive (audio.filePath ("compound-ack.pcm"), 120145);
+          auto compoundLines = receive (audio.filePath ("compound-ack.pcm"), 120145, &compoundHound);
           require (std::any_of (compoundLines.cbegin (), compoundLines.cend (), [] (QString const& line) {
             auto const fields = DecodedText {line}.fields ();
             return fields.sender == compoundCall && fields.senderState == DecodedCallState::ResolvedHash;
@@ -287,7 +294,7 @@ QString MainWindow::checkFoxHoundExchangeTest (QString const& station)
           transmit ("final.pcm");
           require (waitFor ([&] {
             return hound.state () == QProcess::NotRunning && compoundHound.state () == QProcess::NotRunning;
-          }) && hound.exitStatus () == QProcess::NormalExit && hound.exitCode () == 0
+          }, peerWatchdogMs) && hound.exitStatus () == QProcess::NormalExit && hound.exitCode () == 0
              && compoundHound.exitStatus () == QProcess::NormalExit && compoundHound.exitCode () == 0,
                    "Both Hounds must complete and log.");
           require (waitFor ([&] {

@@ -3,6 +3,7 @@
 #include "logqso.h"
 #include "MessageBox.hpp"
 #include "DecodedMessageReaction.hpp"
+#include "QsoRepeatBudget.hpp"
 #include "qt_helpers.hpp"
 
 #include <cmath>
@@ -73,7 +74,8 @@ bool MainWindow::updateRepeatTransmission (QStringList const& words)
   auto const context = currentQsoCompletion ();
   if (context->waiting ()) return true;
   context->phase = QsoCompletion::Phase::AwaitingFinal73;
-  m_repeatDeadline.start (int (20000.0 * m_TRperiod));
+  // The operator's Tx-until-73 time limit (File | Settings | General).
+  m_repeatDeadline.start (qsoRepeatBudgetMs (m_config.repeat_Tx_limit ()));
   return true;
 }
 

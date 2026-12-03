@@ -1,4 +1,5 @@
 #include "displaytext.h"
+#include "Theme.hpp"
 
 #include <vector>
 #include <algorithm>
@@ -20,6 +21,7 @@
 #include <QScrollBar>
 #include <QToolButton>
 #include <QResizeEvent>
+#include <QVector>
 
 #include "Configuration.hpp"
 #include "Radio.hpp"
@@ -131,6 +133,8 @@ void DisplayText::clear ()
     }
   following_live_activity_ = true;
   live_scroll_position_ = 0;
+  last_insert_cursor_ = {};
+  last_decoded_cursor_ = {};
   QTextEdit::clear ();
   updateReturnToLiveButton ();
 }
@@ -317,29 +321,60 @@ void DisplayText::mouseDoubleClickEvent (QMouseEvent * event)
 
 void DisplayText::insertLineSpacer(QString const& line)
 {
-  insertText (line, "#d3d3d3");
+  insertStyledText (line, {{}, Theme::Text::Separator});
 }
 
 namespace
 {
   using Highlight = DecodeHighlightingModel::Highlight;
   using highlight_types = DecodeHighlightingModel::HighlightTypes;
-  Highlight set_colours (Configuration const * config, QColor * bg, QColor * fg, highlight_types const& types)
+  using ResolvedHighlight = DecodeHighlightingModel::ResolvedHighlight;
+  Highlight set_colours (Configuration const * config, ResolvedHighlight& colors, highlight_types const& types)
   {
-    if (config)
-      {
-        auto const resolved = DecodeHighlightingModel::resolve_colors (
-          config->decode_highlighting ().items (), types, *bg, *fg);
-        *bg = resolved.background_;
-        *fg = resolved.foreground_;
-        return resolved.type_;
-      }
-    return Highlight::CQ;
+    if (config) colors = DecodeHighlightingModel::resolve_colors (config->decode_highlighting ().items (), types, colors);
+    return colors.type_;
+  }
+
+  constexpr auto text_style = QTextFormat::UserProperty + 1;
+  constexpr auto span_style = QTextFormat::UserProperty + 2;
+
+  void paint_span (QTextCharFormat& format, Theme::TextStyle const& style)
+  {
+    auto const colors = Theme::renderText (style);
+    if (colors.background.isValid ()) format.setBackground (colors.background);
+    if (colors.foreground.isValid ()) format.setForeground (colors.foreground);
+    format.setProperty (span_style, Theme::saveTextStyle (style));
   }
 }
 
 void DisplayText::insertText(QString const& text, QColor bg, QColor fg
                              , QString const& call1, QString const& call2, QTextCursor::MoveOperation location)
+{
+  insertStyledText (text, {{bg, fg}}, call1, call2, location);
+}
+
+void DisplayText::setThemeSpanFormat (QTextCharFormat& characters, Theme::TextStyle const& style)
+{
+  paint_span (characters, style);
+}
+
+void DisplayText::setThemeTextFormat (QTextBlockFormat& block, QTextCharFormat& characters, Theme::TextStyle const& style)
+{
+  auto const colors = Theme::renderText (style);
+  block.clearBackground ();
+  characters.clearBackground ();
+  characters.clearForeground ();
+  characters.clearProperty (span_style);
+  if (colors.background.isValid ()) block.setBackground (colors.background);
+  auto const foreground = Theme::effectiveForeground (colors.background, colors.foreground);
+  if (foreground.isValid ()) characters.setForeground (foreground);
+  auto const saved = Theme::saveTextStyle (style);
+  block.setProperty (text_style, saved);
+  characters.setProperty (text_style, saved);
+}
+
+void DisplayText::insertStyledText (QString const& text, Theme::TextStyle const& style,
+                                    QString const& call1, QString const& call2, QTextCursor::MoveOperation location)
 {
   auto const preserve_view = stickyScrollEnabled () && !following_live_activity_;
   QTextCursor view_anchor;
@@ -355,17 +390,7 @@ void DisplayText::insertText(QString const& text, QColor bg, QColor fg
   auto block_format = cursor.blockFormat ();
   auto format = cursor.blockCharFormat ();
   format.setFont (char_font_);
-  format.clearBackground ();
-  block_format.clearBackground ();
-  if (bg.isValid ())
-    {
-      block_format.setBackground (bg);
-    }
-  format.clearForeground ();
-  if (fg.isValid ())
-    {
-      format.setForeground (fg);
-    }
+  setThemeTextFormat (block_format, format, style);
   if (cursor.position ())
     {
       cursor.insertBlock (block_format, format);
@@ -387,14 +412,7 @@ void DisplayText::insertText(QString const& text, QColor bg, QColor fg
           if (pos != highlighted_calls_.end ())
             {
               cursor.insertText(text.left (call_index));
-              if (pos.value ().first.isValid ())
-                {
-                  temp_format.setBackground (pos.value ().first);
-                }
-              if (pos.value ().second.isValid ())
-                {
-                  temp_format.setForeground (pos.value ().second);
-                }
+              paint_span (temp_format, pos.value ());
               cursor.insertText(text.mid (call_index, call1.size ()), temp_format);
               text_index = call_index + call1.size ();
             }
@@ -410,20 +428,19 @@ void DisplayText::insertText(QString const& text, QColor bg, QColor fg
             {
               temp_format = format;
               cursor.insertText(text.mid (text_index, call_index - text_index), format);
-              if (pos.value ().first.isValid ())
-                {
-                  temp_format.setBackground (pos.value ().first);
-                }
-              if (pos.value ().second.isValid ())
-                {
-                  temp_format.setForeground (pos.value ().second);
-                }
+              paint_span (temp_format, pos.value ());
               cursor.insertText(text.mid (call_index, call2.size ()), temp_format);
               text_index = call_index + call2.size ();
             }
         }
     }
   cursor.insertText(text.mid (text_index), format);
+
+  last_insert_cursor_ = cursor;
+  last_insert_cursor_.movePosition (QTextCursor::StartOfBlock);
+  last_insert_cursor_.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+  // Track document trimming without extending into subsequently appended rows.
+  last_insert_cursor_.setKeepPositionOnInsert (true);
 
   // position so viewport scrolled to left
   cursor.movePosition (QTextCursor::StartOfLine);
@@ -519,7 +536,7 @@ void DisplayText::new_period ()
 }
 
 QString DisplayText::appendWorkedB4 (QString message, DecodeClassification const& classification,
-                                     QColor * bg, QColor * fg,
+                                     ResolvedHighlight& colors,
                                      QString extra, QString const& state, bool entityMismatch)
 {
   auto const entity_view = m_config->include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
@@ -541,7 +558,7 @@ QString DisplayText::appendWorkedB4 (QString message, DecodeClassification const
   alert (Highlight::CQZoneBand, m_config->alert_CQZOB (), play_CQZOB);
   alert (Highlight::ITUZone, m_config->alert_ITUZ (), play_ITUZ);
   alert (Highlight::ITUZoneBand, m_config->alert_ITUZOB (), play_ITUZOB);
-  auto top_highlight = set_colours (m_config, bg, fg, types);
+  auto top_highlight = set_colours (m_config, colors, types);
 
   switch (top_highlight)
     {
@@ -629,8 +646,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
   m_bDisplayPoints=bDisplayPoints;
   m_bPrincipalPrefix=ppfx;
   muted=alertsMuted;
-  QColor bg;
-  QColor fg;
+  ResolvedHighlight colors {Highlight::CQ, {}, {}};
   auto const& fields = decodedText.fields ();
   auto const& words = decodedText.payloadWords ();
   bool const is_73 = words.contains ("73") || words.contains ("RR73")
@@ -640,7 +656,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
       if (!muted) play_CQ = true;
     }
   }
-  bool const CQcall = fields.cq || fields.destination == "QRZ"
+  bool const CQcall = fields.cq || fields.destination.section (' ', 0, 0) == "QRZ"
     || (is_73 && m_config->highlight_73 ());
   if (!CQcall && bCQonly) return false;
   auto message = decodedText.string();
@@ -715,6 +731,8 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
       message.chop (annotations.suffix.size ());
       message = message.trimmed ();
     }
+  auto const payload_start = decodedText.payloadOffset ();
+  auto const payload_end = std::min (message.size (), payload_start + decodedText.payload ().size ());
   if (CQcall || (is_73 && m_config->highlight_73()) || (mode == "FT4" && m_config->highlight_73() && m_config->NCCC_Sprint()
       && (SpecOp::NA_VHF == m_config->special_op_id()) && fields.exchange == "R"))
     {
@@ -722,7 +740,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
         {
           // if enabled add the DXCC entity and B4 status to the end of the
           // preformated text line t1
-          message = appendWorkedB4 (message, facts, &bg, &fg, extra, state, entityMismatch);
+          message = appendWorkedB4 (message, facts, colors, extra, state, entityMismatch);
         }
       else
         {
@@ -733,7 +751,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
             {
               types.push_back (Highlight::LotW);
             }
-          set_colours (m_config, &bg, &fg, types);
+          set_colours (m_config, colors, types);
         }
     }
   else
@@ -767,13 +785,13 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
       if (matchesOwnCall (fields.destination) || matchesOwnCall (fields.acknowledgedRecipient))
         {
           highlight_types types {Highlight::MyCall};
-          set_colours (m_config, &bg, &fg, types);
+          set_colours (m_config, colors, types);
           if (m_config->alert_MyCall()) play_MyCall = true;
         }
       else if (matchesOwnCall (fields.sender))
         {
           highlight_types types {Highlight::Tx};
-          set_colours (m_config, &bg, &fg, types);
+          set_colours (m_config, colors, types);
         }
     }
 
@@ -825,7 +843,12 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
     }
   }
 
-  insertText (message.trimmed (), bg, fg, decodedText.call (), dxCall);
+  message = message.trimmed ();
+  insertStyledText (message, DecodeHighlightingModel::presentation (colors), decodedText.call (), dxCall);
+  last_decoded_cursor_ = last_insert_cursor_;
+  last_decoded_payload_start_ = payload_start;
+  auto const appendage = message.indexOf (QChar::Nbsp);
+  last_decoded_payload_end_ = std::min (payload_end, appendage >= 0 ? appendage : message.size ());
   return true;
 }
 
@@ -854,10 +877,9 @@ void DisplayText::displayTransmittedText(QString text, QString modeTx, qint32 tx
       t = QDateTime::currentDateTimeUtc().toString("hhmm") + \
         "  Tx      " + t2 + t1 + text;
     }
-    QColor bg;
-    QColor fg;
+    ResolvedHighlight colors {Highlight::CQ, {}, {}};
     highlight_types types {Highlight::Tx};
-    set_colours (m_config, &bg, &fg, types);
+    set_colours (m_config, colors, types);
     if(bSuperfox and t.contains(";")) {
       int i0=t.indexOf(";");
       int i1=t.indexOf("<");
@@ -865,17 +887,17 @@ void DisplayText::displayTransmittedText(QString text, QString modeTx, qint32 tx
       QString foxcall=t.mid(i1+1,i2-i1-1);
       t2=t.left(i0).replace(" RR73", " " + foxcall + " RR73");
       QString t3=t.left(24) + t.mid(i0+2,-1).remove("<").remove(">");
-      insertText (t2, bg, fg);
-      insertText (t3, bg, fg);
+      insertStyledText (t2, DecodeHighlightingModel::presentation (colors));
+      insertStyledText (t3, DecodeHighlightingModel::presentation (colors));
     } else {
-      insertText (t, bg, fg);
+      insertStyledText (t, DecodeHighlightingModel::presentation (colors));
     }
 }
 
 void DisplayText::displayQSY(QString text)
 {
   QString t = QDateTime::currentDateTimeUtc().toString("hhmmss") + "            " + text;
-  insertText (t, "hotpink");
+  insertStyledText (t, {{}, Theme::Text::Qsy});
 }
 
 void DisplayText::displayHoundToBeCalled(QString t, bool bAtTop, QColor bg, QColor fg)
@@ -885,10 +907,10 @@ void DisplayText::displayHoundToBeCalled(QString t, bool bAtTop, QColor bg, QCol
 }
 
 void DisplayText::setHighlightedHoundText(QString t) {
-  QColor bg=QColor{255,255,255};
-  QColor fg=QColor{0,0,0};
+  ResolvedHighlight colors {Highlight::CQ, {}, {}};
   highlight_types types{Highlight::Call};
-  set_colours(m_config, &bg, &fg, types);
+  set_colours (m_config, colors, types);
+  auto const style = DecodeHighlightingModel::presentation (colors, Theme::Text::Hound);
   // t is multiple lines of text, each line is a hound calling
   // iterate through each line and highlight the callsign
   auto lines = t.split(QChar('\n'), SkipEmptyParts);
@@ -896,31 +918,16 @@ void DisplayText::setHighlightedHoundText(QString t) {
   foreach (auto line, lines)
   {
     auto fields = line.split(QChar(' '), SkipEmptyParts);
-    insertText(line, bg, fg, fields.first(), QString{});
+    insertStyledText (line, style, fields.first ());
   }
 }
 
 namespace
 {
-  void update_selection (QTextCursor& cursor, QColor const& bg, QColor const& fg)
+  void update_selection (QTextCursor& cursor, Theme::TextStyle const& style)
   {
     QTextCharFormat format {cursor.charFormat ()};
-    if (bg.isValid ())
-      {
-        format.setBackground (bg);
-      }
-    else
-      {
-        format.clearBackground ();
-      }
-    if (fg.isValid ())
-      {
-        format.setForeground (fg);
-      }
-    else
-      {
-        format.clearForeground ();
-      }
+    paint_span (format, style);
     cursor.mergeCharFormat (format);
   }
 
@@ -1008,8 +1015,23 @@ namespace
   int constexpr max_highlighted_calls {5000};
 }
 
+void DisplayText::highlight_callsign (QString const& callsign, StateColors const& colors, bool last_period_only)
+{
+  highlightCall (callsign, {colors}, last_period_only);
+}
+
+void DisplayText::highlight_callsign (QString const& callsign, Theme::Text role, bool last_period_only)
+{
+  highlightCall (callsign, {{}, role}, last_period_only);
+}
+
 void DisplayText::highlight_callsign (QString const& callsign, QColor const& bg,
                                       QColor const& fg, bool last_period_only)
+{
+  highlightCall (callsign, {{bg, fg}}, last_period_only);
+}
+
+void DisplayText::highlightCall (QString const& callsign, Theme::TextStyle const& style, bool last_period_only)
 {
   if (callsign == "CLEARALL!")
     {
@@ -1021,7 +1043,7 @@ void DisplayText::highlight_callsign (QString const& callsign, QColor const& bg,
       return;
     }
 
-  bool const apply_highlight {bg.isValid () || fg.isValid ()};
+  bool const apply_highlight = style.role || style.authored.background.isValid () || style.authored.foreground.isValid ();
   if (!last_period_only)
     {
       auto const key = callsign.toUpper ();
@@ -1031,7 +1053,7 @@ void DisplayText::highlight_callsign (QString const& callsign, QColor const& bg,
             {
               return;
             }
-          highlighted_calls_.insert (key, qMakePair (bg, fg));
+          highlighted_calls_.insert (key, style);
         }
       else
         {
@@ -1057,7 +1079,7 @@ void DisplayText::highlight_callsign (QString const& callsign, QColor const& bg,
     {
       if (apply_highlight)
         {
-          update_selection (cursor, bg, fg);
+          update_selection (cursor, style);
         }
       else
         {
@@ -1065,6 +1087,96 @@ void DisplayText::highlight_callsign (QString const& callsign, QColor const& bg,
         }
     }
   setCurrentCharFormat (old_format);
+}
+
+void DisplayText::refreshThemeColors ()
+{
+  auto const vertical = verticalScrollBar ()->value ();
+  auto const horizontal = horizontalScrollBar ()->value ();
+  auto const selection = textCursor ();
+  QTextCursor cursor {document ()};
+  cursor.beginEditBlock ();
+  for (auto block = document ()->begin (); block.isValid (); block = block.next ())
+    {
+      auto block_format = block.blockFormat ();
+      if (block_format.hasProperty (text_style))
+        {
+          cursor.setPosition (block.position ());
+          auto format = block.charFormat ();
+          setThemeTextFormat (block_format, format, Theme::readTextStyle (block_format.property (text_style)));
+          cursor.setBlockFormat (block_format);
+          cursor.setBlockCharFormat (format);
+        }
+
+      // Editing a format can merge adjacent fragments and invalidate the iterator.
+      struct Fragment {int position, length; QTextCharFormat format;};
+      std::vector<Fragment> fragments;
+      for (auto it = block.begin (); !it.atEnd (); ++it)
+        {
+          auto const fragment = it.fragment ();
+          auto const format = fragment.charFormat ();
+          if (format.hasProperty (text_style) || format.hasProperty (span_style))
+            fragments.push_back ({fragment.position (), fragment.length (), format});
+        }
+      for (auto& fragment : fragments)
+        {
+          auto& format = fragment.format;
+          auto const span = format.property (span_style);
+          auto const row = format.hasProperty (text_style) ? format.property (text_style) : block_format.property (text_style);
+          QTextBlockFormat unused;
+          setThemeTextFormat (unused, format, Theme::readTextStyle (row));
+          if (span.isValid ()) paint_span (format, Theme::readTextStyle (span));
+          cursor.setPosition (fragment.position);
+          cursor.setPosition (fragment.position + fragment.length, QTextCursor::KeepAnchor);
+          cursor.setCharFormat (format);
+        }
+    }
+  cursor.endEditBlock ();
+  setTextCursor (selection);
+  verticalScrollBar ()->setValue (vertical);
+  horizontalScrollBar ()->setValue (horizontal);
+  updateReturnToLiveButton ();
+}
+
+void DisplayText::highlight_decoded_matches (QString const& message,
+                                             QList<HighlightingRules::HighlightMatch> const& matches)
+{
+  if (message.isEmpty () || !last_decoded_cursor_.hasSelection ()) return;
+  auto const block = document ()->findBlock (last_decoded_cursor_.selectionEnd () - 1);
+  if (!block.isValid ()) return;
+
+  auto const displayed = block.text ();
+  auto index = last_decoded_payload_start_;
+  auto const end = std::min (last_decoded_payload_end_, displayed.size ());
+  // The logic message can omit the contest acknowledgement shown in the pane.
+  if (!message.startsWith ("TU; ") && displayed.midRef (index, 4) == "TU; ")
+    {
+      index += 4;
+      while (index < end && displayed.at (index).isSpace ()) ++index;
+    }
+  QVector<int> message_positions;
+  for (; index < end && message_positions.size () < message.size (); ++index)
+    {
+      auto const ch = displayed.at (index);
+      if (ch == message.at (message_positions.size ())) message_positions << index;
+      else if (ch != '<' && ch != '>') return;
+    }
+  auto const block_start = block.position ();
+  for (auto const& match : matches)
+    {
+      if (match.start_ < 0 || match.length_ <= 0 || match.start_ > message_positions.size () - match.length_) continue;
+
+      auto const start = message_positions.at (match.start_);
+      auto const end = message_positions.at (match.start_ + match.length_ - 1) + 1;
+
+      QTextCursor cursor {document ()};
+      cursor.setPosition (block_start + start);
+      cursor.setPosition (block_start + end, QTextCursor::KeepAnchor);
+      if (match.color_ == HighlightingRules::Color::None) continue;
+      auto const role = match.color_ == HighlightingRules::Color::Orange
+        ? Theme::Text::Match : Theme::Text::GridMatch;
+      update_selection (cursor, {{}, role});
+    }
 }
 
 void DisplayText::AudioAlerts()

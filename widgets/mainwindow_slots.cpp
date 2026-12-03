@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "Theme.hpp"
 #include "ui_mainwindow.h"
 #include <QDesktopServices>
 #include <QUrl>
@@ -131,7 +132,8 @@ bool MainWindow::canEnableAutoTx (TxControlOrigin origin, TxEnableIntent intent)
       && (m_pendingRigTune || rigTuneTimer.isActive () || m_config.radio_mode_yielded ())) return false;
   if (m_mode != "WSPR" && m_mode != "FST4W"
       && (ui->tuneButton->isChecked () || m_tune || tuneButtonTimer.isActive ())) return false;
-  return !(ui->DX_Call_Button->isChecked () && m_specOp == SpecOp::HOUND && m_config.superFox ()
+  return !(isSuperHoundOperation ()
+           && (ui->DX_Call_Button->isChecked () || m_superHoundFoxSelection == SuperHoundFoxSelection::AwaitingDecode)
            && !m_bDoubleClicked && intent != TxEnableIntent::DecodedSelection);
 }
 
@@ -154,13 +156,13 @@ bool MainWindow::setAutoTxEnabled (bool checked, TxControlOrigin origin, TxEnabl
   return installAutoTxEnabled (checked);
 }
 
-bool MainWindow::installAutoTxEnabled (bool checked)
+bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
 {
   ui->autoButton->setChecked (checked);
   m_config.transceiver_tune (false);  // reset rig tuning
   if (checked) cancelWaitRetry (true);
   else invalidateWaitRetries ();
-  if (!checked && ui->DX_Call_Button->isChecked()) {
+  if (!checked && !keepWaitAndCall && ui->DX_Call_Button->isChecked()) {
       ui->DX_Call_Button->click ();                         // disable Wait & Call
       no_wait_and_call = false;                             // reset Wait & Call
   }
@@ -306,6 +308,13 @@ void MainWindow::on_EraseButton_clicked ()
   m_msErase=ms;
 }
 
+void MainWindow::cancelAutomaticSelectionForTxMessage (int n)
+{
+  cancelAutomaticCQSelection ();
+  if (m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall && n > (ui->tx1->isEnabled () ? 1 : 2))
+    disarmWaitAndCall ();
+}
+
 void MainWindow::on_txb1_clicked()
 {
   cancelAutomaticCQSelection ();
@@ -322,7 +331,7 @@ void MainWindow::on_txb1_clicked()
 
 void MainWindow::on_txb2_clicked()
 {
-    cancelAutomaticCQSelection ();
+    cancelAutomaticSelectionForTxMessage (2);
     m_ntx=2;
     m_QSOProgress = REPORT;
     ui->txrb2->setChecked(true);
@@ -331,7 +340,7 @@ void MainWindow::on_txb2_clicked()
 
 void MainWindow::on_txb3_clicked()
 {
-    cancelAutomaticCQSelection ();
+    cancelAutomaticSelectionForTxMessage (3);
     m_ntx=3;
     m_QSOProgress = ROGER_REPORT;
     ui->txrb3->setChecked(true);
@@ -340,7 +349,7 @@ void MainWindow::on_txb3_clicked()
 
 void MainWindow::on_txb4_clicked()
 {
-    cancelAutomaticCQSelection ();
+    cancelAutomaticSelectionForTxMessage (4);
     m_ntx=4;
     m_QSOProgress = ROGERS;
     ui->txrb4->setChecked(true);
@@ -349,7 +358,7 @@ void MainWindow::on_txb4_clicked()
 
 void MainWindow::on_txb5_clicked()
 {
-    cancelAutomaticCQSelection ();
+    cancelAutomaticSelectionForTxMessage (5);
     m_ntx=5;
     m_QSOProgress = SIGNOFF;
     ui->txrb5->setChecked(true);
@@ -358,7 +367,7 @@ void MainWindow::on_txb5_clicked()
 
 void MainWindow::on_txb6_clicked()
 {
-  cancelAutomaticCQSelection ();
+  cancelAutomaticSelectionForTxMessage (6);
   selectTx6Message ();
 }
 
@@ -493,7 +502,6 @@ void MainWindow::on_ignoreButton_clicked()                    //Ignore button
 void MainWindow::on_DX_Call_Button_clicked (bool checked)
 {
   cancelWaitRetry (false);
-  no_wait_and_call = false;
   WaitFeatureContext const waitContext {
     m_mode,
     m_specOp,
@@ -503,14 +511,33 @@ void MainWindow::on_DX_Call_Button_clicked (bool checked)
     m_config.NCCC_Sprint()
   };
   if (checked && wait_and_call_arming_eligible (waitContext)) {
-      wait_and_call = true;       // toggle Wait & Call on when allowed
+    wait_and_call = true;
+    if (isSuperHoundOperation () && !m_hisCall.isEmpty ()
+        && m_superHoundFoxSelection == SuperHoundFoxSelection::None)
+      m_superHoundFoxSelection = SuperHoundFoxSelection::AwaitingDecode;
+    m_waitCallTransmissionsRemaining = wait_and_call_max_transmissions;
+    check_button_color ();
   } else {
-      wait_and_call = false;      // toggle Wait & Call off in any other case
-      ui->DX_Call_Button->setChecked (false);
-      if (m_specOp==SpecOp::HOUND && m_config.superFox() && !m_auto) clearDX();
+    disarmWaitAndCall ();
+    if (isSuperHoundOperation () && !m_auto) clearDX ();
   }
-  check_button_color();
   cancelBestSPForCQSelection ();
+}
+
+void MainWindow::disarmWaitAndCall ()
+{
+  if (m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall) cancelWaitRetry (false);
+  wait_and_call = false;
+  m_waitCallTransmissionsRemaining = 0;
+  ui->DX_Call_Button->setChecked (false);
+  check_button_color ();
+}
+
+void MainWindow::cancelWaitAndCallForContextChange ()
+{
+  bool const calling = m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall && m_auto;
+  if (calling || wait_and_call) disarmWaitAndCall ();
+  if (calling) requestTxStop (TxEvidence::TxStopReason::ModeChange);
 }
 
 void MainWindow::on_genStdMsgsPushButton_clicked()          //genStdMsgs button
@@ -604,7 +631,7 @@ void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
   else Q_EMIT tune (checked);
 }
 
-void MainWindow::reset_transmit_controls_after_stop ()
+void MainWindow::reset_transmit_controls_after_stop (bool keepWaitAndCall)
 {
   endQsoRepeat (QsoRepeatEnd::AutoDisabled);
   m_autoRespondPeriodState.setEnableTx(false);
@@ -613,7 +640,7 @@ void MainWindow::reset_transmit_controls_after_stop ()
   m_bCallingCQ = false;
   m_bAutoReply = false;         // ready for next
   m_maxPoints=-1;
-  if (ui->DX_Call_Button->isChecked()) ui->DX_Call_Button->click ();
+  if (!keepWaitAndCall && ui->DX_Call_Button->isChecked()) ui->DX_Call_Button->click ();
   invalidateWaitRetries ();
   tuneATU_Timer.stop ();        // stop tune watchdog when stopping Tune manually
   no_wait_and_call = false;
@@ -643,7 +670,9 @@ void MainWindow::requestTxStop (TxEvidence::TxStopReason reason)
 {
   if (reason == TxEvidence::TxStopReason::UserHalt)
     endQsoRepeat (QsoRepeatEnd::OperatorStop);
-  else endQsoRepeat (QsoRepeatEnd::Fault);
+  else if (reason == TxEvidence::TxStopReason::Error)
+    endQsoRepeat (QsoRepeatEnd::Fault);
+  else endQsoRepeat (QsoRepeatEnd::AutoDisabled);
   cancelRigTune ();
   setBestSPArmed (false);
   noteTxStopReason (reason);
@@ -662,8 +691,11 @@ void MainWindow::requestTxStop (TxEvidence::TxStopReason reason)
       m_beaconTxController.setAutoEnabled (false);
     }
   if (m_tune) stop_tuning ();
-  if (m_auto) auto_tx_mode (false);
-  reset_transmit_controls_after_stop ();
+  bool const keepWaitAndCall = (reason == TxEvidence::TxStopReason::QrmYield
+                                || reason == TxEvidence::TxStopReason::BandChange)
+    && wait_and_call && ui->DX_Call_Button->isChecked () && m_waitCallTransmissionsRemaining > 0;
+  if (m_auto) installAutoTxEnabled (false, keepWaitAndCall);
+  reset_transmit_controls_after_stop (keepWaitAndCall);
   // Reported PTT may remain high while the delayed PTT-off is already pending.
   if (pending_start || g_iptt == 1 || m_transmitting
       || m_jttyTxLifecycle.active () || !m_jttyTransmitQueue.empty ())
@@ -891,9 +923,8 @@ void MainWindow::setBestSPArmed (bool armed, QString const& feedback)
   else if (!armed && wasArmed) m_bestSP.cancel ();
   QSignalBlocker const blocker {ui->pbBestSP};
   ui->pbBestSP->setChecked (m_bestSP.armed ());
-  QString const style = m_bestSP.armed () && !m_config.button_coloring_disabled ()
-    ? "QPushButton{color:red}" : "";
-  if (ui->pbBestSP->styleSheet () != style) ui->pbBestSP->setStyleSheet (style);
+  Theme::setState (ui->pbBestSP, m_bestSP.armed () && !m_config.button_coloring_disabled ()
+                   ? Theme::State::Armed : Theme::State::Normal);
   if (status.isEmpty ())
     {
       if (armed && !wasArmed) status = tr ("Best S+P armed. Waiting for decode completion.");

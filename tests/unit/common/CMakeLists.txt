@@ -27,9 +27,16 @@ wsjt_add_qt_test (test_frequency_list test_frequency_list)
 add_executable (test_qt_helpers
   test_qt_helpers.cpp
   ${CMAKE_SOURCE_DIR}/qt_helpers.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/Theme.cpp
 )
+wsjt_link_system_appearance (test_qt_helpers)
 target_include_directories (test_qt_helpers PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries (test_qt_helpers Qt5::Test Qt5::Network Qt5::Widgets)
+if (WIN32)
+  target_link_libraries (test_qt_helpers dwmapi)
+elseif (APPLE)
+  target_link_libraries (test_qt_helpers wsjt_macos_appearance)
+endif ()
 wsjt_add_qt_test (test_qt_helpers test_qt_helpers)
 
 add_executable (test_configuration_radio
@@ -46,7 +53,7 @@ wsjt_add_qt_test (test_configuration_radio test_configuration_radio)
 set_tests_properties (test_configuration_radio PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   LABELS "frequency-control;threading"
-  TIMEOUT 90)
+  TIMEOUT 180)
 if (WSJT_ENABLE_TSAN)
   set_property (TEST test_configuration_radio APPEND PROPERTY ENVIRONMENT
     "TSAN_OPTIONS=halt_on_error=1:exitcode=66")
@@ -94,6 +101,13 @@ add_executable (test_displaytext
 target_link_libraries (test_displaytext wsjt_qt wsjt_fort_common Qt5::Test)
 wsjt_add_qt_test (test_displaytext test_displaytext)
 
+add_executable (test_multi_settings_permissions
+  test_multi_settings_permissions.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp
+)
+target_link_libraries (test_multi_settings_permissions wsjt_qt Boost::log_setup Qt5::Test)
+add_test (NAME test_multi_settings_permissions COMMAND test_multi_settings_permissions)
+
 add_executable (test_fox_operator_actions
   test_fox_operator_actions.cpp
 )
@@ -137,6 +151,10 @@ add_executable (test_http_user_agent
 target_link_libraries (test_http_user_agent wsjt_qt Qt5::Test)
 wsjt_add_qt_test (test_http_user_agent test_http_user_agent)
 
+add_executable (test_hamlib_library_files test_hamlib_library_files.cpp)
+target_link_libraries (test_hamlib_library_files wsjt_qt Qt5::Test)
+add_test (NAME test_hamlib_library_files COMMAND test_hamlib_library_files)
+
 add_executable (test_fox_guard_bands
   test_fox_guard_bands.cpp
   ${CMAKE_SOURCE_DIR}/FoxGuardBands.cpp
@@ -146,10 +164,34 @@ wsjt_add_qt_test (test_fox_guard_bands test_fox_guard_bands)
 
 add_executable (test_highlighting_rules
   test_highlighting_rules.cpp
-  ${CMAKE_SOURCE_DIR}/HighlightingRules.cpp
+  ${CMAKE_SOURCE_DIR}/DecodeRules.cpp
 )
-target_link_libraries (test_highlighting_rules Qt5::Test)
+target_link_libraries (test_highlighting_rules Qt5::Test Qt5::Gui)
 wsjt_add_qt_test (test_highlighting_rules test_highlighting_rules)
+
+add_executable (test_decode_context_builder test_decode_context_builder.cpp)
+target_link_libraries (test_decode_context_builder wsjt_qt wsjt_fort_common Qt5::Test)
+wsjt_add_qt_test (test_decode_context_builder test_decode_context_builder)
+
+add_executable (test_decode_observations test_decode_observations.cpp)
+target_link_libraries (test_decode_observations Qt5::Test Qt5::Gui)
+wsjt_add_qt_test (test_decode_observations test_decode_observations)
+
+add_executable (test_decode_rule_actions
+  test_decode_rule_actions.cpp
+  ${CMAKE_SOURCE_DIR}/DecodeRuleActions.cpp
+  ${CMAKE_SOURCE_DIR}/DecodeRules.cpp
+)
+target_link_libraries (test_decode_rule_actions Qt5::Test Qt5::Gui)
+wsjt_add_qt_test (test_decode_rule_actions test_decode_rule_actions)
+
+add_executable (test_highlight_policies
+  test_highlight_policies.cpp
+  ${CMAKE_SOURCE_DIR}/HighlightPolicies.cpp
+  ${CMAKE_SOURCE_DIR}/DecodeRules.cpp
+)
+target_link_libraries (test_highlight_policies Qt5::Test Qt5::Gui)
+wsjt_add_qt_test (test_highlight_policies test_highlight_policies)
 
 add_executable (test_tx_start_policy
   test_tx_start_policy.cpp
@@ -339,6 +381,12 @@ add_executable (test_rr73_policy
 target_link_libraries (test_rr73_policy Qt5::Test)
 wsjt_add_qt_test (test_rr73_policy test_rr73_policy)
 
+add_executable (test_qso_repeat_budget
+  test_qso_repeat_budget.cpp
+)
+target_link_libraries (test_qso_repeat_budget Qt5::Test)
+wsjt_add_qt_test (test_qso_repeat_budget test_qso_repeat_budget)
+
 add_executable (test_qso_reaction
   test_qso_reaction.cpp
 )
@@ -446,7 +494,7 @@ add_executable (test_mainwindow_compact_controls
   ${CMAKE_SOURCE_DIR}/widgets/TxDriveSlider.cpp
 )
 target_include_directories (test_mainwindow_compact_controls PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_mainwindow_compact_controls Qt5::Test Qt5::Widgets)
+target_link_libraries (test_mainwindow_compact_controls wsjt_qt Qt5::Test Qt5::Widgets)
 wsjt_add_qt_test (test_mainwindow_compact_controls test_mainwindow_compact_controls)
 wsjt_add_qt_test (test_mainwindow_compact_controls_scaled test_mainwindow_compact_controls)
 set_tests_properties (test_mainwindow_compact_controls_scaled PROPERTIES

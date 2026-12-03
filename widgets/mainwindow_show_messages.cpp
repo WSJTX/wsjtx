@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "Theme.hpp"
 #include "MessageBox.hpp"
 #include "TxOutputFaultPolicy.hpp"
 #include <QProcess>
@@ -47,17 +48,14 @@ void MainWindow::showStatusWarning(const QString& statusMsg)
   auto * const bar = statusBar ();
   if (m_statusWarningConnection) {
     disconnect (m_statusWarningConnection);
-  } else {
-    m_statusBarStyleBeforeWarning = bar->styleSheet ();
   }
-  bar->setStyleSheet (m_statusBarStyleBeforeWarning
-                      + QStringLiteral ("QStatusBar{background-color: #ff6666; color: #000000;}"));
+  Theme::setState (bar, Theme::State::Error);
   bar->showMessage (statusMsg, 8000);
   // Connected after showMessage, so only a later change restores the style.
   m_statusWarningConnection = connect (bar, &QStatusBar::messageChanged, this, [this, bar] {
     disconnect (m_statusWarningConnection);
     m_statusWarningConnection = {};
-    bar->setStyleSheet (m_statusBarStyleBeforeWarning);
+    Theme::setState (bar, Theme::State::Normal);
   });
 }
 

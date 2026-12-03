@@ -20,6 +20,9 @@ class DecodeHighlightingListView final
 
 public:
   explicit DecodeHighlightingListView (QWidget * parent = nullptr);
+  void setModel (QAbstractItemModel * model) override;
+  void reset () override;
+  void refreshThemeColors ();
 
 private:
   QSize sizeHint () const override;

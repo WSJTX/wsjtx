@@ -27,6 +27,8 @@ namespace
       case TxEvidence::TxStopReason::Watchdog: return "watchdog";
       case TxEvidence::TxStopReason::Error: return "error";
       case TxEvidence::TxStopReason::ModeChange: return "mode-change";
+      case TxEvidence::TxStopReason::QrmYield: return "qrm-yield";
+      case TxEvidence::TxStopReason::BandChange: return "band-change";
       }
     return "unknown";
   }
