@@ -119,6 +119,10 @@ def package(build, appdir, qt_prefix, name):
             "-D", f"CPACK_DEBIAN_PACKAGE_DEPENDS={depend}",
             "-D", "CPACK_DEBIAN_PACKAGE_RECOMMENDS=at-spi2-core, dbus-user-session",
         )
+        # RPM's ELF generator collects requirements only from executable files.
+        for library in libraries.parent.rglob("*.so*"):
+            if is_elf(library):
+                library.chmod(0o755)
         run(
             *common, "-G", "RPM", "-D", f"CPACK_RPM_FILE_NAME={name}.rpm",
             "-D", f"CPACK_RPM_PACKAGE_REQUIRES=ca-certificates{rpm_openssl}",
