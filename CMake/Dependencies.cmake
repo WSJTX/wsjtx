@@ -212,7 +212,7 @@ if (WSJTX_QT_MAJOR STREQUAL "6")
     message (FATAL_ERROR
       "Qt 6 cross-builds require QT_HOST_PATH pointing to matching native Qt 6 tools")
   endif ()
-  find_package (Qt6 6.8 COMPONENTS Widgets SerialPort Multimedia PrintSupport Sql LinguistTools WebSockets Concurrent REQUIRED)
+  find_package (Qt6 6.12 COMPONENTS Widgets SerialPort Multimedia PrintSupport Sql LinguistTools WebSockets Concurrent REQUIRED)
   add_compile_definitions (QT_WARN_DEPRECATED_UP_TO=0x060800)
   if (WIN32 AND Boost_USE_STATIC_LIBS)
     target_link_libraries (Boost::log INTERFACE synchronization)

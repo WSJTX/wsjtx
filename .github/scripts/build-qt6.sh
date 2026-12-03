@@ -3,20 +3,22 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: build-qt6.sh --prefix PATH --work-root PATH [--jobs N] [--deployment-target 12.0]
-                    [--controlled-macos] [--pulse-device-fixes] [--release-security-fixes]
+Usage: build-qt6.sh --prefix PATH --work-root PATH [--jobs N] [--deployment-target 14.4]
+                    [--bundled-jpeg] [--controlled-macos] [--pulse-device-fixes] [--release-security-fixes]
                     [--clean-build-dirs] [--resume-recipe-update REASON]
 
-Builds public Qt 6.8.5 for native Linux, macOS, or MSYS2 UCRT64.
+Builds public Qt 6.12.1 for native Linux, macOS, or MSYS2 UCRT64.
 Sources, configure/build logs and resumable Ninja trees remain in --work-root unless
 --clean-build-dirs removes each module's archive and Ninja build directory after install.
+--bundled-jpeg uses the bundled JPEG library in Qt's image format plugin.
 --release-security-fixes applies the pinned public security backports and stages license files.
---pulse-device-fixes selects the Linux WSJT-X PulseAudio patch.
+--pulse-device-fixes applies the Linux PulseAudio device and sound-effect completion patches.
+Windows SDKs apply the WASAPI sound-effect completion patch.
 USAGE
 }
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-version=6.8.5
+version=6.12.1
 prefix=""
 work_root=""
 jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
@@ -24,12 +26,16 @@ deployment_target=""
 windows=0
 resume_reason=""
 controlled_macos=0
+bundled_jpeg=0
 pulse_device_fixes=0
 clean_build_dirs=0
 release_security_fixes=0
-pulse_patch_sha256=b26e3b6872df720303d0a02f54a66693596519304df99bdeced49c39d2917d9b
-pulse_patch="$script_dir/../patches/qt6/qt6.8.5-pulse-device-fixes.patch"
-apple_yield_patch="$script_dir/../patches/qt6/qt6.8.5-apple-clang-qyield.patch"
+pulse_patch_sha256=34057e431d4bce191c1d4f9decac9ff737034a2473baa9411a08f5b4ed9d3773
+pulse_patch="$script_dir/../patches/qt6/qt6.12.1-pulse-device-fixes.patch"
+pulse_drain_patch_sha256=762040a42dbc880b04f277caf5a59b3ad53433501c7e61b8e6534f3938f38af6
+pulse_drain_patch="$script_dir/../patches/qt6/qt6.12.1-pulse-soundeffect-drain.patch"
+wasapi_drain_patch_sha256=d642ac3a6d63cc217f81e5ba614d3f182fce55f7fac1b2998a14fdb44489adca
+wasapi_drain_patch="$script_dir/../patches/qt6/qt6.12.1-wasapi-soundeffect-drain.patch"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --prefix|--work-root|--jobs|--deployment-target|--resume-recipe-update)
@@ -43,6 +49,7 @@ while [ "$#" -gt 0 ]; do
       esac
       shift 2 ;;
     --help|-h) usage; exit 0 ;;
+    --bundled-jpeg) bundled_jpeg=1; shift ;;
     --controlled-macos) controlled_macos=1; shift ;;
     --pulse-device-fixes) pulse_device_fixes=1; shift ;;
     --clean-build-dirs) clean_build_dirs=1; shift ;;
@@ -58,8 +65,8 @@ platform="$(uname -s)"
 architecture="$(uname -m)"
 case "$platform:$architecture" in
   Darwin:arm64|Darwin:x86_64)
-    if [ "$deployment_target" != 12.0 ]; then
-      echo "macOS Qt 6.8 builds require --deployment-target 12.0" >&2
+    if [ "$deployment_target" != 14.4 ]; then
+      echo "macOS Qt 6.12 builds require --deployment-target 14.4" >&2
       exit 2
     fi
     export MACOSX_DEPLOYMENT_TARGET="$deployment_target"
@@ -94,11 +101,11 @@ if [ "$controlled_macos" = 1 ] && [ "$platform" != Darwin ]; then
   echo "--controlled-macos requires a macOS build host" >&2
   exit 2
 fi
-if [ "$pulse_device_fixes" = 1 ] && { [ "$platform" != Linux ] || [ "$version" != 6.8.5 ]; }; then
-  echo "--pulse-device-fixes requires native Linux and the pinned Qt 6.8.5 source" >&2
+if [ "$pulse_device_fixes" = 1 ] && [ "$platform" != Linux ]; then
+  echo "--pulse-device-fixes requires native Linux and the pinned Qt 6.12.1 source" >&2
   exit 2
 fi
-for command in cmake ninja python3 curl tar; do
+for command in cmake ninja python3 curl tar patch; do
   command -v "$command" >/dev/null
 done
 
@@ -111,11 +118,7 @@ if [[ "$prefix" == "$work_root" || "$prefix" == "$work_root"/* ]]; then
 fi
 controlled_args=()
 if [ "$controlled_macos" = 1 ]; then
-  python3 - "$(cmake --version | awk 'NR == 1 { print $3 }')" <<'PY'
-import sys
-if tuple(map(int, sys.argv[1].split(".")[:2])) < (3, 23):
-    raise SystemExit("Controlled macOS builds require CMake 3.23 or newer for prefix isolation")
-PY
+  bundled_jpeg=1
   for variable in CFLAGS CXXFLAGS LDFLAGS; do
     if [ -n "${!variable:-}" ]; then
       echo "Controlled macOS builds require an unset $variable" >&2
@@ -155,23 +158,6 @@ print(digest.hexdigest())
 PY
 }
 
-if [ "$pulse_device_fixes" = 1 ]; then
-  command -v patch >/dev/null
-  if [ "$(hash_file "$pulse_patch")" != "$pulse_patch_sha256" ]; then
-    echo "WSJT-X Pulse device patch SHA-256 mismatch" >&2
-    exit 1
-  fi
-fi
-apple_yield_patch_sha256=""
-if [ "$platform:$architecture" = Darwin:arm64 ]; then
-  command -v patch >/dev/null
-  apple_yield_patch_sha256="$(hash_file "$apple_yield_patch")"
-fi
-
-if [ "$release_security_fixes" = 1 ]; then
-  command -v patch >/dev/null
-fi
-
 input_file="$work_root/recipe-inputs.new"
 {
   printf 'version=%s\nprefix=%s\nplatform=%s\narchitecture=%s\ndeployment_target=%s\n' \
@@ -186,17 +172,20 @@ input_file="$work_root/recipe-inputs.new"
   if [ -f /etc/os-release ]; then cat /etc/os-release; fi
   if [ "$windows" = 1 ]; then
     printf 'MSYS2_ROOT=%s\n' "$(cygpath -am /)"
+    printf 'wsjtx_soundeffect_drain_sha256=%s\nwsjtx_wasapi_drain_sha256=%s\n' \
+      "$pulse_drain_patch_sha256" "$wasapi_drain_patch_sha256"
     pacman -Q
   fi
   if [ "$controlled_macos" = 1 ]; then
     printf 'controlled_macos=1\nignored_runtime_prefixes=/opt/homebrew;/usr/local\nSDK=%s\n' "$sdk_path"
     xcodebuild -version
   fi
-  if [ "$pulse_device_fixes" = 1 ]; then
-    printf 'wsjtx_pulse_device_fixes=1\nwsjtx_audio_patch_sha256=%s\n' "$pulse_patch_sha256"
+  if [ "$bundled_jpeg" = 1 ]; then
+    printf 'qtbase_libjpeg=qt\n'
   fi
-  if [ -n "$apple_yield_patch_sha256" ]; then
-    printf 'apple_clang_qyield_patch_sha256=%s\n' "$apple_yield_patch_sha256"
+  if [ "$pulse_device_fixes" = 1 ]; then
+    printf 'wsjtx_pulse_device_fixes=1\nwsjtx_audio_patch_sha256=%s\nwsjtx_pulse_drain_sha256=%s\n' \
+      "$pulse_patch_sha256" "$pulse_drain_patch_sha256"
   fi
   if [ "$release_security_fixes" = 1 ]; then
     printf 'security_manifest_sha256=%s\nsecurity_applier_sha256=%s\n' \
@@ -249,13 +238,33 @@ exec > >(tee -a "$work_root/build.log") 2>&1
 mkdir -p "$work_root/archives" "$work_root/sources" "$work_root/build"
 : > "$work_root/built-modules.tsv"
 : > "$work_root/qt6-applied-patches.tsv"
-base_url="https://download.qt.io/archive/qt/6.8/$version/submodules"
+apply_module_patch() {
+  local module="$1" source_dir="$2" module_patch="$3" module_patch_sha256="$4"
+  local patch_stamp="$source_dir/.wsjtx-${module_patch##*/}.sha256"
+  if [ "$(hash_file "$module_patch")" != "$module_patch_sha256" ]; then
+    echo "Qt SDK patch SHA-256 mismatch: ${module_patch##*/}" >&2
+    exit 1
+  fi
+  if [ -f "$patch_stamp" ]; then
+    test "$(cat "$patch_stamp")" = "$module_patch_sha256"
+  else
+    patch --directory "$source_dir" --batch --forward --fuzz=0 -p1 --dry-run --input "$module_patch"
+    patch --directory "$source_dir" --batch --forward --fuzz=0 -p1 --input "$module_patch"
+    printf '%s\n' "$module_patch_sha256" > "$patch_stamp"
+  fi
+  mkdir -p "$work_root/qt6-applied-patches"
+  cp "$module_patch" "$work_root/qt6-applied-patches/${module_patch##*/}"
+  printf '%s\t%s\t.github/patches/qt6/%s\n' \
+    "$module" "$module_patch_sha256" "${module_patch##*/}" >> "$work_root/qt6-applied-patches.tsv"
+}
+
+base_url="https://download.qt.io/archive/qt/${version%.*}/$version/submodules"
 while IFS=$'\t' read -r module checksum; do
   [[ -z "$module" || "$module" == \#* ]] && continue
   if [ "$module" = qtactiveqt ] && [ "$windows" != 1 ]; then
     continue
   fi
-  archive_name="$module-everywhere-opensource-src-$version.tar.xz"
+  archive_name="$module-everywhere-src-$version.tar.xz"
   archive="$work_root/archives/$archive_name"
   if [ ! -f "$archive" ]; then
     curl -L --fail --retry 3 --output "$archive.part" "$base_url/$archive_name"
@@ -273,34 +282,19 @@ while IFS=$'\t' read -r module checksum; do
     rm -f "$archive"
   fi
   if [ ! -d "$source_dir" ]; then
-    source_dir="$work_root/sources/$module-everywhere-opensource-src-$version"
-  fi
-  if [ ! -d "$source_dir" ]; then
     echo "Missing extracted source directory for $module" >&2
     exit 1
   fi
-  module_patch=""
-  if [ "$module" = qtbase ] && [ -n "$apple_yield_patch_sha256" ]; then
-    module_patch="$apple_yield_patch"
-    module_patch_sha256="$apple_yield_patch_sha256"
-    patch_stamp="$work_root/qtbase-apple-clang-qyield.sha256"
-  elif [ "$module" = qtmultimedia ] && [ "$pulse_device_fixes" = 1 ]; then
-    module_patch="$pulse_patch"
-    module_patch_sha256="$pulse_patch_sha256"
-    patch_stamp="$work_root/qtmultimedia-wsjtx-pulse.sha256"
-  fi
-  if [ -n "$module_patch" ]; then
-    if [ -f "$patch_stamp" ]; then
-      test "$(cat "$patch_stamp")" = "$module_patch_sha256"
-    else
-      patch --directory "$source_dir" --batch --forward --fuzz=0 -p1 --dry-run --input "$module_patch"
-      patch --directory "$source_dir" --batch --forward --fuzz=0 -p1 --input "$module_patch"
-      printf '%s\n' "$module_patch_sha256" > "$patch_stamp"
+  if [ "$module" = qtmultimedia ]; then
+    if [ "$pulse_device_fixes" = 1 ]; then
+      apply_module_patch "$module" "$source_dir" "$pulse_patch" "$pulse_patch_sha256"
     fi
-    mkdir -p "$work_root/qt6-applied-patches"
-    cp "$module_patch" "$work_root/qt6-applied-patches/${module_patch##*/}"
-    printf '%s\t%s\t.github/patches/qt6/%s\n' \
-      "$module" "$module_patch_sha256" "${module_patch##*/}" >> "$work_root/qt6-applied-patches.tsv"
+    if [ "$pulse_device_fixes" = 1 ] || [ "$windows" = 1 ]; then
+      apply_module_patch "$module" "$source_dir" "$pulse_drain_patch" "$pulse_drain_patch_sha256"
+    fi
+    if [ "$windows" = 1 ]; then
+      apply_module_patch "$module" "$source_dir" "$wasapi_drain_patch" "$wasapi_drain_patch_sha256"
+    fi
   fi
   if [ "$release_security_fixes" = 1 ]; then
     bash "$script_dir/apply-qt6-security-patches.sh" "$module" "$source_dir" "$work_root" \
@@ -315,9 +309,12 @@ while IFS=$'\t' read -r module checksum; do
         -DFEATURE_sql_mysql=OFF -DFEATURE_sql_psql=OFF
         -DINPUT_libmd4c=qt -DFEATURE_system_textmarkdownreader=OFF
       )
+      if [ "$bundled_jpeg" = 1 ]; then
+        module_args+=(-DINPUT_libjpeg=qt -DFEATURE_system_jpeg=OFF)
+      fi
       if [ "$controlled_macos" = 1 ]; then
         module_args+=(
-          -DFEATURE_system_zlib=OFF -DINPUT_libjpeg=qt -DINPUT_libpng=qt
+          -DFEATURE_system_zlib=OFF -DINPUT_libpng=qt
           -DINPUT_freetype=qt -DINPUT_harfbuzz=qt -DINPUT_pcre=qt
           -DINPUT_doubleconversion=qt -DINPUT_libb2=qt
           -DFEATURE_icu=OFF -DFEATURE_zstd=OFF -DFEATURE_glib=OFF -DFEATURE_libproxy=OFF
@@ -328,7 +325,11 @@ while IFS=$'\t' read -r module checksum; do
       fi
       ;;
     qtmultimedia)
-      module_args+=(-DFEATURE_ffmpeg=OFF -DFEATURE_gstreamer=OFF) ;;
+      module_args+=(-DFEATURE_ffmpeg=OFF -DFEATURE_gstreamer=OFF)
+      if [ "$pulse_device_fixes" = 1 ]; then
+        module_args+=(-DFEATURE_pulseaudio=ON -DFEATURE_pipewire=OFF)
+      fi
+      ;;
     qttools)
       module_args+=(
         -DFEATURE_assistant=OFF -DFEATURE_designer=OFF -DFEATURE_clang=OFF
@@ -394,14 +395,17 @@ fi
     printf 'No additional security patches applied.\n'
   fi
   if [ "$pulse_device_fixes" = 1 ]; then
-    printf 'wsjtx_audio_patch=qt6.8.5-pulse-device-fixes.patch\nwsjtx_audio_patch_sha256=%s\n' "$pulse_patch_sha256"
-    cp "$pulse_patch" "$prefix/qt6.8.5-pulse-device-fixes.patch"
+    printf 'wsjtx_audio_patch=qt6.12.1-pulse-device-fixes.patch\nwsjtx_audio_patch_sha256=%s\n' "$pulse_patch_sha256"
+    printf 'wsjtx_pulse_drain_patch=%s\nwsjtx_pulse_drain_sha256=%s\n' \
+      "${pulse_drain_patch##*/}" "$pulse_drain_patch_sha256"
+    cp "$pulse_patch" "$prefix/qt6.12.1-pulse-device-fixes.patch"
+  elif [ "$windows" = 1 ]; then
+    printf 'wsjtx_soundeffect_drain_patch=%s\nwsjtx_soundeffect_drain_sha256=%s\n' \
+      "${pulse_drain_patch##*/}" "$pulse_drain_patch_sha256"
+    printf 'wsjtx_wasapi_drain_patch=%s\nwsjtx_wasapi_drain_sha256=%s\n' \
+      "${wasapi_drain_patch##*/}" "$wasapi_drain_patch_sha256"
   else
     printf 'wsjtx_audio_patch_sha256=none\n'
-  fi
-  if [ -n "$apple_yield_patch_sha256" ]; then
-    printf 'apple_clang_qyield_patch=qt6.8.5-apple-clang-qyield.patch\napple_clang_qyield_patch_sha256=%s\n' "$apple_yield_patch_sha256"
-    cp "$apple_yield_patch" "$prefix/qt6.8.5-apple-clang-qyield.patch"
   fi
 } > "$prefix/qt6-patches.txt"
 cp "$work_root/qt6-applied-patches.tsv" "$prefix/qt6-applied-patches.tsv"

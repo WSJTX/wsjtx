@@ -1,6 +1,6 @@
 --- a/src/multimedia/pulseaudio/qpulseaudio_contextmanager.cpp
 +++ b/src/multimedia/pulseaudio/qpulseaudio_contextmanager.cpp
-@@ -256,10 +256,6 @@
+@@ -255,10 +255,6 @@
                                  QString::fromUtf8(info->description));
      }
  
@@ -10,8 +10,8 @@
 -
      if (updateDevicesMap(pulseEngine->m_sourceLock, pulseEngine->m_defaultSource,
                           pulseEngine->m_sources, QAudioDevice::Input, *info))
-         emit pulseEngine->audioInputsChanged();
-@@ -313,13 +309,23 @@
+         Q_EMIT pulseEngine->audioInputsChanged();
+@@ -312,13 +308,23 @@
      case PA_SUBSCRIPTION_EVENT_REMOVE:
          switch (facility) {
          case PA_SUBSCRIPTION_EVENT_SINK: {
@@ -23,7 +23,7 @@
 +                removed = pulseEngine->m_sinks.remove(index) > 0;
 +            }
 +            if (removed)
-+                emit pulseEngine->audioOutputsChanged();
++                Q_EMIT pulseEngine->audioOutputsChanged();
              break;
          }
          case PA_SUBSCRIPTION_EVENT_SOURCE: {
@@ -35,29 +35,29 @@
 +                removed = pulseEngine->m_sources.remove(index) > 0;
 +            }
 +            if (removed)
-+                emit pulseEngine->audioInputsChanged();
++                Q_EMIT pulseEngine->audioInputsChanged();
              break;
          }
          default:
 --- a/src/multimedia/pulseaudio/qpulseaudiosource.cpp
 +++ b/src/multimedia/pulseaudio/qpulseaudiosource.cpp
-@@ -151,7 +151,7 @@
+@@ -156,7 +156,7 @@
      };
  
      constexpr pa_stream_flags flags =
 -            pa_stream_flags(PA_STREAM_AUTO_TIMING_UPDATE | PA_STREAM_ADJUST_LATENCY);
 +            pa_stream_flags(PA_STREAM_AUTO_TIMING_UPDATE | PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE);
  
-     std::lock_guard engineLock{ *pulseEngine };
+     std::unique_lock engineLock{ *pulseEngine };
      installCallbacks(streamType);
 --- a/src/multimedia/pulseaudio/qpulseaudiosink.cpp
 +++ b/src/multimedia/pulseaudio/qpulseaudiosink.cpp
-@@ -254,7 +254,7 @@
-     installCallbacks(streamType);
+@@ -232,7 +232,7 @@
+     };
  
      constexpr pa_stream_flags flags =
 -            pa_stream_flags(PA_STREAM_AUTO_TIMING_UPDATE | PA_STREAM_ADJUST_LATENCY);
 +            pa_stream_flags(PA_STREAM_AUTO_TIMING_UPDATE | PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE);
  
      QPulseAudioContextManager *pulseEngine = QPulseAudioContextManager::instance();
-     std::lock_guard engineLock{ *pulseEngine };
+     std::unique_lock engineLock{ *pulseEngine };

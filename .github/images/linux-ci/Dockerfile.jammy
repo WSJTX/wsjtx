@@ -40,6 +40,15 @@ RUN set -eux; \
     /usr/local/share/wsjtx-ci/build-hamlib-linux.sh "$LINUX_HAMLIB_COMMIT" "$LINUX_HAMLIB_PREFIX"; \
     cd /; \
     rm -rf /tmp/wsjtx-hamlib-build
+RUN set -eu; \
+    . /usr/local/share/wsjtx-ci/linux-ci-image-config.sh; \
+    curl --fail --show-error --silent --location --retry 3 \
+      "https://cmake.org/files/v${JAMMY_CMAKE_VERSION%.*}/cmake-${JAMMY_CMAKE_VERSION}-linux-x86_64.tar.gz" \
+      --output /tmp/wsjtx-cmake.tar.gz; \
+    echo "$JAMMY_CMAKE_SHA256  /tmp/wsjtx-cmake.tar.gz" | sha256sum --check --strict; \
+    mkdir -p /opt/wsjtx/cmake; \
+    tar -xzf /tmp/wsjtx-cmake.tar.gz --strip-components=1 -C /opt/wsjtx/cmake; \
+    rm /tmp/wsjtx-cmake.tar.gz
 RUN /usr/local/share/wsjtx-ci/build-qt-linux.sh /opt/wsjtx/qt
 ENV LANG=C.UTF-8 PATH="/opt/wsjtx/qt/bin:${PATH}" CMAKE_PREFIX_PATH=/opt/wsjtx/qt
 
@@ -52,9 +61,9 @@ COPY .github/scripts/build-qt6.sh \
      .github/scripts/qt6-security-patches.tsv \
      /tmp/wsjtx-qt6-recipe/.github/scripts/
 COPY .github/patches/qt6 /tmp/wsjtx-qt6-recipe/.github/patches/qt6
-RUN bash /tmp/wsjtx-qt6-recipe/.github/scripts/build-qt6.sh \
+RUN PATH="/opt/wsjtx/cmake/bin:$PATH" bash /tmp/wsjtx-qt6-recipe/.github/scripts/build-qt6.sh \
       --prefix "$WSJTX_QT6_PREFIX" --work-root /tmp/wsjtx-qt6-build \
-      --release-security-fixes --pulse-device-fixes --clean-build-dirs --jobs "$(nproc)" \
+      --release-security-fixes --pulse-device-fixes --bundled-jpeg --clean-build-dirs --jobs "$(nproc)" \
     && rm -rf /tmp/wsjtx-qt6-recipe /tmp/wsjtx-qt6-build
 
 ARG IMAGE_CREATED
@@ -67,5 +76,5 @@ LABEL org.opencontainers.image.created="${IMAGE_CREATED}" \
       org.opencontainers.image.title="WSJT-X Jammy x64 compatibility image"
 
 RUN /usr/local/bin/write-wsjtx-ci-manifest normal x86_64 "$IMAGE_GENERATION" "$IMAGE_RECIPE_SHA256" \
-    && IMAGE_RECIPE_SHA256="$IMAGE_RECIPE_SHA256" \
+    && WSJTX_BUILD_QT_MAJOR=6 IMAGE_RECIPE_SHA256="$IMAGE_RECIPE_SHA256" \
       /usr/local/share/wsjtx-ci/verify-linux-ci-image.sh normal x86_64 4.7.2

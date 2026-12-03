@@ -26,9 +26,6 @@ class NativeCachePolicyTests(unittest.TestCase):
                          "apply-qt6-security-patches.sh", "qt6-security-patches.tsv",
                          "package-qt6-release-source.py"):
                 shutil.copy2(ROOT / ".github/scripts" / name, scripts / name)
-            patch_path = root / "patches/qt6/qt6.8.5-apple-clang-qyield.patch"
-            patch_path.parent.mkdir(parents=True)
-            shutil.copy2(ROOT / ".github" / patch_path.relative_to(root), patch_path)
             tools = root / "tools"
             tools.mkdir()
             (tools / "xcodebuild").write_text("#!/bin/sh\necho Xcode-16.4\n")
@@ -43,35 +40,31 @@ class NativeCachePolicyTests(unittest.TestCase):
 
             def key(env, arch="arm64", runner="macos-15"):
                 command = ["bash", str(scripts / "macos-qt6-cache-key.sh"), "--arch", arch,
-                           "--runner", runner, "--deployment-target", "12.0"]
+                           "--runner", runner, "--deployment-target", "14.4"]
                 return subprocess.check_output(command, env=env, text=True).strip()
 
             original = key(environment)
-            self.assertTrue(original.startswith("qt6-macos-arm64-macos-15-6.8.5-min12.0-controlled-"))
+            self.assertTrue(original.startswith("qt6-macos-arm64-macos-15-6.12.1-min14.4-controlled-"))
             intel = key(environment, "x86_64", "macos-15-intel")
-            self.assertTrue(intel.startswith("qt6-macos-x86_64-macos-15-intel-6.8.5-min12.0-controlled-"))
+            self.assertTrue(intel.startswith("qt6-macos-x86_64-macos-15-intel-6.12.1-min14.4-controlled-"))
             self.assertEqual(original, key(environment))
             self.assertNotEqual(original, key(dict(environment, TEST_SDK_VERSION="16.0")))
-            with patch_path.open("a") as stream:
-                stream.write("\n# A different Apple Clang patch.\n")
-            patched = key(environment)
-            self.assertNotEqual(original, patched)
-            self.assertEqual(intel, key(environment, "x86_64", "macos-15-intel"))
             with (scripts / "build-qt6.sh").open("a") as stream:
                 stream.write("\n# A different dependency recipe.\n")
-            self.assertNotEqual(patched, key(environment))
+            self.assertNotEqual(original, key(environment))
+            self.assertNotEqual(intel, key(environment, "x86_64", "macos-15-intel"))
 
     def test_controlled_qt6_cache_rejects_other_deployment_tuples(self):
         for arch, runner, target in (("x86_64", "macos-15-intel", "10.13"),
                                      ("arm64", "macos-15", "11.0"),
-                                     ("x86_64", "macos-15", "12.0")):
+                                     ("x86_64", "macos-15", "14.4")):
             with self.subTest(arch=arch, target=target):
                 result = subprocess.run(
                     ["bash", str(ROOT / ".github/scripts/macos-qt6-cache-key.sh"),
                      "--arch", arch, "--runner", runner, "--deployment-target", target],
                     capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)
-                self.assertIn("requires arm64:macos-15:12.0 or x86_64:macos-15-intel:12.0", result.stderr)
+                self.assertIn("requires arm64:macos-15:14.4 or x86_64:macos-15-intel:14.4", result.stderr)
 
     def test_compiler_only_command(self):
         result = subprocess.run(

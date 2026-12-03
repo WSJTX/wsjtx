@@ -165,7 +165,7 @@ namespace Jtty::Encoder
   bool isSpace (char16_t c);
   std::u16string trimmed (std::u16string const& text);
   std::u16string simplified (std::u16string const& text);
-  // Full Unicode 16 uppercase mapping as used by Qt 6.8.
+  // Full Unicode 17 uppercase mapping as used by Qt 6.12.
   std::u16string toUpper (std::u16string const& text);
 
   struct PreparedTransmitText

@@ -13,11 +13,20 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-QT_VERSION = "6.8.5"
+QT_VERSION = "6.12.1"
 MODULES_FILE = Path(".github/scripts/qt6-source-modules.tsv")
 SECURITY_PATCHES_FILE = Path(".github/scripts/qt6-security-patches.tsv")
 PATCH_DIR = Path(".github/patches/qt6")
-SOURCE_URL = f"https://download.qt.io/archive/qt/6.8/{QT_VERSION}/submodules"
+SOUNDEFFECT_DRAIN = (PATCH_DIR / "qt6.12.1-pulse-soundeffect-drain.patch").as_posix()
+PULSE_PATCHES = {
+    (PATCH_DIR / "qt6.12.1-pulse-device-fixes.patch").as_posix(),
+    SOUNDEFFECT_DRAIN,
+}
+WASAPI_PATCHES = {
+    SOUNDEFFECT_DRAIN,
+    (PATCH_DIR / "qt6.12.1-wasapi-soundeffect-drain.patch").as_posix(),
+}
+SOURCE_URL = f"https://download.qt.io/official_releases/qt/6.12/{QT_VERSION}/submodules"
 RECIPES = (
     ".github/scripts/apply-qt6-security-patches.sh",
     ".github/scripts/build-qt6.sh",
@@ -41,8 +50,8 @@ RECIPES = (
 RECEIPTS = ("qt6-source-modules.tsv", "qt6-built-modules.tsv", "qt6-applied-patches.tsv")
 RECIPE_KEYS = {
     "version", "platform", "architecture", "deployment_target", "distro", "time_bits",
-    "recipe_sha256", "modules_sha256", "controlled_macos", "wsjtx_pulse_device_fixes",
-    "release_security_fixes", "security_patches_sha256",
+    "recipe_sha256", "modules_sha256", "controlled_macos", "qtbase_libjpeg",
+    "wsjtx_pulse_device_fixes", "release_security_fixes", "security_patches_sha256",
 }
 
 
@@ -168,6 +177,14 @@ def write_notices(prefix, version, output):
     security_paths = {row[2] for row in expected}
     if [row for row in patches if row[2] in security_paths] != expected:
         raise ValueError("Qt SDK security patches differ from the release patch manifest")
+    if "qtmultimedia" in built:
+        platform = recipe_inputs.get("platform", "")
+        applied = {location for module, _, location in patches if module == "qtmultimedia"}
+        if platform == "Linux" and (missing := PULSE_PATCHES - applied):
+            raise ValueError(f"Linux release SDK is missing PulseAudio patch receipts: {sorted(missing)}")
+        if platform == "Windows" or platform.startswith(("MINGW32_NT-", "MINGW64_NT-")):
+            if missing := WASAPI_PATCHES - applied:
+                raise ValueError(f"Windows release SDK is missing WASAPI patch receipts: {sorted(missing)}")
     available_patches = release_patches()
     for module, checksum, location in patches:
         if module not in built:
@@ -212,7 +229,7 @@ def write_notices(prefix, version, output):
 
 
 def resolve_archive(archives, module, expected, download):
-    name = f"{module}-everywhere-opensource-src-{QT_VERSION}.tar.xz"
+    name = f"{module}-everywhere-src-{QT_VERSION}.tar.xz"
     archive = archives / name
     if download and not archive.exists():
         archives.mkdir(parents=True, exist_ok=True)
@@ -252,11 +269,15 @@ def write_source(version, output, archives, download):
             "Run bash .github/scripts/build-qt6.sh --help for build options.\n"
             "Use --release-security-fixes and the platform options listed in your\n"
             "package's qt6-build-inputs.json. Controlled macOS builds use\n"
-            "--controlled-macos --deployment-target 12.0. Linux desktop builds use\n"
-            "--pulse-device-fixes. Windows builds use an MSYS2 UCRT64 shell with\n"
-            "CMAKE_TOOLCHAIN_FILE=.github/actions/build-windows-deps/qt6-toolchain.cmake.\n"
+            "--controlled-macos --deployment-target 14.4. Linux desktop builds use\n"
+            "--pulse-device-fixes. The portable Jammy x86-64 and Bookworm ARM64 SDKs\n"
+            "also use --bundled-jpeg. The Jammy build uses CMake 3.25.3.\n"
+            "For Windows, open an MSYS2 UCRT64 shell in the unpacked archive root\n"
+            "and export the absolute toolchain file path before configuring Qt:\n"
+            'export CMAKE_TOOLCHAIN_FILE="$(cygpath -am .github/actions/build-windows-deps/qt6-toolchain.cmake)"\n'
             "The Linux ARMHF cross-build uses build-qt6-linux-armhf.sh and the matching\n"
-            "Dockerfile.armhf-cross recipe. Use build inputs for your package's architecture.\n"
+            "Dockerfile.armhf-cross recipe. For a complete Docker build context, run\n"
+            "the matching image recipe from the root of the same-release WSJT-X source tree.\n"
             "Match your package's qt6-build-inputs.json and qt6-applied-patches.tsv.\n"
             "To build WSJT-X against your Qt build, unpack the separate WSJT-X source\n"
             "archive from the same release. Configure CMake with -DWSJTX_QT_MAJOR=6 and\n"

@@ -27,8 +27,8 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         for workflow, gate in ((release, "candidate-ready"), (PUBLIC, "assemble")):
             self.assertIn("needs: [prepare, macos, macos-intel, linux, linux-arm, linux-armhf, windows]", job(workflow, gate))
             for name, arch, runner, target in (
-                ("macos", "arm64", "macos-15", "12.0"),
-                ("macos-intel", "x86_64", "macos-15-intel", "12.0"),
+                ("macos", "arm64", "macos-15", "14.4"),
+                ("macos-intel", "x86_64", "macos-15-intel", "14.4"),
             ):
                 body = job(workflow, name)
                 needs = "needs: [prepare, macos-intel-deps]" if (gate, name) == ("assemble", "macos-intel") else "needs: prepare\n"
@@ -70,7 +70,7 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         for body in (intel, body):
             self.assertIn('arch: "x86_64"', body)
             self.assertIn('runner: "macos-15-intel"', body)
-            self.assertIn('deployment_target: "12.0"', body)
+            self.assertIn('deployment_target: "14.4"', body)
             self.assertIn('qt_major: "6"', body)
             self.assertNotIn("release_channel:", body)
             self.assertNotIn("rc_number:", body)
@@ -81,12 +81,12 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         self.assertIn("runs-on: " + runner, job(build, "build"))
         self.assertIn("RUNNER: " + runner, job(build, "build"))
         self.assertIn("runs-on: " + runner, job(build, "sign_distribution"))
-        self.assertIn("DEPLOYMENT_TARGET: ${{ inputs.deployment_target || (inputs.qt_major == '6' && '12.0' || (inputs.arch == 'x86_64' && '10.13' || '11.0')) }}", build)
+        self.assertIn("DEPLOYMENT_TARGET: ${{ inputs.deployment_target || (inputs.qt_major == '6' && '14.4' || (inputs.arch == 'x86_64' && '10.13' || '11.0')) }}", build)
         self.assertIn("          - x86_64\n", build)
         action = (ROOT / ".github/actions/warm-macos-deps/action.yml").read_text()
         self.assertIn("5:arm64:macos-15:11.0|5:x86_64:macos-15-intel:10.13|"
-                      "6:arm64:macos-15:12.0|6:x86_64:macos-15-intel:12.0)", build)
-        self.assertIn("6:arm64:macos-15:12.0|6:x86_64:macos-15-intel:12.0)", action)
+                      "6:arm64:macos-15:14.4|6:x86_64:macos-15-intel:14.4)", build)
+        self.assertIn("6:arm64:macos-15:14.4|6:x86_64:macos-15-intel:14.4)", action)
         for text in (build, action):
             self.assertIn("if: inputs.arch == 'x86_64'", text)
             self.assertIn(".github/scripts/install-xpack-gfortran-macos.sh", text)
@@ -113,7 +113,7 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
             self.assertIn("if: needs.detect.outputs.macos_x86_64 == 'true'", body)
             self.assertIn("arch: x86_64", body)
             self.assertIn("runner: macos-15-intel", body)
-            self.assertIn('deployment_target: "12.0"', body)
+            self.assertIn('deployment_target: "14.4"', body)
             self.assertIn('qt_major: "6"', body)
         self.assertIn("runs-on: macos-15-intel", deps)
         self.assertIn("save_ccache: true", compiler)

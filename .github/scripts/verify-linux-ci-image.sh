@@ -88,7 +88,7 @@ case "$expected_flavor" in
       require_equal os_id ubuntu "${os_id:-}"
       require_equal os_version 22.04 "${os_version:-}"
       require_equal glibc_version 2.35 "${glibc_version:-}"
-      [[ "${cmake_version:-}" == 3.22.* ]] || { echo "Jammy requires CMake 3.22" >&2; exit 1; }
+      [[ "${cmake_version:-}" == 3.22.* ]] || { echo "Jammy requires system CMake 3.22" >&2; exit 1; }
       require_equal qt_version "$QT5_VERSION" "${qt_version:-}"
       require_equal qt_source_sha256 "$QT5_SOURCE_SHA256" "${qt_source_sha256:-}"
       require_sha256 qt_core_sha256 "${qt_core_sha256:-}"
@@ -115,12 +115,18 @@ case "$expected_flavor" in
         . /etc/os-release
         require_equal os_version 22.04 "$VERSION_ID"
         require_equal glibc_version 2.35 "$(getconf GNU_LIBC_VERSION | awk '{print $2}')"
-        [[ "$(cmake --version | awk 'NR == 1 {print $3}')" == 3.22.* ]]
+        require_equal cmake_version "$cmake_version" "$(cmake --version | awk 'NR == 1 {print $3}')"
       fi
     fi
     if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
+      if [ "$profile" = normal-jammy ]; then
+        require_equal qt6_cmake_version "$JAMMY_CMAKE_VERSION" "${qt6_cmake_version:-}"
+        qt6_cmake_bin="$image_prefix/cmake/bin"
+        require_equal qt6_cmake_version "$qt6_cmake_version" "$("$qt6_cmake_bin/cmake" --version | awk 'NR == 1 {print $3}')"
+        export PATH="$qt6_cmake_bin:$PATH"
+      fi
       qt6_prefix="$image_prefix/qt6"
-      require_equal qt6_version 6.8.5 "${qt6_version:-}"
+      require_equal qt6_version 6.12.1 "${qt6_version:-}"
       require_sha256 qt6_core_sha256 "${qt6_core_sha256:-}"
       require_equal qt6_version "$qt6_version" "$("$qt6_prefix/bin/qtpaths" --qt-version)"
       require_equal qt6_core_sha256 "$qt6_core_sha256" "$(sha256sum "$qt6_prefix/lib/libQt6Core.so.6" | awk '{print $1}')"
@@ -350,6 +356,9 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
     if [ "$expected_flavor" = normal ]; then
       if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
         printf 'qt_prefix=%s\n' "$qt6_prefix"
+        if [ "$profile" = normal-jammy ]; then
+          printf 'qt6_cmake_bin=%s\n' "$qt6_cmake_bin"
+        fi
       elif [ "$profile" = normal-jammy ]; then
         printf 'qt_prefix=%s\n' "$image_prefix/qt"
       fi

@@ -8,18 +8,15 @@ host=/opt/wsjtx/qt6-host
 prefix=/opt/wsjtx/qt6
 target="$ARMHF_SYSROOT$prefix"
 work=/tmp/wsjtx-armhf-qt6-build
-jobs="$(nproc)"
+jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}"
 bash "$recipe/build-qt6.sh" --prefix "$host" --work-root "$work" \
   --release-security-fixes --pulse-device-fixes --clean-build-dirs --jobs "$jobs"
 rm -rf "$work/build" "$work/archives"
 
 while IFS=$'\t' read -r module checksum; do
   [[ -z "$module" || "$module" == \#* ]] && continue
-  version=6.8.5
+  version=6.12.1
   source_dir="$work/sources/$module-everywhere-src-$version"
-  if [ ! -d "$source_dir" ]; then
-    source_dir="$work/sources/$module-everywhere-opensource-src-$version"
-  fi
   options=()
   case "$module" in
     qtbase)
@@ -30,7 +27,7 @@ while IFS=$'\t' read -r module checksum; do
         -DINPUT_libmd4c=qt -DFEATURE_system_textmarkdownreader=OFF
       ) ;;
     qtmultimedia)
-      options+=(-DFEATURE_ffmpeg=OFF -DFEATURE_gstreamer=OFF) ;;
+      options+=(-DFEATURE_ffmpeg=OFF -DFEATURE_gstreamer=OFF -DFEATURE_pulseaudio=ON -DFEATURE_pipewire=OFF) ;;
     qttools)
       options+=(
         -DFEATURE_assistant=OFF -DFEATURE_designer=OFF -DFEATURE_clang=OFF
@@ -56,7 +53,7 @@ done < "$host/qt6-built-modules.tsv"
 cp "$host"/qt6-{source-modules,built-modules,applied-patches}.tsv "$target/"
 cp -a "$host/qt6-applied-patches" "$target/"
 {
-  printf 'version=6.8.5\nplatform=Linux\narchitecture=armhf\ndistro=%s\ntime_bits=%s\n' \
+  printf 'version=6.12.1\nplatform=Linux\narchitecture=armhf\ndistro=%s\ntime_bits=%s\n' \
     "$ARMHF_DISTRO" "$ARMHF_TIME_BITS"
   printf 'staging_prefix=%s\nhost_prefix=%s\n' "$target" "$host"
   printf 'recipe_sha256=%s\n' "$(sha256sum "$recipe/build-qt6-linux-armhf.sh" "$recipe/../cmake/armhf-toolchain.cmake" | sha256sum | awk '{print $1}')"

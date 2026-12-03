@@ -74,6 +74,9 @@ mkdir -p /opt/wsjtx-ci
     printf 'os_id=%s\nos_version=%s\n' "$ID" "$VERSION_ID"
     printf 'glibc_version=%s\n' "$(getconf GNU_LIBC_VERSION | awk '{print $2}')"
     printf 'cmake_version=%s\n' "$(cmake --version | awk 'NR == 1 {print $3}')"
+    if [ -n "${WSJTX_QT6_PREFIX:-}" ]; then
+      printf 'qt6_cmake_version=%s\n' "$("$LINUX_CI_PREFIX/cmake/bin/cmake" --version | awk 'NR == 1 {print $3}')"
+    fi
     printf 'qt_version=%s\n' "$QT5_VERSION"
     printf 'qt_source_sha256=%s\n' "$QT5_SOURCE_SHA256"
     printf 'qt_core_sha256=%s\n' "$(sha256sum /opt/wsjtx/qt/lib/libQt5Core.so.5 | awk '{print $1}')"

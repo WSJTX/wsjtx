@@ -56,7 +56,7 @@ if [ -z "$target" ] || [ -z "$arch" ] || [ -z "$work_dir" ] || [ -z "$prefix" ];
 fi
 
 case "${arch}:${target}" in
-  x86_64:10.13|x86_64:12.0)
+  x86_64:10.13|x86_64:14.4)
     archive_name="xpack-gcc-12.4.0-1-darwin-x64"
     package_name="xpack-gcc-12.4.0-1"
     package_url="https://github.com/xpack-dev-tools/gcc-xpack/releases/download/v12.4.0-1/${archive_name}.tar.gz"

@@ -195,7 +195,7 @@ jobs:
     timeout-minutes: 360
     env:
       RUNNER: ${{ inputs.runner || (inputs.arch == 'x86_64' && 'macos-15-intel' || 'macos-15') }}
-      DEPLOYMENT_TARGET: ${{ inputs.deployment_target || (inputs.qt_major == '6' && '12.0' || (inputs.arch == 'x86_64' && '10.13' || '11.0')) }}
+      DEPLOYMENT_TARGET: ${{ inputs.deployment_target || (inputs.qt_major == '6' && '14.4' || (inputs.arch == 'x86_64' && '10.13' || '11.0')) }}
       QT_MAJOR: ${{ inputs.qt_major }}
       VERSION: ${{ inputs.version }}
       HAMLIB_BRANCH: ${{ inputs.hamlib_branch }}
@@ -215,13 +215,13 @@ jobs:
       - name: Verify macOS build tuple
         run: |
           case "${QT_MAJOR}:${ARCH}:${RUNNER}:${DEPLOYMENT_TARGET}" in
-            5:arm64:macos-15:11.0|5:x86_64:macos-15-intel:10.13|6:arm64:macos-15:12.0|6:x86_64:macos-15-intel:12.0)
+            5:arm64:macos-15:11.0|5:x86_64:macos-15-intel:10.13|6:arm64:macos-15:14.4|6:x86_64:macos-15-intel:14.4)
               echo "Using supported macOS build tuple: ${ARCH} on ${RUNNER} targeting ${DEPLOYMENT_TARGET}"
               ;;
             *)
               echo "::error::Unsupported macOS build tuple: arch=${ARCH}, runner=${RUNNER}, deployment_target=${DEPLOYMENT_TARGET}"
               echo "::error::Qt 5 requires arm64:macos-15:11.0 or x86_64:macos-15-intel:10.13."
-              echo "::error::Qt 6 requires arm64:macos-15:12.0 or x86_64:macos-15-intel:12.0."
+              echo "::error::Qt 6 requires arm64:macos-15:14.4 or x86_64:macos-15-intel:14.4."
               exit 1
               ;;
           esac
@@ -261,9 +261,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: ccache-macos-${{ inputs.arch }}-appleclang-${{ inputs.qt_major == '6' && 'qt6.8.5-' || '' }}${{ github.sha }}${{ steps.ccache-key.outputs.suffix }}
+          key: ccache-macos-${{ inputs.arch }}-appleclang-${{ inputs.qt_major == '6' && 'qt6.12.1-' || '' }}${{ github.sha }}${{ steps.ccache-key.outputs.suffix }}
           restore-keys: |
-            ccache-macos-${{ inputs.arch }}-appleclang-${{ inputs.qt_major == '6' && 'qt6.8.5-' || '' }}
+            ccache-macos-${{ inputs.arch }}-appleclang-${{ inputs.qt_major == '6' && 'qt6.12.1-' || '' }}
 
       - name: Configure ccache
         run: |
@@ -326,7 +326,7 @@ jobs:
       - name: Verify controlled Qt 6 prefix
         if: inputs.qt_major == '6'
         run: |
-          test "$("${GITHUB_WORKSPACE}/qt-prefix/bin/qtpaths" --qt-version)" = 6.8.5
+          test "$("${GITHUB_WORKSPACE}/qt-prefix/bin/qtpaths" --qt-version)" = 6.12.1
           awk '$0 == "controlled_macos=1" { found=1 } END { exit !found }' \
             qt-prefix/qt6-recipe-inputs.txt
           test -s qt-prefix/qt6-controlled-runtime-audit.json
@@ -783,10 +783,18 @@ jobs:
             --homebrew-prefix "${HOMEBREW_PREFIX}"
 
           APP="${{ steps.collect.outputs.stage_dir }}/wsjtx.app"
-          for file in \
-            "${APP}/Contents/PlugIns/platforms/libqcocoa.dylib" \
-            "${APP}/Contents/Resources/qt.conf"
-          do
+          files=(Contents/PlugIns/platforms/libqcocoa.dylib)
+          if [ "$QT_MAJOR" = 6 ]; then
+            files+=(
+              Contents/PlugIns/multimedia/libdarwinmediaplugin.dylib
+              Contents/PlugIns/sqldrivers/libqsqlite.dylib
+              Contents/PlugIns/tls/libqsecuretransportbackend.dylib
+            )
+          else
+            files+=(Contents/Resources/qt.conf)
+          fi
+          for relative_path in "${files[@]}"; do
+            file="$APP/$relative_path"
             if [ ! -f "$file" ]; then
               echo "::error::Expected macOS app deployment file is missing: ${file}"
               exit 1
@@ -812,6 +820,7 @@ jobs:
         if: inputs.qt_major == '6'
         run: |
           APP="${{ steps.collect.outputs.stage_dir }}/wsjtx.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")" = "$DEPLOYMENT_TARGET"
           FRAMEWORK_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' \
             "$APP/Contents/Frameworks/QtCore.framework/Resources/Info.plist")
           EXPECTED_VERSION=$(qt-prefix/bin/qtpaths --qt-version)
@@ -1371,7 +1380,7 @@ jobs:
     timeout-minutes: 10
     env:
       ARCH: ${{ inputs.arch }}
-      DEPLOYMENT_TARGET: ${{ inputs.deployment_target || (inputs.qt_major == '6' && '12.0' || (inputs.arch == 'x86_64' && '10.13' || '11.0')) }}
+      DEPLOYMENT_TARGET: ${{ inputs.deployment_target || (inputs.qt_major == '6' && '14.4' || (inputs.arch == 'x86_64' && '10.13' || '11.0')) }}
       QT_MAJOR: ${{ inputs.qt_major }}
       PKG_NAME: wsjtx-${{ inputs.version }}-${{ inputs.arch }}-macOS.pkg
     steps:

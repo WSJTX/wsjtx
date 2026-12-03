@@ -136,13 +136,16 @@ check_file() {
       ;;
   esac
 
-  minos=$(otool -arch "$arch" -l "$file" 2>/dev/null | awk '
-    /LC_BUILD_VERSION/ { in_build = 1; next }
-    in_build && /minos/ { print $2; exit }
-    /LC_VERSION_MIN_MACOSX/ { in_old = 1; next }
-    in_old && /version/ { print $2; exit }
-  ')
-  if [ -n "$minos" ] && version_gt "$minos" "$target"; then
+  if ! minos=$(otool -arch "$arch" -l "$file" | awk '
+    $1 == "cmd" { command = $2 }
+    command == "LC_BUILD_VERSION" && $1 == "minos" { minimum = $2 }
+    command == "LC_VERSION_MIN_MACOSX" && $1 == "version" { minimum = $2 }
+    END { print minimum }
+  ') || ! [[ "$minos" =~ ^[0-9]+([.][0-9]+){0,2}$ ]]; then
+    echo "::error file=${file}::Could not determine macOS deployment target"
+    return 1
+  fi
+  if version_gt "$minos" "$target"; then
     echo "::error file=${file}::Requires macOS ${minos}, newer than artifact target ${target}"
     fail=1
   fi

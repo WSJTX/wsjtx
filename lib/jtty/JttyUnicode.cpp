@@ -6,9 +6,8 @@
 
 namespace
 {
-  // QString::toUpper's mappings, generated from Qt 6.8's case data (Unicode 16);
-  // test_jtty_transmit_encoder holds them to the Qt the build uses. The code
-  // points from first to last, step apart, map to the code point plus delta.
+  // Unicode 17 single-code-point uppercase mappings used by QString::toUpper.
+  // The code points from first to last, step apart, map to the code point plus delta.
   struct UpperRun
   {
     char32_t first;
@@ -70,11 +69,11 @@ namespace
     {0x2D2D, 0x2D2D, -7264, 1}, {0xA641, 0xA66D, -1, 2}, {0xA681, 0xA69B, -1, 2}, {0xA723, 0xA72F, -1, 2},
     {0xA733, 0xA76F, -1, 2}, {0xA77A, 0xA77C, -1, 2}, {0xA77F, 0xA787, -1, 2}, {0xA78C, 0xA78C, -1, 1},
     {0xA791, 0xA793, -1, 2}, {0xA794, 0xA794, 48, 1}, {0xA797, 0xA7A9, -1, 2}, {0xA7B5, 0xA7C3, -1, 2},
-    {0xA7C8, 0xA7CA, -1, 2}, {0xA7CD, 0xA7CD, -1, 1}, {0xA7D1, 0xA7D1, -1, 1}, {0xA7D7, 0xA7DB, -1, 2},
+    {0xA7C8, 0xA7CA, -1, 2}, {0xA7CD, 0xA7DB, -1, 2},
     {0xA7F6, 0xA7F6, -1, 1}, {0xAB53, 0xAB53, -928, 1}, {0xAB70, 0xABBF, -38864, 1}, {0xFF41, 0xFF5A, -32, 1},
     {0x10428, 0x1044F, -40, 1}, {0x104D8, 0x104FB, -40, 1}, {0x10597, 0x105A1, -39, 1}, {0x105A3, 0x105B1, -39, 1},
     {0x105B3, 0x105B9, -39, 1}, {0x105BB, 0x105BC, -39, 1}, {0x10CC0, 0x10CF2, -64, 1}, {0x10D70, 0x10D85, -32, 1},
-    {0x118C0, 0x118DF, -32, 1}, {0x16E60, 0x16E7F, -32, 1}, {0x1E922, 0x1E943, -34, 1},
+    {0x118C0, 0x118DF, -32, 1}, {0x16E60, 0x16E7F, -32, 1}, {0x16EBB, 0x16ED3, -27, 1}, {0x1E922, 0x1E943, -34, 1},
   };
   constexpr UpperExpansion upperExpansions[] {
     {0xDF, {0x53, 0x53}}, {0x149, {0x2BC, 0x4E}}, {0x1F0, {0x4A, 0x30C}},

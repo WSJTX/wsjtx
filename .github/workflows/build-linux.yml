@@ -16,7 +16,7 @@ on:
         description: "Qt major version (5 or 6)"
         required: false
         type: string
-        default: "5"
+        default: "6"
       arch:
         description: "Linux target architecture: x86_64, aarch64, or armhf"
         required: false
@@ -115,7 +115,7 @@ on:
         options:
           - "5"
           - "6"
-        default: "5"
+        default: "6"
       arch:
         description: "Linux target architecture"
         required: false

@@ -31,9 +31,10 @@ linux_ci_image_inputs() {
     .github/scripts/qt6-security-patches.tsv
     .github/scripts/package-qt6-release-source.py
   )
-  while IFS= read -r path; do
-    qt6_source+=("$path")
-  done < <(printf '%s\n' .github/patches/qt6/*.patch .github/patches/qt6/security/*.patch | LC_ALL=C sort)
+  local path
+  for path in .github/patches/qt6/*.patch .github/patches/qt6/security/*.patch; do
+    if [ -f "$path" ]; then qt6_source+=("$path"); fi
+  done
   case "$profile" in
     normal-noble)
       printf '%s\n' \

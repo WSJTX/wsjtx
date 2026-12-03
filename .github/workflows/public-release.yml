@@ -116,7 +116,7 @@ jobs:
       hamlib_branch: "4.7.2"
       arch: arm64
       runner: macos-15
-      deployment_target: "12.0"
+      deployment_target: "14.4"
       qt_major: "6"
       signing_mode: ${{ needs.prepare.outputs.macos_sign_mode }}
 
@@ -133,7 +133,7 @@ jobs:
         with:
           arch: x86_64
           runner: macos-15-intel
-          deployment_target: "12.0"
+          deployment_target: "14.4"
           qt_major: "6"
           hamlib_branch: "4.7.2"
 
@@ -148,7 +148,7 @@ jobs:
       hamlib_branch: "4.7.2"
       arch: x86_64
       runner: macos-15-intel
-      deployment_target: "12.0"
+      deployment_target: "14.4"
       qt_major: "6"
       signing_mode: ${{ needs.prepare.outputs.macos_sign_mode }}
 

@@ -35,7 +35,7 @@ runs:
       shell: bash
       run: |
         case "${{ inputs.qt_major }}:${{ inputs.arch }}:${{ inputs.runner }}:${{ inputs.deployment_target }}" in
-          5:arm64:macos-15:11.0|5:x86_64:macos-15-intel:10.13|6:arm64:macos-15:12.0|6:x86_64:macos-15-intel:12.0)
+          5:arm64:macos-15:11.0|5:x86_64:macos-15-intel:10.13|6:arm64:macos-15:14.4|6:x86_64:macos-15-intel:14.4)
             echo "Using supported macOS dependency tuple: ${{ inputs.arch }} on ${{ inputs.runner }} targeting ${{ inputs.deployment_target }}"
             ;;
           *)

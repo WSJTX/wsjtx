@@ -109,8 +109,6 @@ def dependency_key_inputs(path):
     for script in [item for item in inputs if item.endswith(".sh")]:
         for names in re.findall(r"for script in ([^;]+); do", (ROOT / script).read_text()):
             inputs.update(f".github/scripts/{name}" for name in names.split())
-    if ".github/scripts/macos-qt6-cache-key.sh" in inputs:
-        inputs.add(".github/patches/qt6/qt6.8.5-apple-clang-qyield.patch")
     return inputs
 
 
@@ -239,6 +237,12 @@ class WarmerTriggerPolicyTests(unittest.TestCase):
                 outputs = select_warmers(path)
                 self.assertTrue(outputs["image_set"] != "none" or any(outputs[t] == "true" for t in targets),
                                 f"{path} starts the warmer but selects nothing")
+
+    def test_source_manifest_refreshes_all_qt6_platforms(self):
+        outputs = select_warmers(".github/scripts/qt6-source-modules.tsv")
+        for target in ("windows", "macos_arm64", "macos_x86_64"):
+            self.assertEqual(outputs[target], "true")
+        self.assertEqual(outputs["image_set"], "normal")
 
     def test_github_glob_semantics(self):
         self.assertTrue(matches(".github/scripts/build-*-macos.sh", ".github/scripts/build-qt-macos.sh"))

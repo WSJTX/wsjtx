@@ -24,9 +24,9 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 case "$arch:$runner:$deployment_target" in
-  arm64:macos-15:12.0|x86_64:macos-15-intel:12.0) ;;
+  arm64:macos-15:14.4|x86_64:macos-15-intel:14.4) ;;
   *)
-    echo "Controlled Qt 6 requires arm64:macos-15:12.0 or x86_64:macos-15-intel:12.0" >&2
+    echo "Controlled Qt 6 requires arm64:macos-15:14.4 or x86_64:macos-15-intel:14.4" >&2
     exit 2
     ;;
 esac
@@ -35,17 +35,13 @@ recipe_hash="$(
     for script in build-qt6.sh qt6-source-modules.tsv macos-qt6-cache-key.sh apply-qt6-security-patches.sh qt6-security-patches.tsv package-qt6-release-source.py; do
       printf '%s  %s\n' "$(macos_qt_sha256_file "$script_dir/$script")" "$script"
     done
-    if [ "$arch" = arm64 ]; then
-      input=qt6.8.5-apple-clang-qyield.patch
-      printf '%s  %s\n' "$(macos_qt_sha256_file "$script_dir/../patches/qt6/$input")" "$input"
-    fi
     printf 'controlled_macos=1\nrelease_security_fixes=1\n'
     xcodebuild -version
     xcrun --sdk macosx --show-sdk-version
     xcrun clang --version
   } | macos_qt_sha256_stream
 )"
-version=6.8.5
+version=6.12.1
 key="qt6-macos-$arch-$runner-$version-min$deployment_target-controlled-epoch1-$recipe_hash"
 printf '%s\n' "$key"
 if [ "$github_output" = 1 ]; then

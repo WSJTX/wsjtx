@@ -50,7 +50,7 @@ RUN set -eux; \
     . /usr/local/share/wsjtx-ci/armhf-ci-image-config.sh; \
     /usr/local/share/wsjtx-ci/write-armhf-ci-manifest.sh \
       runtime armhf "$IMAGE_GENERATION" "$IMAGE_RECIPE_SHA256"; \
-    IMAGE_RECIPE_SHA256="$IMAGE_RECIPE_SHA256" \
+    WSJTX_BUILD_QT_MAJOR=6 IMAGE_RECIPE_SHA256="$IMAGE_RECIPE_SHA256" \
       /usr/local/share/wsjtx-ci/verify-armhf-ci-image.sh \
         runtime armhf "$LINUX_HAMLIB_REF"
 

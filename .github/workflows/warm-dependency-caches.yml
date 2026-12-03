@@ -254,7 +254,7 @@ jobs:
                     macos_arm64=true
                     macos_x86_64=true
                     ;;
-                  .github/actions/warm-macos-deps/*|.github/scripts/build-*-macos.sh|.github/scripts/macos-qt-cache-key.sh|.github/scripts/macos-qt6-cache-key.sh|.github/patches/qt6/qt6.8.5-apple-clang-qyield.patch)
+                  .github/actions/warm-macos-deps/*|.github/scripts/build-*-macos.sh|.github/scripts/macos-qt-cache-key.sh|.github/scripts/macos-qt6-cache-key.sh)
                     macos_arm64=true
                     macos_x86_64=true
                     ;;
@@ -580,7 +580,7 @@ jobs:
         with:
           arch: arm64
           runner: macos-15
-          deployment_target: "12.0"
+          deployment_target: "14.4"
           qt_major: "6"
           hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
 
@@ -598,7 +598,7 @@ jobs:
         with:
           arch: x86_64
           runner: macos-15-intel
-          deployment_target: "12.0"
+          deployment_target: "14.4"
           qt_major: "6"
           hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
 
@@ -614,7 +614,7 @@ jobs:
       hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
       arch: arm64
       runner: macos-15
-      deployment_target: "12.0"
+      deployment_target: "14.4"
       qt_major: "6"
       save_ccache: true
       artifact_retention_days: 1
@@ -631,7 +631,7 @@ jobs:
       hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
       arch: x86_64
       runner: macos-15-intel
-      deployment_target: "12.0"
+      deployment_target: "14.4"
       qt_major: "6"
       save_ccache: true
       artifact_retention_days: 1

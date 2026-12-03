@@ -93,7 +93,7 @@ runs:
         QT_PREFIX: ${{ steps.paths.outputs.qt_prefix }}
       run: |
         set -euo pipefail
-        test "$("$QT_PREFIX/bin/qtpaths" --qt-version)" = 6.8.5
+        test "$("$QT_PREFIX/bin/qtpaths" --qt-version)" = 6.12.1
         cmp .github/scripts/qt6-source-modules.tsv "$QT_PREFIX/qt6-source-modules.tsv"
         cmp <(awk 'NF && $1 !~ /^#/' .github/scripts/qt6-source-modules.tsv) "$QT_PREFIX/qt6-built-modules.tsv"
         cmp .github/scripts/qt6-security-patches.tsv "$QT_PREFIX/qt6-security-patches.tsv"

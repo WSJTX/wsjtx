@@ -11,7 +11,7 @@ inputs:
   qt_major:
     description: "Qt major version (5 or 6)"
     required: false
-    default: "5"
+    default: "6"
   version:
     description: "WSJT-X version string"
     required: true
@@ -123,6 +123,9 @@ runs:
         echo "FC=$FC" >> "$GITHUB_ENV"
         if [ "${{ inputs.runtime_base }}" = jammy-gcc12 ]; then
           echo "LINUX_GLIBC_CEILING=2.35" >> "$GITHUB_ENV"
+          if [ "${{ inputs.qt_major }}" = 6 ]; then
+            echo "${{ steps.image.outputs.qt6_cmake_bin }}" >> "$GITHUB_PATH"
+          fi
         fi
 
     - name: Prepare Qt 6 package notices

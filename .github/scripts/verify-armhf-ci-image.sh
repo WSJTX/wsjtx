@@ -269,9 +269,9 @@ if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
   qt6_prefix="$ARMHF_QT6_PREFIX"
   if [ "$expected_role" = cross-builder ]; then
     qt6_prefix="$ARMHF_SYSROOT$qt6_prefix"
-    require_equal host_qt6_version 6.8.5 "$("$ARMHF_QT6_HOST_PREFIX/bin/qtpaths" --qt-version)"
+    require_equal host_qt6_version 6.12.1 "$("$ARMHF_QT6_HOST_PREFIX/bin/qtpaths" --qt-version)"
   else
-    require_equal runtime_qt6_version 6.8.5 "$("$qt6_prefix/bin/qmake" -query QT_VERSION)"
+    require_equal runtime_qt6_version 6.12.1 "$("$qt6_prefix/bin/qmake" -query QT_VERSION)"
   fi
   require_sha256 qt6_core_sha256 "${qt6_core_sha256:-}"
   require_equal qt6_core_sha256 "$qt6_core_sha256" "$(sha256sum "$qt6_prefix/lib/libQt6Core.so.6" | awk '{print $1}')"

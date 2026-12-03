@@ -28,7 +28,7 @@ class QtReleaseSourceTests(unittest.TestCase):
         fake_repo.start()
         self.addCleanup(fake_repo.stop)
 
-        self.archive_name = f"qtbase-everywhere-opensource-src-{SOURCE.QT_VERSION}.tar.xz"
+        self.archive_name = f"qtbase-everywhere-src-{SOURCE.QT_VERSION}.tar.xz"
         archive = self.write(self.archives / self.archive_name, "pinned module archive\n")
         module_receipt = f"qtbase\t{SOURCE.digest(archive)}\n"
         self.write(self.root / SOURCE.MODULES_FILE, module_receipt)
@@ -84,6 +84,44 @@ class QtReleaseSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "security patches differ"):
             SOURCE.write_notices(self.prefix, self.version, self.notice)
         self.assertFalse(self.notice.exists())
+
+    def test_multimedia_patch_receipt_is_platform_specific(self):
+        archive = self.write(self.archives / f"qtmultimedia-everywhere-src-{SOURCE.QT_VERSION}.tar.xz",
+                             "multimedia source archive\n")
+        for path in (self.root / SOURCE.MODULES_FILE, *(self.prefix / name for name in SOURCE.RECEIPTS[:2])):
+            with path.open("a") as stream:
+                stream.write(f"qtmultimedia\t{SOURCE.digest(archive)}\n")
+        (self.prefix / "qt6-license-files/qtmultimedia/LICENSES").mkdir(parents=True)
+        self.write(self.prefix / "qt6-recipe-inputs.txt", f"version={SOURCE.QT_VERSION}\nplatform=Darwin\n")
+        SOURCE.write_notices(self.prefix, self.version, self.notice)
+        self.assertEqual((self.notice / SOURCE.RECEIPTS[2]).read_text(), self.patch_receipt)
+
+        for platform, backend, names in (
+                ("Linux", "PulseAudio", ("pulse-device-fixes", "pulse-soundeffect-drain")),
+                ("MINGW64_NT-10.0", "WASAPI", ("pulse-soundeffect-drain", "wasapi-soundeffect-drain"))):
+            self.write(self.prefix / "qt6-recipe-inputs.txt", f"version={SOURCE.QT_VERSION}\nplatform={platform}\n")
+            receipts = {}
+            for name in names:
+                path = SOURCE.PATCH_DIR / f"qt{SOURCE.QT_VERSION}-{name}.patch"
+                source = self.write(self.root / path, f"{name} patch contents\n")
+                self.write(self.prefix / "qt6-applied-patches" / path.name, source.read_text())
+                receipts[path.name] = f"qtmultimedia\t{SOURCE.digest(source)}\t{path.as_posix()}\n"
+
+            notice = self.root / platform
+            for omitted in receipts:
+                with self.subTest(platform=platform, omitted=omitted):
+                    partial = "".join(receipt for name, receipt in receipts.items() if name != omitted)
+                    self.write(self.prefix / SOURCE.RECEIPTS[2], self.patch_receipt + partial)
+                    with self.assertRaisesRegex(ValueError, f"missing {backend} patch receipts") as error:
+                        SOURCE.write_notices(self.prefix, self.version, notice)
+                    self.assertIn(omitted, str(error.exception))
+                    self.assertFalse(notice.exists())
+
+            self.write(self.prefix / SOURCE.RECEIPTS[2], self.patch_receipt + "".join(receipts.values()))
+            SOURCE.write_notices(self.prefix, self.version, notice)
+            for name in receipts:
+                self.assertEqual((notice / "patches" / name).read_bytes(),
+                                 (self.root / SOURCE.PATCH_DIR / name).read_bytes())
 
     def test_notice_rejects_unrecorded_patch_bytes(self):
         self.write(self.installed_patch, "different patch bytes\n")

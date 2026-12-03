@@ -4,9 +4,9 @@
 # tarball's THIRD-PARTY.txt. @<platform> rows name code linked statically
 # into every tarball of that platform.
 QtCore	Qt 5 Core, with the third-party code https://doc.qt.io/qt-5/licenses-used-in-qt.html lists	LGPL-3.0, GPL-2.0, or GPL-3.0 or a later version approved by the KDE Free Qt Foundation, at the recipient's choice	https://github.com/qt/qtbase/blob/v5.15.18-lts-lgpl/LICENSE.LGPL3
-Qt6Core.framework	Qt 6 Core, with its bundled third-party code (see https://doc.qt.io/qt-6.8/licenses-used-in-qt.html)	LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only	https://doc.qt.io/qt-6.8/qtcore-index.html#licenses-and-attributions
-Qt6Core.dll	Qt 6 Core, with its bundled third-party code (see https://doc.qt.io/qt-6.8/licenses-used-in-qt.html)	LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only	https://doc.qt.io/qt-6.8/qtcore-index.html#licenses-and-attributions
-libQt6Core.so.*	Qt 6 Core, with its bundled third-party code (see https://doc.qt.io/qt-6.8/licenses-used-in-qt.html)	LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only	https://doc.qt.io/qt-6.8/qtcore-index.html#licenses-and-attributions
+Qt6Core.framework	Qt 6 Core, with its bundled third-party code (see https://doc.qt.io/qt-6.12/licenses-used-in-qt.html)	LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only	https://doc.qt.io/qt-6.12/qtcore-index.html#licenses-and-attributions
+Qt6Core.dll	Qt 6 Core, with its bundled third-party code (see https://doc.qt.io/qt-6.12/licenses-used-in-qt.html)	LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only	https://doc.qt.io/qt-6.12/qtcore-index.html#licenses-and-attributions
+libQt6Core.so.*	Qt 6 Core, with its bundled third-party code (see https://doc.qt.io/qt-6.12/licenses-used-in-qt.html)	LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only	https://doc.qt.io/qt-6.12/qtcore-index.html#licenses-and-attributions
 Qt5Core.dll	Qt 5 Core, with the third-party code https://doc.qt.io/qt-5/licenses-used-in-qt.html lists	LGPL-3.0, GPL-2.0, or GPL-3.0 or a later version approved by the KDE Free Qt Foundation, at the recipient's choice	https://github.com/qt/qtbase/blob/v5.15.18-lts-lgpl/LICENSE.LGPL3
 libQt5Core.so.*	Qt 5 Core, with the third-party code https://doc.qt.io/qt-5/licenses-used-in-qt.html lists	LGPL-3.0, GPL-2.0, or GPL-3.0 or a later version approved by the KDE Free Qt Foundation, at the recipient's choice	https://github.com/qt/qtbase/blob/v5.15.18-lts-lgpl/LICENSE.LGPL3
 libicu*.so.72	ICU 72	Unicode, Inc. License Agreement - Data Files and Software, with third-party terms in the same file	https://github.com/unicode-org/icu/blob/release-72-1/icu4c/LICENSE
