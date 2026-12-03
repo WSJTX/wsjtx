@@ -239,18 +239,20 @@ public:
   }
   Snapshot snapshot (RigFrequency::Path which) const { return slot (which).state; }
 
-  // The rig frequency of the latest request accepted for a path (queued, else
-  // pending, else, when include_established, established), if it differs from
-  // current by more than the resolution. Nothing once the adapter has failed.
-  std::optional<Radio::Frequency> intent (RigFrequency::Path which, Radio::Frequency current,
-                                          bool include_established) const
+  std::optional<Radio::Frequency> latest_target (RigFrequency::Path which, bool include_established) const
   {
     if (failed_) return {};
     auto const& state = slot (which).state;
-    std::optional<Radio::Frequency> target;
-    if (state.queued) target = state.queued->command.target;
-    else if (state.pending) target = state.pending->command.target;
-    else if (include_established && state.established) target = state.established->command.target;
+    if (state.queued) return state.queued->command.target;
+    if (state.pending) return state.pending->command.target;
+    if (include_established && state.established) return state.established->command.target;
+    return {};
+  }
+
+  std::optional<Radio::Frequency> intent (RigFrequency::Path which, Radio::Frequency current,
+                                          bool include_established) const
+  {
+    auto const target = latest_target (which, include_established);
     if (target && RigFrequency::within_resolution (current, *target, resolution_)) return {};
     return target;
   }
