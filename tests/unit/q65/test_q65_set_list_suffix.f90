@@ -1,11 +1,12 @@
 program test_q65_set_list_suffix
 ! The full-AP candidate list must contain the exact codewords of the messages
 ! a station sends.  A standard callsign with a /R or /P suffix is still a
-! standard callsign (Type 1 message, ipa/ipb flag), so the list must hold the
-! suffixed Type 1 messages, not nonstandard <hashed> forms.
+! standard callsign (type 1 for /R, type 2 for /P), so the list must hold the
+! suffixed messages, not nonstandard <hashed> forms.  Any other suffix (/M)
+! makes the call nonstandard.
 
   implicit none
-  external :: genq65,q65_set_list,q65_stdcall
+  external :: genq65,q65_set_list,stdcall_suffix
   integer, parameter :: MAX_NCW=411
   integer :: codewords(63,MAX_NCW)
   integer :: ncw,nfail
@@ -19,12 +20,27 @@ program test_q65_set_list_suffix
   call check_stdcall('K1ABC/P',.true.)
   call check_stdcall('PJ4/K1ABC',.false.)
   call check_stdcall('K1ABC/QRP',.false.)
+  call check_stdcall('K1AB/M',.false.)
+  call check_stdcall('W1AW/M',.false.)
+  call check_stdcall('K1A/MM',.false.)
+  call check_stdcall('K1AB/A',.false.)
   call check_stdcall('/R',.false.)
 
   call check_list('DL3WDG')
   call check_list('DL3WDG/R')
   call check_list('DL3WDG/P')
   call check_list('K1ABC/R')
+  call check_list_compound('K1AB/M')
+  call check_list_nonstandard_mycall('W1AW/M','K1ABC/P')
+  call check_list_nonstandard_mycall('W1AW/M','K1ABC/R')
+  call check_no_constant_rows('K1ABC/P','K1AB/M')
+  call check_no_constant_rows('K1ABC/P','W1AW/M')
+  call check_no_constant_rows('K1ABC/R','W1AW/M')
+  call check_list_size('K1ABC','      ',205)
+  call check_list_size('K1ABC/P','      ',409)
+  call check_list_size('K1ABC','JN6',204)
+  call check_not_in_list('K1ABC','JN6','CQ K1ABC JN6')
+  call check_not_in_list('K1ABC','JN6','K1JT K1ABC JN6')
 
   if(nfail.ne.0) then
      print *, 'Q65 set_list suffix tests FAILED:',nfail
@@ -39,9 +55,9 @@ contains
     logical, intent(in) :: expected
     character(len=12) :: c12
     c12=call0
-    call q65_stdcall(c12,std)
+    call stdcall_suffix(c12,std)
     if(std.neqv.expected) then
-       print *, 'stdcall(',trim(call0),') =',std,' expected ',expected
+       print *, 'stdcall_suffix(',trim(call0),') =',std,' expected ',expected
        nfail=nfail+1
     endif
   end subroutine check_stdcall
@@ -101,12 +117,147 @@ contains
     endif
   end subroutine check_list
 
+  subroutine check_list_compound(dxcall)
+! A call with another suffix is nonstandard: the list holds the compound
+! forms and none of the 207-411 extras.
+    character(len=*), intent(in) :: dxcall
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    character(len=37) :: extra
+    mycall='K1JT'
+    hiscall=dxcall
+    hisgrid='JN68'
+    call q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
+    extra='<K1JT> '//trim(dxcall)
+    call expect_in_list(extra)
+    extra='<K1JT> '//trim(dxcall)//' RRR'
+    call expect_in_list(extra)
+    extra='CQ '//trim(dxcall)
+    call expect_in_list(extra)
+    extra='K1JT <'//trim(dxcall)//'> -10'
+    call expect_in_list(extra)
+    if(ncw.ne.205) then
+       print *, 'ncw =',ncw,' expected 205 for ',trim(dxcall)
+       nfail=nfail+1
+    endif
+  end subroutine check_list_compound
+
+! With a nonstandard MyCall and a standard /P or /R DX call, the type 4 messages
+! <MyCall> DxCall RRR, RR73 and 73 stay in the list; a type 4 message cannot
+! carry a report.
+  subroutine check_list_nonstandard_mycall(my,dxcall)
+    character(len=*), intent(in) :: my,dxcall
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    character(len=37) :: extra
+    mycall=my
+    hiscall=dxcall
+    hisgrid='JN68'
+    call q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
+    extra='<'//trim(my)//'> '//trim(dxcall)//' RRR'
+    call expect_in_list(extra)
+    extra='<'//trim(my)//'> '//trim(dxcall)//' RR73'
+    call expect_in_list(extra)
+    extra='<'//trim(my)//'> '//trim(dxcall)//' 73'
+    call expect_in_list(extra)
+    extra='CQ '//trim(dxcall)
+    call expect_in_list(extra)
+  end subroutine check_list_nonstandard_mycall
+
+! A candidate that cannot be encoded must not be in the list: an unencodable
+! message gives a constant tone sequence, which a nearby carrier would match.
+  subroutine check_no_constant_rows(my,dxcall)
+    character(len=*), intent(in) :: my,dxcall
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    integer :: i,nconst
+    mycall=my
+    hiscall=dxcall
+    hisgrid='JN68'
+    call q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
+    nconst=0
+    do i=1,ncw
+       if(all(codewords(:,i).eq.codewords(1,i))) nconst=nconst+1
+    enddo
+    if(nconst.ne.0 .or. ncw.lt.1) then
+       print *, 'list for ',trim(my),' / ',trim(dxcall),': ncw =',ncw,' constant rows =',nconst
+       nfail=nfail+1
+    endif
+  end subroutine check_no_constant_rows
+
+! A message that is already in the list is not listed again (with no grid the
+! messages for candidates 5 and 6 repeat 207 and 1, and a twin row ties the
+! sync score), and a message that falls back to free text is not listed (with
+! an incomplete grid the CQ and the grid message do).
+  subroutine check_list_size(dxcall,grid,expected_ncw)
+    character(len=*), intent(in) :: dxcall,grid
+    integer, intent(in) :: expected_ncw
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    integer :: i,j,ndup
+    mycall='K1JT'
+    hiscall=dxcall
+    hisgrid=grid
+    call q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
+    ndup=0
+    do i=2,ncw
+       do j=1,i-1
+          if(all(codewords(:,i).eq.codewords(:,j))) then
+             ndup=ndup+1
+             exit
+          endif
+       enddo
+    enddo
+    if(ndup.ne.0 .or. ncw.ne.expected_ncw) then
+       print *, 'list for ',trim(dxcall),' grid "',trim(grid),'": ncw =',ncw,' expected ', &
+            expected_ncw,' repeated rows =',ndup
+       nfail=nfail+1
+    endif
+  end subroutine check_list_size
+
+  subroutine check_not_in_list(dxcall,grid,msg)
+    character(len=*), intent(in) :: dxcall,grid,msg
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    character(len=37) :: m,msgsent
+    integer :: itone(85),ref(63),isync(22),i0,j,k,i,i3,n3
+    data isync/1,9,12,13,15,22,23,26,27,33,35,38,46,50,55,60,62,66,69,74,76,85/
+    mycall='K1JT'
+    hiscall=dxcall
+    hisgrid=grid
+    call q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
+    m=msg
+    call genq65(m,0,msgsent,itone,i3,n3,0)
+    i0=1
+    j=0
+    do k=1,85
+       if(k.eq.isync(i0)) then
+          i0=min(i0+1,22)
+          cycle
+       endif
+       j=j+1
+       ref(j)=itone(k)-1
+    enddo
+    do i=1,ncw
+       if(all(codewords(:,i).eq.ref)) then
+          print *, 'listed although it falls back to free text: ',trim(msg)
+          nfail=nfail+1
+          return
+       endif
+    enddo
+  end subroutine check_not_in_list
+
   subroutine expect_in_list(msg)
     character(len=37), intent(in) :: msg
     character(len=37) :: msgsent
     integer :: itone(85),ref(63),isync(22),i0,j,k,i,i3,n3
     data isync/1,9,12,13,15,22,23,26,27,33,35,38,46,50,55,60,62,66,69,74,76,85/
     call genq65(msg,0,msgsent,itone,i3,n3,0)
+    if(i3.lt.0) then
+       print *, 'cannot be encoded: ',trim(msg)
+       nfail=nfail+1
+       return
+    endif
     i0=1
     j=0
     do k=1,85

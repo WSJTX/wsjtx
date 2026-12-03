@@ -1573,8 +1573,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                           apmask(1:58)=1
                           llrz(1:58)=apmag*apcqsym(1:58)
                           apmask(75:77)=1
-                          llrz(75:76)=apmag*(-1)
-                          llrz(77)=apmag*(+1)
+                          llrz(75:77)=apmag*apcqsym(75:77)
                        else
                           apmask(1:77)=1
                           llrz(1:77)=apmag*apcqsym
@@ -1881,7 +1880,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        apmask(75:77)=1
                        llrz(75:76)=apmag*(-1)
                        llrz(77)=apmag*(+1)
-                    else if(iaptype.eq.31) then ! CQ DxCall Grid(???) //std DX call type1 with or without grid
+                    else if(iaptype.eq.31) then ! CQ DxCall Grid(???) //std DX call, with or without grid
                        if(isubp2.eq.23) then
                           llrz=llrc
                        else if(isubp2.eq.24) then
@@ -1893,8 +1892,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                           apmask(1:58)=1
                           llrz(1:58)=apmag*apcqsym(1:58)
                           apmask(75:77)=1
-                          llrz(75:76)=apmag*(-1)
-                          llrz(77)=apmag*(+1)
+                          llrz(75:77)=apmag*apcqsym(75:77)
                        else
                           apmask(1:77)=1
                           llrz(1:77)=apmag*apcqsym
@@ -2104,8 +2102,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                           apmask(1:58)=1
                           llrz(1:58)=apmag*apcqsym(1:58)
                           apmask(75:77)=1
-                          llrz(75:76)=apmag*(-1)
-                          llrz(77)=apmag*(+1)
+                          llrz(75:77)=apmag*apcqsym(75:77)
                        else
                           apmask(1:77)=1
                           llrz(1:77)=apmag*apcqsym

@@ -8,6 +8,10 @@ subroutine ft8apsetvar(lmycallstd,lhiscallstd,numthreads,knowledge)
   character*77 c77
   character*37 msg,msgchk
   character*12 hiscallt,mycallprev,hiscallprev
+  character*4 hisgrid4prev
+  character*12 mycallsave
+  logical(1) lhoundsave
+  logical firstsave
   integer :: i1,i3,n3,nlenmyc
   logical lnohiscall,unpk77_successvar,first
   logical(1) lhoundprev
@@ -18,13 +22,15 @@ subroutine ft8apsetvar(lmycallstd,lhiscallstd,numthreads,knowledge)
   type(pack77_state), pointer :: codec
   data mycallprev/'QQ2QQ'/
   data hiscallprev/'QQ1QQ'/
+  data hisgrid4prev/'????'/
   data lhoundprev/.false./
   data first/.true./
-  save hiscallprev,mycallprev,lhoundprev,first
+  save hiscallprev,hisgrid4prev,mycallprev,lhoundprev,first
 
   go to 900
 entry reset_ft8apsetvar()
   hiscallprev='QQ1QQ'
+  hisgrid4prev='????'
   mycallprev='QQ2QQ'
   lhoundprev=.false.
   first=.true.
@@ -43,8 +49,10 @@ entry reset_ft8apsetvar()
        record_recent_calls=.false.)
   no_tx_hash_options=pack77_options(record_tx_hashes=.false.)
 
-  if(hiscall.ne.hiscallprev .or. mycall.ne.mycallprev .or. (lhound.neqv.lhoundprev) .or. first) then ! first for lhound triggered
+  if(hiscall.ne.hiscallprev .or. hisgrid4.ne.hisgrid4prev .or. mycall.ne.mycallprev .or. &
+       (lhound.neqv.lhoundprev) .or. first) then ! first for lhound triggered
 
+    mycallsave=mycallprev; lhoundsave=lhoundprev; firstsave=first
     first=.false.; mycallprev=mycall; lhoundprev=lhound
 
 ! shall hash both callsigns for making AP masks with nonstandard callsign message
@@ -57,9 +65,11 @@ entry reset_ft8apsetvar()
       lnohiscall=.true.
     endif
 
-    if(hiscall.ne.hiscallprev) then
+    if(hiscall.ne.hiscallprev .or. hisgrid4.ne.hisgrid4prev) then
       hiscallprev=hiscall
-! Encode a dummy standard message: i3=1, 28 1 28 1 1 15
+      hisgrid4prev=hisgrid4
+! Encode a dummy CQ message: type 1, or type 2 for a /P call (type 4 for a
+! nonstandard DX call)
       if(len_trim(hiscall).gt.2) then
         if(lhiscallstd .and. len_trim(hisgrid4).eq.4) then; msg='CQ '//trim(hiscall)//' '//trim(hisgrid4)
         else; msg='CQ '//trim(hiscall)
@@ -68,9 +78,16 @@ entry reset_ft8apsetvar()
         call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
         call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
 !read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
-        if(lhiscallstd .and. i3.ne.1 .or. .not.lhiscallstd .and. i3.ne.4 .or. (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 1
+        if(lhiscallstd .and. i3.ne.1 .and. i3.ne.2 .or. .not.lhiscallstd .and. i3.ne.4 .or. &
+             (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 1
         read(c77,'(77i1)',err=1) apcqsym(1:77)
         apcqsym=2*apcqsym-1
+! For a /P call nothing below is rebuilt in this call, so the MyCall and hound
+! templates stay due for the next one.
+        if(i3.eq.2) then
+          mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
+          go to 32
+        endif
       endif
 
       if(lhiscallstd .and. .not.lmycallstd) then
@@ -221,7 +238,9 @@ entry reset_ft8apsetvar()
 
   go to 32
 
-1 apcqsym=0; apcqsym(1)=99; apcqsym(30)=99; go to 32
+1 apcqsym=0; apcqsym(1)=99; apcqsym(30)=99
+  mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
+  go to 32
 2 apsymdxstd=0; apsymdxstd(1)=99; apsymdxstd(30)=99; go to 32
 3 apsymdxnsrr73=0; apsymdxnsrr73(1)=99; apsymdxnsrr73(30)=99; go to 32
 4 apsymdxns73=0; apsymdxns73(1)=99; apsymdxns73(30)=99; go to 32

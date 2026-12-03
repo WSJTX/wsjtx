@@ -3,8 +3,8 @@ subroutine q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
   parameter (MAX_NCW=411)
   character*12 mycall,hiscall
   character*6 hisgrid
-  character*37 msg,msgsent
-  logical my_std,his_std
+  character*37 msg,msgsent,mlist(MAX_NCW)
+  logical my_std,his_std,dup
   integer codewords(63,MAX_NCW)
   integer itone(85)
   integer isync(22)
@@ -12,22 +12,23 @@ subroutine q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
 
   ncw=0
   if(hiscall(1:1).eq. ' ') return
-  call q65_stdcall(mycall,my_std)
-  call q65_stdcall(hiscall,his_std)
+  call stdcall_suffix(mycall,my_std)
+  call stdcall_suffix(hiscall,his_std)
   
-  ncw=206
-! A standard call with a /R or /P suffix keeps the candidates the former
-! nonstandard-call path produced: a CQ without a grid (207) and, when MyCall
-! is standard, <MyCall> HisCall with nothing, RRR, RR73 or 73 (208-211) and
+  nlast=206
+! A standard call with a /R or /P suffix adds a CQ without a grid (207),
+! <MyCall> HisCall with nothing, RRR, RR73 or 73 (208-211; only RRR, RR73 and
+! 73 when MyCall is nonstandard) and, when MyCall is standard,
 ! MyCall <HisCall> with a report or R-report (212-411, as 7-206).
   n=len_trim(hiscall)
   if(his_std .and. n.gt.3) then
      if(hiscall(n-1:n).eq.'/R' .or. hiscall(n-1:n).eq.'/P') then
-        ncw=207
-        if(my_std) ncw=MAX_NCW
+        nlast=211
+        if(my_std) nlast=MAX_NCW
      endif
   endif
-  do i=1,ncw
+  do i=1,nlast
+     if(i.eq.208 .and. .not.my_std) cycle
      msg=trim(mycall)//' '//trim(hiscall)
      if(.not.my_std) then
         if(i.eq.1 .or. i.ge.6)  msg='<'//trim(mycall)//'> '//trim(hiscall)
@@ -76,7 +77,18 @@ subroutine q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
            if(msg(j0+1:j0+1).eq.' ') msg(j0+1:j0+1)='+'
         endif
      endif
+! A message already in the list (no grid makes candidates 5 and 6 repeat 207
+! and 1) is not listed again: a twin row ties the sync score at 1.0.
+     dup=.false.
+     do j=1,ncw
+        if(mlist(j).eq.msg) dup=.true.
+     enddo
+     if(dup) cycle
      call genq65(msg,0,msgsent,itone,i3,n3,0)
+! Not a candidate: bad message, or a message that fell back to free text
+     if(i3.lt.0 .or. (i3.eq.0 .and. n3.eq.0) .or. msgsent(1:3).eq.'***') cycle
+     ncw=ncw+1
+     mlist(ncw)=msg
      i0=1
      j=0
      do k=1,85
@@ -85,7 +97,7 @@ subroutine q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
            cycle
         endif
         j=j+1
-        codewords(j,i)=itone(k) - 1
+        codewords(j,ncw)=itone(k) - 1
      enddo
 !     write(71,3001) i,isnr,codewords(1:13,i),trim(msg)
 !3001 format(i3,2x,i3.2,2x,13i3,2x,a)
@@ -93,25 +105,6 @@ subroutine q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
 
   return
 end subroutine q65_set_list
-
-subroutine q65_stdcall(callsign,std)
-
-! Like stdcall, but a trailing /R or /P does not make a standard callsign
-! nonstandard: such a call is still sent as a Type 1 message with the
-! ipa/ipb flag set, so the candidate messages must use the plain form.
-
-  character*12 callsign,c12
-  logical std
-
-  c12=callsign
-  n=len_trim(c12)
-  if(n.gt.3) then
-     if(c12(n-1:n).eq.'/R' .or. c12(n-1:n).eq.'/P') c12(n-1:n)='  '
-  endif
-  call stdcall(c12,std)
-
-  return
-end subroutine q65_stdcall
 
 subroutine stdcall(callsign,std)
 
