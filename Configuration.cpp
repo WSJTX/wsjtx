@@ -2600,7 +2600,18 @@ namespace
 
 bool Configuration::impl::eventFilter (QObject *object, QEvent *event)
 {
-  if (event->type () == QEvent::KeyPress)
+  if (object == ui_->frequencies_tab)
+    {
+      if (event->type () == QEvent::Show || event->type () == QEvent::Hide)
+        {
+          // Qt measures every row when a hidden table resizes columns to their contents.
+          auto const mode = event->type () == QEvent::Show ? QHeaderView::ResizeToContents : QHeaderView::Fixed;
+          auto * table = ui_->frequencies_table_view;
+          table->horizontalHeader ()->setSectionResizeMode (mode);
+          table->verticalHeader ()->setSectionResizeMode (mode);
+        }
+    }
+  else if (event->type () == QEvent::KeyPress)
     {
       auto key_event = static_cast<QKeyEvent *> (event);
       auto const navigation_modifiers = key_event->modifiers ()
@@ -3625,12 +3636,13 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
            this, [this] { refresh_suggestion_notice (); });
   connect (&next_frequencies_, &QAbstractItemModel::modelReset,
            this, [this] { refresh_suggestion_notice (); });
+  ui_->frequencies_tab->installEventFilter (this);
   ui_->frequencies_table_view->setTabKeyNavigation (false);
-  ui_->frequencies_table_view->horizontalHeader ()->setSectionResizeMode (QHeaderView::ResizeToContents);
+  ui_->frequencies_table_view->horizontalHeader ()->setSectionResizeMode (QHeaderView::Fixed);
 
   ui_->frequencies_table_view->horizontalHeader ()->setResizeContentsPrecision (0);
   ui_->frequencies_table_view->horizontalHeader ()->moveSection(8, 3); // swap preferred to be in front of description
-  ui_->frequencies_table_view->verticalHeader ()->setSectionResizeMode (QHeaderView::ResizeToContents);
+  ui_->frequencies_table_view->verticalHeader ()->setSectionResizeMode (QHeaderView::Fixed);
   ui_->frequencies_table_view->verticalHeader ()->setResizeContentsPrecision (0);
   ui_->frequencies_table_view->sortByColumn (FrequencyList_v2_101::frequency_column, Qt::AscendingOrder);
   ui_->frequencies_table_view->setColumnHidden (FrequencyList_v2_101::frequency_mhz_column, true);
