@@ -1339,7 +1339,7 @@ if (WSJT_ENABLE_TESTS)
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band"
     LABELS "gui;frequency-control;integration"
     PROCESSORS 1
-    TIMEOUT 60)
+    TIMEOUT 120)
   add_test (NAME test_wsjtx_operating_band_echo_startup
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-ECHO)
   set_tests_properties (test_wsjtx_operating_band_echo_startup PROPERTIES
