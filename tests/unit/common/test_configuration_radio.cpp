@@ -4088,6 +4088,8 @@ private slots:
 #ifdef Q_OS_WIN
   void recreatedSettingsKeepsHamlibRestartState ()
   {
+    if (!configuration_->hamlib_updates_supported ())
+      QSKIP ("Requires an updatable Hamlib 4 DLL");
     QTemporaryDir installation;
     QVERIFY (installation.isValid ());
     auto const module = GetModuleHandleW (L"libhamlib-4.dll");
