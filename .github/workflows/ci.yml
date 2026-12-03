@@ -157,12 +157,12 @@ jobs:
             RESOLVE_ARMHF=true .github/scripts/resolve-linux-ci-image-tag.py
           fi
 
-  # Two-tier CI to conserve Actions minutes. The default path runs Linux
-  # x86_64 and streaming Hamlib; broader platform coverage is opt-in.
+  # The default path runs Linux x86_64 with stock and streaming Hamlib.
+  # Sanitizer and broader platform coverage are opt-in.
   # The legs key on prepare's scope outputs (select-ci-scope.sh).
   #
-  #   * Default (every push / PR to develop): Linux x86_64 and Hamlib streaming.
-  #     Routine PRs and develop pushes skip runtime-labelled Linux tests;
+  #   * Every push / PR to develop runs `linux` and `hamlib-streaming`.
+  #     Routine PRs and develop pushes skip runtime-labelled tests in `linux`.
   #     nightly-runtime-tests.yml runs them on develop.
   #   * ASan + UBSan: runs on PRs carrying `sanitizers`, and with full-ci.
   #   * TSan: runs only on PRs carrying `thread-sanitizer`.

@@ -58,6 +58,10 @@ jobs:
         run: |
           if [ -n "$REQUESTED_TAG" ]; then
             IMAGE_TAG="$REQUESTED_TAG" .github/scripts/validate-ci-inputs.sh
+            if [[ ! "$REQUESTED_TAG" =~ ^(candidate-[0-9]+-[0-9]+|(validated-)?build-[0-9]{8}-[0-9]+-[0-9]+)$ ]]; then
+              echo "::error::x64 builds require an immutable candidate or build generation"
+              exit 2
+            fi
             echo "image_tag=$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
           else
             .github/scripts/resolve-linux-ci-image-tag.py
@@ -68,13 +72,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:
-      image: ghcr.io/wsjtx/wsjtx-internal/linux-noble:${{ needs.resolve-image.outputs.image_tag }}
+      image: ghcr.io/wsjtx/wsjtx-internal/linux-jammy:${{ needs.resolve-image.outputs.image_tag }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     env:
       # Local preparation pin; publish the dependency before enabling this revision in CI.
-      HAMLIB_STREAM_COMMIT: 847d592f4b75cb29d970d39206898ab8c5795d83
+      HAMLIB_STREAM_COMMIT: 4be229360e6ab1b1090ff44972f6f81308698bdb
       HAMLIB_STREAM_PREFIX: /opt/wsjtx/hamlib-stream
     steps:
       - uses: actions/checkout@v7
@@ -90,6 +94,7 @@ jobs:
       - name: Verify Linux CI image
         id: image
         env:
+          WSJTX_CI_IMAGE_PROFILE: normal-jammy
           WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH: ${{ inputs.allow_stale_image }}
         shell: bash
         run: >-
@@ -147,7 +152,10 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B build-hamlib-streaming \
-            -DCMAKE_PREFIX_PATH="$HAMLIB_STREAM_PREFIX;/opt/wsjtx/pfunit" \
+            -DCMAKE_PREFIX_PATH="$HAMLIB_STREAM_PREFIX;${{ steps.image.outputs.qt_prefix }};${{ steps.image.outputs.boost_prefix }}" \
+            -DBoost_USE_STATIC_LIBS=ON \
+            -DFFTW3_ROOT_DIR="${{ steps.image.outputs.fftw_prefix }}" \
+            -DWSJT_FFTW_VERSION="${{ steps.image.outputs.fftw_version }}" \
             -DHamlib_INCLUDE_DIR="$HAMLIB_STREAM_PREFIX/include" \
             -DHamlib_LIBRARY="$HAMLIB_STREAM_PREFIX/lib/libhamlib.a" \
             -DRIGCTLD_EXE="$HAMLIB_STREAM_PREFIX/bin/rigctld" \
@@ -156,7 +164,6 @@ jobs:
             -DWSJT_SKIP_MANPAGES=ON \
             -DWSJT_ENABLE_TESTS=ON \
             -DWSJT_FORTRAN_LIBRARY_VARIANTS=OPENMP_ONLY \
-            -DPFUNIT_DIR="${{ steps.image.outputs.pfunit_dir }}" \
             -Wno-dev
           python3 .github/scripts/verify-hamlib-streaming.py configuration build-hamlib-streaming
 
