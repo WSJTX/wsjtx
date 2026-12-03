@@ -6577,6 +6577,11 @@ void Configuration::impl::on_test_CAT_push_button_clicked ()
       return;
     }
 
+  if (tx_inhibit_blocks_rig_restart (gather_rig_data (), true))
+    {
+      warn_tx_inhibit_restart_blocked ();
+      return;
+    }
   recovery_manual_replacement_ = recovery_manual_replacement_ || recovery_.active () || recovery_stopped_;
   recovery_qualification_suspended_ = true;
   cancel_recovery ();

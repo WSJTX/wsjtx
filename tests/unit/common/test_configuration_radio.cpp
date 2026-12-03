@@ -3296,6 +3296,43 @@ private slots:
     QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
   }
 
+  void testCatPreservesRecoveringSessionDuringTxInhibit ()
+  {
+    auto& d = dialog ();
+    selectNetworkLogin ();
+    ui ().PTT_DTR_radio_button->setChecked (true);
+    ui ().PTT_port_combo_box->setEditText ("/dev/test-ptt");
+    d.opened_rig_parameters_ = d.gather_rig_data ();
+    d.opened_rig_parameters_.hamlib_audio_tx = true;
+    d.rig_active_ = true;
+    d.recovery_cat_online_ = true;
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.recovery_.begin ();
+    d.recovery_tick ();
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Reconnected);
+    configuration_->pause_recovery (true);
+    d.tx_inhibit_active_ = true;
+    auto const generation = configuration_->frequency_generation ();
+
+    QString warning;
+    QTimer dismiss;
+    connect (&dismiss, &QTimer::timeout, &d, [&] {
+      if (auto message = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
+        {
+          warning = message->text ();
+          message->accept ();
+        }
+    });
+    dismiss.start (0);
+    ui ().test_CAT_push_button->click ();
+    QCOMPARE (warning, Configuration::impl::tr ("Cannot change radio settings while TX inhibit is active"));
+    QVERIFY (d.tx_inhibit_active_);
+    QVERIFY (d.recovery_.active ());
+    QVERIFY (session->isValid ());
+    QCOMPARE (configuration_->frequency_generation (), generation);
+  }
+
   void unchangedSettingsAcceptancePreservesRecovery ()
   {
     auto& d = dialog ();
