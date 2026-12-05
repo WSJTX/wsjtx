@@ -144,6 +144,7 @@ jobs:
           echo "image_pull_seconds=$((SECONDS - started))" > runtime-logs/pull-timing.txt
           docker image inspect "$image" > runtime-logs/container-image.json
           docker run --rm \
+            -e WSJTX_BUILD_QT_MAJOR=6 \
             -v "$PWD/portable-artifacts:/artifacts:ro" \
             -v "$PWD:/source:ro" \
             -v "$PWD/runtime-logs:/logs" \
