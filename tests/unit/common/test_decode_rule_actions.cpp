@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <algorithm>
 
 #include "DecodeRuleActions.hpp"
 
@@ -29,6 +30,66 @@ class TestDecodeRuleActions : public QObject
   }
 
 private Q_SLOTS:
+  void editor_resolves_visibility_color_and_audio_independently ()
+  {
+    auto orange = action ("color", PolicyActionKind::Background, "sender");
+    orange.color_ = QColor {Qt::yellow};
+    auto blue = orange;
+    blue.color_ = QColor {Qt::blue};
+    auto wanted = rule ("wanted", {orange, action ("notify", PolicyActionKind::Notify, "Wanted")});
+    auto weak = rule ("weak", {blue, action ("hide", PolicyActionKind::SuppressVisibility, "band-activity"),
+                               action ("notify", PolicyActionKind::Notify, "DXcall")});
+    auto exception = rule ("exception", {action ("show", PolicyActionKind::AllowVisibility, "band-activity")});
+    DecodeContext context;
+    context.message_ = "CQ K1ABC FN42";
+
+    auto const decisions = [&] (QList<PolicyRule> const& rules) {
+      return editor_rule_effects (evaluate_editor_rules (PolicySet {rules}, context));
+    };
+    auto const hidden = decisions ({wanted, weak, exception});
+    QVERIFY (hidden.hide);
+    QCOMPARE (hidden.sender_background, orange.color_);
+    QCOMPARE (hidden.alert, QString {"Wanted"});
+
+    auto const shown = decisions ({exception, weak, wanted});
+    QVERIFY (!shown.hide);
+    QCOMPARE (shown.sender_background, blue.color_);
+    QCOMPARE (shown.alert, QString {"DXcall"});
+  }
+
+  void editor_sender_negation_cannot_match_the_destination_or_a_missing_sender ()
+  {
+    auto exclude = rule ("except", {action ("hide", PolicyActionKind::SuppressVisibility, "band-activity")});
+    exclude.definition_.mode_ = PatternMode::Structured;
+    Expression call;
+    call.kind_ = Expression::Kind::Predicate;
+    call.condition_.field_ = Field::FullCallsign;
+    call.condition_.operator_ = Operator::EqualsAny;
+    call.condition_.values_ = QStringList {"K1ABC"};
+    exclude.definition_.expression_.kind_ = Expression::Kind::Not;
+    exclude.definition_.expression_.children_ << call;
+    PolicySet policy {{exclude}};
+    QVERIFY (policy.valid ());
+
+    DecodeContext context;
+    CallCandidate destination;
+    destination.full_callsign_ = "W9XYZ";
+    CallCandidate sender;
+    sender.full_callsign_ = "K1ABC";
+    sender.is_target_ = true;
+    context.calls_ = {destination, sender};
+    QVERIFY (!editor_rule_effects (evaluate_editor_rules (policy, context)).hide);
+    context.calls_.removeLast ();
+    auto const missing = evaluate_editor_rules (policy, context);
+    QVERIFY (!editor_rule_effects (missing).hide);
+    QVERIFY (std::any_of (missing.evaluation_.explanations_.cbegin (), missing.evaluation_.explanations_.cend (), [] (auto const& item) {
+      return item.kind_ == Expression::Kind::Not && item.outcome_ == Truth::Unknown;
+    }));
+    sender.full_callsign_ = "K2ABC";
+    context.calls_ << sender;
+    QVERIFY (editor_rule_effects (evaluate_editor_rules (policy, context)).hide);
+  }
+
   void semantic_reasons_are_additive_without_appearance ()
   {
     auto wanted = rule ("needed", {});
@@ -400,6 +461,31 @@ private Q_SLOTS:
     auto plan = PolicySet {{disabled, unmatched}}.evaluate (context_for_message ("CQ K1ABC"));
     QVERIFY (plan.valid ());
     QVERIFY (plan.decisions_.isEmpty ());
+  }
+
+  void editor_effects_resolve_row_and_sender_channels_independently ()
+  {
+    QColor const row_bg {"#224466"};
+    QColor const row_bg_low {"#664422"};
+    QColor const row_fg {"#f5f5f5"};
+    QColor const sender_bg {"#ffd76b"};
+    QColor const sender_fg {"#112233"};
+    auto high = rule ("high", {
+      {"rbg", PolicyActionKind::Background, ActionScope::Decode, "row", row_bg},
+      {"sfg", PolicyActionKind::Foreground, ActionScope::Decode, "sender", sender_fg},
+    }, 10);
+    auto low = rule ("low", {
+      {"rbg2", PolicyActionKind::Background, ActionScope::Decode, "row", row_bg_low},
+      {"rfg", PolicyActionKind::Foreground, ActionScope::Decode, "row", row_fg},
+      {"sbg", PolicyActionKind::Background, ActionScope::Decode, "sender", sender_bg},
+    }, 5);
+    auto const plan = evaluate_editor_rules (PolicySet {{high, low}}, context_for_message ("CQ K1ABC"));
+    QVERIFY (plan.valid ());
+    auto const effects = editor_rule_effects (plan);
+    QCOMPARE (effects.row_background, row_bg);
+    QCOMPARE (effects.row_foreground, row_fg);
+    QCOMPARE (effects.sender_background, sender_bg);
+    QCOMPARE (effects.sender_foreground, sender_fg);
   }
 };
 

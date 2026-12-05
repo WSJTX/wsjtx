@@ -105,6 +105,8 @@ namespace DecodeOutputPlan
     bool resetPounceScores {false};
     QString selectedWord;
     QString reason;
+    QString ruleKey;
+    bool whitelistMatched {false};
   };
 
   struct VisibilityFilterContext
@@ -146,6 +148,7 @@ namespace DecodeOutputPlan
   {
     bool filtered {false};
     QString reason;
+    QString ruleKey;
   };
 
   struct ExperimentalFilterContext

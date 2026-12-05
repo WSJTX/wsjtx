@@ -21,6 +21,7 @@ MessageFilterRules::Evaluation MessageFilterRules::evaluateMSK144Text(
 
   if (SpecOp::NONE == ctx.specOp && ctx.alwaysPass
       && DecodeRules::matches_keywords(context, ctx.filtersForWord2, ctx.passKeywords)) {
+    evaluation.result.alwaysPassed = true;
     return evaluation;
   }
 
@@ -28,16 +29,12 @@ MessageFilterRules::Evaluation MessageFilterRules::evaluateMSK144Text(
 
   if (SpecOp::NONE == ctx.specOp && ctx.blacklisted
       && DecodeRules::matches_keywords(context, ctx.filtersForWord2, ctx.blacklistKeywords)) {
-    if (!ctx.bypass) evaluation.result.filtered = true;
-    if (!(ctx.filtersForWaitAndPounceOnly || ctx.bypass)) {
-      evaluation.result.shouldReturn = true;
-      return evaluation;
-    }
-    if (ctx.pounce && isScoringAutoRespondPolicy (ctx.respondPolicy)) {
-      evaluation.result.resetPoints = true;
-    }
-  } else if (SpecOp::NONE == ctx.specOp && ctx.whitelisted
-             && !DecodeRules::matches_keywords(context, ctx.filtersForWord2, ctx.whitelistKeywords)) {
+    evaluation.result.ruleKey = QStringLiteral ("Blacklisted");
+  } else if (SpecOp::NONE == ctx.specOp && ctx.whitelisted) {
+    evaluation.result.whitelistMatched = DecodeRules::matches_keywords(context, ctx.filtersForWord2, ctx.whitelistKeywords);
+    if (!evaluation.result.whitelistMatched) evaluation.result.ruleKey = QStringLiteral ("Whitelisted");
+  }
+  if (!evaluation.result.ruleKey.isEmpty ()) {
     if (!ctx.bypass) evaluation.result.filtered = true;
     if (!(ctx.filtersForWaitAndPounceOnly || ctx.bypass)) {
       evaluation.result.shouldReturn = true;

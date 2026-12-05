@@ -767,6 +767,7 @@ private slots:
     auto decision = DecodeOutputPlan::decideKeywordFilter(decoded, context);
     QCOMPARE(decision.filtered, matched);
     QCOMPARE(decision.continueProcessing, !matched);
+    QCOMPARE(decision.ruleKey, matched ? QStringLiteral("Blacklisted") : QString {});
 
     context.blacklistEnabled = false;
     context.whitelistEnabled = true;
@@ -774,6 +775,8 @@ private slots:
     decision = DecodeOutputPlan::decideKeywordFilter(decoded, context);
     QCOMPARE(decision.filtered, !matched);
     QCOMPARE(decision.continueProcessing, matched);
+    QCOMPARE(decision.whitelistMatched, matched);
+    QCOMPARE(decision.ruleKey, matched ? QString {} : QStringLiteral("Whitelisted"));
 
     context.alwaysPass = true;
     context.passKeywords = context.blacklistKeywords;
@@ -1002,6 +1005,8 @@ private slots:
       QVERIFY(decision.filtered);
       QCOMPARE(decision.reason, country.contains(territory)
                ? QString {"geography or worked-before filter"} : QString {"ignore-list filter"});
+      QCOMPARE(decision.ruleKey, country.contains(territory)
+               ? QStringLiteral("HideTerritory1") : QStringLiteral("HideIgnored"));
     }
   }
 
@@ -1059,6 +1064,7 @@ private slots:
     context.hideWorkedBefore = true;
     decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
     QVERIFY(decision.filtered);
+    QCOMPARE(decision.ruleKey, QStringLiteral("HideB4"));
     QCOMPARE(lookups, 1);
   }
 

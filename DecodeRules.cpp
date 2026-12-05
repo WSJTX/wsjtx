@@ -922,7 +922,13 @@ namespace DecodeRules
                 auto add = [&] (QString const& text, int start) {
                   if (start >= 0) append_span (&match.spans_, &occupancy, start, text.size ());
                 };
-                auto const sender_start = message_token_start (context.message_, context.legacy_sender_);
+                auto const target = std::find_if (context.calls_.cbegin (), context.calls_.cend (), [&] (CallCandidate const& call) {
+                  return call.is_target_ && call.call_start_ >= 0 && call.call_length_ == context.legacy_sender_.size ()
+                    && call.call_start_ <= context.message_.size () - call.call_length_
+                    && QStringView {context.message_}.mid (call.call_start_, call.call_length_) == context.legacy_sender_;
+                });
+                auto const sender_start = target != context.calls_.cend () ? target->call_start_
+                  : message_token_start (context.message_, context.legacy_sender_);
                 if (legacy.matches_call (context.legacy_sender_)) add (context.legacy_sender_, sender_start);
                 if (context.legacy_exchange_.size () > 3 && compiled.rule_.pattern_.contains (context.legacy_exchange_))
                   add (context.legacy_exchange_, message_token_start (context.message_, context.legacy_exchange_,

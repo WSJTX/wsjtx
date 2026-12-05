@@ -202,6 +202,10 @@ add_executable (test_decode_rule_actions
 target_link_libraries (test_decode_rule_actions ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Gui)
 wsjt_add_qt_test (test_decode_rule_actions test_decode_rule_actions)
 
+add_executable (test_decode_rule_settings test_decode_rule_settings.cpp)
+target_link_libraries (test_decode_rule_settings wsjt_qt ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_decode_rule_settings test_decode_rule_settings)
+
 add_executable (test_highlight_policies
   test_highlight_policies.cpp
   ${CMAKE_SOURCE_DIR}/HighlightPolicies.cpp

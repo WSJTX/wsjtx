@@ -196,6 +196,34 @@ private Q_SLOTS:
     QCOMPARE (resolved.submode_, QString {"FT4"});
   }
 
+  void repeated_callsign_uses_sender_position ()
+  {
+    using namespace DecodeRules;
+    auto const entries = parseLegacyEntries ("K1ABC,", Color::Orange);
+    RuleSet const rules {definitions_for (entries)};
+    struct Example {QString payload; int sender_start;};
+    for (auto const& sample : {Example {"K1ABC K1ABC FN31", 6}, Example {"<K1ABC>  K1ABC FN31", 7},
+                               Example {"K1ABC RR73; W2XX <K1ABC> -10", 17}, Example {"K1ABC K1ABC K1ABC", 6}})
+      {
+        DecodedText const decoded {QString {"123456 -10  0.2 1000 ~  "} + sample.payload};
+        auto const context = build_context (decoded, {});
+        int targets = 0;
+        for (auto const& call : context.calls_)
+          {
+            if (call.is_target_) ++targets;
+            QCOMPARE (call.is_target_, call.call_start_ == sample.sender_start);
+            if (!call.is_target_) QVERIFY (call.grid_.isEmpty ());
+            else QCOMPARE (call.grid_, decoded.fields ().grid);
+          }
+        QCOMPARE (targets, 1);
+        auto const result = rules.evaluate (context);
+        QCOMPARE (result.matches_.size (), 1);
+        auto const& spans = result.matches_.first ().spans_;
+        QCOMPARE (spans.size (), 1);
+        QCOMPARE (spans.first ().start_, sample.sender_start);
+      }
+  }
+
   void grid_belongs_to_sender ()
   {
     DecodedText decoded {"123456 -10  0.2 1000 ~  W1AW K1ABC FN42"};

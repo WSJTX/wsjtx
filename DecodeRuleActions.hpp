@@ -2,9 +2,31 @@
 #define DECODE_RULE_ACTIONS_HPP_
 
 #include "DecodeRules.hpp"
+#include "SpecialOperatingActivity.hpp"
+#include "logbook/AD1CCty.hpp"
 
 namespace DecodeRules
 {
+  struct EditorSample final
+  {
+    struct ExampleFacts
+    {
+      AD1CCty::Record entity;
+      std::optional<bool> worked;
+    };
+
+    QString label;
+    DecodeContext context;
+    QString decoded_line;
+    SpecialOperatingActivity special_activity {SpecialOperatingActivity::NONE};
+    bool averaged {false};
+    QString my_call;
+    std::optional<ExampleFacts> example {};
+    QString displayed_line {};
+    bool have_fspread {false};
+    float fspread {0.0f};
+  };
+
   enum class PolicyActionKind
   {
     AllowVisibility, SuppressVisibility,
@@ -102,6 +124,19 @@ namespace DecodeRules
     RuleSet matcher_;
     QStringList errors_;
   };
+
+  struct EditorRuleEffects final
+  {
+    bool hide {false};
+    QColor row_background;
+    QColor row_foreground;
+    QColor sender_background;
+    QColor sender_foreground;
+    QString alert;
+  };
+
+  ActionPlan evaluate_editor_rules (PolicySet const&, DecodeContext const&, bool explain = true);
+  EditorRuleEffects editor_rule_effects (ActionPlan const&);
 }
 
 #endif

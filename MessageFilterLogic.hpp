@@ -57,9 +57,12 @@ public:
         bool filtered {false};
         bool shouldReturn {false};
         bool resetPoints {false};
+        bool alwaysPassed {false};
+        bool whitelistMatched {false};
+        QString ruleKey;
     };
 
-    static FilterResult evaluateMSK144(const DecodedText& decodedtext, const FilterContext& ctx, LogBook* logbook);
+    static FilterResult evaluateMSK144(const DecodedText& decodedtext, const FilterContext& ctx, LogBook const* logbook);
 };
 
 #endif // MESSAGEFILTERLOGIC_HPP

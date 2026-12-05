@@ -253,4 +253,49 @@ namespace DecodeRules
       }
     return plan;
   }
+
+  ActionPlan evaluate_editor_rules (PolicySet const& policy, DecodeContext const& context, bool explain)
+  {
+    if (context.calls_.isEmpty () || (context.calls_.size () == 1 && context.calls_.front ().is_target_))
+      return policy.evaluate (context, explain);
+
+    auto sender_context = context;
+    sender_context.calls_.clear ();
+    auto const sender = std::find_if (context.calls_.cbegin (), context.calls_.cend (), [] (CallCandidate const& call) {
+      return call.is_target_;
+    });
+    if (sender != context.calls_.cend ()) sender_context.calls_ << *sender;
+    return policy.evaluate (sender_context, explain);
+  }
+
+  EditorRuleEffects editor_rule_effects (ActionPlan const& plan)
+  {
+    EditorRuleEffects effects;
+    if (!plan.valid ()) return effects;
+    for (auto const& decision : plan.decisions_)
+      {
+        auto const& action = decision.action_;
+        if (action.scope_ != ActionScope::Decode) continue;
+        switch (action.kind_)
+          {
+          case PolicyActionKind::SuppressVisibility:
+            if (action.target_ == QStringLiteral ("band-activity")) effects.hide = true;
+            break;
+          case PolicyActionKind::Background:
+            if (action.target_ == QStringLiteral ("row")) effects.row_background = action.color_;
+            else if (action.target_ == QStringLiteral ("sender")) effects.sender_background = action.color_;
+            break;
+          case PolicyActionKind::Foreground:
+            if (action.target_ == QStringLiteral ("row")) effects.row_foreground = action.color_;
+            else if (action.target_ == QStringLiteral ("sender")) effects.sender_foreground = action.color_;
+            break;
+          case PolicyActionKind::Notify:
+            if (effects.alert.isEmpty () && (action.target_ == QStringLiteral ("Wanted") || action.target_ == QStringLiteral ("DXcall")))
+              effects.alert = action.target_;
+            break;
+          default: break;
+          }
+      }
+    return effects;
+  }
 }

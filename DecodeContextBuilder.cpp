@@ -92,11 +92,8 @@ namespace DecodeRules
     for (auto field : {Field::Band, Field::Mode, Field::RFFrequency})
       result.provenance_[field] = {FactSource::OperatingContext, {}};
 
-    auto add_candidate = [&] (QString call, bool is_cq, bool is_target, QString grid = QString {}, int preferred_start = -1) {
-      call = call.trimmed ().remove ('<').remove ('>');
-      if (!Radio::is_callsign (call)) return;
-      auto const start = preferred_start >= 0 ? preferred_start : message_token_start (result.message_, call);
-      if (start < 0) return;
+    auto add_candidate = [&] (QString const& call, int start, bool is_cq, bool is_target, QString const& grid = {}) {
+      if (start < 0 || !Radio::is_callsign (call)) return;
       auto found = std::find_if (result.calls_.begin (), result.calls_.end (), [start] (auto const& candidate) {
           return candidate.call_start_ == start;
         });
@@ -126,8 +123,16 @@ namespace DecodeRules
 
     };
 
-    add_candidate (fields.destination, false, false);
-    add_candidate (fields.sender, fields.cq, true, fields.grid);
+    // The same callsign can occupy multiple roles, including the first recipient in a dual reply.
+    int next_call = 0;
+    auto const locate_call = [&] (QString const& call) {
+      auto const start = message_token_start (result.message_, call, next_call);
+      if (start >= 0) next_call = start + call.size ();
+      return start;
+    };
+    if (!fields.acknowledgedRecipient.isEmpty ()) locate_call (fields.acknowledgedRecipient);
+    add_candidate (fields.destination, locate_call (fields.destination), false, false);
+    add_candidate (fields.sender, locate_call (fields.sender), fields.cq, true, fields.grid);
 
     static QRegularExpression const token_re {QStringLiteral (R"((?<![A-Z0-9/])[A-Z0-9/]{2,}(?![A-Z0-9/]))")};
     auto iterator = token_re.globalMatch (result.message_);
@@ -136,7 +141,7 @@ namespace DecodeRules
         auto const match = iterator.next ();
         auto const token = match.captured ();
         if (Radio::is_callsign (token) && !looks_like_grid_token (token))
-          add_candidate (token, false, false, {}, match.capturedStart ());
+          add_candidate (token, match.capturedStart (), false, false);
       }
     if (geography)
       {
