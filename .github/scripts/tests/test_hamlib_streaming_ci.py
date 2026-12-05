@@ -195,6 +195,15 @@ class StreamingWorkflowCoverage(unittest.TestCase):
         self.assertIn('verify-hamlib-streaming.py" dependency',
                       self.step("Build pinned streaming Hamlib"))
 
+    def test_streaming_configures_with_the_verified_qt6_toolchain(self):
+        self.assertIn('WSJTX_BUILD_QT_MAJOR: "6"', self.workflow)
+        cmake_path = self.step("Select the verified CMake for Qt 6")
+        self.assertIn('steps.image.outputs.qt6_cmake_bin', cmake_path)
+        self.assertIn('echo "$QT6_CMAKE_BIN" >> "$GITHUB_PATH"', cmake_path)
+        configure = self.step("Configure direct Hamlib streaming")
+        self.assertIn('-DWSJTX_QT_MAJOR="$WSJTX_BUILD_QT_MAJOR"', configure)
+        self.assertIn('steps.image.outputs.qt_prefix', configure)
+
 
 if __name__ == "__main__":
     unittest.main()

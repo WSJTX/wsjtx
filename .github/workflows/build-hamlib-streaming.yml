@@ -80,6 +80,7 @@ jobs:
       # Local preparation pin; publish the dependency before enabling this revision in CI.
       HAMLIB_STREAM_COMMIT: f8a546b94ba5f8735b29aea7551a635a7925b0ed
       HAMLIB_STREAM_PREFIX: /opt/wsjtx/hamlib-stream
+      WSJTX_BUILD_QT_MAJOR: "6"
     steps:
       - uses: actions/checkout@v7
 
@@ -100,6 +101,12 @@ jobs:
         run: >-
           .github/scripts/verify-linux-ci-image.sh
           normal x86_64 "${{ inputs.hamlib_branch }}"
+
+      - name: Select the verified CMake for Qt 6
+        env:
+          QT6_CMAKE_BIN: ${{ steps.image.outputs.qt6_cmake_bin }}
+        shell: bash
+        run: echo "$QT6_CMAKE_BIN" >> "$GITHUB_PATH"
 
       - name: Test streaming CI guards
         shell: bash
@@ -152,6 +159,7 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B build-hamlib-streaming \
+            -DWSJTX_QT_MAJOR="$WSJTX_BUILD_QT_MAJOR" \
             -DCMAKE_PREFIX_PATH="$HAMLIB_STREAM_PREFIX;${{ steps.image.outputs.qt_prefix }};${{ steps.image.outputs.boost_prefix }}" \
             -DBoost_USE_STATIC_LIBS=ON \
             -DFFTW3_ROOT_DIR="${{ steps.image.outputs.fftw_prefix }}" \
