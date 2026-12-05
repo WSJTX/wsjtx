@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstring>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -113,13 +114,13 @@ namespace
     rig_stream_caps profiles[2] {};
     std::unique_ptr<RIG, decltype (&rig_cleanup)> rig {rig_init (RIG_MODEL_DUMMY), rig_cleanup};
 
-    TxRigFixture ()
+    explicit TxRigFixture (int nativeRate = 48000, int nativeChannels = 1)
     {
       if (!rig) return;
       profiles[0].type = RIG_STREAM_TYPE_AUDIO_TX;
       profiles[0].formats = RIG_STREAM_FORMAT_PCM_S16;
-      profiles[0].sample_rates[0] = 12000;
-      profiles[0].channels[0] = 2;
+      profiles[0].sample_rates[0] = nativeRate;
+      profiles[0].channels[0] = nativeChannels;
       profiles[0].max_streams = 1;
       caps = *rig->caps;
       caps.stream_caps = profiles;
@@ -909,11 +910,18 @@ private slots:
     QFETCH (int, writeLimit);
     QFETCH (int, writeResult);
     rig_set_debug (RIG_DEBUG_NONE);
-    TxRigFixture fixture;
+    TxRigFixture fixture {12000, 2};
     fixture.writeLimit = size_t (writeLimit);
     fixture.writeResult = writeResult;
     QVERIFY (fixture.rig);
     QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    auto const * caps = rig_stream_caps_at (fixture.rig.get (), 0);
+    QVERIFY (caps);
+    QCOMPARE (caps->type, RIG_STREAM_TYPE_AUDIO_TX);
+    auto const& rates = caps->sample_rates;
+    if (std::find (std::begin (rates), std::end (rates), 48000) == std::end (rates))
+      QSKIP ("The linked Hamlib does not advertise 48 kHz TX rate conversion for the 12 kHz fixture (requires libsamplerate).");
+
     HamlibStreamSession session;
     session.attach (fixture.rig.get ());
     QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
