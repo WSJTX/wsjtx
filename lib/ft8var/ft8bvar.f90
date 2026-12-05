@@ -1363,7 +1363,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
 !  111        CQ     ???                   (3 last i3 bits) type 4 message with nonstandard callsign
 
 ! nhaptypes(nQSOProgress, extra decoding pass)
-!  data nhaptypes(0,1:27)/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0,111,111,111/       ! Tx6 CQ, possible in idle mode if DXCall is empty
+!  data nhaptypes(0,1:27)/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,31,31,31,36,36,36,111,111,111/       ! Tx6 CQ, possible in idle mode if DXCall is empty
 !  data nhaptypes(1,1:27)/21,21,21,22,22,22,0,0,0,0,0,0,0,0,0,31,31,31,0,0,0,36,36,36,0,0,0/ ! Tx1 Grid idle mode or transmitting
 !  data nhaptypes(2,1:27)/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0/             ! Tx2 none
 !  data nhaptypes(3,1:27)/21,21,21,22,22,22,23,23,23,24,24,24,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0/ ! Tx3 RRreport QSO in progress or QSO is finished
@@ -2124,11 +2124,11 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     llrz(74)=apmag*(+1)
                     llrz(75:77)=apmag*(-1)
                  else if(iaptype.eq.31) then ! CQ  DxCall Grid(???)
-                    if(isubp2.eq.20) then
+                    if(isubp2.eq.20 .or. isubp2.eq.23) then
                        llrz=llrc
-                    else if(isubp2.eq.21) then
+                    else if(isubp2.eq.21 .or. isubp2.eq.24) then
                        llrz=llrb
-                    else if(isubp2.eq.22) then
+                    else if(isubp2.eq.22 .or. isubp2.eq.25) then
                        llrz=llra
                     endif
                     if(lhiscallstd) then

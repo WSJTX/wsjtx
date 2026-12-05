@@ -3,7 +3,7 @@ program test_packjt77_hash_state
   use packjt77
   use packjt77_test_helpers
   use ft8_mod1, only : mycall, hiscall, lhound, mybcall, hisbcall, hisgrid4, apcqsym, apsym, aptypebits, &
-       apsymmyns2, apsymmynsrr73, apsymmyns73, apsymmynsrrr, apsymdxstd, apsymdxnsrr73, apsymdxns73, apsymsp, idtone56_valid, idtone56, idtonecqdx_valid, idtonecqdx, &
+       apsymmyns2, apsymmynsrr73, apsymmyns73, apsymmynsrrr, apsymdxstd, apsymdxnsrr73, apsymdxns73, apsymsp, nhaptypes, idtone56_valid, idtone56, idtonecqdx_valid, idtonecqdx, &
        aptypebitsmy, aptypebitsdx
   implicit none
 
@@ -1450,6 +1450,13 @@ contains
     call assert_true('73 template built for the DX call entered in hound mode', &
          i3.eq.4 .and. all(apsymdxns73.eq.2*expected-1))
     lhiscallstd=.true.
+
+! The hound schedule looks for the DX call (types 31 and 36) in the CALLING state too,
+! next to its idle passes (type 1 and type 111).
+    call assert_true('hound CALLING row schedules types 31 and 36', &
+         all(nhaptypes(0,19:21).eq.31) .and. all(nhaptypes(0,22:24).eq.36))
+    call assert_true('hound CALLING row keeps types 1 and 111', &
+         all(nhaptypes(0,16:18).eq.1) .and. all(nhaptypes(0,25:27).eq.111))
 
     hisgrid4='    '
     hiscall='            '
