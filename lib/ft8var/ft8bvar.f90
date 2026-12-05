@@ -2132,7 +2132,8 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        llrz=llra
                     endif
                     if(lhiscallstd) then
-                       if(lnohisgrid) then
+! A Fox with a /P or /R call sends its CQ without a grid
+                       if(lnohisgrid .or. index(hiscall,'/').gt.0) then
                           apmask(1:58)=1
                           llrz(1:58)=apmag*apcqsym(1:58)
                           apmask(75:77)=1
