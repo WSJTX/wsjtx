@@ -1335,6 +1335,10 @@ private:
 
   bool    m_btxok;		//True if OK to transmit
   bool    m_diskData;
+  // m_diskData as it stood when the running wsprd decode was queued. Monitor
+  // clears m_diskData at once, so a replay interrupted part way through would
+  // otherwise finish as though it had been received live.
+  bool    m_wsprDecodeIsReplay;
   bool    m_loopall;
   DecodeOwner m_decodeOwner=DecodeOwner::None;
   bool    m_modeLocked = false;
@@ -1875,7 +1879,7 @@ private:
   void locationChange(QString const& location);
   void replayDecodes ();
   void postDecode (bool is_new, QString const& message);
-  void postWSPRDecode (bool is_new, QStringList message_parts);
+  void postWSPRDecode (bool is_new, QStringList message_parts, bool off_air);
   void enable_DXCC_entity (bool on);
   void switch_mode (Mode);
   bool hasMsk144BaseFrequency () const {return m_msk144basefreq > 0;}
