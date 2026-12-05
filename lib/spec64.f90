@@ -1,5 +1,6 @@
 subroutine spec64(c0,cs,npts,nsps,mode_q65,jpk,s3,LL,NN,plan)
 
+  use q65, only: Q65_GUARD_BINS
   use q65_workspace, only: Q65_MAXFFT
   use iso_c_binding, only: c_int64_t
   integer(c_int64_t), intent(in) :: plan
@@ -32,7 +33,7 @@ subroutine spec64(c0,cs,npts,nsps,mode_q65,jpk,s3,LL,NN,plan)
      if(nz.lt.nfft-1 .and. nz.ge.0) cs(nz+1:)=0.  !Avoid a potential bounds error with Q65-15 EME
      call sfftw_execute(plan)
      do ii=1,LL
-        i=ii-65+mode_q65      !mode_q65 = 1 2 4 8 16 for Q65 A B C D E
+        i=ii-(Q65_GUARD_BINS+1)+mode_q65      !mode_q65 = 1 2 4 8 16 32 for Q65 A-F
         if(i.lt.0) i=i+nsps
         s3(ii,j)=real(cs(i))**2 + aimag(cs(i))**2
      enddo

@@ -5,7 +5,7 @@ inputs:
   windows_api_floor:
     description: "Windows API floor used for Boost and WSJT-X builds"
     required: false
-    default: "0x0601"
+    default: "0x0A00"
   hamlib_branch:
     description: "Hamlib branch to build"
     required: true

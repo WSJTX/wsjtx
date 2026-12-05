@@ -14,6 +14,7 @@
 #include <QTcpSocket>
 #include <QThread>
 
+#include "FrequencyControl.hpp"
 #include "Transceiver/HRDMessage.hpp"
 #include "Transceiver/HRDTransceiver.hpp"
 
@@ -587,17 +588,18 @@ private slots:
     QTest::addColumn<QString> ("original");
     QTest::addColumn<QStringList> ("readback");
     QTest::addColumn<int> ("resolution");
-    QTest::newRow ("ten-hz-truncated") << "10368100000" << QStringList {"10368100050"} << -1;
-    QTest::newRow ("twenty-hz-truncated") << "10368100000" << QStringList {"10368100040"} << -2;
-    QTest::newRow ("hundred-hz-truncated") << "10368100000" << QStringList {"10368100000"} << -2;
-    QTest::newRow ("hundred-hz-rounded") << "10368100000" << QStringList {"10368100100"} << 2;
-    QTest::newRow ("ten-hz-rounded") << "10368100000" << QStringList {"10368100060", "10368100050"} << 1;
-    QTest::newRow ("twenty-hz-rounded") << "10368100000" << QStringList {"10368100060", "10368100060"} << 2;
-    QTest::newRow ("large-negative-delta") << "10368100000" << QStringList {"1"} << 0;
-    QTest::newRow ("large-positive-delta") << "10368100000" << QStringList {"18446744073709551615"} << 0;
-    QTest::newRow ("large-second-delta") << "10368100000" << QStringList {"10368100060", "18446744073709551615"} << 0;
-    QTest::newRow ("probe-would-overflow") << "18446744073709551610" << QStringList {} << 0;
-    QTest::newRow ("zero-is-valid") << "0" << QStringList {} << 0;
+    QTest::addColumn<int> ("stepHz");
+    QTest::newRow ("ten-hz-truncated") << "10368100000" << QStringList {"10368100050"} << -1 << 10;
+    QTest::newRow ("twenty-hz-truncated") << "10368100000" << QStringList {"10368100040"} << -2 << 20;
+    QTest::newRow ("hundred-hz-truncated") << "10368100000" << QStringList {"10368100000"} << -3 << 100;
+    QTest::newRow ("hundred-hz-rounded") << "10368100000" << QStringList {"10368100100"} << 3 << 100;
+    QTest::newRow ("ten-hz-rounded") << "10368100000" << QStringList {"10368100060", "10368100050"} << 1 << 10;
+    QTest::newRow ("twenty-hz-rounded") << "10368100000" << QStringList {"10368100060", "10368100060"} << 2 << 20;
+    QTest::newRow ("large-negative-delta") << "10368100000" << QStringList {"1"} << 0 << 1;
+    QTest::newRow ("large-positive-delta") << "10368100000" << QStringList {"18446744073709551615"} << 0 << 1;
+    QTest::newRow ("large-second-delta") << "10368100000" << QStringList {"10368100060", "18446744073709551615"} << 0 << 1;
+    QTest::newRow ("probe-would-overflow") << "18446744073709551610" << QStringList {} << 0 << 1;
+    QTest::newRow ("zero-is-valid") << "0" << QStringList {} << 0 << 1;
   }
 
   void probesResolutionAndRestoresFrequency ()
@@ -605,11 +607,13 @@ private slots:
     QFETCH (QString, original);
     QFETCH (QStringList, readback);
     QFETCH (int, resolution);
+    QFETCH (int, stepHz);
     HRDFixture fixture {ScriptedHRDServer::Profile::normal};
     fixture.server.set_scalar_replies (QStringList {original} + readback + QStringList {original}, "3");
     QVERIFY (fixture.start ());
     QVERIFY (fixture.failure.isEmpty ());
     QCOMPARE (fixture.resolution, resolution);
+    QCOMPARE (RigFrequency::resolution_hz (fixture.resolution), Radio::Frequency (stepHz));
     auto const commands = fixture.server.commands ();
     auto const writes = commands.filter ("set frequency-hz");
     if (readback.isEmpty ())

@@ -121,7 +121,7 @@ private Q_SLOTS:
       return QString {"{\"skedfreq\":\"%1\",\"rxfreq\":%2,\"dB\":%3,\"callsign\":\"K1ABC\",\"mode\":\"JT65B\","
                       "\"utcdatetime\":\"2026-11-23 14:03:00\",\"spotter\":\"DK3RW\",\"band\":50}"}.arg (sked, audio, db);
     };
-    auto const frequencies = [&row] (QStringList const& rows) {
+    auto const frequencies = [] (QStringList const& rows) {
       QList<HeardByReport> got;
       [&] {QVERIFY (LiveCQSpots::parse (("[" + rows.join (',') + "]").toLatin1 (), got));} ();
       QList<quint64> result;

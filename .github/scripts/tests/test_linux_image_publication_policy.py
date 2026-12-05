@@ -1,4 +1,6 @@
 import fnmatch
+import importlib.util
+import json
 import os
 import pathlib
 import re
@@ -7,6 +9,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import call, patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -387,7 +390,6 @@ git() {
         self.assertIn("    if: always() && !cancelled() && github.ref == 'refs/heads/develop'\n", prune)
         self.assertIn("    continue-on-error: true\n", prune)
         self.assertIn("    permissions:\n      actions: write\n      contents: read\n", prune)
-        self.assertEqual(WARM.count("actions: write"), 1)
         self.assertIn("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}", prune)
         self.assertIn(
             "python3 .github/scripts/prune_linux_ccache.py\n"
@@ -449,6 +451,104 @@ git() {
         self.assertIn("inputs.image_set == 'normal'", warm)
         self.assertIn("image_tag: ${{ needs.metadata.outputs.build_tag }}", warm)
         self.assertNotIn("warm-asan-ubsan-ccache", job("promote"))
+
+    def test_ci_rerun_job_permissions_and_promotion_dependency(self):
+        retry = job("rerun-missing-image-ci")
+        for line in (
+            "needs: promote",
+            "needs.promote.result == 'success'",
+            "github.ref == 'refs/heads/develop'",
+            "inputs.publication_target == 'internal'",
+            "needs.promote.outputs.normal_stable != ''",
+            "PROMOTED_AT: ${{ needs.promote.outputs.promoted_at }}",
+            "PROMOTED_IMAGE: ${{ needs.promote.outputs.normal_stable }}",
+            "permissions:\n      actions: write\n      contents: read\n",
+        ):
+            self.assertIn(line, retry)
+        self.assertEqual(PUBLISH.count("actions: write"), 1)
+        self.assertIn("\npermissions:\n  contents: read\n  packages: write\n", PUBLISH)
+        write_jobs = {name for name, body in self.warmer_jobs().items() if "actions: write" in body}
+        self.assertEqual(write_jobs, {"refresh-linux-images", "refresh-tsan-image", "prune-linux-ccache"})
+
+    def test_ci_rerun_only_retries_first_attempts_blocked_on_the_promoted_image(self):
+        spec = importlib.util.spec_from_file_location(
+            "rerun_missing_image_ci", ROOT / ".github/scripts/rerun-missing-linux-image-ci.py",
+        )
+        recovery = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(recovery)
+        actions = "repos/test/wsjtx/actions"
+        start = "2026-11-22T04:22:34Z"
+        failure = "2026-11-22T04:23:44Z"
+        end = "2026-11-22T06:52:39Z"
+        image = "linux-jammy:stable"
+
+        def run(run_id, **overrides):
+            return {"id": run_id, "head_branch": "develop", "event": "push", "updated_at": failure,
+                    "run_attempt": 1, "status": "completed", "conclusion": "failure", **overrides}
+
+        def prepare(run_id, **overrides):
+            step = {"name": "Resolve Linux CI image generation", "conclusion": "failure",
+                    "completed_at": failure, **overrides}
+            return {"jobs": [{"id": run_id + 100, "name": "prepare", "conclusion": "failure", "steps": [step]}]}
+
+        def resolver_log(missing_image):
+            return (
+                "2026-11-22T04:23:43.5Z ##[group]Run .github/scripts/resolve-linux-ci-image-tag.py\n"
+                "2026-11-22T04:23:43.6Z ##[endgroup]\n"
+                "2026-11-22T04:23:44.2Z RuntimeError: No promoted Linux CI image generation is available: "
+                f"{missing_image} is missing. Bootstrap the GHCR images.\n"
+                "2026-11-22T04:23:44.3Z ##[error]Process completed with exit code 1.\n"
+            )
+
+        nightly = run(3, event="schedule", status="in_progress", conclusion=None)
+        responses = {
+            "runs/99": {"created_at": start},
+            "workflows/ci.yml/runs": [
+                {"workflow_runs": [run(1), run(2, event="pull_request"), run(4, run_attempt=2)]},
+                {"workflow_runs": [run(5), run(6), run(7), run(8), run(9)]},
+            ],
+            "workflows/nightly-runtime-tests.yml/runs": [
+                {"workflow_runs": [nightly, run(10, event="workflow_dispatch")]},
+            ],
+            "runs/1/attempts/1/jobs?per_page=100": prepare(1),
+            "runs/3/attempts/1/jobs?per_page=100": prepare(3),
+            "runs/5/attempts/1/jobs?per_page=100": prepare(5),
+            "runs/6/attempts/1/jobs?per_page=100": prepare(6, name="Validate workflow job timeouts"),
+            "runs/7/attempts/1/jobs?per_page=100": prepare(7, completed_at="2026-11-22T06:52:40Z"),
+            "runs/8/attempts/1/jobs?per_page=100": prepare(8),
+            "runs/9/attempts/1/jobs?per_page=100": prepare(9),
+            "runs/10/attempts/1/jobs?per_page=100": prepare(10),
+            "jobs/101/logs": resolver_log(image),
+            "jobs/103/logs": resolver_log(image),
+            "jobs/105/logs": resolver_log("linux-noble:stable"),
+            "jobs/107/logs": resolver_log(image),
+            "jobs/108/logs": resolver_log(image).replace(
+                "Run .github/scripts/resolve-linux-ci-image-tag.py", "Run python3 -m unittest",
+            ) + resolver_log(image).replace("RuntimeError: No promoted", "OSError: No promoted"),
+            "jobs/109/logs": resolver_log(image),
+            "jobs/110/logs": resolver_log(image),
+            "runs/1": run(1),
+            "runs/7": run(7),
+            "runs/8": run(8),
+            "runs/9": run(9, run_attempt=2),
+            "runs/10": run(10, event="workflow_dispatch"),
+            "runs/3": iter([nightly, run(3, event="schedule")]),
+        }
+
+        def api(path, *args):
+            key = path.removeprefix(actions + "/")
+            if key.endswith("/rerun"):
+                return ""
+            result = responses[key]
+            if key == "runs/3":
+                result = next(result)
+            return result if isinstance(result, str) else json.dumps(result)
+
+        with patch.object(recovery, "api", side_effect=api) as github, patch.object(recovery.time, "sleep") as sleep:
+            recovery.rerun(actions, 99, end, image)
+        posts = [request for request in github.call_args_list if "POST" in request.args]
+        self.assertEqual(posts, [call(f"{actions}/runs/{run_id}/rerun", "--method", "POST") for run_id in (1, 10, 3)])
+        sleep.assert_called_once_with(5)
 
     def test_public_release_publication_is_tag_scoped_and_complete(self):
         validate = job("validate-inputs")
@@ -807,8 +907,29 @@ git() {
                     "failure" if m[1] == failed else "success"), condition)
                 condition = condition.replace("&&", " and ").replace("||", " or ").replace("false", "False")
                 self.assertEqual(bool(eval(condition, {"__builtins__": {}}, {})), failed is None)
-        moves = re.findall(r"--tag ghcr.io/wsjtx/wsjtx-internal/([^ :]+):stable", promote)
-        self.assertEqual(moves[-1], "linux-jammy")
+
+    def test_promotion_reports_the_normal_stable_tag_after_moving_it_last(self):
+        body = textwrap.dedent(job("promote").split("        run: |\n", 1)[1])
+        body = re.sub(r"\$\{\{ needs\.[^}]+ \}\}", "sha256:" + "a" * 64, body)
+        docker = 'docker() { printf "%s\\n" "$*"; }\n'
+        with tempfile.TemporaryDirectory() as directory:
+            for image_set in ("normal", "tsan"):
+                with self.subTest(image_set=image_set):
+                    output = pathlib.Path(directory) / image_set
+                    result = subprocess.check_output(
+                        ["bash", "-e", "-c", docker + body], text=True,
+                        env={**os.environ, "IMAGE_SET": image_set,
+                             "INCLUDE_ARMHF": "true" if image_set == "normal" else "false",
+                             "VALIDATED_TAG": "validated-build-fixture", "GITHUB_OUTPUT": str(output)},
+                    )
+                    moves = re.findall(r"--tag ghcr.io/wsjtx/wsjtx-internal/([^ ]+:stable) ", result)
+                    if image_set == "normal":
+                        self.assertEqual(moves[-1], "linux-jammy:stable")
+                        self.assertIn(f"normal_stable={moves[-1]}\n", output.read_text())
+                        self.assertRegex(output.read_text(), r"promoted_at=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\n")
+                    else:
+                        self.assertEqual(moves, ["linux-tsan-noble:stable"])
+                        self.assertFalse(output.exists())
 
     def test_metadata_loads_only_the_selected_image_cohort(self):
         metadata = job("metadata")

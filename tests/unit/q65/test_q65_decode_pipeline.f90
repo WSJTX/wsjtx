@@ -83,6 +83,7 @@ program test_q65_decode_pipeline
   endif
 
   call check_q65_drift_compensation()
+  call check_q65_dec0_submode_f()
 
   ! The direct decoder loop owns exhaustive submode coverage. MAP65 is a thin
   ! handoff, so exercise both ends of its forwarded submode range.
@@ -151,6 +152,36 @@ contains
     call q65_select(previous_state)
     lclearave=.true.
   end subroutine check_q65_drift_compensation
+
+  subroutine check_q65_dec0_submode_f()
+    use q65, only: q65_dec0,q65_select,q65_work,q65_state, &
+         s1a,iseq,j0,NSTEP,df,ncw,max_drift,mode_q65
+    use q65_test_fixture, only: q65_tones
+    type(q65_state), pointer :: previous_state
+    integer :: k,i,j,dat4(13),idec
+    real :: xdt,f0,snr1,width,snr2
+
+    iwave=0_int16
+    call run_direct_decode(decoder,iwave,5,0,ntrperiod=120)
+    previous_state=>q65_work
+    call q65_select(decoder%state)
+    ncw=0
+    max_drift=0
+    s1a(:,:,iseq)=1.0
+    do k=1,85
+       j=j0+NSTEP*(k-1)+1
+       i=nint(1000.0/df)+mode_q65*q65_tones(k)
+       s1a(i,j,iseq)=100.0
+    enddo
+    ! iavg=2 exercises q65_dec_q012 directly without invoking q65_loops.
+    call q65_dec0(2,iwave,120,1000,20,lclearave,2.5, &
+         xdt,f0,snr1,width,dat4,snr2,idec,0)
+    if(idec.ne.0) then
+       error stop 'q65_dec_q012 failed to decode submode F'
+    endif
+    call q65_select(previous_state)
+    lclearave=.true.
+  end subroutine check_q65_dec0_submode_f
 
   subroutine check_q65_rr73_ap_payload()
     use packjt77, only: pack77_state,pack77_for_state

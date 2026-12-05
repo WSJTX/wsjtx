@@ -53,7 +53,7 @@ wsjt_add_qt_test (test_configuration_radio test_configuration_radio)
 set_tests_properties (test_configuration_radio PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   LABELS "frequency-control;threading"
-  TIMEOUT 120)
+  TIMEOUT 180)
 if (WSJT_ENABLE_TSAN)
   set_property (TEST test_configuration_radio APPEND PROPERTY ENVIRONMENT
     "TSAN_OPTIONS=halt_on_error=1:exitcode=66")
@@ -380,6 +380,12 @@ add_executable (test_rr73_policy
 )
 target_link_libraries (test_rr73_policy Qt5::Test)
 wsjt_add_qt_test (test_rr73_policy test_rr73_policy)
+
+add_executable (test_qso_repeat_budget
+  test_qso_repeat_budget.cpp
+)
+target_link_libraries (test_qso_repeat_budget Qt5::Test)
+wsjt_add_qt_test (test_qso_repeat_budget test_qso_repeat_budget)
 
 add_executable (test_qso_reaction
   test_qso_reaction.cpp

@@ -825,7 +825,8 @@ private:
     return operating_rig_params ().rig_name == TransceiverFactory::basic_transceiver_name_;
   }
   MODE configured_mode () const;
-  void send_transceiver (MODE = Transceiver::UNK, MODE tx_mode = Transceiver::UNK);
+  void send_transceiver (MODE = Transceiver::UNK, MODE tx_mode = Transceiver::UNK,
+                         RigFrequency::Request const& tx_request = {});
   bool prepare_radio_mode ();
   void handle_mode_status (Transceiver::ModeStatus const&, unsigned);
   void notify_mode_control (RadioModePolicy::State);
@@ -890,7 +891,6 @@ private:
   void apply_rig_power_restrictions ();
   Q_SLOT void on_refresh_push_button_clicked ();
   Q_SLOT void on_tci_audio_check_box_clicked(bool checked);
-  Q_SLOT void on_TCI_spin_box_valueChanged(double a);
   Q_SLOT void on_add_macro_push_button_clicked (bool = false);
   Q_SLOT void on_delete_macro_push_button_clicked (bool = false);
   Q_SLOT void on_move_macro_up_push_button_clicked (bool = false);
@@ -1089,6 +1089,10 @@ private:
   bool mode_held_by_deferral_ {false};
   Frequency rig_rx_frequency_ = 0;
   quint64 rig_rx_frequency_serial_ = 0;
+  std::optional<Frequency> observed_rig_tx_;
+  quint64 observed_rig_tx_serial_ = 0;
+  std::optional<bool> observed_rig_split_;
+  RigFrequency::Request dispatched_tx_ {};
   bool deferred_frequency_retry_scheduled_ = false;
   std::function<RigFrequencyChangePolicy::Activity ()> frequency_activity_provider_;
   quint64 legacy_frequency_id_ = quint64 {1} << 63;
@@ -1286,6 +1290,7 @@ private:
   bool showAzimuth_;
   bool align_;
   bool repeat_Tx_;
+  int repeat_Tx_limit_;
   bool auto_astro_;
   bool single_decode_;
   bool twoPass_;
@@ -1558,6 +1563,7 @@ bool Configuration::showDistance() const {return m_->showDistance_;}
 bool Configuration::showAzimuth() const {return m_->showAzimuth_;}
 bool Configuration::align() const {return m_->align_;}
 bool Configuration::repeat_Tx () const {return m_->repeat_Tx_;}
+int Configuration::repeat_Tx_limit () const {return m_->repeat_Tx_limit_;}
 bool Configuration::auto_astro () const {return m_->auto_astro_;}
 bool Configuration::single_decode () const {return m_->single_decode_;}
 bool Configuration::twoPass() const {return m_->twoPass_;}
@@ -2870,6 +2876,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->monitor_off_check_box,
     ui_->enable_VHF_features_check_box,
     ui_->repeat_Tx_check_box,
+    ui_->repeat_Tx_limit_spin_box,
     ui_->monitor_last_used_check_box,
     ui_->tx_frequency_corrections_check_box,
     ui_->auto_astro_check_box,
@@ -3348,6 +3355,12 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   ui_->PTT_port_combo_box->setItemData (ui_->PTT_port_combo_box->count () - 1, "Delegate to proxy CAT service", Qt::ToolTipRole);
 
   //
+  // the Tx-until-73 time limit only matters while that option is on
+  //
+  connect (ui_->repeat_Tx_check_box, &QCheckBox::toggled,
+           ui_->repeat_Tx_limit_spin_box, &QWidget::setEnabled);
+
+  //
   // setup footswitch port and input pin combo boxes
   //
   fill_port_combo_box (ui_->footswitch_port_combo_box, startup_ports);
@@ -3709,6 +3722,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->cb_showAzimuth->setChecked(showAzimuth_);
   ui_->cb_Align->setChecked(align_);
   ui_->repeat_Tx_check_box->setChecked(repeat_Tx_);
+  ui_->repeat_Tx_limit_spin_box->setValue (repeat_Tx_limit_);
   ui_->auto_astro_check_box->setChecked(auto_astro_);
   ui_->single_decode_check_box->setChecked(single_decode_);
   ui_->cbTwoPass->setChecked(twoPass_);
@@ -4258,6 +4272,7 @@ void Configuration::impl::read_settings ()
   showAzimuth_ = settings_->value("showAzimuth", false).toBool();
   align_ = settings_->value("AlignDistanceAzimuth", true).toBool();
   repeat_Tx_ = settings_->value("RepeatTx",false).toBool ();
+  repeat_Tx_limit_ = qBound (1, settings_->value ("RepeatTxLimit", 30).toInt (), 60);
   auto_astro_ = settings_->value("AutoAstroWindow",false).toBool ();
   single_decode_ = settings_->value("SingleDecode",false).toBool ();
   twoPass_ = settings_->value("TwoPass",true).toBool ();
@@ -4566,6 +4581,7 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("showAzimuth", showAzimuth_);
   settings_->setValue ("AlignDistanceAzimuth", align_);
   settings_->setValue ("RepeatTx", repeat_Tx_);
+  settings_->setValue ("RepeatTxLimit", repeat_Tx_limit_);
   settings_->setValue ("AutoAstroWindow", auto_astro_);
   settings_->setValue ("SingleDecode", single_decode_);
   settings_->setValue ("TwoPass", twoPass_);
@@ -5341,6 +5357,7 @@ void Configuration::impl::accept ()
   showAzimuth_ = ui_->cb_showAzimuth->isChecked();
   align_ = ui_->cb_Align->isChecked();
   repeat_Tx_ = ui_->repeat_Tx_check_box->isChecked ();
+  repeat_Tx_limit_ = ui_->repeat_Tx_limit_spin_box->value ();
   auto_astro_ = ui_->auto_astro_check_box->isChecked ();
   single_decode_ = ui_->single_decode_check_box->isChecked ();
   twoPass_ = ui_->cbTwoPass->isChecked ();
@@ -6527,12 +6544,6 @@ void Configuration::impl::on_tci_audio_check_box_clicked(bool checked)
   }
 }
 
-void Configuration::impl::on_TCI_spin_box_valueChanged(double a)
-{
-  volume_ = a;
-}
-
-
 void Configuration::impl::on_grid_line_edit_editingFinished ()
 {
   double centre_lat, centre_lon;
@@ -7702,6 +7713,10 @@ void Configuration::impl::mark_rig_offline ()
   cached_rig_state_.ptt (false);
   ptt_command_sent_ = false;
   tx_plan_vfo_a_ = 0;
+  observed_rig_tx_.reset ();
+  observed_rig_tx_serial_ = 0;
+  observed_rig_split_.reset ();
+  dispatched_tx_ = {};
   mode_awaits_frequency_ = false;
   mode_held_by_deferral_ = false;
   cached_rig_state_.tune (false);
@@ -7953,15 +7968,32 @@ void Configuration::impl::notify_mode_control (RadioModePolicy::State previous)
       radio_mode_policy_.yielded (), radio_mode_policy_.ready ());
 }
 
-void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode)
+void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
+                                            RigFrequency::Request const& tx_request)
 {
   auto command = cached_rig_state_;
   command.mode (mode);
   command.tx_mode (tx_mode);
+  command.tx_frequency_command (bool (tx_request));
+  command.frequency_request (RigFrequency::Path::Tx, tx_request);
+  if (tx_request)
+    {
+      command.tx_frequency (tx_request.target);
+      command.split (tx_request.target != 0);
+    }
   auto const sequence = ++transceiver_command_number_;
-  bool const keying = command.ptt () && !ptt_command_sent_
-    && test_ptt_state_ == TestPttState::Idle;
+  bool const ptt_edge = command.ptt () && !ptt_command_sent_;
+  bool const keying = ptt_edge && test_ptt_state_ == TestPttState::Idle;
   ptt_command_sent_ = command.ptt ();
+  auto const radio_tx_showing = [&] () -> Radio::Frequency {
+    if (operating_rig_params ().split_mode == TransceiverFactory::split_mode_emulate)
+      return command.tx_frequency ();
+    if (!command.tx_frequency ())
+      return 0;
+    if (observed_rig_split_ && !*observed_rig_split_)
+      return 0;
+    return observed_rig_tx_ ? *observed_rig_tx_ : command.tx_frequency ();
+  };
   if (keying)
     {
       // The command that turns PTT on carries the Tx frequency of the latest
@@ -7988,23 +8020,40 @@ void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode)
           && RigFrequency::within_resolution (
                command.frequency (), tx_plan_vfo_a_,
                FrequencyAdapter::resolution_hz (rig_resolution_));
-      if (auto const tx = frequency_adapter_.intent (
-            RigFrequency::Path::Tx, command.tx_frequency (), rx_follows_plan))
+      auto const showing = radio_tx_showing ();
+      // A pending split-off still needs to reach the radio when a deferred
+      // split-on has enabled split without applying its frequency.
+      auto tx = frequency_adapter_.latest_target (RigFrequency::Path::Tx, false);
+      if (!tx && rx_follows_plan)
+        tx = frequency_adapter_.intent (RigFrequency::Path::Tx, showing, true);
+      if (tx)
         {
           // A request that carries another target would be rejected next to
           // this value, so the key-down and the commands after it drop it.
-          if (command.frequency_request (RigFrequency::Path::Tx))
-            {
-              command.frequency_request (RigFrequency::Path::Tx, {});
-              cached_rig_state_.frequency_request (RigFrequency::Path::Tx, {});
-            }
+          command.frequency_request (RigFrequency::Path::Tx, {});
           command.tx_frequency (*tx);
           command.split (*tx != 0);
+          command.tx_frequency_command (true);
+          cached_rig_state_.tx_frequency (*tx);
+          cached_rig_state_.split (*tx != 0);
+          observed_rig_tx_.reset ();
+          observed_rig_split_.reset ();
+          dispatched_tx_ = {};
         }
-      // The commands that follow (the PTT-off) must not send the radio back to
-      // the values this one replaced.
-      cached_rig_state_.tx_frequency (command.tx_frequency ());
-      cached_rig_state_.split (command.split ());
+      else
+        {
+          command.tx_frequency (showing);
+          command.split (showing != 0);
+          command.tx_frequency_command (showing != 0);
+          command.restore_partial_split (!showing);
+        }
+    }
+  else if (command.ptt () && !tx_request)
+    {
+      auto const showing = radio_tx_showing ();
+      command.tx_frequency (showing);
+      command.split (showing != 0);
+      command.tx_frequency_command (false);
     }
   if (mode != Transceiver::UNK && !command.ptt ())
     {
@@ -8102,12 +8151,16 @@ void Configuration::impl::dispatch_frequencies ()
       auto command = frequency_adapter_.take_dispatch (path);
       if (!command) continue;
       cached_rig_state_.online (true);
-      cached_rig_state_.frequency_request (*command);
-      if (path == RigFrequency::Path::Rx) cached_rig_state_.frequency (command->target);
+      if (path == RigFrequency::Path::Rx)
+        {
+          cached_rig_state_.frequency_request (*command);
+          cached_rig_state_.frequency (command->target);
+        }
       else
         {
-          cached_rig_state_.tx_frequency (command->target);
-          cached_rig_state_.split (command->target != 0);
+          dispatched_tx_ = *command;
+          observed_rig_tx_.reset ();
+          observed_rig_split_.reset ();
         }
       // The transceiver holds the mode while the Rx request is deferred, so
       // the mode goes with every Rx request after a nominal QSY until one is
@@ -8132,7 +8185,8 @@ void Configuration::impl::dispatch_frequencies ()
       auto const prepare_tx = path == RigFrequency::Path::Tx && command->target
         && !cached_rig_state_.ptt () && rig.split_mode == TransceiverFactory::split_mode_rig
         && transceiver_factory_.supported_transceivers ()[rig.rig_name].can_set_split_mode_;
-      send_transceiver (mode, prepare_tx ? configured_mode () : Transceiver::UNK);
+      send_transceiver (mode, prepare_tx ? configured_mode () : Transceiver::UNK,
+                        path == RigFrequency::Path::Tx ? *command : RigFrequency::Request {});
     }
 }
 
@@ -8147,6 +8201,24 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
     << " start_serial=" << (result.start_serial ? std::to_string (*result.start_serial) : "unknown")
     << " backend=" << frequency_outcome_name (result.outcome)
     << " adapter=" << (translated ? frequency_outcome_name (translated->outcome) : "ignored"));
+  if (result.request.path == RigFrequency::Path::Tx
+      && result.request.generation == frequency_adapter_.generation ()
+      && RigFrequency::same_operation (result.request, dispatched_tx_)
+      && result.outcome != RigFrequency::Outcome::Pending)
+    {
+      // Mode yield can cancel adapter bookkeeping before the CAT thread
+      // acknowledges a write. Only a confirmed application changes the cache.
+      if (result.outcome == RigFrequency::Outcome::Established
+          && (!translated || translated->outcome == RigFrequency::Outcome::Established)
+          && result.basis != RigFrequency::Basis::Retained
+          && RigFrequency::within_resolution (result.applied, dispatched_tx_.target,
+                                               FrequencyAdapter::resolution_hz (rig_resolution_)))
+        {
+          cached_rig_state_.tx_frequency (dispatched_tx_.target);
+          cached_rig_state_.split (dispatched_tx_.target != 0);
+        }
+      dispatched_tx_ = {};
+    }
   if (!translated) return;
   // The flag is cleared before the result is emitted: a QSY dispatched from the
   // signal sets it again. A mode the transceiver held while the Rx request
@@ -8220,9 +8292,22 @@ void Configuration::impl::handle_frequency_observation (RigFrequency::Evidence c
   if (!translated) return;
   if (!translated->operation)
     {
-      if (evidence.path == RigFrequency::Path::Rx) cached_rig_state_.frequency (evidence.value);
-      else cached_rig_state_.tx_frequency (evidence.value);
-      cached_rig_state_.frequency_request (evidence.path, {});
+      if (evidence.path == RigFrequency::Path::Rx)
+        {
+          cached_rig_state_.frequency (evidence.value);
+          cached_rig_state_.frequency_request (RigFrequency::Path::Rx, {});
+        }
+      else if (operating_rig_params ().split_mode == TransceiverFactory::split_mode_emulate)
+        {
+          if (cached_rig_state_.ptt () && cached_rig_state_.split ())
+            cached_rig_state_.tx_frequency (evidence.value);
+        }
+      else if (evidence.generation == frequency_adapter_.generation ()
+               && (!evidence.serial || evidence.serial >= observed_rig_tx_serial_))
+        {
+          observed_rig_tx_ = evidence.value;
+          observed_rig_tx_serial_ = std::max (observed_rig_tx_serial_, evidence.serial);
+        }
     }
   Q_EMIT self_->frequency_observation (*translated);
 }
@@ -8445,6 +8530,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 
   if (state.online ())
     {
+      if (state.split_known ()) observed_rig_split_ = state.split ();
       if (!rig_ranges_fixed_) rig_tuning_ranges_ = state.tuning_ranges ();
       rig_ranges_known_ = true;
       ui_->test_PTT_push_button->setChecked (
@@ -8543,6 +8629,10 @@ void Configuration::impl::close_rig (bool failed)
     handle_mode_status ({Transceiver::UNK, Transceiver::ModeStatusKind::Unavailable}, transceiver_command_number_);
   rig_rx_frequency_ = 0;
   rig_rx_frequency_serial_ = 0;
+  observed_rig_tx_.reset ();
+  observed_rig_tx_serial_ = 0;
+  observed_rig_split_.reset ();
+  dispatched_tx_ = {};
   ++tx_inhibit_generation_;
   tx_inhibit_active_ = false;
   if (tx_inhibit_status_forwarded_)

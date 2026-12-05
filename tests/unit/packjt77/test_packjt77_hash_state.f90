@@ -3,8 +3,8 @@ program test_packjt77_hash_state
   use packjt77
   use packjt77_test_helpers
   use ft8_mod1, only : mycall, hiscall, lhound, mybcall, hisbcall, hisgrid4, apcqsym, apsym, aptypebits, &
-       apsymmyns2, apsymmynsrr73, apsymmyns73, apsymmynsrrr, apsymdxstd, apsymdxnsrr73, apsymdxns73, apsymsp, nhaptypes, idtone56_valid, idtone56, idtonecqdx_valid, idtonecqdx, &
-       aptypebitsmy, aptypebitsdx
+       apsymmyns2, apsymmynsrr73, apsymmyns73, apsymmynsrrr, apsymdxstd, apsymdxnsrr73, apsymdxns73, apsymsp, nhaptypes, &
+       idtone56_valid, idtonecqdx_valid, idtonecqdx, aptypebitsmy, aptypebitsdx
   implicit none
 
   integer :: ntests
@@ -1004,10 +1004,9 @@ contains
   subroutine expect_ft8apsetvar_templates_carry_message_type()
 ! A standard /P call is sent as a type 2 message, so the AP templates built for
 ! it carry the type bits 010 (not the type 1 pattern 001) and the /P flag.
-! In hound mode a /P DX call stops the rebuild after the CQ template and marks the
-! hound templates invalid; when MyCall or the hound setting changed in that call
-! they are rebuilt by the next. With a nonstandard MyCall the rebuild goes on and
-! builds its templates.
+! In hound mode the templates are built from the base calls, for a /P Fox too. With
+! a nonstandard MyCall the rebuild goes on after the CQ template and builds its
+! templates.
     logical(1) :: lmycallstd, lhiscallstd
     character(len=77) :: c77
     integer :: i3,n3,expected(77)
@@ -1139,7 +1138,8 @@ contains
     hiscall='K1ABC/P     '
     hisbcall='K1ABC/P     '
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
-    call assert_true('nonstandard-MyCall template rebuilt (invalid: a /P report cannot be packed) after MyCall and the DX call changed together', &
+    call assert_true('nonstandard-MyCall template rebuilt (invalid: a /P report cannot be packed) after ' // &
+         'MyCall and the DX call changed together', &
          apsymmyns2(1).eq.99)
     lmycallstd=.true.
     mycall='N0AAA       '
@@ -1328,36 +1328,38 @@ contains
     apsymsp=7.0
     apsym=7.0
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
-    call assert_true('hound special message template invalid for a /P DX call', &
-         apsymsp(1).eq.99)
-    call assert_true('hound MyCall and DX call template not built for this DX call (invalid)', apsym(1).eq.99)
+    call pack77_for_state(knowledge,'N0AAA K1ABC -15',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('hound MyCall and Fox template built from the base calls for a /P Fox', &
+         i3.eq.1 .and. all(apsym(1:58).eq.2*expected(1:58)-1))
+    call assert_true('hound special message template built for a /P Fox', &
+         apsymsp(1).ne.99 .and. apsymsp(1).ne.7.0)
 
-! MyCall and the /P DX call change in the same call, after a hound call that was
-! not stopped: the stop leaves the hound templates due, and the next call builds
-! them for the new MyCall.
+! The Fox changes to another /P call with MyCall and hound mode unchanged: the
+! templates are built for it in the same call.
     hiscall='K1ABC       '
     hisbcall='K1ABC       '
     call clear_all_state('N0AAA','K1ABC')
     knowledge%mycall13='N0AAA'
     knowledge%dxcall13='K1ABC'
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
-    mycall='N0CCC       '
-    mybcall='N0CCC       '
     hiscall='K1DEF/P     '
-    call clear_all_state('N0CCC','K1DEF/P')
-    knowledge%mycall13='N0CCC'
-    knowledge%dxcall13='K1DEF/P'
     hisbcall='K1DEF       '
+    call clear_all_state('N0AAA','K1DEF/P')
+    knowledge%mycall13='N0AAA'
+    knowledge%dxcall13='K1DEF/P'
     apsymsp=7.0
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
-    call assert_true('hound templates not rebuilt by the stopped call', apsymsp(1).eq.99)
-    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
-    call assert_true('hound templates rebuilt by the next call', apsymsp(1).ne.99)
+    call pack77_for_state(knowledge,'N0AAA K1DEF -15',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('hound templates follow a Fox that changed to a /P call', &
+         i3.eq.1 .and. all(apsym(1:58).eq.2*expected(1:58)-1) .and. &
+         apsymsp(1).ne.99 .and. apsymsp(1).ne.7.0)
     lhound=.false.
 
-! A rebuild that stops early leaves the nonstandard MyCall templates invalid, not
-! those of the previous DX call: a MyCall that a type 4 message cannot carry, and a
-! DX call whose CQ cannot be packed.
+! A template that cannot be built stays invalid, not that of the previous DX call: a
+! type 4 message the configured unpacker rejects (an 11-character MyCall ending in
+! /A) and a DX call whose CQ cannot be packed.
     lmycallstd=.false.
     lhound=.false.
     lhiscallstd=.true.
@@ -1372,10 +1374,15 @@ contains
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call assert_true('nonstandard MyCall templates built', &
          apsymmynsrr73(1).ne.99 .and. apsymmyns2(1).ne.99 .and. apsymdxstd(1).ne.99)
-    mycall='PJ4/N0AAAXY1'
+    mycall='GB1000ABC/A '
+    call clear_all_state('GB1000ABC/A','K1ABC')
+    knowledge%mycall13='GB1000ABC/A'
+    knowledge%dxcall13='K1ABC'
+    call fillhashvar(1,.false.,knowledge)
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
-    call assert_true('templates invalid when MyCall does not fit a type 4 message', &
-         apsymmynsrr73(1).eq.99 .and. apsymmyns2(1).eq.99)
+    call assert_true('report template built, type 4 templates invalid, for an 11-character MyCall', &
+         apsymmyns2(1).ne.99 .and. apsymmynsrr73(1).eq.99 .and. apsymmyns73(1).eq.99 .and. &
+         apsymmynsrrr(1).eq.99)
     mycall='PJ4/N0AAA   '
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     hiscall='Q1ABC       '

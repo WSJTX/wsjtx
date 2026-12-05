@@ -143,8 +143,11 @@ public:
     bool online () const {return online_;}
     Frequency frequency () const {return rx_frequency_;}
     Frequency tx_frequency () const {return tx_frequency_;}
+    bool restore_partial_split () const {return restore_partial_split_;}
+    bool tx_frequency_command () const {return tx_frequency_command_;}
     RigFrequency::Request const& frequency_request (RigFrequency::Path path) const
     { return frequency_requests_[path == RigFrequency::Path::Tx]; }
+    bool split_known () const {return Split::unknown != split_;}
     bool split () const {return Split::on == split_;}
     MODE mode () const {return mode_;}
     MODE tx_mode () const {return tx_mode_ == UNK ? mode_ : tx_mode_;}
@@ -181,6 +184,8 @@ public:
     void online (bool state) {online_ = state;}
     void frequency (Frequency f) {rx_frequency_ = f;}
     void tx_frequency (Frequency f) {tx_frequency_ = f;}
+    void restore_partial_split (bool restore) {restore_partial_split_ = restore;}
+    void tx_frequency_command (bool state) {tx_frequency_command_ = state;}
     void frequency_request (RigFrequency::Request const& request)
     { frequency_requests_[request.path == RigFrequency::Path::Tx] = request; }
     void frequency_request (RigFrequency::Path slot, RigFrequency::Request const& request)
@@ -222,6 +227,8 @@ public:
     bool online_;
     Frequency rx_frequency_;
     Frequency tx_frequency_;    // 0 means use Rx
+    bool tx_frequency_command_ = true;
+    bool restore_partial_split_ = false;
     RigFrequency::Request frequency_requests_[2];
     MODE mode_;
     MODE tx_mode_ = UNK;
@@ -249,6 +256,7 @@ public:
     // add more members here
 
     friend QDebug operator << (QDebug, TransceiverState const&);
+    friend bool differs_except_meters (TransceiverState const&, TransceiverState const&);
     friend bool operator != (TransceiverState const&, TransceiverState const&);
     friend std::ostream& operator << (std::ostream&, Transceiver::TransceiverState const&);
   };

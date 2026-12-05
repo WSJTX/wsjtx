@@ -334,8 +334,8 @@ QString MainWindow::checkQsoCompletionTest (QString const& requestedProfile)
     if (!prepare (mode, "W1AW")) return mode + ": timeout setup failed.";
     if (!logFirst ()) return "First RR73 logging did not settle." + logFailure;
     auto const timeoutContext = m_qsoCompletion;
-    if (m_repeatDeadline.interval () != 300000)
-      return mode + ": the repeat budget is not twenty TR periods.";
+    if (m_repeatDeadline.interval () != m_config.repeat_Tx_limit () * 60 * 1000)
+      return mode + ": the repeat budget is not the configured Tx-until-73 limit.";
     expireRepeat ();
     if (m_auto || timeoutContext->phase != QsoCompletion::Phase::TimedOut
         || m_repeatDeadline.isActive () || !fieldsMatch (false) || m_ntx != 4)

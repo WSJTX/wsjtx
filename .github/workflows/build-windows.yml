@@ -101,7 +101,7 @@ jobs:
     outputs:
       installer-artifact-id: ${{ steps.upload_installer.outputs.artifact-id }}
     env:
-      WSJT_WINDOWS_API_FLOOR: "0x0601"
+      WSJT_WINDOWS_API_FLOOR: "0x0A00"
       VERSION: ${{ inputs.version }}
       HAMLIB_BRANCH: ${{ inputs.hamlib_branch }}
       WSJT_RELEASE_CHANNEL: ${{ inputs.release_channel }}
@@ -130,8 +130,8 @@ jobs:
           ARTIFACT_RETENTION_DAYS: ${{ inputs.artifact_retention_days }}
         run: .github/scripts/validate-ci-inputs.sh
 
-      # Boost is source-built by build-windows-deps so the Windows 7 API floor
-      # and Boost.Atomic patch stay pinned; do not install MSYS2 Boost here.
+      # Boost is source-built by build-windows-deps so it carries the same
+      # Windows API floor as WSJT-X; do not install MSYS2 Boost here.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64

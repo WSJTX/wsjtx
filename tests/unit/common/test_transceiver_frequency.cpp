@@ -30,6 +30,7 @@ namespace
     int resolution_code = 0;
     void observe_rx (Frequency value) {update_rx_frequency (value, Basis::Readback);}
     void observe_tx (Frequency value) {update_other_frequency (value, Basis::Readback);}
+    void observe_split (bool value) {update_split (value);}
     void defer_rx () {defer_frequency (Path::Rx);}
     void defer_tx () {defer_frequency (Path::Tx);}
     void expire () {fail_pending_frequencies ();}
@@ -922,6 +923,234 @@ private Q_SLOTS:
     QCOMPARE (restored.request.id, quint64 {10});
     QCOMPARE (restored.request.path, Path::Rx);
     QCOMPARE (restored.outcome, Outcome::Established);
+  }
+
+  void rx_only_request_does_not_leak_observed_other_vfo_into_subsequent_ptt ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.observe_tx (147040000);
+    rig.observe_split (false);
+    QCOMPARE (rig.tx_commands, 0);
+
+    State rx_qsy;
+    rx_qsy.online (true);
+    rx_qsy.frequency (144174000);
+    rx_qsy.frequency_request ({1, 10, Path::Rx, 144174000});
+    rig.set (rx_qsy, 2);
+    QCOMPARE (rig.rx_commands, 1);
+    QCOMPARE (rig.tx_commands, 0);
+
+    State housekeeping;
+    housekeeping.online (true);
+    housekeeping.frequency (144174000);
+    housekeeping.txvolume (0.5);
+    rig.set (housekeeping, 3);
+    QCOMPARE (rig.tx_commands, 0);
+
+    State key_down;
+    key_down.online (true);
+    key_down.frequency (144174000);
+    key_down.ptt (true);
+    rig.set (key_down, 4);
+    QCOMPARE (rig.tx_commands, 0);
+    QVERIFY (rig.state ().ptt ());
+    QVERIFY (!rig.state ().split ());
+
+    key_down.ptt (false);
+    rig.set (key_down, 5);
+    QCOMPARE (rig.tx_commands, 0);
+    QVERIFY (!rig.state ().ptt ());
+  }
+
+  void rx_only_request_preserves_external_manual_split_across_ptt_and_shutdown ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.observe_split (true);
+    rig.observe_tx (14079000);
+
+    State rx_qsy;
+    rx_qsy.online (true);
+    rx_qsy.frequency (14074500);
+    rx_qsy.frequency_request ({1, 10, Path::Rx, 14074500});
+    rig.set (rx_qsy, 2);
+    QCOMPARE (rig.rx_commands, 1);
+    QCOMPARE (rig.tx_commands, 0);
+
+    State key_down;
+    key_down.online (true);
+    key_down.frequency (14074500);
+    key_down.tx_frequency_command (false);
+    key_down.ptt (true);
+    rig.set (key_down, 3);
+    QCOMPARE (rig.tx_commands, 0);
+    QVERIFY (rig.state ().ptt ());
+    QVERIFY (rig.state ().split ());
+
+    key_down.ptt (false);
+    rig.set (key_down, 4);
+    rig.stop ();
+    QCOMPARE (rig.tx_commands, 0);
+  }
+
+  void deferred_tx_request_does_not_leak_observed_other_vfo_into_requested_tx ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.observe_tx (147040000);
+    rig.tx_operation = [&] (Radio::Frequency) {rig.defer_tx ();};
+
+    State tx_req;
+    tx_req.online (true);
+    tx_req.frequency (14074000);
+    tx_req.tx_frequency (14075000);
+    tx_req.split (true);
+    tx_req.frequency_request ({1, 10, Path::Tx, 14075000});
+    rig.set (tx_req, 2);
+    QCOMPARE (rig.tx_commands, 1);
+
+    // An untagged simplex update after cancelling the deferred request must not
+    // compare 0 against the passive 147.040 MHz observation and call do_tx_frequency(0).
+    State simplex;
+    simplex.online (true);
+    simplex.frequency (14074000);
+    rig.set (simplex, 3);
+    QCOMPARE (rig.tx_commands, 1);
+  }
+
+  void non_tx_authority_command_never_writes_or_retries_tx_frequency ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.readback_expected = true;
+    rig.resolution_code = 1;
+    rig.start (1);
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+    rig.observe_tx (147040000);
+
+    rig.tx_operation = [&] (Radio::Frequency value) {
+      rig.update_split (true);
+      rig.update_other_frequency (value - 4, Basis::Readback);
+    };
+    State first;
+    first.online (true);
+    first.frequency (14074000);
+    first.tx_frequency (14075000);
+    first.split (true);
+    first.frequency_request ({1, 1, Path::Tx, 14075000});
+    rig.set (first, 2);
+    QCOMPARE (rig.tx_commands, 1);
+    QVERIFY (!results.isEmpty ());
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Established);
+
+    rig.tx_operation = [&] (Radio::Frequency) {
+      rig.update_split (true);
+      rig.defer_tx ();
+    };
+    State second;
+    second.online (true);
+    second.frequency (14074000);
+    second.tx_frequency (14076000);
+    second.split (true);
+    second.frequency_request ({1, 2, Path::Tx, 14076000});
+    rig.set (second, 3);
+    QCOMPARE (rig.tx_commands, 2);
+
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Deferred);
+    State vol_with_tag = second;
+    vol_with_tag.txvolume (0.5);
+    vol_with_tag.tx_frequency_command (false);
+    rig.set (vol_with_tag, 4);
+    QCOMPARE (rig.tx_commands, 2);
+
+    State vol_rolled_back;
+    vol_rolled_back.online (true);
+    vol_rolled_back.frequency (14074000);
+    vol_rolled_back.tx_frequency (14075000); // differs from rounded 14074996 in requested_
+    vol_rolled_back.split (true);
+    vol_rolled_back.txvolume (0.6);
+    vol_rolled_back.tx_frequency_command (false);
+    rig.set (vol_rolled_back, 5);
+    QCOMPARE (rig.tx_commands, 2);
+
+    State vol_simplex;
+    vol_simplex.online (true);
+    vol_simplex.frequency (14074000);
+    vol_simplex.txvolume (0.7);
+    vol_simplex.tx_frequency_command (false);
+    rig.set (vol_simplex, 6);
+    QCOMPARE (rig.tx_commands, 2);
+  }
+
+  void key_down_prepares_tx_after_rx_change_data ()
+  {
+    QTest::addColumn<bool> ("tagged_rx");
+    QTest::newRow ("tagged RX request") << true;
+    QTest::newRow ("untagged RX change") << false;
+  }
+
+  void key_down_prepares_tx_after_rx_change ()
+  {
+    QFETCH (bool, tagged_rx);
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    State key_down;
+    key_down.online (true);
+    key_down.frequency (14074500);
+    key_down.tx_frequency (14076500);
+    key_down.split (true);
+    key_down.ptt (true);
+    if (tagged_rx) key_down.frequency_request ({1, 10, Path::Rx, key_down.frequency ()});
+    rig.tx_operation = [&] (Radio::Frequency target) {
+      QCOMPARE (rig.state ().frequency (), key_down.frequency ());
+      QVERIFY (!rig.state ().ptt ());
+      rig.observe_tx (target);
+      rig.observe_split (true);
+    };
+    rig.set (key_down, 2);
+    QCOMPARE (rig.tx_commands, 1);
+    QCOMPARE (rig.state ().tx_frequency (), key_down.tx_frequency ());
+    QVERIFY (rig.state ().ptt ());
+  }
+
+  void explicit_simplex_key_down_clears_split_enabled_by_deferred_tx ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.observe_tx (147040000);
+    State split;
+    split.online (true);
+    split.frequency (14074000);
+    split.tx_frequency (14075000);
+    split.frequency_request ({1, 10, Path::Tx, split.tx_frequency ()});
+    rig.tx_operation = [&] (Radio::Frequency) {
+      rig.observe_split (true);
+      rig.defer_tx ();
+    };
+    rig.set (split, 2);
+    QCOMPARE (rig.tx_commands, 1);
+    QVERIFY (rig.state ().split ());
+
+    State simplex;
+    simplex.online (true);
+    simplex.frequency (14074000);
+    simplex.tx_frequency_command (true);
+    simplex.ptt (true);
+    rig.tx_operation = [&] (Radio::Frequency target) {
+      QCOMPARE (target, Radio::Frequency {0});
+      QVERIFY (!rig.state ().ptt ());
+      rig.observe_split (false);
+    };
+    rig.set (simplex, 3);
+    QCOMPARE (rig.tx_commands, 2);
+    QVERIFY (!rig.state ().split ());
+    QVERIFY (rig.state ().ptt ());
   }
 
   void repeated_nested_failure_is_reported_once_per_connection ()

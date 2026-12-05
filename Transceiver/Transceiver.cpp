@@ -123,11 +123,13 @@ ENUM_QDATASTREAM_OPS_IMPL (Transceiver, MODE);
 
 ENUM_CONVERSION_OPS_IMPL (Transceiver, MODE);
 
-bool operator != (Transceiver::TransceiverState const& lhs, Transceiver::TransceiverState const& rhs)
+bool differs_except_meters (Transceiver::TransceiverState const& lhs, Transceiver::TransceiverState const& rhs)
 {
   return lhs.online_ != rhs.online_
     || lhs.rx_frequency_ != rhs.rx_frequency_
     || lhs.tx_frequency_ != rhs.tx_frequency_
+    || lhs.tx_frequency_command_ != rhs.tx_frequency_command_
+    || lhs.restore_partial_split_ != rhs.restore_partial_split_
     || !RigFrequency::same_operation (lhs.frequency_requests_[0], rhs.frequency_requests_[0])
     || !RigFrequency::same_operation (lhs.frequency_requests_[1], rhs.frequency_requests_[1])
     || lhs.mode_ != rhs.mode_
@@ -146,10 +148,15 @@ bool operator != (Transceiver::TransceiverState const& lhs, Transceiver::Transce
     || lhs.nsym_ != rhs.nsym_
     || lhs.volume_ != rhs.volume_
     || lhs.txvolume_ != rhs.txvolume_
+    || lhs.tuning_ranges_ != rhs.tuning_ranges_;
+}
+
+bool operator != (Transceiver::TransceiverState const& lhs, Transceiver::TransceiverState const& rhs)
+{
+  return differs_except_meters (lhs, rhs)
     || lhs.level_ != rhs.level_
     || lhs.power_ != rhs.power_
-    || lhs.swr_ != rhs.swr_
-    || lhs.tuning_ranges_ != rhs.tuning_ranges_;
+    || lhs.swr_ != rhs.swr_;
 }
 
 bool operator == (Transceiver::TransceiverState const& lhs, Transceiver::TransceiverState const& rhs)

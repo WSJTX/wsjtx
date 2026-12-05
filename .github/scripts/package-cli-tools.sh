@@ -32,7 +32,7 @@
 #          after DLL fixup and --system-dir the Windows system directory. Each
 #          tarball gets its .exe files and the transitive closure of the DLLs
 #          they import from --dll-dir; an import found in neither directory,
-#          other than the Universal C Runtime's API sets, fails the run.
+#          other than an api-ms-win-* API set, fails the run.
 set -euo pipefail
 
 PLATFORM=""; VERSION=""; ARCH=""; GROUPS_FILE=""; SOURCE=""; OUT=""; DLL_DIR=""; SYSTEM_DIR=""; LINUXDEPLOY=""
@@ -245,9 +245,10 @@ windows_closure() {
       case "$lower" in
         libboost_*|boost_*) fail "${bin##*/} imports a Boost shared library: ${dep}" ;;
       esac
-      # The Universal C Runtime's API sets are names the Windows 10 loader
-      # maps; no file by that name need exist in the system directory.
-      case "$lower" in api-ms-win-crt-*) continue ;; esac
+      # api-ms-win-* API sets are names the Windows 10 loader maps; no file
+      # by that name need exist in the system directory. ext-ms-win-* sets
+      # can be absent from some editions, so they still need a file.
+      case "$lower" in api-ms-win-*) continue ;; esac
       src=$(awk -F '\t' -v k="$lower" '$1 == k { print $2; exit }' "$have")
       if [ -z "$src" ]; then
         grep -qxF "$lower" "$system" || unresolved+=("${dep}(${bin##*/})")

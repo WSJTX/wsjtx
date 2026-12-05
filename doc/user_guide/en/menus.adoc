@@ -182,7 +182,7 @@ sees your IP address.
 are listed, with the sender's *Call* and *Grid*, and *Only wanted* appears:
 it hides calls already
 worked on the band according to your log and history files, counting only
-the days chosen with *On days*, beside it, if that box is checked; *On days* and
+the days chosen with *On days*, on the row below, if that box is checked; *On days* and
 the days are the same as in *Active Stations* (Q65 view), and a change in either
 window shows in the other. The
 columns are *UTC*, *Ago*, *SkedFreq* and *RxFreq* (LiveCQ's sked

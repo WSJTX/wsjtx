@@ -232,6 +232,7 @@ private:
   };
 
   TransceiverState requested_;
+  bool partial_split_ {false};
   Frequency key_tx_frequency_ {0};
   Frequency key_rx_frequency_ {0};
   RigFrequency::Request key_tx_request_;

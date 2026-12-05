@@ -32,7 +32,7 @@ private slots:
     QVERIFY (isCallsign ("3W5A"));
   }
 
-  void onlyCqAndColonLinesAreLabelled ()
+  void onlyCqColonAndDeLinesAreLabelled ()
   {
     // a CQ: the first call after CQ (or CQ DX)
     QCOMPARE (jttyCall ("CQ K1ABC FN20", false, "DL3WDG").call, QString ("K1ABC"));
@@ -43,8 +43,44 @@ private slots:
     // "CALL: text"
     QCOMPARE (jttyCall ("W1AW: HELLO THERE", false, "DL3WDG").call, QString ("W1AW"));
     QCOMPARE (int (jttyCall ("W1AW: HELLO THERE", false, "DL3WDG").kind), int (Kind::Other));
+    // "... DE CALL": the sender, to us if our call comes before DE
+    QCOMPARE (jttyCall ("K1JT DE VK6DW", false, "K1JT").call, QString ("VK6DW"));
+    QCOMPARE (int (jttyCall ("K1JT DE VK6DW", false, "K1JT").kind), int (Kind::Me));
+    QCOMPARE (int (jttyCall ("K1JT/P DE VK6DW K", false, "K1JT").kind), int (Kind::Me));
+    QCOMPARE (int (jttyCall ("W1AW DE VK6DW", false, "K1JT").kind), int (Kind::Other));
+    QCOMPARE (jttyCall ("TU DE VK6DW", false, "K1JT").call, QString ("VK6DW"));
+    QCOMPARE (int (jttyCall ("VK6DW DE K1JT", false, "K1JT").kind), int (Kind::Own));
+    QCOMPARE (int (jttyCall ("CQ CQ DE VK6DW", false, "K1JT").kind), int (Kind::Cq));
+    QVERIFY (!jttyCall ("K1JT DE VK6D", true, "K1JT").valid ());     // may still grow
+    QVERIFY (jttyCall ("K1JT DE VK6DW K", true, "K1JT").valid ());
+    QVERIFY (!jttyCall ("GRUSS DE HAMBURG", false, "K1JT").valid ()); // not a call
+    QVERIFY (!jttyCall ("K1JT DE", false, "K1JT").valid ());
+    // Signing off "DE <name>" is not this form, so a line that opens with two
+    // calls is still read as one.
+    QCOMPARE (jttyCall ("K1JT W3SZ TNX FER QSO DE BOB", false, "K1JT").call,
+              QString ("W3SZ"));
+    QCOMPARE (int (jttyCall ("K1JT W3SZ TNX FER QSO DE BOB", false, "K1JT").kind),
+              int (Kind::Me));
+    QCOMPARE (jttyCall ("W3SZ VK6DW RIG HERE IS A FT-1000 DE OM", false, "K1JT").call,
+              QString ("VK6DW"));
+    QCOMPARE (int (jttyCall ("W3SZ K1JT TNX DE JOE", false, "K1JT").kind),
+              int (Kind::Own));
+    QVERIFY (!jttyCall ("GRUSS AUS HAMBURG DE OM", false, "K1JT").valid ());
+    // "CALL1 CALL2 ...": the second call is the sender
+    QCOMPARE (jttyCall ("W8KMX WA8ZKR NICE, FT-891 50W HERE", false, "K1JT").call, QString ("WA8ZKR"));
+    QCOMPARE (int (jttyCall ("W8KMX WA8ZKR TOO BROKEN UP", false, "K1JT").kind), int (Kind::Other));
+    QCOMPARE (int (jttyCall ("K1JT WA8ZKR OK OM", false, "K1JT").kind), int (Kind::Me));
+    QCOMPARE (int (jttyCall ("G4ABC DL3WDG JN68", false, "DL3WDG").kind), int (Kind::Own));
+    QCOMPARE (jttyCall ("W8KMX WA8ZKR", false, "K1JT").call, QString ("WA8ZKR"));
+    QVERIFY (!jttyCall ("W8KMX WA8ZK", true, "K1JT").valid ());       // may still grow
+    QVERIFY (!jttyCall ("W8KMX", false, "K1JT").valid ());            // one call alone
+    QVERIFY (!jttyCall ("W8KMX 5NN 599", false, "K1JT").valid ());    // not two calls
+    QVERIFY (!jttyCall ("TNX W8KMX WA8ZKR", false, "K1JT").valid ()); // not at the start
+    // DE wins over the first two words
+    QCOMPARE (jttyCall ("K1JT W9XYZ DE VK6DW K", false, "K1JT").call, QString ("VK6DW"));
+    QVERIFY (!jttyCall ("K1JT W9XYZ DE VK6D", true, "K1JT").valid ());
     // a message that merely names a call is not labelled
-    QVERIFY (!jttyCall ("G4ABC DL3WDG JN68", false, "DL3WDG").valid ());
+    QVERIFY (!jttyCall ("I SAW W3SZ AT THE FLEA MARKET", false, "DL3WDG").valid ());
     QVERIFY (!jttyCall ("THE QUICK BROWN FOX K1ABC", false, "DL3WDG").valid ());
     QVERIFY (!jttyCall ("", false, "DL3WDG").valid ());
     QVERIFY (!jttyCall ("CQ", false, "DL3WDG").valid ());
@@ -119,6 +155,23 @@ private slots:
     QCOMPARE (board.labels (t + 139000).size (), 1);
     QCOMPARE (board.labels (t + 141000).size (), 0);
     QVERIFY (board.isEmpty ());
+  }
+
+  void fileLabelsStayUntilLiveDecodesStart ()
+  {
+    Board board;
+    qint64 const t = 5000000;
+    board.update (1, "CQ K1ABC FN20", 1000, false, "DL3WDG", t);
+    board.setFromFile (true);                           // a file replaces live labels
+    QVERIFY (board.isEmpty ());
+    board.update (2, "CQ K2DEF FN20", 1300, false, "DL3WDG", t);
+    QCOMPARE (board.labels (t + 3600000).size (), 1);  // no 60 s expiry
+    board.setFromFile (true);                           // same source keeps them
+    QCOMPARE (board.labels (t + 3600000).size (), 1);
+    board.setFromFile (false);                          // live again
+    QVERIFY (board.isEmpty ());
+    board.update (3, "CQ K3GHI FN20", 1000, false, "DL3WDG", t);
+    QCOMPARE (board.labels (t + 61000).size (), 0);    // live labels expire as before
   }
 
   void priorityAndOneLabelPerCall ()

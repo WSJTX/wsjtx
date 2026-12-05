@@ -144,6 +144,15 @@ retagging a retained `validated-build-*` generation as `stable` for rollback.
 Promotion and rollback are restricted to `develop`; non-promoting candidate
 builds may be run from another ref.
 
+### Introducing a new image name
+
+Merge a change introducing a new Linux CI image name just after Nightly Tests
+finish. The new name has no `stable` tag until its first promotion, so leave
+time for the refresh to finish before the next nightly run. Arrange for a
+WSJTX organization owner to grant `wsjtx-internal` write access to the new
+release image package and make it public before running Prepare Release
+Dependencies.
+
 ## First dual-distro release rollout
 
 1. Land the recipes and consumers together on the protected source branch.

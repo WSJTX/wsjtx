@@ -3863,6 +3863,7 @@ private slots:
 
   void a_later_ptt_off_drops_a_ptt_on_held_behind_an_earlier_ptt_off ()
   {
+    using namespace RigFrequency;
     RigHarness harness;
     QVERIFY (harness.listen ());
     QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
@@ -3870,32 +3871,34 @@ private slots:
     keyed.ptt (true);
     auto off = keyed;
     off.ptt (false);
-    auto halted = std::make_shared<bool> (false);
-    // Off, on, off arrive before the radio acknowledges the key-down.
+    Request const correction {1, 91, Path::Tx, 14077000};
+    auto retune = keyed;
+    retune.tx_frequency (correction.target);
+    retune.frequency_request (correction);
+    retune.split (true);
+    off.tx_frequency_command (false);
+    QSignalSpy results {&harness.rig (), &Transceiver::frequency_result};
+    // Off, on with a TX correction, off arrive before the acknowledgement.
     harness.set_command_handler (
-      [&harness, keyed, off, halted] (QString const& verb, QStringList const& args, int)
+      [&harness, retune, off] (QString const& verb, QStringList const& args, int)
       {
-        if (verb != QStringLiteral ("trx") || args != QStringList {"0", "true"} || *halted)
+        if (verb != QStringLiteral ("trx") || args != QStringList {"0", "true"})
           return false;
-        *halted = true;
-        harness.schedule_set (off, 211);
-        harness.schedule_set (keyed, 212);
-        harness.schedule_set (off, 213);
-        harness.server ().send_text_later (QStringLiteral ("trx:0,true;"), 100);
+        harness.set_now (off, 211);
+        harness.set_now (retune, 212);
+        harness.set_now (off, 213);
+        harness.server ().send_text (QStringLiteral ("trx:0,true;"));
         return true;
       });
     auto const failure_cursor = harness.failure_count ();
     auto const operation_start = harness.server ().transcript ().size ();
-    harness.set (keyed, 210);
-    QVERIFY2 (harness.server ().wait_for (
-      [&harness, operation_start]
-      {
-        return message_index (harness.server (), operation_start, Direction::ClientToServer,
-                              QStringLiteral ("trx"),
-                              [] (Message const& message) {return has_args (message, {"0", "false"});})
-          >= 0;
-      }, 5000), qPrintable (harness.diagnostics ()));
-    QTest::qWait (500);
+    auto const cursor = harness.set (keyed, 210);
+    QVERIFY2 (harness.wait_for_state (cursor, 213, [] (State const& state) {return !state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (results.size (), 1);
+    auto const dropped = qvariant_cast<Result> (results.first ().first ());
+    QVERIFY (same_operation (dropped.request, correction));
+    QCOMPARE (dropped.outcome, Outcome::Deferred);
     QCOMPARE (harness.failure_count (), failure_cursor);
     QVERIFY (!harness.state ().ptt ());
     int key_downs {0};
@@ -3906,6 +3909,14 @@ private slots:
           && message.verb == QStringLiteral ("trx") && has_args (message, {"0", "true"});
       }
     QCOMPARE (key_downs, 1);
+    retune.ptt (false);
+    auto const retry_cursor = harness.set (retune, 214);
+    QVERIFY2 (harness.wait_for_state (retry_cursor, 214, [&] (State const& state) {
+                return state.split () && state.tx_frequency () == correction.target;
+              }), qPrintable (harness.diagnostics ()));
+    auto const retried = qvariant_cast<Result> (results.last ().first ());
+    QVERIFY (same_operation (retried.request, correction));
+    QCOMPARE (retried.outcome, Outcome::Established);
   }
 
   void a_newer_tx_request_during_the_pre_key_wait_is_followed ()

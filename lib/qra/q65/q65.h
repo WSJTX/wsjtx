@@ -37,8 +37,10 @@
 // Max codeword list size in q65_decode_fullaplist
 #define Q65_FULLAPLIST_SIZE Q65_AP_LIST_CAPACITY
 
+// Guard bins on each side of the 64-tone s3 symbol spectrum (decoupled from nM=64)
+#define Q65_GUARD_BINS 128
 // maximum number of weights for the fast-fading metric evaluation
-#define Q65_FASTFADING_MAXWEIGTHS 65
+#define Q65_FASTFADING_MAXWEIGTHS (Q65_GUARD_BINS + 1)
 
 extern float q65_llh;
 

@@ -241,6 +241,68 @@ private Q_SLOTS:
     QCOMPARE (w.model ()->rowCount (), 1);
   }
 
+  void the_choices_are_on_two_rows ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("rows.ini"), QSettings::IniFormat};
+    LiveCQFakeServer livecq {"[]"};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.set_only_my_call (false);
+    w.show ();
+    w.resize (w.sizeHint ());
+    w.tick ();
+    auto * mine = w.findChild<QCheckBox *> ("mycall");
+    auto * wanted = w.findChild<QCheckBox *> ("wanted");
+    auto * hide = w.findChild<QCheckBox *> ("hidemine");
+    auto * latest = w.findChild<QCheckBox *> ("latest");
+    auto * days = w.findChild<QCheckBox *> ("wantedDaysBox");
+    auto * table = w.findChild<QTableView *> ();
+    QVERIFY (mine && wanted && hide && latest && days && table);
+    auto const top = [&w] (QWidget * c) {return c->mapTo (&w, QPoint {}).y ();};
+    auto const right = [&w] (QWidget * c) {return c->mapTo (&w, QPoint {c->width () - 1, 0}).x ();};
+    auto const near_top = [&top] (QWidget * a, QWidget * b) {return qAbs (top (a) - top (b)) <= 2;};
+    QVERIFY (near_top (wanted, mine));
+    QVERIFY (near_top (hide, days));
+    QVERIFY (near_top (latest, days));
+    QVERIFY (top (days) > top (mine));
+    QVERIFY (top (table) > top (days));
+    // with the usual fonts the controls reach no further right than the columns do
+    auto const columns = table->mapTo (&w, QPoint {}).x () + table->horizontalHeader ()->length ();
+    QVERIFY (right (latest) <= columns);
+    QVERIFY (right (wanted) <= columns);
+    w.close ();
+  }
+
+  void the_rows_widen_the_window_when_the_columns_are_narrower_than_they_are ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("narrow.ini"), QSettings::IniFormat};
+    LiveCQFakeServer livecq {"[]"};
+    QFont small;
+    small.setPointSize (4);                                // narrow columns, the boxes keep the application font
+    W w {&settings, small, [] {return context;}, band_of};
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.set_only_my_call (false);
+    w.show ();
+    w.resize (w.sizeHint ());
+    w.tick ();
+    auto * table = w.findChild<QTableView *> ();
+    auto * latest = w.findChild<QCheckBox *> ("latest");
+    QVERIFY (table && latest);
+    // the rows reach past the columns (else this checks nothing)
+    auto const columns = table->mapTo (&w, QPoint {}).x () + table->horizontalHeader ()->length ();
+    QVERIFY (latest->mapTo (&w, QPoint {latest->width () - 1, 0}).x () > columns);
+    for (auto * box : w.findChildren<QCheckBox *> ())
+      QVERIFY2 (box->width () >= box->sizeHint ().width (), qPrintable (box->text ()));
+    auto * days_button = w.findChild<QToolButton *> ("wantedDaysButton");
+    QVERIFY (days_button);
+    QVERIFY (days_button->width () >= days_button->sizeHint ().width ());
+    w.close ();
+  }
+
   // Every question is asked once, then again every interval, not at every tick; a changed question
   // waits for the minimum gap, and a call change does not.
   void asking_is_paced_by_the_interval_and_the_gap ()
