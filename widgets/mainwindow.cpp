@@ -2959,7 +2959,8 @@ void MainWindow::dataSink(qint64 frames)
       } else {
         dgrd = "NoVal";
       }
-      save_wave_file (m_fnameWE, samples, m_freqNominalPeriod, dgrd);
+      save_wave_file (m_fnameWE, samples,
+                      m_mode=="WSPR" ? m_dialFreqRxWSPR : m_freqNominalPeriod, dgrd);
       if (m_mode=="WSPR") {
         auto c2name {(m_fnameWE + ".c2").toLocal8Bit ()};
         int nsec=120;
@@ -13672,7 +13673,7 @@ void MainWindow::replayDecodes ()
         {
           auto const& parts = message.split (' ', SkipEmptyParts);
           if (parts.size () >= 5 && parts[3].contains ('.')) {
-            postWSPRDecode (false, parts);
+            postWSPRDecode (false, parts, m_diskData);
           } else {
             postDecode (false, message);
           }
@@ -13702,7 +13703,7 @@ void MainWindow::postDecode (bool is_new, QString const& message)
     }
 }
 
-void MainWindow::postWSPRDecode (bool is_new, QStringList parts)
+void MainWindow::postWSPRDecode (bool is_new, QStringList parts, bool off_air)
 {
   if (parts.size () < 8)
     {
@@ -13711,7 +13712,7 @@ void MainWindow::postWSPRDecode (bool is_new, QStringList parts)
   m_messageClient->WSPR_decode (is_new, QTime::fromString (parts[0], "hhmm"), parts[1].toInt ()
                                 , parts[2].toFloat (), Radio::frequency (parts[3].toDouble (), 6)
                                 , parts[4].toInt (), parts[5], parts[6], parts[7].toInt ()
-                                , m_diskData);
+                                , off_air);
 }
 
 void MainWindow::networkError (QString const& e)
@@ -13762,6 +13763,11 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
       ui->DecodeButton->setChecked (false);
       // Replayed spots must never reach WSPRnet.
       if(m_uploadWSPRSpots && m_config.is_transceiver_online() && !m_wsprDecodeIsReplay) { // need working rig control
+        // A replay rewrites wspr_spots.txt, so the timer uploads its own copy.
+        auto const& dataDir = m_config.writeable_data_dir ();
+        QFile::remove (dataDir.absoluteFilePath ("wspr_spots_pending.txt"));
+        QFile::rename (dataDir.absoluteFilePath ("wspr_spots.txt"),
+                       dataDir.absoluteFilePath ("wspr_spots_pending.txt"));
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
         uploadTimer.start(QRandomGenerator::global ()->bounded (0, 20000)); // Upload delay
 #else
@@ -13791,7 +13797,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
                   .arg(rxFields.at(5).leftJustified (12))
                   .arg(rxFields.at(6), -6)
                   .arg(rxFields.at(7), 3);
-          postWSPRDecode (true, rxFields);
+          postWSPRDecode (true, rxFields, m_wsprDecodeIsReplay);
           grid = rxFields.at(6);
       } else if ( rxFields.count() == 7 ) { // Type 2 message
           rxLine = QString("%1 %2 %3 %4 %5   %6  %7  %8")
@@ -13803,7 +13809,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
                   .arg(rxFields.at(5).leftJustified (12))
                   .arg("", -6)
                   .arg(rxFields.at(6), 3);
-          postWSPRDecode (true, rxFields);
+          postWSPRDecode (true, rxFields, m_wsprDecodeIsReplay);
       } else {
           rxLine = t;
       }
@@ -13910,11 +13916,11 @@ void MainWindow::uploadWSPRSpots (bool direct_post, QString const& decode_text)
     }
   else
     {
-      // queues spots for each decode in wspr_spots.txt
+      // queues spots for each decode in the batch set aside at <DecodeFinished>
       wsprNet->upload (m_config.my_callsign (), m_config.my_grid (), rfreq, tfreq,
                        m_mode, m_TRperiod, pct,
                        QString::number (m_dBm), version (),
-                       m_config.writeable_data_dir ().absoluteFilePath ("wspr_spots.txt"));
+                       m_config.writeable_data_dir ().absoluteFilePath ("wspr_spots_pending.txt"));
     }
 }
 

@@ -1879,7 +1879,7 @@ private:
   void locationChange(QString const& location);
   void replayDecodes ();
   void postDecode (bool is_new, QString const& message);
-  void postWSPRDecode (bool is_new, QStringList message_parts);
+  void postWSPRDecode (bool is_new, QStringList message_parts, bool off_air);
   void enable_DXCC_entity (bool on);
   void switch_mode (Mode);
   bool hasMsk144BaseFrequency () const {return m_msk144basefreq > 0;}
