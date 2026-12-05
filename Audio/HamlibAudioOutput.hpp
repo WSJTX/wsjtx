@@ -24,7 +24,7 @@ public:
   bool isIdle () const override {return state_ == State::Stopped || state_ == State::Failed;}
 
   Q_SLOT void setSession (std::shared_ptr<HamlibStreamSession> session);
-  Q_SLOT void setFormat (QAudioDeviceInfo const&, unsigned channels,
+  Q_SLOT void setFormat (AudioDeviceInfo const&, unsigned channels,
                          int frames_buffered = 0) override;
   Q_SLOT void restart (QIODevice * source, TxEvidence::TxPlaybackContext,
                        qint64 period_offset_ms = -1) override;

@@ -280,7 +280,7 @@ add_executable (test_audio_source_router
   ${CMAKE_SOURCE_DIR}/Audio/soundin.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp)
 target_link_libraries (test_audio_source_router
-  wsjt_qtmm wsjt_qt Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia)
+  wsjt_qtmm wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 target_include_directories (test_audio_source_router PRIVATE ${CMAKE_BINARY_DIR})
 add_test (NAME test_audio_source_router COMMAND test_audio_source_router)
 set_tests_properties (test_audio_source_router PROPERTIES TIMEOUT 60)
@@ -294,7 +294,7 @@ add_executable (test_sound_output_router
   ${CMAKE_SOURCE_DIR}/Audio/soundout.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp)
 target_link_libraries (test_sound_output_router
-  wsjt_qtmm wsjt_qt Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia)
+  wsjt_qtmm wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 add_test (NAME test_sound_output_router COMMAND test_sound_output_router)
 set_tests_properties (test_sound_output_router PROPERTIES TIMEOUT 90)
 if (HAVE_HAMLIB_STREAM_API)
@@ -304,7 +304,7 @@ if (HAVE_HAMLIB_STREAM_API)
     ${CMAKE_SOURCE_DIR}/Transceiver/HamlibStreamSession.cpp
     ${CMAKE_SOURCE_DIR}/Transceiver/HamlibStreamSessionFailure.cpp)
   target_link_libraries (test_hamlib_stream_session
-    Hamlib::Hamlib Threads::Threads Qt5::Core Qt5::Test)
+    Hamlib::Hamlib Threads::Threads ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
   target_include_directories (test_hamlib_stream_session PRIVATE ${CMAKE_BINARY_DIR})
   add_test (NAME test_hamlib_stream_session COMMAND test_hamlib_stream_session)
   set_tests_properties (test_hamlib_stream_session PROPERTIES TIMEOUT 30)
@@ -315,8 +315,8 @@ add_executable (test_hamlib_audio_input
   ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp)
 target_link_libraries (test_hamlib_audio_input
-  wsjt_qtmm wsjt_qt Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia
-  Qt5::Network)
+  wsjt_qtmm wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia
+  ${WSJT_QT_PACKAGE}::Network)
 target_include_directories (test_hamlib_audio_input PRIVATE ${CMAKE_BINARY_DIR})
 if (RIGCTLD_EXE)
   target_compile_definitions (test_hamlib_audio_input PRIVATE
@@ -331,7 +331,7 @@ if (HAVE_HAMLIB_STREAM_API)
     ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp
     ${CMAKE_SOURCE_DIR}/Logger.cpp)
   target_link_libraries (test_hamlib_audio_decode
-    wsjt_qtmm wsjt_qt test_decoder_engine_signal Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia)
+    wsjt_qtmm wsjt_qt test_decoder_engine_signal Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
   target_include_directories (test_hamlib_audio_decode PRIVATE ${CMAKE_BINARY_DIR})
   add_test (NAME test_hamlib_audio_decode COMMAND test_hamlib_audio_decode)
   set_tests_properties (test_hamlib_audio_decode PROPERTIES TIMEOUT 30)
@@ -347,7 +347,7 @@ add_executable (test_hamlib_audio_output
   ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp)
 target_link_libraries (test_hamlib_audio_output
-  wsjt_qt wsjt_fort_common Boost::log_setup Qt5::Core Qt5::Test Qt5::Multimedia)
+  wsjt_qt wsjt_fort_common Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 target_include_directories (test_hamlib_audio_output PRIVATE ${CMAKE_BINARY_DIR})
 add_test (NAME test_hamlib_audio_output COMMAND test_hamlib_audio_output)
 set_tests_properties (test_hamlib_audio_output PROPERTIES TIMEOUT 30)

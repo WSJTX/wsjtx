@@ -1,6 +1,5 @@
 #include <QtTest>
 
-#include <QAudioDeviceInfo>
 #include <QIODevice>
 #include <QScopeGuard>
 #include <QSignalSpy>

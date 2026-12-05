@@ -37,7 +37,7 @@ public:
   // May be called from any thread; runs on this object's thread. A running
   // transmission keeps the sink it started on until it stops; the next
   // restart () takes the new route.
-  Q_SLOT void selectSink (Sink);
+  void selectSink (Sink);
 
   // Only local faults invalidate saved device selections, before error ()
   // requests a stop that changes the current transmission's context.
@@ -58,7 +58,7 @@ public:
   int bufferSize () const override;
   int unplayedBufferBytes () const override;
 
-  Q_SLOT void setFormat (QAudioDeviceInfo const&, unsigned channels, int frames_buffered = 0) override;
+  Q_SLOT void setFormat (AudioDeviceInfo const&, unsigned channels, int frames_buffered = 0) override;
   Q_SLOT void restart (QIODevice *, TxEvidence::TxPlaybackContext,
                        qint64 period_offset_ms = -1) override;
   Q_SLOT void suspend () override;

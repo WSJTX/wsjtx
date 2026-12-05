@@ -6,7 +6,6 @@
 #include <limits>
 #include <utility>
 
-#include <QAudioDeviceInfo>
 #include <QDebug>
 #include <QSysInfo>
 
@@ -53,7 +52,7 @@ void HamlibAudioInput::setAttenuationDb (int attenuationDb)
   attenuation_gain_ = std::pow (10., -attenuation / 20.);
 }
 
-void HamlibAudioInput::start (QAudioDeviceInfo const&, int framesPerBuffer,
+void HamlibAudioInput::start (AudioDeviceInfo const&, int framesPerBuffer,
                               AudioDevice * sink, unsigned downSampleFactor,
                               AudioDevice::Channel)
 {

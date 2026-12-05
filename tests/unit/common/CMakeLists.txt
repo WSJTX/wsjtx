@@ -77,7 +77,7 @@ set_tests_properties (test_configuration_history_sources_scaled PROPERTIES
   TIMEOUT 60)
 
 add_executable (test_direct_hamlib_recovery test_direct_hamlib_recovery.cpp)
-target_link_libraries (test_direct_hamlib_recovery Qt5::Core Qt5::Test)
+target_link_libraries (test_direct_hamlib_recovery ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 add_test (NAME test_direct_hamlib_recovery COMMAND test_direct_hamlib_recovery)
 
 add_executable (test_callsign_validator

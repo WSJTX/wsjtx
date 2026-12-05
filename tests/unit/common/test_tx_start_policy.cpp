@@ -127,8 +127,9 @@ void TestTxStartPolicy::networkPreparationSelectsSlotParity ()
 
 void TestTxStartPolicy::networkPreparationCrossesMidnight ()
 {
-  qint64 const midnight = QDateTime {QDate {2026, 10, 15}, QTime {0, 0}, Qt::UTC}
-    .toMSecsSinceEpoch ();
+  auto const date = QDateTime::fromString (QStringLiteral ("2026-10-15T00:00:00Z"), Qt::ISODate);
+  QVERIFY (date.isValid ());
+  auto const midnight = date.toMSecsSinceEpoch ();
   auto const plan = network_tx_start_plan (midnight - 1500, 15000, true, 500);
   QCOMPARE (plan.slot_start_ms, midnight);
   QVERIFY (plan.preparation_window_open);

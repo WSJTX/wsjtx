@@ -1,6 +1,5 @@
 #include "Audio/AudioSourceRouter.hpp"
 
-#include <QAudioDeviceInfo>
 #include <QMetaObject>
 #include <QThread>
 
@@ -45,6 +44,9 @@ void AudioSourceRouter::adopt (AudioInputSource * child)
            [this, child] (QString const& message) {
              if (child == active ()) Q_EMIT error (message);
            });
+  connect (child, &AudioInputSource::deviceUnavailable, this, [this, child] {
+    if (child == active ()) Q_EMIT deviceUnavailable ();
+  });
   connect (child, &AudioInputSource::status, this,
            [this, child] (QString const& message) {
              if (child == active ()) Q_EMIT status (message);
@@ -106,7 +108,7 @@ void AudioSourceRouter::restartActive ()
     }
 }
 
-void AudioSourceRouter::start (QAudioDeviceInfo const& device, int framesPerBuffer,
+void AudioSourceRouter::start (AudioDeviceInfo const& device, int framesPerBuffer,
                                AudioDevice * sink, unsigned downSampleFactor,
                                AudioDevice::Channel channel)
 {

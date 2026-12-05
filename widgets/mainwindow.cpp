@@ -57,6 +57,7 @@
 #include <QButtonGroup>
 #include <QActionGroup>
 #include <QSignalBlocker>
+#include <QTimeZone>
 #include <QScopedValueRollback>
 #include <QMetaMethod>
 #include <QGridLayout>
@@ -6839,7 +6840,11 @@ QDateTime MainWindow::receiveDateTime () const
 {
   auto const periodStart = m_receiveConsumer.periodStartUtcMs ();
   return !m_diskData && periodStart
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    ? QDateTime::fromMSecsSinceEpoch (periodStart, QTimeZone::UTC)
+#else
     ? QDateTime::fromMSecsSinceEpoch (periodStart, Qt::UTC)
+#endif
     : QDateTime::currentDateTimeUtc ();
 }
 

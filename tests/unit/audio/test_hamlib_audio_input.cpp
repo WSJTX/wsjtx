@@ -1,6 +1,5 @@
 #include <QtTest>
 
-#include <QAudioDeviceInfo>
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDeadlineTimer>
@@ -38,6 +37,7 @@
 #include <hamlib/port.h>
 #include "wsjtx_config.h"
 
+#include "Audio/AudioDeviceInfo.hpp"
 #include "Audio/AudioDevice.hpp"
 #include "Audio/HamlibAudioInput.hpp"
 #include "DecDataMutex.hpp"
@@ -456,7 +456,7 @@ private slots:
     HamlibAudioInput input;
     RecordingAudioSink sink;
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     Q_EMIT session->audioRxOpened (0, 12000, 1, 0, QStringLiteral ("inactive"));
     Q_EMIT session->audioRxPcm (0, pcmSamples ({100, -100}), 0, 0);
     QCoreApplication::processEvents ();
@@ -502,7 +502,7 @@ private slots:
     HamlibAudioInput input;
     RecordingAudioSink sink;
 
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     sink.pcm = QByteArray {"received", 8};
 
     input.reset (true);
@@ -519,7 +519,7 @@ private slots:
     RecordingAudioSink sink;
 
     input.setSession (first);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     Q_EMIT first->audioRxOpened (1, 12000, 1, 0, QStringLiteral ("first"));
 
@@ -552,7 +552,7 @@ private slots:
     RecordingAudioSink sink;
 
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     Q_EMIT session->audioRxOpened (1, 48000, 1, 0, QStringLiteral ("first"));
     Q_EMIT session->audioRxPcm (1, pcmSamples ({512, -1024}), 0, 0);
@@ -581,7 +581,7 @@ private slots:
     HamlibAudioInput input {0};
     RecordingAudioSink sink;
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     QSignalSpy errors {&input, &AudioInputSource::error};
     QSignalSpy statuses {&input, &AudioInputSource::status};
@@ -604,7 +604,7 @@ private slots:
     HamlibAudioInput input {0};
     RecordingAudioSink sink;
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     QSignalSpy errors {&input, &AudioInputSource::error};
     Q_EMIT session->audioRxError (1, QStringLiteral ("owned stream failure"));
@@ -623,7 +623,7 @@ private slots:
     auto const source = pcmSamples ({-32768, 32767, -10000, 10000, -1, 0, 1});
 
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     Q_EMIT session->audioRxOpened (1, 48000, 1, 0, QStringLiteral ("first"));
     Q_EMIT session->audioRxPcm (1, source, 0, 0);
@@ -649,7 +649,7 @@ private slots:
     auto const source = pcmSamples ({-32768, 32767, -10000, 10000});
 
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     Q_EMIT session->audioRxOpened (1, 48000, 1, 0, QStringLiteral ("first"));
     Q_EMIT session->audioRxPcm (1, source, 0, 0);
@@ -673,7 +673,7 @@ private slots:
     connect (&input, &AudioInputSource::streamDescriptorChanged,
              &detector, &Detector::setStreamDescriptor);
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 1200, &detector, 4);
+    input.start (AudioDeviceInfo {}, 1200, &detector, 4);
     input.resume ();
     Q_EMIT session->audioRxOpened (1, 12000, 1, 0, QStringLiteral ("first"));
     Q_EMIT session->audioRxPcm (1, pcmSamples ({512, 1024, 1536, 2048}),
@@ -716,7 +716,7 @@ private slots:
     RecordingAudioSink sink;
 
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     Q_EMIT session->audioRxOpened (1, 48000, 1, 0, QStringLiteral ("first"));
     Q_EMIT session->audioRxClosed (1);
@@ -762,7 +762,7 @@ private slots:
     connect (&input, &AudioInputSource::streamDescriptorChanged,
              &detector, &Detector::setStreamDescriptor);
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 1200, &detector, 1);
+    input.start (AudioDeviceInfo {}, 1200, &detector, 1);
     input.resume ();
     Q_EMIT session->audioRxOpened (1, 12000, 1, 0, QStringLiteral ("first"));
     std::array<short, 240> samples;
@@ -823,7 +823,7 @@ private slots:
     connect (&input, &AudioInputSource::streamDescriptorChanged,
              &detector, &Detector::setStreamDescriptor);
     input.setSession (first);
-    input.start (QAudioDeviceInfo {}, 4800, &detector, 4);
+    input.start (AudioDeviceInfo {}, 4800, &detector, 4);
     input.resume ();
     Q_EMIT first->audioRxOpened (1, 12000, 1, 0, QStringLiteral ("first"));
     Q_EMIT first->audioRxPcm (1, pcmSamples ({1, 2, 3}), 0, 0);
@@ -855,7 +855,7 @@ private slots:
     HamlibAudioInput input {0};
     RecordingAudioSink sink;
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     Q_EMIT session->audioRxOpened (1, rate, 1, 0, QStringLiteral ("opened rate"));
     auto const source = pcmSamples ({100, -100});
@@ -883,7 +883,7 @@ private slots:
     RecordingAudioSink sink;
     QSignalSpy errors {&input, &AudioInputSource::error};
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     Q_EMIT session->audioRxOpened (1, rate, channels, 0, QStringLiteral ("unsupported"));
     Q_EMIT session->audioRxPcm (1, pcmSamples ({100, -100}), 0, 0);
@@ -938,7 +938,7 @@ private slots:
     input.setSession (session);
     QSignalSpy opened {session.get (), &HamlibStreamSession::audioRxOpened};
     QSignalSpy errors {session.get (), &HamlibStreamSession::audioRxError};
-    input.start (QAudioDeviceInfo {}, 9600, &sink, 4);
+    input.start (AudioDeviceInfo {}, 9600, &sink, 4);
     input.resume ();
     QTRY_COMPARE (opened.size (), 1);
     QTRY_VERIFY (input.streamDescriptor ().isValid ());
@@ -999,7 +999,7 @@ private slots:
                  }
              }, Qt::DirectConnection);
 
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     QVERIFY (!input.streamDescriptor ().isValid ());
 
@@ -1085,7 +1085,7 @@ private slots:
         droppedFrames += dropped;
       }, Qt::DirectConnection);
     rig.start (1);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     // Leave the consumer's event loop stopped while the RX worker continues.
     QTest::qSleep (300);
@@ -1105,7 +1105,7 @@ private slots:
     HamlibAudioInput input {0};
     RecordingAudioSink sink;
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &sink, 4);
+    input.start (AudioDeviceInfo {}, 4800, &sink, 4);
     input.resume ();
     Q_EMIT session->audioRxOpened (1, 48000, 1, 0, QStringLiteral ("counted loss"));
     auto const source = pcmSamples ({100, -100});

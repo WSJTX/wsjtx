@@ -1,5 +1,4 @@
 #include <QtTest>
-#include <QAudioDeviceInfo>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QElapsedTimer>
@@ -22,6 +21,7 @@
 #include <hamlib/rig.h>
 #include <boost/log/keywords/channel.hpp>
 
+#include "Audio/AudioDeviceInfo.hpp"
 #include "Audio/HamlibAudioInput.hpp"
 #include "DecoderEngine.h"
 #include "Detector/Detector.hpp"
@@ -198,7 +198,7 @@ private slots:
       });
     QSignalSpy errors {&input, &AudioInputSource::error};
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 4800, &detector, 4);
+    input.start (AudioDeviceInfo {}, 4800, &detector, 4);
     input.resume ();
     Q_EMIT session->audioRxOpened (1, networkRate, 1, 0, QStringLiteral ("injected FT8 PCM"));
     QCoreApplication::sendPostedEvents (&input, QEvent::MetaCall);
@@ -420,7 +420,7 @@ private slots:
       rig.stop ();
     });
     input.setSession (session);
-    input.start (QAudioDeviceInfo {}, 1200, &detector, 1);
+    input.start (AudioDeviceInfo {}, 1200, &detector, 1);
     rig.start (1);
     input.resume ();
     QTRY_VERIFY_WITH_TIMEOUT (input.streamDescriptor ().isValid (), 2000);

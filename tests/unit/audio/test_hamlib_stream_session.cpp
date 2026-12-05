@@ -77,7 +77,7 @@ namespace
       std::lock_guard<std::mutex> lock {state_->mutex};
       if (timeoutMs <= 0 || timeoutMs > 20) return QStringLiteral ("unbounded write timeout");
       if (state_->failWrite) return QStringLiteral ("simulated link loss");
-      written = state_->writable ? std::min (126, pcm.size () - offset) : 0;
+      written = state_->writable ? std::min<qint64> (126, pcm.size () - offset) : 0;
       if (written)
         {
           if (!offset) state_->blockStarts.push_back (now_ ());

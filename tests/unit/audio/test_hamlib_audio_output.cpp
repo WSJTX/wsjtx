@@ -1,5 +1,4 @@
 #include <QtTest>
-#include <QAudioDeviceInfo>
 #include <QBuffer>
 #include <QElapsedTimer>
 #include <QSignalSpy>

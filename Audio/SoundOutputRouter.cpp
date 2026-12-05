@@ -1,7 +1,6 @@
 #include "Audio/SoundOutputRouter.hpp"
 #include "Audio/HamlibAudioOutput.hpp"
 
-#include <QAudioDeviceInfo>
 #include <QIODevice>
 #include <QMetaObject>
 #include <QThread>
@@ -118,7 +117,7 @@ int SoundOutputRouter::unplayedBufferBytes () const
   return running ()->unplayedBufferBytes ();
 }
 
-void SoundOutputRouter::setFormat (QAudioDeviceInfo const& device, unsigned channels, int frames_buffered)
+void SoundOutputRouter::setFormat (AudioDeviceInfo const& device, unsigned channels, int frames_buffered)
 {
   // Recording only: neither sink opens anything here. The device keeps its
   // format for the next time it is selected; Hamlib needs the channel count.

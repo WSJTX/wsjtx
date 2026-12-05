@@ -33,7 +33,6 @@
 #include <QFuture>
 #include <QFutureSynchronizer>
 #include <QFutureWatcher>
-#include <QDateTime>
 #include <array>
 #include <initializer_list>
 #include <memory>

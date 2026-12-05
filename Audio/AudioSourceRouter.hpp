@@ -4,7 +4,6 @@
 
 #include "Audio/AudioInputSource.hpp"
 
-#include <QAudioDeviceInfo>
 #include <QPointer>
 #include <QString>
 #include <memory>
@@ -44,7 +43,7 @@ public:
   // Only local device errors may invalidate the saved sound-card selection.
   Q_SIGNAL void deviceError (QString message) const;
 
-  Q_SLOT void start (QAudioDeviceInfo const&, int framesPerBuffer,
+  Q_SLOT void start (AudioDeviceInfo const&, int framesPerBuffer,
                      AudioDevice * sink, unsigned downSampleFactor,
                      AudioDevice::Channel = AudioDevice::Mono) override;
   Q_SLOT void suspend () override;
@@ -63,7 +62,7 @@ private:
   // The last start () arguments, so a live source switch can re-issue them.
   // The device is among them: the sound card is the one source that needs
   // it, and a switch back to it with no device to give restarts nothing.
-  QAudioDeviceInfo m_deviceInfo;
+  AudioDeviceInfo m_deviceInfo;
   QPointer<AudioDevice> m_sink;
   int m_framesPerBuffer {0};
   unsigned m_downSampleFactor {1};

@@ -79,7 +79,7 @@ void HamlibAudioOutput::setSession (std::shared_ptr<HamlibStreamSession> session
     }, Qt::QueuedConnection);
 }
 
-void HamlibAudioOutput::setFormat (QAudioDeviceInfo const&, unsigned channels, int)
+void HamlibAudioOutput::setFormat (AudioDeviceInfo const&, unsigned channels, int)
 {
   channels_ = channels;
 }
@@ -412,7 +412,7 @@ int HamlibAudioOutput::unplayedBufferBytes () const
 {
   if (state_ == State::Stopped || state_ == State::Failed || state_ == State::Closing) return 0;
   auto const tail = state_ == State::Tail
-    ? qBound<qint64> (0, deadline_ms_ - clock_.elapsed (), tailMs ())
+    ? std::clamp<qint64> (deadline_ms_ - clock_.elapsed (), 0, tailMs ())
     : tailMs ();
   auto const pending = qMax (backend_pending_bytes_, submitted_bytes_ - accepted_bytes_);
   auto const ring = state_ == State::Tail ? 0 : backend_buffer_ms * sample_rate / 1000 * 2;

@@ -1,11 +1,11 @@
 #include <QtTest>
 
-#include <QAudioDeviceInfo>
 #include <QSignalSpy>
 #include <QThread>
 
 #include <atomic>
 
+#include "Audio/AudioDeviceInfo.hpp"
 #include "Audio/AudioDevice.hpp"
 #include "Audio/AudioSourceRouter.hpp"
 #include "Audio/HamlibAudioInput.hpp"
@@ -52,7 +52,7 @@ namespace
       descriptor.can_report_discontinuities = true;
     }
 
-    void start (QAudioDeviceInfo const&, int frames, AudioDevice * target, unsigned factor,
+    void start (AudioDeviceInfo const&, int frames, AudioDevice * target, unsigned factor,
                 AudioDevice::Channel selectedChannel) override
     {
       ++startCount;
@@ -227,6 +227,21 @@ private:
     Q_EMIT router.active ()->error ("Hamlib failure");
     QCOMPARE (errors.size (), 2);
     QCOMPARE (deviceErrors.size (), 1);
+  }
+
+  Q_SLOT void device_unavailability_follows_the_active_source ()
+  {
+    auto fixture = std::make_unique<DeviceFixture> ();
+    auto * device = fixture.get ();
+    AudioSourceRouter router {std::move (fixture), nullptr};
+    QSignalSpy unavailable {&router, &AudioInputSource::deviceUnavailable};
+
+    Q_EMIT device->deviceUnavailable ();
+    QCOMPARE (unavailable.size (), 1);
+
+    router.selectSource (AudioSourceRouter::Source::Hamlib);
+    Q_EMIT device->deviceUnavailable ();
+    QCOMPARE (unavailable.size (), 1);
   }
 
   Q_SLOT void hamlib_configuration_is_queued_on_the_audio_thread ()
