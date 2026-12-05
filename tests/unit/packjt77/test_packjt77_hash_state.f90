@@ -3,8 +3,8 @@ program test_packjt77_hash_state
   use packjt77
   use packjt77_test_helpers
   use ft8_mod1, only : mycall, hiscall, lhound, mybcall, hisbcall, hisgrid4, apcqsym, apsym, aptypebits, &
-       apsymmyns2, apsymmynsrr73, apsymmyns73, apsymmynsrrr, apsymdxstd, apsymsp, idtone56_valid, idtone56, idtonecqdx_valid, idtonecqdx, &
-       aptypebitsmy, aptypebitsdx
+       apsymmyns2, apsymmynsrr73, apsymmyns73, apsymmynsrrr, apsymdxstd, apsymsp, idtone56_valid, &
+       idtonecqdx_valid, idtonecqdx, aptypebitsmy, aptypebitsdx
   implicit none
 
   integer :: ntests
@@ -1138,7 +1138,8 @@ contains
     hiscall='K1ABC/P     '
     hisbcall='K1ABC/P     '
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
-    call assert_true('nonstandard-MyCall template rebuilt (invalid: a /P report cannot be packed) after MyCall and the DX call changed together', &
+    call assert_true('nonstandard-MyCall template rebuilt (invalid: a /P report cannot be packed) after ' // &
+         'MyCall and the DX call changed together', &
          apsymmyns2(1).eq.99)
     lmycallstd=.true.
     mycall='N0AAA       '
