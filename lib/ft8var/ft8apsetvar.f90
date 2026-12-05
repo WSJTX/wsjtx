@@ -90,16 +90,10 @@ entry reset_ft8apsetvar()
              (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 1
         read(c77,'(77i1)',err=1) apcqsym(1:77)
         apcqsym=2*apcqsym-1
-! A /P DX call in hound mode stops the rebuild here: the hound templates are
-! invalid, and MyCall and the hound setting stay due for the next rebuild. With a
-! nonstandard MyCall the rebuild goes on below.
-        if(i3.eq.2 .and. .not.(lmycallstd .and. lhiscallstd .and. .not.lhound)) then
+! The MyCall and DX call template is not built for a /P DX call when MyCall is
+! nonstandard. The hound templates below use base calls and are built for it.
+        if(i3.eq.2 .and. .not.lhound .and. .not.lmycallstd) then
           apsym=0; apsym(1)=99; apsym(30)=99 ! not built for this DX call
-          if(lhound) then
-            apsymsp=0; apsymsp(1)=99; apsymsp(30)=99 ! not built for this DX call
-            mycallprev=mycallsave; lhoundprev=lhoundsave; first=firstsave
-            go to 32
-          endif
         endif
       endif
 
