@@ -135,34 +135,57 @@ entry reset_ft8apsetvar()
 
     if(.not.lhound .and. .not.lmycallstd .and. len_trim(mycall).gt.2) then
       if(lhiscallstd) then
-! The build stops at the first message the packer rejects, so the templates after it
-! stay invalid; the report, which the packer rejects for a /P DX call, comes last.
+! The report and each type 4 message are built on their own: a message the packer
+! or the configured unpacker rejects (the report for a /P DX call, a type 4 message
+! for an 11-character MyCall ending in /A) leaves only its own template invalid.
+        msg='<'//trim(mycall)//'> '//trim(hiscall)//' -15'
+        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
+        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
+        if(i3.eq.1 .and. msg.eq.msgchk .and. unpk77_successvar) then
+          read(c77,'(58i1)',iostat=ios) apsymmyns2(1:58)
+          if(ios.eq.0) then
+            apsymmyns2=2*apsymmyns2-1
+          else
+            apsymmyns2=0; apsymmyns2(1)=99; apsymmyns2(30)=99
+          endif
+        endif
+
         nlenmyc=len_trim(mycall)
         msg=trim(mycall)//' <'//trim(hiscall)//'> RR73'
         call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
         call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-        if(i3.ne.4 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 6
-        read(c77,'(77i1)',err=6) apsymmynsrr73(1:77)
-        apsymmynsrr73=2*apsymmynsrr73-1
+        if(i3.eq.4 .and. msg.eq.msgchk .and. unpk77_successvar) then
+          read(c77,'(77i1)',iostat=ios) apsymmynsrr73(1:77)
+          if(ios.eq.0) then
+            apsymmynsrr73=2*apsymmynsrr73-1
+          else
+            apsymmynsrr73=0; apsymmynsrr73(1)=99; apsymmynsrr73(30)=99
+          endif
+        endif
+
         msg=trim(mycall)//' <'//trim(hiscall)//'> 73'
         call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
         call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-        if(i3.ne.4 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 7
-        read(c77,'(77i1)',err=7) apsymmyns73(1:77)
-        apsymmyns73=2*apsymmyns73-1
+        if(i3.eq.4 .and. msg.eq.msgchk .and. unpk77_successvar) then
+          read(c77,'(77i1)',iostat=ios) apsymmyns73(1:77)
+          if(ios.eq.0) then
+            apsymmyns73=2*apsymmyns73-1
+          else
+            apsymmyns73=0; apsymmyns73(1)=99; apsymmyns73(30)=99
+          endif
+        endif
+
         msg=trim(mycall)//' <'//trim(hiscall)//'> RRR'
         call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
         call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-        if(i3.ne.4 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 15
-        read(c77,'(77i1)',err=15) apsymmynsrrr(1:77)
-        apsymmynsrrr=2*apsymmynsrrr-1
-
-        msg='<'//trim(mycall)//'> '//trim(hiscall)//' -15'
-        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-        if(i3.ne.1 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 5
-        read(c77,'(58i1)',err=5) apsymmyns2(1:58)
-        apsymmyns2=2*apsymmyns2-1
+        if(i3.eq.4 .and. msg.eq.msgchk .and. unpk77_successvar) then
+          read(c77,'(77i1)',iostat=ios) apsymmynsrrr(1:77)
+          if(ios.eq.0) then
+            apsymmynsrrr=2*apsymmynsrrr-1
+          else
+            apsymmynsrrr=0; apsymmynsrrr(1)=99; apsymmynsrrr(30)=99
+          endif
+        endif
 
       else if(lnohiscall) then
 
@@ -267,9 +290,6 @@ entry reset_ft8apsetvar()
   go to 32
 3 apsymdxnsrr73=0; apsymdxnsrr73(1)=99; apsymdxnsrr73(30)=99; go to 32
 4 apsymdxns73=0; apsymdxns73(1)=99; apsymdxns73(30)=99; go to 32
-5 apsymmyns2=0; apsymmyns2(1)=99; apsymmyns2(30)=99; go to 32
-6 apsymmynsrr73=0; apsymmynsrr73(1)=99; apsymmynsrr73(30)=99; go to 32
-7 apsymmyns73=0; apsymmyns73(1)=99; apsymmyns73(30)=99; go to 32
 8 apsymmyns1=0; apsymmyns1(1)=99; go to 32
 9 apsym=0; apsym(1)=99; apsym(30)=99; go to 32
 10 apsymsp=0; apsymsp(1)=99; apsymsp(30)=99; go to 32
@@ -277,7 +297,6 @@ entry reset_ft8apsetvar()
 12 apsymdxnsrrr=0; apsymdxnsrrr(1)=99; apsymdxnsrrr(30)=99; go to 32
 13 apsymdxnsr73=0; apsymdxnsr73(1)=99; apsymdxnsr73(30)=99; go to 32
 14 apsymdxns732=0; apsymdxns732(1)=99; apsymdxns732(30)=99; go to 32
-15 apsymmynsrrr=0; apsymmynsrrr(1)=99; apsymmynsrrr(30)=99; go to 32
 
 32 continue
 

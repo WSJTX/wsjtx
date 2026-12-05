@@ -1356,9 +1356,9 @@ contains
          apsymsp(1).ne.99 .and. apsymsp(1).ne.7.0)
     lhound=.false.
 
-! A rebuild that stops early leaves the nonstandard MyCall templates invalid, not
-! those of the previous DX call: a MyCall that a type 4 message cannot carry, and a
-! DX call whose CQ cannot be packed.
+! A template that cannot be built stays invalid, not that of the previous DX call: a
+! type 4 message the configured unpacker rejects (an 11-character MyCall ending in
+! /A) and a DX call whose CQ cannot be packed.
     lmycallstd=.false.
     lhound=.false.
     lhiscallstd=.true.
@@ -1373,10 +1373,15 @@ contains
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     call assert_true('nonstandard MyCall templates built', &
          apsymmynsrr73(1).ne.99 .and. apsymmyns2(1).ne.99 .and. apsymdxstd(1).ne.99)
-    mycall='PJ4/N0AAAXY1'
+    mycall='GB1000ABC/A '
+    call clear_all_state('GB1000ABC/A','K1ABC')
+    knowledge%mycall13='GB1000ABC/A'
+    knowledge%dxcall13='K1ABC'
+    call fillhashvar(1,.false.,knowledge)
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
-    call assert_true('templates invalid when MyCall does not fit a type 4 message', &
-         apsymmynsrr73(1).eq.99 .and. apsymmyns2(1).eq.99)
+    call assert_true('report template built, type 4 templates invalid, for an 11-character MyCall', &
+         apsymmyns2(1).ne.99 .and. apsymmynsrr73(1).eq.99 .and. apsymmyns73(1).eq.99 .and. &
+         apsymmynsrrr(1).eq.99)
     mycall='PJ4/N0AAA   '
     call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
     hiscall='Q1ABC       '
