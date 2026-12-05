@@ -88,8 +88,9 @@ module ft8_mod1
        31,36,36,36,35,35,35/             ! Tx5 73
 
 ! Hound mode
-  data nhaptypes(0,1:27)/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0, &
-       111,111,111/       ! Tx6 CQ, possible in idle mode if DXCall is empty
+  data nhaptypes(0,1:27)/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,31,31,31,36,&
+       36,36,111,111,111/ ! Tx6 CQ, possible in idle mode if DXCall is empty;
+                          ! 31 and 36 look for the DXCall (Fox) being monitored
   data nhaptypes(1,1:27)/21,21,21,22,22,22,0,0,0,0,0,0,0,0,0,31,31,31,0,0,&
        0,36,36,36,0,0,0/ ! Tx1 Grid idle mode or transmitting
   data nhaptypes(2,1:27)/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, &
