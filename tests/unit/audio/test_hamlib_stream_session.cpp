@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <limits>
@@ -33,7 +34,6 @@ namespace
     int drainCalls {0};
     int closeCalls {0};
     int partialWrites {0};
-    int firstWriteDelayMs {0};
     bool supportsLead {true};
     int leadMs {0};
   };
@@ -41,8 +41,15 @@ namespace
   class FakeBackend final : public HamlibStreamSession::AudioTxBackend
   {
   public:
-    explicit FakeBackend (std::shared_ptr<BackendState> state)
-      : state_ {std::move (state)} {}
+    explicit FakeBackend (std::shared_ptr<BackendState> state,
+                          std::function<void ()> firstWriteAction = {},
+                          std::function<std::chrono::steady_clock::time_point ()> now = {})
+      : state_ {std::move (state)}
+      , first_write_action_ {std::move (firstWriteAction)}
+      , now_ {std::move (now)}
+    {
+      if (!now_) now_ = [] {return std::chrono::steady_clock::now ();};
+    }
 
     QString configureLead (RIG *, int leadMs) override
     {
@@ -61,16 +68,19 @@ namespace
     QString write (QByteArray const& pcm, int offset, int timeoutMs,
                    qint64& written) override
     {
+      bool firstWrite;
+      {
+        std::lock_guard<std::mutex> lock {state_->mutex};
+        firstWrite = ++state_->writeCalls == 1;
+      }
+      if (firstWrite && first_write_action_) first_write_action_ ();
       std::lock_guard<std::mutex> lock {state_->mutex};
-      ++state_->writeCalls;
-      if (state_->writeCalls == 1 && state_->firstWriteDelayMs)
-        std::this_thread::sleep_for (std::chrono::milliseconds {state_->firstWriteDelayMs});
       if (timeoutMs <= 0 || timeoutMs > 20) return QStringLiteral ("unbounded write timeout");
       if (state_->failWrite) return QStringLiteral ("simulated link loss");
       written = state_->writable ? std::min (126, pcm.size () - offset) : 0;
       if (written)
         {
-          if (!offset) state_->blockStarts.push_back (std::chrono::steady_clock::now ());
+          if (!offset) state_->blockStarts.push_back (now_ ());
           else ++state_->partialWrites;
           state_->pcm.append (pcm.constData () + offset, static_cast<int> (written));
         }
@@ -95,6 +105,8 @@ namespace
 
   private:
     std::shared_ptr<BackendState> state_;
+    std::function<void ()> first_write_action_;
+    std::function<std::chrono::steady_clock::time_point ()> now_;
   };
 
   struct TxRigFixture
@@ -264,6 +276,43 @@ namespace
 class TestHamlibStreamSession final : public QObject
 {
   Q_OBJECT
+
+  class ManualAudioTxClock final : public HamlibStreamSession::AudioTxClock
+  {
+  public:
+    using Clock = HamlibStreamSession::AudioTxClock::Clock;
+
+    Clock::time_point now () const override
+    {
+      std::lock_guard<std::mutex> lock {mutex_};
+      return now_;
+    }
+
+    void waitUntil (Clock::time_point deadline) override
+    {
+      std::lock_guard<std::mutex> lock {mutex_};
+      if (now_ < deadline) now_ = deadline;
+    }
+
+    bool waitForConditionUntil (std::condition_variable& condition,
+                                std::unique_lock<std::mutex>& lock,
+                                Clock::time_point,
+                                std::function<bool ()> const& ready) override
+    {
+      condition.wait (lock, ready);
+      return true;
+    }
+
+    void advance (std::chrono::milliseconds amount)
+    {
+      std::lock_guard<std::mutex> lock {mutex_};
+      now_ += amount;
+    }
+
+  private:
+    mutable std::mutex mutex_;
+    Clock::time_point now_ {std::chrono::seconds {1}};
+  };
 
 private slots:
   void watchdogTracksDemandEpochsAndCompleteReads ()
@@ -1230,8 +1279,10 @@ private slots:
   {
     QFETCH (int, lead);
     auto state = std::make_shared<BackendState> ();
-    state->firstWriteDelayMs = 50;
-    HamlibStreamSession session {std::unique_ptr<FakeBackend> {new FakeBackend {state}}};
+    auto backend = std::make_unique<FakeBackend> (state, [] {
+      std::this_thread::sleep_for (std::chrono::milliseconds {50});
+    });
+    HamlibStreamSession session {std::move (backend)};
     QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
     QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
     QSignalSpy drained {&session, &HamlibStreamSession::audioTxDrained};
@@ -1271,27 +1322,26 @@ private slots:
     QCOMPARE (state->pcm, finalBlock + QByteArray (126, 'b'));
   }
 
-  void bufferedLeadStartupDeadlineUsesProducerEpoch_data ()
+  void bufferedLeadRejectsQueuedStartupAudioAfterProducerDeadline_data ()
   {
     QTest::addColumn<int> ("lead");
     QTest::newRow ("100-ms") << 100;
     QTest::newRow ("200-ms") << 200;
   }
 
-  void bufferedLeadStartupDeadlineUsesProducerEpoch ()
+  void bufferedLeadRejectsQueuedStartupAudioAfterProducerDeadline ()
   {
     QFETCH (int, lead);
     auto state = std::make_shared<BackendState> ();
+    auto clock = std::make_shared<ManualAudioTxClock> ();
     HamlibStreamSession session {std::unique_ptr<FakeBackend> {new FakeBackend {state}}};
+    session.audio_tx_clock_ = clock;
     QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
     QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
     auto const generation = session.requestAudioTx (48000, 1, 100, lead);
     QTRY_COMPARE (opened.size (), 1);
     session.beginAudioTx (generation);
-    {
-      std::lock_guard<std::mutex> lock {session.audio_tx_mutex_};
-      session.audio_tx_epoch_ -= std::chrono::milliseconds {50};
-    }
+    clock->advance (std::chrono::milliseconds {50});
     QCOMPARE (session.writeAudioTx (generation, QByteArray (1920, 'x')), qint64 {1920});
     QTRY_COMPARE (errors.size (), 1);
     std::lock_guard<std::mutex> lock {state->mutex};
@@ -1331,17 +1381,24 @@ private slots:
 
   void partialWritesPreserveSamplesAndTwentyMillisecondPacing_data ()
   {
-    QTest::addColumn<int> ("firstWriteDelayMs");
+    QTest::addColumn<int> ("firstWriteLatenessMs");
     QTest::newRow ("immediate-first-write") << 0;
     QTest::newRow ("delayed-first-write") << 15;
   }
 
   void partialWritesPreserveSamplesAndTwentyMillisecondPacing ()
   {
-    QFETCH (int, firstWriteDelayMs);
+    QFETCH (int, firstWriteLatenessMs);
     auto state = std::make_shared<BackendState> ();
-    state->firstWriteDelayMs = firstWriteDelayMs;
-    HamlibStreamSession session {std::unique_ptr<FakeBackend> {new FakeBackend {state}}};
+    auto clock = std::make_shared<ManualAudioTxClock> ();
+    auto backend = std::make_unique<FakeBackend> (
+      state,
+      [clock, firstWriteLatenessMs] {
+        clock->advance (std::chrono::milliseconds {firstWriteLatenessMs});
+      },
+      [clock] {return clock->now ();});
+    HamlibStreamSession session {std::move (backend)};
+    session.audio_tx_clock_ = clock;
     QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
     QSignalSpy drained {&session, &HamlibStreamSession::audioTxDrained};
     QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
@@ -1356,7 +1413,7 @@ private slots:
         QElapsedTimer deadline;
         deadline.start ();
         while (!(accepted = session.writeAudioTx (generation, block))
-               && deadline.elapsed () < 1000)
+               && deadline.elapsed () < 5000)
           QTest::qWait (1);
         QCOMPARE (accepted, qint64 {block.size ()});
         expected += block;

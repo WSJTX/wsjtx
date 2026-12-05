@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -184,6 +185,18 @@ private:
                              int bufferDurationMs, int leadMs, int& conversions,
                              QString& capabilitySummary);
   void closeAudioTxLocked ();
+  struct AudioTxClock
+  {
+    using Clock = std::chrono::steady_clock;
+    virtual ~AudioTxClock () = default;
+    virtual Clock::time_point now () const = 0;
+    virtual void waitUntil (Clock::time_point) = 0;
+    virtual bool waitForConditionUntil (std::condition_variable&,
+                                        std::unique_lock<std::mutex>&,
+                                        Clock::time_point,
+                                        std::function<bool ()> const&) = 0;
+  };
+  AudioTxClock::Clock::time_point audioTxNow () const;
   void feedAudioTx (quint64 generation, int sampleRate, int channels,
                     int bufferDurationMs, int leadMs);
   void waitAudioTxUntil (std::unique_lock<std::mutex>&,
@@ -240,6 +253,7 @@ private:
     QString error;
   } audio_tx_close_result_;
   std::condition_variable audio_tx_condition_;
+  std::shared_ptr<AudioTxClock> audio_tx_clock_;
 #if defined (Q_OS_WIN) && HAVE_HAMLIB_STREAM_API
   struct AudioTxWaitState;
   std::unique_ptr<AudioTxWaitState> audio_tx_wait_;

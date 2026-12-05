@@ -437,7 +437,7 @@ std::chrono::steady_clock::time_point HamlibStreamSession::beginAudioTx (quint64
   if (!isValid () || generation != active_audio_tx_generation_ || !audio_tx_ready_
       || stop_audio_tx_ || !audio_tx_queue_.empty ()) return {};
   if (audio_tx_epoch_ == std::chrono::steady_clock::time_point {})
-    audio_tx_epoch_ = std::chrono::steady_clock::now ();
+    audio_tx_epoch_ = audioTxNow ();
   audio_tx_condition_.notify_one ();
   return audio_tx_epoch_;
 }
@@ -525,18 +525,27 @@ void HamlibStreamSession::closeAudioTxLocked ()
   active_audio_tx_generation_ = 0;
 }
 
+HamlibStreamSession::AudioTxClock::Clock::time_point HamlibStreamSession::audioTxNow () const
+{
+  return audio_tx_clock_ ? audio_tx_clock_->now () : std::chrono::steady_clock::now ();
+}
+
 void HamlibStreamSession::waitAudioTxUntil (
   std::unique_lock<std::mutex>& lock, std::chrono::steady_clock::time_point deadline)
 {
-  using Clock = std::chrono::steady_clock;
-  while (!stop_audio_tx_ && isValid () && Clock::now () < deadline)
+  if (audio_tx_clock_)
+    {
+      if (!stop_audio_tx_ && isValid ()) audio_tx_clock_->waitUntil (deadline);
+      return;
+    }
+  while (!stop_audio_tx_ && isValid () && audioTxNow () < deadline)
     {
 #ifdef Q_OS_WIN
       if (audio_tx_wait_->enabled)
         {
           using TimerTicks = std::chrono::duration<qint64, std::ratio<1, 10000000>>;
-          auto const remaining = deadline - Clock::now ();
-          if (remaining <= Clock::duration::zero ()) return;
+          auto const remaining = deadline - audioTxNow ();
+          if (remaining <= std::chrono::steady_clock::duration::zero ()) return;
           LARGE_INTEGER due;
           due.QuadPart = -std::chrono::ceil<TimerTicks> (remaining).count ();
           if (SetWaitableTimer (audio_tx_wait_->timer, &due, 0, nullptr, nullptr, FALSE))
@@ -615,7 +624,11 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
               {
                 auto const deadline = NetworkAudioTxTiming::deadline (
                   audio_tx_epoch_, scheduledFrames, sampleRate, leadMs);
-                if (!audio_tx_condition_.wait_until (lock, deadline, ready))
+                auto const readyBeforeDeadline = audio_tx_clock_
+                  ? audio_tx_clock_->waitForConditionUntil (
+                      audio_tx_condition_, lock, deadline, ready)
+                  : audio_tx_condition_.wait_until (lock, deadline, ready);
+                if (!readyBeforeDeadline)
                   {
                     failure = tr ("Estimated network TX audio delivery budget expired while waiting for source audio.");
                     break;
@@ -634,16 +647,16 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
       }
       if (drain)
         {
-          auto const deadline = Clock::now () + Milliseconds {2000};
+          auto const deadline = audioTxNow () + Milliseconds {2000};
           while (!stopped () && !drained && failure.isEmpty ())
             {
               failure = audio_tx_backend_->drain (20, drained);
-              if (!drained && failure.isEmpty () && Clock::now () >= deadline)
+              if (!drained && failure.isEmpty () && audioTxNow () >= deadline)
                 failure = tr ("Hamlib TX audio drain timed out.");
               if (!drained && failure.isEmpty ())
                 {
                   std::unique_lock<std::mutex> lock {audio_tx_mutex_};
-                  waitAudioTxUntil (lock, Clock::now () + Milliseconds {2});
+                  waitAudioTxUntil (lock, audioTxNow () + Milliseconds {2});
                 }
             }
           break;
@@ -654,7 +667,7 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
         if (!feedingStarted)
           {
             if (!leadMs || audio_tx_epoch_ == Clock::time_point {})
-              audio_tx_epoch_ = Clock::now ();
+              audio_tx_epoch_ = audioTxNow ();
             feedingStarted = true;
           }
         // Bounded catch-up preserves the PCM timeline after a late wakeup.
@@ -666,7 +679,7 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
       auto const deadline = leadMs
         ? NetworkAudioTxTiming::deadline (audio_tx_epoch_, scheduledFrames, sampleRate, leadMs)
         : nextBlock + Milliseconds {40};
-      if (Clock::now () >= deadline)
+      if (audioTxNow () >= deadline)
         {
           failure = leadMs ? tr ("Estimated network TX audio delivery budget expired before a PCM write.")
                            : tr ("Hamlib TX audio missed its PCM pacing deadline.");
@@ -677,7 +690,7 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
       while (offset < block.size () && failure.isEmpty () && !stopped ())
         {
           auto const remaining = std::chrono::duration_cast<Milliseconds> (
-            deadline - Clock::now ()).count ();
+            deadline - audioTxNow ()).count ();
           if (remaining <= 0)
             {
               failure = tr ("Hamlib TX audio write stalled under backpressure.");
@@ -707,16 +720,16 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
             }
           // A complete final write has no following block to detect a delayed
           // completion; accepted bytes still do not establish radio arrival.
-          if (leadMs && failure.isEmpty () && Clock::now () >= deadline)
+          if (leadMs && failure.isEmpty () && audioTxNow () >= deadline)
             failure = tr ("Estimated network TX audio delivery budget expired after a PCM write.");
           if (offset < block.size () && failure.isEmpty ())
             {
-              if (Clock::now () >= deadline)
+              if (audioTxNow () >= deadline)
                 failure = tr ("Hamlib TX audio write stalled under backpressure.");
               else if (!written)
                 {
                   std::unique_lock<std::mutex> lock {audio_tx_mutex_};
-                  waitAudioTxUntil (lock, Clock::now () + Milliseconds {2});
+                  waitAudioTxUntil (lock, audioTxNow () + Milliseconds {2});
                 }
             }
         }
