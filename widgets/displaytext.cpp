@@ -18,10 +18,8 @@
 #include <QAction>
 #include <QListIterator>
 #include <QScrollBar>
-#include <QStringView>
 #include <QToolButton>
 #include <QResizeEvent>
-#include <QVector>
 
 #include "Configuration.hpp"
 #include "Radio.hpp"
@@ -337,13 +335,13 @@ namespace
 
   constexpr auto text_style = QTextFormat::UserProperty + 1;
   constexpr auto span_style = QTextFormat::UserProperty + 2;
+  constexpr auto rule_sender_span = QTextFormat::UserProperty + 3;
+  constexpr auto custom_span_style = QTextFormat::UserProperty + 4;
 
-  void paint_span (QTextCharFormat& format, Theme::TextStyle const& style)
+  void paint_span (QTextCharFormat& format, Theme::TextStyle const& style, bool custom_sender = false)
   {
-    auto const colors = Theme::renderText (style);
-    if (colors.background.isValid ()) format.setBackground (colors.background);
-    if (colors.foreground.isValid ()) format.setForeground (colors.foreground);
-    format.setProperty (span_style, Theme::saveTextStyle (style));
+    DecodeHighlightingModel::apply_span_format (format, style);
+    format.setProperty (custom_sender ? custom_span_style : span_style, Theme::saveTextStyle (style));
   }
 }
 
@@ -360,14 +358,10 @@ void DisplayText::setThemeSpanFormat (QTextCharFormat& characters, Theme::TextSt
 
 void DisplayText::setThemeTextFormat (QTextBlockFormat& block, QTextCharFormat& characters, Theme::TextStyle const& style)
 {
-  auto const colors = Theme::renderText (style);
-  block.clearBackground ();
-  characters.clearBackground ();
-  characters.clearForeground ();
+  DecodeHighlightingModel::apply_row_format (block, characters, style);
   characters.clearProperty (span_style);
-  if (colors.background.isValid ()) block.setBackground (colors.background);
-  auto const foreground = Theme::effectiveForeground (colors.background, colors.foreground);
-  if (foreground.isValid ()) characters.setForeground (foreground);
+  characters.clearProperty (rule_sender_span);
+  characters.clearProperty (custom_span_style);
   auto const saved = Theme::saveTextStyle (style);
   block.setProperty (text_style, saved);
   characters.setProperty (text_style, saved);
@@ -535,138 +529,64 @@ void DisplayText::new_period ()
   updateReturnToLiveButton ();
 }
 
-QString DisplayText::appendWorkedB4 (QString message, DecodeClassification const& classification,
-                                     ResolvedHighlight& colors,
-                                     QString extra, QString const& state, bool entityMismatch)
+DisplayText::FormattedDecodeRow DisplayText::formatDecodedRow (
+  Configuration const * config,
+  DecodedText const& decodedText,
+  DecodeClassification const& facts,
+  LogBook const& logBook,
+  FormatDecodeRowOptions const& options)
 {
-  auto const entity_view = m_config->include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
-  if (!classification.worked || !classification.entity) return message;
-  auto const& looked_up = *classification.entity;
-  if (classification.workedOnBand && classification.workedOnBand->call) m_points = 0;
-  message = message.trimmed ();
-  auto const& types = classification.highlights;
-  auto alert = [&] (Highlight type, bool enabled, bool& pending) {
-    if (!muted && enabled && std::find (types.begin (), types.end (), type) != types.end ()) pending = true;
+  FormattedDecodeRow result;
+  auto const& highlight_items = options.highlight_items ? *options.highlight_items
+                                                        : config->decode_highlighting ().items ();
+  auto resolve = [&highlight_items] (ResolvedHighlight& colors, highlight_types const& types) {
+    colors = DecodeHighlightingModel::resolve_colors (highlight_items, types, colors);
+    return colors.type_;
   };
-  alert (Highlight::DXCC, m_config->alert_DXCC (), play_DXCC);
-  alert (Highlight::DXCCBand, m_config->alert_DXCCOB (), play_DXCCOB);
-  alert (Highlight::Grid, m_config->alert_Grid (), play_Grid);
-  alert (Highlight::GridBand, m_config->alert_GridOB (), play_GridOB);
-  alert (Highlight::Continent, m_config->alert_Continent (), play_Continent);
-  alert (Highlight::ContinentBand, m_config->alert_ContinentOB (), play_ContinentOB);
-  alert (Highlight::CQZone, m_config->alert_CQZ (), play_CQZ);
-  alert (Highlight::CQZoneBand, m_config->alert_CQZOB (), play_CQZOB);
-  alert (Highlight::ITUZone, m_config->alert_ITUZ (), play_ITUZ);
-  alert (Highlight::ITUZoneBand, m_config->alert_ITUZOB (), play_ITUZOB);
-  auto top_highlight = set_colours (m_config, colors, types);
-
-  switch (top_highlight)
-    {
-    case Highlight::Continent:
-    case Highlight::ContinentBand:
-      extra += AD1CCty::continent (looked_up.continent);
-      break;
-    case Highlight::CQZone:
-    case Highlight::CQZoneBand:
-      extra += QString {"CQ Zone %1"}.arg (looked_up.CQ_zone);
-      break;
-    case Highlight::ITUZone:
-    case Highlight::ITUZoneBand:
-      extra += QString {"ITU Zone %1"}.arg (looked_up.ITU_zone);
-      break;
-    default:
-      if (m_bPrincipalPrefix)
-        {
-          extra += looked_up.identity (entity_view).primary_prefix;
-        }
-      else if (!state.isEmpty () || entityMismatch)
-        {
-          // A grid-derived U.S. state overrides the callsign's own DXCC
-          // entity name here: KL7YY operating from DM78 should be shown
-          // with "U.S.A." (matching the state that follows when GridMap()
-          // is on), not "Alaska" -- the entity his callsign happens to be
-          // licensed under, not where he's actually transmitting from.
-          // entityMismatch catches this even with GridMap() off (no state
-          // code follows, but the entity name itself still shouldn't lie);
-          // state alone catches it whenever GridMap() is on, including the
-          // case where the call genuinely is in its home entity (KL7UW
-          // really in Alaska still reads "U.S.A. AK", not "Alaska AK").
-          // Worked-before/DXCC credit above is unaffected; this only
-          // changes what's shown.
-          extra += "U.S.A.";
-        }
-      else
-        {
-          extra += looked_up.display_name (entity_view);
-        }
-    }
-
-    if(((m_points == 00) or (m_points == -1)) and m_bDisplayPoints) return message;
-    return leftJustifyAppendage (message, extra);
-}
-
-QString DisplayText::leftJustifyAppendage (QString message, QString const& appendage0) const
-{
-  QString appendage=appendage0;
-  if(m_bDisplayPoints and (m_points>0)) {
-    appendage=" " + QString::number(m_points);
-    if(m_points<10) appendage=" " + appendage;
-  }
-  if (appendage.size ())
-    {
-      // allow for seconds
-      int padding {message.indexOf (" ") > 4 ? 2 : 0};
-
-      // use a nbsp to save the start of appended text so we can find
-      // it again later, align appended data at a fixed column if
-      // there is space otherwise let it float to the right
-      int space_count;
-      space_count = (40 + m_config->align_steps() + padding - message.size ());
-      if (space_count > 0) {
-        message += QString {space_count, QChar {' '}};
+  auto const entity_view = config->include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
+  int points = options.points;
+  auto left_justify_appendage = [config, display_points = options.display_points, &points] (
+    QString message, QString const& appendage0) -> QString {
+    QString appendage = appendage0;
+    if (display_points && (points > 0))
+      {
+        appendage = QStringLiteral (" ") + QString::number (points);
+        if (points < 10) appendage = QStringLiteral (" ") + appendage;
       }
-      message += QChar::Nbsp + appendage;
-    }
-  return message;
-}
+    if (appendage.size ())
+      {
+        // allow for seconds
+        int padding {message.indexOf (QLatin1Char (' ')) > 4 ? 2 : 0};
 
-bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString const& myCall,
-                                     QString const& mode,
-                                     bool displayDXCCEntity, LogBook const& logBook,
-                                     QString const& currentBand, bool ppfx, bool bCQonly,
-                                     bool haveFSpread, float fSpread, bool bDisplayPoints,
-                                     int points, QString distance, bool alertsMuted,
-                                     DecodeClassification const * classification)
-{
-  auto const ownClassification = classification ? DecodeClassification {}
-    : classifyDecode (decodedText, mode, currentBand, logBook, &m_config->lotw_users ());
-  auto const& facts = classification ? *classification : ownClassification;
-  auto const entity_view = m_config->include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
-  m_points=points;
-  m_bDisplayPoints=bDisplayPoints;
-  m_bPrincipalPrefix=ppfx;
-  muted=alertsMuted;
-  ResolvedHighlight colors {Highlight::CQ, {}, {}};
+        // use a nbsp to save the start of appended text so we can find
+        // it again later, align appended data at a fixed column if
+        // there is space otherwise let it float to the right
+        int space_count = 40 + config->align_steps () + padding - message.size ();
+        if (space_count > 0)
+          {
+            message += QString {space_count, QChar {' '}};
+          }
+        message += QChar::Nbsp + appendage;
+      }
+    return message;
+  };
+
   auto const& fields = decodedText.fields ();
   auto const& words = decodedText.payloadWords ();
-  bool const is_73 = words.contains ("73") || words.contains ("RR73")
+  bool const is_73 = words.contains (QStringLiteral ("73")) || words.contains (QStringLiteral ("RR73"))
     || !fields.acknowledgedRecipient.isEmpty ();
-  if (fields.cq) {
-    if (m_config->alert_CQ()) {
-      if (!muted) play_CQ = true;
-    }
-  }
-  bool const CQcall = fields.cq || fields.destination.section (' ', 0, 0) == "QRZ"
-    || (is_73 && m_config->highlight_73 ());
-  if (!CQcall && bCQonly) return false;
-  auto message = decodedText.string();
-  auto const& dxCall = facts.sender;
+  bool const CQcall = fields.cq || fields.destination.section (QLatin1Char (' '), 0, 0) == QLatin1String ("QRZ")
+    || (is_73 && config->highlight_73 ());
+  result.cq_row = CQcall;
+  result.visible_under_cq_only = CQcall || !options.cq_only;
+
+  auto message = decodedText.string ();
   auto const& dxGrid = facts.grid;
   message = message.left (message.indexOf (QChar::Nbsp)).trimmed (); // strip appended info
   QString extra;
   QString state;    // NJ0A -- populated only when GridMap() is enabled; drives
-                     // both the entity-name override below and the trailing
-                     // state code appended at the end of this function.
+                    // both the entity-name override below and the trailing
+                    // state code appended at the end of this function.
 
   // K (contiguous US), KL (Alaska), KH6 (Hawaii), KH0 (Mariana Is.),
   // KH2 (Guam), KH8 (American Samoa), KP2 (US Virgin Is.), KP4 (Puerto
@@ -706,22 +626,25 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
   // "show the state code too" feature that state/GridMap() controls.
   QString rawState;
   bool entityMismatch = false;
-  if (dxGrid.length() > 0 && usFamilyEntity) {
+  if (dxGrid.length () > 0 && usFamilyEntity)
+    {
       rawState = logBook.countries ()->findState (dxGrid);
-      if (rawState == "**") rawState.clear ();
+      if (rawState == QLatin1String ("**")) rawState.clear ();
       entityMismatch = !rawState.isEmpty ()
         && rawState != home_state_for_entity.value (dxRecord.dxcc.primary_prefix);
-  }
-  if (dxGrid.length() > 0 && usFamilyEntity && m_config->GridMap()) {
-      if (CQcall || is_73 || m_config->GridMapAll()) {
-        state = rawState;
-      }
-  }
+    }
+  if (dxGrid.length () > 0 && usFamilyEntity && config->GridMap ())
+    {
+      if (CQcall || is_73 || config->GridMapAll ())
+        {
+          state = rawState;
+        }
+    }
   //NJ0A
 
-  if (haveFSpread)
+  if (options.have_fspread)
     {
-      extra += QString {"%1"}.arg (fSpread, 5, 'f', fSpread < 0.95 ? 3 : 2) + QChar {' '};
+      extra += QString {"%1"}.arg (options.fspread, 5, 'f', options.fspread < 0.95 ? 3 : 2) + QChar {' '};
     }
   auto const& annotations = decodedText.annotations ();
   if (!annotations.suffix.isEmpty () && (annotations.ap || annotations.q >= 0)
@@ -733,102 +656,244 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
     }
   auto const payload_start = decodedText.payloadOffset ();
   auto const payload_end = std::min (message.size (), payload_start + decodedText.payload ().size ());
-  if (CQcall || (is_73 && m_config->highlight_73()) || (mode == "FT4" && m_config->highlight_73() && m_config->NCCC_Sprint()
-      && (SpecOp::NA_VHF == m_config->special_op_id()) && fields.exchange == "R"))
+  auto const spec_op = options.special_activity.value_or (config->special_op_id ());
+  result.field_highlighting = CQcall || (is_73 && config->highlight_73 ())
+    || (options.mode == QLatin1String ("FT4") && config->highlight_73 () && config->NCCC_Sprint ()
+        && (SpecOp::NA_VHF == spec_op) && fields.exchange == QLatin1String ("R"));
+
+  if (result.field_highlighting)
     {
-      if (displayDXCCEntity)
+      if (options.display_dxcc_entity)
         {
-          // if enabled add the DXCC entity and B4 status to the end of the
-          // preformated text line t1
-          message = appendWorkedB4 (message, facts, colors, extra, state, entityMismatch);
+          if ((facts.worked || options.allow_unknown_worked) && facts.entity)
+            {
+              auto const& looked_up = *facts.entity;
+              if (facts.workedOnBand && facts.workedOnBand->call)
+                {
+                  points = 0;
+                  result.worked_points_zero = true;
+                }
+              message = message.trimmed ();
+              auto const top_highlight = resolve (result.colors, facts.highlights);
+              switch (top_highlight)
+                {
+                case Highlight::Continent:
+                case Highlight::ContinentBand:
+                  extra += AD1CCty::continent (looked_up.continent);
+                  break;
+                case Highlight::CQZone:
+                case Highlight::CQZoneBand:
+                  extra += QString {"CQ Zone %1"}.arg (looked_up.CQ_zone);
+                  break;
+                case Highlight::ITUZone:
+                case Highlight::ITUZoneBand:
+                  extra += QString {"ITU Zone %1"}.arg (looked_up.ITU_zone);
+                  break;
+                default:
+                  if (options.principal_prefix)
+                    {
+                      extra += looked_up.identity (entity_view).primary_prefix;
+                    }
+                  else if (!state.isEmpty () || entityMismatch)
+                    {
+                      // A grid-derived U.S. state overrides the callsign's own DXCC
+                      // entity name here: KL7YY operating from DM78 should be shown
+                      // with "U.S.A." (matching the state that follows when GridMap()
+                      // is on), not "Alaska" -- the entity his callsign happens to be
+                      // licensed under, not where he's actually transmitting from.
+                      // entityMismatch catches this even with GridMap() off (no state
+                      // code follows, but the entity name itself still shouldn't lie);
+                      // state alone catches it whenever GridMap() is on, including the
+                      // case where the call genuinely is in its home entity (KL7UW
+                      // really in Alaska still reads "U.S.A. AK", not "Alaska AK").
+                      // Worked-before/DXCC credit above is unaffected; this only
+                      // changes what's shown.
+                      extra += QStringLiteral ("U.S.A.");
+                    }
+                  else
+                    {
+                      extra += looked_up.display_name (entity_view);
+                    }
+                }
+              if (!(((points == 0) || (points == -1)) && options.display_points))
+                {
+                  message = left_justify_appendage (message, extra);
+                }
+            }
         }
       else
         {
-          message = leftJustifyAppendage (message, extra);
+          message = left_justify_appendage (message, extra);
           highlight_types types {Highlight::CQ};
           if (std::find (facts.highlights.begin (), facts.highlights.end (), Highlight::LotW)
               != facts.highlights.end ())
             {
               types.push_back (Highlight::LotW);
             }
-          set_colours (m_config, colors, types);
+          resolve (result.colors, types);
         }
     }
   else
     {
-      if (m_config->show_country_names())
+      if (config->show_country_names ())
         {
           auto const& looked_up = dxRecord;
-          if (m_bPrincipalPrefix) {
+          if (options.principal_prefix)
+            {
               extra += looked_up.identity (entity_view).primary_prefix;
-          } else if (!state.isEmpty () || entityMismatch) {
+            }
+          else if (!state.isEmpty () || entityMismatch)
+            {
               // Same reasoning as the CQ-line case above: a grid-derived
               // U.S. state overrides the callsign's own DXCC entity name.
-              extra += "U.S.A.";
-          } else {
+              extra += QStringLiteral ("U.S.A.");
+            }
+          else
+            {
               extra += looked_up.display_name (entity_view);
-          }
-          message = leftJustifyAppendage(message, extra);
+            }
+          message = left_justify_appendage (message, extra);
         }
       else
         {
-          message = leftJustifyAppendage (message, extra);
+          message = left_justify_appendage (message, extra);
         }
     }
 
-  if (!myCall.isEmpty () && !fields.hasMalformedCalls)
+  if (!options.my_call.isEmpty () && !fields.hasMalformedCalls)
     {
-      auto const baseCall = Radio::base_callsign (myCall);
-      auto const matchesOwnCall = [&myCall, &baseCall] (QString const& call) {
+      auto const baseCall = Radio::base_callsign (options.my_call);
+      auto const matchesOwnCall = [&myCall = options.my_call, &baseCall] (QString const& call) {
         return call == myCall || call == baseCall;
       };
       if (matchesOwnCall (fields.destination) || matchesOwnCall (fields.acknowledgedRecipient))
         {
-          highlight_types types {Highlight::MyCall};
-          set_colours (m_config, colors, types);
-          if (m_config->alert_MyCall()) play_MyCall = true;
+          resolve (result.colors, {Highlight::MyCall});
+          result.addressed_to_us = true;
         }
       else if (matchesOwnCall (fields.sender))
         {
-          highlight_types types {Highlight::Tx};
-          set_colours (m_config, colors, types);
+          resolve (result.colors, {Highlight::Tx});
+          result.sent_by_us = true;
         }
     }
 
-  if (m_config->GridMap() && !m_bDisplayPoints) {
-      if (ppfx) {               //NJ0A
-          extra = " ";
-      } else {
-          extra = "      ";
-      }
-      message = leftJustifyAppendage(message, state);    //NJ0A
-  }
+  if (config->GridMap () && !options.display_points)
+    {
+      message = left_justify_appendage (message, state);    //NJ0A
+    }
 
   // display distance and azimuth
-  if (distance.length() > 0) {
-      if (m_config->align()) {
-          if (!displayDXCCEntity) {
-              message = leftJustifyAppendage (message, "[" + distance + "]");
-          } else {
-              QString space = " ";
-              if (m_bPrincipalPrefix) {
-                  if (message.length() < (49 + m_config->align_steps() + m_config->align_steps2())) {
-                      message = leftJustifyAppendage ((message + (space.repeated(30))).left(48 + m_config->align_steps() + m_config->align_steps2()), "[" + distance + "]");
-                  } else {
-                      message = leftJustifyAppendage (message, " [" + distance + "]");
-                  }
-              } else {
-                  if (message.length() < 59 + m_config->align_steps() + m_config->align_steps2()) {
-                      message = leftJustifyAppendage ((message + (space.repeated(40))).left(59 + m_config->align_steps() + m_config->align_steps2()), "[" + distance + "]");
-                  } else {
-                      message = leftJustifyAppendage (message, "[" + distance + "]");
-                  }
-              }
-          }
-      } else {
-         message = leftJustifyAppendage (message, "[" + distance + "]");
-      }
-  }
+  if (options.distance.length () > 0)
+    {
+      if (config->align ())
+        {
+          if (!options.display_dxcc_entity)
+            {
+              message = left_justify_appendage (message, QStringLiteral ("[") + options.distance + QStringLiteral ("]"));
+            }
+          else
+            {
+              QString const space = QStringLiteral (" ");
+              if (options.principal_prefix)
+                {
+                  if (message.length () < (49 + config->align_steps () + config->align_steps2 ()))
+                    {
+                      message = left_justify_appendage (
+                        (message + space.repeated (30)).left (48 + config->align_steps () + config->align_steps2 ()),
+                        QStringLiteral ("[") + options.distance + QStringLiteral ("]"));
+                    }
+                  else
+                    {
+                      message = left_justify_appendage (message, QStringLiteral (" [") + options.distance + QStringLiteral ("]"));
+                    }
+                }
+              else
+                {
+                  if (message.length () < 59 + config->align_steps () + config->align_steps2 ())
+                    {
+                      message = left_justify_appendage (
+                        (message + space.repeated (40)).left (59 + config->align_steps () + config->align_steps2 ()),
+                        QStringLiteral ("[") + options.distance + QStringLiteral ("]"));
+                    }
+                  else
+                    {
+                      message = left_justify_appendage (message, QStringLiteral ("[") + options.distance + QStringLiteral ("]"));
+                    }
+                }
+            }
+        }
+      else
+        {
+          message = left_justify_appendage (message, QStringLiteral ("[") + options.distance + QStringLiteral ("]"));
+        }
+    }
+
+  message = message.trimmed ();
+  result.text = message;
+  result.payload_start = payload_start;
+  auto const appendage = message.indexOf (QChar::Nbsp);
+  result.payload_end = std::min (payload_end, appendage >= 0 ? appendage : message.size ());
+  return result;
+}
+
+bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString const& myCall,
+                                     QString const& mode,
+                                     bool displayDXCCEntity, LogBook const& logBook,
+                                     QString const& currentBand, bool ppfx, bool bCQonly,
+                                     bool haveFSpread, float fSpread, bool bDisplayPoints,
+                                     int points, QString distance, bool alertsMuted,
+                                     DecodeClassification const * classification, bool showRow,
+                                     StateColors const& customRowColors)
+{
+  auto const ownClassification = classification ? DecodeClassification {}
+    : classifyDecode (decodedText, mode, currentBand, logBook, &m_config->lotw_users ());
+  auto const& facts = classification ? *classification : ownClassification;
+  m_points = points;
+  m_bDisplayPoints = bDisplayPoints;
+  m_bPrincipalPrefix = ppfx;
+  muted = alertsMuted;
+  auto const& fields = decodedText.fields ();
+  if (fields.cq)
+    {
+      if (m_config->alert_CQ ())
+        {
+          if (!muted) play_CQ = true;
+        }
+    }
+  FormatDecodeRowOptions options;
+  options.my_call = myCall;
+  options.mode = mode;
+  options.display_dxcc_entity = displayDXCCEntity;
+  options.principal_prefix = ppfx;
+  options.cq_only = bCQonly;
+  options.have_fspread = haveFSpread;
+  options.fspread = fSpread;
+  options.display_points = bDisplayPoints;
+  options.points = points;
+  options.distance = distance;
+  auto const formatted = formatDecodedRow (m_config, decodedText, facts, logBook, options);
+  if (!formatted.visible_under_cq_only) return false;
+  if (formatted.worked_points_zero) m_points = 0;
+
+  if (formatted.field_highlighting && displayDXCCEntity && facts.worked && facts.entity)
+    {
+      auto const& types = facts.highlights;
+      auto alert = [&] (Highlight type, bool enabled, bool& pending) {
+        if (!muted && enabled && std::find (types.begin (), types.end (), type) != types.end ()) pending = true;
+      };
+      alert (Highlight::DXCC, m_config->alert_DXCC (), play_DXCC);
+      alert (Highlight::DXCCBand, m_config->alert_DXCCOB (), play_DXCCOB);
+      alert (Highlight::Grid, m_config->alert_Grid (), play_Grid);
+      alert (Highlight::GridBand, m_config->alert_GridOB (), play_GridOB);
+      alert (Highlight::Continent, m_config->alert_Continent (), play_Continent);
+      alert (Highlight::ContinentBand, m_config->alert_ContinentOB (), play_ContinentOB);
+      alert (Highlight::CQZone, m_config->alert_CQZ (), play_CQZ);
+      alert (Highlight::CQZoneBand, m_config->alert_CQZOB (), play_CQZOB);
+      alert (Highlight::ITUZone, m_config->alert_ITUZ (), play_ITUZ);
+      alert (Highlight::ITUZoneBand, m_config->alert_ITUZOB (), play_ITUZOB);
+    }
+  if (formatted.addressed_to_us && m_config->alert_MyCall ()) play_MyCall = true;
 
   // initialize audible alerts for MSK144 (still experimental)
   if(mode=="MSK144") {
@@ -843,12 +908,13 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
     }
   }
 
-  message = message.trimmed ();
-  insertStyledText (message, DecodeHighlightingModel::presentation (colors), decodedText.call (), dxCall);
+  if (!showRow) return false;
+  insertStyledText (formatted.text,
+                    DecodeHighlightingModel::compose_row_style (formatted.colors, customRowColors.background, customRowColors.foreground),
+                    decodedText.call (), facts.sender);
   last_decoded_cursor_ = last_insert_cursor_;
-  last_decoded_payload_start_ = payload_start;
-  auto const appendage = message.indexOf (QChar::Nbsp);
-  last_decoded_payload_end_ = std::min (payload_end, appendage >= 0 ? appendage : message.size ());
+  last_decoded_payload_start_ = formatted.payload_start;
+  last_decoded_payload_end_ = formatted.payload_end;
   return true;
 }
 
@@ -924,11 +990,43 @@ void DisplayText::setHighlightedHoundText(QString t) {
 
 namespace
 {
-  void update_selection (QTextCursor& cursor, Theme::TextStyle const& style)
+  void update_selection (QTextCursor& cursor, Theme::TextStyle const& style, bool authored_sender = false)
   {
-    QTextCharFormat format {cursor.charFormat ()};
-    paint_span (format, style);
+    QTextCharFormat format;
+    // mergeCharFormat keeps omitted brushes. Explicit callsign colors replace the span over the row.
+    if (!authored_sender && !style.role && !style.authored.background.isValid ())
+      format.setBackground (Qt::NoBrush);
+    paint_span (format, style, authored_sender);
+    format.setProperty (rule_sender_span, authored_sender);
     cursor.mergeCharFormat (format);
+  }
+
+  void update_period_selection (QTextCursor cursor, Theme::TextStyle const& style)
+  {
+    auto const start = cursor.selectionStart ();
+    auto const end = cursor.selectionEnd ();
+    auto const block = cursor.document ()->findBlock (start);
+    struct SenderSpan {int start, end; QVariant style;};
+    QVector<SenderSpan> authored_spans;
+    for (auto i = block.begin (); !i.atEnd (); ++i)
+      {
+        auto const fragment = i.fragment ();
+        if (fragment.position () >= end) break;
+        auto const fragment_end = fragment.position () + fragment.length ();
+        if (fragment_end <= start) continue;
+        auto const format = fragment.charFormat ();
+        if (format.property (rule_sender_span).toBool ())
+          authored_spans.append ({std::max (start, fragment.position ()), std::min (end, fragment_end),
+                                  format.property (custom_span_style)});
+      }
+    // A sender may supply only one channel, so refresh the built-in layer underneath it.
+    update_selection (cursor, style);
+    for (auto const& span : authored_spans)
+      {
+        cursor.setPosition (span.start);
+        cursor.setPosition (span.end, QTextCursor::KeepAnchor);
+        update_selection (cursor, Theme::readTextStyle (span.style), true);
+      }
   }
 
   void reset_selection (QTextCursor& cursor)
@@ -1079,7 +1177,10 @@ void DisplayText::highlightCall (QString const& callsign, Theme::TextStyle const
     {
       if (apply_highlight)
         {
-          update_selection (cursor, style);
+          if (last_period_only && style.role)
+            update_period_selection (cursor, style);
+          else
+            update_selection (cursor, style);
         }
       else
         {
@@ -1115,17 +1216,25 @@ void DisplayText::refreshThemeColors ()
         {
           auto const fragment = it.fragment ();
           auto const format = fragment.charFormat ();
-          if (format.hasProperty (text_style) || format.hasProperty (span_style))
+          if (format.hasProperty (text_style) || format.hasProperty (span_style) || format.hasProperty (custom_span_style))
             fragments.push_back ({fragment.position (), fragment.length (), format});
         }
       for (auto& fragment : fragments)
         {
           auto& format = fragment.format;
           auto const span = format.property (span_style);
+          auto const custom_span = format.property (custom_span_style);
+          auto const authored_sender = format.property (rule_sender_span).toBool ();
           auto const row = format.hasProperty (text_style) ? format.property (text_style) : block_format.property (text_style);
           QTextBlockFormat unused;
           setThemeTextFormat (unused, format, Theme::readTextStyle (row));
-          if (span.isValid ()) paint_span (format, Theme::readTextStyle (span));
+          if (span.isValid ()) paint_span (format, Theme::readTextStyle (span), false);
+          // A later explicit callsign override can leave inactive properties after mergeCharFormat.
+          if (authored_sender)
+            {
+              paint_span (format, Theme::readTextStyle (custom_span), true);
+              format.setProperty (rule_sender_span, true);
+            }
           cursor.setPosition (fragment.position);
           cursor.setPosition (fragment.position + fragment.length, QTextCursor::KeepAnchor);
           cursor.setCharFormat (format);
@@ -1138,45 +1247,52 @@ void DisplayText::refreshThemeColors ()
   updateReturnToLiveButton ();
 }
 
+QVector<int> DisplayText::message_positions_in_line (QString const& displayed, int payload_start, int payload_end,
+                                                     QString const& message)
+{
+  return DecodeHighlightingModel::message_positions_in_line (displayed, payload_start, payload_end, message);
+}
+
+QVector<int> DisplayText::decoded_message_positions (QString const& message) const
+{
+  if (message.isEmpty () || !last_decoded_cursor_.hasSelection ()) return {};
+  auto const block = document ()->findBlock (last_decoded_cursor_.selectionEnd () - 1);
+  if (!block.isValid ()) return {};
+
+  auto const block_start = block.position ();
+  auto message_positions = message_positions_in_line (block.text (), last_decoded_payload_start_,
+                                                      last_decoded_payload_end_, message);
+  for (auto& position : message_positions) position += block_start;
+  return message_positions;
+}
+
+void DisplayText::highlight_decoded_span (QVector<int> const& positions, int start, int length,
+                                         Theme::TextStyle const& style, bool authored_sender)
+{
+  QTextCursor cursor {document ()};
+  if (DecodeHighlightingModel::select_message_span (cursor, positions, start, length))
+    update_selection (cursor, style, authored_sender);
+}
+
 void DisplayText::highlight_decoded_matches (QString const& message,
                                              QList<HighlightingRules::HighlightMatch> const& matches)
 {
-  if (message.isEmpty () || !last_decoded_cursor_.hasSelection ()) return;
-  auto const block = document ()->findBlock (last_decoded_cursor_.selectionEnd () - 1);
-  if (!block.isValid ()) return;
-
-  auto const displayed = block.text ();
-  auto index = last_decoded_payload_start_;
-  auto const end = std::min<qsizetype> (last_decoded_payload_end_, displayed.size ());
-  // The logic message can omit the contest acknowledgement shown in the pane.
-  if (!message.startsWith ("TU; ") && QStringView {displayed}.mid (index, 4) == QLatin1String {"TU; "})
-    {
-      index += 4;
-      while (index < end && displayed.at (index).isSpace ()) ++index;
-    }
-  QVector<int> message_positions;
-  for (; index < end && message_positions.size () < message.size (); ++index)
-    {
-      auto const ch = displayed.at (index);
-      if (ch == message.at (message_positions.size ())) message_positions << index;
-      else if (ch != '<' && ch != '>') return;
-    }
-  auto const block_start = block.position ();
+  auto const positions = decoded_message_positions (message);
   for (auto const& match : matches)
     {
-      if (match.start_ < 0 || match.length_ <= 0 || match.start_ > message_positions.size () - match.length_) continue;
-
-      auto const start = message_positions.at (match.start_);
-      auto const end = message_positions.at (match.start_ + match.length_ - 1) + 1;
-
-      QTextCursor cursor {document ()};
-      cursor.setPosition (block_start + start);
-      cursor.setPosition (block_start + end, QTextCursor::KeepAnchor);
       if (match.color_ == HighlightingRules::Color::None) continue;
       auto const role = match.color_ == HighlightingRules::Color::Orange
         ? Theme::Text::Match : Theme::Text::GridMatch;
-      update_selection (cursor, {{}, role});
+      highlight_decoded_span (positions, match.start_, match.length_, {{}, role});
     }
+}
+
+void DisplayText::highlight_decoded_sender (QString const& message, int start, int length,
+                                            QColor const& background, QColor const& foreground)
+{
+  if (!background.isValid () && !foreground.isValid ()) return;
+  highlight_decoded_span (decoded_message_positions (message), start, length,
+                          {{background, foreground}}, true);
 }
 
 void DisplayText::AudioAlerts()

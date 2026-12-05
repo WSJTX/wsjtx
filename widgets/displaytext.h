@@ -2,6 +2,7 @@
 #ifndef DISPLAYTEXT_H
 #define DISPLAYTEXT_H
 
+#include <optional>
 #include <QTextEdit>
 #include <QFont>
 #include <QHash>
@@ -9,7 +10,9 @@
 #include <QPair>
 #include <QString>
 #include <QTimer>
+#include <QVector>
 #include "DecodeClassification.hpp"
+#include "SpecialOperatingActivity.hpp"
 #include "models/DecodeHighlightingModel.hpp"
 
 #include "DecodeRules.hpp"
@@ -32,12 +35,49 @@ public:
   void setContentFont (QFont const&);
   QFont contentFont () const {return char_font_;}
   void insertLineSpacer(QString const&);
+  struct FormatDecodeRowOptions
+  {
+    QString my_call;
+    QString mode;
+    bool display_dxcc_entity {false};
+    bool principal_prefix {false};
+    bool cq_only {false};
+    bool have_fspread {false};
+    float fspread {0.0f};
+    bool display_points {false};
+    int points {-99};
+    QString distance;
+    std::optional<SpecialOperatingActivity> special_activity {};
+    DecodeHighlightingModel::HighlightItems const * highlight_items {nullptr};
+    bool allow_unknown_worked {false};
+  };
+
+  struct FormattedDecodeRow
+  {
+    QString text;
+    int payload_start {0};
+    int payload_end {0};
+    DecodeHighlightingModel::ResolvedHighlight colors {DecodeHighlightingModel::Highlight::CQ, {}, {}};
+    bool visible_under_cq_only {true};
+    bool cq_row {false};
+    bool field_highlighting {false};
+    bool addressed_to_us {false};
+    bool sent_by_us {false};
+    bool worked_points_zero {false};
+  };
+
+  static FormattedDecodeRow formatDecodedRow (Configuration const * config,
+                                              DecodedText const& decodedText,
+                                              DecodeClassification const& classification,
+                                              LogBook const& logBook,
+                                              FormatDecodeRowOptions const& options);
   bool displayDecodedText(DecodedText const& decodedText, QString const& myCall, QString const& mode,
                           bool displayDXCCEntity, LogBook const& logBook,
                           QString const& currentBand=QString {}, bool ppfx=false, bool bCQonly=false,
                           bool haveFSpread = false, float fSpread = 0.0, bool bDisplayPoints=false,
                           int points=-99, QString distance = "", bool alertsMuted=false,
-                          DecodeClassification const * classification = nullptr);
+                          DecodeClassification const * classification = nullptr, bool showRow = true,
+                          StateColors const& customRowColors = {});
   void displayTransmittedText(QString text, QString modeTx, qint32 txFreq, bool bFastMode,
                               double TRperiod, bool bSuperfox);
   void displayQSY(QString text);
@@ -57,7 +97,11 @@ public:
                          QTextCursor::MoveOperation = QTextCursor::End);
   void highlight_callsign (QString const&, StateColors const&, bool last_period_only);
   void highlight_callsign (QString const&, Theme::Text, bool last_period_only);
+  void highlight_decoded_sender (QString const& message, int start, int length,
+                                 QColor const& background, QColor const& foreground = {});
   void refreshThemeColors ();
+  static QVector<int> message_positions_in_line (QString const& displayed, int payload_start, int payload_end,
+                                                 QString const& message);
   static void setThemeSpanFormat (QTextCharFormat&, Theme::TextStyle const&);
   static void setThemeTextFormat (QTextBlockFormat&, QTextCharFormat&, Theme::TextStyle const&);
   Q_SLOT void clear ();
@@ -69,7 +113,6 @@ public:
 private:
   void AudioAlerts();
   QTimer alertsTimer;
-  QString leftJustifyAppendage (QString message, QString const& appendage) const;
   void captureClick (QMouseEvent const *);
   void mousePressEvent (QMouseEvent *) override;
   void mouseDoubleClickEvent (QMouseEvent *) override;
@@ -84,10 +127,6 @@ private:
 
   Configuration const * m_config;
   bool m_bPrincipalPrefix;
-  QString appendWorkedB4(QString message, DecodeClassification const& classification
-                         , DecodeHighlightingModel::ResolvedHighlight&, QString extra
-                         , QString const& state = QString {}
-                         , bool entityMismatch = false);
   QFont char_font_;
   QAction * erase_action_;
   enum class ClickState
@@ -103,6 +142,9 @@ private:
   ClickState click_state_;
 
   void highlightCall (QString const&, Theme::TextStyle const&, bool last_period_only);
+  QVector<int> decoded_message_positions (QString const&) const;
+  void highlight_decoded_span (QVector<int> const&, int start, int length, Theme::TextStyle const&,
+                               bool authored_sender = false);
   QHash<QString, Theme::TextStyle> highlighted_calls_;
   bool high_volume_;
   bool sticky_scroll_enabled_;
