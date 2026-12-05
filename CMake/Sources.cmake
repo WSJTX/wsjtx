@@ -20,6 +20,7 @@ set (wsjt_qt_CXXSRCS
   widgets/Theme.cpp
   widgets/MessageBox.cpp
   widgets/SuggestedFrequenciesDialog.cpp
+  widgets/DecodeRulesDialog.cpp
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
   Network/DecodedTime.cpp

@@ -21,6 +21,7 @@
 #include <QSettings>
 
 #include "BestSPApplicationTestController.hpp"
+#include "DecodeRuleSettings.hpp"
 #include "DecoderBackend.hpp"
 #include "DecodedMessageReaction.hpp"
 #include "Modulator/Modulator.hpp"
@@ -254,10 +255,18 @@ bool WaitFeaturesApplicationTestController::run ()
   if (!startReception ("FT8", "Ignore List blocks Wait and Reply")) return false;
   window_->ui->actionIgnoreIgnored->setChecked (true);
   ignoreList = "W1AW,";
+  window_->ui->cbBypass->setChecked (true);
   record ("K1ABC W1AW -10");
   if (!require (enableTxIs (false) && !window_->stopWRTimer.isActive ()
                 && !window_->m_waitReplyAttempt,
                 "An ignored station enabled transmission or started a retry deadline.")) return false;
+  auto const samples = window_->decodeRuleSamples ();
+  if (!require (!samples.isEmpty () && samples.first ().context.legacy_sender_ == "W1AW", "Expected the ignored reply in preview samples.")) return false;
+  auto draft = window_->m_config.builtin_decode_rules ();
+  draft.options.insert ("IgnoreIgnored", true);
+  auto const preview = window_->previewBuiltinDecodeRules (draft, samples.first ());
+  if (!require (preview.filters_automatic_selection && !preview.hides_band_activity,
+                "The preview did not distinguish Wait's Ignore List veto from display filters with BP on.")) return false;
   window_->ui->actionIgnoreIgnored->setChecked (false);
   if (!nextReception ()) return false;
   record ("K1ABC W1AW -10");

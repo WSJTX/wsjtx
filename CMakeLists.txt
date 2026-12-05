@@ -1326,6 +1326,13 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;ft4;integration"
     PROCESSORS 1
     TIMEOUT 30)
+  add_test (NAME test_wsjtx_decode_rules_recovery
+    COMMAND $<TARGET_FILE:wsjtx> --best-sp-test --rig-name CTEST-DECODE-RULES-RECOVERY)
+  set_tests_properties (test_wsjtx_decode_rules_recovery PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_decode_rules_recovery;WSJT_TEST_DECODE_RULES_RECOVERY=1"
+    LABELS "gui;integration"
+    PROCESSORS 1
+    TIMEOUT 30)
   add_test (NAME test_wsjtx_wait_features
     COMMAND $<TARGET_FILE:wsjtx> --wait-features-test --rig-name CTEST-WAIT-FEATURES)
   set_tests_properties (test_wsjtx_wait_features PROPERTIES

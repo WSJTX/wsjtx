@@ -1,0 +1,78 @@
+Open *Settings | Decode Rules* to edit highlights, alerts, and filters
+directly, or choose *Filters | Decode Rules…* from the main window to
+open the rules editor directly for quick changes. Each profile brings
+its existing settings into the editor the first time it opens in this
+version. Use the list to find familiar rules such as *Blacklist*,
+*Whitelist*, *Always Pass*, and *CQ in message*.
+
+.Built-in rules
+
+* Paste Blacklist, Whitelist, and Always Pass entries separated by commas,
+  tabs, or line breaks. Choose right inside the rule whether to match
+  anywhere in the message or at the start of the sending callsign, and
+  whether filtering applies to Band Activity or automatic selection only.
+  Whitelist highlighting and its Wanted alert work independently on the same list.
+* Always Pass takes priority over the keyword, territory, continent, and
+  worked-before-on-band hide filters. Hide Ignored and Hide Today can still
+  apply. A territory uses the country name shown for the selected DXCC or WAE
+  entity.
+* Built-in filters can affect *Band Activity*, *Wait and Pounce*, and
+  *Best S+P*. The selection-only setting keeps filtered rows visible.
+  Use *BP* in the main window for temporary bypass. The editor describes
+  which rules and parts of automatic selection respond to bypass.
+* The *Ignore* button below *DX Grid* adds the current *DX Call* to the
+  Ignore List. The *Ignore List* rule lets you hide, highlight, or skip
+  those stations during automatic selection. Use *File | Erase Ignore
+  List* to clear the saved calls.
+* Choose a foreground and background for each built-in row highlight. An
+  unset color leaves that channel available to a lower-priority rule, and the
+  theme supplies readable text when no rule sets a foreground. Use *Move Up*
+  and *Move Down* (or drag in the list) to set color priority, or use
+  *Built-in Color Presets* to apply a palette without changing enabled states
+  or priority order. *Night Red* uses theme colors and disables RGB editing;
+  *System Contrast* suppresses rule highlight colors.
+* Set the alert on the corresponding rule. Worked-before alerts use
+  *Show DXCC, grid and worked-before status* from *Settings | General*.
+  Enable audio alerts, select a voice, and test the sound on the
+  *Decode Rules* Settings page. Alerts use the system default audio output.
+  *Choose a different output for transmit audio* to avoid sending alerts
+  over the air.
+
+The orange and blue lists provide separate pasteable fields for callsigns,
+grids, and directional CQ terms (such as `POTA`), callsign prefixes (add `*`
+after a one-letter prefix such as `K*` to include compound prefixes), and
+2- or 3-character excluded prefixes (such as `KH6`). Both lists can highlight
+matches and play the Wanted alert independently. If a legacy pattern uses
+unsupported syntax, you can edit the original text. *Convert to structured
+fields* becomes available when all entries can be represented.
+
+.Custom rules
+
+For example, make a *Wanted on 6 m* rule with conditions for the receive
+band and for a DXCC entity unworked on the receive band. Add a *Highlight*
+action to color either the *Whole decode row* or the *Sender callsign* with
+independent background and foreground colors (clicking *Clear* removes that
+channel so lower-priority custom or built-in rules can still supply it), and
+add a *Play alert* action for the *Wanted* sound. Combine conditions with
+*All* or *Any* groups, and use *Add Negation* for a condition that must not match.
+An unknown result, such as incomplete logbook history, does not satisfy an
+unworked condition.
+
+The highest matching custom rule for each action channel takes priority.
+Custom whole-row colors override built-in row channels per channel, while
+built-in and custom callsign highlights overlay on top of the row base. A
+custom alert takes priority over the Wanted or DX Call sound at that dispatch
+point. A *Keep in Band Activity* action can override a lower-priority custom
+*Hide*. Built-in filter decisions still apply. Custom visibility actions affect
+*Band Activity* in normal operating activity, respect *BP*, and leave automatic
+station selection to the built-in filters. An alert can still play for a hidden
+row. Decode Rules supports the standard decoded-message modes and MSK144. JTTY,
+WSPR, and Echo use separate receive displays.
+
+Use *Preview in Band Activity* with a built-in sample or a recent decode,
+including hidden rows. The preview renders the formatted decode line in your
+configured decoded-text font using the same color composition as *Band
+Activity* and explains each winning rule without playing sounds. For a hidden
+decode, enable *Show colors if visible* to inspect highlights without turning
+off filters. Click *OK* in Settings (or *Apply Rules* when opened from
+*Filters | Decode Rules…*) to apply your changes.

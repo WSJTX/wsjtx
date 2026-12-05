@@ -96,6 +96,8 @@ namespace DecoderIpc {class Session;}
 #include "QsoProgress.hpp"
 #include "DecodeOperatingContext.hpp"
 #include "DecodeOutputPlan.hpp"
+#include "DecodeRuleActions.hpp"
+#include "MessageFilterLogic.hpp"
 #include "BestSPController.hpp"
 #include "HighlightPolicies.hpp"
 #include "DecoderBackend.hpp"
@@ -103,6 +105,12 @@ namespace DecoderIpc {class Session;}
 #include "RigFrequencyChangePolicy.hpp"
 #include "BeaconTxController.hpp"
 #include "FootswitchInput.hpp"
+
+namespace DecodeRules
+{
+  struct BuiltinRuleSettings;
+  struct BuiltinRulePreview;
+}
 
 #define NUM_JT4_SYMBOLS 206                //(72+31)*2, embedded sync
 #define NUM_JT65_SYMBOLS 126               //63 data + 63 sync
@@ -833,9 +841,16 @@ private:
   WaitReaction processWaitReplyCall(
     DecodedText const& dt, DecodedMessageReaction::WaitDecodeSource source,
     bool * block_right_display = nullptr);
+  bool waitDecodeEligible (DecodedMessageReaction::WaitDecodeSource, QString const& mode, SpecialOperatingActivity) const;
   bool applyFiltering(const DecodedText& dt, bool& filtered, DecodeClassification const * classification = nullptr);
   DecodeOutputPlan::KeywordFilterDecision decodeFilterDecision (
-    DecodedText const&, bool initiallyFiltered, DecodeClassification const *) const;
+    DecodedText const&, bool initiallyFiltered, DecodeClassification const *,
+    DecodeRules::BuiltinRuleSettings const * draft = nullptr, DecodeRules::EditorSample const * sample = nullptr) const;
+  DecodeOutputPlan::KeywordFilterContext keywordFilterContext (
+    DecodeRules::BuiltinRuleSettings const&, QString const& mode, SpecialOperatingActivity) const;
+  DecodeOutputPlan::VisibilityFilterContext visibilityFilterContext (DecodeRules::BuiltinRuleSettings const * draft) const;
+  MessageFilterLogic::FilterContext msk144FilterContext (
+    DecodeRules::BuiltinRuleSettings const * draft = nullptr, DecodeRules::EditorSample const * sample = nullptr) const;
   void setBestSPArmed (bool armed, QString const& feedback = {});
   void cancelAutomaticCQSelection ();
   void cancelAutomaticSelectionForTxMessage (int message);
@@ -850,6 +865,19 @@ private:
   DecodeRules::DecodeContext decodeRuleContext(DecodedText const&,
                                                DecodeOperatingContext const * = nullptr,
                                                DecodeClassification const * = nullptr);
+  void rememberDecodeRuleSample (DecodedText const&, DecodeOperatingContext const&, bool averaged = false,
+                                 DecodedText const * displayed = nullptr, bool haveFSpread = false,
+                                 float fSpread = 0.0f);
+  QList<DecodeRules::EditorSample> decodeRuleSamples ();
+  DecodeRules::BuiltinRulePreview previewBuiltinDecodeRules (
+    DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&) const;
+  void updateDecodeRuleActions ();
+  std::array<std::pair<char const *, QAction *>, 25> decodeRuleActions () const;
+  static void highlight_rule_sender (DisplayText&, DecodeRules::DecodeContext const&,
+                                     QColor const& background, QColor const& foreground = {});
+  bool hideByDecodeRule (DecodeRules::EditorRuleEffects const&, DecodeOperatingContext const&) const;
+  DecodeAlertSound decodeRuleAlert (DecodeRules::EditorRuleEffects const&, DecodedText const&,
+                                    DecodeOperatingContext const&) const;
   void applyUserHighlighting(DecodeRules::DecodeContext const&, DisplayText * decodePane,
                              bool updateAlertState, bool& play_Wanted);
   void highlightWorkedStatus(DecodeRules::DecodeContext const&, DisplayText * decodePane);
@@ -858,10 +886,20 @@ private:
   bool ruleHighlightingEnabled () const;
   HighlightPolicies::WorkedStatusHighlighter m_workedStatusHighlighter;
   QString m_ruleSession {QUuid::createUuid ().toString (QUuid::WithoutBraces)};
+  struct RecentRuleDecode
+  {
+    DecodedText message;
+    DecodedText displayed;
+    DecodeOperatingContext reception;
+    bool averaged;
+    bool haveFSpread {false};
+    float fSpread {0.0f};
+  };
+  QList<RecentRuleDecode> m_recentRuleDecodes;
   void cycleRespondMode();
   static DecodeAlertSound selectDecodeAlertSound(bool alertsEnabled, bool dxCallAlertEnabled, bool wantedAlertEnabled,
                                                  bool play_Wanted, bool play_DXcall, bool hasDXCall);
-  void playDecodeAlertSound(bool play_Wanted, bool play_DXcall);
+  void playDecodeAlertSound(bool play_Wanted, bool play_DXcall, DecodeAlertSound preferred);
   void playDecodeAlertSound(DecodeAlertSound sound);
   void updateRespondTarget(const DecodedText& dt, bool pounce,
                            QDateTime const& decodePeriodStart, bool diskData);
@@ -870,8 +908,9 @@ private:
   bool pendingCqAutoRespondIntent() const;
   bool displayDecodedTextLine(const DecodedText& dt, const QByteArray& line_read, const QString& distance,
                               bool haveFSpread, float fSpread, bool bDisplayPoints,
-                              DecodeClassification const& classification);
-  QString calculateDistanceAndBearing(const DecodedText& dt);
+                              DecodeClassification const& classification, bool showRow,
+                              StateColors const& customRowColors = {});
+  QString calculateDistanceAndBearing(const DecodedText& dt) const;
   void processSuperHoundVerification(const DecodedText& dt);
 
 private:

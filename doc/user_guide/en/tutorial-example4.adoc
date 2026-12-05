@@ -71,7 +71,7 @@ Consequently, stations previously masked by a higher-priority color rule
 can become eligible. Both categories must not be disabled when arming.
 
 Worked-before matching follows *Highlight by Mode* and *Include extra WAE
-entities* on *Settings | Colors*. These options determine whether history
+entities* on *Settings | Decode Data*. These options determine whether history
 is matched per mode and whether the entity definition includes the extra
 WAE entities.
 

@@ -2,8 +2,25 @@
 
 Decoded activity supplies facts; compiled predicates produce matches; policies
 resolve independent effects. Evaluation performs no UI, audio, network, or
-settings writes. The existing settings remain authoritative and are adapted in
-memory. This backend does not introduce a new persisted rule format.
+settings writes.
+
+The editor uses one profile document containing built-in and custom rules.
+From Settings, editor changes are staged until Settings is accepted. The
+Filters menu opens the same editor with a direct Apply Rules button.
+A valid document is authoritative. The first load imports the previous
+Configuration and Common keys, retains the older custom rules in their
+saved order, and leaves all source keys available for recovery. An
+unreadable document leaves the source settings and Filters menu available
+for operation. Recovery-mode switches are saved to the legacy Common keys.
+
+Built-in definitions cover event-specific policies such as transmitted
+rows and QSY, the two independent color channels, legacy alert dispatch,
+and visibility and automatic selection. They populate the same inputs
+used by the display, logbook classification, and filter implementations.
+The custom matcher retains its own ordered rule budget. On a shared
+decode, built-in filtering can still veto visibility, a custom background
+overlays built-in colors, and a custom sound takes priority over the
+Wanted and DX Call sounds in their dispatch path.
 
 ## Facts and reception context
 

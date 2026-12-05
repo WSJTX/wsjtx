@@ -1,4 +1,5 @@
 #include "Configuration.hpp"
+#include "DecodeRuleSettings.hpp"
 #include "FrequencyAdapter.hpp"
 #include "RadioModePolicy.hpp"
 
@@ -248,6 +249,7 @@
 #include "models/StationList.hpp"
 #include "Network/NetworkServerLookup.hpp"
 #include "Network/FoxVerifier.hpp"
+#include "widgets/DecodeRulesDialog.hpp"
 #include "widgets/MessageBox.hpp"
 #include "widgets/SettingsDialogLayout.hpp"
 #include "widgets/SuggestedFrequenciesDialog.hpp"
@@ -707,7 +709,6 @@ private:
 
   QComboBox region_combo_box_;
   QComboBox mode_combo_box_;
-  QComboBox voices_combo_box_;
   FrequencyLineEdit frequency_line_edit_;
   QLineEdit description_line_edit_;
   QLineEdit source_line_edit_;
@@ -876,6 +877,10 @@ private:
 
   void read_settings ();
   void write_settings ();
+  friend class Configuration;
+  bool save_decode_rules (DecodeRules::RuleSettings const&, DecodeRules::BuiltinRuleSettings const&, QWidget *);
+  void apply_decode_rules (DecodeRules::RuleSettings, DecodeRules::BuiltinRuleSettings const&);
+  void refresh_decode_rule_summary ();
 
   void find_audio_devices ();
   AudioDeviceInfo find_audio_device (AudioDirection, QComboBox *, QString const& device_name);
@@ -1011,7 +1016,6 @@ private:
   Q_SLOT void delete_macro ();
   void delete_selected_macros (QModelIndexList);
   void move_selected_macros (int);
-  void move_selected_highlighting_rule (int);
   void after_CTY_downloaded();
   void set_CTY_DAT_version(QString const& version);
   void error_during_CTY_download (QString const& reason);
@@ -1033,15 +1037,11 @@ private:
   void update_DXCC_control_availability ();
   Q_SLOT void on_PWR_and_SWR_check_box_toggled (bool);
   void update_PWR_and_SWR_control_availability ();
-  void apply_color_preset (DecodeHighlightingModel::ColorPreset const& preset);
-  void reset_highlighting (QString const& confirmation, DecodeHighlightingModel::HighlightItems const& items);
   QString adif_log_path (QString const& custom) const
   {
     return custom.isEmpty () ? writable_file_path (writeable_data_dir_, "wsjtx_log.adi") : custom;
   }
   void update_highlighting_rules ();
-  Q_SLOT void on_move_highlighting_up_push_button_clicked (bool = false);
-  Q_SLOT void on_move_highlighting_down_push_button_clicked (bool = false);
   Q_SLOT void on_rescan_log_push_button_clicked (bool);
   Q_SLOT void on_history_sources_push_button_clicked (bool);
   Q_SLOT void on_CTY_download_button_clicked (bool);
@@ -1068,49 +1068,6 @@ private:
   Q_SLOT void on_cbSortAlphabetically_clicked(bool);
   Q_SLOT void on_cbHideCARD_clicked(bool);
   Q_SLOT void on_Contest_Name_editingFinished ();
-  Q_SLOT void on_Blacklist1_editingFinished ();
-  Q_SLOT void on_Blacklist2_editingFinished ();
-  Q_SLOT void on_Blacklist3_editingFinished ();
-  Q_SLOT void on_Blacklist4_editingFinished ();
-  Q_SLOT void on_Blacklist5_editingFinished ();
-  Q_SLOT void on_Blacklist6_editingFinished ();
-  Q_SLOT void on_Blacklist7_editingFinished ();
-  Q_SLOT void on_Blacklist8_editingFinished ();
-  Q_SLOT void on_Blacklist9_editingFinished ();
-  Q_SLOT void on_Blacklist10_editingFinished ();
-  Q_SLOT void on_Blacklist11_editingFinished ();
-  Q_SLOT void on_Blacklist12_editingFinished ();
-  Q_SLOT void on_Whitelist1_editingFinished ();
-  Q_SLOT void on_Whitelist2_editingFinished ();
-  Q_SLOT void on_Whitelist3_editingFinished ();
-  Q_SLOT void on_Whitelist4_editingFinished ();
-  Q_SLOT void on_Whitelist5_editingFinished ();
-  Q_SLOT void on_Whitelist6_editingFinished ();
-  Q_SLOT void on_Whitelist7_editingFinished ();
-  Q_SLOT void on_Whitelist8_editingFinished ();
-  Q_SLOT void on_Whitelist9_editingFinished ();
-  Q_SLOT void on_Whitelist10_editingFinished ();
-  Q_SLOT void on_Whitelist11_editingFinished ();
-  Q_SLOT void on_Whitelist12_editingFinished ();
-  Q_SLOT void on_Pass1_editingFinished ();
-  Q_SLOT void on_Pass2_editingFinished ();
-  Q_SLOT void on_Pass3_editingFinished ();
-  Q_SLOT void on_Pass4_editingFinished ();
-  Q_SLOT void on_Pass5_editingFinished ();
-  Q_SLOT void on_Pass6_editingFinished ();
-  Q_SLOT void on_Pass7_editingFinished ();
-  Q_SLOT void on_Pass8_editingFinished ();
-  Q_SLOT void on_Pass9_editingFinished ();
-  Q_SLOT void on_Pass10_editingFinished ();
-  Q_SLOT void on_Pass11_editingFinished ();
-  Q_SLOT void on_Pass12_editingFinished ();
-  Q_SLOT void on_Territory1_editingFinished ();
-  Q_SLOT void on_Territory2_editingFinished ();
-  Q_SLOT void on_Territory3_editingFinished ();
-  Q_SLOT void on_Territory4_editingFinished ();
-  Q_SLOT void on_highlight_orange_callsigns_editingFinished ();
-  Q_SLOT void on_highlight_blue_callsigns_editingFinished ();
-  Q_SLOT void on_voices_combo_box_currentIndexChanged (int);
   Q_SLOT void on_pb_test_alerts_clicked (bool);
   void read_voices ();
   void read_voice_directory ();
@@ -1256,9 +1213,14 @@ private:
   StationDialog * station_dialog_;
 
   DecodeHighlightingModel decode_highlighing_model_;
-  DecodeHighlightingModel next_decode_highlighing_model_;
   HighlightingRules::HighlightingRuleItems highlighting_rule_items_;
   HighlightingRules::RuleSet highlighting_rules_;
+  DecodeRules::DecodeRuleProfile decode_rule_profile_;
+  DecodeRules::BuiltinRuleSettings next_builtin_rules_;
+  std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)> builtin_rule_preview_;
+  QList<DecodeRules::PolicyRule> next_decode_rules_;
+  std::function<QList<DecodeRules::EditorSample> ()> decode_rule_samples_;
+  DecodeRulesEditorWidget * decode_rules_editor_ {nullptr};
   bool highlight_by_mode_;
   bool best_sp_new_dxcc_ {true};
   bool best_sp_new_call_on_band_ {true};
@@ -1273,8 +1235,6 @@ private:
   bool highlight_only_fields_;
   bool include_WAE_entities_;
   bool highlight_73_;
-  bool highlight_orange_;
-  bool highlight_blue_;
   bool bSpecialOp_;
   bool alternate_erase_button_;
   bool show_country_names_;
@@ -1314,48 +1274,6 @@ private:
   QString FD_exchange_;
   QString RTTY_exchange_;
   QString Contest_Name_;
-  QString Blacklist1_;
-  QString Blacklist2_;
-  QString Blacklist3_;
-  QString Blacklist4_;
-  QString Blacklist5_;
-  QString Blacklist6_;
-  QString Blacklist7_;
-  QString Blacklist8_;
-  QString Blacklist9_;
-  QString Blacklist10_;
-  QString Blacklist11_;
-  QString Blacklist12_;
-  QString Whitelist1_;
-  QString Whitelist2_;
-  QString Whitelist3_;
-  QString Whitelist4_;
-  QString Whitelist5_;
-  QString Whitelist6_;
-  QString Whitelist7_;
-  QString Whitelist8_;
-  QString Whitelist9_;
-  QString Whitelist10_;
-  QString Whitelist11_;
-  QString Whitelist12_;
-  QString Pass1_;
-  QString Pass2_;
-  QString Pass3_;
-  QString Pass4_;
-  QString Pass5_;
-  QString Pass6_;
-  QString Pass7_;
-  QString Pass8_;
-  QString Pass9_;
-  QString Pass10_;
-  QString Pass11_;
-  QString Pass12_;
-  QString Territory1_;
-  QString Territory2_;
-  QString Territory3_;
-  QString Territory4_;
-  QString highlight_orange_callsigns_;
-  QString highlight_blue_callsigns_;
   QString cloudLogApiUrl_;
   QString cloudLogApiKey_;
   QString cloudLogRadioName_;
@@ -1435,12 +1353,6 @@ private:
   bool bSuperFox_;
   bool Individual_Contest_Name_;
   bool NCCC_Sprint_;
-  bool Blacklisted_;
-  bool Whitelisted_;
-  bool AlwaysPass_;
-  bool filters_for_Wait_and_Pounce_only_;
-  bool filters_for_word2_;
-  bool twoDays_;
   bool bCloudLog_;
   bool cloudLogRadioEnabled_;
   int  SelectedActivity_;
@@ -1468,27 +1380,10 @@ private:
   bool AzElExtraLines_;
   bool pwrBandTxMemory_;
   bool pwrBandTuneMemory_;
-  bool highlight_DXcall_;
   bool clear_DXcall_;
-  bool highlight_DXgrid_;
   bool clear_DXgrid_;
   bool erase_BandActivity_;
   bool set_RXtoTX_;
-  bool alert_CQ_;
-  bool alert_MyCall_;
-  bool alert_DXCC_;
-  bool alert_DXCCOB_;
-  bool alert_Grid_;
-  bool alert_GridOB_;
-  bool alert_Continent_;
-  bool alert_ContinentOB_;
-  bool alert_CQZ_;
-  bool alert_CQZOB_;
-  bool alert_ITUZ_;
-  bool alert_ITUZOB_;
-  bool alert_DXcall_;
-  bool alert_Wanted_;
-  bool alert_QSYmessage_;
   bool alert_Enabled_;
 
   unsigned const input_sample_rate_;
@@ -1738,12 +1633,12 @@ bool Configuration::twoPass() const {return m_->twoPass_;}
 bool Configuration::superFox() const {return m_->bSuperFox_;}
 bool Configuration::Individual_Contest_Name() const {return m_->Individual_Contest_Name_;}
 bool Configuration::NCCC_Sprint() const {return m_->NCCC_Sprint_;}
-bool Configuration::Blacklisted() const {return m_->Blacklisted_;}
-bool Configuration::Whitelisted() const {return m_->Whitelisted_;}
-bool Configuration::AlwaysPass() const {return m_->AlwaysPass_;}
-bool Configuration::filters_for_Wait_and_Pounce_only() const {return m_->filters_for_Wait_and_Pounce_only_;}
-bool Configuration::filters_for_word2() const {return m_->filters_for_word2_;}
-bool Configuration::twoDays() const {return m_->twoDays_;}
+bool Configuration::Blacklisted() const {return builtin_decode_rules ().enabled (QStringLiteral ("Blacklisted"));}
+bool Configuration::Whitelisted() const {return builtin_decode_rules ().enabled (QStringLiteral ("Whitelisted"));}
+bool Configuration::AlwaysPass() const {return builtin_decode_rules ().enabled (QStringLiteral ("AlwaysPass"));}
+bool Configuration::filters_for_Wait_and_Pounce_only() const {return builtin_decode_rules ().enabled (QStringLiteral ("FiltersForWaitAndPounceOnly"));}
+bool Configuration::filters_for_word2() const {return builtin_decode_rules ().enabled (QStringLiteral ("FiltersForWord2"));}
+bool Configuration::twoDays() const {return builtin_decode_rules ().enabled (QStringLiteral ("TwoDays"));}
 bool Configuration::PWR_and_SWR () const {return m_->PWR_and_SWR_;}
 bool Configuration::check_SWR () const {return m_->check_SWR_;}
 bool Configuration::x2ToneSpacing() const {return m_->x2ToneSpacing_;}
@@ -1782,6 +1677,44 @@ LotWUsers const& Configuration::lotw_users () const {return m_->lotw_users_;}
 DecodeHighlightingModel const& Configuration::decode_highlighting () const {return m_->decode_highlighing_model_;}
 HighlightingRules::RuleSet const& Configuration::highlighting_rules () const {return m_->highlighting_rules_;}
 HighlightingRules::HighlightingRuleItems const& Configuration::highlighting_rule_items () const {return m_->highlighting_rule_items_;}
+DecodeRules::PolicySet const * Configuration::decode_rule_policy () const {return m_->decode_rule_profile_.custom.policy.get ();}
+bool Configuration::decode_rule_filters_enabled () const {return m_->decode_rule_profile_.custom.filters_enabled;}
+DecodeRules::BuiltinRuleSettings const& Configuration::builtin_decode_rules () const {return m_->decode_rule_profile_.builtins;}
+bool Configuration::unified_decode_rules_available () const {return m_->decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid;}
+void Configuration::select_decode_rules_page ()
+{
+  m_->ui_->configuration_tabs->setCurrentWidget (m_->ui_->decode_rules_tab);
+}
+bool Configuration::edit_decode_rules (QWidget * parent)
+{
+  if (!unified_decode_rules_available ()) return false;
+  auto const& profile = m_->decode_rule_profile_;
+  DecodeRulesDialog dialog {profile.custom.rules, m_->decode_rule_samples_ ? m_->decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
+                            parent, profile.builtins, m_->builtin_rule_preview_, m_->alert_Enabled_, m_->decoded_text_font_};
+  dialog.setWindowModality (Qt::WindowModal);
+  dialog.prepare_direct_apply ();
+  while (dialog.exec () == QDialog::Accepted)
+    {
+      if (profile.custom.rules == dialog.rules () && profile.builtins == dialog.builtins ()) return false;
+      auto rules = DecodeRules::compile_rule_settings (dialog.rules ());
+      if (!m_->save_decode_rules (rules, dialog.builtins (), parent)) continue;
+      m_->apply_decode_rules (std::move (rules), dialog.builtins ());
+      return true;
+    }
+  return false;
+}
+void Configuration::set_builtin_decode_rule_preview (
+  std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)> preview)
+{
+  m_->builtin_rule_preview_ = std::move (preview);
+  if (m_->decode_rules_editor_) m_->decode_rules_editor_->set_builtin_preview (m_->builtin_rule_preview_);
+}
+void Configuration::set_decode_rule_samples (std::function<QList<DecodeRules::EditorSample> ()> samples)
+{
+  m_->decode_rule_samples_ = std::move (samples);
+  if (m_->decode_rules_editor_ && m_->decode_rule_samples_)
+    m_->decode_rules_editor_->set_samples (m_->decode_rule_samples_ ());
+}
 bool Configuration::highlight_by_mode () const {return m_->highlight_by_mode_;}
 bool Configuration::best_sp_new_dxcc () const {return m_->best_sp_new_dxcc_;}
 bool Configuration::best_sp_new_call_on_band () const {return m_->best_sp_new_call_on_band_;}
@@ -1800,32 +1733,34 @@ void Configuration::set_worked_before_status (QString const& status, QString con
 bool Configuration::highlight_only_fields () const {return m_->highlight_only_fields_;}
 bool Configuration::include_WAE_entities () const {return m_->include_WAE_entities_;}
 bool Configuration::highlight_73 () const {return m_->highlight_73_;}
-bool Configuration::highlight_orange () const {return m_->highlight_orange_;}
-bool Configuration::highlight_blue () const {return m_->highlight_blue_;}
+bool Configuration::highlight_orange () const {return builtin_decode_rules ().enabled (QStringLiteral ("HighlightOrange"));}
+bool Configuration::highlight_blue () const {return builtin_decode_rules ().enabled (QStringLiteral ("HighlightBlue"));}
 bool Configuration::bSpecialOp () const {return m_->bSpecialOp_;}
 bool Configuration::alternate_erase_button () const {return m_->alternate_erase_button_;}
 bool Configuration::show_country_names () const {return m_->show_country_names_;}
-bool Configuration::highlight_DXcall () const {return m_->highlight_DXcall_;}
+bool Configuration::highlight_DXcall () const {return builtin_decode_rules ().enabled (QStringLiteral ("highlight_DXcall"));}
 bool Configuration::clear_DXcall () const {return m_->clear_DXcall_;}
-bool Configuration::highlight_DXgrid () const {return m_->highlight_DXgrid_;}
+bool Configuration::highlight_DXgrid () const {return builtin_decode_rules ().enabled (QStringLiteral ("highlight_DXgrid"));}
 bool Configuration::clear_DXgrid () const {return m_->clear_DXgrid_;}
 bool Configuration::erase_BandActivity () const {return m_->erase_BandActivity_;}
 bool Configuration::set_RXtoTX () const {return m_->set_RXtoTX_;}
-bool Configuration::alert_CQ () const {return m_->alert_CQ_;}
-bool Configuration::alert_MyCall () const {return m_->alert_MyCall_;}
-bool Configuration::alert_DXCC () const {return m_->alert_DXCC_;}
-bool Configuration::alert_DXCCOB () const {return m_->alert_DXCCOB_;}
-bool Configuration::alert_Grid () const {return m_->alert_Grid_;}
-bool Configuration::alert_GridOB () const {return m_->alert_GridOB_;}
-bool Configuration::alert_Continent () const {return m_->alert_Continent_;}
-bool Configuration::alert_ContinentOB () const {return m_->alert_ContinentOB_;}
-bool Configuration::alert_CQZ () const {return m_->alert_CQZ_;}
-bool Configuration::alert_CQZOB () const {return m_->alert_CQZOB_;}
-bool Configuration::alert_ITUZ () const {return m_->alert_ITUZ_;}
-bool Configuration::alert_ITUZOB () const {return m_->alert_ITUZOB_;}
-bool Configuration::alert_DXcall () const {return m_->alert_DXcall_;}
-bool Configuration::alert_Wanted () const {return m_->alert_Wanted_;}
-bool Configuration::alert_QSYmessage () const {return m_->alert_QSYmessage_;}
+bool Configuration::alert_CQ () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_CQ"));}
+bool Configuration::alert_MyCall () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_MyCall"));}
+bool Configuration::alert_DXCC () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_DXCC"));}
+bool Configuration::alert_DXCCOB () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_DXCCOB"));}
+bool Configuration::alert_Grid () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_Grid"));}
+bool Configuration::alert_GridOB () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_GridOB"));}
+bool Configuration::alert_Continent () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_Continent"));}
+bool Configuration::alert_ContinentOB () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_ContinentOB"));}
+bool Configuration::alert_CQZ () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_CQZ"));}
+bool Configuration::alert_CQZOB () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_CQZOB"));}
+bool Configuration::alert_ITUZ () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_ITUZ"));}
+bool Configuration::alert_ITUZOB () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_ITUZOB"));}
+bool Configuration::alert_DXcall () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_DXcall"));}
+bool Configuration::alert_Wanted () const {auto const& rules = builtin_decode_rules ();
+  return rules.enabled (QStringLiteral ("WantedOrange")) || rules.enabled (QStringLiteral ("WantedBlue"))
+    || rules.enabled (QStringLiteral ("WantedWhitelist"));}
+bool Configuration::alert_QSYmessage () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_QSYmessage"));}
 bool Configuration::alert_Enabled () const {return m_->alert_Enabled_;}
 
 
@@ -2276,214 +2211,24 @@ QString Configuration::Contest_Name() const
   return m_->Contest_Name_;
 }
 
-QString Configuration::Blacklist1() const
-{
-  return m_->Blacklist1_;
-}
-
-QString Configuration::Blacklist2() const
-{
-  return m_->Blacklist2_;
-}
-
-QString Configuration::Blacklist3() const
-{
-  return m_->Blacklist3_;
-}
-
-QString Configuration::Blacklist4() const
-{
-  return m_->Blacklist4_;
-}
-
-QString Configuration::Blacklist5() const
-{
-  return m_->Blacklist5_;
-}
-
-QString Configuration::Blacklist6() const
-{
-  return m_->Blacklist6_;
-}
-
-QString Configuration::Blacklist7() const
-{
-  return m_->Blacklist7_;
-}
-
-QString Configuration::Blacklist8() const
-{
-  return m_->Blacklist8_;
-}
-
-QString Configuration::Blacklist9() const
-{
-  return m_->Blacklist9_;
-}
-
-QString Configuration::Blacklist10() const
-{
-  return m_->Blacklist10_;
-}
-
-QString Configuration::Blacklist11() const
-{
-  return m_->Blacklist11_;
-}
-
-QString Configuration::Blacklist12() const
-{
-  return m_->Blacklist12_;
-}
-
-QString Configuration::Whitelist1() const
-{
-  return m_->Whitelist1_;
-}
-
-QString Configuration::Whitelist2() const
-{
-  return m_->Whitelist2_;
-}
-
-QString Configuration::Whitelist3() const
-{
-  return m_->Whitelist3_;
-}
-
-QString Configuration::Whitelist4() const
-{
-  return m_->Whitelist4_;
-}
-
-QString Configuration::Whitelist5() const
-{
-  return m_->Whitelist5_;
-}
-
-QString Configuration::Whitelist6() const
-{
-  return m_->Whitelist6_;
-}
-
-QString Configuration::Whitelist7() const
-{
-  return m_->Whitelist7_;
-}
-
-QString Configuration::Whitelist8() const
-{
-  return m_->Whitelist8_;
-}
-
-QString Configuration::Whitelist9() const
-{
-  return m_->Whitelist9_;
-}
-
-QString Configuration::Whitelist10() const
-{
-  return m_->Whitelist10_;
-}
-
-QString Configuration::Whitelist11() const
-{
-  return m_->Whitelist11_;
-}
-
-QString Configuration::Whitelist12() const
-{
-  return m_->Whitelist12_;
-}
-
-QString Configuration::Pass1() const
-{
-  return m_->Pass1_;
-}
-
-QString Configuration::Pass2() const
-{
-  return m_->Pass2_;
-}
-
-QString Configuration::Pass3() const
-{
-  return m_->Pass3_;
-}
-
-QString Configuration::Pass4() const
-{
-  return m_->Pass4_;
-}
-
-QString Configuration::Pass5() const
-{
-  return m_->Pass5_;
-}
-
-QString Configuration::Pass6() const
-{
-  return m_->Pass6_;
-}
-
-QString Configuration::Pass7() const
-{
-  return m_->Pass7_;
-}
-
-QString Configuration::Pass8() const
-{
-  return m_->Pass8_;
-}
-
-QString Configuration::Pass9() const
-{
-  return m_->Pass9_;
-}
-
-QString Configuration::Pass10() const
-{
-  return m_->Pass10_;
-}
-
-QString Configuration::Pass11() const
-{
-  return m_->Pass11_;
-}
-
-QString Configuration::Pass12() const
-{
-  return m_->Pass12_;
-}
-
 QString Configuration::Territory1() const
 {
-  return m_->Territory1_;
+  return builtin_decode_rules ().text (QStringLiteral ("Territory1"));
 }
 
 QString Configuration::Territory2() const
 {
-  return m_->Territory2_;
+  return builtin_decode_rules ().text (QStringLiteral ("Territory2"));
 }
 
 QString Configuration::Territory3() const
 {
-  return m_->Territory3_;
+  return builtin_decode_rules ().text (QStringLiteral ("Territory3"));
 }
 
 QString Configuration::Territory4() const
 {
-  return m_->Territory4_;
-}
-
-QString Configuration::highlight_orange_callsigns() const
-{
-  return m_->highlight_orange_callsigns_;
-}
-
-QString Configuration::highlight_blue_callsigns() const
-{
-  return m_->highlight_blue_callsigns_;
+  return builtin_decode_rules ().text (QStringLiteral ("Territory4"));
 }
 
 QDir Configuration::voice_directory () const
@@ -2493,20 +2238,17 @@ QDir Configuration::voice_directory () const
 
 QStringList Configuration::pass_keywords() const
 {
-  return {m_->Pass1_, m_->Pass2_, m_->Pass3_, m_->Pass4_, m_->Pass5_, m_->Pass6_,
-          m_->Pass7_, m_->Pass8_, m_->Pass9_, m_->Pass10_, m_->Pass11_, m_->Pass12_};
+  return builtin_decode_rules ().entries (QStringLiteral ("Pass"));
 }
 
 QStringList Configuration::blacklist_keywords() const
 {
-  return {m_->Blacklist1_, m_->Blacklist2_, m_->Blacklist3_, m_->Blacklist4_, m_->Blacklist5_, m_->Blacklist6_,
-          m_->Blacklist7_, m_->Blacklist8_, m_->Blacklist9_, m_->Blacklist10_, m_->Blacklist11_, m_->Blacklist12_};
+  return builtin_decode_rules ().entries (QStringLiteral ("Blacklist"));
 }
 
 QStringList Configuration::whitelist_keywords() const
 {
-  return {m_->Whitelist1_, m_->Whitelist2_, m_->Whitelist3_, m_->Whitelist4_, m_->Whitelist5_, m_->Whitelist6_,
-          m_->Whitelist7_, m_->Whitelist8_, m_->Whitelist9_, m_->Whitelist10_, m_->Whitelist11_, m_->Whitelist12_};
+  return builtin_decode_rules ().entries (QStringLiteral ("Whitelist"));
 }
 
 auto Configuration::special_op_id () const -> SpecialOperatingActivity
@@ -2833,8 +2575,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , highlight_only_fields_ {false}
   , include_WAE_entities_ {false}
   , highlight_73_ {false}
-  , highlight_orange_ {false}
-  , highlight_blue_ {false}
   , bSpecialOp_ {false}
   , alternate_erase_button_ {false}
   , show_country_names_ {false}
@@ -2968,62 +2708,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   connect (ui_->CAT_port_combo_box, QOverload<int>::of (&QComboBox::activated),
            this, [this] { update_network_credentials (true); });
 
-  auto set_accessible_line_edit_names = [] (QList<QLineEdit *> const& line_edits,
-                                            QString const& name_template) {
-    for (int index = 0; index < line_edits.size (); ++index)
-      {
-        line_edits.at (index)->setAccessibleName (name_template.arg (index + 1));
-      }
-  };
-  set_accessible_line_edit_names ({
-    ui_->Territory1,
-    ui_->Territory2,
-    ui_->Territory3,
-    ui_->Territory4,
-  }, tr ("Wanted territory %1"));
-  set_accessible_line_edit_names ({
-    ui_->Blacklist1,
-    ui_->Blacklist2,
-    ui_->Blacklist3,
-    ui_->Blacklist4,
-    ui_->Blacklist5,
-    ui_->Blacklist6,
-    ui_->Blacklist7,
-    ui_->Blacklist8,
-    ui_->Blacklist9,
-    ui_->Blacklist10,
-    ui_->Blacklist11,
-    ui_->Blacklist12,
-  }, tr ("Blacklist keyword %1"));
-  set_accessible_line_edit_names ({
-    ui_->Whitelist1,
-    ui_->Whitelist2,
-    ui_->Whitelist3,
-    ui_->Whitelist4,
-    ui_->Whitelist5,
-    ui_->Whitelist6,
-    ui_->Whitelist7,
-    ui_->Whitelist8,
-    ui_->Whitelist9,
-    ui_->Whitelist10,
-    ui_->Whitelist11,
-    ui_->Whitelist12,
-  }, tr ("Whitelist keyword %1"));
-  set_accessible_line_edit_names ({
-    ui_->Pass1,
-    ui_->Pass2,
-    ui_->Pass3,
-    ui_->Pass4,
-    ui_->Pass5,
-    ui_->Pass6,
-    ui_->Pass7,
-    ui_->Pass8,
-    ui_->Pass9,
-    ui_->Pass10,
-    ui_->Pass11,
-    ui_->Pass12,
-  }, tr ("Always pass keyword %1"));
-
   ui_->CAT_port_combo_box->setAccessibleName (tr ("CAT control port"));
   ui_->CAT_serial_baud_combo_box->setAccessibleName (tr ("CAT baud rate"));
   ui_->CAT_default_bit_radio_button->setAccessibleName (tr ("Default CAT data bits"));
@@ -3075,22 +2759,15 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
            this, &Configuration::impl::show_suggested_frequencies);
   connect (suggestions_dismiss_button_, &QPushButton::clicked,
            this, &Configuration::impl::dismiss_suggestions);
+  decode_rules_editor_ = new DecodeRulesEditorWidget {
+    next_decode_rules_, decode_rule_samples_ ? decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
+    ui_->decode_rules_editor_host, next_builtin_rules_, builtin_rule_preview_,
+    ui_->pbAlerts->isChecked (), next_decoded_text_font_};
+  ui_->decode_rules_editor_host_layout->addWidget (decode_rules_editor_, 1);
+  connect (ui_->pbAlerts, &QPushButton::toggled, this, [this] (bool checked) {
+    if (decode_rules_editor_) decode_rules_editor_->set_audio_enabled (checked);
+  });
   ui_->stations_table_view->setAccessibleName (tr ("Station information table"));
-  ui_->highlighting_list_view->setAccessibleName (tr ("Decode highlighting rules"));
-  ui_->highlighting_list_view->setAccessibleDescription (tr ("Highlighting rules and priorities for decoded messages."));
-  ui_->highlighting_actions_tool_button->setAccessibleName (tr ("Decode highlighting actions"));
-  ui_->highlighting_actions_tool_button->setAccessibleDescription (
-    tr ("Change colors or restore Default 1 colors and enabled state for the selected highlighting rule."));
-  ui_->move_highlighting_up_push_button->setAccessibleName (tr ("Move selected highlighting rule up"));
-  ui_->move_highlighting_up_push_button->setAccessibleDescription (tr ("Move the selected highlighting rule earlier in priority order."));
-  ui_->move_highlighting_down_push_button->setAccessibleName (tr ("Move selected highlighting rule down"));
-  ui_->move_highlighting_down_push_button->setAccessibleDescription (tr ("Move the selected highlighting rule later in priority order."));
-  ui_->color_presets_tool_button->setAccessibleName (tr ("Decode highlighting color presets"));
-  ui_->color_presets_tool_button->setAccessibleDescription (tr ("Apply colors to all decode highlighting rules without changing which rules are enabled or their priority."));
-  ui_->reset_highlighting_tool_button->setAccessibleName (tr ("Reset decode highlighting"));
-  ui_->reset_highlighting_tool_button->setAccessibleDescription (tr ("Restore colors, enabled rules, and priority order to a complete default configuration."));
-  ui_->highlight_orange_callsigns->setAccessibleName (tr ("Orange highlight callsigns and grids"));
-  ui_->highlight_blue_callsigns->setAccessibleName (tr ("Blue highlight callsigns and grids"));
   ui_->history_sources_push_button->setAccessibleName (tr ("Manage worked-before history sources"));
   ui_->worked_before_status_line_edit->setAccessibleName (tr ("Worked-before history loading status"));
   ui_->worked_before_status_line_edit->setAccessibleDescription (tr ("Last scan result. Open History sources for source paths and error details."));
@@ -3105,10 +2782,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->insert_blank_check_box,
     ui_->cb_detailed_blank_line,
     ui_->miles_check_box,
-    ui_->cbHighlightDXcall,
     ui_->font_push_button,
     ui_->TX_messages_check_box,
-    ui_->cbHighlightDXgrid,
     ui_->decoded_text_font_push_button,
     ui_->DXCC_check_box,
     ui_->ppfx_check_box,
@@ -3266,22 +2941,12 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   });
 
   register_settings_focus_page (ui_->colors_tab, {
-    ui_->highlighting_list_view,
-    ui_->highlighting_actions_tool_button,
-    ui_->move_highlighting_up_push_button,
-    ui_->move_highlighting_down_push_button,
-    ui_->color_presets_tool_button,
-    ui_->reset_highlighting_tool_button,
     ui_->history_sources_push_button,
     ui_->rescan_log_push_button,
     ui_->worked_before_status_line_edit,
     ui_->highlight_by_mode_check_box,
-    ui_->highlight_orange_check_box,
-    ui_->highlight_orange_callsigns,
     ui_->only_fields_check_box,
     ui_->include_WAE_check_box,
-    ui_->highlight_blue_check_box,
-    ui_->highlight_blue_callsigns,
     ui_->highlight_73_check_box,
     ui_->LotW_CSV_URL_line_edit,
     ui_->LotW_CSV_fetch_push_button,
@@ -3336,76 +3001,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->eqsluser_edit,
     ui_->eqslpasswd_edit,
     ui_->eqslnick_edit,
-  });
-
-  register_settings_focus_page (ui_->alerts_tab, {
-    ui_->voices_combo_box,
-    ui_->pb_test_alerts,
-    ui_->cbContinent,
-    ui_->cbContinentOB,
-    ui_->cbDXCC,
-    ui_->cbDXCCOB,
-    ui_->cbCQZ,
-    ui_->cbCQZOB,
-    ui_->cbITUZ,
-    ui_->cbITUZOB,
-    ui_->cbGrid,
-    ui_->cbGridOB,
-    ui_->cbMyCall,
-    ui_->cbWanted,
-    ui_->cbDXcall,
-    ui_->cbQSYmessage,
-    ui_->cbCQ,
-    ui_->pbAlerts,
-  });
-
-  register_settings_focus_page (ui_->filters_tab, {
-    ui_->Territory1,
-    ui_->Territory2,
-    ui_->Territory3,
-    ui_->Territory4,
-    ui_->cbBlacklist,
-    ui_->Blacklist1,
-    ui_->Blacklist2,
-    ui_->Blacklist3,
-    ui_->Blacklist4,
-    ui_->Blacklist5,
-    ui_->Blacklist6,
-    ui_->Blacklist7,
-    ui_->Blacklist8,
-    ui_->Blacklist9,
-    ui_->Blacklist10,
-    ui_->Blacklist11,
-    ui_->Blacklist12,
-    ui_->cbWhitelist,
-    ui_->Whitelist1,
-    ui_->Whitelist2,
-    ui_->Whitelist3,
-    ui_->Whitelist4,
-    ui_->Whitelist5,
-    ui_->Whitelist6,
-    ui_->Whitelist7,
-    ui_->Whitelist8,
-    ui_->Whitelist9,
-    ui_->Whitelist10,
-    ui_->Whitelist11,
-    ui_->Whitelist12,
-    ui_->cbPass,
-    ui_->Pass1,
-    ui_->Pass2,
-    ui_->Pass3,
-    ui_->Pass4,
-    ui_->Pass5,
-    ui_->Pass6,
-    ui_->Pass7,
-    ui_->Pass8,
-    ui_->Pass9,
-    ui_->Pass10,
-    ui_->Pass11,
-    ui_->Pass12,
-    ui_->cb_filters_for_word2,
-    ui_->cb_filters_for_Wait_and_Pounce_only,
-    ui_->cb_twoDays,
   });
 
   auto update_visibility_when_toggled = [this] (QAbstractButton *button) {
@@ -3752,73 +3347,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   stations_actions_menu->addAction (&station_delete_action_);
   ui_->stations_actions_tool_button->setMenu (stations_actions_menu);
 
-  //
-  // colours and highlighting setup
-  //
-  ui_->highlighting_list_view->setModel (&next_decode_highlighing_model_);
-  ui_->highlighting_list_view->setTabKeyNavigation (false);
-  auto highlighting_actions_menu = new QMenu {ui_->highlighting_actions_tool_button};
-  highlighting_actions_menu->addActions (ui_->highlighting_list_view->actions ());
-  connect (highlighting_actions_menu, &QMenu::aboutToShow, this, [this, highlighting_actions_menu] {
-      auto const has_current_rule = ui_->highlighting_list_view->currentIndex ().isValid ();
-      for (auto action : highlighting_actions_menu->actions ())
-        {
-          action->setEnabled (has_current_rule);
-        }
-    });
-  ui_->highlighting_actions_tool_button->setMenu (highlighting_actions_menu);
-
-  auto color_presets_menu = new QMenu {ui_->color_presets_tool_button};
-  using Preset = DecodeHighlightingModel::ColorPreset;
-  std::vector<std::pair<QAction *, Preset const *>> color_presets;
-  auto add_color_preset = [this, color_presets_menu, &color_presets] (QString const& label, Preset const& preset) {
-      auto action = color_presets_menu->addAction (label);
-      action->setCheckable (true);
-      color_presets.emplace_back (action, &preset);
-      connect (action, &QAction::triggered, this, [this, colors = &preset] {
-          apply_color_preset (*colors);
-        });
-    };
-  add_color_preset (tr ("Default 1 colors (original)"), DecodeHighlightingModel::default_color_preset ());
-  add_color_preset (tr ("Default 2 colors (alternative)"), DecodeHighlightingModel::default2_color_preset ());
-  color_presets_menu->addSeparator ();
-  add_color_preset (tr ("Red/green color-vision friendly"), DecodeHighlightingModel::red_green_color_vision_preset ());
-  add_color_preset (tr ("Blue/yellow color-vision friendly"), DecodeHighlightingModel::blue_yellow_color_vision_preset ());
-  add_color_preset (tr ("High contrast"), DecodeHighlightingModel::high_contrast_color_preset ());
-  color_presets_menu->addSeparator ();
-  add_color_preset (tr ("Dark shack"), DecodeHighlightingModel::dark_shack_color_preset ());
-  add_color_preset (tr ("Solarized"), DecodeHighlightingModel::solarized_color_preset ());
-  add_color_preset (tr ("Monochrome"), DecodeHighlightingModel::monochrome_color_preset ());
-  connect (color_presets_menu, &QMenu::aboutToShow, this, [this, color_presets] {
-      QAction * matching_action = nullptr;
-      for (auto const& [action, preset] : color_presets)
-        if (next_decode_highlighing_model_.matches_color_preset (*preset))
-          {
-            if (matching_action)
-              {
-                matching_action = nullptr;
-                break;
-              }
-            matching_action = action;
-          }
-      for (auto const& entry : color_presets)
-        entry.first->setChecked (entry.first == matching_action);
-    });
-  ui_->color_presets_tool_button->setMenu (color_presets_menu);
-
-  auto reset_highlighting_menu = new QMenu {ui_->reset_highlighting_tool_button};
-  auto reset_default_action = reset_highlighting_menu->addAction (tr ("Default 1"));
-  connect (reset_default_action, &QAction::triggered, this, [this] {
-      reset_highlighting (tr ("Reset all decode highlighting and priorities to Default 1 values"),
-                          DecodeHighlightingModel::default_items ());
-    });
-  auto reset_default2_action = reset_highlighting_menu->addAction (tr ("Default 2"));
-  connect (reset_default2_action, &QAction::triggered, this, [this] {
-      reset_highlighting (tr ("Reset all decode highlighting and priorities to Default 2 values"),
-                          DecodeHighlightingModel::default_items2 ());
-    });
-  ui_->reset_highlighting_tool_button->setMenu (reset_highlighting_menu);
-
   {
     PerformanceTrace::Phase rig_models {"configuration.rig_models"};
     populate_rig_selector (*ui_->rig_combo_box, transceiver_factory_.supported_transceivers (), rig_params_.rig_name);
@@ -3997,12 +3525,6 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->cbSuperFox->setChecked(bSuperFox_);
   ui_->cbContestName->setChecked(Individual_Contest_Name_);
   ui_->cb_NCCC_Sprint->setChecked(NCCC_Sprint_);
-  ui_->cbBlacklist->setChecked(Blacklisted_);
-  ui_->cbWhitelist->setChecked(Whitelisted_);
-  ui_->cbPass->setChecked(AlwaysPass_);
-  ui_->cb_filters_for_Wait_and_Pounce_only->setChecked(filters_for_Wait_and_Pounce_only_);
-  ui_->cb_filters_for_word2->setChecked(filters_for_word2_);
-  ui_->cb_twoDays->setChecked(twoDays_);
   ui_->cbSpecialOpActivity->setChecked(bSpecialOp_);
   ui_->cbCloudlog->setChecked(bCloudLog_);
   ui_->cbEQSL->setChecked(send_to_eqsl_);
@@ -4104,9 +3626,10 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
         FrequencyList_v2_101::default_items (), frequencies_.frequency_list ()))
     persist_seen_suggestions ();
   refresh_suggestion_notice ();
+  next_decode_rules_ = decode_rule_profile_.custom.rules;
+  next_builtin_rules_ = decode_rule_profile_.builtins;
   next_stations_.station_list (stations_.station_list ());
 
-  next_decode_highlighing_model_.items (decode_highlighing_model_.items ());
   ui_->highlight_by_mode_check_box->setChecked (highlight_by_mode_);
   ui_->best_sp_new_dxcc_check_box->setChecked (best_sp_new_dxcc_);
   ui_->best_sp_new_call_on_band_check_box->setChecked (best_sp_new_call_on_band_);
@@ -4116,32 +3639,15 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->only_fields_check_box->setChecked (highlight_only_fields_);
   ui_->include_WAE_check_box->setChecked (include_WAE_entities_);
   ui_->highlight_73_check_box->setChecked (highlight_73_);
-  ui_->highlight_orange_check_box->setChecked (highlight_orange_);
-  ui_->highlight_blue_check_box->setChecked (highlight_blue_);
   ui_->alternate_erase_button_check_box->setChecked (alternate_erase_button_);
   ui_->LotW_days_since_upload_spin_box->setValue (LotW_days_since_upload_);
-  ui_->cbHighlightDXcall->setChecked(highlight_DXcall_);
   ui_->cbClearDXcall->setChecked(clear_DXcall_);
-  ui_->cbHighlightDXgrid->setChecked(highlight_DXgrid_);
   ui_->cbClearDXgrid->setChecked(clear_DXgrid_);
   ui_->cbEraseBandActivity->setChecked(erase_BandActivity_);
   ui_->cbRxToTxAfterQSO->setChecked(set_RXtoTX_);
-  ui_->cbCQ->setChecked(alert_CQ_);
-  ui_->cbMyCall->setChecked(alert_MyCall_);
-  ui_->cbDXCC->setChecked(alert_DXCC_);
-  ui_->cbDXCCOB->setChecked(alert_DXCCOB_);
-  ui_->cbGrid->setChecked(alert_Grid_);
-  ui_->cbGridOB->setChecked(alert_GridOB_);
-  ui_->cbContinent->setChecked(alert_Continent_);
-  ui_->cbContinentOB->setChecked(alert_ContinentOB_);
-  ui_->cbCQZ->setChecked(alert_CQZ_);
-  ui_->cbCQZOB->setChecked(alert_CQZOB_);
-  ui_->cbITUZ->setChecked(alert_ITUZ_);
-  ui_->cbITUZOB->setChecked(alert_ITUZOB_);
-  ui_->cbDXcall->setChecked(alert_DXcall_);
-  ui_->cbWanted->setChecked(alert_Wanted_);
-  ui_->cbQSYmessage->setChecked(alert_QSYmessage_);
-  ui_->pbAlerts->setChecked(alert_Enabled_);
+  ui_->pbAlerts->setChecked (alert_Enabled_);
+  ui_->voices_combo_box->setCurrentIndex (voice_);
+  refresh_decode_rule_summary ();
 
   set_cloudlog_test_state (Theme::State::Normal);
 
@@ -4180,11 +3686,10 @@ void Configuration::impl::refresh_theme_colors ()
     }
   ui_->callsign_line_edit->setPalette (palette);
   ui_->grid_line_edit->setPalette (palette);
-  ui_->decode_highlighting_theme_note->setVisible (Theme::activeId () == Theme::Id::ColorblindSafe);
-  ui_->highlighting_list_view->refreshThemeColors ();
   update_home_coordinates_style ();
   set_cat_test_state (cat_test_state_);
   set_cloudlog_test_state (cloudlog_test_state_);
+  if (decode_rules_editor_) decode_rules_editor_->refresh_theme ();
 }
 
 void Configuration::impl::set_cat_test_state (Theme::State state)
@@ -4208,6 +3713,7 @@ Configuration::InterfaceTheme Configuration::impl::selected_interface_theme () c
 void Configuration::impl::read_settings ()
 {
   interface_theme_ = Configuration::read_interface_theme (*settings_);
+  decode_rule_profile_ = DecodeRules::load_decode_rule_profile (*settings_);
   SettingsGroup g {settings_, "Configuration"};
   LOG_INFO(QString{"Configuration Settings (%1)"}.arg(settings_->fileName()));
 
@@ -4234,91 +3740,6 @@ void Configuration::impl::read_settings ()
   ui_->RTTY_Exchange->setText(RTTY_exchange_);
   ui_->Contest_Name->setText(Contest_Name_);
 
-  Blacklist1_ = settings_->value ("Blacklist1",QString {}).toString ();
-  Blacklist2_ = settings_->value ("Blacklist2",QString {}).toString ();
-  Blacklist3_ = settings_->value ("Blacklist3",QString {}).toString ();
-  Blacklist4_ = settings_->value ("Blacklist4",QString {}).toString ();
-  Blacklist5_ = settings_->value ("Blacklist5",QString {}).toString ();
-  Blacklist6_ = settings_->value ("Blacklist6",QString {}).toString ();
-  Blacklist7_ = settings_->value ("Blacklist7",QString {}).toString ();
-  Blacklist8_ = settings_->value ("Blacklist8",QString {}).toString ();
-  Blacklist9_ = settings_->value ("Blacklist9",QString {}).toString ();
-  Blacklist10_ = settings_->value ("Blacklist10",QString {}).toString ();
-  Blacklist11_ = settings_->value ("Blacklist11",QString {}).toString ();
-  Blacklist12_ = settings_->value ("Blacklist12",QString {}).toString ();
-  Whitelist1_ = settings_->value ("Whitelist1",QString {}).toString ();
-  Whitelist2_ = settings_->value ("Whitelist2",QString {}).toString ();
-  Whitelist3_ = settings_->value ("Whitelist3",QString {}).toString ();
-  Whitelist4_ = settings_->value ("Whitelist4",QString {}).toString ();
-  Whitelist5_ = settings_->value ("Whitelist5",QString {}).toString ();
-  Whitelist6_ = settings_->value ("Whitelist6",QString {}).toString ();
-  Whitelist7_ = settings_->value ("Whitelist7",QString {}).toString ();
-  Whitelist8_ = settings_->value ("Whitelist8",QString {}).toString ();
-  Whitelist9_ = settings_->value ("Whitelist9",QString {}).toString ();
-  Whitelist10_ = settings_->value ("Whitelist10",QString {}).toString ();
-  Whitelist11_ = settings_->value ("Whitelist11",QString {}).toString ();
-  Whitelist12_ = settings_->value ("Whitelist12",QString {}).toString ();
-  Pass1_ = settings_->value ("Pass1",QString {}).toString ();
-  Pass2_ = settings_->value ("Pass2",QString {}).toString ();
-  Pass3_ = settings_->value ("Pass3",QString {}).toString ();
-  Pass4_ = settings_->value ("Pass4",QString {}).toString ();
-  Pass5_ = settings_->value ("Pass5",QString {}).toString ();
-  Pass6_ = settings_->value ("Pass6",QString {}).toString ();
-  Pass7_ = settings_->value ("Pass7",QString {}).toString ();
-  Pass8_ = settings_->value ("Pass8",QString {}).toString ();
-  Pass9_ = settings_->value ("Pass9",QString {}).toString ();
-  Pass10_ = settings_->value ("Pass10",QString {}).toString ();
-  Pass11_ = settings_->value ("Pass11",QString {}).toString ();
-  Pass12_ = settings_->value ("Pass12",QString {}).toString ();
-  Territory1_ = settings_->value ("Territory1",QString {}).toString ();
-  Territory2_ = settings_->value ("Territory2",QString {}).toString ();
-  Territory3_ = settings_->value ("Territory3",QString {}).toString ();
-  Territory4_ = settings_->value ("Territory4",QString {}).toString ();
-  highlight_orange_callsigns_ = settings_->value ("HighlightOrangeCallsigns",QString {}).toString ();
-  highlight_blue_callsigns_ = settings_->value ("HighlightBlueCallsigns",QString {}).toString ();
-  update_highlighting_rules ();
-  ui_->Blacklist1->setText(Blacklist1_);
-  ui_->Blacklist2->setText(Blacklist2_);
-  ui_->Blacklist3->setText(Blacklist3_);
-  ui_->Blacklist4->setText(Blacklist4_);
-  ui_->Blacklist5->setText(Blacklist5_);
-  ui_->Blacklist6->setText(Blacklist6_);
-  ui_->Blacklist7->setText(Blacklist7_);
-  ui_->Blacklist8->setText(Blacklist8_);
-  ui_->Blacklist9->setText(Blacklist9_);
-  ui_->Blacklist10->setText(Blacklist10_);
-  ui_->Blacklist11->setText(Blacklist11_);
-  ui_->Blacklist12->setText(Blacklist12_);
-  ui_->Whitelist1->setText(Whitelist1_);
-  ui_->Whitelist2->setText(Whitelist2_);
-  ui_->Whitelist3->setText(Whitelist3_);
-  ui_->Whitelist4->setText(Whitelist4_);
-  ui_->Whitelist5->setText(Whitelist5_);
-  ui_->Whitelist6->setText(Whitelist6_);
-  ui_->Whitelist7->setText(Whitelist7_);
-  ui_->Whitelist8->setText(Whitelist8_);
-  ui_->Whitelist9->setText(Whitelist9_);
-  ui_->Whitelist10->setText(Whitelist10_);
-  ui_->Whitelist11->setText(Whitelist11_);
-  ui_->Whitelist12->setText(Whitelist12_);
-  ui_->Pass1->setText(Pass1_);
-  ui_->Pass2->setText(Pass2_);
-  ui_->Pass3->setText(Pass3_);
-  ui_->Pass4->setText(Pass4_);
-  ui_->Pass5->setText(Pass5_);
-  ui_->Pass6->setText(Pass6_);
-  ui_->Pass7->setText(Pass7_);
-  ui_->Pass8->setText(Pass8_);
-  ui_->Pass9->setText(Pass9_);
-  ui_->Pass10->setText(Pass10_);
-  ui_->Pass11->setText(Pass11_);
-  ui_->Pass12->setText(Pass12_);
-  ui_->Territory1->setText(Territory1_);
-  ui_->Territory2->setText(Territory2_);
-  ui_->Territory3->setText(Territory3_);
-  ui_->Territory4->setText(Territory4_);
-  ui_->highlight_orange_callsigns->setText(highlight_orange_callsigns_);
-  ui_->highlight_blue_callsigns->setText(highlight_blue_callsigns_);
   PWR_and_SWR_ = settings_->value ("PWRandSWR", false).toBool ();
   check_SWR_ = settings_->value ("CheckSWR", false).toBool ();
 
@@ -4352,8 +3773,6 @@ void Configuration::impl::read_settings ()
       && next_decoded_text_font_ != decoded_text_font_)
     {
       decoded_text_font_ = next_decoded_text_font_;
-      next_decode_highlighing_model_.set_font (decoded_text_font_);
-      ui_->highlighting_list_view->reset ();
       Q_EMIT self_->decoded_text_font_changed (decoded_text_font_);
     }
   else
@@ -4468,7 +3887,8 @@ void Configuration::impl::read_settings ()
 
   auto highlight_items = settings_->value ("DecodeHighlighting", QVariant::fromValue (DecodeHighlightingModel::default_items ())).value<DecodeHighlightingModel::HighlightItems> ();
   if (!highlight_items.size ()) highlight_items = DecodeHighlightingModel::default_items ();
-  decode_highlighing_model_.items (highlight_items);
+  decode_highlighing_model_.items (decode_rule_profile_.builtins.colors);
+  update_highlighting_rules ();
   auto selection_setting = [&] (char const * key, DecodeHighlightingModel::Highlight type) {
     if (!settings_->contains (key))
       {
@@ -4502,8 +3922,6 @@ void Configuration::impl::read_settings ()
   highlight_only_fields_ = settings_->value("OnlyFieldsSought", false).toBool ();
   include_WAE_entities_ = settings_->value("IncludeWAEEntities", false).toBool ();
   highlight_73_ = settings_->value("Highlight73", true).toBool ();
-  highlight_orange_ = settings_->value("HighlightOrange", false).toBool ();
-  highlight_blue_ = settings_->value("HighlightBlue", false).toBool ();
   alternate_erase_button_ = settings_->value("AlternateEraseButtonBehavior", true).toBool ();
   show_country_names_ = settings_->value("AlwaysShowCountryNames", false).toBool ();
   LotW_days_since_upload_ = settings_->value ("LotWDaysSinceLastUpload", 365).toInt ();
@@ -4592,12 +4010,6 @@ void Configuration::impl::read_settings ()
   bSuperFox_ = settings_->value("SuperFox",true).toBool ();
   Individual_Contest_Name_ = settings_->value("Individual_Contest_Name",false).toBool ();
   NCCC_Sprint_ = settings_->value("NCCC_Sprint",false).toBool ();
-  Blacklisted_ = settings_->value("Blacklisted",false).toBool ();
-  Whitelisted_ = settings_->value("Whitelisted",false).toBool ();
-  AlwaysPass_ = settings_->value("AlwaysPass",false).toBool ();
-  filters_for_Wait_and_Pounce_only_ = settings_->value("FiltersForWaitAndPounceOnly",false).toBool ();
-  filters_for_word2_ = settings_->value("FiltersForWord2",false).toBool ();
-  twoDays_ = settings_->value("TwoDays",false).toBool ();
   bSpecialOp_ = settings_->value("SpecialOpActivity",false).toBool ();
   bCloudLog_ = settings_->value("CloudLog",false).toBool ();
   cloudLogApiUrl_ = settings_->value ("CloudLogApiUrl", QString {}).toString ();
@@ -4644,27 +4056,10 @@ void Configuration::impl::read_settings ()
   AzElExtraLines_ = settings_->value("AzElExtraLines",false).toBool ();
   pwrBandTxMemory_ = settings_->value("pwrBandTxMemory",false).toBool ();
   pwrBandTuneMemory_ = settings_->value("pwrBandTuneMemory",false).toBool ();
-  highlight_DXcall_ = settings_->value("highlight_DXcall",true).toBool ();
   clear_DXcall_ = settings_->value("clear_DXcall",false).toBool ();
-  highlight_DXgrid_ = settings_->value("highlight_DXgrid",true).toBool ();
   clear_DXgrid_ = settings_->value("clear_DXgrid",false).toBool ();
   erase_BandActivity_ = settings_->value("erase_BandActivity",false).toBool ();
   set_RXtoTX_ = settings_->value("set_RXtoTX",false).toBool ();
-  alert_CQ_ = settings_->value("alert_CQ",false).toBool ();
-  alert_MyCall_ = settings_->value("alert_MyCall",false).toBool ();
-  alert_DXCC_ = settings_->value("alert_DXCC",false).toBool ();
-  alert_DXCCOB_ = settings_->value("alert_DXCCOB",false).toBool ();
-  alert_Grid_ = settings_->value("alert_Grid",false).toBool ();
-  alert_GridOB_ = settings_->value("alert_GridOB",false).toBool ();
-  alert_Continent_ = settings_->value("alert_Continent",false).toBool ();
-  alert_ContinentOB_ = settings_->value("alert_ContinentOB",false).toBool ();
-  alert_CQZ_ = settings_->value("alert_CQZ",false).toBool ();
-  alert_CQZOB_ = settings_->value("alert_CQZOB",false).toBool ();
-  alert_ITUZ_ = settings_->value("alert_ITUZ",false).toBool ();
-  alert_ITUZOB_ = settings_->value("alert_ITUZOB",false).toBool ();
-  alert_DXcall_ = settings_->value("alert_DXcall",false).toBool ();
-  alert_Wanted_ = settings_->value("alert_Wanted",false).toBool ();
-  alert_QSYmessage_ = settings_->value("alert_QSYmessage",false).toBool ();
   alert_Enabled_ = settings_->value("alert_Enabled",false).toBool ();
   voice_ = settings_->value ("Voice", 0).toInt ();
   read_voices();
@@ -4745,48 +4140,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("Field_Day_Exchange", FD_exchange_);
   settings_->setValue ("RTTY_Exchange", RTTY_exchange_);
   settings_->setValue ("Contest_Name", Contest_Name_);
-  settings_->setValue ("Blacklist1", Blacklist1_);
-  settings_->setValue ("Blacklist2", Blacklist2_);
-  settings_->setValue ("Blacklist3", Blacklist3_);
-  settings_->setValue ("Blacklist4", Blacklist4_);
-  settings_->setValue ("Blacklist5", Blacklist5_);
-  settings_->setValue ("Blacklist6", Blacklist6_);
-  settings_->setValue ("Blacklist7", Blacklist7_);
-  settings_->setValue ("Blacklist8", Blacklist8_);
-  settings_->setValue ("Blacklist9", Blacklist9_);
-  settings_->setValue ("Blacklist10", Blacklist10_);
-  settings_->setValue ("Blacklist11", Blacklist11_);
-  settings_->setValue ("Blacklist12", Blacklist12_);
-  settings_->setValue ("Whitelist1", Whitelist1_);
-  settings_->setValue ("Whitelist2", Whitelist2_);
-  settings_->setValue ("Whitelist3", Whitelist3_);
-  settings_->setValue ("Whitelist4", Whitelist4_);
-  settings_->setValue ("Whitelist5", Whitelist5_);
-  settings_->setValue ("Whitelist6", Whitelist6_);
-  settings_->setValue ("Whitelist7", Whitelist7_);
-  settings_->setValue ("Whitelist8", Whitelist8_);
-  settings_->setValue ("Whitelist9", Whitelist9_);
-  settings_->setValue ("Whitelist10", Whitelist10_);
-  settings_->setValue ("Whitelist11", Whitelist11_);
-  settings_->setValue ("Whitelist12", Whitelist12_);
-  settings_->setValue ("Pass1", Pass1_);
-  settings_->setValue ("Pass2", Pass2_);
-  settings_->setValue ("Pass3", Pass3_);
-  settings_->setValue ("Pass4", Pass4_);
-  settings_->setValue ("Pass5", Pass5_);
-  settings_->setValue ("Pass6", Pass6_);
-  settings_->setValue ("Pass7", Pass7_);
-  settings_->setValue ("Pass8", Pass8_);
-  settings_->setValue ("Pass9", Pass9_);
-  settings_->setValue ("Pass10", Pass10_);
-  settings_->setValue ("Pass11", Pass11_);
-  settings_->setValue ("Pass12", Pass12_);
-  settings_->setValue ("Territory1", Territory1_);
-  settings_->setValue ("Territory2", Territory2_);
-  settings_->setValue ("Territory3", Territory3_);
-  settings_->setValue ("Territory4", Territory4_);
-  settings_->setValue ("HighlightOrangeCallsigns", highlight_orange_callsigns_);
-  settings_->setValue ("HighlightBlueCallsigns", highlight_blue_callsigns_);
   settings_->setValue ("PWRandSWR", PWR_and_SWR_);
   settings_->setValue ("CheckSWR", check_SWR_);
 
@@ -4837,7 +4190,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("Macros", macros_.stringList ());
   settings_->setValue ("stations", QVariant::fromValue (stations_.station_list ()));
   settings_->setValue ("FrequenciesForRegionModes_v2", QVariant::fromValue (frequencies_.frequency_list ()));
-  settings_->setValue ("DecodeHighlighting", QVariant::fromValue (decode_highlighing_model_.items ()));
   settings_->setValue ("HighlightByMode", highlight_by_mode_);
   settings_->setValue ("BestSPNewDXCC", best_sp_new_dxcc_);
   settings_->setValue ("BestSPNewCallOnBand", best_sp_new_call_on_band_);
@@ -4855,8 +4207,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("OnlyFieldsSought", highlight_only_fields_);
   settings_->setValue ("IncludeWAEEntities", include_WAE_entities_);
   settings_->setValue ("Highlight73", highlight_73_);
-  settings_->setValue ("HighlightOrange", highlight_orange_);
-  settings_->setValue ("HighlightBlue", highlight_blue_);
   settings_->setValue ("AlternateEraseButtonBehavior", alternate_erase_button_);
   settings_->setValue ("AlwaysShowCountryNames", show_country_names_);
   settings_->setValue ("LotWDaysSinceLastUpload", LotW_days_since_upload_);
@@ -4936,12 +4286,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("SuperFox", bSuperFox_);
   settings_->setValue ("Individual_Contest_Name", Individual_Contest_Name_);
   settings_->setValue ("NCCC_Sprint", NCCC_Sprint_);
-  settings_->setValue ("Blacklisted", Blacklisted_);
-  settings_->setValue ("Whitelisted", Whitelisted_);
-  settings_->setValue ("AlwaysPass", AlwaysPass_);
-  settings_->setValue ("FiltersForWaitAndPounceOnly", filters_for_Wait_and_Pounce_only_);
-  settings_->setValue ("FiltersForWord2", filters_for_word2_);
-  settings_->setValue ("TwoDays", twoDays_);
   settings_->setValue ("SelectedActivity", SelectedActivity_);
   settings_->setValue ("SpecialOpActivity", bSpecialOp_);
   settings_->setValue ("CloudLog", bCloudLog_);
@@ -4972,9 +4316,7 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("pwrBandTuneMemory", pwrBandTuneMemory_);
   settings_->setValue ("Region", QVariant::fromValue (region_));
   settings_->setValue ("AutoGrid", use_dynamic_grid_);
-  settings_->setValue ("highlight_DXcall", highlight_DXcall_);
   settings_->setValue ("clear_DXcall", clear_DXcall_);
-  settings_->setValue ("highlight_DXgrid", highlight_DXgrid_);
   settings_->setValue ("OTPinterval", OTPinterval_);
   settings_->setValue ("OTPUrl", OTPUrl_);
   settings_->setValue ("OTPSeed", OTPSeed_);
@@ -4983,21 +4325,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("clear_DXgrid", clear_DXgrid_);
   settings_->setValue ("erase_BandActivity", erase_BandActivity_);
   settings_->setValue ("set_RXtoTX", set_RXtoTX_);
-  settings_->setValue ("alert_CQ", alert_CQ_);
-  settings_->setValue ("alert_MyCall", alert_MyCall_);
-  settings_->setValue ("alert_DXCC", alert_DXCC_);
-  settings_->setValue ("alert_DXCCOB", alert_DXCCOB_);
-  settings_->setValue ("alert_Grid", alert_Grid_);
-  settings_->setValue ("alert_GridOB", alert_GridOB_);
-  settings_->setValue ("alert_Continent", alert_Continent_);
-  settings_->setValue ("alert_ContinentOB", alert_ContinentOB_);
-  settings_->setValue ("alert_CQZ", alert_CQZ_);
-  settings_->setValue ("alert_CQZOB", alert_CQZOB_);
-  settings_->setValue ("alert_ITUZ", alert_ITUZ_);
-  settings_->setValue ("alert_ITUZOB", alert_ITUZOB_);
-  settings_->setValue ("alert_DXcall", alert_DXcall_);
-  settings_->setValue ("alert_Wanted", alert_Wanted_);
-  settings_->setValue ("alert_QSYmessage", alert_QSYmessage_);
   settings_->setValue ("alert_Enabled", alert_Enabled_);
   settings_->setValue ("Voice", voice_);
   settings_->sync ();
@@ -5551,6 +4878,31 @@ void Configuration::impl::accept ()
       return;			// not accepting
     }
 
+  if (decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid && decode_rules_editor_)
+    {
+      if (!decode_rules_editor_->is_valid ())
+        {
+          ui_->configuration_tabs->setCurrentWidget (ui_->decode_rules_tab);
+          MessageBox::warning_message (this, tr ("Could not save decode rules"), decode_rules_editor_->validation_error ());
+          return;
+        }
+      next_decode_rules_ = decode_rules_editor_->effective_rules ();
+      next_builtin_rules_ = decode_rules_editor_->builtins ();
+    }
+
+  std::optional<DecodeRules::RuleSettings> updated_decode_rules;
+  if (decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid
+      && (next_decode_rules_ != decode_rule_profile_.custom.rules || next_builtin_rules_ != decode_rule_profile_.builtins))
+    {
+      updated_decode_rules = DecodeRules::compile_rule_settings (next_decode_rules_);
+      if (updated_decode_rules->status != DecodeRules::RuleSettingsStatus::Valid)
+        {
+          ui_->configuration_tabs->setCurrentWidget (ui_->decode_rules_tab);
+          MessageBox::warning_message (this, tr ("Could not save decode rules"), updated_decode_rules->errors.value (0));
+          return;
+        }
+    }
+
   auto const temp_rig_params = gather_rig_data ();
   // Keep the actual connection profile when the widgets only supply display defaults.
   auto const current = pending_rig_open_ ? pending_rig_parameters_
@@ -5567,6 +4919,12 @@ void Configuration::impl::accept ()
       recovery_qualification_suspended_ = true;
       cancel_recovery ();
       if (!open_rig ()) return;
+    }
+
+  if (updated_decode_rules && !save_decode_rules (*updated_decode_rules, next_builtin_rules_, this))
+    {
+      ui_->configuration_tabs->setCurrentWidget (ui_->decode_rules_tab);
+      return;
     }
 
   QDialog::accept();            // do this before accessing custom
@@ -5592,8 +4950,6 @@ void Configuration::impl::accept ()
   if (next_decoded_text_font_ != decoded_text_font_)
     {
       decoded_text_font_ = next_decoded_text_font_;
-      next_decode_highlighing_model_.set_font (decoded_text_font_);
-      ui_->highlighting_list_view->reset ();
       Q_EMIT self_->decoded_text_font_changed (decoded_text_font_);
     }
 
@@ -5681,55 +5037,13 @@ void Configuration::impl::accept ()
   FD_exchange_= ui_->Field_Day_Exchange->text ().toUpper ();
   RTTY_exchange_= ui_->RTTY_Exchange->text ().toUpper ();
   Contest_Name_= ui_->Contest_Name->text ().toUpper ();
-  Blacklist1_= ui_->Blacklist1->text ().toUpper ();
-  Blacklist2_= ui_->Blacklist2->text ().toUpper ();
-  Blacklist3_= ui_->Blacklist3->text ().toUpper ();
-  Blacklist4_= ui_->Blacklist4->text ().toUpper ();
-  Blacklist5_= ui_->Blacklist5->text ().toUpper ();
-  Blacklist6_= ui_->Blacklist6->text ().toUpper ();
-  Blacklist7_= ui_->Blacklist7->text ().toUpper ();
-  Blacklist8_= ui_->Blacklist8->text ().toUpper ();
-  Blacklist9_= ui_->Blacklist9->text ().toUpper ();
-  Blacklist10_= ui_->Blacklist10->text ().toUpper ();
-  Blacklist11_= ui_->Blacklist11->text ().toUpper ();
-  Blacklist12_= ui_->Blacklist12->text ().toUpper ();
-  Whitelist1_= ui_->Whitelist1->text ().toUpper ();
-  Whitelist2_= ui_->Whitelist2->text ().toUpper ();
-  Whitelist3_= ui_->Whitelist3->text ().toUpper ();
-  Whitelist4_= ui_->Whitelist4->text ().toUpper ();
-  Whitelist5_= ui_->Whitelist5->text ().toUpper ();
-  Whitelist6_= ui_->Whitelist6->text ().toUpper ();
-  Whitelist7_= ui_->Whitelist7->text ().toUpper ();
-  Whitelist8_= ui_->Whitelist8->text ().toUpper ();
-  Whitelist9_= ui_->Whitelist9->text ().toUpper ();
-  Whitelist10_= ui_->Whitelist10->text ().toUpper ();
-  Whitelist11_= ui_->Whitelist11->text ().toUpper ();
-  Whitelist12_= ui_->Whitelist12->text ().toUpper ();
-  Pass1_= ui_->Pass1->text ().toUpper ();
-  Pass2_= ui_->Pass2->text ().toUpper ();
-  Pass3_= ui_->Pass3->text ().toUpper ();
-  Pass4_= ui_->Pass4->text ().toUpper ();
-  Pass5_= ui_->Pass5->text ().toUpper ();
-  Pass6_= ui_->Pass6->text ().toUpper ();
-  Pass7_= ui_->Pass7->text ().toUpper ();
-  Pass8_= ui_->Pass8->text ().toUpper ();
-  Pass9_= ui_->Pass9->text ().toUpper ();
-  Pass10_= ui_->Pass10->text ().toUpper ();
-  Pass11_= ui_->Pass11->text ().toUpper ();
-  Pass12_= ui_->Pass12->text ().toUpper ();
-  Territory1_= ui_->Territory1->text ();
-  Territory2_= ui_->Territory2->text ();
-  Territory3_= ui_->Territory3->text ();
-  Territory4_= ui_->Territory4->text ();
-  highlight_orange_callsigns_= ui_-> highlight_orange_callsigns->text ().toUpper ();
-  highlight_blue_callsigns_= ui_-> highlight_blue_callsigns->text ().toUpper ();
-  update_highlighting_rules ();
   if (rig_available (rig_params_.rig_name))
     {
       PWR_and_SWR_ = ui_->PWR_and_SWR_check_box->isChecked ();
       check_SWR_ = ui_->check_SWR_check_box->isChecked ();
     }
 
+  voice_ = ui_->voices_combo_box->currentIndex ();
   read_voice_directory ();
 
   auto const previous_decodes_from_top = decodes_from_top_;
@@ -5806,12 +5120,6 @@ void Configuration::impl::accept ()
   bSuperFox_ = ui_->cbSuperFox->isChecked ();
   Individual_Contest_Name_ = ui_->cbContestName->isChecked ();
   NCCC_Sprint_ = ui_->cb_NCCC_Sprint->isChecked ();
-  Blacklisted_ = ui_->cbBlacklist->isChecked ();
-  Whitelisted_ = ui_->cbWhitelist->isChecked ();
-  AlwaysPass_ = ui_->cbPass->isChecked ();
-  filters_for_Wait_and_Pounce_only_ = ui_->cb_filters_for_Wait_and_Pounce_only->isChecked ();
-  filters_for_word2_ = ui_->cb_filters_for_word2->isChecked ();
-  twoDays_ = ui_->cb_twoDays->isChecked ();
   bSpecialOp_ = ui_->cbSpecialOpActivity->isChecked ();
   bCloudLog_ = ui_->cbCloudlog->isChecked ();
   send_to_eqsl_ = ui_->cbEQSL->isChecked ();
@@ -5906,19 +5214,12 @@ void Configuration::impl::accept ()
       stations_.sort (StationList::band_column);
     }
 
-  if (decode_highlighing_model_.items () != next_decode_highlighing_model_.items ())
-    {
-      decode_highlighing_model_.items (next_decode_highlighing_model_.items ());
-      Q_EMIT self_->decode_highlighting_changed (decode_highlighing_model_);
-    }
   highlight_by_mode_ = ui_->highlight_by_mode_check_box->isChecked ();
   best_sp_new_dxcc_ = ui_->best_sp_new_dxcc_check_box->isChecked ();
   best_sp_new_call_on_band_ = ui_->best_sp_new_call_on_band_check_box->isChecked ();
   highlight_only_fields_ = ui_->only_fields_check_box->isChecked ();
   include_WAE_entities_ = ui_->include_WAE_check_box->isChecked ();
   highlight_73_ = ui_->highlight_73_check_box->isChecked ();
-  highlight_orange_ = ui_->highlight_orange_check_box->isChecked ();
-  highlight_blue_ = ui_->highlight_blue_check_box->isChecked ();
   alternate_erase_button_ = ui_->alternate_erase_button_check_box->isChecked ();
   show_country_names_ = ui_->show_country_names_check_box->isChecked ();
   LotW_days_since_upload_ = ui_->LotW_days_since_upload_spin_box->value ();
@@ -5930,35 +5231,12 @@ void Configuration::impl::accept ()
     dynamic_grid_.clear ();
   }
   use_dynamic_grid_ = ui_->use_dynamic_grid->isChecked();
-  highlight_DXcall_ = ui_->cbHighlightDXcall->isChecked();
   clear_DXcall_ = ui_->cbClearDXcall->isChecked();
-  highlight_DXgrid_ = ui_->cbHighlightDXgrid->isChecked();
   clear_DXgrid_ = ui_->cbClearDXgrid->isChecked();
   erase_BandActivity_ = ui_->cbEraseBandActivity->isChecked();
   set_RXtoTX_ = ui_->cbRxToTxAfterQSO->isChecked();
   ZZ00_ = ui_->cbZZ00->isChecked();
   NCCC_Sprint_ = ui_->cb_NCCC_Sprint->isChecked();
-  Blacklisted_ = ui_->cbBlacklist->isChecked();
-  Whitelisted_ = ui_->cbWhitelist->isChecked();
-  AlwaysPass_ = ui_->cbPass->isChecked();
-  filters_for_Wait_and_Pounce_only_ = ui_->cb_filters_for_Wait_and_Pounce_only->isChecked();
-  filters_for_word2_ = ui_->cb_filters_for_word2->isChecked();
-  twoDays_ = ui_->cb_twoDays->isChecked();
-  alert_CQ_ = ui_->cbCQ->isChecked();
-  alert_MyCall_ = ui_->cbMyCall->isChecked();
-  alert_DXCC_ = ui_->cbDXCC->isChecked();
-  alert_DXCCOB_ = ui_->cbDXCCOB->isChecked();
-  alert_Grid_ = ui_->cbGrid->isChecked();
-  alert_GridOB_ = ui_->cbGridOB->isChecked();
-  alert_Continent_ = ui_->cbContinent->isChecked();
-  alert_ContinentOB_ = ui_->cbContinentOB->isChecked();
-  alert_CQZ_ = ui_->cbCQZ->isChecked();
-  alert_CQZOB_ = ui_->cbCQZOB->isChecked();
-  alert_ITUZ_ = ui_->cbITUZ->isChecked();
-  alert_ITUZOB_ = ui_->cbITUZOB->isChecked();
-  alert_DXcall_ = ui_->cbDXcall->isChecked();
-  alert_Wanted_ = ui_->cbWanted->isChecked();
-  alert_QSYmessage_ = ui_->cbQSYmessage->isChecked();
   alert_Enabled_ = ui_->pbAlerts->isChecked();
 
   auto const language = ui_->language_combo_box->currentData ().toString ();
@@ -5991,6 +5269,8 @@ void Configuration::impl::accept ()
   next_supplemental_history_files_ = history_files;
   supplemental_history_folders_ = history_folders;
   next_supplemental_history_folders_ = history_folders;
+  if (updated_decode_rules)
+    apply_decode_rules (std::move (*updated_decode_rules), next_builtin_rules_);
   write_settings ();		// make visible to all
   if (history_changed) Q_EMIT self_->supplemental_history_sources_changed ();
   if (previous_decodes_from_top != decodes_from_top_)
@@ -6047,26 +5327,63 @@ void Configuration::impl::on_font_push_button_clicked ()
   next_font_ = QFontDialog::getFont (nullptr, next_font_, this, QString {}, font_dialog_options ());
 }
 
-void Configuration::impl::apply_color_preset (DecodeHighlightingModel::ColorPreset const& preset)
+bool Configuration::impl::save_decode_rules (DecodeRules::RuleSettings const& rules,
+                                             DecodeRules::BuiltinRuleSettings const& builtins, QWidget * parent)
 {
-  if (!next_decode_highlighing_model_.apply_color_preset (preset))
+  if (rules.status == DecodeRules::RuleSettingsStatus::Valid
+      && DecodeRules::save_decode_rule_profile (*settings_, rules.rules, builtins)) return true;
+  MessageBox::warning_message (parent, tr ("Could not save decode rules"),
+                               rules.errors.value (0, tr ("The decode rules could not be written to this profile.")));
+  return false;
+}
+
+void Configuration::impl::apply_decode_rules (DecodeRules::RuleSettings rules, DecodeRules::BuiltinRuleSettings const& builtins)
+{
+  decode_rule_profile_.custom = std::move (rules);
+  decode_rule_profile_.builtins = builtins;
+  next_decode_rules_ = decode_rule_profile_.custom.rules;
+  next_builtin_rules_ = decode_rule_profile_.builtins;
+  refresh_decode_rule_summary ();
+  update_highlighting_rules ();
+  if (decode_highlighing_model_.items () != builtins.colors)
     {
-      MessageBox::warning_message (
-        this,
-        tr ("Color Preset Error"),
-        tr ("The selected color preset could not be applied. "
-            "Reset decode highlighting to a default configuration and try again."));
+      decode_highlighing_model_.items (builtins.colors);
+      Q_EMIT self_->decode_highlighting_changed (decode_highlighing_model_);
     }
 }
 
-void Configuration::impl::reset_highlighting (QString const& confirmation, DecodeHighlightingModel::HighlightItems const& items)
+void Configuration::impl::refresh_decode_rule_summary ()
 {
-  if (MessageBox::Yes == MessageBox::query_message (this
-                                                    , tr ("Reset Decode Highlighting")
-                                                    , confirmation))
+  using DecodeRules::RuleSettingsStatus;
+  auto const status = decode_rule_profile_.status;
+  bool const editable = status == RuleSettingsStatus::Valid;
+  ui_->decode_rules_editor_host->setVisible (editable);
+  ui_->decode_rules_summary_label->setVisible (!editable);
+
+  if (editable)
     {
-      next_decode_highlighing_model_.items (items);
+      ui_->decode_rules_summary_label->clear ();
+      if (decode_rules_editor_)
+        decode_rules_editor_->reset (next_decode_rules_,
+                                     decode_rule_samples_ ? decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
+                                     next_builtin_rules_, builtin_rule_preview_,
+                                     ui_->pbAlerts->isChecked (), next_decoded_text_font_);
+      return;
     }
+
+  QString summary;
+  switch (status)
+    {
+    case RuleSettingsStatus::Valid:
+      break;
+    case RuleSettingsStatus::Invalid:
+      summary = tr ("Saved decode rules could not be read. Restore the rules from a settings backup to edit them.");
+      break;
+    case RuleSettingsStatus::UnsupportedVersion:
+      summary = tr ("Saved decode rules use a newer format. Open this profile in a newer version of WSJT-X to edit them.");
+      break;
+    }
+  ui_->decode_rules_summary_label->setText (summary);
 }
 
 void Configuration::impl::on_rescan_log_push_button_clicked (bool /*clicked*/)
@@ -6519,6 +5836,7 @@ void Configuration::impl::on_decoded_text_font_push_button_clicked ()
   next_decoded_text_font_ = QFontDialog::getFont (nullptr, next_decoded_text_font_, this,
                                                  tr ("WSJT-X Decoded Text Font Chooser"),
                                                  font_dialog_options (QFontDialog::MonospacedFonts));
+  if (decode_rules_editor_) decode_rules_editor_->set_decode_font (next_decoded_text_font_);
 }
 
 void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
@@ -7226,51 +6544,27 @@ void Configuration::impl::on_move_macro_down_push_button_clicked (bool /* checke
   move_selected_macros (1);
 }
 
-void Configuration::impl::move_selected_highlighting_rule (int delta)
-{
-  auto const current_index = ui_->highlighting_list_view->currentIndex ();
-  if (!current_index.isValid () || 0 == delta)
-    {
-      return;
-    }
-
-  auto items = next_decode_highlighing_model_.items ();
-  auto const row = current_index.row ();
-  auto const target_row = row + delta;
-  if (row < 0 || row >= items.size () || target_row < 0 || target_row >= items.size ())
-    {
-      return;
-    }
-
-  qSwap (items[row], items[target_row]);
-  next_decode_highlighing_model_.items (items);
-
-  auto const moved_index = next_decode_highlighing_model_.index (target_row, 0);
-  ui_->highlighting_list_view->setCurrentIndex (moved_index);
-  if (auto selection_model = ui_->highlighting_list_view->selectionModel ())
-    {
-      selection_model->clearSelection ();
-      selection_model->select (moved_index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
-    }
-}
-
-void Configuration::impl::on_move_highlighting_up_push_button_clicked (bool /* checked */)
-{
-  move_selected_highlighting_rule (-1);
-}
-
 void Configuration::impl::update_highlighting_rules ()
 {
-  auto rules = HighlightingRules::parseLegacyEntries (highlight_blue_callsigns_, HighlightingRules::Color::Blue);
-  rules.append (HighlightingRules::parseLegacyEntries (highlight_orange_callsigns_, HighlightingRules::Color::Orange));
+  auto const& builtins = decode_rule_profile_.builtins;
+  HighlightingRules::HighlightingRuleItems rules;
+  bool const blue_highlight = builtins.enabled (QStringLiteral ("HighlightBlue"));
+  bool const blue_wanted = builtins.enabled (QStringLiteral ("WantedBlue"));
+  if (blue_highlight || blue_wanted)
+    rules.append (HighlightingRules::parseLegacyEntries (
+      builtins.text (QStringLiteral ("HighlightBlueCallsigns")),
+      blue_highlight ? HighlightingRules::Color::Blue : HighlightingRules::Color::None,
+      blue_wanted));
+  bool const orange_highlight = builtins.enabled (QStringLiteral ("HighlightOrange"));
+  bool const orange_wanted = builtins.enabled (QStringLiteral ("WantedOrange"));
+  if (orange_highlight || orange_wanted)
+    rules.append (HighlightingRules::parseLegacyEntries (
+      builtins.text (QStringLiteral ("HighlightOrangeCallsigns")),
+      orange_highlight ? HighlightingRules::Color::Orange : HighlightingRules::Color::None,
+      orange_wanted));
   if (rules == highlighting_rule_items_) return;
   highlighting_rule_items_ = rules;
   highlighting_rules_ = HighlightingRules::RuleSet {HighlightingRules::definitions_for (rules)};
-}
-
-void Configuration::impl::on_move_highlighting_down_push_button_clicked (bool /* checked */)
-{
-  move_selected_highlighting_rule (1);
 }
 
 void Configuration::impl::on_add_macro_push_button_clicked (bool /* checked */)
@@ -7888,222 +7182,6 @@ void Configuration::impl::on_cbHideCARD_clicked (bool)
   hideCARD_ = ui_->cbHideCARD->isChecked();
 }
 
-void Configuration::impl::on_Blacklist1_editingFinished ()
-{
-  ui_->Blacklist1->setText (ui_->Blacklist1->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist2_editingFinished ()
-{
-  ui_->Blacklist2->setText (ui_->Blacklist2->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist3_editingFinished ()
-{
-  ui_->Blacklist3->setText (ui_->Blacklist3->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist4_editingFinished ()
-{
-  ui_->Blacklist4->setText (ui_->Blacklist4->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist5_editingFinished ()
-{
-  ui_->Blacklist5->setText (ui_->Blacklist5->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist6_editingFinished ()
-{
-  ui_->Blacklist6->setText (ui_->Blacklist6->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist7_editingFinished ()
-{
-  ui_->Blacklist7->setText (ui_->Blacklist7->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist8_editingFinished ()
-{
-  ui_->Blacklist8->setText (ui_->Blacklist8->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist9_editingFinished ()
-{
-  ui_->Blacklist9->setText (ui_->Blacklist9->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist10_editingFinished ()
-{
-  ui_->Blacklist10->setText (ui_->Blacklist10->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist11_editingFinished ()
-{
-  ui_->Blacklist11->setText (ui_->Blacklist11->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist12_editingFinished ()
-{
-  ui_->Blacklist12->setText (ui_->Blacklist12->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist1_editingFinished ()
-{
-  ui_->Whitelist1->setText (ui_->Whitelist1->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist2_editingFinished ()
-{
-  ui_->Whitelist2->setText (ui_->Whitelist2->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist3_editingFinished ()
-{
-  ui_->Whitelist3->setText (ui_->Whitelist3->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist4_editingFinished ()
-{
-  ui_->Whitelist4->setText (ui_->Whitelist4->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist5_editingFinished ()
-{
-  ui_->Whitelist5->setText (ui_->Whitelist5->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist6_editingFinished ()
-{
-  ui_->Whitelist6->setText (ui_->Whitelist6->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist7_editingFinished ()
-{
-  ui_->Whitelist7->setText (ui_->Whitelist7->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist8_editingFinished ()
-{
-  ui_->Whitelist8->setText (ui_->Whitelist8->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist9_editingFinished ()
-{
-  ui_->Whitelist9->setText (ui_->Whitelist9->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist10_editingFinished ()
-{
-  ui_->Whitelist10->setText (ui_->Whitelist10->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist11_editingFinished ()
-{
-  ui_->Whitelist11->setText (ui_->Whitelist11->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist12_editingFinished ()
-{
-  ui_->Whitelist12->setText (ui_->Whitelist12->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass1_editingFinished ()
-{
-  ui_->Pass1->setText (ui_->Pass1->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass2_editingFinished ()
-{
-  ui_->Pass2->setText (ui_->Pass2->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass3_editingFinished ()
-{
-  ui_->Pass3->setText (ui_->Pass3->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass4_editingFinished ()
-{
-  ui_->Pass4->setText (ui_->Pass4->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass5_editingFinished ()
-{
-  ui_->Pass5->setText (ui_->Pass5->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass6_editingFinished ()
-{
-  ui_->Pass6->setText (ui_->Pass6->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass7_editingFinished ()
-{
-  ui_->Pass7->setText (ui_->Pass7->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass8_editingFinished ()
-{
-  ui_->Pass8->setText (ui_->Pass8->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass9_editingFinished ()
-{
-  ui_->Pass9->setText (ui_->Pass9->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass10_editingFinished ()
-{
-  ui_->Pass10->setText (ui_->Pass10->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass11_editingFinished ()
-{
-  ui_->Pass11->setText (ui_->Pass11->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass12_editingFinished ()
-{
-  ui_->Pass12->setText (ui_->Pass12->text ().toUpper ());
-}
-
-void Configuration::impl::on_Territory1_editingFinished ()
-{
-  ui_->Territory1->setText (ui_->Territory1->text ());
-}
-
-void Configuration::impl::on_Territory2_editingFinished ()
-{
-  ui_->Territory2->setText (ui_->Territory2->text ());
-}
-
-void Configuration::impl::on_Territory3_editingFinished ()
-{
-  ui_->Territory3->setText (ui_->Territory3->text ());
-}
-
-void Configuration::impl::on_Territory4_editingFinished ()
-{
-  ui_->Territory4->setText (ui_->Territory4->text ());
-}
-
-void Configuration::impl::on_highlight_orange_callsigns_editingFinished ()
-{
-  ui_->highlight_orange_callsigns->setText (ui_->highlight_orange_callsigns->text ().toUpper ());
-}
-
-void Configuration::impl::on_highlight_blue_callsigns_editingFinished ()
-{
-  ui_->highlight_blue_callsigns->setText (ui_->highlight_blue_callsigns->text ().toUpper ());
-}
-
-void Configuration::impl::on_voices_combo_box_currentIndexChanged (int /* index */)
-{
-  voice_ = ui_->voices_combo_box->currentIndex();
-  read_voice_directory ();
-}
-
 void Configuration::impl::read_voices ()
 {
   auto const base_sounds_directory = app_sounds_directory ();
@@ -8147,8 +7225,8 @@ void Configuration::impl::read_voice_directory ()
 
 void Configuration::impl::on_pb_test_alerts_clicked (bool)
 {
-  read_voice_directory ();
-  playAlertSound (voice_directory_.absoluteFilePath ("Testing123.wav"), this);
+  QDir const selected_voice {ui_->voices_combo_box->currentData ().toString ()};
+  playAlertSound (selected_voice.absoluteFilePath ("Testing123.wav"), this);
 }
 
 bool Configuration::impl::have_rig ()

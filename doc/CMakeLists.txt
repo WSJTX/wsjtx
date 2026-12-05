@@ -47,6 +47,7 @@ set (UG_SRCS
   settings-alerts.adoc
   settings-audio.adoc
   settings-colors.adoc
+  settings-decode-rules.adoc
   settings-filters.adoc
   settings-frequencies.adoc
   settings-general.adoc

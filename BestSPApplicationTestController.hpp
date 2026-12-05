@@ -53,6 +53,10 @@ private:
   bool feedbackLifecycle ();
   bool contextAndReplyPaths ();
   bool hiddenDecodeAlert ();
+  bool customRowAndOverlayAcceptanceTest ();
+  bool verifyRestartedV2Profile ();
+  bool previewRuleExamples ();
+  bool decodeRuleRecovery ();
   bool translatedSelections ();
   bool attemptArming (bool shortcut, QString const& expectedFeedback);
   bool startRequest (quint64 frequency, QString const& scenario);

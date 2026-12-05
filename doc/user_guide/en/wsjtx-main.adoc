@@ -106,20 +106,16 @@ include::settings-reporting.adoc[]
 include::settings-frequencies.adoc[]
 
 [[COLORS]]
-=== Colors
+=== Decode Data
 include::settings-colors.adoc[]
 
 [[ADVANCED]]
 === Advanced
 include::settings-advanced.adoc[]
 
-[[ALERTS]]
-=== Audible Alerts
-include::settings-alerts.adoc[]
-
-[[FILTERS]]
-=== Filters
-include::settings-filters.adoc[]
+[[DECODE_RULES]]
+=== Decode Rules
+include::settings-decode-rules.adoc[]
 
 [[KEYBOARD_MOUSE]]
 == Keyboard and Mouse Commands

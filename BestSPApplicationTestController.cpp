@@ -12,19 +12,26 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QProcess>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScopedValueRollback>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTextBlock>
+#include <QTextBrowser>
 #include <QTimer>
 #include <QTimerEvent>
 #include <QTranslator>
@@ -33,6 +40,7 @@
 #include "Audio/AudioInputSource.hpp"
 #include "Audio/AudioOutputSink.hpp"
 #include "DecodeClassification.hpp"
+#include "DecodeRuleSettings.hpp"
 #include "DecoderBackend.hpp"
 #include "MultiSettings.hpp"
 #include "Transceiver/TransceiverFactory.hpp"
@@ -53,6 +61,9 @@ extern bool programStart;
 
 namespace
 {
+  auto const unified_rules_key = QStringLiteral ("Configuration/UnifiedDecodeRules");
+  auto const damaged_rules = QStringLiteral ("unreadable decode rules");
+
   class ScriptedDecoderBackend final : public DecoderBackend
   {
   public:
@@ -220,25 +231,44 @@ BestSPTestEnvironment::~BestSPTestEnvironment ()
 QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
 {
   settings->clear ();
-  settings->setValue ("Configuration/MyCall", "K1ABC");
-  settings->setValue ("Configuration/MyGrid", "FN42");
-  settings->setValue ("Configuration/Rig", TransceiverFactory::basic_transceiver_name_);
-  settings->setValue ("Configuration/HighlightOrange", true);
-  settings->setValue ("Configuration/HighlightOrangeCallsigns", "K8WNT,");
-  settings->setValue ("Configuration/alert_Enabled", true);
-  settings->setValue ("Configuration/alert_Wanted", true);
-  settings->setValue ("Configuration/BestSPNewDXCC", true);
-  settings->setValue ("Configuration/BestSPNewCallOnBand", true);
-  auto highlights = DecodeHighlightingModel::default_items ();
-  std::reverse (highlights.begin (), highlights.end ());
-  for (auto& highlight : highlights) highlight.enabled_ = false;
-  settings->setValue ("Configuration/DecodeHighlighting", QVariant::fromValue (highlights));
-  settings->setValue ("Configuration/DXCCEntity", false);
-  settings->setValue ("Configuration/UDPServer", "");
-  settings->setValue ("Configuration/PSKReporter", false);
-  settings->setValue ("Tune/Mode", "FT4");
-  settings->setValue ("Tune/Monitor", false);
-  settings->setValue ("Common/Splash_v1.7", false);
+  auto const restart_source = qEnvironmentVariable ("WSJT_TEST_DECODE_RULES_V2_RESTART");
+  if (!restart_source.isEmpty ())
+    {
+      QSettings source {restart_source, QSettings::IniFormat};
+      source.sync ();
+      for (auto const& key : source.allKeys ()) settings->setValue (key, source.value (key));
+    }
+  else
+    {
+      settings->setValue ("Configuration/MyCall", "K1ABC");
+      settings->setValue ("Configuration/MyGrid", "FN42");
+      settings->setValue ("Configuration/Rig", TransceiverFactory::basic_transceiver_name_);
+      settings->setValue ("Configuration/HighlightOrange", true);
+      settings->setValue ("Configuration/HighlightOrangeCallsigns", "K8WNT,");
+      settings->setValue ("Configuration/alert_Enabled", true);
+      settings->setValue ("Configuration/alert_Wanted", true);
+      settings->setValue ("Configuration/Blacklisted", true);
+      settings->setValue ("Configuration/Blacklist1", "JA2BAD");
+      settings->setValue ("Configuration/Territory1", "Canada");
+      settings->setValue ("Common/HideTerritory1", true);
+      settings->setValue ("Configuration/BestSPNewDXCC", true);
+      settings->setValue ("Configuration/BestSPNewCallOnBand", true);
+      auto highlights = DecodeHighlightingModel::default_items ();
+      std::reverse (highlights.begin (), highlights.end ());
+      for (auto& highlight : highlights) highlight.enabled_ = false;
+      settings->setValue ("Configuration/DecodeHighlighting", QVariant::fromValue (highlights));
+      settings->setValue ("Configuration/DXCCEntity", false);
+      settings->setValue ("Configuration/UDPServer", "");
+      settings->setValue ("Configuration/PSKReporter", false);
+      settings->setValue ("Tune/Mode", "FT4");
+      settings->setValue ("Tune/Monitor", false);
+      settings->setValue ("Common/Splash_v1.7", false);
+      if (qEnvironmentVariableIsSet ("WSJT_TEST_DECODE_RULES_RECOVERY"))
+        {
+          settings->setValue (unified_rules_key, damaged_rules);
+          settings->setValue ("Common/HideEU", true);
+        }
+    }
   settings->sync ();
   QDir const data {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
   if (!QDir {}.mkpath (data.path ())) return "Cannot create isolated Best S+P data directory.";
@@ -246,8 +276,13 @@ QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
   if (!countries.open (QIODevice::WriteOnly | QIODevice::Text)) return countries.errorString ();
   QByteArray const contents {
     "United States:05:08:NA:38:97:5:K\nK,W,N;\n"
-    "Japan:25:45:AS:36:-138:-9:JA\nJA;\n"};
+    "Japan:25:45:AS:36:-138:-9:JA\nJA;\n"
+    "Canada:05:09:NA:45:76:5:VE\nVE;\n"};
   if (countries.write (contents) != contents.size ()) return countries.errorString ();
+  QFile lotw {data.filePath ("lotw-user-activity.csv")};
+  if (!lotw.open (QIODevice::WriteOnly | QIODevice::Text)) return lotw.errorString ();
+  auto const lotw_line = QStringLiteral ("JA1ABC,%1,00:00:00\n").arg (QDate::currentDate ().toString (Qt::ISODate)).toUtf8 ();
+  if (lotw.write (lotw_line) != lotw_line.size ()) return lotw.errorString ();
   return {};
 }
 
@@ -424,7 +459,35 @@ bool BestSPApplicationTestController::complete (QString const& expectedCall)
 
 bool BestSPApplicationTestController::run ()
 {
+  if (qEnvironmentVariableIsSet ("WSJT_TEST_DECODE_RULES_RECOVERY")) return decodeRuleRecovery ();
+  if (qEnvironmentVariableIsSet ("WSJT_TEST_DECODE_RULES_V2_RESTART")) return verifyRestartedV2Profile ();
   auto * scripted = static_cast<ScriptedDecoderBackend *> (backend_);
+  if (!require (window_->m_config.unified_decode_rules_available (),
+                "The legacy profile did not migrate to Decode Rules.")) return false;
+  if (!previewRuleExamples ()) return false;
+  for (auto const& candidate : {QStringLiteral ("JA2BAD"), QStringLiteral ("VE3ABC")})
+    {
+      auto const payload = QStringLiteral ("CQ %1 FN31").arg (candidate);
+      for (bool bypass : {false, true})
+        {
+          if (!startRequest (14080000, QString {"Migrated %1 with BP %2"}.arg (candidate, bypass ? "on" : "off")))
+            return false;
+          window_->ui->cbBypass->setChecked (bypass);
+          auto* pane = window_->ui->decodedTextBrowser;
+          pane->clear ();
+          if (!record (payload)) return false;
+          if (!require (pane->toPlainText ().contains (payload) == bypass,
+                        "Band Activity did not apply the migrated filter and bypass.")) return false;
+          auto const samples = window_->decodeRuleSamples ();
+          if (!require (!samples.isEmpty () && samples.first ().context.legacy_sender_ == candidate,
+                        "The editor did not capture the filtered decode.")) return false;
+          auto const preview = window_->previewBuiltinDecodeRules (window_->m_config.builtin_decode_rules (), samples.first ());
+          if (!require (preview.hides_band_activity == !bypass && preview.filters_automatic_selection == !bypass,
+                        "Preview disagrees with migrated filter and bypass.")) return false;
+          if (!record ("CQ W1AW FN31") || !complete (bypass ? candidate : QStringLiteral ("W1AW"))) return false;
+        }
+    }
+
   if (!startRequest (14080000, "late DXCC priority")
       || !record ("CQ W1AW FN31") || !record ("CQ JA1ABC PM95")
       || !complete ("JA1ABC")) return false;
@@ -464,7 +527,82 @@ bool BestSPApplicationTestController::run ()
       || !record ("CQ JA1ABC PM95") || !complete ("JA1ABC")) return false;
   return armingEligibility () && audioFrequencyChanges () && feedbackLifecycle ()
     && competingCQSelections () && contextAndReplyPaths () && translatedSelections ()
-    && settingsCQSelection () && pounceSelections () && hiddenDecodeAlert ();
+    && settingsCQSelection () && pounceSelections () && hiddenDecodeAlert ()
+    && customRowAndOverlayAcceptanceTest ();
+}
+
+bool BestSPApplicationTestController::decodeRuleRecovery ()
+{
+  scenario_ = "Legacy Filters menu persists edits during decode-rule recovery";
+  auto * europe = window_->ui->actionHideEU;
+  auto * asia = window_->ui->actionHideAS;
+  if (!require (!window_->m_config.unified_decode_rules_available () && europe->isVisible () && europe->isChecked ()
+                && asia->isVisible () && !asia->isChecked (), "Expected the saved legacy Filters menu in recovery mode.")) return false;
+  europe->trigger ();
+  asia->trigger ();
+  window_->writeSettings ();
+  QSettings saved {window_->m_settings->fileName (), QSettings::IniFormat};
+  saved.sync ();
+  auto const reopened = DecodeRules::load_decode_rule_profile (saved);
+  return require (saved.status () == QSettings::NoError && saved.value (unified_rules_key) == damaged_rules
+                  && reopened.status == DecodeRules::RuleSettingsStatus::Invalid
+                  && !reopened.builtins.enabled ("HideEU") && reopened.builtins.enabled ("HideAS"),
+                  "Reopening did not preserve both the edited legacy filters and the unreadable document.");
+}
+
+bool BestSPApplicationTestController::previewRuleExamples ()
+{
+  scenario_ = "Filters menu opens the editor with deterministic sample results";
+  auto * shortcut = window_->ui->menuFilters->findChild<QAction *> ("actionEditDecodeRules");
+  if (!require (shortcut, "Could not find the Decode Rules shortcut.")) return false;
+  window_->ui->cbBypass->setChecked (false);
+  bool verified {false};
+  QTimer::singleShot (0, this, [&] {
+    auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+    auto close = qScopeGuard ([dialog] {if (dialog) dialog->reject ();});
+    if (!require (dialog && dialog->objectName () == "decode_rules_dialog", "The shortcut must open the editor directly.")) return;
+    auto * list = dialog->findChild<QListWidget *> ("decode_rule_list");
+    auto * samples = dialog->findChild<QComboBox *> ("decode_rule_sample");
+    auto * view = dialog->findChild<QComboBox *> ("decode_rule_view");
+    auto * preview = dialog->findChild<QTextBrowser *> ("decode_rule_preview");
+    if (!require (list && samples && preview && view && view->currentText () == "Filters", "Expected the filter view and its preview.")) return;
+    auto select_rule = [list] (QString const& title) {
+      auto const rows = list->findItems (title + " ·", Qt::MatchStartsWith);
+      if (rows.size () != 1) return false;
+      list->setCurrentItem (rows.first ());
+      return true;
+    };
+    auto select_sample = [samples] (QString const& payload) {
+      auto const row = samples->findText (payload, Qt::MatchContains);
+      if (row < 0) return false;
+      samples->setCurrentIndex (row);
+      return true;
+    };
+    if (!require (select_rule ("Worked Before on Band"), "Could not select Worked Before on Band.")) return;
+    auto * hide = dialog->findChild<QCheckBox *> ("decode_rule_builtin_HideB4");
+    if (!require (hide && !hide->isChecked (), "Expected Hide Worked Before to start off.")) return;
+    hide->setChecked (true);
+    if (!require (select_sample ("CQ DL1ABC JO31") && preview->toPlainText ().contains ("Hidden in Band Activity"),
+                  "The worked synthetic example did not match Hide Worked Before.")
+        || !require (select_sample ("CQ K1ABC FN42") && preview->toPlainText ().contains ("history is unavailable"),
+                     "The unknown example should explain why worked-before cannot be determined.")) return;
+    view->setCurrentIndex (view->findText ("Highlights"));
+    if (!require (select_rule (DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::CQ)),
+                  "Could not select CQ highlighting.")) return;
+    auto * highlight = dialog->findChild<QCheckBox *> ("decode_rule_builtin_highlight");
+    auto * alert = dialog->findChild<QCheckBox *> ("decode_rule_builtin_alert_CQ");
+    if (!require (highlight && alert, "CQ highlight and alert must be on the same rule.")) return;
+    highlight->setChecked (true);
+    alert->setChecked (true);
+    if (!require (select_sample ("CQ W1AW FN31"), "Could not select the W1AW example.")) return;
+    auto const decode = preview->document ()->find (QStringLiteral ("CQ W1AW FN31"));
+    verified = require (!decode.isNull () && decode.charFormat ().background ().style () != Qt::NoBrush
+                        && preview->document ()->firstBlock ().text ().contains ("Queued alerts"),
+                        "The preview must paint the CQ color and show the queued alert in its outcome.");
+  });
+  shortcut->trigger ();
+  return verified && require (!window_->m_config.builtin_decode_rules ().enabled ("HideB4"),
+                              "Canceling the editor applied the draft hide action.");
 }
 
 bool BestSPApplicationTestController::hiddenDecodeAlert ()
@@ -483,8 +621,355 @@ bool BestSPApplicationTestController::hiddenDecodeAlert ()
 
   bool wanted {false}, dxCall {false};
   window_->applyHighlighting (decode, displayed ? pane : nullptr, true, wanted, dxCall);
-  return require (wanted && !dxCall && pane->toHtml () == prior,
-                  "A hidden wanted decode must request an alert and leave the prior row unchanged.");
+  if (!require (wanted && !dxCall && pane->toHtml () == prior,
+                "A hidden wanted decode must request an alert and leave the prior row unchanged.")) return false;
+
+  auto context = window_->decodeRuleContext (decode);
+  context.playback_ = true;
+  DecodeRules::EditorSample const playback {{}, context, decode.string (), SpecialOperatingActivity::NONE, false, "K1ABC"};
+  auto const preview = window_->previewBuiltinDecodeRules (window_->m_config.builtin_decode_rules (), playback);
+  if (!require (preview.immediate_alert == "Wanted" && preview.suppresses_custom_alert,
+                "Playback retains legacy Wanted eligibility and suppresses custom alerts.")) return false;
+
+  auto alertOnly = window_->m_config.builtin_decode_rules ();
+  alertOnly.options.insert (QStringLiteral ("HighlightOrange"), false);
+  alertOnly.options.insert (QStringLiteral ("WantedOrange"), true);
+  auto const decoupled = window_->previewBuiltinDecodeRules (alertOnly, playback);
+  return require (decoupled.immediate_alert == "Wanted" && decoupled.spans.isEmpty (),
+                  "A Wanted alert without highlighting must alert without painting highlight spans.");
+}
+
+bool BestSPApplicationTestController::customRowAndOverlayAcceptanceTest ()
+{
+  scenario_ = "Custom whole-row highlight coexists with LoTW foreground and Orange callsign overlay";
+  auto * shortcut = window_->ui->menuFilters->findChild<QAction *> ("actionEditDecodeRules");
+  if (!require (shortcut, "Could not find the Decode Rules shortcut.")) return false;
+  window_->ui->cbBypass->setChecked (false);
+
+  // Enable Show DXCC, grid and worked-before status so New DXCC and LoTW highlighting run.
+  {
+    bool visited {false};
+    QTimer::singleShot (0, this, [&] {
+      auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+      if (!dialog) return;
+      auto * dxcc = dialog->findChild<QCheckBox *> ("DXCC_check_box");
+      if (!dxcc) {dialog->reject (); return;}
+      dxcc->setChecked (true);
+      for (auto const name : {"sound_input_combo_box", "sound_output_combo_box"})
+        {
+          auto * devices = dialog->findChild<QComboBox *> (name);
+          if (devices && devices->currentIndex () < 0)
+            devices->addItem ("Silent test device", QVariant::fromValue (AudioDeviceInfo {}));
+        }
+      visited = true;
+      dialog->accept ();
+    });
+    window_->on_actionSettings_triggered ();
+    if (!require (visited && window_->m_config.DXCC (), "Could not enable DXCC/LoTW highlighting in Settings.")) return false;
+  }
+
+  // Wait briefly if LoTW CSV load is finishing on startup.
+  if (!waitUntil ([this] {return window_->m_config.lotw_users ().user ("JA1ABC");},
+                  "Fixture LoTW user JA1ABC was not loaded.")) return false;
+
+  // Step 1: Enable New DXCC, LoTW user, and Highlight Orange for JA1ABC in the upgraded profile.
+  {
+    bool applied {false};
+    QTimer::singleShot (0, this, [&] {
+      auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+      auto close = qScopeGuard ([dialog] {if (dialog && dialog->isVisible ()) dialog->reject ();});
+      if (!dialog) return;
+      auto * view = dialog->findChild<QComboBox *> ("decode_rule_view");
+      auto * list = dialog->findChild<QListWidget *> ("decode_rule_list");
+      if (!view || !list) return;
+      view->setCurrentIndex (view->findText ("All rules"));
+      auto enable_builtin = [&] (QString const& title) {
+        auto const rows = list->findItems (title + " ·", Qt::MatchStartsWith);
+        if (rows.size () != 1) return false;
+        list->setCurrentItem (rows.first ());
+        auto * hl = dialog->findChild<QCheckBox *> ("decode_rule_builtin_highlight");
+        if (!hl) return false;
+        hl->setChecked (true);
+        return true;
+      };
+      if (!enable_builtin (DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::DXCC))
+          || !enable_builtin (DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::LotW)))
+        return;
+      auto const orange_rows = list->findItems ("Highlight orange ·", Qt::MatchStartsWith);
+      if (orange_rows.size () != 1) return;
+      list->setCurrentItem (orange_rows.first ());
+      auto * orange_calls = dialog->findChild<QPlainTextEdit *> ("decode_rule_wanted_calls_HighlightOrangeCallsigns");
+      auto * orange_hl = dialog->findChild<QCheckBox *> ("decode_rule_builtin_HighlightOrange");
+      if (!orange_calls || !orange_hl) return;
+      orange_calls->setPlainText ("K8WNT, JA1ABC");
+      orange_hl->setChecked (true);
+      applied = true;
+      dialog->accept ();
+    });
+    shortcut->trigger ();
+    if (!require (applied, "Could not configure New DXCC, LoTW, and Highlight Orange.")) return false;
+  }
+
+  auto const& hl_items = window_->m_config.decode_highlighting ().items ();
+  auto const dxcc_item = std::find_if (hl_items.cbegin (), hl_items.cend (), [] (auto const& item) {
+    return item.type_ == DecodeHighlightingModel::Highlight::DXCC;
+  });
+  auto const lotw_item = std::find_if (hl_items.cbegin (), hl_items.cend (), [] (auto const& item) {
+    return item.type_ == DecodeHighlightingModel::Highlight::LotW;
+  });
+  if (!require (dxcc_item != hl_items.cend () && lotw_item != hl_items.cend (), "Missing built-in DXCC/LoTW colors.")) return false;
+  auto const dxcc_bg = Theme::renderText (DecodeHighlightingModel::presentation (*dxcc_item)).background;
+  auto const lotw_fg = Theme::renderText (DecodeHighlightingModel::presentation (*lotw_item)).foreground;
+  auto const orange_bg = Theme::textColors (Theme::Text::Match).background;
+  QColor const custom_row_bg {"#ffd76b"};
+
+  auto verify_band_activity_row = [&] (QColor const& expected_row_bg, QString const& stage) {
+    window_->ui->decodedTextBrowser->erase ();
+    if (!startRequest (14080000, stage) || !record ("CQ JA1ABC PM95")) return false;
+    window_->setBestSPArmed (false);
+    static_cast<ScriptedDecoderBackend *> (backend_)->complete ();
+    if (!waitUntil ([this] {return !window_->decoderBusy ();}, "Decoder did not finish.")) return false;
+    auto const block = window_->ui->decodedTextBrowser->document ()->lastBlock ();
+    auto format_at = [&block] (int offset) {
+      QTextCursor cursor {block};
+      cursor.setPosition (block.position () + offset + 1);
+      return cursor.charFormat ();
+    };
+    auto const cq_pos = block.text ().indexOf ("CQ");
+    auto const call_pos = block.text ().indexOf ("JA1ABC");
+    return require (cq_pos >= 0 && call_pos >= 0
+                    && block.blockFormat ().background ().color () == expected_row_bg
+                    && format_at (cq_pos).foreground ().color () == lotw_fg
+                    && format_at (call_pos).background ().color () == orange_bg,
+                    QString {"Band Activity colors disagreed at stage '%1'."}.arg (stage));
+  };
+
+  if (!verify_band_activity_row (dxcc_bg, "baseline New DXCC + LoTW + Orange")) return false;
+
+  // Step 2: Open editor, verify preview matches baseline, add custom whole-row background + alert, verify preview agrees.
+  {
+    bool verified {false};
+    QTimer::singleShot (0, this, [&] {
+      auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+      auto close = qScopeGuard ([dialog] {if (dialog && dialog->isVisible ()) dialog->reject ();});
+      if (!dialog) return;
+      auto * samples = dialog->findChild<QComboBox *> ("decode_rule_sample");
+      auto * preview = dialog->findChild<QTextBrowser *> ("decode_rule_preview");
+      auto * add_rule = dialog->findChild<QPushButton *> ("decode_rule_new");
+      auto * add_action = dialog->findChild<QPushButton *> ("decode_rule_add_action");
+      auto * name = dialog->findChild<QLineEdit *> ("decode_rule_name");
+      if (!samples || !preview || !add_rule || !add_action || !name) return;
+
+      auto const sample_idx = samples->findText ("CQ JA1ABC PM95", Qt::MatchContains);
+      if (sample_idx < 0) return;
+      samples->setCurrentIndex (sample_idx);
+      auto const baseline_text = preview->toPlainText ();
+      if (!baseline_text.contains ("Japan")
+          || !baseline_text.contains ("Row background from New DXCC.")
+          || !baseline_text.contains ("Row text color from LoTW User.")
+          || !baseline_text.contains ("Callsign/token highlight from Highlight Orange."))
+        return;
+
+      add_rule->click ();
+      name->setText ("Custom JA row");
+      auto * value = dialog->findChild<QLineEdit *> ("decode_rule_value_1");
+      auto * scope = dialog->findChild<QComboBox *> ("decode_rule_highlight_scope_1");
+      if (!value || !scope) return;
+      value->setText ("JA1ABC");
+      // While scope is still Sender callsign, the opaque custom sender background covers Orange cleanly.
+      auto const sender_cover_text = preview->toPlainText ();
+      if (!sender_cover_text.contains ("Sender background from Custom JA row.")
+          || sender_cover_text.contains ("Callsign/token highlight from Highlight Orange."))
+        return;
+
+      scope->setCurrentIndex (scope->findData ("row"));
+      add_action->click ();
+
+      auto const custom_text = preview->toPlainText ();
+      auto const cq_cursor = preview->document ()->find ("CQ ");
+      auto const call_cursor = preview->document ()->find ("JA1ABC");
+      if (cq_cursor.isNull () || call_cursor.isNull ()) return;
+      if (!custom_text.contains ("Japan")
+          || !custom_text.contains ("Row background from Custom JA row.")
+          || !custom_text.contains ("Row text color from LoTW User.")
+          || !custom_text.contains ("Callsign/token highlight from Highlight Orange.")
+          || cq_cursor.charFormat ().background ().color () != custom_row_bg
+          || cq_cursor.charFormat ().foreground ().color () != lotw_fg
+          || call_cursor.charFormat ().background ().color () != orange_bg)
+        return;
+      verified = true;
+      dialog->accept ();
+    });
+    shortcut->trigger ();
+    if (!require (verified, "Preview did not compose custom row background with LoTW foreground and Orange callsign.")) return false;
+  }
+
+  if (!verify_band_activity_row (custom_row_bg, "custom row background + LoTW + Orange")) return false;
+
+  // Verify TU; display line retention and shared Band Activity formatter (KL7 in mainland grid -> U.S.A.) in preview.
+  {
+    auto const tu_display = DecodedText {"120000 -10  0.3 1900 +  TU; K1ABC JA1ABC PM95"};
+    auto const tu_logic = DecodedText {"120000 -10  0.3 1900 +  K1ABC JA1ABC PM95"};
+    DecodeOperatingContext op;
+    op.band = "20m";
+    op.mode = "FT4";
+    op.myCall = "K1ABC";
+    op.sequenceStart = QDateTime::currentDateTimeUtc ();
+    window_->rememberDecodeRuleSample (tu_logic, op, false, &tu_display);
+    auto const tu_sample = window_->decodeRuleSamples ().first ();
+    auto const tu_preview = window_->previewBuiltinDecodeRules (window_->m_config.builtin_decode_rules (), tu_sample);
+    if (!require (tu_preview.display_line.contains ("TU; K1ABC JA1ABC PM95"),
+                  "Preview did not retain the visible TU; acknowledgement.")) return false;
+
+    auto const kl7_decode = DecodedText {"120015 -08  0.2 1400 ~  CQ KL7YY DM78"};
+    DecodeOperatingContext kl7_op = op;
+    kl7_op.mode = "FT8";
+    window_->rememberDecodeRuleSample (kl7_decode, kl7_op);
+    auto const kl7_sample = window_->decodeRuleSamples ().first ();
+    auto const kl7_preview = window_->previewBuiltinDecodeRules (window_->m_config.builtin_decode_rules (), kl7_sample);
+    if (!require (kl7_preview.display_line.contains ("U.S.A.") && !kl7_preview.display_line.contains ("Alaska")
+                  && kl7_preview.display_line.contains (QChar::Nbsp),
+                  "Preview did not use the shared Band Activity formatter for KL7YY in DM78.")) return false;
+  }
+
+  // Step 3: Verify v2 persistence on disk in both the same process and a fresh app launch.
+  window_->writeSettings ();
+  {
+    QSettings saved {window_->m_settings->fileName (), QSettings::IniFormat};
+    saved.sync ();
+    auto const reloaded = DecodeRules::load_decode_rule_profile (saved);
+    if (!require (reloaded.status == DecodeRules::RuleSettingsStatus::Valid && reloaded.custom.policy,
+                  "Saved v2 custom row rule did not reload cleanly.")) return false;
+    auto const samples = window_->decodeRuleSamples ();
+    auto const ja_sample = std::find_if (samples.cbegin (), samples.cend (), [] (auto const& item) {
+      return item.decoded_line.contains ("CQ JA1ABC PM95");
+    });
+    if (!require (ja_sample != samples.cend (), "Missing JA1ABC sample for v2 reload verification.")) return false;
+    auto const effects = DecodeRules::editor_rule_effects (
+      DecodeRules::evaluate_editor_rules (*reloaded.custom.policy, ja_sample->context, false));
+    if (!require (effects.row_background == custom_row_bg && !effects.row_foreground.isValid (),
+                  "Reloaded v2 rule did not preserve whole-row background with unset foreground.")) return false;
+
+    QProcess child;
+    auto env = QProcessEnvironment::systemEnvironment ();
+    env.insert ("QT_QPA_PLATFORM", "offscreen");
+    env.insert ("WSJT_QMAP_SHARED_MEMORY_KEY", "mem_qmap-test_wsjtx_best_sp_v2_restart");
+    env.insert ("WSJT_TEST_DECODE_RULES_V2_RESTART", window_->m_settings->fileName ());
+    child.setProcessEnvironment (env);
+    child.start (QCoreApplication::applicationFilePath (),
+                 {"--best-sp-test", "--rig-name", "CTEST-BEST-SP-V2-RESTART"});
+    if (!require (child.waitForFinished (20000) && child.exitStatus () == QProcess::NormalExit && child.exitCode () == 0,
+                  QString {"Fresh app launch with saved v2 profile failed: %1"}.arg (QString::fromUtf8 (child.readAllStandardError ()))))
+      return false;
+  }
+
+  // Step 4: One-click Clear on the custom row background (while Play alert remains) allows immediate Apply and restores New DXCC.
+  {
+    bool cleared {false};
+    QTimer::singleShot (0, this, [&] {
+      auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+      auto close = qScopeGuard ([dialog] {if (dialog && dialog->isVisible ()) dialog->reject ();});
+      if (!dialog) return;
+      auto * view = dialog->findChild<QComboBox *> ("decode_rule_view");
+      auto * list = dialog->findChild<QListWidget *> ("decode_rule_list");
+      auto * samples = dialog->findChild<QComboBox *> ("decode_rule_sample");
+      auto * preview = dialog->findChild<QTextBrowser *> ("decode_rule_preview");
+      auto * ok = dialog->findChild<QPushButton *> ("decode_rule_ok");
+      if (!view || !list || !samples || !preview || !ok) return;
+      view->setCurrentIndex (view->findText ("All rules"));
+      auto const rows = list->findItems ("Custom JA row ·", Qt::MatchStartsWith);
+      if (rows.size () != 1) return;
+      list->setCurrentItem (rows.first ());
+      samples->setCurrentIndex (samples->findText ("CQ JA1ABC PM95", Qt::MatchContains));
+
+      auto * clear_bg = dialog->findChild<QPushButton *> ("decode_rule_color_clear_1");
+      if (!clear_bg || !clear_bg->isEnabled ()) return;
+      clear_bg->click ();
+      if (!ok->isEnabled ()
+          || !preview->toPlainText ().contains ("Row background from New DXCC.")
+          || !preview->toPlainText ().contains ("Row text color from LoTW User.")
+          || !preview->toPlainText ().contains ("Callsign/token highlight from Highlight Orange."))
+        return;
+      cleared = true;
+      dialog->accept ();
+    });
+    shortcut->trigger ();
+    if (!require (cleared, "One-click Clear did not allow immediate Apply and restore New DXCC in preview.")) return false;
+  }
+
+  if (!verify_band_activity_row (dxcc_bg, "restored New DXCC after clearing custom row background")) return false;
+  std::cerr << "WSJT-X Best S+P integration: " << scenario_.toStdString () << " passed" << std::endl;
+  return true;
+}
+
+bool BestSPApplicationTestController::verifyRestartedV2Profile ()
+{
+  scenario_ = "Fresh launch loads saved v2 whole-row highlight profile";
+  if (!require (window_->m_config.unified_decode_rules_available () && window_->m_config.DXCC ()
+                && window_->m_config.decode_rule_policy (),
+                "Fresh launch did not load the saved v2 decode rules profile.")) return false;
+  if (!waitUntil ([this] {return window_->m_config.lotw_users ().user ("JA1ABC");},
+                  "Fresh launch did not load LoTW user JA1ABC.")) return false;
+
+  auto const& hl_items = window_->m_config.decode_highlighting ().items ();
+  auto const lotw_item = std::find_if (hl_items.cbegin (), hl_items.cend (), [] (auto const& item) {
+    return item.type_ == DecodeHighlightingModel::Highlight::LotW;
+  });
+  if (!require (lotw_item != hl_items.cend (), "Missing LoTW highlight in restarted profile.")) return false;
+  auto const lotw_fg = Theme::renderText (DecodeHighlightingModel::presentation (*lotw_item)).foreground;
+  auto const orange_bg = Theme::textColors (Theme::Text::Match).background;
+  QColor const custom_row_bg {"#ffd76b"};
+
+  window_->ui->cbBypass->setChecked (false);
+  window_->ui->decodedTextBrowser->erase ();
+  if (!startRequest (14080000, scenario_) || !record ("CQ JA1ABC PM95")) return false;
+  window_->setBestSPArmed (false);
+  static_cast<ScriptedDecoderBackend *> (backend_)->complete ();
+  if (!waitUntil ([this] {return !window_->decoderBusy ();}, "Restarted decoder did not finish.")) return false;
+
+  auto const block = window_->ui->decodedTextBrowser->document ()->lastBlock ();
+  auto format_at = [&block] (int offset) {
+    QTextCursor cursor {block};
+    cursor.setPosition (block.position () + offset + 1);
+    return cursor.charFormat ();
+  };
+  auto const cq_pos = block.text ().indexOf ("CQ");
+  auto const call_pos = block.text ().indexOf ("JA1ABC");
+  if (!require (cq_pos >= 0 && call_pos >= 0
+                && block.blockFormat ().background ().color () == custom_row_bg
+                && format_at (cq_pos).foreground ().color () == lotw_fg
+                && format_at (call_pos).background ().color () == orange_bg,
+                "Fresh launch Band Activity did not render saved v2 custom row + LoTW + Orange.")) return false;
+
+  auto * shortcut = window_->ui->menuFilters->findChild<QAction *> ("actionEditDecodeRules");
+  if (!require (shortcut, "Missing Decode Rules shortcut on fresh launch.")) return false;
+  bool preview_ok {false};
+  QTimer::singleShot (0, this, [&] {
+    auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+    auto close = qScopeGuard ([dialog] {if (dialog && dialog->isVisible ()) dialog->reject ();});
+    if (!dialog) return;
+    auto * samples = dialog->findChild<QComboBox *> ("decode_rule_sample");
+    auto * preview = dialog->findChild<QTextBrowser *> ("decode_rule_preview");
+    if (!samples || !preview) return;
+    auto const idx = samples->findText ("CQ JA1ABC PM95", Qt::MatchContains);
+    if (idx < 0) return;
+    samples->setCurrentIndex (idx);
+    auto const text = preview->toPlainText ();
+    auto const preview_row = preview->document ()->findBlockByNumber (1).text ();
+    auto const cq_cursor = preview->document ()->find ("CQ ");
+    auto const call_cursor = preview->document ()->find ("JA1ABC");
+    preview_ok = !cq_cursor.isNull () && !call_cursor.isNull ()
+      && preview_row == block.text ()
+      && text.contains ("Japan")
+      && text.contains ("Row background from Custom JA row.")
+      && text.contains ("Row text color from LoTW User.")
+      && text.contains ("Callsign/token highlight from Highlight Orange.")
+      && cq_cursor.charFormat ().background ().color () == custom_row_bg
+      && cq_cursor.charFormat ().foreground ().color () == lotw_fg
+      && call_cursor.charFormat ().background ().color () == orange_bg;
+  });
+  shortcut->trigger ();
+  return require (preview_ok, "Fresh launch preview did not agree with saved v2 Band Activity row.");
 }
 
 bool BestSPApplicationTestController::audioFrequencyChanges ()
