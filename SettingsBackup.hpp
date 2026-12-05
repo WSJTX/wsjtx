@@ -51,6 +51,7 @@ namespace SettingsBackup
         unchanged,          // identical to the newest good backup
         suspicious,         // much smaller than newest backup, not copied
         restored,           // damaged, replaced from a backup
+        restored_chosen,    // replaced by a restore the user asked for
         damaged_no_backup,  // damaged, but no usable backup, file untouched
         failed              // could not back up or restore, file untouched
       };
@@ -65,6 +66,7 @@ namespace SettingsBackup
     bool needs_attention () const
     {
       return Action::restored == action
+        || Action::restored_chosen == action
         || Action::damaged_no_backup == action
         || Action::failed == action;
     }
@@ -82,6 +84,63 @@ namespace SettingsBackup
   Result run (QString const& settings_path,
               QDateTime const& now = QDateTime::currentDateTime (),
               int keep = default_keep);
+
+  //
+  // Manual save and restore (the "Settings backup" dialog)
+  //
+  // save_copy () writes the settings file, as it is on disk now, to
+  // <folder>/<file name>.manual-<yyyyMMdd-HHmmss>.  The caller flushes
+  // the program's settings to the file first.  A file that does not
+  // read correctly is refused (a bad copy is worse than none).  The
+  // copy is written atomically, read back and compared.  Copies in the
+  // default folder (backup_directory) beyond the newest manual_keep
+  // manual ones are removed; automatic daily copies are never touched,
+  // and nothing is ever removed from another folder.
+  //
+  // A restore cannot replace the file while the program runs (it writes
+  // its settings over the file on exit), so stage_restore () only puts
+  // the chosen copy beside the backups as <file name>.pending-restore;
+  // run () applies it at the next start, before the settings are read,
+  // keeping the file it replaces as <file name>.replaced-<stamp>
+  // (newest damaged_keep kept).
+  //
+  int constexpr manual_keep {20};
+
+  struct SaveResult
+  {
+    QString folder;         // where it was meant to go
+    QString file;           // the copy, if made
+    QString message;        // why not, if not made
+    bool ok {false};
+    bool unchanged {false}; // rolling: already identical to the newest copy, nothing written
+  };
+
+  // rolling (what the dialog uses, for the default folder and any other):
+  // at most two files, <file name>.saved and the copy it replaced,
+  // <file name>.saved-previous; a good copy always remains.  A save that
+  // is identical to the newest copy changes nothing (the previous copy
+  // stays an older version); the previous copy keeps the modification
+  // time of the copy it was made from.
+  // timestamped: <file name>.manual-<stamp>, the newest manual_keep kept in
+  // the default folder (older versions made these; still listed).
+  enum class Naming {timestamped, rolling};
+
+  SaveResult save_copy (QString const& settings_path, QString const& folder,
+                        QDateTime const& now = QDateTime::currentDateTime (),
+                        Naming naming = Naming::timestamped);
+
+  // automatic and manual copies in the default folder, newest first
+  QStringList restore_candidates (QString const& settings_path);
+
+  // the rolling copies (.saved newest, then .saved-previous) found in
+  // another folder, if any
+  QStringList saved_copies_in (QString const& settings_path, QString const& folder);
+
+  // empty if staged, else why not (the copy must read correctly)
+  QString stage_restore (QString const& settings_path, QString const& source_file);
+  QString pending_restore_file (QString const& settings_path);
+  bool restore_pending (QString const& settings_path);
+  void cancel_restore (QString const& settings_path);
 }
 
 #endif

@@ -288,6 +288,260 @@ private Q_SLOTS:
     QVERIFY (damaged.contains ("WSJT-X.ini.damaged-20261209-093015"));   // newest kept
   }
 
+  // optional: SETTINGS_BACKUP_REAL_INI=<a real WSJT-X.ini>; only a COPY is used
+  void manual_save_goes_to_both_places ()
+  {
+    write (ini_, good_ini ("K1NOW"));
+    auto const usb = dir_.filePath ("usb");
+    auto const a = SettingsBackup::save_copy (ini_, SettingsBackup::backup_directory (ini_), day (1));
+    auto const b = SettingsBackup::save_copy (ini_, usb, day (1), SettingsBackup::Naming::rolling);
+    QVERIFY2 (a.ok, qPrintable (a.message));
+    QVERIFY2 (b.ok, qPrintable (b.message));
+    QVERIFY (a.file.contains (".manual-20261201-093015"));
+    QVERIFY (b.file.endsWith ("WSJT-X.ini.saved"));
+    QCOMPARE (read (a.file), good_ini ("K1NOW"));
+    QCOMPARE (read (b.file), good_ini ("K1NOW"));
+    QCOMPARE (read (ini_), good_ini ("K1NOW"));
+    QCOMPARE (SettingsBackup::backups (ini_).size (), 0);          // not an automatic copy
+    QCOMPARE (SettingsBackup::restore_candidates (ini_).size (), 1);
+  }
+
+  void manual_save_refuses_a_damaged_file ()
+  {
+    auto cut = good_ini ("K1NOW");
+    cut.chop (6);
+    write (ini_, cut);
+    auto const r = SettingsBackup::save_copy (ini_, dir_.filePath ("usb"), day (1));
+    QVERIFY (!r.ok);
+    QVERIFY (!r.message.isEmpty ());
+    QVERIFY (!QDir {dir_.filePath ("usb")}.exists ());
+  }
+
+  void manual_save_failure_in_one_place_does_not_stop_the_other ()
+  {
+    write (ini_, good_ini ());
+    write (dir_.filePath ("blocker"), "a file, not a folder");
+    auto const bad = SettingsBackup::save_copy (ini_, dir_.filePath ("blocker/sub"), day (1));
+    auto const good = SettingsBackup::save_copy (ini_, SettingsBackup::backup_directory (ini_), day (1));
+    QVERIFY (!bad.ok);
+    QVERIFY2 (bad.message.contains ("does not exist and could not be created"), qPrintable (bad.message));
+    QVERIFY (SettingsBackup::save_copy (ini_, {}, day (1)).message.contains ("no folder"));
+    QVERIFY (good.ok);
+  }
+
+  void manual_copies_are_pruned_only_in_the_default_folder ()
+  {
+    write (ini_, good_ini ());
+    SettingsBackup::run (ini_, day (1));                              // one automatic copy
+    auto const usb = dir_.filePath ("usb");
+    for (int i {0}; i < SettingsBackup::manual_keep + 5; ++i)
+      {
+        QVERIFY (SettingsBackup::save_copy (ini_, SettingsBackup::backup_directory (ini_), day (2).addSecs (i)).ok);
+        QVERIFY (SettingsBackup::save_copy (ini_, usb, day (2).addSecs (i), SettingsBackup::Naming::rolling).ok);
+      }
+    QCOMPARE (SettingsBackup::backups (ini_).size (), 1);             // automatic one kept
+    QCOMPARE (SettingsBackup::restore_candidates (ini_).size (), 1 + SettingsBackup::manual_keep);
+    QCOMPARE (QDir {usb}.entryList (QDir::Files).size (), 1);          // same content each time: one file
+  }
+
+  void another_folder_keeps_at_most_two_files ()
+  {
+    using SettingsBackup::Naming;
+    auto const usb = dir_.filePath ("usb");
+    write (ini_, good_ini ("K1ONE"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (1), Naming::rolling).ok);
+    QCOMPARE (SettingsBackup::saved_copies_in (ini_, usb).size (), 1);
+    write (ini_, good_ini ("K1TWO"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (2), Naming::rolling).ok);
+    write (ini_, good_ini ("K1THREE"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (3), Naming::rolling).ok);
+    write (ini_, good_ini ("K1FOUR"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (4), Naming::rolling).ok);
+    auto const found = SettingsBackup::saved_copies_in (ini_, usb);
+    QCOMPARE (found.size (), 2);
+    QVERIFY (found[0].endsWith ("WSJT-X.ini.saved"));
+    QVERIFY (found[1].endsWith ("WSJT-X.ini.saved-previous"));
+    QCOMPARE (read (found[0]), good_ini ("K1FOUR"));
+    QCOMPARE (read (found[1]), good_ini ("K1THREE"));
+    QCOMPARE (QDir {usb}.entryList (QDir::Files).size (), 2);   // nothing else is left behind
+    QVERIFY (SettingsBackup::saved_copies_in (ini_, dir_.filePath ("missing")).isEmpty ());
+    QVERIFY (SettingsBackup::saved_copies_in (ini_, {}).isEmpty ());
+  }
+
+  void the_default_folder_also_keeps_at_most_two_manual_files ()
+  {
+    using SettingsBackup::Naming;
+    auto const dir = SettingsBackup::backup_directory (ini_);
+    write (ini_, good_ini ("K1ONE"));
+    SettingsBackup::run (ini_, day (1));                              // an automatic copy
+    for (int i {0}; i < 5; ++i)
+      {
+        write (ini_, good_ini (QString {"K1N%1"}.arg (i)));
+        QVERIFY (SettingsBackup::save_copy (ini_, dir, day (2).addSecs (i), Naming::rolling).ok);
+      }
+    QCOMPARE (QDir {dir}.entryList ({"*.saved*"}, QDir::Files).size (), 2);
+    QCOMPARE (SettingsBackup::backups (ini_).size (), 1);             // automatic one untouched
+    auto const all = SettingsBackup::restore_candidates (ini_);
+    QCOMPARE (all.size (), 3);
+    QVERIFY (all.filter (QRegularExpression {"\\.saved$"}).size () == 1);
+    QVERIFY (all.filter (QRegularExpression {"\\.saved-previous$"}).size () == 1);
+  }
+
+  void saving_the_same_content_again_changes_nothing ()
+  {
+    using SettingsBackup::Naming;
+    auto const usb = dir_.filePath ("usb");
+    write (ini_, good_ini ("K1ONE"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (1), Naming::rolling).ok);
+    write (ini_, good_ini ("K1TWO"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (2), Naming::rolling).ok);
+    // press Save again with nothing changed: both files stay as they are
+    auto const again = SettingsBackup::save_copy (ini_, usb, day (3), Naming::rolling);
+    QVERIFY (again.ok);
+    QVERIFY (again.unchanged);
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved"), good_ini ("K1TWO"));
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved-previous"), good_ini ("K1ONE"));   // still the older version
+    QVERIFY (!SettingsBackup::save_copy (ini_, usb, day (3), Naming::rolling).message.size ());
+  }
+
+  void the_previous_copy_keeps_the_time_it_was_saved ()
+  {
+    using SettingsBackup::Naming;
+    auto const usb = dir_.filePath ("usb");
+    write (ini_, good_ini ("K1ONE"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (1), Naming::rolling).ok);
+    auto const long_ago = QDateTime {QDate {2026, 11, 20}, QTime {8, 15, 0}};
+    {
+      QFile f {usb + "/WSJT-X.ini.saved"};
+      QVERIFY (f.open (QIODevice::ReadWrite));
+      QVERIFY (f.setFileTime (long_ago, QFileDevice::FileModificationTime));
+    }
+    write (ini_, good_ini ("K1TWO"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (2), Naming::rolling).ok);
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved-previous"), good_ini ("K1ONE"));
+    QCOMPARE (QFileInfo {usb + "/WSJT-X.ini.saved-previous"}.lastModified ().toSecsSinceEpoch (),
+              long_ago.toSecsSinceEpoch ());
+    QVERIFY (QFileInfo {usb + "/WSJT-X.ini.saved"}.lastModified () > long_ago);
+  }
+
+  void another_folder_never_loses_its_last_good_copy ()
+  {
+    using SettingsBackup::Naming;
+    auto const usb = dir_.filePath ("usb");
+    write (ini_, good_ini ("K1ONE"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (1), Naming::rolling).ok);
+    write (ini_, good_ini ("K1TWO"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (2), Naming::rolling).ok);
+    // the live file is damaged: nothing is written, both copies stay
+    write (ini_, "[Common]\nMode=FT8\n\n[Config");
+    QVERIFY (!SettingsBackup::save_copy (ini_, usb, day (3), Naming::rolling).ok);
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved"), good_ini ("K1TWO"));
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved-previous"), good_ini ("K1ONE"));
+    // a damaged .saved is not rolled over a good previous copy
+    write (usb + "/WSJT-X.ini.saved", "garbage");
+    write (ini_, good_ini ("K1NEW"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (4), Naming::rolling).ok);
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved"), good_ini ("K1NEW"));
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved-previous"), good_ini ("K1ONE"));
+    // a copy found there can be staged for restore
+    QVERIFY (SettingsBackup::stage_restore (ini_, usb + "/WSJT-X.ini.saved-previous").isEmpty ());
+  }
+
+  void staged_restore_is_applied_at_the_next_start ()
+  {
+    write (ini_, good_ini ("K1OLD"));
+    auto const saved = SettingsBackup::save_copy (ini_, dir_.filePath ("usb"), day (1));
+    QVERIFY (saved.ok);
+    write (ini_, good_ini ("K1NEW"));
+
+    QVERIFY (!SettingsBackup::restore_pending (ini_));
+    QVERIFY2 (SettingsBackup::stage_restore (ini_, saved.file).isEmpty (), "stage failed");
+    QVERIFY (SettingsBackup::restore_pending (ini_));
+    QCOMPARE (read (ini_), good_ini ("K1NEW"));                       // nothing changes until the start
+
+    auto const r = SettingsBackup::run (ini_, day (2));
+    QCOMPARE (r.action, Result::Action::restored_chosen);
+    QVERIFY (r.needs_attention ());
+    QCOMPARE (read (ini_), good_ini ("K1OLD"));
+    QCOMPARE (read (r.damaged_copy), good_ini ("K1NEW"));             // what it replaced is kept
+    QVERIFY (r.damaged_copy.contains (".replaced-20261202-093015"));
+    QVERIFY (!SettingsBackup::restore_pending (ini_));
+    QCOMPARE (read (saved.file), good_ini ("K1OLD"));                 // the source is untouched
+    // and the next start goes back to ordinary behaviour
+    QCOMPARE (SettingsBackup::run (ini_, day (3)).action, Result::Action::backed_up);
+  }
+
+  void staged_restore_refuses_a_bad_source ()
+  {
+    write (ini_, good_ini ());
+    auto const source = dir_.filePath ("source.ini");
+    write (source, "[Common]\nMode=FT8\n\n[Config");
+    QVERIFY (!SettingsBackup::stage_restore (ini_, source).isEmpty ());
+    write (source, "[Other]\nthing=1\n");
+    QVERIFY (!SettingsBackup::stage_restore (ini_, source).isEmpty ());
+    QVERIFY (!SettingsBackup::stage_restore (ini_, dir_.filePath ("missing.ini")).isEmpty ());
+    QVERIFY (!SettingsBackup::restore_pending (ini_));
+  }
+
+  void staged_restore_works_without_a_settings_file ()
+  {
+    auto const source = dir_.filePath ("source.ini");
+    write (source, good_ini ("K1SRC"));
+    QVERIFY (SettingsBackup::stage_restore (ini_, source).isEmpty ());
+    auto const r = SettingsBackup::run (ini_, day (1));
+    QCOMPARE (r.action, Result::Action::restored_chosen);
+    QCOMPARE (read (ini_), good_ini ("K1SRC"));
+    QVERIFY (r.damaged_copy.isEmpty ());
+  }
+
+  void staged_restore_can_be_cancelled ()
+  {
+    write (ini_, good_ini ("K1NEW"));
+    auto const source = dir_.filePath ("source.ini");
+    write (source, good_ini ("K1SRC"));
+    QVERIFY (SettingsBackup::stage_restore (ini_, source).isEmpty ());
+    SettingsBackup::cancel_restore (ini_);
+    QVERIFY (!SettingsBackup::restore_pending (ini_));
+    QCOMPARE (SettingsBackup::run (ini_, day (1)).action, Result::Action::backed_up);
+    QCOMPARE (read (ini_), good_ini ("K1NEW"));
+  }
+
+  void a_staged_copy_that_went_bad_is_dropped ()
+  {
+    write (ini_, good_ini ("K1NEW"));
+    QVERIFY (QDir {}.mkpath (SettingsBackup::backup_directory (ini_)));
+    write (SettingsBackup::pending_restore_file (ini_), "garbage with no newline");
+    auto const r = SettingsBackup::run (ini_, day (1));
+    QCOMPARE (r.action, Result::Action::failed);
+    QCOMPARE (read (ini_), good_ini ("K1NEW"));
+    QVERIFY (!SettingsBackup::restore_pending (ini_));
+  }
+
+  void replaced_files_are_limited ()
+  {
+    write (ini_, good_ini ("K1NEW"));
+    auto const source = dir_.filePath ("source.ini");
+    write (source, good_ini ("K1SRC"));
+    for (int i {0}; i < SettingsBackup::damaged_keep + 3; ++i)
+      {
+        QVERIFY (SettingsBackup::stage_restore (ini_, source).isEmpty ());
+        QCOMPARE (SettingsBackup::run (ini_, day (1).addSecs (i)).action, Result::Action::restored_chosen);
+      }
+    QCOMPARE (QDir {SettingsBackup::backup_directory (ini_)}.entryList ({"*.replaced-*"}, QDir::Files).size (),
+              SettingsBackup::damaged_keep);
+  }
+
+  // optional: SETTINGS_BACKUP_ROOT_DIR=E:\ (a drive root, e.g. a thumb drive);
+  // the copy made is removed again
+  void save_to_an_existing_folder_or_drive_root ()
+  {
+    auto const folder = qEnvironmentVariable ("SETTINGS_BACKUP_ROOT_DIR");
+    if (folder.isEmpty ()) QSKIP ("SETTINGS_BACKUP_ROOT_DIR not set");
+    write (ini_, good_ini ("K1ROOT"));
+    auto const r = SettingsBackup::save_copy (ini_, folder, day (1));
+    if (r.ok) QFile::remove (r.file);
+    QVERIFY2 (r.ok, qPrintable (r.message));
+  }
 
   void real_settings_file_optional ()
   {

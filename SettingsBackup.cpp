@@ -63,6 +63,22 @@ namespace
     return matching (settings_path, R"(\.damaged-\d{8}-\d{6})");
   }
 
+  QStringList replaced_copies (QString const& settings_path)
+  {
+    return matching (settings_path, R"(\.replaced-\d{8}-\d{6})");
+  }
+
+  QStringList manual_copies (QString const& settings_path)
+  {
+    return matching (settings_path, R"(\.manual-\d{8}-\d{6})");
+  }
+
+  QString pending_path (QString const& settings_path)
+  {
+    return QDir {SettingsBackup::backup_directory (settings_path)}
+      .absoluteFilePath (QFileInfo {settings_path}.fileName () + ".pending-restore");
+  }
+
   // Read a file and make sure it did not change while we read it (an
   // external writer may be at work); one retry.
   bool read_stable (QString const& path, QByteArray * bytes)
@@ -203,6 +219,65 @@ namespace
                          "was kept as %4"}.arg (shown, why, native (good), native (damaged));
     return r;
   }
+
+  // a restore the user staged in the dialog; the settings file itself
+  // is only touched once the staged copy has been read and checked again
+  SettingsBackup::Result apply_pending (QString const& settings_path, QDateTime const& now)
+  {
+    using Action = SettingsBackup::Result::Action;
+    auto const shown = native (settings_path);
+    auto const pending = pending_path (settings_path);
+    auto const why = SettingsBackup::check (pending);
+    if (!why.isEmpty ())
+      {
+        QFile::remove (pending);
+        return failure (QString {"The restore of %1 you asked for was not done: the staged "
+                                 "copy cannot be used (%2); the file was left as it is"}
+                        .arg (shown, why));
+      }
+    QByteArray bytes;
+    if (!read_stable (pending, &bytes))
+      {
+        QFile::remove (pending);
+        return failure (QString {"The restore of %1 you asked for was not done: the staged "
+                                 "copy could not be read; try again from the dialog"}
+                        .arg (shown));
+      }
+    QString replaced;
+    if (QFileInfo::exists (settings_path))
+      {
+        QDir const dir {SettingsBackup::backup_directory (settings_path)};
+        replaced = dir.absoluteFilePath (QFileInfo {settings_path}.fileName ()
+                                         + ".replaced-" + time_stamp (now));
+        QFile::remove (replaced);
+        if (!QFile::rename (settings_path, replaced))
+          {
+            QFile::remove (pending);
+            return failure (QString {"The restore of %1 you asked for was not done: the "
+                                     "current file could not be moved aside; the file was "
+                                     "left as it is, try again from the dialog"}.arg (shown));
+          }
+      }
+    if (!write_file (settings_path, bytes))
+      {
+        QFile::remove (settings_path);
+        if (!replaced.isEmpty ()) QFile::rename (replaced, settings_path);
+        QFile::remove (pending);
+        return failure (QString {"The restore of %1 you asked for failed while writing; "
+                                 "the file was left as it was, try again from the dialog"}
+                        .arg (shown));
+      }
+    QFile::remove (pending);
+    prune (replaced_copies (settings_path), SettingsBackup::damaged_keep);
+    SettingsBackup::Result r;
+    r.action = Action::restored_chosen;
+    r.damaged_copy = replaced;
+    r.message = replaced.isEmpty ()
+      ? QString {"%1 was restored from the copy you chose"}.arg (shown)
+      : QString {"%1 was restored from the copy you chose; the file it replaced was kept as %2"}
+          .arg (shown, native (replaced));
+    return r;
+  }
 }
 
 namespace SettingsBackup
@@ -242,6 +317,11 @@ namespace SettingsBackup
   Result run (QString const& settings_path, QDateTime const& now, int keep)
   {
     Result r;
+    // a restore the user asked for wins over everything else
+    if (QFileInfo::exists (pending_path (settings_path)))
+      {
+        return apply_pending (settings_path, now);
+      }
     if (!QFileInfo::exists (settings_path)) return r;  // first start, or removed on purpose
 
     auto const shown = native (settings_path);
@@ -317,5 +397,170 @@ namespace SettingsBackup
     r.backup_file = target;
     r.message = QString {"Backed up %1 to %2"}.arg (shown, native (target));
     return r;
+  }
+
+  SaveResult save_copy (QString const& settings_path, QString const& folder,
+                        QDateTime const& now, Naming naming)
+  {
+    SaveResult r;
+    r.folder = folder;
+    auto const shown = native (settings_path);
+    if (!QFileInfo::exists (settings_path))
+      {
+        r.message = QString {"%1 does not exist"}.arg (shown);
+        return r;
+      }
+    auto const why = check (settings_path);
+    if (!why.isEmpty ())
+      {
+        r.message = QString {"%1 was not saved: %2"}.arg (shown, why);
+        return r;
+      }
+    QByteArray bytes;
+    if (!read_stable (settings_path, &bytes))
+      {
+        r.message = QString {"%1 was changing while it was read; try again"}.arg (shown);
+        return r;
+      }
+    QDir const dir {folder};
+    // mkpath fails on a folder that exists but is a drive root (E:\)
+    if (folder.isEmpty ())
+      {
+        r.message = "no folder was given";
+        return r;
+      }
+    if (!dir.exists () && !dir.mkpath ("."))
+      {
+        r.message = QString {"the folder \"%1\" does not exist and could not be created "
+                             "(is the drive connected?)"}.arg (native (folder));
+        return r;
+      }
+    auto const name = QFileInfo {settings_path}.fileName ();
+    auto const target = Naming::rolling == naming
+      ? dir.absoluteFilePath (name + ".saved")
+      : dir.absoluteFilePath (name + ".manual-" + time_stamp (now));
+    if (Naming::rolling == naming)
+      {
+        // at most two files: the copy being replaced becomes the previous
+        // one - but only a copy that reads correctly, so a good previous
+        // copy is never replaced by a bad one
+        auto const previous = dir.absoluteFilePath (name + ".saved-previous");
+        QByteArray old;
+        if (QFileInfo::exists (target) && check (target).isEmpty () && read_stable (target, &old))
+          {
+            if (old == bytes)
+              {
+                // nothing new to keep: leave both files alone
+                r.file = target;
+                r.ok = true;
+                r.unchanged = true;
+                return r;
+              }
+            auto const made = QFileInfo {target}.lastModified ();
+            if (!write_file (previous, old))
+              {
+                r.message = QString {"cannot write %1"}.arg (native (previous));
+                return r;
+              }
+            // show when that version was saved, not when it was moved
+            QFile stamp {previous};
+            if (stamp.open (QIODevice::ReadWrite))
+              {
+                stamp.setFileTime (made, QFileDevice::FileModificationTime);
+              }
+          }
+      }
+    if (!write_file (target, bytes))
+      {
+        r.message = QString {"cannot write %1 (is the drive full or write-protected?)"}
+          .arg (native (target));
+        return r;
+      }
+    QByteArray written;
+    if (!read_stable (target, &written) || written != bytes)
+      {
+        QFile::remove (target);
+        r.message = QString {"the copy %1 did not read back correctly"}.arg (native (target));
+        return r;
+      }
+    r.file = target;
+    r.ok = true;
+    if (Naming::timestamped == naming
+        && QFileInfo {folder}.absoluteFilePath () == QFileInfo {backup_directory (settings_path)}.absoluteFilePath ())
+      {
+        prune (manual_copies (settings_path), manual_keep);
+      }
+    return r;
+  }
+
+  QStringList restore_candidates (QString const& settings_path)
+  {
+    QStringList all = backups (settings_path) + manual_copies (settings_path)
+      + saved_copies_in (settings_path, backup_directory (settings_path));
+    std::sort (all.begin (), all.end (), [] (QString const& a, QString const& b)
+               {
+                 return QFileInfo {a}.lastModified () > QFileInfo {b}.lastModified ();
+               });
+    return all;
+  }
+
+  QStringList saved_copies_in (QString const& settings_path, QString const& folder)
+  {
+    QStringList result;
+    if (folder.isEmpty () || !QDir {folder}.exists ()) return result;
+    QDir const dir {folder};
+    auto const name = QFileInfo {settings_path}.fileName ();
+    for (auto const& suffix : {QString {".saved"}, QString {".saved-previous"}})
+      {
+        auto const file = dir.absoluteFilePath (name + suffix);
+        if (QFileInfo::exists (file)) result << file;
+      }
+    return result;
+  }
+
+  QString pending_restore_file (QString const& settings_path)
+  {
+    return pending_path (settings_path);
+  }
+
+  bool restore_pending (QString const& settings_path)
+  {
+    return QFileInfo::exists (pending_path (settings_path));
+  }
+
+  void cancel_restore (QString const& settings_path)
+  {
+    QFile::remove (pending_path (settings_path));
+  }
+
+  QString stage_restore (QString const& settings_path, QString const& source_file)
+  {
+    auto const why = check (source_file);
+    if (!why.isEmpty ())
+      {
+        return QString {"%1 cannot be used: %2"}.arg (native (source_file), why);
+      }
+    QByteArray bytes;
+    if (!read_stable (source_file, &bytes))
+      {
+        return QString {"%1 could not be read"}.arg (native (source_file));
+      }
+    QDir const dir {backup_directory (settings_path)};
+    if (!dir.mkpath ("."))
+      {
+        return QString {"cannot create \"%1\""}.arg (native (dir.path ()));
+      }
+    auto const pending = pending_path (settings_path);
+    if (!write_file (pending, bytes))
+      {
+        return QString {"cannot write %1"}.arg (native (pending));
+      }
+    QByteArray written;
+    if (!read_stable (pending, &written) || written != bytes)
+      {
+        QFile::remove (pending);
+        return QString {"the staged copy did not read back correctly"};
+      }
+    return {};
   }
 }

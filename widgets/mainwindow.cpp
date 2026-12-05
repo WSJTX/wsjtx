@@ -142,6 +142,7 @@
 #include "FoxLogWindow.hpp"
 #include "CabrilloLogWindow.hpp"
 #include "ExportCabrillo.h"
+#include "SettingsBackupDialog.h"
 #include "EmeCabrilloDialog.hpp"
 #include "SunNoiseDialog.hpp"
 #include "SettingsGroup.hpp"
@@ -12247,6 +12248,14 @@ void MainWindow::on_actionErase_WSPR_hashtable_triggered()
   }
 }
 
+
+void MainWindow::on_actionSettings_backup_triggered ()
+{
+  // the dialog copies the settings file as it is on disk, so first
+  // bring the file up to date with what the program holds
+  SettingsBackupDialog dialog {m_settings, [this] {writeSettings (); m_settings->sync ();}, this};
+  dialog.exec ();
+}
 
 void MainWindow::on_actionOpen_log_directory_triggered ()
 {

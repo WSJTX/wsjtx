@@ -250,6 +250,7 @@ set (wsjtx_CXXSRCS
   Network/wsprnet.cpp
   WSPR/WSPRBandHopping.cpp
   widgets/ExportCabrillo.cpp
+  widgets/SettingsBackupDialog.cpp
   widgets/QSYMessage.cpp 
   widgets/QSYMessageParser.cpp
   widgets/QSYMessageCreator.cpp

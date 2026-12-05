@@ -73,7 +73,12 @@ namespace
       {
         LOG_INFO (result.message);
       }
-    if (result.needs_attention ())
+    if (SettingsBackup::Result::Action::restored_chosen == result.action)
+      {
+        MessageBox::information_message (nullptr, QObject::tr ("The settings were restored from the "
+                                                              "copy you chose."), result.message);
+      }
+    else if (result.needs_attention ())
       {
         QString text;
         switch (result.action)
