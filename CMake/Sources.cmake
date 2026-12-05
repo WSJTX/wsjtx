@@ -87,6 +87,7 @@ set (wsjt_qt_CXXSRCS
   widgets/WantedDaysControl.cpp
   widgets/EmeCabrilloDialog.cpp
   MultiSettings.cpp
+  SettingsBackup.cpp
   validators/MaidenheadLocatorValidator.cpp
   validators/CallsignValidator.cpp
   widgets/SplashScreen.cpp
