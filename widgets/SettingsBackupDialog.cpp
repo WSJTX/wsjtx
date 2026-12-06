@@ -35,7 +35,7 @@ namespace
   }
 }
 
-SettingsBackupDialog::SettingsBackupDialog (QSettings * settings, std::function<void ()> flush,
+SettingsBackupDialog::SettingsBackupDialog (QSettings * settings, std::function<bool ()> flush,
                                             QWidget * parent)
   : QDialog {parent}
   , settings_ {settings}
@@ -265,7 +265,16 @@ void SettingsBackupDialog::save_now ()
 {
   save_log_->clear ();
   // bring the file up to date with what the program holds in memory
-  if (flush_) flush_ ();
+  if (flush_ && !flush_ ())
+    {
+      // the file on disk may still hold older content: copying it would
+      // report a success that is not one
+      save_log_->appendPlainText (tr ("NOT saved: the program could not write its current settings "
+                                      "to %1, so nothing was copied.").arg (native (settings_path_)));
+      MessageBox::warning_message (this, tr ("The settings were not saved."),
+                                   save_log_->toPlainText ());
+      return;
+    }
 
   auto const now = QDateTime::currentDateTime ();
   bool all_ok {true};

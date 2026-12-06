@@ -199,15 +199,21 @@ namespace
       }
     auto const damaged = dir.absoluteFilePath (settings.fileName () + ".damaged-" + time_stamp (now));
     QFile::remove (damaged);    // same second as an earlier one
-    if (!QFile::rename (settings_path, damaged))
+    // Keep a verified copy of the damaged file, but leave the file where
+    // it is until the replacement is committed (write_file is atomic): the
+    // settings path is never missing, even if the program or the PC stops
+    // in between.
+    QByteArray damaged_bytes, kept;
+    if (!read_stable (settings_path, &damaged_bytes) || !write_file (damaged, damaged_bytes)
+        || !read_stable (damaged, &kept) || kept != damaged_bytes)
       {
-        return failure (QString {"%1 cannot be used (%2); it could not be moved aside"}
-                        .arg (shown, why));
+        QFile::remove (damaged);
+        return failure (QString {"%1 cannot be used (%2); a copy of it could not be kept, "
+                                 "so it was left as it is"}.arg (shown, why));
       }
     if (!write_file (settings_path, bytes))
       {
-        QFile::remove (settings_path);
-        QFile::rename (damaged, settings_path); // put back what was there
+        QFile::remove (damaged);    // nothing was replaced
         return failure (QString {"%1 cannot be used (%2); restoring %3 failed"}
                         .arg (shown, why, native (good)));
       }
@@ -250,18 +256,22 @@ namespace
         replaced = dir.absoluteFilePath (QFileInfo {settings_path}.fileName ()
                                          + ".replaced-" + time_stamp (now));
         QFile::remove (replaced);
-        if (!QFile::rename (settings_path, replaced))
+        // keep a verified copy, but leave the file itself in place until the
+        // staged copy is committed over it (see restore ())
+        QByteArray current, kept;
+        if (!read_stable (settings_path, &current) || !write_file (replaced, current)
+            || !read_stable (replaced, &kept) || kept != current)
           {
+            QFile::remove (replaced);
             QFile::remove (pending);
-            return failure (QString {"The restore of %1 you asked for was not done: the "
-                                     "current file could not be moved aside; the file was "
+            return failure (QString {"The restore of %1 you asked for was not done: a copy of "
+                                     "the current file could not be kept; the file was "
                                      "left as it is, try again from the dialog"}.arg (shown));
           }
       }
     if (!write_file (settings_path, bytes))
       {
-        QFile::remove (settings_path);
-        if (!replaced.isEmpty ()) QFile::rename (replaced, settings_path);
+        if (!replaced.isEmpty ()) QFile::remove (replaced);   // nothing was replaced
         QFile::remove (pending);
         return failure (QString {"The restore of %1 you asked for failed while writing; "
                                  "the file was left as it was, try again from the dialog"}
@@ -448,6 +458,7 @@ namespace SettingsBackup
     auto const target = Naming::rolling == naming
       ? dir.absoluteFilePath (name + ".saved")
       : dir.absoluteFilePath (name + ".manual-" + time_stamp (now));
+    QString staged;     // rolling: the new copy, written and verified first
     if (Naming::rolling == naming)
       {
         // at most two files: the copy being replaced becomes the previous
@@ -455,19 +466,37 @@ namespace SettingsBackup
         // copy is never replaced by a bad one
         auto const previous = dir.absoluteFilePath (name + ".saved-previous");
         QByteArray old;
-        if (QFileInfo::exists (target) && check (target).isEmpty () && read_stable (target, &old))
+        bool const have_old = QFileInfo::exists (target) && check (target).isEmpty ()
+          && read_stable (target, &old);
+        if (have_old && old == bytes)
           {
-            if (old == bytes)
-              {
-                // nothing new to keep: leave both files alone
-                r.file = target;
-                r.ok = true;
-                r.unchanged = true;
-                return r;
-              }
+            // nothing new to keep: leave both files alone
+            r.file = target;
+            r.ok = true;
+            r.unchanged = true;
+            return r;
+          }
+        // The new copy goes to a temporary file first and is read back. Only
+        // when that has worked is anything moved, so a failure here (a full
+        // or write-protected drive) leaves both existing generations as
+        // they are.
+        staged = target + ".new";
+        QFile::remove (staged);
+        QByteArray staged_bytes;
+        if (!write_file (staged, bytes) || !read_stable (staged, &staged_bytes)
+            || staged_bytes != bytes)
+          {
+            QFile::remove (staged);
+            r.message = QString {"cannot write %1 (is the drive full or write-protected?)"}
+              .arg (native (target));
+            return r;
+          }
+        if (have_old)
+          {
             auto const made = QFileInfo {target}.lastModified ();
             if (!write_file (previous, old))
               {
+                QFile::remove (staged);
                 r.message = QString {"cannot write %1"}.arg (native (previous));
                 return r;
               }
@@ -483,6 +512,11 @@ namespace SettingsBackup
       {
         r.message = QString {"cannot write %1 (is the drive full or write-protected?)"}
           .arg (native (target));
+        if (!staged.isEmpty ())
+          {
+            // the verified new copy stays, the older ones are untouched
+            r.message += QString {"; the new copy is kept as %1"}.arg (native (staged));
+          }
         return r;
       }
     QByteArray written;
@@ -492,6 +526,7 @@ namespace SettingsBackup
         r.message = QString {"the copy %1 did not read back correctly"}.arg (native (target));
         return r;
       }
+    if (!staged.isEmpty ()) QFile::remove (staged);
     r.file = target;
     r.ok = true;
     if (Naming::timestamped == naming

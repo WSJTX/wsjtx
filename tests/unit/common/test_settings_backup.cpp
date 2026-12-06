@@ -478,6 +478,56 @@ private Q_SLOTS:
     QVERIFY (SettingsBackup::stage_restore (ini_, usb + "/WSJT-X.ini.saved-previous").isEmpty ());
   }
 
+  void a_failed_new_copy_leaves_both_generations ()
+  {
+    using SettingsBackup::Naming;
+    auto const usb = dir_.filePath ("usb");
+    write (ini_, good_ini ("K1ONE"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (1), Naming::rolling).ok);
+    write (ini_, good_ini ("K1TWO"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (2), Naming::rolling).ok);
+    // the new copy cannot be written (a directory is in the way of its
+    // temporary file): nothing is moved, both generations stay
+    QVERIFY (QDir {}.mkpath (usb + "/WSJT-X.ini.saved.new"));
+    write (ini_, good_ini ("K1THREE"));
+    auto const failed = SettingsBackup::save_copy (ini_, usb, day (3), Naming::rolling);
+    QVERIFY (!failed.ok);
+    QVERIFY (!failed.message.isEmpty ());
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved"), good_ini ("K1TWO"));
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved-previous"), good_ini ("K1ONE"));
+    // once it can be written the save rolls as usual and leaves nothing behind
+    QVERIFY (QDir {}.rmdir (usb + "/WSJT-X.ini.saved.new"));
+    QVERIFY (SettingsBackup::save_copy (ini_, usb, day (4), Naming::rolling).ok);
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved"), good_ini ("K1THREE"));
+    QCOMPARE (read (usb + "/WSJT-X.ini.saved-previous"), good_ini ("K1TWO"));
+    QVERIFY (!QFileInfo::exists (usb + "/WSJT-X.ini.saved.new"));
+  }
+
+  void a_restore_that_cannot_keep_a_copy_leaves_the_file_in_place ()
+  {
+    write (ini_, good_ini ("K1ABC", 40));
+    QCOMPARE (SettingsBackup::run (ini_, day (1)).action, Result::Action::backed_up);
+    auto const cut = good_ini ("K1ABC", 40).left (70);       // ends in the middle of a line
+    write (ini_, cut);
+    // the damaged copy cannot be written (a directory has its name)
+    auto const folder = SettingsBackup::backup_directory (ini_);
+    QVERIFY (QDir {}.mkpath (folder + "/WSJT-X.ini.damaged-20261202-093015"));
+    auto const r = SettingsBackup::run (ini_, day (2));
+    QVERIFY2 (Result::Action::failed == r.action, qPrintable (r.message));
+    QVERIFY (QFileInfo::exists (ini_));      // never missing
+    QCOMPARE (read (ini_), cut);             // and not changed
+    // a chosen restore: same
+    QVERIFY (QDir {}.rmdir (folder + "/WSJT-X.ini.damaged-20261202-093015"));
+    write (ini_, good_ini ("K1NEW"));
+    QVERIFY (SettingsBackup::stage_restore (ini_, SettingsBackup::backups (ini_).first ()).isEmpty ());
+    QVERIFY (QDir {}.mkpath (folder + "/WSJT-X.ini.replaced-20261202-093015"));
+    auto const chosen = SettingsBackup::run (ini_, day (2));
+    QCOMPARE (chosen.action, Result::Action::failed);
+    QVERIFY (QFileInfo::exists (ini_));
+    QCOMPARE (read (ini_), good_ini ("K1NEW"));
+    QVERIFY (!SettingsBackup::restore_pending (ini_));
+  }
+
   void staged_restore_is_applied_at_the_next_start ()
   {
     write (ini_, good_ini ("K1OLD"));

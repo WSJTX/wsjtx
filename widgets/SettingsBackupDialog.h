@@ -27,8 +27,10 @@ class SettingsBackupDialog final
 
 public:
   // flush () must write the program's current settings to the settings
-  // file, so that a copy made now is up to date.
-  explicit SettingsBackupDialog (QSettings * settings, std::function<void ()> flush,
+  // file, so that a copy made now is up to date; it returns false if the
+  // file could not be written (QSettings::status () after sync ()), in
+  // which case nothing is copied.
+  explicit SettingsBackupDialog (QSettings * settings, std::function<bool ()> flush,
                                  QWidget * parent = nullptr);
   ~SettingsBackupDialog ();
 
@@ -44,7 +46,7 @@ private:
   void cancel_restore ();
 
   QSettings * settings_;
-  std::function<void ()> flush_;
+  std::function<bool ()> flush_;
   QString settings_path_;
   QString chosen_;
   bool chosen_from_list_ {false};

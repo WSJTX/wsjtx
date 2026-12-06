@@ -12497,7 +12497,12 @@ void MainWindow::on_actionSettings_backup_triggered ()
 {
   // the dialog copies the settings file as it is on disk, so first
   // bring the file up to date with what the program holds
-  SettingsBackupDialog dialog {m_settings, [this] {writeSettings (); m_settings->sync ();}, this};
+  SettingsBackupDialog dialog {m_settings, [this] {
+                                  writeSettings ();
+                                  m_settings->sync ();
+                                  // a successful sync () resets the status to NoError
+                                  return QSettings::NoError == m_settings->status ();
+                                }, this};
   dialog.exec ();
 }
 
