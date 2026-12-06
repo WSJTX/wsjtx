@@ -247,6 +247,37 @@ private Q_SLOTS:
     QCOMPARE (read (SettingsBackup::backups (ini_).first ()), good_ini ("K1ABC", 200));
   }
 
+  void a_deliberate_shrink_is_accepted_after_a_few_days ()
+  {
+    write (ini_, good_ini ("K1ABC", 200));
+    QCOMPARE (SettingsBackup::run (ini_, day (1)).action, Result::Action::backed_up);
+    write (ini_, good_ini ("K1XYZ", 10));    // configurations deleted: far smaller
+    // the first days it is not trusted and the old backup is kept
+    QCOMPARE (SettingsBackup::run (ini_, day (2)).action, Result::Action::suspicious);
+    QCOMPARE (SettingsBackup::run (ini_, day (3)).action, Result::Action::suspicious);
+    QCOMPARE (SettingsBackup::backups (ini_).size (), 1);
+    // once the newest backup is stale_reference_days old the smaller file
+    // is the new reference: daily backups go on
+    auto const r = SettingsBackup::run (ini_, day (1 + SettingsBackup::stale_reference_days));
+    QCOMPARE (r.action, Result::Action::backed_up);
+    QCOMPARE (SettingsBackup::backups (ini_).size (), 2);
+    QCOMPARE (read (SettingsBackup::backups (ini_).first ()), good_ini ("K1XYZ", 10));
+    QCOMPARE (read (ini_), good_ini ("K1XYZ", 10));
+    // and from then on it is compared with the new, smaller reference
+    write (ini_, good_ini ("K1XYZ", 11));
+    QCOMPARE (SettingsBackup::run (ini_, day (5)).action, Result::Action::backed_up);
+  }
+
+  void a_damaged_file_is_still_restored_when_the_backup_is_stale ()
+  {
+    write (ini_, good_ini ("K1ABC", 200));
+    QCOMPARE (SettingsBackup::run (ini_, day (1)).action, Result::Action::backed_up);
+    write (ini_, good_ini ("K1ABC", 200).left (50));       // cut off
+    auto const r = SettingsBackup::run (ini_, day (20));
+    QCOMPARE (r.action, Result::Action::restored);
+    QCOMPARE (read (ini_), good_ini ("K1ABC", 200));
+  }
+
   void failed_backup_keeps_the_old_ones ()
   {
     write (ini_, good_ini ());
@@ -550,7 +581,12 @@ private Q_SLOTS:
     auto const original = read (real);
     QVERIFY (original.size () > 100);
     write (ini_, original);
-    QVERIFY2 (SettingsBackup::check (ini_).isEmpty (), qPrintable (SettingsBackup::check (ini_)));
+    QElapsedTimer timer;
+    timer.start ();
+    auto const verdict = SettingsBackup::check (ini_);
+    qInfo ("check () of %lld bytes took %lld ms", static_cast<long long> (original.size ()),
+           static_cast<long long> (timer.elapsed ()));
+    QVERIFY2 (verdict.isEmpty (), qPrintable (verdict));
     QCOMPARE (SettingsBackup::run (ini_, day (1)).action, Result::Action::backed_up);
     QCOMPARE (read (SettingsBackup::backups (ini_).first ()), original);
     // cut at three places, each in the middle of a line

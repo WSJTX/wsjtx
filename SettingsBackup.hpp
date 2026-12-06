@@ -24,7 +24,9 @@
 //  * A file that is much smaller than the newest good backup is not
 //    backed up (it is not trusted) and no old backup is removed, but it
 //    is not restored either: deleting a configuration can legitimately
-//    shrink it.
+//    shrink it.  When the newest backup is stale_reference_days or more
+//    old, the smaller file is taken as deliberate and backed up, so a
+//    real deletion does not switch the daily backup off for good.
 //  * A file that cannot be read (empty, cut off in the middle of a
 //    line, NUL bytes, QSettings format error, none of WSJT-X's groups
 //    in it) is kept as <file name>.damaged-<yyyyMMdd-HHmmss> and
@@ -40,6 +42,8 @@ namespace SettingsBackup
   int constexpr default_keep {7};         // backups kept, newest first
   int constexpr damaged_keep {5};         // damaged copies kept
   qint64 constexpr suspicious_ratio {2};  // smaller than 1/2 of newest backup
+  int constexpr stale_reference_days {3}; // a newest backup this old no longer
+                                          // makes a smaller file suspicious
 
   struct Result
   {

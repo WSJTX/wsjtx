@@ -361,7 +361,16 @@ namespace SettingsBackup
                   .arg (shown, native (reference));
                 return r;
               }
-            if (bytes.size () * suspicious_ratio < reference_bytes.size ())
+            // a much smaller file is not trusted for a few days; after that
+            // the shrink is taken as deliberate (configurations deleted) and
+            // the file becomes the new reference, so backups never stay
+            // off for good
+            auto const reference_date = QDate::fromString (
+              QFileInfo {reference}.fileName ().section ('.', -2, -2), "yyyyMMdd");
+            bool const reference_is_stale = reference_date.isValid ()
+              && reference_date.daysTo (now.date ()) >= stale_reference_days;
+            if (bytes.size () * suspicious_ratio < reference_bytes.size ()
+                && !reference_is_stale)
               {
                 r.action = Result::Action::suspicious;
                 r.backup_file = reference;
