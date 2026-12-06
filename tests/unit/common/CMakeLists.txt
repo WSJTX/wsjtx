@@ -21,7 +21,7 @@ add_executable (test_settings_backup
   test_settings_backup.cpp
   ${CMAKE_SOURCE_DIR}/SettingsBackup.cpp)
 target_include_directories (test_settings_backup PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_settings_backup Qt5::Core Qt5::Test)
+target_link_libraries (test_settings_backup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_settings_backup test_settings_backup)
 
 add_executable (test_frequency_list
