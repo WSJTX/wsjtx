@@ -127,7 +127,7 @@ private:
 
 QString TestWorkedBeforeAdif::data_directory () const
 {
-  return QStandardPaths::writableLocation (QStandardPaths::DataLocation);
+  return QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation);
 }
 
 bool TestWorkedBeforeAdif::write_data_file (QString const& name, QByteArray const& contents)
@@ -794,7 +794,8 @@ void TestWorkedBeforeAdif::unicode_embedded_eor_retains_following_fields ()
       auto text = QString {"<CALL:4>W3SZ<NOTES:%1>"}.arg (length)
         + QChar {0x00e9} + "x<EOR>y<MODE:3>FT8<EOR>"
         + "<CALL:5>N2AAA<BAND:3>40M<MODE:3>FT4<EOR>";
-      for (int padding : {0, 64 * 1024 - text.indexOf ("<EOR>") - 3})
+      int const padding_to_boundary = 64 * 1024 - static_cast<int> (text.indexOf ("<EOR>")) - 3;
+      for (int padding : {0, padding_to_boundary})
         {
           auto contents = (QString (padding, ' ') + text).toUtf8 ();
           auto result = loader ("fixture.adi", &prefixes, 0, stop, &contents);

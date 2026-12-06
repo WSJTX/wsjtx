@@ -7,8 +7,8 @@
 #include <QtGlobal>
 
 #include "Audio/TxPlaybackEvidence.hpp"
+#include "Audio/AudioDeviceInfo.hpp"
 
-class QAudioDeviceInfo;
 class QIODevice;
 
 class AudioOutputSink
@@ -24,7 +24,7 @@ public:
 
   ~AudioOutputSink () override = default;
 
-  Q_SLOT virtual void setFormat (QAudioDeviceInfo const&, unsigned channels,
+  Q_SLOT virtual void setFormat (AudioDeviceInfo const&, unsigned channels,
                                   int frames_buffered = 0) = 0;
   Q_SLOT virtual void restart (QIODevice *, TxEvidence::TxPlaybackContext,
                               qint64 period_offset_ms = -1) = 0;
@@ -40,6 +40,11 @@ public:
   // Bytes buffered for output but not yet played, estimated from device
   // capacity when the sink cannot report a more accurate value.
   virtual int unplayedBufferBytes () const { return bufferSize (); }
+  // Asynchronous sinks acknowledge normal completion through audioOutputIdle.
+  virtual bool completionIsAsynchronous () const { return false; }
+  // Output is terminal only after any asynchronous backend close completes.
+  virtual bool isIdle () const
+  { return !completionIsAsynchronous () && unplayedBufferBytes () == 0; }
 
   Q_SIGNAL void error (TxEvidence::TxOutputError error) const;
   Q_SIGNAL void status (QString message) const;

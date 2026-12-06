@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QDialog>
 #include <QFontDialog>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -15,6 +16,9 @@
 #include <QSettings>
 #include <QSerialPortInfo>
 #include <QStandardPaths>
+#include <QStyledItemDelegate>
+#include <QTableView>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTranslator>
@@ -135,6 +139,54 @@ private Q_SLOTS:
   {
     configuration_.reset ();
     settings_.reset ();
+  }
+
+  void workingFrequenciesMeasureContentsWhenShown ()
+  {
+    loadConfiguration ();
+    auto * tabs = dialog_->findChild<QTabWidget *> ("configuration_tabs");
+    auto * general = dialog_->findChild<QWidget *> ("general_tab");
+    auto * page = dialog_->findChild<QWidget *> ("frequencies_tab");
+    auto * table = dialog_->findChild<QTableView *> ("frequencies_table_view");
+    QVERIFY (tabs && general && page && table);
+    QVERIFY (table->model ()->rowCount () > 0);
+
+    class MeasuredItem final : public QStyledItemDelegate
+    {
+    public:
+      using QStyledItemDelegate::QStyledItemDelegate;
+      QSize sizeHint (QStyleOptionViewItem const&, QModelIndex const&) const override
+      {
+        ++measurements;
+        return size;
+      }
+      QSize size {150, 40};
+      mutable int measurements {};
+    };
+    auto * item = new MeasuredItem {table};
+    int const column = table->horizontalHeader ()->logicalIndex (0);
+    QVERIFY (!table->isColumnHidden (column));
+    table->setItemDelegateForColumn (column, item);
+
+    tabs->setCurrentWidget (page);
+    dialog_->show ();
+    QTRY_VERIFY (table->columnWidth (column) >= item->size.width ());
+    QTRY_VERIFY (table->rowHeight (0) >= item->size.height ());
+    QVERIFY (item->measurements > 0);
+
+    tabs->setCurrentWidget (general);
+    QVERIFY (!table->isVisible ());
+    item->size = {215, 63};
+    item->measurements = 0;
+    table->setStyleSheet ("QTableView { font-size: 17pt; }");
+    table->horizontalHeader ()->length ();
+    table->verticalHeader ()->length ();
+    QCOMPARE (item->measurements, 0);
+
+    tabs->setCurrentWidget (page);
+    QTRY_VERIFY (table->columnWidth (column) >= item->size.width ());
+    QTRY_VERIFY (table->rowHeight (0) >= item->size.height ());
+    QVERIFY (item->measurements > 0);
   }
 
   void colorPresetMenuReflectsPendingHighlightColors ()

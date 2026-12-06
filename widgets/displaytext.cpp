@@ -5,8 +5,7 @@
 #include <algorithm>
 
 #include <QAudio>
-#include <QAudioOutput>
-#include <QSound>
+#include "widgets/AlertSound.hpp"
 #include <QDir>
 #include <QCoreApplication>
 #include <QTimer>
@@ -19,6 +18,7 @@
 #include <QAction>
 #include <QListIterator>
 #include <QScrollBar>
+#include <QStringView>
 #include <QToolButton>
 #include <QResizeEvent>
 #include <QVector>
@@ -1147,9 +1147,9 @@ void DisplayText::highlight_decoded_matches (QString const& message,
 
   auto const displayed = block.text ();
   auto index = last_decoded_payload_start_;
-  auto const end = std::min (last_decoded_payload_end_, displayed.size ());
+  auto const end = std::min<qsizetype> (last_decoded_payload_end_, displayed.size ());
   // The logic message can omit the contest acknowledgement shown in the pane.
-  if (!message.startsWith ("TU; ") && displayed.midRef (index, 4) == "TU; ")
+  if (!message.startsWith ("TU; ") && QStringView {displayed}.mid (index, 4) == QLatin1String {"TU; "})
     {
       index += 4;
       while (index < end && displayed.at (index).isSpace ()) ++index;
@@ -1181,60 +1181,14 @@ void DisplayText::highlight_decoded_matches (QString const& message,
 
 void DisplayText::AudioAlerts()
 {
-#ifdef WIN32
-  if(m_config->alert_Enabled()) {
-        QAudioOutput info(QAudioDeviceInfo::defaultOutputDevice());
-        QString audioPath = m_config->voice_directory ().absolutePath () + QChar {'/'};
-        QAudioFormat format;
-        format.setCodec("audio/pcm");
-        format.setSampleRate (48000);
-        format.setChannelCount (1);
-        format.setSampleSize (16);
-        format.setSampleType(QAudioFormat::SignedInt);
-        QAudioOutput* audio;
-        audio = new QAudioOutput(format, this);
-        connect(audio, SIGNAL(stateChanged(QAudio::State)), this, SLOT(handleStateChanged(QAudio::State)));
-#else
   if(m_config->alert_Enabled()) {
         QString audioPath = m_config->voice_directory ().absolutePath () + QChar {'/'};
-#endif
-#ifdef WIN32
-        QFile *effect2 = new QFile(this);
-        QFile *effect3 = new QFile(this);
-        QFile *effect4 = new QFile(this);
-        QFile *effect5 = new QFile(this);
-        QFile *effect6 = new QFile(this);
-        QFile *effect7 = new QFile(this);
-        QFile *effect8 = new QFile(this);
-        QFile *effect9 = new QFile(this);
-        QFile *effect10 = new QFile(this);
-        QFile *effect11 = new QFile(this);
-        QFile *effect12 = new QFile(this);
-        QFile *effect13 = new QFile(this);
-        effect2->setFileName(QString("%1/%2").arg(audioPath, "MyCall.wav"));
-        effect3->setFileName(QString("%1/%2").arg(audioPath, "DXCC.wav"));
-        effect4->setFileName(QString("%1/%2").arg(audioPath, "DXCCOnBand.wav"));
-        effect5->setFileName(QString("%1/%2").arg(audioPath, "Continent.wav"));
-        effect6->setFileName(QString("%1/%2").arg(audioPath, "ContinentOnBand.wav"));
-        effect7->setFileName(QString("%1/%2").arg(audioPath, "CQZone.wav"));
-        effect8->setFileName(QString("%1/%2").arg(audioPath, "CQZoneOnBand.wav"));
-        effect9->setFileName(QString("%1/%2").arg(audioPath, "ITUZone.wav"));
-        effect10->setFileName(QString("%1/%2").arg(audioPath, "ITUZoneOnBand.wav"));
-        effect11->setFileName(QString("%1/%2").arg(audioPath, "Grid.wav"));
-        effect12->setFileName(QString("%1/%2").arg(audioPath, "GridOnBand.wav"));
-        effect13->setFileName(QString("%1/%2").arg(audioPath, "CQ.wav"));
-#endif
         static int startIndex = 0;
         int nextStartIndex = startIndex +1;
         switch (startIndex) {
         case 0:
             if (play_MyCall) {
-#ifdef WIN32
-                effect2->open(QIODevice::ReadOnly);
-                audio->start(effect2);
-#else
-                QSound::play(audioPath + "MyCall.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "MyCall.wav", this);
                 play_MyCall = false;
                 alertsTimer.start (1000);
                 startIndex = nextStartIndex;
@@ -1245,12 +1199,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 1:
             if (play_DXCC) {
-#ifdef WIN32
-                effect3->open(QIODevice::ReadOnly);
-                audio->start(effect3);
-#else
-                QSound::play(audioPath + "DXCC.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "DXCC.wav", this);
                 play_DXCC = false;
                 play_DXCCOB = false;
                 alertsTimer.start (1200);
@@ -1262,12 +1211,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 2:
             if (play_DXCCOB && !play_DXCC) {
-#ifdef WIN32
-                effect4->open(QIODevice::ReadOnly);
-                audio->start(effect4);
-#else
-                QSound::play(audioPath + "DXCCOnBand.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "DXCCOnBand.wav", this);
                 play_DXCCOB = false;
                 alertsTimer.start (1800);
                 startIndex = nextStartIndex;
@@ -1278,12 +1222,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 3:
             if (play_Continent) {
-#ifdef WIN32
-                effect5->open(QIODevice::ReadOnly);
-                audio->start(effect5);
-#else
-                QSound::play(audioPath + "Continent.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "Continent.wav", this);
                 play_Continent = false;
                 play_ContinentOB = false;
                 play_GridOB = false;
@@ -1298,12 +1237,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 4:
             if (play_ContinentOB && !play_Continent) {
-#ifdef WIN32
-                effect6->open(QIODevice::ReadOnly);
-                audio->start(effect6);
-#else
-                QSound::play(audioPath + "ContinentOnBand.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "ContinentOnBand.wav", this);
                 play_ContinentOB = false;
                 play_GridOB = false;
                 play_CQZOB = false;
@@ -1317,12 +1251,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 5:
             if (play_CQZ) {
-#ifdef WIN32
-                effect7->open(QIODevice::ReadOnly);
-                audio->start(effect7);
-#else
-                QSound::play(audioPath + "CQZone.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "CQZone.wav", this);
                 play_CQZ = false;
                 play_CQZOB = false;
                 alertsTimer.start (1500);
@@ -1334,12 +1263,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 6:
             if (play_CQZOB && !play_CQZ) {
-#ifdef WIN32
-                effect8->open(QIODevice::ReadOnly);
-                audio->start(effect8);
-#else
-                QSound::play(audioPath + "CQZoneOnBand.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "CQZoneOnBand.wav", this);
                 play_CQZOB = false;
                 alertsTimer.start (1800);
                 startIndex = nextStartIndex;
@@ -1350,12 +1274,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 7:
             if (play_ITUZ) {
-#ifdef WIN32
-                effect9->open(QIODevice::ReadOnly);
-                audio->start(effect9);
-#else
-                QSound::play(audioPath + "ITUZone.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "ITUZone.wav", this);
                 play_ITUZ = false;
                 play_ITUZOB = false;
                 play_GridOB = false;
@@ -1368,12 +1287,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 8:
             if (play_ITUZOB && !(play_ITUZ)) {
-#ifdef WIN32
-                effect10->open(QIODevice::ReadOnly);
-                audio->start(effect10);
-#else
-                QSound::play(audioPath + "ITUZoneOnBand.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "ITUZoneOnBand.wav", this);
                 play_ITUZOB = false;
                 play_GridOB = false;
                 alertsTimer.start (1900);
@@ -1385,12 +1299,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 9:
             if (play_Grid) {
-#ifdef WIN32
-                effect11->open(QIODevice::ReadOnly);
-                audio->start(effect11);
-#else
-                QSound::play(audioPath + "Grid.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "Grid.wav", this);
                 play_Grid = false;
                 play_GridOB = false;
                 alertsTimer.start (1000);
@@ -1402,12 +1311,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 10:
             if (play_GridOB && !play_Grid) {
-#ifdef WIN32
-                effect12->open(QIODevice::ReadOnly);
-                audio->start(effect12);
-#else
-                QSound::play(audioPath + "GridOnBand.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "GridOnBand.wav", this);
                 play_GridOB = false;
                 alertsTimer.start (1500);
                 startIndex = nextStartIndex;
@@ -1418,12 +1322,7 @@ void DisplayText::AudioAlerts()
             Q_FALLTHROUGH();
         case 11:
             if (play_CQ) {
-#ifdef WIN32
-                effect13->open(QIODevice::ReadOnly);
-                audio->start(effect13);
-#else
-                QSound::play(audioPath + "CQ.wav");  // for Linux and macOS
-#endif
+                playAlertSound (audioPath + "CQ.wav", this);
                 play_CQ = false;
                 alertsTimer.start (1000);
                 nextStartIndex++;
@@ -1435,33 +1334,6 @@ void DisplayText::AudioAlerts()
         case 12:
             // stop any running alerts timer, clear temp data, and restart alerts timer
             alertsTimer.stop ();
-#ifdef WIN32
-            effect2->close();
-            effect2->deleteLater();
-            effect3->close();
-            effect3->deleteLater();
-            effect4->close();
-            effect4->deleteLater();
-            effect5->close();
-            effect5->deleteLater();
-            effect6->close();
-            effect6->deleteLater();
-            effect7->close();
-            effect7->deleteLater();
-            effect8->close();
-            effect8->deleteLater();
-            effect9->close();
-            effect9->deleteLater();
-            effect10->close();
-            effect10->deleteLater();
-            effect11->close();
-            effect11->deleteLater();
-            effect12->close();
-            effect12->deleteLater();
-            effect13->close();
-            effect13->deleteLater();
-            audio->deleteLater();  // remove QAudioSink to avoid a memory leak
-#endif
             alertsTimer.start (1250);
             startIndex = 0;
             return;

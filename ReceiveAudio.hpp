@@ -22,6 +22,8 @@ struct ReceiveAudioBlock
   quint64 epoch;
   int start;
   int periodFrames;
+  qint64 periodStartUtcMs = 0;
+  bool estimatedTiming = false;
   std::vector<short> samples;
   std::shared_ptr<ReceiveAudioSourceState const> source;
   int end () const { return start + int (samples.size ()); }
@@ -51,6 +53,12 @@ public:
   int frames () const { return source_->frames; }
   int capturedEnd () const { return capturedEnd_; }
 
+  void setPeriodTiming (qint64 startUtcMs, bool estimated)
+  {
+    periodStartUtcMs_ = startUtcMs;
+    estimatedTiming_ = estimated;
+  }
+
   void setFrames (int frames)
   {
     data_->params.kin = frames;
@@ -61,6 +69,8 @@ public:
   {
     source_->epoch = receiveAudioEpochCounter ().fetch_add (1) + 1;
     capturedEnd_ = 0;
+    periodStartUtcMs_ = 0;
+    estimatedTiming_ = false;
     auto const capacity = sizeof data_->d2 / sizeof data_->d2[0];
     auto const periodFrames = static_cast<std::size_t> (
       std::ceil (period * RX_SAMPLE_RATE));
@@ -77,6 +87,8 @@ public:
     block->start = capturedEnd_;
     block->periodFrames = std::min (NTMAX * RX_SAMPLE_RATE,
                                     int (period * RX_SAMPLE_RATE));
+    block->periodStartUtcMs = periodStartUtcMs_;
+    block->estimatedTiming = estimatedTiming_;
     block->samples.assign (data_->d2 + capturedEnd_, data_->d2 + end);
     block->source = source_;
     capturedEnd_ = end;
@@ -87,6 +99,8 @@ private:
   std::unique_ptr<dec_data_t> data_;
   std::shared_ptr<ReceiveAudioSourceState> source_;
   int capturedEnd_ = 0;
+  qint64 periodStartUtcMs_ = 0;
+  bool estimatedTiming_ = false;
 };
 
 // GUI-owned assembly. Reject obsolete periods (their timestamps and settings
@@ -103,8 +117,12 @@ public:
           || block->epoch <= invalidThrough_) return false;
     }
     if (block->samples.empty () || block->start < 0 || block->end () > NTMAX * RX_SAMPLE_RATE
-        || block->periodFrames < 0 || block->periodFrames > NTMAX * RX_SAMPLE_RATE)
+        || block->periodFrames < 0 || block->periodFrames > NTMAX * RX_SAMPLE_RATE
+        || block->periodStartUtcMs < 0)
       return false;
+    if (block->epoch == epoch_
+        && (block->periodStartUtcMs != periodStartUtcMs_
+            || block->estimatedTiming != estimatedTiming_)) return false;
     if (block->epoch != epoch_)
       {
         if (block->epoch < epoch_ || block->start != 0) return false;
@@ -112,6 +130,8 @@ public:
           std::max ({periodFrames_, block->periodFrames, target.params.kin}));
         std::fill_n (target.d2, clearFrames, short {0});
         periodFrames_ = block->periodFrames;
+        periodStartUtcMs_ = block->periodStartUtcMs;
+        estimatedTiming_ = block->estimatedTiming;
         target.params.kin = 0;
         epoch_ = block->epoch;
       }
@@ -125,11 +145,17 @@ public:
     QMutexLocker lock {&dec_data_mutex ()};
     invalidThrough_ = receiveAudioEpochCounter ().load ();
     epoch_ = 0;
+    periodStartUtcMs_ = 0;
+    estimatedTiming_ = false;
   }
   quint64 epoch () const { return epoch_; }
+  qint64 periodStartUtcMs () const { return periodStartUtcMs_; }
+  bool estimatedTiming () const { return estimatedTiming_; }
 private:
   quint64 epoch_ = 0;
   quint64 invalidThrough_ = 0;
   int periodFrames_ = 0;
+  qint64 periodStartUtcMs_ = 0;
+  bool estimatedTiming_ = false;
 };
 #endif

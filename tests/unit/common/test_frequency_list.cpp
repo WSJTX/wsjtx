@@ -166,7 +166,11 @@ void TestFrequencyList::invalid_documents ()
   QVERIFY (file.open ());
   QCOMPARE (file.write (contents), qint64 (contents.size ()));
   QVERIFY (file.seek (0));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  QVERIFY_THROWS_EXCEPTION (ReadFileException, WorkingFrequencies::from_json_file (&file));
+#else
   QVERIFY_EXCEPTION_THROWN (WorkingFrequencies::from_json_file (&file), ReadFileException);
+#endif
 }
 
 void TestFrequencyList::invalid_entries_are_isolated ()

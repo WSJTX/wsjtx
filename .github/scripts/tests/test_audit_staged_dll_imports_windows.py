@@ -35,11 +35,11 @@ class StagedImportAuditTests(unittest.TestCase):
         (tools / "objdump").chmod(0o755)
         self.env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
 
-    def audit(self, name):
+    def audit(self, name, *options):
         executable = self.stage / name
         executable.write_bytes(b"MZ")
         result = subprocess.run(
-            ["bash", str(SCRIPT), str(self.stage), str(executable)],
+            ["bash", str(SCRIPT), *options, str(self.stage), str(executable)],
             env=self.env, text=True, capture_output=True, check=False,
         )
         executable.unlink()
@@ -118,6 +118,31 @@ class StagedImportAuditTests(unittest.TestCase):
         (self.stage / "Qt5Core.dll").unlink()
         result = self.audit("wsjtx.exe")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_windows_10_floor_allows_synchronization_imports(self):
+        for api in ("WaitOnAddress", "WakeByAddressSingle", "WakeByAddressAll", "api-ms-win-core-synch-l1-2-0.dll"):
+            with self.subTest(api=api):
+                self.set_imports("plugins/helper.dll", f"DLL Name: KERNEL32.dll\n  1234 {api}\n")
+                result = self.audit("wsjtx.exe", "--windows-api-floor", "0x0A00")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_windows_10_floor_still_rejects_missing_qt6_runtime(self):
+        self.set_imports("wsjtx.exe", "DLL Name: Qt6Core.dll\n")
+        self.set_imports("unsearched/Qt6Core.dll", "DLL Name: KERNEL32.dll\n")
+        result = self.audit("wsjtx.exe", "--windows-api-floor", "0x0A00")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("wsjtx.exe imports qt6core.dll, but qt6core.dll is missing", result.stdout)
+
+    def test_qt6_plugin_resolves_root_runtime(self):
+        self.set_imports("Qt6Core.dll", "DLL Name: KERNEL32.dll\n")
+        self.set_imports("plugins/platforms/qwindows.dll", "DLL Name: QT6CORE.DLL\n")
+        result = self.audit("wsjtx.exe", "--windows-api-floor", "0x0A00")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_unsupported_api_floor_is_rejected(self):
+        result = self.audit("wsjtx.exe", "--windows-api-floor", "0x0602")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("Unsupported Windows API floor", result.stderr)
 
 
 if __name__ == "__main__":

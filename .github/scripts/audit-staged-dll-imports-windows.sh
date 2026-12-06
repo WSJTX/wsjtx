@@ -1,7 +1,26 @@
 #!/usr/bin/env bash
 set -u
 
-stage_bin="${1:?usage: audit-staged-dll-imports-windows.sh <stage-directory> [image...]}"
+usage() {
+  echo "Usage: audit-staged-dll-imports-windows.sh [--windows-api-floor 0x0A00] <stage-directory> [image...]"
+}
+
+windows_api_floor=0x0A00
+case "${1:-}" in
+  --windows-api-floor)
+    if [ "$#" -lt 3 ]; then usage >&2; exit 2; fi
+    windows_api_floor="$2"
+    shift 2
+    ;;
+  --help|-h) usage; exit 0 ;;
+  --*) usage >&2; exit 2 ;;
+esac
+case "$windows_api_floor" in
+  0x0A00) ;;
+  *) echo "Unsupported Windows API floor: $windows_api_floor" >&2; exit 2 ;;
+esac
+if [ "$#" -eq 0 ]; then usage >&2; exit 2; fi
+stage_bin="$1"
 shift
 
 if [ ! -d "$stage_bin" ]; then
@@ -59,6 +78,7 @@ runtime_lower=$(
 )
 
 echo "staged DLLs in $stage_bin:"
+echo "Windows API audit floor: $windows_api_floor"
 if [ -n "$runtime_lower" ]; then
   echo "$runtime_lower"
 else
@@ -109,7 +129,7 @@ for exe in "${images[@]}"; do
 
   high_risk=$(
     echo "$imports" |
-      awk '{ lower=tolower($0); if (lower ~ /^(libgomp|libgfortran|libgcc_s|libquadmath|libportaudio|libhamlib|libfftw|qt5.*\.dll)/) print lower }' |
+      awk '{ lower=tolower($0); if (lower ~ /^(libgomp|libgfortran|libgcc_s|libquadmath|libportaudio|libhamlib|libfftw|qt[56].*\.dll)/) print lower }' |
       sort -u
   )
 

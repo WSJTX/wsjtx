@@ -14,6 +14,9 @@ BandMap::BandMap (QString const& settings_filename, QWidget * parent)
   setWindowTitle ("Band Map");
   setWindowFlags (Qt::Dialog | Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "MainWindow"}; // MainWindow group for
                                              // historical reasons
   setGeometry (settings.value ("BandMapGeom", QRect {280, 400, 142, 400}).toRect ());
@@ -24,6 +27,9 @@ BandMap::BandMap (QString const& settings_filename, QWidget * parent)
 BandMap::~BandMap ()
 {
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "MainWindow"};
   settings.setValue ("BandMapGeom", geometry ());
   delete ui;

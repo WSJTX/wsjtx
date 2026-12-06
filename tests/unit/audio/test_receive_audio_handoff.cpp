@@ -14,11 +14,13 @@
 #include <chrono>
 #include <condition_variable>
 #include <memory>
+#include <limits>
 #include <mutex>
 #include <utility>
 #include <vector>
 
 #include "Audio/AudioDevice.hpp"
+#include "Audio/AudioInputResampler.hpp"
 #include "DecDataMutex.hpp"
 #include "Detector/Detector.hpp"
 #include "commons.h"
@@ -68,6 +70,26 @@ AudioStreamDescriptor descriptor (bool rollover)
   // With a one-second period, 7168 samples advance 100.500 s to 101.097 s.
   // Detector's next write therefore takes its real period-reset path.
   result.capture_anchor_utc_ms = rollover ? 100500 : 90000;
+  return result;
+}
+
+AudioStreamDescriptor arrivalDescriptor (int rate = 12000)
+{
+  auto result = descriptor (false);
+  result.sample_rate_hz = rate;
+  result.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+  result.timing_evidence = AudioStreamDescriptor::TimingEvidence::PositionCountable;
+  result.capture_anchor_utc_ms = 0;
+  return result;
+}
+
+AudioInputBlockTiming arrivalTiming (qint64 elapsedNs, bool drained = true)
+{
+  AudioInputBlockTiming result;
+  result.sourcePositionValid = true;
+  result.arrivalUtcMs = 90000 + elapsedNs / 1000000;
+  result.arrivalMonotonicNs = 1000000000 + elapsedNs;
+  result.locallyDrained = drained;
   return result;
 }
 
@@ -283,6 +305,1366 @@ class TestReceiveAudioHandoff : public QObject
   }
 
 private Q_SLOTS:
+  void arrival_jitter_preserves_committed_prefix ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (120);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    ReceiveAudio latest;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+      latest = audio;
+    });
+    std::vector<short> samples (240, patternA);
+    auto write = [&] (qint64 completionNs, int frames, bool drained) {
+      auto timing = arrivalTiming (completionNs, drained);
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                       frames * 2, timing);
+    };
+    QCOMPARE (write (50000000, 240, true), qint64 (480));
+    QCOMPARE (received->params.kin, 600);
+    QVERIFY (std::all_of (received->d2, received->d2 + 360,
+                         [] (short value) { return value == 0; }));
+    QVERIFY (std::all_of (received->d2 + 360, received->d2 + 600,
+                         [] (short value) { return value == patternA; }));
+    auto const committed = latest;
+    auto const prefix = committed->samples;
+    QCOMPARE (write (51000000, 240, false), qint64 (480));
+    QCOMPARE (write (60000000, 240, true), qint64 (480));
+    QCOMPARE (write (65000000, 60, true), qint64 (120));
+    QCOMPARE (write (80000000, 180, true), qint64 (360));
+    QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (0));
+    QCOMPARE (detector.timingStatistics ().discardedFrames, quint64 (0));
+    QVERIFY (committed->samples == prefix);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (90000));
+    QVERIFY (consumer.estimatedTiming ());
+  }
+
+  void arrival_clock_tracks_independent_rate_data ()
+  {
+    QTest::addColumn<int> ("ppm");
+    QTest::newRow ("nominal") << 0;
+    QTest::newRow ("fast 20 ppm") << 20;
+    QTest::newRow ("slow 20 ppm") << -20;
+  }
+
+  void arrival_clock_tracks_independent_rate ()
+  {
+    QFETCH (int, ppm);
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    ReceiveAudio first;
+    ReceiveAudio latest;
+    bool ordered = true;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      if (!first) first = audio;
+      if (latest)
+        ordered = ordered && (audio->periodStartUtcMs == latest->periodStartUtcMs
+          ? audio->start == latest->end ()
+          : audio->periodStartUtcMs == latest->periodStartUtcMs + 15000
+            && latest->end () == 180000 && audio->start == 0);
+      latest = audio;
+    });
+    std::array<short, 240> samples;
+    samples.fill (patternA);
+    qint64 completionNs {0};
+    for (int i = 0; i < 360000; ++i)
+      {
+        completionNs = 20000000 + std::llround (i * 20000000.L / (1.L + ppm * 1.e-6L));
+        auto const jitterNs = i % 7 == 1 && i != 359999 ? 8000000 : 0;
+        auto timing = arrivalTiming (completionNs + jitterNs, i % 5 != 3);
+        timing.firstFrame = quint64 (i) * samples.size ();
+        auto const result = detector.writeInputBlock (
+          reinterpret_cast<char const *> (samples.data ()), samples.size () * 2, timing);
+        if (result != qint64 (samples.size () * 2)) QFAIL ("Clock-disciplined input rejected PCM");
+        samples.fill (0);
+      }
+    detector.finishInput ();
+    detector.flushBufferedFrames (180000);
+    QVERIFY (first && latest);
+    QVERIFY (ordered);
+    QVERIFY (std::all_of (first->samples.begin (), first->samples.end (),
+                         [] (short value) { return value == patternA; }));
+    auto const observedEndMs = latest->periodStartUtcMs + latest->end () / 12.L;
+    auto const expectedEndMs = 90000 + completionNs / 1000000.L;
+    auto const errorMs = observedEndMs - expectedEndMs;
+    QVERIFY2 (std::abs (errorMs) <= 3.L,
+              qPrintable (QStringLiteral ("Placement error %1 ms at %2 ppm")
+                .arg (double (errorMs), 0, 'f', 6).arg (ppm)));
+    auto const statistics = detector.timingStatistics ();
+    QCOMPARE (statistics.discontinuities, quint64 (0));
+    QCOMPARE (statistics.discardedFrames, quint64 (0));
+    QCOMPARE (statistics.countedOmittedFrames, quint64 (0));
+    if (ppm)
+      {
+        QVERIFY (statistics.clockCorrections > 0);
+        QVERIFY (std::abs (statistics.clockCorrectionPpm - ppm) < 2.);
+      }
+    else QCOMPARE (statistics.clockCorrections, quint64 (0));
+  }
+
+  void disciplined_large_gap_uses_corrected_rate ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    ReceiveAudio latest;
+    connect (&detector, &Detector::audioBlock, this,
+             [&] (ReceiveAudio audio) { latest = audio; });
+    std::array<short, 240> samples {};
+    qint64 sourceFrames = 0;
+    AudioInputBlockTiming timing;
+    auto write = [&] (quint64 omitted) {
+      sourceFrames += omitted + samples.size ();
+      timing = arrivalTiming (std::llround (sourceFrames * 1.e9L / (12000 * 1.00002L)));
+      timing.omittedFrames = omitted;
+      timing.deliveryInterrupted = omitted != 0;
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                       samples.size () * 2, timing);
+    };
+    for (int i = 0; i < 15000; ++i) QCOMPARE (write (0), qint64 (480));
+    QVERIFY (detector.timingStatistics ().clockCorrectionPpm > 19.);
+    samples.fill (patternA);
+    auto const gap = quint64 {12000} * 20000;
+    QCOMPARE (write (gap), qint64 (480));
+    detector.finishInput ();
+    detector.flushBufferedFrames (180000);
+    QVERIFY (latest);
+    QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (0));
+    QCOMPARE (detector.timingStatistics ().countedOmittedFrames, gap);
+    auto const end = latest->periodStartUtcMs + latest->end () / 12.L;
+    auto const expected = 90000 + sourceFrames * 1000.L / (12000 * 1.00002L);
+    QVERIFY2 (std::abs (end - expected) < 10,
+      qPrintable (QStringLiteral ("Corrected gap placement error %1 ms").arg (double (end - expected))));
+    QVERIFY (std::any_of (latest->samples.begin (), latest->samples.end (),
+                         [] (short value) { return value != 0; }));
+  }
+
+  void arrival_backlog_keeps_counted_positions ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+    });
+    std::array<short, 240> samples;
+    samples.fill (patternA);
+    auto write = [&] (qint64 completionNs, bool drained) {
+      auto timing = arrivalTiming (completionNs, drained);
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                       samples.size () * 2, timing);
+    };
+    for (int i = 1; i <= 200; ++i)
+      QCOMPARE (write (i * 20000000LL, true), qint64 (480));
+    samples.fill (patternB);
+    for (int i = 0; i < 50; ++i)
+      QCOMPARE (write (5020000000LL, false), qint64 (480));
+    samples.fill (patternA);
+    QCOMPARE (write (5020000000LL, true), qint64 (480));
+    QCOMPARE (received->params.kin, 60240);
+    QVERIFY (std::all_of (received->d2, received->d2 + 48000,
+                         [] (short value) { return value == patternA; }));
+    QVERIFY (std::all_of (received->d2 + 48000, received->d2 + 60000,
+                         [] (short value) { return value == patternB; }));
+    QCOMPARE (received->d2[60000], patternA);
+    auto const statistics = detector.timingStatistics ();
+    QCOMPARE (statistics.discontinuities, quint64 (0));
+    QCOMPARE (statistics.clockCorrections, quint64 (0));
+    QCOMPARE (statistics.discardedFrames, quint64 (0));
+  }
+
+  void arrival_stall_waits_for_counted_catchup_data ()
+  {
+    QTest::addColumn<int> ("stallMs");
+    QTest::addColumn<bool> ("countedLoss");
+    QTest::newRow ("300 ms") << 300 << false;
+    QTest::newRow ("800 ms") << 800 << false;
+    QTest::newRow ("2000 ms across period") << 2000 << false;
+    QTest::newRow ("800 ms with counted packet loss") << 800 << true;
+  }
+
+  void arrival_stall_waits_for_counted_catchup ()
+  {
+    QFETCH (int, stallMs);
+    QFETCH (bool, countedLoss);
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    std::vector<short> published;
+    std::vector<short> expected;
+    ReceiveAudio sealedPeriod;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+      published.insert (published.end (), audio->samples.begin (), audio->samples.end ());
+      if (audio->periodStartUtcMs == 90000 && audio->end () == 180000) sealedPeriod = audio;
+    });
+    int blocks = 0;
+    auto write = [&] (qint64 completionNs, bool drained, bool interrupted = false, int missing = 0) {
+      std::array<short, 240> samples;
+      samples.fill (short (100 + blocks % 200));
+      auto timing = arrivalTiming (completionNs, drained);
+      timing.omittedFrames = missing * samples.size ();
+      blocks += missing;
+      timing.firstFrame = quint64 (blocks++) * samples.size ();
+      expected.insert (expected.end (), timing.omittedFrames, short (0));
+      timing.deliveryInterrupted = interrupted;
+      expected.insert (expected.end (), samples.begin (), samples.end ());
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                       samples.size () * 2, timing);
+    };
+    for (int i = 1; i <= 740; ++i)
+      QCOMPARE (write (i * 20000000LL, true), qint64 (480));
+    auto const before = published.size ();
+    auto const arrivalNs = 14800000000LL + (stallMs + 20) * 1000000LL;
+    QCOMPARE (write (arrivalNs, true, stallMs >= 500), qint64 (480));
+    QCOMPARE (published.size (), before);
+    QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (0));
+    for (int i = 1; i < stallMs / 20; ++i)
+      {
+        int const missing = countedLoss && i == 2 ? 1 : 0;
+        i += missing;
+        QCOMPARE (write (arrivalNs, false, false, missing), qint64 (480));
+      }
+    QCOMPARE (published.size (), before);
+    QCOMPARE (write (arrivalNs, true), qint64 (480));
+    for (int i = 1; i <= 4; ++i)
+      QCOMPARE (write (arrivalNs + i * 20000000LL, true), qint64 (480));
+    detector.finishInput ();
+    detector.flushBufferedFrames (180000);
+    QVERIFY (published == expected);
+    QVERIFY (sealedPeriod);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (105000));
+    auto const retainedFrames = received->params.kin;
+    QVERIFY (!consumer.accept (sealedPeriod, *received));
+    QCOMPARE (received->params.kin, retainedFrames);
+    auto const stats = detector.timingStatistics ();
+    QCOMPARE (stats.discontinuities, quint64 (0));
+    QCOMPARE (stats.discardedFrames, quint64 (0));
+    QCOMPARE (stats.countedOmittedFrames, quint64 (countedLoss ? 240 : 0));
+    QCOMPARE (stats.clockCorrections, quint64 (0));
+  }
+
+  void arrival_pause_requires_current_drain_at_recovery ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    ReceiveAudio latest;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+      latest = audio;
+    });
+    std::array<short, 240> samples;
+    samples.fill (patternA);
+    auto write = [&] (qint64 completionNs, bool drained) {
+      auto timing = arrivalTiming (completionNs, drained);
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                       samples.size () * 2, timing);
+    };
+    QCOMPARE (write (20000000, true), qint64 (480));
+    auto const beforePause = latest;
+    samples.fill (patternB);
+    for (int i = 0; i < 150; ++i)
+      {
+        QCOMPARE (write (1040000000LL + i * 20000000LL, true), qint64 (480));
+        QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (0));
+        QVERIFY (latest == beforePause);
+      }
+    QCOMPARE (write (4040000000LL, true), qint64 (480));
+    QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (1));
+    QCOMPARE (received->params.kin, 180000);
+    QVERIFY (std::all_of (received->d2, received->d2 + 240,
+                         [] (short value) { return value == patternA; }));
+    QVERIFY (std::all_of (received->d2 + 240, received->d2 + 180000,
+                         [] (short value) { return value == 0; }));
+    auto const sealed = latest;
+    auto const sealedEpoch = consumer.epoch ();
+    QCOMPARE (write (5000000000LL, true), qint64 (480));
+    QCOMPARE (write (15010000000LL, true), qint64 (480));
+    QCOMPARE (consumer.epoch (), sealedEpoch);
+    QCOMPARE (write (15020000000LL, false), qint64 (480));
+    QCOMPARE (consumer.epoch (), sealedEpoch);
+    samples.fill (patternB);
+    QCOMPARE (write (15040000000LL, true), qint64 (480));
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (105000));
+    QCOMPARE (received->params.kin, 480);
+    QCOMPARE (received->d2[0], short (0));
+    QCOMPARE (received->d2[240], patternB);
+    QCOMPARE (detector.timingStatistics ().estimatedRecoveries, quint64 (1));
+    QVERIFY (!consumer.accept (sealed, *received));
+  }
+
+  void arrival_catchup_discards_uncertain_pending_audio_data ()
+  {
+    QTest::addColumn<int> ("cause");
+    QTest::newRow ("unknown gap") << 0;
+    QTest::newRow ("buffer bound") << 1;
+    QTest::newRow ("context replacement") << 2;
+    QTest::newRow ("replay blocks publication") << 3;
+    QTest::newRow ("packet metadata bound") << 4;
+  }
+
+  void arrival_catchup_discards_uncertain_pending_audio ()
+  {
+    QFETCH (int, cause);
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+    });
+    std::array<short, 240> samples;
+    samples.fill (patternA);
+    auto timing = arrivalTiming (20000000);
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()), 480, timing), qint64 (480));
+    samples.fill (patternB);
+    timing = arrivalTiming (10000000000LL);
+    auto const heldBlocks = cause == 1 ? 150 : 1;
+    for (int i = 0; i < heldBlocks; ++i)
+      {
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()), 480, timing), qint64 (480));
+        QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (0));
+      }
+    if (cause == 4)
+      {
+        timing.locallyDrained = false;
+        for (int i = 0; i < 1024; ++i)
+          QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()), 2, timing), qint64 (2));
+      }
+    else if (cause >= 2)
+      {
+        set_dec_data_input_blocked (cause == 3);
+        detector.setReceiveContext (42);
+        set_dec_data_input_blocked (false);
+      }
+    else
+      {
+        timing.unplaceable = cause == 0;
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()), 480, timing), qint64 (480));
+      }
+    QCOMPARE (received->params.kin, cause == 3 ? 240 : 180000);
+    QVERIFY (std::all_of (received->d2, received->d2 + 240,
+                         [] (short sample) { return sample == patternA; }));
+    QVERIFY (std::all_of (received->d2 + 240, received->d2 + 180000,
+                         [] (short sample) { return sample == 0; }));
+    QCOMPARE (detector.timingStatistics ().discardedFrames,
+              cause == 4 ? quint64 (240 + 1024) : quint64 ((heldBlocks + (cause >= 2 ? 0 : 1)) * 240));
+    QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (cause == 2 || cause == 3 ? 0 : 1));
+    QCOMPARE (detector.timingStatistics ().catchupAttempts, quint64 (1));
+    QCOMPARE (detector.timingStatistics ().catchupRejected, quint64 (1));
+    QCOMPARE (detector.timingStatistics ().catchupRecoveries, quint64 (0));
+    if (cause == 2 || cause == 3)
+      {
+        timing = arrivalTiming (15020000000LL);
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()), 480, timing), qint64 (480));
+        detector.finishInput ();
+        detector.flushBufferedFrames (180000);
+        QCOMPARE (consumer.periodStartUtcMs (), qint64 (105000));
+        QCOMPARE (received->params.kin, 240);
+        QVERIFY (std::all_of (received->d2, received->d2 + 240,
+                             [] (short sample) { return sample == patternB; }));
+      }
+  }
+
+  void arrival_catchup_context_cancellation_does_not_compress_time ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+    });
+    auto write = [&] (int sourceBlock, int ms, bool drained, short marker) {
+      std::array<short, 240> samples;
+      samples.fill (marker);
+      auto timing = arrivalTiming (qint64 (ms) * 1000000, drained);
+      timing.firstFrame = sourceBlock * samples.size ();
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()), 480, timing);
+    };
+    QCOMPARE (write (0, 20, true, patternA), qint64 (480));
+    QCOMPARE (write (1, 340, true, patternB), qint64 (480));
+    detector.setReceiveContext (42);
+    QCOMPARE (write (2, 340, false, 3333), qint64 (480));
+    QCOMPARE (received->params.kin, 180000);
+    QVERIFY (std::all_of (received->d2, received->d2 + 240,
+                         [] (short value) { return value == patternA; }));
+    QVERIFY (std::all_of (received->d2 + 240, received->d2 + 180000,
+                         [] (short value) { return value == 0; }));
+    QCOMPARE (detector.timingStatistics ().discardedFrames, quint64 (480));
+    QCOMPARE (detector.timingStatistics ().catchupRejected, quint64 (1));
+    QCOMPARE (write (3, 15020, true, 4444), qint64 (480));
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (105000));
+    QCOMPARE (received->params.kin, 240);
+    QCOMPARE (write (4, 15340, true, 5004), qint64 (480));
+    QCOMPARE (received->params.kin, 240);
+    for (int i = 5; i < 19; ++i)
+      QCOMPARE (write (i, 15340, false, short (5000 + i)), qint64 (480));
+    QCOMPARE (received->params.kin, 240);
+    QCOMPARE (write (19, 15340, true, 5019), qint64 (480));
+    detector.finishInput ();
+    detector.flushBufferedFrames (180000);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (105000));
+    QCOMPARE (received->params.kin, 17 * 240);
+    QVERIFY (std::all_of (received->d2, received->d2 + 240,
+                         [] (short value) { return value == 4444; }));
+    for (int i = 240; i < 17 * 240; ++i)
+      QCOMPARE (received->d2[i], short (5003 + i / 240));
+    auto const stats = detector.timingStatistics ();
+    QCOMPARE (stats.catchupAttempts, quint64 (2));
+    QCOMPARE (stats.catchupRejected, quint64 (1));
+    QCOMPARE (stats.catchupRecoveries, quint64 (1));
+    QCOMPARE (stats.discardedFrames, quint64 (480));
+    QCOMPARE (stats.countedOmittedFrames, quint64 (0));
+    QCOMPARE (stats.clockCorrections, quint64 (0));
+  }
+
+  void arrival_catchup_repeated_stall_preserves_accepted_prefix ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+    });
+    int sourceBlock = 0;
+    auto write = [&] (int ms, bool drained, bool interrupted = false) {
+      std::array<short, 240> samples;
+      samples.fill (100 + sourceBlock);
+      auto timing = arrivalTiming (qint64 (ms) * 1000000, drained);
+      timing.firstFrame = sourceBlock++ * samples.size ();
+      timing.deliveryInterrupted = interrupted;
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()), 480, timing);
+    };
+    QCOMPARE (write (20, true), qint64 (480));
+    QCOMPARE (write (340, true), qint64 (480));
+    for (int i = 2; i < 16; ++i) QCOMPARE (write (340, false), qint64 (480));
+    QCOMPARE (received->params.kin, 240);
+    QCOMPARE (write (340, true), qint64 (480));
+    QCOMPARE (detector.timingStatistics ().catchupRecoveries, quint64 (1));
+    QCOMPARE (received->params.kin, 17 * 240);
+    QCOMPARE (write (800, true), qint64 (480));
+    QCOMPARE (write (2300, true, true), qint64 (480));
+    QCOMPARE (received->params.kin, 17 * 240);
+    QCOMPARE (write (3800, true, true), qint64 (480));
+    QCOMPARE (received->params.kin, 180000);
+    for (int i = 0; i < 17 * 240; ++i) QCOMPARE (received->d2[i], short (100 + i / 240));
+    QVERIFY (std::all_of (received->d2 + 17 * 240, received->d2 + 180000,
+                         [] (short value) { return value == 0; }));
+    auto const stats = detector.timingStatistics ();
+    QCOMPARE (stats.catchupAttempts, quint64 (2));
+    QCOMPARE (stats.catchupRecoveries, quint64 (1));
+    QCOMPARE (stats.catchupRejected, quint64 (1));
+    QCOMPARE (stats.catchupDurationNs, qint64 (3000000000));
+    QCOMPARE (stats.catchupLastReason, QStringLiteral ("timing unresolved within observation budget"));
+    QCOMPARE (stats.discardedFrames, quint64 (3 * 240));
+    QCOMPARE (stats.clockCorrections, quint64 (0));
+    detector.finishInput ();
+    QCOMPARE (detector.timingStatistics ().catchupRejected, quint64 (1));
+  }
+
+  void arrival_continuous_catchup_preserves_segment ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    detector.setReceivePolicy (ReceivePolicy::ContinuousJtty);
+    detector.setReceiveContext (7);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    JttyReceiveMailboxPtr mailbox;
+    connect (&detector, &Detector::continuousAudioAvailable, this,
+             [&] (JttyReceiveMailboxPtr source) { mailbox = source; });
+    for (int i = 0; i < 40; ++i)
+      {
+        std::array<short, 240> samples;
+        samples.fill (100 + i);
+        bool const held = i >= 1 && i < 39;
+        auto timing = arrivalTiming (held ? 800000000 : (i + 1) * 20000000LL,
+                                     !held || i == 1);
+        timing.deliveryInterrupted = i == 1;
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()), 480, timing), qint64 (480));
+      }
+    detector.finishInput ();
+    QVERIFY (mailbox);
+    JttyReceiveEvent event;
+    std::vector<short> captured;
+    int begins = 0;
+    int ends = 0;
+    while (mailbox->take (event))
+      {
+        QCOMPARE (event.context, quint64 (7));
+        QVERIFY (event.kind != JttyReceiveEvent::Kind::Gap);
+        if (event.kind == JttyReceiveEvent::Kind::Begin) ++begins;
+        if (event.kind == JttyReceiveEvent::Kind::End) ++ends;
+        if (event.kind == JttyReceiveEvent::Kind::Samples)
+          {
+            QCOMPARE (event.firstSample, qint64 (captured.size ()));
+            captured.insert (captured.end (), event.samples.begin (), event.samples.end ());
+          }
+      }
+    QCOMPARE (begins, 1);
+    QCOMPARE (ends, 1);
+    QCOMPARE (captured.size (), size_t (40 * 240));
+    for (size_t i = 0; i < captured.size (); ++i) QCOMPARE (captured[i], short (100 + i / 240));
+    QCOMPARE (detector.timingStatistics ().catchupAttempts, quint64 (1));
+    QCOMPARE (detector.timingStatistics ().catchupRecoveries, quint64 (1));
+    QCOMPARE (detector.timingStatistics ().catchupRejected, quint64 (0));
+  }
+
+  void arrival_holdover_expires_without_drainage ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    std::array<short, 240> samples {};
+    for (int i = 0; i <= 6001; ++i)
+      {
+        auto timing = arrivalTiming ((i + 1) * 20000000LL, i == 0);
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                            samples.size () * 2, timing), qint64 (480));
+        if (i == 6000)
+          QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (0));
+      }
+    QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (1));
+    QCOMPARE (detector.timingStatistics ().clockCorrections, quint64 (0));
+    QCOMPARE (detector.timingStatistics ().discardedFrames, quint64 (240));
+  }
+
+  void arrival_counted_gap_accounts_for_read_timeout ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    ReceiveAudio latest;
+    bool retainedPrefix = false;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+      latest = audio;
+      if (audio->periodStartUtcMs == 90000 && audio->end () == 180000)
+        retainedPrefix = std::all_of (received->d2, received->d2 + 240,
+          [] (short sample) { return sample == patternA; })
+          && std::all_of (received->d2 + 240, received->d2 + 180000,
+            [] (short sample) { return sample == 0; });
+    });
+    std::array<short, 240> samples;
+    samples.fill (patternA);
+    auto timing = arrivalTiming (20000000);
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        samples.size () * 2, timing), qint64 (480));
+    auto const prefix = latest;
+    auto const prefixSamples = prefix->samples;
+    samples.fill (patternB);
+    timing = arrivalTiming (300040000000LL);
+    timing.omittedFrames = 300 * 12000;
+    timing.firstFrame = 240 + timing.omittedFrames;
+    timing.deliveryInterrupted = true;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        samples.size () * 2, timing), qint64 (480));
+    QVERIFY (retainedPrefix);
+    QVERIFY (prefix->samples == prefixSamples);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (390000));
+    QCOMPARE (received->params.kin, 480);
+    QVERIFY (std::all_of (received->d2, received->d2 + 240,
+                         [] (short sample) { return sample == 0; }));
+    QVERIFY (std::all_of (received->d2 + 240, received->d2 + 480,
+                         [] (short sample) { return sample == patternB; }));
+    timing = arrivalTiming (300060000000LL);
+    timing.firstFrame = 300 * 12000 + 480;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        samples.size () * 2, timing), qint64 (480));
+    QCOMPARE (received->params.kin, 720);
+    auto const statistics = detector.timingStatistics ();
+    QCOMPARE (statistics.discontinuities, quint64 (0));
+    QCOMPARE (statistics.discardedFrames, quint64 (0));
+    QCOMPARE (statistics.countedOmittedFrames, quint64 (300 * 12000));
+    QCOMPARE (statistics.skippedPeriods, quint64 (19));
+    QCOMPARE (statistics.clockCorrections, quint64 (0));
+  }
+
+  void clock_resampler_preserves_packetization_and_gaps ()
+  {
+    std::vector<short> input (12000);
+    for (std::size_t i = 0; i < input.size (); ++i)
+      input[i] = short (std::lround (12000 * std::sin (2 * std::acos (-1.) * 1500 * i / 12000)));
+    for (double step : {0.99998, 1., 1.00002})
+      {
+        AudioInputResampler whole;
+        AudioInputResampler packets;
+        auto expected = whole.process (input.data (), input.size (), step);
+        std::vector<short> actual;
+        for (std::size_t offset = 0; offset < input.size ();)
+          {
+            auto const count = std::min<std::size_t> (input.size () - offset, 1 + offset % 241);
+            auto block = packets.process (input.data () + offset, count, step);
+            actual.insert (actual.end (), block.begin (), block.end ());
+            offset += count;
+          }
+        QVERIFY (actual == expected);
+        QVERIFY (whole.valid () && packets.valid ());
+        for (std::size_t i = 32; i < expected.size (); ++i)
+          {
+            auto const tone = 12000 * std::sin (2 * std::acos (-1.) * 1500 * i * step / 12000);
+            QVERIFY (std::abs (expected[i] - tone) < 4.);
+          }
+        std::vector<short> zero (20000);
+        auto explicitSilence = whole.process (zero.data (), zero.size (), step);
+        auto gap = packets.advanceGap (zero.size (), step);
+        QVERIFY (gap.valid);
+        std::vector<short> skipped = gap.prefix;
+        skipped.resize (skipped.size () + gap.omittedFrames, 0);
+        QVERIFY (skipped == explicitSilence);
+        auto expectedSuffix = whole.process (input.data (), input.size (), step);
+        auto actualSuffix = packets.process (input.data (), input.size (), step);
+        QVERIFY (actualSuffix == expectedSuffix);
+      }
+  }
+
+  void arrival_finish_flushes_only_captured_tail ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    ReceiveAudio latest;
+    int notifications = 0;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      latest = audio;
+      ++notifications;
+    });
+    std::array<short, 240> samples;
+    samples.fill (patternA);
+    for (int i = 0; i < 120; ++i)
+      {
+        auto const completion = i == 0 ? 50000000LL : i == 1 ? 51000000LL : (i + 1) * 20000000LL;
+        auto timing = arrivalTiming (completion, i != 1);
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                            samples.size () * 2, timing), qint64 (480));
+      }
+    QVERIFY (detector.timingStatistics ().clockCorrections > 0);
+    detector.finishInput ();
+    detector.flushBufferedFrames (180000);
+    QVERIFY (latest);
+    auto const end = latest->end ();
+    auto const finished = latest;
+    auto const snapshot = finished->samples;
+    auto const afterFinish = notifications;
+    detector.finishInput ();
+    detector.flushBufferedFrames (180000);
+    QCOMPARE (notifications, afterFinish);
+    QCOMPARE (latest->end (), end);
+    QVERIFY (finished->samples == snapshot);
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto timing = arrivalTiming (15020000000LL);
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        samples.size () * 2, timing), qint64 (480));
+    QCOMPARE (latest->periodStartUtcMs, qint64 (105000));
+    QCOMPARE (latest->start, 0);
+    QCOMPARE (latest->end (), 240);
+    QVERIFY (latest->epoch > finished->epoch);
+    QVERIFY (finished->samples == snapshot);
+  }
+
+  void disciplined_continuous_segment_boundaries_data ()
+  {
+    QTest::addColumn<int> ("omittedFrames");
+    QTest::newRow ("context change") << 0;
+    QTest::newRow ("one omitted sample") << 1;
+    QTest::newRow ("ten omitted samples") << 10;
+  }
+
+  void disciplined_continuous_segment_boundaries ()
+  {
+    QFETCH (int, omittedFrames);
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (240);
+    detector.setReceivePolicy (ReceivePolicy::ContinuousJtty);
+    detector.setReceiveContext (7);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    JttyReceiveMailboxPtr mailbox;
+    connect (&detector, &Detector::continuousAudioAvailable, this,
+             [&] (JttyReceiveMailboxPtr source) { mailbox = source; });
+    std::array<short, 240> samples;
+    samples.fill (patternA);
+    for (int i = 0; i < 120; ++i)
+      {
+        auto const completion = i == 0 ? 50000000LL : i == 1 ? 51000000LL : (i + 1) * 20000000LL;
+        auto timing = arrivalTiming (completion, i != 1);
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                            samples.size () * 2, timing), qint64 (480));
+      }
+    QVERIFY (detector.timingStatistics ().clockCorrectionPpm > 100.);
+    if (!omittedFrames) detector.setReceiveContext (8);
+    samples.fill (0);
+    auto timing = arrivalTiming (2420000000LL + std::llround (omittedFrames * 1.e9 / 12000));
+    timing.omittedFrames = omittedFrames;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        samples.size () * 2, timing), qint64 (480));
+    detector.finishInput ();
+    QVERIFY (mailbox);
+    std::array<std::vector<short>, 2> captured;
+    std::array<qint64, 2> anchors {};
+    std::array<quint64, 2> sessions {};
+    int begins = 0;
+    int ends = 0;
+    JttyReceiveEvent event;
+    while (mailbox->take (event))
+      {
+        QVERIFY (event.kind != JttyReceiveEvent::Kind::Gap);
+        if (event.kind == JttyReceiveEvent::Kind::Begin)
+          {
+            QVERIFY (begins < 2);
+            anchors[begins] = event.anchorUtcMs;
+            sessions[begins] = event.session;
+            ++begins;
+          }
+        QVERIFY (begins > 0);
+        auto const index = begins - 1;
+        QCOMPARE (event.session, sessions[index]);
+        QCOMPARE (event.context, quint64 (index == 0 || omittedFrames ? 7 : 8));
+        if (event.kind == JttyReceiveEvent::Kind::Samples)
+          {
+            QCOMPARE (event.firstSample, qint64 (captured[index].size ()));
+            captured[index].insert (captured[index].end (), event.samples.begin (), event.samples.end ());
+          }
+        if (event.kind == JttyReceiveEvent::Kind::End)
+          {
+            QCOMPARE (event.firstSample, qint64 (captured[index].size ()));
+            QCOMPARE (event.reason, index == 1 ? JttyReceiveReason::MonitorStopped
+              : omittedFrames ? JttyReceiveReason::Overrun : JttyReceiveReason::SourceChanged);
+            ++ends;
+          }
+      }
+    QCOMPARE (begins, 2);
+    QCOMPARE (ends, 2);
+    QVERIFY (sessions[0] != sessions[1]);
+    QCOMPARE (anchors[0], qint64 (90030));
+    // The correction removes only a few samples; all pending filter support belongs to this segment.
+    QVERIFY (captured[0].size () >= 28790 && captured[0].size () <= 28800);
+    QVERIFY (captured[0].back () != 0);
+    QVERIFY (captured[1].size () >= 239 && captured[1].size () <= 240);
+    QVERIFY (std::all_of (captured[1].begin (), captured[1].end (),
+                         [] (short sample) { return sample == 0; }));
+    auto const previousEndMs = anchors[0] + qint64 (captured[0].size ()) / 12;
+    QVERIFY (anchors[1] >= previousEndMs && anchors[1] <= previousEndMs + 2);
+    QCOMPARE (detector.timingStatistics ().countedOmittedFrames, quint64 (omittedFrames));
+    QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (0));
+  }
+
+  void positioned_fractional_period_crosses_midnight ()
+  {
+    Detector detector {12000, 7.5, 1};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    detector.setStreamDescriptor (input);
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+    });
+    std::vector<short> samples (64, patternA);
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 86399990;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        128, timing), qint64 (128));
+    detector.flushBufferedFrames (89944);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (86392500));
+    QCOMPARE (received->d2[89880], patternA);
+    timing.omittedFrames = 180056;
+    timing.arrivalUtcMs = 86415000;
+    std::fill (samples.begin (), samples.end (), patternB);
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        128, timing), qint64 (128));
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (86415000));
+    QCOMPARE (received->params.kin, 64);
+    QCOMPARE (received->d2[0], patternB);
+    QCOMPARE (detector.timingStatistics ().skippedPeriods, quint64 (2));
+  }
+
+  void positioned_downsampling_keeps_boundary_history ()
+  {
+    Detector detector {48000, 1.0, 4};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.sample_rate_hz = 48000;
+    detector.setStreamDescriptor (input);
+    std::vector<short> inputSamples (48256);
+    for (std::size_t i = 0; i < inputSamples.size (); ++i)
+      inputSamples[i] = short (int ((i * 33) % 30000) - 15000);
+    std::vector<short> expected (12064);
+    std::array<float, 49> filter {};
+    qint32 inputCount = inputSamples.size ();
+    qint32 outputCount = expected.size ();
+    fil4_state_ (inputSamples.data (), &inputCount, expected.data (), &outputCount,
+                  filter.data ());
+    std::vector<short> observed;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      observed.insert (observed.end (), audio->samples.begin (), audio->samples.end ());
+    });
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (inputSamples.data ()),
+                                        inputSamples.size () * 2, {}), qint64 (96512));
+    QCOMPARE (observed.size (), expected.size ());
+    QVERIFY (observed == expected);
+  }
+
+  void positioned_continuous_gaps_data ()
+  {
+    QTest::addColumn<int> ("rate");
+    QTest::newRow ("native") << 12000;
+    QTest::newRow ("downsampled") << 48000;
+  }
+
+  void positioned_continuous_context_keeps_sample_time_data ()
+  {
+    positioned_continuous_gaps_data ();
+  }
+
+  void positioned_continuous_context_keeps_sample_time ()
+  {
+    QFETCH (int, rate);
+    auto const factor = rate / 12000;
+    Detector detector {unsigned (rate), 15.0, unsigned (factor)};
+    detector.setBlockSize (64);
+    detector.setReceivePolicy (ReceivePolicy::ContinuousJtty);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.sample_rate_hz = rate;
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    detector.setStreamDescriptor (input);
+    JttyReceiveMailboxPtr mailbox;
+    connect (&detector, &Detector::continuousAudioAvailable, this,
+             [&] (JttyReceiveMailboxPtr source) { mailbox = source; });
+    AudioInputBlockTiming timing;
+    auto write = [&] (int frames, qint64 arrival) {
+      std::vector<short> samples (frames * factor, patternA);
+      timing.arrivalUtcMs = arrival;
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                       samples.size () * 2, timing);
+    };
+    QCOMPARE (write (130, 90000), qint64 (260 * factor));
+    detector.setReceiveContext (7);
+    QCOMPARE (write (64, 90011), qint64 (128 * factor));
+    detector.setBlockSize (32);
+    QCOMPARE (write (32, 90017), qint64 (64 * factor));
+    QVERIFY (mailbox);
+    JttyReceiveEvent event;
+    std::vector<qint64> anchors;
+    while (mailbox->take (event))
+      if (event.kind == JttyReceiveEvent::Kind::Begin) anchors.push_back (event.anchorUtcMs);
+    QVERIFY (anchors == (std::vector<qint64> {90000, 90010, 90016}));
+  }
+
+  void positioned_continuous_gaps ()
+  {
+    QFETCH (int, rate);
+    auto const factor = rate / 12000;
+    Detector detector {unsigned (rate), 15.0, unsigned (factor)};
+    detector.setBlockSize (64);
+    detector.setReceivePolicy (ReceivePolicy::ContinuousJtty);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.sample_rate_hz = rate;
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    detector.setStreamDescriptor (input);
+    JttyReceiveMailboxPtr mailbox;
+    connect (&detector, &Detector::continuousAudioAvailable, this,
+             [&] (JttyReceiveMailboxPtr source) { mailbox = source; });
+    std::vector<short> samples (130 * factor, patternA);
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 90000;
+    auto write = [&] {
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                       samples.size () * 2, timing);
+    };
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    timing.omittedFrames = quint64 (rate) * 1000000;
+    timing.arrivalUtcMs = 1000090010;
+    samples.assign (64 * factor, patternB);
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    QVERIFY (mailbox);
+    JttyReceiveEvent event;
+    quint64 originalSession = 0;
+    quint64 afterGapSession = 0;
+    bool retainedPartial = false;
+    int begins = 0;
+    while (mailbox->take (event))
+      {
+        if (event.kind == JttyReceiveEvent::Kind::Begin)
+          {
+            ++begins;
+            if (!originalSession) originalSession = event.session;
+            else
+              {
+                afterGapSession = event.session;
+                QCOMPARE (event.anchorUtcMs, qint64 (1000090010));
+              }
+          }
+        if (event.kind == JttyReceiveEvent::Kind::End)
+          {
+            QCOMPARE (event.reason, JttyReceiveReason::Overrun);
+            QCOMPARE (event.firstSample, qint64 (130));
+            retainedPartial = true;
+          }
+      }
+    QCOMPARE (begins, 2);
+    QVERIFY (retainedPartial);
+    QVERIFY (afterGapSession != originalSession);
+    timing.omittedFrames = 0;
+    timing.unplaceable = true;
+    timing.arrivalUtcMs += 1000;
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::End);
+    QCOMPARE (event.reason, JttyReceiveReason::InputError);
+    timing.unplaceable = false;
+    timing.arrivalUtcMs += 1000;
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    QVERIFY (!mailbox->take (event));
+    timing.locallyDrained = true;
+    ++timing.arrivalUtcMs;
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::Begin);
+    QCOMPARE (event.anchorUtcMs, timing.arrivalUtcMs);
+    QVERIFY (event.session != afterGapSession);
+    auto const stats = detector.timingStatistics ();
+    QCOMPARE (stats.countedOmittedFrames, quint64 (rate) * 1000000);
+    QCOMPARE (stats.discardedFrames, quint64 (128 * factor));
+    QCOMPARE (stats.estimatedRecoveries, quint64 (1));
+  }
+
+  void unknown_gap_retains_prefix_and_recovers_at_boundary_data ()
+  {
+    QTest::addColumn<int> ("rate");
+    QTest::newRow ("native") << 12000;
+    QTest::newRow ("downsampled") << 48000;
+  }
+
+  void unknown_gap_retains_prefix_and_recovers_at_boundary ()
+  {
+    QFETCH (int, rate);
+    auto const factor = rate / 12000;
+    Detector detector {unsigned (rate), 15.0, unsigned (factor)};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.sample_rate_hz = rate;
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    input.timing_evidence = AudioStreamDescriptor::TimingEvidence::PositionCountable;
+    detector.setStreamDescriptor (input);
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    ReceiveAudio latest;
+    QSignalSpy status {&detector, &Detector::receiveTimingStatus};
+    QSignalSpy statistics {&detector, &Detector::receiveTimingStatistics};
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+      latest = audio;
+    });
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 90000;
+    std::vector<short> samples (130 * factor, patternA);
+    auto write = [&] {
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                       samples.size () * 2, timing);
+    };
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    std::vector<short> prefix (received->d2, received->d2 + 128);
+    samples.assign (64 * factor, patternB);
+    timing.arrivalUtcMs = 94000;
+    timing.unplaceable = true;
+    timing.locallyDrained = true;
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    QCOMPARE (received->params.kin, 180000);
+    QVERIFY (std::equal (prefix.begin (), prefix.end (), received->d2));
+    QVERIFY (std::all_of (received->d2 + 130, received->d2 + 180000,
+                          [] (short x) { return x == 0; }));
+    auto const sealed = latest;
+    auto const epoch = consumer.epoch ();
+    timing.unplaceable = false;
+    timing.locallyDrained = false;
+    for (auto arrival : {105000, 120000})
+      {
+        timing.arrivalUtcMs = arrival;
+        QCOMPARE (write (), qint64 (samples.size () * 2));
+        QCOMPARE (consumer.epoch (), epoch);
+      }
+    timing.locallyDrained = true;
+    timing.arrivalUtcMs = 121000;
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    timing.locallyDrained = false;
+    timing.arrivalUtcMs = 134999;
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    QCOMPARE (consumer.epoch (), epoch);
+    timing.arrivalUtcMs = 135000;
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    QCOMPARE (consumer.epoch (), epoch);
+    timing.locallyDrained = true;
+    QCOMPARE (write (), qint64 (samples.size () * 2));
+    QVERIFY (consumer.epoch () > epoch);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (135000));
+    QVERIFY (consumer.estimatedTiming ());
+    QCOMPARE (received->params.kin, 64);
+    QVERIFY (!consumer.accept (sealed, *received));
+    auto const stats = detector.timingStatistics ();
+    QCOMPARE (stats.discontinuities, quint64 (1));
+    QCOMPARE (stats.discardedFrames, quint64 (6 * 64 * factor));
+    QCOMPARE (stats.estimatedRecoveries, quint64 (1));
+    QCOMPARE (status.size (), 2);
+    QVERIFY (status.last ().at (0).toString ().contains ("estimated"));
+    QCOMPARE (statistics.last ().at (0).value<AudioInputTimingStatistics> ().estimatedRecoveries,
+              quint64 (1));
+  }
+
+  void recovery_requires_new_drainage_after_more_loss ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    detector.setStreamDescriptor (input);
+    ReceiveAudio latest;
+    connect (&detector, &Detector::audioBlock, this,
+             [&] (ReceiveAudio audio) { latest = audio; });
+    std::vector<short> samples (64, patternA);
+    AudioInputBlockTiming timing;
+    auto write = [&] (qint64 arrival, bool unknown, bool drained, quint64 omitted = 0) {
+      timing.arrivalUtcMs = arrival;
+      timing.unplaceable = unknown;
+      timing.locallyDrained = drained;
+      timing.omittedFrames = omitted;
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                       128, timing);
+    };
+    QCOMPARE (write (90000, false, false), qint64 (128));
+    QCOMPARE (write (94000, true, false), qint64 (128));
+    auto const epoch = latest->epoch;
+    QCOMPARE (write (95000, false, true), qint64 (128));
+    QCOMPARE (write (104000, false, true, 7), qint64 (128));
+    QCOMPARE (write (105000, false, false), qint64 (128));
+    QCOMPARE (latest->epoch, epoch);
+    QCOMPARE (write (106000, false, true), qint64 (128));
+    QCOMPARE (write (110000, true, true), qint64 (128));
+    QCOMPARE (write (120000, false, false), qint64 (128));
+    QCOMPARE (latest->epoch, epoch);
+    QCOMPARE (write (121000, false, true), qint64 (128));
+    QCOMPARE (write (135000, false, true), qint64 (128));
+    QVERIFY (latest->epoch > epoch);
+    QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (2));
+    QCOMPARE (detector.timingStatistics ().estimatedRecoveries, quint64 (1));
+  }
+
+  void recovery_waits_for_an_available_boundary ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    detector.setStreamDescriptor (input);
+    ReceiveAudio latest;
+    connect (&detector, &Detector::audioBlock, this,
+             [&] (ReceiveAudio audio) { latest = audio; });
+    std::vector<short> samples (64, patternA);
+    AudioInputBlockTiming timing;
+    auto write = [&] (qint64 arrival, bool unknown = false, bool drained = false) {
+      timing.arrivalUtcMs = arrival;
+      timing.unplaceable = unknown;
+      timing.locallyDrained = drained;
+      return detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                       128, timing);
+    };
+    QCOMPARE (write (90000), qint64 (128));
+    QCOMPARE (write (94000, true), qint64 (128));
+    auto const epoch = latest->epoch;
+    QCOMPARE (write (95000, false, true), qint64 (128));
+    QCOMPARE (write (112000), qint64 (128));
+    QCOMPARE (latest->epoch, epoch);
+    set_dec_data_input_blocked (true);
+    auto const ignored = write (113000, true, true);
+    set_dec_data_input_blocked (false);
+    QCOMPARE (ignored, qint64 (128));
+    QCOMPARE (write (120000), qint64 (128));
+    QCOMPARE (latest->epoch, epoch);
+    QCOMPARE (write (121000, false, true), qint64 (128));
+    QCOMPARE (write (142000), qint64 (128));
+    QCOMPARE (latest->epoch, epoch);
+    QCOMPARE (write (150000, false, true), qint64 (128));
+    QVERIFY (latest->epoch > epoch);
+    QCOMPARE (latest->periodStartUtcMs, qint64 (150000));
+  }
+
+  void unreasonable_count_seals_prefix_data ()
+  {
+    QTest::addColumn<quint64> ("gap");
+    QTest::newRow ("future mapping") << quint64 (12000ULL * 1000000);
+    QTest::newRow ("unrepresentable mapping") << std::numeric_limits<quint64>::max ();
+  }
+
+  void unreasonable_count_seals_prefix ()
+  {
+    QFETCH (quint64, gap);
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    detector.setStreamDescriptor (input);
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+    });
+    std::vector<short> samples (64, patternA);
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 90000;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        128, timing), qint64 (128));
+    timing.omittedFrames = gap;
+    timing.arrivalUtcMs = 90010;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        128, timing), qint64 (128));
+    QCOMPARE (received->params.kin, 180000);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (90000));
+    QCOMPARE (received->d2[63], patternA);
+    QVERIFY (std::all_of (received->d2 + 64, received->d2 + 180000,
+                          [] (short x) { return x == 0; }));
+    QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (1));
+  }
+
+  void positioned_counted_gaps ()
+  {
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    input.timing_evidence = AudioStreamDescriptor::TimingEvidence::PositionCountable;
+    detector.setStreamDescriptor (input);
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    ReceiveAudio prefix;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+      if (!prefix) prefix = audio;
+    });
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 90000;
+    std::vector<short> samples (128, patternA);
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        samples.size () * 2, timing), qint64 (256));
+    timing.omittedFrames = 48000;
+    timing.arrivalUtcMs = 94010;
+    std::fill (samples.begin (), samples.end (), patternB);
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        samples.size () * 2, timing), qint64 (256));
+    QCOMPARE (received->params.kin, 48256);
+    QVERIFY (std::all_of (received->d2, received->d2 + 128,
+                          [] (short x) { return x == patternA; }));
+    QVERIFY (std::all_of (received->d2 + 128, received->d2 + 48128,
+                          [] (short x) { return x == 0; }));
+    QVERIFY (std::all_of (received->d2 + 48128, received->d2 + 48256,
+                          [] (short x) { return x == patternB; }));
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (90000));
+    QVERIFY (consumer.estimatedTiming ());
+    QCOMPARE (prefix->samples.front (), patternA);
+
+    auto inconsistent = std::make_shared<ReceiveAudioBlock> (*prefix);
+    inconsistent->periodStartUtcMs += 15000;
+    QVERIFY (!consumer.accept (inconsistent, *received));
+    consumer.invalidate ();
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (0));
+    QVERIFY (!consumer.accept (prefix, *received));
+  }
+
+  void positioned_period_boundaries_data ()
+  {
+    QTest::addColumn<quint64> ("gap");
+    QTest::addColumn<int> ("suffixOffset");
+    QTest::addColumn<qint64> ("periodStart");
+    QTest::newRow ("exact boundary") << quint64 (11936) << 0 << qint64 (101000);
+    QTest::newRow ("multiple exact boundaries") << quint64 (35936) << 0 << qint64 (103000);
+    QTest::newRow ("multiple boundary remainder") << quint64 (36000) << 64 << qint64 (103000);
+    QTest::newRow ("large bounded work") << quint64 (12000ULL * 1000000 - 64)
+      << 0 << qint64 (1000100000);
+  }
+
+  void positioned_period_boundaries ()
+  {
+    QFETCH (quint64, gap);
+    QFETCH (int, suffixOffset);
+    QFETCH (qint64, periodStart);
+    Detector detector {12000, 1.0, 1};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    detector.setStreamDescriptor (input);
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    ReceiveAudio old;
+    int blocks = 0;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      ++blocks;
+      QVERIFY (consumer.accept (audio, *received));
+      if (!old) old = audio;
+    });
+    std::vector<short> samples (64, patternA);
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 100000;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        128, timing), qint64 (128));
+    timing.omittedFrames = gap;
+    timing.arrivalUtcMs = periodStart + suffixOffset / 12;
+    std::fill (samples.begin (), samples.end (), patternB);
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        128, timing), qint64 (128));
+    QCOMPARE (consumer.periodStartUtcMs (), periodStart);
+    QCOMPARE (received->params.kin, suffixOffset + 64);
+    QVERIFY (std::all_of (received->d2, received->d2 + suffixOffset,
+                          [] (short x) { return x == 0; }));
+    QCOMPARE (received->d2[suffixOffset], patternB);
+    QVERIFY (!consumer.accept (old, *received));
+    QCOMPARE (old->samples.front (), patternA);
+    QVERIFY (blocks < 200);
+  }
+
+  void positioned_write_splits_boundaries ()
+  {
+    Detector detector {12000, 1.0, 1};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (descriptor (false));
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    int completed = 0;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      QVERIFY (consumer.accept (audio, *received));
+      if (audio->end () == 12000) ++completed;
+    });
+    AudioInputBlockTiming timing;
+    std::vector<short> samples (24064, patternA);
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        samples.size () * 2, timing), qint64 (48128));
+    QCOMPARE (completed, 2);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (92000));
+    QCOMPARE (received->params.kin, 64);
+    QCOMPARE (received->d2[63], patternA);
+  }
+
+  void positioned_replay_reanchors_live_input_data ()
+  {
+    QTest::addColumn<bool> ("unknownDuringReplay");
+    QTest::newRow ("continuous stream") << false;
+    QTest::newRow ("unknown during replay") << true;
+  }
+
+  void positioned_replay_reanchors_live_input ()
+  {
+    QFETCH (bool, unknownDuringReplay);
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    detector.setStreamDescriptor (input);
+    ReceiveAudio received;
+    connect (&detector, &Detector::audioBlock, this,
+             [&] (ReceiveAudio audio) { received = audio; });
+    std::vector<short> samples (64, patternA);
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 90000;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        128, timing), qint64 (128));
+    auto const old = received;
+    set_dec_data_input_blocked (true);
+    timing.arrivalUtcMs = 120000;
+    timing.unplaceable = unknownDuringReplay;
+    auto const blockedResult = detector.writeInputBlock (
+      reinterpret_cast<char const *> (samples.data ()), 128, timing);
+    set_dec_data_input_blocked (false);
+    timing.unplaceable = false;
+    QCOMPARE (blockedResult, qint64 (128));
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        128, timing), qint64 (128));
+    if (unknownDuringReplay)
+      {
+        QCOMPARE (received->epoch, old->epoch);
+        timing.locallyDrained = true;
+        timing.arrivalUtcMs = 121000;
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                            128, timing), qint64 (128));
+        timing.arrivalUtcMs = 135000;
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                            128, timing), qint64 (128));
+      }
+    QVERIFY (received->epoch > old->epoch);
+    QCOMPARE (received->periodStartUtcMs, unknownDuringReplay ? qint64 (135000) : qint64 (120000));
+    QCOMPARE (received->start, 0);
+  }
+
+  void positioned_block_size_change_reanchors_partial_input ()
+  {
+    Detector detector {48000, 15.0, 4};
+    detector.setBlockSize (64);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    auto input = descriptor (false);
+    input.sample_rate_hz = 48000;
+    input.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
+    detector.setStreamDescriptor (input);
+    ReceiveAudio received;
+    connect (&detector, &Detector::audioBlock, this,
+             [&] (ReceiveAudio audio) { received = audio; });
+    std::vector<short> samples (256, patternA);
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 90000;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        513, timing), qint64 (-1));
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        510, timing), qint64 (510));
+    QVERIFY (!received);
+    detector.setBlockSize (32);
+    timing.arrivalUtcMs = 105000;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        256, timing), qint64 (256));
+    QVERIFY (received);
+    QCOMPARE (received->periodStartUtcMs, qint64 (105000));
+    QCOMPARE (received->start, 0);
+    QCOMPARE (received->end (), 32);
+  }
+
   void block_size_changes_preserve_captured_partial_audio ()
   {
     Detector detector {12000, 180.0, 1};
@@ -530,6 +1912,100 @@ private Q_SLOTS:
     QVERIFY (mailbox->take (event));
     QCOMPARE (event.kind, JttyReceiveEvent::Kind::Begin);
     QVERIFY (event.session != session);
+  }
+
+  void detectorTracksInputRateAcrossSources ()
+  {
+    Detector constructorOnly {12000, 15.0, 2};
+    constructorOnly.setBlockSize (16);
+    QVERIFY (constructorOnly.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    QVERIFY (writeSamples (constructorOnly, 1, patternA));
+    constructorOnly.setStreamDescriptor ({});
+    QVERIFY (writeSamples (constructorOnly, 1, patternA));
+
+    Detector detector {12000, 15.0, 1};
+    detector.setBlockSize (16);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    ReceiveAudio received;
+    connect (&detector, &Detector::audioBlock, this,
+             [&] (ReceiveAudio audio) { received = std::move (audio); });
+    auto inputDescriptor = descriptor (false);
+    std::vector<short> input (64, patternA), expected (16);
+    std::array<float, 49> filter {};
+    qint32 inputFrames = 64, outputFrames = 0;
+    fil4_state_ (input.data (), &inputFrames, expected.data (), &outputFrames, filter.data ());
+
+    for (int rate : {48000, 12000, 48000})
+      {
+        inputDescriptor.sample_rate_hz = rate;
+        detector.setStreamDescriptor (inputDescriptor);
+        received.reset ();
+        QVERIFY (writeSamples (detector, rate == 48000 ? 64 : 16, patternA));
+        QVERIFY (received);
+        QCOMPARE (received->end (), qint64 {16});
+        auto const& samples = received->samples;
+        QVERIFY (std::equal (samples.begin (), samples.begin () + 16,
+                            rate == 48000 ? expected.begin () : input.begin ()));
+        QVERIFY (writeSamples (detector, 7, patternB));
+      }
+    fil4_state_ (input.data (), &inputFrames, expected.data (), &outputFrames, filter.data ());
+    detector.setStreamDescriptor (inputDescriptor);
+    received.reset ();
+    QVERIFY (writeSamples (detector, 64, patternA));
+    QVERIFY (received);
+    QVERIFY (std::equal (received->samples.begin (), received->samples.begin () + 16,
+                        expected.begin ()));
+
+    inputDescriptor.sample_rate_hz = 44100;
+    detector.setStreamDescriptor (inputDescriptor);
+    short sample = patternA;
+    QCOMPARE (detector.write (reinterpret_cast<char const *> (&sample), sizeof sample), qint64 {-1});
+    detector.setStreamDescriptor ({});
+    QVERIFY (writeSamples (detector, 1, patternB));
+    inputDescriptor.sample_rate_hz = 12000;
+    detector.setStreamDescriptor (inputDescriptor);
+    QVERIFY (writeSamples (detector, 16, patternB));
+  }
+
+  void continuousRateChangeFlushesOldGeometry ()
+  {
+    Detector detector {12000, 180.0, 1};
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setReceivePolicy (ReceivePolicy::ContinuousJtty);
+    JttyReceiveMailboxPtr mailbox;
+    connect (&detector, &Detector::continuousAudioAvailable, this,
+             [&] (JttyReceiveMailboxPtr value) { mailbox = value; });
+    auto inputDescriptor = descriptor (false);
+    inputDescriptor.sample_rate_hz = 48000;
+    detector.setStreamDescriptor (inputDescriptor);
+    QVERIFY (writeSamples (detector, 103, patternA));
+    inputDescriptor.sample_rate_hz = 12000;
+    detector.setStreamDescriptor (inputDescriptor);
+    QVERIFY (mailbox);
+    JttyReceiveEvent event;
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::Begin);
+    auto const oldSession = event.session;
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::Samples);
+    QCOMPARE (event.samples.size (), std::size_t {25});
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::End);
+    QCOMPARE (event.reason, JttyReceiveReason::SourceChanged);
+    QVERIFY (!mailbox->take (event));
+    QVERIFY (writeSamples (detector, 3, patternB));
+    detector.finishInput ();
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::Begin);
+    QVERIFY (event.session != oldSession);
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::Samples);
+    QCOMPARE (event.samples.size (), std::size_t {3});
+    QVERIFY (std::all_of (event.samples.begin (), event.samples.end (),
+                         [] (short sample) { return sample == patternB; }));
+    QVERIFY (mailbox->take (event));
+    QCOMPARE (event.kind, JttyReceiveEvent::Kind::End);
+    QVERIFY (!mailbox->take (event));
   }
 
   void downsamplersRetainIndependentHistory ()

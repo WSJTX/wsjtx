@@ -8,7 +8,9 @@ namespace
   {
   public:
     void inputInterrupted () override {++interruptions;}
+    void finishInput () override {++finishes;}
     int interruptions {0};
+    int finishes {0};
 
   protected:
     qint64 readData (char *, qint64) override {return -1;}
@@ -21,6 +23,41 @@ class TestSoundInput : public QObject
   Q_OBJECT
 
 private Q_SLOTS:
+  void stopped_input_does_not_keep_polling_health ()
+  {
+    SoundInput input;
+    input.m_healthTimer = new QTimer {&input};
+    input.m_healthTimer->start (1);
+    QVERIFY (input.m_healthTimer->isActive ());
+
+    input.handleStateChanged (QAudio::StoppedState);
+
+    QVERIFY (!input.m_healthTimer->isActive ());
+  }
+
+  void device_loss_finishes_receive_before_safety_and_error_notifications ()
+  {
+    TestAudioSink sink;
+    SoundInput input;
+    input.m_sink = &sink;
+    QStringList notifications;
+    connect (&input, &AudioInputSource::deviceUnavailable, this, [&] {
+      QCOMPARE (sink.finishes, 1);
+      notifications.append ("device unavailable");
+    });
+    connect (&input, &AudioInputSource::error, this, [&] (QString const& message) {
+      QCOMPARE (sink.finishes, 1);
+      notifications.append (message);
+    });
+
+    input.updateStreamInterruption (QAudio::StoppedState, QAudio::FatalError);
+    QVERIFY (notifications.isEmpty ());
+
+    input.reportDeviceUnavailable ("selected input disconnected");
+
+    QCOMPARE (notifications, QStringList ({"device unavailable", "selected input disconnected"}));
+  }
+
   void sticky_underrun_does_not_interrupt_recovered_input ()
   {
     TestAudioSink sink;
@@ -50,7 +87,7 @@ private Q_SLOTS:
     SoundInput input;
     input.m_sink = &sink;
     QList<QAudio::State> states {QAudio::IdleState, QAudio::SuspendedState};
-#if QT_VERSION >= QT_VERSION_CHECK (5, 10, 0)
+#if QT_VERSION >= QT_VERSION_CHECK (5, 10, 0) && QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
     states.append (QAudio::InterruptedState);
 #endif
     int expected = 0;

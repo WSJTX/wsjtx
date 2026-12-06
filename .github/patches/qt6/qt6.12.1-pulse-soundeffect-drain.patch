@@ -1,0 +1,126 @@
+--- a/src/multimedia/audio/qaudiosystem_p.h
++++ b/src/multimedia/audio/qaudiosystem_p.h
+@@ -478,6 +478,9 @@
+
+     static QPlatformAudioSink *get(const QAudioSink &);
+
++    // Scoped to one native render callback. Excludes the span currently being filled.
++    inline static thread_local qsizetype pendingPresentationFrames = -1;
++
+     using AudioEndpointRole = QtMultimediaPrivate::AudioEndpointRole;
+     virtual void setRole(AudioEndpointRole) { }
+ };
+--- a/src/multimedia/audio/qsoundeffectwithplayer_p.h
++++ b/src/multimedia/audio/qsoundeffectwithplayer_p.h
+@@ -61,6 +61,7 @@
+
+     std::atomic_int m_loopsRemaining;
+     int m_currentFrame{};
++    std::optional<qsizetype> m_framesAfterEnd;
+
+     QAutoResetEvent m_currentLoopChanged;
+ };
+--- a/src/multimedia/audio/qsoundeffectwithplayer.cpp
++++ b/src/multimedia/audio/qsoundeffectwithplayer.cpp
+@@ -112,6 +112,24 @@
+
+ VoicePlayResult QSoundEffectVoice::play(QSpan<float> outputBuffer) noexcept Q_DECL_NONBLOCKING_FUNCTION
+ {
++    const auto writableFrames = outputBuffer.size() / m_engineFormat.channelCount();
++    const auto pendingFrames = QPlatformAudioSink::pendingPresentationFrames;
++    if (m_currentFrame == m_totalFrames) {
++        if (!m_totalFrames) {
++            m_loopsRemaining.store(0, std::memory_order_relaxed);
++            return VoicePlayResult::Finished;
++        }
++        if (loopsRemaining()) {
++            m_currentFrame = 0;
++            m_framesAfterEnd.reset();
++        } else if (m_framesAfterEnd && *m_framesAfterEnd < pendingFrames) {
++            *m_framesAfterEnd += writableFrames;
++            return VoicePlayResult::Playing;
++        } else {
++            m_framesAfterEnd.reset();
++            return VoicePlayResult::Finished;
++        }
++    }
+     qsizetype playedFrames = playVoice(outputBuffer);
+     m_currentFrame += playedFrames;
+
+@@ -129,6 +147,12 @@
+             QSpan remainingOutputBuffer =
+                     drop(outputBuffer, playedFrames * m_engineFormat.channelCount());
+             return play(remainingOutputBuffer);
++        }
++        if (pendingFrames >= 0) {
++            // The final sample still belongs to this render span. Subsequent callbacks
++            // report how many submitted frames have yet to reach the device.
++            m_framesAfterEnd = writableFrames - playedFrames;
++            return VoicePlayResult::Playing;
+         }
+         return VoicePlayResult::Finished;
+     }
+@@ -203,7 +227,7 @@
+
+ bool QSoundEffectVoice::isActive() noexcept Q_DECL_NONBLOCKING_FUNCTION
+ {
+-    if (m_currentFrame != m_totalFrames)
++    if (m_framesAfterEnd || m_currentFrame != m_totalFrames)
+         return true;
+
+     return loopsRemaining() != 0;
+--- a/src/multimedia/pulseaudio/qpulseaudiosink.cpp
++++ b/src/multimedia/pulseaudio/qpulseaudiosink.cpp
+@@ -8,8 +8,10 @@
+ #include <QtMultimedia/private/qpulseaudio_contextmanager_p.h>
+ #include <QtMultimedia/private/qpulsehelpers_p.h>
+ #include <QtCore/qdebug.h>
++#include <QtCore/qscopedvaluerollback.h>
+ #include <QtCore/qsemaphore.h>
+
++#include <limits>
+ #include <mutex> // for std::lock_guard
+ #include <unistd.h>
+
+@@ -220,11 +222,16 @@
+     pa_stream_set_write_callback(m_stream.get(), nullptr, nullptr);
+ }
+
++static uint32_t requestedBufferFrames(std::optional<NativePeriodFrames> period)
++{
++    return qToUnderlying(period.value_or(NativePeriodFrames{ 1024 }));
++}
++
+ bool QPulseAudioSinkStream::startStream(StreamType streamType)
+ {
+     pa_buffer_attr attr{
+         .maxlength = uint32_t(m_format.bytesForFrames(
+-                m_nativePeriodFrames ? qToUnderlying(*m_nativePeriodFrames) : 1024)),
++                requestedBufferFrames(m_nativePeriodFrames))),
+         .tlength = uint32_t(-1),
+         .prebuf = uint32_t(-1),
+         .minreq = uint32_t(-1),
+@@ -348,7 +355,22 @@
+         });
+     }
+     QSpan<std::byte> hostBuffer{ reinterpret_cast<std::byte *>(dest), qsizetype(nbytes) };
+-    runAudioCallback(*m_audioCallback, hostBuffer, m_format, volume());
++    const qsizetype pendingFrames = [&]() -> qsizetype {
++        pa_usec_t latency = 0;
++        int negative = 0;
++        if (pa_stream_get_latency(m_stream.get(), &latency, &negative) == 0)
++            return negative ? 0 : m_format.framesForDuration(latency);
++        // The server can withhold timing data while it starts. Bound the fallback
++        // by the requested queue size, even when the server advertises no limit.
++        const auto limit = requestedBufferFrames(m_nativePeriodFrames);
++        const auto *attr = pa_stream_get_buffer_attr(m_stream.get());
++        const auto target = attr ? attr->tlength / uint32_t(m_format.bytesPerFrame()) : limit;
++        return qsizetype(std::min({ target, limit, uint32_t(std::numeric_limits<qint32>::max()) }));
++    }();
++    {
++        QScopedValueRollback pending{QPlatformAudioSink::pendingPresentationFrames, pendingFrames};
++        runAudioCallback(*m_audioCallback, hostBuffer, m_format, volume());
++    }
+
+     status = pa_stream_write(m_stream.get(), hostBuffer.data(), nbytes,
+                              /*free_cb= */ nullptr, /*offset=*/0, PA_SEEK_RELATIVE);

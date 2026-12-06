@@ -1,0 +1,40 @@
+--- a/src/multimedia/windows/qwindowsaudiosink_p.h
++++ b/src/multimedia/windows/qwindowsaudiosink_p.h
+@@ -96,6 +96,7 @@
+ 
+     QWMF::reference_time m_periodSize;
+     qsizetype m_audioClientFrames;
++    qsizetype m_presentationFrames{};
+ 
+     std::atomic_bool m_suspended{};
+     std::atomic<ShutdownPolicy> m_shutdownPolicy{ ShutdownPolicy::DiscardRingbuffer };
+--- a/src/multimedia/windows/qwindowsaudiosink.cpp
++++ b/src/multimedia/windows/qwindowsaudiosink.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "qwindowsaudiosink_p.h"
+ 
++#include <QtCore/qscopedvaluerollback.h>
+ #include <QtCore/private/qsystemerror_p.h>
+ #include <QtCore/private/qfunctions_win_p.h>
+ #include <QtMultimedia/private/qmemory_resource_tlsf_p.h>
+@@ -129,6 +130,11 @@
+     if (!clientOpen)
+         return false;
+ 
++    REFERENCE_TIME latency{};
++    if (FAILED(m_audioClient->GetStreamLatency(&latency)))
++        latency = m_periodSize.count();
++    const auto latencyUs = std::max(latency, m_periodSize.count()) / 10;
++    m_presentationFrames = m_audioClientFrames + m_format.framesForDuration(latencyUs);
+     m_audioCallback = std::move(audioCallback);
+ 
+     return startAudioClient(StreamType::Callback);
+@@ -397,6 +403,7 @@
+ bool QWASAPIAudioSinkStream::processCallback() noexcept Q_DECL_NONBLOCKING_FUNCTION
+ {
+     return visitAudioClientBuffer([&](QSpan<std::byte> hostBuffer, uint32_t requiredFrames) {
++        QScopedValueRollback pending{QPlatformAudioSink::pendingPresentationFrames, m_presentationFrames};
+         runAudioCallback(m_audioCallback, hostBuffer, m_format, volume());
+         return requiredFrames;
+     });

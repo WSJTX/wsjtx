@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest>
 
+#include <cmath>
 #include <vector>
 
 #include "widgets/JttyMessages.hpp"
@@ -269,7 +270,7 @@ private Q_SLOTS:
       float v = wave[i] * 32767.0f;
       if (v > 32767.0f) v = 32767.0f;
       if (v < -32768.0f) v = -32768.0f;
-      expected.append (static_cast<qint16> (qRound (v)));
+      expected.append (static_cast<qint16> (std::lround (v)));
     }
 
     auto const audio = Jtty::renderTransmitTones (tones.constData (), tones.size (), rate, f0);

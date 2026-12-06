@@ -27,7 +27,8 @@ def selection():
 
 def manifests():
     common = {"generation": GENERATION.removeprefix("validated-"), "recipe_sha256": RECIPE,
-              "toolchain_id": "gcc13-armhf-abc", "runtime_sha256": "c" * 64}
+              "toolchain_id": "gcc13-armhf-abc", "runtime_sha256": "c" * 64,
+              "qt6_core_sha256": "a" * 64}
     runtime = dict(common)
     runtime.update({"cross_" + key: common[key] for key in ("generation", "recipe_sha256", "toolchain_id")})
     return [dict(common), dict(common),
@@ -95,6 +96,7 @@ class SelectionTests(unittest.TestCase):
             with patch.object(images, "run", side_effect=["4.7.2", "", "generation=" + GENERATION.removeprefix("validated-"), ""]) as command:
                 images.image_manifest("image@" + DIGEST, images.IMAGES[key], RECIPE, GENERATION)
             self.assertIn("ARMHF_DISTRO=" + distro, command.call_args_list[1].args[0])
+            self.assertIn("WSJTX_BUILD_QT_MAJOR=6", command.call_args_list[1].args[0])
 
     def test_image_validation_selects_the_matching_normal_profile(self):
         for key, profile in (("x86_64", "normal-jammy"), ("aarch64", "normal-bookworm")):
@@ -163,7 +165,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_mixed_armhf_pair_fails_before_copy(self):
         for index in (3, 5):
-            for field in ("cross_generation", "cross_recipe_sha256", "cross_toolchain_id", "runtime_sha256", "distro", "time_bits"):
+            for field in ("cross_generation", "cross_recipe_sha256", "cross_toolchain_id", "runtime_sha256", "qt6_core_sha256", "distro", "time_bits"):
                 values = manifests()
                 values[index][field] = "wrong"
                 with self.subTest(index=index, field=field), self.assertRaisesRegex(ValueError, "pair mismatch"):

@@ -132,6 +132,9 @@ DevSetup::DevSetup(MainWindow *parent)
 
   {
     QSettings settings(mw->m_settings_filename, QSettings::IniFormat);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    settings.setIniCodec ("UTF-8");
+#endif
     SettingsGroup g {&settings, "DevSetup"};
     restoreGeometry(settings.value("geometry").toByteArray());
   }
@@ -170,6 +173,9 @@ void DevSetup::done(int r)
   // closeEvent(), which only fires for the title-bar close button, not
   // for accept()/reject() called directly from button clicks.
   QSettings settings(mw->m_settings_filename, QSettings::IniFormat);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "DevSetup"};
   settings.setValue("geometry", saveGeometry());
   QDialog::done(r);

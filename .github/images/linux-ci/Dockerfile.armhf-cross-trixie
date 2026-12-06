@@ -6,6 +6,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive ARMHF_DISTRO=trixie
 
 COPY .github/scripts/run-apt-get.sh /usr/local/bin/run-apt-get
+COPY .github/images/linux-ci/qt6-sdk-packages.sh /usr/local/share/wsjtx-ci/
 RUN chmod +x /usr/local/bin/run-apt-get \
     && test -n "$IMAGE_REFRESH_EPOCH" \
     && run-apt-get update \
@@ -13,10 +14,12 @@ RUN chmod +x /usr/local/bin/run-apt-get \
       arch-test asciidoctor autoconf automake binutils bison build-essential \
       ca-certificates ccache cmake curl dpkg-dev file flex gawk git gperf \
       help2man libncurses-dev libtool libtool-bin mmdebstrap patch pkg-config \
-      python3 python3-dev qt5-qmake-bin qtbase5-dev-tools qttools5-dev-tools \
+      ninja-build python3 python3-dev qt5-qmake-bin qtbase5-dev-tools qttools5-dev-tools \
       qemu-user-static rsync texinfo unzip wget xz-utils \
       gcc-14-arm-linux-gnueabihf g++-14-arm-linux-gnueabihf \
       gfortran-14-arm-linux-gnueabihf \
+    && source /usr/local/share/wsjtx-ci/qt6-sdk-packages.sh \
+    && run-apt-get install -y --no-install-recommends "${QT6_SDK_PACKAGES[@]}" \
     && run-apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
@@ -53,6 +56,18 @@ COPY .github/images/linux-ci/install-armhf-sysroot.sh /usr/local/bin/install-arm
 RUN chmod +x /usr/local/bin/install-armhf-sysroot \
     && /usr/local/bin/install-armhf-sysroot
 
+COPY .github/scripts/build-qt6.sh \
+     .github/scripts/build-qt6-linux-armhf.sh \
+     .github/scripts/qt6-source-modules.tsv \
+     .github/scripts/package-qt6-release-source.py \
+     .github/scripts/apply-qt6-security-patches.sh \
+     .github/scripts/qt6-security-patches.tsv \
+     /tmp/wsjtx-qt6-recipe/.github/scripts/
+COPY .github/patches/qt6 /tmp/wsjtx-qt6-recipe/.github/patches/qt6
+COPY .github/cmake/armhf-toolchain.cmake /tmp/wsjtx-qt6-recipe/.github/cmake/
+RUN bash /tmp/wsjtx-qt6-recipe/.github/scripts/build-qt6-linux-armhf.sh \
+    && rm -rf /tmp/wsjtx-qt6-recipe
+
 ARG IMAGE_CREATED
 ARG IMAGE_GENERATION=local
 ARG IMAGE_REVISION
@@ -66,7 +81,7 @@ RUN set -eux; \
     . /usr/local/share/wsjtx-ci/armhf-ci-image-config.sh; \
     /usr/local/share/wsjtx-ci/write-armhf-ci-manifest.sh \
       cross-builder armhf "$IMAGE_GENERATION" "$IMAGE_RECIPE_SHA256"; \
-    IMAGE_RECIPE_SHA256="$IMAGE_RECIPE_SHA256" \
+    WSJTX_BUILD_QT_MAJOR=6 IMAGE_RECIPE_SHA256="$IMAGE_RECIPE_SHA256" \
       /usr/local/share/wsjtx-ci/verify-armhf-ci-image.sh \
         cross-builder armhf "$LINUX_HAMLIB_REF"
 

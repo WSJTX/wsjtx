@@ -3,7 +3,9 @@
 #include <QTemporaryDir>
 #include <QFile>
 #include <QScopeGuard>
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 #include <QTextCodec>
+#endif
 
 #include <memory>
 #include <limits>
@@ -35,10 +37,12 @@ void TestDecoderSession::sharedLockUsesNativePath ()
 #else
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
   auto * previousCodec = QTextCodec::codecForLocale ();
   auto restoreCodec = qScopeGuard ([&] { QTextCodec::setCodecForLocale (previousCodec); });
 #ifndef Q_OS_DARWIN
   QTextCodec::setCodecForLocale (QTextCodec::codecForName ("ISO-8859-1"));
+#endif
 #endif
   auto const path = directory.filePath (QString::fromUtf8 ("décoder.lock"));
   auto cleanup = qScopeGuard ([&] { QFile::remove (path); });

@@ -27,7 +27,7 @@
 
 #include "moc_Theme.cpp"
 
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 #include "Darwin/NativeAppearance.hpp"
 #endif
 
@@ -606,7 +606,7 @@ namespace
              "background-color: palette(base); color: palette(text);}"
              "\nQRadioButton#txrb1, QRadioButton#txrb2, QRadioButton#txrb3, "
              "QRadioButton#txrb4, QRadioButton#txrb5, QRadioButton#txrb6 {margin-left: 10%; margin-right: 0%;}";
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     sheet += "\nQPushButton#DX_Call_Button {margin-left: 6px; margin-right: 6px;}";
 #endif
     sheet += "\nQPushButton[macroSet] {padding: 2px 10px;}"
@@ -849,7 +849,7 @@ Theme::Theme (QApplication& app)
   connect (system_.get (), &SystemAppearance::changed, this, [this] {
     if (follow_system_) Q_EMIT systemAppearanceChanged ();
   });
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
   // Capture the native light palette even when the desktop starts in Dark Aqua.
   if (app_.platformName () == QStringLiteral ("cocoa")) setMacApplicationAppearance (false);
 #endif
@@ -922,7 +922,7 @@ Theme::~Theme () = default;
 
 Theme::Id Theme::resolveSystemTheme ()
 {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
   if (app_.platformName () == QStringLiteral ("cocoa")) setMacApplicationAppearance (std::nullopt);
 #endif
   system_->start ();
@@ -955,7 +955,7 @@ void Theme::apply (std::optional<Id> requested, QFont const& font)
   active_id = id;
   active_system_contrast = contrast;
   auto const& spec = spec_for (id);
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
   if (requested && app_.platformName () == QStringLiteral ("cocoa"))
     setMacApplicationAppearance (spec.dark_chrome);
 #endif

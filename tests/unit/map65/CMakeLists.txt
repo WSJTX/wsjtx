@@ -3,14 +3,14 @@ add_executable (test_map65_decode_display_filter
   ${CMAKE_SOURCE_DIR}/map65/map65_decode_display_filter.cpp
 )
 target_include_directories (test_map65_decode_display_filter PRIVATE ${CMAKE_SOURCE_DIR}/map65)
-target_link_libraries (test_map65_decode_display_filter Qt5::Test)
+target_link_libraries (test_map65_decode_display_filter ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_map65_decode_display_filter test_map65_decode_display_filter)
 
 add_executable (test_map65_half_symbol_scheduler
   test_map65_half_symbol_scheduler.cpp
 )
 target_include_directories (test_map65_half_symbol_scheduler PRIVATE ${CMAKE_SOURCE_DIR}/map65)
-target_link_libraries (test_map65_half_symbol_scheduler Qt5::Test)
+target_link_libraries (test_map65_half_symbol_scheduler ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_map65_half_symbol_scheduler test_map65_half_symbol_scheduler)
 
 add_executable (test_map65_runtime_paths
@@ -18,7 +18,7 @@ add_executable (test_map65_runtime_paths
   ${CMAKE_SOURCE_DIR}/map65/runtime_paths.cpp
 )
 target_include_directories (test_map65_runtime_paths PRIVATE ${CMAKE_SOURCE_DIR}/map65)
-target_link_libraries (test_map65_runtime_paths Qt5::Test)
+target_link_libraries (test_map65_runtime_paths ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_map65_runtime_paths test_map65_runtime_paths)
 
 if (UNIX)

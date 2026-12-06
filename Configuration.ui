@@ -1128,6 +1128,72 @@ or bandwidth is selected).</string>
            </layout>
           </item>
           <item>
+           <widget class="QGroupBox" name="network_credentials_group_box">
+            <property name="title">
+             <string>Network login</string>
+            </property>
+            <layout class="QFormLayout" name="network_credentials_form_layout">
+             <property name="fieldGrowthPolicy">
+              <enum>QFormLayout::FieldsStayAtSizeHint</enum>
+             </property>
+             <item row="0" column="0">
+              <widget class="QLabel" name="network_username_label">
+               <property name="text"><string>&amp;Username:</string></property>
+               <property name="buddy"><cstring>network_username_line_edit</cstring></property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QLineEdit" name="network_username_line_edit">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+                 <horstretch>0</horstretch><verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="accessibleName"><string>Network username</string></property>
+               <property name="toolTip">
+                <string>Login for the selected radio and network server. Changing either destination clears these fields.</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="network_password_label">
+               <property name="text"><string>&amp;Password:</string></property>
+               <property name="buddy"><cstring>network_password_line_edit</cstring></property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="QLineEdit" name="network_password_line_edit">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+                 <horstretch>0</horstretch><verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="echoMode"><enum>QLineEdit::Password</enum></property>
+               <property name="accessibleName"><string>Network password</string></property>
+               <property name="toolTip">
+                <string>Enter the radio's network password. To reuse it after restarting WSJT-X, select Remember password.</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="QCheckBox" name="remember_network_password_check_box">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+                 <horstretch>0</horstretch><verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="text"><string>Remember password (unencrypted)</string></property>
+               <property name="accessibleName"><string>Remember network password unencrypted</string></property>
+               <property name="toolTip">
+                <string>Store the password unencrypted in the settings file when you accept Settings. Anyone who can read that file can read the password. Clearing this option removes the saved password when you accept Settings.</string>
+               </property>
+               <property name="checked"><bool>false</bool></property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
            <widget class="QGroupBox" name="CAT_serial_port_parameters_group_box">
             <property name="sizePolicy">
              <sizepolicy hsizetype="Preferred" vsizetype="MinimumExpanding">
@@ -2228,6 +2294,80 @@ transmitting periods.</string>
              </widget>
             </item>
            </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="hamlib_audio_rx_group_box">
+         <property name="title">
+          <string>Direct Hamlib network audio</string>
+         </property>
+         <layout class="QFormLayout" name="hamlib_audio_rx_form_layout">
+          <item row="1" column="0" colspan="2">
+           <widget class="QCheckBox" name="hamlib_audio_rx_check_box">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="text"><string>Receive from Hamlib network audio</string></property>
+            <property name="toolTip"><string>Use the connected radio's network audio for receive. Local soundcard settings are preserved.</string></property>
+           </widget>
+          </item>
+          <item row="2" column="0" colspan="2">
+           <widget class="QCheckBox" name="hamlib_audio_tx_check_box">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="text"><string>Transmit through Hamlib network audio</string></property>
+            <property name="toolTip"><string>Send transmit audio to the connected radio. Select the radio's LAN modulation input for the transmit mode. A network failure stops transmission; local soundcard output is never substituted.</string></property>
+           </widget>
+          </item>
+          <item row="0" column="0">
+           <widget class="QLabel" name="hamlib_audio_rx_attenuation_label">
+            <property name="text">
+             <string>Input &amp;attenuation:</string>
+            </property>
+            <property name="buddy">
+             <cstring>hamlib_audio_rx_attenuation_spin_box</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QSpinBox" name="hamlib_audio_rx_attenuation_spin_box">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="toolTip">
+             <string>Manual network input attenuation. Zero dB leaves samples unchanged; increase attenuation to reduce the receive level. With receiver noise and no signals, choose a setting that gives about 20 to 30 dB on the main-window meter. No automatic normalization is applied.</string>
+            </property>
+            <property name="accessibleName">
+             <string>Hamlib network input attenuation</string>
+            </property>
+            <property name="accessibleDescription">
+             <string>Manual attenuation from 0 to 90 dB. Zero leaves samples unchanged; higher values make the input quieter. Choose a setting for about 20 to 30 dB of receiver noise on the main-window meter; this is not automatic normalization.</string>
+            </property>
+            <property name="suffix">
+             <string> dB</string>
+            </property>
+            <property name="minimum">
+             <number>0</number>
+            </property>
+            <property name="maximum">
+             <number>90</number>
+            </property>
+            <property name="value">
+             <number>0</number>
+            </property>
+           </widget>
           </item>
          </layout>
         </widget>
@@ -5785,6 +5925,9 @@ Right click for insert and delete options.</string>
   <tabstop>rig_combo_box</tabstop>
   <tabstop>CAT_poll_interval_spin_box</tabstop>
   <tabstop>CAT_port_combo_box</tabstop>
+  <tabstop>network_username_line_edit</tabstop>
+  <tabstop>network_password_line_edit</tabstop>
+  <tabstop>remember_network_password_check_box</tabstop>
   <tabstop>CAT_serial_baud_combo_box</tabstop>
   <tabstop>CAT_default_bit_radio_button</tabstop>
   <tabstop>CAT_7_bit_radio_button</tabstop>
@@ -5817,6 +5960,9 @@ Right click for insert and delete options.</string>
   <tabstop>sound_input_channel_combo_box</tabstop>
   <tabstop>sound_output_combo_box</tabstop>
   <tabstop>sound_output_channel_combo_box</tabstop>
+  <tabstop>hamlib_audio_rx_check_box</tabstop>
+  <tabstop>hamlib_audio_tx_check_box</tabstop>
+  <tabstop>hamlib_audio_rx_attenuation_spin_box</tabstop>
   <tabstop>save_path_select_push_button</tabstop>
   <tabstop>checkBoxPwrBandTxMemory</tabstop>
   <tabstop>checkBoxPwrBandTuneMemory</tabstop>

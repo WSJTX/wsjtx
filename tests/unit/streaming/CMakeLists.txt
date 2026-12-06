@@ -1,6 +1,6 @@
 add_executable (test_streaming_consumers test_streaming_consumers.cpp)
 add_dependencies (test_streaming_consumers jt9 test_decoder_engine test_decoder_engine_q65 test_decoder_engine_fst4 test_decoder_engine_jt4 test_decoder_engine_jt65 test_decoder_engine_wspr)
-target_link_libraries (test_streaming_consumers Qt5::Test)
+target_link_libraries (test_streaming_consumers ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_consumers PRIVATE
   JT4_ENGINE_WAV="${CMAKE_BINARY_DIR}/tests/unit/decoder_engine/jt4-engine.wav"
   JT65_ENGINE_WAV="${CMAKE_BINARY_DIR}/tests/unit/decoder_engine/jt65-engine.wav"
@@ -208,7 +208,7 @@ add_executable (test_streaming_backlog test_streaming_backlog.cpp
   ${CMAKE_SOURCE_DIR}/Ft8MtdDecodeScheduler.cpp)
 target_include_directories (test_streaming_backlog PRIVATE ${CMAKE_SOURCE_DIR})
 add_dependencies (test_streaming_backlog wsjt-codec test_decoder_engine)
-target_link_libraries (test_streaming_backlog Qt5::Test)
+target_link_libraries (test_streaming_backlog ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_backlog PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>")
 if (EXISTS "${CMAKE_SOURCE_DIR}/samples/FT8/210703_133430.wav"
@@ -262,7 +262,7 @@ endif ()
 add_executable (test_streaming_render test_streaming_render.cpp)
 add_dependencies (test_streaming_render jt9 wsjt-codec)
 target_include_directories (test_streaming_render PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_streaming_render wsjt_qt wsjt_fort_common Qt5::Test)
+target_link_libraries (test_streaming_render wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_render PRIVATE
   JT9_EXECUTABLE="$<TARGET_FILE:jt9>"
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>")
@@ -468,7 +468,7 @@ add_executable (msk144_gui_model msk144_gui_model.f90)
 wsjt_link_common_fortran (msk144_gui_model)
 add_executable (test_streaming_msk144 test_streaming_msk144.cpp)
 add_dependencies (test_streaming_msk144 wsjt-codec msk144_gui_model)
-target_link_libraries (test_streaming_msk144 Qt5::Test)
+target_link_libraries (test_streaming_msk144 ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_msk144 PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>"
   MSK144_GUI_MODEL="$<TARGET_FILE:msk144_gui_model>")
@@ -555,7 +555,7 @@ target_include_directories (fast_jt9_gui_model PRIVATE ${CMAKE_BINARY_DIR})
 wsjt_link_common_fortran (fast_jt9_gui_model)
 add_executable (test_streaming_fast_jt9 test_streaming_fast_jt9.cpp)
 add_dependencies (test_streaming_fast_jt9 wsjt-codec fast_jt9_gui_model)
-target_link_libraries (test_streaming_fast_jt9 Qt5::Test)
+target_link_libraries (test_streaming_fast_jt9 ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_fast_jt9 PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>"
   FAST_JT9_GUI_MODEL="$<TARGET_FILE:fast_jt9_gui_model>")
@@ -613,7 +613,7 @@ add_executable (test_streaming_decode_thread test_streaming_decode_thread.cpp
 target_include_directories (test_streaming_decode_thread PRIVATE ${CMAKE_SOURCE_DIR})
 add_dependencies (test_streaming_decode_thread wsjt-codec jt9 test_decoder_engine test_decoder_engine_q65
   test_decoder_engine_fst4 test_decoder_engine_jt4)
-target_link_libraries (test_streaming_decode_thread Qt5::Test)
+target_link_libraries (test_streaming_decode_thread ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_decode_thread PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>"
   JT9_EXECUTABLE="$<TARGET_FILE:jt9>")
@@ -895,7 +895,7 @@ endif ()
 # GUI's refspectrum_, symspec_, hspec_ and JttySpectrum on the same audio.
 add_executable (spectrum_gui_model spectrum_gui_model.cpp ${CMAKE_SOURCE_DIR}/widgets/JttySpectrum.cpp)
 target_include_directories (spectrum_gui_model PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-target_link_libraries (spectrum_gui_model PRIVATE Qt5::Core)
+target_link_libraries (spectrum_gui_model PRIVATE ${WSJT_QT_PACKAGE}::Core)
 wsjt_link_common_fortran (spectrum_gui_model)
 if (WIN32)
   set_property (TARGET spectrum_gui_model APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--stack,16777216")
@@ -903,7 +903,7 @@ endif ()
 add_executable (test_streaming_spectrum test_streaming_spectrum.cpp)
 add_dependencies (test_streaming_spectrum wsjt-codec spectrum_gui_model test_decoder_engine test_decoder_engine_q65
   test_decoder_engine_fst4 test_decoder_engine_jt4)
-target_link_libraries (test_streaming_spectrum Qt5::Test)
+target_link_libraries (test_streaming_spectrum ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_spectrum PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>"
   SPECTRUM_GUI_MODEL="$<TARGET_FILE:spectrum_gui_model>")
@@ -1099,7 +1099,7 @@ target_include_directories (freqcal_gui_model PRIVATE ${CMAKE_BINARY_DIR})
 wsjt_link_common_fortran (freqcal_gui_model)
 add_executable (test_streaming_freqcal test_streaming_freqcal.cpp)
 add_dependencies (test_streaming_freqcal wsjt-codec freqcal_gui_model spectrum_gui_model fast_jt9_gui_model)
-target_link_libraries (test_streaming_freqcal Qt5::Test)
+target_link_libraries (test_streaming_freqcal ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_freqcal PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>"
   FREQCAL_GUI_MODEL="$<TARGET_FILE:freqcal_gui_model>"
@@ -1155,11 +1155,11 @@ endforeach ()
 # GUI's equalized samples (spectrum_gui_model).
 add_executable (echo_gui_model echo_gui_model.cpp)
 target_include_directories (echo_gui_model PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-target_link_libraries (echo_gui_model PRIVATE Qt5::Core)
+target_link_libraries (echo_gui_model PRIVATE ${WSJT_QT_PACKAGE}::Core)
 wsjt_link_common_fortran (echo_gui_model)
 add_executable (test_streaming_echo test_streaming_echo.cpp)
 add_dependencies (test_streaming_echo wsjt-codec echo_gui_model spectrum_gui_model)
-target_link_libraries (test_streaming_echo Qt5::Test)
+target_link_libraries (test_streaming_echo ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_echo PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>"
   ECHO_GUI_MODEL="$<TARGET_FILE:echo_gui_model>"
@@ -1210,7 +1210,7 @@ endforeach ()
 # GUI's equalized samples from spectrum_gui_model.
 add_executable (test_streaming_wspr test_streaming_wspr.cpp)
 add_dependencies (test_streaming_wspr wsjt-codec wsprd spectrum_gui_model)
-target_link_libraries (test_streaming_wspr Qt5::Test)
+target_link_libraries (test_streaming_wspr ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_wspr PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>"
   WSPRD_EXECUTABLE="$<TARGET_FILE:wsprd>"
@@ -1294,7 +1294,7 @@ endif ()
 add_executable (test_streaming_side test_streaming_side.cpp)
 add_dependencies (test_streaming_side jt9 wsjt-codec side_gui_model fox_gui_model)
 target_include_directories (test_streaming_side PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_streaming_side wsjt_qt wsjt_fort_common Qt5::Test)
+target_link_libraries (test_streaming_side wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_streaming_side PRIVATE
   JT9_EXECUTABLE="$<TARGET_FILE:jt9>"
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>"
@@ -1412,7 +1412,7 @@ endif ()
 add_executable (test_streaming_jtty_review test_streaming_jtty_review.cpp)
 target_include_directories (test_streaming_jtty_review PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR}
   ${FFTW3_INCLUDE_DIRS})
-target_link_libraries (test_streaming_jtty_review PRIVATE Qt5::Test)
+target_link_libraries (test_streaming_jtty_review PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_streaming_jtty_review)
 add_dependencies (test_streaming_jtty_review wsjt-codec)
 target_compile_definitions (test_streaming_jtty_review PRIVATE

@@ -270,7 +270,8 @@ validate_deb_package() {
     payload=$(mktemp -d) || exit
     trap 'rm -rf "$payload"' EXIT
     dpkg-deb -x "$package" "$payload" || exit
-    validate_linux_static_boost_tree "$payload"
+    validate_linux_static_boost_tree "$payload" || exit
+    validate_native_qt6_package "$payload" "$dependencies"
   )
 }
 
@@ -291,7 +292,8 @@ validate_rpm_package() {
     rpm2cpio "$package" > "$archive" || exit
     mkdir "$payload/root" || exit
     (cd "$payload/root" && cpio -idm --quiet < "$archive") || exit
-    validate_linux_static_boost_tree "$payload/root"
+    validate_linux_static_boost_tree "$payload/root" || exit
+    validate_native_qt6_package "$payload/root" "$dependencies"
   )
 }
 
@@ -358,7 +360,8 @@ validate_linux_application_layout() {
     return 1
   fi
 
-  for path in libQt5Core.so libQt5Widgets.so libQt5Multimedia.so; do
+  local qt_major="${WSJTX_BUILD_QT_MAJOR:-5}"
+  for path in "libQt${qt_major}Core.so" "libQt${qt_major}Widgets.so" "libQt${qt_major}Multimedia.so"; do
     if [ -z "$(find "$root/usr/lib" -maxdepth 1 -name "$path*" -print -quit 2>/dev/null)" ]; then
       linux_validation_error "Required AppImage Qt library is missing: $path"
       return 1
@@ -370,7 +373,9 @@ validate_linux_application_layout() {
     linux_require_file "$root/usr/share/doc/libgpg-error0/copyright" || return
   fi
 
-  if [ -z "$(find "$root" -path '*/plugins/audio/*.so' -print -quit 2>/dev/null)" ]; then
+  if [ "$qt_major" = 6 ]; then
+    validate_bundled_qt6_tree "$root" "$root/usr/lib" "$root/usr/plugins" || return
+  elif [ -z "$(find "$root" -path '*/plugins/audio/*.so' -print -quit 2>/dev/null)" ]; then
     linux_validation_error "No Qt audio backend plugin is bundled in the AppImage"
     echo "AppImage plugin tree:"
     find "$root" -path '*/plugins/*' -name '*.so' -print 2>/dev/null | sed -n '1,20p'
@@ -391,9 +396,85 @@ validate_linux_application_tree() {
   done
   if [ "$kind" = appimage ]; then
     validate_elf_executable "$arch" "$root/usr/bin/wsprd" || return
-    echo "Qt audio plugins bundled:"
-    find "$root" -path '*/plugins/audio/*.so' -print 2>/dev/null
+    if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 5 ]; then
+      echo "Qt audio plugins bundled:"
+      find "$root" -path '*/plugins/audio/*.so' -print 2>/dev/null
+    fi
   fi
+}
+
+validate_bundled_qt6_tree() {
+  local root libraries plugins binary path resolved qt_libraries qt_path
+  root=$(cd "$1" && pwd -P) || return
+  libraries=$(cd "$2" && pwd -P) || return
+  plugins=$(cd "$3" && pwd -P) || return
+  for path in Core Widgets Multimedia DBus; do
+    linux_require_file "$libraries/libQt6$path.so.6" || return
+  done
+  for path in platforms/libqxcb.so platforms/libqoffscreen.so sqldrivers/libqsqlite.so; do
+    linux_require_file "$plugins/$path" || return
+  done
+  if [ -n "$(find "$root" -name 'libQt5*.so*' -print -quit)" ]; then
+    linux_validation_error "Qt 5 was bundled in the Qt 6 payload"
+    return 1
+  fi
+  binary=$(readlink -f "$root/usr/bin/wsjtx") || return
+  for path in "$binary" "$plugins/platforms/libqxcb.so" "$plugins/sqldrivers/libqsqlite.so"; do
+    # AppImage AppRun supplies its library search path; native packages use the
+    # executable/plugin RUNPATH embedded in the validated package.
+    if [ "$libraries" = "$root/usr/lib" ]; then
+      resolved=$(env -u LD_PRELOAD -u LD_AUDIT LD_LIBRARY_PATH="$libraries" ldd "$path") || return
+    else
+      resolved=$(env -u LD_LIBRARY_PATH -u LD_PRELOAD -u LD_AUDIT ldd "$path") || return
+    fi
+    if ! qt_libraries=$(awk '
+      /=> not found/ { bad = 1 }
+      $1 ~ /^libQt5/ { bad = 1 }
+      $1 ~ /^libQt6/ && $2 == "=>" { qt = 1; print $3 }
+      END { exit bad || !qt }
+    ' <<< "$resolved"); then
+      echo "$resolved"
+      linux_validation_error "$path cannot resolve dependencies against its bundled Qt 6"
+      return 1
+    fi
+    while IFS= read -r qt_path; do
+      qt_path=$(readlink -f "$qt_path") || return
+      if [[ "$qt_path" != "$libraries/"* ]]; then
+        linux_validation_error "$path resolves Qt outside the bundled Qt 6 runtime: $qt_path"
+        return 1
+      fi
+    done <<< "$qt_libraries"
+  done
+}
+
+validate_native_qt6_package() {
+  local root=$1 dependencies=$2
+  if [ "${WSJTX_BUILD_QT_MAJOR:-5}" != 6 ]; then
+    return
+  fi
+  if grep -Eiq 'libqt[56]|qt[56]-|libqt[56]core' <<< "$dependencies"; then
+    linux_validation_error "Native package declares an external Qt dependency: $dependencies"
+    return 1
+  fi
+  local runtime="$root/usr/lib/wsjtx/qt6"
+  validate_bundled_qt6_tree "$root" "$runtime/lib" "$runtime/plugins" || return
+  linux_require_file "$root/usr/lib/wsjtx/bin/qt.conf" || return
+  linux_require_file "$root/usr/share/doc/wsjtx/qt6/NOTICE.txt" || return
+  run_packaged_appimage_startup_smoke "$root/usr/bin/wsjtx" "$root/startup-smoke.log"
+}
+
+linux_qt6_appimage_tls_libraries() {
+  local -n options=$1
+  local prefix=$2 library resolved
+  if [ ! -f "$prefix/plugins/tls/libqopensslbackend.so" ]; then
+    return
+  fi
+  # Qt resolves OpenSSL dynamically when the backend uses runtime loading.
+  for library in libssl.so.3 libcrypto.so.3; do
+    resolved=$(ldconfig -p | awk -v name="$library" '$1 == name && !found { print $NF; found = 1 }')
+    linux_require_file "$resolved" || return
+    options+=(--library "$resolved")
+  done
 }
 
 run_packaged_appimage_startup_smoke() {

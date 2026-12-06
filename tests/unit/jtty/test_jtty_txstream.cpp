@@ -54,6 +54,7 @@ private slots:
   void progressTracksConsumptionAppendAndReset ();
   void progressPrecedesDrainAfterRefill ();
   void stopAppliesPendingResetAndAcknowledges ();
+  void stopResetsOnlyAsynchronousSinks ();
   void stopPreservesNewEpochSamples ();
   void drainedEmittedFromWorkerThread ();
   void sourceCommitUsesCurrentRealExtent ();
@@ -63,6 +64,7 @@ private slots:
   void queuedEnqueueReportsTypedFailures ();
   void pendingPayloadBudgetSurvivesAbort ();
   void pendingRequestBudgetRecoversAfterDelivery ();
+  void bytesAvailableMatchesActiveState ();
 };
 
 namespace
@@ -76,10 +78,14 @@ namespace
     }
 
     int bufferSize () const override { return m_bufferSize; }
-    void setFormat (QAudioDeviceInfo const&, unsigned, int) override {}
-    void restart (QIODevice *, TxEvidence::TxPlaybackContext context, qint64 = -1) override
-    { lastContext = context; }
+    void setFormat (AudioDeviceInfo const&, unsigned, int) override {}
+    void restart (QIODevice * source, TxEvidence::TxPlaybackContext context, qint64 = -1) override
+    {
+      lastContext = context;
+      startupBytesAvailable = source ? source->bytesAvailable () : -1;
+    }
     TxEvidence::TxPlaybackContext lastContext;
+    qint64 startupBytesAvailable {-1};
     void stop () override {}
     void reset () override {}
     void suspend () override {}
@@ -665,6 +671,33 @@ void TestJttyTxStream::progressPrecedesDrainAfterRefill ()
   stream.stop ();
 }
 
+void TestJttyTxStream::stopResetsOnlyAsynchronousSinks ()
+{
+  class StopSink final : public BufferSizeSink
+  {
+  public:
+    explicit StopSink (bool asynchronous) : BufferSizeSink {0}, asynchronous_ {asynchronous} {}
+    bool completionIsAsynchronous () const override { return asynchronous_; }
+    void reset () override { calls.append ("reset"); }
+    void stop () override { calls.append ("stop"); }
+    QStringList calls;
+  private:
+    bool asynchronous_;
+  };
+
+  for (bool asynchronous : {false, true})
+    {
+      TxAudioQueue queue;
+      queue.clear (queueEpoch (1));
+      StopSink sink {asynchronous};
+      JttyTxStream stream {queue};
+      stream.start (jttyRequest (1, 1), &sink);
+      sink.calls.clear ();
+      stream.stop ();
+      QCOMPARE (sink.calls, asynchronous ? QStringList ({"reset", "stop"}) : QStringList ({"stop"}));
+    }
+}
+
 void TestJttyTxStream::stopAppliesPendingResetAndAcknowledges ()
 {
   TxAudioQueue queue {8};
@@ -1029,6 +1062,36 @@ void TestJttyTxStream::pendingRequestBudgetRecoversAfterDelivery ()
   QCoreApplication::sendPostedEvents (&stream, QEvent::MetaCall);
   QCOMPARE (accepted.count (), 65);
   QCOMPARE (failed.count (), 1);
+}
+
+void TestJttyTxStream::bytesAvailableMatchesActiveState ()
+{
+  TxAudioQueue queue;
+  JttyTxStream stream {queue};
+  QCOMPARE (stream.bytesAvailable (), qint64 {0});
+
+  for (auto channel : {AudioDevice::Mono, AudioDevice::Both})
+    {
+      auto const epoch = queueEpoch (channel == AudioDevice::Mono ? 1 : 2);
+      stream.clearQueue (epoch);
+      stream.enqueuePcm (pcmBytes ({111, 222, 333, 444}), epoch, 1);
+
+      BufferSizeSink sink {4096};
+      auto request = jttyRequest (epoch.value (), 1, epoch.value ());
+      request.channel = channel;
+      stream.start (request, &sink);
+
+      QVERIFY (sink.startupBytesAvailable > 0);
+      QCOMPARE (sink.startupBytesAvailable % qint64 (stream.bytesPerFrame ()), qint64 {0});
+      QCOMPARE (stream.bytesAvailable (), sink.startupBytesAvailable);
+
+      auto const chunk = stream.read (qMin<qint64> (stream.bytesAvailable (),
+                                                    4 * qint64 (stream.bytesPerFrame ())));
+      QCOMPARE (chunk.size (), 4 * int (stream.bytesPerFrame ()));
+
+      stream.stop ();
+      QCOMPARE (stream.bytesAvailable (), qint64 {0});
+    }
 }
 
 QTEST_MAIN (TestJttyTxStream)

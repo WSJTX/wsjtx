@@ -1,6 +1,8 @@
 #ifndef CONFIGURATION_HPP_
 #define CONFIGURATION_HPP_
 
+#include <memory>
+
 #include <QObject>
 #include <functional>
 #include <optional>
@@ -16,6 +18,7 @@
 #include "Audio/TxRequest.hpp"
 #include "models/IARURegions.hpp"
 #include "Audio/AudioDevice.hpp"
+#include "Audio/AudioDeviceInfo.hpp"
 #include "Transceiver/Transceiver.hpp"
 #include "Network/CloudlogConfiguration.hpp"
 #include "logbook/HistoryFolder.hpp"
@@ -34,13 +37,13 @@ using TxRawPlayoutSnapshot = TxEvidence::TxRawPlayoutSnapshot;
 class QSerialPortInfo;
 class QSettings;
 class QWidget;
-class QAudioDeviceInfo;
 class QDir;
 class QNetworkAccessManager;
 class Bands;
 class FrequencyList_v2_101;
 class StationList;
 class QStringListModel;
+class HamlibStreamSession;
 class LotWUsers;
 class Cloudlog;
 class DecodeHighlightingModel;
@@ -123,10 +126,17 @@ public:
   QDir data_dir () const;
   QDir writeable_data_dir () const;
 
-  QAudioDeviceInfo const& audio_input_device () const;
+  AudioDeviceInfo const& audio_input_device () const;
   AudioDevice::Channel audio_input_channel () const;
-  QAudioDeviceInfo const& audio_output_device () const;
+  AudioDeviceInfo const& audio_output_device () const;
   AudioDevice::Channel audio_output_channel () const;
+  qint32 hamlib_audio_rx_attenuation_db () const;
+  bool hamlib_audio_rx () const;
+  bool hamlib_audio_tx () const;
+  static QString hamlib_version_string ();
+  bool hamlib_updates_supported () const;
+  std::shared_ptr<HamlibStreamSession> hamlib_stream_session () const;
+  void set_hamlib_audio_rx_active (bool);
 
   // These query methods should be used after a call to exec() to
   // determine if either the audio input or audio output stream
@@ -411,6 +421,13 @@ public:
   // Start the rig connection, safe and normal to call when rig is
   // already open.
   bool transceiver_online ();
+  bool recovery_active () const;
+  void pause_recovery (bool);
+  enum class RecoveryStatus {Inactive, Recovering, Paused, Reconnected, Stopped};
+  Q_ENUM (RecoveryStatus)
+  void stop_recovery ();
+  void retry_recovery ();
+  void set_hamlib_receive_expected (bool);
 
   // check if a real rig is configured
   bool is_dummy_rig () const;
@@ -535,6 +552,7 @@ public:
   //
   Q_SIGNAL void text_font_changed (QFont) const;
   Q_SIGNAL void decoded_text_font_changed (QFont) const;
+  Q_SIGNAL void hamlib_audio_rx_attenuation_changed (int attenuationDb) const;
 
   //
   // This signal is emitted when the UDP server changes
@@ -580,6 +598,8 @@ public:
   // CAT or PTT is about to be opened on the port the live footswitch uses
   Q_SIGNAL void footswitch_port_needed () const;
   Q_SIGNAL void transceiver_closing (bool failed) const;
+  Q_SIGNAL void hamlib_stream_session_changed (
+    std::shared_ptr<HamlibStreamSession> session) const;
   Q_SIGNAL void leavingSettings (bool) const;
 
   // Signals a failure of a control rig CAT or PTT connection.
@@ -589,6 +609,10 @@ public:
   // re-established with a call to transceiver_online(true) assuming
   // the fault condition has been rectified or is transient.
   Q_SIGNAL void transceiver_failure (QString const& reason) const;
+  Q_SIGNAL void recovery_status (QString text, RecoveryStatus status) const;
+  Q_SIGNAL void recovery_started (QString reason) const;
+  Q_SIGNAL void recovery_failed (QString reason) const;
+  Q_SIGNAL void hamlib_audio_error (QString reason) const;
 
   // signal announces audio devices are being enumerated
   //

@@ -28,7 +28,8 @@ if (NOT Hamlib_PKGCONF_FOUND)
   else ()
     set (Hamlib_LIBRARIES ${Hamlib_LIBRARIES};m;dl)
   endif ()
-elseif (UNIX AND NOT APPLE)
+elseif ((UNIX AND NOT APPLE)
+    OR (Hamlib_LIBRARY MATCHES "\\.a$" AND NOT Hamlib_LIBRARY MATCHES "\\.dll\\.a$"))
   set (Hamlib_LIBRARIES ${Hamlib_PKGCONF_STATIC_LDFLAGS})
 endif ()
 
@@ -46,6 +47,9 @@ foreach (_lib IN LISTS Hamlib_LIBRARIES Hamlib_PKGCONF_LDFLAGS)
     list (APPEND _Hamlib_EXTRA_LIBS ${_lib})
   endif ()
 endforeach ()
+
+# The imported location already selects the requested Hamlib library.
+list (REMOVE_ITEM _Hamlib_EXTRA_LIBS -lhamlib)
 
 if (Hamlib_FOUND AND NOT TARGET Hamlib::Hamlib)
   add_library (Hamlib::Hamlib UNKNOWN IMPORTED)

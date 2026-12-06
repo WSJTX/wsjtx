@@ -4,12 +4,20 @@
 
 #include "Audio/AudioOutputSink.hpp"
 
-#include <QAudioOutput>
-#include <QAudioDeviceInfo>
+#include <QScopedPointer>
+#include <QPointer>
+#include <QTimer>
 #include <QOperatingSystemVersion>
 
 class QIODevice;
-class QAudioDeviceInfo;
+
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+#include <QAudioSink>
+using AudioOutputBackend = QAudioSink;
+#else
+#include <QAudioOutput>
+using AudioOutputBackend = QAudioOutput;
+#endif
 
 // An instance of this sends audio data to a specified soundcard.
 
@@ -34,7 +42,7 @@ public:
   int bufferSize () const override;
 
 public Q_SLOTS:
-  void setFormat (QAudioDeviceInfo const& device, unsigned channels,
+  void setFormat (AudioDeviceInfo const& device, unsigned channels,
                   int frames_buffered = 0) override;
   void restart (QIODevice *, TxEvidence::TxPlaybackContext,
                 qint64 period_offset_ms = -1) override;
@@ -61,9 +69,10 @@ private:
                            qint64 backendStartSequence);
 
 private:
-  QAudioDeviceInfo m_device;
+  AudioDeviceInfo m_device;
   unsigned m_channels;
-  QScopedPointer<QAudioOutput> m_stream;
+  QScopedPointer<AudioOutputBackend> m_stream;
+  QPointer<QTimer> m_healthTimer;
   int m_framesBuffered;
   qreal m_volume;
   TxEvidence::TxPlaybackContext m_context;

@@ -173,6 +173,7 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
           && m_qsoCompletion->phase != QsoCompletion::Phase::Ordinary
           && !(m_qsoCompletion->phase == QsoCompletion::Phase::TimedOut
                && repeatContextIsCurrent (m_qsoCompletion))) endQsoRepeat (QsoRepeatEnd::Superseded);
+      if (!m_auto) m_networkTxLastAttemptedSlotMs = -1;
       m_auto = checked;
       if (pounce && !m_pounceSelectionTimer.isActive ()) m_pounceSelectionTimer.start (3000);
   } else {
@@ -485,7 +486,13 @@ void MainWindow::on_addButton_clicked()                       //Add button
     if (f0.exists ()) f0.remove ();
     f1.copy (old_path);                       // copying as we want to
                                               // preserve symlinks
-    f1.open (QFile::WriteOnly | QFile::Text); // truncates
+    if (!f1.open (QFile::WriteOnly | QFile::Text)) {
+      m_call3Modified = false;
+      MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
+                                   , tr ("Cannot open \"%1\" for writing: %2")
+                                   .arg (f1.fileName ()).arg (f1.errorString ()));
+      return;
+    }
     f2.seek (0);
     QByteArray tmp = f2.readAll();
     if (tmp != (const char*)NULL) f1.write (tmp);                 // copy contents
@@ -675,8 +682,9 @@ void MainWindow::requestTxStop (TxEvidence::TxStopReason reason)
   else endQsoRepeat (QsoRepeatEnd::AutoDisabled);
   cancelRigTune ();
   setBestSPArmed (false);
+  m_networkTxAudioStartMs = -1;
   noteTxStopReason (reason);
-  bool const pending_start = m_tx_when_ready || ptt1Timer.isActive ();
+  bool const pending_start = m_tx_when_ready || ptt1Timer.isActive () || m_networkTxDrainPending;
   m_tx_when_ready = false;
   ptt1Timer.stop ();
   TxAgainTimer.stop ();
@@ -733,6 +741,7 @@ void MainWindow::on_pbT2R_2_clicked()
 void MainWindow::on_readFreq_clicked()
 {
   if (m_transmitting) return;
+  m_config.retry_recovery ();
 
   if (m_operatingFrequency.recoveryRequired ())
     {

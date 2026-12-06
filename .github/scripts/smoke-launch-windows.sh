@@ -23,6 +23,13 @@ readonly TIMEOUT_SECS=20
 exe="${1:?usage: smoke-launch-windows.sh <exe> [args...]}"
 shift || true
 
+expect_startup_marker=false
+for argument in "$@"; do
+  if [ "$argument" = --startup-smoke-test ]; then
+    expect_startup_marker=true
+  fi
+done
+
 if [ ! -f "$exe" ]; then
   echo "::error::smoke-launch: executable not found: $exe"
   exit 1
@@ -50,6 +57,11 @@ if [ "$code" -eq 124 ]; then
 fi
 
 if [ "$code" -eq 0 ]; then
+  if [ "$expect_startup_marker" = true ] && ! grep -Fq 'WSJT-X startup smoke test passed' launch.out; then
+    echo "::error::smoke-launch: WSJT-X did not report startup readiness"
+    cat launch.out || true
+    exit 1
+  fi
   cat launch.out || true
   echo "smoke-launch OK: $exe loaded and exited cleanly"
   exit 0

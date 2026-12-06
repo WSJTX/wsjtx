@@ -32,6 +32,10 @@ namespace TxEvidence
     QVector<int> cw_id;
     qint64 start_window_open_ms {-1};
     qint64 start_window_close_ms {-1};
+    // UTC anchor for sample zero, independent of asynchronous device preparation.
+    qint64 scheduled_audio_start_ms {-1};
+    // Exclusive deadline for joining the original waveform timeline; unset requires sample zero.
+    qint64 scheduled_latest_start_ms {-1};
   };
 
   inline bool operator == (TxRequest const& lhs, TxRequest const& rhs)
@@ -53,7 +57,9 @@ namespace TxEvidence
       && lhs.silent == rhs.silent
       && lhs.cw_id == rhs.cw_id
       && lhs.start_window_open_ms == rhs.start_window_open_ms
-      && lhs.start_window_close_ms == rhs.start_window_close_ms;
+      && lhs.start_window_close_ms == rhs.start_window_close_ms
+      && lhs.scheduled_audio_start_ms == rhs.scheduled_audio_start_ms
+      && lhs.scheduled_latest_start_ms == rhs.scheduled_latest_start_ms;
   }
 
   inline bool operator != (TxRequest const& lhs, TxRequest const& rhs)

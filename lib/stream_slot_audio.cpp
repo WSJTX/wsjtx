@@ -71,10 +71,10 @@ namespace
   constexpr double twoPi = 2.0 * 3.141592653589793238462;
   constexpr std::int16_t rampIncrement = 64;  // RAMP_INCREMENT
 
-  // Qt 5's qRound (double).
+  // Round halfway away from zero, matching Modulator and Qt 6's qRound.
   int qtRound (double d)
   {
-    return d >= 0.0 ? int (d + 0.5) : int (d - double (int (d - 1)) + 0.5) + int (d - 1);
+    return static_cast<int> (std::lround (d));
   }
 
   // The TxEvidence::TxRequest members Modulator reads, without test noise.

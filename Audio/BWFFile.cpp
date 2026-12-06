@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <QDate>
 #include <QTime>
+#include <QTimeZone>
 #include <QString>
 #include <QUuid>
 
@@ -18,6 +19,51 @@
 
 namespace
 {
+  BWFFile::PcmFormat pcm_format (QAudioFormat const& format)
+  {
+    if (!format.isValid ()) return {};
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    auto const sample_format = format.sampleFormat ();
+    if (sample_format != QAudioFormat::UInt8 && sample_format != QAudioFormat::Int16
+        && sample_format != QAudioFormat::Int32) return {};
+    return {format.sampleRate (), format.channelCount (),
+            format.bytesPerSample () * 8, QSysInfo::ByteOrder};
+#else
+    if (format.codec () != "audio/pcm"
+        || (format.sampleSize () == 8 ? format.sampleType () != QAudioFormat::UnSignedInt
+            : format.sampleType () != QAudioFormat::SignedInt)) return {};
+    return {format.sampleRate (), format.channelCount (), format.sampleSize (),
+            format.byteOrder () == QAudioFormat::BigEndian
+              ? QSysInfo::BigEndian : QSysInfo::LittleEndian};
+#endif
+  }
+
+  QAudioFormat device_format (BWFFile::PcmFormat const& pcm)
+  {
+    QAudioFormat format;
+    if (!pcm.isValid ()) return format;
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    if (pcm.bits_per_sample > 8 && pcm.byte_order != QSysInfo::ByteOrder) return {};
+    switch (pcm.bits_per_sample)
+      {
+      case 8: format.setSampleFormat (QAudioFormat::UInt8); break;
+      case 16: format.setSampleFormat (QAudioFormat::Int16); break;
+      case 32: format.setSampleFormat (QAudioFormat::Int32); break;
+      default: return {};
+      }
+#else
+    format.setCodec ("audio/pcm");
+    format.setSampleSize (pcm.bits_per_sample);
+    format.setSampleType (pcm.bits_per_sample == 8 ? QAudioFormat::UnSignedInt
+                          : QAudioFormat::SignedInt);
+    format.setByteOrder (pcm.byte_order == QSysInfo::BigEndian
+                         ? QAudioFormat::BigEndian : QAudioFormat::LittleEndian);
+#endif
+    format.setSampleRate (pcm.sample_rate);
+    format.setChannelCount (pcm.channel_count);
+    return format;
+  }
+
   qint64 constexpr riff_type_size = 4;
   int constexpr max_chunk_read_size = (std::numeric_limits<int>::max) ();
 
@@ -100,7 +146,7 @@ namespace
   void assign_fixed_field (char (&field)[N], QByteArray const& value)
   {
     ::memset (field, '\0', N);
-    auto const length = std::min (value.size (), static_cast<int> (N));
+    auto const length = std::min<qint64> (value.size (), N);
     if (length > 0)
       {
         ::memcpy (field, value.constData (), static_cast<size_t> (length));
@@ -211,7 +257,7 @@ class BWFFile::impl final
 public:
   using FileError = QFile::FileError;
 
-  impl (QAudioFormat const& format)
+  impl (PcmFormat const& format)
     : header_dirty_ {true}
     , format_ {format}
     , header_length_ {-1}
@@ -220,7 +266,7 @@ public:
   {
   }
 
-  impl (QAudioFormat const& format, QString const& name)
+  impl (PcmFormat const& format, QString const& name)
     : header_dirty_ {true}
     , format_ {format}
     , file_ {name}
@@ -230,7 +276,7 @@ public:
   {
   }
 
-  impl (QAudioFormat const& format, QString const& name, InfoDictionary const& dictionary)
+  impl (PcmFormat const& format, QString const& name, InfoDictionary const& dictionary)
     : header_dirty_ {true}
     , format_ {format}
     , file_ {name}
@@ -248,7 +294,7 @@ public:
 
   bool initialize (BWFFile * self, OpenMode mode);
   bool read_header ();
-  bool write_header (QAudioFormat);
+  bool write_header (PcmFormat);
   bool update_header ();
 
   BroadcastAudioExtension const * bext () const
@@ -268,7 +314,7 @@ public:
   }
 
   bool header_dirty_;
-  QAudioFormat format_;
+  PcmFormat format_;
   QFile file_;
   QByteArray bext_;
   InfoDictionary info_dictionary_;
@@ -353,12 +399,8 @@ bool BWFFile::impl::read_header ()
                       auto const sample_rate = be ? qFromBigEndian<quint32> (fmt.sample_rate) : qFromLittleEndian<quint32> (fmt.sample_rate);
                       auto const bits_per_sample = be ? qFromBigEndian<quint16> (fmt.bits_per_sample) : qFromLittleEndian<quint16> (fmt.bits_per_sample);
                       if (!valid_pcm_format (channels, sample_rate, bits_per_sample)) return false;
-                      format_.setByteOrder (be ? QAudioFormat::BigEndian : QAudioFormat::LittleEndian);
-                      format_.setChannelCount (channels);
-                      format_.setCodec ("audio/pcm");
-                      format_.setSampleRate (sample_rate);
-                      format_.setSampleSize (bits_per_sample);
-                      format_.setSampleType (8 == bits_per_sample ? QAudioFormat::UnSignedInt : QAudioFormat::SignedInt);
+                      format_ = {static_cast<int> (sample_rate), channels, bits_per_sample,
+                                 be ? QSysInfo::BigEndian : QSysInfo::LittleEndian};
                     }
                   else if (!memcmp (&wave_desc.id_, "data", 4))
                     {
@@ -404,14 +446,14 @@ bool BWFFile::impl::read_header ()
   return data_size_ >= 0 && file_.seek (header_length_);
 }
 
-bool BWFFile::impl::write_header (QAudioFormat format)
+bool BWFFile::impl::write_header (PcmFormat format)
 {
   data_size_ = -1;
-  if ("audio/pcm" != format.codec ()) return false;
+  if (!format.isValid ()) return false;
   if (!(file_.openMode () & WriteOnly)) return false;
   if (!file_.seek (0)) return false;
   header_length_ = 0;
-  bool be {QAudioFormat::BigEndian == format_.byteOrder ()};
+  bool be {QSysInfo::BigEndian == format.byte_order};
   Desc desc {be ? "RIFX" : "RIFF"};
   if (file_.write (&desc, sizeof desc) != sizeof desc) return false;
   header_dirty_ = true;
@@ -421,21 +463,21 @@ bool BWFFile::impl::write_header (QAudioFormat format)
   if (be)
     {
       fmt.audio_format = qToBigEndian<quint16> (1); // PCM
-      fmt.num_channels = qToBigEndian<quint16> (format.channelCount ());
-      fmt.sample_rate = qToBigEndian<quint32> (format.sampleRate ());
-      fmt.byte_rate = qToBigEndian<quint32> (format.bytesForDuration (1000000));
+      fmt.num_channels = qToBigEndian<quint16> (format.channel_count);
+      fmt.sample_rate = qToBigEndian<quint32> (format.sample_rate);
+      fmt.byte_rate = qToBigEndian<quint32> (quint64 (format.sample_rate) * format.bytesPerFrame ());
       fmt.block_align = qToBigEndian<quint16> (format.bytesPerFrame ());
-      fmt.bits_per_sample = qToBigEndian<quint16> (format.sampleSize ());
+      fmt.bits_per_sample = qToBigEndian<quint16> (format.bits_per_sample);
       desc.set ("fmt", qToBigEndian<quint32> (sizeof fmt));
     }
   else
     {
       fmt.audio_format = qToLittleEndian<quint16> (1); // PCM
-      fmt.num_channels = qToLittleEndian<quint16> (format.channelCount ());
-      fmt.sample_rate = qToLittleEndian<quint32> (format.sampleRate ());
-      fmt.byte_rate = qToLittleEndian<quint32> (format.bytesForDuration (1000000));
+      fmt.num_channels = qToLittleEndian<quint16> (format.channel_count);
+      fmt.sample_rate = qToLittleEndian<quint32> (format.sample_rate);
+      fmt.byte_rate = qToLittleEndian<quint32> (quint64 (format.sample_rate) * format.bytesPerFrame ());
       fmt.block_align = qToLittleEndian<quint16> (format.bytesPerFrame ());
-      fmt.bits_per_sample = qToLittleEndian<quint16> (format.sampleSize ());
+      fmt.bits_per_sample = qToLittleEndian<quint16> (format.bits_per_sample);
       desc.set ("fmt", qToLittleEndian<quint32> (sizeof fmt));
     }
   if (file_.write (&desc, sizeof desc) != sizeof desc) return false;
@@ -451,7 +493,7 @@ bool BWFFile::impl::update_header ()
 {
   if (header_length_ < 0 || !(file_.openMode () & WriteOnly)) return false;
   auto position = file_.pos ();
-  bool be {QAudioFormat::BigEndian == format_.byteOrder ()};
+  bool be {QSysInfo::BigEndian == format_.byte_order};
   Desc desc;
   auto size = data_size_ < 0 ? file_.size () - header_length_ : data_size_;
   if (!file_.seek (header_length_ - sizeof desc)) return false;
@@ -539,18 +581,34 @@ bool BWFFile::impl::update_header ()
 // BWFFile implementation
 //
 BWFFile::BWFFile (QAudioFormat const& format, QObject * parent)
+  : BWFFile {pcm_format (format), parent}
+{
+}
+
+BWFFile::BWFFile (QAudioFormat const& format, QString const& name, QObject * parent)
+  : BWFFile {pcm_format (format), name, parent}
+{
+}
+
+BWFFile::BWFFile (QAudioFormat const& format, QString const& name
+                  , InfoDictionary const& dictionary, QObject * parent)
+  : BWFFile {pcm_format (format), name, dictionary, parent}
+{
+}
+
+BWFFile::BWFFile (PcmFormat const& format, QObject * parent)
   : QIODevice {parent}
   , m_ {format}
 {
 }
 
-BWFFile::BWFFile (QAudioFormat const& format, QString const& name, QObject * parent)
+BWFFile::BWFFile (PcmFormat const& format, QString const& name, QObject * parent)
   : QIODevice {parent}
   , m_ {format, name}
 {
 }
 
-BWFFile::BWFFile (QAudioFormat const& format, QString const& name
+BWFFile::BWFFile (PcmFormat const& format, QString const& name
                   , InfoDictionary const& dictionary, QObject * parent)
   : QIODevice {parent}
   , m_ {format, name, dictionary}
@@ -778,7 +836,9 @@ bool BWFFile::open (int fd, OpenMode mode, FileHandleFlags flags)
   return success;
 }
 
-QAudioFormat const& BWFFile::format () const {return m_->format_;}
+QAudioFormat BWFFile::format () const {return device_format (m_->format_);}
+
+auto BWFFile::pcmFormat () const -> PcmFormat const& {return m_->format_;}
 
 auto BWFFile::list_info () -> InfoDictionary&
 {
@@ -839,7 +899,12 @@ QDateTime BWFFile::bext_origination_date_time () const
 {
   if (!m_->bext ()) return {};
   return {QDate::fromString (fixed_field_prefix_string (m_->bext ()->origination_date_, 10), "yyyy-MM-dd"),
-      QTime::fromString (fixed_field_prefix_string (m_->bext ()->origination_time_, 8), "hh-mm-ss"), Qt::UTC};
+      QTime::fromString (fixed_field_prefix_string (m_->bext ()->origination_time_, 8), "hh-mm-ss"),
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+      QTimeZone {QTimeZone::UTC}};
+#else
+      Qt::UTC};
+#endif
 }
 
 void BWFFile::bext_origination_date_time (QDateTime const& dt)
@@ -853,8 +918,9 @@ void BWFFile::bext_origination_date_time (QDateTime const& dt)
 
 quint64 BWFFile::bext_time_reference () const
 {
-  if (!m_->bext ()) return 0;
-  return (quint64 (m_->bext ()->time_reference_high_) << 32) + m_->bext ()->time_reference_low_;
+  auto const * bext = m_->bext ();
+  if (!bext) return 0;
+  return (quint64 (bext->time_reference_high_) << 32) + bext->time_reference_low_;
 }
 
 void BWFFile::bext_time_reference (quint64 time_code)

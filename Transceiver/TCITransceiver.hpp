@@ -187,11 +187,11 @@ protected:
     return static_cast<qint16> (K * sample);
   }
 
-  void store (float const * source, size_t numFrames, qint16 * dest,
+  void store (char const * source, size_t numFrames, qint16 * dest,
               double gain)
   {
     for (size_t i {0}; i < numFrames; ++i) {
-      dest[i] = tci_audio_sample_to_int16 (gain * source[i * 2]);
+      dest[i] = tci_audio_sample_to_int16 (gain * TciStream::read_float (source + i * 2 * sizeof (float)));
     }
   }
 
@@ -350,7 +350,7 @@ private:
   static size_t const max_buffer_size {7 * 512};
   QScopedArrayPointer<short> m_buffer; // de-interleaved sample buffer
   unsigned m_bufferPos;
-  quint32 writeAudioData (float * data, qint32 maxSize);
+  quint32 writeAudioData (char const * data, qint32 maxSize);
   static size_t const rxChannels = 2;
   // Transmit audio generation
   quint16 readAudioData (float * data, qint32 maxSize, quint32 channels, qreal txVolume);
@@ -406,7 +406,6 @@ private:
   
   QByteArray m_tx1[8];
   int tx_fifo, tx_fifo2;
-  quint32 last_type;  
   std::string debug_file_;
   std::string wav_file_;
   std::mutex mtx_;

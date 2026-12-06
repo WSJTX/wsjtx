@@ -3,11 +3,13 @@
 #include <cstdlib>
 #include <cmath>
 #include <iomanip>
-#include <QAudioDeviceInfo>
 #include <QAudioFormat>
-#include <QAudioInput>
 #include <QSysInfo>
 #include <QDebug>
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+#include <QMediaDevices>
+#include <algorithm>
+#endif
 
 #include "Logger.hpp"
 
@@ -16,7 +18,7 @@
 void SoundInput::updateStreamInterruption (QAudio::State state, QAudio::Error error)
 {
   bool interrupted = state == QAudio::IdleState || state == QAudio::SuspendedState;
-#if QT_VERSION >= QT_VERSION_CHECK (5, 10, 0)
+#if QT_VERSION >= QT_VERSION_CHECK (5, 10, 0) && QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
   interrupted = interrupted || state == QAudio::InterruptedState;
 #endif
   bool const newError = error != QAudio::NoError && error != m_lastStreamError;
@@ -39,6 +41,9 @@ bool SoundInput::checkStream ()
   if (m_stream)
     {
       updateStreamInterruption (m_stream->state (), m_stream->error ());
+      if (m_healthTimer && m_stream->error () != QAudio::NoError
+          && m_stream->error () != QAudio::UnderrunError)
+        m_healthTimer->stop ();
       switch (m_stream->error ())
         {
         case QAudio::OpenError:
@@ -90,28 +95,45 @@ void SoundInput::publishStreamDescriptor ()
     }
 }
 
-void SoundInput::start(QAudioDeviceInfo const& device, int framesPerBuffer, AudioDevice * sink
+void SoundInput::start(AudioDeviceInfo const& requestedDevice, int framesPerBuffer, AudioDevice * sink
                        , unsigned downSampleFactor, AudioDevice::Channel channel)
 {
   Q_ASSERT (sink);
 
   stop ();
 
+  auto device = requestedDevice;
   if (device.isNull ())
     {
       return;
     }
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  auto const devices = QMediaDevices::audioInputs ();
+  auto const currentDevice = std::find_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& current) {
+    return current.id () == device.id ();
+  });
+  if (currentDevice == devices.cend ())
+    {
+      reportDeviceUnavailable (tr ("The selected audio input device is not available."));
+      return;
+    }
+  device = *currentDevice;
+#endif
 
   m_sink = sink;
 
   QAudioFormat format (device.preferredFormat());
 //  qDebug () << "Preferred audio input format:" << format;
   format.setChannelCount (AudioDevice::Mono == channel ? 1 : 2);
-  format.setCodec ("audio/pcm");
   format.setSampleRate (12000 * downSampleFactor);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  format.setSampleFormat (QAudioFormat::Int16);
+#else
+  format.setCodec ("audio/pcm");
   format.setSampleType (QAudioFormat::SignedInt);
   format.setSampleSize (16);
   format.setByteOrder (QAudioFormat::Endian (QSysInfo::ByteOrder));
+#endif
   if (!format.isValid ())
     {
       Q_EMIT error (tr ("Requested input audio format is not valid."));
@@ -125,14 +147,33 @@ void SoundInput::start(QAudioDeviceInfo const& device, int framesPerBuffer, Audi
     }
   // qDebug () << "Selected audio input format:" << format;
 
-  m_stream.reset (new QAudioInput {device, format});
+  m_stream.reset (new AudioInputBackend {device, format});
   if (!checkStream ())
     {
       return;
     }
 
-  connect (m_stream.data(), &QAudioInput::stateChanged, this, &SoundInput::handleStateChanged);
-  connect (m_stream.data(), &QAudioInput::notify, [this] () {checkStream ();});
+  connect (m_stream.data(), &AudioInputBackend::stateChanged, this, &SoundInput::handleStateChanged);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  m_healthTimer = new QTimer {m_stream.data ()};
+  m_healthTimer->setInterval (1000);
+  auto const streamSequence = m_streamSequence;
+  connect (m_healthTimer, &QTimer::timeout, this, [this, streamSequence] {
+    if (streamSequence == m_streamSequence) checkStream ();
+  });
+  auto * mediaDevices = new QMediaDevices {m_stream.data ()};
+  connect (mediaDevices, &QMediaDevices::audioInputsChanged, this,
+           [this, streamSequence, deviceId = device.id ()] {
+    if (!m_stream || streamSequence != m_streamSequence) return;
+    auto const devices = QMediaDevices::audioInputs ();
+    if (std::any_of (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& current) {
+      return current.id () == deviceId;
+    })) return;
+    reportDeviceUnavailable (tr ("The selected audio input device has been disconnected."));
+  }, Qt::QueuedConnection);
+#else
+  connect (m_stream.data(), &AudioInputBackend::notify, this, [this] {checkStream ();});
+#endif
 
   //qDebug () << "SoundIn default buffer size (bytes):" << m_stream->bufferSize () << "period size:" << m_stream->periodSize ();
   // the Windows MME version of QAudioInput uses 1/5 of the buffer
@@ -143,12 +184,15 @@ void SoundInput::start(QAudioDeviceInfo const& device, int framesPerBuffer, Audi
     }
   if (m_sink->initialize (QIODevice::WriteOnly, channel))
     {
+      publishStreamDescriptor ();
       m_stream->start (sink);
       auto const stream_ok = checkStream ();
+      if (stream_ok && m_healthTimer && m_stream->state () == QAudio::ActiveState)
+        m_healthTimer->start ();
       cummulative_lost_usec_ = -1;
-      if (stream_ok)
+      if (!stream_ok)
         {
-          publishStreamDescriptor ();
+          clearStreamDescriptor ();
         }
 //      LOG_DEBUG ("Selected buffer size (bytes): " << m_stream->bufferSize () << " period size: " << m_stream->periodSize ());
     }
@@ -160,6 +204,7 @@ void SoundInput::start(QAudioDeviceInfo const& device, int framesPerBuffer, Audi
 
 void SoundInput::suspend ()
 {
+  if (m_healthTimer) m_healthTimer->stop ();
   if (m_stream)
     {
 //      m_stream->suspend ();
@@ -167,6 +212,13 @@ void SoundInput::suspend ()
       checkStream ();
     }
   if (m_sink) m_sink->finishInput ();
+}
+
+void SoundInput::reportDeviceUnavailable (QString const& message)
+{
+  stop ();
+  Q_EMIT deviceUnavailable ();
+  Q_EMIT error (message);
 }
 
 void SoundInput::resume ()
@@ -183,6 +235,8 @@ void SoundInput::resume ()
       m_stream->start (m_sink);  // better stop and restart audio (fixes issues on Linux and macOS)
       if (checkStream ())
         {
+          if (m_healthTimer && m_stream->state () == QAudio::ActiveState)
+            m_healthTimer->start ();
           publishStreamDescriptor ();
         }
     }
@@ -190,6 +244,7 @@ void SoundInput::resume ()
 
 void SoundInput::handleStateChanged (QAudio::State newState)
 {
+  if (m_healthTimer && newState != QAudio::ActiveState) m_healthTimer->stop ();
   if (m_stream) updateStreamInterruption (newState, m_stream->error ());
   switch (newState)
     {
@@ -198,6 +253,9 @@ void SoundInput::handleStateChanged (QAudio::State newState)
       break;
 
     case QAudio::ActiveState:
+      if (m_healthTimer && m_stream
+          && (m_stream->error () == QAudio::NoError || m_stream->error () == QAudio::UnderrunError))
+        m_healthTimer->start ();
       reset (false);
       Q_EMIT status (tr ("Receiving"));
       break;
@@ -206,7 +264,7 @@ void SoundInput::handleStateChanged (QAudio::State newState)
       Q_EMIT status (tr ("Suspended"));
       break;
 
-#if QT_VERSION >= QT_VERSION_CHECK (5, 10, 0)
+#if QT_VERSION >= QT_VERSION_CHECK (5, 10, 0) && QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
     case QAudio::InterruptedState:
       Q_EMIT status (tr ("Interrupted"));
       break;
@@ -261,6 +319,8 @@ void SoundInput::reset (bool report_dropped_frames)
 
 void SoundInput::stop()
 {
+  ++m_streamSequence;
+  if (m_healthTimer) m_healthTimer->stop ();
   if (m_stream)
     {
       m_stream->stop ();

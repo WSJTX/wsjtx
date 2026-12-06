@@ -94,7 +94,7 @@ private:
 
 QString TestAD1CCty::data_directory () const
 {
-  return QStandardPaths::writableLocation (QStandardPaths::DataLocation);
+  return QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation);
 }
 
 bool TestAD1CCty::write_data_file (QString const& name, QByteArray const& contents)

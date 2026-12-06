@@ -11,6 +11,9 @@ inputs:
   deployment_target:
     description: "macOS deployment target version"
     required: true
+  qt_major:
+    description: "Qt major version used by the paired build"
+    required: true
   hamlib_branch:
     description: "Hamlib branch to build"
     required: true
@@ -25,13 +28,14 @@ runs:
         ARCH: ${{ inputs.arch }}
         DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
         RUNNER: ${{ inputs.runner }}
+        QT_MAJOR: ${{ inputs.qt_major }}
       run: .github/scripts/validate-ci-inputs.sh
 
     - name: Verify macOS build tuple
       shell: bash
       run: |
-        case "${{ inputs.arch }}:${{ inputs.runner }}:${{ inputs.deployment_target }}" in
-          arm64:macos-15:11.0|x86_64:macos-15-intel:10.13)
+        case "${{ inputs.qt_major }}:${{ inputs.arch }}:${{ inputs.runner }}:${{ inputs.deployment_target }}" in
+          5:arm64:macos-15:11.0|5:x86_64:macos-15-intel:10.13|6:arm64:macos-15:14.4|6:x86_64:macos-15-intel:14.4)
             echo "Using supported macOS dependency tuple: ${{ inputs.arch }} on ${{ inputs.runner }} targeting ${{ inputs.deployment_target }}"
             ;;
           *)
@@ -46,10 +50,11 @@ runs:
 
     - name: Install dependencies
       shell: bash
-      run: brew install cmake autoconf automake libtool pkg-config
+      run: brew install cmake ninja autoconf automake libtool pkg-config
 
-    - name: Compute Qt cache key
+    - name: Compute Qt 5 cache key
       id: qt-key
+      if: inputs.qt_major == '5'
       shell: bash
       run: |
         .github/scripts/macos-qt-cache-key.sh \
@@ -58,29 +63,38 @@ runs:
           --deployment-target "${{ inputs.deployment_target }}" \
           --github-output
 
+    - name: Compute Qt 6 cache key
+      id: qt6-key
+      if: inputs.qt_major == '6'
+      shell: bash
+      run: |
+        bash .github/scripts/macos-qt6-cache-key.sh \
+          --arch "${{ inputs.arch }}" --runner "${{ inputs.runner }}" --deployment-target "${{ inputs.deployment_target }}" \
+          --github-output
+
     - name: Restore Qt cache
       id: qt-cache
       uses: actions/cache/restore@v5
       with:
         path: qt-prefix
-        key: ${{ steps.qt-key.outputs.key }}
+        key: ${{ inputs.qt_major == '6' && steps.qt6-key.outputs.key || steps.qt-key.outputs.key }}
 
     - name: Build Qt
       id: qt-build
       if: steps.qt-cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
-        .github/scripts/build-qt-macos.sh \
-          --arch "${{ inputs.arch }}" \
-          --deployment-target "${{ inputs.deployment_target }}" \
-          --prefix "${GITHUB_WORKSPACE}/qt-prefix"
-
-    - name: Save Qt cache
-      if: steps.qt-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
-      with:
-        path: qt-prefix
-        key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+        if [ "${{ inputs.qt_major }}" = 5 ]; then
+          .github/scripts/build-qt-macos.sh \
+            --arch "${{ inputs.arch }}" \
+            --deployment-target "${{ inputs.deployment_target }}" \
+            --prefix "${GITHUB_WORKSPACE}/qt-prefix"
+        else
+          bash .github/scripts/build-qt6.sh \
+            --controlled-macos --release-security-fixes --deployment-target "${{ inputs.deployment_target }}" \
+            --prefix "${GITHUB_WORKSPACE}/qt-prefix" \
+            --work-root "${RUNNER_TEMP}/qt6-controlled-work" --jobs 2
+        fi
 
     - name: Verify Qt prefix
       shell: bash
@@ -90,6 +104,13 @@ runs:
           --arch "${{ inputs.arch }}" \
           --allow-prefix "${GITHUB_WORKSPACE}/qt-prefix" \
           "${GITHUB_WORKSPACE}/qt-prefix"
+
+    - name: Save Qt cache
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: qt-prefix
+        key: ${{ steps.qt-cache.outputs.cache-primary-key }}
 
     - name: Install controlled ARM gfortran
       id: controlled-arm-fc

@@ -1,4 +1,5 @@
 #include "livecq_parser.h"
+#include <QTimeZone>
 
 #include "../validators/LiveCQCallsign.hpp"
 

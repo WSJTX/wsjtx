@@ -1,11 +1,15 @@
 #ifndef HAMLIB_TRANSCEIVER_HPP_
 #define HAMLIB_TRANSCEIVER_HPP_
 
+#include <memory>
+
 #include <QString>
 
 #include "TransceiverFactory.hpp"
 #include "PollingTransceiver.hpp"
 #include "pimpl_h.hpp"
+
+class HamlibStreamSession;
 
 // hamlib transceiver and PTT mostly delegated directly to hamlib Rig class
 class HamlibTransceiver final
@@ -22,6 +26,8 @@ public:
   explicit HamlibTransceiver (logger_type *, TransceiverFactory::PTTMethod ptt_type, QString const& ptt_port,
                               QObject * parent = nullptr);
   ~HamlibTransceiver ();
+
+  std::shared_ptr<HamlibStreamSession> streamSession () const;
 
 private:
   void load_user_settings ();

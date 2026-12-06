@@ -2,7 +2,9 @@
 #define TCI_STREAM_HPP__
 
 #include <cstddef>
+#include <cstring>
 #include <limits>
+#include <optional>
 
 #include <QByteArray>
 #include <QString>
@@ -81,10 +83,13 @@ namespace TciStream
       ? reinterpret_cast<Header *> (frame->data ()) : nullptr;
   }
 
-  inline Header const * header (QByteArray const& frame)
+  inline std::optional<Header> read_header (QByteArray const& frame)
   {
-    return frame.size () >= static_cast<int> (HeaderSize)
-      ? reinterpret_cast<Header const *> (frame.constData ()) : nullptr;
+    if (frame.size () < static_cast<int> (HeaderSize)) return std::nullopt;
+    // A WebSocket payload can start at any byte offset into the socket buffer.
+    Header result;
+    std::memcpy (&result, frame.constData (), sizeof (result));
+    return result;
   }
 
   inline float * float_payload (QByteArray * frame)
@@ -93,10 +98,11 @@ namespace TciStream
       ? reinterpret_cast<float *> (frame->data () + HeaderSize) : nullptr;
   }
 
-  inline float const * float_payload (QByteArray const& frame)
+  inline float read_float (char const * bytes)
   {
-    return header (frame)
-      ? reinterpret_cast<float const *> (frame.constData () + HeaderSize) : nullptr;
+    float sample;
+    std::memcpy (&sample, bytes, sizeof (sample));
+    return sample;
   }
 
   inline bool has_complete_float_payload (QByteArray const& frame, quint32 scalar_count)

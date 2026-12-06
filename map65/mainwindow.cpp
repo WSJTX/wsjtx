@@ -949,6 +949,9 @@ static QString paHostApiName(int device)
 void MainWindow::writeSettings()
 {
   QSettings settings(m_settings_filename, QSettings::IniFormat);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   {
     SettingsGroup g {&settings, "MainWindow"};
     settings.setValue("geometry", saveGeometry());
@@ -1043,6 +1046,9 @@ void MainWindow::writeSettings()
 void MainWindow::readSettings()
 {
   QSettings settings(m_settings_filename, QSettings::IniFormat);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   auto const pskReporterSettings = readMap65PSKReporterSettings(settings);
   {
     SettingsGroup g {&settings, "MainWindow"};

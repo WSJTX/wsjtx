@@ -2,6 +2,9 @@
 #define DATE_TIME_EDIT_HPP_
 
 #include <QDateTimeEdit>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QTimeZone>
+#endif
 
 class QWidget;
 
@@ -16,7 +19,11 @@ public:
     : QDateTimeEdit {parent}
   {
     setDisplayFormat (locale ().dateFormat (QLocale::ShortFormat) + " hh:mm:ss");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    setTimeZone (QTimeZone::UTC);
+#else
     setTimeSpec (Qt::UTC);
+#endif
   }
 };
 

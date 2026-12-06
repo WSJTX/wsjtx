@@ -168,11 +168,16 @@ EOF
   }
   write_jammy_manifest
   WSJTX_CI_IMAGE_PROFILE=normal-jammy run_verify >/dev/null
+  if WSJTX_CI_IMAGE_PROFILE=normal-jammy WSJTX_BUILD_QT_MAJOR=6 run_verify >"$fixture/qt6-cmake-rejection" 2>&1; then
+    echo "Expected the Qt 6 build to reject a Jammy image without its pinned CMake" >&2
+    exit 1
+  fi
+  grep -q 'qt6_cmake_version mismatch' "$fixture/qt6-cmake-rejection"
   if WSJTX_CI_IMAGE_PROFILE=normal-noble run_verify >/dev/null 2>&1; then
     echo "Expected the Noble profile to reject a Jammy image" >&2
     exit 1
   fi
-  for invalid in qt_version=5.15.3 glibc_version=2.39 cmake_version=3.28.3 compiler_version=13.3.0; do
+  for invalid in qt_version=5.15.3 glibc_version=2.39 cmake_version=3.25.3 compiler_version=13.3.0; do
     write_jammy_manifest
     echo "$invalid" >> "$manifest"
     if WSJTX_CI_IMAGE_PROFILE=normal-jammy run_verify >/dev/null 2>&1; then

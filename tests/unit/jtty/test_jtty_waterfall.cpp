@@ -14,9 +14,6 @@ QVector<QColor> g_ColorTbl (256, Qt::black);
 class TestablePlotter final : public CPlotter
 {
 public:
-  using CPlotter::mouseDoubleClickEvent;
-  using CPlotter::mouseReleaseEvent;
-
   TestablePlotter ()
   {
     setMode ("JTTY");
@@ -50,11 +47,23 @@ public:
     draw (values.data (), true, false);
   }
 
-  void clickRow (int row)
+  void releaseAt (QPoint position, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
   {
-    QMouseEvent event {QEvent::MouseButtonDblClick, QPointF (100, waterfallTop () + row),
+    QMouseEvent event {QEvent::MouseButtonRelease, position, mapToGlobal (position),
+                       Qt::LeftButton, Qt::LeftButton, modifiers};
+    mouseReleaseEvent (&event);
+  }
+
+  void doubleClickAt (QPoint position)
+  {
+    QMouseEvent event {QEvent::MouseButtonDblClick, position, mapToGlobal (position),
                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
     mouseDoubleClickEvent (&event);
+  }
+
+  void clickRow (int row)
+  {
+    doubleClickAt ({100, waterfallTop () + row});
   }
 };
 
@@ -134,11 +143,9 @@ private slots:
     QCoreApplication::processEvents ();
     plotter.setCallLabels ({label ("K1ABC", 500)});
     QSignalSpy again (&plotter, &CPlotter::jttyDecodeAgainAtSample);
-    auto const rect = plotter.callLabelRect ("K1ABC");
-    QVERIFY (plotter.isOnCallLabel (rect.center ()));
-    QMouseEvent twice {QEvent::MouseButtonDblClick, QPointF (rect.center ()),
-                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-    plotter.mouseDoubleClickEvent (&twice);
+    auto const position = plotter.callLabelRect ("K1ABC").center ();
+    QVERIFY (plotter.isOnCallLabel (position));
+    plotter.doubleClickAt (position);
     QCOMPARE (again.size (), 0);
   }
 
@@ -181,10 +188,8 @@ private slots:
     QVERIFY (freqOf.contains (call));
     QSignalSpy freq (&plotter, &CPlotter::setFreq1);
     QSignalSpy clicked (&plotter, &CPlotter::callClicked);
-    auto const rect = plotter.callLabelRect (call);
-    QMouseEvent click {QEvent::MouseButtonRelease, QPointF (rect.center ()),
-                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-    plotter.mouseReleaseEvent (&click);
+    auto const position = plotter.callLabelRect (call).center ();
+    plotter.releaseAt (position);
     QCOMPARE (freq.size (), 1);
     QCOMPARE (freq[0][0].toInt (), freqOf[call]); // that signal's frequency, not the pixel
     QCOMPARE (clicked.size (), 1);                 // the call goes with it, for DX Call
@@ -272,25 +277,19 @@ private slots:
     QSignalSpy clicked (&plotter, &CPlotter::callClicked);
     auto const rect = plotter.callLabelRect ("K1ABC");
     // the label is centred on the signal, so its middle is off the lowest tone
-    QMouseEvent click {QEvent::MouseButtonRelease, QPointF (rect.center ()),
-                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-    plotter.mouseReleaseEvent (&click);
+    plotter.releaseAt (rect.center ());
     QCOMPARE (freq.size (), 1);
     QCOMPARE (freq[0][0].toInt (), 1000);
     QCOMPARE (clicked.size (), 1);
     QCOMPARE (clicked[0][0].toString (), QString ("K1ABC"));
     // Shift-click on the label: Tx frequency to the signal, no call signal
-    QMouseEvent shift {QEvent::MouseButtonRelease, QPointF (rect.center ()),
-                       Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier};
-    plotter.mouseReleaseEvent (&shift);
+    plotter.releaseAt (rect.center (), Qt::ShiftModifier);
     QCOMPARE (freq.size (), 2);
     QCOMPARE (freq[1][1].toInt (), 1000);
     QCOMPARE (clicked.size (), 1);
     // a click anywhere else (the waterfall) takes the frequency under the pointer
-    QPointF const elsewhere {rect.center ().x () + 300.0, plotter.waterfallTop () + 100.0};
-    QMouseEvent other {QEvent::MouseButtonRelease, elsewhere,
-                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-    plotter.mouseReleaseEvent (&other);
+    QPoint const elsewhere {rect.center ().x () + 300, plotter.waterfallTop () + 100};
+    plotter.releaseAt (elsewhere);
     QCOMPARE (freq.size (), 3);
     QVERIFY (freq[2][0].toInt () != 1000);
     QCOMPARE (clicked.size (), 1);
@@ -310,38 +309,24 @@ private slots:
       QSignalSpy line (&plotter, &CPlotter::callDoubleClicked);
       QSignalSpy decode (&plotter, &CPlotter::freezeDecode1);
       auto const rect = plotter.callLabelRect ("K1ABC");
-      QMouseEvent twice {QEvent::MouseButtonDblClick, QPointF (rect.center ()),
-                         Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-      plotter.mouseDoubleClickEvent (&twice);
+      plotter.doubleClickAt (rect.center ());
       QCOMPARE (line.size (), 1);
       QCOMPARE (line[0][0].toString (), l.line);
       QCOMPARE (decode.size (), 0);                 // not the waterfall's "decode here"
-      QMouseEvent noLine {QEvent::MouseButtonDblClick,
-                          QPointF (plotter.callLabelRect ("W1AW").center ()),
-                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-      plotter.mouseDoubleClickEvent (&noLine);
+      plotter.doubleClickAt (plotter.callLabelRect ("W1AW").center ());
       QCOMPARE (line.size (), 1);
       QCOMPARE (decode.size (), 0);
       // a double-click on the waterfall itself is what it always was
-      QMouseEvent wf {QEvent::MouseButtonDblClick,
-                      QPointF (rect.center ().x () + 300.0, plotter.waterfallTop () + 100.0),
-                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-      plotter.mouseDoubleClickEvent (&wf);
+      plotter.doubleClickAt ({rect.center ().x () + 300, plotter.waterfallTop () + 100});
       QCOMPARE (line.size (), 1);
       QCOMPARE (decode.size (), 1);
       QCOMPARE (decode[0][0].toInt (), 2);
       // the double-click box is the click box: 3 px beside the text still counts
       // as the label, 5 px beside it is the waterfall's "decode here"
-      QMouseEvent edge {QEvent::MouseButtonDblClick,
-                        QPointF (rect.left () - 3.0, rect.center ().y ()),
-                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-      plotter.mouseDoubleClickEvent (&edge);
+      plotter.doubleClickAt ({rect.left () - 3, rect.center ().y ()});
       QCOMPARE (line.size (), 2);
       QCOMPARE (decode.size (), 1);
-      QMouseEvent outside {QEvent::MouseButtonDblClick,
-                           QPointF (rect.left () - 5.0, rect.center ().y ()),
-                           Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-      plotter.mouseDoubleClickEvent (&outside);
+      plotter.doubleClickAt ({rect.left () - 5, rect.center ().y ()});
       QCOMPARE (line.size (), 2);
       QCOMPARE (decode.size (), 2);
     }
@@ -358,9 +343,7 @@ private slots:
     plotter.setCallLabels ({l});
     QSignalSpy line (&plotter, &CPlotter::callDoubleClicked);
     QSignalSpy decode (&plotter, &CPlotter::freezeDecode1);
-    QMouseEvent twice {QEvent::MouseButtonDblClick, QPointF (400.0, 40.0),
-                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-    plotter.mouseDoubleClickEvent (&twice);
+    plotter.doubleClickAt ({400, 40});
     QCOMPARE (line.size (), 0);
     QCOMPARE (decode.size (), 1);
   }
@@ -373,9 +356,7 @@ private slots:
     QCoreApplication::processEvents ();
     plotter.setCallLabels ({label ("K1ABC", 1000)});
     QSignalSpy clicked (&plotter, &CPlotter::callClicked);
-    QMouseEvent click {QEvent::MouseButtonRelease, QPointF (400.0, 40.0),
-                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
-    plotter.mouseReleaseEvent (&click);
+    plotter.releaseAt ({400, 40});
     QCOMPARE (clicked.size (), 0);
   }
 };

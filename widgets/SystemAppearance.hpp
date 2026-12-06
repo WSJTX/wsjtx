@@ -6,7 +6,7 @@
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
 #endif
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 #include <memory>
 #endif
 #ifdef WSJTX_HAVE_APPEARANCE_DBUS
@@ -14,7 +14,7 @@
 #endif
 
 class QApplication;
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 class MacAppearanceObserver;
 #endif
 
@@ -47,7 +47,7 @@ private:
   bool nativeEventFilter (QByteArray const&, void *, qintptr *) override;
 #endif
 #endif
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
   std::unique_ptr<MacAppearanceObserver> mac_observer_;
 #endif
 #ifdef WSJTX_HAVE_APPEARANCE_DBUS

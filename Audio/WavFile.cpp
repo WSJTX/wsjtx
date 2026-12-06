@@ -3,36 +3,27 @@
 #include <limits>
 #include <QAudioFormat>
 #include <QDateTime>
+#include <QTimeZone>
 #include "Audio/BWFFile.hpp"
 #include "revision_utils.hpp"
 
 namespace
 {
-bool has_native_byte_order (QAudioFormat const& format)
+bool is_supported_decode_format (BWFFile::PcmFormat const& format)
 {
-#if Q_BYTE_ORDER == Q_LITTLE_ENDIAN
-  return QAudioFormat::LittleEndian == format.byteOrder ();
-#else
-  return QAudioFormat::BigEndian == format.byteOrder ();
-#endif
-}
-
-bool is_supported_decode_format (QAudioFormat const& format)
-{
-  if ("audio/pcm" != format.codec () || 1 != format.channelCount ())
+  if (!format.isValid () || 1 != format.channel_count)
     {
       return false;
     }
 
-  if (11025 == format.sampleRate () && 8 == format.sampleSize ())
+  if (11025 == format.sample_rate && 8 == format.bits_per_sample)
     {
-      return QAudioFormat::UnSignedInt == format.sampleType ();
+      return true;
     }
 
-  return (11025 == format.sampleRate () || 12000 == format.sampleRate ())
-    && 16 == format.sampleSize ()
-    && QAudioFormat::SignedInt == format.sampleType ()
-    && has_native_byte_order (format);
+  return (11025 == format.sample_rate || 12000 == format.sample_rate)
+    && 16 == format.bits_per_sample
+    && QSysInfo::ByteOrder == format.byte_order;
 }
 }
 
@@ -55,19 +46,25 @@ WavFile::LoadResult WavFile::load (QString const& name, int max_frames)
       return result;
     }
 
-  result.format = file.format ();
-  auto const bytes_per_frame = result.format.bytesPerFrame ();
-  if (!is_supported_decode_format (result.format) || bytes_per_frame <= 0)
+  auto const& pcm = file.pcmFormat ();
+  auto const bytes_per_frame = pcm.bytesPerFrame ();
+  if (!is_supported_decode_format (pcm) || bytes_per_frame <= 0)
     {
       result.error = name + ": unsupported WAV format";
       return result;
     }
+  result.format = file.format ();
 
   auto const origination = file.bext_origination_date_time ();
   auto const reference = file.bext_time_reference ();
   auto const rate = result.format.sampleRate ();
   if (origination.isValid () && reference < quint64 (rate) * 86400) {
-    result.firstSampleUtc = QDateTime {origination.date (), QTime {0, 0}, Qt::UTC}
+    result.firstSampleUtc = QDateTime {origination.date (), QTime {0, 0},
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+      QTimeZone {QTimeZone::UTC}}
+#else
+      Qt::UTC}
+#endif
       .addMSecs (qint64 (reference * 1000 / quint64 (rate)));
     result.samplesSinceMidnight = reference;
     result.timeReferenceRate = rate;
@@ -105,12 +102,7 @@ QString WavFile::save (QString const& name, short const * data, int samples,
                        Frequency frequency, QString const& his_call,
                        QString const& his_grid, QString const& dgrd)
 {
-  QAudioFormat format;
-  format.setCodec ("audio/pcm");
-  format.setSampleRate (12000);
-  format.setChannelCount (1);
-  format.setSampleSize (16);
-  format.setSampleType (QAudioFormat::SignedInt);
+  BWFFile::PcmFormat const format {12000, 1, 16, QSysInfo::ByteOrder};
   auto source = QString {"%1; %2"}.arg (my_callsign).arg (my_grid);
   auto comment = QString {"Mode=%1%2; Freq=%3%4"}
                    .arg (mode)

@@ -101,7 +101,7 @@ def image_manifest(reference, spec, recipe, generation):
     hamlib = run(["bash", "-c", '. .github/scripts/linux-ci-image-config.sh; printf "%s" "$LINUX_HAMLIB_REF"'])
     command = ["docker", "run", "--rm", "--platform", platform, "--network", "none",
                "--mount", f"type=bind,source={root},target=/source,readonly", "--workdir", "/source",
-               "-e", f"IMAGE_RECIPE_SHA256={recipe}"]
+               "-e", f"IMAGE_RECIPE_SHA256={recipe}", "-e", "WSJTX_BUILD_QT_MAJOR=6"]
     if role == "normal":
         command += ["-e", f"WSJTX_CI_IMAGE_PROFILE={profile}"]
     if arch == "armhf":
@@ -140,8 +140,9 @@ def prepare(generation):
         for field, expected in (("distro", distro), ("time_bits", time_bits)):
             if cross.get(field) != expected or runtime.get(field) != expected:
                 raise ValueError(f"ARMHF {distro} image pair mismatch: {field}")
-        if not cross.get("runtime_sha256") or runtime.get("runtime_sha256") != cross["runtime_sha256"]:
-            raise ValueError(f"ARMHF {distro} image pair mismatch: runtime_sha256")
+        for field in ("runtime_sha256", "qt6_core_sha256"):
+            if not cross.get(field) or runtime.get(field) != cross[field]:
+                raise ValueError(f"ARMHF {distro} image pair mismatch: {field}")
     for key, spec in IMAGES.items():
         destination = f"{PUBLIC}/{spec[0]}:release-deps-{generation}"
         digest = sources[key].split("@", 1)[1]

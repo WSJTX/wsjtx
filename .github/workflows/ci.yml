@@ -157,12 +157,12 @@ jobs:
             RESOLVE_ARMHF=true .github/scripts/resolve-linux-ci-image-tag.py
           fi
 
-  # Two-tier CI to conserve Actions minutes. The default path runs one Linux
-  # x86_64 smoke leg; sanitizer and broader platform coverage are opt-in.
+  # The default path runs Linux x86_64 with stock and streaming Hamlib.
+  # Sanitizer and broader platform coverage are opt-in.
   # The legs key on prepare's scope outputs (select-ci-scope.sh).
   #
-  #   * Default (every push / PR to develop): Linux x86_64 only -- `linux`.
-  #     Routine PRs and develop pushes skip its runtime-labelled tests;
+  #   * Every push / PR to develop runs `linux` and `hamlib-streaming`.
+  #     Routine PRs and develop pushes skip runtime-labelled tests in `linux`.
   #     nightly-runtime-tests.yml runs them on develop.
   #   * ASan + UBSan: runs on PRs carrying `sanitizers`, and with full-ci.
   #   * TSan: runs only on PRs carrying `thread-sanitizer`.
@@ -189,7 +189,8 @@ jobs:
       hamlib_branch: "4.7.2"
       arch: "arm64"
       runner: "macos-15"
-      deployment_target: "11.0"
+      deployment_target: "14.4"
+      qt_major: "6"
       recache: ${{ inputs.recache || false }}
       artifact_retention_days: 7
 
@@ -203,7 +204,8 @@ jobs:
       hamlib_branch: "4.7.2"
       arch: "x86_64"
       runner: "macos-15-intel"
-      deployment_target: "10.13"
+      deployment_target: "14.4"
+      qt_major: "6"
       recache: ${{ inputs.recache || false }}
       artifact_retention_days: 7
 
@@ -222,6 +224,15 @@ jobs:
       build_packages: ${{ needs.prepare.outputs.build_linux_packages == 'true' }}
       runtime_tests: ${{ needs.prepare.outputs.runtime_tests }}
       artifact_retention_days: 7
+    secrets: inherit
+
+  hamlib-streaming:
+    needs: [prepare, linux]
+    uses: ./.github/workflows/build-hamlib-streaming.yml
+    with:
+      hamlib_branch: "4.7.2"
+      image_tag: ${{ needs.prepare.outputs.linux_image_tag }}
+      allow_stale_image: true
     secrets: inherit
 
   linux-sanitizers:

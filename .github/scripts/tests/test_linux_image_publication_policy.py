@@ -281,6 +281,7 @@ git() {
             ({"event": "push", "paths": [".github/scripts/build-qt-linux.sh"]}, "false", "normal"),
             ({"event": "push", "paths": [".github/scripts/qt5-source-config.sh"]}, "false", "normal-and-tsan"),
             ({"event": "push", "paths": ["CMakeLists.txt", ".github/scripts/verify-linux-ci-image.sh"]}, "false", "normal-and-tsan"),
+            ({"event": "push", "paths": [".github/cmake/armhf-toolchain.cmake"]}, "false", "normal"),
             ({"event": "push", "paths": ["mainwindow.cpp"]}, "false", "none"),
         ]
         for arguments, selected, image_set in cases:
@@ -297,6 +298,7 @@ git() {
             ({"event": "workflow_dispatch", "target": "linux-tsan"}, "false", "tsan"),
             ({"event": "push", "paths": [".github/images/linux-ci/Dockerfile.armhf-cross"]}, "false", "normal"),
             ({"event": "push", "paths": [".github/scripts/build-hamlib-armhf-cross.sh"]}, "false", "normal"),
+            ({"event": "push", "paths": [".github/cmake/armhf-toolchain.cmake"]}, "false", "normal"),
             ({"event": "push", "paths": ["mainwindow.cpp"]}, "false", "none"),
         ]
         for arguments, selected, image_set in cases:
@@ -311,7 +313,6 @@ git() {
             ".github/workflows/build-linux.yml",
             ".github/scripts/build-linux-armhf-cross.sh",
             ".github/scripts/audit-armhf-cross-build.sh",
-            ".github/cmake/armhf-toolchain.cmake",
             ".github/scripts/linux-artifact-validation.sh",
             "CMakeLists.txt", "CMake/Sources.cmake", "tests/unit/CMakeLists.txt",
         ):
@@ -775,7 +776,7 @@ git() {
         body = textwrap.dedent(job("resolve-image", BUILD).split("        run: |\n", 1)[1])
         environment = {
             **os.environ, "ARMHF_DISTRO": "bookworm", "ARCH": "x86_64",
-            "ARMHF_BUILD": "false", "ARMHF_BUILD_ONLY": "false",
+            "ARMHF_BUILD": "false", "ARMHF_BUILD_ONLY": "false", "WSJTX_BUILD_QT_MAJOR": "6",
             "IMAGE_SOURCE": "internal", "IMAGE_DIGEST": "",
             "ARMHF_CROSS_IMAGE_DIGEST": "",
             "REQUEST_REPOSITORY": "WSJTX/wsjtx", "GITHUB_REF": "refs/tags/v4.7.2",

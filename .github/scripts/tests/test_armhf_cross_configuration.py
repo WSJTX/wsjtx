@@ -80,7 +80,8 @@ class ArmhfCrossConfigurationTests(unittest.TestCase):
             with self.subTest(distro=distro):
                 result = subprocess.run(
                     ["bash", "-c", selection + '\nprintf "%s\\n" "${packages[@]}"'],
-                    cwd=ROOT, env={**os.environ, "ARMHF_DISTRO": distro},
+                    cwd=ROOT, env={**os.environ, "ARMHF_DISTRO": distro,
+                                   "WSJTX_CI_PACKAGE_CONFIG": str(ROOT / ".github/images/linux-ci/qt6-sdk-packages.sh")},
                     capture_output=True, text=True, check=True,
                 )
                 packages = result.stdout.splitlines()

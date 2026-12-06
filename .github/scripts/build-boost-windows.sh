@@ -8,6 +8,11 @@ fi
 
 win32_winnt="$1"
 prefix="$2"
+jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}"
+if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
+  echo "CMAKE_BUILD_PARALLEL_LEVEL must be a positive integer" >&2
+  exit 2
+fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=.github/scripts/boost-version.sh
 . "$script_dir/boost-version.sh"
@@ -40,7 +45,7 @@ patch --batch --forward --fuzz=0 -p1 < "$script_dir/boost-log-queue.patch"
 
 
 ./bootstrap.sh --prefix="$install_prefix" --with-libraries=log
-./b2 --with-log -j"$(nproc)" \
+./b2 --with-log -j"$jobs" \
   toolset=gcc \
   variant=release \
   link=static \

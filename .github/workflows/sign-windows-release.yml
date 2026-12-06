@@ -139,3 +139,33 @@ jobs:
           name: wsjtx-${{ inputs.version }}-windows-signing-verification
           path: windows-signing-verification.json
           if-no-files-found: error
+
+  verify_installed_package:
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: wsjtx-${{ inputs.version }}-windows-x86_64-installer-signed
+          path: signed
+      - name: Install the verified signed release package
+        id: install_package
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem -LiteralPath signed -Filter '*.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected exactly one signed installer" }
+          & "./.github/scripts/install-windows-release-package.ps1" -Installer $installers[0].FullName
+      - name: Smoke-test the signed installer payload
+        shell: bash
+        env:
+          INSTALL_DESTINATION: ${{ steps.install_package.outputs.destination }}
+        run: bash .github/scripts/smoke-windows-release-install.sh "$INSTALL_DESTINATION"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: wsjtx-signed-startup-smoke-windows
+          path: launch.out
+          if-no-files-found: ignore
+          retention-days: 7

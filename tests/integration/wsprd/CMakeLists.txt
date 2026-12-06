@@ -11,7 +11,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86
   set (codec_wspr_golden ON)
 endif ()
 
-set (codec_wspr_cases generated hash c2 cli)
+set (codec_wspr_cases generated hash c2 tagged cli)
 # Source archives omit samples/.
 if (EXISTS "${CMAKE_SOURCE_DIR}/samples/WSPR/150426_0918.wav")
   list (APPEND codec_wspr_cases sample)

@@ -1,12 +1,14 @@
 #include "soundout.h"
 
 #include <QDateTime>
-#include <QAudioDeviceInfo>
-#include <QAudioOutput>
 #include <QSysInfo>
 #include <qmath.h>
 #include <QDebug>
 #include <QScopedValueRollback>
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+#include <QMediaDevices>
+#include <algorithm>
+#endif
 
 #include "Logger.hpp"
 #include "Audio/AudioDevice.hpp"
@@ -29,7 +31,7 @@ namespace
       case QAudio::IdleState: return TxEvidence::TxBackendState::Idle;
       case QAudio::SuspendedState: return TxEvidence::TxBackendState::Suspended;
       case QAudio::StoppedState: return TxEvidence::TxBackendState::Stopped;
-#if QT_VERSION >= QT_VERSION_CHECK (5, 10, 0)
+#if QT_VERSION >= QT_VERSION_CHECK (5, 10, 0) && QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
       case QAudio::InterruptedState: return TxEvidence::TxBackendState::Interrupted;
 #endif
       }
@@ -59,7 +61,17 @@ void SoundOutput::logStartupFailure (char const * phase, QAudioFormat const& for
                                     QAudio::State state, QAudio::Error streamError,
                                     QString const& diagnostic) const
 {
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  auto deviceName = m_device.description ();
+  auto const sampleBits = format.bytesPerSample () * 8;
+  auto const sampleType = int (format.sampleFormat ());
+  auto const byteOrder = int (QSysInfo::ByteOrder);
+#else
   auto deviceName = m_device.deviceName ();
+  auto const sampleBits = format.sampleSize ();
+  auto const sampleType = int (format.sampleType ());
+  auto const byteOrder = int (format.byteOrder ());
+#endif
   deviceName.replace ('\n', ' ').replace ('\r', ' ');
   LOG_ERROR ("Audio output startup failed phase=" << phase
              << " backend=qt-audio qt=" << qVersion ()
@@ -68,9 +80,9 @@ void SoundOutput::logStartupFailure (char const * phase, QAudioFormat const& for
              << " device=\"" << deviceName.toStdString () << '"'
              << " rate_hz=" << format.sampleRate ()
              << " channels=" << format.channelCount ()
-             << " sample_bits=" << format.sampleSize ()
-             << " sample_type=" << int (format.sampleType ())
-             << " byte_order=" << int (format.byteOrder ())
+             << " sample_bits=" << sampleBits
+             << " sample_type=" << sampleType
+             << " byte_order=" << byteOrder
              << " buffer_frames=" << m_framesBuffered
              << " buffer_bytes=" << (m_framesBuffered > 0 && format.isValid ()
                                       ? format.bytesForFrames (m_framesBuffered) : 0)
@@ -90,6 +102,7 @@ bool SoundOutput::checkStream (bool startup)
 bool SoundOutput::reportStreamError (QAudio::Error streamError, bool startup)
 {
   if (streamError == QAudio::NoError) return true;
+  if (m_healthTimer) m_healthTimer->stop ();
   // A backend may emit Stopped synchronously from start(). Report its final result once.
   if (m_startingSequence == m_backendStartSequence)
     {
@@ -126,7 +139,7 @@ bool SoundOutput::reportStreamError (QAudio::Error streamError, bool startup)
   return false;
 }
 
-void SoundOutput::setFormat (QAudioDeviceInfo const& device, unsigned channels, int frames_buffered)
+void SoundOutput::setFormat (AudioDeviceInfo const& device, unsigned channels, int frames_buffered)
 {
   Q_ASSERT (0 < channels && channels < 3);
   m_device = device;
@@ -149,16 +162,33 @@ void SoundOutput::restart (QIODevice * source, TxEvidence::TxPlaybackContext con
   m_deferredStartupError = QAudio::NoError;
   QString failure;
   QAudioFormat format;
-  if (!m_device.isNull ())
+  bool deviceAvailable = !m_device.isNull ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  if (deviceAvailable)
+    {
+      auto const devices = QMediaDevices::audioOutputs ();
+      auto const currentDevice = std::find_if (devices.cbegin (), devices.cend (), [this] (AudioDeviceInfo const& current) {
+        return current.id () == m_device.id ();
+      });
+      deviceAvailable = currentDevice != devices.cend ();
+      if (deviceAvailable) m_device = *currentDevice;
+      else failure = tr ("The selected audio output device is not available.");
+    }
+#endif
+  if (deviceAvailable)
     {
       format = m_device.preferredFormat ();
       //  qDebug () << "Preferred audio output format:" << format;
       format.setChannelCount (m_channels);
-      format.setCodec ("audio/pcm");
       format.setSampleRate (48000);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+      format.setSampleFormat (QAudioFormat::Int16);
+#else
+      format.setCodec ("audio/pcm");
       format.setSampleType (QAudioFormat::SignedInt);
       format.setSampleSize (16);
       format.setByteOrder (QAudioFormat::Endian (QSysInfo::ByteOrder));
+#endif
       if (!format.isValid ())
         {
           failure = tr ("Requested output audio format is not valid.");
@@ -170,7 +200,7 @@ void SoundOutput::restart (QIODevice * source, TxEvidence::TxPlaybackContext con
       else
         {
           // qDebug () << "Selected audio output format:" << format;
-          m_stream.reset (new QAudioOutput (m_device, format));
+          m_stream.reset (new AudioOutputBackend (m_device, format));
           if (m_stream->error () != QAudio::NoError)
             {
               auto const streamError = m_stream->error ();
@@ -183,12 +213,33 @@ void SoundOutput::restart (QIODevice * source, TxEvidence::TxPlaybackContext con
               return;
             }
           m_stream->setVolume (m_volume);
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
           m_stream->setNotifyInterval(1000);
-          connect (m_stream.data (), &QAudioOutput::stateChanged, this,
+#endif
+          connect (m_stream.data (), &AudioOutputBackend::stateChanged, this,
                    [this, context, backendStartSequence] (QAudio::State state) {
                      handleStateChanged (state, context, backendStartSequence);
                    });
-          connect (m_stream.data(), &QAudioOutput::notify, this,
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+          auto * mediaDevices = new QMediaDevices {m_stream.data ()};
+          connect (mediaDevices, &QMediaDevices::audioOutputsChanged, this,
+                   [this, context, backendStartSequence, deviceId = m_device.id ()] {
+            if (!isCurrentStream (context, backendStartSequence)) return;
+            auto const devices = QMediaDevices::audioOutputs ();
+            if (std::any_of (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& current) {
+              return current.id () == deviceId;
+            })) return;
+            stop ();
+            if (context == m_context && backendStartSequence == m_backendStartSequence)
+              Q_EMIT error ({context, TxEvidence::TxBackendError::Io,
+                            tr ("The selected audio output device has been disconnected.")});
+          }, Qt::QueuedConnection);
+          m_healthTimer = new QTimer {m_stream.data ()};
+          m_healthTimer->setInterval (1000);
+          connect (m_healthTimer, &QTimer::timeout, this,
+#else
+          connect (m_stream.data(), &AudioOutputBackend::notify, this,
+#endif
                    [this, context, backendStartSequence] () {
               if (!isCurrentStream (context, backendStartSequence)) return;
               if (m_startingSequence == backendStartSequence)
@@ -203,7 +254,7 @@ void SoundOutput::restart (QIODevice * source, TxEvidence::TxPlaybackContext con
           //      qDebug() << "A" << m_volume << m_stream->notifyInterval();
         }
     }
-  else
+  else if (failure.isEmpty ())
     {
       failure = tr ("No audio output device configured.");
     }
@@ -224,7 +275,9 @@ void SoundOutput::restart (QIODevice * source, TxEvidence::TxPlaybackContext con
     {
       m_stream->setBufferSize (m_stream->format().bytesForFrames (m_framesBuffered));
     }
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
   m_stream->setCategory ("production");
+#endif
   {
     QScopedValueRollback<qint64> starting {m_startingSequence, backendStartSequence};
     m_stream->start (source);
@@ -248,7 +301,13 @@ void SoundOutput::restart (QIODevice * source, TxEvidence::TxPlaybackContext con
     QScopedValueRollback<qint64> starting {m_startingSequence, backendStartSequence};
     Q_EMIT rawTxPlayoutSnapshot (snapshot);
   }
-  if (isCurrentStream (context, backendStartSequence)) reportStreamError (streamError, true);
+  if (isCurrentStream (context, backendStartSequence))
+    {
+      auto const streamOk = reportStreamError (streamError, true);
+      if (isCurrentStream (context, backendStartSequence) && streamOk
+          && m_healthTimer && m_stream->state () == QAudio::ActiveState)
+        m_healthTimer->start ();
+    }
 //  LOG_DEBUG ("Selected buffer size (bytes): " << m_stream->bufferSize () << " period size: " << m_stream->periodSize ());
 }
 
@@ -260,6 +319,7 @@ void SoundOutput::suspend ()
       auto const sequence = m_backendStartSequence;
       m_stream->suspend ();
       if (!isCurrentStream (context, sequence)) return;
+      if (m_healthTimer) m_healthTimer->stop ();
       checkStream ();
       if (isCurrentStream (context, sequence)) publishRawTxPlayoutSnapshot ();
     }
@@ -273,13 +333,17 @@ void SoundOutput::resume ()
       auto const sequence = m_backendStartSequence;
       m_stream->resume ();
       if (!isCurrentStream (context, sequence)) return;
-      checkStream ();
-      if (isCurrentStream (context, sequence)) publishRawTxPlayoutSnapshot ();
+      auto const streamOk = checkStream ();
+      if (!isCurrentStream (context, sequence)) return;
+      if (streamOk && m_healthTimer && m_stream->state () == QAudio::ActiveState)
+        m_healthTimer->start ();
+      publishRawTxPlayoutSnapshot ();
     }
 }
 
 void SoundOutput::reset ()
 {
+  if (m_healthTimer) m_healthTimer->stop ();
   if (m_stream)
     {
       auto const context = m_context;
@@ -300,6 +364,7 @@ void SoundOutput::reset ()
 
 void SoundOutput::stop ()
 {
+  if (m_healthTimer) m_healthTimer->stop ();
   auto const context = m_context;
   auto const sequence = m_backendStartSequence;
   if (m_stream)
@@ -352,7 +417,11 @@ TxEvidence::TxRawPlayoutSnapshot SoundOutput::makeRawTxPlayoutSnapshot (bool sta
   snapshot.channel_count = format.channelCount ();
   snapshot.bytes_per_frame = format.bytesPerFrame ();
   snapshot.sample_rate_hz = format.sampleRate ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  snapshot.report_interval_ms = 1000;
+#else
   snapshot.report_interval_ms = m_stream->notifyInterval ();
+#endif
   if (!playbackMetricsAvailable (state, streamError))
     {
       snapshot.diagnostic = QStringLiteral ("Audio output playback metrics are unavailable in the current state.");
@@ -418,6 +487,7 @@ void SoundOutput::handleStateChanged (QAudio::State newState,
                                       qint64 backendStartSequence)
 {
   if (!isCurrentStream (context, backendStartSequence)) return;
+  if (m_healthTimer && newState != QAudio::ActiveState) m_healthTimer->stop ();
   switch (newState)
     {
     case QAudio::IdleState:
@@ -427,6 +497,9 @@ void SoundOutput::handleStateChanged (QAudio::State newState,
       break;
 
     case QAudio::ActiveState:
+      if (m_healthTimer && m_startingSequence != backendStartSequence
+          && m_stream->error () == QAudio::NoError)
+        m_healthTimer->start ();
       Q_EMIT status (tr ("Sending"));
       if (!isCurrentStream (context, backendStartSequence)) return;
       Q_EMIT audioOutputActive ();
@@ -436,7 +509,7 @@ void SoundOutput::handleStateChanged (QAudio::State newState,
       Q_EMIT status (tr ("Suspended"));
       break;
 
-#if QT_VERSION >= QT_VERSION_CHECK (5, 10, 0)
+#if QT_VERSION >= QT_VERSION_CHECK (5, 10, 0) && QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
     case QAudio::InterruptedState:
       Q_EMIT status (tr ("Interrupted"));
       break;

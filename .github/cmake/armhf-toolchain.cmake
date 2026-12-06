@@ -7,17 +7,19 @@ endif()
 if(NOT WSJT_ARMHF_DISTRO MATCHES "^(bookworm|trixie)$")
   message(FATAL_ERROR "Unsupported ARMHF Debian baseline: ${WSJT_ARMHF_DISTRO}")
 endif()
-list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES WSJT_ARMHF_DISTRO)
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES WSJT_ARMHF_DISTRO WSJTX_QT_MAJOR QT_HOST_PATH)
 
 set(WSJT_ARMHF_TOOLCHAIN_PREFIX "/opt/wsjtx/armhf-toolchain"
     CACHE PATH "ARMHF cross-toolchain prefix")
 set(WSJT_ARMHF_SYSROOT "/opt/wsjtx/armhf-sysroot"
     CACHE PATH "Debian ARMHF sysroot")
-set(WSJT_QT_HOST_PATH "/usr/lib/qt5/bin"
-    CACHE PATH "Native Qt 5 tools used while cross-compiling")
-set(WSJT_QT_TARGET_TRANSLATIONS_DIR
-    "${WSJT_ARMHF_SYSROOT}/usr/share/qt5/translations"
-    CACHE PATH "Qt 5 target translations directory")
+if(NOT WSJTX_QT_MAJOR STREQUAL "6")
+  set(WSJT_QT_HOST_PATH "/usr/lib/qt5/bin"
+      CACHE PATH "Native Qt 5 tools used while cross-compiling")
+  set(WSJT_QT_TARGET_TRANSLATIONS_DIR
+      "${WSJT_ARMHF_SYSROOT}/usr/share/qt5/translations"
+      CACHE PATH "Qt 5 target translations directory")
+endif()
 
 set(_wsjt_armhf_triplet arm-linux-gnueabihf)
 set(_wsjt_armhf_bin "${WSJT_ARMHF_TOOLCHAIN_PREFIX}/bin")

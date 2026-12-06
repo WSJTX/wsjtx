@@ -49,7 +49,9 @@ build; the current code-level TSan suite is not part of image promotion.
 ## Jammy x64 builds
 
 Normal x64 CI and releases build WSJT-X once using Ubuntu 22.04, GCC 12,
-CMake 3.22 and shared Qt 5.15.18 from the `linux-jammy` image.
+CMake 3.25.3 and shared Qt 6.12.1 from the `linux-jammy` image. Qt 6 jobs
+select the private CMake under `/opt/wsjtx/cmake`. Qt 5 jobs use Jammy's
+distribution CMake 3.22.
 The Jammy publisher caches the Qt build layers in the registry under `linux-jammy:buildcache`.
 Noble remains an internal ASan/UBSan builder in the same promoted generation;
 it is not part of the six-image release dependency selection.
@@ -59,9 +61,10 @@ ELF versions. Clean Ubuntu 22.04 and 24.04 containers exercise the same packaged
 artifacts and retain dependency, checksum and timing logs. Other architectures
 keep their existing profiles and glibc ceilings.
 
-Native DEB and RPM packages use distribution libraries. Their CPack staging hook
-removes runtime search paths inherited from the build image. AppDir installation
-retains those paths so linuxdeploy can gather the private Qt and FFTW libraries.
+Native DEB and RPM packages bundle the selected Qt 6 libraries and plugins
+under a private prefix. FFTW and other system dependencies come from the
+distribution. AppDir retains the build-time search paths so the portable
+packager can gather the private Qt and FFTW libraries.
 
 For a single x64 check, dispatch `Build Selected Artifacts` with `linux-x64`
 in `artifact-now` mode. An explicit immutable `image_tag` reuses a prepared

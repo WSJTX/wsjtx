@@ -2,6 +2,7 @@
 #include "JttyTransmit.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace
@@ -40,10 +41,10 @@ namespace
     return frames;
   }
 
-  // As Qt 5's qRound (float), which differs from std::lround near halves.
+  // Round halfway away from zero, matching Qt 6's qRound (float).
   int qtRound (float d)
   {
-    return d >= 0.0f ? int (d + 0.5f) : int (d - float (int (d - 1)) + 0.5f) + int (d - 1);
+    return static_cast<int> (std::lround (d));
   }
 
   struct NativeFormEntry

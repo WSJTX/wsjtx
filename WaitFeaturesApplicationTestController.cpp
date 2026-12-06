@@ -6,7 +6,7 @@
 
 #include <QAction>
 #include <QApplication>
-#include <QAudioDeviceInfo>
+#include "Audio/AudioDeviceInfo.hpp"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -664,7 +664,7 @@ bool WaitFeaturesApplicationTestController::setOption (
         {
           auto * devices = dialog->findChild<QComboBox *> (name);
           if (devices && devices->currentIndex () < 0)
-            devices->addItem ("Silent test device", QVariant::fromValue (QAudioDeviceInfo {}));
+            devices->addItem ("Silent test device", QVariant::fromValue (AudioDeviceInfo {}));
         }
       dialog->accept ();
       if (afterAccept) afterAcceptApplied = afterAccept ();

@@ -34,6 +34,9 @@ WideGraph::WideGraph (QString const& settings_filename, QWidget * parent)
 
   //Restore user's settings
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   {
     SettingsGroup g {&settings, "MainWindow"}; // historical reasons
     setGeometry (settings.value ("WideGraphGeom", QRect {45,30,1023,340}).toRect ());
@@ -192,6 +195,9 @@ void WideGraph::saveSettings()
 {
   //Save user's settings
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   {
     SettingsGroup g {&settings, "MainWindow"}; // for historical reasons
     settings.setValue ("WideGraphGeom", geometry());
@@ -291,6 +297,9 @@ void WideGraph::setDecodeLabelsEnabled(bool on)
   }
   // Persist immediately so the choice survives a crash before saveSettings runs.
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "WideGraph"};
   settings.setValue("decode_labels_enabled", on);
   emit decodeLabelsEnabledChanged(on);
@@ -308,6 +317,9 @@ void WideGraph::setDecodeLabelAlpha(int alpha)
   m_decodeLabelAlpha = alpha;
   if (ui && ui->widePlot) ui->widePlot->setDecodeLabelAlpha(alpha);
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "WideGraph"};
   settings.setValue("decode_label_alpha", alpha);
 }
@@ -318,6 +330,9 @@ void WideGraph::setDecodeLabelFontSize(DecodeLabelFontSize sz)
   m_decodeFontSize = sz;
   if (ui && ui->widePlot) ui->widePlot->setDecodeLabelFontSize(sz);
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "WideGraph"};
   settings.setValue("decode_label_font_size", static_cast<int>(sz));
 }
@@ -328,6 +343,9 @@ void WideGraph::setDecodeLabelPosition(DecodeLabelPosition p)
   m_decodeLabelPosition = p;
   if (ui && ui->widePlot) ui->widePlot->setDecodeLabelPosition(p);
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "WideGraph"};
   settings.setValue("decode_label_position", static_cast<int>(p));
 }

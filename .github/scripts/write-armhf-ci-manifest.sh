@@ -44,6 +44,7 @@ case "$role" in
     IFS=$'\t' read -r compiler_version compiler_target compiler_sha256 \
       ccache_compatibility_id compiler_signature_sha256 \
       < <("$signature_helper" "$compiler")
+    qt6_core_sha256="$(sha256sum "$ARMHF_SYSROOT$ARMHF_QT6_PREFIX/lib/libQt6Core.so.6" | awk '{print $1}')"
     sysroot_package_sha256="$(sha256sum "$manifest_dir/armhf-sysroot-packages.txt" | awk '{print $1}')"
     runtime_sha256="$(hash_runtime_set)"
     hamlib_sha256="$(sha256sum "$ARMHF_SYSROOT/usr/lib/libhamlib.a" | awk '{print $1}')"
@@ -73,6 +74,7 @@ case "$role" in
       printf 'fftw_source_sha256=%s\n' "$FFTW_SHA256"
       printf 'hamlib_ref=%s\n' "$LINUX_HAMLIB_REF"
       printf 'hamlib_commit=%s\n' "$LINUX_HAMLIB_COMMIT"
+      printf 'qt6_core_sha256=%s\n' "$qt6_core_sha256"
       printf 'hamlib_sha256=%s\n' "$hamlib_sha256"
       printf 'glibc_version=%s\n' "$ARMHF_GLIBC_VERSION"
       if [ "$ARMHF_DISTRO" = bookworm ]; then
@@ -98,6 +100,10 @@ case "$role" in
        [ "${time_bits:-}" != "$ARMHF_TIME_BITS" ] ||
        [ "${glibc_version:-}" != "$ARMHF_GLIBC_VERSION" ]; then
       echo "Cross-builder and runtime ARMHF ABI profiles differ" >&2
+      exit 1
+    fi
+    if [ "$(sha256sum "$ARMHF_QT6_PREFIX/lib/libQt6Core.so.6" | awk '{print $1}')" != "$qt6_core_sha256" ]; then
+      echo "Qt 6 runtime differs from the cross-builder" >&2
       exit 1
     fi
     cross_generation=$generation
@@ -127,6 +133,7 @@ case "$role" in
       printf 'cross_recipe_sha256=%s\n' "$cross_recipe_sha256"
       printf 'cross_toolchain_id=%s\n' "$cross_toolchain_id"
       printf 'runtime_sha256=%s\n' "$runtime_sha256"
+      printf 'qt6_core_sha256=%s\n' "$qt6_core_sha256"
       printf 'fftw_version=%s\n' "$FFTW_VERSION"
       printf 'fftw_source_sha256=%s\n' "$FFTW_SHA256"
       printf 'package_sha256=%s\n' "$runtime_package_sha256"

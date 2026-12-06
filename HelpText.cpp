@@ -61,7 +61,7 @@ QString HelpText::keyboardShortcuts()
 
 QString HelpText::specialMouseCommands()
 {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     QString const q65PileupModifier {"Cmd"};   // Qt maps the Command key to ControlModifier on macOS
 #else
     QString const q65PileupModifier {"Ctrl"};

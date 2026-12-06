@@ -97,7 +97,7 @@ namespace
 
   QRect geometryIn (QWidget const * widget, QWidget const * ancestor)
   {
-    return {widget->mapTo (ancestor, {}), widget->size ()};
+    return {widget->mapTo (ancestor, QPoint {}), widget->size ()};
   }
 
   bool isFullyInside (QWidget const * widget, QWidget const * ancestor)
@@ -154,6 +154,8 @@ private Q_SLOTS:
   void interfaceSelectorsHaveLabelsAndRemainReachable ();
   void windowSizeIsBoundedByAvailableGeometry ();
   void framePositionIsBoundedByAvailableGeometry ();
+  void networkLoginControlsRemainReachable_data ();
+  void networkLoginControlsRemainReachable ();
   void compactControlsKeepNaturalGeometry_data ();
   void compactControlsKeepNaturalGeometry ();
   void constrainedDialogKeepsNavigationAndActionsReachable_data ();
@@ -325,6 +327,54 @@ void TestConfigurationDialogLayout::framePositionIsBoundedByAvailableGeometry ()
             available.topLeft ());
 }
 
+void TestConfigurationDialogLayout::networkLoginControlsRemainReachable_data ()
+{
+  QTest::addColumn<int> ("font_delta");
+  QTest::addColumn<QSize> ("dialog_size");
+  for (auto font_delta : {0, 4})
+    {
+      QTest::newRow (qPrintable (QString {"preferred-font-%1"}.arg (font_delta)))
+        << font_delta << QSize {700, 650};
+      QTest::newRow (qPrintable (QString {"constrained-font-%1"}.arg (font_delta)))
+        << font_delta << QSize {683, 439};
+    }
+}
+
+void TestConfigurationDialogLayout::networkLoginControlsRemainReachable ()
+{
+  QFETCH (int, font_delta);
+  QFETCH (QSize, dialog_size);
+  DialogFixture fixture {font_delta};
+  auto& ui = fixture.ui;
+  auto& dialog = fixture.dialog;
+  ui.configuration_tabs->setCurrentWidget (ui.radio_tab);
+  ui.network_credentials_group_box->setVisible (true);
+  showDialog (dialog, dialog_size);
+  auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.radio_tab);
+  QVERIFY (scroll_area);
+  QVERIFY (isFullyInside (ui.network_credentials_group_box, ui.CAT_control_group_box));
+  QCOMPARE (ui.network_username_label->buddy (), ui.network_username_line_edit);
+  QCOMPARE (ui.network_password_label->buddy (), ui.network_password_line_edit);
+  QCOMPARE (ui.network_password_line_edit->echoMode (), QLineEdit::Password);
+  QVERIFY (!ui.remember_network_password_check_box->isChecked ());
+  for (auto * control : QList<QWidget *> {ui.network_username_line_edit,
+                                          ui.network_password_line_edit,
+                                          ui.remember_network_password_check_box})
+    {
+      QVERIFY (!control->accessibleName ().isEmpty ());
+      QVERIFY (isFullyInside (control, ui.network_credentials_group_box));
+      auto const reveal_control = [&] {
+        auto const bounds = geometryIn (control, scroll_area->widget ());
+        scroll_area->ensureVisible (bounds.center ().x (), bounds.center ().y (),
+                                   bounds.width () / 2 + 1, bounds.height () / 2 + 1);
+        settleLayouts ();
+        return isFullyVisible (control, scroll_area);
+      };
+      QTRY_VERIFY2 (reveal_control (), qPrintable (
+        control->objectName () + ' ' + scrollDiagnostics (ui.radio_tab, dialog, scroll_area)));
+    }
+}
+
 void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry_data ()
 {
   QTest::addColumn<int> ("font_delta");
@@ -348,6 +398,45 @@ void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry ()
   settleLayouts ();
   QVERIFY (qAbs (ui.grid_line_edit->geometry ().center ().y ()
                  - ui.use_dynamic_grid->geometry ().center ().y ()) <= 2);
+
+  ui.hamlib_audio_rx_group_box->setVisible (true);
+  ui.configuration_tabs->setCurrentWidget (ui.audio_tab);
+  settleLayouts ();
+  auto * attenuation = ui.hamlib_audio_rx_attenuation_spin_box;
+  auto * attenuation_label = ui.hamlib_audio_rx_attenuation_label;
+  QVERIFY (attenuation->isVisibleTo (&dialog));
+  QVERIFY (attenuation_label->isVisibleTo (&dialog));
+  QVERIFY (isFullyInside (attenuation, ui.hamlib_audio_rx_group_box));
+  QVERIFY (isFullyInside (attenuation_label, ui.hamlib_audio_rx_group_box));
+  QCOMPARE (attenuation_label->buddy (), attenuation);
+  QCOMPARE (attenuation_label->text ().remove ('&'), QString {"Input attenuation:"});
+  QCOMPARE (attenuation->minimum (), 0);
+  QCOMPARE (attenuation->maximum (), 90);
+  QCOMPARE (attenuation->value (), 0);
+  QVERIFY (!attenuation->accessibleName ().isEmpty ());
+  QVERIFY (!attenuation->accessibleDescription ().isEmpty ());
+  QVERIFY (isFullyInside (ui.hamlib_audio_rx_check_box, ui.hamlib_audio_rx_group_box));
+  QVERIFY (isFullyInside (ui.hamlib_audio_tx_check_box, ui.hamlib_audio_rx_group_box));
+  auto * audio_scroll_area = SettingsDialogLayout::pageScrollArea (ui.audio_tab);
+  QVERIFY (audio_scroll_area);
+  QVERIFY (isFullyInside (ui.hamlib_audio_rx_group_box, audio_scroll_area->widget ()));
+  for (auto * control : QList<QWidget *> {ui.hamlib_audio_rx_check_box, ui.hamlib_audio_tx_check_box,
+                            ui.hamlib_audio_rx_attenuation_spin_box})
+    {
+      auto const reveal_control = [&] {
+        auto const bounds = geometryIn (control, audio_scroll_area->widget ());
+        audio_scroll_area->ensureVisible (bounds.center ().x (), bounds.center ().y (),
+                                         bounds.width () / 2 + 1, bounds.height () / 2 + 1);
+        settleLayouts ();
+        return isFullyVisible (control, audio_scroll_area);
+      };
+      QTRY_VERIFY2 (reveal_control (), qPrintable (
+        control->objectName () + ' ' + scrollDiagnostics (ui.audio_tab, dialog, audio_scroll_area)
+          + QString {" control=%1,%2 %3x%4"}
+            .arg (geometryIn (control, audio_scroll_area->viewport ()).x ())
+            .arg (geometryIn (control, audio_scroll_area->viewport ()).y ())
+            .arg (control->width ()).arg (control->height ())));
+    }
 
   ui.configuration_tabs->setCurrentWidget (ui.advanced_tab);
   settleLayouts ();
@@ -799,9 +888,11 @@ void TestConfigurationDialogLayout::menuActionButtonsReservePopupIndicatorSpace 
       showDialog (fixture.dialog, {900, 760});
       for (auto * button : buttons)
         {
-          QPushButton plain {button->text (), &fixture.dialog};
+          QPushButton plain {QStringLiteral ("."), button->parentWidget ()};
           plain.setAutoDefault (false);
           plain.ensurePolished ();
+          auto const short_label_width = plain.sizeHint ().width ();
+          plain.setText (button->text ());
           button->ensurePolished ();
           auto const text_width = button->fontMetrics ().horizontalAdvance (button->text ());
           auto const indicator = button->style ()->pixelMetric (QStyle::PM_MenuButtonIndicator, nullptr, button);
@@ -811,7 +902,7 @@ void TestConfigurationDialogLayout::menuActionButtonsReservePopupIndicatorSpace 
                       .arg (button->sizeHint ().width ())
                       .arg (text_width)
                       .arg (indicator)));
-          if (plain.sizeHint ().width () > 80 && indicator > 0)
+          if (plain.sizeHint ().width () > short_label_width && indicator > 0)
             QVERIFY2 (button->sizeHint ().width () > plain.sizeHint ().width (),
                       qPrintable (QString {"%1 menuHint=%2 plainHint=%3 indicator=%4"}
                         .arg (button->objectName ())

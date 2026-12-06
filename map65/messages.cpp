@@ -28,6 +28,9 @@ Messages::Messages (QString const& settings_filename, QString const& eclipse_fil
   setWindowTitle("Messages");
   setWindowFlags (Qt::Dialog | Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "MainWindow"}; // MainWindow group for
                                              // historical reasons
   setGeometry (settings.value ("MessagesGeom", QRect {800, 400, 381, 400}).toRect ());
@@ -36,6 +39,9 @@ Messages::Messages (QString const& settings_filename, QString const& eclipse_fil
   ui->messagesTextBrowser->clear();  
   
   QSettings settings2 {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings2.setIniCodec ("UTF-8");
+#endif
   auto const pskReporterSettings = readMap65PSKReporterSettings(settings2);
   SettingsGroup h {&settings2, "Common"};
   m_spot_to_psk_reporter = pskReporterSettings.enabled;
@@ -82,6 +88,9 @@ void Messages::closeEvent(QCloseEvent *event)
 
   // app shutdown
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "MainWindow"};
   settings.setValue ("MessagesGeom", geometry ());
   settings.sync(); // Ensure data is written to disk 
@@ -91,6 +100,9 @@ void Messages::closeEvent(QCloseEvent *event)
 void Messages::initializePSKReporting()
 {  
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "Common"}; 
   QString receiverCallsign=settings.value("MyCall","").toString();
   QString receiverLocator=settings.value("MyGrid","").toString();
@@ -111,6 +123,9 @@ void Messages::setPSKReportingEnabled(bool enabled)
 
 void Messages::sendLiveCQData(QStringList decodeList) {
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "Common"};
   bool const m_w3szUrl = settings.value("w3szUrl", true).toBool();
   QString const m_otherUrl = settings.value("otherUrl", "").toString();
@@ -198,6 +213,9 @@ void Messages::setText(QString t, QString t2)
 
 void Messages::sendPSKReporterData(QStringList decodeList) {
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "Common"};
   auto const spots = Map65PSKReporter::parseMap65PSKReporterSpots(
       decodeList,

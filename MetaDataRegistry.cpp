@@ -7,6 +7,7 @@
 #include "Radio.hpp"
 #include "models/FrequencyList.hpp"
 #include "Audio/AudioDevice.hpp"
+#include "Audio/AudioDeviceInfo.hpp"
 #include "Audio/AudioStreamDescriptor.hpp"
 #include "Audio/TxAudioQueue.hpp"
 #include "Audio/TxIdentity.hpp"
@@ -23,6 +24,16 @@
 
 namespace
 {
+  template<typename T>
+  void register_settings_type (char const * name)
+  {
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+    qRegisterMetaTypeStreamOperators<T> (name);
+#else
+    qRegisterMetaType<T> (name);
+#endif
+  }
+
   class ItemEditorFactory final
     : public QItemEditorFactory
   {
@@ -58,19 +69,24 @@ void register_types ()
   item_editor_factory->registerEditor (qMetaTypeId<QDateTime> (), new QStandardItemEditorCreator<DateTimeEdit> ());
 
   // V101 Frequency list model
-  qRegisterMetaTypeStreamOperators<FrequencyList_v2_101::Item> ("Item_v2_101");
+  register_settings_type<FrequencyList_v2_101::Item> ("Item_v2_101");
   QMetaType::registerConverter<FrequencyList_v2_101::Item, QString> (&FrequencyList_v2_101::Item::toString);
-  qRegisterMetaTypeStreamOperators<FrequencyList_v2_101::FrequencyItems> ("FrequencyItems_v2_101");
+  register_settings_type<FrequencyList_v2_101::FrequencyItems> ("FrequencyItems_v2_101");
+  // Qt 6 writes canonical container names; Qt 5 must also recognize them.
+  register_settings_type<FrequencyList_v2_101::FrequencyItems> ("QList<FrequencyList_v2_101::Item>");
 
   // V100 Frequency list model
-  qRegisterMetaTypeStreamOperators<FrequencyList_v2::Item> ("Item_v2");
-  qRegisterMetaTypeStreamOperators<FrequencyList_v2::FrequencyItems> ("FrequencyItems_v2");
+  register_settings_type<FrequencyList_v2::Item> ("Item_v2");
+  register_settings_type<FrequencyList_v2::FrequencyItems> ("FrequencyItems_v2");
+  register_settings_type<FrequencyList_v2::FrequencyItems> ("QList<FrequencyList_v2::Item>");
 
   // defunct old versions
-  qRegisterMetaTypeStreamOperators<FrequencyList::Item> ("Item");
-  qRegisterMetaTypeStreamOperators<FrequencyList::FrequencyItems> ("FrequencyItems");
+  register_settings_type<FrequencyList::Item> ("Item");
+  register_settings_type<FrequencyList::FrequencyItems> ("FrequencyItems");
+  register_settings_type<FrequencyList::FrequencyItems> ("QList<FrequencyList::Item>");
 
   // Audio device
+  qRegisterMetaType<AudioDeviceInfo> ("AudioDeviceInfo");
   qRegisterMetaType<AudioDevice::Channel> ("AudioDevice::Channel");
   qRegisterMetaType<AudioStreamDescriptor> ("AudioStreamDescriptor");
   qRegisterMetaType<TxEvidence::TxSessionId> ("TxEvidence::TxSessionId");
@@ -86,35 +102,38 @@ void register_types ()
   qRegisterMetaType<TxEvidence::TxRawPlayoutSnapshot> ("TxEvidence::TxRawPlayoutSnapshot");
 
   // Configuration
-  qRegisterMetaTypeStreamOperators<Configuration::DataMode> ("Configuration::DataMode");
-  qRegisterMetaTypeStreamOperators<Configuration::Type2MsgGen> ("Configuration::Type2MsgGen");
+  register_settings_type<Configuration::DataMode> ("Configuration::DataMode");
+  register_settings_type<Configuration::Type2MsgGen> ("Configuration::Type2MsgGen");
 
   // Station details
   qRegisterMetaType<StationList::Station> ("Station");
   QMetaType::registerConverter<StationList::Station, QString> (&StationList::Station::toString);
   qRegisterMetaType<StationList::Stations> ("Stations");
-  qRegisterMetaTypeStreamOperators<StationList::Station> ("Station");
-  qRegisterMetaTypeStreamOperators<StationList::Stations> ("Stations");
+  register_settings_type<StationList::Station> ("Station");
+  register_settings_type<StationList::Stations> ("Stations");
+  register_settings_type<StationList::Stations> ("QList<StationList::Station>");
 
   // Transceiver
   qRegisterMetaType<Transceiver::TransceiverState> ("Transceiver::TransceiverState");
 
   // Transceiver factory
-  qRegisterMetaTypeStreamOperators<TransceiverFactory::DataBits> ("TransceiverFactory::DataBits");
-  qRegisterMetaTypeStreamOperators<TransceiverFactory::StopBits> ("TransceiverFactory::StopBits");
-  qRegisterMetaTypeStreamOperators<TransceiverFactory::Handshake> ("TransceiverFactory::Handshake");
-  qRegisterMetaTypeStreamOperators<TransceiverFactory::PTTMethod> ("TransceiverFactory::PTTMethod");
-  qRegisterMetaTypeStreamOperators<TransceiverFactory::TXAudioSource> ("TransceiverFactory::TXAudioSource");
-  qRegisterMetaTypeStreamOperators<TransceiverFactory::SplitMode> ("TransceiverFactory::SplitMode");
+  register_settings_type<TransceiverFactory::DataBits> ("TransceiverFactory::DataBits");
+  register_settings_type<TransceiverFactory::StopBits> ("TransceiverFactory::StopBits");
+  register_settings_type<TransceiverFactory::Handshake> ("TransceiverFactory::Handshake");
+  register_settings_type<TransceiverFactory::PTTMethod> ("TransceiverFactory::PTTMethod");
+  register_settings_type<TransceiverFactory::TXAudioSource> ("TransceiverFactory::TXAudioSource");
+  register_settings_type<TransceiverFactory::SplitMode> ("TransceiverFactory::SplitMode");
 
   // Waterfall palette
-  qRegisterMetaTypeStreamOperators<WFPalette::Colours> ("Colours");
+  register_settings_type<WFPalette::Colours> ("Colours");
+  register_settings_type<WFPalette::Colours> ("QList<QColor>");
 
   // IARURegions
-  qRegisterMetaTypeStreamOperators<IARURegions::Region> ("IARURegions::Region");
+  register_settings_type<IARURegions::Region> ("IARURegions::Region");
 
   // DecodeHighlightingModel
-  qRegisterMetaTypeStreamOperators<DecodeHighlightingModel::HighlightInfo> ("HighlightInfo");
+  register_settings_type<DecodeHighlightingModel::HighlightInfo> ("HighlightInfo");
   QMetaType::registerConverter<DecodeHighlightingModel::HighlightInfo, QString> (&DecodeHighlightingModel::HighlightInfo::toString);
-  qRegisterMetaTypeStreamOperators<DecodeHighlightingModel::HighlightItems> ("HighlightItems");
+  register_settings_type<DecodeHighlightingModel::HighlightItems> ("HighlightItems");
+  register_settings_type<DecodeHighlightingModel::HighlightItems> ("QList<DecodeHighlightingModel::HighlightInfo>");
 }

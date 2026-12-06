@@ -530,7 +530,10 @@ bool JttyTxLoopbackTestController::verifyCancellationPaths ()
       if (useEscape)
         {
           // As under a bare X server: no active window and no focus widget.
+          QT_WARNING_PUSH
+          QT_WARNING_DISABLE_DEPRECATED
           QApplication::setActiveWindow (nullptr);
+          QT_WARNING_POP
           QKeyEvent escape {QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier};
           QCoreApplication::sendEvent (m_window, &escape);
         }
@@ -724,12 +727,9 @@ bool JttyTxLoopbackTestController::validateCapture (QString * error) const
         .arg (m_capturePath, capture.errorString ());
       return false;
     }
-  auto const& format = capture.format ();
-  if (format.codec () != QStringLiteral ("audio/pcm")
-      || format.sampleRate () != sampleRate || format.channelCount () != 1
-      || format.sampleSize () != 16
-      || format.sampleType () != QAudioFormat::SignedInt
-      || format.byteOrder () != QAudioFormat::LittleEndian)
+  auto const& format = capture.pcmFormat ();
+  if (format.sample_rate != sampleRate || format.channel_count != 1
+      || format.bits_per_sample != 16 || format.byte_order != QSysInfo::LittleEndian)
     {
       *error = tr ("The JTTY capture is not 48 kHz mono signed 16-bit little-endian PCM.");
       return false;

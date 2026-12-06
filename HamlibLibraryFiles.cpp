@@ -1,5 +1,6 @@
 #include "HamlibLibraryFiles.hpp"
 
+#include <QByteArray>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
@@ -54,7 +55,7 @@ namespace
             CloseHandle (handle);
             return hash.result ();
           }
-        hash.addData (buffer, static_cast<int> (size));
+        hash.addData (QByteArray::fromRawData (buffer, static_cast<int> (size)));
       }
     CloseHandle (handle);
     return {};

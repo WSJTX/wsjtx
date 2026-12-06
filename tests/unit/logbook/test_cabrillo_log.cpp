@@ -43,7 +43,7 @@ void TestCabrilloLog::initTestCase ()
   QCoreApplication::setOrganizationName ("WSJT-X");
   QCoreApplication::setApplicationName ("test_cabrillo_log");
   QVERIFY (settings_dir_.isValid ());
-  QDir const data_dir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
+  QDir const data_dir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
   QVERIFY (data_dir.mkpath ("."));
   QFile cty_file {data_dir.filePath ("cty.dat")};
   QVERIFY (cty_file.open (QIODevice::WriteOnly | QIODevice::Text));
@@ -56,7 +56,7 @@ void TestCabrilloLog::initTestCase ()
 
 void TestCabrilloLog::cleanupTestCase ()
 {
-  QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}.removeRecursively ();
+  QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.removeRecursively ();
 }
 
 void TestCabrilloLog::init ()

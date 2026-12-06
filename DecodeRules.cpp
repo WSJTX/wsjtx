@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QVector>
 #include <QDataStream>
+#include <QIODevice>
 
 namespace
 {
@@ -491,7 +492,7 @@ namespace
     using Field = HighlightingRules::Field;
     switch (field)
       {
-      case Field::Message: return {true, false, 0., context.message_, 0, context.message_.size ()};
+      case Field::Message: return {true, false, 0., context.message_, 0, static_cast<int> (context.message_.size ())};
       case Field::Band: return {!context.band_.isEmpty (), false, 0., context.band_, -1, 0};
       case Field::Mode: return {!context.mode_.isEmpty (), false, 0., context.mode_, -1, 0};
       case Field::RFFrequency: return {context.has_rf_frequency_, true, static_cast<double> (context.rf_frequency_hz_), {}, -1, 0};
@@ -954,7 +955,7 @@ namespace DecodeRules
               }
             continue;
           }
-        int const count = compiled.has_candidate_ ? std::max (1, context.calls_.size ()) : 1;
+        int const count = compiled.has_candidate_ ? std::max (1, static_cast<int> (context.calls_.size ())) : 1;
         for (int index = 0; index < count; ++index)
           {
             int const candidate_index = compiled.has_candidate_ && !context.calls_.isEmpty () ? index : -1;
@@ -1019,7 +1020,7 @@ namespace DecodeRules
                         {
                           auto const current = !candidate->grid_.isEmpty () && candidate->provenance_.value (Field::Grid).source_ == FactSource::Decode;
                           auto const qualified_current = !current || (context.has_standard_message_ && context.standard_message_ && !context.low_confidence_);
-                          auto const source = current ? FactProvenance {FactSource::Decode, context.observation_id_, context.observation_utc_, candidate->grid_.size (), 0, {}} : candidate->recent_grid_provenance_;
+                          auto const source = current ? FactProvenance {FactSource::Decode, context.observation_id_, context.observation_utc_, static_cast<int> (candidate->grid_.size ()), 0, {}} : candidate->recent_grid_provenance_;
                           auto const age = source.observed_at_.msecsTo (context.evaluation_utc_);
                           bool const identified = !context.observation_id_.trimmed ().isEmpty () && !context.receiver_id_.trimmed ().isEmpty () && !context.session_id_.trimmed ().isEmpty () && !context.receive_period_id_.trimmed ().isEmpty ();
                           bool const available = identified && qualified_current && !context.playback_ && context.evaluation_utc_.isValid () && context.reception_utc_.isValid ()

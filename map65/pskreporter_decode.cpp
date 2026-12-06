@@ -65,9 +65,9 @@ namespace
       return false;
     }
     if (modeToken.contains('#')) {
-      mode = "JT65" + modeToken.back();
+      mode = QStringLiteral("JT65") + modeToken.back();
     } else if (modeToken.contains(':')) {
-      mode = "Q65-60" + modeToken.back();
+      mode = QStringLiteral("Q65-60") + modeToken.back();
     } else {
       return false;
     }

@@ -24,6 +24,10 @@
 ****************************************************************************/
 
 #include "qcustomplot.h"
+#include <iterator>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QTimeZone>
+#endif
 
 
 /* including file 'src/vector2d.cpp', size 7340                              */
@@ -3809,9 +3813,11 @@ QVector<int> QCPLayout::getSectionSizes(QVector<int> maxSizes, QVector<int> minS
     qDebug() << Q_FUNC_INFO << "Passed vector sizes aren't equal:" << maxSizes << minSizes << stretchFactors;
     return QVector<int>();
   }
-  if (stretchFactors.isEmpty())
+  auto const count = stretchFactors.size();
+  // Iteration limits use twice the section count.
+  if (count <= 0 || count > std::numeric_limits<int>::max()/2)
     return QVector<int>();
-  int sectionCount = stretchFactors.size();
+  int const sectionCount = static_cast<int>(count);
   QVector<double> sectionSizes(sectionCount);
   // if provided total size is forced smaller than total minimum size, ignore minimum sizes (squeeze sections):
   int minSizeSum = 0;
@@ -5919,7 +5925,13 @@ QString QCPAxisTickerDateTime::getTickLabel(double tick, const QLocale &locale, 
 {
   Q_UNUSED(precision)
   Q_UNUSED(formatChar)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  auto const zone = mDateTimeSpec == Qt::UTC || mDateTimeSpec == Qt::OffsetFromUTC
+    ? QTimeZone::UTC : QTimeZone::LocalTime;
+  return locale.toString(keyToDateTime(tick).toTimeZone(zone), mDateTimeFormat);
+#else
   return locale.toString(keyToDateTime(tick).toTimeSpec(mDateTimeSpec), mDateTimeFormat);
+#endif
 }
 
 /*! \internal
@@ -15041,7 +15053,7 @@ void QCustomPlot::processRectSelection(QRect rect, QMouseEvent *event)
         if (!potentialSelections.isEmpty())
         {
           QMultiMap<int, QPair<QCPAbstractPlottable*, QCPDataSelection> >::iterator it = potentialSelections.begin();
-          while (it != potentialSelections.end()-1) // erase all except last element
+          while (it != std::prev(potentialSelections.end())) // erase all except last element
             it = potentialSelections.erase(it);
         }
       }
@@ -16027,14 +16039,14 @@ void QCPColorGradient::updateColorBuffer()
       QMap<double, QColor>::const_iterator it = mColorStops.lowerBound(position);
       if (it == mColorStops.constEnd()) // position is on or after last stop, use color of last stop
       {
-        mColorBuffer[i] = (it-1).value().rgba();
+        mColorBuffer[i] = std::prev(it).value().rgba();
       } else if (it == mColorStops.constBegin()) // position is on or before first stop, use color of first stop
       {
         mColorBuffer[i] = it.value().rgba();
       } else // position is in between stops (or on an intermediate stop), interpolate color
       {
         QMap<double, QColor>::const_iterator high = it;
-        QMap<double, QColor>::const_iterator low = it-1;
+        QMap<double, QColor>::const_iterator low = std::prev(it);
         double t = (position-low.key())/(high.key()-low.key()); // interpolation factor 0..1
         switch (mColorInterpolation)
         {

@@ -29,6 +29,10 @@ public:
   Modulator (unsigned frameRate, double periodLengthInSeconds, QObject * parent = nullptr);
 
   void close () override;
+  qint64 bytesAvailable () const override
+  {
+    return AudioDevice::bytesAvailable () + (Idle == m_state ? 0 : (1 << 16));
+  }
 
   bool isTuning () const {return m_tuning;}
   double frequency () const {return m_frequency;}
@@ -44,6 +48,8 @@ public:
   Q_SLOT void setFrequency (double newFrequency) {m_frequency = newFrequency;}
   Q_SIGNAL void stateChanged (ModulatorState) const;
   Q_SIGNAL void txSourceCommitted (TxEvidence::TxStartSnapshot snapshot) const;
+  Q_SIGNAL void startFailed (qint64 sessionId, qint64 generation, QString const& reason) const;
+  Q_SIGNAL void startDeferred (qint64 sessionId, qint64 generation) const;
   Q_SIGNAL void constrainedStartDecided (qint64 sessionId, qint64 generation,
                                          qint64 windowOpenMs, bool accepted,
                                          qint64 actualStartMs) const;
@@ -56,6 +62,8 @@ protected:
   }
 
 private:
+  void sourceFinished ();
+  void rejectScheduledStart (TxEvidence::TxRequest const&);
   friend class TestModulator;
 
   void startAt (TxEvidence::TxRequest request, AudioOutputSink *, qint64 actualStartMs);
@@ -63,6 +71,10 @@ private:
   qint16 postProcessSample (qint16 sample) const;
 
   QPointer<AudioOutputSink> m_stream;
+  QMetaObject::Connection m_playbackComplete;
+  QMetaObject::Connection m_playbackReady;
+  bool m_sourceExhausted {false};
+  quint64 m_startAttempt {0};
   bool m_quickClose;
 
   unsigned m_symbolsLength;

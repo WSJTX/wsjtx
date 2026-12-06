@@ -7,6 +7,7 @@
 #include "qt_helpers.hpp"
 
 #include <QRegularExpression>
+#include <QStringView>
 #include <QtMath>
 
 #include <cstring>
@@ -376,7 +377,7 @@ namespace DecodeOutputPlan
     bool const resolvedSender = isResolvedCall(deCall, message.fields().senderState);
     if (context.hideIgnored && resolvedSender)
       decodeContext.ignored_ = [&context] (QString const& call) {
-        for (auto const& entry : context.ignoreList.splitRef(',', SkipEmptyParts)) {
+        for (auto const& entry : QStringView {context.ignoreList}.split(',', SkipEmptyParts)) {
           if (entry.trimmed() == call) return true;
         }
         return false;

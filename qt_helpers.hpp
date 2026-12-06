@@ -242,6 +242,8 @@ bool is_MAC_ambiguous_multicast_address (QHostAddress const& host_addr)
 }
 
 // Register some useful Qt types with QMetaType
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
 Q_DECLARE_METATYPE (QHostAddress);
+#endif
 
 #endif

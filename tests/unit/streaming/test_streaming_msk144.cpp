@@ -525,12 +525,12 @@ QString streamDecode (QJsonObject const& event, QString const& line)
 struct Token
 {
   QString text;
-  int slot;  // markers before it
+  qsizetype slot;  // markers before it
 };
 
-int slotOf (Frames const& frames, qint64 sample)
+qsizetype slotOf (Frames const& frames, qint64 sample)
 {
-  int slot = 0;
+  qsizetype slot = 0;
   while (slot < frames.size () && frames.at (slot).second < sample) ++slot;
   return slot;
 }
@@ -583,7 +583,7 @@ struct Observed
   QList<Token> tokens;
   QList<QJsonObject> trained;
   QStringList errors;  // error events other than the markers'
-  int markers {0};
+  qsizetype markers {0};
   QString invalid;
 };
 
@@ -1208,7 +1208,11 @@ private slots:
         {
           auto const stamp = first.addSecs (second).toString ("_yyMMdd_HHmmss");
           QFile taken {QDir {directory}.filePath (match.captured (1) + stamp + ".pcoeff")};
-          if (!taken.exists ()) taken.open (QIODevice::WriteOnly);
+          if (!taken.exists () && !taken.open (QIODevice::WriteOnly))
+            {
+              QTest::qFail (qPrintable (taken.errorString ()), __FILE__, __LINE__);
+              return QJsonObject {};
+            }
         }
       return QJsonObject {{"train", true}};
     };

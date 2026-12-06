@@ -15,11 +15,12 @@ namespace
   class ScriptedOutput final : public AudioOutputSink
   {
   public:
-    void setFormat (QAudioDeviceInfo const&, unsigned, int) override {}
+    void setFormat (AudioDeviceInfo const&, unsigned, int) override {}
     void restart (QIODevice * source, TxEvidence::TxPlaybackContext context, qint64 = -1) override
     {
       m_context = context;
       m_source = source;
+      startupBytesAvailable = source ? source->bytesAvailable () : -1;
       if (startupReadBytes)
         {
           startupPcm = source->read (startupReadBytes);
@@ -35,6 +36,7 @@ namespace
 
     TxEvidence::TxPlaybackContext m_context;
     QIODevice * m_source {nullptr};
+    qint64 startupBytesAvailable {-1};
     qint64 startupReadBytes {0};
     QByteArray startupPcm;
   };
@@ -337,6 +339,41 @@ private slots:
         QCOMPARE (snapshot.mode, request.mode);
         QCOMPARE (snapshot.sample_rate_hz, 48000);
       }
+  }
+
+  void bytesAvailableMatchesPlaybackState ()
+  {
+    Modulator modulator {48000, 15};
+    QCOMPARE (modulator.bytesAvailable (), qint64 {0});
+
+    // Synchronizing (leading silence) and stereo frame alignment.
+    TxEvidence::TxRequest syncReq;
+    syncReq.channel = AudioDevice::Both;
+    syncReq.tone_spacing = 0;
+    syncReq.tr_period_s = 15;
+    ScriptedOutput output;
+    modulator.startAt (syncReq, &output, 0);
+    QVERIFY (output.startupBytesAvailable > 0);
+    QCOMPARE (output.startupBytesAvailable % qint64 (modulator.bytesPerFrame ()), qint64 {0});
+    QCOMPARE (modulator.bytesAvailable (), output.startupBytesAvailable);
+    modulator.stop (true);
+    QCOMPARE (modulator.bytesAvailable (), qint64 {0});
+
+    // Active transmission and natural completion back to Idle.
+    auto shortReq = cwRequest ();
+    shortReq.cw_id = {1};
+    modulator.startAt (shortReq, &output, 0);
+    QVERIFY (output.startupBytesAvailable > 0);
+    QCOMPARE (output.startupBytesAvailable % qint64 (modulator.bytesPerFrame ()), qint64 {0});
+    int pulls = 0;
+    while (modulator.isActive () && ++pulls < 64)
+      {
+        QVERIFY (modulator.bytesAvailable () > 0);
+        auto const chunk = modulator.read (std::min<qint64> (modulator.bytesAvailable (), 1024));
+        QVERIFY (chunk.size () >= 0);
+      }
+    QVERIFY (!modulator.isActive ());
+    QCOMPARE (modulator.bytesAvailable (), qint64 {0});
   }
 };
 

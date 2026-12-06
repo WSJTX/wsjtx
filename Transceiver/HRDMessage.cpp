@@ -114,11 +114,11 @@ namespace HRDMessage
         return invalid ("payload is not valid UTF-16");
       }
 
-    QVector<ushort> payload;
+    QVector<char16_t> payload;
     payload.reserve (payload_bytes / 2);
     for (int offset = header_size_value; offset != static_cast<int> (message_size); offset += 2)
       {
-        payload.append (static_cast<ushort> (
+        payload.append (static_cast<char16_t> (
             static_cast<quint16> (static_cast<quint8> (message[offset]))
             | (static_cast<quint16> (static_cast<quint8> (message[offset + 1])) << 8)));
       }

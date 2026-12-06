@@ -25,7 +25,7 @@ namespace
   void touch (QString const& path)
   {
     QFile file {path};
-    file.open (QIODevice::WriteOnly);
+    QVERIFY2 (file.open (QIODevice::WriteOnly), qPrintable (file.errorString ()));
   }
 
   class ForeignCapture final
@@ -81,7 +81,7 @@ namespace
     void say (QByteArray const& line)
     {
       QFile script {directory.filePath ("script")};
-      script.open (QIODevice::Append);
+      QVERIFY2 (script.open (QIODevice::Append), qPrintable (script.errorString ()));
       script.write (line + '\n');
     }
 

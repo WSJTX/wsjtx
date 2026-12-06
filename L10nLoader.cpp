@@ -66,7 +66,11 @@ L10nLoader::L10nLoader (QApplication * app, QLocale const& locale, QString const
   LOG_INFO (QString {"locale: language: %1 script: %2 country: %3 ui-languages: %4"}
      .arg (QLocale::languageToString (locale.language ()))
      .arg (QLocale::scriptToString (locale.script ()))
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+     .arg (QLocale::territoryToString (locale.territory ()))
+#else
      .arg (QLocale::countryToString (locale.country ()))
+#endif
      .arg (locale.uiLanguages ().join (", ")));
 
   // Explicit source English must also bypass local catalogs used by translators.

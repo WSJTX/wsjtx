@@ -1,9 +1,16 @@
-get_target_property (QtCore_location Qt5::Core LOCATION)
+get_target_property (QtCore_location ${WSJT_QT_PACKAGE}::Core LOCATION)
 get_filename_component (QtCore_location ${QtCore_location} PATH)
 list (APPEND fixup_library_dirs ${QtCore_location})
 
 if (APPLE OR WIN32)
   # install rules for including 3rd party libs such as Qt
+
+  set (qt_plugin_directories)
+  foreach (qt_plugin_type IN ITEMS platforms styles imageformats audio accessible multimedia tls networkinformation)
+    if (IS_DIRECTORY "${QT_PLUGINS_DIR}/${qt_plugin_type}")
+      list (APPEND qt_plugin_directories "${QT_PLUGINS_DIR}/${qt_plugin_type}")
+    endif ()
+  endforeach ()
 
   # install a qt.conf file
   install (CODE "
@@ -26,11 +33,7 @@ if (APPLE OR WIN32)
     # install required Qt plugins
     install (
       DIRECTORY
-      ${QT_PLUGINS_DIR}/platforms
-      ${QT_PLUGINS_DIR}/audio
-      ${QT_PLUGINS_DIR}/accessible
-      ${QT_PLUGINS_DIR}/imageformats
-      ${QT_PLUGINS_DIR}/styles
+      ${qt_plugin_directories}
       DESTINATION ${WSJT_PLUGIN_DESTINATION}
       CONFIGURATIONS Release MinSizeRel RelWithDebInfo
       #COMPONENT runtime
@@ -91,15 +94,15 @@ if (APPLE OR WIN32)
     foreach (boost_lib_dir IN LISTS Boost_LIBRARY_DIRS)
       list (APPEND fixup_library_dirs ${boost_lib_dir} ${boost_lib_dir}/../bin)
     endforeach ()
+    if (WSJTX_QT_MAJOR STREQUAL "6")
+      list (PREPEND fixup_library_dirs "${QtCore_location}")
+      list (REMOVE_DUPLICATES fixup_library_dirs)
+    endif ()
 
     # install required Qt plugins
     install (
       DIRECTORY
-      ${QT_PLUGINS_DIR}/platforms
-      ${QT_PLUGINS_DIR}/styles
-      ${QT_PLUGINS_DIR}/accessible
-      ${QT_PLUGINS_DIR}/audio
-      ${QT_PLUGINS_DIR}/imageformats
+      ${qt_plugin_directories}
       DESTINATION ${WSJT_PLUGIN_DESTINATION}
       CONFIGURATIONS Release MinSizeRel RelWithDebInfo
       #COMPONENT runtime
@@ -109,6 +112,17 @@ if (APPLE OR WIN32)
       PATTERN "*quick*${CMAKE_SHARED_LIBRARY_SUFFIX}" EXCLUDE
       PATTERN "*d${CMAKE_SHARED_LIBRARY_SUFFIX}" EXCLUDE
       )
+    if (WSJTX_QT_MAJOR STREQUAL "6")
+      # Qt 6 TLS release plugin names end in "backend", which also matches
+      # the directory install's filter for debug DLL names.
+      foreach (qt_tls_backend IN ITEMS qschannelbackend qopensslbackend qcertonlybackend)
+        install (FILES "${QT_PLUGINS_DIR}/tls/${qt_tls_backend}${CMAKE_SHARED_LIBRARY_SUFFIX}"
+          DESTINATION ${WSJT_PLUGIN_DESTINATION}/tls
+          CONFIGURATIONS Release MinSizeRel RelWithDebInfo
+          OPTIONAL
+          )
+      endforeach ()
+    endif ()
     install (
       FILES
       ${QT_PLUGINS_DIR}/sqldrivers/qsqlite${CMAKE_SHARED_LIBRARY_SUFFIX}
@@ -168,6 +182,11 @@ if (APPLE OR WIN32)
         endforeach ()"
     #COMPONENT runtime
     )
+    if (WSJTX_QT_MAJOR STREQUAL "6")
+      configure_file ("${CMAKE_SOURCE_DIR}/CMake/VerifyQtRuntime.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/VerifyQtRuntime.cmake" @ONLY)
+      install (SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/VerifyQtRuntime.cmake")
+    endif ()
   endif (WIN32)
 
   if(APPLE)

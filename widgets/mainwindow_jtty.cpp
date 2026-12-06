@@ -22,6 +22,7 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <algorithm>
+#include <limits>
 #include "Modulator/Modulator.hpp"
 #ifdef WIN32
 #include "MMTTYIF.hpp"
@@ -295,6 +296,11 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
   if (ui->cbLowerCase->isChecked ()) expanded = expanded.toLower ();
   expanded = Jtty::prepareTransmitText (expanded).text;
 
+  if (m_jttyLiveEntryCommitted < 0) return false;
+  auto const available = std::numeric_limits<int>::max () - m_jttyLiveEntryCommitted;
+  if (plan.length > available || expanded.size () > available) return false;
+  auto const expandedLength = static_cast<int> (expanded.size ());
+
   m_guardingJttyLiveEntryLock = true;
   QTextCursor replace (ui->Tx_Message->document ());
   replace.setPosition (m_jttyLiveEntryCommitted);
@@ -303,8 +309,8 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
   qint64 const requestId = ++m_jttyTxRequestId;
   m_jttyDiddleFrames = 0;   // real text: the unbroken diddle run ends here
   m_jttyLiveEntryPending.append ({requestId, m_jttyLiveEntryCommitted,
-                                  m_jttyLiveEntryCommitted + expanded.size ()});
-  m_jttyLiveEntryCommitted += expanded.size ();
+                                  m_jttyLiveEntryCommitted + expandedLength});
+  m_jttyLiveEntryCommitted += expandedLength;
   applyJttyLiveEntryFormatting ();
   m_guardingJttyLiveEntryLock = false;
 

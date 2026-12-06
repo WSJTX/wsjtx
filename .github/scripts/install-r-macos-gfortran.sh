@@ -60,7 +60,7 @@ if [ -z "$target" ] || [ -z "$arch" ] || [ -z "$work_dir" ] || [ -z "$prefix" ];
 fi
 
 case "${arch}:${target}" in
-  arm64:11.0)
+  arm64:11.0|arm64:14.4)
     triplet="aarch64-apple-darwin20.0"
     ;;
   *)

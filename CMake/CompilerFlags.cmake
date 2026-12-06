@@ -12,6 +12,21 @@ set (CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra")
 
 set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror -Wall -Wextra -fexceptions -frtti")
 
+if (WIN32 AND WSJTX_QT_MAJOR STREQUAL "6")
+  foreach (windows_flags IN ITEMS CMAKE_C_FLAGS CMAKE_CXX_FLAGS)
+    string (REGEX MATCHALL "[-/]D(_WIN32_WINNT|WINVER|BOOST_USE_WINAPI_VERSION)=(0[xX][0-9A-Fa-f]+|[0-9]+)"
+      windows_api_definitions "${${windows_flags}}")
+    foreach (windows_api_definition IN LISTS windows_api_definitions)
+      string (REGEX REPLACE ".*=" "" windows_api_value "${windows_api_definition}")
+      math (EXPR windows_api_value "${windows_api_value}")
+      if (windows_api_value LESS 2560)
+        message (FATAL_ERROR "Qt 6 requires Windows 10 API definitions; remove ${windows_api_definition} from ${windows_flags}")
+      endif ()
+    endforeach ()
+  endforeach ()
+  add_compile_definitions (_WIN32_WINNT=0x0A00 WINVER=0x0A00 BOOST_USE_WINAPI_VERSION=0x0A00)
+endif ()
+
 if (NOT APPLE)
   set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-pragmas")
   if (${OPENMP_FOUND})
@@ -231,7 +246,11 @@ set (CMAKE_SKIP_BUILD_RPATH FALSE)
 
 # when building, don't use the install RPATH, it will still be used
 # later on in the install phase
-set (CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
+if (WSJTX_QT_MAJOR STREQUAL "6")
+  set (CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)
+else ()
+  set (CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
+endif ()
 
 # set (CMAKE_INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}")
 
@@ -251,15 +270,35 @@ if (NOT "${QT_LIBRARY_DIR}" STREQUAL "/lib" AND NOT "${QT_LIBRARY_DIR}" STREQUAL
   set (QT_NEED_RPATH TRUE)
 endif ()
 
-get_target_property (LCONVERT_EXECUTABLE Qt5::lconvert LOCATION)
+get_target_property (LCONVERT_EXECUTABLE ${WSJT_QT_PACKAGE}::lconvert LOCATION)
 
-if (NOT Qt5Gui_PLUGINS)
-  message (FATAL_ERROR "Qt did not provide any imported GUI plugin targets")
+if (WSJTX_QT_MAJOR STREQUAL "6")
+  if (CMAKE_CROSSCOMPILING)
+    if (NOT WSJT_QT_TARGET_PLUGINS_DIR)
+      message (FATAL_ERROR "WSJT_QT_TARGET_PLUGINS_DIR is required when cross-compiling with Qt 6")
+    endif ()
+    set (QT_PLUGINS_DIR "${WSJT_QT_TARGET_PLUGINS_DIR}")
+  else ()
+    get_target_property (QMAKE_EXECUTABLE Qt6::qmake LOCATION)
+    execute_process (
+      COMMAND "${QMAKE_EXECUTABLE}" -query QT_INSTALL_PLUGINS
+      RESULT_VARIABLE qt_plugins_query_result_
+      OUTPUT_VARIABLE QT_PLUGINS_DIR
+      ERROR_VARIABLE qt_plugins_query_error_
+      OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if (NOT "${qt_plugins_query_result_}" STREQUAL "0" OR NOT QT_PLUGINS_DIR)
+      message (FATAL_ERROR "Unable to determine the Qt plugins directory: ${qt_plugins_query_error_}")
+    endif ()
+  endif ()
+else ()
+  if (NOT Qt5Gui_PLUGINS)
+    message (FATAL_ERROR "Qt did not provide any imported GUI plugin targets")
+  endif ()
+  list (GET Qt5Gui_PLUGINS 0 qt_plugin_target_)
+  get_target_property (qt_plugin_file_ ${qt_plugin_target_} LOCATION)
+  get_filename_component (qt_plugin_type_dir_ "${qt_plugin_file_}" DIRECTORY)
+  get_filename_component (QT_PLUGINS_DIR "${qt_plugin_type_dir_}" DIRECTORY)
 endif ()
-list (GET Qt5Gui_PLUGINS 0 qt_plugin_target_)
-get_target_property (qt_plugin_file_ ${qt_plugin_target_} LOCATION)
-get_filename_component (qt_plugin_type_dir_ "${qt_plugin_file_}" DIRECTORY)
-get_filename_component (QT_PLUGINS_DIR "${qt_plugin_type_dir_}" DIRECTORY)
 message (STATUS "Qt plugins directory: ${QT_PLUGINS_DIR}")
 
 # A native qmake reports native paths, so the target location is explicit
@@ -271,7 +310,7 @@ if (CMAKE_CROSSCOMPILING)
   endif ()
   set (QT_TRANSLATIONS_DIR "${WSJT_QT_TARGET_TRANSLATIONS_DIR}")
 else ()
-  get_target_property (QMAKE_EXECUTABLE Qt5::qmake LOCATION)
+  get_target_property (QMAKE_EXECUTABLE ${WSJT_QT_PACKAGE}::qmake LOCATION)
   execute_process (
     COMMAND "${QMAKE_EXECUTABLE}" -query QT_INSTALL_TRANSLATIONS
     RESULT_VARIABLE qt_translations_query_result_

@@ -6,6 +6,14 @@ add_executable (test_wsprd_utils
 
 add_test (NAME test_wsprd_utils COMMAND test_wsprd_utils)
 
+add_executable (test_wav_metadata
+  test_wav_metadata.c
+  ${CMAKE_SOURCE_DIR}/lib/wsprd/wav_metadata.c)
+target_include_directories (test_wav_metadata PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties (test_wav_metadata PROPERTIES AUTOMOC OFF)
+add_test (NAME test_wav_metadata COMMAND test_wav_metadata)
+set_tests_properties (test_wav_metadata PROPERTIES LABELS "decoder;wsprd" TIMEOUT 60)
+
 # wsprd_decode.h's calls over the decoder, in one process. Three rows decode
 # the in-tree sample, which source archives omit.
 add_executable (test_wsprd_decode test_wsprd_decode.c

@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 import re
+import shutil
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -14,6 +16,56 @@ SPEC.loader.exec_module(summary)
 
 
 class NativeCachePolicyTests(unittest.TestCase):
+    def test_controlled_qt6_cache_tracks_recipe_and_sdk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            for name in ("macos-qt6-cache-key.sh", "macos-qt-cache-key.sh",
+                         "build-qt6.sh", "qt6-source-modules.tsv",
+                         "apply-qt6-security-patches.sh", "qt6-security-patches.tsv",
+                         "package-qt6-release-source.py"):
+                shutil.copy2(ROOT / ".github/scripts" / name, scripts / name)
+            tools = root / "tools"
+            tools.mkdir()
+            (tools / "xcodebuild").write_text("#!/bin/sh\necho Xcode-16.4\n")
+            (tools / "xcrun").write_text(
+                '#!/bin/sh\ncase "$*" in\n'
+                '  "--sdk macosx --show-sdk-version") echo "${TEST_SDK_VERSION:-15.5}" ;;\n'
+                '  "clang --version") echo AppleClang-16 ;;\n'
+                '  *) exit 2 ;;\nesac\n')
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+            environment = dict(os.environ, PATH=str(tools) + ":" + os.environ["PATH"])
+
+            def key(env, arch="arm64", runner="macos-15"):
+                command = ["bash", str(scripts / "macos-qt6-cache-key.sh"), "--arch", arch,
+                           "--runner", runner, "--deployment-target", "14.4"]
+                return subprocess.check_output(command, env=env, text=True).strip()
+
+            original = key(environment)
+            self.assertTrue(original.startswith("qt6-macos-arm64-macos-15-6.12.1-min14.4-controlled-"))
+            intel = key(environment, "x86_64", "macos-15-intel")
+            self.assertTrue(intel.startswith("qt6-macos-x86_64-macos-15-intel-6.12.1-min14.4-controlled-"))
+            self.assertEqual(original, key(environment))
+            self.assertNotEqual(original, key(dict(environment, TEST_SDK_VERSION="16.0")))
+            with (scripts / "build-qt6.sh").open("a") as stream:
+                stream.write("\n# A different dependency recipe.\n")
+            self.assertNotEqual(original, key(environment))
+            self.assertNotEqual(intel, key(environment, "x86_64", "macos-15-intel"))
+
+    def test_controlled_qt6_cache_rejects_other_deployment_tuples(self):
+        for arch, runner, target in (("x86_64", "macos-15-intel", "10.13"),
+                                     ("arm64", "macos-15", "11.0"),
+                                     ("x86_64", "macos-15", "14.4")):
+            with self.subTest(arch=arch, target=target):
+                result = subprocess.run(
+                    ["bash", str(ROOT / ".github/scripts/macos-qt6-cache-key.sh"),
+                     "--arch", arch, "--runner", runner, "--deployment-target", target],
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("requires arm64:macos-15:14.4 or x86_64:macos-15-intel:14.4", result.stderr)
+
     def test_compiler_only_command(self):
         result = subprocess.run(
             [sys.executable, str(SPEC.origin), "--compiler"],

@@ -3,7 +3,7 @@ add_executable (test_qmap_livecq_parser
   ${CMAKE_SOURCE_DIR}/qmap/livecq_parser.cpp
   ${CMAKE_SOURCE_DIR}/validators/LiveCQCallsign.cpp
 )
-target_link_libraries (test_qmap_livecq_parser Qt5::Test)
+target_link_libraries (test_qmap_livecq_parser ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_qmap_livecq_parser test_qmap_livecq_parser)
 
 add_executable (test_qmap_plotter_initialization
@@ -15,8 +15,8 @@ target_link_libraries (test_qmap_plotter_initialization
   wsjt_qt
   qmap_impl
   ${FFTW3_LIBRARIES}
-  Qt5::Test
-  Qt5::Widgets
+  ${WSJT_QT_PACKAGE}::Test
+  ${WSJT_QT_PACKAGE}::Widgets
 )
 wsjt_add_qt_test (test_qmap_plotter_initialization test_qmap_plotter_initialization)
 if (WIN32)
@@ -34,7 +34,7 @@ add_executable (test_qmap_sample_rates
   ${CMAKE_SOURCE_DIR}/qmap/getfile.cpp
 )
 target_include_directories (test_qmap_sample_rates PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_qmap_sample_rates wsjt_qt qmap_impl Qt5::Test)
+target_link_libraries (test_qmap_sample_rates wsjt_qt qmap_impl ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_qmap_sample_rates test_qmap_sample_rates)
 
 add_executable (test_qmap_qm_rate test_qmap_qm_rate.f90)
@@ -43,18 +43,18 @@ target_link_libraries (test_qmap_qm_rate PRIVATE qmap_impl)
 add_test (NAME test_qmap_qm_rate COMMAND test_qmap_qm_rate)
 
 add_executable (test_qmap_ipc test_qmap_ipc.cpp)
-target_link_libraries (test_qmap_ipc Qt5::Test)
+target_link_libraries (test_qmap_ipc ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_qmap_ipc test_qmap_ipc)
 
 add_executable (test_qmap_decode_record test_qmap_decode_record.cpp)
-target_link_libraries (test_qmap_decode_record wsjt_qt wsjt_fort_common Qt5::Test)
+target_link_libraries (test_qmap_decode_record wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_qmap_decode_record test_qmap_decode_record)
 
 add_executable (test_qmap_decode_click_coalescer
   test_decode_click_coalescer.cpp
   ${CMAKE_SOURCE_DIR}/qmap/decode_click_coalescer.cpp
 )
-target_link_libraries (test_qmap_decode_click_coalescer Qt5::Test Qt5::Widgets)
+target_link_libraries (test_qmap_decode_click_coalescer ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_qmap_decode_click_coalescer test_qmap_decode_click_coalescer)
 
 add_executable (test_qmap_candidates test_qmap_candidates.f90)

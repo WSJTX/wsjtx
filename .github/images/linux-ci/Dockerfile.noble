@@ -15,6 +15,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 COPY .github/scripts/run-apt-get.sh /usr/local/bin/run-apt-get
 COPY .github/images/linux-ci/install-packages.sh /usr/local/bin/install-packages
+COPY .github/images/linux-ci/qt6-sdk-packages.sh /usr/local/share/wsjtx-ci/
 RUN chmod +x /usr/local/bin/run-apt-get /usr/local/bin/install-packages
 
 FROM common AS normal

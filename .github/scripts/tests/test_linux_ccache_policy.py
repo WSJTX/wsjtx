@@ -57,6 +57,7 @@ class LinuxCcachePolicyTests(unittest.TestCase):
     def test_normal_cache_prefers_current_image_generation(self):
         action = self.read(".github/actions/build-linux-payload/action.yml")
         self.assert_cache_tiers(action, "ccache-linux-${{ inputs.arch }}-"
+                                "${{ inputs.qt_major == '6' && 'qt6-' || '' }}"
                                 "${{ inputs.runtime_base == 'jammy-gcc12' && 'jammy-' || '' }}")
         self.assertIn(
             'export CCACHE_COMPILERCHECK="${{ steps.image.outputs.ccache_compiler_check }}"',
@@ -200,7 +201,7 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         workflow = self.read(".github/workflows/build-selected-artifacts.yml")
         jobs = re.split(r"\n  (?=[A-Za-z0-9_-]+:\n)", workflow.split("\njobs:\n", 1)[1])
         linux = [body for body in jobs if "uses: ./.github/workflows/build-linux.yml" in body]
-        self.assertEqual(len(linux), 3)
+        self.assertEqual(len(linux), 4)
         for body in linux:
             with self.subTest(job=body.split(":", 1)[0]):
                 self.assertIn("      save_ccache: ${{ github.ref == 'refs/heads/develop' }}\n", body)
@@ -208,7 +209,9 @@ class LinuxCcachePolicyTests(unittest.TestCase):
 
     def test_armhf_verifies_and_forwards_cache_identity(self):
         workflow = self.read(".github/workflows/build-linux.yml")
-        self.assert_cache_tiers(workflow, "ccache-linux-armhf-${{ inputs.armhf_distro }}-")
+        self.assert_cache_tiers(workflow, "ccache-linux-armhf-"
+                                "${{ inputs.qt_major == '6' && 'qt6-' || '' }}"
+                                "${{ inputs.armhf_distro }}-")
         self.assertIn(
             "verify-armhf-ci-image.sh cross-builder armhf", workflow
         )
@@ -318,7 +321,7 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         runtime = self.armhf_job("test-armhf")
         install = self.armhf_step("Install and start the Debian package in a clean target OS", "test-armhf")
         self.assertIn('"arm32v7/debian:${ARMHF_DISTRO}"', install)
-        self.assertIn('bash /validate.sh /packages/wsjtx.deb "$ARMHF_DISTRO" /logs', install)
+        self.assertIn('bash /validate.sh /packages/wsjtx.deb "$ARMHF_DISTRO" armhf /logs', install)
         self.assertIn('mkdir -p deb-install-check', install)
         self.assertIn('${GITHUB_WORKSPACE}/deb-install-check:/logs', install)
         self.assertNotIn('wsjtx-build/deb-install-check', runtime)

@@ -37,7 +37,7 @@ class TestCountryFilters final : public QObject
 
   QString data_directory () const
   {
-    return QStandardPaths::writableLocation (QStandardPaths::DataLocation);
+    return QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation);
   }
 
 private Q_SLOTS:

@@ -105,7 +105,7 @@ SampleDownloader::impl::impl (QSettings * settings
   auto details_button = button_box_.addButton (tr ("&Details"), QDialogButtonBox::HelpRole);
   details_button->setCheckable (true);
   details_widget_.hide ();
-  details_layout_.setMargin (0);
+  details_layout_.setContentsMargins (0, 0, 0, 0);
   details_layout_.addRow (tr ("Base URL for samples:"), &url_line_edit_);
   details_widget_.setLayout (&details_layout_);
 

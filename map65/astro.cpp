@@ -27,6 +27,9 @@ Astro::Astro (QString const& settings_filename, QWidget *parent) :
   setWindowTitle ("Astronomical Data");
   setWindowFlags(Qt::Dialog | Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "MainWindow"}; // MainWindow group for
                                              // historical reasons
   setGeometry (settings.value ("AstroGeom", QRect {71, 390, 227, 403}).toRect ());
@@ -39,6 +42,9 @@ Astro::Astro (QString const& settings_filename, QWidget *parent) :
 Astro::~Astro()
 {
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "MainWindow"};
   settings.setValue ("AstroGeom", geometry ());
   delete ui;

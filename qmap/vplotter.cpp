@@ -1,5 +1,6 @@
 #include "vplotter.h"
 #include <algorithm>
+#include <utility>
 #include <math.h>
 #include <QPainter>
 #include <QFontMetrics>
@@ -226,7 +227,7 @@ QVector<CVertPlotter::LabelLayout> CVertPlotter::computeLayout(QFontMetrics cons
 
   QVector<LabelLayout> out;
   out.reserve(m_decodeLabels.size());
-  for (auto const& lab : qAsConst(m_decodeLabels)) {
+  for (auto const& lab : std::as_const(m_decodeLabels)) {
     if (lab.receiveFrequencyKHz < m_startFreqKHz
         || lab.receiveFrequencyKHz > m_startFreqKHz + m_fSpanKHz) continue;
     LabelLayout ll;

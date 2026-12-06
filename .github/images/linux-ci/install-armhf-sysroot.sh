@@ -6,7 +6,9 @@ chmod +x /usr/local/share/wsjtx-ci/*.sh
 . /usr/local/share/wsjtx-ci/armhf-ci-image-config.sh
 armhf_gcc_version_matches "$("$ARMHF_TOOLCHAIN_PREFIX/bin/$ARMHF_TARGET_TRIPLET-gcc" -dumpfullversion -dumpversion)"
 test "$("$ARMHF_TOOLCHAIN_PREFIX/bin/$ARMHF_TARGET_TRIPLET-gcc" -dumpmachine)" = "$ARMHF_TARGET_TRIPLET"
-package_csv="$(IFS=,; echo "${ARMHF_SYSROOT_PACKAGES[*]}")"
+source /usr/local/share/wsjtx-ci/qt6-sdk-packages.sh
+packages=("${ARMHF_SYSROOT_PACKAGES[@]}" "${QT6_SDK_PACKAGES[@]}")
+package_csv="$(IFS=,; echo "${packages[*]}")"
 mmdebstrap --variant=essential --architectures=armhf \
   --include="$package_csv" --skip=chroot/mount \
   "$ARMHF_DISTRO" "$ARMHF_SYSROOT" http://deb.debian.org/debian

@@ -14,6 +14,9 @@ VertWaterfall::VertWaterfall (QString const& settings_filename, QWidget * parent
   setWindowFlags(Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
 
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   {
     SettingsGroup g {&settings, "VertWaterfall"};
     setGeometry (settings.value ("VertWaterfallGeom", QRect {80,80,300,900}).toRect ());
@@ -34,6 +37,9 @@ VertWaterfall::~VertWaterfall()
 void VertWaterfall::saveSettings()
 {
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   SettingsGroup g {&settings, "VertWaterfall"};
   settings.setValue ("VertWaterfallGeom", geometry());
   settings.setValue ("decode_labels_enabled", m_decodeLabelsEnabled);
