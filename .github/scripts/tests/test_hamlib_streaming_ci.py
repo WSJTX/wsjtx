@@ -97,7 +97,7 @@ class StreamingChecks(unittest.TestCase):
             with self.subTest(output=output), self.assertRaises(ValueError):
                 ci.results(self.report(output=output), ["test_hamlib_audio_input"])
 
-    def test_allows_only_the_configuration_stub_case_skip(self):
+    def test_requires_exact_configuration_stub_skip_in_its_own_suite(self):
         output = ("SKIP   : TestConfigurationRadio::unavailableHamlibAudioFallsBackToLocalDevices() "
                   "The selected Hamlib provides streaming\n"
                   "Totals: 10 passed, 0 failed, 1 skipped, 0 blacklisted\n")
@@ -122,6 +122,26 @@ class StreamingChecks(unittest.TestCase):
                         stub + permission + totals.replace("2 skipped", "1 skipped")):
             with self.subTest(output=invalid), self.assertRaises(ValueError):
                 ci.results(self.report(name=name, output=invalid), [name])
+
+    def test_configuration_pulseaudio_device_skip_is_optional_and_specific(self):
+        name = "test_configuration_radio"
+        stub = ("SKIP   : TestConfigurationRadio::unavailableHamlibAudioFallsBackToLocalDevices() "
+                "The selected Hamlib provides streaming\n")
+        device = ("SKIP   : TestConfigurationRadio::pulseAudioNamesRoundTripThroughConfiguration() "
+                  "Requires a PulseAudio device with distinct native ID and description.\n")
+        totals = "Totals: 10 passed, 0 failed, 2 skipped, 0 blacklisted\n"
+        ci.results(self.report(name=name, output=stub + device + totals), [name])
+        for invalid, skip_count in (
+            (device.replace("native ID", "ID"), 2),
+            (device.replace("pulseAudioNamesRoundTripThroughConfiguration", "someOtherCase"), 2),
+            (device * 2, 3),
+        ):
+            output = stub + invalid + totals.replace("2 skipped", f"{skip_count} skipped")
+            with self.subTest(output=output), self.assertRaisesRegex(ValueError, "unexpected Qt skips"):
+                ci.results(self.report(name=name, output=output), [name])
+        with self.assertRaisesRegex(ValueError, "unexpected Qt skips"):
+            ci.results(self.report(output=device + totals.replace("2 skipped", "1 skipped")),
+                       ["test_hamlib_audio_input"])
 
     def test_rejects_router_hardware_skips(self):
         name = "test_audio_source_router"

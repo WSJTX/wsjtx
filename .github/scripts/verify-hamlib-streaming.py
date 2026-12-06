@@ -62,10 +62,13 @@ def results(report, expected):
         if name == "test_configuration_radio":
             expected_skips.append("TestConfigurationRadio::unavailableHamlibAudioFallsBackToLocalDevices() "
                                   "The selected Hamlib provides streaming")
-            permission_skip = ("TestConfigurationRadio::folderHistoryReportsUnreadableDirectories() "
-                               "This account can still read directories without read permission.")
-            if permission_skip in skips:
-                expected_skips.append(permission_skip)
+            optional_skips = (
+                "TestConfigurationRadio::folderHistoryReportsUnreadableDirectories() "
+                "This account can still read directories without read permission.",
+                "TestConfigurationRadio::pulseAudioNamesRoundTripThroughConfiguration() "
+                "Requires a PulseAudio device with distinct native ID and description.",
+            )
+            expected_skips.extend(skip for skip in optional_skips if skip in skips)
         require(sorted(skips) == sorted(expected_skips), f"{name}: unexpected Qt skips: {skips}")
         totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted", output, re.M)
         require(len(totals) == 1, f"{name}: missing or ambiguous Qt test totals")
