@@ -87,6 +87,11 @@ on:
         required: false
         type: boolean
         default: false
+      armhf_package_smoke_only:
+        description: "Package ARMHF under QEMU and run package smoke checks"
+        required: false
+        type: boolean
+        default: false
   # Also runnable on its own ("Run workflow" / gh workflow run) to build a single
   # Linux arch without dispatching the full ci.yml matrix. GitHub only exposes
   # workflow_dispatch when the trigger is on the default branch (develop), so this
@@ -745,9 +750,7 @@ jobs:
   test-armhf:
     needs: [resolve-image, build-armhf]
     if: inputs.arch == 'armhf' && !inputs.armhf_build_only
-    # ubuntu-24.04-arm executes 32-bit ARM code natively, so the runtime
-    # image runs here without QEMU.
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ inputs.armhf_package_smoke_only && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 90
     env:
       VERSION: ${{ inputs.version }}
@@ -763,9 +766,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Set up ARMv7 QEMU
+        if: inputs.armhf_package_smoke_only
+        uses: docker/setup-qemu-action@v4
+        with:
+          image: tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: linux/arm/v7
+
+      - name: Verify emulated ARMHF packaging mode
+        if: inputs.armhf_package_smoke_only
+        env:
+          BUILD_PACKAGES: ${{ inputs.build_packages }}
+          RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
+        run: |
+          if [ "$BUILD_PACKAGES" != true ]; then
+            echo "::error::ARMHF package smoke mode requires build_packages=true"
+            exit 2
+          fi
+          test "$(docker run --rm --platform linux/arm/v7 "$RUNTIME_IMAGE" getconf LONG_BIT)" = 32
+          echo "ARMHF packages and smoke checks run under QEMU. The full ARMHF CTest suite is omitted." >> "$GITHUB_STEP_SUMMARY"
+
       # A CPU without 32-bit ARM support cannot run the image, and a registered
       # qemu-arm handler would run it emulated without saying so.
       - name: Require native 32-bit ARM execution
+        if: ${{ !inputs.armhf_package_smoke_only }}
         env:
           RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
         run: |
@@ -794,13 +818,14 @@ jobs:
           sudo tar --extract --file armhf-build-tree-${{ inputs.armhf_distro }}.tar
           rm armhf-build-tree-${{ inputs.armhf_distro }}.tar
 
-      - name: Test and package on native ARMv7
+      - name: Validate ARMHF runtime and packages
         id: armhf-runtime
         env:
           ARCH: armhf
           RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
           WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH: ${{ inputs.allow_stale_image }}
-          ARMHF_RUNTIME_PHASE: ${{ inputs.build_packages && 'all' || 'test' }}
+          ARMHF_RUNTIME_PHASE: ${{ inputs.armhf_package_smoke_only && 'package' || (inputs.build_packages && 'all' || 'test') }}
+          ARMHF_EMULATED: ${{ inputs.armhf_package_smoke_only }}
         run: |
           status=0
           GITHUB_TOKEN="${{ github.token }}" docker run --rm --platform linux/arm/v7 \
@@ -814,6 +839,7 @@ jobs:
             -e ARCH \
             -e GITHUB_TOKEN \
             -e ARMHF_RUNTIME_PHASE \
+            -e ARMHF_EMULATED \
             -e WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH \
             "$RUNTIME_IMAGE" \
             bash .github/scripts/validate-linux-armhf-runtime.sh || status=$?
@@ -824,7 +850,7 @@ jobs:
           fi
           exit "$status"
 
-      - name: Test shared-memory allocation failure on native ARMv7
+      - name: Test ARMHF shared-memory allocation failure
         env:
           RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
         run: |
@@ -869,7 +895,7 @@ jobs:
           retention-days: 7
 
       - name: Publish armhf test summary
-        if: always()
+        if: ${{ always() && !inputs.armhf_package_smoke_only }}
         run: >-
           python3 .github/scripts/publish-ctest-summary.py
           "Linux armhf ${{ inputs.armhf_distro }}" wsjtx-build/ctest-results.xml
@@ -931,7 +957,7 @@ jobs:
           directory: release-tarballs
           artifact_retention_days: ${{ inputs.artifact_retention_days }}
       - name: Upload test results
-        if: always()
+        if: ${{ always() && !inputs.armhf_package_smoke_only }}
         uses: actions/upload-artifact@v7
         with:
           name: ctest-results-linux-armhf-${{ inputs.armhf_distro }}

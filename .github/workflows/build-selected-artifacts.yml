@@ -38,6 +38,11 @@ on:
         required: false
         type: string
         default: ""
+      armhf_package_smoke_only:
+        description: "Run the ARMHF package and smoke checks under QEMU without the full CTest suite"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.targets }}-${{ inputs.mode }}
@@ -224,6 +229,7 @@ jobs:
       arch: armhf
       qt_major: "6"
       armhf_distro: ${{ matrix.distro }}
+      armhf_package_smoke_only: ${{ inputs.armhf_package_smoke_only }}
       image_tag: ${{ needs.prepare.outputs.linux_image_tag }}
       save_ccache: ${{ github.ref == 'refs/heads/develop' }}
       recache: ${{ inputs.recache }}

@@ -85,7 +85,7 @@ echo "::endgroup::"
 echo "::group::Package AppImage"
 LINUXDEPLOY_TAG=1-alpha-20251107-1
 LINUXDEPLOY_SHA256=e359161979fa4bee50b92ce7102fb510299caebf34f711d983fba7a8f4bb1c2e
-QT_PLUGIN_ASSET_NAME=linuxdeploy-plugin-qt-armhf.AppImage
+QT_PLUGIN_ASSET_NAME="linuxdeploy-plugin-qt-armhf.AppImage"
 curl_flags=(--fail --show-error --silent --location --retry 5 --retry-delay 5)
 github_api_curl() {
   local api_headers=(-H "User-Agent: wsjtx-ci")
@@ -107,10 +107,28 @@ github_api_curl -H "Accept: application/octet-stream" -o linuxdeploy-plugin-qt.A
   "https://api.github.com/repos/linuxdeploy/linuxdeploy-plugin-qt/releases/assets/${QT_PLUGIN_ASSET_ID}"
 echo "$LINUXDEPLOY_SHA256  linuxdeploy.AppImage" | sha256sum -c -
 chmod +x linuxdeploy.AppImage linuxdeploy-plugin-qt.AppImage
+mkdir -p wsjtx-build/appimage-tools
+linuxdeploy=/work/linuxdeploy.AppImage
+appimage_runner=()
+if [ "${ARMHF_EMULATED:-false}" = true ]; then
+  export ARMHF_QEMU_EXECUTABLE
+  export LINUX_APPIMAGE_RUNNER="$ARMHF_QEMU_EXECUTABLE"
+  appimage_runner=("$ARMHF_QEMU_EXECUTABLE")
+  # AppImage extraction needs the ARM executable as QEMU's main program.
+  mv linuxdeploy-plugin-qt.AppImage wsjtx-build/appimage-tools/qt-plugin.AppImage
+  linuxdeploy=/work/wsjtx-build/appimage-tools/linuxdeploy
+  # shellcheck disable=SC2016 # Expand the interpreter when the wrapper runs.
+  printf '%s\n' '#!/bin/sh' \
+    'exec "$ARMHF_QEMU_EXECUTABLE" /work/linuxdeploy.AppImage "$@"' > "$linuxdeploy"
+  # shellcheck disable=SC2016 # Expand the interpreter when the wrapper runs.
+  printf '%s\n' '#!/bin/sh' \
+    'exec "$ARMHF_QEMU_EXECUTABLE" /work/wsjtx-build/appimage-tools/qt-plugin.AppImage "$@"' \
+    > linuxdeploy-plugin-qt.AppImage
+  chmod +x "$linuxdeploy" linuxdeploy-plugin-qt.AppImage
+fi
 # linuxdeploy resolves dependencies with the non-executing ARMHF resolver,
 # which reads the clean runtime prefix first and refuses a libquadmath
 # dependency the ARMHF runtime cannot satisfy.
-mkdir -p wsjtx-build/appimage-tools
 ln -sfn /work/.github/scripts/armhf-static-ldd.sh wsjtx-build/appimage-tools/ldd
 
 for target in AppDir/usr/bin/wsjtx AppDir/usr/bin/jt9 AppDir/usr/bin/qmap \
@@ -135,7 +153,7 @@ if [ -n "$gpg_error" ]; then
     AppDir/usr/share/doc/libgpg-error0/copyright
 fi
 env -u GITHUB_TOKEN PATH="/work/wsjtx-build/appimage-tools:$PATH" \
-  ./linuxdeploy.AppImage --appimage-extract-and-run \
+  "$linuxdeploy" --appimage-extract-and-run \
   --appdir AppDir \
   "${extra_libraries[@]}" \
   --plugin qt \
@@ -146,7 +164,7 @@ file "$OUTPUT"
 echo "::endgroup::"
 
 echo "::group::Validate AppImage payload"
-./"$OUTPUT" --appimage-extract >/dev/null
+"${appimage_runner[@]}" ./"$OUTPUT" --appimage-extract >/dev/null
 validate_linux_application_tree squashfs-root appimage "$ARCH"
 validate_armhf_elf_tree squashfs-root "${ARMHF_DISTRO:-bookworm}"
 rm -rf /work/squashfs-root
@@ -170,7 +188,7 @@ PATH="/work/wsjtx-build/appimage-tools:$PATH" .github/scripts/package-cli-tools.
   --groups CMake/release-tarballs.txt \
   "${qt_cli_metadata[@]}" \
   --source wsjtx-build \
-  --linuxdeploy /work/linuxdeploy.AppImage \
+  --linuxdeploy "$linuxdeploy" \
   --out release-tarballs
 echo "::endgroup::"
 

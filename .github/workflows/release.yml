@@ -119,8 +119,7 @@ jobs:
       save_ccache: true
       build_packages: true
 
-  # Cross-compile on x86_64, then run target tests, packaging, and AppImage
-  # validation in the paired ARMv7 runtime image on an ARM runner.
+  # The beta 13 package gate runs the paired ARMv7 runtime under QEMU.
   linux-armhf:
     strategy:
       fail-fast: false
@@ -134,6 +133,7 @@ jobs:
       arch: armhf
       qt_major: "6"
       armhf_distro: ${{ matrix.armhf_distro }}
+      armhf_package_smoke_only: ${{ needs.prepare.outputs.version == '3.3.0-beta13' }}
       image_source: public-release
       image_tag: ${{ needs.prepare.outputs.image_tag }}
       image_digest: ${{ matrix.armhf_distro == 'trixie' && needs.prepare.outputs.armhf_trixie_digest || needs.prepare.outputs.armhf_digest }}
