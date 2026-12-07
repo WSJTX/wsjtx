@@ -84,17 +84,21 @@ namespace
         switch (result.action)
           {
           case SettingsBackup::Result::Action::restored:
-            text = QObject::tr ("The settings file could not be read. It was replaced by "
-                                "the newest good backup, so changes made since that "
-                                "backup (made on %1) are lost.")
+            text = QObject::tr ("The settings file could not be read (it may be damaged, or "
+                                "a hand edit may have left it without a final line break). "
+                                "It was replaced by the newest good backup, so changes made "
+                                "since that backup (made on %1) are lost. The file it replaced "
+                                "was kept in the backup folder.")
               .arg (QFileInfo {result.backup_file}.lastModified ().date ().toString (Qt::ISODate));
             break;
           case SettingsBackup::Result::Action::damaged_no_backup:
             text = QObject::tr ("The settings file could not be read and there is no "
-                                "backup to restore it from. It was left as it is%1.")
+                                "backup to restore it from. WSJT-X will start with whatever "
+                                "settings could still be read%1. If you have a copy saved "
+                                "elsewhere, restore it with File | Settings backup.")
               .arg (result.damaged_copy.isEmpty ()
                     ? QString {}
-                    : QObject::tr (", and a copy of it was kept in the backup folder"));
+                    : QObject::tr (" and the original file is kept in the backup folder"));
             break;
           default:
             text = QObject::tr ("The settings file could not be backed up.");
@@ -285,6 +289,21 @@ MultiSettings::MultiSettings (QString const& config_name, QString const& setting
 
 MultiSettings::~MultiSettings ()
 {
+  // The program is closing: write what is held, then make the daily backup
+  // if there is none yet today (a first session, or one that ran for days,
+  // would otherwise have no backup of its settings).
+  try
+    {
+      m_->settings_.sync ();
+      auto const result = SettingsBackup::run_at_exit (m_->settings_.fileName ());
+      if (result.message.size ())
+        {
+          LOG_INFO (result.message);
+        }
+    }
+  catch (...)
+    {
+    }
 }
 
 QSettings * MultiSettings::settings ()

@@ -5595,7 +5595,10 @@ Double-click to reset to the standard 73 message</string>
     <string>Settings backup...</string>
    </property>
    <property name="toolTip">
-    <string>Save the settings file now, or restore it from a copy</string>
+    <string>Save a copy of the settings and configurations, or restore them from a copy (not the ADIF log)</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
    </property>
   </action>
   <action name="actionOpen_ADIF_log_folder">

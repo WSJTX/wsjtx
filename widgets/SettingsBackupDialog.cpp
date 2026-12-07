@@ -1,10 +1,8 @@
 #include "SettingsBackupDialog.h"
 
-#include <algorithm>
-
 #include <QApplication>
-#include <QCheckBox>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -12,13 +10,12 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include "MessageBox.hpp"
@@ -49,7 +46,8 @@ SettingsBackupDialog::SettingsBackupDialog (QSettings * settings, std::function<
 
   auto * intro = new QLabel {
     tr ("Settings file:<br><b>%1</b><br>It holds all configurations, and also any passwords "
-        "and API keys you have entered. Keep copies on removable media safe.")
+        "and API keys you have entered. Keep copies on removable media safe. This covers "
+        "the settings and configurations only, not the ADIF log or ALL.TXT.")
     .arg (native (settings_path_).toHtmlEscaped ())};
   intro->setTextFormat (Qt::RichText);
   intro->setWordWrap (true);
@@ -57,44 +55,40 @@ SettingsBackupDialog::SettingsBackupDialog (QSettings * settings, std::function<
   layout->addWidget (intro);
 
   // --- save
-  auto * save_box = new QGroupBox {tr ("Save the settings now")};
+  auto * save_box = new QGroupBox {tr ("Save a copy")};
   auto * save_layout = new QVBoxLayout {save_box};
-  to_default_ = new QCheckBox {tr ("Default location: %1")
-                               .arg (native (SettingsBackup::backup_directory (settings_path_)))};
-  to_default_->setObjectName ("saveToDefault");
-  save_layout->addWidget (to_default_);
-  auto * folder_row = new QHBoxLayout;
-  to_folder_ = new QCheckBox {tr ("Another folder:")};
-  to_folder_->setObjectName ("saveToFolder");
-  folder_ = new QLineEdit;
-  folder_->setObjectName ("saveFolder");
-  folder_->setPlaceholderText (tr ("for example a folder on a thumb drive"));
-  browse_folder_ = new QPushButton {tr ("Browse…")};
-  folder_row->addWidget (to_folder_);
-  folder_row->addWidget (folder_, 1);
-  folder_row->addWidget (browse_folder_);
-  save_layout->addLayout (folder_row);
-  save_button_ = new QPushButton {tr ("Save now")};
-  save_button_->setObjectName ("saveNow");
-  save_button_->setAutoDefault (false);
-  auto * save_button_row = new QHBoxLayout;
-  save_button_row->addWidget (save_button_);
-  save_button_row->addStretch ();
-  save_layout->addLayout (save_button_row);
-  save_log_ = new QPlainTextEdit;
-  save_log_->setObjectName ("saveLog");
-  save_log_->setReadOnly (true);
-  save_log_->setMaximumHeight (90);
-  save_layout->addWidget (save_log_);
+  auto * save_note = new QLabel {
+    tr ("Daily copies are made automatically (see the list below). Save a copy to keep a "
+        "version you may want later, for example before an upgrade or a contest, or to "
+        "move the settings to another PC.")};
+  save_note->setWordWrap (true);
+  save_layout->addWidget (save_note);
+  auto * save_row = new QHBoxLayout;
+  auto * save_button = new QPushButton {tr ("Save a copy…")};
+  save_button->setObjectName ("saveCopy");
+  save_button->setAutoDefault (false);
+  auto * folder_button = new QPushButton {tr ("Open backup folder")};
+  folder_button->setObjectName ("openFolder");
+  folder_button->setAutoDefault (false);
+  save_row->addWidget (save_button);
+  save_row->addWidget (folder_button);
+  save_row->addStretch ();
+  save_layout->addLayout (save_row);
+  status_ = new QLabel;
+  status_->setObjectName ("status");
+  status_->setWordWrap (true);
+  status_->setTextInteractionFlags (Qt::TextSelectableByMouse);
+  save_layout->addWidget (status_);
   layout->addWidget (save_box);
 
   // --- restore
   auto * restore_box = new QGroupBox {tr ("Restore the settings")};
   auto * restore_layout = new QVBoxLayout {restore_box};
   auto * restore_note = new QLabel {
-    tr ("Choose a copy from the default location, or another file. The restore is done when "
-        "%1 is next started; the file it replaces is kept. All configurations are replaced, "
-        "not only the current one.").arg (QApplication::applicationName ())};
+    tr ("Choose a copy from the list, or another file. The restore is done when "
+        "%1 is next started; the file it replaces is kept (\"before last restore\" in the "
+        "list). All configurations are replaced, not only the current one.")
+    .arg (QApplication::applicationName ())};
   restore_note->setWordWrap (true);
   restore_layout->addWidget (restore_note);
   copies_ = new QListWidget;
@@ -137,11 +131,8 @@ SettingsBackupDialog::SettingsBackupDialog (QSettings * settings, std::function<
   copies_->setTextElideMode (Qt::ElideMiddle);
 
   connect (buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-  connect (to_default_, &QCheckBox::toggled, this, [this] {update_buttons ();});
-  connect (to_folder_, &QCheckBox::toggled, this, [this] {update_buttons ();});
-  connect (folder_, &QLineEdit::textChanged, this, [this] {update_buttons (); fill_copies ();});
-  connect (browse_folder_, &QPushButton::clicked, this, &SettingsBackupDialog::choose_folder);
-  connect (save_button_, &QPushButton::clicked, this, &SettingsBackupDialog::save_now);
+  connect (save_button, &QPushButton::clicked, this, &SettingsBackupDialog::save_copy);
+  connect (folder_button, &QPushButton::clicked, this, &SettingsBackupDialog::open_backup_folder);
   connect (choose_button, &QPushButton::clicked, this, &SettingsBackupDialog::choose_file);
   connect (copies_, &QListWidget::currentItemChanged, this, [this] (QListWidgetItem * item)
            {
@@ -165,68 +156,40 @@ SettingsBackupDialog::~SettingsBackupDialog ()
 void SettingsBackupDialog::read_settings ()
 {
   SettingsGroup group {settings_, "SettingsBackup"};
-  to_default_->setChecked (settings_->value ("ToDefault", true).toBool ());
-  to_folder_->setChecked (settings_->value ("ToFolder", false).toBool ());
-  folder_->setText (settings_->value ("Folder").toString ());
+  last_folder_ = settings_->value ("Folder").toString ();
   restoreGeometry (settings_->value ("geometry").toByteArray ());
 }
 
 void SettingsBackupDialog::write_settings ()
 {
   SettingsGroup group {settings_, "SettingsBackup"};
-  settings_->setValue ("ToDefault", to_default_->isChecked ());
-  settings_->setValue ("ToFolder", to_folder_->isChecked ());
-  settings_->setValue ("Folder", folder_->text ());
+  settings_->setValue ("Folder", last_folder_);
   settings_->setValue ("geometry", saveGeometry ());
 }
 
 void SettingsBackupDialog::fill_copies ()
 {
-  struct Entry {QString file; QString kind;};
-  QList<Entry> entries;
-  for (auto const& file : SettingsBackup::restore_candidates (settings_path_))
-    {
-      auto const file_name = QFileInfo {file}.fileName ();
-      entries << Entry {file, file.endsWith (".saved-previous") ? tr ("previous save")
-                              : file_name.contains (".manual-") || file.endsWith (".saved")
-                                ? tr ("saved by you") : tr ("automatic")};
-    }
-  // copies in the other folder (a thumb drive), if it differs from the default one
-  auto const other = folder_->text ().trimmed ();
-  if (!other.isEmpty ()
-      && QFileInfo {other}.absoluteFilePath ()
-         != QFileInfo {SettingsBackup::backup_directory (settings_path_)}.absoluteFilePath ())
-    {
-      for (auto const& file : SettingsBackup::saved_copies_in (settings_path_, other))
-        {
-          entries << Entry {file, file.endsWith (".saved-previous")
-                                  ? tr ("previous save, on %1").arg (native (other))
-                                  : tr ("saved by you, on %1").arg (native (other))};
-        }
-    }
-  std::sort (entries.begin (), entries.end (), [] (Entry const& a, Entry const& b)
-             {
-               return QFileInfo {a.file}.lastModified () > QFileInfo {b.file}.lastModified ();
-             });
-
   QSignalBlocker blocker {copies_};
   bool found {false};
   copies_->clear ();
-  for (auto const& entry : entries)
+  for (auto const& file : SettingsBackup::restore_candidates (settings_path_))
     {
-      QFileInfo const info {entry.file};
+      auto const file_name = QFileInfo {file}.fileName ();
+      auto const kind = file_name.contains (".replaced-") ? tr ("before last restore")
+                      : file_name.contains (".manual-") ? tr ("saved by you")
+                      : tr ("automatic");
+      QFileInfo const info {file};
       auto * item = new QListWidgetItem {
-        tr ("%1   %2   (%3 bytes)")
+        tr ("%1   %2   (%3)")
           .arg (QLocale::system ().toString (info.lastModified (), QLocale::ShortFormat)
-                , entry.kind
-                , QLocale::system ().toString (info.size ()))};
-      item->setData (Qt::UserRole, entry.file);
-      item->setToolTip (native (entry.file));
+                , kind
+                , QLocale::system ().formattedDataSize (info.size ()))};
+      item->setData (Qt::UserRole, file);
+      item->setToolTip (native (file));
       copies_->addItem (item);
-      if (entry.file == chosen_) {copies_->setCurrentItem (item); found = true;}
+      if (file == chosen_) {copies_->setCurrentItem (item); found = true;}
     }
-  // a copy chosen from the list that is no longer there (the drive was
-  // unplugged) must not stay chosen
+  // a copy chosen from the list that is no longer there must not stay chosen
   if (chosen_from_list_ && !chosen_.isEmpty () && !found)
     {
       chosen_.clear ();
@@ -238,89 +201,92 @@ void SettingsBackupDialog::fill_copies ()
 
 void SettingsBackupDialog::update_buttons ()
 {
-  bool const have_target {to_default_->isChecked ()
-                          || (to_folder_->isChecked () && !folder_->text ().trimmed ().isEmpty ())};
-  save_button_->setEnabled (have_target);
-  folder_->setEnabled (to_folder_->isChecked ());
-  browse_folder_->setEnabled (to_folder_->isChecked ());
   restore_button_->setEnabled (!chosen_.isEmpty ());
   bool const pending {SettingsBackup::restore_pending (settings_path_)};
   cancel_button_->setVisible (pending);
   pending_label_->setVisible (pending);
-  pending_label_->setText (pending
-                           ? tr ("<b>A restore is waiting.</b> Close %1 and start it again to apply it.")
-                             .arg (QApplication::applicationName ())
-                           : QString {});
+  if (pending)
+    {
+      auto const source = SettingsBackup::pending_source (settings_path_);
+      pending_label_->setText (
+        (source.isEmpty ()
+         ? tr ("<b>A restore is waiting.</b> ")
+         : tr ("<b>A restore of %1 is waiting.</b> ").arg (native (source).toHtmlEscaped ()))
+        + tr ("Close %1 and start it again to apply it.").arg (QApplication::applicationName ()));
+    }
+  else
+    {
+      pending_label_->clear ();
+    }
   pending_label_->setTextFormat (Qt::RichText);
 }
 
-void SettingsBackupDialog::choose_folder ()
+void SettingsBackupDialog::open_backup_folder ()
 {
-  auto const dir = QFileDialog::getExistingDirectory (this, tr ("Folder for the copy"),
-                                                      folder_->text ());
-  if (!dir.isEmpty ()) folder_->setText (native (dir));
+  auto const folder = SettingsBackup::backup_directory (settings_path_);
+  QDir {}.mkpath (folder);
+  QDesktopServices::openUrl (QUrl::fromLocalFile (folder));
 }
 
-void SettingsBackupDialog::save_now ()
+void SettingsBackupDialog::save_copy ()
 {
-  save_log_->clear ();
+  auto const start_folder = last_folder_.isEmpty () || !QDir {last_folder_}.exists ()
+    ? SettingsBackup::backup_directory (settings_path_) : last_folder_;
+  auto const suggestion = QDir {start_folder}.absoluteFilePath (
+    SettingsBackup::suggested_copy_name (settings_path_));
+  // Qt's own dialog, not the native one: the native Windows file dialog runs
+  // its own message loop, and while it is open the decoder (monitoring goes
+  // on) was reported as "could not be stopped" at the end of a period
+  QFileDialog chooser {this, tr ("Save a copy of the settings")};
+  chooser.setOption (QFileDialog::DontUseNativeDialog);
+  chooser.setAcceptMode (QFileDialog::AcceptSave);
+  chooser.setNameFilter (tr ("All files (*)"));
+  chooser.setDirectory (start_folder);
+  chooser.selectFile (QFileInfo {suggestion}.fileName ());
+  if (QDialog::Accepted != chooser.exec ()) return;
+  auto const target = chooser.selectedFiles ().value (0);
+  if (target.isEmpty ()) return;
+  last_folder_ = QFileInfo {target}.absolutePath ();
+
   // bring the file up to date with what the program holds in memory
   if (flush_ && !flush_ ())
     {
       // the file on disk may still hold older content: copying it would
       // report a success that is not one
-      save_log_->appendPlainText (tr ("NOT saved: the program could not write its current settings "
-                                      "to %1, so nothing was copied.").arg (native (settings_path_)));
-      MessageBox::warning_message (this, tr ("The settings were not saved."),
-                                   save_log_->toPlainText ());
+      auto const text = tr ("NOT saved: the program could not write its current settings "
+                            "to %1, so nothing was copied.").arg (native (settings_path_));
+      status_->setText (text);
+      MessageBox::warning_message (this, tr ("The settings were not saved."), text);
       return;
     }
-
-  auto const now = QDateTime::currentDateTime ();
-  bool all_ok {true};
-  auto report = [&] (SettingsBackup::SaveResult const& r)
+  auto const r = SettingsBackup::save_copy (settings_path_, target);
+  if (r.ok)
     {
-      if (r.ok && r.unchanged)
-        {
-          save_log_->appendPlainText (tr ("Already up to date, nothing changed: %1").arg (native (r.file)));
-        }
-      else if (r.ok)
-        {
-          save_log_->appendPlainText (tr ("Saved: %1").arg (native (r.file)));
-        }
-      else
-        {
-          all_ok = false;
-          save_log_->appendPlainText (tr ("NOT saved to %1: %2").arg (native (r.folder), r.message));
-        }
-    };
-  if (to_default_->isChecked ())
-    {
-      report (SettingsBackup::save_copy (settings_path_,
-                                         SettingsBackup::backup_directory (settings_path_), now,
-                                         SettingsBackup::Naming::rolling));
+      status_->setText (tr ("Saved: %1").arg (native (r.file)));
     }
-  if (to_folder_->isChecked ())
+  else
     {
-      report (SettingsBackup::save_copy (settings_path_, folder_->text ().trimmed (), now,
-                                         SettingsBackup::Naming::rolling));
+      auto const text = tr ("NOT saved to %1: %2").arg (native (target), r.message);
+      status_->setText (text);
+      MessageBox::warning_message (this, tr ("The settings were not saved."), text);
     }
-  save_log_->appendPlainText (all_ok ? tr ("Done.") : tr ("Not everything was saved - see above."));
   fill_copies ();
   update_buttons ();
-  if (!all_ok)
-    {
-      MessageBox::warning_message (this, tr ("The settings were not saved everywhere."),
-                                   save_log_->toPlainText ());
-    }
 }
 
 void SettingsBackupDialog::choose_file ()
 {
-  auto const start = folder_->text ().trimmed ().isEmpty ()
-    ? SettingsBackup::backup_directory (settings_path_) : folder_->text ().trimmed ();
-  auto const file = QFileDialog::getOpenFileName (this, tr ("Settings file to restore"), start);
+  auto const start = last_folder_.isEmpty () || !QDir {last_folder_}.exists ()
+    ? SettingsBackup::backup_directory (settings_path_) : last_folder_;
+  QFileDialog chooser {this, tr ("Settings file to restore")};    // not the native dialog, see save_copy ()
+  chooser.setOption (QFileDialog::DontUseNativeDialog);
+  chooser.setAcceptMode (QFileDialog::AcceptOpen);
+  chooser.setFileMode (QFileDialog::ExistingFile);
+  chooser.setDirectory (start);
+  if (QDialog::Accepted != chooser.exec ()) return;
+  auto const file = chooser.selectedFiles ().value (0);
   if (file.isEmpty ()) return;
+  last_folder_ = QFileInfo {file}.absolutePath ();
   copies_->clearSelection ();
   copies_->setCurrentRow (-1);
   chosen_ = file;
