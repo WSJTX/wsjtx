@@ -101,6 +101,13 @@ void WideGraph::dataSink2(float s[], int nkhz, int ihsym, int ndiskdata,
     ui->widePlot->SetCenterFreq(nkhz);             //Why do we need both?
     ui->widePlot->setFQSO(nkhz,true);
     nkhz0 = nkhz;
+    // A click is converted with the start frequency and the zoom with nkhz: move the start now,
+    // not with the next averaged row, so the two never disagree in between.
+    int const w0=ui->widePlot->plotWidth();
+    if(w0>0) {
+      double const sf0 = nkhz - 0.5*w0*nbpp*df/1000.0;
+      if(sf0 != ui->widePlot->startFreq()) ui->widePlot->SetStartFreq(sf0);
+    }
   }
 
   //Average spectra over specified number, m_waterfallAvg
