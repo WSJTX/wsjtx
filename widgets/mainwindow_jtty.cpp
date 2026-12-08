@@ -121,7 +121,7 @@ qint64 MainWindow::submitJttyText(QString message)
 // here carries EOM. Nothing is left for a following PTT-off to mark final.
 void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
 {
-  if (m_mode != "JTTY" || on == m_jttyLiveEntryArmed) return;
+  if (!liveEntryMode () || on == m_jttyLiveEntryArmed) return;
 
   if (on) {
     if (!m_config.prepare_radio_mode ()) {
@@ -153,7 +153,7 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
 // Commits the next slice once the backlog falls below one frame.
 void MainWindow::maybeCommitJttyLiveEntry()
 {
-  if (m_mode != "JTTY" || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
+  if (!liveEntryMode () || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
   if (ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted)
       .trimmed ().isEmpty ()) return;
   if (!Jtty::shouldCommitForQueueDepth (jttyQueuedSamples ())) return;
@@ -180,7 +180,7 @@ bool MainWindow::jttyPendingIsOnlyFiller() const
 // callback leaves the backend dry for the enqueue round trip, gapping the tone.
 void MainWindow::maybeTopUpJttyFiller()
 {
-  if (m_mode != "JTTY" || !m_jttyLiveEntryArmed) return;
+  if (!liveEntryMode () || !m_jttyLiveEntryArmed) return;
   if (!m_jttyTxLifecycle.active ()) return;
   // More than the playing segment left: text or an earlier top-up is waiting.
   if (m_jttyTransmitQueue.remainingSegments (
@@ -209,7 +209,7 @@ qint64 MainWindow::jttyQueuedSamples() const
 // Commit now if the queue is low; else restart the trailing-word pause timer.
 void MainWindow::autoAdvanceJttyLiveEntry()
 {
-  if (m_mode != "JTTY" || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
+  if (!liveEntryMode () || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
   QString const uncommitted = ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted);
   if (uncommitted.trimmed ().isEmpty ()) {
     m_jttyAutoAdvanceIdleTimer.stop ();
@@ -222,14 +222,14 @@ void MainWindow::autoAdvanceJttyLiveEntry()
 // A pause means no keystroke is coming to finish the trailing word.
 void MainWindow::idleFlushJttyLiveEntry()
 {
-  if (m_mode != "JTTY" || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
+  if (!liveEntryMode () || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
   commitJttyLiveEntryPlan (/*forceFlush=*/true, /*holdbackWords=*/0, /*isFinal=*/false);
 }
 
 // Deprecated alias (Ctrl+K / Send button); the graceful stop is now F9.
 void MainWindow::commitJttyLiveEntry()
 {
-  if (m_mode != "JTTY") return;
+  if (!liveEntryMode ()) return;
   if (!m_jttyLiveEntryArmed) {
     // Nothing streaming: send the box once, as this shortcut always did.
     if (!ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted).trimmed ().isEmpty ()) {
@@ -334,7 +334,7 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
 // Esc (and the Ctrl+Shift+K alias): clears the whole box, cancelling Tx.
 void MainWindow::clearJttyLiveEntry()
 {
-  if (m_mode != "JTTY") return;
+  if (!liveEntryMode ()) return;
   m_jttyAutoAdvanceIdleTimer.stop ();
   if (m_jttyTxLifecycle.active () || !m_jttyTransmitQueue.empty ()) {
     abort_jtty_tx ();
@@ -357,7 +357,7 @@ void MainWindow::clearJttyLiveEntry()
 // Inserts text at the cursor like ordinary typing, redirecting to the end first if the cursor (or its selection) reaches into the locked prefix.
 void MainWindow::insertJttyLiveEntryText(QString const& text)
 {
-  if (m_mode != "JTTY") return;
+  if (!liveEntryMode ()) return;
   QTextCursor cursor = ui->Tx_Message->textCursor ();
   if (qMin (cursor.position (), cursor.anchor ()) < m_jttyLiveEntryCommitted) {
     cursor.movePosition (QTextCursor::End);
@@ -455,7 +455,7 @@ int MainWindow::countJttyTransmitFrames(QString const& preparedMessage) const
 // Updates the "Frames: sent/total" label: drained history plus pending commits' exact/live-progress totals, plus a dry-run estimate for the uncommitted tail.
 void MainWindow::updateJttyLiveEntryFrameLabel()
 {
-  if (m_mode != "JTTY") {
+  if (!liveEntryMode ()) {
     ui->labelJttyFrameCount->clear ();
     return;
   }
@@ -538,7 +538,7 @@ void MainWindow::applyJttyLiveEntryFormatting()
 // Reverts any edit that reached into the locked/committed prefix, however it got there (typing, backspace, paste, drag-drop).
 void MainWindow::guardJttyLiveEntryLock()
 {
-  if (m_guardingJttyLiveEntryLock || m_mode != "JTTY"
+  if (m_guardingJttyLiveEntryLock || !liveEntryMode ()
       || m_jttyLiveEntryCommitted <= 0) return;
   if (ui->Tx_Message->toPlainText ().left (m_jttyLiveEntryCommitted)
       == m_jttyLiveEntryLockedText) return;
@@ -783,7 +783,7 @@ void MainWindow::onJttyBackendProgress(TxAudioQueueProgress progress)
   maybeTopUpJttyFiller ();
   feedJttyTransmitQueue ();
   updateJttySendButton ();
-  if (m_mode == "JTTY" && !m_jttyLiveEntryPending.isEmpty ()) {
+  if (liveEntryMode () && !m_jttyLiveEntryPending.isEmpty ()) {
     m_guardingJttyLiveEntryLock = true;
     applyJttyLiveEntryFormatting ();
     m_guardingJttyLiveEntryLock = false;
@@ -857,7 +857,7 @@ void MainWindow::recallJttyTransmission(int step)
 // recalls it, so its text leaves the Tx box. Unsent type-ahead stays.
 void MainWindow::clearJttySentText()
 {
-  if (m_mode != "JTTY") return;
+  if (!liveEntryMode ()) return;
   int const cut = m_jttyLiveEntryPending.isEmpty ()
     ? m_jttyLiveEntryCommitted : m_jttyLiveEntryPending.constFirst ().start;
   if (cut <= 0) return;
@@ -881,7 +881,7 @@ void MainWindow::clearJttySentText()
 QFont MainWindow::jttyDisplayFont() const
 {
   QFont font = m_config.decoded_text_font ();
-  if (m_mode == "JTTY" && m_jttyFontZoom && font.pointSize () > 0) {
+  if (liveEntryMode () && m_jttyFontZoom && font.pointSize () > 0) {
     font.setPointSize (qMax (6, font.pointSize () + m_jttyFontZoom));
   }
   return font;
@@ -937,7 +937,7 @@ void MainWindow::updateJttyPttStateLabel()
   using State = Theme::State;
   QString text;
   auto state = State::Normal;
-  if (m_mode == "JTTY") {
+  if (liveEntryMode ()) {
     if (m_jttyLiveEntryArmed) {
       text = m_jttyDiddling ? tr ("Diddle") : tr ("Tx");
       state = m_jttyDiddling ? State::Waiting : State::Transmit;
@@ -1096,7 +1096,7 @@ void MainWindow::finishJttyDrain(JttyTxLifecycle::Drain const& drain)
     return;
   }
   // Still armed: top up with more filler instead of dropping PTT, keeping the same transmission going rather than ending it and re-keying whenever real content does arrive.
-  if (m_mode == "JTTY" && m_jttyLiveEntryArmed) {
+  if (liveEntryMode () && m_jttyLiveEntryArmed) {
     // Typed text beats diddle when the queue is empty.
     maybeCommitJttyLiveEntry ();
     if (!m_jttyTransmitQueue.empty ()) {
@@ -1274,7 +1274,7 @@ void MainWindow::jttyDecodeAgainAtSample(quint64 reception, qint64 sample)
 // the focused widget sees it. Returns true when the key has been consumed.
 bool MainWindow::jtty_key_struck(QKeyEvent * e, QObject * receiver)
 {
-  if (m_mode != "JTTY") return false;
+  if (!liveEntryMode ()) return false;
   // Child dialogs (Log QSO, message boxes) also pass through MainWindow's
   // filter. Judge by the receiver: focus and active window can both be null.
   auto * const target = qobject_cast<QWidget *> (receiver);

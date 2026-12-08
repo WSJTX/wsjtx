@@ -4068,7 +4068,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
     }
     QMainWindow::keyPressEvent (e);
   }
-  if(m_mode=="JTTY") {
+  if (liveEntryMode ()) {
     bool handled = jtty_key_struck(e, this);
     if(handled) return;
   }

@@ -248,6 +248,9 @@ public:
   bool decoderBackendRunning () const;
   bool diskDataActive () const {return m_diskData;}
   bool monitoringActive () const {return m_monitoring;}
+  // Composes transmissions in the Tx box as they are sent. Guards that mean
+  // JTTY the protocol -- frames, decoder, spectrum, MMTTY -- test m_mode.
+  bool liveEntryMode () const {return m_mode == "JTTY";}
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
   struct LiveAudioTestFt8TransmitRequest
   {
