@@ -34,17 +34,20 @@ explains the repository model and pull-request workflow.
 
 All platforms require:
 
-* Git and CMake 3.20 or later for the commands as written. The project
-  configuration requires CMake 3.16 on macOS for Objective-C++ support and
-  retains CMake 3.12 on Linux and Windows. With CMake 3.12, replace `cmake -S . -B build` with
-  `mkdir -p build && (cd build && cmake ..)`. With CMake 3.12 through 3.19,
-  replace `ctest --test-dir build --output-on-failure` with
-  `(cd build && ctest --output-on-failure)`.
-* Qt 5 Core, Widgets, Network, Multimedia, SerialPort, PrintSupport, Sql,
-  LinguistTools, and WebSockets; Test when developer tests are enabled; and
-  ActiveQt AxContainer on Windows. On Linux, Qt 5 DBus optionally enables
-  live Follow system appearance through the desktop Settings portal. Builds
-  without DBus use the desktop palette captured at startup.
+* Git and CMake 3.25 or later for default Qt 6 builds. Optional Qt 5 builds
+  (`-DWSJTX_QT_MAJOR=5`) retain CMake 3.16 on macOS for Objective-C++ support
+  and CMake 3.12 on Linux and Windows. With CMake 3.12, replace
+  `cmake -S . -B build` with `mkdir -p build && (cd build && cmake ..)`. With
+  CMake 3.12 through 3.19, replace `ctest --test-dir build --output-on-failure`
+  with `(cd build && ctest --output-on-failure)`.
+* Qt 6.12 or later (default, `WSJTX_QT_MAJOR=6`): Core, Widgets, Network,
+  Multimedia, SerialPort, PrintSupport, Sql, LinguistTools, WebSockets,
+  Concurrent, and Svg; Test when developer tests are enabled; and ActiveQt
+  AxContainer on Windows. On Linux, Qt 6 DBus optionally enables live
+  *Follow system* appearance through the desktop Settings portal; builds
+  without DBus use the desktop palette captured at startup. Optional Qt 5.15
+  compatibility builds remain available in a separate build directory by
+  passing `-DWSJTX_QT_MAJOR=5`.
 * C and C++ compilers with C++17 support
 * a Fortran compiler, normally `gfortran`
 * FFTW 3, including the single-precision `libfftw3f` library
@@ -68,11 +71,13 @@ repositories. WSJT-X builds the CI-selected Hamlib revision separately.
 The project uses UCRT64 as its Windows compatibility contract. Do not
 substitute the MSYS, MINGW64, CLANG64, or another MSYS2 shell: package names,
 binary formats, paths, and supported Windows APIs can differ. UCRT64 programs
-use the Universal C Runtime, which is part of Windows 10 and later.
+use the Universal C Runtime, which is part of Windows 10 and later. Default
+Qt 6 builds also require the Windows 10 API floor (`0x0A00`), which CMake sets
+automatically.
 
 NOTE: The MSYS2 Boost package is suitable for local development. Official
-      Windows builds use a separate Boost configuration to support older
-      Windows versions; see `.github/workflows/build-windows.yml`.
+      Windows builds use a separate static Boost build; see
+      `.github/workflows/build-windows.yml`.
 
 === Install and update MSYS2
 
@@ -111,13 +116,14 @@ pacman -S --needed \
   mingw-w64-ucrt-x86_64-gcc \
   mingw-w64-ucrt-x86_64-gcc-fortran \
   mingw-w64-ucrt-x86_64-cmake \
-  mingw-w64-ucrt-x86_64-qt5-base \
-  mingw-w64-ucrt-x86_64-qt5-multimedia \
-  mingw-w64-ucrt-x86_64-qt5-serialport \
-  mingw-w64-ucrt-x86_64-qt5-svg \
-  mingw-w64-ucrt-x86_64-qt5-tools \
-  mingw-w64-ucrt-x86_64-qt5-websockets \
-  mingw-w64-ucrt-x86_64-qt5-activeqt \
+  mingw-w64-ucrt-x86_64-qt6-base \
+  mingw-w64-ucrt-x86_64-qt6-multimedia \
+  mingw-w64-ucrt-x86_64-qt6-multimedia-wmf \
+  mingw-w64-ucrt-x86_64-qt6-serialport \
+  mingw-w64-ucrt-x86_64-qt6-svg \
+  mingw-w64-ucrt-x86_64-qt6-tools \
+  mingw-w64-ucrt-x86_64-qt6-websockets \
+  mingw-w64-ucrt-x86_64-qt6-activeqt \
   mingw-w64-ucrt-x86_64-fftw \
   mingw-w64-ucrt-x86_64-boost \
   mingw-w64-ucrt-x86_64-libusb \
@@ -125,6 +131,9 @@ pacman -S --needed \
   mingw-w64-ucrt-x86_64-portaudio \
   mingw-w64-ucrt-x86_64-pkg-config
 ----
+
+MSYS2 Qt 6 packages install alongside Qt 5 packages without conflict; you do
+not need to remove an existing Qt 5 installation.
 
 User Guide generation is enabled by default. Install Ruby and Asciidoctor if
 you want the guide included in the build:
@@ -152,21 +161,24 @@ toolchain, will be used:
 [source,bash]
 ----
 missing_tools=0
-for tool in gcc g++ gfortran cmake qmake-qt5 dumpcpp-qt5; do
+for tool in gcc g++ gfortran cmake qmake6 qtpaths6 dumpcpp; do
   command -v "$tool" || { echo "MISSING: $tool"; missing_tools=1; }
 done
 if test "$missing_tools" -eq 0; then
   gcc --version
   gfortran --version
   cmake --version
+  qtpaths6 --qt-version
 else
   echo "Install the missing tools before continuing." >&2
   false
 fi
 ----
 
-The MinGW programs should resolve under `/ucrt64/bin`. Do not continue until
-the check reports a path for every tool and no `MISSING` line.
+The MinGW programs should resolve under `/ucrt64/bin`, and
+`qtpaths6 --qt-version` must report `6.12.0` or later (run `pacman -Syu` if it
+reports an older release). Do not continue until the check reports a path for
+every tool and no `MISSING` line.
 
 === Clone the source
 
@@ -201,8 +213,10 @@ location is
 against OmniRig at build time, but `dumpcpp` reads the COM type library
 embedded in this executable to generate the ActiveQt interface.
 
-MSYS2 installs this tool as `dumpcpp-qt5`. The build finds that name directly;
-do not copy or rename it to `dumpcpp`.
+MSYS2 installs the Qt 6 tool as `dumpcpp` under `/ucrt64/bin` (and the Qt 5
+tool as `dumpcpp-qt5`). The build discovers the matching tool and pairs it with
+the selected Qt version's `moc` automatically, even when Qt 5 and Qt 6 are both
+installed in the same UCRT64 environment.
 
 === Build the CI-selected Hamlib revision
 
@@ -320,6 +334,10 @@ The important options are:
 | `WSJT_FORTRAN_LIBRARY_VARIANTS=OPENMP_ONLY`
 | Builds the normal OpenMP decoder-library variant.
 
+| `WSJTX_QT_MAJOR`
+| Selects the Qt major version (`6` by default for Qt 6.12+, or `5` for Qt 5.15).
+  Use a separate build directory when changing `WSJTX_QT_MAJOR`.
+
 | `WSJT_GENERATE_DOCS=OFF`
 | Omits the local User Guide when Asciidoctor is not installed.
 
@@ -366,7 +384,9 @@ cmake --build build --target install
 This places the application under `C:\WSJT`. Executables and required runtime
 DLLs are collected in `C:\WSJT\bin`; program data is installed under
 `C:\WSJT\share\wsjtx`. Run `C:\WSJT\bin\wsjtx.exe` from Windows
-Explorer, Command Prompt, or the UCRT64 shell.
+Explorer, Command Prompt, or the UCRT64 shell. When switching an existing
+install prefix from Qt 5 to Qt 6, use a new prefix or clear the old directory
+first so Qt 5 and Qt 6 DLLs and plugins do not mix.
 
 The install step matters. A build-tree executable can find compiler and Qt DLLs
 through the UCRT64 environment, but it does not have the final data-file and
@@ -375,7 +395,7 @@ plugin layout. It is suitable for a quick launch only:
 [source,bash]
 ----
 export PATH="$HOME/wsjtx-dev/hamlib-prefix/bin:$PATH"
-export QT_QPA_PLATFORM_PLUGIN_PATH=/ucrt64/share/qt5/plugins
+export QT_QPA_PLATFORM_PLUGIN_PATH=/ucrt64/share/qt6/plugins
 ./build/wsjtx.exe
 ----
 
@@ -434,7 +454,11 @@ local-development dependencies, remove `~/wsjtx-dev/hamlib-src` and
 For Windows build failures, check the following:
 
 * `echo "$MSYSTEM"` reports `UCRT64`.
-* Every tool check from the dependency section resolves under `/ucrt64/bin`.
+* Every tool check from the dependency section resolves under `/ucrt64/bin` and
+  `qtpaths6 --qt-version` reports `6.12.0` or later (or use a separate build
+  directory with `-DWSJTX_QT_MAJOR=5` for Qt 5.15).
+* Do not pass `_WIN32_WINNT` or `WINVER` values below `0x0A00` for Qt 6 builds;
+  CMake configures the Windows 10 API floor automatically.
 * `OMNIRIG_TYPE_LIB` names an existing Windows installation of
   `OmniRig.exe`.
 * `mingw-w64-ucrt-x86_64-openssl` is installed if CMake reports missing OpenSSL
@@ -483,6 +507,7 @@ git rev-parse --short HEAD
 cmake --version
 gcc --version
 gfortran --version
+qtpaths6 --qt-version
 pacman -Q | sort
 ----
 
@@ -499,20 +524,34 @@ checkout makes updates and clean rebuilds easier.
 
 === Install the dependencies
 
-On current Debian or Ubuntu systems, a practical dependency starting point is:
+Default Qt 6 builds require Qt 6.12 or later and CMake 3.25 or later. On Debian
+or Ubuntu systems whose repositories provide Qt 6.12 or later, a practical
+dependency starting point is:
 
 [source,bash]
 ----
 sudo apt update
 sudo apt install \
   git build-essential cmake gfortran \
-  qtbase5-dev qttools5-dev qtmultimedia5-dev \
-  libqt5serialport5-dev libqt5websockets5-dev \
-  libqt5sql5-sqlite libqt5multimedia5-plugins \
+  qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools \
+  qt6-multimedia-dev qt6-serialport-dev qt6-websockets-dev \
+  qt6-svg-dev libqt6sql6-sqlite \
   libfftw3-dev libboost-log-dev libusb-1.0-0-dev libudev-dev \
   portaudio19-dev autoconf automake libtool pkg-config texinfo \
   asciidoctor
 ----
+
+NOTE: Check `qtpaths6 --qt-version` after installing. Stable Debian and Ubuntu
+      LTS releases (for example Debian 13 and Ubuntu 24.04 or 26.04) ship an
+      older Qt 6 release, which CMake rejects for default Qt 6.12 builds. On
+      those systems, either build Qt 6.12.1 into a private prefix with
+      `.github/scripts/build-qt6.sh` (see `doc/design/qt6-sdk.md`) and include
+      that prefix in `CMAKE_PREFIX_PATH`, or install the Qt 5.15 packages
+      (`qtbase5-dev qttools5-dev qtmultimedia5-dev libqt5serialport5-dev
+      libqt5websockets5-dev libqt5sql5-sqlite libqt5multimedia5-plugins`) and
+      configure a separate build directory with `-DWSJTX_QT_MAJOR=5`. On
+      rolling distributions that already ship Qt 6.12 or later (such as Arch
+      Linux), the distribution's Qt 6 packages work directly.
 
 On macOS, install the Xcode command-line tools and the local developer
 dependencies with Homebrew:
@@ -520,9 +559,16 @@ dependencies with Homebrew:
 [source,bash]
 ----
 xcode-select --install
-brew install cmake gcc qt@5 fftw boost libusb portaudio \
+brew install cmake gcc \
+  qtbase qtmultimedia qtserialport qtsvg qttools qtwebsockets \
+  fftw boost libusb portaudio \
   autoconf automake libtool pkg-config texinfo asciidoctor
 ----
+
+Confirm that `qtpaths6 --qt-version` reports `6.12.0` or later (run
+`brew upgrade` if an older Homebrew Qt 6 is installed). Qt 6.12 builds on macOS
+require a deployment target of macOS 14.4 or later, which CMake selects
+automatically.
 
 === Clone the source
 
@@ -580,7 +626,9 @@ If the CI-selected revision changes, remove or rename `hamlib-src` and
 === Configure, build, test, and install
 
 These local builds skip manpage generation, which requires additional tools.
-On Linux, configure WSJT-X with the explicit source and workspace paths:
+On Linux, configure WSJT-X with the explicit source and workspace paths (add a
+private Qt 6 prefix ahead of `hamlib-prefix` in `CMAKE_PREFIX_PATH` if you
+built Qt 6.12 from source, or pass `-DWSJTX_QT_MAJOR=5` for a Qt 5.15 build):
 
 [source,bash]
 ----
@@ -593,13 +641,14 @@ ctest --test-dir "$WSJTX_WORKSPACE/wsjtx-build" --output-on-failure
 cmake --build "$WSJTX_WORKSPACE/wsjtx-build" --target install
 ----
 
-On macOS, include the Homebrew library prefixes and select Homebrew's
+On macOS, include the Homebrew prefix (which exposes the linked Qt 6 modules
+and libraries without picking up keg-only `qt@5`) and select Homebrew's
 `gfortran` explicitly.
 
 [source,bash]
 ----
 cmake -S "$WSJTX_SOURCE" -B "$WSJTX_WORKSPACE/wsjtx-build" \
-  -DCMAKE_PREFIX_PATH="$WSJTX_WORKSPACE/hamlib-prefix;$(brew --prefix qt@5);$(brew --prefix fftw);$(brew --prefix boost);$(brew --prefix libusb);$(brew --prefix portaudio)" \
+  -DCMAKE_PREFIX_PATH="$WSJTX_WORKSPACE/hamlib-prefix;$(brew --prefix)" \
   -DCMAKE_Fortran_COMPILER="$(brew --prefix gcc)/bin/gfortran" \
   -DWSJT_SKIP_MANPAGES=ON \
   -DCMAKE_INSTALL_PREFIX="$HOME/wsjtx-prefix"
@@ -607,3 +656,7 @@ cmake --build "$WSJTX_WORKSPACE/wsjtx-build"
 ctest --test-dir "$WSJTX_WORKSPACE/wsjtx-build" --output-on-failure
 cmake --build "$WSJTX_WORKSPACE/wsjtx-build" --target install
 ----
+
+To build against Homebrew `qt@5` on macOS instead, configure a separate build
+directory with `-DWSJTX_QT_MAJOR=5` and include `$(brew --prefix qt@5)` in
+`CMAKE_PREFIX_PATH`.
