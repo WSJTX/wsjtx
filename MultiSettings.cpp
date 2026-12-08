@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QApplication>
 #include <QStandardPaths>
 #include <QMainWindow>
@@ -29,6 +30,7 @@
 
 #include "Logger.hpp"
 #include "SettingsGroup.hpp"
+#include "SettingsBackup.hpp"
 #include "PerformanceTrace.hpp"
 #include "qt_helpers.hpp"
 #include "widgets/MessageBox.hpp"
@@ -57,6 +59,54 @@ namespace
         throw std::runtime_error {"Cannot find a usable configuration path \"" + config_path.path ().toStdString () + '"'};
       }
     return config_path.absoluteFilePath (QApplication::applicationName () + ".ini");
+  }
+
+  // Back up the settings file (once a day, the newest few kept) and
+  // replace it from the newest good backup if it cannot be read. This
+  // must happen before QSettings first reads the file: QSettings keeps
+  // whatever it could parse and writes that back over the original.
+  QString backed_up_settings_path (QString const& settings_file)
+  {
+    auto const path = settings_file.isEmpty () ? settings_path () : settings_file;
+    auto const result = SettingsBackup::run (path);
+    if (result.message.size ())
+      {
+        LOG_INFO (result.message);
+      }
+    if (SettingsBackup::Result::Action::restored_chosen == result.action)
+      {
+        MessageBox::information_message (nullptr, QObject::tr ("The settings were restored from the "
+                                                              "copy you chose."), result.message);
+      }
+    else if (result.needs_attention ())
+      {
+        QString text;
+        switch (result.action)
+          {
+          case SettingsBackup::Result::Action::restored:
+            text = QObject::tr ("The settings file could not be read (it may be damaged, or "
+                                "a hand edit may have left it without a final line break). "
+                                "It was replaced by the newest good backup, so changes made "
+                                "since that backup (made on %1) are lost. The file it replaced "
+                                "was kept in the backup folder.")
+              .arg (QFileInfo {result.backup_file}.lastModified ().date ().toString (Qt::ISODate));
+            break;
+          case SettingsBackup::Result::Action::damaged_no_backup:
+            text = QObject::tr ("The settings file could not be read and there is no "
+                                "backup to restore it from. WSJT-X will start with whatever "
+                                "settings could still be read%1. If you have a copy saved "
+                                "elsewhere, restore it with File | Settings backup.")
+              .arg (result.damaged_copy.isEmpty ()
+                    ? QString {}
+                    : QObject::tr (" and the original file is kept in the backup folder"));
+            break;
+          default:
+            text = QObject::tr ("The settings file could not be backed up.");
+            break;
+          }
+        MessageBox::warning_message (nullptr, text, result.message);
+      }
+    return path;
   }
 
   // The settings file holds the eQSL password, Cloudlog API key, and other
@@ -239,6 +289,21 @@ MultiSettings::MultiSettings (QString const& config_name, QString const& setting
 
 MultiSettings::~MultiSettings ()
 {
+  // The program is closing: write what is held, then make the daily backup
+  // if there is none yet today (a first session, or one that ran for days,
+  // would otherwise have no backup of its settings).
+  try
+    {
+      m_->settings_.sync ();
+      auto const result = SettingsBackup::run_at_exit (m_->settings_.fileName ());
+      if (result.message.size ())
+        {
+          LOG_INFO (result.message);
+        }
+    }
+  catch (...)
+    {
+    }
 }
 
 QSettings * MultiSettings::settings ()
@@ -306,7 +371,7 @@ bool MultiSettings::exit ()
 
 MultiSettings::impl::impl (MultiSettings const * parent, QString const& config_name,
                            QString const& settings_file)
-  : settings_ {settings_file.isEmpty () ? settings_path () : settings_file, QSettings::IniFormat}
+  : settings_ {backed_up_settings_path (settings_file), QSettings::IniFormat}
   , parent_ {parent}
   , main_window_ {nullptr}
   , name_change_emit_pending_ {true}

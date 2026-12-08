@@ -5127,6 +5127,7 @@ Double-click to reset to the standard 73 message</string>
     <addaction name="actionOpen_ADIF_log_folder"/>
     <addaction name="separator"/>
     <addaction name="actionSettings"/>
+    <addaction name="actionSettings_backup"/>
     <addaction name="separator"/>
     <addaction name="separator"/>
     <addaction name="actionExit"/>
@@ -5587,6 +5588,17 @@ Double-click to reset to the standard 73 message</string>
   <action name="actionOpen_log_directory">
    <property name="text">
     <string>Open log directory</string>
+   </property>
+  </action>
+  <action name="actionSettings_backup">
+   <property name="text">
+    <string>Settings backup...</string>
+   </property>
+   <property name="toolTip">
+    <string>Save a copy of the settings and configurations, or restore them from a copy (not the ADIF log)</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
    </property>
   </action>
   <action name="actionOpen_ADIF_log_folder">

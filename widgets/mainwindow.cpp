@@ -146,6 +146,8 @@
 #include "FoxLogWindow.hpp"
 #include "CabrilloLogWindow.hpp"
 #include "ExportCabrillo.h"
+#include "SettingsBackup.hpp"
+#include "SettingsBackupDialog.h"
 #include "EmeCabrilloDialog.hpp"
 #include "SunNoiseDialog.hpp"
 #include "SettingsGroup.hpp"
@@ -12491,6 +12493,29 @@ void MainWindow::on_actionErase_WSPR_hashtable_triggered()
   }
 }
 
+
+void MainWindow::on_actionSettings_backup_triggered ()
+{
+  // the dialog copies the settings file as it is on disk, so first
+  // bring the file up to date with what the program holds
+  SettingsBackupDialog dialog {m_settings, [this] {
+                                  writeSettings ();
+                                  // the Wide Graph saves its own settings (gain...) only when it closes
+                                  if (m_wideGraph) m_wideGraph->saveSettings ();
+                                  // QSettings::status () keeps an earlier error even after
+                                  // a later sync () succeeds, so prove this write instead:
+                                  // store a stamp, sync, and look for it in the file
+                                  auto const stamp = QString::number (QDateTime::currentMSecsSinceEpoch ());
+                                  {
+                                    SettingsGroup group {m_settings, "SettingsBackup"};
+                                    m_settings->setValue ("FlushStamp", stamp);
+                                  }
+                                  m_settings->sync ();
+                                  return SettingsBackup::file_holds_value (
+                                    m_settings->fileName (), "SettingsBackup/FlushStamp", stamp);
+                                }, this};
+  dialog.exec ();
+}
 
 void MainWindow::on_actionOpen_log_directory_triggered ()
 {

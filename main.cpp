@@ -751,6 +751,56 @@ int main(int argc, char *argv[])
       process_bootstrap.finish ();
       PerformanceTrace::milestone ("logging.ready");
       PerformanceTrace::Phase process_prepare {"process.prepare"};
+      // Take the instance lock BEFORE the settings are opened: opening them
+      // backs up and may restore the settings file, which must never happen
+      // underneath a running instance of the same rig name.
+
+      // find the temporary files path
+      QDir temp_dir {QStandardPaths::writableLocation (QStandardPaths::TempLocation)};
+      Q_ASSERT (temp_dir.exists ()); // sanity check
+
+      // disallow multiple instances with same instance key
+      auto const instance_lock_path = temp_dir.absoluteFilePath (a.applicationName () + ".lock");
+      QLockFile instance_lock {instance_lock_path};
+      instance_lock.setStaleLockTime (0);
+      while (!instance_lock.tryLock ())
+        {
+          if (QLockFile::LockFailedError == instance_lock.error ())
+            {
+              switch (query_lock_file_recovery (instance_lock, instance_lock_path))
+                {
+                case LockFileAction::RemoveLockFile:
+                  {
+                    auto const removal = remove_stale_lock_file (instance_lock, instance_lock_path);
+                    if (!removal.removed)
+                    {
+                      auto details = lock_file_details (instance_lock, instance_lock_path);
+                      if (!removal.error.isEmpty ())
+                        {
+                          details += '\n';
+                          details += removal.error;
+                        }
+                      MessageBox::warning_message (nullptr
+                                                   , a.translate ("main", "Unable to remove stale lock file")
+                                                   , a.translate ("main", "Close any running WSJT-X instance or remove the lock file manually after confirming WSJT-X is not running.")
+                                                   , details);
+                    }
+                  }
+                  break;
+
+                case LockFileAction::Retry:
+                  break;
+
+                case LockFileAction::Stop:
+                  throw std::runtime_error {"Multiple instances must have unique rig names"};
+                }
+            }
+          else
+            {
+              throw std::runtime_error {"Failed to access lock file"};
+            }
+        }
+
       QString settings_file;
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
       std::unique_ptr<QTemporaryDir> qso_test_directory;
@@ -802,52 +852,6 @@ int main(int argc, char *argv[])
           settings->setValue ("Common/Mode", "FT8");
         }
 #endif
-
-      // find the temporary files path
-      QDir temp_dir {QStandardPaths::writableLocation (QStandardPaths::TempLocation)};
-      Q_ASSERT (temp_dir.exists ()); // sanity check
-
-      // disallow multiple instances with same instance key
-      auto const instance_lock_path = temp_dir.absoluteFilePath (a.applicationName () + ".lock");
-      QLockFile instance_lock {instance_lock_path};
-      instance_lock.setStaleLockTime (0);
-      while (!instance_lock.tryLock ())
-        {
-          if (QLockFile::LockFailedError == instance_lock.error ())
-            {
-              switch (query_lock_file_recovery (instance_lock, instance_lock_path))
-                {
-                case LockFileAction::RemoveLockFile:
-                  {
-                    auto const removal = remove_stale_lock_file (instance_lock, instance_lock_path);
-                    if (!removal.removed)
-                    {
-                      auto details = lock_file_details (instance_lock, instance_lock_path);
-                      if (!removal.error.isEmpty ())
-                        {
-                          details += '\n';
-                          details += removal.error;
-                        }
-                      MessageBox::warning_message (nullptr
-                                                   , a.translate ("main", "Unable to remove stale lock file")
-                                                   , a.translate ("main", "Close any running WSJT-X instance or remove the lock file manually after confirming WSJT-X is not running.")
-                                                   , details);
-                    }
-                  }
-                  break;
-
-                case LockFileAction::Retry:
-                  break;
-
-                case LockFileAction::Stop:
-                  throw std::runtime_error {"Multiple instances must have unique rig names"};
-                }
-            }
-          else
-            {
-              throw std::runtime_error {"Failed to access lock file"};
-            }
-        }
 
       // Release the mapping before the instance lock, including on startup failure.
       DecoderIpc::Session decoderSession;
