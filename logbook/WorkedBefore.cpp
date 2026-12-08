@@ -32,6 +32,9 @@
 #include <QLockFile>
 #include <QTimer>
 #include <QTextStream>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QStringConverter>
+#endif
 #include <QRegularExpression>
 #include <QDateTime>
 #include <QPointer>
@@ -824,7 +827,11 @@ namespace
             if (device->size ())
               {
                 QTextStream in {device};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
                 in.setCodec ("UTF-8");
+#else
+                in.setEncoding (QStringConverter::Utf8);
+#endif
                 QString buffer;
                 // A growing append can end inside a valid field payload.
                 auto length_limit = pending_append ? std::numeric_limits<quint64>::max () : static_cast<quint64> (device->size ());
@@ -835,7 +842,7 @@ namespace
                   buffer_offset += count;
                   buffer.remove (0, count);
                 };
-                auto diagnose = [&] (int position, QString const& field, QString const& reason,
+                auto diagnose = [&] (decltype (buffer.size ()) position, QString const& field, QString const& reason,
                                      QString const& descriptor, QString const& outcome, QString const& call = QString {}) {
                   ++result.diagnostic_count;
                   if (result.diagnostics.size () < 20)
@@ -922,7 +929,7 @@ namespace
                           {
                             ++result.unfinished_tails;
                             result.status = source_status::Incomplete;
-                            diagnose (std::max (buffer_start, buffer.indexOf ('<', buffer_start)), {}, QCoreApplication::translate ("WorkedBefore", "Incomplete ADIF header or record"), {},
+                            diagnose (std::max<decltype (buffer.size ())> (buffer_start, buffer.indexOf ('<', buffer_start)), {}, QCoreApplication::translate ("WorkedBefore", "Incomplete ADIF header or record"), {},
                                       QCoreApplication::translate ("WorkedBefore", "Unfinished tail not imported; end of file reached"));
                           }
                         break;

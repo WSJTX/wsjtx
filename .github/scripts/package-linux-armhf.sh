@@ -16,9 +16,20 @@ source .github/scripts/armhf-ci-image-config.sh
 # shellcheck source=.github/scripts/linux-artifact-validation.sh
 source .github/scripts/linux-artifact-validation.sh
 TARGET="linux-${ARCH}-${ARMHF_DISTRO:-bookworm}"
-export LD_LIBRARY_PATH="$ARMHF_RUNTIME_PREFIX"
+qt_major=${WSJTX_BUILD_QT_MAJOR:-5}
+if [ "$qt_major" = 6 ]; then
+  export LD_LIBRARY_PATH="$ARMHF_QT6_PREFIX/lib:$ARMHF_RUNTIME_PREFIX"
+  export ARMHF_STATIC_LDD_LIBRARY_PATH="$ARMHF_QT6_PREFIX/lib"
+  export QMAKE="$ARMHF_QT6_PREFIX/bin/qmake"
+  python3 .github/scripts/package-linux-qt6-native.py \
+    --build-dir wsjtx-build --appdir AppDir --qt-prefix "$ARMHF_QT6_PREFIX" \
+    --name "wsjtx-$VERSION-$TARGET"
+else
+  export LD_LIBRARY_PATH="$ARMHF_RUNTIME_PREFIX"
+fi
 
 echo "::group::Package .deb"
+if [ "$qt_major" = 5 ]; then
 (
   cd wsjtx-build
   cpack -G DEB \
@@ -26,6 +37,7 @@ echo "::group::Package .deb"
     -D "CPACK_INSTALL_CMAKE_PROJECTS=" \
     -D "CPACK_INSTALLED_DIRECTORIES=/work/AppDir;/"
 )
+fi
 DEB="wsjtx-build/wsjtx-${VERSION}-${TARGET}.deb"
 if [ ! -f "$DEB" ]; then
   echo "::error::cpack -G DEB produced no package at $DEB"
@@ -41,6 +53,7 @@ validate_deb_package "$DEB"
 echo "::endgroup::"
 
 echo "::group::Package RPM"
+if [ "$qt_major" = 5 ]; then
 (
   cd wsjtx-build
   cpack -G RPM \
@@ -48,6 +61,7 @@ echo "::group::Package RPM"
     -D "CPACK_INSTALL_CMAKE_PROJECTS=" \
     -D "CPACK_INSTALLED_DIRECTORIES=/work/AppDir;/"
 )
+fi
 RPM="wsjtx-build/wsjtx-${VERSION}-${TARGET}.rpm"
 if [ ! -f "$RPM" ]; then
   echo "::error::cpack -G RPM produced no package"
@@ -71,7 +85,7 @@ echo "::endgroup::"
 echo "::group::Package AppImage"
 LINUXDEPLOY_TAG=1-alpha-20251107-1
 LINUXDEPLOY_SHA256=e359161979fa4bee50b92ce7102fb510299caebf34f711d983fba7a8f4bb1c2e
-QT_PLUGIN_ASSET_NAME=linuxdeploy-plugin-qt-armhf.AppImage
+QT_PLUGIN_ASSET_NAME="linuxdeploy-plugin-qt-armhf.AppImage"
 curl_flags=(--fail --show-error --silent --location --retry 5 --retry-delay 5)
 github_api_curl() {
   local api_headers=(-H "User-Agent: wsjtx-ci")
@@ -93,10 +107,28 @@ github_api_curl -H "Accept: application/octet-stream" -o linuxdeploy-plugin-qt.A
   "https://api.github.com/repos/linuxdeploy/linuxdeploy-plugin-qt/releases/assets/${QT_PLUGIN_ASSET_ID}"
 echo "$LINUXDEPLOY_SHA256  linuxdeploy.AppImage" | sha256sum -c -
 chmod +x linuxdeploy.AppImage linuxdeploy-plugin-qt.AppImage
+mkdir -p wsjtx-build/appimage-tools
+linuxdeploy=/work/linuxdeploy.AppImage
+appimage_runner=()
+if [ "${ARMHF_EMULATED:-false}" = true ]; then
+  export ARMHF_QEMU_EXECUTABLE
+  export LINUX_APPIMAGE_RUNNER="$ARMHF_QEMU_EXECUTABLE"
+  appimage_runner=("$ARMHF_QEMU_EXECUTABLE")
+  # AppImage extraction needs the ARM executable as QEMU's main program.
+  mv linuxdeploy-plugin-qt.AppImage wsjtx-build/appimage-tools/qt-plugin.AppImage
+  linuxdeploy=/work/wsjtx-build/appimage-tools/linuxdeploy
+  # shellcheck disable=SC2016 # Expand the interpreter when the wrapper runs.
+  printf '%s\n' '#!/bin/sh' \
+    'exec "$ARMHF_QEMU_EXECUTABLE" /work/linuxdeploy.AppImage "$@"' > "$linuxdeploy"
+  # shellcheck disable=SC2016 # Expand the interpreter when the wrapper runs.
+  printf '%s\n' '#!/bin/sh' \
+    'exec "$ARMHF_QEMU_EXECUTABLE" /work/wsjtx-build/appimage-tools/qt-plugin.AppImage "$@"' \
+    > linuxdeploy-plugin-qt.AppImage
+  chmod +x "$linuxdeploy" linuxdeploy-plugin-qt.AppImage
+fi
 # linuxdeploy resolves dependencies with the non-executing ARMHF resolver,
 # which reads the clean runtime prefix first and refuses a libquadmath
 # dependency the ARMHF runtime cannot satisfy.
-mkdir -p wsjtx-build/appimage-tools
 ln -sfn /work/.github/scripts/armhf-static-ldd.sh wsjtx-build/appimage-tools/ldd
 
 for target in AppDir/usr/bin/wsjtx AppDir/usr/bin/jt9 AppDir/usr/bin/qmap \
@@ -107,6 +139,10 @@ done
 export APPIMAGE_EXTRACT_AND_RUN=1
 export OUTPUT="wsjtx-${VERSION}-${TARGET}.AppImage"
 extra_libraries=()
+if [ "$qt_major" = 6 ]; then
+  export EXTRA_PLATFORM_PLUGINS=libqoffscreen.so
+  linux_qt6_appimage_tls_libraries extra_libraries "$ARMHF_QT6_PREFIX"
+fi
 # linuxdeploy excludes libgpg-error even when bundled libgcrypt needs it.
 gpg_error=$(wsjtx-build/appimage-tools/ldd AppDir/usr/bin/wsjtx | awk '$1 == "libgpg-error.so.0" && $2 == "=>" { print $3 }')
 if [ -n "$gpg_error" ]; then
@@ -117,7 +153,7 @@ if [ -n "$gpg_error" ]; then
     AppDir/usr/share/doc/libgpg-error0/copyright
 fi
 env -u GITHUB_TOKEN PATH="/work/wsjtx-build/appimage-tools:$PATH" \
-  ./linuxdeploy.AppImage --appimage-extract-and-run \
+  "$linuxdeploy" --appimage-extract-and-run \
   --appdir AppDir \
   "${extra_libraries[@]}" \
   --plugin qt \
@@ -128,7 +164,7 @@ file "$OUTPUT"
 echo "::endgroup::"
 
 echo "::group::Validate AppImage payload"
-./"$OUTPUT" --appimage-extract >/dev/null
+"${appimage_runner[@]}" ./"$OUTPUT" --appimage-extract >/dev/null
 validate_linux_application_tree squashfs-root appimage "$ARCH"
 validate_armhf_elf_tree squashfs-root "${ARMHF_DISTRO:-bookworm}"
 rm -rf /work/squashfs-root
@@ -140,14 +176,19 @@ run_packaged_appimage_startup_smoke \
 echo "::endgroup::"
 
 echo "::group::Package release tarballs"
+qt_cli_metadata=()
+if [ "$qt_major" = 6 ]; then
+  qt_cli_metadata=(--qt-metadata-dir /work/AppDir/usr/share/doc/wsjtx/qt6)
+fi
 PATH="/work/wsjtx-build/appimage-tools:$PATH" .github/scripts/package-cli-tools.sh \
   --platform linux \
   --version "$VERSION" \
   --arch "$ARCH" \
   --distro "${ARMHF_DISTRO:-bookworm}" \
   --groups CMake/release-tarballs.txt \
+  "${qt_cli_metadata[@]}" \
   --source wsjtx-build \
-  --linuxdeploy /work/linuxdeploy.AppImage \
+  --linuxdeploy "$linuxdeploy" \
   --out release-tarballs
 echo "::endgroup::"
 

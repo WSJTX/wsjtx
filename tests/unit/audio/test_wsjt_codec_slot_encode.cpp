@@ -108,7 +108,7 @@ constexpr int ProcessTimeoutMs = 240000;
 class Sink final : public AudioOutputSink
 {
 public:
-  void setFormat (QAudioDeviceInfo const&, unsigned, int) override {}
+  void setFormat (AudioDeviceInfo const&, unsigned, int) override {}
   void restart (QIODevice *, TxEvidence::TxPlaybackContext, qint64) override {}
   void suspend () override {}
   void resume () override {}
@@ -1084,12 +1084,14 @@ QList<QByteArray> runRaw (QByteArray const& input)
 QByteArray audioFrames (QVector<qint16> const& samples)
 {
   QByteArray bytes;
-  for (int first = 0; first < samples.size (); first += 4096)
+  for (qsizetype first = 0; first < samples.size ();)
     {
       QByteArray body;
-      for (int i = first; i < std::min (first + 4096, samples.size ()); ++i)
+      auto const end = first + std::min<qsizetype> (4096, samples.size () - first);
+      for (qsizetype i = first; i < end; ++i)
         appendLittleEndian (body, quint16 (samples[i]), 2);
       bytes += frame (0x01u, body);
+      first = end;
     }
   return bytes;
 }

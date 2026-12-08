@@ -314,6 +314,9 @@ MultiSettings::impl::impl (MultiSettings const * parent, QString const& config_n
   , exit_flag_ {true}
   , configurations_group_ {new QActionGroup {this}}
 {
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+  settings_.setIniCodec ("UTF-8");
+#endif
   if (!settings_.isWritable ())
     {
       throw std::runtime_error {QString {"Cannot access \"%1\" for writing"}

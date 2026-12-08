@@ -24,6 +24,8 @@ normal_packages=(
   portaudio19-dev
 )
 
+source "${WSJTX_CI_PACKAGE_CONFIG:-/usr/local/share/wsjtx-ci/qt6-sdk-packages.sh}"
+
 tsan_packages=(
   ca-certificates curl git xz-utils bzip2 perl python3
   build-essential binutils cmake ccache file make patch pkg-config xauth xvfb
@@ -45,13 +47,13 @@ tsan_packages=(
 
 case "$1" in
   normal)
-    packages=("${normal_packages[@]}")
+    packages=("${normal_packages[@]}" "${QT6_SDK_PACKAGES[@]}" ninja-build patchelf)
     if ! command -v gfortran >/dev/null 2>&1; then
       packages+=(gfortran)
     fi
     ;;
   jammy)
-    packages=("${normal_packages[@]}" gcc-12 g++-12 gfortran-12 perl
+    packages=("${normal_packages[@]}" "${QT6_SDK_PACKAGES[@]}" ninja-build patchelf gcc-12 g++-12 gfortran-12 perl
       libasound2-dev libcups2-dev libdbus-1-dev libegl1-mesa-dev
       libfontconfig1-dev libfreetype-dev libgl1-mesa-dev
       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpulse-dev libssl-dev

@@ -1,5 +1,5 @@
 add_executable (test_bwf_file test_bwf_file.cpp)
-target_link_libraries (test_bwf_file wsjt_qtmm wsjt_qt Qt5::Test Qt5::Multimedia)
+target_link_libraries (test_bwf_file wsjt_qtmm wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 wsjt_add_qt_test (test_bwf_file test_bwf_file)
 if (WSJT_ENABLE_TSAN)
   set_tests_properties (test_bwf_file PROPERTIES
@@ -8,7 +8,7 @@ endif ()
 
 if (WSJT_BUILD_UTILS)
   add_executable (test_echosim_wav_trailer test_echosim_wav_trailer.cpp)
-  target_link_libraries (test_echosim_wav_trailer wsjt_qtmm Qt5::Test Qt5::Multimedia)
+  target_link_libraries (test_echosim_wav_trailer wsjt_qtmm ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
   target_compile_definitions (test_echosim_wav_trailer PRIVATE
     ECHOSIM_EXECUTABLE="$<TARGET_FILE:echosim>")
   add_dependencies (test_echosim_wav_trailer echosim)
@@ -19,35 +19,35 @@ add_executable (test_wav_input_loading
   test_wav_input_loading.cpp
   ${CMAKE_SOURCE_DIR}/Audio/WavInputLoader.cpp)
 target_link_libraries (test_wav_input_loading
-  wsjt_qtmm wsjt_qt wsjt_fort_common Qt5::Test Qt5::Multimedia)
+  wsjt_qtmm wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 wsjt_add_qt_test (test_wav_input_loading test_wav_input_loading)
 
 add_executable (test_wav_load_coordinator
   test_wav_load_coordinator.cpp
   ${CMAKE_SOURCE_DIR}/Audio/WavLoadCoordinator.cpp)
-target_link_libraries (test_wav_load_coordinator wsjt_qt Qt5::Test)
+target_link_libraries (test_wav_load_coordinator wsjt_qt ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_wav_load_coordinator test_wav_load_coordinator)
 set_tests_properties (test_wav_load_coordinator PROPERTIES TIMEOUT 15)
 
 add_executable (test_tx_playback_diagnostics
   test_tx_playback_diagnostics.cpp
   ${CMAKE_SOURCE_DIR}/Audio/TxPlaybackDiagnostics.cpp)
-target_link_libraries (test_tx_playback_diagnostics Qt5::Core Qt5::Test)
+target_link_libraries (test_tx_playback_diagnostics ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_tx_playback_diagnostics test_tx_playback_diagnostics)
 
 add_executable (test_rx_audio_buffer_policy test_rx_audio_buffer_policy.cpp)
-target_link_libraries (test_rx_audio_buffer_policy Qt5::Test)
+target_link_libraries (test_rx_audio_buffer_policy ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_rx_audio_buffer_policy test_rx_audio_buffer_policy)
 
 add_executable (test_tx_request test_tx_request.cpp)
-target_link_libraries (test_tx_request Qt5::Test)
+target_link_libraries (test_tx_request ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_tx_request test_tx_request)
 
 add_executable (test_tx_audio_queue
   test_tx_audio_queue.cpp
   ${CMAKE_SOURCE_DIR}/Audio/TxAudioQueue.cpp
   ${CMAKE_SOURCE_DIR}/Modulator/JttyPcmFifo.cpp)
-target_link_libraries (test_tx_audio_queue Qt5::Core Qt5::Test)
+target_link_libraries (test_tx_audio_queue ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_tx_audio_queue test_tx_audio_queue)
 
 add_executable (test_audio_input_stream_descriptor
@@ -58,7 +58,7 @@ add_executable (test_audio_input_stream_descriptor
   ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp
   ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
 target_link_libraries (test_audio_input_stream_descriptor
-  wsjt_qtmm Qt5::Core Qt5::Test Qt5::Multimedia)
+  wsjt_qtmm ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 wsjt_add_qt_test (test_audio_input_stream_descriptor
   test_audio_input_stream_descriptor)
 
@@ -69,7 +69,7 @@ add_executable (test_sound_input
   ${CMAKE_SOURCE_DIR}/Audio/soundin.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp)
 target_link_libraries (test_sound_input
-  wsjt_qtmm wsjt_qt Boost::log_setup Qt5::Test Qt5::Multimedia)
+  wsjt_qtmm wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 wsjt_add_qt_test (test_sound_input test_sound_input)
 
 add_executable (test_fixture_audio_output
@@ -78,7 +78,7 @@ add_executable (test_fixture_audio_output
   ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp
   ${CMAKE_SOURCE_DIR}/Audio/FixtureSoundOutput.cpp)
 target_link_libraries (test_fixture_audio_output
-  wsjt_qtmm Qt5::Core Qt5::Test Qt5::Multimedia)
+  wsjt_qtmm ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 wsjt_add_qt_test (test_fixture_audio_output test_fixture_audio_output)
 
 add_executable (test_sound_output
@@ -86,16 +86,18 @@ add_executable (test_sound_output
   ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp
   ${CMAKE_SOURCE_DIR}/Audio/soundout.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp)
-target_link_libraries (test_sound_output wsjt_qt Boost::log_setup Qt5::Test Qt5::Multimedia)
-add_library (sound_output_test_plugin MODULE sound_output_test_plugin.cpp)
-target_link_libraries (sound_output_test_plugin Qt5::Multimedia)
-set (sound_output_test_plugin_root "${CMAKE_CURRENT_BINARY_DIR}/sound-output-plugins/$<CONFIG>")
-set_target_properties (sound_output_test_plugin PROPERTIES
-  LIBRARY_OUTPUT_DIRECTORY "${sound_output_test_plugin_root}/audio"
-  RUNTIME_OUTPUT_DIRECTORY "${sound_output_test_plugin_root}/audio")
-target_compile_definitions (test_sound_output PRIVATE
-  SOUND_OUTPUT_TEST_PLUGIN_ROOT="${sound_output_test_plugin_root}")
-add_dependencies (test_sound_output sound_output_test_plugin)
+target_link_libraries (test_sound_output wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+if (WSJTX_QT_MAJOR STREQUAL "5")
+  add_library (sound_output_test_plugin MODULE sound_output_test_plugin.cpp)
+  target_link_libraries (sound_output_test_plugin ${WSJT_QT_PACKAGE}::Multimedia)
+  set (sound_output_test_plugin_root "${CMAKE_CURRENT_BINARY_DIR}/sound-output-plugins/$<CONFIG>")
+  set_target_properties (sound_output_test_plugin PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${sound_output_test_plugin_root}/audio"
+    RUNTIME_OUTPUT_DIRECTORY "${sound_output_test_plugin_root}/audio")
+  target_compile_definitions (test_sound_output PRIVATE
+    SOUND_OUTPUT_TEST_PLUGIN_ROOT="${sound_output_test_plugin_root}")
+  add_dependencies (test_sound_output sound_output_test_plugin)
+endif ()
 wsjt_add_qt_test (test_sound_output test_sound_output)
 
 add_executable (test_modulator
@@ -104,7 +106,7 @@ add_executable (test_modulator
   ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
   ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp)
 target_link_libraries (test_modulator
-  wsjt_fort_common Qt5::Core Qt5::Test Qt5::Multimedia)
+  wsjt_fort_common ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 wsjt_add_qt_test (test_modulator test_modulator)
 
 add_executable (test_receive_audio_handoff
@@ -114,9 +116,37 @@ add_executable (test_receive_audio_handoff
   ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp
   ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
 target_link_libraries (test_receive_audio_handoff
-  wsjt_fort_common Qt5::Core Qt5::Test Qt5::Multimedia)
+  wsjt_fort_common ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 target_include_directories (test_receive_audio_handoff PRIVATE ${CMAKE_BINARY_DIR})
 set (receive_handoff_scenarios
+    arrival_jitter_preserves_committed_prefix
+    arrival_clock_tracks_independent_rate
+    arrival_backlog_keeps_counted_positions
+    arrival_stall_waits_for_counted_catchup
+    arrival_catchup_discards_uncertain_pending_audio
+    arrival_catchup_context_cancellation_does_not_compress_time
+    arrival_catchup_repeated_stall_preserves_accepted_prefix
+    arrival_continuous_catchup_preserves_segment
+    disciplined_large_gap_uses_corrected_rate
+    arrival_pause_requires_current_drain_at_recovery
+    arrival_holdover_expires_without_drainage
+    arrival_counted_gap_accounts_for_read_timeout
+    clock_resampler_preserves_packetization_and_gaps
+    arrival_finish_flushes_only_captured_tail
+    disciplined_continuous_segment_boundaries
+    positioned_fractional_period_crosses_midnight
+    positioned_downsampling_keeps_boundary_history
+    unknown_gap_retains_prefix_and_recovers_at_boundary
+    recovery_requires_new_drainage_after_more_loss
+    unreasonable_count_seals_prefix
+    positioned_continuous_gaps
+    positioned_continuous_context_keeps_sample_time
+    recovery_waits_for_an_available_boundary
+    positioned_counted_gaps
+    positioned_period_boundaries
+    positioned_write_splits_boundaries
+    positioned_replay_reanchors_live_input
+    positioned_block_size_change_reanchors_partial_input
     block_size_changes_preserve_captured_partial_audio
     continuous_end_overflow_keeps_original_session
     continuous_detached_batch_excludes_later_publications
@@ -124,6 +154,8 @@ set (receive_handoff_scenarios
     continuous_stop_flushes_only_captured_downsampled_audio
     continuous_mailbox_overrun_is_explicit_and_rearms_notification
     downsamplersRetainIndependentHistory
+    detectorTracksInputRateAcrossSources
+    continuousRateChangeFlushesOldGeometry
     producersRemainIsolatedAcrossSourceSwitch
     queued_prefix_without_reuse
     handoff_rejects_gaps_and_disk_stale_work
@@ -172,7 +204,7 @@ add_executable (test_fast_decode_ownership
   ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp
   ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
 target_link_libraries (test_fast_decode_ownership
-  wsjt_fort_common Qt5::Core Qt5::Test Qt5::Multimedia)
+  wsjt_fort_common ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 target_include_directories (test_fast_decode_ownership PRIVATE ${CMAKE_BINARY_DIR})
 wsjt_add_qt_test (test_fast_decode_ownership test_fast_decode_ownership
   captures_submission_inputs capture_does_not_race_live_append
@@ -199,7 +231,7 @@ add_executable (test_wsjt_codec_slot_encode
   ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp)
 target_include_directories (test_wsjt_codec_slot_encode PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries (test_wsjt_codec_slot_encode
-  wsjt_fort_common Qt5::Core Qt5::Test Qt5::Multimedia)
+  wsjt_fort_common ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 target_compile_definitions (test_wsjt_codec_slot_encode PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>")
 add_dependencies (test_wsjt_codec_slot_encode wsjt-codec)
@@ -232,9 +264,90 @@ target_include_directories (fixwav_test_driver PRIVATE
   ${CMAKE_CURRENT_BINARY_DIR}/fixwav_modules)
 
 add_executable (test_fixwav test_fixwav.cpp)
-target_link_libraries (test_fixwav Qt5::Test)
+target_link_libraries (test_fixwav ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_fixwav PRIVATE
   FIXWAV_EXECUTABLE="$<TARGET_FILE:fixwav_test_driver>")
 add_dependencies (test_fixwav fixwav_test_driver)
 wsjt_add_qt_test (test_fixwav test_fixwav)
 set_tests_properties (test_fixwav PROPERTIES TIMEOUT 30)
+
+
+add_executable (test_audio_source_router
+  test_audio_source_router.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioInputSource.hpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioSourceRouter.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/soundin.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp)
+target_link_libraries (test_audio_source_router
+  wsjt_qtmm wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+target_include_directories (test_audio_source_router PRIVATE ${CMAKE_BINARY_DIR})
+add_test (NAME test_audio_source_router COMMAND test_audio_source_router)
+set_tests_properties (test_audio_source_router PROPERTIES TIMEOUT 60)
+
+
+add_executable (test_sound_output_router
+  test_sound_output_router.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp
+  ${CMAKE_SOURCE_DIR}/Audio/SoundOutputRouter.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/soundout.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp)
+target_link_libraries (test_sound_output_router
+  wsjt_qtmm wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+add_test (NAME test_sound_output_router COMMAND test_sound_output_router)
+set_tests_properties (test_sound_output_router PROPERTIES TIMEOUT 90)
+if (HAVE_HAMLIB_STREAM_API)
+  find_package (Threads REQUIRED)
+  add_executable (test_hamlib_stream_session
+    test_hamlib_stream_session.cpp
+    ${CMAKE_SOURCE_DIR}/Transceiver/HamlibStreamSession.cpp
+    ${CMAKE_SOURCE_DIR}/Transceiver/HamlibStreamSessionFailure.cpp)
+  target_link_libraries (test_hamlib_stream_session
+    Hamlib::Hamlib Threads::Threads ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+  target_include_directories (test_hamlib_stream_session PRIVATE ${CMAKE_BINARY_DIR})
+  add_test (NAME test_hamlib_stream_session COMMAND test_hamlib_stream_session)
+  set_tests_properties (test_hamlib_stream_session PROPERTIES TIMEOUT 30)
+endif ()
+
+add_executable (test_hamlib_audio_input
+  test_hamlib_audio_input.cpp
+  ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp)
+target_link_libraries (test_hamlib_audio_input
+  wsjt_qtmm wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia
+  ${WSJT_QT_PACKAGE}::Network)
+target_include_directories (test_hamlib_audio_input PRIVATE ${CMAKE_BINARY_DIR})
+if (RIGCTLD_EXE)
+  target_compile_definitions (test_hamlib_audio_input PRIVATE
+    WSJT_TEST_RIGCTLD="${RIGCTLD_EXE}")
+endif ()
+add_test (NAME test_hamlib_audio_input COMMAND test_hamlib_audio_input)
+set_tests_properties (test_hamlib_audio_input PROPERTIES TIMEOUT 90)
+
+if (HAVE_HAMLIB_STREAM_API)
+  add_executable (test_hamlib_audio_decode
+    test_hamlib_audio_decode.cpp
+    ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp
+    ${CMAKE_SOURCE_DIR}/Logger.cpp)
+  target_link_libraries (test_hamlib_audio_decode
+    wsjt_qtmm wsjt_qt test_decoder_engine_signal Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+  target_include_directories (test_hamlib_audio_decode PRIVATE ${CMAKE_BINARY_DIR})
+  add_test (NAME test_hamlib_audio_decode COMMAND test_hamlib_audio_decode)
+  set_tests_properties (test_hamlib_audio_decode PROPERTIES TIMEOUT 30)
+
+endif ()
+
+add_executable (test_hamlib_audio_output
+  test_hamlib_audio_output.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/SoundOutputRouter.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/soundout.cpp
+  ${CMAKE_SOURCE_DIR}/Modulator/Modulator.cpp
+  ${CMAKE_SOURCE_DIR}/Modulator/JttyTxStream.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp)
+target_link_libraries (test_hamlib_audio_output
+  wsjt_qt wsjt_fort_common Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+target_include_directories (test_hamlib_audio_output PRIVATE ${CMAKE_BINARY_DIR})
+add_test (NAME test_hamlib_audio_output COMMAND test_hamlib_audio_output)
+set_tests_properties (test_hamlib_audio_output PROPERTIES TIMEOUT 30)

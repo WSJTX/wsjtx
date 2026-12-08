@@ -15,7 +15,9 @@
 #include <QStyleOptionButton>
 #include <QTranslator>
 #include <cstring>
+#include <QUuid>
 #include <functional>
+#include <hamlib/rig.h>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -268,6 +270,36 @@ class TestConfigurationRadio final : public QObject
   QString serial_rig_;
   QString network_rig_;
   std::unique_ptr<FrequencySession> session_;
+  QString const login_rig_ {"Network login fixture"};
+  QString const other_login_rig_ {"Other network login fixture"};
+
+  void selectNetworkLogin ()
+  {
+    ui ().rig_combo_box->setCurrentText (login_rig_);
+    ui ().CAT_port_combo_box->setEditText ("localhost:50001");
+    QMetaObject::invokeMethod (ui ().CAT_port_combo_box->lineEdit (), "editingFinished");
+    ui ().PTT_CAT_radio_button->setChecked (true);
+  }
+
+  void acceptWithoutOpeningRig ()
+  {
+    // The injected capability record has no physical backend or connection.
+    auto& d = dialog ();
+    if (ui ().sound_input_combo_box->currentIndex () < 0)
+      ui ().sound_input_combo_box->addItem ("Test input");
+    if (ui ().sound_input_channel_combo_box->currentIndex () < 0)
+      ui ().sound_input_channel_combo_box->addItem ("Mono");
+    if (ui ().sound_output_combo_box->currentIndex () < 0)
+      ui ().sound_output_combo_box->addItem ("Test output");
+    if (d.dns_lookup_id_ > -1) QHostInfo::abortHostLookup (d.dns_lookup_id_);
+    d.dns_lookup_id_ = -1;
+    d.opened_rig_params_ = d.gather_rig_data ();
+    d.rig_active_ = true;
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+    d.accept ();
+    QCOMPARE (d.result (), static_cast<int> (QDialog::Accepted));
+    QCOMPARE (starts.count (), 0);
+  }
 
   Configuration::impl& dialog () { return *configuration_->m_; }
   Ui::configuration_dialog& ui () { return *dialog ().ui_; }
@@ -390,9 +422,34 @@ class TestConfigurationRadio final : public QObject
   }
 
 private slots:
+  void hamlibUpdaterRequiresCompatibleLibrary ()
+  {
+#if HAVE_HAMLIB_STREAM_API || !defined(Q_OS_WIN)
+    QVERIFY (!configuration_->hamlib_updates_supported ());
+#else
+    auto const expected = GetModuleHandleW (L"libhamlib-4.dll") != nullptr;
+    QCOMPARE (configuration_->hamlib_updates_supported (), expected);
+#endif
+#ifdef Q_OS_WIN
+    auto const supported = configuration_->hamlib_updates_supported ();
+    QCOMPARE (ui ().hamlib_download_button->isEnabled (), supported);
+    QCOMPARE (ui ().revert_update_button->isEnabled (), supported);
+    if (!supported)
+      {
+        QVERIFY (!ui ().hamlib_download_button->toolTip ().isEmpty ());
+        QCOMPARE (ui ().hamlib_download_button->accessibleDescription (),
+                  ui ().hamlib_download_button->toolTip ());
+        auto const settings_before = settings_->allKeys ();
+        dialog ().on_hamlib_download_button_clicked (false);
+        dialog ().on_revert_update_button_clicked (false);
+        QCOMPARE (settings_->allKeys (), settings_before);
+      }
+#endif
+  }
   void initTestCase ()
   {
     register_types ();
+    qRegisterMetaType<Configuration::RecoveryStatus> ("RecoveryStatus");
     QStandardPaths::setTestModeEnabled (true);
     QCoreApplication::setApplicationName ("test_configuration_radio");
     QVERIFY (directory_.isValid ());
@@ -427,6 +484,14 @@ private slots:
         rigs.insert ("OmniRig Rig 1", Caps {99904, Caps::none, true, false, true, true});
         ui ().rig_combo_box->addItem ("OmniRig Rig 1", 99904);
       }
+    rigs.insert (login_rig_, Caps {99905, Caps::network, true, false, false, false, true, true, true});
+    rigs.insert (other_login_rig_, Caps {99906, Caps::network, true, false, false, false, true});
+    rigs.insert ("Network without login fixture", Caps {99907, Caps::network, true});
+    rigs.insert ("Receive audio fixture", Caps {99908, Caps::network, true, false, false, false, false, true});
+    ui ().rig_combo_box->addItem (login_rig_, 99905);
+    ui ().rig_combo_box->addItem (other_login_rig_, 99906);
+    ui ().rig_combo_box->addItem ("Network without login fixture", 99907);
+    ui ().rig_combo_box->addItem ("Receive audio fixture", 99908);
     d.rig_params_.rig_name = serial_rig_;
     d.rig_params_.serial_port = "/dev/test-cat";
     d.rig_params_.network_port = "localhost:4532";
@@ -601,6 +666,80 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
     QVERIFY (configuration_->is_dummy_rig ());
     QCOMPARE (settings_->value ("Configuration/Rig").toString (), QString {"None"});
+  }
+
+  void missingAudioDeviceRemainsUnavailableAfterRefresh ()
+  {
+    auto& d = dialog ();
+    d.tci_audio_ = false;
+    d.is_tci_ = false;
+    QString const missing = "wsjtx-missing-" + QUuid::createUuid ().toString (QUuid::WithoutBraces);
+    for (auto direction : {AudioDirection::Input, AudioDirection::Output})
+      for (bool sorted : {false, true})
+        {
+          QComboBox devices;
+          auto device = d.find_audio_device (direction, &devices, missing);
+          QVERIFY (device.isNull ());
+          QVERIFY (devices.currentText ().startsWith (missing));
+          auto const placeholder = devices.currentText ();
+          d.sortAlphabetically_ = sorted;
+          d.load_audio_devices (direction, &devices, &device);
+          QCOMPARE (devices.currentText (), placeholder);
+          QVERIFY (devices.currentData ().value<Configuration::impl::audio_info_type> ().first.isNull ());
+        }
+  }
+
+  void pulseAudioNamesRoundTripThroughConfiguration ()
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
+    auto& d = dialog ();
+    d.tci_audio_ = false;
+    d.is_tci_ = false;
+    d.hideCARD_ = false;
+    bool checked {false};
+    for (auto direction : {AudioDirection::Input, AudioDirection::Output})
+      {
+        auto const devices = available_audio_devices (direction);
+        auto candidate = std::find_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& device) {
+          auto const label = device.description ();
+          return supports_audio_pcm (device)
+            && QString::fromUtf8 (device.id ()) != label
+            && std::count_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& other) {
+              return other.description () == label;
+            }) == 1
+            && std::none_of (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& other) {
+              return QString::fromUtf8 (other.id ()) == label;
+            });
+        });
+        if (candidate == devices.cend ()) continue;
+        checked = true;
+        auto const name = QString::fromUtf8 (candidate->id ());
+        QComboBox choices;
+        auto restored = d.find_audio_device (direction, &choices, name);
+        QVERIFY (restored == *candidate);
+        QCOMPARE (choices.currentText (), candidate->description ());
+        QComboBox description_choices;
+        QVERIFY (d.find_audio_device (direction, &description_choices, candidate->description ()) == *candidate);
+        for (bool sorted : {false, true})
+          {
+            d.sortAlphabetically_ = sorted;
+            AudioDeviceInfo previous_selection;
+            d.load_audio_devices (direction, &choices, &previous_selection);
+            QVERIFY (previous_selection.isNull ());
+            QVERIFY (choices.currentData ().value<Configuration::impl::audio_info_type> ().first == *candidate);
+            QCOMPARE (choices.currentText (), candidate->description ());
+          }
+        if (direction == AudioDirection::Input) d.audio_input_device_ = restored;
+        else d.audio_output_device_ = restored;
+        d.write_settings ();
+        auto const key = direction == AudioDirection::Input
+          ? "Configuration/SoundInName" : "Configuration/SoundOutName";
+        QCOMPARE (settings_->value (key).toString (), name);
+      }
+    if (!checked) QSKIP ("Requires a PulseAudio device with distinct native ID and description.");
+#else
+    QSKIP ("This check exercises Qt 6 Linux PulseAudio device identities.");
+#endif
   }
 
   void baudRatePresetsRemainCanonicalAcrossTranslations ()
@@ -2769,8 +2908,13 @@ private slots:
     // Greeting reported vfo:0,1,14075000 while Split Operation is None.
     QCOMPARE (dialog ().cached_rig_state_.tx_frequency (), Radio::Frequency {0});
     QVERIFY (!dialog ().cached_rig_state_.split ());
-    auto const startupSplitMessages =
-      s.server.messages (TciSimServer::Direction::ClientToServer, "split_enable").size ();
+    auto const fromClient = TciSimServer::Direction::ClientToServer;
+    auto cursor = s.server.cursor ();
+    TciSimServer::Message startupSplit;
+    QVERIFY (s.server.wait_for ([&] {
+      return s.server.consume (&cursor, fromClient, "split_enable", &startupSplit);
+    }, 5000));
+    QCOMPARE (startupSplit.raw, QStringLiteral ("split_enable:false"));
 
     // Perform an RX QSY, then key and unkey.
     QVERIFY (configuration_->transceiver_frequency (
@@ -2781,18 +2925,975 @@ private slots:
     configuration_->transceiver_ptt (false);
     QVERIFY (s.server.wait_for ([&] { return !s.activity.rigPtt; }, 5000));
 
-    // Neither a split_enable after startup nor any split_enable=true nor any VFO B write.
-    auto const splitMessages =
-      s.server.messages (TciSimServer::Direction::ClientToServer, "split_enable");
-    QCOMPARE (splitMessages.size (), startupSplitMessages);
-    for (auto const& msg : splitMessages)
-      QVERIFY2 (!msg.raw.contains (QStringLiteral ("true")),
-                qPrintable (QStringLiteral ("Unexpected split enable: %1").arg (msg.raw)));
-    for (auto const& msg : s.server.messages (TciSimServer::Direction::ClientToServer, "vfo"))
+    QCOMPARE (s.server.count (fromClient, "split_enable"), 1);
+    for (auto const& msg : s.server.messages (fromClient, "vfo"))
       QVERIFY2 (!(msg.args.size () == 3 && msg.args.at (1) == "1"),
                 qPrintable (QStringLiteral ("Unexpected VFO B write: %1").arg (msg.raw)));
     QCOMPARE (s.appliedTx, Radio::Frequency {14075000});
     QVERIFY (s.failures.isEmpty ());
+  }
+
+  void networkLoginControlsFollowCapabilities ()
+  {
+    QVERIFY (ui ().network_credentials_group_box->isHidden ());
+    ui ().rig_combo_box->setCurrentText ("Network without login fixture");
+    QVERIFY (ui ().network_credentials_group_box->isHidden ());
+    selectNetworkLogin ();
+    QVERIFY (!ui ().network_credentials_group_box->isHidden ());
+    QCOMPARE (ui ().network_username_label->buddy (), ui ().network_username_line_edit);
+    QCOMPARE (ui ().network_password_label->buddy (), ui ().network_password_line_edit);
+    QCOMPARE (ui ().network_password_line_edit->echoMode (), QLineEdit::Password);
+    QVERIFY (!ui ().network_username_line_edit->accessibleName ().isEmpty ());
+    QVERIFY (!ui ().network_password_line_edit->accessibleName ().isEmpty ());
+    QVERIFY (ui ().remember_network_password_check_box->toolTip ().contains ("unencrypted"));
+    QVERIFY (!ui ().remember_network_password_check_box->isChecked ());
+  }
+
+  void networkLoginGatherAndSameDestinationRebuild ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("test-user");
+    ui ().network_password_line_edit->setText ("test-password");
+    for (int i = 0; i != 3; ++i) dialog ().set_rig_invariants ();
+    auto const selected = dialog ().gather_rig_data ();
+    QCOMPARE (selected.network_username, QString {"test-user"});
+    QCOMPARE (selected.network_password, QString {"test-password"});
+    auto changed = selected;
+    changed.network_username = "other-user";
+    QVERIFY (changed != selected);
+    changed = selected;
+    changed.network_password = "other-password";
+    QVERIFY (changed != selected);
+  }
+
+  void networkPasswordIsSessionOnlyByDefault ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("test-user");
+    ui ().network_password_line_edit->setText ("test-password");
+    acceptWithoutOpeningRig ();
+    QCOMPARE (dialog ().rig_params_.network_password, QString {"test-password"});
+    QCOMPARE (settings_->value ("Configuration/CATNetworkUsername").toString (), QString {"test-user"});
+    QVERIFY (!settings_->contains ("Configuration/CATNetworkPassword"));
+    QVERIFY (!settings_->value ("Configuration/CATNetworkRememberPassword").toBool ());
+    dialog ().initialize_models ();
+    QCOMPARE (ui ().network_password_line_edit->text (), QString {"test-password"});
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QCOMPARE (ui ().network_username_line_edit->text (), QString {"test-user"});
+    QVERIFY (ui ().network_password_line_edit->text ().isEmpty ());
+  }
+
+  void networkPasswordRememberAndForget ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("test-user");
+    ui ().network_password_line_edit->setText ("test-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    acceptWithoutOpeningRig ();
+    QCOMPARE (settings_->value ("Configuration/CATNetworkPassword").toString (), QString {"test-password"});
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QCOMPARE (ui ().network_password_line_edit->text (), QString {"test-password"});
+    QVERIFY (ui ().remember_network_password_check_box->isChecked ());
+    ui ().remember_network_password_check_box->setChecked (false);
+    acceptWithoutOpeningRig ();
+    QVERIFY (!settings_->contains ("Configuration/CATNetworkPassword"));
+    QCOMPARE (dialog ().rig_params_.network_password, QString {"test-password"});
+    dialog ().read_settings ();
+    QVERIFY (dialog ().rig_params_.network_password.isEmpty ());
+  }
+
+  void networkLoginCancelRestoresAcceptedPair ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("accepted-user");
+    ui ().network_password_line_edit->setText ("accepted-password");
+    acceptWithoutOpeningRig ();
+    ui ().network_username_line_edit->setText ("edited-user");
+    ui ().network_password_line_edit->setText ("edited-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    dialog ().reject ();
+    QCOMPARE (ui ().network_username_line_edit->text (), QString {"accepted-user"});
+    QCOMPARE (ui ().network_password_line_edit->text (), QString {"accepted-password"});
+    QVERIFY (!ui ().remember_network_password_check_box->isChecked ());
+    QVERIFY (!settings_->contains ("Configuration/CATNetworkPassword"));
+  }
+
+  void networkLoginDestinationChange_data ()
+  {
+    QTest::addColumn<bool> ("change_rig");
+    QTest::newRow ("endpoint") << false;
+    QTest::newRow ("rig") << true;
+  }
+
+  void networkLoginDestinationChange ()
+  {
+    QFETCH (bool, change_rig);
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("accepted-user");
+    ui ().network_password_line_edit->setText ("accepted-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    acceptWithoutOpeningRig ();
+    if (change_rig)
+      ui ().rig_combo_box->setCurrentText (other_login_rig_);
+    else
+      ui ().CAT_port_combo_box->setEditText ("localhost:50002");
+    auto const changed = dialog ().gather_rig_data ();
+    QVERIFY (changed.network_username.isEmpty ());
+    QVERIFY (changed.network_password.isEmpty ());
+    QVERIFY (ui ().network_username_line_edit->text ().isEmpty ());
+    QVERIFY (ui ().network_password_line_edit->text ().isEmpty ());
+    QVERIFY (!ui ().remember_network_password_check_box->isChecked ());
+    if (change_rig)
+      ui ().rig_combo_box->setCurrentText (login_rig_);
+    else
+      ui ().CAT_port_combo_box->setEditText ("localhost:50001");
+    QCOMPARE (dialog ().gather_rig_data ().network_username, QString {"accepted-user"});
+    QCOMPARE (dialog ().gather_rig_data ().network_password, QString {"accepted-password"});
+    QVERIFY (ui ().remember_network_password_check_box->isChecked ());
+    ui ().rig_combo_box->setCurrentText (serial_rig_);
+    QVERIFY (ui ().network_credentials_group_box->isHidden ());
+    QVERIFY (dialog ().gather_rig_data ().network_password.isEmpty ());
+  }
+
+  void networkLoginDraftSurvivesUncommittedHostEdit ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("draft-user");
+    ui ().network_password_line_edit->setText ("draft-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    ui ().CAT_port_combo_box->setEditText ("localhost:5000");
+    dialog ().set_rig_invariants ();
+    QCOMPARE (ui ().network_username_line_edit->text (), QString {"draft-user"});
+    QCOMPARE (ui ().network_password_line_edit->text (), QString {"draft-password"});
+    QVERIFY (ui ().remember_network_password_check_box->isChecked ());
+    ui ().CAT_port_combo_box->setEditText ("localhost:50001");
+    QMetaObject::invokeMethod (ui ().CAT_port_combo_box->lineEdit (), "editingFinished");
+    QCOMPARE (dialog ().gather_rig_data ().network_username, QString {"draft-user"});
+    QCOMPARE (dialog ().gather_rig_data ().network_password, QString {"draft-password"});
+    QVERIFY (ui ().remember_network_password_check_box->isChecked ());
+  }
+
+  void networkLoginHostCommitClearsPreviousCredentials_data ()
+  {
+    QTest::addColumn<bool> ("select_item");
+    QTest::newRow ("edit-finished") << false;
+    QTest::newRow ("selected-item") << true;
+  }
+
+  void networkLoginHostCommitClearsPreviousCredentials ()
+  {
+    QFETCH (bool, select_item);
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("old-user");
+    ui ().network_password_line_edit->setText ("old-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    if (select_item)
+      {
+        ui ().CAT_port_combo_box->addItem ("localhost:50002");
+        ui ().CAT_port_combo_box->setCurrentIndex (ui ().CAT_port_combo_box->count () - 1);
+        QMetaObject::invokeMethod (ui ().CAT_port_combo_box, "activated",
+                                   Q_ARG (int, ui ().CAT_port_combo_box->currentIndex ()));
+      }
+    else
+      {
+        ui ().CAT_port_combo_box->setEditText ("localhost:50002");
+        QMetaObject::invokeMethod (ui ().CAT_port_combo_box->lineEdit (), "editingFinished");
+      }
+    QVERIFY (ui ().network_username_line_edit->text ().isEmpty ());
+    QVERIFY (ui ().network_password_line_edit->text ().isEmpty ());
+    QVERIFY (!ui ().remember_network_password_check_box->isChecked ());
+    ui ().network_username_line_edit->setText ("new-user");
+    ui ().network_password_line_edit->setText ("new-password");
+    auto const selected = dialog ().gather_rig_data ();
+    QCOMPARE (selected.network_port, QString {"localhost:50002"});
+    QCOMPARE (selected.network_username, QString {"new-user"});
+    QCOMPARE (selected.network_password, QString {"new-password"});
+  }
+
+  void networkLoginGatherCommitsHostWithoutFocusChange ()
+  {
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("old-user");
+    ui ().network_password_line_edit->setText ("old-password");
+    ui ().CAT_port_combo_box->setEditText ("localhost:50002");
+    auto const selected = dialog ().gather_rig_data ();
+    QCOMPARE (selected.network_port, QString {"localhost:50002"});
+    QVERIFY (selected.network_username.isEmpty ());
+    QVERIFY (selected.network_password.isEmpty ());
+    QVERIFY (ui ().network_password_line_edit->text ().isEmpty ());
+  }
+
+  void savedNetworkLoginDoesNotFollowChangedDestination_data ()
+  {
+    QTest::addColumn<QString> ("setting");
+    QTest::addColumn<QString> ("replacement");
+    QTest::newRow ("endpoint") << QString {"CATNetworkPort"} << QString {"localhost:50002"};
+    QTest::newRow ("rig") << QString {"Rig"} << other_login_rig_;
+  }
+
+  void savedNetworkLoginDoesNotFollowChangedDestination ()
+  {
+    QFETCH (QString, setting);
+    QFETCH (QString, replacement);
+    selectNetworkLogin ();
+    ui ().network_username_line_edit->setText ("test-user");
+    ui ().network_password_line_edit->setText ("test-password");
+    ui ().remember_network_password_check_box->setChecked (true);
+    acceptWithoutOpeningRig ();
+    settings_->setValue ("Configuration/" + setting, replacement);
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QVERIFY (dialog ().gather_rig_data ().network_username.isEmpty ());
+    QVERIFY (dialog ().gather_rig_data ().network_password.isEmpty ());
+    QVERIFY (!ui ().remember_network_password_check_box->isChecked ());
+  }
+
+  void independentHamlibAudioSelection_data ()
+  {
+    QTest::addColumn<bool> ("rx");
+    QTest::addColumn<bool> ("tx");
+    QTest::newRow ("local") << false << false;
+    QTest::newRow ("hamlib-rx") << true << false;
+    QTest::newRow ("hamlib-tx") << false << true;
+    QTest::newRow ("duplex") << true << true;
+  }
+
+  void independentHamlibAudioSelection ()
+  {
+    QFETCH (bool, rx);
+    QFETCH (bool, tx);
+    selectNetworkLogin ();
+    auto& d = dialog ();
+    d.rig_params_.rig_name = login_rig_;
+    bool const enabledRx = HAVE_HAMLIB_STREAM_API && rx;
+    bool const enabledTx = HAVE_HAMLIB_STREAM_API && tx;
+    auto const selectedInput = ui ().sound_input_combo_box->currentText ();
+    auto const selectedOutput = ui ().sound_output_combo_box->currentText ();
+    ui ().hamlib_audio_rx_check_box->setChecked (enabledRx);
+    ui ().hamlib_audio_tx_check_box->setChecked (enabledTx);
+    QCOMPARE (ui ().sound_output_combo_box->isEnabled (), !enabledTx);
+    QCOMPARE (ui ().sound_input_combo_box->currentText (), selectedInput);
+    QCOMPARE (ui ().sound_output_combo_box->currentText (), selectedOutput);
+    auto const selected = d.gather_rig_data ();
+    QCOMPARE (selected.hamlib_audio_rx, enabledRx);
+    QCOMPARE (selected.hamlib_audio_tx, enabledTx);
+    auto changed = selected;
+    changed.hamlib_audio_tx = !enabledTx;
+    QVERIFY (changed != selected);
+    changed = selected;
+    changed.hamlib_audio_rx = !enabledRx;
+    QVERIFY (changed != selected);
+
+    d.audio_output_channel_ = AudioDevice::Right;
+    d.write_settings ();
+    auto const input = settings_->value ("Configuration/SoundInName");
+    auto const output = settings_->value ("Configuration/SoundOutName");
+    auto const inputChannel = settings_->value ("Configuration/AudioInputChannel");
+    auto const outputChannel = settings_->value ("Configuration/AudioOutputChannel");
+    d.rig_params_.hamlib_audio_rx = rx;
+    d.rig_params_.hamlib_audio_tx = tx;
+    d.write_settings ();
+    d.rig_params_.hamlib_audio_rx = !rx;
+    d.rig_params_.hamlib_audio_tx = !tx;
+    d.read_settings ();
+    d.initialize_models ();
+    QCOMPARE (configuration_->hamlib_audio_rx (), enabledRx);
+    QCOMPARE (configuration_->hamlib_audio_tx (), enabledTx);
+    QCOMPARE (configuration_->audio_output_channel (), enabledTx ? AudioDevice::Mono : AudioDevice::Right);
+    QCOMPARE (ui ().hamlib_audio_rx_check_box->isChecked (), enabledRx);
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isChecked (), enabledTx);
+    QCOMPARE (ui ().hamlib_audio_rx_group_box->isHidden (), !bool (HAVE_HAMLIB_STREAM_API));
+    QCOMPARE (settings_->value ("Configuration/SoundInName"), input);
+    QCOMPARE (settings_->value ("Configuration/SoundOutName"), output);
+    QCOMPARE (settings_->value ("Configuration/AudioInputChannel"), inputChannel);
+    QCOMPARE (settings_->value ("Configuration/AudioOutputChannel"), outputChannel);
+  }
+
+  void hamlibAudioChoicesFollowSelectedModel_data ()
+  {
+    QTest::addColumn<QString> ("rig");
+    QTest::addColumn<bool> ("rx");
+    QTest::addColumn<bool> ("tx");
+    QTest::newRow ("non-hamlib") << QString {"Network without login fixture"} << false << false;
+    QTest::newRow ("serial") << QString {"Icom IC-9700"} << false << false;
+    QTest::newRow ("none") << QString {TransceiverFactory::basic_transceiver_name_} << false << false;
+    QTest::newRow ("receive-only") << QString {"Receive audio fixture"} << true << false;
+  }
+
+  void hamlibAudioChoicesFollowSelectedModel ()
+  {
+    QFETCH (QString, rig);
+    QFETCH (bool, rx);
+    QFETCH (bool, tx);
+    QVERIFY (ui ().rig_combo_box->findText (rig) >= 0);
+    selectNetworkLogin ();
+    ui ().hamlib_audio_rx_check_box->setChecked (true);
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    auto const input = ui ().sound_input_combo_box->currentText ();
+    auto const output = ui ().sound_output_combo_box->currentText ();
+    ui ().rig_combo_box->setCurrentText (rig);
+    bool const enabledRx = HAVE_HAMLIB_STREAM_API && rx;
+    bool const enabledTx = HAVE_HAMLIB_STREAM_API && tx;
+    QCOMPARE (ui ().hamlib_audio_rx_check_box->isEnabled (), enabledRx);
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isEnabled (), enabledTx);
+    QCOMPARE (ui ().hamlib_audio_rx_check_box->isChecked (), enabledRx);
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isChecked (), enabledTx);
+    QCOMPARE (dialog ().gather_rig_data ().hamlib_audio_rx, enabledRx);
+    QCOMPARE (dialog ().gather_rig_data ().hamlib_audio_tx, enabledTx);
+    QCOMPARE (ui ().sound_output_combo_box->isEnabled (), !enabledTx);
+    QCOMPARE (ui ().sound_input_combo_box->currentText (), input);
+    QCOMPARE (ui ().sound_output_combo_box->currentText (), output);
+    ui ().rig_combo_box->setCurrentText (login_rig_);
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isEnabled (), bool (HAVE_HAMLIB_STREAM_API));
+    QVERIFY (!ui ().hamlib_audio_tx_check_box->isChecked ());
+  }
+
+  void persistedHamlibSelectionIgnoresUnsupportedModel ()
+  {
+    settings_->setValue ("Configuration/Rig", "Network without login fixture");
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", true);
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QVERIFY (!configuration_->hamlib_audio_rx ());
+    QVERIFY (!configuration_->hamlib_audio_tx ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked ());
+    QVERIFY (!ui ().hamlib_audio_tx_check_box->isChecked ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isEnabled ());
+    QVERIFY (!ui ().hamlib_audio_tx_check_box->isEnabled ());
+  }
+
+  void registeredHamlibAudioAvailability ()
+  {
+    auto const& factory = dialog ().transceiver_factory_;
+    bool proxyFound {false};
+    for (auto it = factory.supported_transceivers ().cbegin ();
+         it != factory.supported_transceivers ().cend (); ++it)
+      {
+        if (it->model_number_ == RIG_MODEL_NETRIGCTL)
+          {
+            proxyFound = true;
+            QCOMPARE (factory.may_have_hamlib_audio_rx (it.key ()), bool (HAVE_HAMLIB_STREAM_API));
+            QCOMPARE (factory.may_have_hamlib_audio_tx (it.key ()), bool (HAVE_HAMLIB_STREAM_API));
+            ui ().rig_combo_box->setCurrentText (it.key ());
+            ui ().hamlib_audio_rx_check_box->setChecked (bool (HAVE_HAMLIB_STREAM_API));
+            ui ().hamlib_audio_tx_check_box->setChecked (bool (HAVE_HAMLIB_STREAM_API));
+            dialog ().set_rig_invariants ();
+            QCOMPARE (dialog ().gather_rig_data ().hamlib_audio_rx, bool (HAVE_HAMLIB_STREAM_API));
+            QCOMPARE (dialog ().gather_rig_data ().hamlib_audio_tx, bool (HAVE_HAMLIB_STREAM_API));
+          }
+#ifdef RIG_MODEL_IC9700NET
+        if (it->model_number_ == RIG_MODEL_IC9700NET)
+          {
+            QCOMPARE (factory.may_have_hamlib_audio_rx (it.key ()), bool (HAVE_HAMLIB_STREAM_API));
+            QCOMPARE (factory.may_have_hamlib_audio_tx (it.key ()), bool (HAVE_HAMLIB_STREAM_API));
+          }
+#endif
+      }
+    QVERIFY (proxyFound);
+  }
+
+  void closingRigClearsAudioSession ()
+  {
+    auto session = std::make_shared<HamlibStreamSession> ();
+    dialog ().hamlib_stream_session_ = session;
+    int cleared = 0;
+    connect (configuration_.get (), &Configuration::hamlib_stream_session_changed,
+             this, [&cleared] (std::shared_ptr<HamlibStreamSession> replacement) {
+        if (!replacement) ++cleared;
+      });
+    dialog ().close_rig ();
+    QVERIFY (!configuration_->hamlib_stream_session ());
+    QCOMPARE (cleared, 1);
+    dialog ().close_rig ();
+    QCOMPARE (cleared, 1);
+  }
+
+  void unprovenSessionKeepsManualFailurePath ()
+  {
+    auto& d = dialog ();
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+    d.handle_transceiver_failure ("initial open failed");
+    QCOMPARE (failures.count (), 1);
+    QCOMPARE (recoveries.count (), 0);
+    QVERIFY (!configuration_->recovery_active ());
+  }
+
+  void provenSessionRecoversUsingAcceptedParameters ()
+  {
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    auto const accepted = d.rig_params_;
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+    d.handle_transceiver_failure ("connection lost");
+    QVERIFY (configuration_->recovery_active ());
+    QCOMPARE (failures.count (), 0);
+    QCOMPARE (recoveries.count (), 1);
+    QCOMPARE (d.recovery_.attempts (), 0);
+    QVERIFY (!session->isValid ());
+    ui ().CAT_port_combo_box->setEditText ("/dev/unaccepted-edit");
+    QVERIFY (d.recovery_parameters_ == accepted);
+    auto const remaining = d.recovery_.remaining (d.recovery_now ());
+    QVERIFY (remaining > 0 && remaining <= 1000);
+    configuration_->stop_recovery ();
+    QVERIFY (!configuration_->recovery_active ());
+    QVERIFY (!d.recovery_.dispatch (d.recovery_now () + 1000000));
+  }
+
+  void cancelledSettingsEditsPreserveRecovery ()
+  {
+    auto& d = dialog ();
+    d.recovery_parameters_ = d.rig_params_;
+    d.recovery_.begin ();
+    d.recovery_.schedule (d.recovery_now ());
+    d.have_rig_ = true;
+    d.rig_changed_ = true;
+    configuration_->pause_recovery (true);
+    ui ().CAT_port_combo_box->setEditText ("/dev/cancelled-edit");
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+    d.reject ();
+    QVERIFY (configuration_->recovery_active ());
+    QVERIFY (d.recovery_.paused ());
+    QCOMPARE (starts.count (), 0);
+    QCOMPARE (ui ().CAT_port_combo_box->currentText (), d.rig_params_.serial_port);
+    configuration_->pause_recovery (false);
+    QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+  }
+
+  void testCatPreservesRecoveringSessionDuringTxInhibit ()
+  {
+    auto& d = dialog ();
+    selectNetworkLogin ();
+    ui ().PTT_DTR_radio_button->setChecked (true);
+    ui ().PTT_port_combo_box->setEditText ("/dev/test-ptt");
+    d.opened_rig_parameters_ = d.gather_rig_data ();
+    d.opened_rig_parameters_.hamlib_audio_tx = true;
+    d.rig_active_ = true;
+    d.recovery_cat_online_ = true;
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.recovery_.begin ();
+    d.recovery_tick ();
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Reconnected);
+    configuration_->pause_recovery (true);
+    d.tx_inhibit_active_ = true;
+    auto const generation = configuration_->frequency_generation ();
+
+    QString warning;
+    QTimer dismiss;
+    connect (&dismiss, &QTimer::timeout, &d, [&] {
+      if (auto message = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
+        {
+          warning = message->text ();
+          message->accept ();
+        }
+    });
+    dismiss.start (0);
+    ui ().test_CAT_push_button->click ();
+    QCOMPARE (warning, Configuration::impl::tr ("Cannot change radio settings while TX inhibit is active"));
+    QVERIFY (d.tx_inhibit_active_);
+    QVERIFY (d.recovery_.active ());
+    QVERIFY (session->isValid ());
+    QCOMPARE (configuration_->frequency_generation (), generation);
+  }
+
+  void unchangedSettingsAcceptancePreservesRecovery ()
+  {
+    auto& d = dialog ();
+    d.rig_params_ = d.gather_rig_data ();
+    d.recovery_parameters_ = d.rig_params_;
+    d.recovery_.begin ();
+    d.recovery_.schedule (d.recovery_now ());
+    configuration_->pause_recovery (true);
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+    d.accept ();
+    QCOMPARE (d.result (), static_cast<int> (QDialog::Accepted));
+    QVERIFY (configuration_->recovery_active ());
+    QVERIFY (d.recovery_.paused ());
+    QCOMPARE (starts.count (), 0);
+  }
+
+  void terminalFailureWaitsForSettingsReconciliation ()
+  {
+    auto& d = dialog ();
+    d.recovery_.begin ();
+    configuration_->pause_recovery (true);
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    d.recovery_terminal ("authentication rejected");
+    QCOMPARE (terminal.count (), 0);
+    QVERIFY (configuration_->recovery_active ());
+    QVERIFY (!configuration_->transceiver_online ());
+    configuration_->pause_recovery (false);
+    QCOMPARE (terminal.count (), 1);
+    QCOMPARE (terminal.front ().front ().toString (), QString {"authentication rejected"});
+    QVERIFY (!configuration_->recovery_active ());
+    configuration_->pause_recovery (false);
+    QCOMPARE (terminal.count (), 1);
+  }
+
+  void manualSettingsConnectionCannotEnrollBeforeReconciliation ()
+  {
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.recovery_cat_online_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_.hamlib_audio_tx = false;
+    d.recovery_tick ();
+    QVERIFY (!d.recovery_established_);
+    d.opened_rig_parameters_.hamlib_audio_tx = true;
+    d.recovery_qualification_suspended_ = true;
+    configuration_->pause_recovery (true);
+    d.recovery_tick ();
+    QVERIFY (!d.recovery_established_);
+    configuration_->pause_recovery (false);
+    d.recovery_tick ();
+    QVERIFY (d.recovery_established_);
+  }
+
+  void queuedFailureCannotAffectReplacementLifetime ()
+  {
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    QVERIFY (d.open_rig ());
+    auto const old = d.rig_instance_.data ();
+    QVERIFY (old);
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+    std::thread fault {[old] { Q_EMIT old->failure ("obsolete connection failed"); }};
+    fault.join ();
+    d.close_rig ();
+    QVERIFY (d.rig_teardown_pending_);
+    QTRY_VERIFY (!d.rig_teardown_pending_);
+    QCOMPARE (failures.count (), 0);
+    QVERIFY (!d.rig_active_);
+  }
+
+  void concurrentFaultsShareOneEpisodeAndOfflineCancels ()
+  {
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    QVERIFY (d.open_rig ());
+    auto const old = d.rig_instance_.data ();
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.recovery_established_ = true;
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+    std::thread faults {[old] {
+        Q_EMIT old->failure ("CAT connection lost");
+        Q_EMIT old->failure ("simultaneous stream fault");
+      }};
+    faults.join ();
+    QTRY_COMPARE (recoveries.count (), 1);
+    QTRY_VERIFY (!d.rig_teardown_pending_);
+    QCOMPARE (failures.count (), 0);
+    QCOMPARE (d.recovery_.attempts (), 0);
+    QVERIFY (configuration_->recovery_active ());
+    configuration_->transceiver_offline ();
+    QVERIFY (!configuration_->recovery_active ());
+    QVERIFY (!d.recovery_.dispatch (d.recovery_now () + 100000));
+  }
+
+  void backendFailuresRemainRetryable_data ()
+  {
+    QTest::addColumn<int> ("result");
+    QTest::addColumn<bool> ("active");
+    for (auto code : {RIG_ECONF, RIG_EINVAL, RIG_ENAVAIL, RIG_ENIMPL, RIG_EIO,
+                      RIG_EPROTO, RIG_ERJCTED})
+      for (bool active : {false, true})
+        QTest::newRow (qPrintable (QString {"%1-%2"}.arg (code).arg (active))) << -code << active;
+  }
+
+  void backendFailuresRemainRetryable ()
+  {
+    QFETCH (int, result);
+    QFETCH (bool, active);
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.recovery_established_ = !active;
+    if (active) d.recovery_.begin ();
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Backend,
+      "open", result, 0, 0, "backend refused");
+    QCOMPARE (terminal.count (), 0);
+    QVERIFY (d.recovery_.active ());
+    QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+    QVERIFY (!d.hamlib_stream_session_);
+  }
+
+  void watchdogRecoveryUsesFailureKindAndCurrentDemand_data ()
+  {
+    QTest::addColumn<int> ("state");
+    QTest::addColumn<bool> ("watchdog");
+    QTest::addColumn<QString> ("operation");
+    QTest::addColumn<bool> ("recovers");
+    for (auto const& operation : {QStringLiteral ("watchdog"), QStringLiteral ("receive progress")})
+      {
+        QTest::newRow (qPrintable (operation + " current")) << 0 << true << operation << true;
+        QTest::newRow (qPrintable (operation + " stale epoch")) << 1 << true << operation << false;
+        QTest::newRow (qPrintable (operation + " no demand")) << 2 << true << operation << false;
+        QTest::newRow (qPrintable (operation + " stale generation")) << 3 << true << operation << false;
+      }
+    QTest::newRow ("backend diagnostic contains watchdog")
+      << 2 << false << QStringLiteral ("watchdog") << true;
+  }
+
+  void watchdogRecoveryUsesFailureKindAndCurrentDemand ()
+  {
+    QFETCH (int, state);
+    QFETCH (bool, watchdog);
+    QFETCH (QString, operation);
+    QFETCH (bool, recovers);
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.rig_params_.hamlib_audio_rx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.recovery_established_ = true;
+    d.recovery_rx_requested_ = state != 2;
+    auto const generation = session->requestAudioRx (12000, 1, 100);
+    QVERIFY (generation);
+    session->audio_rx_failed_watchdog_epoch_ = session->audio_rx_watchdog_epoch_.load ();
+    if (state == 1)
+      {
+        session->setTransmitting (true);
+        session->setTransmitting (false);
+      }
+    QCOMPARE (session->watchdogFailureCurrent (), state != 1);
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    d.handle_recovery_failure (watchdog ? HamlibStreamSession::FailureKind::Watchdog
+                                       : HamlibStreamSession::FailureKind::Backend,
+      operation, -RIG_EIO, generation + (state == 3 ? 1 : 0), 0, "receive progress unavailable");
+    QCOMPARE (recoveries.count (), recovers ? 1 : 0);
+    QCOMPARE (terminal.count (), 0);
+    QCOMPARE (d.recovery_.active (), recovers);
+    QCOMPARE (session->isValid (), !recovers);
+    if (recovers)
+      {
+        QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+        QVERIFY (!d.hamlib_stream_session_);
+      }
+    else
+      QVERIFY (d.hamlib_stream_session_ == session);
+  }
+
+  void authenticationFailureStopsRecovery_data ()
+  {
+    QTest::addColumn<bool> ("active");
+    QTest::addColumn<bool> ("paused");
+    for (bool active : {false, true})
+      for (bool paused : {false, true})
+        QTest::newRow (qPrintable (QString {"active-%1-paused-%2"}.arg (active).arg (paused)))
+          << active << paused;
+  }
+
+  void authenticationFailureStopsRecovery ()
+  {
+    QFETCH (bool, active);
+    QFETCH (bool, paused);
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.recovery_established_ = !active;
+    if (active) d.recovery_.begin ();
+    configuration_->pause_recovery (paused);
+    auto const message = HamlibStreamSession::backendFailureMessage (-RIG_ESECURITY, "opening rig");
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    QSignalSpy ordinary {configuration_.get (), &Configuration::transceiver_failure};
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Authentication,
+      "open", -RIG_ESECURITY, 123, 0, message);
+    QCOMPARE (terminal.count (), 0);
+    QVERIFY (session->isValid ());
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Authentication,
+      "open", -RIG_ESECURITY, 0, 0, message);
+    QCOMPARE (terminal.count (), paused ? 0 : 1);
+    QVERIFY (!session->isValid ());
+    QVERIFY (!d.recovery_.active ());
+    QVERIFY (!d.recovery_.dispatch (d.recovery_now () + 1000000));
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Authentication,
+      "open", -RIG_ESECURITY, 0, 0, message);
+    configuration_->pause_recovery (false);
+    QCOMPARE (terminal.count (), 1);
+    QCOMPARE (terminal.front ().front ().toString (), message);
+    QVERIFY (!message.contains ("exhausted"));
+    QVERIFY (!configuration_->recovery_active ());
+    d.recovery_teardown_complete ();
+    d.recovery_tick ();
+    QCOMPARE (starts.count (), 0);
+    QCOMPARE (ordinary.count (), 0);
+    QCOMPARE (terminal.count (), 1);
+  }
+
+  void unprovenAuthenticationKeepsManualFailurePath ()
+  {
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    auto const message = HamlibStreamSession::backendFailureMessage (-RIG_ESECURITY, "opening rig");
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    QSignalSpy ordinary {configuration_.get (), &Configuration::transceiver_failure};
+    QSignalSpy recovery {configuration_.get (), &Configuration::recovery_started};
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Authentication,
+      "open", -RIG_ESECURITY, 0, 0, message);
+    d.handle_transceiver_failure (message);
+    QCOMPARE (ordinary.count (), 1);
+    QCOMPARE (ordinary.front ().front ().toString (), message);
+    QCOMPARE (terminal.count (), 0);
+    QCOMPARE (recovery.count (), 0);
+    QVERIFY (!configuration_->recovery_active ());
+  }
+
+  void localConfigurationStopsButLocalTxDoesNotReopen ()
+  {
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.recovery_established_ = true;
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::LocalTx,
+      "write", 0, 0, 0, "local backpressure");
+    QVERIFY (session->isValid ());
+    QVERIFY (!d.recovery_.active ());
+    QCOMPARE (terminal.count (), 0);
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::LocalConfiguration,
+      "read", -RIG_EINVAL, 0, 0, "incomplete PCM frame");
+    QCOMPARE (terminal.count (), 1);
+    QVERIFY (!d.recovery_.active ());
+    QVERIFY (!session->isValid ());
+  }
+
+  void readinessHidesStopWithoutResettingBudget ()
+  {
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.opened_rig_parameters_.hamlib_audio_rx = true;
+    d.recovery_rx_requested_ = true;
+    d.recovery_cat_online_ = true;
+    d.recovery_.begin ();
+    QVERIFY (d.recovery_.schedule (0));
+    QVERIFY (d.recovery_.dispatch (1000));
+    d.recovery_tick ();
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Recovering);
+    QVERIFY (!d.recovery_ready_);
+    configuration_->set_hamlib_receive_expected (false);
+    d.recovery_tick ();
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Reconnected);
+    QCOMPARE (d.recovery_.attempts (), 1);
+    QVERIFY (d.recovery_.active ());
+    configuration_->stop_recovery ();
+    QVERIFY (session->isValid ());
+    QVERIFY (d.recovery_.active ());
+    configuration_->pause_recovery (true);
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Reconnected);
+    configuration_->pause_recovery (false);
+    d.handle_recovery_failure (HamlibStreamSession::FailureKind::Backend,
+      "poll", -RIG_EIO, 0, 0, "flap");
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Recovering);
+    QCOMPARE (d.recovery_.attempts (), 1);
+    auto const delay = d.recovery_.remaining (d.recovery_now ());
+    QVERIFY (delay > 1000 && delay <= 2000);
+  }
+
+  void healthyCompletionClearsPresentation ()
+  {
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.opened_rig_parameters_.hamlib_audio_tx = true;
+    d.recovery_cat_online_ = true;
+    d.recovery_.begin ();
+    QVERIFY (!d.recovery_.healthy (true, d.recovery_now () - 10000));
+    d.recovery_tick ();
+    QVERIFY (!d.recovery_.active ());
+    QVERIFY (d.recovery_established_);
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Inactive);
+  }
+
+  void stoppedRecoveryWaitsForExplicitRetryAndTeardown ()
+  {
+    auto& d = dialog ();
+    d.rig_params_.hamlib_audio_tx = true;
+    d.recovery_.begin ();
+    d.recovery_.schedule (0);
+    d.recovery_.dispatch (1000);
+    d.rig_teardown_pending_ = true;
+    QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    configuration_->stop_recovery ();
+    QCOMPARE (terminal.count (), 0);
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Stopped);
+    QVERIFY (!configuration_->transceiver_online ());
+    QVERIFY (!d.open_rig ());
+    configuration_->set_hamlib_receive_expected (true);
+    configuration_->pause_recovery (true);
+    configuration_->pause_recovery (false);
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Stopped);
+    QVERIFY (!d.recovery_timer_.isActive ());
+    configuration_->retry_recovery ();
+    QVERIFY (d.recovery_.active ());
+    QCOMPARE (d.recovery_.attempts (), 0);
+    QCOMPARE (d.recovery_.remaining (d.recovery_now ()), qint64 {-1});
+    configuration_->retry_recovery ();
+    QCOMPARE (d.recovery_.attempts (), 0);
+    d.rig_teardown_pending_ = false;
+    d.recovery_teardown_complete ();
+    auto const delay = d.recovery_.remaining (d.recovery_now ());
+    QVERIFY (delay > 0 && delay <= 1000);
+    QVERIFY (d.recovery_timer_.isActive ());
+    QVERIFY (d.recovery_parameters_ == d.rig_params_);
+    configuration_->transceiver_offline ();
+    QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Inactive);
+  }
+
+  void unchangedSettingsPreserveStoppedRecovery ()
+  {
+    auto& d = dialog ();
+    d.rig_params_ = d.gather_rig_data ();
+    d.recovery_.begin ();
+    configuration_->stop_recovery ();
+    d.rig_changed_ = true;
+    d.have_rig_ = true;
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+    configuration_->pause_recovery (true);
+    ui ().CAT_port_combo_box->setEditText ("/dev/discarded");
+    d.reject ();
+    configuration_->pause_recovery (false);
+    QCOMPARE (starts.count (), 0);
+    QVERIFY (d.recovery_stopped_);
+    configuration_->pause_recovery (true);
+    d.accept ();
+    configuration_->pause_recovery (false);
+    QCOMPARE (starts.count (), 0);
+    QVERIFY (d.recovery_stopped_);
+  }
+
+  void timerOnlyRunsForManagedSessionsOrRecovery ()
+  {
+    auto& d = dialog ();
+    QVERIFY (!d.recovery_timer_.isActive ());
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.opened_rig_parameters_.hamlib_audio_rx = true;
+    d.update_recovery_timer ();
+    QVERIFY (d.recovery_timer_.isActive ());
+    QVERIFY (!d.recovery_established_);
+    configuration_->transceiver_offline ();
+    QVERIFY (!d.recovery_timer_.isActive ());
+  }
+
+  void staleNaudioSettingsDoNotChangeHamlibSelection_data ()
+  {
+    independentHamlibAudioSelection_data ();
+  }
+
+  void staleNaudioSettingsDoNotChangeHamlibSelection ()
+  {
+    QFETCH (bool, rx);
+    QFETCH (bool, tx);
+    settings_->setValue ("Configuration/Rig", login_rig_);
+    settings_->setValue ("Configuration/NetworkAudio", true);
+    settings_->setValue ("Configuration/NetworkAudioTx", true);
+    settings_->setValue ("Configuration/NetworkAudioServer", "localhost:4533");
+    settings_->setValue ("Configuration/HamlibAudioRx", rx);
+    settings_->setValue ("Configuration/HamlibAudioTx", tx);
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QCOMPARE (configuration_->hamlib_audio_rx (), bool (HAVE_HAMLIB_STREAM_API && rx));
+    QCOMPARE (configuration_->hamlib_audio_tx (), bool (HAVE_HAMLIB_STREAM_API && tx));
+    QCOMPARE (ui ().hamlib_audio_rx_check_box->isChecked (), configuration_->hamlib_audio_rx ());
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isChecked (), configuration_->hamlib_audio_tx ());
+    dialog ().write_settings ();
+    QVERIFY (settings_->value ("Configuration/NetworkAudio").toBool ());
+    QVERIFY (settings_->value ("Configuration/NetworkAudioTx").toBool ());
+    QCOMPARE (settings_->value ("Configuration/NetworkAudioServer").toString (), QString {"localhost:4533"});
+  }
+
+  void persistedTciAudioTakesPrecedence ()
+  {
+    settings_->setValue ("Configuration/Rig", "TCI Client");
+    settings_->setValue ("Configuration/TCIAudio", true);
+    settings_->setValue ("Configuration/NetworkAudio", true);
+    settings_->setValue ("Configuration/NetworkAudioServer", "localhost:4533");
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", true);
+    dialog ().read_settings ();
+    QVERIFY (!configuration_->hamlib_audio_rx ());
+    QVERIFY (!configuration_->hamlib_audio_tx ());
+  }
+
+  void hamlibAttenuationPersistence_data ()
+  {
+    QTest::addColumn<QString> ("key");
+    QTest::addColumn<int> ("saved");
+    QTest::addColumn<int> ("expected");
+    QTest::newRow ("first-use") << QString {} << 0 << 0;
+    QTest::newRow ("saved") << QString {"HamlibAudioRxAttenuation"} << 37 << 37;
+    QTest::newRow ("minimum") << QString {"HamlibAudioRxAttenuation"} << -5 << 0;
+    QTest::newRow ("maximum") << QString {"HamlibAudioRxAttenuation"} << 95 << 90;
+    QTest::newRow ("legacy") << QString {"HamlibAudioRxGain"} << 12 << 42;
+  }
+
+  void hamlibAttenuationPersistence ()
+  {
+    QFETCH (QString, key);
+    QFETCH (int, saved);
+    QFETCH (int, expected);
+    if (!key.isEmpty ()) settings_->setValue ("Configuration/" + key, saved);
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QCOMPARE (configuration_->hamlib_audio_rx_attenuation_db (), expected);
+    QCOMPARE (ui ().hamlib_audio_rx_attenuation_spin_box->value (), expected);
+    dialog ().write_settings ();
+    QCOMPARE (settings_->value ("Configuration/HamlibAudioRxAttenuation").toInt (), expected);
+    QVERIFY (!settings_->contains ("Configuration/HamlibAudioRxGain"));
+  }
+
+  void unavailableHamlibAudioFallsBackToLocalDevices ()
+  {
+#if HAVE_HAMLIB_STREAM_API
+    QSKIP ("The selected Hamlib provides streaming");
+#else
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", true);
+    dialog ().read_settings ();
+    dialog ().initialize_models ();
+    QVERIFY (ui ().hamlib_audio_rx_group_box->isHidden ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked ());
+    QVERIFY (!ui ().hamlib_audio_tx_check_box->isChecked ());
+    QVERIFY (!configuration_->hamlib_audio_rx ());
+    QVERIFY (!configuration_->hamlib_audio_tx ());
+    QVERIFY (!dialog ().gather_rig_data ().hamlib_audio_rx);
+    QVERIFY (!dialog ().gather_rig_data ().hamlib_audio_tx);
+#endif
+  }
+
+  void hamlibSelectionPreservesSavedLocalDevices ()
+  {
+    settings_->setValue ("Configuration/Rig", login_rig_);
+    settings_->setValue ("Configuration/SoundInName", "Saved local input");
+    settings_->setValue ("Configuration/SoundOutName", "Saved local output");
+    settings_->setValue ("Configuration/AudioInputChannel", "Right");
+    settings_->setValue ("Configuration/AudioOutputChannel", "Left");
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", true);
+    dialog ().read_settings ();
+    dialog ().write_settings ();
+    QCOMPARE (settings_->value ("Configuration/SoundInName").toString (), QString {"Saved local input"});
+    QCOMPARE (settings_->value ("Configuration/SoundOutName").toString (), QString {"Saved local output"});
+    QCOMPARE (settings_->value ("Configuration/AudioInputChannel").toString (), QString {"Right"});
+    QCOMPARE (settings_->value ("Configuration/AudioOutputChannel").toString (), QString {"Left"});
   }
 
   void proxyCatBecomesExplicitSerialSelection_data ()
@@ -3012,7 +4113,6 @@ private slots:
 
   void openingSettingsShowsLoadedHamlibVersion ()
   {
-    extern char * hamlib_version2;
     QString visible_version;
     QTimer::singleShot (0, &dialog (), [this, &visible_version] {
       visible_version = ui ().in_use->text ();
@@ -3099,6 +4199,8 @@ private slots:
 #ifdef Q_OS_WIN
   void recreatedSettingsKeepsHamlibRestartState ()
   {
+    if (!configuration_->hamlib_updates_supported ())
+      QSKIP ("Requires an updatable Hamlib 4 DLL");
     QTemporaryDir installation;
     QVERIFY (installation.isValid ());
     auto const module = GetModuleHandleW (L"libhamlib-4.dll");
@@ -3868,7 +4970,7 @@ private slots:
         QVERIFY (buttons);
         QVERIFY (recursive);
         auto const geometry_in = [] (QWidget * widget, QWidget * ancestor) {
-            return QRect {widget->mapTo (ancestor, {}), widget->size ()};
+            return QRect {widget->mapTo (ancestor, QPoint {}), widget->size ()};
           };
         nested.resize ({650, 680});
         nested.layout ()->activate ();

@@ -165,6 +165,8 @@ private Q_SLOTS:
   void sql_band_editor_preserves_string_keys ();
   void live_frequency_entry_requests_one_qsy_data ();
   void live_frequency_entry_requests_one_qsy ();
+  void live_frequency_validation_data ();
+  void live_frequency_validation ();
   void live_frequency_band_entry_requests_working_frequency ();
   void live_frequency_rejected_request_preserves_selection ();
   void live_frequency_unresolved_submission_data ();
@@ -482,6 +484,30 @@ void TestFrequencyEditors::live_frequency_entry_requests_one_qsy_data ()
     << QString {"799k"} << QString {} << entered_3cm_frequency;
   QTest::newRow ("completed-working-frequency")
     << QString {"14.074"} << QString {"14.074000"} << preferred_20m_frequency;
+}
+
+void TestFrequencyEditors::live_frequency_validation_data ()
+{
+  QTest::addColumn<QString> ("entry");
+  QTest::addColumn<int> ("state");
+  QTest::newRow ("empty") << QString {} << int (QValidator::Intermediate);
+  QTest::newRow ("frequency") << QString {"14.074"} << int (QValidator::Intermediate);
+  QTest::newRow ("fraction-in-progress") << QString {"14."} << int (QValidator::Intermediate);
+  QTest::newRow ("relative-khz") << QString {"799k"} << int (QValidator::Intermediate);
+  QTest::newRow ("band") << QString {"3cm"} << int (QValidator::Intermediate);
+  QTest::newRow ("unicode-digits") << QString::fromUtf8 ("١٤") << int (QValidator::Intermediate);
+  QTest::newRow ("unmatched-prefix") << QString {"x14.074"} << int (QValidator::Invalid);
+  QTest::newRow ("unmatched-suffix") << QString {"14.074x"} << int (QValidator::Invalid);
+}
+
+void TestFrequencyEditors::live_frequency_validation ()
+{
+  QFETCH (QString, entry);
+  QFETCH (int, state);
+  LiveFrequencyEditorFixture fixture;
+  int position = entry.size ();
+  QCOMPARE (int (fixture.validator->validate (entry, position)), state);
+  QVERIFY (fixture.requests.isEmpty ());
 }
 
 void TestFrequencyEditors::live_frequency_entry_requests_one_qsy ()

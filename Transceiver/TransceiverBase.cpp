@@ -556,10 +556,7 @@ void TransceiverBase::stop () noexcept
     {
       offline (message);
     }
-  else
-    {
-      Q_EMIT finished ();
-    }
+  Q_EMIT finished ();
 }
 
 void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::Path path, bool force)

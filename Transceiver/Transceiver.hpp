@@ -256,6 +256,7 @@ public:
     // add more members here
 
     friend QDebug operator << (QDebug, TransceiverState const&);
+    friend bool differs_except_meters (TransceiverState const&, TransceiverState const&);
     friend bool operator != (TransceiverState const&, TransceiverState const&);
     friend std::ostream& operator << (std::ostream&, Transceiver::TransceiverState const&);
   };

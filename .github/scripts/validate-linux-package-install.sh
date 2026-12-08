@@ -94,7 +94,8 @@ while IFS= read -r path; do
   } >> "$log_dir/installed-elf-metadata.txt"
   validate_linux_boost_dynamic "$path" "$dynamic"
   if [[ "$dynamic" == *"(NEEDED)"* ]]; then
-    resolved=$(ldd "$path")
+    # Older ldd resolves $ORIGIN relative to the public command symlink.
+    resolved=$(ldd "$(readlink -f -- "$path")")
     printf '%s\n%s\n' "$path" "$resolved"
     case "$resolved" in
       *"not found"*|*"/opt/wsjtx/"*|*"/work/"*|*"/packages/"*|*libboost_*)

@@ -3,6 +3,7 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 
@@ -126,6 +127,106 @@ esac
         result = self.run_archive_check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("requires macOS 12.0", result.stdout)
+
+    def workflow_step(self, name):
+        workflow = (SCRIPTS.parent / "workflows/build-macos.yml").read_text()
+        step = workflow.split("      - name: " + name + "\n", 1)[1]
+        script = step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0]
+        return textwrap.dedent(script)
+
+    def test_deployed_runtime_files_match_selected_qt(self):
+        script = self.workflow_step("Deploy macOS app dependencies").split("\nAPP=", 1)[1]
+        script = script.split("\n", 1)[1]
+        plugins = ["PlugIns/platforms/libqcocoa.dylib", "PlugIns/multimedia/libdarwinmediaplugin.dylib",
+                   "PlugIns/sqldrivers/libqsqlite.dylib", "PlugIns/tls/libqsecuretransportbackend.dylib"]
+        for major, required in (("5", [plugins[0], "Resources/qt.conf"]), ("6", plugins)):
+            app = self.stage / f"qt{major}.app"
+            paths = [app / "Contents" / entry for entry in required]
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            def verify():
+                return subprocess.run(["bash", "-ec", script], text=True, capture_output=True,
+                                      env=dict(self.env, QT_MAJOR=major, APP=str(app)))
+            self.assertEqual(verify().returncode, 0)
+            for path in paths:
+                with self.subTest(major=major, path=path):
+                    path.unlink()
+                    result = verify()
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(str(path), result.stdout)
+                    path.touch()
+
+    def test_external_qt_dependency_fails(self):
+        (self.stage / "wsjtx").touch()
+        for framework in ["/opt/homebrew/lib/QtCore.framework/QtCore",
+                          "/ci/qt-prefix/lib/QtMultimedia.framework/QtMultimedia"]:
+            with self.subTest(framework=framework):
+                self.tool("otool", f'''case "$3" in
+  -l) printf "cmd LC_BUILD_VERSION\\nminos 11.0\\n" ;;
+  -D) echo "$4:" ;;
+  -L) printf "%s:\\n {framework} (compatibility version 6.0.0)\\n" "$4" ;;
+esac''')
+                result = self.run_check()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(framework, result.stdout)
+
+    def test_selected_qt_major_controls_supported_build_tuple(self):
+        cases = [
+            ("5", "arm64", "macos-15", "11.0", 0),
+            ("5", "x86_64", "macos-15-intel", "10.13", 0),
+            ("6", "arm64", "macos-15", "14.4", 0),
+            ("6", "x86_64", "macos-15-intel", "14.4", 0),
+            ("6", "arm64", "macos-15", "11.0", 1),
+            ("6", "x86_64", "macos-15-intel", "10.13", 1),
+            ("7", "arm64", "macos-15", "14.4", 1),
+        ]
+        for major, arch, runner, target, expected in cases:
+            with self.subTest(major=major, arch=arch, target=target):
+                result = subprocess.run(
+                    ["bash", "-c", self.workflow_step("Verify macOS build tuple")],
+                    env=dict(self.env, QT_MAJOR=major, ARCH=arch, RUNNER=runner,
+                             DEPLOYMENT_TARGET=target), capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_distribution_and_validation_signing_modes_are_accepted(self):
+        for mode, expected in (("distribution", 0), ("validation", 0), ("unknown", 1)):
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    ["bash", "-c", self.workflow_step("Validate signing policy")],
+                    env=dict(self.env, SIGNING_MODE=mode),
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_missing_deployment_command_fails(self):
+        (self.stage / "wsjtx").write_bytes(b"executable")
+        self.tool("otool", 'echo "no load commands"')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Could not determine macOS deployment target", result.stdout)
+
+    def test_sonoma_target_checks_nested_plugins(self):
+        plugin = self.stage / "wsjtx.app/Contents/PlugIns/multimedia/backend.dylib"
+        plugin.parent.mkdir(parents=True)
+        plugin.write_bytes(b"plugin")
+        self.env["TEST_MINOS"] = "14.4"
+        result = self.run_check("verify-macos-artifacts.sh", "--target", "14.4")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.env["TEST_MINOS"] = "14.5"
+        result = self.run_check("verify-macos-artifacts.sh", "--target", "14.4")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(str(plugin), result.stdout)
+
+    def test_controlled_arm_fortran_accepts_sonoma_without_downloading(self):
+        self.tool("curl", 'echo "Fixture blocks downloads" >&2; exit 78')
+        result = subprocess.run(
+            ["bash", str(SCRIPTS / "install-r-macos-gfortran.sh"), "--arch", "arm64",
+             "--target", "14.4", "--work-dir", str(self.root / "work"),
+             "--prefix", str(self.root / "prefix")],
+            env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 78, result.stdout + result.stderr)
+        self.assertIn("Fixture blocks downloads", result.stderr)
+        self.assertNotIn("Unsupported", result.stderr)
 
 
 if __name__ == "__main__":

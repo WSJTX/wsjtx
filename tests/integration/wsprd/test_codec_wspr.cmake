@@ -4,7 +4,7 @@
 # directories and requires the same exit status, no stderr, and byte-identical
 # stdout, ALL_WSPR.TXT, wspr_spots.txt and hashtable.txt.
 #
-# -DCASE=sample|generated|hash|c2|cli -DWSJT_CODEC= -DJT9= -DWSPRD=
+# -DCASE=sample|generated|hash|c2|tagged|cli -DWSJT_CODEC= -DJT9= -DWSPRD=
 # -DAUDIO=<wspr_test_audio> -DSOURCE_DIR= -DWORK_DIR= [-DGOLDEN=ON: the sample case
 # also compares wsjt-codec's stdout at wsprd's defaults with
 # test/fixtures/wspr_150426_0918.expected.txt]
@@ -247,6 +247,24 @@ elseif (CASE STREQUAL "c2")
     # A .c2 file carries its own dial frequency, which -O and -f do not change.
     pair (c2_d${depth}_dial ${depth} 7.0386 "${c2}")
     expect (c2_d${depth}_dial 1 " 14.097")
+  endforeach ()
+
+elseif (CASE STREQUAL "tagged")
+  # A recording WSJT-X wrote names its dial frequency; with no -O or -f both
+  # report it, and -O 0 or -f 0 still asks for audio frequencies.
+  generate_t1 ()
+  execute_process (COMMAND "${AUDIO}" tag "${t1}" "Mode=WSPR; Freq=7.038600"
+    RESULT_VARIABLE status ERROR_VARIABLE stderr)
+  if (status)
+    message (FATAL_ERROR "wspr_test_audio tag failed: ${stderr}")
+  endif ()
+  foreach (depth 1 3)
+    pair (tagged_d${depth} ${depth} "" "${t1}")
+    expect (tagged_d${depth} 1 " 7.040")
+    pair (tagged_d${depth}_zero ${depth} 0 "${t1}")
+    expect (tagged_d${depth}_zero 1 " 0.001")
+    pair (tagged_d${depth}_dial ${depth} ${dial} "${t1}")
+    expect (tagged_d${depth}_dial 1 " 14.097")
   endforeach ()
 
 elseif (CASE STREQUAL "cli")

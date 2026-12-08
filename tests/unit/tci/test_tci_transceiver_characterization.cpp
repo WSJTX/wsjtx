@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <sstream>
 
@@ -564,7 +566,7 @@ namespace
       auto const scalar_count = quint64 (frames) * channels;
       bool accepted {false};
       auto const fail = [&] (QString const& stage) {
-        auto const * response = packets > previous ? TciStream::header (packet) : nullptr;
+        auto const response = packets > previous ? TciStream::read_header (packet) : std::nullopt;
         auto const framing = response
           ? QString {"type=%1 receiver=%2 rate=%3 format=%4 codec=%5 channels=%6 length=%7 bytes=%8"}
               .arg (response->type).arg (response->receiver).arg (response->sampleRate).arg (response->format)
@@ -606,7 +608,7 @@ namespace
       if (!harness_.server ().client_connected ())
         return fail (QStringLiteral ("connection lost while awaiting response"));
       if (packets != previous + 1) return fail (QStringLiteral ("unexpected response count"));
-      auto const * response = TciStream::header (packet);
+      auto const response = TciStream::read_header (packet);
       if (!response) return fail (QStringLiteral ("short response header"));
       if (response->type != TciStream::TxAudioStream || response->receiver != header->receiver
           || response->sampleRate != header->sampleRate || response->format != TciStream::Float32Format
@@ -621,13 +623,39 @@ namespace
 
     float sample (int frame, int channel = 0) const
     {
-      return TciStream::float_payload (packet)[frame * TciStream::header (packet)->channels + channel];
+      auto const header = TciStream::read_header (packet);
+      if (!header || header->channels < 1 || header->channels > 2
+          || !TciStream::has_complete_float_payload (packet, header->length)
+          || header->length % header->channels || frame < 0 || channel < 0
+          || quint32 (channel) >= header->channels
+          || quint32 (frame) >= header->length / header->channels)
+        {
+          QTest::qFail ("Invalid TCI audio sample range", __FILE__, __LINE__);
+          return std::numeric_limits<float>::quiet_NaN ();
+        }
+      auto const offset = TciStream::HeaderSize
+        + (quint64 (frame) * header->channels + quint32 (channel)) * sizeof (float);
+      return TciStream::read_float (packet.constData () + offset);
     }
 
     double rms (int first = 0, int count = -1) const
     {
-      auto const * header = TciStream::header (packet);
-      if (count < 0) count = int (header->length / header->channels) - first;
+      auto const header = TciStream::read_header (packet);
+      if (!header || header->channels < 1 || header->channels > 2
+          || !TciStream::has_complete_float_payload (packet, header->length)
+          || header->length % header->channels || first < 0
+          || quint32 (first) > header->length / header->channels)
+        {
+          QTest::qFail ("Invalid TCI audio RMS range", __FILE__, __LINE__);
+          return std::numeric_limits<double>::quiet_NaN ();
+        }
+      auto const remaining = int (header->length / header->channels) - first;
+      if (count < 0) count = remaining;
+      if (count <= 0 || count > remaining)
+        {
+          QTest::qFail ("Invalid TCI audio RMS sample count", __FILE__, __LINE__);
+          return std::numeric_limits<double>::quiet_NaN ();
+        }
       double energy {0};
       for (int i = first; i < first + count; ++i) energy += sample (i) * sample (i);
       return std::sqrt (energy / count);
@@ -727,6 +755,38 @@ private slots:
   void init ()
   {
     std::fill_n (itone, MAX_NUM_SYMBOLS, 0);
+  }
+
+  void delivers_offset_iq_payload_to_direct_receiver ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    TciStream::Header header {};
+    header.type = TciStream::IqStream;
+    header.receiver = 1;
+    header.length = 2;
+    float const expected[] {0.25f, -0.75f};
+    alignas (TciStream::Header) char storage[2 + sizeof (header) + sizeof (expected)];
+    auto * bytes = storage + 2;
+    std::memcpy (bytes, &header, sizeof (header));
+    std::memcpy (bytes + sizeof (header), expected, sizeof (expected));
+    auto const frame = QByteArray::fromRawData (bytes, sizeof (header) + sizeof (expected));
+
+    rig.onBinaryReceived (frame);
+    int calls = 0;
+    connect (&rig, &TCITransceiver::sendIqData, this,
+             [&] (int receiver, quint32 count, float * samples, bool first) {
+               ++calls;
+               QCOMPARE (receiver, 1);
+               QCOMPARE (count, 2u);
+               QVERIFY (!first);
+               QVERIFY (quintptr (samples) % alignof (float) == 0);
+               QCOMPARE (samples[0], expected[0]);
+               QCOMPARE (samples[1], expected[1]);
+             }, Qt::DirectConnection);
+    rig.onBinaryReceived (frame);
+    QCOMPARE (calls, 1);
   }
 
   void tune_starts_independently_of_period_data ()
@@ -2629,8 +2689,7 @@ private slots:
     waiting_rig.wait_exec (&nested);
     QVERIFY (wrapper);
     QCOMPARE (Transceiver::DeferredDeleteHold::held_count (), held_before + 1);
-    QCoreApplication::sendPostedEvents (wrapper.data (), QEvent::DeferredDelete);
-    QVERIFY (!wrapper);
+    QVERIFY (harness.server ().wait_for ([&wrapper] {return !wrapper;}, 5000));
   }
 
   void unconfirmed_tx_vfo_is_deferred_not_fatal ()
@@ -3541,37 +3600,37 @@ private slots:
     RigHarness harness;
     QVERIFY (harness.listen ());
     QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
-    bool established {false};
+    quint64 established {0};
     QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
                       [&established] (Result const& result)
-                      {established = established || result.outcome == Outcome::Established;});
+                      {if (result.outcome == Outcome::Established) established = result.request.id;});
     auto requested = state_from (harness);
     requested.tx_frequency (14076000);
     requested.split (true);
     requested.frequency_request ({1, 1, Path::Tx, 14076000});
     harness.set (requested, 101);
-    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established == 1;}, 3000),
               qPrintable (harness.diagnostics ()));
-    established = false;
-    harness.set_command_handler (
-      [&harness] (QString const& verb, QStringList const& args, int)
-      {
-        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14077000"})
-          return false;
-        harness.server ().send_text_later (QStringLiteral ("vfo:0,1,14077000;"), 150);
-        return true;
-      });
     requested.tx_frequency (14077000);
     requested.frequency_request ({1, 2, Path::Tx, 14077000});
     auto keyed = requested;
     keyed.ptt (true);
     auto const failure_cursor = harness.failure_count ();
     auto const operation_start = harness.server ().transcript ().size ();
-    // The request, the PTT-on, and a PTT-off before the request has finished.
+    harness.set_command_handler (
+      [&harness, keyed, requested] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14077000"})
+          return false;
+        QMetaObject::invokeMethod (&harness.rig (), [&harness, keyed, requested] {
+          harness.set_now (keyed, 103);
+          harness.set_now (requested, 104);
+          harness.server ().send_text (QStringLiteral ("vfo:0,1,14077000;"));
+        }, Qt::QueuedConnection);
+        return true;
+      });
     harness.set (requested, 102);
-    harness.set (keyed, 103);
-    harness.set (requested, 104);
-    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established == 2;}, 3000),
               qPrintable (harness.diagnostics ()));
     QCOMPARE (harness.failure_count (), failure_cursor);
     // The postponed PTT-on would run within 20 ms of the request finishing.
@@ -4771,14 +4830,6 @@ private slots:
     RigHarness harness;
     QVERIFY (harness.listen ());
     QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
-    harness.set_command_handler (
-      [&harness] (QString const& verb, QStringList const& args, int)
-      {
-        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "0", "14073000"})
-          return false;
-        harness.server ().send_text_later (QStringLiteral ("vfo:0,0,14073000;"), 150);
-        return true;
-      });
     auto requested = state_from (harness);
     requested.frequency (14073000);
     requested.frequency_request ({1, 1, Path::Rx, 14073000});
@@ -4796,9 +4847,19 @@ private slots:
                         if (result.request.id == 1 && result.outcome == Outcome::Established)
                           harness.set_now (audio, 153);
                       });
+    harness.set_command_handler (
+      [&harness, keyed] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "0", "14073000"})
+          return false;
+        QMetaObject::invokeMethod (&harness.rig (), [&harness, keyed] {
+          harness.set_now (keyed, 152);
+          harness.server ().send_text (QStringLiteral ("vfo:0,0,14073000;"));
+        }, Qt::QueuedConnection);
+        return true;
+      });
     auto const failure_cursor = harness.failure_count ();
     harness.set (requested, 151);
-    harness.set (keyed, 152);
     QVERIFY2 (harness.server ().wait_for (
       [&harness] {return harness.state ().ptt ();}, 5000), qPrintable (harness.diagnostics ()));
     QCOMPARE (harness.failure_count (), failure_cursor);

@@ -116,7 +116,8 @@ jobs:
       hamlib_branch: "4.7.2"
       arch: arm64
       runner: macos-15
-      deployment_target: "11.0"
+      deployment_target: "14.4"
+      qt_major: "6"
       signing_mode: ${{ needs.prepare.outputs.macos_sign_mode }}
 
   # A tag run sees no earlier tag's caches, so Intel's cold dependency build gets its own job and time limit.
@@ -132,7 +133,8 @@ jobs:
         with:
           arch: x86_64
           runner: macos-15-intel
-          deployment_target: "10.13"
+          deployment_target: "14.4"
+          qt_major: "6"
           hamlib_branch: "4.7.2"
 
   macos-intel:
@@ -146,7 +148,8 @@ jobs:
       hamlib_branch: "4.7.2"
       arch: x86_64
       runner: macos-15-intel
-      deployment_target: "10.13"
+      deployment_target: "14.4"
+      qt_major: "6"
       signing_mode: ${{ needs.prepare.outputs.macos_sign_mode }}
 
   linux:
@@ -160,6 +163,7 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       hamlib_branch: "4.7.2"
       arch: x86_64
+      qt_major: "6"
       image_source: public-release
       image_tag: ${{ needs.prepare.outputs.image_tag }}
       image_digest: ${{ needs.prepare.outputs.x86_64_digest }}
@@ -176,6 +180,7 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       hamlib_branch: "4.7.2"
       arch: aarch64
+      qt_major: "6"
       image_source: public-release
       image_tag: ${{ needs.prepare.outputs.image_tag }}
       image_digest: ${{ needs.prepare.outputs.aarch64_digest }}
@@ -196,7 +201,9 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       hamlib_branch: "4.7.2"
       arch: armhf
+      qt_major: "6"
       armhf_distro: ${{ matrix.armhf_distro }}
+      armhf_package_smoke_only: ${{ needs.prepare.outputs.version == '3.3.0-beta13' }}
       image_source: public-release
       image_tag: ${{ needs.prepare.outputs.image_tag }}
       image_digest: ${{ matrix.armhf_distro == 'trixie' && needs.prepare.outputs.armhf_trixie_digest || needs.prepare.outputs.armhf_digest }}
@@ -243,6 +250,13 @@ jobs:
           test -s "artifacts/wsjtx-$VERSION-src.tar.gz"
           python3 .github/scripts/release-policy.py validate-archive "$VERSION" \
             "artifacts/wsjtx-$VERSION-src.tar.gz" --commit "$GITHUB_SHA"
+      - name: Build Qt corresponding source archive
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 .github/scripts/package-qt6-release-source.py source \
+            --version "$VERSION" --output "artifacts/wsjtx-$VERSION-qt6-src.tar" \
+            --archives "$RUNNER_TEMP/qt6-archives" --download-missing
       - name: Verify GitHub automatic source archives
         env:
           VERSION: ${{ needs.prepare.outputs.version }}

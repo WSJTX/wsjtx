@@ -143,7 +143,7 @@ if (APPLE)
   # Keep Apple's framework include flags out of m65impl's Fortran sources.
   list (REMOVE_ITEM libm65_CSRCS stdout_shared_memory.cpp)
   add_library (m65_qt STATIC stdout_shared_memory.cpp)
-  target_link_libraries (m65_qt PRIVATE Qt5::Core)
+  target_link_libraries (m65_qt PRIVATE ${WSJT_QT_PACKAGE}::Core)
 endif ()
 
 #set (libm65_CXXSRCS
@@ -157,11 +157,7 @@ set_source_files_properties (sec_midn.f90 PROPERTIES COMPILE_FLAGS -fno-second-u
 # to reference; removing it would mean touching the C++ caller too, so we
 # suppress the warning instead.
 set_source_files_properties (run_m65.f90 PROPERTIES COMPILE_FLAGS "-Wno-unused-dummy-argument")
-if(Qt6_FOUND)
-  set_source_files_properties(m65a.f90 PROPERTIES COMPILE_FLAGS "-Wno-aliasing -fallow-argument-mismatch")
-else()  
-  set_source_files_properties(m65a.f90 PROPERTIES COMPILE_FLAGS "-Wno-aliasing")
-endif()
+set_source_files_properties (m65a.f90 PROPERTIES COMPILE_FLAGS "-Wno-aliasing")
 
 set (libm65_C_and_CXXSRCS
   ${libm65_CSRCS}
@@ -199,7 +195,7 @@ if (NOT TARGET wsjt_fortran_openmp)
   message (FATAL_ERROR "MAP65 requires Fortran OpenMP support")
 endif ()
 if (NOT APPLE)
-  target_link_libraries (m65impl PUBLIC Qt5::Core)
+  target_link_libraries (m65impl PUBLIC ${WSJT_QT_PACKAGE}::Core)
 endif ()
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries (m65impl PRIVATE rt)

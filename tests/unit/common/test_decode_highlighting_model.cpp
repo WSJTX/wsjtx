@@ -492,8 +492,13 @@ private Q_SLOTS:
 
   void preset_colors_round_trip_through_settings ()
   {
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     qRegisterMetaTypeStreamOperators<DecodeHighlightingModel::HighlightInfo> ("HighlightInfo");
     qRegisterMetaTypeStreamOperators<HighlightItems> ("HighlightItems");
+#else
+    qRegisterMetaType<DecodeHighlightingModel::HighlightInfo> ("HighlightInfo");
+    qRegisterMetaType<HighlightItems> ("HighlightItems");
+#endif
 
     DecodeHighlightingModel model;
     auto customized = model.items ();

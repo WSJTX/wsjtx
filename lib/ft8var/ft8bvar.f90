@@ -29,10 +29,10 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
        mycalllen1,msgroot,msgrootlen,   &
        idtone25,idtone25_valid,lapmyc,idtonemyc,mycall,hiscall,lhound,apsymsp, &
        ndxnsaptypes,apsymdxns1,apsymdxnsrrr,lenabledxcsearch,lwidedxcsearch,      &
-       apcqsym,apsymdxnsrr73,apsymdxns73,mybcall,hisbcall,lskiptx1,nft8cycles,    &
+       apcqsym,aptypebits,aptypebitsmy,aptypebitsdx,apsymdxnsrr73,apsymdxns73,mybcall,hisbcall,lskiptx1,nft8cycles,    &
        ctwkw,ctwkn,nincallthr,msgincall,xdtincall,maskincallthr,ctwk256,numcqsig, &
        numdeccq,evencq,oddcq,nummycsig,numdecmyc,evenmyc,oddmyc,idtone56,         &
-       idtone56_valid,                                                            &
+       idtone56_valid,idtonecqdx,idtonecqdx_valid,                                &
        idtonecqdxcns,evenqso,oddqso,nmycnsaptypes,apsymmyns1,apsymmyns2,          &
        apsymmynsrr73,apsymmyns73,apsymdxstd,apsymdxnsr73,apsymdxns732,ltxing,     &
        apsymmynsrrr,idtonedxcns73,idtonefox73,idtonespec  !ft8md added
@@ -865,6 +865,14 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
         endif
         if(ndxt.gt.3) ldxcsig=.true.
         if(lcqsignal .and. ldxcsig) lcqdxcsig=.true.
+        if(.not.idtone56_valid(1) .and. idtonecqdx_valid .and. lcqsignal) then
+           ncqt=0 ! not ndxt: the CQ signature is not a DX report signal
+           do k11=17,26
+              ip=maxloc(s8(:,k11))
+              if(ip(1).eq.idtonecqdx(k11-7)+1) ncqt=ncqt+1
+           enddo
+           if(ncqt.gt.3) lcqdxcsig=.true.
+        endif
      endif
 ! nonstd DXCall search in idle mode
      if(.not.lhiscallstd .and. len_trim(hiscall).gt.2) then ! nonstandard DXCall
@@ -1355,7 +1363,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
 !  111        CQ     ???                   (3 last i3 bits) type 4 message with nonstandard callsign
 
 ! nhaptypes(nQSOProgress, extra decoding pass)
-!  data nhaptypes(0,1:27)/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0,111,111,111/       ! Tx6 CQ, possible in idle mode if DXCall is empty
+!  data nhaptypes(0,1:27)/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,31,31,31,36,36,36,111,111,111/       ! Tx6 CQ, possible in idle mode if DXCall is empty
 !  data nhaptypes(1,1:27)/21,21,21,22,22,22,0,0,0,0,0,0,0,0,0,31,31,31,0,0,0,36,36,36,0,0,0/ ! Tx1 Grid idle mode or transmitting
 !  data nhaptypes(2,1:27)/0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0/             ! Tx2 none
 !  data nhaptypes(3,1:27)/21,21,21,22,22,22,23,23,23,24,24,24,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0/ ! Tx3 RRreport QSO in progress or QSO is finished
@@ -1451,6 +1459,11 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     if(iaptype.eq.36 .and. .not.lqsorr73) cycle ! DXCall searching, not RR73 signal
                     if(lqsocandave .and. isubp1.gt.8 .and. (iaptype.lt.3 .or. iaptype.gt.6)) cycle ! QSO signal
                   !  if(.not.lqsocandave .and. lmycsignal .and. isubp1.gt.5 .and. isubp1.lt.9 .and. iaptype.ne.2) cycle ! skip other AP if lmycsignal extra subpasses)
+                    if(iaptype.eq.31 .and. apcqsym(1).eq.99) cycle ! no valid CQ template
+                    if(iaptype.ge.2 .and. iaptype.le.6 .and. &
+                         apsym(1).eq.99) cycle ! no valid MyCall and DX call template
+                    if((iaptype.eq.35 .or. iaptype.eq.36) .and. &
+                         apsym(1).eq.99) cycle ! no valid MyCall and DX call template
                     
                     if(iaptype.eq.1) then
                        if(isubp2.eq.20) then
@@ -1529,8 +1542,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        apmask(1:29)=1
                        llrz(1:29)=apmag*apsym(1:29)
                        apmask(75:77)=1
-                       llrz(75:76)=apmag*(-1)
-                       llrz(77)=apmag*(+1)
+                       llrz(75:77)=apmag*aptypebitsmy ! type of MyCall's suffix: a /P caller is not matched by a plain MyCall
                     else if(iaptype.eq.3) then ! MyCall DxCall ???
                        if(isubp2.eq.5) then
                           llrz=llrc
@@ -1542,8 +1554,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        apmask(1:58)=1
                        llrz(1:58)=apmag*apsym
                        apmask(75:77)=1
-                       llrz(75:76)=apmag*(-1)
-                       llrz(77)=apmag*(+1)
+                       llrz(75:77)=apmag*aptypebits
                     else if(iaptype.gt.3 .and. iaptype.lt.7) then
                        if(isubp2.eq.8 .or. isubp2.eq.11 .or. isubp2.eq.14) then
                           llrz=llrc
@@ -1555,12 +1566,13 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        apmask(1:77)=1
                        llrz(1:58)=apmag*apsym ! mycall hiscall 73|RR73
                        if(iaptype.eq.5) then
-                          llrz(59:77)=apmag*m73
+                          llrz(59:74)=apmag*m73(1:16)
                        else if(iaptype.eq.6) then
-                          llrz(59:77)=apmag*mrr73
+                          llrz(59:74)=apmag*mrr73(1:16)
                        else if(iaptype.eq.4) then
-                          llrz(59:77)=apmag*mrrr
+                          llrz(59:74)=apmag*mrrr(1:16)
                        endif
+                       llrz(75:77)=apmag*aptypebits
                     else if(iaptype.eq.31) then ! CQ DxCall Grid(???)
                        if(isubp2.eq.23) then
                           llrz=llrc
@@ -1573,8 +1585,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                           apmask(1:58)=1
                           llrz(1:58)=apmag*apcqsym(1:58)
                           apmask(75:77)=1
-                          llrz(75:76)=apmag*(-1)
-                          llrz(77)=apmag*(+1)
+                          llrz(75:77)=apmag*apcqsym(75:77)
                        else
                           apmask(1:77)=1
                           llrz(1:77)=apmag*apcqsym
@@ -1589,7 +1600,8 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        endif
                        apmask(30:77)=1
                        llrz(30:58)=apmag*apsym(30:58)
-                       llrz(59:77)=apmag*m73
+                       llrz(59:74)=apmag*m73(1:16)
+                       llrz(75:77)=apmag*aptypebitsdx ! type of the DX call's suffix
                     else if(iaptype.eq.36) then ! ??? DxCall RR73 type 1 std DXCall
                        if(isubp2.eq.26) then
                           llrz=llrc
@@ -1600,7 +1612,8 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        endif
                        apmask(30:77)=1
                        llrz(30:58)=apmag*apsym(30:58)
-                       llrz(59:77)=apmag*mrr73
+                       llrz(59:74)=apmag*mrr73(1:16)
+                       llrz(75:77)=apmag*aptypebitsdx
                     endif
               
             !!  print*,'line 1533 iaptype,isubp1,isubp2 = ',iaptype,isubp1,isubp2
@@ -1611,7 +1624,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     iaptype2=iaptype
                     if(iaptype.eq.0) cycle
                     if(iaptype.eq.2 .and. lapcqonly) cycle ! skip weak CQ signals
-                    if(.not.stophint .and. iaptype.gt.30) cycle ! no DXCall searching at QSO, reduce Lag
+                    if(iaptype.eq.2 .and. apsym(1).eq.99) cycle ! no valid MyCall template
                     if((ft8_qso_hints_suppressed() .or. .not.lapmyc) .and. iaptype.gt.1 .and. iaptype.lt.15) cycle ! skip AP for mycall in 2..3 minutes after last TX
                     if(iaptype.eq.12 .and. .not.lqsorrr) cycle ! not RRR signal
                     if(iaptype.eq.13 .and. .not.lqso73) cycle ! not 73 signal
@@ -1622,6 +1635,9 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     if(iaptype.eq.31 .and. .not.lcqdxcnssig) cycle ! it is not CQ signal of non-standard DXCall
                     if(iaptype.eq.35 .and. .not.lqso73) cycle ! DXCall searching, not 73 signal
                     if(iaptype.eq.36 .and. .not.lqsorr73) cycle ! DXCall searching, not RR73 signal
+                    if(iaptype.eq.31 .and. apcqsym(1).eq.99) cycle ! no valid CQ template
+                    if(iaptype.eq.35 .and. apsymdxns73(1).eq.99) cycle ! no valid DX call template
+                    if(iaptype.eq.36 .and. apsymdxnsrr73(1).eq.99) cycle ! no valid DX call template
                     if(lqsocandave .and. isubp1.gt.8 .and. (iaptype.lt.11 .or. iaptype.gt.14)) cycle ! QSO signal
                     if(iaptype.gt.2 .and. iaptype.lt.15 .and. loutapwid) cycle
                     
@@ -1771,10 +1787,14 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     iaptype2=iaptype
                     if(iaptype.eq.0) cycle
                     if(iaptype.gt.1 .and. iaptype.lt.31) cycle
-                    if(.not.stophint .and. iaptype.gt.1) cycle ! on air, QSO is not possible
+                    if(iaptype.gt.30 .and. .not.lenabledxcsearch) cycle ! DX Call search disabled
+                    if(iaptype.gt.30 .and. .not.lwidedxcsearch .and. loutapwid) cycle ! only RX freq DX Call searching
                     if(iaptype.gt.30 .and. lapcqonly) cycle ! skip weak CQ signals with std call
                     if(iaptype.eq.31 .and. .not.lcqdxcnssig) cycle ! it is not CQ signal of non-standard DXCall
                     if(iaptype.gt.34 .and. .not.ldxcsig) cycle ! not DXCall signal
+                    if(iaptype.eq.31 .and. apcqsym(1).eq.99) cycle ! no valid CQ template
+                    if(iaptype.eq.35 .and. apsymdxns73(1).eq.99) cycle ! no valid DX call template
+                    if(iaptype.eq.36 .and. apsymdxnsrr73(1).eq.99) cycle ! no valid DX call template
 
                     if(iaptype.eq.1) then
                        if(isubp2.eq.20) then
@@ -1859,11 +1879,17 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     if(iaptype.eq.42 .and. .not.lqsorrr) cycle ! not RRR signal
                     if(iaptype.eq.43 .and. .not.lqso73) cycle ! not 73 signal
                     if(iaptype.eq.44 .and. .not.lqsorr73) cycle ! not RR73 signal
+                    if(iaptype.eq.41 .and. apsymmyns2(1).eq.99) cycle ! no valid template
+                    if(iaptype.eq.42 .and. apsymmynsrrr(1).eq.99) cycle
+                    if(iaptype.eq.43 .and. apsymmyns73(1).eq.99) cycle
+                    if(iaptype.eq.44 .and. apsymmynsrr73(1).eq.99) cycle
+                    if((iaptype.eq.35 .or. iaptype.eq.36) .and. apsymdxstd(1).eq.99) cycle ! no valid DX call template
                     if(iaptype.gt.39 .and. .not.lapmyc) cycle
                     if(lnomycall .and. iaptype.gt.39 .and. iaptype.lt.45) cycle ! skip QSO signals if mycall is empty
                     if(lnohiscall .and. iaptype.ne.1 .and. iaptype.ne.40) cycle ! skip DXCall masks if empty
-                    if(iaptype.gt.30 .and. iaptype.lt.40 .and. .not.stophint) cycle ! in QSO, reduce number of CPU cycles
+                    if(iaptype.gt.30 .and. iaptype.lt.40 .and. .not.lenabledxcsearch) cycle ! DX Call search disabled
                     if(iaptype.eq.31 .and. .not.lcqdxcsig) cycle ! not CQ signal from std DXCall
+                    if(iaptype.eq.31 .and. apcqsym(1).eq.99) cycle ! no valid CQ template
                     if(iaptype.gt.34 .and. iaptype.lt.37 .and. (.not.ldxcsig .or. lapcqonly)) cycle ! not DXCall signal, skip weak CQ signals
                     if(iaptype.gt.30 .and. iaptype.lt.40 .and. .not.lwidedxcsearch .and. loutapwid) cycle ! if wideband DX search disabled
 
@@ -1881,7 +1907,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        apmask(75:77)=1
                        llrz(75:76)=apmag*(-1)
                        llrz(77)=apmag*(+1)
-                    else if(iaptype.eq.31) then ! CQ DxCall Grid(???) //std DX call type1 with or without grid
+                    else if(iaptype.eq.31) then ! CQ DxCall Grid(???) //std DX call, with or without grid
                        if(isubp2.eq.23) then
                           llrz=llrc
                        else if(isubp2.eq.24) then
@@ -1893,8 +1919,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                           apmask(1:58)=1
                           llrz(1:58)=apmag*apcqsym(1:58)
                           apmask(75:77)=1
-                          llrz(75:76)=apmag*(-1)
-                          llrz(77)=apmag*(+1)
+                          llrz(75:77)=apmag*apcqsym(75:77)
                        else
                           apmask(1:77)=1
                           llrz(1:77)=apmag*apcqsym
@@ -1987,9 +2012,11 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                  iaptype2=iaptype
                  if(iaptype.eq.0) cycle
                  if(lnomycall .and. iaptype.gt.1 .and. iaptype.lt.31) cycle ! skip AP if mycall is missed in config
+                 if(lnomycall .and. iaptype.eq.36) cycle ! no MyCall: apsym is not built
                  if(lhiscallstd .and. iaptype.eq.31 .and. .not.lcqsignal) cycle ! not CQ signal, skip CQ DXCall DXgrid mask
+                 if(.not.lhiscallstd .and. iaptype.eq.31 .and. .not.lcqdxcnssig) cycle ! not a CQ signal of the nonstandard DX call
                  if(ft8_qso_hints_suppressed() .and. iaptype.gt.0 .and. iaptype.lt.25) cycle ! QSO message already decoded
-                 if(.not.stophint .and. (iaptype.eq.31 .or. iaptype.eq.36)) cycle ! CQ and RR73 decoding not needed if TX is on
+                 if((iaptype.eq.31 .or. iaptype.eq.36) .and. .not.lenabledxcsearch) cycle ! DX Call search disabled
                  if(nQSOProgress.eq.1) then
                     if(lfoxspecrpt) then
                        if(iaptype.eq.21) cycle ! it is not standard message report signal
@@ -2022,6 +2049,11 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                  if(iaptype.eq.31 .and. .not.lhiscallstd .and. lapcqonly) cycle ! skip weak CQ signals with std call
                  if(iaptype.eq.36 .and. lwidedxcsearch .and. lapcqonly) cycle ! skip weak CQ signals
                  if(iaptype.eq.111 .and. lapcqonly) cycle ! skip weak CQ signals with std call
+                 if(iaptype.eq.31 .and. apcqsym(1).eq.99) cycle ! no valid CQ template
+                 if((iaptype.eq.21 .or. iaptype.eq.23 .or. iaptype.eq.36) .and. &
+                      (apsym(1).eq.99 .or. apsym(30).eq.99)) cycle ! no valid MyCall and DX call template
+                 if((iaptype.eq.22 .or. iaptype.eq.24) .and. &
+                      apsymsp(1).eq.99) cycle ! no valid special message template
 
                  apmask=0
                  if(iaptype.eq.1) then ! CQ ??? ??? type 1 msg
@@ -2092,20 +2124,20 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     llrz(74)=apmag*(+1)
                     llrz(75:77)=apmag*(-1)
                  else if(iaptype.eq.31) then ! CQ  DxCall Grid(???)
-                    if(isubp2.eq.23) then
+                    if(isubp2.eq.20 .or. isubp2.eq.23) then
                        llrz=llrc
-                    else if(isubp2.eq.24) then
+                    else if(isubp2.eq.21 .or. isubp2.eq.24) then
                        llrz=llrb
-                    else if(isubp2.eq.25) then
+                    else if(isubp2.eq.22 .or. isubp2.eq.25) then
                        llrz=llra
                     endif
                     if(lhiscallstd) then
-                       if(lnohisgrid) then
+! A Fox with a /P or /R call sends its CQ without a grid
+                       if(lnohisgrid .or. index(hiscall,'/').gt.0) then
                           apmask(1:58)=1
                           llrz(1:58)=apmag*apcqsym(1:58)
                           apmask(75:77)=1
-                          llrz(75:76)=apmag*(-1)
-                          llrz(77)=apmag*(+1)
+                          llrz(75:77)=apmag*apcqsym(75:77)
                        else
                           apmask(1:77)=1
                           llrz(1:77)=apmag*apcqsym

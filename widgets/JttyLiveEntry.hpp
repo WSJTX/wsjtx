@@ -4,6 +4,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <limits>
 
 namespace Jtty
 {
@@ -30,11 +31,13 @@ namespace Jtty
   // Number of complete (space-terminated) words in uncommittedText -- a word still being typed (no trailing space yet) doesn't count. Exposed so callers can gate on how much has piled up, not just whether anything has.
   inline int completeWordCount (QString const& uncommittedText)
   {
-    if (uncommittedText.isEmpty ()) return 0;
+    if (uncommittedText.isEmpty ()
+        || uncommittedText.size () > std::numeric_limits<int>::max ()) return 0;
     bool const endsWithCompleteWord = uncommittedText.back () == QLatin1Char {' '};
     QStringList const words = uncommittedText.split (
       QLatin1Char {' '}, Qt::SkipEmptyParts);
-    return endsWithCompleteWord ? words.size () : words.size () - 1;
+    int const wordCount = static_cast<int> (words.size ());
+    return endsWithCompleteWord ? wordCount : wordCount - 1;
   }
 
   // Releases uncommittedText up to its trailing holdbackWords complete words (plus any partial word), since a compact atom there could still be extended by what's typed next; forceFlush releases all of it (newline/segment-limit boundary). Assumes single-space-normalized input, matching prepareTransmitText's convention.
@@ -42,8 +45,9 @@ namespace Jtty
       QString const& uncommittedText, bool forceFlush = false,
       int holdbackWords = maxCompactAtomWords)
   {
-    if (uncommittedText.isEmpty ()) return {};
-    if (forceFlush) return {uncommittedText, uncommittedText.size ()};
+    if (uncommittedText.isEmpty ()
+        || uncommittedText.size () > std::numeric_limits<int>::max ()) return {};
+    if (forceFlush) return {uncommittedText, static_cast<int> (uncommittedText.size ())};
 
     int const commitWordCount = completeWordCount (uncommittedText) - holdbackWords;
     if (commitWordCount <= 0) return {};

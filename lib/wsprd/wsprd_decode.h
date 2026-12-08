@@ -155,6 +155,8 @@ struct wsprd_run_args {
     char const *data_dir;       /* -a: side files; NULL means "." */
     char const *infile;         /* .wav or .c2, named ...YYMMDD_HHMM.<suffix> */
     double dialfreq_cmdline;    /* -f, MHz; a .c2 file carries its own */
+    int dialfreq_given;         /* 1: dialfreq_cmdline wins over a .wav file's
+                                   recorded frequency, as -f does */
     int writec2;                /* -c: 000000_0001.c2 in the working directory */
     int usehashtable;           /* 1; -H 0 */
     int wisdom;                 /* 1: import and export <data_dir>/wspr_wisdom.dat */

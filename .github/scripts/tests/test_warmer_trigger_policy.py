@@ -187,6 +187,8 @@ class WarmerTriggerPolicyTests(unittest.TestCase):
             ".github/scripts/build-qt-linux.sh",                    # Jammy image fingerprint
             ".github/scripts/macos-qt-cache-key.sh",                # step output is the Qt key
             ".github/scripts/build-qt-macos.sh",                    # hashed by the Qt key script
+            ".github/scripts/macos-qt6-cache-key.sh",                # Qt 6 release cache
+            ".github/scripts/qt6-security-patches.tsv",              # hashed by both Qt 6 SDK keys
             ".github/actions/warm-macos-deps/action.yml",           # holds dependency keys
             ".github/actions/build-windows-deps/action.yml",        # holds dependency keys
         ):
@@ -235,6 +237,12 @@ class WarmerTriggerPolicyTests(unittest.TestCase):
                 outputs = select_warmers(path)
                 self.assertTrue(outputs["image_set"] != "none" or any(outputs[t] == "true" for t in targets),
                                 f"{path} starts the warmer but selects nothing")
+
+    def test_source_manifest_refreshes_all_qt6_platforms(self):
+        outputs = select_warmers(".github/scripts/qt6-source-modules.tsv")
+        for target in ("windows", "macos_arm64", "macos_x86_64"):
+            self.assertEqual(outputs[target], "true")
+        self.assertEqual(outputs["image_set"], "normal")
 
     def test_github_glob_semantics(self):
         self.assertTrue(matches(".github/scripts/build-*-macos.sh", ".github/scripts/build-qt-macos.sh"))

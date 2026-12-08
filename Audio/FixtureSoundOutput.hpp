@@ -48,7 +48,7 @@ public:
   QString const& capturePath () const {return m_capturePath;}
 
 public Q_SLOTS:
-  void setFormat (QAudioDeviceInfo const&, unsigned, int = 0) override;
+  void setFormat (AudioDeviceInfo const&, unsigned, int = 0) override;
   void restart (QIODevice * source, TxEvidence::TxPlaybackContext,
                 qint64 periodOffsetMs = -1) override;
   void suspend () override;

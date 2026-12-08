@@ -1,9 +1,5 @@
 #include <fftw3.h>
-#ifdef QT5
 #include <QtWidgets>
-#else
-#include <QtGui>
-#endif
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
@@ -35,7 +31,9 @@ int main(int argc, char *argv[])
       dataDir = QDir::home ().absoluteFilePath (".qmap");
     }
 
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
   QApplication::setAttribute (Qt::AA_EnableHighDpiScaling);
+#endif
 
   QApplication a {argc, argv};
 
@@ -63,6 +61,9 @@ int main(int argc, char *argv[])
   // It comes from the settings file, and a change made in Setup takes effect at the next start.
   {
     QSettings settings {qmapSettingsFile (QApplication::applicationDirPath (), dataDir), QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    settings.setIniCodec ("UTF-8");
+#endif
     settings.beginGroup ("Common");
     int rate = settings.value ("IQRate", qmap_runtime::BASELINE_RATE).toInt ();
     if (!qmap_runtime::isSupportedRate (rate)) rate = qmap_runtime::BASELINE_RATE;

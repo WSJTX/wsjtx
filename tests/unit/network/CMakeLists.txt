@@ -1,9 +1,9 @@
 add_executable (test_linrad_packet test_linrad_packet.cpp)
-target_link_libraries (test_linrad_packet Qt5::Test Qt5::Network)
+target_link_libraries (test_linrad_packet ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_linrad_packet test_linrad_packet)
 
 add_executable (test_file_download test_file_download.cpp ${CMAKE_SOURCE_DIR}/Logger.cpp)
-target_link_libraries (test_file_download wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
+target_link_libraries (test_file_download wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 add_test (NAME test_file_download COMMAND test_file_download)
 
 add_executable (test_update_checker
@@ -11,7 +11,7 @@ add_executable (test_update_checker
   ${CMAKE_SOURCE_DIR}/Network/UpdateChecker.cpp
 )
 target_include_directories (test_update_checker PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-target_link_libraries (test_update_checker Qt5::Test Qt5::Network)
+target_link_libraries (test_update_checker ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_update_checker test_update_checker)
 set_tests_properties (test_update_checker PROPERTIES TIMEOUT 30)
 
@@ -19,21 +19,21 @@ add_executable (test_lotw_users
   test_lotw_users.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp
 )
-target_link_libraries (test_lotw_users wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
+target_link_libraries (test_lotw_users wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_lotw_users test_lotw_users)
 
 add_executable (test_fox_verifier_url
   test_fox_verifier_url.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp
 )
-target_link_libraries (test_fox_verifier_url wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
+target_link_libraries (test_fox_verifier_url wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_fox_verifier_url test_fox_verifier_url)
 
 add_executable (test_pskreporter_ipfix
   test_pskreporter_ipfix.cpp
   ${CMAKE_SOURCE_DIR}/Network/PSKReporterIPFIX.cpp
   )
-target_link_libraries (test_pskreporter_ipfix Qt5::Test)
+target_link_libraries (test_pskreporter_ipfix ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_pskreporter_ipfix test_pskreporter_ipfix)
 
 add_executable (test_pskreporter_transport
@@ -41,7 +41,7 @@ add_executable (test_pskreporter_transport
   ${CMAKE_SOURCE_DIR}/Network/PSKReporter.cpp
   ${CMAKE_SOURCE_DIR}/Network/PSKReporterIPFIX.cpp
   )
-target_link_libraries (test_pskreporter_transport wsjt_cxx Qt5::Test Qt5::Network)
+target_link_libraries (test_pskreporter_transport wsjt_cxx ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_pskreporter_transport test_pskreporter_transport)
 
 add_executable (test_heard_by
@@ -49,7 +49,7 @@ add_executable (test_heard_by
   ${CMAKE_SOURCE_DIR}/models/HeardByModel.cpp
   )
 target_include_directories (test_heard_by PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_heard_by Qt5::Test Qt5::Network)
+target_link_libraries (test_heard_by ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_heard_by test_heard_by)
 set_tests_properties (test_heard_by PROPERTIES TIMEOUT 30)
 
@@ -58,7 +58,7 @@ add_executable (test_heard_by_mqtt
   ${CMAKE_SOURCE_DIR}/Network/HeardByMqtt.cpp
   )
 target_include_directories (test_heard_by_mqtt PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_heard_by_mqtt Qt5::Test Qt5::Network)
+target_link_libraries (test_heard_by_mqtt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_heard_by_mqtt test_heard_by_mqtt)
 set_tests_properties (test_heard_by_mqtt PROPERTIES TIMEOUT 60)
 
@@ -67,7 +67,7 @@ add_executable (test_livecq_spots
   ${CMAKE_SOURCE_DIR}/Network/LiveCQSpots.cpp
   )
 target_include_directories (test_livecq_spots PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_livecq_spots Qt5::Test Qt5::Network)
+target_link_libraries (test_livecq_spots ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_livecq_spots test_livecq_spots)
 set_tests_properties (test_livecq_spots PROPERTIES TIMEOUT 30)
 
@@ -80,7 +80,7 @@ add_executable (test_heard_by_window
   ${CMAKE_SOURCE_DIR}/qt_helpers.cpp
   )
 target_include_directories (test_heard_by_window PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/widgets ${CMAKE_BINARY_DIR})
-target_link_libraries (test_heard_by_window Qt5::Test Qt5::Network Qt5::Widgets)
+target_link_libraries (test_heard_by_window ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_heard_by_window test_heard_by_window)
 set_tests_properties (test_heard_by_window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 
@@ -91,7 +91,7 @@ add_executable (test_livecqview_window
   ${CMAKE_SOURCE_DIR}/models/HeardByModel.cpp
   )
 target_include_directories (test_livecqview_window PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/widgets ${CMAKE_BINARY_DIR})
-target_link_libraries (test_livecqview_window wsjt_qt Qt5::Test Qt5::Network Qt5::Widgets)
+target_link_libraries (test_livecqview_window wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Widgets)
 add_test (NAME test_livecqview_window COMMAND test_livecqview_window)
 set_tests_properties (test_livecqview_window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
@@ -99,7 +99,7 @@ add_executable (test_map65_pskreporter_settings
   test_map65_pskreporter_settings.cpp
   ${CMAKE_SOURCE_DIR}/map65/pskreporter_settings.cpp
   )
-target_link_libraries (test_map65_pskreporter_settings Qt5::Test)
+target_link_libraries (test_map65_pskreporter_settings ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_map65_pskreporter_settings test_map65_pskreporter_settings)
 
 add_executable (test_map65_pskreporter_decode
@@ -108,7 +108,7 @@ add_executable (test_map65_pskreporter_decode
   ${CMAKE_SOURCE_DIR}/Network/DecodedTime.cpp
   ${CMAKE_SOURCE_DIR}/validators/LiveCQCallsign.cpp
 )
-target_link_libraries (test_map65_pskreporter_decode Qt5::Test)
+target_link_libraries (test_map65_pskreporter_decode ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_map65_pskreporter_decode test_map65_pskreporter_decode)
 
 add_executable (test_map65_livecq_decode
@@ -117,49 +117,49 @@ add_executable (test_map65_livecq_decode
   ${CMAKE_SOURCE_DIR}/Network/DecodedTime.cpp
   ${CMAKE_SOURCE_DIR}/validators/LiveCQCallsign.cpp
 )
-target_link_libraries (test_map65_livecq_decode Qt5::Test)
+target_link_libraries (test_map65_livecq_decode ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_map65_livecq_decode test_map65_livecq_decode)
 
 add_executable (test_wsprnet_upload
   test_wsprnet_upload.cpp
   ${CMAKE_SOURCE_DIR}/Network/wsprnet.cpp
   )
-target_link_libraries (test_wsprnet_upload Qt5::Test Qt5::Network)
+target_link_libraries (test_wsprnet_upload ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_wsprnet_upload test_wsprnet_upload)
 
 add_executable (test_livecq_upload
   test_livecq_upload.cpp
   ${CMAKE_SOURCE_DIR}/Network/LiveCQUpload.cpp
   )
-target_link_libraries (test_livecq_upload Qt5::Test Qt5::Network)
+target_link_libraries (test_livecq_upload ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_livecq_upload test_livecq_upload)
 
 add_executable (test_eqsl_upload test_eqsl_upload.cpp)
-target_link_libraries (test_eqsl_upload wsjt_qt Qt5::Test Qt5::Network)
+target_link_libraries (test_eqsl_upload wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_eqsl_upload test_eqsl_upload)
 
 add_executable (test_message_client_adif test_message_client_adif.cpp ${CMAKE_SOURCE_DIR}/Logger.cpp)
-target_link_libraries (test_message_client_adif wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
+target_link_libraries (test_message_client_adif wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_client_adif test_message_client_adif)
 
 add_executable (test_message_client_replay
   test_message_client_replay.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp
   )
-target_link_libraries (test_message_client_replay wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
+target_link_libraries (test_message_client_replay wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_client_replay test_message_client_replay)
 
 add_executable (test_message_client_inhibit_status
   test_message_client_inhibit_status.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp
   )
-target_link_libraries (test_message_client_inhibit_status wsjt_qt Boost::log_setup Qt5::Test Qt5::Network)
+target_link_libraries (test_message_client_inhibit_status wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_client_inhibit_status test_message_client_inhibit_status)
 
 add_executable (test_message_server
   test_message_server.cpp
   )
-target_link_libraries (test_message_server wsjtx_udp-static Qt5::Test Qt5::Network)
+target_link_libraries (test_message_server wsjtx_udp-static ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_server test_message_server)
 
 add_executable (test_cloudlog_connection_check
@@ -169,7 +169,7 @@ add_executable (test_cloudlog_connection_check
   )
 add_dependencies (test_cloudlog_connection_check revisiontag)
 target_include_directories (test_cloudlog_connection_check PRIVATE ${CMAKE_BINARY_DIR})
-target_link_libraries (test_cloudlog_connection_check Boost::log Qt5::Test Qt5::Network Qt5::Widgets)
+target_link_libraries (test_cloudlog_connection_check Boost::log ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_cloudlog_connection_check test_cloudlog_connection_check)
 
 add_executable (test_sample_downloader
@@ -177,7 +177,7 @@ add_executable (test_sample_downloader
   ${CMAKE_SOURCE_DIR}/SampleDownloader/RemoteFile.cpp
   )
 target_include_directories (test_sample_downloader PRIVATE ${CMAKE_BINARY_DIR})
-target_link_libraries (test_sample_downloader Qt5::Test Qt5::Network)
+target_link_libraries (test_sample_downloader ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_sample_downloader test_sample_downloader)
 
 if (WSJT_ENABLE_TSAN)

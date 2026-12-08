@@ -13,6 +13,8 @@ unset _armhf_config_dir
 ARMHF_CI_IMAGE_SCHEMA=2
 ARMHF_SYSROOT=/opt/wsjtx/armhf-sysroot
 ARMHF_RUNTIME_PREFIX=/opt/wsjtx/armhf-runtime
+ARMHF_QT6_PREFIX=/opt/wsjtx/qt6
+ARMHF_QT6_HOST_PREFIX=/opt/wsjtx/qt6-host
 ARMHF_QEMU_EXECUTABLE=/usr/local/bin/qemu-arm-static
 
 ARMHF_SYSROOT_PACKAGES=(

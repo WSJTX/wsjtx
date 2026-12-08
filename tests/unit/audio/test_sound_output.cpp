@@ -2,6 +2,7 @@
 #include <QBuffer>
 #include <QPointer>
 
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
 #include <boost/log/core.hpp>
 #include <boost/log/expressions.hpp>
 #include <boost/log/sinks/sync_frontend.hpp>
@@ -9,9 +10,11 @@
 #include <boost/make_shared.hpp>
 
 #include <sstream>
+#endif
 
 #include "Audio/soundout.h"
 
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
 namespace
 {
   class StartupLogCapture
@@ -35,11 +38,13 @@ namespace
     boost::shared_ptr<Sink> m_sink;
   };
 }
+#endif
 
 class TestSoundOutput : public QObject
 {
   Q_OBJECT
 
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
   QAudioDeviceInfo device (QString const& scenario)
   {
     auto const name = QStringLiteral ("WSJTX test ") + scenario;
@@ -52,17 +57,23 @@ class TestSoundOutput : public QObject
   {
     return {TxEvidence::TxSessionId {value}, TxEvidence::TxGeneration {value}};
   }
+#endif
 
 private Q_SLOTS:
   void initTestCase ()
   {
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
     QCoreApplication::addLibraryPath (QStringLiteral (SOUND_OUTPUT_TEST_PLUGIN_ROOT));
+#endif
     qRegisterMetaType<TxEvidence::TxPlaybackContext> ();
     qRegisterMetaType<TxEvidence::TxOutputError> ();
     qRegisterMetaType<TxEvidence::TxRawPlayoutSnapshot> ();
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
     QVERIFY2 (!device ("silent-open").isNull (), "The scripted audio plugin was not loaded");
+#endif
   }
 
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
   void failed_start_is_reported_before_cancellation_data ()
   {
     QTest::addColumn<QString> ("scenario");
@@ -420,20 +431,56 @@ private Q_SLOTS:
     QVERIFY (!last.available);
   }
 
+#endif
+
+  void stopped_output_does_not_keep_polling_health ()
+  {
+    SoundOutput output;
+    QAudioFormat format;
+    format.setSampleRate (48000);
+    format.setChannelCount (1);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    format.setSampleFormat (QAudioFormat::Int16);
+#else
+    format.setCodec ("audio/pcm");
+    format.setSampleSize (16);
+    format.setSampleType (QAudioFormat::SignedInt);
+#endif
+    QVERIFY (format.isValid ());
+    output.m_stream.reset (new AudioOutputBackend {AudioDeviceInfo {}, format});
+    output.m_healthTimer = new QTimer {output.m_stream.data ()};
+    output.m_healthTimer->start (1);
+    QVERIFY (output.m_healthTimer->isActive ());
+
+    output.handleStateChanged (QAudio::StoppedState, output.m_context,
+                               output.m_backendStartSequence);
+
+    QVERIFY (!output.m_healthTimer->isActive ());
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    auto const snapshot = output.makeRawTxPlayoutSnapshot ();
+    QCOMPARE (snapshot.available_bytes, qint64 {-1});
+    QCOMPARE (snapshot.buffered_bytes, qint64 {-1});
+#endif
+  }
+
   void failed_reconfiguration_retires_previous_stream ()
   {
     SoundOutput output;
     QAudioFormat format;
-    format.setCodec ("audio/pcm");
     format.setSampleRate (48000);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    format.setSampleFormat (QAudioFormat::Int16);
+#else
+    format.setCodec ("audio/pcm");
     format.setSampleSize (16);
     format.setSampleType (QAudioFormat::SignedInt);
-    format.setChannelCount (1);
     format.setByteOrder (QAudioFormat::LittleEndian);
+#endif
+    format.setChannelCount (1);
     QVERIFY (format.isValid ());
-    output.m_stream.reset (new QAudioOutput (QAudioDeviceInfo {}, format));
-    QPointer<QAudioOutput> previousStream {output.m_stream.data ()};
-    output.setFormat (QAudioDeviceInfo {}, 1);
+    output.m_stream.reset (new AudioOutputBackend (AudioDeviceInfo {}, format));
+    QPointer<AudioOutputBackend> previousStream {output.m_stream.data ()};
+    output.setFormat (AudioDeviceInfo {}, 1);
 
     QSignalSpy active {&output, &AudioOutputSink::audioOutputActive};
     QSignalSpy errors {&output, &AudioOutputSink::error};
@@ -488,7 +535,7 @@ private Q_SLOTS:
   void queued_snapshots_and_errors_retain_their_original_context ()
   {
     SoundOutput output;
-    output.setFormat (QAudioDeviceInfo {}, 1);
+    output.setFormat (AudioDeviceInfo {}, 1);
     QList<TxEvidence::TxRawPlayoutSnapshot> snapshots;
     QList<TxEvidence::TxOutputError> errors;
     QObject receiver;
@@ -526,7 +573,7 @@ private Q_SLOTS:
   void stale_backend_callbacks_cannot_activate_a_replacement ()
   {
     SoundOutput output;
-    output.setFormat (QAudioDeviceInfo {}, 1);
+    output.setFormat (AudioDeviceInfo {}, 1);
     TxEvidence::TxPlaybackContext const context {TxEvidence::TxSessionId {101}, TxEvidence::TxGeneration {201}};
     output.restart (nullptr, context);
     auto const oldSequence = output.m_backendStartSequence;
@@ -537,12 +584,16 @@ private Q_SLOTS:
     }, Qt::QueuedConnection));
     output.restart (nullptr, context);
     QAudioFormat format;
-    format.setCodec ("audio/pcm");
     format.setSampleRate (48000);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    format.setSampleFormat (QAudioFormat::Int16);
+#else
+    format.setCodec ("audio/pcm");
     format.setSampleSize (16);
     format.setSampleType (QAudioFormat::SignedInt);
+#endif
     format.setChannelCount (1);
-    output.m_stream.reset (new QAudioOutput (QAudioDeviceInfo {}, format));
+    output.m_stream.reset (new AudioOutputBackend (AudioDeviceInfo {}, format));
     snapshots.clear ();
 
     QCoreApplication::sendPostedEvents (&output, QEvent::MetaCall);

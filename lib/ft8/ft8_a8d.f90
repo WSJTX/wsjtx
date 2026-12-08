@@ -76,14 +76,14 @@ subroutine ft8_a8d(dd,mycall,dxcall,dxgrid,f1a,xdt,fbest,xsnr,plog,msgbest, &
   msgbest=''
   itone_best=0
   msgbits_best=0
-! Preserve the nonstandard-call hypotheses for standard /R and /P DX calls.
+! A standard /R or /P DX call adds a CQ without a grid and the <MyCall> forms.
   nrun=NMSGS
   ndx=len_trim(dxcall)
   call stdcall_suffix(dxcall,dstd)
   if(dstd .and. ndx.gt.3) then
      if(dxcall(ndx-1:ndx).eq.'/R' .or. dxcall(ndx-1:ndx).eq.'/P') then
-        nrun=207
         call stdcall_suffix(mycall,mstd)
+        nrun=211
         if(mstd) nrun=411
      endif
   endif
@@ -96,6 +96,8 @@ subroutine ft8_a8d(dd,mycall,dxcall,dxgrid,f1a,xdt,fbest,xsnr,plog,msgbest, &
      if(len_trim(msg).eq.0) cycle
 
      call genft8_for_state(codec,msg,i3,n3,msgsent,msgbits,itone)
+! Not a candidate: bad message, or a message that fell back to free text
+     if(i3.lt.0 .or. (i3.eq.0 .and. n3.eq.0) .or. msgsent(1:3).eq.'***') cycle
      call gen_ft8wave(itone,NN,32,bt,fsd,0.0,cwave,xjunk,1,NWAVE)
      nvalid=nvalid+1
      msg_list(nvalid)=msg

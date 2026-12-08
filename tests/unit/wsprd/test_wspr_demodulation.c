@@ -73,9 +73,10 @@ static void direct_metrics(const struct wspr_demodulation_input *input,
     struct wspr_noncoherent_tones tones;
     wspr_noncoherent_prepare_tones(input->real, input->imag, input->sample_count,
                                     frequency_hz, start_sample, drift_hz, &tones);
-    if (trial->kind == WSPR_DEMODULATION_FADING)
+    if (trial->kind == WSPR_DEMODULATION_FADING) {
+        refine_fading_phase(&tones, input->sync);
         wspr_fading_soft_metrics(&tones, input->sync, input->metric_scale, soft_metrics);
-    else
+    } else
         wspr_noncoherent_soft_metrics(&tones, input->sync, input->metric_scale,
                                        trial->block_symbols,
                                        trial->metric == WSPR_NORMALIZED_MAGNITUDE_DIFFERENCE,
@@ -135,8 +136,81 @@ static void test_workspace(int fail_allocations,
     free(imag);
 }
 
+
+static void test_frequency_consensus(void)
+{
+    const double radians_per_hz = 6.2831853071795864769 * 256.0 / 375.0;
+    const double offsets[] = {-0.12, -0.04, 0.0, 0.04, 0.12};
+    double real[162] = {0}, imag[162] = {0};
+    double correction = consensus_frequency(real, imag);
+    expect(isfinite(correction) && correction == 0.0,
+           "zero observations select zero frequency correction");
+    for (size_t trial = 0; trial < sizeof offsets / sizeof *offsets; ++trial) {
+        for (int i = 0; i < 162; ++i) {
+            int segment = i / 54;
+            double phase = 0.7 + 1.3 * segment + radians_per_hz * offsets[trial] * (i % 54);
+            real[i] = cos(phase);
+            imag[i] = sin(phase);
+        }
+        correction = consensus_frequency(real, imag);
+        expect(isfinite(correction) && fabs(correction - offsets[trial]) < 1e-6,
+               "agreeing segments retain the signed frequency offset across phase changes");
+    }
+    for (int sign = -1; sign <= 1; sign += 2) {
+        for (int i = 0; i < 162; ++i) {
+            int segment = i / 54;
+            double frequency = sign * (segment == 2 ? -0.12 : 0.12);
+            double phase = 0.7 + 1.3 * segment + radians_per_hz * frequency * (i % 54);
+            real[i] = cos(phase);
+            imag[i] = sin(phase);
+        }
+        correction = consensus_frequency(real, imag);
+        expect(isfinite(correction) && sign * correction > 0 && fabs(correction) < 0.06,
+               "contradictory segments shrink the dominant correction below half its offset");
+    }
+}
+
+static void test_phase_refinement(void)
+{
+    const double tau = 6.2831853071795864769, period = 256.0 / 375.0;
+    const double offsets[] = {-0.12, -0.04, 0.0, 0.04, 0.12};
+    float real[45000] = {0}, imag[45000] = {0};
+    unsigned char sync[162], soft[162];
+    struct wspr_noncoherent_tones tones;
+    for (size_t trial = 0; trial < sizeof offsets / sizeof *offsets; ++trial) {
+        double phase = 0.7;
+        for (int symbol = 0; symbol < 162; ++symbol) {
+            sync[symbol] = (symbol * 7 + symbol / 3) % 2;
+            int tone = sync[symbol] + 2 * ((symbol * 3 + symbol / 5) % 2);
+            double frequency = 2.6 + offsets[trial] + (tone - 1.5) / period;
+            for (int j = 0; j < 256; ++j) {
+                int sample = 375 + 256 * symbol + j;
+                real[sample] = cos(phase);
+                imag[sample] = sin(phase);
+                phase += tau * frequency / 375.0;
+            }
+        }
+        wspr_noncoherent_prepare_tones(real, imag, 45000, 2.6f, 375, 0.0f, &tones);
+        double before = atan2(tones.phase_imag[0][0], tones.phase_real[0][0]);
+        refine_fading_phase(&tones, sync);
+        double after = atan2(tones.phase_imag[0][0], tones.phase_real[0][0]);
+        double correction = remainder(after - before, tau) / (tau * period);
+        expect(isfinite(correction) && fabs(correction - offsets[trial]) < 1e-6,
+               "sample-level continuous-phase 4FSK receives the correct signed phase increment");
+    }
+    memset(&tones, 0, sizeof tones);
+    for (int i = 0; i < 162; ++i)
+        for (int tone = 0; tone < 4; ++tone) tones.phase_real[tone][i] = 1;
+    refine_fading_phase(&tones, sync);
+    wspr_fading_soft_metrics(&tones, sync, 50, soft);
+    for (int i = 0; i < 162; ++i)
+        expect(soft[i] == 128, "zero residual remains neutral after phase refinement");
+}
+
 int main(void)
 {
+    test_frequency_consensus();
+    test_phase_refinement();
     test_workspace(0, 4);
     test_workspace(0, 5);
     test_workspace(1, 4);

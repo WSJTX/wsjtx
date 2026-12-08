@@ -1,9 +1,12 @@
 #include "HamlibTransceiver.hpp"
+
+#include "HamlibStreamSession.hpp"
 #include "HamlibMode.hpp"
 
 #include <cstring>
 #include <cmath>
 #include <tuple>
+#include <utility>
 #include <QByteArray>
 #include <QString>
 #include <QStandardPaths>
@@ -13,6 +16,8 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QDebug>
+#include <QMetaObject>
+#include <QThread>
 #include <hamlib/rig.h>
 #ifndef HAMLIB_PTTPORT
 #include <hamlib/port.h>
@@ -30,6 +35,98 @@
 
 namespace
 {
+  int connection_port_type (rig_model_t model)
+  {
+    auto const type = rig_get_caps_int (model, RIG_CAPS_PORT_TYPE);
+#if defined (RIG_MODEL_IC7610NET) || defined (RIG_MODEL_IC9700NET) \
+  || defined (RIG_MODEL_IC705NET) || defined (RIG_MODEL_IC905NET) \
+  || defined (RIG_MODEL_IC7760NET) || defined (RIG_MODEL_IC7300MK2NET)
+    if (RIG_PORT_CUSTOM == type)
+      {
+        // These backends own their sockets but accept host[:port] through
+        // rig_pathname. Other custom transports need not be network services.
+        switch (model)
+          {
+#ifdef RIG_MODEL_IC7610NET
+          case RIG_MODEL_IC7610NET:
+#endif
+#ifdef RIG_MODEL_IC9700NET
+          case RIG_MODEL_IC9700NET:
+#endif
+#ifdef RIG_MODEL_IC705NET
+          case RIG_MODEL_IC705NET:
+#endif
+#ifdef RIG_MODEL_IC905NET
+          case RIG_MODEL_IC905NET:
+#endif
+#ifdef RIG_MODEL_IC7760NET
+          case RIG_MODEL_IC7760NET:
+#endif
+#ifdef RIG_MODEL_IC7300MK2NET
+          case RIG_MODEL_IC7300MK2NET:
+#endif
+            return RIG_PORT_NETWORK;
+          default: break;
+          }
+      }
+#endif
+    return type;
+  }
+
+  bool has_network_credentials (rig_model_t model)
+  {
+    auto const * caps = rig_get_caps (model);
+    if (connection_port_type (model) != RIG_PORT_NETWORK
+        || !caps || !caps->cfgparams) return false;
+    bool username {false};
+    bool password {false};
+    for (auto param = caps->cfgparams; param->name; ++param)
+      {
+        username |= std::strcmp (param->name, "net_username") == 0;
+        password |= std::strcmp (param->name, "net_password") == 0;
+      }
+    return username && password;
+  }
+
+  std::pair<bool, bool> audio_stream_availability (rig_model_t model)
+  {
+#if HAVE_HAMLIB_STREAM_API
+    auto const * caps = rig_get_caps (model);
+    if (model == RIG_MODEL_DUMMY || !caps || !caps->stream_open || !caps->stream_close)
+      return {false, false};
+    // Proxies discover their stream capabilities only after connecting.
+    if (!caps->stream_caps) return {true, true};
+    bool rx {false};
+    bool tx {false};
+    for (auto stream = caps->stream_caps; stream->formats; ++stream)
+      {
+        rx |= stream->type == RIG_STREAM_TYPE_AUDIO_RX;
+        tx |= stream->type == RIG_STREAM_TYPE_AUDIO_TX;
+      }
+    return {rx, tx};
+#else
+    Q_UNUSED (model);
+    return {false, false};
+#endif
+  }
+
+  std::shared_ptr<HamlibStreamSession> makeStreamSession ()
+  {
+    return {
+      new HamlibStreamSession,
+      [] (HamlibStreamSession * session) {
+        if (session->thread () == QThread::currentThread ())
+          {
+            delete session;
+          }
+        else
+          {
+            QMetaObject::invokeMethod (
+              session, "deleteLater", Qt::QueuedConnection);
+          }
+      }};
+  }
+
   int vfo_list (RIG * rig)
   {
     return HAMLIB_STATE (rig)->vfo_list;
@@ -100,7 +197,7 @@ namespace
       }
 
     auto port_type = TransceiverFactory::Capabilities::none;
-    switch(rig_get_caps_int (rig_model, RIG_CAPS_PORT_TYPE))
+    switch (connection_port_type (rig_model))
       {
       case RIG_PORT_SERIAL:
         port_type = TransceiverFactory::Capabilities::serial;
@@ -116,13 +213,17 @@ namespace
 
       default: break;
       }
+    auto const audio = audio_stream_availability (rig_model);
 	  auto ptt_type = rig_get_caps_int (rig_model, RIG_CAPS_PTT_TYPE);
     (*rigs)[key] = TransceiverFactory::Capabilities (rig_model
                                                      , port_type
                                                      , RIG_MODEL_DUMMY != rig_model
                                                      && (RIG_PTT_RIG == ptt_type
                                                          || RIG_PTT_RIG_MICDATA == ptt_type)
-                                                     , RIG_PTT_RIG_MICDATA == ptt_type);
+                                                     , RIG_PTT_RIG_MICDATA == ptt_type
+                                                     , false, false
+                                                     , has_network_credentials (rig_model)
+                                                     , audio.first, audio.second);
     (*rigs)[key].can_set_split_mode_ =
       rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_SPLIT_FREQ_MODE)
       || rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_SPLIT_MODE)
@@ -177,6 +278,7 @@ public:
     : logger_ {logger}
     , model_ {RIG_MODEL_DUMMY}
     , rig_ {rig_init (model_)}
+    , stream_session_ {makeStreamSession ()}
     , ptt_only_ {true}
     , back_ptt_port_ {false}
     , one_VFO_ {false}
@@ -198,7 +300,9 @@ public:
     :  logger_ {logger}
     , model_ {model_number}
     , rig_ {rig_init (model_)}
+    , stream_session_ {makeStreamSession ()}
     , ptt_only_ {false}
+    , managed_recovery_ {params.hamlib_audio_rx || params.hamlib_audio_tx}
     , back_ptt_port_ {TransceiverFactory::TX_audio_source_rear == params.audio_source}
     , one_VFO_ {false}
     , is_dummy_ {RIG_MODEL_DUMMY == model_}
@@ -231,8 +335,11 @@ public:
   unsigned model_;
   struct RIGDeleter {static void cleanup (RIG *);};
   QScopedPointer<RIG, RIGDeleter> rig_;
+  bool rig_open_ {false};
+  std::shared_ptr<HamlibStreamSession> stream_session_;
 
   bool ptt_only_;               // we can use a dummy device for PTT
+  bool managed_recovery_ {false};
   bool back_ptt_port_;
   bool one_VFO_;
   bool is_dummy_;
@@ -313,8 +420,15 @@ void HamlibTransceiver::impl::error_check (int ret_code, QString const& doing) c
 {
   if (RIG_OK != ret_code)
     {
-      CAT_ERROR ("error: " << rigerror (ret_code));
-      throw error {tr ("Hamlib error: %1 while %2").arg (rigerror (ret_code)).arg (doing)};
+      auto const message = HamlibStreamSession::backendFailureMessage (ret_code, doing);
+      if (managed_recovery_)
+        {
+          Q_EMIT stream_session_->recoveryFailure (
+            HamlibStreamSession::backendFailureKind (ret_code),
+            doing, ret_code, 0, 0, message);
+        }
+      CAT_ERROR ("error: " << message.toStdString ());
+      throw error {message};
     }
 }
 
@@ -425,7 +539,6 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
       m_->set_conf ("ptt_share", "1");
     }
 
-  // do this late to allow any configuration option to be overriden
   load_user_settings ();
 }
 
@@ -445,7 +558,7 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
       // printf("Hamlib open params: power_on=%d power_off=%d ptt_share=%d\n",(params.poll_interval & rig__power) == rig__power,(params.poll_interval & rig__power_off) == rig__power_off,(params.poll_interval & ptt__share) == ptt__share);
       if (params.poll_interval & do__pwr) { do_pwr_ = true; do_swr_ = true;}
 
-      switch (rig_get_caps_int (m_->model_, RIG_CAPS_PORT_TYPE))
+      switch (connection_port_type (m_->model_))
         {
         case RIG_PORT_SERIAL:
           if (!params.serial_port.isEmpty ())
@@ -543,14 +656,54 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
   // Make Icom CAT split commands less glitchy
   m_->set_conf ("no_xchg", "1");
 
-  // do this late to allow any configuration option to be overriden
   load_user_settings ();
+  if (has_network_credentials (m_->model_)
+      && (!params.network_username.isEmpty () || !params.network_password.isEmpty ()))
+    {
+      if (params.network_port.trimmed ().isEmpty ())
+        {
+          throw error {tr ("Set the network server in Settings > Radio before supplying network credentials.")};
+        }
+      // Login fields belong to the selected server, even when legacy settings name another server.
+      m_->set_conf ("rig_pathname", params.network_port.toLatin1 ().constData ());
+      m_->set_conf ("net_username", params.network_username.toUtf8 ().constData ());
+      m_->set_conf ("net_password", params.network_password.toUtf8 ().constData ());
+    }
+
+  if (m_->managed_recovery_) m_->set_conf ("net_auto_reconnect", "0");
+
+#if !HAVE_HAMLIB_STREAM_API
+  if (params.hamlib_audio_rx || params.hamlib_audio_tx)
+      throw error {tr ("Hamlib network audio is unavailable in this build")};
+#else
+    {
+      auto const token = rig_token_lookup (m_->rig_.data (), "net_tx_enable");
+      if (RIG_CONF_END != token)
+        {
+          m_->error_check (rig_set_conf (m_->rig_.data (), token, params.hamlib_audio_tx ? "1" : "0"),
+                           tr ("configuring Hamlib network TX audio"));
+          if (params.hamlib_audio_tx)
+            {
+              m_->set_conf ("net_tx_frame_ms", "20");
+              m_->set_conf ("net_tx_latency", "100");
+            }
+        }
+    }
+#endif
 
   // would be nice to get events but not supported on Windows and also not on a lot of rigs
   // rig_set_freq_callback (m_->rig_.data (), &frequency_change_callback, this);
 }
 
-HamlibTransceiver::~HamlibTransceiver () = default;
+HamlibTransceiver::~HamlibTransceiver ()
+{
+  m_->stream_session_->detach ();
+}
+
+std::shared_ptr<HamlibStreamSession> HamlibTransceiver::streamSession () const
+{
+  return m_->stream_session_;
+}
 
 void HamlibTransceiver::load_user_settings ()
 {
@@ -572,7 +725,6 @@ void HamlibTransceiver::load_user_settings ()
               throw error {tr ("Hamlib settings file error: %1 at character offset %2")
                              .arg (status.errorString ()).arg (status.offset)};
             }
-          qDebug () << "Hamlib settings JSON:" << settings_doc.toJson ();
           if (!settings_doc.isObject ())
             {
               throw error {tr ("Hamlib settings file error: top level must be a JSON object")};
@@ -602,6 +754,7 @@ void HamlibTransceiver::load_user_settings ()
 
 int HamlibTransceiver::do_start ()
 {
+  if (!m_->stream_session_->isValid ()) throw error {tr ("Rig connection was cancelled")};
   CAT_TRACE ("starting: " << rig_get_caps_cptr (m_->model_, RIG_CAPS_MFG_NAME_CPTR)
              << ": " << rig_get_caps_cptr (m_->model_, RIG_CAPS_MODEL_NAME_CPTR));
 
@@ -612,6 +765,9 @@ int HamlibTransceiver::do_start ()
     }
 
   m_->error_check (rig_open (m_->rig_.data ()), tr ("opening connection to rig"));
+  m_->rig_open_ = true;
+  if (!m_->stream_session_->isValid ()) throw error {tr ("Rig connection was cancelled")};
+  if (m_->managed_recovery_) do_ptt (false);
 
   // A rig receives wherever it transmits, so the transmit ranges are added.
   // Hamlib (4.7.2 in our builds) swaps the second caps lists in when the first
@@ -863,25 +1019,32 @@ int HamlibTransceiver::do_start ()
 
   do_poll ();
 
+  if (!m_->stream_session_->isValid ()) throw error {tr ("Rig connection was cancelled")};
+  m_->stream_session_->attach (m_->rig_.data ());
   CAT_TRACE ("finished start " << state () << " reversed=" << m_->vfo_roles_.reversed () << " resolution=" << resolution);
   return resolution;
 }
 
 void HamlibTransceiver::do_stop ()
 {
-  if (m_->is_dummy_ && !m_->ptt_only_)
+  m_->stream_session_->detach ();
+  if (m_->rig_open_ && m_->is_dummy_ && !m_->ptt_only_)
     {
-      rig_get_freq (m_->rig_.data (), RIG_VFO_CURR, &impl::dummy_frequency_);
-      impl::dummy_frequency_ = std::round (impl::dummy_frequency_);
+      freq_t frequency;
+      if (RIG_OK == rig_get_freq (m_->rig_.data (), RIG_VFO_CURR, &frequency))
+        impl::dummy_frequency_ = std::round (frequency);
       if (m_->mode_query_works_)
         {
+          rmode_t mode;
           pbwidth_t width;
-          rig_get_mode (m_->rig_.data (), RIG_VFO_CURR, &impl::dummy_mode_, &width);
+          if (RIG_OK == rig_get_mode (m_->rig_.data (), RIG_VFO_CURR, &mode, &width))
+            impl::dummy_mode_ = mode;
         }
     }
   if (m_->rig_)
     {
       rig_close (m_->rig_.data ());
+      m_->rig_open_ = false;
     }
 
   CAT_TRACE ("state: " << state () << " reversed=" << m_->vfo_roles_.reversed ());
@@ -902,6 +1065,7 @@ bool HamlibTransceiver::frequency_readback_expected (RigFrequency::Path path, Fr
 
 void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
 {
+  if (!m_->stream_session_->isValid ()) return;
   CAT_TRACE ("f: " << f << " mode: " << m << " reversed: " << m_->vfo_roles_.reversed ());
 
   // only change when receiving or simplex or direct VFO addressing
@@ -967,6 +1131,7 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
 
 void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore)
 {
+  if (tx && !m_->stream_session_->isValid ()) return;
   CAT_TRACE ("txf: " << tx << " reversed: " << m_->vfo_roles_.reversed ());
 
   if (WSJT_RIG_NONE_CAN_SPLIT || !m_->is_dummy_) // split is meaningless if you can't see it
@@ -1082,6 +1247,7 @@ void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore
 
 void HamlibTransceiver::do_mode (MODE mode)
 {
+  if (!m_->stream_session_->isValid ()) return;
   CAT_TRACE (mode);
 
   auto vfos = m_->get_vfos (state ().split (), state ().ptt () && state ().split ());
@@ -1283,6 +1449,9 @@ void HamlibTransceiver::do_poll ()
 void HamlibTransceiver::do_ptt (bool on)
 {
     CAT_TRACE ("PTT: " << on << " " << state () << " reversed=" << m_->vfo_roles_.reversed ());
+  if (on && !m_->stream_session_->isValid ())
+    throw error {tr ("Rig connection was cancelled")};
+  if (on) m_->stream_session_->setTransmitting (true);
   if (on)
     {
        if (ptt_port_configured (m_->rig_.data ()))
@@ -1305,12 +1474,14 @@ void HamlibTransceiver::do_ptt (bool on)
         }
     }
 
+  if (!on) m_->stream_session_->setTransmitting (false);
   update_PTT (on);
 }
 
 // pass in false if any post_action is needed for a rig -- don't know of any as of 2024-04-14
 void HamlibTransceiver::do_tune (bool on)
 {
+  if (on && !m_->stream_session_->isValid ()) return;
   CAT_TRACE ("Tune: " << on << " " << state ());
   if (on)
     {

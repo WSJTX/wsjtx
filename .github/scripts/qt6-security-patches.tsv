@@ -1,0 +1,2 @@
+# Public Qt 6.12.1 security backports. Apply rows in order.
+# Module, SHA-256, repository-relative patch path (tab-separated).

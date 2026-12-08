@@ -53,6 +53,8 @@ private slots:
   {
     QString payload {"Rig "};
     payload.append (QChar {0x00d8});
+    payload.append (QChar {0xd83d});
+    payload.append (QChar {0xdcfb});
 
     auto const parsed = HRDMessage::parse (HRDMessage::make (payload));
 

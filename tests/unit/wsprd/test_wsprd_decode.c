@@ -437,6 +437,7 @@ static int row_run_file(char const *wav, char const *dir)
         args.data_dir = sub;
         args.infile = wav;
         args.dialfreq_cmdline = 14.0956;
+        args.dialfreq_given = 1;
         args.wisdom = flags;
         args.timer = flags;
         args.plan_guard = counting_guard;
@@ -492,6 +493,7 @@ static int row_short_name(char const *wav, char const *dir)
     args.data_dir = ".";
     args.infile = "a.wav";
     args.dialfreq_cmdline = 14.0956;
+    args.dialfreq_given = 1;
     args.wisdom = 0;
     args.timer = 0;
     fflush(stdout);

@@ -26,6 +26,9 @@ WideGraph::WideGraph (QString const& settings_filename, QWidget * parent)
 
   //Restore user's settings
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   QRect geom;
   {
     SettingsGroup g {&settings, "MainWindow"}; // historical reasons
@@ -71,6 +74,9 @@ void WideGraph::saveSettings()
 {
   //Save user's settings
   QSettings settings {m_settings_filename, QSettings::IniFormat};
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   {
     SettingsGroup g {&settings, "MainWindow"}; // for historical reasons
     settings.setValue ("WideGraphGeom", geometry());

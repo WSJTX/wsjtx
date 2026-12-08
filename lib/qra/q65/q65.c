@@ -285,16 +285,54 @@ int q65_esnodb(const q65_codec_ds *pCodec, float *pEsNodB, const int *ydec, cons
 // corresponding to a given B90 must be scaled appropriately.
 // See below.
 
+static int q65_analytical_fading_taps(int fadingModel, float B90Ts, int maxHalfLen,
+									  float *gbuf)
+{
+	const float PI_F = 3.14159265f;
+	// B90 / HWHM for Lorentzian is 2 * tan(0.45 * pi) = 12.627503;
+	// B90 / sigma for Gaussian is 2 * Phi^-1(0.95) = 3.2897072.
+	const float LORENTZ_B90_PER_GAMMA = 12.627503f;
+	const float GAUSS_B90_PER_SIGMA = 3.2897072f;
+	const float SQRT2_F = 1.41421356f;
+	int hlen, k;
+
+	hlen = (int)ceilf(0.5f * B90Ts) + 1;
+	if (hlen < 2)
+		hlen = 2;
+	if (hlen > maxHalfLen)
+		hlen = maxHalfLen;
+
+	if (fadingModel == 0) {
+		float sigma = B90Ts / GAUSS_B90_PER_SIGMA;
+		float inv_scale = 1.0f / (SQRT2_F * sigma);
+		for (k = 0; k < hlen; k++) {
+			float off = (float)(hlen - 1 - k);
+			gbuf[k] = 0.5f * (erff((off + 0.5f) * inv_scale) -
+							  erff((off - 0.5f) * inv_scale));
+		}
+	} else {
+		float gamma = B90Ts / LORENTZ_B90_PER_GAMMA;
+		float inv_gamma = 1.0f / gamma;
+		for (k = 0; k < hlen; k++) {
+			float off = (float)(hlen - 1 - k);
+			gbuf[k] = (atanf((off + 0.5f) * inv_gamma) -
+					   atanf((off - 0.5f) * inv_gamma)) / PI_F;
+		}
+	}
+	return hlen;
+}
+
 int q65_intrinsics_fastfading(q65_codec_ds *pCodec, 
 								float *pIntrinsics,				// intrinsic symbol probabilities output
 								const float *pInputEnergies,	// received energies input
-								const int submode,				// submode idx (0=A ... 4=E)
+								const int submode,				// submode idx (0=A ... 5=F)
 								const float B90Ts,				// spread bandwidth (90% fractional energy)
 								const int fadingModel)			// 0=Gaussian 1=Lorentzian fade model
 {
 	int n, k, j;
 	int nM, nN, nBinsPerTone, nBinsPerSymbol, nBinsPerCodeword;
 	int hidx, hlen, hhsz, hlast;
+	float gbuf[Q65_FASTFADING_MAXWEIGTHS];
 	const float *hptr;
 	float fTemp, fNoiseVar, sumix, maxlogp;
 	float EsNoMetric,B90;
@@ -310,48 +348,62 @@ int q65_intrinsics_fastfading(q65_codec_ds *pCodec,
 	if (submode<0 || submode>5)
 		return Q65_DECODE_INVPARAMS;	// invalid submode
 
-	// As the symbol duration in q65 is different than in QRA64,
-	// the fading tables continue to be valid if the B90Ts parameter 
-	// is properly scaled to the QRA64 symbol interval
-	// Compute index to most appropriate weighting function coefficients
-	B90 = B90Ts/TS_QRA64;
-    hidx = (int)(logf(B90)/logf(1.09f) - 0.499f);
-
-	// Unlike in QRA64 we accept any B90, anyway limiting it to
-	// the extreme cases (0.9 to 210 Hz approx.)
-	if (hidx<0)
-		hidx = 0;
-	else
-	  if (hidx > 63)   //Changed by K1JT: previously max was 64.
-	    hidx=63;       //Changed by K1JT: previously max was 64.
-
-	// select the appropriate weighting fading coefficients array
-	if (fadingModel==0) {	 // gaussian fading model
-		// point to gaussian energy weighting taps
-		hlen = glen_tab_gauss[hidx];	 // hlen = (L+1)/2 (where L=(odd) number of taps of w fun)
-		hptr = gptr_tab_gauss[hidx];     // pointer to the first (L+1)/2 coefficients of w fun
-		}
-	else if (fadingModel==1) {
-		// point to lorentzian energy weighting taps
-		hlen = glen_tab_lorentz[hidx];	 // hlen = (L+1)/2 (where L=(odd) number of taps of w fun)
-		hptr = gptr_tab_lorentz[hidx];   // pointer to the first (L+1)/2 coefficients of w fun
-		}
-	else 
+	if (fadingModel!=0 && fadingModel!=1)
 		return Q65_DECODE_INVPARAMS;	 // invalid fading model
 
-	// compute (euristically) the optimal decoder metric accordingly the given spread amount
-	// We assume that the decoder 50% decoding threshold is:
-	// Es/No(dB) = Es/No(AWGN)(dB) + 8*log(B90)/log(240)(dB)
-	// that's to say, at the maximum Doppler spread bandwidth (240 Hz for QRA64) 
-	// there's a ~8 dB Es/No degradation over the AWGN case
-	fTemp = 8.0f*logf(B90)/logf(240.0f); // assumed Es/No degradation for the given fading bandwidth
-	EsNoMetric = pCodec->decoderEsNoMetric*powf(10.0f,fTemp/10.0f);
+	if (!(B90Ts > 0.0f))
+		return Q65_DECODE_INVPARAMS;
+
+	// As the symbol duration in q65 is different than in QRA64,
+	// the fading tables continue to be valid if the B90Ts parameter 
+	// is properly scaled to the QRA64 symbol interval.
+	// Beyond the precomputed QRA64 table ceiling (hidx > 63), compute exact
+	// analytical bin-integrated taps up to the guard-band limit rather than
+	// clamping the template shape to hidx = 63.
+	B90 = B90Ts/TS_QRA64;
+	hidx = (int)(logf(B90)/logf(1.09f) - 0.499f);
+
+	if (hidx<0)
+		hidx = 0;
+
+	if (hidx <= 63) {
+		if (fadingModel==0) {	 // gaussian fading model
+			hlen = glen_tab_gauss[hidx];
+			hptr = gptr_tab_gauss[hidx];
+		} else {				 // lorentzian fading model
+			hlen = glen_tab_lorentz[hidx];
+			hptr = gptr_tab_lorentz[hidx];
+		}
+	} else {
+		hlen = q65_analytical_fading_taps(fadingModel, B90Ts,
+										  Q65_FASTFADING_MAXWEIGTHS, gbuf);
+		hptr = gbuf;
+	}
+
+	// compute (heuristically) the optimal decoder metric according to the given spread amount.
+	// Keep B90Metric within [1.0, maxWindowB90] so:
+	//  - below the table floor (hidx == 0), EsNoMetric stays at the AWGN design floor, and
+	//  - when the requested spread exceeds the active guard-band window (hlen capped at
+	//    Q65_FASTFADING_MAXWEIGTHS), EsNoMetric does not keep inflating for uncaptured tails
+	//    and overheat soft log-likelihoods on weak signals.
+	{
+		float B90Metric = B90;
+		float maxWindowB90 = (2.0f * (Q65_FASTFADING_MAXWEIGTHS - 1)) / (float)TS_QRA64;
+		if (maxWindowB90 < 240.0f)
+			maxWindowB90 = 240.0f;
+		if (B90Metric < 1.0f)
+			B90Metric = 1.0f;
+		if (B90Metric > maxWindowB90)
+			B90Metric = maxWindowB90;
+		fTemp = 8.0f*logf(B90Metric)/logf(240.0f);
+		EsNoMetric = pCodec->decoderEsNoMetric*powf(10.0f,fTemp/10.0f);
+	}
 
 	nM = q65_get_alphabet_size(pCodec);
 	nN = q65_get_codeword_length(pCodec);
 	nBinsPerTone   = 1<<submode;
 
-	nBinsPerSymbol = nM*(2+nBinsPerTone);
+	nBinsPerSymbol = nM*nBinsPerTone + 2*Q65_GUARD_BINS;
 	nBinsPerCodeword = nN*nBinsPerSymbol;
 
 	// In the fast fading case , the intrinsic probabilities can be computed only
@@ -385,6 +437,8 @@ int q65_intrinsics_fastfading(q65_codec_ds *pCodec,
 	// The noise spectral density so computed includes also the signal power.
 	// Therefore we scale it accordingly to the Es/No assumed by the decoder
 	fNoiseVar = fNoiseVar/(1.0f+EsNoMetric/nBinsPerSymbol); 
+	if (!(fNoiseVar > 0.0f))
+		return Q65_DECODE_INVPARAMS;
 	// The value so computed is an overestimate of the true noise spectral density
 	// by the (unknown) factor (1+Es/No(true)/nBinsPerSymbol)/(1+EsNoMetric/nBinsPerSymbol)
 	// We will take this factor in account when computing the true Es/No ratio
@@ -406,7 +460,7 @@ int q65_intrinsics_fastfading(q65_codec_ds *pCodec,
 		}
 
 	// Compute now the instrinsics as indicated above
-	pCurSym = pInputEnergies + nM;	// point to the central bin of the the first symbol tone
+	pCurSym = pInputEnergies + Q65_GUARD_BINS;	// point to the central bin of the first symbol tone
 	pCurIx  = pIntrinsics;			// point to the first intrinsic
 
 	hhsz  = hlen-1;		// number of symmetric taps
@@ -465,7 +519,7 @@ int q65_esnodb_fastfading(
 	// Estimate the Es/No ratio of the decoded codeword
 
 	int n,j;
-	int nN, nM, nBinsPerSymbol, nBinsPerTone, nWeights, nTotWeights;
+	int nN, nBinsPerSymbol, nBinsPerTone, nWeights, nTotWeights;
 	const float *pCurSym, *pCurTone, *pCurBin;
 	float EsPlusWNo,u, minu, ffNoiseVar, ffEsNoMetric;
 
@@ -473,7 +527,6 @@ int q65_esnodb_fastfading(
 		return Q65_DECODE_INVPARAMS;
 
 	nN = q65_get_codeword_length(pCodec);
-	nM = q65_get_alphabet_size(pCodec);
 
 	nBinsPerTone   = pCodec->nBinsPerTone;
 	nBinsPerSymbol = pCodec->nBinsPerSymbol;
@@ -486,7 +539,7 @@ int q65_esnodb_fastfading(
 	// energies pertaining to the decoded symbols in the codeword
 
 	EsPlusWNo = 0.0f;
-	pCurSym = pInputEnergies + nM;	// point to first central bin of first symbol tone
+	pCurSym = pInputEnergies + Q65_GUARD_BINS;	// point to first central bin of first symbol tone
 	for (n=0;n<nN;n++) {					
 		pCurTone = pCurSym + ydec[n]*nBinsPerTone;	 // point to the central bin of the current decoded symbol
 		pCurBin  = pCurTone - nWeights+1;			 // point to first bin 
@@ -519,7 +572,12 @@ int q65_esnodb_fastfading(
 	if (u<minu)
 		u = minu;		// Limit the minimum Es/No to -5 dB approx.
 
-	u = (u-nTotWeights)/(1.0f -u/nBinsPerSymbol);  // linear scale Es/No
+	{
+		float denom = 1.0f - u/nBinsPerSymbol;
+		if (denom < 1.0e-4f)
+			denom = 1.0e-4f;
+		u = (u-nTotWeights)/denom;  // linear scale Es/No
+	}
 	*pEsNodB = 10.0f*log10f(u);
 
 	return 1;

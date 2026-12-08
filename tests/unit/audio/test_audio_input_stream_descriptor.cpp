@@ -1,6 +1,6 @@
 #include <QtTest>
 
-#include <QAudioDeviceInfo>
+#include "Audio/AudioDeviceInfo.hpp"
 #include <QAudioFormat>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -43,17 +43,38 @@ extern "C" void fil4_state_ (qint16 *, qint32 *, qint16 *, qint32 *, float *)
 
 namespace
 {
-  QAudioFormat pcmFormat (QAudioFormat::SampleType sampleType,
-                          int sampleSize, QAudioFormat::Endian byteOrder,
+  enum class SampleType {SignedInt, UnSignedInt, Float, Unknown};
+  enum class ByteOrder {LittleEndian, BigEndian};
+
+  QAudioFormat pcmFormat (SampleType sampleType,
+                          int sampleSize, ByteOrder byteOrder,
                           int channels)
   {
     QAudioFormat format;
-    format.setByteOrder (byteOrder);
-    format.setChannelCount (channels);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    if (sampleSize > 8 && (byteOrder == ByteOrder::LittleEndian)
+        != (QSysInfo::ByteOrder == QSysInfo::LittleEndian)) return {};
+    if (sampleType == SampleType::SignedInt && sampleSize == 16)
+      format.setSampleFormat (QAudioFormat::Int16);
+    else if (sampleType == SampleType::UnSignedInt && sampleSize == 8)
+      format.setSampleFormat (QAudioFormat::UInt8);
+    else if (sampleType == SampleType::Float && sampleSize == 32)
+      format.setSampleFormat (QAudioFormat::Float);
+#else
+    format.setByteOrder (byteOrder == ByteOrder::LittleEndian
+                         ? QAudioFormat::LittleEndian : QAudioFormat::BigEndian);
     format.setCodec ("audio/pcm");
-    format.setSampleRate (12000);
     format.setSampleSize (sampleSize);
-    format.setSampleType (sampleType);
+    switch (sampleType)
+      {
+      case SampleType::SignedInt: format.setSampleType (QAudioFormat::SignedInt); break;
+      case SampleType::UnSignedInt: format.setSampleType (QAudioFormat::UnSignedInt); break;
+      case SampleType::Float: format.setSampleType (QAudioFormat::Float); break;
+      case SampleType::Unknown: format.setSampleType (QAudioFormat::Unknown); break;
+      }
+#endif
+    format.setChannelCount (channels);
+    format.setSampleRate (12000);
     return format;
   }
 
@@ -69,8 +90,8 @@ namespace
     temp.close ();
 
     BWFFile file {
-      pcmFormat (QAudioFormat::SignedInt, 16,
-                 QAudioFormat::LittleEndian, 1), path};
+      pcmFormat (SampleType::SignedInt, 16,
+                 ByteOrder::LittleEndian, 1), path};
     if (!file.open (QIODevice::WriteOnly))
       {
         QFile::remove (path);
@@ -198,8 +219,8 @@ private:
   Q_SLOT void selects_capture_anchor_for_system_clock ()
   {
     auto descriptor = audioStreamDescriptorFromQAudioFormat (
-      pcmFormat (QAudioFormat::SignedInt, 16,
-                 QAudioFormat::LittleEndian, 1));
+      pcmFormat (SampleType::SignedInt, 16,
+                 ByteOrder::LittleEndian, 1));
     descriptor.clock_domain = AudioStreamDescriptor::ClockDomain::SystemClock;
     descriptor.timing_evidence =
       AudioStreamDescriptor::TimingEvidence::CaptureTimeAnchored;
@@ -217,8 +238,8 @@ private:
   Q_SLOT void uses_arrival_clock_without_capture_evidence ()
   {
     auto descriptor = audioStreamDescriptorFromQAudioFormat (
-      pcmFormat (QAudioFormat::SignedInt, 16,
-                 QAudioFormat::LittleEndian, 1));
+      pcmFormat (SampleType::SignedInt, 16,
+                 ByteOrder::LittleEndian, 1));
     descriptor.clock_domain = AudioStreamDescriptor::ClockDomain::DeviceClock;
     descriptor.timing_evidence =
       AudioStreamDescriptor::TimingEvidence::PositionCountable;
@@ -242,8 +263,8 @@ private:
   Q_SLOT void maps_qt_pcm_formats ()
   {
     auto descriptor = audioStreamDescriptorFromQAudioFormat (
-      pcmFormat (QAudioFormat::SignedInt, 16,
-                 QAudioFormat::LittleEndian, 1));
+      pcmFormat (SampleType::SignedInt, 16,
+                 ByteOrder::LittleEndian, 1));
     QVERIFY (descriptor.isValid ());
     QCOMPARE (descriptor.sample_rate_hz, 12000);
     QCOMPARE (descriptor.sample_size_bits, 16);
@@ -256,8 +277,8 @@ private:
              == AudioStreamDescriptor::ChannelLayout::Mono);
 
     descriptor = audioStreamDescriptorFromQAudioFormat (
-      pcmFormat (QAudioFormat::UnSignedInt, 8,
-                 QAudioFormat::LittleEndian, 6));
+      pcmFormat (SampleType::UnSignedInt, 8,
+                 ByteOrder::LittleEndian, 6));
     QVERIFY (descriptor.isValid ());
     QCOMPARE (descriptor.sample_rate_hz, 12000);
     QCOMPARE (descriptor.sample_size_bits, 8);
@@ -269,7 +290,9 @@ private:
              == AudioStreamDescriptor::ChannelLayout::Unknown);
 
     descriptor = audioStreamDescriptorFromQAudioFormat (
-      pcmFormat (QAudioFormat::Float, 32, QAudioFormat::BigEndian, 2));
+      pcmFormat (SampleType::Float, 32,
+                 QSysInfo::ByteOrder == QSysInfo::LittleEndian
+                   ? ByteOrder::LittleEndian : ByteOrder::BigEndian, 2));
     QVERIFY (descriptor.isValid ());
     QCOMPARE (descriptor.sample_rate_hz, 12000);
     QCOMPARE (descriptor.sample_size_bits, 32);
@@ -277,7 +300,9 @@ private:
     QVERIFY (descriptor.sample_encoding
              == AudioStreamDescriptor::SampleEncoding::FloatingPoint);
     QVERIFY (descriptor.byte_order
-             == AudioStreamDescriptor::ByteOrder::BigEndian);
+             == (QSysInfo::ByteOrder == QSysInfo::LittleEndian
+                 ? AudioStreamDescriptor::ByteOrder::LittleEndian
+                 : AudioStreamDescriptor::ByteOrder::BigEndian));
     QVERIFY (descriptor.channel_layout
              == AudioStreamDescriptor::ChannelLayout::Stereo);
   }
@@ -286,18 +311,20 @@ private:
   {
     QVERIFY (!audioStreamDescriptorFromQAudioFormat (QAudioFormat {}).isValid ());
 
-    auto unknown = pcmFormat (QAudioFormat::Unknown, 16,
-                              QAudioFormat::LittleEndian, 1);
+    auto unknown = pcmFormat (SampleType::Unknown, 16,
+                              ByteOrder::LittleEndian, 1);
     QVERIFY (!audioStreamDescriptorFromQAudioFormat (unknown).isValid ());
 
-    auto nonPcm = pcmFormat (QAudioFormat::SignedInt, 16,
-                             QAudioFormat::LittleEndian, 1);
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+    auto nonPcm = pcmFormat (SampleType::SignedInt, 16,
+                             ByteOrder::LittleEndian, 1);
     nonPcm.setCodec ("audio/example");
     QVERIFY (!audioStreamDescriptorFromQAudioFormat (nonPcm).isValid ());
 
-    auto nonByteAligned = pcmFormat (QAudioFormat::SignedInt, 7,
-                                     QAudioFormat::LittleEndian, 1);
+    auto nonByteAligned = pcmFormat (SampleType::SignedInt, 7,
+                                     ByteOrder::LittleEndian, 1);
     QVERIFY (!audioStreamDescriptorFromQAudioFormat (nonByteAligned).isValid ());
+#endif
   }
 
   Q_SLOT void fixture_reports_opened_stream ()
@@ -315,7 +342,7 @@ private:
              });
 
     QVERIFY (!source.streamDescriptor ().isValid ());
-    source.start (QAudioDeviceInfo {}, 0, &sink, 1, AudioDevice::Mono);
+    source.start (AudioDeviceInfo {}, 0, &sink, 1, AudioDevice::Mono);
 
     QCOMPARE (changes.size (), 1);
     auto const descriptor = source.streamDescriptor ();
@@ -385,8 +412,8 @@ private:
     QSignalSpy framesWritten {&detector, &Detector::framesWritten};
 
     auto descriptor = audioStreamDescriptorFromQAudioFormat (
-      pcmFormat (QAudioFormat::SignedInt, 16,
-                 QAudioFormat::LittleEndian, 1));
+      pcmFormat (SampleType::SignedInt, 16,
+                 ByteOrder::LittleEndian, 1));
     descriptor.clock_domain = AudioStreamDescriptor::ClockDomain::SystemClock;
     descriptor.timing_evidence =
       AudioStreamDescriptor::TimingEvidence::CaptureTimeAnchored;

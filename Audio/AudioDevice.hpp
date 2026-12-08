@@ -2,6 +2,7 @@
 #define AUDIODEVICE_HPP__
 
 #include <QIODevice>
+#include "Audio/AudioInputBlockTiming.hpp"
 
 class QDataStream;
 
@@ -27,6 +28,11 @@ public:
   bool initialize (OpenMode mode, Channel channel);
   virtual void finishInput () {}
   virtual void inputInterrupted () {}
+  virtual qint64 writeInputBlock (char const * data, qint64 size,
+                                  AudioInputBlockTiming const& timing)
+  {
+    return timing.omittedFrames || timing.unplaceable ? -1 : write (data, size);
+  }
 
   bool isSequential () const override {return true;}
 

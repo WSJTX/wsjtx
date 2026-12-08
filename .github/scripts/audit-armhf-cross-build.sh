@@ -35,17 +35,27 @@ if [ "$object_count" -eq 0 ]; then
   exit 1
 fi
 
-for tool in qmake moc uic rcc lrelease lconvert; do
-  metadata="$(file -L "/usr/lib/qt5/bin/$tool")"
+qt_major=${WSJTX_BUILD_QT_MAJOR:-5}
+if [ "$qt_major" = 6 ]; then
+  qt_host=/opt/wsjtx/qt6-host
+  qt_target="$sysroot/opt/wsjtx/qt6"
+  host_tools=("$qt_host/bin/qmake" "$qt_host/libexec/"{moc,uic,rcc} "$qt_host/bin/"{lrelease,lconvert})
+  target_qt=("$qt_target/lib/"{libQt6Core.so.6,libQt6Widgets.so.6}
+             "$qt_target/plugins/platforms/libqxcb.so")
+else
+  host_tools=(/usr/lib/qt5/bin/{qmake,moc,uic,rcc,lrelease,lconvert})
+  target_qt=("$sysroot/usr/lib/$triplet/"{libQt5Core.so.5,libQt5Widgets.so.5}
+             "$sysroot/usr/lib/$triplet/qt5/plugins/platforms/libqxcb.so")
+fi
+for tool in "${host_tools[@]}"; do
+  metadata="$(file -L "$tool")"
   case "$metadata" in
     *"ELF 64-bit"*"x86-64"*) ;;
     *) echo "Qt host tool is not x86-64: $metadata" >&2; exit 1 ;;
   esac
 done
 for target in \
-  "$sysroot/usr/lib/$triplet/libQt5Core.so.5" \
-  "$sysroot/usr/lib/$triplet/libQt5Widgets.so.5" \
-  "$sysroot/usr/lib/$triplet/qt5/plugins/platforms/libqxcb.so" \
+  "${target_qt[@]}" \
   "$sysroot/usr/bin/rigctl" \
   "$sysroot/usr/bin/rigctld" \
   "$sysroot/usr/bin/rigctlcom"; do

@@ -34,16 +34,9 @@ namespace
     return finished;
   }
 
-  QAudioFormat default_format ()
+  BWFFile::PcmFormat default_format ()
   {
-    QAudioFormat format;
-    format.setByteOrder (QAudioFormat::LittleEndian);
-    format.setChannelCount (1);
-    format.setCodec ("audio/pcm");
-    format.setSampleRate (12000);
-    format.setSampleSize (16);
-    format.setSampleType (QAudioFormat::SignedInt);
-    return format;
+    return {12000, 1, 16, QSysInfo::LittleEndian};
   }
 }
 

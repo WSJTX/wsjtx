@@ -10,7 +10,7 @@
 #include <QtCore/qt_windows.h>
 #include <cwchar>
 #endif
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 #include "Darwin/NativeAppearance.hpp"
 #endif
 #ifdef WSJTX_HAVE_APPEARANCE_DBUS
@@ -83,7 +83,7 @@ SystemAppearance::Scheme SystemAppearance::scheme () const
       if (status == ERROR_SUCCESS && setting <= 1) return setting ? Scheme::Light : Scheme::Dark;
     }
 #endif
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
   if (app_.platformName () == QStringLiteral ("cocoa"))
     {
       if (auto const dark = macApplicationDarkAppearance ())
@@ -108,7 +108,7 @@ bool SystemAppearance::highContrast () const
         && (contrast.dwFlags & HCF_HIGHCONTRASTON);
     }
 #endif
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
   if (app_.platformName () == QStringLiteral ("cocoa")) return macApplicationIncreasedContrast ();
 #endif
 #ifdef WSJTX_HAVE_APPEARANCE_DBUS
@@ -137,7 +137,7 @@ void SystemAppearance::start ()
 #ifdef Q_OS_WIN
   if (app_.platformName () == QStringLiteral ("windows")) app_.installNativeEventFilter (this);
 #endif
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
   if (app_.platformName () == QStringLiteral ("cocoa"))
     mac_observer_ = std::make_unique<MacAppearanceObserver> ([this] {refresh ();});
 #endif

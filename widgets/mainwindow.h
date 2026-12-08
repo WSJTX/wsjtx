@@ -15,10 +15,9 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QMap>
-#include <QRegExp>
 #include <QRegularExpression>
 #include <QList>
-#include <QAudioDeviceInfo>
+#include "Audio/AudioDeviceInfo.hpp"
 #include <QStringList>
 #include <QScopedPointer>
 #include <QDir>
@@ -34,7 +33,6 @@
 #include <QFuture>
 #include <QFutureSynchronizer>
 #include <QFutureWatcher>
-#include <QDateTime>
 #include <array>
 #include <initializer_list>
 #include <memory>
@@ -166,6 +164,8 @@ class WSPRNet;
 class AudioOutputSink;
 class Modulator;
 class AudioInputSource;
+class AudioSourceRouter;
+class SoundOutputRouter;
 class Detector;
 class SampleDownloader;
 class MultiSettings;
@@ -220,7 +220,7 @@ public:
   };
   Q_ENUM(JttyTxRejectReason)
 
-  static QRegExp const message_alphabet;
+  static QRegularExpression const message_alphabet;
   static QRegularExpression const grid_regexp;
   static QRegularExpression const non_r_db_regexp;
 
@@ -345,6 +345,7 @@ public:
   public slots:
   void showSoundInError(const QString& errorMsg);
   void showSoundOutError(TxEvidence::TxOutputError const& error);
+  void invalidateSoundOutDevice(TxEvidence::TxOutputError const& error);
   void showStatusMessage(const QString& statusMsg);
   void showStatusWarning(const QString& statusMsg);
   // JTTY text submission is asynchronous. The returned request id is completed
@@ -677,6 +678,7 @@ private slots:
   void handleRadioModeControl (bool yielded, bool ready);
   void handle_transceiver_closing (bool failed);
   void handle_transceiver_failure (QString const& reason);
+  void stop_transmit_on_rig_failure (QString const& reason);
   void handle_leavingSettings();
   void on_actionAstronomical_data_toggled (bool);
   void on_actionQSYMessage_Creator_triggered();
@@ -871,10 +873,10 @@ private:
   void processSuperHoundVerification(const DecodedText& dt);
 
 private:
-  Q_SIGNAL void initializeAudioOutputStream (QAudioDeviceInfo,
+  Q_SIGNAL void initializeAudioOutputStream (AudioDeviceInfo,
       unsigned channels, unsigned msBuffered) const;
   Q_SIGNAL void stopAudioOutputStream () const;
-  Q_SIGNAL void startAudioInputStream (QAudioDeviceInfo const&,
+  Q_SIGNAL void startAudioInputStream (AudioDeviceInfo const&,
       int framesPerBuffer, AudioDevice * sink,
       unsigned downSampleFactor, AudioDevice::Channel) const;
   Q_SIGNAL void suspendAudioInputStream () const;
@@ -1195,6 +1197,7 @@ private:
   Detector * m_detector;
   unsigned m_FFTSize;
   AudioInputSource * m_soundInput;
+  AudioSourceRouter * m_audioRouter {nullptr};
   quint64 m_decodeCycleGeneration {0};
   Modulator * m_modulator;
   QScopedPointer<TxAudioQueue> m_jttyTxQueue;
@@ -1203,6 +1206,17 @@ private:
   int m_rx_audio_buffer_frames_override {0};  // WSJT_RX_AUDIO_BUFFER_FRAMES, 0 = unset
   int m_rx_audio_buffer_frames_active {0};    // size the capture stream was last opened with
   bool m_rx_audio_buffer_restart_pending {false};
+  SoundOutputRouter * m_outputRouter {nullptr};
+  void applyAudioSourceSelection ();
+  void connectAudioOutput ();
+  void showSoundOutMessage (QString const& message);
+  void completeNetworkTxDrain (quint64 epoch);
+  bool m_hamlibTxActive {false};
+  bool m_networkTxDrainPending {false};
+  quint64 m_networkTxDrainEpoch {0};
+  qint64 m_networkTxAudioStartMs {-1};
+  qint64 m_networkTxLatestStartMs {-1};
+  qint64 m_networkTxLastAttemptedSlotMs {-1};
   int m_tx_audio_buffer_frames;
   QThread m_audioThread;
 
@@ -1335,6 +1349,10 @@ private:
 
   bool    m_btxok;		//True if OK to transmit
   bool    m_diskData;
+  // m_diskData as it stood when the running wsprd decode was queued. Monitor
+  // clears m_diskData at once, so a replay interrupted part way through would
+  // otherwise finish as though it had been received live.
+  bool    m_wsprDecodeIsReplay;
   bool    m_loopall;
   DecodeOwner m_decodeOwner=DecodeOwner::None;
   bool    m_modeLocked = false;
@@ -1825,7 +1843,7 @@ private:
   void updateReferenceSpectrumCountdown();
   bool shortList(QString callsign) const;
   void transmit (double snr = 99.);
-  void rigFailure (QString const& reason);
+  void rigFailure (QString const& reason, bool show_reason = false);
   void pskSetLocal (QString const& rx_band);
   void pskPost(DecodedText const& decodedtext);
   void pskPost(DecodedText const& decodedtext,
@@ -1875,7 +1893,7 @@ private:
   void locationChange(QString const& location);
   void replayDecodes ();
   void postDecode (bool is_new, QString const& message);
-  void postWSPRDecode (bool is_new, QStringList message_parts);
+  void postWSPRDecode (bool is_new, QStringList message_parts, bool off_air);
   void enable_DXCC_entity (bool on);
   void switch_mode (Mode);
   bool hasMsk144BaseFrequency () const {return m_msk144basefreq > 0;}
@@ -2002,6 +2020,7 @@ private:
   DecodePublishResult publishPendingFt8Decode ();
   void decode (Ft8MtdDecodeCoordinator::Stage stage, qint64 ft8Period = -1);
   qint64 currentFt8DecodePeriod () const;
+  QDateTime receiveDateTime () const;
   void beginDecoderInput ();
   bool usesFt8MtdFinal () const;
   int configuredFt8MtdEarlyStageCount () const;

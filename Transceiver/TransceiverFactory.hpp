@@ -16,6 +16,7 @@
 class QString;
 class QThread;
 class QDir;
+class HamlibStreamSession;
 
 //
 // Transceiver Factory
@@ -40,13 +41,19 @@ public:
                            , bool has_CAT_PTT = false
                            , bool has_CAT_PTT_mic_data = false
                            , bool has_CAT_indirect_serial_PTT = false
-                           , bool asynchronous = false)
+                           , bool asynchronous = false
+                           , bool has_network_credentials = false
+                           , bool may_have_hamlib_audio_rx = false
+                           , bool may_have_hamlib_audio_tx = false)
       : model_number_ {model_number}
       , port_type_ {port_type}
       , has_CAT_PTT_ {has_CAT_PTT}
       , has_CAT_PTT_mic_data_ {has_CAT_PTT_mic_data}
       , has_CAT_indirect_serial_PTT_ {has_CAT_indirect_serial_PTT}
       , asynchronous_ {asynchronous}
+      , has_network_credentials_ {has_network_credentials}
+      , may_have_hamlib_audio_rx_ {may_have_hamlib_audio_rx}
+      , may_have_hamlib_audio_tx_ {may_have_hamlib_audio_tx}
     {
     }
 
@@ -57,6 +64,9 @@ public:
     bool has_CAT_indirect_serial_PTT_; // OmniRig controls RTS/DTR via COM interface
     bool can_set_split_mode_ = false;
     bool asynchronous_;
+    bool has_network_credentials_;
+    bool may_have_hamlib_audio_rx_;
+    bool may_have_hamlib_audio_tx_;
   };
 
   //
@@ -111,6 +121,10 @@ public:
   bool has_CAT_indirect_serial_PTT (QString const& name) const; // Can PTT via CAT port use DTR or RTS (OmniRig for example)
   bool has_asynchronous_CAT (QString const& name) const; // CAT asynchronous rather than polled
 
+  bool has_network_credentials (QString const& name) const;
+  bool may_have_hamlib_audio_rx (QString const& name) const;
+  bool may_have_hamlib_audio_tx (QString const& name) const;
+
   struct ParameterPack
   {
     QString rig_name;           // from supported_transceivers () key
@@ -134,12 +148,18 @@ public:
                                 // value "CAT"
     int poll_interval;          // in seconds for interfaces that
                                 // require polling for state changes
+    bool hamlib_audio_rx {false};
+    bool hamlib_audio_tx {false};
+    QString network_username {};
+    QString network_password {};
 
     bool operator == (ParameterPack const& rhs) const
     {
       return rhs.rig_name == rig_name
         && rhs.serial_port == serial_port
         && rhs.network_port == network_port
+        && rhs.network_username == network_username
+        && rhs.network_password == network_password
         && rhs.usb_port == usb_port
         && rhs.tci_port == tci_port
         && rhs.baud == baud
@@ -152,6 +172,8 @@ public:
         && rhs.rts_high == rts_high
         && rhs.ptt_type == ptt_type
         && rhs.audio_source == audio_source
+        && rhs.hamlib_audio_rx == hamlib_audio_rx
+        && rhs.hamlib_audio_tx == hamlib_audio_tx
         && rhs.split_mode == split_mode
         && rhs.ptt_port == ptt_port
         && rhs.poll_interval == poll_interval
@@ -168,7 +190,9 @@ public:
   // PTT port and to some extent ptt_type are independent of interface
   // type
   //
-  std::unique_ptr<Transceiver> create (ParameterPack const&, QThread * target_thread = nullptr);
+  std::unique_ptr<Transceiver> create (
+    ParameterPack const&, QThread * target_thread = nullptr,
+    std::shared_ptr<HamlibStreamSession> * stream_session = nullptr);
   
   Transceiver::logger_type& logger () { return logger_; }
   

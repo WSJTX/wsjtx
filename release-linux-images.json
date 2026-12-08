@@ -1,30 +1,30 @@
 {
   "schema": 2,
-  "generation": "validated-build-20261122-44984771119-1",
+  "generation": "validated-build-20261205-47582601282-1",
   "images": {
     "x86_64": {
-      "reference": "ghcr.io/wsjtx/wsjtx/linux-jammy@sha256:8d95a0a8eed68446696ad6c7071eabe1a511accbed059feca132720177d5dea0",
-      "recipe_sha256": "1c1989bf726a89cbff3d6d6fec803af7cae37c4dceec0bb02350b10af6d2f673"
+      "reference": "ghcr.io/wsjtx/wsjtx/linux-jammy@sha256:740b4bba539e5382d55d5988a348ac30501ee79c074ef498b9ebd3e685a507ca",
+      "recipe_sha256": "ab14b81ed8575c434bee67981d19e23d3a427ee4c10644340bbf9c2d01a952e3"
     },
     "aarch64": {
-      "reference": "ghcr.io/wsjtx/wsjtx/linux-arm64-bookworm@sha256:a41cd1e602404c7718ec5018bb8f51ac373aca5731af12069d9ac06dcbfbd6b5",
-      "recipe_sha256": "417bac645c24d0cad2064afd6919f4df3a1ef08233308f13c6d5f69aa6bf1781"
+      "reference": "ghcr.io/wsjtx/wsjtx/linux-arm64-bookworm@sha256:1fd055a9465dfe1e2addf781b9f375b828be64a26e36d7068021ceaed6823fd3",
+      "recipe_sha256": "83648f219bb75e08fd6ba627731acb5e0fe7a3c3a909a3932a1a8022734e7122"
     },
     "armhf_cross": {
-      "reference": "ghcr.io/wsjtx/wsjtx/linux-armhf-cross-bookworm@sha256:8bad14eea5515cb8fd73a90b851aaa1ae59e9e8051db8704a9a707710718559c",
-      "recipe_sha256": "19263b0c857e93b19b959794d8f32eca5651a9f04fa8cf0c5e464976f4206bec"
+      "reference": "ghcr.io/wsjtx/wsjtx/linux-armhf-cross-bookworm@sha256:81344ed505e564f196667a41f199638c1e0cbcdd65e0a62fcdcad1cb24ec9b1d",
+      "recipe_sha256": "c9dbe9b12dd311c4329f59fb4a62c84a023a033a5cf85945ddf0309868094da6"
     },
     "armhf_runtime": {
-      "reference": "ghcr.io/wsjtx/wsjtx/linux-armv7-bookworm@sha256:9137798b4dd76ff0857a986c2daed5b8dcc8feef45d03f5e93a82267fd0223c7",
-      "recipe_sha256": "6d53760f5714d541cbfdade9a9b9144264e2e0273f0d92aad4a9c5b99de8cbe4"
+      "reference": "ghcr.io/wsjtx/wsjtx/linux-armv7-bookworm@sha256:9c836ff7cd0c6cdda1bde1da5663da1e766580c2e37be61821ec919cae0c6b1d",
+      "recipe_sha256": "fb59cd5bfedac5774dd1381eac911db3c8581def84e65f66f44e64a60ea3c466"
     },
     "armhf_trixie_cross": {
-      "reference": "ghcr.io/wsjtx/wsjtx/linux-armhf-cross-trixie@sha256:76661ead7830fc3e797b08376b88c5aa80899410d3dfffbeb47c62f0cdf6f8ae",
-      "recipe_sha256": "7d7ef2b12ba8a8965ac480d16341242e671e63e86c8dd0240800ebd733474199"
+      "reference": "ghcr.io/wsjtx/wsjtx/linux-armhf-cross-trixie@sha256:edbf5ef1e14c16213f06f57699e9824f47833385a2db8e7a1c818818df473d57",
+      "recipe_sha256": "b783647bc405b403009736e9040f8dcf134ca1fdf5ff50084a14a1114e10de2d"
     },
     "armhf_trixie_runtime": {
-      "reference": "ghcr.io/wsjtx/wsjtx/linux-armv7-trixie@sha256:5129f8c796104c63339aab0189825701f055b2aa7eff494726cd58d992c04ad0",
-      "recipe_sha256": "6d53760f5714d541cbfdade9a9b9144264e2e0273f0d92aad4a9c5b99de8cbe4"
+      "reference": "ghcr.io/wsjtx/wsjtx/linux-armv7-trixie@sha256:488cdeafa6ae891469cdbeb5d1b30d03d039c8f52ceb593bfffe0343fc8ad3a9",
+      "recipe_sha256": "fb59cd5bfedac5774dd1381eac911db3c8581def84e65f66f44e64a60ea3c466"
     }
   }
 }

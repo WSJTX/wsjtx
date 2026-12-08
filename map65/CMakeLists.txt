@@ -1,4 +1,4 @@
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)   
 
 set (map65_CXXSRCS
@@ -57,13 +57,13 @@ set_property (SOURCE ${map65_C_and_CXXSRCS} APPEND PROPERTY OBJECT_DEPENDS ${CMA
 add_subdirectory (libm65)
 
 # UI generation
-qt5_wrap_ui (map65_GENUISRCS ${map65_UISRCS})
+wsjt_qt_wrap_ui (map65_GENUISRCS ${map65_UISRCS})
 
 # windres doesn't track a .rc file's ICON directive as a dependency, so an icon-only edit needs this to trigger a rebuild.
 set_property (SOURCE map65.rc APPEND PROPERTY OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/wsjt.ico)
 
 # Resource generation (About dialog logo + GPL logo)
-qt5_add_resources (map65_RESOURCES_RCC about.qrc)
+wsjt_qt_add_resources (map65_RESOURCES_RCC about.qrc)
 
 # Executable: only the .rc file is Windows-only
 if (WIN32)
@@ -95,9 +95,9 @@ target_link_libraries(map65 PRIVATE
     wsjt_qt
     m65impl
     ${FFTW3_LIBRARIES}
-    Qt5::Widgets
-    Qt5::Network
-    Qt5::SerialPort
+    ${WSJT_QT_PACKAGE}::Widgets
+    ${WSJT_QT_PACKAGE}::Network
+    ${WSJT_QT_PACKAGE}::SerialPort
     Portaudio::Portaudio
     Usb::Usb
 )

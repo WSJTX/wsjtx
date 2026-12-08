@@ -219,6 +219,40 @@ class PackageCliToolsTests(unittest.TestCase):
 
     MACOS_GROUPS = ["jt9 jt9", "codec wsjt-codec", "wsprd wsprd", "utilities encode77"]
 
+    def test_macos_qt6_framework_notice_uses_binary_version(self):
+        self.macos_assets()
+        self.fixture("otool.refs.QtCore", [
+            "\t@rpath/QtCore (compatibility version 6.0.0, current version 6.8.5)",
+            "\t/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit (compatibility version 1.0.0)",
+        ])
+        result = self.package("macos", self.MACOS_GROUPS)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        notice = self.text("wsjtx-9.9.9-x86_64-macOS-jt9", "THIRD-PARTY.txt")
+        self.assertIn("Qt 6 Core", notice)
+        self.assertNotIn("Qt 5 Core", notice)
+        self.assertIn("Files: QtCore", notice)
+
+    def test_qt6_release_metadata_follows_bundled_runtime(self):
+        self.macos_assets()
+        self.fixture("otool.refs.QtCore", [
+            "\t@rpath/QtCore (compatibility version 6.0.0, current version 6.8.5)",
+        ])
+        metadata = self.root / "Qt metadata"
+        self.files(metadata, ["NOTICE.txt", "qt6-built-modules.tsv"])
+        self.files(metadata / "licenses/qtbase", ["LGPL-3.0-only.txt"])
+        result = self.package("macos", self.MACOS_GROUPS, "--qt-metadata-dir", str(metadata))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        decoder = "wsjtx-9.9.9-x86_64-macOS-jt9"
+        self.assertIn("qt6/licenses/qtbase/LGPL-3.0-only.txt", self.members(decoder))
+        self.assertIn("qt6/NOTICE.txt", self.text(decoder, "THIRD-PARTY.txt"))
+        self.assertNotIn("qt6/NOTICE.txt", self.members("wsjtx-9.9.9-x86_64-macOS-codec"))
+
+    def test_macos_qt_framework_without_version_is_not_mislabeled(self):
+        self.macos_assets()
+        self.fixture("otool.refs.QtCore", ["\t@rpath/QtCore"])
+        result = self.package("macos", self.MACOS_GROUPS)
+        self.assert_failed(result, "Cannot identify the QtCore framework major version")
+
     def test_macos_tarballs_hold_each_group_and_the_dylibs_it_reaches(self):
         self.macos_assets()
         result = self.package("macos", self.MACOS_GROUPS)
@@ -517,6 +551,7 @@ class PackageCliToolsTests(unittest.TestCase):
         result = self.package(
             "windows", ["jt9 jt9", "utilities encode77"],
             "--dll-dir", str(self.root / "dlls"), "--system-dir", str(self.root / "system"),
+            "--windows-api-floor", "0x0A00",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(

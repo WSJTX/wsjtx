@@ -29,7 +29,7 @@ public:
                               unsigned pacingSpeed = 1,
                               QObject * parent = nullptr);
 
-  Q_SLOT void start (QAudioDeviceInfo const&, int framesPerBuffer,
+  Q_SLOT void start (AudioDeviceInfo const&, int framesPerBuffer,
                      AudioDevice * sink, unsigned downSampleFactor,
                      AudioDevice::Channel channel = AudioDevice::Mono) override;
   Q_SLOT void suspend () override;

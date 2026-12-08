@@ -165,6 +165,7 @@ void TestPlotterInitialization::ignoresOutOfSpanAndControlClicks()
   }
   QVERIFY (!labelPoint.isNull ());
   QMouseEvent event {QEvent::MouseButtonPress, QPointF (labelPoint),
+                     QPointF {plotter->mapToGlobal (labelPoint)},
                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
   plotter->mousePressEvent (&event);
   QCOMPARE (clicked.size (), 1);
@@ -173,6 +174,7 @@ void TestPlotterInitialization::ignoresOutOfSpanAndControlClicks()
   label.receiveFrequencyKHz = 1000.;
   plotter->setDecodeLabels ({label});
   QMouseEvent outOfSpanEvent {QEvent::MouseButtonPress, QPointF (999, 35),
+                              QPointF {plotter->mapToGlobal (QPoint {999, 35})},
                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
   plotter->mousePressEvent (&outOfSpanEvent);
   QCOMPARE (clicked.size (), 0);
@@ -181,6 +183,7 @@ void TestPlotterInitialization::ignoresOutOfSpanAndControlClicks()
   plotter->setDecodeLabels ({label});
   QMouseEvent controlEvent {QEvent::MouseButtonPress,
                             QPointF (labelPoint.x (), labelPoint.y ()),
+                            QPointF {plotter->mapToGlobal (labelPoint)},
                             Qt::LeftButton, Qt::LeftButton, Qt::ControlModifier};
   plotter->mousePressEvent (&controlEvent);
   QCOMPARE (clicked.size (), 0);

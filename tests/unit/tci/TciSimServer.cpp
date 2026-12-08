@@ -137,7 +137,7 @@ QVector<TciSimServer::Frame> const& TciSimServer::frames () const
 
 TciSimServer::Cursor TciSimServer::cursor (int start_index) const
 {
-  return {qBound (0, start_index, transcript_.size ())};
+  return {static_cast<int> (qBound (0, start_index, transcript_.size ()))};
 }
 
 bool TciSimServer::consume (

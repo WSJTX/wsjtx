@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QMap>
 #include <QByteArray>
+#include <QSysInfo>
 
 #include "pimpl_h.hpp"
 
@@ -67,6 +68,28 @@ public:
   using InfoDictionary = QMap<std::array<char, 4>, QByteArray>;
   using UMID = std::array<quint8, 64>;
 
+  struct PcmFormat
+  {
+    int sample_rate {0};
+    int channel_count {0};
+    int bits_per_sample {0};
+    QSysInfo::Endian byte_order {QSysInfo::ByteOrder};
+
+    bool isValid () const
+    {
+      return sample_rate > 0 && channel_count > 0
+        && bits_per_sample > 0 && !(bits_per_sample % 8);
+    }
+
+    int bytesPerFrame () const {return channel_count * (bits_per_sample / 8);}
+  };
+
+  explicit BWFFile (PcmFormat const&, QObject * parent = nullptr);
+  explicit BWFFile (PcmFormat const&, QString const& name,
+                    QObject * parent = nullptr);
+  explicit BWFFile (PcmFormat const&, QString const& name,
+                    InfoDictionary const&, QObject * parent = nullptr);
+
   explicit BWFFile (QAudioFormat const&, QObject * parent = nullptr);
   explicit BWFFile (QAudioFormat const&, QString const& name,
                     QObject * parent = nullptr);
@@ -84,17 +107,16 @@ public:
   //
   // Note that the sample  data may no be in the  native endian, it is
   // the   callers   responsibility   to  do   any   required   endian
-  // conversions. The  internal data is  always in native  endian with
-  // conversions  being handled  automatically. Use  the BWF::format()
-  // operation     to    access     the    format     including    the
-  // QAudioFormat::byteOrder()  operation to  determine the  data byte
-  // ordering.
+  // conversions. Use pcmFormat() to access the sample width and byte
+  // order without the limitations of a device audio format.
   //
   explicit BWFFile (QAudioFormat const&, QString const& name,
                     InfoDictionary const&, QObject * parent = nullptr);
 
   ~BWFFile ();
-  QAudioFormat const& format () const;
+  // Device formats cannot represent every WAV sample width or byte order.
+  QAudioFormat format () const;
+  PcmFormat const& pcmFormat () const;
   InfoDictionary& list_info ();
 
   //

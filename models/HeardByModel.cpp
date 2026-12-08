@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 #include <vector>
 #include <QDateTime>
 #include <QHash>
@@ -112,7 +113,7 @@ void HeardByModel::summarize (Row & r) const
 {
   Spot const * newest = nullptr;
   Spot const * with_grid = nullptr;
-  for (auto const& s : qAsConst (r.spots))
+  for (auto const& s : std::as_const (r.spots))
     {
       if (!newest || s.when () > newest->when ()) newest = &s;
       if (!s.sender_grid.isEmpty () && (!with_grid || s.when () > with_grid->when ())) with_grid = &s;
@@ -288,7 +289,7 @@ bool HeardByModel::add_report (HeardByReport const& report)
   bool const livecq = HeardByReport::Source::LiveCq == report.source;
   auto const this_when = [livecq] (Spot const& s) {return livecq ? s.livecq_when : s.psk_when;};
   // this source's report of a spot, again
-  for (auto const& s : qAsConst (it->spots))
+  for (auto const& s : std::as_const (it->spots))
     if (this_when (s) == report.when) return false;
   if (!locator.isEmpty () && (it->locator.isEmpty () || report.when >= it->when)) it->locator = locator;
   auto const set_psk = [&report] (Spot & s) {
@@ -371,7 +372,7 @@ void HeardByModel::tick (qint64 now_secs)
   // Nothing was added or has expired and the filters are as they were: the rows stand.  Only
   // the Ago column moves on, when a row's minute does.
   bool moved = false;
-  for (auto const& r : qAsConst (shown_))
+  for (auto const& r : std::as_const (shown_))
     if (qMax<qint64> (0, (t - r.when) / 60) != qMax<qint64> (0, (last_tick_ - r.when) / 60))
       {
         moved = true;
@@ -405,7 +406,7 @@ void HeardByModel::refresh (qint64 now_secs)
     }
   // when the next spot expires: nothing needs doing before
   next_expiry_ = std::numeric_limits<qint64>::max ();
-  for (auto const& r : qAsConst (groups_))
+  for (auto const& r : std::as_const (groups_))
     for (auto const& s : r.spots)
       next_expiry_ = qMin (next_expiry_, s.when () + keep_seconds_ + 1);
   dirty_ = false;
@@ -429,7 +430,7 @@ void HeardByModel::refresh (qint64 now_secs)
       if (it == wanted_answers.end ()) it = wanted_answers.insert (key, wanted_ (r.sender, r.band));
       return it.value ();
     };
-  for (auto const& r : qAsConst (groups_))
+  for (auto const& r : std::as_const (groups_))
     {
       if (!row_listed (r) || !wanted (r)) continue;
       for (auto const& s : r.spots)
@@ -458,7 +459,7 @@ void HeardByModel::refresh (qint64 now_secs)
         }
       std::vector<Candidate> latest;
       latest.reserve (newest.size ());
-      for (auto i : qAsConst (newest)) latest.push_back (candidates[i]);
+      for (auto i : std::as_const (newest)) latest.push_back (candidates[i]);
       candidates.swap (latest);
     }
   auto const wanted_rows = std::min<std::size_t> (candidates.size (), max_shown_);

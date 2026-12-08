@@ -103,7 +103,9 @@ private:
                               Qt::MouseButton button, Qt::MouseButtons buttons,
                               Qt::KeyboardModifiers modifiers = Qt::NoModifier)
   {
-    QMouseEvent event {type, position, button, buttons, modifiers};
+    QMouseEvent event {type, QPointF {position},
+                      QPointF {display.viewport ()->mapToGlobal (position)},
+                      button, buttons, modifiers};
     QApplication::sendEvent (display.viewport (), &event);
   }
 
@@ -348,7 +350,7 @@ private slots:
         QCOMPARE (display.document ()->blockCount (), 3);
         auto const current = display.document ()->lastBlock ();
         auto const messageText = QString {message};
-        auto const callOffset = messageText.indexOf ("K1ABC");
+        int const callOffset = static_cast<int> (messageText.indexOf ("K1ABC"));
         display.highlight_decoded_matches (messageText, {{callOffset, 5, HighlightingRules::Color::Orange}});
 
         QTextCursor call {current};
@@ -602,7 +604,7 @@ private slots:
     QStandardPaths::setTestModeEnabled (true);
     QCoreApplication::setApplicationName ("test_displaytext");
     QVERIFY (directory_.isValid ());
-    QDir data_dir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
+    QDir data_dir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
     QVERIFY (QDir {}.mkpath (data_dir.path ()));
     QFile countries {data_dir.filePath ("cty.dat")};
     QVERIFY (countries.open (QIODevice::WriteOnly | QIODevice::Text));
@@ -616,7 +618,7 @@ private slots:
   void cleanupTestCase ()
   {
     configuration_.reset ();
-    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}.filePath ("cty.dat"));
+    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.filePath ("cty.dat"));
   }
 
   void cqOnlyAcceptsDirectionalQrz ()

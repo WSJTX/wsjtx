@@ -347,12 +347,9 @@ bool Ft8TxLoopbackTestController::validateCapture (QString * error) const
         .arg (m_capturePath, capture.errorString ());
       return false;
     }
-  auto const& format = capture.format ();
-  if (format.codec () != QStringLiteral ("audio/pcm")
-      || format.sampleRate () != sampleRate || format.channelCount () != 1
-      || format.sampleSize () != 16
-      || format.sampleType () != QAudioFormat::SignedInt
-      || format.byteOrder () != QAudioFormat::LittleEndian)
+  auto const& format = capture.pcmFormat ();
+  if (format.sample_rate != sampleRate || format.channel_count != 1
+      || format.bits_per_sample != 16 || format.byte_order != QSysInfo::LittleEndian)
     {
       *error = tr ("The FT8 capture is not 48 kHz mono signed 16-bit little-endian PCM.");
       return false;

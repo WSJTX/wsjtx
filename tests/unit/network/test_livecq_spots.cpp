@@ -24,6 +24,22 @@ namespace
     "{\"skedfreq\":\"144.120\",\"rxfreq\":10,\"dB\":-5,\"callsign\":\"\",\"mode\":\"Q65-60B\","
     "\"utcdatetime\":\"2026-11-23 14:04:00\",\"spotter\":\"W9IP\",\"band\":144}]";
 
+  bool has_header (QString const& request, QString const& name, QString const& value)
+  {
+    auto const end = request.indexOf (QStringLiteral ("\r\n\r\n"));
+    auto const head = end >= 0 ? request.left (end) : request;
+    auto const want_name = name.toLower ();
+    for (auto const& line : head.split (QLatin1Char {'\n'}))
+      {
+        auto const trimmed = line.trimmed ();
+        auto const colon = trimmed.indexOf (QLatin1Char {':'});
+        if (colon <= 0) continue;
+        if (trimmed.left (colon).trimmed ().toLower () == want_name
+            && trimmed.mid (colon + 1).trimmed () == value)
+          return true;
+      }
+    return false;
+  }
 }
 
 class TestLiveCQSpots : public QObject
@@ -209,8 +225,8 @@ private Q_SLOTS:
     QVERIFY (!s.busy ());
     QCOMPARE (got.at (0).at (0).value<QList<HeardByReport>> ().size (), 2);
     QVERIFY (server.request ().contains ("bandSum=2"));
-    QVERIFY (server.request ().contains ("User-Agent: WSJT-X-test"));
-    QVERIFY (server.request ().contains ("Cache-Control: no-store"));
+    QVERIFY (has_header (server.request (), "User-Agent", "WSJT-X-test"));
+    QVERIFY (has_header (server.request (), "Cache-Control", "no-store"));
   }
 
   void failures_are_reported_not_delivered ()
