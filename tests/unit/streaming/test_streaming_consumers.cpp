@@ -46,6 +46,28 @@ struct ProcessResult
   QProcess::ExitStatus exitStatus {QProcess::CrashExit};
   QByteArray standardOutput;
   QByteArray standardError;
+  qint64 elapsedMs {-1};        // from the write to the exit, or to the kill
+
+  // What a failing check prints. A process that hangs writes nothing to
+  // stderr, so the bare stream leaves a timeout looking like an empty
+  // message. Say how long it ran and what it had already produced: that
+  // separates "never wrote the expected output" from "wrote it and then
+  // would not exit", which need looking at in different places.
+  QByteArray diagnostics () const
+  {
+    QByteArray text {standardError};
+    if (timedOut)
+      {
+        text += "\n[timed out after " + QByteArray::number (elapsedMs) + " ms;"
+          " stdout held " + QByteArray::number (standardOutput.size ()) + " bytes";
+        if (!standardOutput.isEmpty ())
+          {
+            text += ": " + standardOutput.left (400);
+          }
+        text += ']';
+      }
+    return text;
+  }
 };
 
 struct ParsedEvents
@@ -121,17 +143,24 @@ ProcessResult runProcess (QString const& executable, QStringList const& argument
     {
       process.closeWriteChannel ();
     }
+  QElapsedTimer timer;
+  timer.start ();
   if (!process.waitForFinished (timeoutMs))
     {
       result.timedOut = true;
+      // Take what it wrote before the kill: on a hang this is the only
+      // evidence of how far it got.
+      result.standardOutput = process.readAllStandardOutput ();
+      result.standardError = process.readAllStandardError ();
       process.kill ();
       process.waitForFinished (5000);
     }
+  result.elapsedMs = timer.elapsed ();
 
   result.exitCode = process.exitCode ();
   result.exitStatus = process.exitStatus ();
-  result.standardOutput = process.readAllStandardOutput ();
-  result.standardError = process.readAllStandardError ();
+  result.standardOutput += process.readAllStandardOutput ();
+  result.standardError += process.readAllStandardError ();
   return result;
 }
 
@@ -218,8 +247,8 @@ ProcessResult runJt9 (QByteArray const& input, QStringList options = {},
 
 void verifyCompleted (ProcessResult const& result, int expectedExitCode)
 {
-  QVERIFY2 (result.started, result.standardError.constData ());
-  QVERIFY2 (!result.timedOut, result.standardError.constData ());
+  QVERIFY2 (result.started, result.diagnostics ().constData ());
+  QVERIFY2 (!result.timedOut, result.diagnostics ().constData ());
   QCOMPARE (result.exitStatus, QProcess::NormalExit);
   QCOMPARE (result.exitCode, expectedExitCode);
 }
@@ -342,12 +371,17 @@ OpenSession runOpenSession (QByteArray const& input, int waitMs, SessionDone don
   if (process.state () == QProcess::Running)
     {
       process.closeWriteChannel ();
+      QElapsedTimer closing;
+      closing.start ();
       if (!process.waitForFinished (120000))
         {
           session.result.timedOut = true;
+          session.openOutput += process.readAllStandardOutput ();
+          session.openError += process.readAllStandardError ();
           process.kill ();
           process.waitForFinished (5000);
         }
+      session.result.elapsedMs = closing.elapsed ();
     }
   session.result.exitCode = process.exitCode ();
   session.result.exitStatus = process.exitStatus ();
