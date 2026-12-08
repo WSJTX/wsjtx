@@ -159,7 +159,9 @@ QByteArray period (QByteArray pcm, int count)
   return pcm;
 }
 
-// A mode's recording and settings, as the stream's other rows decode them.
+// A mode's recording and settings, as the stream's other rows decode them;
+// FST4 and FST4W with the costliest noise blanker (-3, 21 passes), which
+// WSJT-X cannot send.
 struct Mode
 {
   QString wav;
@@ -176,7 +178,8 @@ Mode modeOf (QString const& name)
   QJsonObject const ft8 {{"mode", "FT8"}, {"utc", "13:34:30"}, {"depth", 3}};
   QJsonObject const mtd {{"multithreaded_ft8", true}, {"ft8_threads", 2}, {"ft8_decoder_start", 0}};
   auto const ft8Sample = inSamples ("FT8/210703_133430.wav");
-  QJsonObject const fst4 {{"mode", "FST4"}, {"trperiod", 60}, {"rxfreq", 1331}, {"utc", "00:58:00"}, {"depth", 3}};
+  QJsonObject const fst4 {{"mode", "FST4"}, {"trperiod", 60}, {"rxfreq", 1331}, {"utc", "00:58:00"}, {"depth", 3},
+                          {"noise_blanker_level", -3}};
   if ("ft8" == name) return {ft8Sample, ft8, Ft8PeriodSamples, "FT8", 15, false, 50};
   if ("ft8-engine" == name) return {fixture ("ft8-engine.wav"), with (ft8, {{"utc", "05:11:15"}}), Ft8PeriodSamples, "FT8", 15, false, 50};
   if ("ft8-mtd" == name) return {ft8Sample, with (ft8, mtd), Ft8PeriodSamples, "FT8", 15, true, 49};
@@ -185,11 +188,13 @@ Mode modeOf (QString const& name)
             Ft4PeriodSamples, "FT4", 7.5, false, 21};
   if ("fst4" == name)
     return {fixture ("fst4-engine.wav"), {{"mode", "FST4"}, {"trperiod", 15}, {"depth", 3}, {"nfa", 1300},
-                                           {"nfb", 1700}, {"rxfreq", 1500}, {"utc", "00:15:00"}},
+                                           {"nfb", 1700}, {"rxfreq", 1500}, {"utc", "00:15:00"},
+                                           {"noise_blanker_level", -3}},
             15 * SampleRate, "FST4", 15, false, 39};
   if ("fst4w" == name)
     return {fixture ("fst4w-engine.wav"), {{"mode", "FST4W"}, {"trperiod", 120}, {"depth", 1}, {"nfa", 1300},
-                                            {"nfb", 1700}, {"rxfreq", 1500}, {"utc", "00:16:00"}},
+                                            {"nfb", 1700}, {"rxfreq", 1500}, {"utc", "00:16:00"},
+                                            {"noise_blanker_level", -3}},
             120 * SampleRate, "FST4W", 120, false, 387};
   if ("q65" == name)
     return {fixture ("q65-engine.wav"), {{"mode", "Q65"}, {"trperiod", 15}, {"submode", 0}, {"depth", 3},

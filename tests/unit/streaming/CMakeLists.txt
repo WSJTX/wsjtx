@@ -114,11 +114,11 @@ if (UNIX)
   target_link_libraries (test_stream_stdin Threads::Threads)
   add_test (NAME test_stream_stdin COMMAND test_stream_stdin)
   set_tests_properties (test_stream_stdin PROPERTIES LABELS "streaming" TIMEOUT 60)
-  # The reader with its allocations or its thread start failing.
+  # The reader with its allocations or its thread start failing, and at exit.
   add_executable (test_stream_stdin_failures test_stream_stdin_failures.c)
   target_include_directories (test_stream_stdin_failures PRIVATE ${CMAKE_SOURCE_DIR}/lib)
   target_link_libraries (test_stream_stdin_failures Threads::Threads)
-  foreach (failure memory thread drained)
+  foreach (failure memory thread drained exit_ended exit_reading)
     add_test (NAME test_stream_stdin_${failure} COMMAND test_stream_stdin_failures ${failure})
     set_tests_properties (test_stream_stdin_${failure} PROPERTIES LABELS "streaming" TIMEOUT 60)
   endforeach ()

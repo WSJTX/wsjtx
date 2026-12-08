@@ -57,12 +57,19 @@ contains
     end if
   end function cli_tolerance
 
-  pure integer function cli_exp_decode(mode, value, explicitly_set) result(flags)
+  ! -X's flags; without -X, WSJT-X's NB 0 (an upper byte of 3) where FST4 or FST4W can
+  ! decode: in those modes, and in every mode on the stream, which can switch to them.
+  pure integer function cli_exp_decode(mode, value, explicitly_set, stream) result(flags)
     integer, intent(in) :: mode, value
     logical, intent(in) :: explicitly_set
+    logical, intent(in), optional :: stream
+    logical :: any_mode
 
+    any_mode = .false.
+    if (present(stream)) any_mode = stream
     flags = value
-    if (.not. explicitly_set .and. (mode == 240 .or. mode == 241 .or. mode == 242)) flags = 3 * 256
+    if (.not. explicitly_set .and. (any_mode .or. mode == 240 .or. mode == 241 .or. mode == 242)) &
+         flags = 3 * 256
   end function cli_exp_decode
 
   pure subroutine normalize_station_options(mycall, hiscall, hisgrid)

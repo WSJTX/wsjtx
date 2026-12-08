@@ -27,7 +27,14 @@
  * lib/stream_setmode.c, called from jt9_stream's setup), or the CRT stops
  * at 0x1A and rewrites CRLF, and _setmode would wait behind the reader's
  * _read. Nothing here is freed or destroyed: at exit the reader may still
- * be parked in read(). Called via bind(C) from Fortran.
+ * be blocked in read(). Called via bind(C) from Fortran.
+ *
+ * No reader is ending when the process's last step ends the threads. On
+ * Windows, ExitProcess ends every other thread where it stands; a reader
+ * ended inside winpthreads' thread-exit cleanup leaves that library's lock
+ * held, and libgomp's teardown then waits for it forever. So at exit
+ * (atexit) a reader that has seen its input end is joined, and one still
+ * reading never ends.
  */
 #include <math.h>
 #include <stdint.h>
@@ -62,6 +69,9 @@ static struct stream_chunk *head, *tail;
 /* Bytes held: unread data and the headers of the chunks holding it. */
 static int64_t buffered;
 static int ended, failed, threaded;
+static pthread_t reader;
+/* The process is exiting: a reader that has not ended parks rather than ending. */
+static int exiting;
 /* Seconds stream_stdin_read_fully spent waiting for input since stream_stdin_waited last asked. */
 static double waited;
 static double consumed_arrival = -1.0;
@@ -107,6 +117,18 @@ static int64_t read_stdin(char *buf, int64_t n)
 #endif
 }
 
+/* Waits for the process to end, holding no lock. */
+static void park(void)
+{
+  for (;;) {
+#ifdef _WIN32
+    Sleep(INFINITE);
+#else
+    pause();
+#endif
+  }
+}
+
 static void *stream_stdin_reader(void *unused)
 {
   static char block[STREAM_STDIN_BLOCK];
@@ -125,6 +147,10 @@ static void *stream_stdin_reader(void *unused)
       memcpy(chunk->data, block, (size_t) r);
     }
     pthread_mutex_lock(&lock);
+    if (exiting) {
+      pthread_mutex_unlock(&lock);
+      park();
+    }
     if (chunk) {
       /* Stamped under the lock, so buffered_before(t) sees every chunk stamped before t. */
       chunk->arrival = stream_stdin_now();
@@ -141,16 +167,26 @@ static void *stream_stdin_reader(void *unused)
   }
 }
 
+/* At exit: joins a reader that has seen its input end, and keeps one still
+ * reading from ending. */
+static void stream_stdin_finish(void)
+{
+  pthread_mutex_lock(&lock);
+  int done = ended;
+  exiting = 1;
+  pthread_mutex_unlock(&lock);
+  if (done) pthread_join(reader, NULL);
+}
+
 int64_t stream_stdin_read_fully(void *buf, int64_t n)
 {
   static int started;
   char *p = (char *) buf;
   int64_t total = 0;
   if (!started) {
-    pthread_t reader;
     started = 1;
     threaded = pthread_create(&reader, NULL, stream_stdin_reader, NULL) == 0;
-    if (threaded) pthread_detach(reader);
+    if (threaded) atexit(stream_stdin_finish);
   }
   if (!threaded) {
     while (total < n) {
