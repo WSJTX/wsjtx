@@ -24,7 +24,8 @@ namespace
     "FST4",
     "FST4W",
     "Q65",
-    "JTTY"
+    "JTTY",
+    "CW"
   };
   std::size_t constexpr mode_names_size = sizeof (mode_names) / sizeof (mode_names[0]);
 }

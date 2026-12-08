@@ -400,6 +400,7 @@ private:
   void setupJT65 ();
   void setupQ65 ();
   void setupJTTY ();
+  void setupCW ();
   bool setupMSK144 ();
   void setupWSPR ();
   void setupEcho ();
@@ -751,6 +752,7 @@ private slots:
   void on_cbCQTx_toggled(bool b);
   void on_actionMSK144_triggered();
   void on_actionJTTY_triggered();
+  void on_actionCW_triggered();
   void on_actionQ65_triggered();
   void on_actionFreqCal_triggered();
   void splash_done ();

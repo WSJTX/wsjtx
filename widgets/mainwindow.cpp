@@ -12093,19 +12093,20 @@ void MainWindow::switch_mode (Mode mode)
 void MainWindow::WSPR_config(bool b)
 {
   // Hound mode skips switch_mode() to preserve the operating frequency.
+  bool const liveEntry = liveEntryMode ();
   bool const jtty = m_mode == "JTTY";
-  progressBar.setVisible(!jtty);
-  ui->cbLowerCase->setVisible(jtty);
+  progressBar.setVisible(!liveEntry);
+  ui->cbLowerCase->setVisible(jtty);     // Morse carries no case
   updateJttyQsoFieldsVisibility();
   if (jtty) updateJttySentExchange();
   auto const decoded_font = jttyDisplayFont ();
   if (ui->Tx_Message->styleSheet () != font_as_stylesheet (decoded_font)) setDecodedTextFont (decoded_font);
-  ui->autoButton->setEnabled(!jtty);
-  ui->autoButton->setVisible(!jtty);
+  ui->autoButton->setEnabled(!liveEntry);
+  ui->autoButton->setVisible(!liveEntry);
   ui->rh_decodes_widget->setVisible(!b);     // UR disable for AL + widescreen version
   ui->controls_stack_widget->setCurrentIndex (b && m_mode != "Echo" ? 2 : 0);
   if(m_mode=="Echo") ui->controls_stack_widget->setCurrentIndex(3);
-  if(m_mode=="JTTY") ui->controls_stack_widget->setCurrentIndex(1);
+  if (liveEntry) ui->controls_stack_widget->setCurrentIndex(1);
   ui->QSO_controls_widget->setVisible (!b);
   ui->DX_controls_widget->setVisible (!b or (m_mode=="Echo"));
   ui->lh_decodes_title_label->setVisible(!b and ui->cbMenus->isChecked());

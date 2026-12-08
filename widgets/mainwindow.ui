@@ -5336,6 +5336,7 @@ Double-click to reset to the standard 73 message</string>
     <addaction name="actionQ65"/>
     <addaction name="separator"/>
     <addaction name="actionJTTY"/>
+    <addaction name="actionCW"/>
     <addaction name="actionMSK144"/>
     <addaction name="separator"/>
     <addaction name="actionFST4W"/>
@@ -6596,6 +6597,17 @@ Double-click to reset to the standard 73 message</string>
    </property>
    <property name="text">
     <string>JTTY</string>
+   </property>
+  </action>
+  <action name="actionCW">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>CW</string>
+   </property>
+   <property name="toolTip">
+    <string>Transmit-only CW, keyed from the keyboard. Received CW is copied by ear.</string>
    </property>
   </action>
  </widget>
