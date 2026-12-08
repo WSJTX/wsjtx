@@ -46,13 +46,12 @@ struct ProcessResult
   QProcess::ExitStatus exitStatus {QProcess::CrashExit};
   QByteArray standardOutput;
   QByteArray standardError;
-  qint64 elapsedMs {-1};        // from the write to the exit, or to the kill
+  // From writing input (runOpenSession: from closing it) to exit;
+  // on a timeout, includes the kill and up to 5 s waiting for it.
+  qint64 elapsedMs {-1};
 
-  // What a failing check prints. A process that hangs writes nothing to
-  // stderr, so the bare stream leaves a timeout looking like an empty
-  // message. Say how long it ran and what it had already produced: that
-  // separates "never wrote the expected output" from "wrote it and then
-  // would not exit", which need looking at in different places.
+  // What a failing check prints. A hung process may have written nothing
+  // to stderr, so add how long it ran and what it wrote to stdout.
   QByteArray diagnostics () const
   {
     QByteArray text {standardError};
