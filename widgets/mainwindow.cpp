@@ -3888,7 +3888,7 @@ void MainWindow::initializeUpdateChecker ()
   m_updatePollTimer.setInterval (UpdateChecker::poll_timer_interval_ms);
   connect (&m_updatePollTimer, &QTimer::timeout, this, &MainWindow::maybeRunScheduledUpdateCheck);
 
-  if (!m_automated_test)
+  if (!m_automated_test && !m_updateChecker->current_version ().is_devel ())
     {
       m_updatePollTimer.start ();
       QTimer::singleShot (5000, this, &MainWindow::maybeRunScheduledUpdateCheck);
@@ -3897,7 +3897,14 @@ void MainWindow::initializeUpdateChecker ()
 
 void MainWindow::maybeRunScheduledUpdateCheck ()
 {
-  if (!m_updateAutoCheckEnabled || !m_updatePollTimer.isActive () || m_updateChecker->is_checking ()) return;
+  if (!m_updateAutoCheckEnabled
+      || !m_updatePollTimer.isActive ()
+      || !m_updateChecker
+      || m_updateChecker->current_version ().is_devel ()
+      || m_updateChecker->is_checking ())
+    {
+      return;
+    }
   auto const now_utc = QDateTime::currentDateTimeUtc ();
   auto const key = lastUpdateCheckKey (m_updateChannel);
   auto const last_str = m_multi_settings->common_value (key).toString ();
@@ -3917,6 +3924,7 @@ void MainWindow::maybeRunScheduledUpdateCheck ()
 bool MainWindow::shouldNotifyBackgroundUpdate (UpdateChecker::ReleaseInfo const& release) const
 {
   if (!m_updateAutoCheckEnabled) return false;
+  if (m_updateChecker && m_updateChecker->current_version ().is_devel ()) return false;
   if (m_updateChannel == UpdateChecker::Channel::Stable && release.prerelease) return false;
   if (!m_sessionDismissedUpdateVersion.isEmpty ()
       && m_sessionDismissedUpdateVersion == release.version_string)
