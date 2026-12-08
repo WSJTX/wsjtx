@@ -49,7 +49,10 @@ linux_ci_image_inputs() {
         .github/images/linux-ci/Dockerfile.jammy \
         .github/scripts/qt5-source-config.sh \
         .github/scripts/build-qt-linux.sh \
-        .github/scripts/build-hamlib-linux.sh
+        .github/scripts/build-hamlib-linux.sh \
+        .github/scripts/build-hamlib-streaming-linux.sh \
+        .github/scripts/hamlib-streaming-config.sh \
+        .github/scripts/verify-hamlib-streaming.py
       ;;
     normal-bookworm)
       printf '%s\n' \

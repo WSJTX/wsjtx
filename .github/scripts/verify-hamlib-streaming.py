@@ -19,9 +19,28 @@ def dependency(build):
     header = (build / "include/hamlib/config.h").read_text()
     require(re.search(r"^\s*#define\s+HAVE_SAMPLERATE\s+1\s*$", header, re.M),
             "The streaming Hamlib build requires libsamplerate support")
-    contents = (build / "hamlib.pc").read_text()
+    require_samplerate_metadata(build / "hamlib.pc")
+
+
+def require_samplerate_metadata(metadata):
+    contents = metadata.read_text()
     require(re.search(r"^Requires\.private:[^\n]*\bsamplerate\b", contents, re.M),
             "Hamlib pkg-config metadata is missing its private samplerate dependency")
+
+
+def installed_dependency(prefix, expected_commit):
+    marker = prefix / "share/wsjtx-ci/hamlib-streaming-commit"
+    commit = marker.read_text().strip()
+    require(commit == expected_commit,
+            f"Hamlib streaming commit mismatch: expected {expected_commit}, got {commit}")
+    archive = prefix / "lib/libhamlib.a"
+    require(archive.is_file() and archive.stat().st_size > 0,
+            f"Hamlib static library is missing or empty: {archive}")
+    require_samplerate_metadata(prefix / "lib/pkgconfig/hamlib.pc")
+    help_text = subprocess.check_output([str(prefix / "bin/rigctld"), "--help"],
+                                        stderr=subprocess.STDOUT, text=True)
+    require("stream-metadata-interval" in help_text,
+            "The installed rigctld does not provide streaming support")
 
 
 def configuration(build):
@@ -82,6 +101,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="check", required=True)
     subparsers.add_parser("dependency").add_argument("build", type=Path)
+    install_parser = subparsers.add_parser("installed-dependency")
+    install_parser.add_argument("prefix", type=Path)
+    install_parser.add_argument("expected_commit")
     subparsers.add_parser("configuration").add_argument("build", type=Path)
     subparsers.add_parser("executable").add_argument("binary", type=Path)
     result_parser = subparsers.add_parser("results")
@@ -91,6 +113,8 @@ def main():
     try:
         if args.check == "dependency":
             dependency(args.build)
+        elif args.check == "installed-dependency":
+            installed_dependency(args.prefix, args.expected_commit)
         elif args.check == "configuration":
             configuration(args.build)
         elif args.check == "executable":
