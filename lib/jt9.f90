@@ -168,7 +168,8 @@ program jt9
     option ('his-call', .true., 'x', 'his callsign', 'CALL'),                &
     option ('his-grid', .true., 'g', 'his grid locator', 'GRID'),            &
     option ('experience-decode', .true., 'X',                                &
-        'experience based decoding flags (1..n), default FLAGS=0',           &
+        'experience based decoding flags (1..n), default FLAGS=0, or '//    &
+        '768 (noise blanker 0) in FST4 and FST4W and on the stream',         &
         'FLAGS') ]
 
   type(dec_data), allocatable :: shared_data
@@ -433,7 +434,7 @@ program jt9
         if (mode .eq. 144 .and. TRperiod .eq. 60.d0) TRperiod = 30.d0  ! MSK144
 
         ntol=cli_tolerance(mode,ntol,have_ntol)
-        nexp_decode=cli_exp_decode(mode,nexp_decode,nexp_decode_set)
+        nexp_decode=cli_exp_decode(mode,nexp_decode,nexp_decode_set,stream=.true.)
         call normalize_station_options(mycall,hiscall,hisgrid)
         allocate(shared_data)
         ! jt9's stub refuses here, before anything is written.

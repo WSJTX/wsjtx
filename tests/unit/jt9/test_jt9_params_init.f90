@@ -130,6 +130,11 @@ contains
     end do
     call assert_true(cli_exp_decode(8, 0, .false.) == 0, 'other modes retain zero experiment flags')
     call assert_true(cli_exp_decode(65, 64, .false.) == 64, 'other modes retain nonzero experiment flags')
+    ! The stream can switch to FST4 or FST4W from any mode.
+    call assert_true(cli_exp_decode(8, 0, .false., stream=.true.) == 768, 'the stream defaults to 768 in FT8')
+    call assert_true(cli_exp_decode(8, 0, .true., stream=.true.) == 0, 'explicit stream experiment flags zero survives')
+    call assert_true(cli_exp_decode(8, 64, .true., stream=.true.) == 64, 'explicit stream experiment flags survive')
+    call assert_true(cli_exp_decode(8, 0, .false., stream=.false.) == 0, 'a file decode keeps zero outside FST4')
 
     mycall = 'b'
     hiscall = 'W9XYZ/P'

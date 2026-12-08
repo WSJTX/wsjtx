@@ -222,6 +222,14 @@ void compareLines (QStringList rendered, QStringList expected, DecodeOutputPlan:
     QCOMPARE (describe (DecodeOutputPlan::prepareLine (rendered[i].toLatin1 (), context)),
               describe (DecodeOutputPlan::prepareLine (expected[i].toLatin1 (), context)));
 }
+
+// The activity a contest_type names, in SpecialOperatingActivity's order.
+SpecialOperatingActivity activityOf (QString const& contestType)
+{
+  static QStringList const names {"none", "na_vhf", "eu_vhf", "field_day", "rtty", "ww_digi", "fox", "hound",
+                                  "arrl_digi", "q65_pileup"};
+  return SpecialOperatingActivity (std::max (0, int (names.indexOf (contestType))));
+}
 }
 
 Q_DECLARE_METATYPE (DecodeEventLine::Decode)
@@ -562,11 +570,23 @@ private slots:
                             directory.filePath ("codec"));
     QVERIFY2 (codec.ok, codec.err.constData ());
 
+    DecodeOutputPlan::PreparationContext context;
+    context.mode = keys.value ("mode").toString ();
+    context.myCall = "K1JT";
+    context.diskData = true;
+    context.multithreadFt8 = keys.value ("multithreaded_ft8").toBool ();
+    context.ft8DecoderStart = keys.value ("ft8_decoder_start").toInt (3);
+    context.specOp = activityOf (keys.value ("contest_type").toString ());
+    context.reduceFalseDecodes = keys.value ("reduce_false_decodes").toBool ();
+    // jt9 prints the decodes WSJT-X rejects as false, which the codec never
+    // sends; noise can make one (ft8sim's WAVs are new each run).
     QStringList expected, expectedFinished;
     for (auto const& line : jt9.out.split ('\n'))
       {
         if (line.isEmpty ()) continue;
-        (line.startsWith ("<DecodeFinished>") ? expectedFinished : expected) << QString::fromLatin1 (line);
+        if (line.startsWith ("<DecodeFinished>")) expectedFinished << QString::fromLatin1 (line);
+        else if (DecodeOutputPlan::prepareLine (line, context).disposition != DecodeOutputPlan::LineDisposition::Ignore)
+          expected << QString::fromLatin1 (line);
       }
     QStringList rendered, renderedFinished;
     int exposures = 0;
@@ -592,12 +612,6 @@ private slots:
     if (QString::fromLatin1 (QTest::currentDataTag ()).endsWith ("-counts")) QVERIFY (expected.isEmpty ());
     else QVERIFY2 (!expected.isEmpty (), jt9.out.constData ());
 
-    DecodeOutputPlan::PreparationContext context;
-    context.mode = keys.value ("mode").toString ();
-    context.myCall = "K1JT";
-    context.diskData = true;
-    context.multithreadFt8 = keys.value ("multithreaded_ft8").toBool ();
-    context.ft8DecoderStart = keys.value ("ft8_decoder_start").toInt (3);
     // The multithreaded decoder's threads finish in any order.
     compareLines (rendered, expected, context, context.multithreadFt8);
     if (QTest::currentTestFailed ()) return;

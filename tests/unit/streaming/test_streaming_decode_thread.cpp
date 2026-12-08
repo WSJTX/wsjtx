@@ -171,7 +171,8 @@ QString labelOf (QString utc)
 }
 
 // A mode's recording and settings, as the codec's measurements and the
-// stream's other rows decode them, depth 3.
+// stream's other rows decode them, depth 3; FST4 and FST4W with the
+// costliest noise blanker (-3, 21 passes), which WSJT-X cannot send.
 struct Mode
 {
   QString wav;
@@ -188,7 +189,8 @@ Mode modeOf (QString const& name)
   QJsonObject const mtd {{"multithreaded_ft8", true}, {"ft8_threads", 2}, {"ft8_decoder_start", 0}};
   auto const ft8Sample = inSamples ("FT8/210703_133430.wav");
   auto const fst4Sample = inSamples ("FST4+FST4W/210115_0058.wav");
-  QJsonObject const fst4 {{"mode", "FST4"}, {"trperiod", 60}, {"rxfreq", 1331}, {"nutc", 5800}, {"depth", 3}};
+  QJsonObject const fst4 {{"mode", "FST4"}, {"trperiod", 60}, {"rxfreq", 1331}, {"nutc", 5800}, {"depth", 3},
+                          {"noise_blanker_level", -3}};
   if ("ft8" == name) return {ft8Sample, ft8, Ft8PeriodSamples, "FT8", 15, false};
   if ("ft8-mtd" == name) return {ft8Sample, with (ft8, mtd), Ft8PeriodSamples, "FT8", 15, true};
   if ("ft4" == name)
@@ -196,7 +198,8 @@ Mode modeOf (QString const& name)
             Ft4PeriodSamples, "FT4", 7.5, false};
   if ("fst4" == name)
     return {fixture ("fst4-engine.wav"), {{"mode", "FST4"}, {"trperiod", 15}, {"depth", 3}, {"nfa", 1300},
-                                           {"nfb", 1700}, {"rxfreq", 1500}, {"utc", "00:15:00"}},
+                                           {"nfb", 1700}, {"rxfreq", 1500}, {"utc", "00:15:00"},
+                                           {"noise_blanker_level", -3}},
             15 * SampleRate, "FST4", 15, false};
   if ("q65" == name)
     return {fixture ("q65-engine.wav"), {{"mode", "Q65"}, {"trperiod", 15}, {"submode", 0}, {"depth", 3},
@@ -219,7 +222,8 @@ Mode modeOf (QString const& name)
     return {fst4Sample, with (fst4, {{"nfa", 200}, {"nfb", 4000}}), 60 * SampleRate, "FST4", 60, false};
   if ("fst4w-1800" == name)
     return {inSamples ("FST4+FST4W/201230_0300.wav"), {{"mode", "FST4W"}, {"trperiod", 1800}, {"rxfreq", 1433},
-                                                        {"ntol", 100}, {"nutc", 30000}, {"depth", 3}},
+                                                        {"ntol", 100}, {"nutc", 30000}, {"depth", 3},
+                                                        {"noise_blanker_level", -3}},
             1800 * SampleRate, "FST4W", 1800, false};
   if ("q65-300a" == name)
     return {inSamples ("Q65/300A_Optical_Scatter/201210_0505.wav"), {{"mode", "Q65"}, {"trperiod", 300},

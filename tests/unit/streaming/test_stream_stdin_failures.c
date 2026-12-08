@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lib/stream_stdin.c with its allocations or its thread start failing, and its
-// accounting of what it holds. Run as "memory", "thread" or "drained".
+// lib/stream_stdin.c with its allocations or its thread start failing, its
+// accounting of what it holds, and its reader at exit. Run as "memory",
+// "thread", "drained", "exit_ended" or "exit_reading".
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -23,11 +24,44 @@ static int failing_create (pthread_t *t, pthread_attr_t const *a, void *(*f) (vo
   return fail_thread ? EAGAIN : pthread_create (t, a, f, arg);
 }
 
+// The exit handler the reader's start registers, the joins it makes, and
+// whether the reader parked.
+static void (*at_exit) (void);
+static int registrations, joins, join_result = -1, parked;
+static pthread_mutex_t parked_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int recording_atexit (void (*f) (void))
+{
+  ++registrations;
+  at_exit = f;
+  return 0;
+}
+
+static int counting_join (pthread_t t, void **result)
+{
+  ++joins;
+  return join_result = pthread_join (t, result);
+}
+
+static int parking_pause (void)
+{
+  pthread_mutex_lock (&parked_lock);
+  parked = 1;
+  pthread_mutex_unlock (&parked_lock);
+  return pause ();
+}
+
 #define malloc failing_malloc
 #define pthread_create failing_create
+#define atexit recording_atexit
+#define pthread_join counting_join
+#define pause parking_pause
 #include "stream_stdin.c"
 #undef malloc
 #undef pthread_create
+#undef atexit
+#undef pthread_join
+#undef pause
 
 #define PIECE 1000
 
@@ -53,11 +87,18 @@ static void pause_for (long us)
   nanosleep (&d, NULL);
 }
 
+// What the test waits for when the alarm fires.
+static char const *const timeouts[] = {
+  "FAIL  timed out: the reader delivered nothing more\n",
+  "FAIL  timed out: the exit handler's join did not return\n",
+  "FAIL  timed out: the exit handler waited for a reader still reading\n"};
+static volatile sig_atomic_t waiting;
+
 static void timed_out (int signal)
 {
-  static char const message[] = "FAIL  timed out: the reader delivered nothing more\n";
+  char const *message = timeouts[waiting];
   (void) signal;
-  if (write (1, message, sizeof message - 1) < 0) _exit (1);
+  if (write (1, message, strlen (message)) < 0) _exit (1);
   _exit (1);
 }
 
@@ -161,9 +202,54 @@ int main (int argc, char **argv)
       check ("every byte arrives", got == pieces * PIECE - 1);
       check ("and once the input is drained nothing is held", held () == 0);
     }
+  else if (!strcmp (mode, "exit_ended"))
+    {
+      pieces = 3;
+      pause_us = 1000;
+      close_after = 1;
+      pthread_create (&thread, NULL, producer, NULL);
+      int64_t const got = consume (4096, &last, &exact);
+      check ("every byte arrives", got == pieces * PIECE && exact);
+      check ("the reader's start registers its exit handler", registrations == 1 && at_exit);
+      waiting = 1;
+      if (at_exit) at_exit ();
+      waiting = 0;
+      check ("at exit a reader whose input ended is joined", joins == 1 && join_result == 0);
+    }
+  else if (!strcmp (mode, "exit_reading"))
+    {
+      // One piece, and the input stays open.
+      pieces = 1;
+      pthread_create (&thread, NULL, producer, NULL);
+      unsigned char b[PIECE];
+      check ("the piece arrives", stream_stdin_read_fully (b, PIECE) == PIECE);
+      check ("the reader's start registers its exit handler", registrations == 1 && at_exit);
+      // A join here would wait for the alarm; a bounded wait shows in the time.
+      waiting = 2;
+      double const start = stream_stdin_now ();
+      if (at_exit) at_exit ();
+      waiting = 0;
+      check ("at exit a reader still reading is not joined, nor waited for",
+             joins == 0 && stream_stdin_now () - start < 1);
+      // Its input ends during the exit: it parks rather than ending.
+      close (wfd);
+      double const deadline = stream_stdin_now () + 10;
+      int now_parked = 0;
+      while (!now_parked && stream_stdin_now () < deadline)
+        {
+          pause_for (1000);
+          pthread_mutex_lock (&parked_lock);
+          now_parked = parked;
+          pthread_mutex_unlock (&parked_lock);
+        }
+      pthread_mutex_lock (&lock);
+      int const now_ended = ended;
+      pthread_mutex_unlock (&lock);
+      check ("and when its input then ends it parks rather than ending", now_parked && !now_ended);
+    }
   else
     {
-      fprintf (stderr, "usage: %s memory|thread|drained\n", argv[0]);
+      fprintf (stderr, "usage: %s memory|thread|drained|exit_ended|exit_reading\n", argv[0]);
       return 2;
     }
   pthread_join (thread, NULL);

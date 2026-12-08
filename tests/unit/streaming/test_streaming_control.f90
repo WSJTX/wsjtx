@@ -192,21 +192,24 @@ program test_streaming_control
   call expect_action('{"t":"configure","mycall":"]}x\"}","rxfreq":1500}', CTRL_CONFIGURE)
 
   ! The GUI's Aggressive setting is an integer; its Q65 pileup decoding is
-  ! nexp_decode's bit 7, packed with the contest keys.
+  ! nexp_decode's bit 7, packed with the contest keys. A frame that leaves
+  ! noise_blanker_level out sets WSJT-X's NB 0, the upper byte 3 (768).
   call expect_aggressive('{"t":"configure","aggressive":7}', .true., 7, '')
   call expect_aggressive('{"t":"configure","rxfreq":1500}', .false., 0, '')
   call expect_aggressive('{"t":"configure","aggressive":"7"}', .false., 0, 'aggressive')
-  call expect_nexp('{"t":"configure","q65_pileup":true}', .true., 128, '')
-  call expect_nexp('{"t":"configure","q65_pileup":false}', .true., 0, '')
-  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","q65_pileup":true}', .true., 129, '')
+  call expect_nexp('{"t":"configure","q65_pileup":true}', .true., 896, '')
+  call expect_nexp('{"t":"configure","q65_pileup":false}', .true., 768, '')
+  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","q65_pileup":true}', .true., 897, '')
   call expect_nexp('{"t":"configure","q65_pileup":1}', .false., 0, 'q65_pileup')
   ! The GUI's Q65 Pileup activity sets both; q65_pileup in the frame wins.
-  call expect_nexp('{"t":"configure","contest_type":"q65_pileup"}', .true., 129, '')
-  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","single_decode":true}', .true., 161, '')
-  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","q65_pileup":false}', .true., 1, '')
-  call expect_nexp('{"t":"configure","q65_pileup":false,"contest_type":"q65_pileup"}', .true., 1, '')
-  call expect_nexp('{"t":"configure","contest_type":"na_vhf"}', .true., 1, '')
-  call expect_nexp('{"t":"configure","contest_type":"ww_digi"}', .true., 1, '')
+  call expect_nexp('{"t":"configure","contest_type":"q65_pileup"}', .true., 897, '')
+  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","single_decode":true}', .true., 929, '')
+  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","q65_pileup":false}', .true., 769, '')
+  call expect_nexp('{"t":"configure","q65_pileup":false,"contest_type":"q65_pileup"}', .true., 769, '')
+  call expect_nexp('{"t":"configure","contest_type":"na_vhf"}', .true., 769, '')
+  call expect_nexp('{"t":"configure","contest_type":"ww_digi"}', .true., 769, '')
+  ! -3, which WSJT-X cannot send, is still the client's to choose.
+  call expect_nexp('{"t":"configure","contest_type":"none","noise_blanker_level":-3}', .true., 0, '')
   ! contest_type is one of the ten activities exactly, as written: any other
   ! string is out of range, and the frame's group is not set.
   call expect_contest('{"t":"configure","contest_type":"NA_VHF"}', 'range')

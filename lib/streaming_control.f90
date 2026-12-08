@@ -467,8 +467,8 @@ module streaming_control
      ! contest_string_to_int_ (SpecOp 5/8/9 -> 1; Configuration.hpp:318 enum).
      ! Each group replaces its whole value: a frame with any one of
      ! contest_type, single_decode, vhf_features, noise_blanker_level and
-     ! q65_pileup sets all five, those it leaves out to none, false and a
-     ! blanker byte of 0 (noise_blanker_level -3), so send them together;
+     ! q65_pileup sets all five, those it leaves out to none, false and 0
+     ! (a blanker byte of 3), so send them together;
      ! likewise depth_level, q65_maxiters_level, use_averaging, deep_ap_search
      ! and q65_auto_clear_average. contest_type "q65_pileup" in a frame without
      ! q65_pileup sets q65_pileup true, as the GUI's Q65 Pileup activity sets
@@ -2379,12 +2379,12 @@ contains
             cfg%nexp_decode_packed = ior(cfg%nexp_decode_packed, 64)
        if (merge(cfg%q65_pileup, cfg%contest_q65_pileup, cfg%q65_pileup_set))  &
             cfg%nexp_decode_packed = ior(cfg%nexp_decode_packed, 128)
-       if (cfg%noise_blanker_level_set) then
-          nb = cfg%noise_blanker_level + 3        ! -3 offset (3 = off)
-          if (nb .lt. 0)   nb = 0
-          if (nb .gt. 255) nb = 255
-          cfg%nexp_decode_packed = cfg%nexp_decode_packed + nb * 256
-       end if
+       ! Left out, noise_blanker_level is 0, WSJT-X's NB default.
+       nb = 3                                     ! -3 offset (3 = off)
+       if (cfg%noise_blanker_level_set) nb = cfg%noise_blanker_level + 3
+       if (nb .lt. 0)   nb = 0
+       if (nb .gt. 255) nb = 255
+       cfg%nexp_decode_packed = cfg%nexp_decode_packed + nb * 256
        cfg%nexp_decode_packed_set = .true.
     end if
   end subroutine pack_ndepth_nexp_decode_
