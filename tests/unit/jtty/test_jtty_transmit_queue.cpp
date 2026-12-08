@@ -37,6 +37,24 @@ private slots:
     QCOMPARE (queue.requests ().at (0).segments.at (0).text, full);
   }
 
+  void anExplicitLengthOverridesTheToneCount ()
+  {
+    // JTTY leaves samples at 0 and the length follows from its tones. Audio
+    // that is not JTTY tones -- CW -- carries its own length instead.
+    Jtty::TransmitSegment tones = segment ("TONES", 4);
+    QCOMPARE (tones.sampleCount (), qint64 {4 * 1536});
+    Jtty::TransmitSegment keyed;
+    keyed.text = "CQ";
+    keyed.samples = 7777;
+    QCOMPARE (keyed.sampleCount (), qint64 {7777});
+    // The queue measures progress by the same call, so both kinds work.
+    Jtty::TransmitQueue queue;
+    queue.append (1, {keyed});
+    queue.commitNext (7777);
+    QCOMPARE (queue.remainingSegments (7776), 1);
+    QCOMPARE (queue.remainingSegments (7777), 0);
+  }
+
   void progressDoesNotCompleteRequests ()
   {
     Jtty::TransmitQueue queue;
