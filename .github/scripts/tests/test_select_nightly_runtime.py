@@ -193,6 +193,24 @@ class MainTests(unittest.TestCase):
         output, _ = self.main("workflow_dispatch", [run(7, HEAD, "failure", day=16)])
         self.assertEqual(output, "run=true\n")
 
+    def test_an_alternate_scheduled_workflow_uses_its_own_history_and_title(self):
+        environment = {
+            "GITHUB_TOKEN": "token",
+            "GITHUB_REPOSITORY": "WSJTX/wsjtx-internal",
+            "GITHUB_SHA": HEAD,
+            "GITHUB_EVENT_NAME": "schedule",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_OUTPUT": str(self.output),
+            "GITHUB_STEP_SUMMARY": str(self.summary),
+            "SCHEDULED_WORKFLOW": "nightly-hamlib-streaming.yml",
+            "SCHEDULED_TITLE": "Scheduled Hamlib streaming",
+        }
+        with mock.patch.dict(os.environ, environment, clear=True), \
+                mock.patch.object(MODULE.GitHub, "develop_runs", return_value=[]) as develop_runs:
+            self.assertEqual(MODULE.main(), 0)
+        develop_runs.assert_called_once_with("nightly-hamlib-streaming.yml")
+        self.assertIn("## Scheduled Hamlib streaming", self.summary.read_text())
+
     def test_missing_token_fails(self):
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch("sys.stderr", new_callable=io.StringIO):
             self.assertEqual(MODULE.main(), 2)

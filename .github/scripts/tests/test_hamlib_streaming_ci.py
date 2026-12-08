@@ -198,13 +198,17 @@ class StreamingWorkflowCoverage(unittest.TestCase):
         for required in ("--no-tests=error", "--verbose", "--output-junit", "set -euo pipefail"):
             self.assertIn(required, run)
 
-    def test_normal_ci_calls_streaming_after_linux_without_an_opt_in_gate(self):
+    def test_main_ci_calls_streaming_after_linux_when_selected(self):
         caller = (self.workflows / "ci.yml").read_text()
         job = re.search(r"^  hamlib-streaming:\n(.*?)(?=^  \S|\Z)", caller, re.M | re.S)
         self.assertIsNotNone(job)
         self.assertIn("needs: [prepare, linux]", job.group(1))
         self.assertIn("uses: ./.github/workflows/build-hamlib-streaming.yml", job.group(1))
-        self.assertNotRegex(job.group(1), r"(?m)^    if:")
+        self.assertIn("if: needs.prepare.outputs.hamlib_streaming == 'true'", job.group(1))
+        prepare = re.search(r"^  prepare:\n(.*?)(?=^  \S|\Z)", caller, re.M | re.S)
+        self.assertIsNotNone(prepare)
+        self.assertIn("hamlib_streaming: ${{ steps.streaming-scope.outputs.run }}", prepare.group(1))
+        self.assertIn("run: .github/scripts/select-hamlib-streaming-ci.py", prepare.group(1))
 
     def test_image_verification_precedes_dependency_installation(self):
         self.assertLess(self.workflow.index("- name: Validate workflow inputs"),

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 API_VERSION = "2022-11-28"
 WORKFLOW = "nightly-runtime-tests.yml"
+SUMMARY_TITLE = "Nightly tests"
 COUNTED_CONCLUSIONS = ("success", "failure")
 
 
@@ -90,13 +91,14 @@ class GitHub:
         except urllib.error.HTTPError as error:
             raise RuntimeError(f"GET {path} failed with HTTP {error.code}") from error
 
-    def develop_runs(self) -> list[dict]:
-        path = f"/repos/{self.repository}/actions/workflows/{WORKFLOW}/runs"
+    def develop_runs(self, workflow: str = WORKFLOW) -> list[dict]:
+        path = f"/repos/{self.repository}/actions/workflows/{workflow}/runs"
         return self.call(path, {"branch": "develop", "status": "completed", "per_page": 100})["workflow_runs"]
 
 
-def summary(decision: Decision, head_sha: str, server: str, repository: str) -> str:
-    lines = ["## Nightly tests", ""]
+def summary(decision: Decision, head_sha: str, server: str, repository: str,
+            title: str = SUMMARY_TITLE) -> str:
+    lines = [f"## {title}", ""]
     lines.append(f"{'Testing' if decision.run else 'Skipping'} `{head_sha}`: {decision.reason}.")
     if decision.previous is not None:
         previous_sha = decision.previous.get("head_sha", "")
@@ -115,8 +117,13 @@ def main() -> int:
     head_sha = os.environ["GITHUB_SHA"]
     event_name = os.environ["GITHUB_EVENT_NAME"]
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    workflow = os.environ.get("SCHEDULED_WORKFLOW", WORKFLOW)
+    title = os.environ.get("SCHEDULED_TITLE", SUMMARY_TITLE)
+    if not workflow.endswith(".yml") or "/" in workflow or "\\" in workflow:
+        print("SCHEDULED_WORKFLOW must be a workflow file name", file=sys.stderr)
+        return 2
 
-    decision = decide(event_name, head_sha, GitHub(token, repository).develop_runs())
+    decision = decide(event_name, head_sha, GitHub(token, repository).develop_runs(workflow))
     print(f"{'Testing' if decision.run else 'Skipping'} {head_sha}: {decision.reason}")
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
@@ -125,7 +132,7 @@ def main() -> int:
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if step_summary:
         with open(step_summary, "a", encoding="utf-8") as stream:
-            stream.write(summary(decision, head_sha, server, repository))
+            stream.write(summary(decision, head_sha, server, repository, title))
     return 0
 
 
