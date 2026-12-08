@@ -81,15 +81,27 @@ namespace
     return matching (settings_path, R"(\.manual-\d{8}-\d{6})");
   }
 
-  // when a copy was made, from its name (a daily backup has only a date,
-  // so it sorts before a copy saved by hand on the same day)
+  // When a copy was made, from its name.  A daily backup has only a date;
+  // its time of day comes from the file's own modification time when that
+  // is on the same date (it is the moment the backup was written), so a
+  // backup made at 17:00 sorts after a copy saved by hand at noon.  If the
+  // modification time is of another date (the file was copied or restored
+  // later) the backup counts as midnight.
   QString candidate_key (QString const& settings_path, QString const& file)
   {
     auto const name = QFileInfo {file}.fileName ().mid (QFileInfo {settings_path}.fileName ().size ());
     static QRegularExpression const re {R"((\d{8})(?:-(\d{6}))?)"};
     auto const m = re.match (name);
     if (!m.hasMatch ()) return {};
-    return m.captured (1) + '-' + (m.captured (2).isEmpty () ? QString {"000000"} : m.captured (2));
+    QString time {m.captured (2)};
+    if (time.isEmpty ())
+      {
+        auto const modified = QFileInfo {file}.lastModified ();
+        time = modified.isValid () && date_stamp (modified) == m.captured (1)
+          ? QLocale::c ().toString (modified.time (), "HHmmss")
+          : QString {"000000"};
+      }
+    return m.captured (1) + '-' + time;
   }
 
   QStringList newest_first (QString const& settings_path, QStringList list)
@@ -250,11 +262,32 @@ namespace
     return "it holds no WSJT-X settings";
   }
 
-  QString newest_good (QStringList const& newest_first)
+  // Read a file once and check those very bytes; whoever uses the file
+  // uses these bytes, never a second read of the path (a sync client may
+  // replace the file in between).  Returns why not, or nothing if good.
+  QString read_checked (QString const& file, QByteArray * bytes)
+  {
+    if (!read_stable (file, bytes)) return "it cannot be read";
+    return check_bytes (*bytes, QFileInfo {file}.absolutePath ());
+  }
+
+  // the newest file that passes the check, with the bytes that passed
+  struct Good
+  {
+    QString file;
+    QByteArray bytes;
+  };
+
+  Good newest_good (QStringList const& newest_first)
   {
     for (auto const& file : newest_first)
       {
-        if (SettingsBackup::check (file).isEmpty ()) return file;
+        Good g;
+        if (read_checked (file, &g.bytes).isEmpty ())
+          {
+            g.file = file;
+            return g;
+          }
       }
     return {};
   }
@@ -267,13 +300,16 @@ namespace
     return r;
   }
 
+  // damaged_bytes = the bytes of the settings file that failed the check
+  // (kept as they were checked, not read again)
   SettingsBackup::Result restore (QString const& settings_path, QString const& why,
-                                  QDateTime const& now)
+                                  QByteArray const& damaged_bytes, QDateTime const& now)
   {
     using Action = SettingsBackup::Result::Action;
     SettingsBackup::Result r;
     auto const shown = native (settings_path);
-    auto const good = newest_good (recovery_candidates (settings_path));
+    auto const found = newest_good (recovery_candidates (settings_path));
+    auto const& good = found.file;
     if (good.isEmpty ())
       {
         // Qt keeps whatever it can parse and writes that back over the file,
@@ -281,7 +317,6 @@ namespace
         r.action = Action::damaged_no_backup;
         r.message = QString {"%1 cannot be used (%2) and no usable backup of it exists; "
                              "it was left as it is"}.arg (shown, why);
-        QByteArray damaged_bytes;
         QDir const dir {SettingsBackup::backup_directory (settings_path)};
         auto const name = QFileInfo {settings_path}.fileName ();
         auto const copy = dir.absoluteFilePath (name + ".damaged-" + time_stamp (now));
@@ -289,15 +324,14 @@ namespace
         for (auto const& earlier : damaged_copies (settings_path))
           {
             QByteArray earlier_bytes;
-            if (read_stable (settings_path, &damaged_bytes) && read_stable (earlier, &earlier_bytes)
-                && earlier_bytes == damaged_bytes)
+            if (read_stable (earlier, &earlier_bytes) && earlier_bytes == damaged_bytes)
               {
                 already_kept = true;
                 r.damaged_copy = earlier;
                 break;
               }
           }
-        if (!already_kept && read_stable (settings_path, &damaged_bytes) && dir.mkpath (".")
+        if (!already_kept && dir.mkpath (".")
             && write_file (copy, damaged_bytes, true))
           {
             r.damaged_copy = copy;
@@ -309,12 +343,7 @@ namespace
           }
         return r;
       }
-    QByteArray bytes;
-    if (!read_stable (good, &bytes))
-      {
-        return failure (QString {"%1 cannot be used (%2); the backup %3 could not be read"}
-                        .arg (shown, why, native (good)));
-      }
+    auto const& bytes = found.bytes;      // exactly what passed the check
 
     QFileInfo const settings {settings_path};
     QDir const dir {SettingsBackup::backup_directory (settings_path)};
@@ -329,8 +358,8 @@ namespace
     // it is until the replacement is committed (write_file is atomic): the
     // settings path is never missing, even if the program or the PC stops
     // in between.
-    QByteArray damaged_bytes, kept;
-    if (!read_stable (settings_path, &damaged_bytes) || !write_file (damaged, damaged_bytes, true)
+    QByteArray kept;
+    if (!write_file (damaged, damaged_bytes, true)
         || !read_stable (damaged, &kept) || kept != damaged_bytes)
       {
         QFile::remove (damaged);
@@ -361,21 +390,14 @@ namespace
     using Action = SettingsBackup::Result::Action;
     auto const shown = native (settings_path);
     auto const pending = pending_path (settings_path);
-    auto const why = SettingsBackup::check (pending);
+    QByteArray bytes;      // read once; these are the bytes checked and applied
+    auto const why = read_checked (pending, &bytes);
     if (!why.isEmpty ())
       {
         clear_pending (settings_path);
         return failure (QString {"The restore of %1 you asked for was not done: the staged "
                                  "copy cannot be used (%2); the file was left as it is"}
                         .arg (shown, why));
-      }
-    QByteArray bytes;
-    if (!read_stable (pending, &bytes))
-      {
-        clear_pending (settings_path);
-        return failure (QString {"The restore of %1 you asked for was not done: the staged "
-                                 "copy could not be read; try again from the dialog"}
-                        .arg (shown));
       }
     QString replaced;
     if (QFileInfo::exists (settings_path))
@@ -432,7 +454,9 @@ namespace
   }
 
   // the daily backup of a file that has been checked and found good
-  SettingsBackup::Result make_backup (QString const& settings_path, QDateTime const& now, int keep)
+  // bytes = the settings file as it was checked; they are what is copied
+  SettingsBackup::Result make_backup (QString const& settings_path, QByteArray const& bytes,
+                                      QDateTime const& now, int keep)
   {
     using Result = SettingsBackup::Result;
     Result r;
@@ -450,44 +474,36 @@ namespace
         return r;
       }
 
-    QByteArray bytes;
-    if (!read_stable (settings_path, &bytes))
-      {
-        return failure (QString {"%1 was changing while it was read; no backup made"}.arg (shown));
-      }
-
-    auto const reference = newest_good (existing);
+    auto const newest = newest_good (existing);
+    auto const& reference = newest.file;
     if (!reference.isEmpty ())
       {
-        QByteArray reference_bytes;
-        if (read_stable (reference, &reference_bytes))
+        auto const& reference_bytes = newest.bytes;
+        if (bytes == reference_bytes)
           {
-            if (bytes == reference_bytes)
-              {
-                r.action = Result::Action::unchanged;
-                r.backup_file = reference;
-                r.message = QString {"%1 is the same as the newest backup %2; no backup made"}
-                  .arg (shown, native (reference));
-                return r;
-              }
-            // a much smaller file is not trusted for a few days; after that
-            // the shrink is taken as deliberate (configurations deleted) and
-            // the file becomes the new reference, so backups never stay
-            // off for good
-            auto const reference_date = QDate::fromString (
-              QFileInfo {reference}.fileName ().section ('.', -2, -2), "yyyyMMdd");
-            bool const reference_is_stale = reference_date.isValid ()
-              && reference_date.daysTo (now.date ()) >= SettingsBackup::stale_reference_days;
-            if (bytes.size () * SettingsBackup::suspicious_ratio < reference_bytes.size ()
-                && !reference_is_stale)
-              {
-                r.action = Result::Action::suspicious;
-                r.backup_file = reference;
-                r.message = QString {"%1 is much smaller (%2 bytes) than the newest backup %3 "
-                                     "(%4 bytes); no backup made, older backups kept"}
-                  .arg (shown).arg (bytes.size ()).arg (native (reference)).arg (reference_bytes.size ());
-                return r;
-              }
+            r.action = Result::Action::unchanged;
+            r.backup_file = reference;
+            r.message = QString {"%1 is the same as the newest backup %2; no backup made"}
+              .arg (shown, native (reference));
+            return r;
+          }
+        // a much smaller file is not trusted for a few days; after that
+        // the shrink is taken as deliberate (configurations deleted) and
+        // the file becomes the new reference, so backups never stay
+        // off for good
+        auto const reference_date = QDate::fromString (
+          QFileInfo {reference}.fileName ().section ('.', -2, -2), "yyyyMMdd");
+        bool const reference_is_stale = reference_date.isValid ()
+          && reference_date.daysTo (now.date ()) >= SettingsBackup::stale_reference_days;
+        if (bytes.size () * SettingsBackup::suspicious_ratio < reference_bytes.size ()
+            && !reference_is_stale)
+          {
+            r.action = Result::Action::suspicious;
+            r.backup_file = reference;
+            r.message = QString {"%1 is much smaller (%2 bytes) than the newest backup %3 "
+                                 "(%4 bytes); no backup made, older backups kept"}
+              .arg (shown).arg (bytes.size ()).arg (native (reference)).arg (reference_bytes.size ());
+            return r;
           }
       }
 
@@ -523,9 +539,16 @@ namespace
   {
     SettingsBackup::Result r;
     if (!QFileInfo::exists (settings_path)) return r;  // first start, or removed on purpose
-    auto const why = SettingsBackup::check (settings_path);
-    if (!why.isEmpty ()) return restore (settings_path, why, now);
-    return make_backup (settings_path, now, keep);
+    QByteArray bytes;
+    if (!read_stable (settings_path, &bytes))
+      {
+        // locked or being rewritten: nothing is judged, nothing is touched
+        return failure (QString {"%1 could not be read steadily (is another program writing it?); "
+                                 "it was left as it is"}.arg (native (settings_path)));
+      }
+    auto const why = check_bytes (bytes, QFileInfo {settings_path}.absolutePath ());
+    if (!why.isEmpty ()) return restore (settings_path, why, bytes, now);
+    return make_backup (settings_path, bytes, now, keep);
   }
 }
 
@@ -592,13 +615,14 @@ namespace SettingsBackup
         return r;
       }
     if (!QFileInfo::exists (settings_path)) return r;
-    auto const why = check (settings_path);
+    QByteArray bytes;
+    auto const why = read_checked (settings_path, &bytes);
     if (!why.isEmpty ())
       {
         r.message = QString {"%1 cannot be used (%2); no backup made at exit"}.arg (shown, why);
         return r;
       }
-    return make_backup (settings_path, now, keep);
+    return make_backup (settings_path, bytes, now, keep);
   }
 
   QString suggested_copy_name (QString const& settings_path, QDateTime const& now)
@@ -628,16 +652,11 @@ namespace SettingsBackup
         r.message = "a copy cannot be written over the settings file itself";
         return r;
       }
-    auto const why = check (settings_path);
+    QByteArray bytes;      // read once: the bytes checked are the bytes copied
+    auto const why = read_checked (settings_path, &bytes);
     if (!why.isEmpty ())
       {
         r.message = QString {"%1 was not saved: %2"}.arg (shown, why);
-        return r;
-      }
-    QByteArray bytes;
-    if (!read_stable (settings_path, &bytes))
-      {
-        r.message = QString {"%1 was changing while it was read; try again"}.arg (shown);
         return r;
       }
     auto const folder = target_info.absolutePath ();
@@ -701,15 +720,11 @@ namespace SettingsBackup
 
   QString stage_restore (QString const& settings_path, QString const& source_file)
   {
-    auto const why = check (source_file);
+    QByteArray bytes;      // read once: the bytes checked are the bytes staged
+    auto const why = read_checked (source_file, &bytes);
     if (!why.isEmpty ())
       {
         return QString {"%1 cannot be used: %2"}.arg (native (source_file), why);
-      }
-    QByteArray bytes;
-    if (!read_stable (source_file, &bytes))
-      {
-        return QString {"%1 could not be read"}.arg (native (source_file));
       }
     QDir const dir {backup_directory (settings_path)};
     if (!dir.mkpath ("."))

@@ -296,6 +296,49 @@ private Q_SLOTS:
     QCOMPARE (read (ini_), good_ini ("K1NEXT"));
   }
 
+  // the order of a daily backup and a copy saved by hand on the SAME day
+  // follows the time each was written, not the kind of file
+  void same_day_copies_are_ordered_by_when_they_were_written ()
+  {
+    auto set_modified = [] (QString const& path, QDateTime const& when)
+      {
+        QFile f {path};
+        QVERIFY2 (f.open (QIODevice::ReadWrite), qPrintable (path));
+        QVERIFY (f.setFileTime (when, QFileDevice::FileModificationTime));
+        f.close ();
+        QCOMPARE (QFileInfo {path}.lastModified (), when);
+      };
+
+    // the daily backup was written at 17:00, after the copy saved at 12:30
+    write (ini_, good_ini ("K1EVE"));
+    QCOMPARE (SettingsBackup::run (ini_, day (1, 17)).action, Result::Action::backed_up);
+    auto const daily = SettingsBackup::backups (ini_).first ();
+    set_modified (daily, day (1, 17));
+    write (ini_, good_ini ("K1NOON"));
+    auto const saved = SettingsBackup::save_copy (
+      ini_, QDir {backup_dir ()}.absoluteFilePath (SettingsBackup::suggested_copy_name (ini_, day (1, 12))));
+    QVERIFY2 (saved.ok, qPrintable (saved.message));
+    write (ini_, good_ini ("K1NOON").left (40));
+    auto r = SettingsBackup::run (ini_, day (2));
+    QCOMPARE (r.action, Result::Action::restored);
+    QVERIFY (r.backup_file.endsWith (".bak"));
+    QCOMPARE (read (ini_), good_ini ("K1EVE"));
+
+    // written at 08:00, before the copy of 12:30: the copy is the newer one
+    set_modified (daily, day (1, 8));
+    write (ini_, good_ini ("K1NOON").left (40));
+    r = SettingsBackup::run (ini_, day (3));
+    QCOMPARE (r.action, Result::Action::restored);
+    QVERIFY (r.backup_file.contains (".manual-"));
+    QCOMPARE (read (ini_), good_ini ("K1NOON"));
+
+    // a modification time of another date says nothing: the backup counts as midnight
+    set_modified (daily, QDateTime {QDate {2026, 11, 20}, QTime {23, 0}});
+    write (ini_, good_ini ("K1NOON").left (40));
+    r = SettingsBackup::run (ini_, day (4));
+    QVERIFY (r.backup_file.contains (".manual-"));
+  }
+
   void damaged_without_backup_is_left_alone ()
   {
     write (ini_, QByteArray {"[Configuration]\nMyCa"});
