@@ -8584,7 +8584,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
 
       setXIT (ui->TxFreqSpinBox->value ());
     }
-    if(!m_bTxTime and !m_tune and (m_mode != "JTTY")) m_btxok=false;       //Time to stop transmitting
+    if(!m_bTxTime and !m_tune and !liveEntryMode ()) m_btxok=false;       //Time to stop transmitting
   }
 
   if ((m_mode=="WSPR" or m_mode=="FST4W")
@@ -8836,7 +8836,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
       }
     }
     if (g_iptt == 1 && m_iptt0 == 0 && m_config.radio_mode_ready ()) {
-      if (m_mode != "JTTY")
+      if (!liveEntryMode ())
         {
           beginTxEvidenceSession ();
         }
@@ -8856,7 +8856,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     }
     bool const superFoxFoxTx = m_mode=="FT8" && m_config.superFox() && m_specOp==SpecOp::FOX;
     if(m_restart) {
-      if(!superFoxFoxTx && m_mode!="JTTY") write_all("Tx",m_currentMessage);
+      if(!superFoxFoxTx && !liveEntryMode ()) write_all("Tx",m_currentMessage);
       if (m_config.TX_messages () and m_mode!="Echo" and !superFoxFoxTx) {
         ui->decodedTextBrowser2->displayTransmittedText(m_currentMessage.trimmed(),m_mode,
                      ui->TxFreqSpinBox->value(),m_bFastMode,m_TRperiod,m_config.superFox());
@@ -8967,10 +8967,10 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     if (m_mode != "FST4W" && m_mode != "WSPR" && m_mode!="Echo")
       {
         bool const superFoxFoxTx = m_mode=="FT8" && m_config.superFox() && m_specOp==SpecOp::FOX;
-        if(!m_tune && !superFoxFoxTx && m_mode!="JTTY") {
+        if(!m_tune && !superFoxFoxTx && !liveEntryMode ()) {
           write_all("Tx",m_currentMessage);
         }
-          if (m_config.TX_messages () && !m_tune && SpecOp::FOX!=m_specOp && m_mode != "JTTY") {
+          if (m_config.TX_messages () && !m_tune && SpecOp::FOX!=m_specOp && !liveEntryMode ()) {
               ui->decodedTextBrowser2->displayTransmittedText(current_message.trimmed(),
               m_mode,ui->TxFreqSpinBox->value(),m_bFastMode,m_TRperiod,m_config.superFox());
           }
@@ -9160,7 +9160,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
       }
     }
 
-    progressBar.setVisible(m_mode != "JTTY");
+    progressBar.setVisible(!liveEntryMode ());
     auto progressState = State::Normal;
 #ifdef Q_OS_MACOS
     progressState = State::ReceiveProgress;
@@ -9174,7 +9174,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
       if(m_transmitting or m_monitoring) n=int(m_s6)%3;
       progressBar.setValue(n);
     }
-    if(m_mode!="Echo" && m_mode!="JTTY") {
+    if(m_mode!="Echo" && !liveEntryMode ()) {
       if(m_monitoring or m_transmitting) {
         progressBar.setMaximum(m_TRperiod);
         int isec=int(fmod(tsec,m_TRperiod));
@@ -9218,8 +9218,8 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
           if(SpecOp::FOX==m_specOp and ui->tabWidget->currentIndex()==fox_queue_tab_index and foxcom_.nslots==1) {
               t=m_fm1.trimmed();
           }
-          if(m_mode=="FT4" or m_mode == "JTTY") t="Tx: "+ m_currentMessage;
-          if (m_mode == "JTTY") {
+          if(m_mode=="FT4" or liveEntryMode ()) t="Tx: "+ m_currentMessage;
+          if (liveEntryMode ()) {
             tx_status_label.setToolTip (t);
             tx_status_label.setAccessibleDescription (t);
             t = tx_status_label.fontMetrics ().elidedText (
@@ -9270,7 +9270,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
       transmitDisplay(false);
     } else if (!m_diskData && !m_tx_watchdog && m_config.radio_mode_ready ()) {
       Theme::setState (&tx_status_label, State::Normal);
-      tx_status_label.setText(m_mode == "JTTY" ? tr("Stopped") : QString{});
+      tx_status_label.setText(liveEntryMode () ? tr("Stopped") : QString{});
     }
     if (m_tx_inhibited && !m_tx_watchdog && !m_generated_message_error) {
       Theme::setState (&tx_status_label, State::Inhibited);
@@ -9616,7 +9616,7 @@ void MainWindow::stopTx()
   if (!m_tx_watchdog && !m_generated_message_error) {
     Theme::setState (&tx_status_label, State::Normal);
     tx_status_label.setText("");
-    if (!m_tx_inhibited && m_mode == "JTTY") {
+    if (!m_tx_inhibited && liveEntryMode ()) {
       tx_status_label.setToolTip ({});
       tx_status_label.setAccessibleDescription ({});
     }
@@ -9711,7 +9711,7 @@ void MainWindow::stopTx2()
   QString const lastTx = tr ("Last Tx: %1").arg (m_currentMessage.trimmed());
   last_tx_label.setToolTip (lastTx);
   last_tx_label.setAccessibleDescription (lastTx);
-  last_tx_label.setText (m_mode == "JTTY"
+  last_tx_label.setText (liveEntryMode ()
     ? last_tx_label.fontMetrics ().elidedText (
         lastTx, Qt::ElideRight, qMax (150, statusBar ()->width () / 4))
     : lastTx);
