@@ -933,6 +933,7 @@ private:
   //bool set_mode ();
   void close_rig (bool failed = false);
   TransceiverFactory::ParameterPack gather_rig_data ();
+  bool rig_available (QString const&) const;
   static void populate_rig_selector (QComboBox&, TransceiverFactory::Transceivers const&, QString const& saved_rig);
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
@@ -5084,8 +5085,9 @@ void Configuration::impl::set_rig_invariants ()
   normalize_rig_selections ();
   update_network_credentials ();
   auto const& rig = ui_->rig_combo_box->currentText ();
-  bool const audio_rx = HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
-  bool const audio_tx = HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
+  bool const available = rig_available (rig);
+  bool const audio_rx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
+  bool const audio_tx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
   ui_->hamlib_audio_rx_check_box->setEnabled (audio_rx);
   ui_->hamlib_audio_tx_check_box->setEnabled (audio_tx);
   if (!audio_rx) ui_->hamlib_audio_rx_check_box->setChecked (false);
@@ -5093,9 +5095,9 @@ void Configuration::impl::set_rig_invariants ()
   auto const& ptt_port = ui_->PTT_port_combo_box->currentText ();
   auto ptt_method = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
 
-  auto CAT_PTT_enabled = transceiver_factory_.has_CAT_PTT (rig);
-  auto asynchronous_CAT = transceiver_factory_.has_asynchronous_CAT (rig);
-  is_tci_ = ui_->rig_combo_box->currentText().startsWith("TCI Cli");
+  auto CAT_PTT_enabled = available && transceiver_factory_.has_CAT_PTT (rig);
+  auto asynchronous_CAT = available && transceiver_factory_.has_asynchronous_CAT (rig);
+  is_tci_ = available && ui_->rig_combo_box->currentText().startsWith("TCI Cli");
   ui_->tci_audio_check_box->setVisible(is_tci_);
   ui_->TCI_spin_box->setVisible(is_tci_);
 //  ui_->refresh_push_button->setVisible(is_tci_);
@@ -5126,15 +5128,16 @@ void Configuration::impl::set_rig_invariants ()
 
   ui_->PTT_RTS_radio_button->setEnabled (!((is_serial_CAT && ptt_port == cat_port && is_hw_handshake) || is_tci_));
 
-  if (TransceiverFactory::basic_transceiver_name_ == rig)
+  if (!available || TransceiverFactory::basic_transceiver_name_ == rig)
     {
       // makes no sense with rig as "None"
       ui_->monitor_last_used_check_box->setEnabled (false);
 
       ui_->CAT_control_group_box->setEnabled (false);
       ui_->test_CAT_push_button->setEnabled (false);
-      ui_->test_PTT_push_button->setEnabled (TransceiverFactory::PTT_method_DTR == ptt_method
-                                             || TransceiverFactory::PTT_method_RTS == ptt_method);
+      ui_->test_PTT_push_button->setEnabled (available
+                                             && (TransceiverFactory::PTT_method_DTR == ptt_method
+                                                 || TransceiverFactory::PTT_method_RTS == ptt_method));
       ui_->TX_audio_source_group_box->setEnabled (false);
       ui_->PWR_and_SWR_check_box->setChecked (false);
       ui_->PWR_and_SWR_check_box->setEnabled (false);
@@ -5165,15 +5168,19 @@ void Configuration::impl::set_rig_invariants ()
                                                 || !ui_->PTT_RTS_radio_button->isEnabled ()
                                                 || !ui_->PTT_RTS_radio_button->isChecked ()));
     }
-  ui_->mode_group_box->setEnabled (WSJT_RIG_NONE_CAN_SPLIT
-                                   || TransceiverFactory::basic_transceiver_name_ != rig);
-  ui_->split_operation_group_box->setEnabled (WSJT_RIG_NONE_CAN_SPLIT
-                                              || TransceiverFactory::basic_transceiver_name_ != rig);
+  ui_->mode_group_box->setEnabled (available
+                                   && (WSJT_RIG_NONE_CAN_SPLIT
+                                       || TransceiverFactory::basic_transceiver_name_ != rig));
+  ui_->split_operation_group_box->setEnabled (available
+                                              && (WSJT_RIG_NONE_CAN_SPLIT
+                                                  || TransceiverFactory::basic_transceiver_name_ != rig));
 }
 
 auto Configuration::impl::validate_radio_settings () -> RadioValidationError
 {
   set_rig_invariants ();
+  if (!rig_available (ui_->rig_combo_box->currentText ()))
+    return RadioValidationError::none;
 
   if (!ui_->PTT_method_button_group->checkedButton ()->isEnabled ())
     {
@@ -5426,6 +5433,8 @@ TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
   update_network_credentials (true);
   TransceiverFactory::ParameterPack result;
   result.rig_name = ui_->rig_combo_box->currentText ();
+  if (!rig_available (result.rig_name) && result.rig_name == rig_params_.rig_name)
+    return rig_params_;
 
   switch (transceiver_factory_.CAT_port_type (result.rig_name))
     {
@@ -8077,6 +8086,12 @@ void Configuration::impl::on_pb_test_alerts_clicked (bool)
 
 bool Configuration::impl::have_rig ()
 {
+  auto const& rig = ui_->rig_combo_box->currentText ();
+  if (!rig_available (rig))
+    {
+      LOG_WARN ("Rig control remains offline because the saved rig is unavailable: " << rig);
+      return false;
+    }
   if (!open_rig ())
     {
       MessageBox::critical_message (this, tr ("Rig control error")
@@ -8335,6 +8350,11 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
   auto result = false;
 
   auto const rig_data = parameters ? *parameters : gather_rig_data ();
+  if (!rig_available (rig_data.rig_name))
+    {
+      LOG_WARN ("Refusing to open unavailable rig: " << rig_data.rig_name);
+      return false;
+    }
   if (tx_inhibit_blocks_rig_restart (rig_data, force))
     {
       LOG_INFO ("refusing to restart the rig while TX inhibit is active");
@@ -9561,6 +9581,8 @@ void Configuration::impl::populate_rig_selector (QComboBox& combo, TransceiverFa
 {
   QSignalBlocker blocker {&combo};
   combo.clear ();
+  combo.setToolTip ({});
+  combo.setAccessibleDescription ({});
 
   struct RigItem
   {
@@ -9585,8 +9607,34 @@ void Configuration::impl::populate_rig_selector (QComboBox& combo, TransceiverFa
   for (auto const& item : items)
     combo.addItem (item.name, item.model);
 
-  if (!rigs.isEmpty ())
-    combo.setCurrentText (rigs.contains (saved_rig) ? saved_rig : rigs.firstKey ());
+  if (rigs.contains (saved_rig))
+    {
+      combo.setCurrentText (saved_rig);
+    }
+  else if (!saved_rig.isEmpty ())
+    {
+      auto const unavailable = tr ("This saved rig is not available in this version. Select a supported rig to enable radio control.");
+      auto const index = none != rigs.cend () ? 1 : 0;
+      combo.insertItem (index, saved_rig);
+      combo.setItemData (index, combo_box_item_disabled, Qt::UserRole - 1);
+      combo.setItemData (index, unavailable, Qt::ToolTipRole);
+      combo.setCurrentIndex (index);
+      combo.setToolTip (unavailable);
+      combo.setAccessibleDescription (unavailable);
+    }
+  else if (none != rigs.cend ())
+    {
+      combo.setCurrentText (none.key ());
+    }
+  else
+    {
+      combo.setCurrentIndex (-1);
+    }
+}
+
+bool Configuration::impl::rig_available (QString const& rig) const
+{
+  return transceiver_factory_.supported_transceivers ().contains (rig);
 }
 
 QList<QSerialPortInfo> Configuration::impl::available_serial_ports () const

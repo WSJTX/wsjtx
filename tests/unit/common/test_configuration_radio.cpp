@@ -4056,8 +4056,62 @@ private slots:
     QCOMPARE (combo.itemData (index + 1).toUInt (), 99001u);
 
     d.populate_rig_selector (combo, rigs, "Missing test rig");
-    QCOMPARE (combo.currentText (), rigs.firstKey ());
+    QCOMPARE (combo.count (), rigs.size () + 1);
+    QCOMPARE (combo.currentText (), QString {"Missing test rig"});
+    QCOMPARE (combo.itemData (combo.currentIndex (), Qt::UserRole - 1).toInt (), combo_box_item_disabled);
+    QVERIFY (combo.toolTip ().contains ("not available"));
+    QCOMPARE (combo.accessibleDescription (), combo.toolTip ());
     QCOMPARE (changes.count (), 0);
+  }
+
+  void unavailableSavedRigRemainsOfflineUntilReplaced ()
+  {
+    auto const& supported = dialog ().transceiver_factory_.supported_transceivers ();
+    auto unavailable = QString {"Unavailable saved rig fixture"};
+    while (supported.contains (unavailable))
+      unavailable += QLatin1Char {'_'};
+
+    configuration_.reset ();
+    settings_->setValue ("Configuration/Rig", unavailable);
+    settings_->setValue ("Configuration/CATSerialPort", "/dev/saved-cat");
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+
+    auto& d = dialog ();
+    auto& u = ui ();
+    QCOMPARE (u.rig_combo_box->currentText (), unavailable);
+    QVERIFY (!d.rig_available (unavailable));
+    QCOMPARE (u.rig_combo_box->itemData (u.rig_combo_box->currentIndex (), Qt::UserRole - 1).toInt (),
+              combo_box_item_disabled);
+    QVERIFY (u.rig_combo_box->toolTip ().contains ("not available"));
+    QVERIFY (!u.CAT_control_group_box->isEnabled ());
+    QVERIFY (!u.test_CAT_push_button->isEnabled ());
+    QVERIFY (!u.test_PTT_push_button->isEnabled ());
+    QVERIFY (!u.mode_group_box->isEnabled ());
+    QVERIFY (!u.split_operation_group_box->isEnabled ());
+    QCOMPARE (d.gather_rig_data ().rig_name, unavailable);
+    QCOMPARE (d.gather_rig_data ().serial_port, QString {"/dev/saved-cat"});
+
+    QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
+    QVERIFY (!configuration_->transceiver_online ());
+    QCOMPARE (starts.count (), 0);
+    QVERIFY (!configuration_->is_transceiver_online ());
+
+    if (u.sound_input_combo_box->currentIndex () < 0)
+      u.sound_input_combo_box->addItem ("Test input");
+    if (u.sound_input_channel_combo_box->currentIndex () < 0)
+      u.sound_input_channel_combo_box->addItem ("Mono");
+    if (u.sound_output_combo_box->currentIndex () < 0)
+      u.sound_output_combo_box->addItem ("Test output");
+    u.best_sp_new_dxcc_check_box->setChecked (!u.best_sp_new_dxcc_check_box->isChecked ());
+    d.accept ();
+    QCOMPARE (d.result (), int (QDialog::Accepted));
+    QCOMPARE (settings_->value ("Configuration/Rig").toString (), unavailable);
+    QCOMPARE (starts.count (), 0);
+
+    u.rig_combo_box->setCurrentText (serial_rig_);
+    QCOMPARE (u.rig_combo_box->currentText (), serial_rig_);
+    QVERIFY (u.CAT_control_group_box->isEnabled ());
+    QVERIFY (u.test_CAT_push_button->isEnabled ());
   }
 
   void startupWithoutRigRetainsConfiguredSerialPort ()
