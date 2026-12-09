@@ -1162,6 +1162,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   ui->actionWSPR->setActionGroup(modeGroup);
   ui->actionEcho->setActionGroup(modeGroup);
   ui->actionJTTY->setActionGroup(modeGroup);
+  ui->actionCW->setActionGroup(modeGroup);
   ui->actionMSK144->setActionGroup(modeGroup);
   ui->actionQ65->setActionGroup(modeGroup);
   ui->actionFreqCal->setActionGroup(modeGroup);

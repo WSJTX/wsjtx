@@ -61,7 +61,8 @@ bool MainWindow::configureMode (QString const& mode)
 {
   if (jttyDrainInProgress ())
     {
-      ui->actionJTTY->setChecked (true);
+      // Refused, so the menu must show the mode still draining.
+      (m_mode == "CW" ? ui->actionCW : ui->actionJTTY)->setChecked (true);
       return false;
     }
   if (mode == "FST4") setupFST4 ();
