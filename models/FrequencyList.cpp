@@ -356,6 +356,7 @@ namespace
       {1296500000, Modes::WSPR, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
       {1296065000, Modes::Q65, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
       {1296174000, Modes::FT8, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
+      {1296030000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
       
       {2301000000, Modes::Echo, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {2301065000, Modes::JT4, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
