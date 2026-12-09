@@ -174,6 +174,52 @@ private slots:
     QCOMPARE (Cw::sentCharacters (request, 1 << 30), 1);
   }
 
+  void stoppingFallsInTheGapAfterTheCharacterBeingSent ()
+  {
+    Cw::Generator gen;
+    gen.setWpm (20.0);
+    auto const request = committed (gen, QStringLiteral ("CQ"));
+    auto const halfGap =
+      gen.silenceSamples (Cw::unitsBetweenCharacters / 2.0);
+    auto const first = request.segments.at (0);
+    // Sounding the first character: the cut waits for its trailing gap.
+    auto const at = Cw::abortPoint ({request}, first.endSample / 2, halfGap);
+    QCOMPARE (at, first.endSample - halfGap);
+    // Past the elements, which end a whole gap before the segment does.
+    QVERIFY (at > first.endSample - gen.silenceSamples (Cw::unitsBetweenCharacters));
+    // And before the next character's first mark.
+    QVERIFY (at < first.endSample);
+  }
+
+  void stoppingDuringSilenceStopsAtOnce ()
+  {
+    Cw::Generator gen;
+    gen.setWpm (20.0);
+    auto const halfGap =
+      gen.silenceSamples (Cw::unitsBetweenCharacters / 2.0);
+    Jtty::TransmitQueue::Request filler {1, {Cw::fillerSegment (gen, 1500)}, 1};
+    filler.segments[0].endSample = filler.segments.at (0).sampleCount ();
+    QCOMPARE (Cw::abortPoint ({filler}, 10, halfGap), qint64 (0));
+    // Nothing sounding at all, likewise.
+    auto const sent = committed (gen, QStringLiteral ("E"));
+    QCOMPARE (Cw::abortPoint ({sent}, sent.segments.at (0).endSample, halfGap),
+              qint64 (0));
+    QCOMPARE (Cw::abortPoint ({}, 0, halfGap), qint64 (0));
+  }
+
+  void stoppingIgnoresCharactersNotYetSounding ()
+  {
+    Cw::Generator gen;
+    gen.setWpm (20.0);
+    auto const halfGap =
+      gen.silenceSamples (Cw::unitsBetweenCharacters / 2.0);
+    auto const request = committed (gen, QStringLiteral ("CQK"));
+    // Sounding the second character: the cut belongs to it, not the third.
+    auto const served = request.segments.at (0).endSample + 10;
+    QCOMPARE (Cw::abortPoint ({request}, served, halfGap),
+              request.segments.at (1).endSample - halfGap);
+  }
+
   void aLongOverDoesNotDriftAcrossSegmentBoundaries ()
   {
     // 13 WPM gives a fractional unit; the residue has to survive the split.

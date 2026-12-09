@@ -69,6 +69,25 @@ namespace Cw
     return sent;
   }
 
+  // Where stopping cuts the audio without cutting a character: inside the
+  // trailing gap of the character now sounding, which is silence, so nothing
+  // clicks. 0 when nothing is sounding or what is sounding is filler -- both
+  // mean there is no character to finish, so stop now.
+  inline qint64 abortPoint (QVector<Jtty::TransmitQueue::Request> const& requests,
+                            qint64 servedSamples, qint64 halfGapSamples)
+  {
+    for (auto const& request : requests)
+      for (auto const& segment : request.segments)
+        {
+          if (!segment.endSample || segment.endSample <= servedSamples
+              || segment.endSample - segment.sampleCount () > servedSamples)
+            continue;
+          if (Jtty::isJttyFillerText (segment.text)) return 0;
+          return segment.endSample - halfGapSamples;
+        }
+    return 0;
+  }
+
   // Key-down with nothing typed yet. JTTY sends diddle; CW goes quiet, so the
   // only thing holding the transmitter up is that the audio keeps flowing.
   // It carries JTTY's filler text so everything that already hides filler from

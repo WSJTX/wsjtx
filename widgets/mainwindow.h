@@ -1025,6 +1025,9 @@ private:
   void execute_cw_tx(qint64 requestId, QString message);
   double cwWpm() const;
   double cwToneHz() const;
+  qint64 cwAbortPoint() const;
+  bool cwAbortPending() const;
+  void maybeFinishCwAbort();
   void syncCwGenerator();
   qint64 liveEntryCommitThreshold() const;
   qint64 liveEntryFillerLead() const;
@@ -1751,6 +1754,9 @@ private:
   // Persistent across an over: phase and the timing residue must carry from
   // one character's segment to the next.
   Cw::Generator m_cwGenerator;
+  // Served-sample count at which a deferred Esc cuts the audio; 0 when none
+  // is armed.
+  qint64 m_cwAbortAtSample {0};
   TxAudioQueueProgress m_jttyQueueProgress;
   bool m_feedingJttyTransmitQueue {false};
   // The over being echoed into the QSO Frequency pane, frame by frame.
