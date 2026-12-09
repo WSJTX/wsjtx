@@ -1,0 +1,386 @@
+# A Tx-only CW mode for WSJT-X — plan
+
+Companion to `CW Mode in WSJT-X.md`, which holds the original proposal and the
+first round of discussion. This document covers the two questions left open
+there — whether to share the JTTY page, and how to get CW on receive with USB on
+transmit — and sets out an order of work.
+
+Scope for a first version: **transmit only**, decoding by ear. CW is generated as
+a keyed and shaped audio tone, default 600 Hz, composed from the keyboard with
+type-ahead and editing as in JTTY. The motivation is CW EME with full
+Constant-Frequency-on-Moon Doppler control.
+
+## 1. Sharing the JTTY page
+
+**Share the widgets. Do not share the guards.**
+
+These are separable decisions, and only the second carries risk.
+
+The JTTY page holds 18 F-key buttons plus the macro row, the Tx box and the
+live-entry plumbing. Duplicating that in `mainwindow.ui` buys nothing and costs
+two layouts to keep in step, two sets of object names, and a second structure for
+`test_jtty_style_buttons` to parse. CW should use the same page, with anything
+inapplicable hidden per mode.
+
+Widgets are shared where they mean the same thing in both modes, and separate
+where they do not. In particular there is a **new WPM spin box** beside the
+existing Serial Number one, not a relabelling of it: CW mode hides Serial Number
+and shows WPM, JTTY mode does the reverse. Sharing one widget would make its
+label, range and tooltip mode-dependent, and `test_jtty_style_buttons` already
+asserts layout facts about that grid.
+
+The entanglement is in the C++, and it is measurable: **91 occurrences** of
+`m_mode == "JTTY"` or `m_mode != "JTTY"` across `widgets/*.cpp` — 24 in
+`mainwindow_jtty.cpp`, 11 in `mainwindow_jtty_receive.cpp`, 35 in
+`mainwindow.cpp`, the remainder scattered. Each is a decision point that a second
+mode on the same page must answer.
+
+The failure mode to avoid is widening those tests to
+`m_mode == "JTTY" || m_mode == "CW"` one at a time. It works, and it leaves no way
+to tell which branches were considered for CW from those merely extended.
+
+Instead there is a single predicate, `MainWindow::liveEntryMode ()`, and the
+guards that genuinely mean "a keyboard-driven live-entry mode" use it. What
+remains spelled `== "JTTY"` is then, by construction, the JTTY-specific set.
+Done in PR #994 for the seventeen live-entry guards; the thirty-four in
+`mainwindow.cpp` are deliberately left until CW makes their answers concrete,
+since the predicate is `== "JTTY"` today and a wrong classification would be
+invisible.
+
+### What the F-keys are called
+
+The button that opens the editor now reads **Edit F-key macros ...**, not "Edit
+macros...". The shorter form collided with **Tx Macros** on the Settings tab,
+which are a different feature, and with the `%M`-style macro tokens inside each
+definition. The Guide already said "Function-Key Macros", so the button was the
+one place out of step. Code vocabulary — `JttyMacroEditor`, `MacroLibrary`,
+`macroSet` — is unchanged and still correct: these are macros, and the tokens
+within them are macro tokens.
+
+## 2. CW on receive, USB on transmit
+
+This needs new code. An earlier draft of this plan said most of it already
+existed; that was a misreading of `HamlibTransceiver::do_mode`, corrected here.
+
+`do_mode` takes **one** mode and, with a two-VFO rig in split, applies it to
+**both** VFOs:
+
+```cpp
+// only change when receiving or simplex if direct VFO addressing unavailable
+if (!(state ().ptt () && state ().split () && m_->one_VFO_))
+  {
+    ... rig_set_mode (target_vfo, new_mode) ...     // target_vfo = RIG_VFO_CURR: the Rx VFO
+  }
+
+if (state ().ptt () && state ().split () && m_->one_VFO_)   { ... }
+else if (state ().split () && !m_->one_VFO_)
+  {
+    ... rig_set_split_mode (RIG_VFO_CURR, new_mode) ...     // the Tx VFO
+  }
+```
+
+For a two-VFO rig, `one_VFO_` is false, so the first condition reduces to
+`!(ptt && split && false)`, which is always true: the Rx VFO is set. The
+`else if` then sets the Tx VFO. `rig_set_split_mode` is real and is used, but to
+make both VFOs *agree*, not to let them differ. An operator who sets CW on the
+receive VFO has it overwritten the next time WSJT-X prepares the mode.
+
+### Tried by hand: the rig holds it
+
+**Settled at W2PU on an IC-7300MK2.** VFO A and VFO B hold different modes — CW,
+USB, USB-Data — and keep them across any number of Rx/Tx cycles. The asymmetric
+split this mode depends on is therefore real on at least one current radio, and
+the receive-mode change below is worth making.
+
+The experiment, for anyone repeating it on other hardware: set
+**Settings | Radio | Mode** to **None**. `configured_mode ()` then returns `UNK`
+and `prepare_radio_mode ()` returns early without sending anything, so WSJT-X
+never touches either VFO's mode. Put the rig in split by hand, CW on the receive
+VFO and USB on the transmit VFO, and check:
+
+- does the rig hold that asymmetric split across a transmit cycle?
+- do Doppler corrections still reach both VFOs? `astroUpdate ()` computes
+  `correction.rx` and `correction.tx` independently and requires
+  `m_config.split_mode ()`.
+- does the narrow CW filter stay on receive?
+
+Where a rig will not hold it, no amount of code helps, and `Mode = None` with a
+manual setup remains the honest fallback. Whether to detect that case or simply
+document it is still open.
+
+### The change, if the rig cooperates
+
+Carry a **receive mode** alongside the existing one, used only for the Rx VFO
+while the existing mode continues to the split call.
+
+- `Configuration` gains a configured receive mode beside `configured_mode ()`,
+  defaulting to `UNK` so nothing changes for existing modes. CW mode sets it to
+  `Transceiver::CW`.
+- The transceiver command that carries a mode gains the second value. `UNK` means
+  "as now": use the single mode for both calls.
+- `do_mode` uses the receive mode for the `target_vfo` call when it is not `UNK`,
+  and leaves the `rig_set_split_mode` call unchanged.
+- Guard on `can_set_split_mode_` and on `!one_VFO_`. A single-VFO rig cannot do
+  this at all, and should say so rather than half-applying it.
+
+The asymmetry only makes sense in split, so the receive mode should be ignored
+when split is off, and the GUI should say why rather than silently doing nothing.
+
+### Why not key DTR or RTS instead
+
+Considered and rejected.
+
+A dit at 20 WPM is 60 ms. Keying a serial control line puts every edge through the
+OS scheduler and, on any current setup, a USB-serial converter, which typically
+batches at 1-16 ms and offers no jitter bound. Placing 60 ms elements with tens of
+milliseconds of uncertainty is audible as poor sending. This is why WinKeyer-class
+hardware exists: the timing is offloaded to a microcontroller precisely because a
+PC cannot be trusted with it.
+
+Audio-tone keying has the opposite property. Element boundaries are placed at
+sample resolution in a buffer generated ahead of time, and the sound card clocks
+them out: sample-accurate by construction. Envelope shaping comes with it, which
+hard keying a line does not offer.
+
+Keying a line would also forfeit CFOM, which is the reason for the whole exercise:
+there is no tone to slew against Doppler. If external keying is ever wanted, the
+right shape is a WinKeyer-style interface that accepts text and owns its own
+timing — a separate feature, and one that gives up Doppler control.
+
+## 3. What existing code gives us, and what it does not
+
+**Reusable as is.** `JttyTxStream` is a mode-agnostic PCM pump:
+`queuePcm (QByteArray samples, epoch, enqueueId)` with `progress ()`, `drained ()`
+and `enqueueAccepted ()` signals, at 48 kHz. Nothing in it knows about tones or
+symbols. The live-entry machinery — `m_jttyLiveEntryCommitted`,
+`m_jttyLiveEntryPending`, `clearJttySentText ()`, the lock guard against editing
+sent text, `recallJttyTransmission ()` — is about text, not modulation. Doppler
+needs nothing: `astroUpdate ()` works from `m_operatingFrequency`, `m_hisGrid` and
+`m_transmitting`, and its only mode test is `"Echo" == m_mode`.
+
+**Not reusable.** `gen_cw_wave.f90` derives speed backwards from message length
+to fit a fixed 2.048 s buffer (`nspd = 2.048*fsample/ncw`) — right for a CW
+identifier, wrong for everything here. Its shaping is worth keeping: three passes
+of `smo ()` at `nadd = 0.002/dt`.
+
+**Needs extending.** `morse.f90` covers letters, digits, `/` and space only, and
+an unknown character causes `idat = 0; n = 0; return`, dropping the whole message
+rather than the offending character. CW EME wants at least `?`, `=`, `.`, `,`,
+`-` and the common prosigns, and the silent-drop behaviour is a bug in its own
+right. `TransmitSegment::sampleCount ()` is `tones.size () * 1536`, hardwired to
+31.25 baud at 48 kHz; CW segments vary in length and need an explicit count.
+
+## 4. Order of work
+
+1. ~~**Establish what the rig will do.**~~ **Done.** An IC-7300MK2 holds CW on
+   one VFO and USB on the other across Rx/Tx cycles, so the receive-mode change
+   of section 2 is worth writing. That change is not yet made.
+2. ~~**The guard refactor.**~~ **Done**, PR #994 (draft). `liveEntryMode ()`
+   added and the seventeen live-entry guards converted; the eight JTTY-protocol
+   guards and the thirty-four in `mainwindow.cpp` left until CW makes the
+   answers concrete.
+3. **The CW generator.** A header-only C++ class carrying the ported Morse table,
+   a persistent phase accumulator, variable WPM and a shaped envelope. No Qt
+   beyond core, unit-testable in the manner of `WaterfallCalls.hpp`. The extended
+   character set and the whole-message-drop fix belong here. Generating in C++
+   rather than crossing into Fortran per character is deliberate: nothing is
+   gained by the boundary.
+4. **Wire it to the transmit chain.** `TransmitSegment` can now carry its own
+   length, which was the part of this that needed nothing new. The rest —
+   per-character segments through `JttyTxStream` and per-character painting —
+   needs CW to exist as a mode first. See section 4a.
+5. **Doppler-slewed tone.** Only once the chain works at a fixed frequency.
+
+## 4a. Making CW a mode
+
+Step 4 said "wire the generator to the transmit chain", which quietly assumed
+CW already existed as a mode. It does not, and that assumption hid the larger
+half of the work. This section sets out what registering the mode touches.
+
+### What registration costs
+
+Mode membership itself is cheap and entirely conventional:
+
+- `models/Modes.hpp` — a `CW` entry in the `Mode` enum before the sentinel, and
+  the matching string in `Modes.cpp`'s parallel array. The comment there warns
+  the two must be maintained together.
+- `mainwindow.ui` — an `actionCW` menu entry, and a mode button if CW deserves
+  one beside FT8, MSK144, Q65 and Echo.
+- `mainwindow_modes.cpp` — `on_actionCW_triggered ()` calling
+  `requestModeChange ({"CW"})`, a `setupCW ()`, and a line in `configureMode ()`.
+- `MainWindow::liveEntryMode ()` returns true for it.
+
+`setupJTTY ()` is 54 lines and shows what a `setupCW ()` must establish: the
+mode string, the checked action, `switch_mode`, `WSPR_config (false)`,
+`VHF_features_enabled (false)`, the wide graph's mode, FFT size, `m_TRperiod`,
+`m_hsymStop`, the decode headings. Much of that is receive-side and a Tx-only
+mode may set it only to keep the rest of the program consistent. Which of those
+lines CW actually needs is worth deciding deliberately rather than copying.
+
+### What has no equivalent yet
+
+Three things the generator cannot reach on its own.
+
+**A transmit path.** JTTY's runs text through `Jtty::prepareTransmitText` and
+`encodeTransmitText` into `EncodedTransmitSegment`s, then `execute_jtty_tx`
+enqueues them. CW needs the same shape with the generator in place of the
+encoder: text in, PCM and a sample count out, one segment per character, and
+`TransmitSegment::samples` carrying the length — which is why that field now
+exists.
+
+**A progress mapping.** `Jtty::sentChars` (`JttyTransmitEcho.hpp:21`) counts
+whole frames: it divides elapsed samples by `transmitFrameSamples = 59 * 1536`
+and indexes `frameCharStarts`. CW has no frames. The equivalent is simpler —
+walk the characters accumulating `characterSamples ()` until the total passes
+the elapsed count — but it is a separate function, not a parameterisation of
+the existing one. Both feed the same painting.
+
+**A live-entry state.** `m_jttyLiveEntryPending` holds `{requestId, start, end}`
+spans in the Tx box. CW needs the same bookkeeping. **Decided:** CW uses the
+existing members as they stand. A parallel `m_cwLiveEntry*` set would duplicate
+two PTT state machines and two drain paths, `JttyTxLifecycle` included; and
+extracting a shared class first would mean designing its interface before
+knowing what CW asks of it, since `m_jttyLiveEntryFramesSent` is already the
+wrong shape for a mode that sends characters. The extraction follows once CW
+transmits, tracked in #995 so it cannot be forgotten.
+
+### The decisions this forces
+
+The three open questions from section 5 all become concrete here. The first is
+now measured and answered; the other two still need a decision:
+
+- **Type-ahead depth — measured, see below.** One segment per character, and a
+  commit threshold expressed in Morse units rather than frames.
+- **Abort semantics.** On CW, stopping usually means finishing the current
+  character, not cutting the tone. Whatever is chosen decides what a
+  part-sent character looks like in the Tx box, so it should be settled before
+  the painting is written.
+- **What the Tx box shows mid-character.** JTTY paints a frame at a time
+  because a frame is atomic. A character is atomic in the same way, so the
+  natural choice is to paint it only once fully sent — but that means the
+  display lags the audio by up to one character, which at 5 WPM is over a
+  second.
+
+### Type-ahead depth: the measurement
+
+An earlier draft of this plan said a character at 15 WPM is about 80 ms. That
+is the *unit*, not the character. A character averages 13.1 units including its
+inter-character gap, so it is an order of magnitude longer than that, and the
+whole question looks different once the real figure is in front of you.
+
+Three numbers bound it:
+
+| | |
+|---|---|
+| `TxAudioQueue::defaultCapacity ()` | 2 880 000 samples, 60 s |
+| `JttyTxStream`'s drain poll | 25 ms, so `feedJttyTransmitQueue` runs at up to 40 Hz |
+| segments enqueued per feed | exactly one |
+
+Against those, a CW character costs:
+
+| WPM | unit | shortest `E` | average | longest `?` |
+|---|---|---|---|---|
+| 5 | 240 ms | 0.96 s | 3.15 s | 5.28 s |
+| 20 | 60 ms | 0.24 s | 0.79 s | 1.32 s |
+| 35 | 34 ms | 0.14 s | 0.45 s | 0.75 s |
+
+Neither bound binds. The longest character at the slowest speed is 8.8% of the
+queue; the fastest speed asks 2.2 segments a second of a feed that can supply
+40. The queue was never the constraint, so the choice is free to be made on
+operating grounds — and on those, per character wins clearly:
+
+- **First sound is immediate.** Buffering to a word boundary means nothing is
+  heard until the space is typed. At 5 WPM a five-letter word is 16 s of audio
+  the operator must type blind before anything goes out.
+- **Abort stays tight.** Audio already queued cannot be unsent. Per character,
+  at most one character is committed beyond what has been heard. Per word at
+  5 WPM, up to 16 s is beyond recall.
+- **Painting matches the ear.** Character-at-a-time echo is what a keyboard
+  keyer shows, and `CwGenerator::characterSamples ()` already provides exactly
+  the mapping it needs.
+- **The generator already agrees.** `appendCharacter` emits one character with
+  its trailing 3-unit gap, and a space emits the extra 4 that make 7. One call,
+  one segment, no splitting or joining.
+
+### What the commit threshold should be
+
+Segment granularity is only half of it. The other half is
+`Jtty::shouldCommitForQueueDepth (queuedSamples, thresholdSamples)`, which
+decides how much text leaves the editable region at a time. It is already
+parameterised in samples with a default of one frame, so CW passes its own
+number and nothing else changes.
+
+That number should be in **Morse units**, not seconds, so it tracks WPM by
+construction and the operator's sense of how far ahead the machine is running —
+measured in characters, not milliseconds — stays constant across the range:
+
+- commit when queued < **26 units** (two average characters)
+- top up filler when queued < **13 units** (one), keeping the same 2:1 ratio
+  JTTY uses between `samplesPerFrame` and `kJttyFillerLeadSamples`
+
+| WPM | commit below | filler below | typing needed to stay ahead |
+|---|---|---|---|
+| 5 | 6.30 s | 3.15 s | 19 char/min |
+| 15 | 2.10 s | 1.05 s | 57 char/min |
+| 20 | 1.58 s | 0.79 s | 76 char/min |
+| 35 | 0.90 s | 0.45 s | 133 char/min |
+
+JTTY's own thresholds are 1.89 s and 0.94 s, so CW at 20 WPM lands almost on
+top of them. That is a coincidence, but a reassuring one: the behaviour the
+JTTY live entry was tuned for is the behaviour CW gets at a typical speed.
+
+Two consequences worth stating rather than discovering:
+
+- At the commit threshold only two or three segments are ever queued, so the
+  per-poll `O(segments)` walks in `remainingSegments ()` and `requestsOnAir ()`
+  stay trivial however long the over runs.
+- The right-hand column is the real limit, and it is a human one. A moderate
+  typist keeps ahead to about 35 WPM; a hunt-and-peck typist falls behind
+  above roughly 10. When the operator falls behind, filler silence extends a
+  gap *inside* a word and the word is audibly split. Word-buffering would
+  prevent that, at the cost of everything above. The better answer is the one
+  the live entry already has: type into the Tx box ahead of PTT, and send what
+  is there. Worth a line in the User Guide rather than a change to the code.
+
+### Suggested order within 4a
+
+1. ~~Register the mode and write `setupCW ()`.~~ Done, `deb4a068e`.
+2. ~~Add the WPM spin box beside Serial Number.~~ Done, `cf5166f93`.
+3. ~~The CW transmit path: generator to `TransmitSegment` to `JttyTxStream`.~~
+   Done, `2f0b5a363`.
+4. ~~The character-progress function and the painting that uses it.~~ Done.
+
+Step 4 turned out to be mostly subtraction. The echo, the Tx-box highlight and
+the on-air protection are all sample-based and already mode-neutral; what CW
+needed was a count of characters where JTTY counts frames, and one fix so a
+segment with no frame boundaries counts as sent once it has been heard instead
+of never. The members that held the count are now named for what they hold
+(`totalUnits`, `m_jttyLiveEntryUnitsSent`) rather than for JTTY's unit — the
+first piece of the renaming #995 was waiting on CW to justify.
+
+## 5. Decisions still open
+
+- ~~**Type-ahead depth.**~~ Settled in section 4a: one segment per character,
+  committing below 26 Morse units and filling below 13. Neither the 60-second
+  queue nor the 40 Hz feed constrains the choice.
+- ~~**Abort semantics.**~~ Settled: Esc finishes the character being sounded,
+  then drops the rest. It never blocked the painting — with one segment per
+  character, `Jtty::sentChars` already refuses to show a segment it has no
+  frame boundaries for until fully sent, so a half-sent character never
+  appears in the Tx box whatever Esc does to the audio.
+
+  The implementation is a deferral rather than new machinery. The backend FIFO
+  holds roughly a character beyond the one being heard, and `interruptJttyTx`
+  is what clears that FIFO — so postponing the whole abort to a chosen sample
+  finishes the current character *and* drops the rest in one move, with every
+  existing piece of abort bookkeeping running unchanged, just later.
+
+  The sample chosen is half an inter-character gap before the segment ends:
+  past the elements, and far enough ahead of the next character that the 25 ms
+  progress poll cannot overrun into its first mark — half a gap is 51 ms even
+  at 35 WPM. The cut therefore always falls on silence. A second Esc stops at
+  once, and a one-shot timer fires the abort anyway should progress stop
+  arriving, rather than leaving the transmitter keyed.
+- **Receive later.** Whether the architecture should leave room for a CW decoder.
+  The recommendation is to keep this GUI-and-modulator only and reserve nothing in
+  `decoder_engine.f90` — but as a decision rather than by default.
