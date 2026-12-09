@@ -4085,6 +4085,37 @@ Double-click to reset to the standard 73 message</string>
                  </property>
                 </widget>
                </item>
+               <item row="3" column="1">
+                <widget class="QSpinBox" name="sbCwWpm">
+                 <property name="minimumSize">
+                  <size>
+                   <width>75</width>
+                   <height>0</height>
+                  </size>
+                 </property>
+                 <property name="maximumSize">
+                  <size>
+                   <width>100</width>
+                   <height>16777215</height>
+                  </size>
+                 </property>
+                 <property name="toolTip">
+                  <string>Keying speed in words per minute.</string>
+                 </property>
+                 <property name="alignment">
+                  <set>Qt::AlignCenter</set>
+                 </property>
+                 <property name="minimum">
+                  <number>5</number>
+                 </property>
+                 <property name="maximum">
+                  <number>35</number>
+                 </property>
+                 <property name="value">
+                  <number>20</number>
+                 </property>
+                </widget>
+               </item>
                <item row="1" column="0">
                 <layout class="QVBoxLayout" name="verticalLayout_jttySend">
                  <item>
@@ -4167,6 +4198,16 @@ Double-click to reset to the standard 73 message</string>
                 <widget class="QLabel" name="label_6">
                  <property name="text">
                   <string>Serial Number </string>
+                 </property>
+                 <property name="alignment">
+                  <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+                 </property>
+                </widget>
+               </item>
+               <item row="3" column="0">
+                <widget class="QLabel" name="labelCwWpm">
+                 <property name="text">
+                  <string>WPM </string>
                  </property>
                  <property name="alignment">
                   <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>

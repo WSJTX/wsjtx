@@ -12095,8 +12095,14 @@ void MainWindow::WSPR_config(bool b)
   // Hound mode skips switch_mode() to preserve the operating frequency.
   bool const liveEntry = liveEntryMode ();
   bool const jtty = m_mode == "JTTY";
+  bool const cw = m_mode == "CW";
   progressBar.setVisible(!liveEntry);
   ui->cbLowerCase->setVisible(jtty);     // Morse carries no case
+  // Serial Number and WPM share a cell; each mode shows its own.
+  ui->label_6->setVisible (jtty);
+  ui->sbSerialNumber_2->setVisible (jtty);
+  ui->labelCwWpm->setVisible (cw);
+  ui->sbCwWpm->setVisible (cw);
   updateJttyQsoFieldsVisibility();
   if (jtty) updateJttySentExchange();
   auto const decoded_font = jttyDisplayFont ();
