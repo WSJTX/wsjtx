@@ -12098,7 +12098,7 @@ void MainWindow::WSPR_config(bool b)
   bool const jtty = m_mode == "JTTY";
   bool const cw = m_mode == "CW";
   progressBar.setVisible(!liveEntry);
-  ui->cbLowerCase->setVisible(jtty);     // Morse carries no case
+  ui->cbLowerCase->setVisible(liveEntry);
   ui->cbJttyMyCallPrefix->setVisible (jtty);
   // Serial Number and WPM share a cell; each mode shows its own.
   ui->label_6->setVisible (jtty);

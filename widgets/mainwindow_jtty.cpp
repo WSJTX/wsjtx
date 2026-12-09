@@ -873,7 +873,8 @@ void MainWindow::updateJttyTransmitDisplay(qint64 servedSamples)
   // line per over; echoing ahead of the audio would show text Esc never sent.
   auto const update = m_jttyTxEcho.update (
     m_jttyTransmitQueue.requests (), servedSamples,
-    [] (QString const& text) { return Jtty::isJttyFillerText (text); });
+    [] (QString const& text) { return Jtty::isJttyFillerText (text); },
+    /*spaceBetweenPieces=*/m_mode != "CW");
   for (auto const& text : update.completedSegments) {
     m_currentMessage = text;
 #ifdef WIN32

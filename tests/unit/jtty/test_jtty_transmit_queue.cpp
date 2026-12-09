@@ -188,6 +188,29 @@ private slots:
     QVERIFY (echo.isEmpty ());
   }
 
+  void cwEchoJoinsCharactersUnspaced ()
+  {
+    qint64 const unit = 100;
+    QVector<Jtty::TransmitSegment> segments;
+    QString const text {QStringLiteral ("hi yo")};
+    for (int i = 0; i < text.size (); ++i) {
+      Jtty::TransmitSegment segment;
+      segment.text = text.mid (i, 1);
+      segment.samples = unit;
+      segment.endSample = (i + 1) * unit;
+      segment.frequency = 600;
+      segments.append (segment);
+    }
+    QVector<Jtty::TransmitQueue::Request> const requests {{3, segments, 1}};
+    auto const isFiller = [] (QString const&) { return false; };
+
+    Jtty::TransmitEcho echo;
+    echo.update (requests, 2 * unit, isFiller, false);
+    QCOMPARE (echo.text (), QStringLiteral ("hi"));
+    echo.update (requests, 5 * unit, isFiller, false);
+    QCOMPARE (echo.text (), QStringLiteral ("hi yo"));
+  }
+
   void historyRecallsLikeAShell ()
   {
     Jtty::TransmitHistory history;
