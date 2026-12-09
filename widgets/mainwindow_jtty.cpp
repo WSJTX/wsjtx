@@ -131,7 +131,7 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
     }
     setXIT (ui->TxFreqSpinBox->value ());
     m_jttyLiveEntryArmed = true;
-    if (m_mode == "CW") {m_cwGenerator.reset (); m_cwAbortAtSample = 0;}
+    if (m_mode == "CW") m_cwGenerator.reset ();
     m_jttyOverPrefixed = false;   // a new over: it may get the MyCall prefix
     m_jttyDiddling = false;   // stale from the previous session's last filler
     m_jttyDiddleFrames = 0;
@@ -646,7 +646,6 @@ void MainWindow::enqueueJttyToneSegment(qint64 requestId,
 void MainWindow::feedJttyTransmitQueue()
 {
   if (m_feedingJttyTransmitQueue || m_closing || !liveEntryMode ()
-      || cwAbortPending ()
       || jttyDrainInProgress() || m_jttyTxLifecycle.hasPending ()
       || m_delayedJttyStopContext.backend != JttyTxLifecycle::Backend::None
       || ptt0Timer.isActive ()) return;
@@ -843,7 +842,6 @@ void MainWindow::onJttyBackendProgress(TxAudioQueueProgress progress)
       || progress.total_samples != m_jttyTxLifecycle.committedTotal ()) return;
   m_jttyQueueProgress = progress;
   updateJttyTransmitDisplay (progress.served_samples);
-  if (cwAbortPending ()) {maybeFinishCwAbort (); return;}
   // Release the next slice first, so text goes out instead of diddle.
   maybeCommitJttyLiveEntry ();
   maybeTopUpJttyFiller ();
@@ -1073,31 +1071,6 @@ void MainWindow::jttyEnterSendsMessage()
 
 void MainWindow::abort_jtty_tx()
 {
-   // CW finishes the character it is sounding. Deferring the whole abort does
-   // that and drops the rest in one move: the backend FIFO holds a character
-   // or so beyond the one being heard, and it is this abort that clears it.
-   // A second Esc falls through to here and stops at once.
-   if (m_mode == "CW" && !cwAbortPending ()) {
-     auto const at = cwAbortPoint ();
-     if (at > m_jttyQueueProgress.served_samples) {
-       m_cwAbortAtSample = at;
-       m_jttyLiveEntryArmed = false;
-       m_jttyAutoAdvanceIdleTimer.stop ();
-       // Progress drives the cut. Should it stop arriving, this stops the
-       // transmitter anyway rather than leaving it keyed until the runaway
-       // watchdog, minutes on.
-       auto const remainingMs =
-         int ((at - m_jttyQueueProgress.served_samples) / 48) + 250;
-       QTimer::singleShot (remainingMs, this, [this] {
-         if (!cwAbortPending ()) return;
-         m_cwAbortAtSample = 0;
-         abort_jtty_tx ();
-       });
-       return;
-     }
-   }
-   m_cwAbortAtSample = 0;
-
    noteTxStopReason (TxEvidence::TxStopReason::UserHalt);
    stopTx();
 

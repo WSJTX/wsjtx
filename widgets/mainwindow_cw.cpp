@@ -47,31 +47,7 @@ qint64 MainWindow::liveEntryFillerLead() const
   return m_cwGenerator.silenceSamples (Cw::fillerUnits);
 }
 
-// Half the inter-character gap puts the cut clear of the elements, and far
-// enough ahead of the next character that a 25 ms progress poll cannot overrun
-// into its first mark -- half a gap is 51 ms even at 35 WPM.
-qint64 MainWindow::cwAbortPoint() const
-{
-  return Cw::abortPoint (
-    m_jttyTransmitQueue.requests (), m_jttyQueueProgress.served_samples,
-    m_cwGenerator.silenceSamples (Cw::unitsBetweenCharacters / 2.0));
-}
-
-// True once the deferred abort has been armed and is waiting for its sample.
-bool MainWindow::cwAbortPending() const
-{
-  return m_cwAbortAtSample > 0;
-}
-
-void MainWindow::maybeFinishCwAbort()
-{
-  if (!cwAbortPending ()
-      || m_jttyQueueProgress.served_samples < m_cwAbortAtSample) return;
-  m_cwAbortAtSample = 0;
-  abort_jtty_tx ();
-}
-
-// One segment per character, so each can be painted and stopped at on its own.
+// One segment per character, so each can be painted on its own.
 // The generator is persistent: phase and the sub-sample timing residue carry
 // across calls, so a long over neither drifts nor clicks at a character edge.
 void MainWindow::execute_cw_tx(qint64 requestId, QString message)

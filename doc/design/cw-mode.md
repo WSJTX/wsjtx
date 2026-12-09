@@ -12,10 +12,12 @@ Constant-Frequency-on-Moon Doppler control.
 
 **Status (PR #994, draft).** CW is a registered mode on the JTTY page, with
 its own generator, WPM control, per-character transmit path, painting, Esc
-handling and Tune tone. It is unit-tested and the mode switching has been
-checked in the GUI. Still to do:
+handling and Tune tone. It is unit-tested, and a first round of GUI checks
+(no radio, VOX) is done: see "GUI checks" below. Still to do:
 
-- on-air checks of Tune, typed text and Esc;
+- the GUI checks not yet made, and on-air checks;
+- a 600 Hz default Tx audio frequency, deferred to the Doppler work: CW
+  currently keeps whatever Tx frequency was last set;
 - the receive-mode change of section 2 (until it is written, set the rig by
   hand);
 - the Doppler-slewed tone, step 5 of section 4;
@@ -265,7 +267,7 @@ transmits, tracked in #995 so it cannot be forgotten.
 
 The three open questions from section 5 all become concrete here. All three
 are now settled: type-ahead below, abort and the mid-character display in
-section 5.
+section 5 (abort was later simplified to an immediate stop).
 
 - **Type-ahead depth — measured, see below.** One segment per character, and a
   commit threshold expressed in Morse units rather than frames.
@@ -368,8 +370,8 @@ Two consequences worth stating rather than discovering:
    Done, `2f0b5a363`.
 4. ~~The character-progress function and the painting that uses it.~~ Done,
    `62226d088`.
-5. ~~Esc finishes the character being sounded.~~ Done, `ce3de1a32`; see
-   section 5.
+5. ~~Esc finishes the character being sounded.~~ Done in `ce3de1a32`, then
+   dropped after GUI testing: Esc stops at once. See section 5.
 6. ~~CW in the exclusive mode action group.~~ Done, `c7873fa09`.
 7. ~~The Tune tone.~~ Done, `287c4c255`.
 8. ~~1296.030 MHz as CW's default frequency.~~ Done, `f5cfc2446`.
@@ -382,29 +384,45 @@ of never. The members that held the count are now named for what they hold
 (`totalUnits`, `m_jttyLiveEntryUnitsSent`) rather than for JTTY's unit — the
 first piece of the renaming #995 was waiting on CW to justify.
 
+### GUI checks
+
+First round on 2026-12-09, Windows, no radio (Rig None, PTT VOX), 20 WPM:
+
+- Switching CW, JTTY and FT8 works.
+- Tune toggles a steady tone at the current Tx audio frequency.
+- Typed text keys with F9 and sends at the Tx audio frequency; characters
+  paint as they go, the count rises, and the QSO Frequency pane echoes the
+  over. The Lower case box sets the echo's case (capitals when unchecked).
+- Esc stops at once (see section 5).
+
+Bugs found and fixed in that round: F9 never raised PTT in CW (the Tx start
+policy and a dozen `guiUpdate` checks knew only JTTY); a word typed before F9
+waited for the diddle limit, about 25 s; the echo spaced every character;
+the JTTY MyCall prefix applied to CW (CW now never adds it); the Rx/Tx state
+label was blank in CW; Lower case did nothing.
+
+Not yet checked: WPM at 5 and 35, typing ahead while sending, editing
+uncommitted text, F9 to finish gracefully, F-key macros, and a long over.
+
 ## 5. Decisions still open
 
 - ~~**Type-ahead depth.**~~ Settled in section 4a: one segment per character,
   committing below 26 Morse units and filling below 13. Neither the 60-second
   queue nor the 40 Hz feed constrains the choice.
-- ~~**Abort semantics.**~~ Settled: Esc finishes the character being sounded,
-  then drops the rest. It never blocked the painting — with one segment per
-  character, `Jtty::sentChars` already refuses to show a segment it has no
-  frame boundaries for until fully sent, so a half-sent character never
-  appears in the Tx box whatever Esc does to the audio.
+- ~~**Abort semantics.**~~ Settled: Esc stops sending immediately, as it does
+  in JTTY. With one segment per character, `Jtty::sentChars` shows a segment
+  only once it is fully sent, so a half-sent character never appears in the
+  Tx box or the echo.
 
-  The implementation is a deferral rather than new machinery. The backend FIFO
-  holds roughly a character beyond the one being heard, and `interruptJttyTx`
-  is what clears that FIFO — so postponing the whole abort to a chosen sample
-  finishes the current character *and* drops the rest in one move, with every
-  existing piece of abort bookkeeping running unchanged, just later.
+  `ce3de1a32` first made Esc finish the character being sounded, by deferring
+  the abort to half an inter-character gap before the segment's end. GUI
+  testing showed both Esc paths (Tx box focused: clear the box; elsewhere:
+  Stop Tx) stop the transmitter before that deferral applies, and an
+  immediate stop was judged good enough, so the deferral was removed.
 
-  The sample chosen is half an inter-character gap before the segment ends:
-  past the elements, and far enough ahead of the next character that the 25 ms
-  progress poll cannot overrun into its first mark — half a gap is 51 ms even
-  at 35 WPM. The cut therefore always falls on silence. A second Esc stops at
-  once, and a one-shot timer fires the abort anyway should progress stop
-  arriving, rather than leaving the transmitter keyed.
+  Open: an immediate stop can cut an element mid-tone, a hard edge that goes
+  out as a key click. A few-millisecond ramp to silence on abort would fix
+  it; deferred until it can be judged on the air.
 - **Receive later.** Whether the architecture should leave room for a CW decoder.
   The recommendation is to keep this GUI-and-modulator only and reserve nothing in
   `decoder_engine.f90` — but as a decision rather than by default.
