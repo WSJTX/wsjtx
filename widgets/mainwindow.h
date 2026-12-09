@@ -188,6 +188,7 @@ class Cloudlog;
 
 #include "Audio/TxAudioQueue.hpp"
 #include "Modulator/JttyTxStream.hpp"
+#include "Modulator/CwGenerator.hpp"
 #include "QsoCompletion.hpp"
 #include <deque>
 
@@ -250,7 +251,7 @@ public:
   bool monitoringActive () const {return m_monitoring;}
   // Composes transmissions in the Tx box as they are sent. Guards that mean
   // JTTY the protocol -- frames, decoder, spectrum, MMTTY -- test m_mode.
-  bool liveEntryMode () const {return m_mode == "JTTY";}
+  bool liveEntryMode () const {return m_mode == "JTTY" || m_mode == "CW";}
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
   struct LiveAudioTestFt8TransmitRequest
   {
@@ -1018,6 +1019,14 @@ private:
   void execute_jtty_tx(qint64 requestId, QString message, bool isFinal = true);
   void execute_jtty_tones(qint64 requestId, QString const& message,
                           int const itone[], int nsym, int frequency = -1);
+  void execute_live_entry_pcm(qint64 requestId, QString const& message,
+                              QVector<qint16> const& samples);
+  void execute_cw_tx(qint64 requestId, QString message);
+  double cwWpm() const;
+  double cwToneHz() const;
+  void syncCwGenerator();
+  qint64 liveEntryCommitThreshold() const;
+  qint64 liveEntryFillerLead() const;
   void enqueueJttySegments(qint64 requestId, QVector<Jtty::TransmitSegment> segments);
   void enqueueJttyToneSegment(qint64 requestId, QString const& message,
                               int const tones[], int toneCount);
@@ -1738,6 +1747,9 @@ private:
   };
   QVector<PendingJttyMessage> m_pendingJttyMessages;
   Jtty::TransmitQueue m_jttyTransmitQueue;
+  // Persistent across an over: phase and the timing residue must carry from
+  // one character's segment to the next.
+  Cw::Generator m_cwGenerator;
   TxAudioQueueProgress m_jttyQueueProgress;
   bool m_feedingJttyTransmitQueue {false};
   // The over being echoed into the QSO Frequency pane, frame by frame.

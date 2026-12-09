@@ -151,6 +151,16 @@ namespace Cw
       return qint64 (std::llround (units * unitSamples_));
     }
 
+    // Key-up time with nothing to send. Rounded against the same residue as
+    // everything else, so bridging a typing pause does not shift the timing of
+    // the characters that follow it.
+    void appendSilence (double units, QVector<qint16>& out) {appendGap (units, out);}
+
+    qint64 silenceSamples (double units) const
+    {
+      return qint64 (std::llround (units * unitSamples_));
+    }
+
     // Starts the next character's timing afresh. Used when a transmission
     // ends, so the next one does not inherit a part-used unit.
     void reset () {phase_ = 0.0; residue_ = 0.0;}

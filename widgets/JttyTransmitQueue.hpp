@@ -18,6 +18,8 @@ namespace Jtty
     int frequency {1500};
     // 0-indexed start offset into text of each encoded frame; empty if the caller didn't ask the encoder for boundaries.
     QVector<int> frameCharStarts {};
+    // Audio that is not JTTY tones, rendered by the mode that queued it.
+    QVector<qint16> pcm {};
     // Length when the audio is not JTTY tones; 0 derives it from tones.
     qint64 samples {0};
 

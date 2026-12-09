@@ -9328,7 +9328,7 @@ bool MainWindow::startTx2()
   if (!m_config.radio_mode_ready ()) return false;
   if (jttyDrainInProgress()) return false;
   bool const jtty = m_jttyTxLifecycle.active () && !m_tune;
-  if (m_mode == "JTTY" && !m_tune
+  if (liveEntryMode () && !m_tune
       && (!jtty || jttyTxCommittedSamples () <= 0)) {
     return false;
   }
@@ -9718,7 +9718,7 @@ void MainWindow::stopTx2()
   resumeMmttyHandoff ();
 #endif
   m_delayedJttyStopContext = {};
-  if (m_mode == "JTTY") feedJttyTransmitQueue ();
+  if (liveEntryMode ()) feedJttyTransmitQueue ();
   if (m_rx_audio_buffer_restart_pending) applyRxAudioBufferSize ();
 }
 

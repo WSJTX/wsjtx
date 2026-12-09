@@ -3,6 +3,7 @@
 #include "ui_mainwindow.h"
 #include "widegraph.h"
 #include "commons.h"
+#include "CwTransmit.hpp"
 #include "JttyKeyRouter.hpp"
 #include "JttyMessages.hpp"
 #include "JttyN1mm.hpp"
@@ -130,6 +131,7 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
     }
     setXIT (ui->TxFreqSpinBox->value ());
     m_jttyLiveEntryArmed = true;
+    if (m_mode == "CW") m_cwGenerator.reset ();
     m_jttyOverPrefixed = false;   // a new over: it may get the MyCall prefix
     m_jttyDiddling = false;   // stale from the previous session's last filler
     m_jttyDiddleFrames = 0;
@@ -156,7 +158,8 @@ void MainWindow::maybeCommitJttyLiveEntry()
   if (!liveEntryMode () || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
   if (ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted)
       .trimmed ().isEmpty ()) return;
-  if (!Jtty::shouldCommitForQueueDepth (jttyQueuedSamples ())) return;
+  if (!Jtty::shouldCommitForQueueDepth (jttyQueuedSamples (),
+                                        liveEntryCommitThreshold ())) return;
   commitJttyLiveEntryPlan (/*forceFlush=*/false, /*holdbackWords=*/0, /*isFinal=*/false);
 }
 
@@ -185,10 +188,13 @@ void MainWindow::maybeTopUpJttyFiller()
   // More than the playing segment left: text or an earlier top-up is waiting.
   if (m_jttyTransmitQueue.remainingSegments (
         m_jttyQueueProgress.served_samples) > 1) return;
-  if (jttyQueuedSamples () > kJttyFillerLeadSamples) return;
+  if (jttyQueuedSamples () > liveEntryFillerLead ()) return;
   if (m_jttyDiddleFrames >= kJttyMaxDiddleFrames) {
-    showStatusMessage (tr ("PTT dropped: JTTY was sending diddle with nothing "
-                           "to transmit. Press F9 to go back on the air."));
+    showStatusMessage (m_mode == "CW"
+      ? tr ("PTT dropped: CW was keyed with nothing to send. Press F9 to go "
+            "back on the air.")
+      : tr ("PTT dropped: JTTY was sending diddle with nothing "
+            "to transmit. Press F9 to go back on the air."));
     setJttyPttEnabled (false);
     return;
   }
@@ -253,6 +259,12 @@ void MainWindow::sendJttyFillerPadding()
 {
   qint64 const requestId = ++m_jttyTxRequestId;
   ++m_jttyDiddleFrames;
+  if (m_mode == "CW") {
+    enqueueJttySegments (requestId,
+                         {Cw::fillerSegment (m_cwGenerator,
+                                             ui->TxFreqSpinBox_2->value ())});
+    return;
+  }
   execute_jtty_tx (requestId, Jtty::jttyFillerText, /*isFinal=*/false);
 }
 
@@ -455,7 +467,10 @@ int MainWindow::countJttyTransmitFrames(QString const& preparedMessage) const
 // Updates the "Frames: sent/total" label: drained history plus pending commits' exact/live-progress totals, plus a dry-run estimate for the uncommitted tail.
 void MainWindow::updateJttyLiveEntryFrameLabel()
 {
-  if (!liveEntryMode ()) {
+  // CW counts characters, and that count arrives with the painting. Until it
+  // does, say nothing rather than run the JTTY encoder for a frame figure that
+  // would not mean anything.
+  if (!liveEntryMode () || m_mode == "CW") {
     ui->labelJttyFrameCount->clear ();
     return;
   }
@@ -549,6 +564,7 @@ void MainWindow::guardJttyLiveEntryLock()
 
 void MainWindow::execute_jtty_tx(qint64 requestId, QString message, bool isFinal)
 {
+  if (m_mode == "CW") {execute_cw_tx (requestId, message); return;}
   if (ui->cbLowerCase->isChecked()) message = message.toLower();
   auto encoded = Jtty::encodeTransmitText(message, jttyExchangeProfile(m_config), isFinal);
   switch (encoded.status) {
@@ -578,7 +594,7 @@ void MainWindow::execute_jtty_tx(qint64 requestId, QString message, bool isFinal
 void MainWindow::enqueueJttySegments(
     qint64 requestId, QVector<Jtty::TransmitSegment> segments)
 {
-  if (m_mode != "JTTY" || m_closing || jttyDrainInProgress()
+  if (!liveEntryMode () || m_closing || jttyDrainInProgress()
       || m_config.radio_mode_yielded () || segments.isEmpty()) {
     Q_EMIT jttyTextRejected(requestId, JttyTxRejectReason::NotAvailable);
     return;
@@ -602,7 +618,7 @@ void MainWindow::enqueueJttyToneSegment(qint64 requestId,
 
 void MainWindow::feedJttyTransmitQueue()
 {
-  if (m_feedingJttyTransmitQueue || m_closing || m_mode != "JTTY"
+  if (m_feedingJttyTransmitQueue || m_closing || !liveEntryMode ()
       || jttyDrainInProgress() || m_jttyTxLifecycle.hasPending ()
       || m_delayedJttyStopContext.backend != JttyTxLifecycle::Backend::None
       || ptt0Timer.isActive ()) return;
@@ -629,9 +645,14 @@ void MainWindow::feedJttyTransmitQueue()
   }
 
   m_feedingJttyTransmitQueue = true;
-  execute_jtty_tones (m_jttyTransmitQueue.nextRequestId (), next->text,
-                      next->tones.constData (), next->tones.size (),
-                      next->frequency);
+  if (next->pcm.isEmpty ()) {
+    execute_jtty_tones (m_jttyTransmitQueue.nextRequestId (), next->text,
+                        next->tones.constData (), next->tones.size (),
+                        next->frequency);
+  } else {
+    execute_live_entry_pcm (m_jttyTransmitQueue.nextRequestId (), next->text,
+                            next->pcm);
+  }
   m_feedingJttyTransmitQueue = false;
 }
 
@@ -646,6 +667,22 @@ void MainWindow::execute_jtty_tones(qint64 requestId, QString const& message,
 
   float const f0=(frequency >= 0 ? frequency : ui->TxFreqSpinBox_2->value ()) - m_operatingFrequency.audioOffset ();
   auto const samples = Jtty::renderTransmitTones(itone, m_nsym_jtty, 48000, f0);
+  if (samples.isEmpty()) {
+    Q_EMIT jttyTextRejected(requestId, JttyTxRejectReason::EncodingFailed);
+    return;
+  }
+  execute_live_entry_pcm (requestId, message, samples);
+}
+
+// The backend half of the live-entry transmit path, reached once a segment's
+// audio exists. JTTY renders tones into it; CW renders Morse.
+void MainWindow::execute_live_entry_pcm(qint64 requestId, QString const& message,
+                                        QVector<qint16> const& samples)
+{
+  if (jttyDrainInProgress()) {
+    Q_EMIT jttyTextRejected(requestId, JttyTxRejectReason::NotAvailable);
+    return;
+  }
   if (samples.isEmpty()) {
     Q_EMIT jttyTextRejected(requestId, JttyTxRejectReason::EncodingFailed);
     return;
