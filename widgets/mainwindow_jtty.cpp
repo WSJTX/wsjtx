@@ -140,6 +140,12 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
                                   /*isFinal=*/finalOver)) {
       sendJttyFillerPadding ();
     }
+    // A trailing word typed before F9 gets no keystroke to start the idle
+    // flush, so start it here or the word waits for the diddle limit.
+    if (!ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted)
+         .trimmed ().isEmpty ()) {
+      m_jttyAutoAdvanceIdleTimer.start (kJttyAutoAdvanceIdleMs);
+    }
   } else {
     // Disarm first so finishJttyDrain stops topping up with filler.
     m_jttyLiveEntryArmed = false;
