@@ -888,7 +888,10 @@ void MainWindow::updateJttyTransmitDisplay(qint64 servedSamples)
   }
   JttyReceiveLine::Presentation const presentation {
     0, m_jttyTxEcho.firstRequestId (), m_jttyTxEchoStart, 0.0,
-    m_jttyTxEcho.frequency (), m_jttyTxEcho.text (), -10, true, {}, {},
+    m_jttyTxEcho.frequency (),
+    // Morse has no case: CW shows capitals unless Lower case is checked.
+    m_mode == "CW" ? m_jttyTxEcho.text ().toUpper () : m_jttyTxEcho.text (),
+    -10, true, {}, {},
     [style = jttyTransmittedStyle (m_config)] {
       QTextCharFormat format;
       DisplayText::setThemeSpanFormat (format, style);
