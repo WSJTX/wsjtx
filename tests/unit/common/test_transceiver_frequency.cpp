@@ -22,6 +22,7 @@ namespace
     std::function<void ()> mode_refresh;
     int rx_commands = 0;
     int tx_commands = 0;
+    MODE last_tx_mode = UNK;
     int mode_commands = 0;
     bool readback_expected = false;
     bool mode_readable = false;
@@ -29,6 +30,7 @@ namespace
     int resolution_code = 0;
     void observe_rx (Frequency value) {update_rx_frequency (value, Basis::Readback);}
     void observe_tx (Frequency value) {update_other_frequency (value, Basis::Readback);}
+    void observe_split (bool value) {update_split (value);}
     void defer_rx () {defer_frequency (Path::Rx);}
     void defer_tx () {defer_frequency (Path::Tx);}
     void expire () {fail_pending_frequencies ();}
@@ -51,8 +53,9 @@ namespace
       if (rx_operation) rx_operation (value);
       else update_rx_frequency (value);
     }
-    void do_tx_frequency (Frequency value, MODE, bool) override
+    void do_tx_frequency (Frequency value, MODE mode, bool) override
     {
+      last_tx_mode = mode;
       ++tx_commands;
       if (tx_operation) tx_operation (value);
       else {update_other_frequency (value); update_split (value != 0);}
@@ -82,6 +85,24 @@ class TestTransceiverFrequency : public QObject
   Q_OBJECT
 
 private Q_SLOTS:
+  void split_frequency_mode_only_prepares_the_tx_vfo ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    auto state = rig.state ();
+    state.tx_frequency (14074500);
+    state.frequency_request ({1, 1, Path::Tx, 14074500});
+    state.tx_mode (Transceiver::DIG_U);
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    rig.set (state, 2);
+    QCOMPARE (rig.tx_commands, 1);
+    QCOMPARE (rig.last_tx_mode, Transceiver::DIG_U);
+    QCOMPARE (rig.rx_commands, 0);
+    QCOMPARE (rig.mode_commands, 0);
+    QVERIFY (statuses.isEmpty ());
+  }
+
   void mode_preparation_is_not_lost_when_audio_changes ()
   {
     Transceiver::logger_type logger;
@@ -516,6 +537,51 @@ private Q_SLOTS:
     QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Failed);
   }
 
+  void first_qsy_accepts_a_setter_after_passive_discovery_data ()
+  {
+    QTest::addColumn<bool> ("deliverBeforeSubmission");
+    QTest::newRow ("discovery-before-submit") << true;
+    QTest::newRow ("discovery-queued-at-submit") << false;
+  }
+
+  void first_qsy_accepts_a_setter_after_passive_discovery ()
+  {
+    QFETCH (bool, deliverBeforeSubmission);
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    FrequencyAdapter adapter;
+    QObject receiver;
+    std::optional<Result> completion;
+    int oldReports = 0;
+    connect (&rig, &Transceiver::frequency_observation, &receiver, [&] (Evidence const& report) {
+      if (report.path == Path::Rx && !report.operation && report.value == 14074000) ++oldReports;
+      adapter.observe (report);
+    }, Qt::QueuedConnection);
+    connect (&rig, &Transceiver::frequency_result, &receiver, [&] (Result const& result) {
+      completion = adapter.complete (result);
+    }, Qt::QueuedConnection);
+
+    rig.start (1);
+    if (deliverBeforeSubmission) QCoreApplication::sendPostedEvents (&receiver, QEvent::MetaCall);
+    QCOMPARE (oldReports, deliverBeforeSubmission ? 1 : 0);
+    Request const intent {adapter.generation (), 10, Path::Rx, 7074000};
+    QVERIFY (adapter.submit (intent, {}));
+    auto const command = adapter.take_dispatch (Path::Rx);
+    QVERIFY (command);
+    State state = rig.state ();
+    state.frequency (command->target);
+    state.frequency_request (*command);
+    rig.set (state, 2);
+    QCoreApplication::sendPostedEvents (&receiver, QEvent::MetaCall);
+    QCOMPARE (oldReports, 1);
+    QCOMPARE (rig.rx_commands, 1);
+    QVERIFY (completion);
+    QCOMPARE (completion->outcome, Outcome::Established);
+    QCOMPARE (completion->basis, Basis::BackendOperation);
+    QCOMPARE (completion->applied, intent.target);
+    QVERIFY (adapter.snapshot (Path::Rx).established);
+  }
+
   void both_paths_have_independent_results ()
   {
     Transceiver::logger_type logger;
@@ -563,11 +629,89 @@ private Q_SLOTS:
     QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Deferred);
     QCOMPARE (rig.state ().frequency (), Radio::Frequency {14074100});
     QCOMPARE (rig.state ().tx_frequency (), Radio::Frequency {0});
+    auto const deferred = qvariant_cast<Result> (results.last ().at (0));
+    QVERIFY (deferred.start_serial);
+    auto const firstRx = qvariant_cast<Result> (results.at (1).at (0));
+    QVERIFY (firstRx.start_serial);
+    rig.observe_tx (14075000);
     rig.tx_operation = {};
+    results.clear ();
     rig.set (state, 3);
-    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Established);
+    auto const cachedRx = qvariant_cast<Result> (results.first ().at (0));
+    QVERIFY (same_operation (cachedRx.request, firstRx.request));
+    QVERIFY (cachedRx.start_serial == firstRx.start_serial);
+    auto const retry = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (retry.outcome, Outcome::Established);
+    QVERIFY (retry.start_serial);
+    QVERIFY (*retry.start_serial > *deferred.start_serial);
     QCOMPARE (rig.state ().tx_frequency (), Radio::Frequency {14075200});
     QCOMPARE (rig.rx_commands, 1);
+  }
+
+  void mode_is_applied_while_a_transmit_request_stays_deferred ()
+  {
+    using Kind = Transceiver::ModeStatusKind;
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.tx_operation = [&] (Radio::Frequency) {rig.defer_tx ();};
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    auto state = request (10, 14074100, 14075200);
+    state.mode (Transceiver::DIG_U);
+    for (unsigned sequence = 2; sequence < 5; ++sequence)
+      {
+        statuses.clear ();
+        rig.set (state, sequence);
+        QVERIFY2 (!statuses.isEmpty (), "no mode status after the command");
+        auto const kind = qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).kind;
+        QVERIFY2 (kind == Kind::Applied,
+                  qPrintable (QStringLiteral ("set %1: mode status kind %2, mode commands %3")
+                              .arg (sequence).arg (static_cast<int> (kind)).arg (rig.mode_commands)));
+      }
+    QCOMPARE (rig.mode_commands, 1);
+  }
+
+  void mode_waits_while_an_rx_request_is_deferred ()
+  {
+    using Kind = Transceiver::ModeStatusKind;
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.rx_operation = [&] (Radio::Frequency) {rig.defer_rx ();};
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    auto state = request (10, 14074100, 14075200);
+    state.mode (Transceiver::DIG_U);
+    rig.set (state, 2);
+    QCOMPARE (rig.mode_commands, 0);
+    QVERIFY (!statuses.isEmpty ());
+    QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).kind, Kind::Preparing);
+    rig.rx_operation = {};
+    statuses.clear ();
+    rig.set (state, 3);
+    QCOMPARE (rig.mode_commands, 1);
+    QVERIFY (!statuses.isEmpty ());
+    QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).kind, Kind::Applied);
+  }
+
+  void held_mode_is_not_observed_from_the_old_frequency ()
+  {
+    using Kind = Transceiver::ModeStatusKind;
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.mode_readable = true;
+    rig.mode_refresh = [&] {rig.report_mode (Transceiver::DIG_U);};
+    rig.rx_operation = [&] (Radio::Frequency) {rig.defer_rx ();};
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    auto state = request (10, 14074100, 14075200);
+    state.mode (Transceiver::DIG_U);
+    rig.set (state, 2);
+    // The radio is still on the old band and reports the mode that is wanted.
+    rig.report_mode (Transceiver::DIG_U);
+    rig.report_mode (Transceiver::DIG_U);
+    for (auto const& status : statuses)
+      QVERIFY2 (qvariant_cast<Transceiver::ModeStatus> (status.at (0)).kind == Kind::Preparing,
+                "a mode was published while the QSY waited");
   }
 
   void pending_readback_and_terminal_failure_are_distinct ()
@@ -779,6 +923,234 @@ private Q_SLOTS:
     QCOMPARE (restored.request.id, quint64 {10});
     QCOMPARE (restored.request.path, Path::Rx);
     QCOMPARE (restored.outcome, Outcome::Established);
+  }
+
+  void rx_only_request_does_not_leak_observed_other_vfo_into_subsequent_ptt ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.observe_tx (147040000);
+    rig.observe_split (false);
+    QCOMPARE (rig.tx_commands, 0);
+
+    State rx_qsy;
+    rx_qsy.online (true);
+    rx_qsy.frequency (144174000);
+    rx_qsy.frequency_request ({1, 10, Path::Rx, 144174000});
+    rig.set (rx_qsy, 2);
+    QCOMPARE (rig.rx_commands, 1);
+    QCOMPARE (rig.tx_commands, 0);
+
+    State housekeeping;
+    housekeeping.online (true);
+    housekeeping.frequency (144174000);
+    housekeeping.txvolume (0.5);
+    rig.set (housekeeping, 3);
+    QCOMPARE (rig.tx_commands, 0);
+
+    State key_down;
+    key_down.online (true);
+    key_down.frequency (144174000);
+    key_down.ptt (true);
+    rig.set (key_down, 4);
+    QCOMPARE (rig.tx_commands, 0);
+    QVERIFY (rig.state ().ptt ());
+    QVERIFY (!rig.state ().split ());
+
+    key_down.ptt (false);
+    rig.set (key_down, 5);
+    QCOMPARE (rig.tx_commands, 0);
+    QVERIFY (!rig.state ().ptt ());
+  }
+
+  void rx_only_request_preserves_external_manual_split_across_ptt_and_shutdown ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.observe_split (true);
+    rig.observe_tx (14079000);
+
+    State rx_qsy;
+    rx_qsy.online (true);
+    rx_qsy.frequency (14074500);
+    rx_qsy.frequency_request ({1, 10, Path::Rx, 14074500});
+    rig.set (rx_qsy, 2);
+    QCOMPARE (rig.rx_commands, 1);
+    QCOMPARE (rig.tx_commands, 0);
+
+    State key_down;
+    key_down.online (true);
+    key_down.frequency (14074500);
+    key_down.tx_frequency_command (false);
+    key_down.ptt (true);
+    rig.set (key_down, 3);
+    QCOMPARE (rig.tx_commands, 0);
+    QVERIFY (rig.state ().ptt ());
+    QVERIFY (rig.state ().split ());
+
+    key_down.ptt (false);
+    rig.set (key_down, 4);
+    rig.stop ();
+    QCOMPARE (rig.tx_commands, 0);
+  }
+
+  void deferred_tx_request_does_not_leak_observed_other_vfo_into_requested_tx ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.observe_tx (147040000);
+    rig.tx_operation = [&] (Radio::Frequency) {rig.defer_tx ();};
+
+    State tx_req;
+    tx_req.online (true);
+    tx_req.frequency (14074000);
+    tx_req.tx_frequency (14075000);
+    tx_req.split (true);
+    tx_req.frequency_request ({1, 10, Path::Tx, 14075000});
+    rig.set (tx_req, 2);
+    QCOMPARE (rig.tx_commands, 1);
+
+    // An untagged simplex update after cancelling the deferred request must not
+    // compare 0 against the passive 147.040 MHz observation and call do_tx_frequency(0).
+    State simplex;
+    simplex.online (true);
+    simplex.frequency (14074000);
+    rig.set (simplex, 3);
+    QCOMPARE (rig.tx_commands, 1);
+  }
+
+  void non_tx_authority_command_never_writes_or_retries_tx_frequency ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.readback_expected = true;
+    rig.resolution_code = 1;
+    rig.start (1);
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+    rig.observe_tx (147040000);
+
+    rig.tx_operation = [&] (Radio::Frequency value) {
+      rig.update_split (true);
+      rig.update_other_frequency (value - 4, Basis::Readback);
+    };
+    State first;
+    first.online (true);
+    first.frequency (14074000);
+    first.tx_frequency (14075000);
+    first.split (true);
+    first.frequency_request ({1, 1, Path::Tx, 14075000});
+    rig.set (first, 2);
+    QCOMPARE (rig.tx_commands, 1);
+    QVERIFY (!results.isEmpty ());
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Established);
+
+    rig.tx_operation = [&] (Radio::Frequency) {
+      rig.update_split (true);
+      rig.defer_tx ();
+    };
+    State second;
+    second.online (true);
+    second.frequency (14074000);
+    second.tx_frequency (14076000);
+    second.split (true);
+    second.frequency_request ({1, 2, Path::Tx, 14076000});
+    rig.set (second, 3);
+    QCOMPARE (rig.tx_commands, 2);
+
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Deferred);
+    State vol_with_tag = second;
+    vol_with_tag.txvolume (0.5);
+    vol_with_tag.tx_frequency_command (false);
+    rig.set (vol_with_tag, 4);
+    QCOMPARE (rig.tx_commands, 2);
+
+    State vol_rolled_back;
+    vol_rolled_back.online (true);
+    vol_rolled_back.frequency (14074000);
+    vol_rolled_back.tx_frequency (14075000); // differs from rounded 14074996 in requested_
+    vol_rolled_back.split (true);
+    vol_rolled_back.txvolume (0.6);
+    vol_rolled_back.tx_frequency_command (false);
+    rig.set (vol_rolled_back, 5);
+    QCOMPARE (rig.tx_commands, 2);
+
+    State vol_simplex;
+    vol_simplex.online (true);
+    vol_simplex.frequency (14074000);
+    vol_simplex.txvolume (0.7);
+    vol_simplex.tx_frequency_command (false);
+    rig.set (vol_simplex, 6);
+    QCOMPARE (rig.tx_commands, 2);
+  }
+
+  void key_down_prepares_tx_after_rx_change_data ()
+  {
+    QTest::addColumn<bool> ("tagged_rx");
+    QTest::newRow ("tagged RX request") << true;
+    QTest::newRow ("untagged RX change") << false;
+  }
+
+  void key_down_prepares_tx_after_rx_change ()
+  {
+    QFETCH (bool, tagged_rx);
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    State key_down;
+    key_down.online (true);
+    key_down.frequency (14074500);
+    key_down.tx_frequency (14076500);
+    key_down.split (true);
+    key_down.ptt (true);
+    if (tagged_rx) key_down.frequency_request ({1, 10, Path::Rx, key_down.frequency ()});
+    rig.tx_operation = [&] (Radio::Frequency target) {
+      QCOMPARE (rig.state ().frequency (), key_down.frequency ());
+      QVERIFY (!rig.state ().ptt ());
+      rig.observe_tx (target);
+      rig.observe_split (true);
+    };
+    rig.set (key_down, 2);
+    QCOMPARE (rig.tx_commands, 1);
+    QCOMPARE (rig.state ().tx_frequency (), key_down.tx_frequency ());
+    QVERIFY (rig.state ().ptt ());
+  }
+
+  void explicit_simplex_key_down_clears_split_enabled_by_deferred_tx ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.observe_tx (147040000);
+    State split;
+    split.online (true);
+    split.frequency (14074000);
+    split.tx_frequency (14075000);
+    split.frequency_request ({1, 10, Path::Tx, split.tx_frequency ()});
+    rig.tx_operation = [&] (Radio::Frequency) {
+      rig.observe_split (true);
+      rig.defer_tx ();
+    };
+    rig.set (split, 2);
+    QCOMPARE (rig.tx_commands, 1);
+    QVERIFY (rig.state ().split ());
+
+    State simplex;
+    simplex.online (true);
+    simplex.frequency (14074000);
+    simplex.tx_frequency_command (true);
+    simplex.ptt (true);
+    rig.tx_operation = [&] (Radio::Frequency target) {
+      QCOMPARE (target, Radio::Frequency {0});
+      QVERIFY (!rig.state ().ptt ());
+      rig.observe_split (false);
+    };
+    rig.set (simplex, 3);
+    QCOMPARE (rig.tx_commands, 2);
+    QVERIFY (!rig.state ().split ());
+    QVERIFY (rig.state ().ptt ());
   }
 
   void repeated_nested_failure_is_reported_once_per_connection ()

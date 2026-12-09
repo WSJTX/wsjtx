@@ -475,6 +475,8 @@ jobs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
+      - name: Free runner disk space for ARMHF Qt 6 cross-build
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: docker/setup-qemu-action@v4
         with:
           image: tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -564,6 +566,8 @@ jobs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
+      - name: Free runner disk space for ARMHF Qt 6 cross-build
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: docker/setup-qemu-action@v4
         with:
           image: tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -659,6 +663,7 @@ jobs:
       version: ${{ needs.metadata.outputs.version }}
       hamlib_branch: ${{ needs.metadata.outputs.normal_hamlib_ref }}
       arch: x86_64
+      qt_major: "6"
       image_tag: ${{ needs.metadata.outputs.build_tag }}
       allow_stale_image: false
       recache: false
@@ -679,6 +684,7 @@ jobs:
       version: ${{ needs.metadata.outputs.version }}
       hamlib_branch: ${{ needs.metadata.outputs.normal_hamlib_ref }}
       arch: aarch64
+      qt_major: "6"
       image_tag: ${{ needs.metadata.outputs.build_tag }}
       allow_stale_image: false
       recache: false
@@ -710,6 +716,9 @@ jobs:
       - warm-arm64-ccache
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      normal_stable: ${{ steps.publish.outputs.normal_stable }}
+      promoted_at: ${{ steps.publish.outputs.promoted_at }}
     steps:
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -717,7 +726,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Promote validated image digests
+      - id: publish
+        name: Promote validated image digests
         env:
           VALIDATED_TAG: validated-${{ needs.metadata.outputs.build_tag }}
           INCLUDE_ARMHF: ${{ inputs.include_armhf }}
@@ -806,10 +816,39 @@ jobs:
               --tag ghcr.io/wsjtx/wsjtx-internal/linux-noble:stable \
               ghcr.io/wsjtx/wsjtx-internal/linux-noble@${{ needs.build-asan-ubsan.outputs.digest }}
             # linux-jammy:stable moves last within the normal image cohort.
+            normal_stable=linux-jammy:stable
             docker buildx imagetools create --prefer-index=false \
-              --tag ghcr.io/wsjtx/wsjtx-internal/linux-jammy:stable \
+              --tag "ghcr.io/wsjtx/wsjtx-internal/$normal_stable" \
               ghcr.io/wsjtx/wsjtx-internal/linux-jammy@${{ needs.build-x64.outputs.digest }}
+            {
+              echo "normal_stable=$normal_stable"
+              echo "promoted_at=$(date -u +%FT%TZ)"
+            } >> "$GITHUB_OUTPUT"
           fi
+
+  rerun-missing-image-ci:
+    name: Rerun CI blocked on the promoted image
+    needs: promote
+    if: >-
+      !cancelled() && needs.promote.result == 'success' &&
+      github.repository == 'WSJTX/wsjtx-internal' && github.ref == 'refs/heads/develop' &&
+      inputs.publication_target == 'internal' && needs.promote.outputs.normal_stable != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rerun failed develop CI and Nightly Tests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROMOTED_IMAGE: ${{ needs.promote.outputs.normal_stable }}
+          PROMOTED_AT: ${{ needs.promote.outputs.promoted_at }}
+        run: python3 .github/scripts/rerun-missing-linux-image-ci.py
 
   warm-asan-ubsan-ccache:
     if: >-
@@ -862,6 +901,7 @@ jobs:
       version: ${{ needs.metadata.outputs.version }}
       hamlib_branch: ${{ needs.metadata.outputs.normal_hamlib_ref }}
       arch: armhf
+      qt_major: "6"
       armhf_distro: ${{ matrix.distro }}
       image_tag: ${{ needs.metadata.outputs.build_tag }}
       armhf_build_only: true

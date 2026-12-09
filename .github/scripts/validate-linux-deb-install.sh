@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run inside a fresh arm32v7/debian container with only the package, this
-# script, and a writable log directory mounted from the build runner.
-if [ "$#" -ne 3 ]; then
-  echo "Usage: validate-armhf-deb-install.sh DEB_PATH bookworm|trixie LOG_DIR" >&2
+# Run inside a fresh target OS with only the candidate package, this script,
+# and a writable log directory mounted from the build runner.
+if [ "$#" -ne 4 ]; then
+  echo "Usage: validate-linux-deb-install.sh DEB_PATH DISTRO ARCH LOG_DIR" >&2
   exit 2
 fi
 
 package=$1
 distro=$2
-log_dir=$3
-case "$distro" in
-  bookworm|trixie) ;;
-  *) echo "Unsupported ARMHF distro: $distro" >&2; exit 2 ;;
+arch=$3
+log_dir=$4
+case "$distro:$arch" in
+  jammy:x86_64) os=ubuntu; deb_arch=amd64; elf_class='ELF 64-bit'; machine=x86-64 ;;
+  bookworm:aarch64) os=debian; deb_arch=arm64; elf_class='ELF 64-bit'; machine='ARM aarch64' ;;
+  bookworm:armhf|trixie:armhf) os=debian; deb_arch=armhf; elf_class='ELF 32-bit'; machine='ARM, EABI5' ;;
+  *) echo "Unsupported clean DEB target: $distro $arch" >&2; exit 2 ;;
 esac
 case "$package:$log_dir" in
   /*:/*) ;;
@@ -28,17 +31,17 @@ exec > >(tee "$log_dir/clean-deb-install.log") 2>&1
 
 # shellcheck source=/dev/null
 source /etc/os-release
-if [ "${ID:-}" != debian ] || [ "${VERSION_CODENAME:-}" != "$distro" ]; then
-  echo "Container must be Debian $distro; found ${ID:-unknown} ${VERSION_CODENAME:-unknown}"
+if [ "${ID:-}" != "$os" ] || [ "${VERSION_CODENAME:-}" != "$distro" ]; then
+  echo "Container must be $os $distro; found ${ID:-unknown} ${VERSION_CODENAME:-unknown}"
   exit 1
 fi
-if [ "$(dpkg --print-architecture)" != armhf ]; then
-  echo "Container architecture must be armhf"
+if [ "$(dpkg --print-architecture)" != "$deb_arch" ]; then
+  echo "Container architecture must be $deb_arch"
   exit 1
 fi
 if [ "$(dpkg-deb -f "$package" Package)" != wsjtx ] ||
-  [ "$(dpkg-deb -f "$package" Architecture)" != armhf ]; then
-  echo "Expected an armhf wsjtx package: $package"
+  [ "$(dpkg-deb -f "$package" Architecture)" != "$deb_arch" ]; then
+  echo "Expected a $deb_arch wsjtx package: $package"
   exit 1
 fi
 if dpkg-query -W -f='${db:Status-Status}' wsjtx 2>/dev/null | awk '$0 == "installed" { found=1 } END { exit !found }'; then
@@ -48,6 +51,11 @@ fi
 dependencies=$(dpkg-deb -f "$package" Depends Pre-Depends Recommends)
 if [[ "$dependencies" == *boost* ]]; then
   echo "Package declares a Boost runtime dependency: $dependencies"
+  exit 1
+fi
+
+if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ] && grep -Eiq 'libqt[56]|qt[56]-' <<< "$dependencies"; then
+  echo "Bundled Qt package declares a system Qt dependency: $dependencies"
   exit 1
 fi
 
@@ -61,13 +69,13 @@ while IFS= read -r path; do
   case "${path##*/}" in
     libboost_*) echo "Unexpected installed Boost library: $path"; exit 1 ;;
   esac
-  [ -f "$path" ] || continue
+  [ -f "$path" ] && [ ! -L "$path" ] || continue
   metadata=$(file -L -- "$path")
   [[ "$metadata" == *ELF* ]] || continue
-  case "$metadata" in
-    *"ELF 32-bit"*"ARM, EABI5"*) ;;
-    *) echo "Installed package has a non-ARMHF ELF: $metadata"; exit 1 ;;
-  esac
+  if [[ "$metadata" != *"$elf_class"*"$machine"* ]]; then
+    echo "Installed package has a non-$arch ELF: $metadata"
+    exit 1
+  fi
   dynamic=$(readelf -dW -- "$path")
   if [[ "$dynamic" == *"Shared library: [libboost_"* ]]; then
     echo "Installed package imports Boost: $path"
@@ -79,6 +87,22 @@ while IFS= read -r path; do
       exit 1
     fi
     printf '%s\n%s\n' "$path" "$resolved"
+    if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
+      qt_libraries=$(awk '$1 ~ /^libQt[56]/ && $2 == "=>" { print $3 }' <<< "$resolved")
+      if [ "$path" = /usr/lib/wsjtx/bin/wsjtx ] && [ -z "$qt_libraries" ]; then
+        echo "Installed WSJT-X does not depend on the bundled Qt 6 runtime"
+        exit 1
+      fi
+      if [ -n "$qt_libraries" ]; then
+        while IFS= read -r qt_path; do
+          qt_path=$(readlink -f "$qt_path")
+          case "$qt_path" in
+            /usr/lib/wsjtx/qt6/lib/libQt6*) ;;
+            *) echo "Installed package resolves Qt outside its private Qt 6 runtime: $qt_path"; exit 1 ;;
+          esac
+        done <<< "$qt_libraries"
+      fi
+    fi
     case "$resolved" in
       *"not found"*|*"/opt/wsjtx/"*|*"/work/"*|*libboost_*)
         echo "Installed package has unresolved or build-environment dependencies: $path"
@@ -113,4 +137,4 @@ if ! awk '/WSJT-X startup smoke test passed/ { found=1 } END { exit !found }' \
   echo "Installed DEB exited without the startup-smoke success marker"
   exit 1
 fi
-echo "Clean $distro ARMHF installation and startup passed ($elf_count ELF files checked)"
+echo "Clean $distro $arch installation and startup passed ($elf_count ELF files checked)"

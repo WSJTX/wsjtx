@@ -102,8 +102,8 @@ int DXLabSuiteCommanderTransceiver::do_start ()
                 case -5: resolution = -1; break;  // 10Hz truncated
                 case 5: resolution = 1; break;    // 10Hz rounded
                 case -15: resolution = -2; break; // 20Hz truncated
-                case -55: resolution = -2; break; // 100Hz truncated
-                case 45: resolution = 2; break;   // 100Hz rounded
+                case -55: resolution = -3; break; // 100Hz truncated
+                case 45: resolution = 3; break;   // 100Hz rounded
                 }
               if (1 == resolution)      // may be 20Hz rounded
                 {
@@ -446,7 +446,7 @@ QString DXLabSuiteCommanderTransceiver::command_with_reply (QString const& cmd)
 
   QString result = commander_->readAll ();
 
-  if (result != NULL)
+  if (!result.isEmpty ())
   {
   CAT_TRACE (cmd << " -> " << QString {result});
   return result;                // converting raw UTF-8 bytes to QString

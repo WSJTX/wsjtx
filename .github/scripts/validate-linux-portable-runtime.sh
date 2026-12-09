@@ -27,7 +27,7 @@ apt-get install --yes --no-install-recommends \
   binutils file python3 xauth xvfb \
   "$alsa_package" libcom-err2 libdrm2 libegl1 libexpat1 libfontconfig1 \
   libfreetype6 libfribidi0 libgbm1 libgl1 libgmp10 libharfbuzz0b \
-  libjack-jackd2-0 libstdc++6 libusb-1.0-0 libuuid1 libwayland-client0 \
+  libjack-jackd2-0 libopengl0 libstdc++6 libusb-1.0-0 libuuid1 libwayland-client0 \
   libx11-xcb1 libxcb-dri2-0 libxcb-dri3-0 zlib1g
 setup_seconds=$((SECONDS - started))
 dpkg-query -W > "$log_dir/runtime-packages.txt"

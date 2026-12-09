@@ -1,9 +1,5 @@
 #include <fftw3.h>
-#ifdef QT5
 #include <QtWidgets>
-#else
-#include <QtGui>
-#endif
 #include <QApplication>
 #ifdef _WIN32
 #include <windows.h>
@@ -53,6 +49,9 @@ int main(int argc, char *argv[])
   QString appDir = QApplication::applicationDirPath();
   QString dataDir = writableMap65DataDir();
   QSettings settings(map65SettingsFile(appDir, dataDir), QSettings::IniFormat);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  settings.setIniCodec ("UTF-8");
+#endif
   settings.beginGroup("Common");
   int srFlag = readFSam96000(settings, 1);
   settings.endGroup();

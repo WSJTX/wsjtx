@@ -146,11 +146,12 @@ struct MainWindow::JttyReceiveState {
         window.postJttyText(messageId, start, frequency, snr, text, complete, offAir);
       }
     };
-    if (source == DecodeSource::Live && window.m_mode == "JTTY") {
+    if (source != DecodeSource::Review && window.m_mode == "JTTY") {
       for (auto const& update : updates) {
         window.m_wideGraph->jttyCallUpdate(
             update.messageId, Jtty::stripJttyFillerText(update.text), update.frequency,
-            update.terminal == Jtty::ReceiveTerminal::Growing, window.m_config.my_callsign());
+            update.terminal == Jtty::ReceiveTerminal::Growing, window.m_config.my_callsign(),
+            source == DecodeSource::Wav);
       }
     }
     results.apply(updates, reception, inputs, effects);
@@ -664,6 +665,7 @@ void MainWindow::pumpJttyReceive()
         state.spans[event.session] = state.liveSpan;
         state.live.begin(event.session, 0, event.firstSample);
         state.spectrum.begin(event.session, event.firstSample, event.anchorUtcMs);
+        m_wideGraph->setJttyCallsFromFile(false);
         state.policy = savePolicy(m_saveAll, m_saveDecoded);
         auto settings = state.liveSpan.recording;
         settings.policy = state.policy;
@@ -857,6 +859,7 @@ void MainWindow::decodeJttyDisk(int k)
     state.diskSpectrum.begin(state.diskSpan.id, 0, state.diskSpan.anchor.toMSecsSinceEpoch());
     state.disk = true; state.diskK = 0;
     state.results.resetReplay();
+    m_wideGraph->clearCalls();
   }
   if (k > state.diskK)
     state.diskSpectrum.process(state.diskK, dec_data.d2 + state.diskK, k - state.diskK,
@@ -876,7 +879,7 @@ void MainWindow::finishJttyDisk()
   auto& state = *m_jttyReceive;
   state.diskDecoder.end();
   state.apply(*this, state.diskDecoder.takeUpdates(), state.diskSpan, JttyReceiveState::DecodeSource::Wav);
-  m_wideGraph->jttyReceptionEnded();
+  m_wideGraph->jttyReceptionEnded(true);
   state.disk = false;
   if (!state.jobs.empty() && !state.scheduled) {
     state.scheduled = true;

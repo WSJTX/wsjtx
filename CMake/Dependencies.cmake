@@ -103,14 +103,98 @@ find_program (RIGCTLCOM_EXE rigctlcom)
 check_type_size (CACHE_ALL HAMLIB_OLD_CACHING)
 set (CMAKE_REQUIRED_INCLUDES ${Hamlib_INCLUDE_DIR})
 set (CMAKE_REQUIRED_LIBRARIES Hamlib::Hamlib)
-check_symbol_exists (rig_set_cache_timeout_ms "hamlib/rig.h" HAVE_HAMLIB_CACHE_TIMEOUT)
-set (HAVE_HAMLIB_CACHING ${HAVE_HAMLIB_CACHE_TIMEOUT})
+check_c_source_compiles ("
+#include <hamlib/rig.h>
+int main(void) {
+  return rig_set_cache_timeout_ms(0, HAMLIB_CACHE_ALL,
+    rig_get_cache_timeout_ms(0, HAMLIB_CACHE_ALL));
+}
+" HAVE_HAMLIB_CACHE_TIMEOUT_API)
+set (HAVE_HAMLIB_CACHING ${HAVE_HAMLIB_CACHE_TIMEOUT_API})
 check_c_source_compiles ("
 #include <hamlib/rig.h>
 int main(void) { return sizeof(&rig_get_conf2) > 0 ? 0 : 1; }
 " HAVE_HAMLIB_GET_CONF2)
 unset (CMAKE_REQUIRED_INCLUDES)
 unset (CMAKE_REQUIRED_LIBRARIES)
+
+set (WSJT_HAMLIB_STREAMING "AUTO" CACHE STRING
+  "Direct Hamlib network audio support: AUTO, ON, or OFF")
+set_property (CACHE WSJT_HAMLIB_STREAMING PROPERTY STRINGS AUTO ON OFF)
+if (NOT WSJT_HAMLIB_STREAMING MATCHES "^(AUTO|ON|OFF)$")
+  message (FATAL_ERROR "WSJT_HAMLIB_STREAMING must be AUTO, ON, or OFF")
+endif ()
+
+set (HAVE_HAMLIB_STREAM_API 0)
+if (NOT WSJT_HAMLIB_STREAMING STREQUAL "OFF")
+  include (CMakePushCheckState)
+  cmake_push_check_state (RESET)
+  set (CMAKE_REQUIRED_INCLUDES ${Hamlib_INCLUDE_DIR})
+  set (CMAKE_REQUIRED_LIBRARIES Hamlib::Hamlib)
+  # Recheck after dependency changes in an existing build directory.
+  unset (WSJT_HAMLIB_STREAM_API_LINKS CACHE)
+  check_c_source_compiles ("
+#include <hamlib/rig.h>
+
+int main (void)
+{
+  RIG * rig = 0;
+  rig_stream_t * stream = 0;
+  struct rig_stream_config * config = rig_stream_config_alloc ();
+  struct rig_stream_read_info info = {0};
+  unsigned char buffer[2] = {0};
+  size_t bytes_read = 0;
+  size_t bytes_written = 0;
+  volatile int result = 0;
+
+  const struct rig_stream_caps * caps =
+    rig_stream_caps_at (rig, rig_stream_caps_count (rig));
+
+  if (config)
+    {
+      config->type = RIG_STREAM_TYPE_AUDIO_RX;
+      config->format = RIG_STREAM_FORMAT_PCM_S16;
+      config->sample_rate = 48000;
+      config->channels = 1;
+      config->buffer_duration_ms = 1000;
+      config->require_native = RIG_STREAM_CONV_ALL;
+    }
+
+  result += caps
+    ? (int) caps->formats + caps->sample_rates[0] + caps->channels[0]
+    : 0;
+  result += rig_stream_open (rig, config, &stream);
+  result += rig_stream_get_conversions (stream);
+  result += rig_stream_read (
+    rig, stream, buffer, sizeof buffer, &bytes_read, 0, &info);
+  result += info.drop_flags
+    & (RIG_STREAM_DROP_GAP | RIG_STREAM_DROP_OVERRUN
+       | RIG_STREAM_DROP_LINK | RIG_STREAM_DROP_UNSIZED);
+  result += (int) info.dropped_samples;
+  if (config) config->type = RIG_STREAM_TYPE_AUDIO_TX;
+  result += rig_stream_write (
+    rig, stream, buffer, sizeof buffer, &bytes_written, 0, 0);
+  result += rig_stream_drain (rig, stream, 0);
+  result += rig_stream_close (rig, stream);
+  rig_stream_config_free (config);
+  return result;
+}
+" WSJT_HAMLIB_STREAM_API_LINKS)
+  cmake_pop_check_state ()
+  if (WSJT_HAMLIB_STREAM_API_LINKS)
+    set (HAVE_HAMLIB_STREAM_API 1)
+  endif ()
+endif ()
+
+if (WSJT_HAMLIB_STREAMING STREQUAL "ON" AND NOT HAVE_HAMLIB_STREAM_API)
+  message (FATAL_ERROR
+    "The selected Hamlib headers and library do not provide the stream API "
+    "required for direct Hamlib audio. "
+    "Hamlib_INCLUDE_DIR='${Hamlib_INCLUDE_DIR}', "
+    "Hamlib_LIBRARY='${Hamlib_LIBRARY}'. "
+    "Use matching headers and library from a Hamlib build with rig_stream_* support.")
+endif ()
+message (STATUS "Direct Hamlib network audio: ${HAVE_HAMLIB_STREAM_API} (WSJT_HAMLIB_STREAMING=${WSJT_HAMLIB_STREAMING})")
 
 find_package (Usb REQUIRED)
 
@@ -119,26 +203,40 @@ if (WSJT_FOX_OTP)
 endif ()
 
 #
-# Qt5 setup
+# Selected Qt major
 #
 
-# Widgets finds its own dependencies.
-find_package (Qt5 COMPONENTS Widgets SerialPort Multimedia PrintSupport Sql LinguistTools WebSockets Concurrent REQUIRED)
+set (QT_DEFAULT_MAJOR_VERSION ${WSJTX_QT_MAJOR})
+if (WSJTX_QT_MAJOR STREQUAL "6")
+  if (CMAKE_CROSSCOMPILING AND NOT QT_HOST_PATH)
+    message (FATAL_ERROR
+      "Qt 6 cross-builds require QT_HOST_PATH pointing to matching native Qt 6 tools")
+  endif ()
+  find_package (Qt6 6.12 COMPONENTS Widgets SerialPort Multimedia PrintSupport Sql LinguistTools WebSockets Concurrent REQUIRED)
+  add_compile_definitions (QT_WARN_DEPRECATED_UP_TO=0x060800)
+  if (WIN32 AND Boost_USE_STATIC_LIBS)
+    target_link_libraries (Boost::log INTERFACE synchronization)
+  endif ()
+else ()
+  find_package (Qt5 5.15 COMPONENTS Widgets SerialPort Multimedia PrintSupport Sql LinguistTools WebSockets Concurrent REQUIRED)
+endif ()
+message (STATUS "Using ${WSJT_QT_PACKAGE} ${${WSJT_QT_PACKAGE}Core_VERSION}")
+include (QtCompat)
 
-if (CMAKE_CROSSCOMPILING)
+if (CMAKE_CROSSCOMPILING AND WSJTX_QT_MAJOR STREQUAL "5")
   if (NOT WSJT_QT_HOST_PATH)
     message (FATAL_ERROR
       "WSJT_QT_HOST_PATH is required when cross-compiling with Qt 5")
   endif ()
   foreach (_qt_tool IN ITEMS qmake moc uic rcc lrelease lupdate lconvert)
-    if (TARGET Qt5::${_qt_tool})
+    if (TARGET ${WSJT_QT_PACKAGE}::${_qt_tool})
       set (_qt_host_tool "${WSJT_QT_HOST_PATH}/${_qt_tool}${CMAKE_HOST_EXECUTABLE_SUFFIX}")
       if (NOT EXISTS "${_qt_host_tool}")
         message (FATAL_ERROR "Native Qt tool not found: ${_qt_host_tool}")
       endif ()
-      set_property (TARGET Qt5::${_qt_tool} PROPERTY IMPORTED_LOCATION "${_qt_host_tool}")
+      set_property (TARGET ${WSJT_QT_PACKAGE}::${_qt_tool} PROPERTY IMPORTED_LOCATION "${_qt_host_tool}")
       foreach (_qt_config IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-        set_property (TARGET Qt5::${_qt_tool} PROPERTY
+        set_property (TARGET ${WSJT_QT_PACKAGE}::${_qt_tool} PROPERTY
           IMPORTED_LOCATION_${_qt_config} "${_qt_host_tool}")
       endforeach ()
     endif ()
@@ -149,8 +247,10 @@ if (CMAKE_CROSSCOMPILING)
 endif ()
 
 if (WIN32)
-  add_definitions (-DQT_NEEDS_QTMAIN)
-  find_package (Qt5AxContainer REQUIRED)
+  if (WSJTX_QT_MAJOR STREQUAL "5")
+    add_definitions (-DQT_NEEDS_QTMAIN)
+  endif ()
+  find_package (${WSJT_QT_PACKAGE} COMPONENTS AxContainer REQUIRED)
 endif (WIN32)
 
 #

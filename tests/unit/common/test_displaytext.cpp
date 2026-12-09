@@ -8,10 +8,14 @@
 #include <QMouseEvent>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
+#include <QPainter>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QStandardItemModel>
+#include <QStyleOptionViewItem>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -24,13 +28,17 @@
 
 #include "commons.h"
 #include "Configuration.hpp"
+#include "DecodeContextBuilder.hpp"
+#include "DecodeOperatingContext.hpp"
 #include "MetaDataRegistry.hpp"
 #include "JttyReceiveLine.hpp"
 #include "Decoder/decodedtext.h"
 #include "logbook/logbook.h"
 #include "models/DecodeHighlightingModel.hpp"
 #include "widgets/JttyMessages.hpp"
+#include "widgets/DecodeHighlightingListView.hpp"
 #include "widgets/displaytext.h"
+#include "widgets/Theme.hpp"
 
 namespace
 {
@@ -95,7 +103,9 @@ private:
                               Qt::MouseButton button, Qt::MouseButtons buttons,
                               Qt::KeyboardModifiers modifiers = Qt::NoModifier)
   {
-    QMouseEvent event {type, position, button, buttons, modifiers};
+    QMouseEvent event {type, QPointF {position},
+                      QPointF {display.viewport ()->mapToGlobal (position)},
+                      button, buttons, modifiers};
     QApplication::sendEvent (display.viewport (), &event);
   }
 
@@ -207,6 +217,242 @@ private:
   }
 
 private slots:
+  void decodeSpanHighlightUsesVisiblePayload_data ()
+  {
+    QTest::addColumn<QString> ("mode");
+    QTest::addColumn<QString> ("header");
+    QTest::addColumn<QString> ("region");
+    QTest::addColumn<QString> ("token");
+    QTest::newRow ("digits-also-in-utc") << "JT65" << "0730 -10  0.3 1500 #  "
+                                         << "73" << "73";
+    QTest::newRow ("jt4-dxcc-crop") << "JT4" << "0730 -10  0.3 1500 $* "
+                                    << (QString {"W1AW K1ABC R-10"}.leftJustified (22, ' ') + " d4 ")
+                                    << "K1ABC";
+    QTest::newRow ("ft8-hidden-ap") << "FT8" << "073000 -10  0.3 1500 ~  "
+                                    << (QString {"W1AW <K1ABC> R-10"}.leftJustified (36, ' ') + "? a3")
+                                    << "K1ABC";
+  }
+
+  void decodeSpanHighlightUsesVisiblePayload ()
+  {
+    QFETCH (QString, mode);
+    QFETCH (QString, header);
+    QFETCH (QString, region);
+    QFETCH (QString, token);
+    DecodedText const decoded {header + region};
+    auto const context = DecodeRules::build_context (decoded, {});
+    auto line = decoded.string ();
+    if (mode == "JT4")
+      {
+        QVERIFY (line.trimmed ().endsWith ("d4"));
+        line = line.left (44) + line.mid (62, 2);
+        QVERIFY (!line.contains ("d4"));
+      }
+    if (mode == "FT8")
+      {
+        QVERIFY (decoded.isLowConfidence ());
+        line = decoded.withoutAnnotations ();
+        QVERIFY (!line.contains ('?') && !line.contains ("a3"));
+      }
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    QVERIFY (display.displayDecodedText (decoded.withDisplayString (line), "W9XYZ", mode,
+                                         mode == "JT4", logbook, "20m"));
+
+    auto const block = display.document ()->firstBlock ();
+    auto const formatAt = [&] (int offset) {
+      QTextCursor cursor {block};
+      cursor.setPosition (block.position () + offset + 1);
+      return cursor.charFormat ();
+    };
+    QCOMPARE (block.text ().mid (1, 2), QString {"73"});
+    auto const firstUtcFormat = formatAt (1);
+    auto const secondUtcFormat = formatAt (2);
+    DecodeRules::HighlightingRule rule;
+    rule.id_ = "payload-token";
+    rule.pattern_ = token;
+    auto const evaluation = DecodeRules::RuleSet {{rule}}.evaluate (context);
+    auto const highlighting = DecodeRules::apply_highlighting ({rule}, evaluation);
+    QCOMPARE (highlighting.matches_.size (), 1);
+    display.highlight_decoded_matches (context.message_, highlighting.matches_);
+
+    QCOMPARE (formatAt (1), firstUtcFormat);
+    QCOMPARE (formatAt (2), secondUtcFormat);
+    auto const start = header.size () + region.indexOf (token);
+    QCOMPARE (block.text ().mid (start, token.size ()), token);
+    for (int i = 0; i < token.size (); ++i)
+      QCOMPARE (formatAt (start + i).background (), QBrush {Theme::textColors (Theme::Text::Match).background});
+  }
+
+  void decodeSpanHighlightRejectsMismatchedPayload ()
+  {
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    auto const formatAt = [&] (QTextBlock const& block, int offset) {
+      QTextCursor cursor {block};
+      cursor.setPosition (block.position () + offset + 1);
+      return cursor.charFormat ();
+    };
+
+    DecodedText const decoded {"073000 -10  0.3 1500 ~  CQ K1ABC FN42"};
+    QVERIFY (display.displayDecodedText (decoded, "W9XYZ", "FT8", false, logbook, "20m"));
+    auto const block = display.document ()->lastBlock ();
+    auto const callStart = block.text ().indexOf ("K1ABC");
+    auto const before = formatAt (block, callStart);
+    display.highlight_decoded_matches ("CQ K1ABC EM12", {{3, 5, HighlightingRules::Color::Orange}});
+    for (int i = 0; i < 5; ++i)
+      QCOMPARE (formatAt (block, callStart + i), before);
+
+    DecodedText const trailingBracket {"073000 -10  0.3 1500 ~  QRZ DX <W1AW>"};
+    QVERIFY (display.displayDecodedText (trailingBracket, "W9XYZ", "FT8", false, logbook, "20m"));
+    auto const bracketBlock = display.document ()->lastBlock ();
+    auto const bracketCallStart = bracketBlock.text ().indexOf ("W1AW");
+    display.highlight_decoded_matches ("QRZ DX W1AW", {{7, 4, HighlightingRules::Color::Orange}});
+    for (int i = 0; i < 4; ++i)
+      QCOMPARE (formatAt (bracketBlock, bracketCallStart + i).background (),
+                QBrush {Theme::textColors (Theme::Text::Match).background});
+  }
+
+  void decodeSpanHighlightSurvivesBlockTrimming_data ()
+  {
+    QTest::addColumn<bool> ("fromTop");
+    QTest::newRow ("bottom") << false;
+    QTest::newRow ("top") << true;
+  }
+
+  void decodeSpanHighlightSurvivesBlockTrimming ()
+  {
+    QFETCH (bool, fromTop);
+    createConfiguration (fromTop);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get (), true);
+    display.new_period ();
+    display.document ()->setMaximumBlockCount (3);
+    for (int i = 0; i < 3; ++i)
+      display.insertText ("earlier decode with K1ABC and a long appended country and distance description");
+
+    for (auto const * message : {"CQ K1ABC FN42", "CQ K1ABC FN42", "CQ K1ABC", "CQ K1ABC FN42 EXTRA"})
+      {
+        auto const previous = display.document ()->lastBlock ();
+        QTextCursor priorCall {previous};
+        priorCall.setPosition (previous.position () + previous.text ().indexOf ("K1ABC"));
+        priorCall.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor, 5);
+        auto const priorFormat = priorCall.charFormat ();
+
+        DecodedText decoded {QString {"060522 -10  0.3  815 ~  %1"}.arg (message)};
+        QCOMPARE (decoded.message ().trimmed (), QString {message});
+        QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
+        QCOMPARE (display.document ()->blockCount (), 3);
+        auto const current = display.document ()->lastBlock ();
+        auto const messageText = QString {message};
+        int const callOffset = static_cast<int> (messageText.indexOf ("K1ABC"));
+        display.highlight_decoded_matches (messageText, {{callOffset, 5, HighlightingRules::Color::Orange}});
+
+        QTextCursor call {current};
+        call.setPosition (current.position () + current.text ().indexOf ("K1ABC"));
+        call.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor, 5);
+        QCOMPARE (call.charFormat ().background ().color (),
+                  Theme::textColors (Theme::Text::Match).background);
+        QVERIFY (previous.isValid ());
+        priorCall.setPosition (previous.position () + previous.text ().indexOf ("K1ABC"));
+        priorCall.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor, 5);
+        QCOMPARE (priorCall.charFormat (), priorFormat);
+      }
+  }
+
+  void decodeSpanHighlightFollowsItsBlockAcrossOtherInsertions_data ()
+  {
+    QTest::addColumn<bool> ("orange");
+    QTest::newRow ("orange") << true;
+    QTest::newRow ("blue") << false;
+  }
+
+  void decodeSpanHighlightFollowsItsBlockAcrossOtherInsertions ()
+  {
+    QFETCH (bool, orange);
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    theme.apply (Theme::Id::Light, font);
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+
+    createConfiguration (true);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get (), true);
+    QString const message {"CQ K1ABC FN42"};
+    DecodedText decoded {QString {"060522 -10  0.3  815 ~  %1"}.arg (message)};
+    QCOMPARE (decoded.message ().trimmed (), message);
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
+    display.displayHoundToBeCalled (message + " -- queued callers with additional station and country information", true);
+    display.insertText (message);
+    auto const lastBlock = display.document ()->lastBlock ();
+    QTextCursor other {lastBlock};
+    other.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    auto const otherFormat = other.charFormat ();
+
+    auto const color = orange ? HighlightingRules::Color::Orange : HighlightingRules::Color::Blue;
+    auto const role = orange ? Theme::Text::Match : Theme::Text::GridMatch;
+    display.highlight_decoded_matches (message, {{3, 5, color}});
+    auto const decodedBlock = display.document ()->find (decoded.string ()).block ();
+    QVERIFY (decodedBlock.isValid ());
+    QTextCursor call {decodedBlock};
+    call.setPosition (decodedBlock.position () + decodedBlock.text ().indexOf ("K1ABC"));
+    call.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor, 5);
+    QCOMPARE (call.charFormat ().background (), QBrush {Theme::textColors (role).background});
+    QCOMPARE (other.charFormat (), otherFormat);
+    for (auto const id : {Theme::Id::NightRed, Theme::Id::ColorblindSafe, Theme::Id::Light})
+      {
+        theme.apply (id, font);
+        display.refreshThemeColors ();
+        auto const colors = Theme::textColors (role, id);
+        QCOMPARE (call.charFormat ().background (), QBrush {colors.background});
+        QCOMPARE (call.charFormat ().foreground (), QBrush {colors.foreground});
+        QCOMPARE (other.charFormat ().background ().style (), Qt::NoBrush);
+      }
+  }
+
+  void decodeSpanHighlightDoesNotRetargetAfterClearOrEviction_data ()
+  {
+    QTest::addColumn<bool> ("clear");
+    QTest::newRow ("clear") << true;
+    QTest::newRow ("eviction") << false;
+  }
+
+  void decodeSpanHighlightDoesNotRetargetAfterClearOrEviction ()
+  {
+    QFETCH (bool, clear);
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    display.document ()->setMaximumBlockCount (2);
+    QString const message {"CQ K1ABC FN42"};
+    DecodedText decoded {QString {"060522 -10  0.3  815 ~  %1"}.arg (message)};
+    QCOMPARE (decoded.message ().trimmed (), message);
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
+    if (clear) display.clear ();
+    else
+      {
+        display.insertText ("replacement line");
+        display.insertText ("another replacement line");
+      }
+    display.insertText (message);
+    auto const block = display.document ()->lastBlock ();
+    QTextCursor call {block};
+    call.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    auto const original = call.charFormat ();
+    display.highlight_decoded_matches (message, {{3, 5, HighlightingRules::Color::Orange}});
+    QCOMPARE (call.charFormat (), original);
+  }
+
   void workedFactsRespectSharedMatchingOptions_data ()
   {
     QTest::addColumn<bool> ("byMode");
@@ -358,7 +604,7 @@ private slots:
     QStandardPaths::setTestModeEnabled (true);
     QCoreApplication::setApplicationName ("test_displaytext");
     QVERIFY (directory_.isValid ());
-    QDir data_dir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
+    QDir data_dir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
     QVERIFY (QDir {}.mkpath (data_dir.path ()));
     QFile countries {data_dir.filePath ("cty.dat")};
     QVERIFY (countries.open (QIODevice::WriteOnly | QIODevice::Text));
@@ -372,7 +618,19 @@ private slots:
   void cleanupTestCase ()
   {
     configuration_.reset ();
-    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}.filePath ("cty.dat"));
+    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.filePath ("cty.dat"));
+  }
+
+  void cqOnlyAcceptsDirectionalQrz ()
+  {
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    DecodedText const qrz {"060522 -10  0.3  815 ~  QRZ DX K1ABC"};
+    DecodedText const directed {"060522 -10  0.3  815 ~  W1QRZ K1ABC -10"};
+    QVERIFY (display.displayDecodedText (qrz, "W1AAA", "FT8", false, logbook, "20m", false, true));
+    QVERIFY (!display.displayDecodedText (directed, "W1AAA", "FT8", false, logbook, "20m", false, true));
   }
 
   void countryLabelsRespectEntityView_data ()
@@ -422,6 +680,178 @@ private slots:
     QCOMPARE (rendered.mid (decoded.string ().size ()).trimmed (), expected);
   }
 
+  void separator_paints_both_colors_without_leaking ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    DisplayText display;
+    theme.apply (Theme::Id::Dark, font);
+    display.insertLineSpacer ("JTTY review");
+    auto const expected = Theme::textColors (Theme::Text::Separator, Theme::Id::Dark);
+    theme.apply (Theme::Id::Light, font);
+    qApp->setStyleSheet ({});
+    auto const separator = display.document ()->firstBlock ();
+    QCOMPARE (separator.text (), QString {"JTTY review"});
+    QCOMPARE (separator.blockFormat ().background (), QBrush {expected.background});
+    QCOMPARE (separator.begin ().fragment ().charFormat ().foreground (), QBrush {expected.foreground});
+
+    display.insertText ("Ordinary decode");
+    auto const ordinary = display.document ()->lastBlock ();
+    QCOMPARE (ordinary.blockFormat ().background ().style (), Qt::NoBrush);
+    QCOMPARE (ordinary.begin ().fragment ().charFormat ().foreground ().style (), Qt::NoBrush);
+  }
+
+  void themeSwitchRepaintsDecodeHistoryAndRestoresAuthoredColors ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    theme.apply (Theme::Id::Light, font);
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+
+    using Model = DecodeHighlightingModel;
+    auto const factory_rule = Model::resolve_colors (Model::default_items (), {Model::Highlight::CQ}, {}, {});
+    DisplayText display;
+    display.insertStyledText ("CQ K1ABC FN42", Model::presentation (factory_rule));
+    display.highlight_callsign ("K1ABC", Qt::cyan, Qt::black, false);
+    display.insertText ("Custom highlight", Qt::magenta, Qt::black);
+    display.insertText ("Plain decode");
+    display.insertLineSpacer ("Period boundary");
+    auto const chosen = display.document ()->find ("Custom");
+    QVERIFY (!chosen.isNull ());
+    display.setTextCursor (chosen);
+    auto const position = chosen.position ();
+    auto const anchor = chosen.anchor ();
+    auto const original_text = display.toPlainText ();
+
+    auto const check = [&] (QColor const& cq, QColor const& callsign, QColor const& custom) {
+      auto const first = display.document ()->firstBlock ();
+      QCOMPARE (first.blockFormat ().background (), QBrush {cq});
+      QCOMPARE (first.next ().blockFormat ().background (), QBrush {custom});
+      QCOMPARE (first.next ().next ().blockFormat ().background ().style (), Qt::NoBrush);
+      QVERIFY (has_background (display, "K1ABC", callsign));
+      QCOMPARE (display.toPlainText (), original_text);
+      QCOMPARE (display.textCursor ().position (), position);
+      QCOMPARE (display.textCursor ().anchor (), anchor);
+    };
+
+    for (auto id : {Theme::Id::Dark, Theme::Id::Light})
+      {
+        theme.apply (id, font);
+        display.refreshThemeColors ();
+        DisplayText fresh;
+        fresh.insertLineSpacer ("Period boundary");
+        auto const old_row = display.document ()->lastBlock ();
+        auto const new_row = fresh.document ()->firstBlock ();
+        auto const expected = Theme::textColors (Theme::Text::Separator, id);
+        QCOMPARE (old_row.text (), new_row.text ());
+        QCOMPARE (old_row.blockFormat ().background (), QBrush {expected.background});
+        QCOMPARE (old_row.blockFormat ().background (), new_row.blockFormat ().background ());
+        QCOMPARE (old_row.begin ().fragment ().charFormat ().foreground (), QBrush {expected.foreground});
+        QCOMPARE (old_row.begin ().fragment ().charFormat ().foreground (),
+                  new_row.begin ().fragment ().charFormat ().foreground ());
+        check (factory_rule.background_, Qt::cyan, Qt::magenta);
+      }
+
+    theme.apply (Theme::Id::NightRed, font);
+    display.refreshThemeColors ();
+    check (QColor {"#0c0000"}, QColor {"#1c0000"}, QColor {"#1c0000"});
+    theme.apply (Theme::Id::ColorblindSafe, font);
+    display.refreshThemeColors ();
+    check (QColor {"#009e73"}, Qt::cyan, Qt::magenta);
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    check (factory_rule.background_, Qt::cyan, Qt::magenta);
+  }
+
+  void jttyTransmitEchoKeepsThemeColorsWhenRewritten ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    theme.apply (Theme::Id::Light, font);
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+
+    DisplayText display;
+    JttyReceiveLine sent;
+    Theme::TextStyle const style {{Qt::yellow, Qt::black}, Theme::Text::Transmitted};
+    JttyReceiveLine::Presentation const presentation {
+      0, 1, QDateTime {}, 0.0, 1500, "CQ TEST", -10, true, {}, {},
+      [style] {
+        QTextCharFormat format;
+        DisplayText::setThemeSpanFormat (format, style);
+        return format;
+      }};
+    QVERIFY (!sent.render (*display.document (), presentation, {}, display.contentFont ()).isNull ());
+    QVERIFY (has_background (display, "CQ TEST", Qt::yellow));
+    QCOMPARE (display.document ()->firstBlock ().blockFormat ().background ().style (), Qt::NoBrush);
+
+    theme.apply (Theme::Id::NightRed, font);
+    display.refreshThemeColors ();
+    QVERIFY (has_background (display, "CQ TEST", QColor {"#200000"}));
+    JttyReceiveLine::refresh (*display.document (), {true}, display.contentFont ());
+    QVERIFY (has_background (display, "cq test", QColor {"#200000"}));
+
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    QVERIFY (has_background (display, "cq test", Qt::yellow));
+  }
+
+  void highlight_preview_and_pane_agree_on_foreground_data ()
+  {
+    QTest::addColumn<QColor> ("background");
+    QTest::addColumn<QColor> ("configured");
+    QTest::addColumn<QColor> ("expected");
+    QTest::newRow ("opaque") << QColor {Qt::yellow} << QColor {} << QColor {Qt::black};
+    QTest::newRow ("explicit") << QColor {Qt::yellow} << QColor {Qt::white} << QColor {Qt::white};
+    QTest::newRow ("translucent") << QColor {255, 255, 0, 128} << QColor {} << QColor {};
+  }
+
+  void highlight_preview_and_pane_agree_on_foreground ()
+  {
+    QFETCH (QColor, background);
+    QFETCH (QColor, configured);
+    QFETCH (QColor, expected);
+    DisplayText display;
+    auto palette = display.palette ();
+    palette.setColor (QPalette::Text, Qt::white);
+    display.setPalette (palette);
+    display.insertText ("Transmitted", background, configured);
+    auto const text = display.document ()->firstBlock ();
+    QCOMPARE (text.blockFormat ().background (), QBrush {background});
+    QCOMPARE (text.begin ().fragment ().charFormat ().foreground (), expected.isValid () ? QBrush {expected} : QBrush {});
+
+    QStandardItemModel model {1, 1};
+    auto const index = model.index (0, 0);
+    model.setData (index, QStringLiteral ("Transmitted"));
+    model.setData (index, QBrush {background}, Qt::BackgroundRole);
+    auto const initial = configured.isValid () ? QVariant::fromValue (QBrush {configured}) : QVariant {};
+    model.setData (index, initial, Qt::ForegroundRole);
+    DecodeHighlightingListView preview;
+    preview.setModel (&model);
+    QStyleOptionViewItem option;
+    option.initFrom (&preview);
+    option.rect = QRect {0, 0, 160, 25};
+    option.palette = palette;
+    auto const paint = [&] {
+      QImage image {option.rect.size (), QImage::Format_ARGB32_Premultiplied};
+      image.fill (QColor {"#181818"});
+      QPainter painter {&image};
+      preview.itemDelegate ()->paint (&painter, option, index);
+      painter.end ();
+      return image;
+    };
+    auto const rendered = paint ();
+    QCOMPARE (index.data (Qt::ForegroundRole), initial);
+    model.setData (index, QBrush {expected.isValid () ? expected : Qt::white}, Qt::ForegroundRole);
+    QCOMPARE (rendered, paint ());
+    QCOMPARE (Theme::textColors (Theme::Text::Transmitted, {background, configured}).foreground, expected);
+  }
+
   void jttyTransmitHighlightDoesNotLeakIntoNewLines_data ()
   {
     QTest::addColumn<QString> ("message");
@@ -459,6 +889,7 @@ private slots:
     QTextCursor sent_text {display.document ()};
     sent_text.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
     QCOMPARE (sent_text.charFormat ().background (), QBrush {Qt::yellow});
+    QCOMPARE (sent_text.charFormat ().foreground (), QBrush {Qt::black});
   }
 
   void insertionDoesNotRetargetDoubleClick ()

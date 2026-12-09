@@ -27,6 +27,7 @@
 #include "validators/LiveFrequencyValidator.hpp"
 #include "widgets/FrequencyDeltaLineEdit.hpp"
 #include "widgets/FrequencyLineEdit.hpp"
+#include "widgets/Theme.hpp"
 
 namespace
 {
@@ -150,6 +151,7 @@ private Q_SLOTS:
 
   void frequency_line_edit_requires_positive_frequency ();
   void frequency_line_edit_accepts_frequency_above_signed_range ();
+  void validation_feedback_follows_theme_and_clears_on_valid_input ();
   void frequency_conversion_rejects_unsigned_limit ();
   void frequency_delta_line_edit_accepts_signed_offsets ();
   void station_list_rejects_invalid_offset_variants ();
@@ -163,6 +165,8 @@ private Q_SLOTS:
   void sql_band_editor_preserves_string_keys ();
   void live_frequency_entry_requests_one_qsy_data ();
   void live_frequency_entry_requests_one_qsy ();
+  void live_frequency_validation_data ();
+  void live_frequency_validation ();
   void live_frequency_band_entry_requests_working_frequency ();
   void live_frequency_rejected_request_preserves_selection ();
   void live_frequency_unresolved_submission_data ();
@@ -193,6 +197,34 @@ void TestFrequencyEditors::frequency_line_edit_accepts_frequency_above_signed_ra
   bool ok {false};
   QCOMPARE (editor.frequency (&ok), Radio::Frequency {9223372036864000000ULL});
   QVERIFY (ok);
+}
+
+void TestFrequencyEditors::validation_feedback_follows_theme_and_clears_on_valid_input ()
+{
+  Theme theme {*qApp};
+  auto const font = qApp->font ();
+  FrequencyLineEdit frequency;
+  FrequencyDeltaLineEdit offset;
+  for (bool dark : {false, true})
+    {
+      theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
+      for (QLineEdit * editor : {static_cast<QLineEdit *> (&frequency), static_cast<QLineEdit *> (&offset)})
+        {
+          editor->setText ("1");
+          editor->ensurePolished ();
+          auto const base = editor->palette ().color (QPalette::Base);
+          auto const text = editor->palette ().color (QPalette::Text);
+          editor->clear ();
+          auto const invalid = editor->palette ().color (QPalette::Text);
+          QVERIFY (invalid != text);
+          QCOMPARE (editor->palette ().color (QPalette::Base), base);
+          QVERIFY (Theme::contrastRatio (invalid, base) >= 4.5);
+          editor->setText ("1");
+          QCOMPARE (editor->palette ().color (QPalette::Text), text);
+        }
+    }
+  theme.apply (Theme::Id::Light, font);
+  qApp->setStyleSheet ({});
 }
 
 void TestFrequencyEditors::frequency_conversion_rejects_unsigned_limit ()
@@ -452,6 +484,30 @@ void TestFrequencyEditors::live_frequency_entry_requests_one_qsy_data ()
     << QString {"799k"} << QString {} << entered_3cm_frequency;
   QTest::newRow ("completed-working-frequency")
     << QString {"14.074"} << QString {"14.074000"} << preferred_20m_frequency;
+}
+
+void TestFrequencyEditors::live_frequency_validation_data ()
+{
+  QTest::addColumn<QString> ("entry");
+  QTest::addColumn<int> ("state");
+  QTest::newRow ("empty") << QString {} << int (QValidator::Intermediate);
+  QTest::newRow ("frequency") << QString {"14.074"} << int (QValidator::Intermediate);
+  QTest::newRow ("fraction-in-progress") << QString {"14."} << int (QValidator::Intermediate);
+  QTest::newRow ("relative-khz") << QString {"799k"} << int (QValidator::Intermediate);
+  QTest::newRow ("band") << QString {"3cm"} << int (QValidator::Intermediate);
+  QTest::newRow ("unicode-digits") << QString::fromUtf8 ("١٤") << int (QValidator::Intermediate);
+  QTest::newRow ("unmatched-prefix") << QString {"x14.074"} << int (QValidator::Invalid);
+  QTest::newRow ("unmatched-suffix") << QString {"14.074x"} << int (QValidator::Invalid);
+}
+
+void TestFrequencyEditors::live_frequency_validation ()
+{
+  QFETCH (QString, entry);
+  QFETCH (int, state);
+  LiveFrequencyEditorFixture fixture;
+  int position = entry.size ();
+  QCOMPARE (int (fixture.validator->validate (entry, position)), state);
+  QVERIFY (fixture.requests.isEmpty ());
 }
 
 void TestFrequencyEditors::live_frequency_entry_requests_one_qsy ()

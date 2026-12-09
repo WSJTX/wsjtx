@@ -22,7 +22,11 @@ class ArmhfCiManifestTests(unittest.TestCase):
     def test_runtime_manifest_rejects_mixed_time_abi(self):
         self.check_runtime_manifest("trixie", 64, "2.41", cross_time_bits=32)
 
-    def check_runtime_manifest(self, distro, time_bits, glibc, cross_distro=None, cross_time_bits=None):
+    def test_runtime_manifest_rejects_mixed_qt_library(self):
+        self.check_runtime_manifest("bookworm", 32, "2.36", cross_qt_sha="0" * 64)
+
+    def check_runtime_manifest(self, distro, time_bits, glibc, cross_distro=None,
+                               cross_time_bits=None, cross_qt_sha=None):
         with tempfile.TemporaryDirectory() as temporary:
             fixture = pathlib.Path(temporary)
             config = fixture / "config"
@@ -48,12 +52,18 @@ class ArmhfCiManifestTests(unittest.TestCase):
                 library_sha = hashlib.sha256(library.read_bytes()).hexdigest()
                 runtime_records += f"{name}={library_sha}\n".encode()
             runtime_sha = hashlib.sha256(runtime_records).hexdigest()
+            qt6 = fixture / "qt6"
+            qt_lib = qt6 / "lib/libQt6Core.so.6"
+            qt_lib.parent.mkdir(parents=True)
+            qt_lib.write_bytes(b"Qt Core fixture")
+            qt_sha = hashlib.sha256(qt_lib.read_bytes()).hexdigest()
 
             (config / "armhf-ci-image-config.sh").write_text(
                 "ARMHF_CI_IMAGE_SCHEMA=2\n"
                 f"ARMHF_DISTRO={distro}\n"
                 f"ARMHF_TIME_BITS={time_bits}\n"
                 f"ARMHF_RUNTIME_PREFIX={runtime}\n"
+                f"ARMHF_QT6_PREFIX={qt6}\n"
                 "ARMHF_GCC_RUNTIME_LIBRARIES=(libgcc_s.so.1)\n"
                 "FFTW_VERSION=3.3.11\n"
                 f"FFTW_SHA256={'5' * 64}\n"
@@ -72,6 +82,7 @@ class ArmhfCiManifestTests(unittest.TestCase):
                 f"recipe_sha256={'1' * 64}\n"
                 f"toolchain_id=gcc{'12.2.0' if distro == 'bookworm' else '14.2.0'}-armhf-fixture\n"
                 f"runtime_sha256={runtime_sha}\n"
+                f"qt6_core_sha256={cross_qt_sha or qt_sha}\n"
                 "fftw_version=3.3.11\n"
                 f"fftw_source_sha256={'5' * 64}\n"
                 "hamlib_ref=4.7.2\n"
@@ -103,6 +114,11 @@ class ArmhfCiManifestTests(unittest.TestCase):
                 self.assertIn("ABI profiles differ", result.stderr)
                 self.assertFalse((output / "image.env").exists())
                 return
+            if cross_qt_sha:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Qt 6 runtime differs", result.stderr)
+                self.assertFalse((output / "image.env").exists())
+                return
             self.assertEqual(result.returncode, 0, result.stderr)
 
             fields = dict(
@@ -121,6 +137,7 @@ class ArmhfCiManifestTests(unittest.TestCase):
             self.assertEqual(fields["cross_generation"], "build-20260901-10-1")
             self.assertEqual(fields["cross_recipe_sha256"], "1" * 64)
             self.assertEqual(fields["runtime_sha256"], runtime_sha)
+            self.assertEqual(fields["qt6_core_sha256"], qt_sha)
             self.assertEqual(fields["fftw_version"], "3.3.11")
             self.assertEqual(fields["fftw_source_sha256"], "5" * 64)
 

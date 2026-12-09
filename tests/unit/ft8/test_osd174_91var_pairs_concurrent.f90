@@ -19,7 +19,8 @@ contains
   ! Called by the decoder as a decode enters and leaves its packed pair-table
   ! pass.  Entering returns only once the other thread has entered too, so both
   ! decodes have entered the packed pass before either starts its work in it.
-  ! The limit only stops a hang if the other thread never arrives.
+  ! Poll without a synchronizing barrier so TSan can still see unordered
+  ! accesses across the two decodes. The timeout bounds a missing callback.
   subroutine packed_pass(entering)
     use iso_fortran_env, only: int64
     logical, intent(in) :: entering

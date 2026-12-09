@@ -48,6 +48,7 @@ public:
   {
     return worked_before_.calls_worked_on_days (band, days);
   }
+  WorkedBefore::HistorySnapshot history_snapshot () const {return worked_before_.history_snapshot ();}
   void rescan ();
   bool erase_log () {return worked_before_.erase_log ();}
   void match (QString const& call, QString const& mode, QString const& grid,

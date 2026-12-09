@@ -1705,17 +1705,17 @@ class GitHubClientTest(unittest.TestCase):
     def test_missing_release_is_unpublished_and_other_errors_raise(self):
         github = beta.GitHub("token", "example/public")
 
-        def missing(request, timeout):
-            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
-        with patch("urllib.request.urlopen", missing):
+        missing_error = urllib.error.HTTPError("https://example.invalid", 404, "Not Found", {}, None)
+        with patch("urllib.request.urlopen", side_effect=missing_error):
             self.assertFalse(github.release_published("v3.3.0-beta2"))
+        self.assertTrue(missing_error.closed)
         with patch("urllib.request.urlopen", lambda request, timeout: FakeResponse(b'{"draft": false}')):
             self.assertTrue(github.release_published("v3.3.0-beta2"))
 
-        def denied(request, timeout):
-            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
-        with patch("urllib.request.urlopen", denied), self.assertRaisesRegex(RuntimeError, "HTTP 403"):
+        denied_error = urllib.error.HTTPError("https://example.invalid", 403, "Forbidden", {}, None)
+        with patch("urllib.request.urlopen", side_effect=denied_error), self.assertRaisesRegex(RuntimeError, "HTTP 403"):
             github.release_published("v3.3.0-beta2")
+        self.assertTrue(denied_error.closed)
 
     def test_run_and_job_listings_send_their_filters(self):
         requests = []
@@ -1744,11 +1744,13 @@ class GitHubClientTest(unittest.TestCase):
             archive.writestr(LOCK, lock())
         requests = []
 
+        redirect = urllib.error.HTTPError("https://example.invalid", 302, "Found",
+                                          {"Location": "https://blob.example.invalid/a"}, None)
+
         class Opener:
             def open(self, request, timeout):
                 requests.append(request)
-                location = {"Location": "https://blob.example.invalid/a"}
-                raise urllib.error.HTTPError(request.full_url, 302, "Found", location, None)
+                raise redirect
 
         def urlopen(request, timeout):
             requests.append(request)
@@ -1762,6 +1764,7 @@ class GitHubClientTest(unittest.TestCase):
         github = beta.GitHub("token", "example/internal")
         with patch("urllib.request.urlopen", urlopen), patch("urllib.request.build_opener", lambda *handlers: Opener()):
             self.assertEqual(github.artifact_file(77, beta.PREPARED_ARTIFACT, LOCK), lock())
+        self.assertTrue(redirect.closed)
         self.assertIn("/actions/runs/77/artifacts?", requests[0].full_url)
         self.assertTrue(requests[1].full_url.endswith("/actions/artifacts/8/zip"))
         self.assertEqual(requests[1].get_header("Authorization"), "Bearer token")

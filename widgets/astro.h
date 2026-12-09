@@ -4,6 +4,7 @@
 
 #include <utility>
 
+#include <QDateTime>
 #include <QDialog>
 #include <QScopedPointer>
 
@@ -53,6 +54,21 @@ public:
     double width;
     double techo;
   };
+
+  //! The Moon as seen from the station at time t, from the same ephemeris
+  //! code as the astronomical data (azel.dat is not touched): distance in km
+  //! and elevation in degrees. False if the date or the ephemeris is unusable.
+  static bool moon_now (QDateTime const& t, QString const& mygrid,
+                        bool use_home_coordinates, double home_latitude,
+                        double home_longitude, QString const& jpleph_file,
+                        double& distance_km, double& elevation_deg);
+
+  //! The Moon figures of the last astroUpdate, the ones the window shows:
+  //! distance in km and elevation in degrees, and the time they are for.
+  //! False until an update has produced them. Lets another window use them
+  //! instead of asking the ephemeris code (and its saved state) again.
+  bool moon_distance_elevation (double& distance_km, double& elevation_deg,
+                                QDateTime * when = nullptr) const;
 
   Correction astroUpdate(QDateTime const& t,
                          QString const& mygrid,
@@ -114,7 +130,11 @@ private:
   int ibShift;
   //int m_dx_two_way_dop;
   bool astroStart = true;
-  double m_dgrd = 0.0; // added for Bob KA1GT 
+  double m_dgrd = 0.0; // added for Bob KA1GT
+  bool m_moon_known {false};
+  double m_moon_distance_km {0.0};
+  double m_moon_elevation_deg {0.0};
+  QDateTime m_moon_time;
 };
 
 inline

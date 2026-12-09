@@ -3,6 +3,9 @@
 
 #include <boost/core/noncopyable.hpp>
 #include <QObject>
+#include <QDateTime>
+#include <QHash>
+#include <QString>
 #include "pimpl_h.hpp"
 
 class QString;
@@ -18,6 +21,32 @@ class LotWUsers final
   Q_OBJECT
 
 public:
+  struct Activity final
+  {
+    bool available {false};
+    bool listed {false};
+    // An invalid date means the directory did not supply a valid upload date.
+    QDate last_upload_utc;
+    quint64 revision {0};
+    QString source_id;
+    // Local file modification time, not an assertion of feed publication time.
+    QDateTime directory_modified_utc;
+    QDateTime loaded_utc;
+    bool refreshing {false};
+    QString error;
+  };
+
+  // A captured directory remains coherent when a later refresh publishes.
+  class Snapshot final
+  {
+  public:
+    Activity lookup (QString const& call) const;
+  private:
+    friend class LotWUsers;
+    QHash<QString, QDate> users_;
+    Activity status_;
+  };
+
   explicit LotWUsers (QNetworkAccessManager *, QObject * parent = 0);
   ~LotWUsers ();
 
@@ -29,6 +58,8 @@ public:
   // returns true if the specified call sign 'call' has uploaded their
   // log to LotW in the last 'age_constraint_days' days
   bool user (QString const& call) const;
+
+  Snapshot snapshot () const;
 
   Q_SIGNAL void LotW_users_error (QString const& reason) const;
   Q_SIGNAL void progress (QString const& reason) const;

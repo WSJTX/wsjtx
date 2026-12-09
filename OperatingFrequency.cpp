@@ -30,7 +30,9 @@ bool OperatingFrequency::dispatch (Path path, Frequency nominal, Dispatch const&
   auto& pathState = state (path);
   if (!online_ || recoveryRequired_ || pathState.pending) return false;
   auto const target = nominal + pathState.desiredCorrection;
-  if (!pathState.needsReapplication && pathState.established
+  // A retry still waiting is for another frequency: the established one must
+  // be requested again so that the retry is replaced.
+  if (!pathState.needsReapplication && !pathState.retrying && pathState.established
       && pathState.established->request.generation == generation_
       && pathState.established->nominal == nominal
       && pathState.established->correction == pathState.desiredCorrection)
@@ -39,7 +41,11 @@ bool OperatingFrequency::dispatch (Path path, Frequency nominal, Dispatch const&
   Mapping mapping {{generation_, ++nextRequest_, path, target}, nominal,
                    pathState.desiredCorrection};
   pathState.pending = mapping;
-  if (send (mapping.request)) return true;
+  if (send (mapping.request))
+    {
+      pathState.retrying.reset ();
+      return true;
+    }
   if (pathState.pending
       && RigFrequency::same_operation (pathState.pending->request, mapping.request))
     pathState.pending.reset ();
@@ -124,11 +130,25 @@ void OperatingFrequency::requireRecovery ()
   recoveryRequired_ = true;
 }
 
+void OperatingFrequency::recordEstablishedObservation (Mapping const& mapping, bool monitoring)
+{
+  state (mapping.request.path).observed = mapping.request.target;
+  if (mapping.request.path == Path::Rx && monitoring && mapping.nominal == rx_)
+    remembered_ = rx_;
+}
+
 OperatingFrequency::Transition OperatingFrequency::handleResult (RigFrequency::Result const& result)
 {
   auto change = transition ();
   if (!online_ || result.request.generation != generation_) return change;
   auto& pathState = state (result.request.path);
+  if (!pathState.pending && pathState.retrying
+      && RigFrequency::same_operation (result.request, pathState.retrying->request)
+      && result.request.target == pathState.retrying->request.target)
+    {
+      pathState.pending = pathState.retrying;
+      pathState.retrying.reset ();
+    }
   if (!pathState.pending
       || !RigFrequency::same_operation (result.request, pathState.pending->request)
       || result.request.target != pathState.pending->request.target)
@@ -155,6 +175,7 @@ OperatingFrequency::Transition OperatingFrequency::handleResult (RigFrequency::R
     {
     case RigFrequency::Outcome::Pending: break;
     case RigFrequency::Outcome::Deferred:
+      if (result.retry) pathState.retrying = pathState.pending;
       pathState.pending.reset ();
       break;
     case RigFrequency::Outcome::Established:
@@ -166,6 +187,8 @@ OperatingFrequency::Transition OperatingFrequency::handleResult (RigFrequency::R
         }
       pathState.established = pathState.pending;
       pathState.established->basis = result.basis;
+      if (pathState.pending->observedWhileMonitoring.has_value ())
+        recordEstablishedObservation (*pathState.established, *pathState.pending->observedWhileMonitoring);
       pathState.pending.reset ();
       pathState.needsReapplication = false;
       if (result.request.path == Path::Rx) resynchronizing_ = false;
@@ -194,14 +217,22 @@ OperatingFrequency::Transition OperatingFrequency::observe (
       if (evidence.operation.generation != evidence.generation
           || evidence.operation.path != evidence.path
           || evidence.value != evidence.operation.target) return change;
-      handleResult ({evidence.operation, RigFrequency::Outcome::Established,
-                     evidence.basis, evidence.value});
-      if (evidence.path == Path::Rx && context.monitoring && pathState.established
-          && RigFrequency::same_operation (pathState.established->request, evidence.operation)
-          && pathState.established->nominal == rx_) remembered_ = rx_;
-      if (pathState.established
-          && RigFrequency::same_operation (pathState.established->request, evidence.operation))
-        pathState.observed = evidence.value;
+      if (pathState.pending && RigFrequency::same_operation (pathState.pending->request, evidence.operation)
+          && evidence.value == pathState.pending->request.target)
+        {
+          auto& monitored = pathState.pending->observedWhileMonitoring;
+          monitored = monitored.value_or (false) || context.monitoring;
+        }
+      else if (pathState.retrying && RigFrequency::same_operation (pathState.retrying->request, evidence.operation)
+               && evidence.value == pathState.retrying->request.target)
+        {
+          auto& monitored = pathState.retrying->observedWhileMonitoring;
+          monitored = monitored.value_or (false) || context.monitoring;
+        }
+      else if (pathState.established
+               && RigFrequency::same_operation (pathState.established->request, evidence.operation)
+               && evidence.value == pathState.established->request.target)
+        recordEstablishedObservation (*pathState.established, context.monitoring);
       change.after = snapshot ();
       return change;
     }
@@ -241,6 +272,8 @@ void OperatingFrequency::setConnectionGeneration (quint64 generation, bool onlin
       if (rxState_.pending || txState_.pending) requireRecovery ();
       rxState_.pending.reset ();
       txState_.pending.reset ();
+      rxState_.retrying.reset ();
+      txState_.retrying.reset ();
       rxState_.lastEvidenceSerial = txState_.lastEvidenceSerial = 0;
       rxState_.lastExternalResult = txState_.lastExternalResult = 0;
       generation_ = generation;
@@ -258,6 +291,8 @@ void OperatingFrequency::retry (quint64 generation)
 {
   rxState_.pending.reset ();
   txState_.pending.reset ();
+  rxState_.retrying.reset ();
+  txState_.retrying.reset ();
   rxState_.lastEvidenceSerial = txState_.lastEvidenceSerial = 0;
   rxState_.needsReapplication = txState_.needsReapplication = true;
   generation_ = generation;

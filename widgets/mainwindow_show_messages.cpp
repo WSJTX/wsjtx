@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "Theme.hpp"
 #include "MessageBox.hpp"
 #include "TxOutputFaultPolicy.hpp"
 #include <QProcess>
@@ -13,6 +14,16 @@ void MainWindow::showSoundInError(const QString& errorMsg)
   MessageBox::critical_message (this, tr ("Error in Sound Input"), errorMsg);
 }
 
+void MainWindow::invalidateSoundOutDevice(TxEvidence::TxOutputError const& error)
+{
+  TxEvidence::TxPlaybackContext active;
+  if (m_txEvidenceSession == m_txEvidenceSourceSession)
+    active = {m_txEvidenceSession, m_txEvidenceGeneration};
+  bool const jtty = m_jttyTxLifecycle.active () || !m_jttyTransmitQueue.empty ();
+  if (TxOutputFaultPolicy::decide (error, active, jtty) == TxOutputFaultPolicy::Action::Ignore) return;
+  m_config.invalidate_audio_output_device (error.message);
+}
+
 void MainWindow::showSoundOutError(TxEvidence::TxOutputError const& error)
 {
   TxEvidence::TxPlaybackContext active;
@@ -24,15 +35,19 @@ void MainWindow::showSoundOutError(TxEvidence::TxOutputError const& error)
 
   auto const& errorMsg = error.message;
   noteTxStopReason (TxEvidence::TxStopReason::Error);
-  m_config.invalidate_audio_output_device (errorMsg);
   if (action == TxOutputFaultPolicy::Action::Stop)
     requestTxStop (TxEvidence::TxStopReason::Error);
   if (jtty) {
     m_jttyQueueNotice = errorMsg;
     updateJttySendButton ();
   }
+  showSoundOutMessage (errorMsg);
+}
+
+void MainWindow::showSoundOutMessage (QString const& message)
+{
   if (m_splash && m_splash->isVisible ()) m_splash->hide ();
-  MessageBox::critical_message (this, tr ("Error in Sound Output"), errorMsg);
+  MessageBox::critical_message (this, tr ("Error in Sound Output"), message);
 }
 
 void MainWindow::showStatusMessage(const QString& statusMsg)
@@ -47,17 +62,14 @@ void MainWindow::showStatusWarning(const QString& statusMsg)
   auto * const bar = statusBar ();
   if (m_statusWarningConnection) {
     disconnect (m_statusWarningConnection);
-  } else {
-    m_statusBarStyleBeforeWarning = bar->styleSheet ();
   }
-  bar->setStyleSheet (m_statusBarStyleBeforeWarning
-                      + QStringLiteral ("QStatusBar{background-color: #ff6666; color: #000000;}"));
+  Theme::setState (bar, Theme::State::Error);
   bar->showMessage (statusMsg, 8000);
   // Connected after showMessage, so only a later change restores the style.
   m_statusWarningConnection = connect (bar, &QStatusBar::messageChanged, this, [this, bar] {
     disconnect (m_statusWarningConnection);
     m_statusWarningConnection = {};
-    bar->setStyleSheet (m_statusBarStyleBeforeWarning);
+    Theme::setState (bar, Theme::State::Normal);
   });
 }
 

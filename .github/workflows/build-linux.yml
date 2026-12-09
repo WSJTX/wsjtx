@@ -12,6 +12,11 @@ on:
         required: false
         type: string
         default: "4.7.2"
+      qt_major:
+        description: "Qt major version (5 or 6)"
+        required: false
+        type: string
+        default: "6"
       arch:
         description: "Linux target architecture: x86_64, aarch64, or armhf"
         required: false
@@ -82,6 +87,11 @@ on:
         required: false
         type: boolean
         default: false
+      armhf_package_smoke_only:
+        description: "Package ARMHF under QEMU and run package smoke checks"
+        required: false
+        type: boolean
+        default: false
   # Also runnable on its own ("Run workflow" / gh workflow run) to build a single
   # Linux arch without dispatching the full ci.yml matrix. GitHub only exposes
   # workflow_dispatch when the trigger is on the default branch (develop), so this
@@ -103,6 +113,14 @@ on:
         required: false
         type: string
         default: "4.7.2"
+      qt_major:
+        description: "Qt major version (5 or 6)"
+        required: false
+        type: choice
+        options:
+          - "5"
+          - "6"
+        default: "6"
       arch:
         description: "Linux target architecture"
         required: false
@@ -225,6 +243,7 @@ permissions:
 
 env:
   ARMHF_DISTRO: ${{ inputs.armhf_distro }}
+  WSJTX_BUILD_QT_MAJOR: ${{ inputs.qt_major }}
 
 jobs:
   resolve-image:
@@ -251,6 +270,10 @@ jobs:
           RUNTIME_TESTS: ${{ inputs.runtime_tests }}
         shell: bash
         run: |
+          case "$WSJTX_BUILD_QT_MAJOR" in
+            5|6) ;;
+            *) echo "::error::Unsupported Qt major $WSJTX_BUILD_QT_MAJOR"; exit 2 ;;
+          esac
           if [ "$ARMHF_BUILD_ONLY" = true ] && [ "$ARCH" != armhf ]; then
             echo "::error::armhf_build_only is valid only for ARMHF builds"
             exit 2
@@ -355,7 +378,7 @@ jobs:
     needs: resolve-image
     if: inputs.arch == 'x86_64'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     container:
       image: ${{ needs.resolve-image.outputs.image_reference }}
       options: --shm-size=1g
@@ -379,6 +402,7 @@ jobs:
           LANG: C.UTF-8
         with:
           arch: x86_64
+          qt_major: ${{ inputs.qt_major }}
           version: ${{ inputs.version }}
           hamlib_branch: ${{ inputs.hamlib_branch }}
           runtime_base: jammy-gcc12
@@ -396,7 +420,7 @@ jobs:
     needs: resolve-image
     if: inputs.arch == 'aarch64'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 150
     # Keep compiler headers and runtime libraries on the Bookworm baseline.
     container:
       image: ${{ needs.resolve-image.outputs.image_reference }}
@@ -419,6 +443,7 @@ jobs:
       - uses: ./.github/actions/build-linux-payload
         with:
           arch: aarch64
+          qt_major: ${{ inputs.qt_major }}
           version: ${{ inputs.version }}
           hamlib_branch: ${{ inputs.hamlib_branch }}
           runtime_base: bookworm-gcc12
@@ -431,6 +456,45 @@ jobs:
           allow_stale_image: ${{ inputs.allow_stale_image }}
           runtime_tests: ${{ inputs.runtime_tests }}
           artifact_retention_days: ${{ inputs.artifact_retention_days }}
+
+  test-native-deb:
+    needs: [build-x86_64, build-aarch64]
+    if: >-
+      !cancelled() && inputs.build_packages && inputs.qt_major == '6' &&
+      (needs.build-x86_64.result == 'success' || needs.build-aarch64.result == 'success')
+    runs-on: ${{ inputs.arch == 'x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: wsjtx-${{ inputs.version }}-linux-${{ inputs.arch }}-deb
+          path: deb-install-input
+      - name: Install and start the Debian package in a clean target OS
+        env:
+          VERSION: ${{ inputs.version }}
+          ARCH: ${{ inputs.arch }}
+        run: |
+          case "$ARCH" in
+            x86_64) DISTRO=jammy; IMAGE=ubuntu:22.04 ;;
+            aarch64) DISTRO=bookworm; IMAGE=debian:bookworm ;;
+            *) exit 2 ;;
+          esac
+          mkdir -p deb-install-check
+          docker run --rm --shm-size=1g \
+            -e WSJTX_BUILD_QT_MAJOR \
+            -v "$PWD/deb-install-input/wsjtx-$VERSION-linux-$ARCH.deb:/packages/wsjtx.deb:ro" \
+            -v "$PWD/.github/scripts/validate-linux-deb-install.sh:/validate.sh:ro" \
+            -v "$PWD/deb-install-check:/logs" \
+            "$IMAGE" bash /validate.sh /packages/wsjtx.deb "$DISTRO" "$ARCH" /logs
+      - name: Upload Debian install diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wsjtx-deb-install-linux-${{ inputs.arch }}
+          path: deb-install-check/
+          if-no-files-found: ignore
+          retention-days: 7
 
   build-armhf:
     needs: resolve-image
@@ -491,6 +555,7 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
             -e ARMHF_DISTRO \
+            -e WSJTX_BUILD_QT_MAJOR \
             -e GITHUB_OUTPUT=/work/$output_file \
             -e WSJTX_CI_OUTPUT_PREFIX=cross_ \
             -e WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH="$ALLOW_STALE_IMAGE" \
@@ -500,12 +565,21 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
             -e ARMHF_DISTRO \
+            -e WSJTX_BUILD_QT_MAJOR \
             -e GITHUB_OUTPUT=/work/$output_file \
             -e WSJTX_CI_OUTPUT_PREFIX=runtime_ \
             -e WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH="$ALLOW_STALE_IMAGE" \
             "$RUNTIME_IMAGE" \
             bash .github/scripts/verify-armhf-ci-image.sh runtime armhf "$HAMLIB_BRANCH"
 
+          if [ "$WSJTX_BUILD_QT_MAJOR" = 6 ]; then
+            cross_qt6=$(awk -F= '$1 == "cross_qt6_core_sha256" { print $2 }' "$output_file")
+            runtime_qt6=$(awk -F= '$1 == "runtime_qt6_core_sha256" { print $2 }' "$output_file")
+            if [ -z "$cross_qt6" ] || [ "$cross_qt6" != "$runtime_qt6" ]; then
+              echo "::error::The Qt 6 runtime differs from the ARMHF cross SDK"
+              exit 1
+            fi
+          fi
           cross_generation=$(awk -F= '$1 == "cross_generation" { print $2 }' "$output_file")
           runtime_generation=$(awk -F= '$1 == "runtime_generation" { print $2 }' "$output_file")
           cross_toolchain_id=$(awk -F= '$1 == "cross_toolchain_id" { print $2 }' "$output_file")
@@ -550,10 +624,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .ccache-armhf-${{ inputs.armhf_distro }}
-          key: ccache-linux-armhf-${{ inputs.armhf_distro }}-${{ steps.image.outputs.ccache_compatibility_id }}-${{ steps.image.outputs.generation }}-${{ github.sha }}${{ steps.ccache-key.outputs.suffix }}
+          key: ccache-linux-armhf-${{ inputs.qt_major == '6' && 'qt6-' || '' }}${{ inputs.armhf_distro }}-${{ steps.image.outputs.ccache_compatibility_id }}-${{ steps.image.outputs.generation }}-${{ github.sha }}${{ steps.ccache-key.outputs.suffix }}
           restore-keys: |
-            ccache-linux-armhf-${{ inputs.armhf_distro }}-${{ steps.image.outputs.ccache_compatibility_id }}-${{ steps.image.outputs.generation }}-
-            ccache-linux-armhf-${{ inputs.armhf_distro }}-${{ steps.image.outputs.ccache_compatibility_id }}-
+            ccache-linux-armhf-${{ inputs.qt_major == '6' && 'qt6-' || '' }}${{ inputs.armhf_distro }}-${{ steps.image.outputs.ccache_compatibility_id }}-${{ steps.image.outputs.generation }}-
+            ccache-linux-armhf-${{ inputs.qt_major == '6' && 'qt6-' || '' }}${{ inputs.armhf_distro }}-${{ steps.image.outputs.ccache_compatibility_id }}-
 
       - name: Cross-build ARMHF binaries
         id: cross-build
@@ -573,6 +647,7 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
             -e ARMHF_DISTRO \
+            -e WSJTX_BUILD_QT_MAJOR \
             -e VERSION \
             -e HAMLIB_BRANCH \
             -e ARCH \
@@ -675,9 +750,7 @@ jobs:
   test-armhf:
     needs: [resolve-image, build-armhf]
     if: inputs.arch == 'armhf' && !inputs.armhf_build_only
-    # ubuntu-24.04-arm executes 32-bit ARM code natively, so the runtime
-    # image runs here without QEMU.
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ inputs.armhf_package_smoke_only && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 90
     env:
       VERSION: ${{ inputs.version }}
@@ -693,9 +766,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Set up ARMv7 QEMU
+        if: inputs.armhf_package_smoke_only
+        uses: docker/setup-qemu-action@v4
+        with:
+          image: tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: linux/arm/v7
+
+      - name: Verify emulated ARMHF packaging mode
+        if: inputs.armhf_package_smoke_only
+        env:
+          BUILD_PACKAGES: ${{ inputs.build_packages }}
+          RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
+        run: |
+          if [ "$BUILD_PACKAGES" != true ]; then
+            echo "::error::ARMHF package smoke mode requires build_packages=true"
+            exit 2
+          fi
+          test "$(docker run --rm --platform linux/arm/v7 "$RUNTIME_IMAGE" getconf LONG_BIT)" = 32
+          echo "ARMHF packages and smoke checks run under QEMU. The full ARMHF CTest suite is omitted." >> "$GITHUB_STEP_SUMMARY"
+
       # A CPU without 32-bit ARM support cannot run the image, and a registered
       # qemu-arm handler would run it emulated without saying so.
       - name: Require native 32-bit ARM execution
+        if: ${{ !inputs.armhf_package_smoke_only }}
         env:
           RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
         run: |
@@ -724,13 +818,14 @@ jobs:
           sudo tar --extract --file armhf-build-tree-${{ inputs.armhf_distro }}.tar
           rm armhf-build-tree-${{ inputs.armhf_distro }}.tar
 
-      - name: Test and package on native ARMv7
+      - name: Validate ARMHF runtime and packages
         id: armhf-runtime
         env:
           ARCH: armhf
           RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
           WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH: ${{ inputs.allow_stale_image }}
-          ARMHF_RUNTIME_PHASE: ${{ inputs.build_packages && 'all' || 'test' }}
+          ARMHF_RUNTIME_PHASE: ${{ inputs.armhf_package_smoke_only && 'package' || (inputs.build_packages && 'all' || 'test') }}
+          ARMHF_EMULATED: ${{ inputs.armhf_package_smoke_only }}
         run: |
           status=0
           GITHUB_TOKEN="${{ github.token }}" docker run --rm --platform linux/arm/v7 \
@@ -738,11 +833,13 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
             -e ARMHF_DISTRO \
+            -e WSJTX_BUILD_QT_MAJOR \
             -e VERSION \
             -e HAMLIB_BRANCH \
             -e ARCH \
             -e GITHUB_TOKEN \
             -e ARMHF_RUNTIME_PHASE \
+            -e ARMHF_EMULATED \
             -e WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH \
             "$RUNTIME_IMAGE" \
             bash .github/scripts/validate-linux-armhf-runtime.sh || status=$?
@@ -753,7 +850,7 @@ jobs:
           fi
           exit "$status"
 
-      - name: Test shared-memory allocation failure on native ARMv7
+      - name: Test ARMHF shared-memory allocation failure
         env:
           RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
         run: |
@@ -762,12 +859,16 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
             -e ARMHF_DISTRO \
+            -e WSJTX_BUILD_QT_MAJOR \
             -e WSJTX_TEST_SMALL_SHM=1 \
             "$RUNTIME_IMAGE" \
             bash -euo pipefail -c '
               source .github/scripts/armhf-ci-image-config.sh
-              LD_LIBRARY_PATH="$ARMHF_RUNTIME_PREFIX" \
-                wsjtx-build/tests/unit/decoder_ipc/test_decoder_ipc_handshake insufficientLinuxSharedMemory
+              export LD_LIBRARY_PATH="$ARMHF_RUNTIME_PREFIX"
+              if [ "$WSJTX_BUILD_QT_MAJOR" = 6 ]; then
+                export LD_LIBRARY_PATH="$ARMHF_QT6_PREFIX/lib:$LD_LIBRARY_PATH"
+              fi
+              wsjtx-build/tests/unit/decoder_ipc/test_decoder_ipc_handshake insufficientLinuxSharedMemory
             '
 
       - name: Install and start the Debian package in a clean target OS
@@ -778,10 +879,11 @@ jobs:
           mkdir -p deb-install-check
           docker run --rm --platform linux/arm/v7 --shm-size=1g \
             -v "${GITHUB_WORKSPACE}/wsjtx-build/wsjtx-${VERSION}-linux-armhf-${ARMHF_DISTRO}.deb:/packages/wsjtx.deb:ro" \
-            -v "${GITHUB_WORKSPACE}/.github/scripts/validate-armhf-deb-install.sh:/validate.sh:ro" \
+            -e WSJTX_BUILD_QT_MAJOR \
+            -v "${GITHUB_WORKSPACE}/.github/scripts/validate-linux-deb-install.sh:/validate.sh:ro" \
             -v "${GITHUB_WORKSPACE}/deb-install-check:/logs" \
             "arm32v7/debian:${ARMHF_DISTRO}" \
-            bash /validate.sh /packages/wsjtx.deb "$ARMHF_DISTRO" /logs
+            bash /validate.sh /packages/wsjtx.deb "$ARMHF_DISTRO" armhf /logs
 
       - name: Upload Debian install diagnostics
         if: inputs.build_packages && always() && steps.deb-install.outcome != 'skipped'
@@ -793,7 +895,7 @@ jobs:
           retention-days: 7
 
       - name: Publish armhf test summary
-        if: always()
+        if: ${{ always() && !inputs.armhf_package_smoke_only }}
         run: >-
           python3 .github/scripts/publish-ctest-summary.py
           "Linux armhf ${{ inputs.armhf_distro }}" wsjtx-build/ctest-results.xml
@@ -855,7 +957,7 @@ jobs:
           directory: release-tarballs
           artifact_retention_days: ${{ inputs.artifact_retention_days }}
       - name: Upload test results
-        if: always()
+        if: ${{ always() && !inputs.armhf_package_smoke_only }}
         uses: actions/upload-artifact@v7
         with:
           name: ctest-results-linux-armhf-${{ inputs.armhf_distro }}

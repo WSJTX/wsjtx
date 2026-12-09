@@ -1,11 +1,11 @@
 name: "Build Windows dependencies"
-description: "Restore or populate Windows Boost, FFTW, and Hamlib dependency caches."
+description: "Restore or populate pinned Windows Qt, Boost, FFTW, and Hamlib."
 
 inputs:
   windows_api_floor:
     description: "Windows API floor used for Boost and WSJT-X builds"
     required: false
-    default: "0x0601"
+    default: "0x0A00"
   hamlib_branch:
     description: "Hamlib branch to build"
     required: true
@@ -19,6 +19,9 @@ inputs:
     default: "true"
 
 outputs:
+  qt_prefix:
+    description: "MSYS path to the pinned Qt 6 SDK"
+    value: ${{ steps.paths.outputs.qt_prefix }}
   fftw_prefix:
     description: "MSYS path to the pinned FFTW prefix"
     value: ${{ steps.paths.outputs.fftw_prefix }}
@@ -47,10 +50,78 @@ runs:
         {
           echo "boost_version=${BOOST_VERSION}"
           echo "boost_source_sha256=${BOOST_SOURCE_SHA256}"
+          echo "qt_prefix=${WORKSPACE}/qt-prefix"
           echo "boost_prefix=${WORKSPACE}/boost-static-prefix"
           echo "fftw_prefix=${WORKSPACE}/fftw-prefix"
           echo "hamlib_prefix=${WORKSPACE}/hamlib-prefix"
         } >> "$GITHUB_OUTPUT"
+
+    - name: Fingerprint the Windows Qt build environment
+      id: qt-environment
+      shell: msys2 {0}
+      run: |
+        fingerprint=$(
+          set -o pipefail
+          { gcc --version && gcc -dumpmachine && pacman -Q; } | sha256sum | cut -d ' ' -f 1
+        )
+        echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+
+    - name: Restore pinned Qt SDK
+      id: qt-cache
+      if: inputs.cold_build != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: qt-prefix
+        key: qt6-windows-ucrt64-x86_64-${{ steps.qt-environment.outputs.fingerprint }}-${{ hashFiles('.github/scripts/build-qt6.sh', '.github/scripts/qt6-source-modules.tsv', '.github/scripts/qt6-security-patches.tsv', '.github/scripts/apply-qt6-security-patches.sh', '.github/scripts/package-qt6-release-source.py', '.github/actions/build-windows-deps/qt6-toolchain.cmake') }}
+
+    - name: Build pinned Qt SDK
+      id: qt-build
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      shell: msys2 {0}
+      env:
+        QT_PREFIX: ${{ steps.paths.outputs.qt_prefix }}
+      run: |
+        WORKSPACE=$(cygpath "${GITHUB_WORKSPACE}")
+        CMAKE_TOOLCHAIN_FILE="$(cygpath -am .github/actions/build-windows-deps/qt6-toolchain.cmake)" \
+          .github/scripts/build-qt6.sh \
+          --prefix "$QT_PREFIX" --work-root "$WORKSPACE/qt-work" --jobs "$(nproc)" \
+          --release-security-fixes
+
+    - name: Verify Qt SDK provenance and Windows modules
+      shell: msys2 {0}
+      env:
+        QT_PREFIX: ${{ steps.paths.outputs.qt_prefix }}
+      run: |
+        set -euo pipefail
+        test "$("$QT_PREFIX/bin/qtpaths" --qt-version)" = 6.12.1
+        cmp .github/scripts/qt6-source-modules.tsv "$QT_PREFIX/qt6-source-modules.tsv"
+        cmp <(awk 'NF && $1 !~ /^#/' .github/scripts/qt6-source-modules.tsv) "$QT_PREFIX/qt6-built-modules.tsv"
+        cmp .github/scripts/qt6-security-patches.tsv "$QT_PREFIX/qt6-security-patches.tsv"
+        test -f "$QT_PREFIX/lib/cmake/Qt6AxContainer/Qt6AxContainerConfig.cmake"
+        test -f "$QT_PREFIX/bin/dumpcpp.exe"
+        test -f "$QT_PREFIX/plugins/platforms/qwindows.dll"
+        test -f "$QT_PREFIX/plugins/multimedia/windowsmediaplugin.dll"
+        test -f "$QT_PREFIX/plugins/sqldrivers/qsqlite.dll"
+        test -f "$QT_PREFIX/plugins/tls/qschannelbackend.dll"
+        test ! -e "$QT_PREFIX/plugins/tls/qopensslbackend.dll"
+        awk '
+          $0 == "#define QT_FEATURE_schannel 1" { schannel=1 }
+          $0 == "#define QT_FEATURE_ssl 1" { ssl=1 }
+          END { exit !(schannel && ssl) }
+        ' "$QT_PREFIX/include/QtNetwork/qtnetwork-config.h"
+        for dll in Qt6Core.dll Qt6Network.dll; do
+          objdump -p "$QT_PREFIX/bin/$dll" | awk '
+            tolower($0) ~ /dll name:[[:space:]]+lib(crypto|ssl)/ { imported=1 }
+            END { exit imported }
+          '
+        done
+
+    - name: Save Qt SDK cache
+      if: inputs.cold_build != 'true' && inputs.save_caches == 'true' && steps.qt-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: qt-prefix
+        key: ${{ steps.qt-cache.outputs.cache-primary-key }}
 
     - name: Restore FFTW cache
       id: fftw-cache
@@ -167,4 +238,4 @@ runs:
       env:
         CACHE_STEPS: ${{ toJSON(steps) }}
         COLD_BUILD: ${{ inputs.cold_build }}
-      run: python .github/scripts/summarize-native-caches.py boost fftw hamlib >> "$GITHUB_STEP_SUMMARY"
+      run: python .github/scripts/summarize-native-caches.py qt boost fftw hamlib >> "$GITHUB_STEP_SUMMARY"

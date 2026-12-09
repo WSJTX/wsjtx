@@ -137,8 +137,12 @@ private:
   Q_SLOT void registers_and_delivers_queued_requests ()
   {
     TxEvidence::register_tx_request_type ();
-    QCOMPARE (QMetaType::type ("TxEvidence::TxRequest"),
-              qMetaTypeId<TxEvidence::TxRequest> ());
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    auto const registered_type = QMetaType::fromName ("TxEvidence::TxRequest").id ();
+#else
+    auto const registered_type = QMetaType::type ("TxEvidence::TxRequest");
+#endif
+    QCOMPARE (registered_type, qMetaTypeId<TxEvidence::TxRequest> ());
 
     TxRequestRelay relay;
     QVERIFY (connect (&relay, &TxRequestRelay::requestReady,

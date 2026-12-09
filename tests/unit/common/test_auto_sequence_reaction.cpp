@@ -413,7 +413,8 @@ private slots:
       message, snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode, 25, 50);
 
     QCOMPARE(plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted, stops);
-    QCOMPARE(hasEffect(plan, Effect::Kind::ClickStopTx), stops);
+    QCOMPARE(hasEffect(plan, Effect::Kind::YieldTxForQrm), stops);
+    QVERIFY(!hasEffect(plan, Effect::Kind::ClickStopTx));
     QCOMPARE(hasEffect(plan, Effect::Kind::LogStopped), stops);
     QVERIFY(!hasEffect(plan, Effect::Kind::ProcessSyntheticMessageNow));
     QVERIFY(!hasEffect(plan, Effect::Kind::RequestLogQso));
@@ -469,7 +470,7 @@ private slots:
     auto const plan = DecodedMessageReaction::planAutoSequence(
       message, snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode,
       25, stopTolerance);
-    QCOMPARE(hasEffect(plan, Effect::Kind::ClickStopTx), stops);
+    QCOMPARE(hasEffect(plan, Effect::Kind::YieldTxForQrm), stops);
     QCOMPARE(hasEffect(plan, Effect::Kind::LogStopped), stops);
     QVERIFY(!hasEffect(plan, Effect::Kind::ProcessSyntheticMessageNow));
   }
@@ -563,7 +564,7 @@ private slots:
     QVERIFY(message.isStandardMessage());
     auto const plan = DecodedMessageReaction::planAutoSequence(
       message, snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode, 25, 50);
-    QCOMPARE(hasEffect(plan, Effect::Kind::ClickStopTx), stops);
+    QCOMPARE(hasEffect(plan, Effect::Kind::YieldTxForQrm), stops);
   }
 
   void standard73DoesNotTreatEmptyDxCallAsMatch_data()

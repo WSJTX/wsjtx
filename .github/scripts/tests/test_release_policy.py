@@ -1063,6 +1063,7 @@ class ReleasePolicyTest(unittest.TestCase):
                     target.mkdir()
                     (target / f"wsjtx-{arch}.{package_type}").write_bytes(arch.encode())
             (root / f"wsjtx-{version}-src.tar.gz").write_bytes(b"source")
+            (root / f"wsjtx-{version}-qt6-src.tar").write_bytes(b"source")
             args = type("Args", (), {
                 "artifacts": str(root), "version": version, "repository": "WSJTX/wsjtx",
                 "commit": "a" * 40, "run_id": "123",
@@ -1088,7 +1089,8 @@ class ReleasePolicyTest(unittest.TestCase):
             self.assertEqual(manifest["macos_signing"]["mode"], "distribution")
             self.assertEqual(manifest["macos_signing"]["replaceable_assets"], [])
             self.assertEqual(manifest["windows_signing"]["mode"], "signpath")
-            self.assertEqual(len(manifest["assets"]), 44)
+            self.assertEqual(len(manifest["assets"]), 45)
+            self.assertIn(f"wsjtx-{version}-qt6-src.tar", {asset["name"] for asset in manifest["assets"]})
             self.assertTrue(
                 {f"{name}.tar.gz" for name in release_policy.release_tarballs(version)}
                 <= {entry["name"] for entry in manifest["assets"]}
@@ -1119,6 +1121,7 @@ class ReleasePolicyTest(unittest.TestCase):
                         target.mkdir()
                         (target / f"wsjtx-{arch}.{package_type}").write_bytes(arch.encode())
                 (root / f"wsjtx-{version}-src.tar.gz").write_bytes(b"source")
+                (root / f"wsjtx-{version}-qt6-src.tar").write_bytes(b"source")
                 args = type("Args", (), {
                     "artifacts": str(root), "version": version, "repository": "WSJTX/wsjtx",
                     "commit": "a" * 40, "run_id": "123",
@@ -1176,6 +1179,7 @@ class ReleasePolicyTest(unittest.TestCase):
                     target.mkdir()
                     (target / f"wsjtx-{arch}.{package_type}").write_bytes(arch.encode())
             (root / f"wsjtx-{version}-src.tar.gz").write_bytes(b"source")
+            (root / f"wsjtx-{version}-qt6-src.tar").write_bytes(b"source")
             args = type("Args", (), {
                 "artifacts": str(root), "version": version, "repository": "WSJTX/wsjtx",
                 "commit": "a" * 40, "run_id": "123",
@@ -1339,6 +1343,7 @@ class ReleasePolicyTest(unittest.TestCase):
                     target.mkdir()
                     (target / f"wsjtx-{arch}.{package_type}").write_bytes(arch.encode())
             (root / f"wsjtx-{version}-src.tar.gz").write_bytes(b"source")
+            (root / f"wsjtx-{version}-qt6-src.tar").write_bytes(b"source")
             args = type("Args", (), {
                 "artifacts": str(root), "version": version, "repository": "WSJTX/wsjtx",
                 "commit": "a" * 40, "run_id": "123",

@@ -161,6 +161,11 @@ namespace
       vfo_queries = 0;
     }
 
+    bool poll ()
+    {
+      return QMetaObject::invokeMethod (transceiver.get (), "handle_timeout", Qt::DirectConnection);
+    }
+
     static RigFixture * active;
     rig_model_t model = 0;
     vfo_t rx_vfo;
@@ -216,7 +221,7 @@ private:
     QVERIFY (QDir::setCurrent (previous_directory_));
   }
 
-  Q_SLOT void transmitPowerRequiresWattmeter_data ()
+  Q_SLOT void transmitMetersOnFirstSettledPoll_data ()
   {
     QTest::addColumn<bool> ("wattmeter");
     QTest::addColumn<bool> ("read_meters");
@@ -225,7 +230,7 @@ private:
     QTest::newRow ("meters-disabled") << true << false;
   }
 
-  Q_SLOT void transmitPowerRequiresWattmeter ()
+  Q_SLOT void transmitMetersOnFirstSettledPoll ()
   {
     QFETCH (bool, wattmeter);
     QFETCH (bool, read_meters);
@@ -249,7 +254,7 @@ private:
           }
         if (level == RIG_LEVEL_SWR)
           {
-            value->f = 1.25f;
+            value->f = 3.25f;
             return RIG_OK;
           }
         return self.original.get_level (rig, vfo, level, value);
@@ -257,33 +262,60 @@ private:
     fixture.start (read_meters);
     QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
     fixture.establish_split ();
-    fixture.state.ptt (true);
-    fixture.transceiver->set (fixture.state, 4);
-    for (int poll = 0; poll != 3; ++poll)
-      QVERIFY (QMetaObject::invokeMethod (fixture.transceiver.get (), "handle_timeout", Qt::DirectConnection));
+    for (int i = 0; i < 3; ++i) QVERIFY (fixture.poll ());
+    auto command = fixture.state;
+    command.ptt (true);
+    fixture.transceiver->set (command, 4);
+    QVERIFY (fixture.poll ());
     QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (fixture.state.ptt ());
     QCOMPARE (fixture.state.power (), wattmeter && read_meters ? 12500u : 0u);
-    QCOMPARE (fixture.state.swr (), read_meters ? 125u : 0u);
+    QCOMPARE (fixture.state.swr (), read_meters ? 325u : 0u);
     QVERIFY (std::find (fixture.level_queries.begin (), fixture.level_queries.end (), RIG_LEVEL_RFPOWER)
              == fixture.level_queries.end ());
     QCOMPARE (std::find (fixture.level_queries.begin (), fixture.level_queries.end (), RIG_LEVEL_RFPOWER_METER_WATTS)
               != fixture.level_queries.end (), wattmeter && read_meters);
 
     fixture.wattmeter_result = -RIG_EIO;
-    for (int poll = 0; poll != 3; ++poll)
-      QVERIFY (QMetaObject::invokeMethod (fixture.transceiver.get (), "handle_timeout", Qt::DirectConnection));
+    QVERIFY (fixture.poll ());
     QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
     QCOMPARE (fixture.state.power (), 0u);
-    QCOMPARE (fixture.state.swr (), read_meters ? 125u : 0u);
+    QCOMPARE (fixture.state.swr (), read_meters ? 325u : 0u);
     QVERIFY (std::find (fixture.level_queries.begin (), fixture.level_queries.end (), RIG_LEVEL_RFPOWER)
              == fixture.level_queries.end ());
 
-    fixture.state.ptt (false);
-    fixture.transceiver->set (fixture.state, 5);
-    for (int poll = 0; poll != 3; ++poll)
-      QVERIFY (QMetaObject::invokeMethod (fixture.transceiver.get (), "handle_timeout", Qt::DirectConnection));
+    command.ptt (false);
+    fixture.transceiver->set (command, 5);
+    QVERIFY (fixture.poll ());
     QCOMPARE (fixture.state.power (), 0u);
     QCOMPARE (fixture.state.swr (), 0u);
+  }
+
+  Q_SLOT void waitForUnsettledSplitFrequency ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& backend = fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.establish_split ();
+    for (int i = 0; i < 3; ++i) QVERIFY (fixture.poll ());
+    auto const expected = fixture.state.tx_frequency ();
+    QCOMPARE (expected, Radio::Frequency {14075000});
+
+    auto command = fixture.state;
+    command.ptt (true);
+    fixture.transceiver->set (command, 4);
+    auto const observed = expected + 1000;
+    QCOMPARE (rig_set_freq (fixture.rig, fixture.tx_vfo, observed), RIG_OK);
+    for (int i = 0; i < 2; ++i)
+      {
+        QVERIFY (fixture.poll ());
+        QCOMPARE (backend.state ().tx_frequency (), observed);
+        QCOMPARE (fixture.state.tx_frequency (), expected);
+      }
+    QVERIFY (fixture.poll ());
+    QCOMPARE (fixture.state.tx_frequency (), observed);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
   }
 
   Q_SLOT void quantizedReadbackUsesNegotiatedResolution_data ()
@@ -352,6 +384,51 @@ private:
     QTest::newRow ("A-receives-B-transmits") << int {RIG_VFO_A} << false;
     QTest::newRow ("B-receives-A-transmits") << int {RIG_VFO_B} << false;
     QTest::newRow ("MAIN-receives-SUB-transmits") << int {RIG_VFO_MAIN} << true;
+  }
+
+  Q_SLOT void firstSplitRequestTargetsOtherVfo_data ()
+  {
+    splitModeIsEstablishedBeforePtt_data ();
+  }
+
+  Q_SLOT void firstSplitRequestTargetsOtherVfo ()
+  {
+    QFETCH (int, receive_vfo);
+    QFETCH (bool, main_sub);
+    RigFixture fixture {vfo_t (receive_vfo), main_sub};
+    QVERIFY (fixture.registered);
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (!fixture.state.split ());
+
+    freq_t rx_before;
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &rx_before), RIG_OK);
+    rmode_t rx_mode;
+    pbwidth_t width;
+    QCOMPARE (fixture.original.get_mode (fixture.rig, fixture.rx_vfo, &rx_mode, &width), RIG_OK);
+    auto const target = Radio::Frequency {14075500};
+    fixture.state.tx_frequency (target);
+    fixture.state.frequency_request ({1, 1, RigFrequency::Path::Tx, target});
+    fixture.state.tx_mode (Transceiver::DIG_U);
+    fixture.state.split (true);
+    fixture.transceiver->set (fixture.state, 2);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    split_t split;
+    vfo_t transmitter;
+    QCOMPARE (fixture.original.get_split_vfo (fixture.rig, fixture.rx_vfo, &split, &transmitter), RIG_OK);
+    QCOMPARE (split, RIG_SPLIT_ON);
+    QCOMPARE (transmitter, fixture.tx_vfo);
+    freq_t actual;
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.tx_vfo, &actual), RIG_OK);
+    QCOMPARE (actual, freq_t (target));
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &actual), RIG_OK);
+    QCOMPARE (actual, rx_before);
+    rmode_t mode;
+    QCOMPARE (fixture.original.get_mode (fixture.rig, fixture.tx_vfo, &mode, &width), RIG_OK);
+    QCOMPARE (mode, rmode_t {RIG_MODE_PKTUSB});
+    QCOMPARE (fixture.original.get_mode (fixture.rig, fixture.rx_vfo, &mode, &width), RIG_OK);
+    QCOMPARE (mode, rx_mode);
   }
 
   Q_SLOT void splitModeIsEstablishedBeforePtt ()

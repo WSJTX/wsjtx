@@ -419,9 +419,9 @@ subroutine getmsg(i,mycall,hiscall,hisgrid,msg)
   call stdcall_suffix(mycall,my_std)
   call stdcall_suffix(hiscall,his_std)
 
-! Candidates 207-411 keep what the former nonstandard-call path produced for
-! a /R or /P station: a CQ without a grid (207); when MyCall is standard,
-! <MyCall> HisCall with nothing, RRR, RR73 or 73 (208-211); and
+! Candidates 207-411 are for a /R or /P station: a CQ without a grid (207);
+! <MyCall> HisCall with nothing, RRR, RR73 or 73 (208-211; only RRR, RR73 and
+! 73 when MyCall is nonstandard); and, when MyCall is standard,
 ! MyCall <HisCall> with a report or R-report (212-411, the same sequence as
 ! 7-206).  Blank for every other call.
   if(i.ge.207) then
@@ -430,7 +430,7 @@ subroutine getmsg(i,mycall,hiscall,hisgrid,msg)
      if(his_std .and. n.gt.3) then
         if(hiscall(n-1:n).eq.'/R' .or. hiscall(n-1:n).eq.'/P') then
            if(i.eq.207) msg='CQ '//trim(hiscall)
-           if(i.ge.208 .and. i.le.211 .and. my_std) then
+           if(i.ge.208 .and. i.le.211 .and. (my_std .or. i.ge.209)) then
               msg='<'//trim(mycall)//'> '//trim(hiscall)
               j0=len(trim(msg))+2
               if(i.eq.209) msg(j0:j0+2)='RRR'

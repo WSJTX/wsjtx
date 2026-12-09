@@ -600,10 +600,11 @@ def release_files(
             if len(matches) != 1 or matches[0].stat().st_size == 0:
                 raise ValueError(f"{directory.name} must contain exactly one non-empty {suffix} file")
             files.append(matches[0])
-    source = root / f"wsjtx-{version}-src.tar.gz"
-    if not source.is_file() or source.stat().st_size == 0:
-        raise ValueError(f"missing source archive: {source.name}")
-    files.append(source)
+    for source_name in (f"wsjtx-{version}-src.tar.gz", f"wsjtx-{version}-qt6-src.tar"):
+        source = root / source_name
+        if not source.is_file() or source.stat().st_size == 0:
+            raise ValueError(f"missing source archive: {source.name}")
+        files.append(source)
     names = [path.name for path in files]
     if len(names) != len(set(names)):
         raise ValueError("release assets must have unique filenames")

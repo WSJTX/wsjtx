@@ -6,6 +6,14 @@ add_executable (test_wsprd_utils
 
 add_test (NAME test_wsprd_utils COMMAND test_wsprd_utils)
 
+add_executable (test_wav_metadata
+  test_wav_metadata.c
+  ${CMAKE_SOURCE_DIR}/lib/wsprd/wav_metadata.c)
+target_include_directories (test_wav_metadata PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties (test_wav_metadata PROPERTIES AUTOMOC OFF)
+add_test (NAME test_wav_metadata COMMAND test_wav_metadata)
+set_tests_properties (test_wav_metadata PROPERTIES LABELS "decoder;wsprd" TIMEOUT 60)
+
 # wsprd_decode.h's calls over the decoder, in one process. Three rows decode
 # the in-tree sample, which source archives omit.
 add_executable (test_wsprd_decode test_wsprd_decode.c
@@ -48,10 +56,11 @@ add_test (NAME test_wsprd_decode_type2_grid
 add_test (NAME test_wsprd_decode_unencodable_text COMMAND test_wsprd_decode unencodable_text)
 add_test (NAME test_wsprd_decode_calibration_passes COMMAND test_wsprd_decode calibration_passes)
 add_test (NAME test_wsprd_decode_osd_distance COMMAND test_wsprd_decode osd_distance)
+add_test (NAME test_wsprd_decode_osd_pairs COMMAND test_wsprd_decode osd_pairs)
 add_test (NAME test_wsprd_decode_decoder_api COMMAND test_wsprd_decode decoder_api)
 list (APPEND wsprd_decode_tests test_wsprd_decode_unresolved_type3 test_wsprd_decode_type2_grid
   test_wsprd_decode_unencodable_text test_wsprd_decode_calibration_passes
-  test_wsprd_decode_osd_distance test_wsprd_decode_decoder_api)
+  test_wsprd_decode_osd_distance test_wsprd_decode_osd_pairs test_wsprd_decode_decoder_api)
 set_tests_properties (${wsprd_decode_tests} PROPERTIES LABELS "decoder;wsprd" TIMEOUT 120)
 # The thread rows decode 62 periods and run OSD on 8 threads: 30 s and 1 s on
 # an arm64 Mac, 108 s and 7 s on a Windows labs runner. The OSD
@@ -122,6 +131,15 @@ set_tests_properties (${wsprd_memory_tests} PROPERTIES LABELS "decoder;wsprd"
 if (NOT EXISTS "${wsprd_decode_sample}")
   set_tests_properties (${wsprd_memory_tests} PROPERTIES DISABLED TRUE)
 endif ()
+
+add_executable (test_wspr_fano
+  test_wspr_fano.c
+  ${CMAKE_SOURCE_DIR}/lib/wsprd/fano.c
+  ${CMAKE_SOURCE_DIR}/lib/wsprd/tab.c)
+target_include_directories (test_wspr_fano PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties (test_wspr_fano PROPERTIES AUTOMOC OFF)
+add_test (NAME test_wspr_fano COMMAND test_wspr_fano)
+set_tests_properties (test_wspr_fano PROPERTIES LABELS "decoder;wspr" TIMEOUT 10)
 
 foreach (component noncoherent demodulation)
   add_executable (test_wspr_${component}

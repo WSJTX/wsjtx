@@ -191,6 +191,45 @@
          </property>
          <layout class="QGridLayout" name="gridLayout_4">
           <item row="5" column="0">
+           <widget class="QLabel" name="interface_theme_label">
+            <property name="text">
+             <string>Interface theme:</string>
+            </property>
+            <property name="buddy">
+             <cstring>interface_theme_combo_box</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="5" column="1" colspan="2">
+           <widget class="QComboBox" name="interface_theme_combo_box">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="accessibleName">
+             <string>Interface theme</string>
+            </property>
+            <property name="accessibleDescription">
+             <string>Changes take effect immediately.</string>
+            </property>
+            <property name="sizeAdjustPolicy">
+             <enum>QComboBox::AdjustToContents</enum>
+            </property>
+           </widget>
+          </item>
+          <item row="6" column="0" colspan="3">
+           <widget class="QLabel" name="interface_theme_immediate_label">
+            <property name="text">
+             <string>Changes take effect immediately.</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="7" column="0">
            <widget class="QLabel" name="language_label">
             <property name="text">
              <string>Language (requires restart):</string>
@@ -200,7 +239,7 @@
             </property>
            </widget>
           </item>
-          <item row="5" column="1" colspan="2">
+          <item row="7" column="1" colspan="2">
            <widget class="QComboBox" name="language_combo_box">
             <property name="sizePolicy">
              <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -225,7 +264,7 @@
             </property>
            </widget>
           </item>
-          <item row="6" column="0" colspan="3">
+          <item row="8" column="0" colspan="3">
            <widget class="QLabel" name="language_restart_label">
             <property name="text">
              <string>Changes take effect after restarting WSJT-X.</string>
@@ -438,14 +477,46 @@ text message.</string>
            </widget>
           </item>
           <item row="0" column="2" colspan="2">
-           <widget class="QCheckBox" name="repeat_Tx_check_box">
-            <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Tx until 73 is received when in MSK144 or Q65 mode. &lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-            </property>
-            <property name="text">
-             <string>MSK144/Q65: Tx until 73 is received</string>
-            </property>
-           </widget>
+           <layout class="QHBoxLayout" name="repeat_Tx_layout">
+            <item>
+             <widget class="QCheckBox" name="repeat_Tx_check_box">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Tx until 73 is received when in MSK144 or Q65 mode. &lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>MSK144/Q65: Tx until 73 is received</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="repeat_Tx_limit_spin_box">
+              <property name="enabled">
+               <bool>false</bool>
+              </property>
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Longest time the final message is repeated while waiting for 73. A received 73, Halt Tx or a changed QSO ends it sooner.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="accessibleName">
+               <string>Tx until 73 time limit</string>
+              </property>
+              <property name="prefix">
+               <string>limit </string>
+              </property>
+              <property name="suffix">
+               <string> minutes</string>
+              </property>
+              <property name="minimum">
+               <number>1</number>
+              </property>
+              <property name="maximum">
+               <number>60</number>
+              </property>
+              <property name="value">
+               <number>30</number>
+              </property>
+             </widget>
+            </item>
+           </layout>
           </item>
           <item row="4" column="2" colspan="2">
            <widget class="QCheckBox" name="kHz_without_k_check_box">
@@ -764,9 +835,64 @@ quiet period when decoding is done.</string>
           <item row="3" column="2" colspan="3">
            <widget class="QCheckBox" name="disable_button_coloring_check_box">
             <property name="text">
-             <string>Less button coloring (restart required)</string>
+             <string>Less button coloring</string>
             </property>
            </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="software_updates_group_box">
+         <property name="title">
+          <string>Software Updates</string>
+         </property>
+         <layout class="QHBoxLayout" name="software_updates_layout">
+          <item>
+           <widget class="QCheckBox" name="auto_update_check_box">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Periodically check GitHub for newer WSJT-X releases (at most once every 24 hours). You can also use Check for Updates at any time.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="text">
+             <string>Automatically check for updates</string>
+            </property>
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="update_channel_label">
+            <property name="text">
+             <string>Update channel:</string>
+            </property>
+            <property name="buddy">
+             <cstring>update_channel_combo_box</cstring>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QComboBox" name="update_channel_combo_box">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Choose whether update checks track official Stable releases only, or also include Beta and Release Candidate builds.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="accessibleName">
+             <string>Update channel</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="software_updates_spacer">
+            <property name="orientation">
+             <enum>Qt::Horizontal</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>40</width>
+              <height>20</height>
+             </size>
+            </property>
+           </spacer>
           </item>
          </layout>
         </widget>
@@ -1000,6 +1126,72 @@ or bandwidth is selected).</string>
              </widget>
             </item>
            </layout>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="network_credentials_group_box">
+            <property name="title">
+             <string>Network login</string>
+            </property>
+            <layout class="QFormLayout" name="network_credentials_form_layout">
+             <property name="fieldGrowthPolicy">
+              <enum>QFormLayout::FieldsStayAtSizeHint</enum>
+             </property>
+             <item row="0" column="0">
+              <widget class="QLabel" name="network_username_label">
+               <property name="text"><string>&amp;Username:</string></property>
+               <property name="buddy"><cstring>network_username_line_edit</cstring></property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QLineEdit" name="network_username_line_edit">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+                 <horstretch>0</horstretch><verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="accessibleName"><string>Network username</string></property>
+               <property name="toolTip">
+                <string>Login for the selected radio and network server. Changing either destination clears these fields.</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="network_password_label">
+               <property name="text"><string>&amp;Password:</string></property>
+               <property name="buddy"><cstring>network_password_line_edit</cstring></property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="QLineEdit" name="network_password_line_edit">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+                 <horstretch>0</horstretch><verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="echoMode"><enum>QLineEdit::Password</enum></property>
+               <property name="accessibleName"><string>Network password</string></property>
+               <property name="toolTip">
+                <string>Enter the radio's network password. To reuse it after restarting WSJT-X, select Remember password.</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0" colspan="2">
+              <widget class="QCheckBox" name="remember_network_password_check_box">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+                 <horstretch>0</horstretch><verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="text"><string>Remember password (unencrypted)</string></property>
+               <property name="accessibleName"><string>Remember network password unencrypted</string></property>
+               <property name="toolTip">
+                <string>Store the password unencrypted in the settings file when you accept Settings. Anyone who can read that file can read the password. Clearing this option removes the saved password when you accept Settings.</string>
+               </property>
+               <property name="checked"><bool>false</bool></property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
           </item>
           <item>
            <widget class="QGroupBox" name="CAT_serial_port_parameters_group_box">
@@ -1398,17 +1590,6 @@ Click again to deactivate. Normally no power should be
 output since there is no audio being generated at this time.
 Check that any Tx indication on your radio and/or your
 radio interface behave as expected.</string>
-             </property>
-             <property name="styleSheet">
-              <string notr="true">QPushButton:checked {
-	background-color: red;
-	border-style	: outset;
-	border-width: 1px;
-	border-radius: 5px;
-	border-color: black;
-	min-width: 5em;
-	padding: 3px;
-}</string>
              </property>
              <property name="text">
               <string>Test PTT</string>
@@ -2118,6 +2299,80 @@ transmitting periods.</string>
         </widget>
        </item>
        <item>
+        <widget class="QGroupBox" name="hamlib_audio_rx_group_box">
+         <property name="title">
+          <string>Direct Hamlib network audio</string>
+         </property>
+         <layout class="QFormLayout" name="hamlib_audio_rx_form_layout">
+          <item row="1" column="0" colspan="2">
+           <widget class="QCheckBox" name="hamlib_audio_rx_check_box">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="text"><string>Receive from Hamlib network audio</string></property>
+            <property name="toolTip"><string>Use the connected radio's network audio for receive. Local soundcard settings are preserved.</string></property>
+           </widget>
+          </item>
+          <item row="2" column="0" colspan="2">
+           <widget class="QCheckBox" name="hamlib_audio_tx_check_box">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="text"><string>Transmit through Hamlib network audio</string></property>
+            <property name="toolTip"><string>Send transmit audio to the connected radio. Select the radio's LAN modulation input for the transmit mode. A network failure stops transmission; local soundcard output is never substituted.</string></property>
+           </widget>
+          </item>
+          <item row="0" column="0">
+           <widget class="QLabel" name="hamlib_audio_rx_attenuation_label">
+            <property name="text">
+             <string>Input &amp;attenuation:</string>
+            </property>
+            <property name="buddy">
+             <cstring>hamlib_audio_rx_attenuation_spin_box</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QSpinBox" name="hamlib_audio_rx_attenuation_spin_box">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="toolTip">
+             <string>Manual network input attenuation. Zero dB leaves samples unchanged; increase attenuation to reduce the receive level. With receiver noise and no signals, choose a setting that gives about 20 to 30 dB on the main-window meter. No automatic normalization is applied.</string>
+            </property>
+            <property name="accessibleName">
+             <string>Hamlib network input attenuation</string>
+            </property>
+            <property name="accessibleDescription">
+             <string>Manual attenuation from 0 to 90 dB. Zero leaves samples unchanged; higher values make the input quieter. Choose a setting for about 20 to 30 dB of receiver noise on the main-window meter; this is not automatic normalization.</string>
+            </property>
+            <property name="suffix">
+             <string> dB</string>
+            </property>
+            <property name="minimum">
+             <number>0</number>
+            </property>
+            <property name="maximum">
+             <number>90</number>
+            </property>
+            <property name="value">
+             <number>0</number>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
         <widget class="QGroupBox" name="save_path_group_box">
          <property name="toolTip">
           <string>Save Directory</string>
@@ -2146,13 +2401,6 @@ transmitting periods.</string>
             </property>
             <property name="toolTip">
              <string>Path to which .WAV files are saved.</string>
-            </property>
-            <property name="autoFillBackground">
-             <bool>false</bool>
-            </property>
-            <property name="styleSheet">
-             <string notr="true">background-color: rgb(255, 255, 255);
-color: rgb(0, 0, 0);</string>
             </property>
             <property name="text">
              <string>TextLabel</string>
@@ -2203,10 +2451,6 @@ color: rgb(0, 0, 0);</string>
                 <horstretch>1</horstretch>
                 <verstretch>0</verstretch>
                </sizepolicy>
-              </property>
-              <property name="styleSheet">
-               <string notr="true">background-color: rgb(255, 255, 255);
-color: rgb(0, 0, 0);</string>
               </property>
               <property name="text">
                <string>TextLabel</string>
@@ -3037,7 +3281,7 @@ comments field.</string>
              </spacer>
             </item>
             <item>
-             <widget class="QToolButton" name="frequencies_actions_tool_button">
+             <widget class="QPushButton" name="frequencies_actions_tool_button">
               <property name="toolTip">
                <string>Insert, delete, load, save, merge, or reset working frequencies.</string>
               </property>
@@ -3047,20 +3291,14 @@ comments field.</string>
               <property name="accessibleDescription">
                <string>Insert, delete, load, save, merge, or reset working frequencies.</string>
               </property>
-             <property name="focusPolicy">
-              <enum>Qt::StrongFocus</enum>
-             </property>
-              <property name="styleSheet">
-               <string notr="true">QToolButton:focus {
-  border: 2px solid palette(highlight);
-  padding: 2px;
-}</string>
+              <property name="focusPolicy">
+               <enum>Qt::StrongFocus</enum>
               </property>
               <property name="text">
                <string>Actions...</string>
               </property>
-              <property name="popupMode">
-               <enum>QToolButton::InstantPopup</enum>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
@@ -3135,7 +3373,7 @@ QTableView::item:focus {
              </spacer>
             </item>
             <item>
-             <widget class="QToolButton" name="stations_actions_tool_button">
+             <widget class="QPushButton" name="stations_actions_tool_button">
               <property name="toolTip">
                <string>Insert or delete station information rows.</string>
               </property>
@@ -3145,20 +3383,14 @@ QTableView::item:focus {
               <property name="accessibleDescription">
                <string>Insert or delete station information rows.</string>
               </property>
-             <property name="focusPolicy">
-              <enum>Qt::StrongFocus</enum>
-             </property>
-              <property name="styleSheet">
-               <string notr="true">QToolButton:focus {
-  border: 2px solid palette(highlight);
-  padding: 2px;
-}</string>
+              <property name="focusPolicy">
+               <enum>Qt::StrongFocus</enum>
               </property>
               <property name="text">
                <string>Actions...</string>
               </property>
-              <property name="popupMode">
-               <enum>QToolButton::InstantPopup</enum>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
@@ -3237,21 +3469,37 @@ Right click for insert and delete options.</string>
        <item>
         <widget class="QGroupBox" name="groupBox_12">
          <property name="title">
-          <string>Decode Highlightling</string>
+          <string>Decode Highlighting</string>
          </property>
          <layout class="QGridLayout" name="gridLayout_5">
-          <item row="1" column="0" colspan="2">
+          <item row="0" column="0" colspan="2">
+           <widget class="QLabel" name="decode_highlighting_theme_note">
+            <property name="visible">
+             <bool>false</bool>
+            </property>
+            <property name="text">
+             <string>This theme adapts default highlight colors for red-green color vision. To use different colors, choose another preset or edit individual rules.</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="0" colspan="2">
            <layout class="QHBoxLayout" name="horizontalLayout_20">
             <item>
-             <widget class="QToolButton" name="highlighting_actions_tool_button">
+             <widget class="QPushButton" name="highlighting_actions_tool_button">
               <property name="toolTip">
                <string>Change colors, or restore the selected highlighting rule to its Default 1 colors and enabled state.</string>
+              </property>
+              <property name="focusPolicy">
+               <enum>Qt::StrongFocus</enum>
               </property>
               <property name="text">
                <string>Actions...</string>
               </property>
-              <property name="popupMode">
-               <enum>QToolButton::InstantPopup</enum>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
@@ -3263,6 +3511,9 @@ Right click for insert and delete options.</string>
               <property name="text">
                <string>Move Up</string>
               </property>
+              <property name="autoDefault">
+               <bool>false</bool>
+              </property>
              </widget>
             </item>
             <item>
@@ -3272,6 +3523,9 @@ Right click for insert and delete options.</string>
               </property>
               <property name="text">
                <string>Move Down</string>
+              </property>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
@@ -3290,31 +3544,37 @@ Right click for insert and delete options.</string>
             </item>
            </layout>
           </item>
-          <item row="2" column="0" colspan="2">
+          <item row="3" column="0" colspan="2">
            <layout class="QHBoxLayout" name="highlighting_global_actions_layout">
             <item>
-             <widget class="QToolButton" name="color_presets_tool_button">
+             <widget class="QPushButton" name="color_presets_tool_button">
               <property name="toolTip">
                <string>Apply a predefined color scheme without changing enabled rules or priority.</string>
+              </property>
+              <property name="focusPolicy">
+               <enum>Qt::StrongFocus</enum>
               </property>
               <property name="text">
                <string>Color presets...</string>
               </property>
-              <property name="popupMode">
-               <enum>QToolButton::InstantPopup</enum>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
             <item>
-             <widget class="QToolButton" name="reset_highlighting_tool_button">
+             <widget class="QPushButton" name="reset_highlighting_tool_button">
               <property name="toolTip">
                <string>Restore colors, enabled rules, and priority order to a complete default configuration.</string>
+              </property>
+              <property name="focusPolicy">
+               <enum>Qt::StrongFocus</enum>
               </property>
               <property name="text">
                <string>Reset highlighting...</string>
               </property>
-              <property name="popupMode">
-               <enum>QToolButton::InstantPopup</enum>
+              <property name="autoDefault">
+               <bool>false</bool>
               </property>
              </widget>
             </item>
@@ -3333,7 +3593,7 @@ Right click for insert and delete options.</string>
             </item>
            </layout>
           </item>
-          <item row="0" column="0" colspan="2">
+          <item row="1" column="0" colspan="2">
            <widget class="DecodeHighlightingListView" name="highlighting_list_view">
             <property name="sizePolicy">
              <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
@@ -3373,7 +3633,7 @@ Right click for insert and delete options.</string>
             </property>
            </widget>
           </item>
-          <item row="3" column="0" colspan="2">
+          <item row="4" column="0" colspan="2">
            <layout class="QHBoxLayout" name="worked_before_actions_layout">
             <item>
              <widget class="QPushButton" name="history_sources_push_button">
@@ -3416,7 +3676,7 @@ Right click for insert and delete options.</string>
             </item>
            </layout>
           </item>
-          <item row="4" column="0" colspan="2">
+          <item row="5" column="0" colspan="2">
            <widget class="QLineEdit" name="worked_before_status_line_edit">
             <property name="text">
              <string>Worked-before history has not been scanned.</string>
@@ -3426,7 +3686,7 @@ Right click for insert and delete options.</string>
             </property>
            </widget>
           </item>
-          <item row="5" column="0" colspan="2">
+          <item row="6" column="0" colspan="2">
            <layout class="QGridLayout" name="gridLayout_23">
             <item row="1" column="0">
              <widget class="QCheckBox" name="only_fields_check_box">
@@ -5305,18 +5565,6 @@ Right click for insert and delete options.</string>
            <property name="toolTip">
             <string>Toggle Audio Alerts on/off. Alerts will be played on &quot;DefaultAudioDevice&quot;. DON'T ENABLE AUDIO ALERTS WHEN YOUR RIG IS CONNECTED VIA THIS SOUNDCARD !!!</string>
            </property>
-           <property name="styleSheet">
-            <string notr="true">QPushButton:checked {
-    color: #000000;
-	background-color: #00ff00;
-    border-style: outset;
-	border-width: 1px;
-	border-radius: 5px;
-    border-color: black;
-	min-width: 5em;
-	padding: 3px;
-}</string>
-           </property>
            <property name="text">
             <string>Enable Audio Alerts</string>
            </property>
@@ -5677,6 +5925,9 @@ Right click for insert and delete options.</string>
   <tabstop>rig_combo_box</tabstop>
   <tabstop>CAT_poll_interval_spin_box</tabstop>
   <tabstop>CAT_port_combo_box</tabstop>
+  <tabstop>network_username_line_edit</tabstop>
+  <tabstop>network_password_line_edit</tabstop>
+  <tabstop>remember_network_password_check_box</tabstop>
   <tabstop>CAT_serial_baud_combo_box</tabstop>
   <tabstop>CAT_default_bit_radio_button</tabstop>
   <tabstop>CAT_7_bit_radio_button</tabstop>
@@ -5709,6 +5960,9 @@ Right click for insert and delete options.</string>
   <tabstop>sound_input_channel_combo_box</tabstop>
   <tabstop>sound_output_combo_box</tabstop>
   <tabstop>sound_output_channel_combo_box</tabstop>
+  <tabstop>hamlib_audio_rx_check_box</tabstop>
+  <tabstop>hamlib_audio_tx_check_box</tabstop>
+  <tabstop>hamlib_audio_rx_attenuation_spin_box</tabstop>
   <tabstop>save_path_select_push_button</tabstop>
   <tabstop>checkBoxPwrBandTxMemory</tabstop>
   <tabstop>checkBoxPwrBandTuneMemory</tabstop>

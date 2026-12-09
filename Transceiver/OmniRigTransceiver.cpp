@@ -224,7 +224,6 @@ int OmniRigTransceiver::do_start ()
          .arg (writable_params_, 8, 16, QChar ('0'))
          .arg (rig_number_));
       update_rx_frequency (rig_->GetRxFrequency ());
-      int resolution {0};
       if (OmniRig::PM_UNKNOWN == rig_->Vfo ()
           && (writable_params_ & (OmniRig::PM_VFOA | OmniRig::PM_VFOB))
           == (OmniRig::PM_VFOA | OmniRig::PM_VFOB))
@@ -233,85 +232,10 @@ int OmniRigTransceiver::do_start ()
           // can't query VFO but can set explicitly
           rig_->SetVfo (OmniRig::PM_VFOA);
         }
-      auto f = state ().frequency ();
-
- /*  Deactivate frequency resolution test for now as it does not work with OmniRig 1.20
-      if (f % 10) return resolution; // 1Hz resolution
-      auto test_frequency = f - f % 100 + 55;
-      if (OmniRig::PM_FREQ & writable_params_)
-        {
-          rig_->SetFreq (test_frequency);
-        }
-      else if (reversed_ && (OmniRig::PM_FREQB & writable_params_))
-        {
-          rig_->SetFreqB (test_frequency);
-        }
-      else if (!reversed_ && (OmniRig::PM_FREQA & writable_params_))
-        {
-          rig_->SetFreqA (test_frequency);
-        }
-      else
-        {
-          throw_qstring (tr ("OmniRig: don't know how to set rig frequency"));
-        }
-      switch (rig_->GetRxFrequency () - test_frequency)
-        {
-        case -5: resolution = -1; break;  // 10Hz truncated
-        case 5: resolution = 1; break;    // 10Hz rounded
-        case -15: resolution = -2; break; // 20Hz truncated
-        case -55: resolution = -2; break; // 100Hz truncated
-        case 45: resolution = 2; break;   // 100Hz rounded
-        }
-      if (1 == resolution)  // may be 20Hz rounded
-        {
-          test_frequency = f - f % 100 + 51;
-          if (OmniRig::PM_FREQ & writable_params_)
-            {
-              rig_->SetFreq (test_frequency);
-            }
-          else if (reversed_ && (OmniRig::PM_FREQB & writable_params_))
-            {
-              rig_->SetFreqB (test_frequency);
-            }
-          else if (!reversed_ && (OmniRig::PM_FREQA & writable_params_))
-            {
-              rig_->SetFreqA (test_frequency);
-            }
-          if (9 == rig_->GetRxFrequency () - test_frequency)
-            {
-              resolution = 2;   // 20Hz rounded
-            }
-        }
-*/
-      // For OmniRig v1.19 or later we need a delay between GetRxFrequency () and SetFreq (f),
-      // otherwise rig QRG stays at f+55 Hz. 200 ms should do job for all modern transceivers.
-      // However, with very slow rigs, QRG may still stay at f+55 Hz. Such rigs should use v1.18.
-      // Due to the asynchronous nature of Omnirig commands, a better solution would be to implement
-      // an event handler for OmniRig's OnParamChange event and read the frequency inside that handler.
-
-      if (OmniRig::PM_FREQ & writable_params_)
-        {
-          QTimer::singleShot (200, [=] {
-              rig_->SetFreq (f);
-              });
-        }
-      else if (reversed_ && (OmniRig::PM_FREQB & writable_params_))
-        {
-          QTimer::singleShot (200, [=] {
-              rig_->SetFreqB (f);
-              });
-        }
-      else if (!reversed_ && (OmniRig::PM_FREQA & writable_params_))
-        {
-          QTimer::singleShot (200, [=] {
-              rig_->SetFreqA (f);
-              });
-        }
-      update_rx_frequency (f);
       CAT_TRACE ("started");
 
-      resolution = 1;  // instead set resolutiion manually
-      return resolution;
+      // OmniRig applies frequency changes asynchronously, so assume 10 Hz resolution.
+      return 1;
     }
   catch (...)
     {
@@ -559,7 +483,7 @@ void OmniRigTransceiver::handle_params_change (int rig_number, int params)
       if (params & OmniRig::PM_VFOEQUAL)
         {
           auto f = readable_params_ & OmniRig::PM_FREQA ? rig_->FreqA () : rig_->Freq ();
-          auto m = map_mode (rig_->Mode ());
+          auto m = map_mode (static_cast<OmniRig::RigParamX> (rig_->Mode ()));
           CAT_TRACE (QString {"VFOEQUAL f=%1 m=%2"}.arg (f).arg (m));
           update_rx_frequency (f);
           update_other_frequency (f);
@@ -571,7 +495,7 @@ void OmniRigTransceiver::handle_params_change (int rig_number, int params)
           auto f = state ().tx_frequency ();
           update_other_frequency (state ().frequency ());
           update_rx_frequency (f);
-          observe_mode (map_mode (rig_->Mode ()));
+          observe_mode (map_mode (static_cast<OmniRig::RigParamX> (rig_->Mode ())));
         }
       if (params & OmniRig::PM_SPLITON)
         {
@@ -834,5 +758,5 @@ bool OmniRigTransceiver::mode_readback_expected () const
 void OmniRigTransceiver::refresh_mode_observation ()
 {
   if (rig_ && !rig_->isNull () && mode_readback_expected ())
-    observe_mode (map_mode (rig_->Mode ()));
+    observe_mode (map_mode (static_cast<OmniRig::RigParamX> (rig_->Mode ())));
 }

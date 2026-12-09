@@ -430,16 +430,9 @@ contains
     this%callback => callback
     nFadingModel=1
 
-!    ibwa=max(1,int(1.8*log(baud*mode_q65)) + 5)
-!### This needs work!
-    ibwa=1                          !Q65-60A
-    if(mode_q65.eq.2) ibwa=3        !Q65-60B
-    if(mode_q65.eq.4) ibwa=8        !Q65-60C
-    if(mode_q65.eq.8) ibwa=8        !Q65-60D
-    if(mode_q65.eq.16) ibwa=8       !Q65-60E
-!###
-
-!    ibwb=min(15,ibwa+4)
+    ibwa=1
+    if(mode_q65.eq.2) ibwa=3
+    if(mode_q65.eq.4) ibwa=8
     ibwb=min(15,ibwa+6)
     maxiters=40
     if(iand(effort,3).eq.2) maxiters=60

@@ -57,6 +57,7 @@ class LinuxCcachePolicyTests(unittest.TestCase):
     def test_normal_cache_prefers_current_image_generation(self):
         action = self.read(".github/actions/build-linux-payload/action.yml")
         self.assert_cache_tiers(action, "ccache-linux-${{ inputs.arch }}-"
+                                "${{ inputs.qt_major == '6' && 'qt6-' || '' }}"
                                 "${{ inputs.runtime_base == 'jammy-gcc12' && 'jammy-' || '' }}")
         self.assertIn(
             'export CCACHE_COMPILERCHECK="${{ steps.image.outputs.ccache_compiler_check }}"',
@@ -200,7 +201,7 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         workflow = self.read(".github/workflows/build-selected-artifacts.yml")
         jobs = re.split(r"\n  (?=[A-Za-z0-9_-]+:\n)", workflow.split("\njobs:\n", 1)[1])
         linux = [body for body in jobs if "uses: ./.github/workflows/build-linux.yml" in body]
-        self.assertEqual(len(linux), 3)
+        self.assertEqual(len(linux), 4)
         for body in linux:
             with self.subTest(job=body.split(":", 1)[0]):
                 self.assertIn("      save_ccache: ${{ github.ref == 'refs/heads/develop' }}\n", body)
@@ -208,7 +209,9 @@ class LinuxCcachePolicyTests(unittest.TestCase):
 
     def test_armhf_verifies_and_forwards_cache_identity(self):
         workflow = self.read(".github/workflows/build-linux.yml")
-        self.assert_cache_tiers(workflow, "ccache-linux-armhf-${{ inputs.armhf_distro }}-")
+        self.assert_cache_tiers(workflow, "ccache-linux-armhf-"
+                                "${{ inputs.qt_major == '6' && 'qt6-' || '' }}"
+                                "${{ inputs.armhf_distro }}-")
         self.assertIn(
             "verify-armhf-ci-image.sh cross-builder armhf", workflow
         )
@@ -221,7 +224,7 @@ class LinuxCcachePolicyTests(unittest.TestCase):
             workflow.count(
                 "RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}"
             ),
-            4,
+            5,
         )
         self.assertIn("build-linux-armhf-cross.sh", workflow)
         self.assertIn("validate-linux-armhf-runtime.sh", workflow)
@@ -260,7 +263,7 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         test_job = self.armhf_job("test-armhf")
         self.assertIn("    if: inputs.arch == 'armhf' && !inputs.armhf_build_only\n", test_job)
         for name in (
-            "Test and package on native ARMv7", "Publish armhf test summary",
+            "Validate ARMHF runtime and packages", "Publish armhf test summary",
             "Upload armhf AppImage startup diagnostics", "Upload .deb", "Upload RPM",
             "Upload AppImage", "Upload build artifacts", "Upload test results",
             "Upload release tarballs",
@@ -272,15 +275,13 @@ class LinuxCcachePolicyTests(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertIn("if: ${{ !inputs.armhf_build_only }}", self.armhf_step(name))
 
-    def test_armhf_runtime_runs_natively_on_an_arm_runner_from_the_cross_build_tree(self):
+    def test_armhf_runtime_uses_the_cross_build_tree_and_keeps_native_testing_by_default(self):
         build_job = self.armhf_job("build-armhf")
         test_job = self.armhf_job("test-armhf")
         self.assertIn("    runs-on: ubuntu-24.04\n", build_job)
-        self.assertIn("    runs-on: ubuntu-24.04-arm\n", test_job)
+        self.assertIn("    runs-on: ${{ inputs.armhf_package_smoke_only && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}\n", test_job)
         self.assertIn("    needs: [resolve-image, build-armhf]\n", test_job)
-        self.assertNotIn("setup-qemu-action", test_job)
         self.assertNotIn("validate-linux-armhf-runtime.sh", build_job)
-        self.assertIn("bash .github/scripts/validate-linux-armhf-runtime.sh", self.armhf_step("Test and package on native ARMv7", "test-armhf"))
         pack = self.armhf_step("Pack ARMHF build tree")
         self.assertIn(
             "sudo tar --create --file armhf-build-tree-${{ inputs.armhf_distro }}.tar --exclude='wsjtx-build/*.o' --exclude='wsjtx-build/*.a' wsjtx-build AppDir\n",
@@ -292,14 +293,16 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         self.assertLess(test_job.index("docker/login-action@"), test_job.index("- name: Require native 32-bit ARM execution"))
         self.assertLess(test_job.index("- name: Require native 32-bit ARM execution"), test_job.index("- name: Download ARMHF build tree"))
         preflight = self.armhf_step("Require native 32-bit ARM execution", "test-armhf")
+        self.assertIn("if: ${{ !inputs.armhf_package_smoke_only }}", preflight)
         self.assertIn("grep -Eq '^CPU op-mode\\(s\\):.*32-bit'", preflight)
         self.assertIn("/proc/sys/fs/binfmt_misc/qemu-arm", preflight)
         self.assertIn('docker run --rm --platform linux/arm/v7 "$RUNTIME_IMAGE" getconf LONG_BIT', preflight)
-        runtime_step = self.armhf_step("Test and package on native ARMv7", "test-armhf")
+        runtime_step = self.armhf_step("Validate ARMHF runtime and packages", "test-armhf")
+        self.assertIn("bash .github/scripts/validate-linux-armhf-runtime.sh", runtime_step)
         for fragment in ("docker run --rm --platform linux/arm/v7", '-v "${GITHUB_WORKSPACE}:/work"', "-w /work", "-e ARMHF_RUNTIME_PHASE"):
             self.assertIn(fragment, runtime_step)
         for name in ("Publish armhf test summary", "Upload test results"):
-            self.assertIn("        if: always()\n", self.armhf_step(name, "test-armhf"))
+            self.assertIn("        if: ${{ always() && !inputs.armhf_package_smoke_only }}\n", self.armhf_step(name, "test-armhf"))
         for name, artifact in (
             ("Upload .deb", "wsjtx-${{ inputs.version }}-linux-armhf-${{ inputs.armhf_distro }}-deb"),
             ("Upload RPM", "wsjtx-${{ inputs.version }}-linux-armhf-${{ inputs.armhf_distro }}-rpm"),
@@ -309,16 +312,31 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         self.assertIn("name: armhf-build-tree-${{ inputs.armhf_distro }}\n", self.armhf_step("Upload ARMHF build tree"))
         self.assertIn("name: armhf-build-tree-${{ inputs.armhf_distro }}\n", self.armhf_step("Download ARMHF build tree", "test-armhf"))
         self.assertIn("tar --extract --file armhf-build-tree-${{ inputs.armhf_distro }}.tar", self.armhf_step("Unpack ARMHF build tree", "test-armhf"))
-        self.assertLess(test_job.index("- name: Unpack ARMHF build tree"), test_job.index("- name: Test and package on native ARMv7"))
+        self.assertLess(test_job.index("- name: Unpack ARMHF build tree"), test_job.index("- name: Validate ARMHF runtime and packages"))
         runtime = self.read(".github/scripts/validate-linux-armhf-runtime.sh")
         self.assertIn("ctest --parallel 3 -LE decode-thread-long --output-on-failure", runtime)
         self.assertNotIn("--exclude-regex", runtime)
+
+    def test_armhf_package_smoke_mode_installs_qemu_and_keeps_the_package_gate(self):
+        qemu = self.armhf_step("Set up ARMv7 QEMU", "test-armhf")
+        self.assertIn("if: inputs.armhf_package_smoke_only", qemu)
+        self.assertIn("uses: docker/setup-qemu-action@", qemu)
+        self.assertIn("platforms: linux/arm/v7", qemu)
+        preflight = self.armhf_step("Verify emulated ARMHF packaging mode", "test-armhf")
+        self.assertIn("if: inputs.armhf_package_smoke_only", preflight)
+        self.assertIn('if [ "$BUILD_PACKAGES" != true ]; then', preflight)
+        self.assertIn('getconf LONG_BIT)" = 32', preflight)
+        self.assertIn("The full ARMHF CTest suite is omitted", preflight)
+        runtime = self.armhf_step("Validate ARMHF runtime and packages", "test-armhf")
+        self.assertIn("ARMHF_RUNTIME_PHASE: ${{ inputs.armhf_package_smoke_only && 'package' || (inputs.build_packages && 'all' || 'test') }}", runtime)
+        self.assertIn("ARMHF_EMULATED: ${{ inputs.armhf_package_smoke_only }}", runtime)
+        self.assertIn("-e ARMHF_EMULATED", runtime)
 
     def test_clean_deb_install_gates_uploads_without_ci_libraries(self):
         runtime = self.armhf_job("test-armhf")
         install = self.armhf_step("Install and start the Debian package in a clean target OS", "test-armhf")
         self.assertIn('"arm32v7/debian:${ARMHF_DISTRO}"', install)
-        self.assertIn('bash /validate.sh /packages/wsjtx.deb "$ARMHF_DISTRO" /logs', install)
+        self.assertIn('bash /validate.sh /packages/wsjtx.deb "$ARMHF_DISTRO" armhf /logs', install)
         self.assertIn('mkdir -p deb-install-check', install)
         self.assertIn('${GITHUB_WORKSPACE}/deb-install-check:/logs', install)
         self.assertNotIn('wsjtx-build/deb-install-check', runtime)

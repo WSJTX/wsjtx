@@ -25,7 +25,7 @@ namespace
   void touch (QString const& path)
   {
     QFile file {path};
-    file.open (QIODevice::WriteOnly);
+    QVERIFY2 (file.open (QIODevice::WriteOnly), qPrintable (file.errorString ()));
   }
 
   class ForeignCapture final
@@ -81,7 +81,7 @@ namespace
     void say (QByteArray const& line)
     {
       QFile script {directory.filePath ("script")};
-      script.open (QIODevice::Append);
+      QVERIFY2 (script.open (QIODevice::Append), qPrintable (script.errorString ()));
       script.write (line + '\n');
     }
 
@@ -392,10 +392,12 @@ void TestShmemDecoderBackend::cycleDeliversRecordsCountsAndRetainedAudio ()
   QVERIFY (retained.fromCurrentInput);
 
   harness.data->params.nutc = 1235;
+  harness.data->params.kin = 12 * RX_SAMPLE_RATE;
   QVERIFY (harness.backend->submit (DecoderBackend::Audio::Retained));
   auto const again = harness.backend->activeRequest ();
   QVERIFY (again > request);
   QCOMPARE (harness.backend->lastSubmission ().params.nutc, 1235);
+  QCOMPARE (harness.backend->lastSubmission ().metadata.valid_samples, int32_t {60 * RX_SAMPLE_RATE});
   QVERIFY (DecoderIpc::claim (harness.shared (), claimed));
   QVERIFY (DecoderIpc::finish (harness.shared (), claimed));
   auto const repeated = QByteArray::number (again);

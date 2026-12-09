@@ -6,6 +6,7 @@
 #include <QFrame>
 #include <QHeaderView>
 #include <QLayout>
+#include <QMetaObject>
 #include <QObject>
 #include <QPointer>
 #include <QScrollArea>
@@ -15,7 +16,6 @@
 #include <QTableView>
 #include <QTabBar>
 #include <QTabWidget>
-#include <QTimer>
 #include <QVBoxLayout>
 #include <QVector>
 #include <QWidget>
@@ -76,7 +76,7 @@ namespace
     return nullptr;
   }
 
-  QScrollArea * createScrollArea (QWidget * page, QWidget * content)
+  QScrollArea * createScrollArea (QWidget * page, QLayout * content_layout)
   {
     auto * scroll_area = new QScrollArea {page};
     scroll_area->setObjectName (page->objectName () + "_scroll_area");
@@ -88,6 +88,16 @@ namespace
     scroll_area->setHorizontalScrollBarPolicy (Qt::ScrollBarAsNeeded);
     scroll_area->setVerticalScrollBarPolicy (Qt::ScrollBarAsNeeded);
     scroll_area->setWidgetResizable (true);
+
+    // Keep the controls in the same window so Qt preserves the focus chain.
+    auto * content = new QWidget {scroll_area->viewport ()};
+    content->setObjectName (page->objectName () + "_scroll_content");
+    content->setFocusPolicy (Qt::NoFocus);
+    content->setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Expanding);
+    content->setBackgroundRole (page->backgroundRole ());
+    content->setAutoFillBackground (true);
+    content->setLayout (content_layout);
+    content_layout->setSizeConstraint (QLayout::SetMinAndMaxSize);
     scroll_area->setWidget (content);
     scroll_area->viewport ()->setFocusPolicy (Qt::NoFocus);
     scroll_area->viewport ()->setBackgroundRole (page->backgroundRole ());
@@ -100,28 +110,17 @@ namespace
                         if (focused && (focused == content || content->isAncestorOf (focused)))
                           {
                             QPointer<QWidget> target {focused};
-                            QTimer::singleShot (0, scroll_area, [scroll_area, content, target] {
-                                if (target && (target == content || content->isAncestorOf (target)))
+                            QMetaObject::invokeMethod (scroll_area, [scroll_area, target] {
+                                if (target && target->hasFocus ())
                                   {
                                     auto const margin = qMax (4, scroll_area->fontMetrics ().height () / 2);
                                     scroll_area->ensureWidgetVisible (target, margin, margin);
                                   }
-                              });
+                              }, Qt::QueuedConnection);
                           }
                       });
 
     return scroll_area;
-  }
-
-  QWidget * createContent (QWidget * page)
-  {
-    auto * content = new QWidget;
-    content->setObjectName (page->objectName () + "_scroll_content");
-    content->setFocusPolicy (Qt::NoFocus);
-    content->setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Expanding);
-    content->setBackgroundRole (page->backgroundRole ());
-    content->setAutoFillBackground (true);
-    return content;
   }
 
   QScrollArea * installPageScrollArea (QWidget * page)
@@ -142,11 +141,7 @@ namespace
         return nullptr;
       }
 
-    auto * content = createContent (page);
-    content->setLayout (content_layout);
-    content_layout->setSizeConstraint (QLayout::SetMinAndMaxSize);
-
-    auto * scroll_area = createScrollArea (page, content);
+    auto * scroll_area = createScrollArea (page, content_layout);
 
     auto * page_layout = new QVBoxLayout {page};
     page_layout->setContentsMargins (0, 0, 0, 0);
@@ -279,4 +274,12 @@ QSize SettingsDialogLayout::boundedWindowSize (QSize requested, QSize available,
   available.setWidth (qMax (1, available.width ()));
   available.setHeight (qMax (1, available.height ()));
   return requested.boundedTo (available);
+}
+
+QPoint SettingsDialogLayout::boundedFramePosition (QRect frame, QRect available)
+{
+  return {
+    qBound (available.left (), frame.left (), qMax (available.left (), available.right () - frame.width () + 1)),
+    qBound (available.top (), frame.top (), qMax (available.top (), available.bottom () - frame.height () + 1)),
+  };
 }

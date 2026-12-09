@@ -18,6 +18,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
+#include <QtGlobal>
 
 #include "Network/HeardByMqtt.hpp"
 
@@ -61,7 +62,20 @@ namespace fake_broker
     quint16 port () const {return port_;}
     int connections () const {return connections_;}         // (with TLS: those that got encrypted)
     // Serve TLS with this certificate (call before start_and_wait).
-    void use_tls (QSslCertificate const& c, QSslKey const& k) {cert_ = c; key_ = k; tls_ = true;}
+    void use_tls (QSslCertificate const& c, QSslKey const& k)
+    {
+#ifdef Q_OS_MACOS
+      // Keep Qt's Secure Transport backend from importing the test private key
+      // into the user's login keychain, where rebuilds trigger ACL prompts.
+      if (qEnvironmentVariableIsEmpty ("QT_SSL_USE_TEMPORARY_KEYCHAIN"))
+        {
+          qputenv ("QT_SSL_USE_TEMPORARY_KEYCHAIN", "1");
+        }
+#endif
+      cert_ = c;
+      key_ = k;
+      tls_ = true;
+    }
     int tls_failures () const {return tls_failures_;}      // handshakes that did not finish
     QStringList client_ids () const {QMutexLocker l {&m_}; return ids_;}
     QStringList topics () const {QMutexLocker l {&m_}; return topics_;}

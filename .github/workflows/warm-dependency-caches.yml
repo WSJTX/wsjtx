@@ -55,6 +55,15 @@ on:
       - ".github/scripts/build-*-macos.sh"
       - ".github/scripts/build-*-windows.sh"
       - ".github/scripts/macos-qt-cache-key.sh"
+      - ".github/scripts/build-qt6.sh"
+      - ".github/scripts/qt6-source-modules.tsv"
+      - ".github/scripts/apply-qt6-security-patches.sh"
+      - ".github/scripts/qt6-security-patches.tsv"
+      - ".github/scripts/package-qt6-release-source.py"
+      - ".github/scripts/macos-qt6-cache-key.sh"
+      - ".github/patches/qt6/**"
+      - ".github/scripts/build-qt6-linux-armhf.sh"
+      - ".github/cmake/armhf-toolchain.cmake"
   schedule:
     - cron: "23 10 * * 1"
     - cron: "17 9 1 * *"
@@ -240,7 +249,12 @@ jobs:
                   .github/actions/build-windows-deps/*|.github/scripts/build-boost-windows.sh|.github/scripts/build-hamlib-windows.sh|.github/scripts/install-fftw-windows.sh|.github/patches/hamlib-funcube-windows-hid.patch|.github/patches/hamlib-windows-precise-time.patch|.github/scripts/tests/test_hamlib_funcube_patch.py|.github/scripts/tests/test_hamlib_precise_time.c)
                     windows=true
                     ;;
-                  .github/actions/warm-macos-deps/*|.github/scripts/build-*-macos.sh|.github/scripts/macos-qt-cache-key.sh)
+                  .github/scripts/build-qt6.sh|.github/scripts/qt6-source-modules.tsv|.github/scripts/apply-qt6-security-patches.sh|.github/scripts/qt6-security-patches.tsv|.github/scripts/package-qt6-release-source.py)
+                    windows=true
+                    macos_arm64=true
+                    macos_x86_64=true
+                    ;;
+                  .github/actions/warm-macos-deps/*|.github/scripts/build-*-macos.sh|.github/scripts/macos-qt-cache-key.sh|.github/scripts/macos-qt6-cache-key.sh)
                     macos_arm64=true
                     macos_x86_64=true
                     ;;
@@ -323,6 +337,7 @@ jobs:
       needs.detect.outputs.image_set == 'normal-and-tsan'
     uses: ./.github/workflows/publish-linux-ci-images.yml
     permissions:
+      actions: write
       contents: read
       packages: write
     with:
@@ -339,6 +354,8 @@ jobs:
       needs.detect.outputs.image_set == 'normal-and-tsan'
     uses: ./.github/workflows/publish-linux-ci-images.yml
     permissions:
+      # Reusable workflow permissions are validated even for skipped jobs.
+      actions: write
       contents: read
       packages: write
     with:
@@ -438,6 +455,7 @@ jobs:
       version: ${{ needs.detect.outputs.version }}
       hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
       arch: aarch64
+      qt_major: "6"
       save_ccache: true
       artifact_retention_days: 1
 
@@ -463,6 +481,7 @@ jobs:
       version: ${{ needs.detect.outputs.version }}
       hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
       arch: armhf
+      qt_major: "6"
       armhf_distro: ${{ matrix.distro }}
       armhf_build_only: true
       allow_stale_image: false
@@ -499,7 +518,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.windows == 'true'
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Disable core.autocrlf before checkout
         shell: pwsh
@@ -507,21 +526,26 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      # Boost is source-built by build-windows-deps so the Windows 7 API floor
-      # and Boost.Atomic patch stay pinned; do not install MSYS2 Boost here.
+      # Match the Windows build's MSYS2 package set for the Qt SDK cache.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
           cache: true
           install: >-
-            git make tar curl zstd patch
+            git make tar curl xz zstd patch
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-gcc-fortran
             mingw-w64-ucrt-x86_64-libgomp
+            mingw-w64-ucrt-x86_64-ccache
             mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-portaudio
             mingw-w64-ucrt-x86_64-pkg-config
+            mingw-w64-ucrt-x86_64-nsis
+            mingw-w64-ucrt-x86_64-ruby
             autoconf automake libtool
 
       - uses: ./.github/actions/build-windows-deps
@@ -549,14 +573,15 @@ jobs:
     needs: detect
     if: needs.detect.outputs.macos_arm64 == 'true'
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/warm-macos-deps
         with:
           arch: arm64
           runner: macos-15
-          deployment_target: "11.0"
+          deployment_target: "14.4"
+          qt_major: "6"
           hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
 
   warm-macos-x86_64-deps:
@@ -573,7 +598,8 @@ jobs:
         with:
           arch: x86_64
           runner: macos-15-intel
-          deployment_target: "10.13"
+          deployment_target: "14.4"
+          qt_major: "6"
           hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
 
   warm-macos-arm64-ccache:
@@ -588,7 +614,8 @@ jobs:
       hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
       arch: arm64
       runner: macos-15
-      deployment_target: "11.0"
+      deployment_target: "14.4"
+      qt_major: "6"
       save_ccache: true
       artifact_retention_days: 1
 
@@ -604,7 +631,8 @@ jobs:
       hamlib_branch: ${{ needs.detect.outputs.hamlib_branch }}
       arch: x86_64
       runner: macos-15-intel
-      deployment_target: "10.13"
+      deployment_target: "14.4"
+      qt_major: "6"
       save_ccache: true
       artifact_retention_days: 1
 

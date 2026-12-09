@@ -14,7 +14,8 @@ DevSetup::DevSetup(QWidget *parent) :	QDialog(parent)
   buttonGroup->addButton(ui.w3szBut);
   buttonGroup->addButton(ui.otherBut);
 
-  connect(buttonGroup, SIGNAL(buttonClicked(int)), this, SLOT(onButtonClicked(int)));
+  connect(buttonGroup, QOverload<QAbstractButton *>::of(&QButtonGroup::buttonClicked),
+          this, &DevSetup::onButtonClicked);
 }
 
 DevSetup::~DevSetup()

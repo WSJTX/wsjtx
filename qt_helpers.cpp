@@ -1,6 +1,7 @@
 #include "qt_helpers.hpp"
 
 #include <QString>
+#include <QStringView>
 #include <QFont>
 #include <QWidget>
 #include <QStyle>
@@ -28,13 +29,14 @@ bool serial_port_name_less (QString const& lhs, QString const& rhs)
   };
   auto const lhs_start = suffix_start (lhs);
   auto const rhs_start = suffix_start (rhs);
-  auto const prefix_order = lhs.leftRef (lhs_start).compare (rhs.leftRef (rhs_start));
+  auto const prefix_order = QStringView {lhs}.left (lhs_start).compare (QStringView {rhs}.left (rhs_start));
   if (prefix_order) return prefix_order < 0;
   if (lhs_start == lhs.size () || rhs_start == rhs.size ()) return lhs < rhs;
 
-  auto significant_digits = [] (QString const& name, int pos) {
+  auto significant_digits = [] (QString const& name, decltype (lhs_start) position) {
+    auto pos = position;
     while (pos < name.size () && name.at (pos) == QLatin1Char {'0'}) ++pos;
-    return name.midRef (pos);
+    return QStringView {name}.mid (pos);
   };
   auto const lhs_number = significant_digits (lhs, lhs_start);
   auto const rhs_number = significant_digits (rhs, rhs_start);
@@ -55,6 +57,7 @@ QString font_as_stylesheet (QFont const& font)
     case QFont::DemiBold: font_weight = "demibold"; break;
     case QFont::Bold: font_weight = "bold"; break;
     case QFont::Black: font_weight = "black"; break;
+    default: break;
     }
   return QString {
       " font-family: %1;\n"
@@ -67,31 +70,15 @@ QString font_as_stylesheet (QFont const& font)
      .arg (font_weight);
 }
 
-QString application_style_sheet (QString const& base_style_sheet,
-                                 QString const& dark_style_sheet,
-                                 bool dark_style,
-                                 QFont const& font)
-{
-  auto style_sheet = dark_style ? dark_style_sheet : base_style_sheet;
-  if (!style_sheet.isEmpty ())
-    {
-      style_sheet += '\n';
-    }
-  return style_sheet + "* {" + font_as_stylesheet (font) + '}';
-}
-
-QString main_window_style_sheet (QString const& base_style_sheet,
-                                QString const& dark_style_sheet,
-                                bool dark, QFont const& font)
+QString main_window_style_sheet ([[maybe_unused]] bool uses_fusion_style, QFont const& font)
 {
   QFont prominentFont {font};
   if (font.pointSizeF () > 0.) prominentFont.setPointSizeF (font.pointSizeF () * 1.6);
   else if (font.pixelSize () > 0) prominentFont.setPixelSize (qRound (font.pixelSize () * 1.6));
-  auto styleSheet = application_style_sheet (
-    base_style_sheet, dark_style_sheet, dark, font)
+  auto styleSheet = "* {" + font_as_stylesheet (font) + '}'
     + "\nQLabel#labDialFreq, QLabel#labUTC {" + font_as_stylesheet (prominentFont) + '}';
-#ifdef Q_OS_MAC
-  if (!dark)
+#ifdef Q_OS_MACOS
+  if (!uses_fusion_style)
     {
       styleSheet += "\nQPushButton[wsjtxCompact=\"true\"] {"
         "border: 1px solid palette(mid); border-radius: 4px; padding: 3px 6px; "
@@ -104,8 +91,15 @@ QString main_window_style_sheet (QString const& base_style_sheet,
   return styleSheet;
 }
 
+void set_widget_font_style (QWidget * widget, QFont const& font)
+{
+  auto const sheet = font_as_stylesheet (font);
+  if (widget->styleSheet () != sheet) widget->setStyleSheet (sheet);
+}
+
 void update_dynamic_property (QWidget * widget, char const * property, QVariant const& value)
 {
+  if (widget->property (property) == value) return;
   widget->setProperty (property, value);
   widget->style ()->unpolish (widget);
   widget->style ()->polish (widget);
@@ -209,7 +203,7 @@ QDir resolve_installed_data_directory (QString const& application_directory,
 QDir installed_data_directory ()
 {
 #if CMAKE_BUILD
-#if defined (Q_OS_MAC)
+#if defined (Q_OS_MACOS)
   auto const relative_application_root = QStringLiteral ("../../..");
 #else
   auto const relative_application_root = QStringLiteral ("..");

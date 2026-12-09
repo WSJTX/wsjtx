@@ -1,4 +1,4 @@
-qt5_add_resources (test_macos_l10n_RCC "${CMAKE_BINARY_DIR}/wsjtx.qrc")
+wsjt_qt_add_resources (test_macos_l10n_RCC "${CMAKE_BINARY_DIR}/wsjtx.qrc")
 add_executable (test_macos_l10n MACOSX_BUNDLE
   test_l10n_bundle.cpp
   ${CMAKE_SOURCE_DIR}/L10nLoader.cpp
@@ -6,7 +6,7 @@ add_executable (test_macos_l10n MACOSX_BUNDLE
   ${test_macos_l10n_RCC})
 add_dependencies (test_macos_l10n translations)
 target_include_directories (test_macos_l10n PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_macos_l10n Boost::log_setup Qt5::Widgets Qt5::Network)
+target_link_libraries (test_macos_l10n Boost::log_setup ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Network)
 set_target_properties (test_macos_l10n PROPERTIES
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/Darwin/Info.plist.in"
   MACOSX_BUNDLE_GUI_IDENTIFIER "org.wsjtx.tests.localization")

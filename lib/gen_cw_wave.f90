@@ -5,11 +5,9 @@ subroutine gen_cw_wave(message,ifreq,wave)
   parameter (NMAX=98304)                 !2.048*48000
   character*(*) message
   integer icw(250)                       !Encoded CW message bits
-  real*4 z(NMAX)
   real*8 dt,twopi,phi,dphi,fsample,tdit,t
   real*4 wave(NMAX)                      !Generated waveform
-  real x(NMAX)
-  real y(NMAX)
+  real, allocatable :: scratch(:,:)
 
   wave=0.
   call morse(message,icw,ncw)
@@ -20,7 +18,7 @@ subroutine gen_cw_wave(message,ifreq,wave)
      if(i1.eq.0 .and. icw(i).eq.1) i1=i
      if(icw(i).eq.1) i2=i+1
   enddo
-  if(i1.lt.1 .or. i2.gt.200) go to 999
+  if(i1.lt.1 .or. i2.gt.200) return
   ncw=i2-i1+1
   icw(1:ncw)=icw(i1:i2)
 
@@ -34,26 +32,27 @@ subroutine gen_cw_wave(message,ifreq,wave)
   phi=0.
   k=0                                !Start audio at t=0
   t=0.
-  x=0.
-  do i=1,NMAX
-     t=t+dt
-     j=t/tdit + 1
-     phi=phi + dphi
-     if(phi.gt.twopi) phi=phi-twopi
-     xphi=phi
-     k=k+1
-     x(k)=icw(j)
-     z(k)=sin(xphi)
-  enddo
+  allocate(scratch(NMAX,3))
+  associate (x => scratch(:,1), y => scratch(:,2), z => scratch(:,3))
+    x=0.
+    do i=1,NMAX
+       t=t+dt
+       j=t/tdit + 1
+       phi=phi + dphi
+       if(phi.gt.twopi) phi=phi-twopi
+       xphi=phi
+       k=k+1
+       x(k)=icw(j)
+       z(k)=sin(xphi)
+    enddo
 
-  nadd=0.002/dt
-  y=0.
-  call smo(x,NMAX,y,nadd)
-  call smo(y,NMAX,x,nadd)
-  call smo(x,NMAX,y,nadd)
-  y(NMAX-3*NADD:NMAX)=0.
-  fac=0.99999/maxval(abs(y))
-  wave=fac*y*z
-  
-999 return
+    nadd=0.002/dt
+    y=0.
+    call smo(x,NMAX,y,nadd)
+    call smo(y,NMAX,x,nadd)
+    call smo(x,NMAX,y,nadd)
+    y(NMAX-3*NADD:NMAX)=0.
+    fac=0.99999/maxval(abs(y))
+    wave=fac*y*z
+  end associate
 end subroutine gen_cw_wave

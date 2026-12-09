@@ -86,6 +86,13 @@ uploads now use a secure protocol to protect your login credentials.
 callsign operating portable from a different state, instead of the
 DXCC entity of the callsign's home area.
 
+- *Interface themes and decode color presets:* *Settings | General |
+Display* adds an *Interface theme* selector (*Follow system*, *Light*,
+*Dark*, *Dark (red-green friendly)*, and *Night (Red)*) replacing *View
+| Use Dark Style*, and *Settings | Colors* adds accessibility and
+shack-environment *Color presets...* that preserve enabled rules and
+priority order.
+
 - *Settings* dialogs are more accessible, and keyboard navigation and
 focus handling are improved. Dialogs are laid out responsively rather
 than clipping controls on constrained window sizes or large

@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <functional>
+#include <optional>
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -51,7 +52,16 @@ private:
     QString holder;
   };
 
-  void apply_requested_state (MODE receive_mode = UNK) noexcept;
+  struct KeyTx
+  {
+    Frequency frequency;
+    RigFrequency::Request request;
+    MODE mode;
+    bool apply_frequency;
+    bool restore_partial_split;
+  };
+
+  void apply_requested_state (bool fresh = false) noexcept;
   void emit_status ();
   void expire_holds ();
   QString holder_summary () const;
@@ -64,6 +74,7 @@ private:
   QHash<QString, Hold> holds_;
   TransceiverState requested_;
   TransceiverState last_effective_;
+  std::optional<KeyTx> key_tx_;
   unsigned sequence_number_ {0};
   quint32 hold_rx_ {0};
   quint32 release_rx_ {0};

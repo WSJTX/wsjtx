@@ -22,9 +22,6 @@
   <property name="toolTip">
    <string/>
   </property>
-  <property name="styleSheet">
-   <string notr="true"/>
-  </property>
   <widget class="QWidget" name="centralWidget">
    <layout class="QVBoxLayout" name="verticalLayout_6" stretch="0,0,0">
     <item>
@@ -69,70 +66,6 @@
             <width>16777215</width>
             <height>20</height>
            </size>
-          </property>
-          <property name="palette">
-           <palette>
-            <active>
-             <colorrole role="Base">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>252</red>
-                <green>252</green>
-                <blue>252</blue>
-               </color>
-              </brush>
-             </colorrole>
-             <colorrole role="Window">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>170</red>
-                <green>170</green>
-                <blue>170</blue>
-               </color>
-              </brush>
-             </colorrole>
-            </active>
-            <inactive>
-             <colorrole role="Base">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>252</red>
-                <green>252</green>
-                <blue>252</blue>
-               </color>
-              </brush>
-             </colorrole>
-             <colorrole role="Window">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>170</red>
-                <green>170</green>
-                <blue>170</blue>
-               </color>
-              </brush>
-             </colorrole>
-            </inactive>
-            <disabled>
-             <colorrole role="Base">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>170</red>
-                <green>170</green>
-                <blue>170</blue>
-               </color>
-              </brush>
-             </colorrole>
-             <colorrole role="Window">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>170</red>
-                <green>170</green>
-                <blue>170</blue>
-               </color>
-              </brush>
-             </colorrole>
-            </disabled>
-           </palette>
           </property>
           <property name="accessibleName">
            <string>Band Activity decoded messages headings</string>
@@ -224,70 +157,6 @@
             <width>16777215</width>
             <height>20</height>
            </size>
-          </property>
-          <property name="palette">
-           <palette>
-            <active>
-             <colorrole role="Base">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>252</red>
-                <green>252</green>
-                <blue>252</blue>
-               </color>
-              </brush>
-             </colorrole>
-             <colorrole role="Window">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>170</red>
-                <green>170</green>
-                <blue>170</blue>
-               </color>
-              </brush>
-             </colorrole>
-            </active>
-            <inactive>
-             <colorrole role="Base">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>252</red>
-                <green>252</green>
-                <blue>252</blue>
-               </color>
-              </brush>
-             </colorrole>
-             <colorrole role="Window">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>170</red>
-                <green>170</green>
-                <blue>170</blue>
-               </color>
-              </brush>
-             </colorrole>
-            </inactive>
-            <disabled>
-             <colorrole role="Base">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>170</red>
-                <green>170</green>
-                <blue>170</blue>
-               </color>
-              </brush>
-             </colorrole>
-             <colorrole role="Window">
-              <brush brushstyle="SolidPattern">
-               <color alpha="255">
-                <red>170</red>
-                <green>170</green>
-                <blue>170</blue>
-               </color>
-              </brush>
-             </colorrole>
-            </disabled>
-           </palette>
           </property>
           <property name="accessibleName">
            <string>Rx Frequency decoded messages headings</string>
@@ -940,17 +809,6 @@
            <property name="toolTip">
             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Toggle monitoring On/Off. &lt;br&gt;Yellow when saving .wav files.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
            </property>
-           <property name="styleSheet">
-            <string notr="true">QPushButton:checked {
-    color: #000000;
-	background-color: #00ff00;
-    border-style: outset;
-	border-width: 1px;
-	border-radius: 5px;
-    border-color: black;
-	padding: 3px;
-}</string>
-           </property>
            <property name="text">
             <string>&amp;Monitor</string>
            </property>
@@ -1039,17 +897,6 @@
            <property name="accessibleDescription">
             <string>Decode most recent Rx period at QSO Frequency</string>
            </property>
-           <property name="styleSheet">
-            <string notr="true">QPushButton:checked {
-	color: rgb(0, 0, 0);
-	background-color: cyan;
-	border-style: outset;
-	border-width: 1px;
-	border-radius: 5px;
-	border-color: black;
-	padding: 3px;
-}</string>
-           </property>
            <property name="text">
             <string>&amp;Decode</string>
            </property>
@@ -1074,17 +921,6 @@
            </property>
            <property name="accessibleDescription">
             <string>Toggle Auto-Tx On/Off</string>
-           </property>
-           <property name="styleSheet">
-            <string notr="true">QPushButton:checked {
-	color: white;
-	background-color: red;
-	border-style: outset;
-	border-width: 1px;
-	border-radius: 5px;
-	border-color: black;
-	padding: 3px;
-}</string>
            </property>
            <property name="text">
             <string>E&amp;nable Tx</string>
@@ -1126,17 +962,6 @@
            </property>
            <property name="accessibleDescription">
             <string>Toggle a pure Tx tone On/Off</string>
-           </property>
-           <property name="styleSheet">
-            <string notr="true">QPushButton:checked {
-	color: white;
-	background-color: red;
-	border-style: outset;
-	border-width: 1px;
-	border-radius: 5px;
-	border-color: black;
-	padding: 3px;
-}</string>
            </property>
            <property name="text">
             <string>&amp;Tune</string>
@@ -2319,9 +2144,6 @@ When not checked you can view the calibration results.</string>
                         <property name="toolTip">
                          <string>Send this message in next Tx interval</string>
                         </property>
-                        <property name="styleSheet">
-                         <string notr="true">margin-left: 10%; margin-right: 0%</string>
-                        </property>
                         <property name="text">
                          <string/>
                         </property>
@@ -2366,9 +2188,6 @@ When not checked you can view the calibration results.</string>
 Double-click to toggle between RRR and RR73 messages in Tx4 when supported by the current mode
 RR73 messages should only be used when you are reasonably confident that no message repetitions will be required</string>
                         </property>
-                        <property name="styleSheet">
-                         <string notr="true">margin-left: 10%; margin-right: 0%</string>
-                        </property>
                         <property name="text">
                          <string/>
                         </property>
@@ -2385,9 +2204,6 @@ RR73 messages should only be used when you are reasonably confident that no mess
                         <property name="accessibleDescription">
                          <string>Send this message in next Tx interval
 Double click to toggle the use of the Tx1 message to start a QSO with a station (not allowed for type 1 compound call holders)</string>
-                        </property>
-                        <property name="styleSheet">
-                         <string notr="true">margin-left: 10%; margin-right: 0%</string>
                         </property>
                         <property name="text">
                          <string/>
@@ -2466,9 +2282,6 @@ Double click to toggle the use of the Tx1 message to start a QSO with a station 
                        <widget class="QRadioButton" name="txrb2">
                         <property name="toolTip">
                          <string>Send this message in next Tx interval</string>
-                        </property>
-                        <property name="styleSheet">
-                         <string notr="true">margin-left: 10%; margin-right: 0%</string>
                         </property>
                         <property name="text">
                          <string/>
@@ -2577,9 +2390,6 @@ Double click to toggle the use of the Tx1 message to start a QSO with a station 
                         <property name="toolTip">
                          <string>Send this message in next Tx interval</string>
                         </property>
-                        <property name="styleSheet">
-                         <string notr="true">margin-left: 10%; margin-right: 0%</string>
-                        </property>
                         <property name="text">
                          <string/>
                         </property>
@@ -2612,9 +2422,6 @@ list. The list can be maintained in Settings (F2).</string>
                         <property name="accessibleDescription">
                          <string>Send this message in next Tx interval
 Double-click to reset to the standard 73 message</string>
-                        </property>
-                        <property name="styleSheet">
-                         <string notr="true">margin-left: 10%; margin-right: 0%</string>
                         </property>
                         <property name="text">
                          <string/>
@@ -3096,16 +2903,6 @@ Double-click to reset to the standard 73 message</string>
                            </property>
                            <property name="toolTip">
                             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Toggle band hopping On/Off. Band hopping occurs every other full minute. Changes to the checkboxes take effect immediately.&lt;br/&gt;Right-click to switch to the next selected band hopping frequency, or to test the default audio device, when band hopping is disabled.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-                           </property>
-                           <property name="styleSheet">
-                            <string notr="true">QPushButton:checked {
-	background-color: red;
-	border-style: outset;
-	border-width: 1px;
-	border-radius: 5px;
-	border-color: black;
-	padding: 3px;
-}</string>
                            </property>
                            <property name="text">
                             <string>  Band Hopping  </string>
@@ -4100,9 +3897,6 @@ Double-click to reset to the standard 73 message</string>
                    <property name="toolTip">
                     <string>Run: macros for calling CQ and working the stations that answer (F1-F8, Shift+F1-F8).</string>
                    </property>
-                   <property name="styleSheet">
-                    <string notr="true">QPushButton {padding: 2px 10px} QPushButton:checked {background-color: #0050c0; color: white; font-weight: bold; border: 1px solid #003080; border-radius: 3px}</string>
-                   </property>
                    <property name="text">
                     <string>Run</string>
                    </property>
@@ -4131,9 +3925,6 @@ Double-click to reset to the standard 73 message</string>
                    <property name="toolTip">
                     <string>Search and Pounce: macros for answering a station that is calling CQ.</string>
                    </property>
-                   <property name="styleSheet">
-                    <string notr="true">QPushButton {padding: 2px 10px} QPushButton:checked {background-color: #0050c0; color: white; font-weight: bold; border: 1px solid #003080; border-radius: 3px}</string>
-                   </property>
                    <property name="text">
                     <string>S&amp;&amp;P</string>
                    </property>
@@ -4161,9 +3952,6 @@ Double-click to reset to the standard 73 message</string>
                    </property>
                    <property name="toolTip">
                     <string>Chat: macros for an ordinary conversation. Optionally puts your call in front of a message that does not contain it.</string>
-                   </property>
-                   <property name="styleSheet">
-                    <string notr="true">QPushButton {padding: 2px 10px} QPushButton:checked {background-color: #0050c0; color: white; font-weight: bold; border: 1px solid #003080; border-radius: 3px}</string>
                    </property>
                    <property name="text">
                     <string>Chat</string>
@@ -4561,12 +4349,6 @@ Double-click to reset to the standard 73 message</string>
                          <property name="toolTip">
                           <string>Percentage of minute sequences devoted to transmitting.</string>
                          </property>
-                         <property name="styleSheet">
-                          <string notr="true">QSpinBox:enabled[notx=&quot;true&quot;] {
-	color: rgb(0, 0, 0);
-	background-color: rgb(255, 255, 0);
-}</string>
-                         </property>
                          <property name="alignment">
                           <set>Qt::AlignCenter</set>
                          </property>
@@ -4635,12 +4417,6 @@ Double-click to reset to the standard 73 message</string>
                              <property name="toolTip">
                               <string>Upload decoded messages to WSPRnet.org.</string>
                              </property>
-                             <property name="styleSheet">
-                              <string notr="true">QCheckBox:unchecked {
-	color: rgb(0, 0, 0);
-	background-color: rgb(255, 255, 0);
-}</string>
-                             </property>
                              <property name="text">
                               <string>Upload spots</string>
                              </property>
@@ -4677,17 +4453,6 @@ Double-click to reset to the standard 73 message</string>
                             <widget class="QPushButton" name="pbTxNext">
                              <property name="toolTip">
                               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Transmit during the next sequence.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-                             </property>
-                             <property name="styleSheet">
-                              <string notr="true">QPushButton:checked {
-	color: rgb(0, 0, 0);
-	background-color: red;
-	border-style: outset;
-	border-width: 1px;
-	border-radius: 5px;
-	border-color: black;
-	padding: 3px;
-}</string>
                              </property>
                              <property name="text">
                               <string>Tx Next</string>
@@ -4962,15 +4727,6 @@ Double-click to reset to the standard 73 message</string>
            <property name="toolTip">
             <string>USB dial frequency</string>
            </property>
-           <property name="styleSheet">
-            <string notr="true">QLabel {
-   color : yellow;
-   background-color : black;
-}
-QLabel[oob=&quot;true&quot;] {
-  background-color: red;
-}</string>
-           </property>
            <property name="text">
             <string>14.078 000</string>
            </property>
@@ -5174,12 +4930,6 @@ QLabel[oob=&quot;true&quot;] {
              <verstretch>0</verstretch>
             </sizepolicy>
            </property>
-           <property name="styleSheet">
-            <string notr="true">QLabel {
-  background-color : black;
-  color : yellow;
-}</string>
-           </property>
            <property name="frameShape">
             <enum>QFrame::StyledPanel</enum>
            </property>
@@ -5329,32 +5079,6 @@ QLabel[oob=&quot;true&quot;] {
              <property name="accessibleDescription">
               <string>Orange or red indicates that rig control needs recovery. Click to retry rig control and restore the requested frequency. S implies split mode.</string>
              </property>
-             <property name="styleSheet">
-              <string notr="true">QPushButton {
- font-family: helvetica;
- font-size: 9pt;
- font-weight: bold;
- background-color: white;
- color: black;
- border-style: solid;
- border-width:1px;
- border-radius:10px;
- border-color: gray;
- max-width:20px;
- max-height:20px;
- min-width:20px;
- min-height:20px;
-}
-QPushButton[state=&quot;error&quot;] {
- background-color: red;
-}
-QPushButton[state=&quot;warning&quot;] {
- background-color: orange;
-}
-QPushButton[state=&quot;ok&quot;] {
- background-color: #00ff00;
-}</string>
-             </property>
              <property name="text">
               <string>?</string>
              </property>
@@ -5421,13 +5145,13 @@ QPushButton[state=&quot;ok&quot;] {
     <addaction name="actionColors"/>
     <addaction name="actionActiveStations"/>
     <addaction name="actionHeard_by"/>
+    <addaction name="actionLiveCQView"/>
     <addaction name="actionSWL_Mode"/>
     <addaction name="actionQSYMessage_Creator"/>
     <addaction name="actionQSY_Monitor"/>
     <addaction name="actionEnable_QSY_Popups"/>
     <addaction name="actionBand_Buttons"/>
     <addaction name="actionVHF_UHF_Buttons"/>
-    <addaction name="actionUse_Dark_Style"/>
    </widget>
    <widget class="QMenu" name="menuFilters">
     <property name="title">
@@ -5595,6 +5319,7 @@ QPushButton[state=&quot;ok&quot;] {
     <addaction name="actionCopyright_Notice"/>
     <addaction name="actionTrademark_Policy"/>
     <addaction name="separator"/>
+    <addaction name="actionCheck_for_Updates"/>
     <addaction name="actionAbout"/>
    </widget>
    <widget class="QMenu" name="menuMode">
@@ -5636,6 +5361,8 @@ QPushButton[state=&quot;ok&quot;] {
     <addaction name="separator"/>
     <addaction name="actionFrequency_calibration"/>
     <addaction name="actionSolve_FreqCal"/>
+    <addaction name="separator"/>
+    <addaction name="actionSun_noise_predictor"/>
    </widget>
    <addaction name="menuFile"/>
    <addaction name="menuConfig"/>
@@ -5662,6 +5389,14 @@ QPushButton[state=&quot;ok&quot;] {
    </property>
    <property name="menuRole">
     <enum>QAction::AboutRole</enum>
+   </property>
+  </action>
+  <action name="actionCheck_for_Updates">
+   <property name="text">
+    <string>Check for Updates...</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::ApplicationSpecificRole</enum>
    </property>
   </action>
   <action name="actionWide_Waterfall">
@@ -5973,6 +5708,14 @@ QPushButton[state=&quot;ok&quot;] {
     <string>FreqCal</string>
    </property>
   </action>
+  <action name="actionSun_noise_predictor">
+   <property name="text">
+    <string>Sun and Moon noise predictor ...</string>
+   </property>
+   <property name="toolTip">
+    <string>Predict the cold-sky-to-Sun and cold-sky-to-Moon noise steps in dB, above 1 GHz, from your receiver, dish and the day's solar flux</string>
+   </property>
+  </action>
   <action name="actionMeasure_reference_spectrum">
    <property name="text">
     <string>Measure reference spectrum</string>
@@ -6207,14 +5950,6 @@ QPushButton[state=&quot;ok&quot;] {
    </property>
    <property name="text">
     <string>Band Buttons</string>
-   </property>
-  </action>
-  <action name="actionUse_Dark_Style">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>Use Dark Style</string>
    </property>
   </action>
   <action name="actionReduce_false_decodes">
@@ -6455,11 +6190,25 @@ QPushButton[state=&quot;ok&quot;] {
    </property>
   </action>
   <action name="actionHeard_by">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
    <property name="text">
     <string>Heard by</string>
    </property>
    <property name="toolTip">
-    <string>Stations that report your signal on PSK Reporter</string>
+    <string>Spots of your signal on the band in use (LiveCQ and PSK Reporter)</string>
+   </property>
+  </action>
+  <action name="actionLiveCQView">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>LiveCQView</string>
+   </property>
+   <property name="toolTip">
+    <string>LiveCQ's spots on the band in use</string>
    </property>
   </action>
   <action name="actionQSY_Monitor">

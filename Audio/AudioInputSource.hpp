@@ -8,9 +8,8 @@
 #include <QString>
 
 #include "Audio/AudioDevice.hpp"
+#include "Audio/AudioDeviceInfo.hpp"
 #include "Audio/AudioStreamDescriptor.hpp"
-
-class QAudioDeviceInfo;
 
 class AudioInputSource
   : public QObject
@@ -32,7 +31,7 @@ public:
     return stream_descriptor_;
   }
 
-  Q_SLOT virtual void start (QAudioDeviceInfo const&, int framesPerBuffer,
+  Q_SLOT virtual void start (AudioDeviceInfo const&, int framesPerBuffer,
                              AudioDevice * sink, unsigned downSampleFactor,
                              AudioDevice::Channel = AudioDevice::Mono) = 0;
   Q_SLOT virtual void suspend () = 0;
@@ -41,6 +40,7 @@ public:
   Q_SLOT virtual void reset (bool reportDroppedFrames) = 0;
 
   Q_SIGNAL void error (QString message) const;
+  Q_SIGNAL void deviceUnavailable () const;
   Q_SIGNAL void status (QString message) const;
   Q_SIGNAL void streamDescriptorChanged (AudioStreamDescriptor descriptor) const;
 

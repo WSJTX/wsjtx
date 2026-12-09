@@ -43,6 +43,13 @@ in this guide; additional details for others are included below.
 
 image::view-menu.png[align="left",alt="View Menu"]
 
+.Color highlighting scheme
+
+*Color highlighting scheme* opens a small reference window showing all
+decode-highlighting rules in their current priority order and active
+theme colors, with disabled rules dimmed. Configure rules and presets on
+the <<COLORS,*File | Settings | Colors*>> tab.
+
 [[ACTIVE_STATIONS]]
 .Active Stations
 
@@ -91,41 +98,135 @@ image::active_stations_QMAP.png[align="center",width=411]
 [[HEARD_BY]]
 .Heard by
 
-*Heard by* lists the stations that have reported receiving your signal
-on https://pskreporter.info/[PSK Reporter]. Open it from the *View*
-menu; it listens to PSK Reporter's live feed only while the window is
-open, and asks nothing of the service otherwise. Only reports of your
-own callsign (*My Call* in *Settings | General*) are requested. Reports
-reach the feed a few minutes after the signal was heard, so the list
-starts empty and fills as they arrive. It is kept while _WSJT-X_ runs,
-also when you close and reopen the window, and starts again if you
-change your callsign.
+*Heard by* lists spots from https://pskreporter.info/[PSK Reporter] and
+https://w3sz.com/livecq.html[LiveCQ]. Open it from the *View* menu; the
+menu item is checked while the window is open, and unchecks when you
+close the window with its X. PSK Reporter and LiveCQ are asked for spots
+only while the window is shown (a minimized window still counts as shown).
 
-There is one row for each receiver, band and mode, showing the time of
-the latest report (*UTC*, and its age in *Ago*), the receiver's call and
-Maidenhead locator, the *Band* and *MHz* the receiver reports (some
-receivers use a different dial setting from yours), the *Mode*, the
-best *dB* reported, the distance in *km* and true *Brg* (great-circle
-bearing) from your grid, and the number of *Spots*. The line under the
-list says how many stations have heard you and what the feed is doing;
-the line above it shows the mode and band that _WSJT-X_ is using. The
+*Source* chooses LiveCQ, PSK Reporter or both; a spot that both report
+is listed once, with LiveCQ's dB, mode and MHz and the later of
+the two times. The spots are those of your own call (*My Call* in
+*Settings | General*; if it is not a valid callsign nothing is asked), and the list shows only the band that _WSJT-X_ is
+using (the list is empty while _WSJT-X_ is on a frequency outside every band; the band is the one
+_WSJT-X_ reports, so with a transverter or a satellite it can be the IF band). When you change band the list starts again with the spots of the new band; spots of other bands are not kept. By default *Source* is both
+services.
+
+LiveCQ is asked once a minute for the newest spots of your call in the
+last hour, on the band in use, and only while _WSJT-X_ is at
+50 MHz or higher. At most 200 spots come in each reply. LiveCQ receives
+your callsign, the program version and revision, the operating system
+with its version, processor type and kernel version, and sees your IP
+address. PSK Reporter is asked for reports of your own call only. Its
+reports reach its feed a few minutes after the signal was heard, so with
+PSK Reporter alone the list starts empty and fills as they arrive. It is
+kept while _WSJT-X_ runs on the same band, also when you close and reopen the window, and
+starts again if you change your callsign or band. *Clear*, at the left of the line under the
+list, empties the list for a fresh start: spots dated no later than the newest one that
+each service had listed (a service that listed none takes the other's time) are then ignored
+until you change band or callsign or restart _WSJT-X_, so LiveCQ's last hour does not bring
+them back. Reports that are dated up to that time and reach LiveCQ or PSK Reporter's feed
+late are lost too. The window keeps its size and position between runs.
+
+Every spot has a row of its own, newest first, up to the newest 200. A row shows the time of
+the spot (*UTC*, and its age in *Ago*), the receiver's call (*Heard by*) and
+locator (*Rx grid*), the *Band* and *MHz* the receiver reports (some
+receivers use a different dial setting from yours; a spot whose frequency is in another band than the one in use is not kept), the *Mode*, the *dB*,
+the distance in *km* and true *Brg* (great-circle bearing) from your grid
+to the receiver, and the
+service that reported it (*Source*; LiveCQ when both did). With *Source* set to one service
+only the spots that service reported are listed, with its own *dB*,
+*Mode* and *MHz*. Up to 720 spots are kept for each receiver,
+band and mode (Q65-60B and Q65 are one mode), and spots older than six hours are dropped. The line
+under the list says how many spots are shown and what the PSK Reporter
+feed is doing, and a line below it what LiveCQ last delivered or why it is not asked; the line
+above the list shows the mode and band that _WSJT-X_ is using (for example, Q65 on 2m). The
 window can be narrowed until only the first columns show.
 
-The feed is encrypted (TLS, port 1884) by default and the server's
-certificate is checked; if an encrypted connection cannot be made,
-_WSJT-X_ does *not* fall back to a plain one. Unticking *Encrypted
-(TLS)* uses the unencrypted port 1883 instead.
+PSK Reporter's feed is encrypted (TLS, port 1884) by default and the
+server's certificate is checked; if an encrypted connection cannot be
+made, _WSJT-X_ does *not* fall back to a plain one. Unchecking
+*Encrypted (TLS)* uses the unencrypted port 1883 instead.
 
 Occasionally PSK Reporter's feed stops delivering while the connection
 stays up. After five minutes without a report of your own, _WSJT-X_
-looks at the broker's own status and says in red if the feed is silent,
-and then tries a new connection, which may reach the other of the two
-servers behind the public name. If the banner says the feed is
-delivering, nobody has reported you recently.
+looks at the broker's own status and says in red if PSK Reporter's feed
+is silent (LiveCQ spots can still be added to the list meanwhile), and then tries a
+new connection after a random wait of 5 to 60 seconds (dropped if the feed delivers
+again meanwhile, or the connection is lost), which may reach the other of the two
+servers behind the public name. If the banner says PSK Reporter's feed is
+delivering, no spots of your call have come from it lately.
 
-Reports are delivered by https://www.mqtt.pskreporter.info/[mqtt.pskreporter.info],
-run by Tom Fanning M0LTE, from the data of PSK Reporter by Philip
-Gladstone.
+PSK Reporter's reports are delivered by
+https://www.mqtt.pskreporter.info/[mqtt.pskreporter.info], run by Tom
+Fanning M0LTE, from the data of PSK Reporter by Philip Gladstone.
+LiveCQ spots are those posted to https://w3sz.com/livecq.html[LiveCQ]
+by the stations that report there.
+
+[[LIVECQ_VIEW]]
+.LiveCQView
+
+*LiveCQView* lists the spots of https://w3sz.com/livecq.html[LiveCQ] on
+the band that _WSJT-X_ is using, and nothing else: PSK Reporter is not
+used. Open it from the *View* menu; the menu item is checked while the
+window is open. LiveCQ is asked once a minute for the newest spots of the
+last hour (spots older than an hour are dropped), for the band in use only, and only while the window is shown
+and _WSJT-X_ is at 50 MHz or higher. When you change band the list starts
+again with the spots of the new band. LiveCQ receives the band, your
+callsign (with *Only my call*), the program version and revision, the
+operating system with its version, processor type and kernel version, and
+sees your IP address.
+
+*Only my call* (checked by default) lists the spots of your own call
+(*My Call* in *Settings | General*). Unchecked, the spots of all stations
+are listed, with the sender's *Call* and *Grid*, and *Only wanted* appears:
+it hides calls already
+worked on the band according to your log and history files, counting only
+the days chosen with *On days*, on the row below, if that box is checked; *On days* and
+the days are the same as in *Active Stations* (Q65 view), and a change in either
+window shows in the other. The
+columns are *UTC*, *Ago*, *SkedFreq* and *RxFreq* (LiveCQ's sked
+frequency and audio offset as it gives them), *Call* and *Grid* (not with
+*Only my call*), *Mode*, *dB* (rounded) and *dT* (as LiveCQ gives it), *Spotter* and
+*Rx Grid*. *Hide my call*, which is there with *Only my call* unchecked, leaves
+out the spots of your own call; while it is unchecked those rows are shown in
+italics and paler than the others. *Most Recent* lists the newest spot of each
+transmitting station, whoever heard it; unchecked, every spot the other choices
+allow is listed again. Changing *Only my call*, *Only wanted* or *Hide my call*
+keeps the spots already held and filters them; for *Only my call*, LiveCQ's
+reply to the new question adds the rest. LiveCQ gives at most 200
+spots in each reply and the window lists the newest 200; a minimized
+window still counts as shown. LiveCQ is not asked while _WSJT-X_ is on a
+frequency outside every band, or on a band it does not serve (4 m, for
+example). When *Heard by* and LiveCQView ask LiveCQ the same question within
+10 seconds of each other (LiveCQView with *Only my call* checked), it is asked
+once and both windows use the reply. *Clear*, at the left of the line under the
+list, empties the list for a fresh start, as in *Heard by*: spots dated no
+later than the newest one held (of any station) are then ignored until you
+change band, change callsign with *Only my call* checked, or restart
+_WSJT-X_. Reports that reach LiveCQ late for spots dated up to that time are
+lost too.
+
+A spot is not a reason to call. It says that another station heard the
+sender, not that you can, and calling a station you have not copied
+(blind calling) is bad practice. A spot is useful as an alert: set the dial
+and *Rx* so that you receive on the spot's frequency, enter the call as
+*DX Call* and listen for it with AP decoding enabled.
+
+With *Only my call* unchecked, left-clicking a row does most of these
+steps for you, as a single click on a station in the _QMAP_ view of *Active
+Stations* does. The call becomes the *DX Call* and the grid the *DX Grid*, the
+sked frequency of the row is requested, the mode (Q65 or JT65), the submode
+and, for Q65, the period are set to those of the row, *Tx even/1st* is set to
+the period opposite to the one the station used, and the first Tx message (Tx1)
+is selected. The report already set is used. *Enable Tx* is not turned on, and
+is turned off if it was on, so that you can listen first. A click does nothing
+for a row in another mode, for a Q65 submode the period does not have (A to D
+at 30 s, A to E at 60 s), for your own call, and while a special operating
+activity (*Settings | Advanced*) is selected. While transmitting, for a JT65B
+or JT65C row unless *Enable VHF and submode features* is checked (*Settings |
+General*), and, when it would change the mode, while the mode cannot be
+changed, it shows a message in the status bar instead.
 
 .SWL Mode
 
@@ -200,14 +301,6 @@ Frequencies*>> tab.
 
 image::bandbutton1.png[align="center",alt="bandbutton1"]
 
-.Dark Style
-
-Select *Dark Style* to switch to a dark-background theme for all
-windows.  To make it effective you will probably want to redefine your
-color settings.
-
-image::dark.png[align="center"]
-
 [[FILTERS_MENU]]
 === Filters Menu
 
@@ -278,6 +371,53 @@ image::diagnostic.png[align="center",alt="Diagnostic mode"]
 
 === Tools Menu
 image::tools-menu.png[align="left",alt="Tools Menu"]
+
+[[SUN_NOISE]]
+*Sun and Moon noise predictor ...* is for EME stations with a dish, at 1 GHz and
+above. It predicts how many dB the noise rises when the dish is pointed
+at the Sun, and at the Moon, instead of at cold sky, so you can compare
+it with what you measure and see whether your receive system is
+performing as it should. The answers update as you type. The predictor
+is an ordinary window, like Astronomical Data: you can leave it open and
+carry on using WSJT-X and its other windows.
+
+The window has three tabs. *Predict* holds what you change from day to
+day: the frequency, the dish diameter and efficiency, the loss ahead of
+the preamp, the preamp noise figure, and the antenna temperature on cold
+sky (spillover, ground and sky, without the receiver). The two answers
+are shown here in large type, with the flux used and the Moon's distance
+below them, and a red line for anything that makes them less reliable.
+*Settings* holds what you set once and rarely touch. *Details* shows the
+full working.
+
+The quiet-Sun flux at your frequency comes from the four quiet-Sun fluxes
+published by the Learmonth Solar Observatory (1415, 2695, 4995 and
+15400 MHz), interpolated between the nearest two on log-log axes, the
+same way Learmonth does. Nothing is fetched until you ask: *Fetch from
+Learmonth* on the Predict tab reads the current values from the Bureau
+of Meteorology's Space Weather Services page and fills in the four boxes
+on the Settings tab. You can also type the values in. Below 1415 MHz and
+above 15400 MHz the flux is extrapolated, and a warning says so.
+
+When the dish beam is not much wider than the Sun, the Sun no longer
+behaves as a point source and its noise is reduced. For a dish of a few
+metres this starts to matter from about 5 GHz upward. It is allowed for
+by default (*Apply beam fill to the Sun*). The beam width is estimated
+from the wavelength and the dish diameter, and the Sun's radio disk size
+is estimated too; you can type a diameter for the Sun to override that.
+
+The Moon's noise is its brightness temperature (240 K to start with, the
+same on every band) times the share of the beam it fills, so it depends
+on how large the Moon looks. By default the Moon's distance is taken from
+your station and the present time, the same way as in the Astronomical
+Data window, and kept up to date; untick *Moon distance now* on the
+Settings tab to type a distance instead (about 356500 km at perigee and
+406700 km at apogee). The Moon is larger, and so gives more noise, when
+it is closer.
+
+The prediction assumes a single-polarisation receiver. It does not allow
+for atmospheric loss, nor for the small change in the Sun's flux and
+apparent size as the Earth-Sun distance varies through the year.
 
 [[HELP_MENU]]
 === Help Menu

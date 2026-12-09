@@ -1,4 +1,5 @@
 #include "TxDriveSlider.hpp"
+#include "Theme.hpp"
 
 #include <QPaintEvent>
 #include <QPainter>
@@ -55,10 +56,18 @@ QSize TxDriveSlider::minimumSizeHint () const
   return size;
 }
 
+void TxDriveSlider::setUsesFusionStyling (bool fusion)
+{
+  setProperty ("wsjtxDarkStyle", fusion);
+}
+
 void TxDriveSlider::paintEvent (QPaintEvent * event)
 {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+  auto const fusion = property ("wsjtxDarkStyle").toBool ();
+#endif
 #ifdef Q_OS_WIN
-  if (!property ("wsjtxDarkStyle").toBool ())
+  if (!fusion)
     {
       QSlider::paintEvent (event);
       return;
@@ -101,15 +110,18 @@ void TxDriveSlider::paintEvent (QPaintEvent * event)
 
   QPainter painter {this};
 
-  auto const neutral_mid = scaleColor (palette ());
+  auto const highContrast = Theme::systemContrast ();
+  auto const neutral_mid = highContrast
+    ? Theme::systemColors (QPalette::Window, QPalette::WindowText).foreground
+    : Theme::nightRendering () ? palette ().color (QPalette::WindowText) : scaleColor (palette ());
   auto groove_color = neutral_mid;
-  groove_color.setAlpha (120);
+  if (!highContrast) groove_color.setAlpha (120);
   painter.setRenderHint (QPainter::Antialiasing, true);
   painter.setPen (QPen {groove_color, 3, Qt::SolidLine, Qt::RoundCap});
   painter.drawLine (groove_x, groove_top, groove_x, groove_bottom);
 
   auto tick_color = neutral_mid;
-  tick_color.setAlpha (190);
+  if (!highContrast) tick_color.setAlpha (190);
   painter.setRenderHint (QPainter::Antialiasing, false);
   painter.setPen (QPen {tick_color, 1});
 
@@ -134,7 +146,7 @@ void TxDriveSlider::paintEvent (QPaintEvent * event)
     QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
   painter.setClipRect (handle_rect, Qt::IntersectClip);
 #else
-  if (property ("wsjtxDarkStyle").toBool ())
+  if (fusion)
     {
       auto const handle_rect = style ()->subControlRect (
         QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);

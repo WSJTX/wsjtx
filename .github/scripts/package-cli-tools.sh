@@ -4,7 +4,9 @@
 #
 #   package-cli-tools.sh --platform macos|linux|windows --version V --arch A \
 #       --groups FILE --source DIR --out DIR \
-#       [--dll-dir DIR --system-dir DIR] [--linuxdeploy COMMAND] [--distro bookworm|trixie]
+#       [--dll-dir DIR --system-dir DIR [--windows-api-floor 0x0A00]] \
+#       [--linuxdeploy COMMAND] [--distro bookworm|trixie] \
+#       [--qt-metadata-dir DIR]
 #
 # wsjtx-V-<target>-<tarball>.tar.gz holds one directory of the same name: the
 # tarball's programs, every library they load beyond the operating system's,
@@ -32,11 +34,13 @@
 #          after DLL fixup and --system-dir the Windows system directory. Each
 #          tarball gets its .exe files and the transitive closure of the DLLs
 #          they import from --dll-dir; an import found in neither directory,
-#          other than the Universal C Runtime's API sets, fails the run.
+#          other than an api-ms-win-* API set, fails the run.
 set -euo pipefail
 
 PLATFORM=""; VERSION=""; ARCH=""; GROUPS_FILE=""; SOURCE=""; OUT=""; DLL_DIR=""; SYSTEM_DIR=""; LINUXDEPLOY=""
 DISTRO=""
+QT_METADATA_DIR=""
+WINDOWS_API_FLOOR="0x0A00"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --platform) PLATFORM="$2"; shift 2 ;;
@@ -48,10 +52,16 @@ while [ "$#" -gt 0 ]; do
     --out) OUT="$2"; shift 2 ;;
     --dll-dir) DLL_DIR="$2"; shift 2 ;;
     --system-dir) SYSTEM_DIR="$2"; shift 2 ;;
+    --windows-api-floor) WINDOWS_API_FLOOR="$2"; shift 2 ;;
     --linuxdeploy) LINUXDEPLOY="$2"; shift 2 ;;
+    --qt-metadata-dir) QT_METADATA_DIR="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+case "$WINDOWS_API_FLOOR" in
+  0x0A00) ;;
+  *) echo "unsupported --windows-api-floor: $WINDOWS_API_FLOOR" >&2; exit 2 ;;
+esac
 if [ -n "$DISTRO" ]; then
   case "$PLATFORM:$ARCH:$DISTRO" in
     linux:armhf:bookworm|linux:armhf:trixie) ;;
@@ -92,6 +102,10 @@ esac
 [ -f "$NOTICES_TABLE" ] || fail "third-party library table not found: $NOTICES_TABLE"
 [ -f "$LICENSE_PAGE" ] || fail "license page not found: $LICENSE_PAGE"
 [ "$PLATFORM" != linux ] || [ -f "$EXCLUDELIST" ] || fail "linuxdeploy excludelist not found: $EXCLUDELIST"
+if [ -n "$QT_METADATA_DIR" ]; then
+  [ -s "$QT_METADATA_DIR/NOTICE.txt" ] && [ -s "$QT_METADATA_DIR/qt6-built-modules.tsv" ] ||
+    fail "Qt 6 release metadata incomplete: $QT_METADATA_DIR"
+fi
 
 # Plain indexed arrays and lookup files keep this runnable on bash 3.2.
 GROUP_NAMES=(); GROUP_PROGRAMS=()
@@ -245,9 +259,10 @@ windows_closure() {
       case "$lower" in
         libboost_*|boost_*) fail "${bin##*/} imports a Boost shared library: ${dep}" ;;
       esac
-      # The Universal C Runtime's API sets are names the Windows 10 loader
-      # maps; no file by that name need exist in the system directory.
-      case "$lower" in api-ms-win-crt-*) continue ;; esac
+      # api-ms-win-* API sets are names the Windows 10 loader maps; no file
+      # by that name need exist in the system directory. ext-ms-win-* sets
+      # can be absent from some editions, so they still need a file.
+      case "$lower" in api-ms-win-*) continue ;; esac
       src=$(awk -F '\t' -v k="$lower" '$1 == k { print $2; exit }' "$have")
       if [ -z "$src" ]; then
         grep -qxF "$lower" "$system" || unresolved+=("${dep}(${bin##*/})")
@@ -376,16 +391,42 @@ bundled_libraries() {
 }
 
 write_notices() {
-  local file name pattern component license url matched unknown=()
+  local file name lookup_name pattern component license url matched qt_id qt_version unknown=()
+  QT6_BUNDLED=0
   : > "${WORK}/notices.tsv"
   shopt -s nocasematch   # Windows DLL names vary in case
   while IFS= read -r file; do
     name="${file##*/}"
+    lookup_name="$name"
+    if [ "$PLATFORM" = macos ] && [ "$name" = QtCore ]; then
+      qt_id=$(otool -D "$file" | awk 'NR == 2 { print; exit }')
+      qt_version=$(otool -L "$file" | awk -v id="$qt_id" '
+        $1 == id {
+          for (i = 1; i < NF; i++) {
+            if ($i == "version") {
+              value = $(i + 1)
+              sub(/[),].*$/, "", value)
+              if ($(i - 1) == "current") { print value; exit }
+              fallback = value
+            }
+          }
+          print fallback
+          exit
+        }')
+      case "$qt_version" in
+        5.*) ;;
+        6.*) lookup_name=Qt6Core.framework ;;
+        *) fail "Cannot identify the QtCore framework major version: $file" ;;
+      esac
+    fi
+    case "$lookup_name" in
+      Qt6*.framework|Qt6*.dll|libQt6*.so*) QT6_BUNDLED=1 ;;
+    esac
     matched=""
     while IFS=$'\t' read -r pattern component license url; do
       case "$pattern" in ''|'#'*) continue ;; esac
       # shellcheck disable=SC2254 # table entries are glob patterns
-      case "$name" in
+      case "$lookup_name" in
         $pattern) printf '%s\t%s\t%s\t%s\n' "$component" "$license" "$url" "$name" >> "${WORK}/notices.tsv"; matched=1; break ;;
       esac
     done < "$NOTICES_TABLE"
@@ -418,6 +459,10 @@ write_notices() {
     if [ -d "${DEST}/share/doc" ]; then
       echo
       echo "share/doc/ holds the copyright files of the Debian packages that bundled libraries come from; a library built outside a Debian package has none there."
+    fi
+    if [ -n "$QT_METADATA_DIR" ] && [ "$QT6_BUNDLED" = 1 ]; then
+      echo
+      echo "qt6/NOTICE.txt identifies the matching Qt source archive and license texts."
     fi
   } > "${DEST}/THIRD-PARTY.txt"
 }
@@ -538,6 +583,9 @@ for index in "${!GROUP_NAMES[@]}"; do
   [ "$group" != codec ] || cp "$ALLCALL7" "${DEST}/ALLCALL7.TXT"
   write_notices
   write_readme "$group" "$programs"
+  if [ -n "$QT_METADATA_DIR" ] && [ "$QT6_BUNDLED" = 1 ]; then
+    cp -R "$QT_METADATA_DIR" "${DEST}/qt6"
+  fi
   COPYFILE_DISABLE=1 tar -czf "${WORK}/tarballs/${NAME}.tar.gz" -C "$WORK" "$NAME"
   packaged+=("${NAME}.tar.gz")
 done

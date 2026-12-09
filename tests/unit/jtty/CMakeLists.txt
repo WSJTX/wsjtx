@@ -12,19 +12,19 @@ set_tests_properties (test_jtty_genjtty_text PROPERTIES
 )
 
 add_executable (test_jtty_transmit_text test_jtty_transmit_text.cpp)
-target_link_libraries (test_jtty_transmit_text PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_transmit_text PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_transmit_text)
 wsjt_add_qt_test (test_jtty_transmit_text test_jtty_transmit_text)
 set_tests_properties (test_jtty_transmit_text PROPERTIES TIMEOUT 60)
 
 add_executable (test_jtty_transmit_encoder test_jtty_transmit_encoder.cpp)
-target_link_libraries (test_jtty_transmit_encoder PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_transmit_encoder PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_transmit_encoder)
 wsjt_add_qt_test (test_jtty_transmit_encoder test_jtty_transmit_encoder)
 set_tests_properties (test_jtty_transmit_encoder PROPERTIES TIMEOUT 120)
 
 add_executable (test_jtty_transmit_host test_jtty_transmit_host.cpp)
-target_link_libraries (test_jtty_transmit_host PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_transmit_host PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_transmit_host)
 wsjt_add_qt_test (test_jtty_transmit_host test_jtty_transmit_host)
 set_tests_properties (test_jtty_transmit_host PROPERTIES TIMEOUT 120)
@@ -94,7 +94,7 @@ add_executable (test_jtty_structured_decode
   jtty_cpp_n1mm_smoke.cpp)
 target_include_directories (test_jtty_structured_decode PRIVATE ${CMAKE_BINARY_DIR})
 wsjt_link_common_fortran (test_jtty_structured_decode)
-target_link_libraries (test_jtty_structured_decode PRIVATE Qt5::Core)
+target_link_libraries (test_jtty_structured_decode PRIVATE ${WSJT_QT_PACKAGE}::Core)
 add_test (NAME test_jtty_structured_decode COMMAND test_jtty_structured_decode)
 set_tests_properties (test_jtty_structured_decode PROPERTIES
   PASS_REGULAR_EXPRESSION "test_jtty_structured_decode: all checks passed"
@@ -207,7 +207,7 @@ add_executable (test_jtty_txstream
   ${CMAKE_SOURCE_DIR}/Audio/TxAudioQueue.cpp
   ${CMAKE_SOURCE_DIR}/Modulator/JttyTxStream.cpp
   ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp)
-target_link_libraries (test_jtty_txstream wsjt_qt Boost::log_setup Qt5::Test Qt5::Multimedia)
+target_link_libraries (test_jtty_txstream wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 wsjt_add_qt_test (test_jtty_txstream test_jtty_txstream)
 if (WSJT_ENABLE_TSAN)
   set_tests_properties (test_jtty_txstream PROPERTIES
@@ -216,12 +216,12 @@ if (WSJT_ENABLE_TSAN)
 endif ()
 
 add_executable (test_jtty_messages test_jtty_messages.cpp)
-target_link_libraries (test_jtty_messages PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_messages PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_messages)
 wsjt_add_qt_test (test_jtty_messages test_jtty_messages)
 
 add_executable (test_jtty_filler test_jtty_filler.cpp)
-target_link_libraries (test_jtty_filler PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_filler PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_filler)
 wsjt_add_qt_test (test_jtty_filler test_jtty_filler)
 set_tests_properties (test_jtty_filler PROPERTIES TIMEOUT 60)
@@ -238,14 +238,14 @@ set_tests_properties (test_jtty_continuous_decode PROPERTIES
 add_executable (test_jtty_spectrum
   test_jtty_spectrum.cpp
   ${CMAKE_SOURCE_DIR}/widgets/JttySpectrum.cpp)
-target_link_libraries (test_jtty_spectrum PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_spectrum PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_spectrum)
 wsjt_add_qt_test (test_jtty_spectrum test_jtty_spectrum)
 
 add_executable (test_jtty_waterfall
   test_jtty_waterfall.cpp
   ${CMAKE_SOURCE_DIR}/widgets/plotter.cpp)
-target_link_libraries (test_jtty_waterfall PRIVATE wsjt_qt Qt5::Test)
+target_link_libraries (test_jtty_waterfall PRIVATE wsjt_qt ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_waterfall)
 wsjt_add_qt_test (test_jtty_waterfall test_jtty_waterfall)
 set_tests_properties (test_jtty_waterfall PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -253,15 +253,15 @@ set_tests_properties (test_jtty_waterfall PROPERTIES ENVIRONMENT "QT_QPA_PLATFOR
 add_executable (test_jtty_recording
   test_jtty_recording.cpp
   ${CMAKE_SOURCE_DIR}/JttyRecording.cpp)
-target_link_libraries (test_jtty_recording wsjt_qt wsjt_qtmm Qt5::Test Qt5::Multimedia)
+target_link_libraries (test_jtty_recording wsjt_qt wsjt_qtmm ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 wsjt_add_qt_test (test_jtty_recording test_jtty_recording)
 
 add_executable (test_jtty_receive_history test_jtty_receive_history.cpp)
-target_link_libraries (test_jtty_receive_history Qt5::Test)
+target_link_libraries (test_jtty_receive_history ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_jtty_receive_history test_jtty_receive_history)
 
 add_executable (test_jtty_receive_line test_jtty_receive_line.cpp)
-target_link_libraries (test_jtty_receive_line Qt5::Test Qt5::Gui)
+target_link_libraries (test_jtty_receive_line ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Gui)
 wsjt_add_qt_test (test_jtty_receive_line test_jtty_receive_line)
 set_tests_properties (test_jtty_receive_line PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -269,34 +269,34 @@ add_executable (test_jtty_receive_results
   test_jtty_receive_results.cpp
   ${CMAKE_SOURCE_DIR}/JttyReceiveResultController.cpp
   ${CMAKE_SOURCE_DIR}/Radio.cpp)
-target_link_libraries (test_jtty_receive_results Qt5::Test Qt5::Gui)
+target_link_libraries (test_jtty_receive_results ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Gui)
 wsjt_add_qt_test (test_jtty_receive_results test_jtty_receive_results)
 set_tests_properties (test_jtty_receive_results PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable (test_jtty_tx_lifecycle test_jtty_tx_lifecycle.cpp)
-target_link_libraries (test_jtty_tx_lifecycle Qt5::Test)
+target_link_libraries (test_jtty_tx_lifecycle ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_jtty_tx_lifecycle test_jtty_tx_lifecycle)
 
 add_executable (test_jtty_transmit_queue test_jtty_transmit_queue.cpp)
-target_link_libraries (test_jtty_transmit_queue Qt5::Test)
+target_link_libraries (test_jtty_transmit_queue ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_jtty_transmit_queue test_jtty_transmit_queue)
 
 add_executable (test_jtty_live_entry test_jtty_live_entry.cpp)
-target_link_libraries (test_jtty_live_entry PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_live_entry PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_live_entry)
 wsjt_add_qt_test (test_jtty_live_entry test_jtty_live_entry)
 
 add_executable (test_jtty_key_router
   test_jtty_key_router.cpp
   ${CMAKE_SOURCE_DIR}/widgets/JttyKeyRouter.cpp)
-target_link_libraries (test_jtty_key_router PRIVATE Qt5::Test Qt5::Widgets)
+target_link_libraries (test_jtty_key_router PRIVATE ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_jtty_key_router test_jtty_key_router)
 set_tests_properties (test_jtty_key_router PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable (test_jtty_macro_sets
   test_jtty_macro_sets.cpp
   ${CMAKE_SOURCE_DIR}/widgets/JttyMacroSets.cpp)
-target_link_libraries (test_jtty_macro_sets PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_macro_sets PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_macro_sets)
 wsjt_add_qt_test (test_jtty_macro_sets test_jtty_macro_sets)
 
@@ -304,16 +304,20 @@ add_executable (test_jtty_style_buttons
   test_jtty_style_buttons.cpp
   ${CMAKE_SOURCE_DIR}/widgets/JttyMacroSets.cpp)
 target_compile_definitions (test_jtty_style_buttons PRIVATE WSJTX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-target_link_libraries (test_jtty_style_buttons PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_style_buttons PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_style_buttons)
 wsjt_add_qt_test (test_jtty_style_buttons test_jtty_style_buttons)
 add_executable (test_jtty_waterfall_calls test_jtty_waterfall_calls.cpp)
-target_link_libraries (test_jtty_waterfall_calls PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_waterfall_calls PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_waterfall_calls)
 wsjt_add_qt_test (test_jtty_waterfall_calls test_jtty_waterfall_calls)
 
+add_executable (test_waterfall_calls_ft8 test_waterfall_calls_ft8.cpp)
+target_link_libraries (test_waterfall_calls_ft8 wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test)
+add_test (NAME test_waterfall_calls_ft8 COMMAND test_waterfall_calls_ft8)
+
 add_executable (test_jtty_n1mm test_jtty_n1mm.cpp)
-target_link_libraries (test_jtty_n1mm PRIVATE Qt5::Test)
+target_link_libraries (test_jtty_n1mm PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_jtty_n1mm)
 wsjt_add_qt_test (test_jtty_n1mm test_jtty_n1mm)
 
@@ -321,7 +325,7 @@ add_executable (test_mmttyif
   test_mmttyif.cpp
   ${CMAKE_SOURCE_DIR}/widgets/MMTTYIF.cpp
 )
-target_link_libraries (test_mmttyif Qt5::Test Qt5::Network)
+target_link_libraries (test_mmttyif ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_mmttyif test_mmttyif)
 # Connection setup may retry for several seconds on slow Windows runners.
 set_tests_properties (test_mmttyif PROPERTIES TIMEOUT 30)
@@ -350,7 +354,7 @@ add_executable (test_jtty_replay_ownership
   test_jtty_replay_ownership.cpp
   ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp)
 target_link_libraries (test_jtty_replay_ownership
-  Qt5::Core Qt5::Test)
+  ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_jtty_replay_ownership test_jtty_replay_ownership)
 set_tests_properties (test_jtty_replay_ownership PROPERTIES
   TIMEOUT 30 LABELS "receive-handoff;jtty-replay")
@@ -364,7 +368,7 @@ endif ()
 # built, is the reference for the in-tree sample.
 add_executable (test_wsjt_codec_jtty test_wsjt_codec_jtty.cpp)
 target_include_directories (test_wsjt_codec_jtty PRIVATE ${CMAKE_BINARY_DIR} ${FFTW3_INCLUDE_DIRS})
-target_link_libraries (test_wsjt_codec_jtty PRIVATE Qt5::Test)
+target_link_libraries (test_wsjt_codec_jtty PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_wsjt_codec_jtty)
 target_compile_definitions (test_wsjt_codec_jtty PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>"
@@ -394,7 +398,7 @@ endif ()
 # directory whose FFTW wisdom the first row saves.
 add_executable (test_wsjt_codec_encode test_wsjt_codec_encode.cpp)
 target_include_directories (test_wsjt_codec_encode PRIVATE ${CMAKE_BINARY_DIR})
-target_link_libraries (test_wsjt_codec_encode PRIVATE Qt5::Test)
+target_link_libraries (test_wsjt_codec_encode PRIVATE ${WSJT_QT_PACKAGE}::Test)
 wsjt_link_common_fortran (test_wsjt_codec_encode)
 target_compile_definitions (test_wsjt_codec_encode PRIVATE
   WSJT_CODEC_EXECUTABLE="$<TARGET_FILE:wsjt-codec>"

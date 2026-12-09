@@ -219,6 +219,40 @@ class PackageCliToolsTests(unittest.TestCase):
 
     MACOS_GROUPS = ["jt9 jt9", "codec wsjt-codec", "wsprd wsprd", "utilities encode77"]
 
+    def test_macos_qt6_framework_notice_uses_binary_version(self):
+        self.macos_assets()
+        self.fixture("otool.refs.QtCore", [
+            "\t@rpath/QtCore (compatibility version 6.0.0, current version 6.8.5)",
+            "\t/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit (compatibility version 1.0.0)",
+        ])
+        result = self.package("macos", self.MACOS_GROUPS)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        notice = self.text("wsjtx-9.9.9-x86_64-macOS-jt9", "THIRD-PARTY.txt")
+        self.assertIn("Qt 6 Core", notice)
+        self.assertNotIn("Qt 5 Core", notice)
+        self.assertIn("Files: QtCore", notice)
+
+    def test_qt6_release_metadata_follows_bundled_runtime(self):
+        self.macos_assets()
+        self.fixture("otool.refs.QtCore", [
+            "\t@rpath/QtCore (compatibility version 6.0.0, current version 6.8.5)",
+        ])
+        metadata = self.root / "Qt metadata"
+        self.files(metadata, ["NOTICE.txt", "qt6-built-modules.tsv"])
+        self.files(metadata / "licenses/qtbase", ["LGPL-3.0-only.txt"])
+        result = self.package("macos", self.MACOS_GROUPS, "--qt-metadata-dir", str(metadata))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        decoder = "wsjtx-9.9.9-x86_64-macOS-jt9"
+        self.assertIn("qt6/licenses/qtbase/LGPL-3.0-only.txt", self.members(decoder))
+        self.assertIn("qt6/NOTICE.txt", self.text(decoder, "THIRD-PARTY.txt"))
+        self.assertNotIn("qt6/NOTICE.txt", self.members("wsjtx-9.9.9-x86_64-macOS-codec"))
+
+    def test_macos_qt_framework_without_version_is_not_mislabeled(self):
+        self.macos_assets()
+        self.fixture("otool.refs.QtCore", ["\t@rpath/QtCore"])
+        result = self.package("macos", self.MACOS_GROUPS)
+        self.assert_failed(result, "Cannot identify the QtCore framework major version")
+
     def test_macos_tarballs_hold_each_group_and_the_dylibs_it_reaches(self):
         self.macos_assets()
         result = self.package("macos", self.MACOS_GROUPS)
@@ -506,9 +540,27 @@ class PackageCliToolsTests(unittest.TestCase):
         )
         self.assertIn("Universal C Runtime, part of Windows 10 and later", self.text("wsjtx-9.9.9-windows-x86_64-utilities", "README.txt"))
 
-    def test_windows_other_api_set_imports_need_a_file(self):
+    def test_windows_core_api_set_imports_are_part_of_windows(self):
+        # jt9 and the toolchain's libwinpthread import WaitOnAddress through this
+        # set; at the Windows 10 floor the loader maps it, with no file of its name.
         (self.root / "system").mkdir()
-        self.fixture("objdump.encode77.exe", ["\tDLL Name: api-ms-win-core-synch-l1-2-0.dll", "\tDLL Name: ext-ms-win-ntuser-window-l1-1-0.dll"])
+        self.fixture("objdump.encode77.exe", ["\tDLL Name: api-ms-win-core-synch-l1-2-0.dll", "\tDLL Name: API-MS-WIN-CORE-PATH-L1-1-0.DLL"])
+        self.files(self.source, ["jt9.exe", "encode77.exe"])
+        self.files(self.root / "dlls", [])
+        self.fixture("objdump.jt9.exe", [])
+        result = self.package(
+            "windows", ["jt9 jt9", "utilities encode77"],
+            "--dll-dir", str(self.root / "dlls"), "--system-dir", str(self.root / "system"),
+            "--windows-api-floor", "0x0A00",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.members("wsjtx-9.9.9-windows-x86_64-utilities"), ["COPYING", "README.txt", "THIRD-PARTY.txt", "encode77.exe"]
+        )
+
+    def test_windows_extension_api_set_imports_need_a_file(self):
+        (self.root / "system").mkdir()
+        self.fixture("objdump.encode77.exe", ["\tDLL Name: ext-ms-win-ntuser-window-l1-1-0.dll"])
         self.files(self.source, ["jt9.exe", "encode77.exe"])
         self.files(self.root / "dlls", [])
         self.fixture("objdump.jt9.exe", [])
@@ -516,7 +568,7 @@ class PackageCliToolsTests(unittest.TestCase):
             "windows", ["jt9 jt9", "utilities encode77"],
             "--dll-dir", str(self.root / "dlls"), "--system-dir", str(self.root / "system"),
         )
-        self.assert_failed(result, "api-ms-win-core-synch-l1-2-0.dll(encode77.exe)", "ext-ms-win-ntuser-window-l1-1-0.dll(encode77.exe)")
+        self.assert_failed(result, "ext-ms-win-ntuser-window-l1-1-0.dll(encode77.exe)")
 
     def test_windows_import_outside_dll_and_system_dirs_fails(self):
         (self.root / "system").mkdir()

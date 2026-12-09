@@ -2,7 +2,7 @@ subroutine get_spectrum_baseline(dd,nfa,nfb,sbase)
 
   include 'ft8_params.f90'
   parameter(NST=NFFT1/2,NF=93)              !NF=NMAX/NST-1
-  real s(NH1,NF)
+  real s(NH1)
   real savg(NH1)
   real sbase(NH1)
   real x(NFFT1)
@@ -31,8 +31,8 @@ subroutine get_spectrum_baseline(dd,nfa,nfb,sbase)
      if(ib.gt.NMAX) exit
      x=dd(ia:ib)*window
      call four2a(x,NFFT1,1,-1,0)              !r2c FFT
-     s(1:NH1,j)=abs(cx(1:NH1))**2
-     savg=savg + s(1:NH1,j)                   !Average spectrum
+     s=abs(cx(1:NH1))**2
+     savg=savg + s                   !Average spectrum
   enddo
 
   nwin=nfb-nfa

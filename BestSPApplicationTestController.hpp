@@ -52,6 +52,7 @@ private:
   bool feedbackMatches (bool armed, QString const& expected, bool checkStatusMessage = true);
   bool feedbackLifecycle ();
   bool contextAndReplyPaths ();
+  bool hiddenDecodeAlert ();
   bool translatedSelections ();
   bool attemptArming (bool shortcut, QString const& expectedFeedback);
   bool startRequest (quint64 frequency, QString const& scenario);

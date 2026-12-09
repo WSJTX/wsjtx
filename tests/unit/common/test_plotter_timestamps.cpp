@@ -1,6 +1,7 @@
 #include <QtTest>
 #include <QFontMetricsF>
 #include <QPainter>
+#include <QScopeGuard>
 
 #include "commons.h"
 #include "widgets/plotter.h"
@@ -36,6 +37,7 @@ private slots:
     QFETCH (int, timestamp);
     QFETCH (double, period);
     auto const originalFont = QApplication::font ();
+    auto const restoreFont = qScopeGuard ([&] {QApplication::setFont (originalFont);});
     auto font = originalFont;
     font.setPointSize (pointSize);
     QApplication::setFont (font);
@@ -86,10 +88,14 @@ private slots:
     }
     QPixmap actual (plotter.size ());
     plotter.render (&actual);
-    QApplication::setFont (originalFont);
 
-    QCOMPARE (actual.copy (0, 30, plotter.width (), metrics.height ()).toImage (),
-              reference.copy (0, 0, plotter.width (), metrics.height ()).toImage ());
+    auto const expectedLabel = reference.copy (0, 0, plotter.width (), metrics.height ()).toImage ();
+    QCOMPARE (actual.copy (0, 30, plotter.width (), metrics.height ()).toImage (), expectedLabel);
+    plotter.setDiskUTC (230000);
+    plotter.replot ();
+    QPixmap replayed (plotter.size ());
+    plotter.render (&replayed);
+    QCOMPARE (replayed.copy (0, 30, plotter.width (), metrics.height ()).toImage (), expectedLabel);
     auto const separator = actual.toImage ();
     for (int x = 0; x < plotter.width (); ++x) {
       QCOMPARE (separator.pixelColor (x, 30 + metrics.height ()), QColor {Qt::green});

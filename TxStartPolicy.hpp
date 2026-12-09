@@ -2,8 +2,39 @@
 #define TXSTARTPOLICY_HPP__
 
 #include <QString>
+#include <limits>
 
 constexpr double TxStartLatestPeriodFraction = 0.75;
+
+struct NetworkTxStartPlan
+{
+  qint64 slot_start_ms {-1};
+  qint64 audio_start_ms {-1};
+  qint64 latest_start_ms {-1};
+  bool preparation_window_open {false};
+};
+
+inline NetworkTxStartPlan network_tx_start_plan (
+  qint64 now_ms, qint64 period_ms, bool tx_first, qint64 nominal_audio_delay_ms,
+  qint64 last_attempted_slot_ms = -1, qint64 lead_ms = 1500)
+{
+  if (now_ms < 0 || period_ms <= 0 || lead_ms < 0 || lead_ms >= period_ms
+      || nominal_audio_delay_ms < 0 || nominal_audio_delay_ms >= period_ms
+      || period_ms > (std::numeric_limits<qint64>::max () - now_ms) / 2)
+    return {};
+
+  auto const current_slot = now_ms / period_ms;
+  auto const selected = (current_slot % 2 == 0) == tx_first;
+  auto const slot_start = (current_slot + (selected ? 0 : 1)) * period_ms;
+  auto const audio_start = slot_start + nominal_audio_delay_ms;
+  auto const latest_start = slot_start
+    + static_cast<qint64> (period_ms * TxStartLatestPeriodFraction);
+  // Keep an already selected slot after its deadline so late arming cannot
+  // silently retarget a partially elapsed transmission to the next cycle.
+  return {slot_start, audio_start, latest_start,
+          slot_start > last_attempted_slot_ms && now_ms >= slot_start - lead_ms
+          && now_ms < latest_start};
+}
 
 inline bool requires_standard_tx_message (QString const& mode)
 {

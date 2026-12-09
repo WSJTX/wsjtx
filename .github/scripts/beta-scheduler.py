@@ -861,9 +861,10 @@ class GitHub:
             with urllib.request.urlopen(self.request(method, path, params=params, body=body), timeout=60) as response:
                 payload = response.read()
         except urllib.error.HTTPError as error:
-            if missing_ok and error.code == 404:
-                return None
-            raise RuntimeError(f"{method} {path} failed with HTTP {error.code}") from error
+            with error:
+                if missing_ok and error.code == 404:
+                    return None
+                raise RuntimeError(f"{method} {path} failed with HTTP {error.code}") from error
         return json.loads(payload) if payload else None
 
     def runs(self, workflow: str, **filters: str) -> list[dict]:
@@ -900,9 +901,10 @@ class GitHub:
             with urllib.request.build_opener(KeepRedirect).open(self.request("GET", path), timeout=60) as response:
                 return response.read()
         except urllib.error.HTTPError as redirect:
-            location = redirect.headers.get("Location")
-            if redirect.code not in (301, 302, 303, 307, 308) or not location:
-                raise RuntimeError(f"GET {path} failed with HTTP {redirect.code}") from redirect
+            with redirect:
+                location = redirect.headers.get("Location")
+                if redirect.code not in (301, 302, 303, 307, 308) or not location:
+                    raise RuntimeError(f"GET {path} failed with HTTP {redirect.code}") from redirect
         # The signed storage URL must not receive the API token.
         with urllib.request.urlopen(location, timeout=120) as response:
             return response.read()

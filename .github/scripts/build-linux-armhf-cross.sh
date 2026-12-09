@@ -45,8 +45,24 @@ ccache --zero-stats
 READELF="$ARMHF_TOOLCHAIN_PREFIX/bin/$ARMHF_TARGET_TRIPLET-readelf" \
   validate_linux_boost_archives "$ARMHF_SYSROOT$LINUX_BOOST_PREFIX" "$ARCH" \
     "$BOOST_VERSION"
+qt_major=${WSJTX_BUILD_QT_MAJOR:-5}
+qt_args=(-DWSJTX_QT_MAJOR="$qt_major")
+if [ "$qt_major" = 6 ]; then
+  qt_prefix="$ARMHF_SYSROOT$ARMHF_QT6_PREFIX"
+  metadata=/work/wsjtx-qt6-notices
+  python3 .github/scripts/package-qt6-release-source.py notices \
+    --version "$VERSION" --qt-prefix "$qt_prefix" --output "$metadata"
+  qt_args+=(
+    -DQt6_DIR="$qt_prefix/lib/cmake/Qt6"
+    -DQT_HOST_PATH="$ARMHF_QT6_HOST_PREFIX"
+    -DWSJT_QT_TARGET_PLUGINS_DIR="$qt_prefix/plugins"
+    -DWSJT_QT_TARGET_TRANSLATIONS_DIR="$qt_prefix/translations"
+    -DWSJTX_QT_RELEASE_METADATA_DIR="$metadata"
+  )
+fi
 started="$(date +%s)"
 cmake -S . -B wsjtx-build \
+  "${qt_args[@]}" \
   -DBoost_USE_STATIC_LIBS=ON \
   -DBOOST_ROOT="$ARMHF_SYSROOT$LINUX_BOOST_PREFIX" \
   -DBOOST_INCLUDEDIR="$ARMHF_SYSROOT$LINUX_BOOST_PREFIX/include" \

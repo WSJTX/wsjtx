@@ -43,12 +43,10 @@ typedef void (*wspr_residual_callback)(const float *, const float *, void *);
 void wspr_decoder_default_tuning(struct wspr_tuning *);
 /* wspr_decoder_run writes up to this many results. */
 enum { WSPR_DECODER_MAX_RESULTS = 50 };
-/* osdwspr's pattern boxes (lib/wsprd/osdwspr.f90): its indexes(4000,2),
-   fp(0:525000) and np(4000) in one block of ints, which it reads at ndepth
-   WSPR_OSD_BOX_DEPTH and up. wspr_decoder_run allocates each thread's
-   before it decodes, and without them returns DECODER_INTERNAL_ERROR with
-   the hash table as it was, as for its other workspaces. */
-enum { WSPR_OSD_BOX_INTS = 8000 + 525001 + 4000, WSPR_OSD_BOX_DEPTH = 3 };
+/* osdwspr uses one bucket head for each 16-bit key at depth 3 and up.
+   wspr_decoder_run allocates these for each worker before decoding,
+   so a failed allocation leaves the hash table intact. */
+enum { WSPR_OSD_BOX_INTS = 1 << 16, WSPR_OSD_BOX_DEPTH = 3 };
 /* Runs fn(arg) and returns 0, or returns nonzero without running it. */
 typedef int (*wspr_plan_guard)(void (*fn)(void *), void *arg);
 /* wspr_decoder_create, with every FFTW plan the decoder makes or destroys run

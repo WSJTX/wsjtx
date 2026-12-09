@@ -144,10 +144,12 @@
 #include <QVariant>
 #include <QSettings>
 #include <QAudio>
-#include <QAudioDeviceInfo>
-#include <QAudioInput>
-#include <QAudioOutput>
-#include <QSound>
+#include "Audio/AudioDeviceInfo.hpp"
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QMediaDevices>
+#include <QTimeZone>
+#endif
+#include "widgets/AlertSound.hpp"
 #include <QDialog>
 #include <QAction>
 #include <QKeyEvent>
@@ -182,7 +184,9 @@
 #include <QLocale>
 #include <QThread>
 #include <QTimer>
+#include <QPointer>
 #include <QStandardPaths>
+#include <QOperatingSystemVersion>
 #include <QFont>
 #include <QFontDialog>
 #include <QComboBox>
@@ -209,8 +213,10 @@
 #include <vector>
 #include <utility>
 #include <iostream>
+#include <memory>
 
 #include "pimpl_impl.hpp"
+#include "HamlibLibraryFiles.hpp"
 #include "Logger.hpp"
 #include "L10nLoader.hpp"
 #include "PerformanceTrace.hpp"
@@ -227,6 +233,13 @@
 #include "item_delegates/MessageItemDelegate.hpp"
 #include "Transceiver/TransceiverFactory.hpp"
 #include "Transceiver/Transceiver.hpp"
+#include "Transceiver/HamlibStreamSession.hpp"
+#include "Transceiver/DirectHamlibRecovery.hpp"
+
+#include <hamlib/rig.h>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #include "models/Bands.hpp"
 #include "models/IARURegions.hpp"
 #include "models/Modes.hpp"
@@ -243,6 +256,7 @@
 #include "Network/LotWUsers.hpp"
 #include "Network/Cloudlog.hpp"
 #include "models/DecodeHighlightingModel.hpp"
+#include "DecodeRules.hpp"
 #include "logbook/logbook.h"
 #include "widgets/LazyFillComboBox.hpp"
 #include "Network/FileDownload.hpp"
@@ -252,6 +266,109 @@
 
 namespace
 {
+  QFontDialog::FontDialogOptions font_dialog_options (QFontDialog::FontDialogOptions options = {})
+  {
+#ifdef Q_OS_MACOS
+    // The native panel cannot accept a modal font selection on macOS 27 (QTBUG-151608).
+    if (QOperatingSystemVersion::current () >= QOperatingSystemVersion {QOperatingSystemVersion::MacOS, 27})
+      {
+        options |= QFontDialog::DontUseNativeDialog;
+      }
+#endif
+    return options;
+  }
+
+  char const * frequency_outcome_name (RigFrequency::Outcome outcome)
+  {
+    using RigFrequency::Outcome;
+    switch (outcome)
+      {
+      case Outcome::Pending: return "Pending";
+      case Outcome::Deferred: return "Deferred";
+      case Outcome::Established: return "Established";
+      case Outcome::Rejected: return "Rejected";
+      case Outcome::Failed: return "Failed";
+      }
+    return "Unknown";
+  }
+
+  char const * frequency_basis_name (RigFrequency::Basis basis)
+  {
+    using RigFrequency::Basis;
+    switch (basis)
+      {
+      case Basis::Retained: return "Retained";
+      case Basis::BackendOperation: return "BackendOperation";
+      case Basis::Readback: return "Readback";
+      case Basis::Emulated: return "Emulated";
+      }
+    return "Unknown";
+  }
+
+  constexpr char interface_theme_key[] {"Common/InterfaceTheme"};
+  constexpr char legacy_dark_style_key[] {"Common/DarkStyle"};
+
+  enum class AudioDirection {Input, Output};
+
+  QList<AudioDeviceInfo> available_audio_devices (AudioDirection direction)
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return direction == AudioDirection::Input ? QMediaDevices::audioInputs ()
+                                             : QMediaDevices::audioOutputs ();
+#else
+    return AudioDeviceInfo::availableDevices (direction == AudioDirection::Input
+                                              ? QAudio::AudioInput : QAudio::AudioOutput);
+#endif
+  }
+
+  QString audio_device_settings_name (AudioDeviceInfo const& device)
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
+    // Qt 5 PulseAudio settings identify devices by their native names.
+    return QString::fromUtf8 (device.id ());
+#elif QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return device.description ();
+#else
+    return device.deviceName ();
+#endif
+  }
+
+  QString audio_device_display_name (AudioDeviceInfo const& device)
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return device.description ();
+#else
+    return device.deviceName ();
+#endif
+  }
+
+  QList<int> audio_channel_counts (AudioDeviceInfo const& device)
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    QList<int> channels;
+    auto format = device.preferredFormat ();
+    format.setSampleRate (48000);
+    format.setSampleFormat (QAudioFormat::Int16);
+    for (int count : {1, 2})
+      {
+        format.setChannelCount (count);
+        if (device.isFormatSupported (format)) channels.append (count);
+      }
+    return channels;
+#else
+    return device.supportedChannelCounts ();
+#endif
+  }
+
+  bool supports_audio_pcm (AudioDeviceInfo const& device)
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return !audio_channel_counts (device).isEmpty ();
+#else
+    return device.supportedCodecs ().contains ("audio/pcm");
+#endif
+  }
+
   bool is_psk_reporter_destination (QString host)
   {
     host = host.trimmed ();
@@ -365,7 +482,6 @@ namespace
   int const combo_box_item_enabled (32 | 1);
   int const combo_box_item_disabled (0);
 
-//  QRegExp message_alphabet {"[- A-Za-z0-9+./?]*"};
   QRegularExpression message_alphabet {"[- @A-Za-z0-9+./?#<>;$]*"};
   QRegularExpression RTTY_roundup_exchange_re {
     R"(
@@ -430,25 +546,40 @@ namespace
   constexpr quint32 qrg_version {101}; // M.mm
   constexpr quint32 qrg_version_100 {100};
 
-  QString cloudlog_connection_check_style (Cloudlog::ConnectionCheckStatus status)
+  Theme::State cloudlog_connection_check_state (Cloudlog::ConnectionCheckStatus status)
   {
     switch (status)
       {
       case Cloudlog::ConnectionCheckStatus::Success:
-        return QStringLiteral ("QPushButton {background-color: green;}");
+        return Theme::State::Active;
       case Cloudlog::ConnectionCheckStatus::ReadOnlyKey:
       case Cloudlog::ConnectionCheckStatus::InsufficientScope:
-        return QStringLiteral ("QPushButton {background-color: orange;}");
+        return Theme::State::Warning;
       case Cloudlog::ConnectionCheckStatus::InvalidKey:
       case Cloudlog::ConnectionCheckStatus::StationProfileUnavailable:
       case Cloudlog::ConnectionCheckStatus::EndpointUnavailable:
       case Cloudlog::ConnectionCheckStatus::UploadShapeRejected:
       case Cloudlog::ConnectionCheckStatus::NetworkError:
       case Cloudlog::ConnectionCheckStatus::UnexpectedResponse:
-        return QStringLiteral ("QPushButton {background-color: red;}");
+        return Theme::State::Error;
       }
+    return Theme::State::Normal;
+  }
 
-    return {};
+  void apply_connection_test_colors (QPushButton * button, Theme::State state, QString legacy)
+  {
+    auto const themed = Theme::systemContrast () || Theme::activeId () != Theme::Id::Light;
+    if (themed) legacy.clear ();
+    else
+      switch (state)
+        {
+        case Theme::State::Active: legacy = QStringLiteral ("QPushButton {background-color: green;}"); break;
+        case Theme::State::Warning: legacy = QStringLiteral ("QPushButton {background-color: orange;}"); break;
+        case Theme::State::Error: legacy = QStringLiteral ("QPushButton {background-color: red;}"); break;
+        default: break;
+        }
+    if (button->styleSheet () != legacy) button->setStyleSheet (legacy);
+    Theme::setState (button, themed ? state : Theme::State::Normal);
   }
 }
 
@@ -472,11 +603,19 @@ public:
 
     enable_dates_checkbox_ = new QCheckBox {tr ("")};
     start_date_time_edit_->setDisplayFormat("yyyy.MM.dd hh:mm:ss 'UTC'");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    start_date_time_edit_->setTimeZone(QTimeZone::UTC);
+#else
     start_date_time_edit_->setTimeSpec(Qt::UTC);
+#endif
     start_date_time_edit_->setMinimumDate(QDate::currentDate().addDays(-365));
 
     end_date_time_edit_->setDisplayFormat("yyyy.MM.dd hh:mm:ss 'UTC'");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    end_date_time_edit_->setTimeZone(QTimeZone::UTC);
+#else
     end_date_time_edit_->setTimeSpec(Qt::UTC);
+#endif
     end_date_time_edit_->setMinimumDate(QDate::currentDate().addDays(-365));
     preferred_frequency_checkbox_ = new QCheckBox {tr ("")};
 
@@ -666,14 +805,14 @@ class Configuration::impl final
 public:
   using FrequencyDelta = Radio::FrequencyDelta;
   using port_type = Configuration::port_type;
-  using audio_info_type = QPair<QAudioDeviceInfo , QList<QVariant> >;
+  using audio_info_type = QPair<AudioDeviceInfo , QList<QVariant> >;
 
   explicit impl (Configuration * self
                  , QNetworkAccessManager * network_manager
                  , QDir const& temp_directory
                  , QSettings * settings
                  , LogBook * logbook
-                 , QWidget * parent, SerialPortEnumerator enumerate_ports);
+                 , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib);
   ~impl ();
 
   bool have_rig ();
@@ -713,7 +852,7 @@ public:
   Q_SLOT void done (int) override;
 
 private:
-  typedef QList<QAudioDeviceInfo> AudioDevices;
+  typedef QList<AudioDeviceInfo> AudioDevices;
   struct SettingsFocusPage
   {
     QWidget * page;
@@ -732,8 +871,8 @@ private:
   void write_settings ();
 
   void find_audio_devices ();
-  QAudioDeviceInfo find_audio_device (QAudio::Mode, QComboBox *, QString const& device_name);
-  void load_audio_devices (QAudio::Mode, QComboBox *, QAudioDeviceInfo *);
+  AudioDeviceInfo find_audio_device (AudioDirection, QComboBox *, QString const& device_name);
+  void load_audio_devices (AudioDirection, QComboBox *, AudioDeviceInfo *);
   void update_audio_channels (QComboBox const *, int, QComboBox *, bool);
 
   void load_network_interfaces (CheckableItemComboBox *, QStringList current);
@@ -746,6 +885,10 @@ private:
   void find_tab (QWidget *);
 
   void initialize_models (QList<QSerialPortInfo> const * ports = nullptr);
+  InterfaceTheme selected_interface_theme () const;
+  void refresh_theme_colors ();
+  void set_cat_test_state (Theme::State);
+  void set_cloudlog_test_state (Theme::State);
   bool split_mode () const
   {
     auto const& params = operating_rig_params ();
@@ -761,7 +904,8 @@ private:
     return operating_rig_params ().rig_name == TransceiverFactory::basic_transceiver_name_;
   }
   MODE configured_mode () const;
-  void send_transceiver (MODE = Transceiver::UNK);
+  void send_transceiver (MODE = Transceiver::UNK, MODE tx_mode = Transceiver::UNK,
+                         RigFrequency::Request const& tx_request = {});
   bool prepare_radio_mode ();
   void handle_mode_status (Transceiver::ModeStatus const&, unsigned);
   void notify_mode_control (RadioModePolicy::State);
@@ -769,7 +913,20 @@ private:
   void set_test_ptt_state (TestPttState, QString const& status = {});
   void finish_test_ptt_preparation ();
   void stop_test_ptt ();
-  bool open_rig (bool force = false);
+  bool open_rig (bool force = false, TransceiverFactory::ParameterPack const * parameters = nullptr);
+  void cancel_recovery (bool close = true);
+  void recover (QString const&);
+  void recovery_terminal (QString const&);
+  void recovery_teardown_complete ();
+  void recovery_tick ();
+  bool recovery_session_proven () const;
+  bool recovery_session_ready () const;
+  void recovery_publish ();
+  void update_recovery_timer ();
+  void handle_recovery_failure (HamlibStreamSession::FailureKind, QString const& operation,
+                               int result, quint64 stream_generation,
+                               quint64 stream_lifetime, QString const& message);
+  static qint64 recovery_now ();
   bool rig_restart_required (TransceiverFactory::ParameterPack const&, bool) const;
   bool tx_inhibit_blocks_rig_restart (TransceiverFactory::ParameterPack const&, bool) const;
   void warn_tx_inhibit_restart_blocked ();
@@ -779,6 +936,7 @@ private:
   static void populate_rig_selector (QComboBox&, TransceiverFactory::Transceivers const&, QString const& saved_rig);
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
+  void update_network_credentials (bool commit_endpoint = false);
   enum class RadioValidationError { none, invalid_ptt_method, invalid_ptt_port, invalid_footswitch_port };
   static bool footswitch_port_clashes (QString const& footswitch_port, QString const& cat_serial_port,
                                        TransceiverFactory::PTTMethod, QString const& ptt_port);
@@ -826,7 +984,7 @@ private:
   void apply_rig_power_restrictions ();
   Q_SLOT void on_refresh_push_button_clicked ();
   Q_SLOT void on_tci_audio_check_box_clicked(bool checked);
-  Q_SLOT void on_TCI_spin_box_valueChanged(double a);
+  Q_SLOT void on_hamlib_audio_rx_attenuation_spin_box_valueChanged (int attenuationDb);
   Q_SLOT void on_add_macro_push_button_clicked (bool = false);
   Q_SLOT void on_delete_macro_push_button_clicked (bool = false);
   Q_SLOT void on_move_macro_up_push_button_clicked (bool = false);
@@ -843,8 +1001,8 @@ private:
   void after_CTY_downloaded();
   void set_CTY_DAT_version(QString const& version);
   void error_during_CTY_download (QString const& reason);
-  void after_CALL3_downloaded();
-  void error_during_CALL3_download (QString const& reason);
+  void start_CALL3_download (QString const& filename);
+  void finish_CALL3_download (bool saved);
   void read_CALL3_version();
   Q_SLOT void on_udp_server_line_edit_textChanged (QString const&);
   Q_SLOT void on_udp_server_line_edit_editingFinished ();
@@ -867,6 +1025,7 @@ private:
   {
     return custom.isEmpty () ? writable_file_path (writeable_data_dir_, "wsjtx_log.adi") : custom;
   }
+  void update_highlighting_rules ();
   Q_SLOT void on_move_highlighting_up_push_button_clicked (bool = false);
   Q_SLOT void on_move_highlighting_down_push_button_clicked (bool = false);
   Q_SLOT void on_rescan_log_push_button_clicked (bool);
@@ -877,8 +1036,9 @@ private:
   Q_SLOT void on_LotW_CSV_fetch_push_button_clicked (bool);
   Q_SLOT void on_hamlib_download_button_clicked (bool);
   Q_SLOT void on_revert_update_button_clicked (bool);
-  void error_during_hamlib_download (QString const& reason);
-  void after_hamlib_downloaded();
+#ifdef WIN32
+  void finish_hamlib_download (bool saved);
+#endif
   void display_file_information();
   void check_visibility();
 
@@ -958,7 +1118,35 @@ private:
   SerialPortEnumerator const enumerate_ports_;
   QThread * transceiver_thread_;
   TransceiverFactory transceiver_factory_;
+  std::shared_ptr<HamlibStreamSession> hamlib_stream_session_;
+  QString network_credentials_rig_;
+  QString network_credentials_endpoint_;
+  bool remember_network_password_ {false};
   QList<QMetaObject::Connection> rig_connections_;
+  QPointer<Transceiver> rig_instance_;
+  bool rig_teardown_pending_ {false};
+  quint64 rig_instance_generation_ {0};
+  quint64 teardown_generation_ {0};
+  qint64 teardown_started_ {0};
+  bool teardown_reported_ {false};
+  quint64 rig_generation_ {0};
+  DirectHamlibRecovery recovery_;
+  QTimer recovery_timer_;
+  TransceiverFactory::ParameterPack recovery_parameters_;
+  TransceiverFactory::ParameterPack opened_rig_parameters_;
+  TransceiverFactory::ParameterPack pending_rig_parameters_;
+  bool pending_rig_open_ {false};
+  bool recovery_cat_online_ {false};
+  bool recovery_established_ {false};
+  bool recovery_stopped_ {false};
+  bool recovery_ready_ {false};
+  RecoveryStatus recovery_status_ {RecoveryStatus::Inactive};
+  QString recovery_status_text_;
+  bool recovery_rx_requested_ {false};
+  bool recovery_manual_replacement_ {false};
+  bool recovery_qualification_suspended_ {false};
+  QString recovery_reason_;
+  QString recovery_terminal_reason_;
 
   QScopedPointer<Ui::configuration_dialog> ui_;
   QList<SettingsFocusPage> settings_focus_pages_;
@@ -966,6 +1154,11 @@ private:
   QNetworkAccessManager * network_manager_;
   QSettings * settings_;
   QString ui_language_preference_;
+  bool update_check_enabled_ {true};
+  QString update_check_channel_ {QStringLiteral ("stable")};
+  InterfaceTheme interface_theme_ {InterfaceTheme::Light};
+  Theme::State cat_test_state_ {Theme::State::Normal};
+  Theme::State cloudlog_test_state_ {Theme::State::Normal};
   bool use_default_geometry_ {false};
   LogBook * logbook_;
 
@@ -1008,7 +1201,20 @@ private:
   FrequencyAdapter frequency_adapter_;
   RadioModePolicy radio_mode_policy_;
   TestPttState test_ptt_state_ = TestPttState::Idle;
-  Frequency observed_rx_frequency_ = 0;
+  bool ptt_command_sent_ = false;  // the last command sent had PTT on
+  Radio::Frequency tx_plan_vfo_a_ = 0;  // cached Rx frequency when the latest Tx request was accepted
+  // Rx path: the mode of a nominal QSY has not yet gone out with an
+  // established request.
+  bool mode_awaits_frequency_ {false};
+  // The mode policy was preparing when an Rx request was deferred; the mode is
+  // sent on its own once that request is established, unless a retry carried it.
+  bool mode_held_by_deferral_ {false};
+  Frequency rig_rx_frequency_ = 0;
+  quint64 rig_rx_frequency_serial_ = 0;
+  std::optional<Frequency> observed_rig_tx_;
+  quint64 observed_rig_tx_serial_ = 0;
+  std::optional<bool> observed_rig_split_;
+  RigFrequency::Request dispatched_tx_ {};
   bool deferred_frequency_retry_scheduled_ = false;
   std::function<RigFrequencyChangePolicy::Activity ()> frequency_activity_provider_;
   quint64 legacy_frequency_id_ = quint64 {1} << 63;
@@ -1036,6 +1242,8 @@ private:
 
   DecodeHighlightingModel decode_highlighing_model_;
   DecodeHighlightingModel next_decode_highlighing_model_;
+  HighlightingRules::HighlightingRuleItems highlighting_rule_items_;
+  HighlightingRules::RuleSet highlighting_rules_;
   bool highlight_by_mode_;
   bool best_sp_new_dxcc_ {true};
   bool best_sp_new_call_on_band_ {true};
@@ -1133,7 +1341,6 @@ private:
   QString Territory4_;
   QString highlight_orange_callsigns_;
   QString highlight_blue_callsigns_;
-  QString hamlib_backed_up_;
   QString cloudLogApiUrl_;
   QString cloudLogApiKey_;
   QString cloudLogRadioName_;
@@ -1154,6 +1361,7 @@ private:
   qint32 align_steps2_;
   qint32 ntrials_;
   qint32 volume_;
+  qint32 hamlib_audio_rx_attenuation_db_;
   qint32 aggressive_;
   qint32 RxBandwidth_;
   qint32 cloudLogStationID_;
@@ -1205,6 +1413,7 @@ private:
   bool showAzimuth_;
   bool align_;
   bool repeat_Tx_;
+  int repeat_Tx_limit_;
   bool auto_astro_;
   bool single_decode_;
   bool twoPass_;
@@ -1267,17 +1476,24 @@ private:
   bool alert_QSYmessage_;
   bool alert_Enabled_;
 
-  QAudioDeviceInfo audio_input_device_;
-  QAudioDeviceInfo next_audio_input_device_;
+  AudioDeviceInfo audio_input_device_;
+  AudioDeviceInfo next_audio_input_device_;
   AudioDevice::Channel audio_input_channel_;
   AudioDevice::Channel next_audio_input_channel_;
-  QAudioDeviceInfo audio_output_device_;
-  QAudioDeviceInfo next_audio_output_device_;
+  AudioDeviceInfo audio_output_device_;
+  AudioDeviceInfo next_audio_output_device_;
   AudioDevice::Channel audio_output_channel_;
   AudioDevice::Channel next_audio_output_channel_;
   FileDownload cty_download_;
   FileDownload call3_download_;
+  bool call3_download_active_ {false};
+  QString call3_download_error_;
+#ifdef WIN32
+  HamlibUpdateState * hamlib_;
+  std::unique_ptr<HamlibLibraryFiles> hamlib_update_files_;
   FileDownload hamlib_download_;
+  QString hamlib_download_error_;
+#endif
   
   bool default_audio_input_device_selected_;
   bool default_audio_output_device_selected_;
@@ -1291,8 +1507,8 @@ private:
 // delegate to implementation class
 Configuration::Configuration (QNetworkAccessManager * network_manager, QDir const& temp_directory,
                               QSettings * settings, LogBook * logbook, QWidget * parent,
-                              SerialPortEnumerator enumerate_ports)
-  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports}
+                              SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib)
+  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports, hamlib}
 {
 }
 
@@ -1311,14 +1527,111 @@ void Configuration::set_ui_language_preference (QString const& language)
   m_->ui_->language_combo_box->setCurrentIndex (index < 0 ? 0 : index);
 }
 
+void Configuration::set_update_check_preferences (bool enabled, QString const& channel_key)
+{
+  m_->update_check_enabled_ = enabled;
+  m_->ui_->auto_update_check_box->setChecked (enabled);
+  auto const index = m_->ui_->update_channel_combo_box->findData (channel_key);
+  m_->update_check_channel_ = index < 0 ? QStringLiteral ("stable") : channel_key;
+  m_->ui_->update_channel_combo_box->setCurrentIndex (index < 0 ? 0 : index);
+}
+
+Configuration::InterfaceTheme Configuration::read_interface_theme (QSettings& settings)
+{
+  auto const parse_theme = [] (int value) {
+    switch (value)
+      {
+      case static_cast<int> (InterfaceTheme::Dark): return InterfaceTheme::Dark;
+      case static_cast<int> (InterfaceTheme::FollowSystem): return InterfaceTheme::FollowSystem;
+      case static_cast<int> (InterfaceTheme::ColorblindSafe): return InterfaceTheme::ColorblindSafe;
+      case static_cast<int> (InterfaceTheme::NightRed): return InterfaceTheme::NightRed;
+      default: return InterfaceTheme::Light;
+      }
+  };
+  if (settings.contains (interface_theme_key))
+    {
+      return parse_theme (settings.value (interface_theme_key).toInt ());
+    }
+  if (!settings.contains (legacy_dark_style_key)) return InterfaceTheme::Light;
+  auto const stored = settings.value (legacy_dark_style_key).toString ();
+  auto const theme = stored == "true" ? InterfaceTheme::Dark
+    : (stored == "false" ? InterfaceTheme::Light : parse_theme (stored.toInt ()));
+  settings.setValue (interface_theme_key, static_cast<int> (theme));
+  if (stored != "true" && stored != "false")
+    {
+      settings.setValue (legacy_dark_style_key, theme == InterfaceTheme::Dark);
+    }
+  return theme;
+}
+
+std::optional<Theme::Id> Configuration::interface_theme_request (InterfaceTheme theme)
+{
+  switch (theme)
+    {
+    case InterfaceTheme::Light: return Theme::Id::Light;
+    case InterfaceTheme::Dark: return Theme::Id::Dark;
+    case InterfaceTheme::FollowSystem: return std::nullopt;
+    case InterfaceTheme::ColorblindSafe: return Theme::Id::ColorblindSafe;
+    case InterfaceTheme::NightRed: return Theme::Id::NightRed;
+    }
+  Q_UNREACHABLE ();
+}
+
+Configuration::InterfaceTheme Configuration::interface_theme () const
+{
+  return m_->selected_interface_theme ();
+}
+
+void Configuration::refresh_theme_colors ()
+{
+  m_->refresh_theme_colors ();
+}
+
+void Configuration::set_interface_theme_custom_stylesheet_notice ()
+{
+  auto * selector = m_->ui_->interface_theme_combo_box;
+  auto const notice = tr ("The command-line stylesheet takes precedence for any widget colors it specifies.");
+  selector->setToolTip (notice);
+  selector->setAccessibleDescription (selector->accessibleDescription () + ' ' + notice);
+}
+
 void Configuration::select_tab (int index) {m_->ui_->configuration_tabs->setCurrentIndex (index);}
 int Configuration::exec () {return m_->exec ();}
 bool Configuration::is_active () const {return m_->isVisible ();}
 
-QAudioDeviceInfo const& Configuration::audio_input_device () const {return m_->audio_input_device_;}
+AudioDeviceInfo const& Configuration::audio_input_device () const {return m_->audio_input_device_;}
 AudioDevice::Channel Configuration::audio_input_channel () const {return m_->audio_input_channel_;}
-QAudioDeviceInfo const& Configuration::audio_output_device () const {return m_->audio_output_device_;}
-AudioDevice::Channel Configuration::audio_output_channel () const {return m_->audio_output_channel_;}
+AudioDeviceInfo const& Configuration::audio_output_device () const {return m_->audio_output_device_;}
+AudioDevice::Channel Configuration::audio_output_channel () const
+{
+  return m_->rig_params_.hamlib_audio_tx ? AudioDevice::Mono : m_->audio_output_channel_;
+}
+qint32 Configuration::hamlib_audio_rx_attenuation_db () const {return m_->hamlib_audio_rx_attenuation_db_;}
+bool Configuration::hamlib_audio_rx () const {return m_->rig_params_.hamlib_audio_rx;}
+bool Configuration::hamlib_audio_tx () const {return m_->rig_params_.hamlib_audio_tx;}
+QString Configuration::hamlib_version_string ()
+{
+  return QString::fromLatin1 (hamlib_version2);
+}
+
+bool Configuration::hamlib_updates_supported () const
+{
+#if defined(Q_OS_WIN) && !HAVE_HAMLIB_STREAM_API
+  HMODULE library {};
+  return GetModuleHandleExW (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                            | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR> (hamlib_version), &library)
+    && library == GetModuleHandleW (L"libhamlib-4.dll");
+#else
+  return false;
+#endif
+}
+
+std::shared_ptr<HamlibStreamSession> Configuration::hamlib_stream_session () const {return m_->hamlib_stream_session_;}
+void Configuration::set_hamlib_audio_rx_active (bool active)
+{
+  m_->ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (active);
+}
 bool Configuration::restart_audio_input () const {return m_->restart_sound_input_device_;}
 bool Configuration::restart_audio_output () const {return m_->restart_sound_output_device_;}
 bool Configuration::restart_tci () const {return m_->restart_tci_device_;}
@@ -1402,6 +1715,7 @@ bool Configuration::showDistance() const {return m_->showDistance_;}
 bool Configuration::showAzimuth() const {return m_->showAzimuth_;}
 bool Configuration::align() const {return m_->align_;}
 bool Configuration::repeat_Tx () const {return m_->repeat_Tx_;}
+int Configuration::repeat_Tx_limit () const {return m_->repeat_Tx_limit_;}
 bool Configuration::auto_astro () const {return m_->auto_astro_;}
 bool Configuration::single_decode () const {return m_->single_decode_;}
 bool Configuration::twoPass() const {return m_->twoPass_;}
@@ -1450,6 +1764,8 @@ bool Configuration::pwrBandTxMemory () const {return m_->pwrBandTxMemory_;}
 bool Configuration::pwrBandTuneMemory () const {return m_->pwrBandTuneMemory_;}
 LotWUsers const& Configuration::lotw_users () const {return m_->lotw_users_;}
 DecodeHighlightingModel const& Configuration::decode_highlighting () const {return m_->decode_highlighing_model_;}
+HighlightingRules::RuleSet const& Configuration::highlighting_rules () const {return m_->highlighting_rules_;}
+HighlightingRules::HighlightingRuleItems const& Configuration::highlighting_rule_items () const {return m_->highlighting_rule_items_;}
 bool Configuration::highlight_by_mode () const {return m_->highlight_by_mode_;}
 bool Configuration::best_sp_new_dxcc () const {return m_->best_sp_new_dxcc_;}
 bool Configuration::best_sp_new_call_on_band () const {return m_->best_sp_new_call_on_band_;}
@@ -1538,7 +1854,47 @@ bool Configuration::is_tci () const
 bool Configuration::transceiver_online ()
 {
   LOG_TRACE (m_->cached_rig_state_);
+  if (m_->recovery_stopped_) return false;
+  if (recovery_active ()) return m_->rig_active_;
   return m_->have_rig ();
+}
+
+bool Configuration::recovery_active () const
+{
+  return m_->recovery_.active () || !m_->recovery_terminal_reason_.isEmpty ();
+}
+
+void Configuration::pause_recovery (bool on)
+{
+  m_->recovery_.pause (on, m_->recovery_now ());
+  if (!on) m_->recovery_qualification_suspended_ = false;
+  if (!on && !m_->recovery_terminal_reason_.isEmpty ())
+    {
+      auto const reason = m_->recovery_terminal_reason_;
+      Q_EMIT recovery_failed (reason);
+      m_->recovery_terminal_reason_.clear ();
+    }
+  m_->recovery_publish ();
+}
+
+void Configuration::stop_recovery ()
+{
+  if (!m_->recovery_.active () || m_->recovery_ready_ || m_->recovery_session_ready ()) return;
+  m_->cancel_recovery ();
+  m_->recovery_stopped_ = true;
+  m_->recovery_publish ();
+}
+
+void Configuration::retry_recovery ()
+{
+  if (!m_->recovery_stopped_) return;
+  m_->recovery_stopped_ = false;
+  m_->recover (tr ("Radio recovery requested."));
+}
+
+void Configuration::set_hamlib_receive_expected (bool on)
+{
+  m_->recovery_rx_requested_ = on;
 }
 
 int Configuration::transceiver_resolution () const
@@ -1549,6 +1905,7 @@ int Configuration::transceiver_resolution () const
 void Configuration::transceiver_offline ()
 {
   LOG_TRACE (m_->cached_rig_state_);
+  m_->cancel_recovery (false);
   m_->close_rig ();
 }
 
@@ -1691,6 +2048,7 @@ void Configuration::transceiver_receive_discontinuity (JttyReceiveReason reason)
 
 void Configuration::transceiver_receive_context (quint64 context)
 {
+  if (context == m_->cached_rig_state_.receive_context ()) return;
   m_->cached_rig_state_.receive_context (context);
   if (m_->cached_rig_state_.online () && m_->can_control_rig ("transceiver_receive_context"))
     m_->send_transceiver ();
@@ -1817,12 +2175,12 @@ void Configuration::sync_transceiver (bool force_signal, bool enforce_mode_and_s
 
 void Configuration::invalidate_audio_input_device (QString /* error */)
 {
-  m_->audio_input_device_ = QAudioDeviceInfo {};
+  m_->audio_input_device_ = AudioDeviceInfo {};
 }
 
 void Configuration::invalidate_audio_output_device (QString /* error */)
 {
-  m_->audio_output_device_ = QAudioDeviceInfo {};
+  m_->audio_output_device_ = AudioDeviceInfo {};
 }
 
 // OTP seed can be empty, in which case it is not used, or a valid 16 character base32 string.
@@ -2220,7 +2578,7 @@ bool Configuration::ShowOTP () const
 
 namespace
 {
-#if defined (Q_OS_MAC)
+#if defined (Q_OS_MACOS)
   char const * app_root = "/../../../";
 #else
   char const * app_root = "/../";
@@ -2242,7 +2600,18 @@ namespace
 
 bool Configuration::impl::eventFilter (QObject *object, QEvent *event)
 {
-  if (event->type () == QEvent::KeyPress)
+  if (object == ui_->frequencies_tab)
+    {
+      if (event->type () == QEvent::Show || event->type () == QEvent::Hide)
+        {
+          // Qt measures every row when a hidden table resizes columns to their contents.
+          auto const mode = event->type () == QEvent::Show ? QHeaderView::ResizeToContents : QHeaderView::Fixed;
+          auto * table = ui_->frequencies_table_view;
+          table->horizontalHeader ()->setSectionResizeMode (mode);
+          table->verticalHeader ()->setSectionResizeMode (mode);
+        }
+    }
+  else if (event->type () == QEvent::KeyPress)
     {
       auto key_event = static_cast<QKeyEvent *> (event);
       auto const navigation_modifiers = key_event->modifiers ()
@@ -2299,12 +2668,20 @@ void Configuration::impl::showEvent (QShowEvent * event)
   auto const requested_size = use_default_geometry_
     ? SettingsDialogLayout::preferredWindowSize (*this, *ui_) : size ();
   use_default_geometry_ = false;
+  auto const available = screen->availableGeometry ();
   auto const bounded_size = SettingsDialogLayout::boundedWindowSize (
-    requested_size, screen->availableGeometry ().size (),
+    requested_size, available.size (),
     window ? window->frameMargins () : QMargins {});
   if (bounded_size != size ())
     {
       resize (bounded_size);
+    }
+
+  auto const frame = frameGeometry ();
+  auto const bounded_position = SettingsDialogLayout::boundedFramePosition (frame, available);
+  if (bounded_position != frame.topLeft ())
+    {
+      move (pos () + (bounded_position - frame.topLeft ()));
     }
 }
 
@@ -2403,7 +2780,7 @@ bool Configuration::impl::move_settings_focus (QList<QWidget *> const& path, int
 
 Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network_manager
                            , QDir const& temp_directory, QSettings * settings, LogBook * logbook
-                           , QWidget * parent, SerialPortEnumerator enumerate_ports)
+                           , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib)
   : QDialog {parent}
   , construction_trace_ {"configuration.construct"}
   , self_ {self}
@@ -2416,7 +2793,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , doc_dir_ {doc_path ()}
   , data_dir_ {installed_data_directory ()}
   , temp_dir_ {temp_directory}
-  , writeable_data_dir_ {QStandardPaths::writableLocation (QStandardPaths::DataLocation)}
+  , writeable_data_dir_ {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}
   , lotw_users_ {network_manager_}
   , cloudlog_ {self, network_manager_}
   , restart_sound_input_device_ {false}
@@ -2458,6 +2835,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , next_audio_input_channel_ {AudioDevice::Mono}
   , audio_output_channel_ {AudioDevice::Mono}
   , next_audio_output_channel_ {AudioDevice::Mono}
+#ifdef WIN32
+  , hamlib_ {hamlib}
+#endif
   , default_audio_input_device_selected_ {false}
   , default_audio_output_device_selected_ {false}
 {
@@ -2466,6 +2846,24 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->setupUi (this);
   }
 
+  connect (&call3_download_, &FileDownload::error, this,
+           [this] (QString const& reason) { call3_download_error_ = reason; });
+  connect (&call3_download_, &FileDownload::complete, this, [this] { finish_CALL3_download (true); });
+  connect (&call3_download_, &FileDownload::load_finished, this, [this] { finish_CALL3_download (false); });
+#ifdef WIN32
+  connect (&hamlib_download_, &FileDownload::error, this,
+           [this] (QString const& reason) { hamlib_download_error_ = reason; });
+  connect (&hamlib_download_, &FileDownload::complete, this, [this] { finish_hamlib_download (true); });
+  connect (&hamlib_download_, &FileDownload::load_finished, this, [this] { finish_hamlib_download (false); });
+#else
+  Q_UNUSED (hamlib);
+#endif
+
+  ui_->interface_theme_combo_box->addItem (tr ("Light"), static_cast<int> (InterfaceTheme::Light));
+  ui_->interface_theme_combo_box->addItem (tr ("Dark"), static_cast<int> (InterfaceTheme::Dark));
+  ui_->interface_theme_combo_box->insertItem (0, tr ("Follow system"), static_cast<int> (InterfaceTheme::FollowSystem));
+  ui_->interface_theme_combo_box->addItem (tr ("Dark (red-green friendly)"), static_cast<int> (InterfaceTheme::ColorblindSafe));
+  ui_->interface_theme_combo_box->addItem (tr ("Night (Red)"), static_cast<int> (InterfaceTheme::NightRed));
   ui_->language_combo_box->addItem (tr ("System default"), QString {});
   ui_->language_combo_box->addItem (tr ("English"), QStringLiteral ("en"));
   QList<QPair<QString, QString>> languages;
@@ -2474,7 +2872,14 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
       if (language == "en") continue;
       QLocale const locale {language};
       auto name = locale.nativeLanguageName ();
-      if (language.contains ('_')) name += " (" + locale.nativeCountryName () + ')';
+      if (language.contains ('_'))
+        {
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+          name += " (" + locale.nativeTerritoryName () + ')';
+#else
+          name += " (" + locale.nativeCountryName () + ')';
+#endif
+        }
       languages.append ({name, language});
     }
   std::sort (languages.begin (), languages.end (), [] (auto const& left, auto const& right) {
@@ -2482,6 +2887,12 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     });
   for (auto const& language : languages)
     ui_->language_combo_box->addItem (language.first, language.second);
+
+  ui_->update_channel_combo_box->addItem (tr ("Stable"), QStringLiteral ("stable"));
+  ui_->update_channel_combo_box->addItem (tr ("Beta (Release Candidates)"), QStringLiteral ("beta"));
+#if !WSJT_ENABLE_UPDATE_CHECK
+  ui_->software_updates_group_box->setVisible (false);
+#endif
 
   SettingsDialogLayout::install (*ui_);
 
@@ -2525,6 +2936,10 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   update_rig_invariants_when_checked (ui_->TX_audio_source_button_group);
   connect (ui_->tci_audio_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
   connect (ui_->PWR_and_SWR_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
+  connect (ui_->CAT_port_combo_box->lineEdit (), &QLineEdit::editingFinished,
+           this, [this] { update_network_credentials (true); });
+  connect (ui_->CAT_port_combo_box, QOverload<int>::of (&QComboBox::activated),
+           this, [this] { update_network_credentials (true); });
 
   auto set_accessible_line_edit_names = [] (QList<QLineEdit *> const& line_edits,
                                             QString const& name_template) {
@@ -2671,10 +3086,12 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->DXCC_check_box,
     ui_->ppfx_check_box,
     ui_->show_country_names_check_box,
+    ui_->interface_theme_combo_box,
     ui_->language_combo_box,
     ui_->monitor_off_check_box,
     ui_->enable_VHF_features_check_box,
     ui_->repeat_Tx_check_box,
+    ui_->repeat_Tx_limit_spin_box,
     ui_->monitor_last_used_check_box,
     ui_->tx_frequency_corrections_check_box,
     ui_->auto_astro_check_box,
@@ -2705,12 +3122,19 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->cb_Align,
     ui_->align_spin_box,
     ui_->align_spin_box2,
+#if WSJT_ENABLE_UPDATE_CHECK
+    ui_->auto_update_check_box,
+    ui_->update_channel_combo_box,
+#endif
   });
 
   register_settings_focus_page (ui_->radio_tab, {
     ui_->rig_combo_box,
     ui_->CAT_poll_interval_spin_box,
     ui_->CAT_port_combo_box,
+    ui_->network_username_line_edit,
+    ui_->network_password_line_edit,
+    ui_->remember_network_password_check_box,
     ui_->CAT_serial_baud_combo_box,
     ui_->CAT_default_bit_radio_button,
     ui_->CAT_7_bit_radio_button,
@@ -2758,6 +3182,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->refresh_push_button,
     ui_->tci_audio_check_box,
     ui_->TCI_spin_box,
+    ui_->hamlib_audio_rx_check_box,
+    ui_->hamlib_audio_tx_check_box,
+    ui_->hamlib_audio_rx_attenuation_spin_box,
     ui_->cbSortAlphabetically,
     ui_->cbHideCARD,
     ui_->save_path_select_push_button,
@@ -3027,19 +3454,25 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   }
 
   // set up dynamic loading of audio devices
+  connect (ui_->hamlib_audio_rx_check_box, &QCheckBox::toggled,
+           ui_->hamlib_audio_rx_attenuation_spin_box, &QWidget::setEnabled);
   connect (ui_->sound_input_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
       QGuiApplication::setOverrideCursor (QCursor {Qt::WaitCursor});
-      load_audio_devices (QAudio::AudioInput, ui_->sound_input_combo_box, &next_audio_input_device_);
+      load_audio_devices (AudioDirection::Input, ui_->sound_input_combo_box, &next_audio_input_device_);
       update_audio_channels (ui_->sound_input_combo_box, ui_->sound_input_combo_box->currentIndex (), ui_->sound_input_channel_combo_box, false);
       ui_->sound_input_channel_combo_box->setCurrentIndex (next_audio_input_channel_);
       QGuiApplication::restoreOverrideCursor ();
     });
   connect (ui_->sound_output_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
       QGuiApplication::setOverrideCursor (QCursor {Qt::WaitCursor});
-      load_audio_devices (QAudio::AudioOutput, ui_->sound_output_combo_box, &next_audio_output_device_);
+      load_audio_devices (AudioDirection::Output, ui_->sound_output_combo_box, &next_audio_output_device_);
       update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
       ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
       QGuiApplication::restoreOverrideCursor ();
+    });
+
+  connect (ui_->hamlib_audio_tx_check_box, &QCheckBox::toggled, this, [this] (bool checked) {
+      ui_->sound_output_combo_box->setEnabled (!checked);
     });
 
   // set up dynamic loading of network interfaces
@@ -3149,6 +3582,12 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   ui_->PTT_port_combo_box->setItemData (ui_->PTT_port_combo_box->count () - 1, "Delegate to proxy CAT service", Qt::ToolTipRole);
 
   //
+  // the Tx-until-73 time limit only matters while that option is on
+  //
+  connect (ui_->repeat_Tx_check_box, &QCheckBox::toggled,
+           ui_->repeat_Tx_limit_spin_box, &QWidget::setEnabled);
+
+  //
   // setup footswitch port and input pin combo boxes
   //
   fill_port_combo_box (ui_->footswitch_port_combo_box, startup_ports);
@@ -3197,12 +3636,13 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
            this, [this] { refresh_suggestion_notice (); });
   connect (&next_frequencies_, &QAbstractItemModel::modelReset,
            this, [this] { refresh_suggestion_notice (); });
+  ui_->frequencies_tab->installEventFilter (this);
   ui_->frequencies_table_view->setTabKeyNavigation (false);
-  ui_->frequencies_table_view->horizontalHeader ()->setSectionResizeMode (QHeaderView::ResizeToContents);
+  ui_->frequencies_table_view->horizontalHeader ()->setSectionResizeMode (QHeaderView::Fixed);
 
   ui_->frequencies_table_view->horizontalHeader ()->setResizeContentsPrecision (0);
   ui_->frequencies_table_view->horizontalHeader ()->moveSection(8, 3); // swap preferred to be in front of description
-  ui_->frequencies_table_view->verticalHeader ()->setSectionResizeMode (QHeaderView::ResizeToContents);
+  ui_->frequencies_table_view->verticalHeader ()->setSectionResizeMode (QHeaderView::Fixed);
   ui_->frequencies_table_view->verticalHeader ()->setResizeContentsPrecision (0);
   ui_->frequencies_table_view->sortByColumn (FrequencyList_v2_101::frequency_column, Qt::AscendingOrder);
   ui_->frequencies_table_view->setColumnHidden (FrequencyList_v2_101::frequency_mhz_column, true);
@@ -3300,39 +3740,40 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   ui_->highlighting_actions_tool_button->setMenu (highlighting_actions_menu);
 
   auto color_presets_menu = new QMenu {ui_->color_presets_tool_button};
-  auto default_colors_action = color_presets_menu->addAction (tr ("Default 1 colors (original)"));
-  connect (default_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::default_color_preset ());
-    });
-  auto default2_colors_action = color_presets_menu->addAction (tr ("Default 2 colors (alternative)"));
-  connect (default2_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::default2_color_preset ());
-    });
+  using Preset = DecodeHighlightingModel::ColorPreset;
+  std::vector<std::pair<QAction *, Preset const *>> color_presets;
+  auto add_color_preset = [this, color_presets_menu, &color_presets] (QString const& label, Preset const& preset) {
+      auto action = color_presets_menu->addAction (label);
+      action->setCheckable (true);
+      color_presets.emplace_back (action, &preset);
+      connect (action, &QAction::triggered, this, [this, colors = &preset] {
+          apply_color_preset (*colors);
+        });
+    };
+  add_color_preset (tr ("Default 1 colors (original)"), DecodeHighlightingModel::default_color_preset ());
+  add_color_preset (tr ("Default 2 colors (alternative)"), DecodeHighlightingModel::default2_color_preset ());
   color_presets_menu->addSeparator ();
-  auto red_green_colors_action = color_presets_menu->addAction (tr ("Red/green color-vision friendly"));
-  connect (red_green_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::red_green_color_vision_preset ());
-    });
-  auto blue_yellow_colors_action = color_presets_menu->addAction (tr ("Blue/yellow color-vision friendly"));
-  connect (blue_yellow_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::blue_yellow_color_vision_preset ());
-    });
-  auto high_contrast_colors_action = color_presets_menu->addAction (tr ("High contrast"));
-  connect (high_contrast_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::high_contrast_color_preset ());
-    });
+  add_color_preset (tr ("Red/green color-vision friendly"), DecodeHighlightingModel::red_green_color_vision_preset ());
+  add_color_preset (tr ("Blue/yellow color-vision friendly"), DecodeHighlightingModel::blue_yellow_color_vision_preset ());
+  add_color_preset (tr ("High contrast"), DecodeHighlightingModel::high_contrast_color_preset ());
   color_presets_menu->addSeparator ();
-  auto dark_shack_colors_action = color_presets_menu->addAction (tr ("Dark shack"));
-  connect (dark_shack_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::dark_shack_color_preset ());
-    });
-  auto solarized_colors_action = color_presets_menu->addAction (tr ("Solarized"));
-  connect (solarized_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::solarized_color_preset ());
-    });
-  auto monochrome_colors_action = color_presets_menu->addAction (tr ("Monochrome"));
-  connect (monochrome_colors_action, &QAction::triggered, this, [this] {
-      apply_color_preset (DecodeHighlightingModel::monochrome_color_preset ());
+  add_color_preset (tr ("Dark shack"), DecodeHighlightingModel::dark_shack_color_preset ());
+  add_color_preset (tr ("Solarized"), DecodeHighlightingModel::solarized_color_preset ());
+  add_color_preset (tr ("Monochrome"), DecodeHighlightingModel::monochrome_color_preset ());
+  connect (color_presets_menu, &QMenu::aboutToShow, this, [this, color_presets] {
+      QAction * matching_action = nullptr;
+      for (auto const& [action, preset] : color_presets)
+        if (next_decode_highlighing_model_.matches_color_preset (*preset))
+          {
+            if (matching_action)
+              {
+                matching_action = nullptr;
+                break;
+              }
+            matching_action = action;
+          }
+      for (auto const& entry : color_presets)
+        entry.first->setChecked (entry.first == matching_action);
     });
   ui_->color_presets_tool_button->setMenu (color_presets_menu);
 
@@ -3362,6 +3803,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     PerformanceTrace::Phase models {"configuration.models_initialize"};
     initialize_models (&startup_ports);
   }
+  connect (ui_->interface_theme_combo_box, QOverload<int>::of (&QComboBox::currentIndexChanged),
+           self_, &Configuration::interface_theme_changed);
   restart_tci_device_ = false;
 
   audio_input_device_ = next_audio_input_device_;
@@ -3384,6 +3827,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
 
   transceiver_thread_ = new QThread {this};
   transceiver_thread_->start ();
+  recovery_timer_.setInterval (100);
+  connect (&recovery_timer_, &QTimer::timeout, this, &Configuration::impl::recovery_tick);
 
   ui_->eqsluser_edit->setText (eqsl_username_);
   ui_->eqslpasswd_edit->setText (eqsl_passwd_);
@@ -3393,6 +3838,16 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
 
 Configuration::impl::~impl ()
 {
+  call3_download_.abort ();
+#ifdef WIN32
+  disconnect (&hamlib_download_, nullptr, this, nullptr);
+  hamlib_download_.abort ();
+#endif
+
+  recovery_timer_.stop ();
+  recovery_.cancel ();
+  pending_rig_open_ = false;
+  if (hamlib_stream_session_) hamlib_stream_session_->invalidate ();
   {
     PerformanceTrace::Phase transceiver_thread {"transceiver_thread.shutdown"};
     transceiver_thread_->quit ();
@@ -3411,7 +3866,14 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   next_font_ = font_;
   next_decoded_text_font_ = decoded_text_font_;
 
+  ui_->interface_theme_combo_box->setCurrentIndex (
+    ui_->interface_theme_combo_box->findData (static_cast<int> (interface_theme_)));
   ui_->language_combo_box->setCurrentIndex (ui_->language_combo_box->findData (ui_language_preference_));
+  ui_->auto_update_check_box->setChecked (update_check_enabled_);
+  {
+    auto const update_channel_index = ui_->update_channel_combo_box->findData (update_check_channel_);
+    ui_->update_channel_combo_box->setCurrentIndex (update_channel_index < 0 ? 0 : update_channel_index);
+  }
   next_audio_input_device_ = audio_input_device_;
   next_audio_input_channel_ = audio_input_channel_;
   next_audio_output_device_ = audio_output_device_;
@@ -3424,17 +3886,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
     SettingsGroup g {settings_, "Configuration"};
     find_audio_devices ();
   }
-  auto pal = ui_->callsign_line_edit->palette ();
-  if (my_callsign_.isEmpty ())
-    {
-      pal.setColor (QPalette::Base, "#ffccff");
-    }
-  else
-    {
-      pal.setColor (QPalette::Base, Qt::white);
-    }
-  ui_->callsign_line_edit->setPalette (pal);
-  ui_->grid_line_edit->setPalette (pal);
+  refresh_theme_colors ();
   ui_->callsign_line_edit->setText (my_callsign_);
   ui_->grid_line_edit->setText (my_grid_);
   ui_->latitude_line_edit->setText (have_home_coordinates_ ? QString::number (home_latitude_, 'f', 6) : QString {});
@@ -3447,6 +3899,10 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->align_spin_box2->setValue (align_steps2_);
   ui_->sbNtrials->setValue (ntrials_);
   ui_->TCI_spin_box->setValue (volume_);
+  ui_->hamlib_audio_rx_attenuation_spin_box->setValue (hamlib_audio_rx_attenuation_db_);
+  ui_->hamlib_audio_rx_check_box->setChecked (rig_params_.hamlib_audio_rx);
+  ui_->hamlib_audio_tx_check_box->setChecked (rig_params_.hamlib_audio_tx);
+  ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (rig_params_.hamlib_audio_rx);
   ui_->sbTxDelay->setValue (txDelay_);
   ui_->sbAggressive->setValue (aggressive_);
   ui_->sbDegrade->setValue (degrade_);
@@ -3505,6 +3961,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->cb_showAzimuth->setChecked(showAzimuth_);
   ui_->cb_Align->setChecked(align_);
   ui_->repeat_Tx_check_box->setChecked(repeat_Tx_);
+  ui_->repeat_Tx_limit_spin_box->setValue (repeat_Tx_limit_);
   ui_->auto_astro_check_box->setChecked(auto_astro_);
   ui_->single_decode_check_box->setChecked(single_decode_);
   ui_->cbTwoPass->setChecked(twoPass_);
@@ -3582,6 +4039,13 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->n1mm_server_name_line_edit->setText (n1mm_server_name_);
   update_udp_destination_error (ui_->n1mm_server_name_line_edit, ui_->n1mm_server_error_label);
   ui_->n1mm_server_port_spin_box->setValue (n1mm_server_port_);
+#if !HAVE_HAMLIB_STREAM_API
+  ui_->hamlib_audio_rx_group_box->setChecked (false);
+  ui_->hamlib_audio_rx_group_box->setVisible (false);
+  ui_->hamlib_audio_rx_check_box->setChecked (false);
+  ui_->hamlib_audio_tx_check_box->setChecked (false);
+#endif
+  ui_->sound_output_combo_box->setEnabled (!ui_->hamlib_audio_tx_check_box->isChecked ());
   ui_->enable_n1mm_broadcast_check_box->setChecked (broadcast_to_n1mm_);
   ui_->udpWindowToFront->setChecked(udpWindowToFront_);
   ui_->udpWindowRestore->setChecked(udpWindowRestore_);
@@ -3650,11 +4114,16 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->cbQSYmessage->setChecked(alert_QSYmessage_);
   ui_->pbAlerts->setChecked(alert_Enabled_);
 
-  ui_->pbTestCloudlog->setStyleSheet ("QPushButton {background-color: none;}");
+  set_cloudlog_test_state (Theme::State::Normal);
 
   check_visibility ();
 
   normalize_rig_selections (true, ports);
+  network_credentials_rig_ = rig_params_.rig_name;
+  network_credentials_endpoint_ = rig_params_.network_port;
+  ui_->network_username_line_edit->setText (rig_params_.network_username);
+  ui_->network_password_line_edit->setText (rig_params_.network_password);
+  ui_->remember_network_password_check_box->setChecked (remember_network_password_);
   initializing_models_ = false;
   set_rig_invariants ();
   presented_rig_params_ = gather_rig_data ();
@@ -3671,8 +4140,45 @@ void Configuration::impl::done (int r)
   QDialog::done (r);
 }
 
+void Configuration::impl::refresh_theme_colors ()
+{
+  QPalette palette;
+  if (Theme::activeId () == Theme::Id::Light && !Theme::systemContrast ())
+    {
+      palette.setColor (QPalette::Base, my_callsign_.isEmpty () ? QColor {"#ffccff"} : QColor {Qt::white});
+      for (auto group : {QPalette::Active, QPalette::Inactive})
+        palette.setColor (group, QPalette::Text, Qt::black);
+    }
+  ui_->callsign_line_edit->setPalette (palette);
+  ui_->grid_line_edit->setPalette (palette);
+  ui_->decode_highlighting_theme_note->setVisible (Theme::activeId () == Theme::Id::ColorblindSafe);
+  ui_->highlighting_list_view->refreshThemeColors ();
+  update_home_coordinates_style ();
+  set_cat_test_state (cat_test_state_);
+  set_cloudlog_test_state (cloudlog_test_state_);
+}
+
+void Configuration::impl::set_cat_test_state (Theme::State state)
+{
+  cat_test_state_ = state;
+  apply_connection_test_colors (ui_->test_CAT_push_button, state, {});
+}
+
+void Configuration::impl::set_cloudlog_test_state (Theme::State state)
+{
+  cloudlog_test_state_ = state;
+  apply_connection_test_colors (ui_->pbTestCloudlog, state, QStringLiteral ("QPushButton {background-color: none;}"));
+}
+
+Configuration::InterfaceTheme Configuration::impl::selected_interface_theme () const
+{
+  auto const selected = ui_->interface_theme_combo_box->currentData ();
+  return selected.isValid () ? static_cast<InterfaceTheme> (selected.toInt ()) : interface_theme_;
+}
+
 void Configuration::impl::read_settings ()
 {
+  interface_theme_ = Configuration::read_interface_theme (*settings_);
   SettingsGroup g {settings_, "Configuration"};
   LOG_INFO(QString{"Configuration Settings (%1)"}.arg(settings_->fileName()));
 
@@ -3741,7 +4247,7 @@ void Configuration::impl::read_settings ()
   Territory4_ = settings_->value ("Territory4",QString {}).toString ();
   highlight_orange_callsigns_ = settings_->value ("HighlightOrangeCallsigns",QString {}).toString ();
   highlight_blue_callsigns_ = settings_->value ("HighlightBlueCallsigns",QString {}).toString ();
-  hamlib_backed_up_ = settings_->value ("HamlibBackedUp",QString {}).toString ();
+  update_highlighting_rules ();
   ui_->Blacklist1->setText(Blacklist1_);
   ui_->Blacklist2->setText(Blacklist2_);
   ui_->Blacklist3->setText(Blacklist3_);
@@ -3788,7 +4294,11 @@ void Configuration::impl::read_settings ()
   check_SWR_ = settings_->value ("CheckSWR", false).toBool ();
 
   OTPinterval_ = settings_->value ("OTPinterval", 1).toUInt ();
-  OTPUrl_ = settings_->value ("OTPUrl", FoxVerifier::default_url()).toString ();
+  OTPUrl_ = FoxVerifier::normalize_url (settings_->value ("OTPUrl", FoxVerifier::default_url()).toString ());
+  if (OTPUrl_.isEmpty ())
+    {
+      OTPUrl_ = FoxVerifier::default_url ();
+    }
   OTPSeed_ = settings_->value ("OTPSeed", QString {}).toString ();
   OTPEnabled_ = settings_->value ("OTPEnabled", false).toBool ();
   ShowOTP_ = settings_->value ("ShowOTP", false).toBool ();
@@ -3827,6 +4337,20 @@ void Configuration::impl::read_settings ()
   align_steps2_ = settings_->value ("AlignSteps2", 0).toInt ();
   ntrials_ = settings_->value ("nTrials", 6).toInt ();
   volume_ = settings_->value ("volume", 0).toInt ();
+  if (settings_->contains ("HamlibAudioRxAttenuation"))
+    {
+      hamlib_audio_rx_attenuation_db_ =
+        qBound (0, settings_->value ("HamlibAudioRxAttenuation").toInt (), 90);
+    }
+  else if (settings_->contains ("HamlibAudioRxGain"))
+    {
+      hamlib_audio_rx_attenuation_db_ =
+        54 - qBound (-30, settings_->value ("HamlibAudioRxGain").toInt (), 30);
+    }
+  else
+    {
+      hamlib_audio_rx_attenuation_db_ = 0;
+    }
   txDelay_ = settings_->value ("TxDelay",0.2).toDouble();
   aggressive_ = settings_->value ("Aggressive", 4).toInt ();
   RxBandwidth_ = settings_->value ("RxBandwidth", 2500).toInt ();
@@ -3964,6 +4488,16 @@ void Configuration::impl::read_settings ()
   is_tci_ = rig_params_.rig_name.startsWith("TCI Cli");
   rig_params_.tci_port = settings_->value ("CATTCIPort","").toString ();
   rig_params_.network_port = settings_->value ("CATNetworkPort").toString ();
+  bool const matching_credentials =
+    transceiver_factory_.has_network_credentials (rig_params_.rig_name)
+    && settings_->value ("CATNetworkCredentialsRig").toString () == rig_params_.rig_name
+    && settings_->value ("CATNetworkCredentialsEndpoint").toString () == rig_params_.network_port;
+  rig_params_.network_username = matching_credentials
+    ? settings_->value ("CATNetworkUsername").toString () : QString {};
+  remember_network_password_ = matching_credentials
+    && settings_->value ("CATNetworkRememberPassword", false).toBool ();
+  rig_params_.network_password = remember_network_password_
+    ? settings_->value ("CATNetworkPassword").toString () : QString {};
   rig_params_.usb_port = settings_->value ("CATUSBPort").toString ();
   rig_params_.serial_port = settings_->value ("CATSerialPort").toString ();
   rig_params_.baud = settings_->value ("CATSerialRate", 4800).toInt ();
@@ -3976,6 +4510,15 @@ void Configuration::impl::read_settings ()
   rig_params_.rts_high = settings_->value ("RTS", false).toBool ();
   rig_params_.ptt_type = settings_->value ("PTTMethod", QVariant::fromValue (TransceiverFactory::PTT_method_VOX)).value<TransceiverFactory::PTTMethod> ();
   rig_params_.audio_source = settings_->value ("TXAudioSource", QVariant::fromValue (TransceiverFactory::TX_audio_source_front)).value<TransceiverFactory::TXAudioSource> ();
+#if HAVE_HAMLIB_STREAM_API
+  rig_params_.hamlib_audio_rx = transceiver_factory_.may_have_hamlib_audio_rx (rig_params_.rig_name)
+    && settings_->value ("HamlibAudioRx", false).toBool ();
+  rig_params_.hamlib_audio_tx = transceiver_factory_.may_have_hamlib_audio_tx (rig_params_.rig_name)
+    && settings_->value ("HamlibAudioTx", false).toBool ();
+#else
+  rig_params_.hamlib_audio_rx = false;
+  rig_params_.hamlib_audio_tx = false;
+#endif
   rig_params_.ptt_port = settings_->value ("PTTport").toString ();
   data_mode_ = settings_->value ("DataMode", QVariant::fromValue (data_mode_none)).value<Configuration::DataMode> ();
   bLowSidelobes_ = settings_->value("LowSidelobes",true).toBool();
@@ -4013,6 +4556,7 @@ void Configuration::impl::read_settings ()
   showAzimuth_ = settings_->value("showAzimuth", false).toBool();
   align_ = settings_->value("AlignDistanceAzimuth", true).toBool();
   repeat_Tx_ = settings_->value("RepeatTx",false).toBool ();
+  repeat_Tx_limit_ = qBound (1, settings_->value ("RepeatTxLimit", 30).toInt (), 60);
   auto_astro_ = settings_->value("AutoAstroWindow",false).toBool ();
   single_decode_ = settings_->value("SingleDecode",false).toBool ();
   twoPass_ = settings_->value("TwoPass",true).toBool ();
@@ -4055,6 +4599,11 @@ void Configuration::impl::read_settings ()
   clear_psk_reporter_destination (udp_server_name_, "UDPServer");
   clear_psk_reporter_destination (n1mm_server_name_, "N1MMServer");
   n1mm_server_port_ = settings_->value ("N1MMServerPort", 2333).toUInt ();
+  if (rig_params_.rig_name.startsWith ("TCI Cli") && tci_audio_)
+    {
+      rig_params_.hamlib_audio_rx = false;
+      rig_params_.hamlib_audio_tx = false;
+    }
   broadcast_to_n1mm_ = settings_->value ("BroadcastToN1MM", false).toBool ();
   accept_udp_requests_ = settings_->value ("AcceptUDPRequests", false).toBool ();
   udpWindowToFront_ = settings_->value ("udpWindowToFront",false).toBool ();
@@ -4096,7 +4645,18 @@ void Configuration::impl::read_settings ()
     if (rig_params_.ptt_type == TransceiverFactory::PTT_method_CAT) rig_params_.ptt_type = TransceiverFactory::PTT_method_VOX;
   }
 #ifdef WIN32
-  QTimer::singleShot (2500, this, &Configuration::impl::display_file_information);
+  if (!self_->hamlib_updates_supported ())
+    {
+      auto const reason = tr ("Hamlib updates are supplied with this WSJT-X build. Install an updated WSJT-X package to update Hamlib.");
+      for (auto button : {ui_->hamlib_download_button, ui_->revert_update_button})
+        {
+          button->setEnabled (false);
+          button->setToolTip (reason);
+          button->setAccessibleDescription (reason);
+        }
+      ui_->rbHamlib64->setEnabled (false);
+      ui_->rbHamlib32->setEnabled (false);
+    }
 #else
   ui_->hamlib_groupBox->setTitle("Hamlib Version");
   ui_->rbHamlib64->setVisible(false);
@@ -4105,7 +4665,6 @@ void Configuration::impl::read_settings ()
   ui_->revert_update_button->setVisible(false);
   ui_->backed_up_text->setVisible(false);
   ui_->backed_up->setVisible(false);
-  QTimer::singleShot (2500, this, &Configuration::impl::display_file_information);
 #endif
 }
 
@@ -4116,9 +4675,9 @@ void Configuration::impl::find_audio_devices ()
   //
   auto saved_name = settings_->value ("SoundInName").toString ();
   if (is_tci_ && tci_audio_) saved_name = "TCI audio";  // TCI
-  if (next_audio_input_device_.deviceName () != saved_name || next_audio_input_device_.isNull ())
+  if (audio_device_settings_name (next_audio_input_device_) != saved_name || next_audio_input_device_.isNull ())
     {
-      next_audio_input_device_ = find_audio_device (QAudio::AudioInput, ui_->sound_input_combo_box, saved_name);
+      next_audio_input_device_ = find_audio_device (AudioDirection::Input, ui_->sound_input_combo_box, saved_name);
       next_audio_input_channel_ = AudioDevice::fromString (settings_->value ("AudioInputChannel", "Mono").toString ());
       update_audio_channels (ui_->sound_input_combo_box, ui_->sound_input_combo_box->currentIndex (), ui_->sound_input_channel_combo_box, false);
       ui_->sound_input_channel_combo_box->setCurrentIndex (next_audio_input_channel_);
@@ -4128,9 +4687,9 @@ void Configuration::impl::find_audio_devices ()
   //
   saved_name = settings_->value("SoundOutName").toString();
   if (is_tci_ && tci_audio_) saved_name = "TCI audio";  // TCI
-  if (next_audio_output_device_.deviceName () != saved_name || next_audio_output_device_.isNull ())
+  if (audio_device_settings_name (next_audio_output_device_) != saved_name || next_audio_output_device_.isNull ())
     {
-      next_audio_output_device_ = find_audio_device (QAudio::AudioOutput, ui_->sound_output_combo_box, saved_name);
+      next_audio_output_device_ = find_audio_device (AudioDirection::Output, ui_->sound_output_combo_box, saved_name);
       next_audio_output_channel_ = AudioDevice::fromString (settings_->value ("AudioOutputChannel", "Mono").toString ());
       update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
       ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
@@ -4139,6 +4698,7 @@ void Configuration::impl::find_audio_devices ()
 
 void Configuration::impl::write_settings ()
 {
+  settings_->setValue (interface_theme_key, static_cast<int> (interface_theme_));
   SettingsGroup g {settings_, "Configuration"};
 
   settings_->setValue ("MyCall", my_callsign_);
@@ -4208,6 +4768,8 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("AlignSteps2", align_steps2_);
   settings_->setValue ("nTrials", ntrials_);
   settings_->setValue ("volume", volume_);
+  settings_->setValue ("HamlibAudioRxAttenuation", hamlib_audio_rx_attenuation_db_);
+  settings_->remove ("HamlibAudioRxGain");
   settings_->setValue ("TxDelay", txDelay_);
   settings_->setValue ("Aggressive", aggressive_);
   settings_->setValue ("RxBandwidth", RxBandwidth_);
@@ -4217,15 +4779,15 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("PTTport", rig_params_.ptt_port);
   settings_->setValue ("SaveDir", save_directory_.absolutePath ());
   settings_->setValue ("AzElDir", azel_directory_.absolutePath ());
-  if (!audio_input_device_.isNull ()) {
-      settings_->setValue ("SoundInName", audio_input_device_.deviceName ());
+  if (!rig_params_.hamlib_audio_rx && !audio_input_device_.isNull ()) {
+      settings_->setValue ("SoundInName", audio_device_settings_name (audio_input_device_));
       settings_->setValue ("AudioInputChannel", AudioDevice::toString (audio_input_channel_));
   } else if (is_tci_ && tci_audio_) {
     settings_->setValue ("SoundInName", "TCI audio");
     settings_->setValue ("AudioInputChannel", "TCI audio");
   }
-  if (!audio_output_device_.isNull ()) {
-    settings_->setValue ("SoundOutName", audio_output_device_.deviceName ());
+  if (!rig_params_.hamlib_audio_tx && !audio_output_device_.isNull ()) {
+    settings_->setValue ("SoundOutName", audio_device_settings_name (audio_output_device_));
     settings_->setValue ("AudioOutputChannel", AudioDevice::toString (audio_output_channel_));
   } else if (is_tci_ && tci_audio_) {
     settings_->setValue ("SoundOutName", "TCI audio");
@@ -4274,6 +4836,14 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("specOptoComments", specOp_in_comments_);
   settings_->setValue ("Rig", rig_params_.rig_name);
   settings_->setValue ("CATNetworkPort", rig_params_.network_port);
+  settings_->setValue ("CATNetworkCredentialsRig", rig_params_.rig_name);
+  settings_->setValue ("CATNetworkCredentialsEndpoint", rig_params_.network_port);
+  settings_->setValue ("CATNetworkUsername", rig_params_.network_username);
+  settings_->setValue ("CATNetworkRememberPassword", remember_network_password_);
+  if (remember_network_password_)
+    settings_->setValue ("CATNetworkPassword", rig_params_.network_password);
+  else
+    settings_->remove ("CATNetworkPassword");
   settings_->setValue ("CATUSBPort", rig_params_.usb_port);
   settings_->setValue ("CATSerialPort", rig_params_.serial_port);
   settings_->setValue ("CATSerialRate", rig_params_.baud);
@@ -4312,6 +4882,8 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("CATForceRTS", rig_params_.force_rts);
   settings_->setValue ("RTS", rig_params_.rts_high);
   settings_->setValue ("TXAudioSource", QVariant::fromValue (rig_params_.audio_source));
+  settings_->setValue ("HamlibAudioRx", rig_params_.hamlib_audio_rx);
+  settings_->setValue ("HamlibAudioTx", rig_params_.hamlib_audio_tx);
   settings_->setValue ("Polling", rig_params_.poll_interval);
   settings_->setValue ("SplitMode", QVariant::fromValue (rig_params_.split_mode));
   settings_->setValue ("VHFUHF", enable_VHF_features_);
@@ -4323,6 +4895,7 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("showAzimuth", showAzimuth_);
   settings_->setValue ("AlignDistanceAzimuth", align_);
   settings_->setValue ("RepeatTx", repeat_Tx_);
+  settings_->setValue ("RepeatTxLimit", repeat_Tx_limit_);
   settings_->setValue ("AutoAstroWindow", auto_astro_);
   settings_->setValue ("SingleDecode", single_decode_);
   settings_->setValue ("TwoPass", twoPass_);
@@ -4483,6 +5056,25 @@ void Configuration::impl::normalize_rig_selections (bool restore, QList<QSerialP
     }
 }
 
+void Configuration::impl::update_network_credentials (bool commit_endpoint)
+{
+  auto const rig = ui_->rig_combo_box->currentText ();
+  auto const endpoint = ui_->CAT_port_combo_box->currentText ();
+  auto const supported = transceiver_factory_.has_network_credentials (rig);
+  ui_->network_credentials_group_box->setVisible (supported);
+  if (network_credentials_rig_ == rig
+      && (network_credentials_endpoint_ == endpoint || !commit_endpoint))
+    return;
+
+  network_credentials_rig_ = rig;
+  network_credentials_endpoint_ = endpoint;
+  bool const restore = supported && rig == rig_params_.rig_name
+    && endpoint == rig_params_.network_port;
+  ui_->network_username_line_edit->setText (restore ? rig_params_.network_username : QString {});
+  ui_->network_password_line_edit->setText (restore ? rig_params_.network_password : QString {});
+  ui_->remember_network_password_check_box->setChecked (restore && remember_network_password_);
+}
+
 void Configuration::impl::set_rig_invariants ()
 {
   if (initializing_models_) return;
@@ -4490,7 +5082,14 @@ void Configuration::impl::set_rig_invariants ()
   stop_test_ptt ();
 
   normalize_rig_selections ();
+  update_network_credentials ();
   auto const& rig = ui_->rig_combo_box->currentText ();
+  bool const audio_rx = HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
+  bool const audio_tx = HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
+  ui_->hamlib_audio_rx_check_box->setEnabled (audio_rx);
+  ui_->hamlib_audio_tx_check_box->setEnabled (audio_tx);
+  if (!audio_rx) ui_->hamlib_audio_rx_check_box->setChecked (false);
+  if (!audio_tx) ui_->hamlib_audio_tx_check_box->setChecked (false);
   auto const& ptt_port = ui_->PTT_port_combo_box->currentText ();
   auto ptt_method = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
 
@@ -4505,7 +5104,7 @@ void Configuration::impl::set_rig_invariants ()
     ui_->sound_input_channel_combo_box->setCurrentIndex (0);
     ui_->sound_output_channel_combo_box->setCurrentIndex (0);
   }
-  ui_->test_CAT_push_button->setStyleSheet ({});
+  set_cat_test_state (Theme::State::Normal);
   ui_->CAT_poll_interval_label->setEnabled (!asynchronous_CAT);
   ui_->CAT_poll_interval_spin_box->setEnabled (!asynchronous_CAT);
 
@@ -4669,6 +5268,21 @@ bool Configuration::impl::validate ()
     }
 
   auto const radio_error = validate_radio_settings ();
+#if !HAVE_HAMLIB_STREAM_API
+  if (ui_->hamlib_audio_rx_check_box->isChecked () || ui_->hamlib_audio_tx_check_box->isChecked ())
+    {
+      find_tab (ui_->hamlib_audio_tx_check_box);
+      MessageBox::critical_message (this, tr ("Hamlib network audio is unavailable"),
+                                    tr ("This build of Hamlib does not provide audio streaming. Select local soundcard audio or install a streaming-enabled build."));
+      return false;
+    }
+#endif
+  if ((ui_->hamlib_audio_rx_check_box->isChecked () || ui_->hamlib_audio_tx_check_box->isChecked ())
+      && is_tci_ && ui_->tci_audio_check_box->isChecked ())
+    {
+      MessageBox::critical_message (this, tr ("Select either Hamlib network audio or TCI audio"));
+      return false;
+    }
 
   // Latitude/longitude are conventional signed decimal degrees.  Allow both
   // fields to be empty (legacy/grid-only configuration), but if either is
@@ -4710,7 +5324,7 @@ bool Configuration::impl::validate ()
         }
     }
 
-  if (ui_->sound_input_combo_box->currentIndex () < 0
+  if (!ui_->hamlib_audio_rx_check_box->isChecked () && ui_->sound_input_combo_box->currentIndex () < 0
       && next_audio_input_device_.isNull ())
     {
       find_tab (ui_->sound_input_combo_box);
@@ -4718,7 +5332,7 @@ bool Configuration::impl::validate ()
       return false;
     }
 
-  if (ui_->sound_input_channel_combo_box->currentIndex () < 0
+  if (!ui_->hamlib_audio_rx_check_box->isChecked () && ui_->sound_input_channel_combo_box->currentIndex () < 0
       && next_audio_input_device_.isNull ())
     {
       find_tab (ui_->sound_input_combo_box);
@@ -4726,7 +5340,8 @@ bool Configuration::impl::validate ()
       return false;
     }
 
-  if (ui_->sound_output_combo_box->currentIndex () < 0
+  if (!ui_->hamlib_audio_tx_check_box->isChecked ()
+      && ui_->sound_output_combo_box->currentIndex () < 0
       && next_audio_output_device_.isNull ())
     {
       find_tab (ui_->sound_output_combo_box);
@@ -4791,6 +5406,8 @@ int Configuration::impl::exec ()
   next_macros_.setStringList (macros_.stringList ());
 
   have_rig_ = rig_active_;	// record that we started with a rig open
+  if (recovery_.active ()) have_rig_ = true;
+  recovery_manual_replacement_ = false;
   rig_changed_ = false;
 
   // pick up USB serial adapters plugged in since the dialog was last shown
@@ -4798,12 +5415,15 @@ int Configuration::impl::exec ()
   fill_port_combo_box (ui_->footswitch_port_combo_box, ports);
 
   initialize_models (&ports);
+  // The Windows Hamlib backup is created after construction, so read file details on each open.
+  display_file_information ();
 
   return QDialog::exec();
 }
 
 TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
 {
+  update_network_credentials (true);
   TransceiverFactory::ParameterPack result;
   result.rig_name = ui_->rig_combo_box->currentText ();
 
@@ -4838,6 +5458,13 @@ TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
       break;
     }
 
+  if (transceiver_factory_.has_network_credentials (result.rig_name)
+      && result.rig_name == network_credentials_rig_
+      && result.network_port == network_credentials_endpoint_)
+    {
+      result.network_username = ui_->network_username_line_edit->text ();
+      result.network_password = ui_->network_password_line_edit->text ();
+    }
   result.baud = ui_->CAT_serial_baud_combo_box->currentText ().toInt ();
   result.data_bits = static_cast<TransceiverFactory::DataBits> (ui_->CAT_data_bits_button_group->checkedId ());
   result.stop_bits = static_cast<TransceiverFactory::StopBits> (ui_->CAT_stop_bits_button_group->checkedId ());
@@ -4852,6 +5479,12 @@ TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
   result.ptt_type = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
   result.ptt_port = ui_->PTT_port_combo_box->currentText ();
   result.audio_source = static_cast<TransceiverFactory::TXAudioSource> (ui_->TX_audio_source_button_group->checkedId ());
+  result.hamlib_audio_rx = HAVE_HAMLIB_STREAM_API
+    && transceiver_factory_.may_have_hamlib_audio_rx (result.rig_name)
+    && ui_->hamlib_audio_rx_check_box->isChecked ();
+  result.hamlib_audio_tx = HAVE_HAMLIB_STREAM_API
+    && transceiver_factory_.may_have_hamlib_audio_tx (result.rig_name)
+    && ui_->hamlib_audio_tx_check_box->isChecked ();
   result.split_mode = static_cast<TransceiverFactory::SplitMode> (ui_->split_mode_button_group->checkedId ());
   return result;
 }
@@ -4874,7 +5507,8 @@ void Configuration::impl::accept ()
           warn_tx_inhibit_restart_blocked ();
           return;
         }
-      // Keep Settings open if the changed rig parameters cannot be applied.
+      recovery_qualification_suspended_ = true;
+      cancel_recovery ();
       if (!open_rig ()) return;
     }
 
@@ -4891,6 +5525,7 @@ void Configuration::impl::accept ()
   // parameters so extract values from models and make them live
   //
 
+  interface_theme_ = selected_interface_theme ();
   if (next_font_ != font_)
     {
       font_ = next_font_;
@@ -4905,6 +5540,8 @@ void Configuration::impl::accept ()
       Q_EMIT self_->decoded_text_font_changed (decoded_text_font_);
     }
 
+  remember_network_password_ = transceiver_factory_.has_network_credentials (temp_rig_params.rig_name)
+    && ui_->remember_network_password_check_box->isChecked ();
   rig_params_ = temp_rig_params; // now we can go live with the rig
                                  // related configuration parameters
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
@@ -4959,9 +5596,9 @@ void Configuration::impl::accept ()
       audio_output_channel_ = next_audio_output_channel_;
       restart_sound_output_device_ = true;
     }
-  // qDebug () << "Configure::accept: audio i/p:" << audio_input_device_.deviceName ()
+  // qDebug () << "Configure::accept: audio i/p:" << audio_device_settings_name (audio_input_device_)
   //           << "chan:" << audio_input_channel_
-  //           << "o/p:" << audio_output_device_.deviceName ()
+  //           << "o/p:" << audio_device_settings_name (audio_output_device_)
   //           << "chan:" << audio_output_channel_
   //           << "reset i/p:" << restart_sound_input_device_
   //           << "reset o/p:" << restart_sound_output_device_;
@@ -5023,6 +5660,7 @@ void Configuration::impl::accept ()
   Territory4_= ui_->Territory4->text ();
   highlight_orange_callsigns_= ui_-> highlight_orange_callsigns->text ().toUpper ();
   highlight_blue_callsigns_= ui_-> highlight_blue_callsigns->text ().toUpper ();
+  update_highlighting_rules ();
   PWR_and_SWR_ = ui_->PWR_and_SWR_check_box->isChecked ();
   check_SWR_ = ui_->check_SWR_check_box->isChecked ();
 
@@ -5040,6 +5678,7 @@ void Configuration::impl::accept ()
   align_steps2_ = ui_->align_spin_box2->value ();
   ntrials_ = ui_->sbNtrials->value ();
   volume_ = ui_->TCI_spin_box->value ();
+  hamlib_audio_rx_attenuation_db_ = ui_->hamlib_audio_rx_attenuation_spin_box->value ();
   txDelay_ = ui_->sbTxDelay->value ();
   aggressive_ = ui_->sbAggressive->value ();
   degrade_ = ui_->sbDegrade->value ();
@@ -5094,6 +5733,7 @@ void Configuration::impl::accept ()
   showAzimuth_ = ui_->cb_showAzimuth->isChecked();
   align_ = ui_->cb_Align->isChecked();
   repeat_Tx_ = ui_->repeat_Tx_check_box->isChecked ();
+  repeat_Tx_limit_ = ui_->repeat_Tx_limit_spin_box->value ();
   auto_astro_ = ui_->auto_astro_check_box->isChecked ();
   single_decode_ = ui_->single_decode_check_box->isChecked ();
   twoPass_ = ui_->cbTwoPass->isChecked ();
@@ -5134,7 +5774,9 @@ void Configuration::impl::accept ()
   opCall_=ui_->opCallEntry->text();
   OTPinterval_=ui_->sbOTPinterval->value();
   OTPSeed_=ui_->OTPSeed->text();
-  OTPUrl_=ui_->OTPUrl->text();
+  auto const otp_url = FoxVerifier::normalize_url (ui_->OTPUrl->text ());
+  OTPUrl_ = otp_url.isEmpty () ? FoxVerifier::default_url () : otp_url;
+  ui_->OTPUrl->setText (OTPUrl_);
   OTPEnabled_=ui_->cbOTP->isChecked();
   ShowOTP_=ui_->cbShowOTP->isChecked();
 
@@ -5260,6 +5902,15 @@ void Configuration::impl::accept ()
       Q_EMIT self_->ui_language_preference_changed (language);
     }
 
+  bool const update_enabled = ui_->auto_update_check_box->isChecked ();
+  auto const update_channel = ui_->update_channel_combo_box->currentData ().toString ();
+  if (update_enabled != update_check_enabled_ || update_channel != update_check_channel_)
+    {
+      update_check_enabled_ = update_enabled;
+      update_check_channel_ = update_channel;
+      Q_EMIT self_->update_check_preferences_changed (update_enabled, update_channel);
+    }
+
   auto const adif_log_file = next_adif_log_file_.trimmed ().isEmpty ()
     ? QString {} : QDir::cleanPath (writeable_data_dir_.absoluteFilePath (next_adif_log_file_.trimmed ()));
   auto history_files = WorkedBefore::normalize_history_files (
@@ -5299,7 +5950,8 @@ void Configuration::impl::reject ()
 
   // check if the Transceiver instance changed, in which case we need
   // to re open any prior Transceiver type
-  if (rig_changed_)
+  if (!recovery_.active () && !recovery_stopped_
+      && (rig_changed_ || recovery_manual_replacement_))
     {
       if (have_rig_)
         {
@@ -5313,9 +5965,9 @@ void Configuration::impl::reject ()
         }
     }
 
-  // qDebug () << "Configure::reject: audio i/p:" << audio_input_device_.deviceName ()
+  // qDebug () << "Configure::reject: audio i/p:" << audio_device_settings_name (audio_input_device_)
   //           << "chan:" << audio_input_channel_
-  //           << "o/p:" << audio_output_device_.deviceName ()
+  //           << "o/p:" << audio_device_settings_name (audio_output_device_)
   //           << "chan:" << audio_output_channel_
   //           << "reset i/p:" << restart_sound_input_device_
   //           << "reset o/p:" << restart_sound_output_device_;
@@ -5325,7 +5977,7 @@ void Configuration::impl::reject ()
 
 void Configuration::impl::on_font_push_button_clicked ()
 {
-  next_font_ = QFontDialog::getFont (0, next_font_, this);
+  next_font_ = QFontDialog::getFont (nullptr, next_font_, this, QString {}, font_dialog_options ());
 }
 
 void Configuration::impl::apply_color_preset (DecodeHighlightingModel::ColorPreset const& preset)
@@ -5548,7 +6200,8 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
   connect (add, &QPushButton::clicked, &dialog, [&dialog, sources, hint, append_item, selected_paths, &primary_path] {
       auto paths = QFileDialog::getOpenFileNames (&dialog, tr ("Add read-only ADIF history"),
                                                  QFileInfo {primary_path}.absolutePath (),
-                                                 tr ("ADIF files (*.adi *.adif);;All files (*)"));
+                                                 tr ("ADIF files (*.adi *.adif);;All files (*)"), nullptr,
+                                                 Theme::fileDialogOptions ());
       if (paths.isEmpty ()) return;
       auto const existing = selected_paths ();
       auto const proposed = existing + paths;
@@ -5564,7 +6217,7 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
            [&dialog, sources, hint, append_item, selected_folders, &primary_path] {
       auto const path = QFileDialog::getExistingDirectory (&dialog, tr ("Add read-only ADIF history folder"),
                                                           QFileInfo {primary_path}.absolutePath (),
-                                                          QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+                                                          Theme::fileDialogOptions (QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks));
       if (path.isEmpty ()) return;
       auto const existing = selected_folders ();
       auto proposed = existing;
@@ -5645,7 +6298,7 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
       auto const path = QFileDialog::getSaveFileName (&dialog, tr ("Writable WSJT-X ADIF log"),
                                                      QDir::fromNativeSeparators (primary->text ()),
                                                      tr ("ADIF files (*.adi *.adif);;All files (*)"),
-                                                     nullptr, QFileDialog::DontConfirmOverwrite);
+                                                     nullptr, Theme::fileDialogOptions (QFileDialog::DontConfirmOverwrite));
       if (path.isEmpty ()) return;
       auto absolute = [] (QString const& file) {return QDir::cleanPath (QFileInfo {file}.absoluteFilePath ());};
       chosen_log = absolute (path);
@@ -5683,9 +6336,9 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
 void Configuration::impl::on_CTY_download_button_clicked (bool /*clicked*/)
 {
   ui_->CTY_download_button->setEnabled (false); // disable button until download is complete
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
+  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
   cty_download_.configure(network_manager_,
-                          "http://www.country-files.com/bigcty/cty.dat",
+                          "https://www.country-files.com/bigcty/cty.dat",
                           dataPath.absoluteFilePath("cty.dat"),
                           "WSJT-X CTY Downloader");
 
@@ -5716,80 +6369,62 @@ void Configuration::impl::after_CTY_downloaded ()
 
 void Configuration::impl::on_CALL3_download_button_clicked (bool /*clicked*/)
 {
-  ui_->CALL3_download_button->setEnabled (false); // disable button until download is complete
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  if (g.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  QFile f {dataPath.absolutePath() + "/" + "CALL3.TXT"};
-  if (f.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  call3_download_.configure(network_manager_,
-                            "https://wsjt-x-improved.sourceforge.io/CALL3.TXT",
-                            dataPath.absoluteFilePath("CALL3.TXT"),
-                            "Downloading latest CALL3.TXT file");
-
-  connect (&call3_download_, &FileDownload::complete, this, &Configuration::impl::after_CALL3_downloaded, Qt::UniqueConnection);
-  connect (&call3_download_, &FileDownload::error, this, &Configuration::impl::error_during_CALL3_download, Qt::UniqueConnection);
-  call3_download_.start_download();
-  ui_->CALL3_file_label->setText("Downloading ...");
+  start_CALL3_download ("CALL3.TXT");
 }
 
 void Configuration::impl::on_CALL3_EME_download_button_clicked (bool /*clicked*/)
 {
-  ui_->CALL3_EME_download_button->setEnabled (false); // disable button until download is complete
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  if (g.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  QFile f {dataPath.absolutePath() + "/" + "CALL3.TXT"};
-  if (f.exists()) QFile::rename(dataPath.absolutePath() + "/" + "CALL3.TXT", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  call3_download_.configure(network_manager_,
-                            "https://wsjt-x-improved.sourceforge.io/CALL3_EME.TXT",
-                            dataPath.absoluteFilePath("CALL3.TXT"),
-                            "Downloading latest CALL3.TXT file");
-
-  connect (&call3_download_, &FileDownload::complete, this, &Configuration::impl::after_CALL3_downloaded, Qt::UniqueConnection);
-  connect (&call3_download_, &FileDownload::error, this, &Configuration::impl::error_during_CALL3_download, Qt::UniqueConnection);
-  call3_download_.start_download();
-  ui_->CALL3_file_label->setText("Downloading ...");
+  start_CALL3_download ("CALL3_EME.TXT");
 }
 
-void Configuration::impl::error_during_CALL3_download (QString const& reason)
+void Configuration::impl::start_CALL3_download (QString const& filename)
 {
-  MessageBox::warning_message (this, tr ("Error Loading CALL3.TXT file"), reason);
-  ui_->CALL3_download_button->setEnabled (true);
-  ui_->CALL3_EME_download_button->setEnabled (true);
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile f {dataPath.absolutePath() + "/" + "CALL3.TXT"};
-  if (!f.exists()) QFile::copy(dataPath.absolutePath() + "/" + "CALL3_backup.TXT", dataPath.absolutePath() + "/" + "CALL3.TXT");
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  QFile h {dataPath.absolutePath() + "/" + "CALL3_backup.tmp"};
-  if (!g.exists() and h.exists()) {
-    QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.tmp", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  } else {
-    if (h.exists()) QFile::remove(dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  }
-  read_CALL3_version ();
+  if (call3_download_active_) return;
+  call3_download_active_ = true;
+  call3_download_error_.clear ();
+  ui_->CALL3_download_button->setEnabled (false);
+  ui_->CALL3_EME_download_button->setEnabled (false);
+
+  auto const current = writeable_data_dir_.absoluteFilePath ("CALL3.TXT");
+  auto const backup = writeable_data_dir_.absoluteFilePath ("CALL3_backup.TXT");
+  auto const previous = writeable_data_dir_.absoluteFilePath ("CALL3_backup.tmp");
+  if (QFile::exists (backup)) QFile::rename (backup, previous);
+  if (QFile::exists (current)) QFile::rename (current, backup);
+  call3_download_.configure (network_manager_, "https://wsjt-x-improved.sourceforge.io/" + filename,
+                            current, "Downloading latest CALL3.TXT file");
+  ui_->CALL3_file_label->setText (tr ("Downloading ..."));
+  call3_download_.start_download ();
 }
 
-void Configuration::impl::after_CALL3_downloaded ()
+void Configuration::impl::finish_CALL3_download (bool saved)
 {
+  if (!call3_download_active_) return;
+  auto const current = writeable_data_dir_.absoluteFilePath ("CALL3.TXT");
+  auto const backup = writeable_data_dir_.absoluteFilePath ("CALL3_backup.TXT");
+  auto const previous = writeable_data_dir_.absoluteFilePath ("CALL3_backup.tmp");
+  if (!saved && !QFile::exists (current)) QFile::copy (backup, current);
+  if (QFile::exists (previous))
+    {
+      if (QFile::exists (backup)) QFile::remove (previous);
+      else QFile::rename (previous, backup);
+    }
+  read_CALL3_version ();
+  call3_download_active_ = false;
   ui_->CALL3_download_button->setEnabled (true);
   ui_->CALL3_EME_download_button->setEnabled (true);
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile g {dataPath.absolutePath() + "/" + "CALL3_backup.TXT"};
-  QFile h {dataPath.absolutePath() + "/" + "CALL3_backup.tmp"};
-  if (!g.exists() and h.exists()) {
-    QFile::rename(dataPath.absolutePath() + "/" + "CALL3_backup.tmp", dataPath.absolutePath() + "/" + "CALL3_backup.TXT");
-  } else {
-    if (h.exists()) QFile::remove(dataPath.absolutePath() + "/" + "CALL3_backup.tmp");
-  }
-  read_CALL3_version ();
+  if (!saved)
+    {
+      auto const reason = call3_download_error_;
+      QMetaObject::invokeMethod (this, [this, reason] {
+        MessageBox::warning_message (this, tr ("Error Loading CALL3.TXT file"), reason);
+      }, Qt::QueuedConnection);
+    }
 }
 
 void Configuration::impl::read_CALL3_version ()
 {
   QString text;
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::DataLocation)};
-  QFile call3file {dataPath.absolutePath() + "/" + "CALL3.TXT"};
+  QFile call3file {writeable_data_dir_.absoluteFilePath ("CALL3.TXT")};
     QTextStream call3stream(&call3file);
     if(call3file.open (QIODevice::ReadOnly | QIODevice::Text)) {
         while (!call3stream.atEnd()) {
@@ -5814,100 +6449,119 @@ void Configuration::impl::on_LotW_CSV_fetch_push_button_clicked (bool /*checked*
 
 void Configuration::impl::on_decoded_text_font_push_button_clicked ()
 {
-  next_decoded_text_font_ = QFontDialog::getFont (0, next_decoded_text_font_, this
-                                                  , tr ("WSJT-X Decoded Text Font Chooser")
-                                                  , QFontDialog::MonospacedFonts
-                                                  );
+  next_decoded_text_font_ = QFontDialog::getFont (nullptr, next_decoded_text_font_, this,
+                                                 tr ("WSJT-X Decoded Text Font Chooser"),
+                                                 font_dialog_options (QFontDialog::MonospacedFonts));
 }
 
 void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
 {
+  if (!self_->hamlib_updates_supported ()) return;
 #ifdef WIN32
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  SettingsGroup g {settings_, "Configuration"};
-  settings_->setValue ("HamlibBackedUp", hamlib);
-  settings_->sync ();
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  QFile f1 {dataPath.absolutePath() + "/" + "libhamlib-4_old.dll"};
-  QFile f2 {dataPath.absolutePath() + "/" + "libhamlib-4_new.dll"};
-  if (f1.exists()) f1.remove();
-  if (f2.exists()) f2.remove();
-  ui_->hamlib_download_button->setEnabled (false);
-  ui_->revert_update_button->setEnabled (false);
-  if (ui_->rbHamlib32->isChecked()) {
-    hamlib_download_.configure(network_manager_,
-                               "https://hamlib.sourceforge.net/snapshots-4.7/dll32/libhamlib-4.dll",
-                               dataPath.absoluteFilePath("libhamlib-4_new.dll"),
-                               "Downloading latest libhamlib-4.dll");
-  } else {
-    hamlib_download_.configure(network_manager_,
-                               "https://hamlib.sourceforge.net/snapshots-4.7/dll64/libhamlib-4.dll",
-                               dataPath.absoluteFilePath("libhamlib-4_new.dll"),
-                               "Downloading latest libhamlib-4.dll");
-  }
-  connect (&hamlib_download_, &FileDownload::complete, this, &Configuration::impl::after_hamlib_downloaded, Qt::UniqueConnection);
-  connect (&hamlib_download_, &FileDownload::error, this, &Configuration::impl::error_during_hamlib_download, Qt::UniqueConnection);
-  ui_->in_use->setText("Downloading ...");
+  if (!hamlib_ || hamlib_update_files_ || hamlib_->update_requires_exit ()) return;
 
-  hamlib_download_.start_download();
+  auto files = std::make_unique<HamlibLibraryFiles> (hamlib_->directory ());
+  auto error = files->acquire ();
+  if (error.isEmpty ())
+    {
+      using Installed = HamlibUpdateState::Installed;
+      switch (hamlib_->installed_library (*files))
+        {
+        case Installed::Current: break;
+        case Installed::RestartNeeded:
+          error = tr ("Restart WSJT-X to load the installed Hamlib before updating it.");
+          break;
+        case Installed::Unknown:
+          error = tr ("Could not verify that the installed Hamlib DLL is the one in use.");
+          break;
+        }
+    }
+  if (!error.isEmpty ())
+    {
+      files.reset ();
+      display_file_information ();
+      MessageBox::warning_message (this, tr ("Hamlib update unavailable"), error);
+      return;
+    }
+
+  auto const url = ui_->rbHamlib32->isChecked ()
+    ? "https://hamlib.sourceforge.net/snapshots-4.7/dll32/libhamlib-4.dll"
+    : "https://hamlib.sourceforge.net/snapshots-4.7/dll64/libhamlib-4.dll";
+  hamlib_download_.configure (network_manager_, url, files->staged_path (), "Downloading latest libhamlib-4.dll");
+  hamlib_update_files_ = std::move (files);
+  hamlib_download_error_.clear ();
+  display_file_information ();
+  hamlib_download_.start_download ();
 #else
   MessageBox::warning_message (this, tr ("Hamlib update only available on Windows."));
 #endif
 }
 
-void Configuration::impl::error_during_hamlib_download (QString const& reason)
-{
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  MessageBox::warning_message (this, tr ("Error Loading libhamlib-4.dll"), reason);
-  ui_->hamlib_download_button->setEnabled (true);
-  ui_->revert_update_button->setEnabled (true);
 #ifdef WIN32
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
-#else
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
-#endif
-}
-
-void Configuration::impl::after_hamlib_downloaded ()
+void Configuration::impl::finish_hamlib_download (bool saved)
 {
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  QFile::rename(dataPath.absolutePath() + "/" + "libhamlib-4.dll", dataPath.absolutePath() + "/" + "libhamlib-4_old.dll");
-  QTimer::singleShot (1000, this, [=] {
-    QFile::rename(dataPath.absolutePath() + "/" + "libhamlib-4_new.dll", dataPath.absolutePath() + "/" + "libhamlib-4.dll");
-    ui_->in_use->setText("Download completed. Restart the program.");
-  });
-  QTimer::singleShot (1500, this, [=] {
-    MessageBox::information_message (this, tr ("Hamlib Update successful \n\nNew Hamlib will be used after restart"));
-    ui_->revert_update_button->setEnabled (true);
-    ui_->hamlib_download_button->setEnabled (true);
-  });
+  if (!hamlib_update_files_) return;
+  using Outcome = HamlibLibraryFiles::Outcome;
+  auto const result = saved ? hamlib_update_files_->install_staged ()
+    : HamlibLibraryFiles::Result {Outcome::Failed, hamlib_download_error_};
+  if (result.outcome == Outcome::Changed)
+    {
+      SettingsGroup g {settings_, "Configuration"};
+      settings_->setValue ("HamlibBackedUp", Configuration::hamlib_version_string ());
+      hamlib_->record_update ();
+      hamlib_->installed_library (*hamlib_update_files_);
+    }
+  hamlib_update_files_.reset ();
+  display_file_information ();
+  QMetaObject::invokeMethod (this, [this, result] {
+    switch (result.outcome)
+      {
+      case Outcome::Changed:
+        MessageBox::information_message (this, tr ("Hamlib update installed successfully."));
+        break;
+      case Outcome::AlreadyMatches:
+        MessageBox::information_message (this, tr ("Hamlib is already up to date."));
+        break;
+      case Outcome::Failed:
+        MessageBox::warning_message (this, tr ("Hamlib update failed"), result.detail);
+        break;
+      }
+  }, Qt::QueuedConnection);
 }
+#endif
 
 void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 {
+  if (!self_->hamlib_updates_supported ()) return;
 #ifdef WIN32
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  QFile f {dataPath.absolutePath() + "/" + "libhamlib-4_old.dll"};
-  if (f.exists()) {
-    ui_->revert_update_button->setEnabled (false);
-    ui_->hamlib_download_button->setEnabled (false);
-    QFile::rename(dataPath.absolutePath() + "/" + "libhamlib-4.dll", dataPath.absolutePath() + "/" + "libhamlib-4_new.dll");
-    QTimer::singleShot (1000, this, [=] {
-      QFile::copy(dataPath.absolutePath() + "/" + "libhamlib-4_old.dll", dataPath.absolutePath() + "/" + "libhamlib-4.dll");
-    });
-    QTimer::singleShot (2000, this, [=] {
-      MessageBox::information_message (this, tr ("Hamlib successfully reverted \n\nReverted Hamlib will be used after restart"));
-      ui_->revert_update_button->setEnabled (true);
-      ui_->hamlib_download_button->setEnabled (true);
-    });
-  } else {
-    MessageBox::warning_message (this, tr ("No Hamlib update found that could be reverted"));
-  }
+  if (!hamlib_ || hamlib_update_files_) return;
+  using Outcome = HamlibLibraryFiles::Outcome;
+  using Installed = HamlibUpdateState::Installed;
+  auto installed = Installed::Unknown;
+  auto const result = [&] {
+    HamlibLibraryFiles const files {hamlib_->directory ()};
+    auto const restored = files.restore_backup ();
+    if (restored.outcome == Outcome::Changed) installed = hamlib_->installed_library (files);
+    return restored;
+  }();
+  display_file_information ();
+  switch (result.outcome)
+    {
+    case Outcome::AlreadyMatches:
+      MessageBox::information_message (this, tr ("The installed Hamlib DLL already matches the backup."));
+      break;
+    case Outcome::Failed:
+      MessageBox::warning_message (this, tr ("Hamlib revert failed"), result.detail);
+      break;
+    case Outcome::Changed:
+      if (installed == Installed::Current)
+        MessageBox::information_message (this, tr ("Hamlib backup restored. WSJT-X is already using this version."));
+      else if (installed == Installed::RestartNeeded)
+        MessageBox::information_message (this, tr ("Hamlib backup restored. Restart WSJT-X to use it."));
+      else
+        MessageBox::information_message (this, tr ("Hamlib backup restored on disk."));
+      break;
+    }
 #else
   MessageBox::warning_message (this, tr ("Hamlib update only available on Windows."));
 #endif
@@ -5915,27 +6569,43 @@ void Configuration::impl::on_revert_update_button_clicked (bool /*clicked*/)
 
 void Configuration::impl::display_file_information ()
 {
+  ui_->in_use->setText (Configuration::hamlib_version_string ());
 #ifdef WIN32
-  QDir dataPath = QCoreApplication::applicationDirPath();
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
-  QFileInfo fi2(dataPath.absolutePath() + "/" + "libhamlib-4_old.dll");
-  QString birthTime2 = fi2.birthTime().toString("yyyy-MM-dd hh:mm");
-  QFile f {dataPath.absolutePath() + "/" + "libhamlib-4_old.dll"};
-  if (f.exists()) {
-    if (hamlib_backed_up_=="") {
-      ui_->backed_up->setText(QString{"no hamlib data available, file saved %1"}.arg(birthTime2));
-    } else {
-      ui_->backed_up->setText(hamlib_backed_up_);
+  if (!hamlib_ || !self_->hamlib_updates_supported ())
+    {
+      ui_->hamlib_download_button->setEnabled (false);
+      ui_->revert_update_button->setEnabled (false);
+      ui_->backed_up->clear ();
+      return;
     }
-  } else {
-      ui_->backed_up->setText("");
-  }
-#else
-  extern char* hamlib_version2;
-  QString hamlib = QString(QLatin1String(hamlib_version2));
-  ui_->in_use->setText(hamlib);
+  HamlibLibraryFiles const files {hamlib_->directory ()};
+  using Installed = HamlibUpdateState::Installed;
+  auto const downloading = bool (hamlib_update_files_);
+  auto const installed = downloading ? Installed::Unknown : hamlib_->installed_library (files);
+  auto const update_requires_exit = hamlib_->update_requires_exit ();
+  ui_->hamlib_download_button->setEnabled (!downloading && !update_requires_exit
+                                          && installed != Installed::RestartNeeded);
+  ui_->revert_update_button->setEnabled (!downloading);
+  if (downloading)
+    ui_->in_use->setText (tr ("Downloading ..."));
+  else if (installed == Installed::RestartNeeded)
+    ui_->in_use->setText (tr ("Restart WSJT-X to use the installed Hamlib DLL."));
+  else if (installed == Installed::Current && update_requires_exit)
+    ui_->in_use->setText (tr ("%1 (restart WSJT-X before updating again)").arg (ui_->in_use->text ()));
+
+  QFileInfo const backup {files.backup_path ()};
+  if (backup.exists ())
+    {
+      SettingsGroup g {settings_, "Configuration"};
+      auto const version = settings_->value ("HamlibBackedUp").toString ();
+      ui_->backed_up->setText (version.isEmpty ()
+          ? tr ("no hamlib data available, file saved %1").arg (backup.birthTime ().toString ("yyyy-MM-dd hh:mm"))
+          : version);
+    }
+  else
+    {
+      ui_->backed_up->clear ();
+    }
 #endif
 }
 
@@ -6001,7 +6671,15 @@ void Configuration::impl::on_test_CAT_push_button_clicked ()
       return;
     }
 
-  ui_->test_CAT_push_button->setStyleSheet ({});
+  if (tx_inhibit_blocks_rig_restart (gather_rig_data (), true))
+    {
+      warn_tx_inhibit_restart_blocked ();
+      return;
+    }
+  recovery_manual_replacement_ = recovery_manual_replacement_ || recovery_.active () || recovery_stopped_;
+  recovery_qualification_suspended_ = true;
+  cancel_recovery ();
+  set_cat_test_state (Theme::State::Normal);
   if (open_rig (true))
     {
        // Q_EMIT sync (true);
@@ -6025,7 +6703,7 @@ void Configuration::impl::handle_cloudlog_connection_check_result (Cloudlog::Con
       set_cloudlog_station_profiles (result.stationProfiles);
     }
 
-  ui_->pbTestCloudlog->setStyleSheet (cloudlog_connection_check_style (result.status));
+  set_cloudlog_test_state (cloudlog_connection_check_state (result.status));
 
   auto tooltip = result.message;
   if (!result.detail.isEmpty ())
@@ -6096,7 +6774,7 @@ void Configuration::impl::on_cbCloudlog_toggled (bool checked)
   ui_->pbTestCloudlog->setEnabled (enabled);
   ui_->cloudlog_radio_name_label->setEnabled (radio_enabled);
   ui_->leCloudlogRadioName->setEnabled (radio_enabled);
-  ui_->pbTestCloudlog->setStyleSheet ("QPushButton {background-color: none;}");
+  set_cloudlog_test_state (Theme::State::Normal);
 }
 
 void Configuration::impl::on_cbCloudlogRadio_toggled (bool)
@@ -6228,8 +6906,8 @@ void Configuration::impl::on_refresh_push_button_clicked ()
   //
   // load combo boxes with audio setup choices
   //
-//  default_audio_input_device_selected_ = load_audio_devices (QAudio::AudioInput, ui_->sound_input_combo_box, &audio_input_device_);
-//  default_audio_output_device_selected_ = load_audio_devices (QAudio::AudioOutput, ui_->sound_output_combo_box, &audio_output_device_);
+//  default_audio_input_device_selected_ = load_audio_devices (AudioDirection::Input, ui_->sound_input_combo_box, &audio_input_device_);
+//  default_audio_output_device_selected_ = load_audio_devices (AudioDirection::Output, ui_->sound_output_combo_box, &audio_output_device_);
 
   update_audio_channels (ui_->sound_input_combo_box, ui_->sound_input_combo_box->currentIndex (), ui_->sound_input_channel_combo_box, false);
   update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
@@ -6252,11 +6930,11 @@ void Configuration::impl::on_tci_audio_check_box_clicked(bool checked)
   }
 }
 
-void Configuration::impl::on_TCI_spin_box_valueChanged(double a)
+void Configuration::impl::on_hamlib_audio_rx_attenuation_spin_box_valueChanged (
+  int attenuationDb)
 {
-  volume_ = a;
+  Q_EMIT self_->hamlib_audio_rx_attenuation_changed (attenuationDb);
 }
-
 
 void Configuration::impl::on_grid_line_edit_editingFinished ()
 {
@@ -6306,11 +6984,13 @@ void Configuration::impl::update_home_coordinates_style ()
   for (auto edit : {ui_->latitude_line_edit, ui_->longitude_line_edit})
     {
       QPalette pal;
-      if (user_entered)
+      if (user_entered && !Theme::systemContrast ())
         {
-          pal = edit->palette ();
-          pal.setColor (QPalette::Base, "#ffffcc");
-          pal.setColor (QPalette::Text, Qt::black);
+          auto const themed = Theme::nightRendering () || Theme::activeId () == Theme::Id::ColorblindSafe;
+          auto const colors = themed ? Theme::colors (Theme::State::Information)
+            : StateColors {QColor {"#ffffcc"}, Qt::black};
+          pal.setColor (QPalette::Base, colors.background);
+          pal.setColor (QPalette::Text, colors.foreground);
         }
       edit->setPalette (pal);
     }
@@ -6503,6 +7183,15 @@ void Configuration::impl::on_move_highlighting_up_push_button_clicked (bool /* c
   move_selected_highlighting_rule (-1);
 }
 
+void Configuration::impl::update_highlighting_rules ()
+{
+  auto rules = HighlightingRules::parseLegacyEntries (highlight_blue_callsigns_, HighlightingRules::Color::Blue);
+  rules.append (HighlightingRules::parseLegacyEntries (highlight_orange_callsigns_, HighlightingRules::Color::Orange));
+  if (rules == highlighting_rule_items_) return;
+  highlighting_rule_items_ = rules;
+  highlighting_rules_ = HighlightingRules::RuleSet {HighlightingRules::definitions_for (rules)};
+}
+
 void Configuration::impl::on_move_highlighting_down_push_button_clicked (bool /* checked */)
 {
   move_selected_highlighting_rule (1);
@@ -6620,7 +7309,8 @@ void Configuration::impl::delete_frequencies ()
 
 void Configuration::impl::load_frequencies ()
 {
-  auto file_name = QFileDialog::getOpenFileName (this, tr ("Load Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"));
+  auto file_name = QFileDialog::getOpenFileName (this, tr ("Load Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"),
+                                                 nullptr, Theme::fileDialogOptions ());
   if (!file_name.isNull ())
     {
       auto const list = read_frequencies_file (file_name);
@@ -6640,7 +7330,8 @@ void Configuration::impl::load_frequencies ()
 
 void Configuration::impl::merge_frequencies ()
 {
-  auto file_name = QFileDialog::getOpenFileName (this, tr ("Merge Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"));
+  auto file_name = QFileDialog::getOpenFileName (this, tr ("Merge Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"),
+                                                 nullptr, Theme::fileDialogOptions ());
   if (!file_name.isNull ())
     {
       next_frequencies_.frequency_list_merge (read_frequencies_file (file_name)); // update the model
@@ -6651,7 +7342,12 @@ void Configuration::impl::merge_frequencies ()
 FrequencyList_v2_101::FrequencyItems Configuration::impl::read_frequencies_file (QString const& file_name)
 {
   QFile frequencies_file {file_name};
-  frequencies_file.open (QFile::ReadOnly);
+  if (!frequencies_file.open (QFile::ReadOnly))
+    {
+      MessageBox::critical_message (this, tr ("Error reading frequency file"),
+                                    frequencies_file.errorString ());
+      return {};
+    }
   QDataStream ids {&frequencies_file};
   FrequencyList_v2_101::FrequencyItems list;
   FrequencyList_v2::FrequencyItems list_v100;
@@ -6741,13 +7437,19 @@ FrequencyList_v2_101::FrequencyItems Configuration::impl::read_frequencies_file 
 
 void Configuration::impl::save_frequencies ()
 {
-  auto file_name = QFileDialog::getSaveFileName (this, tr ("Save Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"));
+  auto file_name = QFileDialog::getSaveFileName (this, tr ("Save Working Frequencies"), writeable_data_dir_.absolutePath (), tr ("Frequency files (*.qrg *.qrg.json);;All files (*.*)"),
+                                                 nullptr, Theme::fileDialogOptions ());
   if (!file_name.isNull ())
     {
       bool b_write_json = file_name.endsWith(".qrg.json", Qt::CaseInsensitive);
 
       QFile frequencies_file {file_name};
-      frequencies_file.open (QFile::WriteOnly);
+      if (!frequencies_file.open (QFile::WriteOnly))
+        {
+          MessageBox::critical_message (this, tr ("Error saving frequency file"),
+                                        frequencies_file.errorString ());
+          return;
+        }
 
       QDataStream ods {&frequencies_file};
 
@@ -6888,7 +7590,10 @@ void Configuration::impl::insert_station ()
 
 void Configuration::impl::on_save_path_select_push_button_clicked (bool /* checked */)
 {
-  QFileDialog fd {this, tr ("Save Directory"), ui_->save_path_display_label->text ()};
+  QFileDialog fd {this};
+  fd.setOptions (Theme::fileDialogOptions ());
+  fd.setWindowTitle (tr ("Save Directory"));
+  fd.setDirectory (ui_->save_path_display_label->text ());
   fd.setFileMode (QFileDialog::Directory);
   fd.setOption (QFileDialog::ShowDirsOnly);
   if (fd.exec ())
@@ -6902,7 +7607,10 @@ void Configuration::impl::on_save_path_select_push_button_clicked (bool /* check
 
 void Configuration::impl::on_azel_path_select_push_button_clicked (bool /* checked */)
 {
-  QFileDialog fd {this, tr ("AzEl Directory"), ui_->azel_path_display_label->text ()};
+  QFileDialog fd {this};
+  fd.setOptions (Theme::fileDialogOptions ());
+  fd.setWindowTitle (tr ("AzEl Directory"));
+  fd.setDirectory (ui_->azel_path_display_label->text ());
   fd.setFileMode (QFileDialog::Directory);
   fd.setOption (QFileDialog::ShowDirsOnly);
   if (fd.exec ()) {
@@ -7364,23 +8072,7 @@ void Configuration::impl::read_voice_directory ()
 void Configuration::impl::on_pb_test_alerts_clicked (bool)
 {
   read_voice_directory ();
-#ifdef WIN32
-  QAudioOutput info(QAudioDeviceInfo::defaultOutputDevice());
-  QAudioFormat format;
-  format.setCodec("audio/pcm");
-  format.setSampleRate (48000);
-  format.setChannelCount (1);
-  format.setSampleSize (16);
-  format.setSampleType(QAudioFormat::SignedInt);
-  QAudioOutput* audio;
-  audio = new QAudioOutput(format, this);
-  QFile *effect = new QFile(this);
-  effect->setFileName (voice_directory_.absoluteFilePath ("Testing123.wav"));
-  effect->open(QIODevice::ReadOnly);
-  audio->start(effect);
-#else
-  QSound::play (voice_directory_.absoluteFilePath ("Testing123.wav"));  // for Linux and macOS
-#endif
+  playAlertSound (voice_directory_.absoluteFilePath ("Testing123.wav"), this);
 }
 
 bool Configuration::impl::have_rig ()
@@ -7401,10 +8093,180 @@ bool Configuration::impl::can_control_rig (char const * command) const
   return false;
 }
 
+qint64 Configuration::impl::recovery_now ()
+{
+  return std::chrono::duration_cast<std::chrono::milliseconds> (
+    std::chrono::steady_clock::now ().time_since_epoch ()).count ();
+}
+
+void Configuration::impl::cancel_recovery (bool close)
+{
+  auto const was_active = recovery_.active ();
+  recovery_.cancel ();
+  recovery_terminal_reason_.clear ();
+  pending_rig_open_ = false;
+  recovery_established_ = false;
+  recovery_stopped_ = false;
+  recovery_ready_ = false;
+  if (close && was_active) close_rig ();
+  recovery_publish ();
+  update_recovery_timer ();
+}
+
+void Configuration::impl::recovery_publish ()
+{
+  RecoveryStatus status {RecoveryStatus::Inactive};
+  QString text;
+  if (recovery_stopped_)
+    {
+      status = RecoveryStatus::Stopped;
+      text = tr ("Radio offline");
+    }
+  else if (recovery_.active ())
+    {
+      if (recovery_ready_)
+        {
+          status = RecoveryStatus::Reconnected;
+          text = tr ("Radio reconnected");
+        }
+      else
+        {
+          status = recovery_.paused () ? RecoveryStatus::Paused : RecoveryStatus::Recovering;
+          text = (recovery_.paused ()
+            ? tr ("Radio recovery paused — attempt %1 of %2")
+            : tr ("Recovering radio — attempt %1 of %2"))
+            .arg (recovery_.attempts ()).arg (DirectHamlibRecovery::maximumAttempts);
+          if (rig_teardown_pending_ && teardown_reported_) text = tr ("Radio recovery is waiting for backend shutdown");
+        }
+    }
+  if (status == recovery_status_ && text == recovery_status_text_) return;
+  recovery_status_ = status;
+  recovery_status_text_ = text;
+  Q_EMIT self_->recovery_status (text, status);
+}
+
+void Configuration::impl::recover (QString const& reason)
+{
+  if (!recovery_.active ())
+    {
+      recovery_parameters_ = rig_params_;
+      recovery_.begin ();
+      Q_EMIT self_->recovery_started (reason);
+    }
+  recovery_reason_ = reason;
+  recovery_ready_ = false;
+  close_rig (true);
+  update_recovery_timer ();
+  recovery_publish ();
+  if (!rig_teardown_pending_) recovery_teardown_complete ();
+}
+
+void Configuration::impl::recovery_terminal (QString const& reason)
+{
+  auto const was_active = recovery_.active ();
+  recovery_.cancel ();
+  recovery_established_ = false;
+  pending_rig_open_ = false;
+  recovery_terminal_reason_ = reason;
+  if (!was_active) Q_EMIT self_->recovery_started (reason);
+  close_rig (true);
+  recovery_publish ();
+  if (!recovery_.paused ())
+    {
+      Q_EMIT self_->recovery_failed (reason);
+      recovery_terminal_reason_.clear ();
+    }
+}
+
+void Configuration::impl::recovery_teardown_complete ()
+{
+  if (pending_rig_open_)
+    {
+      auto const parameters = pending_rig_parameters_;
+      pending_rig_open_ = false;
+      open_rig (true, &parameters);
+    }
+  else if (recovery_.active () && !recovery_.schedule (recovery_now ()))
+    {
+      recovery_terminal (tr ("Radio recovery exhausted after %1 attempts.\n%2")
+        .arg (DirectHamlibRecovery::maximumAttempts).arg (recovery_reason_));
+    }
+}
+
+bool Configuration::impl::recovery_session_proven () const
+{
+  return !recovery_qualification_suspended_ && hamlib_stream_session_ && recovery_cat_online_
+    && (opened_rig_parameters_.hamlib_audio_rx || opened_rig_parameters_.hamlib_audio_tx)
+    && (!(opened_rig_parameters_.hamlib_audio_rx && recovery_rx_requested_
+          && !hamlib_stream_session_->isTransmitting ())
+        || hamlib_stream_session_->hasReceivedPcm ());
+}
+
+bool Configuration::impl::recovery_session_ready () const
+{
+  if (!hamlib_stream_session_ || !hamlib_stream_session_->isValid () || !recovery_cat_online_)
+    return false;
+  if (!(opened_rig_parameters_.hamlib_audio_rx || opened_rig_parameters_.hamlib_audio_tx))
+    return false;
+  if (!opened_rig_parameters_.hamlib_audio_rx || !recovery_rx_requested_
+      || hamlib_stream_session_->isTransmitting ()) return true;
+  auto const progress = hamlib_stream_session_->rxProgress ();
+  return progress > 0 && recovery_now () - progress < 8000;
+}
+
+void Configuration::impl::update_recovery_timer ()
+{
+  bool const needed = recovery_.active () || (hamlib_stream_session_
+    && (opened_rig_parameters_.hamlib_audio_rx || opened_rig_parameters_.hamlib_audio_tx));
+  if (needed && !recovery_timer_.isActive ()) recovery_timer_.start ();
+  else if (!needed) recovery_timer_.stop ();
+}
+
+void Configuration::impl::recovery_tick ()
+{
+  auto const now = recovery_now ();
+  if (!recovery_qualification_suspended_ && hamlib_stream_session_ && recovery_cat_online_
+      && (opened_rig_parameters_.hamlib_audio_rx || opened_rig_parameters_.hamlib_audio_tx))
+    {
+      bool const healthy = recovery_session_ready ();
+      if (healthy && !recovery_ready_ && recovery_.active ())
+        LOG_INFO ("Direct Hamlib reception ready: rig=" << rig_instance_generation_
+          << " pcm_progress_ms=" << hamlib_stream_session_->rxProgress ());
+      recovery_ready_ = healthy;
+      if (healthy) recovery_established_ = true;
+      if (recovery_.active () && recovery_.healthy (healthy, now))
+        {
+          recovery_.cancel ();
+        }
+    }
+  else recovery_.healthy (false, now);
+  if (rig_teardown_pending_ && recovery_.active () && !teardown_reported_
+      && now - teardown_started_ >= 30000)
+    {
+      teardown_reported_ = true;
+      LOG_ERROR ("Direct Hamlib recovery is blocked waiting for backend teardown");
+    }
+  if (!rig_teardown_pending_ && recovery_.dispatch (now))
+    {
+      recovery_publish ();
+      open_rig (true, &recovery_parameters_);
+    }
+  recovery_publish ();
+  update_recovery_timer ();
+}
+
 void Configuration::impl::mark_rig_offline ()
 {
   cached_rig_state_.online (false);
   cached_rig_state_.ptt (false);
+  ptt_command_sent_ = false;
+  tx_plan_vfo_a_ = 0;
+  observed_rig_tx_.reset ();
+  observed_rig_tx_serial_ = 0;
+  observed_rig_split_.reset ();
+  dispatched_tx_ = {};
+  mode_awaits_frequency_ = false;
+  mode_held_by_deferral_ = false;
   cached_rig_state_.tune (false);
   cached_rig_state_.audio (false);
   cached_rig_state_.tx_audio (false);
@@ -7433,11 +8295,46 @@ QString Configuration::impl::summarize_transceiver_failure (QString const& reaso
   return summary;
 }
 
-bool Configuration::impl::open_rig (bool force)
+void Configuration::impl::handle_recovery_failure (HamlibStreamSession::FailureKind kind,
+    QString const& operation, int result, quint64 stream_generation,
+    quint64 stream_lifetime, QString const& message)
 {
+  auto const session = hamlib_stream_session_.get ();
+  if (!session) return;
+  if (!session->acceptsRecoveryFailure (stream_generation, stream_lifetime)) return;
+  if (kind == HamlibStreamSession::FailureKind::Watchdog
+      && (!recovery_rx_requested_ || !session->watchdogFailureCurrent ())) return;
+  LOG_ERROR ("Direct Hamlib " << operation << " result=" << result << ": " << message);
+  if (kind == HamlibStreamSession::FailureKind::LocalTx) return;
+  recovery_established_ = recovery_established_ || recovery_session_proven ();
+  if (!recovery_.active () && !recovery_established_)
+    {
+      if (stream_generation)
+        {
+          auto const failed_session = hamlib_stream_session_;
+          QMetaObject::invokeMethod (rig_instance_,
+            [failed_session, stream_generation, stream_lifetime] {
+              failed_session->stopFailedAudioRx (stream_generation, stream_lifetime);
+            }, Qt::QueuedConnection);
+          Q_EMIT self_->hamlib_audio_error (message);
+        }
+      return;
+    }
+  if (kind == HamlibStreamSession::FailureKind::Authentication
+      || kind == HamlibStreamSession::FailureKind::LocalConfiguration)
+    {
+      recovery_terminal (message);
+      return;
+    }
+  recover (message);
+}
+
+bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPack const * parameters)
+{
+  if (recovery_stopped_) return false;
   auto result = false;
 
-  auto const rig_data = gather_rig_data ();
+  auto const rig_data = parameters ? *parameters : gather_rig_data ();
   if (tx_inhibit_blocks_rig_restart (rig_data, force))
     {
       LOG_INFO ("refusing to restart the rig while TX inhibit is active");
@@ -7460,6 +8357,12 @@ bool Configuration::impl::open_rig (bool force)
               Q_EMIT self_->footswitch_port_needed ();
             }
           close_rig ();
+          if (rig_teardown_pending_)
+            {
+              pending_rig_parameters_ = rig_data;
+              pending_rig_open_ = true;
+              return true;
+            }
           frequency_adapter_.default_projection (
             {0, calibration_.intercept, calibration_.slope_ppm, !frequency_calibration_disabled_});
 
@@ -7468,7 +8371,32 @@ bool Configuration::impl::open_rig (bool force)
           auto const receive_context = cached_rig_state_.receive_context ();
 
           // create a new Transceiver object
-          auto rig = transceiver_factory_.create (rig_data, transceiver_thread_);
+          std::shared_ptr<HamlibStreamSession> stream_session;
+          auto rig = transceiver_factory_.create (
+            rig_data, transceiver_thread_, &stream_session);
+          auto const generation = ++rig_generation_;
+          rig_instance_generation_ = generation;
+          opened_rig_parameters_ = rig_data;
+          rig_instance_ = rig.get ();
+          recovery_cat_online_ = false;
+          if ((rig_data.hamlib_audio_rx || rig_data.hamlib_audio_tx) && !stream_session)
+            throw std::runtime_error {"Selected radio does not support Hamlib network audio"};
+          hamlib_stream_session_ = std::move (stream_session);
+          if (hamlib_stream_session_ && (rig_data.hamlib_audio_rx || rig_data.hamlib_audio_tx))
+            {
+              auto const session = hamlib_stream_session_.get ();
+              session->setRecoveryErrorsManaged (true);
+              rig_connections_ << connect (session, &HamlibStreamSession::recoveryFailure,
+                this, [this, generation, session] (HamlibStreamSession::FailureKind kind,
+                    QString operation, int result, quint64 stream_generation,
+                    quint64 stream_lifetime, QString message) {
+                  if (generation != rig_generation_ || session != hamlib_stream_session_.get ()) return;
+                  handle_recovery_failure (kind, operation, result,
+                    stream_generation, stream_lifetime, message);
+                }, Qt::QueuedConnection);
+            }
+          Q_EMIT self_->hamlib_stream_session_changed (
+            hamlib_stream_session_);
           cached_rig_state_ = Transceiver::TransceiverState {};
           cached_rig_state_.txvolume (txvolume);
           cached_rig_state_.receive_policy (receive_policy);
@@ -7494,6 +8422,7 @@ bool Configuration::impl::open_rig (bool force)
           //
           // these connections cross the thread boundary
           rig_connections_ << connect (rig.get (), &Transceiver::resolution, this, [=] (int resolution) {
+              if (generation != rig_generation_) return;
               rig_resolution_ = resolution;
               frequency_adapter_.resolution (FrequencyAdapter::resolution_hz (resolution));
             });
@@ -7514,26 +8443,26 @@ bool Configuration::impl::open_rig (bool force)
           rig_connections_ << connect (rig.get (), &Transceiver::jtty_enqueue_failed, self_, &Configuration::transceiver_jtty_enqueue_failed);
           auto const frequency_generation = frequency_adapter_.generation ();
           rig_connections_ << connect (rig.get (), &Transceiver::mode_status, this,
-            [this, frequency_generation] (Transceiver::ModeStatus const& status, unsigned sequence) {
-              if (frequency_generation == frequency_adapter_.generation ()) handle_mode_status (status, sequence);
+            [this, frequency_generation, generation] (Transceiver::ModeStatus const& status, unsigned sequence) {
+              if (generation == rig_generation_ && frequency_generation == frequency_adapter_.generation ()) handle_mode_status (status, sequence);
             });
           rig_connections_ << connect (rig.get (), &Transceiver::update, this,
-            [this, frequency_generation] (TransceiverState const& state, unsigned sequence) {
-              if (frequency_generation == frequency_adapter_.generation ()) handle_transceiver_update (state, sequence);
+            [this, frequency_generation, generation] (TransceiverState const& state, unsigned sequence) {
+              if (generation == rig_generation_ && frequency_generation == frequency_adapter_.generation ()) handle_transceiver_update (state, sequence);
             });
           rig_connections_ << connect (rig.get (), &Transceiver::frequency_result, this,
-            [this, frequency_generation] (RigFrequency::Result const& result) {
-              if (frequency_generation == frequency_adapter_.generation ()) handle_frequency_result (result);
+            [this, frequency_generation, generation] (RigFrequency::Result const& result) {
+              if (generation == rig_generation_ && frequency_generation == frequency_adapter_.generation ()) handle_frequency_result (result);
             });
           rig_connections_ << connect (rig.get (), &Transceiver::frequency_observation, this,
-            [this, frequency_generation] (RigFrequency::Evidence evidence) {
-              if (frequency_generation != frequency_adapter_.generation ()) return;
+            [this, frequency_generation, generation] (RigFrequency::Evidence evidence) {
+              if (generation != rig_generation_ || frequency_generation != frequency_adapter_.generation ()) return;
               if (!evidence.generation && !evidence.operation) evidence.generation = frequency_generation;
               handle_frequency_observation (evidence);
             });
           rig_connections_ << connect (rig.get (), &Transceiver::failure, this,
-            [this, frequency_generation] (QString const& reason) {
-              if (frequency_generation == frequency_adapter_.generation ()) handle_transceiver_failure (reason);
+            [this, frequency_generation, generation] (QString const& reason) {
+              if (generation == rig_generation_ && frequency_generation == frequency_adapter_.generation ()) handle_transceiver_failure (reason);
             });
           if (auto inhibit = qobject_cast<TxInhibitTransceiver *> (rig.get ()))
             {
@@ -7569,6 +8498,11 @@ bool Configuration::impl::open_rig (bool force)
           rig_connections_ << connect (this, &Configuration::impl::stop_transceiver, rig.get (), &Transceiver::stop);
 
           auto p = rig.release ();	// take ownership
+          connect (p, &QObject::destroyed, this, [this, generation] {
+              if (!rig_teardown_pending_ || teardown_generation_ != generation) return;
+              rig_teardown_pending_ = false;
+              recovery_teardown_complete ();
+            }, Qt::QueuedConnection);
 
           // schedule destruction on thread quit
           connect (transceiver_thread_, &QThread::finished, p, &QObject::deleteLater);
@@ -7583,16 +8517,18 @@ bool Configuration::impl::open_rig (bool force)
           // function call.
           connect (p, &Transceiver::finished, p, &Transceiver::deleteLater, Qt::QueuedConnection);
 
-          ui_->test_CAT_push_button->setStyleSheet ({});
+          set_cat_test_state (Theme::State::Normal);
           opened_rig_params_ = rig_data;
           rig_active_ = true;
+          update_recovery_timer ();
           LOG_TRACE ("emitting startup_transceiver");
           Q_EMIT start_transceiver (++transceiver_command_number_); // start rig on its thread
           result = true;
         }
       catch (std::exception const& e)
         {
-          handle_transceiver_failure (e.what ());
+          if (recovery_.active ()) recovery_terminal (e.what ());
+          else handle_transceiver_failure (e.what ());
         }
 
       rig_changed_ = true;
@@ -7639,9 +8575,11 @@ void Configuration::impl::notify_mode_control (RadioModePolicy::State previous)
   if (radio_mode_policy_.yielded () && previous != RadioModePolicy::State::Yielded)
     {
       auto const cancelled = frequency_adapter_.cancel_pending ();
+      mode_awaits_frequency_ = false;
+      mode_held_by_deferral_ = false;
       cached_rig_state_.frequency_request (RigFrequency::Path::Rx, {});
       cached_rig_state_.frequency_request (RigFrequency::Path::Tx, {});
-      if (observed_rx_frequency_) cached_rig_state_.frequency (observed_rx_frequency_);
+      if (rig_rx_frequency_) cached_rig_state_.frequency (rig_rx_frequency_);
       if (test_ptt_state_ == TestPttState::Active) stop_test_ptt ();
       for (auto const& request : cancelled)
         Q_EMIT self_->frequency_result (
@@ -7652,11 +8590,93 @@ void Configuration::impl::notify_mode_control (RadioModePolicy::State previous)
       radio_mode_policy_.yielded (), radio_mode_policy_.ready ());
 }
 
-void Configuration::impl::send_transceiver (MODE mode)
+void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
+                                            RigFrequency::Request const& tx_request)
 {
   auto command = cached_rig_state_;
   command.mode (mode);
+  command.tx_mode (tx_mode);
+  command.tx_frequency_command (bool (tx_request));
+  command.frequency_request (RigFrequency::Path::Tx, tx_request);
+  if (tx_request)
+    {
+      command.tx_frequency (tx_request.target);
+      command.split (tx_request.target != 0);
+    }
   auto const sequence = ++transceiver_command_number_;
+  bool const ptt_edge = command.ptt () && !ptt_command_sent_;
+  bool const keying = ptt_edge && test_ptt_state_ == TestPttState::Idle;
+  ptt_command_sent_ = command.ptt ();
+  auto const radio_tx_showing = [&] () -> Radio::Frequency {
+    if (operating_rig_params ().split_mode == TransceiverFactory::split_mode_emulate)
+      return command.tx_frequency ();
+    if (!command.tx_frequency ())
+      return 0;
+    if (observed_rig_split_ && !*observed_rig_split_)
+      return 0;
+    return observed_rig_tx_ ? *observed_rig_tx_ : command.tx_frequency ();
+  };
+  if (keying)
+    {
+      // The command that turns PTT on carries the Tx frequency of the latest
+      // accepted Tx request. That can be newer than the request being
+      // completed, which keeps its own bookkeeping and is not carried by this
+      // command when the two differ. The Rx frequency is left to the normal
+      // dispatch, which holds a queued nominal QSY while transmitting is
+      // requested. The Test PTT button keys on what the radio shows. A Tx
+      // request that has finished is used only while VFO A is where the
+      // application put it: at its latest Rx request, or, with none, where it
+      // was when the Tx request was accepted. An unfinished Rx request that
+      // VFO A has not reached also counts as not there.
+      auto const rx_plan = frequency_adapter_.snapshot (RigFrequency::Path::Rx);
+      bool const rx_requested = rx_plan.queued || rx_plan.pending || rx_plan.established;
+      // While an Rx request is unfinished the cached VFO A is normally that
+      // request's target (set at dispatch), so VFO A is judged by the radio's
+      // last report, when there is one.
+      bool const rx_unfinished = rx_plan.queued || rx_plan.pending;
+      auto const vfo_a = rx_unfinished && rig_rx_frequency_
+        ? rig_rx_frequency_ : command.frequency ();
+      bool const rx_follows_plan = rx_requested
+        ? !frequency_adapter_.intent (RigFrequency::Path::Rx, vfo_a, true)
+        : tx_plan_vfo_a_
+          && RigFrequency::within_resolution (
+               command.frequency (), tx_plan_vfo_a_,
+               FrequencyAdapter::resolution_hz (rig_resolution_));
+      auto const showing = radio_tx_showing ();
+      // A pending split-off still needs to reach the radio when a deferred
+      // split-on has enabled split without applying its frequency.
+      auto tx = frequency_adapter_.latest_target (RigFrequency::Path::Tx, false);
+      if (!tx && rx_follows_plan)
+        tx = frequency_adapter_.intent (RigFrequency::Path::Tx, showing, true);
+      if (tx)
+        {
+          // A request that carries another target would be rejected next to
+          // this value, so the key-down and the commands after it drop it.
+          command.frequency_request (RigFrequency::Path::Tx, {});
+          command.tx_frequency (*tx);
+          command.split (*tx != 0);
+          command.tx_frequency_command (true);
+          cached_rig_state_.tx_frequency (*tx);
+          cached_rig_state_.split (*tx != 0);
+          observed_rig_tx_.reset ();
+          observed_rig_split_.reset ();
+          dispatched_tx_ = {};
+        }
+      else
+        {
+          command.tx_frequency (showing);
+          command.split (showing != 0);
+          command.tx_frequency_command (showing != 0);
+          command.restore_partial_split (!showing);
+        }
+    }
+  else if (command.ptt () && !tx_request)
+    {
+      auto const showing = radio_tx_showing ();
+      command.tx_frequency (showing);
+      command.split (showing != 0);
+      command.tx_frequency_command (false);
+    }
   if (mode != Transceiver::UNK && !command.ptt ())
     {
       auto const previous = radio_mode_policy_.state ();
@@ -7738,6 +8758,7 @@ bool Configuration::impl::request_frequency (
   projection.slope_ppm = calibration_.slope_ppm;
   projection.calibrated = !frequency_calibration_disabled_;
   if (!frequency_adapter_.submit (request, projection)) return false;
+  if (request.path == RigFrequency::Path::Tx) tx_plan_vfo_a_ = cached_rig_state_.frequency ();
   frequency_kinds_[request.path == RigFrequency::Path::Rx ? 0 : 1] = kind;
   dispatch_frequencies ();
   return true;
@@ -7752,28 +8773,105 @@ void Configuration::impl::dispatch_frequencies ()
       auto command = frequency_adapter_.take_dispatch (path);
       if (!command) continue;
       cached_rig_state_.online (true);
-      cached_rig_state_.frequency_request (*command);
-      if (path == RigFrequency::Path::Rx) cached_rig_state_.frequency (command->target);
+      if (path == RigFrequency::Path::Rx)
+        {
+          cached_rig_state_.frequency_request (*command);
+          cached_rig_state_.frequency (command->target);
+        }
       else
         {
-          cached_rig_state_.tx_frequency (command->target);
-          cached_rig_state_.split (command->target != 0);
+          dispatched_tx_ = *command;
+          observed_rig_tx_.reset ();
+          observed_rig_split_.reset ();
         }
-      send_transceiver (
-        frequency_kinds_[path == RigFrequency::Path::Rx ? 0 : 1]
-          == RigFrequencyChangePolicy::ChangeKind::NominalQsy
-        ? configured_mode () : Transceiver::UNK);
+      // The transceiver holds the mode while the Rx request is deferred, so
+      // the mode goes with every Rx request after a nominal QSY until one is
+      // established, a replacement included, unless the radio already reports
+      // the configured mode.
+      auto const index = path == RigFrequency::Path::Rx ? 0 : 1;
+      auto mode = Transceiver::UNK;
+      if (frequency_kinds_[index] == RigFrequencyChangePolicy::ChangeKind::NominalQsy)
+        {
+          mode = configured_mode ();
+          if (path == RigFrequency::Path::Rx) mode_awaits_frequency_ = true;
+        }
+      else if (path == RigFrequency::Path::Rx && mode_awaits_frequency_)
+        {
+          if (self_->radio_mode_ready ()) mode_awaits_frequency_ = false;
+          else mode = configured_mode ();
+        }
+      if (path == RigFrequency::Path::Rx && mode != Transceiver::UNK) mode_held_by_deferral_ = false;
+      // A split-frequency correction may need to prepare VFO B after band recall.
+      // Keep that mode separate from receive-mode preparation and its readiness gate.
+      auto const& rig = operating_rig_params ();
+      auto const prepare_tx = path == RigFrequency::Path::Tx && command->target
+        && !cached_rig_state_.ptt () && rig.split_mode == TransceiverFactory::split_mode_rig
+        && transceiver_factory_.supported_transceivers ()[rig.rig_name].can_set_split_mode_;
+      send_transceiver (mode, prepare_tx ? configured_mode () : Transceiver::UNK,
+                        path == RigFrequency::Path::Tx ? *command : RigFrequency::Request {});
     }
 }
 
 void Configuration::impl::handle_frequency_result (RigFrequency::Result const& result)
 {
   auto translated = frequency_adapter_.complete (result);
+  LOG_LOG_LOCATION (transceiver_factory_.logger (), trace,
+    "frequency result generation=" << result.request.generation << " id=" << result.request.id
+    << " path=" << (result.request.path == RigFrequency::Path::Rx ? "RX" : "TX")
+    << " target=" << result.request.target << " applied=" << result.applied
+    << " basis=" << frequency_basis_name (result.basis)
+    << " start_serial=" << (result.start_serial ? std::to_string (*result.start_serial) : "unknown")
+    << " backend=" << frequency_outcome_name (result.outcome)
+    << " adapter=" << (translated ? frequency_outcome_name (translated->outcome) : "ignored"));
+  if (result.request.path == RigFrequency::Path::Tx
+      && result.request.generation == frequency_adapter_.generation ()
+      && RigFrequency::same_operation (result.request, dispatched_tx_)
+      && result.outcome != RigFrequency::Outcome::Pending)
+    {
+      // Mode yield can cancel adapter bookkeeping before the CAT thread
+      // acknowledges a write. Only a confirmed application changes the cache.
+      if (result.outcome == RigFrequency::Outcome::Established
+          && (!translated || translated->outcome == RigFrequency::Outcome::Established)
+          && result.basis != RigFrequency::Basis::Retained
+          && RigFrequency::within_resolution (result.applied, dispatched_tx_.target,
+                                               FrequencyAdapter::resolution_hz (rig_resolution_)))
+        {
+          cached_rig_state_.tx_frequency (dispatched_tx_.target);
+          cached_rig_state_.split (dispatched_tx_.target != 0);
+        }
+      dispatched_tx_ = {};
+    }
   if (!translated) return;
+  // The flag is cleared before the result is emitted: a QSY dispatched from the
+  // signal sets it again. A mode the transceiver held while the Rx request
+  // waited is applied by the retry; when the request is established some other
+  // way (the radio caught up), the mode is sent on its own.
+  auto send_held_mode = false;
+  if (translated->request.path == RigFrequency::Path::Rx)
+    {
+      if (translated->outcome == RigFrequency::Outcome::Deferred)
+        mode_held_by_deferral_ = !radio_mode_policy_.ready () && !radio_mode_policy_.yielded ();
+      else if (translated->outcome == RigFrequency::Outcome::Established)
+        {
+          mode_awaits_frequency_ = false;
+          send_held_mode = std::exchange (mode_held_by_deferral_, false);
+        }
+    }
+  if (translated->outcome == RigFrequency::Outcome::Established
+      && result.request.path == RigFrequency::Path::Rx
+      && result.applied && result.start_serial && *result.start_serial >= rig_rx_frequency_serial_)
+    {
+      // A successful write supersedes readback from before its attempt.
+      rig_rx_frequency_ = result.applied;
+      rig_rx_frequency_serial_ = *result.start_serial;
+    }
   if (result.outcome != RigFrequency::Outcome::Pending
       && RigFrequency::same_operation (cached_rig_state_.frequency_request (result.request.path), result.request))
     cached_rig_state_.frequency_request (result.request.path, {});
   Q_EMIT self_->frequency_result (*translated);
+  if (send_held_mode && !mode_awaits_frequency_
+      && !radio_mode_policy_.ready () && !radio_mode_policy_.yielded ())
+    send_transceiver (configured_mode ());
   if (translated->outcome == RigFrequency::Outcome::Deferred && !deferred_frequency_retry_scheduled_)
     {
       deferred_frequency_retry_scheduled_ = true;
@@ -7798,16 +8896,40 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
 
 void Configuration::impl::handle_frequency_observation (RigFrequency::Evidence const& evidence)
 {
-  if (evidence.path == RigFrequency::Path::Rx
-      && evidence.basis == RigFrequency::Basis::Readback && evidence.value)
-    observed_rx_frequency_ = evidence.value;
+  if (evidence.generation == frequency_adapter_.generation ()
+      && evidence.path == RigFrequency::Path::Rx
+      && evidence.basis == RigFrequency::Basis::Readback && evidence.value
+      && (!evidence.serial || evidence.serial > rig_rx_frequency_serial_))
+    {
+      // Mode yield needs dial readback even while a frequency request is pending.
+      rig_rx_frequency_ = evidence.value;
+      rig_rx_frequency_serial_ = std::max (rig_rx_frequency_serial_, evidence.serial);
+    }
   auto translated = frequency_adapter_.observe (evidence);
+  LOG_LOG_LOCATION (transceiver_factory_.logger (), trace,
+    "frequency observation generation=" << evidence.generation << " id=" << evidence.operation.id
+    << " path=" << (evidence.path == RigFrequency::Path::Rx ? "RX" : "TX")
+    << " serial=" << evidence.serial << " value=" << evidence.value
+    << " basis=" << frequency_basis_name (evidence.basis));
   if (!translated) return;
   if (!translated->operation)
     {
-      if (evidence.path == RigFrequency::Path::Rx) cached_rig_state_.frequency (evidence.value);
-      else cached_rig_state_.tx_frequency (evidence.value);
-      cached_rig_state_.frequency_request (evidence.path, {});
+      if (evidence.path == RigFrequency::Path::Rx)
+        {
+          cached_rig_state_.frequency (evidence.value);
+          cached_rig_state_.frequency_request (RigFrequency::Path::Rx, {});
+        }
+      else if (operating_rig_params ().split_mode == TransceiverFactory::split_mode_emulate)
+        {
+          if (cached_rig_state_.ptt () && cached_rig_state_.split ())
+            cached_rig_state_.tx_frequency (evidence.value);
+        }
+      else if (evidence.generation == frequency_adapter_.generation ()
+               && (!evidence.serial || evidence.serial >= observed_rig_tx_serial_))
+        {
+          observed_rig_tx_ = evidence.value;
+          observed_rig_tx_serial_ = std::max (observed_rig_tx_serial_, evidence.serial);
+        }
     }
   Q_EMIT self_->frequency_observation (*translated);
 }
@@ -8023,6 +9145,8 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
                                                      unsigned sequence_number)
 {
   LOG_TRACE ("#: " << sequence_number << ' ' << state);
+  recovery_cat_online_ = state.online ();
+  recovery_established_ = recovery_established_ || recovery_session_proven ();
 
   // only follow rig on some information, ignore other stuff
   cached_rig_state_.online (state.online ());
@@ -8030,6 +9154,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 
   if (state.online ())
     {
+      if (state.split_known ()) observed_rig_split_ = state.split ();
       if (!rig_ranges_fixed_) rig_tuning_ranges_ = state.tuning_ranges ();
       rig_ranges_known_ = true;
       ui_->test_PTT_push_button->setChecked (
@@ -8037,7 +9162,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 
       if (isVisible ())
         {
-          ui_->test_CAT_push_button->setStyleSheet ("QPushButton {background-color: green;}");
+          set_cat_test_state (Theme::State::Active);
 
           auto const& rig = ui_->rig_combo_box->currentText ();
           auto ptt_method = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
@@ -8084,6 +9209,14 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 void Configuration::impl::handle_transceiver_failure (QString const& reason)
 {
   LOG_ERROR ("handle_transceiver_failure: " << summarize_transceiver_failure (reason));
+  recovery_established_ = recovery_established_ || recovery_session_proven ();
+  if (recovery_.active () || (hamlib_stream_session_ && recovery_established_
+                            && !recovery_qualification_suspended_
+                            && (opened_rig_parameters_.hamlib_audio_rx || opened_rig_parameters_.hamlib_audio_tx)))
+    {
+      recover (reason);
+      return;
+    }
   close_rig (true);
   ui_->test_PTT_push_button->setChecked (false);
 
@@ -8105,6 +9238,11 @@ void Configuration::impl::close_rig (bool failed)
   deferred_frequency_retry_scheduled_ = false;
   if (!rig_ranges_fixed_) rig_tuning_ranges_.clear ();
   rig_ranges_known_ = false;
+
+  ++rig_generation_;
+  recovery_cat_online_ = false;
+  recovery_ready_ = false;
+  if (hamlib_stream_session_) hamlib_stream_session_->invalidate ();
   ui_->test_PTT_push_button->setEnabled (false);
 
   // revert to no rig configured
@@ -8112,8 +9250,13 @@ void Configuration::impl::close_rig (bool failed)
     {
       rig_active_ = false;
       Q_EMIT self_->transceiver_closing (failed);
-      ui_->test_CAT_push_button->setStyleSheet ("QPushButton {background-color: red;}");
+      set_cat_test_state (Theme::State::Error);
       LOG_TRACE ("emitting stop_transceiver");
+      rig_teardown_pending_ = !rig_instance_.isNull ();
+      teardown_generation_ = rig_instance_generation_;
+      teardown_started_ = recovery_now ();
+      teardown_reported_ = false;
+      rig_instance_.clear ();
       Q_EMIT stop_transceiver ();
       if (is_tci_) QThread::msleep (100);
       for (auto const& connection: rig_connections_)
@@ -8122,11 +9265,22 @@ void Configuration::impl::close_rig (bool failed)
         }
       rig_connections_.clear ();
     }
+  if (hamlib_stream_session_)
+    {
+      hamlib_stream_session_.reset ();
+      Q_EMIT self_->hamlib_stream_session_changed ({});
+    }
   mark_rig_offline ();
   // Frequency owners must record an interrupted request before mode yield cancels it.
   if (radio_mode_policy_.state () == RadioModePolicy::State::Preparing)
     handle_mode_status ({Transceiver::UNK, Transceiver::ModeStatusKind::Unavailable}, transceiver_command_number_);
-  observed_rx_frequency_ = 0;
+  rig_rx_frequency_ = 0;
+  rig_rx_frequency_serial_ = 0;
+  observed_rig_tx_.reset ();
+  observed_rig_tx_serial_ = 0;
+  observed_rig_split_.reset ();
+  dispatched_tx_ = {};
+  update_recovery_timer ();
   ++tx_inhibit_generation_;
   tx_inhibit_active_ = false;
   if (tx_inhibit_status_forwarded_)
@@ -8139,7 +9293,7 @@ void Configuration::impl::close_rig (bool failed)
 // find the audio device that matches the specified name, also
 // populate into the selection combo box with any devices we find in
 // the search
-QAudioDeviceInfo Configuration::impl::find_audio_device (QAudio::Mode mode, QComboBox * combo_box
+AudioDeviceInfo Configuration::impl::find_audio_device (AudioDirection mode, QComboBox * combo_box
                                                          , QString const& device_name)
 {
   using std::copy;
@@ -8148,20 +9302,25 @@ QAudioDeviceInfo Configuration::impl::find_audio_device (QAudio::Mode mode, QCom
   if (device_name.size ())
     {
       Q_EMIT self_->enumerating_audio_devices ();
-      auto const& devices = QAudioDeviceInfo::availableDevices (mode);
-      Q_FOREACH (auto const& p, devices)
+      auto const& devices = available_audio_devices (mode);
+      auto selected = std::find_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& device) {
+        return audio_device_settings_name (device) == device_name;
+      });
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
+      if (selected == devices.cend ())
+        selected = std::find_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& device) {
+          return audio_device_display_name (device) == device_name;
+        });
+#endif
+      if (selected != devices.cend ())
         {
-          // qDebug () << "Configuration::impl::find_audio_device: input:" << (QAudio::AudioInput == mode) << "name:" << p.deviceName () << "preferred format:" << p.preferredFormat () << "endians:" << p.supportedByteOrders () << "codecs:" << p.supportedCodecs () << "channels:" << p.supportedChannelCounts () << "rates:" << p.supportedSampleRates () << "sizes:" << p.supportedSampleSizes () << "types:" << p.supportedSampleTypes ();
-          if (p.deviceName () == device_name)
-            {
-              // convert supported channel counts into something we can store in the item model
-              QList<QVariant> channel_counts;
-              auto scc = p.supportedChannelCounts ();
-              copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
-              combo_box->insertItem (0, device_name, QVariant::fromValue (audio_info_type {p, channel_counts}));
-              combo_box->setCurrentIndex (0);
-              return p;
-            }
+          QList<QVariant> channel_counts;
+          auto scc = audio_channel_counts (*selected);
+          copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
+          combo_box->insertItem (0, audio_device_display_name (*selected),
+                                 QVariant::fromValue (audio_info_type {*selected, channel_counts}));
+          combo_box->setCurrentIndex (0);
+          return *selected;
         }
       // insert a place holder for the not found device
       if(!tci_audio_) combo_box->insertItem (0, device_name + " (" + tr ("Not found", "audio device missing") + ")", QVariant::fromValue (audio_info_type {}));
@@ -8174,18 +9333,33 @@ QAudioDeviceInfo Configuration::impl::find_audio_device (QAudio::Mode mode, QCom
 }
 
 // load the available audio devices into the selection combo box
-void Configuration::impl::load_audio_devices(QAudio::Mode mode, QComboBox * combo_box, QAudioDeviceInfo * device)
+void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * combo_box, AudioDeviceInfo * device)
 {
   using std::copy;
   using std::back_inserter;
 
-  QString selected_device_name = combo_box->currentText(); // Get the currently selected item text
+  QString const selected_device_name = combo_box->currentText();
+  auto const selected_data = combo_box->currentData ();
+  auto const selected_device = selected_data.canConvert<audio_info_type> ()
+    ? selected_data.value<audio_info_type> ().first : *device;
   combo_box->clear();
+
+  auto select_current_device = [&] (int index) {
+    if (index < 0 && !selected_device_name.isEmpty ())
+      {
+        auto label = selected_device_name;
+        if (!selected_device.isNull ())
+          label = audio_device_display_name (selected_device) + " (" + tr ("Not found", "audio device missing") + ')';
+        combo_box->insertItem (0, label, QVariant::fromValue (audio_info_type {}));
+        index = 0;
+      }
+    combo_box->setCurrentIndex (index);
+  };
 
   Q_EMIT self_->enumerating_audio_devices();
 
   if (sortAlphabetically_) {
-    auto const& devices = QAudioDeviceInfo::availableDevices(mode);
+    auto const& devices = available_audio_devices (mode);
     printf ("rig_active_ is: %d and tci_audio_ is %d\n", rig_active_, tci_audio_);
     qDebug () << "qDebug says rig_active_ is: " << rig_active_ << '\n';
     qDebug () << "qDebug says tci_audio_ is: " << tci_audio_ << '\n';
@@ -8203,21 +9377,21 @@ void Configuration::impl::load_audio_devices(QAudio::Mode mode, QComboBox * comb
 
     Q_FOREACH(auto const& p, devices) {
       // Check if the device supports the "audio/pcm" codec
-      if (!p.supportedCodecs().contains("audio/pcm")) {
+      if (!supports_audio_pcm (p)) {
           continue; // Skip devices that do not support "audio/pcm"
       }
 #ifndef WIN32
-      if (hideCARD_ && p.deviceName().contains("CARD=")) {
+      if (hideCARD_ && audio_device_settings_name (p).contains("CARD=")) {
           continue; // skip ALSA devices on Linux -- we never use them
       }
 #endif
       // Convert supported channel counts into something we can store in the item model
       QList<QVariant> channel_counts;
-      auto scc = p.supportedChannelCounts();
+      auto scc = audio_channel_counts (p);
       copy(scc.cbegin(), scc.cend(), back_inserter(channel_counts));
 
       audio_info_type info = qMakePair(p, channel_counts);
-      device_items.emplace_back(p.deviceName(), info);
+      device_items.emplace_back(audio_device_display_name (p), info);
     }
     // Sort the device items by device name
       std::sort(device_items.begin(), device_items.end(), [](const std::pair<QString, audio_info_type>& a, const std::pair<QString, audio_info_type>& b) {
@@ -8228,30 +9402,28 @@ void Configuration::impl::load_audio_devices(QAudio::Mode mode, QComboBox * comb
     {
       const auto& item = device_items[i];
       combo_box->addItem(item.first, QVariant::fromValue(item.second));
-      // Match the device name with the currently selected combo box item
-      if (device->deviceName() == item.first) {
+      if (item.second.first == selected_device) {
         current_index = i;
-        combo_box->setCurrentIndex(current_index);
       }
     }
+    select_current_device (current_index);
   } else {
     Q_EMIT self_->enumerating_audio_devices ();
     int current_index = -1;
-    auto const& devices = QAudioDeviceInfo::availableDevices (mode);
+    auto const& devices = available_audio_devices (mode);
     Q_FOREACH (auto const& p, devices) {
-      // qDebug () << "Configuration::impl::load_audio_devices: input:" << (QAudio::AudioInput == mode) << "name:" << p.deviceName () << "preferred format:" << p.preferredFormat () << "endians:" << p.supportedByteOrders () << "codecs:" << p.supportedCodecs () << "channels:" << p.supportedChannelCounts () << "rates:" << p.supportedSampleRates () << "sizes:" << p.supportedSampleSizes () << "types:" << p.supportedSampleTypes ();
 
       // convert supported channel counts into something we can store in the item model
       QList<QVariant> channel_counts;
-      auto scc = p.supportedChannelCounts ();
+      auto scc = audio_channel_counts (p);
       copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
 
-      combo_box->addItem (p.deviceName (), QVariant::fromValue (audio_info_type {p, channel_counts}));
-      if (p == *device) {
+      combo_box->addItem (audio_device_display_name (p), QVariant::fromValue (audio_info_type {p, channel_counts}));
+      if (p == selected_device) {
           current_index = combo_box->count () - 1;
       }
     }
-    combo_box->setCurrentIndex (current_index);
+    select_current_device (current_index);
   }
 }
 

@@ -7,7 +7,7 @@
 #include <QString>
 #include <QStringList>
 #include <QDir>
-#include <QFont>
+#include <QFile>
 #include <QApplication>
 #include <QStandardPaths>
 #include <QMainWindow>
@@ -27,6 +27,7 @@
 #include <QList>
 #include <QMetaObject>
 
+#include "Logger.hpp"
 #include "SettingsGroup.hpp"
 #include "PerformanceTrace.hpp"
 #include "qt_helpers.hpp"
@@ -56,6 +57,25 @@ namespace
         throw std::runtime_error {"Cannot find a usable configuration path \"" + config_path.path ().toStdString () + '"'};
       }
     return config_path.absoluteFilePath (QApplication::applicationName () + ".ini");
+  }
+
+  // The settings file holds the eQSL password, Cloudlog API key, and other
+  // credentials. QSettings creates it as 0644 under the usual umask, and
+  // preserves an existing mode when it rewrites the file.
+  void ensure_private_settings_file (QString const& path)
+  {
+    QFile file {path};
+    if (!file.exists ())
+      {
+        if (file.open (QIODevice::WriteOnly | QIODevice::NewOnly))
+          {
+            file.close ();
+          }
+      }
+    if (!QFile::setPermissions (path, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+      {
+        LOG_INFO (QString {"Could not restrict permissions on \"%1\""}.arg (path));
+      }
   }
 
   //
@@ -201,7 +221,6 @@ private:
   QMainWindow * main_window_;
   bool name_change_emit_pending_; // delayed until menu built
 
-  QFont original_font_;
 
   RepositionType reposition_type_;
   Dictionary new_settings_;
@@ -295,6 +314,9 @@ MultiSettings::impl::impl (MultiSettings const * parent, QString const& config_n
   , exit_flag_ {true}
   , configurations_group_ {new QActionGroup {this}}
 {
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+  settings_.setIniCodec ("UTF-8");
+#endif
   if (!settings_.isWritable ())
     {
       throw std::runtime_error {QString {"Cannot access \"%1\" for writing"}
@@ -355,6 +377,7 @@ MultiSettings::impl::impl (MultiSettings const * parent, QString const& config_n
       reposition ();
     }
   settings_.sync ();
+  ensure_private_settings_file (settings_.fileName ());
 }
 
 // do actions that can only be done once all the windows are closed
@@ -386,15 +409,6 @@ bool MultiSettings::impl::reposition ()
         }
       // insert the new settings
       load_from (new_settings_, false);
-      if (!new_settings_.size ())
-        {
-          // if we are clearing the current settings then we must
-          // reset the application font and the font in the
-          // application style sheet, this is necessary since the
-          // application instance is not recreated
-          qApp->setFont (original_font_);
-          qApp->setStyleSheet (qApp->styleSheet () + "* {" + font_as_stylesheet (original_font_) + '}');
-        }
       // now we have set up the new current we can safely purge it
       // from the alternatives
       {

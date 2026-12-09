@@ -1,8 +1,11 @@
 #ifndef CONFIGURATION_HPP_
 #define CONFIGURATION_HPP_
 
+#include <memory>
+
 #include <QObject>
 #include <functional>
+#include <optional>
 #include <QByteArray>
 #include <QFont>
 #include <QString>
@@ -15,9 +18,12 @@
 #include "Audio/TxRequest.hpp"
 #include "models/IARURegions.hpp"
 #include "Audio/AudioDevice.hpp"
+#include "Audio/AudioDeviceInfo.hpp"
 #include "Transceiver/Transceiver.hpp"
 #include "Network/CloudlogConfiguration.hpp"
 #include "logbook/HistoryFolder.hpp"
+#include "DecodeRules.hpp"
+#include "widgets/Theme.hpp"
 
 // Qt 5 moc generates unqualified argument names for these value types.
 using TxSessionId = TxEvidence::TxSessionId;
@@ -31,17 +37,18 @@ using TxRawPlayoutSnapshot = TxEvidence::TxRawPlayoutSnapshot;
 class QSerialPortInfo;
 class QSettings;
 class QWidget;
-class QAudioDeviceInfo;
 class QDir;
 class QNetworkAccessManager;
 class Bands;
 class FrequencyList_v2_101;
 class StationList;
 class QStringListModel;
+class HamlibStreamSession;
 class LotWUsers;
 class Cloudlog;
 class DecodeHighlightingModel;
 class LogBook;
+class HamlibUpdateState;
 
 //
 // Class Configuration
@@ -90,14 +97,25 @@ public:
   Q_ENUM (DataMode)
   enum Type2MsgGen {type_2_msg_1_full, type_2_msg_3_full, type_2_msg_5_only};
   Q_ENUM (Type2MsgGen)
+  enum class InterfaceTheme {Light = 0, Dark = 1, FollowSystem = 2, ColorblindSafe = 3, NightRed = 4};
 
   explicit Configuration (QNetworkAccessManager *, QDir const& temp_directory, QSettings * settings,
                           LogBook * logbook, QWidget * parent = nullptr,
-                          SerialPortEnumerator enumerate_ports = nullptr);
+                          SerialPortEnumerator enumerate_ports = nullptr, HamlibUpdateState * hamlib = nullptr);
   ~Configuration ();
 
   void set_ui_language_preference (QString const&);
   Q_SIGNAL void ui_language_preference_changed (QString const&) const;
+
+  void set_update_check_preferences (bool enabled, QString const& channel_key);
+  Q_SIGNAL void update_check_preferences_changed (bool enabled, QString const& channel_key) const;
+
+  static InterfaceTheme read_interface_theme (QSettings&);
+  static std::optional<Theme::Id> interface_theme_request (InterfaceTheme);
+  InterfaceTheme interface_theme () const;
+  void refresh_theme_colors ();
+  void set_interface_theme_custom_stylesheet_notice ();
+  Q_SIGNAL void interface_theme_changed () const;
 
   void select_tab (int);
   int exec ();
@@ -108,10 +126,17 @@ public:
   QDir data_dir () const;
   QDir writeable_data_dir () const;
 
-  QAudioDeviceInfo const& audio_input_device () const;
+  AudioDeviceInfo const& audio_input_device () const;
   AudioDevice::Channel audio_input_channel () const;
-  QAudioDeviceInfo const& audio_output_device () const;
+  AudioDeviceInfo const& audio_output_device () const;
   AudioDevice::Channel audio_output_channel () const;
+  qint32 hamlib_audio_rx_attenuation_db () const;
+  bool hamlib_audio_rx () const;
+  bool hamlib_audio_tx () const;
+  static QString hamlib_version_string ();
+  bool hamlib_updates_supported () const;
+  std::shared_ptr<HamlibStreamSession> hamlib_stream_session () const;
+  void set_hamlib_audio_rx_active (bool);
 
   // These query methods should be used after a call to exec() to
   // determine if either the audio input or audio output stream
@@ -171,6 +196,8 @@ public:
   QString Territory4() const;
   QString highlight_orange_callsigns() const;
   QString highlight_blue_callsigns() const;
+  HighlightingRules::RuleSet const& highlighting_rules () const;
+  HighlightingRules::HighlightingRuleItems const& highlighting_rule_items () const;
   QStringList pass_keywords () const;
   QStringList blacklist_keywords () const;
   QStringList whitelist_keywords () const;
@@ -248,6 +275,7 @@ public:
   bool showAzimuth() const ;
   bool align() const;
   bool repeat_Tx () const;
+  int repeat_Tx_limit () const;
   bool auto_astro () const;
   bool single_decode () const;
   bool twoPass() const;
@@ -393,6 +421,13 @@ public:
   // Start the rig connection, safe and normal to call when rig is
   // already open.
   bool transceiver_online ();
+  bool recovery_active () const;
+  void pause_recovery (bool);
+  enum class RecoveryStatus {Inactive, Recovering, Paused, Reconnected, Stopped};
+  Q_ENUM (RecoveryStatus)
+  void stop_recovery ();
+  void retry_recovery ();
+  void set_hamlib_receive_expected (bool);
 
   // check if a real rig is configured
   bool is_dummy_rig () const;
@@ -517,6 +552,7 @@ public:
   //
   Q_SIGNAL void text_font_changed (QFont) const;
   Q_SIGNAL void decoded_text_font_changed (QFont) const;
+  Q_SIGNAL void hamlib_audio_rx_attenuation_changed (int attenuationDb) const;
 
   //
   // This signal is emitted when the UDP server changes
@@ -562,6 +598,8 @@ public:
   // CAT or PTT is about to be opened on the port the live footswitch uses
   Q_SIGNAL void footswitch_port_needed () const;
   Q_SIGNAL void transceiver_closing (bool failed) const;
+  Q_SIGNAL void hamlib_stream_session_changed (
+    std::shared_ptr<HamlibStreamSession> session) const;
   Q_SIGNAL void leavingSettings (bool) const;
 
   // Signals a failure of a control rig CAT or PTT connection.
@@ -571,6 +609,10 @@ public:
   // re-established with a call to transceiver_online(true) assuming
   // the fault condition has been rectified or is transient.
   Q_SIGNAL void transceiver_failure (QString const& reason) const;
+  Q_SIGNAL void recovery_status (QString text, RecoveryStatus status) const;
+  Q_SIGNAL void recovery_started (QString reason) const;
+  Q_SIGNAL void recovery_failed (QString reason) const;
+  Q_SIGNAL void hamlib_audio_error (QString reason) const;
 
   // signal announces audio devices are being enumerated
   //

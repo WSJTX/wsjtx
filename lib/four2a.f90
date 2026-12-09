@@ -33,7 +33,7 @@ subroutine four2a(a,nfft,ndim,isign,iform)
   parameter (NPMAX=2100)                 !Max number of stored plans
   parameter (NSMALL=16385)               !Max half complex size of "small" FFTs
   complex a(nfft)                        !Array to be transformed
-  complex aa(NSMALL)                     !Local copy of "small" a()
+  complex, allocatable :: backup(:)
   integer nn(NPMAX),ns(NPMAX),nf(NPMAX)  !Params of stored plans 
   integer*8 nl(NPMAX),nloc               !More params of plans
   integer*8 plan(NPMAX)                  !Pointers to stored plans
@@ -81,7 +81,8 @@ subroutine four2a(a,nfft,ndim,isign,iform)
      if(nfft.le.NSMALL) then
         jz=nfft
         if(iform.le.0) jz=nfft/2+1
-        aa(1:jz)=a(1:jz)
+        allocate(backup(jz))
+        backup(:)=a(1:jz)
      endif
 
      !$omp critical(fftw) ! serialize non thread-safe FFTW3 calls
@@ -100,10 +101,9 @@ subroutine four2a(a,nfft,ndim,isign,iform)
      call wsjt_tsan_release_fftw()
      !$omp end critical(fftw)
 
-     if(nfft.le.NSMALL) then
-        jz=nfft
-        if(iform.le.0) jz=nfft/2+1
-        a(1:jz)=aa(1:jz)
+     if(allocated(backup)) then
+        a(1:size(backup))=backup
+        deallocate(backup)
      endif
   end if
   call wsjt_tsan_release_four2a_setup()

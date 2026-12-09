@@ -3,6 +3,9 @@
 
 #include <QDialog>
 #include <QScopedPointer>
+#include <QPalette>
+
+#include <optional>
 
 namespace Ui {
   class EchoGraph;
@@ -22,6 +25,7 @@ public:
   ~EchoGraph();
 
   void   plotSpec();
+  void setPlotAppearance (bool night, std::optional<QPalette> systemContrast = {});
   void   saveSettings();
   void   clearAvg();
   bool   baseline();

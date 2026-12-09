@@ -124,18 +124,12 @@ void throw_qstring (QString const& qs)
 }
 
 QString font_as_stylesheet (QFont const&);
+void set_widget_font_style (QWidget *, QFont const&);
 
 // Compare port-name prefixes lexically and trailing decimal numbers numerically.
 bool serial_port_name_less (QString const& lhs, QString const& rhs);
 
-QString application_style_sheet (QString const& base_style_sheet,
-                                 QString const& dark_style_sheet,
-                                 bool dark_style,
-                                 QFont const& font);
-
-QString main_window_style_sheet (QString const& base_style_sheet,
-                                QString const& dark_style_sheet,
-                                bool dark_style, QFont const& font);
+QString main_window_style_sheet (bool uses_fusion_style, QFont const&);
 
 // do what is necessary to change a dynamic property and trigger any
 // conditional style sheet updates
@@ -248,6 +242,8 @@ bool is_MAC_ambiguous_multicast_address (QHostAddress const& host_addr)
 }
 
 // Register some useful Qt types with QMetaType
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
 Q_DECLARE_METATYPE (QHostAddress);
+#endif
 
 #endif

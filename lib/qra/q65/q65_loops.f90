@@ -7,7 +7,6 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
   use q65_workspace, only: q65_workspace_type
   
   parameter (NN=63)
-  parameter (LN=2176*63)           !LN=LL*NN; LL=64*(mode_q65+2), NN=63
   type(q65_workspace_type), intent(inout) :: workspace
   complex c00(0:npts2-1)           !Analytic representation of dd(), 6000 Hz
   character decoded*37
@@ -16,7 +15,7 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
   integer nap(0:11)                !AP return codes
   data nap/0,2,3,2,3,4,2,3,6,4,6,6/
 
-  LL=64*(mode_q65+2)
+  LL=64*mode_q65 + 2*Q65_GUARD_BINS
   call workspace%ensure(npts2,LL)
   call workspace%prepare_fft(nsps2)
   idec=-1
@@ -28,6 +27,7 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
   idfmax=1
   idtmax=1
   maxdist=4
+  ! Retry widths are centered on the trial list, so extending either end can shift the search.
   ibw0=(ibwa+ibwb)/2
   if(iand(ndepth,3).eq.2) then
      idfmax=3
@@ -70,9 +70,10 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
         call q65_bzap(workspace%s3(1:LL*NN),LL) !Zap birdies
         do ibw=ibwa,ibwb
            ndist=ndf**2 + ndt**2 + (ibw-ibw0)**2
-           if(ndist.gt.maxdist) cycle
-           b90=1.72**ibw
-           if(b90.gt.345.0) cycle
+           if((ndf.ne.0 .or. ndt.ne.0 .or. mode_q65.lt.8) .and. ndist.gt.maxdist) cycle
+           b90=q65_likelihood_width(ibw)
+           if(mode_q65.lt.8 .and. b90.gt.345.0) cycle
+           if(b90.gt.700.0) cycle
            b90ts = b90/baud
            call timer('dec2    ',0)
            call q65_dec2(workspace%s3(1:LL*NN),nsubmode,b90ts,esnodb,irc,dat4,decoded)

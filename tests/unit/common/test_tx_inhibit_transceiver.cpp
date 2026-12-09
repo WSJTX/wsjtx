@@ -67,16 +67,44 @@ public:
   }
 
   QStringList operations;
+  int tx_commands = 0;
+  Frequency keyed_frequency = 0;
+  MODE keyed_mode = UNK;
+  void report_split (bool on) { update_split (on); }
 
 private:
-  int do_start () override {return 0;}
+  MODE vfo_b_mode_ = FM;
+
+  int do_start () override
+  {
+    update_rx_frequency (144174000);
+    update_other_frequency (147040000);
+    update_split (true);
+    return 0;
+  }
   void do_stop () override {}
   void do_frequency (Frequency, MODE, bool) override {}
-  void do_tx_frequency (Frequency, MODE, bool) override {}
+  void do_tx_frequency (Frequency frequency, MODE mode, bool force) override
+  {
+    ++tx_commands;
+    update_split (frequency != 0);
+    if (frequency && !force && !state ().ptt ())
+      defer_frequency (RigFrequency::Path::Tx);
+    else
+      {
+        update_other_frequency (frequency);
+        if (frequency && mode != UNK) vfo_b_mode_ = mode;
+      }
+  }
   void do_mode (MODE) override {}
 
   void do_ptt (bool on) override
   {
+    if (on)
+      {
+        keyed_frequency = state ().split () ? state ().tx_frequency () : state ().frequency ();
+        keyed_mode = state ().split () ? vfo_b_mode_ : state ().mode ();
+      }
     operations.append (QStringLiteral ("ptt:%1").arg (on));
     update_PTT (on);
   }
@@ -138,6 +166,7 @@ private:
     QVERIFY (!unkey.ptt ());
     QCOMPARE (unkey.mode (), Transceiver::UNK);
     QCOMPARE (final.mode (), Transceiver::USB);
+    QVERIFY (!unkey.tx_frequency_command ());
     QCOMPARE (unkey.frequency_request (Path::Tx).id, quint64 (2));
     QCOMPARE (unkey.tx_frequency (), Radio::Frequency (144201000));
     QCOMPARE (final.frequency_request (Path::Tx).id, quint64 (3));
@@ -214,6 +243,107 @@ private:
     transceiver.tx_inhibit_command (QStringLiteral ("W1AW"), 0, QStringLiteral ("W1AW"));
     QTRY_COMPARE (recorder->operations.mid (recorder->operations.size () - 2),
                   QStringList ({QStringLiteral ("tune:1"), QStringLiteral ("ptt:1")}));
+  }
+
+  Q_SLOT void partialSplitRestoreReachesOnlyPhysicalKeyDown ()
+  {
+    auto * rig = new FakeInhibitTransceiver;
+    TxInhibitTransceiver transceiver {nullptr, std::unique_ptr<Transceiver> {rig}};
+    transceiver.start (1);
+    transceiver.tx_inhibit_command ("controller", 10000, {});
+    Transceiver::TransceiverState state;
+    state.online (true);
+    state.ptt (true);
+    state.tx_frequency_command (false);
+    state.restore_partial_split (true);
+    transceiver.set (state, 2);
+    state.restore_partial_split (false);
+    state.txvolume (0.5);
+    state.tx_frequency (147040000);
+    state.split (true);
+    transceiver.set (state, 3);
+    for (auto const& command : rig->states)
+      {
+        QVERIFY (!command.ptt ());
+        QVERIFY (!command.restore_partial_split ());
+      }
+
+    rig->states.clear ();
+    transceiver.tx_inhibit_command ("controller", 0, {});
+    QVERIFY (!rig->states.isEmpty ());
+    for (auto const& command : rig->states)
+      QCOMPARE (command.restore_partial_split (), command.ptt ());
+    QVERIFY (rig->last_state.ptt ());
+    QCOMPARE (rig->last_state.tx_frequency (), Radio::Frequency {0});
+    QVERIFY (!rig->last_state.split ());
+    QVERIFY (!rig->last_state.tx_frequency_command ());
+
+    rig->states.clear ();
+    state.ptt (false);
+    transceiver.set (state, 4);
+    QVERIFY (!rig->states.isEmpty ());
+    for (auto const& command : rig->states)
+      QVERIFY (!command.restore_partial_split ());
+  }
+
+  Q_SLOT void volumeDuringHoldPreservesKeyTarget_data ()
+  {
+    QTest::addColumn<bool> ("authorizeKey");
+    QTest::addColumn<qint64> ("replacement");
+    QTest::addColumn<quint64> ("expected");
+    QTest::newRow ("one-vfo") << true << qint64 (-1) << quint64 (144175000);
+    QTest::newRow ("test-ptt") << false << qint64 (-1) << quint64 (147040000);
+    QTest::newRow ("newer-tx") << true << qint64 (144176000) << quint64 (144176000);
+    QTest::newRow ("split-off") << true << qint64 (0) << quint64 (144174000);
+  }
+
+  Q_SLOT void volumeDuringHoldPreservesKeyTarget ()
+  {
+    QFETCH (bool, authorizeKey);
+    QFETCH (qint64, replacement);
+    QFETCH (quint64, expected);
+    using namespace RigFrequency;
+    Transceiver::logger_type logger;
+    auto * rig = new RecordingTransceiverBase {&logger};
+    TxInhibitTransceiver transceiver {&logger, std::unique_ptr<Transceiver> {rig}};
+    transceiver.start (1);
+    transceiver.tx_inhibit_command ("controller", 10000, {});
+
+    Transceiver::TransceiverState state;
+    state.online (true);
+    state.frequency (144174000);
+    state.ptt (true);
+    state.mode (Transceiver::DIG_U);
+    state.tx_frequency (144175000);
+    state.split (true);
+    state.tx_frequency_command (authorizeKey);
+    transceiver.set (state, 2);
+    if (replacement >= 0)
+      {
+        state.tx_frequency (replacement);
+        state.split (replacement != 0);
+        state.frequency_request ({1, 1, Path::Tx, state.tx_frequency ()});
+        transceiver.set (state, 3);
+      }
+
+    auto const before_volume = rig->tx_commands;
+    state.txvolume (0.5);
+    state.mode (Transceiver::UNK);
+    state.tx_frequency (147040000);
+    state.split (true);
+    state.frequency_request (Path::Tx, {});
+    state.tx_frequency_command (false);
+    transceiver.set (state, 4);
+    QCOMPARE (rig->tx_commands, before_volume);
+    QVERIFY (!rig->state ().ptt ());
+    if (!replacement) rig->report_split (true);
+
+    transceiver.tx_inhibit_command ("controller", 0, {});
+    QVERIFY (rig->state ().ptt ());
+    QCOMPARE (rig->keyed_frequency, expected);
+    if (replacement != 0)
+      QCOMPARE (rig->keyed_mode, authorizeKey ? Transceiver::DIG_U : Transceiver::FM);
+    if (!authorizeKey) QCOMPARE (rig->tx_commands, before_volume);
   }
 
   Q_SLOT void holdTransitionsPreserveModeUntilAnExplicitRequest ()

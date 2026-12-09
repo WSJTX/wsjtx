@@ -206,6 +206,7 @@ void CPlotter::draw(float s[], int i0, float splot[])                 //draw()
   m_i0=i0;
   w = m_WaterfallPixmap.width();
   h = m_WaterfallPixmap.height();
+  if (w <= 0 || w > MAX_SCREENSIZE || h <= 0) return;
   double gain = pow(10.0,0.05*(m_plotGain+7));
 
   //move current data down one line
@@ -756,8 +757,8 @@ int CPlotter::DF() {return m_DF;}                              // get DF
 void CPlotter::mousePressEvent(QMouseEvent *event)       //mousePressEvent
 {
   int h = (m_Size.height()-60)/2;
-  int x=event->x();
-  int y=event->y();
+  int x=event->pos().x();
+  int y=event->pos().y();
   int button=event->button();
   if(y < h+30) {                                      // Wideband waterfall
     if(button==1) {
@@ -790,8 +791,8 @@ void CPlotter::mouseDoubleClickEvent(QMouseEvent *event)  //mouse2click
 {
   if(event->button()!=1) return;       //Act only on left double-click
   int h = (m_Size.height()-60)/2;
-  int x=event->x();
-  int y=event->y();
+  int x=event->pos().x();
+  int y=event->pos().y();
   if(y < h+30) {
     m_DF=0;
     QMapDecodeLabel label;
@@ -960,17 +961,22 @@ void CPlotter::setLockTxRx(bool b)
 
 void CPlotter::mouseMoveEvent (QMouseEvent * event)
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  auto const global_position = event->globalPosition().toPoint();
+#else
+  auto const global_position = event->globalPos();
+#endif
   int h = m_WaterfallPixmap.height();
-  int x=event->x();
-  int y=event->y();
+  int x=event->pos().x();
+  int y=event->pos().y();
   bool lower=(y > 30+h);
   float freq=FreqfromX(x);
   float df=m_fSample/double(m_nfft);
   int ndf=x*df + m_ZoomStartFreq;
   if(lower) {
-    QToolTip::showText(event->globalPos(),QString::number(ndf));
+    QToolTip::showText(global_position,QString::number(ndf));
   } else {
-    QToolTip::showText(event->globalPos(),QString::number(freq,'f',3));
+    QToolTip::showText(global_position,QString::number(freq,'f',3));
   }
   QWidget::mouseMoveEvent(event);
 }

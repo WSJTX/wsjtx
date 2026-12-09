@@ -26,7 +26,8 @@ for library in widgets network printsupport test concurrent; do
   packages+=("libqt5${library}5$time64_suffix")
 done
 
+source "${WSJTX_CI_PACKAGE_CONFIG:-/usr/local/share/wsjtx-ci/qt6-sdk-packages.sh}"
 /usr/local/bin/run-apt-get update
-/usr/local/bin/run-apt-get install -y --no-install-recommends "${packages[@]}"
+/usr/local/bin/run-apt-get install -y --no-install-recommends "${packages[@]}" "${QT6_SDK_PACKAGES[@]}" patchelf
 /usr/local/bin/run-apt-get clean
 rm -rf /var/lib/apt/lists/*

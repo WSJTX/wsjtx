@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <sstream>
 
@@ -207,6 +209,16 @@ namespace
     void set_now (State const& state, unsigned sequence_number)
     {
       rig_->set (state, sequence_number);
+    }
+
+    // Delivers a set () from the event loop, as the application does; it is
+    // dropped if the rig is gone by then.
+    void schedule_set (State state, unsigned sequence_number)
+    {
+      QPointer<Transceiver> rig {rig_.get ()};
+      QTimer::singleShot (0, &server_, [rig, state, sequence_number] {
+        if (rig) rig->set (state, sequence_number);
+      });
     }
 
     void set_command_handler (CommandHandler handler)
@@ -554,7 +566,7 @@ namespace
       auto const scalar_count = quint64 (frames) * channels;
       bool accepted {false};
       auto const fail = [&] (QString const& stage) {
-        auto const * response = packets > previous ? TciStream::header (packet) : nullptr;
+        auto const response = packets > previous ? TciStream::read_header (packet) : std::nullopt;
         auto const framing = response
           ? QString {"type=%1 receiver=%2 rate=%3 format=%4 codec=%5 channels=%6 length=%7 bytes=%8"}
               .arg (response->type).arg (response->receiver).arg (response->sampleRate).arg (response->format)
@@ -596,7 +608,7 @@ namespace
       if (!harness_.server ().client_connected ())
         return fail (QStringLiteral ("connection lost while awaiting response"));
       if (packets != previous + 1) return fail (QStringLiteral ("unexpected response count"));
-      auto const * response = TciStream::header (packet);
+      auto const response = TciStream::read_header (packet);
       if (!response) return fail (QStringLiteral ("short response header"));
       if (response->type != TciStream::TxAudioStream || response->receiver != header->receiver
           || response->sampleRate != header->sampleRate || response->format != TciStream::Float32Format
@@ -611,13 +623,39 @@ namespace
 
     float sample (int frame, int channel = 0) const
     {
-      return TciStream::float_payload (packet)[frame * TciStream::header (packet)->channels + channel];
+      auto const header = TciStream::read_header (packet);
+      if (!header || header->channels < 1 || header->channels > 2
+          || !TciStream::has_complete_float_payload (packet, header->length)
+          || header->length % header->channels || frame < 0 || channel < 0
+          || quint32 (channel) >= header->channels
+          || quint32 (frame) >= header->length / header->channels)
+        {
+          QTest::qFail ("Invalid TCI audio sample range", __FILE__, __LINE__);
+          return std::numeric_limits<float>::quiet_NaN ();
+        }
+      auto const offset = TciStream::HeaderSize
+        + (quint64 (frame) * header->channels + quint32 (channel)) * sizeof (float);
+      return TciStream::read_float (packet.constData () + offset);
     }
 
     double rms (int first = 0, int count = -1) const
     {
-      auto const * header = TciStream::header (packet);
-      if (count < 0) count = int (header->length / header->channels) - first;
+      auto const header = TciStream::read_header (packet);
+      if (!header || header->channels < 1 || header->channels > 2
+          || !TciStream::has_complete_float_payload (packet, header->length)
+          || header->length % header->channels || first < 0
+          || quint32 (first) > header->length / header->channels)
+        {
+          QTest::qFail ("Invalid TCI audio RMS range", __FILE__, __LINE__);
+          return std::numeric_limits<double>::quiet_NaN ();
+        }
+      auto const remaining = int (header->length / header->channels) - first;
+      if (count < 0) count = remaining;
+      if (count <= 0 || count > remaining)
+        {
+          QTest::qFail ("Invalid TCI audio RMS sample count", __FILE__, __LINE__);
+          return std::numeric_limits<double>::quiet_NaN ();
+        }
       double energy {0};
       for (int i = first; i < first + count; ++i) energy += sample (i) * sample (i);
       return std::sqrt (energy / count);
@@ -658,6 +696,17 @@ int volatile icw[NUM_CW_SYMBOLS] {};
 float gran ()
 {
   return 0.0f;
+}
+
+// VFO commands the client sent with these arguments since a transcript position.
+template <typename Harness, typename Position>
+static int vfo_sends (Harness& harness, Position start, QStringList const& args)
+{
+  int sends {0};
+  for (auto const& attempt : harness.server ().messages (Direction::ClientToServer,
+                                                         QStringLiteral ("vfo")))
+    if (attempt.ordinal >= static_cast<quint64> (start) && has_args (attempt, args)) ++sends;
+  return sends;
 }
 
 class TestTciTransceiverCharacterization final
@@ -706,6 +755,38 @@ private slots:
   void init ()
   {
     std::fill_n (itone, MAX_NUM_SYMBOLS, 0);
+  }
+
+  void delivers_offset_iq_payload_to_direct_receiver ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    TciStream::Header header {};
+    header.type = TciStream::IqStream;
+    header.receiver = 1;
+    header.length = 2;
+    float const expected[] {0.25f, -0.75f};
+    alignas (TciStream::Header) char storage[2 + sizeof (header) + sizeof (expected)];
+    auto * bytes = storage + 2;
+    std::memcpy (bytes, &header, sizeof (header));
+    std::memcpy (bytes + sizeof (header), expected, sizeof (expected));
+    auto const frame = QByteArray::fromRawData (bytes, sizeof (header) + sizeof (expected));
+
+    rig.onBinaryReceived (frame);
+    int calls = 0;
+    connect (&rig, &TCITransceiver::sendIqData, this,
+             [&] (int receiver, quint32 count, float * samples, bool first) {
+               ++calls;
+               QCOMPARE (receiver, 1);
+               QCOMPARE (count, 2u);
+               QVERIFY (!first);
+               QVERIFY (quintptr (samples) % alignof (float) == 0);
+               QCOMPARE (samples[0], expected[0]);
+               QCOMPARE (samples[1], expected[1]);
+             }, Qt::DirectConnection);
+    rig.onBinaryReceived (frame);
+    QCOMPARE (calls, 1);
   }
 
   void tune_starts_independently_of_period_data ()
@@ -1377,6 +1458,12 @@ private slots:
     auto const failure_cursor = harness.failure_count ();
 
     Frequency constexpr target {7074125};
+    // Four misses for this frequency are already counted, so this one is the
+    // fifth and fails the rig.
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    rig.rx_miss_target_ = QStringLiteral ("7074125");
+    rig.rx_unconfirmed_ = 4;
+    rig.rx_miss_time_ = TCITransceiver::monotonic_ms ();
     auto const operation_start = harness.server ().transcript ().size ();
     harness.set_command_handler (
       [] (QString const& verb, QStringList const& args, int)
@@ -1643,6 +1730,89 @@ private slots:
     QCOMPARE (harness.failure_count (), 1);
   }
 
+  void split_power_off_defers_frequency_request_data ()
+  {
+    QTest::addColumn<bool> ("desired");
+    QTest::newRow ("enable") << true;
+    QTest::newRow ("disable") << false;
+  }
+
+  void split_power_off_defers_frequency_request ()
+  {
+    using namespace RigFrequency;
+    QFETCH (bool, desired);
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (start_with_split_reply (harness), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+    Frequency constexpr split_frequency {14076000};
+    if (!desired) {
+      auto initial = state_from (harness);
+      initial.tx_frequency (split_frequency);
+      initial.split (true);
+      initial.frequency_request ({10, 1, Path::Tx, split_frequency});
+      harness.set_now (initial, 2);
+      QVERIFY (!results.isEmpty ());
+      QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Established);
+    }
+    auto const retained = rig.state ().tx_frequency ();
+    QCOMPARE (retained, desired ? Frequency {0} : split_frequency);
+    QCOMPARE (rig.state ().split (), !desired);
+    results.clear ();
+
+    // A poll can tear down the rig and wake loop 5 independently of the stop message.
+    rig.do_post_stop ();
+    rig.split_confirm_timeout_ms_ = 30000;
+    QSignalSpy expiries {rig.tci_timer5_, &QTimer::timeout};
+    QTimer watchdog;
+    watchdog.setSingleShot (true);
+    connect (&watchdog, &QTimer::timeout, &rig, [&rig] {rig.abort_split_wait ();});
+    bool setter_seen {false};
+    bool stop_sent_during_wait {false};
+    ScopedRigScenario scenario {harness};
+    auto& server = harness.server ();
+    scenario.set_command_handler ([&] (QString const& verb, QStringList const& args, int) {
+      if (verb != "split_enable") return false;
+      if (args == QStringList {"0", desired ? "true" : "false"}) setter_seen = true;
+      if (args == QStringList {"0"} && setter_seen && !stop_sent_during_wait
+          && rig.busy_split_ && rig.tci_loop5_->isRunning () && rig.tci_timer5_->isActive ()) {
+        stop_sent_during_wait = true;
+        server.send_text (QStringLiteral ("stop;"));
+      }
+      return true;
+    });
+    auto requested = state_from (harness);
+    auto const target = desired ? split_frequency : Frequency {0};
+    requested.tx_frequency (target);
+    requested.split (desired);
+    requested.frequency_request ({10, 2, Path::Tx, target});
+    watchdog.start (5000);
+    harness.set_now (requested, 3);
+    QVERIFY (stop_sent_during_wait);
+    QVERIFY (!rig._power_);
+    QVERIFY2 (watchdog.isActive (), "The watchdog had to wake the split wait");
+    watchdog.stop ();
+    QCOMPARE (expiries.count (), 0);
+    QVERIFY (rig.inConnected && server.client_connected ());
+    QCOMPARE (harness.failure_count (), 0);
+    QCOMPARE (results.count (), 2);
+    QCOMPARE (qvariant_cast<Result> (results.first ().at (0)).outcome, Outcome::Pending);
+    auto const result = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (result.request.generation, quint64 {10});
+    QCOMPARE (result.request.id, quint64 {2});
+    QCOMPARE (result.request.path, Path::Tx);
+    QCOMPARE (result.request.target, target);
+    QCOMPARE (result.outcome, Outcome::Deferred);
+    QCOMPARE (result.basis, Basis::Retained);
+    QCOMPARE (result.applied, retained);
+
+    QVERIFY (QMetaObject::invokeMethod (&rig, "handle_timeout", Qt::DirectConnection));
+    QCOMPARE (harness.failure_count (), 1);
+    QVERIFY2 (server.wait_for ([&] {return server.client_disconnected ();}, 5000),
+              qPrintable (harness.diagnostics ()));
+  }
+
   void silent_split_confirmation_prevents_ptt ()
   {
     RigHarness harness;
@@ -1756,6 +1926,7 @@ private slots:
     QTest::newRow ("reentered") << 0;
     QTest::newRow ("reset-preserves-new-owner") << 1;
     QTest::newRow ("stop-and-restart") << 2;
+    QTest::newRow ("power-off-then-poll-before-unwind") << 3;
   }
 
   void split_wait_reentry_and_lifecycle ()
@@ -1782,7 +1953,11 @@ private slots:
             rig.abort_split_wait ();
             rig.busy_split_ = true;
             rig.last_sent_split_ = false;
-          } else rig.do_stop ();
+          } else if (action == 2) rig.do_stop ();
+          else {
+            rig.onMessageReceived (QStringLiteral ("stop;"));
+            QVERIFY (QMetaObject::invokeMethod (&rig, "handle_timeout", Qt::DirectConnection));
+          }
         });
       }
       return true;
@@ -1790,7 +1965,11 @@ private slots:
     CapturedCatLog commands;
     auto const result = rig.rig_split ();
     QVERIFY (*entered);
-    QCOMPARE (result, action == 0 ? TCITransceiver::SplitWait::Observed : TCITransceiver::SplitWait::Aborted);
+    if (action == 3) {
+      QCOMPARE (harness.failure_count (), 1);
+      QVERIFY (!rig.inConnected);
+      QCOMPARE (result, TCITransceiver::SplitWait::PoweredOff);
+    } else QCOMPARE (result, action == 0 ? TCITransceiver::SplitWait::Observed : TCITransceiver::SplitWait::Aborted);
     if (action == 0) QCOMPARE (*nested, TCITransceiver::SplitWait::Reentered);
     if (action == 1) {
       QVERIFY (rig.busy_split_);
@@ -1898,69 +2077,31 @@ private slots:
   {
     RigHarness harness;
     QVERIFY (harness.listen ());
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    rig.split_confirm_timeout_ms_ = 5000;
+    rig.tx_confirm_timeout_ms_ = 5000;
     QVERIFY2 (start_with_split_reply (harness), qPrintable (harness.diagnostics ()));
 
     Frequency constexpr tx_frequency {14076000};
     auto const operation_start = harness.server ().transcript ().size ();
-    struct AcknowledgementState
-    {
-      bool split_scheduled {false};
-      bool split_sent {false};
-      bool tx_vfo_scheduled {false};
-      bool tx_vfo_sent {false};
-      bool ptt_before_prerequisites {false};
-    };
-    auto const acknowledgements = std::make_shared<AcknowledgementState> ();
+    CapturedCatLog commands;
+    auto const key_on = QStringLiteral ("TCI Command Sent: trx:0,true");
+    bool split_wait_seen {false};
+    bool tx_vfo_wait_seen {false};
+    bool premature_ptt {false};
     ScopedRigScenario scenario {harness};
     scenario.set_command_handler (
-      [&harness, &scenario, acknowledgements] (QString const& verb,
-                                   QStringList const& args, int)
+      [&] (QString const& verb, QStringList const& args, int)
       {
         if (verb == "split_enable" && args == QStringList {"0"}) return true;
-        if (verb == QStringLiteral ("split_enable")
-            && args == QStringList {"0", "true"})
-          {
-            if (!acknowledgements->split_scheduled
-                && !acknowledgements->split_sent)
-              {
-                acknowledgements->split_scheduled = true;
-                scenario.later (
-                  25,
-                  [&harness, acknowledgements]
-                  {
-                    acknowledgements->split_sent = true;
-                    harness.server ().send_text (
-                      QStringLiteral ("split_enable:0,true"));
-                  });
-              }
-            return !acknowledgements->split_sent;
-          }
-        if (verb == QStringLiteral ("vfo")
-            && args == QStringList {"0", "1", "14076000"})
-          {
-            if (!acknowledgements->tx_vfo_scheduled
-                && !acknowledgements->tx_vfo_sent)
-              {
-                acknowledgements->tx_vfo_scheduled = true;
-                scenario.later (
-                  25,
-                  [&harness, acknowledgements]
-                  {
-                    acknowledgements->tx_vfo_sent = true;
-                    harness.server ().send_text (
-                      QStringLiteral ("vfo:0,1,14076000"));
-                  });
-              }
-            return !acknowledgements->tx_vfo_sent;
-          }
-        if (verb == QStringLiteral ("trx")
-            && args == QStringList {"0", "true"})
-          {
-            acknowledgements->ptt_before_prerequisites =
-              acknowledgements->ptt_before_prerequisites
-              || !acknowledgements->split_sent
-              || !acknowledgements->tx_vfo_sent;
-          }
+        if (verb == "split_enable" && args == QStringList {"0", "true"})
+          split_wait_seen = rig.busy_split_ && rig.tci_loop5_->isRunning ();
+        else if (verb == "vfo" && args == QStringList {"0", "1", "14076000"})
+          tx_vfo_wait_seen = rig.busy_other_frequency_ && rig.tci_loop2_->isRunning ();
+        else return false;
+
+        // A key-on already sent by the rig may still be buffered at the simulator.
+        premature_ptt |= commands.text ().contains (key_on);
         return false;
       });
     auto requested = state_from (harness);
@@ -1998,7 +2139,9 @@ private slots:
       [] (Message const& message) {return message.args.size () >= 2
                                          && message.args.at (0) == "0"
                                          && message.args.at (1) == "true";});
-    QVERIFY2 (!acknowledgements->ptt_before_prerequisites && split_command >= 0
+    QVERIFY2 (split_wait_seen && tx_vfo_wait_seen, qPrintable (harness.diagnostics ()));
+    QVERIFY2 (!premature_ptt && commands.text ().contains (key_on), qPrintable (commands.text ()));
+    QVERIFY2 (split_command >= 0
               && split_ack > split_command && tx_vfo_command >= 0
               && tx_vfo_ack > tx_vfo_command && ptt_command > split_ack
               && ptt_command > tx_vfo_ack,
@@ -2012,6 +2155,9 @@ private slots:
   {
     RigHarness harness;
     QVERIFY (harness.listen ());
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    rig.split_confirm_timeout_ms_ = 5000;
+    rig.tx_confirm_timeout_ms_ = 5000;
     QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
 
     auto requested = state_from (harness);
@@ -2024,13 +2170,12 @@ private slots:
       qPrintable (harness.diagnostics ()));
     QVERIFY (harness.state ().split ());
 
-    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
     auto const split_serial = rig.split_report_serial_;
     auto const operation_start = harness.server ().transcript ().size ();
     auto const observation_cursor = harness.observation_count ();
     harness.server ().send_text (QStringLiteral ("split_enable:0,false"));
 
-    QVERIFY (harness.server ().wait_for (
+    QVERIFY2 (harness.server ().wait_for (
       [&harness, operation_start, observation_cursor]
       {
         return message_index (
@@ -2041,7 +2186,7 @@ private slots:
           || harness.observed_state_since (
             observation_cursor,
             [] (State const& state) {return !state.split ();});
-      }, 1000));
+      }, 5000), qPrintable (harness.diagnostics ()));
 
     auto const correction = message_index (
       harness.server (), operation_start, Direction::ClientToServer,
@@ -2049,6 +2194,7 @@ private slots:
       [] (Message const& message) {return has_args (message, {"0", "true"});});
     if (correction >= 0)
       {
+        // Both the unsolicited report and the corrective readback must reach the parser.
         QVERIFY2 (harness.server ().wait_for ([&rig, split_serial] {
           return rig.split_report_serial_ >= split_serial + 2 && rig.split_;
         }, 5000), qPrintable (harness.diagnostics ()));
@@ -2105,12 +2251,24 @@ private slots:
 
     auto& rig = static_cast<TCITransceiver&> (harness.rig ());
     bool disconnected_during_wait {false};
+    int skipped_wait_ms {0};
+    QObject close_observer;
+    connect (rig.commander_, &QWebSocket::disconnected, &close_observer, [&rig, &skipped_wait_ms] {
+      // Charge the remaining RX wait to the bound, then expire it after the rig receives the close.
+      if (!rig.inConnected && rig.tci_loop7_->isRunning () && rig.tci_timer7_->isActive ())
+        {
+          skipped_wait_ms = rig.tci_timer7_->remainingTime ();
+          rig.tci_timer7_->start (0);
+        }
+    });
     harness.set_command_handler (
       [&harness, &rig, &disconnected_during_wait] (QString const& verb, QStringList const& args, int)
       {
         if (verb != QStringLiteral ("vfo")
             || args != QStringList {"0", "0", "14074150"}) return false;
-        disconnected_during_wait = rig.busy_rx_frequency_ && rig.tci_loop7_->isRunning ();
+        disconnected_during_wait = rig.busy_rx_frequency_ && rig.tci_loop7_->isRunning ()
+          && rig.tci_timer7_->isActive () && rig.tci_timer7_->interval () > 0
+          && rig.tci_timer7_->interval () <= rig.rx_confirm_timeout_ms_;
         harness.server ().close_client ();
         return true;
       });
@@ -2123,7 +2281,7 @@ private slots:
     QVERIFY (disconnected_during_wait);
     QCOMPARE (harness.failure_count () - failure_cursor, 1);
     QVERIFY (!rig.state ().online ());
-    QVERIFY (deadline.elapsed () < 8000);
+    QVERIFY (deadline.elapsed () + skipped_wait_ms < 8000);
     QVERIFY (harness.server ().wait_for (
       [&harness] {return harness.server ().client_disconnected ();}, 5000));
   }
@@ -2297,7 +2455,7 @@ private slots:
       }
   }
 
-  void nearby_unacknowledged_frequency_is_a_failed_operation ()
+  void nearby_unacknowledged_frequency_is_a_deferred_operation ()
   {
     using namespace RigFrequency;
     RigHarness harness;
@@ -2319,7 +2477,7 @@ private slots:
     QVERIFY (results.size () >= 2);
     auto const result = qvariant_cast<Result> (results.last ().at (0));
     QCOMPARE (result.request.id, quint64 {501});
-    QCOMPARE (result.outcome, Outcome::Failed);
+    QCOMPARE (result.outcome, Outcome::Deferred);
     for (auto const& arguments : results)
       QVERIFY (qvariant_cast<Result> (arguments.at (0)).outcome != Outcome::Established);
   }
@@ -2342,7 +2500,7 @@ private slots:
     connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
       [wait] (Result const& result)
       {
-        if (result.request.id == 502 && result.outcome == Outcome::Failed)
+        if (result.request.id == 502 && result.outcome != Outcome::Pending)
           wait->completed = true;
       });
     int mismatches_processed = 0;
@@ -2398,7 +2556,8 @@ private slots:
     QVERIFY (results.size () >= 2);
     auto const result = qvariant_cast<Result> (results.last ().at (0));
     QCOMPARE (result.request.id, quint64 {502});
-    QCOMPARE (result.outcome, Outcome::Failed);
+    QCOMPARE (result.outcome, Outcome::Deferred);
+    QCOMPARE (harness.failure_count (), 0);
   }
 
   void queued_stop_does_not_destroy_the_rig_inside_a_nested_wait ()
@@ -2530,8 +2689,2316 @@ private slots:
     waiting_rig.wait_exec (&nested);
     QVERIFY (wrapper);
     QCOMPARE (Transceiver::DeferredDeleteHold::held_count (), held_before + 1);
-    QCoreApplication::sendPostedEvents (wrapper.data (), QEvent::DeferredDelete);
-    QVERIFY (!wrapper);
+    QVERIFY (harness.server ().wait_for ([&wrapper] {return !wrapper;}, 5000));
+  }
+
+  void unconfirmed_tx_vfo_is_deferred_not_fatal ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 100;
+    QVector<Outcome> outcomes;
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&outcomes] (Result const& result) {outcomes.append (result.outcome);});
+
+    Frequency constexpr tx_frequency {14076000};
+    auto const failure_cursor = harness.failure_count ();
+    int dropped {0};
+    harness.set_command_handler (
+      [&dropped] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb == QStringLiteral ("vfo") && args == QStringList {"0", "1", "14076000"}
+            && !dropped)
+          {
+            ++dropped;
+            return true;
+          }
+        return false;
+      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (tx_frequency);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, tx_frequency});
+    harness.set (requested, 40);
+    QVERIFY2 (harness.server ().wait_for (
+      [&outcomes] {return outcomes.contains (Outcome::Deferred);}, 3000),
+      qPrintable (harness.diagnostics ()));
+    QCOMPARE (dropped, 1);
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (harness.state ().online ());
+
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 1000;
+    requested.frequency_request ({1, 2, Path::Tx, tx_frequency});
+    harness.set (requested, 41);
+    QVERIFY2 (harness.server ().wait_for (
+      [&outcomes] {return outcomes.contains (Outcome::Established);}, 3000),
+      qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QCOMPARE (harness.state ().tx_frequency (), tx_frequency);
+  }
+
+  void unaccepted_split_enable_is_deferred_not_fatal ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    QVector<Outcome> outcomes;
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&outcomes] (Result const& result) {outcomes.append (result.outcome);});
+
+    // The radio ignores split_enable:true and its status query, as it does for
+    // a while after it clears split itself on a band change.
+    Frequency constexpr tx_frequency {14076000};
+    auto const failure_cursor = harness.failure_count ();
+    auto ignoring = std::make_shared<bool> (true);
+    int ignored {0};
+    harness.set_command_handler (
+      [ignoring, &ignored] (QString const& verb, QStringList const& args, int)
+      {
+        if (*ignoring && verb == QStringLiteral ("split_enable")
+            && (args == QStringList {"0", "true"} || args == QStringList {"0"}))
+          {
+            ++ignored;
+            return true;
+          }
+        return false;
+      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (tx_frequency);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, tx_frequency});
+    harness.set (requested, 40);
+    QVERIFY2 (harness.server ().wait_for (
+      [&outcomes] {return outcomes.contains (Outcome::Deferred);}, 3000),
+      qPrintable (harness.diagnostics ()));
+    QVERIFY (ignored >= 2);
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (harness.state ().online ());
+
+    *ignoring = false;
+    requested.frequency_request ({1, 2, Path::Tx, tx_frequency});
+    harness.set (requested, 41);
+    QVERIFY2 (harness.server ().wait_for (
+      [&outcomes] {return outcomes.contains (Outcome::Established);}, 3000),
+      qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (harness.state ().split ());
+    QCOMPARE (harness.state ().tx_frequency (), tx_frequency);
+  }
+
+  void unconfirmed_tx_vfo_before_transmitting_is_fatal_and_does_not_key ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 100;
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (RigFrequency::Result const& result)
+                      {deferred += result.outcome == RigFrequency::Outcome::Deferred;});
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("1");
+      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, RigFrequency::Path::Tx, 14076000});
+    requested.ptt (true);
+    harness.set (requested, 60);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor), qPrintable (harness.diagnostics ()));
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set txfreq")),
+              qPrintable (harness.diagnostics ()));
+    // Fatal at the first miss, not deferred and retried by the pre-key check.
+    QCOMPARE (deferred, 0);
+    QCOMPARE (vfo_sends (harness, operation_start, {"0", "1", "14076000"}), 1);
+  }
+
+  void deferred_tx_vfo_miss_does_not_allow_keying_with_a_rx_change ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 100;
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("1");
+      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 75);
+    QVERIFY2 (harness.server ().wait_for ([&deferred] {return deferred == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    // The follow-up has no request, and the Rx frequency differs, so only the Rx
+    // branch of set() runs before PTT.
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto keyed = state_from (harness);
+    keyed.frequency (14074100);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    harness.set (keyed, 76);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set txfreq")),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+  }
+
+  void deferred_split_enable_does_not_allow_keying_with_a_rx_change ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("split_enable")
+          && (args == QStringList {"0", "true"} || args == QStringList {"0"});
+      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 77);
+    QVERIFY2 (harness.server ().wait_for ([&deferred] {return deferred == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    // The follow-up has no request, and the Rx frequency differs, so only the Rx
+    // branch of set() runs before PTT.
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto keyed = state_from (harness);
+    keyed.frequency (14074100);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    harness.set (keyed, 78);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed to enable split")),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+  }
+
+  void old_misses_are_forgotten ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("split_enable")
+          && (args == QStringList {"0", "true"} || args == QStringList {"0"});
+      });
+    // Four misses for this Tx frequency, but long ago.
+    rig.tx_miss_target_ = QStringLiteral ("14076000");
+    rig.tx_unconfirmed_ = 4;
+    rig.tx_miss_time_ = TCITransceiver::monotonic_ms () - 60000;
+    auto const failure_cursor = harness.failure_count ();
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 95);
+    QVERIFY2 (harness.server ().wait_for ([&deferred] {return deferred == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+  }
+
+  void unconfirmed_rx_vfo_is_deferred_not_fatal ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    rig.rx_confirm_timeout_ms_ = 100;
+    int deferred {0};
+    int established {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&] (Result const& result)
+                      {
+                        deferred += result.outcome == Outcome::Deferred;
+                        established += result.outcome == Outcome::Established;
+                      });
+    // The radio's VFO A is being tuned from its own window: it answers the
+    // command with another frequency, then follows.
+    auto scrolling = std::make_shared<bool> (true);
+    harness.set_command_handler (
+      [&harness, scrolling] (QString const& verb, QStringList const& args, int)
+      {
+        if (!*scrolling || verb != QStringLiteral ("vfo")
+            || args != QStringList {"0", "0", "14100000"})
+          return false;
+        harness.server ().send_text (QStringLiteral ("vfo:0,0,14100141;"));
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto requested = state_from (harness);
+    requested.frequency (14100000);
+    requested.frequency_request ({1, 1, Path::Rx, 14100000});
+    harness.set (requested, 110);
+    QVERIFY2 (harness.server ().wait_for ([&deferred] {return deferred == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (harness.state ().online ());
+
+    *scrolling = false;
+    rig.rx_confirm_timeout_ms_ = 1000;
+    requested.frequency_request ({1, 2, Path::Rx, 14100000});
+    harness.set (requested, 111);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QCOMPARE (harness.state ().frequency (), Frequency {14100000});
+  }
+
+  void repeatedly_unconfirmed_rx_vfo_is_still_fatal ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 50;
+    auto const failure_cursor = harness.failure_count ();
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    // The radio never follows VFO A.
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto requested = state_from (harness);
+    requested.frequency (14100000);
+    // Each of the first four misses is deferred; the fifth is fatal.
+    for (unsigned i = 1; i <= 4; ++i)
+      {
+        requested.frequency_request ({1, i, Path::Rx, 14100000});
+        harness.set (requested, 120 + i);
+        QVERIFY2 (harness.server ().wait_for (
+          [&deferred, i] {return deferred == static_cast<int> (i);}, 3000),
+          qPrintable (harness.diagnostics ()));
+        QCOMPARE (harness.failure_count (), failure_cursor);
+      }
+    requested.frequency_request ({1, 5, Path::Rx, 14100000});
+    harness.set (requested, 125);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set rxfreq")),
+              qPrintable (harness.diagnostics ()));
+  }
+
+  void confirmed_rx_vfo_resets_the_miss_count ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    rig.rx_confirm_timeout_ms_ = 50;
+    auto const failure_cursor = harness.failure_count ();
+    int deferred {0};
+    int established {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&] (Result const& result)
+                      {
+                        deferred += result.outcome == Outcome::Deferred;
+                        established += result.outcome == Outcome::Established;
+                      });
+    auto drop = std::make_shared<bool> (true);
+    harness.set_command_handler (
+      [drop] (QString const& verb, QStringList const& args, int)
+      {
+        return *drop && verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto requested = state_from (harness);
+    requested.frequency (14100000);
+    unsigned id {0};
+    auto const request = [&]
+      {
+        requested.frequency_request ({1, ++id, Path::Rx, 14100000});
+        harness.set (requested, 130 + id);
+      };
+    // Four misses, a confirmation, and one more miss after the radio has moved
+    // VFO A away: the count restarts.
+    for (int i = 1; i <= 4; ++i)
+      {
+        request ();
+        QVERIFY2 (harness.server ().wait_for ([&] {return deferred == i;}, 3000),
+                  qPrintable (harness.diagnostics ()));
+      }
+    *drop = false;
+    rig.rx_confirm_timeout_ms_ = 1000;
+    request ();
+    QVERIFY2 (harness.server ().wait_for ([&] {return established == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    harness.server ().send_text (QStringLiteral ("vfo:0,0,14100141;"));
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().frequency () == 14100141;}, 3000),
+      qPrintable (harness.diagnostics ()));
+    *drop = true;
+    rig.rx_confirm_timeout_ms_ = 50;
+    request ();
+    QVERIFY2 (harness.server ().wait_for ([&] {return deferred == 5;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+  }
+
+  void unconfirmed_rx_vfo_before_transmitting_is_fatal_and_does_not_key ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 100;
+    // Split is off, so VFO A carries the transmission, and the radio does not
+    // follow it.
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto keyed = state_from (harness);
+    keyed.frequency (14100000);
+    keyed.ptt (true);
+    keyed.frequency_request ({1, 1, Path::Rx, 14100000});
+    harness.set (keyed, 140);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set rxfreq")),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+    // Fatal at the first miss, not deferred and retried by the pre-key check.
+    QCOMPARE (vfo_sends (harness, operation_start, {"0", "0", "14100000"}), 1);
+  }
+
+  void unaccepted_split_enable_fails_after_the_miss_bound ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("split_enable")
+          && (args == QStringList {"0", "true"} || args == QStringList {"0"});
+      });
+    // Four misses already counted; the next split timeout is the fifth.
+    rig.tx_miss_target_ = QStringLiteral ("14076000");
+    rig.tx_miss_time_ = TCITransceiver::monotonic_ms ();
+    rig.tx_unconfirmed_ = 4;
+    auto const failure_cursor = harness.failure_count ();
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 79);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed to enable split")),
+              qPrintable (harness.diagnostics ()));
+  }
+
+  void reverted_tx_vfo_report_is_rechecked_before_keying ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    bool established {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&established] (Result const& result)
+                      {established = established || result.outcome == Outcome::Established;});
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 80);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    rig.tx_confirm_timeout_ms_ = 100;
+
+    // The radio then reports a different VFO B, and no longer follows commands.
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("1");
+      });
+    harness.server ().send_text (QStringLiteral ("vfo:0,1,14075000;"));
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().tx_frequency () == 14075000;}, 3000),
+      qPrintable (harness.diagnostics ()));
+
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto keyed = state_from (harness);
+    keyed.frequency (14074100);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    harness.set (keyed, 81);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set txfreq")),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+  }
+
+  void keying_follows_the_latest_tx_frequency_not_the_deferred_one ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 100;
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    // The radio does not follow VFO B to 14076000; it stays at 14075000.
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo")
+          && args == QStringList {"0", "1", "14076000"};
+      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 82);
+    QVERIFY2 (harness.server ().wait_for ([&deferred] {return deferred == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    // The newer Tx frequency is the one VFO B already has.
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto keyed = state_from (harness);
+    keyed.frequency (14074100);
+    keyed.tx_frequency (14075000);
+    keyed.split (true);
+    keyed.ptt (true);
+    harness.set (keyed, 83);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, operation_start]
+      {
+        return harness.state ().ptt ()
+          && message_index (harness.server (), operation_start, Direction::ClientToServer,
+                            QStringLiteral ("trx")) >= 0;
+      }, 3000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    // VFO B already has the latest Tx frequency, so it is not re-sent.
+    QCOMPARE (message_index (
+      harness.server (), operation_start, Direction::ClientToServer, QStringLiteral ("vfo"),
+      [] (Message const& message) {return message.args.value (1) == QStringLiteral ("1");}), -1);
+  }
+
+  void ptt_off_during_the_pre_key_wait_cancels_keying ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 300;
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    auto keyed = state_from (harness);
+    keyed.frequency (14074100);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    auto unkeyed = keyed;
+    unkeyed.ptt (false);
+    auto armed = std::make_shared<bool> (false);
+    auto cancelled = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, unkeyed, armed, cancelled] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14076000"})
+          return false;
+        if (*armed && !*cancelled)
+          {
+            // The PTT-off arrives first; the radio confirms VFO B late.
+            *cancelled = true;
+            harness.schedule_set (unkeyed, 85);
+            harness.server ().send_text_later (QStringLiteral ("vfo:0,1,14076000;"), 100);
+          }
+        return true;
+      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 84);
+    QVERIFY2 (harness.server ().wait_for ([&deferred] {return deferred == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    // The pre-key check re-sends VFO B and waits; the PTT-off arrives inside
+    // that wait and the radio then confirms, so the keying is cancelled and
+    // the rig is not failed.
+    *armed = true;
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 86);
+    QVERIFY2 (harness.server ().wait_for ([cancelled] {return *cancelled;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+    QVERIFY (!harness.state ().ptt ());
+  }
+
+  void ptt_off_during_the_tx_frequency_wait_of_set_cancels_keying ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto keyed = state_from (harness);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    auto unkeyed = keyed;
+    unkeyed.ptt (false);
+    auto cancelled = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, unkeyed, cancelled] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14076000"})
+          return false;
+        // set () itself is waiting for VFO B; the PTT-off arrives inside that
+        // wait and the radio then confirms.
+        *cancelled = true;
+        harness.schedule_set (unkeyed, 88);
+        harness.server ().send_text_later (QStringLiteral ("vfo:0,1,14076000;"), 100);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 89);
+    QVERIFY2 (harness.server ().wait_for ([cancelled] {return *cancelled;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+    QVERIFY (!harness.state ().ptt ());
+  }
+
+  void ptt_off_cancels_keying_when_the_pre_key_wait_times_out ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 100;
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    auto keyed = state_from (harness);
+    keyed.frequency (14074100);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    auto unkeyed = keyed;
+    unkeyed.ptt (false);
+    auto armed = std::make_shared<bool> (false);
+    auto cancelled = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, unkeyed, armed, cancelled] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14076000"})
+          return false;
+        if (*armed && !*cancelled)
+          {
+            *cancelled = true;
+            harness.schedule_set (unkeyed, 91);
+          }
+        return true;
+      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 90);
+    QVERIFY2 (harness.server ().wait_for ([&deferred] {return deferred == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    // The radio never confirms. After the PTT-off the miss is deferred, not
+    // fatal, so the rig stays up and nothing is keyed.
+    *armed = true;
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 92);
+    QVERIFY2 (harness.server ().wait_for ([cancelled] {return *cancelled;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+    QVERIFY (!harness.state ().ptt ());
+  }
+
+  void split_cleared_by_the_radio_is_rechecked_before_keying ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    bool established {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&established] (Result const& result)
+                      {established = established || result.outcome == Outcome::Established;});
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 93);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    // The radio clears split on its own and then ignores split commands; VFO B
+    // stays where it was.
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const&, int)
+      {
+        return verb == QStringLiteral ("split_enable");
+      });
+    harness.server ().send_text (QStringLiteral ("split_enable:0,false;"));
+    QVERIFY2 (harness.server ().wait_for ([&rig] {return !rig.split_;}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto keyed = state_from (harness);
+    keyed.frequency (14074100);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    harness.set (keyed, 94);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed to enable split")),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+  }
+
+  void ptt_on_queued_behind_a_tx_frequency_request_keys_after_it ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    bool established {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&established] (Result const& result)
+                      {established = established || result.outcome == Outcome::Established;});
+    // Split and VFO B are established first.
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 95);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    established = false;
+    // The radio confirms the next VFO B only 150 ms after the command; the
+    // PTT-on queued behind the request runs when the request has finished.
+    harness.set_command_handler (
+      [&harness] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14077000"})
+          return false;
+        harness.server ().send_text_later (QStringLiteral ("vfo:0,1,14077000;"), 150);
+        return true;
+      });
+    // As the application does at the start of a transmission: the Tx request,
+    // then the PTT-on, both still carrying the request.
+    requested.tx_frequency (14077000);
+    requested.frequency_request ({1, 2, Path::Tx, 14077000});
+    auto keyed = requested;
+    keyed.ptt (true);
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (requested, 96);
+    harness.set (keyed, 97);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, &established, operation_start]
+      {
+        return established && harness.state ().ptt ()
+          && message_index (harness.server (), operation_start, Direction::ClientToServer,
+                            QStringLiteral ("trx")) >= 0;
+      }, 3000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    // The key-down follows VFO B's confirmation.
+    auto const confirmed = message_index (
+      harness.server (), operation_start, Direction::ServerToClient, QStringLiteral ("vfo"),
+      [] (Message const& message) {return has_args (message, {"0", "1", "14077000"});});
+    auto const trx = message_index (harness.server (), operation_start, Direction::ClientToServer,
+                                    QStringLiteral ("trx"));
+    QVERIFY (confirmed >= 0 && confirmed < trx);
+  }
+
+  void ptt_off_during_the_tx_frequency_wait_of_set_then_timeout_keeps_the_rig_up ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 200;
+    auto keyed = state_from (harness);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    auto unkeyed = keyed;
+    unkeyed.ptt (false);
+    auto cancelled = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, unkeyed, cancelled] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14076000"})
+          return false;
+        // The PTT-off arrives inside set ()'s own wait, and the radio never
+        // confirms.
+        *cancelled = true;
+        harness.schedule_set (unkeyed, 98);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 99);
+    QVERIFY2 (harness.server ().wait_for ([cancelled] {return *cancelled;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+    QVERIFY (!harness.state ().ptt ());
+  }
+
+  void new_tx_frequency_starts_a_new_miss_count ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("split_enable")
+          && (args == QStringList {"0", "true"} || args == QStringList {"0"});
+      });
+    // Four recent misses for another Tx frequency.
+    rig.tx_miss_target_ = QStringLiteral ("14076000");
+    rig.tx_unconfirmed_ = 4;
+    rig.tx_miss_time_ = TCITransceiver::monotonic_ms ();
+    auto const failure_cursor = harness.failure_count ();
+    auto requested = state_from (harness);
+    requested.tx_frequency (14077000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14077000});
+    harness.set (requested, 100);
+    QVERIFY2 (harness.server ().wait_for ([&deferred] {return deferred == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+  }
+
+  void ptt_on_queued_behind_a_tx_request_in_its_settle_wait_keys_after_it ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    bool established {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&established] (Result const& result)
+                      {established = established || result.outcome == Outcome::Established;});
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 107);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    established = false;
+    // The radio reports another VFO B, which arms the settle timer of the next
+    // Tx request; the PTT-on queued behind that request runs in the settle wait.
+    harness.server ().send_text (QStringLiteral ("vfo:0,1,14075000;"));
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().tx_frequency () == 14075000;}, 3000),
+      qPrintable (harness.diagnostics ()));
+    requested.tx_frequency (14077000);
+    requested.frequency_request ({1, 2, Path::Tx, 14077000});
+    auto keyed = requested;
+    keyed.ptt (true);
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (requested, 108);
+    harness.set (keyed, 109);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, operation_start]
+      {
+        return harness.state ().ptt ()
+          && message_index (harness.server (), operation_start, Direction::ClientToServer,
+                            QStringLiteral ("trx")) >= 0;
+      }, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QCOMPARE (harness.state ().tx_frequency (), Frequency {14077000});
+    // Keying waited for VFO B.
+    auto const confirmed = message_index (
+      harness.server (), operation_start, Direction::ServerToClient, QStringLiteral ("vfo"),
+      [] (Message const& message) {return has_args (message, {"0", "1", "14077000"});});
+    auto const trx = message_index (harness.server (), operation_start, Direction::ClientToServer,
+                                    QStringLiteral ("trx"));
+    QVERIFY (confirmed >= 0 && confirmed < trx);
+  }
+
+  void ptt_off_queued_behind_a_postponed_ptt_on_drops_it ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    quint64 established {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&established] (Result const& result)
+                      {if (result.outcome == Outcome::Established) established = result.request.id;});
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 101);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    requested.tx_frequency (14077000);
+    requested.frequency_request ({1, 2, Path::Tx, 14077000});
+    auto keyed = requested;
+    keyed.ptt (true);
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set_command_handler (
+      [&harness, keyed, requested] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14077000"})
+          return false;
+        QMetaObject::invokeMethod (&harness.rig (), [&harness, keyed, requested] {
+          harness.set_now (keyed, 103);
+          harness.set_now (requested, 104);
+          harness.server ().send_text (QStringLiteral ("vfo:0,1,14077000;"));
+        }, Qt::QueuedConnection);
+        return true;
+      });
+    harness.set (requested, 102);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established == 2;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    // The postponed PTT-on would run within 20 ms of the request finishing.
+    QVERIFY (!harness.server ().wait_for (
+      [&harness, operation_start]
+      {
+        return message_index (harness.server (), operation_start, Direction::ClientToServer,
+                              QStringLiteral ("trx")) >= 0;
+      }, 300));
+    QVERIFY (!harness.state ().ptt ());
+  }
+
+  void ptt_off_during_the_key_down_acknowledgement_unkeys ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto keyed = state_from (harness);
+    keyed.ptt (true);
+    auto unkeyed = keyed;
+    unkeyed.ptt (false);
+    auto cancelled = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, unkeyed, cancelled] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("trx") || args != QStringList {"0", "true"} || *cancelled)
+          return false;
+        // The PTT-off arrives before the radio acknowledges the key-down.
+        *cancelled = true;
+        harness.schedule_set (unkeyed, 105);
+        harness.server ().send_text_later (QStringLiteral ("trx:0,true;"), 100);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 106);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, operation_start]
+      {
+        return message_index (harness.server (), operation_start, Direction::ClientToServer,
+                              QStringLiteral ("trx"),
+                              [] (Message const& message) {return has_args (message, {"0", "false"});})
+          >= 0;
+      }, 3000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+  }
+
+  void simplex_keying_with_a_vfo_a_that_never_follows_fails_before_trx ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    bool established {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&established] (Result const& result)
+                      {established = established || result.outcome == Outcome::Established;});
+    // Split is on from an earlier Tx request.
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 150);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    // A simplex keying command carries only an Rx request, and the radio
+    // does not follow VFO A.
+    rig.rx_confirm_timeout_ms_ = 100;
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto keyed = state_from (harness);
+    keyed.frequency (14100000);
+    keyed.tx_frequency (0);
+    keyed.split (false);
+    keyed.ptt (true);
+    keyed.frequency_request ({1, 2, Path::Rx, 14100000});
+    harness.set (keyed, 151);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set rxfreq")),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+  }
+
+  void an_outstanding_split_off_command_counts_as_unconfirmed_before_split_keying ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    // The radio reports split on by itself; the corrective split-off command
+    // is never answered.
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const&, int)
+      {
+        return verb == QStringLiteral ("split_enable");
+      });
+    auto const split_command_start = harness.server ().transcript ().size ();
+    harness.server ().send_text (QStringLiteral ("split_enable:0,true;"));
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, split_command_start]
+      {
+        return message_index (harness.server (), split_command_start, Direction::ClientToServer,
+                              QStringLiteral ("split_enable"),
+                              [] (Message const& message) {return has_args (message, {"0", "false"});})
+          >= 0;
+      }, 3000), qPrintable (harness.diagnostics ()));
+
+    // An Rx-only keying command whose Tx frequency already matches VFO B. The
+    // Rx frequency differs, so set () takes its Rx branch and only the pre-key
+    // check can find the outstanding split command.
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto keyed = state_from (harness);
+    keyed.frequency (14100000);
+    keyed.tx_frequency (14075000);
+    keyed.split (true);
+    keyed.ptt (true);
+    harness.set (keyed, 152);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed to enable split")),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+  }
+
+  void halt_during_the_key_down_acknowledgement_unkeys_before_the_retune ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 300;
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    auto keyed = state_from (harness);
+    keyed.ptt (true);
+    // Halt: PTT off with a simplex Rx retune that the radio never follows.
+    auto halt = keyed;
+    halt.ptt (false);
+    halt.frequency (14100000);
+    halt.frequency_request ({1, 1, Path::Rx, 14100000});
+    auto halted = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, halt, halted] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0"))
+          return true;
+        if (verb != QStringLiteral ("trx") || args != QStringList {"0", "true"} || *halted)
+          return false;
+        // The Halt arrives before the radio acknowledges the key-down, which
+        // it does 100 ms later.
+        *halted = true;
+        harness.schedule_set (halt, 161);
+        harness.server ().send_text_later (QStringLiteral ("trx:0,true;"), 100);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 160);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, &deferred, operation_start]
+      {
+        return deferred >= 1
+          && message_index (harness.server (), operation_start, Direction::ClientToServer,
+                            QStringLiteral ("trx"),
+                            [] (Message const& message) {return has_args (message, {"0", "false"});})
+            >= 0;
+      }, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (harness.state ().online ());
+    QVERIFY (!harness.state ().ptt ());
+    // The unkey is sent before the Halt's retune.
+    auto const unkey = message_index (
+      harness.server (), operation_start, Direction::ClientToServer, QStringLiteral ("trx"),
+      [] (Message const& message) {return has_args (message, {"0", "false"});});
+    auto const retune = message_index (
+      harness.server (), operation_start, Direction::ClientToServer, QStringLiteral ("vfo"),
+      [] (Message const& message) {return has_args (message, {"0", "0", "14100000"});});
+    QVERIFY (unkey >= 0 && retune >= 0 && unkey < retune);
+  }
+
+  void an_unrelated_ptt_state_does_not_replace_the_key_target ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto keyed = state_from (harness);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    // While VFO B is being set to the target, another state with PTT on
+    // arrives, carrying the radio's current VFO B (an unrelated update).
+    auto unrelated = keyed;
+    unrelated.tx_frequency (14075000);
+    auto sent = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, unrelated, sent] (QString const& verb, QStringList const& args, int)
+      {
+        if (*sent || verb != QStringLiteral ("vfo")
+            || args != QStringList {"0", "1", "14076000"})
+          return false;
+        *sent = true;
+        harness.schedule_set (unrelated, 171);
+        harness.server ().send_text_later (QStringLiteral ("vfo:0,1,14076000;"), 100);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 170);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, operation_start]
+      {
+        return harness.state ().ptt ()
+          && message_index (harness.server (), operation_start, Direction::ClientToServer,
+                            QStringLiteral ("trx")) >= 0;
+      }, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    // The target of the keying was never replaced by the unrelated state.
+    QCOMPARE (message_index (
+      harness.server (), operation_start, Direction::ClientToServer, QStringLiteral ("vfo"),
+      [] (Message const& message) {return has_args (message, {"0", "1", "14075000"});}), -1);
+  }
+
+  void a_second_ptt_off_state_during_the_key_down_acknowledgement_is_held_too ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 300;
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    auto keyed = state_from (harness);
+    keyed.ptt (true);
+    // As Halt Tx sends them: the PTT-off, then a second state with PTT off that
+    // carries a request the radio never follows.
+    auto halt = keyed;
+    halt.ptt (false);
+    auto retune = halt;
+    retune.frequency (14100000);
+    retune.frequency_request ({1, 1, Path::Rx, 14100000});
+    auto halted = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, halt, retune, halted] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0"))
+          return true;
+        if (verb != QStringLiteral ("trx") || args != QStringList {"0", "true"} || *halted)
+          return false;
+        *halted = true;
+        harness.schedule_set (halt, 163);
+        harness.schedule_set (retune, 164);
+        harness.server ().send_text_later (QStringLiteral ("trx:0,true;"), 100);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 162);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, &deferred, operation_start]
+      {
+        return deferred >= 1
+          && message_index (harness.server (), operation_start, Direction::ClientToServer,
+                            QStringLiteral ("trx"),
+                            [] (Message const& message) {return has_args (message, {"0", "false"});})
+            >= 0;
+      }, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (harness.state ().online ());
+    auto const unkey = message_index (
+      harness.server (), operation_start, Direction::ClientToServer, QStringLiteral ("trx"),
+      [] (Message const& message) {return has_args (message, {"0", "false"});});
+    auto const vfo_a = message_index (
+      harness.server (), operation_start, Direction::ClientToServer, QStringLiteral ("vfo"),
+      [] (Message const& message) {return has_args (message, {"0", "0", "14100000"});});
+    QVERIFY (unkey >= 0 && vfo_a >= 0 && unkey < vfo_a);
+  }
+
+  void a_later_ptt_off_drops_a_ptt_on_held_behind_an_earlier_ptt_off ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto keyed = state_from (harness);
+    keyed.ptt (true);
+    auto off = keyed;
+    off.ptt (false);
+    Request const correction {1, 91, Path::Tx, 14077000};
+    auto retune = keyed;
+    retune.tx_frequency (correction.target);
+    retune.frequency_request (correction);
+    retune.split (true);
+    off.tx_frequency_command (false);
+    QSignalSpy results {&harness.rig (), &Transceiver::frequency_result};
+    // Off, on with a TX correction, off arrive before the acknowledgement.
+    harness.set_command_handler (
+      [&harness, retune, off] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("trx") || args != QStringList {"0", "true"})
+          return false;
+        harness.set_now (off, 211);
+        harness.set_now (retune, 212);
+        harness.set_now (off, 213);
+        harness.server ().send_text (QStringLiteral ("trx:0,true;"));
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto const cursor = harness.set (keyed, 210);
+    QVERIFY2 (harness.wait_for_state (cursor, 213, [] (State const& state) {return !state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (results.size (), 1);
+    auto const dropped = qvariant_cast<Result> (results.first ().first ());
+    QVERIFY (same_operation (dropped.request, correction));
+    QCOMPARE (dropped.outcome, Outcome::Deferred);
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (!harness.state ().ptt ());
+    int key_downs {0};
+    for (int i = operation_start; i < harness.server ().transcript ().size (); ++i)
+      {
+        auto const& message = harness.server ().transcript ()[i];
+        key_downs += message.direction == Direction::ClientToServer
+          && message.verb == QStringLiteral ("trx") && has_args (message, {"0", "true"});
+      }
+    QCOMPARE (key_downs, 1);
+    retune.ptt (false);
+    auto const retry_cursor = harness.set (retune, 214);
+    QVERIFY2 (harness.wait_for_state (retry_cursor, 214, [&] (State const& state) {
+                return state.split () && state.tx_frequency () == correction.target;
+              }), qPrintable (harness.diagnostics ()));
+    auto const retried = qvariant_cast<Result> (results.last ().first ());
+    QVERIFY (same_operation (retried.request, correction));
+    QCOMPARE (retried.outcome, Outcome::Established);
+  }
+
+  void a_newer_tx_request_during_the_pre_key_wait_is_followed ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    // The Rx frequency changes, so set () takes its Rx branch and the pre-key
+    // check does the Tx work.
+    auto keyed = state_from (harness);
+    keyed.frequency (14100000);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    // While VFO B is being set to 14076000, a newer Tx request for 14077000
+    // is accepted.
+    auto newer = keyed;
+    newer.tx_frequency (14077000);
+    newer.frequency_request ({1, 7, Path::Tx, 14077000});
+    auto sent = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, newer, sent] (QString const& verb, QStringList const& args, int)
+      {
+        if (*sent || verb != QStringLiteral ("vfo")
+            || args != QStringList {"0", "1", "14076000"})
+          return false;
+        *sent = true;
+        harness.schedule_set (newer, 181);
+        harness.server ().send_text_later (QStringLiteral ("vfo:0,1,14076000;"), 100);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 180);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, operation_start]
+      {
+        return harness.state ().ptt ()
+          && message_index (harness.server (), operation_start, Direction::ClientToServer,
+                            QStringLiteral ("trx")) >= 0;
+      }, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    // The keying followed the newer target.
+    auto const newer_vfo_b = message_index (
+      harness.server (), operation_start, Direction::ClientToServer, QStringLiteral ("vfo"),
+      [] (Message const& message) {return has_args (message, {"0", "1", "14077000"});});
+    auto const trx = message_index (harness.server (), operation_start, Direction::ClientToServer,
+                                    QStringLiteral ("trx"));
+    QVERIFY (newer_vfo_b >= 0 && newer_vfo_b < trx);
+  }
+
+  void simplex_keying_with_split_reported_on_and_vfo_a_right_fails_before_trx ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    // The radio reports split on by itself; the corrective split-off command
+    // is never answered.
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const&, int)
+      {
+        return verb == QStringLiteral ("split_enable");
+      });
+    auto const split_command_start = harness.server ().transcript ().size ();
+    harness.server ().send_text (QStringLiteral ("split_enable:0,true;"));
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, split_command_start]
+      {
+        return message_index (harness.server (), split_command_start, Direction::ClientToServer,
+                              QStringLiteral ("split_enable"),
+                              [] (Message const& message) {return has_args (message, {"0", "false"});})
+          >= 0;
+      }, 3000), qPrintable (harness.diagnostics ()));
+
+    // Simplex keying with VFO A already where it is wanted: only the split
+    // state can stop it.
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto keyed = state_from (harness);
+    keyed.tx_frequency (0);
+    keyed.split (false);
+    keyed.ptt (true);
+    harness.set (keyed, 190);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed to disable split")),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+  }
+
+  void an_unrelated_ptt_state_does_not_pull_vfo_a_during_simplex_keying ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto keyed = state_from (harness);
+    keyed.frequency (14100000);
+    keyed.tx_frequency (0);
+    keyed.ptt (true);
+    // While VFO A is being set, another state with PTT on arrives, carrying
+    // another Rx frequency and no request.
+    auto unrelated = keyed;
+    unrelated.frequency (14074000);
+    auto sent = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, unrelated, sent] (QString const& verb, QStringList const& args, int)
+      {
+        if (*sent || verb != QStringLiteral ("vfo")
+            || args != QStringList {"0", "0", "14100000"})
+          return false;
+        *sent = true;
+        harness.schedule_set (unrelated, 201);
+        harness.server ().send_text_later (QStringLiteral ("vfo:0,0,14100000;"), 100);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 200);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, operation_start]
+      {
+        return harness.state ().ptt ()
+          && message_index (harness.server (), operation_start, Direction::ClientToServer,
+                            QStringLiteral ("trx")) >= 0;
+      }, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    // VFO A was never set back to the unrelated state's frequency.
+    QCOMPARE (message_index (
+      harness.server (), operation_start, Direction::ClientToServer, QStringLiteral ("vfo"),
+      [] (Message const& message) {return has_args (message, {"0", "0", "14074000"});}), -1);
+  }
+
+  void deferred_tx_vfo_miss_is_rechecked_before_keying ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 100;
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    auto drop = std::make_shared<bool> (true);
+    harness.set_command_handler (
+      [drop] (QString const& verb, QStringList const& args, int)
+      {
+        return *drop && verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("1");
+      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 77);
+    QVERIFY2 (harness.server ().wait_for ([&deferred] {return deferred == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    // The radio follows VFO B again before the operator keys. The Rx branch of
+    // set() runs, then VFO B is re-checked and confirmed before PTT.
+    *drop = false;
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 1000;
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    auto keyed = state_from (harness);
+    keyed.frequency (14074100);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    auto const cursor = harness.set (keyed, 78);
+    QVERIFY2 (harness.wait_for_state (cursor, 78, [] (State const& state) {return state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    auto const vfo = message_index (harness.server (), operation_start, Direction::ClientToServer,
+                                    QStringLiteral ("vfo"),
+                                    [] (Message const& message) {return has_args (message, {"0", "1", "14076000"});});
+    auto const trx = message_index (harness.server (), operation_start, Direction::ClientToServer,
+                                    QStringLiteral ("trx"));
+    QVERIFY2 (vfo >= 0 && trx > vfo, qPrintable (harness.diagnostics ()));
+  }
+
+  void unconfirmed_tx_vfo_while_transmitting_is_fatal ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.ptt (true);
+    auto const cursor = harness.set (requested, 70);
+    QVERIFY2 (harness.wait_for_state (cursor, 70,
+      [] (State const& state) {return state.ptt ();}), qPrintable (harness.diagnostics ()));
+
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 100;
+    auto const failure_cursor = harness.failure_count ();
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("1");
+      });
+    requested.tx_frequency (14077000);
+    harness.set (requested, 71);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set txfreq")),
+              qPrintable (harness.diagnostics ()));
+  }
+
+  void confirmed_tx_vfo_resets_the_miss_count ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    rig.tx_confirm_timeout_ms_ = 50;
+    auto const failure_cursor = harness.failure_count ();
+    int deferred {0};
+    int established {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&] (Result const& result)
+                      {
+                        deferred += result.outcome == Outcome::Deferred;
+                        established += result.outcome == Outcome::Established;
+                      });
+    auto drop = std::make_shared<bool> (true);
+    harness.set_command_handler (
+      [drop] (QString const& verb, QStringList const& args, int)
+      {
+        return *drop && verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("1");
+      });
+    auto requested = state_from (harness);
+    requested.split (true);
+    requested.tx_frequency (14076000);
+    unsigned id {0};
+    auto const request = [&]
+      {
+        requested.frequency_request ({1, ++id, Path::Tx, 14076000});
+        harness.set (requested, 80 + id);
+      };
+    // Four misses for one Tx frequency, a confirmation of it, then a miss for
+    // the same frequency after the radio has moved VFO B: the count restarts.
+    for (int i = 1; i <= 4; ++i)
+      {
+        request ();
+        QVERIFY2 (harness.server ().wait_for ([&] {return deferred == i;}, 3000),
+                  qPrintable (harness.diagnostics ()));
+      }
+    *drop = false;
+    rig.tx_confirm_timeout_ms_ = 1000;
+    request ();
+    QVERIFY2 (harness.server ().wait_for ([&] {return established == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    harness.server ().send_text (QStringLiteral ("vfo:0,1,14075000;"));
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().tx_frequency () == 14075000;}, 3000),
+      qPrintable (harness.diagnostics ()));
+    *drop = true;
+    rig.tx_confirm_timeout_ms_ = 50;
+    request ();
+    QVERIFY2 (harness.server ().wait_for ([&] {return deferred == 5;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+  }
+
+  void replayed_ptt_on_keeps_the_states_held_behind_it ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    bool established {false};
+    bool third_seen {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&] (Result const& result)
+                      {
+                        established = established || result.outcome == Outcome::Established;
+                        third_seen = third_seen || (result.request.id == 3
+                                                    && result.request.path == Path::Rx
+                                                    && result.outcome == Outcome::Established);
+                      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 111);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    harness.set_command_handler (
+      [&harness] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14077000"})
+          return false;
+        harness.server ().send_text_later (QStringLiteral ("vfo:0,1,14077000;"), 150);
+        return true;
+      });
+    requested.tx_frequency (14077000);
+    requested.frequency_request ({1, 2, Path::Tx, 14077000});
+    // Two PTT-ons held behind the Tx request; the second carries a request of
+    // its own, which must still be processed after the first is replayed.
+    auto keyed = requested;
+    keyed.ptt (true);
+    auto keyed_again = keyed;
+    keyed_again.frequency_request ({1, 3, Path::Rx, keyed.frequency ()});
+    auto const failure_cursor = harness.failure_count ();
+    harness.set (requested, 112);
+    harness.set (keyed, 113);
+    harness.set (keyed_again, 114);
+    auto const operation_start = harness.server ().transcript ().size ();
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, &third_seen] {return harness.state ().ptt () && third_seen;}, 5000),
+      qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    // Keying waited for VFO B.
+    auto const confirmed = message_index (
+      harness.server (), operation_start, Direction::ServerToClient, QStringLiteral ("vfo"),
+      [] (Message const& message) {return has_args (message, {"0", "1", "14077000"});});
+    auto const trx = message_index (harness.server (), operation_start, Direction::ClientToServer,
+                                    QStringLiteral ("trx"));
+    QVERIFY (confirmed >= 0 && confirmed < trx);
+  }
+
+  void a_retry_that_finds_vfo_b_at_the_target_resets_the_miss_count ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    rig.tx_confirm_timeout_ms_ = 50;
+    auto const failure_cursor = harness.failure_count ();
+    int deferred {0};
+    int established {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&] (Result const& result)
+                      {
+                        deferred += result.outcome == Outcome::Deferred;
+                        established += result.outcome == Outcome::Established;
+                      });
+    auto drop = std::make_shared<bool> (true);
+    harness.set_command_handler (
+      [drop] (QString const& verb, QStringList const& args, int)
+      {
+        return *drop && verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("1");
+      });
+    auto requested = state_from (harness);
+    requested.split (true);
+    requested.tx_frequency (14076000);
+    unsigned id {0};
+    auto const request = [&]
+      {
+        requested.frequency_request ({1, ++id, Path::Tx, 14076000});
+        harness.set (requested, 120 + id);
+      };
+    for (int i = 1; i <= 4; ++i)
+      {
+        request ();
+        QVERIFY2 (harness.server ().wait_for ([&] {return deferred == i;}, 3000),
+                  qPrintable (harness.diagnostics ()));
+      }
+    // The radio reports the awaited VFO B late; the retry then finds it already
+    // at the target and is established without entering the backend's wait.
+    harness.server ().send_text (QStringLiteral ("vfo:0,1,14076000;"));
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().tx_frequency () == 14076000;}, 3000),
+      qPrintable (harness.diagnostics ()));
+    request ();
+    QVERIFY2 (harness.server ().wait_for ([&] {return established >= 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    // The radio moves VFO B away again; one miss for the same frequency
+    // starts a new count.
+    harness.server ().send_text (QStringLiteral ("vfo:0,1,14075000;"));
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().tx_frequency () == 14075000;}, 3000),
+      qPrintable (harness.diagnostics ()));
+    request ();
+    QVERIFY2 (harness.server ().wait_for ([&] {return deferred == 5;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+  }
+
+  void established_result_on_record_resets_the_miss_count ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    int established {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&established] (Result const& result)
+                      {established += result.outcome == Outcome::Established;});
+    auto requested = state_from (harness);
+    requested.split (true);
+    requested.tx_frequency (14076000);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 161);
+    QVERIFY2 (harness.server ().wait_for ([&] {return established == 1;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    // Misses are on record for the target; the same request is repeated and is
+    // answered from the result already on record, without entering the wait.
+    rig.tx_unconfirmed_ = 3;
+    harness.set (requested, 162);
+    QVERIFY2 (harness.server ().wait_for ([&] {return established == 2;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (rig.tx_unconfirmed_, 0);
+  }
+
+  void ptt_off_in_the_tx_request_settle_wait_does_not_reenter_it ()
+  {
+    using namespace RigFrequency;
+    // Entering a running event loop again is reported by Qt as a warning.
+    static int reentered;
+    reentered = 0;
+    static QtMessageHandler previous_handler;
+    previous_handler = qInstallMessageHandler (
+      [] (QtMsgType type, QMessageLogContext const& context, QString const& message)
+      {
+        if (message.contains (QStringLiteral ("already called exec")))
+          ++reentered;
+        else if (previous_handler)
+          previous_handler (type, context, message);
+      });
+    auto const restore_handler = qScopeGuard ([] {qInstallMessageHandler (previous_handler);});
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    bool established {false};
+    bool halt_deferred {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&established, &halt_deferred] (Result const& result)
+                      {
+                        established = established || result.outcome == Outcome::Established;
+                        halt_deferred = halt_deferred || (result.request.id == 4
+                                                          && result.outcome == Outcome::Deferred);
+                      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    requested.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (requested, 131);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    // A band change makes the next Tx request sleep before it sends VFO B.
+    requested.frequency (7074000);
+    requested.frequency_request ({1, 2, Path::Rx, 7074000});
+    requested.tx_frequency (7076000);
+    requested.frequency_request ({1, 3, Path::Tx, 7076000});
+    // The PTT-off snapshot still carries the Tx target and arrives inside that
+    // sleep.
+    auto halt = requested;
+    halt.frequency_request ({1, 4, Path::Tx, 7076000});
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    // The Rx request is applied just before the Tx request in the same set (),
+    // so its result is followed by the Tx request's settle sleep; the halt is
+    // delivered from the event loop that sleep runs.
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&harness, halt] (Result const& result)
+                      {
+                        if (result.request.id == 2 && result.outcome == Outcome::Established)
+                          harness.schedule_set (halt, 133);
+                      });
+    harness.set (requested, 132);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().tx_frequency () == 7076000;}, 8000),
+      qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")), -1);
+    QVERIFY (!harness.state ().ptt ());
+    // The PTT-off did not enter the sleep's event loop again, and did not
+    // start a second Tx VFO operation inside the first.
+    QVERIFY (halt_deferred);   // it did arrive inside the wait
+    QCOMPARE (reentered, 0);
+    QCOMPARE (vfo_sends (harness, operation_start, {"0", "1", "7076000"}), 1);
+  }
+
+  void simplex_keying_verifies_vfo_a_after_split_is_turned_off ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    rig.rx_confirm_timeout_ms_ = 50;
+    bool established {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&established] (Result const& result)
+                      {established = established || result.outcome == Outcome::Established;});
+    // Split is on and VFO B established first.
+    auto split = state_from (harness);
+    split.tx_frequency (14076000);
+    split.split (true);
+    split.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (split, 141);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    // The radio never moves VFO A.
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    // One PTT-on snapshot: an Rx retune and a split-disable request. VFO A
+    // carries the keyed transmission, so its miss is fatal.
+    auto keyed = state_from (harness);
+    keyed.frequency (14073000);
+    keyed.frequency_request ({1, 2, Path::Rx, 14073000});
+    keyed.tx_frequency (0);
+    keyed.split (false);
+    keyed.frequency_request ({1, 3, Path::Tx, 0});
+    keyed.ptt (true);
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 142);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 5000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set rxfreq")),
+              qPrintable (harness.diagnostics ()));
+    // Nothing keyed on the old VFO A.
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx"),
+                             [] (Message const& message) {return has_args (message, {"0", "true"});}),
+              -1);
+  }
+
+  void ptt_on_during_a_vfo_a_wait_without_split_keys_after_it ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    // The radio confirms the new VFO A only 150 ms after the command.
+    harness.set_command_handler (
+      [&harness] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "0", "14073000"})
+          return false;
+        harness.server ().send_text_later (QStringLiteral ("vfo:0,0,14073000;"), 150);
+        return true;
+      });
+    auto requested = state_from (harness);
+    requested.frequency (14073000);
+    requested.frequency_request ({1, 1, Path::Rx, 14073000});
+    auto keyed = requested;
+    keyed.ptt (true);
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    // The PTT-on arrives inside the Rx request's wait; keying waits for VFO A.
+    harness.set (requested, 151);
+    harness.set (keyed, 152);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().ptt ();}, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    auto const confirmed = message_index (
+      harness.server (), operation_start, Direction::ServerToClient, QStringLiteral ("vfo"),
+      [] (Message const& message) {return has_args (message, {"0", "0", "14073000"});});
+    auto const trx = message_index (harness.server (), operation_start, Direction::ClientToServer,
+                                    QStringLiteral ("trx"));
+    QVERIFY (confirmed >= 0 && confirmed < trx);
+  }
+
+  void simplex_ptt_on_during_a_vfo_a_wait_while_split_is_reported_on_is_held ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    bool established {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&established] (Result const& result)
+                      {established = established || result.outcome == Outcome::Established;});
+    // Split is on from an earlier Tx request.
+    auto split = state_from (harness);
+    split.tx_frequency (14076000);
+    split.split (true);
+    split.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (split, 220);
+    QVERIFY2 (harness.server ().wait_for ([&established] {return established;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    // The radio confirms the new VFO A only 150 ms after the command.
+    harness.set_command_handler (
+      [&harness] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "0", "14073000"})
+          return false;
+        harness.server ().send_text_later (QStringLiteral ("vfo:0,0,14073000;"), 150);
+        return true;
+      });
+    // A simplex Rx retune is waiting for VFO A while the radio still reports
+    // split; the simplex PTT-on arrives inside that wait.
+    auto requested = state_from (harness);
+    requested.frequency (14073000);
+    requested.tx_frequency (0);
+    requested.split (false);
+    requested.frequency_request ({1, 2, Path::Rx, 14073000});
+    auto keyed = requested;
+    keyed.ptt (true);
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (requested, 221);
+    harness.set (keyed, 222);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().ptt ();}, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    auto const confirmed = message_index (
+      harness.server (), operation_start, Direction::ServerToClient, QStringLiteral ("vfo"),
+      [] (Message const& message) {return has_args (message, {"0", "0", "14073000"});});
+    auto const trx = message_index (harness.server (), operation_start, Direction::ClientToServer,
+                                    QStringLiteral ("trx"));
+    QVERIFY (confirmed >= 0 && confirmed < trx);
+  }
+
+  void a_ptt_off_without_a_request_in_the_tx_wait_still_turns_split_off ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto keyed = state_from (harness);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    // Back to receive and simplex, with no frequency request.
+    auto off = state_from (harness);
+    off.tx_frequency (0);
+    off.split (false);
+    off.ptt (false);
+    auto sent = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, off, sent] (QString const& verb, QStringList const& args, int)
+      {
+        if (*sent || verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14076000"})
+          return false;
+        *sent = true;
+        harness.schedule_set (off, 231);
+        harness.server ().send_text_later (QStringLiteral ("vfo:0,1,14076000;"), 100);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 230);
+    QTest::qWait (1500);
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (!harness.state ().ptt ());
+    // Split was turned off again.
+    QVERIFY (message_index (
+      harness.server (), operation_start, Direction::ClientToServer, QStringLiteral ("split_enable"),
+      [] (Message const& message) {return has_args (message, {"0", "false"});}) >= 0);
+    QVERIFY (!harness.state ().split ());
+  }
+
+  void ptt_off_in_the_rx_wait_of_set_cancels_keying_without_failing_the_rig ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 300;
+    // The radio never follows VFO A.
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto keyed = state_from (harness);
+    keyed.frequency (14073000);
+    keyed.frequency_request ({1, 1, Path::Rx, 14073000});
+    keyed.ptt (true);
+    // The Halt carries its own Rx retune.
+    auto halt = keyed;
+    halt.ptt (false);
+    halt.frequency (14074000);
+    halt.frequency_request ({1, 2, Path::Rx, 14074000});
+    // The Halt arrives inside the wait.
+    QTimer::singleShot (50, &harness.server (), [&harness, halt] {harness.set (halt, 241);});
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 240);
+    QTest::qWait (1500);
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (harness.state ().online ());
+    QVERIFY (!harness.state ().ptt ());
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx"),
+                             [] (Message const& message) {return has_args (message, {"0", "true"});}),
+              -1);
+  }
+
+  void ptt_off_in_the_rx_wait_without_a_request_cancels_keying_without_failing_the_rig ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 300;
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    // Simplex keying with VFO A away from the Rx frequency and no request: set ()
+    // waits for VFO A itself, and the PTT-off arrives inside that wait.
+    auto keyed = state_from (harness);
+    keyed.frequency (14100000);
+    keyed.tx_frequency (0);
+    keyed.split (false);
+    keyed.ptt (true);
+    auto off = keyed;
+    off.ptt (false);
+    QTimer::singleShot (50, &harness.server (), [&harness, off] {harness.set (off, 251);});
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (keyed, 250);
+    QTest::qWait (1500);
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (harness.state ().online ());
+    QVERIFY (!harness.state ().ptt ());
+    QCOMPARE (message_index (harness.server (), operation_start, Direction::ClientToServer,
+                             QStringLiteral ("trx"),
+                             [] (Message const& message) {return has_args (message, {"0", "true"});}),
+              -1);
+  }
+
+  void ptt_off_during_a_tx_correction_while_keyed_still_unkeys ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto keyed = state_from (harness);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.ptt (true);
+    keyed.frequency_request ({1, 1, Path::Tx, 14076000});
+    harness.set (keyed, 260);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().ptt ();}, 5000), qPrintable (harness.diagnostics ()));
+    // A Tx correction while keyed waits for VFO B; the end-of-period PTT-off
+    // arrives inside that wait.
+    auto corrected = keyed;
+    corrected.tx_frequency (14077000);
+    corrected.frequency_request ({1, 2, Path::Tx, 14077000});
+    auto off = corrected;
+    off.ptt (false);
+    auto sent = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [&harness, off, sent] (QString const& verb, QStringList const& args, int)
+      {
+        if (*sent || verb != QStringLiteral ("vfo") || args != QStringList {"0", "1", "14077000"})
+          return false;
+        *sent = true;
+        harness.schedule_set (off, 262);
+        harness.server ().send_text_later (QStringLiteral ("vfo:0,1,14077000;"), 150);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    harness.set (corrected, 261);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, operation_start]
+      {
+        return !harness.state ().ptt ()
+          && message_index (harness.server (), operation_start, Direction::ClientToServer,
+                            QStringLiteral ("trx"),
+                            [] (Message const& message) {return has_args (message, {"0", "false"});})
+            >= 0;
+      }, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+  }
+
+  void rx_miss_while_keyed_with_split_is_deferred ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 50;
+    bool rx_deferred {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&rx_deferred] (Result const& result)
+                      {
+                        rx_deferred = rx_deferred || (result.request.id == 2
+                                                      && result.request.path == Path::Rx
+                                                      && result.outcome == Outcome::Deferred);
+                      });
+    // Keyed with split on: VFO B carries the transmission, so a VFO A that
+    // lags (a Doppler step) is not fatal.
+    auto keyed = state_from (harness);
+    keyed.tx_frequency (14076000);
+    keyed.split (true);
+    keyed.frequency_request ({1, 1, Path::Tx, 14076000});
+    keyed.ptt (true);
+    auto const cursor = harness.set (keyed, 171);
+    QVERIFY2 (harness.wait_for_state (cursor, 171, [] (State const& state) {return state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto const failure_cursor = harness.failure_count ();
+    keyed.frequency (14073000);
+    keyed.frequency_request ({1, 2, Path::Rx, 14073000});
+    harness.set (keyed, 172);
+    QVERIFY2 (harness.server ().wait_for ([&rx_deferred] {return rx_deferred;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+  }
+
+  void rx_miss_while_unkeying_is_deferred_not_fatal ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 50;
+    bool rx_deferred {false};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&rx_deferred] (Result const& result)
+                      {
+                        rx_deferred = rx_deferred || (result.request.id == 1
+                                                      && result.request.path == Path::Rx
+                                                      && result.outcome == Outcome::Deferred);
+                      });
+    // Split off: VFO A carried the transmission. Moving it back to the Rx
+    // frequency when the key goes up is not part of keying, so a miss there is
+    // deferred like any other.
+    auto keyed = state_from (harness);
+    keyed.ptt (true);
+    auto const cursor = harness.set (keyed, 181);
+    QVERIFY2 (harness.wait_for_state (cursor, 181, [] (State const& state) {return state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto const failure_cursor = harness.failure_count ();
+    auto unkeyed = keyed;
+    unkeyed.ptt (false);
+    unkeyed.frequency (14073000);
+    unkeyed.frequency_request ({1, 1, Path::Rx, 14073000});
+    harness.set (unkeyed, 182);
+    QVERIFY2 (harness.server ().wait_for ([&rx_deferred] {return rx_deferred;}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    QVERIFY (!harness.state ().ptt ());
+  }
+
+  void direct_audio_set_does_not_drop_a_held_ptt_on ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto requested = state_from (harness);
+    requested.frequency (14073000);
+    requested.frequency_request ({1, 1, Path::Rx, 14073000});
+    auto keyed = requested;
+    keyed.ptt (true);
+    // A set that carries PTT and an audio change, and arrives while the PTT-on
+    // is held, waits behind it; it must not drop the held PTT-on.
+    // It is delivered from the Rx result, inside the wait, so only the rule that
+    // a PTT set waits behind held ones can hold it.
+    auto audio = keyed;
+    audio.trfrequency (1800);
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&harness, audio] (Result const& result)
+                      {
+                        if (result.request.id == 1 && result.outcome == Outcome::Established)
+                          harness.set_now (audio, 153);
+                      });
+    harness.set_command_handler (
+      [&harness, keyed] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "0", "14073000"})
+          return false;
+        QMetaObject::invokeMethod (&harness.rig (), [&harness, keyed] {
+          harness.set_now (keyed, 152);
+          harness.server ().send_text (QStringLiteral ("vfo:0,0,14073000;"));
+        }, Qt::QueuedConnection);
+        return true;
+      });
+    auto const failure_cursor = harness.failure_count ();
+    harness.set (requested, 151);
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness] {return harness.state ().ptt ();}, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+  }
+
+  void ptt_on_off_on_during_the_key_down_ack_ends_keyed ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    // The radio acknowledges the key-down only 300 ms after the command.
+    harness.set_command_handler (
+      [&harness] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("trx") || args.value (1) != QStringLiteral ("true"))
+          return false;
+        harness.server ().send_text_later (QStringLiteral ("trx:0,true;"), 300);
+        return true;
+      });
+    auto keyed = state_from (harness);
+    keyed.ptt (true);
+    auto unkeyed = keyed;
+    unkeyed.ptt (false);
+    auto const failure_cursor = harness.failure_count ();
+    // A PTT-off and a new PTT-on arrive inside the key-down wait: the last
+    // intent is PTT on, so the radio must end keyed.
+    harness.set (keyed, 191);
+    harness.set (unkeyed, 192);
+    harness.set (keyed, 193);
+    auto key_downs = [&harness]
+      {
+        int n {0};
+        for (auto const& message : harness.server ().messages (Direction::ClientToServer,
+                                                               QStringLiteral ("trx")))
+          if (has_args (message, {"0", "true"})) ++n;
+        return n;
+      };
+    QVERIFY2 (harness.server ().wait_for (
+      [&harness, &key_downs] {return harness.state ().ptt () && key_downs () >= 2;}, 5000),
+      qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor);
+    auto const trx = harness.server ().messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QVERIFY (!trx.isEmpty ());
+    QVERIFY (has_args (trx.last (), {"0", "true"}));
+  }
+
+  void mode_waits_for_a_deferred_rx_request_and_is_sent_by_its_retry ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& server = harness.server ();
+    // The radio is in another mode than the one the QSY asks for.
+    server.send_text ("modulation:0,cw");
+    QVERIFY2 (harness.wait_for_current_state ([] (State const& state) {
+      return state.mode () == Transceiver::CW;
+    }, 2000), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 50;
+    QSignalSpy statuses {&harness.rig (), &Transceiver::mode_status};
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto requested = state_from (harness);
+    requested.frequency (14073000);
+    requested.mode (Transceiver::DIG_U);
+    requested.frequency_request ({1, 1, Path::Rx, 14073000});
+    auto const operation_start = server.transcript ().size ();
+    harness.set (requested, 201);
+    // The application retries after 500 ms; the event loop has to run first.
+    QTest::qWait (600);
+    // The retry is the same request, and the radio still does not follow.
+    harness.set (requested, 202);
+    QTest::qWait (2500);
+    // No mode was sent, and the radio's own mode is not reported as a result
+    // of the preparation: the policy would take it for a refusal.
+    QCOMPARE (message_index (server, operation_start, Direction::ClientToServer,
+                             QStringLiteral ("modulation")), -1);
+    for (auto const& call : statuses)
+      QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (call.at (0)).kind,
+                Transceiver::ModeStatusKind::Preparing);
+    // The radio follows: the retry establishes the frequency and sends the mode.
+    harness.set_command_handler ([] (QString const&, QStringList const&, int) {return false;});
+    harness.set (requested, 203);
+    QVERIFY2 (server.wait_for (
+      [&] {return message_index (server, operation_start, Direction::ClientToServer,
+                                 QStringLiteral ("modulation")) >= 0;}, 3000),
+      qPrintable (harness.diagnostics ()));
+    QVERIFY2 (server.wait_for ([&statuses] {
+      for (auto const& call : statuses)
+        {
+          auto const status = qvariant_cast<Transceiver::ModeStatus> (call.at (0));
+          if (status.kind != Transceiver::ModeStatusKind::Preparing
+              && status.mode == Transceiver::DIG_U) return true;
+        }
+      return false;
+    }, 5000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), 0);
+  }
+
+  void repeatedly_unconfirmed_tx_vfo_is_still_fatal ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).tx_confirm_timeout_ms_ = 50;
+    auto const failure_cursor = harness.failure_count ();
+    auto const operation_start = harness.server ().transcript ().size ();
+    int deferred {0};
+    QObject::connect (&harness.rig (), &Transceiver::frequency_result, &harness.server (),
+                      [&deferred] (Result const& result)
+                      {deferred += result.outcome == Outcome::Deferred;});
+    harness.set_command_handler (
+      [] (QString const& verb, QStringList const& args, int)
+      {
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("1");
+      });
+    auto requested = state_from (harness);
+    requested.tx_frequency (14076000);
+    requested.split (true);
+    // Each of the first four misses is deferred; the fifth is fatal.
+    for (unsigned i = 1; i <= 4; ++i)
+      {
+        requested.frequency_request ({1, i, Path::Tx, 14076000});
+        harness.set (requested, 50 + i);
+        QVERIFY2 (harness.server ().wait_for (
+          [&deferred, i] {return deferred == static_cast<int> (i);}, 3000),
+          qPrintable (harness.diagnostics ()));
+        QCOMPARE (harness.failure_count (), failure_cursor);
+      }
+    requested.frequency_request ({1, 5, Path::Tx, 14076000});
+    harness.set (requested, 55);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set txfreq")),
+              qPrintable (harness.diagnostics ()));
+    QCOMPARE (vfo_sends (harness, operation_start, {"0", "1", "14076000"}), 5);
   }
 };
 

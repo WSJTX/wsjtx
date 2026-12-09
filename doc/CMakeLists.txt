@@ -91,7 +91,6 @@ set (UG_IMGS
   images/cqchoice.png
   images/CQoffset_cb.png
   images/cqtype.png
-  images/dark.png
   images/decode-menu.png
   images/diagnostic.png
   images/download_samples.png
@@ -123,12 +122,12 @@ set (UG_IMGS
   images/ft4_waterfall.png
   images/ft8_decodes.png
   images/help-menu.png
-  images/highlighting.png
   images/livecq.png
   images/JT4F.png
   images/JT65B.png
   images/jtalert.png
   images/jtty.png
+  images/jtty_callsign_labels.png
   images/keyboard-shortcuts.png
   images/letter-s.png
   images/log-qso.png

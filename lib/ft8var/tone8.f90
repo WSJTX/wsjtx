@@ -5,7 +5,7 @@ subroutine tone8(lmycallstd,lhiscallstd,knowledge)
   use ft8var_codec_context, only: genft8var_for_state
 
   use ft8_mod1, only : itone56,idtone56,msg,csynce,mycall,hiscall,idtonecqdxcns,idtonedxcns73,mybcall,hisbcall,lhound, &
-                       idtone56_valid, &
+                       idtone56_valid,idtonecqdx,idtonecqdx_valid, &
                        idtonefox73,idtonespec
   complex, allocatable :: csig0(:)
   character msg37*37,msgsent37*37,mycall14*14,hiscall14*14
@@ -33,6 +33,7 @@ subroutine tone8(lmycallstd,lhiscallstd,knowledge)
   idtone56(1:56,1:58)=0
   itone56(1:56,1:79)=0
   idtone56_valid(1:56)=.false.
+  idtonecqdx_valid=.false.
   valid_first=.false.
 
   if(lhound .and. len_trim(mybcall).gt.2 .and. len_trim(hisbcall).gt.2) then
@@ -112,6 +113,19 @@ subroutine tone8(lmycallstd,lhiscallstd,knowledge)
       msg37=''; msg37=trim(mycall)//' '//trim(hiscall)//' '//trim(rpt(i))
       msg(i)=msg37
     enddo
+    if(.not.idtone56_valid(1)) then
+! The report message cannot be packed (a /P DX call to a hashed MyCall), so the DX
+! call is recognised by its CQ.  The tones are kept apart from the report slots:
+! they must not be matched as a report.
+      msg37=''; msg37='CQ '//trim(hiscall)
+      i3=-1; n3=-1
+      call genft8var_for_state(codec,msg37,i3,n3,0,msgsent37,msgbits,itone)
+      if(i3.ge.0) then
+        idtonecqdx(1:29)=itone(8:36)
+        idtonecqdx(30:58)=itone(44:72)
+        idtonecqdx_valid=.true.
+      endif
+    endif
     do i=54,56
       msg37=''; msg37=trim(mycall)//' '//trim(hiscall14)//' '//trim(rpt(i))
       i3=-1; n3=-1

@@ -217,11 +217,17 @@ void JttyRecording::fail (QString const& error)
 QString JttyRecording::writeSegment (Segment const& segment)
 {
   QAudioFormat format;
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
   format.setCodec (QStringLiteral ("audio/pcm"));
+#endif
   format.setSampleRate (sampleRate);
   format.setChannelCount (1);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
   format.setSampleSize (16);
   format.setSampleType (QAudioFormat::SignedInt);
+#else
+  format.setSampleFormat (QAudioFormat::Int16);
+#endif
   auto const& settings = segment.settings;
   BWFFile::InfoDictionary info {
     {{{'I','S','R','C'}}, (settings.myCall + "; " + settings.myGrid).toLocal8Bit ()},

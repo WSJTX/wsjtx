@@ -89,10 +89,8 @@ struct wsprd_decode_hooks {
 typedef int (*wsprd_plan_guard)(void (*fn)(void *), void *arg);
 
 /* Owned by the caller: the decoder's workspace and its hash and locator
-   tables, which carry calls from one decode to the next. One decode at a
-   time per process: osdwspr keeps state of its own (fetchit's place in its
-   pattern boxes is each thread's only where the Fortran is built with
-   OpenMP). */
+   tables, which carry calls from one decode to the next. Run one decode
+   at a time per process. The decoder can use OpenMP internally. */
 struct wsprd_context;
 
 void wsprd_decode_options_init(struct wsprd_decode_options *options);
@@ -157,6 +155,8 @@ struct wsprd_run_args {
     char const *data_dir;       /* -a: side files; NULL means "." */
     char const *infile;         /* .wav or .c2, named ...YYMMDD_HHMM.<suffix> */
     double dialfreq_cmdline;    /* -f, MHz; a .c2 file carries its own */
+    int dialfreq_given;         /* 1: dialfreq_cmdline wins over a .wav file's
+                                   recorded frequency, as -f does */
     int writec2;                /* -c: 000000_0001.c2 in the working directory */
     int usehashtable;           /* 1; -H 0 */
     int wisdom;                 /* 1: import and export <data_dir>/wspr_wisdom.dat */

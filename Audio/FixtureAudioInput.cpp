@@ -29,7 +29,7 @@ FixtureAudioInput::FixtureAudioInput (QString path, Profile profile,
   connect (m_timer, &QTimer::timeout, this, &FixtureAudioInput::emitNextChunk);
 }
 
-void FixtureAudioInput::start (QAudioDeviceInfo const&, int, AudioDevice * sink,
+void FixtureAudioInput::start (AudioDeviceInfo const&, int, AudioDevice * sink,
                                unsigned downSampleFactor, AudioDevice::Channel channel)
 {
   stop ();
@@ -102,15 +102,14 @@ void FixtureAudioInput::start (QAudioDeviceInfo const&, int, AudioDevice * sink,
       return;
     }
 
-  auto const& format = file.format ();
-  if (format.codec () != "audio/pcm" || format.channelCount () != 1
-      || format.sampleSize () != 16
-      || format.sampleType () != QAudioFormat::SignedInt
-      || format.byteOrder () != QAudioFormat::LittleEndian)
+  auto const& pcmFormat = file.pcmFormat ();
+  if (pcmFormat.channel_count != 1 || pcmFormat.bits_per_sample != 16
+      || pcmFormat.byte_order != QSysInfo::LittleEndian)
     {
       fail (tr ("Synthetic audio fixture must be mono, signed 16-bit little-endian PCM."));
       return;
     }
+  auto const format = file.format ();
   auto const expectedSampleRate = detectorSampleRate
     * static_cast<int> (downSampleFactor);
   if (format.sampleRate () != expectedSampleRate)

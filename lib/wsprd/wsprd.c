@@ -41,12 +41,15 @@ void usage(void)
     printf("\n");
     printf("Options:\n");
     printf("       -a <path> path to writeable data files, default=\".\"\n");
+    printf("          hashtable.txt lives here; an OSD decode is accepted only\n");
+    printf("          for a callsign the table already holds\n");
     printf("       -B disable block demodulation - use single-symbol noncoherent demod\n");
     printf("       -c write .c2 file at the end of the first pass\n");
     printf("       -C maximum number of decoder cycles per bit, default 10000\n");
     printf("       -d deeper search. Slower, a few more decodes\n");
     printf("       -e x (x is transceiver dial frequency error in Hz)\n");
-    printf("       -f x (x is transceiver dial frequency in MHz)\n");
+    printf("       -f x (x is transceiver dial frequency in MHz, default is\n");
+    printf("          the frequency recorded in the input file, else 0)\n");
     printf("       -H do not use (or update) the hash table\n");
     printf("       -J use the stack decoder instead of Fano decoder\n");
     printf("       -m decode wspr-15 .wav file\n");
@@ -93,6 +96,7 @@ int main(int argc, char *argv[])
                 break;
             case 'f':
                 args.dialfreq_cmdline = strtod(optarg,NULL); // units of MHz
+                args.dialfreq_given = 1;
                 break;
             case 'H':
                 args.usehashtable = 0;
