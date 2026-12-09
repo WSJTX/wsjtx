@@ -13342,6 +13342,19 @@ void MainWindow::transmit (double snr)
     dispatchTxRequest (request);
   }
 
+  if (request.mode == "CW") {
+    // Tune only; CW transmissions go out as PCM above. frames_per_symbol
+    // must be non-zero or the tune tone ends on the first block.
+    m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
+    request.symbols_length = 1;
+    request.frames_per_symbol = 384.0;
+    request.frequency_hz = ui->TxFreqSpinBox_2->value ()
+      - m_operatingFrequency.audioOffset ();
+    request.tone_spacing = 0.0;
+    request.synchronize = false;
+    dispatchTxRequest (request);
+  }
+
   if (m_mode == "FST4" or m_mode == "FST4W") {
     m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
     toneSpacing=-2.0;                     //Transmit a pre-computed, filtered waveform.
