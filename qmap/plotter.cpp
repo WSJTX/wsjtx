@@ -81,6 +81,12 @@ void CPlotter::applySize()
   }
   SetCenterFreq(-1);
   DrawOverlay();      // recomputes m_binsPerPixel/m_fSpan for the new width
+  if(changed && m_nkhz>0) {
+    // The new width changes the span, so the left edge moves.  Set it now: the history is rebuilt
+    // below against m_StartFreq, and the next averaged row (WideGraph::dataSink2) uses this same value.
+    double const df=m_fSample/double(m_nfft);
+    SetStartFreq(m_nkhz - 0.5*m_WaterfallPixmap.width()*m_binsPerPixel*df/1000.0);
+  }
   if(changed) {
     // Repaint both rows from the raw data that survived, now that
     // DrawOverlay() above has updated m_fSpan/m_binsPerPixel to match
@@ -125,8 +131,12 @@ void CPlotter::paintEvent(QPaintEvent *)                    // paintEvent()
 
   QPainter painter1(&m_WaterfallPixmap);
   QPainter painter2(&m_ZoomWaterfallPixmap);
+  // The zoom may start left of, or run past, the sampled band: bins that do not exist are black
+  auto zoomColor = [this] (int k) -> QColor {
+    return (k>=0 && k<m_nfft) ? m_ColorTbl[m_zwf[k]] : QColor(Qt::black);
+  };
   for(int i=0; i<w; i++) {                      //Paint the top row
-    painter2.setPen(m_ColorTbl[m_zwf[x0+i]]);
+    painter2.setPen(zoomColor(x0+i));
     painter2.drawPoint(i,0);
   }
   if(m_paintAllZoom or (x0 != x00 and x00 != -99)) {
@@ -136,7 +146,8 @@ void CPlotter::paintEvent(QPaintEvent *)                    // paintEvent()
       k += m_nfft;
       if(x0 != x00 and x00 != -99) {
         for(int i=0; i<w; i++) {
-          painter2.setPen(m_ColorTbl[m_zwf[i+k]]);
+          int const b=x0+i;                //bin within the row
+          painter2.setPen((b>=0 && b<m_nfft) ? m_ColorTbl[m_zwf[i+k]] : QColor(Qt::black));
           painter2.drawPoint(i,j);
         }
       }
@@ -564,7 +575,10 @@ int CPlotter::XfromFreq(float f)                               //XfromFreq()
 float CPlotter::FreqfromX(int x)                               //FreqfromX()
 {
   float w = m_WaterfallPixmap.width();
-  double f =m_CenterFreq - 0.5*m_fSpan + m_fSpan * x/w;
+  // Measure from the left edge of the picture and scale, m_StartFreq.  m_CenterFreq is snapped
+  // to a 5 kHz grid (SetCenterFreq), so using it here put every click up to 2.5 kHz away from
+  // the frequency the scale and waterfall show at that pixel.
+  double f =m_StartFreq + m_fSpan * x/w;
   return f;
 }
 
@@ -691,14 +705,14 @@ qint64 CPlotter::centerFreq()                             //centerFreq()
   return m_CenterFreq;
 }
 
-void CPlotter::SetStartFreq(quint64 f)                    //SetStartFreq()
+void CPlotter::SetStartFreq(double f)                    //SetStartFreq()
 {
   m_StartFreq=f;
 //    resizeEvent(NULL);
   DrawOverlay();
 }
 
-qint64 CPlotter::startFreq()                              //startFreq()
+double CPlotter::startFreq()                              //startFreq()
 {
   return m_StartFreq;
 }
@@ -855,7 +869,7 @@ void CPlotter::applySpan(int n)                                 //applySpan()
   // rebuilt below lines up with the scale.
   DrawOverlay();
   double const df=m_fSample/double(m_nfft);
-  qint64 const sf=m_nkhz - 0.5*w*m_binsPerPixel*df/1000.0;
+  double const sf=m_nkhz - 0.5*w*m_binsPerPixel*df/1000.0;
   SetStartFreq(sf);                                //Redraws the overlay
   rebuildWideFromHistory();
   m_paintAllZoom=true;

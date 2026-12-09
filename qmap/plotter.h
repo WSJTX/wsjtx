@@ -51,8 +51,8 @@ public:
   int  getPlotGain();
   void SetCenterFreq(int f);
   qint64 centerFreq();
-  void SetStartFreq(quint64 f);
-  qint64 startFreq();
+  void SetStartFreq(double f);
+  double startFreq();
   void SetFreqOffset(quint64 f);
   qint64 freqOffset();
   int  plotWidth();
@@ -158,7 +158,7 @@ private:
   double  m_CenterFreq {};
   double  m_fGreen {};
   double  m_TXfreq {};
-  qint64  m_StartFreq {100};
+  double  m_StartFreq {100};
   qint64  m_ZoomStartFreq {};
   qint64  m_FreqOffset {};
   qint32  m_dBStepSize {};
