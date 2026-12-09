@@ -113,6 +113,67 @@ private slots:
     QVERIFY (gen.silenceSamples (Cw::commitUnits) < 60 * 48000 / 4);
   }
 
+  void onlySendableCharactersAreCounted ()
+  {
+    QCOMPARE (Cw::sendableCount (QStringLiteral ("CQ K1JT")), 7);
+    QCOMPARE (Cw::sendableCount (QStringLiteral ("K#1")), 2);
+    QCOMPARE (Cw::sendableCount (QString {}), 0);
+  }
+
+  // A committed request, with the end samples the queue would have stamped.
+  static Jtty::TransmitQueue::Request committed (Cw::Generator& gen,
+                                                 QString const& text)
+  {
+    Jtty::TransmitQueue::Request request {1, Cw::segmentText (gen, text, 1500), 0};
+    qint64 end = 0;
+    for (auto& segment : request.segments)
+      {
+        end += segment.sampleCount ();
+        segment.endSample = end;
+      }
+    request.committed = request.segments.size ();
+    return request;
+  }
+
+  void aCharacterCountsOnlyOnceItHasBeenHeard ()
+  {
+    Cw::Generator gen;
+    gen.setWpm (20.0);
+    auto const request = committed (gen, QStringLiteral ("CQ"));
+    auto const first = request.segments.at (0).sampleCount ();
+    QCOMPARE (Cw::sentCharacters (request, 0), 0);
+    // Most of the way through the first character is still none of it.
+    QCOMPARE (Cw::sentCharacters (request, first - 1), 0);
+    QCOMPARE (Cw::sentCharacters (request, first), 1);
+    QCOMPARE (Cw::sentCharacters (request, request.segments.at (1).endSample), 2);
+  }
+
+  void fillerDoesNotCountAsProgress ()
+  {
+    Cw::Generator gen;
+    gen.setWpm (20.0);
+    Jtty::TransmitQueue::Request request {1, {}, 0};
+    request.segments.append (Cw::fillerSegment (gen, 1500));
+    request.segments.append (Cw::segmentText (gen, QStringLiteral ("E"), 1500).at (0));
+    qint64 end = 0;
+    for (auto& segment : request.segments)
+      {
+        end += segment.sampleCount ();
+        segment.endSample = end;
+      }
+    // All of it played, but only the one real character is progress.
+    QCOMPARE (Cw::sentCharacters (request, end), 1);
+  }
+
+  void anUncommittedSegmentIsNotProgress ()
+  {
+    Cw::Generator gen;
+    auto request = committed (gen, QStringLiteral ("EE"));
+    // endSample 0 means the backend has not accepted it yet.
+    request.segments[1].endSample = 0;
+    QCOMPARE (Cw::sentCharacters (request, 1 << 30), 1);
+  }
+
   void aLongOverDoesNotDriftAcrossSegmentBoundaries ()
   {
     // 13 WPM gives a fractional unit; the residue has to survive the split.

@@ -754,7 +754,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (this, &MainWindow::jttyTextCompleted, this, [this] (qint64 requestId) {
     for (int i = 0; i < m_jttyLiveEntryPending.size (); ++i) {
       if (m_jttyLiveEntryPending[i].requestId == requestId) {
-        m_jttyLiveEntryFramesSent += m_jttyLiveEntryPending[i].totalFrames;
+        m_jttyLiveEntryUnitsSent += m_jttyLiveEntryPending[i].totalUnits;
         m_jttyLiveEntryPending.remove (i);
         m_guardingJttyLiveEntryLock = true;
         applyJttyLiveEntryFormatting ();

@@ -44,6 +44,31 @@ namespace Cw
     return segments;
   }
 
+  // Characters of text that have a Morse form, and so will be sent. The
+  // "of m" in the Characters: n/m label, for text still in the Tx box.
+  inline int sendableCount (QString const& text)
+  {
+    int count = 0;
+    for (auto const c : text) if (sendable (c)) ++count;
+    return count;
+  }
+
+  // Characters of a committed request already heard. One segment is one
+  // character and a character is atomic, so it counts only once fully sent --
+  // which is also why the Tx box never shows a half-sent character.
+  inline int sentCharacters (Jtty::TransmitQueue::Request const& request,
+                             qint64 servedSamples)
+  {
+    int sent = 0;
+    for (auto const& segment : request.segments)
+      {
+        if (!segment.endSample || servedSamples < segment.endSample) continue;
+        if (Jtty::isJttyFillerText (segment.text)) continue;
+        sent += segment.text.size ();
+      }
+    return sent;
+  }
+
   // Key-down with nothing typed yet. JTTY sends diddle; CW goes quiet, so the
   // only thing holding the transmitter up is that the audio keeps flowing.
   // It carries JTTY's filler text so everything that already hides filler from

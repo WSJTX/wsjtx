@@ -996,6 +996,7 @@ private:
                              bool * added = nullptr);
   double jttyRequestSentFraction(qint64 requestId) const;
   int jttyRequestFramesDone(qint64 requestId) const;
+  int liveEntryRequestUnitsDone(qint64 requestId, int totalUnits) const;
   int countJttyTransmitFrames(QString const& preparedMessage) const;
   Q_SLOT void switchToJttyAfterMmttyStartup();
 #ifdef WIN32
@@ -1767,11 +1768,11 @@ private:
   bool m_jttyOverPrefixed {false};    // this over's text already got the MyCall prefix
   int m_jttyLiveEntryCommitted {0};  // Tx_Message chars already sent/queued; locked against edits.
   QString m_jttyLiveEntryLockedText;  // cached committed prefix, to detect edits that touch it
-  struct PendingLiveEntryCommit { qint64 requestId; int start, end; int totalFrames {0}; };
+  struct PendingLiveEntryCommit { qint64 requestId; int start, end; int totalUnits {0}; };
   // Committed spans not yet confirmed fully transmitted; drives progressive sent/queued coloring and reject-triggered unlocking.
   QVector<PendingLiveEntryCommit> m_jttyLiveEntryPending;
-  // Frames from commits that have fully drained since the box was last cleared; the frame-count label adds this to still-pending progress.
-  int m_jttyLiveEntryFramesSent {0};
+  // Progress from commits that have fully drained since the box was last cleared, in the units the mode counts: JTTY frames, CW characters.
+  int m_jttyLiveEntryUnitsSent {0};
   // Unbroken diddle frames since text last went out; bounds an over the
   // operator has walked away from.
   int m_jttyDiddleFrames {0};

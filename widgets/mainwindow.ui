@@ -4150,7 +4150,7 @@ Double-click to reset to the standard 73 message</string>
                     <set>Qt::AlignHCenter</set>
                    </property>
                    <property name="toolTip">
-                    <string>JTTY frames sent / total frames required for the current message.</string>
+                    <string>Sent / total for the current message: JTTY frames, or CW characters.</string>
                    </property>
                   </widget>
                  </item>

@@ -332,8 +332,10 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
     if (pending.requestId != requestId) continue;
     for (auto const& request : m_jttyTransmitQueue.requests ()) {
       if (request.id != requestId) continue;
+      // Frames for JTTY, characters for CW: what the label counts.
       for (auto const& segment : request.segments) {
-        pending.totalFrames += segment.tones.size () / 59;
+        pending.totalUnits += m_mode == "CW"
+          ? segment.text.size () : segment.tones.size () / 59;
       }
       break;
     }
@@ -354,7 +356,7 @@ void MainWindow::clearJttyLiveEntry()
   m_jttyLiveEntryPending.clear ();
   m_jttyLiveEntryCommitted = 0;
   m_jttyOverPrefixed = false;
-  m_jttyLiveEntryFramesSent = 0;
+  m_jttyLiveEntryUnitsSent = 0;
   m_jttyLiveEntryArmed = false;
   m_jttyDiddling = false;
   m_jttyLiveEntryLockedText.clear ();
@@ -404,12 +406,15 @@ double MainWindow::jttyRequestSentFraction(qint64 requestId) const
     for (auto const& segment : request.segments) {
       int const chars = segment.text.size ();
       totalChars += chars;
-      int const nframes = segment.tones.size () / 59;
-      if (nframes <= 0 || chars <= 0 || !segment.endSample) continue;
+      if (chars <= 0 || !segment.endSample) continue;
       if (m_jttyQueueProgress.served_samples >= segment.endSample) {
         doneChars += chars;
         continue;
       }
+      // No frames to divide it by: the segment is atomic and shows nothing
+      // until it has been heard. CW's characters are always this.
+      int const nframes = segment.tones.size () / 59;
+      if (nframes <= 0) continue;
       qint64 const startSample = segment.endSample - segment.sampleCount ();
       qint64 const elapsed = m_jttyQueueProgress.served_samples - startSample;
       if (elapsed <= 0) continue;
@@ -451,6 +456,20 @@ int MainWindow::jttyRequestFramesDone(qint64 requestId) const
   return 0;
 }
 
+// Progress on one committed span in the units its mode counts. A request drops
+// out of the queue on drain a moment before jttyTextCompleted retires its span,
+// and in that window everything it committed has been sent.
+int MainWindow::liveEntryRequestUnitsDone(qint64 requestId, int totalUnits) const
+{
+  for (auto const& request : m_jttyTransmitQueue.requests ()) {
+    if (request.id != requestId) continue;
+    return m_mode == "CW"
+      ? Cw::sentCharacters (request, m_jttyQueueProgress.served_samples)
+      : jttyRequestFramesDone (requestId);
+  }
+  return totalUnits;
+}
+
 // Dry-run of execute_jtty_tx's segmentation/encoding, without enqueuing, to preview an uncommitted message's frame count.
 int MainWindow::countJttyTransmitFrames(QString const& preparedMessage) const
 {
@@ -464,41 +483,42 @@ int MainWindow::countJttyTransmitFrames(QString const& preparedMessage) const
   return totalFrames;
 }
 
-// Updates the "Frames: sent/total" label: drained history plus pending commits' exact/live-progress totals, plus a dry-run estimate for the uncommitted tail.
+// Updates the sent/total label -- frames for JTTY, characters for CW: drained history plus pending commits' exact/live-progress totals, plus an estimate for the uncommitted tail.
 void MainWindow::updateJttyLiveEntryFrameLabel()
 {
-  // CW counts characters, and that count arrives with the painting. Until it
-  // does, say nothing rather than run the JTTY encoder for a frame figure that
-  // would not mean anything.
-  if (!liveEntryMode () || m_mode == "CW") {
+  if (!liveEntryMode ()) {
     ui->labelJttyFrameCount->clear ();
     return;
   }
+  bool const cw = m_mode == "CW";
 
-  int sentFrames = m_jttyLiveEntryFramesSent;
-  int committedFrames = m_jttyLiveEntryFramesSent;
+  int sent = m_jttyLiveEntryUnitsSent;
+  int committed = m_jttyLiveEntryUnitsSent;
   for (auto const& pending : m_jttyLiveEntryPending) {
-    committedFrames += pending.totalFrames;
-    sentFrames += jttyRequestFramesDone (pending.requestId);
+    committed += pending.totalUnits;
+    sent += liveEntryRequestUnitsDone (pending.requestId, pending.totalUnits);
   }
 
   QString const uncommitted =
     ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted);
-  int uncommittedFrames = 0;
+  int pendingUnits = 0;
   if (!uncommitted.trimmed ().isEmpty ()) {
     QString probe = jtty_msg_expand (uncommitted);
     probe = withJttyOverPrefix (probe, uncommitted);
     if (ui->cbLowerCase->isChecked ()) probe = probe.toLower ();
     probe = Jtty::prepareTransmitText (probe).text;
-    uncommittedFrames = countJttyTransmitFrames (probe);
+    // CW needs no dry-run encode: a character is a character.
+    pendingUnits = cw ? Cw::sendableCount (probe)
+                      : countJttyTransmitFrames (probe);
   }
 
-  int const totalFrames = committedFrames + uncommittedFrames;
-  if (totalFrames <= 0) {
+  int const total = committed + pendingUnits;
+  if (total <= 0) {
     ui->labelJttyFrameCount->clear ();
   } else {
     ui->labelJttyFrameCount->setText (
-      tr ("Frames: %1/%2").arg (sentFrames).arg (totalFrames));
+      (cw ? tr ("Characters: %1/%2") : tr ("Frames: %1/%2"))
+        .arg (sent).arg (total));
   }
 }
 
@@ -907,7 +927,7 @@ void MainWindow::clearJttySentText()
     pending.end -= cut;
   }
   m_jttyLiveEntryCommitted -= cut;
-  if (m_jttyLiveEntryPending.isEmpty ()) m_jttyLiveEntryFramesSent = 0;
+  if (m_jttyLiveEntryPending.isEmpty ()) m_jttyLiveEntryUnitsSent = 0;
   applyJttyLiveEntryFormatting ();
   // The lock guard reverts bad edits with undo(), so the removal mustn't be undoable.
   ui->Tx_Message->document ()->clearUndoRedoStacks ();
