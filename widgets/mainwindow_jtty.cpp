@@ -166,7 +166,10 @@ void MainWindow::maybeCommitJttyLiveEntry()
       .trimmed ().isEmpty ()) return;
   if (!Jtty::shouldCommitForQueueDepth (jttyQueuedSamples (),
                                         liveEntryCommitThreshold ())) return;
-  commitJttyLiveEntryPlan (/*forceFlush=*/false, /*holdbackWords=*/0, /*isFinal=*/false);
+  // CW commits a word per refill, so a trailing word is released here once
+  // the typing pause has passed, not only by the one idle flush.
+  bool const tailReleased = m_mode == "CW" && !m_jttyAutoAdvanceIdleTimer.isActive ();
+  commitJttyLiveEntryPlan (/*forceFlush=*/tailReleased, /*holdbackWords=*/0, /*isFinal=*/false);
 }
 
 // Filler owns no live-entry span, so cancelling it can't unlock committed text.
@@ -227,8 +230,9 @@ void MainWindow::autoAdvanceJttyLiveEntry()
     m_jttyAutoAdvanceIdleTimer.stop ();
     return;
   }
-  maybeCommitJttyLiveEntry ();
+  // Restart first: CW reads the timer to tell a pause from a word in progress.
   m_jttyAutoAdvanceIdleTimer.start (kJttyAutoAdvanceIdleMs);
+  maybeCommitJttyLiveEntry ();
 }
 
 // A pause means no keystroke is coming to finish the trailing word.
@@ -305,7 +309,10 @@ QString MainWindow::withJttyOverPrefix(QString const& expanded, QString const& u
 bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, bool isFinal)
 {
   QString const uncommitted = ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted);
-  auto const plan = Jtty::planIncrementalCommit (uncommitted, forceFlush, holdbackWords);
+  // CW takes a word at a time, except for the final flush at PTT off.
+  auto const plan = m_mode == "CW" && !isFinal
+    ? Jtty::planFirstWordCommit (uncommitted, forceFlush)
+    : Jtty::planIncrementalCommit (uncommitted, forceFlush, holdbackWords);
   if (plan.text.trimmed ().isEmpty ()) return false;
 
   QString expanded = jtty_msg_expand (plan.text);
