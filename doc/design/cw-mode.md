@@ -1,6 +1,6 @@
 # A Tx-only CW mode for WSJT-X — plan
 
-Companion to `CW Mode in WSJT-X.md`, which holds the original proposal and the
+Companion to [`cw-mode-proposal.md`](cw-mode-proposal.md), which holds the original proposal and the
 first round of discussion. This document covers the two questions left open
 there — whether to share the JTTY page, and how to get CW on receive with USB on
 transmit — and sets out an order of work.
