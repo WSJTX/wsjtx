@@ -282,7 +282,8 @@ QString MainWindow::withJttyOverPrefix(QString const& expanded, QString const& u
                                        bool * added)
 {
   if (added) *added = false;
-  if (Jtty::overPrefixDue (ui->cbJttyMyCallPrefix->isChecked (),
+  // CW never prepends MyCall: the operator sends DE <call> as and when wanted.
+  if (Jtty::overPrefixDue (m_mode != "CW" && ui->cbJttyMyCallPrefix->isChecked (),
                            m_jttyMacros.current ().enterRole == Jtty::EnterRole::Off,
                            m_jttyLiveEntryCommitted, m_jttyLiveEntryPending.isEmpty (),
                            m_jttyOverPrefixed, m_jttyLiveEntryArmed,

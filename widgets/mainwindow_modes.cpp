@@ -820,6 +820,7 @@ void MainWindow::setupCW()
   m_fastGraph->hide();
   m_wideGraph->showNormal();
   setDecodeHeadings("", "");
+  updateJttyPttStateLabel();
   setDecodeTitles(tr ("All Decodes"), tr ("QSO Frequency"));
   applyModeUiState({ModeUiControl::TxFrequency, ModeUiControl::RxFrequency,
                     ModeUiControl::FrequencyTolerance, ModeUiControl::HoldTxFrequency});
