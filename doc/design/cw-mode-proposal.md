@@ -1,5 +1,20 @@
 # CW Mode in WSJT-X
 
+> **Note.** This is the original proposal and the first response to it, kept as
+> written. The plan in [`cw-mode.md`](cw-mode.md) supersedes it where they differ:
+>
+> - The Serial Number spin box is not repurposed. CW has its own WPM spin box
+>   beside it, as suggestion 5 below recommends.
+> - "CW at 15 WPM is ~80 ms per character" (suggestion 4) is the length of a
+>   Morse *unit*. An average character, with its gap, is about 13 units, or
+>   1.05 s at 15 WPM. The plan works from the corrected figure.
+> - The JTTY page is shared without first extracting a mode-neutral live-entry
+>   engine. A single `liveEntryMode ()` test marks the shared paths instead,
+>   and the extraction is tracked in #995.
+> - The CW-Rx/USB-Tx split has been confirmed by hand on an IC-7300MK2, but the
+>   rig-control change is not yet written.
+> - The Doppler-slewed audio tone (suggestion 2) is planned but not started.
+
 I'd like to consider adding a CW mode to WSJT-X, especially to support CW EME QSOs with full Constant-Frequency-on-Moon (CFOM) Doppler control. Initially, at least, CW mode would be Tx-only; decoding of received CW would be "ear-and-brain," by the operator.
 
 My initial idea is to build a UI for CW mode on MainWindow's JTTY page. F-keys, the corresponding F# buttons, and macros would have the same uses as in JTTY mode. A new set of default F-key text settings would be provided, keyed for typical CW EME use. The "Serial Number" spinner could re repurposed and relabeled as WPM, for selection of code speed in the range (say) 5 - 35 WPM.

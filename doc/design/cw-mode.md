@@ -10,6 +10,17 @@ a keyed and shaped audio tone, default 600 Hz, composed from the keyboard with
 type-ahead and editing as in JTTY. The motivation is CW EME with full
 Constant-Frequency-on-Moon Doppler control.
 
+**Status (PR #994, draft).** CW is a registered mode on the JTTY page, with
+its own generator, WPM control, per-character transmit path, painting, Esc
+handling and Tune tone. It is unit-tested and the mode switching has been
+checked in the GUI. Still to do:
+
+- on-air checks of Tune, typed text and Esc;
+- the receive-mode change of section 2 (until it is written, set the rig by
+  hand);
+- the Doppler-slewed tone, step 5 of section 4;
+- the receive-path decision in section 5.
+
 ## 1. Sharing the JTTY page
 
 **Share the widgets. Do not share the guards.**
@@ -29,10 +40,11 @@ and shows WPM, JTTY mode does the reverse. Sharing one widget would make its
 label, range and tooltip mode-dependent, and `test_jtty_style_buttons` already
 asserts layout facts about that grid.
 
-The entanglement is in the C++, and it is measurable: **91 occurrences** of
-`m_mode == "JTTY"` or `m_mode != "JTTY"` across `widgets/*.cpp` — 24 in
-`mainwindow_jtty.cpp`, 11 in `mainwindow_jtty_receive.cpp`, 35 in
-`mainwindow.cpp`, the remainder scattered. Each is a decision point that a second
+The entanglement is in the C++, and it is measurable: on develop where this
+branch starts there are **92 occurrences** of `m_mode == "JTTY"` or
+`m_mode != "JTTY"` across `widgets/*.cpp` — 36 in `mainwindow.cpp`, 24 in
+`mainwindow_jtty.cpp`, 13 in `plotter.cpp`, 11 in `mainwindow_jtty_receive.cpp`,
+the remainder scattered. Each is a decision point that a second
 mode on the same page must answer.
 
 The failure mode to avoid is widening those tests to
@@ -42,10 +54,12 @@ to tell which branches were considered for CW from those merely extended.
 Instead there is a single predicate, `MainWindow::liveEntryMode ()`, and the
 guards that genuinely mean "a keyboard-driven live-entry mode" use it. What
 remains spelled `== "JTTY"` is then, by construction, the JTTY-specific set.
-Done in PR #994 for the seventeen live-entry guards; the thirty-four in
-`mainwindow.cpp` are deliberately left until CW makes their answers concrete,
-since the predicate is `== "JTTY"` today and a wrong classification would be
-invisible.
+Done in PR #994. The refactor commit converted seventeen live-entry guards in
+`mainwindow_jtty.cpp`, and the CW commits converted five more, four of them in
+`mainwindow.cpp`. At the branch head 70 tests are still spelled `== "JTTY"`,
+32 of them in `mainwindow.cpp`. Each one left that way is, by construction,
+JTTY only, so CW does not take that branch. The rest of `mainwindow.cpp` is left
+until on-air use shows whether CW needs any of it.
 
 ### What the F-keys are called
 
@@ -90,7 +104,9 @@ receive VFO has it overwritten the next time WSJT-X prepares the mode.
 **Settled at W2PU on an IC-7300MK2.** VFO A and VFO B hold different modes — CW,
 USB, USB-Data — and keep them across any number of Rx/Tx cycles. The asymmetric
 split this mode depends on is therefore real on at least one current radio, and
-the receive-mode change below is worth making.
+the receive-mode change below is worth making. That test answered the first
+question in the list below. The other two, Doppler on both VFOs and the CW filter
+on receive, are not yet recorded.
 
 The experiment, for anyone repeating it on other hardware: set
 **Settings | Radio | Mode** to **None**. `configured_mode ()` then returns `UNK`
@@ -108,7 +124,7 @@ Where a rig will not hold it, no amount of code helps, and `Mode = None` with a
 manual setup remains the honest fallback. Whether to detect that case or simply
 document it is still open.
 
-### The change, if the rig cooperates
+### The change (not yet written)
 
 Carry a **receive mode** alongside the existing one, used only for the Rx VFO
 while the existing mode continues to the split call.
@@ -179,17 +195,18 @@ right. `TransmitSegment::sampleCount ()` is `tones.size () * 1536`, hardwired to
    added and the seventeen live-entry guards converted; the eight JTTY-protocol
    guards and the thirty-four in `mainwindow.cpp` left until CW makes the
    answers concrete.
-3. **The CW generator.** A header-only C++ class carrying the ported Morse table,
+3. ~~**The CW generator.**~~ **Done**, `12d8a6c49`. A header-only C++ class carrying the ported Morse table,
    a persistent phase accumulator, variable WPM and a shaped envelope. No Qt
    beyond core, unit-testable in the manner of `WaterfallCalls.hpp`. The extended
    character set and the whole-message-drop fix belong here. Generating in C++
    rather than crossing into Fortran per character is deliberate: nothing is
    gained by the boundary.
-4. **Wire it to the transmit chain.** `TransmitSegment` can now carry its own
-   length, which was the part of this that needed nothing new. The rest —
-   per-character segments through `JttyTxStream` and per-character painting —
-   needs CW to exist as a mode first. See section 4a.
-5. **Doppler-slewed tone.** Only once the chain works at a fixed frequency.
+4. ~~**Wire it to the transmit chain.**~~ **Done**: `TransmitSegment` carries
+   its own length, and per-character segments go through `JttyTxStream` with
+   per-character painting. This needed CW to exist as a mode first; see
+   section 4a.
+5. **Doppler-slewed tone.** Not started. Only once the chain has been tested
+   on air at a fixed frequency.
 
 ## 4a. Making CW a mode
 
@@ -246,20 +263,21 @@ transmits, tracked in #995 so it cannot be forgotten.
 
 ### The decisions this forces
 
-The three open questions from section 5 all become concrete here. The first is
-now measured and answered; the other two still need a decision:
+The three open questions from section 5 all become concrete here. All three
+are now settled: type-ahead below, abort and the mid-character display in
+section 5.
 
 - **Type-ahead depth — measured, see below.** One segment per character, and a
   commit threshold expressed in Morse units rather than frames.
-- **Abort semantics.** On CW, stopping usually means finishing the current
-  character, not cutting the tone. Whatever is chosen decides what a
+- **Abort semantics — settled, section 5.** On CW, stopping usually means
+  finishing the current character, not cutting the tone. Whatever is chosen decides what a
   part-sent character looks like in the Tx box, so it should be settled before
   the painting is written.
-- **What the Tx box shows mid-character.** JTTY paints a frame at a time
-  because a frame is atomic. A character is atomic in the same way, so the
-  natural choice is to paint it only once fully sent — but that means the
-  display lags the audio by up to one character, which at 5 WPM is over a
-  second.
+- **What the Tx box shows mid-character — settled.** JTTY paints a frame at a
+  time because a frame is atomic. A character is atomic in the same way, so a
+  character is painted only once fully sent. The display therefore lags the
+  audio by up to one character, which at 5 WPM is over a second; that lag is
+  accepted.
 
 ### Type-ahead depth: the measurement
 
@@ -348,7 +366,13 @@ Two consequences worth stating rather than discovering:
 2. ~~Add the WPM spin box beside Serial Number.~~ Done, `cf5166f93`.
 3. ~~The CW transmit path: generator to `TransmitSegment` to `JttyTxStream`.~~
    Done, `2f0b5a363`.
-4. ~~The character-progress function and the painting that uses it.~~ Done.
+4. ~~The character-progress function and the painting that uses it.~~ Done,
+   `62226d088`.
+5. ~~Esc finishes the character being sounded.~~ Done, `ce3de1a32`; see
+   section 5.
+6. ~~CW in the exclusive mode action group.~~ Done, `c7873fa09`.
+7. ~~The Tune tone.~~ Done, `287c4c255`.
+8. ~~1296.030 MHz as CW's default frequency.~~ Done, `f5cfc2446`.
 
 Step 4 turned out to be mostly subtraction. The echo, the Tx-box highlight and
 the on-air protection are all sample-based and already mode-neutral; what CW
