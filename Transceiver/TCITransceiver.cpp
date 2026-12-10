@@ -1590,12 +1590,12 @@ void TCITransceiver::do_ptt (bool on)
             if (!ptt_request_pending ()) return;
             try {
               if (key_tx_frequency () != 0)
-                do_tx_frequency (key_tx_frequency (), UNK, true);
+                invoke_tx_frequency (key_tx_frequency (), UNK, true);
               else
                 {
-                  if (split_unverified (false)) do_tx_frequency (0, UNK, true);
+                  if (split_unverified (false)) invoke_tx_frequency (0, UNK, true);
                   if (ptt_request_pending () && key_tx_frequency () == 0 && vfo_a_unverified ())
-                    do_frequency (key_rx_frequency (), UNK, true);
+                    invoke_frequency (key_rx_frequency (), UNK, true);
                 }
             } catch (error const&) {
               if (!ptt_request_pending () && inConnected && error_.isEmpty ()) return;

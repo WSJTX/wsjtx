@@ -138,6 +138,7 @@ bool differs_except_meters (Transceiver::TransceiverState const& lhs, Transceive
   return lhs.online_ != rhs.online_
     || lhs.rx_frequency_ != rhs.rx_frequency_
     || lhs.tx_frequency_ != rhs.tx_frequency_
+    || lhs.rx_frequency_command_ != rhs.rx_frequency_command_
     || lhs.tx_frequency_command_ != rhs.tx_frequency_command_
     || lhs.restore_partial_split_ != rhs.restore_partial_split_
     || !RigFrequency::same_operation (lhs.frequency_requests_[0], rhs.frequency_requests_[0])

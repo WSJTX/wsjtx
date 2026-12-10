@@ -141,6 +141,9 @@ protected:
   virtual bool mode_readback_expected () const {return false;}
   virtual void refresh_mode_observation () {}
 
+  void invoke_frequency (Frequency, MODE, bool no_ignore);
+  void invoke_tx_frequency (Frequency, MODE, bool no_ignore);
+
   // sub classes report rig state changes with these methods
   void update_rx_frequency (Frequency, RigFrequency::Basis = RigFrequency::Basis::Retained);
   void update_other_frequency (Frequency = 0, RigFrequency::Basis = RigFrequency::Basis::Retained);
@@ -238,6 +241,7 @@ private:
   RigFrequency::Request key_tx_request_;
   RigFrequency::Request key_rx_request_;
   unsigned set_depth_ {0};
+  unsigned frequency_setter_depth_[2] {0, 0};
   bool replaying_ {false};
   QList<QPair<TransceiverState, unsigned>> postponed_;
   TransceiverState actual_;

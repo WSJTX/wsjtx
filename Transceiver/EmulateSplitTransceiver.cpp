@@ -45,9 +45,11 @@ void EmulateSplitTransceiver::set (TransceiverState const& s, unsigned sequence_
 #if WSJT_TRACE_CAT
   qDebug () << "EmulateSplitTransceiver::set: state:" << s << "#:" << sequence_number;
 #endif
+  bool const was_on_tx_dial = ptt_requested_ && split_;
+  bool const apply_rx = s.rx_frequency_command ();
   bool const apply_tx = s.tx_frequency_command () || (s.ptt () && !ptt_requested_);
   ptt_requested_ = s.ptt ();
-  rx_frequency_ = s.frequency ();
+  if (apply_rx || !rx_frequency_) rx_frequency_ = s.frequency ();
   if (apply_tx)
     {
       tx_frequency_ = s.tx_frequency ();
@@ -55,36 +57,48 @@ void EmulateSplitTransceiver::set (TransceiverState const& s, unsigned sequence_
     }
   bool const on_tx_dial = ptt_requested_ && split_;
   bool const keep_tx_dial = on_tx_dial && !apply_tx;
+  bool const restore_rx_dial = was_on_tx_dial && !on_tx_dial;
 
   TransceiverState emulated_state {s};
-  auto const rx = s.frequency_request (RigFrequency::Path::Rx);
+  auto const rx = apply_rx
+    ? s.frequency_request (RigFrequency::Path::Rx) : RigFrequency::Request {};
   auto const tx = s.tx_frequency_command ()
     ? s.frequency_request (RigFrequency::Path::Tx) : RigFrequency::Request {};
   if (rx) logical_rx_ = rx;
-  else if (logical_rx_.target != s.frequency ()) logical_rx_ = {};
+  else if (apply_rx && logical_rx_.target != rx_frequency_) logical_rx_ = {};
   if (tx) logical_tx_ = tx;
   else if (apply_tx && logical_tx_.target != tx_frequency_) logical_tx_ = {};
-  emulated_state.frequency_request (RigFrequency::Path::Rx, logical_rx_);
+  bool send_rx = false;
   if (on_tx_dial)
     {
       // A keyed settings update must leave the physical dial alone even when
       // newer readback has not reached Configuration yet.
       emulated_state.frequency (keep_tx_dial ? 0 : tx_frequency_);
+      emulated_state.rx_frequency_command (!keep_tx_dial);
       emulated_state.frequency_request (RigFrequency::Path::Rx,
                                        keep_tx_dial ? RigFrequency::Request {} : logical_tx_);
       if (rx)
         Q_EMIT frequency_result ({rx, RigFrequency::Outcome::Deferred,
                                  RigFrequency::Basis::Retained, 0});
     }
-  else if (tx && !RigFrequency::same_operation (tx, emulated_tx_))
+  else
     {
-      emulated_tx_ = tx;
-      Q_EMIT frequency_result ({tx, RigFrequency::Outcome::Established,
-                               RigFrequency::Basis::Emulated, tx.target});
+      send_rx = apply_rx || (restore_rx_dial && rx_frequency_ != 0);
+      emulated_state.frequency (rx_frequency_);
+      emulated_state.rx_frequency_command (send_rx);
+      emulated_state.frequency_request (RigFrequency::Path::Rx,
+                                       send_rx ? logical_rx_ : RigFrequency::Request {});
+      if (tx && !RigFrequency::same_operation (tx, emulated_tx_))
+        {
+          emulated_tx_ = tx;
+          Q_EMIT frequency_result ({tx, RigFrequency::Outcome::Established,
+                                   RigFrequency::Basis::Emulated, tx.target});
+        }
     }
   emulated_state.frequency_request (RigFrequency::Path::Tx, {});
   emulated_state.tx_frequency_command (false);
-  if (!keep_tx_dial) physical_request_ = emulated_state.frequency_request (RigFrequency::Path::Rx);
+  if (!keep_tx_dial && (on_tx_dial || send_rx))
+    physical_request_ = emulated_state.frequency_request (RigFrequency::Path::Rx);
   emulated_state.split (false);
   emulated_state.tx_frequency (0);
   wrapped_->set (emulated_state, sequence_number);
@@ -118,6 +132,13 @@ void EmulateSplitTransceiver::handle_frequency_observation (RigFrequency::Eviden
       if (on_tx_dial && logical.path == RigFrequency::Path::Tx
           && logical.basis == RigFrequency::Basis::Readback)
         tx_frequency_ = logical.value;
+      else if (!on_tx_dial && logical.path == RigFrequency::Path::Rx
+               && logical.basis == RigFrequency::Basis::Readback && logical.value)
+        {
+          rx_frequency_ = logical.value;
+          // A tagged restore requires exact equality even on a rounded dial.
+          if (logical_rx_.target != rx_frequency_) logical_rx_ = {};
+        }
     }
   Q_EMIT frequency_observation (logical);
 }
