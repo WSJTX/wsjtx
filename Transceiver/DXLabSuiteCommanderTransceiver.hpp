@@ -3,11 +3,12 @@
 
 #include <memory>
 
+#include <QByteArray>
+
 #include "TransceiverFactory.hpp"
 #include "PollingTransceiver.hpp"
 
 class QTcpSocket;
-class QByteArray;
 class QString;
 
 //
@@ -24,6 +25,27 @@ class DXLabSuiteCommanderTransceiver final
   Q_OBJECT;                     // for translation context
 
 public:
+  static constexpr qint64 max_reply_bytes {64 * 1024};
+
+  enum class ReplyReadStatus
+  {
+    Ok,
+    ReadError,
+    Timeout,
+    TooLarge
+  };
+
+  struct ReplyReadResult
+  {
+    ReplyReadStatus status {ReplyReadStatus::Ok};
+    QByteArray payload;
+  };
+
+  static ReplyReadResult read_bounded_reply (QTcpSocket * socket,
+                                             qint64 max_bytes = max_reply_bytes,
+                                             int wait_timeout_ms = 30000,
+                                             unsigned max_timeouts = 4);
+
   static void register_transceivers (logger_type *, TransceiverFactory::Transceivers *, unsigned id);
 
   // takes ownership of wrapped Transceiver

@@ -35,6 +35,158 @@ namespace
       }
     return "USB";
   }
+
+  enum class FrameStatus
+  {
+    Incomplete,
+    Complete,
+    TooLarge
+  };
+
+  FrameStatus inspect_reply (QByteArray const& buffer, qint64 max_bytes)
+  {
+    if (max_bytes < 0 || static_cast<qint64> (buffer.size ()) > max_bytes)
+      {
+        return FrameStatus::TooLarge;
+      }
+    if (buffer.isEmpty ())
+      {
+        return FrameStatus::Incomplete;
+      }
+    if ('<' != buffer.at (0))
+      {
+        return FrameStatus::Complete;
+      }
+
+    auto const close = buffer.indexOf ('>');
+    if (close < 0)
+      {
+        return FrameStatus::Incomplete;
+      }
+
+    auto const colon = buffer.indexOf (':');
+    if (colon <= 1 || colon >= close)
+      {
+        return FrameStatus::Complete;
+      }
+
+    auto const digits_start = colon + 1;
+    if (digits_start == close)
+      {
+        return FrameStatus::Complete;
+      }
+
+    qint64 payload_length {0};
+    for (auto i = digits_start; i < close; ++i)
+      {
+        char const ch = buffer.at (i);
+        if (ch < '0' || ch > '9')
+          {
+            return FrameStatus::Complete;
+          }
+        auto const digit = static_cast<qint64> (ch - '0');
+        if (digit > max_bytes || payload_length > (max_bytes - digit) / 10)
+          {
+            return FrameStatus::TooLarge;
+          }
+        payload_length = payload_length * 10 + digit;
+      }
+
+    auto const header_length = static_cast<qint64> (close) + 1;
+    if (payload_length > max_bytes - header_length)
+      {
+        return FrameStatus::TooLarge;
+      }
+
+    auto const expected_total = header_length + payload_length;
+    return static_cast<qint64> (buffer.size ()) < expected_total
+      ? FrameStatus::Incomplete
+      : FrameStatus::Complete;
+  }
+}
+
+auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
+                                                         qint64 max_bytes,
+                                                         int wait_timeout_ms,
+                                                         unsigned max_timeouts) -> ReplyReadResult
+{
+  if (!socket)
+    {
+      return {ReplyReadStatus::ReadError, {}};
+    }
+  if (max_bytes < 0)
+    {
+      socket->abort ();
+      return {ReplyReadStatus::TooLarge, {}};
+    }
+
+  QByteArray buffer;
+  unsigned timeouts_remaining {max_timeouts};
+
+  for (;;)
+    {
+      // waitForReadyRead appears to be unreliable on Windows, occasionally
+      // timing out when data is waiting, so retry on SocketTimeoutError up
+      // to max_timeouts times per reply.
+      while (!socket->bytesAvailable ())
+        {
+          if (QAbstractSocket::ConnectedState != socket->state ())
+            {
+              return {ReplyReadStatus::ReadError, {}};
+            }
+
+          if (socket->waitForReadyRead (wait_timeout_ms))
+            {
+              if (socket->bytesAvailable () > 0)
+                {
+                  break;
+                }
+              if (QAbstractSocket::ConnectedState != socket->state ())
+                {
+                  return {ReplyReadStatus::ReadError, {}};
+                }
+            }
+          else if (QAbstractSocket::SocketTimeoutError != socket->error ())
+            {
+              return {ReplyReadStatus::ReadError, {}};
+            }
+
+          if (timeouts_remaining <= 1)
+            {
+              return {ReplyReadStatus::Timeout, {}};
+            }
+          --timeouts_remaining;
+        }
+
+      while (socket->bytesAvailable () > 0)
+        {
+          auto const remaining = (max_bytes + 1) - static_cast<qint64> (buffer.size ());
+          auto const chunk = socket->read (remaining);
+          if (chunk.isEmpty ())
+            {
+              return {ReplyReadStatus::ReadError, {}};
+            }
+          buffer.append (chunk);
+          if (static_cast<qint64> (buffer.size ()) > max_bytes)
+            {
+              socket->abort ();
+              return {ReplyReadStatus::TooLarge, {}};
+            }
+        }
+
+      switch (inspect_reply (buffer, max_bytes))
+        {
+        case FrameStatus::TooLarge:
+          socket->abort ();
+          return {ReplyReadStatus::TooLarge, {}};
+
+        case FrameStatus::Complete:
+          return {ReplyReadStatus::Ok, buffer};
+
+        case FrameStatus::Incomplete:
+          break;
+        }
+    }
 }
 
 void DXLabSuiteCommanderTransceiver::register_transceivers (logger_type * /*logger*/,
@@ -68,6 +220,7 @@ int DXLabSuiteCommanderTransceiver::do_start ()
       commander_ = new QTcpSocket {this}; // QObject takes ownership
     }
 
+  commander_->setReadBufferSize (max_reply_bytes + 1);
   commander_->connectToHost (std::get<0> (server_details), std::get<1> (server_details));
   if (!commander_->waitForConnected ())
     {
@@ -417,45 +570,52 @@ QString DXLabSuiteCommanderTransceiver::command_with_reply (QString const& cmd)
           };
     }
 
-  // waitForReadReady appears to be unreliable on Windows timing out
-  // when data is waiting so retry a few times
-  unsigned retries {5};
-  bool replied {false};
-  while (!replied && --retries)
+  auto const reply = read_bounded_reply (commander_);
+  switch (reply.status)
     {
-      replied = commander_->waitForReadyRead ();
-      if (!replied && commander_->error () != commander_->SocketTimeoutError)
-        {
-          CAT_ERROR (cmd << "failed to read reply:" << commander_->errorString ());
-          throw error {
-            tr ("DX Lab Suite Commander send command \"%1\" read reply failed: %2\n")
-              .arg (cmd)
-              .arg (commander_->errorString ())
-              };
-        }
-    }
+    case ReplyReadStatus::Ok:
+      break;
 
-  if (!replied)
-    {
+    case ReplyReadStatus::ReadError:
+      CAT_ERROR (cmd << "failed to read reply:" << commander_->errorString ());
+      throw error {
+        tr ("DX Lab Suite Commander send command \"%1\" read reply failed: %2\n")
+          .arg (cmd)
+          .arg (commander_->errorString ())
+        };
+
+    case ReplyReadStatus::Timeout:
       CAT_ERROR (cmd << "retries exhausted");
       throw error {
         tr ("DX Lab Suite Commander retries exhausted sending command \"%1\"")
           .arg (cmd)
-          };
+        };
+
+    case ReplyReadStatus::TooLarge:
+      CAT_ERROR (cmd << " reply exceeded " << max_reply_bytes << " bytes");
+      throw error {
+        tr ("DX Lab Suite Commander reply to command \"%1\" exceeded %2 bytes")
+          .arg (cmd)
+          .arg (max_reply_bytes)
+        };
     }
 
-  QString result = commander_->readAll ();
-
+  auto result = QString::fromUtf8 (reply.payload);
   if (!result.isEmpty ())
-  {
-  CAT_TRACE (cmd << " -> " << QString {result});
-  return result;                // converting raw UTF-8 bytes to QString
-  }
-  return "";
+    {
+      CAT_TRACE (cmd << " -> " << result);
+      return result;
+    }
+  return {};
 }
 
 bool DXLabSuiteCommanderTransceiver::write_to_port (QString const& s)
 {
+  if (!commander_ || !commander_->isOpen () || QAbstractSocket::ConnectedState != commander_->state ())
+    {
+      return false;
+    }
+
   auto data = s.toLocal8Bit ();
   auto to_send = data.constData ();
   auto length = data.size ();
