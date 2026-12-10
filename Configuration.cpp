@@ -905,6 +905,7 @@ private:
   }
   MODE configured_mode () const;
   void send_transceiver (MODE = Transceiver::UNK, MODE tx_mode = Transceiver::UNK,
+                         RigFrequency::Request const& rx_request = {},
                          RigFrequency::Request const& tx_request = {});
   bool prepare_radio_mode ();
   void handle_mode_status (Transceiver::ModeStatus const&, unsigned);
@@ -1215,6 +1216,7 @@ private:
   std::optional<Frequency> observed_rig_tx_;
   quint64 observed_rig_tx_serial_ = 0;
   std::optional<bool> observed_rig_split_;
+  RigFrequency::Request dispatched_rx_ {};
   RigFrequency::Request dispatched_tx_ {};
   bool deferred_frequency_retry_scheduled_ = false;
   std::function<RigFrequencyChangePolicy::Activity ()> frequency_activity_provider_;
@@ -8279,6 +8281,7 @@ void Configuration::impl::mark_rig_offline ()
   observed_rig_tx_.reset ();
   observed_rig_tx_serial_ = 0;
   observed_rig_split_.reset ();
+  dispatched_rx_ = {};
   dispatched_tx_ = {};
   mode_awaits_frequency_ = false;
   mode_held_by_deferral_ = false;
@@ -8611,11 +8614,18 @@ void Configuration::impl::notify_mode_control (RadioModePolicy::State previous)
 }
 
 void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
+                                            RigFrequency::Request const& rx_request,
                                             RigFrequency::Request const& tx_request)
 {
   auto command = cached_rig_state_;
   command.mode (mode);
   command.tx_mode (tx_mode);
+  command.rx_frequency_command (bool (rx_request));
+  command.frequency_request (RigFrequency::Path::Rx, rx_request);
+  if (rx_request)
+    {
+      command.frequency (rx_request.target);
+    }
   command.tx_frequency_command (bool (tx_request));
   command.frequency_request (RigFrequency::Path::Tx, tx_request);
   if (tx_request)
@@ -8650,12 +8660,14 @@ void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
       // VFO A has not reached also counts as not there.
       auto const rx_plan = frequency_adapter_.snapshot (RigFrequency::Path::Rx);
       bool const rx_requested = rx_plan.queued || rx_plan.pending || rx_plan.established;
-      // While an Rx request is unfinished the cached VFO A is normally that
-      // request's target (set at dispatch), so VFO A is judged by the radio's
-      // last report, when there is one.
+      // While an Rx request is unfinished, judge VFO A by the radio's last
+      // report when available; fall back to an active dispatch target only when
+      // the rig has not reported a dial frequency yet.
       bool const rx_unfinished = rx_plan.queued || rx_plan.pending;
-      auto const vfo_a = rx_unfinished && rig_rx_frequency_
-        ? rig_rx_frequency_ : command.frequency ();
+      auto const vfo_a = rx_unfinished
+        ? (rig_rx_frequency_ ? rig_rx_frequency_
+                             : (dispatched_rx_ ? dispatched_rx_.target : command.frequency ()))
+        : command.frequency ();
       bool const rx_follows_plan = rx_requested
         ? !frequency_adapter_.intent (RigFrequency::Path::Rx, vfo_a, true)
         : tx_plan_vfo_a_
@@ -8795,8 +8807,7 @@ void Configuration::impl::dispatch_frequencies ()
       cached_rig_state_.online (true);
       if (path == RigFrequency::Path::Rx)
         {
-          cached_rig_state_.frequency_request (*command);
-          cached_rig_state_.frequency (command->target);
+          dispatched_rx_ = *command;
         }
       else
         {
@@ -8828,6 +8839,7 @@ void Configuration::impl::dispatch_frequencies ()
         && !cached_rig_state_.ptt () && rig.split_mode == TransceiverFactory::split_mode_rig
         && transceiver_factory_.supported_transceivers ()[rig.rig_name].can_set_split_mode_;
       send_transceiver (mode, prepare_tx ? configured_mode () : Transceiver::UNK,
+                        path == RigFrequency::Path::Rx ? *command : RigFrequency::Request {},
                         path == RigFrequency::Path::Tx ? *command : RigFrequency::Request {});
     }
 }
@@ -8843,6 +8855,23 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
     << " start_serial=" << (result.start_serial ? std::to_string (*result.start_serial) : "unknown")
     << " backend=" << frequency_outcome_name (result.outcome)
     << " adapter=" << (translated ? frequency_outcome_name (translated->outcome) : "ignored"));
+  if (result.request.path == RigFrequency::Path::Rx
+      && result.request.generation == frequency_adapter_.generation ()
+      && RigFrequency::same_operation (result.request, dispatched_rx_)
+      && result.outcome != RigFrequency::Outcome::Pending)
+    {
+      // Mode yield can cancel adapter bookkeeping before the CAT thread
+      // acknowledges a write. Only a confirmed application changes the cache.
+      if (result.outcome == RigFrequency::Outcome::Established
+          && (!translated || translated->outcome == RigFrequency::Outcome::Established)
+          && result.basis != RigFrequency::Basis::Retained
+          && RigFrequency::within_resolution (result.applied, dispatched_rx_.target,
+                                               frequency_adapter_.resolution ()))
+        {
+          cached_rig_state_.frequency (result.applied ? result.applied : dispatched_rx_.target);
+        }
+      dispatched_rx_ = {};
+    }
   if (result.request.path == RigFrequency::Path::Tx
       && result.request.generation == frequency_adapter_.generation ()
       && RigFrequency::same_operation (result.request, dispatched_tx_)
@@ -8854,7 +8883,7 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
           && (!translated || translated->outcome == RigFrequency::Outcome::Established)
           && result.basis != RigFrequency::Basis::Retained
           && RigFrequency::within_resolution (result.applied, dispatched_tx_.target,
-                                               FrequencyAdapter::resolution_hz (rig_resolution_)))
+                                               frequency_adapter_.resolution ()))
         {
           cached_rig_state_.tx_frequency (dispatched_tx_.target);
           cached_rig_state_.split (dispatched_tx_.target != 0);
@@ -9299,6 +9328,7 @@ void Configuration::impl::close_rig (bool failed)
   observed_rig_tx_.reset ();
   observed_rig_tx_serial_ = 0;
   observed_rig_split_.reset ();
+  dispatched_rx_ = {};
   dispatched_tx_ = {};
   update_recovery_timer ();
   ++tx_inhibit_generation_;

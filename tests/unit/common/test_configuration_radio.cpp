@@ -1807,9 +1807,9 @@ private slots:
     QVERIFY (!k.commands.isEmpty ());
     auto const keyed = k.commands.last ();
     QVERIFY (keyed.ptt ());
-    QVERIFY (keyed.frequency_request (RigFrequency::Path::Rx));
-    QCOMPARE (keyed.frequency_request (RigFrequency::Path::Rx).target, inFlight);
-    QCOMPARE (keyed.frequency (), inFlight);
+    QVERIFY (!keyed.rx_frequency_command ());
+    QVERIFY (!keyed.frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (keyed.frequency (), Radio::Frequency {14074000});
     configuration_->transceiver_ptt (false);
     QCOMPARE (k.failures, 0);
   }
@@ -2066,13 +2066,17 @@ private slots:
     configuration_->transceiver_ptt (true);
     QVERIFY (!k.commands.isEmpty ());
     QVERIFY (k.commands.last ().ptt ());
-    QCOMPARE (k.commands.last ().frequency (), first);
+    QVERIFY (!k.commands.last ().rx_frequency_command ());
+    QVERIFY (!k.commands.last ().frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (k.commands.last ().frequency (), Radio::Frequency {14074000});
     QVERIFY (!k.commands.last ().split ());
     k.commands.clear ();
     configuration_->transceiver_ptt (false);
     QVERIFY (!k.commands.isEmpty ());
     QVERIFY (!k.commands.first ().ptt ());
-    QCOMPARE (k.commands.first ().frequency (), first);
+    QVERIFY (!k.commands.first ().rx_frequency_command ());
+    QVERIFY (!k.commands.first ().frequency_request (RigFrequency::Path::Rx));
+    QCOMPARE (k.commands.first ().frequency (), Radio::Frequency {14074000});
     QCOMPARE (k.failures, 0);
   }
 
@@ -2883,6 +2887,289 @@ private slots:
       QCOMPARE (rig.tx_writes, 1);
       d.rig_active_ = false;
     }
+  }
+
+  void pendingRxWithAudioAndVolumeUpdatesWritesOnce_data ()
+  {
+    QTest::addColumn<int> ("resolutionCode");
+    QTest::addColumn<qint64> ("readbackDelta");
+    QTest::newRow ("exact") << 0 << qint64 {0};
+    QTest::newRow ("quantized-10hz") << 1 << qint64 {-4};
+  }
+
+  void pendingRxWithAudioAndVolumeUpdatesWritesOnce ()
+  {
+    using namespace RigFrequency;
+    QFETCH (int, resolutionCode);
+    QFETCH (qint64, readbackDelta);
+
+    class DelayedRxRig final : public TransceiverBase
+    {
+    public:
+      explicit DelayedRxRig (logger_type * logger, int res)
+        : TransceiverBase {logger, nullptr}, res_code {res} {}
+      int res_code = 0;
+      int rx_writes = 0;
+      Radio::Frequency last_rx_written = 0;
+      void deliver_rx (Radio::Frequency value) { update_rx_frequency (value, Basis::Readback); }
+    private:
+      int do_start () override
+      {
+        update_rx_frequency (14074000, Basis::Readback);
+        update_mode (Transceiver::DIG_U);
+        return res_code;
+      }
+      void do_stop () override {}
+      void do_frequency (Frequency value, MODE, bool) override
+      {
+        ++rx_writes;
+        last_rx_written = value;
+      }
+      void do_tx_frequency (Frequency, MODE, bool) override {}
+      void do_mode (MODE mode) override { update_mode (mode); }
+      void do_ptt (bool on) override { update_PTT (on); }
+      bool frequency_readback_expected (Path, Frequency) const override { return true; }
+    };
+
+    auto& d = dialog ();
+    d.rig_params_.rig_name = QStringLiteral ("Elecraft K3");
+    d.rig_params_.split_mode = TransceiverFactory::split_mode_none;
+    d.opened_rig_params_ = d.rig_params_;
+    d.rig_active_ = d.have_rig_ = true;
+    d.data_mode_ = Configuration::data_mode_none;
+    d.cached_rig_state_ = {};
+    d.cached_rig_state_.online (true);
+    d.cached_rig_state_.frequency (14074000);
+    d.frequency_adapter_.new_connection ();
+    d.rig_resolution_ = resolutionCode;
+    d.frequency_adapter_.resolution (FrequencyAdapter::resolution_hz (resolutionCode));
+    auto const gen = d.frequency_adapter_.generation ();
+
+    Transceiver::logger_type logger;
+    DelayedRxRig rig {&logger, resolutionCode};
+    QVector<Result> forwarded_results;
+    QObject guard;
+    connect (&d, &Configuration::impl::set_transceiver, &guard,
+             [&] (Transceiver::TransceiverState const& s, unsigned seq) { rig.set (s, seq); });
+    connect (&rig, &Transceiver::frequency_result, &guard,
+             [&] (Result const& r) { d.handle_frequency_result (r); });
+    connect (&rig, &Transceiver::frequency_observation, &guard,
+             [&] (Evidence ev) {
+               if (!ev.generation && !ev.operation) ev.generation = gen;
+               d.handle_frequency_observation (ev);
+             });
+    connect (configuration_.get (), &Configuration::frequency_result, &guard,
+             [&] (Result const& r) { forwarded_results.append (r); });
+
+    rig.start (1);
+    constexpr Radio::Frequency target = 14075000;
+    auto const reported = Radio::Frequency (qint64 (target) + readbackDelta);
+
+    // Issue QSY and keep its readback pending.
+    QVERIFY (configuration_->transceiver_frequency (
+      target, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    QCOMPARE (rig.rx_writes, 1);
+    QCOMPARE (rig.last_rx_written, target);
+    QCOMPARE (d.cached_rig_state_.frequency (), Radio::Frequency {14074000});
+
+    // Interleave period (audio_cmd) and volume updates while RX readback is delayed.
+    d.transceiver_period (15.0);
+    d.transceiver_txvolume (0.4, true);
+    d.transceiver_period (30.0);
+    d.transceiver_txvolume (0.5, true);
+    QCOMPARE (rig.rx_writes, 1);
+    for (auto const& r : forwarded_results)
+      QVERIFY (r.outcome != Outcome::Deferred);
+
+    // Deliver delayed readback: original RX request must establish with zero extra writes.
+    rig.deliver_rx (reported);
+    QCOMPARE (rig.rx_writes, 1);
+    QVERIFY (!forwarded_results.isEmpty ());
+    QCOMPARE (forwarded_results.last ().outcome, Outcome::Established);
+    QCOMPARE (forwarded_results.last ().basis, Basis::Readback);
+    QCOMPARE (d.cached_rig_state_.frequency (), reported);
+
+    // Follow-up volume update after quantized settlement must also issue zero writes.
+    d.transceiver_txvolume (0.6, true);
+    QCOMPARE (rig.rx_writes, 1);
+    d.rig_active_ = false;
+  }
+
+  void deferredRxAndModeYieldNeverReplayRxWrites_data ()
+  {
+    QTest::addColumn<bool> ("yieldBeforeDeferred");
+    QTest::newRow ("deferred-then-yield") << false;
+    QTest::newRow ("yield-before-deferred") << true;
+  }
+
+  void deferredRxAndModeYieldNeverReplayRxWrites ()
+  {
+    using namespace RigFrequency;
+    QFETCH (bool, yieldBeforeDeferred);
+
+    class DeferringRxRig final : public TransceiverBase
+    {
+    public:
+      explicit DeferringRxRig (logger_type * logger) : TransceiverBase {logger, nullptr} {}
+      int rx_writes = 0;
+    private:
+      int do_start () override
+      {
+        update_rx_frequency (14074000, Basis::Readback);
+        update_mode (Transceiver::DIG_U);
+        return 0;
+      }
+      void do_stop () override {}
+      void do_frequency (Frequency, MODE, bool) override
+      {
+        ++rx_writes;
+        defer_frequency (Path::Rx);
+      }
+      void do_tx_frequency (Frequency, MODE, bool) override {}
+      void do_mode (MODE mode) override { update_mode (mode); }
+      void do_ptt (bool on) override { update_PTT (on); }
+      bool frequency_readback_expected (Path, Frequency) const override { return true; }
+    };
+
+    auto& d = dialog ();
+    d.rig_params_.rig_name = QStringLiteral ("Elecraft K3");
+    d.rig_params_.split_mode = TransceiverFactory::split_mode_none;
+    d.opened_rig_params_ = d.rig_params_;
+    d.rig_active_ = d.have_rig_ = true;
+    d.data_mode_ = Configuration::data_mode_data;
+    d.cached_rig_state_ = {};
+    d.cached_rig_state_.online (true);
+    d.cached_rig_state_.frequency (14074000);
+    d.frequency_adapter_.new_connection ();
+    d.rig_resolution_ = 0;
+    d.frequency_adapter_.resolution (1);
+    d.radio_mode_policy_ = {};
+    d.radio_mode_policy_.configure (Transceiver::DIG_U);
+    d.radio_mode_policy_.prepare (++d.transceiver_command_number_);
+    d.handle_mode_status ({Transceiver::DIG_U, Transceiver::ModeStatusKind::Observed},
+                          d.transceiver_command_number_);
+
+    Transceiver::logger_type logger;
+    DeferringRxRig rig {&logger};
+    QVector<Result> held_results;
+    QObject guard;
+    connect (&d, &Configuration::impl::set_transceiver, &guard,
+             [&] (Transceiver::TransceiverState const& s, unsigned seq) { rig.set (s, seq); });
+    connect (&rig, &Transceiver::frequency_result, &guard,
+             [&] (Result const& r) {
+               if (yieldBeforeDeferred) held_results.append (r);
+               else d.handle_frequency_result (r);
+             });
+    rig.start (1);
+
+    QVERIFY (configuration_->transceiver_frequency (
+      14076000, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    QCOMPARE (rig.rx_writes, 1);
+    QCOMPARE (d.cached_rig_state_.frequency (), Radio::Frequency {14074000});
+
+    // Volume update between deferral and yield issues zero RX writes.
+    d.transceiver_txvolume (0.4, true);
+    QCOMPARE (rig.rx_writes, 1);
+
+    // Operator changes mode to CW -> yields mode control and cancels deferred RX.
+    d.handle_mode_status ({Transceiver::CW, Transceiver::ModeStatusKind::Observed},
+                          d.transceiver_command_number_);
+    QVERIFY (configuration_->radio_mode_yielded ());
+    d.transceiver_txvolume (0.5, true);
+    QCOMPARE (rig.rx_writes, 1);
+
+    for (auto const& r : held_results) d.handle_frequency_result (r);
+    d.transceiver_txvolume (0.6, true);
+    QCOMPARE (rig.rx_writes, 1);
+    QCOMPARE (d.cached_rig_state_.frequency (), Radio::Frequency {14074000});
+    d.rig_active_ = false;
+  }
+
+  void fakeItManualRxTuneWithVolumeRestoresManualDialOnUnkey ()
+  {
+    using namespace RigFrequency;
+    class FakeItManualRxRig final : public TransceiverBase
+    {
+    public:
+      explicit FakeItManualRxRig (logger_type * logger) : TransceiverBase {logger, nullptr} {}
+      Radio::Frequency dial = 14074000;
+      int rx_writes = 0;
+      void manual_tune (Radio::Frequency value)
+      {
+        dial = value;
+        update_rx_frequency (value, Basis::Readback);
+      }
+    private:
+      int do_start () override { manual_tune (14074000); return 0; }
+      void do_stop () override {}
+      void do_frequency (Frequency value, MODE, bool) override
+      {
+        ++rx_writes;
+        dial = value;
+        update_rx_frequency (value, Basis::Readback);
+      }
+      void do_tx_frequency (Frequency, MODE, bool) override {}
+      void do_mode (MODE mode) override { update_mode (mode); }
+      void do_ptt (bool on) override { update_PTT (on); }
+      bool frequency_readback_expected (Path, Frequency) const override { return true; }
+    };
+
+    auto& d = dialog ();
+    d.rig_params_.rig_name = QStringLiteral ("Elecraft K3");
+    d.rig_params_.split_mode = TransceiverFactory::split_mode_emulate;
+    d.opened_rig_params_ = d.rig_params_;
+    d.rig_active_ = d.have_rig_ = true;
+    d.data_mode_ = Configuration::data_mode_none;
+    d.cached_rig_state_ = {};
+    d.cached_rig_state_.online (true);
+    d.cached_rig_state_.frequency (14074000);
+    d.frequency_adapter_.new_connection ();
+    auto const gen = d.frequency_adapter_.generation ();
+
+    Transceiver::logger_type logger;
+    auto * raw = new FakeItManualRxRig {&logger};
+    EmulateSplitTransceiver rig {&logger, std::unique_ptr<Transceiver> {raw}};
+    QObject guard;
+    connect (&d, &Configuration::impl::set_transceiver, &guard,
+             [&] (Transceiver::TransceiverState const& s, unsigned seq) { rig.set (s, seq); });
+    connect (&rig, &Transceiver::frequency_result, &guard,
+             [&] (Result const& r) { d.handle_frequency_result (r); });
+    connect (&rig, &Transceiver::frequency_observation, &guard,
+             [&] (Evidence ev) {
+               if (!ev.generation && !ev.operation) ev.generation = gen;
+               d.handle_frequency_observation (ev);
+             });
+    connect (&rig, &Transceiver::update, &guard,
+             [&] (Transceiver::TransceiverState const& s, unsigned seq) {
+               d.handle_transceiver_update (s, seq);
+             });
+
+    rig.start (1);
+    QVERIFY (configuration_->transceiver_frequency (
+      14075000, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+    QCOMPARE (raw->rx_writes, 1);
+    QCOMPARE (raw->dial, Radio::Frequency {14075000});
+
+    // Operator manually tunes RX dial to 14.079 MHz, followed by volume update.
+    raw->manual_tune (14079000);
+    d.transceiver_txvolume (0.4, true);
+    QCOMPARE (raw->rx_writes, 1);
+    QCOMPARE (raw->dial, Radio::Frequency {14079000});
+
+    // Establish Fake It TX target, key down, change volume, then unkey.
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      14077500, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    QCOMPARE (raw->rx_writes, 1);
+    configuration_->transceiver_ptt (true);
+    QCOMPARE (raw->rx_writes, 2);
+    QCOMPARE (raw->dial, Radio::Frequency {14077500});
+    d.transceiver_txvolume (0.5, true);
+    QCOMPARE (raw->rx_writes, 2);
+    configuration_->transceiver_ptt (false);
+    QCOMPARE (raw->rx_writes, 3);
+    QCOMPARE (raw->dial, Radio::Frequency {14079000});
+    QCOMPARE (d.cached_rig_state_.frequency (), Radio::Frequency {14079000});
+    d.rig_active_ = false;
   }
 
   void tciSimplexGreetingAndQsyStaySimplexAtKeyDown ()

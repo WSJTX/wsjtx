@@ -65,6 +65,7 @@ public:
     failed_ = false;
   }
   void resolution (Radio::Frequency hz) { resolution_ = hz ? hz : 1; }
+  Radio::Frequency resolution () const { return resolution_; }
   void default_projection (Projection const& projection) { default_projection_ = projection; }
 
   bool submit (RigFrequency::Request const& request, Projection const& projection)
