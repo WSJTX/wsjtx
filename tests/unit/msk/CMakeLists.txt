@@ -43,3 +43,16 @@ endif ()
 add_executable (test_osd128_90_distance test_osd128_90_distance.f90)
 wsjt_link_common_fortran (test_osd128_90_distance)
 add_test (NAME test_osd128_90_distance COMMAND test_osd128_90_distance)
+
+add_executable (test_analytic
+  test_analytic.f90
+  ${CMAKE_SOURCE_DIR}/lib/analytic.f90)
+target_compile_options (test_analytic PRIVATE
+  $<$<COMPILE_LANG_AND_ID:Fortran,GNU>:-fcheck=bounds>)
+wsjt_link_common_fortran (test_analytic)
+add_test (NAME test_analytic COMMAND test_analytic)
+set_tests_properties (test_analytic PROPERTIES TIMEOUT 30)
+if (WSJT_ENABLE_TSAN)
+  set_tests_properties (test_analytic PROPERTIES
+    ENVIRONMENT "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()
