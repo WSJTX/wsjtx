@@ -5083,6 +5083,13 @@ Right click for insert and delete options.</string>
          </property>
         </widget>
        </item>
+       <item alignment="Qt::AlignLeft">
+        <widget class="QPushButton" name="decode_rules_recover_button">
+         <property name="text">
+          <string>&amp;Rebuild from Older Settings…</string>
+         </property>
+        </widget>
+       </item>
        <item>
         <widget class="QWidget" name="decode_rules_editor_host" native="true">
          <property name="sizePolicy">

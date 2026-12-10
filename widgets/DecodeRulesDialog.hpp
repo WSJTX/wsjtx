@@ -34,12 +34,12 @@ public:
   QString validation_error () const { return validation_error_; }
   bool is_valid () const { return validation_error_.isEmpty (); }
 
-  void reset (QList<DecodeRules::PolicyRule> rules, QList<DecodeRules::EditorSample> samples,
-              DecodeRules::BuiltinRuleSettings builtins,
+  void reset (QList<DecodeRules::PolicyRule> rules, DecodeRules::BuiltinRuleSettings builtins,
               std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&,
                                                              DecodeRules::EditorSample const&)> builtin_preview,
               bool audio_enabled, QFont decode_font);
   void set_samples (QList<DecodeRules::EditorSample> samples);
+  void release_samples ();
   void set_builtin_preview (std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&,
                                                                            DecodeRules::EditorSample const&)> builtin_preview);
   void set_audio_enabled (bool enabled);

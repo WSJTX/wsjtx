@@ -3,6 +3,7 @@
 
 #include <vector>
 #include <algorithm>
+#include <array>
 
 #include <QAudio>
 #include "widgets/AlertSound.hpp"
@@ -22,6 +23,7 @@
 #include <QResizeEvent>
 
 #include "Configuration.hpp"
+#include "DecodeRuleSettings.hpp"
 #include "Radio.hpp"
 #include "Decoder/decodedtext.h"
 #include "Network/LotWUsers.hpp"
@@ -44,7 +46,81 @@ bool play_CQZ = false;
 bool play_CQZOB = false;
 bool play_ITUZ = false;
 bool play_ITUZOB = false;
-bool muted = false;
+namespace
+{
+  using Highlight = DecodeHighlightingModel::Highlight;
+  using AlertMask = quint16;
+
+  constexpr AlertMask alertBit (Highlight type)
+  {
+    return 1U << static_cast<unsigned char> (type);
+  }
+
+  struct RowAlert
+  {
+    Highlight type;
+    QString option;
+    char const * file;
+    int delay_ms;
+    bool * pending;
+    AlertMask coalesces {};
+    AlertMask blocked_by {};
+  };
+
+  constexpr AlertMask continent_coalesces {alertBit (Highlight::GridBand) | alertBit (Highlight::CQZoneBand)
+                                          | alertBit (Highlight::ITUZoneBand)};
+  std::array<RowAlert, 12> const row_alerts {{
+    {Highlight::MyCall, QStringLiteral ("alert_MyCall"), "MyCall.wav", 1000, &play_MyCall},
+    {Highlight::DXCC, QStringLiteral ("alert_DXCC"), "DXCC.wav", 1200, &play_DXCC, alertBit (Highlight::DXCCBand)},
+    {Highlight::DXCCBand, QStringLiteral ("alert_DXCCOB"), "DXCCOnBand.wav", 1800, &play_DXCCOB,
+     0, alertBit (Highlight::DXCC)},
+    {Highlight::Continent, QStringLiteral ("alert_Continent"), "Continent.wav", 1000, &play_Continent,
+     continent_coalesces | alertBit (Highlight::ContinentBand)},
+    {Highlight::ContinentBand, QStringLiteral ("alert_ContinentOB"), "ContinentOnBand.wav", 2000, &play_ContinentOB,
+     continent_coalesces, alertBit (Highlight::Continent)},
+    {Highlight::CQZone, QStringLiteral ("alert_CQZ"), "CQZone.wav", 1500, &play_CQZ, alertBit (Highlight::CQZoneBand)},
+    {Highlight::CQZoneBand, QStringLiteral ("alert_CQZOB"), "CQZoneOnBand.wav", 1800, &play_CQZOB,
+     0, alertBit (Highlight::CQZone)},
+    {Highlight::ITUZone, QStringLiteral ("alert_ITUZ"), "ITUZone.wav", 1500, &play_ITUZ,
+     alertBit (Highlight::ITUZoneBand) | alertBit (Highlight::GridBand)},
+    {Highlight::ITUZoneBand, QStringLiteral ("alert_ITUZOB"), "ITUZoneOnBand.wav", 1900, &play_ITUZOB,
+     alertBit (Highlight::GridBand), alertBit (Highlight::ITUZone)},
+    {Highlight::Grid, QStringLiteral ("alert_Grid"), "Grid.wav", 1000, &play_Grid, alertBit (Highlight::GridBand)},
+    {Highlight::GridBand, QStringLiteral ("alert_GridOB"), "GridOnBand.wav", 1500, &play_GridOB,
+     0, alertBit (Highlight::Grid)},
+    {Highlight::CQ, QStringLiteral ("alert_CQ"), "CQ.wav", 1000, &play_CQ},
+  }};
+
+  AlertMask eligibleRowAlerts (DecodeRules::BuiltinRuleSettings const& settings, DecodedText const& message,
+                              DecodeClassification const& facts, DisplayText::FormattedDecodeRow const& formatted,
+                              bool display_dxcc, bool muted)
+  {
+    AlertMask matches {};
+    if (!muted && message.fields ().cq) matches |= alertBit (Highlight::CQ);
+    if (formatted.visible_under_cq_only)
+      {
+        if (formatted.addressed_to_us) matches |= alertBit (Highlight::MyCall);
+        if (!muted && formatted.field_highlighting && display_dxcc && facts.worked && facts.entity)
+          for (auto const type : facts.highlights)
+            if (type != Highlight::CQ && type != Highlight::MyCall) matches |= alertBit (type);
+      }
+
+    if (!matches) return 0;
+    AlertMask enabled {};
+    for (auto const& alert : row_alerts)
+      if ((matches & alertBit (alert.type)) && settings.enabled (alert.option)) enabled |= alertBit (alert.type);
+    return enabled;
+  }
+
+  bool rowAlertsEnabled (Configuration const& config, bool include_my_call = true)
+  {
+    if (!config.alert_Enabled ()) return false;
+    auto const& settings = config.builtin_decode_rules ();
+    return std::any_of (row_alerts.cbegin (), row_alerts.cend (), [&settings, include_my_call] (RowAlert const& alert) {
+      return (include_my_call || alert.type != Highlight::MyCall) && settings.enabled (alert.option);
+    });
+  }
+}
 
 using SpecOp = Configuration::SpecialOperatingActivity;
 
@@ -491,10 +567,7 @@ void DisplayText::new_period ()
   }
   alertsTimer.stop ();
   disconnect (&alertsTimer, &QTimer::timeout, this, &DisplayText::AudioAlerts);
-  if (m_config->alert_Enabled() && (m_config->alert_MyCall() || m_config->alert_DXCC() || m_config->alert_DXCCOB() ||
-      m_config->alert_Grid() || m_config->alert_GridOB() || m_config->alert_Continent() || m_config->alert_ContinentOB() ||
-      m_config->alert_CQZ() || m_config->alert_CQZOB() || m_config->alert_ITUZ() || m_config->alert_ITUZOB() ||
-      m_config->alert_CQ())) {
+  if (rowAlertsEnabled (*m_config)) {
       connect (&alertsTimer, &QTimer::timeout, this, &DisplayText::AudioAlerts);
       alertsTimer.setSingleShot (true);
       alertsTimer.start (1000);
@@ -837,6 +910,30 @@ DisplayText::FormattedDecodeRow DisplayText::formatDecodedRow (
   return result;
 }
 
+DisplayText::DecodeAlertPreview DisplayText::previewDecodeAlerts (DecodeRules::BuiltinRuleSettings const& settings,
+                                                                   DecodedText const& decodedText,
+                                                                   DecodeClassification const& classification,
+                                                                   FormattedDecodeRow const& formatted,
+                                                                   bool displayDXCCEntity, bool muted)
+{
+  DecodeAlertPreview result;
+  auto const eligible = eligibleRowAlerts (settings, decodedText, classification, formatted, displayDXCCEntity, muted);
+  AlertMask coalesced {};
+  for (auto const& alert : row_alerts)
+    {
+      auto const bit = alertBit (alert.type);
+      if (!(eligible & bit)) continue;
+      auto const name = DecodeHighlightingModel::highlight_name (alert.type);
+      if (coalesced & bit) result.coalesced << name;
+      else
+        {
+          result.queued << name;
+          coalesced |= alert.coalesces;
+        }
+    }
+  return result;
+}
+
 bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString const& myCall,
                                      QString const& mode,
                                      bool displayDXCCEntity, LogBook const& logBook,
@@ -852,15 +949,6 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
   m_points = points;
   m_bDisplayPoints = bDisplayPoints;
   m_bPrincipalPrefix = ppfx;
-  muted = alertsMuted;
-  auto const& fields = decodedText.fields ();
-  if (fields.cq)
-    {
-      if (m_config->alert_CQ ())
-        {
-          if (!muted) play_CQ = true;
-        }
-    }
   FormatDecodeRowOptions options;
   options.my_call = myCall;
   options.mode = mode;
@@ -873,40 +961,26 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
   options.points = points;
   options.distance = distance;
   auto const formatted = formatDecodedRow (m_config, decodedText, facts, logBook, options);
+  if (m_config->alert_Enabled ())
+    {
+      auto const eligible = eligibleRowAlerts (m_config->builtin_decode_rules (), decodedText, facts, formatted,
+                                               displayDXCCEntity, alertsMuted);
+      if (eligible)
+        for (auto const& alert : row_alerts)
+          if (eligible & alertBit (alert.type)) *alert.pending = true;
+    }
   if (!formatted.visible_under_cq_only) return false;
   if (formatted.worked_points_zero) m_points = 0;
 
-  if (formatted.field_highlighting && displayDXCCEntity && facts.worked && facts.entity)
+  // MSK144 starts the alert timer from its fast decoder.
+  if (mode == QLatin1String ("MSK144") && rowAlertsEnabled (*m_config, false))
     {
-      auto const& types = facts.highlights;
-      auto alert = [&] (Highlight type, bool enabled, bool& pending) {
-        if (!muted && enabled && std::find (types.begin (), types.end (), type) != types.end ()) pending = true;
-      };
-      alert (Highlight::DXCC, m_config->alert_DXCC (), play_DXCC);
-      alert (Highlight::DXCCBand, m_config->alert_DXCCOB (), play_DXCCOB);
-      alert (Highlight::Grid, m_config->alert_Grid (), play_Grid);
-      alert (Highlight::GridBand, m_config->alert_GridOB (), play_GridOB);
-      alert (Highlight::Continent, m_config->alert_Continent (), play_Continent);
-      alert (Highlight::ContinentBand, m_config->alert_ContinentOB (), play_ContinentOB);
-      alert (Highlight::CQZone, m_config->alert_CQZ (), play_CQZ);
-      alert (Highlight::CQZoneBand, m_config->alert_CQZOB (), play_CQZOB);
-      alert (Highlight::ITUZone, m_config->alert_ITUZ (), play_ITUZ);
-      alert (Highlight::ITUZoneBand, m_config->alert_ITUZOB (), play_ITUZOB);
-    }
-  if (formatted.addressed_to_us && m_config->alert_MyCall ()) play_MyCall = true;
-
-  // initialize audible alerts for MSK144 (still experimental)
-  if(mode=="MSK144") {
-    if ((m_config->alert_Enabled()) && ((m_config->alert_DXCC()) || (m_config->alert_DXCCOB()) || (m_config->alert_Grid()) ||
-        (m_config->alert_GridOB()) || (m_config->alert_Continent()) || (m_config->alert_ContinentOB()) || (m_config->alert_CQZ()) ||
-        (m_config->alert_CQZOB()) || (m_config->alert_ITUZ()) || (m_config->alert_ITUZOB()) || (m_config->alert_CQ()))) {
       alertsTimer.stop ();
       disconnect (&alertsTimer, &QTimer::timeout, this, &DisplayText::AudioAlerts);
       connect (&alertsTimer, &QTimer::timeout, this, &DisplayText::AudioAlerts);
       alertsTimer.setSingleShot (true);
       alertsTimer.start (1000);
     }
-  }
 
   if (!showRow) return false;
   insertStyledText (formatted.text,
@@ -1297,162 +1371,27 @@ void DisplayText::highlight_decoded_sender (QString const& message, int start, i
 
 void DisplayText::AudioAlerts()
 {
-  if(m_config->alert_Enabled()) {
-        QString audioPath = m_config->voice_directory ().absolutePath () + QChar {'/'};
-        static int startIndex = 0;
-        int nextStartIndex = startIndex +1;
-        switch (startIndex) {
-        case 0:
-            if (play_MyCall) {
-                playAlertSound (audioPath + "MyCall.wav", this);
-                play_MyCall = false;
-                alertsTimer.start (1000);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 1:
-            if (play_DXCC) {
-                playAlertSound (audioPath + "DXCC.wav", this);
-                play_DXCC = false;
-                play_DXCCOB = false;
-                alertsTimer.start (1200);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 2:
-            if (play_DXCCOB && !play_DXCC) {
-                playAlertSound (audioPath + "DXCCOnBand.wav", this);
-                play_DXCCOB = false;
-                alertsTimer.start (1800);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 3:
-            if (play_Continent) {
-                playAlertSound (audioPath + "Continent.wav", this);
-                play_Continent = false;
-                play_ContinentOB = false;
-                play_GridOB = false;
-                play_CQZOB = false;
-                play_ITUZOB = false;
-                alertsTimer.start (1000);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 4:
-            if (play_ContinentOB && !play_Continent) {
-                playAlertSound (audioPath + "ContinentOnBand.wav", this);
-                play_ContinentOB = false;
-                play_GridOB = false;
-                play_CQZOB = false;
-                play_ITUZOB = false;
-                alertsTimer.start (2000);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 5:
-            if (play_CQZ) {
-                playAlertSound (audioPath + "CQZone.wav", this);
-                play_CQZ = false;
-                play_CQZOB = false;
-                alertsTimer.start (1500);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 6:
-            if (play_CQZOB && !play_CQZ) {
-                playAlertSound (audioPath + "CQZoneOnBand.wav", this);
-                play_CQZOB = false;
-                alertsTimer.start (1800);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 7:
-            if (play_ITUZ) {
-                playAlertSound (audioPath + "ITUZone.wav", this);
-                play_ITUZ = false;
-                play_ITUZOB = false;
-                play_GridOB = false;
-                alertsTimer.start (1500);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 8:
-            if (play_ITUZOB && !(play_ITUZ)) {
-                playAlertSound (audioPath + "ITUZoneOnBand.wav", this);
-                play_ITUZOB = false;
-                play_GridOB = false;
-                alertsTimer.start (1900);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 9:
-            if (play_Grid) {
-                playAlertSound (audioPath + "Grid.wav", this);
-                play_Grid = false;
-                play_GridOB = false;
-                alertsTimer.start (1000);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 10:
-            if (play_GridOB && !play_Grid) {
-                playAlertSound (audioPath + "GridOnBand.wav", this);
-                play_GridOB = false;
-                alertsTimer.start (1500);
-                startIndex = nextStartIndex;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 11:
-            if (play_CQ) {
-                playAlertSound (audioPath + "CQ.wav", this);
-                play_CQ = false;
-                alertsTimer.start (1000);
-                nextStartIndex++;
-                return;
-            } else {
-                nextStartIndex++;
-            }
-            Q_FALLTHROUGH();
-        case 12:
-            // stop any running alerts timer, clear temp data, and restart alerts timer
-            alertsTimer.stop ();
-            alertsTimer.start (1250);
-            startIndex = 0;
-            return;
-        }
-  }
+  if (!m_config->alert_Enabled ()) return;
+  static std::size_t start_index {};
+  AlertMask pending {};
+  for (auto const& alert : row_alerts)
+    if (*alert.pending) pending |= alertBit (alert.type);
+
+  for (auto index = start_index; index < row_alerts.size (); ++index)
+    {
+      auto const& alert = row_alerts[index];
+      auto const bit = alertBit (alert.type);
+      if (!(pending & bit) || (pending & alert.blocked_by)) continue;
+
+      playAlertSound (m_config->voice_directory ().absoluteFilePath (QLatin1String (alert.file)), this);
+      for (auto const& entry : row_alerts)
+        if ((bit | alert.coalesces) & alertBit (entry.type)) *entry.pending = false;
+      alertsTimer.start (alert.delay_ms);
+      if (alert.type != Highlight::CQ) start_index = index + 1;
+      return;
+    }
+
+  alertsTimer.stop ();
+  alertsTimer.start (1250);
+  start_index = 0;
 }

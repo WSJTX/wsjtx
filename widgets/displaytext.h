@@ -24,6 +24,7 @@ class Configuration;
 class LogBook;
 class DecodedText;
 struct StateColors;
+namespace DecodeRules {struct BuiltinRuleSettings;}
 
 class DisplayText
   : public QTextEdit
@@ -71,6 +72,18 @@ public:
                                               DecodeClassification const& classification,
                                               LogBook const& logBook,
                                               FormatDecodeRowOptions const& options);
+  struct DecodeAlertPreview
+  {
+    QStringList queued;
+    QStringList coalesced;
+  };
+
+  static DecodeAlertPreview previewDecodeAlerts (DecodeRules::BuiltinRuleSettings const& settings,
+                                                  DecodedText const& decodedText,
+                                                  DecodeClassification const& classification,
+                                                  FormattedDecodeRow const& formatted,
+                                                  bool displayDXCCEntity, bool muted);
+
   bool displayDecodedText(DecodedText const& decodedText, QString const& myCall, QString const& mode,
                           bool displayDXCCEntity, LogBook const& logBook,
                           QString const& currentBand=QString {}, bool ppfx=false, bool bCQonly=false,

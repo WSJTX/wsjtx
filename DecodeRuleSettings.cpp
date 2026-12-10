@@ -6,6 +6,7 @@
 #include <QMetaEnum>
 #include <QObject>
 #include <QSettings>
+#include <QUuid>
 
 #include <algorithm>
 #include <cmath>
@@ -393,6 +394,23 @@ namespace
     });
   }
 
+  DecodeRuleProfile legacy_profile (QSettings const& root)
+  {
+    DecodeRuleProfile result;
+    auto const stored_colors = root.value (colors_key);
+    auto colors = stored_colors.value<DecodeHighlightingModel::HighlightItems> ();
+    if (colors.isEmpty ()) colors = DecodeHighlightingModel::default_items ();
+    result.builtins = {legacy_builtin_options (&root), std::move (colors)};
+    if (root.contains (old_profile_key))
+      result.custom = decode_rule_settings (root.value (old_profile_key).toByteArray ());
+    result.status = result.custom.status;
+    if (result.status == RuleSettingsStatus::Valid
+        && ((root.contains (colors_key) && stored_colors.userType () != qMetaTypeId<DecodeHighlightingModel::HighlightItems> ())
+            || !valid_builtin_rules (result.builtins)))
+      result.status = RuleSettingsStatus::Invalid;
+    return result;
+  }
+
   DecodeRuleProfile decode_profile (QVariant const& value)
   {
     DecodeRuleProfile result;
@@ -530,40 +548,72 @@ namespace DecodeRules
 
   bool operator != (BuiltinRuleSettings const& lhs, BuiltinRuleSettings const& rhs) {return !(lhs == rhs);}
 
-  DecodeRuleProfile load_decode_rule_profile (QSettings& root)
+  DecodeRuleProfile load_decode_rule_profile (QSettings& source)
   {
-    DecodeRuleProfile result;
-    bool const has_unified_profile = root.contains (unified_profile_key);
-    if (has_unified_profile)
+    // QSettings retains its first error. Isolate migration so later attempts can succeed.
+    QSettings root {source.fileName (), source.format ()};
+    root.beginGroup (source.group ());
+    root.sync ();
+    bool const malformed = source.status () == QSettings::FormatError || root.status () == QSettings::FormatError;
+    if (root.contains (unified_profile_key))
       {
         auto saved = decode_profile (root.value (unified_profile_key));
-        if (saved.status == RuleSettingsStatus::Valid && root.status () == QSettings::NoError) return saved;
-        result.status = saved.status;
+        if (!malformed && saved.status == RuleSettingsStatus::Valid && root.status () == QSettings::NoError) return saved;
+        auto fallback = legacy_profile (root);
+        fallback.status = saved.status == RuleSettingsStatus::UnsupportedVersion
+          ? RuleSettingsStatus::UnsupportedVersion : RuleSettingsStatus::Invalid;
+        return fallback;
       }
 
-    auto const legacy_colors = root.value (colors_key);
-    auto colors = legacy_colors.value<DecodeHighlightingModel::HighlightItems> ();
-    if (colors.isEmpty ()) colors = DecodeHighlightingModel::default_items ();
-    result.builtins = {legacy_builtin_options (&root), std::move (colors)};
-    if (root.contains (old_profile_key))
-      result.custom = decode_rule_settings (root.value (old_profile_key).toByteArray ());
-
-    if (result.status == RuleSettingsStatus::Valid)
-      {
-        if (result.custom.status != RuleSettingsStatus::Valid) result.status = result.custom.status;
-        else if (root.status () != QSettings::NoError || !valid_builtin_rules (result.builtins)
-                 || (root.contains (colors_key) && legacy_colors.userType () != qMetaTypeId<DecodeHighlightingModel::HighlightItems> ()))
-          result.status = RuleSettingsStatus::Invalid;
-        else if (!has_unified_profile && !write_profile (root, result.custom.rules, result.builtins))
-          result.status = RuleSettingsStatus::Invalid;
-      }
+    auto result = legacy_profile (root);
+    if (result.status != RuleSettingsStatus::Valid) return result;
+    if (malformed)
+      result.status = RuleSettingsStatus::Invalid;
+    else if (root.status () != QSettings::NoError || !write_profile (root, result.custom.rules, result.builtins))
+      result.status = RuleSettingsStatus::MigrationPending;
     return result;
+  }
+
+  std::optional<DecodeRuleProfile> recover_decode_rule_profile (QSettings& source)
+  {
+    if (source.status () == QSettings::FormatError) return std::nullopt;
+    QSettings root {source.fileName (), source.format ()};
+    root.beginGroup (source.group ());
+    root.sync ();
+    if (root.status () != QSettings::NoError) return std::nullopt;
+
+    auto recovered = legacy_profile (root);
+    bool const has_unified = root.contains (unified_profile_key);
+    auto const saved = root.value (unified_profile_key);
+    auto const status = has_unified ? decode_profile (saved).status : recovered.status;
+    if (status != RuleSettingsStatus::Invalid) return std::nullopt;
+
+    if (!valid_builtin_rules (recovered.builtins))
+      recovered.builtins.colors = DecodeHighlightingModel::default_items ();
+    if (recovered.custom.status != RuleSettingsStatus::Valid) recovered.custom = {};
+
+    if (has_unified)
+      {
+        auto const backup = QStringLiteral ("Configuration/DecodeRulesRecoveryBackups/%1")
+          .arg (QUuid::createUuid ().toString (QUuid::WithoutBraces));
+        root.setValue (backup, saved);
+        root.sync ();
+        if (root.status () != QSettings::NoError || !root.contains (backup)) return std::nullopt;
+      }
+    if (!write_profile (root, recovered.custom.rules, recovered.builtins)) return std::nullopt;
+    recovered.status = RuleSettingsStatus::Valid;
+    return recovered;
   }
 
   bool save_decode_rule_profile (QSettings& root, QList<PolicyRule> const& rules, BuiltinRuleSettings const& builtins)
   {
     if (!valid_builtin_rules (builtins) || compile_rule_settings (rules).status != RuleSettingsStatus::Valid) return false;
-    if (decode_profile (root.value (unified_profile_key)).status != RuleSettingsStatus::Valid) return false;
-    return root.status () == QSettings::NoError && write_profile (root, rules, builtins);
+    if (root.status () == QSettings::FormatError) return false;
+    QSettings writer {root.fileName (), root.format ()};
+    writer.beginGroup (root.group ());
+    writer.sync ();
+    if (writer.status () != QSettings::NoError
+        || decode_profile (writer.value (unified_profile_key)).status != RuleSettingsStatus::Valid) return false;
+    return write_profile (writer, rules, builtins);
   }
 }

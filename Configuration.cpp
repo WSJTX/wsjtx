@@ -881,6 +881,8 @@ private:
   bool save_decode_rules (DecodeRules::RuleSettings const&, DecodeRules::BuiltinRuleSettings const&, QWidget *);
   void apply_decode_rules (DecodeRules::RuleSettings, DecodeRules::BuiltinRuleSettings const&);
   void refresh_decode_rule_summary ();
+  void set_decode_rule_samples_active (bool);
+  void recover_decode_rules ();
 
   void find_audio_devices ();
   AudioDeviceInfo find_audio_device (AudioDirection, QComboBox *, QString const& device_name);
@@ -1220,6 +1222,8 @@ private:
   std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)> builtin_rule_preview_;
   QList<DecodeRules::PolicyRule> next_decode_rules_;
   std::function<QList<DecodeRules::EditorSample> ()> decode_rule_samples_;
+  bool decode_rule_samples_loaded_ {false};
+  bool direct_rule_editor_active_ {false};
   DecodeRulesEditorWidget * decode_rules_editor_ {nullptr};
   bool highlight_by_mode_;
   bool best_sp_new_dxcc_ {true};
@@ -1687,7 +1691,8 @@ void Configuration::select_decode_rules_page ()
 }
 bool Configuration::edit_decode_rules (QWidget * parent)
 {
-  if (!unified_decode_rules_available ()) return false;
+  if (!unified_decode_rules_available () || m_->isVisible () || m_->direct_rule_editor_active_) return false;
+  QScopedValueRollback<bool> editing {m_->direct_rule_editor_active_, true};
   auto const& profile = m_->decode_rule_profile_;
   DecodeRulesDialog dialog {profile.custom.rules, m_->decode_rule_samples_ ? m_->decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
                             parent, profile.builtins, m_->builtin_rule_preview_, m_->alert_Enabled_, m_->decoded_text_font_};
@@ -1703,6 +1708,44 @@ bool Configuration::edit_decode_rules (QWidget * parent)
     }
   return false;
 }
+bool Configuration::set_decode_rule_menu_switch (QString const& key, bool enabled)
+{
+  if (m_->direct_rule_editor_active_ || m_->isVisible ()) return false;
+  auto& current = m_->decode_rule_profile_;
+  auto builtins = current.builtins;
+  if (builtins.options.value (key).userType () != QMetaType::Bool) return false;
+  if (builtins.enabled (key) == enabled) return true;
+  if (!unified_decode_rules_available ())
+    {
+      auto const& source = *m_->settings_;
+      if (source.status () == QSettings::FormatError) return false;
+      QSettings writer {source.fileName (), source.format ()};
+      writer.beginGroup (source.group ());
+      writer.sync ();
+      if (writer.status () != QSettings::NoError) return false;
+      auto const legacy_key = QStringLiteral ("Common/") + key;
+      auto const previous = writer.value (legacy_key);
+      writer.setValue (legacy_key, enabled);
+      writer.sync ();
+      if (writer.status () != QSettings::NoError)
+        {
+          if (previous.isValid ()) writer.setValue (legacy_key, previous);
+          else writer.remove (legacy_key);
+          return false;
+        }
+      if (key == QLatin1String ("HighlightWhitelistEntries"))
+        current.builtins.options.insert (QStringLiteral ("WantedWhitelist"),
+          enabled && writer.value (QStringLiteral ("Configuration/alert_Wanted"), false).toBool ());
+    }
+  else
+    {
+      builtins.options.insert (key, enabled);
+      if (!DecodeRules::save_decode_rule_profile (*m_->settings_, current.custom.rules, builtins)) return false;
+    }
+  current.builtins.options.insert (key, enabled);
+  return true;
+}
+
 void Configuration::set_builtin_decode_rule_preview (
   std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)> preview)
 {
@@ -1712,8 +1755,7 @@ void Configuration::set_builtin_decode_rule_preview (
 void Configuration::set_decode_rule_samples (std::function<QList<DecodeRules::EditorSample> ()> samples)
 {
   m_->decode_rule_samples_ = std::move (samples);
-  if (m_->decode_rules_editor_ && m_->decode_rule_samples_)
-    m_->decode_rules_editor_->set_samples (m_->decode_rule_samples_ ());
+  if (m_->decode_rules_editor_) m_->set_decode_rule_samples_active (m_->decode_rules_editor_->isVisible ());
 }
 bool Configuration::highlight_by_mode () const {return m_->highlight_by_mode_;}
 bool Configuration::best_sp_new_dxcc () const {return m_->best_sp_new_dxcc_;}
@@ -2364,7 +2406,9 @@ namespace
 
 bool Configuration::impl::eventFilter (QObject *object, QEvent *event)
 {
-  if (object == ui_->frequencies_tab)
+  if (object == decode_rules_editor_ && event->type () == QEvent::Show && !decode_rule_samples_loaded_)
+    set_decode_rule_samples_active (true);
+  else if (object == ui_->frequencies_tab)
     {
       if (event->type () == QEvent::Show || event->type () == QEvent::Hide)
         {
@@ -2760,10 +2804,12 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   connect (suggestions_dismiss_button_, &QPushButton::clicked,
            this, &Configuration::impl::dismiss_suggestions);
   decode_rules_editor_ = new DecodeRulesEditorWidget {
-    next_decode_rules_, decode_rule_samples_ ? decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
+    next_decode_rules_, {},
     ui_->decode_rules_editor_host, next_builtin_rules_, builtin_rule_preview_,
     ui_->pbAlerts->isChecked (), next_decoded_text_font_};
   ui_->decode_rules_editor_host_layout->addWidget (decode_rules_editor_, 1);
+  decode_rules_editor_->installEventFilter (this);
+  connect (ui_->decode_rules_recover_button, &QPushButton::clicked, this, &Configuration::impl::recover_decode_rules);
   connect (ui_->pbAlerts, &QPushButton::toggled, this, [this] (bool checked) {
     if (decode_rules_editor_) decode_rules_editor_->set_audio_enabled (checked);
   });
@@ -3666,6 +3712,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
 
 void Configuration::impl::done (int r)
 {
+  set_decode_rule_samples_active (false);
   stop_test_ptt ();
   // do this here since window is still on screen at this point
   SettingsGroup g {settings_, "Configuration"};
@@ -4791,7 +4838,14 @@ int Configuration::impl::exec ()
   // The Windows Hamlib backup is created after construction, so read file details on each open.
   display_file_information ();
 
-  return QDialog::exec();
+  // Rig recovery can open Settings while the direct editor owns the rule draft.
+  if (!direct_rule_editor_active_) return QDialog::exec ();
+  auto * tabs = ui_->configuration_tabs;
+  auto const index = tabs->indexOf (ui_->decode_rules_tab);
+  tabs->setTabEnabled (index, false);
+  auto const result = QDialog::exec ();
+  tabs->setTabEnabled (index, true);
+  return result;
 }
 
 TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
@@ -4878,7 +4932,9 @@ void Configuration::impl::accept ()
       return;			// not accepting
     }
 
-  if (decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid && decode_rules_editor_)
+  bool const edit_rules = !direct_rule_editor_active_ && decode_rules_editor_
+    && decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid;
+  if (edit_rules)
     {
       if (!decode_rules_editor_->is_valid ())
         {
@@ -4891,8 +4947,7 @@ void Configuration::impl::accept ()
     }
 
   std::optional<DecodeRules::RuleSettings> updated_decode_rules;
-  if (decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid
-      && (next_decode_rules_ != decode_rule_profile_.custom.rules || next_builtin_rules_ != decode_rule_profile_.builtins))
+  if (edit_rules && (next_decode_rules_ != decode_rule_profile_.custom.rules || next_builtin_rules_ != decode_rule_profile_.builtins))
     {
       updated_decode_rules = DecodeRules::compile_rule_settings (next_decode_rules_);
       if (updated_decode_rules->status != DecodeRules::RuleSettingsStatus::Valid)
@@ -5342,7 +5397,7 @@ void Configuration::impl::apply_decode_rules (DecodeRules::RuleSettings rules, D
   decode_rule_profile_.custom = std::move (rules);
   decode_rule_profile_.builtins = builtins;
   next_decode_rules_ = decode_rule_profile_.custom.rules;
-  next_builtin_rules_ = decode_rule_profile_.builtins;
+  next_builtin_rules_ = builtins;
   refresh_decode_rule_summary ();
   update_highlighting_rules ();
   if (decode_highlighing_model_.items () != builtins.colors)
@@ -5350,6 +5405,50 @@ void Configuration::impl::apply_decode_rules (DecodeRules::RuleSettings rules, D
       decode_highlighing_model_.items (builtins.colors);
       Q_EMIT self_->decode_highlighting_changed (decode_highlighing_model_);
     }
+  Q_EMIT self_->decode_rules_changed ();
+}
+
+void Configuration::impl::recover_decode_rules ()
+{
+  if (decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::MigrationPending)
+    {
+      auto profile = DecodeRules::load_decode_rule_profile (*settings_);
+      if (profile.status == DecodeRules::RuleSettingsStatus::MigrationPending)
+        {
+          MessageBox::warning_message (this, tr ("Could not migrate decode rules"),
+                                       tr ("Check that the profile is writable and try again."));
+          return;
+        }
+      decode_rule_profile_.status = profile.status;
+      apply_decode_rules (std::move (profile.custom), profile.builtins);
+      return;
+    }
+  if (decode_rule_profile_.status != DecodeRules::RuleSettingsStatus::Invalid) return;
+  if (MessageBox::Yes != MessageBox::query_message (
+        this, tr ("Rebuild Decode Rules"),
+        tr ("Rebuild this profile's decode rules from its older settings? "
+            "Edits made since migration may be missing. WSJT-X keeps the unreadable data in the profile. "
+            "The rebuild takes effect immediately."),
+        {}, MessageBox::Yes | MessageBox::No, MessageBox::No))
+    return;
+  auto recovered = DecodeRules::recover_decode_rule_profile (*settings_);
+  if (!recovered)
+    {
+      MessageBox::warning_message (this, tr ("Could not rebuild decode rules"),
+                                   tr ("Check that the profile is writable and try again."));
+      return;
+    }
+  decode_rule_profile_.status = recovered->status;
+  apply_decode_rules (std::move (recovered->custom), recovered->builtins);
+}
+
+void Configuration::impl::set_decode_rule_samples_active (bool active)
+{
+  if (active)
+    decode_rules_editor_->set_samples (decode_rule_samples_ ? decode_rule_samples_ () : QList<DecodeRules::EditorSample> {});
+  else if (decode_rule_samples_loaded_)
+    decode_rules_editor_->release_samples ();
+  decode_rule_samples_loaded_ = active;
 }
 
 void Configuration::impl::refresh_decode_rule_summary ()
@@ -5359,25 +5458,30 @@ void Configuration::impl::refresh_decode_rule_summary ()
   bool const editable = status == RuleSettingsStatus::Valid;
   ui_->decode_rules_editor_host->setVisible (editable);
   ui_->decode_rules_summary_label->setVisible (!editable);
+  bool const retry = status == RuleSettingsStatus::MigrationPending;
+  ui_->decode_rules_recover_button->setVisible (retry || status == RuleSettingsStatus::Invalid);
+  ui_->decode_rules_recover_button->setText (retry ? tr ("&Retry Migration") : tr ("&Rebuild from Older Settings…"));
 
   if (editable)
     {
       ui_->decode_rules_summary_label->clear ();
       if (decode_rules_editor_)
-        decode_rules_editor_->reset (next_decode_rules_,
-                                     decode_rule_samples_ ? decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
-                                     next_builtin_rules_, builtin_rule_preview_,
+        decode_rules_editor_->reset (next_decode_rules_, next_builtin_rules_, builtin_rule_preview_,
                                      ui_->pbAlerts->isChecked (), next_decoded_text_font_);
       return;
     }
 
+  set_decode_rule_samples_active (false);
   QString summary;
   switch (status)
     {
     case RuleSettingsStatus::Valid:
       break;
     case RuleSettingsStatus::Invalid:
-      summary = tr ("Saved decode rules could not be read. Restore the rules from a settings backup to edit them.");
+      summary = tr ("Saved decode rules could not be read. Rebuild from this profile's older settings to edit rules again.");
+      break;
+    case RuleSettingsStatus::MigrationPending:
+      summary = tr ("Your older decode rules are still active. Check that this profile is writable, then retry migration.");
       break;
     case RuleSettingsStatus::UnsupportedVersion:
       summary = tr ("Saved decode rules use a newer format. Open this profile in a newer version of WSJT-X to edit them.");

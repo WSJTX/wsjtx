@@ -1,6 +1,7 @@
 Open *Settings | Decode Rules* to edit highlights, alerts, and filters
 directly, or choose *Filters | Decode Rules…* from the main window to
-open the rules editor directly for quick changes. Each profile brings
+open the rules editor directly. The checkable items in the *Filters* menu
+also update the active profile immediately. Each profile brings
 its existing settings into the editor the first time it opens in this
 version. Use the list to find familiar rules such as *Blacklist*,
 *Whitelist*, *Always Pass*, and *CQ in message*.
@@ -22,8 +23,10 @@ version. Use the list to find familiar rules such as *Blacklist*,
   which rules and parts of automatic selection respond to bypass.
 * The *Ignore* button below *DX Grid* adds the current *DX Call* to the
   Ignore List. The *Ignore List* rule lets you hide, highlight, or skip
-  those stations during automatic selection. Use *File | Erase Ignore
-  List* to clear the saved calls.
+  those stations during automatic selection. Display, highlighting, and
+  alert rules match a full sending callsign against a complete list entry.
+  Enter separate calls for W1AW and EA8/W1AW. Wait & Reply/Call compares base
+  callsigns. Use *File | Erase Ignore List* to clear the saved calls.
 * Choose a foreground and background for each built-in row highlight. An
   unset color leaves that channel available to a lower-priority rule, and the
   theme supplies readable text when no rule sets a foreground. Use *Move Up*
@@ -37,6 +40,8 @@ version. Use the list to find familiar rules such as *Blacklist*,
   *Decode Rules* Settings page. Alerts use the system default audio output.
   *Choose a different output for transmit audio* to avoid sending alerts
   over the air.
+  The CQ alert plays only on a parsed CQ. With *Highlight also messages
+  with 73 or RR73* enabled, signoffs can use the CQ row colors.
 
 The orange and blue lists provide separate pasteable fields for callsigns,
 grids, and directional CQ terms (such as `POTA`), callsign prefixes (add `*`
@@ -65,8 +70,12 @@ custom alert takes priority over the Wanted or DX Call sound at that dispatch
 point. A *Keep in Band Activity* action can override a lower-priority custom
 *Hide*. Built-in filter decisions still apply. Custom visibility actions affect
 *Band Activity* in normal operating activity, respect *BP*, and leave automatic
-station selection to the built-in filters. An alert can still play for a hidden
-row. Decode Rules supports the standard decoded-message modes and MSK144. JTTY,
+station selection to the built-in filters. A custom *Hide* removes the row
+from *Band Activity*. Built-in alerts (such as CQ, My Call, and New DXCC)
+and custom alerts can still play for that decode. Built-in filters that
+reject the decode before it reaches the Band Activity display can prevent
+its built-in row alerts. Decode Rules supports the standard decoded-message
+modes and MSK144. JTTY,
 WSPR, and Echo use separate receive displays.
 
 Use *Preview in Band Activity* with a built-in sample or a recent decode,
@@ -76,3 +85,25 @@ Activity* and explains each winning rule without playing sounds. For a hidden
 decode, enable *Show colors if visible* to inspect highlights without turning
 off filters. Click *OK* in Settings (or *Apply Rules* when opened from
 *Filters | Decode Rules…*) to apply your changes.
+
+.Recover an unreadable profile
+
+If WSJT-X cannot save the initial conversion, it keeps using your older
+settings. Make the profile writable, then choose *Retry Migration* on
+the *Decode Rules* page.
+
+If WSJT-X cannot read the saved rules, open *Settings | Decode Rules* and
+choose *Rebuild from Older Settings…*. This immediately rebuilds the rules
+from the older settings still in the profile and preserves the unreadable data
+in that profile. Edits made after migration may be missing from the rebuilt
+rules. If the profile uses a newer format, open it with a version of WSJT-X
+that supports that format.
+
+A restore from *File | Settings backup…* replaces the entire settings
+file on restart.
+*Rebuild from Older Settings…* applies to Decode Rules in the current
+profile immediately.
+
+After a downgrade, the older version reads the legacy settings. The newer
+rules remain stored and are available when you return to a version that
+supports their format.

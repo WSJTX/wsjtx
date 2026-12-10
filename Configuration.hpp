@@ -174,6 +174,7 @@ public:
   bool unified_decode_rules_available () const;
   void select_decode_rules_page ();
   bool edit_decode_rules (QWidget * parent);
+  bool set_decode_rule_menu_switch (QString const& key, bool enabled);
   void set_builtin_decode_rule_preview (
     std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)>);
   QStringList pass_keywords () const;
@@ -540,6 +541,8 @@ public:
   Q_SIGNAL void udp_server_port_changed (port_type server_port) const;
   Q_SIGNAL void udp_TTL_changed (int TTL) const;
   Q_SIGNAL void accept_udp_requests_changed (bool checked) const;
+
+  Q_SIGNAL void decode_rules_changed () const;
 
   // signal updates to decode highlighting
   Q_SIGNAL void decode_highlighting_changed (DecodeHighlightingModel const&) const;

@@ -168,13 +168,6 @@ void MainWindow::writeSettings()
   m_settings->setValue ("HoldTxFreq", ui->cbHoldTxFreq->isChecked ());
   m_settings->setValue ("CQonly", ui->cbCQonly->isChecked ());
   m_settings->setValue ("BypassFilters", ui->cbBypass->isChecked ());
-  if (!m_config.unified_decode_rules_available ())
-    for (auto const& effect : decodeRuleActions ())
-      {
-        auto const key = QLatin1String (effect.first);
-        if (m_settings->value (key, false).toBool () != effect.second->isChecked ())
-          m_settings->setValue (key, effect.second->isChecked ());
-      }
   m_settings->setValue("PctTx", ui->sbTxPercent->value ());
   m_settings->setValue(
     "RoundRobin", QString::fromStdString (BeaconTx::formatRoundRobinPolicy (configuredRoundRobinPolicy ())));
@@ -294,11 +287,8 @@ std::array<std::pair<char const *, QAction *>, 25> MainWindow::decodeRuleActions
 void MainWindow::updateDecodeRuleActions ()
 {
   auto const& rules = m_config.builtin_decode_rules ();
-  bool const editing_in_rules = m_config.unified_decode_rules_available ();
-  for (auto const& effect : decodeRuleActions ()) {
+  for (auto const& effect : decodeRuleActions ())
     effect.second->setChecked (rules.enabled (QLatin1String (effect.first)));
-    effect.second->setVisible (!editing_in_rules);
-  }
 }
 
 void MainWindow::readSettings()

@@ -200,6 +200,71 @@ private Q_SLOTS:
     QVERIFY (root.contains (unified_key));
   }
 
+  void migrationCanRetryAfterWriteFailureInSameSession ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QFile blocker {directory.filePath ("blocked")};
+    QVERIFY (blocker.open (QIODevice::WriteOnly));
+    blocker.close ();
+    QSettings root {directory.filePath ("blocked/profile.ini"), QSettings::IniFormat};
+    root.setValue ("Configuration/Blacklist1", "K1ABC");
+    auto failed = load_decode_rule_profile (root);
+    QCOMPARE (failed.status, RuleSettingsStatus::MigrationPending);
+    QCOMPARE (failed.builtins.entries ("Blacklist").first (), QStringLiteral ("K1ABC"));
+    QVERIFY (!root.contains (unified_key));
+    root.sync ();
+    QCOMPARE (root.status (), QSettings::AccessError);
+
+    QVERIFY (blocker.remove ());
+    QVERIFY (QDir {directory.path ()}.mkdir ("blocked"));
+    auto migrated = load_decode_rule_profile (root);
+    QCOMPARE (migrated.status, RuleSettingsStatus::Valid);
+    QVERIFY (migrated.builtins == failed.builtins);
+    QVERIFY (root.contains (unified_key));
+    QVERIFY (save_decode_rule_profile (root, {rule ()}, migrated.builtins));
+    QCOMPARE (load_decode_rule_profile (root).status, RuleSettingsStatus::Valid);
+    auto const copy = directory.filePath ("verified.ini");
+    QVERIFY (QFile::copy (root.fileName (), copy));
+    QSettings reopened {copy, QSettings::IniFormat};
+    auto saved = load_decode_rule_profile (reopened);
+    QVERIFY (saved.custom.rules == QList<PolicyRule> {rule ()});
+    QCOMPARE (reopened.value ("Configuration/Blacklist1").toString (), QStringLiteral ("K1ABC"));
+  }
+
+  void recoveryCanRetryAfterWriteFailureInSameSession ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QFile blocker {directory.filePath ("blocked")};
+    QVERIFY (blocker.open (QIODevice::WriteOnly));
+    blocker.close ();
+    QSettings root {directory.filePath ("blocked/profile.ini"), QSettings::IniFormat};
+    root.beginGroup ("Station");
+    QVariantMap const damaged {{"version", 0}};
+    root.setValue (unified_key, damaged);
+    root.setValue ("Configuration/Whitelist1", "K1ABC");
+    QVERIFY (!recover_decode_rule_profile (root));
+    QCOMPARE (root.value (unified_key).toMap (), damaged);
+    root.sync ();
+    QCOMPARE (root.status (), QSettings::AccessError);
+
+    QVERIFY (blocker.remove ());
+    QVERIFY (QDir {directory.path ()}.mkdir ("blocked"));
+    QVERIFY (recover_decode_rule_profile (root));
+    auto const copy = directory.filePath ("verified.ini");
+    QVERIFY (QFile::copy (root.fileName (), copy));
+    QSettings reopened {copy, QSettings::IniFormat};
+    reopened.beginGroup ("Station");
+    QVERIFY (reopened.contains (unified_key));
+    auto const profile = load_decode_rule_profile (reopened);
+    QCOMPARE (profile.status, RuleSettingsStatus::Valid);
+    QCOMPARE (profile.builtins.entries ("Whitelist").first (), QStringLiteral ("K1ABC"));
+    reopened.beginGroup ("Configuration/DecodeRulesRecoveryBackups");
+    QCOMPARE (reopened.childKeys ().size (), 1);
+    QCOMPARE (reopened.value (reopened.childKeys ().first ()).toMap (), damaged);
+  }
+
   void invalid_existing_rules_can_be_recovered_and_migration_retried ()
   {
     QTemporaryDir directory;
@@ -261,7 +326,29 @@ private Q_SLOTS:
       QVERIFY (profile.builtins.enabled ("Blacklisted"));
       QVERIFY ((profile.custom.rules == QList<PolicyRule> {rule ()}));
       QVERIFY (!save_decode_rule_profile (root, {}, profile.builtins));
+      QVERIFY (!recover_decode_rule_profile (root));
       QCOMPARE (root.value (unified_key).toMap (), future);
+      root.beginGroup ("Configuration/DecodeRulesRecoveryBackups");
+      QVERIFY (root.childKeys ().isEmpty ());
+      root.endGroup ();
+
+      root.setValue (unified_key, malformed);
+      QVERIFY (recover_decode_rule_profile (root));
+    }
+    {
+      QSettings root {file, QSettings::IniFormat};
+      auto profile = load_decode_rule_profile (root);
+      QCOMPARE (profile.status, RuleSettingsStatus::Valid);
+      QVERIFY (profile.builtins.enabled ("Blacklisted"));
+      QVERIFY (profile.custom.rules == QList<PolicyRule> {rule ()});
+      QCOMPARE (root.value (authored_key).toByteArray (), encode_rule_settings ({rule ()}));
+      root.beginGroup ("Configuration/DecodeRulesRecoveryBackups");
+      auto const backups = root.childKeys ();
+      QCOMPARE (backups.size (), 1);
+      QCOMPARE (root.value (backups.first ()).toMap ().value ("options").toMap ().value ("Blacklisted"),
+                QVariant {QStringLiteral ("false")});
+      root.endGroup ();
+      QVERIFY (!recover_decode_rule_profile (root));
     }
   }
 

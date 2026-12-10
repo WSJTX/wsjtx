@@ -356,6 +356,131 @@ private Q_SLOTS:
     QCOMPARE (language_->currentData ().toString (), QString {});
   }
 
+  void directRuleEditingKeepsNestedSettingsFromApplyingASecondDraft ()
+  {
+    settings_->setValue ("Configuration/Territory2", "Scotland");
+    loadConfiguration ();
+    auto * tabs = dialog_->findChild<QTabWidget *> ("configuration_tabs");
+    auto * page = dialog_->findChild<QWidget *> ("decode_rules_tab");
+    QVERIFY (tabs && page);
+    auto const index = tabs->indexOf (page);
+    QVERIFY (tabs->isTabEnabled (index));
+    QObject lifetime;
+    QTimer::singleShot (0, &lifetime, [&] {
+      auto * direct = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+      QVERIFY (direct);
+      auto close = qScopeGuard ([direct] {if (direct->isVisible ()) direct->reject ();});
+      auto * list = direct->findChild<QListWidget *> ("decode_rule_list");
+      QVERIFY (list);
+      auto const rows = list->findItems ("Territory 2 (Scotland)", Qt::MatchStartsWith);
+      QCOMPARE (rows.size (), 1);
+      rows.first ()->setCheckState (Qt::Checked);
+      QTimer::singleShot (0, &lifetime, [&] {
+        auto reject = qScopeGuard ([&] {if (dialog_->isVisible ()) dialog_->reject ();});
+        QVERIFY (dialog_->isVisible ());
+        QVERIFY (!tabs->isTabEnabled (index));
+        ensureAudioChoices ();
+        dialog_->accept ();
+      });
+      QCOMPARE (configuration_->exec (), int (QDialog::Accepted));
+      QVERIFY (!configuration_->builtin_decode_rules ().enabled ("HideTerritory2"));
+      direct->accept ();
+    });
+    QVERIFY (configuration_->edit_decode_rules (nullptr));
+    QVERIFY (configuration_->builtin_decode_rules ().enabled ("HideTerritory2"));
+    QVERIFY (tabs->isTabEnabled (index));
+  }
+
+  void legacyWhitelistSwitchKeepsFallbackWantedAlertInSync ()
+  {
+    for (int version : {0, 99})
+      {
+        QVariantMap const document {{"version", version}};
+        settings_->setValue ("Configuration/UnifiedDecodeRules", document);
+        settings_->setValue ("Configuration/alert_Wanted", true);
+        loadConfiguration ();
+        QVERIFY (!configuration_->unified_decode_rules_available ());
+        for (bool enabled : {true, false})
+          {
+            QVERIFY (configuration_->set_decode_rule_menu_switch ("HighlightWhitelistEntries", enabled));
+            QCOMPARE (configuration_->builtin_decode_rules ().enabled ("WantedWhitelist"), enabled);
+            QCOMPARE (settings_->value ("Common/HighlightWhitelistEntries").toBool (), enabled);
+            QCOMPARE (settings_->value ("Configuration/UnifiedDecodeRules").toMap (), document);
+          }
+      }
+  }
+
+  void legacyWhitelistSwitchCanRetryAfterWriteFailure ()
+  {
+    QFile blocker {directory_.filePath ("blocked")};
+    QVERIFY (blocker.open (QIODevice::WriteOnly));
+    blocker.close ();
+    settings_.reset (new QSettings {directory_.filePath ("blocked/profile.ini"), QSettings::IniFormat});
+    QVariantMap const document {{"version", 99}};
+    settings_->setValue ("Configuration/UnifiedDecodeRules", document);
+    settings_->setValue ("Configuration/alert_Wanted", true);
+    loadConfiguration ();
+    QVERIFY (!configuration_->unified_decode_rules_available ());
+    QVERIFY (!configuration_->set_decode_rule_menu_switch ("HighlightWhitelistEntries", true));
+    QVERIFY (!configuration_->builtin_decode_rules ().enabled ("WantedWhitelist"));
+    QVERIFY (!settings_->contains ("Common/HighlightWhitelistEntries"));
+    settings_->sync ();
+    QCOMPARE (settings_->status (), QSettings::AccessError);
+
+    QVERIFY (blocker.remove ());
+    QVERIFY (QDir {directory_.path ()}.mkdir ("blocked"));
+    QVERIFY (configuration_->set_decode_rule_menu_switch ("HighlightWhitelistEntries", true));
+    QVERIFY (configuration_->builtin_decode_rules ().enabled ("WantedWhitelist"));
+    auto const copy = directory_.filePath ("verified.ini");
+    QVERIFY (QFile::copy (settings_->fileName (), copy));
+    QSettings reopened {copy, QSettings::IniFormat};
+    QVERIFY (reopened.value ("Common/HighlightWhitelistEntries").toBool ());
+    QCOMPARE (reopened.value ("Configuration/UnifiedDecodeRules").toMap (), document);
+  }
+
+  void decodeRulesRetainHistoryOnlyDuringPreviewSessions ()
+  {
+    loadConfiguration ();
+    auto * tabs = dialog_->findChild<QTabWidget *> ("configuration_tabs");
+    auto * general = dialog_->findChild<QWidget *> ("general_tab");
+    auto * rules = dialog_->findChild<QWidget *> ("decode_rules_tab");
+    QVERIFY (tabs && general && rules);
+    std::weak_ptr<int> retained;
+    int acquisitions = 0;
+    configuration_->set_decode_rule_samples ([&] {
+      DecodeRules::EditorSample sample;
+      auto snapshot = std::make_shared<int> (++acquisitions);
+      retained = snapshot;
+      sample.label = QString::number (*snapshot);
+      sample.context.history_ = [snapshot] (DecodeRules::CallCandidate const&, DecodeRules::HistoryQuery const&) {
+        DecodeRules::HistoryFact fact;
+        fact.provenance_.revision_ = *snapshot;
+        return fact;
+      };
+      return QList<DecodeRules::EditorSample> {sample};
+    });
+    tabs->setCurrentWidget (general);
+    dialog_->show ();
+    dialog_->reject ();
+    QCOMPARE (acquisitions, 0);
+    for (int session = 1; session <= 3; ++session)
+      {
+        dialog_->show ();
+        tabs->setCurrentWidget (rules);
+        QVERIFY (!retained.expired ());
+        tabs->setCurrentWidget (general);
+        tabs->setCurrentWidget (rules);
+        QCOMPARE (acquisitions, session);
+        if (session == 1) dialog_->reject ();
+        else if (session == 2) dialog_->close ();
+        else dialog_->accept ();
+        QVERIFY (!dialog_->isVisible ());
+        QVERIFY (retained.expired ());
+      }
+    QCOMPARE (acquisitions, 3);
+    configuration_->set_decode_rule_samples ({});
+  }
+
   void normalizingDetachedConditionLeavesNewRuleUntouched ()
   {
     DecodeRulesEditorWidget editor {{}, {}};
@@ -424,6 +549,7 @@ private Q_SLOTS:
     configuration_->set_decode_rule_samples ([sample] {return QList<DecodeRules::EditorSample> {sample};});
 
     auto visitEditor = [&] () {
+      dialog_->show ();
       visitDecodeRuleEditor ([&] (DecodeRulesEditorWidget& editor) {
         auto * list = editor.findChild<QListWidget *> ("decode_rule_list");
         auto * addRule = editor.findChild<QPushButton *> ("decode_rule_new");

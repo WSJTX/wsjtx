@@ -498,12 +498,14 @@ QSet<QString> earlyDecodeKeys;
 
 namespace
 {
-  bool suppressEditorAlert (QString const& sender, bool bypass)
+  bool ignoredCall (QString const& callsign)
   {
-    if (bypass || sender.isEmpty ()) return false;
-    auto const ignored_calls = ignoreList.split (QLatin1Char (','), SkipEmptyParts);
-    return std::any_of (ignored_calls.cbegin (), ignored_calls.cend (),
-                        [&sender] (QString const& call) {return call.trimmed () == sender;});
+    return DecodeOutputPlan::ignoreListContains (ignoreList, callsign);
+  }
+
+  bool suppressCustomDecodeAlert (bool playback, bool muted, bool bypass, QString const& sender)
+  {
+    return playback || muted || (!bypass && ignoredCall (sender));
   }
 
   bool waitStationOnIgnoreList (QString const& sender)
@@ -527,7 +529,7 @@ namespace
                                        bool hideToday, bool includeYesterday)
   {
     if (bypass) return {};
-    if (hideIgnored && ignoreList.contains (call + ',')) return QStringLiteral ("HideIgnored");
+    if (hideIgnored && ignoredCall (call)) return QStringLiteral ("HideIgnored");
     if (hideToday && workedRecently (call, includeYesterday)) return QStringLiteral ("HideToday");
     return {};
   }
@@ -1301,11 +1303,21 @@ MainWindow::MainWindow(QDir const& temp_directory,
       }
     else if (m_config.edit_decode_rules (this))
       {
-        updateDecodeRuleActions ();
         cancelBestSPForCQSelection ();
         check_button_color ();
       }
   });
+  connect (&m_config, &Configuration::decode_rules_changed, this, &MainWindow::updateDecodeRuleActions);
+  for (auto const& effect : decodeRuleActions ())
+    connect (effect.second, &QAction::triggered, this, [this, key = QString::fromLatin1 (effect.first), action = effect.second] (bool checked) {
+      if (!m_config.set_decode_rule_menu_switch (key, checked))
+        {
+          action->setChecked (m_config.builtin_decode_rules ().enabled (key));
+          MessageBox::warning_message (this, tr ("Could not save filter setting"),
+                                       tr ("The filter setting could not be written to this profile."));
+        }
+      check_button_color ();
+    });
   connect (ui->decodedTextBrowser->horizontalScrollBar(),SIGNAL(sliderMoved(int)),SLOT(ScrollBarPosition(int)));
 
   m_config.set_ui_language_preference (m_multi_settings->common_value ("UiLanguage").toString ());
@@ -3356,7 +3368,7 @@ void MainWindow::fastSink(qint64 frames)
     if (!msk144AdditionalFilterRule (sender, ui->cbBypass->isChecked (), ui->actionHideIgnored->isChecked (),
                                      ui->actionHideToday->isChecked (), m_config.twoDays ()).isEmpty ())
       filtered = true;
-    if ((ui->actionIgnoreIgnored->isChecked () && ignoreList.contains (sender + ','))
+    if ((ui->actionIgnoreIgnored->isChecked () && ignoredCall (sender))
         || (ui->actionIgnoreToday->isChecked () && workedRecently (sender, m_config.twoDays ()))) {
       ignored = true;
       m_muted = true;
@@ -3418,7 +3430,7 @@ void MainWindow::fastSink(qint64 frames)
         }
 
         // mute audible alerts when callsign is on the Ignored List for MSK144
-        if (m_config.alert_Enabled() && !ui->cbBypass->isChecked() && deCall!="" && ignoreList.contains(deCall + ",")) m_muted = true;
+        if (m_config.alert_Enabled() && !ui->cbBypass->isChecked() && ignoredCall (deCall)) m_muted = true;
 
         // insert blank line for MSK144
         int ntime=6;
@@ -3648,7 +3660,6 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
   auto const previous_hamlib_rx = m_config.hamlib_audio_rx ();
   auto const previous_hamlib_tx = m_config.hamlib_audio_tx ();
   if (QDialog::Accepted == m_config.exec ()) {
-    if (m_config.unified_decode_rules_available ()) updateDecodeRuleActions ();
     cancelPendingFt8Decode ("settings changed");
     updateJttySentExchange ();  // the contest exchange may have changed
     applyFootswitchSettings ();
@@ -17925,7 +17936,7 @@ void MainWindow::completeBestSP (quint64 backendRequest)
       if (!facts.worked || facts.sender == m_config.my_callsign ()) return {};
       auto const filters = decodeFilterDecision (message, false, &facts);
       if (!filters.continueProcessing || filters.filtered) return {};
-      if (ui->actionIgnoreIgnored->isChecked () && ignoreList.contains (facts.sender + ',')) return {};
+      if (ui->actionIgnoreIgnored->isChecked () && ignoredCall (facts.sender)) return {};
       if (ui->actionIgnoreB4->isChecked () && !ui->cbBypass->isChecked ()
           && facts.workedOnBand && facts.workedOnBand->call) return {};
       if (ignoreToday && DecodeOutputPlan::workedRecentlyInTxLog (txLog, facts.sender, today, yesterday, includeYesterday))
@@ -18007,7 +18018,7 @@ DecodeRules::DecodeContext MainWindow::decodeRuleContext (DecodedText const& dec
   context.ignored_ = [cache = QMap<QString, bool> {}] (QString const& call) mutable {
     auto const cached = cache.constFind (call);
     if (cached != cache.cend ()) return cached.value ();
-    bool const ignored = ignoreList.contains (call + ",");
+    bool const ignored = ignoredCall (call);
     cache.insert (call, ignored);
     return ignored;
   };
@@ -18056,7 +18067,6 @@ QList<DecodeRules::EditorSample> MainWindow::decodeRuleSamples ()
 DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
   DecodeRules::BuiltinRuleSettings const& draft, DecodeRules::EditorSample const& sample) const
 {
-  using Highlight = DecodeHighlightingModel::Highlight;
   DecodeRules::BuiltinRulePreview result;
   result.bypass = ui->cbBypass->isChecked ();
   auto const enabled = [&draft] (char const * key) {return draft.enabled (QLatin1String (key));};
@@ -18164,7 +18174,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
   if (continue_processing && (msk144 || mode == QLatin1String ("FT4")))
     {
       bool const best_sp = !msk144;
-      bool const ignored_station = enabled ("IgnoreIgnored") && ignoreList.contains (sender + ',');
+      bool const ignored_station = enabled ("IgnoreIgnored") && ignoredCall (sender);
       bool const worked_today = enabled ("IgnoreToday")
         && workedRecently (sender, include_yesterday);
       bool const worked_before = (best_sp || pounce || m_auto) && !result.bypass && enabled ("IgnoreB4")
@@ -18219,57 +18229,21 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
   if (sample.averaged) result.details << tr ("This decode is routed to the averaged messages.");
   else if (!band_activity_route) result.details << tr ("FT8 Fox uses its dedicated decode display.");
   else if (reaches_row_formatter && !visible_row) result.details << tr ("CQ-only hides the Band Activity row.");
-  if (msk144 && reaches_row_formatter && !result.bypass && !sender.isEmpty () && ignoreList.contains (sender + ','))
+  if (msk144 && reaches_row_formatter && !result.bypass && ignoredCall (sender))
     runtime_muted = true;
-  result.suppresses_custom_alert = sample.context.playback_ || runtime_muted
-    || (!sample.example && suppressEditorAlert (sender, result.bypass));
+  result.suppresses_custom_alert = suppressCustomDecodeAlert (sample.context.playback_, runtime_muted,
+                                                            result.bypass || sample.example.has_value (), sender);
 
-  bool const addressed_to_us = formatted.addressed_to_us;
   bool const field_highlighting = formatted.field_highlighting;
-  auto const contains_highlight = [&classification] (Highlight type) {
-    return std::find (classification.highlights.cbegin (), classification.highlights.cend (), type) != classification.highlights.cend ();
-  };
   if (visible_row && field_highlighting && m_config.DXCC () && (!classification.entity || classification.entity->dxcc.name.isEmpty ()))
     result.details << tr ("Entity rules need a known sender and country.");
 
-  DecodeHighlightingModel::HighlightTypes row_alerts;
-  if (visible_row && addressed_to_us && enabled ("alert_MyCall")) row_alerts.push_back (Highlight::MyCall);
-  if (reaches_row_formatter && !runtime_muted)
-    {
-      if (fields.cq && enabled ("alert_CQ")) row_alerts.push_back (Highlight::CQ);
-      if (visible_row && field_highlighting && m_config.DXCC ())
-        {
-          struct AlertType {Highlight highlight; char const * key;};
-          static AlertType const alert_types[] = {
-            {Highlight::DXCC, "alert_DXCC"}, {Highlight::DXCCBand, "alert_DXCCOB"},
-            {Highlight::Continent, "alert_Continent"}, {Highlight::ContinentBand, "alert_ContinentOB"},
-            {Highlight::CQZone, "alert_CQZ"}, {Highlight::CQZoneBand, "alert_CQZOB"},
-            {Highlight::ITUZone, "alert_ITUZ"}, {Highlight::ITUZoneBand, "alert_ITUZOB"},
-            {Highlight::Grid, "alert_Grid"}, {Highlight::GridBand, "alert_GridOB"},
-          };
-          for (auto const& type : alert_types)
-            if (enabled (type.key) && contains_highlight (type.highlight))
-              row_alerts.push_back (type.highlight);
-        }
-    }
-  auto has_alert = [&] (Highlight type) {return std::find (row_alerts.cbegin (), row_alerts.cend (), type) != row_alerts.cend ();};
-  auto const continent_alert = has_alert (Highlight::Continent) || has_alert (Highlight::ContinentBand);
-  QStringList coalesced;
-  for (auto type : {Highlight::MyCall, Highlight::DXCC, Highlight::DXCCBand, Highlight::Continent, Highlight::ContinentBand,
-                    Highlight::CQZone, Highlight::CQZoneBand, Highlight::ITUZone, Highlight::ITUZoneBand,
-                    Highlight::Grid, Highlight::GridBand, Highlight::CQ})
-    {
-      if (!has_alert (type)) continue;
-      bool const coalesces = (type == Highlight::DXCCBand && has_alert (Highlight::DXCC))
-        || (type == Highlight::ContinentBand && has_alert (Highlight::Continent))
-        || (type == Highlight::CQZoneBand && (continent_alert || has_alert (Highlight::CQZone)))
-        || (type == Highlight::ITUZoneBand && (continent_alert || has_alert (Highlight::ITUZone)))
-        || (type == Highlight::GridBand && (continent_alert || has_alert (Highlight::ITUZone)
-                                            || has_alert (Highlight::ITUZoneBand) || has_alert (Highlight::Grid)));
-      auto const name = DecodeHighlightingModel::highlight_name (type);
-      (coalesces ? coalesced : result.queued_alerts) << name;
-    }
-  if (!coalesced.isEmpty ()) result.details << tr ("Combined with higher-priority queued alerts: %1.").arg (coalesced.join (QStringLiteral (", ")));
+  DisplayText::DecodeAlertPreview row_alerts;
+  if (reaches_row_formatter)
+    row_alerts = DisplayText::previewDecodeAlerts (draft, message, classification, formatted, m_config.DXCC (), runtime_muted);
+  result.queued_alerts = row_alerts.queued;
+  if (!row_alerts.coalesced.isEmpty ())
+    result.details << tr ("Combined with higher-priority queued alerts: %1.").arg (row_alerts.coalesced.join (QStringLiteral (", ")));
 
   auto add_span = [&] (int start, int length, Theme::Text role, QString const& source) {
     result.spans << DecodeRules::BuiltinRulePreview::Span {start, length, Theme::TextStyle {{}, role}, source};
@@ -18323,7 +18297,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
       context.worked_today_ = [include_yesterday, &sample] (QString const& call) {
         return !sample.example && workedRecently (call, include_yesterday);
       };
-      context.ignored_ = [&sample] (QString const& call) {return !sample.example && ignoreList.contains (call + ',');};
+      context.ignored_ = [&sample] (QString const& call) {return !sample.example && ignoredCall (call);};
       HighlightPolicies::WorkedStatusHighlighter highlighter;
       for (auto const& match : highlighter.evaluate (status, context))
         {
@@ -18364,7 +18338,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
         else if (sound == DecodeAlertSound::Wanted) result.immediate_alert = tr ("Wanted");
       }
   }
-  auto alert_names = result.queued_alerts + coalesced;
+  auto alert_names = result.queued_alerts + row_alerts.coalesced;
   if (!result.immediate_alert.isEmpty ()) alert_names << result.immediate_alert;
   if (!alert_names.isEmpty ())
     {
@@ -18395,8 +18369,8 @@ MainWindow::DecodeAlertSound MainWindow::decodeRuleAlert (DecodeRules::EditorRul
                                                          DecodedText const& message,
                                                          DecodeOperatingContext const& reception) const
 {
-  if (effects.alert.isEmpty () || reception.diskData || m_muted || !m_config.alert_Enabled ()) return DecodeAlertSound::None;
-  if (suppressEditorAlert (message.fields ().sender, ui->cbBypass->isChecked ())) return DecodeAlertSound::None;
+  if (effects.alert.isEmpty () || !m_config.alert_Enabled ()) return DecodeAlertSound::None;
+  if (suppressCustomDecodeAlert (reception.diskData, m_muted, ui->cbBypass->isChecked (), message.fields ().sender)) return DecodeAlertSound::None;
   return effects.alert == QStringLiteral ("DXcall") ? DecodeAlertSound::DXcall : DecodeAlertSound::Wanted;
 }
 

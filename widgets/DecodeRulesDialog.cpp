@@ -1547,8 +1547,7 @@ QList<PolicyRule> DecodeRulesEditorWidget::effective_rules () const
   return result;
 }
 
-void DecodeRulesEditorWidget::reset (QList<PolicyRule> rules, QList<EditorSample> samples,
-                                     BuiltinRuleSettings builtins,
+void DecodeRulesEditorWidget::reset (QList<PolicyRule> rules, BuiltinRuleSettings builtins,
                                      std::function<BuiltinRulePreview (BuiltinRuleSettings const&, EditorSample const&)> builtin_preview,
                                      bool audio_enabled, QFont decode_font)
 {
@@ -1563,17 +1562,15 @@ void DecodeRulesEditorWidget::reset (QList<PolicyRule> rules, QList<EditorSample
   audio_enabled_ = audio_enabled;
   decode_font_ = decode_font == QFont {} ? QFontDatabase::systemFont (QFontDatabase::FixedFont) : decode_font;
   update_color_presets_button ();
-  auto const previous_label = sample_->currentText ();
-  samples_ = std::move (samples);
-  append_default_examples (samples_);
-  {
-    QSignalBlocker const blocker {sample_};
-    sample_->clear ();
-    for (auto const& sample : samples_) sample_->addItem (sample.label);
-    auto const restored = previous_label.isEmpty () ? -1 : sample_->findText (previous_label);
-    sample_->setCurrentIndex (restored >= 0 ? restored : 0);
-  }
   rebuild_list (previous_id);
+}
+
+void DecodeRulesEditorWidget::release_samples ()
+{
+  // Recent samples retain immutable logbook snapshots until the editing session ends.
+  QSignalBlocker const blocker {sample_};
+  sample_->clear ();
+  samples_.clear ();
 }
 
 void DecodeRulesEditorWidget::set_samples (QList<EditorSample> samples)
@@ -2799,6 +2796,12 @@ void DecodeRulesEditorWidget::build_actions ()
   auto const note = has_highlight ? theme_color_note (false) : QString {};
   custom_color_note_->setText (note);
   custom_color_note_->setVisible (!note.isEmpty ());
+  bool const has_hide = std::any_of (actions.cbegin (), actions.cend (), [] (PolicyAction const& action) {
+    return action.kind_ == Action::SuppressVisibility;
+  });
+  visibility_scope_->setText (has_hide
+    ? tr ("Hide applies to Band Activity during normal operation. BP bypasses it. Built-in and custom alerts can still play.")
+    : tr ("Visibility actions apply to Band Activity during normal operation. BP bypasses them."));
   visibility_scope_->setVisible (std::any_of (actions.cbegin (), actions.cend (), [] (PolicyAction const& action) {
     return is_visibility (action.kind_);
   }));

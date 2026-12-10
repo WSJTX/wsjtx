@@ -31,6 +31,7 @@
 #include "Configuration.hpp"
 #include "DecodeContextBuilder.hpp"
 #include "DecodeOperatingContext.hpp"
+#include "DecodeRuleSettings.hpp"
 #include "MetaDataRegistry.hpp"
 #include "JttyReceiveLine.hpp"
 #include "Decoder/decodedtext.h"
@@ -463,9 +464,7 @@ private slots:
   void hiddenDecodeStillSchedulesItsLegacyCqAlert ()
   {
     extern bool play_CQ;
-    extern bool muted;
     QScopedValueRollback<bool> const restore_pending {play_CQ, false};
-    QScopedValueRollback<bool> const restore_mute {muted};
 
     createConfiguration (false, false, false, true);
     LogBook logbook {configuration_.get ()};
@@ -478,6 +477,73 @@ private slots:
                                           false, 0., false, -99, {}, false, nullptr, false));
     QCOMPARE (display.toPlainText (), before);
     QVERIFY (play_CQ);
+  }
+
+  void cqColorOnSignoffDoesNotQueueCqAudio ()
+  {
+    using Highlight = DecodeHighlightingModel::Highlight;
+    extern bool play_CQ;
+    QScopedValueRollback<bool> const restore_pending {play_CQ, false};
+
+    createConfiguration (false, false, false, true);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    DisplayText::FormatDecodeRowOptions options;
+    options.mode = QStringLiteral ("FT8");
+    options.my_call = QStringLiteral ("W9XYZ");
+    options.display_dxcc_entity = true;
+    options.cq_only = true;
+    auto const& settings = configuration_->builtin_decode_rules ();
+    auto const cq_name = DecodeHighlightingModel::highlight_name (Highlight::CQ);
+    for (auto const& payload : {QStringLiteral ("W1AW K1ABC 73"), QStringLiteral ("W1AW K1ABC RR73"),
+                                QStringLiteral ("CQ K1ABC FN42")})
+      {
+        DecodedText const message {QStringLiteral ("073000 -10  0.3 1500 ~  ") + payload};
+        auto const classification = classifyDecode (message, options.mode, QStringLiteral ("20m"), logbook);
+        auto const formatted = DisplayText::formatDecodedRow (configuration_.get (), message, classification, logbook, options);
+        auto const expect_alert = payload.startsWith (QLatin1String ("CQ "));
+        QVERIFY (formatted.cq_row);
+        auto const preview = DisplayText::previewDecodeAlerts (settings, message, classification, formatted, true, false);
+        QCOMPARE (preview.queued.contains (cq_name), expect_alert);
+        QVERIFY (display.displayDecodedText (message, options.my_call, options.mode, true, logbook,
+                                             QStringLiteral ("20m"), false, true));
+        QCOMPARE (play_CQ, expect_alert);
+      }
+  }
+
+  void previewCoalescesQueuedAlertsAndKeepsMutedMyCall ()
+  {
+    using Highlight = DecodeHighlightingModel::Highlight;
+    DecodeRules::BuiltinRuleSettings settings;
+    for (auto const key : {"alert_MyCall", "alert_DXCC", "alert_DXCCOB", "alert_Continent",
+                           "alert_CQZOB", "alert_ITUZOB", "alert_Grid", "alert_GridOB"})
+      settings.options.insert (QLatin1String (key), true);
+    DecodedText const message {QStringLiteral ("073000 -10  0.3 1500 ~  W9XYZ K1ABC FN42")};
+    DecodeClassification classification;
+    classification.worked.emplace ();
+    classification.workedOnBand.emplace ();
+    classification.entity.emplace ();
+    classification.addHighlights (false);
+    DisplayText::FormattedDecodeRow formatted;
+    formatted.field_highlighting = true;
+    formatted.addressed_to_us = true;
+
+    auto const names = [] (std::initializer_list<Highlight> types) {
+      QStringList result;
+      for (auto const type : types) result << DecodeHighlightingModel::highlight_name (type);
+      return result;
+    };
+    auto const audible = DisplayText::previewDecodeAlerts (settings, message, classification, formatted, true, false);
+    QCOMPARE (audible.queued, names ({Highlight::MyCall, Highlight::DXCC, Highlight::Continent, Highlight::Grid}));
+    QCOMPARE (audible.coalesced, names ({Highlight::DXCCBand, Highlight::CQZoneBand, Highlight::ITUZoneBand, Highlight::GridBand}));
+    auto const muted = DisplayText::previewDecodeAlerts (settings, message, classification, formatted, true, true);
+    QCOMPARE (muted.queued, names ({Highlight::MyCall}));
+    QVERIFY (muted.coalesced.isEmpty ());
+    formatted.visible_under_cq_only = false;
+    auto const cq_only = DisplayText::previewDecodeAlerts (settings, message, classification, formatted, true, false);
+    QVERIFY (cq_only.queued.isEmpty ());
+    QVERIFY (cq_only.coalesced.isEmpty ());
   }
 
   void decodeSpanHighlightSurvivesBlockTrimming_data ()

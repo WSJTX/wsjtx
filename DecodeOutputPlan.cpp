@@ -331,6 +331,19 @@ namespace DecodeOutputPlan
     return decision;
   }
 
+  bool ignoreListContains (QStringView entries, QStringView callsign)
+  {
+    if (callsign.isEmpty ()) return false;
+    while (!entries.isEmpty ())
+      {
+        auto const comma = entries.indexOf (QLatin1Char (','));
+        if (comma < 0) return entries.trimmed () == callsign;
+        if (entries.left (comma).trimmed () == callsign) return true;
+        entries = entries.mid (comma + 1);
+      }
+    return false;
+  }
+
   VisibilityFilterDecision decideVisibilityFilter(DecodedText const& message,
                                                   VisibilityFilterContext const& context)
   {
@@ -382,10 +395,7 @@ namespace DecodeOutputPlan
     bool const resolvedSender = isResolvedCall(deCall, message.fields().senderState);
     if (context.hideIgnored && resolvedSender)
       decodeContext.ignored_ = [&context] (QString const& call) {
-        for (auto const& entry : QStringView {context.ignoreList}.split(',', SkipEmptyParts)) {
-          if (entry.trimmed() == call) return true;
-        }
-        return false;
+        return ignoreListContains (context.ignoreList, call);
       };
     if (context.hideWorkedToday && resolvedSender)
       decodeContext.worked_today_ = [&context] (QString const& call) {

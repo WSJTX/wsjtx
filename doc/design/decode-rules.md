@@ -7,11 +7,15 @@ settings writes.
 The editor uses one profile document containing built-in and custom rules.
 From Settings, editor changes are staged until Settings is accepted. The
 Filters menu opens the same editor with a direct Apply Rules button.
+Quick toggles in the Filters menu save directly to the active profile.
 A valid document is authoritative. The first load imports the previous
 Configuration and Common keys, retains the older custom rules in their
 saved order, and leaves all source keys available for recovery. An
 unreadable document leaves the source settings and Filters menu available
 for operation. Recovery-mode switches are saved to the legacy Common keys.
+An explicit rebuild saves a copy of the unreadable document in the profile
+before recreating it from the legacy settings. A document in a newer format
+requires a version that supports it.
 
 Built-in definitions cover event-specific policies such as transmitted
 rows and QSY, the two independent color channels, legacy alert dispatch,

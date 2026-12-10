@@ -7,12 +7,13 @@
 #include <QByteArray>
 #include <QVariant>
 #include <memory>
+#include <optional>
 
 class QSettings;
 
 namespace DecodeRules
 {
-  enum class RuleSettingsStatus { Valid, Invalid, UnsupportedVersion };
+  enum class RuleSettingsStatus { Valid, Invalid, UnsupportedVersion, MigrationPending };
 
   struct RuleSettings final
   {
@@ -73,6 +74,7 @@ namespace DecodeRules
   };
 
   DecodeRuleProfile load_decode_rule_profile (QSettings& root);
+  std::optional<DecodeRuleProfile> recover_decode_rule_profile (QSettings& root);
   bool save_decode_rule_profile (QSettings& root, QList<PolicyRule> const&, BuiltinRuleSettings const&);
 }
 

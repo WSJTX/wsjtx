@@ -20,6 +20,7 @@
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QKeyEvent>
@@ -540,14 +541,49 @@ bool BestSPApplicationTestController::decodeRuleRecovery ()
                 && asia->isVisible () && !asia->isChecked (), "Expected the saved legacy Filters menu in recovery mode.")) return false;
   europe->trigger ();
   asia->trigger ();
-  window_->writeSettings ();
   QSettings saved {window_->m_settings->fileName (), QSettings::IniFormat};
-  saved.sync ();
   auto const reopened = DecodeRules::load_decode_rule_profile (saved);
-  return require (saved.status () == QSettings::NoError && saved.value (unified_rules_key) == damaged_rules
-                  && reopened.status == DecodeRules::RuleSettingsStatus::Invalid
-                  && !reopened.builtins.enabled ("HideEU") && reopened.builtins.enabled ("HideAS"),
-                  "Reopening did not preserve both the edited legacy filters and the unreadable document.");
+  if (!require (saved.status () == QSettings::NoError && saved.value (unified_rules_key) == damaged_rules
+                && reopened.status == DecodeRules::RuleSettingsStatus::Invalid
+                && !reopened.builtins.enabled ("HideEU") && reopened.builtins.enabled ("HideAS"),
+                "The quick toggles must preserve the unreadable document and save the legacy values.")) return false;
+
+  bool rebuilt {false};
+  QTimer::singleShot (0, this, [&] {
+    auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+    auto close = qScopeGuard ([dialog] {if (dialog) dialog->reject ();});
+    auto * button = dialog ? dialog->findChild<QPushButton *> ("decode_rules_recover_button") : nullptr;
+    if (!require (button && button->isVisible (), "The Decode Rules page must offer a rebuild.")) return;
+    auto answer = [this] (QMessageBox::StandardButton choice) {
+      QTimer::singleShot (0, this, [choice] {
+        if (auto * prompt = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
+          if (auto * button = prompt->button (choice)) button->click ();
+      });
+    };
+    answer (QMessageBox::No);
+    button->click ();
+    if (!require (!window_->m_config.unified_decode_rules_available () && button->isVisible (),
+                  "Declining recovery must keep the rebuild available.")) return;
+    answer (QMessageBox::Yes);
+    button->click ();
+    auto * editor = dialog->findChild<QWidget *> ("decode_rules_editor_host");
+    rebuilt = require (editor && editor->isVisible () && !button->isVisible (),
+                       "Rebuilding must reopen the editor in the same dialog.");
+  });
+  auto * shortcut = window_->ui->menuFilters->findChild<QAction *> ("actionEditDecodeRules");
+  if (!require (shortcut, "Could not find the Decode Rules shortcut.")) return false;
+  shortcut->trigger ();
+
+  saved.sync ();
+  auto const recovered = DecodeRules::load_decode_rule_profile (saved);
+  saved.beginGroup ("Configuration/DecodeRulesRecoveryBackups");
+  auto const backups = saved.childKeys ();
+  return rebuilt && require (window_->m_config.unified_decode_rules_available ()
+                             && recovered.status == DecodeRules::RuleSettingsStatus::Valid
+                             && !europe->isChecked () && asia->isChecked ()
+                             && !recovered.builtins.enabled ("HideEU") && recovered.builtins.enabled ("HideAS")
+                             && backups.size () == 1 && saved.value (backups.first ()) == damaged_rules,
+                             "Recovery must retain the legacy filter edits and back up the unreadable document.");
 }
 
 bool BestSPApplicationTestController::previewRuleExamples ()
@@ -556,6 +592,14 @@ bool BestSPApplicationTestController::previewRuleExamples ()
   auto * shortcut = window_->ui->menuFilters->findChild<QAction *> ("actionEditDecodeRules");
   if (!require (shortcut, "Could not find the Decode Rules shortcut.")) return false;
   window_->ui->cbBypass->setChecked (false);
+  auto * hide_worked = window_->ui->actionHideB4;
+  if (!require (hide_worked->isVisible () && !hide_worked->isChecked (),
+                "Hide Worked Before must remain available in the Filters menu.")) return false;
+  hide_worked->trigger ();
+  QSettings saved {window_->m_settings->fileName (), QSettings::IniFormat};
+  if (!require (DecodeRules::load_decode_rule_profile (saved).builtins.enabled ("HideB4")
+                && !saved.value ("Common/HideB4", false).toBool (),
+                "The quick toggle must update the unified profile and leave the legacy setting alone.")) return false;
   bool verified {false};
   QTimer::singleShot (0, this, [&] {
     auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
@@ -580,12 +624,12 @@ bool BestSPApplicationTestController::previewRuleExamples ()
     };
     if (!require (select_rule ("Worked Before on Band"), "Could not select Worked Before on Band.")) return;
     auto * hide = dialog->findChild<QCheckBox *> ("decode_rule_builtin_HideB4");
-    if (!require (hide && !hide->isChecked (), "Expected Hide Worked Before to start off.")) return;
-    hide->setChecked (true);
+    if (!require (hide && hide->isChecked (), "The editor must reflect the quick toggle.")) return;
     if (!require (select_sample ("CQ DL1ABC JO31") && preview->toPlainText ().contains ("Hidden in Band Activity"),
                   "The worked synthetic example did not match Hide Worked Before.")
         || !require (select_sample ("CQ K1ABC FN42") && preview->toPlainText ().contains ("history is unavailable"),
                      "The unknown example should explain why worked-before cannot be determined.")) return;
+    hide->setChecked (false);
     view->setCurrentIndex (view->findText ("Highlights"));
     if (!require (select_rule (DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::CQ)),
                   "Could not select CQ highlighting.")) return;
@@ -601,8 +645,11 @@ bool BestSPApplicationTestController::previewRuleExamples ()
                         "The preview must paint the CQ color and show the queued alert in its outcome.");
   });
   shortcut->trigger ();
-  return verified && require (!window_->m_config.builtin_decode_rules ().enabled ("HideB4"),
-                              "Canceling the editor applied the draft hide action.");
+  if (!verified || !require (hide_worked->isChecked () && window_->m_config.builtin_decode_rules ().enabled ("HideB4"),
+                              "Canceling the editor must keep the quick toggle.")) return false;
+  hide_worked->trigger ();
+  return require (!window_->m_config.builtin_decode_rules ().enabled ("HideB4"),
+                  "Turning off the quick toggle must update the active rules.");
 }
 
 bool BestSPApplicationTestController::hiddenDecodeAlert ()

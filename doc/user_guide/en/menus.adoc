@@ -304,9 +304,11 @@ image::bandbutton1.png[align="center",alt="bandbutton1"]
 [[FILTERS_MENU]]
 === Filters Menu
 
-Use *Filters | Decode Rules…* to open
-<<DECODE_RULES,*Settings | Decode Rules*>>. Use *BP* on the main window
-to bypass display filters temporarily. For example, bypass a continent
+Change worked-before, ignore, territory, continent, and related highlight
+toggles directly from the *Filters* menu. Changes take effect immediately and
+are saved to the active profile. Use *Filters | Decode Rules…* for the full
+<<DECODE_RULES,Decode Rules editor>>. Use *BP* on the main window to bypass
+display filters temporarily. For example, bypass a continent
 filter to see activity from your own continent again.
 
 [[MODE_MENU]]

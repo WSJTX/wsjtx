@@ -207,6 +207,7 @@ namespace DecodeOutputPlan
   PreparedLine prepareLine(QByteArray const& rawLine, PreparationContext const& context);
   ExperimentalFilterDecision decideExperimentalFilter(DecodedText const& message,
                                                       ExperimentalFilterContext const& context);
+  bool ignoreListContains (QStringView entries, QStringView callsign);
   KeywordFilterDecision decideKeywordFilter(DecodedText const& message,
                                             KeywordFilterContext const& context);
   VisibilityFilterDecision decideVisibilityFilter(DecodedText const& message,
