@@ -131,6 +131,10 @@ private:
   bool online_ = false;
   bool recoveryRequired_ = false;
   bool resynchronizing_ = false;
+  // The last nominal Rx request (the restore at startup, say) was accepted
+  // before the radio was ever reached, so the radio has not been told.
+  bool rxUndelivered_ = false;
+  bool radioSeen_ = false;
 };
 
 #endif

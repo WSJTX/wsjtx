@@ -1386,6 +1386,13 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;frequency-control;integration"
     PROCESSORS 1
     TIMEOUT 30)
+  add_test (NAME test_wsjtx_operating_band_transverter_startup
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-XVTR)
+  set_tests_properties (test_wsjtx_operating_band_transverter_startup PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_transverter_startup;WSJT_OPERATING_BAND_START_TRANSVERTER=1"
+    LABELS "gui;frequency-control;integration"
+    PROCESSORS 1
+    TIMEOUT 30)
   foreach (mode IN ITEMS FT8 FST4W)
     string (TOLOWER "${mode}" mode_suffix)
     set (test_name "test_wsjtx_operating_band_rx_offsets_${mode_suffix}")

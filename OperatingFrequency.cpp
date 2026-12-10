@@ -71,6 +71,9 @@ bool OperatingFrequency::requestNominal (Frequency value, Dispatch const& send, 
 {
   if (!value || (dispatchToRig && !dispatch (Path::Rx, value, send))) return false;
   rx_ = tx_ = value;
+  // Before the radio has ever been reached it cannot have been told: remember
+  // that, so the frequency can be sent when the radio first appears.
+  rxUndelivered_ = !dispatchToRig && !radioSeen_;
   return true;
 }
 
@@ -128,14 +131,32 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
       rxState_.observed = current.rx;
       if (monitoring && !(startup && context.restore && !context.echo)) remembered_ = rx_;
     }
+  if (rxUndelivered_ && current.online && dispatchToRig && monitoring && rx_
+      && !context.echo && !recoveryRequired_)
+    {
+      // The dial was set (typically restored at startup) while the radio could
+      // not be reached. The radio is still where it was left, for a transverter
+      // on its IF; unless the dial is sent now, the next observation of the
+      // radio would be adopted as the dial and later retunes would start from it.
+      if (requestNominal (rx_, send, true)) result.restorationAccepted = true;
+    }
+  else if (rxUndelivered_ && startup && !monitoring && current.rx && !recoveryRequired_)
+    {
+      // Not monitoring at startup: the dial follows the radio, as ever.
+      rx_ = tx_ = current.rx;
+      rxState_.observed = current.rx;
+      rxUndelivered_ = false;
+    }
   if (startup)
     {
       result.monitor = monitoring;
       if (monitoring && !context.restore && !context.echo && !recoveryRequired_
           && !resynchronizing_ && !rxState_.pending) remembered_ = rx_;
       if (monitoring && !context.monitoring && context.restore && !context.echo)
-        result.restorationAccepted = enableMonitor (context, send, dispatchToRig).restorationAccepted;
+        result.restorationAccepted = enableMonitor (context, send, dispatchToRig).restorationAccepted
+          || result.restorationAccepted;
     }
+  if (current.online) radioSeen_ = true;
   result.after = snapshot ();
   return result;
 }
@@ -265,6 +286,10 @@ OperatingFrequency::Transition OperatingFrequency::observe (
     }
   if (evidence.path == Path::Rx && pathState.observed
       && *pathState.observed == evidence.value) return change;
+  // The dial was set while the radio could not be reached, so the radio has not
+  // been told and what it reports (a transverter's IF, say) is not the dial.
+  // reconcile() sends the dial, or adopts the radio's frequency if not monitoring.
+  if (evidence.path == Path::Rx && rxUndelivered_ && !radioSeen_) return change;
   auto const correction = pathState.established ? pathState.established->correction : 0;
   if (correction == std::numeric_limits<Delta>::min ()) return change;
   auto const dial = shiftedDial (evidence.value, -correction);

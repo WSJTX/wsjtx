@@ -906,6 +906,48 @@ private slots:
     QCOMPARE (frequency.tx (), intermediate + 500);
   }
 
+  // A transverter user restarts: the saved dial is re-applied before the radio
+  // can be reached (no command), then the radio reports its IF. The IF must not
+  // become the dial; the saved dial is sent to the radio instead.
+  void savedDialSurvivesTheRadiosFirstReport ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    QVERIFY (rig.commands.isEmpty ());
+    connectOwner (frequency);
+    // The radio's first reading arrives as evidence before the owner is told
+    // the radio is online.
+    frequency.observe (rig.evidence (Path::Rx), automatic);
+    QCOMPARE (frequency.rx (), rf);
+    auto const result = frequency.reconcile (offline, rig.report (), monitoring (), std::ref (rig));
+    QVERIFY (result.restorationAccepted);
+    QCOMPARE (frequency.rx (), rf);
+    QCOMPARE (rig.commands.size (), 1);
+    QCOMPARE (rig.commands.at (0).target, rf);
+    QVERIFY (frequency.snapshot ().pendingRx);
+  }
+
+  // Not monitoring: the dial still follows the radio, as before.
+  void unmonitoredStartupFollowsTheRadio ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.monitorAtStartup = false;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QCOMPARE (frequency.rx (), intermediate);
+    QVERIFY (rig.commands.isEmpty ());
+    rig.appliedRx += 1000;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), intermediate + 1000);
+  }
+
   void connectedLocalIntentSurvivesUnchangedPolling ()
   {
     Owner frequency {rf};

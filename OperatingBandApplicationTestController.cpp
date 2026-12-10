@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QDateTime>
 #include <QDir>
 #include <QEvent>
 #include <QEventLoop>
@@ -37,6 +38,7 @@
 #include "Modulator/Modulator.hpp"
 #include "models/Bands.hpp"
 #include "models/FrequencyList.hpp"
+#include "models/StationList.hpp"
 #include "ui_mainwindow.h"
 #include "widgets/Theme.hpp"
 #include "widgets/echograph.h"
@@ -59,6 +61,9 @@ namespace
   using Frequencies = FrequencyList_v2_101;
 
   constexpr int qso_offset {1200};
+  // A 10 GHz transverter: a 145.54 MHz IF radio below a 10 489.54 MHz dial.
+  constexpr Radio::Frequency transverter_dial {10489540000ull};
+  constexpr Radio::FrequencyDelta transverter_offset {-10344000000ll};
   constexpr int fst4w_center {1850};
   constexpr int edited_fst4w_center {1800};
   constexpr Frequency unavailable_mode_saved_dial {14076000};
@@ -177,6 +182,28 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
                           QVariant::fromValue (Frequencies::FrequencyItems {
                             item (unavailable_mode_ft8_working_frequency, Modes::FT8)}));
     }
+  if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_TRANSVERTER"))
+    {
+      // Saved from an earlier session: FT8 at 10 489.54 MHz behind a 3cm
+      // transverter. The 2m FT8 entry from the default list is still there.
+      settings->setValue ("Common/Mode", "FT8");
+      settings->setValue ("Common/DialFreq", QVariant::fromValue<Frequency> (transverter_dial));
+      auto frequencies = Frequencies::default_items ();
+      frequencies.append (item (transverter_dial, Modes::FT8));
+      settings->setValue ("Configuration/FrequenciesForRegionModes_v2", QVariant::fromValue (frequencies));
+      settings->setValue ("Configuration/stations", QVariant::fromValue (
+        StationList::Stations {{QStringLiteral ("3cm"), transverter_offset, {}}}));
+      settings->setValue ("Configuration/MonitorOFF", false);
+      settings->setValue ("Configuration/MonitorLastUsed", true);
+      // Optional: a network rigctld (host:port) in place of the instant dummy
+      // radio, so a test can give the radio a realistic response time.
+      auto const rigctl = qEnvironmentVariable ("WSJT_OPERATING_BAND_RIGCTL");
+      if (!rigctl.isEmpty ())
+        {
+          settings->setValue ("Configuration/Rig", "Hamlib NET rigctl");
+          settings->setValue ("Configuration/CATNetworkPort", rigctl);
+        }
+    }
   settings->setValue ("Configuration/WaitFeaturesEnabled", true);
   settings->setValue ("Configuration/VHFUHF", true);
   settings->setValue ("Configuration/pwrBandTxMemory", true);
@@ -192,8 +219,11 @@ OperatingBandApplicationTestController::OperatingBandApplicationTestController (
   : QObject {parent}, window_ {window}, backend_ {backend}
   , echo_startup_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_ECHO")}
   , unavailable_mode_startup_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_UNAVAILABLE_MODE")}
+  , transverter_startup_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_TRANSVERTER")}
   , rx_offset_mode_ {qEnvironmentVariable ("WSJT_OPERATING_BAND_RX_OFFSET_MODE")}
 {
+  sampler_.setInterval (5);
+  connect (&sampler_, &QTimer::timeout, this, [this] {pollTransverterStartup ();});
   retry_.setSingleShot (true);
   retry_.setInterval (20);
   connect (&retry_, &QTimer::timeout, this, [this] {prepare ();});
@@ -223,6 +253,11 @@ OperatingBandApplicationTestController::OperatingBandApplicationTestController (
 void OperatingBandApplicationTestController::begin ()
 {
   window_->m_guiTimer.stop ();
+  if (transverter_startup_)
+    {
+      startTransverterStartup ();
+      return;
+    }
   if (echo_startup_
       && !require (window_->m_mode == "Echo" && !window_->m_monitoring,
                    "Saved Echo startup returned with the wrong mode or Monitor enabled.")) return;
@@ -237,6 +272,67 @@ void OperatingBandApplicationTestController::begin ()
     }
   timeout_.start ();
   prepare ();
+}
+
+// A transverter user closes WSJT-X on 10 489.54 MHz with the radio on its
+// 145.54 MHz IF. At the next start the radio first reports the IF; the saved
+// dial must still win. The sampler records every state change so a failure
+// shows the order of events.
+void OperatingBandApplicationTestController::startTransverterStartup ()
+{
+  scenario_ = "saved transverter dial at startup";
+  sample_start_ms_ = QDateTime::currentMSecsSinceEpoch ();
+  last_change_ms_ = sample_start_ms_;
+  sampler_.start ();
+}
+
+void OperatingBandApplicationTestController::sampleTransverterStartup ()
+{
+  auto const state = window_->m_operatingFrequency.snapshot ();
+  auto const sample = QStringLiteral ("rx=%1 rig=%2 online=%3 pending=%4/%5 recovery=%6 retunePending=%7 modeActive=%8 monitor=%9 dial=%10")
+    .arg (static_cast<qulonglong> (state.rx))
+    .arg (static_cast<qulonglong> (window_->m_rigState.frequency ()))
+    .arg (static_cast<int> (window_->m_rigState.online ()))
+    .arg (static_cast<int> (state.pendingRx)).arg (static_cast<int> (state.pendingTx))
+    .arg (static_cast<int> (state.recoveryRequired))
+    .arg (static_cast<int> (window_->m_pendingModeRetune.pending ()))
+    .arg (static_cast<int> (window_->m_modeEntries.active ()))
+    .arg (static_cast<int> (window_->m_monitoring))
+    .arg (static_cast<qulonglong> (window_->displayedDialFrequency ()));
+  if (sample == last_sample_) return;
+  last_sample_ = sample;
+  auto const now = QDateTime::currentMSecsSinceEpoch ();
+  last_change_ms_ = now;
+  sample_log_ += QStringLiteral ("  +%1 ms  %2\n").arg (now - sample_start_ms_, 5).arg (sample);
+}
+
+// Finish once the radio is online and nothing has changed for a while; a slow
+// radio can take many seconds to answer, so there is no fixed settling time.
+void OperatingBandApplicationTestController::pollTransverterStartup ()
+{
+  if (finished_ || !transverter_startup_) return;
+  sampleTransverterStartup ();
+  auto const now = QDateTime::currentMSecsSinceEpoch ();
+  auto const state = window_->m_operatingFrequency.snapshot ();
+  bool const settled = window_->m_rigState.online () && !state.pendingRx && !state.pendingTx
+    && now - last_change_ms_ > 2000;
+  if (settled || now - sample_start_ms_ > 40000) finishTransverterStartup ();
+}
+
+void OperatingBandApplicationTestController::finishTransverterStartup ()
+{
+  sampler_.stop ();
+  auto const state = window_->m_operatingFrequency.snapshot ();
+  auto const settled_ms = QDateTime::currentMSecsSinceEpoch () - last_change_ms_;
+  std::cerr << "Transverter startup, state changes:\n" << sample_log_.toStdString ();
+  auto const kept = state.rx == transverter_dial
+    && window_->m_rigState.frequency () == transverter_dial // decoded: the radio is on the IF
+    && window_->displayedDialFrequency () == transverter_dial
+    && window_->m_rigState.online () && !state.pendingRx && !state.recoveryRequired
+    && settled_ms > 2000;
+  finish (kept, kept
+          ? "The saved transverter dial survived startup."
+          : "The saved transverter dial did not survive startup: the radio's IF replaced it.");
 }
 
 void OperatingBandApplicationTestController::prepare ()
