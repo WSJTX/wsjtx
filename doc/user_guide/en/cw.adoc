@@ -25,16 +25,14 @@ CW keyer. The tone starts each transmission at 1500 Hz, near the
 middle of a typical SSB passband, which leaves room for Doppler
 slewing in either direction.
 
-Most rigs let their two VFOs hold different modes. For CW EME with
-WSJT-X the natural arrangement is:
+Set the radio to *Split* with both VFOs in USB or USB Data mode, just
+as you would for FT8. To work a station, tune him in so that his tone
+is heard at 1500 Hz, and leave your Tx audio frequency at 1500 Hz.
+You are then transmitting on his frequency, zero beat, as he expects.
 
-- *Rx VFO* in CW mode, on the frequency you wish to receive. The pitch
-you hear is the rig's own CW pitch setting, often 600 Hz, and is not
-controlled by _WSJT-X_.
-
-- *Tx VFO* in USB or USB Data mode, 1500 Hz *below* the desired
-transmitted frequency so the transmitted signal emerges on the
-intended RF frequency.
+This works because the same 1500 Hz appears on both sides. His signal
+is 1500 Hz above the dial frequency, and so is yours, so the two
+offsets cancel and no correction is needed.
 
 .Transmitting
 
@@ -108,3 +106,8 @@ empty, and the waterfall is there for you to tune by.
 - It does not yet slew the transmitted tone for Doppler. The tone
 stays at 1500 Hz for the whole transmission. Constant-frequency-on-Moon
 operation is planned but not yet implemented.
+
+- It does not yet support putting the Rx VFO in the radio's own CW
+mode, which would give you its CW filters and pitch on receive. That
+arrangement needs a Tx dial offset _WSJT-X_ does not yet apply, and is
+planned.
