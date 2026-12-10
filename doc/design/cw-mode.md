@@ -145,6 +145,38 @@ while the existing mode continues to the split call.
 The asymmetry only makes sense in split, so the receive mode should be ignored
 when split is off, and the GUI should say why rather than silently doing nothing.
 
+Much of the plumbing is already there and dormant. `TransceiverState` carries
+`tx_mode_` separately from `mode_`, with `tx_mode ()` falling back to `mode ()`
+when `UNK` (`Transceiver/Transceiver.hpp:153`); `send_transceiver (mode,
+tx_mode, ...)` passes both; and `do_mode` already sets the split Tx VFO through
+`rig_set_split_mode`. The reason nothing uses it is that the one caller supplying
+a Tx mode passes `configured_mode ()` — the same value (`Configuration.cpp:8810`).
+CW would be the first caller to ask for two different modes.
+
+### Testing it without a rig
+
+Hamlib's dummy backends implement `set_split_mode`/`get_split_mode` and remember
+per-VFO modes, which is exactly what this change needs to exercise. Two notes:
+
+- **"Rig = None" is already the hamlib Dummy**, registered under
+  `basic_transceiver_name_` (`HamlibTransceiver.cpp:186`). It is no use here,
+  because `is_dummy_` then suppresses split handling, VFO resolution and more —
+  "None" means no CAT radio, not a simulated one.
+- **`Dummy No VFO` is deliberately hidden** from the rig list
+  (`HamlibTransceiver.cpp:178`), with a comment about users operating on the
+  wrong frequency. It emulates the `one_VFO_` case, so it is the natural way to
+  test the fallback above.
+
+The way in is to run the dummy as a network rig — `rigctld -m 1 -vvv` (or `-m 4`
+for Dummy No VFO) — and point WSJT-X at it with **Hamlib NET rigctl** on
+`localhost:4532`. That drives the full CAT path with none of the `is_dummy_`
+suppression, logs every command, and lets `rigctl -m 2 -r localhost:4532 \v`
+and `\x` report the Rx and split Tx VFO modes live.
+
+It cannot settle the frequency question of section 2a: the +1500 follows from how
+a real rig maps its CW dial to the carrier, and the dummy models no such
+convention. Dummy for the mode-setting, a second transceiver for the frequency.
+
 ### Why not key DTR or RTS instead
 
 Considered and rejected.
