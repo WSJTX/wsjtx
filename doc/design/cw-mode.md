@@ -200,6 +200,41 @@ frequency, and must check that `setXIT ()`, and Rig or Fake It split, do not
 fight it while the tone is slewed. Rigs that display the BFO in CW would need
 the pitch added as a per-rig correction; that can wait until one turns up.
 
+### On the air at W2PU, 2026-12-10
+
+**Both VFOs in USB-Data, split, works and needs no offset.** K1JT made a 20 m
+CW QSO that way: tune the other station's tone to 1500 Hz, transmit with Tx
+audio at 1500 Hz, and you are zero beat with him. His signal is 1500 Hz above
+the dial and so is yours, so the two offsets cancel. The User Guide now
+documents this arrangement because it is the one that works today.
+
+**Rx VFO in CW mode did not synchronise**, as section 2a predicted. The two
+VFOs held their separate modes across T/R cycles — that part of the design is
+confirmed — but with the Tx dial left equal to the Rx dial, a 1500 Hz tone
+goes out 1500 Hz above the station being received. Predicted, not yet
+measured; confirming the figure is the first thing to do with a second
+transceiver available.
+
+**`setXIT ()` behaves differently on the two test bands**, which is a trap when
+reading measurements. Its split branch is guarded by
+
+```cpp
+if (m_config.split_mode () && (!m_config.enable_VHF_features () ||
+    m_mode=="FT4" || m_mode == "FT8" || m_mode=="FST4" || m_mode=="JTTY")) {
+  requested_xit = (n/500)*500 - 1500;
+```
+
+CW is not in that list. With VHF features **off** (the 20 m case) CW takes the
+branch, and because the offset steps in 500 Hz jumps the arrangement only
+behaves at exactly 1500 Hz: at 1499 Hz the carrier lands 999 Hz above the dial,
+at 1500 Hz it lands 1500 above. With VHF features **on** (the 23 cm case) the
+branch is skipped entirely, the Tx dial always equals the Rx dial, and RF
+tracks the tone 1:1. The 23 cm case is therefore the cleaner one to measure.
+
+**What the fix has to be.** `Tx dial = Rx dial - (starting tone frequency)`,
+applied once per over rather than tracking the tone, since recomputing it
+during the over would cancel the Doppler slew that is the point of CFOM.
+
 ## 3. What existing code gives us, and what it does not
 
 **Reusable as is.** `JttyTxStream` is a mode-agnostic PCM pump:
