@@ -21,9 +21,9 @@ words by seven.
 
 CW mode transmits an audio tone through the SSB transmitter, exactly
 as the other _WSJT-X_ modes do. It does not key the transmitter's own
-CW keyer. The tone starts each transmission at 1500 Hz, near the
-middle of a typical SSB passband, which leaves room for Doppler
-slewing in either direction.
+CW keyer. The tone is sent at your *Tx* audio frequency, whatever you
+set it to. 1500 Hz, near the middle of a typical SSB passband, leaves
+the most room for Doppler slewing in either direction.
 
 Set the radio to *Split* with both VFOs in USB or USB Data mode, just
 as you would for FT8. To work a station, tune him in so that his tone
@@ -104,8 +104,9 @@ most useful.
 empty, and the waterfall is there for you to tune by.
 
 - It does not yet slew the transmitted tone for Doppler. The tone
-stays at 1500 Hz for the whole transmission. Constant-frequency-on-Moon
-operation is planned but not yet implemented.
+stays at the *Tx* audio frequency for the whole transmission.
+Constant-frequency-on-Moon operation is planned but not yet
+implemented.
 
 - It does not yet support putting the Rx VFO in the radio's own CW
 mode, which would give you its CW filters and pitch on receive. That
