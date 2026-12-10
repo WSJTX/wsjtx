@@ -6,7 +6,7 @@ there — whether to share the JTTY page, and how to get CW on receive with USB 
 transmit — and sets out an order of work.
 
 Scope for a first version: **transmit only**, decoding by ear. CW is generated as
-a keyed and shaped audio tone, default 600 Hz, composed from the keyboard with
+a keyed and shaped audio tone, starting each over at 1500 Hz (section 2a), composed from the keyboard with
 type-ahead and editing as in JTTY. The motivation is CW EME with full
 Constant-Frequency-on-Moon Doppler control.
 
@@ -16,8 +16,9 @@ handling and Tune tone. It is unit-tested, and a first round of GUI checks
 (no radio, VOX) is done: see "GUI checks" below. Still to do:
 
 - the GUI checks not yet made, and on-air checks;
-- a 600 Hz default Tx audio frequency, deferred to the Doppler work: CW
+- a 1500 Hz Tx audio frequency at the start of each over (section 2a); CW
   currently keeps whatever Tx frequency was last set;
+- the Tx VFO offset of section 2a, part of the receive-mode change;
 - the receive-mode change of section 2 (until it is written, set the rig by
   hand);
 - the Doppler-slewed tone, step 5 of section 4;
@@ -164,6 +165,40 @@ Keying a line would also forfeit CFOM, which is the reason for the whole exercis
 there is no tone to slew against Doppler. If external keying is ever wanted, the
 right shape is a WinKeyer-style interface that accepts text and owns its own
 timing — a separate feature, and one that gives up Doppler control.
+
+## 2a. Frequencies: the dial, the tone and the pitch
+
+Settled 2026-12-09.
+
+**The convention on receive.** On most current rigs (Icom, Yaesu, Kenwood,
+Elecraft), a VFO in CW mode displays the key-down carrier frequency, and a
+signal on that frequency is heard at the CW pitch, often 600 Hz. The pitch is
+the operator's setting on the rig, not ours. Two exceptions: CW-R puts the beat
+note on the other side of the carrier, and a few older rigs display the BFO,
+so their dial is off by the pitch.
+
+**The transmitted tone starts each over at 1500 Hz**, not at the receive
+pitch. The Tx VFO is in USB, where RF = dial + audio, so a 1500 Hz tone in
+the middle of a typical 300-2700 Hz SSB passband leaves about ±1200 Hz
+for the Doppler-slewed tone of step 5. That covers the change in Doppler over
+any one over, at any band in use for EME; the larger change across a pass is
+taken up by retuning between overs. An earlier draft said 600 Hz, taken from
+the receive pitch; that was wrong for transmit.
+
+**So the two VFOs differ by 1500 Hz.** For an intended RF frequency F:
+
+- Rx VFO, CW mode: F, plus the receive Doppler correction.
+- Tx VFO, USB: F - 1500 Hz, plus the transmit Doppler correction.
+
+**Existing code does not provide that offset.** `setXIT ()` sets the Tx VFO to
+the Rx dial plus `(n/500)*500 - 1500` for a Tx audio frequency `n` (or no
+offset at all when VHF features are on and the mode is not in its list). For
+a 1500 Hz tone that offset is 0, so the Tx VFO lands on the Rx dial and the
+carrier goes out at F + 1500. The receive-mode change of section 2 must
+therefore also give CW its own Tx VFO offset of minus the over's starting tone
+frequency, and must check that `setXIT ()`, and Rig or Fake It split, do not
+fight it while the tone is slewed. Rigs that display the BFO in CW would need
+the pitch added as a per-rig correction; that can wait until one turns up.
 
 ## 3. What existing code gives us, and what it does not
 
