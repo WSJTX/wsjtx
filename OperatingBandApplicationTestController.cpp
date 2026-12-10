@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QScopedValueRollback>
 #include <QProcessEnvironment>
 #include <QSettings>
@@ -23,6 +24,7 @@
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QVector>
+#include <QWheelEvent>
 
 #include "BestSPApplicationTestController.hpp"
 #include "DecoderBackend.hpp"
@@ -63,6 +65,23 @@ namespace
     QApplication::sendEvent (editor, &press);
     QKeyEvent release {QEvent::KeyRelease, code, Qt::NoModifier, text};
     QApplication::sendEvent (editor, &release);
+  }
+
+  void sendWheel (QWidget * target, QPoint angle_delta)
+  {
+    auto const local = QPointF {target->rect ().center ()};
+    auto const global = QPointF {target->mapToGlobal (local.toPoint ())};
+    QWheelEvent event {local, global, {}, angle_delta,
+                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false};
+    QApplication::sendEvent (target, &event);
+  }
+
+  void sendMouse (QWidget * target, QEvent::Type type, Qt::MouseButton button)
+  {
+    auto const local = QPointF {target->rect ().center ()};
+    auto const global = QPointF {target->mapToGlobal (local.toPoint ())};
+    QMouseEvent event {type, local, global, button, button, Qt::NoModifier};
+    QApplication::sendEvent (target, &event);
   }
 
   class HeldTimerExpiry final : public QObject
@@ -245,9 +264,9 @@ void OperatingBandApplicationTestController::prepare ()
 
 bool OperatingBandApplicationTestController::run ()
 {
-  return setFrequency (14074000) && filtering () && editorRequests ()
-    && rendering () && modeEntry () && mskModeExit () && modalObservation ()
-    && transitions () && hopping () && reporting ();
+  return setFrequency (14074000) && filtering () && dialFrequencyControls ()
+    && editorRequests () && rendering () && modeEntry () && mskModeExit ()
+    && modalObservation () && transitions () && hopping () && reporting ();
 }
 
 bool OperatingBandApplicationTestController::startupRxOffset ()
@@ -468,6 +487,116 @@ bool OperatingBandApplicationTestController::enter (QString const& text, Frequen
     return state.rx == expected && !state.pendingRx && !state.pendingTx
       && window_->ui->bandComboBox->currentText () == (band.isEmpty () ? QString {"OOB"} : band);
   }, "Typed frequency entry did not settle at the accepted operating band.");
+}
+
+bool OperatingBandApplicationTestController::dialFrequencyControls ()
+{
+  scenario_ = "dial frequency wheel, click, and focus behavior";
+  auto * ui = window_->ui.data ();
+  auto * dial = ui->labDialFreq;
+
+  if (!require (dial->focusPolicy () == Qt::WheelFocus
+                && (dial->focusPolicy () & Qt::TabFocus) != 0
+                && !dial->accessibleName ().isEmpty (),
+                "Dial frequency label lost WheelFocus or keyboard/a11y metadata.")) return false;
+  if (!require (ui->TxFreqSpinBox->focusPolicy () == Qt::WheelFocus
+                && ui->bandComboBox->focusPolicy () == Qt::WheelFocus,
+                "Wheel-capable main window controls lost Qt::WheelFocus.")) return false;
+
+  auto expectFrequency = [&] (Frequency expected, QString const& message) {
+    return waitUntil ([&] {
+      return window_->m_operatingFrequency.rx () == expected
+        && window_->m_rigState.frequency () == expected
+        && !window_->m_operatingFrequency.snapshot ().pendingRx;
+    }, message);
+  };
+
+  if (!setFrequency (14074000, true)) return false;
+
+  window_->show ();
+  window_->activateWindow ();
+  QApplication::processEvents ();
+
+  // Wheel tuning over labDialFreq must work even when another control has focus.
+  ui->dxCallEntry->setFocus (Qt::TabFocusReason);
+  QApplication::processEvents ();
+  if (!require (QApplication::focusWidget () == ui->dxCallEntry && !dial->hasFocus (),
+                "Precondition failed: dxCallEntry did not hold focus.")) return false;
+
+  sendWheel (dial, {0, 120});
+  if (!expectFrequency (14075000, "Vertical wheel-up over labDialFreq did not tune +1 kHz.")) return false;
+  sendWheel (dial, {0, -120});
+  if (!expectFrequency (14074000, "Vertical wheel-down over labDialFreq did not tune -1 kHz.")) return false;
+  sendWheel (dial, {120, 0});
+  if (!expectFrequency (14075000, "Horizontal wheel-up over labDialFreq did not tune +1 kHz.")) return false;
+  sendWheel (dial, {5, -120});
+  if (!expectFrequency (14074000, "Diagonal scroll down over labDialFreq did not follow dominant axis.")) return false;
+
+  sendWheel (dial, {0, 2});
+  QApplication::processEvents ();
+  if (!require (window_->m_operatingFrequency.rx () == 14074000
+                && window_->m_rigState.frequency () == 14074000
+                && !window_->m_operatingFrequency.snapshot ().pendingRx,
+                "Sub-threshold wheel delta unexpectedly triggered a frequency change.")) return false;
+
+  // Direct clicks and rapid double-clicks on labDialFreq step +/-1 kHz per click.
+  sendMouse (dial, QEvent::MouseButtonPress, Qt::RightButton);
+  if (!require (window_->m_operatingFrequency.snapshot ().pendingRx,
+                "First right-click did not leave an outstanding RX request.")) return false;
+  sendMouse (dial, QEvent::MouseButtonDblClick, Qt::RightButton);
+  if (!expectFrequency (14076000, "Rapid second right-click on labDialFreq did not tune +1 kHz.")) return false;
+  sendMouse (dial, QEvent::MouseButtonPress, Qt::LeftButton);
+  if (!require (window_->m_operatingFrequency.snapshot ().pendingRx,
+                "First left-click did not leave an outstanding RX request.")) return false;
+  sendMouse (dial, QEvent::MouseButtonDblClick, Qt::LeftButton);
+  if (!expectFrequency (14074000, "Rapid second left-click on labDialFreq did not tune -1 kHz.")) return false;
+
+  if (!setFrequency (1500, true)) return false;
+  sendMouse (dial, QEvent::MouseButtonPress, Qt::LeftButton);
+  sendMouse (dial, QEvent::MouseButtonDblClick, Qt::LeftButton);
+  if (!expectFrequency (500, "Double left-click crossed the dial's lower limit.")) return false;
+  QKeyEvent down {QEvent::KeyPress, Qt::Key_F11, Qt::ControlModifier | Qt::ShiftModifier};
+  QApplication::sendEvent (window_, &down);
+  sendWheel (dial, {0, -120});
+  if (!require (window_->m_operatingFrequency.rx () == 500
+                && !window_->m_operatingFrequency.snapshot ().pendingRx,
+                "Keyboard or wheel tuning wrapped below zero.")) return false;
+  if (!setFrequency (14074000, true)) return false;
+
+  // Keyboard Tab navigation reaches labDialFreq, and events outside the label
+  // neither tune the radio nor steal keyboard focus from it.
+  dial->setFocus (Qt::TabFocusReason);
+  QApplication::processEvents ();
+  if (!require (QApplication::focusWidget () == dial && dial->hasFocus (),
+                "labDialFreq could not receive keyboard Tab focus.")) return false;
+  {
+    QKeyEvent tab_forward {QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier};
+    QApplication::sendEvent (dial, &tab_forward);
+    QApplication::processEvents ();
+    auto * next = QApplication::focusWidget ();
+    if (!require (next && next != dial, "Tab did not advance focus past labDialFreq.")) return false;
+    QKeyEvent tab_back {QEvent::KeyPress, Qt::Key_Backtab, Qt::ShiftModifier};
+    QApplication::sendEvent (next, &tab_back);
+    QApplication::processEvents ();
+    if (!require (QApplication::focusWidget () == dial && dial->hasFocus (),
+                  "Shift+Tab did not return keyboard focus to labDialFreq.")) return false;
+  }
+  sendWheel (window_, {0, 120});
+  QApplication::processEvents ();
+  if (!require (window_->m_operatingFrequency.rx () == 14074000
+                && window_->m_rigState.frequency () == 14074000
+                && QApplication::focusWidget () == dial
+                && dial->hasFocus (),
+                "Wheel event outside labDialFreq tuned the radio or cleared keyboard focus.")) return false;
+  sendMouse (window_, QEvent::MouseButtonPress, Qt::LeftButton);
+  QApplication::processEvents ();
+  if (!require (window_->m_operatingFrequency.rx () == 14074000
+                && window_->m_rigState.frequency () == 14074000
+                && QApplication::focusWidget () == dial
+                && dial->hasFocus (),
+                "Click outside labDialFreq tuned the radio or cleared keyboard focus.")) return false;
+
+  return setFrequency (14074000, true);
 }
 
 bool OperatingBandApplicationTestController::editorRequests ()

@@ -1,4 +1,18 @@
 #include "OperatingFrequency.hpp"
+#include <limits>
+
+std::optional<OperatingFrequency::Frequency> OperatingFrequency::shiftedDial (Frequency base, Delta delta)
+{
+  if (delta < 0)
+    {
+      auto const magnitude = static_cast<Frequency> (-(delta + 1)) + 1;
+      if (base <= magnitude) return {};
+      return base - magnitude;
+    }
+  auto const offset = static_cast<Frequency> (delta);
+  if (base > std::numeric_limits<Frequency>::max () - offset) return {};
+  return base + offset;
+}
 
 OperatingFrequency::Snapshot OperatingFrequency::snapshot () const
 {

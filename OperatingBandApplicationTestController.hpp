@@ -26,6 +26,7 @@ private:
   bool startupRxOffset ();
   bool rxOffsetTransitions ();
   bool filtering ();
+  bool dialFrequencyControls ();
   bool editorRequests ();
   bool rendering ();
   bool modeEntry ();

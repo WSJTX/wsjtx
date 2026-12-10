@@ -64,6 +64,9 @@ public:
   Frequency remembered () const { return remembered_; }
   Delta audioOffset () const { return audioOffset_; }
   Snapshot snapshot () const;
+  static std::optional<Frequency> shiftedDial (Frequency, Delta);
+  RigFrequency::Request pendingRxRequest () const
+  { return rxState_.pending ? rxState_.pending->request : RigFrequency::Request {}; }
   void loadRemembered (Frequency value) { remembered_ = value; }
   void setDesiredCorrection (Delta rx, Delta tx);
   Delta desiredRxCorrection () const { return rxState_.desiredCorrection; }

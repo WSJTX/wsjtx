@@ -9,6 +9,7 @@
 #include "widgets/AlertSound.hpp"
 #include <QCoreApplication>
 #include <cstring>
+#include <cstdlib>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -1465,7 +1466,17 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (&m_config, &Configuration::frequency_result, this,
            [this] (RigFrequency::Result const& result) {
              m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation ());
-             m_operatingFrequency.handleResult (result);
+             auto const change = m_operatingFrequency.handleResult (result);
+             if (m_queuedDialStep && RigFrequency::same_operation (result.request, m_queuedDialStep->pending)
+                 && result.outcome != RigFrequency::Outcome::Pending)
+               {
+                 auto const step = *m_queuedDialStep;
+                 m_queuedDialStep.reset ();
+                 if (result.outcome == RigFrequency::Outcome::Established
+                     && change.before.pendingRx && !change.after.pendingRx && !change.after.recoveryRequired
+                     && step.target != change.after.rx)
+                   applyDialStep (step.target, step.intent);
+               }
              synchronizeOperatingBandState ();
              if (result.outcome == RigFrequency::Outcome::Established)
                {
@@ -4169,7 +4180,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
       return;
     case Qt::Key_F11:
       if((e->modifiers() & Qt::ControlModifier) and (e->modifiers() & Qt::ShiftModifier)) {
-        requestBandChange (m_operatingFrequency.rx () - 1000, FrequencyRequestOrigin::User);
+        stepDial (-1000, FrequencyChangeIntent::BandSelection);
       } else {
         n=11;
         if(e->modifiers() & Qt::ControlModifier) n+=100;
@@ -4184,7 +4195,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
       return;
     case Qt::Key_F12:
       if((e->modifiers() & Qt::ControlModifier) and (e->modifiers() & Qt::ShiftModifier)) {
-        requestBandChange (m_operatingFrequency.rx () + 1000, FrequencyRequestOrigin::User);
+        stepDial (1000, FrequencyChangeIntent::BandSelection);
       } else {
         n=12;
         if(e->modifiers() & Qt::ControlModifier) n+=100;
@@ -4721,11 +4732,40 @@ bool MainWindow::eventFilter (QObject * object, QEvent * event)
         break;
       }
 
+    case QEvent::Wheel:
+      if (object == ui->labDialFreq)
+        {
+          handleDialFreqWheelEvent (static_cast<QWheelEvent *> (event));
+          event->accept ();
+          return true;
+        }
+      break;
+
+    case QEvent::MouseButtonDblClick:
+      if (object == ui->labDialFreq)
+        {
+          m_keyboard_focus_active = false;
+          hideMainWindowFocusIndicators ();
+          tx_watchdog (false);
+          if (handleDialFreqMousePressEvent (static_cast<QMouseEvent *> (event)))
+            {
+              event->accept ();
+              return true;
+            }
+        }
+      break;
+
     case QEvent::MouseButtonPress:
       m_keyboard_focus_active = false;
       hideMainWindowFocusIndicators ();
       // reset the Tx watchdog
       tx_watchdog (false);
+      if (object == ui->labDialFreq
+          && handleDialFreqMousePressEvent (static_cast<QMouseEvent *> (event)))
+        {
+          event->accept ();
+          return true;
+        }
       if (object == ui->txFirstCheckBox
           && static_cast<QMouseEvent *> (event)->button () == Qt::RightButton)
         {
@@ -5632,6 +5672,8 @@ void MainWindow::read_wav_file (QString const& fname)
   if (jttyDrainInProgress()) return;
   if (m_wav_load_coordinator.isLoading ()) return;
 
+  // A delayed band selection would resume live monitoring during file playback.
+  m_queuedDialStep.reset ();
   m_pendingModeRetune.cancel ();
 
   if (m_mode=="FT8" && (m_multithreadFT8 or m_operatingFrequency.rx ()>45000000)) {
@@ -11063,38 +11105,61 @@ void MainWindow::on_RoundRobin_currentTextChanged(QString)
 }
 
 
-void MainWindow::wheelEvent(QWheelEvent *event)         // mouse wheel events
+void MainWindow::handleDialFreqWheelEvent (QWheelEvent const * event)
 {
-  if(ui->labDialFreq->hasFocus()) {                         // kHz + or -
-    Frequency dial_frequency {m_rigState.ptt () ?
-        (m_rigState.split () ? m_operatingFrequency.correctedTx ()
-                            : m_operatingFrequency.tx ()) :
-        m_operatingFrequency.correctedRx ()};
-    if (event->angleDelta().x() > 2 or event->angleDelta().y() > 2) {
-      dial_frequency = dial_frequency + 1000;
-    } else if (event->angleDelta().x() < -2 or event->angleDelta().y() < -2) {
-      dial_frequency = dial_frequency - 1000;
+  auto const delta = event->angleDelta ();
+  int const primary = std::abs (delta.y ()) >= std::abs (delta.x ()) ? delta.y () : delta.x ();
+  if (std::abs (primary) <= 2) return;
+
+  tx_watchdog (false);
+  stepDial (primary > 0 ? 1000 : -1000, FrequencyChangeIntent::NominalRequest);
+}
+
+void MainWindow::stepDial (FrequencyDelta delta, FrequencyChangeIntent intent)
+{
+  if (!nominalFrequencyChangeAllowed (FrequencyRequestOrigin::User)) return;
+  auto const pending = m_operatingFrequency.pendingRxRequest ();
+  auto const base = m_queuedDialStep && RigFrequency::same_operation (pending, m_queuedDialStep->pending)
+    ? m_queuedDialStep->target : m_operatingFrequency.rx ();
+  auto const target = OperatingFrequency::shiftedDial (base, delta);
+  if (!target) return;
+  if (pending)
+    {
+      // CAT accepts one RX request at a time. Fold further steps into its successor.
+      m_queuedDialStep = DialStep {pending, *target, intent};
+      return;
     }
-    Frequency requested_frequency = dial_frequency;
-    requested_frequency -= m_operatingFrequency.correctedRx () - m_operatingFrequency.rx ();
-    if (requestNominalFrequencyChange (requested_frequency, FrequencyRequestOrigin::User)) {
-      ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (dial_frequency));
+  applyDialStep (*target, intent);
+}
+
+void MainWindow::applyDialStep (Frequency target, FrequencyChangeIntent intent)
+{
+  if (intent == FrequencyChangeIntent::BandSelection)
+    requestBandChange (target, FrequencyRequestOrigin::User);
+  else if (requestNominalFrequencyChange (target, FrequencyRequestOrigin::User))
+    {
+      ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (m_operatingFrequency.correctedRx ()));
       setXIT (ui->TxFreqSpinBox->value ());
     }
-    ui->labDialFreq->clearFocus();
-  }
+}
+
+bool MainWindow::handleDialFreqMousePressEvent (QMouseEvent const * event)
+{
+  if (event->button () == Qt::RightButton)
+    {
+      stepDial (1000, FrequencyChangeIntent::BandSelection);
+      return true;
+    }
+  if (event->button () == Qt::LeftButton)
+    {
+      stepDial (-1000, FrequencyChangeIntent::BandSelection);
+      return true;
+    }
+  return false;
 }
 
 void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
 {
-  if(ui->labDialFreq->hasFocus()) {                         // kHz + or -
-    if (event->button() & Qt::RightButton) {
-      requestBandChange (m_operatingFrequency.rx () + 1000, FrequencyRequestOrigin::User);
-    } else if (event->button() & Qt::LeftButton) {
-      requestBandChange (m_operatingFrequency.rx () - 1000, FrequencyRequestOrigin::User);
-    }
-    ui->labDialFreq->clearFocus();
-  }
   if(ui->tuneButton->hasFocus() && (event->button() & Qt::RightButton)) {      // Tune button
     if (rigTuneTimer.isActive () || m_pendingRigTune) cancelRigTune ();
     else if (!m_closing && !blocked && !m_tx_inhibited
@@ -11840,7 +11905,10 @@ void MainWindow::registerMainWindowFocusControls()
   for (auto *widget : tab_controls)
     {
       if (!widget) continue;
-      widget->setFocusPolicy (Qt::StrongFocus);
+      if (widget->focusPolicy () != Qt::WheelFocus)
+        {
+          widget->setFocusPolicy (Qt::StrongFocus);
+        }
     }
 
   for (auto *widget : focusIndicatorWidgets ())

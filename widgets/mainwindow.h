@@ -573,7 +573,6 @@ private slots:
   void on_ignoreButton_clicked();
   void on_comboBoxCQ_activated ();
   void on_DX_Call_Button_clicked (bool checked);
-  void wheelEvent(QWheelEvent *event) override;
   void mousePressEvent(QMouseEvent *event) override;
   void on_dxCallEntry_textChanged (QString const&);
   void on_dxGridEntry_textChanged (QString const&);
@@ -1229,6 +1228,13 @@ private:
   qint64  m_msEchoTxStart=0;
 
   OperatingFrequency m_operatingFrequency;
+  struct DialStep
+  {
+    RigFrequency::Request pending;
+    Frequency target;
+    FrequencyChangeIntent intent;
+  };
+  std::optional<DialStep> m_queuedDialStep;
   Frequency m_freqNominalPeriod;
   Frequency m_msk144basefreq {0};
   quint64  m_mslastTX;   //ft8md
@@ -1815,6 +1821,10 @@ private:
   void updateStatusBar();
   void updateMainWindowAccessibility();
   void registerMainWindowFocusControls();
+  void handleDialFreqWheelEvent(QWheelEvent const *event);
+  void stepDial (FrequencyDelta, FrequencyChangeIntent);
+  void applyDialStep (Frequency, FrequencyChangeIntent);
+  bool handleDialFreqMousePressEvent(QMouseEvent const *event);
   std::array<QRadioButton *, 6> txNextButtons() const;
   std::array<QWidget *, 13> focusIndicatorWidgets() const;
   void showMainWindowFocusIndicator(QWidget *widget);
