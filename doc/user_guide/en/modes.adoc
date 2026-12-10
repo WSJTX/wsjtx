@@ -1,6 +1,6 @@
-_WSJT-X_ offers twelve
+_WSJT-X_ offers thirteen
 different protocols or modes: *FST4*, *FT4*, *FT8*, *JT4*, *JT9*,
-*JT65*, *Q65*, *MSK144*, *JTTY*, *WSPR*, *FST4W*, and *Echo*.  The first eight
+*JT65*, *Q65*, *MSK144*, *JTTY*, *CW*, *WSPR*, *FST4W*, and *Echo*.  The first eight
 are designed for making reliable QSOs under weak-signal
 conditions. They use nearly identical message structure and source
 encoding.  JT65 was designed for EME ("`moonbounce`") on VHF and
@@ -49,6 +49,17 @@ standard RTTY, but it has much better weak-signal performance and far
 lower error rate. JTTY transmissions are not timed or synchronized
 with UTC; they can start at any time and have any duration, but
 typically last for a few seconds.
+
+*CW* sends Morse code from the keyboard, at speeds from 5 to 35 words
+per minute. Alone among the _WSJT-X_ modes it is transmit only:
+received CW is copied by ear, in the time-honored way. Like JTTY it is
+not timed or synchronized with UTC, and a transmission lasts as long
+as you have something to send. The Morse is sent as a keyed audio tone
+through the SSB transmitter rather than by keying the radio's own CW
+keyer, so the tone's frequency is under program control. CW mode is
+aimed particularly at EME, where that control will allow the
+transmitted signal to be held at a constant frequency as heard at the
+Moon; automatic Doppler correction is planned but not yet implemented.
 
 *WSPR* (pronounced "`whisper`") stands for **W**eak **S**ignal
 **P**ropagation **R**eporter.  The WSPR protocol was designed for
