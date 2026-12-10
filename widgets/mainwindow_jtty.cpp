@@ -991,7 +991,9 @@ void MainWindow::updateJttySendButton()
   int const left = m_jttyTransmitQueue.remainingSegments (
     m_jttyQueueProgress.served_samples);
   QString text = tr ("Send message");
-  QString tooltip = tr ("F9 turns PTT on and off: on, the message is sent as you type and diddle fills any gap; off finishes what is queued, then drops PTT. Esc stops immediately and clears the box.");
+  QString tooltip = m_mode == "CW"
+    ? tr ("F9 turns PTT on and off: on, the message is sent as you type and the transmitter stays keyed and silent in any gap; off finishes what is queued, then drops PTT. Esc stops immediately and clears the box.")
+    : tr ("F9 turns PTT on and off: on, the message is sent as you type and diddle fills any gap; off finishes what is queued, then drops PTT. Esc stops immediately and clears the box.");
   if (!m_jttyTransmitQueue.empty ()) {
     text = left ? tr ("Send (%1 left)").arg (left) : tr ("Send (finishing)");
     tooltip += "\n\n" + tr ("Pending text:") + "\n"
@@ -1014,7 +1016,9 @@ void MainWindow::updateJttyPttStateLabel()
   auto state = State::Normal;
   if (liveEntryMode ()) {
     if (m_jttyLiveEntryArmed) {
-      text = m_jttyDiddling ? tr ("Diddle") : tr ("Tx");
+      // CW's filler is silence, so there is nothing to call diddle.
+      text = m_jttyDiddling
+        ? (m_mode == "CW" ? tr ("Idle") : tr ("Diddle")) : tr ("Tx");
       state = m_jttyDiddling ? State::Waiting : State::Transmit;
     } else if (m_jttyTxLifecycle.active ()) {
       text = tr ("Tx → Rx");
