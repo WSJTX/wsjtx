@@ -190,11 +190,13 @@ the receive pitch; that was wrong for transmit.
 - Rx VFO, CW mode: F, plus the receive Doppler correction.
 - Tx VFO, USB: F - 1500 Hz, plus the transmit Doppler correction.
 
-**Existing code does not provide that offset.** `setXIT ()` sets the Tx VFO to
-the Rx dial plus `(n/500)*500 - 1500` for a Tx audio frequency `n` (or no
-offset at all when VHF features are on and the mode is not in its list). For
-a 1500 Hz tone that offset is 0, so the Tx VFO lands on the Rx dial and the
-carrier goes out at F + 1500. The receive-mode change of section 2 must
+**Existing code does not provide that offset.** Since `8a779c4b9` `setXIT ()`
+leaves CW alone entirely, so the Tx VFO lands on the Rx dial and the carrier
+goes out at F + n for a Tx audio frequency `n` — 1500 Hz high in the
+arrangement above. (Before that commit CW took the shared branch, whose
+`(n/500)*500 - 1500` happens to be 0 at 1500 Hz, so the result was the same
+there and differed only in the tone sent; see the W2PU notes below.) The
+receive-mode change of section 2 must
 therefore also give CW its own Tx VFO offset of minus the over's starting tone
 frequency, and must check that `setXIT ()`, and Rig or Fake It split, do not
 fight it while the tone is slewed. Rigs that display the BFO in CW would need
@@ -215,21 +217,27 @@ goes out 1500 Hz above the station being received. Predicted, not yet
 measured; confirming the figure is the first thing to do with a second
 transceiver available.
 
-**`setXIT ()` behaves differently on the two test bands**, which is a trap when
-reading measurements. Its split branch is guarded by
+**`setXIT ()` stepped the Tx dial, and the tone with it.** Its split branch
+sets `requested_xit = (n/500)*500 - 1500` for a Tx audio frequency `n`, and
+that value becomes `OperatingFrequency::audioOffset ()`, which every tone
+generator subtracts — `cwToneHz ()` and `execute_jtty_tones ()` alike. The dial
+steps down and the audio steps up by the same amount, so
 
-```cpp
-if (m_config.split_mode () && (!m_config.enable_VHF_features () ||
-    m_mode=="FT4" || m_mode == "FT8" || m_mode=="FST4" || m_mode=="JTTY")) {
-  requested_xit = (n/500)*500 - 1500;
+```
+RF = Tx dial + tone = (Rx dial + xit) + (n - xit) = Rx dial + n
 ```
 
-CW is not in that list. With VHF features **off** (the 20 m case) CW takes the
-branch, and because the offset steps in 500 Hz jumps the arrangement only
-behaves at exactly 1500 Hz: at 1499 Hz the carrier lands 999 Hz above the dial,
-at 1500 Hz it lands 1500 above. With VHF features **on** (the 23 cm case) the
-branch is skipped entirely, the Tx dial always equals the Rx dial, and RF
-tracks the tone 1:1. The 23 cm case is therefore the cleaner one to measure.
+RF therefore always tracked the Tx audio frequency 1:1. An earlier version of
+this section claimed the 500 Hz steps made RF jump; that was a misreading which
+ignored the compensation, and the two test bands never differed in transmitted
+frequency.
+
+What the steps *did* change is the tone actually sent. For `n` = 600 the offset
+is -1000, so the generator produced 1600 Hz. That is harmless for a digital
+mode, where the tone is an implementation detail, and wrong for CW, where the
+tone is the signal. `8a779c4b9` excludes CW from the branch: `audioOffset`
+stays 0, the Tx dial follows the Rx dial, and the tone is the Tx audio
+frequency as set. `RF = Rx dial + n` is unchanged.
 
 **What the fix has to be.** `Tx dial = Rx dial - (starting tone frequency)`,
 applied once per over rather than tracking the tone, since recomputing it
