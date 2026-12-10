@@ -11,6 +11,10 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDateTime>
+#include <QDialogButtonBox>
+#include <QMessageBox>
+#include <QPushButton>
+#include <memory>
 #include <QDir>
 #include <QEvent>
 #include <QEventLoop>
@@ -63,6 +67,15 @@ namespace
   constexpr int qso_offset {1200};
   // A 10 GHz transverter: a 145.54 MHz IF radio below a 10 489.54 MHz dial.
   constexpr Radio::Frequency transverter_dial {10489540000ull};
+  // Away from the 3cm table entry, as when the operator moved the dial
+  // before closing.
+  constexpr Radio::Frequency transverter_off_table_dial {10489500000ull};
+
+  Radio::Frequency savedTransverterDial ()
+  {
+    return qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_OFF_TABLE")
+      ? transverter_off_table_dial : transverter_dial;
+  }
   constexpr Radio::FrequencyDelta transverter_offset {-10344000000ll};
   constexpr int fst4w_center {1850};
   constexpr int edited_fst4w_center {1800};
@@ -187,7 +200,7 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
       // Saved from an earlier session: FT8 at 10 489.54 MHz behind a 3cm
       // transverter. The 2m FT8 entry from the default list is still there.
       settings->setValue ("Common/Mode", "FT8");
-      settings->setValue ("Common/DialFreq", QVariant::fromValue<Frequency> (transverter_dial));
+      settings->setValue ("Common/DialFreq", QVariant::fromValue<Frequency> (savedTransverterDial ()));
       auto frequencies = Frequencies::default_items ();
       frequencies.append (item (transverter_dial, Modes::FT8));
       settings->setValue ("Configuration/FrequenciesForRegionModes_v2", QVariant::fromValue (frequencies));
@@ -325,9 +338,10 @@ void OperatingBandApplicationTestController::finishTransverterStartup ()
   auto const state = window_->m_operatingFrequency.snapshot ();
   auto const settled_ms = QDateTime::currentMSecsSinceEpoch () - last_change_ms_;
   std::cerr << "Transverter startup, state changes:\n" << sample_log_.toStdString ();
-  auto const kept = state.rx == transverter_dial
-    && window_->m_rigState.frequency () == transverter_dial // decoded: the radio is on the IF
-    && window_->displayedDialFrequency () == transverter_dial
+  auto const saved = savedTransverterDial ();
+  auto const kept = state.rx == saved
+    && window_->m_rigState.frequency () == saved // decoded: the radio is on the IF
+    && window_->displayedDialFrequency () == saved
     && window_->m_rigState.online () && !state.pendingRx && !state.recoveryRequired
     && settled_ms > 2000;
   finish (kept, kept

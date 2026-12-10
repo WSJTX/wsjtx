@@ -1945,9 +1945,14 @@ MainWindow::MainWindow(QDir const& temp_directory,
   ui->cbShMsgs->setChecked(m_bShMsgs);
   ui->cbSWL->setChecked(m_bSWL);
 
+  // The mode is the one that was running, so the dial stays where it was;
+  // Working would snap a restored 10489.500 to the band's table entry. FreqCal
+  // keeps starting on its working frequency. A saved mode that cannot be set
+  // up falls back to FT8, also keeping the dial.
   auto const savedMode = m_mode;
   auto const previousModeEntry = m_modeEntries.acceptedIdentity ();
-  set_mode (savedMode);
+  set_mode (savedMode, savedMode == "FreqCal" ? ModeEntry::RetunePolicy::Working
+                                              : ModeEntry::RetunePolicy::Preserve);
   if (m_modeEntries.acceptedIdentity () == previousModeEntry)
     {
       set_mode (QStringLiteral ("FT8"), ModeEntry::RetunePolicy::Preserve);
@@ -3726,7 +3731,8 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
                      m_mode=="JT9" or m_mode=="MSK144" or m_mode=="Q65");
     if (b) {
       VHF_features_enabled(b);
-      set_mode (m_mode);
+      // Same mode again: pressing OK must not move a dial the operator chose.
+      set_mode (m_mode, ModeEntry::RetunePolicy::Preserve);
       VHF_features_enabled(b);
     }
 
