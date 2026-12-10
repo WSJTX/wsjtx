@@ -22,7 +22,7 @@ public:
 
     QString return_value;
     bool finished();
-    static QString formatDecodeMessage(QDateTime ts, QString callsign, unsigned int hz, QString const& verify_message);
+    static QString formatDecodeMessage(QDateTime ts, QString callsign, unsigned int hz, QString const& verify_message, QString const& expected_code = {});
     static QString default_url();
     static QString normalize_url(QString const& text);
 

@@ -4313,9 +4313,8 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
 void MainWindow::handleVerifyMsg(int status, QDateTime ts, QString callsign, QString code, unsigned int hz, QString const &response)
 {
   (void)status;
-  (void)code;
   if (response.length() > 0) {
-    QString msg = FoxVerifier::formatDecodeMessage(ts, callsign, hz, response);
+    QString msg = FoxVerifier::formatDecodeMessage(ts, callsign, hz, response, code);
       if (msg.length() > 0) {
         // Hound label
         if (isHoundOperation () && msg.contains(" verified")) {

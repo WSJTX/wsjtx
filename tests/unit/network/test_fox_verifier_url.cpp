@@ -207,6 +207,37 @@ private slots:
               QStringLiteral ("2026-12-09T22:00:00Z K8R 123456 VERIFIED"));
   }
 
+  void httpResponseSizeLimit_data ()
+  {
+    QTest::addColumn<QByteArray> ("body");
+    QTest::addColumn<bool> ("accepted");
+
+    auto const record = QByteArray {"K8R 123456 VERIFIED"}.leftJustified (1023, ' ') + '\n';
+    QTest::newRow ("at-limit") << record << true;
+    QTest::newRow ("one-byte-over") << (record + 'X') << false;
+    QTest::newRow ("second-record") << (record + "K8R 123456 INVALID") << false;
+  }
+
+  void httpResponseSizeLimit ()
+  {
+    QFETCH (QByteArray, body);
+    QFETCH (bool, accepted);
+
+    MockNetworkAccessManager nam;
+    QDateTime const ts {QDate {2026, 12, 9}, QTime {22, 0, 0}, QTimeZone::utc ()};
+    FoxVerifier verifier {"test-agent", &nam, "https://example.com", "K8R", ts, "123456", 750};
+    QVERIFY (nam.last_reply != nullptr);
+    QSignalSpy completed {&verifier, &FoxVerifier::verifyComplete};
+    QSignalSpy errored {&verifier, &FoxVerifier::verifyError};
+
+    nam.last_reply->finishWith (200, QNetworkReply::NoError, QString {}, body);
+
+    QVERIFY (verifier.finished ());
+    QCOMPARE (completed.size (), accepted ? 1 : 0);
+    QCOMPARE (errored.size (), accepted ? 0 : 1);
+    QCOMPARE (verifier.return_value, accepted ? QString::fromUtf8 (body) : QString {});
+  }
+
 #ifndef QT_NO_SSL
   void sslErrorsAreNotBlanketIgnored ()
   {
@@ -231,8 +262,9 @@ private slots:
     connect (&server, &QTcpServer::newConnection, this, [&] {
       while (auto * socket = server.nextPendingConnection ())
         {
-          connect (socket, &QTcpSocket::readyRead, socket, [socket, body] {
-            socket->readAll ();
+          connect (socket, &QTcpSocket::readyRead, socket, [socket, body, request = QByteArray {}] () mutable {
+            request += socket->readAll ();
+            if (!request.contains ("\r\n\r\n")) return;
             QByteArray const response =
               "HTTP/1.1 200 OK\r\n"
               "Content-Type: text/plain\r\n"
@@ -256,6 +288,95 @@ private slots:
     QCOMPARE (errored.size (), 0);
     QVERIFY (verifier.finished ());
     QCOMPARE (completed.first ().at (5).toString (), QString::fromUtf8 (body));
+  }
+
+  void formatDecodeMessageAcceptsBoundVerdicts_data ()
+  {
+    QTest::addColumn<QString> ("callsign");
+    QTest::addColumn<QString> ("expectedCode");
+    QTest::addColumn<QString> ("response");
+    QTest::addColumn<QString> ("expectedOutput");
+
+    QTest::newRow ("9dx-verified")
+      << "N9ADG" << "123456"
+      << "2026-12-09T22:00:00Z N9ADG 123456 VERIFIED"
+      << "220000   0  0.0  750 ~  N9ADG verified";
+    QTest::newRow ("9dx-invalid-newline")
+      << "N9ADG" << "123456"
+      << "2026-12-09T22:00:00Z N9ADG 123456 INVALID\r\n"
+      << "220000   0  0.0  750 ~  N9ADG invalid";
+    QTest::newRow ("compound-callsign-case-insensitive")
+      << "E51D/MM" << "654321"
+      << "2026-12-09T22:00:00 e51d/mm 654321 VERIFIED"
+      << "220000   0  0.0  750 ~  E51D/MM verified";
+    QTest::newRow ("call-and-code")
+      << "K8R" << "123456"
+      << "K8R 123456 VERIFIED"
+      << "220000   0  0.0  750 ~  K8R verified";
+    QTest::newRow ("timestamp-and-call")
+      << "K8R" << "123456"
+      << "2026-12-09T22:00:00Z K8R INVALID"
+      << "220000   0  0.0  750 ~  K8R invalid";
+    QTest::newRow ("call-only-short")
+      << "K8R" << "123456"
+      << "K8R VERIFIED"
+      << "220000   0  0.0  750 ~  K8R verified";
+    QTest::newRow ("four-arg-compat")
+      << "K8R" << ""
+      << "2026-12-09T22:00:00Z K8R 123456 VERIFIED"
+      << "220000   0  0.0  750 ~  K8R verified";
+  }
+
+  void formatDecodeMessageAcceptsBoundVerdicts ()
+  {
+    QFETCH (QString, callsign);
+    QFETCH (QString, expectedCode);
+    QFETCH (QString, response);
+    QFETCH (QString, expectedOutput);
+
+    QDateTime const ts {QDate {2026, 12, 9}, QTime {22, 0, 0}, QTimeZone::utc ()};
+    QCOMPARE (FoxVerifier::formatDecodeMessage (ts, callsign, 750, response, expectedCode),
+              expectedOutput);
+  }
+
+  void formatDecodeMessageRejectsUnboundOrMismatchedVerdicts_data ()
+  {
+    QTest::addColumn<QString> ("callsign");
+    QTest::addColumn<QString> ("expectedCode");
+    QTest::addColumn<QString> ("response");
+
+    QTest::newRow ("wrong-callsign-9dx")
+      << "K8R" << "123456" << "2026-12-09T22:00:00Z W1AW 123456 VERIFIED";
+    QTest::newRow ("wrong-code-9dx")
+      << "K8R" << "123456" << "2026-12-09T22:00:00Z K8R 999999 VERIFIED";
+    QTest::newRow ("wrong-code-3tok")
+      << "K8R" << "123456" << "K8R 999999 VERIFIED";
+    QTest::newRow ("prefix-collision")
+      << "K8R" << "123456" << "K8R/P VERIFIED";
+    QTest::newRow ("arbitrary-prefix")
+      << "K8R" << "123456" << "ANYTHING VERIFIED";
+    QTest::newRow ("negated-prefix")
+      << "K8R" << "123456" << "NOT K8R VERIFIED";
+    QTest::newRow ("verdict-only")
+      << "K8R" << "123456" << " VERIFIED";
+    QTest::newRow ("multiline-injection")
+      << "K8R" << "123456" << "unexpected\nK8R VERIFIED";
+    QTest::newRow ("non-timestamp-4tok")
+      << "K8R" << "123456" << "NOT-A-DATE K8R 123456 VERIFIED";
+    QTest::newRow ("unknown-verdict")
+      << "K8R" << "123456" << "2026-12-09T22:00:00Z K8R 123456 OK";
+    QTest::newRow ("empty-callsign")
+      << "" << "123456" << "K8R VERIFIED";
+  }
+
+  void formatDecodeMessageRejectsUnboundOrMismatchedVerdicts ()
+  {
+    QFETCH (QString, callsign);
+    QFETCH (QString, expectedCode);
+    QFETCH (QString, response);
+
+    QDateTime const ts {QDate {2026, 12, 9}, QTime {22, 0, 0}, QTimeZone::utc ()};
+    QVERIFY (FoxVerifier::formatDecodeMessage (ts, callsign, 750, response, expectedCode).isEmpty ());
   }
 };
 
