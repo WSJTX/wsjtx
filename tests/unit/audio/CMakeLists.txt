@@ -62,6 +62,16 @@ target_link_libraries (test_audio_input_stream_descriptor
 wsjt_add_qt_test (test_audio_input_stream_descriptor
   test_audio_input_stream_descriptor)
 
+add_executable (test_detector_d2_capacity
+  test_detector_d2_capacity.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
+  ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp
+  ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
+target_link_libraries (test_detector_d2_capacity
+  ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_detector_d2_capacity test_detector_d2_capacity)
+set_tests_properties (test_detector_d2_capacity PROPERTIES TIMEOUT 30)
+
 add_executable (test_sound_input
   test_sound_input.cpp
   ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
