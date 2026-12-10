@@ -27,8 +27,8 @@ public:
     static QString normalize_url(QString const& text);
 
 private:
-    QNetworkAccessManager* manager_;
-    QNetworkReply* reply_;
+    QNetworkAccessManager* manager_ {nullptr};
+    QNetworkReply* reply_ {nullptr};
     QNetworkRequest request_;
     QUrl q_url_;
     bool finished_;

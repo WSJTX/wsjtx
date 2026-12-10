@@ -1,6 +1,8 @@
 #include "FoxVerifier.hpp"
 #include "Logger.hpp"
 
+#include <QStringList>
+
 FoxVerifier::FoxVerifier(QString user_agent, QNetworkAccessManager *manager,QString base_url, QString callsign, QDateTime timestamp, QString code, unsigned int hz=750) : QObject(nullptr)
 {
   manager_ = manager;
@@ -22,7 +24,6 @@ FoxVerifier::FoxVerifier(QString user_agent, QNetworkAccessManager *manager,QStr
   if (manager_ == nullptr) {
     LOG_INFO("FoxVerifier: manager is null, creating new one");
     manager_ = new QNetworkAccessManager(this);
-    manager_->deleteLater();
   }
   if (q_url_.isValid()) {
     request_ = QNetworkRequest(q_url_);
@@ -49,6 +50,7 @@ FoxVerifier::FoxVerifier(QString user_agent, QNetworkAccessManager *manager,QStr
 #endif
 
   } else {
+    finished_ = true;
     LOG_INFO(QString("FoxVerifier: url invalid ! %1").arg(url).toStdString());
   }
 }
@@ -63,6 +65,7 @@ bool FoxVerifier::finished() {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
 void FoxVerifier::errorOccurred(QNetworkReply::NetworkError code)
 {
+  if (!reply_) return;
   int status =  reply_->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
   QString reason = reply_->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
   errored_ = true;
@@ -79,27 +82,42 @@ void FoxVerifier::errorOccurred(QNetworkReply::NetworkError code)
 
 void FoxVerifier::httpFinished()
 {
-  int status =  reply_->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-  QString reason = reply_->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
-  if (reply_->error() != QNetworkReply::NoError) {
-    LOG_INFO(QString("FoxVerifier: httpFinished error:[%1 - %2] msg:[%3]").arg(status).arg(reason).arg(reply_->errorString()).toStdString());
-    reply_->abort();
-    emit verifyError(status, ts_, callsign_, code_, hz_, reply_->errorString());
+  if (!reply_) return;
+  auto * const reply = reply_;
+  reply_ = nullptr;
+  int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+  QString reason = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
+  auto const error = reply->error();
+  auto const error_string = reply->errorString();
+  if (error != QNetworkReply::NoError) {
+    LOG_INFO(QString("FoxVerifier: httpFinished error:[%1 - %2] msg:[%3]").arg(status).arg(reason).arg(error_string).toStdString());
+    errored_ = true;
+    error_reason_ = error_string;
+    finished_ = true;
+    reply->deleteLater();
+    emit verifyError(status, ts_, callsign_, code_, hz_, error_string);
+    return;
   }
-  return_value = reply_->read(1024); // limit amount we get
+  return_value = QString::fromUtf8(reply->read(1024)); // limit amount we get
   LOG_INFO(QString("FoxVerifier: httpFinished status:[%1 - %2] body:[%3] ").arg(status).arg(reason).arg(return_value).toStdString());
   finished_ = true;
-  reply_->deleteLater();
+  reply->deleteLater();
   if (status >= 200 && status <= 299) {
     emit verifyComplete(status, ts_, callsign_, code_, hz_, return_value);
   }
 }
 
-void FoxVerifier::sslErrors(const QList<QSslError> &)
+#ifndef QT_NO_SSL
+void FoxVerifier::sslErrors(const QList<QSslError> &errors)
 {
-  LOG_INFO(QString("FoxVerifier: sslErrors").toStdString());
-  reply_->ignoreSslErrors();
+  QStringList messages;
+  messages.reserve(errors.size());
+  for (auto const& error : errors) {
+    messages.append(error.errorString());
+  }
+  LOG_INFO(QString("FoxVerifier: sslErrors [%1]").arg(messages.join("; ")).toStdString());
 }
+#endif
 
 void FoxVerifier::httpRedirected(const QUrl &url) {
   LOG_INFO(QString("FoxVerifier: redirected to %1").arg(url.toString()).toStdString());
