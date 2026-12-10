@@ -3260,24 +3260,23 @@ void MainWindow::fastSink(qint64 frames)
 
     // hide or ignore callsigns for MSK144
     if (ui->actionHideIgnored->isChecked() or ui->actionHideToday->isChecked() or ui->actionIgnoreIgnored->isChecked() or ui->actionIgnoreToday->isChecked()) {
-        QString today = QDateTime::currentDateTimeUtc().toString ("yyyy-MM-dd");
-        QString yesterday = QDateTime::currentDateTimeUtc().addDays(-1).toString ("yyyy-MM-dd");
-        QString deCall;
-        QString deGrid;
-        deCall = decodedtext.fields().sender;
-        deGrid = decodedtext.fields().grid;
+        auto const nowUtc = QDateTime::currentDateTimeUtc();
+        QString const today = nowUtc.toString ("yyyy-MM-dd");
+        QString const yesterday = nowUtc.addDays(-1).toString ("yyyy-MM-dd");
+        QString const deCall = decodedtext.fields().sender;
         if (ui->actionHideIgnored->isChecked() && !ui->cbBypass->isChecked() && ignoreList.contains(deCall + ",")) filtered = true;
-        if (ui->actionHideToday->isChecked() && !ui->cbBypass->isChecked() && (
-              txLog.contains(QRegularExpression{today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})
-              or (m_config.twoDays() && txLog.contains(QRegularExpression{yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})))) {
+        bool const needWorkedToday = (ui->actionHideToday->isChecked() && !ui->cbBypass->isChecked())
+          || ui->actionIgnoreToday->isChecked();
+        bool const workedToday = needWorkedToday
+          && DecodeOutputPlan::workedRecentlyInTxLog(txLog, deCall, today, yesterday, m_config.twoDays());
+        if (ui->actionHideToday->isChecked() && !ui->cbBypass->isChecked() && workedToday) {
            filtered = true;
         }
         if (ui->actionIgnoreIgnored->isChecked() && ignoreList.contains(deCall + ",")) {
           ignored = true;
           m_muted = true;
         }
-        if (ui->actionIgnoreToday->isChecked() && (txLog.contains(QRegularExpression{today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})
-            or (m_config.twoDays() && txLog.contains(QRegularExpression{yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})))) {
+        if (ui->actionIgnoreToday->isChecked() && workedToday) {
           ignored = true;
           m_muted = true;
         }
@@ -17379,9 +17378,13 @@ void MainWindow::completeBestSP (quint64 backendRequest)
     }
   auto const& context = m_activeJt9Decode.context;
   BestSPController::Policy const policy {m_config.best_sp_new_dxcc (), m_config.best_sp_new_call_on_band ()};
+  bool const ignoreToday = m_bestSP.armed () && ui->actionIgnoreToday->isChecked ();
+  bool const includeYesterday = ignoreToday && m_config.twoDays ();
+  auto const today = ignoreToday ? now.date ().toString ("yyyy-MM-dd") : QString {};
+  auto const yesterday = includeYesterday ? now.date ().addDays (-1).toString ("yyyy-MM-dd") : QString {};
   auto const selected = m_bestSP.complete (
     {m_decodeCycleGeneration, backendRequest, context}, now, policy,
-    [this, &context, &now] (DecodedText const& message, BestSPController::Policy const& currentPolicy)
+    [this, &context, ignoreToday, includeYesterday, today, yesterday] (DecodedText const& message, BestSPController::Policy const& currentPolicy)
       -> std::optional<BestSPController::Reason> {
       auto const facts = classifyDecode (message, context.mode, context.band, m_logBook);
       if (!facts.worked || facts.sender == m_config.my_callsign ()) return {};
@@ -17390,14 +17393,8 @@ void MainWindow::completeBestSP (quint64 backendRequest)
       if (ui->actionIgnoreIgnored->isChecked () && ignoreList.contains (facts.sender + ',')) return {};
       if (ui->actionIgnoreB4->isChecked () && !ui->cbBypass->isChecked ()
           && facts.workedOnBand && facts.workedOnBand->call) return {};
-      if (ui->actionIgnoreToday->isChecked ())
-        {
-          auto workedOnDate = [&] (QDate const& date) {
-            return txLog.contains (QRegularExpression {date.toString ("yyyy-MM-dd")
-              + ",[0-9]{2}:[0-9]{2}:[0-9]{2}," + QRegularExpression::escape (facts.sender) + ','});
-          };
-          if (workedOnDate (now.date ()) || (m_config.twoDays () && workedOnDate (now.date ().addDays (-1)))) return {};
-        }
+      if (ignoreToday && DecodeOutputPlan::workedRecentlyInTxLog (txLog, facts.sender, today, yesterday, includeYesterday))
+        return {};
       if (currentPolicy.newDxcc && !facts.worked->entity) return BestSPController::Reason::NewDXCC;
       if (currentPolicy.newCallOnBand && facts.workedOnBand && !facts.workedOnBand->call)
         return BestSPController::Reason::CallBand;
@@ -17461,16 +17458,14 @@ DecodeRules::DecodeContext MainWindow::decodeRuleContext (DecodedText const& dec
       cache.insert (key, callB4onBand);
       return callB4onBand;
     };
-  auto const today = QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-dd");
-  auto const yesterday = QDateTime::currentDateTimeUtc ().addDays (-1).toString ("yyyy-MM-dd");
+  auto const now_utc = QDateTime::currentDateTimeUtc ();
+  auto const today = now_utc.toString ("yyyy-MM-dd");
+  auto const yesterday = now_utc.addDays (-1).toString ("yyyy-MM-dd");
   context.worked_today_ = [today, yesterday, two_days = m_config.twoDays (), cache = QMap<QString, bool> {}]
     (QString const& call) mutable {
       auto const cached = cache.constFind (call);
       if (cached != cache.cend ()) return cached.value ();
-      auto const escaped_call = QRegularExpression::escape (call);
-      QRegularExpression const today_re {today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + escaped_call + ","};
-      QRegularExpression const yesterday_re {yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + escaped_call + ","};
-      bool const worked = txLog.contains (today_re) || (two_days && txLog.contains (yesterday_re));
+      bool const worked = DecodeOutputPlan::workedRecentlyInTxLog (txLog, call, today, yesterday, two_days);
       cache.insert (call, worked);
       return worked;
     };

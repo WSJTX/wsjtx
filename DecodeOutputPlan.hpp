@@ -208,6 +208,9 @@ namespace DecodeOutputPlan
                                             KeywordFilterContext const& context);
   VisibilityFilterDecision decideVisibilityFilter(DecodedText const& message,
                                                   VisibilityFilterContext const& context);
+  bool workedRecentlyInTxLog(QString const& txLog, QString const& call,
+                             QString const& today, QString const& yesterday,
+                             bool includeYesterday);
   bool shouldDisplayLeft(bool averaged, QString const& mode, SpecialOperatingActivity specOp,
                          bool filtered, bool filtersForWaitAndPounceOnly);
   RoutingDecision decideRouting(DecodedText const& originalMessage, DecodedText const& displayMessage,

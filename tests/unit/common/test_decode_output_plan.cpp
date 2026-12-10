@@ -1266,6 +1266,61 @@ private slots:
     QCOMPARE(decision.reason, QString {"recently-worked filter"});
   }
 
+  void workedRecentlyInTxLogMatchesEscapedCallsigns_data()
+  {
+    QTest::addColumn<QString>("txLog");
+    QTest::addColumn<QString>("call");
+    QTest::addColumn<QString>("today");
+    QTest::addColumn<QString>("yesterday");
+    QTest::addColumn<bool>("includeYesterday");
+    QTest::addColumn<bool>("expected");
+
+    QString const todayLog =
+      "2026-07-11,12:34:00,2026-07-11,12:34:56,K8R,FN31,50.260000,MSK144,+05,+02,,,,,,,\n";
+    QString const yesterdayCompoundLog =
+      "2026-07-10,23:58:00,2026-07-10,23:59:15,K8R/P,FN31,50.260000,MSK144,+05,+02,,,,,,,\n";
+    QString const prefixCompoundLog =
+      "2026-07-11,12:34:00,2026-07-11,12:34:56,EA8/K8R,IL18,50.260000,MSK144,+05,+02,,,,,,,\n";
+    QString const emptyCallLog =
+      "2026-07-11,12:34:00,2026-07-11,12:34:56,,FN31,50.260000,MSK144,+05,+02,,,,,,,\n";
+    QString const literalPlaceholderLog =
+      "2026-07-11,12:34:00,2026-07-11,12:34:56,...,FN31,50.260000,MSK144,+05,+02,,,,,,,\n";
+
+    QTest::newRow("unresolved hash does not match 3-letter call today")
+      << todayLog << QString {"..."} << QString {"2026-07-11"} << QString {"2026-07-10"} << true << false;
+    QTest::newRow("unresolved hash does not match literal placeholder")
+      << literalPlaceholderLog << QString {"..."} << QString {"2026-07-11"} << QString {"2026-07-10"} << true << false;
+    QTest::newRow("regex metacharacter in call does not act as wildcard")
+      << todayLog << QString {"K.R"} << QString {"2026-07-11"} << QString {"2026-07-10"} << false << false;
+    QTest::newRow("empty sender never matches empty csv call field")
+      << emptyCallLog << QString {} << QString {"2026-07-11"} << QString {"2026-07-10"} << true << false;
+    QTest::newRow("literal call matches today")
+      << todayLog << QString {"K8R"} << QString {"2026-07-11"} << QString {"2026-07-10"} << false << true;
+    QTest::newRow("compound call does not match yesterday when disabled")
+      << yesterdayCompoundLog << QString {"K8R/P"} << QString {"2026-07-11"} << QString {"2026-07-10"} << false << false;
+    QTest::newRow("compound call matches yesterday when enabled")
+      << yesterdayCompoundLog << QString {"K8R/P"} << QString {"2026-07-11"} << QString {"2026-07-10"} << true << true;
+    QTest::newRow("base call does not partially match suffix compound")
+      << yesterdayCompoundLog << QString {"K8R"} << QString {"2026-07-11"} << QString {"2026-07-10"} << true << false;
+    QTest::newRow("base call does not partially match prefix compound")
+      << prefixCompoundLog << QString {"K8R"} << QString {"2026-07-11"} << QString {"2026-07-10"} << false << false;
+    QTest::newRow("empty today date does not match arbitrary dates")
+      << todayLog << QString {"K8R"} << QString {} << QString {} << true << false;
+  }
+
+  void workedRecentlyInTxLogMatchesEscapedCallsigns()
+  {
+    QFETCH(QString, txLog);
+    QFETCH(QString, call);
+    QFETCH(QString, today);
+    QFETCH(QString, yesterday);
+    QFETCH(bool, includeYesterday);
+    QFETCH(bool, expected);
+
+    QCOMPARE(DecodeOutputPlan::workedRecentlyInTxLog(txLog, call, today, yesterday, includeYesterday),
+             expected);
+  }
+
   void experimentalFilterMarksUnknownLowSnrPayload()
   {
     DecodedText const message {"060500 -24  0.3 1500 ~  BADWORD OTHER TEXT"};
