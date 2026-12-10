@@ -929,6 +929,25 @@ private slots:
     QVERIFY (frequency.snapshot ().pendingRx);
   }
 
+  // "Monitor returns to last used frequency" off: the radio is never moved at
+  // startup, whatever the saved dial was; the dial follows the radio.
+  void noRestoreLeavesTheRadioAlone ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = monitoring ();
+    context.restore = false;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    auto const result = frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QVERIFY (!result.restorationAccepted);
+    QVERIFY (rig.commands.isEmpty ());
+    QCOMPARE (frequency.rx (), intermediate);
+    QCOMPARE (frequency.remembered (), intermediate);
+  }
+
   // Not monitoring: the dial still follows the radio, as before.
   void unmonitoredStartupFollowsTheRadio ()
   {

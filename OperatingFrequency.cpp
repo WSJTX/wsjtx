@@ -131,7 +131,7 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
       rxState_.observed = current.rx;
       if (monitoring && !(startup && context.restore && !context.echo)) remembered_ = rx_;
     }
-  if (rxUndelivered_ && current.online && dispatchToRig && monitoring && rx_
+  if (rxUndelivered_ && current.online && dispatchToRig && monitoring && context.restore && rx_
       && !context.echo && !recoveryRequired_)
     {
       // The dial was set (typically restored at startup) while the radio could
@@ -140,9 +140,11 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
       // radio would be adopted as the dial and later retunes would start from it.
       if (requestNominal (rx_, send, true)) result.restorationAccepted = true;
     }
-  else if (rxUndelivered_ && startup && !monitoring && current.rx && !recoveryRequired_)
+  else if (rxUndelivered_ && startup && (!monitoring || !context.restore) && current.rx
+           && !recoveryRequired_)
     {
-      // Not monitoring at startup: the dial follows the radio, as ever.
+      // Not monitoring at startup, or not restoring the last frequency: the
+      // radio is not moved and the dial follows it, as ever.
       rx_ = tx_ = current.rx;
       rxState_.observed = current.rx;
       rxUndelivered_ = false;
