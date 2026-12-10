@@ -714,6 +714,7 @@ private slots:
   void on_actionEnable_AP_DXcall_toggled (bool);
   void on_actionAuto_Clear_Avg_toggled (bool);
   void VHF_features_enabled(bool b);
+  void on_sbCwWpm_valueChanged (int);
   void on_sbSubmode_valueChanged(int n);
   void on_cbSendMsg_toggled(bool b);
   void on_cbShMsgs_toggled(bool b);

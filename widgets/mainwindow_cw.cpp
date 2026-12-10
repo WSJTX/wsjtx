@@ -33,6 +33,14 @@ void MainWindow::syncCwGenerator()
   m_cwGenerator.setToneHz (cwToneHz ());
 }
 
+// The commit and filler thresholds derive from the generator's unit, so a new
+// speed has to reach it before the next transmission, not during it.
+void MainWindow::on_sbCwWpm_valueChanged (int)
+{
+  if (m_mode != "CW") return;
+  syncCwGenerator ();
+}
+
 // Below one frame for JTTY; below two average characters for CW, which keeps
 // the operator's lead the same number of characters at any speed.
 qint64 MainWindow::liveEntryCommitThreshold() const
