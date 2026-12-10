@@ -37,8 +37,6 @@ extern dec_data_t& dec_data;
 extern int g_iptt;
 extern bool m_txing;
 extern bool pounce;
-extern bool filtered;
-extern bool ignored;
 extern bool wait_and_call;
 extern bool no_wait_and_call;
 extern QString ignoreList;
@@ -225,6 +223,55 @@ bool WaitFeaturesApplicationTestController::enableTxIs (bool enabled) const
 
 bool WaitFeaturesApplicationTestController::run ()
 {
+  if (!startReception ("FT8", "Recent decodes retain initial filters and Rx Frequency alerts")) return false;
+  {
+    auto * ui = window_->ui.data ();
+    auto const previous_cq = ui->cbCQonly->isChecked ();
+    auto const previous_reduce = ui->actionReduce_false_decodes->isChecked ();
+    QScopedValueRollback<bool> multithread {window_->m_multithreadFT8, false};
+    ui->cbCQonly->setChecked (false);
+    ui->actionReduce_false_decodes->setChecked (true);
+    auto draft = window_->m_config.builtin_decode_rules ();
+    auto * pane = ui->decodedTextBrowser;
+    pane->clear ();
+    deliverScriptedTestDecode (backend_, "120000 -24  0.3 1500 ~  BADWORD OTHER TEXT\n");
+    if (!require (!pane->toPlainText ().contains ("BADWORD"), "Reduce false decodes did not filter the weak payload.")) return false;
+    ui->actionReduce_false_decodes->setChecked (false);
+    deliverScriptedTestDecode (backend_, "120000 -24  0.3 1700 ~  BADWORD OTHER TEXT\n");
+    auto const samples = window_->decodeRuleSamples ();
+    if (!require (samples.size () >= 2 && pane->toPlainText ().contains ("BADWORD"),
+                  "The unfiltered control did not reach Band Activity.")) return false;
+    auto const blocked = window_->previewBuiltinDecodeRules (draft, samples.at (1));
+    auto const visible = window_->previewBuiltinDecodeRules (draft, samples.first ());
+    if (!require (blocked.hides_band_activity && blocked.filters_automatic_selection && !visible.hides_band_activity,
+                  "Preview lost the per-decode FT8 filter result after the option changed.")) return false;
+    draft.options["FiltersForWaitAndPounceOnly"] = true;
+    auto const selection = window_->previewBuiltinDecodeRules (draft, samples.at (1));
+    if (!require (!selection.hides_band_activity && selection.filters_automatic_selection,
+                  "Selection-only preview did not preserve the initial filter.")) return false;
+
+    ui->cbCQonly->setChecked (true);
+    draft.options["alert_MyCall"] = true;
+    draft.options["FiltersForWaitAndPounceOnly"] = false;
+    auto const my_call = DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::MyCall);
+    for (bool const suppress_rx : {false, true})
+      {
+        QScopedValueRollback<bool> pouncing {pounce, suppress_rx};
+        ui->decodedTextBrowser2->clear ();
+        auto const sender = suppress_rx ? QStringLiteral ("DL2ABC") : QStringLiteral ("DL1ABC");
+        record ("K1ABC " + sender + " -10");
+        auto const recent = window_->decodeRuleSamples ().first ();
+        auto const preview = window_->previewBuiltinDecodeRules (draft, recent);
+        if (!require (recent.context.legacy_sender_ == sender && preview.other_band_activity_suppression
+                      && !pane->toPlainText ().contains (sender)
+                      && ui->decodedTextBrowser2->toPlainText ().contains (sender) == !suppress_rx
+                      && preview.queued_alerts.count (my_call) == (suppress_rx ? 0 : 1),
+                      "My Call preview disagreed with the live Rx Frequency route under CQ-only.")) return false;
+      }
+    ui->cbCQonly->setChecked (previous_cq);
+    ui->actionReduce_false_decodes->setChecked (previous_reduce);
+  }
+
   if (!startReception ("FT8", "manual Enable Tx off resumes on a directed reply")) return false;
   window_->ui->autoButton->click ();
   if (!require (enableTxIs (true), "Enable Tx did not turn red when enabled.")) return false;
@@ -696,17 +743,86 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
     window_->ui->respondComboBox->setCurrentIndex (
       window_->ui->respondComboBox->findData (static_cast<int> (policy)));
   };
+  for (auto const policy : {AutoRespondPolicy::First, AutoRespondPolicy::MaxDistance,
+                           AutoRespondPolicy::MaxSignal, AutoRespondPolicy::MinSignal}) {
+    if (!startReception ("FT8", "Ignore List excludes a Pounce candidate without consuming its score")) return false;
+    selectPolicy (policy);
+    pounce = true;
+    window_->m_autoRespondScores.reset ();
+    window_->ui->actionIgnoreIgnored->setChecked (true);
+    window_->ui->cbBypass->setChecked (true);
+    ignoreList = "JA1ABC,";
+    auto const call = window_->ui->dxCallEntry->text ();
+    auto const grid = window_->ui->dxGridEntry->text ();
+    auto const frequency = window_->ui->RxFreqSpinBox->value ();
+    auto const tx1 = window_->ui->tx1->text ();
+    auto const tx3 = window_->ui->tx3->text ();
+    record ("CQ JA1ABC PM95", 1900);
+    if (!require (!window_->m_auto && window_->ui->dxCallEntry->text () == call
+                  && window_->ui->dxGridEntry->text () == grid && window_->ui->RxFreqSpinBox->value () == frequency
+                  && window_->ui->tx1->text () == tx1 && window_->ui->tx3->text () == tx3
+                  && !window_->m_autoRespondSelectionLatch.isSelected ()
+                  && !window_->m_waitCallAttempt && !window_->stopWCTimer.isActive (),
+                  "An excluded Pounce candidate changed the contact or consumed its selection.")) return false;
+    auto const samples = window_->decodeRuleSamples ();
+    if (!require (!samples.isEmpty () && samples.first ().context.legacy_sender_ == "JA1ABC",
+                  "The excluded Pounce candidate did not reach the live decoder.")) return false;
+    auto draft = window_->m_config.builtin_decode_rules ();
+    draft.options.insert ("IgnoreIgnored", true);
+    auto const preview = window_->previewBuiltinDecodeRules (draft, samples.first ());
+    if (!require (preview.filters_automatic_selection && !preview.hides_band_activity,
+                  "The preview did not distinguish a Pounce exclusion from a hidden row.")) return false;
+    record ("CQ JA2ABC PM95", 1900);
+    if (!require (window_->m_auto && window_->m_hisCall == "JA2ABC" && window_->m_waitCallAttempt,
+                  "An eligible caller with the same score was blocked after the excluded decode.")) return false;
+  }
+
+  for (bool const averaged : {false, true}) {
+    if (!startReception (averaged ? "Q65" : "FT8", averaged ? "Exclude averaged Q65 CQ replies" : "Exclude FT8 CQ replies")) return false;
+    if (averaged) window_->ui->actionInclude_averaging->setChecked (true);
+    window_->clearDX ();
+    if (averaged) window_->ui->actionInclude_averaging->setVisible (true);
+    selectPolicy (AutoRespondPolicy::First);
+    window_->auto_tx_mode (true);
+    window_->m_bCallingCQ = true;
+    auto const period = window_->m_activeJt9Decode.context.sequenceStart;
+    if (!require (window_->m_autoRespondPeriodState.observePeriod (period, true, true, AutoRespondPolicy::First),
+                  "The receive period did not arm for automatic replies.")) return false;
+    window_->ui->actionIgnoreIgnored->setChecked (true);
+    ignoreList = "JA1ABC,";
+    auto const suffix = averaged ? QStringLiteral (" q23") : QString {};
+    record ("K1ABC JA1ABC -10", 1500, suffix);
+    auto const samples = window_->decodeRuleSamples ();
+    if (!require (!samples.isEmpty () && samples.first ().context.legacy_sender_ == "JA1ABC"
+                  && samples.first ().averaged == averaged, "The excluded CQ reply did not take the intended decode route.")) return false;
+    if (!require (window_->m_autoRespondPeriodState.canClaimFirst (period)
+                  && !window_->m_bAutoReply && window_->m_hisCall != "JA1ABC",
+                  "An excluded CQ reply consumed the receive period's First claim.")) return false;
+    record ("K1ABC JA2ABC -10", 1500, suffix);
+    if (!require (window_->m_hisCall == "JA2ABC",
+                  QString {"An eligible CQ reply failed after an excluded caller (DX %1, calling %2, reply %3, first available %4)."}
+                    .arg (window_->m_hisCall).arg (window_->m_bCallingCQ).arg (window_->m_bAutoReply)
+                    .arg (window_->m_autoRespondPeriodState.canClaimFirst (period)))) return false;
+  }
+
+  if (!startReception ("FT8", "Ignore List preserves an established exchange")) return false;
+  window_->auto_tx_mode (true);
+  window_->ui->actionIgnoreIgnored->setChecked (true);
+  ignoreList = "W1AW,";
+  record ("K1ABC W1AW R-10");
+  if (!require (window_->m_auto && window_->m_ntx == 4,
+                "Automatic station exclusions prevented an established QSO from advancing.")) return false;
+
   auto candidate = [this] (QString const& payload) {
     DecodedText decoded {"120000 -10  0.3 1900 ~  " + payload};
     window_->updateRespondTarget (decoded, pounce,
-                                 window_->m_dateTimeSeqStart, false);
+                                 window_->m_dateTimeSeqStart, false, false);
   };
   for (auto const policy : {AutoRespondPolicy::First, AutoRespondPolicy::MaxDistance,
                            AutoRespondPolicy::MaxSignal, AutoRespondPolicy::MinSignal}) {
     if (!startReception ("FT8", "rejected Pounce candidate leaves selection available")) return false;
     selectPolicy (policy);
     pounce = true;
-    filtered = ignored = false;
     window_->m_autoRespondScores.reset ();
     auto const call = window_->ui->dxCallEntry->text ();
     auto const tx1 = window_->ui->tx1->text ();
@@ -1003,7 +1119,7 @@ bool WaitFeaturesApplicationTestController::tuneShutdownScenarios ()
           pounce = true;
           DecodedText cq {"120000 -10  0.3 1900 ~  CQ JA1ABC PM95"};
           window_->updateRespondTarget (cq, pounce,
-                                       window_->m_dateTimeSeqStart, false);
+                                       window_->m_dateTimeSeqStart, false, false);
         }
       };
       auto const rejected = [&] {

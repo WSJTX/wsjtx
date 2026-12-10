@@ -2,7 +2,9 @@
 #ifndef DISPLAYTEXT_H
 #define DISPLAYTEXT_H
 
+#include <functional>
 #include <optional>
+#include <initializer_list>
 #include <QTextEdit>
 #include <QFont>
 #include <QHash>
@@ -81,7 +83,7 @@ public:
   static DecodeAlertPreview previewDecodeAlerts (DecodeRules::BuiltinRuleSettings const& settings,
                                                   DecodedText const& decodedText,
                                                   DecodeClassification const& classification,
-                                                  FormattedDecodeRow const& formatted,
+                                                  std::initializer_list<FormattedDecodeRow const *> panes,
                                                   bool displayDXCCEntity, bool muted);
 
   bool displayDecodedText(DecodedText const& decodedText, QString const& myCall, QString const& mode,
@@ -90,7 +92,8 @@ public:
                           bool haveFSpread = false, float fSpread = 0.0, bool bDisplayPoints=false,
                           int points=-99, QString distance = "", bool alertsMuted=false,
                           DecodeClassification const * classification = nullptr, bool showRow = true,
-                          StateColors const& customRowColors = {});
+                          StateColors const& customRowColors = {}, bool queueAlerts = true,
+                          std::function<void()> const& beforeRow = {});
   void displayTransmittedText(QString text, QString modeTx, qint32 txFreq, bool bFastMode,
                               double TRperiod, bool bSuperfox);
   void displayQSY(QString text);

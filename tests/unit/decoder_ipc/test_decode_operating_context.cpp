@@ -119,6 +119,7 @@ void TestDecodeOperatingContext::retainedReceptionPreservesSourceAndRequestedCon
 {
   auto captured = context ();
   captured.diskData = true;
+  captured.myGrid = "FN31";
   captured.captureReceivedSamples (14 * 12000);
   auto current = context ();
   current.mode = "Q65";
@@ -129,6 +130,7 @@ void TestDecodeOperatingContext::retainedReceptionPreservesSourceAndRequestedCon
   current.submode = 2;
   current.decodeDepth = 1;
   current.myCall = "W1AW";
+  current.myGrid = "EM12";
 
   auto const redecode = current.withRetainedReception (captured);
   QVERIFY (redecode.diskData);
@@ -141,15 +143,22 @@ void TestDecodeOperatingContext::retainedReceptionPreservesSourceAndRequestedCon
   QCOMPARE (redecode.submode, captured.submode);
   QCOMPARE (redecode.decodeDepth, current.decodeDepth);
   QCOMPARE (redecode.myCall, current.myCall);
+  QCOMPARE (redecode.receiveCall (), captured.myCall);
+  QCOMPARE (redecode.myGrid, captured.myGrid);
   QVERIFY (!redecode.hasSameDecodeIdentity (current));
 }
 
 void TestDecodeOperatingContext::unidentifiedRetainedReceptionCannotBecomeLive ()
 {
-  auto const redecode = context ().withRetainedReception ({});
+  DecodeOperatingContext unidentified;
+  unidentified.myCall = "K9ABC";
+  unidentified.myGrid = "EN50";
+  auto const redecode = context ().withRetainedReception (unidentified);
   QVERIFY (redecode.diskData);
   QVERIFY (!redecode.sequenceStart.isValid ());
   QVERIFY (!redecode.receptionEnd.isValid ());
+  QVERIFY (redecode.receiveCall ().isEmpty ());
+  QVERIFY (redecode.myGrid.isEmpty ());
 }
 
 void TestDecodeOperatingContext::identityChangeMakesContextObsolete_data ()

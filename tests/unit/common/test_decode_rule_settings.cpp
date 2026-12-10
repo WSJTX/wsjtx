@@ -421,9 +421,109 @@ private Q_SLOTS:
     QVERIFY (!settings.filters_enabled);
   }
 
+  void missing_watchlists_are_repairable_without_rebuilding_the_profile ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings root {directory.filePath ("watchlist.ini"), QSettings::IniFormat};
+    auto builtins = load_decode_rule_profile (root).builtins;
+    auto dependent = rule ();
+    dependent.definition_.enabled_ = false;
+    dependent.definition_.expression_.children_ << predicate (Field::Watchlist, Operator::EqualsAny, {"dx"});
+    auto previous = root.value (unified_key).toMap ();
+    QVERIFY (!save_decode_rule_profile (root, {dependent}, builtins));
+    QCOMPARE (root.value (unified_key).toMap (), previous);
+    previous["custom"] = encode_rule_settings ({dependent});
+    root.setValue (unified_key, previous);
+    auto loaded = load_decode_rule_profile (root);
+    QCOMPARE (loaded.status, RuleSettingsStatus::Valid);
+    QVERIFY (watchlist_reference_error (loaded.custom.rules, loaded.builtins).contains (dependent.definition_.name_));
+    builtins.watchlists = {{"dx", "Renamed DX", {}, {}, {}, {}}};
+    QVERIFY (save_decode_rule_profile (root, loaded.custom.rules, builtins));
+    QCOMPARE (load_decode_rule_profile (root).builtins.watchlists.first ().name_, QString {"Renamed DX"});
+  }
+
+  void versioned_profile_preserves_resources_rule_ids_and_legacy_settings ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    auto const file = directory.filePath ("source.ini");
+    BuiltinRuleSettings expected;
+    auto authored = rule ();
+    auto const utc = QDateTime::fromString ("2026-12-09T12:00:00Z", Qt::ISODate);
+    {
+      QSettings root {file, QSettings::IniFormat};
+      root.setValue ("Common/HideToday", true);
+      QCOMPARE (load_decode_rule_profile (root).status, RuleSettingsStatus::Valid);
+      auto old = root.value (unified_key).toMap ();
+      old["version"] = 1;
+      old.remove ("resources");
+      auto options = old.value ("options").toMap ();
+      options.remove ("KeepCallersVisible");
+      old["options"] = options;
+      root.setValue (unified_key, old);
+      root.sync ();
+      auto const migrated = load_decode_rule_profile (root);
+      QCOMPARE (migrated.status, RuleSettingsStatus::Valid);
+      QVERIFY (!migrated.builtins.enabled ("KeepCallersVisible"));
+      QVERIFY (migrated.builtins.watchlists.isEmpty ());
+      QCOMPARE (root.value (unified_key).toMap (), old);
+
+      expected = migrated.builtins;
+      expected.options["KeepCallersVisible"] = true;
+      expected.options["HideToday"] = false;
+      expected.watchlists = {{"wanted", "Wanted", {{Operator::Regex, "^EA[68]/W1AW$"}},
+                              {{"EA8", "20m"}, {"K", "6m"}}, utc, utc.addDays (1)}};
+      expected.subdivisions = {{"EA8/W1AW", {29, "TF"}, utc.addSecs (600)}};
+      auto distance = predicate (Field::Distance, Operator::Range, {});
+      distance.condition_.maximum_age_seconds_ = 600;
+      distance.condition_.has_maximum_ = true;
+      distance.condition_.maximum_ = 2500.25;
+      auto absolute_dt = predicate (Field::AbsoluteDT, Operator::Range, {});
+      absolute_dt.condition_.has_maximum_ = true;
+      absolute_dt.condition_.maximum_ = 0.125;
+      auto history = predicate (Field::History, Operator::EqualsAny, {"true"});
+      history.condition_.history_.dimension_ = HistoryQuery::Dimension::Subdivision;
+      history.condition_.history_.criterion_ = HistoryQuery::Criterion::WorkedUnconfirmed;
+      history.condition_.history_.confirmation_policy_ = {"lotw-only", {"LoTW"}};
+      authored.definition_.expression_.children_ << predicate (Field::Watchlist, Operator::EqualsAny, {"wanted"})
+        << predicate (Field::DirectedCQ, Operator::EqualsAny, {"POTA"})
+        << predicate (Field::Subdivision, Operator::EqualsAny, {"29:TF"})
+        << predicate (Field::FullCallsign, Operator::Regex, {"^EA[68]/W[1,2]AW$"})
+        << predicate (Field::ReportedGrid, Operator::IsPresent, {}) << distance << absolute_dt << history;
+      authored.actions_[1].cooldown_seconds_ = 120;
+      authored.actions_[1].cooldown_group_ = AlertGroup::DXCC;
+      auto const bytes = encode_rule_settings ({authored});
+      auto downgraded = QJsonDocument::fromJson (bytes).object ();
+      QCOMPARE (downgraded.value ("version").toInt (), 3);
+      downgraded["version"] = 2;
+      QCOMPARE (decode_rule_settings (QJsonDocument {downgraded}.toJson ()).status, RuleSettingsStatus::Invalid);
+      QVERIFY (save_decode_rule_profile (root, {authored}, expected));
+      QCOMPARE (root.value (unified_key).toMap ().value ("version").toInt (), 2);
+    }
+
+    auto const restarted = directory.filePath ("restart.ini");
+    QVERIFY (QFile::copy (file, restarted));
+    QSettings root {restarted, QSettings::IniFormat};
+    auto const loaded = load_decode_rule_profile (root);
+    QCOMPARE (loaded.status, RuleSettingsStatus::Valid);
+    QVERIFY (loaded.builtins == expected);
+    QVERIFY ((loaded.custom.rules == QList<PolicyRule> {authored}));
+    QVERIFY (root.value ("Common/HideToday").toBool ());
+
+    auto future = root.value (unified_key).toMap ();
+    future["custom"] = QByteArray {R"({"version":4,"rules":[]})"};
+    future["options"] = QVariant {};
+    root.setValue (unified_key, future);
+    QCOMPARE (load_decode_rule_profile (root).status, RuleSettingsStatus::UnsupportedVersion);
+    QVERIFY (!recover_decode_rule_profile (root));
+    QVERIFY (!save_decode_rule_profile (root, {}, expected));
+    QCOMPARE (root.value (unified_key).toMap (), future);
+  }
+
   void newer_versions_are_distinct_from_malformed_settings ()
   {
-    auto newer = decode_rule_settings (R"({"version":3,"unknown":true})");
+    auto newer = decode_rule_settings (R"({"version":4,"unknown":true})");
     QCOMPARE (newer.status, RuleSettingsStatus::UnsupportedVersion);
     QVERIFY (newer.rules.isEmpty ());
     QVERIFY (!newer.policy);

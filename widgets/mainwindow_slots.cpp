@@ -49,7 +49,6 @@ extern bool second_Fox_alert;
 extern bool no_Fox_alert;
 extern bool pounce;
 extern bool filtered;
-extern bool ignored;
 extern bool keepTx5;
 extern bool no_logging;
 extern bool BlankLineInserted;
@@ -193,7 +192,6 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
       m_bCallingCQ = false;
       ui->autoButton->setChecked(false);  // ensure autoButton is unchecked
       filtered = false;
-      ignored = false;
       m_muted = false;
       m_autoRespondScores.reset();
   }
@@ -245,7 +243,6 @@ void MainWindow::on_stopButton_clicked()                       //stopButton
   cancelAutomaticCQSelection ();
   ui->autoButton->setChecked(false);  // ensure auoButton is unchecked
   filtered = false;
-  ignored = false;
   m_muted = false;
   check_button_color();
 }
@@ -689,7 +686,6 @@ void MainWindow::reset_transmit_controls_after_stop (bool keepWaitAndCall)
   m_footswitchTune=false;
   m_bTxTime=false;
   filtered = false;
-  ignored = false;
   m_muted = false;
   check_button_color();
 }

@@ -94,7 +94,7 @@ public:
   bool isLowConfidence () const;
   int frequencyOffset() const;  // hertz offset from the tuned dial or rx frequency, aka audio frequency
   int snr() const;
-  float dt() const;
+  double dt() const;
 
   // find and extract any report. Returns true if this is a standard message
   bool report(QString const& myBaseCall, QString const& dxBaseCall, /*mod*/QString& report) const;
@@ -134,7 +134,7 @@ private:
   unsigned time_seconds_ {0};
   int frequency_ {0};
   int snr_ {0};
-  float dt_ {0.f};
+  double dt_ {0.};
   bool valid_header_ {false};
   bool transmitted_ {false};
   QStringList message_captures_;

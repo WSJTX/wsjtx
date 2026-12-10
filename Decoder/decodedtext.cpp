@@ -165,7 +165,7 @@ DecodedText::DecodedText (QString const& the_string, QString const& receive_mode
   bool dt_ok = false;
   bool frequency_ok = false;
   snr_ = string_.mid (time_width, 4).toInt (&snr_ok);
-  dt_ = string_.mid (time_width + 4, 5).toFloat (&dt_ok);
+  dt_ = string_.mid (time_width + 4, 5).toDouble (&dt_ok);
   frequency_ = string_.mid (time_width + 9, 5).toInt (&frequency_ok);
   transmitted_ = string_.mid (time_width, 4).trimmed () == "Tx";
   unsigned const hour = utc.left (2).toUInt ();
@@ -292,7 +292,7 @@ int DecodedText::snr() const
   return snr_;
 }
 
-float DecodedText::dt() const
+double DecodedText::dt() const
 {
   return dt_;
 }

@@ -116,6 +116,8 @@ private Q_SLOTS:
   void domain_history_qualifies_subdivisions_and_tracks_coverage ();
   void domain_history_explains_missing_location_evidence ();
   void domain_history_partial_sources_prove_only_positive_results ();
+  void domain_history_requires_explicit_in_scope_lotw_evidence ();
+  void domain_history_lotw_keeps_incomplete_coverage_unknown ();
 
 private:
   QString data_directory () const;
@@ -1980,6 +1982,8 @@ void TestWorkedBeforeAdif::domain_history_uses_entity_scope_and_immutable_snapsh
   QVERIFY (!absent_call.value_);
   call.criterion_ = HistoryQuery::Criterion::Confirmed;
   QVERIFY (!current.query_ (station, call).known_);
+  call.confirmation_policy_ = {"lotw-only", {"LoTW"}};
+  QVERIFY (!confirmation_fact (current.confirmation_ (station, call), call.confirmation_policy_).known_);
 }
 
 void TestWorkedBeforeAdif::domain_history_preserves_precision_time_and_exact_modes ()
@@ -2305,6 +2309,138 @@ void TestWorkedBeforeAdif::domain_history_explains_missing_location_evidence ()
   auto const outside_scope = snapshot.query_ (station, query);
   QVERIFY (outside_scope.known_);
   QVERIFY (!outside_scope.value_);
+}
+
+void TestWorkedBeforeAdif::domain_history_requires_explicit_in_scope_lotw_evidence ()
+{
+  using namespace DecodeRules;
+  QVERIFY (write_data_file ("wsjtx_log.adi",
+    "<CALL:5>K3DUP<BAND:2>2M<MODE:3>FT4<QSO_DATE:8>20261106<TIME_ON:6>120000<EOR>"
+    "<CALL:5>K4PRI<BAND:2>2M<MODE:3>FT4<LOTW_QSL_RCVD:1>Y<EOR>"));
+  auto const supplemental = settings_dir_.filePath ("station.adi");
+  QVERIFY (write_data_file (supplemental,
+    "<CALL:5>K1YES<BAND:3>20M<MODE:3>FT8<QSO_DATE:8>20261106<TIME_ON:4>1200"
+      "<GRIDSQUARE:4>FN42<DXCC:3>291<STATE:2>MA<LOTW_QSL_RCVD:1:E>Y<EOR>"
+    "<CALL:5>K2NOT<BAND:2>2M<MODE:3>FT4<QSO_DATE:8>20261106<TIME_ON:4>1200<LOTW_QSL_RCVD:1>N<EOR>"
+    "<CALL:5>K3DUP<BAND:2>2M<MODE:3>FT4<QSO_DATE:8>20261106<TIME_ON:6>120000<LOTW_QSL_RCVD:1>N<EOR>"
+    "<CALL:5>K5MIX<BAND:2>2M<MODE:3>FT4<LOTW_QSL_RCVD:1>Y<LOTW_QSL_RCVD:1>N<EOR>"
+    "<CALL:5>K6OLD<BAND:2>2M<MODE:3>FT4<LOTW_QSL_RCVD:1>V<EOR>"
+    "<CALL:5>K7REQ<BAND:2>2M<MODE:3>FT4<LOTW_QSL_RCVD:1>R<EOR>"));
+  WorkedBefore worked {supplemental_configuration_.get ()};
+  int count {0};
+  QString error;
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  auto const snapshot = worked.history_snapshot ();
+  CallCandidate station;
+  station.full_callsign_ = "K1YES";
+  station.grid_ = "FN42";
+  station.dxcc_identity_ = {EntityKey::Namespace::CTYPrimaryPrefix, "K"};
+  station.subdivision_ = {291, "MA"};
+  HistoryQuery query;
+  query.band_ = "20M";
+  query.mode_ = "FT8";
+  query.criterion_ = HistoryQuery::Criterion::Confirmed;
+  query.confirmation_policy_ = {"lotw-only", {"LoTW"}};
+  auto const fact = [&] {
+    return confirmation_fact (snapshot.confirmation_ (station, query), query.confirmation_policy_);
+  };
+  for (auto dimension : {HistoryQuery::Dimension::Callsign, HistoryQuery::Dimension::DXCC,
+                         HistoryQuery::Dimension::Grid, HistoryQuery::Dimension::Subdivision})
+    {
+      query.dimension_ = dimension;
+      auto const confirmed = fact ();
+      QVERIFY (confirmed.known_);
+      QVERIFY (confirmed.value_);
+      QCOMPARE (QFileInfo {confirmed.provenance_.source_id_}.canonicalFilePath (), QFileInfo {supplemental}.canonicalFilePath ());
+    }
+  station.subdivision_ = {1, "MA"};
+  QVERIFY (fact ().known_);
+  QVERIFY (!fact ().value_);
+  station.subdivision_ = {};
+  QVERIFY (!fact ().known_);
+
+  query.dimension_ = HistoryQuery::Dimension::Callsign;
+  station.full_callsign_ = "K1YES/P";
+  QVERIFY (fact ().known_);
+  QVERIFY (!fact ().value_);
+  station.full_callsign_ = "K1YES";
+  query.mode_ = "FT4";
+  QVERIFY (fact ().known_);
+  QVERIFY (!fact ().value_);
+  query.band_ = "2M";
+  station.full_callsign_ = "K2NOT";
+  QVERIFY (fact ().known_);
+  QVERIFY (!fact ().value_);
+  query.since_ = QDateTime {QDate {2026, 11, 6}, QTime {12, 0}, Qt::UTC};
+  query.until_ = query.since_.addSecs (30);
+  QVERIFY (!fact ().known_);
+  query.until_ = query.since_.addSecs (60);
+  QVERIFY (fact ().known_);
+  QVERIFY (!fact ().value_);
+  query.since_ = {};
+  query.until_ = {};
+  for (auto const call : {"K3DUP", "K4PRI", "K5MIX", "K7REQ"})
+    {
+      station.full_callsign_ = QString::fromLatin1 (call);
+      QVERIFY (!fact ().known_);
+    }
+  station.full_callsign_ = "K6OLD";
+  QVERIFY (fact ().value_);
+  query.confirmation_policy_ = {"paper-only", {"Paper"}};
+  QVERIFY (!fact ().known_);
+}
+
+void TestWorkedBeforeAdif::domain_history_lotw_keeps_incomplete_coverage_unknown ()
+{
+  using namespace DecodeRules;
+  auto const supplemental = settings_dir_.filePath ("station.adi");
+  QByteArray const contacts {
+    "<CALL:5>K1YES<BAND:3>20M<GRIDSQUARE:4>FN42<LOTW_QSL_RCVD:1>Y<EOR>"
+    "<CALL:5>K2NOT<BAND:3>20M<GRIDSQUARE:4>FN43<LOTW_QSL_RCVD:1>N<EOR>"
+  };
+  QVERIFY (write_data_file (supplemental, contacts));
+  QVERIFY (write_data_file ("wsjtx_log.adi", "<CALL:5>K3UNK<BAND:3>20M<EOR>"));
+  WorkedBefore worked {supplemental_configuration_.get ()};
+  int count {0};
+  QString error;
+  QVERIFY2 (wait_for_load (worked, count, error), qPrintable (error));
+  auto const complete = worked.history_snapshot ();
+  CallCandidate station;
+  station.full_callsign_ = "K2NOT";
+  station.grid_ = "FN43";
+  HistoryQuery query;
+  query.band_ = "20M";
+  query.criterion_ = HistoryQuery::Criterion::Confirmed;
+  query.confirmation_policy_ = {"lotw-only", {"LoTW"}};
+  auto const fact = [&] (WorkedBefore::HistorySnapshot const& snapshot) {
+    return confirmation_fact (snapshot.confirmation_ (station, query), query.confirmation_policy_);
+  };
+  QVERIFY (fact (complete).known_);
+  QVERIFY (!fact (complete).value_);
+  query.dimension_ = HistoryQuery::Dimension::Grid;
+  QVERIFY (!fact (complete).known_);
+  station.grid_ = "FN42";
+  QVERIFY (fact (complete).value_);
+
+  QVERIFY (write_data_file (supplemental, contacts
+    + "<CALL:5>K5BAD<BAND:3>20M<LOTW_QSL_RCVD:1>Ybad<EOR>"
+      "<CALL:5>K6LOC<BAND:3>20M<GRIDSQUARE:4>FN44<GRIDSQUARE:4>FN45<LOTW_QSL_RCVD:1>Y<EOR>"
+      "<CALL:5>K4BAD<LOTW_QSL_RCVD:1>Y"));
+  QSignalSpy loaded {&worked, &WorkedBefore::finished_loading};
+  worked.reload ();
+  QVERIFY (loaded.count () || loaded.wait (5000));
+  auto const partial = worked.history_snapshot ();
+  QVERIFY (partial.revision_ > complete.revision_);
+  QCOMPARE (fact (partial).coverage_, SourceCoverage::Partial);
+  QVERIFY (fact (partial).value_);
+  station.grid_ = "FN44";
+  QVERIFY (!fact (partial).known_);
+  query.dimension_ = HistoryQuery::Dimension::Callsign;
+  QVERIFY (!fact (partial).known_);
+  QVERIFY (fact (complete).known_);
+  QVERIFY (!fact (complete).value_);
+  station.full_callsign_ = "K5BAD";
+  QVERIFY (!fact (partial).known_);
 }
 
 QTEST_MAIN (TestWorkedBeforeAdif)

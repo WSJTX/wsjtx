@@ -8,6 +8,131 @@ class TestHighlightingRules
   Q_OBJECT
 
 private:
+  Q_SLOT void watchlists_preserve_band_slots_and_use_receive_utc ()
+  {
+    using namespace DecodeRules;
+    auto context = context_for_message ("CQ K1ABC");
+    context.band_ = "20m";
+    context.reception_utc_ = QDateTime::fromString ("2026-12-10T23:59:00Z", Qt::ISODate);
+    context.watchlists_ = {{"slots", "Mixed slots", {}, {{"K", "6m"}, {"DL", "20m"}},
+                            context.reception_utc_, context.reception_utc_.addSecs (60)}};
+    int lookups = 0;
+    context.geography_ = [&] (CallCandidate& candidate) {
+      ++lookups;
+      candidate.dxcc_identity_ = {EntityKey::Namespace::CTYPrimaryPrefix, "K"};
+    };
+    Condition on_list;
+    on_list.field_ = Field::Watchlist;
+    on_list.operator_ = Operator::EqualsAny;
+    on_list.values_ = QStringList {"slots"};
+    RuleDefinition rule;
+    rule.conditions_ = {on_list};
+    RuleSet policy {{rule}};
+    QVERIFY (policy.valid ());
+    QVERIFY (!policy.evaluate (context).matched_);
+    QCOMPARE (lookups, 1);
+    context.band_ = "6m";
+    QVERIFY (policy.evaluate (context).matched_);
+    context.band_ = "20m";
+    context.watchlists_[0].senders_ << SenderPattern {Operator::Regex, "^K[0-9]ABC$"};
+    QVERIFY (policy.evaluate (context).matched_);
+    QCOMPARE (lookups, 2);
+    context.reception_utc_ = context.watchlists_[0].ends_;
+    QVERIFY (!policy.evaluate (context).matched_);
+    QCOMPARE (lookups, 2);
+    context.reception_utc_ = {};
+    QCOMPARE (policy.evaluate (context).explanations_.first ().outcome_, Truth::Unknown);
+  }
+
+  Q_SLOT void parsed_message_predicates_validate_booleans_and_test_direction_presence ()
+  {
+    using namespace DecodeRules;
+    RuleDefinition rule;
+    Condition condition;
+    condition.operator_ = Operator::EqualsAny;
+    for (auto field : {Field::CallingCQ, Field::AddressedToMe, Field::FinishingQso})
+      {
+        condition.field_ = field;
+        condition.values_ = QStringList {"yes"};
+        rule.conditions_ = {condition};
+        QVERIFY (!RuleSet {{rule}}.valid ());
+        condition.values_ = QStringList {"false"};
+        rule.conditions_ = {condition};
+        QVERIFY (RuleSet {{rule}}.valid ());
+      }
+
+    condition.field_ = Field::DirectedCQ;
+    condition.values_.clear ();
+    condition.operator_ = Operator::IsPresent;
+    rule.conditions_ = {condition};
+    RuleSet present {{rule}};
+    rule.conditions_[0].operator_ = Operator::IsMissing;
+    RuleSet missing {{rule}};
+    DecodeContext context;
+    context.calling_cq_ = true;
+    QVERIFY (!present.evaluate (context).matched_);
+    QVERIFY (missing.evaluate (context).matched_);
+    context.cq_designator_ = "POTA";
+    QVERIFY (present.evaluate (context).matched_);
+    QVERIFY (!missing.evaluate (context).matched_);
+  }
+
+  Q_SLOT void grid_estimates_prefer_current_report_and_require_opt_in_fallback ()
+  {
+    using namespace DecodeRules;
+    auto context = context_for_message ("CQ K1ABC");
+    context.operator_grid_ = "FN42";
+    context.observation_utc_ = QDateTime::fromString ("2026-12-09T12:02:00Z", Qt::ISODate);
+    auto& sender = context.calls_.front ();
+    sender.recent_grid_ = "FN43";
+    sender.recent_grid_provenance_ = {FactSource::RecentDecode, "receiver/earlier decode", context.observation_utc_.addSecs (-60), 4};
+    Condition nearby;
+    nearby.field_ = Field::Distance;
+    nearby.operator_ = Operator::Range;
+    nearby.has_minimum_ = nearby.has_maximum_ = true;
+    nearby.minimum_ = 111;
+    nearby.maximum_ = 112;
+    RuleDefinition rule;
+    rule.conditions_ = {nearby};
+    QCOMPARE (RuleSet {{rule}}.evaluate (context).explanations_.first ().outcome_, Truth::Unknown);
+
+    rule.conditions_[0].maximum_age_seconds_ = 60;
+    auto const fallback = RuleSet {{rule}}.evaluate (context);
+    QVERIFY (fallback.matched_);
+    QCOMPARE (fallback.explanations_.first ().provenance_.observed_at_, sender.recent_grid_provenance_.observed_at_);
+    QVERIFY (fallback.explanations_.first ().provenance_.detail_.contains ("FN43"));
+    rule.conditions_[0].maximum_age_seconds_ = 59;
+    QVERIFY (!RuleSet {{rule}}.evaluate (context).matched_);
+
+    rule.conditions_[0].maximum_age_seconds_ = 600;
+    sender.grid_ = "FN44";
+    sender.provenance_[Field::Grid] = {FactSource::Decode};
+    auto const current = RuleSet {{rule}}.evaluate (context);
+    QVERIFY (!current.matched_);
+    QCOMPARE (current.explanations_.first ().outcome_, Truth::False);
+    QCOMPARE (current.explanations_.first ().provenance_.source_, FactSource::Decode);
+
+    rule.conditions_[0].field_ = Field::Bearing;
+    rule.conditions_[0].minimum_ = 0.;
+    rule.conditions_[0].maximum_ = 0.01;
+    QVERIFY (RuleSet {{rule}}.evaluate (context).matched_);
+    sender.grid_ = "FN42";
+    QCOMPARE (RuleSet {{rule}}.evaluate (context).explanations_.first ().outcome_, Truth::Unknown);
+  }
+
+  Q_SLOT void subdivision_requires_an_unambiguous_unexpired_full_call_mapping ()
+  {
+    using namespace DecodeRules;
+    auto const utc = QDateTime::fromString ("2026-12-09T12:00:00Z", Qt::ISODate);
+    QList<SubdivisionMapping> mappings {{"EA8/W1AW", {29, "TF"}, utc.addSecs (60)}};
+    QVERIFY ((find_subdivision (mappings, "EA8/W1AW", utc) == SubdivisionKey {29, "TF"}));
+    QVERIFY (!find_subdivision (mappings, "W1AW", utc).valid ());
+    QVERIFY (!find_subdivision (mappings, "EA8/W1AW", utc.addSecs (60)).valid ());
+    mappings << SubdivisionMapping {"EA8/W1AW", {291, "TF"}, utc.addSecs (1)};
+    QVERIFY (!find_subdivision (mappings, "EA8/W1AW", utc).valid ());
+    QVERIFY ((find_subdivision (mappings, "EA8/W1AW", utc.addSecs (1)) == SubdivisionKey {29, "TF"}));
+  }
+
   Q_SLOT void evidence_collection_is_selective_bounded_and_atomic ()
   {
     using namespace DecodeRules;
@@ -158,6 +283,17 @@ private:
     RuleSet duplicate {{other, other}};
     QCOMPARE (duplicate.evaluate (context).matches_.size (), 2); QCOMPARE (calls, 1);
     QCOMPARE (evidence.evidence_[1].confirmed_on_, QDate (2026, 11, 1));
+
+    rule.conditions_[0].history_.criterion_ = HistoryQuery::Criterion::WorkedUnconfirmed;
+    evidence.evidence_.clear ();
+    evidence.coverage_ = SourceCoverage::Partial;
+    QCOMPARE (RuleSet {{rule}}.evaluate (context).explanations_.first ().outcome_, Truth::Unknown);
+    QVERIFY (!RuleSet {{rule}}.evaluate (context).matched_);
+    rule.conditions_[0].negated_ = false;
+    evidence.coverage_ = SourceCoverage::Complete;
+    QVERIFY (RuleSet {{rule}}.evaluate (context).matched_);
+    evidence.evidence_ = {{"LoTW", ConfirmationEvidence::Status::Confirmed, {}, "fixture", 42}};
+    QVERIFY (!RuleSet {{rule}}.evaluate (context).matched_);
     QVERIFY (!evidence.evidence_[0].confirmed_on_.isValid ());
   }
 

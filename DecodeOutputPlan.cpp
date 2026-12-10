@@ -344,6 +344,24 @@ namespace DecodeOutputPlan
     return false;
   }
 
+  bool workedRecentlyInTxLog (QString const& txLog, QString const& sender, QDate const& today, bool includeYesterday)
+  {
+    if (!today.isValid ()) return false;
+    return workedRecentlyInTxLog (txLog, sender, today.toString (Qt::ISODate),
+                                  today.addDays (-1).toString (Qt::ISODate), includeYesterday);
+  }
+
+  SelectionExclusions selectionExclusions (QString const& sender, bool workedOnBand,
+                                           SelectionFilterContext const& context)
+  {
+    if (sender.isEmpty ()) return {};
+    return {
+      context.ignoreListed && ignoreListContains (context.ignoreList, sender),
+      context.ignoreWorkedOnBand && !context.bypass && workedOnBand,
+      context.ignoreWorkedToday && workedRecentlyInTxLog (context.txLog, sender, context.todayUtc, context.includeYesterday)
+    };
+  }
+
   VisibilityFilterDecision decideVisibilityFilter(DecodedText const& message,
                                                   VisibilityFilterContext const& context)
   {

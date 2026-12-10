@@ -22,6 +22,82 @@ namespace DecodeRules
 {
   namespace
   {
+    bool has_receive_payload (DecodedText const& decoded)
+    {
+      return decoded.hasValidHeader () && !decoded.isTX () && !decoded.payload ().isEmpty ();
+    }
+
+    bool resolved_call (QString const& call, DecodedCallState state)
+    {
+      return (state == DecodedCallState::Literal || state == DecodedCallState::ResolvedHash)
+        && Radio::is_callsign (call);
+    }
+
+    std::optional<bool> addressed_to_call (DecodedText const& decoded, QString const& operator_call)
+    {
+      auto const& fields = decoded.fields ();
+      if (!has_receive_payload (decoded) || fields.hasMalformedCalls || fields.kind == DECODER_MESSAGE_NONE
+          || operator_call.isEmpty ()) return {};
+      if (fields.cq || fields.kind == DECODER_MESSAGE_TEXT || fields.kind == DECODER_MESSAGE_BEACON)
+        return false;
+      if (!fields.completeTail) return {};
+
+      auto const full_call = operator_call.trimmed ().toUpper ();
+      auto const base_call = Radio::base_callsign (full_call);
+      auto const matches = [&] (QString const& recipient, DecodedCallState state) {
+        return (recipient == full_call || recipient == base_call) && resolved_call (recipient, state);
+      };
+      if (matches (fields.destination, fields.destinationState)
+          || matches (fields.acknowledgedRecipient, fields.acknowledgedRecipientState)) return true;
+      if (fields.destinationState == DecodedCallState::UnresolvedHash
+          || fields.acknowledgedRecipientState == DecodedCallState::UnresolvedHash) return {};
+      return false;
+    }
+
+    void add_parsed_facts (DecodeContext& context, DecodedText const& decoded, QString const& operator_call)
+    {
+      auto const& fields = decoded.fields ();
+      if (!has_receive_payload (decoded) || fields.hasMalformedCalls || fields.kind == DECODER_MESSAGE_NONE)
+        return;
+
+      if (!fields.cq || fields.completeTail)
+        {
+          context.calling_cq_ = fields.cq;
+          context.provenance_[Field::CallingCQ] = {FactSource::Decode, {}};
+          context.provenance_[Field::DirectedCQ] = {FactSource::Decode, {}};
+          if (fields.cq && fields.destination.startsWith (QLatin1String ("CQ ")))
+            context.cq_designator_ = fields.destination.mid (3);
+          else if (fields.cq && fields.destination == QLatin1String ("CQDX"))
+            context.cq_designator_ = QStringLiteral ("DX");
+        }
+
+      context.addressed_to_me_ = addressed_to_call (decoded, operator_call);
+      if (context.addressed_to_me_.has_value ())
+        context.provenance_[Field::AddressedToMe] = {FactSource::Decode, {}};
+
+      auto const signoff = fields.exchangeKind == DECODER_EXCHANGE_SIGNOFF
+        || fields.exchangeKind == DECODER_EXCHANGE_RR73 || fields.kind == DECODER_MESSAGE_DUAL;
+      if (!signoff || fields.completeTail)
+        {
+          context.finishing_qso_ = signoff && !fields.cq;
+          context.provenance_[Field::FinishingQso] = {FactSource::Decode, {}};
+        }
+    }
+
+    void set_geography (CallCandidate& candidate, AD1CCty::Record const& record)
+    {
+      auto const& identity = record.dxcc;
+      candidate.has_dxcc_ = !identity.name.isEmpty ();
+      candidate.dxcc_entity_ = identity.name;
+      candidate.dxcc_prefix_ = identity.primary_prefix;
+      candidate.dxcc_identity_ = {EntityKey::Namespace::CTYPrimaryPrefix, identity.primary_prefix};
+      candidate.continent_ = QString::fromLatin1 (AD1CCty::continent (record.continent));
+      candidate.cq_zone_ = record.CQ_zone;
+      candidate.itu_zone_ = record.ITU_zone;
+      for (auto field : {Field::DXCCEntity, Field::DXCCPrefix, Field::DXCCIdentity, Field::Continent, Field::CQZone, Field::ITUZone})
+        candidate.provenance_[field] = {FactSource::EntityDatabase, QStringLiteral ("cty.dat")};
+    }
+
     DecodeContext observation_context (DecodedText const& decoded, DecodeOperatingContext const& operating,
                                        ContextInputs const& inputs)
     {
@@ -34,6 +110,8 @@ namespace DecodeRules
       result.observation_utc_ = operating.receptionEnd.toUTC ();
       result.evaluation_utc_ = inputs.evaluation_utc_.toUTC ();
       result.playback_ = operating.diskData;
+      result.mode_ = operating.mode;
+      result.band_ = operating.band;
       result.has_standard_message_ = true;
       result.standard_message_ = decoded.isStandardMessage ();
       result.low_confidence_ = decoded.isLowConfidence ();
@@ -48,18 +126,24 @@ namespace DecodeRules
     }
   }
 
+  bool addressed_to_operator (DecodedText const& decoded, QString const& operator_call)
+  {
+    return addressed_to_call (decoded, operator_call).value_or (false);
+  }
+
   DecodeContext build_observation (DecodedText const& decoded, DecodeOperatingContext const& operating,
                                    ContextInputs const& inputs)
   {
     auto result = observation_context (decoded, operating, inputs);
     if (!result.standard_message_ || result.low_confidence_ || result.playback_) return result;
     auto const& fields = decoded.fields ();
-    if (!Radio::is_callsign (fields.sender) || fields.grid.isEmpty ()) return result;
+    if (!resolved_call (fields.sender, fields.senderState)) return result;
     CallCandidate sender;
     sender.full_callsign_ = fields.sender.trimmed ().toUpper ();
     sender.grid_ = fields.grid.toUpper ();
     sender.is_target_ = true;
-    sender.provenance_[Field::Grid] = {FactSource::Decode, result.observation_id_, result.observation_utc_, static_cast<int> (sender.grid_.size ())};
+    if (!sender.grid_.isEmpty ())
+      sender.provenance_[Field::Grid] = {FactSource::Decode, result.observation_id_, result.observation_utc_, static_cast<int> (sender.grid_.size ())};
     result.calls_ << sender;
     return result;
   }
@@ -74,20 +158,26 @@ namespace DecodeRules
     auto const& fields = decodedtext.fields ();
     result.legacy_sender_ = fields.sender;
     result.legacy_exchange_ = fields.grid;
-    result.mode_ = operating.mode;
+    result.operator_call_ = operating.receiveCall ();
+    result.operator_grid_ = operating.myGrid;
+    add_parsed_facts (result, decodedtext, result.operator_call_);
     result.history_mode_ = AdifQso::base_mode (operating.mode);
     if (result.history_mode_ != operating.mode) result.history_submode_ = operating.mode;
-    result.band_ = operating.band;
     result.has_rf_frequency_ = operating.periodFrequency > 0;
     result.rf_frequency_hz_ = operating.periodFrequency + decodedtext.frequencyOffset ();
     result.has_audio_frequency_ = true;
     result.audio_frequency_hz_ = decodedtext.frequencyOffset ();
     result.has_snr_ = true;
     result.snr_ = decodedtext.snr ();
-    result.has_dt_ = true;
-    result.dt_ = decodedtext.dt ();
+    result.has_dt_ = decodedtext.hasValidHeader () && !decodedtext.isTX ();
+    if (result.has_dt_)
+      {
+        result.dt_ = decodedtext.dt ();
+        for (auto field : {Field::DT, Field::AbsoluteDT})
+          result.provenance_[field] = {FactSource::Decode, {}};
+      }
 
-    for (auto field : {Field::Message, Field::AudioFrequency, Field::SNR, Field::DT, Field::StandardMessage})
+    for (auto field : {Field::Message, Field::AudioFrequency, Field::SNR, Field::StandardMessage})
       result.provenance_[field] = {FactSource::Decode, {}};
     for (auto field : {Field::Band, Field::Mode, Field::RFFrequency})
       result.provenance_[field] = {FactSource::OperatingContext, {}};
@@ -143,23 +233,22 @@ namespace DecodeRules
         if (Radio::is_callsign (token) && !looks_like_grid_token (token))
           add_candidate (token, match.capturedStart (), false, false);
       }
-    if (geography)
+    if (geography && inputs.lazy_geography_)
+      {
+        result.geography_ = [geography] (CallCandidate& candidate) {
+          set_geography (candidate, geography (candidate.full_callsign_));
+        };
+        result.country_name_ = [geography, entity_view] (QString const& call) {
+          return geography (call).identity (entity_view).abbreviated_name;
+        };
+      }
+    else if (geography)
       {
         QMap<QString, QString> country_names;
         for (auto& candidate : result.calls_)
           {
             auto const record = geography (candidate.full_callsign_);
-            auto const& identity = record.dxcc;
-            candidate.has_dxcc_ = !identity.name.isEmpty ();
-            candidate.dxcc_entity_ = identity.name;
-            candidate.dxcc_prefix_ = identity.primary_prefix;
-            candidate.dxcc_identity_ = {EntityKey::Namespace::CTYPrimaryPrefix, identity.primary_prefix};
-            candidate.continent_ = QString::fromLatin1 (AD1CCty::continent (record.continent));
-            candidate.cq_zone_ = record.CQ_zone;
-            candidate.itu_zone_ = record.ITU_zone;
-            for (auto field : {Field::DXCCEntity, Field::DXCCPrefix, Field::Continent, Field::CQZone, Field::ITUZone})
-              candidate.provenance_[field] = {FactSource::EntityDatabase, QStringLiteral ("cty.dat")};
-            candidate.provenance_[Field::DXCCIdentity] = {FactSource::EntityDatabase, QStringLiteral ("cty.dat")};
+            set_geography (candidate, record);
             country_names.insert (candidate.full_callsign_, record.identity (entity_view).abbreviated_name);
           }
         result.country_name_ = [country_names] (QString const& call) { return country_names.value (call); };

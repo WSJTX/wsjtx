@@ -489,6 +489,96 @@ bool BestSPApplicationTestController::run ()
         }
     }
 
+  {
+    if (!startRequest (14080000, "Keep callers visible with explicit display exclusions")) return false;
+    auto& config = window_->m_config;
+    auto * pane = window_->ui->decodedTextBrowser;
+    auto * ignore_action = window_->ui->actionHideIgnored;
+    auto * cq_only = window_->ui->cbCQonly;
+    auto const ignored_before = ignore_action->isChecked ();
+    auto const cq_only_before = cq_only->isChecked ();
+    auto const previous_ignore_list = ignoreList;
+    auto restore = qScopeGuard ([&] {
+      if (ignore_action->isChecked () != ignored_before) ignore_action->trigger ();
+      cq_only->setChecked (cq_only_before);
+      ignoreList = previous_ignore_list;
+      config.set_decode_rule_menu_switch ("KeepCallersVisible", false);
+      config.set_decode_rule_menu_switch ("Whitelisted", false);
+      config.set_decode_rule_menu_switch ("FiltersForWaitAndPounceOnly", false);
+    });
+    if (!require (config.set_decode_rule_menu_switch ("KeepCallersVisible", true),
+                  "Could not enable caller visibility.")) return false;
+    cq_only->setChecked (true);
+    auto check_caller = [&] (QString const& payload, bool visible) {
+      pane->clear ();
+      if (!record (payload)) return false;
+      auto const samples = window_->decodeRuleSamples ();
+      if (!require (!samples.isEmpty (), "No sample was captured for the caller.")) return false;
+      auto const preview = window_->previewBuiltinDecodeRules (config.builtin_decode_rules (), samples.first ());
+      auto const sender_and_exchange = payload.section (QLatin1Char (' '), 1);
+      return require (pane->toPlainText ().contains (sender_and_exchange) == visible
+                        && preview.keeps_caller_visible == visible
+                        && preview.hides_band_activity != visible
+                        && preview.filters_automatic_selection,
+                      QString {"Live or preview caller visibility disagreed for %1."}.arg (payload));
+    };
+    pane->clear ();
+    scripted->record ("K2ABC W1AW -10", -10, 1900, "120015");
+    if (!require (config.insert_blank () && pane->toPlainText ().isEmpty (),
+                  "A CQ-only hidden row left an orphan period separator.")) return false;
+    scripted->record ("K1ABC VE3ABC -09", -10, 1900, "120015");
+    if (!require (pane->toPlainText ().contains ("------") && pane->toPlainText ().contains ("VE3ABC -09"),
+                  "The first restored caller did not receive a period separator.")) return false;
+    scripted->record ("K1ABC VE3ABC -08", -10, 1900, "120015");
+    if (!require (pane->document ()->blockCount () == 3,
+                  "A second caller in the same period received a duplicate separator.")) return false;
+
+    if (!check_caller ("K1ABC VE3ABC -10", true)
+        || !check_caller ("K1ABC JA2BAD -10", false)
+        || !check_caller ("<...> VE3ABC R-10", false)) return false;
+
+    ignoreList = "VE3ABC,";
+    if (!ignore_action->isChecked ()) ignore_action->trigger ();
+    if (!check_caller ("K1ABC VE3ABC R-10", false)) return false;
+
+    ignoreList.clear ();
+    if (!require (config.set_decode_rule_menu_switch ("Whitelisted", true),
+                  "Could not enable the whitelist.")) return false;
+    if (!check_caller ("K1ABC VE3ABC -11", false)) return false;
+    if (!require (config.set_decode_rule_menu_switch ("FiltersForWaitAndPounceOnly", true),
+                  "Could not restrict filters to automatic selection.")) return false;
+    if (!check_caller ("K1ABC VE3ABC -12", true)
+        || !check_caller ("K1ABC JA2BAD -13", true)
+        || !complete ({})) return false;
+  }
+  {
+    scenario_ = "Preview preserves a rover's recent grid at reception";
+    DecodeOperatingContext reception;
+    reception.mode = "FT8";
+    reception.band = "20m";
+    reception.myGrid = "FN31";
+    reception.trPeriod = 15;
+    reception.sequenceStart = QDateTime::currentDateTimeUtc ().addSecs (-30);
+    auto observe = [&] (QString const& payload) {
+      reception.captureReceivedSamples (12000);
+      window_->rememberDecodeRuleSample (DecodedText {QString {"120000 -10  0.2 1000 ~  "} + payload}, reception);
+      reception.sequenceStart = reception.sequenceStart.addSecs (5);
+    };
+    observe ("CQ W9XYZ FN42");
+    observe ("K1ABC W9XYZ -10");
+    observe ("CQ W9XYZ EM12");
+    auto const samples = window_->decodeRuleSamples ();
+    if (!require (samples.size () >= 3 && samples.at (1).context.legacy_sender_ == "W9XYZ",
+                  "The rover's first follow-up sample is missing.")) return false;
+    auto const& old_sender = samples.at (1).context.calls_.last ();
+    auto const& new_sender = samples.first ().context.calls_.first ();
+    if (!require (old_sender.is_target_ && old_sender.grid_.isEmpty () && old_sender.recent_grid_ == "FN42"
+                    && old_sender.recent_grid_provenance_.source_ == DecodeRules::FactSource::RecentDecode
+                    && old_sender.recent_grid_provenance_.observed_at_.isValid ()
+                    && new_sender.grid_ == "EM12",
+                  "A later rover report changed an earlier preview sample.")) return false;
+  }
+
   if (!startRequest (14080000, "late DXCC priority")
       || !record ("CQ W1AW FN31") || !record ("CQ JA1ABC PM95")
       || !complete ("JA1ABC")) return false;

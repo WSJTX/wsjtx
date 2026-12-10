@@ -57,6 +57,91 @@ private Q_SLOTS:
     QCOMPARE (shown.alert, QString {"DXcall"});
   }
 
+  void alert_cooldown_starts_on_acceptance_and_preview_is_read_only ()
+  {
+    using State = AlertCooldown::State;
+    using namespace std::chrono;
+    auto now = AlertCooldown::Clock::time_point {};
+    AlertCooldown cooldown {[&] {return now;}};
+    DecodeContext reception;
+    reception.band_ = "20m";
+    reception.mode_ = "FT8";
+    CallCandidate sender;
+    sender.full_callsign_ = "EA8/W1AW";
+    sender.is_target_ = true;
+    sender.grid_ = "IL18";
+    sender.provenance_[Field::Grid] = {FactSource::Decode};
+    reception.calls_ = {sender};
+    EditorRuleEffects effects;
+    effects.alert = "Wanted";
+    effects.alert_rule_id = "wanted";
+    effects.cooldown_seconds = 10;
+
+    auto const key = alert_cooldown_key (effects, reception);
+    QVERIFY (key.has_value ());
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::Ready);
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::Ready);
+    QVERIFY (cooldown.begin (key, effects.cooldown_seconds));
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::Pending);
+    QVERIFY (!cooldown.begin (key, effects.cooldown_seconds));
+    now += seconds {20};
+    cooldown.finish (key, false);
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::Ready);
+    QVERIFY (cooldown.begin (key, effects.cooldown_seconds));
+    now += seconds {20};
+    cooldown.finish (key, true);
+    now += milliseconds {9999};
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::CoolingDown);
+    QVERIFY (!cooldown.begin (key, effects.cooldown_seconds));
+
+    auto edited = effects;
+    edited.alert = "DXcall";
+    QCOMPARE (cooldown.state (alert_cooldown_key (edited, reception), edited.cooldown_seconds), State::CoolingDown);
+    edited.cooldown_seconds = 5;
+    QVERIFY (cooldown.begin (key, edited.cooldown_seconds));
+    cooldown.finish (key, false);
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::CoolingDown);
+
+    auto other = reception;
+    other.mode_ = "FT4";
+    QCOMPARE (cooldown.state (alert_cooldown_key (effects, other), effects.cooldown_seconds), State::Ready);
+    other = reception;
+    other.band_ = "6m";
+    QCOMPARE (cooldown.state (alert_cooldown_key (effects, other), effects.cooldown_seconds), State::Ready);
+    other = reception;
+    other.calls_[0].full_callsign_ = "W1AW";
+    QCOMPARE (cooldown.state (alert_cooldown_key (effects, other), effects.cooldown_seconds), State::Ready);
+    auto other_rule = effects;
+    other_rule.alert_rule_id = "independent";
+    QCOMPARE (cooldown.state (alert_cooldown_key (other_rule, reception), effects.cooldown_seconds), State::Ready);
+    other.playback_ = true;
+    QVERIFY (!alert_cooldown_key (effects, other));
+    now += milliseconds {1};
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::Ready);
+    edited.cooldown_seconds = 120;
+    QCOMPARE (cooldown.state (key, edited.cooldown_seconds), State::CoolingDown);
+    QVERIFY (cooldown.begin (key, effects.cooldown_seconds));
+    cooldown.finish (key, true);
+
+    effects.cooldown_group = AlertGroup::Grid;
+    other = reception;
+    other.calls_[0].full_callsign_ = "EA8/VE3XYZ";
+    QVERIFY (alert_cooldown_key (effects, other) == alert_cooldown_key (effects, reception));
+    other.calls_[0].grid_ = "IL28";
+    QVERIFY (alert_cooldown_key (effects, other) != alert_cooldown_key (effects, reception));
+    other.calls_[0].provenance_.clear ();
+    QVERIFY (!alert_cooldown_key (effects, other));
+
+    effects.cooldown_group = AlertGroup::DXCC;
+    int lookups = 0;
+    other.geography_ = [&] (CallCandidate& candidate) {++lookups; candidate.dxcc_identity_ = {EntityKey::Namespace::CTYPrimaryPrefix, "EA8"};};
+    QVERIFY (alert_cooldown_key (effects, other));
+    QCOMPARE (lookups, 1);
+    effects.cooldown_seconds = 0;
+    QVERIFY (!alert_cooldown_key (effects, other));
+    QCOMPARE (lookups, 1);
+  }
+
   void editor_sender_negation_cannot_match_the_destination_or_a_missing_sender ()
   {
     auto exclude = rule ("except", {action ("hide", PolicyActionKind::SuppressVisibility, "band-activity")});
@@ -135,6 +220,18 @@ private Q_SLOTS:
     auto annotations_only = PolicySet {{wanted}}.evaluate (context);
     QCOMPARE (annotations_only.annotations_.size (), 1);
     QVERIFY (annotations_only.decisions_.isEmpty ());
+
+    context.calls_[0].dxcc_identity_ = {};
+    int lookups = 0;
+    context.geography_ = [&] (CallCandidate& call) {
+      ++lookups;
+      call.dxcc_identity_.value_ = "K";
+    };
+    auto const lazy = policies.evaluate (context, false);
+    QCOMPARE (lazy.annotations_.size (), plan.annotations_.size ());
+    QCOMPARE (lazy.annotations_.first ().subject_, plan.annotations_.first ().subject_);
+    QCOMPARE (lookups, 1);
+    QVERIFY (!context.calls_.first ().dxcc_identity_.valid ());
   }
 
   void annotations_require_valid_subject_and_scope ()

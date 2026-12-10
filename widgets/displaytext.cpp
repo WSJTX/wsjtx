@@ -59,7 +59,6 @@ namespace
   struct RowAlert
   {
     Highlight type;
-    QString option;
     char const * file;
     int delay_ms;
     bool * pending;
@@ -70,25 +69,25 @@ namespace
   constexpr AlertMask continent_coalesces {alertBit (Highlight::GridBand) | alertBit (Highlight::CQZoneBand)
                                           | alertBit (Highlight::ITUZoneBand)};
   std::array<RowAlert, 12> const row_alerts {{
-    {Highlight::MyCall, QStringLiteral ("alert_MyCall"), "MyCall.wav", 1000, &play_MyCall},
-    {Highlight::DXCC, QStringLiteral ("alert_DXCC"), "DXCC.wav", 1200, &play_DXCC, alertBit (Highlight::DXCCBand)},
-    {Highlight::DXCCBand, QStringLiteral ("alert_DXCCOB"), "DXCCOnBand.wav", 1800, &play_DXCCOB,
+    {Highlight::MyCall, "MyCall.wav", 1000, &play_MyCall},
+    {Highlight::DXCC, "DXCC.wav", 1200, &play_DXCC, alertBit (Highlight::DXCCBand)},
+    {Highlight::DXCCBand, "DXCCOnBand.wav", 1800, &play_DXCCOB,
      0, alertBit (Highlight::DXCC)},
-    {Highlight::Continent, QStringLiteral ("alert_Continent"), "Continent.wav", 1000, &play_Continent,
+    {Highlight::Continent, "Continent.wav", 1000, &play_Continent,
      continent_coalesces | alertBit (Highlight::ContinentBand)},
-    {Highlight::ContinentBand, QStringLiteral ("alert_ContinentOB"), "ContinentOnBand.wav", 2000, &play_ContinentOB,
+    {Highlight::ContinentBand, "ContinentOnBand.wav", 2000, &play_ContinentOB,
      continent_coalesces, alertBit (Highlight::Continent)},
-    {Highlight::CQZone, QStringLiteral ("alert_CQZ"), "CQZone.wav", 1500, &play_CQZ, alertBit (Highlight::CQZoneBand)},
-    {Highlight::CQZoneBand, QStringLiteral ("alert_CQZOB"), "CQZoneOnBand.wav", 1800, &play_CQZOB,
+    {Highlight::CQZone, "CQZone.wav", 1500, &play_CQZ, alertBit (Highlight::CQZoneBand)},
+    {Highlight::CQZoneBand, "CQZoneOnBand.wav", 1800, &play_CQZOB,
      0, alertBit (Highlight::CQZone)},
-    {Highlight::ITUZone, QStringLiteral ("alert_ITUZ"), "ITUZone.wav", 1500, &play_ITUZ,
+    {Highlight::ITUZone, "ITUZone.wav", 1500, &play_ITUZ,
      alertBit (Highlight::ITUZoneBand) | alertBit (Highlight::GridBand)},
-    {Highlight::ITUZoneBand, QStringLiteral ("alert_ITUZOB"), "ITUZoneOnBand.wav", 1900, &play_ITUZOB,
+    {Highlight::ITUZoneBand, "ITUZoneOnBand.wav", 1900, &play_ITUZOB,
      alertBit (Highlight::GridBand), alertBit (Highlight::ITUZone)},
-    {Highlight::Grid, QStringLiteral ("alert_Grid"), "Grid.wav", 1000, &play_Grid, alertBit (Highlight::GridBand)},
-    {Highlight::GridBand, QStringLiteral ("alert_GridOB"), "GridOnBand.wav", 1500, &play_GridOB,
+    {Highlight::Grid, "Grid.wav", 1000, &play_Grid, alertBit (Highlight::GridBand)},
+    {Highlight::GridBand, "GridOnBand.wav", 1500, &play_GridOB,
      0, alertBit (Highlight::Grid)},
-    {Highlight::CQ, QStringLiteral ("alert_CQ"), "CQ.wav", 1000, &play_CQ},
+    {Highlight::CQ, "CQ.wav", 1000, &play_CQ},
   }};
 
   AlertMask eligibleRowAlerts (DecodeRules::BuiltinRuleSettings const& settings, DecodedText const& message,
@@ -108,7 +107,7 @@ namespace
     if (!matches) return 0;
     AlertMask enabled {};
     for (auto const& alert : row_alerts)
-      if ((matches & alertBit (alert.type)) && settings.enabled (alert.option)) enabled |= alertBit (alert.type);
+      if ((matches & alertBit (alert.type)) && settings.enabled (DecodeRules::builtin_alert_key (alert.type))) enabled |= alertBit (alert.type);
     return enabled;
   }
 
@@ -117,7 +116,7 @@ namespace
     if (!config.alert_Enabled ()) return false;
     auto const& settings = config.builtin_decode_rules ();
     return std::any_of (row_alerts.cbegin (), row_alerts.cend (), [&settings, include_my_call] (RowAlert const& alert) {
-      return (include_my_call || alert.type != Highlight::MyCall) && settings.enabled (alert.option);
+      return (include_my_call || alert.type != Highlight::MyCall) && settings.enabled (DecodeRules::builtin_alert_key (alert.type));
     });
   }
 }
@@ -913,11 +912,13 @@ DisplayText::FormattedDecodeRow DisplayText::formatDecodedRow (
 DisplayText::DecodeAlertPreview DisplayText::previewDecodeAlerts (DecodeRules::BuiltinRuleSettings const& settings,
                                                                    DecodedText const& decodedText,
                                                                    DecodeClassification const& classification,
-                                                                   FormattedDecodeRow const& formatted,
+                                                                   std::initializer_list<FormattedDecodeRow const *> panes,
                                                                    bool displayDXCCEntity, bool muted)
 {
   DecodeAlertPreview result;
-  auto const eligible = eligibleRowAlerts (settings, decodedText, classification, formatted, displayDXCCEntity, muted);
+  AlertMask eligible {};
+  for (auto const * pane : panes)
+    if (pane) eligible |= eligibleRowAlerts (settings, decodedText, classification, *pane, displayDXCCEntity, muted);
   AlertMask coalesced {};
   for (auto const& alert : row_alerts)
     {
@@ -941,7 +942,8 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
                                      bool haveFSpread, float fSpread, bool bDisplayPoints,
                                      int points, QString distance, bool alertsMuted,
                                      DecodeClassification const * classification, bool showRow,
-                                     StateColors const& customRowColors)
+                                     StateColors const& customRowColors, bool queueAlerts,
+                                     std::function<void()> const& beforeRow)
 {
   auto const ownClassification = classification ? DecodeClassification {}
     : classifyDecode (decodedText, mode, currentBand, logBook, &m_config->lotw_users ());
@@ -961,7 +963,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
   options.points = points;
   options.distance = distance;
   auto const formatted = formatDecodedRow (m_config, decodedText, facts, logBook, options);
-  if (m_config->alert_Enabled ())
+  if (queueAlerts && m_config->alert_Enabled ())
     {
       auto const eligible = eligibleRowAlerts (m_config->builtin_decode_rules (), decodedText, facts, formatted,
                                                displayDXCCEntity, alertsMuted);
@@ -973,7 +975,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
   if (formatted.worked_points_zero) m_points = 0;
 
   // MSK144 starts the alert timer from its fast decoder.
-  if (mode == QLatin1String ("MSK144") && rowAlertsEnabled (*m_config, false))
+  if (queueAlerts && mode == QLatin1String ("MSK144") && rowAlertsEnabled (*m_config, false))
     {
       alertsTimer.stop ();
       disconnect (&alertsTimer, &QTimer::timeout, this, &DisplayText::AudioAlerts);
@@ -983,6 +985,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
     }
 
   if (!showRow) return false;
+  if (beforeRow) beforeRow ();
   insertStyledText (formatted.text,
                     DecodeHighlightingModel::compose_row_style (formatted.colors, customRowColors.background, customRowColors.foreground),
                     decodedText.call (), facts.sender);

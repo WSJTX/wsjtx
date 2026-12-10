@@ -21,6 +21,19 @@ version. Use the list to find familiar rules such as *Blacklist*,
   *Best S+P*. The selection-only setting keeps filtered rows visible.
   Use *BP* in the main window for temporary bypass. The editor describes
   which rules and parts of automatic selection respond to bypass.
+* Under *Station status*, the automatic exclusions for *Ignore List*,
+  *Worked Before on Band*, and *Worked Today* apply to *Wait & Pounce*,
+  automatic replies to your CQ, and *Best S+P*. They leave an ongoing QSO
+  alone. *BP* bypasses the worked-before-on-band exclusion. The Ignore List
+  and Worked Today exclusions remain in effect with *BP* on. Select
+  *Include yesterday* to extend Worked Today by one UTC day.
+* *Keep callers visible* under *Station status* is off by default. In normal operation, it keeps
+  messages addressed to your callsign in *Band Activity* through custom hides,
+  CQ-only, geography, and worked-before or worked-today display filters.
+  Blacklist, Whitelist, and Ignore List display blocks still apply. When
+  filters apply only to automatic selection, they do not prevent a caller
+  from appearing. A period separator precedes the first visible decode.
+  Automatic station selection, transmit, and alerts use their own settings.
 * The *Ignore* button below *DX Grid* adds the current *DX Call* to the
   Ignore List. The *Ignore List* rule lets you hide, highlight, or skip
   those stations during automatic selection. Display, highlighting, and
@@ -29,12 +42,13 @@ version. Use the list to find familiar rules such as *Blacklist*,
   callsigns. Use *File | Erase Ignore List* to clear the saved calls.
 * Choose a foreground and background for each built-in row highlight. An
   unset color leaves that channel available to a lower-priority rule, and the
-  theme supplies readable text when no rule sets a foreground. Use *Move Up*
-  and *Move Down* (or drag in the list) to set color priority, or use
-  *Built-in Color Presets* to apply a palette without changing enabled states
+  theme supplies readable text when no rule sets a foreground. Use *Up*
+  and *Down* (or drag in the list) to set color priority, or use
+  *Manage | Built-in Color Presets* to apply a palette without changing enabled states
   or priority order. *Night Red* uses theme colors and disables RGB editing;
   *System Contrast* suppresses rule highlight colors.
-* Set the alert on the corresponding rule. Worked-before alerts use
+* Set the alert on the corresponding rule. If your older settings omitted a
+  highlight color, its alert remains available in the *Alerts* view. Worked-before alerts use
   *Show DXCC, grid and worked-before status* from *Settings | General*.
   Enable audio alerts, select a voice, and test the sound on the
   *Decode Rules* Settings page. Alerts use the system default audio output.
@@ -63,6 +77,51 @@ add a *Play alert* action for the *Wanted* sound. Combine conditions with
 An unknown result, such as incomplete logbook history, does not satisfy an
 unworked condition.
 
+Message conditions use decoded fields. *Calling CQ* includes general and
+directed calls. *Directed CQ* matches the selected designators, such as `POTA`
+or `SOTA`. *Addressed to me* compares the resolved recipient with the station
+callsign captured at reception. *Finishing a QSO* matches the parsed `73` or
+`RR73` exchange. Sender conditions offer *Exact*, *Prefix*, *Substring*, and
+*Regular expression* on the full decoded sender callsign, including any
+portable prefix or suffix. Use the *Message* conditions to search the entire
+decode.
+
+Choose *Manage | Watchlists…* to maintain named lists in the active profile. Enter one
+sender pattern per line, such as `EXACT K1ABC`, `PREFIX DL`,
+`SUBSTRING /P`, or `REGEX ^VE[1-9]`. Enter DXCC primary prefix and receive band
+pairs on their own lines, such as `K 6m` or `DL 20m`. Each pair must match
+together. A watchlist can also have a UTC start or end time, entered as
+`YYYY-MM-DDThh:mm:ssZ`. Select *Sender is on watchlist* to use an existing
+list in a rule. Before deleting a watchlist, change or remove its condition
+in every rule that uses it. The editor lists those rules, including disabled
+ones, when you attempt to delete the watchlist.
+
+*Audio frequency* uses the decoded audio frequency in hertz. *Absolute
+DT* compares the magnitude of the time offset in seconds. *Has reported
+grid* checks for a locator in the current decode. *Estimated distance* and
+*Estimated bearing* use the centers of the reported locator and the
+operator's locator captured at reception. For those estimates, enable
+*Recent grid fallback* to use an earlier locator from that full sender for
+up to 600 seconds. A locator in the current message takes priority.
+Preview shows the earlier observation's UTC, band, and mode when it supplies the locator.
+
+Use *Manage | Station Subdivisions…* to assign a country-qualified subdivision to a
+full callsign. Paste entries such as `K1ABC 291:MA 2027-01-01T00:00:00Z`,
+with an ADIF DXCC code and a UTC expiry. Missing, expired, or conflicting
+mappings leave the subdivision unknown.
+
+*LoTW listed* and *Last LoTW upload within* use the local LoTW
+directory snapshot. For contact history, select a callsign, DXCC, grid, or
+state or province history condition and choose *Not worked*, *Worked*,
+*Confirmed via LoTW*, *Not confirmed via LoTW*, or *Worked but unconfirmed (LoTW)*.
+Set the receive band, mode, and UTC day scope as needed. The conditions read
+explicit LoTW received status from supplemental ADIF. Positive confirmation
+can match with incomplete coverage. *Not confirmed via LoTW* requires
+complete coverage but can match even when there are no contacts in scope.
+*Worked but unconfirmed (LoTW)* requires worked records and explicit
+non-confirmation on every applicable contact with adequate source coverage.
+Unknown evidence stays unknown in a negated group.
+
 The highest matching custom rule for each action channel takes priority.
 Custom whole-row colors override built-in row channels per channel, while
 built-in and custom callsign highlights overlay on top of the row base. A
@@ -78,10 +137,21 @@ its built-in row alerts. Decode Rules supports the standard decoded-message
 modes and MSK144. JTTY,
 WSPR, and Echo use separate receive displays.
 
+Set *Cooldown* on a custom *Play alert* action to limit repeats for the full
+sender, grid, or DXCC on the receive band and mode. The interval starts when
+WSJT-X accepts the live sound. Changing the duration recalculates the
+interval from that time. Changing the sound keeps the same interval.
+Muted or rejected sounds, playback, and
+preview leave the interval untouched. Highlights and independently eligible built-in alerts
+can still apply while the custom sound is cooling down.
+
 Use *Preview in Band Activity* with a built-in sample or a recent decode,
 including hidden rows. The preview renders the formatted decode line in your
 configured decoded-text font using the same color composition as *Band
-Activity* and explains each winning rule without playing sounds. For a hidden
+Activity* and explains each winning rule without playing sounds. Recent
+samples retain filtering by *Reduce false decodes* and routing to *Rx
+Frequency* at reception. A message hidden by *CQ only* in *Band Activity*
+can still trigger the *My Call* alert through *Rx Frequency*. For a hidden
 decode, enable *Show colors if visible* to inspect highlights without turning
 off filters. Click *OK* in Settings (or *Apply Rules* when opened from
 *Filters | Decode Rules…*) to apply your changes.

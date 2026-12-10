@@ -80,6 +80,26 @@ class TestDecodeOutputPlan final
   }
 
 private slots:
+  void hiddenRowsStartPeriodWithoutConsumingSeparator()
+  {
+    DecodeOutputPlan::BandActivityPeriod period;
+    QDate const day {2026, 12, 12};
+    QVERIFY(period.begin(day, "120000", "FT8"));
+    QVERIFY(!period.begin(day, "120000", "FT8"));
+    QVERIFY(period.separatorPending());
+    period.separatorInserted();
+    QVERIFY(!period.begin(day, "120000", "FT8"));
+    QVERIFY(!period.separatorPending());
+
+    // No separator is consumed in an entirely hidden period or with spacers disabled.
+    QVERIFY(period.begin(day, "120015", "FT8"));
+    QVERIFY(!period.begin(day, "120015", "FT8"));
+    QVERIFY(period.begin(day, "120030", "FT8"));
+    QVERIFY(period.separatorPending());
+    QVERIFY(period.begin(day.addDays(1), "120030", "FT8"));
+    QVERIFY(period.begin(day.addDays(1), "120030", "MSK144"));
+  }
+
   void wireFormatRegressionCorpus_data()
   {
     QTest::addColumn<QByteArray>("rawLine");
@@ -1325,6 +1345,40 @@ private slots:
 
     QCOMPARE(DecodeOutputPlan::workedRecentlyInTxLog(txLog, call, today, yesterday, includeYesterday),
              expected);
+  }
+
+  void selectionExclusionsPreserveIndependentRules ()
+  {
+    DecodeOutputPlan::SelectionFilterContext context;
+    context.ignoreList = "W1AW,EA8/W1AW/P,";
+    context.todayUtc = QDate {2027, 1, 1};
+    context.txLog = "2026-12-31,23:59:59,W1AW,FN31,\n2027-01-01,00:00:01,JA1ABC,PM95,\n";
+    auto const decision = [&] (QString const& call, bool worked = false) {
+      return DecodeOutputPlan::selectionExclusions (call, worked, context);
+    };
+    QVERIFY (!decision ("W1AW", true).excluded ());
+    context.ignoreWorkedOnBand = true;
+    QVERIFY (decision ("W1AW", true).workedOnBand);
+    QVERIFY (!decision ("W1AW").excluded ());
+    context.ignoreListed = true;
+    QVERIFY (decision ("W1AW").listed);
+    QVERIFY (!decision ("EA8/W1AW").excluded ());
+    context.ignoreWorkedToday = true;
+    context.txLog += "2027-01-01,00:00:02,...,FN31,\n";
+    QVERIFY (!decision ("...").workedRecently);
+    QVERIFY (decision ("JA1ABC").workedRecently);
+    QVERIFY (!decision ("W1AW").workedRecently);
+    context.includeYesterday = true;
+    auto const all = decision ("W1AW", true);
+    QVERIFY (all.listed && all.workedOnBand && all.workedRecently);
+    context.bypass = true;
+    auto const bypassed = decision ("W1AW", true);
+    QVERIFY (bypassed.listed && !bypassed.workedOnBand && bypassed.workedRecently);
+    QVERIFY (!decision ("EA8/W1AW", true).excluded ());
+    QVERIFY (!decision ("", true).excluded ());
+    context.todayUtc = context.todayUtc.addDays (1);
+    QVERIFY (!decision ("W1AW").workedRecently);
+    QVERIFY (decision ("JA1ABC").workedRecently);
   }
 
   void experimentalFilterMarksUnknownLowSnrPayload()

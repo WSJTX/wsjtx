@@ -504,7 +504,7 @@ private slots:
         auto const formatted = DisplayText::formatDecodedRow (configuration_.get (), message, classification, logbook, options);
         auto const expect_alert = payload.startsWith (QLatin1String ("CQ "));
         QVERIFY (formatted.cq_row);
-        auto const preview = DisplayText::previewDecodeAlerts (settings, message, classification, formatted, true, false);
+        auto const preview = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted}, true, false);
         QCOMPARE (preview.queued.contains (cq_name), expect_alert);
         QVERIFY (display.displayDecodedText (message, options.my_call, options.mode, true, logbook,
                                              QStringLiteral ("20m"), false, true));
@@ -534,14 +534,21 @@ private slots:
       for (auto const type : types) result << DecodeHighlightingModel::highlight_name (type);
       return result;
     };
-    auto const audible = DisplayText::previewDecodeAlerts (settings, message, classification, formatted, true, false);
+    auto const audible = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted}, true, false);
     QCOMPARE (audible.queued, names ({Highlight::MyCall, Highlight::DXCC, Highlight::Continent, Highlight::Grid}));
     QCOMPARE (audible.coalesced, names ({Highlight::DXCCBand, Highlight::CQZoneBand, Highlight::ITUZoneBand, Highlight::GridBand}));
-    auto const muted = DisplayText::previewDecodeAlerts (settings, message, classification, formatted, true, true);
+    auto const muted = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted}, true, true);
     QCOMPARE (muted.queued, names ({Highlight::MyCall}));
     QVERIFY (muted.coalesced.isEmpty ());
+    auto const rx = formatted;
+    auto const both = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted, &rx}, true, false);
+    QCOMPARE (both.queued, audible.queued);
+    QCOMPARE (both.coalesced, audible.coalesced);
     formatted.visible_under_cq_only = false;
-    auto const cq_only = DisplayText::previewDecodeAlerts (settings, message, classification, formatted, true, false);
+    auto const rx_only = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted, &rx}, true, false);
+    QCOMPARE (rx_only.queued, audible.queued);
+    QCOMPARE (rx_only.coalesced, audible.coalesced);
+    auto const cq_only = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted}, true, false);
     QVERIFY (cq_only.queued.isEmpty ());
     QVERIFY (cq_only.coalesced.isEmpty ());
   }

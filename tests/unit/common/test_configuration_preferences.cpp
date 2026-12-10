@@ -1,9 +1,11 @@
 #include <QtTest>
+#include <QAction>
 #include <QApplication>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFocusEvent>
 #include <QFontDialog>
@@ -19,6 +21,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSerialPortInfo>
 #include <QStandardPaths>
@@ -253,9 +256,8 @@ private Q_SLOTS:
     QString const red_green {"Red/green color-vision friendly"};
     auto visit = [&] (bool edit) {
       visitDecodeRuleEditor ([&] (DecodeRulesEditorWidget& editor) {
-        auto * button = editor.findChild<QToolButton *> ("decode_rule_color_presets");
-        QVERIFY (button && button->menu ());
-        auto * menu = button->menu ();
+        auto * menu = editor.findChild<QMenu *> ("decode_rule_color_presets");
+        QVERIFY (menu);
         QCOMPARE (checked_presets (menu), QStringList {default_preset});
         if (!edit) return;
 
@@ -489,7 +491,7 @@ private Q_SLOTS:
     add->click ();
     auto * field = editor.findChild<QComboBox *> ("decode_rule_condition_1");
     QVERIFY (field);
-    field->setCurrentText ("Sender matches callsign");
+    field->setCurrentText ("Sender callsign (Exact)");
     QPointer<QPlainTextEdit> calls = editor.findChild<QPlainTextEdit *> ("decode_rule_value_1");
     QVERIFY (calls);
     calls->setPlainText ("k1abc, w2xyz");
@@ -517,7 +519,7 @@ private Q_SLOTS:
     add->click ();
     auto * field = editor.findChild<QComboBox *> ("decode_rule_condition_1");
     QVERIFY (field);
-    field->setCurrentText ("SNR is at least (dB)");
+    field->setCurrentText ("SNR is at least");
     QPointer<QDoubleSpinBox> bound = editor.findChild<QDoubleSpinBox *> ("decode_rule_value_1");
     QVERIFY (bound);
     bound->setValue (-15.);
@@ -530,6 +532,160 @@ private Q_SLOTS:
     if (bound) bound->setValue (-8.);
     QCOMPARE (editor.effective_rules ().last ().definition_.expression_.children_.first ().condition_.minimum_,
               before.last ().definition_.expression_.children_.first ().condition_.minimum_);
+  }
+
+  void longConditionButtonsWrapWithinTheDetailsPane ()
+  {
+    DecodeRulesEditorWidget editor {{}, {}};
+    auto * add = editor.findChild<QPushButton *> ("decode_rule_new");
+    auto * group = editor.findChild<QPushButton *> ("decode_rule_add_group");
+    auto * condition = editor.findChild<QPushButton *> ("decode_rule_add_condition");
+    auto * negate = editor.findChild<QPushButton *> ("decode_rule_add_exception");
+    auto * details = editor.findChild<QScrollArea *> ();
+    QVERIFY (add && group && condition && negate && details);
+    add->click ();
+    group->click ();
+    editor.resize (820, 620);
+    editor.show ();
+    QTRY_VERIFY (details->viewport ()->width () > 0 && group->isVisible ());
+
+    // Simulate translations that fit individually but cannot share a single line.
+    int const width = details->viewport ()->width () * 2 / 5;
+    for (auto * button : {condition, group, negate}) button->setMinimumWidth (width);
+    QTRY_VERIFY (negate->geometry ().top () > condition->geometry ().bottom ());
+    for (auto * button : {condition, group, negate})
+      {
+        auto const x = button->mapTo (details->widget (), QPoint {}).x ();
+        QVERIFY (x >= 0 && x + button->width () <= details->viewport ()->width ());
+      }
+    QVERIFY (!group->geometry ().intersects (negate->geometry ()));
+    QVERIFY (!condition->geometry ().intersects (group->geometry ()));
+  }
+
+  void conditionPredicatesAreGroupedWithUnifiedHistoryStatusAndRangeUnits ()
+  {
+    using namespace DecodeRules;
+    DecodeRulesEditorWidget editor {{}, {}};
+    auto * add = editor.findChild<QPushButton *> ("decode_rule_new");
+    QVERIFY (add);
+    add->click ();
+
+    auto * field = editor.findChild<QComboBox *> ("decode_rule_condition_1");
+    QVERIFY (field);
+    QHash<QString, int> groups;
+    int group = 0;
+    for (int i = 0; i < field->count (); ++i)
+      {
+        auto const flags = field->model ()->index (i, 0).flags ();
+        if (!field->itemData (i).isValid ())
+          {
+            QVERIFY (!(flags & Qt::ItemIsSelectable));
+            ++group;
+            continue;
+          }
+        QVERIFY (flags & Qt::ItemIsEnabled);
+        QVERIFY (flags & Qt::ItemIsSelectable);
+        QCOMPARE (field->findData (field->itemData (i)), i);
+        groups.insert (field->itemText (i), group);
+      }
+    QCOMPARE (groups.value ("Calling CQ", -1), 0);
+    QCOMPARE (groups.value ("Sender callsign (Exact)", -1), 1);
+    QCOMPARE (groups.value ("Sender callsign (Regular expression)", -1), 1);
+    QCOMPARE (groups.value ("Estimated distance", -1), 2);
+    QCOMPARE (groups.value ("Audio frequency", -1), 3);
+    QCOMPARE (groups.value ("Sender callsign history", -1), 4);
+    QCOMPARE (groups.value ("Sender state or province history", -1), 4);
+
+    // History predicates expose one unified status dropdown instead of Yes/No + criterion.
+    field->setCurrentIndex (field->findText ("Sender DXCC entity history"));
+    auto * status = editor.findChild<QComboBox *> ("decode_rule_value_1");
+    auto * explanation = editor.findChild<QLabel *> ("decode_rule_value_1_explanation");
+    QVERIFY (status && explanation && explanation->isHidden ());
+    QCOMPARE (status->currentText (), QStringLiteral ("Not worked"));
+    QCOMPARE (status->findText ("Not worked or already confirmed (LoTW)"), -1);
+    auto condition = [&] { return editor.effective_rules ().first ().definition_.expression_.children_.first ().condition_; };
+    QCOMPARE (condition ().history_.criterion_, HistoryQuery::Criterion::Worked);
+    QCOMPARE (condition ().values_, QStringList {"false"});
+    status->setCurrentText ("Confirmed via LoTW");
+    QCOMPARE (condition ().history_.criterion_, HistoryQuery::Criterion::Confirmed);
+    QCOMPARE (condition ().values_, QStringList {"true"});
+    QCOMPARE (condition ().history_.confirmation_policy_.id_, QStringLiteral ("lotw-only"));
+    status->setCurrentText ("Not confirmed via LoTW");
+    QCOMPARE (condition ().history_.criterion_, HistoryQuery::Criterion::Confirmed);
+    QCOMPARE (condition ().values_, QStringList {"false"});
+    QVERIFY (!explanation->isHidden ());
+    auto const no_confirmation = explanation->text ();
+    QVERIFY (!no_confirmation.isEmpty ());
+    status->setCurrentText ("Worked but unconfirmed (LoTW)");
+    QVERIFY (!explanation->isHidden () && !explanation->text ().isEmpty ());
+    QVERIFY (explanation->text () != no_confirmation);
+    QCOMPARE (condition ().history_.criterion_, HistoryQuery::Criterion::WorkedUnconfirmed);
+    QCOMPARE (condition ().values_, QStringList {"true"});
+
+    // Two-bound range predicates show a "to" separator and unit suffixes.
+    field = editor.findChild<QComboBox *> ("decode_rule_condition_1");
+    QVERIFY (field);
+    field->setCurrentIndex (field->findText ("Audio frequency"));
+    auto * min_hz = editor.findChild<QDoubleSpinBox *> ("decode_rule_value_1");
+    auto * to_label = editor.findChild<QLabel *> ("decode_rule_value_1_to");
+    auto * max_hz = editor.findChild<QDoubleSpinBox *> ("decode_rule_value_1_maximum");
+    QVERIFY (min_hz && to_label && max_hz);
+    QCOMPARE (to_label->text (), QStringLiteral ("to"));
+    QCOMPARE (min_hz->suffix (), QStringLiteral (" Hz"));
+    QCOMPARE (max_hz->suffix (), QStringLiteral (" Hz"));
+
+    field = editor.findChild<QComboBox *> ("decode_rule_condition_1");
+    field->setCurrentIndex (field->findText ("SNR is at least"));
+    auto * min_snr = editor.findChild<QDoubleSpinBox *> ("decode_rule_value_1");
+    QVERIFY (min_snr && !editor.findChild<QLabel *> ("decode_rule_value_1_to"));
+    QCOMPARE (min_snr->suffix (), QStringLiteral (" dB"));
+  }
+
+  void legacyNegativeWorkedUnconfirmedSurvivesEditing ()
+  {
+    using namespace DecodeRules;
+    Expression match;
+    match.kind_ = Expression::Kind::Predicate;
+    match.condition_.field_ = Field::History;
+    match.condition_.operator_ = Operator::EqualsAny;
+    match.condition_.values_ << "false";
+    auto& history = match.condition_.history_;
+    history.criterion_ = HistoryQuery::Criterion::WorkedUnconfirmed;
+    history.confirmation_policy_ = {"lotw-only", {"LoTW"}};
+    history.band_selector_.kind_ = ScopeSelector::Kind::CurrentReception;
+    PolicyRule rule;
+    rule.definition_.id_ = "legacy";
+    rule.definition_.name_ = "Existing rule";
+    rule.definition_.mode_ = PatternMode::Structured;
+    rule.definition_.expression_ = {Expression::Kind::All, {}, {match}};
+    rule.actions_ = {{"notify", PolicyActionKind::Notify, ActionScope::Decode, "Wanted", {}}};
+    auto const initial = load_decode_rule_profile (*settings_);
+    QVERIFY (save_decode_rule_profile (*settings_, {rule}, initial.builtins));
+
+    for (bool edit : {true, false})
+      {
+        loadConfiguration ();
+        dialog_->show ();
+        visitDecodeRuleEditor ([&] (DecodeRulesEditorWidget& editor) {
+          auto * status = editor.findChild<QComboBox *> ("decode_rule_value_1");
+          auto * name = editor.findChild<QLineEdit *> ("decode_rule_name");
+          QVERIFY (status && name);
+          QString const legacy {"Not worked or already confirmed (LoTW)"};
+          QCOMPARE (status->currentText (), legacy);
+          if (edit)
+            {
+              name->setText ("Renamed rule");
+              status->setCurrentText ("Worked");
+              status->setCurrentText (legacy);
+            }
+          QCOMPARE (name->text (), QStringLiteral ("Renamed rule"));
+          auto const saved = editor.effective_rules ().first ().definition_.expression_.children_.first ().condition_;
+          QCOMPARE (saved.values_, QStringList {"false"});
+          QVERIFY (saved.history_ == history);
+        });
+        if (edit) dialog_->accept ();
+        else dialog_->reject ();
+      }
   }
 
   void decodeRulesPreviewAndCommitThroughSettings ()
@@ -611,6 +767,178 @@ private Q_SLOTS:
     auto const effects = DecodeRules::editor_rule_effects (DecodeRules::evaluate_editor_rules (*policy, sample.context));
     QCOMPARE (effects.alert, QString {"Wanted"});
     QVERIFY (effects.sender_background.isValid ());
+  }
+
+  void decodeRulesWatchlistIsSharedBySettingsAndDirectEditor ()
+  {
+    using namespace DecodeRules;
+    loadConfiguration ();
+
+    EditorSample sample;
+    sample.label = QStringLiteral ("Station in a watched DXCC and band");
+    sample.context.message_ = QStringLiteral ("CQ K2ABC FN42");
+    sample.context.band_ = QStringLiteral ("6m");
+    CallCandidate sender;
+    sender.is_target_ = true;
+    sender.full_callsign_ = QStringLiteral ("K2ABC");
+    sender.dxcc_identity_ = {EntityKey::Namespace::CTYPrimaryPrefix, QStringLiteral ("K")};
+    sample.context.calls_ << sender;
+    auto other_band = sample;
+    other_band.label = QStringLiteral ("Same station on the other watched band");
+    other_band.context.band_ = QStringLiteral ("20m");
+    configuration_->set_decode_rule_samples ([sample, other_band] {return QList<EditorSample> {sample, other_band};});
+    dialog_->show ();
+
+    QString saved_id;
+    visitDecodeRuleEditor ([&] (DecodeRulesEditorWidget& editor) {
+      auto * manage = editor.findChild<QAction *> ("decode_rule_watchlists");
+      QVERIFY (manage);
+      QObject lifetime;
+      QTimer::singleShot (0, &lifetime, [&] {
+        auto * manager = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+        QVERIFY (manager);
+        auto close_manager = qScopeGuard ([manager] {if (manager->isVisible ()) manager->reject ();});
+        QCOMPARE (manager->objectName (), QStringLiteral ("decode_rule_watchlist_manager"));
+        auto * add = manager->findChild<QPushButton *> ("decode_rule_watchlist_add");
+        auto * list = manager->findChild<QListWidget *> ();
+        QVERIFY (add && list);
+        QVERIFY (list->count () == 0);
+        QTimer::singleShot (0, &lifetime, [] {
+          auto * item_dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+          QVERIFY (item_dialog);
+          auto close_item = qScopeGuard ([item_dialog] {if (item_dialog->isVisible ()) item_dialog->reject ();});
+          QCOMPARE (item_dialog->objectName (), QStringLiteral ("decode_rule_watchlist_editor"));
+          auto * name = item_dialog->findChild<QLineEdit *> ("decode_rule_watchlist_name");
+          auto * slots_editor = item_dialog->findChild<QPlainTextEdit *> ("decode_rule_watchlist_slots");
+          auto * buttons = item_dialog->findChild<QDialogButtonBox *> ();
+          QVERIFY (name && slots_editor && buttons);
+          name->setText (QStringLiteral ("Band openings"));
+          slots_editor->setPlainText (QStringLiteral ("K 6m\nDL 20m"));
+          buttons->button (QDialogButtonBox::Ok)->click ();
+          QCOMPARE (item_dialog->result (), int (QDialog::Accepted));
+        });
+        add->click ();
+        QCOMPARE (list->count (), 1);
+        QCOMPARE (list->item (0)->text (), QStringLiteral ("Band openings"));
+        manager->accept ();
+      });
+      manage->trigger ();
+      QCOMPARE (editor.builtins ().watchlists.size (), 1);
+      auto const watchlist = editor.builtins ().watchlists.first ();
+      saved_id = watchlist.id_;
+      QVERIFY (!saved_id.isEmpty ());
+      auto const paired_slots = QList<BandSlot> {{QStringLiteral ("K"), QStringLiteral ("6m")},
+                                                 {QStringLiteral ("DL"), QStringLiteral ("20m")}};
+      QVERIFY (watchlist.slots_ == paired_slots);
+
+      auto * new_rule = editor.findChild<QPushButton *> ("decode_rule_new");
+      auto * name = editor.findChild<QLineEdit *> ("decode_rule_name");
+      auto * samples = editor.findChild<QComboBox *> ("decode_rule_sample");
+      auto * preview = editor.findChild<QTextBrowser *> ("decode_rule_preview");
+      QVERIFY (new_rule && name && samples && preview);
+      new_rule->click ();
+      name->setText (QStringLiteral ("Band slot highlight"));
+      auto * field = editor.findChild<QComboBox *> ("decode_rule_condition_1");
+      QVERIFY (field && field->findText (QStringLiteral ("Sender is on watchlist")) >= 0);
+      field->setCurrentIndex (field->findText (QStringLiteral ("Sender is on watchlist")));
+      auto * selection = editor.findChild<QComboBox *> ("decode_rule_value_1");
+      QVERIFY (selection && selection->findData (saved_id) >= 0);
+      selection->setCurrentIndex (selection->findData (saved_id));
+      QVERIFY (editor.is_valid ());
+      QVERIFY (samples->findText (sample.label) >= 0 && samples->findText (other_band.label) >= 0);
+      samples->setCurrentIndex (samples->findText (sample.label));
+      QVERIFY (preview->toPlainText ().contains (QStringLiteral ("Selected rule matches.")));
+      samples->setCurrentIndex (samples->findText (other_band.label));
+      QVERIFY (preview->toPlainText ().contains (QStringLiteral ("Selected rule does not match.")));
+    });
+    dialog_->accept ();
+
+    loadConfiguration ();
+    QCOMPARE (configuration_->builtin_decode_rules ().watchlists.size (), 1);
+    QCOMPARE (configuration_->builtin_decode_rules ().watchlists.first ().id_, saved_id);
+    QObject lifetime;
+    bool direct_checked {false};
+    QTimer::singleShot (0, &lifetime, [&] {
+      auto * direct = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+      QVERIFY (direct);
+      auto close = qScopeGuard ([direct] {if (direct->isVisible ()) direct->reject ();});
+      auto * rules = direct->findChild<QListWidget *> ("decode_rule_list");
+      auto * view = direct->findChild<QComboBox *> ("decode_rule_view");
+      QVERIFY (rules && view);
+      auto const all_rules = view->findText (QStringLiteral ("All rules"));
+      QVERIFY (all_rules >= 0);
+      view->setCurrentIndex (all_rules);
+      auto const authored = rules->findItems (QStringLiteral ("Band slot highlight ·"), Qt::MatchStartsWith);
+      QCOMPARE (authored.size (), 1);
+      rules->setCurrentItem (authored.first ());
+      auto * selection = direct->findChild<QComboBox *> ("decode_rule_value_1");
+      QVERIFY (selection);
+      QCOMPARE (selection->currentData ().toString (), saved_id);
+      QCOMPARE (selection->currentText (), QStringLiteral ("Band openings"));
+      direct_checked = true;
+    });
+    configuration_->edit_decode_rules (nullptr);
+    QVERIFY (direct_checked);
+  }
+
+  void watchlistDeletionRequiresRemovingAllReferences ()
+  {
+    using namespace DecodeRules;
+    BuiltinRuleSettings builtins;
+    builtins.watchlists = {{"dx", "DX", {}, {}, {}, {}}};
+    Expression match;
+    match.kind_ = Expression::Kind::Predicate;
+    match.condition_.field_ = Field::Watchlist;
+    match.condition_.operator_ = Operator::EqualsAny;
+    match.condition_.values_ = QStringList {"dx"};
+    PolicyRule active;
+    active.definition_.id_ = "active";
+    active.definition_.name_ = "Active alert";
+    active.definition_.mode_ = PatternMode::Structured;
+    active.definition_.expression_ = {Expression::Kind::All, {}, {match}};
+    active.actions_ = {{"notify", PolicyActionKind::Notify, ActionScope::Decode, "Wanted", {}}};
+    auto disabled = active;
+    disabled.definition_.id_ = "inactive";
+    disabled.definition_.name_ = "Disabled alert";
+    disabled.definition_.enabled_ = false;
+    disabled.definition_.expression_ = {Expression::Kind::Any, {}, {{Expression::Kind::Not, {}, {match}}}};
+    DecodeRulesEditorWidget editor {{active, disabled}, {}, nullptr, builtins};
+    auto * manage = editor.findChild<QAction *> ("decode_rule_watchlists");
+    auto * remove_rule = editor.findChild<QPushButton *> ("decode_rule_delete");
+    QVERIFY (manage && remove_rule);
+    for (int count = 2; count >= 0; --count)
+      {
+        QObject lifetime;
+        QTimer::singleShot (0, &lifetime, [&] {
+          auto * manager = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+          QVERIFY (manager);
+          auto close = qScopeGuard ([manager] {if (manager->isVisible ()) manager->reject ();});
+          auto * remove = manager->findChild<QPushButton *> ("decode_rule_watchlist_delete");
+          auto * dependencies = manager->findChild<QPlainTextEdit *> ("decode_rule_watchlist_dependencies");
+          auto * list = manager->findChild<QListWidget *> ();
+          QVERIFY (remove && dependencies && list);
+          remove->click ();
+          QCOMPARE (list->count (), count ? 1 : 0);
+          QCOMPARE (dependencies->isVisible (), count != 0);
+          QCOMPARE (dependencies->toPlainText ().contains ("Active alert"), count == 2);
+          QCOMPARE (dependencies->toPlainText ().contains ("Disabled alert"), count > 0);
+          manager->accept ();
+        });
+        manage->trigger ();
+        if (count)
+          answerDeletePrompt (remove_rule, count == 2 ? "Active alert" : "Disabled alert", QMessageBox::DestructiveRole);
+      }
+    QVERIFY (editor.builtins ().watchlists.isEmpty ());
+
+    builtins.watchlists.first ().id_ = "new-id";
+    DecodeRulesDialog repair {{active}, {}, nullptr, builtins};
+    auto * ok = repair.findChild<QPushButton *> ("decode_rule_ok");
+    auto * selection = repair.findChild<QComboBox *> ("decode_rule_value_1");
+    QVERIFY (ok && selection);
+    QVERIFY (!ok->isEnabled ());
+    QCOMPARE (selection->currentText (), QStringLiteral ("Missing watchlist"));
+    selection->setCurrentIndex (selection->findData ("new-id"));
+    QVERIFY (ok->isEnabled ());
   }
 
   void continentsCheckboxRequiresASelection ()
@@ -828,13 +1156,15 @@ private Q_SLOTS:
         auto * editor = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
         QVERIFY (editor);
         auto close = qScopeGuard ([editor] {if (editor->isVisible ()) editor->reject ();});
-        auto * presets = editor->findChild<QToolButton *> ("decode_rule_color_presets");
+        auto * manage = editor->findChild<QToolButton *> ("decode_rule_manage");
+        auto * presets = editor->findChild<QMenu *> ("decode_rule_color_presets");
         auto * add_rule = editor->findChild<QPushButton *> ("decode_rule_new");
         auto * name = editor->findChild<QLineEdit *> ("decode_rule_name");
         auto * preview = editor->findChild<QTextBrowser *> ("decode_rule_preview");
         auto * show_hidden = editor->findChild<QCheckBox *> ("decode_rule_preview_show_hidden");
         auto * ok = editor->findChild<QPushButton *> ("decode_rule_ok");
-        QVERIFY (presets && presets->text () == "Built-in Color Presets");
+        QVERIFY (manage && manage->text () == "Manage");
+        QVERIFY (presets && presets->title () == "Built-in Color Presets");
         QVERIFY (add_rule && name && preview && show_hidden && ok);
 
         add_rule->click ();
@@ -852,7 +1182,7 @@ private Q_SLOTS:
         scope->setCurrentIndex (scope->findData ("row"));
         scope = editor->findChild<QComboBox *> ("decode_rule_highlight_scope_1");
         QVERIFY (scope && scope->currentData ().toString () == "row");
-        field->setCurrentIndex (field->findText ("Sender matches callsign"));
+        field->setCurrentIndex (field->findText ("Sender callsign (Exact)"));
         auto * call_list = editor->findChild<QPlainTextEdit *> ("decode_rule_value_1");
         QVERIFY (call_list);
         call_list->setPlainText ("W1AW");
@@ -1005,6 +1335,49 @@ private Q_SLOTS:
     QCOMPARE (reloaded_effects.alert, QStringLiteral ("Wanted"));
   }
 
+  void partialLegacyColorsKeepIndependentAlertControls ()
+  {
+    using Model = DecodeHighlightingModel;
+    auto const& defaults = Model::default_items ();
+    Model::HighlightItems const colors {defaults.last (), defaults.first ()};
+    settings_->setValue ("Configuration/DecodeHighlighting", QVariant::fromValue (colors));
+    settings_->setValue ("Configuration/alert_DXCCOB", true);
+    loadConfiguration ();
+
+    auto const name = Model::highlight_name (Model::Highlight::DXCCBand) + " ·";
+    for (bool enabled : {false, true})
+      {
+        visitDecodeRuleEditor ([&] (DecodeRulesEditorWidget& editor) {
+          auto * list = editor.findChild<QListWidget *> ("decode_rule_list");
+          auto * view = editor.findChild<QComboBox *> ("decode_rule_view");
+          auto * up = editor.findChild<QPushButton *> ("decode_rule_move_up");
+          auto * down = editor.findChild<QPushButton *> ("decode_rule_move_down");
+          QVERIFY (list && view && up && down);
+          QCOMPARE (list->findItems (name, Qt::MatchStartsWith).size (), 1);
+          view->setCurrentIndex (view->findText ("Highlights"));
+          QVERIFY (list->findItems (name, Qt::MatchStartsWith).isEmpty ());
+          view->setCurrentIndex (view->findText ("Alerts"));
+          auto const rows = list->findItems (name, Qt::MatchStartsWith);
+          QCOMPARE (rows.size (), 1);
+          list->setCurrentItem (rows.first ());
+          QVERIFY (!up->isEnabled () && !down->isEnabled ());
+          QVERIFY (!rows.first ()->flags ().testFlag (Qt::ItemIsDragEnabled));
+          QVERIFY (!editor.findChild<QCheckBox *> ("decode_rule_builtin_highlight"));
+          auto * alert = editor.findChild<QCheckBox *> ("decode_rule_builtin_alert_DXCCOB");
+          QVERIFY (alert && alert->isEnabled ());
+          QCOMPARE (alert->isChecked (), !enabled);
+          alert->click ();
+          QCOMPARE (rows.first ()->checkState (), enabled ? Qt::Checked : Qt::Unchecked);
+          QVERIFY (editor.builtins ().colors == colors);
+        });
+        dialog_->accept ();
+        QCOMPARE (dialog_->result (), int (QDialog::Accepted));
+        loadConfiguration ();
+        QCOMPARE (configuration_->builtin_decode_rules ().enabled ("alert_DXCCOB"), enabled);
+        QVERIFY (configuration_->builtin_decode_rules ().colors == colors);
+      }
+  }
+
   void workedTodayModifierPreservesSuspendedActions ()
   {
     loadConfiguration ();
@@ -1053,6 +1426,31 @@ private Q_SLOTS:
         auto * search = editor->findChild<QLineEdit *> ("decode_rule_search");
         auto * view = editor->findChild<QComboBox *> ("decode_rule_view");
         QVERIFY (list && search && view);
+
+        view->setCurrentIndex (view->findText ("All rules"));
+        QStringList expected {"Blacklist", "Whitelist", "Pass", "HighlightBlue", "HighlightOrange", "DXCallGrid",
+                              "alert_QSYmessage", "WorkedBefore", "WorkedToday", "Ignored", "KeepCallersVisible",
+                              "Territory1", "Territory2", "Territory3", "Territory4", "Continents"};
+        for (auto const& color : DecodeHighlightingModel::default_items ())
+          expected << QStringLiteral ("color-%1").arg (static_cast<int> (color.type_));
+        QStringList visible;
+        for (int row = 0; row < list->count (); ++row)
+          if (list->item (row)->flags ().testFlag (Qt::ItemIsSelectable))
+            visible << list->item (row)->data (Qt::UserRole + 2).toString ();
+        expected.sort ();
+        visible.sort ();
+        QCOMPARE (visible, expected);
+
+        view->setCurrentIndex (view->findText ("Filters"));
+        search->setText ("Keep callers");
+        auto const callers = list->findItems ("Keep callers visible", Qt::MatchStartsWith);
+        QCOMPARE (callers.size (), 1);
+        list->setCurrentItem (callers.first ());
+        QCOMPARE (callers.first ()->checkState (), Qt::Unchecked);
+        callers.first ()->setCheckState (Qt::Checked);
+        auto * keep = editor->findChild<QCheckBox *> ("decode_rule_builtin_KeepCallersVisible");
+        QVERIFY (keep && keep->isChecked ());
+        QVERIFY (callers.first ()->data (Qt::UserRole + 5).toStringList ().contains ("Filter"));
 
         // Search finds Continents by individual continent name and Territory by configured country name.
         view->setCurrentIndex (view->findText ("All rules"));
@@ -1129,7 +1527,7 @@ private Q_SLOTS:
         QVERIFY (name && field && enabled);
         name->selectAll ();
         QTest::keyClicks (name, "Quick toggle rule");
-        field->setCurrentIndex (field->findText ("Sender matches callsign"));
+        field->setCurrentIndex (field->findText ("Sender callsign (Exact)"));
         auto * call_list = editor->findChild<QPlainTextEdit *> ("decode_rule_value_1");
         QVERIFY (call_list);
         call_list->setPlainText ("w1aw k1abc\nve2xyz");
@@ -1154,12 +1552,15 @@ private Q_SLOTS:
     QVERIFY (configuration_->builtin_decode_rules ().enabled ("HideEU"));
     QVERIFY (configuration_->builtin_decode_rules ().enabled ("HideAS"));
     QVERIFY (!configuration_->builtin_decode_rules ().enabled ("HideNA"));
+    QVERIFY (configuration_->builtin_decode_rules ().enabled ("KeepCallersVisible"));
     QVERIFY (configuration_->decode_rule_policy ());
     // Accepting Settings immediately afterward must preserve the directly applied rules.
     ensureAudioChoices ();
     dialog_->accept ();
     QVERIFY (configuration_->builtin_decode_rules ().enabled ("HideTerritory2"));
     QVERIFY (configuration_->decode_rule_policy ());
+    loadConfiguration ();
+    QVERIFY (configuration_->builtin_decode_rules ().enabled ("KeepCallersVisible"));
   }
 
   void decodeRulesMigrateAndEditEachProfile ()
@@ -1250,6 +1651,11 @@ private Q_SLOTS:
         QCOMPARE (displayed_entries, expected);
         if (edit == ListEdit::Inspect) return;
 
+        auto const callers = list->findItems ("Keep callers visible", Qt::MatchStartsWith);
+        QCOMPARE (callers.size (), 1);
+        QCOMPARE (callers.first ()->checkState (), Qt::Unchecked);
+        callers.first ()->setCheckState (Qt::Checked);
+
         dialog_->show ();
         QVERIFY (QTest::qWaitForWindowExposed (dialog_));
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
@@ -1298,6 +1704,7 @@ private Q_SLOTS:
       QVERIFY (migrated.isValid ());
       visit_list (home_list, ListEdit::Stage);
       visit_list (edited_list);
+      QVERIFY (!configuration_->builtin_decode_rules ().enabled ("KeepCallersVisible"));
       QCOMPARE (read_blacklist (), home_list);
       QCOMPARE (profile.value (unified_key).toMap ().value ("options"), migrated);
       dialog_->reject ();
@@ -1313,6 +1720,7 @@ private Q_SLOTS:
     use_profile ("Portable", [&] (QSettings& profile) {
       auto const& builtins = configuration_->builtin_decode_rules ();
       QVERIFY (builtins.enabled ("Blacklisted"));
+      QVERIFY (!builtins.enabled ("KeepCallersVisible"));
       QCOMPARE (read_blacklist (), QStringList {"DL1ABC"});
       QCOMPARE (builtins.text ("Territory2"), QString {"Canada"});
       QVERIFY (!builtins.enabled ("HideTerritory2"));
@@ -1322,6 +1730,7 @@ private Q_SLOTS:
     use_profile ("Home", [&] (QSettings&) {
       QCOMPARE (read_blacklist (), edited_list);
       QVERIFY (!configuration_->builtin_decode_rules ().enabled ("Blacklisted"));
+      QVERIFY (configuration_->builtin_decode_rules ().enabled ("KeepCallersVisible"));
       check_authored ();
       visit_list (edited_list);
       visitDecodeRuleEditor ([&] (DecodeRulesEditorWidget& editor) {
@@ -1639,10 +2048,10 @@ private Q_SLOTS:
         QCOMPARE (!note->isHidden (), visible);
         if (Theme::nightRendering ())
           {
-            auto * presets = editor.findChild<QToolButton *> ("decode_rule_color_presets");
+            auto * presets = editor.findChild<QMenu *> ("decode_rule_color_presets");
             auto * color = editor.findChild<QPushButton *> ("decode_rule_builtin_background");
-            QVERIFY (presets && presets->text () == "Built-in Color Presets"
-                     && !presets->isEnabled () && color && !color->isEnabled ());
+            QVERIFY (presets && presets->title () == "Built-in Color Presets"
+                     && !presets->menuAction ()->isEnabled () && color && !color->isEnabled ());
             int checked_controls {0};
             for (auto * button : color->parentWidget ()->parentWidget ()->findChildren<QPushButton *> ())
               if (button->text () == "Clear" || button->text ().startsWith ("Reset this highlight"))

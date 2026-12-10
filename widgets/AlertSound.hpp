@@ -1,12 +1,20 @@
 #ifndef ALERT_SOUND_HPP_
 #define ALERT_SOUND_HPP_
 
+#include <QFileInfo>
 #include <QSoundEffect>
 #include <QUrl>
+#include <functional>
+#include <utility>
 
-inline void playAlertSound (QString const& file, QObject * owner)
+inline void playAlertSound (QString const& file, QObject * owner, std::function<void (bool)> accepted = {})
 {
-  if (file.isEmpty ()) return;
+  QFileInfo const source {file};
+  if (!source.isFile () || !source.isReadable ())
+    {
+      if (accepted) accepted (false);
+      return;
+    }
   auto * effect = new QSoundEffect {owner};
   QObject::connect (effect, &QSoundEffect::playingChanged, effect, [effect] {
     if (effect->isPlaying ()) return;
@@ -29,7 +37,17 @@ inline void playAlertSound (QString const& file, QObject * owner)
     if (effect->status () == QSoundEffect::Error) effect->deleteLater ();
   });
   effect->setSource (QUrl::fromLocalFile (file));
-  effect->play ();
+  if (effect->status () != QSoundEffect::Error) effect->play ();
+  if (!accepted) return;
+  auto notify = [effect, completion = std::move (accepted)] () mutable {
+    if (!completion || effect->status () == QSoundEffect::Loading) return;
+    auto result = std::exchange (completion, {});
+    result (effect->status () == QSoundEffect::Ready);
+  };
+  if (effect->status () == QSoundEffect::Loading)
+    QObject::connect (effect, &QSoundEffect::statusChanged, effect, std::move (notify));
+  else
+    notify ();
 }
 
 #endif

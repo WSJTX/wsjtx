@@ -1,4 +1,5 @@
 #include "DecodeRuleSettings.hpp"
+#include "Radio.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -18,7 +19,7 @@ namespace
   using namespace DecodeRules;
 
   constexpr int minimum_format_version = 1;
-  constexpr int format_version = 2;
+  constexpr int format_version = 3;
   constexpr int maximum_document_bytes = 2 * 1024 * 1024;
   constexpr int maximum_expression_depth = 32;
 
@@ -47,12 +48,18 @@ namespace
     {Field::ReportedGrid, "reported-grid"}, {Field::DXCCPrefix, "dxcc-prefix"},
     {Field::Continent, "continent"}, {Field::Band, "band"}, {Field::Mode, "mode"},
     {Field::SNR, "snr"}, {Field::History, "worked-history"},
+    {Field::CallingCQ, "calling-cq"}, {Field::DirectedCQ, "directed-cq"},
+    {Field::AddressedToMe, "addressed-to-me"}, {Field::FinishingQso, "finishing-qso"},
+    {Field::AudioFrequency, "audio-frequency"}, {Field::AbsoluteDT, "absolute-dt"},
+    {Field::Distance, "distance"}, {Field::Bearing, "bearing"}, {Field::Subdivision, "subdivision"},
+    {Field::Watchlist, "watchlist"}, {Field::LoTWListed, "lotw-listed"}, {Field::LoTWUploadAge, "lotw-upload-age"},
+
   };
   constexpr Name<Operator> operators[] {
     {Operator::Contains, "contains"}, {Operator::ContainsToken, "contains-token"},
     {Operator::Regex, "regex"}, {Operator::EqualsAny, "equals-any"},
     {Operator::StartsWith, "starts-with"}, {Operator::GridWithin, "grid-within"},
-    {Operator::Range, "range"},
+    {Operator::Range, "range"}, {Operator::IsPresent, "is-present"}, {Operator::IsMissing, "is-missing"},
   };
   constexpr Name<Expression::Kind> kinds[] {
     {Expression::Kind::Predicate, "predicate"}, {Expression::Kind::All, "all"},
@@ -60,7 +67,7 @@ namespace
   };
   constexpr Name<HistoryQuery::Dimension> history_dimensions[] {
     {HistoryQuery::Dimension::Callsign, "callsign"}, {HistoryQuery::Dimension::DXCC, "dxcc"},
-    {HistoryQuery::Dimension::Grid, "grid"},
+    {HistoryQuery::Dimension::Grid, "grid"}, {HistoryQuery::Dimension::Subdivision, "subdivision"},
   };
   constexpr Name<ScopeSelector::Kind> history_scopes[] {
     {ScopeSelector::Kind::Any, "any"}, {ScopeSelector::Kind::CurrentReception, "receive"},
@@ -69,6 +76,15 @@ namespace
   constexpr Name<TimeSelector::Kind> history_times[] {
     {TimeSelector::Kind::AllTime, "all-time"}, {TimeSelector::Kind::TodayUTC, "today-utc"},
   };
+
+  constexpr Name<HistoryQuery::Criterion> history_criteria[] {
+    {HistoryQuery::Criterion::Confirmed, "lotw-confirmed"},
+    {HistoryQuery::Criterion::WorkedUnconfirmed, "lotw-worked-unconfirmed"},
+  };
+  constexpr Name<AlertGroup> alert_groups[] {
+    {AlertGroup::Sender, "sender"}, {AlertGroup::Grid, "grid"}, {AlertGroup::DXCC, "dxcc"},
+  };
+  ConfirmationPolicy const lotw_only {QStringLiteral ("lotw-only"), {QStringLiteral ("LoTW")}};
 
   QJsonObject encode_condition (Condition const& condition)
   {
@@ -79,6 +95,8 @@ namespace
     };
     if (condition.has_minimum_) result.insert (QStringLiteral ("minimum"), condition.minimum_);
     if (condition.has_maximum_) result.insert (QStringLiteral ("maximum"), condition.maximum_);
+    if (condition.maximum_age_seconds_ != -1)
+      result.insert (QStringLiteral ("recentGridSeconds"), condition.maximum_age_seconds_);
     if (condition.field_ == Field::History)
       {
         auto const& history = condition.history_;
@@ -91,6 +109,8 @@ namespace
         };
         if (history.band_selector_.kind_ == ScopeSelector::Kind::Specific)
           encoded_history.insert (QStringLiteral ("bandValue"), history.band_selector_.value_);
+        if (history.criterion_ != HistoryQuery::Criterion::Worked)
+          encoded_history.insert (QStringLiteral ("criterion"), name (history_criteria, history.criterion_));
         result.insert (QStringLiteral ("history"), encoded_history);
       }
     return result;
@@ -108,6 +128,7 @@ namespace
     result.minimum_ = minimum.toDouble ();
     result.has_maximum_ = maximum.isDouble ();
     result.maximum_ = maximum.toDouble ();
+    result.maximum_age_seconds_ = json.value (QStringLiteral ("recentGridSeconds")).toInt (-1);
     if (result.field_ == Field::History)
       {
         auto const history = json.value (QStringLiteral ("history")).toObject ();
@@ -117,6 +138,8 @@ namespace
         result.history_.mode_selector_.kind_ = value (history_scopes, history.value (QStringLiteral ("mode")), ScopeSelector::Kind::Any);
         result.history_.time_.kind_ = value (history_times, history.value (QStringLiteral ("time")), TimeSelector::Kind::AllTime);
         result.history_.grid_precision_ = history.value (QStringLiteral ("gridPrecision")).toInt ();
+        result.history_.criterion_ = value (history_criteria, history.value (QStringLiteral ("criterion")), HistoryQuery::Criterion::Worked);
+        if (result.history_.criterion_ != HistoryQuery::Criterion::Worked) result.history_.confirmation_policy_ = lotw_only;
       }
     return result;
   }
@@ -150,12 +173,41 @@ namespace
       || (action.kind_ == PolicyActionKind::Background && action.target_ != QLatin1String {"sender"});
   }
 
+  bool uses_v3_condition (Expression const& expression)
+  {
+    if (expression.kind_ != Expression::Kind::Predicate)
+      return std::any_of (expression.children_.cbegin (), expression.children_.cend (), uses_v3_condition);
+    auto const& condition = expression.condition_;
+    switch (condition.field_)
+      {
+      case Field::FullCallsign:
+        return condition.operator_ != Operator::EqualsAny && condition.operator_ != Operator::StartsWith;
+      case Field::ReportedGrid:
+        return condition.operator_ != Operator::GridWithin;
+      case Field::History:
+        return condition.history_.criterion_ != HistoryQuery::Criterion::Worked
+          || condition.history_.dimension_ == HistoryQuery::Dimension::Subdivision;
+      case Field::Message: case Field::DXCCPrefix: case Field::Continent:
+      case Field::Band: case Field::Mode: case Field::SNR:
+        return false;
+      default:
+        return true;
+      }
+  }
+
   int required_format_version (QList<PolicyRule> const& rules)
   {
+    int version = minimum_format_version;
     for (auto const& rule : rules)
-      for (auto const& action : rule.actions_)
-        if (uses_v2_action (action)) return 2;
-    return 1;
+      {
+        if (uses_v3_condition (rule.definition_.expression_)) return 3;
+        for (auto const& action : rule.actions_)
+          {
+            if (action.cooldown_seconds_) return 3;
+            if (uses_v2_action (action)) version = 2;
+          }
+      }
+    return version;
   }
 
   QString encoded_action_kind (PolicyAction const& action, int version)
@@ -186,7 +238,15 @@ namespace
     };
     if (action.kind_ == PolicyActionKind::Background || action.kind_ == PolicyActionKind::Foreground)
       result.insert (QStringLiteral ("color"), action.color_.name (QColor::HexArgb));
-    if (action.kind_ == PolicyActionKind::Notify) result.insert (QStringLiteral ("sound"), action.target_);
+    if (action.kind_ == PolicyActionKind::Notify)
+      {
+        result.insert (QStringLiteral ("sound"), action.target_);
+        if (version >= 3 && action.cooldown_seconds_)
+          {
+            result.insert (QStringLiteral ("cooldownSeconds"), action.cooldown_seconds_);
+            result.insert (QStringLiteral ("cooldownGroup"), name (alert_groups, action.cooldown_group_));
+          }
+      }
     return result;
   }
 
@@ -223,6 +283,11 @@ namespace
       {
         result.kind_ = PolicyActionKind::Notify;
         result.target_ = json.value (QStringLiteral ("sound")).toString ();
+        if (version >= 3)
+          {
+            result.cooldown_seconds_ = json.value (QStringLiteral ("cooldownSeconds")).toInt ();
+            result.cooldown_group_ = value (alert_groups, json.value (QStringLiteral ("cooldownGroup")), AlertGroup::Sender);
+          }
       }
     else if (kind == QLatin1String {"hide"})
       {
@@ -271,18 +336,37 @@ namespace
   {
     auto const& values = condition.values_;
     auto const operation = condition.operator_;
-    if (condition.field_ != Field::SNR && (condition.has_minimum_ || condition.has_maximum_)) return false;
+    auto const numeric = is_numeric_field (condition.field_);
+    if (!numeric && (condition.has_minimum_ || condition.has_maximum_)) return false;
+    if (condition.maximum_age_seconds_ != -1 && condition.field_ != Field::Distance && condition.field_ != Field::Bearing) return false;
+    if (condition.field_ == Field::ReportedGrid && (operation == Operator::IsPresent || operation == Operator::IsMissing))
+      return values.isEmpty ();
+    if (condition.field_ == Field::FullCallsign && operation == Operator::Regex)
+      return values.size () == 1;
     if (condition.field_ == Field::Message)
       return values.size () == 1 && (operation == Operator::Contains
         || operation == Operator::ContainsToken || operation == Operator::Regex);
     if (condition.field_ == Field::History)
       return operation == Operator::EqualsAny && values.size () == 1
         && (values.first () == QLatin1String {"true"} || values.first () == QLatin1String {"false"})
-        && (condition.history_.dimension_ == HistoryQuery::Dimension::Grid || condition.history_.grid_precision_ == 4);
-    if (condition.field_ == Field::SNR)
+        && (condition.history_.dimension_ == HistoryQuery::Dimension::Grid || condition.history_.grid_precision_ == 4)
+        && (condition.history_.criterion_ == HistoryQuery::Criterion::Worked
+            || condition.history_.confirmation_policy_ == lotw_only);
+    if (numeric)
       {
-        auto const representable = [] (double bound) {
-          return bound >= -120. && bound <= 120. && std::round (bound * 100.) / 100. == bound;
+        double minimum = 0., maximum = 0., scale = 100.;
+        switch (condition.field_)
+          {
+          case Field::SNR: minimum = -120.; maximum = 120.; break;
+          case Field::AudioFrequency: maximum = 100000.; scale = 1.; break;
+          case Field::AbsoluteDT: maximum = 120.; scale = 1000.; break;
+          case Field::Distance: maximum = 20100.; break;
+          case Field::Bearing: maximum = 360.; break;
+          case Field::LoTWUploadAge: maximum = 36500.; scale = 1.; break;
+          default: return false;
+          }
+        auto const representable = [=] (double bound) {
+          return bound >= minimum && bound <= maximum && std::round (bound * scale) / scale == bound;
         };
         return operation == Operator::Range && values.isEmpty ()
           && (!condition.has_minimum_ || representable (condition.minimum_))
@@ -294,12 +378,16 @@ namespace
     })) return false;
     switch (condition.field_)
       {
-      case Field::FullCallsign: return operation == Operator::EqualsAny || operation == Operator::StartsWith;
+      case Field::FullCallsign: return operation == Operator::EqualsAny || operation == Operator::StartsWith || operation == Operator::Contains;
       case Field::ReportedGrid: return operation == Operator::GridWithin;
       case Field::DXCCPrefix:
       case Field::Continent:
       case Field::Band:
-      case Field::Mode: return operation == Operator::EqualsAny;
+      case Field::Mode: case Field::DirectedCQ: case Field::Subdivision: return operation == Operator::EqualsAny;
+      case Field::Watchlist: return operation == Operator::EqualsAny && values.size () == 1;
+      case Field::CallingCQ: case Field::AddressedToMe: case Field::FinishingQso: case Field::LoTWListed:
+        return operation == Operator::EqualsAny && values.size () == 1
+          && (values.first () == QLatin1String {"true"} || values.first () == QLatin1String {"false"});
       default: return false;
       }
   }
@@ -322,7 +410,8 @@ namespace
   constexpr char old_profile_key[] {"Configuration/DecodeRules"};
   constexpr char unified_profile_key[] {"Configuration/UnifiedDecodeRules"};
   constexpr char colors_key[] {"Configuration/DecodeHighlighting"};
-  constexpr int unified_profile_version {1};
+  constexpr int unified_profile_version {2};
+  constexpr char keep_callers_key[] {"KeepCallersVisible"};
 
   struct LegacySwitch
   {
@@ -377,7 +466,100 @@ namespace
           entries << value (configuration + QLatin1String {prefix} + QString::number (index), QString {}).toString ();
         result.insert (prefix, entries);
       }
+    result.insert (QLatin1String {keep_callers_key}, false);
     return result;
+  }
+
+  QJsonObject encode_resources (BuiltinRuleSettings const& rules)
+  {
+    QJsonArray watchlists;
+    for (auto const& watchlist : rules.watchlists)
+      {
+        QJsonArray senders, band_slots;
+        for (auto const& sender : watchlist.senders_)
+          senders << QJsonObject {{QStringLiteral ("operation"), name (operators, sender.operation ())},
+                                  {QStringLiteral ("pattern"), sender.value ()}};
+        for (auto const& slot : watchlist.slots_)
+          band_slots << QJsonObject {{QStringLiteral ("dxccPrefix"), slot.dxcc_prefix_}, {QStringLiteral ("band"), slot.band_}};
+        QJsonObject item {{QStringLiteral ("id"), watchlist.id_}, {QStringLiteral ("name"), watchlist.name_},
+                          {QStringLiteral ("senders"), senders}, {QStringLiteral ("slots"), band_slots}};
+        if (watchlist.starts_.isValid ()) item.insert (QStringLiteral ("startUtc"), watchlist.starts_.toUTC ().toString (Qt::ISODateWithMs));
+        if (watchlist.ends_.isValid ()) item.insert (QStringLiteral ("endUtc"), watchlist.ends_.toUTC ().toString (Qt::ISODateWithMs));
+        watchlists << item;
+      }
+    QJsonArray subdivisions;
+    for (auto const& mapping : rules.subdivisions)
+      subdivisions << QJsonObject {
+        {QStringLiteral ("call"), mapping.callsign_},
+        {QStringLiteral ("dxcc"), mapping.subdivision_.adif_dxcc_},
+        {QStringLiteral ("code"), mapping.subdivision_.code_},
+        {QStringLiteral ("expiresUtc"), mapping.expires_.toUTC ().toString (Qt::ISODateWithMs)},
+      };
+    return {{QStringLiteral ("watchlists"), watchlists}, {QStringLiteral ("subdivisions"), subdivisions}};
+  }
+
+  bool decode_resources (QByteArray const& bytes, BuiltinRuleSettings& rules)
+  {
+    if (bytes.size () > maximum_document_bytes) return false;
+    auto const resources = QJsonDocument::fromJson (bytes).object ();
+    for (auto const& list : resources.value (QStringLiteral ("watchlists")).toArray ())
+      {
+        auto const item = list.toObject ();
+        Watchlist watchlist;
+        watchlist.id_ = item.value (QStringLiteral ("id")).toString ();
+        watchlist.name_ = item.value (QStringLiteral ("name")).toString ();
+        watchlist.starts_ = QDateTime::fromString (item.value (QStringLiteral ("startUtc")).toString (), Qt::ISODateWithMs);
+        watchlist.ends_ = QDateTime::fromString (item.value (QStringLiteral ("endUtc")).toString (), Qt::ISODateWithMs);
+        for (auto const& entry : item.value (QStringLiteral ("senders")).toArray ())
+          {
+            auto const sender = entry.toObject ();
+            watchlist.senders_ << SenderPattern {value (operators, sender.value (QStringLiteral ("operation")), Operator::IsMissing),
+                                                sender.value (QStringLiteral ("pattern")).toString ()};
+          }
+        for (auto const& entry : item.value (QStringLiteral ("slots")).toArray ())
+          {
+            auto const slot = entry.toObject ();
+            watchlist.slots_ << BandSlot {slot.value (QStringLiteral ("dxccPrefix")).toString (), slot.value (QStringLiteral ("band")).toString ()};
+          }
+        rules.watchlists << std::move (watchlist);
+      }
+    for (auto const& entry : resources.value (QStringLiteral ("subdivisions")).toArray ())
+      {
+        auto const item = entry.toObject ();
+        rules.subdivisions << SubdivisionMapping {
+          item.value (QStringLiteral ("call")).toString (),
+          {item.value (QStringLiteral ("dxcc")).toInt (), item.value (QStringLiteral ("code")).toString ()},
+          QDateTime::fromString (item.value (QStringLiteral ("expiresUtc")).toString (), Qt::ISODateWithMs),
+        };
+      }
+    return resources == encode_resources (rules);
+  }
+
+  bool valid_profile_resources (BuiltinRuleSettings const& rules)
+  {
+    if (rules.watchlists.size () > 128 || rules.subdivisions.size () > 4096) return false;
+    static QRegularExpression const identifier {QStringLiteral (R"(\A[A-Za-z0-9_-]+\z)")};
+    static QRegularExpression const call_pattern {QStringLiteral (R"(\A[A-Z0-9/]+\z)"), QRegularExpression::CaseInsensitiveOption};
+    static QRegularExpression const adif_band {QStringLiteral (R"(\A[0-9]+(?:\.[0-9]+)?(?:m|cm|mm)\z)"), QRegularExpression::CaseInsensitiveOption};
+    QSet<QString> ids, names;
+    for (auto const& watchlist : rules.watchlists)
+      {
+        auto const title = watchlist.name_.trimmed ().toCaseFolded ();
+        if (watchlist.id_.size () > 128 || !identifier.match (watchlist.id_).hasMatch () || ids.contains (watchlist.id_)
+            || title.isEmpty () || watchlist.name_.size () > 128 || names.contains (title)
+            || (watchlist.starts_.isValid () && watchlist.ends_.isValid () && watchlist.starts_ >= watchlist.ends_)
+            || watchlist.senders_.size () + watchlist.slots_.size () > 4096) return false;
+        ids.insert (watchlist.id_);
+        names.insert (title);
+        for (auto const& sender : watchlist.senders_)
+          if (!sender.valid ()) return false;
+        for (auto const& slot : watchlist.slots_)
+          if (slot.dxcc_prefix_.size () > 32 || !call_pattern.match (slot.dxcc_prefix_).hasMatch ()
+              || !adif_band.match (slot.band_).hasMatch ()) return false;
+      }
+    for (auto const& mapping : rules.subdivisions)
+      if (!Radio::is_callsign (mapping.callsign_) || !mapping.subdivision_.valid () || !mapping.expires_.isValid ()) return false;
+    return QJsonDocument {encode_resources (rules)}.toJson (QJsonDocument::Compact).size () <= maximum_document_bytes;
   }
 
   bool valid_builtin_rules (BuiltinRuleSettings const& rules)
@@ -389,7 +571,7 @@ namespace
 
     using Highlight = DecodeHighlightingModel::Highlight;
     auto const types = QMetaEnum::fromType<Highlight> ();
-    return std::all_of (rules.colors.cbegin (), rules.colors.cend (), [&types] (auto const& item) {
+    return valid_profile_resources (rules) && std::all_of (rules.colors.cbegin (), rules.colors.cend (), [&types] (auto const& item) {
       return types.valueToKey (static_cast<int> (item.type_));
     });
   }
@@ -428,14 +610,31 @@ namespace
     auto const custom = document.value (QStringLiteral ("custom"));
     auto const options = document.value (QStringLiteral ("options"));
     auto const colors = document.value (QStringLiteral ("colors"));
+    if (custom.userType () != QMetaType::QByteArray) return result;
+    result.custom = decode_rule_settings (custom.toByteArray ());
+    if (result.custom.status == RuleSettingsStatus::UnsupportedVersion)
+      {
+        result.status = result.custom.status;
+        return result;
+      }
+
     using Colors = DecodeHighlightingModel::HighlightItems;
-    if (version.toInt () != unified_profile_version || document.size () != 4
-        || custom.userType () != QMetaType::QByteArray || options.userType () != QMetaType::QVariantMap
-        || colors.userType () != qMetaTypeId<Colors> ()) return result;
+    bool const legacy = version.toInt () == 1;
+    if ((!legacy && version.toInt () != unified_profile_version) || document.size () != (legacy ? 4 : 5)
+        || options.userType () != QMetaType::QVariantMap || colors.userType () != qMetaTypeId<Colors> ()) return result;
 
     result.builtins = {options.toMap (), colors.value<Colors> ()};
+    if (legacy)
+      {
+        if (result.builtins.options.contains (QLatin1String {keep_callers_key})) return result;
+        result.builtins.options.insert (QLatin1String {keep_callers_key}, false);
+      }
+    else
+      {
+        auto const resources = document.value (QStringLiteral ("resources"));
+        if (resources.userType () != QMetaType::QByteArray || !decode_resources (resources.toByteArray (), result.builtins)) return result;
+      }
     if (!valid_builtin_rules (result.builtins)) return result;
-    result.custom = decode_rule_settings (custom.toByteArray ());
     result.status = result.custom.status;
     return result;
   }
@@ -448,6 +647,7 @@ namespace
       {QStringLiteral ("custom"), encode_rule_settings (rules)},
       {QStringLiteral ("options"), builtins.options},
       {QStringLiteral ("colors"), QVariant::fromValue (builtins.colors)},
+      {QStringLiteral ("resources"), QJsonDocument {encode_resources (builtins)}.toJson (QJsonDocument::Compact)},
     });
     root.sync ();
     if (root.status () == QSettings::NoError) return true;
@@ -531,11 +731,37 @@ namespace DecodeRules
           return invalid_settings ();
         auto rule = decode_rule (json, version);
         // Reject unrecognized or mistyped data before it can be replaced by an edited copy.
-        if (encode_rule (rule, version) != json) return invalid_settings ();
+        if (required_format_version ({rule}) > version || encode_rule (rule, version) != json) return invalid_settings ();
         rules << std::move (rule);
       }
     return compile_rule_settings (std::move (rules));
   }
+
+  QString builtin_alert_key (DecodeHighlightingModel::Highlight type)
+  {
+    using Highlight = DecodeHighlightingModel::Highlight;
+    switch (type)
+      {
+      case Highlight::CQ: return QStringLiteral ("alert_CQ");
+      case Highlight::MyCall: return QStringLiteral ("alert_MyCall");
+      case Highlight::DXCC: return QStringLiteral ("alert_DXCC");
+      case Highlight::DXCCBand: return QStringLiteral ("alert_DXCCOB");
+      case Highlight::Grid: return QStringLiteral ("alert_Grid");
+      case Highlight::GridBand: return QStringLiteral ("alert_GridOB");
+      case Highlight::Continent: return QStringLiteral ("alert_Continent");
+      case Highlight::ContinentBand: return QStringLiteral ("alert_ContinentOB");
+      case Highlight::CQZone: return QStringLiteral ("alert_CQZ");
+      case Highlight::CQZoneBand: return QStringLiteral ("alert_CQZOB");
+      case Highlight::ITUZone: return QStringLiteral ("alert_ITUZ");
+      case Highlight::ITUZoneBand: return QStringLiteral ("alert_ITUZOB");
+      case Highlight::Tx:
+      case Highlight::Call:
+      case Highlight::CallBand:
+      case Highlight::LotW: return {};
+      }
+    return {};
+  }
+
 
   bool BuiltinRuleSettings::enabled (QString const& key) const {return options.value (key).toBool ();}
   QStringList BuiltinRuleSettings::entries (QString const& key) const {return options.value (key).toStringList ();}
@@ -543,10 +769,34 @@ namespace DecodeRules
 
   bool operator == (BuiltinRuleSettings const& lhs, BuiltinRuleSettings const& rhs)
   {
-    return lhs.options == rhs.options && lhs.colors == rhs.colors;
+    return lhs.options == rhs.options && lhs.colors == rhs.colors
+      && lhs.watchlists == rhs.watchlists && lhs.subdivisions == rhs.subdivisions;
   }
 
   bool operator != (BuiltinRuleSettings const& lhs, BuiltinRuleSettings const& rhs) {return !(lhs == rhs);}
+
+  QSet<QString> referenced_watchlists (PolicyRule const& rule)
+  {
+    QSet<QString> ids;
+    auto collect = [&ids] (auto const& visit, Expression const& expression) -> void {
+      if (expression.kind_ == Expression::Kind::Predicate && expression.condition_.field_ == Field::Watchlist)
+        for (auto const& id : expression.condition_.values_) ids.insert (id);
+      for (auto const& child : expression.children_) visit (visit, child);
+    };
+    collect (collect, rule.definition_.expression_);
+    return ids;
+  }
+
+  QString watchlist_reference_error (QList<PolicyRule> const& rules, BuiltinRuleSettings const& builtins)
+  {
+    QSet<QString> available;
+    for (auto const& list : builtins.watchlists) available.insert (list.id_);
+    for (auto const& rule : rules)
+      if (!referenced_watchlists (rule).subtract (available).isEmpty ())
+        return QObject::tr ("A watchlist used by %1 is missing. Choose another watchlist or remove the condition.")
+          .arg (rule.definition_.name_);
+    return {};
+  }
 
   DecodeRuleProfile load_decode_rule_profile (QSettings& source)
   {
@@ -586,7 +836,7 @@ namespace DecodeRules
     bool const has_unified = root.contains (unified_profile_key);
     auto const saved = root.value (unified_profile_key);
     auto const status = has_unified ? decode_profile (saved).status : recovered.status;
-    if (status != RuleSettingsStatus::Invalid) return std::nullopt;
+    if (status != RuleSettingsStatus::Invalid || recovered.status == RuleSettingsStatus::UnsupportedVersion) return std::nullopt;
 
     if (!valid_builtin_rules (recovered.builtins))
       recovered.builtins.colors = DecodeHighlightingModel::default_items ();
@@ -607,7 +857,8 @@ namespace DecodeRules
 
   bool save_decode_rule_profile (QSettings& root, QList<PolicyRule> const& rules, BuiltinRuleSettings const& builtins)
   {
-    if (!valid_builtin_rules (builtins) || compile_rule_settings (rules).status != RuleSettingsStatus::Valid) return false;
+    if (!valid_builtin_rules (builtins) || compile_rule_settings (rules).status != RuleSettingsStatus::Valid
+        || !watchlist_reference_error (rules, builtins).isEmpty ()) return false;
     if (root.status () == QSettings::FormatError) return false;
     QSettings writer {root.fileName (), root.format ()};
     writer.beginGroup (root.group ());

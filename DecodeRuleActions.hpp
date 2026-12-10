@@ -5,8 +5,19 @@
 #include "SpecialOperatingActivity.hpp"
 #include "logbook/AD1CCty.hpp"
 
+#include <chrono>
+#include <map>
+#include <tuple>
+
 namespace DecodeRules
 {
+  struct SampleRouting
+  {
+    bool filtered_before_rules {false};
+    QString filter_reason;
+    bool rx_frequency {false};
+  };
+
   struct EditorSample final
   {
     struct ExampleFacts
@@ -25,6 +36,7 @@ namespace DecodeRules
     QString displayed_line {};
     bool have_fspread {false};
     float fspread {0.0f};
+    SampleRouting routing {};
   };
 
   enum class PolicyActionKind
@@ -48,6 +60,8 @@ namespace DecodeRules
 
   bool operator == (AnnotationDefinition const&, AnnotationDefinition const&);
 
+  enum class AlertGroup { Sender, Grid, DXCC };
+
   struct PolicyAction final
   {
     QString id_;
@@ -55,6 +69,8 @@ namespace DecodeRules
     ActionScope scope_ {ActionScope::Decode};
     QString target_;
     QColor color_;
+    int cooldown_seconds_ {0};
+    AlertGroup cooldown_group_ {AlertGroup::Sender};
   };
 
   struct PolicyRule final
@@ -133,7 +149,36 @@ namespace DecodeRules
     QColor sender_background;
     QColor sender_foreground;
     QString alert;
+    QString alert_rule_id;
+    int cooldown_seconds {0};
+    AlertGroup cooldown_group {AlertGroup::Sender};
   };
+
+  class AlertCooldown final
+  {
+  public:
+    using Clock = std::chrono::steady_clock;
+    using Key = std::tuple<QString, AlertGroup, QString, QString, QString>;
+    enum class State { Ready, Pending, CoolingDown };
+
+    explicit AlertCooldown (std::function<Clock::time_point ()> now = Clock::now);
+    static constexpr int maximum_seconds = 86400;
+    State state (std::optional<Key> const&, int seconds) const;
+    bool begin (std::optional<Key> const&, int seconds);
+    void finish (std::optional<Key> const&, bool accepted);
+
+  private:
+    std::function<Clock::time_point ()> now_;
+    struct Entry
+    {
+      std::optional<Clock::time_point> accepted;
+      bool pending {false};
+    };
+    std::map<Key, Entry> alerts_;
+    Clock::time_point prune_after_ {Clock::time_point::min ()};
+  };
+
+  std::optional<AlertCooldown::Key> alert_cooldown_key (EditorRuleEffects const&, DecodeContext const&);
 
   ActionPlan evaluate_editor_rules (PolicySet const&, DecodeContext const&, bool explain = true);
   EditorRuleEffects editor_rule_effects (ActionPlan const&);

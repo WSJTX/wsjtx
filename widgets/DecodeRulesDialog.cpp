@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
@@ -13,9 +14,9 @@
 #include <QDrag>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QFormLayout>
 #include <QFontDatabase>
 #include <QFrame>
-#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -23,6 +24,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMetaEnum>
 #include <QMimeData>
 #include <QPainter>
 #include <QPixmap>
@@ -32,6 +34,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QSpinBox>
 #include <QStyledItemDelegate>
 #include <QTextBlockFormat>
 #include <QTextBrowser>
@@ -43,6 +46,7 @@
 #include "DecodeContextBuilder.hpp"
 #include "DecodeOperatingContext.hpp"
 #include "Decoder/decodedtext.h"
+#include "Radio.hpp"
 #include "models/Bands.hpp"
 #include "models/Modes.hpp"
 #include "widgets/MessageBox.hpp"
@@ -53,10 +57,12 @@ namespace
   using namespace DecodeRules;
   using Kind = Expression::Kind;
   using Action = PolicyActionKind;
+  using Criterion = HistoryQuery::Criterion;
   using Dimension = HistoryQuery::Dimension;
   using Scope = ScopeSelector::Kind;
 
   enum RuleView { AllRules, Highlights, Alerts, Filters };
+  enum class Section { CallLists, StationStatus, Locations, Classifications };
   using Highlight = DecodeHighlightingModel::Highlight;
 
   enum RuleListRole
@@ -662,63 +668,124 @@ namespace
     int destination_ {-1};
   };
 
-  QString builtin_alert_key (Highlight type)
-  {
-    switch (type)
-      {
-      case Highlight::CQ: return QStringLiteral ("alert_CQ");
-      case Highlight::MyCall: return QStringLiteral ("alert_MyCall");
-      case Highlight::DXCC: return QStringLiteral ("alert_DXCC");
-      case Highlight::DXCCBand: return QStringLiteral ("alert_DXCCOB");
-      case Highlight::Grid: return QStringLiteral ("alert_Grid");
-      case Highlight::GridBand: return QStringLiteral ("alert_GridOB");
-      case Highlight::Continent: return QStringLiteral ("alert_Continent");
-      case Highlight::ContinentBand: return QStringLiteral ("alert_ContinentOB");
-      case Highlight::CQZone: return QStringLiteral ("alert_CQZ");
-      case Highlight::CQZoneBand: return QStringLiteral ("alert_CQZOB");
-      case Highlight::ITUZone: return QStringLiteral ("alert_ITUZ");
-      case Highlight::ITUZoneBand: return QStringLiteral ("alert_ITUZOB");
-      case Highlight::Tx:
-      case Highlight::Call:
-      case Highlight::CallBand:
-      case Highlight::LotW: return {};
-      }
-    return {};
-  }
+  enum class PredicateGroup { Message, Sender, Location, Reception, History };
 
   enum class Predicate
   {
-    MessageHasText, MessageHasToken, MessageMatchesRegex, SenderIs, SenderStartsWith,
-    GridWithin, DxccPrefixIs, ContinentIs, BandIs, ModeIs, SnrAtLeast, SnrAtMost, SnrBetween,
-    WorkedCallsign, WorkedDxcc, WorkedGrid
+    CallingCQ, DirectedCQ, AddressedToMe, FinishingQso,
+    MessageHasText, MessageHasToken, MessageMatchesRegex,
+    SenderIs, SenderStartsWith, SenderContains, SenderMatchesRegex, Watchlist,
+    DxccPrefixIs, ContinentIs, Subdivision, HasReportedGrid, GridWithin, Distance, Bearing,
+    BandIs, ModeIs, SnrAtLeast, SnrAtMost, SnrBetween, AudioFrequency, AbsoluteDT,
+    WorkedCallsign, WorkedDxcc, WorkedGrid, WorkedSubdivision, LotWListed, LotWUploadAge
   };
 
   struct PredicateType
   {
     Predicate type;
+    PredicateGroup group;
     Field field;
     Operator operation;
     char const * label;
   };
 
   PredicateType const predicate_types[] = {
-    {Predicate::MessageHasText, Field::Message, Operator::Contains, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Message contains text")},
-    {Predicate::MessageHasToken, Field::Message, Operator::ContainsToken, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Message contains token")},
-    {Predicate::MessageMatchesRegex, Field::Message, Operator::Regex, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Message matches regular expression")},
-    {Predicate::SenderIs, Field::FullCallsign, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender matches callsign")},
-    {Predicate::SenderStartsWith, Field::FullCallsign, Operator::StartsWith, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender callsign starts with")},
-    {Predicate::GridWithin, Field::ReportedGrid, Operator::GridWithin, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender grid is within")},
-    {Predicate::DxccPrefixIs, Field::DXCCPrefix, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender matches DXCC prefix")},
-    {Predicate::ContinentIs, Field::Continent, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender continent is")},
-    {Predicate::BandIs, Field::Band, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Receive band is")},
-    {Predicate::ModeIs, Field::Mode, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Receive mode is")},
-    {Predicate::SnrAtLeast, Field::SNR, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "SNR is at least (dB)")},
-    {Predicate::SnrAtMost, Field::SNR, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "SNR is at most (dB)")},
-    {Predicate::SnrBetween, Field::SNR, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "SNR is between (dB)")},
-    {Predicate::WorkedCallsign, Field::History, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender callsign worked")},
-    {Predicate::WorkedDxcc, Field::History, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender DXCC entity worked")},
-    {Predicate::WorkedGrid, Field::History, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender grid worked")}
+    {Predicate::CallingCQ, PredicateGroup::Message, Field::CallingCQ, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Calling CQ")},
+    {Predicate::DirectedCQ, PredicateGroup::Message, Field::DirectedCQ, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Directed CQ")},
+    {Predicate::AddressedToMe, PredicateGroup::Message, Field::AddressedToMe, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Addressed to me")},
+    {Predicate::FinishingQso, PredicateGroup::Message, Field::FinishingQso, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Finishing a QSO")},
+    {Predicate::MessageHasText, PredicateGroup::Message, Field::Message, Operator::Contains, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Message contains text")},
+    {Predicate::MessageHasToken, PredicateGroup::Message, Field::Message, Operator::ContainsToken, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Message contains token")},
+    {Predicate::MessageMatchesRegex, PredicateGroup::Message, Field::Message, Operator::Regex, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Message matches regular expression")},
+    {Predicate::SenderIs, PredicateGroup::Sender, Field::FullCallsign, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender callsign (Exact)")},
+    {Predicate::SenderStartsWith, PredicateGroup::Sender, Field::FullCallsign, Operator::StartsWith, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender callsign (Prefix)")},
+    {Predicate::SenderContains, PredicateGroup::Sender, Field::FullCallsign, Operator::Contains, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender callsign (Substring)")},
+    {Predicate::SenderMatchesRegex, PredicateGroup::Sender, Field::FullCallsign, Operator::Regex, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender callsign (Regular expression)")},
+    {Predicate::Watchlist, PredicateGroup::Sender, Field::Watchlist, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender is on watchlist")},
+    {Predicate::DxccPrefixIs, PredicateGroup::Location, Field::DXCCPrefix, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender matches DXCC prefix")},
+    {Predicate::ContinentIs, PredicateGroup::Location, Field::Continent, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender continent is")},
+    {Predicate::Subdivision, PredicateGroup::Location, Field::Subdivision, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender state or province is")},
+    {Predicate::HasReportedGrid, PredicateGroup::Location, Field::ReportedGrid, Operator::IsPresent, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Has reported grid")},
+    {Predicate::GridWithin, PredicateGroup::Location, Field::ReportedGrid, Operator::GridWithin, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender grid is within")},
+    {Predicate::Distance, PredicateGroup::Location, Field::Distance, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Estimated distance")},
+    {Predicate::Bearing, PredicateGroup::Location, Field::Bearing, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Estimated bearing")},
+    {Predicate::BandIs, PredicateGroup::Reception, Field::Band, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Receive band is")},
+    {Predicate::ModeIs, PredicateGroup::Reception, Field::Mode, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Receive mode is")},
+    {Predicate::SnrAtLeast, PredicateGroup::Reception, Field::SNR, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "SNR is at least")},
+    {Predicate::SnrAtMost, PredicateGroup::Reception, Field::SNR, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "SNR is at most")},
+    {Predicate::SnrBetween, PredicateGroup::Reception, Field::SNR, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "SNR is between")},
+    {Predicate::AudioFrequency, PredicateGroup::Reception, Field::AudioFrequency, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Audio frequency")},
+    {Predicate::AbsoluteDT, PredicateGroup::Reception, Field::AbsoluteDT, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Absolute DT")},
+    {Predicate::WorkedCallsign, PredicateGroup::History, Field::History, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender callsign history")},
+    {Predicate::WorkedDxcc, PredicateGroup::History, Field::History, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender DXCC entity history")},
+    {Predicate::WorkedGrid, PredicateGroup::History, Field::History, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender grid history")},
+    {Predicate::WorkedSubdivision, PredicateGroup::History, Field::History, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Sender state or province history")},
+    {Predicate::LotWListed, PredicateGroup::History, Field::LoTWListed, Operator::EqualsAny, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "LoTW listed")},
+    {Predicate::LotWUploadAge, PredicateGroup::History, Field::LoTWUploadAge, Operator::Range, QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Last LoTW upload within")}
   };
+
+  enum class HistoryStatus
+  {
+    NotWorked,
+    Worked,
+    ConfirmedLoTW,
+    NotConfirmedLoTW,
+    WorkedUnconfirmedLoTW,
+    NotWorkedUnconfirmedLoTW
+  };
+
+  HistoryStatus history_status_for (Condition const& condition)
+  {
+    bool const match = condition.values_.value (0) == QLatin1String {"true"};
+    switch (condition.history_.criterion_)
+      {
+      case Criterion::Confirmed:
+        return match ? HistoryStatus::ConfirmedLoTW : HistoryStatus::NotConfirmedLoTW;
+      case Criterion::WorkedUnconfirmed:
+        return match ? HistoryStatus::WorkedUnconfirmedLoTW : HistoryStatus::NotWorkedUnconfirmedLoTW;
+      case Criterion::Worked:
+      default:
+        return match ? HistoryStatus::Worked : HistoryStatus::NotWorked;
+      }
+  }
+
+  void apply_history_status (Condition& condition, HistoryStatus status)
+  {
+    auto& history = condition.history_;
+    switch (status)
+      {
+      case HistoryStatus::NotWorked:
+        history.criterion_ = Criterion::Worked;
+        history.confirmation_policy_ = {};
+        condition.values_ = QStringList {QStringLiteral ("false")};
+        break;
+      case HistoryStatus::Worked:
+        history.criterion_ = Criterion::Worked;
+        history.confirmation_policy_ = {};
+        condition.values_ = QStringList {QStringLiteral ("true")};
+        break;
+      case HistoryStatus::ConfirmedLoTW:
+        history.criterion_ = Criterion::Confirmed;
+        history.confirmation_policy_ = {QStringLiteral ("lotw-only"), {QStringLiteral ("LoTW")}};
+        condition.values_ = QStringList {QStringLiteral ("true")};
+        break;
+      case HistoryStatus::NotConfirmedLoTW:
+        history.criterion_ = Criterion::Confirmed;
+        history.confirmation_policy_ = {QStringLiteral ("lotw-only"), {QStringLiteral ("LoTW")}};
+        condition.values_ = QStringList {QStringLiteral ("false")};
+        break;
+      case HistoryStatus::WorkedUnconfirmedLoTW:
+        history.criterion_ = Criterion::WorkedUnconfirmed;
+        history.confirmation_policy_ = {QStringLiteral ("lotw-only"), {QStringLiteral ("LoTW")}};
+        condition.values_ = QStringList {QStringLiteral ("true")};
+        break;
+      case HistoryStatus::NotWorkedUnconfirmedLoTW:
+        history.criterion_ = Criterion::WorkedUnconfirmed;
+        history.confirmation_policy_ = {QStringLiteral ("lotw-only"), {QStringLiteral ("LoTW")}};
+        condition.values_ = QStringList {QStringLiteral ("false")};
+        break;
+      }
+  }
 
   QString new_id ()
   {
@@ -729,11 +796,33 @@ namespace
   {
     if (type == Predicate::WorkedDxcc) return Dimension::DXCC;
     if (type == Predicate::WorkedGrid) return Dimension::Grid;
+    if (type == Predicate::WorkedSubdivision) return Dimension::Subdivision;
     return Dimension::Callsign;
+  }
+
+  bool yes_no_field (Field field)
+  {
+    return field == Field::CallingCQ || field == Field::AddressedToMe
+      || field == Field::FinishingQso || field == Field::LoTWListed;
+  }
+
+  double default_range_maximum (Field field)
+  {
+    switch (field)
+      {
+      case Field::AudioFrequency: return 3000.;
+      case Field::AbsoluteDT: return 2.;
+      case Field::Distance: return 1000.;
+      case Field::Bearing: return 360.;
+      case Field::LoTWUploadAge: return 30.;
+      default: return 0.;
+      }
   }
 
   Predicate predicate_for (Condition const& condition)
   {
+    if (condition.field_ == Field::ReportedGrid && condition.operator_ == Operator::IsMissing)
+      return Predicate::HasReportedGrid;
     if (condition.field_ == Field::SNR && condition.operator_ == Operator::Range)
       return condition.has_minimum_ && condition.has_maximum_ ? Predicate::SnrBetween
         : condition.has_minimum_ ? Predicate::SnrAtLeast : Predicate::SnrAtMost;
@@ -746,7 +835,9 @@ namespace
 
   Condition new_condition (Predicate type)
   {
-    auto const& entry = predicate_types[static_cast<int> (type)];
+    auto const found = std::find_if (std::cbegin (predicate_types), std::cend (predicate_types),
+                                     [type] (PredicateType const& candidate) {return candidate.type == type;});
+    auto const& entry = found != std::cend (predicate_types) ? *found : predicate_types[0];
     Condition condition;
     condition.field_ = entry.field;
     condition.operator_ = entry.operation;
@@ -755,12 +846,20 @@ namespace
         condition.has_minimum_ = type != Predicate::SnrAtMost;
         condition.has_maximum_ = type != Predicate::SnrAtLeast;
       }
+    else if (entry.operation == Operator::Range)
+      {
+        condition.has_minimum_ = entry.field != Field::LoTWUploadAge;
+        condition.has_maximum_ = true;
+        condition.maximum_ = default_range_maximum (entry.field);
+      }
     if (entry.field == Field::History)
       {
         condition.history_.dimension_ = history_dimension (type);
         condition.history_.band_selector_.kind_ = Scope::CurrentReception;
         condition.values_ = QStringList {QStringLiteral ("false")};
       }
+    else if (yes_no_field (entry.field))
+      condition.values_ = QStringList {QStringLiteral ("true")};
     return condition;
   }
 
@@ -878,6 +977,50 @@ namespace
     actions = std::move (normalized);
   }
 
+  // Keep short groups of controls together when they fit, and wrap at control boundaries.
+  class WrappingRow final : public QHBoxLayout
+  {
+  public:
+    bool hasHeightForWidth () const override {return true;}
+    int heightForWidth (int width) const override {return arrange ({0, 0, width, 0}, false);}
+    QSize minimumSize () const override
+    {
+      QSize size;
+      for (int i = 0; i < count (); ++i) size = size.expandedTo (itemAt (i)->minimumSize ());
+      return size;
+    }
+    void setGeometry (QRect const& rect) override
+    {
+      QLayout::setGeometry (rect);
+      arrange (rect, true);
+    }
+
+  private:
+    int arrange (QRect const& rect, bool apply) const
+    {
+      int x = 0, y = 0, height = 0;
+      for (int i = 0; i < count (); ++i)
+        {
+          auto * item = itemAt (i);
+          if (item->isEmpty ()) continue;
+          auto const size = item->sizeHint ();
+          if (x && x + size.width () > rect.width ())
+            {
+              y += height + spacing ();
+              x = height = 0;
+            }
+          if (apply)
+            {
+              QRect const cell {rect.x () + x, rect.y () + y, std::min (rect.width (), size.width ()), size.height ()};
+              item->setGeometry (QStyle::visualRect (parentWidget ()->layoutDirection (), rect, cell));
+            }
+          x += size.width () + spacing ();
+          height = std::max (height, size.height ());
+        }
+      return y + height;
+    }
+  };
+
   class HighlightColorEditor final : public QWidget
   {
   public:
@@ -903,15 +1046,14 @@ namespace
 
       auto add_channel = [&] (bool is_bg, QString const& label, QString const& id, QString const& clear_id,
                               QPushButton *& change_out, QPushButton *& clear_out) {
-        auto * row = new QHBoxLayout;
-        row->setContentsMargins (0, 0, 0, 0);
+        auto * row = new WrappingRow;
         auto * change = new QPushButton {this};
         auto * clear = new QPushButton {DecodeRulesDialog::tr ("Clear"), this};
         change->setObjectName (id);
         change->setEnabled (!Theme::nightRendering ());
         if (!clear_id.isEmpty ()) clear->setObjectName (clear_id);
         clear->setAccessibleName (DecodeRulesDialog::tr ("Clear %1").arg (label));
-        row->addWidget (change, 1);
+        row->addWidget (change);
         row->addWidget (clear);
         layout->addLayout (row);
         change_out = change;
@@ -958,6 +1100,7 @@ namespace
       sample_->setFont (decode_font_);
       sample_->setAutoFillBackground (true);
       sample_->setMargin (4);
+      sample_->setWordWrap (true);
       sample_->setTextFormat (sender_only_ ? Qt::RichText : Qt::PlainText);
       sample_->setAccessibleName (DecodeRulesDialog::tr ("Highlight color sample"));
       layout->addWidget (sample_);
@@ -977,8 +1120,8 @@ namespace
         change->setAccessibleName (DecodeRulesDialog::tr ("%1, currently %2").arg (label, name));
         clear->setEnabled (is_set && !Theme::nightRendering ());
       };
-      update_button (bg_button_, bg_clear_, DecodeRulesDialog::tr ("Background color"), background_);
-      update_button (fg_button_, fg_clear_, DecodeRulesDialog::tr ("Foreground color"), foreground_);
+      update_button (bg_button_, bg_clear_, DecodeRulesDialog::tr ("Background"), background_);
+      update_button (fg_button_, fg_clear_, DecodeRulesDialog::tr ("Foreground"), foreground_);
 
       auto const style = style_for_ ? style_for_ (background_, foreground_) : Theme::TextStyle {{background_, foreground_}};
       auto const colors = Theme::renderText (style);
@@ -1151,7 +1294,7 @@ namespace
   {
     combo->addItem (DecodeRulesDialog::tr ("All conditions match"), static_cast<int> (Kind::All));
     combo->addItem (DecodeRulesDialog::tr ("Any condition matches"), static_cast<int> (Kind::Any));
-    compact_combo (combo, 18);
+    compact_combo (combo, 9);
   }
 
   QStringList band_names ()
@@ -1187,6 +1330,144 @@ namespace
     return values;
   }
 
+  QString utc_text (QDateTime const& value)
+  {
+    return value.isValid () ? value.toUTC ().toString (value.time ().msec () ? Qt::ISODateWithMs : Qt::ISODate) : QString {};
+  }
+
+  QDateTime parse_utc (QString const& value)
+  {
+    auto const result = QDateTime::fromString (value, Qt::ISODate);
+    return utc_text (result) == value ? result : QDateTime {};
+  }
+
+  QString sender_operation_name (Operator operation)
+  {
+    switch (operation)
+      {
+      case Operator::EqualsAny: return QStringLiteral ("EXACT");
+      case Operator::StartsWith: return QStringLiteral ("PREFIX");
+      case Operator::Contains: return QStringLiteral ("SUBSTRING");
+      case Operator::Regex: return QStringLiteral ("REGEX");
+      default: return {};
+      }
+  }
+
+  bool edit_watchlist (QWidget * parent, QList<Watchlist> const& watchlists, Watchlist& item)
+  {
+    QDialog dialog {parent};
+    dialog.setObjectName (QStringLiteral ("decode_rule_watchlist_editor"));
+    dialog.setWindowTitle (DecodeRulesDialog::tr ("Edit Watchlist"));
+    auto * layout = new QFormLayout {&dialog};
+    layout->setRowWrapPolicy (QFormLayout::WrapLongRows);
+    auto * name = new QLineEdit {item.name_, &dialog};
+    name->setObjectName (QStringLiteral ("decode_rule_watchlist_name"));
+    name->setMaxLength (128);
+    layout->addRow (DecodeRulesDialog::tr ("&Name"), name);
+    auto * starts = new QLineEdit {utc_text (item.starts_), &dialog};
+    auto * ends = new QLineEdit {utc_text (item.ends_), &dialog};
+    for (auto * field : {starts, ends}) field->setPlaceholderText (QStringLiteral ("2027-01-01T00:00:00Z"));
+    layout->addRow (DecodeRulesDialog::tr ("&Starts (UTC, optional)"), starts);
+    layout->addRow (DecodeRulesDialog::tr ("&Ends (UTC, optional)"), ends);
+    QStringList pattern_lines;
+    for (auto const& pattern : item.senders_)
+      pattern_lines << sender_operation_name (pattern.operation ()) + QLatin1Char (' ') + pattern.value ();
+    auto * patterns = new QPlainTextEdit {pattern_lines.join (QLatin1Char ('\n')), &dialog};
+    patterns->setObjectName (QStringLiteral ("decode_rule_watchlist_patterns"));
+    patterns->setTabChangesFocus (true);
+    patterns->setPlaceholderText (QStringLiteral ("EXACT K1ABC\nPREFIX DL\nSUBSTRING /P\nREGEX ^VE[1-9]"));
+    layout->addRow (DecodeRulesDialog::tr ("Sender &patterns (one per line)"), patterns);
+    QStringList slot_lines;
+    for (auto const& slot : item.slots_)
+      slot_lines << slot.dxcc_prefix_ + QLatin1Char (' ') + slot.band_;
+    auto * slot_entries = new QPlainTextEdit {slot_lines.join (QLatin1Char ('\n')), &dialog};
+    slot_entries->setObjectName (QStringLiteral ("decode_rule_watchlist_slots"));
+    slot_entries->setTabChangesFocus (true);
+    slot_entries->setPlaceholderText (QStringLiteral ("K 6m\nDL 20m"));
+    layout->addRow (DecodeRulesDialog::tr ("DXCC &primary prefix and band (one pair per line)"), slot_entries);
+    auto * error = new QLabel {&dialog};
+    error->setWordWrap (true);
+    layout->addRow (error);
+    auto * buttons = new QDialogButtonBox {QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog};
+    layout->addRow (buttons);
+    QObject::connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect (buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+      Watchlist candidate;
+      candidate.id_ = item.id_;
+      candidate.name_ = name->text ().trimmed ();
+      if (candidate.name_.isEmpty () || std::any_of (watchlists.cbegin (), watchlists.cend (), [&] (Watchlist const& other) {
+            return other.id_ != candidate.id_ && other.name_.compare (candidate.name_, Qt::CaseInsensitive) == 0;
+          }))
+        {
+          error->setText (DecodeRulesDialog::tr ("Enter a unique watchlist name."));
+          return;
+        }
+      auto const from = starts->text ().trimmed ();
+      auto const until = ends->text ().trimmed ();
+      candidate.starts_ = parse_utc (from);
+      candidate.ends_ = parse_utc (until);
+      if ((!from.isEmpty () && !candidate.starts_.isValid ()) || (!until.isEmpty () && !candidate.ends_.isValid ())
+          || (candidate.starts_.isValid () && candidate.ends_.isValid () && candidate.starts_ >= candidate.ends_))
+        {
+          error->setText (DecodeRulesDialog::tr ("Enter UTC dates in YYYY-MM-DDThh:mm:ssZ format. The end must follow the start."));
+          return;
+        }
+      static QRegularExpression const whitespace {QStringLiteral (R"(\s+)")};
+      for (auto const& raw : patterns->toPlainText ().split (QLatin1Char ('\n')))
+        {
+          auto const line = raw.trimmed ();
+          if (line.isEmpty ()) continue;
+          auto const split = whitespace.match (line);
+          auto const prefix = split.hasMatch () ? line.left (split.capturedStart ()).toUpper () : QString {};
+          auto const pattern = split.hasMatch () ? line.mid (split.capturedEnd ()) : QString {};
+          std::optional<Operator> operation;
+          for (auto choice : {Operator::EqualsAny, Operator::StartsWith, Operator::Contains, Operator::Regex})
+            if (prefix == sender_operation_name (choice)) operation = choice;
+          if (!operation)
+            {
+              error->setText (DecodeRulesDialog::tr ("Start each sender pattern with EXACT, PREFIX, SUBSTRING, or REGEX."));
+              return;
+            }
+          SenderPattern const sender {*operation, pattern};
+          if (!sender.valid ())
+            {
+              error->setText (DecodeRulesDialog::tr ("Enter a valid sender pattern after %1.").arg (prefix));
+              return;
+            }
+          candidate.senders_ << sender;
+        }
+      static QRegularExpression const prefix_format {QStringLiteral (R"(\A[A-Z0-9]+(?:/[A-Z0-9]+)*\z)")};
+      auto const bands = band_names ();
+      for (auto const& raw : slot_entries->toPlainText ().split (QLatin1Char ('\n')))
+        {
+          auto const parts = raw.trimmed ().split (whitespace, Qt::SkipEmptyParts);
+          if (parts.isEmpty ()) continue;
+          auto const prefix = parts.value (0).toUpper ();
+          auto const band = parts.value (1).toLower ();
+          if (parts.size () != 2 || prefix.size () > 32 || !prefix_format.match (prefix).hasMatch ()
+              || !bands.contains (band, Qt::CaseInsensitive))
+            {
+              error->setText (DecodeRulesDialog::tr ("Enter one DXCC primary prefix and one receive band per line, for example DL 20m."));
+              return;
+            }
+          candidate.slots_ << BandSlot {prefix, band};
+        }
+      if (candidate.senders_.isEmpty () && candidate.slots_.isEmpty ())
+        {
+          error->setText (DecodeRulesDialog::tr ("Enter at least one sender pattern or band slot."));
+          return;
+        }
+      if (candidate.senders_.size () + candidate.slots_.size () > 4096)
+        {
+          error->setText (DecodeRulesDialog::tr ("A watchlist can contain up to 4096 entries."));
+          return;
+        }
+      item = std::move (candidate);
+      dialog.accept ();
+    });
+    return dialog.exec () == QDialog::Accepted;
+  }
+
   EditorSample example (QString const& line, QString const& band, Radio::Frequency frequency,
                         char const * entity, char const * prefix, AD1CCty::Continent continent,
                         std::optional<bool> worked)
@@ -1196,8 +1477,11 @@ namespace
     reception.band = band;
     reception.mode = QStringLiteral ("FT8");
     reception.periodFrequency = frequency;
+    reception.sequenceStart = QDateTime::currentDateTimeUtc ();
+    reception.myCall = QStringLiteral ("W9XYZ");
+    reception.myGrid = QStringLiteral ("EN52");
     ContextInputs inputs;
-    inputs.evaluation_utc_ = QDateTime::currentDateTimeUtc ();
+    inputs.evaluation_utc_ = reception.sequenceStart;
     AD1CCty::Record record;
     record.dxcc = {QString::fromLatin1 (entity), QString::fromLatin1 (entity), QString::fromLatin1 (prefix)};
     record.wae = record.dxcc;
@@ -1209,7 +1493,7 @@ namespace
                           {FactSource::User, QStringLiteral ("example")}, coverage};
     };
     return {DecodeRulesDialog::tr ("Example · %1 · %2 · %3 dB").arg (band, context.message_).arg (context.snr_),
-            std::move (context), line, SpecialOperatingActivity::NONE, false, {}, EditorSample::ExampleFacts {record, worked}};
+            std::move (context), line, SpecialOperatingActivity::NONE, false, reception.myCall, EditorSample::ExampleFacts {record, worked}};
   }
 
   QString path_name (QList<int> const& path)
@@ -1229,7 +1513,9 @@ namespace
     samples << example (QStringLiteral ("123456 -13  0.2 1000 ~  CQ W1AW FN31"), QStringLiteral ("6m"), 50313000, "United States", "K", C::NA, false)
             << example (QStringLiteral ("123456 -21  0.2 1000 ~  CQ VE2XYZ FN35"), QStringLiteral ("6m"), 50313000, "Canada", "VE", C::NA, false)
             << example (QStringLiteral ("123456 -14  0.2 1000 ~  CQ K1ABC FN42"), QStringLiteral ("6m"), 50313000, "United States", "K", C::NA, std::nullopt)
-            << example (QStringLiteral ("123456 -10  0.2 1000 ~  CQ DL1ABC JO31"), QStringLiteral ("20m"), 14074000, "Germany", "DL", C::EU, true);
+            << example (QStringLiteral ("123456 -10  0.2 1000 ~  CQ DL1ABC JO31"), QStringLiteral ("20m"), 14074000, "Germany", "DL", C::EU, true)
+            << example (QStringLiteral ("123456 -10  0.2 1000 ~  CQ POTA W1AW FN31"), QStringLiteral ("20m"), 14074000, "United States", "K", C::NA, false)
+            << example (QStringLiteral ("123456 -10  0.2 1000 ~  W9XYZ DL1ABC RR73"), QStringLiteral ("20m"), 14074000, "Germany", "DL", C::EU, true);
   }
 }
 
@@ -1245,6 +1531,7 @@ struct DecodeRulesEditorWidget::BuiltinToggle
 struct DecodeRulesEditorWidget::BuiltinItem
 {
   enum Input { None, Keywords, WantedList, Territory };
+  Section section;
   QString id;
   QString title;
   QString description;
@@ -1271,10 +1558,12 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   , view_ {new QComboBox {this}}
   , search_ {new QLineEdit {this}}
   , new_rule_ {new QPushButton {tr ("New Rule"), this}}
-  , up_ {new QPushButton {tr ("Move Up"), this}}
-  , down_ {new QPushButton {tr ("Move Down"), this}}
-  , remove_ {new QPushButton {tr ("Delete Rule"), this}}
-  , presets_ {new QToolButton {this}}
+  , up_ {new QPushButton {tr ("Up"), this}}
+  , down_ {new QPushButton {tr ("Down"), this}}
+  , remove_ {new QPushButton {tr ("Delete"), this}}
+  , manage_ {new QToolButton {this}}
+  , presets_separator_ {nullptr}
+  , presets_menu_ {nullptr}
   , detail_ {new QWidget {this}}
   , builtin_detail_ {new QWidget {this}}
   , name_ {new QLineEdit {detail_}}
@@ -1304,7 +1593,7 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   vertical_splitter->addWidget (splitter);
 
   auto * sidebar = new QWidget {splitter};
-  sidebar->setMinimumWidth (210);
+  sidebar->setMinimumWidth (220);
   auto * sidebar_layout = new QVBoxLayout {sidebar};
   sidebar_layout->setContentsMargins (0, 0, 0, 0);
   view_->setAccessibleName (tr ("Show rules by action"));
@@ -1316,12 +1605,19 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   search_->setClearButtonEnabled (true);
   new_rule_->setObjectName (QStringLiteral ("decode_rule_new"));
   up_->setObjectName (QStringLiteral ("decode_rule_move_up"));
+  up_->setAccessibleName (tr ("Move rule up"));
+  up_->setToolTip (tr ("Move the selected rule earlier in priority order."));
   down_->setObjectName (QStringLiteral ("decode_rule_move_down"));
+  down_->setAccessibleName (tr ("Move rule down"));
+  down_->setToolTip (tr ("Move the selected rule later in priority order."));
   remove_->setObjectName (QStringLiteral ("decode_rule_delete"));
+  remove_->setAccessibleName (tr ("Delete rule"));
+  remove_->setToolTip (tr ("Delete the selected custom rule."));
   sidebar_layout->addWidget (view_);
   sidebar_layout->addWidget (search_);
+  list_->setHorizontalScrollBarPolicy (Qt::ScrollBarAlwaysOff);
   list_->setAccessibleName (tr ("Decode rules"));
-  list_->setAccessibleDescription (tr ("Check or uncheck rules to toggle them. Drag or use Move Up and Move Down to reorder custom rules and built-in highlight colors."));
+  list_->setAccessibleDescription (tr ("Check or uncheck rules to toggle them. Drag or use Up and Down to reorder custom rules and built-in highlight colors."));
   list_->setObjectName (QStringLiteral ("decode_rule_list"));
   list_->setItemDelegate (new RuleListDelegate {list_});
   static_cast<RuleListWidget *> (list_)->on_reorder = [this] (QString const& source_id, int target_index, bool is_custom) {
@@ -1329,20 +1625,39 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
     list_->setFocus ();
   };
   sidebar_layout->addWidget (list_, 1);
-  sidebar_layout->addWidget (new_rule_);
-  auto * priority = new QHBoxLayout;
-  priority->addWidget (up_);
-  priority->addWidget (down_);
-  sidebar_layout->addLayout (priority);
-  sidebar_layout->addWidget (remove_);
-  presets_->setParent (sidebar);
-  presets_->setText (tr ("Built-in Color Presets"));
-  presets_->setAccessibleName (tr ("Built-in highlight color presets"));
-  presets_->setObjectName (QStringLiteral ("decode_rule_color_presets"));
-  presets_->setPopupMode (QToolButton::InstantPopup);
-  sidebar_layout->addWidget (presets_);
-  setup_color_presets (presets_);
-  update_color_presets_button ();
+  auto * rule_actions = new QHBoxLayout;
+  rule_actions->setContentsMargins (0, 0, 0, 0);
+  rule_actions->addWidget (new_rule_, 1);
+  rule_actions->addWidget (remove_);
+  sidebar_layout->addLayout (rule_actions);
+
+  manage_->setParent (sidebar);
+  manage_->setText (tr ("Manage"));
+  manage_->setAccessibleName (tr ("Manage watchlists, station subdivisions, and built-in color presets"));
+  manage_->setToolTip (tr ("Manage watchlists, station subdivisions, and built-in color presets."));
+  manage_->setObjectName (QStringLiteral ("decode_rule_manage"));
+  manage_->setPopupMode (QToolButton::InstantPopup);
+  auto * manage_menu = new QMenu {manage_};
+  manage_menu->setToolTipsVisible (true);
+  auto * watchlists = manage_menu->addAction (tr ("Watchlists…"));
+  watchlists->setObjectName (QStringLiteral ("decode_rule_watchlists"));
+  connect (watchlists, &QAction::triggered, this, &DecodeRulesEditorWidget::edit_watchlists);
+  auto * subdivisions = manage_menu->addAction (tr ("Station Subdivisions…"));
+  subdivisions->setObjectName (QStringLiteral ("decode_rule_subdivisions"));
+  connect (subdivisions, &QAction::triggered, this, &DecodeRulesEditorWidget::edit_subdivision_mappings);
+  presets_separator_ = manage_menu->addSeparator ();
+  presets_menu_ = manage_menu->addMenu (tr ("Built-in Color Presets"));
+  presets_menu_->setObjectName (QStringLiteral ("decode_rule_color_presets"));
+  setup_color_presets (presets_menu_);
+  manage_->setMenu (manage_menu);
+  update_color_presets_menu ();
+
+  auto * rule_tools = new QHBoxLayout;
+  rule_tools->setContentsMargins (0, 0, 0, 0);
+  rule_tools->addWidget (up_);
+  rule_tools->addWidget (down_);
+  rule_tools->addWidget (manage_, 1);
+  sidebar_layout->addLayout (rule_tools);
   splitter->addWidget (sidebar);
 
   auto * scroll = new QScrollArea {splitter};
@@ -1361,6 +1676,7 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   splitter->setSizes ({255, 535});
 
   auto * detail_layout = new QVBoxLayout {detail_};
+  detail_layout->setContentsMargins (0, 0, 0, 0);
   auto * name_row = new QHBoxLayout;
   auto * name_label = new QLabel {tr ("Rule &name"), detail_};
   name_label->setBuddy (name_);
@@ -1381,17 +1697,16 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   auto * condition_rows = new QVBoxLayout {conditions_};
   condition_rows->setContentsMargins (0, 0, 0, 0);
   when_layout->addWidget (conditions_);
-  auto * when_buttons = new QGridLayout;
+  auto * when_buttons = new WrappingRow;
   auto * add_condition = new QPushButton {tr ("Add Condition"), when};
   auto * add_group = new QPushButton {tr ("Add Group"), when};
   auto * add_exception = new QPushButton {tr ("Add Negation"), when};
   add_condition->setObjectName (QStringLiteral ("decode_rule_add_condition"));
   add_group->setObjectName (QStringLiteral ("decode_rule_add_group"));
   add_exception->setObjectName (QStringLiteral ("decode_rule_add_exception"));
-  when_buttons->addWidget (add_condition, 0, 0);
-  when_buttons->addWidget (add_group, 0, 1);
-  when_buttons->addWidget (add_exception, 1, 0);
-  when_buttons->setColumnStretch (2, 1);
+  when_buttons->addWidget (add_condition);
+  when_buttons->addWidget (add_group);
+  when_buttons->addWidget (add_exception);
   when_layout->addLayout (when_buttons);
   detail_layout->addWidget (when);
 
@@ -1522,11 +1837,14 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   rebuild_list ({});
 }
 
-void DecodeRulesEditorWidget::update_color_presets_button ()
+void DecodeRulesEditorWidget::update_color_presets_menu ()
 {
-  presets_->setVisible (!builtins_.colors.isEmpty ());
-  presets_->setEnabled (!Theme::nightRendering ());
-  presets_->setToolTip (Theme::nightRendering ()
+  bool const visible = !builtins_.colors.isEmpty ();
+  presets_separator_->setVisible (visible);
+  auto * action = presets_menu_->menuAction ();
+  action->setVisible (visible);
+  action->setEnabled (!Theme::nightRendering ());
+  action->setToolTip (Theme::nightRendering ()
     ? tr ("Night Red uses theme colors. Choose another interface theme to edit saved RGB colors.")
     : tr ("Apply a color palette to built-in highlight rules without changing enabled states or priority order."));
 }
@@ -1561,7 +1879,7 @@ void DecodeRulesEditorWidget::reset (QList<PolicyRule> rules, BuiltinRuleSetting
   builtin_preview_ = std::move (builtin_preview);
   audio_enabled_ = audio_enabled;
   decode_font_ = decode_font == QFont {} ? QFontDatabase::systemFont (QFontDatabase::FixedFont) : decode_font;
-  update_color_presets_button ();
+  update_color_presets_menu ();
   rebuild_list (previous_id);
 }
 
@@ -1612,7 +1930,7 @@ void DecodeRulesEditorWidget::set_decode_font (QFont const& decode_font)
 
 void DecodeRulesEditorWidget::refresh_theme ()
 {
-  update_color_presets_button ();
+  update_color_presets_menu ();
   auto const * selected = list_->currentItem ();
   rebuild_list (selected ? selected->data (RoleRuleId).toString () : QString {});
 }
@@ -1965,12 +2283,12 @@ void DecodeRulesEditorWidget::rebuild_list (QString const& selected_id)
         if (item_rule.definition_.id_ == selected_id) selected = item;
       }
     auto const builtins = builtin_items ();
-    auto add_section = [&] (QString const& title, auto belongs) {
+    auto add_section = [&] (Section section, QString const& title) {
       QListWidgetItem * heading {nullptr};
       for (int index = 0; index < builtins.size (); ++index)
         {
           auto const& entry = builtins.at (index);
-          if (!belongs (entry) || !matches_search (entry, query)
+          if (entry.section != section || !matches_search (entry, query)
               || (view != AllRules && !(view == Highlights && entry.color >= 0)
                   && std::none_of (entry.toggles.cbegin (), entry.toggles.cend (), [view] (BuiltinToggle const& toggle) {
                     return !toggle.modifier && toggle.view == view;
@@ -1981,20 +2299,10 @@ void DecodeRulesEditorWidget::rebuild_list (QString const& selected_id)
           if (entry.id == selected_id) selected = item;
         }
     };
-    add_section (tr ("Call lists"), [] (BuiltinItem const& item) {
-      return item.input == BuiltinItem::Keywords || item.input == BuiltinItem::WantedList;
-    });
-    add_section (tr ("Station status"), [] (BuiltinItem const& item) {
-      return item.id == QStringLiteral ("WorkedBefore") || item.id == QStringLiteral ("WorkedToday")
-        || item.id == QStringLiteral ("Ignored") || item.id == QStringLiteral ("DXCallGrid")
-        || item.id == QStringLiteral ("alert_QSYmessage");
-    });
-    add_section (tr ("Locations"), [] (BuiltinItem const& item) {
-      return item.input == BuiltinItem::Territory || item.id == QStringLiteral ("Continents");
-    });
-    add_section (tr ("Built-in highlights & alerts"), [] (BuiltinItem const& item) {
-      return item.color >= 0;
-    });
+    add_section (Section::CallLists, tr ("Call lists"));
+    add_section (Section::StationStatus, tr ("Station status"));
+    add_section (Section::Locations, tr ("Locations"));
+    add_section (Section::Classifications, tr ("Built-in highlights & alerts"));
     for (int row = 0; !selected && row < list_->count (); ++row)
       if (list_->item (row)->flags ().testFlag (Qt::ItemIsSelectable)) selected = list_->item (row);
     list_->setCurrentItem (selected);
@@ -2058,41 +2366,47 @@ auto DecodeRulesEditorWidget::builtin_items () const -> QList<BuiltinItem>
   auto const play_alert = tr ("Play alert");
   auto const wanted_list_desc = tr ("Matches listed callsigns, 4-character grids, directional CQs, and callsign prefixes (minus any excluded prefixes). Highlighting and Wanted alerts work independently.");
   QList<BuiltinItem> items {
-    {QStringLiteral ("Blacklist"), tr ("Blacklist"), tr ("Blacklist takes priority over Whitelist when a decode matches both lists."),
+    {Section::CallLists, QStringLiteral ("Blacklist"), tr ("Blacklist"), tr ("Blacklist takes priority over Whitelist when a decode matches both lists."),
      {{QStringLiteral ("Blacklisted"), tr ("Filter matching decodes"), Filters}}, QStringLiteral ("Blacklist"), BuiltinItem::Keywords},
-    {QStringLiteral ("Whitelist"), tr ("Whitelist"), tr ("Only matching messages pass the Whitelist filter. Highlighting and Wanted alerts independently match entries within the sending callsign."),
+    {Section::CallLists, QStringLiteral ("Whitelist"), tr ("Whitelist"), tr ("Only matching messages pass the Whitelist filter. Highlighting and Wanted alerts independently match entries within the sending callsign."),
      {{QStringLiteral ("Whitelisted"), tr ("Filter non-matching decodes"), Filters}, {QStringLiteral ("HighlightWhitelistEntries"), highlight, Highlights},
       {QStringLiteral ("WantedWhitelist"), wanted, Alerts}}, QStringLiteral ("Whitelist"), BuiltinItem::Keywords, -1, Theme::Text::Whitelist},
-    {QStringLiteral ("Pass"), tr ("Always Pass"), tr ("In normal operating activity, a matching entry passes the Blacklist, Whitelist, territory, continent, and worked-before-on-band filters."),
+    {Section::CallLists, QStringLiteral ("Pass"), tr ("Always Pass"), tr ("In normal operating activity, a matching entry passes the Blacklist, Whitelist, territory, continent, and worked-before-on-band filters."),
      {{QStringLiteral ("AlwaysPass"), tr ("Pass matching decodes"), Filters}}, QStringLiteral ("Pass"), BuiltinItem::Keywords},
-    {QStringLiteral ("HighlightBlue"), tr ("Highlight blue"), wanted_list_desc,
+    {Section::CallLists, QStringLiteral ("HighlightBlue"), tr ("Highlight blue"), wanted_list_desc,
      {{QStringLiteral ("HighlightBlue"), tr ("Highlight matching text in blue"), Highlights},
       {QStringLiteral ("WantedBlue"), wanted, Alerts}}, QStringLiteral ("HighlightBlueCallsigns"), BuiltinItem::WantedList, -1, Theme::Text::GridMatch},
-    {QStringLiteral ("HighlightOrange"), tr ("Highlight orange"), wanted_list_desc,
+    {Section::CallLists, QStringLiteral ("HighlightOrange"), tr ("Highlight orange"), wanted_list_desc,
      {{QStringLiteral ("HighlightOrange"), tr ("Highlight matching text in orange"), Highlights},
       {QStringLiteral ("WantedOrange"), wanted, Alerts}}, QStringLiteral ("HighlightOrangeCallsigns"), BuiltinItem::WantedList, -1, Theme::Text::Match},
-    {QStringLiteral ("DXCallGrid"), tr ("DX Call and DX Grid"), tr ("Matches the selected DX callsign or the first four characters of its grid while Wait & Pounce is off."),
+    {Section::StationStatus, QStringLiteral ("DXCallGrid"), tr ("DX Call and DX Grid"), tr ("Matches the selected DX callsign or the first four characters of its grid while Wait & Pounce is off."),
      {{QStringLiteral ("highlight_DXcall"), tr ("Highlight DX Call in message"), Highlights},
       {QStringLiteral ("highlight_DXgrid"), tr ("Highlight DX Grid in message"), Highlights},
       {QStringLiteral ("alert_DXcall"), tr ("Play DX Call alert"), Alerts}}, {}, BuiltinItem::None, -1, Theme::Text::DxCall},
-    {QStringLiteral ("alert_QSYmessage"), tr ("QSY message received"), tr ("Applies to incoming QSY requests."),
+    {Section::StationStatus, QStringLiteral ("alert_QSYmessage"), tr ("QSY message received"), tr ("Applies to incoming QSY requests."),
      {{QStringLiteral ("alert_QSYmessage"), play_alert, Alerts}}},
-    {QStringLiteral ("WorkedBefore"), tr ("Worked Before on Band"), tr ("Matches a station worked on the receive band."),
+    {Section::StationStatus, QStringLiteral ("WorkedBefore"), tr ("Worked Before on Band"),
+     tr ("Matches stations worked on this band. BP bypasses the automatic exclusion for Wait & Pounce, CQ replies and Best S+P."),
      {{QStringLiteral ("HideB4"), hide, Filters}, {QStringLiteral ("HighlightB4"), highlight, Highlights},
       {QStringLiteral ("IgnoreB4"), automatic, Filters}}, {}, BuiltinItem::None, -1, Theme::Text::Worked},
-    {QStringLiteral ("WorkedToday"), tr ("Worked Today"), tr ("Matches a station worked during the selected UTC days."),
+    {Section::StationStatus, QStringLiteral ("WorkedToday"), tr ("Worked Today"),
+     tr ("Matches stations worked on the selected UTC days. Automatic exclusion applies to Wait & Pounce, CQ replies and Best S+P even with BP on."),
      {{QStringLiteral ("HideToday"), hide, Filters}, {QStringLiteral ("HighlightToday"), highlight, Highlights},
       {QStringLiteral ("IgnoreToday"), automatic, Filters}, {QStringLiteral ("TwoDays"), tr ("Include yesterday (UTC)"), Filters, nullptr, true}},
      {}, BuiltinItem::None, -1, Theme::Text::Ignored},
-    {QStringLiteral ("Ignored"), tr ("Ignored Stations"), tr ("Matches stations on the Ignore list. Manage the list from the main window. The automatic-selection option also blocks Wait & Reply/Call in normal operation, even with BP on."),
+    {Section::StationStatus, QStringLiteral ("Ignored"), tr ("Ignore List"),
+     tr ("Manage the Ignore List in the main window. Automatic exclusion applies to Wait & Pounce, CQ replies and Best S+P even with BP on. Wait & Reply/Call also checks base callsigns in normal operation."),
      {{QStringLiteral ("HideIgnored"), hide, Filters}, {QStringLiteral ("HighlightIgnored"), highlight, Highlights},
       {QStringLiteral ("IgnoreIgnored"), automatic, Filters}}, {}, BuiltinItem::None, -1, Theme::Text::Blocked},
+    {Section::StationStatus, QStringLiteral ("KeepCallersVisible"), tr ("Keep callers visible"),
+     tr ("Keep messages addressed to your callsign in Band Activity during normal operation. Blacklist and Whitelist blocks still apply when filtering Band Activity. Hidden Ignore List entries stay hidden."),
+     {{QStringLiteral ("KeepCallersVisible"), tr ("Keep callers visible in Band Activity"), Filters}}},
   };
 
   for (int number = 1; number <= 4; ++number)
     {
       auto const key = QStringLiteral ("Territory%1").arg (number);
-      items << BuiltinItem {key, tr ("Territory %1").arg (number),
+      items << BuiltinItem {Section::Locations, key, tr ("Territory %1").arg (number),
                             tr ("Matches text within the sending station's abbreviated country name, using the selected DXCC or WAE view."),
                             {{QStringLiteral ("Hide") + key, hide, Filters},
                              {QStringLiteral ("Highlight") + key, highlight, Highlights}}, key, BuiltinItem::Territory, -1, Theme::Text::Territory};
@@ -2101,19 +2415,31 @@ auto DecodeRulesEditorWidget::builtin_items () const -> QList<BuiltinItem>
   QList<BuiltinToggle> continent_toggles;
   for (auto const& continent : continent_entries)
     continent_toggles << BuiltinToggle {QStringLiteral ("Hide") + QLatin1String {continent.code}, tr (continent.label), Filters};
-  items << BuiltinItem {QStringLiteral ("Continents"), tr ("Continents"),
+  items << BuiltinItem {Section::Locations, QStringLiteral ("Continents"), tr ("Continents"),
                         tr ("Select one or more continents to filter stations from those continents."),
                         std::move (continent_toggles)};
 
+  auto add_classification = [&] (Highlight type, int index) {
+    auto const sound = DecodeRules::builtin_alert_key (type);
+    if (index < 0 && sound.isEmpty ()) return;
+    auto const key = QStringLiteral ("color-%1").arg (static_cast<int> (type));
+    auto const name = DecodeHighlightingModel::highlight_name (type);
+    BuiltinItem item {Section::Classifications, key, name, tr ("Applies when WSJT-X classifies a message as %1.").arg (name),
+                      {}, {}, BuiltinItem::None, index};
+    if (!sound.isEmpty ()) item.toggles << BuiltinToggle {sound, tr ("Play %1 alert").arg (name), Alerts};
+    items << item;
+  };
   for (int index = 0; index < builtins_.colors.size (); ++index)
+    add_classification (builtins_.colors.at (index).type_, index);
+
+  // Older profiles may have removed a color while retaining its independent alert.
+  auto const types = QMetaEnum::fromType<Highlight> ();
+  for (int i = 0; i < types.keyCount (); ++i)
     {
-      auto const type = builtins_.colors.at (index).type_;
-      auto const key = QStringLiteral ("color-%1").arg (static_cast<int> (type));
-      auto const name = DecodeHighlightingModel::highlight_name (type);
-      BuiltinItem item {key, name, tr ("Applies when WSJT-X classifies a message as %1.").arg (name), {}, {}, BuiltinItem::None, index};
-      auto const sound = builtin_alert_key (type);
-      if (!sound.isEmpty ()) item.toggles << BuiltinToggle {sound, tr ("Play %1 alert").arg (name), Alerts};
-      items << item;
+      auto const type = static_cast<Highlight> (types.value (i));
+      if (std::none_of (builtins_.colors.cbegin (), builtins_.colors.cend (),
+                        [type] (auto const& color) {return color.type_ == type;}))
+        add_classification (type, -1);
     }
   return items;
 }
@@ -2177,6 +2503,139 @@ void DecodeRulesEditorWidget::update_builtin ()
       populate_builtin_item (list_->currentItem (), selected, builtins.at (selected));
     }
   update_preview ();
+}
+
+void DecodeRulesEditorWidget::edit_watchlists ()
+{
+  QDialog dialog {this};
+  dialog.setObjectName (QStringLiteral ("decode_rule_watchlist_manager"));
+  dialog.setWindowTitle (tr ("Watchlists"));
+  auto draft = builtins_.watchlists;
+  auto * layout = new QVBoxLayout {&dialog};
+  auto * list = new QListWidget {&dialog};
+  list->setAccessibleName (tr ("Profile watchlists"));
+  layout->addWidget (list);
+  auto * controls = new QHBoxLayout;
+  auto * add = new QPushButton {tr ("Add Watchlist"), &dialog};
+  add->setObjectName (QStringLiteral ("decode_rule_watchlist_add"));
+  auto * edit = new QPushButton {tr ("Edit Watchlist"), &dialog};
+  auto * remove = new QPushButton {tr ("Delete Watchlist"), &dialog};
+  remove->setObjectName (QStringLiteral ("decode_rule_watchlist_delete"));
+  controls->addWidget (add);
+  controls->addWidget (edit);
+  controls->addWidget (remove);
+  layout->addLayout (controls);
+  auto * dependencies = new QPlainTextEdit {&dialog};
+  dependencies->setObjectName (QStringLiteral ("decode_rule_watchlist_dependencies"));
+  dependencies->setReadOnly (true);
+  dependencies->hide ();
+  layout->addWidget (dependencies);
+  auto * buttons = new QDialogButtonBox {QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog};
+  layout->addWidget (buttons);
+  auto refresh = [&] (int row) {
+    list->clear ();
+    for (auto const& item : draft) list->addItem (item.name_);
+    list->setCurrentRow (row);
+    add->setEnabled (draft.size () < 128);
+    edit->setEnabled (list->currentRow () >= 0);
+    remove->setEnabled (list->currentRow () >= 0);
+  };
+  connect (list, &QListWidget::currentRowChanged, &dialog, [=] (int row) {
+    dependencies->hide ();
+    edit->setEnabled (row >= 0);
+    remove->setEnabled (row >= 0);
+  });
+  connect (add, &QPushButton::clicked, &dialog, [&] {
+    Watchlist item;
+    item.id_ = new_id ();
+    if (!edit_watchlist (&dialog, draft, item)) return;
+    draft << std::move (item);
+    refresh (static_cast<int> (draft.size ()) - 1);
+  });
+  auto edit_selected = [&] {
+    auto const row = list->currentRow ();
+    if (row >= 0 && edit_watchlist (&dialog, draft, draft[row])) refresh (row);
+  };
+  connect (edit, &QPushButton::clicked, &dialog, edit_selected);
+  connect (list, &QListWidget::itemDoubleClicked, &dialog, edit_selected);
+  connect (remove, &QPushButton::clicked, &dialog, [&] {
+    auto const row = list->currentRow ();
+    if (row < 0) return;
+    QStringList users;
+    for (auto const& rule : std::as_const (rules_))
+      if (referenced_watchlists (rule).contains (draft.at (row).id_))
+        users << rule_item_title (rule);
+    if (!users.isEmpty ())
+      {
+        dependencies->setPlainText (tr ("To delete this watchlist, change or remove its condition in these rules, including disabled rules:")
+                                    + QLatin1Char ('\n') + users.join (QLatin1Char ('\n')));
+        dependencies->show ();
+        return;
+      }
+    draft.removeAt (row);
+    refresh (std::min (row, static_cast<int> (draft.size ()) - 1));
+  });
+  connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  refresh (0);
+  disable_auto_default (&dialog);
+  if (dialog.exec () != QDialog::Accepted) return;
+  builtins_.watchlists = std::move (draft);
+  if (selected_rule () >= 0) build_conditions ();
+  update_preview ();
+}
+
+void DecodeRulesEditorWidget::edit_subdivision_mappings ()
+{
+  QDialog dialog {this};
+  dialog.setWindowTitle (tr ("Station Subdivisions"));
+  auto * layout = new QVBoxLayout {&dialog};
+  auto * label = new QLabel {tr ("Full callsign, ADIF DXCC code:subdivision and UTC expiry, one entry per line."), &dialog};
+  label->setWordWrap (true);
+  layout->addWidget (label);
+  QStringList lines;
+  for (auto const& mapping : builtins_.subdivisions)
+    lines << mapping.callsign_ + QLatin1Char (' ') + mapping.subdivision_.key () + QLatin1Char (' ') + utc_text (mapping.expires_);
+  auto * entries = new QPlainTextEdit {lines.join (QLatin1Char ('\n')), &dialog};
+  entries->setAccessibleName (tr ("Station subdivision entries"));
+  entries->setTabChangesFocus (true);
+  entries->setPlaceholderText (QStringLiteral ("K1ABC 291:MA 2027-01-01T00:00:00Z\nVE3ABC 1:ON 2027-01-01T00:00:00Z"));
+  label->setBuddy (entries);
+  layout->addWidget (entries);
+  auto * error = new QLabel {&dialog};
+  error->setTextFormat (Qt::PlainText);
+  error->setWordWrap (true);
+  layout->addWidget (error);
+  auto * buttons = new QDialogButtonBox {QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog};
+  layout->addWidget (buttons);
+  connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  connect (buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+    QList<SubdivisionMapping> draft;
+    static QRegularExpression const whitespace {QStringLiteral (R"(\s+)")};
+    for (auto const& line : entries->toPlainText ().split (QLatin1Char ('\n')))
+      {
+        auto const fields = line.trimmed ().split (whitespace, Qt::SkipEmptyParts);
+        if (fields.isEmpty ()) continue;
+        auto const call = fields.value (0).toUpper ();
+        auto const subdivision = fields.value (1).toUpper ().split (QLatin1Char (':'));
+        SubdivisionKey const key {subdivision.value (0).toInt (), subdivision.value (1)};
+        auto const expiry = parse_utc (fields.value (2));
+        if (fields.size () != 3 || !Radio::is_callsign (call) || subdivision.size () != 2 || !key.valid () || !expiry.isValid ())
+          {
+            error->setText (tr ("Check this entry: %1. Use a full callsign, a qualified subdivision such as 291:MA, and an expiry in YYYY-MM-DDThh:mm:ssZ format.").arg (line));
+            return;
+          }
+        draft << SubdivisionMapping {call, key, expiry};
+      }
+    if (draft.size () > 4096)
+      {
+        error->setText (tr ("A profile can contain up to 4096 station subdivisions."));
+        return;
+      }
+    builtins_.subdivisions = std::move (draft);
+    dialog.accept ();
+  });
+  if (dialog.exec () == QDialog::Accepted) update_preview ();
 }
 
 void DecodeRulesEditorWidget::build_builtin (BuiltinItem const& entry)
@@ -2448,9 +2907,8 @@ void DecodeRulesEditorWidget::build_builtin (BuiltinItem const& entry)
   disable_auto_default (panel);
 }
 
-void DecodeRulesEditorWidget::setup_color_presets (QToolButton * button)
+void DecodeRulesEditorWidget::setup_color_presets (QMenu * menu)
 {
-  auto * menu = new QMenu {button};
   using Model = DecodeHighlightingModel;
   QList<QPair<QAction *, Model::ColorPreset const *>> presets;
   auto refresh = [this] {
@@ -2504,7 +2962,6 @@ void DecodeRulesEditorWidget::setup_color_presets (QToolButton * button)
   };
   add_reset (tr ("Default 1"), Model::default_items ());
   add_reset (tr ("Default 2"), Model::default_items2 ());
-  button->setMenu (menu);
 }
 
 void DecodeRulesEditorWidget::update_rule_actions ()
@@ -2563,6 +3020,7 @@ QWidget * DecodeRulesEditorWidget::condition_editor (Path const& path, QWidget *
   rows->setContentsMargins (0, 0, 0, 0);
   auto * line = new QHBoxLayout;
   auto * remove = new QPushButton {QStringLiteral ("−"), row};
+  remove->setFixedWidth (remove->sizeHint ().height ());
   remove->setAccessibleName (tr ("Remove condition %1").arg (position));
   remove->setEnabled (expression (parent_path).children_.size () > 1);
   connect (remove, &QPushButton::clicked, this, [this, path] { remove_expression (path); });
@@ -2596,23 +3054,22 @@ QWidget * DecodeRulesEditorWidget::condition_editor (Path const& path, QWidget *
         }
       if (node.kind_ != Kind::Not)
         {
-          auto * buttons = new QGridLayout;
+          auto * buttons = new WrappingRow;
           auto * add = new QPushButton {tr ("Add Condition"), content};
           add->setAccessibleName (tr ("Add condition to group %1").arg (position));
-          buttons->addWidget (add, 0, 0);
+          buttons->addWidget (add);
           connect (add, &QPushButton::clicked, this, [this, path] { add_expression (path, Kind::Predicate); });
           if (path.size () < 4)
             {
               auto * group = new QPushButton {tr ("Add Group"), content};
               group->setAccessibleName (tr ("Add subgroup to group %1").arg (position));
-              buttons->addWidget (group, 0, 1);
+              buttons->addWidget (group);
               connect (group, &QPushButton::clicked, this, [this, path] { add_expression (path, Kind::Any); });
               auto * exception = new QPushButton {tr ("Add Negation"), content};
               exception->setAccessibleName (tr ("Add negation to group %1").arg (position));
-              buttons->addWidget (exception, 1, 0);
+              buttons->addWidget (exception);
               connect (exception, &QPushButton::clicked, this, [this, path] { add_expression (path, Kind::Not); });
             }
-          buttons->setColumnStretch (2, 1);
           nested->addLayout (buttons);
         }
       rows->addWidget (content);
@@ -2624,12 +3081,20 @@ QWidget * DecodeRulesEditorWidget::condition_editor (Path const& path, QWidget *
   auto const field_id = QStringLiteral ("decode_rule_condition_") + position;
   field->setObjectName (field_id);
   field->setAccessibleName (tr ("Condition %1 field").arg (position));
-  compact_combo (field, 19);
+  compact_combo (field, 6);
+  std::optional<PredicateGroup> previous_group;
   for (auto const& option : predicate_types)
-    field->addItem (tr (option.label), static_cast<int> (option.type));
+    {
+      if (previous_group && *previous_group != option.group)
+        field->insertSeparator (field->count ());
+      previous_group = option.group;
+      field->addItem (tr (option.label), static_cast<int> (option.type));
+    }
   field->setCurrentIndex (field->findData (static_cast<int> (predicate_for (condition))));
+  field->setToolTip (field->currentText ());
   line->addWidget (field, 3);
   connect (field, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, path, field, field_id] {
+    if (!field->currentData ().isValid ()) return;
     expression (path).condition_ = new_condition (static_cast<Predicate> (field->currentData ().toInt ()));
     build_conditions ();
     if (auto * editor = conditions_->findChild<QComboBox *> (field_id)) editor->setFocus ();
@@ -2638,28 +3103,67 @@ QWidget * DecodeRulesEditorWidget::condition_editor (Path const& path, QWidget *
 
   auto const value_id = QStringLiteral ("decode_rule_value_") + position;
   auto const value_name = tr ("Condition %1 value").arg (position);
-  if (condition.field_ == Field::History)
+  if (yes_no_field (condition.field_))
     {
-      auto * worked = new QComboBox {row};
-      worked->setObjectName (value_id);
-      worked->setAccessibleName (value_name);
-      worked->addItem (tr ("Yes"), QStringLiteral ("true"));
-      worked->addItem (tr ("No"), QStringLiteral ("false"));
-      worked->setCurrentIndex (worked->findData (condition.values_.value (0)));
-      line->addWidget (worked, 2);
-      connect (worked, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, path, worked] {
-        expression (path).condition_.values_ = QStringList {worked->currentData ().toString ()};
+      auto * yes_no = new QComboBox {row};
+      yes_no->setObjectName (value_id);
+      yes_no->setAccessibleName (value_name);
+      yes_no->addItem (tr ("Yes"), QStringLiteral ("true"));
+      yes_no->addItem (tr ("No"), QStringLiteral ("false"));
+      yes_no->setCurrentIndex (yes_no->findData (condition.values_.value (0)));
+      line->addWidget (yes_no, 2);
+      connect (yes_no, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, path, yes_no] {
+        expression (path).condition_.values_ = QStringList {yes_no->currentData ().toString ()};
         update_preview ();
       });
-
-      auto * scope = new QHBoxLayout;
+    }
+  else if (condition.field_ == Field::History)
+    {
+      auto const& history = condition.history_;
+      auto * status = new QComboBox {row};
+      status->setObjectName (value_id);
+      status->setAccessibleName (tr ("Condition %1 history status").arg (position));
+      compact_combo (status, 10);
+      status->addItem (tr ("Not worked"), static_cast<int> (HistoryStatus::NotWorked));
+      status->addItem (tr ("Worked"), static_cast<int> (HistoryStatus::Worked));
+      status->addItem (tr ("Confirmed via LoTW"), static_cast<int> (HistoryStatus::ConfirmedLoTW));
+      status->addItem (tr ("Not confirmed via LoTW"), static_cast<int> (HistoryStatus::NotConfirmedLoTW));
+      status->addItem (tr ("Worked but unconfirmed (LoTW)"), static_cast<int> (HistoryStatus::WorkedUnconfirmedLoTW));
+      auto const current_status = history_status_for (condition);
+      if (current_status == HistoryStatus::NotWorkedUnconfirmedLoTW)
+        status->addItem (tr ("Not worked or already confirmed (LoTW)"), static_cast<int> (HistoryStatus::NotWorkedUnconfirmedLoTW));
+      status->setCurrentIndex (status->findData (static_cast<int> (current_status)));
+      status->setToolTip (status->currentText ());
+      connect (status, &QComboBox::currentTextChanged, status, &QWidget::setToolTip);
+      rows->addWidget (status);
+      auto * explanation = new QLabel {row};
+      explanation->setObjectName (value_id + QStringLiteral ("_explanation"));
+      explanation->setWordWrap (true);
+      rows->addWidget (explanation);
+      auto explain = [explanation, status] (HistoryStatus choice) {
+        QString text;
+        if (choice == HistoryStatus::NotConfirmedLoTW)
+          text = tr ("Requires complete LoTW data with no confirmation, even if there are no contacts in scope.");
+        else if (choice == HistoryStatus::WorkedUnconfirmedLoTW)
+          text = tr ("Requires a contact in scope and complete LoTW data showing none confirmed.");
+        explanation->setText (text);
+        explanation->setVisible (!text.isEmpty ());
+        status->setAccessibleDescription (text);
+      };
+      explain (current_status);
+      connect (status, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, path, status, explain] {
+        auto const choice = static_cast<HistoryStatus> (status->currentData ().toInt ());
+        apply_history_status (expression (path).condition_, choice);
+        explain (choice);
+        update_preview ();
+      });
+      auto * scope = new WrappingRow;
       auto * band = new QComboBox {row};
       band->setAccessibleName (tr ("Condition %1 history band").arg (position));
-      compact_combo (band, 14);
+      compact_combo (band, 9);
       band->addItem (tr ("Any band"));
       band->addItem (tr ("Receive band"));
       band->addItems (band_names ());
-      auto const& history = condition.history_;
       auto const& band_selector = history.band_selector_;
       int band_index = band_selector.kind_ == Scope::CurrentReception ? 1 : 0;
       if (band_selector.kind_ == Scope::Specific)
@@ -2681,7 +3185,6 @@ QWidget * DecodeRulesEditorWidget::condition_editor (Path const& path, QWidget *
       today->setAccessibleName (tr ("Condition %1 history today in UTC only").arg (position));
       today->setChecked (history.time_.kind_ == TimeSelector::Kind::TodayUTC);
       scope->addWidget (today);
-      scope->addStretch ();
       rows->addLayout (scope);
       connect (band, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, path, band] (int choice) {
         auto& selector = expression (path).condition_.history_.band_selector_;
@@ -2717,7 +3220,18 @@ QWidget * DecodeRulesEditorWidget::condition_editor (Path const& path, QWidget *
         auto * bound = new QDoubleSpinBox {row};
         bound->setObjectName (id);
         bound->setAccessibleName (label);
-        bound->setRange (std::min (-120., value), std::max (120., value));
+        double lower {0.}, upper {120.};
+        switch (condition.field_)
+          {
+          case Field::SNR: lower = -120.; bound->setSuffix (tr (" dB")); break;
+          case Field::AudioFrequency: upper = 100000.; bound->setDecimals (0); bound->setSuffix (tr (" Hz")); break;
+          case Field::AbsoluteDT: bound->setDecimals (3); bound->setSuffix (tr (" s")); break;
+          case Field::Distance: upper = 20100.; bound->setSuffix (tr (" km")); break;
+          case Field::Bearing: upper = 360.; bound->setSuffix (tr ("°")); break;
+          case Field::LoTWUploadAge: upper = 36500.; bound->setDecimals (0); bound->setSuffix (tr (" days")); break;
+          default: break;
+          }
+        bound->setRange (std::min (lower, value), std::max (upper, value));
         bound->setValue (value);
         line->addWidget (bound, 1);
         connect (bound, qOverload<double> (&QDoubleSpinBox::valueChanged), this, [this, path, minimum] (double limit) {
@@ -2728,10 +3242,74 @@ QWidget * DecodeRulesEditorWidget::condition_editor (Path const& path, QWidget *
       };
       auto const both = condition.has_minimum_ && condition.has_maximum_;
       if (condition.has_minimum_) add_bound (true, value_id, both ? tr ("Condition %1 minimum").arg (position) : value_name);
+      if (both)
+        {
+          auto * to_label = new QLabel {tr ("to"), row};
+          to_label->setObjectName (value_id + QStringLiteral ("_to"));
+          line->addWidget (to_label);
+        }
       if (condition.has_maximum_) add_bound (false, both ? value_id + QStringLiteral ("_maximum") : value_id,
                                             both ? tr ("Condition %1 maximum").arg (position) : value_name);
+      if (condition.field_ == Field::Distance || condition.field_ == Field::Bearing)
+        {
+          auto * fallback = new QSpinBox {row};
+          auto * label = new QLabel {tr ("&Recent grid fallback"), row};
+          label->setBuddy (fallback);
+          fallback->setAccessibleName (tr ("Condition %1 maximum recent grid age in seconds").arg (position));
+          fallback->setRange (0, 600);
+          fallback->setSpecialValueText (tr ("Off"));
+          fallback->setSuffix (tr (" s"));
+          fallback->setValue (std::max (0, condition.maximum_age_seconds_));
+          auto * fallback_row = new WrappingRow;
+          fallback_row->addWidget (label);
+          fallback_row->addWidget (fallback);
+          rows->addLayout (fallback_row);
+          connect (fallback, qOverload<int> (&QSpinBox::valueChanged), this, [this, path] (int seconds) {
+            expression (path).condition_.maximum_age_seconds_ = seconds ? seconds : -1;
+            update_preview ();
+          });
+        }
     }
-  else if (condition.field_ == Field::FullCallsign || condition.field_ == Field::DXCCPrefix || condition.field_ == Field::ReportedGrid)
+  else if (condition.field_ == Field::Watchlist)
+    {
+      auto * watchlist = new QComboBox {row};
+      watchlist->setObjectName (value_id);
+      watchlist->setAccessibleName (value_name);
+      compact_combo (watchlist, 16);
+      watchlist->addItem (tr ("Choose a watchlist"));
+      for (auto const& item : builtins_.watchlists)
+        watchlist->addItem (item.name_, item.id_);
+      auto const current = condition.values_.value (0);
+      auto index = watchlist->findData (current);
+      if (!current.isEmpty () && index < 0)
+        {
+          index = watchlist->count ();
+          watchlist->addItem (tr ("Missing watchlist"), current);
+        }
+      watchlist->setCurrentIndex (std::max (0, index));
+      line->addWidget (watchlist, 2);
+      connect (watchlist, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, path, watchlist] {
+        auto const id = watchlist->currentData ().toString ();
+        expression (path).condition_.values_ = id.isEmpty () ? QStringList {} : QStringList {id};
+        update_preview ();
+      });
+    }
+  else if (condition.field_ == Field::ReportedGrid && (condition.operator_ == Operator::IsPresent || condition.operator_ == Operator::IsMissing))
+    {
+      auto * reported = new QComboBox {row};
+      reported->setObjectName (value_id);
+      reported->setAccessibleName (value_name);
+      reported->addItem (tr ("Yes"), static_cast<int> (Operator::IsPresent));
+      reported->addItem (tr ("No"), static_cast<int> (Operator::IsMissing));
+      reported->setCurrentIndex (reported->findData (static_cast<int> (condition.operator_)));
+      line->addWidget (reported, 2);
+      connect (reported, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, path, reported] {
+        expression (path).condition_.operator_ = static_cast<Operator> (reported->currentData ().toInt ());
+        update_preview ();
+      });
+    }
+  else if ((condition.field_ == Field::FullCallsign && condition.operator_ != Operator::Regex) || condition.field_ == Field::DXCCPrefix
+           || (condition.field_ == Field::ReportedGrid && condition.operator_ == Operator::GridWithin))
     {
       auto * list_editor = new RuleListEditor {
         {}, condition.values_, PasteListEdit::SplitMode::Tokens, row, true, 46, 84};
@@ -2747,7 +3325,8 @@ QWidget * DecodeRulesEditorWidget::condition_editor (Path const& path, QWidget *
       };
       line->addWidget (list_editor, 2);
     }
-  else
+  else if (!yes_no_field (condition.field_) && condition.operator_ != Operator::IsPresent
+           && condition.operator_ != Operator::IsMissing)
     {
       auto const values = condition.values_.join (QStringLiteral (", "));
       QLineEdit * editor {nullptr};
@@ -2772,7 +3351,9 @@ QWidget * DecodeRulesEditorWidget::condition_editor (Path const& path, QWidget *
         }
       editor->setObjectName (value_id);
       editor->setAccessibleName (value_name);
-      editor->setPlaceholderText (condition.operator_ == Operator::EqualsAny || condition.operator_ == Operator::StartsWith || condition.operator_ == Operator::GridWithin
+      editor->setPlaceholderText (condition.field_ == Field::DirectedCQ ? tr ("e.g. POTA, SOTA")
+        : condition.field_ == Field::Subdivision ? tr ("e.g. 291:MA, 1:ON")
+        : condition.operator_ == Operator::EqualsAny || condition.operator_ == Operator::StartsWith
         ? tr ("Comma-separated values") : tr ("Enter a value"));
       editor->setText (values);
       connect (editor, &QLineEdit::textChanged, this, [this, path] (QString const& text) {
@@ -2819,19 +3400,18 @@ void DecodeRulesEditorWidget::build_actions ()
       auto * outer = new QVBoxLayout {row};
       outer->setContentsMargins (0, 0, 0, 0);
       outer->setSpacing (4);
-      auto * header = new QHBoxLayout;
-      header->setContentsMargins (0, 0, 0, 0);
+      auto * header = new WrappingRow;
 
       auto * kind = new QComboBox {row};
       auto const kind_id = QStringLiteral ("decode_rule_action_%1").arg (number);
       kind->setObjectName (kind_id);
       kind->setAccessibleName (tr ("Action %1 type").arg (number));
-      compact_combo (kind, 16);
+      compact_combo (kind, 9);
       for (auto type : {Action::Background, Action::Notify, Action::SuppressVisibility, Action::AllowVisibility})
         kind->addItem (action_label (type), static_cast<int> (type));
       auto const current_kind = group.is_highlight_group ? Action::Background : actions.at (group.other_index).kind_;
       kind->setCurrentIndex (kind->findData (static_cast<int> (current_kind)));
-      header->addWidget (kind, 2);
+      header->addWidget (kind);
 
       connect (kind, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, group, kind, kind_id] {
         auto const next_kind = static_cast<Action> (kind->currentData ().toInt ());
@@ -2865,11 +3445,11 @@ void DecodeRulesEditorWidget::build_actions ()
           auto const scope_id = QStringLiteral ("decode_rule_highlight_scope_%1").arg (number);
           scope->setObjectName (scope_id);
           scope->setAccessibleName (tr ("Action %1 highlight scope").arg (number));
-          compact_combo (scope, 16);
+          compact_combo (scope, 12);
           scope->addItem (tr ("Sender callsign"), QStringLiteral ("sender"));
           scope->addItem (tr ("Whole decode row"), QStringLiteral ("row"));
           scope->setCurrentIndex (scope->findData (group.scope));
-          header->addWidget (scope, 2);
+          header->addWidget (scope);
           connect (scope, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, group, scope, scope_id] {
             auto const next_scope = scope->currentData ().toString ();
             auto& list = rule ().actions_;
@@ -2887,15 +3467,15 @@ void DecodeRulesEditorWidget::build_actions ()
           alert->addItem (tr ("Wanted"), QStringLiteral ("Wanted"));
           alert->addItem (tr ("DX Call"), QStringLiteral ("DXcall"));
           alert->setCurrentIndex (alert->findData (actions.at (group.other_index).target_));
-          header->addWidget (alert, 2);
+          header->addWidget (alert);
           connect (alert, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, index = group.other_index, alert] {
             rule ().actions_[index].target_ = alert->currentData ().toString ();
             update_preview ();
           });
         }
-      else header->addStretch (2);
 
       auto * remove = new QPushButton {QStringLiteral ("−"), row};
+      remove->setFixedWidth (remove->sizeHint ().height ());
       remove->setAccessibleName (tr ("Remove action %1").arg (number));
       remove->setEnabled (groups.size () > 1);
       header->addWidget (remove);
@@ -2915,6 +3495,49 @@ void DecodeRulesEditorWidget::build_actions ()
       });
       outer->addLayout (header);
 
+      if (current_kind == Action::Notify)
+        {
+          auto const& action = actions.at (group.other_index);
+          auto * cooldown = new QSpinBox {row};
+          auto * cooldown_label = new QLabel {tr ("&Cooldown"), row};
+          cooldown_label->setBuddy (cooldown);
+          cooldown->setObjectName (QStringLiteral ("decode_rule_alert_cooldown_%1").arg (number));
+          cooldown->setAccessibleName (tr ("Action %1 cooldown in seconds").arg (number));
+          cooldown->setRange (0, 86400);
+          cooldown->setSpecialValueText (tr ("Off"));
+          cooldown->setSuffix (tr (" s"));
+          cooldown->setValue (action.cooldown_seconds_);
+          auto * repeat_group = new QComboBox {row};
+          repeat_group->setObjectName (QStringLiteral ("decode_rule_alert_group_%1").arg (number));
+          repeat_group->setAccessibleName (tr ("Action %1 cooldown grouping").arg (number));
+          repeat_group->addItem (tr ("Per full sender"), static_cast<int> (AlertGroup::Sender));
+          repeat_group->addItem (tr ("Per grid"), static_cast<int> (AlertGroup::Grid));
+          repeat_group->addItem (tr ("Per DXCC"), static_cast<int> (AlertGroup::DXCC));
+          repeat_group->setCurrentIndex (repeat_group->findData (static_cast<int> (action.cooldown_group_)));
+          repeat_group->setEnabled (action.cooldown_seconds_ > 0);
+          auto * cooldown_row = new WrappingRow;
+          cooldown_row->addWidget (cooldown_label);
+          cooldown_row->addWidget (cooldown);
+          cooldown_row->addWidget (repeat_group);
+          outer->addLayout (cooldown_row);
+          connect (cooldown, qOverload<int> (&QSpinBox::valueChanged), this, [this, index = group.other_index, repeat_group] (int seconds) {
+            rule ().actions_[index].cooldown_seconds_ = seconds;
+            repeat_group->setEnabled (seconds > 0);
+            if (!seconds)
+              {
+                QSignalBlocker const blocker {repeat_group};
+                repeat_group->setCurrentIndex (0);
+                rule ().actions_[index].cooldown_group_ = AlertGroup::Sender;
+              }
+            update_preview ();
+          });
+          connect (repeat_group, qOverload<int> (&QComboBox::currentIndexChanged), this,
+                   [this, index = group.other_index, repeat_group] {
+            rule ().actions_[index].cooldown_group_ = static_cast<AlertGroup> (repeat_group->currentData ().toInt ());
+            update_preview ();
+          });
+        }
+
       if (group.is_highlight_group)
         {
           auto const bg = group.bg_index >= 0 ? actions.at (group.bg_index).color_ : QColor {};
@@ -2925,7 +3548,7 @@ void DecodeRulesEditorWidget::build_actions ()
           auto const fg_clear_id = QStringLiteral ("decode_rule_foreground_clear_%1").arg (number);
           auto * color_box = new QWidget {row};
           auto * indent = new QVBoxLayout {color_box};
-          indent->setContentsMargins (12, 0, 0, 0);
+          indent->setContentsMargins (0, 0, 0, 0);
           auto * colors = new HighlightColorEditor {
             decode_font_, bg, fg, group.scope != QLatin1String {"row"},
             [] (QColor const& next_bg, QColor const& next_fg) {
@@ -2995,7 +3618,9 @@ void DecodeRulesEditorWidget::update_preview ()
   PolicySet const preview_policy {effective_rules};
   auto const problem = !invalid_wanted_drafts_.isEmpty () ? invalid_wanted_drafts_.cbegin ()->error
     : unnamed ? tr ("Enter a name for every rule.")
-    : !empty_rule_error.isEmpty () ? empty_rule_error : preview_policy.errors ().value (0);
+    : !empty_rule_error.isEmpty () ? empty_rule_error
+    : !preview_policy.valid () ? preview_policy.errors ().value (0)
+    : watchlist_reference_error (rules_, builtins_);
   validation_error_ = problem;
   validation_->setText (problem);
   validation_->setVisible (!problem.isEmpty ());
@@ -3010,7 +3635,16 @@ void DecodeRulesEditorWidget::update_preview ()
   auto const sample = sample_->currentIndex ();
   if (sample < 0 || sample >= samples_.size ()) return;
   auto const& selected_sample = samples_.at (sample);
-  auto const& context = selected_sample.context;
+  auto context = selected_sample.context;
+  context.watchlists_ = builtins_.watchlists;
+  for (auto& candidate : context.calls_)
+    {
+      candidate.subdivision_ = find_subdivision (builtins_.subdivisions, candidate.full_callsign_, context.evaluation_utc_);
+      if (candidate.subdivision_.valid ())
+        candidate.provenance_[Field::Subdivision] = {FactSource::User, QStringLiteral ("Decode Rules"), context.evaluation_utc_};
+      else
+        candidate.provenance_.remove (Field::Subdivision);
+    }
   auto const plan = evaluate_editor_rules (preview_policy, context);
   if (!plan.valid ())
     {
@@ -3023,7 +3657,7 @@ void DecodeRulesEditorWidget::update_preview ()
   auto const builtins = builtin_preview_ ? builtin_preview_ (builtins_, selected_sample) : BuiltinRulePreview {};
   auto const use_custom_visibility = !builtins.bypass && selected_sample.special_activity == SpecialOperatingActivity::NONE;
   auto const hidden = builtins.hides_band_activity || builtins.other_band_activity_suppression
-    || (effects.hide && use_custom_visibility);
+    || (effects.hide && use_custom_visibility && !builtins.keeps_caller_visible);
   show_hidden_colors_->setVisible (hidden);
   bool const paint_colors = !hidden || show_hidden_colors_->isChecked ();
 
@@ -3069,6 +3703,15 @@ void DecodeRulesEditorWidget::update_preview ()
     matched << effective_rules.at (match.rule_index_).definition_.name_;
   matched.removeDuplicates ();
   if (!matched.isEmpty ()) details << tr ("Custom rules matched — %1").arg (matched.join (QStringLiteral (", ")));
+  for (auto const& entry : plan.evaluation_.explanations_)
+    if (entry.kind_ == Kind::Predicate && entry.outcome_ != Truth::Unknown
+        && entry.provenance_.source_ == FactSource::RecentDecode)
+      {
+        auto const when = utc_text (entry.provenance_.observed_at_);
+        auto const where = entry.provenance_.detail_;
+        details << (where.isEmpty () ? tr ("Recent grid heard at %1.").arg (when)
+                                    : tr ("Recent grid heard at %1. %2").arg (when, where));
+      }
 
   auto source = [&] (auto predicate) {
     auto const decision = std::find_if (plan.decisions_.cbegin (), plan.decisions_.cend (), predicate);
@@ -3095,6 +3738,8 @@ void DecodeRulesEditorWidget::update_preview ()
     {
       if (builtins.hides_band_activity && !effects.hide)
         details << tr ("Built-in filtering takes priority over Keep from %1.").arg (rule_name (visibility));
+      else if (effects.hide && builtins.keeps_caller_visible)
+        details << tr ("Keep callers visible overrides Hide from %1.").arg (rule_name (visibility));
       else if (!use_custom_visibility)
         details << (builtins.bypass ? tr ("BP bypasses the visibility action from %1.")
                                     : tr ("This operating activity bypasses the visibility action from %1.")).arg (rule_name (visibility));
@@ -3216,9 +3861,13 @@ void DecodeRulesEditorWidget::update_preview ()
   if (!effects.alert.isEmpty ())
     {
       auto const sound = effects.alert == QStringLiteral ("Wanted") ? tr ("Wanted") : tr ("DX Call");
+      bool const audio_eligible = audio_enabled_ && !context.playback_ && !builtins.suppresses_custom_alert;
+      auto const suppression = audio_eligible && builtins.custom_alert_preview
+        ? builtins.custom_alert_preview (effects, context) : QString {};
       if (!audio_enabled_) details << tr ("Custom %1 alert matched.").arg (sound);
       else if (context.playback_) details << tr ("%1 matched. Playback suppresses custom audio alerts.").arg (sound);
       else if (builtins.suppresses_custom_alert) details << tr ("%1 matched. Current station or mute settings suppress the alert.").arg (sound);
+      else if (!suppression.isEmpty ()) details << suppression;
       else
         {
           if (!immediate_alert.isEmpty () && immediate_alert != sound)

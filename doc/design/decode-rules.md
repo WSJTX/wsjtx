@@ -234,20 +234,21 @@ unchanged.
 
 ## Integration boundary
 
-This change supplies the backend and compatibility adapters, not a new rule
-editor, settings migration, tracker roster, or map. JTTY's separate receive
-presentation and additional reporting/notification consumers can adopt the
-same facts and plans without adding another matcher. General last-seen state and
-history-driven roster updates remain outside the bounded grid provider.
+Settings and the Filters menu edit the same profile. Only one rule draft
+can be active at a time. If radio recovery opens Settings during direct
+editing, the Decode Rules page stays disabled. A failed initial write
+leaves the legacy profile active and can be retried without rebuilding it.
 
-County, municipality, POTA, and SOTA models are deferred. Activation support will
-need compound activation identity and scoped history; a callsign is not a
-universal identity for every future subject.
+Recent samples retain the receive context and pane routing. The preview
+uses the live formatter and evaluates the draft without playing sounds or
+consuming cooldowns. Only a visible Band Activity row gets a period
+separator. Selection-only filters leave caller visibility independent of
+automatic replies.
 
-Before introducing durable storage, define version handling, transactional
-migration, recovery and preservation of unknown newer formats. Existing settings
-must remain recoverable. Before exposing advanced expressions, add previews and
-explanations so users can see why a station matched, was hidden, or alerted.
+JTTY has separate receive presentation. Tracker rosters, maps, and general
+last-seen state remain outside the bounded grid provider. County,
+municipality, POTA, and SOTA models are deferred. Activation support will
+need compound activation identity and scoped history.
 
 ## Validation
 

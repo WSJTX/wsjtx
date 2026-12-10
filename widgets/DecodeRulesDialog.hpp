@@ -8,12 +8,14 @@
 
 #include "DecodeRuleSettings.hpp"
 
+class QAction;
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
+class QMenu;
 class QPushButton;
 class QTextBrowser;
 class QToolButton;
@@ -90,8 +92,10 @@ private:
   void reorder_item (QString const& source_id, int target_index, bool is_custom);
   void build_builtin (BuiltinItem const&);
   void update_builtin ();
-  void setup_color_presets (QToolButton *);
-  void update_color_presets_button ();
+  void edit_watchlists ();
+  void edit_subdivision_mappings ();
+  void setup_color_presets (QMenu *);
+  void update_color_presets_menu ();
   void add_expression (Path const&, DecodeRules::Expression::Kind);
   void remove_expression (Path);
   QWidget * condition_editor (Path const&, QWidget * parent);
@@ -113,7 +117,9 @@ private:
   QPushButton * up_;
   QPushButton * down_;
   QPushButton * remove_;
-  QToolButton * presets_;
+  QToolButton * manage_;
+  QAction * presets_separator_;
+  QMenu * presets_menu_;
   QWidget * detail_;
   QWidget * builtin_detail_;
   QLineEdit * name_;
