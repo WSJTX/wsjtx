@@ -47,6 +47,13 @@ subroutine sfox_unpack_for_state(knowledge,callback,user_context,nutc,x,nsnr,f0,
   write(msgbits,1000) x(0:46)
 1000 format(47b7.7)
   read(msgbits(327:329),'(b3)') i3            !Message type
+  if(i3.eq.1 .or. i3.gt.3) then
+!     Only message types i3=0, 2, and 3 are implemented.  Type i3=1 is
+!     documented for an unimplemented compound-Fox c58 layout, and types
+!     i3=4..7 are undefined.  Reject them before unpacking so they cannot
+!     fall through into the i3=0 layout or emit verification messages.
+     go to 900
+  endif
   read(msgbits(1:28),'(b28)') n28           !Standard Fox call
   if(present(knowledge)) then
      call unpack28_for_state(knowledge,n28,foxcall,success)
@@ -54,13 +61,7 @@ subroutine sfox_unpack_for_state(knowledge,callback,user_context,nutc,x,nsnr,f0,
      call unpack28(n28,foxcall,success)
   endif
 
-  if(i3.eq.1) then
-!     Type i3=1 is documented for a compound-Fox c58 layout, but the
-!     current transmitter does not emit it and this decoder does not
-!     implement the c58 field offsets.  Do not render hound messages with
-!     a mis-decoded c28 Fox call.
-     go to 900
-  else if(i3.eq.2) then                       !Up to 4 Hound calls and free text
+  if(i3.eq.2) then                            !Up to 4 Hound calls and free text
      call unpacktext77(msgbits(161:231),freeTextMsg(1:13))
      call unpacktext77(msgbits(232:302),freeTextMsg(14:26))
      do i=26,1,-1
