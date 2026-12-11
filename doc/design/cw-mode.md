@@ -153,6 +153,42 @@ tx_mode, ...)` passes both; and `do_mode` already sets the split Tx VFO through
 a Tx mode passes `configured_mode ()` — the same value (`Configuration.cpp:8810`).
 CW would be the first caller to ask for two different modes.
 
+### On the air at W2PU, 2026-12-11
+
+Two CW QSOs, with the dial placed automatically. What it took, in the order the
+faults surfaced, because each hid the next:
+
+- **`state ()` is the rig's observed state**, not the command. Reading the Rx
+  mode from it fed the rig its own mode back, and broke three existing tests
+  that guard against sending a mode a compatible rig is already in. The
+  commanded value travels as `TransceiverBase::commanded_rx_mode ()`.
+- **`prepare_radio_mode ()` would not send it.** It returns early while the
+  policy is Preparing, and again once the mode it tracks already matches --
+  neither of which knows the *Rx VFO's* mode must change. Setting the override
+  now sends directly.
+- **`one_VFO_` does not mean one VFO.** It means A/B present but no `get_vfo`,
+  which is the IC-7300MK2 (`rig_get_vfo: no get_vfo` in the rig log). Gating the
+  override on `!one_VFO_` made the backend discard a correctly sent command.
+  The enclosing guards already skip those blocks while keyed, which is the only
+  time the current VFO is not the Rx VFO.
+- **Readiness compared against the wrong mode.** Once the Rx VFO genuinely
+  reached CW it no longer matched `configured_mode ()`, so the policy never
+  reached Managed and `startTx2 ()` refused to key, silently. It now compares
+  against `expected_rig_mode ()`.
+
+**Still open.** Leaving CW for FT8 and returning sometimes leaves the Rx VFO in
+the data mode; the same sequence through JTTY has always worked, and a repeat of
+the identical FT8 sequence has both succeeded and failed. An ordering race, not
+yet understood. A re-assert 250 ms after the mode change settles the end state,
+but that treats the symptom.
+
+**A diagnostic that cannot be read is worse than none.** `LOG_WARN` writes to the
+SYSLOG channel, which has no file sink by default -- only hamlib's RIGCTRL
+reaches `wsjtx_syslog.log`. Two rounds of testing were spent reading an absence
+of log lines as evidence. A `wsjtx_log_config.ini` with a SYSLOG `TextFile` sink
+in the WSJT-X data directory fixes it; check the sink exists before trusting a
+missing line.
+
 ### Testing it without a rig
 
 Hamlib's dummy backends implement `set_split_mode`/`get_split_mode` and remember
