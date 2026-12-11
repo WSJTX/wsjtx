@@ -472,6 +472,19 @@ public:
   // rationalise_mode means ensure TX uses same mode as RX.
   Q_SLOT bool transceiver_tx_frequency (Frequency, RigFrequencyChangePolicy::ChangeKind);
 
+  // A mode may ask for the Rx VFO to carry a different mode from the Tx VFO:
+  // CW receives in the rig's CW mode and transmits in a data mode. UNK, the
+  // default, leaves both VFOs on the configured mode as before. Honoured only
+  // where split_receive_mode_available () is true.
+  void receive_mode_override (Transceiver::MODE);
+  // Re-sends the current override, whether or not it changed.
+  void reassert_receive_mode ();
+private:
+  void send_receive_mode ();
+public:
+  Transceiver::MODE receive_mode_override () const;
+  bool split_receive_mode_available () const;
+
   // Request configured mode at the observed dial; readiness is asynchronous.
   bool prepare_radio_mode ();
   bool radio_mode_ready () const;

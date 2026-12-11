@@ -1096,13 +1096,16 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
           rmode_t current_mode;
           pbwidth_t current_width;
           auto new_mode = HamlibMode::to_hamlib (m);
+          // The Rx VFO may want its own mode; see do_mode ().
+          auto const rx_m = commanded_rx_mode () == UNK ? m : commanded_rx_mode ();
+          auto const new_rx_mode = HamlibMode::to_hamlib (rx_m);
           m_->error_check (HamlibMode::get_uncached_mode (m_->rig_.data (), target_vfo, &current_mode, &current_width), tr ("getting current VFO mode"));
           CAT_TRACE ("rig_get_mode mode=" << rig_strrmode (current_mode) << " bw=" << current_width);
 
-          if (HamlibMode::change_required (m, current_mode))
+          if (HamlibMode::change_required (rx_m, current_mode))
             {
-              CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_mode));
-              m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
+              CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_rx_mode));
+              m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_rx_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
 
               // for the 2nd time because a mode change may have caused a
               // frequency change
@@ -1110,8 +1113,8 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
 
               // for the second time because some rigs change mode according
               // to frequency such as the TS-2000 auto mode setting
-              CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_mode));
-              m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
+              CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_rx_mode));
+              m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_rx_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
             }
           if (state ().split ())
             {
@@ -1264,16 +1267,22 @@ void HamlibTransceiver::do_mode (MODE mode)
       target_vfo = RIG_VFO_MAIN; // no VFO A/B so force to Rx on MAIN
     }
 
+  // The Rx VFO may want a different mode from the Tx VFO: CW uses the rig's
+  // CW mode to receive while transmitting in a data mode. Only honoured with
+  // two VFOs, since one cannot hold both.
+  auto const rx_mode = commanded_rx_mode () == UNK ? mode : commanded_rx_mode ();
+  auto const new_rx_mode = HamlibMode::to_hamlib (rx_mode);
+
   // only change when receiving or simplex if direct VFO addressing unavailable
   if (!(state ().ptt () && state ().split () && m_->one_VFO_))
     {
       m_->error_check (rig_get_mode (m_->rig_.data (), target_vfo, &current_mode, &current_width), tr ("getting current VFO mode"));
       CAT_TRACE ("rig_get_mode mode=" << rig_strrmode (current_mode) << " bw=" << current_width);
 
-      if (HamlibMode::change_required (mode, current_mode))
+      if (HamlibMode::change_required (rx_mode, current_mode))
         {
-          CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_mode));
-          m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
+          CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_rx_mode));
+          m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_rx_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
         }
     }
 

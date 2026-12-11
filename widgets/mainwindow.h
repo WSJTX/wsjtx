@@ -1027,6 +1027,8 @@ private:
   double cwWpm() const;
   double cwToneHz() const;
   void syncCwGenerator();
+  bool cwReceiveModeActive() const;
+  void applyCwReceiveMode();
   qint64 liveEntryCommitThreshold() const;
   qint64 liveEntryFillerLead() const;
   void enqueueJttySegments(qint64 requestId, QVector<Jtty::TransmitSegment> segments);

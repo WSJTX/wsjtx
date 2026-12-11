@@ -54,6 +54,9 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       if (configured) completeModeFrequencyChange (*operation);
       m_modeEntries.finish (operation->identity);
     }
+  // Not from configureMode (): m_modeSetupActive blocks rig commands there,
+  // so the receive mode would be stored and never sent.
+  applyCwReceiveMode ();
   resumeModeRetune ();
 }
 

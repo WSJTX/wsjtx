@@ -75,6 +75,7 @@ void TransceiverBase::run_postponed ()
 void TransceiverBase::set (TransceiverState const& s,
                            unsigned sequence_number) noexcept
 {
+  commanded_rx_mode_ = s.rx_mode_differs () ? s.rx_mode () : UNK;
   CAT_TRACE ("#: " << s);
   bool const replay {replaying_};
   replaying_ = false;
@@ -288,7 +289,8 @@ void TransceiverBase::set (TransceiverState const& s,
             : RigFrequency::Request {};
           bool const rx_change = s.frequency ()
             && (s.frequency () != requested_.frequency ()
-                || (s.mode () != UNK && s.mode () != requested_.mode ()));
+                || (s.mode () != UNK && (s.mode () != requested_.mode ()
+                                      || s.rx_mode () != requested_.rx_mode ())));
           if (rx_request || tx_request)
             {
               if (rx_request) apply_frequency (s, RigFrequency::Path::Rx, key_up);
@@ -307,7 +309,9 @@ void TransceiverBase::set (TransceiverState const& s,
               bool const tx_applied = tx_matched
                 && (tx_result.outcome == RigFrequency::Outcome::Pending
                     || tx_result.outcome == RigFrequency::Outcome::Established);
-              if (!mode_deferred && s.mode () != UNK && s.mode () != requested_.mode ())
+              if (!mode_deferred && s.mode () != UNK
+                  && (s.mode () != requested_.mode ()
+                      || s.rx_mode () != requested_.rx_mode ()))
                 {
                   do_mode (s.mode ());
                   do_post_mode (s.mode ());
@@ -327,6 +331,7 @@ void TransceiverBase::set (TransceiverState const& s,
             {
               requested_.frequency (s.frequency ());
               requested_.mode (s.mode ());
+              requested_.rx_mode (s.rx_mode ());
               do_frequency (s.frequency (), s.mode (), key_up);
               do_post_frequency (s.frequency (), s.mode ());
 
@@ -348,7 +353,8 @@ void TransceiverBase::set (TransceiverState const& s,
                 && RigFrequency::within_resolution (requested_.tx_frequency (), tx, frequency_resolution_);
               if (!rx_prepared_split
                   && (tx != requested_.tx_frequency ()
-                      || (s.mode () != UNK && s.mode () != requested_.mode ())
+                      || (s.mode () != UNK && (s.mode () != requested_.mode ()
+                                      || s.rx_mode () != requested_.rx_mode ()))
                       || (key_tx && (tx || actual_.split ()))))
                 {
                   requested_.tx_frequency (tx);

@@ -12890,6 +12890,12 @@ void MainWindow::setXIT(int n, Frequency base)
         // All conditions are met, reset the transceiver Tx dial
         // frequency
         requested_tx_nominal = base + requested_xit;
+        // The Rx VFO's CW dial reads the carrier, with no audio offset built
+        // in, so the Tx dial must sit a whole tone below it. Not an xit: that
+        // becomes audioOffset, which the tone generator subtracts.
+        if (cwReceiveModeActive () && base > Frequency (n)) {
+          requested_tx_nominal = base - n;
+        }
         update_tx_nominal = true;
       }
   }

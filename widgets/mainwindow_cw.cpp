@@ -33,6 +33,32 @@ void MainWindow::syncCwGenerator()
   m_cwGenerator.setToneHz (cwToneHz ());
 }
 
+// The Tx dial offset belongs to the rig's CW dial convention, so it follows
+// what the Rx VFO is actually in -- whether WSJT-X put it there or the
+// operator did with mode control off.
+bool MainWindow::cwReceiveModeActive() const
+{
+  return m_mode == "CW"
+    && (m_rigState.mode () == Transceiver::CW
+        || m_rigState.mode () == Transceiver::CW_R);
+}
+
+// Records what the mode wants, not what the rig can do: send_transceiver ()
+// applies the same gate when it builds each command, so testing it here too
+// would latch a false answer whenever the mode is established before the rig
+// is open -- CW restored at startup, for one.
+void MainWindow::applyCwReceiveMode()
+{
+  m_config.receive_mode_override (m_mode == "CW" ? Transceiver::CW
+                                                 : Transceiver::UNK);
+  // setupCW's own 50 ms refresh moves the spin boxes, which sends frequency
+  // commands that can carry the Tx mode onto the Rx VFO. Re-assert once that
+  // has run, so the settled state does not depend on who gets there first.
+  if (m_mode != "CW") return;
+  scheduleModeRefresh (250, QStringLiteral ("CW"),
+                       [this] {m_config.reassert_receive_mode ();});
+}
+
 // The commit and filler thresholds derive from the generator's unit, so a new
 // speed has to reach it before the next transmission, not during it.
 void MainWindow::on_sbCwWpm_valueChanged (int)

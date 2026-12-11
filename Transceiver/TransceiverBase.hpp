@@ -90,6 +90,11 @@ public:
   TransceiverState const& state () const {return actual_;}
 
 protected:
+  // The Rx VFO mode the current command asks for, or UNK when it wants the
+  // same mode on both VFOs. state () is the rig's observed state, so it
+  // cannot answer this.
+  MODE commanded_rx_mode () const {return commanded_rx_mode_;}
+
   //
   // Error exception which is thrown to signal unexpected errors.
   //
@@ -241,6 +246,7 @@ private:
   bool replaying_ {false};
   QList<QPair<TransceiverState, unsigned>> postponed_;
   TransceiverState actual_;
+  MODE commanded_rx_mode_ = UNK;
   TransceiverState last_;
   unsigned last_sequence_number_;    // from set state operation
   RigFrequency::Request active_frequency_[2];

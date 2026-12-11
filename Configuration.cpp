@@ -895,6 +895,31 @@ private:
     return (WSJT_RIG_NONE_CAN_SPLIT || !operating_rig_is_dummy ())
       && params.split_mode != TransceiverFactory::split_mode_none;
   }
+  // Whether the rig can hold the CW mode on its Rx VFO while transmitting in
+  // a data mode on the other. The Tx dial offset depends on the same answer,
+  // so both must read it here rather than each deciding for itself.
+  // What the rig's current VFO should read back as. Readiness is judged on
+  // this, not on configured_mode (): with a receive-mode override the Rx VFO
+  // is meant to differ, and comparing against the Tx mode would never match.
+  Transceiver::MODE expected_rig_mode () const
+  {
+    auto const rx = effective_receive_mode ();
+    return rx == Transceiver::UNK ? configured_mode () : rx;
+  }
+  Transceiver::MODE effective_receive_mode () const
+  {
+    return split_receive_mode_available () ? receive_mode_override_ : Transceiver::UNK;
+  }
+  bool split_receive_mode_available () const
+  {
+    auto const& params = operating_rig_params ();
+    if (configured_mode () == Transceiver::UNK) return false;   // "None": hands off
+    if (params.split_mode != TransceiverFactory::split_mode_rig) return false;
+    if (!split_mode ()) return false;
+    auto const& rigs = transceiver_factory_.supported_transceivers ();
+    auto const rig = rigs.find (params.rig_name);
+    return rig != rigs.end () && rig->can_set_split_mode_;
+  }
   TransceiverFactory::ParameterPack const& operating_rig_params () const
   {
     return rig_active_ ? opened_rig_params_ : rig_params_;
@@ -1447,6 +1472,7 @@ private:
   bool udpWindowToFront_;
   bool udpWindowRestore_;
   DataMode data_mode_;
+  Transceiver::MODE receive_mode_override_ {Transceiver::UNK};
   bool bLowSidelobes_;
   bool sortAlphabetically_;
   bool hideCARD_;
@@ -1733,6 +1759,47 @@ bool Configuration::check_SWR () const {return m_->check_SWR_;}
 bool Configuration::x2ToneSpacing() const {return m_->x2ToneSpacing_;}
 bool Configuration::x4ToneSpacing() const {return m_->x4ToneSpacing_;}
 bool Configuration::split_mode () const {return m_->split_mode ();}
+bool Configuration::split_receive_mode_available () const
+{return m_->split_receive_mode_available ();}
+Transceiver::MODE Configuration::receive_mode_override () const
+{return m_->receive_mode_override_;}
+void Configuration::receive_mode_override (Transceiver::MODE m)
+{
+  if (m_->receive_mode_override_ == m) return;
+  m_->receive_mode_override_ = m;
+  send_receive_mode ();
+}
+
+// Sent again once a mode change has settled: the frequency traffic it stirs
+// up can re-assert the Tx mode onto the Rx VFO, and on a rig with no get_vfo
+// hamlib reaches the second VFO by swapping, so the order is not ours to fix.
+void Configuration::reassert_receive_mode ()
+{
+  send_receive_mode ();
+}
+
+void Configuration::send_receive_mode ()
+{
+  auto const m = m_->receive_mode_override_;
+  // Not via prepare_radio_mode (): it returns early while the policy is
+  // Preparing, and again once the mode it tracks already matches -- neither
+  // of which knows the Rx VFO's mode has to change.
+  if (!m_->split_receive_mode_available () && m == Transceiver::CW)
+    {
+      LOG_WARN (QString {"receive mode %1 not sent: rig cannot hold separate VFO modes"}
+                .arg (m));
+      return;
+    }
+  if (!m_->have_rig () || !m_->cached_rig_state_.frequency ()
+      || !m_->frequency_change_allowed (RigFrequencyChangePolicy::ChangeKind::NominalQsy))
+    {
+      LOG_WARN (QString {"receive mode %1 not sent: rig not ready"}.arg (m));
+      return;
+    }
+  m_->cached_rig_state_.online (true);
+  LOG_WARN (QString {"receive mode %1 sent"}.arg (m));
+  m_->send_transceiver (m_->configured_mode ());
+}
 QString Configuration::opCall() const {return m_->opCall_;}
 void Configuration::opCall (QString const& call) {m_->opCall_ = call;}
 QString Configuration::udp_server_name () const {return m_->udp_server_name_;}
@@ -5719,7 +5786,7 @@ void Configuration::impl::accept ()
   TX_messages_ = ui_->TX_messages_check_box->isChecked ();
   data_mode_ = static_cast<DataMode> (ui_->TX_mode_button_group->checkedId ());
   auto const previous_mode_control = radio_mode_policy_.state ();
-  radio_mode_policy_.configure (configured_mode ());
+  radio_mode_policy_.configure (expected_rig_mode ());
   notify_mode_control (previous_mode_control);
   bLowSidelobes_ = ui_->rbLowSidelobes->isChecked();
   save_directory_.setPath (ui_->save_path_display_label->text ());
@@ -8596,6 +8663,7 @@ void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
   auto command = cached_rig_state_;
   command.mode (mode);
   command.tx_mode (tx_mode);
+  command.rx_mode (effective_receive_mode ());
   command.tx_frequency_command (bool (tx_request));
   command.frequency_request (RigFrequency::Path::Tx, tx_request);
   if (tx_request)
@@ -8680,7 +8748,7 @@ void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
   if (mode != Transceiver::UNK && !command.ptt ())
     {
       auto const previous = radio_mode_policy_.state ();
-      radio_mode_policy_.configure (configured_mode ());
+      radio_mode_policy_.configure (expected_rig_mode ());
       radio_mode_policy_.prepare (sequence);
       notify_mode_control (previous);
     }
@@ -8691,12 +8759,15 @@ bool Configuration::impl::prepare_radio_mode ()
 {
   auto const previous = radio_mode_policy_.state ();
   auto const desired = configured_mode ();
-  radio_mode_policy_.configure (desired);
+  radio_mode_policy_.configure (expected_rig_mode ());
   notify_mode_control (previous);
   if (desired == Transceiver::UNK || operating_rig_is_dummy ()) return true;
   if (radio_mode_policy_.state () == RadioModePolicy::State::Preparing) return true;
+  auto const desired_rx = effective_receive_mode () == Transceiver::UNK
+    ? desired : effective_receive_mode ();
   if (radio_mode_policy_.ready () && radio_mode_policy_.has_prepared ()
-      && cached_rig_state_.mode () == desired) return true;
+      && cached_rig_state_.mode () == desired
+      && cached_rig_state_.rx_mode () == desired_rx) return true;
   if (!frequency_change_allowed (RigFrequencyChangePolicy::ChangeKind::NominalQsy)
       || !have_rig () || !cached_rig_state_.frequency ()) return false;
   cached_rig_state_.online (true);
@@ -8708,9 +8779,9 @@ void Configuration::impl::handle_mode_status (Transceiver::ModeStatus const& sta
                                                unsigned sequence)
 {
   auto const previous = radio_mode_policy_.state ();
-  radio_mode_policy_.configure (configured_mode ());
+  radio_mode_policy_.configure (expected_rig_mode ());
   radio_mode_policy_.observe (status, sequence);
-  if (radio_mode_policy_.ready () && status.mode == configured_mode ()
+  if (radio_mode_policy_.ready () && status.mode == expected_rig_mode ()
       && (status.kind == Transceiver::ModeStatusKind::Observed
           || status.kind == Transceiver::ModeStatusKind::Applied))
     cached_rig_state_.mode (status.mode);
