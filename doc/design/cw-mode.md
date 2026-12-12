@@ -13,16 +13,19 @@ Constant-Frequency-on-Moon Doppler control.
 **Status (PR #994, draft).** CW is a registered mode on the JTTY page, with
 its own generator, WPM control, per-character transmit path, painting, Esc
 handling and Tune tone. It is unit-tested, and a first round of GUI checks
-(no radio, VOX) is done: see "GUI checks" below. Still to do:
+(no radio, VOX) is done: see "GUI checks" below. The receive-mode change of
+section 2 and the Tx VFO offset of section 2a are **written and used on the
+air**: two CW QSOs at W2PU on an IC-7300MK2, with WSJT-X placing both VFOs.
+Still to do:
 
-- the GUI checks not yet made, and on-air checks;
+- **a fault:** leaving CW for FT8 and returning sometimes leaves the Rx VFO in
+  the data mode. Intermittent, an ordering race, not understood; a re-assert
+  250 ms after the mode change settles the end state but treats the symptom;
 - a 1500 Hz Tx audio frequency at the start of each over (section 2a); CW
   currently keeps whatever Tx frequency was last set;
-- the Tx VFO offset of section 2a, part of the receive-mode change;
-- the receive-mode change of section 2 (until it is written, set the rig by
-  hand);
 - the Doppler-slewed tone, step 5 of section 4;
-- the receive-path decision in section 5.
+- the receive-path decision in section 5;
+- a key click when Esc cuts an element mid-tone (section 5).
 
 ## 1. Sharing the JTTY page
 
@@ -127,10 +130,12 @@ Where a rig will not hold it, no amount of code helps, and `Mode = None` with a
 manual setup remains the honest fallback. Whether to detect that case or simply
 document it is still open.
 
-### The change (not yet written)
+### The change
 
-Carry a **receive mode** alongside the existing one, used only for the Rx VFO
-while the existing mode continues to the split call.
+**Written: `16aeef713`.** Carry a **receive mode** alongside the existing one,
+used only for the Rx VFO while the existing mode continues to the split call.
+What was planned, and what it turned out to need, differ in two places; the
+W2PU notes below record why.
 
 - `Configuration` gains a configured receive mode beside `configured_mode ()`,
   defaulting to `UNK` so nothing changes for existing modes. CW mode sets it to
@@ -139,8 +144,11 @@ while the existing mode continues to the split call.
   "as now": use the single mode for both calls.
 - `do_mode` uses the receive mode for the `target_vfo` call when it is not `UNK`,
   and leaves the `rig_set_split_mode` call unchanged.
-- Guard on `can_set_split_mode_` and on `!one_VFO_`. A single-VFO rig cannot do
-  this at all, and should say so rather than half-applying it.
+- Guard on `can_set_split_mode_`. **Not** on `!one_VFO_`, as first planned:
+  that flag means "A/B present but no `get_vfo`", not "one VFO", and gating on
+  it made the backend discard a correctly sent command on the IC-7300MK2.
+- Readiness must be judged against the receive mode too, or the rig reaching CW
+  stops matching `configured_mode ()` and transmit is refused silently.
 
 The asymmetry only makes sense in split, so the receive mode should be ignored
 when split is off, and the GUI should say why rather than silently doing nothing.
@@ -343,7 +351,7 @@ right. `TransmitSegment::sampleCount ()` is `tones.size () * 1536`, hardwired to
 
 1. ~~**Establish what the rig will do.**~~ **Done.** An IC-7300MK2 holds CW on
    one VFO and USB on the other across Rx/Tx cycles, so the receive-mode change
-   of section 2 is worth writing. That change is not yet made.
+   of section 2 was worth writing. It is now written and used on the air.
 2. ~~**The guard refactor.**~~ **Done**, PR #994 (draft). `liveEntryMode ()`
    added and the seventeen live-entry guards converted; the eight JTTY-protocol
    guards and the thirty-four in `mainwindow.cpp` left until CW makes the
