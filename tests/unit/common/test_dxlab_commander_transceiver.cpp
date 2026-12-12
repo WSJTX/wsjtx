@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <QByteArray>
+#include <QDeadlineTimer>
 #include <QHostAddress>
 #include <QMutex>
 #include <QMutexLocker>
@@ -634,6 +635,26 @@ private slots:
 
     auto const result = DXLabSuiteCommanderTransceiver::read_bounded_reply (&socket, DXLabSuiteCommanderTransceiver::max_reply_bytes, 500, 2);
     QCOMPARE (result.status, DXLabSuiteCommanderTransceiver::ReplyReadStatus::ReadError);
+    QVERIFY (result.payload.isEmpty ());
+  }
+
+  void incompleteReplyHasAShorterDeadline ()
+  {
+    ScriptedPeerServer server {[] (QTcpSocket * peer, std::atomic<bool> const& stop) {
+      peer->write ("<CmdFreq:10>14,07");
+      peer->flush ();
+      QDeadlineTimer watchdog {10000};
+      while (!stop.load () && !watchdog.hasExpired () && peer->state () == QAbstractSocket::ConnectedState)
+        peer->waitForReadyRead (50);
+    }};
+    QVERIFY (server.start_server ());
+    QTcpSocket socket;
+    socket.connectToHost (QHostAddress::LocalHost, server.port ());
+    QVERIFY (socket.waitForConnected (5000));
+    QTRY_VERIFY_WITH_TIMEOUT (socket.bytesAvailable () > 0, 5000);
+
+    auto const result = DXLabSuiteCommanderTransceiver::read_bounded_reply (&socket);
+    QCOMPARE (result.status, DXLabSuiteCommanderTransceiver::ReplyReadStatus::Timeout);
     QVERIFY (result.payload.isEmpty ());
   }
 

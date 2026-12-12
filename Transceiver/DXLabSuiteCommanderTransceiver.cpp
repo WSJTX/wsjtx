@@ -1,6 +1,7 @@
 #include "DXLabSuiteCommanderTransceiver.hpp"
 
 #include <QTcpSocket>
+#include <QDeadlineTimer>
 #include <QRegularExpression>
 #include <QLocale>
 #include <QThread>
@@ -122,6 +123,7 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
 
   QByteArray buffer;
   unsigned timeouts_remaining {max_timeouts};
+  QDeadlineTimer completion {QDeadlineTimer::Forever};
 
   for (;;)
     {
@@ -135,7 +137,10 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
               return {ReplyReadStatus::ReadError, {}};
             }
 
-          if (socket->waitForReadyRead (wait_timeout_ms))
+          auto const remaining = completion.remainingTime ();
+          int const wait_ms = remaining >= 0 && (wait_timeout_ms < 0 || remaining < wait_timeout_ms)
+            ? int (remaining) : wait_timeout_ms;
+          if (socket->waitForReadyRead (wait_ms))
             {
               if (socket->bytesAvailable () > 0)
                 {
@@ -151,7 +156,7 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
               return {ReplyReadStatus::ReadError, {}};
             }
 
-          if (timeouts_remaining <= 1)
+          if (timeouts_remaining <= 1 || completion.hasExpired ())
             {
               return {ReplyReadStatus::Timeout, {}};
             }
@@ -184,6 +189,10 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
           return {ReplyReadStatus::Ok, buffer};
 
         case FrameStatus::Incomplete:
+          // Allow a slow command to start, but give all remaining fragments
+          // a single deadline once Commander has begun sending the reply.
+          if (completion.isForever ()) completion.setRemainingTime (2000);
+          else if (completion.hasExpired ()) return {ReplyReadStatus::Timeout, {}};
           break;
         }
     }
@@ -585,9 +594,9 @@ QString DXLabSuiteCommanderTransceiver::command_with_reply (QString const& cmd)
         };
 
     case ReplyReadStatus::Timeout:
-      CAT_ERROR (cmd << "retries exhausted");
+      CAT_ERROR (cmd << "timed out waiting for reply");
       throw error {
-        tr ("DX Lab Suite Commander retries exhausted sending command \"%1\"")
+        tr ("Timed out waiting for DX Lab Suite Commander to reply to \"%1\"")
           .arg (cmd)
         };
 
