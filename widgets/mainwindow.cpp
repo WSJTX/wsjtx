@@ -10122,15 +10122,15 @@ void MainWindow::handleDecodeSelection(
     // MSK144 QSY: set RF freq so next received MSK144 signal is at 1500 Hz
     if(m_mode=="MSK144" && hasMsk144BaseFrequency () && message.frequencyOffset() > 0
        && (modifiers==Qt::ControlModifier or modifiers==(Qt::ControlModifier | Qt::AltModifier))) {
-      Frequency dial_frequency = m_msk144basefreq + (message.frequencyOffset() - 1500);
-      if (nominalFrequencyChangeAllowed (FrequencyRequestOrigin::User))
+      auto const dial = OperatingFrequency::shiftedDial (m_msk144basefreq, message.frequencyOffset () - 1500);
+      if (dial && nominalFrequencyChangeAllowed (FrequencyRequestOrigin::User))
         {
           keep_msk144_frequency = true;
           monitor (true);
           QScopedValueRollback<bool> qsy {msk144qsy, true};
-          if (requestNominalFrequencyChange (dial_frequency, FrequencyRequestOrigin::User))
+          if (requestNominalFrequencyChange (*dial, FrequencyRequestOrigin::User))
             {
-              ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (dial_frequency));
+              ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (*dial));
               qsy.commit ();
             }
           keep_msk144_frequency = false;
@@ -12931,7 +12931,11 @@ void MainWindow::setXIT(int n, Frequency base)
       if (6 == m_ntx || (7 == m_ntx && m_gen_message_is_cq))
         {
           // All conditions are met, use calling frequency
-          base = m_operatingFrequency.rx () / 1000000 * 1000000 + 1000 * ui->sbCQTxFreq->value () + m_operatingFrequency.audioOffset ();
+          auto const calling = OperatingFrequency::shiftedDial (
+            m_operatingFrequency.rx () / 1000000 * 1000000,
+            1000 * ui->sbCQTxFreq->value () + m_operatingFrequency.audioOffset ());
+          if (!calling) return;
+          base = *calling;
         }
   }
   if (!base) base = m_operatingFrequency.rx ();
@@ -12952,7 +12956,9 @@ void MainWindow::setXIT(int n, Frequency base)
       {
         // All conditions are met, reset the transceiver Tx dial
         // frequency
-        requested_tx_nominal = base + requested_xit;
+        auto const dial = OperatingFrequency::shiftedDial (base, requested_xit);
+        if (!dial) return;
+        requested_tx_nominal = *dial;
         update_tx_nominal = true;
       }
   }
@@ -13013,8 +13019,8 @@ void MainWindow::setFreq4(int rxFreq, int txFreq)
       // for VHF & up we adjust Tx dial frequency to equalize Tx to Rx
       // when user CTRL+clicks on waterfall
       auto temp = ui->TxFreqSpinBox->value ();
-      if (requestNominalFrequencyChange (
-            m_operatingFrequency.rx () + txFreq - temp, FrequencyRequestOrigin::User))
+      auto const dial = OperatingFrequency::shiftedDial (m_operatingFrequency.rx (), FrequencyDelta {txFreq} - temp);
+      if (dial && requestNominalFrequencyChange (*dial, FrequencyRequestOrigin::User))
         {
           ui->RxFreqSpinBox->setValue (temp);
           setXIT (ui->TxFreqSpinBox->value ());

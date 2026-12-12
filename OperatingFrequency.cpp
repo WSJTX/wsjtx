@@ -25,12 +25,12 @@ OperatingFrequency::Snapshot OperatingFrequency::snapshot () const
 
 OperatingFrequency::Frequency OperatingFrequency::correctedRx () const
 {
-  return rx_ + (rxState_.established ? rxState_.established->correction : 0);
+  return rxState_.established ? shiftedDial (rx_, rxState_.established->correction).value_or (rx_) : rx_;
 }
 
 OperatingFrequency::Frequency OperatingFrequency::correctedTx () const
 {
-  return tx_ + (txState_.established ? txState_.established->correction : 0);
+  return txState_.established ? shiftedDial (tx_, txState_.established->correction).value_or (tx_) : tx_;
 }
 
 void OperatingFrequency::setDesiredCorrection (Delta rx, Delta tx)
@@ -43,7 +43,8 @@ bool OperatingFrequency::dispatch (Path path, Frequency nominal, Dispatch const&
 {
   auto& pathState = state (path);
   if (!online_ || recoveryRequired_ || pathState.pending) return false;
-  auto const target = nominal + pathState.desiredCorrection;
+  auto const target = shiftedDial (nominal, pathState.desiredCorrection);
+  if (!target || !*target) return false;
   // A retry still waiting is for another frequency: the established one must
   // be requested again so that the retry is replaced.
   if (!pathState.needsReapplication && !pathState.retrying && pathState.established
@@ -52,7 +53,7 @@ bool OperatingFrequency::dispatch (Path path, Frequency nominal, Dispatch const&
       && pathState.established->correction == pathState.desiredCorrection)
     return true;
 
-  Mapping mapping {{generation_, ++nextRequest_, path, target}, nominal,
+  Mapping mapping {{generation_, ++nextRequest_, path, *target}, nominal,
                    pathState.desiredCorrection};
   pathState.pending = mapping;
   if (send (mapping.request))
@@ -264,9 +265,12 @@ OperatingFrequency::Transition OperatingFrequency::observe (
     }
   if (evidence.path == Path::Rx && pathState.observed
       && *pathState.observed == evidence.value) return change;
-  pathState.observed = evidence.value;
   auto const correction = pathState.established ? pathState.established->correction : 0;
-  auto const nominal = evidence.value - correction;
+  if (correction == std::numeric_limits<Delta>::min ()) return change;
+  auto const dial = shiftedDial (evidence.value, -correction);
+  if (!dial) return change;
+  pathState.observed = evidence.value;
+  auto const nominal = *dial;
   if (evidence.path == Path::Rx)
     {
       if (rx_ != nominal) tx_ = nominal;
