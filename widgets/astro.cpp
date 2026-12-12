@@ -12,6 +12,8 @@
 #include <QRegion>
 #include <QDebug>
 #include <math.h>
+#include <algorithm>
+#include <cmath>
 
 #include "Configuration.hpp"
 #include "SettingsGroup.hpp"
@@ -41,6 +43,16 @@ namespace
   constexpr int ephemeris_invalid_input = 2;
   constexpr int ephemeris_unavailable = 3;
   constexpr double half_light_second_km = 149896.229;   // echo delay -> distance
+
+  // Topocentric angular separation (degrees) of the Sun and Moon from their
+  // azimuths and elevations (degrees); spherical law of cosines.
+  double sun_moon_separation (double azsun, double elsun, double azmoon, double elmoon)
+  {
+    constexpr double deg = 3.14159265358979323846 / 180.0;
+    double c = std::sin (elsun * deg) * std::sin (elmoon * deg)
+      + std::cos (elsun * deg) * std::cos (elmoon * deg) * std::cos ((azsun - azmoon) * deg);
+    return std::acos (std::max (-1.0, std::min (1.0, c))) / deg;
+  }
 }
 
 Astro::Astro(QSettings * settings, Configuration const * configuration, QWidget * parent)
@@ -304,6 +316,7 @@ auto Astro::astroUpdate(QDateTime const& t, QString const& mygrid, QString const
       "Dec:    " << decmoon << "\n"
       "SunAz:  " << azsun << "\n"
       "SunEl:  " << elsun << "\n"
+      "SunSep: " << sun_moon_separation (azsun, elsun, azmoon, elmoon) << "\n"
       "Freq:   " << freq / 1.e6 << "\n";
     if (ephemeris_result == ephemeris_analytic_fallback)
       {
