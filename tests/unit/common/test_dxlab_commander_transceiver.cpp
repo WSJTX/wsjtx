@@ -212,9 +212,11 @@ namespace
       return true;
     }
 
-    static void stream_oversized (QTcpSocket * peer, QByteArray const& prefix, std::atomic<bool> const& stop)
+    static void stream_oversized (QTcpSocket * peer, std::atomic<bool> const& stop)
     {
-      if (!prefix.isEmpty () && !write_all (peer, prefix, stop))
+      // Keep every short TCP read incomplete until the accumulated reply exceeds the limit.
+      QByteArray const prefix {"<CmdFreq:"};
+      if (!write_all (peer, prefix, stop))
         {
           return;
         }
@@ -258,7 +260,7 @@ namespace
 
       if (Mode::OversizedFloodOnConnect == initial_mode)
         {
-          stream_oversized (peer, {}, stop_);
+          stream_oversized (peer, stop_);
           return;
         }
 
@@ -309,7 +311,7 @@ namespace
                 {
                   if (Mode::OversizedStreamOnNextFreq == current_mode)
                     {
-                      stream_oversized (peer, "<CmdFreq:", stop_);
+                      stream_oversized (peer, stop_);
                       return;
                     }
                   reply = frame ("CmdFreq", rx_freq);
