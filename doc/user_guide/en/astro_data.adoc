@@ -15,7 +15,9 @@ seconds; and *DxAz* and *DxEl*, *DxDop*, and *DxWid*, corresponding
 parameters for a station located at the *DX Grid* entered on the main
 window.  These numbers are followed by *Dec*, the declination of the
 moon; *SunAz* and *SunEl*, the azimuth and elevation of the Sun;
-*Freq*, your stated operating frequency in MHz; *Tsky*, the estimated
+*SunSep*, the angular separation between the Sun and the Moon, in
+degrees, whether or not either is above the horizon (read it together
+with *SunEl*); *Freq*, your stated operating frequency in MHz; *Tsky*, the estimated
 sky background temperature in the direction of the moon, scaled to the
 operating frequency; *Dpol*, the spatial polarization offset in
 degrees; *MNR*, the maximum non-reciprocity of the EME path in dB,
