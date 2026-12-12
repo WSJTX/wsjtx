@@ -957,6 +957,13 @@ auto MessageClient::impl::check_status (QDataStream const& stream) const -> Stre
       result = Short;
       break;
 
+#if QT_VERSION >= QT_VERSION_CHECK (6, 7, 0)
+    case QDataStream::SizeLimitExceeded:
+      // Retrying the server lookup cannot repair an unreadable datagram.
+      LOG_DEBUG ("UDP message exceeds the stream size limit");
+      break;
+#endif
+
     case QDataStream::ReadCorruptData:
       Q_EMIT self_->error ("Message serialization error: read corrupt data");
       break;
