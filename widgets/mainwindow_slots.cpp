@@ -483,9 +483,16 @@ void MainWindow::on_addButton_clicked()                       //Add button
   if(m_call3Modified) {
     auto const& old_path = m_config.writeable_data_dir ().absoluteFilePath ("CALL3.OLD");
     QFile f0 {old_path};
-    if (f0.exists ()) f0.remove ();
-    f1.copy (old_path);                       // copying as we want to
-                                              // preserve symlinks
+    f1.close ();
+    // Copy the original so a symlink at CALL3.TXT stays in place.
+    bool const removed = !f0.exists () || f0.remove ();
+    if (!removed || !f1.copy (old_path)) {
+      m_call3Modified = false;
+      MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
+                                   , tr ("Cannot save the previous callsigns to \"%1\": %2")
+                                   .arg (old_path, removed ? f1.errorString () : f0.errorString ()));
+      return;
+    }
     if (!f1.open (QFile::WriteOnly | QFile::Text)) {
       m_call3Modified = false;
       MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
