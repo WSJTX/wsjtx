@@ -39,6 +39,7 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       if (configured)
         {
           m_modeEntries.accept (operation->identity);
+          cancelDialSteps ();
           m_pendingModeRetune.cancel ();
           if (leaving_fst4w)
             {

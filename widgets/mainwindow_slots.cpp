@@ -627,6 +627,7 @@ void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
   if (m_tune) {
     tuneButtonTimer.start(250);
   } else {
+    cancelDialSteps ();
     m_sentFirst73=false;
     itone[0]=0;
     if (recovering_mode) applyMonitorEffects (true, false);

@@ -1465,15 +1465,19 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (&m_config, &Configuration::frequency_result, this,
            [this] (RigFrequency::Result const& result) {
              m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation ());
+             auto const rx = m_operatingFrequency.outstandingRxRequest ();
              auto const change = m_operatingFrequency.handleResult (result);
-             if (m_queuedDialStep && RigFrequency::same_operation (result.request, m_queuedDialStep->pending)
-                 && result.outcome != RigFrequency::Outcome::Pending)
+             // An RX request retained for retry still owns its queued step.
+             if (m_queuedDialStep && !RigFrequency::same_operation (
+                   m_operatingFrequency.outstandingRxRequest (), m_queuedDialStep->pending))
                {
                  auto const step = *m_queuedDialStep;
                  m_queuedDialStep.reset ();
                  if (result.outcome == RigFrequency::Outcome::Established
-                     && change.before.pendingRx && !change.after.pendingRx && !change.after.recoveryRequired
-                     && step.target != change.after.rx)
+                     && RigFrequency::same_operation (rx, step.pending)
+                     && RigFrequency::same_operation (result.request, step.pending)
+                     && !change.after.recoveryRequired && step.target != change.after.rx
+                     && nominalFrequencyChangeAllowed (FrequencyRequestOrigin::Automatic))
                    applyDialStep (step.target, step.intent);
                }
              synchronizeOperatingBandState ();
@@ -3724,6 +3728,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
 void MainWindow::monitor (bool state)
 {
   if (state && jttyDrainInProgress()) return;
+  if (!state) cancelDialSteps ();
   m_config.set_hamlib_receive_expected (state && m_config.hamlib_audio_rx () && !m_tci_audio);
   bool const leavingDiskData = state && m_diskData;
   if (state && !m_monitoring && m_mode == "JTTY") updateJttyReceiveContext();
@@ -4730,6 +4735,10 @@ bool MainWindow::eventFilter (QObject * object, QEvent * event)
         break;
       }
 
+    case QEvent::Leave:
+      if (object == ui->labDialFreq) m_dialWheelDelta = 0;
+      break;
+
     case QEvent::Wheel:
       if (object == ui->labDialFreq)
         {
@@ -4941,6 +4950,7 @@ void MainWindow::startPendingRigTune ()
       return;
     }
   m_pendingRigTune = false;
+  cancelDialSteps ();
   m_config.transceiver_tune (false);
   QScopedValueRollback<bool> blockTuneSlot {blocked, true};
   m_config.transceiver_tune (true);
@@ -5671,7 +5681,7 @@ void MainWindow::read_wav_file (QString const& fname)
   if (m_wav_load_coordinator.isLoading ()) return;
 
   // A delayed band selection would resume live monitoring during file playback.
-  m_queuedDialStep.reset ();
+  cancelDialSteps ();
   m_pendingModeRetune.cancel ();
 
   if (m_mode=="FT8" && (m_multithreadFT8 or m_operatingFrequency.rx ()>45000000)) {
@@ -8561,6 +8571,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
         && m_waitCallTransmissionsRemaining == 0) {
       stopWCTimeout ();
     } else if (startTransmit) {
+      cancelDialSteps ();
       m_networkTxAudioStartMs = scheduledNetworkTx ? networkStart.audio_start_ms : -1;
       m_networkTxLatestStartMs = scheduledNetworkTx ? networkStart.latest_start_ms : -1;
       if (scheduledNetworkTx)
@@ -11094,20 +11105,39 @@ void MainWindow::on_RoundRobin_currentTextChanged(QString)
 }
 
 
+void MainWindow::cancelDialSteps ()
+{
+  m_queuedDialStep.reset ();
+  m_dialWheelDelta = 0;
+}
+
 void MainWindow::handleDialFreqWheelEvent (QWheelEvent const * event)
 {
+  auto const phase = event->phase ();
+  if (phase == Qt::ScrollBegin || phase == Qt::ScrollEnd || phase == Qt::ScrollMomentum)
+    m_dialWheelDelta = 0;
+  if (phase == Qt::ScrollEnd || phase == Qt::ScrollMomentum) return;
+
   auto const delta = event->angleDelta ();
-  int const primary = std::abs (delta.y ()) >= std::abs (delta.x ()) ? delta.y () : delta.x ();
-  if (std::abs (primary) <= 2) return;
+  qint64 const x = delta.x (), y = delta.y ();
+  auto const primary = std::abs (y) >= std::abs (x) ? y : x;
+  if (!primary) return;
+  if ((primary < 0) != (m_dialWheelDelta < 0)) m_dialWheelDelta = 0;
+  m_dialWheelDelta += primary;
+  constexpr int unitsPerDetent = 120;
+  auto const steps = m_dialWheelDelta / unitsPerDetent;
+  m_dialWheelDelta %= unitsPerDetent;
+  if (!steps) return;
 
   tx_watchdog (false);
-  stepDial (primary > 0 ? 1000 : -1000, FrequencyChangeIntent::NominalRequest);
+  stepDial (steps * 1000, FrequencyChangeIntent::NominalRequest);
 }
 
 void MainWindow::stepDial (FrequencyDelta delta, FrequencyChangeIntent intent)
 {
+  if (intent == FrequencyChangeIntent::BandSelection) m_dialWheelDelta = 0;
   if (!nominalFrequencyChangeAllowed (FrequencyRequestOrigin::User)) return;
-  auto const pending = m_operatingFrequency.pendingRxRequest ();
+  auto const pending = m_operatingFrequency.outstandingRxRequest ();
   auto const base = m_queuedDialStep && RigFrequency::same_operation (pending, m_queuedDialStep->pending)
     ? m_queuedDialStep->target : m_operatingFrequency.rx ();
   auto const target = OperatingFrequency::shiftedDial (base, delta);

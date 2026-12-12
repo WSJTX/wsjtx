@@ -67,12 +67,12 @@ namespace
     QApplication::sendEvent (editor, &release);
   }
 
-  void sendWheel (QWidget * target, QPoint angle_delta)
+  void sendWheel (QWidget * target, QPoint angle_delta, Qt::ScrollPhase phase = Qt::NoScrollPhase)
   {
     auto const local = QPointF {target->rect ().center ()};
     auto const global = QPointF {target->mapToGlobal (local.toPoint ())};
     QWheelEvent event {local, global, {}, angle_delta,
-                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false};
+                       Qt::NoButton, Qt::NoModifier, phase, false};
     QApplication::sendEvent (target, &event);
   }
 
@@ -264,7 +264,7 @@ void OperatingBandApplicationTestController::prepare ()
 
 bool OperatingBandApplicationTestController::run ()
 {
-  return setFrequency (14074000) && filtering () && dialFrequencyControls ()
+  return setFrequency (14074000) && filtering () && dialFrequencyControls () && queuedDialSteps ()
     && editorRequests () && rendering () && modeEntry () && mskModeExit ()
     && modalObservation () && transitions () && hopping () && reporting ();
 }
@@ -532,12 +532,25 @@ bool OperatingBandApplicationTestController::dialFrequencyControls ()
   sendWheel (dial, {5, -120});
   if (!expectFrequency (14074000, "Diagonal scroll down over labDialFreq did not follow dominant axis.")) return false;
 
-  sendWheel (dial, {0, 2});
-  QApplication::processEvents ();
+  sendWheel (dial, {}, Qt::ScrollBegin);
+  for (int i = 0; i < 11; ++i) sendWheel (dial, {0, 10}, Qt::ScrollUpdate);
   if (!require (window_->m_operatingFrequency.rx () == 14074000
-                && window_->m_rigState.frequency () == 14074000
                 && !window_->m_operatingFrequency.snapshot ().pendingRx,
-                "Sub-threshold wheel delta unexpectedly triggered a frequency change.")) return false;
+                "A partial wheel detent changed the dial.")) return false;
+  sendWheel (dial, {0, 10}, Qt::ScrollUpdate);
+  sendWheel (dial, {0, 120}, Qt::ScrollMomentum);
+  sendWheel (dial, {}, Qt::ScrollEnd);
+  if (!expectFrequency (14075000, "One detent followed by momentum did not tune exactly 1 kHz.")) return false;
+  sendWheel (dial, {0, 60}, Qt::ScrollBegin);
+  sendWheel (dial, {}, Qt::ScrollEnd);
+  sendWheel (dial, {0, 60}, Qt::ScrollBegin);
+  sendWheel (dial, {}, Qt::ScrollEnd);
+  if (!require (window_->m_operatingFrequency.rx () == 14075000,
+                "Separate partial gestures combined into a dial step.")) return false;
+  sendWheel (dial, {0, -240});
+  if (!expectFrequency (14073000, "Two wheel detents in one event did not tune 2 kHz.")) return false;
+  sendWheel (dial, {0, 120});
+  if (!expectFrequency (14074000, "Wheel tuning did not return to the starting dial.")) return false;
 
   // Direct clicks and rapid double-clicks on labDialFreq step +/-1 kHz per click.
   sendMouse (dial, QEvent::MouseButtonPress, Qt::RightButton);
@@ -596,6 +609,84 @@ bool OperatingBandApplicationTestController::dialFrequencyControls ()
                 && dial->hasFocus (),
                 "Click outside labDialFreq tuned the radio or cleared keyboard focus.")) return false;
 
+  return setFrequency (14074000, true);
+}
+
+bool OperatingBandApplicationTestController::queuedDialSteps ()
+{
+  using namespace RigFrequency;
+  auto * ui = window_->ui.data ();
+  auto& frequency = window_->m_operatingFrequency;
+  Request held;
+  auto queueStep = [&] {
+    if (!setFrequency (14074000, true)) return false;
+    if (!require (frequency.requestNominal (14075000, [&] (Request const& request) {
+          held = request;
+          return true;
+        }) && frequency.snapshot ().pendingRx, "Could not hold the first RX request.")) return false;
+    sendMouse (ui->labDialFreq, QEvent::MouseButtonPress, Qt::RightButton);
+    return require (window_->m_queuedDialStep && window_->m_queuedDialStep->target == 14076000,
+                    "The second dial step was not queued.");
+  };
+  auto complete = [&] {
+    Q_EMIT window_->m_config.frequency_result ({held, Outcome::Established, Basis::Readback, held.target});
+  };
+
+  scenario_ = "dial step across CAT retry";
+  if (!queueStep ()) return false;
+  Result deferred {held, Outcome::Deferred, Basis::Retained, 0};
+  deferred.retry = true;
+  Q_EMIT window_->m_config.frequency_result (deferred);
+  sendWheel (ui->labDialFreq, {0, 120});
+  if (!require (frequency.rx () == 14075000, "The wheel bypassed the outstanding retry.")) return false;
+  complete ();
+  if (!waitUntil ([&] {
+    return frequency.rx () == 14077000 && !frequency.snapshot ().pendingRx
+      && window_->m_rigState.frequency () == 14077000;
+  }, "CAT retry lost a queued dial step.")) return false;
+
+  scenario_ = "Monitor stopped with a pending dial step";
+  if (!queueStep ()) return false;
+  ui->monitorButton->click ();
+  if (!require (!window_->m_monitoring, "Monitor did not stop.")) return false;
+  complete ();
+  if (!require (!window_->m_monitoring && frequency.rx () == 14075000,
+                "A queued dial step restarted Monitor or retuned the radio.")) return false;
+
+  scenario_ = "Tune started with a pending dial step";
+  if (!queueStep ()) return false;
+  {
+    QScopedValueRollback<bool> tuning {window_->m_tune, true};
+    window_->statusBar ()->clearMessage ();
+    complete ();
+    if (!require (frequency.rx () == 14075000
+                  && !window_->statusBar ()->currentMessage ().contains ("Stop transmitting"),
+                  "A delayed dial step retuned or warned while tuning.")) return false;
+  }
+
+  scenario_ = "rig Tune started with a pending dial step";
+  if (!queueStep ()) return false;
+  if (!require (window_->m_config.radio_mode_ready (), "Rig mode was not ready for Tune.")) return false;
+  window_->m_pendingRigTune = true;
+  window_->startPendingRigTune ();
+  bool const rigTuneStarted = window_->rigTuneTimer.isActive ();
+  bool const stepCancelled = !window_->m_queuedDialStep;
+  window_->cancelRigTune ();
+  if (!require (rigTuneStarted, "Rig Tune did not start.")) return false;
+  complete ();
+  if (!require (stepCancelled && frequency.rx () == 14075000,
+                "Rig Tune did not cancel the queued dial step.")) return false;
+
+  scenario_ = "mode change with a pending dial step";
+  if (!queueStep ()) return false;
+  ui->actionFT4->trigger ();
+  if (!require (window_->m_pendingModeRetune.pending (), "FT4 did not wait for RX.")) return false;
+  complete ();
+  if (!waitUntil ([&] {
+    return frequency.rx () == 14080000 && !frequency.snapshot ().pendingRx
+      && window_->m_rigState.frequency () == 14080000;
+  }, "An older dial step displaced the FT4 working frequency.")) return false;
+  ui->actionFT8->trigger ();
   return setFrequency (14074000, true);
 }
 

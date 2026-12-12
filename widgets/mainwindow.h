@@ -1238,6 +1238,7 @@ private:
     FrequencyChangeIntent intent;
   };
   std::optional<DialStep> m_queuedDialStep;
+  qint64 m_dialWheelDelta {0};
   Frequency m_freqNominalPeriod;
   Frequency m_msk144basefreq {0};
   quint64  m_mslastTX;   //ft8md
@@ -1825,6 +1826,7 @@ private:
   void updateMainWindowAccessibility();
   void registerMainWindowFocusControls();
   void handleDialFreqWheelEvent(QWheelEvent const *event);
+  void cancelDialSteps ();
   void stepDial (FrequencyDelta, FrequencyChangeIntent);
   void applyDialStep (Frequency, FrequencyChangeIntent);
   bool handleDialFreqMousePressEvent(QMouseEvent const *event);
