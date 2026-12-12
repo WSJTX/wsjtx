@@ -14,6 +14,7 @@
 #include <QVector>
 #include <QList>
 #include <cstring>
+#include <optional>
 #include "commons.h"
 #include "qmap_runtime_config.h"
 #include "decode_click_coalescer.h"
@@ -102,8 +103,9 @@ protected:
 private:
 
   void MakeFrequencyStrs();
-  void UTCstr();
+  QString utcTimestamp() const;
   void applySize();
+  void rebuildWaterfalls();
   int XfromFreq(float f);
   float FreqfromX(int x);
   qint64 RoundFreq(qint64 freq, int resolution);
@@ -143,7 +145,16 @@ private:
   QPixmap m_WaterfallPixmap;
   QPixmap m_ZoomWaterfallPixmap;
   QPixmap m_2DPixmap;
-  unsigned char m_zwf[qmap_runtime::MAX_NFFT*400] {};   //Waterfall, rows of m_nfft bins
+  static constexpr int kMaxZoomHistory = 400;
+  unsigned char m_zwf[qmap_runtime::MAX_NFFT*kMaxZoomHistory] {};
+  int m_zoomRows {};
+  std::optional<int> m_zoomFirstBin;
+  struct ZoomTimestamp {
+    int row;
+    QString text;
+  };
+  QList<ZoomTimestamp> m_zoomTimestamps;
+
   QPixmap m_ScalePixmap;
   QPixmap m_ZoomScalePixmap;
   QSize   m_Size;
@@ -153,7 +164,6 @@ private:
   bool    m_Running {};
   bool    m_paintEventBusy {};
   bool    m_2Dspec {};
-  bool    m_paintAllZoom {};
   bool    m_bLockTxRx {};
   double  m_CenterFreq {};
   double  m_fGreen {};
@@ -165,13 +175,12 @@ private:
   qint32  m_FreqUnits {1};
   qint32  m_hdivs {HORZ_DIVS};
   bool    m_dataFromDisk {};
-  QString m_sutc;
   qint32  m_line {};
   qint32  m_hist1[256] {};
   qint32  m_hist2[256] {};
   qint32  m_z1 {};
   qint32  m_z2 {};
-  qint32  m_nkhz {};
+  std::optional<qint32> m_nkhz;
   qint32  m_fSample {qmap_runtime::activeRateHz()};   //Set before the plot is first sized
   qint32  m_nfft {qmap_runtime::activeNfft()};   //Spectrum bins per row, fixed for the run
   qint32  m_mode65 {};
