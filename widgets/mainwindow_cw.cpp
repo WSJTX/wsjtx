@@ -59,8 +59,8 @@ void MainWindow::applyCwReceiveMode()
                        [this] {m_config.reassert_receive_mode ();});
 }
 
-// The commit and filler thresholds derive from the generator's unit, so a new
-// speed has to reach it before the next transmission, not during it.
+// The thresholds derive from the generator's unit, and words are rendered as
+// they are committed, so a new speed applies from the next word.
 void MainWindow::on_sbCwWpm_valueChanged (int)
 {
   if (m_mode != "CW") return;

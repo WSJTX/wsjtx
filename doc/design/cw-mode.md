@@ -2,27 +2,28 @@
 
 Companion to [`cw-mode-proposal.md`](cw-mode-proposal.md), which holds the original proposal and the
 first round of discussion. This document covers the two questions left open
-there — whether to share the JTTY page, and how to get CW on receive with USB on
+there — whether to share the JTTY page's GUI controls, and how best to put the radio into CW mode on receive with USB or USB-D on
 transmit — and sets out an order of work.
 
 Scope for a first version: **transmit only**, decoding by ear. CW is generated as
-a keyed and shaped audio tone, starting each over at 1500 Hz (section 2a), composed from the keyboard with
-type-ahead and editing as in JTTY. The motivation is CW EME with full
-Constant-Frequency-on-Moon Doppler control.
+a keyed and shaped audio tone, with messages composed from the keyboard with
+type-ahead and editing as in JTTY. A principal motivation is for CW EME with full
+Constant-Frequency-on-Moon (CFOM) Doppler control. The audio tone will default to starting each over at 1500 Hz, with Doppler tracking of the audio tone during a transmission.
 
-**Status (PR #994, draft).** CW is a registered mode on the JTTY page, with
-its own generator, WPM control, per-character transmit path, painting, Esc
+**Status (PR #994, draft 5e9ac9920, December 12):** CW is a registered mode with GUI controls on the JTTY page. It has its own Morse generator, WPM control, per-character transmit path, painting, Esc
 handling and Tune tone. It is unit-tested, and a first round of GUI checks
-(no radio, VOX) is done: see "GUI checks" below. The receive-mode change of
-section 2 and the Tx VFO offset of section 2a are **written and used on the
-air**: two CW QSOs at W2PU on an IC-7300MK2, with WSJT-X placing both VFOs.
-Still to do:
+(no radio, VOX) is done. The receive-mode change 
+(section 2, below) and the Tx VFO offset (section 2a) are **written and used on the
+air** with CW QSOs at W2PU on an IC-7300MK2, with WSJT-X in control of both VFOs.
+
+**Still to do:**
 
 - **a fault:** leaving CW for FT8 and returning sometimes leaves the Rx VFO in
-  the data mode. Intermittent, an ordering race, not understood; a re-assert
-  250 ms after the mode change settles the end state but treats the symptom;
+  the data mode. Intermittent, possibly an ordering race, not understood; a re-assert
+  250 ms after the mode change (in the code, `applyCwReceiveMode ()`) settles the
+  end state but treats the symptom;
 - a 1500 Hz Tx audio frequency at the start of each over (section 2a); CW
-  currently keeps whatever Tx frequency was last set;
+  currently keeps whatever Tx audio frequency was last set;
 - the Doppler-slewed tone, step 5 of section 4;
 - the receive-path decision in section 5;
 - a key click when Esc cuts an element mid-tone (section 5).
@@ -61,9 +62,10 @@ Instead there is a single predicate, `MainWindow::liveEntryMode ()`, and the
 guards that genuinely mean "a keyboard-driven live-entry mode" use it. What
 remains spelled `== "JTTY"` is then, by construction, the JTTY-specific set.
 Done in PR #994. The refactor commit converted seventeen live-entry guards in
-`mainwindow_jtty.cpp`, and the CW commits converted five more, four of them in
-`mainwindow.cpp`. At the branch head 70 tests are still spelled `== "JTTY"`,
-32 of them in `mainwindow.cpp`. Each one left that way is, by construction,
+`mainwindow_jtty.cpp`, and the CW commits converted more, most of them in
+`mainwindow.cpp` when GUI testing showed F9 could not key CW (`5bf55a452`). As
+of `5e9ac9920`, 56 tests are still spelled `== "JTTY"`, 19 of them in
+`mainwindow.cpp`, which now uses `liveEntryMode ()` 16 times. Each one left that way is, by construction,
 JTTY only, so CW does not take that branch. The rest of `mainwindow.cpp` is left
 until on-air use shows whether CW needs any of it.
 
@@ -158,7 +160,8 @@ Much of the plumbing is already there and dormant. `TransceiverState` carries
 when `UNK` (`Transceiver/Transceiver.hpp:153`); `send_transceiver (mode,
 tx_mode, ...)` passes both; and `do_mode` already sets the split Tx VFO through
 `rig_set_split_mode`. The reason nothing uses it is that the one caller supplying
-a Tx mode passes `configured_mode ()` — the same value (`Configuration.cpp:8810`).
+a Tx mode passes `configured_mode ()` — the same value
+(`Configuration::impl::dispatch_frequencies ()`).
 CW would be the first caller to ask for two different modes.
 
 ### On the air at W2PU, 2026-12-11
@@ -203,11 +206,11 @@ Hamlib's dummy backends implement `set_split_mode`/`get_split_mode` and remember
 per-VFO modes, which is exactly what this change needs to exercise. Two notes:
 
 - **"Rig = None" is already the hamlib Dummy**, registered under
-  `basic_transceiver_name_` (`HamlibTransceiver.cpp:186`). It is no use here,
+  `basic_transceiver_name_` in `HamlibTransceiver.cpp`. It is no use here,
   because `is_dummy_` then suppresses split handling, VFO resolution and more —
   "None" means no CAT radio, not a simulated one.
 - **`Dummy No VFO` is deliberately hidden** from the rig list
-  (`HamlibTransceiver.cpp:178`), with a comment about users operating on the
+  (`RIG_MODEL_DUMMY_NOVFO` in `HamlibTransceiver.cpp`), with a comment about users operating on the
   wrong frequency. It emulates the `one_VFO_` case, so it is the natural way to
   test the fallback above.
 
@@ -271,17 +274,22 @@ the receive pitch; that was wrong for transmit.
 - Rx VFO, CW mode: F, plus the receive Doppler correction.
 - Tx VFO, USB: F - 1500 Hz, plus the transmit Doppler correction.
 
-**Existing code does not provide that offset.** Since `8a779c4b9` `setXIT ()`
-leaves CW alone entirely, so the Tx VFO lands on the Rx dial and the carrier
-goes out at F + n for a Tx audio frequency `n` — 1500 Hz high in the
-arrangement above. (Before that commit CW took the shared branch, whose
-`(n/500)*500 - 1500` happens to be 0 at 1500 Hz, so the result was the same
-there and differed only in the tone sent; see the W2PU notes below.) The
-receive-mode change of section 2 must
-therefore also give CW its own Tx VFO offset of minus the over's starting tone
-frequency, and must check that `setXIT ()`, and Rig or Fake It split, do not
-fight it while the tone is slewed. Rigs that display the BFO in CW would need
-the pitch added as a per-rig correction; that can wait until one turns up.
+**The offset is written: `16aeef713`.** The shared `xit` of `setXIT ()` would
+not do it: since `8a779c4b9` CW is excluded from that branch (see the W2PU
+notes below), and an `xit` becomes `audioOffset ()`, which the tone generator
+subtracts. Instead `setXIT ()` sets the Tx dial directly to `Rx dial - n` for a
+Tx audio frequency `n`, so the carrier goes out at F.
+
+- It applies only while the rig reports CW or CW-R on the Rx VFO
+  (`cwReceiveModeActive ()`), whether WSJT-X put it there or the operator did
+  with mode control off. With both VFOs in USB-Data, the arrangement of
+  2026-12-10, there is no offset, which is right: the two audio offsets cancel.
+- It follows the current `n`, not the over's starting tone. That is correct
+  while the tone is fixed. Step 5 must keep it from tracking the slewed tone,
+  and must check that Rig or Fake It split do not fight it.
+
+Rigs that display the BFO in CW would need the pitch added as a per-rig
+correction; that can wait until one turns up.
 
 ### On the air at W2PU, 2026-12-10
 
@@ -354,8 +362,8 @@ right. `TransmitSegment::sampleCount ()` is `tones.size () * 1536`, hardwired to
    of section 2 was worth writing. It is now written and used on the air.
 2. ~~**The guard refactor.**~~ **Done**, PR #994 (draft). `liveEntryMode ()`
    added and the seventeen live-entry guards converted; the eight JTTY-protocol
-   guards and the thirty-four in `mainwindow.cpp` left until CW makes the
-   answers concrete.
+   guards and those in `mainwindow.cpp` left until CW made the answers
+   concrete. Section 1 gives the count now.
 3. ~~**The CW generator.**~~ **Done**, `12d8a6c49`. A header-only C++ class carrying the ported Morse table,
    a persistent phase accumulator, variable WPM and a shaped envelope. No Qt
    beyond core, unit-testable in the manner of `WaterfallCalls.hpp`. The extended
@@ -521,6 +529,25 @@ Two consequences worth stating rather than discovering:
   the live entry already has: type into the Tx box ahead of PTT, and send what
   is there. Worth a line in the User Guide rather than a change to the code.
 
+### Committing a word at a time
+
+Revised after GUI testing, `3162fc1d0`. Segments are still one per character,
+but CW now *commits* text a word at a time: each refill below the 26-unit
+threshold releases one word, up to and including its space, rather than
+everything typed ahead. A word with no space after it goes out once typing
+pauses for 1.5 s, and the final flush when PTT drops commits everything.
+
+The reason is the WPM control. Audio is rendered when text is committed, so
+with the whole type-ahead committed at once a speed change waited until all
+of it had been sent. Committed a word at a time, a change applies from the
+next word.
+
+This gives up two of the arguments above. First sound is no longer immediate:
+nothing goes out until the first space or the pause. And Esc can no longer
+recall everything not yet heard, because up to a word is committed beyond
+what has been heard. In practice the operator types ahead before F9, so the
+first argument rarely bites, and Esc stops at once anyway (section 5).
+
 ### Suggested order within 4a
 
 1. ~~Register the mode and write `setupCW ()`.~~ Done, `deb4a068e`.
@@ -560,8 +587,9 @@ waited for the diddle limit, about 25 s; the echo spaced every character;
 the JTTY MyCall prefix applied to CW (CW now never adds it); the Rx/Tx state
 label was blank in CW; Lower case did nothing.
 
-Not yet checked: WPM at 5 and 35, typing ahead while sending, editing
-uncommitted text, F9 to finish gracefully, F-key macros, and a long over.
+Not yet checked: WPM at 5 and 35, a WPM change mid-over taking effect at the
+next word, typing ahead while sending, editing uncommitted text, F9 to finish
+gracefully, F-key macros, a long over, and switching modes after an over.
 
 ## 5. Decisions still open
 
