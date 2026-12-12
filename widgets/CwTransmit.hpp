@@ -15,8 +15,8 @@ namespace Cw
 {
   // The live-entry thresholds, in Morse units rather than samples, so they
   // track WPM and the operator's lead stays the same number of characters at
-  // every speed. 13.1 units is the average character over the sendable table,
-  // including the gap that follows it.
+  // every speed. The average character over the sendable table, including the
+  // gap that follows it, is 13.8 units; 13 is a round number near enough.
   inline constexpr double averageCharacterUnits = 13.0;
   inline constexpr double commitUnits = 2.0 * averageCharacterUnits;
   inline constexpr double fillerUnits = averageCharacterUnits;

@@ -10,7 +10,7 @@ a keyed and shaped audio tone, with messages composed from the keyboard with
 type-ahead and editing as in JTTY. A principal motivation is for CW EME with full
 Constant-Frequency-on-Moon (CFOM) Doppler control. The audio tone will default to starting each over at 1500 Hz, with Doppler tracking of the audio tone during a transmission.
 
-**Status (PR #994, draft 5e9ac9920, December 12):** CW is a registered mode with GUI controls on the JTTY page. It has its own Morse generator, WPM control, per-character transmit path, painting, Esc
+**Status (PR #994, draft, December 12):** CW is a registered mode with GUI controls on the JTTY page. It has its own Morse generator, WPM control, per-character transmit path, painting, Esc
 handling and Tune tone. It is unit-tested, and a first round of GUI checks
 (no radio, VOX) is done. The receive-mode change 
 (section 2, below) and the Tx VFO offset (section 2a) are **written and used on the
@@ -34,7 +34,7 @@ air** with CW QSOs at W2PU on an IC-7300MK2, with WSJT-X in control of both VFOs
 
 These are separable decisions, and only the second carries risk.
 
-The JTTY page holds 18 F-key buttons plus the macro row, the Tx box and the
+The JTTY page holds 16 F-key buttons plus the macro row, the Tx box and the
 live-entry plumbing. Duplicating that in `mainwindow.ui` buys nothing and costs
 two layouts to keep in step, two sets of object names, and a second structure for
 `test_jtty_style_buttons` to parse. CW should use the same page, with anything
@@ -61,11 +61,13 @@ to tell which branches were considered for CW from those merely extended.
 Instead there is a single predicate, `MainWindow::liveEntryMode ()`, and the
 guards that genuinely mean "a keyboard-driven live-entry mode" use it. What
 remains spelled `== "JTTY"` is then, by construction, the JTTY-specific set.
-Done in PR #994. The refactor commit converted seventeen live-entry guards in
-`mainwindow_jtty.cpp`, and the CW commits converted more, most of them in
+Done in PR #994. The refactor commit converted seventeen live-entry guards,
+sixteen of them in `mainwindow_jtty.cpp`, and the CW commits converted more, most of them in
 `mainwindow.cpp` when GUI testing showed F9 could not key CW (`5bf55a452`). As
-of `5e9ac9920`, 56 tests are still spelled `== "JTTY"`, 19 of them in
-`mainwindow.cpp`, which now uses `liveEntryMode ()` 16 times. Each one left that way is, by construction,
+of `a64b5999d`, 57 tests are still spelled against the `"JTTY"` string, 20 of
+them in `mainwindow.cpp`, which now uses `liveEntryMode ()` 16 times. (Both
+figures count the reversed form `"JTTY" != m_mode` as the 92 does; omitting it
+gives 56 and 19.) Each one left that way is, by construction,
 JTTY only, so CW does not take that branch. The rest of `mainwindow.cpp` is left
 until on-air use shows whether CW needs any of it.
 
@@ -352,7 +354,7 @@ of `smo ()` at `nadd = 0.002/dt`.
 an unknown character causes `idat = 0; n = 0; return`, dropping the whole message
 rather than the offending character. CW EME wants at least `?`, `=`, `.`, `,`,
 `-` and the common prosigns, and the silent-drop behaviour is a bug in its own
-right. `TransmitSegment::sampleCount ()` is `tones.size () * 1536`, hardwired to
+right. `TransmitSegment::sampleCount ()` was `tones.size () * 1536`, hardwired to
 31.25 baud at 48 kHz; CW segments vary in length and need an explicit count.
 
 ## 4. Order of work
@@ -426,7 +428,8 @@ spans in the Tx box. CW needs the same bookkeeping. **Decided:** CW uses the
 existing members as they stand. A parallel `m_cwLiveEntry*` set would duplicate
 two PTT state machines and two drain paths, `JttyTxLifecycle` included; and
 extracting a shared class first would mean designing its interface before
-knowing what CW asks of it, since `m_jttyLiveEntryFramesSent` is already the
+knowing what CW asks of it, since the frames-sent counter (since renamed
+`m_jttyLiveEntryUnitsSent`) is already the
 wrong shape for a mode that sends characters. The extraction follows once CW
 transmits, tracked in #995 so it cannot be forgotten.
 
@@ -451,8 +454,8 @@ section 5 (abort was later simplified to an immediate stop).
 ### Type-ahead depth: the measurement
 
 An earlier draft of this plan said a character at 15 WPM is about 80 ms. That
-is the *unit*, not the character. A character averages 13.1 units including its
-inter-character gap, so it is an order of magnitude longer than that, and the
+is the *unit*, not the character. A character averages 13.82 units including its
+inter-character gap, over the 44 characters `Cw::elements ()` sends, so it is an order of magnitude longer than that, and the
 whole question looks different once the real figure is in front of you.
 
 Three numbers bound it:
@@ -465,25 +468,26 @@ Three numbers bound it:
 
 Against those, a CW character costs:
 
-| WPM | unit | shortest `E` | average | longest `?` |
+| WPM | unit | shortest `E` | average | longest `0` |
 |---|---|---|---|---|
-| 5 | 240 ms | 0.96 s | 3.15 s | 5.28 s |
-| 20 | 60 ms | 0.24 s | 0.79 s | 1.32 s |
-| 35 | 34 ms | 0.14 s | 0.45 s | 0.75 s |
+| 5 | 240 ms | 0.96 s | 3.32 s | 5.28 s |
+| 20 | 60 ms | 0.24 s | 0.83 s | 1.32 s |
+| 35 | 34 ms | 0.14 s | 0.47 s | 0.75 s |
 
-Neither bound binds. The longest character at the slowest speed is 8.8% of the
+Neither bound binds. The longest character, `0` at 22 units, is at the slowest
+speed 8.8% of the
 queue; the fastest speed asks 2.2 segments a second of a feed that can supply
 40. The queue was never the constraint, so the choice is free to be made on
 operating grounds — and on those, per character wins clearly:
 
 - **First sound is immediate.** Buffering to a word boundary means nothing is
-  heard until the space is typed. At 5 WPM a five-letter word is 16 s of audio
+  heard until the space is typed. At 5 WPM a five-letter word is 17 s of audio
   the operator must type blind before anything goes out.
 - **Abort stays tight.** Audio already queued cannot be unsent. Per character,
   at most one character is committed beyond what has been heard. Per word at
-  5 WPM, up to 16 s is beyond recall.
+  5 WPM, up to 17 s is beyond recall.
 - **Painting matches the ear.** Character-at-a-time echo is what a keyboard
-  keyer shows, and `CwGenerator::characterSamples ()` already provides exactly
+  keyer shows, and `Cw::Generator::characterSamples ()` already provides exactly
   the mapping it needs.
 - **The generator already agrees.** `appendCharacter` emits one character with
   its trailing 3-unit gap, and a space emits the extra 4 that make 7. One call,
@@ -507,13 +511,13 @@ measured in characters, not milliseconds — stays constant across the range:
 
 | WPM | commit below | filler below | typing needed to stay ahead |
 |---|---|---|---|
-| 5 | 6.30 s | 3.15 s | 19 char/min |
-| 15 | 2.10 s | 1.05 s | 57 char/min |
-| 20 | 1.58 s | 0.79 s | 76 char/min |
-| 35 | 0.90 s | 0.45 s | 133 char/min |
+| 5 | 6.24 s | 3.12 s | 18 char/min |
+| 15 | 2.08 s | 1.04 s | 54 char/min |
+| 20 | 1.56 s | 0.78 s | 72 char/min |
+| 35 | 0.89 s | 0.45 s | 127 char/min |
 
-JTTY's own thresholds are 1.89 s and 0.94 s, so CW at 20 WPM lands almost on
-top of them. That is a coincidence, but a reassuring one: the behaviour the
+JTTY's own thresholds are 1.89 s and 0.94 s, so CW at about 17 WPM lands on top
+of them. That is a coincidence, but a reassuring one: the behaviour the
 JTTY live entry was tuned for is the behaviour CW gets at a typical speed.
 
 Two consequences worth stating rather than discovering:
@@ -597,9 +601,10 @@ gracefully, F-key macros, a long over, and switching modes after an over.
   committing below 26 Morse units and filling below 13. Neither the 60-second
   queue nor the 40 Hz feed constrains the choice.
 - ~~**Abort semantics.**~~ Settled: Esc stops sending immediately, as it does
-  in JTTY. With one segment per character, `Jtty::sentChars` shows a segment
-  only once it is fully sent, so a half-sent character never appears in the
-  Tx box or the echo.
+  in JTTY. With one segment per character, both progress mappings --
+  `Cw::sentCharacters` for the Tx box and its label, `Jtty::sentChars` for the
+  echo -- show a segment only once it is fully sent, so a half-sent character
+  never appears in either.
 
   `ce3de1a32` first made Esc finish the character being sounded, by deferring
   the abort to half an inter-character gap before the segment's end. GUI
