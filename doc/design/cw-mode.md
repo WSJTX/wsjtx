@@ -203,11 +203,16 @@ per-VFO modes, which is exactly what this change needs to exercise. Two notes:
   wrong frequency. It emulates the `one_VFO_` case, so it is the natural way to
   test the fallback above.
 
-The way in is to run the dummy as a network rig — `rigctld -m 1 -vvv` (or `-m 4`
+The way in is to run the dummy as a network rig — `rigctld -m 1 -vvv` (or `-m 6`
 for Dummy No VFO) — and point WSJT-X at it with **Hamlib NET rigctl** on
 `localhost:4532`. That drives the full CAT path with none of the `is_dummy_`
 suppression, logs every command, and lets `rigctl -m 2 -r localhost:4532 \v`
 and `\x` report the Rx and split Tx VFO modes live.
+
+One caveat found later: via rigctld, `HamlibTransceiver` sets `one_VFO_ = false`
+on purpose ("we are probably dealing with rigctld"), so the dummy cannot
+reproduce the single-VFO-addressing path the IC-7300MK2 actually takes. It
+exercises the mode plumbing, not that.
 
 It cannot settle the frequency question of section 2a: the +1500 follows from how
 a real rig maps its CW dial to the carrier, and the dummy models no such
