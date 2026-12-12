@@ -4980,18 +4980,31 @@ void MainWindow::startPendingRigTune ()
 
 void MainWindow::updateRadioModeStatus ()
 {
-  bool const blocked = m_config.radio_mode_yielded () || !m_config.radio_mode_ready ();
+  bool const unavailable = m_config.rig_unavailable ();
+  bool const blocked = unavailable || m_config.radio_mode_yielded () || !m_config.radio_mode_ready ();
   bool const visible = blocked && !m_transmitting && !m_tx_watchdog
     && !m_generated_message_error && !m_tx_inhibited && !m_diskData;
   if (visible)
     {
-      auto const details = m_config.radio_mode_yielded ()
-        ? tr ("The radio mode changed or could not be applied. Enable Tx or Tune to resume "
-              "digital operation at the current dial frequency.")
-        : tr ("Waiting for the radio to apply the configured digital mode.");
+      QString details;
       Theme::setState (&tx_status_label, State::Warning);
-      tx_status_label.setText (m_config.radio_mode_yielded ()
-        ? tr ("Radio mode not ready; Enable Tx is off") : tr ("Preparing radio mode"));
+      if (unavailable)
+        {
+          tx_status_label.setText (tr ("Rig unavailable"));
+          details = tr ("This version does not support %1. Select a rig in Settings | Radio to enable rig control.")
+            .arg (m_config.rig_name ());
+        }
+      else if (m_config.radio_mode_yielded ())
+        {
+          tx_status_label.setText (tr ("Radio mode not ready; Enable Tx is off"));
+          details = tr ("The radio mode changed or could not be applied. Enable Tx or Tune to resume "
+                        "digital operation at the current dial frequency.");
+        }
+      else
+        {
+          tx_status_label.setText (tr ("Preparing radio mode"));
+          details = tr ("Waiting for the radio to apply the configured digital mode.");
+        }
       tx_status_label.setToolTip (details);
       tx_status_label.setAccessibleDescription (details);
     }

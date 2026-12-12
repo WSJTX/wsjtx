@@ -417,6 +417,7 @@ public:
 
   // This method queries if a CAT and PTT connection is operational.
   bool is_transceiver_online () const;
+  bool rig_unavailable () const;
 
   // Start the rig connection, safe and normal to call when rig is
   // already open.

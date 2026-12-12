@@ -4351,6 +4351,39 @@ private slots:
     QCOMPARE (changes.count (), 0);
   }
 
+  void unavailableSavedRigPreservesInactiveOptions ()
+  {
+    configuration_.reset ();
+    QString const rig {"TCI Client unavailable fixture"};
+    settings_->setValue ("Configuration/Rig", rig);
+    settings_->setValue ("Configuration/CATNetworkPort", "localhost:50002");
+    settings_->setValue ("Configuration/CATNetworkCredentialsRig", rig);
+    settings_->setValue ("Configuration/CATNetworkCredentialsEndpoint", "localhost:50001");
+    settings_->setValue ("Configuration/CATNetworkUsername", "test-user");
+    settings_->setValue ("Configuration/CATNetworkRememberPassword", true);
+    settings_->setValue ("Configuration/CATNetworkPassword", "test-password");
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", true);
+
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    QVERIFY (configuration_->rig_unavailable ());
+    QVERIFY (!configuration_->is_tci ());
+    QVERIFY (!configuration_->hamlib_audio_rx ());
+    QVERIFY (!configuration_->hamlib_audio_tx ());
+    QVERIFY (dialog ().gather_rig_data ().network_password.isEmpty ());
+    configuration_.reset ();
+
+    QCOMPARE (settings_->value ("Configuration/Rig").toString (), rig);
+    QCOMPARE (settings_->value ("Configuration/CATNetworkPort").toString (), QString {"localhost:50002"});
+    QCOMPARE (settings_->value ("Configuration/CATNetworkCredentialsRig").toString (), rig);
+    QCOMPARE (settings_->value ("Configuration/CATNetworkCredentialsEndpoint").toString (), QString {"localhost:50001"});
+    QCOMPARE (settings_->value ("Configuration/CATNetworkUsername").toString (), QString {"test-user"});
+    QVERIFY (settings_->value ("Configuration/CATNetworkRememberPassword").toBool ());
+    QCOMPARE (settings_->value ("Configuration/CATNetworkPassword").toString (), QString {"test-password"});
+    QVERIFY (settings_->value ("Configuration/HamlibAudioRx").toBool ());
+    QVERIFY (settings_->value ("Configuration/HamlibAudioTx").toBool ());
+  }
+
   void unavailableSavedRigRemainsOfflineUntilReplaced ()
   {
     auto const& supported = dialog ().transceiver_factory_.supported_transceivers ();
@@ -4361,6 +4394,9 @@ private slots:
     configuration_.reset ();
     settings_->setValue ("Configuration/Rig", unavailable);
     settings_->setValue ("Configuration/CATSerialPort", "/dev/saved-cat");
+    settings_->setValue ("Configuration/PTTMethod", QVariant::fromValue (TransceiverFactory::PTT_method_DTR));
+    settings_->setValue ("Configuration/PWRandSWR", true);
+    settings_->setValue ("Configuration/CheckSWR", true);
     configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
 
     auto& d = dialog ();
@@ -4370,7 +4406,13 @@ private slots:
     QCOMPARE (u.rig_combo_box->itemData (u.rig_combo_box->currentIndex (), Qt::UserRole - 1).toInt (),
               combo_box_item_disabled);
     QVERIFY (u.rig_combo_box->toolTip ().contains ("not available"));
+    QVERIFY (u.rig_label->text ().contains ("unavailable"));
     QVERIFY (!u.CAT_control_group_box->isEnabled ());
+    QVERIFY (!u.CAT_poll_interval_spin_box->isEnabled ());
+    QVERIFY (!u.PTT_VOX_radio_button->isEnabled ());
+    QVERIFY (!u.PTT_DTR_radio_button->isEnabled ());
+    QVERIFY (!u.PTT_RTS_radio_button->isEnabled ());
+    QVERIFY (!u.PTT_port_combo_box->isEnabled ());
     QVERIFY (!u.test_CAT_push_button->isEnabled ());
     QVERIFY (!u.test_PTT_push_button->isEnabled ());
     QVERIFY (!u.mode_group_box->isEnabled ());
@@ -4380,6 +4422,8 @@ private slots:
 
     QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
     QVERIFY (!configuration_->transceiver_online ());
+    QVERIFY (configuration_->rig_unavailable ());
+    QVERIFY (!configuration_->prepare_radio_mode ());
     QCOMPARE (starts.count (), 0);
     QVERIFY (!configuration_->is_transceiver_online ());
 
@@ -4393,12 +4437,27 @@ private slots:
     d.accept ();
     QCOMPARE (d.result (), int (QDialog::Accepted));
     QCOMPARE (settings_->value ("Configuration/Rig").toString (), unavailable);
+    QVERIFY (settings_->value ("Configuration/PWRandSWR").toBool ());
+    QVERIFY (settings_->value ("Configuration/CheckSWR").toBool ());
     QCOMPARE (starts.count (), 0);
 
     u.rig_combo_box->setCurrentText (serial_rig_);
     QCOMPARE (u.rig_combo_box->currentText (), serial_rig_);
+    QVERIFY (u.rig_combo_box->toolTip ().isEmpty ());
+    QVERIFY (u.rig_combo_box->accessibleDescription ().isEmpty ());
+    QVERIFY (u.PTT_VOX_radio_button->isEnabled ());
     QVERIFY (u.CAT_control_group_box->isEnabled ());
     QVERIFY (u.test_CAT_push_button->isEnabled ());
+
+    d.reject ();
+    QCOMPARE (u.rig_combo_box->currentText (), unavailable);
+    QVERIFY (u.rig_combo_box->toolTip ().contains ("not available"));
+    u.rig_combo_box->setCurrentText (serial_rig_);
+    u.PTT_VOX_radio_button->setChecked (true);
+    acceptWithoutOpeningRig ();
+    QCOMPARE (u.rig_combo_box->findText (unavailable), -1);
+    QCOMPARE (settings_->value ("Configuration/Rig").toString (), serial_rig_);
+    QVERIFY (!configuration_->rig_unavailable ());
   }
 
   void startupWithoutRigRetainsConfiguredSerialPort ()

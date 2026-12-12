@@ -1844,6 +1844,12 @@ bool Configuration::is_transceiver_online () const
   return m_->rig_active_;
 }
 
+bool Configuration::rig_unavailable () const
+{
+  auto const& rig = m_->rig_params_.rig_name;
+  return !m_->rig_active_ && !rig.isEmpty () && !m_->rig_available (rig);
+}
+
 bool Configuration::is_dummy_rig () const
 {
   return m_->rig_is_dummy_;
@@ -1980,7 +1986,7 @@ bool Configuration::transceiver_tx_frequency (Frequency f, RigFrequencyChangePol
 
 bool Configuration::prepare_radio_mode ()
 {
-  return m_->prepare_radio_mode ();
+  return !rig_unavailable () && m_->prepare_radio_mode ();
 }
 
 bool Configuration::radio_mode_ready () const
@@ -4488,7 +4494,7 @@ void Configuration::impl::read_settings ()
   specOp_in_comments_ = settings_->value("specOptoComments", false).toBool ();
   rig_params_.rig_name = settings_->value ("Rig", TransceiverFactory::basic_transceiver_name_).toString ();
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
-  is_tci_ = rig_params_.rig_name.startsWith("TCI Cli");
+  is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
   rig_params_.tci_port = settings_->value ("CATTCIPort","").toString ();
   rig_params_.network_port = settings_->value ("CATNetworkPort").toString ();
   bool const matching_credentials =
@@ -4839,14 +4845,21 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("specOptoComments", specOp_in_comments_);
   settings_->setValue ("Rig", rig_params_.rig_name);
   settings_->setValue ("CATNetworkPort", rig_params_.network_port);
-  settings_->setValue ("CATNetworkCredentialsRig", rig_params_.rig_name);
-  settings_->setValue ("CATNetworkCredentialsEndpoint", rig_params_.network_port);
-  settings_->setValue ("CATNetworkUsername", rig_params_.network_username);
-  settings_->setValue ("CATNetworkRememberPassword", remember_network_password_);
-  if (remember_network_password_)
-    settings_->setValue ("CATNetworkPassword", rig_params_.network_password);
-  else
-    settings_->remove ("CATNetworkPassword");
+  // An unavailable backend cannot load these options. Leave the saved
+  // values and their original destination intact until the rig is replaced.
+  if (rig_available (rig_params_.rig_name))
+    {
+      settings_->setValue ("CATNetworkCredentialsRig", rig_params_.rig_name);
+      settings_->setValue ("CATNetworkCredentialsEndpoint", rig_params_.network_port);
+      settings_->setValue ("CATNetworkUsername", rig_params_.network_username);
+      settings_->setValue ("CATNetworkRememberPassword", remember_network_password_);
+      if (remember_network_password_)
+        settings_->setValue ("CATNetworkPassword", rig_params_.network_password);
+      else
+        settings_->remove ("CATNetworkPassword");
+      settings_->setValue ("HamlibAudioRx", rig_params_.hamlib_audio_rx);
+      settings_->setValue ("HamlibAudioTx", rig_params_.hamlib_audio_tx);
+    }
   settings_->setValue ("CATUSBPort", rig_params_.usb_port);
   settings_->setValue ("CATSerialPort", rig_params_.serial_port);
   settings_->setValue ("CATSerialRate", rig_params_.baud);
@@ -4885,8 +4898,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("CATForceRTS", rig_params_.force_rts);
   settings_->setValue ("RTS", rig_params_.rts_high);
   settings_->setValue ("TXAudioSource", QVariant::fromValue (rig_params_.audio_source));
-  settings_->setValue ("HamlibAudioRx", rig_params_.hamlib_audio_rx);
-  settings_->setValue ("HamlibAudioTx", rig_params_.hamlib_audio_tx);
   settings_->setValue ("Polling", rig_params_.poll_interval);
   settings_->setValue ("SplitMode", QVariant::fromValue (rig_params_.split_mode));
   settings_->setValue ("VHFUHF", enable_VHF_features_);
@@ -5088,6 +5099,12 @@ void Configuration::impl::set_rig_invariants ()
   update_network_credentials ();
   auto const& rig = ui_->rig_combo_box->currentText ();
   bool const available = rig_available (rig);
+  auto const notice = ui_->rig_combo_box->currentData (Qt::ToolTipRole).toString ();
+  ui_->rig_combo_box->setToolTip (notice);
+  ui_->rig_combo_box->setAccessibleDescription (notice);
+  ui_->rig_label->setText (available ? QCoreApplication::translate ("configuration_dialog", "Rig:")
+                                     : tr ("Rig unavailable:"));
+  ui_->PTT_method_group_box->setEnabled (available);
   bool const audio_rx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
   bool const audio_tx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
   ui_->hamlib_audio_rx_check_box->setEnabled (audio_rx);
@@ -5109,8 +5126,8 @@ void Configuration::impl::set_rig_invariants ()
     ui_->sound_output_channel_combo_box->setCurrentIndex (0);
   }
   set_cat_test_state (Theme::State::Normal);
-  ui_->CAT_poll_interval_label->setEnabled (!asynchronous_CAT);
-  ui_->CAT_poll_interval_spin_box->setEnabled (!asynchronous_CAT);
+  ui_->CAT_poll_interval_label->setEnabled (available && !asynchronous_CAT);
+  ui_->CAT_poll_interval_spin_box->setEnabled (available && !asynchronous_CAT);
 
   auto port_type = transceiver_factory_.CAT_port_type (rig);
 
@@ -5553,10 +5570,16 @@ void Configuration::impl::accept ()
 
   remember_network_password_ = transceiver_factory_.has_network_credentials (temp_rig_params.rig_name)
     && ui_->remember_network_password_check_box->isChecked ();
+  if (temp_rig_params.rig_name != rig_params_.rig_name && !rig_available (rig_params_.rig_name))
+    {
+      // Keep the disabled entry until OK so Cancel can restore the saved rig.
+      QSignalBlocker blocker {ui_->rig_combo_box};
+      ui_->rig_combo_box->removeItem (ui_->rig_combo_box->findText (rig_params_.rig_name));
+    }
   rig_params_ = temp_rig_params; // now we can go live with the rig
                                  // related configuration parameters
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
-  is_tci_ = rig_params_.rig_name.startsWith("TCI Cli");
+  is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
   // Check to see whether SoundInThread must be restarted,
   // and save user parameters.
   {
@@ -5672,8 +5695,11 @@ void Configuration::impl::accept ()
   highlight_orange_callsigns_= ui_-> highlight_orange_callsigns->text ().toUpper ();
   highlight_blue_callsigns_= ui_-> highlight_blue_callsigns->text ().toUpper ();
   update_highlighting_rules ();
-  PWR_and_SWR_ = ui_->PWR_and_SWR_check_box->isChecked ();
-  check_SWR_ = ui_->check_SWR_check_box->isChecked ();
+  if (rig_available (rig_params_.rig_name))
+    {
+      PWR_and_SWR_ = ui_->PWR_and_SWR_check_box->isChecked ();
+      check_SWR_ = ui_->check_SWR_check_box->isChecked ();
+    }
 
   read_voice_directory ();
 
