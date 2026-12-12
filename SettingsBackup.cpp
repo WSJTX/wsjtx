@@ -646,9 +646,7 @@ namespace SettingsBackup
         return r;
       }
     QFileInfo const target_info {target_file};
-    if (target_info.absoluteFilePath () == QFileInfo {settings_path}.absoluteFilePath ()
-        || (target_info.exists ()
-            && target_info.canonicalFilePath () == QFileInfo {settings_path}.canonicalFilePath ()))
+    if (target_info == QFileInfo {settings_path})
       {
         r.message = "a copy cannot be written over the settings file itself";
         return r;
@@ -669,8 +667,7 @@ namespace SettingsBackup
                              "(is the drive connected?)"}.arg (native (folder));
         return r;
       }
-    bool const in_default = QFileInfo {folder}.absoluteFilePath ()
-      == QFileInfo {backup_directory (settings_path)}.absoluteFilePath ();
+    bool const in_default = QFileInfo {folder} == QFileInfo {backup_directory (settings_path)};
     if (!write_file (target_file, bytes, in_default))
       {
         r.message = QString {"cannot write %1 (is the drive full or write-protected?)"}

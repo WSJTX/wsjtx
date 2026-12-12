@@ -134,11 +134,13 @@ SettingsBackupDialog::SettingsBackupDialog (QSettings * settings, std::function<
   connect (save_button, &QPushButton::clicked, this, &SettingsBackupDialog::save_copy);
   connect (folder_button, &QPushButton::clicked, this, &SettingsBackupDialog::open_backup_folder);
   connect (choose_button, &QPushButton::clicked, this, &SettingsBackupDialog::choose_file);
-  connect (copies_, &QListWidget::currentItemChanged, this, [this] (QListWidgetItem * item)
+  connect (copies_, &QListWidget::itemSelectionChanged, this, [this] ()
            {
-             if (item)
+             // Keyboard focus can make the first row current without selecting it.
+             auto const selected = copies_->selectedItems ();
+             if (!selected.isEmpty ())
                {
-                 chosen_ = item->data (Qt::UserRole).toString ();
+                 chosen_ = selected.first ()->data (Qt::UserRole).toString ();
                  chosen_from_list_ = true;
                  chosen_label_->setText (native (chosen_));
                  update_buttons ();
@@ -224,16 +226,21 @@ void SettingsBackupDialog::update_buttons ()
 void SettingsBackupDialog::open_backup_folder ()
 {
   auto const folder = SettingsBackup::backup_directory (settings_path_);
-  QDir {}.mkpath (folder);
-  QDesktopServices::openUrl (QUrl::fromLocalFile (folder));
+  if (!QDir {}.mkpath (folder) || !QDesktopServices::openUrl (QUrl::fromLocalFile (folder)))
+    status_->setText (tr ("Could not open %1.").arg (native (folder)));
+}
+
+QString SettingsBackupDialog::start_folder ()
+{
+  if (!last_folder_.isEmpty () && QDir {last_folder_}.exists ()) return last_folder_;
+  auto const folder = SettingsBackup::backup_directory (settings_path_);
+  if (QDir {}.mkpath (folder)) return folder;
+  status_->setText (tr ("Could not create %1. Choose another folder.").arg (native (folder)));
+  return QDir::homePath ();
 }
 
 void SettingsBackupDialog::save_copy ()
 {
-  auto const start_folder = last_folder_.isEmpty () || !QDir {last_folder_}.exists ()
-    ? SettingsBackup::backup_directory (settings_path_) : last_folder_;
-  auto const suggestion = QDir {start_folder}.absoluteFilePath (
-    SettingsBackup::suggested_copy_name (settings_path_));
   // Qt's own dialog, not the native one: the native Windows file dialog runs
   // its own message loop, and while it is open the decoder (monitoring goes
   // on) was reported as "could not be stopped" at the end of a period
@@ -241,8 +248,8 @@ void SettingsBackupDialog::save_copy ()
   chooser.setOption (QFileDialog::DontUseNativeDialog);
   chooser.setAcceptMode (QFileDialog::AcceptSave);
   chooser.setNameFilter (tr ("All files (*)"));
-  chooser.setDirectory (start_folder);
-  chooser.selectFile (QFileInfo {suggestion}.fileName ());
+  chooser.setDirectory (start_folder ());
+  chooser.selectFile (SettingsBackup::suggested_copy_name (settings_path_));
   if (QDialog::Accepted != chooser.exec ()) return;
   auto const target = chooser.selectedFiles ().value (0);
   if (target.isEmpty ()) return;
@@ -276,13 +283,11 @@ void SettingsBackupDialog::save_copy ()
 
 void SettingsBackupDialog::choose_file ()
 {
-  auto const start = last_folder_.isEmpty () || !QDir {last_folder_}.exists ()
-    ? SettingsBackup::backup_directory (settings_path_) : last_folder_;
   QFileDialog chooser {this, tr ("Settings file to restore")};    // not the native dialog, see save_copy ()
   chooser.setOption (QFileDialog::DontUseNativeDialog);
   chooser.setAcceptMode (QFileDialog::AcceptOpen);
   chooser.setFileMode (QFileDialog::ExistingFile);
-  chooser.setDirectory (start);
+  chooser.setDirectory (start_folder ());
   if (QDialog::Accepted != chooser.exec ()) return;
   auto const file = chooser.selectedFiles ().value (0);
   if (file.isEmpty ()) return;

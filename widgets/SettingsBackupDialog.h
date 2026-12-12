@@ -37,6 +37,7 @@ private:
   void write_settings ();
   void fill_copies ();
   void update_buttons ();
+  QString start_folder ();
   void save_copy ();
   void open_backup_folder ();
   void choose_file ();

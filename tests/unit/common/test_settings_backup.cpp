@@ -583,6 +583,25 @@ private Q_SLOTS:
     QVERIFY (QFileInfo::exists (mine));
   }
 
+  void manual_copies_are_pruned_through_a_backup_folder_alias ()
+  {
+    write (ini_, good_ini ());
+    QVERIFY (QDir {}.mkpath (backup_dir ()));
+#if defined (Q_OS_WIN)
+    auto const folder = dir_.filePath (QFileInfo {backup_dir ()}.fileName ().toUpper ());
+    if (!QDir {folder}.exists () || folder == backup_dir ()) QSKIP ("No case alias available");
+#else
+    auto const folder = dir_.filePath ("alias");
+    if (!QFile::link (backup_dir (), folder)) QSKIP ("Cannot create a directory symlink");
+#endif
+    for (int i {0}; i <= SettingsBackup::manual_keep; ++i)
+      {
+        auto const name = SettingsBackup::suggested_copy_name (ini_, day (2).addSecs (i));
+        QVERIFY (SettingsBackup::save_copy (ini_, QDir {folder}.absoluteFilePath (name)).ok);
+      }
+    QCOMPARE (SettingsBackup::restore_candidates (ini_).size (), SettingsBackup::manual_keep);
+  }
+
   // ---- restores
 
   void staged_restore_is_applied_at_the_next_start ()
