@@ -27,6 +27,7 @@ public:
 
   explicit Astro(QSettings * settings, Configuration const *, QWidget * parent = nullptr);
   ~Astro ();
+  void write_settings ();
   double getDgrd() const;  // added for Bob KA1GT
   
   struct Correction
@@ -114,7 +115,6 @@ private slots:
 
 private:
   void read_settings ();
-  void write_settings ();
   void check_split ();
   void ensure_visible ();
 
