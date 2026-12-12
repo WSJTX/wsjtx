@@ -292,10 +292,11 @@ namespace
     return {};
   }
 
-  SettingsBackup::Result failure (QString const& message)
+  SettingsBackup::Result failure (QString const& message,
+                                  SettingsBackup::Result::Action action = SettingsBackup::Result::Action::failed)
   {
     SettingsBackup::Result r;
-    r.action = SettingsBackup::Result::Action::failed;
+    r.action = action;
     r.message = message;
     return r;
   }
@@ -350,7 +351,7 @@ namespace
     if (!dir.mkpath ("."))
       {
         return failure (QString {"%1 cannot be used (%2); cannot create \"%3\" to keep it"}
-                        .arg (shown, why, native (dir.path ())));
+                        .arg (shown, why, native (dir.path ())), Action::restore_failed);
       }
     auto const damaged = dir.absoluteFilePath (settings.fileName () + ".damaged-" + time_stamp (now));
     QFile::remove (damaged);    // same second as an earlier one
@@ -364,7 +365,7 @@ namespace
       {
         QFile::remove (damaged);
         return failure (QString {"%1 cannot be used (%2); a copy of it could not be kept, "
-                                 "so it was left as it is"}.arg (shown, why));
+                                 "so it was left as it is"}.arg (shown, why), Action::restore_failed);
       }
     if (!write_file (settings_path, bytes, false))
       {
@@ -372,7 +373,7 @@ namespace
         // the copy just made is then the only original, so it is kept
         return failure (QString {"%1 cannot be used (%2); restoring %3 failed; the damaged "
                                  "file was kept as %4"}
-                        .arg (shown, why, native (good), native (damaged)));
+                        .arg (shown, why, native (good), native (damaged)), Action::restore_failed);
       }
     prune (damaged_copies (settings_path), SettingsBackup::damaged_keep);
     r.action = Action::restored;
@@ -397,7 +398,7 @@ namespace
         clear_pending (settings_path);
         return failure (QString {"The restore of %1 you asked for was not done: the staged "
                                  "copy cannot be used (%2); the file was left as it is"}
-                        .arg (shown, why));
+                        .arg (shown, why), Action::restore_failed);
       }
     QString replaced;
     if (QFileInfo::exists (settings_path))
@@ -416,7 +417,7 @@ namespace
             clear_pending (settings_path);
             return failure (QString {"The restore of %1 you asked for was not done: a copy of "
                                      "the current file could not be kept; the file was "
-                                     "left as it is, try again from the dialog"}.arg (shown));
+                                     "left as it is, try again from the dialog"}.arg (shown), Action::restore_failed);
           }
       }
     if (!write_file (settings_path, bytes, false))
@@ -424,7 +425,7 @@ namespace
         clear_pending (settings_path);
         return failure (QString {"The restore of %1 you asked for failed while writing; "
                                  "the file was left as it was, try again from the dialog"}
-                        .arg (shown));
+                        .arg (shown), Action::restore_failed);
       }
     // The restore is done. If the staged copy cannot be removed it would be
     // applied again at the next start and wipe out what is changed in
@@ -601,7 +602,7 @@ namespace SettingsBackup
     auto r = run_normal (settings_path, now, keep);
     r.message = r.message.isEmpty () ? pending_result.message
       : pending_result.message + "; " + r.message;
-    if (!r.needs_attention ()) r.action = Result::Action::failed;
+    if (!r.needs_attention () || r.action == Result::Action::failed) r.action = pending_result.action;
     return r;
   }
 

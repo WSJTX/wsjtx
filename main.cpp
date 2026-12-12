@@ -1080,6 +1080,7 @@ int main(int argc, char *argv[])
           runtime_prepare.finish ();
 
           apply_application_appearance ();
+          if (!automated_test) multi_settings.show_backup_notice (splash.get ());
 
           // run the application UI
           smoke_phase ("constructing MainWindow");

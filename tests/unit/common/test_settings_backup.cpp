@@ -476,7 +476,7 @@ private Q_SLOTS:
       }
     auto const r = SettingsBackup::run (ini_, day (2));
     QFile::setPermissions (ini_, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    QCOMPARE (r.action, Result::Action::failed);
+    QCOMPARE (r.action, Result::Action::restore_failed);
     QCOMPARE (read (ini_), cut);                           // unchanged, still there
     // Qt may now rewrite the damaged file: the copy made first is the original
     auto const copies = QDir {backup_dir ()}.entryList ({"*.damaged-*"}, QDir::Files);
@@ -659,7 +659,8 @@ private Q_SLOTS:
     QVERIFY (QDir {}.mkpath (backup_dir ()));
     write (SettingsBackup::pending_restore_file (ini_), "garbage with no newline");
     auto const r = SettingsBackup::run (ini_, day (1));
-    QCOMPARE (r.action, Result::Action::failed);
+    QCOMPARE (r.action, Result::Action::restore_failed);
+    QVERIFY (r.needs_attention ());
     QVERIFY (r.message.contains ("restore"));
     QCOMPARE (read (ini_), good_ini ("K1NEW"));
     QVERIFY (!SettingsBackup::restore_pending (ini_));
@@ -689,7 +690,8 @@ private Q_SLOTS:
     auto const folder = backup_dir ();
     QVERIFY (QDir {}.mkpath (folder + "/WSJT-X.ini.damaged-20261202-093015"));
     auto const r = SettingsBackup::run (ini_, day (2));
-    QVERIFY2 (Result::Action::failed == r.action, qPrintable (r.message));
+    QVERIFY2 (Result::Action::restore_failed == r.action, qPrintable (r.message));
+    QVERIFY (r.needs_attention ());
     QVERIFY (QFileInfo::exists (ini_));      // never missing
     QCOMPARE (read (ini_), cut);             // and not changed
     // a chosen restore: same
@@ -698,7 +700,7 @@ private Q_SLOTS:
     QVERIFY (SettingsBackup::stage_restore (ini_, SettingsBackup::backups (ini_).first ()).isEmpty ());
     QVERIFY (QDir {}.mkpath (folder + "/WSJT-X.ini.replaced-20261202-093015"));
     auto const chosen = SettingsBackup::run (ini_, day (2));
-    QCOMPARE (chosen.action, Result::Action::failed);
+    QCOMPARE (chosen.action, Result::Action::restore_failed);
     QVERIFY (QFileInfo::exists (ini_));
     QCOMPARE (read (ini_), good_ini ("K1NEW"));
     QVERIFY (!SettingsBackup::restore_pending (ini_));

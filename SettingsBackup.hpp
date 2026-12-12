@@ -67,7 +67,8 @@ namespace SettingsBackup
         restored,           // damaged, replaced from a backup
         restored_chosen,    // replaced by a restore the user asked for
         damaged_no_backup,  // damaged, but no usable backup, file untouched
-        failed              // could not back up or restore, file untouched
+        restore_failed,     // could not restore the settings file
+        failed              // could not read or back up the settings file
       };
 
     Action action {Action::nothing};
@@ -82,6 +83,7 @@ namespace SettingsBackup
       return Action::restored == action
         || Action::restored_chosen == action
         || Action::damaged_no_backup == action
+        || Action::restore_failed == action
         || Action::failed == action;
     }
   };
