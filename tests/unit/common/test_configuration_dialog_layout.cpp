@@ -420,6 +420,16 @@ void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry ()
   auto * audio_scroll_area = SettingsDialogLayout::pageScrollArea (ui.audio_tab);
   QVERIFY (audio_scroll_area);
   QVERIFY (isFullyInside (ui.hamlib_audio_rx_group_box, audio_scroll_area->widget ()));
+  // The offscreen fallback font can make a single checkbox wider than the viewport.
+  auto const checkbox_width = qMax (ui.hamlib_audio_rx_check_box->sizeHint ().width (),
+                                    ui.hamlib_audio_tx_check_box->sizeHint ().width ());
+  auto const compact_size = dialog.size ();
+  auto const extra_width = checkbox_width + 2 - audio_scroll_area->viewport ()->width ();
+  if (extra_width > 0)
+    {
+      dialog.resize (dialog.width () + extra_width, dialog.height ());
+      settleLayouts ();
+    }
   for (auto * control : QList<QWidget *> {ui.hamlib_audio_rx_check_box, ui.hamlib_audio_tx_check_box,
                             ui.hamlib_audio_rx_attenuation_spin_box})
     {
@@ -438,6 +448,7 @@ void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry ()
             .arg (control->width ()).arg (control->height ())));
     }
 
+  dialog.resize (compact_size);
   ui.configuration_tabs->setCurrentWidget (ui.advanced_tab);
   settleLayouts ();
   for (auto * label : {ui.best_sp_explanation_label, ui.best_sp_matching_explanation_label})
@@ -687,6 +698,8 @@ void TestConfigurationDialogLayout::keyboardFocusRevealsOffscreenControls ()
 
   ui.configuration_tabs->setCurrentWidget (ui.filters_tab);
   dialog.resize ({420, 480});
+  // Leave the first column offscreen at maximum scroll even with narrow fonts.
+  ui.Territory4->setMinimumWidth (dialog.width ());
   settleLayouts ();
   auto * filters_scroll_area = SettingsDialogLayout::pageScrollArea (ui.filters_tab);
   auto * horizontal_scroll_bar = filters_scroll_area->horizontalScrollBar ();
