@@ -186,6 +186,24 @@ private slots:
     QVERIFY (verifier.return_value.isEmpty ());
   }
 
+  void terminalRedirectReportsFailure ()
+  {
+    MockNetworkAccessManager nam;
+    QDateTime const ts {QDate {2026, 12, 9}, QTime {22, 0, 0}, QTimeZone::utc ()};
+    FoxVerifier verifier {"test-agent", &nam, "https://example.com", "K8R", ts, "123456", 750};
+    QSignalSpy completed {&verifier, &FoxVerifier::verifyComplete};
+    QSignalSpy errored {&verifier, &FoxVerifier::verifyError};
+
+    nam.last_reply->finishWith (302, QNetworkReply::NoError, {}, "K8R 123456 VERIFIED");
+
+    QVERIFY (verifier.finished ());
+    QCOMPARE (errored.size (), 1);
+    QCOMPARE (errored.first ().at (0).toInt (), 302);
+    QVERIFY (errored.first ().at (5).toString ().contains ("302"));
+    QCOMPARE (completed.size (), 0);
+    QVERIFY (verifier.return_value.isEmpty ());
+  }
+
   void http200SuccessEmitsVerifyComplete ()
   {
     MockNetworkAccessManager nam;

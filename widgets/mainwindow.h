@@ -1100,6 +1100,9 @@ private:
   bool m_event_filter_ready {false};
   QProcessEnvironment const& m_env;
   NetworkAccessManager m_network_manager;
+#ifdef FOX_OTP
+  QNetworkAccessManager * m_foxNetwork {nullptr};
+#endif
   bool m_valid;
   QSplashScreen * m_splash;
   QString m_revision;

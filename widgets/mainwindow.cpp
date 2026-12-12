@@ -430,7 +430,6 @@ extern "C" {
 
   void jpl_setup_(char* fname, FCL len);
 }
-QList<FoxVerifier *> m_verifications;
 int volatile itone[MAX_NUM_SYMBOLS];   //Audio tones for all Tx symbols
 int volatile itone0[MAX_NUM_SYMBOLS];  //Dummy array, data not actually used
 int volatile icw[NUM_CW_SYMBOLS];      //Dits for CW ID
@@ -8071,15 +8070,6 @@ void MainWindow::readFromStdout()                             //readFromStdout
           }
         } else {
 
-#ifdef FOX_OTP
-          // remove verifications that are done
-          QMutableListIterator < FoxVerifier * > it(m_verifications);
-          while (it.hasNext()) {
-            if (it.next()->finished()) {
-              it.remove();
-            }
-          }
-#endif
           DecodedText decodedtext1=decodedtext0;
           if (updateArrlActivity) {
             ARRL_Digi_Update(decodedtext1);
@@ -17275,15 +17265,24 @@ void MainWindow::processSFoxVerification(const DecodedText& decodedtext0, bool& 
                                            QTime::fromString(decodedtext0.left(6), "hhmmss"));
               }
               if (otp != QLatin1String("000000")) {
+                // Automatic checks must never open the interactive certificate prompt.
+                if (!m_foxNetwork) m_foxNetwork = new QNetworkAccessManager {this};
                 FoxVerifier *fv = new FoxVerifier(http_user_agent (),
-                                                  &m_network_manager,
+                                                  m_foxNetwork,
                                                   m_config.OTPUrl(),
                                                   callsign,
                                                   verifyDateTime,
                                                   otp,
                                                   hz);
+                fv->setParent(m_foxNetwork);
                 connect(fv, &FoxVerifier::verifyComplete, this, &MainWindow::handleVerifyMsg);
-                m_verifications << fv;
+                connect(fv, &FoxVerifier::verifyError, this,
+                        [this] (int, QDateTime, QString const& call, QString const&, unsigned, QString const& reason) {
+                  if (isHoundOperation ())
+                    showStatusMessage (tr ("Could not verify %1: %2").arg (call, reason));
+                });
+                connect(fv, &FoxVerifier::verifyComplete, fv, &QObject::deleteLater);
+                connect(fv, &FoxVerifier::verifyError, fv, &QObject::deleteLater);
               }
             }
           }

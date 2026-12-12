@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QNetworkReply>
+#include <QPointer>
 
 #include "moc_NetworkAccessManager.cpp"
 
@@ -34,14 +35,16 @@ void NetworkAccessManager::filter_SSL_errors (QNetworkReply * reply, QList<QSslE
         {
           certs += cert.toText () + '\n';
         }
+      QPointer<QNetworkReply> const pending {reply};
       if (MessageBox::Ignore == MessageBox::query_message (parent_widget_
                                                            , tr ("Network SSL/TLS Errors")
                                                            , message, certs
-                                                           , MessageBox::Abort | MessageBox::Ignore))
+                                                           , MessageBox::Abort | MessageBox::Ignore)
+          && pending && pending->isRunning ())
         {
           // accumulate new SSL error exceptions that have been allowed
           allowed_ssl_errors_.append (new_errors);
-          reply->ignoreSslErrors (allowed_ssl_errors_);
+          pending->ignoreSslErrors (allowed_ssl_errors_);
         }
     }
   else

@@ -3,6 +3,7 @@
 
 #include <QRegularExpression>
 #include <QStringList>
+#include <QTimer>
 
 namespace
 {
@@ -73,6 +74,9 @@ FoxVerifier::FoxVerifier(QString user_agent, QNetworkAccessManager *manager,QStr
   } else {
     finished_ = true;
     LOG_INFO(QString("FoxVerifier: url invalid ! %1").arg(url).toStdString());
+    QTimer::singleShot(0, this, [this] {
+      emit verifyError(0, ts_, callsign_, code_, hz_, tr("Invalid verifier URL"));
+    });
   }
 }
 
@@ -109,26 +113,30 @@ void FoxVerifier::httpFinished()
   int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
   QString reason = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
   constexpr int max_response_bytes = 1024;
-  bool const failed = reply->error() != QNetworkReply::NoError;
-  auto const body = failed ? QByteArray{} : reply->read(max_response_bytes + 1);
-  if (failed || body.size() > max_response_bytes) {
-    auto const error_string = failed ? reply->errorString()
-      : tr("Verifier response exceeds %1 bytes").arg(max_response_bytes);
+  QString error_string;
+  QByteArray body;
+  if (reply->error() != QNetworkReply::NoError) {
+    error_string = reply->errorString();
+    if (error_string.isEmpty()) error_string = tr("Network request failed");
+  } else if (status < 200 || status >= 300) {
+    error_string = tr("Verifier returned HTTP %1").arg(status);
+  } else {
+    body = reply->read(max_response_bytes + 1);
+    if (body.size() > max_response_bytes)
+      error_string = tr("Verifier response exceeds %1 bytes").arg(max_response_bytes);
+  }
+  finished_ = true;
+  reply->deleteLater();
+  if (!error_string.isEmpty()) {
     LOG_INFO(QString("FoxVerifier: httpFinished error:[%1 - %2] msg:[%3]").arg(status).arg(reason).arg(error_string).toStdString());
     errored_ = true;
     error_reason_ = error_string;
-    finished_ = true;
-    reply->deleteLater();
     emit verifyError(status, ts_, callsign_, code_, hz_, error_string);
     return;
   }
   return_value = QString::fromUtf8(body);
   LOG_INFO(QString("FoxVerifier: httpFinished status:[%1 - %2] body:[%3] ").arg(status).arg(reason).arg(return_value).toStdString());
-  finished_ = true;
-  reply->deleteLater();
-  if (status >= 200 && status <= 299) {
-    emit verifyComplete(status, ts_, callsign_, code_, hz_, return_value);
-  }
+  emit verifyComplete(status, ts_, callsign_, code_, hz_, return_value);
 }
 
 #ifndef QT_NO_SSL
