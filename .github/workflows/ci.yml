@@ -3,8 +3,13 @@ name: CI
 on:
   push:
     branches: [develop, "release/**"]
+    # Markdown is prose only: nothing in the build reads it. The User Guide is
+    # AsciiDoc under doc/, which the macOS and Windows legs do build, so it is
+    # deliberately not ignored here.
+    paths-ignore: ['**/*.md']
   pull_request:
     branches: [develop, "release/**"]
+    paths-ignore: ['**/*.md']
     # `labeled` is added to the defaults (opened/synchronize/reopened) so
     # that applying `full-ci`, `hamlib-streaming`, `sanitizers`, or
     # `thread-sanitizer` to an
