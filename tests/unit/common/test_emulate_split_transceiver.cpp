@@ -146,6 +146,65 @@ private:
     QCOMPARE (observations.last ().path, Path::Rx);
   }
 
+  Q_SLOT void untaggedKeyDownRequiresDialEvidence_data ()
+  {
+    QTest::addColumn<quint64> ("target");
+    QTest::addColumn<quint64> ("observed");
+    QTest::addColumn<bool> ("setterEcho");
+    QTest::newRow ("rounded-rekey") << 14074500ULL << 14074500ULL << true;
+    QTest::newRow ("replacement") << 14075504ULL << 14075500ULL << false;
+  }
+
+  Q_SLOT void untaggedKeyDownRequiresDialEvidence ()
+  {
+    using namespace RigFrequency;
+    QFETCH (quint64, target);
+    QFETCH (quint64, observed);
+    QFETCH (bool, setterEcho);
+    auto * fake = new FakeTransceiver;
+    EmulateSplitTransceiver transceiver {nullptr, std::unique_ptr<Transceiver> {fake}};
+    QVector<Evidence> observations;
+    connect (&transceiver, &Transceiver::frequency_observation, this,
+             [&] (Evidence const& report) { observations.append (report); });
+    fake->send_resolution (-1);
+    Transceiver::TransceiverState state;
+    state.online (true);
+    state.frequency (14074000);
+    state.split (true);
+    Request const tx {1, 1, Path::Tx, 14074505};
+    state.tx_frequency (tx.target);
+    state.frequency_request (tx);
+    state.ptt (true);
+    transceiver.set (state, 1);
+    fake->send_result ({tx, Outcome::Established, Basis::Readback, 14074500});
+    fake->send_observation ({1, 1, Path::Rx, 14074500, Basis::Readback, {}});
+    QCOMPARE (observations.last ().path, Path::Tx);
+
+    state.frequency_request (Path::Tx, {});
+    state.tx_frequency_command (false);
+    state.ptt (false);
+    transceiver.set (state, 2);
+    fake->send_observation ({1, 2, Path::Rx, state.frequency (), Basis::Readback, {}});
+    QCOMPARE (observations.last ().path, Path::Rx);
+
+    state.tx_frequency_command (true);
+    state.tx_frequency (target);
+    state.ptt (true);
+    transceiver.set (state, 3);
+    QCOMPARE (fake->last_state.frequency (), target);
+    QVERIFY (!fake->last_state.frequency_request (Path::Rx));
+    fake->send_observation ({1, 3, Path::Rx, target, Basis::Retained, {}});
+    QCOMPARE (observations.last ().path, Path::Rx);
+    fake->send_observation ({1, 4, Path::Rx, state.frequency (), Basis::Readback, {}});
+    QCOMPARE (observations.last ().path, Path::Rx);
+    auto const basis = setterEcho ? Basis::BackendOperation : Basis::Readback;
+    fake->send_observation ({1, 5, Path::Rx, observed, basis, {}});
+    QCOMPARE (observations.size (), 5);
+    QCOMPARE (observations.last ().path, Path::Tx);
+    QCOMPARE (observations.last ().value, observed);
+    QVERIFY (!observations.last ().operation);
+  }
+
   Q_SLOT void manualQsyAcrossTransmitCycle_data ()
   {
     QTest::addColumn<bool> ("delayed");

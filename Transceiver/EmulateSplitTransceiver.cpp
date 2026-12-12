@@ -120,14 +120,13 @@ void EmulateSplitTransceiver::handle_frequency_observation (RigFrequency::Eviden
   auto logical = report;
   if (!logical.operation && logical.path == RigFrequency::Path::Rx)
     {
-      auto const matches_rx = RigFrequency::within_resolution (
-        report.value, rx_frequency_, frequency_resolution_);
-      // A manual QSY can discard the logical RX request. Its legacy restore
-      // then has no result, so wait for RX evidence before changing paths.
       bool const on_tx_dial = ptt_requested_ && split_;
-      if (!on_tx_dial && !physical_request_ && rx_frequency_ && matches_rx
-          && report.basis != RigFrequency::Basis::Retained)
-        physical_path_ = RigFrequency::Path::Rx;
+      auto const target = on_tx_dial ? tx_frequency_ : rx_frequency_;
+      // Untagged key-downs and restores have no result. The dial can reach
+      // the requested frequency before the PTT update arrives.
+      if (!physical_request_ && target && report.basis != RigFrequency::Basis::Retained
+          && RigFrequency::within_resolution (report.value, target, frequency_resolution_))
+        physical_path_ = on_tx_dial ? RigFrequency::Path::Tx : RigFrequency::Path::Rx;
       logical.path = physical_path_;
       if (on_tx_dial && logical.path == RigFrequency::Path::Tx
           && logical.basis == RigFrequency::Basis::Readback)
