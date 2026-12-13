@@ -26,6 +26,7 @@ void MainWindow::invalidateSoundOutDevice(TxEvidence::TxOutputError const& error
 
 void MainWindow::showSoundOutError(TxEvidence::TxOutputError const& error)
 {
+  if (m_closing) return;
   TxEvidence::TxPlaybackContext active;
   if (m_txEvidenceSession == m_txEvidenceSourceSession)
     active = {m_txEvidenceSession, m_txEvidenceGeneration};
@@ -46,6 +47,7 @@ void MainWindow::showSoundOutError(TxEvidence::TxOutputError const& error)
 
 void MainWindow::showSoundOutMessage (QString const& message)
 {
+  if (m_closing) return;
   if (m_splash && m_splash->isVisible ()) m_splash->hide ();
   MessageBox::critical_message (this, tr ("Error in Sound Output"), message);
 }

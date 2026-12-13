@@ -151,7 +151,7 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
       return;
     }
 
-  if (m_state != Idle) stop (scheduled);
+  if (m_state.load (std::memory_order_relaxed) != Idle) stop (scheduled);
   auto const attempt = ++m_startAttempt;
   if (missedSchedule)
     {
@@ -230,8 +230,8 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
   if(request.mode=="Echo" or request.mode=="JTTY") m_ic=0;
 
   initialize (QIODevice::ReadOnly, request.channel);
-  Q_EMIT stateChanged ((m_state = ((scheduled || request.synchronize) && m_silentFrames) ?
-                        Synchronizing : Active));
+  setState (((scheduled || request.synchronize) && m_silentFrames) ?
+            Synchronizing : Active);
   if (attempt != m_startAttempt) return;
 //  qDebug() << "delay_ms:" << delay_ms << "mstr:" << mstr << "m_silentFrames:"
 //           << m_silentFrames << "m_ic:" << m_ic << "m_state:" << m_state << synchronize;
@@ -251,7 +251,7 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
           m_playbackComplete = connect (m_stream, &AudioOutputSink::audioOutputIdle,
             this, [this, attempt] {
               if (attempt != m_startAttempt) return;
-              if (m_state != Idle) Q_EMIT stateChanged ((m_state = Idle));
+              if (m_state.load (std::memory_order_relaxed) != Idle) setState (Idle);
               if (attempt == m_startAttempt) AudioDevice::close ();
             });
           m_playbackReady = connect (m_stream, &AudioOutputSink::audioOutputActive,
@@ -278,8 +278,8 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
                   m_ic = static_cast<unsigned> (qMin<quint64> (
                     std::numeric_limits<unsigned>::max (),
                     quint64 (qMax<qint64> (0, offset)) * m_frameRate / 1000));
-                  if (!m_silentFrames && m_state == Synchronizing)
-                    Q_EMIT stateChanged ((m_state = Active));
+                  if (!m_silentFrames && m_state.load (std::memory_order_relaxed) == Synchronizing)
+                    setState (Active);
                 }
               else if (!m_tuning && m_mode != "JTTY" && m_mode != "Echo")
                 {
@@ -291,8 +291,8 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
                   m_ic = static_cast<unsigned> (qMin<quint64> (
                     std::numeric_limits<unsigned>::max (),
                     quint64 (m_ic) + elapsedFrames - silentFrames));
-                  if (!m_silentFrames && m_state == Synchronizing)
-                    Q_EMIT stateChanged ((m_state = Active));
+                  if (!m_silentFrames && m_state.load (std::memory_order_relaxed) == Synchronizing)
+                    setState (Active);
                 }
               if (attempt != m_startAttempt) return;
               Q_EMIT txSourceCommitted (txStartSnapshot (request.session_id, request.generation,
@@ -337,7 +337,7 @@ void Modulator::stop (bool quick)
 void Modulator::close ()
 {
   if (m_stream && m_stream->completionIsAsynchronous () && !m_quickClose
-      && m_state != Idle)
+      && m_state.load (std::memory_order_relaxed) != Idle)
     {
       m_stream->stop ();
       return;
@@ -357,9 +357,9 @@ void Modulator::close ()
         }
     }
   if (attempt != m_startAttempt) return;
-  if (m_state != Idle)
+  if (m_state.load (std::memory_order_relaxed) != Idle)
     {
-      Q_EMIT stateChanged ((m_state = Idle));
+      setState (Idle);
     }
   if (attempt == m_startAttempt) AudioDevice::close ();
 //  qDebug() << "zz" << m_icmin << m_icmax << m_icmax/48000.0;
@@ -378,11 +378,17 @@ void Modulator::rejectScheduledStart (TxEvidence::TxRequest const& request)
   if (alive && attempt == m_startAttempt) stop (true);
 }
 
+void Modulator::setState (ModulatorState state)
+{
+  m_state.store (state, std::memory_order_release);
+  Q_EMIT stateChanged (state);
+}
+
 void Modulator::sourceFinished ()
 {
   m_sourceExhausted = true;
   if (!m_stream || !m_stream->completionIsAsynchronous ())
-    Q_EMIT stateChanged ((m_state = Idle));
+    setState (Idle);
 }
 
 qint64 Modulator::readData (char * data, qint64 maxSize)
@@ -411,7 +417,7 @@ qint64 Modulator::readDataAt (char * data, qint64 maxSize, qint64 utcMs)
 //  if(m_ic==0) qDebug() << "aa" << 0.001*(QDateTime::currentMSecsSinceEpoch() % qint64(1000*m_TRperiod))
 //                       << m_state << m_TRperiod << m_silentFrames << m_ic << foxcom_.wave[m_ic];
 
-  switch (m_state)
+  switch (m_state.load (std::memory_order_relaxed))
     {
     case Synchronizing:
       {
@@ -423,7 +429,7 @@ qint64 Modulator::readDataAt (char * data, qint64 maxSize, qint64 utcMs)
             } while (--m_silentFrames && samples != end);
           if (!m_silentFrames)
             {
-              Q_EMIT stateChanged ((m_state = Active));
+              setState (Active);
             }
         }
 
@@ -625,7 +631,7 @@ qint64 Modulator::readDataAt (char * data, qint64 maxSize, qint64 utcMs)
       break;
     }
 
-  Q_ASSERT (Idle == m_state);
+  Q_ASSERT (Idle == m_state.load (std::memory_order_relaxed));
   return 0;
 }
 

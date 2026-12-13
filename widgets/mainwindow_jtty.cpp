@@ -605,7 +605,7 @@ void MainWindow::feedJttyTransmitQueue()
   if (m_feedingJttyTransmitQueue || m_closing || m_mode != "JTTY"
       || jttyDrainInProgress() || m_jttyTxLifecycle.hasPending ()
       || m_delayedJttyStopContext.backend != JttyTxLifecycle::Backend::None
-      || ptt0Timer.isActive ()) return;
+      || ptt0Timer.isActive () || networkTxStopping ()) return;
   auto const next = m_jttyTransmitQueue.nextSegment();
   if (!next) return;
 
@@ -1069,6 +1069,7 @@ void MainWindow::interruptJttyTx()
 
 void MainWindow::onJttyBackendDrained(TxAudioQueueDrainState drain)
 {
+  if (m_closing) return;
   feedJttyTransmitQueue ();
   if (m_jttyTxLifecycle.hasPending ()
       || m_jttyTransmitQueue.hasUncommitted ()) return;
@@ -1524,7 +1525,7 @@ void MainWindow::switchToJttyAfterMmttyStartup()
 {
   if (m_modeLocked || m_closing) return;
   bool const idle = !m_transmitting && !m_tune && g_iptt != 1
-    && !ptt0Timer.isActive () && !m_jttyTxLifecycle.active ();
+    && !ptt0Timer.isActive () && !networkTxStopping () && !m_jttyTxLifecycle.active ();
 #ifdef WIN32
   if (m_mmttyHandoff.active ()) return;
 #endif
@@ -1709,6 +1710,7 @@ void MainWindow::startPendingMmttyJttyTx()
     m_mmttyJttyOutput.started();
     return;
   }
+  if (networkTxStopping ()) return;
 
   m_mmttyJttyOutput.started();
   startTx2();
@@ -1718,7 +1720,7 @@ bool MainWindow::mmttyNeedsHandoff() const
 {
   if (m_mmttyHandoff.active ()) return true;
   bool const busy = m_transmitting || m_tune || g_iptt == 1
-    || ptt0Timer.isActive ();
+    || ptt0Timer.isActive () || networkTxStopping ();
   return Jtty::MmttyHandoff::SubmitAction::StopThenSubmit
     == Jtty::MmttyHandoff::planSubmission (
       true, m_jttyTxLifecycle.active (), busy);
@@ -1735,9 +1737,9 @@ void MainWindow::beginMmttyHandoff()
   m_preserveMmttyOutputDuringStop = true;
   noteTxStopReason (TxEvidence::TxStopReason::ModeChange);
   if (m_tune) stop_tuning ();
-  if (m_transmitting || g_iptt == 1 || m_jttyTxLifecycle.active ()) {
+  if (m_transmitting || g_iptt == 1 || m_jttyTxLifecycle.active () || m_networkTxDrainPending) {
     stopTx ();
-  } else if (!ptt0Timer.isActive ()) {
+  } else if (!ptt0Timer.isActive () && !networkTxStopping ()) {
     QTimer::singleShot (0, this, &MainWindow::resumeMmttyHandoff);
   }
 }

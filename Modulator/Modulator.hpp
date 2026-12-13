@@ -1,6 +1,7 @@
 #ifndef MODULATOR_HPP__
 #define MODULATOR_HPP__
 
+#include <atomic>
 #include <QAudio>
 #include <QPointer>
 #include <QVector>
@@ -31,12 +32,12 @@ public:
   void close () override;
   qint64 bytesAvailable () const override
   {
-    return AudioDevice::bytesAvailable () + (Idle == m_state ? 0 : (1 << 16));
+    return AudioDevice::bytesAvailable () + (Idle == m_state.load (std::memory_order_acquire) ? 0 : (1 << 16));
   }
 
   bool isTuning () const {return m_tuning;}
   double frequency () const {return m_frequency;}
-  bool isActive () const {return m_state != Idle;}
+  bool isActive () const {return m_state.load (std::memory_order_acquire) != Idle;}
   void setSpread(double s) {m_fSpread=s;}
   void setTRPeriod(double p) {m_period=p;}
   void set_nsym(int n) {m_symbolsLength=n;}
@@ -62,6 +63,7 @@ protected:
   }
 
 private:
+  void setState (ModulatorState state);
   void sourceFinished ();
   void rejectScheduledStart (TxEvidence::TxRequest const&);
   friend class TestModulator;
@@ -101,7 +103,7 @@ private:
 
 
   unsigned m_frameRate;
-  ModulatorState m_state;
+  std::atomic<ModulatorState> m_state;
   QString m_mode;
 
   bool m_tuning;

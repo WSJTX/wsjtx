@@ -1318,6 +1318,56 @@ private slots:
     QCOMPARE (recording->drains.load (), 0);
   }
 
+  void modulatorQuickStopWithHeldCloseAllowsReplacement ()
+  {
+    auto recording = std::make_shared<Recording> ();
+    recording->hold_close = true;
+    SoundOutputRouter router;
+    router.hamlib ()->setSession (session (recording));
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    Modulator modulator {48000, 15};
+    TxEvidence::TxRequest first;
+    first.session_id = TxEvidence::TxSessionId {1};
+    first.generation = TxEvidence::TxGeneration {1};
+    first.mode = QStringLiteral ("FT8");
+    first.symbols_length = 79;
+    first.frames_per_symbol = 1920;
+    first.frequency_hz = 1500;
+    first.tr_period_s = 15;
+    first.synchronize = false;
+    TxEvidence::TxRequest replacement = first;
+    replacement.session_id = TxEvidence::TxSessionId {2};
+    replacement.generation = TxEvidence::TxGeneration {2};
+    replacement.tuning = true;
+    QSignalSpy active {&router, &AudioOutputSink::audioOutputActive};
+    QSignalSpy idle {&router, &AudioOutputSink::audioOutputIdle};
+    QSignalSpy errors {&router, &AudioOutputSink::error};
+    modulator.start (first, &router);
+    QTRY_COMPARE_WITH_TIMEOUT (active.size (), 1, 1000);
+    QVERIFY (modulator.isActive ());
+    // Abnormal Hamlib stop uses quick close plus sink reset while backend close is still pending.
+    modulator.stop (true);
+    router.reset ();
+    QVERIFY (!modulator.isActive ());
+    QTRY_COMPARE_WITH_TIMEOUT (recording->closes.load (), 1, 1000);
+    QVERIFY (!recording->close_returned);
+    modulator.start (replacement, &router);
+    QVERIFY (modulator.isActive ());
+    {
+      std::lock_guard<std::mutex> lock {recording->mutex};
+      recording->hold_close = false;
+      recording->close_condition.notify_all ();
+    }
+    QTRY_COMPARE_WITH_TIMEOUT (active.size (), 2, 1000);
+    QVERIFY (modulator.isActive ());
+    QVERIFY (modulator.isOpen ());
+    QCOMPARE (idle.size (), 0);
+    QCOMPARE (errors.size (), 0);
+    modulator.stop (true);
+    QTRY_COMPARE_WITH_TIMEOUT (idle.size (), 1, 1000);
+    QCOMPARE (recording->drains.load (), 0);
+  }
+
   void modulatorDefersIdleUntilNetworkTailCompletes ()
   {
     auto recording = std::make_shared<Recording> ();

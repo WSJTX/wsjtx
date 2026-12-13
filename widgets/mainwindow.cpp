@@ -5066,6 +5066,38 @@ void MainWindow::closeEvent(QCloseEvent * e)
   cancelPendingFt8Decode ("application closing");
   m_closing = true;
   m_valid = false;              // suppresses subprocess errors
+  ++m_networkTxDrainEpoch;
+  m_networkTxDrainPending = false;
+  m_tx_when_ready = false;
+  ptt1Timer.stop ();
+  ptt0Timer.stop ();
+  tuneButtonTimer.stop ();
+  bool const jttyActive = m_jttyTxLifecycle.active ();
+  if (jttyActive)
+    {
+      m_jttyTxWatchdog.stop ();
+      m_jttyEnqueueWatchdog.stop ();
+      m_jttyAutoAdvanceIdleTimer.stop ();
+      m_jttyTxLifecycle.reset ();
+      m_pendingJttyMessages.clear ();
+      if (!m_tci_audio) Q_EMIT endJttyStream ();
+    }
+  if (m_hamlibTxActive || m_transmitting || g_iptt == 1 || m_tune || jttyActive)
+    {
+      m_hamlibTxActive = false;
+      m_btxok = false;
+      m_transmitting = false;
+      g_iptt = 0;
+      m_tune = false;
+      stopTxEvidence (0);
+      if (m_tci_audio) Q_EMIT m_config.transceiver_modulator_stop ();
+      else Q_EMIT endTransmitMessage (true);
+      QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::reset, Qt::QueuedConnection);
+    }
+  else if (m_txEvidenceSession.isValid ())
+    {
+      stopTxEvidence (0);
+    }
   {
     PerformanceTrace::Phase rig_shutdown {"rig.shutdown_request"};
     m_config.transceiver_offline ();
@@ -6457,6 +6489,9 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
   connect (&scope, &QObject::destroyed, this, [this, guiTimerActive, savedBeacon] {
     m_beaconTxController = savedBeacon;
     m_tx_when_ready = false;
+    m_hamlibTxActive = false;
+    m_networkTxDrainPending = false;
+    ++m_networkTxDrainEpoch;
     m_transmitting = false;
     m_tune = false;
     m_auto = false;
@@ -6478,6 +6513,13 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
   connect (&ptt0Timer, &QTimer::timeout, &scope,
            [&pttReleaseCallbacks] {++pttReleaseCallbacks;});
 
+  auto waitForPttRelease = [this] {
+    if (!ptt0Timer.isActive ()) return;
+    QEventLoop wait;
+    connect (&ptt0Timer, &QTimer::timeout, &wait, &QEventLoop::quit);
+    QTimer::singleShot (2000, &wait, &QEventLoop::quit);
+    wait.exec ();
+  };
   auto deliver = [this] (TxEvidence::TxOutputError const& fault,
                          bool expectDialog, bool expectStopped) -> QString {
     QEventLoop loop;
@@ -6555,13 +6597,7 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
         return tr ("A terminal output fault did not request exactly one source stop.");
       error = deliver (fault, false, true);
       if (!error.isEmpty ()) return error;
-      if (ptt0Timer.isActive ())
-        {
-          QEventLoop wait;
-          connect (&ptt0Timer, &QTimer::timeout, &wait, &QEventLoop::quit);
-          QTimer::singleShot (2000, &wait, &QEventLoop::quit);
-          wait.exec ();
-        }
+      waitForPttRelease ();
       if (stopRequests != stopsBefore + 1 || pttReleaseCallbacks != releasesBefore + 1
           || ptt0Timer.isActive ())
         return tr ("A duplicate output fault repeated or prevented PTT release.");
@@ -6591,6 +6627,46 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
            QStringLiteral ("Synthetic startup output fault preflight")};
   error = deliver (fault, true, true);
   if (!error.isEmpty ()) return error;
+
+  // A normal network stop has ended modulation but still owns PTT until the sink drains.
+  waitForPttRelease ();
+  if (ptt0Timer.isActive ()) return tr ("Timed out releasing synthetic PTT.");
+  bool sawQuickStop = false;
+  auto quickStopConn = connect (this, &MainWindow::endTransmitMessage, &scope,
+                                [&sawQuickStop] (bool quick) { if (quick) sawQuickStop = true; });
+  beginTxEvidenceSession ();
+  beginTxEvidenceGeneration ();
+  monitor (false);
+  m_hamlibTxActive = true;
+  m_networkTxDrainPending = true;
+  auto const epoch = ++m_networkTxDrainEpoch;
+  ui->tuneButton->setChecked (true);
+  on_tuneButton_clicked (true);
+  if (m_tune || ui->tuneButton->isChecked () || m_monitoring)
+    return tr ("Tune interrupted a pending network audio drain.");
+  if (startTx2 ())
+    return tr ("startTx2 dispatched playback during a pending network audio drain.");
+  completeNetworkTxDrain (epoch - 1);
+  if (expireNetworkTxDrain (epoch - 1) || !m_networkTxDrainPending || m_monitoring)
+    return tr ("A stale completion ended the current network audio drain.");
+  // Shutdown must fence pending drain completions and expiry without resuming Monitor.
+  m_closing = true;
+  completeNetworkTxDrain (epoch);
+  auto const expiredWhileClosing = expireNetworkTxDrain (epoch);
+  m_closing = false;
+  if (expiredWhileClosing || !m_networkTxDrainPending || m_monitoring)
+    return tr ("Drain callbacks ran while the window was closing.");
+  // A direct stopTx must cancel any pending delayed start and use quick close on abnormal Hamlib stop.
+  m_tx_when_ready = true;
+  ptt1Timer.start (10000);
+  auto const releasesBefore = pttReleaseCallbacks;
+  if (!expireNetworkTxDrain (epoch) || !m_monitoring || m_networkTxDrainPending
+      || !ptt0Timer.isActive () || !networkTxStopping () || m_txEvidenceSession.isValid ()
+      || m_tx_when_ready || ptt1Timer.isActive () || !sawQuickStop)
+    return tr ("Network audio expiry did not cancel delayed start, quick-stop, restore RX and schedule PTT release.");
+  disconnect (quickStopConn);
+  completeNetworkTxDrain (epoch);
+  if (expireNetworkTxDrain (epoch)) return tr ("Network audio expiry ran twice.");
 
   // A delayed source commit may outlive its session while a beacon plan awaits
   // source acceptance; it must remain diagnostic evidence only.
@@ -6630,14 +6706,21 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
   deadline.start (2000);
   drained.exec ();
   if (!deadline.isActive ()) return tr ("Timed out draining synthetic output stop requests.");
-  if (ptt0Timer.isActive ())
-    {
-      QEventLoop wait;
-      connect (&ptt0Timer, &QTimer::timeout, &wait, &QEventLoop::quit);
-      QTimer::singleShot (2000, &wait, &QEventLoop::quit);
-      wait.exec ();
-      if (ptt0Timer.isActive ()) return tr ("Timed out releasing synthetic PTT.");
-    }
+  waitForPttRelease ();
+  if (pttReleaseCallbacks != releasesBefore + 1 || networkTxStopping () || m_hamlibTxActive)
+    return tr ("Network audio expiry did not finish PTT release exactly once.");
+
+  // Rapid Tune re-enable while Tune is still stopping must be rejected independently
+  // of networkTxStopping().
+  if (networkTxStopping () || m_tune || ptt0Timer.isActive ())
+    return tr ("Expected idle TX state before checking tuneButtonTimer guard.");
+  tuneButtonTimer.start (250);
+  ui->tuneButton->setChecked (true);
+  on_tuneButton_clicked (true);
+  auto const rejectedDuringTuneStop = !m_tune && !ui->tuneButton->isChecked ();
+  tuneButtonTimer.stop ();
+  if (!rejectedDuringTuneStop)
+    return tr ("Tune re-enabled while tuneButtonTimer was still active.");
   return {};
 }
 
@@ -8565,7 +8648,8 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     if(should_stop_for_missing_tx_payload (m_mode, msgLength, m_tune)) on_stopTxButton_clicked();
 
     bool const startWindowOpen = !scheduledNetworkTx || networkStart.preparation_window_open;
-    bool const startTransmit = g_iptt == 0 && m_config.radio_mode_ready () && startWindowOpen
+    bool const startTransmit = g_iptt == 0 && !networkTxStopping ()
+      && m_config.radio_mode_ready () && startWindowOpen
       && can_start_transmit (m_mode, m_bTxTime, scheduledNetworkTx ? 0. : fTR, msgLength, m_tune);
     if (startTransmit && m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall
         && m_waitCallTransmissionsRemaining == 0) {
@@ -9374,6 +9458,7 @@ void MainWindow::useNextCall()
 
 bool MainWindow::startTx2()
 {
+  if (m_closing || networkTxStopping ()) return false;
   if (!m_config.radio_mode_ready ()) return false;
   if (jttyDrainInProgress()) return false;
   bool const jtty = m_jttyTxLifecycle.active () && !m_tune;
@@ -9433,7 +9518,12 @@ bool MainWindow::startTx2()
     {
       processBeaconActions (m_beaconTxController.txStartResult (
         m_beaconTxController.txPlanId (), false));
+      noteTxStopReason (TxEvidence::TxStopReason::Error);
       if (m_transmitting) stopTx ();
+    }
+  else if (g_iptt == 1 || m_transmitting || m_tune)
+    {
+      requestTxStop (TxEvidence::TxStopReason::Error);
     }
   return false;
 }
@@ -9612,6 +9702,8 @@ void MainWindow::captureJttyTxEvidenceTotals (qint64 servedSamples,
 
 void MainWindow::stopTx()
 {
+  m_tx_when_ready = false;
+  ptt1Timer.stop ();
   m_networkTxAudioStartMs = -1;
   m_networkTxLatestStartMs = -1;
   bool const networkNormalEnd = m_hamlibTxActive
@@ -9637,10 +9729,10 @@ void MainWindow::stopTx()
     }
     m_jttyQueueNotice = tr ("JTTY transmission cancelled; some text may already have transmitted.");
     updateJttySendButton ();
-    if (!m_transmitting && g_iptt != 1) return;
+    if (!m_transmitting && g_iptt != 1 && !m_networkTxDrainPending) return;
   }
   if (tciAudio) Q_EMIT m_config.transceiver_modulator_stop();
-  else Q_EMIT endTransmitMessage ();
+  else Q_EMIT endTransmitMessage (m_hamlibTxActive && !networkNormalEnd);
   m_networkTxDrainPending = networkNormalEnd;
   auto const networkDrainEpoch = ++m_networkTxDrainEpoch;
   if (m_hamlibTxActive && !networkNormalEnd)
@@ -9688,16 +9780,8 @@ void MainWindow::stopTx()
         }
     }, Qt::QueuedConnection);
     QTimer::singleShot (3000, this, [this, networkDrainEpoch] {
-      if (m_networkTxDrainPending && networkDrainEpoch == m_networkTxDrainEpoch)
-        {
-          m_networkTxDrainPending = false;
-          updateModeControlLock ();
-          QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::reset, Qt::QueuedConnection);
-          requestTxStop (TxEvidence::TxStopReason::Error);
-          stopTx2 ();
-          stopTxEvidence (0);
-          showSoundOutMessage (tr ("Hamlib network audio did not finish its transmit tail."));
-        }
+      if (expireNetworkTxDrain (networkDrainEpoch))
+        showSoundOutMessage (tr ("Hamlib network audio did not finish its transmit tail."));
     });
   } else if (tciAudio) {
     ptt0Timer.start(stopTxDelayMs);
@@ -9714,9 +9798,22 @@ void MainWindow::stopTx()
 #endif
 }
 
+bool MainWindow::networkTxStopping () const
+{
+  return m_networkTxDrainPending || (m_hamlibTxActive && ptt0Timer.isActive ());
+}
+
+bool MainWindow::expireNetworkTxDrain (quint64 epoch)
+{
+  if (m_closing || !m_networkTxDrainPending || epoch != m_networkTxDrainEpoch) return false;
+  // Keep the drain pending until stopTx resets the sink, restores RX and schedules PTT release.
+  requestTxStop (TxEvidence::TxStopReason::Error);
+  return true;
+}
+
 void MainWindow::completeNetworkTxDrain (quint64 epoch)
 {
-  if (!m_networkTxDrainPending || epoch != m_networkTxDrainEpoch) return;
+  if (m_closing || !m_networkTxDrainPending || epoch != m_networkTxDrainEpoch) return;
   m_networkTxDrainPending = false;
   updateModeControlLock ();
   stopTxEvidence (0);
@@ -9727,6 +9824,7 @@ void MainWindow::completeNetworkTxDrain (quint64 epoch)
 
 void MainWindow::stopTx2()
 {
+  if (m_closing) return;
   m_hamlibTxActive = false;
   // Preserve the originating plan IDs for delayed PTT-off completion; the live
   // mode may no longer be the mode that started Tx or Tune.
@@ -12840,7 +12938,7 @@ void MainWindow::footswitchPressed ()
   if (!m_footswitch.isPressed ()) return; // released before a retry fired
   // A previous Tune may still be ending (Tune-off delay, PTT release
   // delay); wait for it to finish so quick re-presses between overs work.
-  bool const ending = tuneButtonTimer.isActive () || ptt0Timer.isActive ();
+  bool const ending = tuneButtonTimer.isActive () || ptt0Timer.isActive () || networkTxStopping ();
   if (ending && !m_auto && m_footswitchRetries < 40)
     {
       ++m_footswitchRetries;
@@ -12850,7 +12948,8 @@ void MainWindow::footswitchPressed ()
   m_footswitchRetries = 0;
   // Act only when idle; never interrupt a digital transmission or a
   // Tune started from the button.
-  if (m_tune || m_auto || m_transmitting || m_tx_when_ready || g_iptt == 1)
+  if (m_tune || m_auto || m_transmitting || m_tx_when_ready || g_iptt == 1
+      || ending || ptt1Timer.isActive ())
     {
       if (!m_tune) showStatusMessage (tr ("Footswitch ignored while WSJT-X is transmitting"));
       return;
@@ -13175,7 +13274,7 @@ void MainWindow::handle_transceiver_closing (bool failed)
       m_receiveConsumer.invalidate ();
       m_receiveQueue.clear ();
     }
-  if (!m_jttyTxLifecycle.active ()
+  if (m_closing || !m_jttyTxLifecycle.active ()
       || m_jttyTxLifecycle.backend () != JttyTxLifecycle::Backend::Tci)
     {
       return;

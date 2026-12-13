@@ -1213,6 +1213,8 @@ private:
   void applyAudioSourceSelection ();
   void connectAudioOutput ();
   void showSoundOutMessage (QString const& message);
+  bool networkTxStopping () const;
+  bool expireNetworkTxDrain (quint64 epoch);
   void completeNetworkTxDrain (quint64 epoch);
   bool m_hamlibTxActive {false};
   bool m_networkTxDrainPending {false};

@@ -570,6 +570,14 @@ void MainWindow::on_tuneButton_clicked (bool checked)
 
 void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
 {
+  if (checked && (tuneButtonTimer.isActive () || networkTxStopping ()))
+    {
+      ui->tuneButton->setChecked (false);
+      showStatusMessage (tuneButtonTimer.isActive ()
+        ? tr ("Wait for Tune to finish stopping before starting Tune.")
+        : tr ("Wait for Hamlib TX audio to finish before starting Tune."));
+      return;
+    }
   if (checked) endQsoRepeat (QsoRepeatEnd::Superseded);
   cancelRigTune ();
   bool const recovering_mode = checked && !m_config.radio_mode_ready ();

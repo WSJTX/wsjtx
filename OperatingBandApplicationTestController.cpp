@@ -1402,6 +1402,64 @@ bool OperatingBandApplicationTestController::transitions ()
                 && window_->ui->outAttenuation->value () == 93
                 && window_->m_pwrBandTxMemory.value ("20m").toInt () == 17,
                 "The transition did not restore the target band's attenuation memory.")) return false;
+  {
+    auto const savedTuneMemory = window_->m_pwrBandTuneMemory;
+    window_->m_pwrBandTuneMemory["40m"] = 250;
+    window_->ui->tuneButton->setChecked (true);
+    window_->on_tuneButton_clicked (true);
+    if (!require (window_->m_tune && window_->ui->outAttenuation->value () == 250,
+                  "Starting Tune did not switch to the band's Tune attenuation.")) return false;
+    window_->ui->outAttenuation->setValue (210);
+    window_->on_stopTxButton_clicked ();
+    if (!require (!window_->m_tune && window_->tuneButtonTimer.isActive (),
+                  "Halting Tune did not enter the tuneButtonTimer cooldown.")) return false;
+    // Rapid re-enable during the Tune shutdown cooldown must be rejected.
+    window_->ui->tuneButton->setChecked (true);
+    window_->on_tuneButton_clicked (true);
+    if (!require (!window_->m_tune && !window_->ui->tuneButton->isChecked (),
+                  "Tune re-enabled during the Halt cooldown.")) return false;
+    if (!waitUntil ([&] {
+      return !window_->m_tune && !window_->tuneButtonTimer.isActive ()
+        && !window_->ptt0Timer.isActive ();
+    }, "Halted Tune shutdown did not complete.")) return false;
+    if (!require (window_->ui->outAttenuation->value () == 93
+                  && window_->m_pwrBandTuneMemory.value ("40m").toInt () == 210,
+                  "Halting Tune did not restore TX attenuation and save Tune attenuation.")) return false;
+    // Also verify normal Tune-off restores TX attenuation once when tuneButtonTimer expires.
+    window_->ui->tuneButton->setChecked (true);
+    window_->on_tuneButton_clicked (true);
+    if (!require (window_->m_tune && window_->ui->outAttenuation->value () == 210,
+                  "Re-entering Tune did not recall the updated Tune attenuation.")) return false;
+    window_->ui->outAttenuation->setValue (180);
+    window_->ui->tuneButton->setChecked (false);
+    window_->on_tuneButton_clicked (false);
+    if (!require (window_->tuneButtonTimer.isActive (),
+                  "Normal Tune-off did not start tuneButtonTimer.")) return false;
+    if (!waitUntil ([&] {
+      return !window_->m_tune && !window_->tuneButtonTimer.isActive ()
+        && !window_->ptt0Timer.isActive ();
+    }, "Normal Tune-off did not complete.")) return false;
+    if (!require (window_->ui->outAttenuation->value () == 93
+                  && window_->m_pwrBandTuneMemory.value ("40m").toInt () == 180,
+                  "Normal Tune-off did not restore TX attenuation and remember Tune attenuation.")) return false;
+    // Footswitch Tune must bypass Tune power memory and leave both TX and Tune attenuation intact.
+    window_->m_footswitchTune = true;
+    window_->ui->tuneButton->setChecked (true);
+    window_->on_tuneButton_clicked (true);
+    if (!require (window_->m_tune && window_->m_footswitchPowerBypass
+                  && window_->ui->outAttenuation->value () == 93,
+                  "Footswitch Tune altered TX attenuation.")) return false;
+    window_->on_stopTxButton_clicked ();
+    if (!waitUntil ([&] {
+      return !window_->m_tune && !window_->tuneButtonTimer.isActive ()
+        && !window_->ptt0Timer.isActive ();
+    }, "Halted footswitch Tune shutdown did not complete.")) return false;
+    if (!require (!window_->m_tune && !window_->m_footswitchPowerBypass
+                  && window_->ui->outAttenuation->value () == 93
+                  && window_->m_pwrBandTuneMemory.value ("40m").toInt () == 180,
+                  "Halting footswitch Tune corrupted TX or Tune attenuation memory.")) return false;
+    window_->m_pwrBandTuneMemory = savedTuneMemory;
+  }
   window_->monitor (false);
   if (!setFrequency (14074000)) return false;
   if (!require (!window_->m_monitoring && window_->processedOperatingBand () == "20m",
