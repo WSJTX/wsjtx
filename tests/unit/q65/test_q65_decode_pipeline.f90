@@ -77,7 +77,18 @@ program test_q65_decode_pipeline
   enddo
 
   iwave=0_int16
+  mycall='W1AW'
+  hiscall='K1ABC'
   call run_direct_decode(decoder,iwave,0,0,ntrperiod=30)
+  block
+    integer :: candidates(63,411),count
+    call q65_set_list(mycall,hiscall,hisgrid,candidates,count)
+    if(count<1.or.decoder%state%ncw/=count) error stop 'Q65 decoder lost full-AP candidates'
+    if(any(decoder%state%codewords(:,:count)/=candidates(:,:count))) &
+         error stop 'Q65 decoder changed the full-AP codewords'
+  end block
+  mycall=' '
+  hiscall=' '
   if(decoder%state%jz0.ne.(30*12000-30*120)/(30*120/8)+1) then
      error stop 'Q65 spectra do not cover every complete input window'
   endif

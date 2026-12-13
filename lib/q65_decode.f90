@@ -334,7 +334,6 @@ contains
     real xdtdecodes(100)
     real f0decodes(100)
     integer dat4(13)                      !Decoded message as 12 6-bit integers
-    integer dgen(13)
     integer nqf(20)
     integer stageno                       !Added by W3SZ
     integer time,history_status
@@ -454,8 +453,6 @@ contains
           call q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
        endif
     endif
-    dgen=0
-    call q65_enc(dgen,codewords)         !Initialize the Q65 codec
     nused=1
     iavg=0
 
