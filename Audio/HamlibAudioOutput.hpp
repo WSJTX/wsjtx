@@ -57,6 +57,7 @@ private:
   QElapsedTimer clock_;
   State state_ {State::Stopped};
   State close_terminal_ {State::Stopped};
+  bool close_failed_ {false};
   QString close_error_;
   struct PendingStart
   {

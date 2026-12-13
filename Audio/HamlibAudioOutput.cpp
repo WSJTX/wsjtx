@@ -43,12 +43,15 @@ void HamlibAudioOutput::setSession (std::shared_ptr<HamlibStreamSession> session
 {
   if (session == session_ && !session_change_pending_) return;
   ++operation_;
-  pending_start_.reset ();
+  auto displaced = std::move (pending_start_);
   if (generation_)
     {
       pending_session_ = std::move (session);
       session_change_pending_ = true;
       finish ();
+      if (displaced)
+        Q_EMIT error (TxEvidence::TxOutputError {displaced->context, TxEvidence::TxBackendError::Open,
+          tr ("Hamlib TX session changed before the queued transmission could start.")});
       return;
     }
   if (session == session_) return;
@@ -96,6 +99,7 @@ void HamlibAudioOutput::restart (QIODevice * source, TxEvidence::TxPlaybackConte
     }
   context_ = context;
   error_ = TxEvidence::TxBackendError::None;
+  close_failed_ = false;
   close_error_.clear ();
   ++attempt_;
   clock_.start ();
@@ -119,6 +123,11 @@ void HamlibAudioOutput::restart (QIODevice * source, TxEvidence::TxPlaybackConte
       return;
     }
   generation_ = session_->requestAudioTx (sample_rate, 1, queue_ms, lead_ms_);
+  if (!generation_)
+    {
+      fail (tr ("The Hamlib session is no longer available for TX audio."));
+      return;
+    }
   deadline_ms_ = 5000;
   timer_->start ();
   publish (true);
@@ -268,7 +277,8 @@ void HamlibAudioOutput::pumpBlock ()
   if (pending_.isEmpty () && stop_requested_)
     {
       state_ = State::Draining;
-      deadline_ms_ = now + 2000;
+      // Leave room for already-queued host blocks so HamlibStreamSession's 2 s drain timeout reports first.
+      deadline_ms_ = now + 2000 + (lead_ms_ ? lead_ms_ + block_ms : queue_ms) + 100;
       if (!session_->drainAudioTx (generation_))
         fail (tr ("Hamlib TX could not start its drain."));
     }
@@ -311,12 +321,17 @@ void HamlibAudioOutput::closed (quint64 generation)
   if (state_ != State::Closing)
     {
       close_terminal_ = State::Failed;
+      close_failed_ = true;
       error_ = TxEvidence::TxBackendError::Io;
       close_error_ = tr ("Hamlib TX stream closed unexpectedly.");
       timer_->stop ();
       pending_.clear ();
       backend_pending_bytes_ = 0;
       source_.clear ();
+    }
+  else if (session_ && session_->audioTxCloseFailed (generation))
+    {
+      close_failed_ = true;
     }
   completeClose ();
 }
@@ -330,6 +345,8 @@ void HamlibAudioOutput::completeClose ()
   auto const backendError = error_;
   auto const message = close_error_;
   auto const failed = state_ == State::Failed;
+  auto const closeFailed = close_failed_;
+  close_failed_ = false;
   auto start = std::move (pending_start_);
   auto session = std::move (pending_session_);
   auto const changeSession = session_change_pending_;
@@ -341,6 +358,20 @@ void HamlibAudioOutput::completeClose ()
     {
       Q_EMIT error (TxEvidence::TxOutputError {context, backendError, message});
       if (!alive || operation_ != operation) return;
+      if (start && !closeFailed)
+        {
+          // Previous playback failed before close, but the stream itself closed cleanly.
+          if (changeSession) setSession (std::move (session));
+          restart (start->source, start->context, start->period_offset_ms);
+          return;
+        }
+      // The replacement owns PTT and ignores faults from the previous playback.
+      if (start && start->context != context)
+        {
+          Q_EMIT error (TxEvidence::TxOutputError {start->context, TxEvidence::TxBackendError::Open,
+            tr ("Hamlib TX audio could not restart because the previous stream failed to close: %1").arg (message)});
+          if (!alive || operation_ != operation) return;
+        }
       Q_EMIT audioOutputIdle ();
       if (!alive || operation_ != operation) return;
       if (changeSession) setSession (std::move (session));
@@ -370,6 +401,7 @@ void HamlibAudioOutput::reset ()
 
 void HamlibAudioOutput::stop ()
 {
+  pending_start_.reset ();
   if (state_ == State::Preparing || state_ == State::Feeding)
     stop_requested_ = true;
 }

@@ -110,6 +110,7 @@ public:
   void requestAudioTxClose (quint64 generation);
   // An explicit generation retains its close result until the next TX request.
   QString closeAudioTx (quint64 generation = 0);
+  bool audioTxCloseFailed (quint64 generation) const;
   // Application bytes awaiting Hamlib acceptance, excluding its device/radio tail.
   qint64 pendingAudioTxBytes (quint64 generation) const;
 
