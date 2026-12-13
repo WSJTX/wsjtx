@@ -4880,8 +4880,8 @@ void MainWindow::createStatusBar()                           //createStatusBar
   last_tx_label.setAccessibleName (tr ("Last transmitted message"));
   band_hopping_label.setAccessibleName (tr ("WSPR band-hopping period"));
   swr_label.setAccessibleName (tr ("SWR status"));
-  progressBar.setAccessibleName (tr ("Decode progress"));
-  progressBar.setAccessibleDescription (tr ("Progress for the current decode operation."));
+  progressBar.setAccessibleName (tr ("T/R period progress"));
+  progressBar.setAccessibleDescription (tr ("Elapsed time in the current transmit or receive period."));
   watchdog_label.setAccessibleName (tr ("Transmit watchdog"));
 }
 
@@ -9392,7 +9392,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
 
     progressBar.setVisible(m_mode != "JTTY");
     auto progressState = State::Normal;
-#ifdef Q_OS_MACOS
+#if defined (Q_OS_MACOS) || defined (Q_OS_WIN)
     progressState = State::ReceiveProgress;
 #endif
     if (m_config.progressBar_red () && m_transmitting) progressState = State::TransmitProgress;
