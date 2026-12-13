@@ -930,12 +930,15 @@ private:
                                quint64 stream_lifetime, QString const& message);
   static qint64 recovery_now ();
   bool rig_reported_online () const { return rig_active_ && recovery_cat_online_; }
+  bool rig_params_match (TransceiverFactory::ParameterPack const& draft,
+                         TransceiverFactory::ParameterPack const& active) const;
   bool rig_restart_required (TransceiverFactory::ParameterPack const&, bool) const;
   bool tx_inhibit_blocks_rig_restart (TransceiverFactory::ParameterPack const&, bool) const;
   void warn_tx_inhibit_restart_blocked ();
   //bool set_mode ();
   void close_rig (bool failed = false);
   TransceiverFactory::ParameterPack gather_rig_data ();
+  TransceiverFactory::ParameterPack current_rig_data () const;
   bool rig_available (QString const&) const;
   static void populate_rig_selector (QComboBox&, TransceiverFactory::Transceivers const&, QString const& saved_rig);
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
@@ -2945,6 +2948,10 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   update_rig_invariants_when_checked (ui_->split_mode_button_group);
   update_rig_invariants_when_checked (ui_->TX_mode_button_group);
   update_rig_invariants_when_checked (ui_->TX_audio_source_button_group);
+  for (auto field : {ui_->network_username_line_edit, ui_->network_password_line_edit})
+    connect (field, &QLineEdit::textChanged, this, &Configuration::impl::set_rig_invariants);
+  for (auto route : {ui_->hamlib_audio_rx_check_box, ui_->hamlib_audio_tx_check_box})
+    connect (route, &QCheckBox::toggled, this, &Configuration::impl::set_rig_invariants);
   connect (ui_->tci_audio_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
   connect (ui_->PWR_and_SWR_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
   connect (ui_->CAT_port_combo_box->lineEdit (), &QLineEdit::editingFinished,
@@ -3464,9 +3471,15 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
       settings_->contains ("SeenSuggestedFrequencyKeys")};
   }
 
+  // Rig validation can uncheck an unsupported route during the same toggled signal.
+  connect (ui_->hamlib_audio_rx_check_box, &QCheckBox::toggled, this, [this] {
+      ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (ui_->hamlib_audio_rx_check_box->isChecked ());
+    });
+  connect (ui_->hamlib_audio_tx_check_box, &QCheckBox::toggled, this, [this] {
+      ui_->sound_output_combo_box->setEnabled (!ui_->hamlib_audio_tx_check_box->isChecked ());
+    });
+
   // set up dynamic loading of audio devices
-  connect (ui_->hamlib_audio_rx_check_box, &QCheckBox::toggled,
-           ui_->hamlib_audio_rx_attenuation_spin_box, &QWidget::setEnabled);
   connect (ui_->sound_input_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
       QGuiApplication::setOverrideCursor (QCursor {Qt::WaitCursor});
       load_audio_devices (AudioDirection::Input, ui_->sound_input_combo_box, &next_audio_input_device_);
@@ -3480,10 +3493,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
       update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
       ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
       QGuiApplication::restoreOverrideCursor ();
-    });
-
-  connect (ui_->hamlib_audio_tx_check_box, &QCheckBox::toggled, this, [this] (bool checked) {
-      ui_->sound_output_combo_box->setEnabled (!checked);
     });
 
   // set up dynamic loading of network interfaces
@@ -5452,6 +5461,11 @@ int Configuration::impl::exec ()
 TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
 {
   update_network_credentials (true);
+  return current_rig_data ();
+}
+
+TransceiverFactory::ParameterPack Configuration::impl::current_rig_data () const
+{
   TransceiverFactory::ParameterPack result;
   result.rig_name = ui_->rig_combo_box->currentText ();
   if (!rig_available (result.rig_name) && result.rig_name == rig_params_.rig_name)
@@ -5529,10 +5543,12 @@ void Configuration::impl::accept ()
     }
 
   auto const temp_rig_params = gather_rig_data ();
-  // Port and polling controls can display defaults absent from the saved profile.
-  auto const& current = pending_rig_open_ ? pending_rig_parameters_
-    : rig_active_ ? opened_rig_params_ : presented_rig_params_;
-  if (temp_rig_params != current)
+  // Keep the actual connection profile when the widgets only supply display defaults.
+  auto const current = pending_rig_open_ ? pending_rig_parameters_
+    : rig_active_ ? opened_rig_params_
+    : recovery_.active () ? recovery_parameters_ : presented_rig_params_;
+  bool const matches_current = rig_params_match (temp_rig_params, current);
+  if (!matches_current)
     {
       if (tx_inhibit_blocks_rig_restart (temp_rig_params, false))
         {
@@ -5580,8 +5596,8 @@ void Configuration::impl::accept ()
       QSignalBlocker blocker {ui_->rig_combo_box};
       ui_->rig_combo_box->removeItem (ui_->rig_combo_box->findText (rig_params_.rig_name));
     }
-  rig_params_ = temp_rig_params; // now we can go live with the rig
-                                 // related configuration parameters
+  rig_params_ = matches_current ? current : temp_rig_params;
+  presented_rig_params_ = temp_rig_params;
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
   is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
   // Check to see whether SoundInThread must be restarted,
@@ -8605,10 +8621,17 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
   return result;
 }
 
+bool Configuration::impl::rig_params_match (
+  TransceiverFactory::ParameterPack const& draft,
+  TransceiverFactory::ParameterPack const& active) const
+{
+  return draft == active || (active == rig_params_ && draft == presented_rig_params_);
+}
+
 bool Configuration::impl::rig_restart_required (
   TransceiverFactory::ParameterPack const& rig_data, bool force) const
 {
-  return force || !rig_active_ || rig_data != opened_rig_params_;
+  return force || !rig_active_ || !rig_params_match (rig_data, opened_rig_params_);
 }
 
 bool Configuration::impl::tx_inhibit_blocks_rig_restart (
@@ -9258,7 +9281,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
       ui_->test_PTT_push_button->setChecked (
         tx_inhibit_active_ ? cached_rig_state_.ptt () : state.ptt ());
 
-      if (isVisible ())
+      if (isVisible () && rig_params_match (current_rig_data (), opened_rig_params_))
         {
           set_cat_test_state (Theme::State::Active);
 

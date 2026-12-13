@@ -281,7 +281,7 @@ class TestConfigurationRadio final : public QObject
     ui ().PTT_CAT_radio_button->setChecked (true);
   }
 
-  void acceptWithoutOpeningRig ()
+  void prepareForSettingsAcceptance ()
   {
     // The injected capability record has no physical backend or connection.
     auto& d = dialog ();
@@ -293,6 +293,12 @@ class TestConfigurationRadio final : public QObject
       ui ().sound_output_combo_box->addItem ("Test output");
     if (d.dns_lookup_id_ > -1) QHostInfo::abortHostLookup (d.dns_lookup_id_);
     d.dns_lookup_id_ = -1;
+  }
+
+  void acceptWithoutOpeningRig ()
+  {
+    prepareForSettingsAcceptance ();
+    auto& d = dialog ();
     d.opened_rig_params_ = d.gather_rig_data ();
     d.rig_active_ = true;
     QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
@@ -3405,6 +3411,92 @@ private slots:
     QVERIFY (dialog ().rig_params_.network_password.isEmpty ());
   }
 
+  void radioTestInvalidatedByNetworkEdits_data ()
+  {
+    QTest::addColumn<QString> ("field");
+    QTest::newRow ("username") << QStringLiteral ("username");
+    QTest::newRow ("password") << QStringLiteral ("password");
+#if HAVE_HAMLIB_STREAM_API
+    QTest::newRow ("receive") << QStringLiteral ("receive");
+    QTest::newRow ("transmit") << QStringLiteral ("transmit");
+#endif
+  }
+
+  void radioTestInvalidatedByNetworkEdits ()
+  {
+    QFETCH (QString, field);
+    selectNetworkLogin ();
+    auto& d = dialog ();
+    d.show ();
+    d.data_mode_ = Configuration::data_mode_none;
+    d.rig_params_ = d.opened_rig_params_ = d.gather_rig_data ();
+    d.rig_active_ = true;
+    Transceiver::TransceiverState observed;
+    observed.online (true);
+    d.handle_transceiver_update (observed, d.transceiver_command_number_);
+    QCOMPARE (d.cat_test_state_, Theme::State::Active);
+    QVERIFY (ui ().test_PTT_push_button->isEnabled ());
+    ui ().test_PTT_push_button->click ();
+    QVERIFY (d.cached_rig_state_.ptt ());
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    if (field == "username") ui ().network_username_line_edit->setText ("new-user");
+    else if (field == "password") ui ().network_password_line_edit->setText ("new-password");
+    else if (field == "receive") ui ().hamlib_audio_rx_check_box->click ();
+    else ui ().hamlib_audio_tx_check_box->click ();
+    QVERIFY (!commands.isEmpty ());
+    QVERIFY (!qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).ptt ());
+    d.handle_transceiver_update (observed, d.transceiver_command_number_);
+    QCOMPARE (d.cat_test_state_, Theme::State::Normal);
+    QVERIFY (!ui ().test_PTT_push_button->isEnabled ());
+  }
+
+  void catIndicatorRecognizesRecoveredSavedProfile ()
+  {
+    selectNetworkLogin ();
+    auto& d = dialog ();
+    d.rig_params_ = d.gather_rig_data ();
+    d.rig_params_.poll_interval = 0;
+    d.initialize_models ();
+    QVERIFY (d.presented_rig_params_ != d.rig_params_);
+    d.opened_rig_params_ = d.rig_params_;
+    d.rig_active_ = true;
+    d.show ();
+    Transceiver::TransceiverState observed;
+    observed.online (true);
+    d.handle_transceiver_update (observed, d.transceiver_command_number_);
+    QCOMPARE (d.cat_test_state_, Theme::State::Active);
+    QVERIFY (ui ().test_PTT_push_button->isEnabled ());
+    QVERIFY (!d.rig_restart_required (d.gather_rig_data (), false));
+
+    prepareForSettingsAcceptance ();
+    QSignalSpy closing {configuration_.get (), &Configuration::transceiver_closing};
+    d.accept ();
+    QCOMPARE (d.result (), static_cast<int> (QDialog::Accepted));
+    QVERIFY (!d.rig_restart_required (d.gather_rig_data (), false));
+    QVERIFY (configuration_->transceiver_online ());
+    QCOMPARE (closing.count (), 0);
+
+    d.initialize_models ();
+    d.show ();
+    d.handle_transceiver_update (observed, d.transceiver_command_number_);
+    QCOMPARE (d.cat_test_state_, Theme::State::Active);
+    QVERIFY (ui ().test_PTT_push_button->isEnabled ());
+
+    ui ().network_password_line_edit->setText ("edited-password");
+    d.handle_transceiver_update (observed, d.transceiver_command_number_);
+    QCOMPARE (d.cat_test_state_, Theme::State::Normal);
+    QVERIFY (!ui ().test_PTT_push_button->isEnabled ());
+    QVERIFY (d.rig_restart_required (d.gather_rig_data (), false));
+
+    d.opened_rig_params_.network_port = QStringLiteral ("localhost:50002");
+    ui ().network_password_line_edit->setText (d.rig_params_.network_password);
+    d.handle_transceiver_update (observed, d.transceiver_command_number_);
+    QCOMPARE (d.cat_test_state_, Theme::State::Normal);
+    QVERIFY (!ui ().test_PTT_push_button->isEnabled ());
+    QVERIFY (d.rig_restart_required (d.gather_rig_data (), false));
+    d.rig_active_ = false;
+  }
+
   void networkLoginCancelRestoresAcceptedPair ()
   {
     selectNetworkLogin ();
@@ -3643,6 +3735,7 @@ private slots:
     QCOMPARE (ui ().hamlib_audio_tx_check_box->isChecked (), enabledTx);
     QCOMPARE (dialog ().gather_rig_data ().hamlib_audio_rx, enabledRx);
     QCOMPARE (dialog ().gather_rig_data ().hamlib_audio_tx, enabledTx);
+    QCOMPARE (ui ().hamlib_audio_rx_attenuation_spin_box->isEnabled (), enabledRx);
     QCOMPARE (ui ().sound_output_combo_box->isEnabled (), !enabledTx);
     QCOMPARE (ui ().sound_input_combo_box->currentText (), input);
     QCOMPARE (ui ().sound_output_combo_box->currentText (), output);
