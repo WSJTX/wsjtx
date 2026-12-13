@@ -23,9 +23,6 @@ AudioSourceRouter::AudioSourceRouter (std::unique_ptr<AudioInputSource> device,
   m_device->setParent (this);
   adopt (m_device);
   adopt (m_hamlib);
-  connect (m_device, &AudioInputSource::error, this, [this] (QString const& message) {
-    if (m_source == Source::Device && !m_deviceUnavailable) Q_EMIT deviceError (message);
-  });
 }
 
 void AudioSourceRouter::adopt (AudioInputSource * child)
@@ -42,11 +39,18 @@ void AudioSourceRouter::adopt (AudioInputSource * child)
            });
   connect (child, &AudioInputSource::error, this,
            [this, child] (QString const& message) {
-             if (child == active ()) Q_EMIT error (message);
+             if (child != active ()) return;
+             if (child == m_device && m_deviceState == DeviceState::Reopening)
+               {
+                 m_deviceState = DeviceState::Unavailable;
+                 Q_EMIT deviceUnavailable ();
+               }
+             Q_EMIT error (message);
+             if (child == m_device && m_deviceState == DeviceState::Normal) Q_EMIT deviceError (message);
            });
   connect (child, &AudioInputSource::deviceUnavailable, this, [this, child] {
     if (child != active ()) return;
-    if (child == m_device) m_deviceUnavailable = true;
+    if (child == m_device) m_deviceState = DeviceState::Unavailable;
     Q_EMIT deviceUnavailable ();
   });
   connect (child, &AudioInputSource::status, this,
@@ -97,7 +101,8 @@ void AudioSourceRouter::restartActive ()
     {
       return;
     }
-  m_deviceUnavailable = false;
+  m_deviceState = m_source == Source::Device && m_deviceState == DeviceState::Unavailable
+    ? DeviceState::Reopening : DeviceState::Normal;
   active ()->start (m_deviceInfo, m_framesPerBuffer, m_sink,
                     m_downSampleFactor, m_channel);
   // adopt () republishes only the active child's changes, and the selection
@@ -105,10 +110,11 @@ void AudioSourceRouter::restartActive ()
   // Take the incoming child's state as it stands -- including no stream at
   // all, if it did not start -- rather than keep the old child's.
   setStreamDescriptor (active ()->streamDescriptor ());
-  if (!m_suspended)
+  if (!m_suspended && m_deviceState != DeviceState::Unavailable)
     {
       active ()->resume ();
     }
+  if (m_deviceState == DeviceState::Reopening) m_deviceState = DeviceState::Normal;
 }
 
 void AudioSourceRouter::start (AudioDeviceInfo const& device, int framesPerBuffer,
@@ -122,7 +128,7 @@ void AudioSourceRouter::start (AudioDeviceInfo const& device, int framesPerBuffe
   m_channel = channel;
   m_started = true;
   m_suspended = true;
-  m_deviceUnavailable = false;
+  m_deviceState = DeviceState::Normal;
   active ()->start (device, framesPerBuffer, sink, downSampleFactor, channel);
 }
 
@@ -135,7 +141,7 @@ void AudioSourceRouter::suspend ()
 void AudioSourceRouter::resume ()
 {
   m_suspended = false;
-  if (m_deviceUnavailable && m_source == Source::Device)
+  if (m_deviceState == DeviceState::Unavailable && m_source == Source::Device)
     restartActive ();
   else
     active ()->resume ();
@@ -144,7 +150,7 @@ void AudioSourceRouter::resume ()
 void AudioSourceRouter::stop ()
 {
   m_started = false;
-  m_deviceUnavailable = false;
+  m_deviceState = DeviceState::Normal;
   m_suspended = true;
   m_sink.clear ();
   // Stop every source, not just the active one: a source that was running when

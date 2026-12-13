@@ -29,6 +29,7 @@ namespace
   {
   public:
     bool started {false};
+    bool rejectFormat {false};
     bool suspended {true};
     int startCount {0};
     int framesPerBuffer {0};
@@ -56,6 +57,11 @@ namespace
                 AudioDevice::Channel selectedChannel) override
     {
       ++startCount;
+      if (rejectFormat)
+        {
+          Q_EMIT error ("unsupported format");
+          return;
+        }
       sink = target;
       framesPerBuffer = frames;
       downSampleFactor = factor;
@@ -260,6 +266,38 @@ private:
     router.stop ();
     router.resume ();
     QCOMPARE (device->startCount, 2);
+  }
+
+  Q_SLOT void failed_reopen_preserves_the_device_for_another_attempt ()
+  {
+    auto fixture = std::make_unique<DeviceFixture> ();
+    auto * device = fixture.get ();
+    RecordingSink sink;
+    AudioSourceRouter router {std::move (fixture), nullptr};
+    router.start ({}, 512, &sink, 4, AudioDevice::Right);
+    router.resume ();
+    device->stop ();
+    Q_EMIT device->deviceUnavailable ();
+    router.suspend ();
+
+    QSignalSpy unavailable {&router, &AudioInputSource::deviceUnavailable};
+    QSignalSpy errors {&router, &AudioInputSource::error};
+    QSignalSpy invalidations {&router, &AudioSourceRouter::deviceError};
+    device->rejectFormat = true;
+    router.resume ();
+    QCOMPARE (unavailable.count (), 1);
+    QCOMPARE (errors.count (), 1);
+    QVERIFY (invalidations.isEmpty ());
+    QVERIFY (!router.streamDescriptor ().isValid ());
+
+    router.suspend ();
+    device->rejectFormat = false;
+    router.resume ();
+    QCOMPARE (device->startCount, 3);
+    device->deliver ("rx");
+    QCOMPARE (sink.pcm, QByteArray {"rx"});
+    Q_EMIT device->error ("unrelated failure");
+    QCOMPARE (invalidations.count (), 1);
   }
 
   Q_SLOT void device_unavailability_follows_the_active_source ()

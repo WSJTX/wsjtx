@@ -13,6 +13,7 @@
 #include <QColor>
 #include <QVector>
 #include <QSettings>
+#include <QStatusBar>
 #include <QtMath>
 #include "MessageBox.hpp"
 #include "JttyMacroEditor.hpp"
@@ -70,6 +71,14 @@ extern QString m_hisCall0;
 
 void MainWindow::on_monitorButton_clicked (bool checked)
 {
+  if (checked && !monitorInputAvailable ())
+    {
+      ui->monitorButton->setChecked (false);
+      statusBar ()->showMessage (m_microphonePermissionDenied
+        ? tr ("Allow microphone access in system privacy settings, then restart WSJT-X.")
+        : tr ("Select an audio input device in Settings before enabling Monitor."), 5000);
+      return;
+    }
   if (m_wav_load_coordinator.isLoading ()) {
     ui->monitorButton->setChecked (false);
     return;
@@ -108,6 +117,7 @@ void MainWindow::applyMonitorEffects (bool checked, bool restored)
 {
   auto const prior = m_monitoring;
   monitor (checked);
+  if (checked != m_monitoring) return;
   if (restored) setXIT (ui->TxFreqSpinBox->value ());
   if (checked && !prior)
     {

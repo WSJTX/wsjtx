@@ -17,6 +17,11 @@
 #include <algorithm>
 #include <fftw3.h>
 #include <QApplication>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#if QT_CONFIG(permissions)
+#include <QPermissions>
+#endif
+#endif
 #include <QStringListModel>
 #include <QSettings>
 #include <QKeyEvent>
@@ -3652,6 +3657,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     if (!m_tci_audio) {
       if(receive_source_changed || m_config.restart_audio_input ()) {
         startSoundcardInputStream ();
+        if (!was_monitoring) Q_EMIT suspendAudioInputStream ();
       }
 
       if ((network_tx_changed || m_config.restart_audio_output ())
@@ -3661,8 +3667,6 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
                                             , m_tx_audio_buffer_frames);
       }
     }
-    if (!was_monitoring && receive_source_changed && !m_tci_audio)
-      Q_EMIT suspendAudioInputStream ();
     if (was_monitoring && (receive_source_changed || m_config.restart_tci ()
                            || !m_tci_audio)
         && !m_monitoring && !m_transmitting && g_iptt!=1) {
@@ -3760,11 +3764,18 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
 }
 
 
+bool MainWindow::monitorInputAvailable () const
+{
+  return m_tci_audio || m_config.hamlib_audio_rx () || !m_audioRouter || m_automated_test
+    || (!m_microphonePermissionDenied && !m_config.audio_input_device ().isNull ());
+}
+
 void MainWindow::monitor (bool state)
 {
   if (state && jttyDrainInProgress()) return;
   if (!state) cancelDialSteps ();
   m_config.set_hamlib_receive_expected (state && m_config.hamlib_audio_rx () && !m_tci_audio);
+  if (state && !monitorInputAvailable ()) state = false;
   bool const leavingDiskData = state && m_diskData;
   if (state && !m_monitoring && m_mode == "JTTY") updateJttyReceiveContext();
   if (!state && m_mode == "JTTY") {
@@ -9986,6 +9997,51 @@ int MainWindow::rxAudioBufferFrames () const
 
 void MainWindow::startSoundcardInputStream ()
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#if QT_CONFIG(permissions)
+  m_microphonePermissionDenied = false;
+  if (!m_automated_test && !m_tci_audio && !m_config.hamlib_audio_rx () && !m_config.audio_input_device ().isNull ())
+    {
+      QMicrophonePermission permission;
+      auto const status = qApp->checkPermission (permission);
+      if (status != Qt::PermissionStatus::Granted)
+        {
+          if (m_splash && m_splash->isVisible ()) m_splash->hide ();
+          Q_EMIT stopAudioInputStream ();
+          if (m_microphonePermissionPending) return;
+          auto const warn = [this] {
+            m_microphonePermissionDenied = true;
+            if (m_monitoring) monitor (false);
+            // A configuration switch constructs a new MainWindow in this process.
+            static bool warned = false;
+            if (warned) return;
+            warned = true;
+            MessageBox::warning_message (nullptr, QObject::tr ("Microphone access denied"),
+              QObject::tr ("Audio input is unavailable. Allow microphone access in system privacy settings, then restart WSJT-X."));
+          };
+          if (status == Qt::PermissionStatus::Denied)
+            {
+              warn ();
+              return;
+            }
+          m_microphonePermissionPending = true;
+          qApp->requestPermission (permission, this, [this, warn] (QPermission const& result) {
+            m_microphonePermissionPending = false;
+            if (m_closing || m_tci_audio || m_config.hamlib_audio_rx () || m_config.audio_input_device ().isNull ()) return;
+            if (result.status () != Qt::PermissionStatus::Granted)
+              {
+                warn ();
+                return;
+              }
+            startSoundcardInputStream ();
+            if (m_monitoring) Q_EMIT resumeAudioInputStream ();
+            else Q_EMIT suspendAudioInputStream ();
+          });
+          return;
+        }
+    }
+#endif
+#endif
   m_rx_audio_buffer_frames_active = rxAudioBufferFrames ();
   m_rx_audio_buffer_restart_pending = false;
   Q_EMIT startAudioInputStream (m_config.audio_input_device ()
@@ -14858,7 +14914,7 @@ bool MainWindow::nominalFrequencyChangeAllowed (FrequencyRequestOrigin origin)
 
 OperatingFrequency::Context MainWindow::operatingFrequencyContext () const
 {
-  return {m_monitoring, !m_transmitting && !m_wav_load_coordinator.isLoading (),
+  return {m_monitoring, !m_transmitting && !m_wav_load_coordinator.isLoading () && monitorInputAvailable (),
           !m_config.monitor_off_at_startup (), m_config.monitor_last_used (), m_mode == "Echo",
           m_rigState.ptt (), m_rigState.split ()};
 }

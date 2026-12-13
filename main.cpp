@@ -19,12 +19,6 @@
 #include <QLocale>
 #include <QTranslator>
 #include <QCoreApplication>
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-#if QT_CONFIG(permissions)
-#include <QPermissions>
-#include <QEventLoop>
-#endif
-#endif
 #include <QRegularExpression>
 #include <QObject>
 #include <QSettings>
@@ -1145,29 +1139,6 @@ int main(int argc, char *argv[])
               settings->setValue ("Configuration/clear_DXcall", !qso_keep_call);
               settings->setValue ("Configuration/clear_DXgrid", !qso_keep_grid);
             }
-#endif
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-#if QT_CONFIG(permissions)
-          if (!automated_test)
-            {
-              QMicrophonePermission permission;
-              auto status = a.checkPermission (permission);
-              if (status == Qt::PermissionStatus::Undetermined)
-                {
-                  QEventLoop permission_loop;
-                  bool completed {false};
-                  a.requestPermission (permission, &permission_loop, [&] (QPermission const& result) {
-                    status = result.status ();
-                    completed = true;
-                    permission_loop.quit ();
-                  });
-                  if (!completed) permission_loop.exec ();
-                }
-              if (status == Qt::PermissionStatus::Denied)
-                MessageBox::warning_message (nullptr, QObject::tr ("Microphone access denied"),
-                  QObject::tr ("Audio input is unavailable. Allow microphone access in system privacy settings, then restart WSJT-X."));
-            }
-#endif
 #endif
           MainWindow w(temp_dir, &multi_settings, decoderSession, downSampleFactor, splash.get (), env,
                        automated_test, hamlib_update, theme, std::move (audio_input),
