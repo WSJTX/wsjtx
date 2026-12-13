@@ -333,6 +333,7 @@ extern "C" {
 
   bool stdmsg_(char const * msg, fortran_charlen_t);
 
+  void symspec_silence_(struct dec_data *, int *, int *, int *);
   void symspec_(struct dec_data *, int* k, int* nsps, int* ingain,
                 bool* bLowSidelobes, int* minw, float* px, float s[], float* df3,
                 int* nhsym, int* npts8, float *m_pxmax, int* npct);
@@ -392,6 +393,7 @@ extern "C" {
   void morse_(char* msg, int* icw, int* ncw, fortran_charlen_t);
 
   void wspr_downsample_(short int d2[], int* k);
+  void wspr_downsample_silence_(int* k);
 
   int savec2_(char const * fname, int* TR_seconds, double* dial_freq, fortran_charlen_t);
 
@@ -976,64 +978,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
 
   // hook up the detector signals, slots and disposal
   connect (this, &MainWindow::FFTSize, m_detector, &Detector::setBlockSize);
-  auto const live_data_sink = [this] (ReceiveAudio audio) {
-    m_receiveQueue.enqueue (std::move (audio));
-    // decode() may dispatch GUI events. Queue nested deliveries until the
-    // current DSP invocation has finished using its consumer-owned samples.
-    if (m_receivingAudio) return;
-    m_receivingAudio = true;
-    while (!m_receiveQueue.isEmpty ())
-      {
-        auto const block = m_receiveQueue.dequeue ();
-#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
-        if (m_automated_test) Q_EMIT liveAudioTestReceiveBlock (block);
-#endif
-        if (m_wav_load_coordinator.isLoading () || m_diskData)
-          {
-            m_receiveConsumer.invalidate ();
-            continue;
-          }
-        auto const previousEpoch = m_receiveConsumer.epoch ();
-        if (!m_receiveConsumer.accept (block, dec_data))
-          {
-#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
-            if (m_automated_test)
-              {
-                Q_EMIT liveAudioTestReceiveRejected (block->end ());
-                Q_EMIT liveAudioTestReceiveRange (block->epoch, block->start, block->end (), false);
-              }
-#endif
-            continue;
-          }
-        if (previousEpoch != m_receiveConsumer.epoch ())
-          {
-            m_referenceInput.reset ();
-            beginDecoderInput ();
-          }
-        auto const frames = block->end ();
-#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
-        if (m_automated_test)
-          Q_EMIT liveAudioTestReceiveRange (block->epoch, block->start, frames, true);
-        if (m_automated_test && frames > 0
-            && isSignalConnected (QMetaMethod::fromSignal (
-                 &MainWindow::liveAudioTestReceiveCallback)))
-          {
-            QMutexLocker lock {&dec_data_mutex ()};
-            auto const currentFrames = qint64 {block->sourceFrames ()};
-            auto const sample = frames <= currentFrames
-              ? dec_data.d2[frames - 1] : qint16 {0};
-            Q_EMIT liveAudioTestReceiveCallback (frames, currentFrames, sample);
-          }
-#endif
-        m_activeReceiveAudio = block;
-        dataSink (frames);
-        m_activeReceiveAudio.reset ();
-      }
-    m_receivingAudio = false;
-  };
   connect (m_detector, &Detector::audioBlock, this,
-           [this, live_data_sink] (ReceiveAudio audio) {
-             if (!m_tci_audio) live_data_sink (std::move (audio));
+           [this] (ReceiveAudio audio) {
+             if (!m_tci_audio) handleReceiveAudio (std::move (audio));
            });
   connect (&m_audioThread, &QThread::finished, m_detector, &QObject::deleteLater);
   connect(m_detector, &Detector::continuousAudioAvailable, this,
@@ -1509,8 +1456,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
              handle_transceiver_failure (reason);
            });
   connect (&m_config, &Configuration::transceiverReceiveAudio, this,
-           [this, live_data_sink] (ReceiveAudio audio) {
-             if (m_tci_audio) live_data_sink (std::move (audio));
+           [this] (ReceiveAudio audio) {
+             if (m_tci_audio) handleReceiveAudio (std::move (audio));
            });
   connect (&m_config, &Configuration::transceiver_TCImodActive, this, &MainWindow::tci_mod_active);
   connect(&m_config, &Configuration::continuousAudioAvailable, this,
@@ -2773,6 +2720,78 @@ void MainWindow::fixStop()
   } else if(m_mode=="JTTY") {
     m_hsymStop=620;
   }
+}
+
+void MainWindow::handleReceiveAudio (ReceiveAudio audio)
+{
+  m_receiveQueue.enqueue (std::move (audio));
+  // decode() may dispatch GUI events. Queue nested deliveries until the
+  // current DSP invocation has finished using its consumer-owned samples.
+  if (m_receivingAudio) return;
+  m_receivingAudio = true;
+  while (!m_receiveQueue.isEmpty ())
+    {
+      auto const block = m_receiveQueue.dequeue ();
+#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
+      if (m_automated_test) Q_EMIT liveAudioTestReceiveBlock (block);
+#endif
+      if (m_wav_load_coordinator.isLoading () || m_diskData)
+        {
+          m_receiveConsumer.invalidate ();
+          continue;
+        }
+      auto const previousEpoch = m_receiveConsumer.epoch ();
+      if (!m_receiveConsumer.accept (block, dec_data))
+        {
+#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
+          if (m_automated_test)
+            {
+              Q_EMIT liveAudioTestReceiveRejected (block->end ());
+              Q_EMIT liveAudioTestReceiveRange (block->epoch, block->start, block->end (), false);
+            }
+#endif
+          continue;
+        }
+      if (previousEpoch != m_receiveConsumer.epoch ())
+        {
+          m_referenceInput.reset ();
+          beginDecoderInput ();
+        }
+      auto const frames = block->end ();
+#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
+      if (m_automated_test)
+        Q_EMIT liveAudioTestReceiveRange (block->epoch, block->start, frames, true);
+      if (m_automated_test && frames > 0
+          && isSignalConnected (QMetaMethod::fromSignal (
+               &MainWindow::liveAudioTestReceiveCallback)))
+        {
+          QMutexLocker lock {&dec_data_mutex ()};
+          auto const currentFrames = qint64 {block->sourceFrames ()};
+          auto const sample = frames <= currentFrames
+            ? dec_data.d2[frames - 1] : qint16 {0};
+          Q_EMIT liveAudioTestReceiveCallback (frames, currentFrames, sample);
+        }
+#endif
+      if (block->silentPrefix)
+        {
+          if (m_mode == "JTTY") continue;
+          int end = block->end ();
+          m_referenceInput.reset (end);
+          int nsps = 2 * m_FFTSize;
+          symspec_silence_ (&dec_data, &end, &nsps, &m_ihsym);
+          if (m_mode == "WSPR" || m_mode == "FST4W")
+            {
+              fixStop ();
+              wspr_downsample_silence_ (&end);
+              if (m_ihsym >= 3 * m_hsymStop / 4) m_dialFreqRxWSPR = m_operatingFrequency.rx ();
+            }
+          continue;
+        }
+      m_activeReceiveAudio = block;
+      dataSink (frames);
+      m_activeReceiveAudio.reset ();
+    }
+  m_receivingAudio = false;
 }
 
 //-------------------------------------------------------------- dataSink()
@@ -6721,6 +6740,72 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
   tuneButtonTimer.stop ();
   if (!rejectedDuringTuneStop)
     return tr ("Tune re-enabled while tuneButtonTimer was still active.");
+
+  // Late FST4W-120 silentPrefix after FST4-1800 must refresh m_hsymStop, dial frequency,
+  // and m_referenceInput; stale queued silentPrefix blocks must be ignored in JTTY mode.
+  {
+    auto const savedMode = m_mode;
+    auto const savedPeriod = m_TRperiod;
+    auto const savedStop = m_hsymStop;
+    auto const savedDial = m_dialFreqRxWSPR;
+    auto const savedIhsym = m_ihsym;
+    auto const savedFft = m_FFTSize;
+    auto const savedDisk = m_diskData;
+    auto const savedTci = m_tci_audio;
+    m_FFTSize = 3456;
+    m_diskData = false;
+    m_tci_audio = false;
+    auto makePrefix = [] (int prefixSamples, int periodFrames) {
+      auto const ep = receiveAudioEpochCounter ().fetch_add (1, std::memory_order_relaxed) + 1;
+      auto source = std::make_shared<ReceiveAudioSourceState> ();
+      source->epoch = ep;
+      source->frames = prefixSamples;
+      auto block = std::make_shared<ReceiveAudioBlock> ();
+      block->epoch = ep;
+      block->start = 0;
+      block->periodFrames = periodFrames;
+      block->periodStartUtcMs = 1800000;
+      block->silentPrefix = prefixSamples;
+      block->source = source;
+      return ReceiveAudio {std::move (block)};
+    };
+    m_mode = QStringLiteral ("FST4W");
+    m_TRperiod = 120;
+    m_hsymStop = 6232; // stale FST4-1800 stop
+    m_dialFreqRxWSPR = m_operatingFrequency.rx () + 1000;
+    m_ihsym = 0;
+    handleReceiveAudio (makePrefix (347 * 3456, 120 * RX_SAMPLE_RATE));
+    int const expectedFst4wStop = m_config.decode_at_52s () ? 396 : 387;
+    bool const fst4wOk = (m_hsymStop == expectedFst4wStop && m_ihsym == 347
+                          && m_dialFreqRxWSPR == m_operatingFrequency.rx ());
+    QVector<QPair<int, int>> refCalls;
+    m_referenceInput.consume (dec_data.d2, 348 * 3456, 2, [&] (short * ptr, int count) {
+      refCalls.append ({int (ptr - dec_data.d2), count});
+    });
+    bool const refPrefixSkipped = (refCalls.size () == 2
+                                   && refCalls[0] == qMakePair (0, 0)
+                                   && refCalls[1] == qMakePair (347 * 3456, 3456));
+    m_mode = QStringLiteral ("JTTY");
+    m_ihsym = 12;
+    handleReceiveAudio (makePrefix (200 * 3456, 120 * RX_SAMPLE_RATE));
+    bool const jttyIgnored = (m_ihsym == 12);
+    m_receiveConsumer.invalidate ();
+    m_referenceInput.reset ();
+    m_mode = savedMode;
+    m_TRperiod = savedPeriod;
+    m_hsymStop = savedStop;
+    m_dialFreqRxWSPR = savedDial;
+    m_ihsym = savedIhsym;
+    m_FFTSize = savedFft;
+    m_diskData = savedDisk;
+    m_tci_audio = savedTci;
+    if (!fst4wOk)
+      return tr ("FST4W-120 silentPrefix did not refresh stale m_hsymStop or dial frequency.");
+    if (!refPrefixSkipped)
+      return tr ("MainWindow silentPrefix did not advance m_referenceInput past skipped silence.");
+    if (!jttyIgnored)
+      return tr ("JTTY mode did not ignore a queued silentPrefix block.");
+  }
   return {};
 }
 
@@ -13900,6 +13985,8 @@ void MainWindow::on_sbTR_valueChanged(int value)
     }
     m_wideGraph->setPeriod (value, m_nsps);
     progressBar.setMaximum (value);
+    if (m_mode == "FST4" || m_mode == "FST4W" || m_mode == "Q65" || m_mode == "FreqCal")
+      fixStop ();
   }
   //  if(m_transmitting) on_stopTxButton_clicked();      //### Is this needed or desirable? ###
   if (m_mode=="FST4") chk_FST4_freq_range();

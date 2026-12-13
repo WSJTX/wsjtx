@@ -347,6 +347,16 @@ void Detector::resetPeriodBuffer ()
   m_bufferPos = 0;
 }
 
+void Detector::resetPositionedInput ()
+{
+  m_positionedStarted = false;
+  m_disciplinedInput = false;
+  m_inputResampler.reset ();
+  m_recoveryBoundaryUtcMs = 0;
+  m_bufferPos = 0;
+  m_downsampleState.fill (0);
+}
+
 void Detector::beginPositionedPeriod (qint64 utcMs)
 {
   QMutexLocker lock {&dec_data_mutex ()};
@@ -596,10 +606,7 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
     {
       discardPendingInput (QStringLiteral ("disk replay"));
       endContinuousReception (JttyReceiveReason::Replay);
-      m_positionedStarted = false;
-      m_recoveryBoundaryUtcMs = 0;
-      m_bufferPos = 0;
-      m_downsampleState.fill (0);
+      resetPositionedInput ();
       if (!timing.unplaceable) return size;
     }
   auto const periodMs = std::llround (m_period * 1000);
@@ -810,8 +817,32 @@ qint64 Detector::commitInputBlock (char const * data, qint64 size,
       // A read observation supplies the sub-period arrival estimate.
       if (timing.arrivalUtcMs > 0
           || m_stream_clock.reference () == AudioStreamClock::Reference::CaptureAnchor)
-        if (!writePositionedSilence (offset * m_inputSampleRate / 1000))
-          return -1;
+        {
+          auto const frames = offset * m_inputSampleRate / 1000;
+          // Both period buffers and the FIR history start at zero. Publish
+          // whole silent steps together and keep the partial step for live PCM.
+          auto const step = m_samplesPerFFT * m_downSampleFactor;
+          auto const whole = frames / step * step;
+          if (m_period >= 120 && whole > 0 && whole / m_downSampleFactor <= d2Capacity)
+            {
+              ReceiveAudio prefix;
+              {
+                QMutexLocker lock {&dec_data_mutex ()};
+                if (dec_data_input_blocked ())
+                  {
+                    resetPositionedInput ();
+                    return size;
+                  }
+                m_positionedFrame = whole;
+                auto const end = int (whole / m_downSampleFactor);
+                m_receiveAudioProducer.setFrames (end);
+                prefix = m_receiveAudioProducer.capture (end, m_period, true);
+              }
+              Q_EMIT framesWritten (prefix->end ());
+              Q_EMIT audioBlock (prefix);
+            }
+          if (!writePositionedSilence (frames - m_positionedFrame)) return -1;
+        }
     }
   if (continuing && timing.omittedFrames)
     {

@@ -210,6 +210,7 @@ void MainWindow::setupFST4()
   ui->sbTR->values ({15, 30, 60, 120, 300, 900, 1800});
   ui->sbTR->setValue (m_settings->value ("TRPeriod_FST4", 60).toInt());    // remember sbTR settings by mode
   m_TRperiod=ui->sbTR->value();
+  fixStop ();
   scheduleModeRefresh (50, QStringLiteral ("FST4"), [=] {on_sbTR_valueChanged (ui->sbTR->value());});
   setTxFirstModeEnabled (true);
   statusChanged();
@@ -725,6 +726,7 @@ void MainWindow::setupQ65()
   // restore last used parameters
   ui->sbTR->setValue (m_settings->value ("TRPeriod_Q65", 30).toInt());
   m_TRperiod=ui->sbTR->value();
+  fixStop ();
   ui->sbFtol->setValue (m_settings->value ("Ftol_Q65", 50).toInt());
   ui->sbSubmode->setValue(m_settings->value("SubMode_Q65",0).toInt());
   m_nSubMode=ui->sbSubmode->value();

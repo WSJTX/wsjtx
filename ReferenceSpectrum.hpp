@@ -25,7 +25,7 @@ public:
     end_ = end;
     mode_ = mode;
   }
-  void reset () { end_ = 0; mode_ = -1; }
+  void reset (int end = 0) { end_ = end; mode_ = -1; }
 private:
   int end_ = 0;
   int mode_ = -1;

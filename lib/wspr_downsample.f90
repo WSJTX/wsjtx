@@ -18,6 +18,7 @@ subroutine wspr_downsample(id2,k)
   real*4 ssum(NSMAX)
   integer*2 id2(NMAX)
   complex c0
+  complex ctmp(64)
   common/c0com/c0(NDMAX)
   data rms/999.0/,k0/99999999/,nfft3z/0/,nsps/8192/,nbfo/1500/
   save
@@ -73,4 +74,23 @@ subroutine wspr_downsample(id2,k)
   enddo
 
 999 return
+! Advance past whole silent blocks without replaying zero-valued PCM.
+entry wspr_downsample_silence(k)
+  ja=0
+  ssum=0.
+  x2=0.
+  c0=(0.,0.)
+  x0=0.
+  call mixlpf(x0,nbfo,ctmp)
+  if(k.lt.0 .or. k.gt.NMAX) then
+     k0=99999999
+     k1=0
+     k8=0
+  else
+     nblks=k/(NFFT1/2)
+     k1=nblks*(NFFT1/2)
+     k8=nblks*(NFFT1/16)
+     k0=k
+  endif
+  return
 end subroutine wspr_downsample

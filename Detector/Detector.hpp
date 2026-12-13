@@ -70,6 +70,7 @@ protected:
 private:
   void clear ();		// discard buffer contents
   void resetPeriodBuffer ();
+  void resetPositionedInput ();
   void beginPositionedPeriod (qint64 utcMs);
   void finishPositionedPeriod ();
   void processBufferedFrames (qint64 frameLimit);

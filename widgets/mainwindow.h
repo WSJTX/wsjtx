@@ -1212,6 +1212,7 @@ private:
   SoundOutputRouter * m_outputRouter {nullptr};
   void applyAudioSourceSelection ();
   void connectAudioOutput ();
+  void handleReceiveAudio (ReceiveAudio audio);
   void showSoundOutMessage (QString const& message);
   bool networkTxStopping () const;
   bool expireNetworkTxDrain (quint64 epoch);

@@ -144,6 +144,10 @@ set (receive_handoff_scenarios
     clock_resampler_preserves_packetization_and_gaps
     arrival_finish_flushes_only_captured_tail
     disciplined_continuous_segment_boundaries
+    positioned_late_start
+    positioned_late_start_skips_reference_prefix
+    wspr_downsample_silence_resets_and_matches_replay
+    positioned_late_start_blocked_resets_positioning
     echo_capture_starts_at_first_sample
     echo_quarantine_recovers_without_utc_boundary
     positioned_fractional_period_crosses_midnight
