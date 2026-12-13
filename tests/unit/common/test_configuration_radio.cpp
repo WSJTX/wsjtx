@@ -713,7 +713,7 @@ private slots:
         auto const devices = available_audio_devices (direction);
         auto candidate = std::find_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& device) {
           auto const label = device.description ();
-          return supports_audio_pcm (device)
+          return !audio_channel_counts (device, 48000).isEmpty ()
             && QString::fromUtf8 (device.id ()) != label
             && std::count_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& other) {
               return other.description () == label;

@@ -342,12 +342,12 @@ namespace
 #endif
   }
 
-  QList<int> audio_channel_counts (AudioDeviceInfo const& device)
+  QList<int> audio_channel_counts (AudioDeviceInfo const& device, unsigned sample_rate)
   {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     QList<int> channels;
     auto format = device.preferredFormat ();
-    format.setSampleRate (48000);
+    format.setSampleRate (sample_rate);
     format.setSampleFormat (QAudioFormat::Int16);
     for (int count : {1, 2})
       {
@@ -356,16 +356,8 @@ namespace
       }
     return channels;
 #else
+    Q_UNUSED (sample_rate);
     return device.supportedChannelCounts ();
-#endif
-  }
-
-  bool supports_audio_pcm (AudioDeviceInfo const& device)
-  {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    return !audio_channel_counts (device).isEmpty ();
-#else
-    return device.supportedCodecs ().contains ("audio/pcm");
 #endif
   }
 
@@ -812,7 +804,7 @@ public:
                  , QDir const& temp_directory
                  , QSettings * settings
                  , LogBook * logbook
-                 , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib);
+                 , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate);
   ~impl ();
 
   bool have_rig ();
@@ -1484,6 +1476,7 @@ private:
   bool alert_QSYmessage_;
   bool alert_Enabled_;
 
+  unsigned const input_sample_rate_;
   AudioDeviceInfo audio_input_device_;
   AudioDeviceInfo next_audio_input_device_;
   AudioDevice::Channel audio_input_channel_;
@@ -1515,8 +1508,8 @@ private:
 // delegate to implementation class
 Configuration::Configuration (QNetworkAccessManager * network_manager, QDir const& temp_directory,
                               QSettings * settings, LogBook * logbook, QWidget * parent,
-                              SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib)
-  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports, hamlib}
+                              SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate)
+  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports, hamlib, input_sample_rate}
 {
 }
 
@@ -2794,7 +2787,7 @@ bool Configuration::impl::move_settings_focus (QList<QWidget *> const& path, int
 
 Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network_manager
                            , QDir const& temp_directory, QSettings * settings, LogBook * logbook
-                           , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib)
+                           , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate)
   : QDialog {parent}
   , construction_trace_ {"configuration.construct"}
   , self_ {self}
@@ -2845,6 +2838,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
                                 // saved in settings
   , udp_server_name_edited_ {false}
   , dns_lookup_id_ {-1}
+  , input_sample_rate_ {input_sample_rate}
   , audio_input_channel_ {AudioDevice::Mono}
   , next_audio_input_channel_ {AudioDevice::Mono}
   , audio_output_channel_ {AudioDevice::Mono}
@@ -9438,7 +9432,7 @@ AudioDeviceInfo Configuration::impl::find_audio_device (AudioDirection mode, QCo
       if (selected != devices.cend ())
         {
           QList<QVariant> channel_counts;
-          auto scc = audio_channel_counts (*selected);
+          auto scc = audio_channel_counts (*selected, mode == AudioDirection::Input ? input_sample_rate_ : 48000);
           copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
           combo_box->insertItem (0, audio_device_display_name (*selected),
                                  QVariant::fromValue (audio_info_type {*selected, channel_counts}));
@@ -9461,6 +9455,7 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
   using std::copy;
   using std::back_inserter;
 
+  auto const sample_rate = mode == AudioDirection::Input ? input_sample_rate_ : 48000;
   QString const selected_device_name = combo_box->currentText();
   auto const selected_data = combo_box->currentData ();
   auto const selected_device = selected_data.canConvert<audio_info_type> ()
@@ -9499,10 +9494,9 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
     std::vector<std::pair<QString, audio_info_type>> device_items;
 
     Q_FOREACH(auto const& p, devices) {
-      // Check if the device supports the "audio/pcm" codec
-      if (!supports_audio_pcm (p)) {
-          continue; // Skip devices that do not support "audio/pcm"
-      }
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+      if (!p.supportedCodecs ().contains ("audio/pcm")) continue;
+#endif
 #ifndef WIN32
       if (hideCARD_ && audio_device_settings_name (p).contains("CARD=")) {
           continue; // skip ALSA devices on Linux -- we never use them
@@ -9510,7 +9504,8 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
 #endif
       // Convert supported channel counts into something we can store in the item model
       QList<QVariant> channel_counts;
-      auto scc = audio_channel_counts (p);
+      auto scc = audio_channel_counts (p, sample_rate);
+      if (scc.isEmpty ()) continue;
       copy(scc.cbegin(), scc.cend(), back_inserter(channel_counts));
 
       audio_info_type info = qMakePair(p, channel_counts);
@@ -9538,7 +9533,7 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
 
       // convert supported channel counts into something we can store in the item model
       QList<QVariant> channel_counts;
-      auto scc = audio_channel_counts (p);
+      auto scc = audio_channel_counts (p, sample_rate);
       copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
 
       combo_box->addItem (audio_device_display_name (p), QVariant::fromValue (audio_info_type {p, channel_counts}));
