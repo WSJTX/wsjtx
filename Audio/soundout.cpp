@@ -101,8 +101,9 @@ bool SoundOutput::checkStream (bool startup)
 
 bool SoundOutput::reportStreamError (QAudio::Error streamError, bool startup)
 {
+  if (streamError != QAudio::UnderrunError) m_underrunReported = false;
   if (streamError == QAudio::NoError) return true;
-  if (m_healthTimer) m_healthTimer->stop ();
+  if (m_healthTimer && streamError != QAudio::UnderrunError) m_healthTimer->stop ();
   // A backend may emit Stopped synchronously from start(). Report its final result once.
   if (m_startingSequence == m_backendStartSequence)
     {
@@ -124,6 +125,9 @@ bool SoundOutput::reportStreamError (QAudio::Error streamError, bool startup)
       break;
 
     case QAudio::UnderrunError:
+      // Some backends keep reporting the same underrun after playback recovers.
+      if (m_underrunReported) return true;
+      m_underrunReported = true;
       message = tr ("Audio data not being fed to the audio output device fast enough.");
       break;
 
@@ -136,7 +140,7 @@ bool SoundOutput::reportStreamError (QAudio::Error streamError, bool startup)
     }
   if (startup && streamError != QAudio::UnderrunError) m_startupError = streamError;
   Q_EMIT error ({m_context, txBackendError (streamError), message});
-  return false;
+  return streamError == QAudio::UnderrunError;
 }
 
 void SoundOutput::setFormat (AudioDeviceInfo const& device, unsigned channels, int frames_buffered)
@@ -158,6 +162,7 @@ void SoundOutput::restart (QIODevice * source, TxEvidence::TxPlaybackContext con
     }
   m_context = context;
   auto const backendStartSequence = ++m_backendStartSequence;
+  m_underrunReported = false;
   m_startupError = QAudio::NoError;
   m_deferredStartupError = QAudio::NoError;
   QString failure;
@@ -498,7 +503,7 @@ void SoundOutput::handleStateChanged (QAudio::State newState,
 
     case QAudio::ActiveState:
       if (m_healthTimer && m_startingSequence != backendStartSequence
-          && m_stream->error () == QAudio::NoError)
+          && (m_stream->error () == QAudio::NoError || m_stream->error () == QAudio::UnderrunError))
         m_healthTimer->start ();
       Q_EMIT status (tr ("Sending"));
       if (!isCurrentStream (context, backendStartSequence)) return;

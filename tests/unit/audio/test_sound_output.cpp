@@ -433,6 +433,25 @@ private Q_SLOTS:
 
 #endif
 
+  void underrun_keeps_health_polling_until_a_hard_error ()
+  {
+    SoundOutput output;
+    ++output.m_backendStartSequence;
+    output.m_healthTimer = new QTimer {&output};
+    output.m_healthTimer->start (1000);
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    output.reportStreamError (QAudio::UnderrunError);
+    QVERIFY (output.m_healthTimer->isActive ());
+    output.reportStreamError (QAudio::UnderrunError);
+    QCOMPARE (errors.count (), 1);
+    output.reportStreamError (QAudio::NoError);
+    output.reportStreamError (QAudio::UnderrunError);
+    QCOMPARE (errors.count (), 2);
+    output.reportStreamError (QAudio::IOError);
+    QVERIFY (!output.m_healthTimer->isActive ());
+    QCOMPARE (errors.count (), 3);
+  }
+
   void stopped_output_does_not_keep_polling_health ()
   {
     SoundOutput output;
