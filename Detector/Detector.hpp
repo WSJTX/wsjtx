@@ -34,7 +34,8 @@ public:
   Detector (unsigned frameRate, double periodLengthInSeconds, unsigned downSampleFactor = 4u,
             QObject * parent = 0);
 
-  void setTRPeriod (double period);
+  enum class PeriodOrigin { UTC, FirstSample };
+  void setTRPeriod (double period, PeriodOrigin origin = PeriodOrigin::UTC);
   Q_SLOT void setReceivePolicy (ReceivePolicy);
   Q_SLOT void setReceiveContext (quint64);
   Q_SLOT void setInputStopReason (JttyReceiveReason);
@@ -99,6 +100,7 @@ private:
 
   unsigned m_frameRate;
   double   m_period;
+  PeriodOrigin m_periodOrigin {PeriodOrigin::UTC};
   unsigned m_downSampleFactor;
   bool m_inputRateSupported;
   qint32 m_samplesPerFFT;	// after any down sampling

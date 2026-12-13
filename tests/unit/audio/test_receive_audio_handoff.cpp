@@ -1079,6 +1079,78 @@ private Q_SLOTS:
     QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (0));
   }
 
+  void echo_capture_starts_at_first_sample ()
+  {
+    Detector detector {12000, 3.0, 1};
+    detector.setBlockSize (3456);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setTRPeriod (3.0, Detector::PeriodOrigin::FirstSample);
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    int blocks = 0;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      ++blocks;
+      QVERIFY (consumer.accept (audio, *received));
+    });
+    std::vector<short> samples (3456, patternA);
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 92700;
+    for (int i = 1; i <= 9; ++i)
+      {
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                            6912, timing), qint64 (6912));
+        QCOMPARE (blocks, i);
+        timing.arrivalUtcMs += 288;
+      }
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (92700));
+    QCOMPARE (received->params.kin, 9 * 3456);
+    QVERIFY (std::all_of (received->d2, received->d2 + 9 * 3456,
+                          [] (short sample) { return sample == patternA; }));
+  }
+
+  void echo_quarantine_recovers_without_utc_boundary ()
+  {
+    Detector detector {12000, 3.0, 1};
+    detector.setBlockSize (3456);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setTRPeriod (3.0, Detector::PeriodOrigin::FirstSample);
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    int blocks = 0;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      ++blocks;
+      QVERIFY (consumer.accept (audio, *received));
+    });
+    std::vector<short> initial (3456, patternA);
+    std::vector<short> resumed (3456, patternB);
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 92700;
+    timing.locallyDrained = true;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (initial.data ()),
+                                        6912, timing), qint64 (6912));
+    QCOMPARE (blocks, 1);
+    AudioInputBlockTiming broken;
+    broken.arrivalUtcMs = 93500;
+    broken.unplaceable = true;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (initial.data ()),
+                                        6912, broken), qint64 (6912));
+    auto const blocksAfterQuarantine = blocks;
+    // Recover mid-UTC-period (94200 % 3000 == 1200 ms) without waiting for 96000.
+    AudioInputBlockTiming clean;
+    clean.arrivalUtcMs = 94200;
+    clean.locallyDrained = true;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (resumed.data ()),
+                                        6912, clean), qint64 (6912));
+    QCOMPARE (detector.timingStatistics ().estimatedRecoveries, quint64 (1));
+    QCOMPARE (blocks, blocksAfterQuarantine + 1);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (94200));
+    QCOMPARE (received->params.kin, 3456);
+    QVERIFY (std::all_of (received->d2, received->d2 + 3456,
+                          [] (short sample) { return sample == patternB; }));
+  }
+
   void positioned_fractional_period_crosses_midnight ()
   {
     Detector detector {12000, 7.5, 1};

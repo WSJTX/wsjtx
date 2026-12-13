@@ -144,6 +144,8 @@ set (receive_handoff_scenarios
     clock_resampler_preserves_packetization_and_gaps
     arrival_finish_flushes_only_captured_tail
     disciplined_continuous_segment_boundaries
+    echo_capture_starts_at_first_sample
+    echo_quarantine_recovers_without_utc_boundary
     positioned_fractional_period_crosses_midnight
     positioned_downsampling_keeps_boundary_history
     unknown_gap_retains_prefix_and_recovers_at_boundary

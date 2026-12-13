@@ -981,7 +981,8 @@ void MainWindow::setupEcho()
   m_TRperiod=3.0;
   if (!m_tci_audio) {
     m_modulator->setTRPeriod(m_TRperiod); // TODO - not thread safe
-    m_detector->setTRPeriod(m_TRperiod); // marshals to the audio thread
+    // Echo measures the samples captured after the transmit and receive delay.
+    m_detector->setTRPeriod (m_TRperiod, Detector::PeriodOrigin::FirstSample);
   }
   initializeFFT(6912);
   m_hsymStop=9;

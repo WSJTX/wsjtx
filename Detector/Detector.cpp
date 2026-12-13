@@ -68,19 +68,20 @@ void Detector::setBlockSize (unsigned n)
   m_samplesPerFFT = n;
 }
 
-void Detector::setTRPeriod (double period)
+void Detector::setTRPeriod (double period, PeriodOrigin origin)
 {
   if (QThread::currentThread () != thread ())
     {
-      QMetaObject::invokeMethod (this, [this, period] { setTRPeriod (period); },
+      QMetaObject::invokeMethod (this, [this, period, origin] { setTRPeriod (period, origin); },
                                  Qt::QueuedConnection);
       return;
     }
-  if (m_period != period)
+  if (m_period != period || m_periodOrigin != origin)
     {
       if (!m_pendingInput.isEmpty ()) endContinuousReception (JttyReceiveReason::SourceChanged);
       discardPendingInput ();
       m_period = period;
+      m_periodOrigin = origin;
       if (m_receivePolicy == ReceivePolicy::Timed) m_positionedStarted = false;
       m_recoveryBoundaryUtcMs = 0;
       m_last_period_offset_ms = -1;
@@ -735,13 +736,15 @@ qint64 Detector::writeInputBlock (char const * data, qint64 size,
         m_recoveryBoundaryUtcMs = 0;
       else if (timing.locallyDrained && !m_recoveryBoundaryUtcMs)
         m_recoveryBoundaryUtcMs = firstArrival - firstArrival % periodMs + periodMs;
-      bool const continuousReady = m_receivePolicy == ReceivePolicy::ContinuousJtty
+      bool const immediateReady =
+        (m_receivePolicy == ReceivePolicy::ContinuousJtty
+         || m_periodOrigin == PeriodOrigin::FirstSample)
         && timing.locallyDrained && !timing.omittedFrames;
       auto const blockMs = size / qint64 (bytesPerFrame ()) * 1000 / m_inputSampleRate + 1;
-      if (!continuousReady && m_recoveryBoundaryUtcMs && firstArrival >= m_recoveryBoundaryUtcMs
+      if (!immediateReady && m_recoveryBoundaryUtcMs && firstArrival >= m_recoveryBoundaryUtcMs
           && firstArrival % periodMs > blockMs)
         m_recoveryBoundaryUtcMs = firstArrival - firstArrival % periodMs + periodMs;
-      if (!continuousReady
+      if (!immediateReady
           && (!m_recoveryBoundaryUtcMs || firstArrival < m_recoveryBoundaryUtcMs
               || !timing.locallyDrained))
         {
@@ -801,12 +804,13 @@ qint64 Detector::commitInputBlock (char const * data, qint64 size,
   else if (!m_positionedStarted)
     {
       auto const now = m_forceArrivalAnchor ? firstArrival : m_stream_clock.timestamp (firstArrival);
-      beginPositionedPeriod (now - now % periodMs);
+      auto const offset = m_periodOrigin == PeriodOrigin::UTC ? now % periodMs : 0;
+      beginPositionedPeriod (now - offset);
       m_positionedStarted = true;
       // A read observation supplies the sub-period arrival estimate.
       if (timing.arrivalUtcMs > 0
           || m_stream_clock.reference () == AudioStreamClock::Reference::CaptureAnchor)
-        if (!writePositionedSilence ((now % periodMs) * m_inputSampleRate / 1000))
+        if (!writePositionedSilence (offset * m_inputSampleRate / 1000))
           return -1;
     }
   if (continuing && timing.omittedFrames)
