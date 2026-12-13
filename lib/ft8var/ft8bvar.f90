@@ -1625,6 +1625,10 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                     if(iaptype.eq.0) cycle
                     if(iaptype.eq.2 .and. lapcqonly) cycle ! skip weak CQ signals
                     if(iaptype.eq.2 .and. apsym(1).eq.99) cycle ! no valid MyCall template
+                    if(iaptype.eq.11 .and. apsymdxns1(1).eq.99) cycle
+                    if(iaptype.eq.12 .and. apsymdxnsrrr(1).eq.99) cycle
+                    if(iaptype.eq.13 .and. apsymdxns732(1).eq.99) cycle
+                    if(iaptype.eq.14 .and. apsymdxnsr73(1).eq.99) cycle
                     if((ft8_qso_hints_suppressed() .or. .not.lapmyc) .and. iaptype.gt.1 .and. iaptype.lt.15) cycle ! skip AP for mycall in 2..3 minutes after last TX
                     if(iaptype.eq.12 .and. .not.lqsorrr) cycle ! not RRR signal
                     if(iaptype.eq.13 .and. .not.lqso73) cycle ! not 73 signal
@@ -1704,8 +1708,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        apmask(1:29)=1
                        llrz(1:29)=apmag*apsym(1:29)
                        apmask(75:77)=1
-                       llrz(75:76)=apmag*(-1)
-                       llrz(77)=apmag*(+1)
+                       llrz(75:77)=apmag*aptypebitsmy
                     else if(iaptype.eq.11) then ! MyCall <DxCall> ???  ! report rreport type 1 msg
                        if(isubp2.eq.5) then
                           llrz=llrc
