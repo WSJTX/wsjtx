@@ -946,6 +946,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
            });
   connect (m_soundInput, &AudioInputSource::deviceUnavailable, this, [this] {
     requestTxStop (TxEvidence::TxStopReason::Error);
+    if (m_monitoring && !m_tci_audio && !m_config.hamlib_audio_rx ()) monitor (false);
   });
   if (!m_automated_test)
     {

@@ -24,7 +24,7 @@ AudioSourceRouter::AudioSourceRouter (std::unique_ptr<AudioInputSource> device,
   adopt (m_device);
   adopt (m_hamlib);
   connect (m_device, &AudioInputSource::error, this, [this] (QString const& message) {
-    if (m_source == Source::Device) Q_EMIT deviceError (message);
+    if (m_source == Source::Device && !m_deviceUnavailable) Q_EMIT deviceError (message);
   });
 }
 
@@ -45,7 +45,9 @@ void AudioSourceRouter::adopt (AudioInputSource * child)
              if (child == active ()) Q_EMIT error (message);
            });
   connect (child, &AudioInputSource::deviceUnavailable, this, [this, child] {
-    if (child == active ()) Q_EMIT deviceUnavailable ();
+    if (child != active ()) return;
+    if (child == m_device) m_deviceUnavailable = true;
+    Q_EMIT deviceUnavailable ();
   });
   connect (child, &AudioInputSource::status, this,
            [this, child] (QString const& message) {
@@ -95,6 +97,7 @@ void AudioSourceRouter::restartActive ()
     {
       return;
     }
+  m_deviceUnavailable = false;
   active ()->start (m_deviceInfo, m_framesPerBuffer, m_sink,
                     m_downSampleFactor, m_channel);
   // adopt () republishes only the active child's changes, and the selection
@@ -119,6 +122,7 @@ void AudioSourceRouter::start (AudioDeviceInfo const& device, int framesPerBuffe
   m_channel = channel;
   m_started = true;
   m_suspended = true;
+  m_deviceUnavailable = false;
   active ()->start (device, framesPerBuffer, sink, downSampleFactor, channel);
 }
 
@@ -131,12 +135,16 @@ void AudioSourceRouter::suspend ()
 void AudioSourceRouter::resume ()
 {
   m_suspended = false;
-  active ()->resume ();
+  if (m_deviceUnavailable && m_source == Source::Device)
+    restartActive ();
+  else
+    active ()->resume ();
 }
 
 void AudioSourceRouter::stop ()
 {
   m_started = false;
+  m_deviceUnavailable = false;
   m_suspended = true;
   m_sink.clear ();
   // Stop every source, not just the active one: a source that was running when

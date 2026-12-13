@@ -229,6 +229,39 @@ private:
     QCOMPARE (deviceErrors.size (), 1);
   }
 
+  Q_SLOT void resume_reopens_a_lost_local_input_with_its_original_settings ()
+  {
+    auto fixture = std::make_unique<DeviceFixture> ();
+    auto * device = fixture.get ();
+    RecordingSink sink;
+    AudioSourceRouter router {std::move (fixture), nullptr};
+    QSignalSpy deviceErrors {&router, &AudioSourceRouter::deviceError};
+    router.start ({}, 512, &sink, 4, AudioDevice::Right);
+    router.resume ();
+    router.suspend ();
+    device->stop ();
+    Q_EMIT device->deviceUnavailable ();
+    QCOMPARE (device->startCount, 1);
+    router.resume ();
+    QCOMPARE (device->startCount, 2);
+    QCOMPARE (device->framesPerBuffer, 512);
+    QCOMPARE (device->downSampleFactor, 4u);
+    QCOMPARE (device->channel, AudioDevice::Right);
+    device->deliver ("rx");
+    QCOMPARE (sink.pcm, QByteArray {"rx"});
+
+    router.suspend ();
+    router.resume ();
+    QCOMPARE (device->startCount, 2);
+    device->stop ();
+    Q_EMIT device->deviceUnavailable ();
+    Q_EMIT device->error ("disconnected");
+    QCOMPARE (deviceErrors.count (), 0);
+    router.stop ();
+    router.resume ();
+    QCOMPARE (device->startCount, 2);
+  }
+
   Q_SLOT void device_unavailability_follows_the_active_source ()
   {
     auto fixture = std::make_unique<DeviceFixture> ();

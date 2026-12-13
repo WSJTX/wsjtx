@@ -68,6 +68,7 @@ private:
   unsigned m_downSampleFactor {1};
   AudioDevice::Channel m_channel {AudioDevice::Mono};
   bool m_started {false};
+  bool m_deviceUnavailable {false};
   bool m_suspended {true};
 };
 

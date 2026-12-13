@@ -58,6 +58,19 @@ private Q_SLOTS:
     QCOMPARE (notifications, QStringList ({"device unavailable", "selected input disconnected"}));
   }
 
+  void suspended_device_loss_preserves_safety_without_a_modal_error ()
+  {
+    TestAudioSink sink;
+    SoundInput input;
+    input.m_sink = &sink;
+    QSignalSpy unavailable {&input, &AudioInputSource::deviceUnavailable};
+    QSignalSpy errors {&input, &AudioInputSource::error};
+    input.suspend ();
+    input.reportDeviceUnavailable ("input disconnected");
+    QCOMPARE (unavailable.count (), 1);
+    QCOMPARE (errors.count (), 0);
+  }
+
   void sticky_underrun_does_not_interrupt_recovered_input ()
   {
     TestAudioSink sink;

@@ -101,6 +101,7 @@ void SoundInput::start(AudioDeviceInfo const& requestedDevice, int framesPerBuff
   Q_ASSERT (sink);
 
   stop ();
+  m_suspended = false;
 
   auto device = requestedDevice;
   if (device.isNull ())
@@ -204,6 +205,7 @@ void SoundInput::start(AudioDeviceInfo const& requestedDevice, int framesPerBuff
 
 void SoundInput::suspend ()
 {
+  m_suspended = true;
   if (m_healthTimer) m_healthTimer->stop ();
   if (m_stream)
     {
@@ -216,13 +218,15 @@ void SoundInput::suspend ()
 
 void SoundInput::reportDeviceUnavailable (QString const& message)
 {
+  auto const suspended = m_suspended;
   stop ();
   Q_EMIT deviceUnavailable ();
-  Q_EMIT error (message);
+  if (!suspended) Q_EMIT error (message);
 }
 
 void SoundInput::resume ()
 {
+  m_suspended = false;
 //  qDebug() << "Resume" << fmod(0.001*QDateTime::currentMSecsSinceEpoch(),6.0);
   if (m_sink)
     {
