@@ -119,6 +119,7 @@ foreach (program "${JT9}" "${WSJT_CODEC}")
   # Representative CLI diagnostic / exit-2 / retired-option wiring on both binaries.
   require_rejection (-Q 6)
   require_mode_result ("invalid value for -b: D.*A-C for JT65" -b D --jt65)
+  require_mode_result ("invalid value for -b: E.*A-D for Q65 at 15 s" -b E -p 15 --q65)
   execute_process (
     COMMAND "${program}" --tx-jt9 --ft8 "${missing_wav}"
     OUTPUT_VARIABLE stdout
@@ -178,6 +179,15 @@ execute_process (
   TIMEOUT 10)
 if (NOT "${result}" STREQUAL "2" OR NOT stderr MATCHES "invalid value for -b: D.*A-C for JT65")
   message (FATAL_ERROR "wsjt-codec did not reject its invalid startup submode: ${stderr}")
+endif ()
+execute_process (
+  COMMAND "${program}" -b E -p 15 --q65
+  INPUT_FILE "${empty_stdin}"
+  RESULT_VARIABLE result
+  ERROR_VARIABLE stderr
+  TIMEOUT 10)
+if (NOT "${result}" STREQUAL "2" OR NOT stderr MATCHES "invalid value for -b: E.*A-D for Q65 at 15 s")
+  message (FATAL_ERROR "wsjt-codec did not reject its invalid Q65-15 startup submode: ${stderr}")
 endif ()
 execute_process (
   COMMAND "${program}" -6 -9

@@ -100,7 +100,7 @@ finished 133430
 | JT9 | `decode`, `render` | 60; with `--fast`, 5, 10, 15 or 30, given with `--period` | 1 s in; fast JT9 at the start | sends `submode` (A to H; fast E to H) and `fast`; H round-trips at `--freq` 1000, not 1500, as jt9 decodes it |
 | JT65 | `decode`, `render` | 60 | 1 s in | sends `submode` (A to C) |
 | JT4 | `decode`, `render` | 60 | 1 s in | sends `submode` (A to G) |
-| Q65 | `decode`, `render` | 60, 15, 30, 120 or 300 | 1 s in; 0.5 s at 15 and 30 s | sends `submode` (to render: A to C at 15 s, A to D at 30, A to E at 60 and 300, A to F at 120) |
+| Q65 | `decode`, `render` | 60, 15, 30, 120 or 300 | 1 s in; 0.5 s at 15 and 30 s | sends `submode` (A to D at 15 s, A to E at 30, A to F at 60, 120 and 300) |
 | FST4 | `decode`, `render` | 60, 15, 30, 120, 300, 900 or 1800 | 1 s in; 0.5 s at 15 s | takes `--low` and `--high`, its F Low and F High, as 600 and 1400 by default, and decodes back with them 200 Hz either side of `--freq`; `render` is refused at 900 and 1800 s, over 600 s of audio |
 | FST4W | `decode`, `render` | 120, 300, 900 or 1800 | 1 s in | `render` is refused at 900 and 1800 s, over 600 s of audio |
 | WSPR | `decode`, `render` | 120 | 1 s in | |

@@ -1664,6 +1664,10 @@ private slots:
       << k1abc << QStringList {};
     // A carried rxfreq is held to 200..5000 Hz on entry, as WSJT-X's Rx Freq,
     // so it is never declined there (test/apply_routing_test.f90, frame RX/TX).
+    QTest::newRow ("Q65-15E") << q65 << q65Keys << QJsonObject {{"submode", "E"}}
+      << QString {"submode"} << QString {"Q65"} << QString {"submode must be from 0 to 3 at 15 s in Q65"} << k1abc << QStringList {};
+    QTest::newRow ("Q65-30F") << q65 << q65Keys << QJsonObject {{"trperiod", 30}, {"submode", "F"}}
+      << QString {"submode"} << QString {"Q65"} << QString {"submode must be from 0 to 4 at 30 s in Q65"} << k1abc << QStringList {};
     QTest::newRow ("Q65 trperiod 45") << q65 << q65Keys << QJsonObject {{"trperiod", 45}} << QString {"trperiod"} << QString {"Q65"}
       << QString {"trperiod must be one of 15, 30, 60, 120 or 300 s in Q65"} << k1abc << QStringList {};
     QTest::newRow ("FST4 noise_blanker_level 30") << fst4 << fst4Keys << QJsonObject {{"noise_blanker_level", 30}}

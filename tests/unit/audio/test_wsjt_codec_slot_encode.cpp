@@ -1589,9 +1589,10 @@ private slots:
     {
       return with (row ("Q65", text), submode, trperiod);
     };
-    for (int submode = 0; submode <= 2; ++submode) rows << r ("K1ABC W9XYZ -12", submode, 15);
-    rows << r ("K1ABC W9XYZ R-07", 3, 30) << r ("W9XYZ K1ABC RR73", 4, 60) << r ("CQ K1ABC FN42", 5, 120)
-         << r ("K1ABC W9XYZ 73", 0, 300);
+    for (int submode = 0; submode <= 3; ++submode) rows << r ("K1ABC W9XYZ -12", submode, 15);
+    rows << r ("K1ABC W9XYZ R-07", 3, 30) << r ("K1ABC W9XYZ R-07", 4, 30)
+         << r ("W9XYZ K1ABC RR73", 4, 60) << r ("W9XYZ K1ABC RR73", 5, 60)
+         << r ("CQ K1ABC FN42", 5, 120) << r ("K1ABC W9XYZ 73", 0, 300) << r ("K1ABC W9XYZ 73", 5, 300);
     auto copied = r ("W9XYZ K1ABC R-10", 0, 60);
     copied.copied = true;
     rows << copied << r ("W9XYZ K1ABC R-10", 0, 60);
@@ -2699,9 +2700,9 @@ private slots:
     add ("JT65 D", R"({"t":"pack","id":1,"mode":"JT65","submode":"D","text":"CQ K1ABC FN42"})", "bad_request", "submode");
     add ("JT9 8", R"({"t":"pack","id":1,"mode":"JT9","submode":8,"text":"CQ K1ABC FN42"})", "bad_request", "submode");
     add ("JT4 aa", R"({"t":"pack","id":1,"mode":"JT4","submode":"aa","text":"CQ K1ABC FN42"})", "bad_request", "submode");
-    add ("Q65-15D", R"({"t":"pack","id":1,"mode":"Q65","submode":"D","trperiod":15,"text":"CQ K1ABC FN42"})",
+    add ("Q65-15E", R"({"t":"pack","id":1,"mode":"Q65","submode":"E","trperiod":15,"text":"CQ K1ABC FN42"})",
          "bad_request", "submode");
-    add ("Q65-60F", R"({"t":"pack","id":1,"mode":"Q65","submode":"F","trperiod":60,"text":"CQ K1ABC FN42"})",
+    add ("Q65-30F", R"({"t":"pack","id":1,"mode":"Q65","submode":"F","trperiod":30,"text":"CQ K1ABC FN42"})",
          "bad_request", "submode");
     add ("Q65 no trperiod", R"({"t":"pack","id":1,"mode":"Q65","submode":"A","text":"CQ K1ABC FN42"})",
          "bad_request", "trperiod");

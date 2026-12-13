@@ -9,7 +9,7 @@ module decoder_engine
        counting_jt9_decoder,jt9_decoded,counting_jt65_decoder,jt65_decoded, &
        counting_jt4_decoder,jt4_decoded, &
        counting_q65_decoder,q65_decoded,counting_fst4_decoder,fst4_decoded
-  use q65_decode, only: q65_options
+  use q65_decode, only: q65_options,q65_max_submode
   use fst4_decode, only: fst4_options
   use fst4_host_support, only: prepare_fst4_host,finish_fst4_host
   use q65_host_support, only: load_q65_history,save_q65_history,write_q65_curves,write_q65_diagnostic
@@ -1171,11 +1171,14 @@ contains
     type(engine_q65_options), intent(in) :: options
     logical, intent(in) :: check_utc
     type(option_problem) :: problem
+    integer :: highest
     problem=option_problem()
-    if(.not.any(options%period_seconds==[15,30,60,120,300])) then
+    highest=q65_max_submode(options%period_seconds)
+    if(highest<0) then
        problem=option_problem('period_seconds','one of 15, 30, 60, 120 or 300 s')
-    else if(options%submode<0.or.options%submode>5) then
-       problem=option_problem('submode','from 0 to 5')
+    else if(options%submode<0.or.options%submode>highest) then
+       problem%field='submode'
+       write(problem%limit,'(a,i0,a,i0,a)') 'from 0 to ',highest,' at ',options%period_seconds,' s'
     else if(options%depth<1.or.options%depth>3) then
        problem=option_problem('depth','from 1 to 3')
     else if(options%max_drift_symbol_rates<0.or.options%max_drift_symbol_rates>50) then

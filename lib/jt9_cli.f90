@@ -495,12 +495,16 @@ contains
       integer, intent(in) :: selected_mode
       logical, intent(out) :: err
 
-      integer :: maximum
+      integer :: default_maximum, maximum, period
       character(len=16) :: mode_name
       character(len=64) :: reason
 
       err = .false.
-      maximum = submode_limit(selected_mode)
+      default_maximum = submode_limit(selected_mode)
+      maximum = default_maximum
+      period = nint(cfg%trperiod)
+      if (selected_mode == 66 .and. cfg%trperiod == real(period, kind=8)) &
+           maximum = submode_limit(selected_mode, period)
       if (nsubmode <= maximum) return
       select case (selected_mode)
       case (4)
@@ -512,7 +516,12 @@ contains
       case default
          mode_name = 'selected mode'
       end select
-      reason = 'must be A-' // achar(iachar('A') + maximum) // ' for ' // trim(mode_name)
+      if (maximum < default_maximum) then
+         write(reason, '(A,A,A,I0,A)') 'must be A-', achar(iachar('A') + maximum), &
+              ' for Q65 at ', period, ' s'
+      else
+         reason = 'must be A-' // achar(iachar('A') + maximum) // ' for ' // trim(mode_name)
+      end if
       call set_invalid_option('b', achar(iachar('A') + nsubmode), trim(reason))
       err = .true.
     end subroutine require_mode_submode

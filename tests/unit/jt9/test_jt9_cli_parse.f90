@@ -292,7 +292,10 @@ contains
     integer, parameter :: bad_lengths(11) = [0, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1]
     character(len=8), parameter :: jt65_modes(2) = [character(len=8) :: '-6', '--jt65']
     character(len=4), parameter :: q65_periods(5) = [character(len=4) :: '15', '30', '60', '120', '300']
-    integer :: o, i
+    integer, parameter :: q65_max_letters(5) = [4, 5, 6, 6, 6]
+    character(len=20), parameter :: q65_limits(5) = [character(len=20) :: &
+         'A-D for Q65 at 15 s', 'A-E for Q65 at 30 s', 'A-F for Q65', 'A-F for Q65', 'A-F for Q65']
+    integer :: o, i, j
 
     do o = 1, 2
        do i = 1, size(valid_letters)
@@ -329,14 +332,20 @@ contains
        call assert_true(cfg%action == JT9_ACTION_DECODE_WAV, 'JT9 accepts H')
 
        do i = 1, size(q65_periods)
-          call parse_cli(cfg, 'jt9', .false., .false., '--q65', '-p', trim(q65_periods(i)), trim(b_opts(o)), 'F', 'x.wav')
-          call assert_true(cfg%action == JT9_ACTION_DECODE_WAV, 'Q65 accepts F for all periods')
-          call parse_cli(cfg, 'jt9', .false., .false., '--q65', '-p', trim(q65_periods(i)), trim(b_opts(o)), 'G', 'x.wav')
-          call assert_true(cfg%action == JT9_ACTION_ERROR .and. &
-               index(cfg%error_message, 'A-F for Q65') > 0, 'Q65 rejects G')
-          call parse_cli(cfg, 'jt9', .false., .false., trim(b_opts(o)), 'G', '-p', trim(q65_periods(i)), '--q65', 'x.wav')
-          call assert_true(cfg%action == JT9_ACTION_ERROR .and. &
-               index(cfg%error_message, 'A-F for Q65') > 0, 'Q65 rejects G regardless of order')
+          call parse_cli(cfg, 'jt9', .false., .false., '--q65', '-p', trim(q65_periods(i)), trim(b_opts(o)), &
+               valid_letters(q65_max_letters(i)), 'x.wav')
+          call assert_true(cfg%action == JT9_ACTION_DECODE_WAV .and. cfg%args%nsubmode == q65_max_letters(i) - 1, &
+               'Q65 accepts the widest submode at ' // trim(q65_periods(i)) // ' s')
+          do j = q65_max_letters(i) + 1, 7
+             call parse_cli(cfg, 'jt9', .false., .false., '--q65', '-p', trim(q65_periods(i)), trim(b_opts(o)), &
+                  valid_letters(j), 'x.wav')
+             call assert_true(cfg%action == JT9_ACTION_ERROR .and. index(cfg%error_message, trim(q65_limits(i))) > 0, &
+                  'Q65 rejects submode ' // valid_letters(j) // ' at ' // trim(q65_periods(i)) // ' s')
+             call parse_cli(cfg, 'jt9', .false., .false., trim(b_opts(o)), valid_letters(j), '-p', trim(q65_periods(i)), &
+                  '--q65', 'x.wav')
+             call assert_true(cfg%action == JT9_ACTION_ERROR .and. index(cfg%error_message, trim(q65_limits(i))) > 0, &
+                  'Q65 rejects submode ' // valid_letters(j) // ' at ' // trim(q65_periods(i)) // ' s regardless of order')
+          end do
        end do
 
        call parse_cli(cfg, 'jt9', .false., .false., trim(b_opts(o)), 'H', 'x.wav')

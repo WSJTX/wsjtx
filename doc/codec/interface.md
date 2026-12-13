@@ -325,7 +325,7 @@ The codec exited with status 0.
 | `JT4` | `text`; `submode` A to G | `cwid` |
 | `JT9` | `text`; `submode` A to H | `spacing`, `cwid`; `fast` true, which needs `submode` E to H and `trperiod` 5, 10, 15 or 30, and takes no `spacing` |
 | `JT65` | `text`; `submode` A to C | `cwid` |
-| `Q65` | `text`; `trperiod` 15, 30, 60, 120 or 300; `submode` A to C at 15 s, A to D at 30, A to E at 60 and 300, A to F at 120 | `copied`, `cwid` |
+| `Q65` | `text`; `trperiod` 15, 30, 60, 120 or 300; `submode` A to D at 15 s, A to E at 30, A to F at 60, 120 and 300 | `copied`, `cwid` |
 | `FST4` | `text`; `trperiod` 15, 30, 60, 120, 300, 900 or 1800 | `spacing`, `cwid`, `wavefreq` |
 | `FST4W` | `text`; `trperiod` 120, 300, 900 or 1800 | `spacing`, `cwid`, `wavefreq` |
 | `WSPR` | `text` | `spacing`, `cwid` |
@@ -726,7 +726,7 @@ A control frame is one JSON object: anything but JSON white space before its `{`
 | --- | --- | --- | --- | --- |
 | `mode` | string or integer | most clients | FT8 (a mode option: `-8`, `-5`, `-9`, `-6`, `-4`, `-7`, `-W`, `-Y`, `-3`, `-k`, `-2`) | The mode to decode: one of the names `ready` lists in `modes`, case aside, or its integer code: FT8 8, FT4 5, JT9 9, JT65 65, JT4 4, FST4 240, FST4W 241 (242 is FST4W with the command line's `-Y`: its decodes show an unresolved hashed call as its hash22 value, `<NNNNNNN>`), Q65 66, MSK144 144. JTTY, ECHO, FREQCAL and WSPR have none. |
 | `trperiod` | number | most clients | 15 (`-p`) | The period, seconds: a finite number above 0 and at most 1800. It starts at 15 s with no mode option (see Command line). |
-| `submode` | string or integer | most clients | A (`-b`) | The submode, where the mode has one: an upper-case letter from A (only its first character is read), or 0 for A and so on. |
+| `submode` | string or integer | most clients | A (`-b`) | The submode, where the mode has one: an upper-case letter from A (only its first character is read), or 0 for A and so on. Q65 accepts A to D at 15 s, A to E at 30 s and A to F at 60, 120 and 300 s. |
 | `depth` | integer | most clients | 1 (`-d`) | WSJT-X's decoding depth: 1 to 3 (Fast, Normal, Deep), with 16, 32, 64 and 128 for its Decode menu's options ([Configure](#configure)); in WSPR, WSJT-X's wsprd options for it ([WSPR](#wspr)). |
 | `nfa` | integer | most clients | 200 (`-L`, `--split` in JT9); FST4 600, or `-L` with `-7` | Lowest audio frequency searched, Hz ([Configure](#configure)). |
 | `nfb` | integer | most clients | 4000 (`-H`); FST4 1400, or `-H` with `-7` | Highest audio frequency searched, Hz ([Configure](#configure)). |

@@ -2986,6 +2986,7 @@ contains
 
   ! Read a slot mode's pack request, or with render .true. its render request.
   subroutine parse_slot_request(buf, render, req)
+    use q65_decode, only: q65_max_submode
     character(len=*),   intent(in)  :: buf
     logical,            intent(in)  :: render
     type(slot_request), intent(out) :: req
@@ -3176,17 +3177,7 @@ contains
     case (65)
        highest = 2
     case (66)
-       ! The GUI's choices for each period.
-       select case (req%trperiod)
-       case (15)
-          highest = 2
-       case (30)
-          highest = 3
-       case (120)
-          highest = 5
-       case default
-          highest = 4
-       end select
+       highest = q65_max_submode(req%trperiod)
     case default
        highest = -1
     end select
