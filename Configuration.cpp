@@ -8705,7 +8705,14 @@ void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
       // split-on has enabled split without applying its frequency.
       auto tx = frequency_adapter_.latest_target (RigFrequency::Path::Tx, false);
       if (!tx && rx_follows_plan)
-        tx = frequency_adapter_.intent (RigFrequency::Path::Tx, showing, true);
+        {
+          // Split can be on even when there is no frequency readback for VFO B.
+          if (!showing && operating_rig_params ().split_mode == TransceiverFactory::split_mode_rig
+              && observed_rig_split_.value_or (false))
+            tx = frequency_adapter_.latest_target (RigFrequency::Path::Tx, true);
+          else
+            tx = frequency_adapter_.intent (RigFrequency::Path::Tx, showing, true);
+        }
       if (tx)
         {
           // A request that carries another target would be rejected next to

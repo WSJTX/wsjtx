@@ -2700,6 +2700,40 @@ private:
   }
 
 private slots:
+  void establishedSimplexDisablesExternalSplitOnlyOnPlan ()
+  {
+    using namespace RigFrequency;
+    Transceiver::logger_type logger;
+    DeferredSplitRig rig {&logger};
+    QObject guard;
+    auto& d = dialog ();
+    connectDeferredSplitRig (rig, guard, nullptr);
+    QVERIFY (configuration_->transceiver_tx_frequency (
+      0, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+    QVERIFY (d.frequency_adapter_.snapshot (Path::Tx).established);
+    rig.observe_parked_b (14076000);
+    rig.report_split (true);
+
+    d.set_test_ptt_state (Configuration::impl::TestPttState::Active);
+    configuration_->transceiver_ptt (true);
+    QVERIFY (rig.keyed_state && rig.keyed_state->split ());
+    d.stop_test_ptt ();
+
+    rig.keyed_state.reset ();
+    configuration_->transceiver_ptt (true);
+    QVERIFY (rig.keyed_state && !rig.keyed_state->split ());
+    configuration_->transceiver_ptt (false);
+
+    rig.keyed_state.reset ();
+    rig.report_split (true);
+    d.handle_frequency_observation ({configuration_->frequency_generation (), 20, Path::Rx,
+                                     21074000, Basis::Readback, {}});
+    configuration_->transceiver_ptt (true);
+    QVERIFY (rig.keyed_state && rig.keyed_state->split ());
+    configuration_->transceiver_ptt (false);
+    d.rig_active_ = false;
+  }
+
   void splitTargetIsAppliedBeforeKeyDown_data ()
   {
     QTest::addColumn<bool> ("queuedSplitOff");
