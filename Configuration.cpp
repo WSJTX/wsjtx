@@ -333,8 +333,23 @@ namespace
 #endif
   }
 
-  QString audio_device_display_name (AudioDeviceInfo const& device)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
+  bool unique_audio_description (QString const& description, QList<AudioDeviceInfo> const& devices)
   {
+    return std::count_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& device) {
+      return device.description () == description;
+    }) == 1;
+  }
+#endif
+
+  QString audio_device_display_name (AudioDeviceInfo const& device, QList<AudioDeviceInfo> const& devices)
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
+    if (!unique_audio_description (device.description (), devices))
+      return device.description () + " (" + audio_device_settings_name (device) + ')';
+#else
+    Q_UNUSED (devices);
+#endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     return device.description ();
 #else
@@ -9424,9 +9439,9 @@ AudioDeviceInfo Configuration::impl::find_audio_device (AudioDirection mode, QCo
         return audio_device_settings_name (device) == device_name;
       });
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
-      if (selected == devices.cend ())
+      if (selected == devices.cend () && unique_audio_description (device_name, devices))
         selected = std::find_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& device) {
-          return audio_device_display_name (device) == device_name;
+          return device.description () == device_name;
         });
 #endif
       if (selected != devices.cend ())
@@ -9434,7 +9449,7 @@ AudioDeviceInfo Configuration::impl::find_audio_device (AudioDirection mode, QCo
           QList<QVariant> channel_counts;
           auto scc = audio_channel_counts (*selected, mode == AudioDirection::Input ? input_sample_rate_ : 48000);
           copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
-          combo_box->insertItem (0, audio_device_display_name (*selected),
+          combo_box->insertItem (0, audio_device_display_name (*selected, devices),
                                  QVariant::fromValue (audio_info_type {*selected, channel_counts}));
           combo_box->setCurrentIndex (0);
           return *selected;
@@ -9467,7 +9482,7 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
       {
         auto label = selected_device_name;
         if (!selected_device.isNull ())
-          label = audio_device_display_name (selected_device) + " (" + tr ("Not found", "audio device missing") + ')';
+          label = selected_device_name + " (" + tr ("Not found", "audio device missing") + ')';
         combo_box->insertItem (0, label, QVariant::fromValue (audio_info_type {}));
         index = 0;
       }
@@ -9509,7 +9524,7 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
       copy(scc.cbegin(), scc.cend(), back_inserter(channel_counts));
 
       audio_info_type info = qMakePair(p, channel_counts);
-      device_items.emplace_back(audio_device_display_name (p), info);
+      device_items.emplace_back(audio_device_display_name (p, devices), info);
     }
     // Sort the device items by device name
       std::sort(device_items.begin(), device_items.end(), [](const std::pair<QString, audio_info_type>& a, const std::pair<QString, audio_info_type>& b) {
@@ -9536,7 +9551,7 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
       auto scc = audio_channel_counts (p, sample_rate);
       copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
 
-      combo_box->addItem (audio_device_display_name (p), QVariant::fromValue (audio_info_type {p, channel_counts}));
+      combo_box->addItem (audio_device_display_name (p, devices), QVariant::fromValue (audio_info_type {p, channel_counts}));
       if (p == selected_device) {
           current_index = combo_box->count () - 1;
       }

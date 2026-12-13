@@ -725,6 +725,9 @@ private slots:
         if (candidate == devices.cend ()) continue;
         checked = true;
         auto const name = QString::fromUtf8 (candidate->id ());
+        QList<AudioDeviceInfo> const duplicates {*candidate, *candidate};
+        QVERIFY (!unique_audio_description (candidate->description (), duplicates));
+        QCOMPARE (audio_device_display_name (*candidate, duplicates), candidate->description () + " (" + name + ')');
         QComboBox choices;
         auto restored = d.find_audio_device (direction, &choices, name);
         QVERIFY (restored == *candidate);
