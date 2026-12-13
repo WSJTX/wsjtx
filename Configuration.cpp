@@ -910,8 +910,9 @@ private:
   bool prepare_radio_mode ();
   void handle_mode_status (Transceiver::ModeStatus const&, unsigned);
   void notify_mode_control (RadioModePolicy::State);
-  enum class TestPttState { Idle, Preparing, Active };
+  enum class TestPttState { Idle, Opening, Preparing, Active };
   void set_test_ptt_state (TestPttState, QString const& status = {});
+  void prepare_test_ptt ();
   void finish_test_ptt_preparation ();
   void stop_test_ptt ();
   bool open_rig (bool force = false, TransceiverFactory::ParameterPack const * parameters = nullptr);
@@ -928,6 +929,7 @@ private:
                                int result, quint64 stream_generation,
                                quint64 stream_lifetime, QString const& message);
   static qint64 recovery_now ();
+  bool rig_reported_online () const { return rig_active_ && recovery_cat_online_; }
   bool rig_restart_required (TransceiverFactory::ParameterPack const&, bool) const;
   bool tx_inhibit_blocks_rig_restart (TransceiverFactory::ParameterPack const&, bool) const;
   void warn_tx_inhibit_restart_blocked ();
@@ -5431,7 +5433,7 @@ int Configuration::impl::exec ()
   // macros can be modified in the main window
   next_macros_.setStringList (macros_.stringList ());
 
-  have_rig_ = rig_active_;	// record that we started with a rig open
+  have_rig_ = rig_active_ || pending_rig_open_;
   if (recovery_.active ()) have_rig_ = true;
   recovery_manual_replacement_ = false;
   rig_changed_ = false;
@@ -5528,7 +5530,9 @@ void Configuration::impl::accept ()
 
   auto const temp_rig_params = gather_rig_data ();
   // Port and polling controls can display defaults absent from the saved profile.
-  if (temp_rig_params != (rig_active_ ? opened_rig_params_ : presented_rig_params_))
+  auto const& current = pending_rig_open_ ? pending_rig_parameters_
+    : rig_active_ ? opened_rig_params_ : presented_rig_params_;
+  if (temp_rig_params != current)
     {
       if (tx_inhibit_blocks_rig_restart (temp_rig_params, false))
         {
@@ -5990,6 +5994,7 @@ void Configuration::impl::reject ()
   if (!recovery_.active () && !recovery_stopped_
       && (rig_changed_ || recovery_manual_replacement_))
     {
+      pending_rig_open_ = false;
       if (have_rig_)
         {
           // we have to do this since the rig has been opened since we
@@ -6866,19 +6871,15 @@ void Configuration::impl::on_test_PTT_push_button_clicked (bool checked)
 
   if (open_rig ())
     {
-      if (self_->radio_mode_ready ())
+      if (!rig_reported_online ())
+        set_test_ptt_state (TestPttState::Opening,
+          tr ("Opening the radio. Click Cancel PTT test to cancel."));
+      else if (self_->radio_mode_ready ())
         {
           set_test_ptt_state (TestPttState::Active);
           self_->transceiver_ptt (true);
         }
-      else
-        {
-          set_test_ptt_state (TestPttState::Preparing,
-            tr ("Preparing radio mode. Click Cancel PTT test to cancel."));
-          if (prepare_radio_mode ()) finish_test_ptt_preparation ();
-          else set_test_ptt_state (TestPttState::Idle,
-            tr ("Cannot prepare the radio mode for the PTT test. Check CAT and wait for transmit activity to stop, then try again."));
-        }
+      else prepare_test_ptt ();
     }
   else if (showing_requested_ptt)
     {
@@ -6888,10 +6889,14 @@ void Configuration::impl::on_test_PTT_push_button_clicked (bool checked)
 
 void Configuration::impl::set_test_ptt_state (TestPttState state, QString const& status)
 {
+  auto const previous = test_ptt_state_;
   test_ptt_state_ = state;
-  ui_->test_PTT_push_button->setText (state == TestPttState::Preparing
-    ? tr ("Cancel PTT test") : tr ("Test PTT"));
-  if (state == TestPttState::Preparing) ui_->test_PTT_push_button->setEnabled (true);
+  bool const waiting = state == TestPttState::Opening || state == TestPttState::Preparing;
+  ui_->test_PTT_push_button->setText (waiting ? tr ("Cancel PTT test") : tr ("Test PTT"));
+  if (waiting) ui_->test_PTT_push_button->setEnabled (true);
+  else if (previous == TestPttState::Opening && !rig_reported_online ()
+           && ui_->rig_combo_box->currentText () != TransceiverFactory::basic_transceiver_name_)
+    ui_->test_PTT_push_button->setEnabled (false);
   if (state != TestPttState::Active) ui_->test_PTT_push_button->setChecked (false);
   ui_->test_PTT_push_button->setAccessibleDescription (status);
   ui_->test_PTT_status_label->setText (status);
@@ -6906,6 +6911,15 @@ void Configuration::impl::stop_test_ptt ()
   if (active) self_->transceiver_ptt (false);
 }
 
+void Configuration::impl::prepare_test_ptt ()
+{
+  set_test_ptt_state (TestPttState::Preparing,
+    tr ("Preparing radio mode. Click Cancel PTT test to cancel."));
+  if (self_->radio_mode_ready () || prepare_radio_mode ()) finish_test_ptt_preparation ();
+  else set_test_ptt_state (TestPttState::Idle,
+    tr ("Cannot prepare the radio mode for the PTT test. Check CAT and wait for transmit activity to stop, then try again."));
+}
+
 void Configuration::impl::finish_test_ptt_preparation ()
 {
   if (test_ptt_state_ != TestPttState::Preparing) return;
@@ -6916,7 +6930,7 @@ void Configuration::impl::finish_test_ptt_preparation ()
       return;
     }
   if (!self_->radio_mode_ready ()) return;
-  if (!isVisible () || !rig_active_ || !cached_rig_state_.online () || tx_inhibit_active_
+  if (!isVisible () || !rig_reported_online () || tx_inhibit_active_
       || rig_restart_required (gather_rig_data (), false)
       || !frequency_change_allowed (RigFrequencyChangePolicy::ChangeKind::NominalQsy))
     {
@@ -8405,7 +8419,10 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
             {
               Q_EMIT self_->footswitch_port_needed ();
             }
-          close_rig ();
+          rig_changed_ = true;
+          // Deferred opens and recovery retries already closed the old connection.
+          // Closing again would also cancel a PTT test waiting for this replacement.
+          if (!parameters || rig_active_) close_rig ();
           if (rig_teardown_pending_)
             {
               pending_rig_parameters_ = rig_data;
@@ -8528,7 +8545,8 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
                         quint32 expiries, quint32 invalid) {
                   if (generation != tx_inhibit_generation_) return;
                   tx_inhibit_active_ = inhibited;
-                  if (inhibited && test_ptt_state_ == TestPttState::Preparing)
+                  if (inhibited && (test_ptt_state_ == TestPttState::Opening
+                                    || test_ptt_state_ == TestPttState::Preparing))
                     set_test_ptt_state (TestPttState::Idle,
                       tr ("PTT test canceled because TX inhibit is active."));
                   if (inhibited)
@@ -8579,8 +8597,6 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           if (recovery_.active ()) recovery_terminal (e.what ());
           else handle_transceiver_failure (e.what ());
         }
-
-      rig_changed_ = true;
     }
   else
     {
@@ -9286,6 +9302,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
           dispatch_frequencies ();
         }
     }
+  if (state.online () && test_ptt_state_ == TestPttState::Opening) prepare_test_ptt ();
 }
 
 void Configuration::impl::handle_transceiver_failure (QString const& reason)

@@ -605,13 +605,17 @@ private slots:
   void testCatRestoresOriginalConnection_data ()
   {
     QTest::addColumn<bool> ("cancel");
-    QTest::newRow ("cancel while testing alternate") << true;
-    QTest::newRow ("select original and accept") << false;
+    QTest::addColumn<bool> ("duringTeardown");
+    QTest::newRow ("cancel while testing alternate") << true << false;
+    QTest::newRow ("select original and accept") << false << false;
+    QTest::newRow ("cancel before alternate opens") << true << true;
+    QTest::newRow ("accept original before alternate opens") << false << true;
   }
 
   void testCatRestoresOriginalConnection ()
   {
     QFETCH (bool, cancel);
+    QFETCH (bool, duringTeardown);
     session_.reset (new FrequencySession {*configuration_});
     auto& original = session_->server;
     QVERIFY (original.listen ());
@@ -631,7 +635,7 @@ private slots:
       ui ().split_none_radio_button->setChecked (true);
       ui ().CAT_port_combo_box->setEditText (QString {"127.0.0.1:%1"}.arg (alternate.port ()));
       ui ().test_CAT_push_button->click ();
-      tested = alternate.wait_for ([&] {
+      tested = duringTeardown ? d.rig_teardown_pending_ && d.pending_rig_open_ : alternate.wait_for ([&] {
         return alternate.client_connected () && original.client_disconnected () && d.cached_rig_state_.online ();
       }, 8000);
       alternateSplit = configuration_->split_mode ();
@@ -645,13 +649,14 @@ private slots:
     });
     auto const result = configuration_->exec ();
     QVERIFY (tested);
-    QVERIFY (!alternateSplit);
+    if (!duringTeardown) QVERIFY (!alternateSplit);
     QCOMPARE (result, int (cancel ? QDialog::Rejected : QDialog::Accepted));
     QCOMPARE (ui ().CAT_port_combo_box->currentText (), originalPort);
     QVERIFY (configuration_->split_mode ());
     QVERIFY (original.wait_for ([&] {
       return original.connection_count () == 2 && original.client_connected ()
-        && alternate.client_disconnected () && d.cached_rig_state_.online ();
+        && (duringTeardown ? !alternate.connection_count () : alternate.client_disconnected ())
+        && d.cached_rig_state_.online ();
     }, 8000));
   }
 
@@ -1260,6 +1265,81 @@ private slots:
         QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.at (i).at (0)).receive_context (),
                   expected[i]);
       }
+  }
+
+  void testPttWaitsForReplacement_data ()
+  {
+    QTest::addColumn<bool> ("cancel");
+    QTest::newRow ("key replacement") << false;
+    QTest::newRow ("cancel before opening") << true;
+  }
+
+  void testPttWaitsForReplacement ()
+  {
+    QFETCH (bool, cancel);
+    auto& d = dialog ();
+    d.data_mode_ = Configuration::data_mode_none;
+    d.show ();
+    session_.reset (new FrequencySession {*configuration_});
+    auto& s = *session_;
+    QVERIFY (s.server.listen ());
+    QVERIFY (openFrequencySession ());
+    ui ().PWR_and_SWR_check_box->toggle ();
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    ui ().test_PTT_push_button->click ();
+    QVERIFY (d.rig_teardown_pending_);
+    QVERIFY (d.pending_rig_open_);
+    QCOMPARE (ui ().test_PTT_push_button->text (), QString {"Cancel PTT test"});
+    if (cancel)
+      {
+        ui ().test_PTT_push_button->click ();
+        QVERIFY (!ui ().test_PTT_push_button->isEnabled ());
+      }
+    QVERIFY (s.server.wait_for ([&] {
+      return s.server.connection_count () == 2 && d.recovery_cat_online_;
+    }, 8000));
+    if (cancel)
+      {
+        QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Idle);
+        QVERIFY (ui ().test_PTT_push_button->isEnabled ());
+        for (auto const& command : commands)
+          QVERIFY (!qvariant_cast<Transceiver::TransceiverState> (command.at (0)).ptt ());
+      }
+    else
+      {
+        QVERIFY (s.server.wait_for ([&] { return s.activity.rigPtt; }, 3000));
+        ui ().test_PTT_push_button->click ();
+        QVERIFY (s.server.wait_for ([&] { return !s.activity.rigPtt; }, 3000));
+      }
+  }
+
+  void testPttWaitsUntilRigReportsOnline ()
+  {
+    selectNetworkLogin ();
+    auto& d = dialog ();
+    d.show ();
+    d.data_mode_ = Configuration::data_mode_none;
+    d.rig_params_ = d.opened_rig_params_ = d.presented_rig_params_ = d.gather_rig_data ();
+    d.rig_active_ = true;
+    d.recovery_cat_online_ = false;
+    // Outbound requests set cached_rig_state_.online() before the backend responds.
+    configuration_->transceiver_mode (Transceiver::DIG_U);
+    QVERIFY (d.cached_rig_state_.online ());
+    QVERIFY (!d.recovery_cat_online_);
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    d.on_test_PTT_push_button_clicked (true);
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Opening);
+    QCOMPARE (ui ().test_PTT_push_button->text (), QString {"Cancel PTT test"});
+    for (auto const& command : commands)
+      QVERIFY (!qvariant_cast<Transceiver::TransceiverState> (command.at (0)).ptt ());
+    Transceiver::TransceiverState observed;
+    observed.online (true);
+    d.handle_transceiver_update (observed, d.transceiver_command_number_);
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Active);
+    QVERIFY (!commands.isEmpty ());
+    QVERIFY (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).ptt ());
+    d.stop_test_ptt ();
+    d.rig_active_ = false;
   }
 
   void testPttOffDoesNotSendToOfflineRig ()
