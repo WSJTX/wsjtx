@@ -1131,6 +1131,15 @@ private:
   WSPRBandHopping m_WSPR_band_hopping;
   BeaconTx::Controller m_beaconTxController;
   MessageBox m_rigErrorMessageBox;
+  struct DeferredRigFailure
+  {
+    QString reason;
+    bool show_reason {false};
+  };
+  std::optional<DeferredRigFailure> m_deferredRigFailure;
+  bool m_configurationsMenuOpen {false};
+  bool m_configurationsMenuPending {false};
+  bool m_rigErrorDialogActive {false};
   QScopedPointer<SampleDownloader> m_sampleDownloader;
   QScopedPointer<EqualizationToolsDialog> m_equalizationToolsDialog;
 #if WSJT_ENABLE_UPDATE_CHECK
@@ -1864,6 +1873,9 @@ private:
   bool shortList(QString callsign) const;
   void transmit (double snr = 99.);
   void rigFailure (QString const& reason, bool show_reason = false);
+  bool configurationsMenuActive () const;
+  void scheduleDeferredRigFailureFlush ();
+  void flushDeferredRigFailure ();
   void pskSetLocal (QString const& rx_band);
   void pskPost(DecodedText const& decodedtext);
   void pskPost(DecodedText const& decodedtext,

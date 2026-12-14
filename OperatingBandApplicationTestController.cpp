@@ -15,7 +15,9 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QScopedValueRollback>
 #include <QProcessEnvironment>
 #include <QSettings>
@@ -302,7 +304,8 @@ bool OperatingBandApplicationTestController::run ()
 {
   return setFrequency (14074000) && filtering () && dialFrequencyControls () && queuedDialSteps ()
     && editorRequests () && rendering () && modeEntry () && mskModeExit ()
-    && modalObservation () && transitions () && hopping () && reporting ();
+    && modalObservation () && transitions () && hopping () && reporting ()
+    && rigFailureConfigurationsMenu ();
 }
 
 bool OperatingBandApplicationTestController::startupRxOffset ()
@@ -1639,6 +1642,160 @@ bool OperatingBandApplicationTestController::reporting ()
   return require (m_displayBand && !no_decodes_to_UDP && window_->m_freqNominalPeriod == 7074000
                   && window_->m_currentBandPeriod == "40m" && !window_->m_bandReportingTimer.isActive (),
                   "The registered reporting callback did not publish its RX frequency and band.");
+}
+
+bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
+{
+  scenario_ = "rig failure configurations menu and background reopen guards";
+  QObject cleanup;
+  connect (&cleanup, &QObject::destroyed, this, [this] {
+    if (window_->ui->menuConfig->isVisible ()) window_->ui->menuConfig->hide ();
+    if (window_->ui->actionAstronomical_data->isChecked ())
+      window_->ui->actionAstronomical_data->setChecked (false);
+    window_->m_deferredRigFailure.reset ();
+    window_->m_configurationsMenuPending = false;
+    window_->m_configurationsMenuOpen = false;
+    window_->m_first_error = true;
+  });
+
+  if (!require (window_->m_monitoring && window_->m_config.is_transceiver_online (),
+                "The rig-failure menu scenario requires monitoring with an online dummy radio."))
+    return false;
+
+  // Open Astronomical Data, take the transceiver offline, and verify 1 Hz astro
+  // updates and correction reapplication do not reopen a closed transceiver.
+  window_->ui->actionAstronomical_data->setChecked (true);
+  if (!require (window_->m_astroWidget != nullptr,
+                "Astronomical Data did not open for the rig-failure test.")) return false;
+  window_->m_config.transceiver_offline ();
+  if (!waitUntil ([&] {return !window_->m_config.is_transceiver_online ();},
+                  "The dummy transceiver did not go offline.")) return false;
+  window_->astroUpdate ();
+  window_->reapplyCurrentRigFrequencyCorrection ();
+  QCoreApplication::processEvents ();
+  if (!require (!window_->m_config.is_transceiver_online (),
+                "astroUpdate() or reapplyCurrentRigFrequencyCorrection() reopened an offline transceiver."))
+    return false;
+
+  // Verify re-entrancy protection while m_rigErrorMessageBox.exec() is open,
+  // and verify clicking Configurations... resets m_first_error and queues popup().
+  bool reentrant_checked {false};
+  bool reentrant_ok {false};
+  QTimer drive_first_dialog;
+  drive_first_dialog.setInterval (10);
+  connect (&drive_first_dialog, &QTimer::timeout, this, [&] {
+    if (!window_->m_rigErrorMessageBox.isVisible ()) return;
+    drive_first_dialog.stop ();
+    reentrant_checked = true;
+    auto const original_detail = window_->m_rigErrorMessageBox.detailedText ();
+    window_->rigFailure ("Re-entrant failure during modal", true);
+    reentrant_ok = !window_->m_first_error
+      && window_->m_rigErrorMessageBox.detailedText () == original_detail;
+    window_->m_configurations_button->click ();
+  });
+
+  window_->m_first_error = false;
+  drive_first_dialog.start ();
+  window_->rigFailure ("Initial rig failure", false);
+  drive_first_dialog.stop ();
+
+  if (!require (reentrant_checked && reentrant_ok,
+                "A re-entrant rigFailure() corrupted m_first_error or overwrote the open error dialog."))
+    return false;
+  if (!require (window_->m_first_error && window_->m_configurationsMenuPending,
+                "Clicking Configurations... did not reset m_first_error and queue the popup."))
+    return false;
+
+  // A failure arriving before the queued popup opens must be deferred rather than
+  // blocking the queued popup or opening m_rigErrorMessageBox immediately.
+  window_->rigFailure ("Failure while popup queued", true);
+  if (!require (!window_->m_rigErrorMessageBox.isVisible ()
+                && window_->m_deferredRigFailure.has_value ()
+                && window_->m_deferredRigFailure->show_reason,
+                "A rigFailure() while the Configurations popup was queued was not deferred."))
+    return false;
+
+  if (!waitUntil ([&] {return window_->ui->menuConfig->isVisible ();},
+                  "The queued Configurations popup did not open.")) return false;
+  if (!require (window_->m_configurationsMenuOpen && !window_->m_configurationsMenuPending
+                && !window_->m_rigErrorMessageBox.isVisible (),
+                "Configurations menu state was inconsistent after opening."))
+    return false;
+
+  // Neither astroUpdate() nor another rigFailure() may dismiss the open menu.
+  window_->astroUpdate ();
+  window_->rigFailure ("Failure while menu open", false);
+  QCoreApplication::processEvents ();
+  if (!require (window_->ui->menuConfig->isVisible ()
+                && !window_->m_rigErrorMessageBox.isVisible ()
+                && !window_->m_config.is_transceiver_online ()
+                && window_->m_deferredRigFailure.has_value ()
+                && window_->m_deferredRigFailure->reason == "Failure while menu open"
+                && window_->m_deferredRigFailure->show_reason,
+                "The open Configurations menu was dismissed or lost deferred failure details."))
+    return false;
+
+  // Dismissing the menu without switching configurations delivers the deferred failure.
+  bool deferred_dialog_seen {false};
+  bool deferred_dialog_matched {false};
+  QTimer drive_deferred_dialog;
+  drive_deferred_dialog.setInterval (10);
+  connect (&drive_deferred_dialog, &QTimer::timeout, this, [&] {
+    if (!window_->m_rigErrorMessageBox.isVisible ()) return;
+    drive_deferred_dialog.stop ();
+    deferred_dialog_seen = true;
+    deferred_dialog_matched = window_->m_rigErrorMessageBox.informativeText ()
+        .contains ("Failure while menu open")
+      && window_->m_rigErrorMessageBox.detailedText ()
+        .contains ("Failure while menu open");
+    if (auto * retry = window_->m_rigErrorMessageBox.button (MessageBox::Retry))
+      retry->click ();
+  });
+
+  window_->m_first_error = false;
+  drive_deferred_dialog.start ();
+  window_->ui->menuConfig->hide ();
+  if (!waitUntil ([&] {
+    return deferred_dialog_seen && !window_->m_rigErrorMessageBox.isVisible ();
+  }, "Dismissing the Configurations menu did not deliver the deferred rig failure dialog."))
+    return false;
+  drive_deferred_dialog.stop ();
+  if (!require (deferred_dialog_matched && !window_->m_deferredRigFailure.has_value (),
+                "The deferred rig failure dialog did not preserve reason/show_reason or clear state."))
+    return false;
+  if (!waitUntil ([&] {return window_->m_rigState.online ();},
+                  "Retrying from the deferred rig failure dialog did not bring the dummy radio online."))
+    return false;
+
+  // Closing the window (as when Switch To restarts with another configuration)
+  // must discard any deferred failure without flashing a dialog.
+  window_->m_config.transceiver_offline ();
+  if (!waitUntil ([&] {return !window_->m_config.is_transceiver_online ();},
+                  "Cannot take the dummy transceiver offline for the closing-menu check."))
+    return false;
+  window_->ui->menuConfig->popup (window_->mapToGlobal (QPoint {10, 10}));
+  if (!waitUntil ([&] {return window_->ui->menuConfig->isVisible ();},
+                  "Cannot open the Configurations menu for the closing-menu check."))
+    return false;
+  window_->m_first_error = false;
+  window_->rigFailure ("Failure before switch", true);
+  {
+    QScopedValueRollback<bool> closing {window_->m_closing, true};
+    window_->ui->menuConfig->hide ();
+    QCoreApplication::processEvents ();
+    if (!waitUntil ([&] {return !window_->m_deferredRigFailure.has_value ();},
+                    "A deferred rig failure was not discarded while closing."))
+      return false;
+    if (!require (!window_->m_rigErrorMessageBox.isVisible (),
+                  "A deferred rig failure opened a dialog while closing."))
+      return false;
+  }
+
+  window_->ui->actionAstronomical_data->setChecked (false);
+  window_->rigOpen ();
+  return waitUntil ([&] {
+    return window_->m_config.is_transceiver_online () && window_->m_rigState.online ();
+  }, "The dummy radio did not come back online after the rig-failure menu scenario.");
 }
 
 bool OperatingBandApplicationTestController::hopping ()

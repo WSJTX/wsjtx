@@ -1555,6 +1555,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
       QTimer::singleShot (250, this, [=] {
         // Re-sending the application's own frequency is not an operator change:
         // a pending calibration start survives it.
+        if (m_closing || rigFailed || !m_config.is_transceiver_online ()) return;
         auto const pending_retune = m_pendingModeRetune;
         if (m_mode != "Echo" && requestNominalFrequencyChange (
               m_operatingFrequency.remembered (), FrequencyRequestOrigin::Automatic))
@@ -1567,6 +1568,13 @@ MainWindow::MainWindow(QDir const& temp_directory,
 #endif
     });
   m_multi_settings->create_menu_actions (this, ui->menuConfig);
+  connect (ui->menuConfig, &QMenu::aboutToShow, this, [this] {
+    m_configurationsMenuOpen = true;
+  });
+  connect (ui->menuConfig, &QMenu::aboutToHide, this, [this] {
+    m_configurationsMenuOpen = false;
+    scheduleDeferredRigFailureFlush ();
+  });
   m_configurations_button = m_rigErrorMessageBox.addButton (tr ("Configurations...")
                                                             , QMessageBox::ActionRole);
 
@@ -13431,8 +13439,56 @@ void MainWindow::stop_transmit_on_rig_failure (QString const& reason)
 #endif
 }
 
+bool MainWindow::configurationsMenuActive () const
+{
+  return m_configurationsMenuPending || m_configurationsMenuOpen
+    || (ui && ui->menuConfig->isVisible ());
+}
+
+void MainWindow::scheduleDeferredRigFailureFlush ()
+{
+  if (!m_deferredRigFailure) return;
+  QMetaObject::invokeMethod (this, [this] {
+    flushDeferredRigFailure ();
+  }, Qt::QueuedConnection);
+}
+
+void MainWindow::flushDeferredRigFailure ()
+{
+  if (!m_deferredRigFailure) return;
+  if (m_closing || m_config.is_transceiver_online ())
+    {
+      m_deferredRigFailure.reset ();
+      return;
+    }
+  if (configurationsMenuActive () || m_rigErrorDialogActive || m_rigErrorMessageBox.isVisible ())
+    {
+      return;
+    }
+  if (auto * modal = QApplication::activeModalWidget ())
+    {
+      if (auto * dialog = qobject_cast<QDialog *> (modal))
+        connect (dialog, &QDialog::finished, this,
+                 &MainWindow::scheduleDeferredRigFailureFlush, Qt::UniqueConnection);
+      else
+        connect (modal, &QObject::destroyed, this,
+                 &MainWindow::scheduleDeferredRigFailureFlush, Qt::UniqueConnection);
+      return;
+    }
+  auto const deferred = *m_deferredRigFailure;
+  m_deferredRigFailure.reset ();
+  rigFailure (deferred.reason, deferred.show_reason);
+}
+
 void MainWindow::rigFailure (QString const& reason, bool show_reason)
 {
+  if (m_closing || m_rigErrorDialogActive || m_rigErrorMessageBox.isVisible ()) return;
+  if (configurationsMenuActive ())
+    {
+      bool const preserve_reason = m_deferredRigFailure && m_deferredRigFailure->show_reason;
+      m_deferredRigFailure = DeferredRigFailure {reason, show_reason || preserve_reason};
+      return;
+    }
   auto information = tr ("Do you want to reconfigure the radio interface?");
   if (show_reason)
     {
@@ -13456,6 +13512,7 @@ void MainWindow::rigFailure (QString const& reason, bool show_reason)
     }
   else
     {
+      QScopedValueRollback<bool> active_dialog {m_rigErrorDialogActive, true};
       if (m_splash && m_splash->isVisible ()) m_splash->hide ();
       m_rigErrorMessageBox.setDetailedText (reason + "\n\nTimestamp: "
 #if QT_VERSION >= QT_VERSION_CHECK (5, 8, 0)
@@ -13470,7 +13527,16 @@ void MainWindow::rigFailure (QString const& reason, bool show_reason)
       auto const clicked_button = m_rigErrorMessageBox.clickedButton ();
       if (clicked_button == m_configurations_button)
         {
-          ui->menuConfig->exec (QCursor::pos ());
+          auto const position = clicked_button->mapToGlobal (QPoint {0, clicked_button->height ()});
+          m_configurationsMenuPending = true;
+          // Let the error dialog release modal input before opening the menu.
+          QMetaObject::invokeMethod (this, [this, position] {
+            m_configurationsMenuPending = false;
+            if (!m_closing && !m_rigErrorDialogActive && !m_rigErrorMessageBox.isVisible ())
+              ui->menuConfig->popup (position);
+            else
+              scheduleDeferredRigFailureFlush ();
+          }, Qt::QueuedConnection);
         }
       else
         {
@@ -14843,7 +14909,7 @@ bool MainWindow::reapplyCurrentRigFrequencyCorrection ()
   auto const activity = rigFrequencyActivity ();
   if (!RigFrequencyChangePolicy::evaluate (
         kind, activity, m_config.tx_frequency_corrections_allowed ()).allowed) return false;
-  if ((m_monitoring || m_transmitting) && m_config.transceiver_online ()) {
+  if ((m_monitoring || m_transmitting) && m_config.is_transceiver_online ()) {
     m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation ());
     auto const path = m_transmitting && m_config.split_mode ()
       && !(m_config.superFox () && m_specOp == SpecOp::FOX)
