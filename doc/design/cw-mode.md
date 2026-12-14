@@ -591,9 +591,31 @@ waited for the diddle limit, about 25 s; the echo spaced every character;
 the JTTY MyCall prefix applied to CW (CW now never adds it); the Rx/Tx state
 label was blank in CW; Lower case did nothing.
 
-Not yet checked: WPM at 5 and 35, a WPM change mid-over taking effect at the
-next word, typing ahead while sending, editing uncommitted text, F9 to finish
-gracefully, F-key macros, a long over, and switching modes after an over.
+Second round on 2026-12-10, same conditions, covering the rest of that list:
+
+- Timing good at every speed from 3 to 35 WPM, and the speed may be changed
+  mid-transmission; the change takes effect at the next word.
+- Type-ahead and editing of text not yet sent behave as intended.
+- F9 during an over finishes what is already typed, then drops to Rx. Esc stops
+  at once with focus in the Tx box or anywhere else, including during filler,
+  where the state label returns from Idle to Rx.
+- F-key macros work as in JTTY.
+- An over of more than a minute shows no drift, no gaps and no clicks between
+  characters. A single unbroken "word" of several minutes sends correctly.
+- The Characters: n/m label counts characters and advances as they are heard.
+- Switching between CW, JTTY and FT8 works in both directions, and the WPM
+  setting survives a restart.
+- Keying with nothing typed drops PTT after the speed-dependent interval the
+  diddle limit gives; the measured times match `kJttyMaxDiddleFrames`.
+- Tune emits its tone at the Tx audio frequency.
+
+Bugs found and fixed in that round: the silent state was labelled Diddle, which
+means nothing in CW (now Idle); a WPM change did not reach the generator until
+the next transmission, leaving the commit and filler thresholds sized for the
+previous speed.
+
+Still unchecked at the GUI level: whether an Esc that cuts an element mid-tone
+is audible as a key click (section 5). That one needs an ear on a real signal.
 
 ## 5. Decisions still open
 
