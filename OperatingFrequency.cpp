@@ -152,6 +152,13 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
       rxState_.observed = current.rx;
       rxUndelivered_ = false;
     }
+  // Echo never goes through enableMonitor, so nothing else restores its saved
+  // dial if the radio came online before the dial was applied (the dial then
+  // followed the radio's frequency above). Send the remembered dial.
+  if (startup && context.echo && context.restore && remembered_ && rx_ != remembered_
+      && !result.restorationAccepted && !recoveryRequired_ && !resynchronizing_
+      && !rxState_.pending && requestNominal (remembered_, send, dispatchToRig))
+    result.restorationAccepted = true;
   if (startup)
     {
       result.monitor = monitoring;

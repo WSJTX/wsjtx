@@ -240,8 +240,49 @@ private slots:
     QTest::addColumn<bool> ("echo");
     QTest::addColumn<bool> ("allowed");
     QTest::newRow ("disabled") << false << false << true;
-    QTest::newRow ("echo") << true << true << true;
     QTest::newRow ("monitor-blocked") << true << false << false;
+  }
+  // (echo column kept for the rows above; Echo restoring is tested separately)
+
+  // Echo never monitors, so only reconcile can restore its saved dial. It must
+  // do so whether the radio's first report arrives before or after the dial was
+  // applied (the order depends on timing; on a slow machine the radio wins).
+  void echoRestoresItsDialWhenTheRadioComesOnlineFirst ()
+  {
+    for (auto const reportFirst : {false, true})
+      {
+        Owner frequency {rf};
+        connectOwner (frequency);
+        IndependentRig rig;
+        auto context = automatic;
+        context.echo = true;
+        // The CI failure: the radio's report was adopted as the dial before the
+        // owner was told the radio is online.
+        if (reportFirst)
+          {
+            frequency.observe (rig.evidence (Path::Rx), context);
+            QCOMPARE (frequency.rx (), intermediate);
+          }
+        auto const transition = frequency.reconcile (offline, initial, context, std::ref (rig));
+        QVERIFY (transition.restorationAccepted);
+        QCOMPARE (rig.commands.size (), 1);
+        QCOMPARE (rig.commands.at (0).target, rf);
+        QCOMPARE (frequency.rx (), rf);
+        QCOMPARE (frequency.remembered (), rf);
+      }
+  }
+
+  void echoWithoutRestoreFollowsTheRadio ()
+  {
+    Owner frequency {rf};
+    connectOwner (frequency);
+    IndependentRig rig;
+    auto context = automatic;
+    context.echo = true;
+    context.restore = false;
+    QVERIFY (!frequency.reconcile (offline, initial, context, std::ref (rig)).restorationAccepted);
+    QVERIFY (rig.commands.isEmpty ());
+    QCOMPARE (frequency.rx (), intermediate);
   }
 
   void restorationEligibility ()
