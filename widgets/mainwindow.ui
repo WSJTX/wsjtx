@@ -4085,7 +4085,7 @@ Double-click to reset to the standard 73 message</string>
                  </property>
                 </widget>
                </item>
-               <item row="3" column="1">
+               <item row="2" column="1">
                 <widget class="QSpinBox" name="sbCwWpm">
                  <property name="minimumSize">
                   <size>
@@ -4194,6 +4194,86 @@ Double-click to reset to the standard 73 message</string>
                  </property>
                 </widget>
                </item>
+               <item row="3" column="0" colspan="3">
+                <widget class="QWidget" name="cwQsoFieldsWidget" native="true">
+                 <layout class="QHBoxLayout" name="horizontalLayout_cwQso">
+                  <property name="leftMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="topMargin">
+                   <number>0</number>
+                  </property>
+                  <property name="bottomMargin">
+                   <number>0</number>
+                  </property>
+                  <item>
+                   <widget class="QPushButton" name="pbCwClear">
+                    <property name="maximumSize">
+                     <size>
+                      <width>60</width>
+                      <height>16777215</height>
+                     </size>
+                    </property>
+                    <property name="toolTip">
+                     <string>Clear the report and name fields.</string>
+                    </property>
+                    <property name="text">
+                     <string>Clear</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QLabel" name="labelCwReport">
+                    <property name="text">
+                     <string>R:</string>
+                    </property>
+                    <property name="alignment">
+                     <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QLineEdit" name="cwReportEntry">
+                    <property name="maximumSize">
+                     <size>
+                      <width>48</width>
+                      <height>16777215</height>
+                     </size>
+                    </property>
+                    <property name="toolTip">
+                     <string>CW signal report, for example 55N or 579.</string>
+                    </property>
+                    <property name="maxLength">
+                     <number>3</number>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QLabel" name="labelCwName">
+                    <property name="text">
+                     <string>Name:</string>
+                    </property>
+                    <property name="alignment">
+                     <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QLineEdit" name="cwNameEntry">
+                    <property name="maximumSize">
+                     <size>
+                      <width>140</width>
+                      <height>16777215</height>
+                     </size>
+                    </property>
+                    <property name="toolTip">
+                     <string>The other operator's name, expanded by the %Y macro token.</string>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
                <item row="3" column="0">
                 <widget class="QLabel" name="label_6">
                  <property name="text">
@@ -4204,7 +4284,7 @@ Double-click to reset to the standard 73 message</string>
                  </property>
                 </widget>
                </item>
-               <item row="3" column="0">
+               <item row="2" column="0">
                 <widget class="QLabel" name="labelCwWpm">
                  <property name="text">
                   <string>WPM </string>

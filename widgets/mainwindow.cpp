@@ -12105,6 +12105,11 @@ void MainWindow::WSPR_config(bool b)
   ui->sbSerialNumber_2->setVisible (jtty);
   ui->labelCwWpm->setVisible (cw);
   ui->sbCwWpm->setVisible (cw);
+  // CW has no Call next and no serial number; it uses those cells for the
+  // report and the other operator's name.
+  ui->label_3->setVisible (!cw);
+  ui->jttyNextCallEntry->setVisible (!cw);
+  ui->cwQsoFieldsWidget->setVisible (cw);
   updateJttyQsoFieldsVisibility();
   if (jtty) updateJttySentExchange();
   auto const decoded_font = jttyDisplayFont ();

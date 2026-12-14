@@ -1038,6 +1038,19 @@ private slots:
     QCOMPARE (Jtty::formatSnr (100), QString {"+100"});
   }
 
+  void theirNameExpandsToTheNameFieldInCapitals ()
+  {
+    // %Y carries the other operator's name, typed in CW mode's Name field.
+    Jtty::NativeMacroContext context {QString {"K1ABC"}, QString {"W9XYZ"}, 0};
+    context.theirName = QStringLiteral ("  Joe ");
+    QCOMPARE (Jtty::expandLiteralMacro (QStringLiteral ("%H DE %M TNX %Y"), context),
+              QString {"W9XYZ DE K1ABC TNX JOE"});
+    // Morse carries no case, and the name is trimmed before it is sent.
+    context.theirName = QString {};
+    QCOMPARE (Jtty::expandLiteralMacro (QStringLiteral ("TNX %Y"), context),
+              QString {"TNX "});
+  }
+
   void literalExpansionSubstitutesGridAndSnr ()
   {
     // %G's own truncate-to-4 behavior for extended subsquare grids is covered

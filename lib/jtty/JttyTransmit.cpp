@@ -377,6 +377,7 @@ namespace Jtty::Encoder
     replace (u"%E", nativeExchangeFieldText (context));
     replace (u"%G", toUpper (trimmed (context.grid)).substr (0, 4));
     replace (u"%R", formatSnr (context.snr));
+    replace (u"%Y", toUpper (trimmed (context.theirName)));
     return macroTemplate;
   }
 

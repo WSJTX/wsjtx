@@ -59,7 +59,7 @@ JttyMacroEditor::JttyMacroEditor (Jtty::MacroLibrary const& library, QWidget * p
 
   auto * help = new QLabel {tr (
       "%M my call · %H DX call · %Q call next · %N serial number · "
-      "%E exchange · %G grid · %R report · %[ PTT on · %] PTT off · %L log QSO")};
+      "%E exchange · %G grid · %R report · %Y their name · %[ PTT on · %] PTT off · %L log QSO")};
   help->setWordWrap (true);
 
   auto * buttons = new QDialogButtonBox {QDialogButtonBox::Ok | QDialogButtonBox::Cancel};

@@ -80,6 +80,7 @@ namespace Jtty
     NativeExchangeProfile exchangeProfile {NativeExchangeProfile::None};
     QString configuredExchange;
     QString grid;
+    QString theirName;   // for %Y; set by the caller, not derived from settings
     int snr {-10};  // SNR of received signal, for %R; stubbed until the decoder reports it
 
     NativeMacroContext () = default;
@@ -132,6 +133,7 @@ namespace Jtty
     result.exchangeProfile = context.exchangeProfile;
     result.configuredExchange = toEncoder (context.configuredExchange);
     result.grid = toEncoder (context.grid);
+    result.theirName = toEncoder (context.theirName);
     result.snr = context.snr;
     return result;
   }

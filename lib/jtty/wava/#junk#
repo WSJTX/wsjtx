@@ -1,0 +1,17 @@
+Please look at what needs to be done to change JTTY mode, as presently
+implemented in WSJT-X, to use a TBCC instead of the present shortened
+LDPC code.
+
+Present JTTY uses 32 information bits, a 10-bit CRC, and an (80,42)
+LDPC code. Each frame consists of a 13-symbol 4-FSK sync sequence followed
+by 40 information-carrying symbols. Frame length is thus 53 symbols, so at
+symbol rate 31.25 baud the frame duration is 53/31.25 = 1.696 s.
+
+The new TBCC-based JTTY will use 34 information bits, a 12-bit CRC,
+and a TBCC with rate = 1/2 and constraint length K = 10. Each frame
+will consist of a 13-symbol 4-FSK sync sequence followed by 46
+information-carrying symbols. Frame length is thus 59 symbols, so at
+symbol rate 31.25 baud the frame duration is 59/31.25 = 1.888 s. The
+TBCC decoder will use nu = 9, L = 4, and iters = 2.
+
+Can you do this?

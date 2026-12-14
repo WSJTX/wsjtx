@@ -249,6 +249,7 @@ namespace Jtty::Encoder
     NativeExchangeProfile exchangeProfile {NativeExchangeProfile::None};
     std::u16string configuredExchange;
     std::u16string grid;
+    std::u16string theirName;   // for %Y
     int snr {-10};  // SNR of received signal, for %R
   };
 

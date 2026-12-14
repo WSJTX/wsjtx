@@ -1549,9 +1549,10 @@ bool MainWindow::sendJttyFunctionKey(int index)
 
 QString MainWindow::jtty_msg_expand(QString t, int serialNumber)
 {
-  auto const context = jttyNativeMacroContext(
+  auto context = jttyNativeMacroContext(
     m_config, m_hisCall, serialNumber < 0 ? ui->sbSerialNumber_2->value() : serialNumber,
     m_jttyHisCallSnr);
+  context.theirName = ui->cwNameEntry->text ();
   return Jtty::expandLiteralMacro(t, context);
 }
 

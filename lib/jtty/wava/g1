@@ -1,0 +1,3 @@
+gfortran -O2 -fopenmp -c tbcc.f90
+gfortran -O2 -fopenmp -c tbcc_4fsk_simulation.f90
+gfortran -O2 -fopenmp -o tbcc_sim tbcc.o tbcc_4fsk_simulation.o

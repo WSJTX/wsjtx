@@ -1,0 +1,28 @@
+JTTY manages PTT, keyboard input, and message transmission through a
+combination of GUI controls, function-key macros, and strict buffer
+management. With focus anywhere in the WSJT-X main window, keyboard
+input is processed by a dedicated function that sends normal text
+input (letters, digits, punctuation) to the Tx message-entry field
+and defines a number of JTTY-specific keyboard shortcuts.
+
+PTT is requested or released by toggling the Enable TX button (or an
+equivalent function key), or by execution of macros %[ to assert PTT)
+or %] to release PTT.
+
+The ESC key immediately terminates a transmission (if one is in
+progress) and erases the Tx message field.
+
+Possibly also an optional hardware (footswitch) interface?
+
+Tx Button and F9 toggle PTT. F1 - F8 hold programmable macros. F9 and the 
+handles T/R switching and transmission as follows:
+
+- Operator asserts PTT by pressing F9 or executing a function-key
+  macro with one of F1 - F8.
+
+- Tx Button visually stays locked "down". 
+
+- In JTTY mode with focus anywhere on mainwindow, all keyboard input
+  should go to the tx input buffer.
+- ESC key should erase the Tx input buffer and abort a transmission.
+

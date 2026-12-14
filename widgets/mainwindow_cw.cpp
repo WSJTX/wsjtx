@@ -59,6 +59,12 @@ void MainWindow::applyCwReceiveMode()
                        [this] {m_config.reassert_receive_mode ();});
 }
 
+void MainWindow::on_pbCwClear_clicked()
+{
+  ui->cwReportEntry->clear ();
+  ui->cwNameEntry->clear ();
+}
+
 // The thresholds derive from the generator's unit, and words are rendered as
 // they are committed, so a new speed applies from the next word.
 void MainWindow::on_sbCwWpm_valueChanged (int)
