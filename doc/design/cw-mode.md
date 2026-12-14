@@ -82,6 +82,49 @@ one place out of step. Code vocabulary — `JttyMacroEditor`, `MacroLibrary`,
 `macroSet` — is unchanged and still correct: these are macros, and the tokens
 within them are macro tokens.
 
+Shift+F1 is no longer a shortcut for **Help | Copyright notice**. A menu
+shortcut wins over the main window, so it took Shift+F1 away from the macro it
+names in both JTTY and CW. The menu item remains; only the accelerator is gone.
+
+### Macro sets are per mode, not shared
+
+**Planned; not yet written.** CW shipped using JTTY's macro sets unchanged,
+which was right for getting the mode working and wrong as a destination. The
+conventions differ: a JTTY contest exchange and a CW EME exchange have little in
+common, and the `%N` and `%E` tokens that carry a serial number and a contest
+exchange mean nothing in CW.
+
+Two ways to fix it were considered. Adding a fourth set, with all four usable in
+both modes, keeps one library but grows the button row and leaves every set
+half-applicable. The alternative — keep three, and let their definitions differ
+by mode — is better, and the implementation that falls out of it is simply **two
+independent libraries, one per live-entry mode**.
+
+- `Jtty::MacroLibrary` gains a settings group and a default set as
+  construction parameters. JTTY keeps `JttyMacroSets`; CW gets `CwMacroSets`.
+  Nothing migrates, so an existing user's JTTY macros are untouched.
+- `MainWindow` holds one library per mode behind an accessor,
+  `macroLibrary ()`, returning the one for `m_mode`. There are only sixteen
+  references to `m_jttyMacros` to convert, across five files.
+- `JttyMacroEditor` is told which mode's sets it is editing and says so.
+
+Three consequences are worth having rather than merely tolerating. User-created
+sets become per-mode, which is right: a CW EME set is useless in JTTY. CW's
+built-in sets carry **their own names** as well as their own contents — **CQ**,
+**Answer** and **Chat**, where JTTY has Run, S&P and Chat. And the tokens that
+are meaningless in CW simply never appear in its defaults.
+
+Not offered: copying a set from the other mode. It is cheap to add if it is ever
+wanted, and unnecessary until then.
+
+**Open.** The three CW sets ship empty: K1JT is writing the definitions, and
+guessing at EME conventions would be worse than a blank. `EnterRole` is assumed
+to follow the corresponding JTTY set — CQ takes Run's, Answer takes S&P's, Chat
+takes Chat's `Off` — pending confirmation.
+
+This makes the User Guide's section 9.9 wrong where it says macro sets are
+shared with JTTY; `cw.adoc` changes with the code.
+
 ## 2. CW on receive, USB on transmit
 
 This needs new code. An earlier draft of this plan said most of it already
