@@ -297,7 +297,7 @@ per-VFO modes, which is exactly what this change needs to exercise. Two notes:
   wrong frequency. It emulates the `one_VFO_` case, so it is the natural way to
   test the fallback above.
 
-The way in is to run the dummy as a network rig — `rigctld -m 1 -vvv` (or `-m 6`
+The way in is to run the dummy as a network rig — `rigctld -m 1 --vfo -vvv` (or `-m 6`
 for Dummy No VFO) — and point WSJT-X at it with **Hamlib NET rigctl** on
 `localhost:4532`. That drives the full CAT path with none of the `is_dummy_`
 suppression, logs every command, and lets `rigctl -m 2 -r localhost:4532 \v`
@@ -307,6 +307,17 @@ One caveat found later: via rigctld, `HamlibTransceiver` sets `one_VFO_ = false`
 on purpose ("we are probably dealing with rigctld"), so the dummy cannot
 reproduce the single-VFO-addressing path the IC-7300MK2 actually takes. It
 exercises the mode plumbing, not that.
+
+**Start rigctld with `--vfo`.** Without it, netrigctl drops the VFO from a
+targeted command: `rig_set_mode` aimed at VFO B goes out as `M PKTUSB -1` and
+lands on VFO A. On 2026-12-14 that put VFO A in PKTUSB on the second over and
+made WSJT-X yield mode control ("Radio mode not ready") — a fault of the test
+setup, not of WSJT-X. The split-mode command (`X`) was unaffected.
+
+A CAT trace is the way to tell such cases apart. Add a `TextFile` sink with
+`Filter="%Channel% matches \"RIGCTRL\" & %Severity% >= trace"` to
+`wsjtx_log_config.ini` in the WSJT-X data directory, and read the raw
+`write_block` lines for what actually went to the rig.
 
 It cannot settle the frequency question of section 2a: the +1500 follows from how
 a real rig maps its CW dial to the carrier, and the dummy models no such
@@ -694,6 +705,19 @@ Bugs found and fixed in that round: the silent state was labelled Diddle, which
 means nothing in CW (now Idle); a WPM change did not reach the generator until
 the next transmission, leaving the commit and filler thresholds sized for the
 previous speed.
+
+Found on 2026-12-14 with the dummy rig, and fixed in `36b68f4f7`: after a cold
+start the first over went out with split off, on VFO A in CW mode, where the
+audio tone makes no RF. The Tx dial offset waited for the rig to *report* CW
+on the Rx VFO, and `setXIT ()` places a Tx dial only while monitoring or
+transmitting, with Monitor off after the rig comes online. The offset now
+applies as soon as WSJT-X commands CW on the Rx VFO, and CW places its Tx dial
+whether or not Monitor is on. The CAT trace confirms split and the Tx dial are
+set before the first PTT.
+
+Also fixed that day (`520a878d9`): the macro-set buttons kept JTTY's names in
+CW, so CW's CQ and Answer sets could not be selected, and the F-keys were
+refreshed only at startup. The buttons now read CQ, Answer and Chat in CW.
 
 Still unchecked at the GUI level: whether an Esc that cuts an element mid-tone
 is audible as a key click (section 5). That one needs an ear on a real signal.
