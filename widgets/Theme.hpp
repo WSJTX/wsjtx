@@ -14,6 +14,7 @@
 #include <optional>
 
 class QApplication;
+class QStyle;
 class SystemAppearance;
 class QWidget;
 
@@ -136,8 +137,16 @@ private:
 
 class ThemeProgressBar final : public QProgressBar
 {
+public:
+  explicit ThemeProgressBar (Theme const&);
+  void setTransmitProgress (bool);
+
 protected:
   void paintEvent (QPaintEvent *) override;
+
+private:
+  QStyle * period_style_ {};
+  bool transmit_progress_ {};
 };
 
 #endif

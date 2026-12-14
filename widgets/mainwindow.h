@@ -1499,7 +1499,7 @@ private:
   QLabel band_hopping_label;
   QLabel swr_label;
   QLabel ndecodes_label;
-  ThemeProgressBar progressBar;
+  ThemeProgressBar progressBar {m_theme};
   QLabel watchdog_label;
   QLabel * m_txFrequencyLabel {};
   QLabel * m_frequencyToleranceLabel {};

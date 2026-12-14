@@ -875,18 +875,62 @@ Theme::Theme (QApplication& app)
 #endif
 }
 
+ThemeProgressBar::ThemeProgressBar ([[maybe_unused]] Theme const& theme)
+{
+#if defined (Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  // Qt 5 needs a stylesheet because the native bar can be blank on Tahoe (QTBUG-138947).
+  // Qt 6.12 includes https://github.com/qt/qtbase/commit/ae6f389942d60959fcae0f5d9f2bb6eadd8efb06.
+  // Fusion draws the time label that Cocoa's progress style omits.
+  if (!theme.hasExternalStyleSheet ())
+    {
+      period_style_ = QStyleFactory::create (QStringLiteral ("Fusion"));
+      if (period_style_) period_style_->setParent (this);
+    }
+#endif
+}
+
+void ThemeProgressBar::setTransmitProgress (bool transmit)
+{
+  bool const changed = transmit_progress_ != transmit;
+  transmit_progress_ = transmit;
+  if (period_style_)
+    {
+      if (changed) update ();
+      return;
+    }
+
+  auto receive = State::Normal;
+#if defined (Q_OS_MACOS) || defined (Q_OS_WIN)
+  receive = State::ReceiveProgress;
+#endif
+  Theme::setState (this, transmit ? State::TransmitProgress : receive);
+}
+
 void ThemeProgressBar::paintEvent (QPaintEvent * event)
 {
-  if (!Theme::nightRendering ())
+  bool const night = Theme::nightRendering ();
+  if (!night && (!period_style_ || Theme::systemContrast ()))
     {
       QProgressBar::paintEvent (event);
       return;
     }
 
-  auto const state = property ("wsjtxState").toString () == QStringLiteral ("transmitProgress")
-    ? State::TransmitProgress : State::ReceiveProgress;
+  auto const state = transmit_progress_ ? State::TransmitProgress : State::ReceiveProgress;
   auto const track = Theme::progressTrackColors (state);
   auto const chunk = Theme::colors (state);
+  if (!night)
+    {
+      QStyleOptionProgressBar option;
+      initStyleOption (&option);
+      option.palette.setColor (QPalette::Base, track.background);
+      option.palette.setColor (QPalette::Text, track.foreground);
+      option.palette.setColor (QPalette::Highlight, chunk.background);
+      option.palette.setColor (QPalette::HighlightedText, chunk.foreground);
+      QPainter painter {this};
+      period_style_->drawControl (QStyle::CE_ProgressBar, &option, &painter, this);
+      return;
+    }
+
   auto const well = rect ().adjusted (1, 1, -1, -1);
   auto const span = static_cast<double> (maximum ()) - minimum ();
   auto const fraction = span > 0. ? std::clamp ((value () - static_cast<double> (minimum ())) / span, 0., 1.) : 0.;

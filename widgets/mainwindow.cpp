@@ -9391,12 +9391,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     }
 
     progressBar.setVisible(m_mode != "JTTY");
-    auto progressState = State::Normal;
-#if defined (Q_OS_MACOS) || defined (Q_OS_WIN)
-    progressState = State::ReceiveProgress;
-#endif
-    if (m_config.progressBar_red () && m_transmitting) progressState = State::TransmitProgress;
-    Theme::setState (&progressBar, progressState);
+    progressBar.setTransmitProgress (m_config.progressBar_red () && m_transmitting);
     progressBar.setFormat ("%v/%m");
     if(m_mode=="Echo") {
       progressBar.setMaximum(3);
