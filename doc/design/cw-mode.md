@@ -117,10 +117,11 @@ are meaningless in CW simply never appear in its defaults.
 Not offered: copying a set from the other mode. It is cheap to add if it is ever
 wanted, and unnecessary until then.
 
+`EnterRole` follows the corresponding JTTY set: CQ takes Run's, Answer takes
+S&P's, Chat takes Chat's `Off`.
+
 **Open.** The three CW sets ship empty: K1JT is writing the definitions, and
-guessing at EME conventions would be worse than a blank. `EnterRole` is assumed
-to follow the corresponding JTTY set — CQ takes Run's, Answer takes S&P's, Chat
-takes Chat's `Off` — pending confirmation.
+guessing at EME conventions would be worse than a blank.
 
 This makes the User Guide's section 9.9 wrong where it says macro sets are
 shared with JTTY; `cw.adoc` changes with the code.
