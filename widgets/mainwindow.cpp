@@ -734,7 +734,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (ui->buttonGroupJttyStyle,
            qOverload<QAbstractButton *> (&QButtonGroup::buttonClicked), this,
            [this] (QAbstractButton * button) {
-    if (m_jttyMacros.selectByName (button->property ("macroSet").toString ())) {
+    if (macroLibrary ().selectByName (button->property ("macroSet").toString ())) {
       refreshJttyMacroControls ();
     }
   });

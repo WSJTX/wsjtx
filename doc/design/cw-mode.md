@@ -88,7 +88,7 @@ names in both JTTY and CW. The menu item remains; only the accelerator is gone.
 
 ### Macro sets are per mode, not shared
 
-**Planned; not yet written.** CW shipped using JTTY's macro sets unchanged,
+**Written.** CW shipped using JTTY's macro sets unchanged,
 which was right for getting the mode working and wrong as a destination. The
 conventions differ: a JTTY contest exchange and a CW EME exchange have little in
 common, and the `%N` and `%E` tokens that carry a serial number and a contest
@@ -106,7 +106,8 @@ independent libraries, one per live-entry mode**.
 - `MainWindow` holds one library per mode behind an accessor,
   `macroLibrary ()`, returning the one for `m_mode`. There are only sixteen
   references to `m_jttyMacros` to convert, across five files.
-- `JttyMacroEditor` is told which mode's sets it is editing and says so.
+- `JttyMacroEditor` is told which mode's sets it is editing and says so in its
+  title bar.
 
 Three consequences are worth having rather than merely tolerating. User-created
 sets become per-mode, which is right: a CW EME set is useless in JTTY. CW's

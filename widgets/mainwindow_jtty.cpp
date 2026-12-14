@@ -294,7 +294,7 @@ QString MainWindow::withJttyOverPrefix(QString const& expanded, QString const& u
   if (added) *added = false;
   // CW never prepends MyCall: the operator sends DE <call> as and when wanted.
   if (Jtty::overPrefixDue (m_mode != "CW" && ui->cbJttyMyCallPrefix->isChecked (),
-                           m_jttyMacros.current ().enterRole == Jtty::EnterRole::Off,
+                           macroLibrary ().current ().enterRole == Jtty::EnterRole::Off,
                            m_jttyLiveEntryCommitted, m_jttyLiveEntryPending.isEmpty (),
                            m_jttyOverPrefixed, m_jttyLiveEntryArmed,
                            Jtty::textHasCall (jtty_msg_expand (uncommitted),
@@ -1054,7 +1054,7 @@ void MainWindow::logJttyQso()
 
 void MainWindow::jttyEnterSendsMessage()
 {
-  auto const role = m_jttyMacros.current ().enterRole;
+  auto const role = macroLibrary ().current ().enterRole;
   // Text the operator typed is what Enter sends, in every set. Appending the
   // sequence's next macro to it put words on the air nobody asked for, and a
   // TU macro's %L logged the QSO as a side effect of sending a sentence.
@@ -1365,7 +1365,7 @@ bool MainWindow::jtty_key_struck(QKeyEvent * e, QObject * receiver)
   // A set without a QSO sequence (Chat) sends the Tx box, so Enter in DX Call
   // keeps its usual meaning there.
   bool const enterSends = ui->cbJttyEnterSends->isChecked ()
-    && (m_jttyMacros.current ().enterRole != Jtty::EnterRole::Off
+    && (macroLibrary ().current ().enterRole != Jtty::EnterRole::Off
         || focus != Jtty::KeyFocus::QsoField);
   auto const route = Jtty::routeKey (e->key (), e->modifiers (), e->text (), focus, enterSends);
   using Action = Jtty::KeyRoute::Action;
@@ -1447,7 +1447,7 @@ void MainWindow::updateJttySentExchange()
 void MainWindow::updateJttyQsoFieldsVisibility()
 {
   ui->jttyQsoFieldsWidget->setVisible (
-    m_mode == "JTTY" && m_jttyMacros.current ().enterRole != Jtty::EnterRole::Off);
+    m_mode == "JTTY" && macroLibrary ().current ().enterRole != Jtty::EnterRole::Off);
 }
 
 void MainWindow::appendJttyReceivedExchange(QString const& word)
@@ -1499,7 +1499,7 @@ void MainWindow::installJttyWideGraphKeyFilter()
 bool MainWindow::sendJttyFunctionKey(int index)
 {
   if (index < 1 || index > Jtty::macroKeyCount) return false;
-  auto const control = Jtty::parseMacroControl (m_jttyMacros.macro (index).text);
+  auto const control = Jtty::parseMacroControl (macroLibrary ().macro (index).text);
   if (control.text.isEmpty () && !control.pttOn && !control.pttOff) return false;
   if ((control.text.contains (QStringLiteral ("%H"), Qt::CaseInsensitive) || control.logQso)
       && m_hisCall.trimmed ().isEmpty ()) {
@@ -1535,7 +1535,7 @@ bool MainWindow::sendJttyFunctionKey(int index)
     if (!m_jttyLiveEntryArmed) return true;
     if (control.pttOff) setJttyPttEnabled (false);
   }
-  m_jttyEnterStep = Jtty::stepAfterKey (m_jttyMacros.current ().enterRole, index, m_jttyEnterStep);
+  m_jttyEnterStep = Jtty::stepAfterKey (macroLibrary ().current ().enterRole, index, m_jttyEnterStep);
   // Last: the Log QSO dialog may take focus, and logging may clear DX Call.
   if (control.logQso) logJttyQso ();
   if (startsNextQso) {
@@ -1574,19 +1574,19 @@ void MainWindow::refreshJttyMacroControls()
 {
   // Check the button of the current set. A user set has no button: the group
   // is exclusive, so it has to be let go of before every button can be cleared.
-  QString const setName = m_jttyMacros.current ().name;
-  bool const builtInSet = m_jttyMacros.current ().isBuiltIn ();
+  QString const setName = macroLibrary ().current ().name;
+  bool const builtInSet = macroLibrary ().current ().isBuiltIn ();
   ui->buttonGroupJttyStyle->setExclusive (false);
   for (auto * const button : ui->buttonGroupJttyStyle->buttons ()) {
     button->setChecked (builtInSet && button->property ("macroSet").toString () == setName);
   }
   ui->buttonGroupJttyStyle->setExclusive (true);
-  ui->cbJttyMyCallPrefix->setEnabled (m_jttyMacros.current ().enterRole == Jtty::EnterRole::Off);
+  ui->cbJttyMyCallPrefix->setEnabled (macroLibrary ().current ().enterRole == Jtty::EnterRole::Off);
   QPushButton * const buttons[Jtty::macroKeyCount] {
     ui->pbF1, ui->pbF2, ui->pbF3, ui->pbF4, ui->pbF5, ui->pbF6, ui->pbF7, ui->pbF8,
     ui->pbSF1, ui->pbSF2, ui->pbSF3, ui->pbSF4, ui->pbSF5, ui->pbSF6, ui->pbSF7, ui->pbSF8};
   for (int key = 1; key <= Jtty::macroKeyCount; ++key) {
-    auto const macro = m_jttyMacros.macro (key);
+    auto const macro = macroLibrary ().macro (key);
     QString const name = Jtty::macroKeyName (key);
     QString const shortName = key <= 8 ? name : QStringLiteral ("S-F%1").arg (key - 8);
     auto * const button = buttons[key - 1];

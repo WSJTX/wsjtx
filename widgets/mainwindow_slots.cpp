@@ -1269,8 +1269,8 @@ void MainWindow::on_pbSF8_clicked()
 
 void MainWindow::on_pbEditJttyMacros_clicked()
 {
-  JttyMacroEditor editor {m_jttyMacros, this};
+  JttyMacroEditor editor {macroLibrary (), this};
   if (editor.exec () != QDialog::Accepted) return;
-  m_jttyMacros = editor.library ();
+  macroLibrary () = editor.library ();
   refreshJttyMacroControls ();
 }

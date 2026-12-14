@@ -252,6 +252,9 @@ public:
   // Composes transmissions in the Tx box as they are sent. Guards that mean
   // JTTY the protocol -- frames, decoder, spectrum, MMTTY -- test m_mode.
   bool liveEntryMode () const {return m_mode == "JTTY" || m_mode == "CW";}
+  // The macro sets of whichever live-entry mode is current.
+  Jtty::MacroLibrary& macroLibrary () {return m_mode == "CW" ? m_cwMacros : m_jttyMacros;}
+  Jtty::MacroLibrary const& macroLibrary () const {return m_mode == "CW" ? m_cwMacros : m_jttyMacros;}
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
   struct LiveAudioTestFt8TransmitRequest
   {
@@ -1596,6 +1599,7 @@ private:
   QString m_hisGrid;
   int m_jttyHisCallSnr = -10;  // SNR of the decode selected as DX call, for %R; cleared when the DX call changes
   Jtty::MacroLibrary m_jttyMacros;
+  Jtty::MacroLibrary m_cwMacros {Jtty::Flavour::Cw};
   Jtty::EnterStep m_jttyEnterStep {Jtty::EnterStep::Idle};
   QString m_appDir;
   QString m_cqStr;

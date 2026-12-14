@@ -320,6 +320,49 @@ private slots:
     QCOMPARE (library.currentIndex (), 0);
   }
 
+  void cwAndJttySetsAreIndependent ()
+  {
+    QString const path = settingsPath (QStringLiteral ("perMode"));
+    {
+      QSettings settings {path, QSettings::IniFormat};
+      Jtty::MacroLibrary jtty;
+      Jtty::MacroLibrary cw {Jtty::Flavour::Cw};
+      // Built-ins differ by flavour, in name and in Enter role.
+      QCOMPARE (jtty.sets ().at (0).name, QStringLiteral ("Run"));
+      QCOMPARE (cw.sets ().at (0).name, QStringLiteral ("CQ"));
+      QCOMPARE (cw.sets ().at (1).name, QStringLiteral ("Answer"));
+      QCOMPARE (cw.sets ().at (2).name, QStringLiteral ("Chat"));
+      QCOMPARE (int (cw.sets ().at (0).enterRole), int (Jtty::EnterRole::Run));
+      QCOMPARE (int (cw.sets ().at (1).enterRole), int (Jtty::EnterRole::SearchAndPounce));
+      QCOMPARE (int (cw.sets ().at (2).enterRole), int (Jtty::EnterRole::Off));
+      // CW's defaults are empty: K1JT writes them.
+      QVERIFY (cw.sets ().at (0).macros[0].text.isEmpty ());
+      jtty.setMacro (0, 1, {QStringLiteral ("J"), QStringLiteral ("%[JTTY%]")});
+      cw.setMacro (0, 1, {QStringLiteral ("C"), QStringLiteral ("%[CW%]")});
+      jtty.save (settings);
+      cw.save (settings);
+    }
+    {
+      QSettings settings {path, QSettings::IniFormat};
+      // Each reads back its own, from its own group.
+      Jtty::MacroLibrary jtty;
+      Jtty::MacroLibrary cw {Jtty::Flavour::Cw};
+      jtty.load (settings);
+      cw.load (settings);
+      QCOMPARE (jtty.macro (1).text, QStringLiteral ("%[JTTY%]"));
+      QCOMPARE (cw.macro (1).text, QStringLiteral ("%[CW%]"));
+      QCOMPARE (jtty.sets ().at (0).name, QStringLiteral ("Run"));
+      QCOMPARE (cw.sets ().at (0).name, QStringLiteral ("CQ"));
+    }
+    {
+      // The groups are distinct, so an existing JTTY profile is untouched by
+      // CW's arrival.
+      QSettings settings {path, QSettings::IniFormat};
+      QVERIFY (settings.childGroups ().contains (QStringLiteral ("JttyMacroSets")));
+      QVERIFY (settings.childGroups ().contains (QStringLiteral ("CwMacroSets")));
+    }
+  }
+
   void loadRestoresMissingBuiltInsAndDropsBadEntries ()
   {
     QString const path = settingsPath (QStringLiteral ("partial"));

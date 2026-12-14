@@ -93,6 +93,7 @@ void MainWindow::writeSettings()
   m_settings->setValue ("JTTY_MyCallPrefix", ui->cbJttyMyCallPrefix->isChecked ());
   m_settings->setValue ("JTTY_FontZoom", m_jttyFontZoom);
   m_jttyMacros.save (*m_settings);
+  m_cwMacros.save (*m_settings);
   // Superseded by the macro sets above.
   m_settings->remove ("JTTY_MessageStyle");
   for (int i = 1; i <= 8; ++i) {
@@ -324,6 +325,7 @@ void MainWindow::readSettings()
   ui->sbSerialNumber_2->setValue (m_settings->value ("SerialNumberJTTY", 1).toInt ());
   ui->sbCwWpm->setValue (m_settings->value ("CW_WPM", 20).toInt ());
   m_jttyMacros.load (*m_settings);
+  m_cwMacros.load (*m_settings);
   ui->cbJttyEnterSends->setChecked (m_settings->value ("JTTY_EnterSendsMessage", true).toBool ());
   ui->cbJttyMyCallPrefix->setChecked (m_settings->value ("JTTY_MyCallPrefix", true).toBool ());
   m_jttyFontZoom = m_settings->value ("JTTY_FontZoom", 0).toInt ();

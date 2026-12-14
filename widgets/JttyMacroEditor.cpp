@@ -22,7 +22,9 @@ JttyMacroEditor::JttyMacroEditor (Jtty::MacroLibrary const& library, QWidget * p
   , m_restoreButton {new QPushButton {tr ("Restore defaults")}}
   , m_table {new QTableWidget {Jtty::macroKeyCount, 3}}
 {
-  setWindowTitle (tr ("JTTY Macros"));
+  // Each mode has its own sets; say which these are.
+  setWindowTitle (library.flavour () == Jtty::Flavour::Cw
+                  ? tr ("CW F-key Macros") : tr ("JTTY F-key Macros"));
 
   auto * newButton = new QPushButton {tr ("New...")};
   newButton->setToolTip (tr ("Make a new set, starting from a copy of the one shown."));
