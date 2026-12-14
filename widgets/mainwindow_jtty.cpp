@@ -1585,6 +1585,21 @@ void MainWindow::refreshJttyMacroControls()
 {
   // Check the button of the current set. A user set has no button: the group
   // is exclusive, so it has to be let go of before every button can be cleared.
+  // The built-in sets are named per mode, so the buttons are too.
+  bool const cw = m_mode == "CW";
+  ui->pbJttyRun->setProperty ("macroSet", cw ? QStringLiteral ("CQ") : QStringLiteral ("Run"));
+  ui->pbJttyRun->setText (cw ? tr ("CQ") : tr ("Run"));
+  ui->pbJttyRun->setToolTip (cw
+    ? tr ("CQ: macros for calling CQ and working the stations that answer (F1-F8, Shift+F1-F8).")
+    : tr ("Run: macros for calling CQ and working the stations that answer (F1-F8, Shift+F1-F8)."));
+  ui->pbJttySearchPounce->setProperty ("macroSet", cw ? QStringLiteral ("Answer") : QStringLiteral ("S&P"));
+  ui->pbJttySearchPounce->setText (cw ? tr ("Answer") : tr ("S&&P"));
+  ui->pbJttySearchPounce->setToolTip (cw
+    ? tr ("Answer: macros for answering a station that is calling CQ.")
+    : tr ("Search and Pounce: macros for answering a station that is calling CQ."));
+  ui->pbJttyChat->setToolTip (cw
+    ? tr ("Chat: macros for an ordinary conversation.")
+    : tr ("Chat: macros for an ordinary conversation. Optionally puts your call in front of a message that does not contain it."));
   QString const setName = macroLibrary ().current ().name;
   bool const builtInSet = macroLibrary ().current ().isBuiltIn ();
   ui->buttonGroupJttyStyle->setExclusive (false);

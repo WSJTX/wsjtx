@@ -824,6 +824,7 @@ void MainWindow::setupCW()
   m_wideGraph->showNormal();
   setDecodeHeadings("", "");
   updateJttyPttStateLabel();
+  refreshJttyMacroControls ();   // each live-entry mode has its own macro sets
   setDecodeTitles(tr ("All Decodes"), tr ("QSO Frequency"));
   applyModeUiState({ModeUiControl::TxFrequency, ModeUiControl::RxFrequency,
                     ModeUiControl::FrequencyTolerance, ModeUiControl::HoldTxFrequency});
@@ -874,6 +875,7 @@ void MainWindow::setupJTTY()
   setDecodeHeadings("", "");
   updateJttyDecodeHeadings();
   updateJttyPttStateLabel();
+  refreshJttyMacroControls ();   // each live-entry mode has its own macro sets
   setDecodeTitles(tr ("All Decodes"), tr ("QSO Frequency"));
   applyModeUiState({ModeUiControl::TxFirst, ModeUiControl::TxFrequency,
                     ModeUiControl::RxFrequency, ModeUiControl::FrequencyTolerance,

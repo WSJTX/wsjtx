@@ -734,9 +734,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (ui->buttonGroupJttyStyle,
            qOverload<QAbstractButton *> (&QButtonGroup::buttonClicked), this,
            [this] (QAbstractButton * button) {
-    if (macroLibrary ().selectByName (button->property ("macroSet").toString ())) {
-      refreshJttyMacroControls ();
-    }
+    // Refresh even when nothing matched, so the checked button follows the
+    // library rather than the click.
+    macroLibrary ().selectByName (button->property ("macroSet").toString ());
+    refreshJttyMacroControls ();
   });
   connect (ui->Tx_Message, &QPlainTextEdit::textChanged, this,
            &MainWindow::guardJttyLiveEntryLock);
