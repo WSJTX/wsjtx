@@ -1,45 +1,18 @@
-Open *Settings | Decode Rules* to edit highlights, alerts, and filters
-directly, or choose *Filters | Decode Rules…* from the main window to
-open the rules editor directly. The checkable items in the *Filters* menu
-also update the active profile immediately. Each profile brings
-its existing settings into the editor the first time it opens in this
-version. Use the list to find familiar rules such as *Blacklist*,
-*Whitelist*, *Always Pass*, and *CQ in message*.
+Open *Settings | Colors & Alerts* to edit rules and configure audio.
+For quick changes, *Filters | Edit Filters, Colors & Alerts…* opens the
+same rules with *Filters* selected. Click *Apply Rules* to save them.
+The dialog shows whether audio alerts are on. Close it before opening
+Settings to enable audio, choose a voice or test the sound.
 
-.Built-in rules
+The checkable items in the *Filters* menu update the active profile
+immediately. WSJT-X imports each profile’s existing settings the first
+time you open it in this version. Use *Filter rules* to find familiar
+entries such as *Blacklist*, *Whitelist*, *Always Pass* and *CQ in message*.
 
-* Paste Blacklist, Whitelist, and Always Pass entries separated by commas,
-  tabs, or line breaks. Choose right inside the rule whether to match
-  anywhere in the message or at the start of the sending callsign, and
-  whether filtering applies to Band Activity or automatic selection only.
-  Whitelist highlighting and its Wanted alert work independently on the same list.
-* Always Pass takes priority over the keyword, territory, continent, and
-  worked-before-on-band hide filters. Hide Ignored and Hide Today can still
-  apply. A territory uses the country name shown for the selected DXCC or WAE
-  entity.
-* Built-in filters can affect *Band Activity*, *Wait and Pounce*, and
-  *Best S+P*. The selection-only setting keeps filtered rows visible.
-  Use *BP* in the main window for temporary bypass. The editor describes
-  which rules and parts of automatic selection respond to bypass.
-* Under *Station status*, the automatic exclusions for *Ignore List*,
-  *Worked Before on Band*, and *Worked Today* apply to *Wait & Pounce*,
-  automatic replies to your CQ, and *Best S+P*. They leave an ongoing QSO
-  alone. *BP* bypasses the worked-before-on-band exclusion. The Ignore List
-  and Worked Today exclusions remain in effect with *BP* on. Select
-  *Include yesterday* to extend Worked Today by one UTC day.
-* *Keep callers visible* under *Station status* is off by default. In normal operation, it keeps
-  messages addressed to your callsign in *Band Activity* through custom hides,
-  CQ-only, geography, and worked-before or worked-today display filters.
-  Blacklist, Whitelist, and Ignore List display blocks still apply. When
-  filters apply only to automatic selection, they do not prevent a caller
-  from appearing. A period separator precedes the first visible decode.
-  Automatic station selection, transmit, and alerts use their own settings.
-* The *Ignore* button below *DX Grid* adds the current *DX Call* to the
-  Ignore List. The *Ignore List* rule lets you hide, highlight, or skip
-  those stations during automatic selection. Display, highlighting, and
-  alert rules match a full sending callsign against a complete list entry.
-  Enter separate calls for W1AW and EA8/W1AW. Wait & Reply/Call compares base
-  callsigns. Use *File | Erase Ignore List* to clear the saved calls.
+include::settings-filters.adoc[]
+
+.Built-in highlights
+
 * Choose a foreground and background for each built-in row highlight. An
   unset color leaves that channel available to a lower-priority rule, and the
   theme supplies readable text when no rule sets a foreground. Use *Up*
@@ -47,15 +20,6 @@ version. Use the list to find familiar rules such as *Blacklist*,
   *Manage | Built-in Color Presets* to apply a palette without changing enabled states
   or priority order. *Night Red* uses theme colors and disables RGB editing;
   *System Contrast* suppresses rule highlight colors.
-* Set the alert on the corresponding rule. If your older settings omitted a
-  highlight color, its alert remains available in the *Alerts* view. Worked-before alerts use
-  *Show DXCC, grid and worked-before status* from *Settings | General*.
-  Enable audio alerts, select a voice, and test the sound on the
-  *Decode Rules* Settings page. Alerts use the system default audio output.
-  *Choose a different output for transmit audio* to avoid sending alerts
-  over the air.
-  The CQ alert plays only on a parsed CQ. With *Highlight also messages
-  with 73 or RR73* enabled, signoffs can use the CQ row colors.
 
 The orange and blue lists provide separate pasteable fields for callsigns,
 grids, and directional CQ terms (such as `POTA`), callsign prefixes (add `*`
@@ -64,6 +28,8 @@ after a one-letter prefix such as `K*` to include compound prefixes), and
 matches and play the Wanted alert independently. If a legacy pattern uses
 unsupported syntax, you can edit the original text. *Convert to structured
 fields* becomes available when all entries can be represented.
+
+include::settings-alerts.adoc[]
 
 .Custom rules
 
@@ -154,15 +120,15 @@ Frequency* at reception. A message hidden by *CQ only* in *Band Activity*
 can still trigger the *My Call* alert through *Rx Frequency*. For a hidden
 decode, enable *Show colors if visible* to inspect highlights without turning
 off filters. Click *OK* in Settings (or *Apply Rules* when opened from
-*Filters | Decode Rules…*) to apply your changes.
+*Filters | Edit Filters, Colors & Alerts…*) to apply your changes.
 
 .Recover an unreadable profile
 
 If WSJT-X cannot save the initial conversion, it keeps using your older
 settings. Make the profile writable, then choose *Retry Migration* on
-the *Decode Rules* page.
+the *Colors & Alerts* page.
 
-If WSJT-X cannot read the saved rules, open *Settings | Decode Rules* and
+If WSJT-X cannot read the saved rules, open *Settings | Colors & Alerts* and
 choose *Rebuild from Older Settings…*. This immediately rebuilds the rules
 from the older settings still in the profile and preserves the unreadable data
 in that profile. Edits made after migration may be missing from the rebuilt

@@ -236,7 +236,7 @@ unchanged.
 
 Settings and the Filters menu edit the same profile. Only one rule draft
 can be active at a time. If radio recovery opens Settings during direct
-editing, the Decode Rules page stays disabled. A failed initial write
+editing, the Colors & Alerts page stays disabled. A failed initial write
 leaves the legacy profile active and can be retried without rebuilding it.
 
 Recent samples retain the receive context and pane routing. The preview

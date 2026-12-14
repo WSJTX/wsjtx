@@ -2952,15 +2952,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   });
 
   register_settings_focus_page (ui_->reporting_tab, {
-    ui_->prompt_to_log_check_box,
-    ui_->opCallEntry,
-    ui_->cbAutoLog,
-    ui_->cbContestingOnly,
-    ui_->cbZZ00,
-    ui_->cbLog4digitGrids,
-    ui_->log_as_RTTY_check_box,
-    ui_->report_in_comments_check_box,
-    ui_->specOp_in_comments_check_box,
     ui_->psk_reporter_check_box,
     ui_->psk_reporter_tcpip_check_box,
     ui_->udp_server_line_edit,
@@ -2973,6 +2964,17 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->enable_n1mm_broadcast_check_box,
     ui_->n1mm_server_name_line_edit,
     ui_->n1mm_server_port_spin_box,
+    ui_->cbCloudlog,
+    ui_->leCloudlogApiUrl,
+    ui_->leCloudlogApiKey,
+    ui_->cbCloudlogStationProfile,
+    ui_->pbTestCloudlog,
+    ui_->cbCloudlogRadio,
+    ui_->leCloudlogRadioName,
+    ui_->cbEQSL,
+    ui_->eqsluser_edit,
+    ui_->eqslpasswd_edit,
+    ui_->eqslnick_edit,
   });
 
   register_settings_focus_page (ui_->frequencies_tab, {
@@ -2987,6 +2989,15 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   });
 
   register_settings_focus_page (ui_->colors_tab, {
+    ui_->prompt_to_log_check_box,
+    ui_->opCallEntry,
+    ui_->cbAutoLog,
+    ui_->cbContestingOnly,
+    ui_->cbZZ00,
+    ui_->cbLog4digitGrids,
+    ui_->log_as_RTTY_check_box,
+    ui_->report_in_comments_check_box,
+    ui_->specOp_in_comments_check_box,
     ui_->history_sources_push_button,
     ui_->rescan_log_push_button,
     ui_->worked_before_status_line_edit,
@@ -2997,9 +3008,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->LotW_CSV_URL_line_edit,
     ui_->LotW_CSV_fetch_push_button,
     ui_->LotW_days_since_upload_spin_box,
-    ui_->CTY_download_button,
-    ui_->CALL3_download_button,
-    ui_->CALL3_EME_download_button,
   });
 
   register_settings_focus_page (ui_->advanced_tab, {
@@ -3036,17 +3044,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->rbQ65pileup,
     ui_->cbContestName,
     ui_->Contest_Name,
-    ui_->cbCloudlog,
-    ui_->leCloudlogApiUrl,
-    ui_->leCloudlogApiKey,
-    ui_->cbCloudlogStationProfile,
-    ui_->pbTestCloudlog,
-    ui_->cbCloudlogRadio,
-    ui_->leCloudlogRadioName,
-    ui_->cbEQSL,
-    ui_->eqsluser_edit,
-    ui_->eqslpasswd_edit,
-    ui_->eqslnick_edit,
+    ui_->CTY_download_button,
+    ui_->CALL3_download_button,
+    ui_->CALL3_EME_download_button,
   });
 
   auto update_visibility_when_toggled = [this] (QAbstractButton *button) {
@@ -5837,7 +5837,7 @@ void Configuration::impl::on_CTY_download_button_clicked (bool /*clicked*/)
 
 void Configuration::impl::set_CTY_DAT_version(QString const& version)
 {
-  ui_->CTY_file_label->setText(QString{"CTY File Version: %1"}.arg(version));
+  ui_->CTY_file_label->setText (tr ("Country data (CTY.dat)\nVersion: %1").arg (version));
 }
 
 void Configuration::impl::error_during_CTY_download (QString const& reason)
@@ -5851,7 +5851,7 @@ void Configuration::impl::after_CTY_downloaded ()
   ui_->CTY_download_button->setEnabled (true);
   if (logbook_) {
     logbook_->rescan ();
-    ui_->CTY_file_label->setText(QString{"CTY File Version: %1"}.arg(logbook_->cty_version()));
+    set_CTY_DAT_version (logbook_->cty_version ());
   }
 }
 
@@ -5880,7 +5880,7 @@ void Configuration::impl::start_CALL3_download (QString const& filename)
   if (QFile::exists (current)) QFile::rename (current, backup);
   call3_download_.configure (network_manager_, "https://wsjt-x-improved.sourceforge.io/" + filename,
                             current, "Downloading latest CALL3.TXT file");
-  ui_->CALL3_file_label->setText (tr ("Downloading ..."));
+  ui_->CALL3_file_label->setText (tr ("Callsigns (CALL3.TXT)\nDownloading…"));
   call3_download_.start_download ();
 }
 
@@ -5922,11 +5922,9 @@ void Configuration::impl::read_CALL3_version ()
         call3stream.flush();
         call3file.close();
     }
-  if (text.contains("// Version:")) {
-    ui_->CALL3_file_label->setText("CALL3 File Version:" + text.mid(11,30));
-  } else {
-    ui_->CALL3_file_label->setText("CALL3 File Version: not available");
-  }
+  auto const version = text.contains ("// Version:") ? text.mid (11, 30).trimmed () : QString {};
+  ui_->CALL3_file_label->setText (tr ("Callsigns (CALL3.TXT)\nVersion: %1")
+                                .arg (version.isEmpty () ? tr ("not available") : version));
 }
 
 void Configuration::impl::on_LotW_CSV_fetch_push_button_clicked (bool /*checked*/)

@@ -3957,7 +3957,7 @@ DecodeRulesDialog::DecodeRulesDialog (QList<PolicyRule> rules, QList<EditorSampl
   , ok_ {nullptr}
 {
   setObjectName (QStringLiteral ("decode_rules_dialog"));
-  setWindowTitle (tr ("Decode Rules"));
+  setWindowTitle (tr ("Filters, Colors & Alerts"));
   setSizeGripEnabled (true);
   resize (820, 620);
 
@@ -3967,7 +3967,16 @@ DecodeRulesDialog::DecodeRulesDialog (QList<PolicyRule> rules, QList<EditorSampl
   ok_ = buttons->button (QDialogButtonBox::Ok);
   ok_->setObjectName (QStringLiteral ("decode_rule_ok"));
   buttons->button (QDialogButtonBox::Cancel)->setObjectName (QStringLiteral ("decode_rule_cancel"));
-  layout->addWidget (buttons);
+  auto * audio_status = new QLabel {audio_enabled
+    ? tr ("Audio alerts on. Choose a voice or test audio in Settings → Colors & Alerts.")
+    : tr ("Audio alerts off. Enable them in Settings → Colors & Alerts."), this};
+  audio_status->setObjectName (QStringLiteral ("decode_rule_audio_status"));
+  audio_status->setTextFormat (Qt::PlainText);
+  audio_status->setWordWrap (true);
+  auto * footer = new QHBoxLayout;
+  footer->addWidget (audio_status, 1);
+  footer->addWidget (buttons);
+  layout->addLayout (footer);
   connect (buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
   connect (buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
   connect (editor_, &DecodeRulesEditorWidget::validity_changed, ok_, &QPushButton::setEnabled);

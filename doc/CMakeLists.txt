@@ -105,7 +105,6 @@ set (UG_IMGS
   images/EME_Deep_2.png
   images/fast-graph-controls.png
   images/file-menu.png
-  images/filters1.png
   images/filters2.png
   images/filters3.png
   images/filters-menu.png
@@ -168,9 +167,7 @@ set (UG_IMGS
   images/save-menu.png
   images/searchcalls.png
   images/settings-advanced.png
-  images/settings-alerts.png
   images/settings-audio.png
-  images/settings-filters.png
   images/settings-frequencies.png
   images/settings-general.png
   images/setup-menu.png
@@ -182,7 +179,6 @@ set (UG_IMGS
   images/special-mouse-commands.png
   images/Split_settings.png
   images/status-bar-a.png
-  images/testalerts.png
   images/tools-menu.png
   images/traditional-msg-box.png
   images/tx-macros.png

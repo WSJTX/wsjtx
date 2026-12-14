@@ -1295,7 +1295,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
     return previewBuiltinDecodeRules (draft, sample);
   });
   auto * first_filter_action = ui->menuFilters->actions ().value (0);
-  auto * edit_rules = new QAction {tr ("Decode Rules…"), ui->menuFilters};
+  auto * edit_rules = new QAction {tr ("Edit Filters, Colors && Alerts…"), ui->menuFilters};
   edit_rules->setObjectName (QStringLiteral ("actionEditDecodeRules"));
   ui->menuFilters->insertAction (first_filter_action, edit_rules);
   auto * bypass_filters = new QAction {tr ("Bypass Filters (BP)"), ui->menuFilters};

@@ -68,8 +68,8 @@ namespace
       ui.reporting_tab,
       ui.frequencies_tab,
       ui.colors_tab,
-      ui.advanced_tab,
       ui.decode_rules_tab,
+      ui.advanced_tab,
     };
   }
 
@@ -221,8 +221,8 @@ void TestConfigurationDialogLayout::pagesRetainIdentityAndScrollingPolicy ()
     "reporting_tab",
     "frequencies_tab",
     "colors_tab",
-    "advanced_tab",
     "decode_rules_tab",
+    "advanced_tab",
   };
 
   QCOMPARE (ui.configuration_tabs->count (), page_names.size ());
@@ -232,6 +232,17 @@ void TestConfigurationDialogLayout::pagesRetainIdentityAndScrollingPolicy ()
       QCOMPARE (pages.at (index)->objectName (), page_names.at (index));
       QVERIFY (!ui.configuration_tabs->tabText (index).isEmpty ());
     }
+  QCOMPARE (ui.configuration_tabs->tabText (ui.configuration_tabs->indexOf (ui.colors_tab)),
+            QStringLiteral ("Logbook"));
+  QCOMPARE (ui.configuration_tabs->tabText (ui.configuration_tabs->indexOf (ui.decode_rules_tab)),
+            QStringLiteral ("Colors && Alerts"));
+  QVERIFY (ui.colors_tab->isAncestorOf (ui.logging_group_box));
+  QVERIFY (ui.colors_tab->isAncestorOf (ui.LotW_CSV_fetch_push_button));
+  QVERIFY (ui.advanced_tab->isAncestorOf (ui.reference_databases_group_box));
+  for (auto * button : {ui.CTY_download_button, ui.CALL3_download_button, ui.CALL3_EME_download_button})
+    QVERIFY (ui.reference_databases_group_box->isAncestorOf (button));
+  QVERIFY (ui.reporting_tab->isAncestorOf (ui.gbCloudlog));
+  QVERIFY (ui.reporting_tab->isAncestorOf (ui.gbEQSL));
 
   SettingsDialogLayout::install (ui);
   for (auto * page : scrollablePages (ui))
@@ -643,18 +654,18 @@ void TestConfigurationDialogLayout::keyboardFocusRevealsOffscreenControls ()
       return dialog.isActiveWindow () && target->isVisible () && target->isEnabled ();
     }, 10000);
   };
-  ui.configuration_tabs->setCurrentWidget (ui.advanced_tab);
+  ui.configuration_tabs->setCurrentWidget (ui.reporting_tab);
   showDialog (dialog, {620, 360});
 
-  auto * advanced_scroll_area = SettingsDialogLayout::pageScrollArea (ui.advanced_tab);
-  auto * vertical_scroll_bar = advanced_scroll_area->verticalScrollBar ();
+  auto * reporting_scroll_area = SettingsDialogLayout::pageScrollArea (ui.reporting_tab);
+  auto * vertical_scroll_bar = reporting_scroll_area->verticalScrollBar ();
   QVERIFY (vertical_scroll_bar->maximum () > 0);
   vertical_scroll_bar->setValue (vertical_scroll_bar->minimum ());
-  advanced_scroll_area->horizontalScrollBar ()->setValue (
-    advanced_scroll_area->horizontalScrollBar ()->minimum ());
+  reporting_scroll_area->horizontalScrollBar ()->setValue (
+    reporting_scroll_area->horizontalScrollBar ()->minimum ());
   settleLayouts ();
 
-  QVERIFY (!isFullyVisible (ui.pbTestCloudlog, advanced_scroll_area));
+  QVERIFY (!isFullyVisible (ui.pbTestCloudlog, reporting_scroll_area));
   auto const button_box_geometry = geometryIn (ui.configuration_dialog_button_box, &dialog);
   QVERIFY2 (prepare_focus (ui.pbTestCloudlog), qPrintable (focus_diagnostics (ui.pbTestCloudlog)));
   ui.pbTestCloudlog->setFocus (Qt::TabFocusReason);
@@ -662,7 +673,7 @@ void TestConfigurationDialogLayout::keyboardFocusRevealsOffscreenControls ()
   QTRY_VERIFY2_WITH_TIMEOUT (QApplication::focusWidget () == ui.pbTestCloudlog,
                             qPrintable (focus_diagnostics (ui.pbTestCloudlog)), 10000);
   QTRY_VERIFY (vertical_scroll_bar->value () > vertical_scroll_bar->minimum ());
-  QTRY_VERIFY (isFullyVisible (ui.pbTestCloudlog, advanced_scroll_area));
+  QTRY_VERIFY (isFullyVisible (ui.pbTestCloudlog, reporting_scroll_area));
   QCOMPARE (geometryIn (ui.configuration_dialog_button_box, &dialog), button_box_geometry);
 }
 
@@ -671,7 +682,7 @@ void TestConfigurationDialogLayout::queuedRevealIgnoresUnfocusedControl ()
   DialogFixture fixture;
   auto& dialog = fixture.dialog;
   auto& ui = fixture.ui;
-  ui.configuration_tabs->setCurrentWidget (ui.advanced_tab);
+  ui.configuration_tabs->setCurrentWidget (ui.reporting_tab);
   showDialog (dialog, {620, 360});
   dialog.raise ();
   dialog.activateWindow ();
@@ -680,7 +691,7 @@ void TestConfigurationDialogLayout::queuedRevealIgnoresUnfocusedControl ()
   auto * footer_button = ui.configuration_dialog_button_box->button (QDialogButtonBox::Ok);
   footer_button->setFocus ();
   QCOMPARE (QApplication::focusWidget (), footer_button);
-  auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.advanced_tab);
+  auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.reporting_tab);
   QCoreApplication::sendPostedEvents (scroll_area, QEvent::MetaCall);
   auto * scroll_bar = scroll_area->verticalScrollBar ();
   QVERIFY (scroll_bar->maximum () > scroll_bar->minimum ());

@@ -1,3 +1,12 @@
+.QSO Logging
+
+* Choose *Prompt me to log QSO* to review contacts before saving them,
+or *Log automatically* to save completed contacts. Select *Contesting only*
+to limit automatic logging to special operating activities.
+* At a multi-operator station, enter your home callsign in *Op Call*.
+Log formatting options control how grids, modes and comments are saved.
+For QSO uploads and connections to other applications, see <<REPORTING,Reporting>>.
+
 .Worked-Before History
 
 * Check *Highlight by Mode* if you wish worked-before status to be per
@@ -69,7 +78,7 @@ scan. After changing external files, click *Rescan saved sources* or
 log, rather than unaccepted changes. Folders are not watched continuously.
 
 * Scan results appear briefly in the main window status bar and remain
-visible on *Decode Data*. Scan failures do not open a warning dialog, including
+visible on *Logbook*. Scan failures do not open a warning dialog, including
 at startup. *History sources...* shows each folder's options and matching-file
 count, plus any folder or file errors. Folder counts can overlap; each file
 is loaded only once. Empty folders are valid. Missing or inaccessible
@@ -135,3 +144,5 @@ this is available online.
 * Adjust *Age of last upload less than* to set the period within
   which a station must have uploaded their log to LoTW to trigger
   highlighting.
+
+For CTY.dat and CALL3.TXT downloads, see <<REFERENCE_DATABASES,Reference Databases>> in Advanced.

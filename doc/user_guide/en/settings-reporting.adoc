@@ -1,10 +1,4 @@
-// Status=review
-[[FIG_CONFIG_RPT]]
-image::reporting.png[align="center",alt="Reporting Screen"]
-
-- _Logging_: Choose any desired options from this group.  Operators in
-a multi-operator station may wish to enter their home callsign as *Op
-Call*.
+For automatic logging and log file options, see <<COLORS,Logbook>>.
 
 - _PSK Reporter spotting_: Check *Enable PSK Reporter Spotting* to send
 reception reports to the {pskreporter} mapping facility. WSJT-X connects
@@ -49,3 +43,8 @@ blank to disable that feed. Recognized PSK Reporter destinations show an
 explanation as you type and cannot be saved in these fields. Existing
 mistaken destinations are cleared automatically when their configuration
 is loaded.
+
+- _Cloudlog or Wavelog_: Configure QSO uploads and optional live radio
+updates here. Enable only one publisher for each radio.
+
+- _eQSL.cc_: Enter your account details to upload logged contacts to eQSL.

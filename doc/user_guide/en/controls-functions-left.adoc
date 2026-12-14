@@ -57,8 +57,8 @@ and locator in the database; click *Lookup* to retrieve the locator
 for a previously stored call.  This feature is mainly useful for
 situations in which the number of active stations is modest and
 reasonably stable, such as EME (Earth-Moon-Earth) communication.  The
-callsign file name is `CALL3.TXT`, and you can download examples from
-*File | Settings | Decode Data*.
+callsign file name is `CALL3.TXT`, and you can download it from
+*File | Settings | Advanced | Reference Databases*.
 
 * You can invoke on-line searches for details about a station with a
 simple mouse click. Right-click on the *Lookup* button to search for

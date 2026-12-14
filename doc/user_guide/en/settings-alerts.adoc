@@ -1,37 +1,17 @@
-_WSJT-X_ can be configured to issue audible alerts when messages with
-specified content are decoded. This feature requires computer access
-to at least two audio output devices: one for transmitted audio, and a
-different one for audible alerts. The device for transmitted audio is
-selected on the *Audio* tab; alerts are always played on the *Default*
-audio device, most commonly the loudspeaker of your computer.  To
-activate audio alerts, check any desired boxes on the *Alerts* menu
-and click the button *Enable Audio Alerts*.
+.Audio alerts
 
+IMPORTANT: Alerts play through the system default audio output. Select a
+different device for radio transmit audio in *Settings | Audio* before
+testing or enabling alerts.
 
-image::settings-alerts.png[align="center",alt="Settings Alerts"]
+In *Settings | Colors & Alerts*, choose an *Alert voice* and click *Test*.
+Turn on *Enable Audio Alerts* and select the *Alerts* view. Select a rule
+and check the sound you want under *Then*. Click *OK* to save your changes.
+You can configure a rule while audio is off. It will remain silent until
+you enable audio alerts.
 
-
-Categories above the line require checking the box *Show DXCC, grid
-and worked before status* in the *Display* section of the *File |
-Settings | General* tab. To identify what triggered one of these
-alerts, ensure that corresponding categories in the *File | Settings |
-Colors* tab are selected. Use the checkboxes *Highlight DX Call in
-message* and *Highlight DX Grid in message* in the *Display* section
-of *File | Settings | General* to help identify what triggered an
-alert for *DX Call or DX Grid in message*.
-
-TIP: If a callsign appears in the Ignore list or falls in a checked
-*Ignore ...* category on the *Filters* menu, no alert sounds will be
-played unless you have checked the *BP* (Bypass) checkbox. This
-feature can be used to mute the alerts for a certain callsign with one
-click on the *Ignore* button (just below the *DX Grid* box on the main
-window). To reset everything and reactivate the alert, click on *File
-| Erase Ignore List* or uncheck the *Filters | Ignore ...* item.
-
-IMPORTANT: Before using of audio alerts, make sure they are played
-only on your local speaker and _not_ sent to the transmitter!  You can
-check by right-clicking on the *Band Hopping* button in Tab 3, as
-shown below. A test message will then be played.
-
-image::testalerts.png[align="center",alt="testalerts"]
-
+Worked-before alerts use *Show DXCC, grid and worked-before status* from
+*Settings | General*. If your older settings omitted a highlight color,
+its alert remains available in the *Alerts* view. The CQ alert plays only
+on a parsed CQ. Signoffs can use the CQ row colors when *Highlight also
+messages with 73 or RR73* is enabled in *Logbook*.

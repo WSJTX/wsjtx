@@ -1407,6 +1407,25 @@ private Q_SLOTS:
     QVERIFY (!editor.builtins ().enabled ("IgnoreToday"));
   }
 
+  void directEditorExplainsAudioEvenWithIncompleteRule ()
+  {
+    for (bool enabled : {false, true})
+      {
+        DecodeRulesDialog dialog {{}, {}, nullptr, {}, {}, enabled};
+        dialog.prepare_direct_apply ();
+        dialog.show ();
+        auto * status = dialog.findChild<QLabel *> ("decode_rule_audio_status");
+        auto * add = dialog.findChild<QPushButton *> ("decode_rule_new");
+        auto * apply = dialog.findChild<QPushButton *> ("decode_rule_ok");
+        QVERIFY (status && add && apply);
+        add->click ();
+        QVERIFY (!apply->isEnabled ());
+        QVERIFY (status->isVisible ());
+        QVERIFY (status->text ().contains (enabled ? "Audio alerts on" : "Audio alerts off"));
+        QVERIFY (status->text ().contains ("Settings → Colors & Alerts"));
+      }
+  }
+
   void decodeRulesScanningSearchAndOneClickToggling ()
   {
     settings_->setValue ("Configuration/Territory2", "Scotland");

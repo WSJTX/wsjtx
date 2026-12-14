@@ -54,3 +54,11 @@ sure to read the FT8 DXpedition Mode User Guide and the SuperFox User
 Guide, as appropriate. Both guides are available directly from the
 *Help* menu.
 
+
+[[REFERENCE_DATABASES]]
+.Reference Databases
+
+* Choose *Download Latest CTY.dat* to update country and entity information.
+* For callsigns and grid locators, choose *Download Terrestrial* or
+*Download EME*. Both replace the same local `CALL3.TXT` file. The EME
+version is suitable for JT65 Deep Search.
