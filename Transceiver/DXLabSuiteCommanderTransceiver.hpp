@@ -32,6 +32,7 @@ public:
     Ok,
     ReadError,
     Timeout,
+    Malformed,
     TooLarge
   };
 

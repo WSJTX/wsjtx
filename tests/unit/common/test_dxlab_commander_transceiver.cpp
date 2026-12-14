@@ -90,6 +90,7 @@ namespace
     {
       Normal,
       MultiChunk,
+      MalformedReplyOnNextFreq,
       OversizedStreamOnNextFreq,
       OversizedFloodOnConnect
     };
@@ -315,7 +316,10 @@ namespace
                       stream_oversized (peer, stop_);
                       return;
                     }
-                  reply = frame ("CmdFreq", rx_freq);
+                  if (Mode::MalformedReplyOnNextFreq == current_mode)
+                    reply = "<CmdFreq:invalid>" + rx_freq;
+                  else
+                    reply = frame ("CmdFreq", rx_freq);
                 }
               else if (command.contains ("CmdGetTXFreq"))
                 {
@@ -561,18 +565,31 @@ private slots:
     QCOMPARE (socket.state (), QAbstractSocket::UnconnectedState);
   }
 
-  void rejectsPreBufferedUnframedFloodAndCapsSocketBuffer ()
+  void rejectsPreBufferedUnframedData_data ()
   {
+    QTest::addColumn<bool> ("exceeds_limit");
+    QTest::newRow ("at-limit") << false;
+    QTest::newRow ("above-limit") << true;
+  }
+
+  void rejectsPreBufferedUnframedData ()
+  {
+    QFETCH (bool, exceeds_limit);
     constexpr qint64 limit {DXLabSuiteCommanderTransceiver::max_reply_bytes};
-    ScriptedPeerServer server {[] (QTcpSocket * peer, std::atomic<bool> const& stop) {
-      QByteArray const chunk (16 * 1024, 'X');
-      for (int i = 0; i < 32 && !stop.load () && QAbstractSocket::ConnectedState == peer->state (); ++i)
+    auto const buffered_size = exceeds_limit ? limit + 1 : limit;
+    QByteArray const wire (static_cast<int> (exceeds_limit ? limit * 2 : limit), 'X');
+    ScriptedPeerServer server {[wire] (QTcpSocket * peer, std::atomic<bool> const& stop) {
+      qint64 offset {0};
+      while (offset < wire.size () && !stop.load () && QAbstractSocket::ConnectedState == peer->state ())
         {
-          if (peer->write (chunk) <= 0) break;
+          auto const written = peer->write (wire.constData () + offset, wire.size () - offset);
+          if (written <= 0) break;
+          offset += written;
           peer->flush ();
           peer->waitForBytesWritten (100);
         }
-      peer->waitForDisconnected (1000);
+      while (!stop.load () && QAbstractSocket::ConnectedState == peer->state ())
+        peer->waitForReadyRead (50);
     }};
     QVERIFY (server.start_server ());
 
@@ -581,25 +598,23 @@ private slots:
     socket.connectToHost (QHostAddress::LocalHost, server.port ());
     QVERIFY (socket.waitForConnected (1000));
 
-    QTRY_VERIFY_WITH_TIMEOUT (socket.bytesAvailable () >= limit + 1, 2000);
-    QVERIFY2 (socket.bytesAvailable () <= limit + 1,
-              qPrintable (QStringLiteral ("unexpected read buffer size: %1").arg (socket.bytesAvailable ())));
+    QTRY_COMPARE_WITH_TIMEOUT (socket.bytesAvailable (), buffered_size, 5000);
 
     auto const result = DXLabSuiteCommanderTransceiver::read_bounded_reply (&socket, limit, 500, 2);
-    QCOMPARE (result.status, DXLabSuiteCommanderTransceiver::ReplyReadStatus::TooLarge);
+    QCOMPARE (result.status, DXLabSuiteCommanderTransceiver::ReplyReadStatus::Malformed);
     QVERIFY (result.payload.isEmpty ());
     QCOMPARE (socket.state (), QAbstractSocket::UnconnectedState);
   }
 
-  void returnsShortUnframedAndMalformedRepliesWithoutWaiting ()
+  void rejectsShortUnframedAndMalformedReplies ()
   {
     for (QByteArray const& wire : {QByteArray {"UNEXPECTED"}, QByteArray {"<CmdFreq:abc>foo"}})
       {
-        ScriptedPeerServer server {[wire] (QTcpSocket * peer, std::atomic<bool> const&) {
+      ScriptedPeerServer server {[wire] (QTcpSocket * peer, std::atomic<bool> const& stop) {
           peer->write (wire);
           peer->flush ();
-          peer->waitForBytesWritten (1000);
-          peer->waitForDisconnected (1000);
+          while (!stop.load () && QAbstractSocket::ConnectedState == peer->state ())
+            peer->waitForReadyRead (50);
         }};
         QVERIFY (server.start_server ());
 
@@ -609,8 +624,9 @@ private slots:
         QVERIFY (socket.waitForConnected (1000));
 
         auto const result = DXLabSuiteCommanderTransceiver::read_bounded_reply (&socket, DXLabSuiteCommanderTransceiver::max_reply_bytes, 500, 2);
-        QCOMPARE (result.status, DXLabSuiteCommanderTransceiver::ReplyReadStatus::Ok);
-        QCOMPARE (result.payload, wire);
+        QCOMPARE (result.status, DXLabSuiteCommanderTransceiver::ReplyReadStatus::Malformed);
+        QVERIFY (result.payload.isEmpty ());
+        QCOMPARE (socket.state (), QAbstractSocket::UnconnectedState);
       }
   }
 
@@ -726,6 +742,17 @@ private slots:
               qPrintable (fixture.failure));
     QVERIFY (!fixture.transceiver->state ().online ());
     QTRY_VERIFY_WITH_TIMEOUT (fixture.server.peer_disconnected (), 2000);
+  }
+
+  void reportsMalformedCommanderReplyOnStartup ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_mode (ScriptedCommanderServer::Mode::MalformedReplyOnNextFreq);
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.contains ("malformed reply") && fixture.failure.contains ("CmdGetFreq"),
+              qPrintable (fixture.failure));
+    QVERIFY (!fixture.transceiver->state ().online ());
+    QTRY_VERIFY_WITH_TIMEOUT (fixture.server.peer_disconnected (), 5000);
   }
 };
 

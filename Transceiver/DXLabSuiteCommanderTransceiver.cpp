@@ -41,40 +41,38 @@ namespace
   {
     Incomplete,
     Complete,
+    Malformed,
     TooLarge
   };
 
   FrameStatus inspect_reply (QByteArray const& buffer, qint64 max_bytes)
   {
-    if (max_bytes < 0 || static_cast<qint64> (buffer.size ()) > max_bytes)
-      {
-        return FrameStatus::TooLarge;
-      }
     if (buffer.isEmpty ())
       {
         return FrameStatus::Incomplete;
       }
     if ('<' != buffer.at (0))
       {
-        return FrameStatus::Complete;
+        return FrameStatus::Malformed;
       }
 
+    auto const size = static_cast<qint64> (buffer.size ());
     auto const close = buffer.indexOf ('>');
-    if (close < 0)
+    if (close < 0 || close >= max_bytes)
       {
-        return FrameStatus::Incomplete;
+        return size >= max_bytes ? FrameStatus::TooLarge : FrameStatus::Incomplete;
       }
 
     auto const colon = buffer.indexOf (':');
     if (colon <= 1 || colon >= close)
       {
-        return FrameStatus::Complete;
+        return FrameStatus::Malformed;
       }
 
     auto const digits_start = colon + 1;
     if (digits_start == close)
       {
-        return FrameStatus::Complete;
+        return FrameStatus::Malformed;
       }
 
     qint64 payload_length {0};
@@ -83,7 +81,7 @@ namespace
         char const ch = buffer.at (i);
         if (ch < '0' || ch > '9')
           {
-            return FrameStatus::Complete;
+            return FrameStatus::Malformed;
           }
         auto const digit = static_cast<qint64> (ch - '0');
         if (digit > max_bytes || payload_length > (max_bytes - digit) / 10)
@@ -94,13 +92,13 @@ namespace
       }
 
     auto const header_length = static_cast<qint64> (close) + 1;
-    if (payload_length > max_bytes - header_length)
+    if (size > max_bytes || payload_length > max_bytes - header_length)
       {
         return FrameStatus::TooLarge;
       }
 
     auto const expected_total = header_length + payload_length;
-    return static_cast<qint64> (buffer.size ()) < expected_total
+    return size < expected_total
       ? FrameStatus::Incomplete
       : FrameStatus::Complete;
   }
@@ -163,10 +161,10 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
           --timeouts_remaining;
         }
 
-      while (socket->bytesAvailable () > 0)
+      while (auto const available = socket->bytesAvailable ())
         {
-          auto const remaining = (max_bytes + 1) - static_cast<qint64> (buffer.size ());
-          auto const chunk = socket->read (remaining);
+          auto const remaining = max_bytes - static_cast<qint64> (buffer.size ());
+          auto const chunk = socket->read (available > remaining ? remaining + 1 : available);
           if (chunk.isEmpty ())
             {
               return {ReplyReadStatus::ReadError, {}};
@@ -174,8 +172,7 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
           buffer.append (chunk);
           if (static_cast<qint64> (buffer.size ()) > max_bytes)
             {
-              socket->abort ();
-              return {ReplyReadStatus::TooLarge, {}};
+              break;
             }
         }
 
@@ -184,6 +181,10 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
         case FrameStatus::TooLarge:
           socket->abort ();
           return {ReplyReadStatus::TooLarge, {}};
+
+        case FrameStatus::Malformed:
+          socket->abort ();
+          return {ReplyReadStatus::Malformed, {}};
 
         case FrameStatus::Complete:
           return {ReplyReadStatus::Ok, buffer};
@@ -597,6 +598,13 @@ QString DXLabSuiteCommanderTransceiver::command_with_reply (QString const& cmd)
       CAT_ERROR (cmd << "timed out waiting for reply");
       throw error {
         tr ("Timed out waiting for DX Lab Suite Commander to reply to \"%1\"")
+          .arg (cmd)
+        };
+
+    case ReplyReadStatus::Malformed:
+      CAT_ERROR (cmd << "received a malformed reply");
+      throw error {
+        tr ("DX Lab Suite Commander sent a malformed reply to command \"%1\"")
           .arg (cmd)
         };
 
