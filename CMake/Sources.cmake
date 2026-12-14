@@ -238,6 +238,7 @@ set (wsjtx_CXXSRCS
   FootswitchInput.cpp
   OperatingBand.cpp
   ModeEntry.cpp
+  ModeSpectrumProfile.cpp
   Ft8MtdDecodeCoordinator.cpp
   FastDecode.cpp
   widgets/SpecOpLabel.cpp

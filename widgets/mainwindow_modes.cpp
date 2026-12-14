@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "ModeSpectrumProfile.hpp"
 #include "ui_mainwindow.h"
 #include "widegraph.h"
 #include "fastgraph.h"
@@ -26,6 +27,35 @@ namespace
   constexpr int fox_queue_tab_index {1};
 }
 
+void MainWindow::reconcileModeSpectrumProfile ()
+{
+  auto const profile = modeSpectrumProfile (m_mode, m_bFast9,
+                                            m_config.enable_VHF_features (), m_nSubMode);
+  m_bFast9 = profile.jt9Fast;
+  m_bFastMode = profile.fastProcessing ();
+  {
+    QSignalBlocker const blocker {ui->cbFast9};
+    ui->cbFast9->setChecked (m_bFast9);
+  }
+  if (m_mode == "JT9" || m_mode == "MSK144") setFastModeControls (m_bFastMode);
+
+  if (profile.primary == PrimarySpectrum::Fast)
+    {
+      m_wideGraph->hide ();
+      if (m_fastGraph->isMinimized ()) m_fastGraph->showNormal ();
+      else m_fastGraph->show ();
+    }
+  else
+    {
+      m_fastGraph->hide ();
+      if (m_wideGraph->isMinimized ()) m_wideGraph->showNormal ();
+      else m_wideGraph->show ();
+    }
+
+  if (profile.echoSupplement) m_echoGraph->show ();
+  else m_echoGraph->hide ();
+}
+
 void MainWindow::requestModeChange (ModeEntry::Request request, std::function<void()> setup)
 {
   auto const identity = m_modeEntries.submit (std::move (request));
@@ -50,6 +80,7 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
         }
       auto const continuation = m_modeSetupContinuations.take (operation->identity);
       if (configured && continuation) continuation ();
+      if (configured) reconcileModeSpectrumProfile ();
       m_modeSetupActive = false;
       m_modeSetupMode.clear ();
       if (configured) completeModeFrequencyChange (*operation);
@@ -172,8 +203,6 @@ void MainWindow::setupFST4()
   ui->actionFST4->setChecked(true);
   m_bFast9=false;
   m_bFastMode=false;
-  m_fastGraph->hide();
-  m_wideGraph->show();
   initializeFFT(6912);
   setDecodeTitles(tr ("Band Activity"), tr ("Rx Frequency"));
   WSPR_config(false);
@@ -229,8 +258,6 @@ void MainWindow::setupFST4W()
   ui->actionFST4W->setChecked(true);
   m_bFast9=false;
   m_bFastMode=false;
-  m_fastGraph->hide();
-  m_wideGraph->show();
   initializeFFT(6912);
   WSPR_config(true);
   applyModeUiState({ModeUiControl::WsprControls, ModeUiControl::DecodeDepth,
@@ -280,8 +307,6 @@ void MainWindow::setupFT4()
   m_send_RR73=true;
   VHF_features_enabled(bVHF);
   ui->cbAutoSeq->setChecked(true);
-  m_fastGraph->hide();
-  m_wideGraph->show();
   m_wideGraph->setPeriod(m_TRperiod,m_nsps);
   if (!m_tci_audio) {
     m_modulator->setTRPeriod(m_TRperiod); // TODO - not thread safe
@@ -347,8 +372,6 @@ void MainWindow::setupFT8()
   ui->cbAutoSeq->setChecked(true);
   m_TRperiod=15.0;
   ui->sbFtol->setValue (m_settings->value ("Ftol_SF", 50).toInt()); // restore last used Ftol parameter
-  m_fastGraph->hide();
-  m_wideGraph->show();
   ui->rh_decodes_headings_label->setText("  UTC   dB   DT Freq    " + tr ("Message"));
   m_wideGraph->setPeriod(m_TRperiod,m_nsps);
   if (!m_tci_audio) {
@@ -530,7 +553,7 @@ void MainWindow::setupJT4()
                       ModeUiControl::CopyTxToRx, ModeUiControl::ClearAverage,
                       ModeUiControl::DecodeDepth, ModeUiControl::Respond});
   }
-  fast_config(false);
+  setFastModeControls(false);
   setTxFirstModeEnabled (true);
   statusChanged();
 }
@@ -548,7 +571,6 @@ void MainWindow::setupJT9()
   if(bVHF && m_mode!="JT65" && !blocked) {
     ui->sbSubmode->setMaximum(7);
     m_bFast9=m_settings->value("JT9_Fast",false).toBool();
-    ui->cbFast9->setChecked(m_bFast9 or m_bFastMode);
     ui->sbFtol->setValue (m_settings->value ("Ftol_JT9", 50).toInt());
     m_nSubMode=m_settings->value("SubMode",0).toInt();
     ui->sbSubmode->setValue(m_nSubMode);
@@ -557,8 +579,10 @@ void MainWindow::setupJT9()
       on_sbSubmode_valueChanged(ui->sbSubmode->value());
     });
   }
-//  m_bFast9=ui->cbFast9->isChecked();
-  m_bFastMode=m_bFast9;
+  auto const spectrumProfile = modeSpectrumProfile (m_mode, m_bFast9, bVHF, m_nSubMode);
+  m_bFast9 = spectrumProfile.jt9Fast;
+  m_bFastMode = spectrumProfile.fastProcessing ();
+  ui->cbFast9->setChecked (m_bFast9);
   WSPR_config(false);
   switch_mode (Modes::JT9);
   initializeFFT(6912);
@@ -580,8 +604,6 @@ void MainWindow::setupJT9()
     ui->sbTR->values ({5, 10, 15, 30});
     if(bVHF && m_mode!="JT65" && !blocked) ui->sbTR->setValue (m_settings->value ("TRPeriod", 15).toInt());  // restore last used TRperiod
     on_sbTR_valueChanged (ui->sbTR->value());
-    m_wideGraph->hide();
-    m_fastGraph->showNormal();
     ui->TxFreqSpinBox->setValue(700);
     ui->RxFreqSpinBox->setValue(700);
     setDecodeHeadings("  UTC   dB    T Freq    " + tr ("Message"), "  UTC   dB    T Freq    " + tr ("Message"));
@@ -616,7 +638,7 @@ void MainWindow::setupJT9()
                       ModeUiControl::DecodeDepth, ModeUiControl::Respond,
                       ModeUiControl::CqOnly});
   }
-  fast_config(m_bFastMode);
+  setFastModeControls(m_bFastMode);
 //  ui->cbAutoSeq->setVisible(m_bFast9);
   setTxFirstModeEnabled (true);
   statusChanged();
@@ -689,7 +711,7 @@ void MainWindow::setupJT65()
                       ModeUiControl::DecodeDepth, ModeUiControl::Respond,
                       ModeUiControl::CqOnly});
   }
-  fast_config(false);
+  setFastModeControls(false);
 //  if(ui->cbShMsgs->isChecked()) {
 //    ui->cbAutoSeq->setChecked(false);
 //    ui->cbAutoSeq->setVisible(false);
@@ -715,7 +737,7 @@ void MainWindow::setupQ65()
   ui->actionQ65->setChecked(true);
   switch_mode(Modes::Q65);
   ui->cbAutoSeq->setChecked(true);
-  fast_config(false);
+  setFastModeControls(false);
   WSPR_config(false);
   setup_status_bar(true);
   m_bFastMode=false;
@@ -814,8 +836,6 @@ void MainWindow::setupJTTY()
   // Reapply the marker because setting the spinbox to its existing value emits no change.
   m_wideGraph->setRxFreq(ui->RxFreqSpinBox_2->value());
   m_wideGraph->setTol(ui->sbFtol_2->value());
-  m_fastGraph->hide();
-  m_wideGraph->showNormal();
   setDecodeHeadings("", "");
   updateJttyDecodeHeadings();
   updateJttyPttStateLabel();
@@ -890,8 +910,6 @@ bool MainWindow::setupMSK144()
   ui->sbFtol->setValue (m_settings->value ("Ftol_MSK144", 50).toInt());   // restore last used parameter
   m_bShMsgs=m_settings->value("ShMsgs_MSK144",false).toBool();
   ui->cbShMsgs->setChecked(m_bShMsgs);
-  m_wideGraph->hide();
-  m_fastGraph->showNormal();
   ui->TxFreqSpinBox->setValue(1500);
   ui->RxFreqSpinBox->setValue(1500);
   ui->RxFreqSpinBox->setMinimum(1400);
@@ -916,7 +934,7 @@ bool MainWindow::setupMSK144()
                     ModeUiControl::ShortMessages, ModeUiControl::AutoSequence,
                     ModeUiControl::DecodeDepth, ModeUiControl::Swl,
                     ModeUiControl::Respond});
-  fast_config(m_bFastMode);
+  setFastModeControls(m_bFastMode);
   statusChanged();
 
   QString t0 = specOpLabel();
@@ -959,7 +977,7 @@ void MainWindow::setupWSPR()
   m_bFast9=false;
   ui->TxFreqSpinBox->setValue(ui->WSPRfreqSpinBox->value());
   applyModeUiState({ModeUiControl::WsprControls, ModeUiControl::DecodeDepth});
-  fast_config(false);
+  setFastModeControls(false);
   enterBeaconMode ();
   statusChanged();
 }
@@ -994,7 +1012,6 @@ void MainWindow::setupEcho()
   m_wideGraph->setMode(m_mode);
   ui->TxFreqSpinBox->setValue(1500);
   ui->TxFreqSpinBox->setEnabled (false);
-  if(!m_echoGraph->isVisible()) m_echoGraph->show();
   if (!ui->actionAstronomical_data->isChecked ()) {
     ui->actionAstronomical_data->setChecked (true);
   }
@@ -1002,8 +1019,8 @@ void MainWindow::setupEcho()
   m_bFast9=false;
   WSPR_config(true);
   ui->lh_decodes_headings_label->setText("  UTC    Hour    Level  Doppler  Width  Dgrd     N     Q     DF    SNR   dBerr   TS  EchoMsg");
-  applyModeUiState({ModeUiControl::ClearAverage, ModeUiControl::EchoGraph});
-  fast_config(false);
+  applyModeUiState({ModeUiControl::ClearAverage});
+  setFastModeControls(false);
   ui->sbEchoAvg->values ({1, 2, 5, 10, 20, 50, 100});
   statusChanged();
 }
@@ -1016,6 +1033,8 @@ void MainWindow::setupFreqCal()
   noteTxModeChange (QStringLiteral ("FreqCal"));
   setupJT9();
   m_mode="FreqCal";
+  m_bFast9=false;
+  m_bFastMode=false;
   if(m_specOp==SpecOp::HOUND) {
     m_config.setSpecial_None();
     m_specOp=m_config.special_op_id();

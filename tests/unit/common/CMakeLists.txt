@@ -509,6 +509,14 @@ target_include_directories (test_mode_entry PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries (test_mode_entry ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_mode_entry test_mode_entry)
 
+add_executable (test_mode_spectrum_profile
+  test_mode_spectrum_profile.cpp
+  ${CMAKE_SOURCE_DIR}/ModeSpectrumProfile.cpp
+)
+target_include_directories (test_mode_spectrum_profile PRIVATE ${CMAKE_BINARY_DIR})
+target_link_libraries (test_mode_spectrum_profile ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_mode_spectrum_profile test_mode_spectrum_profile)
+
 add_executable (test_frequency_adapter test_frequency_adapter.cpp)
 target_link_libraries (test_frequency_adapter ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_frequency_adapter test_frequency_adapter)

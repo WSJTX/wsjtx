@@ -1850,13 +1850,19 @@ MainWindow::MainWindow(QDir const& temp_directory,
   morse_(const_cast<char *> (m_config.my_callsign ().toLatin1().constData()),
          const_cast<int *> (icw), &m_ncw, (FCL)m_config.my_callsign().length());
   PerformanceTrace::Phase mode_initialize {m_startup_trace_run, "mode.initialize"};
-  on_actionWide_Waterfall_triggered();
   ui->cbShMsgs->setChecked(m_bShMsgs);
   ui->cbSWL->setChecked(m_bSWL);
-  if(m_bFast9) m_bFastMode=true;
-  ui->cbFast9->setChecked(m_bFast9 or m_bFastMode);
 
-  set_mode (m_mode);
+  auto const savedMode = m_mode;
+  auto const previousModeEntry = m_modeEntries.acceptedIdentity ();
+  set_mode (savedMode);
+  if (m_modeEntries.acceptedIdentity () == previousModeEntry)
+    {
+      set_mode (QStringLiteral ("FT8"), ModeEntry::RetunePolicy::Preserve);
+      QTimer::singleShot (0, this, [this, savedMode] {
+        statusBar ()->showMessage (tr ("Saved mode \"%1\" is unavailable. Started in FT8.").arg (savedMode), 10000);
+      });
+    }
   ui->sbSubmode->setValue (vhf || m_mode == "Q65" ? m_nSubMode : 0);
 
   if(m_mode=="MSK144") {
@@ -11863,7 +11869,6 @@ void MainWindow::applyModeUiState(ModeUiState state)
   ui->actionDeepestDecode->setEnabled(decodeDepthEnabled);
   ui->actionInclude_averaging->setVisible(visible(ModeUiControl::IncludeAveraging));
   ui->actionInclude_correlation->setVisible(visible(ModeUiControl::IncludeCorrelation));
-  if (!visible(ModeUiControl::EchoGraph) && m_echoGraph->isVisible()) m_echoGraph->hide();
   ui->cbSWL->setVisible(visible(ModeUiControl::Swl));
 
   auto const showFt8Ap = visible(ModeUiControl::ApFt8);
@@ -12421,18 +12426,10 @@ void MainWindow::WSPR_config(bool b)
   enable_DXCC_entity (m_config.DXCC ());  // sets text window proportions and (re)inits the logbook
 }
 
-void MainWindow::fast_config(bool b)
+void MainWindow::setFastModeControls(bool fast)
 {
-  m_bFastMode=b;
-  ui->TxFreqSpinBox->setEnabled(!b);
-  setTrPeriodVisible(b);
-  if(b and (m_bFast9 or m_mode=="MSK144")) {
-    m_wideGraph->hide();
-    m_fastGraph->showNormal();
-  } else {
-    m_wideGraph->showNormal();
-    m_fastGraph->hide();
-  }
+  ui->TxFreqSpinBox->setEnabled(!fast);
+  setTrPeriodVisible(fast);
 }
 
 void MainWindow::setTrPeriodVisible(bool visible)

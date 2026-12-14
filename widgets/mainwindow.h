@@ -379,6 +379,7 @@ public:
 private:
   enum class FrequencyChangeIntent {Observation, NominalRequest, BandSelection};
   void requestModeChange (ModeEntry::Request, std::function<void()> setup = {});
+  void reconcileModeSpectrumProfile ();
   void scheduleModeRefresh (int, QString const&, std::function<void()>);
   void configureHound (bool, ModeEntry::RetunePolicy);
   void applyRemoteConfiguration (quint32 frequency_tolerance, QString const& submode,
@@ -1943,7 +1944,7 @@ private:
   void WSPR_history(Frequency dialFreq, int ndecodes);
   QString beacon_start_time (int n = 0);
   QString WSPR_message();
-  void fast_config(bool b);
+  void setFastModeControls(bool fast);
   void CQTxFreq();
   void useNextCall();
   void abortQSO();
@@ -2000,7 +2001,6 @@ private:
     DecodeDepth,
     IncludeAveraging,
     IncludeCorrelation,
-    EchoGraph,
     Swl,
     ApFt8,
     ApJt65,

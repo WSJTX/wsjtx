@@ -50,6 +50,7 @@ private:
   bool finished_ {false};
   bool succeeded_ {false};
   bool echo_startup_ {false};
+  bool unavailable_mode_startup_ {false};
   QString const rx_offset_mode_;
 };
 

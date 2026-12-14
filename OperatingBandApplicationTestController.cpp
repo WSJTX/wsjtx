@@ -33,6 +33,8 @@
 #include "models/FrequencyList.hpp"
 #include "ui_mainwindow.h"
 #include "widgets/Theme.hpp"
+#include "widgets/echograph.h"
+#include "widgets/fastgraph.h"
 #include "widgets/mainwindow.h"
 #include "widgets/plotter.h"
 #include "widgets/widegraph.h"
@@ -52,6 +54,8 @@ namespace
   constexpr int qso_offset {1200};
   constexpr int fst4w_center {1850};
   constexpr int edited_fst4w_center {1800};
+  constexpr Frequency unavailable_mode_saved_dial {14076000};
+  constexpr Frequency unavailable_mode_ft8_working_frequency {14074000};
 
   Frequencies::Item item (Frequency frequency, Modes::Mode mode,
                           IARURegions::Region region = IARURegions::ALL)
@@ -149,6 +153,14 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
       frequencies.append (item (14076000, Modes::Echo));
       settings->setValue ("Configuration/FrequenciesForRegionModes_v2", QVariant::fromValue (frequencies));
     }
+  if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_UNAVAILABLE_MODE"))
+    {
+      settings->setValue ("Common/Mode", "ISCAT");
+      settings->setValue ("Common/DialFreq", QVariant::fromValue (unavailable_mode_saved_dial));
+      settings->setValue ("Configuration/FrequenciesForRegionModes_v2",
+                          QVariant::fromValue (Frequencies::FrequencyItems {
+                            item (unavailable_mode_ft8_working_frequency, Modes::FT8)}));
+    }
   settings->setValue ("Configuration/WaitFeaturesEnabled", true);
   settings->setValue ("Configuration/VHFUHF", true);
   settings->setValue ("Configuration/pwrBandTxMemory", true);
@@ -163,6 +175,7 @@ OperatingBandApplicationTestController::OperatingBandApplicationTestController (
   MainWindow * window, DecoderBackend * backend, QObject * parent)
   : QObject {parent}, window_ {window}, backend_ {backend}
   , echo_startup_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_ECHO")}
+  , unavailable_mode_startup_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_UNAVAILABLE_MODE")}
   , rx_offset_mode_ {qEnvironmentVariable ("WSJT_OPERATING_BAND_RX_OFFSET_MODE")}
 {
   retry_.setSingleShot (true);
@@ -198,6 +211,14 @@ void OperatingBandApplicationTestController::begin ()
       && !require (window_->m_mode == "Echo" && !window_->m_monitoring,
                    "Saved Echo startup returned with the wrong mode or Monitor enabled.")) return;
   if (!rx_offset_mode_.isEmpty () && !startupRxOffset ()) return;
+  if (unavailable_mode_startup_)
+    {
+      scenario_ = "unavailable saved mode at startup";
+      if (!require (window_->m_mode == "FT8" && window_->ui->actionFT8->isChecked ()
+                    && !window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+                    && window_->m_echoGraph->isHidden (),
+                    "Unavailable saved mode did not start in FT8 with Wide Graph.")) return;
+    }
   timeout_.start ();
   prepare ();
 }
@@ -216,6 +237,21 @@ void OperatingBandApplicationTestController::prepare ()
   if (!window_->m_rigState.online ())
     {
       retry_.start ();
+      return;
+    }
+  if (unavailable_mode_startup_)
+    {
+      auto const state = window_->m_operatingFrequency.snapshot ();
+      if (!state.rx || state.pendingRx || state.pendingTx || window_->m_pendingModeRetune.pending ())
+        {
+          retry_.start ();
+          return;
+        }
+      timeout_.stop ();
+      if (require (state.rx == unavailable_mode_saved_dial
+                   && window_->m_rigState.frequency () == unavailable_mode_saved_dial,
+                   "Recovering an unavailable saved mode retuned the radio."))
+        finish (true, "Unavailable saved mode recovered to FT8 with the saved dial frequency.");
       return;
     }
   if (echo_startup_)
@@ -881,6 +917,9 @@ bool OperatingBandApplicationTestController::modeEntry ()
   window_->ui->actionEcho->trigger ();
   if (!require (!window_->m_monitoring && !window_->ui->monitorButton->isChecked (),
                 "Same-band Echo entry returned with Monitor enabled.")) return false;
+  if (!require (!window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+                && !window_->m_echoGraph->isHidden (),
+                "Echo entry did not show its wide and supplemental spectrum graphs.")) return false;
   if (!waitUntil ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 144120000 && !state.pendingRx && !state.pendingTx;
@@ -896,6 +935,9 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 "An external Echo band change did not stop Monitor.")) return false;
 
   window_->ui->actionFT8->trigger ();
+  if (!require (!window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+                && window_->m_echoGraph->isHidden (),
+                "Leaving Echo did not restore the wide graph and hide the supplemental graph.")) return false;
   if (!require (window_->m_config.enable_VHF_features (), "Submode restore needs the VHF features.")) return false;
   auto const saved_jt9_submode = window_->m_settings->value ("SubMode", 0);
   auto const saved_jt65_submode = window_->m_settings->value ("SubMode_JT65", 0);
@@ -1196,7 +1238,27 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && window_->ui->cbFast9->isChecked () && window_->ui->sbSubmode->value () == 4
                 && window_->m_TRperiod == 15 && window_->ui->RxFreqSpinBox->value () == 1200,
                 "Fast JT9 setup overwrote the remote configuration's submode, period, or RX audio frequency.")) return false;
+  if (!require (window_->m_wideGraph->isHidden () && !window_->m_fastGraph->isHidden (),
+                "Fast JT9 did not select the fast spectrum graph.")) return false;
+  auto const saved_jt9_fast = window_->m_settings->value ("JT9_Fast", false);
+  window_->m_settings->setValue ("JT9_Fast", true);
+  window_->m_wideGraph->setWindowState (Qt::WindowMinimized);
+  window_->ui->actionFreqCal->trigger ();
+  if (!waitUntil ([&] {
+    auto const state = window_->m_operatingFrequency.snapshot ();
+    return !state.pendingRx && !state.pendingTx && !window_->m_modeEntries.active ();
+  }, "FreqCal entry from fast JT9 did not finish.")) return false;
+  if (!require (window_->m_mode == "FreqCal" && !window_->m_bFast9 && !window_->m_bFastMode
+                && !window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+                && !window_->m_wideGraph->isMinimized ()
+                && !window_->ui->sbTR->isHidden () && window_->ui->TxFreqSpinBox->isHidden ()
+                && window_->m_settings->value ("JT9_Fast").toBool (),
+                "FreqCal inherited fast JT9 processing, presentation, or controls.")) return false;
+  window_->m_settings->setValue ("JT9_Fast", saved_jt9_fast);
   window_->ui->actionFT8->trigger ();
+  if (!require (!window_->m_bFast9 && !window_->m_bFastMode
+                && !window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden (),
+                "Leaving fast JT9 did not restore non-fast state and the wide graph.")) return false;
   if (!setFrequency (14074000, true)) return false;
   bool gui_tick = false;
   auto const tick = connect (&window_->m_guiTimer, &QTimer::timeout, this, [&] {gui_tick = true;});

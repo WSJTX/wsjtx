@@ -795,7 +795,7 @@ void MainWindow::on_cbFast9_clicked(bool b)
   }
   progressBar.setMaximum(int(m_TRperiod));
   m_wideGraph->setPeriod(m_TRperiod,m_nsps);
-  fast_config(b);
+  setFastModeControls(b);
   statusChanged ();
 }
 
