@@ -72,8 +72,6 @@ namespace
   constexpr Radio::Frequency transverter_off_table_dial {10489500000ull};
   // An Echo session closed on 144.174 MHz, which is not an Echo table entry.
   constexpr Radio::Frequency saved_echo_dial {144174000ull};
-  constexpr Radio::Frequency dummy_radio_dial {145000000ull};
-
   Radio::Frequency savedTransverterDial ()
   {
     return qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_OFF_TABLE")
@@ -202,7 +200,9 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
     {
       // Saved from an earlier session: FT8 at 10 489.54 MHz behind a 3cm
       // transverter. The 2m FT8 entry from the default list is still there.
-      settings->setValue ("Common/Mode", "FT8");
+      // WSJT_OPERATING_BAND_TRANSVERTER_MODE=Echo runs the same session in Echo.
+      auto const transverter_mode = qEnvironmentVariable ("WSJT_OPERATING_BAND_TRANSVERTER_MODE", "FT8");
+      settings->setValue ("Common/Mode", transverter_mode);
       settings->setValue ("Common/DialFreq", QVariant::fromValue<Frequency> (savedTransverterDial ()));
       auto frequencies = Frequencies::default_items ();
       frequencies.append (item (transverter_dial, Modes::FT8));
@@ -386,11 +386,11 @@ void OperatingBandApplicationTestController::prepare ()
   if (echo_startup_)
     {
       auto const state = window_->m_operatingFrequency.snapshot ();
-      // Monitor is off, so the dial follows the radio (the dummy radio's
-      // 145.000 MHz). It must stay there, not move to an Echo table entry,
-      // for long enough that a late startup retune would have shown itself.
+      // The saved dial (144.174, not an Echo table entry, the dummy radio
+      // starts on 145.000) must reach the radio and stay, not move to an Echo
+      // table entry, for long enough that a late startup retune would show.
       auto const now = QDateTime::currentMSecsSinceEpoch ();
-      if (state.rx != dummy_radio_dial || state.pendingRx || state.pendingTx)
+      if (state.rx != saved_echo_dial || state.pendingRx || state.pendingTx)
         {
           echo_stable_since_ = 0;
           retry_.start ();
@@ -406,7 +406,7 @@ void OperatingBandApplicationTestController::prepare ()
       if (require (window_->m_mode == "Echo" && !window_->m_monitoring
                    && window_->ui->bandComboBox->currentText () == window_->nominalRxBand (),
                    "Radio readiness changed saved Echo monitoring or band presentation."))
-        finish (true, "Saved Echo startup followed the radio with Monitor stopped and made no retune.");
+        finish (true, "Saved Echo startup kept its saved dial with Monitor stopped.");
       return;
     }
   if (qEnvironmentVariableIsSet ("WSJT_WSPR_RECORDING_TEST"))

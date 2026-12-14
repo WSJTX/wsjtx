@@ -131,8 +131,11 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
       rxState_.observed = current.rx;
       if (monitoring && !(startup && context.restore && !context.echo)) remembered_ = rx_;
     }
-  if (rxUndelivered_ && current.online && dispatchToRig && monitoring && context.restore && rx_
-      && !context.echo && !recoveryRequired_)
+  // Echo never monitors, but it is run on the dial it was closed on, so it
+  // restores that dial like a monitoring mode does.
+  bool const deliver = context.restore && (monitoring || context.echo);
+  if (rxUndelivered_ && current.online && dispatchToRig && deliver && rx_
+      && !recoveryRequired_)
     {
       // The dial was set (typically restored at startup) while the radio could
       // not be reached. The radio is still where it was left, for a transverter
@@ -140,7 +143,7 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
       // radio would be adopted as the dial and later retunes would start from it.
       if (requestNominal (rx_, send, true)) result.restorationAccepted = true;
     }
-  else if (rxUndelivered_ && startup && (!monitoring || !context.restore) && current.rx
+  else if (rxUndelivered_ && startup && !deliver && current.rx
            && !recoveryRequired_)
     {
       // Not monitoring at startup, or not restoring the last frequency: the

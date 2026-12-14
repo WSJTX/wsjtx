@@ -1640,7 +1640,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
         // a pending calibration start survives it.
         if (m_closing || rigFailed || !m_config.is_transceiver_online ()) return;
         auto const pending_retune = m_pendingModeRetune;
-        if (m_mode != "Echo" && requestNominalFrequencyChange (
+        if (requestNominalFrequencyChange (
               m_operatingFrequency.remembered (), FrequencyRequestOrigin::Automatic))
           {
             m_msk144basefreq = m_operatingFrequency.remembered ();  // This is needed for Hamradio Deluxe
