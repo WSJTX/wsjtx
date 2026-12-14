@@ -11337,6 +11337,7 @@ void MainWindow::on_dxCallEntry_textChanged (QString const& call)
 {
   if (m_qsoCompletion && call != m_qsoCompletion->call) endQsoRepeat (QsoRepeatEnd::Superseded);
   m_q65PileupCopiedLastRxCall.clear();
+  clearCwQsoFields ();   // a different station: a new report and a new name
   if (SpecOp::HOUND==m_specOp && m_config.superFox() && !(m_bDoubleClicked or (m_hisCall0 != ""
        && (call.left(6).contains(m_hisCall0) or call.right(6).contains(m_hisCall0))))
        && !ui->DX_Call_Button->isChecked()) {  // allow Wait & Call
@@ -12109,7 +12110,11 @@ void MainWindow::WSPR_config(bool b)
   // report and the other operator's name.
   ui->label_3->setVisible (!cw);
   ui->jttyNextCallEntry->setVisible (!cw);
-  ui->cwQsoFieldsWidget->setVisible (cw);
+  ui->pbCwClear->setVisible (cw);
+  ui->labelCwReport->setVisible (cw);
+  ui->cwReportEntry->setVisible (cw);
+  ui->labelCwName->setVisible (cw);
+  ui->cwNameEntry->setVisible (cw);
   updateJttyQsoFieldsVisibility();
   if (jtty) updateJttySentExchange();
   auto const decoded_font = jttyDisplayFont ();

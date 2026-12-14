@@ -1515,7 +1515,7 @@ bool MainWindow::sendJttyFunctionKey(int index)
   // A macro carrying %R sends the report in the R: field, so the log can
   // record what actually went out rather than what happens to be typed.
   if (m_mode == "CW" && control.text.contains (QStringLiteral ("%R"), Qt::CaseInsensitive)) {
-    m_cwReportSent = ui->cwReportEntry->text ().trimmed ().toUpper ();
+    m_cwReportSent = cwReport ();
   }
 
   // Expanded now, so the operator sees exactly what will go out. The trailing
@@ -1561,7 +1561,7 @@ QString MainWindow::jtty_msg_expand(QString t, int serialNumber)
   // mode change, so reading them there would resurrect a stale report.
   if (m_mode == "CW") {
     context.theirName = ui->cwNameEntry->text ();
-    context.theirReport = ui->cwReportEntry->text ();
+    context.theirReport = cwReport ();
   }
   return Jtty::expandLiteralMacro(t, context);
 }

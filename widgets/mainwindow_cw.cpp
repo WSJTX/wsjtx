@@ -59,11 +59,23 @@ void MainWindow::applyCwReceiveMode()
                        [this] {m_config.reassert_receive_mode ();});
 }
 
-void MainWindow::on_pbCwClear_clicked()
+// The report %R sends: what is typed, or the usual EME exchange if nothing is.
+QString MainWindow::cwReport() const
+{
+  auto const typed = ui->cwReportEntry->text ().trimmed ().toUpper ();
+  return typed.isEmpty () ? QStringLiteral ("55N") : typed;
+}
+
+void MainWindow::clearCwQsoFields()
 {
   ui->cwReportEntry->clear ();
   ui->cwNameEntry->clear ();
   m_cwReportSent.clear ();
+}
+
+void MainWindow::on_pbCwClear_clicked()
+{
+  clearCwQsoFields ();
 }
 
 // The thresholds derive from the generator's unit, and words are rendered as

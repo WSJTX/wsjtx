@@ -719,6 +719,8 @@ private slots:
   void VHF_features_enabled(bool b);
   void on_sbCwWpm_valueChanged (int);
   void on_pbCwClear_clicked ();
+  QString cwReport () const;
+  void clearCwQsoFields ();
   void on_sbSubmode_valueChanged(int n);
   void on_cbSendMsg_toggled(bool b);
   void on_cbShMsgs_toggled(bool b);
