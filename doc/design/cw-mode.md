@@ -10,13 +10,30 @@ a keyed and shaped audio tone, with messages composed from the keyboard with
 type-ahead and editing as in JTTY. A principal motivation is for CW EME with full
 Constant-Frequency-on-Moon (CFOM) Doppler control. The audio tone will default to starting each over at 1500 Hz, with Doppler tracking of the audio tone during a transmission.
 
-**Status (PR #994, draft, December 12):** CW is a registered mode with GUI controls on the JTTY page. It has its own Morse generator, WPM control, per-character transmit path, painting, Esc
-handling and Tune tone. It is unit-tested, and a first round of GUI checks
-(no radio, VOX) is done. The receive-mode change 
+**Status (PR #994, draft, December 14):** CW is a registered mode with GUI controls on the JTTY page. It has its own Morse generator, WPM control, per-character transmit path, painting, Esc
+handling and Tune tone. It is unit-tested, and two rounds of GUI checks
+(no radio, VOX) are done. The receive-mode change
 (section 2, below) and the Tx VFO offset (section 2a) are **written and used on the
 air** with CW QSOs at W2PU on an IC-7300MK2, with WSJT-X in control of both VFOs.
 
+Added on December 14, and **not yet exercised on a radio**:
+
+- **Macro sets per mode** (section 1). CW has its own CQ, Answer and Chat,
+  stored under `CwMacroSets`; JTTY's are untouched. The CW definitions ship
+  empty, so the F-keys do nothing in CW until they are written.
+- **The CW QSO fields.** WPM moved up to the Call next row, which CW does not
+  use, and the row it left carries **Clear**, a three-character **R:** report
+  and a **Name:** field. `%Y` expands to the name. `%R` sends the report, or
+  `55N` when the field is empty, rather than an SNR no CW decoder measures.
+  A macro carrying `%R` records what it sent, and the log uses that rather
+  than the field's later contents. Clear, and any change of DX Call, empty
+  both fields and forget the recorded report.
+- **Shift+F1 freed** from Help | Copyright notice, which had been shadowing
+  the macro of that name in both modes.
+
 **Still to do:**
+
+- the CW macro definitions themselves: K1JT is writing them;
 
 - **a fault:** leaving CW for FT8 and returning sometimes leaves the Rx VFO in
   the data mode. Intermittent, possibly an ordering race, not understood; a re-assert
