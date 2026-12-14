@@ -376,7 +376,10 @@ namespace Jtty::Encoder
     replace (u"%N", formatSerialNumber (context.serialNumber));
     replace (u"%E", nativeExchangeFieldText (context));
     replace (u"%G", toUpper (trimmed (context.grid)).substr (0, 4));
-    replace (u"%R", formatSnr (context.snr));
+    // A typed report wins: CW sends what the operator heard, not an SNR the
+    // decoder measured, and there is no CW decoder to measure one.
+    std::u16string const report = trimmed (context.theirReport);
+    replace (u"%R", report.empty () ? formatSnr (context.snr) : toUpper (report));
     replace (u"%Y", toUpper (trimmed (context.theirName)));
     return macroTemplate;
   }

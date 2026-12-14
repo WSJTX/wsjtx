@@ -1599,6 +1599,8 @@ private:
   SuperHoundFoxSelection m_superHoundFoxSelection {SuperHoundFoxSelection::None};
   QString m_hisGrid;
   int m_jttyHisCallSnr = -10;  // SNR of the decode selected as DX call, for %R; cleared when the DX call changes
+  // The CW report last actually transmitted by a %R macro; empty until one is.
+  QString m_cwReportSent;
   Jtty::MacroLibrary m_jttyMacros;
   Jtty::MacroLibrary m_cwMacros {Jtty::Flavour::Cw};
   Jtty::EnterStep m_jttyEnterStep {Jtty::EnterStep::Idle};

@@ -249,8 +249,9 @@ namespace Jtty::Encoder
     NativeExchangeProfile exchangeProfile {NativeExchangeProfile::None};
     std::u16string configuredExchange;
     std::u16string grid;
-    std::u16string theirName;   // for %Y
-    int snr {-10};  // SNR of received signal, for %R
+    std::u16string theirName;     // for %Y
+    std::u16string theirReport;   // for %R when the operator types one
+    int snr {-10};  // SNR of received signal, for %R when theirReport is empty
   };
 
   // The macro context of a station's settings: the configured exchange is the

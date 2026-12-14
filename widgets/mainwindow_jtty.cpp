@@ -1512,6 +1512,11 @@ bool MainWindow::sendJttyFunctionKey(int index)
     return true;
   }
   bool const startsNextQso = control.startsNextQso ();
+  // A macro carrying %R sends the report in the R: field, so the log can
+  // record what actually went out rather than what happens to be typed.
+  if (m_mode == "CW" && control.text.contains (QStringLiteral ("%R"), Qt::CaseInsensitive)) {
+    m_cwReportSent = ui->cwReportEntry->text ().trimmed ().toUpper ();
+  }
 
   // Expanded now, so the operator sees exactly what will go out. The trailing
   // space completes the last word, so the whole macro commits in one piece:
@@ -1552,7 +1557,12 @@ QString MainWindow::jtty_msg_expand(QString t, int serialNumber)
   auto context = jttyNativeMacroContext(
     m_config, m_hisCall, serialNumber < 0 ? ui->sbSerialNumber_2->value() : serialNumber,
     m_jttyHisCallSnr);
-  context.theirName = ui->cwNameEntry->text ();
+  // Only in CW: the fields are hidden in JTTY, and their contents survive a
+  // mode change, so reading them there would resurrect a stale report.
+  if (m_mode == "CW") {
+    context.theirName = ui->cwNameEntry->text ();
+    context.theirReport = ui->cwReportEntry->text ();
+  }
   return Jtty::expandLiteralMacro(t, context);
 }
 

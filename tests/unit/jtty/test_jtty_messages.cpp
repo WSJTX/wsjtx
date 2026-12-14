@@ -1051,6 +1051,22 @@ private slots:
               QString {"TNX "});
   }
 
+  void aTypedReportWinsOverTheMeasuredSnr ()
+  {
+    // CW has no decoder to measure an SNR, so %R sends what was typed.
+    Jtty::NativeMacroContext context {QString {"K1ABC"}, QString {"W9XYZ"}, 0};
+    context.snr = -7;
+    QCOMPARE (Jtty::expandLiteralMacro (QStringLiteral ("%R"), context),
+              QString {"-07"});
+    context.theirReport = QStringLiteral (" 55n ");
+    QCOMPARE (Jtty::expandLiteralMacro (QStringLiteral ("UR %R %R"), context),
+              QString {"UR 55N 55N"});
+    // Blank again, and the measured value comes back: JTTY is unaffected.
+    context.theirReport = QStringLiteral ("   ");
+    QCOMPARE (Jtty::expandLiteralMacro (QStringLiteral ("%R"), context),
+              QString {"-07"});
+  }
+
   void literalExpansionSubstitutesGridAndSnr ()
   {
     // %G's own truncate-to-4 behavior for extended subsquare grids is covered

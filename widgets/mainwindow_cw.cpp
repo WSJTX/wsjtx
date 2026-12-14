@@ -63,6 +63,7 @@ void MainWindow::on_pbCwClear_clicked()
 {
   ui->cwReportEntry->clear ();
   ui->cwNameEntry->clear ();
+  m_cwReportSent.clear ();
 }
 
 // The thresholds derive from the generator's unit, and words are rendered as
