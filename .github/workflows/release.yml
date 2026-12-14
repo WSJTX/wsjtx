@@ -119,7 +119,7 @@ jobs:
       save_ccache: true
       build_packages: true
 
-  # The beta 13 package gate runs the paired ARMv7 runtime under QEMU.
+  # Hosted ARM64 runners no longer support native 32-bit ARM execution.
   linux-armhf:
     strategy:
       fail-fast: false
@@ -133,7 +133,7 @@ jobs:
       arch: armhf
       qt_major: "6"
       armhf_distro: ${{ matrix.armhf_distro }}
-      armhf_package_smoke_only: ${{ needs.prepare.outputs.version == '3.3.0-beta13' }}
+      armhf_package_smoke_only: ${{ needs.prepare.outputs.version == '3.3.0-beta13' || needs.prepare.outputs.version == '3.3.0-beta14' }}
       image_source: public-release
       image_tag: ${{ needs.prepare.outputs.image_tag }}
       image_digest: ${{ matrix.armhf_distro == 'trixie' && needs.prepare.outputs.armhf_trixie_digest || needs.prepare.outputs.armhf_digest }}
