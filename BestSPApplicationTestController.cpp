@@ -697,9 +697,11 @@ bool BestSPApplicationTestController::previewRuleExamples ()
     if (!require (dialog && dialog->objectName () == "decode_rules_dialog", "The shortcut must open the editor directly.")) return;
     auto * list = dialog->findChild<QListWidget *> ("decode_rule_list");
     auto * samples = dialog->findChild<QComboBox *> ("decode_rule_sample");
-    auto * view = dialog->findChild<QComboBox *> ("decode_rule_view");
+    auto * filters_view = dialog->findChild<QAbstractButton *> ("decode_rule_view_filters");
+    auto * highlights_view = dialog->findChild<QAbstractButton *> ("decode_rule_view_highlights");
     auto * preview = dialog->findChild<QTextBrowser *> ("decode_rule_preview");
-    if (!require (list && samples && preview && view && view->currentText () == "Filters", "Expected the filter view and its preview.")) return;
+    if (!require (list && samples && preview && filters_view && highlights_view && filters_view->isChecked (),
+                  "Expected the filter view and its preview.")) return;
     auto select_rule = [list] (QString const& title) {
       auto const rows = list->findItems (title + " ·", Qt::MatchStartsWith);
       if (rows.size () != 1) return false;
@@ -720,7 +722,7 @@ bool BestSPApplicationTestController::previewRuleExamples ()
         || !require (select_sample ("CQ K1ABC FN42") && preview->toPlainText ().contains ("history is unavailable"),
                      "The unknown example should explain why worked-before cannot be determined.")) return;
     hide->setChecked (false);
-    view->setCurrentIndex (view->findText ("Highlights"));
+    highlights_view->click ();
     if (!require (select_rule (DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::CQ)),
                   "Could not select CQ highlighting.")) return;
     auto * highlight = dialog->findChild<QCheckBox *> ("decode_rule_builtin_highlight");
@@ -816,10 +818,10 @@ bool BestSPApplicationTestController::customRowAndOverlayAcceptanceTest ()
       auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
       auto close = qScopeGuard ([dialog] {if (dialog && dialog->isVisible ()) dialog->reject ();});
       if (!dialog) return;
-      auto * view = dialog->findChild<QComboBox *> ("decode_rule_view");
+      auto * all_view = dialog->findChild<QAbstractButton *> ("decode_rule_view_all");
       auto * list = dialog->findChild<QListWidget *> ("decode_rule_list");
-      if (!view || !list) return;
-      view->setCurrentIndex (view->findText ("All rules"));
+      if (!all_view || !list) return;
+      all_view->click ();
       auto enable_builtin = [&] (QString const& title) {
         auto const rows = list->findItems (title + " ·", Qt::MatchStartsWith);
         if (rows.size () != 1) return false;
@@ -1007,13 +1009,13 @@ bool BestSPApplicationTestController::customRowAndOverlayAcceptanceTest ()
       auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
       auto close = qScopeGuard ([dialog] {if (dialog && dialog->isVisible ()) dialog->reject ();});
       if (!dialog) return;
-      auto * view = dialog->findChild<QComboBox *> ("decode_rule_view");
+      auto * all_view = dialog->findChild<QAbstractButton *> ("decode_rule_view_all");
       auto * list = dialog->findChild<QListWidget *> ("decode_rule_list");
       auto * samples = dialog->findChild<QComboBox *> ("decode_rule_sample");
       auto * preview = dialog->findChild<QTextBrowser *> ("decode_rule_preview");
       auto * ok = dialog->findChild<QPushButton *> ("decode_rule_ok");
-      if (!view || !list || !samples || !preview || !ok) return;
-      view->setCurrentIndex (view->findText ("All rules"));
+      if (!all_view || !list || !samples || !preview || !ok) return;
+      all_view->click ();
       auto const rows = list->findItems ("Custom JA row ·", Qt::MatchStartsWith);
       if (rows.size () != 1) return;
       list->setCurrentItem (rows.first ());

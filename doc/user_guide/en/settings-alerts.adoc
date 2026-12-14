@@ -10,6 +10,8 @@ and check the sound you want under *Then*. Click *OK* to save your changes.
 You can configure a rule while audio is off. It will remain silent until
 you enable audio alerts.
 
+image::settings-alerts.png[align="center",alt="Alerts view with audio enabled for My Call in message",width=900]
+
 Worked-before alerts use *Show DXCC, grid and worked-before status* from
 *Settings | General*. If your older settings omitted a highlight color,
 its alert remains available in the *Alerts* view. The CQ alert plays only

@@ -6,8 +6,15 @@ Settings to enable audio, choose a voice or test the sound.
 
 The checkable items in the *Filters* menu update the active profile
 immediately. WSJT-X imports each profile’s existing settings the first
-time you open it in this version. Use *Filter rules* to find familiar
+time you open it in this version. Use *Search rules* to find familiar
 entries such as *Blacklist*, *Whitelist*, *Always Pass* and *CQ in message*.
+
+Choose *All*, *Highlights*, *Alerts* or *Filters* to narrow the list.
+A list checkbox switches the whole rule on or off in every view.
+To silence a CQ alert while keeping its color, select *CQ in message*
+and turn off only its alert in the details.
+
+image::colors.png[align="center",alt="Highlights view with CQ in message enabled and its audio alert off",width=900]
 
 include::settings-filters.adoc[]
 
@@ -33,12 +40,28 @@ include::settings-alerts.adoc[]
 
 .Custom rules
 
-For example, make a *Wanted on 6 m* rule with conditions for the receive
-band and for a DXCC entity unworked on the receive band. Add a *Highlight*
-action to color either the *Whole decode row* or the *Sender callsign* with
-independent background and foreground colors (clicking *Clear* removes that
-channel so lower-priority custom or built-in rules can still supply it), and
-add a *Play alert* action for the *Wanted* sound. Combine conditions with
+To highlight a new grid on 6 m and hear an alert only for signals at
+or above −15 dB, choose *New Rule* and name it *6m New Grid (Workable)*.
+
+. Under *When*, choose *All conditions match*. Set *Receive band is* to *6m*.
+. Click *Add Condition*. Choose *Sender grid history*, *Not worked*,
+  *Receive band* and *4-character grid*. Leave *Receive mode* and
+  *Today (UTC)* unchecked to include all modes and dates on 6 m.
+. Add a third condition, *SNR is at least*, and set it to *−15 dB*.
+. Under *Then*, select *Highlight* and *Whole decode row*. Choose a gold
+  background. Click *Add Action* and select *Play alert* and *Wanted*.
+
+Choose *Preview* if the preview is hidden. Select the 6 m example
+*CQ W1AW FN31* at −13 dB. With audio alerts enabled, the preview shows
+a gold row and *Would play Wanted*. Switch to *CQ VE2XYZ FN35* at −21 dB.
+The signal is below the threshold, so this rule no longer applies.
+Other rules can still color the row.
+
+image::settings-6m-new-grid.png[align="center",alt="6 m rule for an unworked grid at −15 dB or stronger with a gold row and Wanted alert",width=900]
+
+A *Highlight* action can color the *Whole decode row* or the *Sender
+callsign*. Click *Clear* for the foreground or background to let a
+lower-priority rule supply that color. Combine conditions with
 *All* or *Any* groups, and use *Add Negation* for a condition that must not match.
 An unknown result, such as incomplete logbook history, does not satisfy an
 unworked condition.
@@ -111,10 +134,13 @@ Muted or rejected sounds, playback, and
 preview leave the interval untouched. Highlights and independently eligible built-in alerts
 can still apply while the custom sound is cooling down.
 
-Use *Preview in Band Activity* with a built-in sample or a recent decode,
-including hidden rows. The preview renders the formatted decode line in your
-configured decoded-text font using the same color composition as *Band
-Activity* and explains each winning rule without playing sounds. Recent
+Use *Preview* beside *Search rules* to show or hide the Band Activity preview.
+In a short window the preview starts hidden to leave more room for editing.
+Settings and the Filters shortcut remember your choice separately.
+
+Select a built-in example or a recent decode, including hidden rows.
+The preview uses your decoded-text font and the same colors as *Band
+Activity*. It explains which rules took effect without playing sounds. Recent
 samples retain filtering by *Reduce false decodes* and routing to *Rx
 Frequency* at reception. A message hidden by *CQ only* in *Band Activity*
 can still trigger the *My Call* alert through *Rx Frequency*. For a hidden

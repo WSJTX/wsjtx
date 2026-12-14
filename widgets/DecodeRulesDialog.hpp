@@ -9,6 +9,7 @@
 #include "DecodeRuleSettings.hpp"
 
 class QAction;
+class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -45,6 +46,7 @@ public:
   void set_builtin_preview (std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&,
                                                                            DecodeRules::EditorSample const&)> builtin_preview);
   void set_audio_enabled (bool enabled);
+  void set_preview_visible (bool visible);
   void set_decode_font (QFont const& decode_font);
   void refresh_theme ();
   void select_filters_view ();
@@ -52,6 +54,7 @@ public:
 
 Q_SIGNALS:
   void validity_changed (bool valid);
+  void preview_toggled (bool visible);
 
 private:
   using Path = QList<int>;
@@ -68,6 +71,9 @@ private:
     QStringList toggles;
   };
 
+  void resizeEvent (QResizeEvent *) override;
+  int current_view () const;
+  void set_current_view (int view, bool emit_refresh = true);
   int selected_rule () const;
   int adjacent_rule (int direction) const;
   int selected_builtin () const;
@@ -111,7 +117,7 @@ private:
   QFont decode_font_;
   QString validation_error_;
   QListWidget * list_;
-  QComboBox * view_;
+  QButtonGroup * view_;
   QLineEdit * search_;
   QPushButton * new_rule_;
   QPushButton * up_;
@@ -132,6 +138,8 @@ private:
   QLabel * visibility_scope_;
   QComboBox * sample_;
   QCheckBox * show_hidden_colors_;
+  QToolButton * preview_toggle_;
+  bool preview_chosen_ {false};
   QTextBrowser * preview_;
   QLabel * validation_;
 };
@@ -149,6 +157,7 @@ public:
   QList<DecodeRules::PolicyRule> const& rules () const { return accepted_rules_; }
   DecodeRules::BuiltinRuleSettings const& builtins () const { return editor_->builtins (); }
   void prepare_direct_apply ();
+  DecodeRulesEditorWidget& editor () const { return *editor_; }
   void accept () override;
 
 private:

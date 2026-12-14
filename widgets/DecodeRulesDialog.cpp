@@ -5,6 +5,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -171,6 +172,7 @@ namespace
           header->setContentsMargins (0, 0, 0, 0);
           auto * label = new QLabel {label_text, this};
           label->setBuddy (edit_);
+          label->setWordWrap (true);
           header->addWidget (label, 1);
           header->addWidget (count_);
           layout->addLayout (header);
@@ -1294,7 +1296,6 @@ namespace
   {
     combo->addItem (DecodeRulesDialog::tr ("All conditions match"), static_cast<int> (Kind::All));
     combo->addItem (DecodeRulesDialog::tr ("Any condition matches"), static_cast<int> (Kind::Any));
-    compact_combo (combo, 9);
   }
 
   QStringList band_names ()
@@ -1555,7 +1556,7 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   , audio_enabled_ {audio_enabled}
   , decode_font_ {decode_font == QFont {} ? QFontDatabase::systemFont (QFontDatabase::FixedFont) : decode_font}
   , list_ {new RuleListWidget {this}}
-  , view_ {new QComboBox {this}}
+  , view_ {new QButtonGroup {this}}
   , search_ {new QLineEdit {this}}
   , new_rule_ {new QPushButton {tr ("New Rule"), this}}
   , up_ {new QPushButton {tr ("Up"), this}}
@@ -1576,6 +1577,7 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   , visibility_scope_ {new QLabel {tr ("Visibility actions apply to Band Activity during normal operation. BP bypasses them."), detail_}}
   , sample_ {new QComboBox {this}}
   , show_hidden_colors_ {new QCheckBox {tr ("Show colors if visible"), this}}
+  , preview_toggle_ {new QToolButton {this}}
   , preview_ {new QTextBrowser {this}}
   , validation_ {new QLabel {this}}
 {
@@ -1584,6 +1586,7 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
 
   auto * layout = new QVBoxLayout {this};
   layout->setContentsMargins (0, 0, 0, 0);
+  layout->setSpacing (4);
   auto * vertical_splitter = new QSplitter {Qt::Vertical, this};
   vertical_splitter->setChildrenCollapsible (false);
   layout->addWidget (vertical_splitter, 1);
@@ -1596,12 +1599,44 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   sidebar->setMinimumWidth (220);
   auto * sidebar_layout = new QVBoxLayout {sidebar};
   sidebar_layout->setContentsMargins (0, 0, 0, 0);
-  view_->setAccessibleName (tr ("Show rules by action"));
-  view_->setObjectName (QStringLiteral ("decode_rule_view"));
-  view_->addItems ({tr ("All rules"), tr ("Highlights"), tr ("Alerts"), tr ("Filters")});
+  auto * view_bar = new QWidget {this};
+  view_bar->setObjectName (QStringLiteral ("decode_rule_view"));
+  view_bar->setAccessibleName (tr ("Show rules by action"));
+  auto * view_layout = new WrappingRow;
+  view_bar->setLayout (view_layout);
+  view_layout->setContentsMargins (0, 0, 0, 0);
+  view_layout->setSpacing (2);
+  view_->setExclusive (true);
+  struct ViewOption
+  {
+    RuleView view;
+    char const * id;
+    QString label;
+    QString accessible;
+  };
+  QList<ViewOption> const view_options {
+    {AllRules, "decode_rule_view_all", tr ("All"), tr ("All rules")},
+    {Highlights, "decode_rule_view_highlights", tr ("Highlights"), tr ("Highlight rules")},
+    {Alerts, "decode_rule_view_alerts", tr ("Alerts"), tr ("Alert rules")},
+    {Filters, "decode_rule_view_filters", tr ("Filters"), tr ("Filter rules")},
+  };
+  for (auto const& option : view_options)
+    {
+      auto * button = new QToolButton {view_bar};
+      button->setObjectName (QString::fromLatin1 (option.id));
+      button->setText (option.label);
+      button->setAccessibleName (option.accessible);
+      button->setToolButtonStyle (Qt::ToolButtonTextOnly);
+      button->setCheckable (true);
+      button->setAutoRaise (false);
+      button->setSizePolicy (QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
+      view_->addButton (button, option.view);
+      view_layout->addWidget (button);
+    }
+  if (auto * all_button = view_->button (AllRules)) all_button->setChecked (true);
   search_->setObjectName (QStringLiteral ("decode_rule_search"));
   search_->setAccessibleName (tr ("Filter rules by name or value"));
-  search_->setPlaceholderText (tr ("Filter rules…"));
+  search_->setPlaceholderText (tr ("Search rules…"));
   search_->setClearButtonEnabled (true);
   new_rule_->setObjectName (QStringLiteral ("decode_rule_new"));
   up_->setObjectName (QStringLiteral ("decode_rule_move_up"));
@@ -1613,11 +1648,22 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   remove_->setObjectName (QStringLiteral ("decode_rule_delete"));
   remove_->setAccessibleName (tr ("Delete rule"));
   remove_->setToolTip (tr ("Delete the selected custom rule."));
-  sidebar_layout->addWidget (view_);
-  sidebar_layout->addWidget (search_);
+  auto * toolbar = new QHBoxLayout;
+  toolbar->addWidget (view_bar);
+  toolbar->addWidget (search_, 1);
+  preview_toggle_->setObjectName (QStringLiteral ("decode_rule_preview_toggle"));
+  preview_toggle_->setText (tr ("Preview"));
+  preview_toggle_->setToolTip (tr ("Show or hide the Band Activity preview"));
+  preview_toggle_->setCheckable (true);
+  toolbar->addWidget (preview_toggle_);
+  layout->insertLayout (0, toolbar);
+  auto const scope = tr ("Checkboxes toggle whole rules. Select a rule to edit its actions.");
+  auto * hint = new QLabel {scope, this};
+  hint->setWordWrap (true);
+  layout->insertWidget (1, hint);
   list_->setHorizontalScrollBarPolicy (Qt::ScrollBarAlwaysOff);
   list_->setAccessibleName (tr ("Decode rules"));
-  list_->setAccessibleDescription (tr ("Check or uncheck rules to toggle them. Drag or use Up and Down to reorder custom rules and built-in highlight colors."));
+  list_->setAccessibleDescription (scope + " " + tr ("Drag or use Up and Down to reorder custom rules and built-in highlight colors."));
   list_->setObjectName (QStringLiteral ("decode_rule_list"));
   list_->setItemDelegate (new RuleListDelegate {list_});
   static_cast<RuleListWidget *> (list_)->on_reorder = [this] (QString const& source_id, int target_index, bool is_custom) {
@@ -1726,13 +1772,21 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   detail_layout->addWidget (then);
   detail_layout->addStretch ();
 
-  auto * preview_panel = new QGroupBox {tr ("Preview in Band Activity"), vertical_splitter};
+  auto * preview_panel = new QWidget {vertical_splitter};
+  preview_panel->hide ();
+  connect (preview_toggle_, &QToolButton::toggled, preview_panel, &QWidget::setVisible);
+  connect (preview_toggle_, &QToolButton::clicked, this, [this] (bool checked) {
+    preview_chosen_ = true;
+    Q_EMIT preview_toggled (checked);
+  });
   auto * preview_layout = new QVBoxLayout {preview_panel};
+  preview_layout->setContentsMargins (0, 0, 0, 0);
+  preview_layout->setSpacing (3);
   auto * sample_row = new QHBoxLayout;
-  auto * sample_label = new QLabel {tr ("&Decode"), preview_panel};
+  auto * sample_label = new QLabel {tr ("Preview &decode"), preview_panel};
   sample_label->setBuddy (sample_);
   sample_->setObjectName (QStringLiteral ("decode_rule_sample"));
-  compact_combo (sample_, 24);
+  compact_combo (sample_, 12);
   sample_row->addWidget (sample_label);
   sample_row->addWidget (sample_, 1);
   show_hidden_colors_->setObjectName (QStringLiteral ("decode_rule_preview_show_hidden"));
@@ -1741,7 +1795,7 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   preview_layout->addLayout (sample_row);
   preview_->setAccessibleName (tr ("Band Activity sample preview"));
   preview_->setObjectName (QStringLiteral ("decode_rule_preview"));
-  preview_->setMinimumHeight (72);
+  preview_->setMinimumHeight (2 * preview_->fontMetrics ().lineSpacing () + 8);
   preview_->setTabChangesFocus (true);
   preview_layout->addWidget (preview_);
   vertical_splitter->addWidget (preview_panel);
@@ -1760,7 +1814,13 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
     auto const * selected = list_->currentItem ();
     rebuild_list (selected ? selected->data (RoleRuleId).toString () : QString {});
   };
-  connect (view_, qOverload<int> (&QComboBox::currentIndexChanged), this, refresh_for_filter);
+#if QT_VERSION < QT_VERSION_CHECK (5, 15, 0)
+  connect (view_, QOverload<int, bool>::of (&QButtonGroup::buttonToggled), this,
+           [refresh_for_filter] (int, bool checked) { if (checked) refresh_for_filter (); });
+#else
+  connect (view_, &QButtonGroup::idToggled, this,
+           [refresh_for_filter] (int, bool checked) { if (checked) refresh_for_filter (); });
+#endif
   connect (search_, &QLineEdit::textChanged, this, refresh_for_filter);
   connect (new_rule_, &QPushButton::clicked, this, [this] {
     PolicyRule item;
@@ -1772,9 +1832,8 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
                   << PolicyAction {new_id (), Action::Foreground, ActionScope::Decode, QStringLiteral ("sender"), QColor {}};
     rules_ << item;
     {
-      QSignalBlocker const blocker {view_};
       QSignalBlocker const search_blocker {search_};
-      view_->setCurrentIndex (0);
+      set_current_view (AllRules, false);
       search_->clear ();
     }
     rebuild_list (item.definition_.id_);
@@ -1913,6 +1972,21 @@ void DecodeRulesEditorWidget::set_builtin_preview (
   update_preview ();
 }
 
+void DecodeRulesEditorWidget::set_preview_visible (bool visible)
+{
+  preview_chosen_ = true;
+  preview_toggle_->setChecked (visible);
+}
+
+void DecodeRulesEditorWidget::resizeEvent (QResizeEvent * event)
+{
+  QWidget::resizeEvent (event);
+  // Leave room for the toolbar, editing controls and several rows of rules.
+  if (!preview_chosen_)
+    preview_toggle_->setChecked (height () >= preview_->parentWidget ()->minimumSizeHint ().height ()
+                                 + 21 * fontMetrics ().lineSpacing ());
+}
+
 void DecodeRulesEditorWidget::set_audio_enabled (bool enabled)
 {
   if (audio_enabled_ == enabled) return;
@@ -1935,9 +2009,28 @@ void DecodeRulesEditorWidget::refresh_theme ()
   rebuild_list (selected ? selected->data (RoleRuleId).toString () : QString {});
 }
 
+int DecodeRulesEditorWidget::current_view () const
+{
+  auto const id = view_->checkedId ();
+  return id >= 0 ? id : AllRules;
+}
+
+void DecodeRulesEditorWidget::set_current_view (int view, bool emit_refresh)
+{
+  auto * button = view_->button (view);
+  if (!button) return;
+  if (!emit_refresh)
+    {
+      QSignalBlocker const blocker {view_};
+      button->setChecked (true);
+      return;
+    }
+  button->setChecked (true);
+}
+
 void DecodeRulesEditorWidget::select_filters_view ()
 {
-  view_->setCurrentIndex (Filters);
+  set_current_view (Filters);
 }
 
 void DecodeRulesEditorWidget::focus_initial_control ()
@@ -1960,7 +2053,7 @@ int DecodeRulesEditorWidget::adjacent_rule (int direction) const
   if (selected < 0) return -1;
   auto const query = search_->text ().trimmed ();
   for (int index = selected + direction; index >= 0 && index < rules_.size (); index += direction)
-    if (matches_view (rules_.at (index), view_->currentIndex ()) && matches_search (rules_.at (index), query))
+    if (matches_view (rules_.at (index), current_view ()) && matches_search (rules_.at (index), query))
       return index;
   return -1;
 }
@@ -2096,7 +2189,7 @@ void DecodeRulesEditorWidget::populate_builtin_item (QListWidgetItem * item, int
   bool const active = builtin_is_active (entry);
   bool const checkable = entry.checkable
     && (entry.id != QLatin1String ("Continents") || active || remembered_builtins_.contains (entry.id));
-  auto const view = view_->currentIndex ();
+  auto const view = current_view ();
   bool const can_drag_color = entry.color >= 0 && builtins_.colors.size () > 1
     && (view == AllRules || view == Highlights) && search_->text ().trimmed ().isEmpty ();
 
@@ -2193,14 +2286,14 @@ void DecodeRulesEditorWidget::on_item_changed (QListWidgetItem * item)
         }
       else if (entry.color >= 0)
         {
-          if (view_->currentIndex () == Alerts && !entry.toggles.isEmpty ())
+          if (current_view () == Alerts && !entry.toggles.isEmpty ())
             builtins_.options.insert (entry.toggles.first ().key, true);
           else
             builtins_.colors[entry.color].enabled_ = true;
         }
       else
         {
-          auto const view = view_->currentIndex ();
+          auto const view = current_view ();
           auto pick = [&] (bool match_view) -> QString {
             for (auto const& toggle : entry.toggles)
               if (!toggle.modifier && !toggle.prerequisite && (!match_view || toggle.view == view))
@@ -2261,7 +2354,7 @@ void DecodeRulesEditorWidget::rebuild_list (QString const& selected_id)
     QSignalBlocker const blocker {list_};
     list_->clear ();
     QListWidgetItem * selected {nullptr};
-    auto const view = view_->currentIndex ();
+    auto const view = current_view ();
     auto const query = search_->text ().trimmed ();
     auto add_heading = [&] (QString const& title) {
       auto * heading = new QListWidgetItem {title, list_};
@@ -2316,7 +2409,7 @@ void DecodeRulesEditorWidget::load_rule ()
   auto const builtin = selected_builtin ();
   auto const builtins = builtin_items ();
   auto const color = builtin >= 0 ? builtins.at (builtin).color : -1;
-  auto const view = view_->currentIndex ();
+  auto const view = current_view ();
   auto const searching = !search_->text ().trimmed ().isEmpty ();
   auto const can_move_color = !searching && (view == AllRules || view == Highlights) && color >= 0;
   up_->setEnabled (selected >= 0 ? adjacent_rule (-1) >= 0 : can_move_color && color > 0);
@@ -2662,7 +2755,7 @@ void DecodeRulesEditorWidget::build_builtin (BuiltinItem const& entry)
       auto original = builtins_.entries (key);
       original.removeAll (QString {});
       auto * list_editor = new RuleListEditor {
-        tr ("&Entries (paste separated by commas, tabs, or line breaks)"),
+        tr ("&Entries (commas, tabs or line breaks)"),
         original, PasteListEdit::SplitMode::Keywords, when, true, 90, 145};
       list_editor->edit ()->setObjectName (QStringLiteral ("decode_rule_entries_") + key);
       list_editor->edit ()->setAccessibleName (tr ("%1 entries, separated by commas, tabs, or line breaks").arg (entry.title));
@@ -2673,11 +2766,15 @@ void DecodeRulesEditorWidget::build_builtin (BuiltinItem const& entry)
       };
       when_layout->addWidget (list_editor);
 
-      auto * scope_group = new QGroupBox {tr ("Matching && Scope (shared by Blacklist, Whitelist, Always Pass)"), panel};
+      auto * scope_group = new QGroupBox {tr ("Matching && Scope"), panel};
       auto * scope_layout = new QVBoxLayout {scope_group};
+      auto * shared = new QLabel {tr ("Shared by Blacklist, Whitelist and Always Pass."), scope_group};
+      shared->setWordWrap (true);
+      scope_layout->addWidget (shared);
       auto * match_row = new QHBoxLayout;
       auto * match_label = new QLabel {tr ("&Match in"), scope_group};
       auto * match_combo = new QComboBox {scope_group};
+      compact_combo (match_combo);
       match_combo->setObjectName (QStringLiteral ("decode_rule_builtin_FiltersForWord2"));
       match_combo->setAccessibleName (tr ("Keyword filter match target"));
       match_combo->addItem (tr ("Anywhere in message"), false);
@@ -2966,10 +3063,9 @@ void DecodeRulesEditorWidget::setup_color_presets (QMenu * menu)
 
 void DecodeRulesEditorWidget::update_rule_actions ()
 {
-  if (!matches_view (rule (), view_->currentIndex ()))
+  if (!matches_view (rule (), current_view ()))
     {
-      QSignalBlocker const blocker {view_};
-      view_->setCurrentIndex (0);
+      set_current_view (AllRules, false);
       rebuild_list (rule ().definition_.id_);
       return;
     }
@@ -3160,7 +3256,6 @@ QWidget * DecodeRulesEditorWidget::condition_editor (Path const& path, QWidget *
       auto * scope = new WrappingRow;
       auto * band = new QComboBox {row};
       band->setAccessibleName (tr ("Condition %1 history band").arg (position));
-      compact_combo (band, 9);
       band->addItem (tr ("Any band"));
       band->addItem (tr ("Receive band"));
       band->addItems (band_names ());
@@ -3406,7 +3501,6 @@ void DecodeRulesEditorWidget::build_actions ()
       auto const kind_id = QStringLiteral ("decode_rule_action_%1").arg (number);
       kind->setObjectName (kind_id);
       kind->setAccessibleName (tr ("Action %1 type").arg (number));
-      compact_combo (kind, 9);
       for (auto type : {Action::Background, Action::Notify, Action::SuppressVisibility, Action::AllowVisibility})
         kind->addItem (action_label (type), static_cast<int> (type));
       auto const current_kind = group.is_highlight_group ? Action::Background : actions.at (group.other_index).kind_;
@@ -3445,7 +3539,6 @@ void DecodeRulesEditorWidget::build_actions ()
           auto const scope_id = QStringLiteral ("decode_rule_highlight_scope_%1").arg (number);
           scope->setObjectName (scope_id);
           scope->setAccessibleName (tr ("Action %1 highlight scope").arg (number));
-          compact_combo (scope, 12);
           scope->addItem (tr ("Sender callsign"), QStringLiteral ("sender"));
           scope->addItem (tr ("Whole decode row"), QStringLiteral ("row"));
           scope->setCurrentIndex (scope->findData (group.scope));

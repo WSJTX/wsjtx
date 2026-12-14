@@ -1,3 +1,5 @@
+image::settings-logbook.png[align="center",alt="Logbook settings for QSO logging, worked-before history and LoTW users",width=900]
+
 .QSO Logging
 
 * Choose *Prompt me to log QSO* to review contacts before saving them,

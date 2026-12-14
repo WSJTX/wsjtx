@@ -1,4 +1,4 @@
-image::settings-advanced.png[align="center",alt="Settings Advanced"]
+image::settings-advanced.png[align="center",alt="Advanced settings with Reference Databases",width=900]
 
 .JT65 VHF/UHF/Microwave decoding parameters
 

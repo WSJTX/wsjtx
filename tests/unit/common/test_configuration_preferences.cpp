@@ -11,6 +11,7 @@
 #include <QFontDialog>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -22,6 +23,8 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QSplitter>
 #include <QSettings>
 #include <QSerialPortInfo>
 #include <QStandardPaths>
@@ -534,6 +537,103 @@ private Q_SLOTS:
               before.last ().definition_.expression_.children_.first ().condition_.minimum_);
   }
 
+  void actionViewsStayReadableAtCompactWidths ()
+  {
+    DecodeRulesEditorWidget editor {{}, {}};
+    auto * bar = editor.findChild<QWidget *> ("decode_rule_view");
+    auto * search = editor.findChild<QLineEdit *> ("decode_rule_search");
+    auto * alerts = editor.findChild<QAbstractButton *> ("decode_rule_view_alerts");
+    QVERIFY (bar && search && alerts);
+    auto const buttons = bar->findChildren<QAbstractButton *> ();
+    QCOMPARE (buttons.size (), 4);
+    auto font = editor.font ();
+    font.setPointSize (18);
+    editor.setFont (font);
+    editor.resize (820, 680);
+    editor.show ();
+    QTRY_VERIFY (alerts->isVisible ());
+    alerts->click ();
+    search->setText ("CQ");
+    editor.resize (560, 680);
+    for (auto * button : buttons)
+      QTRY_VERIFY (button->width () >= button->sizeHint ().width ());
+
+    // Longer translations must wrap without changing the active view.
+    auto * first = editor.findChild<QAbstractButton *> ("decode_rule_view_all");
+    auto * last = editor.findChild<QAbstractButton *> ("decode_rule_view_filters");
+    QVERIFY (first && last);
+    for (auto * button : buttons) button->setMinimumWidth (editor.width () / 3);
+    // The view may already span two rows before Qt applies the new minimum widths.
+    bar->layout ()->activate ();
+    QTRY_VERIFY (last->geometry ().top () > first->geometry ().bottom ());
+    for (auto * button : buttons)
+      {
+        QTRY_VERIFY (button->width () >= button->sizeHint ().width ());
+        QTRY_VERIFY (bar->rect ().contains (button->geometry ()));
+        for (auto * other : buttons)
+          if (button != other) QVERIFY (!button->geometry ().intersects (other->geometry ()));
+      }
+    QVERIFY (alerts->isChecked ());
+    QCOMPARE (search->text (), QStringLiteral ("CQ"));
+  }
+
+  void compactRulesEditorKeepsListsReadableAndRemembersPreviewChoice ()
+  {
+    loadConfiguration ();
+    auto font = dialog_->font ();
+    font.setPointSize (18);
+    dialog_->setFont (font);
+    dialog_->show ();
+    visitDecodeRuleEditor ([&] (DecodeRulesEditorWidget& editor) {
+      auto * toggle = editor.findChild<QToolButton *> ("decode_rule_preview_toggle");
+      auto * preview = editor.findChild<QTextBrowser *> ("decode_rule_preview");
+      auto * list = editor.findChild<QListWidget *> ("decode_rule_list");
+      auto * details = editor.findChild<QScrollArea *> ();
+      QVERIFY (toggle && preview && list && details);
+      dialog_->resize (800, 600);
+      auto * split = editor.findChild<QSplitter *> (QString {}, Qt::FindDirectChildrenOnly);
+      QVERIFY (split && split->orientation () == Qt::Vertical);
+      QTRY_VERIFY (toggle->isVisible () && !toggle->isChecked () && split->sizes ().last () == 0);
+      for (auto const& name : {QStringLiteral ("Blacklist"), QStringLiteral ("Whitelist")})
+        {
+          auto rows = list->findItems (name + " ·", Qt::MatchStartsWith);
+          QCOMPARE (rows.size (), 1);
+          list->setCurrentItem (rows.first ());
+          QTRY_VERIFY (details->widget ()->minimumSizeHint ().width () <= details->viewport ()->width ());
+          QTRY_COMPARE (details->horizontalScrollBar ()->maximum (), 0);
+        }
+      toggle->click ();
+      QTRY_VERIFY (preview->isVisible () && split->sizes ().last () >= preview->minimumHeight ());
+      toggle->click ();
+      QTRY_VERIFY (!preview->isVisible () && split->sizes ().first () == split->height ());
+    });
+    dialog_->reject ();
+
+    // Choosing a different layout in the shortcut must leave Settings alone.
+    QObject lifetime;
+    bool visited = false;
+    QTimer::singleShot (0, &lifetime, [&] {
+      auto * direct = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+      QVERIFY (direct);
+      auto close = qScopeGuard ([direct] {direct->reject ();});
+      auto * toggle = direct->findChild<QToolButton *> ("decode_rule_preview_toggle");
+      QVERIFY (toggle);
+      if (toggle->isChecked ()) toggle->click ();
+      toggle->click ();
+      visited = true;
+    });
+    configuration_->edit_decode_rules (nullptr);
+    QVERIFY (visited);
+    loadConfiguration ();
+    dialog_->show ();
+    visitDecodeRuleEditor ([&] (DecodeRulesEditorWidget& editor) {
+      dialog_->resize (1000, 950);
+      auto * toggle = editor.findChild<QToolButton *> ("decode_rule_preview_toggle");
+      QVERIFY (toggle && toggle->isVisible () && !toggle->isChecked ());
+    });
+    dialog_->reject ();
+  }
+
   void longConditionButtonsWrapWithinTheDetailsPane ()
   {
     DecodeRulesEditorWidget editor {{}, {}};
@@ -548,6 +648,16 @@ private Q_SLOTS:
     editor.resize (820, 620);
     editor.show ();
     QTRY_VERIFY (details->viewport ()->width () > 0 && group->isVisible ());
+
+    for (auto name : {"decode_rule_logic", "decode_rule_action_1"})
+      {
+        auto * combo = editor.findChild<QComboBox *> (name);
+        QVERIFY (combo);
+        QComboBox natural;
+        natural.setFont (combo->font ());
+        for (int i = 0; i < combo->count (); ++i) natural.addItem (combo->itemText (i));
+        QTRY_VERIFY (combo->width () >= natural.sizeHint ().width ());
+      }
 
     // Simulate translations that fit individually but cannot share a single line.
     int const width = details->viewport ()->width () * 2 / 5;
@@ -736,7 +846,7 @@ private Q_SLOTS:
       });
     };
 
-    // An incomplete custom rule blocks Settings OK and jumps to Decode Rules.
+    // An incomplete custom rule blocks Settings OK and jumps to Colors & Alerts.
     visitDecodeRuleEditor ([&] (DecodeRulesEditorWidget& editor) {
       auto * addRule = editor.findChild<QPushButton *> ("decode_rule_new");
       QVERIFY (addRule);
@@ -863,11 +973,9 @@ private Q_SLOTS:
       QVERIFY (direct);
       auto close = qScopeGuard ([direct] {if (direct->isVisible ()) direct->reject ();});
       auto * rules = direct->findChild<QListWidget *> ("decode_rule_list");
-      auto * view = direct->findChild<QComboBox *> ("decode_rule_view");
-      QVERIFY (rules && view);
-      auto const all_rules = view->findText (QStringLiteral ("All rules"));
-      QVERIFY (all_rules >= 0);
-      view->setCurrentIndex (all_rules);
+      auto * all_view = direct->findChild<QAbstractButton *> ("decode_rule_view_all");
+      QVERIFY (rules && all_view);
+      all_view->click ();
       auto const authored = rules->findItems (QStringLiteral ("Band slot highlight ·"), Qt::MatchStartsWith);
       QCOMPARE (authored.size (), 1);
       rules->setCurrentItem (authored.first ());
@@ -1090,10 +1198,10 @@ private Q_SLOTS:
           auto * editor = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
           QVERIFY (editor);
           auto close = qScopeGuard ([editor] {if (editor->isVisible ()) editor->reject ();});
-          auto * view = editor->findChild<QComboBox *> ("decode_rule_view");
+          auto * highlights_view = editor->findChild<QAbstractButton *> ("decode_rule_view_highlights");
           auto * list = editor->findChild<QListWidget *> ("decode_rule_list");
-          QVERIFY (view && list);
-          view->setCurrentIndex (view->findText ("Highlights"));
+          QVERIFY (highlights_view && list);
+          highlights_view->click ();
           auto const blue = list->findItems ("Highlight blue", Qt::MatchStartsWith);
           QCOMPARE (blue.size (), 1);
           list->setCurrentItem (blue.first ());
@@ -1281,11 +1389,11 @@ private Q_SLOTS:
         auto * editor = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
         QVERIFY (editor);
         auto close = qScopeGuard ([editor] {if (editor->isVisible ()) editor->reject ();});
-        auto * view = editor->findChild<QComboBox *> ("decode_rule_view");
+        auto * all_view = editor->findChild<QAbstractButton *> ("decode_rule_view_all");
         auto * list = editor->findChild<QListWidget *> ("decode_rule_list");
         auto * ok = editor->findChild<QPushButton *> ("decode_rule_ok");
-        QVERIFY (view && list && ok);
-        view->setCurrentIndex (view->findText ("All rules"));
+        QVERIFY (all_view && list && ok);
+        all_view->click ();
         auto const rows = list->findItems ("Two sender highlights ·", Qt::MatchStartsWith);
         QCOMPARE (rows.size (), 1);
         list->setCurrentItem (rows.first ());
@@ -1349,14 +1457,15 @@ private Q_SLOTS:
       {
         visitDecodeRuleEditor ([&] (DecodeRulesEditorWidget& editor) {
           auto * list = editor.findChild<QListWidget *> ("decode_rule_list");
-          auto * view = editor.findChild<QComboBox *> ("decode_rule_view");
+          auto * highlights_view = editor.findChild<QAbstractButton *> ("decode_rule_view_highlights");
+          auto * alerts_view = editor.findChild<QAbstractButton *> ("decode_rule_view_alerts");
           auto * up = editor.findChild<QPushButton *> ("decode_rule_move_up");
           auto * down = editor.findChild<QPushButton *> ("decode_rule_move_down");
-          QVERIFY (list && view && up && down);
+          QVERIFY (list && highlights_view && alerts_view && up && down);
           QCOMPARE (list->findItems (name, Qt::MatchStartsWith).size (), 1);
-          view->setCurrentIndex (view->findText ("Highlights"));
+          highlights_view->click ();
           QVERIFY (list->findItems (name, Qt::MatchStartsWith).isEmpty ());
-          view->setCurrentIndex (view->findText ("Alerts"));
+          alerts_view->click ();
           auto const rows = list->findItems (name, Qt::MatchStartsWith);
           QCOMPARE (rows.size (), 1);
           list->setCurrentItem (rows.first ());
@@ -1443,10 +1552,13 @@ private Q_SLOTS:
         auto close = qScopeGuard ([editor] {if (editor->isVisible ()) editor->reject ();});
         auto * list = editor->findChild<QListWidget *> ("decode_rule_list");
         auto * search = editor->findChild<QLineEdit *> ("decode_rule_search");
-        auto * view = editor->findChild<QComboBox *> ("decode_rule_view");
-        QVERIFY (list && search && view);
+        auto * all_view = editor->findChild<QAbstractButton *> ("decode_rule_view_all");
+        auto * filters_view = editor->findChild<QAbstractButton *> ("decode_rule_view_filters");
+        QVERIFY (list && search && all_view && filters_view);
+        QVERIFY (filters_view->isChecked ());
 
-        view->setCurrentIndex (view->findText ("All rules"));
+        all_view->click ();
+        QVERIFY (all_view->isChecked ());
         QStringList expected {"Blacklist", "Whitelist", "Pass", "HighlightBlue", "HighlightOrange", "DXCallGrid",
                               "alert_QSYmessage", "WorkedBefore", "WorkedToday", "Ignored", "KeepCallersVisible",
                               "Territory1", "Territory2", "Territory3", "Territory4", "Continents"};
@@ -1460,7 +1572,7 @@ private Q_SLOTS:
         visible.sort ();
         QCOMPARE (visible, expected);
 
-        view->setCurrentIndex (view->findText ("Filters"));
+        filters_view->click ();
         search->setText ("Keep callers");
         auto const callers = list->findItems ("Keep callers visible", Qt::MatchStartsWith);
         QCOMPARE (callers.size (), 1);
@@ -1472,7 +1584,7 @@ private Q_SLOTS:
         QVERIFY (callers.first ()->data (Qt::UserRole + 5).toStringList ().contains ("Filter"));
 
         // Search finds Continents by individual continent name and Territory by configured country name.
-        view->setCurrentIndex (view->findText ("All rules"));
+        all_view->click ();
         search->setText ("Europe");
         auto continent_rows = list->findItems ("Continents (EU, AS)", Qt::MatchStartsWith);
         QCOMPARE (continent_rows.size (), 1);

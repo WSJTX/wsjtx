@@ -881,6 +881,7 @@ private:
   bool save_decode_rules (DecodeRules::RuleSettings const&, DecodeRules::BuiltinRuleSettings const&, QWidget *);
   void apply_decode_rules (DecodeRules::RuleSettings, DecodeRules::BuiltinRuleSettings const&);
   void refresh_decode_rule_summary ();
+  void bind_rule_preview (DecodeRulesEditorWidget&, QString const& key);
   void set_decode_rule_samples_active (bool);
   void recover_decode_rules ();
 
@@ -1697,6 +1698,7 @@ bool Configuration::edit_decode_rules (QWidget * parent)
   DecodeRulesDialog dialog {profile.custom.rules, m_->decode_rule_samples_ ? m_->decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
                             parent, profile.builtins, m_->builtin_rule_preview_, m_->alert_Enabled_, m_->decoded_text_font_};
   dialog.setWindowModality (Qt::WindowModal);
+  m_->bind_rule_preview (dialog.editor (), QStringLiteral ("Configuration/window/filterPreview"));
   dialog.prepare_direct_apply ();
   while (dialog.exec () == QDialog::Accepted)
     {
@@ -2808,6 +2810,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->decode_rules_editor_host, next_builtin_rules_, builtin_rule_preview_,
     ui_->pbAlerts->isChecked (), next_decoded_text_font_};
   ui_->decode_rules_editor_host_layout->addWidget (decode_rules_editor_, 1);
+  bind_rule_preview (*decode_rules_editor_, QStringLiteral ("Configuration/window/settingsPreview"));
   decode_rules_editor_->installEventFilter (this);
   connect (ui_->decode_rules_recover_button, &QPushButton::clicked, this, &Configuration::impl::recover_decode_rules);
   connect (ui_->pbAlerts, &QPushButton::toggled, this, [this] (bool checked) {
@@ -5440,6 +5443,14 @@ void Configuration::impl::recover_decode_rules ()
     }
   decode_rule_profile_.status = recovered->status;
   apply_decode_rules (std::move (recovered->custom), recovered->builtins);
+}
+
+void Configuration::impl::bind_rule_preview (DecodeRulesEditorWidget& editor, QString const& key)
+{
+  if (settings_->contains (key)) editor.set_preview_visible (settings_->value (key).toBool ());
+  connect (&editor, &DecodeRulesEditorWidget::preview_toggled, this, [this, key] (bool visible) {
+    settings_->setValue (key, visible);
+  });
 }
 
 void Configuration::impl::set_decode_rule_samples_active (bool active)

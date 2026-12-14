@@ -1,5 +1,7 @@
 For automatic logging and log file options, see <<COLORS,Logbook>>.
 
+image::reporting.png[align="center",alt="Reporting settings for spotting, application connections and QSO uploads",width=900]
+
 - _PSK Reporter spotting_: Check *Enable PSK Reporter Spotting* to send
 reception reports to the {pskreporter} mapping facility. WSJT-X connects
 to PSK Reporter automatically; no server address is required.

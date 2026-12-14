@@ -12,7 +12,7 @@ frequencies of carrier-based signals at reliably known frequencies,
 measuring the error in dial frequency for each signal.
 
 You will probably find it convenient to define and use a special
-<<CONFIG-MENU,Configuration>> dedicated to frequency calibration.
+<<CONFIG_MENU,Configuration>> dedicated to frequency calibration.
 Then complete the following steps, as appropriate, for your system.
 
 - Switch to FreqCal mode

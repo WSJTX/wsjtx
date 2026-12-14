@@ -4,6 +4,7 @@ Choose *Filters* above the rule list, then select *Blacklist* to hide
 matches, *Whitelist* to hide non-matches or *Always Pass* to allow
 exceptions. The *Matching & Scope* controls are shared by all three lists.
 
+image::filters1.png[align="center",alt="Filters view with Keep callers visible enabled",width=900]
 
 * Paste Blacklist, Whitelist, and Always Pass entries separated by commas,
   tabs, or line breaks. Choose whether to match

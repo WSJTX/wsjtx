@@ -105,6 +105,7 @@ set (UG_IMGS
   images/EME_Deep_2.png
   images/fast-graph-controls.png
   images/file-menu.png
+  images/filters1.png
   images/filters2.png
   images/filters3.png
   images/filters-menu.png
@@ -166,7 +167,10 @@ set (UG_IMGS
   images/Rx_pct_MSK144.png
   images/save-menu.png
   images/searchcalls.png
+  images/settings-6m-new-grid.png
   images/settings-advanced.png
+  images/settings-alerts.png
+  images/settings-logbook.png
   images/settings-audio.png
   images/settings-frequencies.png
   images/settings-general.png
