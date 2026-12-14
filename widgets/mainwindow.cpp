@@ -13187,7 +13187,9 @@ void MainWindow::setXIT(int n, Frequency base)
       requested_xit=(n/500)*500 - 1500;
     }
 
-    if ((m_monitoring || m_transmitting)
+    // CW places its Tx dial whether or not Monitor is on: the first over
+    // after a cold start would otherwise go out on the Rx dial.
+    if ((m_monitoring || m_transmitting || cwReceiveModeActive ())
         && m_config.is_transceiver_online ()
         && m_config.split_mode ())
       {

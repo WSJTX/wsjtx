@@ -34,13 +34,16 @@ void MainWindow::syncCwGenerator()
 }
 
 // The Tx dial offset belongs to the rig's CW dial convention, so it follows
-// what the Rx VFO is actually in -- whether WSJT-X put it there or the
-// operator did with mode control off.
+// the Rx VFO's mode: commanded by WSJT-X, or reported by the rig when the
+// operator set it with mode control off. The commanded mode counts at once,
+// so the dial is placed before the first over rather than after it.
 bool MainWindow::cwReceiveModeActive() const
 {
-  return m_mode == "CW"
-    && (m_rigState.mode () == Transceiver::CW
-        || m_rigState.mode () == Transceiver::CW_R);
+  if (m_mode != "CW") return false;
+  if (m_config.split_receive_mode_available ()
+      && m_config.receive_mode_override () == Transceiver::CW) return true;
+  return m_rigState.mode () == Transceiver::CW
+    || m_rigState.mode () == Transceiver::CW_R;
 }
 
 // Records what the mode wants, not what the rig can do: send_transceiver ()
