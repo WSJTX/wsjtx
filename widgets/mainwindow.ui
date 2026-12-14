@@ -3983,7 +3983,7 @@ Double-click to reset to the standard 73 message</string>
                  <item>
                   <widget class="QPushButton" name="pbEditJttyMacros">
                    <property name="sizePolicy">
-                    <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+                    <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
                      <horstretch>0</horstretch>
                      <verstretch>0</verstretch>
                     </sizepolicy>
@@ -4027,6 +4027,18 @@ Double-click to reset to the standard 73 message</string>
                </item>
                <item row="2" column="2" alignment="Qt::AlignLeft">
                 <widget class="QCheckBox" name="cbJttyEnterSends">
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                 <property name="minimumSize">
+                  <size>
+                   <width>180</width>
+                   <height>0</height>
+                  </size>
+                 </property>
                  <property name="toolTip">
                   <string>Enter sends, as chosen for the macro set in Edit F-key macros. Run: CQ, then call + exchange, then TU and log. S&amp;P: my call, then exchange, then TU and log. Chat: like Send message, sending the Tx box with PTT off or ending the over with PTT on.</string>
                  </property>
@@ -4044,7 +4056,7 @@ Double-click to reset to the standard 73 message</string>
                   <enum>Qt::Horizontal</enum>
                  </property>
                  <property name="sizeType">
-                  <enum>QSizePolicy::Minimum</enum>
+                  <enum>QSizePolicy::Expanding</enum>
                  </property>
                  <property name="sizeHint" stdset="0">
                   <size>
