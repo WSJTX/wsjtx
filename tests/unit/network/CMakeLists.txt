@@ -156,6 +156,13 @@ add_executable (test_message_client_inhibit_status
 target_link_libraries (test_message_client_inhibit_status wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_client_inhibit_status test_message_client_inhibit_status)
 
+add_executable (test_message_client_parsing
+  test_message_client_parsing.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp
+  )
+target_link_libraries (test_message_client_parsing wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
+wsjt_add_qt_test (test_message_client_parsing test_message_client_parsing)
+
 add_executable (test_message_server
   test_message_server.cpp
   )
@@ -187,6 +194,7 @@ if (WSJT_ENABLE_TSAN)
   set_tests_properties (
     test_pskreporter_transport
     test_message_client_replay
+    test_message_client_parsing
     test_message_server
     test_cloudlog_connection_check
     PROPERTIES ENVIRONMENT "${wsjt_tsan_network_test_environment}")

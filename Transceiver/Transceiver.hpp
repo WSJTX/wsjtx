@@ -144,6 +144,7 @@ public:
     Frequency frequency () const {return rx_frequency_;}
     Frequency tx_frequency () const {return tx_frequency_;}
     bool restore_partial_split () const {return restore_partial_split_;}
+    bool rx_frequency_command () const {return rx_frequency_command_;}
     bool tx_frequency_command () const {return tx_frequency_command_;}
     RigFrequency::Request const& frequency_request (RigFrequency::Path path) const
     { return frequency_requests_[path == RigFrequency::Path::Tx]; }
@@ -189,6 +190,7 @@ public:
     void frequency (Frequency f) {rx_frequency_ = f;}
     void tx_frequency (Frequency f) {tx_frequency_ = f;}
     void restore_partial_split (bool restore) {restore_partial_split_ = restore;}
+    void rx_frequency_command (bool state) {rx_frequency_command_ = state;}
     void tx_frequency_command (bool state) {tx_frequency_command_ = state;}
     void frequency_request (RigFrequency::Request const& request)
     { frequency_requests_[request.path == RigFrequency::Path::Tx] = request; }
@@ -232,6 +234,7 @@ public:
     bool online_;
     Frequency rx_frequency_;
     Frequency tx_frequency_;    // 0 means use Rx
+    bool rx_frequency_command_ = true;
     bool tx_frequency_command_ = true;
     bool restore_partial_split_ = false;
     RigFrequency::Request frequency_requests_[2];

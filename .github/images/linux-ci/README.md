@@ -52,6 +52,11 @@ Normal x64 CI and releases build WSJT-X once using Ubuntu 22.04, GCC 12,
 CMake 3.25.3 and shared Qt 6.12.1 from the `linux-jammy` image. Qt 6 jobs
 select the private CMake under `/opt/wsjtx/cmake`. Qt 5 jobs use Jammy's
 distribution CMake 3.22.
+The image also carries the commit-pinned Hamlib direct-audio fork under
+`/opt/wsjtx/hamlib-stream`. The dedicated streaming workflow verifies and uses
+that prefix, avoiding a Hamlib source build on each run. During the first image
+rollout, an older validated generation may temporarily fall back to building
+the same pinned commit from source.
 The Jammy publisher caches the Qt build layers in the registry under `linux-jammy:buildcache`.
 Noble remains an internal ASan/UBSan builder in the same promoted generation;
 it is not part of the six-image release dependency selection.

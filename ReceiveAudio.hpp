@@ -26,7 +26,8 @@ struct ReceiveAudioBlock
   bool estimatedTiming = false;
   std::vector<short> samples;
   std::shared_ptr<ReceiveAudioSourceState const> source;
-  int end () const { return start + int (samples.size ()); }
+  int silentPrefix = 0;
+  int end () const { return silentPrefix ? silentPrefix : start + int (samples.size ()); }
   int sourceFrames () const { return source ? source->frames : 0; }
 };
 using ReceiveAudio = std::shared_ptr<ReceiveAudioBlock const>;
@@ -78,7 +79,7 @@ public:
     setFrames (0);
   }
 
-  ReceiveAudio capture (int end, double period)
+  ReceiveAudio capture (int end, double period, bool initialSilence = false)
   {
     static int const registered = qRegisterMetaType<ReceiveAudio> ("ReceiveAudio");
     (void) registered;
@@ -89,7 +90,13 @@ public:
                                     int (period * RX_SAMPLE_RATE));
     block->periodStartUtcMs = periodStartUtcMs_;
     block->estimatedTiming = estimatedTiming_;
-    block->samples.assign (data_->d2 + capturedEnd_, data_->d2 + end);
+    if (initialSilence)
+      {
+        Q_ASSERT (!capturedEnd_ && end > 0);
+        block->silentPrefix = end;
+      }
+    else
+      block->samples.assign (data_->d2 + capturedEnd_, data_->d2 + end);
     block->source = source_;
     capturedEnd_ = end;
     return block;
@@ -116,7 +123,13 @@ public:
       if (!block || !block->source || block->epoch != block->source->epoch
           || block->epoch <= invalidThrough_) return false;
     }
-    if (block->samples.empty () || block->start < 0 || block->end () > NTMAX * RX_SAMPLE_RATE
+    if (block->silentPrefix)
+      {
+        if (block->silentPrefix < 0 || block->silentPrefix > block->periodFrames
+            || block->start || !block->samples.empty () || block->epoch == epoch_) return false;
+      }
+    else if (block->samples.empty ()) return false;
+    if (block->start < 0 || block->end () > NTMAX * RX_SAMPLE_RATE
         || block->periodFrames < 0 || block->periodFrames > NTMAX * RX_SAMPLE_RATE
         || block->periodStartUtcMs < 0)
       return false;

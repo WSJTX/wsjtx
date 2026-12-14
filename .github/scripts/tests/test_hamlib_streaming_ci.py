@@ -50,6 +50,36 @@ class StreamingChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "private samplerate dependency"):
             ci.dependency(self.root)
 
+    def test_installed_dependency_uses_only_installed_files(self):
+        commit = "a" * 40
+        marker = self.root / "share/wsjtx-ci/hamlib-streaming-commit"
+        archive = self.root / "lib/libhamlib.a"
+        metadata = self.root / "lib/pkgconfig/hamlib.pc"
+        rigctld = self.root / "bin/rigctld"
+        for path, contents in (
+            (marker, commit + "\n"),
+            (archive, "!<arch>\n"),
+            (metadata, "Name: Hamlib\nRequires.private: samplerate >= 0.1.9\nLibs: -lhamlib\n"),
+            (rigctld, '#!/bin/sh\ntest "$1" = --help || exit 1\necho --stream-metadata-interval\n'),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents)
+        rigctld.chmod(0o755)
+        ci.installed_dependency(self.root, commit)
+
+        for path, invalid, message in (
+            (marker, "b" * 40 + "\n", "commit mismatch"),
+            (archive, "", "static library is missing or empty"),
+            (metadata, "Name: Hamlib\nLibs: -lhamlib\n", "private samplerate dependency"),
+            (rigctld, "#!/bin/sh\necho --help\n", "does not provide streaming support"),
+        ):
+            with self.subTest(path=path.relative_to(self.root)):
+                original = path.read_text()
+                path.write_text(invalid)
+                with self.assertRaisesRegex(ValueError, message):
+                    ci.installed_dependency(self.root, commit)
+                path.write_text(original)
+
     def test_requires_real_session_in_application_library(self):
         self.write_configuration()
         ci.configuration(self.root)
@@ -198,22 +228,30 @@ class StreamingWorkflowCoverage(unittest.TestCase):
         for required in ("--no-tests=error", "--verbose", "--output-junit", "set -euo pipefail"):
             self.assertIn(required, run)
 
-    def test_normal_ci_calls_streaming_after_linux_without_an_opt_in_gate(self):
+    def test_main_ci_calls_streaming_after_linux_when_selected(self):
         caller = (self.workflows / "ci.yml").read_text()
         job = re.search(r"^  hamlib-streaming:\n(.*?)(?=^  \S|\Z)", caller, re.M | re.S)
         self.assertIsNotNone(job)
         self.assertIn("needs: [prepare, linux]", job.group(1))
         self.assertIn("uses: ./.github/workflows/build-hamlib-streaming.yml", job.group(1))
-        self.assertNotRegex(job.group(1), r"(?m)^    if:")
+        self.assertIn("if: needs.prepare.outputs.hamlib_streaming == 'true'", job.group(1))
+        prepare = re.search(r"^  prepare:\n(.*?)(?=^  \S|\Z)", caller, re.M | re.S)
+        self.assertIsNotNone(prepare)
+        self.assertIn("hamlib_streaming: ${{ steps.streaming-scope.outputs.run }}", prepare.group(1))
+        self.assertIn("run: .github/scripts/select-hamlib-streaming-ci.py", prepare.group(1))
 
-    def test_image_verification_precedes_dependency_installation(self):
+    def test_image_verification_precedes_prepared_dependency_selection(self):
         self.assertLess(self.workflow.index("- name: Validate workflow inputs"),
                         self.workflow.index("- name: Verify Linux CI image"))
         self.assertLess(self.workflow.index("- name: Verify Linux CI image"),
-                        self.workflow.index("- name: Install streaming resampler dependency"))
-        self.assertIn("libsamplerate0-dev", self.step("Install streaming resampler dependency"))
-        self.assertIn('verify-hamlib-streaming.py" dependency',
-                      self.step("Build pinned streaming Hamlib"))
+                        self.workflow.index("- name: Prepare pinned streaming Hamlib"))
+        prepare = self.step("Prepare pinned streaming Hamlib")
+        self.assertIn("steps.image.outputs.hamlib_stream_prefix", prepare)
+        self.assertIn("steps.image.outputs.hamlib_stream_commit", prepare)
+        self.assertIn("build-hamlib-streaming-linux.sh", prepare)
+        self.assertIn("temporary source-build fallback", prepare)
+        self.assertIn('pkg-config --atleast-version=0.1.9 samplerate', prepare)
+        self.assertNotIn("git -C", prepare)
 
     def test_streaming_configures_with_the_verified_qt6_toolchain(self):
         self.assertIn('WSJTX_BUILD_QT_MAJOR: "6"', self.workflow)

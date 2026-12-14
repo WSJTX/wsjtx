@@ -777,6 +777,57 @@ private:
     QVERIFY (fake->last_state.tx_request () == request);
   }
 
+  Q_SLOT void holdTransitionsDoNotReplayRxFrequencyCommand ()
+  {
+    using namespace RigFrequency;
+    auto * fake = new FakeInhibitTransceiver;
+    TxInhibitTransceiver transceiver {nullptr, std::unique_ptr<Transceiver> {fake}};
+    qint64 now = 0;
+    transceiver.lease_now_ = [&] { return now; };
+    transceiver.start (70);
+
+    Transceiver::TransceiverState rx_cmd;
+    rx_cmd.online (true);
+    rx_cmd.frequency (14075000);
+    rx_cmd.frequency_request ({1, 10, Path::Rx, 14075000});
+    rx_cmd.tx_frequency_command (false);
+    transceiver.set (rx_cmd, 71);
+    QCOMPARE (fake->states.size (), 1);
+    QVERIFY (fake->states.last ().rx_frequency_command ());
+    QCOMPARE (fake->states.last ().frequency_request (Path::Rx).id, quint64 {10});
+
+    // Acquiring, releasing, or expiring a hold must not replay the one-shot RX command.
+    fake->states.clear ();
+    transceiver.tx_inhibit_command (QStringLiteral ("CTRL"), 500, {});
+    QVERIFY (!fake->states.isEmpty ());
+    for (auto const& command : fake->states)
+      {
+        QVERIFY (!command.rx_frequency_command ());
+        QVERIFY (!command.frequency_request (Path::Rx));
+      }
+
+    fake->states.clear ();
+    now = 500;
+    transceiver.expiry_timer_->stop ();
+    QVERIFY (QMetaObject::invokeMethod (transceiver.expiry_timer_, "timeout", Qt::DirectConnection));
+    QVERIFY (!fake->states.isEmpty ());
+    for (auto const& command : fake->states)
+      {
+        QVERIFY (!command.rx_frequency_command ());
+        QVERIFY (!command.frequency_request (Path::Rx));
+      }
+
+    // Keyed hold acquisition's intermediate unkey also strips rx_frequency_command.
+    Transceiver::TransceiverState keyed = rx_cmd;
+    keyed.ptt (true);
+    transceiver.set (keyed, 72);
+    fake->states.clear ();
+    transceiver.tx_inhibit_command (QStringLiteral ("CTRL"), 500, {});
+    QVERIFY (!fake->states.isEmpty ());
+    for (auto const& command : fake->states)
+      QVERIFY (!command.rx_frequency_command ());
+  }
+
 };
 
 QTEST_MAIN (TestTxInhibitTransceiver)

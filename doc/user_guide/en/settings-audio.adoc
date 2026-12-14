@@ -19,6 +19,15 @@ to prevent inadvertently transmitting them over the air.
 
 +
 
+NOTE: On Linux, builds using the WSJT-X Qt 6 SDK keep active PulseAudio
+streams on the selected devices. This prevents audio from switching to
+the desktop speakers if a radio soundcard is unplugged. It also prevents
+moving a running stream with `pavucontrol`, including on systems using
+PipeWire's PulseAudio server. Select the desired input and output here,
+including any virtual devices you use.
+
++
+
 NOTE: Windows 7 and later may configure audio devices using
 the Texas Instruments PCM2900 series CODEC for microphone input rather
 line input.  (This chip is used in many radios with built-in USB

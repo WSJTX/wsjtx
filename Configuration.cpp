@@ -930,6 +930,7 @@ private:
   }
   MODE configured_mode () const;
   void send_transceiver (MODE = Transceiver::UNK, MODE tx_mode = Transceiver::UNK,
+                         RigFrequency::Request const& rx_request = {},
                          RigFrequency::Request const& tx_request = {});
   bool prepare_radio_mode ();
   void handle_mode_status (Transceiver::ModeStatus const&, unsigned);
@@ -958,6 +959,7 @@ private:
   //bool set_mode ();
   void close_rig (bool failed = false);
   TransceiverFactory::ParameterPack gather_rig_data ();
+  bool rig_available (QString const&) const;
   static void populate_rig_selector (QComboBox&, TransceiverFactory::Transceivers const&, QString const& saved_rig);
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
@@ -1239,6 +1241,7 @@ private:
   std::optional<Frequency> observed_rig_tx_;
   quint64 observed_rig_tx_serial_ = 0;
   std::optional<bool> observed_rig_split_;
+  RigFrequency::Request dispatched_rx_ {};
   RigFrequency::Request dispatched_tx_ {};
   bool deferred_frequency_retry_scheduled_ = false;
   std::function<RigFrequencyChangePolicy::Activity ()> frequency_activity_provider_;
@@ -1908,6 +1911,12 @@ bool Configuration::is_transceiver_online () const
   return m_->rig_active_;
 }
 
+bool Configuration::rig_unavailable () const
+{
+  auto const& rig = m_->rig_params_.rig_name;
+  return !m_->rig_active_ && !rig.isEmpty () && !m_->rig_available (rig);
+}
+
 bool Configuration::is_dummy_rig () const
 {
   return m_->rig_is_dummy_;
@@ -2044,7 +2053,7 @@ bool Configuration::transceiver_tx_frequency (Frequency f, RigFrequencyChangePol
 
 bool Configuration::prepare_radio_mode ()
 {
-  return m_->prepare_radio_mode ();
+  return !rig_unavailable () && m_->prepare_radio_mode ();
 }
 
 bool Configuration::radio_mode_ready () const
@@ -4552,7 +4561,7 @@ void Configuration::impl::read_settings ()
   specOp_in_comments_ = settings_->value("specOptoComments", false).toBool ();
   rig_params_.rig_name = settings_->value ("Rig", TransceiverFactory::basic_transceiver_name_).toString ();
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
-  is_tci_ = rig_params_.rig_name.startsWith("TCI Cli");
+  is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
   rig_params_.tci_port = settings_->value ("CATTCIPort","").toString ();
   rig_params_.network_port = settings_->value ("CATNetworkPort").toString ();
   bool const matching_credentials =
@@ -4903,14 +4912,21 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("specOptoComments", specOp_in_comments_);
   settings_->setValue ("Rig", rig_params_.rig_name);
   settings_->setValue ("CATNetworkPort", rig_params_.network_port);
-  settings_->setValue ("CATNetworkCredentialsRig", rig_params_.rig_name);
-  settings_->setValue ("CATNetworkCredentialsEndpoint", rig_params_.network_port);
-  settings_->setValue ("CATNetworkUsername", rig_params_.network_username);
-  settings_->setValue ("CATNetworkRememberPassword", remember_network_password_);
-  if (remember_network_password_)
-    settings_->setValue ("CATNetworkPassword", rig_params_.network_password);
-  else
-    settings_->remove ("CATNetworkPassword");
+  // An unavailable backend cannot load these options. Leave the saved
+  // values and their original destination intact until the rig is replaced.
+  if (rig_available (rig_params_.rig_name))
+    {
+      settings_->setValue ("CATNetworkCredentialsRig", rig_params_.rig_name);
+      settings_->setValue ("CATNetworkCredentialsEndpoint", rig_params_.network_port);
+      settings_->setValue ("CATNetworkUsername", rig_params_.network_username);
+      settings_->setValue ("CATNetworkRememberPassword", remember_network_password_);
+      if (remember_network_password_)
+        settings_->setValue ("CATNetworkPassword", rig_params_.network_password);
+      else
+        settings_->remove ("CATNetworkPassword");
+      settings_->setValue ("HamlibAudioRx", rig_params_.hamlib_audio_rx);
+      settings_->setValue ("HamlibAudioTx", rig_params_.hamlib_audio_tx);
+    }
   settings_->setValue ("CATUSBPort", rig_params_.usb_port);
   settings_->setValue ("CATSerialPort", rig_params_.serial_port);
   settings_->setValue ("CATSerialRate", rig_params_.baud);
@@ -4949,8 +4965,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("CATForceRTS", rig_params_.force_rts);
   settings_->setValue ("RTS", rig_params_.rts_high);
   settings_->setValue ("TXAudioSource", QVariant::fromValue (rig_params_.audio_source));
-  settings_->setValue ("HamlibAudioRx", rig_params_.hamlib_audio_rx);
-  settings_->setValue ("HamlibAudioTx", rig_params_.hamlib_audio_tx);
   settings_->setValue ("Polling", rig_params_.poll_interval);
   settings_->setValue ("SplitMode", QVariant::fromValue (rig_params_.split_mode));
   settings_->setValue ("VHFUHF", enable_VHF_features_);
@@ -5151,8 +5165,15 @@ void Configuration::impl::set_rig_invariants ()
   normalize_rig_selections ();
   update_network_credentials ();
   auto const& rig = ui_->rig_combo_box->currentText ();
-  bool const audio_rx = HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
-  bool const audio_tx = HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
+  bool const available = rig_available (rig);
+  auto const notice = ui_->rig_combo_box->currentData (Qt::ToolTipRole).toString ();
+  ui_->rig_combo_box->setToolTip (notice);
+  ui_->rig_combo_box->setAccessibleDescription (notice);
+  ui_->rig_label->setText (available ? QCoreApplication::translate ("configuration_dialog", "Rig:")
+                                     : tr ("Rig unavailable:"));
+  ui_->PTT_method_group_box->setEnabled (available);
+  bool const audio_rx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
+  bool const audio_tx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
   ui_->hamlib_audio_rx_check_box->setEnabled (audio_rx);
   ui_->hamlib_audio_tx_check_box->setEnabled (audio_tx);
   if (!audio_rx) ui_->hamlib_audio_rx_check_box->setChecked (false);
@@ -5160,9 +5181,9 @@ void Configuration::impl::set_rig_invariants ()
   auto const& ptt_port = ui_->PTT_port_combo_box->currentText ();
   auto ptt_method = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
 
-  auto CAT_PTT_enabled = transceiver_factory_.has_CAT_PTT (rig);
-  auto asynchronous_CAT = transceiver_factory_.has_asynchronous_CAT (rig);
-  is_tci_ = ui_->rig_combo_box->currentText().startsWith("TCI Cli");
+  auto CAT_PTT_enabled = available && transceiver_factory_.has_CAT_PTT (rig);
+  auto asynchronous_CAT = available && transceiver_factory_.has_asynchronous_CAT (rig);
+  is_tci_ = available && ui_->rig_combo_box->currentText().startsWith("TCI Cli");
   ui_->tci_audio_check_box->setVisible(is_tci_);
   ui_->TCI_spin_box->setVisible(is_tci_);
 //  ui_->refresh_push_button->setVisible(is_tci_);
@@ -5172,8 +5193,8 @@ void Configuration::impl::set_rig_invariants ()
     ui_->sound_output_channel_combo_box->setCurrentIndex (0);
   }
   set_cat_test_state (Theme::State::Normal);
-  ui_->CAT_poll_interval_label->setEnabled (!asynchronous_CAT);
-  ui_->CAT_poll_interval_spin_box->setEnabled (!asynchronous_CAT);
+  ui_->CAT_poll_interval_label->setEnabled (available && !asynchronous_CAT);
+  ui_->CAT_poll_interval_spin_box->setEnabled (available && !asynchronous_CAT);
 
   auto port_type = transceiver_factory_.CAT_port_type (rig);
 
@@ -5193,15 +5214,16 @@ void Configuration::impl::set_rig_invariants ()
 
   ui_->PTT_RTS_radio_button->setEnabled (!((is_serial_CAT && ptt_port == cat_port && is_hw_handshake) || is_tci_));
 
-  if (TransceiverFactory::basic_transceiver_name_ == rig)
+  if (!available || TransceiverFactory::basic_transceiver_name_ == rig)
     {
       // makes no sense with rig as "None"
       ui_->monitor_last_used_check_box->setEnabled (false);
 
       ui_->CAT_control_group_box->setEnabled (false);
       ui_->test_CAT_push_button->setEnabled (false);
-      ui_->test_PTT_push_button->setEnabled (TransceiverFactory::PTT_method_DTR == ptt_method
-                                             || TransceiverFactory::PTT_method_RTS == ptt_method);
+      ui_->test_PTT_push_button->setEnabled (available
+                                             && (TransceiverFactory::PTT_method_DTR == ptt_method
+                                                 || TransceiverFactory::PTT_method_RTS == ptt_method));
       ui_->TX_audio_source_group_box->setEnabled (false);
       ui_->PWR_and_SWR_check_box->setChecked (false);
       ui_->PWR_and_SWR_check_box->setEnabled (false);
@@ -5232,15 +5254,19 @@ void Configuration::impl::set_rig_invariants ()
                                                 || !ui_->PTT_RTS_radio_button->isEnabled ()
                                                 || !ui_->PTT_RTS_radio_button->isChecked ()));
     }
-  ui_->mode_group_box->setEnabled (WSJT_RIG_NONE_CAN_SPLIT
-                                   || TransceiverFactory::basic_transceiver_name_ != rig);
-  ui_->split_operation_group_box->setEnabled (WSJT_RIG_NONE_CAN_SPLIT
-                                              || TransceiverFactory::basic_transceiver_name_ != rig);
+  ui_->mode_group_box->setEnabled (available
+                                   && (WSJT_RIG_NONE_CAN_SPLIT
+                                       || TransceiverFactory::basic_transceiver_name_ != rig));
+  ui_->split_operation_group_box->setEnabled (available
+                                              && (WSJT_RIG_NONE_CAN_SPLIT
+                                                  || TransceiverFactory::basic_transceiver_name_ != rig));
 }
 
 auto Configuration::impl::validate_radio_settings () -> RadioValidationError
 {
   set_rig_invariants ();
+  if (!rig_available (ui_->rig_combo_box->currentText ()))
+    return RadioValidationError::none;
 
   if (!ui_->PTT_method_button_group->checkedButton ()->isEnabled ())
     {
@@ -5493,6 +5519,8 @@ TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
   update_network_credentials (true);
   TransceiverFactory::ParameterPack result;
   result.rig_name = ui_->rig_combo_box->currentText ();
+  if (!rig_available (result.rig_name) && result.rig_name == rig_params_.rig_name)
+    return rig_params_;
 
   switch (transceiver_factory_.CAT_port_type (result.rig_name))
     {
@@ -5609,10 +5637,16 @@ void Configuration::impl::accept ()
 
   remember_network_password_ = transceiver_factory_.has_network_credentials (temp_rig_params.rig_name)
     && ui_->remember_network_password_check_box->isChecked ();
+  if (temp_rig_params.rig_name != rig_params_.rig_name && !rig_available (rig_params_.rig_name))
+    {
+      // Keep the disabled entry until OK so Cancel can restore the saved rig.
+      QSignalBlocker blocker {ui_->rig_combo_box};
+      ui_->rig_combo_box->removeItem (ui_->rig_combo_box->findText (rig_params_.rig_name));
+    }
   rig_params_ = temp_rig_params; // now we can go live with the rig
                                  // related configuration parameters
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
-  is_tci_ = rig_params_.rig_name.startsWith("TCI Cli");
+  is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
   // Check to see whether SoundInThread must be restarted,
   // and save user parameters.
   {
@@ -5728,8 +5762,11 @@ void Configuration::impl::accept ()
   highlight_orange_callsigns_= ui_-> highlight_orange_callsigns->text ().toUpper ();
   highlight_blue_callsigns_= ui_-> highlight_blue_callsigns->text ().toUpper ();
   update_highlighting_rules ();
-  PWR_and_SWR_ = ui_->PWR_and_SWR_check_box->isChecked ();
-  check_SWR_ = ui_->check_SWR_check_box->isChecked ();
+  if (rig_available (rig_params_.rig_name))
+    {
+      PWR_and_SWR_ = ui_->PWR_and_SWR_check_box->isChecked ();
+      check_SWR_ = ui_->check_SWR_check_box->isChecked ();
+    }
 
   read_voice_directory ();
 
@@ -8144,6 +8181,12 @@ void Configuration::impl::on_pb_test_alerts_clicked (bool)
 
 bool Configuration::impl::have_rig ()
 {
+  auto const& rig = ui_->rig_combo_box->currentText ();
+  if (!rig_available (rig))
+    {
+      LOG_WARN ("Rig control remains offline because the saved rig is unavailable: " << rig);
+      return false;
+    }
   if (!open_rig ())
     {
       MessageBox::critical_message (this, tr ("Rig control error")
@@ -8331,6 +8374,7 @@ void Configuration::impl::mark_rig_offline ()
   observed_rig_tx_.reset ();
   observed_rig_tx_serial_ = 0;
   observed_rig_split_.reset ();
+  dispatched_rx_ = {};
   dispatched_tx_ = {};
   mode_awaits_frequency_ = false;
   mode_held_by_deferral_ = false;
@@ -8402,6 +8446,11 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
   auto result = false;
 
   auto const rig_data = parameters ? *parameters : gather_rig_data ();
+  if (!rig_available (rig_data.rig_name))
+    {
+      LOG_WARN ("Refusing to open unavailable rig: " << rig_data.rig_name);
+      return false;
+    }
   if (tx_inhibit_blocks_rig_restart (rig_data, force))
     {
       LOG_INFO ("refusing to restart the rig while TX inhibit is active");
@@ -8658,12 +8707,19 @@ void Configuration::impl::notify_mode_control (RadioModePolicy::State previous)
 }
 
 void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
+                                            RigFrequency::Request const& rx_request,
                                             RigFrequency::Request const& tx_request)
 {
   auto command = cached_rig_state_;
   command.mode (mode);
   command.tx_mode (tx_mode);
   command.rx_mode (effective_receive_mode ());
+  command.rx_frequency_command (bool (rx_request));
+  command.frequency_request (RigFrequency::Path::Rx, rx_request);
+  if (rx_request)
+    {
+      command.frequency (rx_request.target);
+    }
   command.tx_frequency_command (bool (tx_request));
   command.frequency_request (RigFrequency::Path::Tx, tx_request);
   if (tx_request)
@@ -8698,12 +8754,14 @@ void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
       // VFO A has not reached also counts as not there.
       auto const rx_plan = frequency_adapter_.snapshot (RigFrequency::Path::Rx);
       bool const rx_requested = rx_plan.queued || rx_plan.pending || rx_plan.established;
-      // While an Rx request is unfinished the cached VFO A is normally that
-      // request's target (set at dispatch), so VFO A is judged by the radio's
-      // last report, when there is one.
+      // While an Rx request is unfinished, judge VFO A by the radio's last
+      // report when available; fall back to an active dispatch target only when
+      // the rig has not reported a dial frequency yet.
       bool const rx_unfinished = rx_plan.queued || rx_plan.pending;
-      auto const vfo_a = rx_unfinished && rig_rx_frequency_
-        ? rig_rx_frequency_ : command.frequency ();
+      auto const vfo_a = rx_unfinished
+        ? (rig_rx_frequency_ ? rig_rx_frequency_
+                             : (dispatched_rx_ ? dispatched_rx_.target : command.frequency ()))
+        : command.frequency ();
       bool const rx_follows_plan = rx_requested
         ? !frequency_adapter_.intent (RigFrequency::Path::Rx, vfo_a, true)
         : tx_plan_vfo_a_
@@ -8846,8 +8904,7 @@ void Configuration::impl::dispatch_frequencies ()
       cached_rig_state_.online (true);
       if (path == RigFrequency::Path::Rx)
         {
-          cached_rig_state_.frequency_request (*command);
-          cached_rig_state_.frequency (command->target);
+          dispatched_rx_ = *command;
         }
       else
         {
@@ -8879,6 +8936,7 @@ void Configuration::impl::dispatch_frequencies ()
         && !cached_rig_state_.ptt () && rig.split_mode == TransceiverFactory::split_mode_rig
         && transceiver_factory_.supported_transceivers ()[rig.rig_name].can_set_split_mode_;
       send_transceiver (mode, prepare_tx ? configured_mode () : Transceiver::UNK,
+                        path == RigFrequency::Path::Rx ? *command : RigFrequency::Request {},
                         path == RigFrequency::Path::Tx ? *command : RigFrequency::Request {});
     }
 }
@@ -8894,6 +8952,23 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
     << " start_serial=" << (result.start_serial ? std::to_string (*result.start_serial) : "unknown")
     << " backend=" << frequency_outcome_name (result.outcome)
     << " adapter=" << (translated ? frequency_outcome_name (translated->outcome) : "ignored"));
+  if (result.request.path == RigFrequency::Path::Rx
+      && result.request.generation == frequency_adapter_.generation ()
+      && RigFrequency::same_operation (result.request, dispatched_rx_)
+      && result.outcome != RigFrequency::Outcome::Pending)
+    {
+      // Mode yield can cancel adapter bookkeeping before the CAT thread
+      // acknowledges a write. Only a confirmed application changes the cache.
+      if (result.outcome == RigFrequency::Outcome::Established
+          && (!translated || translated->outcome == RigFrequency::Outcome::Established)
+          && result.basis != RigFrequency::Basis::Retained
+          && RigFrequency::within_resolution (result.applied, dispatched_rx_.target,
+                                               frequency_adapter_.resolution ()))
+        {
+          cached_rig_state_.frequency (result.applied ? result.applied : dispatched_rx_.target);
+        }
+      dispatched_rx_ = {};
+    }
   if (result.request.path == RigFrequency::Path::Tx
       && result.request.generation == frequency_adapter_.generation ()
       && RigFrequency::same_operation (result.request, dispatched_tx_)
@@ -8905,7 +8980,7 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
           && (!translated || translated->outcome == RigFrequency::Outcome::Established)
           && result.basis != RigFrequency::Basis::Retained
           && RigFrequency::within_resolution (result.applied, dispatched_tx_.target,
-                                               FrequencyAdapter::resolution_hz (rig_resolution_)))
+                                               frequency_adapter_.resolution ()))
         {
           cached_rig_state_.tx_frequency (dispatched_tx_.target);
           cached_rig_state_.split (dispatched_tx_.target != 0);
@@ -9350,6 +9425,7 @@ void Configuration::impl::close_rig (bool failed)
   observed_rig_tx_.reset ();
   observed_rig_tx_serial_ = 0;
   observed_rig_split_.reset ();
+  dispatched_rx_ = {};
   dispatched_tx_ = {};
   update_recovery_timer ();
   ++tx_inhibit_generation_;
@@ -9632,6 +9708,8 @@ void Configuration::impl::populate_rig_selector (QComboBox& combo, TransceiverFa
 {
   QSignalBlocker blocker {&combo};
   combo.clear ();
+  combo.setToolTip ({});
+  combo.setAccessibleDescription ({});
 
   struct RigItem
   {
@@ -9656,8 +9734,34 @@ void Configuration::impl::populate_rig_selector (QComboBox& combo, TransceiverFa
   for (auto const& item : items)
     combo.addItem (item.name, item.model);
 
-  if (!rigs.isEmpty ())
-    combo.setCurrentText (rigs.contains (saved_rig) ? saved_rig : rigs.firstKey ());
+  if (rigs.contains (saved_rig))
+    {
+      combo.setCurrentText (saved_rig);
+    }
+  else if (!saved_rig.isEmpty ())
+    {
+      auto const unavailable = tr ("This saved rig is not available in this version. Select a supported rig to enable radio control.");
+      auto const index = none != rigs.cend () ? 1 : 0;
+      combo.insertItem (index, saved_rig);
+      combo.setItemData (index, combo_box_item_disabled, Qt::UserRole - 1);
+      combo.setItemData (index, unavailable, Qt::ToolTipRole);
+      combo.setCurrentIndex (index);
+      combo.setToolTip (unavailable);
+      combo.setAccessibleDescription (unavailable);
+    }
+  else if (none != rigs.cend ())
+    {
+      combo.setCurrentText (none.key ());
+    }
+  else
+    {
+      combo.setCurrentIndex (-1);
+    }
+}
+
+bool Configuration::impl::rig_available (QString const& rig) const
+{
+  return transceiver_factory_.supported_transceivers ().contains (rig);
 }
 
 QList<QSerialPortInfo> Configuration::impl::available_serial_ports () const

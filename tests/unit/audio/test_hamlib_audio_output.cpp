@@ -302,6 +302,26 @@ private slots:
     QCOMPARE (newSource.reads, 0);
   }
 
+  void invalidatedSessionRejectsStartImmediately ()
+  {
+    auto shared = std::make_shared<HamlibStreamSession> ();
+    shared->invalidate ();
+    HamlibAudioOutput output;
+    output.setSession (shared);
+    FiniteSource source {QByteArray (1920, 'a')};
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    QSignalSpy idle {&output, &AudioOutputSink::audioOutputIdle};
+    output.restart (&source, playbackContext ());
+    QCOMPARE (errors.size (), 1);
+    auto const fault = qvariant_cast<TxEvidence::TxOutputError> (errors[0][0]);
+    QVERIFY (fault.context == playbackContext ());
+    QVERIFY (fault.error == TxEvidence::TxBackendError::Open);
+    QCOMPARE (idle.size (), 1);
+    QVERIFY (output.isIdle ());
+    QVERIFY (!output.timer_->isActive ());
+    QCOMPARE (source.reads, 0);
+  }
+
   void unavailableSessionCompletesWithError ()
   {
     HamlibAudioOutput output;
@@ -832,6 +852,144 @@ private slots:
     QVERIFY (output.session_ == nextSession);
   }
 
+  void restartDuringCloseCanStopOrFail_data ()
+  {
+    QTest::addColumn<bool> ("failClose");
+    QTest::newRow ("stop before close completes") << false;
+    QTest::newRow ("failed close rejects replacement") << true;
+  }
+
+  void restartDuringCloseCanStopOrFail ()
+  {
+    QFETCH (bool, failClose);
+    auto recording = std::make_shared<Recording> ();
+    recording->fail_close = failClose;
+    HamlibAudioOutput output;
+    output.setSession (session (recording));
+    FiniteSource first {QByteArray (1920, 'f')};
+    FiniteSource next {QByteArray (1920, 'n')};
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    QSignalSpy idle {&output, &AudioOutputSink::audioOutputIdle};
+    connect (&output, &AudioOutputSink::audioOutputActive, this, [&] {
+      if (output.context_ != playbackContext (1)) return;
+      output.restart (&next, playbackContext (2));
+      QVERIFY (output.state_ == HamlibAudioOutput::State::Closing);
+      if (!failClose) output.stop ();
+    });
+    output.restart (&first, playbackContext (1));
+    QTRY_COMPARE (idle.size (), 1);
+    QCOMPARE (recording->opens.load (), 1);
+    QCOMPARE (next.reads, 0);
+    QCOMPARE (errors.size (), failClose ? 2 : 0);
+    if (failClose)
+      {
+        auto const original = qvariant_cast<TxEvidence::TxOutputError> (errors[0][0]);
+        auto const replacement = qvariant_cast<TxEvidence::TxOutputError> (errors[1][0]);
+        QVERIFY (original.context == playbackContext (1));
+        QVERIFY (replacement.context == playbackContext (2));
+        QVERIFY (replacement.error == TxEvidence::TxBackendError::Open);
+        QVERIFY (replacement.message.contains (QStringLiteral ("injected close failure")));
+      }
+  }
+
+  void sessionChangeRejectsQueuedReplacement_data ()
+  {
+    QTest::addColumn<bool> ("clearSession");
+    QTest::newRow ("replace session") << false;
+    QTest::newRow ("clear session") << true;
+  }
+
+  void sessionChangeRejectsQueuedReplacement ()
+  {
+    QFETCH (bool, clearSession);
+    auto original = std::make_shared<Recording> ();
+    original->hold_close = true;
+    auto nextRecording = std::make_shared<Recording> ();
+    auto nextSession = clearSession ? nullptr : session (nextRecording);
+    HamlibAudioOutput output;
+    output.setSession (session (original));
+    FiniteSource first {QByteArray (1920, 'f')};
+    FiniteSource queued {QByteArray (1920, 'q')};
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    QSignalSpy idle {&output, &AudioOutputSink::audioOutputIdle};
+    connect (&output, &AudioOutputSink::audioOutputActive, this, [&] {
+      if (output.context_ != playbackContext (1)) return;
+      output.restart (&queued, playbackContext (2));
+      QVERIFY (output.state_ == HamlibAudioOutput::State::Closing);
+      output.setSession (nextSession);
+    });
+    output.restart (&first, playbackContext (1));
+    QTRY_COMPARE_WITH_TIMEOUT (original->closes.load (), 1, 1000);
+    QCOMPARE (errors.size (), 1);
+    auto const fault = qvariant_cast<TxEvidence::TxOutputError> (errors[0][0]);
+    QVERIFY (fault.context == playbackContext (2));
+    QVERIFY (fault.error == TxEvidence::TxBackendError::Open);
+    {
+      std::lock_guard<std::mutex> lock {original->mutex};
+      original->hold_close = false;
+      original->close_condition.notify_all ();
+    }
+    QTRY_COMPARE_WITH_TIMEOUT (idle.size (), 1, 1000);
+    QCOMPARE (errors.size (), 1);
+    QCOMPARE (queued.reads, 0);
+    QVERIFY (output.session_ == nextSession);
+    QVERIFY (output.isIdle ());
+  }
+
+  void preCloseFailureAllowsCleanCloseReplacement_data ()
+  {
+    QTest::addColumn<bool> ("backendWriteFailure");
+    QTest::newRow ("sink timeout before close") << false;
+    QTest::newRow ("backend write error queued during close") << true;
+  }
+
+  void preCloseFailureAllowsCleanCloseReplacement ()
+  {
+    QFETCH (bool, backendWriteFailure);
+    auto recording = std::make_shared<Recording> ();
+    recording->hold_close = true;
+    recording->reject = backendWriteFailure;
+    HamlibAudioOutput output;
+    output.setSession (session (recording));
+    FiniteSource first {QByteArray (19200, 'f')};
+    FiniteSource next {QByteArray (1920, 'n')};
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    QSignalSpy idle {&output, &AudioOutputSink::audioOutputIdle};
+    if (!backendWriteFailure)
+      {
+        connect (&output, &AudioOutputSink::audioOutputActive, this, [&output, &next] {
+          if (output.context_ != playbackContext (1)) return;
+          output.fail (QStringLiteral ("injected pre-close failure"));
+          QVERIFY (output.state_ == HamlibAudioOutput::State::Closing);
+          output.restart (&next, playbackContext (2));
+        });
+      }
+    output.restart (&first, playbackContext (1));
+    QTRY_COMPARE_WITH_TIMEOUT (recording->closes.load (), 1, 1000);
+    QVERIFY (!recording->close_returned);
+    if (backendWriteFailure)
+      {
+        recording->reject = false;
+        output.restart (&next, playbackContext (2));
+        QVERIFY (output.state_ == HamlibAudioOutput::State::Closing);
+      }
+    {
+      std::lock_guard<std::mutex> lock {recording->mutex};
+      recording->hold_close = false;
+      recording->close_condition.notify_all ();
+    }
+    QTRY_COMPARE_WITH_TIMEOUT (idle.size (), 1, 2000);
+    QCOMPARE (errors.size (), 1);
+    auto const original = qvariant_cast<TxEvidence::TxOutputError> (errors[0][0]);
+    QVERIFY (original.context == playbackContext (1));
+    QVERIFY (original.message.contains (backendWriteFailure
+      ? QStringLiteral ("injected link failure")
+      : QStringLiteral ("injected pre-close failure")));
+    QCOMPARE (recording->opens.load (), 2);
+    QCOMPARE (recording->bytes (), QByteArray (1920, 'n'));
+    QVERIFY (output.isIdle ());
+  }
+
   void pendingSessionChangeSurvivesCloseFailure_data ()
   {
     QTest::addColumn<bool> ("clearSession");
@@ -1315,6 +1473,56 @@ private slots:
     QCOMPARE (errors.size (), 0);
     modulator.tune (false);
     QTRY_COMPARE (idle.size (), 1);
+    QCOMPARE (recording->drains.load (), 0);
+  }
+
+  void modulatorQuickStopWithHeldCloseAllowsReplacement ()
+  {
+    auto recording = std::make_shared<Recording> ();
+    recording->hold_close = true;
+    SoundOutputRouter router;
+    router.hamlib ()->setSession (session (recording));
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    Modulator modulator {48000, 15};
+    TxEvidence::TxRequest first;
+    first.session_id = TxEvidence::TxSessionId {1};
+    first.generation = TxEvidence::TxGeneration {1};
+    first.mode = QStringLiteral ("FT8");
+    first.symbols_length = 79;
+    first.frames_per_symbol = 1920;
+    first.frequency_hz = 1500;
+    first.tr_period_s = 15;
+    first.synchronize = false;
+    TxEvidence::TxRequest replacement = first;
+    replacement.session_id = TxEvidence::TxSessionId {2};
+    replacement.generation = TxEvidence::TxGeneration {2};
+    replacement.tuning = true;
+    QSignalSpy active {&router, &AudioOutputSink::audioOutputActive};
+    QSignalSpy idle {&router, &AudioOutputSink::audioOutputIdle};
+    QSignalSpy errors {&router, &AudioOutputSink::error};
+    modulator.start (first, &router);
+    QTRY_COMPARE_WITH_TIMEOUT (active.size (), 1, 1000);
+    QVERIFY (modulator.isActive ());
+    // Abnormal Hamlib stop uses quick close plus sink reset while backend close is still pending.
+    modulator.stop (true);
+    router.reset ();
+    QVERIFY (!modulator.isActive ());
+    QTRY_COMPARE_WITH_TIMEOUT (recording->closes.load (), 1, 1000);
+    QVERIFY (!recording->close_returned);
+    modulator.start (replacement, &router);
+    QVERIFY (modulator.isActive ());
+    {
+      std::lock_guard<std::mutex> lock {recording->mutex};
+      recording->hold_close = false;
+      recording->close_condition.notify_all ();
+    }
+    QTRY_COMPARE_WITH_TIMEOUT (active.size (), 2, 1000);
+    QVERIFY (modulator.isActive ());
+    QVERIFY (modulator.isOpen ());
+    QCOMPARE (idle.size (), 0);
+    QCOMPARE (errors.size (), 0);
+    modulator.stop (true);
+    QTRY_COMPARE_WITH_TIMEOUT (idle.size (), 1, 1000);
     QCOMPARE (recording->drains.load (), 0);
   }
 

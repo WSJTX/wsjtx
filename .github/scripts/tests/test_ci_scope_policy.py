@@ -11,7 +11,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 CI = (ROOT / ".github/workflows/ci.yml").read_text()
 SCRIPT = ROOT / ".github/scripts/select-ci-scope.sh"
-SCOPE_LABELS = ["full-ci", "sanitizers", "thread-sanitizer"]
+SCOPE_LABELS = ["full-ci", "hamlib-streaming", "sanitizers", "thread-sanitizer"]
 FULL_CI_LEGS = ("macos", "macos-intel", "linux-arm", "linux-armhf", "windows")
 RETENTION_LEGS = ("linux", "linux-arm", "linux-armhf", "macos", "macos-intel", "windows")
 PR = "refs/pull/852/merge"
@@ -128,6 +128,7 @@ class CiScopePolicyTests(unittest.TestCase):
             ("opened with full-ci", dict(event="pull_request", action="opened", labels="full-ci", base="develop", head="topic", ref=PR), full),
             ("reopened with full-ci", dict(event="pull_request", action="reopened", labels="bug,full-ci", base="develop", head="topic", ref=PR), full),
             ("another label on a full-ci PR", dict(event="pull_request", action="labeled", label="documentation", labels="documentation,full-ci", base="develop", head="topic", ref=PR), routine),
+            ("hamlib-streaming applied", dict(event="pull_request", action="labeled", label="hamlib-streaming", labels="hamlib-streaming", base="develop", head="topic", ref=PR), routine),
             ("sanitizers on any PR event", dict(event="pull_request", action="synchronize", labels="sanitizers", base="develop", head="topic", ref=PR), scope("false", "true", "false", "exclude")),
             ("sanitizers applied to a full-ci PR", dict(event="pull_request", action="labeled", label="sanitizers", labels="full-ci,sanitizers", base="develop", head="topic", ref=PR), scope("false", "true", "false", "exclude")),
             ("thread-sanitizer", dict(event="pull_request", action="synchronize", labels="thread-sanitizer", base="develop", head="topic", ref=PR), scope("false", "false", "true", "exclude")),
@@ -165,11 +166,13 @@ class CiScopePolicyTests(unittest.TestCase):
         self.assertEqual(labeled_clause(prepare_if()).replace(scope_list, "github.event.label.name == 'full-ci'"),
                          full_ci_only)
 
-    def test_every_scope_label_changes_the_scope_and_no_other_label_does(self):
+    def test_every_general_scope_label_changes_the_general_scope(self):
         routine = run_scope("pull_request", "synchronize", "", "", "develop", "topic", PR)
-        for label in SCOPE_LABELS:
+        for label in ("full-ci", "sanitizers", "thread-sanitizer"):
             with self.subTest(label=label):
                 self.assertNotEqual(run_scope("pull_request", "labeled", label, label, "develop", "topic", PR), routine)
+        self.assertEqual(run_scope("pull_request", "labeled", "hamlib-streaming", "hamlib-streaming",
+                                   "develop", "topic", PR), routine)
         for label in ("documentation", "dependencies", "not-full-ci", "full-ci-later"):
             with self.subTest(label=label):
                 self.assertEqual(run_scope("pull_request", "labeled", label, label, "develop", "topic", PR), routine)
@@ -192,6 +195,7 @@ class CiScopePolicyTests(unittest.TestCase):
             # A sanitizer label starts its own run beside a full run in progress.
             ("sanitizers applied", pr("labeled", "sanitizers"), True, 9001),
             ("thread-sanitizer applied", pr("labeled", "thread-sanitizer"), True, 9001),
+            ("hamlib-streaming applied", pr("labeled", "hamlib-streaming"), True, 9001),
             ("Sanitizers applied", pr("labeled", "Sanitizers"), True, 9001),
             ("not-full-ci applied", pr("labeled", "not-full-ci"), False, 9001),
             ("Documentation applied", pr("labeled", "Documentation"), False, 9001),

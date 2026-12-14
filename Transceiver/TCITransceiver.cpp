@@ -156,6 +156,15 @@ extern "C" {
 }
 #include "ReceiveAudio.hpp"
 
+namespace
+{
+  constexpr qint64 d2Capacity = NTMAX * RX_SAMPLE_RATE;
+  static_assert (d2Capacity == static_cast<qint64> (sizeof (dec_data_t::d2)
+                                                    / sizeof (dec_data_t::d2[0])),
+                 "d2 capacity must match dec_data_t::d2");
+  constexpr qint32 fil4DownSampleFactor = 4;
+}
+
 extern float gran();		// Noise generator (for tests only)
 
 #define RAMP_INCREMENT 64  // MUST be an integral factor of 2^16
@@ -1198,30 +1207,40 @@ quint32 TCITransceiver::writeAudioData (char const * data, qint32 maxSize)
     if (continuous) continuousNotify = m_jttyPublisher.begin (packetStartUtc);
 
     // no torn frames
+    if (maxSize < 0) return 0;
     Q_ASSERT (!(maxSize % static_cast<qint32> (rxChannels)));
 
     // these are in terms of input frames (not down sampled)
-    size_t framesAcceptable (continuous ? maxSize / rxChannels : (sizeof producer.d2 /
-                                 sizeof producer.d2[0] - m_receiveAudioProducer.frames ()) * m_downSampleFactor);
-    size_t framesAccepted (qMin (static_cast<size_t> (maxSize /
-                                                      rxChannels), framesAcceptable));
+    auto const initialFrames = m_receiveAudioProducer.frames ();
+    qint64 const remainingD2Frames = (initialFrames >= 0 && initialFrames < d2Capacity)
+      ? d2Capacity - initialFrames : 0;
+    size_t const inputFrames = static_cast<size_t> (maxSize / static_cast<qint32> (rxChannels));
+    size_t const framesAcceptable (continuous
+      ? inputFrames
+      : static_cast<size_t> (remainingD2Frames) * m_downSampleFactor);
+    size_t const framesAccepted (qMin (inputFrames, framesAcceptable));
 
-    if (framesAccepted < static_cast<size_t> (maxSize / rxChannels)) {
-      qDebug () << "dropped " << maxSize / rxChannels - framesAccepted
+    if (framesAccepted < inputFrames) {
+      qDebug () << "dropped " << inputFrames - framesAccepted
                << " frames of data on the floor!"
                << m_receiveAudioProducer.frames () << mstr;
     }
 
-    for (unsigned remaining = framesAccepted; remaining; ) {
-      size_t numFramesProcessed (qMin (m_samplesPerFFT *
-                                       m_downSampleFactor - m_bufferPos, remaining));
+    for (size_t remaining = framesAccepted; remaining; ) {
+      if (!continuous
+          && (m_receiveAudioProducer.frames () < 0
+              || m_receiveAudioProducer.frames () >= d2Capacity)) {
+        break;
+      }
+      size_t const numFramesProcessed (qMin (
+        static_cast<size_t> (m_samplesPerFFT) * m_downSampleFactor - m_bufferPos, remaining));
 
       if(m_downSampleFactor > 1) {
         store (data + (framesAccepted - remaining) * rxChannels * sizeof (float),
               numFramesProcessed, &m_buffer[m_bufferPos], receiveGain);
         m_bufferPos += numFramesProcessed;
 
-        if(m_bufferPos==m_samplesPerFFT*m_downSampleFactor) {
+        if(m_bufferPos == static_cast<unsigned> (m_samplesPerFFT) * m_downSampleFactor) {
           qint32 framesToProcess (m_samplesPerFFT * m_downSampleFactor);
           qint32 framesAfterDownSample (m_samplesPerFFT);
           if (continuous) {
@@ -1229,39 +1248,60 @@ quint32 TCITransceiver::writeAudioData (char const * data, qint32 maxSize)
                          &framesAfterDownSample, m_downsampleState.data ());
             continuousNotify = m_jttyPublisher.append (m_jttyOutput.data (), framesAfterDownSample)
               || continuousNotify;
-          } else if(m_downSampleFactor > 1 && m_receiveAudioProducer.frames ()>=0 &&
-              m_receiveAudioProducer.frames () < (NTMAX*12000 - framesAfterDownSample)) {
-            fil4_state_(&m_buffer[0], &framesToProcess,
-                  &producer.d2[m_receiveAudioProducer.frames ()],
-                  &framesAfterDownSample, m_downsampleState.data ());
-            m_receiveAudioProducer.setFrames (m_receiveAudioProducer.frames () + framesAfterDownSample);
           } else {
-            qDebug() << "framesToProcess     = " << framesToProcess;
-            qDebug() << "receive audio frames = " << m_receiveAudioProducer.frames ();
-            qDebug() << "framesAfterDownSample" << framesAfterDownSample;
+            auto const currentFrames = m_receiveAudioProducer.frames ();
+            qint64 const remainingCapacity = (currentFrames >= 0 && currentFrames < d2Capacity)
+              ? d2Capacity - currentFrames : 0;
+            qint32 const maxInputFrames = static_cast<qint32> (std::min<qint64> (
+              framesToProcess,
+              remainingCapacity * std::min<qint64> (m_downSampleFactor, fil4DownSampleFactor)));
+            framesToProcess = maxInputFrames - maxInputFrames % fil4DownSampleFactor;
+            if (framesToProcess > 0) {
+              framesAfterDownSample = framesToProcess / fil4DownSampleFactor;
+              fil4_state_(&m_buffer[0], &framesToProcess,
+                    &producer.d2[currentFrames],
+                    &framesAfterDownSample, m_downsampleState.data ());
+              m_receiveAudioProducer.setFrames (currentFrames + framesAfterDownSample);
+            } else {
+              qDebug() << "framesToProcess     = " << framesToProcess;
+              qDebug() << "receive audio frames = " << m_receiveAudioProducer.frames ();
+              qDebug() << "framesAfterDownSample" << framesAfterDownSample;
+            }
           }
-          if (!continuous) {
+          if (!continuous
+              && m_receiveAudioProducer.frames () > m_receiveAudioProducer.capturedEnd ()) {
             frame_counts << m_receiveAudioProducer.frames ();
             audio << m_receiveAudioProducer.capture (m_receiveAudioProducer.frames (), m_period);
           }
           m_bufferPos = 0;
         }
 
-      } else {
+      } else if (continuous) {
         store (data + (framesAccepted - remaining) * rxChannels * sizeof (float),
-              numFramesProcessed, continuous ? m_jttyOutput.data () + m_bufferPos
-                : &producer.d2[m_receiveAudioProducer.frames ()], receiveGain);
+              numFramesProcessed, m_jttyOutput.data () + m_bufferPos, receiveGain);
         m_bufferPos += numFramesProcessed;
-        if (!continuous) m_receiveAudioProducer.setFrames (m_receiveAudioProducer.frames () + numFramesProcessed);
         if (m_bufferPos == static_cast<unsigned> (m_samplesPerFFT)) {
-          if (continuous) {
-            continuousNotify = m_jttyPublisher.append (m_jttyOutput.data (), m_bufferPos)
-              || continuousNotify;
-          } else {
-            frame_counts << m_receiveAudioProducer.frames ();
-            audio << m_receiveAudioProducer.capture (m_receiveAudioProducer.frames (), m_period);
-          }
+          continuousNotify = m_jttyPublisher.append (m_jttyOutput.data (), m_bufferPos)
+            || continuousNotify;
           m_bufferPos = 0;
+        }
+      } else {
+        auto const currentFrames = m_receiveAudioProducer.frames ();
+        size_t const availableFrames = (currentFrames >= 0 && currentFrames < d2Capacity)
+          ? static_cast<size_t> (d2Capacity - currentFrames) : size_t {0};
+        size_t const framesToStore = std::min (numFramesProcessed, availableFrames);
+        if (framesToStore > 0) {
+          store (data + (framesAccepted - remaining) * rxChannels * sizeof (float),
+                framesToStore, &producer.d2[currentFrames], receiveGain);
+          m_receiveAudioProducer.setFrames (currentFrames + static_cast<int> (framesToStore));
+          m_bufferPos += framesToStore;
+          if (m_bufferPos == static_cast<unsigned> (m_samplesPerFFT)) {
+            if (m_receiveAudioProducer.frames () > m_receiveAudioProducer.capturedEnd ()) {
+              frame_counts << m_receiveAudioProducer.frames ();
+              audio << m_receiveAudioProducer.capture (m_receiveAudioProducer.frames (), m_period);
+            }
+            m_bufferPos = 0;
+          }
         }
       }
       remaining -= numFramesProcessed;
@@ -1590,12 +1630,12 @@ void TCITransceiver::do_ptt (bool on)
             if (!ptt_request_pending ()) return;
             try {
               if (key_tx_frequency () != 0)
-                do_tx_frequency (key_tx_frequency (), UNK, true);
+                invoke_tx_frequency (key_tx_frequency (), UNK, true);
               else
                 {
-                  if (split_unverified (false)) do_tx_frequency (0, UNK, true);
+                  if (split_unverified (false)) invoke_tx_frequency (0, UNK, true);
                   if (ptt_request_pending () && key_tx_frequency () == 0 && vfo_a_unverified ())
-                    do_frequency (key_rx_frequency (), UNK, true);
+                    invoke_frequency (key_rx_frequency (), UNK, true);
                 }
             } catch (error const&) {
               if (!ptt_request_pending () && inConnected && error_.isEmpty ()) return;

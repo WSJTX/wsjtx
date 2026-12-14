@@ -346,6 +346,13 @@ add_executable (test_hamlib_vfo_role_state
 target_link_libraries (test_hamlib_vfo_role_state Hamlib::Hamlib ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_hamlib_vfo_role_state test_hamlib_vfo_role_state)
 
+add_executable (test_dxlab_commander_transceiver
+  test_dxlab_commander_transceiver.cpp
+)
+target_link_libraries (test_dxlab_commander_transceiver wsjt_qt ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_dxlab_commander_transceiver test_dxlab_commander_transceiver)
+set_tests_properties (test_dxlab_commander_transceiver PROPERTIES TIMEOUT 60)
+
 add_executable (test_active_station_list
   test_active_station_list.cpp
   ${CMAKE_SOURCE_DIR}/ActiveStationList.cpp

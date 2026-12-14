@@ -67,6 +67,27 @@ class TestOperatingFrequency : public QObject
 {
   Q_OBJECT
 private slots:
+  void outOfRangeCorrectionsPreserveNominalDial ()
+  {
+    Owner frequency;
+    connectOwner (frequency);
+    IndependentRig rig;
+    frequency.setDesiredCorrection (1000, -1000);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig)));
+    rig.establish (frequency, 0);
+    rig.appliedRx = 500;
+    frequency.observe (rig.evidence (Path::Rx), monitoring ());
+    QCOMPARE (frequency.rx (), rf);
+    QVERIFY (!frequency.requestTx (500, std::ref (rig)));
+    frequency.setDesiredCorrection (-1000, 0);
+    QVERIFY (!frequency.requestNominal (1000, std::ref (rig)));
+    QVERIFY (!frequency.requestNominal (500, std::ref (rig)));
+    QCOMPARE (rig.commands.size (), 1);
+    QCOMPARE (frequency.rx (), rf);
+    QVERIFY (frequency.requestNominal (1001, std::ref (rig)));
+    QCOMPARE (rig.commands.last ().target, Radio::Frequency {1});
+  }
+
   void cfomCorrectionDeferredDuringStopTail_data ()
   {
     QTest::addColumn<qint64> ("initialCorrection");

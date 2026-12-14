@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QScopedValueRollback>
 #include <QProcessEnvironment>
 #include <QSettings>
@@ -23,6 +24,7 @@
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QVector>
+#include <QWheelEvent>
 
 #include "BestSPApplicationTestController.hpp"
 #include "DecoderBackend.hpp"
@@ -63,6 +65,23 @@ namespace
     QApplication::sendEvent (editor, &press);
     QKeyEvent release {QEvent::KeyRelease, code, Qt::NoModifier, text};
     QApplication::sendEvent (editor, &release);
+  }
+
+  void sendWheel (QWidget * target, QPoint angle_delta, Qt::ScrollPhase phase = Qt::NoScrollPhase)
+  {
+    auto const local = QPointF {target->rect ().center ()};
+    auto const global = QPointF {target->mapToGlobal (local.toPoint ())};
+    QWheelEvent event {local, global, {}, angle_delta,
+                       Qt::NoButton, Qt::NoModifier, phase, false};
+    QApplication::sendEvent (target, &event);
+  }
+
+  void sendMouse (QWidget * target, QEvent::Type type, Qt::MouseButton button)
+  {
+    auto const local = QPointF {target->rect ().center ()};
+    auto const global = QPointF {target->mapToGlobal (local.toPoint ())};
+    QMouseEvent event {type, local, global, button, button, Qt::NoModifier};
+    QApplication::sendEvent (target, &event);
   }
 
   class HeldTimerExpiry final : public QObject
@@ -245,9 +264,9 @@ void OperatingBandApplicationTestController::prepare ()
 
 bool OperatingBandApplicationTestController::run ()
 {
-  return setFrequency (14074000) && filtering () && editorRequests ()
-    && rendering () && modeEntry () && mskModeExit () && modalObservation ()
-    && transitions () && hopping () && reporting ();
+  return setFrequency (14074000) && filtering () && dialFrequencyControls () && queuedDialSteps ()
+    && editorRequests () && rendering () && modeEntry () && mskModeExit ()
+    && modalObservation () && transitions () && hopping () && reporting ();
 }
 
 bool OperatingBandApplicationTestController::startupRxOffset ()
@@ -468,6 +487,207 @@ bool OperatingBandApplicationTestController::enter (QString const& text, Frequen
     return state.rx == expected && !state.pendingRx && !state.pendingTx
       && window_->ui->bandComboBox->currentText () == (band.isEmpty () ? QString {"OOB"} : band);
   }, "Typed frequency entry did not settle at the accepted operating band.");
+}
+
+bool OperatingBandApplicationTestController::dialFrequencyControls ()
+{
+  scenario_ = "dial frequency wheel, click, and focus behavior";
+  auto * ui = window_->ui.data ();
+  auto * dial = ui->labDialFreq;
+
+  if (!require (dial->focusPolicy () == Qt::WheelFocus
+                && (dial->focusPolicy () & Qt::TabFocus) != 0
+                && !dial->accessibleName ().isEmpty (),
+                "Dial frequency label lost WheelFocus or keyboard/a11y metadata.")) return false;
+  if (!require (ui->TxFreqSpinBox->focusPolicy () == Qt::WheelFocus
+                && ui->bandComboBox->focusPolicy () == Qt::WheelFocus,
+                "Wheel-capable main window controls lost Qt::WheelFocus.")) return false;
+
+  auto expectFrequency = [&] (Frequency expected, QString const& message) {
+    return waitUntil ([&] {
+      return window_->m_operatingFrequency.rx () == expected
+        && window_->m_rigState.frequency () == expected
+        && !window_->m_operatingFrequency.snapshot ().pendingRx;
+    }, message);
+  };
+
+  if (!setFrequency (14074000, true)) return false;
+
+  window_->show ();
+  window_->activateWindow ();
+  QApplication::processEvents ();
+
+  // Wheel tuning over labDialFreq must work even when another control has focus.
+  ui->dxCallEntry->setFocus (Qt::TabFocusReason);
+  QApplication::processEvents ();
+  if (!require (QApplication::focusWidget () == ui->dxCallEntry && !dial->hasFocus (),
+                "Precondition failed: dxCallEntry did not hold focus.")) return false;
+
+  sendWheel (dial, {0, 120});
+  if (!expectFrequency (14075000, "Vertical wheel-up over labDialFreq did not tune +1 kHz.")) return false;
+  sendWheel (dial, {0, -120});
+  if (!expectFrequency (14074000, "Vertical wheel-down over labDialFreq did not tune -1 kHz.")) return false;
+  sendWheel (dial, {120, 0});
+  if (!expectFrequency (14075000, "Horizontal wheel-up over labDialFreq did not tune +1 kHz.")) return false;
+  sendWheel (dial, {5, -120});
+  if (!expectFrequency (14074000, "Diagonal scroll down over labDialFreq did not follow dominant axis.")) return false;
+
+  sendWheel (dial, {}, Qt::ScrollBegin);
+  for (int i = 0; i < 11; ++i) sendWheel (dial, {0, 10}, Qt::ScrollUpdate);
+  if (!require (window_->m_operatingFrequency.rx () == 14074000
+                && !window_->m_operatingFrequency.snapshot ().pendingRx,
+                "A partial wheel detent changed the dial.")) return false;
+  sendWheel (dial, {0, 10}, Qt::ScrollUpdate);
+  sendWheel (dial, {0, 120}, Qt::ScrollMomentum);
+  sendWheel (dial, {}, Qt::ScrollEnd);
+  if (!expectFrequency (14075000, "One detent followed by momentum did not tune exactly 1 kHz.")) return false;
+  sendWheel (dial, {0, 60}, Qt::ScrollBegin);
+  sendWheel (dial, {}, Qt::ScrollEnd);
+  sendWheel (dial, {0, 60}, Qt::ScrollBegin);
+  sendWheel (dial, {}, Qt::ScrollEnd);
+  if (!require (window_->m_operatingFrequency.rx () == 14075000,
+                "Separate partial gestures combined into a dial step.")) return false;
+  sendWheel (dial, {0, -240});
+  if (!expectFrequency (14073000, "Two wheel detents in one event did not tune 2 kHz.")) return false;
+  sendWheel (dial, {0, 120});
+  if (!expectFrequency (14074000, "Wheel tuning did not return to the starting dial.")) return false;
+
+  // Direct clicks and rapid double-clicks on labDialFreq step +/-1 kHz per click.
+  sendMouse (dial, QEvent::MouseButtonPress, Qt::RightButton);
+  if (!require (window_->m_operatingFrequency.snapshot ().pendingRx,
+                "First right-click did not leave an outstanding RX request.")) return false;
+  sendMouse (dial, QEvent::MouseButtonDblClick, Qt::RightButton);
+  if (!expectFrequency (14076000, "Rapid second right-click on labDialFreq did not tune +1 kHz.")) return false;
+  sendMouse (dial, QEvent::MouseButtonPress, Qt::LeftButton);
+  if (!require (window_->m_operatingFrequency.snapshot ().pendingRx,
+                "First left-click did not leave an outstanding RX request.")) return false;
+  sendMouse (dial, QEvent::MouseButtonDblClick, Qt::LeftButton);
+  if (!expectFrequency (14074000, "Rapid second left-click on labDialFreq did not tune -1 kHz.")) return false;
+
+  if (!setFrequency (1500, true)) return false;
+  sendMouse (dial, QEvent::MouseButtonPress, Qt::LeftButton);
+  sendMouse (dial, QEvent::MouseButtonDblClick, Qt::LeftButton);
+  if (!expectFrequency (500, "Double left-click crossed the dial's lower limit.")) return false;
+  QKeyEvent down {QEvent::KeyPress, Qt::Key_F11, Qt::ControlModifier | Qt::ShiftModifier};
+  QApplication::sendEvent (window_, &down);
+  sendWheel (dial, {0, -120});
+  if (!require (window_->m_operatingFrequency.rx () == 500
+                && !window_->m_operatingFrequency.snapshot ().pendingRx,
+                "Keyboard or wheel tuning wrapped below zero.")) return false;
+  if (!setFrequency (14074000, true)) return false;
+
+  // Keyboard Tab navigation reaches labDialFreq, and events outside the label
+  // neither tune the radio nor steal keyboard focus from it.
+  dial->setFocus (Qt::TabFocusReason);
+  QApplication::processEvents ();
+  if (!require (QApplication::focusWidget () == dial && dial->hasFocus (),
+                "labDialFreq could not receive keyboard Tab focus.")) return false;
+  {
+    QKeyEvent tab_forward {QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier};
+    QApplication::sendEvent (dial, &tab_forward);
+    QApplication::processEvents ();
+    auto * next = QApplication::focusWidget ();
+    if (!require (next && next != dial, "Tab did not advance focus past labDialFreq.")) return false;
+    QKeyEvent tab_back {QEvent::KeyPress, Qt::Key_Backtab, Qt::ShiftModifier};
+    QApplication::sendEvent (next, &tab_back);
+    QApplication::processEvents ();
+    if (!require (QApplication::focusWidget () == dial && dial->hasFocus (),
+                  "Shift+Tab did not return keyboard focus to labDialFreq.")) return false;
+  }
+  sendWheel (window_, {0, 120});
+  QApplication::processEvents ();
+  if (!require (window_->m_operatingFrequency.rx () == 14074000
+                && window_->m_rigState.frequency () == 14074000
+                && QApplication::focusWidget () == dial
+                && dial->hasFocus (),
+                "Wheel event outside labDialFreq tuned the radio or cleared keyboard focus.")) return false;
+  sendMouse (window_, QEvent::MouseButtonPress, Qt::LeftButton);
+  QApplication::processEvents ();
+  if (!require (window_->m_operatingFrequency.rx () == 14074000
+                && window_->m_rigState.frequency () == 14074000
+                && QApplication::focusWidget () == dial
+                && dial->hasFocus (),
+                "Click outside labDialFreq tuned the radio or cleared keyboard focus.")) return false;
+
+  return setFrequency (14074000, true);
+}
+
+bool OperatingBandApplicationTestController::queuedDialSteps ()
+{
+  using namespace RigFrequency;
+  auto * ui = window_->ui.data ();
+  auto& frequency = window_->m_operatingFrequency;
+  Request held;
+  auto queueStep = [&] {
+    if (!setFrequency (14074000, true)) return false;
+    if (!require (frequency.requestNominal (14075000, [&] (Request const& request) {
+          held = request;
+          return true;
+        }) && frequency.snapshot ().pendingRx, "Could not hold the first RX request.")) return false;
+    sendMouse (ui->labDialFreq, QEvent::MouseButtonPress, Qt::RightButton);
+    return require (window_->m_queuedDialStep && window_->m_queuedDialStep->target == 14076000,
+                    "The second dial step was not queued.");
+  };
+  auto complete = [&] {
+    Q_EMIT window_->m_config.frequency_result ({held, Outcome::Established, Basis::Readback, held.target});
+  };
+
+  scenario_ = "dial step across CAT retry";
+  if (!queueStep ()) return false;
+  Result deferred {held, Outcome::Deferred, Basis::Retained, 0};
+  deferred.retry = true;
+  Q_EMIT window_->m_config.frequency_result (deferred);
+  sendWheel (ui->labDialFreq, {0, 120});
+  if (!require (frequency.rx () == 14075000, "The wheel bypassed the outstanding retry.")) return false;
+  complete ();
+  if (!waitUntil ([&] {
+    return frequency.rx () == 14077000 && !frequency.snapshot ().pendingRx
+      && window_->m_rigState.frequency () == 14077000;
+  }, "CAT retry lost a queued dial step.")) return false;
+
+  scenario_ = "Monitor stopped with a pending dial step";
+  if (!queueStep ()) return false;
+  ui->monitorButton->click ();
+  if (!require (!window_->m_monitoring, "Monitor did not stop.")) return false;
+  complete ();
+  if (!require (!window_->m_monitoring && frequency.rx () == 14075000,
+                "A queued dial step restarted Monitor or retuned the radio.")) return false;
+
+  scenario_ = "Tune started with a pending dial step";
+  if (!queueStep ()) return false;
+  {
+    QScopedValueRollback<bool> tuning {window_->m_tune, true};
+    window_->statusBar ()->clearMessage ();
+    complete ();
+    if (!require (frequency.rx () == 14075000
+                  && !window_->statusBar ()->currentMessage ().contains ("Stop transmitting"),
+                  "A delayed dial step retuned or warned while tuning.")) return false;
+  }
+
+  scenario_ = "rig Tune started with a pending dial step";
+  if (!queueStep ()) return false;
+  if (!require (window_->m_config.radio_mode_ready (), "Rig mode was not ready for Tune.")) return false;
+  window_->m_pendingRigTune = true;
+  window_->startPendingRigTune ();
+  bool const rigTuneStarted = window_->rigTuneTimer.isActive ();
+  bool const stepCancelled = !window_->m_queuedDialStep;
+  window_->cancelRigTune ();
+  if (!require (rigTuneStarted, "Rig Tune did not start.")) return false;
+  complete ();
+  if (!require (stepCancelled && frequency.rx () == 14075000,
+                "Rig Tune did not cancel the queued dial step.")) return false;
+
+  scenario_ = "mode change with a pending dial step";
+  if (!queueStep ()) return false;
+  ui->actionFT4->trigger ();
+  if (!require (window_->m_pendingModeRetune.pending (), "FT4 did not wait for RX.")) return false;
+  complete ();
+  if (!waitUntil ([&] {
+    return frequency.rx () == 14080000 && !frequency.snapshot ().pendingRx
+      && window_->m_rigState.frequency () == 14080000;
+  }, "An older dial step displaced the FT4 working frequency.")) return false;
+  ui->actionFT8->trigger ();
+  return setFrequency (14074000, true);
 }
 
 bool OperatingBandApplicationTestController::editorRequests ()
@@ -1182,6 +1402,64 @@ bool OperatingBandApplicationTestController::transitions ()
                 && window_->ui->outAttenuation->value () == 93
                 && window_->m_pwrBandTxMemory.value ("20m").toInt () == 17,
                 "The transition did not restore the target band's attenuation memory.")) return false;
+  {
+    auto const savedTuneMemory = window_->m_pwrBandTuneMemory;
+    window_->m_pwrBandTuneMemory["40m"] = 250;
+    window_->ui->tuneButton->setChecked (true);
+    window_->on_tuneButton_clicked (true);
+    if (!require (window_->m_tune && window_->ui->outAttenuation->value () == 250,
+                  "Starting Tune did not switch to the band's Tune attenuation.")) return false;
+    window_->ui->outAttenuation->setValue (210);
+    window_->on_stopTxButton_clicked ();
+    if (!require (!window_->m_tune && window_->tuneButtonTimer.isActive (),
+                  "Halting Tune did not enter the tuneButtonTimer cooldown.")) return false;
+    // Rapid re-enable during the Tune shutdown cooldown must be rejected.
+    window_->ui->tuneButton->setChecked (true);
+    window_->on_tuneButton_clicked (true);
+    if (!require (!window_->m_tune && !window_->ui->tuneButton->isChecked (),
+                  "Tune re-enabled during the Halt cooldown.")) return false;
+    if (!waitUntil ([&] {
+      return !window_->m_tune && !window_->tuneButtonTimer.isActive ()
+        && !window_->ptt0Timer.isActive ();
+    }, "Halted Tune shutdown did not complete.")) return false;
+    if (!require (window_->ui->outAttenuation->value () == 93
+                  && window_->m_pwrBandTuneMemory.value ("40m").toInt () == 210,
+                  "Halting Tune did not restore TX attenuation and save Tune attenuation.")) return false;
+    // Also verify normal Tune-off restores TX attenuation once when tuneButtonTimer expires.
+    window_->ui->tuneButton->setChecked (true);
+    window_->on_tuneButton_clicked (true);
+    if (!require (window_->m_tune && window_->ui->outAttenuation->value () == 210,
+                  "Re-entering Tune did not recall the updated Tune attenuation.")) return false;
+    window_->ui->outAttenuation->setValue (180);
+    window_->ui->tuneButton->setChecked (false);
+    window_->on_tuneButton_clicked (false);
+    if (!require (window_->tuneButtonTimer.isActive (),
+                  "Normal Tune-off did not start tuneButtonTimer.")) return false;
+    if (!waitUntil ([&] {
+      return !window_->m_tune && !window_->tuneButtonTimer.isActive ()
+        && !window_->ptt0Timer.isActive ();
+    }, "Normal Tune-off did not complete.")) return false;
+    if (!require (window_->ui->outAttenuation->value () == 93
+                  && window_->m_pwrBandTuneMemory.value ("40m").toInt () == 180,
+                  "Normal Tune-off did not restore TX attenuation and remember Tune attenuation.")) return false;
+    // Footswitch Tune must bypass Tune power memory and leave both TX and Tune attenuation intact.
+    window_->m_footswitchTune = true;
+    window_->ui->tuneButton->setChecked (true);
+    window_->on_tuneButton_clicked (true);
+    if (!require (window_->m_tune && window_->m_footswitchPowerBypass
+                  && window_->ui->outAttenuation->value () == 93,
+                  "Footswitch Tune altered TX attenuation.")) return false;
+    window_->on_stopTxButton_clicked ();
+    if (!waitUntil ([&] {
+      return !window_->m_tune && !window_->tuneButtonTimer.isActive ()
+        && !window_->ptt0Timer.isActive ();
+    }, "Halted footswitch Tune shutdown did not complete.")) return false;
+    if (!require (!window_->m_tune && !window_->m_footswitchPowerBypass
+                  && window_->ui->outAttenuation->value () == 93
+                  && window_->m_pwrBandTuneMemory.value ("40m").toInt () == 180,
+                  "Halting footswitch Tune corrupted TX or Tune attenuation memory.")) return false;
+    window_->m_pwrBandTuneMemory = savedTuneMemory;
+  }
   window_->monitor (false);
   if (!setFrequency (14074000)) return false;
   if (!require (!window_->m_monitoring && window_->processedOperatingBand () == "20m",

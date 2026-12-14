@@ -241,7 +241,8 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
                 self.assertIn("full_ci: ${{ steps.scope.outputs.full_ci }}\n", job(workflow, "prepare"))
             else:
                 self.assertIn(
-                    "armhf_package_smoke_only: ${{ needs.prepare.outputs.version == '3.3.0-beta13' }}",
+                    "armhf_package_smoke_only: ${{ needs.prepare.outputs.version == '3.3.0-beta13' || "
+                    "needs.prepare.outputs.version == '3.3.0-beta14' }}",
                     armhf,
                 )
                 self.assertIn("image_source: public-release", armhf)

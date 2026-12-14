@@ -125,6 +125,13 @@ private slots:
 
     QCOMPARE (devel, parsed_devel);
     QCOMPARE (devel.normalized_string (), QStringLiteral ("3.3.0-devel"));
+    QVERIFY (devel.is_devel ());
+    QVERIFY (parsed_devel.is_devel ());
+    QVERIFY (!alpha1.is_devel ());
+    QVERIFY (!beta1.is_devel ());
+    QVERIFY (!rc1.is_devel ());
+    QVERIFY (!ga.is_devel ());
+    QVERIFY (!UpdateChecker::SemanticVersion {}.is_devel ());
     QVERIFY (devel < alpha1);
     QVERIFY (alpha1 < beta1);
     QVERIFY (beta1 < beta2);
@@ -523,6 +530,61 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT (failed_spy.count (), 1, 5000);
     QCOMPARE (completed_spy.count (), 0);
     QVERIFY (checker.cached_etag ().isEmpty ());
+  }
+
+  void devel_skips_automatic_checks_but_allows_manual ()
+  {
+    QTcpServer server;
+    QVERIFY (server.listen (QHostAddress::LocalHost, 0));
+
+    int request_count = 0;
+    QByteArray const beta_body = QJsonDocument {QJsonArray {QJsonObject {
+      {"tag_name", "v3.3.0-beta11"},
+      {"prerelease", true},
+      {"draft", false},
+      {"html_url", "https://github.com/WSJTX/wsjtx/releases/tag/v3.3.0-beta11"},
+      {"body", "Beta 11 notes"},
+      {"assets", QJsonArray {}},
+    }}}.toJson (QJsonDocument::Compact);
+
+    serve_requests (server, [&] (QByteArray const&) {
+      ++request_count;
+      QByteArray const response =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: " + QByteArray::number (beta_body.size ()) + "\r\n"
+        "Connection: close\r\n\r\n" + beta_body;
+      return response;
+    });
+
+    UpdateChecker checker {nullptr};
+    checker.set_current_version (
+      UpdateChecker::SemanticVersion::from_build_metadata (3, 3, 0, "DEVEL", ""));
+    checker.set_releases_url (
+      QUrl {QStringLiteral ("http://127.0.0.1:%1/releases?per_page=20").arg (server.serverPort ())});
+
+    QSignalSpy avail_spy {&checker, &UpdateChecker::update_available};
+    QSignalSpy no_update_spy {&checker, &UpdateChecker::no_update_available};
+    QSignalSpy failed_spy {&checker, &UpdateChecker::check_failed};
+    QSignalSpy completed_spy {&checker, &UpdateChecker::check_completed_utc};
+
+    checker.check_for_updates (UpdateChecker::Channel::Beta, false);
+    QVERIFY (!checker.is_checking ());
+    checker.check_for_updates (UpdateChecker::Channel::Stable, false);
+    QVERIFY (!checker.is_checking ());
+    QTest::qWait (50);
+    QCOMPARE (request_count, 0);
+    QCOMPARE (avail_spy.count (), 0);
+    QCOMPARE (no_update_spy.count (), 0);
+    QCOMPARE (failed_spy.count (), 0);
+    QCOMPARE (completed_spy.count (), 0);
+
+    checker.check_for_updates (UpdateChecker::Channel::Beta, true);
+    QTRY_COMPARE_WITH_TIMEOUT (avail_spy.count (), 1, 5000);
+    QCOMPARE (request_count, 1);
+    QCOMPARE (avail_spy.last ().at (0).value<UpdateChecker::ReleaseInfo> ().version_string,
+              QStringLiteral ("3.3.0-beta11"));
+    QVERIFY (avail_spy.last ().at (1).toBool ());
   }
 };
 

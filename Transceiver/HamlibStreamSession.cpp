@@ -491,6 +491,13 @@ QString HamlibStreamSession::closeAudioTx (quint64 generation)
     && audio_tx_close_result_.completed ? audio_tx_close_result_.error : QString {};
 }
 
+bool HamlibStreamSession::audioTxCloseFailed (quint64 generation) const
+{
+  std::lock_guard<std::mutex> lock {audio_tx_mutex_};
+  return generation && audio_tx_close_result_.generation == generation
+    && audio_tx_close_result_.completed && !audio_tx_close_result_.error.isEmpty ();
+}
+
 void HamlibStreamSession::requestAudioTxClose (quint64 generation)
 {
   {

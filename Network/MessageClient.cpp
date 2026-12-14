@@ -171,6 +171,7 @@ public:
   void set_server (QString const& server_name, QStringList const& network_interface_names);
   Q_SLOT void host_info_results (QHostInfo);
   void start ();
+  void negotiate_schema (quint32 schema);
   void parse_message (QByteArray const&);
   bool parse_tx_inhibit (QByteArray const&);
   void invalid_inhibit ();
@@ -349,7 +350,7 @@ void MessageClient::impl::pending_datagrams ()
       QByteArray datagram;
       datagram.resize (pendingDatagramSize ());
       QHostAddress sender_address;
-      port_type sender_port;
+      port_type sender_port {0};
       if (0 <= readDatagram (datagram.data (), datagram.size (), &sender_address, &sender_port))
         {
           TRACE_UDP ("message received from:" << sender_address << "port:" << sender_port);
@@ -412,6 +413,14 @@ bool MessageClient::impl::parse_tx_inhibit (QByteArray const& msg)
   return true;
 }
 
+void MessageClient::impl::negotiate_schema (quint32 schema)
+{
+  if (schema_ < schema) // one time record of server's negotiated schema
+    {
+      schema_ = schema;
+    }
+}
+
 void MessageClient::impl::parse_message (QByteArray const& msg)
 {
   if (parse_tx_inhibit (msg)) return;
@@ -423,10 +432,32 @@ void MessageClient::impl::parse_message (QByteArray const& msg)
       NetworkMessage::Reader in {msg};
       if (OK == check_status (in))
         {
-          if (schema_ < in.schema ()) // one time record of server's
-                                      // negotiated schema
+          if (NetworkMessage::Heartbeat == in.type ())
             {
-              schema_ = in.schema ();
+              // Allow Heartbeat schema negotiation even when incoming requests
+              // are disabled so outbound-only servers can upgrade from schema 2.
+              // Payload fields were added incrementally and remain optional,
+              // but any field present must deserialize cleanly.
+              quint32 max_schema {2};
+              if (!in.atEnd ())
+                {
+                  in >> max_schema;
+                  if (OK != check_status (in)) return;
+                }
+              QByteArray version;
+              if (!in.atEnd ())
+                {
+                  in >> version;
+                  if (OK != check_status (in)) return;
+                }
+              QByteArray revision;
+              if (!in.atEnd ())
+                {
+                  in >> revision;
+                  if (OK != check_status (in)) return;
+                }
+              negotiate_schema (in.schema ());
+              return;
             }
 
           if (!enabled_)
@@ -442,17 +473,28 @@ void MessageClient::impl::parse_message (QByteArray const& msg)
             {
             case NetworkMessage::Reply:
               {
-                // unpack message
+                // unpack message; low_confidence and modifiers were appended
+                // in later protocol revisions and remain optional trailing fields
                 QTime time;
-                qint32 snr;
-                float delta_time;
-                quint32 delta_frequency;
+                qint32 snr {0};
+                float delta_time {0.0f};
+                quint32 delta_frequency {0};
                 QByteArray mode;
                 QByteArray message;
                 bool low_confidence {false};
                 quint8 modifiers {0};
-                in >> time >> snr >> delta_time >> delta_frequency >> mode >> message
-                   >> low_confidence >> modifiers;
+                in >> time >> snr >> delta_time >> delta_frequency >> mode >> message;
+                if (OK != check_status (in)) break;
+                if (!in.atEnd ())
+                  {
+                    in >> low_confidence;
+                    if (OK != check_status (in)) break;
+                  }
+                if (!in.atEnd ())
+                  {
+                    in >> modifiers;
+                    if (OK != check_status (in)) break;
+                  }
                 TRACE_UDP ("Reply: time:" << time << "snr:" << snr << "dt:" << delta_time << "df:" << delta_frequency << "mode:" << mode << "message:" << message << "low confidence:" << low_confidence << "modifiers: 0x"
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
                            << Qt::hex
@@ -460,27 +502,25 @@ void MessageClient::impl::parse_message (QByteArray const& msg)
                            << hex
 #endif
                            << modifiers);
-                if (check_status (in) != Fail)
+                DecodeIdentity const decode {time, snr, delta_time, delta_frequency,
+                                             mode, message};
+                if (auto const prior = find_prior_decode (decode))
                   {
-                    DecodeIdentity const decode {time, snr, delta_time, delta_frequency,
-                                                 mode, message};
-                    if (auto const prior = find_prior_decode (decode))
-                      {
-                        auto const stored = *prior;
-                        auto const& identity = stored.identity;
-                        Q_EMIT self_->reply (identity.time, identity.snr, identity.delta_time, identity.delta_frequency
-                                             , QString::fromUtf8 (identity.mode), QString::fromUtf8 (stored.message)
-                                             , stored.low_confidence, modifiers);
-                      }
-                    else
-                      {
-                        LOG_DEBUG ("UDP Reply refused: decode not found;"
-                                   << " time: " << time.toString ("hh:mm:ss.zzz") << " snr: " << snr
-                                   << " dt: " << delta_time << " df: " << delta_frequency
-                                   << " mode: " << mode << " message: \"" << message << '"'
-                                   << " low confidence: " << low_confidence
-                                   << " modifiers: " << unsigned (modifiers));
-                      }
+                    negotiate_schema (in.schema ());
+                    auto const stored = *prior;
+                    auto const& identity = stored.identity;
+                    Q_EMIT self_->reply (identity.time, identity.snr, identity.delta_time, identity.delta_frequency
+                                         , QString::fromUtf8 (identity.mode), QString::fromUtf8 (stored.message)
+                                         , stored.low_confidence, modifiers);
+                  }
+                else
+                  {
+                    LOG_DEBUG ("UDP Reply refused: decode not found;"
+                               << " time: " << time.toString ("hh:mm:ss.zzz") << " snr: " << snr
+                               << " dt: " << delta_time << " df: " << delta_frequency
+                               << " mode: " << mode << " message: \"" << message << '"'
+                               << " low confidence: " << low_confidence
+                               << " modifiers: " << unsigned (modifiers));
                   }
               }
               break;
@@ -488,58 +528,57 @@ void MessageClient::impl::parse_message (QByteArray const& msg)
             case NetworkMessage::Clear:
               {
                 quint8 window {0};
-                in >> window;
-                TRACE_UDP ("Clear window:" << window);
-                if (check_status (in) != Fail)
+                if (!in.atEnd ())
                   {
-                    if (window == 0 || window == 2)
-                      {
-                        clear_decode_history ();
-                      }
-                    Q_EMIT self_->clear_decodes (window);
+                    in >> window;
+                    if (OK != check_status (in)) break;
                   }
+                TRACE_UDP ("Clear window:" << window);
+                negotiate_schema (in.schema ());
+                if (window == 0 || window == 2)
+                  {
+                    clear_decode_history ();
+                  }
+                Q_EMIT self_->clear_decodes (window);
               }
               break;
 
             case NetworkMessage::Close:
               TRACE_UDP ("Close");
-              if (check_status (in) != Fail)
-                {
-                  last_message_.clear ();
-                  Q_EMIT self_->close ();
-                }
+              negotiate_schema (in.schema ());
+              last_message_.clear ();
+              Q_EMIT self_->close ();
               break;
 
             case NetworkMessage::Replay:
               TRACE_UDP ("Replay");
-              if (check_status (in) != Fail)
-                {
-                  Q_EMIT self_->replay ();
-                }
+              negotiate_schema (in.schema ());
+              Q_EMIT self_->replay ();
               break;
 
             case NetworkMessage::HaltTx:
               {
                 bool auto_only {false};
-                in >> auto_only;
-                TRACE_UDP ("Halt Tx auto_only:" << auto_only);
-                if (check_status (in) != Fail)
+                if (!in.atEnd ())
                   {
-                    Q_EMIT self_->halt_tx (auto_only);
+                    in >> auto_only;
+                    if (OK != check_status (in)) break;
                   }
+                TRACE_UDP ("Halt Tx auto_only:" << auto_only);
+                negotiate_schema (in.schema ());
+                Q_EMIT self_->halt_tx (auto_only);
               }
               break;
 
             case NetworkMessage::FreeText:
               {
                 QByteArray message;
-                bool send {true};
+                bool send {false};
                 in >> message >> send;
+                if (OK != check_status (in)) break;
                 TRACE_UDP ("FreeText message:" << message << "send:" << send);
-                if (check_status (in) != Fail)
-                  {
-                    Q_EMIT self_->free_text (QString::fromUtf8 (message), send);
-                  }
+                negotiate_schema (in.schema ());
+                Q_EMIT self_->free_text (QString::fromUtf8 (message), send);
               }
               break;
 
@@ -547,11 +586,10 @@ void MessageClient::impl::parse_message (QByteArray const& msg)
               {
                 QByteArray location;
                 in >> location;
+                if (OK != check_status (in)) break;
                 TRACE_UDP ("Location location:" << location);
-                if (check_status (in) != Fail)
-                {
-                    Q_EMIT self_->location (QString::fromUtf8 (location));
-                }
+                negotiate_schema (in.schema ());
+                Q_EMIT self_->location (QString::fromUtf8 (location));
               }
               break;
 
@@ -562,11 +600,10 @@ void MessageClient::impl::parse_message (QByteArray const& msg)
                 QColor fg;      // default invalid color
                 bool last_only {false};
                 in >> call >> bg >> fg >> last_only;
+                if (OK != check_status (in) || call.isEmpty ()) break;
                 TRACE_UDP ("HighlightCallsign call:" << call << "bg:" << bg << "fg:" << fg << "last only:" << last_only);
-                if (check_status (in) != Fail && call.size ())
-                  {
-                    Q_EMIT self_->highlight_callsign (QString::fromUtf8 (call), bg, fg, last_only);
-                  }
+                negotiate_schema (in.schema ());
+                Q_EMIT self_->highlight_callsign (QString::fromUtf8 (call), bg, fg, last_only);
               }
               break;
 
@@ -574,18 +611,17 @@ void MessageClient::impl::parse_message (QByteArray const& msg)
               {
                 QByteArray configuration_name;
                 in >> configuration_name;
+                if (OK != check_status (in)) break;
                 TRACE_UDP ("Switch Configuration name:" << configuration_name);
-                if (check_status (in) != Fail)
-                  {
-                    Q_EMIT self_->switch_configuration (QString::fromUtf8 (configuration_name));
-                  }
+                negotiate_schema (in.schema ());
+                Q_EMIT self_->switch_configuration (QString::fromUtf8 (configuration_name));
               }
               break;
 
             case NetworkMessage::Configure:
               {
                 QByteArray mode;
-                quint32 frequency_tolerance;
+                quint32 frequency_tolerance {std::numeric_limits<quint32>::max ()};
                 QByteArray submode;
                 bool fast_mode {false};
                 quint32 tr_period {std::numeric_limits<quint32>::max ()};
@@ -595,44 +631,39 @@ void MessageClient::impl::parse_message (QByteArray const& msg)
                 bool generate_messages {false};
                 in >> mode >> frequency_tolerance >> submode >> fast_mode >> tr_period >> rx_df
                    >> dx_call >> dx_grid >> generate_messages;
+                if (OK != check_status (in)) break;
                 TRACE_UDP ("Configure mode:" << mode << "frequency tolerance:" << frequency_tolerance << "submode:" << submode << "fast mode:" << fast_mode << "T/R period:" << tr_period << "rx df:" << rx_df << "dx call:" << dx_call << "dx grid:" << dx_grid << "generate messages:" << generate_messages);
-                if (check_status (in) != Fail)
-                  {
-                    Q_EMIT self_->configure (QString::fromUtf8 (mode), frequency_tolerance
-                                             , QString::fromUtf8 (submode), fast_mode, tr_period, rx_df
-                                             , QString::fromUtf8 (dx_call), QString::fromUtf8 (dx_grid)
-                                             , generate_messages);
-                  }
+                negotiate_schema (in.schema ());
+                Q_EMIT self_->configure (QString::fromUtf8 (mode), frequency_tolerance
+                                         , QString::fromUtf8 (submode), fast_mode, tr_period, rx_df
+                                         , QString::fromUtf8 (dx_call), QString::fromUtf8 (dx_grid)
+                                         , generate_messages);
               }
               break;
 
             case NetworkMessage::AnnotationInfo: {
               QByteArray dx_call;
-              bool sort_order_provided{false};
-              quint32 sort_order{std::numeric_limits<quint32>::max()};
-              in >> dx_call >> sort_order_provided >> sort_order;
+              bool sort_order_provided {false};
+              quint32 sort_order {std::numeric_limits<quint32>::max ()};
+              in >> dx_call >> sort_order_provided;
+              if (OK != check_status (in)) break;
+              if (sort_order_provided || !in.atEnd ())
+                {
+                  in >> sort_order;
+                  if (OK != check_status (in)) break;
+                }
               TRACE_UDP ("External Callsign Info:" << dx_call << "sort_order_provided:" << sort_order_provided
                                                   << "sort_order:" << sort_order);
               // 0xFFFFFFFF means "remove this callsign's value", so it mustn't be capped
               if (sort_order > 50000 && sort_order != std::numeric_limits<quint32>::max ()) sort_order = 50000;
-              if (check_status(in) != Fail) {
-                Q_EMIT
-                  self_->annotation_info(QString::fromUtf8(dx_call), sort_order_provided, sort_order);
-              }
+              negotiate_schema (in.schema ());
+              Q_EMIT self_->annotation_info (QString::fromUtf8 (dx_call), sort_order_provided, sort_order);
             }
             break;
 
             default:
-              // Ignore
-              //
-              // Note that although server  heartbeat messages are not
-              // parsed here  they are  still partially parsed  in the
-              // message reader class to  negotiate the maximum schema
-              // number being used on the network.
-              if (NetworkMessage::Heartbeat != in.type ())
-                {
-                  TRACE_UDP ("ignoring message type:" << in.type ());
-                }
+              // Ignore unrecognized message types
+              TRACE_UDP ("ignoring message type:" << in.type ());
               break;
             }
         }
@@ -918,9 +949,20 @@ auto MessageClient::impl::check_status (QDataStream const& stream) const -> Stre
   StreamStatus result {Fail};
   switch (stat)
     {
+    case QDataStream::Ok:
+      result = OK;
+      break;
+
     case QDataStream::ReadPastEnd:
       result = Short;
       break;
+
+#if QT_VERSION >= QT_VERSION_CHECK (6, 7, 0)
+    case QDataStream::SizeLimitExceeded:
+      // Retrying the server lookup cannot repair an unreadable datagram.
+      LOG_DEBUG ("UDP message exceeds the stream size limit");
+      break;
+#endif
 
     case QDataStream::ReadCorruptData:
       Q_EMIT self_->error ("Message serialization error: read corrupt data");
@@ -931,7 +973,7 @@ auto MessageClient::impl::check_status (QDataStream const& stream) const -> Stre
       break;
 
     default:
-      result = OK;
+      Q_EMIT self_->error ("Message serialization error: stream error");
       break;
     }
   return result;

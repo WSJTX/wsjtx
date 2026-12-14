@@ -25,7 +25,7 @@ public:
   qint32  m_w;
   qint32  m_plotZero;
   qint32  m_plotGain;
-  qint32  m_greenGain;
+  qint32  m_greenGain {10};
   qint32  m_greenZero;
   qint32  m_x0;
   qint32  m_x1;

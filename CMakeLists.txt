@@ -1917,6 +1917,10 @@ add_dependencies (wsjtx revisiontag)
 add_dependencies (jt9 revisiontag)
 add_dependencies (wsjt-codec revisiontag)
 add_dependencies (wsprd revisiontag)
+add_dependencies (udp_daemon revisiontag)
+if (TARGET ft8sim)
+  add_dependencies (ft8sim revisiontag)
+endif ()
 
 
 #

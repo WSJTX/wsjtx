@@ -48,6 +48,13 @@ class QuickDownloadsTest(unittest.TestCase):
         self.assertIn("[armv7l]", rendered)
         self.assertNotIn("choose Bookworm", rendered)
 
+    def test_macos_minimum_is_listed_above_installer_links(self):
+        minimum = "**Requires macOS 14.4 (Sonoma) or later.**"
+        rendered = self.render("wsjtx-3.3.0-arm64-macOS.pkg", "wsjtx-3.3.0-x86_64-macOS.pkg")
+        self.assertIn(f"### macOS\n\n{minimum}\n\n- Apple Silicon:", rendered)
+        self.assertLess(rendered.index(minimum), rendered.index("- Intel:"))
+        self.assertNotIn(minimum, self.render("wsjtx-3.3.0-win64.exe"))
+
     def test_cli_archives_are_excluded_and_asset_paths_are_normalized(self):
         name = "wsjtx-3.3.0-linux-armhf-trixie.deb"
         rendered = self.render(f"artifacts/{name}", name, "wsjtx-3.3.0-linux-armhf-trixie-codec.tar.gz")

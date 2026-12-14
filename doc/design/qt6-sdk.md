@@ -56,6 +56,8 @@ uses Qt's bundled JPEG library.
   monitor input enumeration, emits input/output removal signals after releasing
   device-map locks, and sets `PA_STREAM_DONT_MOVE` on capture and playback
   streams so disconnecting a radio soundcard does not silently reroute audio.
+  This also blocks manual moves of active streams through `pavucontrol`,
+  even when the device was the default. Select the device in Settings | Audio.
   The sound-effect patch keeps the final voice active while PulseAudio reports
   unplayed sample frames, so suspending the sink at natural completion preserves
   the end of a WAV alert.

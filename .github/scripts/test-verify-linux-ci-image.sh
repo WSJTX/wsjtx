@@ -149,10 +149,23 @@ grep -qx 'ccache_compiler_check=mtime' "$output"
 
 (
   . .github/scripts/qt5-source-config.sh
+  . .github/scripts/hamlib-streaming-config.sh
   recipe="$(.github/scripts/linux-ci-image-fingerprint.sh normal-jammy)"
   compiler=gcc-12
   compiler_version=12.3.0
   ccache_compatibility_id=gcc12-v2
+  stream_prefix="$fixture/prefix/hamlib-stream"
+  mkdir -p "$stream_prefix/lib/pkgconfig" "$stream_prefix/bin" "$stream_prefix/share/wsjtx-ci"
+  printf 'Name: Hamlib\nRequires.private: samplerate >= 0.1.9\nLibs: -lhamlib\n' > \
+    "$stream_prefix/lib/pkgconfig/hamlib.pc"
+  printf '!<arch>\n' > "$stream_prefix/lib/libhamlib.a"
+  printf '%s\n' "$HAMLIB_STREAM_COMMIT" > \
+    "$stream_prefix/share/wsjtx-ci/hamlib-streaming-commit"
+  cat > "$stream_prefix/bin/rigctld" <<'EOF'
+#!/bin/sh
+echo stream-metadata-interval
+EOF
+  chmod +x "$stream_prefix/bin/rigctld"
   write_jammy_manifest() {
     write_manifest
     cat >> "$manifest" <<EOF
@@ -164,6 +177,7 @@ cmake_version=3.22.1
 qt_version=$QT5_VERSION
 qt_source_sha256=$QT5_SOURCE_SHA256
 qt_core_sha256=$fftw_sha256
+hamlib_stream_commit=$HAMLIB_STREAM_COMMIT
 EOF
   }
   write_jammy_manifest
@@ -177,7 +191,8 @@ EOF
     echo "Expected the Noble profile to reject a Jammy image" >&2
     exit 1
   fi
-  for invalid in qt_version=5.15.3 glibc_version=2.39 cmake_version=3.25.3 compiler_version=13.3.0; do
+  for invalid in qt_version=5.15.3 glibc_version=2.39 cmake_version=3.25.3 compiler_version=13.3.0 \
+      hamlib_stream_commit=0000000000000000000000000000000000000000; do
     write_jammy_manifest
     echo "$invalid" >> "$manifest"
     if WSJTX_CI_IMAGE_PROFILE=normal-jammy run_verify >/dev/null 2>&1; then
@@ -188,6 +203,17 @@ EOF
   write_manifest
   if WSJTX_CI_IMAGE_PROFILE=normal-jammy run_verify >/dev/null 2>&1; then
     echo "Expected the Jammy profile to reject an image without Jammy provenance" >&2
+    exit 1
+  fi
+
+  write_jammy_manifest
+  sed '$d' "$manifest" > "$manifest.old"
+  mv "$manifest.old" "$manifest"
+  printf 'recipe_sha256=%064d\n' 0 >> "$manifest"
+  output="$fixture/jammy-stale-output"
+  GITHUB_OUTPUT="$output" WSJTX_CI_IMAGE_PROFILE=normal-jammy run_verify true >/dev/null 2>&1
+  if grep -q '^hamlib_stream_prefix=' "$output"; then
+    echo "Expected a pre-streaming fallback image to omit the prepared prefix" >&2
     exit 1
   fi
 )

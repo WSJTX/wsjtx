@@ -142,6 +142,11 @@ QString HamlibStreamSession::closeAudioTx (quint64)
   return {};
 }
 
+bool HamlibStreamSession::audioTxCloseFailed (quint64) const
+{
+  return false;
+}
+
 void HamlibStreamSession::requestAudioTxClose (quint64)
 {
 }

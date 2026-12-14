@@ -9,6 +9,7 @@
 #include "widgets/AlertSound.hpp"
 #include <QCoreApplication>
 #include <cstring>
+#include <cstdlib>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -332,6 +333,7 @@ extern "C" {
 
   bool stdmsg_(char const * msg, fortran_charlen_t);
 
+  void symspec_silence_(struct dec_data *, int *, int *, int *);
   void symspec_(struct dec_data *, int* k, int* nsps, int* ingain,
                 bool* bLowSidelobes, int* minw, float* px, float s[], float* df3,
                 int* nhsym, int* npts8, float *m_pxmax, int* npct);
@@ -391,6 +393,7 @@ extern "C" {
   void morse_(char* msg, int* icw, int* ncw, fortran_charlen_t);
 
   void wspr_downsample_(short int d2[], int* k);
+  void wspr_downsample_silence_(int* k);
 
   int savec2_(char const * fname, int* TR_seconds, double* dial_freq, fortran_charlen_t);
 
@@ -429,7 +432,6 @@ extern "C" {
 
   void jpl_setup_(char* fname, FCL len);
 }
-QList<FoxVerifier *> m_verifications;
 int volatile itone[MAX_NUM_SYMBOLS];   //Audio tones for all Tx symbols
 int volatile itone0[MAX_NUM_SYMBOLS];  //Dummy array, data not actually used
 int volatile icw[NUM_CW_SYMBOLS];      //Dits for CW ID
@@ -977,64 +979,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
 
   // hook up the detector signals, slots and disposal
   connect (this, &MainWindow::FFTSize, m_detector, &Detector::setBlockSize);
-  auto const live_data_sink = [this] (ReceiveAudio audio) {
-    m_receiveQueue.enqueue (std::move (audio));
-    // decode() may dispatch GUI events. Queue nested deliveries until the
-    // current DSP invocation has finished using its consumer-owned samples.
-    if (m_receivingAudio) return;
-    m_receivingAudio = true;
-    while (!m_receiveQueue.isEmpty ())
-      {
-        auto const block = m_receiveQueue.dequeue ();
-#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
-        if (m_automated_test) Q_EMIT liveAudioTestReceiveBlock (block);
-#endif
-        if (m_wav_load_coordinator.isLoading () || m_diskData)
-          {
-            m_receiveConsumer.invalidate ();
-            continue;
-          }
-        auto const previousEpoch = m_receiveConsumer.epoch ();
-        if (!m_receiveConsumer.accept (block, dec_data))
-          {
-#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
-            if (m_automated_test)
-              {
-                Q_EMIT liveAudioTestReceiveRejected (block->end ());
-                Q_EMIT liveAudioTestReceiveRange (block->epoch, block->start, block->end (), false);
-              }
-#endif
-            continue;
-          }
-        if (previousEpoch != m_receiveConsumer.epoch ())
-          {
-            m_referenceInput.reset ();
-            beginDecoderInput ();
-          }
-        auto const frames = block->end ();
-#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
-        if (m_automated_test)
-          Q_EMIT liveAudioTestReceiveRange (block->epoch, block->start, frames, true);
-        if (m_automated_test && frames > 0
-            && isSignalConnected (QMetaMethod::fromSignal (
-                 &MainWindow::liveAudioTestReceiveCallback)))
-          {
-            QMutexLocker lock {&dec_data_mutex ()};
-            auto const currentFrames = qint64 {block->sourceFrames ()};
-            auto const sample = frames <= currentFrames
-              ? dec_data.d2[frames - 1] : qint16 {0};
-            Q_EMIT liveAudioTestReceiveCallback (frames, currentFrames, sample);
-          }
-#endif
-        m_activeReceiveAudio = block;
-        dataSink (frames);
-        m_activeReceiveAudio.reset ();
-      }
-    m_receivingAudio = false;
-  };
   connect (m_detector, &Detector::audioBlock, this,
-           [this, live_data_sink] (ReceiveAudio audio) {
-             if (!m_tci_audio) live_data_sink (std::move (audio));
+           [this] (ReceiveAudio audio) {
+             if (!m_tci_audio) handleReceiveAudio (std::move (audio));
            });
   connect (&m_audioThread, &QThread::finished, m_detector, &QObject::deleteLater);
   connect(m_detector, &Detector::continuousAudioAvailable, this,
@@ -1467,7 +1414,21 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (&m_config, &Configuration::frequency_result, this,
            [this] (RigFrequency::Result const& result) {
              m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation ());
-             m_operatingFrequency.handleResult (result);
+             auto const rx = m_operatingFrequency.outstandingRxRequest ();
+             auto const change = m_operatingFrequency.handleResult (result);
+             // An RX request retained for retry still owns its queued step.
+             if (m_queuedDialStep && !RigFrequency::same_operation (
+                   m_operatingFrequency.outstandingRxRequest (), m_queuedDialStep->pending))
+               {
+                 auto const step = *m_queuedDialStep;
+                 m_queuedDialStep.reset ();
+                 if (result.outcome == RigFrequency::Outcome::Established
+                     && RigFrequency::same_operation (rx, step.pending)
+                     && RigFrequency::same_operation (result.request, step.pending)
+                     && !change.after.recoveryRequired && step.target != change.after.rx
+                     && nominalFrequencyChangeAllowed (FrequencyRequestOrigin::Automatic))
+                   applyDialStep (step.target, step.intent);
+               }
              synchronizeOperatingBandState ();
              if (result.outcome == RigFrequency::Outcome::Established)
                {
@@ -1497,8 +1458,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
              handle_transceiver_failure (reason);
            });
   connect (&m_config, &Configuration::transceiverReceiveAudio, this,
-           [this, live_data_sink] (ReceiveAudio audio) {
-             if (m_tci_audio) live_data_sink (std::move (audio));
+           [this] (ReceiveAudio audio) {
+             if (m_tci_audio) handleReceiveAudio (std::move (audio));
            });
   connect (&m_config, &Configuration::transceiver_TCImodActive, this, &MainWindow::tci_mod_active);
   connect(&m_config, &Configuration::continuousAudioAvailable, this,
@@ -2763,6 +2724,78 @@ void MainWindow::fixStop()
   }
 }
 
+void MainWindow::handleReceiveAudio (ReceiveAudio audio)
+{
+  m_receiveQueue.enqueue (std::move (audio));
+  // decode() may dispatch GUI events. Queue nested deliveries until the
+  // current DSP invocation has finished using its consumer-owned samples.
+  if (m_receivingAudio) return;
+  m_receivingAudio = true;
+  while (!m_receiveQueue.isEmpty ())
+    {
+      auto const block = m_receiveQueue.dequeue ();
+#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
+      if (m_automated_test) Q_EMIT liveAudioTestReceiveBlock (block);
+#endif
+      if (m_wav_load_coordinator.isLoading () || m_diskData)
+        {
+          m_receiveConsumer.invalidate ();
+          continue;
+        }
+      auto const previousEpoch = m_receiveConsumer.epoch ();
+      if (!m_receiveConsumer.accept (block, dec_data))
+        {
+#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
+          if (m_automated_test)
+            {
+              Q_EMIT liveAudioTestReceiveRejected (block->end ());
+              Q_EMIT liveAudioTestReceiveRange (block->epoch, block->start, block->end (), false);
+            }
+#endif
+          continue;
+        }
+      if (previousEpoch != m_receiveConsumer.epoch ())
+        {
+          m_referenceInput.reset ();
+          beginDecoderInput ();
+        }
+      auto const frames = block->end ();
+#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
+      if (m_automated_test)
+        Q_EMIT liveAudioTestReceiveRange (block->epoch, block->start, frames, true);
+      if (m_automated_test && frames > 0
+          && isSignalConnected (QMetaMethod::fromSignal (
+               &MainWindow::liveAudioTestReceiveCallback)))
+        {
+          QMutexLocker lock {&dec_data_mutex ()};
+          auto const currentFrames = qint64 {block->sourceFrames ()};
+          auto const sample = frames <= currentFrames
+            ? dec_data.d2[frames - 1] : qint16 {0};
+          Q_EMIT liveAudioTestReceiveCallback (frames, currentFrames, sample);
+        }
+#endif
+      if (block->silentPrefix)
+        {
+          if (m_mode == "JTTY") continue;
+          int end = block->end ();
+          m_referenceInput.reset (end);
+          int nsps = 2 * m_FFTSize;
+          symspec_silence_ (&dec_data, &end, &nsps, &m_ihsym);
+          if (m_mode == "WSPR" || m_mode == "FST4W")
+            {
+              fixStop ();
+              wspr_downsample_silence_ (&end);
+              if (m_ihsym >= 3 * m_hsymStop / 4) m_dialFreqRxWSPR = m_operatingFrequency.rx ();
+            }
+          continue;
+        }
+      m_activeReceiveAudio = block;
+      dataSink (frames);
+      m_activeReceiveAudio.reset ();
+    }
+  m_receivingAudio = false;
+}
+
 //-------------------------------------------------------------- dataSink()
 void MainWindow::dataSink(qint64 frames)
 {
@@ -3262,24 +3295,23 @@ void MainWindow::fastSink(qint64 frames)
 
     // hide or ignore callsigns for MSK144
     if (ui->actionHideIgnored->isChecked() or ui->actionHideToday->isChecked() or ui->actionIgnoreIgnored->isChecked() or ui->actionIgnoreToday->isChecked()) {
-        QString today = QDateTime::currentDateTimeUtc().toString ("yyyy-MM-dd");
-        QString yesterday = QDateTime::currentDateTimeUtc().addDays(-1).toString ("yyyy-MM-dd");
-        QString deCall;
-        QString deGrid;
-        deCall = decodedtext.fields().sender;
-        deGrid = decodedtext.fields().grid;
+        auto const nowUtc = QDateTime::currentDateTimeUtc();
+        QString const today = nowUtc.toString ("yyyy-MM-dd");
+        QString const yesterday = nowUtc.addDays(-1).toString ("yyyy-MM-dd");
+        QString const deCall = decodedtext.fields().sender;
         if (ui->actionHideIgnored->isChecked() && !ui->cbBypass->isChecked() && ignoreList.contains(deCall + ",")) filtered = true;
-        if (ui->actionHideToday->isChecked() && !ui->cbBypass->isChecked() && (
-              txLog.contains(QRegularExpression{today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})
-              or (m_config.twoDays() && txLog.contains(QRegularExpression{yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})))) {
+        bool const needWorkedToday = (ui->actionHideToday->isChecked() && !ui->cbBypass->isChecked())
+          || ui->actionIgnoreToday->isChecked();
+        bool const workedToday = needWorkedToday
+          && DecodeOutputPlan::workedRecentlyInTxLog(txLog, deCall, today, yesterday, m_config.twoDays());
+        if (ui->actionHideToday->isChecked() && !ui->cbBypass->isChecked() && workedToday) {
            filtered = true;
         }
         if (ui->actionIgnoreIgnored->isChecked() && ignoreList.contains(deCall + ",")) {
           ignored = true;
           m_muted = true;
         }
-        if (ui->actionIgnoreToday->isChecked() && (txLog.contains(QRegularExpression{today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})
-            or (m_config.twoDays() && txLog.contains(QRegularExpression{yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + (deCall + ",")})))) {
+        if (ui->actionIgnoreToday->isChecked() && workedToday) {
           ignored = true;
           m_muted = true;
         }
@@ -3717,6 +3749,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
 void MainWindow::monitor (bool state)
 {
   if (state && jttyDrainInProgress()) return;
+  if (!state) cancelDialSteps ();
   m_config.set_hamlib_receive_expected (state && m_config.hamlib_audio_rx () && !m_tci_audio);
   bool const leavingDiskData = state && m_diskData;
   if (state && !m_monitoring && m_mode == "JTTY") updateJttyReceiveContext();
@@ -3890,7 +3923,7 @@ void MainWindow::initializeUpdateChecker ()
   m_updatePollTimer.setInterval (UpdateChecker::poll_timer_interval_ms);
   connect (&m_updatePollTimer, &QTimer::timeout, this, &MainWindow::maybeRunScheduledUpdateCheck);
 
-  if (!m_automated_test)
+  if (!m_automated_test && !m_updateChecker->current_version ().is_devel ())
     {
       m_updatePollTimer.start ();
       QTimer::singleShot (5000, this, &MainWindow::maybeRunScheduledUpdateCheck);
@@ -3899,7 +3932,14 @@ void MainWindow::initializeUpdateChecker ()
 
 void MainWindow::maybeRunScheduledUpdateCheck ()
 {
-  if (!m_updateAutoCheckEnabled || !m_updatePollTimer.isActive () || m_updateChecker->is_checking ()) return;
+  if (!m_updateAutoCheckEnabled
+      || !m_updatePollTimer.isActive ()
+      || !m_updateChecker
+      || m_updateChecker->current_version ().is_devel ()
+      || m_updateChecker->is_checking ())
+    {
+      return;
+    }
   auto const now_utc = QDateTime::currentDateTimeUtc ();
   auto const key = lastUpdateCheckKey (m_updateChannel);
   auto const last_str = m_multi_settings->common_value (key).toString ();
@@ -3919,6 +3959,7 @@ void MainWindow::maybeRunScheduledUpdateCheck ()
 bool MainWindow::shouldNotifyBackgroundUpdate (UpdateChecker::ReleaseInfo const& release) const
 {
   if (!m_updateAutoCheckEnabled) return false;
+  if (m_updateChecker && m_updateChecker->current_version ().is_devel ()) return false;
   if (m_updateChannel == UpdateChecker::Channel::Stable && release.prerelease) return false;
   if (!m_sessionDismissedUpdateVersion.isEmpty ()
       && m_sessionDismissedUpdateVersion == release.version_string)
@@ -4164,7 +4205,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
       return;
     case Qt::Key_F11:
       if((e->modifiers() & Qt::ControlModifier) and (e->modifiers() & Qt::ShiftModifier)) {
-        requestBandChange (m_operatingFrequency.rx () - 1000, FrequencyRequestOrigin::User);
+        stepDial (-1000, FrequencyChangeIntent::BandSelection);
       } else {
         n=11;
         if(e->modifiers() & Qt::ControlModifier) n+=100;
@@ -4179,7 +4220,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
       return;
     case Qt::Key_F12:
       if((e->modifiers() & Qt::ControlModifier) and (e->modifiers() & Qt::ShiftModifier)) {
-        requestBandChange (m_operatingFrequency.rx () + 1000, FrequencyRequestOrigin::User);
+        stepDial (1000, FrequencyChangeIntent::BandSelection);
       } else {
         n=12;
         if(e->modifiers() & Qt::ControlModifier) n+=100;
@@ -4297,9 +4338,8 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
 void MainWindow::handleVerifyMsg(int status, QDateTime ts, QString callsign, QString code, unsigned int hz, QString const &response)
 {
   (void)status;
-  (void)code;
   if (response.length() > 0) {
-    QString msg = FoxVerifier::formatDecodeMessage(ts, callsign, hz, response);
+    QString msg = FoxVerifier::formatDecodeMessage(ts, callsign, hz, response, code);
       if (msg.length() > 0) {
         // Hound label
         if (isHoundOperation () && msg.contains(" verified")) {
@@ -4716,11 +4756,44 @@ bool MainWindow::eventFilter (QObject * object, QEvent * event)
         break;
       }
 
+    case QEvent::Leave:
+      if (object == ui->labDialFreq) m_dialWheelDelta = 0;
+      break;
+
+    case QEvent::Wheel:
+      if (object == ui->labDialFreq)
+        {
+          handleDialFreqWheelEvent (static_cast<QWheelEvent *> (event));
+          event->accept ();
+          return true;
+        }
+      break;
+
+    case QEvent::MouseButtonDblClick:
+      if (object == ui->labDialFreq)
+        {
+          m_keyboard_focus_active = false;
+          hideMainWindowFocusIndicators ();
+          tx_watchdog (false);
+          if (handleDialFreqMousePressEvent (static_cast<QMouseEvent *> (event)))
+            {
+              event->accept ();
+              return true;
+            }
+        }
+      break;
+
     case QEvent::MouseButtonPress:
       m_keyboard_focus_active = false;
       hideMainWindowFocusIndicators ();
       // reset the Tx watchdog
       tx_watchdog (false);
+      if (object == ui->labDialFreq
+          && handleDialFreqMousePressEvent (static_cast<QMouseEvent *> (event)))
+        {
+          event->accept ();
+          return true;
+        }
       if (object == ui->txFirstCheckBox
           && static_cast<QMouseEvent *> (event)->button () == Qt::RightButton)
         {
@@ -4809,8 +4882,8 @@ void MainWindow::createStatusBar()                           //createStatusBar
   last_tx_label.setAccessibleName (tr ("Last transmitted message"));
   band_hopping_label.setAccessibleName (tr ("WSPR band-hopping period"));
   swr_label.setAccessibleName (tr ("SWR status"));
-  progressBar.setAccessibleName (tr ("Decode progress"));
-  progressBar.setAccessibleDescription (tr ("Progress for the current decode operation."));
+  progressBar.setAccessibleName (tr ("T/R period progress"));
+  progressBar.setAccessibleDescription (tr ("Elapsed time in the current transmit or receive period."));
   watchdog_label.setAccessibleName (tr ("Transmit watchdog"));
 }
 
@@ -4898,6 +4971,7 @@ void MainWindow::startPendingRigTune ()
       return;
     }
   m_pendingRigTune = false;
+  cancelDialSteps ();
   m_config.transceiver_tune (false);
   QScopedValueRollback<bool> blockTuneSlot {blocked, true};
   m_config.transceiver_tune (true);
@@ -4908,18 +4982,31 @@ void MainWindow::startPendingRigTune ()
 
 void MainWindow::updateRadioModeStatus ()
 {
-  bool const blocked = m_config.radio_mode_yielded () || !m_config.radio_mode_ready ();
+  bool const unavailable = m_config.rig_unavailable ();
+  bool const blocked = unavailable || m_config.radio_mode_yielded () || !m_config.radio_mode_ready ();
   bool const visible = blocked && !m_transmitting && !m_tx_watchdog
     && !m_generated_message_error && !m_tx_inhibited && !m_diskData;
   if (visible)
     {
-      auto const details = m_config.radio_mode_yielded ()
-        ? tr ("The radio mode changed or could not be applied. Enable Tx or Tune to resume "
-              "digital operation at the current dial frequency.")
-        : tr ("Waiting for the radio to apply the configured digital mode.");
+      QString details;
       Theme::setState (&tx_status_label, State::Warning);
-      tx_status_label.setText (m_config.radio_mode_yielded ()
-        ? tr ("Radio mode not ready; Enable Tx is off") : tr ("Preparing radio mode"));
+      if (unavailable)
+        {
+          tx_status_label.setText (tr ("Rig unavailable"));
+          details = tr ("This version does not support %1. Select a rig in Settings | Radio to enable rig control.")
+            .arg (m_config.rig_name ());
+        }
+      else if (m_config.radio_mode_yielded ())
+        {
+          tx_status_label.setText (tr ("Radio mode not ready; Enable Tx is off"));
+          details = tr ("The radio mode changed or could not be applied. Enable Tx or Tune to resume "
+                        "digital operation at the current dial frequency.");
+        }
+      else
+        {
+          tx_status_label.setText (tr ("Preparing radio mode"));
+          details = tr ("Waiting for the radio to apply the configured digital mode.");
+        }
       tx_status_label.setToolTip (details);
       tx_status_label.setAccessibleDescription (details);
     }
@@ -5013,6 +5100,38 @@ void MainWindow::closeEvent(QCloseEvent * e)
   cancelPendingFt8Decode ("application closing");
   m_closing = true;
   m_valid = false;              // suppresses subprocess errors
+  ++m_networkTxDrainEpoch;
+  m_networkTxDrainPending = false;
+  m_tx_when_ready = false;
+  ptt1Timer.stop ();
+  ptt0Timer.stop ();
+  tuneButtonTimer.stop ();
+  bool const jttyActive = m_jttyTxLifecycle.active ();
+  if (jttyActive)
+    {
+      m_jttyTxWatchdog.stop ();
+      m_jttyEnqueueWatchdog.stop ();
+      m_jttyAutoAdvanceIdleTimer.stop ();
+      m_jttyTxLifecycle.reset ();
+      m_pendingJttyMessages.clear ();
+      if (!m_tci_audio) Q_EMIT endJttyStream ();
+    }
+  if (m_hamlibTxActive || m_transmitting || g_iptt == 1 || m_tune || jttyActive)
+    {
+      m_hamlibTxActive = false;
+      m_btxok = false;
+      m_transmitting = false;
+      g_iptt = 0;
+      m_tune = false;
+      stopTxEvidence (0);
+      if (m_tci_audio) Q_EMIT m_config.transceiver_modulator_stop ();
+      else Q_EMIT endTransmitMessage (true);
+      QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::reset, Qt::QueuedConnection);
+    }
+  else if (m_txEvidenceSession.isValid ())
+    {
+      stopTxEvidence (0);
+    }
   {
     PerformanceTrace::Phase rig_shutdown {"rig.shutdown_request"};
     m_config.transceiver_offline ();
@@ -5627,6 +5746,8 @@ void MainWindow::read_wav_file (QString const& fname)
   if (jttyDrainInProgress()) return;
   if (m_wav_load_coordinator.isLoading ()) return;
 
+  // A delayed band selection would resume live monitoring during file playback.
+  cancelDialSteps ();
   m_pendingModeRetune.cancel ();
 
   if (m_mode=="FT8" && (m_multithreadFT8 or m_operatingFrequency.rx ()>45000000)) {
@@ -6402,6 +6523,9 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
   connect (&scope, &QObject::destroyed, this, [this, guiTimerActive, savedBeacon] {
     m_beaconTxController = savedBeacon;
     m_tx_when_ready = false;
+    m_hamlibTxActive = false;
+    m_networkTxDrainPending = false;
+    ++m_networkTxDrainEpoch;
     m_transmitting = false;
     m_tune = false;
     m_auto = false;
@@ -6423,6 +6547,13 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
   connect (&ptt0Timer, &QTimer::timeout, &scope,
            [&pttReleaseCallbacks] {++pttReleaseCallbacks;});
 
+  auto waitForPttRelease = [this] {
+    if (!ptt0Timer.isActive ()) return;
+    QEventLoop wait;
+    connect (&ptt0Timer, &QTimer::timeout, &wait, &QEventLoop::quit);
+    QTimer::singleShot (2000, &wait, &QEventLoop::quit);
+    wait.exec ();
+  };
   auto deliver = [this] (TxEvidence::TxOutputError const& fault,
                          bool expectDialog, bool expectStopped) -> QString {
     QEventLoop loop;
@@ -6500,13 +6631,7 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
         return tr ("A terminal output fault did not request exactly one source stop.");
       error = deliver (fault, false, true);
       if (!error.isEmpty ()) return error;
-      if (ptt0Timer.isActive ())
-        {
-          QEventLoop wait;
-          connect (&ptt0Timer, &QTimer::timeout, &wait, &QEventLoop::quit);
-          QTimer::singleShot (2000, &wait, &QEventLoop::quit);
-          wait.exec ();
-        }
+      waitForPttRelease ();
       if (stopRequests != stopsBefore + 1 || pttReleaseCallbacks != releasesBefore + 1
           || ptt0Timer.isActive ())
         return tr ("A duplicate output fault repeated or prevented PTT release.");
@@ -6536,6 +6661,46 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
            QStringLiteral ("Synthetic startup output fault preflight")};
   error = deliver (fault, true, true);
   if (!error.isEmpty ()) return error;
+
+  // A normal network stop has ended modulation but still owns PTT until the sink drains.
+  waitForPttRelease ();
+  if (ptt0Timer.isActive ()) return tr ("Timed out releasing synthetic PTT.");
+  bool sawQuickStop = false;
+  auto quickStopConn = connect (this, &MainWindow::endTransmitMessage, &scope,
+                                [&sawQuickStop] (bool quick) { if (quick) sawQuickStop = true; });
+  beginTxEvidenceSession ();
+  beginTxEvidenceGeneration ();
+  monitor (false);
+  m_hamlibTxActive = true;
+  m_networkTxDrainPending = true;
+  auto const epoch = ++m_networkTxDrainEpoch;
+  ui->tuneButton->setChecked (true);
+  on_tuneButton_clicked (true);
+  if (m_tune || ui->tuneButton->isChecked () || m_monitoring)
+    return tr ("Tune interrupted a pending network audio drain.");
+  if (startTx2 ())
+    return tr ("startTx2 dispatched playback during a pending network audio drain.");
+  completeNetworkTxDrain (epoch - 1);
+  if (expireNetworkTxDrain (epoch - 1) || !m_networkTxDrainPending || m_monitoring)
+    return tr ("A stale completion ended the current network audio drain.");
+  // Shutdown must fence pending drain completions and expiry without resuming Monitor.
+  m_closing = true;
+  completeNetworkTxDrain (epoch);
+  auto const expiredWhileClosing = expireNetworkTxDrain (epoch);
+  m_closing = false;
+  if (expiredWhileClosing || !m_networkTxDrainPending || m_monitoring)
+    return tr ("Drain callbacks ran while the window was closing.");
+  // A direct stopTx must cancel any pending delayed start and use quick close on abnormal Hamlib stop.
+  m_tx_when_ready = true;
+  ptt1Timer.start (10000);
+  auto const releasesBefore = pttReleaseCallbacks;
+  if (!expireNetworkTxDrain (epoch) || !m_monitoring || m_networkTxDrainPending
+      || !ptt0Timer.isActive () || !networkTxStopping () || m_txEvidenceSession.isValid ()
+      || m_tx_when_ready || ptt1Timer.isActive () || !sawQuickStop)
+    return tr ("Network audio expiry did not cancel delayed start, quick-stop, restore RX and schedule PTT release.");
+  disconnect (quickStopConn);
+  completeNetworkTxDrain (epoch);
+  if (expireNetworkTxDrain (epoch)) return tr ("Network audio expiry ran twice.");
 
   // A delayed source commit may outlive its session while a beacon plan awaits
   // source acceptance; it must remain diagnostic evidence only.
@@ -6575,14 +6740,87 @@ QString MainWindow::checkLiveAudioTestOutputFaults ()
   deadline.start (2000);
   drained.exec ();
   if (!deadline.isActive ()) return tr ("Timed out draining synthetic output stop requests.");
-  if (ptt0Timer.isActive ())
-    {
-      QEventLoop wait;
-      connect (&ptt0Timer, &QTimer::timeout, &wait, &QEventLoop::quit);
-      QTimer::singleShot (2000, &wait, &QEventLoop::quit);
-      wait.exec ();
-      if (ptt0Timer.isActive ()) return tr ("Timed out releasing synthetic PTT.");
-    }
+  waitForPttRelease ();
+  if (pttReleaseCallbacks != releasesBefore + 1 || networkTxStopping () || m_hamlibTxActive)
+    return tr ("Network audio expiry did not finish PTT release exactly once.");
+
+  // Rapid Tune re-enable while Tune is still stopping must be rejected independently
+  // of networkTxStopping().
+  if (networkTxStopping () || m_tune || ptt0Timer.isActive ())
+    return tr ("Expected idle TX state before checking tuneButtonTimer guard.");
+  tuneButtonTimer.start (250);
+  ui->tuneButton->setChecked (true);
+  on_tuneButton_clicked (true);
+  auto const rejectedDuringTuneStop = !m_tune && !ui->tuneButton->isChecked ();
+  tuneButtonTimer.stop ();
+  if (!rejectedDuringTuneStop)
+    return tr ("Tune re-enabled while tuneButtonTimer was still active.");
+
+  // Late FST4W-120 silentPrefix after FST4-1800 must refresh m_hsymStop, dial frequency,
+  // and m_referenceInput; stale queued silentPrefix blocks must be ignored in JTTY mode.
+  {
+    auto const savedMode = m_mode;
+    auto const savedPeriod = m_TRperiod;
+    auto const savedStop = m_hsymStop;
+    auto const savedDial = m_dialFreqRxWSPR;
+    auto const savedIhsym = m_ihsym;
+    auto const savedFft = m_FFTSize;
+    auto const savedDisk = m_diskData;
+    auto const savedTci = m_tci_audio;
+    m_FFTSize = 3456;
+    m_diskData = false;
+    m_tci_audio = false;
+    auto makePrefix = [] (int prefixSamples, int periodFrames) {
+      auto const ep = receiveAudioEpochCounter ().fetch_add (1, std::memory_order_relaxed) + 1;
+      auto source = std::make_shared<ReceiveAudioSourceState> ();
+      source->epoch = ep;
+      source->frames = prefixSamples;
+      auto block = std::make_shared<ReceiveAudioBlock> ();
+      block->epoch = ep;
+      block->start = 0;
+      block->periodFrames = periodFrames;
+      block->periodStartUtcMs = 1800000;
+      block->silentPrefix = prefixSamples;
+      block->source = source;
+      return ReceiveAudio {std::move (block)};
+    };
+    m_mode = QStringLiteral ("FST4W");
+    m_TRperiod = 120;
+    m_hsymStop = 6232; // stale FST4-1800 stop
+    m_dialFreqRxWSPR = m_operatingFrequency.rx () + 1000;
+    m_ihsym = 0;
+    handleReceiveAudio (makePrefix (347 * 3456, 120 * RX_SAMPLE_RATE));
+    int const expectedFst4wStop = m_config.decode_at_52s () ? 396 : 387;
+    bool const fst4wOk = (m_hsymStop == expectedFst4wStop && m_ihsym == 347
+                          && m_dialFreqRxWSPR == m_operatingFrequency.rx ());
+    QVector<QPair<int, int>> refCalls;
+    m_referenceInput.consume (dec_data.d2, 348 * 3456, 2, [&] (short * ptr, int count) {
+      refCalls.append ({int (ptr - dec_data.d2), count});
+    });
+    bool const refPrefixSkipped = (refCalls.size () == 2
+                                   && refCalls[0] == qMakePair (0, 0)
+                                   && refCalls[1] == qMakePair (347 * 3456, 3456));
+    m_mode = QStringLiteral ("JTTY");
+    m_ihsym = 12;
+    handleReceiveAudio (makePrefix (200 * 3456, 120 * RX_SAMPLE_RATE));
+    bool const jttyIgnored = (m_ihsym == 12);
+    m_receiveConsumer.invalidate ();
+    m_referenceInput.reset ();
+    m_mode = savedMode;
+    m_TRperiod = savedPeriod;
+    m_hsymStop = savedStop;
+    m_dialFreqRxWSPR = savedDial;
+    m_ihsym = savedIhsym;
+    m_FFTSize = savedFft;
+    m_diskData = savedDisk;
+    m_tci_audio = savedTci;
+    if (!fst4wOk)
+      return tr ("FST4W-120 silentPrefix did not refresh stale m_hsymStop or dial frequency.");
+    if (!refPrefixSkipped)
+      return tr ("MainWindow silentPrefix did not advance m_referenceInput past skipped silence.");
+    if (!jttyIgnored)
+      return tr ("JTTY mode did not ignore a queued silentPrefix block.");
+  }
   return {};
 }
 
@@ -8025,15 +8263,6 @@ void MainWindow::readFromStdout()                             //readFromStdout
           }
         } else {
 
-#ifdef FOX_OTP
-          // remove verifications that are done
-          QMutableListIterator < FoxVerifier * > it(m_verifications);
-          while (it.hasNext()) {
-            if (it.next()->finished()) {
-              it.remove();
-            }
-          }
-#endif
           DecodedText decodedtext1=decodedtext0;
           if (updateArrlActivity) {
             ARRL_Digi_Update(decodedtext1);
@@ -8519,12 +8748,14 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     if(should_stop_for_missing_tx_payload (m_mode, msgLength, m_tune)) on_stopTxButton_clicked();
 
     bool const startWindowOpen = !scheduledNetworkTx || networkStart.preparation_window_open;
-    bool const startTransmit = g_iptt == 0 && m_config.radio_mode_ready () && startWindowOpen
+    bool const startTransmit = g_iptt == 0 && !networkTxStopping ()
+      && m_config.radio_mode_ready () && startWindowOpen
       && can_start_transmit (m_mode, m_bTxTime, scheduledNetworkTx ? 0. : fTR, msgLength, m_tune);
     if (startTransmit && m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall
         && m_waitCallTransmissionsRemaining == 0) {
       stopWCTimeout ();
     } else if (startTransmit) {
+      cancelDialSteps ();
       m_networkTxAudioStartMs = scheduledNetworkTx ? networkStart.audio_start_ms : -1;
       m_networkTxLatestStartMs = scheduledNetworkTx ? networkStart.latest_start_ms : -1;
       if (scheduledNetworkTx)
@@ -9162,12 +9393,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     }
 
     progressBar.setVisible(!liveEntryMode ());
-    auto progressState = State::Normal;
-#ifdef Q_OS_MACOS
-    progressState = State::ReceiveProgress;
-#endif
-    if (m_config.progressBar_red () && m_transmitting) progressState = State::TransmitProgress;
-    Theme::setState (&progressBar, progressState);
+    progressBar.setTransmitProgress (m_config.progressBar_red () && m_transmitting);
     progressBar.setFormat ("%v/%m");
     if(m_mode=="Echo") {
       progressBar.setMaximum(3);
@@ -9327,6 +9553,7 @@ void MainWindow::useNextCall()
 
 bool MainWindow::startTx2()
 {
+  if (m_closing || networkTxStopping ()) return false;
   if (!m_config.radio_mode_ready ()) return false;
   if (jttyDrainInProgress()) return false;
   bool const jtty = m_jttyTxLifecycle.active () && !m_tune;
@@ -9386,7 +9613,12 @@ bool MainWindow::startTx2()
     {
       processBeaconActions (m_beaconTxController.txStartResult (
         m_beaconTxController.txPlanId (), false));
+      noteTxStopReason (TxEvidence::TxStopReason::Error);
       if (m_transmitting) stopTx ();
+    }
+  else if (g_iptt == 1 || m_transmitting || m_tune)
+    {
+      requestTxStop (TxEvidence::TxStopReason::Error);
     }
   return false;
 }
@@ -9565,6 +9797,8 @@ void MainWindow::captureJttyTxEvidenceTotals (qint64 servedSamples,
 
 void MainWindow::stopTx()
 {
+  m_tx_when_ready = false;
+  ptt1Timer.stop ();
   m_networkTxAudioStartMs = -1;
   m_networkTxLatestStartMs = -1;
   bool const networkNormalEnd = m_hamlibTxActive
@@ -9590,10 +9824,10 @@ void MainWindow::stopTx()
     }
     m_jttyQueueNotice = tr ("JTTY transmission cancelled; some text may already have transmitted.");
     updateJttySendButton ();
-    if (!m_transmitting && g_iptt != 1) return;
+    if (!m_transmitting && g_iptt != 1 && !m_networkTxDrainPending) return;
   }
   if (tciAudio) Q_EMIT m_config.transceiver_modulator_stop();
-  else Q_EMIT endTransmitMessage ();
+  else Q_EMIT endTransmitMessage (m_hamlibTxActive && !networkNormalEnd);
   m_networkTxDrainPending = networkNormalEnd;
   auto const networkDrainEpoch = ++m_networkTxDrainEpoch;
   if (m_hamlibTxActive && !networkNormalEnd)
@@ -9641,16 +9875,8 @@ void MainWindow::stopTx()
         }
     }, Qt::QueuedConnection);
     QTimer::singleShot (3000, this, [this, networkDrainEpoch] {
-      if (m_networkTxDrainPending && networkDrainEpoch == m_networkTxDrainEpoch)
-        {
-          m_networkTxDrainPending = false;
-          updateModeControlLock ();
-          QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::reset, Qt::QueuedConnection);
-          requestTxStop (TxEvidence::TxStopReason::Error);
-          stopTx2 ();
-          stopTxEvidence (0);
-          showSoundOutMessage (tr ("Hamlib network audio did not finish its transmit tail."));
-        }
+      if (expireNetworkTxDrain (networkDrainEpoch))
+        showSoundOutMessage (tr ("Hamlib network audio did not finish its transmit tail."));
     });
   } else if (tciAudio) {
     ptt0Timer.start(stopTxDelayMs);
@@ -9667,9 +9893,22 @@ void MainWindow::stopTx()
 #endif
 }
 
+bool MainWindow::networkTxStopping () const
+{
+  return m_networkTxDrainPending || (m_hamlibTxActive && ptt0Timer.isActive ());
+}
+
+bool MainWindow::expireNetworkTxDrain (quint64 epoch)
+{
+  if (m_closing || !m_networkTxDrainPending || epoch != m_networkTxDrainEpoch) return false;
+  // Keep the drain pending until stopTx resets the sink, restores RX and schedules PTT release.
+  requestTxStop (TxEvidence::TxStopReason::Error);
+  return true;
+}
+
 void MainWindow::completeNetworkTxDrain (quint64 epoch)
 {
-  if (!m_networkTxDrainPending || epoch != m_networkTxDrainEpoch) return;
+  if (m_closing || !m_networkTxDrainPending || epoch != m_networkTxDrainEpoch) return;
   m_networkTxDrainPending = false;
   updateModeControlLock ();
   stopTxEvidence (0);
@@ -9680,6 +9919,7 @@ void MainWindow::completeNetworkTxDrain (quint64 epoch)
 
 void MainWindow::stopTx2()
 {
+  if (m_closing) return;
   m_hamlibTxActive = false;
   // Preserve the originating plan IDs for delayed PTT-off completion; the live
   // mode may no longer be the mode that started Tx or Tune.
@@ -10075,15 +10315,15 @@ void MainWindow::handleDecodeSelection(
     // MSK144 QSY: set RF freq so next received MSK144 signal is at 1500 Hz
     if(m_mode=="MSK144" && hasMsk144BaseFrequency () && message.frequencyOffset() > 0
        && (modifiers==Qt::ControlModifier or modifiers==(Qt::ControlModifier | Qt::AltModifier))) {
-      Frequency dial_frequency = m_msk144basefreq + (message.frequencyOffset() - 1500);
-      if (nominalFrequencyChangeAllowed (FrequencyRequestOrigin::User))
+      auto const dial = OperatingFrequency::shiftedDial (m_msk144basefreq, message.frequencyOffset () - 1500);
+      if (dial && nominalFrequencyChangeAllowed (FrequencyRequestOrigin::User))
         {
           keep_msk144_frequency = true;
           monitor (true);
           QScopedValueRollback<bool> qsy {msk144qsy, true};
-          if (requestNominalFrequencyChange (dial_frequency, FrequencyRequestOrigin::User))
+          if (requestNominalFrequencyChange (*dial, FrequencyRequestOrigin::User))
             {
-              ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (dial_frequency));
+              ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (*dial));
               qsy.commit ();
             }
           keep_msk144_frequency = false;
@@ -11058,38 +11298,80 @@ void MainWindow::on_RoundRobin_currentTextChanged(QString)
 }
 
 
-void MainWindow::wheelEvent(QWheelEvent *event)         // mouse wheel events
+void MainWindow::cancelDialSteps ()
 {
-  if(ui->labDialFreq->hasFocus()) {                         // kHz + or -
-    Frequency dial_frequency {m_rigState.ptt () ?
-        (m_rigState.split () ? m_operatingFrequency.correctedTx ()
-                            : m_operatingFrequency.tx ()) :
-        m_operatingFrequency.correctedRx ()};
-    if (event->angleDelta().x() > 2 or event->angleDelta().y() > 2) {
-      dial_frequency = dial_frequency + 1000;
-    } else if (event->angleDelta().x() < -2 or event->angleDelta().y() < -2) {
-      dial_frequency = dial_frequency - 1000;
+  m_queuedDialStep.reset ();
+  m_dialWheelDelta = 0;
+}
+
+void MainWindow::handleDialFreqWheelEvent (QWheelEvent const * event)
+{
+  auto const phase = event->phase ();
+  if (phase == Qt::ScrollBegin || phase == Qt::ScrollEnd || phase == Qt::ScrollMomentum)
+    m_dialWheelDelta = 0;
+  if (phase == Qt::ScrollEnd || phase == Qt::ScrollMomentum) return;
+
+  auto const delta = event->angleDelta ();
+  qint64 const x = delta.x (), y = delta.y ();
+  auto const primary = std::abs (y) >= std::abs (x) ? y : x;
+  if (!primary) return;
+  if ((primary < 0) != (m_dialWheelDelta < 0)) m_dialWheelDelta = 0;
+  m_dialWheelDelta += primary;
+  constexpr int unitsPerDetent = 120;
+  auto const steps = m_dialWheelDelta / unitsPerDetent;
+  m_dialWheelDelta %= unitsPerDetent;
+  if (!steps) return;
+
+  tx_watchdog (false);
+  stepDial (steps * 1000, FrequencyChangeIntent::NominalRequest);
+}
+
+void MainWindow::stepDial (FrequencyDelta delta, FrequencyChangeIntent intent)
+{
+  if (intent == FrequencyChangeIntent::BandSelection) m_dialWheelDelta = 0;
+  if (!nominalFrequencyChangeAllowed (FrequencyRequestOrigin::User)) return;
+  auto const pending = m_operatingFrequency.outstandingRxRequest ();
+  auto const base = m_queuedDialStep && RigFrequency::same_operation (pending, m_queuedDialStep->pending)
+    ? m_queuedDialStep->target : m_operatingFrequency.rx ();
+  auto const target = OperatingFrequency::shiftedDial (base, delta);
+  if (!target) return;
+  if (pending)
+    {
+      // CAT accepts one RX request at a time. Fold further steps into its successor.
+      m_queuedDialStep = DialStep {pending, *target, intent};
+      return;
     }
-    Frequency requested_frequency = dial_frequency;
-    requested_frequency -= m_operatingFrequency.correctedRx () - m_operatingFrequency.rx ();
-    if (requestNominalFrequencyChange (requested_frequency, FrequencyRequestOrigin::User)) {
-      ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (dial_frequency));
+  applyDialStep (*target, intent);
+}
+
+void MainWindow::applyDialStep (Frequency target, FrequencyChangeIntent intent)
+{
+  if (intent == FrequencyChangeIntent::BandSelection)
+    requestBandChange (target, FrequencyRequestOrigin::User);
+  else if (requestNominalFrequencyChange (target, FrequencyRequestOrigin::User))
+    {
+      ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (m_operatingFrequency.correctedRx ()));
       setXIT (ui->TxFreqSpinBox->value ());
     }
-    ui->labDialFreq->clearFocus();
-  }
+}
+
+bool MainWindow::handleDialFreqMousePressEvent (QMouseEvent const * event)
+{
+  if (event->button () == Qt::RightButton)
+    {
+      stepDial (1000, FrequencyChangeIntent::BandSelection);
+      return true;
+    }
+  if (event->button () == Qt::LeftButton)
+    {
+      stepDial (-1000, FrequencyChangeIntent::BandSelection);
+      return true;
+    }
+  return false;
 }
 
 void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
 {
-  if(ui->labDialFreq->hasFocus()) {                         // kHz + or -
-    if (event->button() & Qt::RightButton) {
-      requestBandChange (m_operatingFrequency.rx () + 1000, FrequencyRequestOrigin::User);
-    } else if (event->button() & Qt::LeftButton) {
-      requestBandChange (m_operatingFrequency.rx () - 1000, FrequencyRequestOrigin::User);
-    }
-    ui->labDialFreq->clearFocus();
-  }
   if(ui->tuneButton->hasFocus() && (event->button() & Qt::RightButton)) {      // Tune button
     if (rigTuneTimer.isActive () || m_pendingRigTune) cancelRigTune ();
     else if (!m_closing && !blocked && !m_tx_inhibited
@@ -11836,7 +12118,10 @@ void MainWindow::registerMainWindowFocusControls()
   for (auto *widget : tab_controls)
     {
       if (!widget) continue;
-      widget->setFocusPolicy (Qt::StrongFocus);
+      if (widget->focusPolicy () != Qt::WheelFocus)
+        {
+          widget->setFocusPolicy (Qt::StrongFocus);
+        }
     }
 
   for (auto *widget : focusIndicatorWidgets ())
@@ -12520,8 +12805,11 @@ void MainWindow::on_actionSettings_backup_triggered ()
   // bring the file up to date with what the program holds
   SettingsBackupDialog dialog {m_settings, [this] {
                                   writeSettings ();
-                                  // the Wide Graph saves its own settings (gain...) only when it closes
+                                  // These windows normally save their settings when closed.
                                   if (m_wideGraph) m_wideGraph->saveSettings ();
+                                  if (m_fastGraph) m_fastGraph->saveSettings ();
+                                  if (m_echoGraph) m_echoGraph->saveSettings ();
+                                  if (m_astroWidget && m_astroWidget->isVisible ()) m_astroWidget->write_settings ();
                                   // QSettings::status () keeps an earlier error even after
                                   // a later sync () succeeds, so prove this write instead:
                                   // store a stamp, sync, and look for it in the file
@@ -12766,7 +13054,7 @@ void MainWindow::footswitchPressed ()
   if (!m_footswitch.isPressed ()) return; // released before a retry fired
   // A previous Tune may still be ending (Tune-off delay, PTT release
   // delay); wait for it to finish so quick re-presses between overs work.
-  bool const ending = tuneButtonTimer.isActive () || ptt0Timer.isActive ();
+  bool const ending = tuneButtonTimer.isActive () || ptt0Timer.isActive () || networkTxStopping ();
   if (ending && !m_auto && m_footswitchRetries < 40)
     {
       ++m_footswitchRetries;
@@ -12776,7 +13064,8 @@ void MainWindow::footswitchPressed ()
   m_footswitchRetries = 0;
   // Act only when idle; never interrupt a digital transmission or a
   // Tune started from the button.
-  if (m_tune || m_auto || m_transmitting || m_tx_when_ready || g_iptt == 1)
+  if (m_tune || m_auto || m_transmitting || m_tx_when_ready || g_iptt == 1
+      || ending || ptt1Timer.isActive ())
     {
       if (!m_tune) showStatusMessage (tr ("Footswitch ignored while WSJT-X is transmitting"));
       return;
@@ -12876,7 +13165,11 @@ void MainWindow::setXIT(int n, Frequency base)
       if (6 == m_ntx || (7 == m_ntx && m_gen_message_is_cq))
         {
           // All conditions are met, use calling frequency
-          base = m_operatingFrequency.rx () / 1000000 * 1000000 + 1000 * ui->sbCQTxFreq->value () + m_operatingFrequency.audioOffset ();
+          auto const calling = OperatingFrequency::shiftedDial (
+            m_operatingFrequency.rx () / 1000000 * 1000000,
+            1000 * ui->sbCQTxFreq->value () + m_operatingFrequency.audioOffset ());
+          if (!calling) return;
+          base = *calling;
         }
   }
   if (!base) base = m_operatingFrequency.rx ();
@@ -12900,7 +13193,9 @@ void MainWindow::setXIT(int n, Frequency base)
       {
         // All conditions are met, reset the transceiver Tx dial
         // frequency
-        requested_tx_nominal = base + requested_xit;
+        auto const dial = OperatingFrequency::shiftedDial (base, requested_xit);
+        if (!dial) return;
+        requested_tx_nominal = *dial;
         // The Rx VFO's CW dial reads the carrier, with no audio offset built
         // in, so the Tx dial must sit a whole tone below it. Not an xit: that
         // becomes audioOffset, which the tone generator subtracts.
@@ -12967,8 +13262,8 @@ void MainWindow::setFreq4(int rxFreq, int txFreq)
       // for VHF & up we adjust Tx dial frequency to equalize Tx to Rx
       // when user CTRL+clicks on waterfall
       auto temp = ui->TxFreqSpinBox->value ();
-      if (requestNominalFrequencyChange (
-            m_operatingFrequency.rx () + txFreq - temp, FrequencyRequestOrigin::User))
+      auto const dial = OperatingFrequency::shiftedDial (m_operatingFrequency.rx (), FrequencyDelta {txFreq} - temp);
+      if (dial && requestNominalFrequencyChange (*dial, FrequencyRequestOrigin::User))
         {
           ui->RxFreqSpinBox->setValue (temp);
           setXIT (ui->TxFreqSpinBox->value ());
@@ -13104,7 +13399,7 @@ void MainWindow::handle_transceiver_closing (bool failed)
       m_receiveConsumer.invalidate ();
       m_receiveQueue.clear ();
     }
-  if (!m_jttyTxLifecycle.active ()
+  if (m_closing || !m_jttyTxLifecycle.active ()
       || m_jttyTxLifecycle.backend () != JttyTxLifecycle::Backend::Tci)
     {
       return;
@@ -13743,6 +14038,8 @@ void MainWindow::on_sbTR_valueChanged(int value)
     }
     m_wideGraph->setPeriod (value, m_nsps);
     progressBar.setMaximum (value);
+    if (m_mode == "FST4" || m_mode == "FST4W" || m_mode == "Q65" || m_mode == "FreqCal")
+      fixStop ();
   }
   //  if(m_transmitting) on_stopTxButton_clicked();      //### Is this needed or desirable? ###
   if (m_mode=="FST4") chk_FST4_freq_range();
@@ -17237,15 +17534,24 @@ void MainWindow::processSFoxVerification(const DecodedText& decodedtext0, bool& 
                                            QTime::fromString(decodedtext0.left(6), "hhmmss"));
               }
               if (otp != QLatin1String("000000")) {
+                // Automatic checks must never open the interactive certificate prompt.
+                if (!m_foxNetwork) m_foxNetwork = new QNetworkAccessManager {this};
                 FoxVerifier *fv = new FoxVerifier(http_user_agent (),
-                                                  &m_network_manager,
+                                                  m_foxNetwork,
                                                   m_config.OTPUrl(),
                                                   callsign,
                                                   verifyDateTime,
                                                   otp,
                                                   hz);
+                fv->setParent(m_foxNetwork);
                 connect(fv, &FoxVerifier::verifyComplete, this, &MainWindow::handleVerifyMsg);
-                m_verifications << fv;
+                connect(fv, &FoxVerifier::verifyError, this,
+                        [this] (int, QDateTime, QString const& call, QString const&, unsigned, QString const& reason) {
+                  if (isHoundOperation ())
+                    showStatusMessage (tr ("Could not verify %1: %2").arg (call, reason));
+                });
+                connect(fv, &FoxVerifier::verifyComplete, fv, &QObject::deleteLater);
+                connect(fv, &FoxVerifier::verifyError, fv, &QObject::deleteLater);
               }
             }
           }
@@ -17413,9 +17719,13 @@ void MainWindow::completeBestSP (quint64 backendRequest)
     }
   auto const& context = m_activeJt9Decode.context;
   BestSPController::Policy const policy {m_config.best_sp_new_dxcc (), m_config.best_sp_new_call_on_band ()};
+  bool const ignoreToday = m_bestSP.armed () && ui->actionIgnoreToday->isChecked ();
+  bool const includeYesterday = ignoreToday && m_config.twoDays ();
+  auto const today = ignoreToday ? now.date ().toString ("yyyy-MM-dd") : QString {};
+  auto const yesterday = includeYesterday ? now.date ().addDays (-1).toString ("yyyy-MM-dd") : QString {};
   auto const selected = m_bestSP.complete (
     {m_decodeCycleGeneration, backendRequest, context}, now, policy,
-    [this, &context, &now] (DecodedText const& message, BestSPController::Policy const& currentPolicy)
+    [this, &context, ignoreToday, includeYesterday, today, yesterday] (DecodedText const& message, BestSPController::Policy const& currentPolicy)
       -> std::optional<BestSPController::Reason> {
       auto const facts = classifyDecode (message, context.mode, context.band, m_logBook);
       if (!facts.worked || facts.sender == m_config.my_callsign ()) return {};
@@ -17424,14 +17734,8 @@ void MainWindow::completeBestSP (quint64 backendRequest)
       if (ui->actionIgnoreIgnored->isChecked () && ignoreList.contains (facts.sender + ',')) return {};
       if (ui->actionIgnoreB4->isChecked () && !ui->cbBypass->isChecked ()
           && facts.workedOnBand && facts.workedOnBand->call) return {};
-      if (ui->actionIgnoreToday->isChecked ())
-        {
-          auto workedOnDate = [&] (QDate const& date) {
-            return txLog.contains (QRegularExpression {date.toString ("yyyy-MM-dd")
-              + ",[0-9]{2}:[0-9]{2}:[0-9]{2}," + QRegularExpression::escape (facts.sender) + ','});
-          };
-          if (workedOnDate (now.date ()) || (m_config.twoDays () && workedOnDate (now.date ().addDays (-1)))) return {};
-        }
+      if (ignoreToday && DecodeOutputPlan::workedRecentlyInTxLog (txLog, facts.sender, today, yesterday, includeYesterday))
+        return {};
       if (currentPolicy.newDxcc && !facts.worked->entity) return BestSPController::Reason::NewDXCC;
       if (currentPolicy.newCallOnBand && facts.workedOnBand && !facts.workedOnBand->call)
         return BestSPController::Reason::CallBand;
@@ -17495,16 +17799,14 @@ DecodeRules::DecodeContext MainWindow::decodeRuleContext (DecodedText const& dec
       cache.insert (key, callB4onBand);
       return callB4onBand;
     };
-  auto const today = QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-dd");
-  auto const yesterday = QDateTime::currentDateTimeUtc ().addDays (-1).toString ("yyyy-MM-dd");
+  auto const now_utc = QDateTime::currentDateTimeUtc ();
+  auto const today = now_utc.toString ("yyyy-MM-dd");
+  auto const yesterday = now_utc.addDays (-1).toString ("yyyy-MM-dd");
   context.worked_today_ = [today, yesterday, two_days = m_config.twoDays (), cache = QMap<QString, bool> {}]
     (QString const& call) mutable {
       auto const cached = cache.constFind (call);
       if (cached != cache.cend ()) return cached.value ();
-      auto const escaped_call = QRegularExpression::escape (call);
-      QRegularExpression const today_re {today + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + escaped_call + ","};
-      QRegularExpression const yesterday_re {yesterday + ",[0-9][0-9]:[0-9][0-9]:[0-9][0-9]," + escaped_call + ","};
-      bool const worked = txLog.contains (today_re) || (two_days && txLog.contains (yesterday_re));
+      bool const worked = DecodeOutputPlan::workedRecentlyInTxLog (txLog, call, today, yesterday, two_days);
       cache.insert (call, worked);
       return worked;
     };

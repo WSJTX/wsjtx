@@ -146,6 +146,65 @@ private:
     QCOMPARE (observations.last ().path, Path::Rx);
   }
 
+  Q_SLOT void untaggedKeyDownRequiresDialEvidence_data ()
+  {
+    QTest::addColumn<quint64> ("target");
+    QTest::addColumn<quint64> ("observed");
+    QTest::addColumn<bool> ("setterEcho");
+    QTest::newRow ("rounded-rekey") << 14074500ULL << 14074500ULL << true;
+    QTest::newRow ("replacement") << 14075504ULL << 14075500ULL << false;
+  }
+
+  Q_SLOT void untaggedKeyDownRequiresDialEvidence ()
+  {
+    using namespace RigFrequency;
+    QFETCH (quint64, target);
+    QFETCH (quint64, observed);
+    QFETCH (bool, setterEcho);
+    auto * fake = new FakeTransceiver;
+    EmulateSplitTransceiver transceiver {nullptr, std::unique_ptr<Transceiver> {fake}};
+    QVector<Evidence> observations;
+    connect (&transceiver, &Transceiver::frequency_observation, this,
+             [&] (Evidence const& report) { observations.append (report); });
+    fake->send_resolution (-1);
+    Transceiver::TransceiverState state;
+    state.online (true);
+    state.frequency (14074000);
+    state.split (true);
+    Request const tx {1, 1, Path::Tx, 14074505};
+    state.tx_frequency (tx.target);
+    state.frequency_request (tx);
+    state.ptt (true);
+    transceiver.set (state, 1);
+    fake->send_result ({tx, Outcome::Established, Basis::Readback, 14074500});
+    fake->send_observation ({1, 1, Path::Rx, 14074500, Basis::Readback, {}});
+    QCOMPARE (observations.last ().path, Path::Tx);
+
+    state.frequency_request (Path::Tx, {});
+    state.tx_frequency_command (false);
+    state.ptt (false);
+    transceiver.set (state, 2);
+    fake->send_observation ({1, 2, Path::Rx, state.frequency (), Basis::Readback, {}});
+    QCOMPARE (observations.last ().path, Path::Rx);
+
+    state.tx_frequency_command (true);
+    state.tx_frequency (target);
+    state.ptt (true);
+    transceiver.set (state, 3);
+    QCOMPARE (fake->last_state.frequency (), target);
+    QVERIFY (!fake->last_state.frequency_request (Path::Rx));
+    fake->send_observation ({1, 3, Path::Rx, target, Basis::Retained, {}});
+    QCOMPARE (observations.last ().path, Path::Rx);
+    fake->send_observation ({1, 4, Path::Rx, state.frequency (), Basis::Readback, {}});
+    QCOMPARE (observations.last ().path, Path::Rx);
+    auto const basis = setterEcho ? Basis::BackendOperation : Basis::Readback;
+    fake->send_observation ({1, 5, Path::Rx, observed, basis, {}});
+    QCOMPARE (observations.size (), 5);
+    QCOMPARE (observations.last ().path, Path::Tx);
+    QCOMPARE (observations.last ().value, observed);
+    QVERIFY (!observations.last ().operation);
+  }
+
   Q_SLOT void manualQsyAcrossTransmitCycle_data ()
   {
     QTest::addColumn<bool> ("delayed");
@@ -481,6 +540,93 @@ private:
     QCOMPARE (observations.size (), 2);
     QCOMPARE (observations.last ().path, Path::Rx);
     QCOMPARE (observations.last ().value, Radio::Frequency {14074000});
+  }
+
+  Q_SLOT void unkeyedSettingsPreserveRxAcrossKeyCycle_data ()
+  {
+    QTest::addColumn<int> ("resolution");
+    QTest::addColumn<quint64> ("requested");
+    QTest::addColumn<quint64> ("observed");
+    QTest::newRow ("manual-qsy") << 0 << 14075000ULL << 14079000ULL;
+    QTest::newRow ("rounded-readback") << 1 << 14075003ULL << 14075000ULL;
+  }
+
+  Q_SLOT void unkeyedSettingsPreserveRxAcrossKeyCycle ()
+  {
+    using namespace RigFrequency;
+    QFETCH (int, resolution);
+    QFETCH (quint64, requested);
+    QFETCH (quint64, observed);
+    Transceiver::logger_type logger;
+    auto * rig = new ReadbackTransceiver {&logger};
+    rig->delayed = true;
+    rig->resolution = resolution;
+    EmulateSplitTransceiver transceiver {&logger, std::unique_ptr<Transceiver> {rig}};
+    QVector<Result> results;
+    connect (&transceiver, &Transceiver::frequency_result, this,
+             [&] (Result const& r) { results.append (r); });
+    transceiver.start (1);
+
+    // Issue a tagged RX QSY and leave its readback pending.
+    Transceiver::TransceiverState state;
+    state.online (true);
+    state.frequency (requested);
+    Request const rx {1, 1, Path::Rx, requested};
+    state.frequency_request (rx);
+    state.tx_frequency_command (false);
+    transceiver.set (state, 2);
+    QCOMPARE (rig->commands, 1);
+    QCOMPARE (rig->commanded, rx.target);
+
+    // Unkeyed volume and period updates without RX authority must neither write
+    // the physical dial nor overwrite Pending with Deferred.
+    Transceiver::TransceiverState settings;
+    settings.online (true);
+    settings.frequency (14074000); // stale pre-confirmation dial
+    settings.rx_frequency_command (false);
+    settings.tx_frequency_command (false);
+    settings.txvolume (0.4);
+    transceiver.set (settings, 3);
+    settings.period (15.0);
+    transceiver.set (settings, 4);
+    QCOMPARE (rig->commands, 1);
+    for (auto const& r : results)
+      QVERIFY (r.outcome != Outcome::Deferred);
+
+    rig->readback (14075000);
+    QCOMPARE (results.last ().outcome, Outcome::Established);
+    QVERIFY (same_operation (results.last ().request, rx));
+
+    // A poll after confirmation can report a manual QSY or the rounded dial again.
+    rig->readback (observed);
+    settings.txvolume (0.5);
+    transceiver.set (settings, 5);
+    QCOMPARE (rig->commands, 1);
+
+    Transceiver::TransceiverState tx_cmd;
+    tx_cmd.online (true);
+    tx_cmd.frequency (observed);
+    tx_cmd.rx_frequency_command (false);
+    tx_cmd.tx_frequency (14077500);
+    tx_cmd.split (true);
+    tx_cmd.frequency_request ({1, 2, Path::Tx, 14077500});
+    transceiver.set (tx_cmd, 6);
+    QCOMPARE (rig->commands, 1);
+
+    Transceiver::TransceiverState key_on = tx_cmd;
+    key_on.frequency_request (Path::Tx, {});
+    key_on.ptt (true);
+    transceiver.set (key_on, 7);
+    QCOMPARE (rig->commands, 2);
+    QCOMPARE (rig->commanded, Radio::Frequency {14077500});
+    rig->readback (14077500);
+
+    Transceiver::TransceiverState key_off = key_on;
+    key_off.tx_frequency_command (false);
+    key_off.ptt (false);
+    transceiver.set (key_off, 8);
+    QCOMPARE (rig->commands, 3);
+    QCOMPARE (rig->commanded, observed);
   }
 };
 

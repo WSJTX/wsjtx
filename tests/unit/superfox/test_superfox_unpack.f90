@@ -88,4 +88,20 @@ program test_superfox_unpack
   if(records(1)%message.ne.'W1AW K1JT RR73') error stop 'RR73 exchange changed'
   if(records(2)%message.ne.'K9AN K1JT -12') error stop 'report exchange changed'
 
+  send_msg=.true.
+  free_text='TNX 73 DE K1JT            '
+  call sfox_pack_for_state(knowledge,line,ckey,more_cqs,send_msg,free_text,xin,pack_error)
+  if(pack_error.ne.0) error stop 'free-text exchange pack failed'
+  xdec=xin(49:0:-1)
+  notp=0
+  observed_count=0
+  call sfox_unpack_for_state(knowledge,observe,c_loc(observed_count),123456,xdec,-8,1500.0,0.2,foxcall,notp)
+  if(observed_count.ne.3) error stop 'i3=2 frame child count changed'
+  if(records(1)%kind.ne.sf_kind_free_text) error stop 'i3=2 free-text kind changed'
+  if(records(1)%message.ne.'TNX 73 DE K1JT') error stop 'i3=2 free-text rendering changed'
+  if(any(records(2:3)%kind.ne.sf_kind_exchange)) error stop 'i3=2 exchange kind changed'
+  if(records(2)%message.ne.'W1AW K1JT RR73') error stop 'i3=2 RR73 exchange changed'
+  if(records(3)%message.ne.'K9AN K1JT -12') error stop 'i3=2 report exchange changed'
+
+  write(*,*) 'SuperFox unpack checks passed'
 end program test_superfox_unpack

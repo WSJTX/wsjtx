@@ -19,8 +19,9 @@ set -euo pipefail
 
 # The labels whose `labeled` event starts a run. ci.yml repeats this list
 # verbatim in prepare.if; test_ci_scope_policy.py holds the two copies equal.
-# Only full-ci's `labeled` event joins the PR's concurrency group.
-SCOPE_LABELS='["full-ci","sanitizers","thread-sanitizer"]'
+# Hamlib streaming is selected by select-hamlib-streaming-ci.py. Only full-ci's
+# `labeled` event joins the PR's concurrency group.
+SCOPE_LABELS='["full-ci","hamlib-streaming","sanitizers","thread-sanitizer"]'
 
 lower() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
@@ -137,6 +138,7 @@ if [ "${1:-}" = --self-test ]; then
   # A push to a PR that still carries full-ci stays routine.
   expect_scope "false false false exclude" pull_request synchronize "" "full-ci" develop topic "$pr"
   expect_scope "false true false exclude" pull_request labeled sanitizers "full-ci,sanitizers" develop topic "$pr"
+  expect_scope "false false false exclude" pull_request labeled hamlib-streaming "hamlib-streaming" develop topic "$pr"
   expect_scope "false false false exclude" pull_request labeled documentation "documentation,full-ci" develop topic "$pr"
   # The sanitizer labels count on any PR event.
   expect_scope "false true false exclude" pull_request synchronize "" "sanitizers" develop topic "$pr"
@@ -171,7 +173,7 @@ if [ "${1:-}" = --self-test ]; then
   expect_scope "true false false include" workflow_dispatch "" "" "" "" "" refs/heads/topic
   expect_scope "false false false include" schedule "" "" "" "" "" refs/heads/develop
   # The scope list is exactly the three labels.
-  for label in full-ci sanitizers thread-sanitizer Full-CI THREAD-SANITIZER; do
+  for label in full-ci hamlib-streaming sanitizers thread-sanitizer Full-CI HAMLIB-STREAMING THREAD-SANITIZER; do
     is_scope_label "$label" || { echo "self-test failed: $label is not a scope label" >&2; exit 1; }
   done
   for label in "" full sanitizer not-full-ci documentation; do

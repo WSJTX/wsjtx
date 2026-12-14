@@ -581,7 +581,6 @@ private slots:
   void on_ignoreButton_clicked();
   void on_comboBoxCQ_activated ();
   void on_DX_Call_Button_clicked (bool checked);
-  void wheelEvent(QWheelEvent *event) override;
   void mousePressEvent(QMouseEvent *event) override;
   void on_dxCallEntry_textChanged (QString const&);
   void on_dxGridEntry_textChanged (QString const&);
@@ -1125,6 +1124,9 @@ private:
   bool m_event_filter_ready {false};
   QProcessEnvironment const& m_env;
   NetworkAccessManager m_network_manager;
+#ifdef FOX_OTP
+  QNetworkAccessManager * m_foxNetwork {nullptr};
+#endif
   bool m_valid;
   QSplashScreen * m_splash;
   QString m_revision;
@@ -1234,7 +1236,10 @@ private:
   SoundOutputRouter * m_outputRouter {nullptr};
   void applyAudioSourceSelection ();
   void connectAudioOutput ();
+  void handleReceiveAudio (ReceiveAudio audio);
   void showSoundOutMessage (QString const& message);
+  bool networkTxStopping () const;
+  bool expireNetworkTxDrain (quint64 epoch);
   void completeNetworkTxDrain (quint64 epoch);
   bool m_hamlibTxActive {false};
   bool m_networkTxDrainPending {false};
@@ -1253,6 +1258,14 @@ private:
   qint64  m_msEchoTxStart=0;
 
   OperatingFrequency m_operatingFrequency;
+  struct DialStep
+  {
+    RigFrequency::Request pending;
+    Frequency target;
+    FrequencyChangeIntent intent;
+  };
+  std::optional<DialStep> m_queuedDialStep;
+  qint64 m_dialWheelDelta {0};
   Frequency m_freqNominalPeriod;
   Frequency m_msk144basefreq {0};
   quint64  m_mslastTX;   //ft8md
@@ -1510,7 +1523,7 @@ private:
   QLabel band_hopping_label;
   QLabel swr_label;
   QLabel ndecodes_label;
-  ThemeProgressBar progressBar;
+  ThemeProgressBar progressBar {m_theme};
   QLabel watchdog_label;
   QLabel * m_txFrequencyLabel {};
   QLabel * m_frequencyToleranceLabel {};
@@ -1847,6 +1860,11 @@ private:
   void updateStatusBar();
   void updateMainWindowAccessibility();
   void registerMainWindowFocusControls();
+  void handleDialFreqWheelEvent(QWheelEvent const *event);
+  void cancelDialSteps ();
+  void stepDial (FrequencyDelta, FrequencyChangeIntent);
+  void applyDialStep (Frequency, FrequencyChangeIntent);
+  bool handleDialFreqMousePressEvent(QMouseEvent const *event);
   std::array<QRadioButton *, 6> txNextButtons() const;
   std::array<QWidget *, 13> focusIndicatorWidgets() const;
   void showMainWindowFocusIndicator(QWidget *widget);

@@ -951,7 +951,7 @@ private:
         QVERIFY2 (is_red (pair.colors.background), qPrintable (pair.name));
         QVERIFY2 (is_red (pair.colors.foreground), qPrintable (pair.name));
       }
-    ThemeProgressBar bar;
+    ThemeProgressBar bar {theme};
     bar.resize (160, 24);
     bar.setValue (50);
     auto image = bar.grab ().toImage ();
@@ -960,6 +960,10 @@ private:
     for (auto y = 0; y < image.height (); ++y)
       for (auto x = 0; x < image.width (); ++x)
         QVERIFY (is_red (image.pixelColor (x, y)));
+
+    bar.setTransmitProgress (true);
+    image = bar.grab ().toImage ();
+    QCOMPARE (image.pixelColor (image.width () / 16, image.height () / 4), Theme::colors (Theme::State::TransmitProgress).background);
 
     for (auto const * name : {"pbAlerts", "test_PTT_push_button"})
       {
@@ -1171,6 +1175,57 @@ private:
           }
       }
   }
+
+#ifdef Q_OS_MACOS
+  Q_SLOT void mac_progress_keeps_its_label_and_track_when_keying ()
+  {
+    ScopedTestTheme theme;
+    theme.apply (Theme::Id::Light, qApp->font ());
+    ThemeProgressBar bar {theme};
+    bar.resize (150, 18);
+    bar.setRange (0, 15);
+    bar.setFormat ("%v/%m");
+    bar.setTextVisible (false);
+
+    auto image_at = [&] (int value) {
+      bar.setValue (value);
+      return bar.grab ().toImage ();
+    };
+    auto fill_rows = [] (QImage const& empty, QImage const& filled) {
+      QVector<int> rows;
+      int const x = filled.width () / 8;
+      for (int y = 0; y < filled.height (); ++y)
+        if (empty.pixelColor (x, y) != filled.pixelColor (x, y)) rows.append (y);
+      return rows;
+    };
+
+    bar.setTransmitProgress (false);
+    auto const rx_empty = image_at (0);
+    auto const rx = image_at (7);
+    bar.setTransmitProgress (true);
+    auto const tx_empty = image_at (0);
+    auto const tx = image_at (7);
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+    QCOMPARE (bar.property ("wsjtxState").toString (), QStringLiteral ("transmitProgress"));
+#else
+    QVERIFY (!bar.property ("wsjtxState").isValid ());
+#endif
+    auto const rx_rows = fill_rows (rx_empty, rx);
+    QVERIFY (!rx_rows.isEmpty ());
+    QCOMPARE (fill_rows (tx_empty, tx), rx_rows);
+    int const x = rx.width () / 8;
+    int const y = rx_rows.at (rx_rows.size () / 2);
+    auto const rx_fill = rx.pixelColor (x, y);
+    auto const tx_fill = tx.pixelColor (x, y);
+    QVERIFY (rx_fill.blue () > rx_fill.red ());
+    QVERIFY (tx_fill.red () > tx_fill.blue ());
+    bar.setTextVisible (true);
+    QVERIFY (image_at (7) != tx);
+    bar.setTextVisible (false);
+    bar.setTransmitProgress (false);
+    QCOMPARE (image_at (7), rx);
+  }
+#endif
 
   Q_SLOT void checked_jtty_macro_uses_application_theme ()
   {

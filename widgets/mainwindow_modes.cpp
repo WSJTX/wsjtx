@@ -39,6 +39,7 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       if (configured)
         {
           m_modeEntries.accept (operation->identity);
+          cancelDialSteps ();
           m_pendingModeRetune.cancel ();
           if (leaving_fst4w)
             {
@@ -219,6 +220,7 @@ void MainWindow::setupFST4()
   ui->sbTR->values ({15, 30, 60, 120, 300, 900, 1800});
   ui->sbTR->setValue (m_settings->value ("TRPeriod_FST4", 60).toInt());    // remember sbTR settings by mode
   m_TRperiod=ui->sbTR->value();
+  fixStop ();
   scheduleModeRefresh (50, QStringLiteral ("FST4"), [=] {on_sbTR_valueChanged (ui->sbTR->value());});
   setTxFirstModeEnabled (true);
   statusChanged();
@@ -734,6 +736,7 @@ void MainWindow::setupQ65()
   // restore last used parameters
   ui->sbTR->setValue (m_settings->value ("TRPeriod_Q65", 30).toInt());
   m_TRperiod=ui->sbTR->value();
+  fixStop ();
   ui->sbFtol->setValue (m_settings->value ("Ftol_Q65", 50).toInt());
   ui->sbSubmode->setValue(m_settings->value("SubMode_Q65",0).toInt());
   m_nSubMode=ui->sbSubmode->value();
@@ -1040,7 +1043,8 @@ void MainWindow::setupEcho()
   m_TRperiod=3.0;
   if (!m_tci_audio) {
     m_modulator->setTRPeriod(m_TRperiod); // TODO - not thread safe
-    m_detector->setTRPeriod(m_TRperiod); // marshals to the audio thread
+    // Echo measures the samples captured after the transmit and receive delay.
+    m_detector->setTRPeriod (m_TRperiod, Detector::PeriodOrigin::FirstSample);
   }
   initializeFFT(6912);
   m_hsymStop=9;

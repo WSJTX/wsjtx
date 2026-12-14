@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QImage>
 #include <QMouseEvent>
+#include <QScopedValueRollback>
 #include <QSignalSpy>
 
 #include "qmap/plotter.h"
@@ -24,6 +25,9 @@ private slots:
   void sizesHiddenPlotter();
   void appliesANewSpanAtOnce();
   void remembersASpanGivenBeforeSizing();
+  void resizingKeepsAnIntegerMHzCentre();
+  void restoresZoomHistoryWithoutRetuning();
+  void restoresZoomTimestamps();
   void wideningTheSpanLeavesNoStaleTraces();
   void scalesAtTheActiveRateWithoutSetFsample();
   void setFsampleRefreshesTheScaling();
@@ -51,8 +55,10 @@ void TestPlotterInitialization::appliesANewSpanAtOnce()
   auto const plotter = std::make_unique<CPlotter> ();
   plotter->ensureSized (1000, 280);
   plotter->setFsample (96000);
+  double const initialStart = plotter->startFreq ();
 
   plotter->applySpan (30);
+  QCOMPARE (plotter->startFreq (), initialStart);
   int const narrowBins = plotter->binsPerPixel ();
   float const narrowSpan = plotter->m_fSpan;
   plotter->applySpan (60);
@@ -65,6 +71,109 @@ void TestPlotterInitialization::appliesANewSpanAtOnce()
   QVERIFY (narrowSpan > 27.f && narrowSpan < 31.f);
   QVERIFY (wideSpan > 57.f && wideSpan < 61.f);
   QCOMPARE (plotter->m_nSpan, 60);
+}
+
+void TestPlotterInitialization::resizingKeepsAnIntegerMHzCentre()
+{
+  auto const plotter = std::make_unique<CPlotter> ();
+  plotter->ensureSized (1000, 280);
+  plotter->setNkhz (0);
+  plotter->applySpan (60);
+  double const before = plotter->startFreq ();
+  QVERIFY (before < 0);
+  plotter->ensureSized (1024, 280);
+  QVERIFY (plotter->startFreq () != before);
+  QCOMPARE (plotter->startFreq (), -0.5 * plotter->m_fSpan);
+}
+
+void TestPlotterInitialization::restoresZoomHistoryWithoutRetuning()
+{
+  auto const plotter = std::make_unique<CPlotter> ();
+  plotter->setPalette ("Linrad");
+  plotter->setNkhz (125);
+  plotter->ensureSized (1000, 280);
+  std::vector<float> wide (1000, 1.e3f);
+  std::vector<float> strong (qmap_runtime::activeNfft (), 1.e3f);
+  std::vector<float> quiet (qmap_runtime::activeNfft (), 1.e-6f);
+  auto zoomPixel = [&] (int row) {
+    QImage image (plotter->size (), QImage::Format_ARGB32);
+    image.fill (Qt::transparent);
+    plotter->render (&image);
+    int const zoomTop = (image.height () - 60) / 2 + 60;
+    return image.pixelColor (500, zoomTop + row);
+  };
+
+  plotter->draw (wide.data (), 0, strong.data ());
+  auto const signal = zoomPixel (0);
+  QVERIFY (signal != QColor (Qt::black));
+  plotter->draw (wide.data (), 0, quiet.data ());
+  QCOMPARE (zoomPixel (1), signal);
+  plotter->ensureSized (1000, 320);
+  QCOMPARE (zoomPixel (1), signal);
+  QCOMPARE (zoomPixel (0), QColor (Qt::black));
+
+  plotter->set2Dspec (true);
+  plotter->draw (wide.data (), 0, strong.data ());
+  plotter->draw (wide.data (), 0, quiet.data ());
+  plotter->set2Dspec (false);
+  QCOMPARE (zoomPixel (1), signal);
+  QCOMPARE (zoomPixel (2), QColor (Qt::black));
+  QCOMPARE (zoomPixel (3), signal);
+
+  plotter->draw (wide.data (), 0, strong.data ());
+  plotter->draw (wide.data (), 0, quiet.data ());
+  plotter->applySpan (30);
+  QCOMPARE (zoomPixel (1), signal);
+  QCOMPARE (zoomPixel (2), QColor (Qt::black));
+}
+
+void TestPlotterInitialization::restoresZoomTimestamps()
+{
+  auto const plotter = std::make_unique<CPlotter> ();
+  plotter->setPalette ("Linrad");
+  plotter->setNkhz (125);
+  plotter->setFQSO (125, true);
+  int constexpr width = 600;
+  plotter->ensureSized (width, 280);
+  plotter->applySpan (90);
+
+  auto renderTimestamps = [&] {
+    QImage image (plotter->size (), QImage::Format_ARGB32);
+    image.fill (Qt::transparent);
+    plotter->render (&image);
+    int const zoomTop = (image.height () - 60) / 2 + 60;
+    return image.copy (5, zoomTop, 100, 40);
+  };
+
+  QScopedValueRollback<int> const diskPlayback {datcom_.ndiskdat, 1};
+  QScopedValueRollback<int> const utc {datcom_.nutc};
+  int constexpr rowsPerPeriod = 20;
+  std::vector<float> wide (width, 1.e-6f);
+  std::vector<float> zoom (qmap_runtime::activeNfft (), 1.e-6f);
+  for (int time : {1234, 1235})
+    {
+      datcom_.nutc = time;
+      for (int row = 0; row < rowsPerPeriod; ++row)
+        {
+          wide[0] = row == 0 ? 1.e30f : 1.e-6f;
+          plotter->draw (wide.data (), 0, zoom.data ());
+          if (row == 12) renderTimestamps ();
+        }
+    }
+
+  QImage const timestamps = renderTimestamps ();
+  QImage blank (100, rowsPerPeriod, timestamps.format ());
+  blank.fill (Qt::black);
+  QVERIFY (timestamps.copy (0, 0, 100, rowsPerPeriod) != blank);
+  QVERIFY (timestamps.copy (0, rowsPerPeriod, 100, rowsPerPeriod) != blank);
+
+  plotter->applySpan (45);
+  QCOMPARE (renderTimestamps (), timestamps);
+  plotter->set2Dspec (true);
+  plotter->set2Dspec (false);
+  QCOMPARE (renderTimestamps (), timestamps);
+  plotter->ensureSized (width, 320);
+  QCOMPARE (renderTimestamps (), timestamps);
 }
 
 void TestPlotterInitialization::remembersASpanGivenBeforeSizing()
@@ -81,6 +190,7 @@ void TestPlotterInitialization::remembersASpanGivenBeforeSizing()
 void TestPlotterInitialization::wideningTheSpanLeavesNoStaleTraces()
 {
   auto const plotter = std::make_unique<CPlotter> ();
+  plotter->setNkhz (125);
   plotter->setPalette ("Linrad");
   plotter->ensureSized (1000, 280);
   plotter->show ();

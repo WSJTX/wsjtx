@@ -69,6 +69,8 @@ mkdir -p /opt/wsjtx-ci
   printf 'compiler_signature_sha256=%s\n' "$compiler_signature_sha256"
   if [ "${WSJTX_CI_IMAGE_PROFILE:-}" = normal-jammy ]; then
     . /usr/local/share/wsjtx-ci/qt5-source-config.sh
+    # shellcheck source=.github/scripts/hamlib-streaming-config.sh
+    . /usr/local/share/wsjtx-ci/hamlib-streaming-config.sh
     . /etc/os-release
     printf 'image_profile=%s\n' "$WSJTX_CI_IMAGE_PROFILE"
     printf 'os_id=%s\nos_version=%s\n' "$ID" "$VERSION_ID"
@@ -80,6 +82,7 @@ mkdir -p /opt/wsjtx-ci
     printf 'qt_version=%s\n' "$QT5_VERSION"
     printf 'qt_source_sha256=%s\n' "$QT5_SOURCE_SHA256"
     printf 'qt_core_sha256=%s\n' "$(sha256sum /opt/wsjtx/qt/lib/libQt5Core.so.5 | awk '{print $1}')"
+    printf 'hamlib_stream_commit=%s\n' "$HAMLIB_STREAM_COMMIT"
   fi
   if [ "$flavor" = normal ]; then
     if [ -n "${WSJTX_QT6_PREFIX:-}" ]; then

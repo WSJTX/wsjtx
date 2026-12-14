@@ -62,6 +62,16 @@ target_link_libraries (test_audio_input_stream_descriptor
 wsjt_add_qt_test (test_audio_input_stream_descriptor
   test_audio_input_stream_descriptor)
 
+add_executable (test_detector_d2_capacity
+  test_detector_d2_capacity.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
+  ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp
+  ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
+target_link_libraries (test_detector_d2_capacity
+  ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_detector_d2_capacity test_detector_d2_capacity)
+set_tests_properties (test_detector_d2_capacity PROPERTIES TIMEOUT 30)
+
 add_executable (test_sound_input
   test_sound_input.cpp
   ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
@@ -134,6 +144,12 @@ set (receive_handoff_scenarios
     clock_resampler_preserves_packetization_and_gaps
     arrival_finish_flushes_only_captured_tail
     disciplined_continuous_segment_boundaries
+    positioned_late_start
+    positioned_late_start_skips_reference_prefix
+    wspr_downsample_silence_resets_and_matches_replay
+    positioned_late_start_blocked_resets_positioning
+    echo_capture_starts_at_first_sample
+    echo_quarantine_recovers_without_utc_boundary
     positioned_fractional_period_crosses_midnight
     positioned_downsampling_keeps_boundary_history
     unknown_gap_retains_prefix_and_recovers_at_boundary
