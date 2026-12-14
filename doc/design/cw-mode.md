@@ -21,7 +21,8 @@ air** with CW QSOs at W2PU on an IC-7300MK2, with WSJT-X in control of both VFOs
 - **a fault:** leaving CW for FT8 and returning sometimes leaves the Rx VFO in
   the data mode. Intermittent, possibly an ordering race, not understood; a re-assert
   250 ms after the mode change (in the code, `applyCwReceiveMode ()`) settles the
-  end state but treats the symptom;
+  end state but treats the symptom. It covers the mode change only; see
+  section 2a for what still has to be established on the air;
 - a 1500 Hz Tx audio frequency at the start of each over (section 2a); CW
   currently keeps whatever Tx audio frequency was last set;
 - the Doppler-slewed tone, step 5 of section 4;
@@ -194,6 +195,24 @@ the data mode; the same sequence through JTTY has always worked, and a repeat of
 the identical FT8 sequence has both succeeded and failed. An ordering race, not
 yet understood. A re-assert 250 ms after the mode change settles the end state,
 but that treats the symptom.
+
+Note what that re-assert does and does not cover. `applyCwReceiveMode ()` runs
+only from `requestModeChange ()`, and its `scheduleModeRefresh` fires only while
+that same mode-change operation is current, so the re-assert happens **once per
+mode change into CW and at no other time** -- not on Tune, not on a band change,
+not on a Tx/Rx cycle. Those are held by `commanded_rx_mode ()` travelling with
+every command instead.
+
+Two separate things to establish on the air, therefore:
+
+- **Does the change land?** Switch into CW and see whether the Rx VFO reaches
+  CW. This is the path the re-assert guards and the path the fault is on.
+- **Does it stay?** Once in CW, run Tune, a band change and a series of Tx/Rx
+  cycles without touching the mode. Nothing re-asserts here; it should hold by
+  construction. If it does hold, the fault is confined to the mode-change path
+  and the re-assert is the only thing propping that path up, which says where to
+  look. If it does not, that is a second and worse fault -- the mode drifting
+  mid-QSO -- and it comes first.
 
 **A diagnostic that cannot be read is worse than none.** `LOG_WARN` writes to the
 SYSLOG channel, which has no file sink by default -- only hamlib's RIGCTRL
