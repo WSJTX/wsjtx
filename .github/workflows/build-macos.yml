@@ -248,8 +248,13 @@ jobs:
         env:
           HOMEBREW_NO_INSTALL_UPGRADE: ${{ inputs.arch == 'x86_64' && '1' || '' }}
         run: |
-          brew install cmake autoconf automake libtool asciidoctor ccache pkg-config
-          if [ "$QT_MAJOR" = 6 ]; then brew install ninja; fi
+          packages=(cmake autoconf automake libtool pkg-config)
+          if [ "$QT_MAJOR" = 6 ]; then packages+=(ninja); fi
+          if [ "$ARCH" = arm64 ]; then packages+=(asciidoctor ccache); fi
+          brew install "${packages[@]}"
+          if [ "$ARCH" = x86_64 ]; then
+            .github/scripts/install-macos-intel-tools.sh
+          fi
 
       - name: Select ccache key
         id: ccache-key
