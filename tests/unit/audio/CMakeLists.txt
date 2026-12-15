@@ -15,6 +15,14 @@ if (WSJT_BUILD_UTILS)
   wsjt_add_qt_test (test_echosim_wav_trailer test_echosim_wav_trailer)
 endif ()
 
+add_executable (test_wspr_recording
+  test_wspr_recording.cpp
+  ${CMAKE_SOURCE_DIR}/WSPR/WsprRecording.cpp)
+target_include_directories (test_wspr_recording PRIVATE ${CMAKE_BINARY_DIR})
+target_link_libraries (test_wspr_recording
+  wsjt_qtmm wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+wsjt_add_qt_test (test_wspr_recording test_wspr_recording)
+
 add_executable (test_wav_input_loading
   test_wav_input_loading.cpp
   ${CMAKE_SOURCE_DIR}/Audio/WavInputLoader.cpp)

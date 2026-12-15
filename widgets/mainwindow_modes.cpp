@@ -950,6 +950,11 @@ bool MainWindow::setupMSK144()
 
 void MainWindow::setupWSPR()
 {
+  // Only a pending deletion still owns the previous mode's recording.
+  if (!killFileTimer.isActive () || m_bDecoded || m_saveAll) {
+    killFileTimer.stop ();
+    m_fnameWE.clear ();
+  }
   noteTxModeChange (QStringLiteral ("WSPR"));
   m_mode="WSPR";
   if(m_specOp==SpecOp::HOUND) {

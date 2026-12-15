@@ -148,15 +148,10 @@ QString WavFile::writeRecording (BWFFile& wav, short const * data, qint64 sample
 }
 
 void WavFile::killWaveFile (QString const& name, bool saveAll, bool saveDecoded,
-                            bool bDecoded, QString const& mode)
+                            bool bDecoded)
 {
-  if (name.size () && !(saveAll || (saveDecoded && bDecoded))) {
-    QFile f1 {name + ".wav"};
-    if (f1.exists ()) f1.remove ();
-    if (mode == "WSPR" || mode == "FST4W") {
-      QFile f2 {name + ".c2"};
-      if (f2.exists ()) f2.remove ();
-    }
+  if (!name.isEmpty () && !(saveAll || (saveDecoded && bDecoded))) {
+    QFile::remove (name + ".wav");
   }
 }
 

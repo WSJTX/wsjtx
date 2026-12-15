@@ -36,6 +36,7 @@ private:
   bool modalObservation ();
   bool transitions ();
   bool hopping ();
+  bool wsprRecording ();
   bool reporting ();
   bool rigFailureConfigurationsMenu ();
   bool setFrequency (Radio::Frequency, bool band_selection = false);

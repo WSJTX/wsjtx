@@ -402,8 +402,6 @@ extern "C" {
   void wspr_downsample_(short int d2[], int* k);
   void wspr_downsample_silence_(int* k);
 
-  int savec2_(char const * fname, int* TR_seconds, double* dial_freq, fortran_charlen_t);
-
   void save_echo_params_(int* ndoptotal, int* ndop, int* nfrit, float* f1, float* fspread,
                          int* toneSpacing, volatile int itone[], short id2[], int* idir);
 
@@ -682,7 +680,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_position {0},
   m_btxok {false},
   m_diskData {false},
-  m_wsprDecodeIsReplay {false},
   m_loopall {false},
   m_txFirst {false},
   m_auto {false},
@@ -1445,16 +1442,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
                 subProcessFailed (&p3, exitCode, status);
               }
           });
-
-  // hook up save WAV file exit handling
-  connect (&m_saveWAVWatcher, &QFutureWatcher<QString>::finished, this, [this] {
-      // extract the promise from the future
-      auto const& result = m_saveWAVWatcher.future ().result ();
-      if (!result.isEmpty ())   // error
-        {
-          MessageBox::critical_message (this, tr("Error Writing WAV File"), result);
-        }
-    });
 
   // Hook up working frequencies.
   ui->bandComboBox->setModel (m_config.frequencies ());
@@ -2233,6 +2220,11 @@ MainWindow::~MainWindow()
     m_saveWAVSynchronizer.waitForFinished ();
   }
   m_saveWAVSynchronizer.clearFutures ();
+  if (m_wsprRecording) {
+    // The writer may have finished after the GUI stopped delivering callbacks.
+    m_wsprRecording->finish (m_wsprWaveSave.result ().isEmpty () ? WsprRecording::Result::NoDecodes
+                                                                : WsprRecording::Result::WriteFailed);
+  }
   remove_child_from_event_filter (this);
   if (ipc_qmap && mem_qmap.isAttached () && mem_qmap.lock ()) {
     clearQMapSharedMemory (ipc_qmap,
@@ -2444,14 +2436,15 @@ bool MainWindow::decoderBackendRunning () const
   return m_decoderBackend->running ();
 }
 
-void MainWindow::save_wave_file(QString const& name, int samples, Frequency frequency,
-                                QString const& dgrd)
+QFuture<QString> MainWindow::save_wave_file (QString name, int samples, Frequency frequency,
+                                             std::function<void (bool)> completed)
 {
   int const sample_capacity = static_cast<int> (sizeof (dec_data.d2) / sizeof (dec_data.d2[0]));
   if (samples <= 0 || samples > sample_capacity) {
+    if (completed) completed (false);
     MessageBox::critical_message (this, tr ("Error Writing WAV File"),
                                   tr ("%1.wav: invalid sample count %2").arg (name).arg (samples));
-    return;
+    return {};
   }
 
   auto data = std::make_shared<std::vector<short> > (samples);
@@ -2460,7 +2453,7 @@ void MainWindow::save_wave_file(QString const& name, int samples, Frequency freq
     std::copy (dec_data.d2, dec_data.d2 + samples, data->begin ());
   }
 
-  QString const file_name = name;
+  auto const dgrd = m_astroWidget ? QString::number (m_astroWidget->getDgrd (), 'f', 1) : QString {"NoVal"};
   QString const my_callsign = m_config.my_callsign ();
   QString const my_grid = m_config.my_grid ();
   QString const mode = m_mode;
@@ -2480,13 +2473,24 @@ void MainWindow::save_wave_file(QString const& name, int samples, Frequency freq
     m_saveWAVSynchronizer.clearFutures ();
   }
 
-  auto const future = QtConcurrent::run ([file_name, data, samples, my_callsign, my_grid,
+  auto const future = QtConcurrent::run ([name, data, samples, my_callsign, my_grid,
                                           mode, sub_mode, frequency, his_call, his_grid, dgrd] {
-    return Radio::WavFile::save (file_name, data->data (), samples, my_callsign, my_grid,
+    return Radio::WavFile::save (name, data->data (), samples, my_callsign, my_grid,
                                  mode, sub_mode, frequency, his_call, his_grid, dgrd);
   });
   m_saveWAVSynchronizer.addFuture (future);
-  m_saveWAVWatcher.setFuture (future);
+  auto * watcher = new QFutureWatcher<QString> {this};
+  connect (watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, completed] {
+    auto const error = watcher->result ();
+    watcher->deleteLater ();
+    if (m_closing) return;
+    if (completed) completed (error.isEmpty ());
+    if (!error.isEmpty ()) {
+      MessageBox::critical_message (this, tr ("Error Writing WAV File"), error);
+    }
+  });
+  watcher->setFuture (future);
+  return future;
 }
 
 //-------------------------------------------------------- writeSettings()
@@ -3218,8 +3222,9 @@ void MainWindow::dataSink(qint64 frames)
       {
         if (!(m_mode=="FT8" && m_multithreadFT8)) Q_EMIT reset_audio_input_stream (true); // reports dropped samples
       }
-    if(!m_diskData and (m_saveAll or m_saveDecoded or m_mode=="WSPR")) {
-      //Always save unless "Save None"; may delete later
+    if (m_mode == "WSPR") {
+      decodeWspr (now);
+    } else if (!m_diskData && (m_saveAll || m_saveDecoded)) {
       if(m_TRperiod < 60) {
         int n=fmod(double(now.time().second()),m_TRperiod);
         if(n<(m_TRperiod/2)) n=n+m_TRperiod;
@@ -3232,55 +3237,66 @@ void MainWindow::dataSink(qint64 frames)
       }
       int samples=m_TRperiod*12000;
       if(m_mode=="FT4") samples=21*3456;
-      double dgrd_value = 0.0;
-      QString dgrd;
-      if(m_astroWidget) {
-        dgrd_value = m_astroWidget->getDgrd();
-        dgrd = QString("%1").arg(dgrd_value, 0, 'f', 1);
-      } else {
-        dgrd = "NoVal";
-      }
-      save_wave_file (m_fnameWE, samples,
-                      m_mode=="WSPR" ? m_dialFreqRxWSPR : m_freqNominalPeriod, dgrd);
-      if (m_mode=="WSPR") {
-        auto c2name {(m_fnameWE + ".c2").toLocal8Bit ()};
-        int nsec=120;
-        int nbfo=1500;
-        double f0m1500=m_operatingFrequency.rx ()/1000000.0 + nbfo - 1500;
-        int err = savec2_(c2name.constData (),&nsec,&f0m1500, (FCL)c2name.size());
-        if (err!=0) MessageBox::warning_message (this, tr ("Error saving c2 file"), c2name);
-      }
-    }
-    if(m_mode=="WSPR") {
-      QStringList t2;
-      QStringList depth_args;
-      t2 << "-f" << QString {"%1"}.arg (m_dialFreqRxWSPR / 1e6, 0, 'f', 6);
-      if((m_ndepth&7)==1) depth_args << "-qB"; //2 pass w subtract, no Block detection, no shift jittering
-      if((m_ndepth&7)==2) depth_args << "-C" << "500" << "-o" << "4"; //3 pass, subtract, Block detection, OSD
-      if((m_ndepth&7)==3) depth_args << "-C" << "500"  << "-o" << "4" << "-d"; //3 pass, subtract, Block detect, OSD, more candidates
-      QStringList degrade;
-      degrade << "-d" << QString {"%1"}.arg (m_config.degrade(), 4, 'f', 1);
-      m_cmndP1.clear ();
-      m_wsprDecodeIsReplay = m_diskData;
-      if(m_diskData) {
-        m_cmndP1 << depth_args << "-a"
-                 << QDir::toNativeSeparators (m_config.writeable_data_dir ().absolutePath()) << m_path;
-      } else {
-        m_cmndP1 << depth_args << "-a"
-                 << QDir::toNativeSeparators (m_config.writeable_data_dir ().absolutePath())
-                 << t2 << m_fnameWE + ".wav";
-      }
-      if (beginDecode (DecodeOwner::Wsprd))
-        {
-          if (ui) ui->DecodeButton->setChecked (true);
-          p1Timer.start(1000);
-        }
+      save_wave_file (m_fnameWE, samples, m_freqNominalPeriod);
     }
     if (!m_diskData && m_beaconTxController.active ())
       {
         processBeaconActions (m_beaconTxController.receiveCompleted ());
       }
   }
+}
+
+void MainWindow::decodeWspr (QDateTime const& now)
+{
+  bool const decoding = beginDecode (DecodeOwner::Wsprd);
+  if (!decoding && (m_diskData || !m_saveAll)) return;
+
+  if (decoding) {
+    ui->DecodeButton->setChecked (true);
+    m_cmndP1.clear ();
+    int const depth = m_ndepth & 7;
+    if (depth == 1) m_cmndP1 << "-qB";
+    if (depth == 2 || depth == 3) m_cmndP1 << "-C" << "500" << "-o" << "4";
+    if (depth == 3) m_cmndP1 << "-d";
+    m_cmndP1 << "-a" << QDir::toNativeSeparators (m_config.writeable_data_dir ().absolutePath ());
+    if (m_diskData) {
+      m_cmndP1 << m_path;
+      p1Timer.start (1000);
+      return;
+    }
+  }
+
+  auto const start = now.addSecs (-(now.time ().minute () % 2) * 60);
+  WsprRecording recording {m_config.temp_dir (), m_config.save_directory (),
+                           start.toString ("yyMMdd_hhmm"), m_saveAll, m_saveDecoded};
+  auto const name = recording.baseName ();
+  auto const dialMHz = m_dialFreqRxWSPR / 1e6;
+  int const samples = int (m_TRperiod * 12000);
+  // savec2 reads the live downsample buffer, which the next period can overwrite.
+  bool const c2Error = !recording.saveC2 (dialMHz);
+  if (!decoding) {
+    // Save All must not replace the running decoder's command or recording.
+    save_wave_file (name, samples, m_dialFreqRxWSPR);
+    if (c2Error) MessageBox::warning_message (this, tr ("Error saving c2 file"), name + ".c2");
+    return;
+  }
+
+  m_wsprRecording = std::move (recording);
+  m_cmndP1 << "-f" << QString::number (dialMHz, 'f', 6) << name + ".wav";
+  auto const onWritten = [this, c2Error] (bool written) {
+    if (!written) {
+      m_wsprRecording->finish (WsprRecording::Result::WriteFailed);
+      m_wsprRecording.reset ();
+      ui->DecodeButton->setChecked (false);
+      endDecode (DecodeOwner::Wsprd, DecodeEndState::Aborted);
+      return;
+    }
+    startP1 ();
+    if (c2Error) {
+      MessageBox::warning_message (this, tr ("Error saving c2 file"), m_wsprRecording->baseName () + ".c2");
+    }
+  };
+  m_wsprWaveSave = save_wave_file (name, samples, m_dialFreqRxWSPR, onWritten);
 }
 
 void MainWindow::startP1()
@@ -3547,15 +3563,7 @@ void MainWindow::fastSink(qint64 frames)
       m_fnameWE = m_config.save_directory ().absoluteFilePath (period_start.toString ("yyMMdd_hhmmss"));
       if(m_saveAll or m_bAltV or (m_bDecoded and m_saveDecoded) or (m_mode!="MSK144")) {
         m_bAltV=false;
-        double dgrd_value = 0.0;
-        QString dgrd;
-        if(m_astroWidget) {
-          dgrd_value = m_astroWidget->getDgrd();
-          dgrd = QString("%1").arg(dgrd_value, 0, 'f', 1);
-        } else {
-          dgrd = "NoVal";
-        }
-        save_wave_file (m_fnameWE, int (m_TRperiod * 12000.0), m_operatingFrequency.rx (), dgrd);
+        save_wave_file (m_fnameWE, int (m_TRperiod * 12000.0), m_operatingFrequency.rx ());
       }
       if(m_mode!="MSK144") {
         killFileTimer.start (int(750.0*m_TRperiod)); //Kill 3/4 period from now
@@ -8650,7 +8658,8 @@ void MainWindow::pskPost (DecodedText const& decodedtext,
 
 void MainWindow::killWaveFile ()
 {
-  Radio::WavFile::killWaveFile (m_fnameWE, m_saveAll, m_saveDecoded, m_bDecoded, m_mode);
+  Radio::WavFile::killWaveFile (m_fnameWE, m_saveAll, m_saveDecoded, m_bDecoded);
+  m_fnameWE.clear ();
 }
 
 
@@ -14506,8 +14515,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
       if(t.contains(" <" + m_config.my_callsign() + "> ")) continue;
     }
     if(t.indexOf("<DecodeFinished>") >= 0) {
-      m_bDecoded = m_nWSPRdecodes > 0;
-      if(!m_wsprDecodeIsReplay) {
+      if (m_wsprRecording) {
         WSPR_history(m_dialFreqRxWSPR, m_nWSPRdecodes);
         if(m_nWSPRdecodes==0 and ui->band_hopping_group_box->isChecked()) {
           t = " " + tr ("Receiving") + " " + m_mode + " ----------------------- " +
@@ -14515,13 +14523,15 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
           t=beacon_start_time (-m_TRperiod / 2) + ' ' + t.rightJustified (66, '-');
           ui->decodedTextBrowser->insertText(t);
         }
-        killFileTimer.start (45*1000); //Kill in 45s (for slow modes)
+        auto const result = m_nWSPRdecodes > 0 ? WsprRecording::Result::Decoded
+                                               : WsprRecording::Result::NoDecodes;
+        m_wsprRecording->finish (result);
       }
       ndecodes_label.setText(QString::number(m_nWSPRdecodes));
       m_nWSPRdecodes=0;
       ui->DecodeButton->setChecked (false);
       // Replayed spots must never reach WSPRnet.
-      if(m_uploadWSPRSpots && m_config.is_transceiver_online() && !m_wsprDecodeIsReplay) { // need working rig control
+      if(m_uploadWSPRSpots && m_config.is_transceiver_online() && m_wsprRecording) { // need working rig control
         // A replay rewrites wspr_spots.txt, so the timer uploads its own copy.
         auto const& dataDir = m_config.writeable_data_dir ();
         QFile::remove (dataDir.absoluteFilePath ("wspr_spots_pending.txt"));
@@ -14538,6 +14548,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
       }
       m_RxLog=0;
       m_startAnother=m_loopall;
+      m_wsprRecording.reset ();
       endDecode (DecodeOwner::Wsprd);
     } else {
       int n=t.length();
@@ -14556,7 +14567,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
                   .arg(rxFields.at(5).leftJustified (12))
                   .arg(rxFields.at(6), -6)
                   .arg(rxFields.at(7), 3);
-          postWSPRDecode (true, rxFields, m_wsprDecodeIsReplay);
+          postWSPRDecode (true, rxFields, !m_wsprRecording);
           grid = rxFields.at(6);
       } else if ( rxFields.count() == 7 ) { // Type 2 message
           rxLine = QString("%1 %2 %3 %4 %5   %6  %7  %8")
@@ -14568,7 +14579,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
                   .arg(rxFields.at(5).leftJustified (12))
                   .arg("", -6)
                   .arg(rxFields.at(6), 3);
-          postWSPRDecode (true, rxFields, m_wsprDecodeIsReplay);
+          postWSPRDecode (true, rxFields, !m_wsprRecording);
       } else {
           rxLine = t;
       }

@@ -1340,6 +1340,12 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;qso;integration"
     PROCESSORS 1
     TIMEOUT 90)
+  add_test (NAME test_wsjtx_wspr_recording
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-WSPR-RECORDING)
+  set_tests_properties (test_wsjtx_wspr_recording PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_wspr_recording;WSJT_WSPR_RECORDING_TEST=1"
+    LABELS "gui;audio;integration"
+    TIMEOUT 45)
   add_test (NAME test_wsjtx_operating_band
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND)
   set_tests_properties (test_wsjtx_operating_band PROPERTIES

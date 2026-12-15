@@ -68,6 +68,7 @@ namespace DecoderIpc {class Session;}
 #include "JttyMmttyHandoff.hpp"
 #include "JttyTxLifecycle.hpp"
 #include "WSPR/WSPRBandHopping.hpp"
+#include "WSPR/WsprRecording.hpp"
 #include "Transceiver/Transceiver.hpp"
 #include "DisplayManual.hpp"
 #include "Network/PSKReporter.hpp"
@@ -455,8 +456,9 @@ private:
   void childEvent(QChildEvent *) override;
   bool eventFilter(QObject *, QEvent *) override;
   void showQSYMessage(QString message);
-  void save_wave_file(QString const& name, int samples, Frequency frequency,
-                      QString const& dgrd);
+  QFuture<QString> save_wave_file (QString name, int samples, Frequency frequency,
+                                   std::function<void (bool)> completed = {});
+  void decodeWspr (QDateTime const& now);
 
 private slots:
   void initialize_fonts ();
@@ -1439,10 +1441,9 @@ private:
 
   bool    m_btxok;		//True if OK to transmit
   bool    m_diskData;
-  // m_diskData as it stood when the running wsprd decode was queued. Monitor
-  // clears m_diskData at once, so a replay interrupted part way through would
-  // otherwise finish as though it had been received live.
-  bool    m_wsprDecodeIsReplay;
+  // A replay has no live recording, even if Monitor clears m_diskData mid-decode.
+  std::optional<WsprRecording> m_wsprRecording;
+  QFuture<QString> m_wsprWaveSave;
   bool    m_loopall;
   DecodeOwner m_decodeOwner=DecodeOwner::None;
   bool    m_modeLocked = false;
@@ -1596,7 +1597,6 @@ private:
   ReceiveAudio m_activeReceiveAudio;
   bool m_receivingAudio = false;
   QFutureSynchronizer<QString> m_saveWAVSynchronizer;
-  QFutureWatcher<QString> m_saveWAVWatcher;
 
   NonInheritingProcess p1;
   NonInheritingProcess p3;

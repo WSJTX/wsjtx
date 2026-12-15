@@ -29,6 +29,7 @@
 #include <QVector>
 #include <QWheelEvent>
 
+#include "Audio/WavFile.hpp"
 #include "BestSPApplicationTestController.hpp"
 #include "DecoderBackend.hpp"
 #include "DecodedMessageReaction.hpp"
@@ -43,6 +44,7 @@
 #include "widgets/plotter.h"
 #include "widgets/widegraph.h"
 
+extern "C" void wspr_downsample_silence_ (int *);
 extern bool m_displayBand;
 extern bool no_decodes_to_UDP;
 extern bool m_band_changed;
@@ -283,6 +285,12 @@ void OperatingBandApplicationTestController::prepare ()
                    && window_->ui->bandComboBox->currentText () == window_->nominalRxBand (),
                    "Radio readiness changed saved Echo monitoring or band presentation."))
         finish (true, "Saved Echo startup established its working frequency with Monitor stopped.");
+      return;
+    }
+  if (qEnvironmentVariableIsSet ("WSJT_WSPR_RECORDING_TEST"))
+    {
+      timeout_.stop ();
+      if (wsprRecording ()) finish (true, "WSPR preserved recordings across mode and decoder changes.");
       return;
     }
   if (!rx_offset_mode_.isEmpty ())
@@ -1892,6 +1900,74 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
   return waitUntil ([&] {
     return window_->m_config.is_transceiver_online () && window_->m_rigState.online ();
   }, "The dummy radio did not come back online after the rig-failure menu scenario.");
+}
+
+bool OperatingBandApplicationTestController::wsprRecording ()
+{
+  scenario_ = "WSPR recording ownership";
+  auto& w = *window_;
+  w.m_guiTimer.stop ();
+  w.ui->actionFT4->trigger ();
+  w.on_actionSave_decoded_triggered ();
+  auto const dir = w.m_config.save_directory ();
+  w.m_fnameWE = dir.filePath ("261105_184500");
+  QFile previous {w.m_fnameWE + ".wav"};
+  if (!require (w.m_mode == "FT4" && previous.open (QIODevice::WriteOnly | QIODevice::NewOnly),
+                "Cannot prepare the previous FT4 recording.")) return false;
+  previous.close ();
+  w.m_bDecoded = true;
+  w.ui->actionWSPR->trigger ();
+  w.on_actionNone_triggered ();
+  w.killWaveFile ();
+  if (!require (w.m_mode == "WSPR" && previous.exists (),
+                "WSPR cleanup removed a retained FT4 recording.")) return false;
+
+  // Keep a replay queued while the next live period reaches Save All.
+  auto const now = QDateTime::fromString ("2026-11-05T18:47:54Z", Qt::ISODate);
+  w.m_diskData = true;
+  w.m_path = previous.fileName ();
+  w.decodeWspr (now);
+  w.p1Timer.stop ();
+  auto const command = w.m_cmndP1;
+  if (!require (w.decoderBusy () && !command.isEmpty () && command.last () == w.m_path,
+                "The replay did not acquire the decoder.")) return false;
+  w.m_diskData = false;
+  w.on_actionSave_all_triggered ();
+  w.m_dialFreqRxWSPR = 14095600;
+  int frames = 120 * 12000;
+  wspr_downsample_silence_ (&frames);
+  w.decodeWspr (now);
+  w.m_saveWAVSynchronizer.waitForFinished ();
+  auto const base = dir.filePath ("261105_1846");
+  if (!require (w.m_cmndP1 == command && !w.m_wsprRecording && w.decoderBusy ()
+                && Radio::WavFile::load (base + ".wav", frames).frames == frames
+                && QFileInfo {base + ".c2"}.size () > 0,
+                "Save All lost the live period or replaced the replay.")) return false;
+  w.endDecode (MainWindow::DecodeOwner::Wsprd, MainWindow::DecodeEndState::Aborted);
+
+  w.ui->actionFT4->trigger ();
+  w.on_actionSave_decoded_triggered ();
+  w.m_fnameWE = dir.filePath ("261105_184500");
+  w.m_bDecoded = true;
+  w.ui->actionWSPR->trigger ();
+  w.on_actionNone_triggered ();
+  w.ui->actionFT4->trigger ();
+  w.killWaveFile ();
+  if (!require (w.m_mode == "FT4" && previous.exists (),
+                "Returning to FT4 removed the previous recording.")) return false;
+
+  w.on_actionSave_decoded_triggered ();
+  w.m_fnameWE = dir.filePath ("261105_184515");
+  QFile pending {w.m_fnameWE + ".wav"};
+  if (!require (pending.open (QIODevice::WriteOnly | QIODevice::NewOnly),
+                "Cannot prepare the undecoded FT4 recording.")) return false;
+  pending.close ();
+  w.m_bDecoded = false;
+  w.killFileTimer.start (60000);
+  w.ui->actionWSPR->trigger ();
+  if (!require (w.killFileTimer.isActive (), "WSPR cancelled pending FT4 cleanup.")) return false;
+  w.killFileTimer.start (0);
+  return waitUntil ([&] {return !pending.exists ();}, "Pending FT4 cleanup did not remove the WAV.");
 }
 
 bool OperatingBandApplicationTestController::hopping ()

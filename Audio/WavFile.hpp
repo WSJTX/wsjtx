@@ -38,7 +38,7 @@ public:
   static QString writeRecording (BWFFile& wav, short const * data, qint64 samples,
                                  QIODevice::OpenMode mode);
   static void killWaveFile (QString const& name, bool saveAll, bool saveDecoded,
-                            bool bDecoded, QString const& mode);
+                            bool bDecoded);
 };
 
 }
