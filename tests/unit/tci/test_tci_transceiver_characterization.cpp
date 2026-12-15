@@ -22,6 +22,7 @@
 #include <QScopedValueRollback>
 #include <QTest>
 #include <QSignalSpy>
+#include <QThread>
 #include <QTimer>
 #include <QPointer>
 #include <QVector>
@@ -715,7 +716,7 @@ class TestTciTransceiverCharacterization final
   Q_OBJECT
 
 private:
-  bool start_with_split_reply (RigHarness& harness)
+  static bool start_with_split_reply (RigHarness& harness)
   {
     auto& rig = static_cast<TCITransceiver&> (harness.rig ());
     auto const first_report = rig.split_report_serial_;
@@ -1918,6 +1919,55 @@ private slots:
     QVERIFY (!rig.busy_split_);
     QVERIFY (!rig.tci_timer5_->isActive ());
     scenario.cancel ();
+  }
+
+  void thread_quit_during_split_confirmation_data ()
+  {
+    QTest::addColumn<bool> ("keying");
+    QTest::newRow ("shutdown") << false;
+    QTest::newRow ("before-ptt") << true;
+  }
+
+  void thread_quit_during_split_confirmation ()
+  {
+    QFETCH (bool, keying);
+    bool interrupted = false;
+    bool closed = false;
+    int failures = 0;
+    CapturedCatLog commands;
+    std::unique_ptr<QThread> worker {QThread::create ([&] {
+      RigHarness harness;
+      if (!harness.listen () || !start_with_split_reply (harness)) return;
+      auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+      rig.split_confirm_timeout_ms_ = 60000;
+      harness.set_command_handler ([&] (QString const& verb, QStringList const& args, int) {
+        if (verb != "split_enable") return false;
+        if (args == QStringList {"0"} && rig.tci_loop5_->isRunning () && rig.tci_timer5_->isActive ()) {
+          interrupted = true;
+          QThread::currentThread ()->quit ();
+        }
+        return true;
+      });
+      if (keying) {
+        // The last report matches the target but predates an outstanding split-off.
+        rig.split_ = true;
+        rig.last_sent_split_ = false;
+        auto requested = state_from (harness);
+        requested.tx_frequency (14075000);
+        requested.split (true);
+        requested.ptt (true);
+        harness.set_now (requested, 31);
+      } else rig.stop ();
+      closed = !rig.commander_ && !rig.split_wait_active_ && !rig.busy_split_ && !rig.tci_timer5_->isActive ();
+      failures = harness.failure_count ();
+    })};
+    worker->start ();
+    if (!worker->wait (30000)) qFatal ("TCI thread did not finish after quit during split confirmation");
+    QVERIFY (interrupted);
+    QVERIFY (closed);
+    QCOMPARE (failures, keying ? 1 : 0);
+    QVERIFY (!commands.text ().contains ("TCI Command Sent: trx:0,true"));
+    QVERIFY (commands.text ().contains ("TCI Command Sent: split_enable:0,false;"));
   }
 
   void split_wait_reentry_and_lifecycle_data ()

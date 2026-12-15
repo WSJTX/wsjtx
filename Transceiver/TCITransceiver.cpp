@@ -1378,7 +1378,11 @@ TCITransceiver::SplitWait TCITransceiver::wait_for_split (bool desired, quint64 
     }
     if (split_report_serial_ > report && split_ == desired) {result = SplitWait::Observed; break;}
     if (split_wait_expired_) {result = SplitWait::Timeout; break;}
-    wait_exec (tci_loop5_);
+    // After thread quit, exec() refuses entry and the confirmation timer cannot fire.
+    if (wait_exec (tci_loop5_) == -1 && lifecycle == split_lifecycle_) {
+      result = SplitWait::Interrupted;
+      break;
+    }
   }
   tci_timer5_->stop ();
   busy_split_ = false;
@@ -1445,6 +1449,8 @@ TCITransceiver::SplitWait TCITransceiver::rig_split ()
   send_split (desired);
   sendTextMessage (CmdSplitEnable + SmDP + rx_ + SmTZ);
   auto const result = wait_for_split (desired, report, lifecycle);
+  if (result == SplitWait::Interrupted)
+    throw error {desired ? tr ("TCI failed to enable split") : tr ("TCI failed to disable split")};
   if (result == SplitWait::Observed) update_split (split_);
   return result;
 }
@@ -2028,10 +2034,10 @@ auto TCITransceiver::string_to_frequency (QString const& s) const -> Frequency
   return frequency;
 }
 
-void TCITransceiver::wait_exec (QEventLoop * loop)
+int TCITransceiver::wait_exec (QEventLoop * loop)
 {
   DeferredDeleteHold hold;
-  loop->exec ();
+  return loop->exec ();
 }
 
 void TCITransceiver::mysleep1 (int ms)

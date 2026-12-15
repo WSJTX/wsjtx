@@ -168,7 +168,7 @@ protected:
   void do_modulator_stop(bool quick = false) override;
   
   void rx2_enable (bool on);
-  enum class SplitWait {Observed, Timeout, Reentered, PoweredOff, Aborted};
+  enum class SplitWait {Observed, Timeout, Reentered, PoweredOff, Aborted, Interrupted};
   SplitWait rig_split ();
   bool tx_miss_is_fatal (bool no_ignore);
   bool rx_miss_is_fatal ();
@@ -227,7 +227,7 @@ private:
   // Every mysleepN runs a nested event loop on the rig thread; the callers
   // above it still use this object and its wrappers, so none of them may be
   // deleted from inside it.
-  void wait_exec (QEventLoop *);
+  int wait_exec (QEventLoop *);
   QString mode_to_command (QString) const;
   std::unique_ptr<TransceiverBase> wrapped_; // may be null
   QString const rx_;
