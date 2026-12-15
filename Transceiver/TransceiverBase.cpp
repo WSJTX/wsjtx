@@ -305,8 +305,28 @@ void TransceiverBase::set (TransceiverState const& s,
           auto const tx_request = s.tx_frequency_command ()
             ? s.frequency_request (RigFrequency::Path::Tx)
             : RigFrequency::Request {};
+          bool rx_superseded {false};
+          if (s.rx_frequency_command () && !rx_request && s.frequency ())
+            {
+              // An untagged RX write (such as Fake It restoring RX on key-up
+              // after startup or manual tuning) supersedes any pending request
+              // still waiting on the physical RX slot for another path or dial.
+              auto& pending = frequency_results_[0];
+              if (pending.request && pending.outcome == RigFrequency::Outcome::Pending
+                  && (pending.request.path != RigFrequency::Path::Rx
+                      || !RigFrequency::within_resolution (s.frequency (), pending.request.target, frequency_resolution_)))
+                {
+                  auto const superseded = pending;
+                  pending = {};
+                  frequency_polls_remaining_[0] = 0;
+                  rx_superseded = true;
+                  Q_EMIT frequency_result (RigFrequency::Result {
+                    superseded.request, RigFrequency::Outcome::Deferred,
+                    RigFrequency::Basis::Retained, actual_.frequency (), superseded.start_serial});
+                }
+            }
           bool const rx_change = s.frequency ()
-            && ((s.rx_frequency_command () && s.frequency () != requested_.frequency ())
+            && ((s.rx_frequency_command () && (rx_superseded || s.frequency () != requested_.frequency ()))
                 || (s.mode () != UNK && s.mode () != requested_.mode ()));
           if (rx_request || tx_request)
             {
@@ -619,7 +639,7 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
     Q_EMIT frequency_result (Result {cached.request, Outcome::Deferred, Basis::Retained, current, cached.start_serial});
   Result result {request, Outcome::Pending, Basis::Retained, current, frequency_serial_};
   frequency_results_[index] = result;
-  frequency_polls_remaining_[index] = polls_to_stabilize;
+  frequency_polls_remaining_[index] = frequency_stabilize_polls ();
   if (request.target != value || (!index && !value))
     {
       result.outcome = Outcome::Rejected;
@@ -826,13 +846,14 @@ void TransceiverBase::finish_mode_command (unsigned sequence_number)
     }
   else
     {
+      auto const settle_ms = mode_stabilize_ms ();
       if (!mode_settling_started_)
         {
           // CAT writes can block the same thread that must poll for confirmation.
           mode_settling_started_ = mode_now_ ();
-          mode_timer_->start (polls_to_stabilize * 500);
+          mode_timer_->start (settle_ms);
         }
-      if (mode_now_ () - *mode_settling_started_ >= polls_to_stabilize * 500)
+      if (mode_now_ () - *mode_settling_started_ >= settle_ms)
         settle_mode ();
       else
         publish_mode_observation ();

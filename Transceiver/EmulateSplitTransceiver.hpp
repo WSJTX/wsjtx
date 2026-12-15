@@ -58,6 +58,7 @@ private:
   Frequency tx_frequency_;        // requested Tx frequency
   bool split_; // requested split state
   bool ptt_requested_ = false;
+  Frequency last_tx_dial_ = 0;
   Frequency frequency_resolution_ = 1;
   RigFrequency::Request emulated_tx_;
   RigFrequency::Request logical_rx_;

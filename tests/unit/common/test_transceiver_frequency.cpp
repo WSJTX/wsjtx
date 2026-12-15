@@ -29,6 +29,8 @@ namespace
     bool mode_readable = false;
     bool readable = true;
     int resolution_code = 0;
+    unsigned stabilize_polls = polls_to_stabilize;
+    int mode_timeout_ms = static_cast<int> (polls_to_stabilize * 500);
     void observe_rx (Frequency value) {update_rx_frequency (value, Basis::Readback);}
     void observe_tx (Frequency value) {update_other_frequency (value, Basis::Readback);}
     void observe_split (bool value) {update_split (value);}
@@ -66,7 +68,9 @@ namespace
     void do_ptt (bool value) override {update_PTT (value);}
     bool frequency_readback_expected (Path, Frequency) const override
     {return readback_expected && readable;}
+    unsigned frequency_stabilize_polls () const override {return stabilize_polls;}
     bool mode_readback_expected () const override {return mode_readable;}
+    int mode_stabilize_ms () const override {return mode_timeout_ms;}
     void refresh_mode_observation () override {if (mode_refresh) mode_refresh ();}
   };
 
@@ -1300,6 +1304,93 @@ private Q_SLOTS:
     rig.set (mode_only, 2);
     QCOMPARE (rig.rx_commands, 1);
     QCOMPARE (rig.last_rx_written, Radio::Frequency {14079000});
+  }
+
+  void custom_stabilize_budgets_govern_frequency_and_mode_confirmation ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.readback_expected = true;
+    rig.mode_readable = true;
+    rig.stabilize_polls = 6;
+    rig.mode_timeout_ms = 5000;
+    qint64 clock = 1000;
+    rig.mode_now_ = [&] {return clock;};
+    rig.start (1);
+
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    State qsy;
+    qsy.online (true);
+    qsy.frequency (14075000);
+    qsy.mode (Transceiver::DIG_U);
+    qsy.frequency_request ({1, 1, Path::Rx, 14075000});
+    qsy.tx_frequency_command (false);
+    rig.set (qsy, 2);
+
+    // Survives past the default 3-poll and 1500 ms windows.
+    for (int poll = 0; poll < 5; ++poll)
+      {
+        rig.observe_rx (14074000);
+        rig.poll_complete ();
+      }
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Pending);
+
+    clock += 4000;
+    rig.set (qsy, 3);
+    QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).kind,
+              Transceiver::ModeStatusKind::Preparing);
+
+    // Readback on the final poll confirms both frequency and mode.
+    rig.observe_rx (14075000);
+    rig.poll_complete ();
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Established);
+    rig.report_mode (Transceiver::DIG_U);
+    QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).kind,
+              Transceiver::ModeStatusKind::Observed);
+    QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).mode,
+              Transceiver::DIG_U);
+  }
+
+  void untagged_rx_write_supersedes_pending_tx_request_on_rx_slot ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.readback_expected = true;
+    rig.start (1);
+
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+    // Simulate Fake It key-down placing a Path::Tx request onto the physical RX slot.
+    State key_down;
+    key_down.online (true);
+    key_down.frequency (14074500);
+    key_down.frequency_request (Path::Rx, {1, 7, Path::Tx, 14074500});
+    key_down.tx_frequency_command (false);
+    key_down.ptt (true);
+    rig.set (key_down, 2);
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Pending);
+
+    // Key-up restores the RX dial without a tagged RX request (e.g. startup or manual dial).
+    State key_up;
+    key_up.online (true);
+    key_up.frequency (14074000);
+    key_up.rx_frequency_command (true);
+    key_up.tx_frequency_command (false);
+    key_up.ptt (false);
+    rig.set (key_up, 3);
+    auto const superseded = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (superseded.request.id, quint64 {7});
+    QCOMPARE (superseded.request.path, Path::Tx);
+    QCOMPARE (superseded.outcome, Outcome::Deferred);
+
+    // Subsequent RX polls must not fail the superseded TX request.
+    auto const before_polls = results.size ();
+    for (int poll = 0; poll < 5; ++poll)
+      {
+        rig.observe_rx (14074000);
+        rig.poll_complete ();
+      }
+    QCOMPARE (results.size (), before_polls);
   }
 
   void repeated_nested_failure_is_reported_once_per_connection ()
