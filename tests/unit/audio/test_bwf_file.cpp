@@ -142,6 +142,24 @@ class TestBWFFile
   Q_OBJECT
 
 private:
+  Q_SLOT void save_recreates_missing_directory_and_reports_blocked_paths ()
+  {
+    QTemporaryDir root;
+    QVERIFY (root.isValid ());
+    auto const name = root.filePath ("missing/save/261105_184600");
+    short const audio[] {1, -2, 3};
+    auto const save = [&] (QString const& path) {
+      return Radio::WavFile::save (path, audio, 3, "K1ABC", "FN42", "FT8", 0,
+                                   14074000, {}, {}, {});
+    };
+    QCOMPARE (save (name), QString {});
+    auto const wav = name + ".wav";
+    QCOMPARE (Radio::WavFile::load (wav, 3).frames, 3);
+    auto const blocked = wav + "/261105_184615";
+    QVERIFY (save (blocked).contains (blocked));
+    QCOMPARE (Radio::WavFile::load (wav, 3).frames, 3);
+  }
+
   Q_SLOT void preserves_pcm_metadata_outside_device_formats_data ()
   {
     QTest::addColumn<int> ("byteOrder");
