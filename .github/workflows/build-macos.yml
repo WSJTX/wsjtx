@@ -245,6 +245,8 @@ jobs:
         run: echo "HOMEBREW_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
 
       - name: Install dependencies
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: ${{ inputs.arch == 'x86_64' && '1' || '' }}
         run: |
           brew install cmake autoconf automake libtool asciidoctor ccache pkg-config
           if [ "$QT_MAJOR" = 6 ]; then brew install ninja; fi
