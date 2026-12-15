@@ -17,6 +17,7 @@ QT_VERSION = "6.12.1"
 MODULES_FILE = Path(".github/scripts/qt6-source-modules.tsv")
 SECURITY_PATCHES_FILE = Path(".github/scripts/qt6-security-patches.tsv")
 PATCH_DIR = Path(".github/patches/qt6")
+CAPTURE_DURATION = (PATCH_DIR / "qt6.12.1-capture-duration.patch").as_posix()
 SOUNDEFFECT_DRAIN = (PATCH_DIR / "qt6.12.1-pulse-soundeffect-drain.patch").as_posix()
 PULSE_PATCHES = {
     (PATCH_DIR / "qt6.12.1-pulse-device-fixes.patch").as_posix(),
@@ -180,6 +181,8 @@ def write_notices(prefix, version, output):
     if "qtmultimedia" in built:
         platform = recipe_inputs.get("platform", "")
         applied = {location for module, _, location in patches if module == "qtmultimedia"}
+        if CAPTURE_DURATION not in applied:
+            raise ValueError(f"Qt SDK is missing capture duration patch receipt: {CAPTURE_DURATION}")
         if platform == "Linux" and (missing := PULSE_PATCHES - applied):
             raise ValueError(f"Linux release SDK is missing PulseAudio patch receipts: {sorted(missing)}")
         if platform == "Windows" or platform.startswith(("MINGW32_NT-", "MINGW64_NT-")):
