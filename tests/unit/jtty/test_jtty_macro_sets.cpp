@@ -320,6 +320,28 @@ private slots:
     QCOMPARE (library.currentIndex (), 0);
   }
 
+  void cwDefaultsCarryTheirMacros ()
+  {
+    Jtty::MacroLibrary cw {Jtty::Flavour::Cw};
+    // CQ: a whole over, keying and unkeying itself.
+    QCOMPARE (cw.sets ().at (0).macros[0].label, QStringLiteral ("CQ"));
+    QCOMPARE (cw.sets ().at (0).macros[0].text,
+              QStringLiteral ("%[CQ CQ CQ DE %M %M %M K%] "));
+    // Openers leave the over running, so they end in a space to finish the
+    // word and let typing continue.
+    QVERIFY (cw.sets ().at (0).macros[1].text.endsWith (QLatin1Char (' ')));
+    QVERIFY (cw.sets ().at (1).macros[0].text.endsWith (QLatin1Char (' ')));
+    // Chat's pieces append; only the last two end the over.
+    auto const& chat = cw.sets ().at (2);
+    QCOMPARE (chat.macros[5].text, QStringLiteral ("%R "));
+    QVERIFY (!chat.macros[0].text.contains (QStringLiteral ("%]")));
+    QVERIFY (chat.macros[7].text.endsWith (QStringLiteral ("%]")));
+    QVERIFY (chat.macros[8].text.endsWith (QStringLiteral ("%]")));
+    // JTTY's are untouched by any of this.
+    Jtty::MacroLibrary jtty;
+    QCOMPARE (jtty.sets ().at (0).macros[0].text, QStringLiteral ("%[CQ %M CQ%]"));
+  }
+
   void cwAndJttySetsAreIndependent ()
   {
     QString const path = settingsPath (QStringLiteral ("perMode"));
@@ -335,8 +357,8 @@ private slots:
       QCOMPARE (int (cw.sets ().at (0).enterRole), int (Jtty::EnterRole::Run));
       QCOMPARE (int (cw.sets ().at (1).enterRole), int (Jtty::EnterRole::SearchAndPounce));
       QCOMPARE (int (cw.sets ().at (2).enterRole), int (Jtty::EnterRole::Off));
-      // CW's defaults are empty: K1JT writes them.
-      QVERIFY (cw.sets ().at (0).macros[0].text.isEmpty ());
+      // CW's defaults are its own, not JTTY's.
+      QVERIFY (cw.sets ().at (0).macros[0].text.contains (QStringLiteral ("CQ CQ CQ")));
       jtty.setMacro (0, 1, {QStringLiteral ("J"), QStringLiteral ("%[JTTY%]")});
       cw.setMacro (0, 1, {QStringLiteral ("C"), QStringLiteral ("%[CW%]")});
       jtty.save (settings);

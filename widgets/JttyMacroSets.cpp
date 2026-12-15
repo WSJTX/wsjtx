@@ -50,16 +50,38 @@ namespace Jtty
   MacroSet defaultMacroSet (QString const& builtIn, Flavour flavour)
   {
     if (flavour == Flavour::Cw) {
-      // Definitions are K1JT's to write; the sets exist so they have somewhere
-      // to go. Enter roles follow the JTTY set each one corresponds to.
+      // K1JT's, for CW EME. Trailing spaces are deliberate: they finish the
+      // word so the operator can keep typing after the macro.
       if (builtIn == QStringLiteral ("CQ")) {
-        return makeSet (builtIn, builtIn, EnterRole::Run, {});
+        return makeSet (builtIn, builtIn, EnterRole::Run, {
+            {QStringLiteral ("CQ"), QStringLiteral ("%[CQ CQ CQ DE %M %M %M K%] ")},
+            {QStringLiteral ("Open"), QStringLiteral ("%[%H DE %M ")},
+            {QStringLiteral ("Over"), QStringLiteral ("%H DE %M%]")},
+            {QStringLiteral ("Sign off"), QStringLiteral ("%H DE %M SK EE%]")},
+          });
       }
       if (builtIn == QStringLiteral ("Answer")) {
-        return makeSet (builtIn, builtIn, EnterRole::SearchAndPounce, {});
+        return makeSet (builtIn, builtIn, EnterRole::SearchAndPounce, {
+            {QStringLiteral ("Answer"), QStringLiteral ("%[%H DE %M ")},
+            {QStringLiteral ("Open"), QStringLiteral ("%[%H DE %M ")},
+            {QStringLiteral ("Over"), QStringLiteral ("%H DE %M%] ")},
+            {QStringLiteral ("Sign off"), QStringLiteral ("%H DE %M SK EE%]")},
+          });
       }
       if (builtIn == QStringLiteral ("Chat")) {
-        return makeSet (builtIn, builtIn, EnterRole::Off, {});
+        // Pieces, not whole overs: these append and the operator keys with F9.
+        // Only the last two end the over.
+        return makeSet (builtIn, builtIn, EnterRole::Off, {
+            {QStringLiteral ("CQ"), QStringLiteral ("CQ ")},
+            {QStringLiteral ("DE"), QStringLiteral ("DE ")},
+            {QStringLiteral ("DX Call"), QStringLiteral ("%H ")},
+            {QStringLiteral ("My Call"), QStringLiteral ("%M ")},
+            {QStringLiteral ("RRR"), QStringLiteral ("RRR ")},
+            {QStringLiteral ("Rpt"), QStringLiteral ("%R ")},
+            {QStringLiteral ("TNX 73"), QStringLiteral ("TNX 73 ")},
+            {QStringLiteral ("KK"), QStringLiteral ("KK%]")},
+            {QStringLiteral ("SK"), QStringLiteral ("SK EE%]")},
+          });
       }
       return {};
     }
