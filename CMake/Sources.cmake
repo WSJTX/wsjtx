@@ -94,6 +94,7 @@ set (wsjt_qt_CXXSRCS
   widgets/EmeCabrilloDialog.cpp
   MultiSettings.cpp
   SettingsBackup.cpp
+  Call3.cpp
   validators/MaidenheadLocatorValidator.cpp
   validators/CallsignValidator.cpp
   widgets/SplashScreen.cpp

@@ -1,5 +1,6 @@
 //---------------------------------------------------------- MainWindow
 #include "mainwindow.h"
+#include "Call3.hpp"
 #include "Theme.hpp"
 #include "RoundRobinSelection.hpp"
 #include "FastDecode.hpp"
@@ -11270,44 +11271,18 @@ void MainWindow::clearDX ()
   m_QSOProgress = CALLING;
 }
 
-void MainWindow::lookup()
+void MainWindow::lookup ()
 {
-  QString hisCall {ui->dxCallEntry->text()};
-  QString hisgrid0 {ui->dxGridEntry->text()};
-  if (!hisCall.size ()) return;
-  QFile f {m_config.writeable_data_dir ().absoluteFilePath ("CALL3.TXT")};
-  if (f.open (QIODevice::ReadOnly | QIODevice::Text))
+  auto const call = ui->dxCallEntry->text ();
+  if (call.isEmpty ()) return;
+  auto const current = ui->dxGridEntry->text ();
+  auto const grid = Call3::lookup (m_config.writeable_data_dir (), call);
+  if (grid.isEmpty ())
     {
-      char c[132];
-      qint64 n=0;
-      for(int i=0; i<999999; i++) {
-        n=f.readLine(c,sizeof(c));
-        if(n <= 0) {
-          if(!hisgrid0.contains(MainWindow::grid_regexp)) {
-            ui->dxGridEntry->clear();
-          }
-          break;
-        }
-        QString t=QString(c);
-        int i1=t.indexOf(",");
-        if(t.left(i1)==hisCall) {
-          QString hisgrid=t.mid(i1+1,6);
-          i1=hisgrid.indexOf(",");
-          if(i1>0) {
-            hisgrid=hisgrid.mid(0,4);
-          } else {
-            hisgrid=hisgrid.mid(0,6).toUpper();
-          }
-          if (hisgrid != hisgrid0
-              && (hisgrid0.isEmpty()
-                  || (hisgrid0.size() == 4 && hisgrid.left(4) == hisgrid0))) {
-            ui->dxGridEntry->setText(hisgrid);
-          }
-          break;
-        }
-      }
-      f.close();
+      if (!current.contains (grid_regexp)) ui->dxGridEntry->clear ();
     }
+  else if (grid != current && (current.isEmpty () || (current.size () == 4 && grid.startsWith (current))))
+    ui->dxGridEntry->setText (grid);
 }
 
 

@@ -1491,7 +1491,6 @@ private:
   bool    m_saveDecoded;
   bool    m_saveAll;
   bool    m_widebandDecode;
-  bool    m_call3Modified;
   bool    m_dataAvailable;
   bool    m_bDecoded;
   bool    m_noSuffix;

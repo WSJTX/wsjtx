@@ -94,6 +94,10 @@ add_executable (test_callsign_validator
 target_link_libraries (test_callsign_validator ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Gui)
 wsjt_add_qt_test (test_callsign_validator test_callsign_validator)
 
+add_executable (test_call3 test_call3.cpp)
+target_link_libraries (test_call3 wsjt_qt ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_call3 test_call3)
+
 add_executable (test_livecq_callsign
   test_livecq_callsign.cpp
 )

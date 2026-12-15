@@ -57,6 +57,14 @@ QString MainWindow::checkQsoCompletionTest (QString const& requestedProfile)
   ui->lookupButton->click ();
   if (ui->dxGridEntry->text () != "EN34AB")
     return "Lookup did not recover the locator saved by the main window's Add button.";
+  ui->dxGridEntry->setText ("EN34CD");
+  lookup ();
+  if (ui->dxGridEntry->text () != "EN34CD")
+    return "Lookup overwrote a more recent six-character grid.";
+  ui->dxGridEntry->setText ("EN34");
+  lookup ();
+  if (ui->dxGridEntry->text () != "EN34AB")
+    return "Lookup did not extend a matching grid square.";
   ui->dxCallEntry->clear ();
   ui->dxGridEntry->clear ();
 
