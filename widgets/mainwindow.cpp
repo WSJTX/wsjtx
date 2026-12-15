@@ -13777,16 +13777,18 @@ void MainWindow::transmit (double snr)
   }
 
   if (request.mode == "JTTY") {
-    m_jttyTxLifecycle.markTransmitting ();
-    m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
-    toneSpacing=-2.0;                     //Transmit a pre-computed, filtered waveform.
-    double txt=m_nsym_jtty*384.0/12000.0;
-    request.symbols_length = m_nsym_jtty;
     request.frames_per_symbol = 384.0;
+    if (request.tuning) {
+      request.symbols_length = 1;
+    } else {
+      m_jttyTxLifecycle.markTransmitting ();
+      m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
+      request.symbols_length = m_nsym_jtty;
+      request.tr_period_s = m_nsym_jtty * request.frames_per_symbol / 12000.0;
+    }
     request.frequency_hz = ui->TxFreqSpinBox_2->value () - m_operatingFrequency.audioOffset ();
-    request.tone_spacing = toneSpacing;
+    request.tone_spacing = -2.0;
     request.synchronize = false;
-    request.tr_period_s = txt;
     dispatchTxRequest (request);
   }
 

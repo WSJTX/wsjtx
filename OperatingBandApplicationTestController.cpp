@@ -349,6 +349,9 @@ bool OperatingBandApplicationTestController::echoTune ()
     window_->guiUpdateAt (start);
     if (!waitUntil ([&] {return window_->m_rigState.ptt () && modulator->isActive ();},
                     "No PTT or audio.")) return false;
+    if (mode == "JTTY"
+        && !require (request.symbols_length == 1 && request.tr_period_s == window_->m_TRperiod,
+                     "Tune must hold one tone for the mode period without a JTTY message.")) return false;
     // The scripted sink leaves the first 200 ms available, within Echo's first symbol.
     std::array<qint16, TX_SAMPLE_RATE / 5> pcm {};
     qint64 bytes = 0;
@@ -385,6 +388,8 @@ bool OperatingBandApplicationTestController::echoTune ()
       if (option == ui->rbFixedTone) continue;
       ui->actionFT8->trigger ();
       if (!transmit ("FT8", option, true)) return false;
+      ui->actionJTTY->trigger ();
+      if (!transmit ("JTTY", option, true)) return false;
       ui->actionEcho->trigger ();
       if (!transmit ("Echo", option, true) || !transmit ("Echo", option, false)) return false;
     }
