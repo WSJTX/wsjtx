@@ -357,6 +357,7 @@ void TransceiverBase::set (TransceiverState const& s,
 
               requested_.frequency (actual_.frequency ());
               requested_.mode (actual_.mode ());
+              requested_.rx_mode (UNK);   // follows mode, as the pair must
             }
           // RX preparation can dispatch another command while waiting for the rig.
           bool const key_tx = ptt_on && requested_.ptt ();
@@ -774,6 +775,10 @@ void TransceiverBase::update_mode (MODE m)
   CAT_TRACE ("mode: " << m);
   actual_.mode (m);
   requested_.mode (m);    // track rig changes
+  // The Rx VFO carries commanded_rx_mode_, not m, when the two differ. Left
+  // stale here, the next command compares a fresh mode against an old Rx mode
+  // and can conclude nothing has changed when the Rx VFO must move.
+  requested_.rx_mode (commanded_rx_mode_);
 }
 
 void TransceiverBase::observe_mode (MODE m)
