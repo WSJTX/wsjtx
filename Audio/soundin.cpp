@@ -190,7 +190,6 @@ void SoundInput::start(AudioDeviceInfo const& requestedDevice, int framesPerBuff
       auto const stream_ok = checkStream ();
       if (stream_ok && m_healthTimer && m_stream->state () == QAudio::ActiveState)
         m_healthTimer->start ();
-      cummulative_lost_usec_ = -1;
       if (!stream_ok)
         {
           clearStreamDescriptor ();
@@ -206,6 +205,7 @@ void SoundInput::start(AudioDeviceInfo const& requestedDevice, int framesPerBuff
 void SoundInput::suspend ()
 {
   m_suspended = true;
+  m_lastInputOffsetUsecs.reset ();
   if (m_healthTimer) m_healthTimer->stop ();
   if (m_stream)
     {
@@ -235,7 +235,7 @@ void SoundInput::resume ()
 
   if (m_stream)
     {
-//      m_stream->resume ();
+      m_lastInputOffsetUsecs.reset ();
       m_stream->start (m_sink);  // better stop and restart audio (fixes issues on Linux and macOS)
       if (checkStream ())
         {
@@ -275,6 +275,7 @@ void SoundInput::handleStateChanged (QAudio::State newState)
 #endif
 
     case QAudio::StoppedState:
+      m_lastInputOffsetUsecs.reset ();
       if (!checkStream ())
         {
           Q_EMIT status (tr ("Error"));
@@ -287,43 +288,56 @@ void SoundInput::handleStateChanged (QAudio::State newState)
     }
 }
 
+qint64 SoundInput::updateInputTiming (qint64 elapsed, qint64 processed)
+{
+  // Qt 6.12.1 can report zero after 2^31 captured frames. The audio thread
+  // must keep draining the device even when the timing counters disagree.
+  if (elapsed < 0 || processed <= 0)
+    {
+      m_lastInputOffsetUsecs.reset ();
+      return 0;
+    }
+
+  constexpr qint64 day = 86'400'000'000LL;
+  auto offset = elapsed - processed;
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+  // Some QAudioInput backends wrap elapsed time every 24 hours.
+  if (offset < -day / 2)
+    {
+      offset %= day;
+      if (offset < -day / 2) offset += day;
+    }
+#endif
+  if (std::abs (offset) > day / 2)
+    {
+      m_lastInputOffsetUsecs.reset ();
+      return 0;
+    }
+
+  auto const change = offset - m_lastInputOffsetUsecs.value_or (offset);
+  m_lastInputOffsetUsecs = offset;
+  return change;
+}
+
 void SoundInput::reset (bool report_dropped_frames)
 {
-  if (m_stream)
+  if (!m_stream || m_suspended || m_stream->state () == QAudio::StoppedState) return;
+
+  auto const elapsed = m_stream->elapsedUSecs ();
+  auto const processed = m_stream->processedUSecs ();
+  auto const lost_usec = updateInputTiming (elapsed, processed);
+  if (report_dropped_frames && std::abs (lost_usec) > 240'000)
     {
-      auto elapsed_usecs = m_stream->elapsedUSecs ();
-      while (std::abs (elapsed_usecs - m_stream->processedUSecs ())
-             > 24 * 60 * 60 * 500000ll) // half day
-        {
-          // QAudioInput::elapsedUSecs() wraps after 24 hours
-          elapsed_usecs += 24 * 60 * 60 * 1000000ll;
-        }
-      // don't report first time as we don't yet known latency
-      if (cummulative_lost_usec_ != std::numeric_limits<qint64>::min () && report_dropped_frames)
-        {
-          auto lost_usec = elapsed_usecs - m_stream->processedUSecs () - cummulative_lost_usec_;
-      // disable log warnings on dropped audio for now, as detection is not reliable
-//          if (std::abs (lost_usec) > 48000 / 5)
-//            {
-//              LOG_WARN ("Detected dropped audio source samples: "
-//                        << m_stream->format ().framesForDuration (lost_usec)
-//                        << " (" << std::setprecision (4) << lost_usec / 1.e6 << " S)");
-//            }
-//          else if (std::abs (lost_usec) > 5 * 48000)
-          if (std::abs (lost_usec) > 5 * 48000)
-            {
-              LOG_ERROR ("Detected excessive dropped audio source samples: "
-                        << m_stream->format ().framesForDuration (lost_usec)
-                         << " (" << std::setprecision (4) << lost_usec / 1.e6 << " S)");
-            }
-        }
-      cummulative_lost_usec_ = elapsed_usecs - m_stream->processedUSecs ();
+      auto const frames = lost_usec * m_stream->format ().sampleRate () / 1'000'000;
+      LOG_ERROR ("Detected excessive dropped audio source samples: "
+                 << frames << " (" << std::setprecision (4) << lost_usec / 1.e6 << " S)");
     }
 }
 
 void SoundInput::stop()
 {
   ++m_streamSequence;
+  m_lastInputOffsetUsecs.reset ();
   if (m_healthTimer) m_healthTimer->stop ();
   if (m_stream)
     {

@@ -23,6 +23,45 @@ class TestSoundInput : public QObject
   Q_OBJECT
 
 private Q_SLOTS:
+  void invalid_processed_time_breaks_the_dropped_sample_baseline ()
+  {
+    SoundInput input;
+    constexpr qint64 rollover = (1LL << 31) * 1'000'000 / 48'000;
+    QCOMPARE (input.updateInputTiming (rollover, rollover - 10'000), 0LL);
+    QCOMPARE (input.updateInputTiming (rollover + 10'000, 0), 0LL);
+    QCOMPARE (input.updateInputTiming (rollover + 20'000, 0), 0LL);
+    QCOMPARE (input.updateInputTiming (rollover + 30'000, rollover), 0LL);
+    QCOMPARE (input.updateInputTiming (rollover * 2, 10'000), 0LL);
+
+    auto const now = rollover * 2;
+    QCOMPARE (input.updateInputTiming (now, now - 500'000), 0LL);
+    QCOMPARE (input.updateInputTiming (now + 1'000'000, now + 200'000), 300'000LL);
+    QCOMPARE (input.updateInputTiming (now + 2'000'000, now + 1'500'000), -300'000LL);
+    input.stop ();
+    QCOMPARE (input.updateInputTiming (20'000, 10'000), 0LL);
+  }
+
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+  void elapsed_time_wrap_preserves_the_latency_baseline ()
+  {
+    SoundInput input;
+    constexpr qint64 day = 86'400'000'000LL;
+    QCOMPARE (input.updateInputTiming (day - 10'000, day - 20'000), 0LL);
+    QCOMPARE (input.updateInputTiming (500'000, day + 190'000), 300'000LL);
+    QCOMPARE (input.updateInputTiming (500'000, 2 * day + 490'000), -300'000LL);
+  }
+#endif
+
+  void suspend_and_stop_discard_the_previous_latency ()
+  {
+    SoundInput input;
+    input.updateInputTiming (1'000'000, 950'000);
+    input.suspend ();
+    QCOMPARE (input.updateInputTiming (1'000'000, 500'000), 0LL);
+    input.handleStateChanged (QAudio::StoppedState);
+    QCOMPARE (input.updateInputTiming (1'000'000, 950'000), 0LL);
+  }
+
   void stopped_input_does_not_keep_polling_health ()
   {
     SoundInput input;
