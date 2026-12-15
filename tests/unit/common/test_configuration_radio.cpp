@@ -1511,8 +1511,12 @@ private slots:
       {
         configuration_->transceiver_offline ();
         QVERIFY (s.server.wait_for ([&] { return s.server.client_disconnected (); }, 3000));
+        s.previous = {};
         QVERIFY (openFrequencySession ());
       }
+    QVERIFY (s.server.client_connected ());
+    if (action != "button") QCOMPARE (s.server.connection_count (), 2);
+    QVERIFY (s.observedMode != Transceiver::DIG_U);
     s.holdMode = false;
     s.selectMode ("digu");
     QVERIFY (s.server.wait_for ([&] { return s.observedMode == Transceiver::DIG_U; }, 3000));
@@ -1680,11 +1684,20 @@ private slots:
     QObject capture;
     connect (&dialog (), &Configuration::impl::set_transceiver, &capture,
       [&] (Transceiver::TransceiverState const& state, unsigned) { commands.push_back (state); });
+    auto const target = s.appliedTx + 1000;
     QVERIFY (configuration_->transceiver_tx_frequency (
-      s.appliedRx + 1000, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+      target, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
     QVERIFY (!commands.isEmpty ());
+    auto const request = commands.first ().frequency_request (RigFrequency::Path::Tx);
+    QCOMPARE (request.target, target);
+    QVERIFY (s.server.wait_for ([&] {
+      for (auto const& result : s.results)
+        if (RigFrequency::same_operation (result.request, request)
+            && result.outcome == RigFrequency::Outcome::Established && result.applied == target) return true;
+      return false;
+    }, 8000));
+    QCOMPARE (s.appliedTx, target);
     for (auto const& command : commands) QCOMPARE (command.mode (), Transceiver::UNK);
-    QVERIFY (s.server.wait_for ([&] { return s.appliedTx == s.appliedRx + 1000; }, 3000));
     QCOMPARE (s.modeWrites (), initialWrites);
     QCOMPARE (s.appliedMode, QString {"digu"});
     QVERIFY (configuration_->radio_mode_ready ());
