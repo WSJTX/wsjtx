@@ -1052,6 +1052,9 @@ if (WSJT_ENABLE_TESTS)
       samples/FST4+FST4W/201230_0300.wav
       test/fixtures/fst4w_201230_0300.expected.txt
       --fst4w -p 1800 -f 1433 -F 100 -d 3)
+    if (WSJT_ENABLE_TSAN)
+      set_tests_properties (test_jt9_golden_fst4w_201230_0300 PROPERTIES TIMEOUT 600)
+    endif ()
     wsjt_add_jt9_golden_test (
       test_jt9_golden_ft4_000000_000002
       samples/FT4/000000_000002.wav

@@ -580,6 +580,9 @@ wsjt_add_qt_test (test_configuration_preferences test_configuration_preferences)
 set_tests_properties (test_configuration_preferences PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   TIMEOUT 60)
+if (WSJT_ENABLE_TSAN)
+  set_tests_properties (test_configuration_preferences PROPERTIES TIMEOUT 360)
+endif ()
 if (CMAKE_HOST_WIN32 AND WIN32)
   # The offscreen plugin uses FreeType and needs a font directory for the chooser.
   set_property (TEST test_configuration_preferences APPEND PROPERTY ENVIRONMENT

@@ -209,6 +209,7 @@ endforeach ()
 set_tests_properties (${receive_handoff_tests} PROPERTIES
   TIMEOUT 30 LABELS "receive-handoff")
 if (WSJT_ENABLE_TSAN)
+  set_tests_properties (test_receive_audio_handoff PROPERTIES TIMEOUT 180)
   # Do not inherit GUI event-dispatch suppressions: they can hide the very
   # application callback accesses that these tests are intended to expose.
   set_tests_properties (${receive_handoff_tests} PROPERTIES
