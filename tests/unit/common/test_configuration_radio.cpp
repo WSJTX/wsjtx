@@ -392,6 +392,16 @@ class TestConfigurationRadio final : public QObject
     return configuration_->radio_mode_yielded () && ui ().test_PTT_push_button->isEnabled ();
   }
 
+  void verifyRetryDelay (qint64 before, qint64 delay)
+  {
+    auto& d = dialog ();
+    auto const after = d.recovery_now ();
+    // The retry was scheduled between these samples, even if it is already due.
+    QVERIFY (!d.recovery_.paused ());
+    QVERIFY (d.recovery_.remaining (before) >= delay);
+    QVERIFY (d.recovery_.remaining (after) <= delay);
+  }
+
   using DialogAction = std::function<void (QDialog&)>;
   DialogAction on_show_;
   QStringList messages_;
@@ -3896,6 +3906,7 @@ private slots:
     auto const accepted = d.rig_params_;
     QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
     QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+    auto const before = d.recovery_now ();
     d.handle_transceiver_failure ("connection lost");
     QVERIFY (configuration_->recovery_active ());
     QCOMPARE (failures.count (), 0);
@@ -3904,8 +3915,7 @@ private slots:
     QVERIFY (!session->isValid ());
     ui ().CAT_port_combo_box->setEditText ("/dev/unaccepted-edit");
     QVERIFY (d.recovery_parameters_ == accepted);
-    auto const remaining = d.recovery_.remaining (d.recovery_now ());
-    QVERIFY (remaining > 0 && remaining <= 1000);
+    verifyRetryDelay (before, 1000);
     configuration_->stop_recovery ();
     QVERIFY (!configuration_->recovery_active ());
     QVERIFY (!d.recovery_.dispatch (d.recovery_now () + 1000000));
@@ -3920,6 +3930,8 @@ private slots:
     d.have_rig_ = true;
     d.rig_changed_ = true;
     configuration_->pause_recovery (true);
+    auto const pausedDelay = d.recovery_.remaining (d.recovery_now ());
+    QVERIFY (pausedDelay >= 0);
     ui ().CAT_port_combo_box->setEditText ("/dev/cancelled-edit");
     QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
     d.reject ();
@@ -3927,8 +3939,9 @@ private slots:
     QVERIFY (d.recovery_.paused ());
     QCOMPARE (starts.count (), 0);
     QCOMPARE (ui ().CAT_port_combo_box->currentText (), d.rig_params_.serial_port);
+    auto const before = d.recovery_now ();
     configuration_->pause_recovery (false);
-    QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+    verifyRetryDelay (before, pausedDelay);
   }
 
   void testCatPreservesRecoveringSessionDuringTxInhibit ()
@@ -4016,7 +4029,9 @@ private slots:
   {
     auto& d = dialog ();
     ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    ui ().PTT_VOX_radio_button->setChecked (true);
     QVERIFY (d.open_rig ());
+    QTRY_VERIFY_WITH_TIMEOUT (d.recovery_cat_online_, 8000);
     auto const old = d.rig_instance_.data ();
     QVERIFY (old);
     QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
@@ -4033,8 +4048,12 @@ private slots:
   {
     auto& d = dialog ();
     ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    ui ().PTT_VOX_radio_button->setChecked (true);
     QVERIFY (d.open_rig ());
+    QTRY_VERIFY_WITH_TIMEOUT (d.recovery_cat_online_, 8000);
     auto const old = d.rig_instance_.data ();
+    QVERIFY (old);
+    configuration_->pause_recovery (true);
     d.rig_params_.hamlib_audio_tx = true;
     d.opened_rig_parameters_ = d.rig_params_;
     d.recovery_established_ = true;
@@ -4050,7 +4069,9 @@ private slots:
     QCOMPARE (failures.count (), 0);
     QCOMPARE (d.recovery_.attempts (), 0);
     QVERIFY (configuration_->recovery_active ());
+    QCOMPARE (d.recovery_.remaining (d.recovery_now ()), qint64 {1000});
     configuration_->transceiver_offline ();
+    configuration_->pause_recovery (false);
     QVERIFY (!configuration_->recovery_active ());
     QVERIFY (!d.recovery_.dispatch (d.recovery_now () + 100000));
   }
@@ -4076,11 +4097,12 @@ private slots:
     d.recovery_established_ = !active;
     if (active) d.recovery_.begin ();
     QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    auto const before = d.recovery_now ();
     d.handle_recovery_failure (HamlibStreamSession::FailureKind::Backend,
       "open", result, 0, 0, "backend refused");
     QCOMPARE (terminal.count (), 0);
     QVERIFY (d.recovery_.active ());
-    QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+    verifyRetryDelay (before, 1000);
     QVERIFY (!d.hamlib_stream_session_);
   }
 
@@ -4125,6 +4147,7 @@ private slots:
     QCOMPARE (session->watchdogFailureCurrent (), state != 1);
     QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
     QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    auto const before = d.recovery_now ();
     d.handle_recovery_failure (watchdog ? HamlibStreamSession::FailureKind::Watchdog
                                        : HamlibStreamSession::FailureKind::Backend,
       operation, -RIG_EIO, generation + (state == 3 ? 1 : 0), 0, "receive progress unavailable");
@@ -4134,7 +4157,7 @@ private slots:
     QCOMPARE (session->isValid (), !recovers);
     if (recovers)
       {
-        QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+        verifyRetryDelay (before, 1000);
         QVERIFY (!d.hamlib_stream_session_);
       }
     else
@@ -4252,12 +4275,12 @@ private slots:
     configuration_->pause_recovery (true);
     QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Reconnected);
     configuration_->pause_recovery (false);
+    auto const before = d.recovery_now ();
     d.handle_recovery_failure (HamlibStreamSession::FailureKind::Backend,
       "poll", -RIG_EIO, 0, 0, "flap");
     QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Recovering);
     QCOMPARE (d.recovery_.attempts (), 1);
-    auto const delay = d.recovery_.remaining (d.recovery_now ());
-    QVERIFY (delay > 1000 && delay <= 2000);
+    verifyRetryDelay (before, 2000);
   }
 
   void healthyCompletionClearsPresentation ()
@@ -4300,9 +4323,9 @@ private slots:
     configuration_->retry_recovery ();
     QCOMPARE (d.recovery_.attempts (), 0);
     d.rig_teardown_pending_ = false;
+    auto const before = d.recovery_now ();
     d.recovery_teardown_complete ();
-    auto const delay = d.recovery_.remaining (d.recovery_now ());
-    QVERIFY (delay > 0 && delay <= 1000);
+    verifyRetryDelay (before, 1000);
     QVERIFY (d.recovery_timer_.isActive ());
     QVERIFY (d.recovery_parameters_ == d.rig_params_);
     configuration_->transceiver_offline ();
