@@ -7,6 +7,7 @@
 #include <array>
 #include <QAudio>
 #include "widgets/AlertSound.hpp"
+#include "widgets/UdpWindowNotification.hpp"
 #include <QCoreApplication>
 #include <cstring>
 #include <cstdlib>
@@ -1132,12 +1133,13 @@ MainWindow::MainWindow(QDir const& temp_directory,
           ui->tx5->setCurrentText (text);
         }
         if (send) {
+          if (text.isEmpty () && !ui->txb5->isEnabled ()) return;
           ui->txb5->click ();
         } else if (text.isEmpty ()) {
           ui->tx5->setCurrentText (text);
         }
+        notifyAcceptedUdpRequest ();
       }
-      QApplication::alert (this);
     });
 
   connect (m_messageClient, &MessageClient::highlight_callsign, ui->decodedTextBrowser,
@@ -14333,6 +14335,12 @@ void MainWindow::on_leEchoMessage_textChanged()
 }
 
 
+void MainWindow::notifyAcceptedUdpRequest ()
+{
+  notifyUdpWindow (*this, m_config.udpWindowToFront (), m_config.udpWindowRestore (),
+                   [this] { QApplication::alert (this); });
+}
+
 // Takes a decoded CQ line and sets it up for reply
 void MainWindow::replyToCQ (QTime time, qint32 snr, float delta_time, quint32 delta_frequency
                             , QString const& mode, QString const& message_text
@@ -14349,17 +14357,6 @@ void MainWindow::replyToCQ (QTime time, qint32 snr, float delta_time, quint32 de
     .arg (delta_frequency, 4)
     .arg (mode, -2)
     .arg (message_text);
-  if (m_config.udpWindowToFront ())
-    {
-      show ();
-      raise ();
-      activateWindow ();
-    }
-  if (m_config.udpWindowRestore () && isMinimized ())
-    {
-      showNormal ();
-      raise ();
-    }
   DecodedText message {message_line, m_mode};
   auto const& fields = message.fields();
   if (fields.cq || fields.destination.section (' ', 0, 0) == "QRZ" || fields.exchange == "73"
@@ -14370,9 +14367,10 @@ void MainWindow::replyToCQ (QTime time, qint32 snr, float delta_time, quint32 de
   Qt::KeyboardModifiers kbmod {modifiers << 24};
   auto const snapshot = qsoReactionSnapshot (kbmod, DecodedMessageReaction::SelectionOrigin::Udp);
   auto const plan = DecodedMessageReaction::planProcessMessage (message, snapshot);
-  if (plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted)
+  auto const reacted = plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted;
+  if (reacted)
     setBestSPArmed (false);
-  if (plan.disposition != DecodedMessageReaction::ReactionDisposition::Reacted)
+  else
     {
       LOG_DEBUG ("UDP Reply refused: " << plan.reason
                  << " time: " << time.toString ("hh:mm:ss.zzz") << " snr: " << snr
@@ -14380,9 +14378,9 @@ void MainWindow::replyToCQ (QTime time, qint32 snr, float delta_time, quint32 de
                  << " mode: " << mode << " message: \"" << message_text << '"'
                  << " low confidence: " << low_confidence << " modifiers: " << unsigned (modifiers));
     }
-  applyQsoReactionPlan (plan, message);
+  auto const accepted = applyQsoReactionPlan (plan, message);
   tx_watchdog (false);
-  QApplication::alert (this);
+  if (reacted && accepted) notifyAcceptedUdpRequest ();
 }
 
 void MainWindow::locationChange (QString const& location)
@@ -16893,19 +16891,8 @@ void MainWindow::applyRemoteConfiguration (quint32 frequency_tolerance
     {
       ui->genStdMsgsPushButton->click ();
     }
-  if (m_config.udpWindowToFront ())
-    {
-      show ();
-      raise ();
-      activateWindow ();
-    }
-  if (m_config.udpWindowRestore () && isMinimized ())
-    {
-      showNormal ();
-      raise ();
-    }
   tx_watchdog (false);
-  QApplication::alert (this);
+  notifyAcceptedUdpRequest ();
 }
 
 // AnnotationInfo from a UDP server: a value per Hound callsign, shown in the Score column of the Fox

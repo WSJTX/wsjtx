@@ -525,6 +525,10 @@ add_executable (test_frequency_adapter test_frequency_adapter.cpp)
 target_link_libraries (test_frequency_adapter ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_frequency_adapter test_frequency_adapter)
 
+add_executable (test_udp_window_notification test_udp_window_notification.cpp)
+target_link_libraries (test_udp_window_notification ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_udp_window_notification test_udp_window_notification)
+
 add_executable (test_mainwindow_compact_controls
   test_mainwindow_compact_controls.cpp
   ${CMAKE_SOURCE_DIR}/widgets/TxDriveSlider.cpp
