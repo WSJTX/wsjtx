@@ -177,7 +177,7 @@ class WindowsQt6CacheShadowTests(unittest.TestCase):
                 self.assertNotEqual(base["shadow_b1_fingerprint"], after["shadow_b1_fingerprint"])
                 self.assertNotEqual(base["shadow_b2_fingerprint"], after["shadow_b2_fingerprint"])
 
-    def test_runtime_package_updates_invalidate_both_shadows(self):
+    def test_bundled_or_disabled_msys2_libs_do_not_invalidate_shadows(self):
         base, _, _ = run_shadow(BASELINE_PACKAGES)
         for name in ("brotli", "libb2", "pcre2", "zlib", "zstd"):
             with self.subTest(package=name):
@@ -185,8 +185,9 @@ class WindowsQt6CacheShadowTests(unittest.TestCase):
                 version = BASELINE_PACKAGES[package].rsplit("-", 1)[0]
                 changed = {**BASELINE_PACKAGES, package: f"{version}-99"}
                 after, _, _ = run_shadow(changed)
-                self.assertNotEqual(base["shadow_b1_key"], after["shadow_b1_key"])
-                self.assertNotEqual(base["shadow_b2_key"], after["shadow_b2_key"])
+                self.assertNotEqual(base["active_fingerprint"], after["active_fingerprint"])
+                self.assertEqual(base["shadow_b1_key"], after["shadow_b1_key"])
+                self.assertEqual(base["shadow_b2_key"], after["shadow_b2_key"])
 
     def test_december_2026_msys2_sequence_replay(self):
         # Historical MSYS2 transitions observed on develop from Dec 5 to Dec 15, 2026.
@@ -225,8 +226,8 @@ class WindowsQt6CacheShadowTests(unittest.TestCase):
 
         results = [run_shadow(state)[0] for state in states]
         self.assertEqual(len({r["active_fingerprint"] for r in results}), 6)
-        self.assertEqual(len({r["shadow_b1_fingerprint"] for r in results}), 4)
-        self.assertEqual(len({r["shadow_b2_fingerprint"] for r in results}), 3)
+        self.assertEqual(len({r["shadow_b1_fingerprint"] for r in results}), 2)
+        self.assertEqual(len({r["shadow_b2_fingerprint"] for r in results}), 1)
 
     def test_missing_package_does_not_abort_instrumentation(self):
         sparse = {k: v for k, v in BASELINE_PACKAGES.items() if k != "mingw-w64-ucrt-x86_64-cc-libs"}

@@ -107,37 +107,31 @@ mingw_runtime_pkgs=(
   mingw-w64-ucrt-x86_64-libwinpthread
 )
 binutils_pkg="mingw-w64-ucrt-x86_64-binutils"
-qt_runtime_pkgs=(
-  mingw-w64-ucrt-x86_64-brotli
-  mingw-w64-ucrt-x86_64-libb2
-  mingw-w64-ucrt-x86_64-pcre2
-  mingw-w64-ucrt-x86_64-zlib
-  mingw-w64-ucrt-x86_64-zstd
-)
 
 b1_inputs="$(
   {
-    printf 'schema=windows-qt6-shadow-b1-strict-v1\n'
+    printf 'schema=windows-qt6-shadow-b1-strict-v2\n'
     printf 'gcc_version=%s\n' "$(printf '%s\n' "$gcc_version" | head -n 1)"
     printf 'gxx_version=%s\n' "$(printf '%s\n' "$gxx_version" | head -n 1)"
     printf 'target=%s\n' "$gcc_machine"
     printf 'dumpspecs_sha256=%s\n' "$dumpspecs_sha256"
-    for pkg in "${gcc_pkgs[@]}" "${mingw_runtime_pkgs[@]}" "$binutils_pkg" "${qt_runtime_pkgs[@]}"; do
+    for pkg in "${gcc_pkgs[@]}" "${mingw_runtime_pkgs[@]}" "$binutils_pkg"; do
       query_pkg "$pkg"
     done
     printf 'windows_api_floor=%s\n' "$windows_api_floor"
+    printf 'controlled_windows=1\n'
     printf 'epoch=1\n'
   }
 )"
 
 b2_inputs="$(
   {
-    printf 'schema=windows-qt6-shadow-b2-abi-v1\n'
+    printf 'schema=windows-qt6-shadow-b2-abi-v2\n'
     printf 'gcc_version=%s\n' "$(printf '%s\n' "$gcc_version" | head -n 1)"
     printf 'gxx_version=%s\n' "$(printf '%s\n' "$gxx_version" | head -n 1)"
     printf 'target=%s\n' "$gcc_machine"
     printf 'dumpspecs_sha256=%s\n' "$dumpspecs_sha256"
-    for pkg in "${gcc_pkgs[@]}" "${qt_runtime_pkgs[@]}"; do
+    for pkg in "${gcc_pkgs[@]}"; do
       query_pkg "$pkg"
     done
     for pkg in "${mingw_runtime_pkgs[@]}"; do
@@ -145,6 +139,7 @@ b2_inputs="$(
     done
     query_pkg "$binutils_pkg" | strip_pkgrel
     printf 'windows_api_floor=%s\n' "$windows_api_floor"
+    printf 'controlled_windows=1\n'
     printf 'epoch=1\n'
   }
 )"
@@ -181,7 +176,7 @@ if [ "$write_summary" = 1 ]; then
     {
       echo "### Windows Qt 6 shadow cache keys (observability only)"
       echo
-      echo "Active cache lookup behavior is unchanged. Shadow keys compare compiler and Qt runtime package inputs across runner updates."
+      echo "Active cache lookup behavior is unchanged. Shadow keys compare hermetic toolchain inputs across runner updates."
       echo
       echo "| Strategy | Env fingerprint (12) | Full key |"
       echo "| --- | --- | --- |"

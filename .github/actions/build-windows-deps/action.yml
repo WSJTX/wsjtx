@@ -112,6 +112,9 @@ runs:
         QT_PREFIX: ${{ steps.paths.outputs.qt_prefix }}
       run: |
         WORKSPACE=$(cygpath "${GITHUB_WORKSPACE}")
+        mkdir -p "$WORKSPACE/qt-work/empty-pkgconfig"
+        unset PKG_CONFIG_PATH PKG_CONFIG_SYSROOT_DIR
+        PKG_CONFIG_LIBDIR="$WORKSPACE/qt-work/empty-pkgconfig" \
         CMAKE_TOOLCHAIN_FILE="$(cygpath -am .github/actions/build-windows-deps/qt6-toolchain.cmake)" \
           .github/scripts/build-qt6.sh \
           --prefix "$QT_PREFIX" --work-root "$WORKSPACE/qt-work" --jobs "$(nproc)" \
@@ -145,6 +148,9 @@ runs:
             END { exit imported }
           '
         done
+        python3 .github/scripts/audit-windows-qt6-sdk-imports.py \
+          --qt-prefix "$(cygpath -am "$QT_PREFIX")" \
+          --system-dir "$(cygpath -am "$(cygpath -S)")"
 
     - name: Save Qt SDK cache
       if: inputs.cold_build != 'true' && inputs.save_caches == 'true' && steps.qt-cache.outputs.cache-hit != 'true'
