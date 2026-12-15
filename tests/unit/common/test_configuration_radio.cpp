@@ -56,6 +56,26 @@ public:
   }
 };
 
+static void simulateSplit (TciSimServer& server)
+{
+  QObject::connect (&server, &TciSimServer::text_received, &server,
+    [&server, generation = 0, split = false] (QString const& raw, int client) mutable {
+      if (client != server.connection_generation ()) return;
+      if (client != generation)
+        {
+          generation = client;
+          split = false;
+        }
+      for (auto const& command : raw.split (';', Qt::SkipEmptyParts))
+        {
+          if (command == "split_enable:true" || command == "split_enable:0,true") split = true;
+          else if (command == "split_enable:false" || command == "split_enable:0,false") split = false;
+          else if (command != "split_enable:0") continue;
+          server.send_text (split ? "split_enable:0,true" : "split_enable:0,false");
+        }
+    });
+}
+
 struct FrequencySession final : QObject
 {
   using Frequency = Radio::Frequency;
@@ -116,6 +136,7 @@ struct FrequencySession final : QObject
       [this] (QString const& reason) { failures.push_back (reason); frequency.requireRecovery (); });
     connect (&configuration, &Configuration::transceiver_failure, this,
       [this] (QString const& reason) { failures.push_back (reason); });
+    simulateSplit (server);
     connect (&server, &TciSimServer::client_arrived, this, [this] (int) {
       for (auto message : TciSimScript::greeting_messages (TciSimGreeting::Thetis))
         {
@@ -148,8 +169,7 @@ struct FrequencySession final : QObject
               if (args.size () >= 2) appliedMode = args.at (1);
               server.send_text (QString {"modulation:0,%1"}.arg (appliedMode));
             }
-          else if (verb == "trx" || verb == "split_enable"
-                   || verb == "rx_enable" || verb == "start" || verb == "stop")
+          else if (verb == "trx" || verb == "rx_enable" || verb == "start" || verb == "stop")
             server.send_text (message);
         }
     });
@@ -520,14 +540,16 @@ private slots:
   {
     auto& app = *static_cast<RadioTestApplication *> (qApp);
     app.fenceArmed.store (false);
+    bool disconnected = true;
     if (session_)
       {
         configuration_->transceiver_offline ();
-        session_->server.wait_for ([&] { return session_->server.client_disconnected (); }, 3000);
+        disconnected = session_->server.wait_for ([&] { return session_->server.client_disconnected (); }, 3000);
       }
     configuration_.reset ();
     session_.reset ();
     settings_.reset ();
+    QVERIFY (disconnected);
   }
 
   void acceptingUnrelatedSettingsPreservesRigConnection_data ()
@@ -628,6 +650,7 @@ private slots:
     QVERIFY (openFrequencySession ());
     auto const originalPort = ui ().CAT_port_combo_box->currentText ();
     TciSimServer alternate;
+    simulateSplit (alternate);
     QVERIFY (alternate.listen ());
     connect (&alternate, &TciSimServer::client_arrived, &alternate, [&] (int) {
       for (auto const& message : TciSimScript::greeting_messages (TciSimGreeting::Thetis))
