@@ -12,6 +12,7 @@ class TestWaterfallScale final
 
 private slots:
   void frequencyToPixelClampsAtVisibleEndpoints ();
+  void unclampedFrequencyToPixelExtendsPastVisibleEndpoints ();
   void pixelToFrequencyRemainsUnclamped ();
   void conversionsRoundTripAtPixelResolution ();
   void supportedConfigurationsPreserveScaleArithmetic ();
@@ -50,6 +51,20 @@ void TestWaterfallScale::frequencyToPixelClampsAtVisibleEndpoints ()
   QCOMPARE(scale.xFromFreqHz(-1000.0f), 0);
   QCOMPARE(scale.xFromFreqHz(4000.0f), 1000);
   QCOMPARE(scale.xFromFreqHz(201.0f), 1);
+}
+
+void TestWaterfallScale::unclampedFrequencyToPixelExtendsPastVisibleEndpoints ()
+{
+  auto scale = scaleWith(0.5, 1000, 200);
+  scale.setBinsPerPixel(4);
+
+  QCOMPARE(scale.unclampedXFromFreqHz(200.0), 0.0);
+  QCOMPARE(scale.unclampedXFromFreqHz(2200.0), 1000.0);
+  QCOMPARE(scale.unclampedXFromFreqHz(100.0), -50.0);
+  QCOMPARE(scale.unclampedXFromFreqHz(2600.0), 1200.0);
+
+  WaterfallScale empty;
+  QCOMPARE(empty.unclampedXFromFreqHz(1000.0), 0.0);
 }
 
 void TestWaterfallScale::pixelToFrequencyRemainsUnclamped ()
