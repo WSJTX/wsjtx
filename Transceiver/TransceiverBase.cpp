@@ -799,6 +799,18 @@ void TransceiverBase::observe_mode (MODE m)
   mode_observation_pending_ = true;
 }
 
+void TransceiverBase::confirm_mode_readback (MODE m)
+{
+  observe_mode (m);
+  if (mode_settling_ && !mode_command_active_ && !mode_held_
+      && actual_.online () && !actual_.ptt () && m == mode_expected_
+      && mode_observation_sequence_ >= mode_sequence_)
+    {
+      mode_timer_->stop ();
+      settle_mode ();
+    }
+}
+
 void TransceiverBase::begin_mode_command (TransceiverState const& s, unsigned sequence_number)
 {
   bool const same_pending = mode_settling_ && mode_expected_ == s.mode ()

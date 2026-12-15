@@ -372,22 +372,34 @@ bool DXLabSuiteCommanderTransceiver::frequency_readback_expected (RigFrequency::
   return !state ().ptt () && (path == RigFrequency::Path::Rx || target);
 }
 
+unsigned DXLabSuiteCommanderTransceiver::frequency_stabilize_polls () const
+{
+  // Commander queues writes onto its own serial polling loop and serves
+  // cached state until it re-queries the rig, which can exceed 1.5 s.
+  return commander_stabilize_polls;
+}
+
+int DXLabSuiteCommanderTransceiver::mode_stabilize_ms () const
+{
+  return commander_mode_stabilize_ms;
+}
+
 void DXLabSuiteCommanderTransceiver::do_frequency (Frequency f, MODE m, bool /*no_ignore*/)
 {
   CAT_TRACE (f << ' ' << state ());
   auto f_string = frequency_to_string (f);
-  if (UNK != m && m != get_mode ())
+  if (UNK != m && m != query_mode ())
     {
       auto m_string = map_mode (m);
       auto params =  ("<xcvrfreq:%1>" + f_string + "<xcvrmode:%2>" + m_string + "<preservesplitanddual:1>Y").arg (f_string.size ()).arg (m_string.size ());
       simple_command (("<command:14>CmdSetFreqMode<parameters:%1>" + params).arg (params.size ()));
-      update_mode (m);
     }
   else
     {
       auto params =  ("<xcvrfreq:%1>" + f_string).arg (f_string.size ());
       simple_command (("<command:10>CmdSetFreq<parameters:%1>" + params).arg (params.size ()));
     }
+  if (UNK != m) update_mode (m);
   update_rx_frequency (f);
 }
 
@@ -442,28 +454,6 @@ void DXLabSuiteCommanderTransceiver::do_poll ()
       throw error {tr ("DX Lab Suite Commander didn't respond correctly polling frequency: ") + reply};
     }
 
-  if (state ().split ())
-    {
-      reply = command_with_reply ("<command:12>CmdGetTXFreq<parameters:0>");
-      if (0 == reply.indexOf ("<CmdTXFreq:"))
-        {
-          auto f = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
-          if (f)
-            {
-              if (!state ().ptt ()) // Commander is not reliable on frequency
-                                // polls while transmitting
-                {
-                  update_other_frequency (f);
-                }
-            }
-        }
-      else
-        {
-          CAT_ERROR ("get tx frequency unexpected response" << reply);
-          throw error {tr ("DX Lab Suite Commander didn't respond correctly polling TX frequency: ") + reply};
-        }
-    }
-
   reply = command_with_reply ("<command:12>CmdSendSplit<parameters:0>");
   if (0 == reply.indexOf ("<CmdSplit:"))
     {
@@ -488,10 +478,32 @@ void DXLabSuiteCommanderTransceiver::do_poll ()
       throw error {tr ("DX Lab Suite Commander didn't respond correctly polling split status: ") + reply};
     }
 
-  get_mode ();
+  if (state ().split ())
+    {
+      reply = command_with_reply ("<command:12>CmdGetTXFreq<parameters:0>");
+      if (0 == reply.indexOf ("<CmdTXFreq:"))
+        {
+          auto f = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
+          if (f)
+            {
+              if (!state ().ptt ()) // Commander is not reliable on frequency
+                                // polls while transmitting
+                {
+                  update_other_frequency (f);
+                }
+            }
+        }
+      else
+        {
+          CAT_ERROR ("get tx frequency unexpected response" << reply);
+          throw error {tr ("DX Lab Suite Commander didn't respond correctly polling TX frequency: ") + reply};
+        }
+    }
+
+  confirm_mode_readback (query_mode ());
 }
 
-auto DXLabSuiteCommanderTransceiver::get_mode () -> MODE
+auto DXLabSuiteCommanderTransceiver::query_mode () -> MODE
 {
   MODE m {UNK};
   auto reply = command_with_reply ("<command:11>CmdSendMode<parameters:0>");
@@ -543,7 +555,6 @@ auto DXLabSuiteCommanderTransceiver::get_mode () -> MODE
           CAT_ERROR ("unexpected mode name" << mode);
           throw error {tr ("DX Lab Suite Commander sent an unrecognised mode: \"") + mode + '"'};
         }
-      observe_mode (m);
     }
   else
     {

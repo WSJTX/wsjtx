@@ -155,6 +155,7 @@ protected:
   void update_split (bool);
   void update_mode (MODE);
   void observe_mode (MODE);
+  void confirm_mode_readback (MODE);
   void update_PTT (bool = true);
   void update_level (int = 0);
   void update_power (unsigned int = 0);

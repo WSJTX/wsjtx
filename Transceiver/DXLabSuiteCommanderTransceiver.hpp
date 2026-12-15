@@ -26,6 +26,8 @@ class DXLabSuiteCommanderTransceiver final
 
 public:
   static constexpr qint64 max_reply_bytes {64 * 1024};
+  static constexpr unsigned commander_stabilize_polls {10};
+  static constexpr int commander_mode_stabilize_ms {5000};
 
   enum class ReplyReadStatus
   {
@@ -64,9 +66,11 @@ protected:
 
   void do_poll () override;
   bool frequency_readback_expected (RigFrequency::Path, Frequency) const override;
+  unsigned frequency_stabilize_polls () const override;
+  int mode_stabilize_ms () const override;
 
 private:
-  MODE get_mode ();
+  MODE query_mode ();
   void simple_command (QString const&);
   QString command_with_reply (QString const&);
   bool write_to_port (QString const&);
