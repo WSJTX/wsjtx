@@ -581,7 +581,6 @@ private slots:
   void on_txb5_doubleClicked ();
   void on_txb6_clicked();
   void on_lookupButton_clicked();
-  void on_addButton_clicked();
   void on_ignoreButton_clicked();
   void on_comboBoxCQ_activated ();
   void on_DX_Call_Button_clicked (bool checked);
@@ -1925,6 +1924,7 @@ private:
   void genCQMsg();
   void clearDX ();
   void lookup();
+  void addCallToDatabase ();
   QString expandTxMacros(QString const& message) const;
   void ba2msg(QByteArray ba, char* message);
   void msgtype(QString t, QLineEdit* tx);

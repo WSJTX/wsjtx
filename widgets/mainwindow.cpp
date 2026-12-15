@@ -860,6 +860,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   add_child_to_event_filter (this);
   ui->dxGridEntry->setValidator (new MaidenheadLocatorValidator {this});
   ui->dxCallEntry->setValidator (new CallsignValidator {this});
+  connect (ui->addButton, &QPushButton::clicked, this, &MainWindow::addCallToDatabase);
   ui->jttyCallEntry->setValidator (new CallsignValidator {this});
   ui->jttyNextCallEntry->setValidator (new CallsignValidator {this});
   connect (ui->jttyCallEntry, &QLineEdit::textEdited, ui->dxCallEntry, &QLineEdit::setText);

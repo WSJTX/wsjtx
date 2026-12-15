@@ -407,7 +407,7 @@ void MainWindow::on_lookupButton_clicked()                    //Lookup button
   m_msErase=ms;
 }
 
-void MainWindow::on_addButton_clicked()                       //Add button
+void MainWindow::addCallToDatabase ()
 {
   if(!ui->dxGridEntry->text ().size ()) {
     MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
