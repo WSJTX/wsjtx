@@ -17,6 +17,7 @@
 #include <cstring>
 #include <QUuid>
 #include <functional>
+#include <utility>
 #include <hamlib/rig.h>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -391,22 +392,59 @@ class TestConfigurationRadio final : public QObject
     return configuration_->radio_mode_yielded () && ui ().test_PTT_push_button->isEnabled ();
   }
 
-  bool inspectHistoryDialog (std::function<void (QDialog&)> const& inspect, bool accept = false)
+  using DialogAction = std::function<void (QDialog&)>;
+  DialogAction on_show_;
+  QStringList messages_;
+
+  bool eventFilter (QObject * object, QEvent * event) override
+  {
+    if (event->type () != QEvent::Show) return false;
+    auto shown = qobject_cast<QDialog *> (object);
+    if (!shown || !shown->isModal ()) return false;
+    if (auto box = qobject_cast<QMessageBox *> (shown))
+      {
+        QTimer::singleShot (0, box, [this, box] {
+          messages_.append (box->text ());
+          box->accept ();
+        });
+      }
+    else if (on_show_)
+      {
+        // Run inside exec(), after the dialog has finished showing and laying out its controls.
+        QTimer::singleShot (0, shown, [this, shown] {
+          if (!shown->isVisible () || !on_show_) return;
+          auto action = std::exchange (on_show_, {});
+          action (*shown);
+          if (shown->isVisible ())
+            {
+              QTest::qFail ("Modal dialog did not close", __FILE__, __LINE__);
+              shown->done (QDialog::Rejected);
+            }
+        });
+      }
+    return false;
+  }
+
+  int execSettings (Configuration& configuration, std::function<void ()> const& action)
+  {
+    QScopedValueRollback<DialogAction> guard {on_show_, [&] (QDialog& shown) {
+      QVERIFY (&shown == &*configuration.m_);
+      action ();
+    }};
+    return configuration.exec ();
+  }
+
+  bool inspectHistoryDialog (DialogAction const& inspect, bool accept = false)
   {
     bool found {false};
     auto& d = dialog ();
-    QTimer::singleShot (0, &d, [&] {
-        auto nested = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
-        if (!nested)
-          {
-            for (auto candidate : d.findChildren<QDialog *> ())
-              if (candidate->isVisible ()) { nested = candidate; break; }
-          }
-        if (!nested) return;
-        found = true;
-        inspect (*nested);
-        nested->done (accept ? QDialog::Accepted : QDialog::Rejected);
-      });
+    QScopedValueRollback<DialogAction> guard {on_show_, [&] (QDialog& nested) {
+      QVERIFY (nested.parentWidget () == &d);
+      QVERIFY (nested.findChild<QListWidget *> ("history_sources_list"));
+      found = true;
+      inspect (nested);
+      nested.done (accept ? QDialog::Accepted : QDialog::Rejected);
+    }};
     d.on_history_sources_push_button_clicked (false);
     return found;
   }
@@ -476,6 +514,7 @@ private slots:
   {
     register_types ();
     qRegisterMetaType<Configuration::RecoveryStatus> ("RecoveryStatus");
+    qApp->installEventFilter (this);
     QStandardPaths::setTestModeEnabled (true);
     QCoreApplication::setApplicationName ("test_configuration_radio");
     QVERIFY (directory_.isValid ());
@@ -484,6 +523,7 @@ private slots:
   void init ()
   {
     auto& app = *static_cast<RadioTestApplication *> (qApp);
+    messages_.clear ();
     app.catThread.store (nullptr);
     app.wrongThread.store (false);
     settings_.reset (new QSettings {directory_.filePath ("settings.ini"), QSettings::IniFormat});
@@ -550,6 +590,7 @@ private slots:
     session_.reset ();
     settings_.reset ();
     QVERIFY (disconnected);
+    QVERIFY2 (messages_.isEmpty (), qPrintable (messages_.join ("\n")));
   }
 
   void acceptingUnrelatedSettingsPreservesRigConnection_data ()
@@ -574,12 +615,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
       }
     auto const generation = configuration_->frequency_generation ();
-    QTimer::singleShot (0, &d, [&] {
-      ui ().best_sp_new_dxcc_check_box->setChecked (!configuration_->best_sp_new_dxcc ());
+    auto const previous = configuration_->best_sp_new_dxcc ();
+    auto const result = execSettings (*configuration_, [&] {
+      ui ().best_sp_new_dxcc_check_box->setChecked (!previous);
       d.accept ();
     });
-    auto const previous = configuration_->best_sp_new_dxcc ();
-    QCOMPARE (configuration_->exec (), int (QDialog::Accepted));
+    QCOMPARE (result, int (QDialog::Accepted));
     QCOMPARE (configuration_->best_sp_new_dxcc (), !previous);
     QCOMPARE (configuration_->is_transceiver_online (), online);
     QCOMPARE (configuration_->frequency_generation (), generation);
@@ -660,7 +701,7 @@ private slots:
     QVERIFY (configuration_->split_mode ());
     bool alternateSplit = true;
     bool tested = false;
-    QTimer::singleShot (0, &d, [&] {
+    auto const result = execSettings (*configuration_, [&] {
       ui ().split_none_radio_button->setChecked (true);
       ui ().CAT_port_combo_box->setEditText (QString {"127.0.0.1:%1"}.arg (alternate.port ()));
       ui ().test_CAT_push_button->click ();
@@ -676,7 +717,6 @@ private slots:
           d.accept ();
         }
     });
-    auto const result = configuration_->exec ();
     QVERIFY (tested);
     if (!duringTeardown) QVERIFY (!alternateSplit);
     QCOMPARE (result, int (cancel ? QDialog::Rejected : QDialog::Accepted));
@@ -3910,18 +3950,9 @@ private slots:
     d.tx_inhibit_active_ = true;
     auto const generation = configuration_->frequency_generation ();
 
-    QString warning;
-    QTimer dismiss;
-    connect (&dismiss, &QTimer::timeout, &d, [&] {
-      if (auto message = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
-        {
-          warning = message->text ();
-          message->accept ();
-        }
-    });
-    dismiss.start (0);
     ui ().test_CAT_push_button->click ();
-    QCOMPARE (warning, Configuration::impl::tr ("Cannot change radio settings while TX inhibit is active"));
+    QCOMPARE (messages_, QStringList {Configuration::impl::tr ("Cannot change radio settings while TX inhibit is active")});
+    messages_.clear ();
     QVERIFY (d.tx_inhibit_active_);
     QVERIFY (d.recovery_.active ());
     QVERIFY (session->isValid ());
@@ -4730,8 +4761,8 @@ private slots:
                                              nullptr, nullptr, ports});
     QCOMPARE (scans, 1);
     scans = 0;
-    QTimer::singleShot (0, &dialog (), [&] { dialog ().done (QDialog::Rejected); });
-    configuration_->exec ();
+    auto const result = execSettings (*configuration_, [&] { dialog ().done (QDialog::Rejected); });
+    QCOMPARE (result, int (QDialog::Rejected));
     QCOMPARE (scans, 1);
   }
 
@@ -4747,11 +4778,11 @@ private slots:
   void openingSettingsShowsLoadedHamlibVersion ()
   {
     QString visible_version;
-    QTimer::singleShot (0, &dialog (), [this, &visible_version] {
+    auto const result = execSettings (*configuration_, [&] {
       visible_version = ui ().in_use->text ();
       dialog ().reject ();
     });
-    QCOMPARE (configuration_->exec (), int (QDialog::Rejected));
+    QCOMPARE (result, int (QDialog::Rejected));
     QCOMPARE (visible_version, QString {QLatin1String (hamlib_version2)});
   }
 
@@ -4784,16 +4815,6 @@ private slots:
     auto both_disabled = [&] {
       return !controls.CALL3_download_button->isEnabled () && !controls.CALL3_EME_download_button->isEnabled ();
     };
-    QTimer dismiss;
-    bool warned = false;
-    connect (&dismiss, &QTimer::timeout, this, [&] {
-      if (auto warning = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
-        {
-          warned = true;
-          warning->accept ();
-        }
-    });
-    dismiss.start (0);
 
     QVERIFY (both_enabled ());
     controls.CALL3_download_button->click ();
@@ -4815,7 +4836,11 @@ private slots:
       }
     network.reply->finish ();
     QVERIFY (both_enabled ());
-    if (!success) QTRY_VERIFY (warned);
+    if (!success)
+      {
+        QTRY_COMPARE (messages_, QStringList {Configuration::impl::tr ("Error Loading CALL3.TXT file")});
+        messages_.clear ();
+      }
     QCOMPARE (historyFileContents (current), success ? new_data : old_data);
     QCOMPARE (historyFileContents (backup), old_data);
 
@@ -4861,6 +4886,8 @@ private slots:
       QCOMPARE (network.reply->operation (), QNetworkAccessManager::GetOperation);
       network.reply->send (replacement);
       network.reply->finish ();
+      QTRY_COMPARE (messages_, QStringList {Configuration::impl::tr ("Hamlib update installed successfully.")});
+      messages_.clear ();
       QCOMPARE (historyFileContents (installed), replacement);
       QCOMPARE (historyFileContents (backup), loaded);
     }
@@ -4871,27 +4898,18 @@ private slots:
     auto& controls = *dialog.ui_;
     QString status;
     bool update_enabled = true;
-    QTimer::singleShot (0, &dialog, [&] {
+    auto const result = execSettings (other, [&] {
       status = controls.in_use->text ();
       update_enabled = controls.hamlib_download_button->isEnabled ();
       dialog.reject ();
     });
-    QCOMPARE (other.exec (), int (QDialog::Rejected));
+    QCOMPARE (result, int (QDialog::Rejected));
     QCOMPARE (status, Configuration::impl::tr ("Restart WSJT-X to use the installed Hamlib DLL."));
     QVERIFY (!update_enabled);
 
-    QString notice;
-    QTimer dismiss;
-    connect (&dismiss, &QTimer::timeout, this, [&] {
-      if (auto message = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
-        {
-          notice = message->text ();
-          message->accept ();
-        }
-    });
-    dismiss.start (0);
     controls.revert_update_button->click ();
-    QCOMPARE (notice, Configuration::impl::tr ("Hamlib backup restored. WSJT-X is already using this version."));
+    QCOMPARE (messages_, QStringList {Configuration::impl::tr ("Hamlib backup restored. WSJT-X is already using this version.")});
+    messages_.clear ();
     QCOMPARE (historyFileContents (installed), loaded);
     QVERIFY (!controls.hamlib_download_button->isEnabled ());
   }
@@ -5804,38 +5822,25 @@ private slots:
     QStringList observed_paths;
     QList<bool> observed_removals;
     QStringList observed_statuses;
-    auto edit = [&] (bool accept) {
-        QTimer::singleShot (0, &d, [&] {
-            auto nested = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
-            if (!nested)
-              {
-                for (auto candidate : d.findChildren<QDialog *> ())
-                  if (candidate->isVisible ()) { nested = candidate; break; }
-              }
-            if (!nested) return;
-            auto sources = nested->findChild<QListWidget *> ();
-            auto status = nested->findChild<QTextEdit *> ();
-            QPushButton * remove {nullptr};
-            for (auto button : nested->findChildren<QPushButton *> ())
-              if (button->text () == "&Remove") remove = button;
-            observed_paths.append (sources && sources->count () == 1
-              ? sources->item (0)->data (Qt::UserRole).toString () : QString {});
-            if (sources && remove && sources->count () == 1)
-              {
-                sources->setCurrentRow (0);
-                remove->click ();
-              }
-            observed_removals.append (sources && sources->count () == 0);
-            configuration_->set_worked_before_status (summary, errors);
-            observed_statuses.append (status ? status->toPlainText () : QString {});
-            nested->done (accept ? QDialog::Accepted : QDialog::Rejected);
-          });
-        d.on_history_sources_push_button_clicked (false);
-      };
+    auto edit = [&] (QDialog& nested) {
+      auto sources = nested.findChild<QListWidget *> ("history_sources_list");
+      auto status = nested.findChild<QTextEdit *> ();
+      auto remove = nested.findChild<QPushButton *> ("history_remove");
+      QVERIFY (sources);
+      QVERIFY (status);
+      QVERIFY (remove);
+      QCOMPARE (sources->count (), 1);
+      observed_paths.append (sources->item (0)->data (Qt::UserRole).toString ());
+      sources->setCurrentRow (0);
+      remove->click ();
+      observed_removals.append (sources->count () == 0);
+      configuration_->set_worked_before_status (summary, errors);
+      observed_statuses.append (status->toPlainText ());
+    };
 
-    edit (false);
+    QVERIFY (inspectHistoryDialog (edit));
     QCOMPARE (d.next_supplemental_history_files_, QStringList {source});
-    edit (true);
+    QVERIFY (inspectHistoryDialog (edit, true));
     QVERIFY (d.next_supplemental_history_files_.isEmpty ());
     QCOMPARE (configuration_->supplemental_history_files (), QStringList {source});
     QCOMPARE (changed.count (), 0);
