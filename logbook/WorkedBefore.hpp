@@ -70,6 +70,8 @@ public:
     quint64 revision_ {0};
     std::function<DecodeRules::HistoryFact (DecodeRules::CallCandidate const&,
                                            DecodeRules::HistoryQuery const&)> query_;
+    std::function<DecodeRules::ConfirmationResult (DecodeRules::CallCandidate const&,
+                                                   DecodeRules::HistoryQuery const&)> confirmation_;
   };
   // Captured queries retain their data across asynchronous reloads and live additions.
   HistorySnapshot history_snapshot () const;

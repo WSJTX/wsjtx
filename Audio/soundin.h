@@ -60,6 +60,7 @@ private:
   qint64 cummulative_lost_usec_;
   QAudio::Error m_lastStreamError {QAudio::NoError};
   bool m_interruptionReported {false};
+  bool m_suspended {false};
   bool m_destroying {false};
 };
 

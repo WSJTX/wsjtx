@@ -17,7 +17,8 @@ namespace MessageFilterVisibility
                          const MessageFilterLogic::FilterContext& ctx,
                          std::function<QString (QString const&)> const& countryName,
                          std::function<QString (QString const&)> const& continent,
-                         std::function<bool (QString const&, QString const&)> const& workedBeforeOnBand);
+                         std::function<bool (QString const&, QString const&)> const& workedBeforeOnBand,
+                         QString * ruleKey = nullptr);
 }
 
 #endif // MESSAGEFILTERVISIBILITY_HPP

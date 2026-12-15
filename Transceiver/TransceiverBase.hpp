@@ -143,7 +143,9 @@ protected:
 
   virtual bool do_pre_update () {return true;}
   virtual bool frequency_readback_expected (RigFrequency::Path, Frequency) const {return false;}
+  virtual unsigned frequency_stabilize_polls () const {return polls_to_stabilize;}
   virtual bool mode_readback_expected () const {return false;}
+  virtual int mode_stabilize_ms () const {return static_cast<int> (polls_to_stabilize * 500);}
   virtual void refresh_mode_observation () {}
 
   void invoke_frequency (Frequency, MODE, bool no_ignore);
@@ -158,6 +160,7 @@ protected:
   void update_split (bool);
   void update_mode (MODE);
   void observe_mode (MODE);
+  void confirm_mode_readback (MODE);
   void update_PTT (bool = true);
   void update_level (int = 0);
   void update_power (unsigned int = 0);

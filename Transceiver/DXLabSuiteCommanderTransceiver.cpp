@@ -41,40 +41,38 @@ namespace
   {
     Incomplete,
     Complete,
+    Malformed,
     TooLarge
   };
 
   FrameStatus inspect_reply (QByteArray const& buffer, qint64 max_bytes)
   {
-    if (max_bytes < 0 || static_cast<qint64> (buffer.size ()) > max_bytes)
-      {
-        return FrameStatus::TooLarge;
-      }
     if (buffer.isEmpty ())
       {
         return FrameStatus::Incomplete;
       }
     if ('<' != buffer.at (0))
       {
-        return FrameStatus::Complete;
+        return FrameStatus::Malformed;
       }
 
+    auto const size = static_cast<qint64> (buffer.size ());
     auto const close = buffer.indexOf ('>');
-    if (close < 0)
+    if (close < 0 || close >= max_bytes)
       {
-        return FrameStatus::Incomplete;
+        return size >= max_bytes ? FrameStatus::TooLarge : FrameStatus::Incomplete;
       }
 
     auto const colon = buffer.indexOf (':');
     if (colon <= 1 || colon >= close)
       {
-        return FrameStatus::Complete;
+        return FrameStatus::Malformed;
       }
 
     auto const digits_start = colon + 1;
     if (digits_start == close)
       {
-        return FrameStatus::Complete;
+        return FrameStatus::Malformed;
       }
 
     qint64 payload_length {0};
@@ -83,7 +81,7 @@ namespace
         char const ch = buffer.at (i);
         if (ch < '0' || ch > '9')
           {
-            return FrameStatus::Complete;
+            return FrameStatus::Malformed;
           }
         auto const digit = static_cast<qint64> (ch - '0');
         if (digit > max_bytes || payload_length > (max_bytes - digit) / 10)
@@ -94,13 +92,13 @@ namespace
       }
 
     auto const header_length = static_cast<qint64> (close) + 1;
-    if (payload_length > max_bytes - header_length)
+    if (size > max_bytes || payload_length > max_bytes - header_length)
       {
         return FrameStatus::TooLarge;
       }
 
     auto const expected_total = header_length + payload_length;
-    return static_cast<qint64> (buffer.size ()) < expected_total
+    return size < expected_total
       ? FrameStatus::Incomplete
       : FrameStatus::Complete;
   }
@@ -163,10 +161,10 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
           --timeouts_remaining;
         }
 
-      while (socket->bytesAvailable () > 0)
+      while (auto const available = socket->bytesAvailable ())
         {
-          auto const remaining = (max_bytes + 1) - static_cast<qint64> (buffer.size ());
-          auto const chunk = socket->read (remaining);
+          auto const remaining = max_bytes - static_cast<qint64> (buffer.size ());
+          auto const chunk = socket->read (available > remaining ? remaining + 1 : available);
           if (chunk.isEmpty ())
             {
               return {ReplyReadStatus::ReadError, {}};
@@ -174,8 +172,7 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
           buffer.append (chunk);
           if (static_cast<qint64> (buffer.size ()) > max_bytes)
             {
-              socket->abort ();
-              return {ReplyReadStatus::TooLarge, {}};
+              break;
             }
         }
 
@@ -184,6 +181,10 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
         case FrameStatus::TooLarge:
           socket->abort ();
           return {ReplyReadStatus::TooLarge, {}};
+
+        case FrameStatus::Malformed:
+          socket->abort ();
+          return {ReplyReadStatus::Malformed, {}};
 
         case FrameStatus::Complete:
           return {ReplyReadStatus::Ok, buffer};
@@ -371,22 +372,34 @@ bool DXLabSuiteCommanderTransceiver::frequency_readback_expected (RigFrequency::
   return !state ().ptt () && (path == RigFrequency::Path::Rx || target);
 }
 
+unsigned DXLabSuiteCommanderTransceiver::frequency_stabilize_polls () const
+{
+  // Commander queues writes onto its own serial polling loop and serves
+  // cached state until it re-queries the rig, which can exceed 1.5 s.
+  return commander_stabilize_polls;
+}
+
+int DXLabSuiteCommanderTransceiver::mode_stabilize_ms () const
+{
+  return commander_mode_stabilize_ms;
+}
+
 void DXLabSuiteCommanderTransceiver::do_frequency (Frequency f, MODE m, bool /*no_ignore*/)
 {
   CAT_TRACE (f << ' ' << state ());
   auto f_string = frequency_to_string (f);
-  if (UNK != m && m != get_mode ())
+  if (UNK != m && m != query_mode ())
     {
       auto m_string = map_mode (m);
       auto params =  ("<xcvrfreq:%1>" + f_string + "<xcvrmode:%2>" + m_string + "<preservesplitanddual:1>Y").arg (f_string.size ()).arg (m_string.size ());
       simple_command (("<command:14>CmdSetFreqMode<parameters:%1>" + params).arg (params.size ()));
-      update_mode (m);
     }
   else
     {
       auto params =  ("<xcvrfreq:%1>" + f_string).arg (f_string.size ());
       simple_command (("<command:10>CmdSetFreq<parameters:%1>" + params).arg (params.size ()));
     }
+  if (UNK != m) update_mode (m);
   update_rx_frequency (f);
 }
 
@@ -441,28 +454,6 @@ void DXLabSuiteCommanderTransceiver::do_poll ()
       throw error {tr ("DX Lab Suite Commander didn't respond correctly polling frequency: ") + reply};
     }
 
-  if (state ().split ())
-    {
-      reply = command_with_reply ("<command:12>CmdGetTXFreq<parameters:0>");
-      if (0 == reply.indexOf ("<CmdTXFreq:"))
-        {
-          auto f = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
-          if (f)
-            {
-              if (!state ().ptt ()) // Commander is not reliable on frequency
-                                // polls while transmitting
-                {
-                  update_other_frequency (f);
-                }
-            }
-        }
-      else
-        {
-          CAT_ERROR ("get tx frequency unexpected response" << reply);
-          throw error {tr ("DX Lab Suite Commander didn't respond correctly polling TX frequency: ") + reply};
-        }
-    }
-
   reply = command_with_reply ("<command:12>CmdSendSplit<parameters:0>");
   if (0 == reply.indexOf ("<CmdSplit:"))
     {
@@ -487,10 +478,32 @@ void DXLabSuiteCommanderTransceiver::do_poll ()
       throw error {tr ("DX Lab Suite Commander didn't respond correctly polling split status: ") + reply};
     }
 
-  get_mode ();
+  if (state ().split ())
+    {
+      reply = command_with_reply ("<command:12>CmdGetTXFreq<parameters:0>");
+      if (0 == reply.indexOf ("<CmdTXFreq:"))
+        {
+          auto f = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
+          if (f)
+            {
+              if (!state ().ptt ()) // Commander is not reliable on frequency
+                                // polls while transmitting
+                {
+                  update_other_frequency (f);
+                }
+            }
+        }
+      else
+        {
+          CAT_ERROR ("get tx frequency unexpected response" << reply);
+          throw error {tr ("DX Lab Suite Commander didn't respond correctly polling TX frequency: ") + reply};
+        }
+    }
+
+  confirm_mode_readback (query_mode ());
 }
 
-auto DXLabSuiteCommanderTransceiver::get_mode () -> MODE
+auto DXLabSuiteCommanderTransceiver::query_mode () -> MODE
 {
   MODE m {UNK};
   auto reply = command_with_reply ("<command:11>CmdSendMode<parameters:0>");
@@ -542,7 +555,6 @@ auto DXLabSuiteCommanderTransceiver::get_mode () -> MODE
           CAT_ERROR ("unexpected mode name" << mode);
           throw error {tr ("DX Lab Suite Commander sent an unrecognised mode: \"") + mode + '"'};
         }
-      observe_mode (m);
     }
   else
     {
@@ -597,6 +609,13 @@ QString DXLabSuiteCommanderTransceiver::command_with_reply (QString const& cmd)
       CAT_ERROR (cmd << "timed out waiting for reply");
       throw error {
         tr ("Timed out waiting for DX Lab Suite Commander to reply to \"%1\"")
+          .arg (cmd)
+        };
+
+    case ReplyReadStatus::Malformed:
+      CAT_ERROR (cmd << "received a malformed reply");
+      throw error {
+        tr ("DX Lab Suite Commander sent a malformed reply to command \"%1\"")
           .arg (cmd)
         };
 

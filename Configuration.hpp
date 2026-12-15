@@ -22,7 +22,7 @@
 #include "Transceiver/Transceiver.hpp"
 #include "Network/CloudlogConfiguration.hpp"
 #include "logbook/HistoryFolder.hpp"
-#include "DecodeRules.hpp"
+#include "DecodeRuleActions.hpp"
 #include "widgets/Theme.hpp"
 
 // Qt 5 moc generates unqualified argument names for these value types.
@@ -80,6 +80,12 @@ class HamlibUpdateState;
 //  for user defined bands, default operating frequencies and, station
 //  descriptions.
 //
+namespace DecodeRules
+{
+  struct BuiltinRuleSettings;
+  struct BuiltinRulePreview;
+}
+
 class Configuration final
   : public QObject, public CloudlogConfiguration
 {
@@ -101,7 +107,8 @@ public:
 
   explicit Configuration (QNetworkAccessManager *, QDir const& temp_directory, QSettings * settings,
                           LogBook * logbook, QWidget * parent = nullptr,
-                          SerialPortEnumerator enumerate_ports = nullptr, HamlibUpdateState * hamlib = nullptr);
+                          SerialPortEnumerator enumerate_ports = nullptr, HamlibUpdateState * hamlib = nullptr,
+                          unsigned input_sample_rate = 48000);
   ~Configuration ();
 
   void set_ui_language_preference (QString const&);
@@ -154,50 +161,22 @@ public:
   QString Field_Day_Exchange() const;
   QString RTTY_Exchange() const;
   QString Contest_Name() const;
-  QString Blacklist1() const;
-  QString Blacklist2() const;
-  QString Blacklist3() const;
-  QString Blacklist4() const;
-  QString Blacklist5() const;
-  QString Blacklist6() const;
-  QString Blacklist7() const;
-  QString Blacklist8() const;
-  QString Blacklist9() const;
-  QString Blacklist10() const;
-  QString Blacklist11() const;
-  QString Blacklist12() const;
-  QString Whitelist1() const;
-  QString Whitelist2() const;
-  QString Whitelist3() const;
-  QString Whitelist4() const;
-  QString Whitelist5() const;
-  QString Whitelist6() const;
-  QString Whitelist7() const;
-  QString Whitelist8() const;
-  QString Whitelist9() const;
-  QString Whitelist10() const;
-  QString Whitelist11() const;
-  QString Whitelist12() const;
-  QString Pass1() const;
-  QString Pass2() const;
-  QString Pass3() const;
-  QString Pass4() const;
-  QString Pass5() const;
-  QString Pass6() const;
-  QString Pass7() const;
-  QString Pass8() const;
-  QString Pass9() const;
-  QString Pass10() const;
-  QString Pass11() const;
-  QString Pass12() const;
   QString Territory1() const;
   QString Territory2() const;
   QString Territory3() const;
   QString Territory4() const;
-  QString highlight_orange_callsigns() const;
-  QString highlight_blue_callsigns() const;
   HighlightingRules::RuleSet const& highlighting_rules () const;
   HighlightingRules::HighlightingRuleItems const& highlighting_rule_items () const;
+  DecodeRules::PolicySet const * decode_rule_policy () const;
+  bool decode_rule_filters_enabled () const;
+  void set_decode_rule_samples (std::function<QList<DecodeRules::EditorSample> ()>);
+  DecodeRules::BuiltinRuleSettings const& builtin_decode_rules () const;
+  bool unified_decode_rules_available () const;
+  void select_decode_rules_page ();
+  bool edit_decode_rules (QWidget * parent);
+  bool set_decode_rule_menu_switch (QString const& key, bool enabled);
+  void set_builtin_decode_rule_preview (
+    std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)>);
   QStringList pass_keywords () const;
   QStringList blacklist_keywords () const;
   QStringList whitelist_keywords () const;
@@ -575,6 +554,8 @@ public:
   Q_SIGNAL void udp_server_port_changed (port_type server_port) const;
   Q_SIGNAL void udp_TTL_changed (int TTL) const;
   Q_SIGNAL void accept_udp_requests_changed (bool checked) const;
+
+  Q_SIGNAL void decode_rules_changed () const;
 
   // signal updates to decode highlighting
   Q_SIGNAL void decode_highlighting_changed (DecodeHighlightingModel const&) const;

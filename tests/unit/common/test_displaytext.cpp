@@ -10,6 +10,7 @@
 #include <QNetworkAccessManager>
 #include <QPainter>
 #include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
@@ -30,6 +31,7 @@
 #include "Configuration.hpp"
 #include "DecodeContextBuilder.hpp"
 #include "DecodeOperatingContext.hpp"
+#include "DecodeRuleSettings.hpp"
 #include "MetaDataRegistry.hpp"
 #include "JttyReceiveLine.hpp"
 #include "Decoder/decodedtext.h"
@@ -153,7 +155,8 @@ private:
     QApplication::processEvents ();
   }
 
-  void createConfiguration (bool decodes_from_top, bool include_wae = false, bool show_countries = false)
+  void createConfiguration (bool decodes_from_top, bool include_wae = false, bool show_countries = false,
+                            bool alert_cq = false)
   {
     configuration_.reset ();
     settings_.reset (new QSettings {directory_.filePath ("settings.ini"), QSettings::IniFormat});
@@ -161,6 +164,11 @@ private:
     settings_->setValue ("Configuration/DecodesFromTop", decodes_from_top);
     settings_->setValue ("Configuration/IncludeWAEEntities", include_wae);
     settings_->setValue ("Configuration/AlwaysShowCountryNames", show_countries);
+    if (alert_cq)
+      {
+        settings_->setValue ("Configuration/alert_Enabled", true);
+        settings_->setValue ("Configuration/alert_CQ", true);
+      }
     if (show_countries)
       {
         auto highlights = DecodeHighlightingModel::default_items ();
@@ -312,9 +320,237 @@ private slots:
     auto const bracketBlock = display.document ()->lastBlock ();
     auto const bracketCallStart = bracketBlock.text ().indexOf ("W1AW");
     display.highlight_decoded_matches ("QRZ DX W1AW", {{7, 4, HighlightingRules::Color::Orange}});
-    for (int i = 0; i < 4; ++i)
+    QCOMPARE (bracketBlock.text ().mid (bracketCallStart - 1, 6), QString {"<W1AW>"});
+    for (int i = -1; i <= 4; ++i)
       QCOMPARE (formatAt (bracketBlock, bracketCallStart + i).background (),
                 QBrush {Theme::textColors (Theme::Text::Match).background});
+    display.highlight_decoded_sender ("QRZ DX W1AW", 7, 4, Qt::cyan);
+    for (int i = -1; i <= 4; ++i)
+      QCOMPARE (formatAt (bracketBlock, bracketCallStart + i).background (), QBrush {Qt::cyan});
+  }
+
+  void authoredSenderHighlightAffectsOnlyTheNewDecodeAndSurvivesThemeChanges ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    theme.apply (Theme::Id::Light, font);
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet ({});
+    });
+
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    DecodedText const earlier {"073000 -12  0.3 1500 ~  CQ K1ABC FN42"};
+    DecodedText const latest {"073000 -10  0.3 1500 ~  CQ K1ABC FN42"};
+    QVERIFY (display.displayDecodedText (earlier, "W9XYZ", "FT8", false, logbook, "20m"));
+    QVERIFY (display.displayDecodedText (latest, "W9XYZ", "FT8", false, logbook, "20m"));
+
+    auto const context = DecodeRules::build_context (latest, {});
+    QCOMPARE (context.calls_.size (), 1);
+    auto const& sender = context.calls_.front ();
+    QVERIFY (sender.is_target_);
+    auto const earlier_call = display.document ()->find ("K1ABC");
+    auto const latest_call = display.document ()->find ("K1ABC", earlier_call);
+    auto const latest_grid = display.document ()->find ("FN42", latest_call);
+    QVERIFY (!earlier_call.isNull () && !latest_call.isNull () && !latest_grid.isNull ());
+    auto const earlier_format = earlier_call.charFormat ();
+    auto const grid_format = latest_grid.charFormat ();
+    QColor const authored {"#ffe190"};
+    display.highlight_decoded_sender (context.message_, sender.call_start_, sender.call_length_, authored);
+
+    QCOMPARE (latest_call.charFormat ().background (), QBrush {authored});
+    QCOMPARE (latest_call.charFormat ().foreground (), QBrush {Qt::black});
+    QCOMPARE (earlier_call.charFormat (), earlier_format);
+    QCOMPARE (latest_grid.charFormat (), grid_format);
+    theme.apply (Theme::Id::NightRed, font);
+    display.refreshThemeColors ();
+    QCOMPARE (latest_call.charFormat ().background (), QBrush {QColor {"#1c0000"}});
+    QCOMPARE (earlier_call.charFormat ().background ().style (), Qt::NoBrush);
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    QCOMPARE (latest_call.charFormat ().background (), QBrush {authored});
+    QCOMPARE (latest_call.charFormat ().foreground (), QBrush {Qt::black});
+    QCOMPARE (earlier_call.charFormat ().background (), earlier_format.background ());
+    QCOMPARE (latest_grid.charFormat ().background (), grid_format.background ());
+
+    display.highlight_callsign ("K1ABC", Theme::Text::DxCall, true);
+    QCOMPARE (earlier_call.charFormat ().background (), QBrush {Theme::textColors (Theme::Text::DxCall).background});
+    QCOMPARE (latest_call.charFormat ().background (), QBrush {authored});
+    QCOMPARE (latest_call.charFormat ().foreground (), QBrush {Qt::black});
+    QCOMPARE (latest_grid.charFormat ().background (), grid_format.background ());
+
+    display.highlight_callsign ("K1ABC", Qt::cyan, Qt::black, false);
+    QCOMPARE (earlier_call.charFormat ().background (), QBrush {Qt::cyan});
+    QCOMPARE (latest_call.charFormat ().background (), QBrush {Qt::cyan});
+    theme.apply (Theme::Id::NightRed, font);
+    display.refreshThemeColors ();
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    QCOMPARE (earlier_call.charFormat ().background (), QBrush {Qt::cyan});
+    QCOMPARE (latest_call.charFormat ().background (), QBrush {Qt::cyan});
+    QCOMPARE (latest_call.charFormat ().foreground (), QBrush {Qt::black});
+
+    display.highlight_decoded_sender (context.message_, sender.call_start_, sender.call_length_, authored);
+    QCOMPARE (latest_call.charFormat ().background (), QBrush {authored});
+    display.highlight_callsign ("K1ABC", QColor {}, Qt::blue, false);
+    auto check_foreground_only = [&] {
+      for (auto const& call : {earlier_call, latest_call})
+        {
+          QCOMPARE (call.charFormat ().background ().style (), Qt::NoBrush);
+          QCOMPARE (call.charFormat ().foreground (), QBrush {Qt::blue});
+        }
+    };
+    check_foreground_only ();
+    theme.apply (Theme::Id::NightRed, font);
+    display.refreshThemeColors ();
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    check_foreground_only ();
+  }
+
+  void periodHighlightsPreserveEarlierSenderChannels ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    auto const sheet = qApp->styleSheet ();
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet (sheet);
+    });
+    theme.apply (Theme::Id::Light, font);
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    QColor const bg {"#ffe190"}, fg {"#284967"};
+    DecodedText const cq {"073000 -12  0.3 1500 ~  CQ K1ABC FN42"};
+    for (auto const& colors : {StateColors {bg, {}}, StateColors {{}, fg}, StateColors {bg, fg}})
+      {
+        QVERIFY (display.displayDecodedText (cq, "W9XYZ", "FT8", false, logbook, "20m"));
+        display.highlight_callsign ("K1ABC", Theme::Text::Whitelist, true);
+        display.highlight_decoded_sender (cq.payload (), 3, 5, colors.background, colors.foreground);
+      }
+    DecodedText const report {"073000 -10  0.3 1600 ~  W1AW K1ABC -10"};
+    QVERIFY (display.displayDecodedText (report, "W9XYZ", "FT8", false, logbook, "20m"));
+    auto check = [&] (Theme::Text role) {
+      auto const builtin = Theme::textColors (role);
+      QTextCursor call {display.document ()};
+      for (int row = 0; row < 4; ++row)
+        {
+          call = display.document ()->find ("K1ABC", call);
+          QVERIFY (!call.isNull ());
+          auto const format = call.charFormat ();
+          QCOMPARE (format.background ().color (), row == 0 || row == 2 ? bg : builtin.background);
+          if (row < 3)
+            QCOMPARE (format.foreground ().color (), row == 0 ? Theme::contrastingText (bg) : fg);
+        }
+    };
+    for (auto const role : {Theme::Text::Whitelist, Theme::Text::Worked, Theme::Text::DxCall})
+      {
+        display.highlight_callsign ("K1ABC", role, true);
+        check (role);
+      }
+    theme.apply (Theme::Id::NightRed, font);
+    display.refreshThemeColors ();
+    display.highlight_callsign ("K1ABC", Theme::Text::Territory, true);
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    check (Theme::Text::Territory);
+  }
+
+  void hiddenDecodeStillSchedulesItsLegacyCqAlert ()
+  {
+    extern bool play_CQ;
+    QScopedValueRollback<bool> const restore_pending {play_CQ, false};
+
+    createConfiguration (false, false, false, true);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    display.insertText ("Earlier decode");
+    auto const before = display.toPlainText ();
+    DecodedText const decoded {"073000 -10  0.3 1500 ~  CQ K1ABC FN42"};
+    QVERIFY (!display.displayDecodedText (decoded, "W9XYZ", "FT8", false, logbook, "20m", false, false,
+                                          false, 0., false, -99, {}, false, nullptr, false));
+    QCOMPARE (display.toPlainText (), before);
+    QVERIFY (play_CQ);
+  }
+
+  void cqColorOnSignoffDoesNotQueueCqAudio ()
+  {
+    using Highlight = DecodeHighlightingModel::Highlight;
+    extern bool play_CQ;
+    QScopedValueRollback<bool> const restore_pending {play_CQ, false};
+
+    createConfiguration (false, false, false, true);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    DisplayText::FormatDecodeRowOptions options;
+    options.mode = QStringLiteral ("FT8");
+    options.my_call = QStringLiteral ("W9XYZ");
+    options.display_dxcc_entity = true;
+    options.cq_only = true;
+    auto const& settings = configuration_->builtin_decode_rules ();
+    auto const cq_name = DecodeHighlightingModel::highlight_name (Highlight::CQ);
+    for (auto const& payload : {QStringLiteral ("W1AW K1ABC 73"), QStringLiteral ("W1AW K1ABC RR73"),
+                                QStringLiteral ("CQ K1ABC FN42")})
+      {
+        DecodedText const message {QStringLiteral ("073000 -10  0.3 1500 ~  ") + payload};
+        auto const classification = classifyDecode (message, options.mode, QStringLiteral ("20m"), logbook);
+        auto const formatted = DisplayText::formatDecodedRow (configuration_.get (), message, classification, logbook, options);
+        auto const expect_alert = payload.startsWith (QLatin1String ("CQ "));
+        QVERIFY (formatted.cq_row);
+        auto const preview = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted}, true, false);
+        QCOMPARE (preview.queued.contains (cq_name), expect_alert);
+        QVERIFY (display.displayDecodedText (message, options.my_call, options.mode, true, logbook,
+                                             QStringLiteral ("20m"), false, true));
+        QCOMPARE (play_CQ, expect_alert);
+      }
+  }
+
+  void previewCoalescesQueuedAlertsAndKeepsMutedMyCall ()
+  {
+    using Highlight = DecodeHighlightingModel::Highlight;
+    DecodeRules::BuiltinRuleSettings settings;
+    for (auto const key : {"alert_MyCall", "alert_DXCC", "alert_DXCCOB", "alert_Continent",
+                           "alert_CQZOB", "alert_ITUZOB", "alert_Grid", "alert_GridOB"})
+      settings.options.insert (QLatin1String (key), true);
+    DecodedText const message {QStringLiteral ("073000 -10  0.3 1500 ~  W9XYZ K1ABC FN42")};
+    DecodeClassification classification;
+    classification.worked.emplace ();
+    classification.workedOnBand.emplace ();
+    classification.entity.emplace ();
+    classification.addHighlights (false);
+    DisplayText::FormattedDecodeRow formatted;
+    formatted.field_highlighting = true;
+    formatted.addressed_to_us = true;
+
+    auto const names = [] (std::initializer_list<Highlight> types) {
+      QStringList result;
+      for (auto const type : types) result << DecodeHighlightingModel::highlight_name (type);
+      return result;
+    };
+    auto const audible = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted}, true, false);
+    QCOMPARE (audible.queued, names ({Highlight::MyCall, Highlight::DXCC, Highlight::Continent, Highlight::Grid}));
+    QCOMPARE (audible.coalesced, names ({Highlight::DXCCBand, Highlight::CQZoneBand, Highlight::ITUZoneBand, Highlight::GridBand}));
+    auto const muted = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted}, true, true);
+    QCOMPARE (muted.queued, names ({Highlight::MyCall}));
+    QVERIFY (muted.coalesced.isEmpty ());
+    auto const rx = formatted;
+    auto const both = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted, &rx}, true, false);
+    QCOMPARE (both.queued, audible.queued);
+    QCOMPARE (both.coalesced, audible.coalesced);
+    formatted.visible_under_cq_only = false;
+    auto const rx_only = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted, &rx}, true, false);
+    QCOMPARE (rx_only.queued, audible.queued);
+    QCOMPARE (rx_only.coalesced, audible.coalesced);
+    auto const cq_only = DisplayText::previewDecodeAlerts (settings, message, classification, {&formatted}, true, false);
+    QVERIFY (cq_only.queued.isEmpty ());
+    QVERIFY (cq_only.coalesced.isEmpty ());
   }
 
   void decodeSpanHighlightSurvivesBlockTrimming_data ()
@@ -1456,6 +1692,219 @@ private slots:
     display.highlight_callsign ("K4999ABC", {}, {}, false);
     display.highlight_callsign ("K5000ABC", bg, Qt::white, false);
     QVERIFY (has_background (display, "K5000ABC", bg));
+  }
+
+  void customRowAndSenderHighlightingPreservesUnsetChannelsAndOverlays ()
+  {
+    auto const font = qApp->font ();
+    auto const original_sheet = qApp->styleSheet ();
+    Theme theme {*qApp};
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet (original_sheet);
+    });
+    theme.apply (Theme::Id::Light, font);
+
+    configuration_.reset ();
+    settings_.reset (new QSettings {directory_.filePath ("settings.ini"), QSettings::IniFormat});
+    settings_->clear ();
+    auto items = DecodeHighlightingModel::default_items ();
+    for (auto& item : items)
+      if (item.type_ == DecodeHighlightingModel::Highlight::LotW) item.enabled_ = true;
+    settings_->setValue ("Configuration/DecodeHighlighting", QVariant::fromValue (items));
+    settings_->sync ();
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+
+    DecodeClassification facts;
+    facts.sender = "JA1ABC";
+    facts.grid = "PM95";
+    AD1CCty::Record entity;
+    entity.dxcc = {"Japan", "Japan", "JA"};
+    entity.wae = entity.dxcc;
+    entity.continent = AD1CCty::Continent::AS;
+    facts.entity = entity;
+    facts.worked = DecodeClassification::WorkedBefore {false, false, false, true, true, true};
+    facts.workedOnBand = facts.worked;
+    facts.addHighlights (true); // New DXCC + LoTW User
+
+    auto const resolved_builtin = DecodeHighlightingModel::resolve_colors (
+      configuration_->decode_highlighting ().items (), facts.highlights, {}, {});
+    QVERIFY (resolved_builtin.background_source_ && *resolved_builtin.background_source_ == DecodeHighlightingModel::Highlight::DXCC);
+    QVERIFY (resolved_builtin.foreground_source_ && *resolved_builtin.foreground_source_ == DecodeHighlightingModel::Highlight::LotW);
+    auto const dxcc_bg = resolved_builtin.background_;
+    auto const lotw_fg = resolved_builtin.foreground_;
+    QColor const custom_row_bg {"#224466"};
+    QColor const custom_sender_fg {"#00ff88"};
+
+    DecodedText const decode {"073000 -10  0.3 1500 ~  CQ JA1ABC PM95"};
+
+    // 1. Custom row background overrides New DXCC bg while LoTW fg falls through and Orange callsign overlays cleanly.
+    QVERIFY (display.displayDecodedText (decode, "W9XYZ", "FT8", true, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, {}, true,
+                                         &facts, true, StateColors {custom_row_bg, {}}));
+    display.highlight_decoded_matches (decode.payload (), {{3, 6, HighlightingRules::Color::Orange}});
+
+    auto const first_block = display.document ()->lastBlock ();
+    QCOMPARE (first_block.blockFormat ().background ().color (), custom_row_bg);
+    auto format_at = [] (QTextBlock const& block, int offset) {
+      QTextCursor cursor {block};
+      cursor.setPosition (block.position () + offset + 1);
+      return cursor.charFormat ();
+    };
+    auto const cq_offset = first_block.text ().indexOf ("CQ");
+    auto const call_offset = first_block.text ().indexOf ("JA1ABC");
+    QCOMPARE (format_at (first_block, cq_offset).foreground ().color (), lotw_fg);
+    QCOMPARE (format_at (first_block, call_offset).background ().color (),
+              Theme::textColors (Theme::Text::Match).background);
+
+    // 2. Clearing custom row background restores New DXCC bg + LoTW fg; foreground-only custom sender keeps row bg.
+    QVERIFY (display.displayDecodedText (decode, "W9XYZ", "FT8", true, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, {}, true,
+                                         &facts, true, StateColors {}));
+    display.highlight_decoded_sender (decode.payload (), 3, 6, {}, custom_sender_fg);
+    auto const second_block = display.document ()->lastBlock ();
+    QCOMPARE (second_block.blockFormat ().background ().color (), dxcc_bg);
+    QCOMPARE (format_at (second_block, cq_offset).foreground ().color (), lotw_fg);
+    QCOMPARE (format_at (second_block, call_offset).background ().style (), Qt::NoBrush);
+    QCOMPARE (format_at (second_block, call_offset).foreground ().color (), custom_sender_fg);
+
+    // 3. Foreground-only custom sender over Highlight Orange preserves Orange across Light -> Night Red -> Light.
+    QVERIFY (display.displayDecodedText (decode, "W9XYZ", "FT8", true, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, {}, true,
+                                         &facts, true, StateColors {}));
+    display.highlight_decoded_matches (decode.payload (), {{3, 6, HighlightingRules::Color::Orange}});
+    display.highlight_decoded_sender (decode.payload (), 3, 6, {}, custom_sender_fg);
+    auto const third_block = display.document ()->lastBlock ();
+    auto const orange_bg = Theme::textColors (Theme::Text::Match).background;
+    QCOMPARE (format_at (third_block, call_offset).background ().color (), orange_bg);
+    QCOMPARE (format_at (third_block, call_offset).foreground ().color (), custom_sender_fg);
+
+    // 4. Night Red remaps custom colors on theme refresh and Light restores both Orange and custom sender fg.
+    theme.apply (Theme::Id::NightRed, font);
+    display.refreshThemeColors ();
+    QVERIFY (first_block.blockFormat ().background ().color () != custom_row_bg);
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    QCOMPARE (first_block.blockFormat ().background ().color (), custom_row_bg);
+    QCOMPARE (second_block.blockFormat ().background ().color (), dxcc_bg);
+    QCOMPARE (format_at (third_block, call_offset).background ().color (), orange_bg);
+    QCOMPARE (format_at (third_block, call_offset).foreground ().color (), custom_sender_fg);
+
+    // 5. Colorblind Safe preserves the curated high-contrast New DXCC + LoTW pair (black on mauve) with no custom rules,
+    //    and preserves the adapted mauve background when a foreground-only custom row rule overrides text color.
+    theme.apply (Theme::Id::ColorblindSafe, font);
+    auto const& cb_preset = DecodeHighlightingModel::red_green_color_vision_preset ();
+    auto const cb_dxcc = std::find_if (cb_preset.cbegin (), cb_preset.cend (), [] (auto const& c) {
+      return c.type_ == DecodeHighlightingModel::Highlight::DXCC;
+    });
+    QVERIFY (cb_dxcc != cb_preset.cend ());
+
+    QVERIFY (display.displayDecodedText (decode, "W9XYZ", "FT8", true, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, {}, true,
+                                         &facts, true, StateColors {}));
+    auto const cb_builtin_block = display.document ()->lastBlock ();
+    QCOMPARE (cb_builtin_block.blockFormat ().background ().color (), cb_dxcc->background_.color ());
+    QCOMPARE (format_at (cb_builtin_block, cq_offset).foreground ().color (), cb_dxcc->foreground_.color ());
+    QVERIFY (Theme::contrastRatio (cb_builtin_block.blockFormat ().background ().color (),
+                                   format_at (cb_builtin_block, cq_offset).foreground ().color ()) >= 4.5);
+
+    QVERIFY (display.displayDecodedText (decode, "W9XYZ", "FT8", true, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, {}, true,
+                                         &facts, true, StateColors {{}, custom_sender_fg}));
+    auto const cb_block = display.document ()->lastBlock ();
+    QCOMPARE (cb_block.blockFormat ().background ().color (), cb_dxcc->background_.color ());
+    QVERIFY (cb_block.blockFormat ().background ().color () != dxcc_bg);
+    QCOMPARE (format_at (cb_block, cq_offset).foreground ().color (), custom_sender_fg);
+
+    auto const cb_lotw = std::find_if (cb_preset.cbegin (), cb_preset.cend (), [] (auto const& c) {
+      return c.type_ == DecodeHighlightingModel::Highlight::LotW;
+    });
+    QVERIFY (cb_lotw != cb_preset.cend ());
+    auto const collision = cb_lotw->foreground_.color ();
+    QVERIFY (display.displayDecodedText (decode, "W9XYZ", "FT8", true, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, {}, true,
+                                         &facts, true, StateColors {collision, {}}));
+    auto const adapted = display.document ()->lastBlock ();
+    QCOMPARE (adapted.blockFormat ().background ().color (), collision);
+    QVERIFY (Theme::contrastRatio (collision, format_at (adapted, cq_offset).foreground ().color ()) >= 4.5);
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    QCOMPARE (format_at (adapted, cq_offset).foreground ().color (), lotw_fg);
+    theme.apply (Theme::Id::ColorblindSafe, font);
+    display.refreshThemeColors ();
+    QVERIFY (Theme::contrastRatio (collision, format_at (adapted, cq_offset).foreground ().color ()) >= 4.5);
+  }
+
+  void formatDecodedRowMatchesLiveBandActivityFormatting ()
+  {
+    configuration_.reset ();
+    settings_.reset (new QSettings {directory_.filePath ("settings.ini"), QSettings::IniFormat});
+    settings_->clear ();
+    settings_->setValue ("Configuration/GridMap", true);
+    settings_->setValue ("Configuration/Align", true);
+    settings_->sync ();
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    auto const grid_path = configuration_->writeable_data_dir ().filePath ("grid.dat");
+    bool const had_grid_file = QFile::exists (grid_path);
+    QByteArray original_grid;
+    if (had_grid_file)
+      {
+        QFile existing {grid_path};
+        QVERIFY (existing.open (QIODevice::ReadOnly));
+        original_grid = existing.readAll ();
+      }
+    auto const restore_grid = qScopeGuard ([&] {
+      if (had_grid_file)
+        {
+          QFile restore {grid_path};
+          if (restore.open (QIODevice::WriteOnly | QIODevice::Truncate)) restore.write (original_grid);
+        }
+      else
+        {
+          QFile::remove (grid_path);
+        }
+    });
+    {
+      QFile grid_file {grid_path};
+      QVERIFY (grid_file.open (QIODevice::WriteOnly | QIODevice::Truncate));
+      grid_file.write ("DM<\n\t78:CO>\n");
+    }
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+
+    DecodedText const kl7_in_co {"073000 -08  0.2 1400 ~  CQ KL7YY DM78"};
+    DecodeClassification facts;
+    facts.sender = "KL7YY";
+    facts.grid = "DM78";
+    AD1CCty::Record entity;
+    entity.dxcc = {"Alaska", "Alaska", "KL"};
+    entity.wae = entity.dxcc;
+    entity.continent = AD1CCty::Continent::NA;
+    facts.entity = entity;
+    facts.worked = DecodeClassification::WorkedBefore {false, false, false, true, true, true};
+    facts.workedOnBand = facts.worked;
+    facts.addHighlights (false);
+
+    DisplayText::FormatDecodeRowOptions options;
+    options.my_call = "W9XYZ";
+    options.mode = "FT8";
+    options.display_dxcc_entity = true;
+    options.distance = "1234 km";
+    auto const formatted = DisplayText::formatDecodedRow (configuration_.get (), kl7_in_co, facts, logbook, options);
+
+    QVERIFY (display.displayDecodedText (kl7_in_co, "W9XYZ", "FT8", true, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, "1234 km", true,
+                                         &facts, true));
+    auto const live_line = display.document ()->lastBlock ().text ();
+    QCOMPARE (formatted.text, live_line);
+    QVERIFY (formatted.text.contains ("U.S.A."));
+    QVERIFY (!formatted.text.contains ("Alaska"));
+    QVERIFY (formatted.text.contains ("CO"));
+    QVERIFY (formatted.text.contains ("[1234 km]"));
   }
 };
 

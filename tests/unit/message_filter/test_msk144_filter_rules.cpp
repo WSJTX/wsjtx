@@ -38,6 +38,7 @@ private slots:
         auto evaluation = MessageFilterRules::evaluateMSK144Text(message, "W1AW", ctx);
         QCOMPARE(evaluation.result.filtered, matched);
         QCOMPARE(evaluation.result.shouldReturn, matched);
+        QCOMPARE(evaluation.result.ruleKey, matched ? QStringLiteral("Blacklisted") : QString {});
 
         ctx.blacklisted = false;
         ctx.whitelisted = true;
@@ -45,12 +46,15 @@ private slots:
         evaluation = MessageFilterRules::evaluateMSK144Text(message, "W1AW", ctx);
         QCOMPARE(evaluation.result.filtered, !matched);
         QCOMPARE(evaluation.result.shouldReturn, !matched);
+        QCOMPARE(evaluation.result.whitelistMatched, matched);
+        QCOMPARE(evaluation.result.ruleKey, matched ? QString {} : QStringLiteral("Whitelisted"));
 
         ctx.alwaysPass = true;
         ctx.passKeywords = ctx.blacklistKeywords;
         evaluation = MessageFilterRules::evaluateMSK144Text(message, "W1AW", ctx);
         QCOMPARE(evaluation.filtersApplied, !matched);
         QCOMPARE(evaluation.result.filtered, !matched);
+        QCOMPARE(evaluation.result.alwaysPassed, matched);
     }
 
     void testSpecialModesAndDisabledLists()

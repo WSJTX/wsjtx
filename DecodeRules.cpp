@@ -205,7 +205,10 @@ namespace
       && field != HighlightingRules::Field::WorkedToday
       && field != HighlightingRules::Field::Ignored
       && field != HighlightingRules::Field::History
-      && field != HighlightingRules::Field::LoTWListed;
+      && field != HighlightingRules::Field::LoTWListed
+      && field != HighlightingRules::Field::CallingCQ
+      && field != HighlightingRules::Field::AddressedToMe
+      && field != HighlightingRules::Field::FinishingQso;
   }
 
   QStringList normalized_values (HighlightingRules::Condition const& condition)
@@ -284,7 +287,7 @@ namespace
                            QString * error)
   {
     using namespace DecodeRules;
-    if (static_cast<unsigned> (condition.field_) > static_cast<unsigned> (Field::LoTWUploadAge)
+    if (static_cast<unsigned> (condition.field_) > static_cast<unsigned> (Field::Watchlist)
         || static_cast<unsigned> (condition.operator_) > static_cast<unsigned> (Operator::GridIntersects)
         || static_cast<unsigned> (condition.role_) > static_cast<unsigned> (CallRole::Target))
       {if (error) *error = QObject::tr ("Unknown predicate field, operator or role."); return false;}
@@ -295,21 +298,32 @@ namespace
     if (condition.field_ == Field::History && !validate_history_query (condition.history_, error)) return false;
     if (condition.field_ == Field::RecentDecodedGrid && (condition.maximum_age_seconds_ < 0 || condition.maximum_age_seconds_ > 600))
       {if (error) *error = QObject::tr ("Recent grid requires an age limit from zero to 600 seconds."); return false;}
+    if ((condition.field_ == Field::Distance || condition.field_ == Field::Bearing)
+        && condition.maximum_age_seconds_ != -1
+        && (condition.maximum_age_seconds_ < 1 || condition.maximum_age_seconds_ > 600))
+      {if (error) *error = QObject::tr ("Recent grid fallback requires an age limit from 1 to 600 seconds."); return false;}
+    if (condition.field_ == Field::Watchlist && condition.operator_ != Operator::EqualsAny)
+      {if (error) *error = QObject::tr ("Choose a watchlist."); return false;}
     if (condition.entities_.size () > 256 || condition.subdivisions_.size () > 256)
       {if (error) *error = QObject::tr ("Too many identity values."); return false;}
     if (condition.field_ == Field::DXCCIdentity || condition.field_ == Field::Subdivision)
       {
-        bool valid = condition.values_.isEmpty ()
-          && (condition.operator_ == Operator::EqualsAny || condition.operator_ == Operator::IsPresent || condition.operator_ == Operator::IsMissing);
+        bool valid = (condition.operator_ == Operator::EqualsAny || condition.operator_ == Operator::IsPresent || condition.operator_ == Operator::IsMissing);
         if (condition.field_ == Field::DXCCIdentity)
           {
-            valid = valid && condition.subdivisions_.isEmpty ();
+            valid = valid && condition.values_.isEmpty () && condition.subdivisions_.isEmpty ();
             for (auto const& key : condition.entities_) valid = valid && key.valid () && key.namespace_ == EntityKey::Namespace::CTYPrimaryPrefix;
           }
         else
           {
             valid = valid && condition.entities_.isEmpty ();
             for (auto const& key : condition.subdivisions_) valid = valid && key.valid ();
+            for (auto const& value : condition.values_)
+              {
+                auto const parts = value.split (':');
+                auto const identity = SubdivisionKey {parts.value (0).toInt (), parts.value (1)};
+                valid = valid && parts.size () == 2 && identity.valid () && value == identity.key ();
+              }
           }
         if (!valid) {if (error) *error = QObject::tr ("Identity predicates require typed identities and equality or presence."); return false;}
       }
@@ -383,15 +397,13 @@ namespace
               return false;
             }
         }
-    if ((condition.field_ == HighlightingRules::Field::StandardMessage || condition.field_ == HighlightingRules::Field::History || condition.field_ == HighlightingRules::Field::LoTWListed
-            || condition.field_ == HighlightingRules::Field::WorkedBefore || condition.field_ == HighlightingRules::Field::WorkedToday || condition.field_ == HighlightingRules::Field::Ignored)
-        && condition.operator_ != HighlightingRules::Operator::Regex)
+    if (!field_is_text (condition.field_) && !is_numeric_field (condition.field_))
       for (auto const& value : values)
         {
           bool parsed {false};
           if (!parse_bool (value, &parsed))
             {
-              if (error) *error = QObject::tr ("Standard-message values must be true or false.");
+              if (error) *error = QObject::tr ("Boolean values must be true or false.");
               return false;
             }
         }
@@ -486,6 +498,131 @@ namespace
     DecodeRules::SourceCoverage coverage {DecodeRules::SourceCoverage::Unavailable};
   };
 
+  FieldValue boolean_value (std::optional<bool> value)
+  {
+    return {value.has_value (), false, 0., value.value_or (false) ? QStringLiteral ("true") : QStringLiteral ("false")};
+  }
+
+  FieldValue location_value (DecodeRules::DecodeContext const& context, DecodeRules::CallCandidate const& candidate,
+                             DecodeRules::Condition const& condition)
+  {
+    using namespace DecodeRules;
+    GridRectangle origin, destination;
+    if (!locator_rectangle (context.operator_grid_, &origin)) return {};
+    auto grid = candidate.grid_;
+    auto source = candidate.provenance_.value (Field::ReportedGrid, candidate.provenance_.value (Field::Grid));
+    if (source.source_ != FactSource::Decode || !locator_rectangle (grid, &destination))
+      {
+        grid = candidate.recent_grid_;
+        source = candidate.recent_grid_provenance_;
+        if (condition.maximum_age_seconds_ < 1 || context.playback_
+            || source.source_ != FactSource::RecentDecode || !source.observed_at_.isValid ()
+            || !context.observation_utc_.isValid () || source.observed_at_ > context.observation_utc_
+            || source.observed_at_.msecsTo (context.observation_utc_) > qint64 {condition.maximum_age_seconds_} * 1000
+            || !locator_rectangle (grid, &destination)) return {};
+      }
+
+    constexpr double radians_per_degree = 0.017453292519943295;
+    auto const lat1 = (origin.south_ + origin.north_) * 0.5 * radians_per_degree;
+    auto const lat2 = (destination.south_ + destination.north_) * 0.5 * radians_per_degree;
+    auto const dlng = (destination.west_ + destination.east_ - origin.west_ - origin.east_) * 0.5 * radians_per_degree;
+    auto const east = std::cos (lat2) * std::sin (dlng);
+    auto const north = std::cos (lat1) * std::sin (lat2) - std::sin (lat1) * std::cos (lat2) * std::cos (dlng);
+    auto const perpendicular = std::hypot (east, north);
+    source.detail_ = QObject::tr ("Estimate from locator centers %1 and %2. %3")
+      .arg (context.operator_grid_, grid, source.detail_).trimmed ();
+    if (condition.field_ == Field::Bearing)
+      {
+        if (perpendicular < 1e-12) return {false, true, 0., {}, -1, 0, source};
+        auto const degrees = std::atan2 (east, north) / radians_per_degree;
+        return {true, true, std::fmod (degrees + 360., 360.), {}, -1, 0, source};
+      }
+    constexpr double mean_earth_radius_km = 6371.0088;
+    auto const dot = std::sin (lat1) * std::sin (lat2) + std::cos (lat1) * std::cos (lat2) * std::cos (dlng);
+    return {true, true, mean_earth_radius_km * std::atan2 (perpendicular, dot), {}, -1, 0, source};
+  }
+
+  bool uses_geography (DecodeRules::Field field, DecodeRules::HistoryQuery::Dimension dimension)
+  {
+    using Field = DecodeRules::Field;
+    using Dimension = DecodeRules::HistoryQuery::Dimension;
+    switch (field)
+      {
+      case Field::DXCCIdentity: case Field::DXCCEntity: case Field::DXCCPrefix:
+      case Field::Continent: case Field::CQZone: case Field::ITUZone: return true;
+      case Field::History:
+        return dimension == Dimension::DXCC || dimension == Dimension::Continent
+          || dimension == Dimension::CQZone || dimension == Dimension::ITUZone;
+      default: return false;
+      }
+  }
+
+  template<typename Geography>
+  DecodeRules::Truth watchlist_match (DecodeRules::DecodeContext const& context, DecodeRules::CallCandidate const& sender,
+                                      QStringList const& ids, Geography geography)
+  {
+    using DecodeRules::Truth;
+    bool uncertain = false;
+    for (auto const& id : ids)
+      {
+        auto const list = std::find_if (context.watchlists_.cbegin (), context.watchlists_.cend (),
+                                        [&id] (auto const& entry) {return entry.id_ == id;});
+        if (list == context.watchlists_.cend ()
+            || ((list->starts_.isValid () || list->ends_.isValid ()) && !context.reception_utc_.isValid ()))
+          {
+            uncertain = true;
+            continue;
+          }
+        if ((list->starts_.isValid () && context.reception_utc_ < list->starts_)
+            || (list->ends_.isValid () && context.reception_utc_ >= list->ends_)) continue;
+        if (!sender.full_callsign_.isEmpty ()
+            && std::any_of (list->senders_.cbegin (), list->senders_.cend (),
+                            [&sender] (auto const& pattern) {return pattern.matches (sender.full_callsign_);})) return Truth::True;
+        if (list->slots_.isEmpty ()) continue;
+        if (context.band_.isEmpty ())
+          {
+            uncertain = true;
+            continue;
+          }
+        for (auto const& slot : list->slots_)
+          if (slot.band_.compare (context.band_, Qt::CaseInsensitive) == 0)
+            {
+              auto const& identity = geography ().dxcc_identity_;
+              if (!identity.valid ()) uncertain = true;
+              else if (identity.namespace_ == DecodeRules::EntityKey::Namespace::CTYPrimaryPrefix
+                       && identity.value_.compare (slot.dxcc_prefix_, Qt::CaseInsensitive) == 0) return Truth::True;
+            }
+      }
+    return uncertain ? Truth::Unknown : Truth::False;
+  }
+
+  DecodeRules::HistoryFact history_value (DecodeRules::DecodeContext const& context,
+                                          DecodeRules::CallCandidate const& candidate,
+                                          DecodeRules::HistoryQuery query)
+  {
+    using namespace DecodeRules;
+    using Criterion = HistoryQuery::Criterion;
+    if (query.criterion_ == Criterion::Worked)
+      return context.history_ ? context.history_ (candidate, query) : HistoryFact {};
+    auto const unconfirmed = query.criterion_ == Criterion::WorkedUnconfirmed;
+    query.criterion_ = Criterion::Confirmed;
+    auto confirmed = context.confirmation_
+      ? confirmation_fact (context.confirmation_ (candidate, query), query.confirmation_policy_)
+      : HistoryFact {};
+    if (!unconfirmed) return confirmed;
+    if (confirmed.value_)
+      {
+        confirmed.value_ = false;
+        return confirmed;
+      }
+    query.criterion_ = Criterion::Worked;
+    auto const worked = context.history_ ? context.history_ (candidate, query) : HistoryFact {};
+    if (worked.known_ && !worked.value_) return worked;
+    confirmed.known_ = confirmed.known_ && worked.known_;
+    confirmed.value_ = confirmed.known_;
+    return confirmed;
+  }
+
   FieldValue context_value (HighlightingRules::DecodeMatchContext const& context,
                             HighlightingRules::Field field)
   {
@@ -499,6 +636,11 @@ namespace
       case Field::AudioFrequency: return {context.has_audio_frequency_, true, static_cast<double> (context.audio_frequency_hz_), {}, -1, 0};
       case Field::SNR: return {context.has_snr_, true, context.snr_, {}, -1, 0};
       case Field::DT: return {context.has_dt_, true, context.dt_, {}, -1, 0};
+      case Field::AbsoluteDT: return {context.has_dt_ && std::isfinite (context.dt_), true, std::abs (context.dt_)};
+      case Field::CallingCQ: return boolean_value (context.calling_cq_);
+      case Field::DirectedCQ: return {context.calling_cq_.has_value (), false, 0., context.cq_designator_};
+      case Field::AddressedToMe: return boolean_value (context.addressed_to_me_);
+      case Field::FinishingQso: return boolean_value (context.finishing_qso_);
       case Field::StandardMessage:
         return {context.has_standard_message_, false, 0., context.standard_message_ ? QStringLiteral ("true") : QStringLiteral ("false"), -1, 0};
       case Field::PayloadWord:
@@ -591,14 +733,11 @@ namespace
                           QRegularExpression const& expression,
                           bool case_sensitive)
   {
-    if (condition.operator_ == HighlightingRules::Operator::IsPresent)
+    if (condition.operator_ == HighlightingRules::Operator::IsPresent
+        || condition.operator_ == HighlightingRules::Operator::IsMissing)
       {
-        auto matched = value.available;
-        return condition.negated_ ? !matched : matched;
-      }
-    if (condition.operator_ == HighlightingRules::Operator::IsMissing)
-      {
-        auto matched = !value.available;
+        bool const present = value.available && (condition.field_ != DecodeRules::Field::DirectedCQ || !value.text.isEmpty ());
+        bool const matched = present == (condition.operator_ == HighlightingRules::Operator::IsPresent);
         return condition.negated_ ? !matched : matched;
       }
     if (!value.available) return false;
@@ -693,6 +832,33 @@ namespace
 
 namespace DecodeRules
 {
+  SenderPattern::SenderPattern (Operator operation, QString value)
+    : operation_ {operation}, value_ {std::move (value)}
+  {
+    if (operation_ == Operator::Regex && !value_.isEmpty () && value_.size () <= 4096)
+      regex_.emplace (value_, QRegularExpression::CaseInsensitiveOption);
+  }
+
+  bool SenderPattern::valid () const
+  {
+    if (operation_ == Operator::Regex) return regex_ && regex_->isValid ();
+    static QRegularExpression const call_pattern {QStringLiteral (R"(\A[A-Z0-9/]+\z)"), QRegularExpression::CaseInsensitiveOption};
+    return (operation_ == Operator::EqualsAny || operation_ == Operator::StartsWith || operation_ == Operator::Contains)
+      && value_.size () <= 4096 && call_pattern.match (value_).hasMatch ();
+  }
+
+  bool SenderPattern::matches (QString const& sender) const
+  {
+    switch (operation_)
+      {
+      case Operator::EqualsAny: return sender.compare (value_, Qt::CaseInsensitive) == 0;
+      case Operator::StartsWith: return sender.startsWith (value_, Qt::CaseInsensitive);
+      case Operator::Contains: return sender.contains (value_, Qt::CaseInsensitive);
+      case Operator::Regex: return regex_ && regex_->match (sender).hasMatch ();
+      default: return false;
+      }
+  }
+
   RuleSet::LegacyList::LegacyList (QString const& entries)
   {
     // Commas terminate exact calls and semicolons terminate prefixes.
@@ -719,11 +885,25 @@ namespace DecodeRules
           || prefixes_.contains (call.left (1) + '*'));
   }
 
+  SubdivisionKey find_subdivision (QList<SubdivisionMapping> const& mappings, QString const& call, QDateTime const& utc)
+  {
+    if (!utc.isValid () || call.isEmpty ()) return {};
+    SubdivisionKey found;
+    for (auto const& mapping : mappings)
+      if (mapping.callsign_.compare (call, Qt::CaseInsensitive) == 0
+          && mapping.expires_.isValid () && utc < mapping.expires_ && mapping.subdivision_.valid ())
+        {
+          if (found.valid () && !(found == mapping.subdivision_)) return {};
+          found = mapping.subdivision_;
+        }
+    return found;
+  }
+
   bool validate_history_query (HistoryQuery const& query, QString * error)
   {
     auto fail = [&] () {if (error) *error = QObject::tr ("Invalid or conflicting history scope."); return false;};
     if (static_cast<unsigned> (query.dimension_) > static_cast<unsigned> (HistoryQuery::Dimension::Subdivision)
-        || static_cast<unsigned> (query.criterion_) > static_cast<unsigned> (HistoryQuery::Criterion::Confirmed)
+        || static_cast<unsigned> (query.criterion_) > static_cast<unsigned> (HistoryQuery::Criterion::WorkedUnconfirmed)
         || (query.grid_precision_ != 2 && query.grid_precision_ != 4 && query.grid_precision_ != 6 && query.grid_precision_ != 8)) return fail ();
     auto valid_selector = [] (ScopeSelector const& selector, bool mode) {
       if (static_cast<unsigned> (selector.kind_) > static_cast<unsigned> (ScopeSelector::Kind::Specific)) return false;
@@ -896,8 +1076,32 @@ namespace DecodeRules
     return evaluate (context, options);
   }
 
+  CallCandidate const& RuleSet::Candidates::geographic (int index)
+  {
+    auto const& candidate = context.calls_.at (index);
+    if (!context.geography_ || candidate.dxcc_identity_.valid ()) return candidate;
+    auto const found = geography.constFind (index);
+    if (found != geography.cend ()) return found.value ();
+    auto enriched = candidate;
+    context.geography_ (enriched);
+    return geography.insert (index, enriched).value ();
+  }
+
+  QString RuleSet::Candidates::subject (int index, HistoryQuery const& query)
+  {
+    auto const& candidate = uses_geography (Field::History, query.dimension_) ? geographic (index) : context.calls_.at (index);
+    return history_subject (candidate, query);
+  }
+
   Evaluation RuleSet::evaluate (DecodeContext const& context, EvaluationOptions const& options) const
   {
+    Candidates candidates {context};
+    return evaluate (candidates, options);
+  }
+
+  Evaluation RuleSet::evaluate (Candidates& candidates, EvaluationOptions const& options) const
+  {
+    auto const& context = candidates.context;
     Evaluation result;
     if (!valid ()) return result;
     auto const include_diagnostics = options.include_diagnostics_;
@@ -922,7 +1126,13 @@ namespace DecodeRules
                 auto add = [&] (QString const& text, int start) {
                   if (start >= 0) append_span (&match.spans_, &occupancy, start, text.size ());
                 };
-                auto const sender_start = message_token_start (context.message_, context.legacy_sender_);
+                auto const target = std::find_if (context.calls_.cbegin (), context.calls_.cend (), [&] (CallCandidate const& call) {
+                  return call.is_target_ && call.call_start_ >= 0 && call.call_length_ == context.legacy_sender_.size ()
+                    && call.call_start_ <= context.message_.size () - call.call_length_
+                    && QStringView {context.message_}.mid (call.call_start_, call.call_length_) == context.legacy_sender_;
+                });
+                auto const sender_start = target != context.calls_.cend () ? target->call_start_
+                  : message_token_start (context.message_, context.legacy_sender_);
                 if (legacy.matches_call (context.legacy_sender_)) add (context.legacy_sender_, sender_start);
                 if (context.legacy_exchange_.size () > 3 && compiled.rule_.pattern_.contains (context.legacy_exchange_))
                   add (context.legacy_exchange_, message_token_start (context.message_, context.legacy_exchange_,
@@ -960,6 +1170,9 @@ namespace DecodeRules
           {
             int const candidate_index = compiled.has_candidate_ && !context.calls_.isEmpty () ? index : -1;
             auto const candidate = candidate_index < 0 ? nullptr : &context.calls_.at (candidate_index);
+            auto geographic_candidate = [&] () -> CallCandidate const& {
+              return candidates.geographic (candidate_index);
+            };
             int leaf_index = 0, node_index = 0;
             bool const retain_matched_evidence = options.evidence_rules_.contains (rule_index);
             QList<Explanation> candidate_evidence;
@@ -976,11 +1189,13 @@ namespace DecodeRules
               auto const& condition = node.condition_;
               bool const predicate = node.kind_ == Expression::Kind::Predicate;
               bool const call_field = predicate && is_call_field (condition.field_);
+              auto const * field_candidate = candidate && predicate && uses_geography (condition.field_, condition.history_.dimension_)
+                ? &geographic_candidate () : candidate;
               bool history_available = true;
               if (predicate && condition.field_ == Field::History)
                 {
                   history_available = resolve_history_query (condition.history_, context, &explanation_history);
-                  if (candidate) explanation_subject = history_subject (*candidate, explanation_history);
+                  if (field_candidate) explanation_subject = history_subject (*field_candidate, explanation_history);
                 }
               if (call_field && condition.role_ != CallRole::Any
                   && (!candidate || !role_matches (*candidate, condition.role_)))
@@ -996,9 +1211,11 @@ namespace DecodeRules
                   if (condition.field_ == Field::History)
                     {
                       key += ':' + QString::number (history_available) + ':' + history_query_key (resolved) + ':' + explanation_subject
-                        + ':' + QString::number (resolved.criterion_ == HistoryQuery::Criterion::Confirmed ? context.confirmation_revision_ : context.history_revision_);
+                        + ':' + QString::number (resolved.criterion_ == HistoryQuery::Criterion::Worked ? context.history_revision_ : context.confirmation_revision_);
                     }
-                  if (condition.field_ == Field::RecentDecodedGrid) key += ':' + QString::number (condition.maximum_age_seconds_);
+                  if (condition.field_ == Field::RecentDecodedGrid || condition.field_ == Field::Distance || condition.field_ == Field::Bearing)
+                    key += ':' + QString::number (condition.maximum_age_seconds_);
+                  if (condition.field_ == Field::Watchlist) key += ':' + condition.values_.join (QChar {0x1f});
                   if (!facts.contains (key))
                     {
                       FieldValue value;
@@ -1006,12 +1223,7 @@ namespace DecodeRules
                         {
                           if (candidate && history_available && !explanation_subject.isEmpty ())
                             {
-                              HistoryFact fact;
-                              if (resolved.criterion_ == HistoryQuery::Criterion::Confirmed)
-                                {
-                                  if (context.confirmation_) fact = confirmation_fact (context.confirmation_ (*candidate, resolved), resolved.confirmation_policy_);
-                                }
-                              else if (context.history_) fact = context.history_ (*candidate, resolved);
+                              auto const fact = history_value (context, *field_candidate, resolved);
                               value = {fact.known_, false, 0., fact.value_ ? QStringLiteral ("true") : QStringLiteral ("false"), candidate->call_start_, candidate->call_length_, fact.provenance_};
                               value.coverage = fact.coverage_;
                             }
@@ -1032,12 +1244,20 @@ namespace DecodeRules
                           value = {available, false, 0., current ? candidate->grid_ : candidate->recent_grid_, candidate->grid_start_, current ? candidate->grid_length_ : 0, source};
                           value.available = value.available && !value.text.isEmpty ();
                         }
+                      else if ((condition.field_ == Field::Distance || condition.field_ == Field::Bearing) && candidate)
+                        value = location_value (context, *candidate, condition);
+                      else if (condition.field_ == Field::Watchlist && candidate)
+                        {
+                          auto const match = watchlist_match (context, *candidate, condition.values_, geographic_candidate);
+                          value = boolean_value (match == Truth::Unknown ? std::optional<bool> {} : std::optional<bool> {match == Truth::True});
+                          value.provenance = {FactSource::User, QObject::tr ("Profile watchlists"), context.reception_utc_};
+                        }
                       else if (call_field && candidate)
                         {
-                          value = candidate_value (context, *candidate, condition.field_);
+                          value = candidate_value (context, *field_candidate, condition.field_);
                           if (value.provenance.source_ == FactSource::Unknown)
                             {
-                              value.provenance = candidate->provenance_.value (condition.field_);
+                              value.provenance = field_candidate->provenance_.value (condition.field_);
                               if (condition.field_ == Field::ReportedGrid && value.provenance.source_ == FactSource::Unknown)
                                 value.provenance = candidate->provenance_.value (Field::Grid);
                             }
@@ -1050,6 +1270,8 @@ namespace DecodeRules
                   provenance = value.provenance;
                   coverage = value.coverage;
                   if (!value.available && condition.operator_ != Operator::IsPresent && condition.operator_ != Operator::IsMissing) output.truth = Truth::Unknown;
+                  else if (condition.field_ == Field::Watchlist)
+                    output.truth = ((value.text == QStringLiteral ("true")) != condition.negated_) ? Truth::True : Truth::False;
                   else if (condition.operator_ == Operator::GridWithin || condition.operator_ == Operator::GridIntersects)
                     {
                       output.truth = grid_matches (condition, value.text);
@@ -1359,6 +1581,14 @@ namespace DecodeRules
       case Field::RecentDecodedGrid: return QObject::tr ("Recent decoded grid");
       case Field::LoTWListed: return QObject::tr ("LoTW directory listing");
       case Field::LoTWUploadAge: return QObject::tr ("LoTW upload age in UTC days");
+      case Field::CallingCQ: return QObject::tr ("Calling CQ");
+      case Field::DirectedCQ: return QObject::tr ("Directed CQ");
+      case Field::AddressedToMe: return QObject::tr ("Addressed to me");
+      case Field::FinishingQso: return QObject::tr ("Finishing a QSO");
+      case Field::AbsoluteDT: return QObject::tr ("Absolute DT (s)");
+      case Field::Distance: return QObject::tr ("Estimated distance (km)");
+      case Field::Bearing: return QObject::tr ("Estimated bearing (degrees)");
+      case Field::Watchlist: return QObject::tr ("On watchlist");
       }
     return {};
   }
@@ -1413,12 +1643,14 @@ namespace DecodeRules
       || field == Field::DXCCEntity || field == Field::DXCCPrefix || field == Field::Continent || field == Field::CQZone || field == Field::ITUZone
       || field == Field::DXCCIdentity || field == Field::Subdivision || field == Field::ReportedGrid || field == Field::RecentDecodedGrid
       || field == Field::LoTWListed || field == Field::LoTWUploadAge
+      || field == Field::Distance || field == Field::Bearing || field == Field::Watchlist
       || field == Field::CountryName || field == Field::WorkedBefore || field == Field::WorkedToday || field == Field::Ignored || field == Field::History;
   }
 
   bool is_numeric_field (Field field)
   {
-    return field == Field::LoTWUploadAge || field == Field::CQZone || field == Field::ITUZone || field == Field::RFFrequency || field == Field::AudioFrequency || field == Field::SNR || field == Field::DT;
+    return field == Field::LoTWUploadAge || field == Field::CQZone || field == Field::ITUZone || field == Field::RFFrequency || field == Field::AudioFrequency || field == Field::SNR || field == Field::DT
+      || field == Field::AbsoluteDT || field == Field::Distance || field == Field::Bearing;
   }
 
   bool looks_like_grid_token (QString const& text)

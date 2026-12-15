@@ -2,7 +2,6 @@
 
 #include <QApplication>
 #include <QDialog>
-#include <QEvent>
 #include <QFrame>
 #include <QHeaderView>
 #include <QLayout>
@@ -25,38 +24,6 @@
 namespace
 {
   char const scroll_area_marker[] = "wsjtxSettingsPageScrollArea";
-  char const wheel_forwarder_marker[] = "wsjtxSettingsWheelForwarder";
-
-  class WheelEventForwarder final : public QObject
-  {
-  public:
-    WheelEventForwarder (QWidget * source, QScrollArea * target)
-      : QObject {source}
-      , target_ {target}
-    {
-      source->installEventFilter (this);
-    }
-
-  protected:
-    bool eventFilter (QObject * watched, QEvent * event) override
-    {
-      if (event->type () == QEvent::Wheel && target_
-          && (target_->horizontalScrollBar ()->maximum ()
-              > target_->horizontalScrollBar ()->minimum ()
-              || target_->verticalScrollBar ()->maximum ()
-                 > target_->verticalScrollBar ()->minimum ()))
-        {
-          event->ignore ();
-          QApplication::sendEvent (target_->viewport (), event);
-          return true;
-        }
-
-      return QObject::eventFilter (watched, event);
-    }
-
-  private:
-    QPointer<QScrollArea> target_;
-  };
 
   QScrollArea * findPageScrollArea (QWidget * page)
   {
@@ -163,16 +130,6 @@ namespace
     table->setMinimumHeight (header_height + row_height + 2 * table->frameWidth ());
   }
 
-  void forwardWheelEvents (QWidget * source, QScrollArea * target)
-  {
-    if (!source || !target || source->property (wheel_forwarder_marker).toBool ())
-      {
-        return;
-      }
-
-    source->setProperty (wheel_forwarder_marker, true);
-    new WheelEventForwarder {source, target};
-  }
 }
 
 void SettingsDialogLayout::install (Ui::configuration_dialog const& ui)
@@ -184,8 +141,6 @@ void SettingsDialogLayout::install (Ui::configuration_dialog const& ui)
        ui.reporting_tab,
        ui.colors_tab,
        ui.advanced_tab,
-       ui.alerts_tab,
-       ui.filters_tab,
        })
     {
       installPageScrollArea (page);
@@ -193,8 +148,6 @@ void SettingsDialogLayout::install (Ui::configuration_dialog const& ui)
 
   keepOneTableRowVisible (ui.frequencies_table_view);
   keepOneTableRowVisible (ui.stations_table_view);
-  forwardWheelEvents (ui.highlighting_list_view->viewport (),
-                      findPageScrollArea (ui.colors_tab));
   ui.configuration_tabs->tabBar ()->setUsesScrollButtons (true);
 }
 
@@ -224,8 +177,6 @@ QSize SettingsDialogLayout::preferredWindowSize (QDialog& dialog,
        ui.reporting_tab,
        ui.colors_tab,
        ui.advanced_tab,
-       ui.alerts_tab,
-       ui.filters_tab,
        })
     {
       ui.configuration_tabs->setCurrentWidget (page);

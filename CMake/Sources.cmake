@@ -20,6 +20,7 @@ set (wsjt_qt_CXXSRCS
   widgets/Theme.cpp
   widgets/MessageBox.cpp
   widgets/SuggestedFrequenciesDialog.cpp
+  widgets/DecodeRulesDialog.cpp
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
   Network/DecodedTime.cpp
@@ -111,6 +112,7 @@ set (wsjt_qt_CXXSRCS
   DecodeRules.cpp
   DecodeContextBuilder.cpp
   DecodeRuleActions.cpp
+  DecodeRuleSettings.cpp
   HighlightPolicies.cpp
   models/FoxLog.cpp
   widgets/AbstractLogWindow.cpp
@@ -238,6 +240,7 @@ set (wsjtx_CXXSRCS
   FootswitchInput.cpp
   OperatingBand.cpp
   ModeEntry.cpp
+  ModeSpectrumProfile.cpp
   Ft8MtdDecodeCoordinator.cpp
   FastDecode.cpp
   widgets/SpecOpLabel.cpp

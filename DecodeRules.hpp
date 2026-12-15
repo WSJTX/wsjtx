@@ -11,6 +11,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <utility>
 #include <optional>
 #include "DecodeHistory.hpp"
 
@@ -70,6 +71,14 @@ namespace DecodeRules
     RecentDecodedGrid,
     LoTWListed,
     LoTWUploadAge,
+    CallingCQ,
+    DirectedCQ,
+    AddressedToMe,
+    FinishingQso,
+    AbsoluteDT,
+    Distance,
+    Bearing,
+    Watchlist,
   };
 
   enum class Operator : quint8
@@ -85,6 +94,57 @@ namespace DecodeRules
     GridWithin,
     GridIntersects,
   };
+
+  class SenderPattern final
+  {
+  public:
+    SenderPattern (Operator, QString);
+    Operator operation () const {return operation_;}
+    QString const& value () const {return value_;}
+    bool valid () const;
+    bool matches (QString const& sender) const;
+    bool operator == (SenderPattern const& other) const
+    {return operation_ == other.operation_ && value_ == other.value_;}
+
+  private:
+    Operator operation_;
+    QString value_;
+    std::optional<QRegularExpression> regex_;
+  };
+
+  struct BandSlot final
+  {
+    QString dxcc_prefix_;
+    QString band_;
+    bool operator == (BandSlot const& other) const
+    {return dxcc_prefix_ == other.dxcc_prefix_ && band_ == other.band_;}
+  };
+
+  struct Watchlist final
+  {
+    QString id_;
+    QString name_;
+    QList<SenderPattern> senders_;
+    QList<BandSlot> slots_;
+    QDateTime starts_;
+    QDateTime ends_;
+    bool operator == (Watchlist const& other) const
+    {
+      return id_ == other.id_ && name_ == other.name_ && senders_ == other.senders_
+        && slots_ == other.slots_ && starts_ == other.starts_ && ends_ == other.ends_;
+    }
+  };
+
+  struct SubdivisionMapping final
+  {
+    QString callsign_;
+    SubdivisionKey subdivision_;
+    QDateTime expires_;
+    bool operator == (SubdivisionMapping const& other) const
+    {return callsign_ == other.callsign_ && subdivision_ == other.subdivision_ && expires_ == other.expires_;}
+  };
+
+  SubdivisionKey find_subdivision (QList<SubdivisionMapping> const&, QString const&, QDateTime const&);
 
   enum class CallRole : quint8
   {
@@ -179,6 +239,14 @@ namespace DecodeRules
     // Evidence must concern contacts matching the requested subject and scope.
     std::function<ConfirmationResult (CallCandidate const&, HistoryQuery const&)> confirmation_;
     std::function<LotWActivity (QString const&)> lotw_activity_;
+    std::function<void (CallCandidate&)> geography_;
+    QList<Watchlist> watchlists_;
+    std::optional<bool> calling_cq_;
+    std::optional<bool> addressed_to_me_;
+    std::optional<bool> finishing_qso_;
+    QString cq_designator_;
+    QString operator_grid_;
+    QString operator_call_;
     quint64 history_revision_ {0};
     quint64 confirmation_revision_ {0};
     QString observation_id_;
@@ -374,6 +442,16 @@ namespace DecodeRules
     QStringList errors () const {return errors_;}
 
   private:
+    friend class PolicySet;
+    struct Candidates
+    {
+      DecodeContext const& context;
+      QMap<int, CallCandidate> geography {};
+      CallCandidate const& geographic (int index);
+      QString subject (int index, HistoryQuery const&);
+    };
+    Evaluation evaluate (Candidates&, EvaluationOptions const&) const;
+
     struct LegacyList final
     {
       explicit LegacyList (QString const&);

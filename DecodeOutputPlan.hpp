@@ -6,6 +6,7 @@
 #include "SpecialOperatingActivity.hpp"
 
 #include <QByteArray>
+#include <QDate>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -15,6 +16,29 @@
 
 namespace DecodeOutputPlan
 {
+  class BandActivityPeriod
+  {
+  public:
+    bool begin (QDate date, QString const& timestamp, QString const& mode)
+    {
+      if (date_ == date && timestamp_ == timestamp && mode_ == mode) return false;
+      date_ = date;
+      timestamp_ = timestamp;
+      mode_ = mode;
+      separator_pending_ = true;
+      return true;
+    }
+
+    bool separatorPending () const {return separator_pending_;}
+    void separatorInserted () {separator_pending_ = false;}
+
+  private:
+    QDate date_;
+    QString timestamp_;
+    QString mode_;
+    bool separator_pending_ {false};
+  };
+
   enum class ActionKind
   {
     ShowQsyMessage,
@@ -105,6 +129,8 @@ namespace DecodeOutputPlan
     bool resetPounceScores {false};
     QString selectedWord;
     QString reason;
+    QString ruleKey;
+    bool whitelistMatched {false};
   };
 
   struct VisibilityFilterContext
@@ -146,7 +172,33 @@ namespace DecodeOutputPlan
   {
     bool filtered {false};
     QString reason;
+    QString ruleKey;
   };
+
+  struct SelectionFilterContext
+  {
+    bool ignoreListed {false};
+    bool ignoreWorkedOnBand {false};
+    bool ignoreWorkedToday {false};
+    bool includeYesterday {false};
+    bool bypass {false};
+    QString ignoreList;
+    QString txLog;
+    QDate todayUtc;
+  };
+
+  struct SelectionExclusions
+  {
+    bool listed {false};
+    bool workedOnBand {false};
+    bool workedRecently {false};
+
+    bool excluded () const {return listed || workedOnBand || workedRecently;}
+  };
+
+  SelectionExclusions selectionExclusions (QString const& sender, bool workedOnBand,
+                                           SelectionFilterContext const& context);
+  bool workedRecentlyInTxLog (QString const& txLog, QString const& sender, QDate const& today, bool includeYesterday);
 
   struct ExperimentalFilterContext
   {
@@ -204,6 +256,7 @@ namespace DecodeOutputPlan
   PreparedLine prepareLine(QByteArray const& rawLine, PreparationContext const& context);
   ExperimentalFilterDecision decideExperimentalFilter(DecodedText const& message,
                                                       ExperimentalFilterContext const& context);
+  bool ignoreListContains (QStringView entries, QStringView callsign);
   KeywordFilterDecision decideKeywordFilter(DecodedText const& message,
                                             KeywordFilterContext const& context);
   VisibilityFilterDecision decideVisibilityFilter(DecodedText const& message,

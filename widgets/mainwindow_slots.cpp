@@ -13,6 +13,7 @@
 #include <QColor>
 #include <QVector>
 #include <QSettings>
+#include <QStatusBar>
 #include <QtMath>
 #include "MessageBox.hpp"
 #include "JttyMacroEditor.hpp"
@@ -48,7 +49,6 @@ extern bool second_Fox_alert;
 extern bool no_Fox_alert;
 extern bool pounce;
 extern bool filtered;
-extern bool ignored;
 extern bool keepTx5;
 extern bool no_logging;
 extern bool BlankLineInserted;
@@ -70,6 +70,14 @@ extern QString m_hisCall0;
 
 void MainWindow::on_monitorButton_clicked (bool checked)
 {
+  if (checked && !monitorInputAvailable ())
+    {
+      ui->monitorButton->setChecked (false);
+      statusBar ()->showMessage (m_microphonePermissionDenied
+        ? tr ("Allow microphone access in system privacy settings, then restart WSJT-X.")
+        : tr ("Select an audio input device in Settings before enabling Monitor."), 5000);
+      return;
+    }
   if (m_wav_load_coordinator.isLoading ()) {
     ui->monitorButton->setChecked (false);
     return;
@@ -108,6 +116,7 @@ void MainWindow::applyMonitorEffects (bool checked, bool restored)
 {
   auto const prior = m_monitoring;
   monitor (checked);
+  if (checked != m_monitoring) return;
   if (restored) setXIT (ui->TxFreqSpinBox->value ());
   if (checked && !prior)
     {
@@ -183,7 +192,6 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
       m_bCallingCQ = false;
       ui->autoButton->setChecked(false);  // ensure autoButton is unchecked
       filtered = false;
-      ignored = false;
       m_muted = false;
       m_autoRespondScores.reset();
   }
@@ -235,7 +243,6 @@ void MainWindow::on_stopButton_clicked()                       //stopButton
   cancelAutomaticCQSelection ();
   ui->autoButton->setChecked(false);  // ensure auoButton is unchecked
   filtered = false;
-  ignored = false;
   m_muted = false;
   check_button_color();
 }
@@ -679,7 +686,6 @@ void MainWindow::reset_transmit_controls_after_stop (bool keepWaitAndCall)
   m_footswitchTune=false;
   m_bTxTime=false;
   filtered = false;
-  ignored = false;
   m_muted = false;
   check_button_color();
 }
@@ -795,7 +801,7 @@ void MainWindow::on_cbFast9_clicked(bool b)
   }
   progressBar.setMaximum(int(m_TRperiod));
   m_wideGraph->setPeriod(m_TRperiod,m_nsps);
-  fast_config(b);
+  setFastModeControls(b);
   statusChanged ();
 }
 

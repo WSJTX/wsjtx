@@ -73,6 +73,7 @@ void EmulateSplitTransceiver::set (TransceiverState const& s, unsigned sequence_
     {
       // A keyed settings update must leave the physical dial alone even when
       // newer readback has not reached Configuration yet.
+      if (!keep_tx_dial) last_tx_dial_ = tx_frequency_;
       emulated_state.frequency (keep_tx_dial ? 0 : tx_frequency_);
       emulated_state.rx_frequency_command (!keep_tx_dial);
       emulated_state.frequency_request (RigFrequency::Path::Rx,
@@ -83,6 +84,12 @@ void EmulateSplitTransceiver::set (TransceiverState const& s, unsigned sequence_
     }
   else
     {
+      // Backends that suppress frequency polling while keyed never confirm the
+      // TX dial during PTT. Treat the physical dial as still on TX until RX
+      // readback confirms the restore so a stale TX poll cannot overwrite RX.
+      if (restore_rx_dial && last_tx_dial_ && rx_frequency_
+          && !RigFrequency::within_resolution (last_tx_dial_, rx_frequency_, frequency_resolution_))
+        physical_path_ = RigFrequency::Path::Tx;
       send_rx = apply_rx || (restore_rx_dial && rx_frequency_ != 0);
       emulated_state.frequency (rx_frequency_);
       emulated_state.rx_frequency_command (send_rx);
@@ -121,12 +128,18 @@ void EmulateSplitTransceiver::handle_frequency_observation (RigFrequency::Eviden
   if (!logical.operation && logical.path == RigFrequency::Path::Rx)
     {
       bool const on_tx_dial = ptt_requested_ && split_;
-      auto const target = on_tx_dial ? tx_frequency_ : rx_frequency_;
-      // Untagged key-downs and restores have no result. The dial can reach
-      // the requested frequency before the PTT update arrives.
-      if (!physical_request_ && target && report.basis != RigFrequency::Basis::Retained
-          && RigFrequency::within_resolution (report.value, target, frequency_resolution_))
-        physical_path_ = on_tx_dial ? RigFrequency::Path::Tx : RigFrequency::Path::Rx;
+      if (!physical_request_ && report.value)
+        {
+          if (on_tx_dial && report.basis != RigFrequency::Basis::Retained
+              && RigFrequency::within_resolution (report.value, tx_frequency_, frequency_resolution_))
+            physical_path_ = RigFrequency::Path::Tx;
+          // A manual retune can replace the restored dial before the first
+          // fresh poll. Only the previous TX dial is ambiguous after key-up.
+          else if (!on_tx_dial && report.basis == RigFrequency::Basis::Readback
+                   && (RigFrequency::within_resolution (report.value, rx_frequency_, frequency_resolution_)
+                       || !RigFrequency::within_resolution (report.value, last_tx_dial_, frequency_resolution_)))
+            physical_path_ = RigFrequency::Path::Rx;
+        }
       logical.path = physical_path_;
       if (on_tx_dial && logical.path == RigFrequency::Path::Tx
           && logical.basis == RigFrequency::Basis::Readback)

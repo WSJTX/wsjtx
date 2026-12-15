@@ -2,8 +2,29 @@
 
 Decoded activity supplies facts; compiled predicates produce matches; policies
 resolve independent effects. Evaluation performs no UI, audio, network, or
-settings writes. The existing settings remain authoritative and are adapted in
-memory. This backend does not introduce a new persisted rule format.
+settings writes.
+
+The editor uses one profile document containing built-in and custom rules.
+From Settings, editor changes are staged until Settings is accepted. The
+Filters menu opens the same editor with a direct Apply Rules button.
+Quick toggles in the Filters menu save directly to the active profile.
+A valid document is authoritative. The first load imports the previous
+Configuration and Common keys, retains the older custom rules in their
+saved order, and leaves all source keys available for recovery. An
+unreadable document leaves the source settings and Filters menu available
+for operation. Recovery-mode switches are saved to the legacy Common keys.
+An explicit rebuild saves a copy of the unreadable document in the profile
+before recreating it from the legacy settings. A document in a newer format
+requires a version that supports it.
+
+Built-in definitions cover event-specific policies such as transmitted
+rows and QSY, the two independent color channels, legacy alert dispatch,
+and visibility and automatic selection. They populate the same inputs
+used by the display, logbook classification, and filter implementations.
+The custom matcher retains its own ordered rule budget. On a shared
+decode, built-in filtering can still veto visibility, a custom background
+overlays built-in colors, and a custom sound takes priority over the
+Wanted and DX Call sounds in their dispatch path.
 
 ## Facts and reception context
 
@@ -213,20 +234,21 @@ unchanged.
 
 ## Integration boundary
 
-This change supplies the backend and compatibility adapters, not a new rule
-editor, settings migration, tracker roster, or map. JTTY's separate receive
-presentation and additional reporting/notification consumers can adopt the
-same facts and plans without adding another matcher. General last-seen state and
-history-driven roster updates remain outside the bounded grid provider.
+Settings and the Filters menu edit the same profile. Only one rule draft
+can be active at a time. If radio recovery opens Settings during direct
+editing, the Colors & Alerts page stays disabled. A failed initial write
+leaves the legacy profile active and can be retried without rebuilding it.
 
-County, municipality, POTA, and SOTA models are deferred. Activation support will
-need compound activation identity and scoped history; a callsign is not a
-universal identity for every future subject.
+Recent samples retain the receive context and pane routing. The preview
+uses the live formatter and evaluates the draft without playing sounds or
+consuming cooldowns. Only a visible Band Activity row gets a period
+separator. Selection-only filters leave caller visibility independent of
+automatic replies.
 
-Before introducing durable storage, define version handling, transactional
-migration, recovery and preservation of unknown newer formats. Existing settings
-must remain recoverable. Before exposing advanced expressions, add previews and
-explanations so users can see why a station matched, was hidden, or alerted.
+JTTY has separate receive presentation. Tracker rosters, maps, and general
+last-seen state remain outside the bounded grid provider. County,
+municipality, POTA, and SOTA models are deferred. Activation support will
+need compound activation identity and scoped history.
 
 ## Validation
 

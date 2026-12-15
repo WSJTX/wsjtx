@@ -1458,7 +1458,7 @@ Not available to nonstandard callsign holders.</string>
                     <item>
                      <widget class="QPushButton" name="pbBestSP">
                       <property name="toolTip">
-                       <string>After decoding finishes, select a new DXCC entity first, then a callsign not worked on this band. Arm before starting a QSO, with Wait &amp; Call and Wait &amp; Pounce inactive. Activating either cancels Best S+P; directed replies continue normally. Rx and Tx audio-frequency adjustments preserve arming. Configure selection in Settings &gt; Advanced &gt; Best S+P. Highlight colors, enabled rules, and rule order do not affect selection. Worked-before matching follows 'Highlight by Mode' and 'Include extra WAE entities' on Colors. Arming times out after two minutes.</string>
+                       <string>After decoding finishes, select a new DXCC entity first, then a callsign not worked on this band. Arm before starting a QSO, with Wait &amp; Call and Wait &amp; Pounce inactive. Activating either cancels Best S+P; directed replies continue normally. Rx and Tx audio-frequency adjustments preserve arming. Configure selection in Settings &gt; Advanced &gt; Best S+P. Built-in filters and automatic-selection exclusions apply. Highlight colors, highlight priority, and custom display rules do not affect selection. Worked-before matching follows 'Highlight by Mode' and 'Include extra WAE entities' on Logbook. Arming times out after two minutes.</string>
                       </property>
                       <property name="accessibleName">
                        <string>Best S+P</string>
@@ -5153,7 +5153,7 @@ Double-click to reset to the standard 73 message</string>
               <item>
                <widget class="QCheckBox" name="cbBypass">
                 <property name="toolTip">
-                 <string>Bypass Filters toggled via Settings or the Filters menu.</string>
+                 <string>Bypass Band Activity filters and automatic-selection filters that honor BP.</string>
                 </property>
                 <property name="text">
                  <string>BP</string>

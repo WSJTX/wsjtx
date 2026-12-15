@@ -190,6 +190,14 @@ class NativeCachePolicyTests(unittest.TestCase):
                 self.assertIn("hashFiles('.github/scripts/boost-version.sh',", cache)
                 self.assertNotIn("1.85.0", text)
 
+    def test_intel_build_and_warmer_reuse_installed_homebrew_tools(self):
+        for path in (".github/workflows/build-macos.yml",
+                     ".github/actions/warm-macos-deps/action.yml"):
+            with self.subTest(path=path):
+                steps = re.split(r"^\s+- name: ", (ROOT / path).read_text(), flags=re.M)
+                install = next(step for step in steps if step.startswith("Install dependencies\n"))
+                self.assertIn("HOMEBREW_NO_INSTALL_UPGRADE: ${{ inputs.arch == 'x86_64' && '1' || '' }}", install)
+
     def test_macos_dependency_warmer_saves_what_the_build_restores(self):
         build = (ROOT / ".github/workflows/build-macos.yml").read_text()
         action = (ROOT / ".github/actions/warm-macos-deps/action.yml").read_text()

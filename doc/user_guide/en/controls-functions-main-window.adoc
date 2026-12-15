@@ -16,7 +16,7 @@ decoded messages will be displayed.
 * *Log QSO* raises a dialog window pre-filled with known information
 about a QSO you have nearly completed.  You can edit or add to this
 information before clicking *OK* to log the QSO.  If you check *Prompt
-me to log QSO* on the *File | Settings | Reporting* tab, the program
+me to log QSO* on the *File | Settings | Logbook* tab, the program
 raises the confirmation screen automatically when you send a message
 containing +73+. For additional details see <<LOGGING,*Logging*>>.
 

@@ -92,7 +92,7 @@ namespace DecodeRules
   struct HistoryQuery final
   {
     enum class Dimension { Callsign, Grid, DXCC, Continent, CQZone, ITUZone, Subdivision };
-    enum class Criterion { Worked, Confirmed };
+    enum class Criterion { Worked, Confirmed, WorkedUnconfirmed };
     Dimension dimension_ {Dimension::Callsign};
     Criterion criterion_ {Criterion::Worked};
     // Explicit compatibility scopes; resolved selectors populate these fields.

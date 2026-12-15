@@ -66,7 +66,7 @@ wsjt_add_qt_test (test_configuration_radio test_configuration_radio)
 set_tests_properties (test_configuration_radio PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   LABELS "frequency-control;threading"
-  TIMEOUT 180)
+  TIMEOUT 300)
 if (WSJT_ENABLE_TSAN)
   set_property (TEST test_configuration_radio APPEND PROPERTY ENVIRONMENT
     "TSAN_OPTIONS=halt_on_error=1:exitcode=66")
@@ -201,6 +201,10 @@ add_executable (test_decode_rule_actions
 )
 target_link_libraries (test_decode_rule_actions ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Gui)
 wsjt_add_qt_test (test_decode_rule_actions test_decode_rule_actions)
+
+add_executable (test_decode_rule_settings test_decode_rule_settings.cpp)
+target_link_libraries (test_decode_rule_settings wsjt_qt ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_decode_rule_settings test_decode_rule_settings)
 
 add_executable (test_highlight_policies
   test_highlight_policies.cpp
@@ -508,6 +512,14 @@ add_executable (test_mode_entry
 target_include_directories (test_mode_entry PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries (test_mode_entry ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_mode_entry test_mode_entry)
+
+add_executable (test_mode_spectrum_profile
+  test_mode_spectrum_profile.cpp
+  ${CMAKE_SOURCE_DIR}/ModeSpectrumProfile.cpp
+)
+target_include_directories (test_mode_spectrum_profile PRIVATE ${CMAKE_BINARY_DIR})
+target_link_libraries (test_mode_spectrum_profile ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_mode_spectrum_profile test_mode_spectrum_profile)
 
 add_executable (test_frequency_adapter test_frequency_adapter.cpp)
 target_link_libraries (test_frequency_adapter ${WSJT_QT_PACKAGE}::Test)

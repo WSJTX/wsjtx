@@ -15,7 +15,9 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QScopedValueRollback>
 #include <QProcessEnvironment>
 #include <QSettings>
@@ -33,6 +35,8 @@
 #include "models/FrequencyList.hpp"
 #include "ui_mainwindow.h"
 #include "widgets/Theme.hpp"
+#include "widgets/echograph.h"
+#include "widgets/fastgraph.h"
 #include "widgets/mainwindow.h"
 #include "widgets/plotter.h"
 #include "widgets/widegraph.h"
@@ -52,6 +56,8 @@ namespace
   constexpr int qso_offset {1200};
   constexpr int fst4w_center {1850};
   constexpr int edited_fst4w_center {1800};
+  constexpr Frequency unavailable_mode_saved_dial {14076000};
+  constexpr Frequency unavailable_mode_ft8_working_frequency {14074000};
 
   Frequencies::Item item (Frequency frequency, Modes::Mode mode,
                           IARURegions::Region region = IARURegions::ALL)
@@ -149,6 +155,14 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
       frequencies.append (item (14076000, Modes::Echo));
       settings->setValue ("Configuration/FrequenciesForRegionModes_v2", QVariant::fromValue (frequencies));
     }
+  if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_UNAVAILABLE_MODE"))
+    {
+      settings->setValue ("Common/Mode", "ISCAT");
+      settings->setValue ("Common/DialFreq", QVariant::fromValue (unavailable_mode_saved_dial));
+      settings->setValue ("Configuration/FrequenciesForRegionModes_v2",
+                          QVariant::fromValue (Frequencies::FrequencyItems {
+                            item (unavailable_mode_ft8_working_frequency, Modes::FT8)}));
+    }
   settings->setValue ("Configuration/WaitFeaturesEnabled", true);
   settings->setValue ("Configuration/VHFUHF", true);
   settings->setValue ("Configuration/pwrBandTxMemory", true);
@@ -163,6 +177,7 @@ OperatingBandApplicationTestController::OperatingBandApplicationTestController (
   MainWindow * window, DecoderBackend * backend, QObject * parent)
   : QObject {parent}, window_ {window}, backend_ {backend}
   , echo_startup_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_ECHO")}
+  , unavailable_mode_startup_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_UNAVAILABLE_MODE")}
   , rx_offset_mode_ {qEnvironmentVariable ("WSJT_OPERATING_BAND_RX_OFFSET_MODE")}
 {
   retry_.setSingleShot (true);
@@ -198,6 +213,14 @@ void OperatingBandApplicationTestController::begin ()
       && !require (window_->m_mode == "Echo" && !window_->m_monitoring,
                    "Saved Echo startup returned with the wrong mode or Monitor enabled.")) return;
   if (!rx_offset_mode_.isEmpty () && !startupRxOffset ()) return;
+  if (unavailable_mode_startup_)
+    {
+      scenario_ = "unavailable saved mode at startup";
+      if (!require (window_->m_mode == "FT8" && window_->ui->actionFT8->isChecked ()
+                    && !window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+                    && window_->m_echoGraph->isHidden (),
+                    "Unavailable saved mode did not start in FT8 with Wide Graph.")) return;
+    }
   timeout_.start ();
   prepare ();
 }
@@ -216,6 +239,21 @@ void OperatingBandApplicationTestController::prepare ()
   if (!window_->m_rigState.online ())
     {
       retry_.start ();
+      return;
+    }
+  if (unavailable_mode_startup_)
+    {
+      auto const state = window_->m_operatingFrequency.snapshot ();
+      if (!state.rx || state.pendingRx || state.pendingTx || window_->m_pendingModeRetune.pending ())
+        {
+          retry_.start ();
+          return;
+        }
+      timeout_.stop ();
+      if (require (state.rx == unavailable_mode_saved_dial
+                   && window_->m_rigState.frequency () == unavailable_mode_saved_dial,
+                   "Recovering an unavailable saved mode retuned the radio."))
+        finish (true, "Unavailable saved mode recovered to FT8 with the saved dial frequency.");
       return;
     }
   if (echo_startup_)
@@ -266,7 +304,8 @@ bool OperatingBandApplicationTestController::run ()
 {
   return setFrequency (14074000) && filtering () && dialFrequencyControls () && queuedDialSteps ()
     && editorRequests () && rendering () && modeEntry () && mskModeExit ()
-    && modalObservation () && transitions () && hopping () && reporting ();
+    && modalObservation () && transitions () && hopping () && reporting ()
+    && rigFailureConfigurationsMenu ();
 }
 
 bool OperatingBandApplicationTestController::startupRxOffset ()
@@ -881,6 +920,9 @@ bool OperatingBandApplicationTestController::modeEntry ()
   window_->ui->actionEcho->trigger ();
   if (!require (!window_->m_monitoring && !window_->ui->monitorButton->isChecked (),
                 "Same-band Echo entry returned with Monitor enabled.")) return false;
+  if (!require (!window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+                && !window_->m_echoGraph->isHidden (),
+                "Echo entry did not show its wide and supplemental spectrum graphs.")) return false;
   if (!waitUntil ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 144120000 && !state.pendingRx && !state.pendingTx;
@@ -896,6 +938,9 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 "An external Echo band change did not stop Monitor.")) return false;
 
   window_->ui->actionFT8->trigger ();
+  if (!require (!window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+                && window_->m_echoGraph->isHidden (),
+                "Leaving Echo did not restore the wide graph and hide the supplemental graph.")) return false;
   if (!require (window_->m_config.enable_VHF_features (), "Submode restore needs the VHF features.")) return false;
   auto const saved_jt9_submode = window_->m_settings->value ("SubMode", 0);
   auto const saved_jt65_submode = window_->m_settings->value ("SubMode_JT65", 0);
@@ -1196,7 +1241,27 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && window_->ui->cbFast9->isChecked () && window_->ui->sbSubmode->value () == 4
                 && window_->m_TRperiod == 15 && window_->ui->RxFreqSpinBox->value () == 1200,
                 "Fast JT9 setup overwrote the remote configuration's submode, period, or RX audio frequency.")) return false;
+  if (!require (window_->m_wideGraph->isHidden () && !window_->m_fastGraph->isHidden (),
+                "Fast JT9 did not select the fast spectrum graph.")) return false;
+  auto const saved_jt9_fast = window_->m_settings->value ("JT9_Fast", false);
+  window_->m_settings->setValue ("JT9_Fast", true);
+  window_->m_wideGraph->setWindowState (Qt::WindowMinimized);
+  window_->ui->actionFreqCal->trigger ();
+  if (!waitUntil ([&] {
+    auto const state = window_->m_operatingFrequency.snapshot ();
+    return !state.pendingRx && !state.pendingTx && !window_->m_modeEntries.active ();
+  }, "FreqCal entry from fast JT9 did not finish.")) return false;
+  if (!require (window_->m_mode == "FreqCal" && !window_->m_bFast9 && !window_->m_bFastMode
+                && !window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+                && !window_->m_wideGraph->isMinimized ()
+                && !window_->ui->sbTR->isHidden () && window_->ui->TxFreqSpinBox->isHidden ()
+                && window_->m_settings->value ("JT9_Fast").toBool (),
+                "FreqCal inherited fast JT9 processing, presentation, or controls.")) return false;
+  window_->m_settings->setValue ("JT9_Fast", saved_jt9_fast);
   window_->ui->actionFT8->trigger ();
+  if (!require (!window_->m_bFast9 && !window_->m_bFastMode
+                && !window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden (),
+                "Leaving fast JT9 did not restore non-fast state and the wide graph.")) return false;
   if (!setFrequency (14074000, true)) return false;
   bool gui_tick = false;
   auto const tick = connect (&window_->m_guiTimer, &QTimer::timeout, this, [&] {gui_tick = true;});
@@ -1577,6 +1642,160 @@ bool OperatingBandApplicationTestController::reporting ()
   return require (m_displayBand && !no_decodes_to_UDP && window_->m_freqNominalPeriod == 7074000
                   && window_->m_currentBandPeriod == "40m" && !window_->m_bandReportingTimer.isActive (),
                   "The registered reporting callback did not publish its RX frequency and band.");
+}
+
+bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
+{
+  scenario_ = "rig failure configurations menu and background reopen guards";
+  QObject cleanup;
+  connect (&cleanup, &QObject::destroyed, this, [this] {
+    if (window_->ui->menuConfig->isVisible ()) window_->ui->menuConfig->hide ();
+    if (window_->ui->actionAstronomical_data->isChecked ())
+      window_->ui->actionAstronomical_data->setChecked (false);
+    window_->m_deferredRigFailure.reset ();
+    window_->m_configurationsMenuPending = false;
+    window_->m_configurationsMenuOpen = false;
+    window_->m_first_error = true;
+  });
+
+  if (!require (window_->m_monitoring && window_->m_config.is_transceiver_online (),
+                "The rig-failure menu scenario requires monitoring with an online dummy radio."))
+    return false;
+
+  // Open Astronomical Data, take the transceiver offline, and verify 1 Hz astro
+  // updates and correction reapplication do not reopen a closed transceiver.
+  window_->ui->actionAstronomical_data->setChecked (true);
+  if (!require (window_->m_astroWidget != nullptr,
+                "Astronomical Data did not open for the rig-failure test.")) return false;
+  window_->m_config.transceiver_offline ();
+  if (!waitUntil ([&] {return !window_->m_config.is_transceiver_online ();},
+                  "The dummy transceiver did not go offline.")) return false;
+  window_->astroUpdate ();
+  window_->reapplyCurrentRigFrequencyCorrection ();
+  QCoreApplication::processEvents ();
+  if (!require (!window_->m_config.is_transceiver_online (),
+                "astroUpdate() or reapplyCurrentRigFrequencyCorrection() reopened an offline transceiver."))
+    return false;
+
+  // Verify re-entrancy protection while m_rigErrorMessageBox.exec() is open,
+  // and verify clicking Configurations... resets m_first_error and queues popup().
+  bool reentrant_checked {false};
+  bool reentrant_ok {false};
+  QTimer drive_first_dialog;
+  drive_first_dialog.setInterval (10);
+  connect (&drive_first_dialog, &QTimer::timeout, this, [&] {
+    if (!window_->m_rigErrorMessageBox.isVisible ()) return;
+    drive_first_dialog.stop ();
+    reentrant_checked = true;
+    auto const original_detail = window_->m_rigErrorMessageBox.detailedText ();
+    window_->rigFailure ("Re-entrant failure during modal", true);
+    reentrant_ok = !window_->m_first_error
+      && window_->m_rigErrorMessageBox.detailedText () == original_detail;
+    window_->m_configurations_button->click ();
+  });
+
+  window_->m_first_error = false;
+  drive_first_dialog.start ();
+  window_->rigFailure ("Initial rig failure", false);
+  drive_first_dialog.stop ();
+
+  if (!require (reentrant_checked && reentrant_ok,
+                "A re-entrant rigFailure() corrupted m_first_error or overwrote the open error dialog."))
+    return false;
+  if (!require (window_->m_first_error && window_->m_configurationsMenuPending,
+                "Clicking Configurations... did not reset m_first_error and queue the popup."))
+    return false;
+
+  // A failure arriving before the queued popup opens must be deferred rather than
+  // blocking the queued popup or opening m_rigErrorMessageBox immediately.
+  window_->rigFailure ("Failure while popup queued", true);
+  if (!require (!window_->m_rigErrorMessageBox.isVisible ()
+                && window_->m_deferredRigFailure.has_value ()
+                && window_->m_deferredRigFailure->show_reason,
+                "A rigFailure() while the Configurations popup was queued was not deferred."))
+    return false;
+
+  if (!waitUntil ([&] {return window_->ui->menuConfig->isVisible ();},
+                  "The queued Configurations popup did not open.")) return false;
+  if (!require (window_->m_configurationsMenuOpen && !window_->m_configurationsMenuPending
+                && !window_->m_rigErrorMessageBox.isVisible (),
+                "Configurations menu state was inconsistent after opening."))
+    return false;
+
+  // Neither astroUpdate() nor another rigFailure() may dismiss the open menu.
+  window_->astroUpdate ();
+  window_->rigFailure ("Failure while menu open", false);
+  QCoreApplication::processEvents ();
+  if (!require (window_->ui->menuConfig->isVisible ()
+                && !window_->m_rigErrorMessageBox.isVisible ()
+                && !window_->m_config.is_transceiver_online ()
+                && window_->m_deferredRigFailure.has_value ()
+                && window_->m_deferredRigFailure->reason == "Failure while menu open"
+                && window_->m_deferredRigFailure->show_reason,
+                "The open Configurations menu was dismissed or lost deferred failure details."))
+    return false;
+
+  // Dismissing the menu without switching configurations delivers the deferred failure.
+  bool deferred_dialog_seen {false};
+  bool deferred_dialog_matched {false};
+  QTimer drive_deferred_dialog;
+  drive_deferred_dialog.setInterval (10);
+  connect (&drive_deferred_dialog, &QTimer::timeout, this, [&] {
+    if (!window_->m_rigErrorMessageBox.isVisible ()) return;
+    drive_deferred_dialog.stop ();
+    deferred_dialog_seen = true;
+    deferred_dialog_matched = window_->m_rigErrorMessageBox.informativeText ()
+        .contains ("Failure while menu open")
+      && window_->m_rigErrorMessageBox.detailedText ()
+        .contains ("Failure while menu open");
+    if (auto * retry = window_->m_rigErrorMessageBox.button (MessageBox::Retry))
+      retry->click ();
+  });
+
+  window_->m_first_error = false;
+  drive_deferred_dialog.start ();
+  window_->ui->menuConfig->hide ();
+  if (!waitUntil ([&] {
+    return deferred_dialog_seen && !window_->m_rigErrorMessageBox.isVisible ();
+  }, "Dismissing the Configurations menu did not deliver the deferred rig failure dialog."))
+    return false;
+  drive_deferred_dialog.stop ();
+  if (!require (deferred_dialog_matched && !window_->m_deferredRigFailure.has_value (),
+                "The deferred rig failure dialog did not preserve reason/show_reason or clear state."))
+    return false;
+  if (!waitUntil ([&] {return window_->m_rigState.online ();},
+                  "Retrying from the deferred rig failure dialog did not bring the dummy radio online."))
+    return false;
+
+  // Closing the window (as when Switch To restarts with another configuration)
+  // must discard any deferred failure without flashing a dialog.
+  window_->m_config.transceiver_offline ();
+  if (!waitUntil ([&] {return !window_->m_config.is_transceiver_online ();},
+                  "Cannot take the dummy transceiver offline for the closing-menu check."))
+    return false;
+  window_->ui->menuConfig->popup (window_->mapToGlobal (QPoint {10, 10}));
+  if (!waitUntil ([&] {return window_->ui->menuConfig->isVisible ();},
+                  "Cannot open the Configurations menu for the closing-menu check."))
+    return false;
+  window_->m_first_error = false;
+  window_->rigFailure ("Failure before switch", true);
+  {
+    QScopedValueRollback<bool> closing {window_->m_closing, true};
+    window_->ui->menuConfig->hide ();
+    QCoreApplication::processEvents ();
+    if (!waitUntil ([&] {return !window_->m_deferredRigFailure.has_value ();},
+                    "A deferred rig failure was not discarded while closing."))
+      return false;
+    if (!require (!window_->m_rigErrorMessageBox.isVisible (),
+                  "A deferred rig failure opened a dialog while closing."))
+      return false;
+  }
+
+  window_->ui->actionAstronomical_data->setChecked (false);
+  window_->rigOpen ();
+  return waitUntil ([&] {
+    return window_->m_config.is_transceiver_online () && window_->m_rigState.online ();
+  }, "The dummy radio did not come back online after the rig-failure menu scenario.");
 }
 
 bool OperatingBandApplicationTestController::hopping ()

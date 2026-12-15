@@ -134,6 +134,26 @@ esac
         script = step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0]
         return textwrap.dedent(script)
 
+    def test_intel_build_avoids_homebrews_llvm_dependency_chain(self):
+        self.tool("brew", 'echo "$@" >> "$RUNNER_TEMP/brew.log"')
+        self.tool("curl", 'exit 78')
+        script = self.workflow_step("Install dependencies")
+        for arch in ("x86_64", "arm64"):
+            for qt in ("5", "6"):
+                with self.subTest(arch=arch, qt=qt):
+                    log = self.root / "brew.log"
+                    log.write_text("")
+                    result = subprocess.run(
+                        ["bash", "-ec", script], cwd=SCRIPTS.parents[1], capture_output=True, text=True,
+                        env=dict(self.env, ARCH=arch, QT_MAJOR=qt, RUNNER_TEMP=str(self.root),
+                                 GITHUB_PATH=str(self.root / "path")))
+                    packages = log.read_text().split()
+                    self.assertIn("automake", packages)
+                    self.assertEqual("ninja" in packages, qt == "6")
+                    for package in ("ccache", "asciidoctor"):
+                        self.assertEqual(package in packages, arch == "arm64", packages)
+                    self.assertEqual(result.returncode, 78 if arch == "x86_64" else 0, result.stderr)
+
     def test_deployed_runtime_files_match_selected_qt(self):
         script = self.workflow_step("Deploy macOS app dependencies").split("\nAPP=", 1)[1]
         script = script.split("\n", 1)[1]

@@ -36,6 +36,7 @@ private:
   bool transitions ();
   bool hopping ();
   bool reporting ();
+  bool rigFailureConfigurationsMenu ();
   bool setFrequency (Radio::Frequency, bool band_selection = false);
   bool waitUntil (std::function<bool()> const&, QString const&);
   bool enter (QString const&, Radio::Frequency);
@@ -50,6 +51,7 @@ private:
   bool finished_ {false};
   bool succeeded_ {false};
   bool echo_startup_ {false};
+  bool unavailable_mode_startup_ {false};
   QString const rx_offset_mode_;
 };
 

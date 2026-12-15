@@ -47,6 +47,7 @@ set (UG_SRCS
   settings-alerts.adoc
   settings-audio.adoc
   settings-colors.adoc
+  settings-decode-rules.adoc
   settings-filters.adoc
   settings-frequencies.adoc
   settings-general.adoc
@@ -166,10 +167,11 @@ set (UG_IMGS
   images/Rx_pct_MSK144.png
   images/save-menu.png
   images/searchcalls.png
+  images/settings-6m-new-grid.png
   images/settings-advanced.png
   images/settings-alerts.png
+  images/settings-logbook.png
   images/settings-audio.png
-  images/settings-filters.png
   images/settings-frequencies.png
   images/settings-general.png
   images/setup-menu.png
@@ -181,7 +183,6 @@ set (UG_IMGS
   images/special-mouse-commands.png
   images/Split_settings.png
   images/status-bar-a.png
-  images/testalerts.png
   images/tools-menu.png
   images/traditional-msg-box.png
   images/tx-macros.png

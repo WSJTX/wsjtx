@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QString>
 #include <cmath>
+#include <optional>
 
 #include "Radio.hpp"
 #include "SpecialOperatingActivity.hpp"
@@ -33,6 +34,11 @@ struct DecodeOperatingContext
   bool ft8ApEnabled {false};
   bool superFox {false};
   QString myCall;
+  QString myGrid;
+  std::optional<QString> retainedReceptionCall {};
+
+  QString const& receiveCall () const
+  {return retainedReceptionCall ? *retainedReceptionCall : myCall;}
 
   // Attribute freshness to captured 12 kHz audio, independently of decoder latency.
   void captureReceivedSamples (int samples)
@@ -54,9 +60,13 @@ struct DecodeOperatingContext
         // Missing source identity must not turn retained audio into live evidence.
         result.sequenceStart = {};
         result.receptionEnd = {};
+        result.retainedReceptionCall = QString {};
+        result.myGrid.clear ();
         result.diskData = true;
         return result;
       }
+    result.retainedReceptionCall = retained.receiveCall ();
+    result.myGrid = retained.myGrid;
     result.mode = retained.mode;
     result.periodFrequency = retained.periodFrequency;
     result.band = retained.band;

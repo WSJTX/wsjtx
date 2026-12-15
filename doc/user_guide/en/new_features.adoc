@@ -89,9 +89,21 @@ DXCC entity of the callsign's home area.
 - *Interface themes and decode color presets:* *Settings | General |
 Display* adds an *Interface theme* selector (*Follow system*, *Light*,
 *Dark*, *Dark (red-green friendly)*, and *Night (Red)*) replacing *View
-| Use Dark Style*, and *Settings | Colors* adds accessibility and
-shack-environment *Color presets...* that preserve enabled rules and
-priority order.
+| Use Dark Style*, and *Settings | Colors & Alerts | Manage | Built-in
+Color Presets* offers palettes that preserve enabled rules and priority
+order.
+
+.Where to find familiar settings
+[cols="1,1",options="header"]
+|===
+|Previously |Now
+|Colors, highlights and audio alerts |<<DECODE_RULES,Colors & Alerts>>
+|Blacklist, Whitelist and other filters |<<FILTERS_MENU,Filters menu>> or *Colors & Alerts* → *Filters*
+|Reporting → QSO logging |<<COLORS,Logbook>> → *QSO Logging*
+|Colors → Worked-before history and LoTW users |<<COLORS,Logbook>>
+|Advanced → Cloudlog, Wavelog and eQSL |<<REPORTING,Reporting>>
+|Colors → CTY.dat and CALL3.TXT |<<REFERENCE_DATABASES,Advanced → Reference Databases>>
+|===
 
 - *Settings* dialogs are more accessible, and keyboard navigation and
 focus handling are improved. Dialogs are laid out responsively rather

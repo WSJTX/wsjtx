@@ -3,7 +3,7 @@
 Information on completed QSOs is saved to files in comma-separated
 text format (`wsjtx.log`) and ADIF format (`wsjtx_log.adi` by default). Initiate
 logging by clicking the *Log QSO* button, or by having checked *Prompt
-me to log QSO* on the *File | Settings | Reporting* tab. Several other
+me to log QSO* on the *File | Settings | Logbook* tab. Several other
 options are available: for example, check *Special operating activity
 to comments* to add information about the special activity to the
 logged *Comments* field.

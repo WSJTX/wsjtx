@@ -212,7 +212,7 @@ Mouse shortcuts in the decode windows help you fill these fields:
 
 *%L* logs the QSO when its key is pressed, just as clicking *Log QSO*
 does, so the *Prompt me to log QSO* setting on the *Settings |
-Reporting* tab still applies. It then advances the serial number.
+Logbook* tab still applies. It then advances the serial number.
 
 *Enter Sends Message.* With *Enter sends message* checked, *Enter*
 sends whichever message comes next in a contest QSO, so you can work

@@ -47,8 +47,8 @@ image::view-menu.png[align="left",alt="View Menu"]
 
 *Color highlighting scheme* opens a small reference window showing all
 decode-highlighting rules in their current priority order and active
-theme colors, with disabled rules dimmed. Configure rules and presets on
-the <<COLORS,*File | Settings | Colors*>> tab.
+theme colors, with disabled rules dimmed. Configure rules and presets in
+<<DECODE_RULES,*File | Settings | Colors & Alerts*>>.
 
 [[ACTIVE_STATIONS]]
 .Active Stations
@@ -78,7 +78,7 @@ days* is greyed out until you check the box; it then reads *Choose
 days ...*, and clicking it opens a calendar in which you click each
 day to add or remove it. *QSOs* shows the number of different stations
 worked on the current band, in any mode, according to the ADIF log
-(`wsjtx_log.adi`) and any history sources set in *Settings | Colors*
+(`wsjtx_log.adi`) and any history sources set in *Settings | Logbook*
 (on the chosen days, if set), for example to follow your progress in
 an EME contest. For a contest held over two weekends, choose the
 contest days of both weekends: stations you worked on this band before
@@ -304,18 +304,14 @@ image::bandbutton1.png[align="center",alt="bandbutton1"]
 [[FILTERS_MENU]]
 === Filters Menu
 
-image::filters-menu.png[align="left"]
-
-The *Filters* menu lets you control a wide variety of
-message-filtering options. Many of them are defined on the
-<<FILTERS,*File | Settings | Filters*>> tab.  You can hide, ignore, or
-highlight stations worked before on the current band, worked today or
-yesterday, or those present in the Ignore List. A checkbox labelled
-*BP* on the main window (just left of the *Log QSO* button) allows all
-filtering options to be bypassed temporarily with a single click. This
-action can be used, for example, if you have filtered out your own
-continent to display only DX stations but now wish to monitor all band
-activity.
+Change worked-before, ignore, territory, continent, and related highlight
+toggles directly from the *Filters* menu. Changes take effect immediately and
+are saved to the active profile. Choose *Filters | Edit Filters, Colors & Alerts…*
+to edit lists, filters, highlights and alerts. Click *Apply Rules* to save.
+For the audio switch, voice and sound test, use
+<<DECODE_RULES,*Settings | Colors & Alerts*>>. Use *BP* on the main window to bypass
+display filters temporarily. For example, bypass a continent
+filter to see activity from your own continent again.
 
 [[MODE_MENU]]
 === Mode Menu
@@ -343,7 +339,7 @@ input can be taken from a second local receiver or from a WebSDR on
 the internet. Duplex operation works for slow modes (FT8, FT4, Q65, …
 ) and fast modes like MSK144. Your own transmitted messages will be
 highlighted in the *Band Activity* window in the color you selected
-for "Transmitted message" on the *File | Settings | Colors* tab.
+for *Transmitted message* in *File | Settings | Colors & Alerts*.
 
 An additional option to disable mouse clicks on the waterfall, visible
 only when Q65 mode is selected, and VHF Features are enabled, can be 
