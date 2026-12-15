@@ -39,21 +39,14 @@ public:
   using QApplication::QApplication;
   std::atomic<QThread *> catThread {nullptr};
   std::atomic<bool> wrongThread {false};
-  std::atomic<bool> fenceArmed {false};
-  QSemaphore completedCall;
 
   bool notify (QObject * receiver, QEvent * event) override
   {
     if (event->type () != QEvent::MetaCall || !qobject_cast<Transceiver *> (receiver))
       return QApplication::notify (receiver, event);
-    static thread_local int depth = 0;
-    ++depth;
     catThread.store (QThread::currentThread ());
     if (receiver->thread () != QThread::currentThread ()) wrongThread.store (true);
-    auto const result = QApplication::notify (receiver, event);
-    // Fence the outer call: TCI can process nested queued commands while awaiting a VFO.
-    if (!--depth && fenceArmed.exchange (false)) completedCall.release ();
-    return result;
+    return QApplication::notify (receiver, event);
   }
 };
 
@@ -359,6 +352,42 @@ class TestConfigurationRadio final : public QObject
       && session.previous.online && session.failures.isEmpty ();
   }
 
+  bool stageFrequencyForReconnect (RigFrequency::Path path, bool queueResult, Radio::Frequency nominal = 0)
+  {
+    auto& s = *session_;
+    QEventLoop command;
+    auto established = std::make_shared<QSemaphore> ();
+    auto dispatch = [&] (RigFrequency::Request const& request) {
+      if (request.path != path || request.target != s.withheldTarget) return false;
+      if (queueResult)
+        {
+          // Observe the worker directly so the matching result stays queued for Configuration.
+          connect (dialog ().rig_instance_.data (), &Transceiver::frequency_result, &command,
+            [request, established] (RigFrequency::Result const& result) {
+              if (RigFrequency::same_operation (result.request, request)
+                  && result.outcome == RigFrequency::Outcome::Established
+                  && result.applied == request.target)
+                established->release ();
+            }, Qt::DirectConnection);
+        }
+      return nominal
+        ? configuration_->request_frequency (request, RigFrequencyChangePolicy::ChangeKind::NominalQsy)
+        : s.dispatch (request);
+    };
+    connect (&s.server, &TciSimServer::text_received, &command, [&] {
+      if (!s.withheld.isEmpty ()) command.quit ();
+    });
+    auto const accepted = nominal ? s.frequency.requestNominal (nominal, dispatch)
+                                  : s.frequency.applyCorrection (path, s.activity, false, dispatch);
+    if (!accepted) return false;
+    QTimer::singleShot (8000, &command, &QEventLoop::quit);
+    command.exec ();
+    if (s.withheld.isEmpty ()) return false;
+    if (!queueResult) return true;
+    s.release ();
+    return established->tryAcquire (1, 8000);
+  }
+
   bool openPttTestWithLatchedYield (bool testCat = false)
   {
     dialog ().data_mode_ = Configuration::data_mode_data;
@@ -594,8 +623,6 @@ private slots:
 
   void cleanup ()
   {
-    auto& app = *static_cast<RadioTestApplication *> (qApp);
-    app.fenceArmed.store (false);
     bool disconnected = true;
     if (session_)
       {
@@ -990,17 +1017,7 @@ private slots:
     QVERIFY (s.server.wait_for ([&] { return !s.frequency.snapshot ().pendingTx; }, 3000));
     s.frequency.setDesiredCorrection (175, -175);
     s.withheldTarget = tx ? FrequencySession::nominal - 175 : FrequencySession::nominal + 175;
-    QVERIFY (s.apply (path));
-    QVERIFY (s.server.wait_for ([&] { return !s.withheld.isEmpty (); }, 3000));
-    auto& app = *static_cast<RadioTestApplication *> (qApp);
-    while (app.completedCall.tryAcquire ()) {}
-    if (queuedResult)
-      {
-        app.fenceArmed.store (true);
-        s.release ();
-        // Keep the GUI queue stopped until CAT has emitted its result into that queue.
-        QVERIFY (app.completedCall.tryAcquire (1, 3000));
-      }
+    QVERIFY (stageFrequencyForReconnect (path, queuedResult));
     QVERIFY (tx ? s.frequency.snapshot ().pendingTx : s.frequency.snapshot ().pendingRx);
     auto const oldGeneration = configuration_->frequency_generation ();
     auto const resultsBeforeClose = s.results.size ();
@@ -1077,25 +1094,9 @@ private slots:
     QVERIFY (s.server.wait_for ([&] { return !s.frequency.snapshot ().pendingTx; }, 3000));
 
     s.frequency.setDesiredCorrection (175, -175);
+    auto const path = tx ? RigFrequency::Path::Tx : RigFrequency::Path::Rx;
     s.withheldTarget = tx ? FrequencySession::nominal - 175 : FrequencySession::nominal + 1175;
-    if (!tx)
-      {
-        QVERIFY (s.frequency.requestNominal (FrequencySession::nominal + 1000,
-          [&] (RigFrequency::Request const& request) {
-            return configuration_->request_frequency (request, RigFrequencyChangePolicy::ChangeKind::NominalQsy);
-          }));
-      }
-    else QVERIFY (s.apply (RigFrequency::Path::Tx));
-    QVERIFY (s.server.wait_for ([&] { return !s.withheld.isEmpty (); }, 3000));
-    if (queuedCompletion)
-      {
-        auto& app = *static_cast<RadioTestApplication *> (qApp);
-        while (app.completedCall.tryAcquire ()) {}
-        app.fenceArmed.store (true);
-        s.release ();
-        // Leave the completed operation queued on the GUI side until CAT closes.
-        QVERIFY (app.completedCall.tryAcquire (1, 3000));
-      }
+    QVERIFY (stageFrequencyForReconnect (path, queuedCompletion, tx ? 0 : FrequencySession::nominal + 1000));
     QVERIFY (tx ? s.frequency.snapshot ().pendingTx : s.frequency.snapshot ().pendingRx);
     auto const oldGeneration = configuration_->frequency_generation ();
     QObject stopping;
