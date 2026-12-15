@@ -31,8 +31,15 @@ namespace Cw
   {
     QVector<Jtty::TransmitSegment> segments;
     segments.reserve (text.size ());
+    bool lastWasSpace = true;   // leading space: nothing to separate from
     for (auto const c : text)
       {
+        // Morse has one word gap, not several. A macro token that expands to
+        // nothing leaves the spaces around it adjacent, and sending both
+        // would be heard as a long unexplained pause.
+        bool const space = c == QLatin1Char (' ');
+        if (space && lastWasSpace) continue;
+        lastWasSpace = space;
         Jtty::TransmitSegment segment;
         if (!generator.appendCharacter (c, segment.pcm)) continue;
         if (segment.pcm.isEmpty ()) continue;
@@ -49,7 +56,14 @@ namespace Cw
   inline int sendableCount (QString const& text)
   {
     int count = 0;
-    for (auto const c : text) if (sendable (c)) ++count;
+    bool lastWasSpace = true;   // as segmentText counts them
+    for (auto const c : text)
+      {
+        bool const space = c == QLatin1Char (' ');
+        if (space && lastWasSpace) continue;
+        lastWasSpace = space;
+        if (sendable (c)) ++count;
+      }
     return count;
   }
 

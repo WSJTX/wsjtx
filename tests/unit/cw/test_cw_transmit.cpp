@@ -24,6 +24,22 @@ private slots:
     QCOMPARE (segments.at (3).text, QStringLiteral ("K"));
   }
 
+  void repeatedSpacesBecomeOneWordGap ()
+  {
+    // A macro token expanding to nothing leaves its spaces adjacent; Morse
+    // has one word gap, not several.
+    Cw::Generator gen;
+    gen.setWpm (20.0);
+    auto const collapsed = Cw::segmentText (gen, QStringLiteral ("A  B"), 1500);
+    Cw::Generator plain;
+    plain.setWpm (20.0);
+    auto const single = Cw::segmentText (plain, QStringLiteral ("A B"), 1500);
+    QCOMPARE (collapsed.size (), single.size ());
+    QCOMPARE (Cw::sendableCount (QStringLiteral ("A  B")), 3);
+    // A leading space has nothing to separate from and is dropped too.
+    QCOMPARE (Cw::segmentText (gen, QStringLiteral (" E"), 1500).size (), 1);
+  }
+
   void everySegmentCarriesItsOwnLength ()
   {
     Cw::Generator gen;
