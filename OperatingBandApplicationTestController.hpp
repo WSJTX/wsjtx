@@ -24,6 +24,7 @@ private:
   void prepare ();
   bool run ();
   bool startupRxOffset ();
+  bool echoTune ();
   bool rxOffsetTransitions ();
   bool filtering ();
   bool dialFrequencyControls ();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "OperatingBandApplicationTestController.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -31,6 +32,7 @@
 #include "BestSPApplicationTestController.hpp"
 #include "DecoderBackend.hpp"
 #include "DecodedMessageReaction.hpp"
+#include "Modulator/Modulator.hpp"
 #include "models/Bands.hpp"
 #include "models/FrequencyList.hpp"
 #include "ui_mainwindow.h"
@@ -137,6 +139,15 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
   bool const echo_startup = qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_ECHO");
   auto const rx_offset_mode = qEnvironmentVariable ("WSJT_OPERATING_BAND_RX_OFFSET_MODE");
   settings->setValue ("Common/Mode", echo_startup ? "Echo" : "FT8");
+  if (qEnvironmentVariableIsSet ("WSJT_ECHO_TUNE_TEST"))
+    {
+      settings->setValue ("Common/EchoMessage", "K1ABC");
+      settings->setValue ("Common/EchoFixedTone", false);
+      settings->setValue ("Common/EchoMessageRB", true);
+      settings->setValue ("Common/EchoToneSpacing", 10);
+      settings->setValue ("Common/TxFreq", 1500);
+      settings->setValue ("Configuration/TxDelay", 0.);
+    }
   if (!rx_offset_mode.isEmpty ())
     {
       settings->setValue ("Common/Mode", rx_offset_mode);
@@ -297,7 +308,87 @@ void OperatingBandApplicationTestController::prepare ()
       return;
     }
   timeout_.stop ();
+  if (qEnvironmentVariableIsSet ("WSJT_ECHO_TUNE_TEST"))
+    {
+      if (echoTune ()) finish (true, "Tune stayed independent of the Echo waveform.");
+      return;
+    }
   if (run ()) finish (true, "All operating-band application scenarios passed.");
+}
+
+bool OperatingBandApplicationTestController::echoTune ()
+{
+  auto * ui = window_->ui.data ();
+  auto * modulator = window_->m_modulator;
+  auto const start = QDateTime::fromString ("2026-01-01T12:00:00Z", Qt::ISODate);
+  if (!require (ui->rbEchoMessage->isChecked () && ui->leEchoMessage->text () == "K1ABC",
+                "The saved Echo message was not restored.")) return false;
+  auto ready = [&] {
+    auto const state = window_->m_operatingFrequency.snapshot ();
+    return !state.pendingRx && !state.pendingTx && !window_->m_pendingModeRetune.pending ()
+      && !window_->m_modeEntries.active () && !window_->m_tune && !window_->m_transmitting
+      && !window_->m_rigState.ptt () && !window_->ptt0Timer.isActive ()
+      && !window_->ptt1Timer.isActive () && !window_->tuneButtonTimer.isActive ()
+      && !modulator->isActive ();
+  };
+  auto transmit = [&] (QString const& mode, QRadioButton * option, bool tune) {
+    scenario_ = mode + (tune ? " Tune" : " TX") + " with Echo " + option->text ();
+    if (!waitUntil (ready, "Radio not ready.")
+        || !require (window_->m_mode == mode && option->isChecked (),
+                     "Mode or Echo waveform selection changed.")) return false;
+    TxEvidence::TxRequest request;
+    QObject scope;
+    connect (window_, &MainWindow::sendMessage, &scope,
+             [&] (TxEvidence::TxRequest const& current) {request = current;});
+    if (tune) ui->tuneButton->click ();
+    else
+      {
+        ui->autoButton->click ();
+        window_->guiUpdateAt (start.addSecs (-1)); // Arm Echo during the receive half of its cycle.
+      }
+    window_->guiUpdateAt (start);
+    if (!waitUntil ([&] {return window_->m_rigState.ptt () && modulator->isActive ();},
+                    "No PTT or audio.")) return false;
+    // The scripted sink leaves the first 200 ms available, within Echo's first symbol.
+    std::array<qint16, TX_SAMPLE_RATE / 5> pcm {};
+    qint64 bytes = 0;
+    QMetaObject::invokeMethod (modulator, [&] {
+      bytes = modulator->read (reinterpret_cast<char *> (pcm.data ()), sizeof pcm);
+    }, Qt::BlockingQueuedConnection);
+    window_->on_stopTxButton_clicked ();
+    if (!waitUntil (ready, "Radio did not stop.")) return false;
+    window_->guiUpdateAt (start.addSecs (3));
+    if (!require (request.mode == mode && request.tuning == tune && request.channel == AudioDevice::Mono
+                  && bytes == sizeof pcm, "Expected a complete mono audio block.")) return false;
+    if (mode == "Echo" && tune
+        && !require (request.tone_spacing == 0., "Tune requested a precomputed Echo waveform.")) return false;
+    if (!tune && option == ui->rbEchoCW)
+      {
+        auto const gap = std::search_n (pcm.begin (), pcm.end (), TX_SAMPLE_RATE / 100, 0);
+        auto const keyed = [] (qint16 sample) {return sample > 0;};
+        return require (std::any_of (pcm.begin (), gap, keyed) && std::any_of (gap, pcm.end (), keyed),
+                        "Expected a key-up gap between the first two elements of K.");
+      }
+    int cycles = pcm.front () > 0;
+    for (size_t i = 1; i < pcm.size (); ++i)
+      if (pcm[i - 1] <= 0 && pcm[i] > 0) ++cycles;
+    // K is symbol 21 at 10 Hz spacing. Each expected tone spans whole cycles in 200 ms.
+    int const hz = tune ? (mode == "MSK144" ? 1000 : 1500) : 1710;
+    return require (cycles * 5 == hz, QString {"Expected %1 Hz, measured %2 Hz."}.arg (hz).arg (cycles * 5));
+  };
+  for (auto * option : {ui->rbEchoMessage, ui->rbEchoCW, ui->rbFixedTone})
+    {
+      ui->actionEcho->trigger ();
+      option->click ();
+      ui->actionMSK144->trigger ();
+      if (!transmit ("MSK144", option, true)) return false;
+      if (option == ui->rbFixedTone) continue;
+      ui->actionFT8->trigger ();
+      if (!transmit ("FT8", option, true)) return false;
+      ui->actionEcho->trigger ();
+      if (!transmit ("Echo", option, true) || !transmit ("Echo", option, false)) return false;
+    }
+  return true;
 }
 
 bool OperatingBandApplicationTestController::run ()

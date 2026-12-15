@@ -1354,6 +1354,13 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;frequency-control;integration"
     PROCESSORS 1
     TIMEOUT 30)
+  add_test (NAME test_wsjtx_echo_tune
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-TUNE)
+  set_tests_properties (test_wsjtx_echo_tune PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_echo_tune;WSJT_ECHO_TUNE_TEST=1"
+    LABELS "gui;audio;integration"
+    PROCESSORS 1
+    TIMEOUT 60)
   add_test (NAME test_wsjtx_operating_band_unavailable_mode_startup
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-UNAVAILABLE-MODE)
   set_tests_properties (test_wsjtx_operating_band_unavailable_mode_startup PROPERTIES
