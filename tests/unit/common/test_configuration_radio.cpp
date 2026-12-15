@@ -94,6 +94,7 @@ struct FrequencySession final : QObject
   QString appliedMode {"digu"};
   Transceiver::MODE observedMode = Transceiver::UNK;
   bool holdMode = false;
+  bool retireClientOnClose = false;
   Frequency withheldTarget = 0;
   QString withheld;
   bool wrongThread = false;
@@ -132,7 +133,12 @@ struct FrequencySession final : QObject
         previous = current;
       });
     connect (&configuration, &Configuration::transceiver_closing, this,
-      [this] (bool) { checkThread (); frequency.disconnect (); });
+      [this] (bool) {
+        checkThread ();
+        frequency.disconnect ();
+        // The single-client server may see a replacement before it processes the old socket's FIN.
+        if (std::exchange (retireClientOnClose, false)) server.abort_client ();
+      });
     connect (&configuration, &Configuration::frequency_failure, this,
       [this] (QString const& reason) { failures.push_back (reason); frequency.requireRecovery (); });
     connect (&configuration, &Configuration::transceiver_failure, this,
@@ -711,6 +717,7 @@ private slots:
     QVERIFY (configuration_->split_mode ());
     bool alternateSplit = true;
     bool tested = false;
+    session_->retireClientOnClose = duringTeardown;
     auto const result = execSettings (*configuration_, [&] {
       ui ().split_none_radio_button->setChecked (true);
       ui ().CAT_port_combo_box->setEditText (QString {"127.0.0.1:%1"}.arg (alternate.port ()));
@@ -999,9 +1006,7 @@ private slots:
     auto const resultsBeforeClose = s.results.size ();
     if (testCat)
       {
-        // The simulator accepts one client, so retire the old socket before reconnecting.
-        connect (configuration_.get (), &Configuration::transceiver_closing,
-                 &s.server, &TciSimServer::abort_client);
+        s.retireClientOnClose = true;
         s.previous = {};
         dialog ().on_test_CAT_push_button_clicked ();
         QVERIFY (s.server.wait_for ([&] { return s.previous.online || !s.failures.isEmpty (); }, 7000));
@@ -1367,6 +1372,7 @@ private slots:
     QVERIFY (s.server.listen ());
     QVERIFY (openFrequencySession ());
     ui ().PWR_and_SWR_check_box->toggle ();
+    s.retireClientOnClose = true;
     QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
     ui ().test_PTT_push_button->click ();
     QVERIFY (d.rig_teardown_pending_);
@@ -1494,8 +1500,7 @@ private slots:
     if (action == "button") ui ().test_PTT_push_button->click ();
     else if (action == "test-cat")
       {
-        connect (configuration_.get (), &Configuration::transceiver_closing,
-                 &s.server, &TciSimServer::abort_client);
+        s.retireClientOnClose = true;
         s.previous = {};
         dialog ().on_test_CAT_push_button_clicked ();
         QVERIFY (s.server.wait_for ([&] { return s.previous.online || !s.failures.isEmpty (); }, 7000));
