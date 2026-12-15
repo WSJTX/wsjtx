@@ -34,17 +34,25 @@ Added on December 14, and **not yet exercised on a radio**:
 **Still to do:**
 
 - the CW macro definitions themselves: K1JT is writing them;
-
-- **a fault:** leaving CW for FT8 and returning sometimes leaves the Rx VFO in
-  the data mode. Intermittent, possibly an ordering race, not understood; a re-assert
-  250 ms after the mode change (in the code, `applyCwReceiveMode ()`) settles the
-  end state but treats the symptom. It covers the mode change only; see
-  section 2a for what still has to be established on the air;
 - a 1500 Hz Tx audio frequency at the start of each over (section 2a); CW
   currently keeps whatever Tx audio frequency was last set;
-- the Doppler-slewed tone, step 5 of section 4;
-- the receive-path decision in section 5;
-- a key click when Esc cuts an element mid-tone (section 5).
+- two questions from section 2 that the on-air work has not yet reached: do
+  Doppler corrections reach both VFOs when they carry different modes, and does
+  the narrow CW filter stay on receive.
+
+Settled, and not to be carried further:
+
+- **The mode-change fault is fixed.** `c9fd7739f` made `requested_.rx_mode`
+  consistent with `requested_.mode`; cold-start CW to FT8, FT4 and JT9 now set
+  the Rx VFO correctly on the first change, as JTTY, JT4 and Q65 always did.
+- **No CW decoder is planned.** Received CW is copied by ear. Nothing is
+  reserved for a decoder in `decoder_engine.f90` or anywhere else; see
+  section 5.
+- **The Esc key click is not a concern.** An immediate stop can cut an element
+  mid-tone, and K1JT judges that unimportant in practice.
+- **A Doppler-slewed tone may be addressed later.** Step 5 of section 4 remains
+  described there, but it is not required for CW EME on a rig that accepts
+  frequency changes while transmitting; see section 2a.
 
 ## 1. Sharing the JTTY page
 
@@ -742,6 +750,7 @@ is audible as a key click (section 5). That one needs an ear on a real signal.
   Open: an immediate stop can cut an element mid-tone, a hard edge that goes
   out as a key click. A few-millisecond ramp to silence on abort would fix
   it; deferred until it can be judged on the air.
-- **Receive later.** Whether the architecture should leave room for a CW decoder.
-  The recommendation is to keep this GUI-and-modulator only and reserve nothing in
-  `decoder_engine.f90` — but as a decision rather than by default.
+- ~~**Receive later.**~~ Settled: **no CW decoder is planned.** This stays
+  GUI-and-modulator only, with nothing reserved in `decoder_engine.f90` or
+  elsewhere. Received CW is copied by ear, which is the mode's premise rather
+  than a limitation of it.
