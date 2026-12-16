@@ -60,15 +60,18 @@ subroutine msk144sync(cdat,nframes,ntol,delf,navmask,npeaks,fc,fest,   &
 !$ nthreads=min(4,int(OMP_GET_MAX_THREADS(),4))
   nstep=nfreqs/nthreads
 
-!$OMP PARALLEL NUM_THREADS(nthreads) PRIVATE(id,if1,if2)
-  id=1
-!$ id=OMP_GET_THREAD_NUM() + 1            !Thread id = 1,2,...
-  if1=-nint(ntol/delf) + (id-1)*nstep
-  if2=if1+nstep-1
-  if(id.eq.nthreads) if2=nint(ntol/delf)
-  call msk144_freq_search(cdat,fc,if1,if2,delf,nframes,navmask,cb,    &
-       cdat2(1,id),xm(id),bf(id),cs(1,id),xccs(:,id))
-!$OMP END PARALLEL
+  ! A reduced OpenMP team must still search every frequency partition.
+  !$omp parallel num_threads(nthreads) private(ipart,if1,if2)
+  !$omp do schedule(static)
+  do ipart=1,nthreads
+     if1=-nint(ntol/delf) + (ipart-1)*nstep
+     if2=if1+nstep-1
+     if(ipart.eq.nthreads) if2=nint(ntol/delf)
+     call msk144_freq_search(cdat,fc,if1,if2,delf,nframes,navmask,cb, &
+          cdat2(1,ipart),xm(ipart),bf(ipart),cs(1,ipart),xccs(:,ipart))
+  enddo
+  !$omp end do nowait
+  !$omp end parallel
 
   xmax=xm(1)
   fest=fc+bf(1)

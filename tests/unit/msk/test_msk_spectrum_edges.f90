@@ -9,6 +9,7 @@ program test_msk_spectrum_edges
   call test_peak_offsets
   call test_frequency_searches
   call test_msk40_sync_column
+  call test_sync_upper_frequency
   call test_short_ping_input_bounds
 
   print *, 'MSK spectrum edge tests passed'
@@ -162,16 +163,43 @@ contains
     integer :: navmask(1),npklocs(1),nsuccess
     real :: fest
 
-    call make_msk40_sync_word(cb)
+    call make_sync_word([1,0,1,1,0,0,0,1],cb)
     cdat=cmplx(0.0,0.0)
     cdat(1:42)=cb
     navmask=1
     call msk40sync(cdat,1,0,1.0,navmask,1,0.0,fest,npklocs,nsuccess,c)
+    call assert_true(nsuccess.eq.1,'MSK40 single-bin search finds the sync word')
     call assert_true(npklocs(1).eq.1, &
          'MSK40 lag-zero correlation remains in the first column bin')
   end subroutine test_msk40_sync_column
 
-  subroutine make_msk40_sync_word(cb)
+  subroutine test_sync_upper_frequency
+    complex :: cb(42),frame40(240),frame144(864),cdat(3*864),c(864)
+    integer :: navmask(3),npklocs(1),nsuccess
+    real :: fest,xmax
+
+    ! The uppermost frequency belongs to the last search partition.
+    navmask=1
+    call make_sync_word([0,1,1,1,0,0,1,0],cb)
+    frame144=0
+    frame144(11:52)=cb
+    frame144(347:388)=cb
+    call tweak1([frame144,frame144,frame144],3*864,1508.0,cdat)
+    call msk144sync(cdat,3,8,2.0,navmask,1,1500.0,fest,npklocs,nsuccess,xmax,c)
+    call assert_true(nsuccess.eq.1 .and. npklocs(1).eq.11,'MSK144 finds both sync words at the expected lag')
+    call assert_close(fest,1508.0,'MSK144 searches the upper frequency limit')
+
+    call make_sync_word([1,0,1,1,0,0,0,1],cb)
+    frame40=0
+    frame40(11:52)=cb
+    call tweak1([frame40,frame40,frame40],3*240,1528.8,cdat)
+    call msk40sync(cdat,3,29,7.2,navmask,1,1500.0,fest,npklocs,nsuccess,c)
+    call assert_true(nsuccess.eq.1 .and. npklocs(1).eq.11,'MSK40 finds the sync word at the expected lag')
+    call assert_close(fest,1528.8,'MSK40 searches the upper frequency limit')
+  end subroutine test_sync_upper_frequency
+
+  subroutine make_sync_word(bits,cb)
+    integer, intent(in) :: bits(8)
     complex, intent(out) :: cb(42)
     integer :: i,s8r(8)
     real :: angle,cbi(42),cbq(42),pi,pp(12)
@@ -181,8 +209,7 @@ contains
       angle=(i-1)*pi/12.0
       pp(i)=sin(angle)
     enddo
-    s8r=(/1,0,1,1,0,0,0,1/)
-    s8r=2*s8r-1
+    s8r=2*bits-1
     cbq(1:6)=pp(7:12)*s8r(1)
     cbq(7:18)=pp*s8r(3)
     cbq(19:30)=pp*s8r(5)
@@ -192,7 +219,7 @@ contains
     cbi(25:36)=pp*s8r(6)
     cbi(37:42)=pp(1:6)*s8r(8)
     cb=cmplx(cbi,cbq)
-  end subroutine make_msk40_sync_word
+  end subroutine make_sync_word
 
   subroutine test_short_ping_input_bounds
     integer, parameter :: NSPM40=240,MAXSTEPS40=150
