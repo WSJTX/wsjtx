@@ -466,7 +466,7 @@ void MainWindow::cancelWaitAndCallForContextChange ()
 void MainWindow::on_genStdMsgsPushButton_clicked()          //genStdMsgs button
 {
   ui->pbBandHopping->setChecked(false); // disable band hopping
-  genStdMsgsForSelection(m_rpt);
+  genStdMsgsForSelection(m_rpt, ui->dxCallEntry->text().isEmpty());
   if (!m_bDoubleClicked && m_hisCall!="") {
       if (ui->tx1->isEnabled ()) {
           QTimer::singleShot (0, this, [this] {selectTxNextMessage(1);});
