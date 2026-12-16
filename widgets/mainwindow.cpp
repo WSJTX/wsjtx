@@ -853,7 +853,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_message_selector_focus_frame->setObjectName ("messageSelectorFocusFrame");
   m_message_selector_focus_frame->setGeometry (ui->tabWidget->tabBar ()->rect ());
   m_message_selector_focus_frame->hide ();
-  setUnifiedTitleAndToolBarOnMac (true);
   createStatusBar();
   updateMainWindowAccessibility();
   registerMainWindowFocusControls();
