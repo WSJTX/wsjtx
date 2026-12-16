@@ -64,10 +64,10 @@ add_executable (test_osd174_91_fast
   test_osd174_91_fast.f90)
 wsjt_link_common_fortran (test_osd174_91_fast)
 foreach (k 91 85 77)
-  add_test (NAME test_osd174_91_fast_k${k} COMMAND test_osd174_91_fast 3000 ${k})
+  add_test (NAME test_osd174_91_fast_k${k} COMMAND test_osd174_91_fast curated ${k})
   set_tests_properties (test_osd174_91_fast_k${k} PROPERTIES TIMEOUT 120)
 endforeach ()
-add_test (NAME test_osd174_91_fast_ties COMMAND test_osd174_91_fast 10000 91 ties)
+add_test (NAME test_osd174_91_fast_ties COMMAND test_osd174_91_fast curated 91 ties)
 set_tests_properties (test_osd174_91_fast_ties PROPERTIES TIMEOUT 120)
 
 # Not registered under TSan: this test calls the decoder from one thread and
