@@ -522,6 +522,11 @@
  *      mode, a frequency change (to the default frequency for that band
  *      and mode) may occur.
  *
+ *      When Generate Messages is true, WSJT-X triggers the Generate Std
+ *      Msgs button: regenerating standard messages for the current DX
+ *      Call, or clearing Tx1-Tx4 and any unfrozen Tx5 (along with its
+ *      cached callsign) when DX Call is empty.
+ *
  * AnnotationInfo   In     16                     quint32
  *                         Id (unique key)        utf8
  *                         DX Call                utf8
