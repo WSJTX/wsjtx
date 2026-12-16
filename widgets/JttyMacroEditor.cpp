@@ -40,9 +40,15 @@ JttyMacroEditor::JttyMacroEditor (Jtty::MacroLibrary const& library, QWidget * p
 
   m_table->setHorizontalHeaderLabels ({tr ("Key"), tr ("Label"), tr ("Macro")});
   m_table->verticalHeader ()->hide ();
-  m_table->horizontalHeader ()->setSectionResizeMode (0, QHeaderView::ResizeToContents);
+  // Wide enough for the longest key name, measured rather than negotiated:
+  // ResizeToContents yields under pressure from the stretched Macro column,
+  // and "Shift+F8" elided to "Shift..." tells the operator nothing.
+  auto const keyWidth = m_table->fontMetrics ().horizontalAdvance (
+    Jtty::macroKeyName (Jtty::macroKeyCount)) + 28;
+  m_table->horizontalHeader ()->setSectionResizeMode (0, QHeaderView::Fixed);
   m_table->horizontalHeader ()->setSectionResizeMode (1, QHeaderView::Interactive);
   m_table->horizontalHeader ()->setSectionResizeMode (2, QHeaderView::Stretch);
+  m_table->setColumnWidth (0, keyWidth);
   m_table->setColumnWidth (1, 120);
   m_table->setSelectionMode (QAbstractItemView::SingleSelection);
 
