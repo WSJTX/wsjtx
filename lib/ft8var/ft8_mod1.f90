@@ -555,6 +555,29 @@ contains
 !$omp end critical(find_dupes)
   end function ft8_message_seen
 
+  ! The caller holds find_dupes through history publication and the decode callback.
+  subroutine ft8_store_call_dt_locked(message,free_text,even_interval,odd_interval,dt)
+    implicit none
+    character(len=37), intent(in) :: message
+    logical, intent(in) :: free_text,even_interval,odd_interval
+    real, intent(in) :: dt
+    character(len=12) :: call2
+
+    if(free_text) return
+    call extract_callvar(message,call2)
+    if(len_trim(call2).eq.0) return
+
+    if(even_interval) then
+       calldteven(2:)=calldteven(:size(calldteven)-1)
+       calldteven(1)%call2=call2
+       calldteven(1)%dt=dt
+    else if(odd_interval) then
+       calldtodd(2:)=calldtodd(:size(calldtodd)-1)
+       calldtodd(1)%call2=call2
+       calldtodd(1)%dt=dt
+    endif
+  end subroutine ft8_store_call_dt_locked
+
   subroutine ft8_lookup_call_dt(call,even_interval,odd_interval,found,dt)
     implicit none
     character(len=*), intent(in) :: call

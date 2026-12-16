@@ -70,8 +70,7 @@ contains
     use decode_completion_module, only : write_decode_progress
 
     use ft8_mod1, only : ndecodes,allmessages,allsnrs,allfreq,odd,even,nmsg, &
-         ft8_store_decoded_message_locked,    &
-         calldteven,calldtodd, &
+         ft8_store_decoded_message_locked,ft8_store_call_dt_locked, &
          avexdt,mycall,hiscall,nft8cycles,ncandallthr,nincallthr,evencq,        &
          oddcq,numcqsig,numdeccq,evenmyc,oddmyc,nummycsig,numdecmyc,lapmyc,     &
          evenqso,oddqso,ft8_qso_hints_suppressed,hisgrid4
@@ -103,7 +102,7 @@ contains
     logical(1) lft8sdec,lft8s,lft8sd,lrepliedother,lhashmsg,lqsothread,         &
          lhidemsg,lhighsens,lcqcand,levenint,loddint,lnohiscall,                &
          lnomycall,lnohisgrid
-    character msg37*37,msg37_2*37,msg26*37,call2*12 !ft8md msg26 was *26
+    character msg37*37,msg37_2*37,msg26*37
     character*37 msgsrcvd(130)
     integer nsnr,nmsgcopy
     type(pack77_state), pointer :: codec
@@ -283,21 +282,9 @@ contains
                 
                 if(.not.ldupe) then
                    if(.not.ft8_store_decoded_message_locked(msg37,nsnr,f1)) cycle
-                   if(.not.lFreeText .and. k.eq.1) call extract_callvar(msg37,call2)
                    if(.not.lhidemsg) then
- ! simulated wav tests affected, structure contains data for at least previous and current even|odd intervals
-                      if(levenint) then
-                         calldteven(150:2:-1)=calldteven(150-1:1:-1)
-                         calldteven(1)%call2=call2
-                         calldteven(1)%dt=xdt
-                      else if(loddint) then
-                         calldtodd(150:2:-1)=calldtodd(150-1:1:-1)
-                         calldtodd(1)%call2=call2
-                         calldtodd(1)%dt=xdt
-                      endif
-                   endif
-
-                   if(.not.lhidemsg) then
+                      if(k.eq.1) call ft8_store_call_dt_locked(msg37,lFreeText, &
+                           logical(levenint),logical(loddint),xdt)
                       msg26=msg37(1:37) !ft8md was 1:26
                       if(associated(this%callback)) then
                          call this%callback(nsnr,xdt,f1,msg26,iaptype2,qual,evidence)

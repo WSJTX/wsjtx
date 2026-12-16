@@ -12,8 +12,9 @@ program test_ft8_mtd_decode_state_concurrent
   use omp_lib
   use ft8_decode_state_test_controls
   use ft8_mod1, only : allmessages,allfreq,allsnrs,ndecodes,ft8_message_seen, &
-       calldteven,calldtodd,ft8_lookup_call_dt,begin_ft8_qso_attempt, &
-       ft8_qso_hints_suppressed,suppress_ft8_qso_hints,even,odd,ft8_period_hint, &
+       calldteven,calldtodd,ft8_store_call_dt_locked,ft8_lookup_call_dt, &
+       begin_ft8_qso_attempt,ft8_qso_hints_suppressed,suppress_ft8_qso_hints, &
+       even,odd,ft8_period_hint, &
        get_ft8_period_hint,get_ft8_bootstrap_hint,retire_ft8_period_hint, &
        prepare_ft8_hint_history,clear_ft8_hint_history,ft8_qso_snapshot, &
        get_ft8_qso_hint_state,publish_ft8_qso_message,seed_ft8_qso_message, &
@@ -195,6 +196,19 @@ contains
     calldtodd%dt=0.
     call assert_history_lookup('K1JT',.true.,.false.,.false.,99.)
 
+    call publish_history('HELLO WORLD',.true.,0.5,-0.75)
+    if(calldteven(1)%dt.ne.0. .or. calldtodd(1)%dt.ne.0.) &
+         error stop 'free text populated empty callsign history'
+    call publish_history('CQ K1JT FN20',.false.,0.25,-0.375)
+    call publish_history('HELLO WORLD',.true.,0.5,-0.75)
+    call assert_history_lookup('K1JT',.true.,.false.,.true.,0.25)
+    call assert_history_lookup('K1JT',.false.,.true.,.true.,-0.375)
+    if(calldteven(1)%call2.ne.'K1JT' .or. calldtodd(1)%call2.ne.'K1JT') &
+         error stop 'free text displaced a callsign history entry'
+    call publish_history('123456789ABCDEF012',.false.,0.5,-0.75)
+    if(calldteven(1)%call2.ne.'K1JT' .or. calldtodd(1)%call2.ne.'K1JT') &
+         error stop 'telemetry displaced a callsign history entry'
+
     calldteven(1)%call2='W9XYZ'
     calldteven(1)%dt=0.25
     calldteven(2)%call2='K1JT'
@@ -260,7 +274,7 @@ contains
     if(omp_get_num_threads().ne.2) error stop 'two OpenMP workers are required for history'
     worker=omp_get_thread_num()
     if(worker.eq.0) then
-       call publish_history('K1JT',0.25,-0.75)
+       call publish_history('CQ K1JT FN20',.false.,0.25,-0.75)
 !$omp atomic write seq_cst
        started=1
        do
@@ -270,9 +284,9 @@ contains
        enddo
        do iteration=1,writer_iterations
           if(mod(iteration,2).eq.0) then
-             call publish_history('K1JT',0.25,-0.75)
+             call publish_history('CQ K1JT FN20',.false.,0.25,-0.75)
           else
-             call publish_history('W9XYZ',-0.5,1.25)
+             call publish_history('CQ W9XYZ EN37',.false.,-0.5,1.25)
           endif
           if(iteration.eq.writer_iterations/2) then
 !$omp atomic write seq_cst
@@ -341,18 +355,17 @@ contains
     if(.not.found.or.dt.ne.-0.75) torn_history=.true.
   end subroutine check_history_pairs
 
-  subroutine publish_history(call,even_dt,odd_dt)
-    character(len=*), intent(in) :: call
+  subroutine publish_history(message,free_text,even_dt,odd_dt)
+    character(len=*), intent(in) :: message
+    logical, intent(in) :: free_text
     real, intent(in) :: even_dt,odd_dt
+    character(len=37) :: msg37
 
+    msg37=message
 !$omp critical(find_dupes)
     call wsjt_tsan_acquire_ft8_find_dupes()
-    calldteven(150:2:-1)=calldteven(149:1:-1)
-    calldteven(1)%call2=call
-    calldteven(1)%dt=even_dt
-    calldtodd(150:2:-1)=calldtodd(149:1:-1)
-    calldtodd(1)%call2=call
-    calldtodd(1)%dt=odd_dt
+    call ft8_store_call_dt_locked(msg37,free_text,.true.,.false.,even_dt)
+    call ft8_store_call_dt_locked(msg37,free_text,.false.,.true.,odd_dt)
     call wsjt_tsan_release_ft8_find_dupes()
 !$omp end critical(find_dupes)
   end subroutine publish_history
