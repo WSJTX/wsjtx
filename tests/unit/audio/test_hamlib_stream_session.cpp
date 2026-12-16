@@ -119,6 +119,7 @@ namespace
     int writeCalls {0};
     int closeCalls {0};
     int leadMs {0};
+    std::function<void ()> drainAction;
     QVector<int> configuredLeads;
     QVector<int> openedLeads;
     confparams configuration[2] {};
@@ -158,7 +159,11 @@ namespace
         fixture.pcm.append (static_cast<char const *> (data), int (*written));
         return fixture.writeResult;
       };
-      caps.stream_drain = [] (RIG *, rig_stream_t *, int) -> int { return RIG_OK; };
+      caps.stream_drain = [] (RIG * rig, rig_stream_t *, int) -> int {
+        auto& fixture = *static_cast<TxRigFixture *> (HAMLIB_STATE (rig)->obj);
+        if (fixture.drainAction) fixture.drainAction ();
+        return RIG_OK;
+      };
       rig->caps = &caps;
       HAMLIB_STATE (rig.get ())->obj = this;
     }
@@ -932,6 +937,49 @@ private slots:
     QTest::newRow ("complete-writes") << 65536 << int {RIG_OK};
     QTest::newRow ("partial-writes") << 124 << int {RIG_OK};
     QTest::newRow ("partial-writes-with-timeout") << 124 << -RIG_ETIMEOUT;
+  }
+
+  void realBackendDrainExcludesCatControl ()
+  {
+    std::promise<void> drainEntered;
+    auto started = drainEntered.get_future ();
+    std::promise<void> catEntered;
+    auto acquired = catEntered.get_future ();
+    std::promise<void> drainLeft;
+    auto finished = drainLeft.get_future ();
+    bool overlap = false;
+    TxRigFixture fixture;
+    QVERIFY (fixture.rig);
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy drained {&session, &HamlibStreamSession::audioTxDrained};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    auto const generation = session.requestAudioTx (48000, 1);
+    QTRY_COMPARE (opened.size (), 1);
+    fixture.drainAction = [&]
+      {
+        drainEntered.set_value ();
+        overlap = acquired.wait_for (std::chrono::milliseconds {500}) == std::future_status::ready;
+        drainLeft.set_value ();
+      };
+    std::thread cat_control {[&]
+      {
+        if (started.wait_for (std::chrono::seconds {2}) != std::future_status::ready) return;
+        rig_lock (fixture.rig.get (), 1);
+        catEntered.set_value ();
+        finished.wait_for (std::chrono::seconds {2});
+        rig_lock (fixture.rig.get (), 0);
+      }};
+    auto const requested = session.drainAudioTx (generation);
+    cat_control.join ();
+    QVERIFY (requested);
+    QTRY_COMPARE (drained.size (), 1);
+    session.detach ();
+    QVERIFY2 (!overlap, "CAT control acquired the API lock before TX drain finished");
+    QCOMPARE (errors.size (), 0);
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
   }
 
   void realBackendRejectsLeadWithoutConfigurationToken ()

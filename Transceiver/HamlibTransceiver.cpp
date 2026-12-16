@@ -1,6 +1,7 @@
 #include "HamlibTransceiver.hpp"
 
 #include "HamlibStreamSession.hpp"
+#include "HamlibRigLock.hpp"
 #include "HamlibMode.hpp"
 
 #include <algorithm>
@@ -534,7 +535,7 @@ std::tuple<vfo_t, vfo_t> HamlibTransceiver::impl::get_vfos (bool for_split, bool
   if (get_vfo_works_ && rig_get_function_ptr (model_, RIG_FUNCTION_GET_VFO))
     {
       vfo_t v;
-      error_check (rig_get_vfo (rig_.data (), &v), tr ("getting current VFO")); // has side effect of establishing current VFO inside hamlib
+      error_check (hamlibRigCall (rig_.data (), rig_get_vfo, &v), tr ("getting current VFO")); // has side effect of establishing current VFO inside hamlib
       CAT_TRACE ("rig_get_vfo VFO=" << rig_strvfo (v));
 
       vfo_roles_.observe_active_vfo (v, split_ptt_active);
@@ -546,7 +547,7 @@ std::tuple<vfo_t, vfo_t> HamlibTransceiver::impl::get_vfos (bool for_split, bool
       // support this way around
 
       CAT_TRACE ("rig_set_vfo VFO=A/MAIN");
-      error_check (rig_set_vfo (rig_.data (), rx_vfo (rig_.data ())), tr ("setting current VFO"));
+      error_check (hamlibRigCall (rig_.data (), rig_set_vfo, rx_vfo (rig_.data ())), tr ("setting current VFO"));
     }
   // else only toggle available but VFOs should be substitutable 
 
@@ -1272,7 +1273,7 @@ void HamlibTransceiver::do_rx_antenna (int antenna)
   vfo_t const vfo = has_vfo (m_->rig_.data (), RIG_VFO_B) ? RIG_VFO_CURR : RIG_VFO_MAIN;
   value_t option;
   std::memset (&option, 0, sizeof option);
-  int const rc = rig_set_ant (m_->rig_.data (), vfo, static_cast<ant_t> (RIG_ANT_1 << (antenna - 1)), option);
+  int const rc = hamlibRigCall (m_->rig_.data (), rig_set_ant, vfo, static_cast<ant_t> (RIG_ANT_1 << (antenna - 1)), option);
   CAT_TRACE ("IQ receive antenna " << antenna << " rc " << rc);
 }
 
@@ -1284,7 +1285,7 @@ bool HamlibTransceiver::do_iq_center (double hz)
   if (!m_->iq_receiver_ || RIG_CONF_END == token) return true;
   char value[32];
   std::snprintf (value, sizeof value, "%.0f", hz);
-  int const rc = rig_set_conf (m_->rig_.data (), token, value);
+  int const rc = hamlibRigCall (m_->rig_.data (), rig_set_conf, token, value);
   CAT_TRACE ("IQ center " << value << " Hz rc " << rc);
   return RIG_OK == rc;
 }
@@ -1302,7 +1303,7 @@ void HamlibTransceiver::do_tx_antenna (int antenna)
   if (!m_->iq_receiver_ || antenna < 1 || antenna > 6) return;
   value_t option;
   std::memset (&option, 0, sizeof option);
-  int const rc = rig_set_ant (m_->rig_.data (), RIG_VFO_TX, static_cast<ant_t> (RIG_ANT_1 << (antenna - 1)), option);
+  int const rc = hamlibRigCall (m_->rig_.data (), rig_set_ant, RIG_VFO_TX, static_cast<ant_t> (RIG_ANT_1 << (antenna - 1)), option);
   CAT_TRACE ("IQ transmit antenna " << antenna << " rc " << rc);
   if (rc != RIG_OK)
     {
@@ -1337,7 +1338,7 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
         }
       auto const target_vfo = m_->rx_command_vfo ();
       auto const still_on = state ().frequency ();
-      auto const rc = rig_set_freq (m_->rig_.data (), target_vfo, f);
+      auto const rc = hamlibRigCall (m_->rig_.data (), rig_set_freq, target_vfo, f);
       // The radio answered, so the connection is alive. Closing the rig would only have the same
       // frequency restored and refused again. A radio that refuses the frequency it is on has
       // another fault. The poll can set the current dial again, which does not end the refusal.
@@ -1360,31 +1361,31 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
           // The Rx VFO may want its own mode; see do_mode ().
           auto const rx_m = commanded_rx_mode () == UNK ? m : commanded_rx_mode ();
           auto const new_rx_mode = HamlibMode::to_hamlib (rx_m);
-          m_->error_check (HamlibMode::get_uncached_mode (m_->rig_.data (), target_vfo, &current_mode, &current_width), tr ("getting current VFO mode"));
+          m_->error_check (hamlibRigCall (m_->rig_.data (), HamlibMode::get_uncached_mode, target_vfo, &current_mode, &current_width), tr ("getting current VFO mode"));
           CAT_TRACE ("rig_get_mode mode=" << rig_strrmode (current_mode) << " bw=" << current_width);
 
           if (HamlibMode::change_required (rx_m, current_mode))
             {
               CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_rx_mode));
-              m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_rx_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
+              m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_mode, target_vfo, new_rx_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
 
               // for the 2nd time because a mode change may have caused a
               // frequency change
-              m_->error_check (rig_set_freq (m_->rig_.data (), m_->vfo_roles_.rx_target (), f), tr ("setting frequency"));
+              m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_freq, m_->vfo_roles_.rx_target (), f), tr ("setting frequency"));
 
               // for the second time because some rigs change mode according
               // to frequency such as the TS-2000 auto mode setting
               CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_rx_mode));
-              m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_rx_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
+              m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_mode, target_vfo, new_rx_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
             }
           if (state ().split ())
             {
               rmode_t tx_mode;
               pbwidth_t tx_width;
-              auto rc = rig_get_mode (m_->rig_.data (), tx_mode_vfo, &tx_mode, &tx_width);
+              auto rc = hamlibRigCall (m_->rig_.data (), rig_get_mode, tx_mode_vfo, &tx_mode, &tx_width);
               if (RIG_OK != rc || HamlibMode::change_required (m, tx_mode))
                 {
-                  rig_set_mode (m_->rig_.data (), tx_mode_vfo, new_mode, RIG_PASSBAND_NOCHANGE);
+                  hamlibRigCall (m_->rig_.data (), rig_set_mode, tx_mode_vfo, new_mode, RIG_PASSBAND_NOCHANGE);
                   restore_rx_mode ();
                 }
             }
@@ -1420,7 +1421,7 @@ void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore
               if (m_->one_VFO_ || state ().ptt () || state ().split () || mode == UNK)
                 {
                   CAT_TRACE ("rig_set_split_vfo split=" << split);
-                  m_->error_check (rig_set_split_vfo (m_->rig_.data (), RIG_VFO_CURR, split, tx_vfo),
+                  m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_split_vfo, RIG_VFO_CURR, split, tx_vfo),
                                    tr ("setting/unsetting split mode"));
                   update_split (tx);
                 }
@@ -1432,28 +1433,29 @@ void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore
           if (state ().ptt () && m_->one_VFO_)
             {
               CAT_TRACE ("rig_set_split_vfo split=" << split);
-              m_->error_check (rig_set_split_vfo (m_->rig_.data (), RIG_VFO_CURR, split, tx_vfo), tr ("setting split mode"));
+              m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_split_vfo, RIG_VFO_CURR, split, tx_vfo), tr ("setting split mode"));
 
-              m_->error_check (rig_set_freq (m_->rig_.data (), RIG_VFO_CURR, tx), tr ("setting frequency"));
+              m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_freq, RIG_VFO_CURR, tx), tr ("setting frequency"));
 
               if (UNK != mode && m_->mode_query_works_)
                 {
                   rmode_t current_mode;
                   pbwidth_t current_width;
                   auto new_mode = HamlibMode::to_hamlib (mode);
-                  m_->error_check (rig_get_mode (m_->rig_.data (), RIG_VFO_CURR, &current_mode, &current_width), tr ("getting current VFO mode"));
+                  m_->error_check (hamlibRigCall (m_->rig_.data (), rig_get_mode, RIG_VFO_CURR, &current_mode, &current_width), tr ("getting current VFO mode"));
                   CAT_TRACE ("rig_get_mode mode=" << rig_strrmode (current_mode) << " bw=" << current_width);
 
                   if (HamlibMode::change_required (mode, current_mode))
                     {
                       CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_mode));
-                      m_->error_check (rig_set_mode (m_->rig_.data (), RIG_VFO_CURR, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
+                      m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_mode, RIG_VFO_CURR, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
                     }
                 }
               update_other_frequency (tx);
             }
           else if (!m_->one_VFO_ || no_ignore)   // if not single VFO addressing and not forced
             {
+              HamlibRigLock const lock {m_->rig_.data ()};
               hamlib_tx_vfo_fixup fixup (m_->rig_.data (), tx_vfo);
               if (UNK != mode)
                 {
@@ -1498,7 +1500,7 @@ void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore
         {
           // Disable split
           CAT_TRACE ("rig_set_split_vfo split=" << split);
-          auto rc = rig_set_split_vfo (m_->rig_.data (), RIG_VFO_CURR, split, tx_vfo);
+          auto rc = hamlibRigCall (m_->rig_.data (), rig_set_split_vfo, RIG_VFO_CURR, split, tx_vfo);
           if (tx || (-RIG_ENAVAIL != rc && -RIG_ENIMPL != rc))
             {
               // On rigs that can't have split controlled only throw an
@@ -1540,36 +1542,37 @@ void HamlibTransceiver::do_mode (MODE mode)
   // only change when receiving or simplex if direct VFO addressing unavailable
   if (!(state ().ptt () && state ().split () && m_->one_VFO_))
     {
-      m_->error_check (rig_get_mode (m_->rig_.data (), target_vfo, &current_mode, &current_width), tr ("getting current VFO mode"));
+      m_->error_check (hamlibRigCall (m_->rig_.data (), rig_get_mode, target_vfo, &current_mode, &current_width), tr ("getting current VFO mode"));
       CAT_TRACE ("rig_get_mode mode=" << rig_strrmode (current_mode) << " bw=" << current_width);
 
       if (HamlibMode::change_required (rx_mode, current_mode))
         {
           CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_rx_mode));
-          m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_rx_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
+          m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_mode, target_vfo, new_rx_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
         }
     }
 
   // just change current when transmitting split with one VFO mode
   if (state ().ptt () && state ().split () && m_->one_VFO_)
     {
-      m_->error_check (rig_get_mode (m_->rig_.data (), RIG_VFO_CURR, &current_mode, &current_width), tr ("getting current VFO mode"));
+      m_->error_check (hamlibRigCall (m_->rig_.data (), rig_get_mode, RIG_VFO_CURR, &current_mode, &current_width), tr ("getting current VFO mode"));
       CAT_TRACE ("rig_get_mode mode=" << rig_strrmode (current_mode) << " bw=" << current_width);
 
       if (HamlibMode::change_required (mode, current_mode))
         {
           CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_mode));
-          m_->error_check (rig_set_mode (m_->rig_.data (), RIG_VFO_CURR, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
+          m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_mode, RIG_VFO_CURR, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
         }
     }
   else if (state ().split () && !m_->one_VFO_)
     {
-      m_->error_check (rig_get_split_mode (m_->rig_.data (), RIG_VFO_CURR, &current_mode, &current_width), tr ("getting split TX VFO mode"));
+      m_->error_check (hamlibRigCall (m_->rig_.data (), rig_get_split_mode, RIG_VFO_CURR, &current_mode, &current_width), tr ("getting split TX VFO mode"));
       CAT_TRACE ("rig_get_split_mode mode=" << rig_strrmode (current_mode) << " bw=" << current_width);
 
       if (HamlibMode::change_required (mode, current_mode))
         {
           CAT_TRACE ("rig_set_split_mode mode=" << rig_strrmode (new_mode));
+          HamlibRigLock const lock {m_->rig_.data ()};
           hamlib_tx_vfo_fixup fixup (m_->rig_.data (), tx_vfo);
           m_->error_check (rig_set_split_mode (m_->rig_.data (), RIG_VFO_CURR, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting split TX VFO mode"));
         }
@@ -1590,13 +1593,13 @@ void HamlibTransceiver::restore_rx_mode ()
   auto const target = m_->rx_command_vfo ();
   rmode_t current;
   pbwidth_t width;
-  m_->error_check (HamlibMode::get_uncached_mode (m_->rig_.data (), target, &current, &width),
+  m_->error_check (hamlibRigCall (m_->rig_.data (), HamlibMode::get_uncached_mode, target, &current, &width),
                    tr ("getting current VFO mode"));
   CAT_TRACE ("rig_get_mode mode=" << rig_strrmode (current) << " bw=" << width);
   if (!HamlibMode::change_required (rx_mode, current)) return;
   auto const wanted = HamlibMode::to_hamlib (rx_mode);
   CAT_TRACE ("Rx VFO mode lost to a split write; rig_set_mode mode=" << rig_strrmode (wanted));
-  m_->error_check (rig_set_mode (m_->rig_.data (), target, wanted, RIG_PASSBAND_NOCHANGE),
+  m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_mode, target, wanted, RIG_PASSBAND_NOCHANGE),
                    tr ("setting current VFO mode"));
 }
 
@@ -1680,7 +1683,7 @@ void HamlibTransceiver::do_poll ()
           // radio gets the same command. Hamlib does not send a frequency it
           // believes is already set, so step 1 Hz away on the same VFO first.
           vfo_t const target_vfo = has_vfo (m_->rig_.data (), RIG_VFO_B) ? RIG_VFO_CURR : RIG_VFO_MAIN;
-          rig_set_freq (m_->rig_.data (), target_vfo, static_cast<freq_t> (dial) + 1);
+          hamlibRigCall (m_->rig_.data (), rig_set_freq, target_vfo, static_cast<freq_t> (dial) + 1);
           try
             {
               invoke_frequency (dial, UNK, true);
@@ -1700,7 +1703,7 @@ void HamlibTransceiver::do_poll ()
       std::memset (&option, 0, sizeof option);
       ant_t curr {RIG_ANT_NONE}, tx_ant {RIG_ANT_NONE}, rx_ant {RIG_ANT_NONE};
       vfo_t const ant_vfo = has_vfo (m_->rig_.data (), RIG_VFO_B) ? RIG_VFO_CURR : RIG_VFO_MAIN;
-      if (RIG_OK == rig_get_ant (m_->rig_.data (), ant_vfo, RIG_ANT_CURR, &option, &curr, &tx_ant, &rx_ant))
+      if (RIG_OK == hamlibRigCall (m_->rig_.data (), rig_get_ant, ant_vfo, RIG_ANT_CURR, &option, &curr, &tx_ant, &rx_ant))
         {
           auto const port = [] (ant_t a) {
             for (int i = 0; i < 6; ++i) if (a == (RIG_ANT_1 << i)) return i + 1;
@@ -1713,7 +1716,7 @@ void HamlibTransceiver::do_poll ()
   if (m_->get_vfo_works_ && rig_get_function_ptr (m_->model_, RIG_FUNCTION_GET_VFO))
     {
       vfo_t v;
-      m_->error_check (rig_get_vfo (m_->rig_.data (), &v), tr ("getting current VFO")); // has side effect of establishing current VFO inside hamlib
+      m_->error_check (hamlibRigCall (m_->rig_.data (), rig_get_vfo, &v), tr ("getting current VFO")); // has side effect of establishing current VFO inside hamlib
       CAT_TRACE ("VFO=" << rig_strvfo (v));
       m_->vfo_roles_.observe_active_vfo (v, state ().ptt () && state ().split ());
     }
@@ -1722,7 +1725,7 @@ void HamlibTransceiver::do_poll ()
       && rig_get_function_ptr (m_->model_, RIG_FUNCTION_GET_SPLIT_VFO) && m_->split_query_works_)
     {
       vfo_t v {RIG_VFO_NONE};		// so we can tell if it doesn't get updated :(
-      auto rc = rig_get_split_vfo (m_->rig_.data (), RIG_VFO_CURR, &s, &v);
+      auto rc = hamlibRigCall (m_->rig_.data (), rig_get_split_vfo, RIG_VFO_CURR, &s, &v);
       if (-RIG_OK == rc && RIG_SPLIT_ON == s)
         {
           CAT_TRACE ("rig_get_split_vfo split=" << s << " VFO=" << rig_strvfo (v));
@@ -1748,7 +1751,7 @@ void HamlibTransceiver::do_poll ()
       // only read if possible and when receiving or simplex
       if (!state ().ptt () || !state ().split ())
         {
-          m_->error_check (rig_get_freq (m_->rig_.data (), m_->vfo_roles_.rx_target (), &f), tr ("getting current VFO frequency"));
+          m_->error_check (hamlibRigCall (m_->rig_.data (), rig_get_freq, m_->vfo_roles_.rx_target (), &f), tr ("getting current VFO frequency"));
           f = std::round (f);
           CAT_TRACE ("rig_get_freq frequency=" << Radio::frequency (f));
           update_rx_frequency (f);
@@ -1769,7 +1772,7 @@ void HamlibTransceiver::do_poll ()
           // we can only probe current VFO unless rig supports reading
           // the other one directly because we can't glitch the Rx
           auto vfos = m_->vfo_roles_.resolve (rx_vfo (m_->rig_.data ()), tx_vfo (m_->rig_.data ()));
-          m_->error_check (rig_get_freq (m_->rig_.data (), std::get<1> (vfos), &f), tr ("getting other VFO frequency"));
+          m_->error_check (hamlibRigCall (m_->rig_.data (), rig_get_freq, std::get<1> (vfos), &f), tr ("getting other VFO frequency"));
           f = std::round (f);
           CAT_TRACE ("rig_get_freq other VFO=" << f);
           update_other_frequency (f);
@@ -1786,7 +1789,7 @@ void HamlibTransceiver::do_poll ()
       // what you need to do to get 4kHz Rx b.w and modulation into
       // the rig through the data socket or USB. I.e.  USB for Rx and
       // DATA-USB for Tx.
-      auto rc = rig_get_mode (m_->rig_.data (), m_->vfo_roles_.rx_target (), &m, &w);
+      auto rc = hamlibRigCall (m_->rig_.data (), rig_get_mode, m_->vfo_roles_.rx_target (), &m, &w);
       if (RIG_OK == rc)
         {
           CAT_TRACE ("rig_get_mode mode=" << rig_strrmode (m) << " bw=" << w);
@@ -1801,7 +1804,7 @@ void HamlibTransceiver::do_poll ()
   if (ptt_port_configured (m_->rig_.data ()) && rig_get_function_ptr (m_->model_, RIG_FUNCTION_GET_PTT))
   {
     ptt_t p;
-    auto rc = rig_get_ptt (m_->rig_.data (), RIG_VFO_CURR, &p);
+    auto rc = hamlibRigCall (m_->rig_.data (), rig_get_ptt, RIG_VFO_CURR, &p);
     if (-RIG_ENAVAIL != rc && -RIG_ENIMPL != rc) // may fail if
       // Net rig ctl and target doesn't
       // support command
@@ -1817,7 +1820,7 @@ void HamlibTransceiver::do_poll ()
     value_t strength;
     int rc;
     if (do_swr_) {
-        rc = rig_get_level (m_->rig_.data (), RIG_VFO_CURR, RIG_LEVEL_SWR, &strength);
+        rc = hamlibRigCall (m_->rig_.data (), rig_get_level, RIG_VFO_CURR, RIG_LEVEL_SWR, &strength);
         if (RIG_OK == rc && ptt_on_) {
           // printf ("SWR %.3f\n",strength.f);
           if (strength.f >= 1.000)
@@ -1834,7 +1837,7 @@ void HamlibTransceiver::do_poll ()
         }
     }
     if (do_pwr_) {
-      rc = rig_get_level (m_->rig_.data (), RIG_VFO_CURR, RIG_LEVEL_RFPOWER_METER_WATTS, &strength);
+      rc = hamlibRigCall (m_->rig_.data (), rig_get_level, RIG_VFO_CURR, RIG_LEVEL_RFPOWER_METER_WATTS, &strength);
       if (RIG_OK == rc) {
           update_power (strength.f*1000);
       } else {
@@ -1874,7 +1877,7 @@ void HamlibTransceiver::do_ptt (bool on)
           CAT_TRACE ("rig_set_ptt PTT=true");
           auto ptt_type = rig_get_caps_int (m_->model_, RIG_CAPS_PTT_TYPE);
           auto const interlock_lines_before = impl::interlock_lines_.load ();
-          auto const rc = rig_set_ptt (m_->rig_.data (), RIG_VFO_CURR
+          auto const rc = hamlibRigCall (m_->rig_.data (), rig_set_ptt, RIG_VFO_CURR
                                        , RIG_PTT_RIG_MICDATA == ptt_type && m_->back_ptt_port_
                                        ? RIG_PTT_ON_DATA : RIG_PTT_ON);
           if (radio_refused (rc) || (interlock_refusal_ && -RIG_ENAVAIL == rc))
@@ -1906,7 +1909,7 @@ void HamlibTransceiver::do_ptt (bool on)
           auto const was_keyed = ptt_on_;
           CAT_TRACE ("rig_set_ptt PTT=false");
           auto const interlock_lines_before = impl::interlock_lines_.load ();
-          auto const rc = rig_set_ptt (m_->rig_.data (), RIG_VFO_CURR, RIG_PTT_OFF);
+          auto const rc = hamlibRigCall (m_->rig_.data (), rig_set_ptt, RIG_VFO_CURR, RIG_PTT_OFF);
           if (radio_refused (rc) && interlock_text (rc, interlock_lines_before) && !was_keyed)
             {
               // This client never keyed, and nothing is keyed while Tx is inhibited, so there is
@@ -1953,7 +1956,7 @@ void HamlibTransceiver::do_tune (bool on)
           update_PTT (true); // we'll change the PTT button while we do this
           CAT_TRACE ("rig_vfo_opt RIG_VFO_OP_TUNE=" << on);
           // ptt button will stay lit if error message is displaye
-          auto const rc = rig_vfo_op (m_->rig_.data (), RIG_VFO_CURR, RIG_OP_TUNE);
+          auto const rc = hamlibRigCall (m_->rig_.data (), rig_vfo_op, RIG_VFO_CURR, RIG_OP_TUNE);
           // A refusal is not a connection failure: the radio may have no tuner installed, or may not
           // be able to transmit now.
           bool const refused = -RIG_ERJCTED == rc || -RIG_ENAVAIL == rc || -RIG_ENIMPL == rc;
@@ -1969,7 +1972,7 @@ void HamlibTransceiver::do_tune (bool on)
         {
           ptt_on_ = false;
           CAT_TRACE ("rig_set_ptt PTT=false");
-          m_->error_check (rig_set_ptt (m_->rig_.data (), RIG_VFO_CURR, RIG_PTT_OFF), tr ("setting PTT off"));
+          m_->error_check (hamlibRigCall (m_->rig_.data (), rig_set_ptt, RIG_VFO_CURR, RIG_PTT_OFF), tr ("setting PTT off"));
         }
     }
 #endif
