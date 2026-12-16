@@ -46,15 +46,19 @@ add_test (NAME test_ft8_fft32 COMMAND test_ft8_fft32)
 add_executable (test_ft8_subtract_lowpass
   test_ft8_subtract_lowpass.f90)
 wsjt_link_common_fortran (test_ft8_subtract_lowpass)
-add_test (NAME test_ft8_subtract_lowpass COMMAND test_ft8_subtract_lowpass)
-set_tests_properties (test_ft8_subtract_lowpass PROPERTIES TIMEOUT 120)
 
 add_executable (test_ft8var_subtract_lowpass
   test_ft8var_subtract_lowpass.f90)
 target_include_directories (test_ft8var_subtract_lowpass PRIVATE ${CMAKE_BINARY_DIR})
 wsjt_link_common_fortran (test_ft8var_subtract_lowpass)
-add_test (NAME test_ft8var_subtract_lowpass COMMAND test_ft8var_subtract_lowpass)
-set_tests_properties (test_ft8var_subtract_lowpass PROPERTIES TIMEOUT 120)
+
+# Both comparisons run on one thread. The separate FT8var concurrency test
+# exercises simultaneous calls to the subtraction routine.
+if (NOT WSJT_ENABLE_TSAN OR WSJT_ENABLE_EXTENDED_TSAN_TESTS)
+  add_test (NAME test_ft8_subtract_lowpass COMMAND test_ft8_subtract_lowpass)
+  add_test (NAME test_ft8var_subtract_lowpass COMMAND test_ft8var_subtract_lowpass)
+  set_tests_properties (test_ft8_subtract_lowpass test_ft8var_subtract_lowpass PROPERTIES TIMEOUT 120)
+endif ()
 
 add_executable (test_osd174_91_distance test_osd174_91_distance.f90)
 wsjt_link_common_fortran (test_osd174_91_distance)
