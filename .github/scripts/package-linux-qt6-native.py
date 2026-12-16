@@ -2,6 +2,7 @@
 """Produce release DEB and RPM packages with an application-private Qt 6 runtime."""
 
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -21,7 +22,37 @@ def is_elf(path):
         return stream.read(4) == b"\x7fELF"
 
 
-def stage_native(appdir, stage, qt_prefix):
+def resolve_tool(command, label):
+    resolved = shutil.which(command)
+    if not resolved:
+        raise RuntimeError(f"Required {label} tool is not available: {command}")
+    return resolved
+
+
+@contextmanager
+def writable_file(path):
+    mode = path.stat().st_mode
+    restore_mode = (mode & 0o200) == 0
+    if restore_mode:
+        path.chmod(mode | 0o200)
+    try:
+        yield
+    finally:
+        if restore_mode:
+            path.chmod(mode)
+
+
+def strip_and_set_rpath(path, strip_tool, rpath):
+    if not is_elf(path):
+        return False
+    with writable_file(path):
+        run(strip_tool, "--strip-unneeded", str(path))
+        run("patchelf", "--set-rpath", rpath, str(path))
+    return True
+
+
+def stage_native(appdir, stage, qt_prefix, *, strip_tool="strip"):
+    strip_bin = resolve_tool(strip_tool, "strip")
     shutil.copytree(appdir, stage, symlinks=True)
     commands = stage / "usr/bin"
     private = stage / "usr/lib/wsjtx"
@@ -32,22 +63,19 @@ def stage_native(appdir, stage, qt_prefix):
     commands.rename(bindir)
     commands.mkdir()
     (private / "share").symlink_to("../../share")
-    for program in bindir.iterdir():
+    for program in sorted(bindir.iterdir()):
         (commands / program.name).symlink_to(f"../lib/wsjtx/bin/{program.name}")
-        if is_elf(program):
-            run("patchelf", "--set-rpath", "$ORIGIN/../qt6/lib", str(program))
+        strip_and_set_rpath(program, strip_bin, "$ORIGIN/../qt6/lib")
 
     for source in (qt_prefix / "lib").glob("libQt6*.so.6*"):
         shutil.copy2(source, libraries / source.name, follow_symlinks=False)
-    for library in libraries.iterdir():
-        if is_elf(library):
-            run("patchelf", "--set-rpath", "$ORIGIN", str(library))
+    for library in sorted(libraries.iterdir()):
+        strip_and_set_rpath(library, strip_bin, "$ORIGIN")
     for directory in ("plugins", "translations"):
         shutil.copytree(qt_prefix / directory, runtime / directory, symlinks=True)
-    for plugin in (runtime / "plugins").rglob("*.so"):
-        if is_elf(plugin):
-            relative = os.path.relpath(libraries, plugin.parent)
-            run("patchelf", "--set-rpath", f"$ORIGIN/{relative}", str(plugin))
+    for plugin in sorted((runtime / "plugins").rglob("*.so")):
+        relative = os.path.relpath(libraries, plugin.parent)
+        strip_and_set_rpath(plugin, strip_bin, f"$ORIGIN/{relative}")
     (bindir / "qt.conf").write_text(
         "[Paths]\nPrefix = ../qt6\nPlugins = plugins\nTranslations = translations\n"
     )
@@ -99,12 +127,12 @@ def openssl_dependencies(qt_prefix):
     return f", {deb}", f", libcrypto.so.3{suffix}, libssl.so.3{suffix}"
 
 
-def package(build, appdir, qt_prefix, name):
+def package(build, appdir, qt_prefix, name, *, strip_tool="strip"):
     with tempfile.TemporaryDirectory(prefix="linux-qt6-native-", dir=build) as temporary:
         work = Path(temporary)
         stage = work / "debian/wsjtx"
         stage.parent.mkdir()
-        libraries = stage_native(appdir, stage, qt_prefix)
+        libraries = stage_native(appdir, stage, qt_prefix, strip_tool=strip_tool)
         deb_openssl, rpm_openssl = openssl_dependencies(qt_prefix)
         depend = deb_dependencies(stage, libraries, work) + deb_openssl
         common = (
@@ -137,12 +165,13 @@ def main():
     parser.add_argument("--appdir", required=True, type=Path)
     parser.add_argument("--qt-prefix", required=True, type=Path)
     parser.add_argument("--name", required=True)
+    parser.add_argument("--strip", default=os.environ.get("STRIP") or "strip")
     args = parser.parse_args()
     build = args.build_dir.resolve(strict=True)
     appdir = args.appdir.resolve(strict=True)
     qt_prefix = args.qt_prefix.resolve(strict=True)
     try:
-        package(build, appdir, qt_prefix, args.name)
+        package(build, appdir, qt_prefix, args.name, strip_tool=args.strip)
     except subprocess.CalledProcessError as error:
         if error.stderr:
             raise SystemExit(error.stderr) from error

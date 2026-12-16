@@ -319,7 +319,7 @@ runs:
       env:
         ARCH: ${{ inputs.arch }}
       run: |
-        cmake --install wsjtx-build --prefix "${GITHUB_WORKSPACE}/AppDir/usr"
+        cmake --install wsjtx-build --strip --prefix "${GITHUB_WORKSPACE}/AppDir/usr"
         if [ "${{ inputs.qt_major }}" = 5 ] && [ -n "${{ steps.image.outputs.qt_prefix }}" ]; then
           mkdir -p AppDir/usr/share/doc/qt5
           cp "${{ steps.image.outputs.qt_prefix }}"/share/licenses/Qt5/* AppDir/usr/share/doc/qt5/

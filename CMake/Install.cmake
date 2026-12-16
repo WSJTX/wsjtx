@@ -96,6 +96,34 @@ install (PROGRAMS
   RENAME rigctlcom-wsjtx${CMAKE_EXECUTABLE_SUFFIX}
   )
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_STRIP)
+  # install(PROGRAMS ...) does not participate in CMake's CMAKE_INSTALL_DO_STRIP
+  # handling. Strip the installed copies of the external Hamlib utilities when
+  # install-time stripping is requested so release packages and AppDirs do not
+  # ship build-time debug symbols, without modifying the source SDK.
+  if (IS_ABSOLUTE "${CMAKE_INSTALL_BINDIR}")
+    set (_wsjt_hamlib_install_dir "\$ENV{DESTDIR}${CMAKE_INSTALL_BINDIR}")
+  else ()
+    set (_wsjt_hamlib_install_dir "\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}")
+  endif ()
+  install (CODE "
+    if (CMAKE_INSTALL_DO_STRIP)
+      foreach (_wsjt_hamlib_tool IN ITEMS rigctl-wsjtx rigctld-wsjtx rigctlcom-wsjtx)
+        set (_wsjt_hamlib_path \"${_wsjt_hamlib_install_dir}/\${_wsjt_hamlib_tool}\")
+        if (EXISTS \"\${_wsjt_hamlib_path}\" AND NOT IS_SYMLINK \"\${_wsjt_hamlib_path}\")
+          execute_process (
+            COMMAND \"${CMAKE_STRIP}\" --strip-unneeded \"\${_wsjt_hamlib_path}\"
+            RESULT_VARIABLE _wsjt_strip_result
+          )
+          if (NOT _wsjt_strip_result EQUAL 0)
+            message (FATAL_ERROR \"Failed to strip \${_wsjt_hamlib_path} using ${CMAKE_STRIP} (exit \${_wsjt_strip_result})\")
+          endif ()
+        endif ()
+      endforeach ()
+    endif ()
+  ")
+endif ()
+
 install (FILES
   README.md
   DESTINATION ${CMAKE_INSTALL_DOCDIR}
