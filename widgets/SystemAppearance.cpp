@@ -132,7 +132,12 @@ void SystemAppearance::start ()
   if (started_) return;
   started_ = true;
 #if QT_VERSION >= QT_VERSION_CHECK (6, 5, 0)
-  connect (app_.styleHints (), &QStyleHints::colorSchemeChanged, this, &SystemAppearance::refresh);
+  connect (app_.styleHints (), &QStyleHints::colorSchemeChanged, this, [this] {
+#if defined (Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+    if (ignore_qt_color_scheme_changes_) return;
+#endif
+    refresh ();
+  });
 #endif
 #ifdef Q_OS_WIN
   if (app_.platformName () == QStringLiteral ("windows")) app_.installNativeEventFilter (this);

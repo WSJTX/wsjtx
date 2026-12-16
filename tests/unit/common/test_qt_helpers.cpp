@@ -18,6 +18,7 @@
 #include <QScopeGuard>
 #include <QSpinBox>
 #include <QStyle>
+#include <QStyleHints>
 #include <QStyleOptionButton>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
@@ -31,11 +32,12 @@
 #include "qt_helpers.hpp"
 #include "widgets/Theme.hpp"
 
-#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+#ifdef Q_OS_WIN
 #include <QDialog>
 #include <QOperatingSystemVersion>
 #include <QScreen>
 #include <QtCore/qt_windows.h>
+#include <dwmapi.h>
 #endif
 
 namespace
@@ -1353,7 +1355,192 @@ private:
       }
   }
 
-#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+#ifdef Q_OS_WIN
+  Q_SLOT void windows_theme_aligns_color_scheme_and_dark_chrome ()
+  {
+    if (QGuiApplication::platformName () != QStringLiteral ("windows"))
+      QSKIP ("The Windows platform plugin is required");
+
+    bool const win11 = QOperatingSystemVersion::current ()
+      >= QOperatingSystemVersion {QOperatingSystemVersion::Windows, 10, 0, 22000};
+    DWORD constexpr immersive_dark_mode = 20;
+    auto const verify_dwm_dark = [win11] (QWidget const& widget, bool expected) {
+      auto const hwnd = reinterpret_cast<HWND> (widget.internalWinId ());
+      QVERIFY (hwnd);
+      BOOL value {};
+      auto const hr = DwmGetWindowAttribute (hwnd, immersive_dark_mode, &value, sizeof value);
+      if (FAILED (hr))
+        {
+          QVERIFY2 (!win11, "DwmGetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE) failed on Windows 11");
+          return;
+        }
+      QCOMPARE (value != FALSE, expected);
+    };
+
+    auto const font = qApp->font ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+    HIGHCONTRASTW hc {};
+    hc.cbSize = sizeof hc;
+    bool const high_contrast = SystemParametersInfoW (SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0)
+      && (hc.dwFlags & HCF_HIGHCONTRASTON);
+    auto const system_scheme = qApp->styleHints ()->colorScheme ();
+#endif
+
+    {
+      ScopedTestTheme theme;
+      QSignalSpy appearance_changes {&theme, &Theme::systemAppearanceChanged};
+
+      QWidget main_window;
+      main_window.setGeometry (80, 80, 320, 140);
+      main_window.show ();
+
+      QWidget hidden_window;
+      hidden_window.setGeometry (120, 120, 260, 120);
+      hidden_window.show ();
+      hidden_window.hide ();
+
+      QWidget unshown_window;
+      QWidget frameless_window {nullptr, Qt::FramelessWindowHint};
+      frameless_window.setGeometry (140, 140, 200, 100);
+      frameless_window.show ();
+
+      theme.apply (Theme::Id::Light, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (!high_contrast) QCOMPARE (qApp->styleHints ()->colorScheme (), Qt::ColorScheme::Light);
+#endif
+      verify_dwm_dark (main_window, false);
+
+      // Explicit Dark must update live windows, new dialogs, and hidden windows
+      // without creating native handles for never-shown windows or touching frameless ones.
+      theme.apply (Theme::Id::Dark, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (!high_contrast) QCOMPARE (qApp->styleHints ()->colorScheme (), Qt::ColorScheme::Dark);
+#endif
+      QCOMPARE (unshown_window.internalWinId (), WId {0});
+      verify_dwm_dark (main_window, true);
+      verify_dwm_dark (frameless_window, false);
+
+      QDialog dialog {&main_window};
+      dialog.setGeometry (100, 100, 280, 120);
+      dialog.show ();
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (dialog, true);
+      dialog.close ();
+
+      hidden_window.show ();
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (hidden_window, true);
+      hidden_window.hide ();
+
+      // Back-to-back queued ApplicationPaletteChange events must not revert dark frames.
+      auto tweaked = qApp->palette ();
+      tweaked.setColor (QPalette::AlternateBase, QColor {"#212121"});
+      qApp->setPalette (tweaked);
+      tweaked.setColor (QPalette::AlternateBase, QColor {"#222222"});
+      qApp->setPalette (tweaked);
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (main_window, true);
+
+      // Colorblind Safe and Night Red both use dark native frames, and Night Red must
+      // keep immersive dark mode enabled after queued palette events and when exiting to Dark.
+      theme.apply (Theme::Id::ColorblindSafe, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (!high_contrast) QCOMPARE (qApp->styleHints ()->colorScheme (), Qt::ColorScheme::Dark);
+#endif
+      verify_dwm_dark (main_window, true);
+
+      theme.apply (Theme::Id::NightRed, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (!high_contrast) QCOMPARE (qApp->styleHints ()->colorScheme (), Qt::ColorScheme::Dark);
+#endif
+      verify_dwm_dark (main_window, true);
+
+      theme.apply (Theme::Id::Dark, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (!high_contrast) QCOMPARE (qApp->styleHints ()->colorScheme (), Qt::ColorScheme::Dark);
+#endif
+      verify_dwm_dark (main_window, true);
+
+      // Follow system must clear the explicit override before reading the system scheme,
+      // and neither Follow system nor explicit switches should emit spurious system changes.
+      theme.apply (std::nullopt, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      QCOMPARE (qApp->styleHints ()->colorScheme (), system_scheme);
+      if (!high_contrast && system_scheme == Qt::ColorScheme::Light)
+        {
+          QCOMPARE (Theme::activeId (), Theme::Id::Light);
+          verify_dwm_dark (main_window, false);
+        }
+      else if (!high_contrast && system_scheme == Qt::ColorScheme::Dark)
+        {
+          QCOMPARE (Theme::activeId (), Theme::Id::Dark);
+          verify_dwm_dark (main_window, true);
+        }
+#endif
+      // Ownership changes that keep the same resolved theme ID must still update cleanly
+      // without emitting spurious systemAppearanceChanged notifications.
+      auto const resolved = Theme::activeId ();
+      theme.apply (resolved, font);
+      QCoreApplication::processEvents ();
+      theme.apply (std::nullopt, font);
+      QCoreApplication::processEvents ();
+      theme.apply (Theme::Id::Dark, font);
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (main_window, true);
+      theme.apply (std::nullopt, font);
+      QCoreApplication::processEvents ();
+      QCOMPARE (appearance_changes.count (), 0);
+    }
+
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+    // Destroying a Theme whose active override differs from the OS scheme must relinquish it.
+    if (!high_contrast && system_scheme != Qt::ColorScheme::Unknown)
+      {
+        ApplicationAppearance const original;
+        auto const restore = qScopeGuard ([&] {
+          Theme {*qApp}.apply (original.id, original.font);
+          qApp->setStyleSheet ({});
+          if (!original.style.isEmpty () && qApp->style ()->objectName () != original.style)
+            qApp->setStyle (original.style);
+          qApp->setPalette (original.palette);
+          qApp->setStyleSheet (original.sheet);
+        });
+        {
+          Theme transient {*qApp};
+          auto const opposite = system_scheme == Qt::ColorScheme::Light ? Theme::Id::Dark : Theme::Id::Light;
+          transient.apply (opposite, font);
+          QCOMPARE (qApp->styleHints ()->colorScheme (),
+                    opposite == Theme::Id::Dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+        }
+        QCOMPARE (qApp->styleHints ()->colorScheme (), system_scheme);
+      }
+#endif
+
+    // Live Light -> Dark must still apply dark native frames when an external stylesheet
+    // skips QApplication::setStyleSheet() repolishing during Theme::apply().
+    {
+      ApplicationAppearance original;
+      qApp->setStyleSheet (QStringLiteral ("QPushButton { color: red; }"));
+      ScopedTestTheme theme {std::move (original)};
+      QWidget main_window;
+      main_window.setGeometry (80, 80, 320, 140);
+      main_window.show ();
+      theme.apply (Theme::Id::Light, font);
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (main_window, false);
+
+      theme.apply (Theme::Id::Dark, font);
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (main_window, true);
+    }
+  }
+
   Q_SLOT void theme_updates_live_windows_and_new_dialog_captions ()
   {
     if (!qEnvironmentVariableIsSet ("WSJTX_TEST_NATIVE_CHROME")
@@ -1379,6 +1566,7 @@ private:
 
     ScopedTestTheme theme;
     auto const font = qApp->font ();
+    theme.apply (Theme::Id::Light, font);
     QWidget main_window {nullptr, Qt::WindowStaysOnTopHint};
     main_window.setGeometry (QRect {origin, QSize {380, 160}});
     main_window.show ();
@@ -1387,16 +1575,24 @@ private:
     auto const light_caption = caption_pixel (main_window);
     QVERIFY (light_caption.isValid ());
 
+    auto const is_dark_caption = [&] (QColor const& actual) {
+#if QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+      return actual == qApp->palette ().color (QPalette::Window);
+#else
+      return actual.isValid () && Theme::contrastRatio (actual, Qt::white) >= 7.0
+        && Theme::contrastRatio (actual, light_caption) >= 3.0;
+#endif
+    };
+
     theme.apply (Theme::Id::Dark, font);
-    auto const dark_caption = qApp->palette ().color (QPalette::Window);
-    QTRY_COMPARE (caption_pixel (main_window), dark_caption);
+    QTRY_VERIFY (is_dark_caption (caption_pixel (main_window)));
 
     QDialog dialog {&main_window, Qt::Dialog | Qt::WindowStaysOnTopHint};
     dialog.setGeometry (QRect {origin + QPoint {20, 40}, QSize {320, 120}});
     dialog.show ();
     dialog.activateWindow ();
     QVERIFY (QTest::qWaitForWindowActive (&dialog));
-    QTRY_COMPARE (caption_pixel (dialog), dark_caption);
+    QTRY_VERIFY (is_dark_caption (caption_pixel (dialog)));
     dialog.close ();
 
     theme.apply (Theme::Id::NightRed, font);
@@ -1424,6 +1620,12 @@ private:
     };
     QTRY_VERIFY (caption_has_red_text ());
     night_dialog.close ();
+
+    // Resetting Night Red back to Dark must restore dark chrome rather than light gray.
+    theme.apply (Theme::Id::Dark, font);
+    main_window.activateWindow ();
+    QVERIFY (QTest::qWaitForWindowActive (&main_window));
+    QTRY_VERIFY (is_dark_caption (caption_pixel (main_window)));
 
     theme.apply (Theme::Id::Light, font);
     main_window.activateWindow ();

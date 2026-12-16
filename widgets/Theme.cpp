@@ -6,6 +6,7 @@
 #include <QFont>
 #include <QPainter>
 #include <QProxyStyle>
+#include <QScopeGuard>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
@@ -962,12 +963,23 @@ void ThemeProgressBar::paintEvent (QPaintEvent * event)
     }
 }
 
-Theme::~Theme () = default;
+Theme::~Theme ()
+{
+#ifdef Q_OS_WIN
+  app_.removeEventFilter (this);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+  if (!QCoreApplication::closingDown ()) setWindowsColorScheme (std::nullopt);
+#endif
+#endif
+}
 
 Theme::Id Theme::resolveSystemTheme ()
 {
 #ifdef Q_OS_MACOS
   if (app_.platformName () == QStringLiteral ("cocoa")) setMacApplicationAppearance (std::nullopt);
+#endif
+#if defined (Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+  setWindowsColorScheme (std::nullopt);
 #endif
   system_->start ();
   switch (system_->scheme ())
@@ -1003,6 +1015,10 @@ void Theme::apply (std::optional<Id> requested, QFont const& font)
   if (requested && app_.platformName () == QStringLiteral ("cocoa"))
     setMacApplicationAppearance (spec.dark_chrome);
 #endif
+#if defined (Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+  if (requested)
+    setWindowsColorScheme (spec.dark_chrome ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+#endif
   if (contrast)
     {
       if (entered_or_left_contrast) app_.setStyle (native_style_);
@@ -1024,20 +1040,39 @@ void Theme::apply (std::optional<Id> requested, QFont const& font)
 }
 
 #ifdef Q_OS_WIN
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+void Theme::setWindowsColorScheme (std::optional<Qt::ColorScheme> scheme)
+{
+  if (app_.platformName () != QStringLiteral ("windows") || windows_color_scheme_ == scheme) return;
+  windows_color_scheme_ = scheme;
+  auto const restore = qScopeGuard ([this] {
+    updating_windows_color_scheme_ = false;
+    system_->setIgnoreQtColorSchemeChanges (false);
+  });
+  updating_windows_color_scheme_ = true;
+  system_->setIgnoreQtColorSchemeChanges (true);
+  if (scheme) app_.styleHints ()->setColorScheme (*scheme);
+  else app_.styleHints ()->unsetColorScheme ();
+}
+#endif
+
 bool Theme::eventFilter (QObject * watched, QEvent * event)
 {
-  if (event->type () == QEvent::Show || event->type () == QEvent::WinIdChange)
+  auto const type = event->type ();
+  if (type == QEvent::Show || type == QEvent::WinIdChange
+      || type == QEvent::ApplicationPaletteChange || type == QEvent::ThemeChange)
     {
-      if (auto * widget = qobject_cast<QWidget *> (watched)) applyNativeChrome (widget);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (type == QEvent::ThemeChange && updating_windows_color_scheme_) return false;
+#endif
+      if (auto * widget = qobject_cast<QWidget *> (watched); widget && widget->isWindow ())
+        applyNativeChrome (widget);
     }
   return false;
 }
 
 void Theme::applyNativeChrome (QWidget * widget, [[maybe_unused]] bool reset) const
 {
-#if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
-  if (!reset && !nightRendering ()) return;
-#endif
   if (!widget->isWindow () || widget->windowFlags ().testFlag (Qt::FramelessWindowHint)
       || widget->windowType () == Qt::Popup || widget->windowType () == Qt::ToolTip)
     {
@@ -1053,11 +1088,11 @@ void Theme::applyNativeChrome (QWidget * widget, [[maybe_unused]] bool reset) co
   COLORREF constexpr system_color = 0xffffffff;
   auto const dark = darkChrome () && !systemContrast ();
   BOOL const immersive = dark ? TRUE : FALSE;
-#if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
-  if (nightRendering () || systemContrast ())
-#endif
-    DwmSetWindowAttribute (hwnd, immersive_dark_mode, &immersive, sizeof immersive);
+  DwmSetWindowAttribute (hwnd, immersive_dark_mode, &immersive, sizeof immersive);
 
+#if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
+  if (!reset && !nightRendering ()) return;
+#endif
   auto const captionColor = [this, dark] (QPalette::ColorRole role) -> COLORREF {
 #if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
     if (!nightRendering ()) return system_color;

@@ -35,6 +35,9 @@ public:
   bool pending () const;
   void start ();
   void refresh ();
+#if defined (Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+  void setIgnoreQtColorSchemeChanges (bool ignore) {ignore_qt_color_scheme_changes_ = ignore;}
+#endif
 
 Q_SIGNALS:
   void changed ();
@@ -65,6 +68,9 @@ private:
   [[maybe_unused]] QApplication& app_;
   bool started_ {};
   bool refresh_pending_ {};
+#if defined (Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+  bool ignore_qt_color_scheme_changes_ {};
+#endif
 };
 
 #endif

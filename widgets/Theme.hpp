@@ -123,6 +123,9 @@ private:
 #ifdef Q_OS_WIN
   bool eventFilter (QObject *, QEvent *) override;
   void applyNativeChrome (QWidget *, bool reset = false) const;
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+  void setWindowsColorScheme (std::optional<Qt::ColorScheme>);
+#endif
 #endif
   Id resolveSystemTheme ();
   QApplication& app_;
@@ -131,6 +134,10 @@ private:
   QString native_style_;
   bool startup_dark_ {};
   bool follow_system_ {};
+#if defined (Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+  std::optional<Qt::ColorScheme> windows_color_scheme_ {};
+  bool updating_windows_color_scheme_ {};
+#endif
   QString light_style_;
   QPalette light_palette_;
 };
