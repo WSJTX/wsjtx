@@ -29,6 +29,7 @@
 #include <QVector>
 #include <QWheelEvent>
 
+#include "Audio/AudioOutputSink.hpp"
 #include "Audio/WavFile.hpp"
 #include "BestSPApplicationTestController.hpp"
 #include "DecoderBackend.hpp"
