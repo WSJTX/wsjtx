@@ -1,0 +1,17 @@
+--- a/src/multimedia/audio/qaudiosystem_platform_stream_support.cpp
++++ b/src/multimedia/audio/qaudiosystem_platform_stream_support.cpp
+@@ -439,6 +439,10 @@
+ {
+-    return std::chrono::microseconds{
+-        m_format.durationForFrames(
+-                qint32(m_totalNumberOfFramesPushedToRingbuffer.load(std::memory_order_relaxed))),
+-    };
++    if (!m_format.isValid())
++        return {};
++
++    // durationForFrames takes a signed 32-bit frame count, exhausted in 12.4 hours at 48 kHz.
++    const auto frames = m_totalNumberOfFramesPushedToRingbuffer.load(std::memory_order_relaxed);
++    const auto rate = m_format.sampleRate();
++    const auto usecs = (frames / rate) * 1'000'000 + (frames % rate) * 1'000'000 / rate;
++    return std::chrono::microseconds{ qint64(usecs) };
+ }

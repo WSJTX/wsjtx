@@ -252,7 +252,7 @@ private slots:
     QVERIFY (directory.isValid ());
     Recording::Segment segment;
     segment.settings = settings (Recording::SavePolicy::All);
-    segment.fileName = directory.filePath (QStringLiteral ("260911_235842_test.wav"));
+    segment.fileName = directory.filePath (QStringLiteral ("missing/save/260911_235842_test.wav"));
     segment.firstSampleUtc = origin ();
     segment.samplesSinceMidnight = quint64 (origin ().time ().msecsSinceStartOfDay ()) * 12 + 7;
     segment.samples = audio (1000);

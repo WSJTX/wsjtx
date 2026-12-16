@@ -13,7 +13,19 @@ if (WSJT_BUILD_UTILS)
     ECHOSIM_EXECUTABLE="$<TARGET_FILE:echosim>")
   add_dependencies (test_echosim_wav_trailer echosim)
   wsjt_add_qt_test (test_echosim_wav_trailer test_echosim_wav_trailer)
+  if (WSJT_ENABLE_TSAN)
+    set_property (TEST test_echosim_wav_trailer APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
 endif ()
+
+add_executable (test_wspr_recording
+  test_wspr_recording.cpp
+  ${CMAKE_SOURCE_DIR}/WSPR/WsprRecording.cpp)
+target_include_directories (test_wspr_recording PRIVATE ${CMAKE_BINARY_DIR})
+target_link_libraries (test_wspr_recording
+  wsjt_qtmm wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+wsjt_add_qt_test (test_wspr_recording test_wspr_recording)
 
 add_executable (test_wav_input_loading
   test_wav_input_loading.cpp
@@ -201,6 +213,7 @@ endforeach ()
 set_tests_properties (${receive_handoff_tests} PROPERTIES
   TIMEOUT 30 LABELS "receive-handoff")
 if (WSJT_ENABLE_TSAN)
+  set_tests_properties (test_receive_audio_handoff PROPERTIES TIMEOUT 180)
   # Do not inherit GUI event-dispatch suppressions: they can hide the very
   # application callback accesses that these tests are intended to expose.
   set_tests_properties (${receive_handoff_tests} PROPERTIES

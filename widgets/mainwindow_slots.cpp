@@ -6,8 +6,7 @@
 #include <QDateTime>
 #include <QTimer>
 #include <QSignalBlocker>
-#include <QFile>
-#include <QTextStream>
+#include "Call3.hpp"
 #include <QDebug>
 #include <QInputDialog>
 #include <QColor>
@@ -407,112 +406,15 @@ void MainWindow::on_lookupButton_clicked()                    //Lookup button
   m_msErase=ms;
 }
 
-void MainWindow::on_addButton_clicked()                       //Add button
+void MainWindow::addCallToDatabase ()
 {
-  if(!ui->dxGridEntry->text ().size ()) {
-    MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
-                                 , tr ("Please enter a valid grid locator"));
-    return;
-  }
-  m_call3Modified=false;
-  QString hisCall=ui->dxCallEntry->text();
-  QString hisgrid=ui->dxGridEntry->text();
-  QString newEntry=hisCall + "," + hisgrid;
-
-  //  int ret = MessageBox::query_message(this, tr ("Add to CALL3.TXT"),
-  //       tr ("Is %1 known to be active on EME?").arg (newEntry));
-  //  if(ret==MessageBox::Yes) {
-  //    newEntry += ",EME,,";
-  //  } else {
-  newEntry += ",,,";
-  //  }
-
-  QFile f1 {m_config.writeable_data_dir ().absoluteFilePath ("CALL3.TXT")};
-  if(!f1.open(QIODevice::ReadWrite | QIODevice::Text)) {
-    MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
-                                 , tr ("Cannot open \"%1\" for read/write: %2")
-                                 .arg (f1.fileName ()).arg (f1.errorString ()));
-    return;
-  }
-  if(f1.size()==0) {
-    QTextStream out(&f1);
-    out << "ZZZZZZ"
-#if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
-        << Qt::endl
-#else
-        << endl
-#endif
-      ;
-    f1.seek (0);
-  }
-  QFile f2 {m_config.writeable_data_dir ().absoluteFilePath ("CALL3.TMP")};
-  if(!f2.open(QIODevice::ReadWrite | QIODevice::Truncate | QIODevice::Text)) {
-    MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
-                                 , tr ("Cannot open \"%1\" for writing: %2")
-                                 .arg (f2.fileName ()).arg (f2.errorString ()));
-    return;
-  }
-  {
-    QTextStream in(&f1);          //Read from CALL3.TXT
-    QTextStream out(&f2);         //Copy into CALL3.TMP
-    QString hc=hisCall;
-    QString hc1="";
-    QString hc2="000000";
-    QString s;
-    do {
-      s=in.readLine();
-      hc1=hc2;
-      if(s.mid(0,2)=="//") {
-        out << s + QChar::LineFeed; //Copy all comment lines
-      } else {
-        int i1=s.indexOf(",");
-        hc2=s.mid(0,i1);
-        if(hc>hc1 && hc<hc2) {
-          out << newEntry + QChar::LineFeed;
-          out << s + QChar::LineFeed;
-          m_call3Modified=true;
-        } else if(hc==hc2) {
-          QString t {tr ("%1\nis already in CALL3.TXT"
-                         ", do you wish to replace it?").arg (s)};
-          int ret = MessageBox::query_message (this, tr ("Add to CALL3.TXT"), t);
-          if(ret==MessageBox::Yes) {
-            out << newEntry + QChar::LineFeed;
-            m_call3Modified=true;
-          }
-        } else {
-          if(s!="") out << s + QChar::LineFeed;
-        }
-      }
-    } while(!s.isNull());
-    if(hc>hc1 && !m_call3Modified) out << newEntry + QChar::LineFeed;
-  }
-
-  if(m_call3Modified) {
-    auto const& old_path = m_config.writeable_data_dir ().absoluteFilePath ("CALL3.OLD");
-    QFile f0 {old_path};
-    f1.close ();
-    // Copy the original so a symlink at CALL3.TXT stays in place.
-    bool const removed = !f0.exists () || f0.remove ();
-    if (!removed || !f1.copy (old_path)) {
-      m_call3Modified = false;
-      MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
-                                   , tr ("Cannot save the previous callsigns to \"%1\": %2")
-                                   .arg (old_path, removed ? f1.errorString () : f0.errorString ()));
-      return;
-    }
-    if (!f1.open (QFile::WriteOnly | QFile::Text)) {
-      m_call3Modified = false;
-      MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
-                                   , tr ("Cannot open \"%1\" for writing: %2")
-                                   .arg (f1.fileName ()).arg (f1.errorString ()));
-      return;
-    }
-    f2.seek (0);
-    QByteArray tmp = f2.readAll();
-    if (tmp != (const char*)NULL) f1.write (tmp);                 // copy contents
-    else qDebug() << "tmp==NULL at f1.write";
-    f2.remove ();
-  }
+  auto const title = tr ("Add to CALL3.TXT");
+  auto const error = Call3::update (m_config.writeable_data_dir (), ui->dxCallEntry->text (),
+    ui->dxGridEntry->text (), [this, &title] (QString const& entry) {
+      auto const question = tr ("%1\nis already in CALL3.TXT. Update the grid for all entries for this callsign?").arg (entry);
+      return MessageBox::query_message (this, title, question) == MessageBox::Yes;
+    });
+  if (!error.isEmpty ()) MessageBox::warning_message (this, title, error);
 }
 
 void MainWindow::on_ignoreButton_clicked()                    //Ignore button

@@ -8,6 +8,10 @@ target_include_directories (test_astro PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries (test_astro wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_astro test_astro)
 set_tests_properties (test_astro PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST test_astro APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()
 
 add_executable (test_radio_callsign test_radio_callsign.cpp)
 target_link_libraries (test_radio_callsign wsjt_qt ${WSJT_QT_PACKAGE}::Test)
@@ -93,6 +97,10 @@ add_executable (test_callsign_validator
 )
 target_link_libraries (test_callsign_validator ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Gui)
 wsjt_add_qt_test (test_callsign_validator test_callsign_validator)
+
+add_executable (test_call3 test_call3.cpp)
+target_link_libraries (test_call3 wsjt_qt ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_call3 test_call3)
 
 add_executable (test_livecq_callsign
   test_livecq_callsign.cpp
@@ -525,6 +533,10 @@ add_executable (test_frequency_adapter test_frequency_adapter.cpp)
 target_link_libraries (test_frequency_adapter ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_frequency_adapter test_frequency_adapter)
 
+add_executable (test_udp_window_notification test_udp_window_notification.cpp)
+target_link_libraries (test_udp_window_notification ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_udp_window_notification test_udp_window_notification)
+
 add_executable (test_mainwindow_compact_controls
   test_mainwindow_compact_controls.cpp
   ${CMAKE_SOURCE_DIR}/widgets/TxDriveSlider.cpp
@@ -572,6 +584,9 @@ wsjt_add_qt_test (test_configuration_preferences test_configuration_preferences)
 set_tests_properties (test_configuration_preferences PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   TIMEOUT 60)
+if (WSJT_ENABLE_TSAN)
+  set_tests_properties (test_configuration_preferences PROPERTIES TIMEOUT 360)
+endif ()
 if (CMAKE_HOST_WIN32 AND WIN32)
   # The offscreen plugin uses FreeType and needs a font directory for the chooser.
   set_property (TEST test_configuration_preferences APPEND PROPERTY ENVIRONMENT

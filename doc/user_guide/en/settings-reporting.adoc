@@ -24,6 +24,13 @@ Companion applications use this connection to exchange information with
 _WSJT-X_. If your companion application needs to send requests to
 _WSJT-X_, check *Accept UDP requests*.
 
+When _WSJT-X_ accepts a *Reply*, *Free Text*, or *Configure* request,
+*Notify on accepted UDP request* asks your desktop to draw attention to
+_WSJT-X_. This can flash the Windows taskbar button or bring the window
+to the front. To reopen a minimized window, check *Accepted UDP request
+restores window*. You can use either option independently. Leave both
+unchecked to handle these requests in the background.
+
 - _ADIF output (UDP)_: Check *Enable ADIF output* to
 send a plain ADIF record over UDP whenever you log a QSO. Enter the
 receiving logging application's IP address and port. This feed sends

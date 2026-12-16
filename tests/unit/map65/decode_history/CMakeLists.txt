@@ -16,3 +16,7 @@ set_source_files_properties (decode_history_stubs.f90 PROPERTIES
 add_test (NAME test_map65_decode_history COMMAND test_map65_decode_history)
 set_tests_properties (test_map65_decode_history PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR} TIMEOUT 30)
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST test_map65_decode_history APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()

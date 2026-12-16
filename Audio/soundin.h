@@ -2,7 +2,7 @@
 #ifndef SOUNDIN_H__
 #define SOUNDIN_H__
 
-#include <limits>
+#include <optional>
 #include <QString>
 #include <QDateTime>
 #include <QScopedPointer>
@@ -28,7 +28,6 @@ class SoundInput
 public:
   SoundInput (QObject * parent = nullptr)
     : AudioInputSource {parent}
-    , cummulative_lost_usec_ {std::numeric_limits<qint64>::min ()}
   {
   }
 
@@ -49,6 +48,7 @@ private:
   Q_SLOT void handleStateChanged (QAudio::State);
 
   bool checkStream ();
+  qint64 updateInputTiming (qint64 elapsed, qint64 processed);
   void updateStreamInterruption (QAudio::State, QAudio::Error);
   void publishStreamDescriptor ();
   void reportDeviceUnavailable (QString const& message);
@@ -57,7 +57,7 @@ private:
   QPointer<QTimer> m_healthTimer;
   quint64 m_streamSequence {0};
   QPointer<AudioDevice> m_sink;
-  qint64 cummulative_lost_usec_;
+  std::optional<qint64> m_lastInputOffsetUsecs;
   QAudio::Error m_lastStreamError {QAudio::NoError};
   bool m_interruptionReported {false};
   bool m_suspended {false};

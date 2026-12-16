@@ -6,12 +6,12 @@
 
 #include <QAudioFormat>
 #include <QDir>
-#include <QFile>
 #include <QFutureWatcher>
 #include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "Audio/BWFFile.hpp"
+#include "Audio/WavFile.hpp"
 
 constexpr qint64 JttyRecording::sampleRate;
 constexpr qint64 JttyRecording::searchStepSamples;
@@ -242,16 +242,6 @@ QString JttyRecording::writeSegment (Segment const& segment)
   wav.bext_origination_date_time (segment.firstSampleUtc);
   wav.bext_time_reference (segment.samplesSinceMidnight);
   wav.bext_originator (settings.myCall.toLatin1 ());
-  if (!wav.open (QIODevice::WriteOnly | QIODevice::NewOnly)) {
-    return segment.fileName + ": " + wav.errorString ();
-  }
-  qint64 const bytes = qint64 (segment.samples.size ()) * sizeof (short);
-  bool const written = wav.write (reinterpret_cast<char const *> (segment.samples.data ()), bytes) == bytes;
-  QString const writeError = written ? QString {} : wav.errorString ();
-  bool const finalized = wav.finalize ();
-  bool const success = written && finalized;
-  QString const error = success ? QString {} : segment.fileName + ": "
-    + (written ? wav.errorString () : writeError);
-  if (!success) QFile::remove (segment.fileName);
-  return error;
+  return Radio::WavFile::writeRecording (wav, segment.samples.data (), segment.samples.size (),
+                                         QIODevice::WriteOnly | QIODevice::NewOnly);
 }

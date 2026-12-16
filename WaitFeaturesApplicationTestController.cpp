@@ -25,6 +25,7 @@
 #include "DecoderBackend.hpp"
 #include "DecodedMessageReaction.hpp"
 #include "Modulator/Modulator.hpp"
+#include "Network/MessageClient.hpp"
 #include "OperatingFrequency.hpp"
 #include "QsoCompletion.hpp"
 #include "commons.h"
@@ -1067,6 +1068,20 @@ bool WaitFeaturesApplicationTestController::legacyMessageScenarios ()
                         QString {"K1ABC W1AW 73"} + (padded ? " " : ""), false, 0);
     if (!require (enableTxIs (false), "UDP final 73 restarted transmission.")) return false;
   }
+
+  if (!setOption ("udpWindowRestore", true)
+      || !startReception ("FT8", "UDP Free Text requires an available action")) return false;
+  window_->ui->tabWidget->setCurrentIndex (0);
+  window_->ui->txb5->setEnabled (false);
+  window_->showMinimized ();
+  if (!require (window_->isMinimized (), "Cannot minimize the UDP test window.")) return false;
+  window_->m_messageClient->free_text ({}, true);
+  if (!require (window_->isMinimized (), "A disabled Tx5 restored the window.")) return false;
+  window_->m_messageClient->free_text ("UDP", false);
+  if (!require (!window_->isMinimized () && window_->ui->tx5->currentText () == "UDP",
+                "An accepted text edit did not restore the window.")) return false;
+  window_->ui->txb5->setEnabled (true);
+  if (!setOption ("udpWindowRestore", false)) return false;
 
   for (int const frequency : {1473, 1474}) {
     if (!startReception ("FT8", "legacy Hound RRR sequencing is independent of audio frequency")) return false;

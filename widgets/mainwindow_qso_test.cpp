@@ -43,6 +43,31 @@ QString MainWindow::checkQsoCompletionTest (QString const& requestedProfile)
     return "Rig error alert must be owned by MainWindow.";
 
   m_guiTimer.stop ();
+  auto const call3 = m_config.writeable_data_dir ().filePath ("CALL3.TXT");
+  auto * addComment = m_logDlg->findChild<QPushButton *> ("addButton");
+  if (!addComment || QFile::exists (call3))
+    return "Expected Log QSO's Add button and a fresh callsign database.";
+  ui->dxCallEntry->setText ("K0TEST/P");
+  ui->dxGridEntry->setText ("EN34AB");
+  addComment->click ();
+  if (QFile::exists (call3))
+    return "Log QSO's Add comment button wrote CALL3.TXT.";
+  ui->addButton->click ();
+  ui->dxGridEntry->clear ();
+  ui->lookupButton->click ();
+  if (ui->dxGridEntry->text () != "EN34AB")
+    return "Lookup did not recover the locator saved by the main window's Add button.";
+  ui->dxGridEntry->setText ("EN34CD");
+  lookup ();
+  if (ui->dxGridEntry->text () != "EN34CD")
+    return "Lookup overwrote a more recent six-character grid.";
+  ui->dxGridEntry->setText ("EN34");
+  lookup ();
+  if (ui->dxGridEntry->text () != "EN34AB")
+    return "Lookup did not extend a matching grid square.";
+  ui->dxCallEntry->clear ();
+  ui->dxGridEntry->clear ();
+
   QObject scope;
   connect (&scope, &QObject::destroyed, this, [this] {
     logQSOTimer.stop ();

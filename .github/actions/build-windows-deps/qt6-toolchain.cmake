@@ -1,2 +1,26 @@
-# The SDK uses Windows' Schannel backend and certificate store.
+# Hermetic Windows Qt 6 SDK configuration.
+# Use Windows' Schannel TLS backend and Qt's bundled third-party libraries
+# instead of auto-detecting rolling MSYS2 DLLs (zlib, pcre2, libb2, zstd,
+# brotli, png, jpeg, freetype, harfbuzz, double-conversion, icu, openssl).
+set (FEATURE_pkg_config OFF CACHE BOOL "Qt pkg-config support")
+set (FEATURE_system_zlib OFF CACHE BOOL "Qt system zlib support")
+set (INPUT_libpng qt CACHE STRING "Qt libpng support")
+set (INPUT_libjpeg qt CACHE STRING "Qt libjpeg support")
+set (FEATURE_system_jpeg OFF CACHE BOOL "Qt system libjpeg support")
+set (INPUT_freetype qt CACHE STRING "Qt FreeType support")
+set (INPUT_harfbuzz qt CACHE STRING "Qt HarfBuzz support")
+set (INPUT_pcre qt CACHE STRING "Qt PCRE2 support")
+set (INPUT_doubleconversion qt CACHE STRING "Qt double-conversion support")
+set (INPUT_libb2 qt CACHE STRING "Qt libb2 support")
+set (FEATURE_icu OFF CACHE BOOL "Qt ICU support")
+set (FEATURE_zstd OFF CACHE BOOL "Qt Zstandard support")
+set (FEATURE_brotli OFF CACHE BOOL "Qt Brotli support")
+set (FEATURE_glib OFF CACHE BOOL "Qt GLib support")
+set (FEATURE_libproxy OFF CACHE BOOL "Qt libproxy support")
+set (FEATURE_sql_odbc OFF CACHE BOOL "Qt ODBC SQL driver support")
 set (INPUT_openssl no CACHE STRING "Qt OpenSSL support")
+set (FEATURE_openssl OFF CACHE BOOL "Qt OpenSSL feature")
+set (FEATURE_openssl_linked OFF CACHE BOOL "Qt linked OpenSSL support")
+set (FEATURE_openssl_hash OFF CACHE BOOL "Qt OpenSSL hash support")
+set (FEATURE_schannel ON CACHE BOOL "Qt Schannel TLS backend")
+set (FEATURE_ssl ON CACHE BOOL "Qt SSL/TLS support")

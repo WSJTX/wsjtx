@@ -4,14 +4,20 @@ program test_osd174_91_fast
 ! floating-point ones to the last bit.  Both decoders are called in each process
 ! with the same k, because osd174_91_slow builds its generator matrix once.
 !
-! usage: test_osd174_91_fast [ncases [k [ties]]]   (defaults 3000 and 91)
+! usage: test_osd174_91_fast [ncases|curated [k [ties]]]   (defaults 3000 and 91)
+! For the full sweeps use 3000 with k=91,85,77 and 10000 with k=91 ties.
 ! "ties": every input is hard decisions only, at ndeep=2, so many candidates tie
 ! exactly and the order in which the search visits them decides the result.
   use iso_fortran_env, only: int64
   use, intrinsic :: ieee_arithmetic, only: ieee_value,ieee_positive_inf,ieee_quiet_nan
   implicit none
   integer, parameter :: N=174
-  integer :: ncases,k,nd,ic,i,nargs,nfail,nimproved,nok,iap,nblk
+  ! The first 64 cases exercise both search depths in normal runs. Later cases
+  ! expose errors in AP masking (151,581), distance summation (251,535) and
+  ! equal-distance updates (116,676,1738). In the ties run, only 1515 and 2808
+  ! of the first 10000 cases caught a reversed inner pair loop.
+  integer, parameter :: extra_cases(*)=[116,151,251,535,581,676,1515,1738,2808]
+  integer :: ncases,nchecked,k,nd,ic,i,nargs,nfail,nimproved,nok,iap,nblk
   integer(int64) :: state
   integer, allocatable :: ndeeps(:)
   real, allocatable :: llrs(:,:)
@@ -20,18 +26,28 @@ program test_osd174_91_fast
   integer*1 :: apmask(N),cw1(N),cw2(N),cw3(N),m1(91),m2(91),m3(91),msg77(77),cwtrue(N),dummy(N),m0(91)
   integer :: nh1,nh2,nh3,nh0
   character(len=32) :: arg
-  logical :: bad,tiesonly
+  logical :: bad,tiesonly,curated
 
   ncases=3000
   k=91
   nargs=command_argument_count()
-  if(nargs.ge.1) then; call get_command_argument(1,arg); read(arg,*) ncases; endif
+  curated=.false.
+  if(nargs.ge.1) then
+    call get_command_argument(1,arg)
+    curated=trim(arg).eq.'curated'
+    if(curated) then
+      ncases=maxval(extra_cases)
+    else
+      read(arg,*) ncases
+    endif
+  endif
   if(nargs.ge.2) then; call get_command_argument(2,arg); read(arg,*) k; endif
   tiesonly=.false.
   if(nargs.ge.3) then; call get_command_argument(3,arg); tiesonly=(trim(arg).eq.'ties'); endif
   allocate(llrs(N,ncases),aps(N,ncases),ndeeps(ncases))
   state=20261113_int64
 
+  ! Generate in sequence so case numbers and the non-finite inputs stay fixed.
   do ic=1,ncases
     ! random message, true codeword, noisy LLRs
     do i=1,77
@@ -126,8 +142,10 @@ program test_osd174_91_fast
     if(tiesonly) ndeeps(ic)=2
   enddo
 
-  nfail=0; nimproved=0; nok=0
+  nfail=0; nimproved=0; nok=0; nchecked=0
   do ic=1,ncases
+    if(curated .and. ic.gt.64 .and. .not.any(ic.eq.extra_cases)) cycle
+    nchecked=nchecked+1
     llr=llrs(:,ic); apmask=aps(:,ic); nd=ndeeps(ic)
     call osd174_91_slow(llr,k,apmask,nd,m1,cw1,nh1,dmin1)
     call osd174_91(llr,k,apmask,nd,m2,cw2,nh2,dmin2)
@@ -144,7 +162,7 @@ program test_osd174_91_fast
       if(nfail.le.5) print '(a,i6,a,i2,a,i5,i5,2es15.7)','MISMATCH case',ic,' ndeep',nd,' nhard',nh1,nh2,dmin1,dmin2
     endif
   enddo
-  print '(a,i7,a,i3,a,i6,a,i6)','cases',ncases,'  k',k,'  improved over order 0:',nimproved,'  CRC ok, nhard>0:',nok
+  print '(a,i7,a,i3,a,i6,a,i6)','cases',nchecked,'  k',k,'  improved over order 0:',nimproved,'  CRC ok, nhard>0:',nok
 
 ! A NaN or infinite value must give the same result as osd174_91_slow,
 ! which the dispatcher guarantees by not taking the fast path.
@@ -165,6 +183,6 @@ program test_osd174_91_fast
 
   if(nfail.ne.0) error stop 'test_osd174_91_fast failed'
 ! The comparison means little if the inputs never make the search find anything.
-  if(nimproved.lt.ncases/10 .or. nok.lt.ncases/10) error stop 'test inputs do not exercise the OSD search'
+  if(nimproved.lt.nchecked/10 .or. nok.lt.nchecked/10) error stop 'test inputs do not exercise the OSD search'
   print *,'test_osd174_91_fast passed'
 end program

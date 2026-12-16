@@ -24,6 +24,7 @@ private:
   void prepare ();
   bool run ();
   bool startupRxOffset ();
+  bool echoTune ();
   bool rxOffsetTransitions ();
   bool filtering ();
   bool dialFrequencyControls ();
@@ -35,6 +36,7 @@ private:
   bool modalObservation ();
   bool transitions ();
   bool hopping ();
+  bool wsprRecording ();
   bool reporting ();
   bool rigFailureConfigurationsMenu ();
   bool setFrequency (Radio::Frequency, bool band_selection = false);

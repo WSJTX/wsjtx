@@ -172,6 +172,10 @@ add_test (
     -DMSK144CODE=$<TARGET_FILE:msk144code>
     -P ${CMAKE_SOURCE_DIR}/tests/unit/packjt77/test_pack77_cli_fallbacks.cmake
 )
+if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_TSAN)
+  set_property (TEST test_echocall_filename test_pack77_cli_fallbacks APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()
 
 add_executable (ldpcsim240_74 lib/fst4/ldpcsim240_74.f90)
 wsjt_link_common_fortran (ldpcsim240_74)

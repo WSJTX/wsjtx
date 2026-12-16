@@ -68,6 +68,7 @@ namespace DecoderIpc {class Session;}
 #include "JttyMmttyHandoff.hpp"
 #include "JttyTxLifecycle.hpp"
 #include "WSPR/WSPRBandHopping.hpp"
+#include "WSPR/WsprRecording.hpp"
 #include "Transceiver/Transceiver.hpp"
 #include "DisplayManual.hpp"
 #include "Network/PSKReporter.hpp"
@@ -463,8 +464,9 @@ private:
   void childEvent(QChildEvent *) override;
   bool eventFilter(QObject *, QEvent *) override;
   void showQSYMessage(QString message);
-  void save_wave_file(QString const& name, int samples, Frequency frequency,
-                      QString const& dgrd);
+  QFuture<QString> save_wave_file (QString name, int samples, Frequency frequency,
+                                   std::function<void (bool)> completed = {});
+  void decodeWspr (QDateTime const& now);
 
 private slots:
   void initialize_fonts ();
@@ -587,7 +589,6 @@ private slots:
   void on_txb5_doubleClicked ();
   void on_txb6_clicked();
   void on_lookupButton_clicked();
-  void on_addButton_clicked();
   void on_ignoreButton_clicked();
   void on_comboBoxCQ_activated ();
   void on_DX_Call_Button_clicked (bool checked);
@@ -1463,10 +1464,9 @@ private:
 
   bool    m_btxok;		//True if OK to transmit
   bool    m_diskData;
-  // m_diskData as it stood when the running wsprd decode was queued. Monitor
-  // clears m_diskData at once, so a replay interrupted part way through would
-  // otherwise finish as though it had been received live.
-  bool    m_wsprDecodeIsReplay;
+  // A replay has no live recording, even if Monitor clears m_diskData mid-decode.
+  std::optional<WsprRecording> m_wsprRecording;
+  QFuture<QString> m_wsprWaveSave;
   bool    m_loopall;
   DecodeOwner m_decodeOwner=DecodeOwner::None;
   bool    m_modeLocked = false;
@@ -1515,7 +1515,6 @@ private:
   bool    m_saveDecoded;
   bool    m_saveAll;
   bool    m_widebandDecode;
-  bool    m_call3Modified;
   bool    m_dataAvailable;
   bool    m_bDecoded;
   bool    m_noSuffix;
@@ -1620,7 +1619,6 @@ private:
   ReceiveAudio m_activeReceiveAudio;
   bool m_receivingAudio = false;
   QFutureSynchronizer<QString> m_saveWAVSynchronizer;
-  QFutureWatcher<QString> m_saveWAVWatcher;
 
   NonInheritingProcess p1;
   NonInheritingProcess p3;
@@ -1957,6 +1955,7 @@ private:
   void genCQMsg();
   void clearDX ();
   void lookup();
+  void addCallToDatabase ();
   QString expandTxMacros(QString const& message) const;
   void ba2msg(QByteArray ba, char* message);
   void msgtype(QString t, QLineEdit* tx);
@@ -2020,6 +2019,7 @@ private:
   void invalidateWaitRetries ();
   void showContestHint(DecodedMessageReaction::ContestHint hint);
   void refreshQsoPane(DecodedText const& message);
+  void notifyAcceptedUdpRequest ();
   void replyToCQ (QTime, qint32 snr, float delta_time, quint32 delta_frequency, QString const& mode, QString const& message_text, bool low_confidence, quint8 modifiers);
   void locationChange(QString const& location);
   void replayDecodes ();

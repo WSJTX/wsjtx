@@ -17,6 +17,7 @@
 #include <cstring>
 #include <QUuid>
 #include <functional>
+#include <utility>
 #include <hamlib/rig.h>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -38,23 +39,36 @@ public:
   using QApplication::QApplication;
   std::atomic<QThread *> catThread {nullptr};
   std::atomic<bool> wrongThread {false};
-  std::atomic<bool> fenceArmed {false};
-  QSemaphore completedCall;
 
   bool notify (QObject * receiver, QEvent * event) override
   {
     if (event->type () != QEvent::MetaCall || !qobject_cast<Transceiver *> (receiver))
       return QApplication::notify (receiver, event);
-    static thread_local int depth = 0;
-    ++depth;
     catThread.store (QThread::currentThread ());
     if (receiver->thread () != QThread::currentThread ()) wrongThread.store (true);
-    auto const result = QApplication::notify (receiver, event);
-    // Fence the outer call: TCI can process nested queued commands while awaiting a VFO.
-    if (!--depth && fenceArmed.exchange (false)) completedCall.release ();
-    return result;
+    return QApplication::notify (receiver, event);
   }
 };
+
+static void simulateSplit (TciSimServer& server)
+{
+  QObject::connect (&server, &TciSimServer::text_received, &server,
+    [&server, generation = 0, split = false] (QString const& raw, int client) mutable {
+      if (client != server.connection_generation ()) return;
+      if (client != generation)
+        {
+          generation = client;
+          split = false;
+        }
+      for (auto const& command : raw.split (';', Qt::SkipEmptyParts))
+        {
+          if (command == "split_enable:true" || command == "split_enable:0,true") split = true;
+          else if (command == "split_enable:false" || command == "split_enable:0,false") split = false;
+          else if (command != "split_enable:0") continue;
+          server.send_text (split ? "split_enable:0,true" : "split_enable:0,false");
+        }
+    });
+}
 
 struct FrequencySession final : QObject
 {
@@ -73,6 +87,7 @@ struct FrequencySession final : QObject
   QString appliedMode {"digu"};
   Transceiver::MODE observedMode = Transceiver::UNK;
   bool holdMode = false;
+  bool retireClientOnClose = false;
   Frequency withheldTarget = 0;
   QString withheld;
   bool wrongThread = false;
@@ -111,11 +126,17 @@ struct FrequencySession final : QObject
         previous = current;
       });
     connect (&configuration, &Configuration::transceiver_closing, this,
-      [this] (bool) { checkThread (); frequency.disconnect (); });
+      [this] (bool) {
+        checkThread ();
+        frequency.disconnect ();
+        // The single-client server may see a replacement before it processes the old socket's FIN.
+        if (std::exchange (retireClientOnClose, false)) server.abort_client ();
+      });
     connect (&configuration, &Configuration::frequency_failure, this,
       [this] (QString const& reason) { failures.push_back (reason); frequency.requireRecovery (); });
     connect (&configuration, &Configuration::transceiver_failure, this,
       [this] (QString const& reason) { failures.push_back (reason); });
+    simulateSplit (server);
     connect (&server, &TciSimServer::client_arrived, this, [this] (int) {
       for (auto message : TciSimScript::greeting_messages (TciSimGreeting::Thetis))
         {
@@ -148,8 +169,7 @@ struct FrequencySession final : QObject
               if (args.size () >= 2) appliedMode = args.at (1);
               server.send_text (QString {"modulation:0,%1"}.arg (appliedMode));
             }
-          else if (verb == "trx" || verb == "split_enable"
-                   || verb == "rx_enable" || verb == "start" || verb == "stop")
+          else if (verb == "trx" || verb == "rx_enable" || verb == "start" || verb == "stop")
             server.send_text (message);
         }
     });
@@ -332,6 +352,42 @@ class TestConfigurationRadio final : public QObject
       && session.previous.online && session.failures.isEmpty ();
   }
 
+  bool stageFrequencyForReconnect (RigFrequency::Path path, bool queueResult, Radio::Frequency nominal = 0)
+  {
+    auto& s = *session_;
+    QEventLoop command;
+    auto established = std::make_shared<QSemaphore> ();
+    auto dispatch = [&] (RigFrequency::Request const& request) {
+      if (request.path != path || request.target != s.withheldTarget) return false;
+      if (queueResult)
+        {
+          // Observe the worker directly so the matching result stays queued for Configuration.
+          connect (dialog ().rig_instance_.data (), &Transceiver::frequency_result, &command,
+            [request, established] (RigFrequency::Result const& result) {
+              if (RigFrequency::same_operation (result.request, request)
+                  && result.outcome == RigFrequency::Outcome::Established
+                  && result.applied == request.target)
+                established->release ();
+            }, Qt::DirectConnection);
+        }
+      return nominal
+        ? configuration_->request_frequency (request, RigFrequencyChangePolicy::ChangeKind::NominalQsy)
+        : s.dispatch (request);
+    };
+    connect (&s.server, &TciSimServer::text_received, &command, [&] {
+      if (!s.withheld.isEmpty ()) command.quit ();
+    });
+    auto const accepted = nominal ? s.frequency.requestNominal (nominal, dispatch)
+                                  : s.frequency.applyCorrection (path, s.activity, false, dispatch);
+    if (!accepted) return false;
+    QTimer::singleShot (8000, &command, &QEventLoop::quit);
+    command.exec ();
+    if (s.withheld.isEmpty ()) return false;
+    if (!queueResult) return true;
+    s.release ();
+    return established->tryAcquire (1, 8000);
+  }
+
   bool openPttTestWithLatchedYield (bool testCat = false)
   {
     dialog ().data_mode_ = Configuration::data_mode_data;
@@ -371,22 +427,69 @@ class TestConfigurationRadio final : public QObject
     return configuration_->radio_mode_yielded () && ui ().test_PTT_push_button->isEnabled ();
   }
 
-  bool inspectHistoryDialog (std::function<void (QDialog&)> const& inspect, bool accept = false)
+  void verifyRetryDelay (qint64 before, qint64 delay)
+  {
+    auto& d = dialog ();
+    auto const after = d.recovery_now ();
+    // The retry was scheduled between these samples, even if it is already due.
+    QVERIFY (!d.recovery_.paused ());
+    QVERIFY (d.recovery_.remaining (before) >= delay);
+    QVERIFY (d.recovery_.remaining (after) <= delay);
+  }
+
+  using DialogAction = std::function<void (QDialog&)>;
+  DialogAction on_show_;
+  QStringList messages_;
+
+  bool eventFilter (QObject * object, QEvent * event) override
+  {
+    if (event->type () != QEvent::Show) return false;
+    auto shown = qobject_cast<QDialog *> (object);
+    if (!shown || !shown->isModal ()) return false;
+    if (auto box = qobject_cast<QMessageBox *> (shown))
+      {
+        QTimer::singleShot (0, box, [this, box] {
+          messages_.append (box->text ());
+          box->accept ();
+        });
+      }
+    else if (on_show_)
+      {
+        // Run inside exec(), after the dialog has finished showing and laying out its controls.
+        QTimer::singleShot (0, shown, [this, shown] {
+          if (!shown->isVisible () || !on_show_) return;
+          auto action = std::exchange (on_show_, {});
+          action (*shown);
+          if (shown->isVisible ())
+            {
+              QTest::qFail ("Modal dialog did not close", __FILE__, __LINE__);
+              shown->done (QDialog::Rejected);
+            }
+        });
+      }
+    return false;
+  }
+
+  int execSettings (Configuration& configuration, std::function<void ()> const& action)
+  {
+    QScopedValueRollback<DialogAction> guard {on_show_, [&] (QDialog& shown) {
+      QVERIFY (&shown == &*configuration.m_);
+      action ();
+    }};
+    return configuration.exec ();
+  }
+
+  bool inspectHistoryDialog (DialogAction const& inspect, bool accept = false)
   {
     bool found {false};
     auto& d = dialog ();
-    QTimer::singleShot (0, &d, [&] {
-        auto nested = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
-        if (!nested)
-          {
-            for (auto candidate : d.findChildren<QDialog *> ())
-              if (candidate->isVisible ()) { nested = candidate; break; }
-          }
-        if (!nested) return;
-        found = true;
-        inspect (*nested);
-        nested->done (accept ? QDialog::Accepted : QDialog::Rejected);
-      });
+    QScopedValueRollback<DialogAction> guard {on_show_, [&] (QDialog& nested) {
+      QVERIFY (nested.parentWidget () == &d);
+      QVERIFY (nested.findChild<QListWidget *> ("history_sources_list"));
+      found = true;
+      inspect (nested);
+      nested.done (accept ? QDialog::Accepted : QDialog::Rejected);
+    }};
     d.on_history_sources_push_button_clicked (false);
     return found;
   }
@@ -456,6 +559,7 @@ private slots:
   {
     register_types ();
     qRegisterMetaType<Configuration::RecoveryStatus> ("RecoveryStatus");
+    qApp->installEventFilter (this);
     QStandardPaths::setTestModeEnabled (true);
     QCoreApplication::setApplicationName ("test_configuration_radio");
     QVERIFY (directory_.isValid ());
@@ -464,6 +568,7 @@ private slots:
   void init ()
   {
     auto& app = *static_cast<RadioTestApplication *> (qApp);
+    messages_.clear ();
     app.catThread.store (nullptr);
     app.wrongThread.store (false);
     settings_.reset (new QSettings {directory_.filePath ("settings.ini"), QSettings::IniFormat});
@@ -518,16 +623,17 @@ private slots:
 
   void cleanup ()
   {
-    auto& app = *static_cast<RadioTestApplication *> (qApp);
-    app.fenceArmed.store (false);
+    bool disconnected = true;
     if (session_)
       {
         configuration_->transceiver_offline ();
-        session_->server.wait_for ([&] { return session_->server.client_disconnected (); }, 3000);
+        disconnected = session_->server.wait_for ([&] { return session_->server.client_disconnected (); }, 3000);
       }
     configuration_.reset ();
     session_.reset ();
     settings_.reset ();
+    QVERIFY (disconnected);
+    QVERIFY2 (messages_.isEmpty (), qPrintable (messages_.join ("\n")));
   }
 
   void acceptingUnrelatedSettingsPreservesRigConnection_data ()
@@ -552,12 +658,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT (d.cached_rig_state_.online (), 8000);
       }
     auto const generation = configuration_->frequency_generation ();
-    QTimer::singleShot (0, &d, [&] {
-      ui ().best_sp_new_dxcc_check_box->setChecked (!configuration_->best_sp_new_dxcc ());
+    auto const previous = configuration_->best_sp_new_dxcc ();
+    auto const result = execSettings (*configuration_, [&] {
+      ui ().best_sp_new_dxcc_check_box->setChecked (!previous);
       d.accept ();
     });
-    auto const previous = configuration_->best_sp_new_dxcc ();
-    QCOMPARE (configuration_->exec (), int (QDialog::Accepted));
+    QCOMPARE (result, int (QDialog::Accepted));
     QCOMPARE (configuration_->best_sp_new_dxcc (), !previous);
     QCOMPARE (configuration_->is_transceiver_online (), online);
     QCOMPARE (configuration_->frequency_generation (), generation);
@@ -628,6 +734,7 @@ private slots:
     QVERIFY (openFrequencySession ());
     auto const originalPort = ui ().CAT_port_combo_box->currentText ();
     TciSimServer alternate;
+    simulateSplit (alternate);
     QVERIFY (alternate.listen ());
     connect (&alternate, &TciSimServer::client_arrived, &alternate, [&] (int) {
       for (auto const& message : TciSimScript::greeting_messages (TciSimGreeting::Thetis))
@@ -637,7 +744,8 @@ private slots:
     QVERIFY (configuration_->split_mode ());
     bool alternateSplit = true;
     bool tested = false;
-    QTimer::singleShot (0, &d, [&] {
+    session_->retireClientOnClose = duringTeardown;
+    auto const result = execSettings (*configuration_, [&] {
       ui ().split_none_radio_button->setChecked (true);
       ui ().CAT_port_combo_box->setEditText (QString {"127.0.0.1:%1"}.arg (alternate.port ()));
       ui ().test_CAT_push_button->click ();
@@ -653,7 +761,6 @@ private slots:
           d.accept ();
         }
     });
-    auto const result = configuration_->exec ();
     QVERIFY (tested);
     if (!duringTeardown) QVERIFY (!alternateSplit);
     QCOMPARE (result, int (cancel ? QDialog::Rejected : QDialog::Accepted));
@@ -910,25 +1017,13 @@ private slots:
     QVERIFY (s.server.wait_for ([&] { return !s.frequency.snapshot ().pendingTx; }, 3000));
     s.frequency.setDesiredCorrection (175, -175);
     s.withheldTarget = tx ? FrequencySession::nominal - 175 : FrequencySession::nominal + 175;
-    QVERIFY (s.apply (path));
-    QVERIFY (s.server.wait_for ([&] { return !s.withheld.isEmpty (); }, 3000));
-    auto& app = *static_cast<RadioTestApplication *> (qApp);
-    while (app.completedCall.tryAcquire ()) {}
-    if (queuedResult)
-      {
-        app.fenceArmed.store (true);
-        s.release ();
-        // Keep the GUI queue stopped until CAT has emitted its result into that queue.
-        QVERIFY (app.completedCall.tryAcquire (1, 3000));
-      }
+    QVERIFY (stageFrequencyForReconnect (path, queuedResult));
     QVERIFY (tx ? s.frequency.snapshot ().pendingTx : s.frequency.snapshot ().pendingRx);
     auto const oldGeneration = configuration_->frequency_generation ();
     auto const resultsBeforeClose = s.results.size ();
     if (testCat)
       {
-        // The simulator accepts one client, so retire the old socket before reconnecting.
-        connect (configuration_.get (), &Configuration::transceiver_closing,
-                 &s.server, &TciSimServer::abort_client);
+        s.retireClientOnClose = true;
         s.previous = {};
         dialog ().on_test_CAT_push_button_clicked ();
         QVERIFY (s.server.wait_for ([&] { return s.previous.online || !s.failures.isEmpty (); }, 7000));
@@ -999,25 +1094,9 @@ private slots:
     QVERIFY (s.server.wait_for ([&] { return !s.frequency.snapshot ().pendingTx; }, 3000));
 
     s.frequency.setDesiredCorrection (175, -175);
+    auto const path = tx ? RigFrequency::Path::Tx : RigFrequency::Path::Rx;
     s.withheldTarget = tx ? FrequencySession::nominal - 175 : FrequencySession::nominal + 1175;
-    if (!tx)
-      {
-        QVERIFY (s.frequency.requestNominal (FrequencySession::nominal + 1000,
-          [&] (RigFrequency::Request const& request) {
-            return configuration_->request_frequency (request, RigFrequencyChangePolicy::ChangeKind::NominalQsy);
-          }));
-      }
-    else QVERIFY (s.apply (RigFrequency::Path::Tx));
-    QVERIFY (s.server.wait_for ([&] { return !s.withheld.isEmpty (); }, 3000));
-    if (queuedCompletion)
-      {
-        auto& app = *static_cast<RadioTestApplication *> (qApp);
-        while (app.completedCall.tryAcquire ()) {}
-        app.fenceArmed.store (true);
-        s.release ();
-        // Leave the completed operation queued on the GUI side until CAT closes.
-        QVERIFY (app.completedCall.tryAcquire (1, 3000));
-      }
+    QVERIFY (stageFrequencyForReconnect (path, queuedCompletion, tx ? 0 : FrequencySession::nominal + 1000));
     QVERIFY (tx ? s.frequency.snapshot ().pendingTx : s.frequency.snapshot ().pendingRx);
     auto const oldGeneration = configuration_->frequency_generation ();
     QObject stopping;
@@ -1294,6 +1373,7 @@ private slots:
     QVERIFY (s.server.listen ());
     QVERIFY (openFrequencySession ());
     ui ().PWR_and_SWR_check_box->toggle ();
+    s.retireClientOnClose = true;
     QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
     ui ().test_PTT_push_button->click ();
     QVERIFY (d.rig_teardown_pending_);
@@ -1421,8 +1501,7 @@ private slots:
     if (action == "button") ui ().test_PTT_push_button->click ();
     else if (action == "test-cat")
       {
-        connect (configuration_.get (), &Configuration::transceiver_closing,
-                 &s.server, &TciSimServer::abort_client);
+        s.retireClientOnClose = true;
         s.previous = {};
         dialog ().on_test_CAT_push_button_clicked ();
         QVERIFY (s.server.wait_for ([&] { return s.previous.online || !s.failures.isEmpty (); }, 7000));
@@ -1432,8 +1511,12 @@ private slots:
       {
         configuration_->transceiver_offline ();
         QVERIFY (s.server.wait_for ([&] { return s.server.client_disconnected (); }, 3000));
+        s.previous = {};
         QVERIFY (openFrequencySession ());
       }
+    QVERIFY (s.server.client_connected ());
+    if (action != "button") QCOMPARE (s.server.connection_count (), 2);
+    QVERIFY (s.observedMode != Transceiver::DIG_U);
     s.holdMode = false;
     s.selectMode ("digu");
     QVERIFY (s.server.wait_for ([&] { return s.observedMode == Transceiver::DIG_U; }, 3000));
@@ -1601,11 +1684,20 @@ private slots:
     QObject capture;
     connect (&dialog (), &Configuration::impl::set_transceiver, &capture,
       [&] (Transceiver::TransceiverState const& state, unsigned) { commands.push_back (state); });
+    auto const target = s.appliedTx + 1000;
     QVERIFY (configuration_->transceiver_tx_frequency (
-      s.appliedRx + 1000, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+      target, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
     QVERIFY (!commands.isEmpty ());
+    auto const request = commands.first ().frequency_request (RigFrequency::Path::Tx);
+    QCOMPARE (request.target, target);
+    QVERIFY (s.server.wait_for ([&] {
+      for (auto const& result : s.results)
+        if (RigFrequency::same_operation (result.request, request)
+            && result.outcome == RigFrequency::Outcome::Established && result.applied == target) return true;
+      return false;
+    }, 8000));
+    QCOMPARE (s.appliedTx, target);
     for (auto const& command : commands) QCOMPARE (command.mode (), Transceiver::UNK);
-    QVERIFY (s.server.wait_for ([&] { return s.appliedTx == s.appliedRx + 1000; }, 3000));
     QCOMPARE (s.modeWrites (), initialWrites);
     QCOMPARE (s.appliedMode, QString {"digu"});
     QVERIFY (configuration_->radio_mode_ready ());
@@ -3833,6 +3925,7 @@ private slots:
     auto const accepted = d.rig_params_;
     QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
     QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+    auto const before = d.recovery_now ();
     d.handle_transceiver_failure ("connection lost");
     QVERIFY (configuration_->recovery_active ());
     QCOMPARE (failures.count (), 0);
@@ -3841,8 +3934,7 @@ private slots:
     QVERIFY (!session->isValid ());
     ui ().CAT_port_combo_box->setEditText ("/dev/unaccepted-edit");
     QVERIFY (d.recovery_parameters_ == accepted);
-    auto const remaining = d.recovery_.remaining (d.recovery_now ());
-    QVERIFY (remaining > 0 && remaining <= 1000);
+    verifyRetryDelay (before, 1000);
     configuration_->stop_recovery ();
     QVERIFY (!configuration_->recovery_active ());
     QVERIFY (!d.recovery_.dispatch (d.recovery_now () + 1000000));
@@ -3857,6 +3949,8 @@ private slots:
     d.have_rig_ = true;
     d.rig_changed_ = true;
     configuration_->pause_recovery (true);
+    auto const pausedDelay = d.recovery_.remaining (d.recovery_now ());
+    QVERIFY (pausedDelay >= 0);
     ui ().CAT_port_combo_box->setEditText ("/dev/cancelled-edit");
     QSignalSpy starts {&d, &Configuration::impl::start_transceiver};
     d.reject ();
@@ -3864,8 +3958,9 @@ private slots:
     QVERIFY (d.recovery_.paused ());
     QCOMPARE (starts.count (), 0);
     QCOMPARE (ui ().CAT_port_combo_box->currentText (), d.rig_params_.serial_port);
+    auto const before = d.recovery_now ();
     configuration_->pause_recovery (false);
-    QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+    verifyRetryDelay (before, pausedDelay);
   }
 
   void testCatPreservesRecoveringSessionDuringTxInhibit ()
@@ -3887,18 +3982,9 @@ private slots:
     d.tx_inhibit_active_ = true;
     auto const generation = configuration_->frequency_generation ();
 
-    QString warning;
-    QTimer dismiss;
-    connect (&dismiss, &QTimer::timeout, &d, [&] {
-      if (auto message = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
-        {
-          warning = message->text ();
-          message->accept ();
-        }
-    });
-    dismiss.start (0);
     ui ().test_CAT_push_button->click ();
-    QCOMPARE (warning, Configuration::impl::tr ("Cannot change radio settings while TX inhibit is active"));
+    QCOMPARE (messages_, QStringList {Configuration::impl::tr ("Cannot change radio settings while TX inhibit is active")});
+    messages_.clear ();
     QVERIFY (d.tx_inhibit_active_);
     QVERIFY (d.recovery_.active ());
     QVERIFY (session->isValid ());
@@ -3962,7 +4048,9 @@ private slots:
   {
     auto& d = dialog ();
     ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    ui ().PTT_VOX_radio_button->setChecked (true);
     QVERIFY (d.open_rig ());
+    QTRY_VERIFY_WITH_TIMEOUT (d.recovery_cat_online_, 8000);
     auto const old = d.rig_instance_.data ();
     QVERIFY (old);
     QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
@@ -3979,8 +4067,12 @@ private slots:
   {
     auto& d = dialog ();
     ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    ui ().PTT_VOX_radio_button->setChecked (true);
     QVERIFY (d.open_rig ());
+    QTRY_VERIFY_WITH_TIMEOUT (d.recovery_cat_online_, 8000);
     auto const old = d.rig_instance_.data ();
+    QVERIFY (old);
+    configuration_->pause_recovery (true);
     d.rig_params_.hamlib_audio_tx = true;
     d.opened_rig_parameters_ = d.rig_params_;
     d.recovery_established_ = true;
@@ -3996,7 +4088,9 @@ private slots:
     QCOMPARE (failures.count (), 0);
     QCOMPARE (d.recovery_.attempts (), 0);
     QVERIFY (configuration_->recovery_active ());
+    QCOMPARE (d.recovery_.remaining (d.recovery_now ()), qint64 {1000});
     configuration_->transceiver_offline ();
+    configuration_->pause_recovery (false);
     QVERIFY (!configuration_->recovery_active ());
     QVERIFY (!d.recovery_.dispatch (d.recovery_now () + 100000));
   }
@@ -4022,11 +4116,12 @@ private slots:
     d.recovery_established_ = !active;
     if (active) d.recovery_.begin ();
     QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    auto const before = d.recovery_now ();
     d.handle_recovery_failure (HamlibStreamSession::FailureKind::Backend,
       "open", result, 0, 0, "backend refused");
     QCOMPARE (terminal.count (), 0);
     QVERIFY (d.recovery_.active ());
-    QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+    verifyRetryDelay (before, 1000);
     QVERIFY (!d.hamlib_stream_session_);
   }
 
@@ -4071,6 +4166,7 @@ private slots:
     QCOMPARE (session->watchdogFailureCurrent (), state != 1);
     QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
     QSignalSpy terminal {configuration_.get (), &Configuration::recovery_failed};
+    auto const before = d.recovery_now ();
     d.handle_recovery_failure (watchdog ? HamlibStreamSession::FailureKind::Watchdog
                                        : HamlibStreamSession::FailureKind::Backend,
       operation, -RIG_EIO, generation + (state == 3 ? 1 : 0), 0, "receive progress unavailable");
@@ -4080,7 +4176,7 @@ private slots:
     QCOMPARE (session->isValid (), !recovers);
     if (recovers)
       {
-        QVERIFY (d.recovery_.remaining (d.recovery_now ()) > 0);
+        verifyRetryDelay (before, 1000);
         QVERIFY (!d.hamlib_stream_session_);
       }
     else
@@ -4198,12 +4294,12 @@ private slots:
     configuration_->pause_recovery (true);
     QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Reconnected);
     configuration_->pause_recovery (false);
+    auto const before = d.recovery_now ();
     d.handle_recovery_failure (HamlibStreamSession::FailureKind::Backend,
       "poll", -RIG_EIO, 0, 0, "flap");
     QCOMPARE (d.recovery_status_, Configuration::RecoveryStatus::Recovering);
     QCOMPARE (d.recovery_.attempts (), 1);
-    auto const delay = d.recovery_.remaining (d.recovery_now ());
-    QVERIFY (delay > 1000 && delay <= 2000);
+    verifyRetryDelay (before, 2000);
   }
 
   void healthyCompletionClearsPresentation ()
@@ -4246,9 +4342,9 @@ private slots:
     configuration_->retry_recovery ();
     QCOMPARE (d.recovery_.attempts (), 0);
     d.rig_teardown_pending_ = false;
+    auto const before = d.recovery_now ();
     d.recovery_teardown_complete ();
-    auto const delay = d.recovery_.remaining (d.recovery_now ());
-    QVERIFY (delay > 0 && delay <= 1000);
+    verifyRetryDelay (before, 1000);
     QVERIFY (d.recovery_timer_.isActive ());
     QVERIFY (d.recovery_parameters_ == d.rig_params_);
     configuration_->transceiver_offline ();
@@ -4707,8 +4803,8 @@ private slots:
                                              nullptr, nullptr, ports});
     QCOMPARE (scans, 1);
     scans = 0;
-    QTimer::singleShot (0, &dialog (), [&] { dialog ().done (QDialog::Rejected); });
-    configuration_->exec ();
+    auto const result = execSettings (*configuration_, [&] { dialog ().done (QDialog::Rejected); });
+    QCOMPARE (result, int (QDialog::Rejected));
     QCOMPARE (scans, 1);
   }
 
@@ -4724,11 +4820,11 @@ private slots:
   void openingSettingsShowsLoadedHamlibVersion ()
   {
     QString visible_version;
-    QTimer::singleShot (0, &dialog (), [this, &visible_version] {
+    auto const result = execSettings (*configuration_, [&] {
       visible_version = ui ().in_use->text ();
       dialog ().reject ();
     });
-    QCOMPARE (configuration_->exec (), int (QDialog::Rejected));
+    QCOMPARE (result, int (QDialog::Rejected));
     QCOMPARE (visible_version, QString {QLatin1String (hamlib_version2)});
   }
 
@@ -4761,16 +4857,6 @@ private slots:
     auto both_disabled = [&] {
       return !controls.CALL3_download_button->isEnabled () && !controls.CALL3_EME_download_button->isEnabled ();
     };
-    QTimer dismiss;
-    bool warned = false;
-    connect (&dismiss, &QTimer::timeout, this, [&] {
-      if (auto warning = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
-        {
-          warned = true;
-          warning->accept ();
-        }
-    });
-    dismiss.start (0);
 
     QVERIFY (both_enabled ());
     controls.CALL3_download_button->click ();
@@ -4792,7 +4878,11 @@ private slots:
       }
     network.reply->finish ();
     QVERIFY (both_enabled ());
-    if (!success) QTRY_VERIFY (warned);
+    if (!success)
+      {
+        QTRY_COMPARE (messages_, QStringList {Configuration::impl::tr ("Error Loading CALL3.TXT file")});
+        messages_.clear ();
+      }
     QCOMPARE (historyFileContents (current), success ? new_data : old_data);
     QCOMPARE (historyFileContents (backup), old_data);
 
@@ -4838,6 +4928,8 @@ private slots:
       QCOMPARE (network.reply->operation (), QNetworkAccessManager::GetOperation);
       network.reply->send (replacement);
       network.reply->finish ();
+      QTRY_COMPARE (messages_, QStringList {Configuration::impl::tr ("Hamlib update installed successfully.")});
+      messages_.clear ();
       QCOMPARE (historyFileContents (installed), replacement);
       QCOMPARE (historyFileContents (backup), loaded);
     }
@@ -4848,27 +4940,18 @@ private slots:
     auto& controls = *dialog.ui_;
     QString status;
     bool update_enabled = true;
-    QTimer::singleShot (0, &dialog, [&] {
+    auto const result = execSettings (other, [&] {
       status = controls.in_use->text ();
       update_enabled = controls.hamlib_download_button->isEnabled ();
       dialog.reject ();
     });
-    QCOMPARE (other.exec (), int (QDialog::Rejected));
+    QCOMPARE (result, int (QDialog::Rejected));
     QCOMPARE (status, Configuration::impl::tr ("Restart WSJT-X to use the installed Hamlib DLL."));
     QVERIFY (!update_enabled);
 
-    QString notice;
-    QTimer dismiss;
-    connect (&dismiss, &QTimer::timeout, this, [&] {
-      if (auto message = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
-        {
-          notice = message->text ();
-          message->accept ();
-        }
-    });
-    dismiss.start (0);
     controls.revert_update_button->click ();
-    QCOMPARE (notice, Configuration::impl::tr ("Hamlib backup restored. WSJT-X is already using this version."));
+    QCOMPARE (messages_, QStringList {Configuration::impl::tr ("Hamlib backup restored. WSJT-X is already using this version.")});
+    messages_.clear ();
     QCOMPARE (historyFileContents (installed), loaded);
     QVERIFY (!controls.hamlib_download_button->isEnabled ());
   }
@@ -5781,38 +5864,25 @@ private slots:
     QStringList observed_paths;
     QList<bool> observed_removals;
     QStringList observed_statuses;
-    auto edit = [&] (bool accept) {
-        QTimer::singleShot (0, &d, [&] {
-            auto nested = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
-            if (!nested)
-              {
-                for (auto candidate : d.findChildren<QDialog *> ())
-                  if (candidate->isVisible ()) { nested = candidate; break; }
-              }
-            if (!nested) return;
-            auto sources = nested->findChild<QListWidget *> ();
-            auto status = nested->findChild<QTextEdit *> ();
-            QPushButton * remove {nullptr};
-            for (auto button : nested->findChildren<QPushButton *> ())
-              if (button->text () == "&Remove") remove = button;
-            observed_paths.append (sources && sources->count () == 1
-              ? sources->item (0)->data (Qt::UserRole).toString () : QString {});
-            if (sources && remove && sources->count () == 1)
-              {
-                sources->setCurrentRow (0);
-                remove->click ();
-              }
-            observed_removals.append (sources && sources->count () == 0);
-            configuration_->set_worked_before_status (summary, errors);
-            observed_statuses.append (status ? status->toPlainText () : QString {});
-            nested->done (accept ? QDialog::Accepted : QDialog::Rejected);
-          });
-        d.on_history_sources_push_button_clicked (false);
-      };
+    auto edit = [&] (QDialog& nested) {
+      auto sources = nested.findChild<QListWidget *> ("history_sources_list");
+      auto status = nested.findChild<QTextEdit *> ();
+      auto remove = nested.findChild<QPushButton *> ("history_remove");
+      QVERIFY (sources);
+      QVERIFY (status);
+      QVERIFY (remove);
+      QCOMPARE (sources->count (), 1);
+      observed_paths.append (sources->item (0)->data (Qt::UserRole).toString ());
+      sources->setCurrentRow (0);
+      remove->click ();
+      observed_removals.append (sources->count () == 0);
+      configuration_->set_worked_before_status (summary, errors);
+      observed_statuses.append (status->toPlainText ());
+    };
 
-    edit (false);
+    QVERIFY (inspectHistoryDialog (edit));
     QCOMPARE (d.next_supplemental_history_files_, QStringList {source});
-    edit (true);
+    QVERIFY (inspectHistoryDialog (edit, true));
     QVERIFY (d.next_supplemental_history_files_.isEmpty ());
     QCOMPARE (configuration_->supplemental_history_files (), QStringList {source});
     QCOMPARE (changed.count (), 0);

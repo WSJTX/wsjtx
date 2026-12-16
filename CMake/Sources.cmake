@@ -94,6 +94,7 @@ set (wsjt_qt_CXXSRCS
   widgets/EmeCabrilloDialog.cpp
   MultiSettings.cpp
   SettingsBackup.cpp
+  Call3.cpp
   validators/MaidenheadLocatorValidator.cpp
   validators/CallsignValidator.cpp
   widgets/SplashScreen.cpp
@@ -262,6 +263,7 @@ set (wsjtx_CXXSRCS
   main.cpp
   Network/wsprnet.cpp
   WSPR/WSPRBandHopping.cpp
+  WSPR/WsprRecording.cpp
   widgets/ExportCabrillo.cpp
   widgets/SettingsBackupDialog.cpp
   widgets/QSYMessage.cpp 

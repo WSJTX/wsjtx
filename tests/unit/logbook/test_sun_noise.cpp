@@ -449,34 +449,45 @@ private Q_SLOTS:
     QVERIFY (dir.isValid ());
     QSettings settings {dir.filePath ("v.ini"), QSettings::IniFormat};
     int asked {0};
-    SunNoiseDialog d {&settings, [&asked] () {
+    double distance_km {360000.0};
+    SunNoiseDialog d {&settings, [&asked, &distance_km] () {
       ++asked;
-      return SunNoise::MoonNow {true, 360000.0, 20.0};
+      return SunNoise::MoonNow {true, distance_km, 20.0};
     }};
-    // the once-a-minute timer, made quick for the test
     QTimer * timer {nullptr};
-    for (auto * t : d.findChildren<QTimer *> ())
+    for (auto * t : d.findChildren<QTimer *> (QString {}, Qt::FindDirectChildrenOnly))
       if (t->interval () == 60 * 1000) timer = t;
     QVERIFY (timer);
-    timer->setInterval (20);
+    auto const expire = [timer] {
+      return QMetaObject::invokeMethod (timer, "timeout", Qt::DirectConnection);
+    };
 
-    QTest::qWait (150);
-    QCOMPARE (asked, 0);           // never shown: nothing asked, whatever the timer does
+    QVERIFY (expire ());
+    QCOMPARE (asked, 0);
 
     d.show ();
     QVERIFY (asked >= 1);
-    asked = 0;
-    QTest::qWait (150);
-    QVERIFY (asked >= 2);          // on screen: the timer keeps the distance fresh
+    QCOMPARE (d.result ().moon_deg, SunNoise::moon_angle_deg (distance_km));
+    QVERIFY (!timer->isSingleShot ());
+    for (double distance : {370000.0, 380000.0})
+      {
+        distance_km = distance;
+        auto const before = asked;
+        QVERIFY (timer->isActive ());
+        QVERIFY (expire ());
+        QCOMPARE (asked, before + 1);
+        QCOMPARE (d.result ().moon_deg, SunNoise::moon_angle_deg (distance_km));
+      }
 
     d.hide ();
-    QTest::qWait (30);
-    asked = 0;
-    QTest::qWait (150);
-    QCOMPARE (asked, 0);           // closed: silent again
+    distance_km = 390000.0;
+    auto const before = asked;
+    QVERIFY (expire ());
+    QCOMPARE (asked, before);
 
     d.show ();
-    QVERIFY (asked >= 1);          // shown again: brought up to date at once
+    QVERIFY (asked > before);
+    QCOMPARE (d.result ().moon_deg, SunNoise::moon_angle_deg (distance_km));
   }
 };
 

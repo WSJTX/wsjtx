@@ -41,6 +41,10 @@ add_test (NAME test_q65_callers COMMAND test_q65_callers)
 add_executable (test_q65_caller_display test_q65_caller_display.f90)
 wsjt_link_common_fortran (test_q65_caller_display)
 add_test (NAME test_q65_caller_display COMMAND test_q65_caller_display)
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST test_q65_callers test_q65_caller_display APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()
 
 add_executable (test_q65_set_list_suffix test_q65_set_list_suffix.f90)
 wsjt_link_common_fortran (test_q65_set_list_suffix)

@@ -92,16 +92,13 @@ class QtReleaseSourceTests(unittest.TestCase):
             with path.open("a") as stream:
                 stream.write(f"qtmultimedia\t{SOURCE.digest(archive)}\n")
         (self.prefix / "qt6-license-files/qtmultimedia/LICENSES").mkdir(parents=True)
-        self.write(self.prefix / "qt6-recipe-inputs.txt", f"version={SOURCE.QT_VERSION}\nplatform=Darwin\n")
-        SOURCE.write_notices(self.prefix, self.version, self.notice)
-        self.assertEqual((self.notice / SOURCE.RECEIPTS[2]).read_text(), self.patch_receipt)
-
         for platform, backend, names in (
+                ("Darwin", "CoreAudio", ()),
                 ("Linux", "PulseAudio", ("pulse-device-fixes", "pulse-soundeffect-drain")),
                 ("MINGW64_NT-10.0", "WASAPI", ("pulse-soundeffect-drain", "wasapi-soundeffect-drain"))):
             self.write(self.prefix / "qt6-recipe-inputs.txt", f"version={SOURCE.QT_VERSION}\nplatform={platform}\n")
             receipts = {}
-            for name in names:
+            for name in ("capture-duration", *names):
                 path = SOURCE.PATCH_DIR / f"qt{SOURCE.QT_VERSION}-{name}.patch"
                 source = self.write(self.root / path, f"{name} patch contents\n")
                 self.write(self.prefix / "qt6-applied-patches" / path.name, source.read_text())
@@ -112,7 +109,8 @@ class QtReleaseSourceTests(unittest.TestCase):
                 with self.subTest(platform=platform, omitted=omitted):
                     partial = "".join(receipt for name, receipt in receipts.items() if name != omitted)
                     self.write(self.prefix / SOURCE.RECEIPTS[2], self.patch_receipt + partial)
-                    with self.assertRaisesRegex(ValueError, f"missing {backend} patch receipts") as error:
+                    required = "capture duration" if omitted.endswith("-capture-duration.patch") else backend
+                    with self.assertRaisesRegex(ValueError, f"missing {required} patch receipt") as error:
                         SOURCE.write_notices(self.prefix, self.version, notice)
                     self.assertIn(omitted, str(error.exception))
                     self.assertFalse(notice.exists())

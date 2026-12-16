@@ -51,6 +51,10 @@ uses Qt's bundled JPEG library.
 
 ## SDK patches and targets
 
+- **All platforms** apply `qt6.12.1-capture-duration.patch` to Qt Multimedia.
+  It keeps the cumulative input frame count at 64 bits when calculating
+  `QAudioSource::processedUSecs()`. At 48 kHz the original signed 32-bit
+  conversion returns zero after 12 hours and 26 minutes of capture.
 - **Linux PulseAudio (`--pulse-device-fixes`)**:
   `.github/patches/qt6/qt6.12.1-pulse-device-fixes.patch` restores PulseAudio
   monitor input enumeration, emits input/output removal signals after releasing

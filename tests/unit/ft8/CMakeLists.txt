@@ -46,15 +46,19 @@ add_test (NAME test_ft8_fft32 COMMAND test_ft8_fft32)
 add_executable (test_ft8_subtract_lowpass
   test_ft8_subtract_lowpass.f90)
 wsjt_link_common_fortran (test_ft8_subtract_lowpass)
-add_test (NAME test_ft8_subtract_lowpass COMMAND test_ft8_subtract_lowpass)
-set_tests_properties (test_ft8_subtract_lowpass PROPERTIES TIMEOUT 120)
 
 add_executable (test_ft8var_subtract_lowpass
   test_ft8var_subtract_lowpass.f90)
 target_include_directories (test_ft8var_subtract_lowpass PRIVATE ${CMAKE_BINARY_DIR})
 wsjt_link_common_fortran (test_ft8var_subtract_lowpass)
-add_test (NAME test_ft8var_subtract_lowpass COMMAND test_ft8var_subtract_lowpass)
-set_tests_properties (test_ft8var_subtract_lowpass PROPERTIES TIMEOUT 120)
+
+# Both comparisons run on one thread. The separate FT8var concurrency test
+# exercises simultaneous calls to the subtraction routine.
+if (NOT WSJT_ENABLE_TSAN OR WSJT_ENABLE_EXTENDED_TSAN_TESTS)
+  add_test (NAME test_ft8_subtract_lowpass COMMAND test_ft8_subtract_lowpass)
+  add_test (NAME test_ft8var_subtract_lowpass COMMAND test_ft8var_subtract_lowpass)
+  set_tests_properties (test_ft8_subtract_lowpass test_ft8var_subtract_lowpass PROPERTIES TIMEOUT 120)
+endif ()
 
 add_executable (test_osd174_91_distance test_osd174_91_distance.f90)
 wsjt_link_common_fortran (test_osd174_91_distance)
@@ -64,10 +68,10 @@ add_executable (test_osd174_91_fast
   test_osd174_91_fast.f90)
 wsjt_link_common_fortran (test_osd174_91_fast)
 foreach (k 91 85 77)
-  add_test (NAME test_osd174_91_fast_k${k} COMMAND test_osd174_91_fast 3000 ${k})
+  add_test (NAME test_osd174_91_fast_k${k} COMMAND test_osd174_91_fast curated ${k})
   set_tests_properties (test_osd174_91_fast_k${k} PROPERTIES TIMEOUT 120)
 endforeach ()
-add_test (NAME test_osd174_91_fast_ties COMMAND test_osd174_91_fast 10000 91 ties)
+add_test (NAME test_osd174_91_fast_ties COMMAND test_osd174_91_fast curated 91 ties)
 set_tests_properties (test_osd174_91_fast_ties PROPERTIES TIMEOUT 120)
 
 # Not registered under TSan: this test calls the decoder from one thread and
@@ -210,3 +214,7 @@ target_compile_options (test_ft8_callsign_database PRIVATE
 add_test (NAME test_ft8_callsign_database
   COMMAND test_ft8_callsign_database "${CMAKE_SOURCE_DIR}/ALLCALL7.TXT")
 set_tests_properties (test_ft8_callsign_database PROPERTIES TIMEOUT 30)
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST test_ft8_callsign_database APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()

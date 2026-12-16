@@ -830,7 +830,12 @@ if (WSJT_ENABLE_TESTS)
   add_test (NAME test_jt9_cli_validation
     COMMAND ${CMAKE_COMMAND} -DJT9=$<TARGET_FILE:jt9>
             -DWSJT_CODEC=$<TARGET_FILE:wsjt-codec>
+            -DWSJT_ENABLE_TSAN=${WSJT_ENABLE_TSAN}
             -P ${CMAKE_SOURCE_DIR}/tests/unit/jt9/test_jt9_cli_validation.cmake)
+  if (WSJT_ENABLE_TSAN)
+    set_property (TEST test_jt9_cli_validation APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
   add_test (NAME test_jt9_stream_option
     COMMAND ${CMAKE_COMMAND} -DJT9=$<TARGET_FILE:jt9> -DWSJT_CODEC=$<TARGET_FILE:wsjt-codec>
             -DWORK_DIR=${CMAKE_BINARY_DIR}/Testing/StreamOption
@@ -1052,6 +1057,9 @@ if (WSJT_ENABLE_TESTS)
       samples/FST4+FST4W/201230_0300.wav
       test/fixtures/fst4w_201230_0300.expected.txt
       --fst4w -p 1800 -f 1433 -F 100 -d 3)
+    if (WSJT_ENABLE_TSAN)
+      set_tests_properties (test_jt9_golden_fst4w_201230_0300 PROPERTIES TIMEOUT 600)
+    endif ()
     wsjt_add_jt9_golden_test (
       test_jt9_golden_ft4_000000_000002
       samples/FT4/000000_000002.wav
@@ -1340,6 +1348,12 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;qso;integration"
     PROCESSORS 1
     TIMEOUT 90)
+  add_test (NAME test_wsjtx_wspr_recording
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-WSPR-RECORDING)
+  set_tests_properties (test_wsjtx_wspr_recording PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_wspr_recording;WSJT_WSPR_RECORDING_TEST=1"
+    LABELS "gui;audio;integration"
+    TIMEOUT 45)
   add_test (NAME test_wsjtx_operating_band
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND)
   set_tests_properties (test_wsjtx_operating_band PROPERTIES
@@ -1354,6 +1368,17 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;frequency-control;integration"
     PROCESSORS 1
     TIMEOUT 30)
+  add_test (NAME test_wsjtx_echo_tune
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-TUNE)
+  set_tests_properties (test_wsjtx_echo_tune PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_echo_tune;WSJT_ECHO_TUNE_TEST=1"
+    LABELS "gui;audio;integration"
+    PROCESSORS 1
+    TIMEOUT 60)
+  if (WSJT_ENABLE_TSAN)
+    set_property (TEST test_wsjtx_operating_band test_wsjtx_echo_tune APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
   add_test (NAME test_wsjtx_operating_band_unavailable_mode_startup
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-UNAVAILABLE-MODE)
   set_tests_properties (test_wsjtx_operating_band_unavailable_mode_startup PROPERTIES
