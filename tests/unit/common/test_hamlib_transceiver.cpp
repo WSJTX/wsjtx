@@ -1,9 +1,13 @@
 #include "wsjtx_config.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <functional>
+#include <future>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include <hamlib/rig.h>
@@ -19,6 +23,10 @@
 #include "Transceiver/HamlibTransceiver.hpp"
 #include "Transceiver/TxInhibitTransceiver.hpp"
 #include "widgets/itoneAndicw.h"
+
+#if HAVE_HAMLIB_OLD_CACHING
+#define HAMLIB_CACHE_ALL CACHE_ALL
+#endif
 
 // The transceiver factory links TCI's references to application-owned DSP data.
 int volatile itone[MAX_NUM_SYMBOLS] {};
@@ -97,10 +105,25 @@ namespace
                                     / active->quantum) * active->quantum;
           return active->original.set_freq (rig, vfo, frequency);
         };
+      caps.get_freq = [] (RIG * rig, vfo_t vfo, freq_t * frequency)
+        {
+          std::this_thread::sleep_for (active->frequency_query_delay);
+          return active->original.get_freq (rig, vfo, frequency);
+        };
       caps.get_vfo = [] (RIG * rig, vfo_t * vfo)
         {
           ++active->vfo_queries;
           return active->original.get_vfo (rig, vfo);
+        };
+      caps.get_split_vfo = [] (RIG * rig, vfo_t vfo, split_t * split, vfo_t * tx_vfo)
+        {
+          if (active->split_transaction_action) active->split_transaction_action ();
+          return active->original.get_split_vfo (rig, vfo, split, tx_vfo);
+        };
+      caps.set_split_vfo = [] (RIG * rig, vfo_t vfo, split_t split, vfo_t tx_vfo)
+        {
+          if (active->split_transaction_action) active->split_transaction_action ();
+          return active->original.set_split_vfo (rig, vfo, split, tx_vfo);
         };
       if (single_vfo_addressing) caps.get_vfo = nullptr;
       caps.set_ptt = [] (RIG * rig, vfo_t vfo, ptt_t ptt)
@@ -192,6 +215,8 @@ namespace
     int ptt_on_count = 0;
     int mode_at_ptt_result = -RIG_EIO;
     rmode_t mode_at_ptt = RIG_MODE_NONE;
+    std::function<void ()> split_transaction_action;
+    std::chrono::milliseconds frequency_query_delay {0};
   };
 
   RigFixture * RigFixture::active = nullptr;
@@ -219,6 +244,106 @@ private:
   Q_SLOT void cleanupTestCase ()
   {
     QVERIFY (QDir::setCurrent (previous_directory_));
+  }
+
+  Q_SLOT void catTransactionExcludesAudioControl_data ()
+  {
+    QTest::addColumn<bool> ("poll");
+    QTest::newRow ("poll") << true;
+    QTest::newRow ("split-change") << false;
+  }
+
+  Q_SLOT void catTransactionExcludesAudioControl ()
+  {
+    QFETCH (bool, poll);
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.establish_split ();
+    rig_set_cache_timeout_ms (fixture.rig, HAMLIB_CACHE_ALL, 0);
+    std::promise<void> cat_entered;
+    auto started = cat_entered.get_future ();
+    std::promise<void> audio_entered;
+    auto acquired = audio_entered.get_future ();
+    std::promise<void> cat_left;
+    auto finished = cat_left.get_future ();
+    bool queried = false;
+    bool overlap = false;
+    fixture.split_transaction_action = [&]
+      {
+        if (queried) return;
+        queried = true;
+        cat_entered.set_value ();
+        overlap = acquired.wait_for (std::chrono::milliseconds {500}) == std::future_status::ready;
+        cat_left.set_value ();
+      };
+    std::thread audio_control {[&]
+      {
+        if (started.wait_for (std::chrono::seconds {2}) != std::future_status::ready) return;
+        rig_lock (fixture.rig, 1);
+        audio_entered.set_value ();
+        finished.wait_for (std::chrono::seconds {2});
+        rig_lock (fixture.rig, 0);
+      }};
+    bool polled = true;
+    if (poll) polled = fixture.poll ();
+    else
+      {
+        fixture.state.tx_frequency (0);
+        fixture.state.split (false);
+        fixture.transceiver->set (fixture.state, 4);
+      }
+    audio_control.join ();
+    fixture.split_transaction_action = {};
+    QVERIFY (polled);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (queried);
+    QVERIFY2 (!overlap, "Audio control acquired the CAT lock before the CAT transaction finished");
+  }
+
+  Q_SLOT void pollAllowsStreamControlBetweenTransactions ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.establish_split ();
+    rig_set_cache_timeout_ms (fixture.rig, HAMLIB_CACHE_ALL, 0);
+    fixture.frequency_query_delay = std::chrono::milliseconds {300};
+    std::promise<void> entered;
+    auto ready = entered.get_future ();
+    std::promise<std::chrono::steady_clock::duration> admitted;
+    auto elapsed = admitted.get_future ();
+    bool queried = false;
+    fixture.split_transaction_action = [&]
+      {
+        if (queried) return;
+        queried = true;
+        entered.set_value ();
+        std::this_thread::sleep_for (std::chrono::milliseconds {50});
+      };
+    std::thread stream_control {[&]
+      {
+        if (ready.wait_for (std::chrono::seconds {2}) != std::future_status::ready)
+          {
+            admitted.set_value (std::chrono::seconds {2});
+            return;
+          }
+        auto const started = std::chrono::steady_clock::now ();
+        rig_lock (fixture.rig, 1);
+        admitted.set_value (std::chrono::steady_clock::now () - started);
+        rig_lock (fixture.rig, 0);
+      }};
+    auto const polled = fixture.poll ();
+    stream_control.join ();
+    fixture.split_transaction_action = {};
+    fixture.frequency_query_delay = std::chrono::milliseconds {0};
+    QVERIFY (polled);
+    QVERIFY (queried);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    auto const blocked = std::chrono::duration_cast<std::chrono::milliseconds> (elapsed.get ()).count ();
+    QVERIFY2 (blocked < 500, qPrintable (QString {"Stream control waited %1 ms for the polling cycle"}.arg (blocked)));
   }
 
   Q_SLOT void transmitMetersOnFirstSettledPoll_data ()
