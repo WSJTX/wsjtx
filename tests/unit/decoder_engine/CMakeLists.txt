@@ -304,7 +304,15 @@ set_tests_properties (test_jt4_12000_read_extent PROPERTIES
   FIXTURES_REQUIRED jt4_engine_wav LABELS "decoder;jt4;integration" TIMEOUT 60)
 
 if (WSJT_ENABLE_TSAN)
+  set_tests_properties (test_decoder_engine PROPERTIES TIMEOUT 360)
+  if (TEST test_decoder_engine_omp)
+    set_tests_properties (test_decoder_engine_omp PROPERTIES TIMEOUT 360)
+    set_property (TEST test_decoder_engine_omp test_decoder_engine_ft4_omp
+      APPEND PROPERTY ENVIRONMENT "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
   set_property (TEST
+    test_decoder_engine
+    test_decoder_engine_ft4
     test_decoder_engine_jt65_host
     test_decoder_engine_q65_host
     test_decoder_engine_q65_host_contest

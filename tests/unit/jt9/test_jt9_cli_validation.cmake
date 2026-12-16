@@ -46,7 +46,12 @@ function (require_mode_result expected_stderr)
   endif ()
 endfunction ()
 
-function (require_wav_rejection name expected_stderr)
+set (decode_timeout 60)
+if (WSJT_ENABLE_TSAN)
+  set (decode_timeout 180)
+endif ()
+
+function (require_wav_rejection name timeout expected_stderr)
   set (directory "${CMAKE_CURRENT_BINARY_DIR}/Testing/Temporary/jt9-wav-error-${program_name}-${name}")
   file (MAKE_DIRECTORY "${directory}")
   execute_process (
@@ -55,7 +60,7 @@ function (require_wav_rejection name expected_stderr)
     RESULT_VARIABLE result
     OUTPUT_VARIABLE stdout
     ERROR_VARIABLE stderr
-    TIMEOUT 60)
+    TIMEOUT ${timeout})
   if (NOT "${result}" STREQUAL "2" OR NOT stderr MATCHES "${expected_stderr}" OR
       stderr MATCHES "Sanitizer|runtime error:")
     message (FATAL_ERROR "${program_name} ${name} produced an unexpected result (${result}): ${stdout}${stderr}")
@@ -112,11 +117,11 @@ foreach (program "${JT9}" "${WSJT_CODEC}")
   if (EXISTS "${valid_wav}" AND EXISTS "${wrong_rate_wav}")
     foreach (mtd IN ITEMS "" "-M")
       string (REPLACE "-" "" profile "standard${mtd}")
-      require_wav_rejection ("${profile}-wrong-rate" "unsupported 11025 Hz WAV sample rate" --ft8 ${mtd} "${wrong_rate_wav}")
+      require_wav_rejection ("${profile}-wrong-rate" 60 "unsupported 11025 Hz WAV sample rate" --ft8 ${mtd} "${wrong_rate_wav}")
       if (wav_stdout MATCHES "<DecodeFinished>")
         message (FATAL_ERROR "${program_name} decoded an unsupported-rate WAV: ${wav_stdout}")
       endif ()
-      require_wav_rejection ("${profile}-valid-then-missing" "cannot read WAV file" --ft8 ${mtd} "${valid_wav}" "${missing_wav}")
+      require_wav_rejection ("${profile}-valid-then-missing" ${decode_timeout} "cannot read WAV file" --ft8 ${mtd} "${valid_wav}" "${missing_wav}")
       if (NOT wav_stdout MATCHES "CQ F5RXL IN94" OR NOT wav_stdout MATCHES "<DecodeFinished>")
         message (FATAL_ERROR "${program_name} did not decode the valid WAV before rejecting missing input: ${wav_stdout}")
       endif ()
