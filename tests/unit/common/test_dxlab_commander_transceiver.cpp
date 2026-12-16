@@ -153,6 +153,34 @@ namespace
       return commands_;
     }
 
+    void clear_commands ()
+    {
+      QMutexLocker lock {&mutex_};
+      commands_.clear ();
+    }
+
+    void set_band_recall (QByteArray target_rx_freq, QByteArray recalled_mode, int stale_mode_polls = 0)
+    {
+      QMutexLocker lock {&mutex_};
+      band_recall_active_ = true;
+      band_recall_target_rx_ = std::move (target_rx_freq);
+      band_recall_mode_ = std::move (recalled_mode);
+      band_recall_stale_polls_ = stale_mode_polls;
+      pending_mode_after_stale_.clear ();
+      stale_polls_remaining_ = 0;
+    }
+
+    void clear_band_recall ()
+    {
+      QMutexLocker lock {&mutex_};
+      band_recall_active_ = false;
+      band_recall_target_rx_.clear ();
+      band_recall_mode_.clear ();
+      band_recall_stale_polls_ = 0;
+      pending_mode_after_stale_.clear ();
+      stale_polls_remaining_ = 0;
+    }
+
   protected:
     void run () override
     {
@@ -317,11 +345,58 @@ namespace
                   tx_state_ = "ON";
                 else if (command.contains ("<command:5>CmdRX<"))
                   tx_state_ = "OFF";
+                else if (band_recall_active_ && command.startsWith ("<command:14>CmdSetFreqMode<"))
+                  {
+                    rx_freq_ = band_recall_target_rx_;
+                    if (!command.contains ("<preservesplitanddual:1>Y"))
+                      split_ = "OFF";
+                    auto const mode_tag = command.indexOf ("<xcvrmode:");
+                    QByteArray commanded_mode = band_recall_mode_;
+                    if (mode_tag >= 0)
+                      {
+                        auto const mode_close = command.indexOf ('>', mode_tag);
+                        if (mode_close > mode_tag)
+                          {
+                            bool mode_ok {false};
+                            auto const mode_len = command.mid (mode_tag + 10, mode_close - (mode_tag + 10)).toInt (&mode_ok);
+                            if (mode_ok && mode_len >= 0 && mode_close + 1 + mode_len <= command.size ())
+                              commanded_mode = command.mid (mode_close + 1, mode_len).toUtf8 ();
+                          }
+                      }
+                    if (band_recall_stale_polls_ > 0)
+                      {
+                        rig_mode_ = band_recall_mode_;
+                        pending_mode_after_stale_ = commanded_mode;
+                        stale_polls_remaining_ = band_recall_stale_polls_;
+                      }
+                    else
+                      {
+                        rig_mode_ = commanded_mode;
+                        pending_mode_after_stale_.clear ();
+                        stale_polls_remaining_ = 0;
+                      }
+                  }
+                else if (band_recall_active_ && command.startsWith ("<command:10>CmdSetFreq<"))
+                  {
+                    rx_freq_ = band_recall_target_rx_;
+                    rig_mode_ = band_recall_mode_;
+                    pending_mode_after_stale_.clear ();
+                    stale_polls_remaining_ = 0;
+                  }
                 rx_freq = rx_freq_;
                 tx_freq = tx_freq_;
                 split = split_;
                 rig_mode = rig_mode_;
                 tx_state = tx_state_;
+                if (command.contains ("CmdSendMode") && stale_polls_remaining_ > 0)
+                  {
+                    --stale_polls_remaining_;
+                    if (0 == stale_polls_remaining_ && !pending_mode_after_stale_.isEmpty ())
+                      {
+                        rig_mode_ = pending_mode_after_stale_;
+                        pending_mode_after_stale_.clear ();
+                      }
+                  }
               }
 
               QByteArray reply;
@@ -380,6 +455,12 @@ namespace
     QByteArray split_ {"OFF"};
     QByteArray rig_mode_ {"DATA-U"};
     QByteArray tx_state_ {"OFF"};
+    bool band_recall_active_ {false};
+    QByteArray band_recall_target_rx_;
+    QByteArray band_recall_mode_;
+    int band_recall_stale_polls_ {0};
+    QByteArray pending_mode_after_stale_;
+    int stale_polls_remaining_ {0};
     QStringList commands_;
   };
 
@@ -420,6 +501,45 @@ namespace
     QString failure;
     Transceiver::TransceiverState state;
   };
+
+  QString commander_frequency_string (Transceiver::Frequency f)
+  {
+    return QString {"%L1"}.arg (f / 1e3 + 1e-4, 10, 'f', 3);
+  }
+
+  QString expected_set_freq_command (Transceiver::Frequency f)
+  {
+    auto const f_string = commander_frequency_string (f);
+    auto const params = QString {"<xcvrfreq:%1>%2"}.arg (f_string.size ()).arg (f_string);
+    return QString {"<command:10>CmdSetFreq<parameters:%1>%2"}.arg (params.size ()).arg (params);
+  }
+
+  QString expected_set_freq_mode_command (Transceiver::Frequency f, QString const& mode)
+  {
+    auto const f_string = commander_frequency_string (f);
+    auto const params = QString {"<xcvrfreq:%1>%2<xcvrmode:%3>%4<preservesplitanddual:1>Y"}
+      .arg (f_string.size ()).arg (f_string).arg (mode.size ()).arg (mode);
+    return QString {"<command:14>CmdSetFreqMode<parameters:%1>%2"}.arg (params.size ()).arg (params);
+  }
+
+  QString expected_qsx_split_command (Transceiver::Frequency f, bool suppress_mode_change)
+  {
+    auto const f_string = commander_frequency_string (f);
+    auto params = QString {"<xcvrfreq:%1>%2<SuppressDual:1>Y"}.arg (f_string.size ()).arg (f_string);
+    if (suppress_mode_change) params += QStringLiteral ("<SuppressModeChange:1>Y");
+    return QString {"<command:11>CmdQSXSplit<parameters:%1>%2"}.arg (params.size ()).arg (params);
+  }
+
+  QStringList commands_before_first_poll (QStringList const& commands)
+  {
+    QStringList before_poll;
+    for (auto const& cmd : commands)
+      {
+        if (cmd.startsWith (QStringLiteral ("<command:10>CmdGetFreq<"))) break;
+        before_poll.append (cmd);
+      }
+    return before_poll;
+  }
 }
 
 class TestDXLabCommanderTransceiver final
@@ -924,6 +1044,8 @@ private slots:
                         policy.observe (status, seq);
                       });
 
+    fixture.server.clear_commands ();
+
     Transceiver::TransceiverState state = fixture.transceiver->state ();
     Request const rx {1, 1, Path::Rx, 14075001};
     state.frequency (rx.target);
@@ -955,6 +1077,8 @@ private slots:
 
     fixture.server.set_state ("14,075.001", "14,075.001", "OFF", "CW");
     QVERIFY (fixture.poll ());
+    QCOMPARE (commands_before_first_poll (fixture.server.commands ()),
+              QStringList {expected_set_freq_mode_command (rx.target, QStringLiteral ("DATA-U"))});
     QCOMPARE (policy.state (), RadioModePolicy::State::Preparing);
     fixture.server.set_state ("14,075.001", "14,075.001", "OFF", "DATA-U");
     QVERIFY (fixture.poll ());
@@ -963,6 +1087,264 @@ private slots:
     fixture.server.set_state ("14,075.001", "14,075.001", "OFF", "CW");
     QVERIFY (fixture.poll ());
     QVERIFY (policy.yielded ());
+  }
+
+  void bandChangeAssertsModeOverDestinationBandRecall ()
+  {
+    struct Case
+    {
+      char const * name;
+      QByteArray initial_mode;
+      QByteArray initial_split;
+      QByteArray recalled_mode;
+      Transceiver::MODE requested_mode;
+      QString expected_wire_mode;
+    };
+
+    std::vector<Case> const cases {
+      {"same-mode-data-u", "DATA-U", "OFF", "CW", Transceiver::DIG_U, QStringLiteral ("DATA-U")},
+      {"different-mode-data-u", "CW", "OFF", "LSB", Transceiver::DIG_U, QStringLiteral ("DATA-U")},
+      {"same-mode-usb", "USB", "OFF", "CW", Transceiver::USB, QStringLiteral ("USB")},
+      {"same-mode-split-preserved", "DATA-U", "ON", "CW", Transceiver::DIG_U, QStringLiteral ("DATA-U")},
+    };
+
+    using namespace RigFrequency;
+    CommanderFixture fixture;
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    RadioModePolicy policy;
+    QVector<Result> results;
+    QObject::connect (fixture.transceiver.get (), &Transceiver::mode_status,
+                      [&] (Transceiver::ModeStatus const& status, unsigned seq) {
+                        policy.observe (status, seq);
+                      });
+    QObject::connect (fixture.transceiver.get (), &Transceiver::frequency_result,
+                      [&] (Result const& r) { results.append (r); });
+
+    quint64 request_id {0};
+    unsigned sequence {1};
+    for (auto const& c : cases)
+      {
+        fixture.server.clear_band_recall ();
+        fixture.server.set_state ("14,074.001", "14,075.001", c.initial_split, c.initial_mode);
+        QVERIFY2 (fixture.poll (), c.name);
+        QCOMPARE (fixture.transceiver->state ().frequency (), quint64 (14074001));
+        QCOMPARE (fixture.transceiver->state ().split (), c.initial_split == "ON");
+
+        fixture.server.clear_commands ();
+        fixture.server.set_band_recall ("18,100.001", c.recalled_mode, 1);
+        policy = RadioModePolicy {};
+        policy.configure (c.requested_mode);
+        results.clear ();
+
+        ++request_id;
+        ++sequence;
+        Transceiver::TransceiverState state = fixture.transceiver->state ();
+        Request const rx {1, request_id, Path::Rx, 18100001};
+        state.frequency (rx.target);
+        state.mode (c.requested_mode);
+        state.frequency_request (rx);
+        state.tx_frequency_command (false);
+        policy.prepare (sequence);
+        fixture.transceiver->set (state, sequence);
+
+        // Sending CmdSetFreqMode does not confirm mode readiness before readback.
+        QCOMPARE (policy.state (), RadioModePolicy::State::Preparing);
+
+        // Poll 1 reaches the server checkpoint and returns transient recalled mode.
+        QVERIFY2 (fixture.poll (), c.name);
+        auto const pre_poll_commands = commands_before_first_poll (fixture.server.commands ());
+        QCOMPARE (policy.state (), RadioModePolicy::State::Preparing);
+
+        // Poll 2 reads back the destination band after Commander applies CmdSetFreqMode.
+        QVERIFY2 (fixture.poll (), c.name);
+        QCOMPARE (fixture.transceiver->state ().frequency (), rx.target);
+        QCOMPARE (fixture.transceiver->state ().mode (), c.requested_mode);
+        QVERIFY2 (policy.ready (), c.name);
+        QCOMPARE (fixture.transceiver->state ().split (), c.initial_split == "ON");
+        QCOMPARE (results.last ().outcome, Outcome::Established);
+        QCOMPARE (results.last ().basis, Basis::Readback);
+        QCOMPARE (pre_poll_commands,
+                  QStringList {expected_set_freq_mode_command (rx.target, c.expected_wire_mode)});
+
+        // A later operator mode change reaches the mode policy immediately.
+        fixture.server.clear_band_recall ();
+        fixture.server.set_state ("18,100.001", "14,075.001", c.initial_split, "CW");
+        QVERIFY2 (fixture.poll (), c.name);
+        QVERIFY2 (policy.yielded (), c.name);
+      }
+  }
+
+  void frequencyOnlyModeNoneAndSplitTxSuppression ()
+  {
+    using namespace RigFrequency;
+    CommanderFixture fixture;
+    fixture.server.set_state ("14,074.001", "14,075.001", "OFF", "CW");
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.server.clear_commands ();
+    fixture.server.set_band_recall ("18,100.001", "LSB", 0);
+
+    // Mode = None (UNK) must send CmdSetFreq only and leave destination recall intact.
+    Transceiver::TransceiverState state = fixture.transceiver->state ();
+    Request const rx {1, 1, Path::Rx, 18100001};
+    state.frequency (rx.target);
+    state.mode (Transceiver::UNK);
+    state.frequency_request (rx);
+    state.tx_frequency_command (false);
+    fixture.transceiver->set (state, 2);
+
+    QVERIFY (fixture.poll ());
+    QCOMPARE (commands_before_first_poll (fixture.server.commands ()),
+              QStringList {expected_set_freq_command (rx.target)});
+    QCOMPARE (fixture.transceiver->state ().frequency (), rx.target);
+    QCOMPARE (fixture.transceiver->state ().mode (), Transceiver::LSB);
+
+    // Split TX with Mode = None suppresses Commander TX-mode changes.
+    fixture.server.clear_band_recall ();
+    fixture.server.clear_commands ();
+    state = fixture.transceiver->state ();
+    Request const tx_unk {1, 2, Path::Tx, 18101001};
+    state.rx_frequency_command (false);
+    state.tx_frequency (tx_unk.target);
+    state.split (true);
+    state.mode (Transceiver::UNK);
+    state.tx_mode (Transceiver::UNK);
+    state.frequency_request (tx_unk);
+    fixture.transceiver->set (state, 3);
+    fixture.server.set_state ("18,100.001", "18,101.001", "ON", "LSB");
+    QVERIFY (fixture.poll ());
+    QCOMPARE (commands_before_first_poll (fixture.server.commands ()),
+              QStringList {expected_qsx_split_command (tx_unk.target, true)});
+
+    // Split TX with concrete mode omits SuppressModeChange so QSXMode applies.
+    fixture.server.clear_commands ();
+    state = fixture.transceiver->state ();
+    Request const tx_dig {1, 3, Path::Tx, 18101501};
+    state.rx_frequency_command (false);
+    state.tx_frequency (tx_dig.target);
+    state.split (true);
+    state.mode (Transceiver::DIG_U);
+    state.tx_mode (Transceiver::UNK);
+    state.frequency_request (tx_dig);
+    fixture.transceiver->set (state, 4);
+    fixture.server.set_state ("18,100.001", "18,101.501", "ON", "DATA-U");
+    QVERIFY (fixture.poll ());
+    auto const tx_dig_commands = commands_before_first_poll (fixture.server.commands ());
+    QCOMPARE (tx_dig_commands,
+              (QStringList {expected_qsx_split_command (tx_dig.target, false),
+                            QStringLiteral ("<command:10>CmdSetMode<parameters:11><1:6>DATA-U")}));
+
+    // Turning split off emits CmdSplit off.
+    fixture.server.clear_commands ();
+    state = fixture.transceiver->state ();
+    Request const tx_off {1, 4, Path::Tx, 0};
+    state.rx_frequency_command (false);
+    state.tx_frequency (0);
+    state.split (false);
+    state.mode (Transceiver::UNK);
+    state.tx_mode (Transceiver::UNK);
+    state.frequency_request (tx_off);
+    fixture.transceiver->set (state, 5);
+    fixture.server.set_state ("18,100.001", "18,100.001", "OFF", "DATA-U");
+    QVERIFY (fixture.poll ());
+    QCOMPARE (commands_before_first_poll (fixture.server.commands ()),
+              QStringList {QStringLiteral ("<command:8>CmdSplit<parameters:8><1:3>off")});
+  }
+
+  void fakeItKeyCycleAvoidsRedundantModeWriteBeforePtt ()
+  {
+    using namespace RigFrequency;
+    ScriptedCommanderServer server;
+    QVERIFY (server.start_server ());
+    auto const address = QStringLiteral ("127.0.0.1:%1").arg (server.port ());
+    Transceiver::logger_type logger;
+    auto * raw_commander = new DXLabSuiteCommanderTransceiver {&logger, {}, address, true, 0};
+    EmulateSplitTransceiver transceiver {&logger, std::unique_ptr<Transceiver> {raw_commander}};
+
+    QString failure;
+    QObject::connect (&transceiver, &Transceiver::failure,
+                      [&] (QString const& msg) { failure = msg; });
+    transceiver.start (1);
+    QVERIFY2 (failure.isEmpty (), qPrintable (failure));
+
+    Transceiver::TransceiverState state = raw_commander->state ();
+    Request const tx_req {1, 1, Path::Tx, 14074501};
+    state.rx_frequency_command (false);
+    state.tx_frequency (tx_req.target);
+    state.split (true);
+    state.mode (Transceiver::UNK);
+    state.frequency_request (tx_req);
+    transceiver.set (state, 2);
+
+    // Key-down when already in DIG_U sends CmdSetFreq only (no pre-PTT mode write or CmdSendMode).
+    server.clear_commands ();
+    state.frequency_request (Path::Tx, {});
+    state.mode (Transceiver::DIG_U);
+    state.ptt (true);
+    transceiver.set (state, 3);
+    QVERIFY2 (failure.isEmpty (), qPrintable (failure));
+    QVERIFY (raw_commander->state ().ptt ());
+
+    // CmdSendTx round-trip inside do_ptt(true) is a server-side checkpoint for the TX dial write.
+    auto const key_down_commands = server.commands ();
+    QVERIFY (key_down_commands.contains (QStringLiteral ("<command:5>CmdTX<parameters:0>")));
+    QStringList before_tx;
+    for (auto const& cmd : key_down_commands)
+      {
+        if (cmd == QStringLiteral ("<command:5>CmdTX<parameters:0>")) break;
+        before_tx.append (cmd);
+      }
+    QCOMPARE (before_tx, QStringList {expected_set_freq_command (tx_req.target)});
+
+    // Key-up mirrors Configuration::impl::transceiver_ptt(false) with UNK mode.
+    server.clear_commands ();
+    state.tx_frequency_command (false);
+    state.mode (Transceiver::UNK);
+    state.ptt (false);
+    transceiver.set (state, 4);
+    QVERIFY2 (failure.isEmpty (), qPrintable (failure));
+    QVERIFY (!raw_commander->state ().ptt ());
+
+    // Poll reaches server-side checkpoint after key-up's RX restore command.
+    QVERIFY (QMetaObject::invokeMethod (raw_commander, "handle_timeout", Qt::DirectConnection));
+    auto const key_up_commands = commands_before_first_poll (server.commands ());
+    QVERIFY (key_up_commands.contains (expected_set_freq_command (14074001)));
+    for (auto const& cmd : key_up_commands)
+      {
+        QVERIFY (!cmd.startsWith (QStringLiteral ("<command:14>CmdSetFreqMode<")));
+        QVERIFY (!cmd.startsWith (QStringLiteral ("<command:10>CmdSetMode<")));
+      }
+
+    // Key-down when the rig's observed mode differs still asserts the requested mode.
+    server.set_state ("14,074.001", "14,074.001", "OFF", "CW");
+    QVERIFY (QMetaObject::invokeMethod (raw_commander, "handle_timeout", Qt::DirectConnection));
+    QCOMPARE (raw_commander->state ().mode (), Transceiver::CW);
+
+    server.clear_commands ();
+    state.tx_frequency_command (true);
+    state.tx_frequency (tx_req.target);
+    state.split (true);
+    state.mode (Transceiver::DIG_U);
+    state.ptt (true);
+    transceiver.set (state, 5);
+    QVERIFY2 (failure.isEmpty (), qPrintable (failure));
+    QVERIFY (raw_commander->state ().ptt ());
+
+    auto const mismatched_commands = server.commands ();
+    QVERIFY (mismatched_commands.contains (QStringLiteral ("<command:5>CmdTX<parameters:0>")));
+    QStringList before_mismatched_tx;
+    for (auto const& cmd : mismatched_commands)
+      {
+        if (cmd == QStringLiteral ("<command:5>CmdTX<parameters:0>")) break;
+        before_mismatched_tx.append (cmd);
+      }
+    QCOMPARE (before_mismatched_tx,
+              QStringList {expected_set_freq_mode_command (tx_req.target, QStringLiteral ("DATA-U"))});
+
+    transceiver.stop ();
+    server.stop ();
   }
 
   void failsCleanlyWhenPeerStreamsOversizedReplyDuringPoll ()
