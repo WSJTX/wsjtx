@@ -78,6 +78,7 @@ program jt9
 
   integer :: arglen, offset, remain, mode, samples_read, wav_status
   logical :: stream_available, stdin_is_terminal, use_mtd_fft_plans, wav_utc_has_seconds
+  logical :: fftw_initialized
 
   type(dec_data), allocatable :: shared_data
   common/patience/npatience,nthreads
@@ -90,6 +91,7 @@ program jt9
   stdin_is_terminal = .false.
   if (stream_available) stdin_is_terminal = stream_stdin_is_terminal() /= 0
   use_mtd_fft_plans = .false.
+  fftw_initialized = .false.
 
   nargs = command_argument_count()
   allocate(argv(max(1, nargs)), arg_lengths(max(1, nargs)))
@@ -136,15 +138,6 @@ program jt9
   remain = cfg%remain
   args = cfg%args
 
-  iret=fftwf_init_threads()            !Initialize FFTW threading
-
-! Default to 1 thread, but use nthreads for the big ones
-  call fftwf_plan_with_nthreads(1)
-
-! Import FFTW wisdom, if available
-  wisfile=trim(data_dir)//'/jt9_wisdom.dat'// C_NULL_CHAR
-  iret=fftwf_import_wisdom_from_filename(wisfile)
-
   ntry65a=0
   ntry65b=0
   n65a=0
@@ -158,6 +151,7 @@ program jt9
         allocate(shared_data)
         ! jt9's stub refuses here, before anything is written.
         if (.not. stream_available) call jt9_stream(shared_data, mode, TRperiod)
+        call init_fftw()
         call init_timer (trim(data_dir)//'/timer.out')
         shared_data%id2 = 0
 
@@ -171,6 +165,7 @@ program jt9
 
         call jt9_stream(shared_data, mode, TRperiod)
      else
+        if (.not. stream_available) call init_fftw()
         call jt9a()       !We're running under control of WSJT-X (shared memory)
      end if
      go to 999
@@ -181,8 +176,6 @@ program jt9
   ! unusable one gets wsprd's message and status 1, as wsprd gives.
   if (mode == MODE_WSPR) then
      if (wspr_data_dir(trim(data_dir)//c_null_char) /= 0) stop 1
-  else
-     allocate(wav_samples(NMAX))
   end if
   do iarg = offset + 1, offset + remain
      call get_command_argument (iarg, optarg, arglen)
@@ -190,6 +183,7 @@ program jt9
      if (mode == MODE_WSPR) then
         ! wsprd reads the file itself; its lines go out through C's stdout.
         if (iarg .eq. offset + 1) then
+           call init_fftw()
            call init_timer (trim(data_dir)//'/timer.out')
            call timer('jt9     ',0)
         endif
@@ -220,6 +214,8 @@ program jt9
      engine_valid_samples=0
      nhsym=0
      if(iarg .eq. offset + 1) then
+        call init_fftw()
+        allocate(wav_samples(NMAX))
         call init_timer (trim(data_dir)//'/timer.out')
         call timer('jt9     ',0)
      endif
@@ -288,35 +284,48 @@ program jt9
   call fini_timer ()
 
 ! Save FFTW wisdom (jt9, the GUI's worker, in place) and free memory
-  if(len(trim(wisfile)).gt.0) then
-     if(.not.stream_available) then
-        iret=fftwf_export_wisdom_to_filename(wisfile)
-     else if(.not.save_wisdom(wisfile)) then
-        write(error_unit,'(4a)') trim(program_name),                         &
-             ': could not save the FFTW wisdom to ',trim(data_dir),          &
-             '/jt9_wisdom.dat; the old file stays'
+  if (fftw_initialized) then
+     if(len(trim(wisfile)).gt.0) then
+        if(.not.stream_available) then
+           iret=fftwf_export_wisdom_to_filename(wisfile)
+        else if(.not.save_wisdom(wisfile)) then
+           write(error_unit,'(4a)') trim(program_name),                         &
+                ': could not save the FFTW wisdom to ',trim(data_dir),          &
+                '/jt9_wisdom.dat; the old file stays'
+        endif
      endif
-  endif
-  if (allocated(wav_samples)) then
-     use_mtd_fft_plans=mode.eq.8 .and. args%multift8
-  else if (allocated(shared_data)) then
-     use_mtd_fft_plans=mode.eq.8 .and. shared_data%params%lmultift8
-  endif
-  if(use_mtd_fft_plans) then
-     call four2avar(a,-1,1,1,1)
-     call filbigvar(-1.,0,0.,0,0.,0.,0)       !used for FFT plans for FT8 multithread detector
-  else
-     call four2a(a,-1,1,1,1)
-  endif
-  call fftwf_cleanup_threads()
-  call fftwf_cleanup()
+     if (allocated(wav_samples)) then
+        use_mtd_fft_plans=mode.eq.8 .and. args%multift8
+     else if (allocated(shared_data)) then
+        use_mtd_fft_plans=mode.eq.8 .and. shared_data%params%lmultift8
+     endif
+     if(use_mtd_fft_plans) then
+        call four2avar(a,-1,1,1,1)
+        call filbigvar(-1.,0,0.,0,0.,0.,0)       !used for FFT plans for FT8 multithread detector
+     else
+        call four2a(a,-1,1,1,1)
+     endif
+     call fftwf_cleanup_threads()
+     call fftwf_cleanup()
+  end if
   if (allocated(wav_samples)) deallocate(wav_samples)
   if (allocated(shared_data)) deallocate(shared_data)
 
 contains
 
+  subroutine init_fftw()
+    if (fftw_initialized) return
+    iret=fftwf_init_threads()            !Initialize FFTW threading
+    ! Default to 1 thread, but use nthreads for the big ones
+    call fftwf_plan_with_nthreads(1)
+    ! Import FFTW wisdom, if available
+    wisfile=trim(data_dir)//'/jt9_wisdom.dat'// C_NULL_CHAR
+    iret=fftwf_import_wisdom_from_filename(wisfile)
+    fftw_initialized=.true.
+  end subroutine init_fftw
+
   subroutine stop_wav_error()
-    deallocate(wav_samples)
+    if (allocated(wav_samples)) deallocate(wav_samples)
     stop 2
   end subroutine stop_wav_error
 
