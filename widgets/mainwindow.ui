@@ -4240,7 +4240,7 @@ Double-click to reset to the standard 73 message</string>
                  <item>
                   <widget class="QLabel" name="labelCwReport">
                    <property name="text">
-                    <string>R: </string>
+                    <string>Rpt: </string>
                    </property>
                    <property name="alignment">
                     <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>

@@ -22,7 +22,7 @@ Added on December 14, and **not yet exercised on a radio**:
   stored under `CwMacroSets`; JTTY's are untouched. The CW definitions ship
   empty, so the F-keys do nothing in CW until they are written.
 - **The CW QSO fields.** WPM moved up to the Call next row, which CW does not
-  use, and the row it left carries **Clear**, a three-character **R:** report
+  use, and the row it left carries **Clear**, a three-character **Rpt:** report
   and a **Name:** field. `%Y` expands to the name. `%R` sends the report, or
   `55N` when the field is empty, rather than an SNR no CW decoder measures.
   A macro carrying `%R` records what it sent, and the log uses that rather

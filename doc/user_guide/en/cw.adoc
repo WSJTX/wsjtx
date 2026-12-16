@@ -95,8 +95,8 @@ Function keys *F1* through *F8*, and *Shift+F1* through *Shift+F8*,
 send programmable macros, exactly as in JTTY, and the same 16 macros
 appear as a 4×4 grid of buttons on the panel. The *%M*, *%H*, *%R*,
 *%Y*, *%[* and *%]* tokens all work in CW and will likely be among the
-most useful.  Token *%R* expands to the test in the box labeled *R:*,
-and %Y expands to that in *Name:*.
+most useful.  Token *%R* expands to the text in the box labeled *Rpt:*,
+and *%Y* expands to that in *Name:*.
 
 CW has its own macro sets, separate from JTTY's: *CQ*, *Answer* and
 *Chat*, in place of JTTY's *Run*, *S&P* and *Chat*. Editing them does
