@@ -257,6 +257,51 @@ validate_linux_package_manifest() {
   esac
 }
 
+validate_linux_stripped_elf_tree() {
+  local root="$1" mode="${2:-strict}" path metadata sections bad_section
+  local readelf_command="${READELF:-readelf}" elf_count=0
+  case "$mode" in
+    strict|no-debug) ;;
+    *)
+      linux_validation_error "Unsupported strip validation mode: $mode"
+      return 2
+      ;;
+  esac
+  if [ ! -d "$root" ]; then
+    linux_validation_error "Expected directory for ELF strip validation: $root"
+    return 1
+  fi
+  while IFS= read -r -d '' path; do
+    [ -f "$path" ] && [ ! -L "$path" ] || continue
+    metadata=$(LC_ALL=C file -b -- "$path") || return
+    [[ "$metadata" == *ELF* && "$metadata" != *relocatable* ]] || continue
+    sections=$(LC_ALL=C "$readelf_command" -SW -- "$path") || return
+    bad_section=$(awk -v mode="$mode" '
+      /^[[:space:]]*\[[[:space:]]*[0-9]+\]/ {
+        sub(/^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]]*/, "")
+        name = $1
+        if (name ~ /^\.(debug|zdebug)/ || name == ".gdb_index") {
+          print name
+          exit
+        }
+        if (mode == "strict" && name == ".symtab") {
+          print name
+          exit
+        }
+      }
+    ' <<< "$sections") || return
+    if [ -n "$bad_section" ]; then
+      linux_validation_error "$path retains unstripped ELF section: $bad_section"
+      return 1
+    fi
+    elf_count=$((elf_count + 1))
+  done < <(find "$root" -type f -print0)
+  if [ "$elf_count" -eq 0 ]; then
+    linux_validation_error "No ELF executables or shared libraries found below $root"
+    return 1
+  fi
+}
+
 validate_deb_package() {
   local package="$1"
   local manifest dependencies
@@ -271,6 +316,7 @@ validate_deb_package() {
     trap 'rm -rf "$payload"' EXIT
     dpkg-deb -x "$package" "$payload" || exit
     validate_linux_static_boost_tree "$payload" || exit
+    validate_linux_stripped_elf_tree "$payload" strict || exit
     validate_native_qt6_package "$payload" "$dependencies"
   )
 }
@@ -293,6 +339,7 @@ validate_rpm_package() {
     mkdir "$payload/root" || exit
     (cd "$payload/root" && cpio -idm --quiet < "$archive") || exit
     validate_linux_static_boost_tree "$payload/root" || exit
+    validate_linux_stripped_elf_tree "$payload/root" strict || exit
     validate_native_qt6_package "$payload/root" "$dependencies"
   )
 }
@@ -391,6 +438,12 @@ validate_linux_application_tree() {
 
   validate_linux_application_layout "$root" "$kind" || return
   validate_linux_static_boost_tree "$root" || return
+  if [ "$kind" = appdir ]; then
+    validate_linux_stripped_elf_tree "$root" strict || return
+  else
+    validate_linux_stripped_elf_tree "$root/usr/bin" strict || return
+    validate_linux_stripped_elf_tree "$root" no-debug || return
+  fi
   for executable in wsjtx jt9 qmap map65 ft8code; do
     validate_elf_executable "$arch" "$root/usr/bin/$executable" || return
   done
@@ -457,7 +510,35 @@ validate_native_qt6_package() {
     return 1
   fi
   local runtime="$root/usr/lib/wsjtx/qt6"
+  local unexpected
   validate_bundled_qt6_tree "$root" "$runtime/lib" "$runtime/plugins" || return
+  linux_require_file "$runtime/plugins/imageformats/libqsvg.so" || return
+  linux_require_file "$runtime/plugins/tls/libqopensslbackend.so" || return
+  for unexpected in \
+    libQt6Test.so libQt6ShaderTools.so libQt6SpatialAudio.so \
+    libQt6UiTools.so libQt6Xml.so libQt6MultimediaWidgets.so \
+    libQt6SvgWidgets.so; do
+    if [ -n "$(find "$runtime/lib" -maxdepth 1 -name "${unexpected}*" -print -quit 2>/dev/null)" ]; then
+      linux_validation_error "Native package unexpectedly bundles unused Qt 6 library: $unexpected"
+      return 1
+    fi
+  done
+  for unexpected in egldeviceintegrations generic; do
+    if [ -e "$runtime/plugins/$unexpected" ]; then
+      linux_validation_error "Native package unexpectedly bundles embedded Qt 6 plugin directory: $unexpected"
+      return 1
+    fi
+  done
+  if [ -z "$(find "$runtime/translations" -maxdepth 1 -name 'qtbase_*.qm' -print -quit 2>/dev/null)" ]; then
+    linux_validation_error "Native package is missing Qt 6 qtbase translations under $runtime/translations"
+    return 1
+  fi
+  for unexpected in 'designer_*.qm' 'linguist_*.qm' 'assistant_*.qm' 'qt_help_*.qm'; do
+    if [ -n "$(find "$runtime/translations" -maxdepth 1 -name "$unexpected" -print -quit 2>/dev/null)" ]; then
+      linux_validation_error "Native package unexpectedly bundles Qt 6 development-tool translation: $unexpected"
+      return 1
+    fi
+  done
   linux_require_file "$root/usr/lib/wsjtx/bin/qt.conf" || return
   linux_require_file "$root/usr/share/doc/wsjtx/qt6/NOTICE.txt" || return
   run_packaged_appimage_startup_smoke "$root/usr/bin/wsjtx" "$root/startup-smoke.log"
