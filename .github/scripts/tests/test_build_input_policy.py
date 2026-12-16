@@ -176,6 +176,25 @@ def evaluate(expression, ref, event_name, runtime_tests):
 
 
 class RuntimeTestsPolicyTests(unittest.TestCase):
+    def test_selected_package_validation_is_opt_in_and_native_linux_only(self):
+        workflow = read(".github/workflows/build-selected-artifacts.yml")
+        profile = inputs(workflow, "workflow_dispatch")["linux_package_validation"]
+        self.assertEqual((profile["type"], profile["default"]), ("boolean", "false"))
+        jobs = mapping(under(workflow.splitlines(), "jobs", 0), 2)
+        native = {"linux-smoke-x64", "linux-x64", "linux-arm64"}
+        self.assertTrue(native.issubset(jobs))
+        for name, (_, lines) in jobs.items():
+            with self.subTest(job=name):
+                if name not in native:
+                    self.assertNotIn("inputs.linux_package_validation", "\n".join(lines))
+                    continue
+                settings = mapping(under(lines, "with", 4), 6)
+                self.assertEqual(settings["build_packages"][0], "true")
+                self.assertEqual(settings["runtime_tests"][0],
+                                 "${{ inputs.linux_package_validation && 'exclude' || 'include' }}")
+                self.assertEqual(settings["recache"][0],
+                                 "${{ inputs.recache && !inputs.linux_package_validation }}")
+
     def ctest_command(self):
         value, lines = step(read(PAYLOAD), "Run tests")[0]["run"]
         self.assertEqual(value, ">-")

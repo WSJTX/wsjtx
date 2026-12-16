@@ -28,6 +28,11 @@ on:
           - artifact-now
           - linux-smoke-first
         default: artifact-now
+      linux_package_validation:
+        description: "Native Linux only (x64/arm64) — reuse ccache and skip runtime-labelled tests outside releases"
+        required: false
+        type: boolean
+        default: false
       recache:
         description: "Force ccache to recompile and refresh cached objects"
         required: false
@@ -45,7 +50,7 @@ on:
         default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.targets }}-${{ inputs.mode }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.targets }}-${{ inputs.mode }}-${{ inputs.linux_package_validation }}
   cancel-in-progress: false
 
 permissions:
@@ -175,7 +180,9 @@ jobs:
       qt_major: "6"
       image_tag: ${{ needs.prepare.outputs.linux_image_tag }}
       save_ccache: ${{ github.ref == 'refs/heads/develop' }}
-      recache: ${{ inputs.recache }}
+      build_packages: true
+      runtime_tests: ${{ inputs.linux_package_validation && 'exclude' || 'include' }}
+      recache: ${{ inputs.recache && !inputs.linux_package_validation }}
 
   linux-x64:
     needs: [prepare]
@@ -190,7 +197,9 @@ jobs:
       qt_major: "6"
       image_tag: ${{ needs.prepare.outputs.linux_image_tag }}
       save_ccache: ${{ github.ref == 'refs/heads/develop' }}
-      recache: ${{ inputs.recache }}
+      build_packages: true
+      runtime_tests: ${{ inputs.linux_package_validation && 'exclude' || 'include' }}
+      recache: ${{ inputs.recache && !inputs.linux_package_validation }}
 
   linux-arm64:
     needs: [prepare, linux-smoke-x64]
@@ -208,7 +217,9 @@ jobs:
       qt_major: "6"
       image_tag: ${{ needs.prepare.outputs.linux_image_tag }}
       save_ccache: ${{ github.ref == 'refs/heads/develop' }}
-      recache: ${{ inputs.recache }}
+      build_packages: true
+      runtime_tests: ${{ inputs.linux_package_validation && 'exclude' || 'include' }}
+      recache: ${{ inputs.recache && !inputs.linux_package_validation }}
 
   linux-armhf:
     needs: [prepare, linux-smoke-x64]
