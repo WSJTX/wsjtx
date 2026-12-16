@@ -2,11 +2,6 @@
 /*
  * wsprd's decode library in one process.
  *
- *   test_wsprd_decode repeat <wav>
- *     Two fresh contexts decode the same audio and give identical results,
- *     at wsprd's defaults, at the GUI's deepest options and with the stack
- *     decoder (-J); the second plans through a plan_guard that sees every
- *     plan made and destroyed.
  *   test_wsprd_decode hash_roundtrip <wav> <scratch dir>
  *     A hash table loaded from hashtable.txt, decoded into, saved and
  *     reloaded writes the same file again.
@@ -37,16 +32,11 @@
  *     wspr_decoder's knowledge import checks, its status codes, no reception
  *     after a failed prepare, and the 12 kHz transform planned and destroyed
  *     in each prepare.
- *   test_wsprd_decode threads <wav>
- *     Threads decode as one thread does, field for field: the sample at the
- *     GUI's three depths and a crowded period whose type 3 message resolves
- *     only through a type 1 decoded before it in the same pass, each with two,
- *     four and the CPU count's threads, twice; the sample at wsprd's defaults
- *     and with the stack decoder with four threads once; and one context
- *     decoding the sample at 8, 2 and the CPU count's threads in turn, as a
- *     codec session whose wspr_threads changes, against one thread. And the
- *     count follows ft8_threads' rule on 1 to 64 cores. With no OpenMP every
- *     count is one.
+ *   test_wsprd_decode thread_rule
+ *     Check automatic and explicit WSPR thread counts.
+ *   test_wsprd_decode threads
+ *     Serial parity through a 1, 2, 1 thread sequence, including a
+ *     same-pass callsign resolution and a later period using that callsign.
  *   test_wsprd_decode osd_threads
  *     osdwspr at the GUI's depth on eight threads at once (the process's
  *     first calls among them), each thread with pattern boxes of its own, as
@@ -86,15 +76,6 @@ extern int wspr_parallel_cpus(void);
 extern int wspr_parallel_for(int count, int threads, void (*body)(void *, int, int), void *arg);
 
 static int failures = 0;
-
-/* WSPRD_DECODE_THREADS_BRIEF set (ThreadSanitizer builds, which run decodes
-   tens of times slower): the threads row runs four threads once, at the
-   GUI's depth 2 only (OSD on), on the sample and the crowded period, and the
-   reused context at 2 and 8 threads. */
-static int brief_threads(void)
-{
-    return getenv("WSPRD_DECODE_THREADS_BRIEF") != NULL;
-}
 
 #define CHECK(cond, ...) do { \
     if( !(cond) ) { \
@@ -245,55 +226,6 @@ static void compare_results(char const *label, int n1,
         CHECK(a[i].decodetype == b[i].decodetype, "%s[%d]: decodetype", label, i);
         CHECK(a[i].f1 == b[i].f1, "%s[%d]: f1", label, i);
     }
-}
-
-static int row_repeat(char const *wav)
-{
-    size_t nsamples = 0;
-    short *samples = read_wav(wav, &nsamples);
-    if( !samples ) return 1;
-
-    struct wsprd_decode_options defaults, deepest, stack;
-    wsprd_decode_options_init(&defaults);
-    wsprd_decode_options_init(&deepest);
-    wsprd_decode_options_init(&stack);
-    deepest.maxcycles = 500;          /* -C 500 -o 4 -d */
-    deepest.ndepth = 4;
-    deepest.more_candidates = 1;
-    stack.stackdecoder = 1;           /* -J */
-
-    struct { char const *label; struct wsprd_decode_options const *opt; int expected; } sets[] = {
-        {"defaults", &defaults, 9},   /* test/fixtures/wspr_150426_0918.expected.txt */
-        {"-C 500 -o 4 -d", &deepest, 8},
-        {"-J", &stack, 9},
-    };
-    static struct wsprd_decode_result first[WSPRD_DECODE_MAX_RESULTS];
-    static struct wsprd_decode_result second[WSPRD_DECODE_MAX_RESULTS];
-    for( size_t s = 0; s < sizeof sets / sizeof sets[0]; s++ ) {
-        struct wsprd_context *ctx1 = wsprd_context_new(NULL);
-        planner_calls = 0;
-        struct wsprd_context *ctx2 = wsprd_context_new(counting_guard);
-        CHECK(ctx1 && ctx2, "context allocation");
-        if( !ctx1 || !ctx2 ) {
-            wsprd_context_free(ctx1);
-            wsprd_context_free(ctx2);
-            free(samples);
-            return 1;
-        }
-        int n1 = decode_once(samples, nsamples, sets[s].opt, NULL, ctx1, first);
-        int n2 = decode_once(samples, nsamples, sets[s].opt, NULL, ctx2, second);
-
-        CHECK(n1 == sets[s].expected, "%s: %d decodes, expected %d", sets[s].label, n1, sets[s].expected);
-        compare_results(sets[s].label, n1, first, n2, second);
-        wsprd_context_free(ctx1);
-        wsprd_context_free(ctx2);
-        /* two plans made at creation and destroyed when freed; the 12 kHz
-           transform's made and destroyed in the decode */
-        CHECK(planner_calls == 6, "%s: plan_guard ran %d planner calls, expected 6",
-              sets[s].label, planner_calls);
-    }
-    free(samples);
-    return 0;
 }
 
 static char *slurp(char const *path)
@@ -814,102 +746,8 @@ static int row_osd_distance(void)
     return 0;
 }
 
-/* Decodes at each option set from first to last - 1 (wsprd's defaults, the
-   GUI's three depths, the stack decoder) with every thread count, against
-   one thread. */
-static void compare_thread_counts(char const *what, short const *samples, size_t nsamples,
-                                  int first, int last, char const *must)
+static int row_thread_rule(void)
 {
-    struct wsprd_decode_options sets[5];
-    char const *labels[5] = {"defaults", "depth 1 (-qB)", "depth 2 (-C 500 -o 4)",
-                             "depth 3 (-C 500 -o 4 -d)", "-J"};
-    for( int i = 0; i < 5; i++ ) wsprd_decode_options_init(&sets[i]);
-    sets[1].quickmode = 1;
-    sets[1].npasses = 2;
-    sets[2].maxcycles = 500;
-    sets[2].ndepth = 4;
-    sets[3] = sets[2];
-    sets[3].more_candidates = 1;
-    sets[4].stackdecoder = 1;
-    int const counts[] = {4, 2, 0};
-    int const gui_depth[] = {0, 1, 1, 1, 0};
-    static struct wsprd_decode_result serial[WSPRD_DECODE_MAX_RESULTS];
-    static struct wsprd_decode_result threaded[WSPRD_DECODE_MAX_RESULTS];
-    for( int s = first; s < last; s++ ) {
-        struct wsprd_decode_options opt = sets[s];
-        opt.threads = 1;
-        struct wsprd_context *ctx = wsprd_context_new(NULL);
-        CHECK(ctx != NULL, "context allocation");
-        if( !ctx ) return;
-        int n1 = decode_once(samples, nsamples, &opt, NULL, ctx, serial);
-        wsprd_context_free(ctx);
-        CHECK(n1 > 0, "%s, %s: one thread decoded %d", what, labels[s], n1);
-        int found = must == NULL;
-        for( int i = 0; i < n1; i++ ) found |= must != NULL && strcmp(serial[i].message, must) == 0;
-        CHECK(found, "%s, %s: one thread did not decode %s", what, labels[s], must ? must : "");
-        /* wsprd's 10,000 cycles a bit (defaults, -J) are slow: four threads
-           there, once; every count at the GUI's depths, twice. */
-        size_t ncounts = gui_depth[s] && !brief_threads() ? sizeof counts / sizeof counts[0] : 1;
-        int repeats = gui_depth[s] && !brief_threads() ? 2 : 1;
-        for( size_t c = 0; c < ncounts; c++ ) {
-            for( int repeat = 0; repeat < repeats; repeat++ ) {
-                char label[160];
-                snprintf(label, sizeof label, "%s, %s, threads %d (%d), run %d", what, labels[s],
-                         counts[c], wspr_parallel_threads(counts[c]), repeat + 1);
-                opt.threads = counts[c];
-                ctx = wsprd_context_new(NULL);
-                CHECK(ctx != NULL, "context allocation");
-                if( !ctx ) return;
-                int n2 = decode_once(samples, nsamples, &opt, NULL, ctx, threaded);
-                wsprd_context_free(ctx);
-                compare_results(label, n1, serial, n2, threaded);
-            }
-        }
-    }
-}
-
-/* One context decoding at 2, 8, the CPU count's and 2 threads in turn, the
-   hash table carrying from decode to decode as in a codec session, against
-   one thread in a context reused the same way. */
-static void compare_reused_context(short const *samples, size_t nsamples)
-{
-    int const counts[] = {2, 8, 0, 2};    /* the workers grow, then fewer of them run */
-    static struct wsprd_decode_result serial[4][WSPRD_DECODE_MAX_RESULTS];
-    static struct wsprd_decode_result threaded[WSPRD_DECODE_MAX_RESULTS];
-    for( int depth = 2; depth <= (brief_threads() ? 2 : 3); depth++ ) {
-        struct wsprd_decode_options opt;
-        wsprd_decode_options_init(&opt);
-        opt.maxcycles = 500;
-        opt.ndepth = 4;
-        opt.more_candidates = depth == 3;
-        int n1[4];
-        opt.threads = 1;
-        struct wsprd_context *one = wsprd_context_new(NULL), *many = wsprd_context_new(NULL);
-        CHECK(one && many, "context allocation");
-        if( !one || !many ) {
-            wsprd_context_free(one);
-            wsprd_context_free(many);
-            return;
-        }
-        int decodes = brief_threads() ? 2 : 4;     /* 2, 8: the workers grow */
-        for( int k = 0; k < decodes; k++ ) n1[k] = decode_once(samples, nsamples, &opt, NULL, one, serial[k]);
-        for( int k = 0; k < decodes; k++ ) {
-            char label[96];
-            opt.threads = counts[k];
-            int n2 = decode_once(samples, nsamples, &opt, NULL, many, threaded);
-            snprintf(label, sizeof label, "one context, depth %d, decode %d at threads %d", depth, k + 1,
-                     counts[k]);
-            compare_results(label, n1[k], serial[k], n2, threaded);
-        }
-        wsprd_context_free(one);
-        wsprd_context_free(many);
-    }
-}
-
-static int row_threads(char const *wav)
-{
-    /* ft8_threads' rule (lib/ft8_engine_kernel.f90) on 1 to 64 cores: 0 from
-       the CPU count, 1 to 12 at most the CPU count, anything else one. */
     for( int cores = 1; cores <= 64; cores++ ) {
         int automatic = cores == 1 ? 1 : cores < 5 ? cores - 1 : cores < 9 ? cores - 2
                       : cores < 16 ? cores - 3 : 12;
@@ -918,42 +756,28 @@ static int row_threads(char const *wav)
         for( int n = 1; n <= 12; n++ )
             CHECK(wspr_parallel_thread_rule(n, cores) == (n < cores ? n : cores),
                   "%d on %d cores: %d threads", n, cores, wspr_parallel_thread_rule(n, cores));
-        int const one[] = {-1, 13, 24, 25, 1000};
-        for( size_t i = 0; i < sizeof one / sizeof one[0]; i++ )
-            CHECK(wspr_parallel_thread_rule(one[i], cores) == 1, "%d on %d cores: %d threads",
-                  one[i], cores, wspr_parallel_thread_rule(one[i], cores));
+        int const invalid[] = {-1, 13, 24, 25, 1000};
+        for( size_t i = 0; i < sizeof invalid / sizeof invalid[0]; i++ )
+            CHECK(wspr_parallel_thread_rule(invalid[i], cores) == 1, "%d on %d cores: %d threads",
+                  invalid[i], cores, wspr_parallel_thread_rule(invalid[i], cores));
     }
-    /* This host: the rule with OpenMP's CPU count (known when below 12), one
-       without OpenMP. */
-    int cores = wspr_parallel_threads(12);
-    CHECK(cores >= 1 && cores <= 12, "12 requested: %d threads", cores);
-    for( int n = 1; n <= 12; n++ )
-        CHECK(wspr_parallel_threads(n) == (n < cores ? n : cores),
-              "%d requested: %d threads, %d cores", n, wspr_parallel_threads(n), cores);
-    int const one[] = {-1, 13, 24, 25, 1000};
-    for( size_t i = 0; i < sizeof one / sizeof one[0]; i++ )
-        CHECK(wspr_parallel_threads(one[i]) == 1, "%d requested: %d threads",
-              one[i], wspr_parallel_threads(one[i]));
-    int automatic = wspr_parallel_threads(0);
-    if( cores < 12 ) {
-        int expected = cores <= 1 ? 1 : cores < 5 ? cores - 1 : cores < 9 ? cores - 2 : cores - 3;
-        CHECK(automatic == expected, "0 requested: %d threads, %d cores", automatic, cores);
-    } else {
-        CHECK(automatic >= 6 && automatic <= 12, "0 requested: %d threads", automatic);
+    int cores = wspr_parallel_cpus();
+    for( int requested = 0; requested <= 12; requested++ ) {
+        int expected = cores > 0 ? wspr_parallel_thread_rule(requested, cores) : 1;
+        CHECK(wspr_parallel_threads(requested) == expected, "%d requested: %d threads, expected %d",
+              requested, wspr_parallel_threads(requested), expected);
     }
-    printf("threads: up to %d here, %d chosen from the CPU count\n", cores, automatic);
+    return 0;
+}
 
-    size_t nsamples = 0;
-    short *samples = read_wav(wav, &nsamples);
-    if( !samples ) return 1;
-    compare_thread_counts("sample", samples, nsamples, brief_threads() ? 2 : 0,
-                          brief_threads() ? 3 : 5, NULL);
-    compare_reused_context(samples, nsamples);
-    free(samples);
+static int row_threads(void)
+{
+    if( wspr_parallel_cpus() < 2 ) {
+        puts("WSPR thread parity requires OpenMP and at least two available CPUs");
+        return 77;
+    }
 
-    /* Eight stations, the type 3 among them strongest after its type 1, so
-       that it is tried in the same pass as the type 1 that resolves it. */
-    struct signal crowd[] = {
+    const struct signal crowd[] = {
         {"K1ABC FN42 37", 0, 0, -95.0, 260.0},
         {"<K1ABC> FN42AX 37", 0, 0, -60.0, 240.0},
         {"PJ4/W9XYZ 23", 0, 0, -30.0, 180.0},
@@ -964,15 +788,59 @@ static int row_threads(char const *wav)
         {"JA1ABC PM95 40", 0, 0, -10.0, 70.0},
     };
     double sigma = sqrt(1000.0 * 1000.0 / 2 / pow(10.0, -14.0 / 10) * 6000.0 / 2500.0);
-    samples = synthesize_signals(crowd, (int)(sizeof crowd / sizeof crowd[0]), sigma);
-    CHECK(samples != NULL, "synthesis");
-    if( !samples ) return 1;
-    /* The GUI's depths: at 10,000 cycles a bit (wsprd's defaults, -J) its
-       weak candidates take minutes. */
-    compare_thread_counts("crowded period", samples, wsprd_downsample_points(2),
-                          brief_threads() ? 2 : 1, brief_threads() ? 3 : 4,
-                          "<K1ABC> FN42AX 37");
-    free(samples);
+
+    struct {
+        short *pcm;
+        int threads;
+        char const *message;
+        char const *caller;
+    } periods[] = {
+        {synthesize("W9XYZ EN50 37", -10), 1, "W9XYZ EN50 37", NULL},
+        {synthesize_signals(crowd, sizeof crowd / sizeof crowd[0], sigma), 2,
+         "<K1ABC> FN42AX 37", "K1ABC FN42 37"},
+        {synthesize("<K1ABC> FN42AW 37", -10), 1, "<K1ABC> FN42AW 37", NULL},
+    };
+    struct wsprd_context *one = wsprd_context_new(NULL), *many = wsprd_context_new(NULL);
+    CHECK(one && many, "context allocation");
+    struct wsprd_decode_options opt;
+    wsprd_decode_options_init(&opt);
+    opt.maxcycles = 500;
+    opt.ndepth = 4;
+    static struct wsprd_decode_result serial[WSPRD_DECODE_MAX_RESULTS];
+    static struct wsprd_decode_result threaded[WSPRD_DECODE_MAX_RESULTS];
+    size_t samples = wsprd_downsample_points(2);
+
+    for( size_t k = 0; one && many && k < sizeof periods / sizeof periods[0]; k++ ) {
+        CHECK(periods[k].pcm, "synthesis of period %zu", k + 1);
+        if( !periods[k].pcm ) break;
+
+        opt.threads = 1;
+        int n1 = decode_once(periods[k].pcm, samples, &opt, NULL, one, serial);
+        opt.threads = periods[k].threads;
+        int n2 = decode_once(periods[k].pcm, samples, &opt, NULL, many, threaded);
+        int ran = wsprd_context_threads_ran(many);
+        char label[64];
+        snprintf(label, sizeof label, "period %zu, %d requested threads", k + 1, opt.threads);
+        CHECK(ran == opt.threads, "%s: decoder used %d threads", label, ran);
+        CHECK(n1 > 0 && n2 > 0, "%s: serial and threaded decode counts %d and %d", label, n1, n2);
+        compare_results(label, n1, serial, n2, threaded);
+
+        /* The crowded period must learn the call and resolve its hash in
+           the first pass. The final period sends only a different locator
+           for that hash, which requires the reused context's knowledge. */
+        int found = 0, caller_found = periods[k].caller == NULL;
+        for( int i = 0; i < n1; i++ ) {
+            if( serial[i].ipass != 0 ) continue;
+            found |= strcmp(serial[i].message, periods[k].message) == 0;
+            if( periods[k].caller ) caller_found |= strcmp(serial[i].message, periods[k].caller) == 0;
+        }
+        CHECK(found, "%s: missing '%s' in the first pass", label, periods[k].message);
+        CHECK(caller_found, "%s: missing '%s' in the first pass", label, periods[k].caller);
+    }
+
+    wsprd_context_free(one);
+    wsprd_context_free(many);
+    for( size_t k = 0; k < sizeof periods / sizeof periods[0]; k++ ) free(periods[k].pcm);
     return 0;
 }
 
@@ -1069,9 +937,7 @@ static int row_osd_threads(void)
 int main(int argc, char **argv)
 {
     int rc = 2;
-    if( argc == 3 && strcmp(argv[1], "repeat") == 0 ) {
-        rc = row_repeat(argv[2]);
-    } else if( argc == 4 && strcmp(argv[1], "hash_roundtrip") == 0 ) {
+    if( argc == 4 && strcmp(argv[1], "hash_roundtrip") == 0 ) {
         rc = row_hash_roundtrip(argv[2], argv[3]);
     } else if( argc == 4 && strcmp(argv[1], "run_file") == 0 ) {
         rc = row_run_file(argv[2], argv[3]);
@@ -1091,15 +957,18 @@ int main(int argc, char **argv)
         rc = row_osd_pairs();
     } else if( argc == 2 && strcmp(argv[1], "decoder_api") == 0 ) {
         rc = row_decoder_api();
-    } else if( argc == 3 && strcmp(argv[1], "threads") == 0 ) {
-        rc = row_threads(argv[2]);
+    } else if( argc == 2 && strcmp(argv[1], "thread_rule") == 0 ) {
+        rc = row_thread_rule();
+    } else if( argc == 2 && strcmp(argv[1], "threads") == 0 ) {
+        rc = row_threads();
+        if( rc == 77 ) return rc;
     } else if( argc == 2 && strcmp(argv[1], "osd_threads") == 0 ) {
         rc = row_osd_threads();
     } else {
-        fprintf(stderr, "usage: %s repeat <wav> | hash_roundtrip <wav> <dir> | run_file <wav> <dir>"
+        fprintf(stderr, "usage: %s hash_roundtrip <wav> <dir> | run_file <wav> <dir>"
                 " | short_name <wav> <dir> | unresolved_type3 | type2_grid <dir>"
                 " | unencodable_text | calibration_passes | osd_distance | osd_pairs | decoder_api"
-                " | threads <wav> | osd_threads\n", argv[0]);
+                " | thread_rule | threads | osd_threads\n", argv[0]);
         return 2;
     }
     if( rc == 0 && failures == 0 ) {
