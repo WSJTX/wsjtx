@@ -350,6 +350,7 @@ set (wsjt_FSRCS
   lib/get_q3list.f90
   lib/jt9_decode.f90
   lib/options.f90
+  lib/jt9_cli.f90
   lib/packjt.f90
   lib/77bit/packjt77_schema.f90
   lib/77bit/packjt77_grammar.f90

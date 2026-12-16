@@ -20,106 +20,56 @@ module options
      procedure :: print => print_opt
   end type option
 
+  type getopt_cursor
+     integer :: pos = 1
+  end type getopt_cursor
+
 contains
 
-  !> Parse command line options. Options and their arguments must come before
-  !> all non-option arguments. Short options have the form "-X", long options
-  !> have the form "--XXXX..." where "X" is any character. Parsing can be
-  !> stopped with the option '--'.
-  !> The following code snippet illustrates the intended use:
-  !> \code
-  !> do
-  !>   call getopt (..., optchar=c, ...)
-  !>   if (stat /= 0) then
-  !>     ! optional error handling
-  !>     exit
-  !>   end if
-  !>   select case (c)
-  !>     ! process options
-  !>   end select
-  !> end do
-  !> \endcode
-  subroutine getopt (options, longopts, optchar, optarg, arglen, stat, &
-       offset, remain, err)
+  !> Parse command line options from an explicit argument array.
+  subroutine getopt_argv (args, arg_lengths, nargs, cursor, options, longopts, &
+       optchar, optarg, arglen, stat, offset, remain, err, err_msg)
     use iso_fortran_env, only: error_unit
 
-    !> String containing the characters that are valid short options. If
-    !> present, command line arguments are scanned for those options.
-    !> If a character is followed by a colon (:) its corresponding option
-    !> requires an argument. E.g. "vn:" defines two options -v and -n with -n
-    !> requiring an argument.
+    character(len=*), intent(in) :: args(:)
+    integer, intent(in) :: arg_lengths(:)
+    integer, intent(in) :: nargs
+    type(getopt_cursor), intent(inout) :: cursor
     character(len=*), intent(in), optional :: options
-
-    !> Array of long options. If present, options of the form '--XXXX...' are
-    !> recognised. Each option has an associated option character. This can be
-    !> any character of default kind, it is just an identifier. It can, but
-    !> doesn't have to, match any character in the options argument. In fact it
-    !> is possible to only pass long options and no short options at all.
-    !> Only name, has_arg and chr need to be set.
     type(option), intent(in), optional :: longopts(:)
-
-    !> If stat is not 1, optchar contains the option character that was parsed.
-    !> Otherwise its value is undefined.
     character, intent(out), optional :: optchar
-
-    !> If stat is 0 and the parsed option requires an argument, optarg contains
-    !> the first len(optarg) (but at most 500) characters of that argument.
-    !> Otherwise its value is undefined. If the arguments length exceeds 500
-    !> characters and err is .true., a warning is issued.
     character(len=*), intent(out), optional :: optarg
-
-    !> If stat is 0 and the parsed option requires an argument, arglen contains
-    !> the actual length of that argument. Otherwise its value is undefined.
-    !> This can be used to make sure the argument was not truncated by the
-    !> limited length of optarg.
     integer, intent(out), optional :: arglen
-
-    !> Status indicator. Can have the following values:
-    !>   -  0: An option was successfully parsed.
-    !>   -  1: Parsing stopped successfully because a non-option or '--' was
-    !>         encountered.
-    !>   - -1: An unrecognised option was encountered.
-    !>   - -2: A required argument was missing.
-    !>   .
-    !> Its value is never undefined.
     integer, intent(out), optional :: stat
-
-    !> If stat is 1, offset contains the number of the argument before the
-    !> first non-option argument, i.e. offset+n is the nth non-option argument.
-    !> If stat is not 1, offset contains the number of the argument that would
-    !> be parsed in the next call to getopt. This number can be greater than
-    !> the actual number of arguments.
     integer, intent(out), optional :: offset
-
-    !> If stat is 1, remain contains the number of remaining non-option
-    !> arguments, i.e. the non-option arguments are in the range 
-    !> (offset+1:offset+remain). If stat is not 1, remain is undefined.
     integer, intent(out), optional :: remain
-
-    !> If err is present and .true., getopt prints messages to the standard
-    !> error unit if an error is encountered (i.e. whenever stat would be set
-    !> to a negative value).
     logical, intent(in), optional :: err
+    character(len=*), intent(out), optional :: err_msg
 
-    integer, save :: pos = 1, cnt = 0
-    character(len=500), save :: arg
-
-    integer :: chrpos, length, st, id = 0
+    character(len=500) :: arg, message
+    integer :: chrpos, length, st, id, pos
     character :: chr
     character(len=100) :: longopt_name
     logical :: long
 
-    if (cnt == 0) cnt = command_argument_count()
+    pos = cursor%pos
+    id = 0
+    chr = ' '
+    arg = ' '
+    length = 0
     long = .false.
+    longopt_name = ' '
+    message = ' '
 
     ! no more arguments left
-    if (pos > cnt) then
+    if (pos > nargs) then
        pos = pos - 1
        st = 1
        goto 10
     end if
 
-    call get_command_argument (pos, arg, length)
+    arg = args(pos)
+    length = arg_lengths(pos)
 
     ! is argument an option?
     if (arg(1:1) == '-') then
@@ -162,7 +112,7 @@ contains
           end if
 
           ! check if there are still arguments left
-          if (pos == cnt) then
+          if (pos == nargs) then
              st = -2
              goto 10
           end if
@@ -171,7 +121,8 @@ contains
           pos = pos + 1
 
           ! get argument
-          call get_command_argument (pos, arg, length)
+          arg = args(pos)
+          length = arg_lengths(pos)
 
           ! make sure it is not an option
           if (arg(1:1) == '-') then
@@ -203,7 +154,7 @@ contains
           if (options(chrpos+1:chrpos+1) == ':') then
 
              ! check if there are still arguments left
-             if (pos == cnt) then
+             if (pos == nargs) then
                 st = -2
                 goto 10
              end if
@@ -212,7 +163,8 @@ contains
              pos = pos + 1
 
              ! get argument
-             call get_command_argument (pos, arg, length)
+             arg = args(pos)
+             length = arg_lengths(pos)
 
              ! make sure it is not an option
              if (arg(1:1) == '-') then
@@ -240,22 +192,22 @@ contains
     ! error handling and setting of return values
 10  continue
 
+    select case (st)
+    case (-1)
+       message = "error: unrecognised option: " // trim(arg)
+    case (-2)
+       if (.not. long) then
+          message = "error: option -" // chr // " requires an argument"
+       else
+          message = "error: option --" // trim(longopt_name) // " requires an argument"
+       end if
+    end select
+
+    if (present(err_msg)) err_msg = message
+
     if (present(err)) then
-       if (err) then
-
-          select case (st)
-          case (-1)
-             write (error_unit, *) "error: unrecognised option: " // trim(arg) 
-          case (-2)
-             if (.not. long) then
-                write (error_unit, *) "error: option -" // chr &
-                     // " requires an argument"
-             else
-                write (error_unit, *) "error: option --" &
-                     // trim(longopt_name) // " requires an argument"
-             end if
-          end select
-
+       if (err .and. st < 0) then
+          write (error_unit, *) trim(message)
        end if
     end if
 
@@ -264,10 +216,10 @@ contains
     if (present(arglen))  arglen  = length
     if (present(stat))    stat    = st
     if (present(offset))  offset  = pos
-    if (present(remain))  remain  = cnt-pos
+    if (present(remain))  remain  = nargs - pos
 
-    ! setup pos for next call to getopt
-    pos = pos + 1
+    ! setup pos for next call to getopt_argv
+    cursor%pos = pos + 1
 
   contains
 
@@ -289,21 +241,53 @@ contains
 10    lookup = 0
     end function lookup
 
+  end subroutine getopt_argv
+
+  !> Parse command line options. Options and their arguments must come before
+  !> all non-option arguments. Short options have the form "-X", long options
+  !> have the form "--XXXX..." where "X" is any character. Parsing can be
+  !> stopped with the option '--'.
+  subroutine getopt (options, longopts, optchar, optarg, arglen, stat, &
+       offset, remain, err)
+
+    character(len=*), intent(in), optional :: options
+    type(option), intent(in), optional :: longopts(:)
+    character, intent(out), optional :: optchar
+    character(len=*), intent(out), optional :: optarg
+    integer, intent(out), optional :: arglen
+    integer, intent(out), optional :: stat
+    integer, intent(out), optional :: offset
+    integer, intent(out), optional :: remain
+    logical, intent(in), optional :: err
+
+    type(getopt_cursor), save :: cursor = getopt_cursor(1)
+    logical, save :: initialized = .false.
+    integer, save :: cnt = 0
+    character(len=500), allocatable, save :: argv(:)
+    integer, allocatable, save :: argv_len(:)
+    integer :: i
+
+    if (.not. initialized) then
+       cnt = command_argument_count()
+       allocate(argv(max(1, cnt)), argv_len(max(1, cnt)))
+       argv = ' '
+       argv_len = 0
+       do i = 1, cnt
+          call get_command_argument (i, argv(i), argv_len(i))
+       end do
+       initialized = .true.
+    end if
+
+    call getopt_argv (argv, argv_len, cnt, cursor, options, longopts, &
+         optchar, optarg, arglen, stat, offset, remain, err)
+
   end subroutine getopt
 
   !============================================================================
 
-  !> Print an option in the style of a man page. I.e.
-  !> \code
-  !> -o arg
-  !> --option arg
-  !>    description.................................................................
-  !>    ............................................................................
-  !> \endcode
+  !> Print an option in the style of a man page.
   subroutine print_opt (opt, unit)
-    !> the option
     class(option), intent(in) :: opt
-    !> logical unit number
     integer, intent(in) :: unit
 
     integer :: l, c1, c2
