@@ -24,6 +24,9 @@
   </property>
   <widget class="QWidget" name="centralWidget">
    <layout class="QVBoxLayout" name="verticalLayout_6" stretch="0,0,0">
+    <property name="bottomMargin">
+     <number>4</number>
+    </property>
     <item>
      <widget class="QSplitter" name="decodes_splitter">
       <property name="orientation">
@@ -227,7 +230,7 @@
         <property name="sizeHint" stdset="0">
          <size>
           <width>40</width>
-          <height>20</height>
+          <height>0</height>
          </size>
         </property>
        </spacer>
@@ -2137,6 +2140,9 @@ When not checked you can view the calibration results.</string>
                     <property name="rightMargin">
                      <number>4</number>
                     </property>
+                    <property name="bottomMargin">
+                     <number>4</number>
+                    </property>
                     <item row="0" column="0">
                      <layout class="QGridLayout" name="gridLayout_6" columnstretch="1,0,0">
                       <item row="6" column="1">
@@ -3566,6 +3572,12 @@ Double-click to reset to the standard 73 message</string>
            </widget>
            <widget class="QWidget" name="page_4">
             <layout class="QGridLayout" name="gridLayout_12">
+             <property name="topMargin">
+              <number>0</number>
+             </property>
+             <property name="bottomMargin">
+              <number>0</number>
+             </property>
              <item row="0" column="0">
               <widget class="QWidget" name="widget" native="true">
                <property name="sizePolicy">
@@ -3575,6 +3587,12 @@ Double-click to reset to the standard 73 message</string>
                 </sizepolicy>
                </property>
                <layout class="QGridLayout" name="gridLayout_14">
+                <property name="topMargin">
+                 <number>0</number>
+                </property>
+                <property name="bottomMargin">
+                 <number>0</number>
+                </property>
                 <item row="0" column="0" colspan="4">
                  <widget class="QSpinBox" name="TxFreqSpinBox_2">
                   <property name="maximumSize">
@@ -3736,6 +3754,12 @@ Double-click to reset to the standard 73 message</string>
                 <string>GroupBox</string>
                </property>
                <layout class="QHBoxLayout" name="horizontalLayout">
+                <property name="topMargin">
+                 <number>0</number>
+                </property>
+                <property name="bottomMargin">
+                 <number>0</number>
+                </property>
                 <item>
                  <layout class="QGridLayout" name="gridLayout_15" columnstretch="1,1,1,1">
                   <item row="1" column="0">
@@ -4010,20 +4034,6 @@ Double-click to reset to the standard 73 message</string>
                   <bool>true</bool>
                  </property>
                 </widget>
-               </item>
-
-               <item row="8" column="0">
-                <spacer name="verticalSpacer_8">
-                 <property name="orientation">
-                  <enum>Qt::Vertical</enum>
-                 </property>
-                 <property name="sizeHint" stdset="0">
-                  <size>
-                   <width>20</width>
-                   <height>40</height>
-                  </size>
-                 </property>
-                </spacer>
                </item>
                <item row="2" column="2" alignment="Qt::AlignLeft">
                 <widget class="QCheckBox" name="cbJttyEnterSends">
