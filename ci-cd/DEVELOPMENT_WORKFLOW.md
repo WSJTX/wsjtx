@@ -327,6 +327,8 @@ CI/CD serves two purposes: **quality gates** (does it compile?) and **release au
 - Build artifacts are uploaded for inspection. CI keeps its packages, installers, and executables for 7 days; for downloads that last longer, build them with Build Selected Artifacts ([Quick Reference](#12-quick-reference)), which keeps the repository default of 90 days.
 - **Tests pass on every platform** (Qt helpers, decoder smoke tests, Fortran unit tests registered with CTest). See [Test Failure Policy](#test-failure-policy) below.
 
+PRs changing Linux packaging inputs also build and validate the x86_64 DEB, RPM, AppImage and CLI archives, including AppImage startup and a clean Ubuntu 22.04 DEB install. The paths in `.github/scripts/select-linux-packaging.sh` are compared against the PR merge commit's first parent. An unavailable comparison enables packaging. This choice leaves the test labels and platform matrix unchanged.
+
 **What CI does not check:**
 - Code style or linting
 - Documentation generation

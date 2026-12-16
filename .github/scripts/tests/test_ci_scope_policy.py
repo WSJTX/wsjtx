@@ -110,6 +110,50 @@ def scope(full_ci, asan, tsan, runtime_tests):
 
 
 class CiScopePolicyTests(unittest.TestCase):
+    def test_linux_packaging_uses_the_merge_delta_and_defaults_to_validation(self):
+        self.assertIn("fetch-depth: 2", job("prepare"))
+        self.assertIn("select-linux-packaging.sh", step("packaging-policy"))
+        self.assertIn("build_packages: ${{ needs.prepare.outputs.build_linux_packages == 'true' }}",
+                      job("linux"))
+        with tempfile.TemporaryDirectory() as directory:
+            repo = pathlib.Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.org",
+                     "-c", "commit.gpgsign=false", *args], cwd=repo, text=True).strip()
+
+            def selected():
+                output = repo / "result"
+                output.write_text("")
+                subprocess.run(["bash", str(SCRIPT.with_name("select-linux-packaging.sh"))],
+                               cwd=repo, check=True, capture_output=True,
+                               env={"PATH": os.environ["PATH"], "EVENT_NAME": "pull_request",
+                                    "GITHUB_OUTPUT": str(output)})
+                return output.read_text().strip()
+
+            git("init", "-q")
+            git("commit", "--allow-empty", "-qm", "root")
+            base = git("rev-parse", "HEAD")
+            self.assertEqual(selected(), "build_packages=true")
+            for path, expected in (
+                ("widgets/mainwindow.cpp", "false"),
+                ("CMake/Install.cmake", "true"),
+                (".github/actions/build-linux-payload/action.yml", "true"),
+                (".github/scripts/package-linux-qt6-native.py", "true"),
+                (".github/scripts/linuxdeploy-excludelist.txt", "true"),
+            ):
+                with self.subTest(path=path):
+                    git("read-tree", base)
+                    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                    (repo / path).write_text("change")
+                    git("add", "--", path)
+                    tree = git("write-tree")
+                    head = git("commit-tree", tree, "-p", base, "-m", "topic")
+                    merge = git("commit-tree", tree, "-p", base, "-p", head, "-m", "merge")
+                    git("update-ref", "HEAD", merge)
+                    self.assertEqual(selected(), "build_packages=" + expected)
+
     def test_scope_script_self_test_passes(self):
         result = subprocess.run(["bash", str(SCRIPT), "--self-test"],
                                 env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},

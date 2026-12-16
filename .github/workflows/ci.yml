@@ -91,6 +91,9 @@ jobs:
       hamlib_streaming: ${{ steps.streaming-scope.outputs.run }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Compare the tested PR merge tree with its base parent.
+          fetch-depth: 2
       - name: Validate workflow job timeouts
         run: .github/scripts/validate-workflow-timeouts.py
       - name: Run CI policy self-tests
@@ -142,8 +145,8 @@ jobs:
           REQUEST_SAVE_CCACHE: ${{ inputs.save_ccache || false }}
           RECACHE: ${{ inputs.recache || false }}
         run: .github/scripts/select-linux-ccache-save.sh
-      # Routine PRs and develop pushes build and test without packaging.
-      # Full CI, manual runs, and release-branch pushes also validate packages.
+      # Packaging changes exercise the native x64 packages without expanding
+      # the test scope or opting into the full platform matrix.
       - id: packaging-policy
         name: Select Linux packaging policy
         env:
