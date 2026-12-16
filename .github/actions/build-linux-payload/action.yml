@@ -237,12 +237,16 @@ runs:
 
     - name: Build and test targets
       shell: bash
-      run: cmake --build wsjtx-build -j$(nproc)
+      run: |
+        echo "LINUX_COMPILE_START=$(date +%s)" >> "$GITHUB_ENV"
+        cmake --build wsjtx-build -j$(nproc)
 
     - name: Show ccache stats
       if: always()
       shell: bash
-      run: ccache --show-stats
+      run: |
+        ccache --show-stats
+        python3 .github/scripts/report-linux-build.py compile || echo "::warning::Compilation timing unavailable"
 
     # MAP65 retains target-local OpenMP while the shared WSJT Fortran library
     # uses its serial variant. Run this fallback graph only on the native leg.
@@ -268,6 +272,10 @@ runs:
           --target jt65sim m65impl qmap_impl test_jtty_pack \
           -j$(nproc)
 
+    - name: Start test timer
+      shell: bash
+      run: echo "LINUX_TEST_START=$(date +%s)" >> "$GITHUB_ENV"
+
     # Release builds leave out the long decode-thread rows (ci-cd/DEVELOPMENT_WORKFLOW.md, Test Failure Policy).
     # Otherwise runtime_tests keeps, drops, or alone runs the tests labelled runtime.
     # One expression emits at most one label filter: two -LE flags would AND their patterns.
@@ -286,7 +294,9 @@ runs:
       if: always() && steps.ctest.conclusion != 'skipped'
       shell: bash
       working-directory: wsjtx-build
-      run: python3 ../.github/scripts/publish-ctest-summary.py "Linux ${{ inputs.arch }}" >> "$GITHUB_STEP_SUMMARY"
+      run: |
+        python3 ../.github/scripts/report-linux-build.py test || echo "::warning::Test timing unavailable"
+        python3 ../.github/scripts/publish-ctest-summary.py "Linux ${{ inputs.arch }}" --slowest >> "$GITHUB_STEP_SUMMARY"
 
     - name: Upload test results
       if: always() && steps.ctest.conclusion != 'skipped'
@@ -312,6 +322,11 @@ runs:
       run: |
         source .github/scripts/linux-artifact-validation.sh
         validate_linux_build_executables wsjtx-build "$ARCH"
+
+    - name: Start packaging timer
+      if: inputs.build_packages == 'true'
+      shell: bash
+      run: echo "LINUX_PACKAGE_START=$(date +%s)" >> "$GITHUB_ENV"
 
     - name: Install to AppDir
       if: inputs.build_packages == 'true'
@@ -631,6 +646,11 @@ runs:
         directory: release-tarballs
         artifact_retention_days: ${{ inputs.artifact_retention_days }}
 
+    - name: Report packaging duration
+      if: always() && inputs.build_packages == 'true'
+      shell: bash
+      run: python3 .github/scripts/report-linux-build.py package || echo "::warning::Packaging timing unavailable"
+
     - name: Report suppressed ccache save
       if: inputs.save_ccache == 'true' && steps.image.outputs.recipe_match != 'true'
       shell: bash
@@ -642,3 +662,8 @@ runs:
       with:
         path: .ccache
         key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+    - name: Report native build duration
+      if: always()
+      shell: bash
+      run: python3 .github/scripts/report-linux-build.py job || echo "::warning::Build timing unavailable"
