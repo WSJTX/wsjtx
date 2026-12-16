@@ -214,3 +214,7 @@ target_compile_options (test_ft8_callsign_database PRIVATE
 add_test (NAME test_ft8_callsign_database
   COMMAND test_ft8_callsign_database "${CMAKE_SOURCE_DIR}/ALLCALL7.TXT")
 set_tests_properties (test_ft8_callsign_database PROPERTIES TIMEOUT 30)
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST test_ft8_callsign_database APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()

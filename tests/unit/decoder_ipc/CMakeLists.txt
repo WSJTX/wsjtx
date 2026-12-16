@@ -73,6 +73,10 @@ target_compile_definitions (test_decoder_ipc_handshake PRIVATE
 add_dependencies (test_decoder_ipc_handshake jt9)
 wsjt_add_qt_test (test_decoder_ipc_handshake test_decoder_ipc_handshake)
 set_tests_properties (test_decoder_ipc_handshake PROPERTIES TIMEOUT 90)
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST test_decoder_ipc_protocol test_decoder_ipc_handshake APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()
 
 add_executable (test_decoder_diagnostics
   test_decoder_diagnostics.cpp

@@ -1370,6 +1370,10 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;audio;integration"
     PROCESSORS 1
     TIMEOUT 60)
+  if (WSJT_ENABLE_TSAN)
+    set_property (TEST test_wsjtx_operating_band test_wsjtx_echo_tune APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
   add_test (NAME test_wsjtx_operating_band_unavailable_mode_startup
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-UNAVAILABLE-MODE)
   set_tests_properties (test_wsjtx_operating_band_unavailable_mode_startup PROPERTIES

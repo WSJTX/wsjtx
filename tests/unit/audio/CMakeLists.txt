@@ -13,6 +13,10 @@ if (WSJT_BUILD_UTILS)
     ECHOSIM_EXECUTABLE="$<TARGET_FILE:echosim>")
   add_dependencies (test_echosim_wav_trailer echosim)
   wsjt_add_qt_test (test_echosim_wav_trailer test_echosim_wav_trailer)
+  if (WSJT_ENABLE_TSAN)
+    set_property (TEST test_echosim_wav_trailer APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
 endif ()
 
 add_executable (test_wspr_recording

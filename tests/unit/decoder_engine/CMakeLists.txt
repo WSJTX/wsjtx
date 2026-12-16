@@ -303,6 +303,17 @@ add_test (NAME test_jt4_12000_read_extent COMMAND ${CMAKE_COMMAND}
 set_tests_properties (test_jt4_12000_read_extent PROPERTIES
   FIXTURES_REQUIRED jt4_engine_wav LABELS "decoder;jt4;integration" TIMEOUT 60)
 
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST
+    test_decoder_engine_jt65_host
+    test_decoder_engine_q65_host
+    test_decoder_engine_q65_host_contest
+    test_decoder_engine_fst4_host
+    test_decoder_engine_jt4_host
+    test_jt4_engine_cli
+    test_jt4_12000_read_extent
+    APPEND PROPERTY ENVIRONMENT "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()
 
 add_executable (test_decoder_engine_wspr test_decoder_engine_wspr.c)
 set_target_properties (test_decoder_engine_wspr PROPERTIES LINKER_LANGUAGE CXX)

@@ -8,6 +8,10 @@ target_include_directories (test_astro PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries (test_astro wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_astro test_astro)
 set_tests_properties (test_astro PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST test_astro APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()
 
 add_executable (test_radio_callsign test_radio_callsign.cpp)
 target_link_libraries (test_radio_callsign wsjt_qt ${WSJT_QT_PACKAGE}::Test)
