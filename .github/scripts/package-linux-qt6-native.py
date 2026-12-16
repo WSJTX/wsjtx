@@ -266,6 +266,7 @@ def package(build, appdir, qt_prefix, name, *, strip_tool="strip", readelf_tool=
         )
         run(
             *common, "-G", "DEB", "-D", f"CPACK_DEBIAN_FILE_NAME={name}.deb",
+            "-D", "CPACK_DEBIAN_COMPRESSION_TYPE=xz",
             "-D", "CPACK_DEBIAN_PACKAGE_SHLIBDEPS=OFF",
             "-D", f"CPACK_DEBIAN_PACKAGE_DEPENDS={depend}",
             "-D", "CPACK_DEBIAN_PACKAGE_RECOMMENDS=at-spi2-core, dbus-user-session",
@@ -276,6 +277,7 @@ def package(build, appdir, qt_prefix, name, *, strip_tool="strip", readelf_tool=
                 library.chmod(0o755)
         run(
             *common, "-G", "RPM", "-D", f"CPACK_RPM_FILE_NAME={name}.rpm",
+            "-D", "CPACK_RPM_COMPRESSION_TYPE=xz",
             "-D", f"CPACK_RPM_PACKAGE_REQUIRES=ca-certificates{rpm_openssl}",
             "-D", "CPACK_RPM_SPEC_MORE_DEFINE=%global __requires_exclude ^libQt6.*\n"
                   "%global __provides_exclude ^libQt6.*",
