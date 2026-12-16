@@ -540,6 +540,14 @@ if (WSJT_BUILD_FORTRAN_OPENMP)
   target_link_libraries (wsjt_fort_omp
     PUBLIC wsjt_cxx ${FFTW3_LIBRARIES}
     PRIVATE wsjt_fortran_openmp)
+  if (WSJT_ENABLE_TSAN)
+    target_sources (wsjt_fort_omp PRIVATE lib/openmp_tsan.c)
+    target_link_options (wsjt_fort_omp INTERFACE
+      "LINKER:--wrap=GOMP_parallel"
+      "LINKER:--wrap=GOMP_barrier"
+      "LINKER:--wrap=GOMP_critical_name_start"
+      "LINKER:--wrap=GOMP_critical_name_end")
+  endif ()
 endif ()
 
 # Naming a missing target in target_link_libraries does not fail at configure
