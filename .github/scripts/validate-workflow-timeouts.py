@@ -11,6 +11,8 @@ JOB_PATTERN = re.compile(
 )
 TIMEOUT_PATTERN = re.compile(r"^    timeout-minutes:\s*(\d+)\s*(?:#.*)?$")
 MINIMUM_JOB_TIMEOUTS = {
+    ("build-linux.yml", "build-x86_64"): 180,
+    ("build-linux.yml", "build-aarch64"): 180,
     ("build-macos.yml", "build"): 180,
     ("build-windows.yml", "build"): 150,
     ("public-release.yml", "macos-intel-deps"): 300,

@@ -378,7 +378,7 @@ jobs:
     needs: resolve-image
     if: inputs.arch == 'x86_64'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 180
     container:
       image: ${{ needs.resolve-image.outputs.image_reference }}
       options: --shm-size=1g
@@ -420,7 +420,7 @@ jobs:
     needs: resolve-image
     if: inputs.arch == 'aarch64'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 150
+    timeout-minutes: 180
     # Keep compiler headers and runtime libraries on the Bookworm baseline.
     container:
       image: ${{ needs.resolve-image.outputs.image_reference }}
