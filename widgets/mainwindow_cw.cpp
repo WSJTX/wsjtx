@@ -97,6 +97,7 @@ qint64 MainWindow::liveEntryCommitThreshold() const
   return m_cwGenerator.silenceSamples (Cw::commitUnits);
 }
 
+// Lead time for queueing the next filler; covers the enqueue round trip.
 qint64 MainWindow::liveEntryFillerLead() const
 {
   if (m_mode != "CW") return Jtty::samplesPerFrame / 2;

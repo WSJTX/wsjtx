@@ -69,8 +69,6 @@ namespace
 
 constexpr qint64 kJttySamplesPerFrame = Jtty::samplesPerFrame;
 
-// Lead time for queueing the next diddle; covers the enqueue round trip.
-constexpr qint64 kJttyFillerLeadSamples = kJttySamplesPerFrame / 2;
 
 // Pause after which a trailing unterminated word is released.
 constexpr int kJttyAutoAdvanceIdleMs = 1500;
