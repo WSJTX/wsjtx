@@ -779,7 +779,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
   if (m_theme.hasExternalStyleSheet ()) m_config.set_interface_theme_custom_stylesheet_notice ();
   ui->pbBestSP->setStatusTip (ui->pbBestSP->accessibleDescription ());
   updateJttySendButton ();
-  ui->Tx_Message->setToolTip (tr ("Ctrl+K sends now (one-shot). Alt+J starts a live session that keeps sending as you type, until Alt+K signs off. Ctrl+Shift+K clears the box. Ctrl+H inserts a chat opener. Ctrl+Up and Ctrl+Down recall earlier overs. Ctrl+= and Ctrl+- change the JTTY font size; Ctrl+0 restores it."));
+  // Rich text so Qt word-wraps it; a plain tooltip this long is one line.
+  ui->Tx_Message->setToolTip (tr ("<html><body><p>Ctrl+K sends now (one-shot). Alt+J starts a live session that keeps sending as you type, until Alt+K signs off. Ctrl+Shift+K clears the box. Ctrl+H inserts a chat opener. Ctrl+Up and Ctrl+Down recall earlier overs. Ctrl+= and Ctrl+- change the JTTY font size; Ctrl+0 restores it.</p></body></html>"));
   ui->Tx_Message->installEventFilter (this);
 #ifdef Q_OS_MACOS
   // Qt maps the Command key to ControlModifier on macOS, so the shortcut is Cmd+right-click there
@@ -12515,7 +12516,7 @@ void MainWindow::WSPR_config(bool b)
   updateJttyQsoFieldsVisibility();
   if (jtty) updateJttySentExchange();
   auto const decoded_font = jttyDisplayFont ();
-  if (ui->Tx_Message->styleSheet () != font_as_stylesheet (decoded_font)) setDecodedTextFont (decoded_font);
+  if (ui->Tx_Message->styleSheet () != widget_font_stylesheet (ui->Tx_Message, decoded_font)) setDecodedTextFont (decoded_font);
   ui->autoButton->setEnabled(!liveEntry);
   ui->autoButton->setVisible(!liveEntry);
   ui->rh_decodes_widget->setVisible(!b);     // UR disable for AL + widescreen version
