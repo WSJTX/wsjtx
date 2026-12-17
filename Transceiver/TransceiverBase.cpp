@@ -837,12 +837,17 @@ void TransceiverBase::begin_mode_command (TransceiverState const& s, unsigned se
   // The readback comes from the Rx VFO, so that is the mode to wait for.
   bool const same_pending = mode_settling_ && mode_expected_ == s.rx_mode ()
     && mode_frequency_ == s.frequency ();
+  // An identical command changes nothing on the rig, so a matching readback
+  // already taken also answers it; the settle timer may fire before the next.
+  bool const still_observed = same_pending && mode_observation_pending_
+    && mode_observed_ == s.rx_mode ();
   mode_expected_ = s.rx_mode ();
   mode_frequency_ = s.frequency ();
   mode_sequence_ = sequence_number;
   mode_command_active_ = true;
   mode_held_ = false;
-  mode_observation_pending_ = false;
+  mode_observation_pending_ = still_observed;
+  if (still_observed) mode_observation_sequence_ = sequence_number;
   publish_mode_status (mode_expected_, ModeStatusKind::Preparing, sequence_number);
   if (same_pending) return;
   if (!mode_timer_)

@@ -737,7 +737,8 @@ private:
     QCOMPARE (fixture.original.set_mode (fixture.rig, fixture.rx_vfo,
                                          RIG_MODE_PKTUSB, RIG_PASSBAND_NOCHANGE), RIG_OK);
     QVERIFY (fixture.poll ());
-    QVERIFY (policy.yielded ());
+    // Reported once the earlier command has settled.
+    QTRY_VERIFY_WITH_TIMEOUT (policy.yielded (), 10000);
     send (command, 6);
     QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
     QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_CW});
@@ -752,6 +753,47 @@ private:
     QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_PKTUSB});
     QCOMPARE (fixture.mode_of (fixture.tx_vfo), rmode_t {RIG_MODE_PKTUSB});
     QTRY_VERIFY_WITH_TIMEOUT (policy.ready (), 10000);
+  }
+
+  // A command identical to one still settling, with no poll before the
+  // settle timer fires, must be answered by the readback already taken
+  // rather than reported as unavailable.
+  Q_SLOT void identicalCommandWhileSettlingKeepsTheReadback ()
+  {
+    RadioModePolicy policy;
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.uncache ();
+    connect (fixture.transceiver.get (), &Transceiver::mode_status,
+             [&] (Transceiver::ModeStatus status, unsigned sequence) {policy.observe (status, sequence);});
+    fixture.establish_split ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    // Polls run only when the test calls them; the settle timer still runs.
+    for (auto * timer : fixture.transceiver->findChildren<QTimer *> ())
+      if (!timer->isSingleShot ()) timer->stop ();
+    auto send = [&] (Transceiver::TransceiverState const& command, unsigned sequence)
+      {
+        policy.configure (command.rx_mode ());
+        policy.prepare (sequence);
+        fixture.transceiver->set (command, sequence);
+      };
+
+    auto command = fixture.state;
+    command.frequency (command.frequency () + 10);
+    command.mode (Transceiver::DIG_U);
+    command.rx_mode (Transceiver::CW);
+    send (command, 4);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    for (int poll = 0; poll != 5 && !policy.ready (); ++poll) QVERIFY (fixture.poll ());
+    QVERIFY (policy.ready ());
+
+    send (command, 5);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QTest::qWait (2000);
+    QVERIFY (!policy.yielded ());
+    QVERIFY (policy.ready ());
   }
 
   // Some backends write the split Tx mode through the Rx VFO (Hamlib's
