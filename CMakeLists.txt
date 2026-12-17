@@ -1450,6 +1450,18 @@ else ()
   endif ()
 endif ()
 
+# Qt's macOS permission plugins are static and are linked automatically only
+# into targets finalized by qt_add_executable (). Without this one, Qt reports
+# microphone access as denied and never asks macOS for it. The property makes
+# the plugin link its request code as well as its status check.
+if (APPLE AND WSJTX_QT_MAJOR STREQUAL "6" AND QT_FEATURE_permissions)
+  set_target_properties (wsjtx PROPERTIES
+    _qt_has_QDarwinMicrophonePermissionPlugin_usage_description TRUE)
+  target_link_libraries (wsjtx
+    Qt6::QDarwinMicrophonePermissionPlugin
+    Qt6::QDarwinMicrophonePermissionPlugin_init)
+endif ()
+
 if (WSJT_ENABLE_TSAN)
   target_compile_definitions (wsjtx PRIVATE WSJT_TSAN_TEST_PROFILE)
 endif ()
