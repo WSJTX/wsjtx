@@ -457,13 +457,23 @@ validate_linux_application_tree() {
 }
 
 validate_bundled_qt6_tree() {
-  local root libraries plugins binary path resolved qt_libraries qt_path
+  local root libraries plugins binary path resolved qt_libraries qt_path dynamic
   root=$(cd "$1" && pwd -P) || return
   libraries=$(cd "$2" && pwd -P) || return
   plugins=$(cd "$3" && pwd -P) || return
   for path in Core Widgets Multimedia DBus; do
     linux_require_file "$libraries/libQt6$path.so.6" || return
   done
+  dynamic=$(LC_ALL=C "${READELF:-readelf}" -dW -- "$libraries/libQt6Multimedia.so.6") || return
+  if [[ "$dynamic" == *"Shared library: [libpipewire-"* ]]; then
+    linux_validation_error "Qt Multimedia requires PipeWire at startup instead of loading it on demand"
+    return 1
+  fi
+  path=$(find "$root" -name 'libpipewire*.so*' \( -type f -o -type l \) -print -quit) || return
+  if [ -n "$path" ]; then
+    linux_validation_error "The Qt 6 payload bundles the host PipeWire client library: $path"
+    return 1
+  fi
   for path in platforms/libqxcb.so platforms/libqoffscreen.so sqldrivers/libqsqlite.so; do
     linux_require_file "$plugins/$path" || return
   done

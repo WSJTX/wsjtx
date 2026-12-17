@@ -229,7 +229,14 @@ class LinuxArtifactValidationTests(unittest.TestCase):
         )
         ldd.chmod(0o755)
         command = 'validate_linux_application_layout "$TREE" appimage'
-        env = dict(TREE=root, PATH=f"{bin_dir}:{os.environ['PATH']}", WSJTX_BUILD_QT_MAJOR=6)
+        readelf = bin_dir / "readelf"
+        readelf.write_text(
+            '#!/bin/sh\n'
+            'test "$3" -ef "$TREE/usr/lib/libQt6Multimedia.so.6" || exit 1\n'
+            'printf " 0x00000001 (NEEDED) Shared library: [%s]\\n" "${NEEDED:-libpulse.so.0}"\n'
+        )
+        readelf.chmod(0o755)
+        env = dict(TREE=root, PATH=f"{bin_dir}:{os.environ['PATH']}", WSJTX_BUILD_QT_MAJOR=6, READELF=readelf)
         bundled = libraries / "libQt6Core.so.6"
         result = self.run_helper(command, QT_LIBRARY=bundled, **env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -239,6 +246,23 @@ class LinuxArtifactValidationTests(unittest.TestCase):
         result = self.run_helper(command, QT_LIBRARY=system, **env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("resolves Qt outside the bundled Qt 6 runtime", result.stderr)
+        result = self.run_helper(command, QT_LIBRARY=bundled, NEEDED="libpipewire-0.3.so.0", **env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires PipeWire at startup", result.stderr)
+        for library in (
+            libraries / "libpipewire-0.3.so.0",
+            libraries / "libpipewire-0.3.so.0.375.0",
+            root / "usr/plugins/audio/libpipewire-0.3.so",
+        ):
+            with self.subTest(library=library):
+                if library.suffix == ".so":
+                    library.symlink_to("missing.so")
+                else:
+                    library.touch()
+                result = self.run_helper(command, QT_LIBRARY=bundled, **env)
+                library.unlink()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("bundles the host PipeWire", result.stderr)
 
     def test_armhf_elf_metadata_accepts_eabi5_hard_float_loader(self):
         result = self.run_helper(
@@ -661,6 +685,7 @@ validate_linux_stripped_elf_tree "$TREE" "$MODE"
     def test_native_qt6_package_validator_rejects_unused_qt_artifacts(self):
         mutations = (
             ("valid", None, ""),
+            ("pipewire", "usr/lib/arm-linux-gnueabihf/libpipewire-0.3.so.0", "bundles the host PipeWire"),
             ("unused_lib", "usr/lib/wsjtx/qt6/lib/libQt6ShaderTools.so.6", "unused Qt 6 library"),
             ("test_lib", "usr/lib/wsjtx/qt6/lib/libQt6Test.so.6", "unused Qt 6 library"),
             ("embedded_plugin", "usr/lib/wsjtx/qt6/plugins/egldeviceintegrations/libqeglfs-kms-integration.so", "embedded Qt 6 plugin"),
@@ -721,6 +746,7 @@ validate_native_qt6_package "$TREE" "ca-certificates, libc6 (>= 2.35)"
                     command,
                     TREE=root,
                     QT_LIBRARY=libs / "libQt6Core.so.6",
+                    READELF="true",
                     PATH=f"{bin_dir}:{os.environ['PATH']}",
                     WSJTX_BUILD_QT_MAJOR=6,
                 )
