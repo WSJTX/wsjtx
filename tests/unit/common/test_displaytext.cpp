@@ -1619,6 +1619,77 @@ private slots:
     QCOMPARE (topVisibleDecode (display), QString {"P2 decode 00"});
   }
 
+  void highlightDecodePhrase_data ()
+  {
+    QTest::addColumn<QString> ("phrase");
+    for (auto text : {"CQ TA2ABC KN40", "W9XYZ TA2ABC RR73", "W9XYZ TA2ABC 73",
+                      "CQ DX TA2ABC/P KN40", "W9XYZ <TA2ABC> +05", "W9XYZ  TA2ABC -10",
+                      "CQ TEST 12345678901234567890123456789"})
+      QTest::newRow (text) << QString {text};
+  }
+
+  void highlightDecodePhrase ()
+  {
+    QFETCH (QString, phrase);
+    DisplayText display;
+    QString const prefix {"124445 -10  0.2 1234 ~ "};
+    display.insertText (prefix + phrase + " Turkey");
+    display.insertText ("124500 -10  0.2 1234 ~ W9XYZ TA2ABC R-05");
+    display.insertText ("CQ  TA2ABC KN40");
+    display.insertText ("W9XYZ TA2ABC -10");
+    display.insertText ("X" + phrase);
+    display.insertText (phrase + "/P");
+    display.highlight_callsign (phrase.toLower (), Qt::red, Qt::white, false);
+    QTextCursor cursor {display.document ()};
+    for (int i = 0; i < display.document ()->characterCount () - 1; ++i)
+      {
+        cursor.setPosition (i + 1);
+        bool const inside = i >= prefix.size () && i < prefix.size () + phrase.size ();
+        QCOMPARE (cursor.charFormat ().background ().color () == Qt::red, inside);
+        if (inside) QCOMPARE (cursor.charFormat ().foreground ().color (), QColor {Qt::white});
+      }
+  }
+
+  void highlightDecodePhraseAcrossPeriods ()
+  {
+    createConfiguration (false, false, true);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    QString const phrase {"CQ TA2ABC KN40"};
+    DecodedText const decoded {"060522 -10  0.3  815 ~ CQ TA2ABC KN40"};
+    display.insertText ("060507 -10  0.3  815 ~ " + phrase);
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", true, logbook, "20m"));
+    QVERIFY (display.toPlainText ().contains ("Turkey"));
+    display.highlight_callsign (phrase, Qt::cyan, Qt::black, true);
+    QVERIFY (!has_background (display, phrase, Qt::cyan));
+    QVERIFY (has_background (display, phrase, Qt::cyan, 1));
+    display.highlight_callsign (phrase, Qt::red, Qt::white, false);
+    display.refreshThemeColors ();
+    QVERIFY (has_background (display, phrase, Qt::red));
+    QVERIFY (has_background (display, "KN40", Qt::red, 1));
+    QVERIFY (!has_background (display, "Turkey", Qt::red));
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", true, logbook, "20m"));
+    QVERIFY (!has_background (display, phrase, Qt::red, 2));
+    display.highlight_callsign (phrase, {}, {}, false);
+    QVERIFY (!has_background (display, phrase, Qt::red));
+    QVERIFY (!has_background (display, "KN40", Qt::red, 1));
+  }
+
+  void rejectInvalidDecodePhrases ()
+  {
+    for (auto target : {" CQ TEST", "CQ TEST ", "   ", "CQ T.*", "CQ [TEST]", "CQ\tTEST",
+                        "CQ\nTEST", "CQ TEST 123456789012345678901234567890"})
+      {
+        DisplayText display;
+        display.insertText ("~ " + QString {target} + " END");
+        display.highlight_callsign (target, Qt::red, Qt::white, false);
+        QTextCursor cursor {display.document ()};
+        while (cursor.movePosition (QTextCursor::NextCharacter))
+          QVERIFY2 (cursor.charFormat ().background ().color () != Qt::red, target);
+      }
+  }
+
   void highlightCallsignMatchesCompleteTokensIgnoringCase ()
   {
     DisplayText display;
@@ -1677,6 +1748,7 @@ private slots:
     display.insertText ("K0ABC K4999ABC K5000ABC");
 
     QColor const bg {Qt::red};
+    display.highlight_callsign ("CQ K1ABC", bg, Qt::white, false);
     for (int i = 0; i <= 5000; ++i)
       {
         display.highlight_callsign (QString {"K%1ABC"}.arg (i), bg, Qt::white, false);

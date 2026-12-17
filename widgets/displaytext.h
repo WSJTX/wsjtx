@@ -157,6 +157,7 @@ private:
   Qt::MouseButton pressed_button_;
   ClickState click_state_;
 
+  void highlightDisplayedText (QString const&, Theme::TextStyle const&, bool last_period_only);
   void highlightCall (QString const&, Theme::TextStyle const&, bool last_period_only);
   QVector<int> decoded_message_positions (QString const&) const;
   void highlight_decoded_span (QVector<int> const&, int start, int length, Theme::TextStyle const&,

@@ -1136,19 +1136,27 @@ namespace
 
 namespace
 {
+  bool is_callsign_character (QChar c)
+  {
+    return (c >= QChar {'A'} && c <= QChar {'Z'})
+        || (c >= QChar {'a'} && c <= QChar {'z'})
+        || (c >= QChar {'0'} && c <= QChar {'9'})
+        || c == '/' || c == '<' || c == '>';
+  }
+
   bool is_callsign_text (QString const& text)
   {
-    if (text.isEmpty () || text.size () > 32)
-      {
-        return false;
-      }
+    return !text.isEmpty () && text.size () <= 32
+        && std::all_of (text.cbegin (), text.cend (), is_callsign_character);
+  }
+
+  bool is_decode_phrase (QString const& text)
+  {
+    if (text.size () > 37 || !text.contains (' ') || text.startsWith (' ') || text.endsWith (' '))
+      return false;
+
     return std::all_of (text.cbegin (), text.cend (), [] (QChar c) {
-      return (c >= QChar {'A'} && c <= QChar {'Z'})
-          || (c >= QChar {'a'} && c <= QChar {'z'})
-          || (c >= QChar {'0'} && c <= QChar {'9'})
-          || c == QChar {'/'}
-          || c == QChar {'<'}
-          || c == QChar {'>'};
+      return is_callsign_character (c) || c == ' ' || c == '+' || c == '-' || c == '.';
     });
   }
 
@@ -1187,6 +1195,11 @@ namespace
     return cursor;
   }
 
+  bool has_highlight (Theme::TextStyle const& style)
+  {
+    return style.role || style.authored.background.isValid () || style.authored.foreground.isValid ();
+  }
+
   int constexpr max_highlighted_calls {5000};
 }
 
@@ -1203,7 +1216,10 @@ void DisplayText::highlight_callsign (QString const& callsign, Theme::Text role,
 void DisplayText::highlight_callsign (QString const& callsign, QColor const& bg,
                                       QColor const& fg, bool last_period_only)
 {
-  highlightCall (callsign, {{bg, fg}}, last_period_only);
+  if (is_decode_phrase (callsign))
+    highlightDisplayedText (callsign, {{bg, fg}}, last_period_only);
+  else
+    highlightCall (callsign, {{bg, fg}}, last_period_only);
 }
 
 void DisplayText::highlightCall (QString const& callsign, Theme::TextStyle const& style, bool last_period_only)
@@ -1218,11 +1234,10 @@ void DisplayText::highlightCall (QString const& callsign, Theme::TextStyle const
       return;
     }
 
-  bool const apply_highlight = style.role || style.authored.background.isValid () || style.authored.foreground.isValid ();
   if (!last_period_only)
     {
       auto const key = callsign.toUpper ();
-      if (apply_highlight)
+      if (has_highlight (style))
         {
           if (highlighted_calls_.size () >= max_highlighted_calls && !highlighted_calls_.contains (key))
             {
@@ -1235,7 +1250,12 @@ void DisplayText::highlightCall (QString const& callsign, Theme::TextStyle const
           highlighted_calls_.remove (key);
         }
     }
+  highlightDisplayedText (callsign, style, last_period_only);
+}
 
+void DisplayText::highlightDisplayedText (QString const& target, Theme::TextStyle const& style, bool last_period_only)
+{
+  bool const apply_highlight = has_highlight (style);
   QTextCharFormat old_format {currentCharFormat ()};
   QTextCursor cursor {document ()};
   if (last_period_only)
@@ -1250,7 +1270,7 @@ void DisplayText::highlightCall (QString const& callsign, Theme::TextStyle const
         }
       cursor = period_start;
     }
-  while (!(cursor = find_callsign (*document (), callsign, cursor)).isNull ())
+  while (!(cursor = find_callsign (*document (), target, cursor)).isNull ())
     {
       if (apply_highlight)
         {

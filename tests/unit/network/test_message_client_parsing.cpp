@@ -467,6 +467,27 @@ private Q_SLOTS:
     QCOMPARE (switches[0][0].toString (), QStringLiteral ("Contest"));
   }
 
+  void forwardsHighlightPhrases ()
+  {
+    TestPeer peer;
+    QVERIFY (peer.start ());
+    QSignalSpy highlights {peer.client.get (), &MessageClient::highlight_callsign};
+    QColor const bg {Qt::gray};
+    QColor const fg {Qt::black};
+    for (quint32 schema : {2u, 3u})
+      for (QByteArray const target : {"CQ TA2ABC KN40", "W9XYZ TA2ABC RR73", "W9XYZ TA2ABC 73"})
+        {
+          bool const last_only = schema == 3;
+          QVERIFY (peer.send (highlightMessage (target, bg, fg, last_only, schema)));
+          QTRY_COMPARE (highlights.size (), 1);
+          auto const args = highlights.takeFirst ();
+          QCOMPARE (args[0].toString (), QString::fromUtf8 (target));
+          QCOMPARE (args[1].value<QColor> (), bg);
+          QCOMPARE (args[2].value<QColor> (), fg);
+          QCOMPARE (args[3].toBool (), last_only);
+        }
+  }
+
   void rejectsTruncatedHighlightCallsign ()
   {
     TestPeer peer;
