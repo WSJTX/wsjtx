@@ -1871,7 +1871,8 @@ private:
   bool m_jttyOverPrefixed {false};    // this over's text already got the MyCall prefix
   int m_jttyLiveEntryCommitted {0};  // Tx_Message chars already sent/queued; locked against edits.
   QString m_jttyLiveEntryLockedText;  // cached committed prefix, to detect edits that touch it
-  struct PendingLiveEntryCommit { qint64 requestId; int start, end; int totalUnits {0}; };
+  // cwReport: the report a CW span's %R sends, logged once the span has played.
+  struct PendingLiveEntryCommit { qint64 requestId; int start, end; int totalUnits {0}; QString cwReport {}; };
   // Committed spans not yet confirmed fully transmitted; drives progressive sent/queued coloring and reject-triggered unlocking.
   QVector<PendingLiveEntryCommit> m_jttyLiveEntryPending;
   // Progress from commits that have fully drained since the box was last cleared, in the units the mode counts: JTTY frames, CW characters.

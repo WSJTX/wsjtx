@@ -345,6 +345,9 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
   m_jttyDiddleFrames = 0;   // real text: the unbroken diddle run ends here
   m_jttyLiveEntryPending.append ({requestId, m_jttyLiveEntryCommitted,
                                   m_jttyLiveEntryCommitted + expandedLength});
+  if (m_mode == "CW" && plan.text.contains (QStringLiteral ("%R"), Qt::CaseInsensitive)) {
+    m_jttyLiveEntryPending.last ().cwReport = cwReport ();
+  }
   m_jttyLiveEntryCommitted += expandedLength;
   applyJttyLiveEntryFormatting ();
   m_guardingJttyLiveEntryLock = false;
@@ -1523,11 +1526,6 @@ bool MainWindow::sendJttyFunctionKey(int index)
     return true;
   }
   bool const startsNextQso = control.startsNextQso ();
-  // A macro carrying %R sends the report in the R: field, so the log can
-  // record what actually went out rather than what happens to be typed.
-  if (m_mode == "CW" && control.text.contains (QStringLiteral ("%R"), Qt::CaseInsensitive)) {
-    m_cwReportSent = cwReport ();
-  }
 
   // Expanded now, so the operator sees exactly what will go out. The trailing
   // space completes the last word, so the whole macro commits in one piece:

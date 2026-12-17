@@ -813,6 +813,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
     for (int i = 0; i < m_jttyLiveEntryPending.size (); ++i) {
       if (m_jttyLiveEntryPending[i].requestId == requestId) {
         m_jttyLiveEntryUnitsSent += m_jttyLiveEntryPending[i].totalUnits;
+        // The log records a report only once it has actually gone out.
+        if (!m_jttyLiveEntryPending[i].cwReport.isEmpty ())
+          m_cwReportSent = m_jttyLiveEntryPending[i].cwReport;
         m_jttyLiveEntryPending.remove (i);
         m_guardingJttyLiveEntryLock = true;
         applyJttyLiveEntryFormatting ();
