@@ -350,9 +350,8 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
   m_jttyDiddleFrames = 0;   // real text: the unbroken diddle run ends here
   m_jttyLiveEntryPending.append ({requestId, m_jttyLiveEntryCommitted,
                                   m_jttyLiveEntryCommitted + expandedLength});
-  if (m_mode == "CW" && (plan.text.contains (QStringLiteral ("%R"), Qt::CaseInsensitive)
-                         || Cw::sendsReport (expanded, cwReport ()))) {
-    m_jttyLiveEntryPending.last ().cwReport = cwReport ();
+  if (m_mode == "CW") {
+    m_jttyLiveEntryPending.last ().cwReport = Cw::reportSent (expanded, cwReport ());
   }
   m_jttyLiveEntryCommitted += expandedLength;
   applyJttyLiveEntryFormatting ();

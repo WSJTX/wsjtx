@@ -199,9 +199,9 @@ QsoLogData MainWindow::captureLogQso ()
     break;
   default: break;
   }
-  // CW has no decoder to measure an SNR, so the report is the one the
-  // operator sent with %R, if any.
-  if (m_mode == "CW" && !m_cwReportSent.isEmpty ()) m_rptSent = m_cwReportSent;
+  // CW has no decoder to measure an SNR, so the report is the last one that
+  // went out, if any; never one left over from another mode.
+  if (m_mode == "CW") m_rptSent = m_cwReportSent;
 
   QsoLogData data;
   data.call = m_hisCall;

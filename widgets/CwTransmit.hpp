@@ -2,6 +2,7 @@
 #ifndef CW_TRANSMIT_HPP_
 #define CW_TRANSMIT_HPP_
 
+#include <QRegularExpression>
 #include <QString>
 #include <QVector>
 
@@ -87,14 +88,26 @@ namespace Cw
     return rxVfoInCw ? rxDial : rxDial + toneHz;
   }
 
-  // Whether text sends the report as a word of its own. A macro's %R is
-  // expanded as it goes into the Tx box, so the report, not the token, is
-  // what reaches the commit.
-  inline bool sendsReport (QString const& text, QString const& report)
+  // An RST report, with N for a cut 9: 559, 55N, 5NN, 339. T is 9 or N,
+  // which also keeps band names such as 144, 222 and 432 out.
+  inline bool isRstReport (QString const& word)
   {
-    if (report.isEmpty ()) return false;
+    static QRegularExpression const rst {QStringLiteral ("^[1-5][1-9N][9N]$")};
+    return rst.match (word).hasMatch ();
+  }
+
+  // The report text sends, for the log: the one in the Rpt: box if it goes
+  // out as a word of its own, else the last RST-shaped word, else none.
+  // Macros are expanded as they go into the Tx box, so a %R arrives here as
+  // the report itself.
+  inline QString reportSent (QString const& text, QString const& configured)
+  {
     auto const words = text.toUpper ().split (QLatin1Char (' '), Qt::SkipEmptyParts);
-    return words.contains (report.toUpper ());
+    auto const report = configured.toUpper ();
+    if (!report.isEmpty () && words.contains (report)) return report;
+    for (auto i = words.size () - 1; i >= 0; --i)
+      if (isRstReport (words.at (i))) return words.at (i);
+    return {};
   }
 
   // Whether text has anything to key. Text without one would be retried at

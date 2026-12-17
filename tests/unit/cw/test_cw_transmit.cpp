@@ -45,15 +45,30 @@ private slots:
     QCOMPARE (third.at (0).text, QStringLiteral ("K"));
   }
 
-  // F6 puts "55N", not "%R", in the Tx box: the commit has to recognize the
-  // report itself for the log to record it.
-  void reportIsRecognizedAsAWord ()
+  // F6 puts "55N", not "%R", in the Tx box, and an operator may type the
+  // report: the commit has to recognize the report itself for the log.
+  void reportSentIsRecognized_data ()
   {
-    QVERIFY (Cw::sendsReport (QStringLiteral ("55N 55N "), QStringLiteral ("55N")));
-    QVERIFY (Cw::sendsReport (QStringLiteral ("ur 559 559"), QStringLiteral ("559")));
-    QVERIFY (!Cw::sendsReport (QStringLiteral ("1559 KHZ"), QStringLiteral ("559")));
-    QVERIFY (!Cw::sendsReport (QStringLiteral ("CQ DE K1JT"), QStringLiteral ("55N")));
-    QVERIFY (!Cw::sendsReport (QStringLiteral ("55N"), QString {}));
+    QTest::addColumn<QString> ("text");
+    QTest::addColumn<QString> ("configured");
+    QTest::addColumn<QString> ("expected");
+    QTest::newRow ("Rpt macro") << QStringLiteral ("55N 55N ") << QStringLiteral ("55N") << QStringLiteral ("55N");
+    QTest::newRow ("typed, Rpt: empty") << QStringLiteral ("UR 559 559") << QStringLiteral ("55N") << QStringLiteral ("559");
+    QTest::newRow ("lower case") << QStringLiteral ("ur 5nn") << QStringLiteral ("55N") << QStringLiteral ("5NN");
+    QTest::newRow ("Rpt: box wins") << QStringLiteral ("559 O") << QStringLiteral ("O") << QStringLiteral ("O");
+    QTest::newRow ("last RST wins") << QStringLiteral ("339 449") << QStringLiteral ("55N") << QStringLiteral ("449");
+    QTest::newRow ("inside a word") << QStringLiteral ("1559 KHZ") << QStringLiteral ("55N") << QString {};
+    QTest::newRow ("band names") << QStringLiteral ("144 222 432 1296") << QStringLiteral ("55N") << QString {};
+    QTest::newRow ("T not 9") << QStringLiteral ("558 575") << QStringLiteral ("55N") << QString {};
+    QTest::newRow ("no report") << QStringLiteral ("CQ DE K1JT 73") << QStringLiteral ("55N") << QString {};
+  }
+
+  void reportSentIsRecognized ()
+  {
+    QFETCH (QString, text);
+    QFETCH (QString, configured);
+    QFETCH (QString, expected);
+    QCOMPARE (Cw::reportSent (text, configured), expected);
   }
 
   void textWithNothingToKeyIsNotSendable_data ()
