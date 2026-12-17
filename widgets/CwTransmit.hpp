@@ -87,6 +87,16 @@ namespace Cw
     return rxVfoInCw ? rxDial : rxDial + toneHz;
   }
 
+  // Whether text sends the report as a word of its own. A macro's %R is
+  // expanded as it goes into the Tx box, so the report, not the token, is
+  // what reaches the commit.
+  inline bool sendsReport (QString const& text, QString const& report)
+  {
+    if (report.isEmpty ()) return false;
+    auto const words = text.toUpper ().split (QLatin1Char (' '), Qt::SkipEmptyParts);
+    return words.contains (report.toUpper ());
+  }
+
   // Whether text has anything to key. Text without one would be retried at
   // every refill and hold PTT up with nothing sent.
   inline bool hasSendable (QString const& text)

@@ -45,6 +45,17 @@ private slots:
     QCOMPARE (third.at (0).text, QStringLiteral ("K"));
   }
 
+  // F6 puts "55N", not "%R", in the Tx box: the commit has to recognize the
+  // report itself for the log to record it.
+  void reportIsRecognizedAsAWord ()
+  {
+    QVERIFY (Cw::sendsReport (QStringLiteral ("55N 55N "), QStringLiteral ("55N")));
+    QVERIFY (Cw::sendsReport (QStringLiteral ("ur 559 559"), QStringLiteral ("559")));
+    QVERIFY (!Cw::sendsReport (QStringLiteral ("1559 KHZ"), QStringLiteral ("559")));
+    QVERIFY (!Cw::sendsReport (QStringLiteral ("CQ DE K1JT"), QStringLiteral ("55N")));
+    QVERIFY (!Cw::sendsReport (QStringLiteral ("55N"), QString {}));
+  }
+
   void textWithNothingToKeyIsNotSendable_data ()
   {
     QTest::addColumn<QString> ("text");
