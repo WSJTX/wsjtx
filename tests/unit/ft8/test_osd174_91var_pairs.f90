@@ -1,14 +1,15 @@
 program test_osd174_91var_pairs
-! Compares osd174_91var, which uses a packed pair table for ndeep 3, with the
-! same decoder using the original pair table (boxit91var, fetchit91var).  Every
-! output must be identical, the floating-point ones to the last bit.  Most cases
-! use ndeep 3; every tenth uses ndeep 1 to 5, and ndeep 5 (ntau 19) takes the
-! original table in both.  The packed table must be used for ndeep 3 and for no
-! other ndeep.
+! Compares osd174_91var, which uses a packed pair table for ndeep 3 and 5, with
+! the same decoder using the original pair table (boxit91var, fetchit91var).
+! Every output must be identical, the floating-point ones to the last bit.  Most
+! cases use ndeep 3; every tenth uses ndeep 1 to 5.  The packed table must be
+! used for ndeep 3 and 5 and for no other ndeep.
 !
 ! usage: test_osd174_91var_pairs [ncases [normal|ties [curated] [case ...]]]   (default 3000)
 ! "ties": every input is hard decisions only, so many candidates tie exactly and
-! the order in which the search visits them decides the result.
+! the order in which the search visits them decides the result.  Ties cases use
+! ndeep 3, except cases 7, 17, 27, ... use ndeep 5, whose 19-bit keys share
+! table chains with other keys.
 ! With case numbers (1-based, at most ncases) only those cases are decoded; the
 ! inputs are still generated in sequence, so a case number names the same input
 ! whatever ncases is.  A replay of chosen cases only checks that the decoders
@@ -154,7 +155,10 @@ program test_osd174_91var_pairs
     endif
     ndeeps(ic)=3
     if(modulo(ic,10).eq.0) ndeeps(ic)=1+modulo(ic/10,5)
-    if(tiesonly) ndeeps(ic)=3
+    if(tiesonly) then
+      ndeeps(ic)=3
+      if(modulo(ic,10).eq.7) ndeeps(ic)=5
+    endif
   enddo
 
   allocate(ws)
@@ -180,8 +184,8 @@ program test_osd174_91var_pairs
           transfer(dmin1,1).ne.transfer(dmin2,1) .or. &
           any(cw1.ne.cw3) .or. any(m1.ne.m3) .or. nh1.ne.nh3 .or. &
           transfer(dmin1,1).ne.transfer(dmin3,1)
-    ! the packed table is used exactly for ndeep 3, and never when it is not asked for
-    bad = bad .or. pu1 .or. (pu3 .neqv. (ndeeps(ic).eq.3))
+    ! the packed table is used exactly for ndeep 3 and 5, and never when it is not asked for
+    bad = bad .or. pu1 .or. (pu3 .neqv. (ndeeps(ic).eq.3 .or. ndeeps(ic).eq.5))
     if(ndeeps(ic).eq.3) then
       nd=2
       call osd174_91var_core(llr,apmask,nd,m4,cw4,nh4,dmin4,1,0,.true.,pu4,ws)
@@ -204,7 +208,7 @@ program test_osd174_91var_pairs
   endif
   if(nargs.lt.3 .and. nok.lt.ncases/10) error stop 'test inputs do not exercise the pair pass'
 ! A curated normal list must reach every ndeep, so a list that loses the only
-! ndeep 5 case (the original-table fallback) is noticed.
+! ndeep 5 case (the 19-bit key) is noticed.
   if(curated .and. .not.tiesonly) then
     if(any(nseen.eq.0)) error stop 'curated list does not reach every ndeep'
   endif

@@ -3,10 +3,10 @@ module osd174_91var_mod
   public :: osd_pair_workspace, osd174_91var, osd174_91var_core
 
   integer, parameter :: N=174, K=91, M=N-K
-  integer, parameter :: NPAIR=K*(K-1)/2, NTAUMAX=14
+  integer, parameter :: NPAIR=K*(K-1)/2, NHEADBITS=14
 
   type :: osd_pair_workspace
-     integer :: ckey(K),pkey(NPAIR),head(0:2**NTAUMAX-1)
+     integer :: ckey(K),pkey(NPAIR),head(0:2**NHEADBITS-1)
      integer :: nxt(NPAIR),pi1(NPAIR),pi2(NPAIR)
   end type osd_pair_workspace
 
@@ -32,7 +32,7 @@ recursive subroutine osd174_91var_core(llr,apmask,ndeep,message77,cw,nhardmin,dm
 ! An ordered-statistics decoder for the (174,91) code.
 !
 ! slow_pairs selects the original pair table (boxit91var, fetchit91var) for the
-! second pre-processing rule; otherwise a packed table is used when ntau<=14.
+! second pre-processing rule; otherwise the packed table in ws is used.
 ! packed_used reports whether the second rule used the packed table.
 !
 use ldpc_174_91_generator, only : gen=>ldpc_174_91_systematic
@@ -52,7 +52,7 @@ logical, intent(out) :: packed_used
 type(osd_pair_workspace), intent(inout) :: ws
 real llr(N),rx(N),absrx(N)
 logical reset
-integer e20,ekey,key_mask
+integer e20,ekey,key_mask,bucket_mask
 logical lfast,systematic
 
 integer, DIMENSION(:,:), ALLOCATABLE :: indexes
@@ -233,16 +233,17 @@ do iorder=1,nord
    enddo
 enddo
 
-! ntau is set only for ndeep>=3, so it is read only once npre2 is known to be 1.
 lfast=npre2.eq.1 .and. .not.slow_pairs
-if(lfast) lfast=ntau.le.NTAUMAX
 packed_used=lfast
 if(lfast) then
 ! Second pre-processing rule with a packed pair table.  The first ntau parity
 ! bits of a pair of columns are one integer key; the pairs sharing a key form a
 ! chain in the order boxit91var would have stored them, and the search below
 ! walks the chains the way fetchit91var does, including what it returns when the
-! same key is looked up again straight after (lastpat, inext).
+! same key is looked up again straight after (lastpat, inext).  head is indexed
+! by the low NHEADBITS bits of the key, so a chain may also hold pairs with
+! other keys (ntau=19); the walk skips them, which keeps the order of the pairs
+! that match.
    call report_packed_pass(.true.)
    do j=1,K
       ws%ckey(j)=0
@@ -260,10 +261,11 @@ if(lfast) then
          ws%pi2(ntotal)=i2
       enddo
    enddo
-   ws%head(0:2**ntau-1)=0
+   bucket_mask=2**min(ntau,NHEADBITS)-1
+   ws%head(0:bucket_mask)=0
    do n1=ntotal,1,-1
-      ws%nxt(n1)=ws%head(ws%pkey(n1))
-      ws%head(ws%pkey(n1))=n1
+      ws%nxt(n1)=ws%head(iand(ws%pkey(n1),bucket_mask))
+      ws%head(iand(ws%pkey(n1),bucket_mask))=n1
    enddo
    e20=0
    do i=1,ntau
@@ -287,15 +289,16 @@ if(lfast) then
          ipat=ekey
          if(i2.gt.0) ipat=ieor(ipat,ishft(1,ntau-i2))
          do
-            ip=ws%head(ipat)
-            if(lastpat.ne.ipat .and. ip.gt.0) then
+            ip=inext
+            if(lastpat.ne.ipat) ip=ws%head(iand(ipat,bucket_mask))
+            do while(ip.gt.0)
+               if(ws%pkey(ip).eq.ipat) exit
+               ip=ws%nxt(ip)
+            enddo
+            if(ip.gt.0) then
                in1=ws%pi1(ip)
                in2=ws%pi2(ip)
                inext=ws%nxt(ip)
-            elseif(lastpat.eq.ipat .and. inext.gt.0) then
-               in1=ws%pi1(inext)
-               in2=ws%pi2(inext)
-               inext=ws%nxt(inext)
             else
                in1=-1
                in2=-1
