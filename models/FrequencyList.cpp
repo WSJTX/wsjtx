@@ -69,6 +69,7 @@ namespace
       {1839000, Modes::JTTY, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // shares JT9's dial freq (JT9 now low-traffic)
       {1839000, Modes::FST4, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {1840000, Modes::FT8, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
+      {1830000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
 
       // Band plans (all USB dial unless stated otherwise)
       //
@@ -106,6 +107,7 @@ namespace
       {3568600, Modes::FST4W, IARURegions::ALL, "","", QDateTime(), QDateTime(), false}, // needs guard marker and lock out
       {3575000, Modes::FT4, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},  // provisional
       {3568000, Modes::FT4, IARURegions::R3, "","", QDateTime(), QDateTime(), false},   // provisional
+      {3530000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
 
       {5357000, Modes::JT65, IARURegions::ALL, "","", QDateTime(), QDateTime(), false}, // provisional
       {5357000, Modes::JT9, IARURegions::ALL, "","", QDateTime(), QDateTime(), false}, // provisional
@@ -151,6 +153,7 @@ namespace
       {7078000, Modes::JT9, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {7078000, Modes::JTTY, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // shares JT9's dial freq (JT9 now low-traffic)
       {7047500, Modes::FT4, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // provisional - moved
+      {7030000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
                                                // up 500Hz to clear
                                                // W1AW code practice QRG
 
@@ -188,6 +191,7 @@ namespace
       {10140000, Modes::JT9, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {10140000, Modes::FT4, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // provisional
       {10140000, Modes::JTTY, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // conventional RTTY frequency; band's upper edge (10150) leaves no room for a +10 kHz nudge
+      {10130000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
 
       // Band plans (all USB dial unless stated otherwise)
       //
@@ -234,6 +238,7 @@ namespace
       {14078000, Modes::JT9, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {14080000, Modes::FT4, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // provisional
       {14090000, Modes::JTTY, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // conventional RTTY freq + 10 kHz
+      {14030000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
 
       // Band plans (all USB dial unless stated otherwise)
       //
@@ -270,6 +275,7 @@ namespace
       {18104000, Modes::FT4, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // provisional
       {18104600, Modes::WSPR, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {18104600, Modes::FST4W, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
+      {18080000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
 
       {21074000, Modes::FT8, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
       {21091000, Modes::FT8, IARURegions::ALL, "","", QDateTime(), QDateTime(), false}, // DXpedition
@@ -279,6 +285,7 @@ namespace
       {21094600, Modes::FST4W, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {21140000, Modes::FT4, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
       {21090000, Modes::JTTY, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // conventional RTTY freq + 10 kHz
+      {21030000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
 
       {24911000, Modes::FT8, IARURegions::ALL, "","", QDateTime(), QDateTime(), false}, // DXpedition
       {24915000, Modes::FT8, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
@@ -288,6 +295,7 @@ namespace
       {24920000, Modes::JTTY, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // conventional RTTY frequency; US narrow data segment (24920-24925) leaves no room for a +10 kHz nudge
       {24924600, Modes::WSPR, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {24924600, Modes::FST4W, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
+      {24910000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
 
       {28074000, Modes::FT8, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
       {28091000, Modes::FT8, IARURegions::ALL, "","", QDateTime(), QDateTime(), false}, // DXpedition
@@ -297,6 +305,7 @@ namespace
       {28124600, Modes::WSPR, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {28124600, Modes::FST4W, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {28180000, Modes::FT4, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
+      {28030000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
 
       {50160000, Modes::JTTY, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
       {50200000, Modes::Echo, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
@@ -316,6 +325,7 @@ namespace
       {50313000, Modes::FT8, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
       {50318000, Modes::FT4, IARURegions::ALL, "","", QDateTime(), QDateTime(), true}, // provisional
       {50323000, Modes::FT8, IARURegions::ALL, "","", QDateTime(), QDateTime(), false}, // intercontinental
+      {50080000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
       
       {70102000, Modes::JT65, IARURegions::R1, "","", QDateTime(), QDateTime(), false},
       {70104000, Modes::JT9, IARURegions::R1, "","", QDateTime(), QDateTime(), false},
@@ -335,11 +345,13 @@ namespace
       {144150000, Modes::MSK144, IARURegions::R2, "","", QDateTime(), QDateTime(), false},
       {144489000, Modes::WSPR, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
       {144489000, Modes::FST4W, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
+      {144080000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
       
       {222065000, Modes::Echo, IARURegions::R2, "","", QDateTime(), QDateTime(), false},
       {222065000, Modes::JT65, IARURegions::R2, "","", QDateTime(), QDateTime(), false},
       {222065000, Modes::Q65, IARURegions::R2, "","", QDateTime(), QDateTime(), false},
       {222174000, Modes::FT8, IARURegions::R2, "","", QDateTime(), QDateTime(), true},
+      {222080000, Modes::CW, IARURegions::R2, "","", QDateTime(), QDateTime(), true},
 	  
       {432065000, Modes::Echo, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {432065000, Modes::JT65, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
@@ -347,9 +359,11 @@ namespace
       {432300000, Modes::WSPR, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
       {432360000, Modes::MSK144, IARURegions::ALL, "","", QDateTime(), QDateTime(), false},
       {432065000, Modes::Q65, IARURegions::ALL,"EME","", QDateTime(), QDateTime(), false},
+      {432030000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
       
       {902065000, Modes::JT65, IARURegions::R2, "","", QDateTime(), QDateTime(), false},
       {902065000, Modes::Q65, IARURegions::R2, "","", QDateTime(), QDateTime(), false},
+      {903030000, Modes::CW, IARURegions::R2, "","", QDateTime(), QDateTime(), true},
       
       {1296065000, Modes::Echo, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
       {1296065000, Modes::JT65, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
@@ -387,6 +401,7 @@ namespace
       {10368100000, Modes::Echo, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
       {10368200000, Modes::JT4, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
       {10368200000, Modes::Q65, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
+      {10368030000, Modes::CW, IARURegions::ALL, "","", QDateTime(), QDateTime(), true},
       {10489540000, Modes::ALL, IARURegions::ALL,"QO-100 Downlink","", QDateTime(), QDateTime(), false},
 	  
       {24048100000, Modes::Echo, IARURegions::ALL,"","", QDateTime(), QDateTime(), false},
