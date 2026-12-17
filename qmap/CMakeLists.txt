@@ -54,7 +54,7 @@ wsjt_qt_add_resources (qmap_RESOURCES_RCC about.qrc)
 add_executable (qmap ${qmap_CXXSRCS} ${qmap_CSRCS} ${qmap_GENUISRCS} ${qmap_RESOURCES_RCC} qmap.rc)
 wsjt_qt_link_gui_entrypoint (qmap)
 target_include_directories (qmap PRIVATE ${CMAKE_SOURCE_DIR} ${FFTW3_INCLUDE_DIRS})
-target_link_libraries (qmap wsjt_qt qmap_impl ${FFTW3_LIBRARIES} ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Network Usb::Usb)
+target_link_libraries (qmap PRIVATE wsjt_qt qmap_impl ${FFTW3_LIBRARIES} ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Network Usb::Usb)
 
 if (WSJT_CREATE_WINMAIN)
   set_target_properties (qmap PROPERTIES WIN32_EXECUTABLE ON)

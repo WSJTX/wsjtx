@@ -411,7 +411,7 @@ if (TARGET wsjt_fort_omp)
     test_streaming_emit_progress_thread.c ${CMAKE_SOURCE_DIR}/lib/stream_decode.c
     ${CMAKE_SOURCE_DIR}/lib/stream_stdin.c)
   wsjt_link_fortran_openmp (test_streaming_emit_progress)
-  target_link_libraries (test_streaming_emit_progress Threads::Threads wsjt_fortran_openmp)
+  target_link_libraries (test_streaming_emit_progress PRIVATE Threads::Threads wsjt_fortran_openmp)
   add_test (NAME test_streaming_emit_progress
     COMMAND ${CMAKE_COMMAND} -DTEST_EXECUTABLE=$<TARGET_FILE:test_streaming_emit_progress>
       -P ${CMAKE_CURRENT_SOURCE_DIR}/verify_streaming_emit_progress.cmake)

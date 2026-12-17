@@ -1,7 +1,7 @@
 function (wsjt_qt_link_gui_entrypoint target)
   if (WIN32 AND MINGW AND WSJTX_QT_MAJOR STREQUAL "6" AND WSJT_CREATE_WINMAIN)
     # Resolve Qt's entry point before archives that also contain Fortran programs.
-    target_link_libraries (${target} mingw32 Qt6::EntryPointImplementation)
+    target_link_libraries (${target} PRIVATE mingw32 Qt6::EntryPointImplementation)
   endif ()
 endfunction ()
 

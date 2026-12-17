@@ -592,7 +592,7 @@ endfunction ()
 # Link the OpenMP Fortran variant onto an app target (jt9, wsjtx).
 # Per-app stack/heap sizing stays at the call site.
 function (wsjt_link_fortran_openmp tgt)
-  target_link_libraries (${tgt} wsjt_fort_omp)
+  target_link_libraries (${tgt} PRIVATE wsjt_fort_omp)
   set_target_properties (${tgt} PROPERTIES
     Fortran_MODULE_DIRECTORY ${WSJT_FORTRAN_OPENMP_MODULE_DIR})
 endfunction ()
@@ -1205,13 +1205,13 @@ endif ()
 
 if (WSJT_BUILD_FORTRAN_OPENMP)
   wsjt_link_fortran_openmp (jt9)
-  target_link_libraries (jt9 wsjt_cxx)
+  target_link_libraries (jt9 PRIVATE wsjt_cxx)
   if (WIN32)
     set_property (TARGET jt9 APPEND_STRING PROPERTY
       LINK_FLAGS " -Wl,--stack,16777216")
   endif ()
 else ()
-  target_link_libraries (jt9 wsjt_fort wsjt_cxx)
+  target_link_libraries (jt9 PRIVATE wsjt_fort wsjt_cxx)
 endif ()
 
 # Build wsjt-codec with shared-memory worker mode disabled.
@@ -1234,16 +1234,16 @@ if (WSJT_BUILD_FORTRAN_OPENMP)
     set_property (TARGET wsjt-codec APPEND_STRING PROPERTY
       LINK_FLAGS " -Wl,--stack,16777216")
   endif ()
-  target_link_libraries (wsjt-codec wsjt_cxx)
+  target_link_libraries (wsjt-codec PRIVATE wsjt_cxx)
 else ()
-  target_link_libraries (wsjt-codec wsjt_fort wsjt_cxx)
+  target_link_libraries (wsjt-codec PRIVATE wsjt_fort wsjt_cxx)
 endif ()
 # lib/stream_stdin.c reads stdin on its own thread.
 find_package (Threads REQUIRED)
-target_link_libraries (wsjt-codec Threads::Threads)
+target_link_libraries (wsjt-codec PRIVATE Threads::Threads)
 # WSPR decodes through wsprd_decode (lib/wsprd/wsprd_decode.h), over the
 # decoder the Fortran archive holds (wsjt_wspr).
-target_link_libraries (wsjt-codec wsprd_decode)
+target_link_libraries (wsjt-codec PRIVATE wsprd_decode)
 
 if (WSJT_ENABLE_TESTS AND (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
   if (APPLE)
@@ -1437,11 +1437,11 @@ set_target_properties (wsjtx PROPERTIES
 
 target_include_directories (wsjtx PRIVATE ${FFTW3_INCLUDE_DIRS})
 # Static Qt consumers must precede the selected Fortran archive.
-target_link_libraries (wsjtx ${WSJT_QT_PACKAGE}::SerialPort ${WSJT_QT_PACKAGE}::Network wsjt_cxx wsjt_qt wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
+target_link_libraries (wsjtx PRIVATE ${WSJT_QT_PACKAGE}::SerialPort ${WSJT_QT_PACKAGE}::Network wsjt_cxx wsjt_qt wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
 # On macOS the app links the non-OpenMP variant while jt9 carries the GNU
 # OpenMP runtime separately; this keeps Apple Clang libomp out of the bundle.
 if ((NOT WSJT_BUILD_FORTRAN_OPENMP) OR APPLE)
-  target_link_libraries (wsjtx wsjt_fort)
+  target_link_libraries (wsjtx PRIVATE wsjt_fort)
 else ()
   wsjt_link_fortran_openmp (wsjtx)
   if (WIN32)
@@ -1457,7 +1457,7 @@ endif ()
 if (APPLE AND WSJTX_QT_MAJOR STREQUAL "6" AND QT_FEATURE_permissions)
   set_target_properties (wsjtx PROPERTIES
     _qt_has_QDarwinMicrophonePermissionPlugin_usage_description TRUE)
-  target_link_libraries (wsjtx
+  target_link_libraries (wsjtx PRIVATE
     Qt6::QDarwinMicrophonePermissionPlugin
     Qt6::QDarwinMicrophonePermissionPlugin_init)
 endif ()
@@ -1924,7 +1924,7 @@ add_executable (message_aggregator
   )
 wsjt_qt_link_gui_entrypoint (message_aggregator)
 wsjt_enable_qt_automoc (message_aggregator)
-target_link_libraries (message_aggregator wsjt_qt ${WSJT_QT_PACKAGE}::Widgets wsjtx_udp-static)
+target_link_libraries (message_aggregator PRIVATE wsjt_qt ${WSJT_QT_PACKAGE}::Widgets wsjtx_udp-static)
 
 if (WSJT_CREATE_WINMAIN)
   set_target_properties (message_aggregator PROPERTIES WIN32_EXECUTABLE ON)
