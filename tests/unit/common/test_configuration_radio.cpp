@@ -1809,6 +1809,41 @@ private:
   };
 
 private slots:
+  void preparingAnAlreadyPreparedModeSendsNothing_data ()
+  {
+    QTest::addColumn<bool> ("cwReceiveMode");
+    QTest::newRow ("same mode on both VFOs") << false;
+    QTest::newRow ("CW on the Rx VFO") << true;
+  }
+
+  // Once the rig has reported the mode the policy asked for, preparing the same
+  // mode again is a no-op. With a receive-mode override the rig reports the Rx
+  // VFO's mode, so the check has to compare against that.
+  void preparingAnAlreadyPreparedModeSendsNothing ()
+  {
+    QFETCH (bool, cwReceiveMode);
+    auto& d = dialog ();
+    auto const& rigs = d.transceiver_factory_.supported_transceivers ();
+    QString splitRig;
+    for (auto const& name : rigs.keys ())
+      if (rigs.value (name).can_set_split_mode_) {splitRig = name; break;}
+    if (splitRig.isEmpty ()) QSKIP ("no rig that can set the split mode");
+    d.rig_params_.rig_name = splitRig;
+    d.data_mode_ = Configuration::data_mode_data;
+    Keying k {*configuration_, d, TransceiverFactory::split_mode_rig, 14074000};
+    QVERIFY (configuration_->split_receive_mode_available ());
+    if (cwReceiveMode) configuration_->receive_mode_override (Transceiver::CW);
+    QVERIFY (configuration_->prepare_radio_mode ());
+    QVERIFY (!k.commands.isEmpty ());
+    // What the transceiver reports back once the rig is in the requested mode.
+    d.handle_mode_status ({d.expected_rig_mode (), Transceiver::ModeStatusKind::Observed},
+                          d.transceiver_command_number_);
+    QVERIFY (configuration_->radio_mode_ready ());
+    k.commands.clear ();
+    for (int i = 0; i < 3; ++i) QVERIFY (configuration_->prepare_radio_mode ());
+    QCOMPARE (k.commands.size (), 0);
+  }
+
   void keyingUsesTheRequestedTxFrequencyAfterAnUnsolicitedVfoBReport ()
   {
     Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_rig, 14074000};

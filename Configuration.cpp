@@ -8067,11 +8067,9 @@ bool Configuration::impl::prepare_radio_mode ()
   notify_mode_control (previous);
   if (desired == Transceiver::UNK || operating_rig_is_dummy ()) return true;
   if (radio_mode_policy_.state () == RadioModePolicy::State::Preparing) return true;
-  auto const desired_rx = effective_receive_mode () == Transceiver::UNK
-    ? desired : effective_receive_mode ();
+  // The rig reports the Rx VFO's mode, which with an override is not desired.
   if (radio_mode_policy_.ready () && radio_mode_policy_.has_prepared ()
-      && cached_rig_state_.mode () == desired
-      && cached_rig_state_.rx_mode () == desired_rx) return true;
+      && cached_rig_state_.mode () == expected_rig_mode ()) return true;
   if (!frequency_change_allowed (RigFrequencyChangePolicy::ChangeKind::NominalQsy)
       || !have_rig () || !cached_rig_state_.frequency ()) return false;
   cached_rig_state_.online (true);
