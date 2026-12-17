@@ -121,6 +121,37 @@ class QtReleaseSourceTests(unittest.TestCase):
                 self.assertEqual((notice / "patches" / name).read_bytes(),
                                  (self.root / SOURCE.PATCH_DIR / name).read_bytes())
 
+    def test_linux_audio_sdk_requires_enabled_backends_loader_and_matching_patch(self):
+        header = (self.prefix / "include/QtMultimedia" / SOURCE.QT_VERSION
+                  / "QtMultimedia/private/qtmultimedia-config_p.h")
+        features = ("pulseaudio", "pipewire", "pipewire_symbolloader")
+        enabled = "".join(f"#define QT_FEATURE_{feature} 1\n" for feature in features)
+        patch = self.write(self.root / SOURCE.PIPEWIRE_OPT_IN, "opt-in patch\n")
+        installed = self.write(self.prefix / "qt6-applied-patches" / patch.name, patch.read_text())
+        manifest = self.prefix / SOURCE.RECEIPTS[2]
+        receipt = f"qtmultimedia\t{SOURCE.digest(patch)}\t{SOURCE.PIPEWIRE_OPT_IN.as_posix()}\n"
+        self.write(manifest, self.patch_receipt + receipt)
+        self.write(header, enabled)
+        SOURCE.verify_linux_audio(self.prefix)
+
+        for feature in features:
+            with self.subTest(feature=feature):
+                self.write(header, enabled.replace(f"{feature} 1", f"{feature} -1"))
+                with self.assertRaisesRegex(ValueError, f"QT_FEATURE_{feature} "):
+                    SOURCE.verify_linux_audio(self.prefix)
+
+        self.write(header, enabled)
+        for row in ("", receipt.replace(SOURCE.digest(patch), "0" * 64)):
+            with self.subTest(receipt=row):
+                self.write(manifest, self.patch_receipt + row)
+                with self.assertRaisesRegex(ValueError, "PipeWire patch receipt"):
+                    SOURCE.verify_linux_audio(self.prefix)
+
+        self.write(manifest, self.patch_receipt + receipt)
+        self.write(installed, "different patch\n")
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            SOURCE.verify_linux_audio(self.prefix)
+
     def test_notice_rejects_unrecorded_patch_bytes(self):
         self.write(self.installed_patch, "different patch bytes\n")
         with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):

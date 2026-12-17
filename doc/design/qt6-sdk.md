@@ -11,7 +11,10 @@ runtime.
 
 Release SDKs apply the SHA-256-pinned security backports in
 `.github/scripts/qt6-security-patches.tsv`. The 6.12.1 release manifest contains no additional security patches.
-Linux release builds apply the PulseAudio device and sound-effect patches.
+Linux release builds apply the PulseAudio device and sound-effect patches
+and the native PipeWire opt-in patch. The native and ARMHF SDK builders
+verify that PulseAudio, PipeWire and the PipeWire runtime loader are enabled
+in the installed Qt Multimedia headers and check the PipeWire patch receipt.
 Windows release builds apply the shared sound-effect completion code and its
 WASAPI backend patch.
 Packaged notices record the exact inputs used, and public release assembly
@@ -55,7 +58,7 @@ uses Qt's bundled JPEG library.
   It keeps the cumulative input frame count at 64 bits when calculating
   `QAudioSource::processedUSecs()`. At 48 kHz the original signed 32-bit
   conversion returns zero after 12 hours and 26 minutes of capture.
-- **Linux PulseAudio (`--pulse-device-fixes`)**:
+- **Linux audio (`--pulse-device-fixes`)**:
   `.github/patches/qt6/qt6.12.1-pulse-device-fixes.patch` restores PulseAudio
   monitor input enumeration, emits input/output removal signals after releasing
   device-map locks, and sets `PA_STREAM_DONT_MOVE` on capture and playback
@@ -65,8 +68,28 @@ uses Qt's bundled JPEG library.
   The sound-effect patch keeps the final voice active while PulseAudio reports
   unplayed sample frames, so suspending the sink at natural completion preserves
   the end of a WAV alert.
-  Linux GUI builds use the XCB backend on X11 or XWayland. Linux audio uses
-  PulseAudio, including its compatibility server on PipeWire systems.
+  Linux GUI builds use the XCB backend on X11 or XWayland.
+  `qt6.12.1-pipewire-opt-in.patch` keeps PulseAudio as the default, including
+  on desktops running `pipewire-pulse`. The SDK loads the host PipeWire library
+  at runtime. To test native audio with separate settings, launch
+  `QT_AUDIO_BACKEND=pipewire wsjtx --rig-name PipeWireTest` and select the
+  devices in Settings | Audio. Qt chooses one backend per process and falls
+  back to PulseAudio if native PipeWire is unavailable. The host client
+  library must provide `pw_check_library_version`, introduced in PipeWire
+  0.3.75. Stock Debian Bookworm (0.3.65) therefore uses PulseAudio even
+  when native PipeWire is requested.
+  With Monitor active, use `wpctl status` to locate the stream, then
+  `wpctl inspect` on its node and the corresponding `client.id`.
+  A client with `client.api = "pipewire-pulse"` uses the compatibility server.
+  Native Qt lists source nodes as inputs and does not create
+  PulseAudio-style monitor inputs for sinks. Omit `QT_AUDIO_BACKEND` to
+  return to the default on the next launch.
+
+  Use virtual devices when testing external routing. With PipeWire 1.4.2
+  and WirePlumber 0.5.8, changing an active Qt stream's `target.object`
+  metadata added a second route while the original route remained active.
+  Playback reached both outputs. Check the links with `pw-link -l` before
+  using a radio. Changing the desktop default alone kept the selected route.
 - **macOS (`--controlled-macos --deployment-target 14.4`)**:
   Both Apple Silicon (`arm64`) and Intel (`x86_64`) target macOS 14.4 using
   SecureTransport for TLS and Qt's bundled third-party codecs/fonts without

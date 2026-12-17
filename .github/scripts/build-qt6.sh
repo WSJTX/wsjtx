@@ -12,7 +12,7 @@ Sources, configure/build logs and resumable Ninja trees remain in --work-root un
 --clean-build-dirs removes each module's archive and Ninja build directory after install.
 --bundled-jpeg uses the bundled JPEG library in Qt's image format plugin.
 --release-security-fixes applies the pinned public security backports and stages license files.
---pulse-device-fixes applies the Linux PulseAudio device and sound-effect completion patches.
+--pulse-device-fixes builds Linux audio with patched PulseAudio and opt-in native PipeWire.
 All SDKs preserve capture duration beyond 2^31 frames.
 Windows SDKs apply the WASAPI sound-effect completion patch.
 USAGE
@@ -35,6 +35,8 @@ capture_patch_sha256=0676e9404eaad1aa4d6f5cf9172f0e40027908fafd6c3dc79aedf785a9c
 capture_patch="$script_dir/../patches/qt6/qt6.12.1-capture-duration.patch"
 pulse_patch_sha256=34057e431d4bce191c1d4f9decac9ff737034a2473baa9411a08f5b4ed9d3773
 pulse_patch="$script_dir/../patches/qt6/qt6.12.1-pulse-device-fixes.patch"
+pipewire_patch_sha256=fb58aa20e524a0406d7bd51162e50763250abdca628cb8f22ff3039e3ec2abfb
+pipewire_patch="$script_dir/../patches/qt6/qt6.12.1-pipewire-opt-in.patch"
 pulse_drain_patch_sha256=762040a42dbc880b04f277caf5a59b3ad53433501c7e61b8e6534f3938f38af6
 pulse_drain_patch="$script_dir/../patches/qt6/qt6.12.1-pulse-soundeffect-drain.patch"
 wasapi_drain_patch_sha256=d642ac3a6d63cc217f81e5ba614d3f182fce55f7fac1b2998a14fdb44489adca
@@ -190,6 +192,7 @@ input_file="$work_root/recipe-inputs.new"
   if [ "$pulse_device_fixes" = 1 ]; then
     printf 'wsjtx_pulse_device_fixes=1\nwsjtx_audio_patch_sha256=%s\nwsjtx_pulse_drain_sha256=%s\n' \
       "$pulse_patch_sha256" "$pulse_drain_patch_sha256"
+    printf 'wsjtx_pipewire_opt_in_sha256=%s\n' "$pipewire_patch_sha256"
   fi
   if [ "$release_security_fixes" = 1 ]; then
     printf 'security_manifest_sha256=%s\nsecurity_applier_sha256=%s\n' \
@@ -293,6 +296,7 @@ while IFS=$'\t' read -r module checksum; do
     apply_module_patch "$module" "$source_dir" "$capture_patch" "$capture_patch_sha256"
     if [ "$pulse_device_fixes" = 1 ]; then
       apply_module_patch "$module" "$source_dir" "$pulse_patch" "$pulse_patch_sha256"
+      apply_module_patch "$module" "$source_dir" "$pipewire_patch" "$pipewire_patch_sha256"
     fi
     if [ "$pulse_device_fixes" = 1 ] || [ "$windows" = 1 ]; then
       apply_module_patch "$module" "$source_dir" "$pulse_drain_patch" "$pulse_drain_patch_sha256"
@@ -332,7 +336,7 @@ while IFS=$'\t' read -r module checksum; do
     qtmultimedia)
       module_args+=(-DFEATURE_ffmpeg=OFF -DFEATURE_gstreamer=OFF)
       if [ "$pulse_device_fixes" = 1 ]; then
-        module_args+=(-DFEATURE_pulseaudio=ON -DFEATURE_pipewire=OFF)
+        module_args+=(-DFEATURE_pulseaudio=ON -DFEATURE_pipewire=ON -DFEATURE_pipewire_symbolloader=ON)
       fi
       ;;
     qttools)
@@ -403,6 +407,8 @@ fi
     "${capture_patch##*/}" "$capture_patch_sha256"
   if [ "$pulse_device_fixes" = 1 ]; then
     printf 'wsjtx_audio_patch=qt6.12.1-pulse-device-fixes.patch\nwsjtx_audio_patch_sha256=%s\n' "$pulse_patch_sha256"
+    printf 'wsjtx_pipewire_opt_in_patch=%s\nwsjtx_pipewire_opt_in_sha256=%s\n' \
+      "${pipewire_patch##*/}" "$pipewire_patch_sha256"
     printf 'wsjtx_pulse_drain_patch=%s\nwsjtx_pulse_drain_sha256=%s\n' \
       "${pulse_drain_patch##*/}" "$pulse_drain_patch_sha256"
     cp "$pulse_patch" "$prefix/qt6.12.1-pulse-device-fixes.patch"
@@ -419,6 +425,9 @@ cp "$work_root/qt6-applied-patches.tsv" "$prefix/qt6-applied-patches.tsv"
 if [ -d "$work_root/qt6-applied-patches" ]; then
   mkdir -p "$prefix/qt6-applied-patches"
   cp "$work_root"/qt6-applied-patches/*.patch "$prefix/qt6-applied-patches/"
+fi
+if [ "$pulse_device_fixes" = 1 ]; then
+  python3 "$script_dir/package-qt6-release-source.py" verify-linux-audio --qt-prefix "$prefix"
 fi
 if [ "$release_security_fixes" = 1 ]; then
   cp "$script_dir/qt6-security-patches.tsv" "$prefix/qt6-security-patches.tsv"

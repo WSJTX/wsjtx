@@ -1,0 +1,8 @@
+--- a/src/multimedia/platform/qplatformaudiodevices.cpp
++++ b/src/multimedia/platform/qplatformaudiodevices.cpp
+@@ -64,2 +64,5 @@
+     QByteArray requestedBackend = qgetenv("QT_AUDIO_BACKEND");
++    // Keep saved PulseAudio monitor inputs available unless native PipeWire is requested.
++    if (requestedBackend.isNull())
++        requestedBackend = "pulseaudio"_ba;
+     const bool pipewireRequested = requestedBackend == "pipewire"_ba;
