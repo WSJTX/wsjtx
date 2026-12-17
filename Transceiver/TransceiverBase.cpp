@@ -82,7 +82,6 @@ void TransceiverBase::run_postponed ()
 void TransceiverBase::set (TransceiverState const& s,
                            unsigned sequence_number) noexcept
 {
-  commanded_rx_mode_ = s.rx_mode_differs () ? s.rx_mode () : UNK;
   CAT_TRACE ("#: " << s);
   bool const replay {replaying_};
   replaying_ = false;
@@ -160,6 +159,9 @@ void TransceiverBase::set (TransceiverState const& s,
         }
     }
   depth_guard guard {set_depth_};
+  // Not before the hold above: a held command must not change what a
+  // command still under way sends to the Rx VFO.
+  commanded_rx_mode_ = s.rx_mode_differs () ? s.rx_mode () : UNK;
 
   try {
         do_txvolume (s.txvolume());
@@ -376,8 +378,7 @@ void TransceiverBase::set (TransceiverState const& s,
               do_post_frequency (rx, s.mode ());
 
               requested_.frequency (actual_.frequency ());
-              requested_.mode (actual_.mode ());
-              requested_.rx_mode (UNK);   // follows mode, as the pair must
+              track_mode (actual_.mode ());
             }
           // RX preparation can dispatch another command while waiting for the rig.
           bool const key_tx = ptt_on && requested_.ptt ();
@@ -631,7 +632,7 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
   auto const value = index ? s.tx_frequency () : s.frequency ();
   auto const current = index ? actual_.tx_frequency () : actual_.frequency ();
   bool const arrangement_matches = (!index || actual_.split () == (value != 0))
-    && (s.mode () == UNK || s.mode () == actual_.mode ());
+    && (s.mode () == UNK || s.rx_mode () == actual_.mode ());
   if (same_operation (request, cached.request)
       && cached.outcome != Outcome::Deferred
       && (cached.outcome != Outcome::Established || (current == value && arrangement_matches && !force)))
@@ -794,11 +795,20 @@ void TransceiverBase::update_mode (MODE m)
 {
   CAT_TRACE ("mode: " << m);
   actual_.mode (m);
-  requested_.mode (m);    // track rig changes
-  // The Rx VFO carries commanded_rx_mode_, not m, when the two differ. Left
-  // stale here, the next command compares a fresh mode against an old Rx mode
-  // and can conclude nothing has changed when the Rx VFO must move.
-  requested_.rx_mode (commanded_rx_mode_);
+  track_mode (m);
+}
+
+// Records a mode the rig reports, so the next command resends only what
+// differs. The rig reports the Rx VFO. With an Rx mode of its own that is
+// the Rx mode; the Tx VFO's mode is not observed and stays as commanded.
+void TransceiverBase::track_mode (MODE observed)
+{
+  if (commanded_rx_mode_ == UNK)
+    {
+      requested_.mode (observed);
+      requested_.rx_mode (UNK);
+    }
+  else requested_.rx_mode (observed);
 }
 
 void TransceiverBase::observe_mode (MODE m)
@@ -824,9 +834,10 @@ void TransceiverBase::confirm_mode_readback (MODE m)
 
 void TransceiverBase::begin_mode_command (TransceiverState const& s, unsigned sequence_number)
 {
-  bool const same_pending = mode_settling_ && mode_expected_ == s.mode ()
+  // The readback comes from the Rx VFO, so that is the mode to wait for.
+  bool const same_pending = mode_settling_ && mode_expected_ == s.rx_mode ()
     && mode_frequency_ == s.frequency ();
-  mode_expected_ = s.mode ();
+  mode_expected_ = s.rx_mode ();
   mode_frequency_ = s.frequency ();
   mode_sequence_ = sequence_number;
   mode_command_active_ = true;

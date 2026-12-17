@@ -1126,7 +1126,7 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
                   rig_set_mode (m_->rig_.data (), tx_mode_vfo, new_mode, RIG_PASSBAND_NOCHANGE);
                 }
             }
-          update_mode (m);
+          update_mode (rx_m);
         }
     }
   else defer_frequency (RigFrequency::Path::Rx);
@@ -1310,7 +1310,8 @@ void HamlibTransceiver::do_mode (MODE mode)
           m_->error_check (rig_set_split_mode (m_->rig_.data (), RIG_VFO_CURR, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting split TX VFO mode"));
         }
     }
-  update_mode (mode);
+  // Transmitting split with one VFO, the current VFO is the Tx VFO.
+  update_mode (state ().ptt () && state ().split () && m_->one_VFO_ ? mode : rx_mode);
 }
 
 void HamlibTransceiver::do_poll ()

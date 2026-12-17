@@ -222,6 +222,7 @@ private:
   void apply_frequency (TransceiverState const&, RigFrequency::Path, bool force);
   void frequency_evidence (RigFrequency::Path, Frequency, RigFrequency::Basis);
   void begin_mode_command (TransceiverState const&, unsigned sequence_number);
+  void track_mode (MODE observed);
   void finish_mode_command (unsigned sequence_number);
   void hold_mode_command (unsigned sequence_number);
   void settle_mode ();
