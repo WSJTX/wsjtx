@@ -1686,14 +1686,6 @@ void Configuration::receive_mode_override (Transceiver::MODE m)
   send_receive_mode ();
 }
 
-// Sent again once a mode change has settled: the frequency traffic it stirs
-// up can re-assert the Tx mode onto the Rx VFO, and on a rig with no get_vfo
-// hamlib reaches the second VFO by swapping, so the order is not ours to fix.
-void Configuration::reassert_receive_mode ()
-{
-  send_receive_mode ();
-}
-
 void Configuration::send_receive_mode ()
 {
   auto const m = m_->receive_mode_override_;

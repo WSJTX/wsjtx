@@ -90,6 +90,7 @@ void MainWindow::writeSettings()
   m_settings->setValue("SerialNumber",ui->sbSerialNumber->value ());
   m_settings->setValue("SerialNumberJTTY",ui->sbSerialNumber_2->value ());
   m_settings->setValue ("CW_WPM", ui->sbCwWpm->value ());
+  m_settings->setValue ("CW_RxVfoCw", ui->cbCwRxVfoCw->isChecked ());
   m_settings->setValue ("JTTY_EnterSendsMessage", ui->cbJttyEnterSends->isChecked ());
   m_settings->setValue ("JTTY_MyCallPrefix", ui->cbJttyMyCallPrefix->isChecked ());
   m_settings->setValue ("JTTY_FontZoom", m_jttyFontZoom);
@@ -338,6 +339,7 @@ void MainWindow::readSettings()
   ui->sbSerialNumber->setValue (m_settings->value ("SerialNumber", 1).toInt ());
   ui->sbSerialNumber_2->setValue (m_settings->value ("SerialNumberJTTY", 1).toInt ());
   ui->sbCwWpm->setValue (m_settings->value ("CW_WPM", 20).toInt ());
+  ui->cbCwRxVfoCw->setChecked (m_settings->value ("CW_RxVfoCw", true).toBool ());
   m_jttyMacros.load (*m_settings);
   m_cwMacros.load (*m_settings);
   ui->cbJttyEnterSends->setChecked (m_settings->value ("JTTY_EnterSendsMessage", true).toBool ());

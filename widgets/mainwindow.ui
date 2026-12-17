@@ -4050,6 +4050,19 @@ Double-click to reset to the standard 73 message</string>
                  </property>
                 </widget>
                </item>
+               <item row="2" column="3" alignment="Qt::AlignLeft">
+                <widget class="QCheckBox" name="cbCwRxVfoCw">
+                 <property name="toolTip">
+                  <string>Put the Rx VFO in the rig's CW mode, with its own filters and CW dial reading, while the Tx VFO stays in the data mode. Needs Split = Rig and a rig whose two VFOs can hold different modes. Unchecked, both VFOs stay in the data mode and you listen in SSB bandwidth.</string>
+                 </property>
+                 <property name="text">
+                  <string>Rx VFO = CW</string>
+                 </property>
+                 <property name="checked">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
                <item row="3" column="4">
                 <spacer name="horizontalSpacer_8">
                  <property name="orientation">

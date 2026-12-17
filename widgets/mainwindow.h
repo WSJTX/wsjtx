@@ -730,6 +730,7 @@ private slots:
   void on_actionAuto_Clear_Avg_toggled (bool);
   void VHF_features_enabled(bool b);
   void on_sbCwWpm_valueChanged (int);
+  void on_cbCwRxVfoCw_toggled (bool);
   void on_pbCwClear_clicked ();
   QString cwReport () const;
   void clearCwQsoFields ();

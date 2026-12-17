@@ -457,8 +457,6 @@ public:
   // default, leaves both VFOs on the configured mode as before. Honoured only
   // where split_receive_mode_available () is true.
   void receive_mode_override (Transceiver::MODE);
-  // Re-sends the current override, whether or not it changed.
-  void reassert_receive_mode ();
 private:
   void send_receive_mode ();
 public:

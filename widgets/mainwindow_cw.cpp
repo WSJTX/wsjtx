@@ -62,14 +62,16 @@ bool MainWindow::cwReceiveModeActive() const
 // is open -- CW restored at startup, for one.
 void MainWindow::applyCwReceiveMode()
 {
-  m_config.receive_mode_override (m_mode == "CW" ? Transceiver::CW
-                                                 : Transceiver::UNK);
-  // setupCW's own 50 ms refresh moves the spin boxes, which sends frequency
-  // commands that can carry the Tx mode onto the Rx VFO. Re-assert once that
-  // has run, so the settled state does not depend on who gets there first.
+  m_config.receive_mode_override (m_mode == "CW" && ui->cbCwRxVfoCw->isChecked ()
+                                  ? Transceiver::CW : Transceiver::UNK);
+}
+
+// The Tx dial offset follows the Rx VFO's mode, so it moves with it.
+void MainWindow::on_cbCwRxVfoCw_toggled (bool)
+{
   if (m_mode != "CW") return;
-  scheduleModeRefresh (250, QStringLiteral ("CW"),
-                       [this] {m_config.reassert_receive_mode ();});
+  applyCwReceiveMode ();
+  setXIT (ui->TxFreqSpinBox->value ());
 }
 
 // The report %R sends: what is typed, or the usual EME exchange if nothing is.

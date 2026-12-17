@@ -12484,6 +12484,7 @@ void MainWindow::WSPR_config(bool b)
   ui->sbSerialNumber_2->setVisible (jtty);
   ui->labelCwWpm->setVisible (cw);
   ui->sbCwWpm->setVisible (cw);
+  ui->cbCwRxVfoCw->setVisible (cw);
   // CW has no Call next and no serial number; it uses those cells for the
   // report and the other operator's name.
   ui->label_3->setVisible (!cw);
