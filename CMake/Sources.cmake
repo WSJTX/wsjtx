@@ -324,6 +324,7 @@ set (wsjt_FSRCS
   lib/msk_spectrum.f90
   lib/jpl_ephemeris_status.f90
   lib/crc.f90
+  lib/ft8/ldpc_174_91_generator.f90
   lib/fftw3mod.f90
   lib/hashing.f90
   lib/iso_c_utilities.f90

@@ -35,7 +35,7 @@ recursive subroutine osd174_91var_core(llr,apmask,ndeep,message77,cw,nhardmin,dm
 ! second pre-processing rule; otherwise a packed table is used when ntau<=14.
 ! packed_used reports whether the second rule used the packed table.
 !
-use ft8_mod1, only : first_osd,gen
+use ldpc_174_91_generator, only : gen=>ldpc_174_91_systematic
 use decode_completion_module, only : write_decode_progress,report_packed_pass
 integer*1 apmask(N),apmaskr(N)
 integer*1 genmrb(K,N),g2(N,K)
@@ -51,7 +51,6 @@ logical, intent(in) :: slow_pairs
 logical, intent(out) :: packed_used
 type(osd_pair_workspace), intent(inout) :: ws
 real llr(N),rx(N),absrx(N)
-include '/lib/ft8/ldpc_174_91_c_generator.f90'
 logical reset
 integer e20,ekey,key_mask
 logical lfast,systematic
@@ -76,26 +75,6 @@ interface
 end interface
 
 npre1=0; npre2=0; d1=0.
-!$omp critical(first_osd)
-if(first_osd) then ! fill the generator matrix
-  gen=0
-  do i=1,M
-    do j=1,23
-      read(g(i)(j:j),"(Z1)") istr
-      ibmax=4
-      if(j.eq.23) ibmax=3
-      do jj=1, ibmax 
-        irow=(j-1)*4+jj
-        if( btest(istr,4-jj) ) gen(irow,K+i)=1 
-      enddo
-    enddo
-  enddo
-  do irow=1,K
-    gen(irow,irow)=1
-  enddo
-first_osd=.false.
-endif
-!$omp end critical(first_osd)
 
 rx=llr
 apmaskr=apmask

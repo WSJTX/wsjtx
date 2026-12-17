@@ -36,8 +36,7 @@ module ft8_mod1
        apsymdxns732(77),apsymmynsrrr(77),idtonedxcns73(58),               &
        idtonefox73(58),idtonespec(58),nintcount,aptypebits(3),aptypebitsmy(3),aptypebitsdx(3),idtonecqdx(58)
   integer, parameter :: mrr73(19)=2*PACK77_TYPE1_RR73_TAIL-1
-  integer*1 gen(91,174)
-  logical one(0:511,0:8),first_osd
+  logical one(0:511,0:8)
   logical, private :: lqsomsgdcd=.false.
   logical, private :: result_overflow=.false.
   logical(1) lapmyc,lagcc,lagccbail,lhound,lenabledxcsearch,              &
@@ -120,7 +119,6 @@ module ft8_mod1
        36,36,36,35,35,35/             ! Tx5 73
   data nintcount/0/
   data avexdt/0.0/
-  data first_osd/.true./
   data idtone25_valid/25*.false./
   data idtone56_valid/56*.false./
   data idtone76_valid/76*.false./
@@ -645,7 +643,6 @@ contains
     idtonecqdx_valid=.false.
     csyncsd_valid=.false.
     csyncsdcq_valid=.false.
-    first_osd=.true.
     lapmyc=.false.
     mycall12_0='dummy'
     mycall12_00='dummy'
