@@ -2977,7 +2977,7 @@ void MainWindow::dataSink(qint64 frames)
   if(m_monitoring || m_diskData) {
     m_wideGraph->dataSink2(s,m_df3,m_ihsym,m_diskData,m_px);
   }
-  if(m_mode=="MSK144") return;
+  if(m_mode=="MSK144" || !ModeTraits::hasDecoder (m_mode)) return;
 
   fixStop();
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
@@ -7378,8 +7378,7 @@ void MainWindow::requestDecoderRestart (QString const& reason)
 
 bool MainWindow::usesJt9Process () const
 {
-  return "WSPR" != m_mode && "JTTY" != m_mode
-    && "MSK144" != m_mode && !m_bFast9;
+  return ModeTraits::usesJt9Process (m_mode, m_bFast9);
 }
 
 bool MainWindow::beginDecode (
@@ -7425,7 +7424,7 @@ void MainWindow::updateDecodeControls ()
   auto const backendReady = !usesJt9Process () || m_decoderBackend->ready ();
   auto const enabled = !decoderBusy () && backendReady
     && !m_wav_load_coordinator.isLoading ();
-  ui->DecodeButton->setEnabled (enabled && "WSPR" != m_mode
+  ui->DecodeButton->setEnabled (enabled && ModeTraits::hasDecoder (m_mode) && "WSPR" != m_mode
                                 && ("FST4W" != m_mode || m_diskData) && "Echo" != m_mode);
   update_wav_file_actions ();
   statusUpdate ();

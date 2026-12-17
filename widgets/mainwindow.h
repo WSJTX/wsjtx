@@ -199,6 +199,7 @@ class Cloudlog;
 #include "Audio/TxAudioQueue.hpp"
 #include "Modulator/JttyTxStream.hpp"
 #include "Modulator/CwGenerator.hpp"
+#include "widgets/ModeTraits.hpp"
 #include "QsoCompletion.hpp"
 #include <deque>
 
@@ -261,7 +262,7 @@ public:
   bool monitoringActive () const {return m_monitoring;}
   // Composes transmissions in the Tx box as they are sent. Guards that mean
   // JTTY the protocol -- frames, decoder, spectrum, MMTTY -- test m_mode.
-  bool liveEntryMode () const {return m_mode == "JTTY" || m_mode == "CW";}
+  bool liveEntryMode () const {return ModeTraits::isLiveEntry (m_mode);}
   // The macro sets of whichever live-entry mode is current.
   Jtty::MacroLibrary& macroLibrary () {return m_mode == "CW" ? m_cwMacros : m_jttyMacros;}
   Jtty::MacroLibrary const& macroLibrary () const {return m_mode == "CW" ? m_cwMacros : m_jttyMacros;}

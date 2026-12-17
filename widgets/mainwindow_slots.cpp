@@ -258,7 +258,7 @@ void MainWindow::on_DecodeButton_clicked (bool /* checked */) //Decode request
     return;
   }
 
-  if(m_mode=="MSK144") {
+  if(m_mode=="MSK144" || !ModeTraits::hasDecoder (m_mode)) {
     ui->DecodeButton->setChecked(false);
   } else if(m_mode=="JTTY") {
     jtty_again();
