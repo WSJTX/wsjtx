@@ -1,4 +1,4 @@
-subroutine sync8var(residual,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass, &
+subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass, &
      lqsothread,ncandthin,ndtcenter,progress_generation)
 
   use iso_fortran_env, only: int64
@@ -10,9 +10,8 @@ subroutine sync8var(residual,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass
   use decode_completion_module, only : write_decode_progress
   real, target, intent(in) :: residual(180000)
   include 'ft8_params.f90'
+  real, intent(out) :: s(NH1,NHSYM)
   complex cx(0:NH1)
-  real, allocatable, save :: s(:,:)
-  !$omp threadprivate(s)
   real x(NFFT1),sync2d(NH1,jzb:jzt),red(NH1),candidate0(5,450),candidate(4,460),tall(30),freq,rcandthin,dtcenter
   real candidate_sync(450),baseline_sum
   real signal_a(NH1),signal_b(NH1),signal_c(NH1),signal_cq(NH1)
@@ -64,8 +63,6 @@ subroutine sync8var(residual,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass
     call coarse_cache_lookup(cache_epoch,cache_generation,cache_fields,red,jpeak,redcq,cache_hit)
     if(cache_hit) goto 800
   endif
-
-  if(.not.allocated(s)) allocate(s(NH1,NHSYM))
 
   if(ipass.eq.1 .or. ipass.eq.4 .or. ipass.eq.7) then
     do j=1,NHSYM

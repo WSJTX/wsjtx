@@ -16,6 +16,8 @@ module ft8_mtd_residual
   integer, parameter, public :: mtd_commit_duplicate=4
   integer, parameter, public :: mtd_commit_fallback=5
   integer, parameter :: mtd_frame_samples=151680
+  integer, parameter :: mtd_sync_bins=1920
+  integer, parameter :: mtd_sync_spectra=372
   real, parameter :: mtd_interaction_bandwidth=50.0
 
   type, public :: ft8_subtraction_descriptor
@@ -33,6 +35,8 @@ module ft8_mtd_residual
 
   real, allocatable, target, save, public :: mtd_worker_residual(:,:)
   complex, allocatable, save, public :: mtd_worker_spectrum(:,:)
+  ! sync8var's symbol spectra; (:,:,k) is team member k's scratch.
+  real, allocatable, save, public :: mtd_worker_sync_spectra(:,:,:)
 
   real, allocatable, save :: canonical_residual(:)
   real, allocatable, save :: post_pass3_residual(:)
@@ -111,6 +115,7 @@ contains
 
     if(allocated(mtd_worker_residual)) deallocate(mtd_worker_residual)
     if(allocated(mtd_worker_spectrum)) deallocate(mtd_worker_spectrum)
+    if(allocated(mtd_worker_sync_spectra)) deallocate(mtd_worker_sync_spectra)
     if(allocated(subtraction_delta)) deallocate(subtraction_delta)
     if(allocated(subtraction_reference)) deallocate(subtraction_reference)
     if(allocated(history)) deallocate(history)
@@ -124,6 +129,7 @@ contains
     history_capacity=mtd_subtraction_passes*mtd_max_subtractions_per_worker*nworkers
     allocate(mtd_worker_residual(mtd_residual_samples,nworkers))
     allocate(mtd_worker_spectrum(0:mtd_spectrum_bins-1,nworkers))
+    allocate(mtd_worker_sync_spectra(mtd_sync_bins,mtd_sync_spectra,nworkers))
     allocate(subtraction_delta(mtd_frame_samples,nworkers))
     allocate(subtraction_reference(mtd_frame_samples,nworkers))
     allocate(history(history_capacity))

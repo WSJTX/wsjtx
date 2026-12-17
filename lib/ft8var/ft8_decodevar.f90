@@ -62,7 +62,7 @@ contains
   subroutine decodevar(this,nQSOProgress,nfqso,nft8rxfsens,nftx,               &
        nfa,nfb,ncandthin,ndtcenter,nsec,napwid,lmycallstd,lhiscallstd,          &
        stophint,nthr,numthreads,nagainfil,lft8lowth,lft8subpass,lhideft8dupes,  &
-       progress_generation,residual,spectrum)
+       progress_generation,residual,spectrum,sync_spectra)
 
     use omp_lib
     use ft8_codec_context, only: get_ft8_codec_state
@@ -91,6 +91,7 @@ contains
     class(ft8_decodervar), intent(inout) :: this
     real, intent(inout) :: residual(180000)
     complex, intent(inout) :: spectrum(0:96000)
+    real, intent(inout) :: sync_spectra(NH1,NHSYM)
     real candidate(4,460)
     real qual !ft8md
     integer, intent(in) :: nQSOProgress,nfqso,nft8rxfsens,nftx,nfa,nfb,         &
@@ -206,8 +207,8 @@ contains
        if(ipass.gt.5 .or. (ipass.eq.3 .and. npass.eq.3)) lsubtract=.false.
 
        call write_decode_progress(progress_generation)
-       call sync8var(residual,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,    &
-            ipass,lqsothread,ncandthin,ndtcenter,progress_generation)
+       call sync8var(residual,sync_spectra,nfa,nfb,syncmin,nfqso,candidate,     &
+            ncand,jzb,jzt,ipass,lqsothread,ncandthin,ndtcenter,progress_generation)
        call write_decode_progress(progress_generation)
        do icand=1,ncand
           if(mod(icand,8).eq.0) call write_decode_progress(progress_generation)
