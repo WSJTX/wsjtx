@@ -13255,6 +13255,7 @@ bool MainWindow::wsprGuardBlocksTx ()
 void MainWindow::setXIT(int n, Frequency base)
 {
   if (m_modeSetupActive) return;
+  if (m_mode == "CW") n = cwTxFreq ();
   if (m_config.radio_mode_yielded ()) return;
   auto const kind = RigFrequencyChangePolicy::ChangeKind::TxPathCorrection;
   if (!rigFrequencyChangeDecision (kind).allowed) return;

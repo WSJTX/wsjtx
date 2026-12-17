@@ -1097,6 +1097,7 @@ private:
                               QVector<qint16> const& samples);
   void execute_cw_tx(qint64 requestId, QString message);
   double cwWpm() const;
+  int cwTxFreq() const;
   double cwToneHz() const;
   void syncCwGenerator();
   bool cwReceiveModeActive() const;
@@ -1854,6 +1855,7 @@ private:
   // Persistent across an over: phase and the timing residue must carry from
   // one character's segment to the next.
   Cw::Generator m_cwGenerator;
+  int m_cwOverTxFreq {0};   // the over's Tx audio frequency; see cwTxFreq ()
   // Served-sample count at which a deferred Esc cuts the audio; 0 when none
   // is armed.
   TxAudioQueueProgress m_jttyQueueProgress;

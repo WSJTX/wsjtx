@@ -21,14 +21,24 @@ double MainWindow::cwWpm() const
   return std::clamp (ui->sbCwWpm->value (), kMinCwWpm, kMaxCwWpm);
 }
 
+// Pinned for the whole over: queued audio and the Tx dial both depend on it,
+// so a change made mid-over waits for the next over. Doppler still retunes
+// the tone through the audio offset.
+int MainWindow::cwTxFreq() const
+{
+  return m_jttyTxLifecycle.active () && m_cwOverTxFreq > 0
+    ? m_cwOverTxFreq : ui->TxFreqSpinBox_2->value ();
+}
+
 // The tone the generator sends, in the same audio frame everything else uses.
 double MainWindow::cwToneHz() const
 {
-  return ui->TxFreqSpinBox_2->value () - m_operatingFrequency.audioOffset ();
+  return cwTxFreq () - m_operatingFrequency.audioOffset ();
 }
 
 void MainWindow::syncCwGenerator()
 {
+  if (!m_jttyTxLifecycle.active ()) m_cwOverTxFreq = ui->TxFreqSpinBox_2->value ();
   m_cwGenerator.setWpm (cwWpm ());
   m_cwGenerator.setToneHz (cwToneHz ());
 }
@@ -118,7 +128,7 @@ void MainWindow::execute_cw_tx(qint64 requestId, QString message)
 {
   syncCwGenerator ();
   auto segments = Cw::segmentText (m_cwGenerator, message,
-                                   ui->TxFreqSpinBox_2->value ());
+                                   cwTxFreq ());
   if (segments.isEmpty ()) {
     Q_EMIT jttyTextRejected (requestId, JttyTxRejectReason::Empty);
     return;

@@ -130,7 +130,10 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
     }
     setXIT (ui->TxFreqSpinBox->value ());
     m_jttyLiveEntryArmed = true;
-    if (m_mode == "CW") m_cwGenerator.reset ();
+    if (m_mode == "CW") {
+      m_cwGenerator.reset ();
+      syncCwGenerator ();
+    }
     m_jttyOverPrefixed = false;   // a new over: it may get the MyCall prefix
     m_jttyDiddling = false;   // stale from the previous session's last filler
     m_jttyDiddleFrames = 0;
@@ -271,7 +274,7 @@ void MainWindow::sendJttyFillerPadding()
   if (m_mode == "CW") {
     enqueueJttySegments (requestId,
                          {Cw::fillerSegment (m_cwGenerator,
-                                             ui->TxFreqSpinBox_2->value ())});
+                                             cwTxFreq ())});
     return;
   }
   execute_jtty_tx (requestId, Jtty::jttyFillerText, /*isFinal=*/false);
