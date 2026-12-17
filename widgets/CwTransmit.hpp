@@ -67,6 +67,15 @@ namespace Cw
     return count;
   }
 
+  // Whether text has anything to key. Text without one would be retried at
+  // every refill and hold PTT up with nothing sent.
+  inline bool hasSendable (QString const& text)
+  {
+    for (auto const c : text)
+      if (c != QLatin1Char (' ') && sendable (c)) return true;
+    return false;
+  }
+
   // Characters of a committed request already heard. One segment is one
   // character and a character is atomic, so it counts only once fully sent --
   // which is also why the Tx box never shows a half-sent character.

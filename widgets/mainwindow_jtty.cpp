@@ -321,6 +321,17 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
   expanded = Jtty::prepareTransmitText (expanded).text;
 
   if (m_jttyLiveEntryCommitted < 0) return false;
+  if (m_mode == "CW" && !Cw::hasSendable (expanded)) {
+    m_guardingJttyLiveEntryLock = true;
+    QTextCursor drop (ui->Tx_Message->document ());
+    drop.setPosition (m_jttyLiveEntryCommitted);
+    drop.setPosition (m_jttyLiveEntryCommitted + plan.length, QTextCursor::KeepAnchor);
+    drop.removeSelectedText ();
+    m_guardingJttyLiveEntryLock = false;
+    showStatusMessage (tr ("\"%1\" has no Morse form and was removed.")
+                       .arg (plan.text.trimmed ()));
+    return false;
+  }
   auto const available = std::numeric_limits<int>::max () - m_jttyLiveEntryCommitted;
   if (plan.length > available || expanded.size () > available) return false;
   auto const expandedLength = static_cast<int> (expanded.size ());

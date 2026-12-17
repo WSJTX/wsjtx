@@ -13,6 +13,30 @@ class TestCwTransmit final
 
 private slots:
 
+  void textWithNothingToKeyIsNotSendable_data ()
+  {
+    QTest::addColumn<QString> ("text");
+    QTest::addColumn<bool> ("expected");
+    QTest::newRow ("bang") << QStringLiteral ("!") << false;
+    QTest::newRow ("ampersands") << QStringLiteral ("&&") << false;
+    QTest::newRow ("empty macro expansion") << QString {} << false;
+    QTest::newRow ("word") << QStringLiteral ("CQ") << true;
+    QTest::newRow ("word with bang") << QStringLiteral ("TNX!") << true;
+    QTest::newRow ("punctuation only") << QStringLiteral ("?") << true;
+  }
+
+  // A span with nothing to key must not reach the queue: it would be rejected,
+  // reopened and retried at every refill, holding PTT up with nothing sent.
+  void textWithNothingToKeyIsNotSendable ()
+  {
+    QFETCH (QString, text);
+    QFETCH (bool, expected);
+    QCOMPARE (Cw::hasSendable (text), expected);
+    Cw::Generator gen;
+    gen.setWpm (20.0);
+    QCOMPARE (!Cw::segmentText (gen, text, 1500).isEmpty (), expected);
+  }
+
   void oneSegmentPerCharacter ()
   {
     Cw::Generator gen;
