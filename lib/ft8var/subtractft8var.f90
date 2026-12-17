@@ -11,37 +11,18 @@ subroutine subtractft8var(residual,itone,f0,dt,delta,cref)
 ! the frame lies outside the buffer.  cref is the caller's scratch for the
 ! reference waveform, so concurrent callers each pass their own.
 
-  use ft8_mod1, only : NFILT1,endcorr
+  use ft8_mod1, only : NFILT1,endcorr,window1_sum
   use ft8_mtd_residual, only : mtd_start_sample
 ! NMAX=15*12000,NFRAME=1920*79
   parameter (NMAX=180000,NFRAME=151680)
-  complex*16 erot(0:NFILT1-1)
-  real sumw
-  real*8 twopi8
-  logical first
+  real*8, parameter :: twopi8=8.0d0*atan(1.0d0)
+  complex*16, parameter :: erot(0:NFILT1-1)= &
+       [(cmplx(cos(twopi8*k/NFILT1),sin(twopi8*k/NFILT1),kind=8),k=0,NFILT1-1)]
   real, intent(inout) :: residual(NMAX)
   real, intent(out) :: delta(NFRAME)
   complex, intent(out) :: cref(NFRAME)
   integer, intent(in) :: itone(79)
   real, intent(in) :: f0,dt
-  data first/.true./
-  save erot,sumw,first
-  !$omp threadprivate(erot,sumw,first)
-
-  if(first) then
-     pi=4.0*atan(1.0)
-! sumw must equal the one cwfilter uses for endcorr
-     sumw=0.0
-     do j=-NFILT1/2,NFILT1/2
-        sumw=sumw+cos(pi*j/NFILT1)**2
-     enddo
-     twopi8=8.0d0*atan(1.0d0)
-     do k=0,NFILT1-1
-        erot(k)=dcmplx(cos(twopi8*k/NFILT1),sin(twopi8*k/NFILT1))
-     enddo
-     first=.false.
-  endif
-
   nstart=mtd_start_sample(dt)
   call gen_ft8wavevar(itone,79,1920,2.0,12000.0,f0,cref,xjunk,1,NFRAME)
   call lowpass(delta,nframe)
@@ -66,7 +47,7 @@ contains
 
   subroutine lowpass(correction,n)
 ! correction(i) = -2*REAL(cfilt(i)*cref(i)) inside the buffer, 0 outside, where
-! cfilt(i) = sum(j=-NFILT1/2:NFILT1/2) window(j)/sumw * cin(i+1+j), with cin=0
+! cfilt(i) = sum(j=-NFILT1/2:NFILT1/2) window(j)/window1_sum * cin(i+1+j), with cin=0
 ! outside 1..n (the assumption endcorr is built on), times endcorr within
 ! NFILT1/2+1 samples of either end of the frame.  The window,
 ! cos(pi*j/NFILT1)**2 = (1+cos(2*pi*j/NFILT1))/2, is a constant plus one cosine,
@@ -74,8 +55,7 @@ contains
 ! and sa, sb, sc are the running sums of cin, cin*conjg(erot) and cin*erot over
 ! the window; each output slides them by one sample.  The sums are double
 ! precision so that adding and removing about 150000 samples does not drift.
-! The window is centred on sample i+1, not i.  The tables are the same in every
-! thread but are built per thread so that no thread depends on another's first call.
+! The window is centred on sample i+1, not i.
     integer n
     real correction(n)
     complex c
@@ -91,7 +71,7 @@ contains
     enddo
     do i=1,n
        u=0.25d0*(conjg(erot(modulo(i+1,NFILT1)))*sc + erot(modulo(i+1,NFILT1))*sb)
-       c=(0.5d0*sa+u)/sumw
+       c=(0.5d0*sa+u)/window1_sum
        if(i.le.h+1) c=c*endcorr(i)
        if(i.ge.n-h) c=c*endcorr(n+1-i)
        id=nstart-1+i

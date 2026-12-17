@@ -2,8 +2,7 @@ program test_ft8var_subtract_concurrent
 ! subtractft8var called from several threads at once gives exactly what the
 ! same calls give one after another, in both the residual and the returned
 ! delta.  Each thread reuses its own reference scratch, chosen by its thread
-! number as the MTD workers do, and builds its own filter tables on its first
-! call.
+! number as the MTD workers do.
   use omp_lib
   use ft8_mod1, only: endcorr
   implicit none
