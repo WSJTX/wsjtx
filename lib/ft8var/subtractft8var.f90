@@ -1,4 +1,4 @@
-subroutine subtractft8var(residual,itone,f0,dt,delta)
+subroutine subtractft8var(residual,itone,f0,dt,delta,cref)
 
 ! Subtract an ft8 signal
 !
@@ -6,23 +6,27 @@ subroutine subtractft8var(residual,itone,f0,dt,delta)
 ! Reference signal : cref(t)  = exp( j*(2*pi*f0*t+phi(t)) )
 ! Complex amp      : cfilt(t) = LPF[ dd(t)*CONJG(cref(t)) ]
 ! Subtract         : dd(t)    = dd(t) - 2*REAL{cref*cfilt}
+!
+! delta(i) returns what was added to residual at frame sample i, and zero where
+! the frame lies outside the buffer.  cref is the caller's scratch for the
+! reference waveform, so concurrent callers each pass their own.
 
   use ft8_mod1, only : NFILT1,endcorr
   use ft8_mtd_residual, only : mtd_start_sample
 ! NMAX=15*12000,NFRAME=1920*79
   parameter (NMAX=180000,NFRAME=151680)
-  complex cref(nframe),cfilt(nframe)
   complex*16 erot(0:NFILT1-1)
   real sumw
   real*8 twopi8
   logical first
   real, intent(inout) :: residual(NMAX)
-  real, intent(out), optional :: delta(NFRAME)
+  real, intent(out) :: delta(NFRAME)
+  complex, intent(out) :: cref(NFRAME)
   integer, intent(in) :: itone(79)
   real, intent(in) :: f0,dt
   data first/.true./
-  save cref,cfilt,erot,sumw,first
-  !$omp threadprivate(cref,cfilt,erot,sumw,first)
+  save erot,sumw,first
+  !$omp threadprivate(erot,sumw,first)
 
   if(first) then
      pi=4.0*atan(1.0)
@@ -39,18 +43,11 @@ subroutine subtractft8var(residual,itone,f0,dt,delta)
   endif
 
   nstart=mtd_start_sample(dt)
-  if(present(delta)) delta=0.0
   call gen_ft8wavevar(itone,79,1920,2.0,12000.0,f0,cref,xjunk,1,NFRAME)
-  call lowpass(cfilt,nframe)
-  cfilt(1:NFILT1/2+1)=cfilt(1:NFILT1/2+1)*endcorr
-  cfilt(nframe:nframe-NFILT1/2:-1)=cfilt(nframe:nframe-NFILT1/2:-1)*endcorr
-  do i=1,nframe
-     j=nstart+i-1
-     if(j.ge.1 .and. j.le.NMAX) then
-        correction=-2*REAL(cfilt(i)*cref(i))
-        residual(j)=residual(j)+correction
-        if(present(delta)) delta(i)=correction
-     endif
+  call lowpass(delta,nframe)
+! The filter reads residual until the last sample leaves its window.
+  do i=max(1,2-nstart),min(nframe,NMAX+1-nstart)
+     residual(nstart+i-1)=residual(nstart+i-1)+delta(i)
   enddo
   return
 
@@ -67,9 +64,11 @@ contains
     endif
   end function cin
 
-  subroutine lowpass(cout,n)
-! cout(i) = sum(j=-NFILT1/2:NFILT1/2) window(j)/sumw * cin(i+1+j), with cin=0
-! outside 1..n (the assumption endcorr is built on).  The window,
+  subroutine lowpass(correction,n)
+! correction(i) = -2*REAL(cfilt(i)*cref(i)) inside the buffer, 0 outside, where
+! cfilt(i) = sum(j=-NFILT1/2:NFILT1/2) window(j)/sumw * cin(i+1+j), with cin=0
+! outside 1..n (the assumption endcorr is built on), times endcorr within
+! NFILT1/2+1 samples of either end of the frame.  The window,
 ! cos(pi*j/NFILT1)**2 = (1+cos(2*pi*j/NFILT1))/2, is a constant plus one cosine,
 ! so the sum is sa/2 + (conjg(e)*sc + e*sb)/4, where e=erot(mod(i+1,NFILT1))
 ! and sa, sb, sc are the running sums of cin, cin*conjg(erot) and cin*erot over
@@ -78,9 +77,10 @@ contains
 ! The window is centred on sample i+1, not i.  The tables are the same in every
 ! thread but are built per thread so that no thread depends on another's first call.
     integer n
-    complex cout(n)
+    real correction(n)
+    complex c
     complex*16 sa,sb,sc,t,u
-    integer i,k,h
+    integer i,k,h,id
     h=NFILT1/2
     sa=0; sb=0; sc=0
     do k=1,min(n,2+h)                       !window for i=1 is k=2-h..2+h
@@ -91,7 +91,15 @@ contains
     enddo
     do i=1,n
        u=0.25d0*(conjg(erot(modulo(i+1,NFILT1)))*sc + erot(modulo(i+1,NFILT1))*sb)
-       cout(i)=(0.5d0*sa+u)/sumw
+       c=(0.5d0*sa+u)/sumw
+       if(i.le.h+1) c=c*endcorr(i)
+       if(i.ge.n-h) c=c*endcorr(n+1-i)
+       id=nstart-1+i
+       if(id.ge.1 .and. id.le.NMAX) then
+          correction(i)=-2*REAL(c*cref(i))
+       else
+          correction(i)=0.0
+       endif
        k=i+2+h                              !enters for the next sample
        if(k.le.n) then
           t=cin(k)

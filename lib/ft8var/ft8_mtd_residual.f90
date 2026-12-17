@@ -37,6 +37,9 @@ module ft8_mtd_residual
   real, allocatable, save :: canonical_residual(:)
   real, allocatable, save :: post_pass3_residual(:)
   real, allocatable, save :: subtraction_delta(:,:)
+  ! subtractft8var's reference waveform; column k is team member k's scratch
+  ! between mtd_prepare and mtd_finish.
+  complex, allocatable, save :: subtraction_reference(:,:)
   type(ft8_subtraction_descriptor), allocatable, save :: history(:)
   integer(int64), allocatable, save :: worker_generation(:)
   integer(int64), allocatable, save :: worker_epoch(:)
@@ -50,11 +53,12 @@ module ft8_mtd_residual
   integer, save :: history_count=0
 
   interface
-     subroutine subtractft8var(residual,itone,f0,dt,delta)
+     subroutine subtractft8var(residual,itone,f0,dt,delta,cref)
        real, intent(inout) :: residual(180000)
        integer, intent(in) :: itone(79)
        real, intent(in) :: f0,dt
-       real, intent(out), optional :: delta(151680)
+       real, intent(out) :: delta(151680)
+       complex, intent(out) :: cref(151680)
      end subroutine subtractft8var
      subroutine wsjt_tsan_acquire_ft8_mtd() bind(C)
      end subroutine wsjt_tsan_acquire_ft8_mtd
@@ -108,6 +112,7 @@ contains
     if(allocated(mtd_worker_residual)) deallocate(mtd_worker_residual)
     if(allocated(mtd_worker_spectrum)) deallocate(mtd_worker_spectrum)
     if(allocated(subtraction_delta)) deallocate(subtraction_delta)
+    if(allocated(subtraction_reference)) deallocate(subtraction_reference)
     if(allocated(history)) deallocate(history)
     if(allocated(worker_generation)) deallocate(worker_generation)
     if(allocated(worker_epoch)) deallocate(worker_epoch)
@@ -120,6 +125,7 @@ contains
     allocate(mtd_worker_residual(mtd_residual_samples,nworkers))
     allocate(mtd_worker_spectrum(0:mtd_spectrum_bins-1,nworkers))
     allocate(subtraction_delta(mtd_frame_samples,nworkers))
+    allocate(subtraction_reference(mtd_frame_samples,nworkers))
     allocate(history(history_capacity))
     allocate(worker_generation(nworkers))
     allocate(worker_epoch(nworkers))
@@ -245,8 +251,10 @@ contains
        outcome=mtd_commit_duplicate
     else
        ! No caller holds an FFT lock while entering this transaction region.
+       ! The worker's delta from the rejected fits is not used again.
        call subtractft8var(canonical_residual,descriptor%tones, &
-            descriptor%frequency,descriptor%dt)
+            descriptor%frequency,descriptor%dt,subtraction_delta(:,worker), &
+            subtraction_reference(:,worker))
        call record_commit(descriptor)
        outcome=mtd_commit_fallback
     endif
@@ -331,7 +339,8 @@ contains
     type(ft8_subtraction_descriptor), intent(in) :: descriptor
 
     call subtractft8var(residual,descriptor%tones, &
-         descriptor%frequency,descriptor%dt,subtraction_delta(:,worker))
+         descriptor%frequency,descriptor%dt,subtraction_delta(:,worker), &
+         subtraction_reference(:,worker))
   end subroutine fit_subtraction
 
   subroutine apply_fitted_subtraction(delta,descriptor)
