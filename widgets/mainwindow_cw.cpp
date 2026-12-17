@@ -127,8 +127,9 @@ qint64 MainWindow::liveEntryFillerLead() const
 void MainWindow::execute_cw_tx(qint64 requestId, QString message)
 {
   syncCwGenerator ();
+  if (!m_jttyTxLifecycle.active ()) m_cwAfterSpace = true;
   auto segments = Cw::segmentText (m_cwGenerator, message,
-                                   cwTxFreq ());
+                                   cwTxFreq (), m_cwAfterSpace);
   if (segments.isEmpty ()) {
     Q_EMIT jttyTextRejected (requestId, JttyTxRejectReason::Empty);
     return;

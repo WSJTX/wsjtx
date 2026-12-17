@@ -132,6 +132,7 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
     m_jttyLiveEntryArmed = true;
     if (m_mode == "CW") {
       m_cwGenerator.reset ();
+      m_cwAfterSpace = true;
       syncCwGenerator ();
     }
     m_jttyOverPrefixed = false;   // a new over: it may get the MyCall prefix

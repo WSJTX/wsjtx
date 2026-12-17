@@ -25,6 +25,26 @@ private slots:
     QCOMPARE (Cw::transmittedFrequency (10138500u, 1500, false), quint64 (10140000u));
   }
 
+  // "CQ" flushed by a pause, then " DE " committed while it plays: the
+  // leading space is the word gap and must survive into the second commit.
+  void wordGapSurvivesACommitBoundary ()
+  {
+    Cw::Generator gen;
+    gen.setWpm (20.0);
+    bool afterSpace = true;
+    auto const first = Cw::segmentText (gen, QStringLiteral ("CQ"), 1500, afterSpace);
+    QCOMPARE (first.size (), 2);
+    QVERIFY (!afterSpace);
+    auto const second = Cw::segmentText (gen, QStringLiteral (" DE "), 1500, afterSpace);
+    QCOMPARE (second.size (), 4);
+    QCOMPARE (second.at (0).text, QStringLiteral (" "));
+    QVERIFY (afterSpace);
+    // The next word after a trailing space gets no second gap.
+    auto const third = Cw::segmentText (gen, QStringLiteral (" K"), 1500, afterSpace);
+    QCOMPARE (third.size (), 1);
+    QCOMPARE (third.at (0).text, QStringLiteral ("K"));
+  }
+
   void textWithNothingToKeyIsNotSendable_data ()
   {
     QTest::addColumn<QString> ("text");

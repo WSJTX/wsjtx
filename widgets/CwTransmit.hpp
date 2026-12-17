@@ -25,13 +25,17 @@ namespace Cw
   // starting, so it is also the shortest that can be painted.
   // Characters with no Morse form are dropped, as Generator::appendCharacter
   // drops them, and the text records only what was actually sent.
+  // afterSpace carries across the commits of one over: a word flushed by a
+  // pause has no trailing space, so the next commit's leading space is its
+  // word gap. Start it true for a new over: nothing to separate from.
   inline QVector<Jtty::TransmitSegment> segmentText (Generator& generator,
                                                      QString const& text,
-                                                     int frequency)
+                                                     int frequency,
+                                                     bool& afterSpace)
   {
     QVector<Jtty::TransmitSegment> segments;
     segments.reserve (text.size ());
-    bool lastWasSpace = true;   // leading space: nothing to separate from
+    bool& lastWasSpace = afterSpace;
     for (auto const c : text)
       {
         // Morse has one word gap, not several. A macro token that expands to
@@ -49,6 +53,14 @@ namespace Cw
         segments.append (std::move (segment));
       }
     return segments;
+  }
+
+  inline QVector<Jtty::TransmitSegment> segmentText (Generator& generator,
+                                                     QString const& text,
+                                                     int frequency)
+  {
+    bool afterSpace = true;
+    return segmentText (generator, text, frequency, afterSpace);
   }
 
   // Characters of text that have a Morse form, and so will be sent. The
