@@ -47,53 +47,53 @@ contains
 
   subroutine lowpass(correction,n)
 ! correction(i) = -2*REAL(cfilt(i)*cref(i)) inside the buffer, 0 outside, where
-! cfilt(i) = sum(j=-NFILT1/2:NFILT1/2) window(j)/window1_sum * cin(i+1+j), with cin=0
-! outside 1..n (the assumption endcorr is built on), times endcorr within
-! NFILT1/2+1 samples of either end of the frame.  The window,
-! cos(pi*j/NFILT1)**2 = (1+cos(2*pi*j/NFILT1))/2, is a constant plus one cosine,
-! so the sum is sa/2 + (conjg(e)*sc + e*sb)/4, where e=erot(mod(i+1,NFILT1))
-! and sa, sb, sc are the running sums of cin, cin*conjg(erot) and cin*erot over
-! the window; each output slides them by one sample.  The sums are double
-! precision so that adding and removing about 150000 samples does not drift.
-! The window is centred on sample i+1, not i.
+! cfilt(i) = sum(j=-h:h) window(j)/window1_sum * cin(i+1+j), h=NFILT1/2, with cin=0
+! outside 1..n (the assumption endcorr is built on), times endcorr within h+1
+! samples of either end of the frame.  The window is centred on sample i+1, not i.
+! With phi(k) = 2*pi*k/NFILT1, window(j) = (1+cos(phi(j)))/2 and
+! cos(phi(k)-phi(o)) = cos(phi(k))cos(phi(o)) + sin(phi(k))sin(phi(o)), the sum
+! is (sa + cos(phi(o))*sp + sin(phi(o))*sq)/2 for o=i+1, where sa, sp and sq are
+! the window's sums of cin(k), cin(k)*cos(phi(k)) and cin(k)*sin(phi(k)).  The
+! samples entering and leaving the window lie half a period from o+1 and o, so
+! their weights are the negated table entries at o+1 and o.  The sums are
+! double precision so that adding and removing about 150000 samples does not
+! drift.
     integer n
     real correction(n)
-    complex c
-    complex*16 sa,sb,sc,t,u
-    integer i,k,h,id
+    real*8, parameter :: scale=-1.0d0/window1_sum
+    complex*16 sa,sp,sq,t,tin,tout,w
+    real*8 co,so,cn,sn,f
+    integer i,k,h,o,id
     h=NFILT1/2
-    sa=0; sb=0; sc=0
+    sa=0; sp=0; sq=0
     do k=1,min(n,2+h)                       !window for i=1 is k=2-h..2+h
        t=cin(k)
        sa=sa+t
-       sb=sb+t*conjg(erot(modulo(k,NFILT1)))
-       sc=sc+t*erot(modulo(k,NFILT1))
+       sp=sp+t*real(erot(k),8)
+       sq=sq+t*aimag(erot(k))
     enddo
+    o=2
+    co=real(erot(o),8); so=aimag(erot(o))
     do i=1,n
-       u=0.25d0*(conjg(erot(modulo(i+1,NFILT1)))*sc + erot(modulo(i+1,NFILT1))*sb)
-       c=(0.5d0*sa+u)/window1_sum
-       if(i.le.h+1) c=c*endcorr(i)
-       if(i.ge.n-h) c=c*endcorr(n+1-i)
+       w=sa+co*sp+so*sq
        id=nstart-1+i
        if(id.ge.1 .and. id.le.NMAX) then
-          correction(i)=-2*REAL(c*cref(i))
+          f=scale
+          if(i.le.h+1) f=f*endcorr(i)
+          if(i.ge.n-h) f=f*endcorr(n+1-i)
+          correction(i)=f*(real(w,8)*real(cref(i))-aimag(w)*aimag(cref(i)))
        else
           correction(i)=0.0
        endif
-       k=i+2+h                              !enters for the next sample
-       if(k.le.n) then
-          t=cin(k)
-          sa=sa+t
-          sb=sb+t*conjg(erot(modulo(k,NFILT1)))
-          sc=sc+t*erot(modulo(k,NFILT1))
-       endif
-       k=i+1-h                              !leaves
-       if(k.ge.1) then
-          t=cin(k)
-          sa=sa-t
-          sb=sb-t*conjg(erot(modulo(k,NFILT1)))
-          sc=sc-t*erot(modulo(k,NFILT1))
-       endif
+       o=o+1
+       if(o.eq.NFILT1) o=0
+       cn=real(erot(o),8); sn=aimag(erot(o))
+       tin=cin(i+2+h)
+       tout=cin(i+1-h)
+       sa=sa+(tin-tout)
+       sp=sp+(tout*co-tin*cn)
+       sq=sq+(tout*so-tin*sn)
+       co=cn; so=sn
     enddo
   end subroutine lowpass
 
