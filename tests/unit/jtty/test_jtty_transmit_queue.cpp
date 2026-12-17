@@ -15,6 +15,24 @@ class TestJttyTransmitQueue final
   }
 
 private slots:
+
+  // A committed segment's audio is with the backend; holding it until the
+  // whole over drains would keep every character of a long CW over in memory.
+  void committedPcmIsReleased ()
+  {
+    Jtty::TransmitQueue queue;
+    Jtty::TransmitSegment a;
+    a.text = QStringLiteral ("C");
+    a.pcm = QVector<qint16> (4800, 1);
+    a.samples = a.pcm.size ();
+    auto b = a;
+    b.text = QStringLiteral ("Q");
+    queue.append (1, {a, b});
+    QVERIFY (queue.commitNext (4800));
+    QCOMPARE (queue.requests ().at (0).segments.at (0).pcm.size (), 0);
+    QCOMPARE (queue.requests ().at (0).segments.at (0).sampleCount (), qint64 (4800));
+    QCOMPARE (queue.nextSegment ()->pcm.size (), 4800);
+  }
   void fifoPreservesFullSegmentsAndLaterRequests ()
   {
     Jtty::TransmitQueue queue;

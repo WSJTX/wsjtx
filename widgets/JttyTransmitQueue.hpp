@@ -81,7 +81,10 @@ namespace Jtty
       Q_ASSERT (endSample > 0);
       for (auto& request : requests_) {
         if (request.committed < request.segments.size ()) {
-          request.segments[request.committed].endSample = endSample;
+          auto& segment = request.segments[request.committed];
+          segment.endSample = endSample;
+          // The backend has its own copy now; samples keeps the length.
+          segment.pcm = {};
           return request.committed++ == 0;
         }
       }

@@ -13814,8 +13814,12 @@ void MainWindow::transmit (double snr)
     } else {
       m_jttyTxLifecycle.markTransmitting ();
       m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
-      request.symbols_length = m_nsym_jtty;
-      request.tr_period_s = m_nsym_jtty * request.frames_per_symbol / 12000.0;
+      // CW queues PCM that JTTY's encoder never saw, so m_nsym_jtty says
+      // nothing about it: describe the audio committed so far instead.
+      auto const symbols = m_mode == "CW"
+        ? qint32 ((jttyCommittedSamples + 1535) / 1536) : m_nsym_jtty;
+      request.symbols_length = symbols;
+      request.tr_period_s = symbols * request.frames_per_symbol / 12000.0;
     }
     request.frequency_hz = ui->TxFreqSpinBox_2->value () - m_operatingFrequency.audioOffset ();
     request.tone_spacing = -2.0;
