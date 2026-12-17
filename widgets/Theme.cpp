@@ -537,7 +537,7 @@ namespace
           painter->setRenderHint (QPainter::Antialiasing, false);
           painter->setPen (QPen {control_border_color (option), 1});
           painter->setBrush (Qt::NoBrush);
-          painter->drawRect (option->rect.adjusted (0, 0, -1, -1));
+          painter->drawRect (QRectF {option->rect}.adjusted (0.5, 0.5, -0.5, -0.5));
           painter->restore ();
           break;
         case PE_IndicatorRadioButton:
