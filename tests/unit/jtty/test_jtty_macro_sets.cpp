@@ -202,6 +202,28 @@ private slots:
     QCOMPARE (Jtty::stepAfterKey (sp, 1, EnterStep::CallSent), EnterStep::CallSent);
   }
 
+  // CW's Answer set answers on F1; its F4 is "Sign off", which must never be
+  // the first thing Enter sends.
+  void cwAnswerEnterSequence ()
+  {
+    using Jtty::EnterStep;
+    auto const cw = Jtty::Flavour::Cw;
+    auto const answer = Jtty::defaultMacroSet (QStringLiteral ("Answer"), cw);
+    QCOMPARE (answer.enterRole, Jtty::EnterRole::SearchAndPounce);
+    auto const sp = answer.enterRole;
+    int const first = Jtty::enterSendsKey (sp, EnterStep::Idle, true, cw);
+    QCOMPARE (first, 1);
+    QCOMPARE (answer.macros[first - 1].label, QStringLiteral ("Answer"));
+    QCOMPARE (Jtty::stepAfterKey (sp, 1, EnterStep::Idle, cw), EnterStep::CallSent);
+    QCOMPARE (Jtty::enterSendsKey (sp, EnterStep::CallSent, true, cw), 2);
+    QCOMPARE (Jtty::stepAfterKey (sp, 2, EnterStep::CallSent, cw), EnterStep::ExchangeSent);
+    QCOMPARE (Jtty::enterSendsKey (sp, EnterStep::ExchangeSent, true, cw), 3);
+    QCOMPARE (Jtty::stepAfterKey (sp, 3, EnterStep::ExchangeSent, cw), EnterStep::Done);
+    QCOMPARE (Jtty::enterSendsKey (sp, EnterStep::Done, true, cw), 0);
+    QCOMPARE (Jtty::stepAfterKey (sp, 4, EnterStep::CallSent, cw), EnterStep::CallSent);
+    QCOMPARE (Jtty::enterSendsKey (sp, EnterStep::Idle, false, cw), 0);
+  }
+
   void enterOffSendsNothing ()
   {
     using Jtty::EnterStep;

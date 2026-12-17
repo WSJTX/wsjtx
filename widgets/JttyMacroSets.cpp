@@ -176,7 +176,13 @@ namespace Jtty
                     : QStringLiteral ("Shift+F%1").arg (key - 8);
   }
 
-  int enterSendsKey (EnterRole role, EnterStep step, bool haveDxCall)
+  int answerKey (Flavour flavour)
+  {
+    return flavour == Flavour::Cw ? 1 : 4;
+  }
+
+  int enterSendsKey (EnterRole role, EnterStep step, bool haveDxCall,
+                     Flavour flavour)
   {
     switch (role) {
     case EnterRole::Off:
@@ -193,7 +199,7 @@ namespace Jtty
     case EnterRole::SearchAndPounce:
       if (!haveDxCall) return 0;
       switch (step) {
-      case EnterStep::Idle: return 4;
+      case EnterStep::Idle: return answerKey (flavour);
       case EnterStep::CallSent: return 2;
       case EnterStep::ExchangeSent: return 3;
       case EnterStep::Done: return 0;
@@ -203,14 +209,16 @@ namespace Jtty
     return 0;
   }
 
-  EnterStep stepAfterKey (EnterRole role, int key, EnterStep step)
+  EnterStep stepAfterKey (EnterRole role, int key, EnterStep step,
+                          Flavour flavour)
   {
     if (role == EnterRole::Off) return step;
+    if (role == EnterRole::SearchAndPounce && key == answerKey (flavour))
+      return EnterStep::CallSent;
     switch (key) {
     case 1: return role == EnterRole::Run ? EnterStep::Idle : step;
     case 2: return EnterStep::ExchangeSent;
     case 3: return EnterStep::Done;
-    case 4: return role == EnterRole::SearchAndPounce ? EnterStep::CallSent : step;
     default: return step;
     }
   }

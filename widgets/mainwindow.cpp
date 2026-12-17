@@ -11732,9 +11732,9 @@ void MainWindow::on_dxCallEntry_textChanged (QString const& call)
     && (ui->DX_Call_Button->isChecked () || m_superHoundFoxSelection == SuperHoundFoxSelection::AwaitingDecode);
   m_superHoundFoxSelection = awaitingFox ? SuperHoundFoxSelection::AwaitingDecode : SuperHoundFoxSelection::None;
   if (ui->jttyCallEntry->text () != call) ui->jttyCallEntry->setText (call);
+  if (liveEntryMode ()) m_jttyEnterStep = Jtty::EnterStep::Idle;
   if (m_mode=="JTTY") {
     m_jttyHisCallSnr = -10;  // stale SNR belonged to the previous DX call
-    m_jttyEnterStep = Jtty::EnterStep::Idle;
     ui->jttyReceivedEntry->clear ();
     updateJttySentExchange ();
   }

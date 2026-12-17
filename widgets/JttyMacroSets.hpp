@@ -61,9 +61,15 @@ namespace Jtty
   // The macro key Enter sends next, or 0 for none.
   //   Run: no DX call F1 (CQ); then F2 (call + exchange); then F3 (TU, log).
   //   S&P: F4 (my call); then F2 (exchange); then F3 (TU, log).
-  int enterSendsKey (EnterRole role, EnterStep step, bool haveDxCall);
+  // CW's Answer set has its answer on F1 and "Sign off" on F4, so S&P opens
+  // with F1 there.
+  int enterSendsKey (EnterRole role, EnterStep step, bool haveDxCall,
+                     Flavour flavour = Flavour::Jtty);
   // The step after macro key 'key' was sent, however it was sent.
-  EnterStep stepAfterKey (EnterRole role, int key, EnterStep step);
+  EnterStep stepAfterKey (EnterRole role, int key, EnterStep step,
+                          Flavour flavour = Flavour::Jtty);
+  // The key S&P opens with: the one that sends my call.
+  int answerKey (Flavour flavour);
 
   // True if text names myCall as a word: the call itself, <CALL>, CALL/P,
   // X/CALL, with punctuation after it (CALL, CALL: ...). Case does not matter.

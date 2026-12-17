@@ -1074,7 +1074,8 @@ void MainWindow::jttyEnterSendsMessage()
     return;
   }
   bool const haveDxCall = !m_hisCall.trimmed ().isEmpty ();
-  int const key = Jtty::enterSendsKey (role, m_jttyEnterStep, haveDxCall);
+  int const key = Jtty::enterSendsKey (role, m_jttyEnterStep, haveDxCall,
+                                       macroLibrary ().flavour ());
   if (!key) {
     showStatusWarning (haveDxCall ? tr ("QSO already logged. Enter a new DX Call.")
                                   : tr ("Enter a DX Call first."));
@@ -1550,7 +1551,8 @@ bool MainWindow::sendJttyFunctionKey(int index)
     if (!m_jttyLiveEntryArmed) return true;
     if (control.pttOff) setJttyPttEnabled (false);
   }
-  m_jttyEnterStep = Jtty::stepAfterKey (macroLibrary ().current ().enterRole, index, m_jttyEnterStep);
+  m_jttyEnterStep = Jtty::stepAfterKey (macroLibrary ().current ().enterRole, index,
+                                        m_jttyEnterStep, macroLibrary ().flavour ());
   // Last: the Log QSO dialog may take focus, and logging may clear DX Call.
   if (control.logQso) logJttyQso ();
   if (startsNextQso) {

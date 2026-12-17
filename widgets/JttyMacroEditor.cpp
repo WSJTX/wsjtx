@@ -52,9 +52,12 @@ JttyMacroEditor::JttyMacroEditor (Jtty::MacroLibrary const& library, QWidget * p
   m_table->setColumnWidth (1, 120);
   m_table->setSelectionMode (QAbstractItemView::SingleSelection);
 
-  m_enterCombo->addItem (tr ("Run: F1 CQ, F2 exchange, F3 TU"),
+  bool const cw = library.flavour () == Jtty::Flavour::Cw;
+  m_enterCombo->addItem (cw ? tr ("CQ: F1 CQ, F2 open, F3 over")
+                            : tr ("Run: F1 CQ, F2 exchange, F3 TU"),
                          int (Jtty::EnterRole::Run));
-  m_enterCombo->addItem (tr ("S&P: F4 my call, F2 exchange, F3 TU"),
+  m_enterCombo->addItem (cw ? tr ("Answer: F1 answer, F2 open, F3 over")
+                            : tr ("S&P: F4 my call, F2 exchange, F3 TU"),
                          int (Jtty::EnterRole::SearchAndPounce));
   m_enterCombo->addItem (tr ("Send message (the Tx box)"), int (Jtty::EnterRole::Off));
   m_enterCombo->setToolTip (tr ("With Enter sends message checked, what Enter does while this set is in use: step through a contest QSO, or act like the Send message button."));
