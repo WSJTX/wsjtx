@@ -711,6 +711,16 @@ jobs:
             exit 1
           fi
 
+          if [ "$QT_MAJOR" = 6 ]; then
+            symbols=$(nm -U -j -C "${APP}/Contents/MacOS/wsjtx")
+            for symbol in "qt_static_plugin_QDarwinMicrophonePermissionPlugin()" _QDarwinMicrophonePermissionRequest; do
+              if ! grep -Fxq "$symbol" <<< "$symbols"; then
+                echo "::error::Missing microphone permission symbol in wsjtx: $symbol"
+                exit 1
+              fi
+            done
+          fi
+
           for bin in qmap map65; do
             if [ ! -x "${APP}/Contents/MacOS/${bin}" ]; then
               echo "::error::Expected app companion binary is missing after install: ${APP}/Contents/MacOS/${bin}"
