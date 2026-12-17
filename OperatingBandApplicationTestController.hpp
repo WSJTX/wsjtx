@@ -57,8 +57,10 @@ private:
   bool finished_ {false};
   bool succeeded_ {false};
   bool echo_startup_ {false};
+  bool echo_no_restore_ {false};
   bool unavailable_mode_startup_ {false};
   qint64 echo_stable_since_ {0};
+  qint64 probe_start_ {0};
   bool transverter_startup_ {false};
   QString const rx_offset_mode_;
   QTimer sampler_;

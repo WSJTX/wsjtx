@@ -1640,7 +1640,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
         // a pending calibration start survives it.
         if (m_closing || rigFailed || !m_config.is_transceiver_online ()) return;
         auto const pending_retune = m_pendingModeRetune;
-        if (requestNominalFrequencyChange (
+        // Echo is restored (or left following the radio) by the restore policy
+        // in OperatingFrequency::reconcile, not by copying the saved dial here.
+        if (m_mode != "Echo" && requestNominalFrequencyChange (
               m_operatingFrequency.remembered (), FrequencyRequestOrigin::Automatic))
           {
             m_msk144basefreq = m_operatingFrequency.remembered ();  // This is needed for Hamradio Deluxe
@@ -3646,6 +3648,10 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
   auto psk_on = m_config.spot_to_psk_reporter ();
   auto const previous_hamlib_rx = m_config.hamlib_audio_rx ();
   auto const previous_hamlib_tx = m_config.hamlib_audio_tx ();
+  // The radio's frequency for this dial depends on the station (transverter) offset.
+  auto const dial_before_settings = m_operatingFrequency.rx ();
+  auto const station_offset_before = dial_before_settings
+    ? m_config.stations ()->offset (dial_before_settings) : 0;
   if (QDialog::Accepted == m_config.exec ()) {
     cancelPendingFt8Decode ("settings changed");
     updateJttySentExchange ();  // the contest exchange may have changed
@@ -3776,6 +3782,8 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     }
     ui->labDXped->setVisible(SpecOp::NONE != m_specOp);
     set_mode(m_mode, ModeEntry::RetunePolicy::Preserve);
+    // Preserve keeps the dial, so nothing above sent it again.
+    reapplyDialAfterStationOffsetChange (dial_before_settings, station_offset_before);
 
     // ensure a balanced layout
     qreal pointSize = m_config.text_font().pointSizeF();
@@ -13424,6 +13432,10 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
       return dispatchNominalFrequency (request, FrequencyRequestOrigin::User, true);
     }, m_config.is_transceiver_online ());
   m_splitMode = s.split ();
+  if (transition.restoreUnreachable)
+    showStatusMessage (tr ("The saved frequency is outside the radio's range (check the "
+                           "transverter offset). Following the radio at %1 MHz.")
+                       .arg (Radio::pretty_frequency_MHz_string (transition.after.rx)));
   if (transition.restorationAccepted || (!old_state.online () && s.online ()))
     m_pendingModeRetune.follow (m_operatingFrequency.snapshot ().rx);
   synchronizeOperatingBandState ();
@@ -14946,9 +14958,13 @@ bool MainWindow::nominalFrequencyChangeAllowed (FrequencyRequestOrigin origin)
 
 OperatingFrequency::Context MainWindow::operatingFrequencyContext () const
 {
+  // Restoring a dial the radio's reported ranges exclude would only be refused,
+  // and a refusal closes rig control: do not send it.
+  bool const reachable = !m_config.rig_cannot_tune (m_operatingFrequency.rx ())
+    && !m_config.rig_cannot_tune (m_operatingFrequency.remembered ());
   return {m_monitoring, !m_transmitting && !m_wav_load_coordinator.isLoading () && monitorInputAvailable (),
           !m_config.monitor_off_at_startup (), m_config.monitor_last_used (), m_mode == "Echo",
-          m_rigState.ptt (), m_rigState.split ()};
+          m_rigState.ptt (), m_rigState.split (), reachable};
 }
 
 bool MainWindow::dispatchNominalFrequency (RigFrequency::Request const& request,
@@ -14990,6 +15006,22 @@ bool MainWindow::tryRequestNominalFrequencyChange (Frequency frequency,
 
   genCQMsg ();
   return true;
+}
+
+bool MainWindow::reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,
+                                                      Radio::FrequencyDelta offset_before)
+{
+  // Echo never monitors but its dial drives the radio all the same.
+  if (dial_before && dial_before == m_operatingFrequency.rx ()
+      && m_config.stations ()->offset (dial_before) != offset_before
+      && (m_monitoring || m_mode == "Echo") && m_config.is_transceiver_online ())
+    {
+      m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation ());
+      return m_operatingFrequency.reapplyRx ([this] (RigFrequency::Request const& request) {
+        return dispatchNominalFrequency (request, FrequencyRequestOrigin::Automatic, true);
+      });
+    }
+  return false;
 }
 
 bool MainWindow::reapplyCurrentRigFrequencyCorrection ()

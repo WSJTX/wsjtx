@@ -1361,6 +1361,41 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;frequency-control;integration"
     PROCESSORS 1
     TIMEOUT 120)
+  # A real rigctld gives the application a non-dummy radio, so "Monitor returns
+  # to last used frequency" can be off (the dummy radio forces it on).
+  find_program (WSJT_RIGCTLD_EXECUTABLE NAMES rigctld
+    HINTS ${CMAKE_PREFIX_PATH} ${Hamlib_ROOT} ENV HAMLIB_ROOT PATH_SUFFIXES bin)
+  if (WSJT_RIGCTLD_EXECUTABLE)
+    add_test (NAME test_wsjtx_operating_band_echo_startup_no_restore
+      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-ECHO-NORESTORE)
+    set_tests_properties (test_wsjtx_operating_band_echo_startup_no_restore PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_echo_startup_no_restore;WSJT_OPERATING_BAND_START_ECHO=1;WSJT_OPERATING_BAND_ECHO_NO_RESTORE=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+      LABELS "gui;frequency-control;integration"
+      PROCESSORS 1
+      TIMEOUT 30)
+    # The saved dial is outside the radio's reported range: it must not be sent
+    # (a refusal closes rig control), and later requests must still work.
+    add_test (NAME test_wsjtx_operating_band_unreachable_saved_dial
+      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-UNREACHABLE)
+    set_tests_properties (test_wsjtx_operating_band_unreachable_saved_dial PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_unreachable_saved_dial;WSJT_OPERATING_BAND_UNREACHABLE_DIAL_PROBE=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+      LABELS "gui;frequency-control;integration"
+      PROCESSORS 1
+      TIMEOUT 30)
+    # Editing the station (transverter) offset for the dial in use: the dial
+    # stays and the radio's own frequency must move by the difference. Asked of
+    # the radio itself, in FT8 with Monitor on and in Echo with Monitor off.
+    foreach (offset_mode FT8 Echo)
+      string (TOLOWER ${offset_mode} offset_mode_lc)
+      add_test (NAME test_wsjtx_operating_band_offset_change_${offset_mode_lc}
+        COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-OFFSET-${offset_mode})
+      set_tests_properties (test_wsjtx_operating_band_offset_change_${offset_mode_lc} PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_offset_change_${offset_mode_lc};WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_OFFSET_CHANGE=1;WSJT_OPERATING_BAND_TRANSVERTER_MODE=${offset_mode};WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+        LABELS "gui;frequency-control;integration"
+        PROCESSORS 1
+        TIMEOUT 40)
+    endforeach ()
+  endif ()
   add_test (NAME test_wsjtx_operating_band_echo_startup
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-ECHO)
   set_tests_properties (test_wsjtx_operating_band_echo_startup PROPERTIES

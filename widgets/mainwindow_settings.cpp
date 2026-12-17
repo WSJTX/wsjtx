@@ -157,6 +157,10 @@ void MainWindow::writeSettings()
   m_settings->setValue("SWL",ui->cbSWL->isChecked());
   if(m_mode=="MSK144" && hasMsk144BaseFrequency ()) {
     m_settings->setValue ("DialFreq", QVariant::fromValue(m_msk144basefreq));  // MSK144 QSY
+  } else if (m_mode == "Echo" && m_operatingFrequency.rx ()) {
+    // Echo never monitors, so remembered () is the last monitored dial. Echo is
+    // run on the dial it was closed on: save the dial it actually used.
+    m_settings->setValue ("DialFreq", QVariant::fromValue(m_operatingFrequency.rx ()));
   } else {
     m_settings->setValue ("DialFreq", QVariant::fromValue(m_operatingFrequency.remembered ()));
   }

@@ -249,16 +249,24 @@ private slots:
   // applied (the order depends on timing; on a slow machine the radio wins).
   void echoRestoresItsDialWhenTheRadioComesOnlineFirst ()
   {
-    for (auto const reportFirst : {false, true})
+    // Orders: the radio's report is adopted first; the saved dial is applied
+    // locally (radio unreachable) first; the dial arrives with the radio online.
+    for (auto const order : {0, 1, 2})
       {
         Owner frequency {rf};
-        connectOwner (frequency);
         IndependentRig rig;
         auto context = automatic;
         context.echo = true;
+        if (order == 2)
+          {
+            frequency.setConnectionGeneration (1, false);
+            QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+            QVERIFY (rig.commands.isEmpty ());
+          }
+        connectOwner (frequency);
         // The CI failure: the radio's report was adopted as the dial before the
         // owner was told the radio is online.
-        if (reportFirst)
+        if (order == 1)
           {
             frequency.observe (rig.evidence (Path::Rx), context);
             QCOMPARE (frequency.rx (), intermediate);
@@ -272,6 +280,159 @@ private slots:
       }
   }
 
+  // The restore belongs to the run's first online report. A later CAT reconnect
+  // must not send the older saved dial after the operator has moved.
+  void echoDoesNotResendItsDialAfterAReconnect ()
+  {
+    Owner frequency {rf};
+    connectOwner (frequency);
+    IndependentRig rig;
+    auto context = automatic;
+    context.echo = true;
+    QVERIFY (frequency.reconcile (offline, initial, context, std::ref (rig)).restorationAccepted);
+    rig.establish (frequency, 0);
+    // The operator tunes elsewhere; Echo follows the radio.
+    rig.appliedRx = rf + 5000;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rf + 5000);
+    auto const again = frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QVERIFY (!again.restorationAccepted);
+    QCOMPARE (rig.commands.size (), 1);
+    QCOMPARE (frequency.rx (), rf + 5000);
+  }
+
+  // A WAV file is loading when the radio comes online, so Monitor cannot start.
+  // With the last frequency not restored the dial still has to follow the radio:
+  // the first report was dropped as undelivered and nothing asks for another.
+  void firstFrequencyIsFollowedWhileMonitorIsBlocked ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.restore = false;
+    context.monitorAllowed = false;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rf);  // dropped: the radio has not been told yet
+    frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QCOMPARE (frequency.rx (), intermediate);
+    QVERIFY (rig.commands.isEmpty ());
+    // Settled: later reports are followed as usual.
+    rig.appliedRx += 1000;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), intermediate + 1000);
+  }
+
+  // A restore that cannot run yet (Monitor blocked) leaves the dial as set and
+  // the radio unseen; the radio's IF is still not adopted, and Monitor sends the
+  // dial when it can.
+  void blockedRestoreKeepsTheSavedDialUntilMonitorStarts ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.monitorAllowed = false;
+    frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QCOMPARE (frequency.rx (), rf);
+    QVERIFY (rig.commands.isEmpty ());
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rf);
+    context.monitorAllowed = true;
+    QVERIFY (frequency.enableMonitor (context, std::ref (rig)).restorationAccepted);
+    QCOMPARE (rig.commands.size (), 1);
+    QCOMPARE (rig.commands.at (0).target, rf);
+  }
+
+  // The first send is refused: the dial must stay undelivered and the radio
+  // unseen together, so a later reading (the IF) is not adopted and re-sent.
+  void refusedFirstSendKeepsTheDialUndelivered ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    rig.accepted = false;
+    auto const context = monitoring ();
+    QVERIFY (!frequency.reconcile (offline, rig.report (), context, std::ref (rig)).restorationAccepted);
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rf);
+    // The radio is reconciled again once it accepts the request.
+    rig.accepted = true;
+    QVERIFY (frequency.reconcile (rig.report (), rig.report (), context, std::ref (rig)).restorationAccepted);
+    QCOMPARE (frequency.rx (), rf);
+    QCOMPARE (rig.commands.last ().target, rf);
+  }
+
+  // A station offset changed for the same dial: the established mapping is
+  // stale, so the dial is sent again; without it nothing would go out.
+  void reapplyRxSendsTheUnchangedDialAgain ()
+  {
+    Owner frequency {rf};
+    connectOwner (frequency);
+    IndependentRig rig;
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig)));
+    rig.establish (frequency, 0);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig)));
+    QCOMPARE (rig.commands.size (), 1);
+    QVERIFY (frequency.reapplyRx (std::ref (rig)));
+    QCOMPARE (rig.commands.size (), 2);
+    QCOMPARE (rig.commands.at (1).target, rig.commands.at (0).target);
+    QVERIFY (frequency.snapshot ().pendingRx);
+  }
+
+  // The radio's reported ranges exclude the saved dial (a transverter offset that
+  // puts the IF out of range). Sending it would be refused, and the refusal closes
+  // rig control, so nothing is sent: the dial follows the radio and later
+  // requests work.
+  void unreachableSavedDialIsNotSentAndTheDialFollowsTheRadio ()
+  {
+    for (auto const echo : {false, true})
+      {
+        Owner frequency {rf};
+        IndependentRig rig;
+        frequency.setConnectionGeneration (1, false);
+        QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+        connectOwner (frequency);
+        auto context = monitoring ();
+        context.echo = echo;
+        context.monitoring = !echo;
+        context.restoreReachable = false;
+        frequency.observe (rig.evidence (Path::Rx), context);
+        auto const result = frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+        QVERIFY (!result.restorationAccepted);
+        QVERIFY (result.restoreUnreachable);
+        QVERIFY (rig.commands.isEmpty ());
+        QVERIFY (!frequency.recoveryRequired ());
+        QCOMPARE (frequency.rx (), intermediate);
+        QCOMPARE (frequency.remembered (), intermediate);
+        // Not locked out: a request for a reachable dial is sent.
+        QVERIFY (frequency.requestNominal (intermediate + 2000, std::ref (rig)));
+        QCOMPARE (rig.commands.size (), 1);
+      }
+  }
+
+  // Reachable (or no ranges known) behaves as before.
+  void reachableSavedDialIsStillRestored ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto const context = monitoring ();
+    QVERIFY (context.restoreReachable);
+    frequency.observe (rig.evidence (Path::Rx), context);
+    auto const result = frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QVERIFY (result.restorationAccepted);
+    QVERIFY (!result.restoreUnreachable);
+    QCOMPARE (rig.commands.at (0).target, rf);
+  }
   void echoWithoutRestoreFollowsTheRadio ()
   {
     Owner frequency {rf};
