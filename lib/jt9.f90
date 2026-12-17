@@ -77,7 +77,7 @@ program jt9
   character(len=10) :: program_name
 
   integer :: arglen, offset, remain, mode, samples_read, wav_status
-  logical :: stream_available, stdin_is_terminal, use_mtd_fft_plans, wav_utc_has_seconds
+  logical :: stream_available, stdin_is_terminal, wav_utc_has_seconds
   logical :: fftw_initialized
 
   type(dec_data), allocatable :: shared_data
@@ -90,7 +90,6 @@ program jt9
   if (stream_available) program_name = 'wsjt-codec'
   stdin_is_terminal = .false.
   if (stream_available) stdin_is_terminal = stream_stdin_is_terminal() /= 0
-  use_mtd_fft_plans = .false.
   fftw_initialized = .false.
 
   nargs = command_argument_count()
@@ -294,17 +293,7 @@ program jt9
                 '/jt9_wisdom.dat; the old file stays'
         endif
      endif
-     if (allocated(wav_samples)) then
-        use_mtd_fft_plans=mode.eq.8 .and. args%multift8
-     else if (allocated(shared_data)) then
-        use_mtd_fft_plans=mode.eq.8 .and. shared_data%params%lmultift8
-     endif
-     if(use_mtd_fft_plans) then
-        call four2avar(a,-1,1,1,1)
-        call filbigvar(-1.,0,0.,0,0.,0.,0)       !used for FFT plans for FT8 multithread detector
-     else
-        call four2a(a,-1,1,1,1)
-     endif
+     call four2a(a,-1,1,1,1)
      call fftwf_cleanup_threads()
      call fftwf_cleanup()
   end if

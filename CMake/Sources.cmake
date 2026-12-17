@@ -667,7 +667,6 @@ set (wsjt_FSRCS
   lib/ft8var/filbigvar.f90
   lib/ft8var/fillhashvar.f90
   lib/ft8var/filtersfreevar.f90
-  lib/ft8var/four2avar.f90
   lib/ft8var/ft8_fft32.f90
   lib/ft8var/ft8_symbol_spectrum.f90
   lib/ft8var/ft8_bit_metrics.f90

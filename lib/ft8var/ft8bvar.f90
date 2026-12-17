@@ -774,7 +774,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
 
      i1=ibest+224 ! 7*32
      csymb256=cd0(i1:i1+255)*ctwk256
-     call four2avar(csymb256,256,1,-1,1)
+     call four2a(csymb256,256,1,-1,1)
      s256(0:8)=abs(csymb256(1:9))
      rscq=0.
      nmic=0

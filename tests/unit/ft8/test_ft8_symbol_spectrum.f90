@@ -45,13 +45,13 @@ program test_ft8_symbol_spectrum
         any(.not.ieee_is_finite(aimag(reversed)))) error stop 'non-finite symbol spectrum'
     work=input
     reverse_work=conjg(input(32:1:-1))
-    call four2avar(work,32,1,-1,1)
-    call four2avar(reverse_work,32,1,-1,1)
+    call four2a(work,32,1,-1,1)
+    call four2a(reverse_work,32,1,-1,1)
     scale=max(1.,maxval(abs(work(1:8))),maxval(abs(reverse_work(1:8))))
     error=max(maxval(abs(forward-work(1:8))),maxval(abs(reversed-reverse_work(1:8))))/scale
     maximum_error=max(maximum_error,error)
     if(error.gt.5.e-6) error stop 'symbol spectra differ from independent forward and reversed FFTs'
   enddo
   print '(a,es12.4)', 'maximum normalized spectral error=',maximum_error
-  call four2avar(work,-1,1,1,1)
+  call four2a(work,-1,1,1,1)
 end program test_ft8_symbol_spectrum

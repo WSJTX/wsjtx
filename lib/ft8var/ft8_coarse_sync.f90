@@ -81,7 +81,7 @@ contains
       if(j.ne.NHSYM) then; x(2881:3081)=residual(ib+1:ib+201)*windowx; else; x(2881:3081)=0.; endif
       x(3082:)=0.
       if(.not.plan_ready) then
-        call four2avar_get_plan(cx,NFFT1,1,-1,0,sync_plan)
+        call four2a_get_plan(cx,NFFT1,1,-1,0,sync_plan)
         plan_ready=.true.
       endif
       call sfftw_execute_dft_r2c(sync_plan,x,cx)

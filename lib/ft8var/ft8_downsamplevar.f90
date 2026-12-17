@@ -19,7 +19,7 @@ subroutine ft8_downsamplevar(residual,cxx,newdat1,f0,nqso,c0,c2,c3,lhighsens)
 ! Residual has changed, recompute the long FFT
      x(1:180000)=residual
      x(180001:NFFT1)=0.                       !Zero-pad the x array
-     call four2avar(cx,NFFT1,1,-1,0)             !r2c FFT to freq domain
+     call four2a(cx,NFFT1,1,-1,0)             !r2c FFT to freq domain
      newdat1=.false.
      cxx=cx
   endif
@@ -38,7 +38,7 @@ subroutine ft8_downsamplevar(residual,cxx,newdat1,f0,nqso,c0,c2,c3,lhighsens)
   if(lhighsens) then; c1(0)=c1(0)*1.93; c1(799)=c1(799)*1.7; c1(800)=c1(800)*1.7; c1(3199)=c1(3199)*1.93
   else; c1(45)=c1(45)*1.49; c1(54)=c1(54)*1.49; c1(3145)=c1(3145)*1.49; c1(3154)=c1(3154)*1.49
   endif ! 10346..10347
-  call four2avar(c1,NFFT2,1,1,1)            !c2c FFT back to time domain
+  call four2a(c1,NFFT2,1,1,1)            !c2c FFT back to time domain
   c0(-800:-1)=0.; c0(0:3199)=facc1*c1(0:3199); c0(3200:4000)=0.
   if(nqso.gt.1) then
     c2(-800:-1)=0.; c2(3200:4000)=0.
