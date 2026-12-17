@@ -199,8 +199,11 @@ do iorder=1,nord
          if(any(iand(apmaskr(1:K),mi).eq.1)) cycle
          ntotal=ntotal+1
          me=ieor(m0,mi)
+! The code is linear, so the codeword of me=m0+mi is c0 plus the few columns of
+! g2 that mi selects.
          if(n1.eq.iflag) then
-            call mrbencode91var(me,ce,g2,N,K)
+            call mrbencode91var(mi,ce,g2,N,K)
+            ce=ieor(ce,c0)
             e2sub=ieor(ce(K+1:N),hdec(K+1:N))
             e2=e2sub
             nd1Kpt=sum(e2sub(1:nt))+1
@@ -210,7 +213,10 @@ do iorder=1,nord
             nd1Kpt=sum(e2(1:nt))+2
          endif
          if(nd1Kpt .le. ntheta) then
-            call mrbencode91var(me,ce,g2,N,K)
+            if(n1.ne.iflag) then
+               call mrbencode91var(mi,ce,g2,N,K)
+               ce=ieor(ce,c0)
+            endif
             nxor=ieor(ce,hdec)
             if(.not.systematic) then
                dd=sum(nxor*absrx)
@@ -312,8 +318,8 @@ if(lfast) then
             mi(in1)=1
             mi(in2)=1
             if(sum(mi).lt.nord+npre1+npre2.or.any(iand(apmaskr(1:K),mi).eq.1)) exit
-            me=ieor(m0,mi)
-            call mrbencode91var(me,ce,g2,N,K)
+            call mrbencode91var(mi,ce,g2,N,K)
+            ce=ieor(ce,c0)
             nxor=ieor(ce,hdec)
             dd=sum(nxor*absrx)
             if( dd .lt. dmin ) then
