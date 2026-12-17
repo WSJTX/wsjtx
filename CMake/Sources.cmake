@@ -663,7 +663,6 @@ set (wsjt_FSRCS
   lib/ft8var/chkspecial8var.f90
   lib/ft8var/cwfilter.f90
   lib/ft8var/datacor.f90
-  lib/ft8var/encode174_91var.f90
   lib/ft8var/extract_callvar.f90
   lib/ft8var/filbigvar.f90
   lib/ft8var/fillhashvar.f90

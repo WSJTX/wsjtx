@@ -134,7 +134,7 @@ contains
     integer(kind=1) :: codeword(174)
     integer :: i,j,k,indx
 
-    call encode174_91var(msgbits,codeword)
+    call encode174_91(msgbits,codeword)
     itone(1:7)=icos7
     itone(37:43)=icos7
     itone(73:79)=icos7

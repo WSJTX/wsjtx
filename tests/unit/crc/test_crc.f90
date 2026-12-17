@@ -311,8 +311,6 @@ contains
       call encode174_91(payload,cw174)
       call expect_bits(cw174,ft8_codewords(i),'FT8 codeword')
       call check_checker(cw174(:91),14)
-      call encode174_91var(payload,cw174)
-      call expect_bits(cw174,ft8_codewords(i),'FT8 variant codeword')
       scrambled=payload
       call ft4_scramble(scrambled)
       call encode174_91(scrambled,cw174)

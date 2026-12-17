@@ -85,7 +85,7 @@ program test_osd174_91var_pairs_concurrent
       state = modulo(48271_int64*state, 2147483647_int64)
       msg77(i) = int(iand(state/65536, 1_int64), 1)
     enddo
-    call encode174_91var(msg77, cwtrue)
+    call encode174_91(msg77, cwtrue)
     sigma = 5.5
     if (modulo(ntry, 2) .eq. 0) sigma = 8.0
     do i = 1, N

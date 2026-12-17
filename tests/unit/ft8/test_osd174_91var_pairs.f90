@@ -69,7 +69,7 @@ program test_osd174_91var_pairs
       state=modulo(48271_int64*state,2147483647_int64)
       msg77(i)=int(iand(state/65536,1_int64),1)
     enddo
-    call encode174_91var(msg77,cwtrue)
+    call encode174_91(msg77,cwtrue)
     state=modulo(48271_int64*state,2147483647_int64)
     select case(int(modulo(state/256,6_int64)))
     case(0); sigma=2.0
