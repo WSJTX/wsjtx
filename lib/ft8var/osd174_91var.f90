@@ -38,7 +38,7 @@ recursive subroutine osd174_91var_core(llr,apmask,ndeep,message77,cw,nhardmin,dm
 use ldpc_174_91_generator, only : gen=>ldpc_174_91_systematic
 use decode_completion_module, only : write_decode_progress,report_packed_pass
 integer*1 apmask(N),apmaskr(N)
-integer*1 genmrb(K,N),g2(N,K)
+integer*1 g2(N,K)
 integer*1 temp(K),m0(K),me(K),mi(K),misub(K),e2sub(N-K),e2(N-K),ui(N-K)
 integer*1 r2pat(N-K)
 integer indices(N),nxor(N)
@@ -88,8 +88,10 @@ absrx=abs(rx)
 call indexx(absrx,N,indx)  
 
 ! Re-order the columns of the generator matrix in order of decreasing reliability.
+! The matrix is held transposed, g2(column,row), so the row operations of the
+! elimination below run over contiguous bytes.
 do i=1,N
-  genmrb(1:K,i)=gen(1:K,indx(N+1-i))
+  g2(i,1:K)=gen(1:K,indx(N+1-i))
   indices(i)=indx(N+1-i)
 enddo
 
@@ -98,18 +100,20 @@ enddo
 systematic=.true.
 pivot_rows: do id=1,K
   do icol=id,K+20  ! The 20 is ad hoc - beware
-    if( genmrb(id,icol) .eq. 1 ) then
+    if( g2(icol,id) .eq. 1 ) then
       if( icol .ne. id ) then ! reorder column
-        temp(1:K)=genmrb(1:K,id)
-        genmrb(1:K,id)=genmrb(1:K,icol)
-        genmrb(1:K,icol)=temp(1:K) 
+        temp(1:K)=g2(id,1:K)
+        g2(id,1:K)=g2(icol,1:K)
+        g2(icol,1:K)=temp(1:K)
         itmp=indices(id)
         indices(id)=indices(icol)
         indices(icol)=itmp
       endif
       do ii=1,K
-        if( ii .ne. id .and. genmrb(ii,id) .eq. 1 ) then
-          genmrb(ii,1:N)=ieor(genmrb(ii,1:N),genmrb(id,1:N))
+        if( ii .ne. id .and. g2(id,ii) .eq. 1 ) then
+          do j=1,N
+            g2(j,ii)=ieor(g2(j,ii),g2(j,id))
+          enddo
         endif
       enddo
       cycle pivot_rows
@@ -117,8 +121,6 @@ pivot_rows: do id=1,K
   enddo
   systematic=.false.
 enddo pivot_rows
-
-g2=transpose(genmrb)
 
 ! The hard decisions for the K MRB bits define the order 0 message, m0. 
 ! Encode m0 using the modified generator matrix to find the "order 0" codeword. 
