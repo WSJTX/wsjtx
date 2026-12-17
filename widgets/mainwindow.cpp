@@ -779,7 +779,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   ui->pbBestSP->setStatusTip (ui->pbBestSP->accessibleDescription ());
   updateJttySendButton ();
   // Rich text so Qt word-wraps it; a plain tooltip this long is one line.
-  ui->Tx_Message->setToolTip (tr ("<html><body><p>Ctrl+K sends now (one-shot). Alt+J starts a live session that keeps sending as you type, until Alt+K signs off. Ctrl+Shift+K clears the box. Ctrl+H inserts a chat opener. Ctrl+Up and Ctrl+Down recall earlier overs. Ctrl+= and Ctrl+- change the JTTY font size; Ctrl+0 restores it.</p></body></html>"));
+  ui->Tx_Message->setToolTip (tr ("<html><body><p>Ctrl+K sends now (one-shot). Alt+J starts a live session that keeps sending as you type, until Alt+K signs off. Ctrl+Shift+K clears the box. Ctrl+H inserts a chat opener. Ctrl+Up and Ctrl+Down recall earlier overs. Ctrl+= and Ctrl+- change the font size; Ctrl+0 restores it.</p></body></html>"));
   ui->Tx_Message->installEventFilter (this);
 #ifdef Q_OS_MACOS
   // Qt maps the Command key to ControlModifier on macOS, so the shortcut is Cmd+right-click there

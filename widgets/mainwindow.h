@@ -1857,8 +1857,7 @@ private:
   Cw::Generator m_cwGenerator;
   int m_cwOverTxFreq {0};   // the over's Tx audio frequency; see cwTxFreq ()
   bool m_cwAfterSpace {true};   // see Cw::segmentText
-  // Served-sample count at which a deferred Esc cuts the audio; 0 when none
-  // is armed.
+  // The audio backend's latest report on the live-entry queue.
   TxAudioQueueProgress m_jttyQueueProgress;
   bool m_feedingJttyTransmitQueue {false};
   // The over being echoed into the QSO Frequency pane, frame by frame.

@@ -989,7 +989,7 @@ void MainWindow::zoomJttyFont(int step)
     m_jttyFontZoom = zoom;
     setDecodedTextFont (jttyDisplayFont ());
   }
-  showStatusMessage (tr ("JTTY font size %1 pt").arg (base + zoom));
+  showStatusMessage (tr ("Font size %1 pt").arg (base + zoom));
 }
 
 // PTT has dropped: the over is complete, and ALL.TXT gets it as one line.

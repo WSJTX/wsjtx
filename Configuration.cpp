@@ -910,9 +910,6 @@ private:
     return (WSJT_RIG_NONE_CAN_SPLIT || !operating_rig_is_dummy ())
       && params.split_mode != TransceiverFactory::split_mode_none;
   }
-  // Whether the rig can hold the CW mode on its Rx VFO while transmitting in
-  // a data mode on the other. The Tx dial offset depends on the same answer,
-  // so both must read it here rather than each deciding for itself.
   // What the rig's current VFO should read back as. Readiness is judged on
   // this, not on configured_mode (): with a receive-mode override the Rx VFO
   // is meant to differ, and comparing against the Tx mode would never match.
@@ -925,6 +922,9 @@ private:
   {
     return split_receive_mode_available () ? receive_mode_override_ : Transceiver::UNK;
   }
+  // Whether the rig can hold the CW mode on its Rx VFO while transmitting in
+  // a data mode on the other. The Tx dial offset depends on the same answer,
+  // so both must read it here rather than each deciding for itself.
   bool split_receive_mode_available () const
   {
     auto const& params = operating_rig_params ();
@@ -1703,17 +1703,17 @@ void Configuration::send_receive_mode ()
   if (!m_->split_receive_mode_available () && m == Transceiver::CW)
     {
       LOG_WARN (QString {"receive mode %1 not sent: rig cannot hold separate VFO modes"}
-                .arg (m));
+                .arg (enum_to_qstring (m)));
       return;
     }
   if (!m_->have_rig () || !m_->cached_rig_state_.frequency ()
       || !m_->frequency_change_allowed (RigFrequencyChangePolicy::ChangeKind::NominalQsy))
     {
-      LOG_WARN (QString {"receive mode %1 not sent: rig not ready"}.arg (m));
+      LOG_WARN (QString {"receive mode %1 not sent: rig not ready"}.arg (enum_to_qstring (m)));
       return;
     }
   m_->cached_rig_state_.online (true);
-  LOG_WARN (QString {"receive mode %1 sent"}.arg (m));
+  LOG_DEBUG (QString {"receive mode %1 sent"}.arg (enum_to_qstring (m)));
   m_->send_transceiver (m_->configured_mode ());
 }
 QString Configuration::opCall() const {return m_->opCall_;}
