@@ -67,6 +67,14 @@ namespace Cw
     return count;
   }
 
+  // The RF a transmission goes out on. With the Rx VFO in CW its dial reads
+  // the carrier and the Tx dial sits a tone below it, so the carrier lands on
+  // the Rx dial; otherwise the tone rides on the dial as in the other modes.
+  inline quint64 transmittedFrequency (quint64 rxDial, int toneHz, bool rxVfoInCw)
+  {
+    return rxVfoInCw ? rxDial : rxDial + toneHz;
+  }
+
   // Whether text has anything to key. Text without one would be retried at
   // every refill and hold PTT up with nothing sent.
   inline bool hasSendable (QString const& text)

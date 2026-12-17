@@ -8770,20 +8770,11 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     QFile f(m_appDir + "/txboth");
     if(f.exists() and fmod(tsec,m_TRperiod) < (0.5 + 105.0*576.0/12000.0)) m_bTxTime=true;
 
-// Don't transmit another mode in the 30 m WSPR sub-band
-    Frequency onAirFreq = m_operatingFrequency.rx () + ui->TxFreqSpinBox->value();
-    if ((onAirFreq > 10139900 and onAirFreq < 10140320) and m_mode!="WSPR" and m_mode!="FST4W") {
+    if (wsprGuardBlocksTx ()) {
       m_bTxTime=false;
       if (m_auto) auto_tx_mode (false);
-      if(onAirFreq!=m_onAirFreq0) {
-        m_onAirFreq0=onAirFreq;
-        auto const& message = tr ("Please choose another Tx frequency."
-                                  " WSJT-X will not knowingly transmit another"
-                                  " mode in the WSPR sub-band on 30m.");
-        QTimer::singleShot (0, this, [=] { // don't block guiUpdate
-            MessageBox::warning_message (this, tr ("WSPR Guard Band"), message);
-          });
-      }
+      // Live entry ignores m_bTxTime, so stop it here.
+      if (liveEntryMode () && m_transmitting) abort_jtty_tx ();
     }
 
     if(m_mode=="FT8" and SpecOp::FOX==m_specOp) {
@@ -13242,6 +13233,24 @@ void MainWindow::rigOpen ()
 
 
 
+
+// Don't transmit another mode in the 30 m WSPR sub-band
+bool MainWindow::wsprGuardBlocksTx ()
+{
+  if (m_mode == "WSPR" || m_mode == "FST4W") return false;
+  Frequency const onAirFreq = transmittedFrequency ();
+  if (onAirFreq <= 10139900 || onAirFreq >= 10140320) return false;
+  if (onAirFreq != m_onAirFreq0) {
+    m_onAirFreq0 = onAirFreq;
+    auto const& message = tr ("Please choose another Tx frequency."
+                              " WSJT-X will not knowingly transmit another"
+                              " mode in the WSPR sub-band on 30m.");
+    QTimer::singleShot (0, this, [=] { // don't block guiUpdate
+        MessageBox::warning_message (this, tr ("WSPR Guard Band"), message);
+      });
+  }
+  return true;
+}
 
 void MainWindow::setXIT(int n, Frequency base)
 {

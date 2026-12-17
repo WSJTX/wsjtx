@@ -69,6 +69,13 @@ QString MainWindow::cwReport() const
   return typed.isEmpty () ? QStringLiteral ("55N") : typed;
 }
 
+MainWindow::Frequency MainWindow::transmittedFrequency () const
+{
+  return Cw::transmittedFrequency (m_operatingFrequency.rx (),
+                                   ui->TxFreqSpinBox->value (),
+                                   cwReceiveModeActive ());
+}
+
 void MainWindow::clearCwQsoFields()
 {
   ui->cwReportEntry->clear ();

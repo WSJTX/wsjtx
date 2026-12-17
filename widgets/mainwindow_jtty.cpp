@@ -101,7 +101,7 @@ void MainWindow::updateJttyDecodeHeadings()
 
 void MainWindow::jtty_tx(QString message)
 {
-  if (!m_config.prepare_radio_mode ()) return;
+  if (wsprGuardBlocksTx () || !m_config.prepare_radio_mode ()) return;
   setXIT (ui->TxFreqSpinBox->value ());
   // Render and enqueue immediately; the shared transmit buffer chains messages
   // gaplessly while playback is underway.
@@ -123,6 +123,7 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
   if (!liveEntryMode () || on == m_jttyLiveEntryArmed) return;
 
   if (on) {
+    if (wsprGuardBlocksTx ()) return;
     if (!m_config.prepare_radio_mode ()) {
       updateRadioModeStatus ();
       return;
@@ -247,7 +248,7 @@ void MainWindow::commitJttyLiveEntry()
   if (!m_jttyLiveEntryArmed) {
     // Nothing streaming: send the box once, as this shortcut always did.
     if (!ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted).trimmed ().isEmpty ()) {
-      if (!m_config.prepare_radio_mode ()) return;
+      if (wsprGuardBlocksTx () || !m_config.prepare_radio_mode ()) return;
       setXIT (ui->TxFreqSpinBox->value ());
     }
     m_jttyAutoAdvanceIdleTimer.stop ();

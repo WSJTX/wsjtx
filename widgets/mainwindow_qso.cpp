@@ -211,7 +211,7 @@ QsoLogData MainWindow::captureLogQso ()
   data.rptRcvd = m_rptRcvd;
   data.dateTimeOn = m_dateTimeQSOOn;
   data.dateTimeOff = qMax (data.dateTimeOn, QDateTime::currentDateTimeUtc ());
-  data.dialFreq = m_operatingFrequency.rx () + ui->TxFreqSpinBox->value ();
+  data.dialFreq = transmittedFrequency ();
   data.noSuffix = m_noSuffix;
   data.xSent = m_xSent;
   data.xRcvd = m_xRcvd;

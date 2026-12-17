@@ -13,6 +13,18 @@ class TestCwTransmit final
 
 private slots:
 
+  // The log and the 30 m WSPR guard both need the RF actually transmitted.
+  // With the Rx VFO in CW the carrier is on the Rx dial; adding the tone again
+  // logged split-CW QSOs a tone too high.
+  void transmittedFrequencyFollowsTheRxVfoMode ()
+  {
+    QCOMPARE (Cw::transmittedFrequency (144100000u, 1500, true), quint64 (144100000u));
+    QCOMPARE (Cw::transmittedFrequency (144100000u, 1500, false), quint64 (144101500u));
+    // Below the 30 m WSPR sub-band in CW, inside it with the tone added.
+    QCOMPARE (Cw::transmittedFrequency (10138500u, 1500, true), quint64 (10138500u));
+    QCOMPARE (Cw::transmittedFrequency (10138500u, 1500, false), quint64 (10140000u));
+  }
+
   void textWithNothingToKeyIsNotSendable_data ()
   {
     QTest::addColumn<QString> ("text");
