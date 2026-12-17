@@ -1124,6 +1124,7 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
               if (RIG_OK != rc || HamlibMode::change_required (m, tx_mode))
                 {
                   rig_set_mode (m_->rig_.data (), tx_mode_vfo, new_mode, RIG_PASSBAND_NOCHANGE);
+                  restore_rx_mode ();
                 }
             }
           update_mode (rx_m);
@@ -1223,6 +1224,7 @@ void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore
               m_->error_check (rig_set_split_vfo (m_->rig_.data (), RIG_VFO_CURR, split, tx_vfo), tr ("setting split mode"));
               update_other_frequency (tx);
               update_split (tx);
+              if (UNK != mode) restore_rx_mode ();
             }
           else defer_frequency (RigFrequency::Path::Tx);
         }
@@ -1309,9 +1311,31 @@ void HamlibTransceiver::do_mode (MODE mode)
           hamlib_tx_vfo_fixup fixup (m_->rig_.data (), tx_vfo);
           m_->error_check (rig_set_split_mode (m_->rig_.data (), RIG_VFO_CURR, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting split TX VFO mode"));
         }
+      restore_rx_mode ();
     }
   // Transmitting split with one VFO, the current VFO is the Tx VFO.
   update_mode (state ().ptt () && state ().split () && m_->one_VFO_ ? mode : rx_mode);
+}
+
+// Some backends write the split Tx mode through the Rx VFO: Hamlib's
+// FT-991 drops split with VFO A as the Tx VFO for the write, and rigctld
+// without --vfo sends a targeted mode to the current VFO. Where the Rx VFO
+// has a mode of its own, read it back after such a write and put it back.
+void HamlibTransceiver::restore_rx_mode ()
+{
+  auto const rx_mode = commanded_rx_mode ();
+  if (UNK == rx_mode || !m_->mode_query_works_ || m_->one_VFO_ || state ().ptt ()) return;
+  vfo_t const target = has_vfo (m_->rig_.data (), RIG_VFO_B) ? RIG_VFO_CURR : RIG_VFO_MAIN;
+  rmode_t current;
+  pbwidth_t width;
+  m_->error_check (HamlibMode::get_uncached_mode (m_->rig_.data (), target, &current, &width),
+                   tr ("getting current VFO mode"));
+  CAT_TRACE ("rig_get_mode mode=" << rig_strrmode (current) << " bw=" << width);
+  if (!HamlibMode::change_required (rx_mode, current)) return;
+  auto const wanted = HamlibMode::to_hamlib (rx_mode);
+  CAT_TRACE ("Rx VFO mode lost to a split write; rig_set_mode mode=" << rig_strrmode (wanted));
+  m_->error_check (rig_set_mode (m_->rig_.data (), target, wanted, RIG_PASSBAND_NOCHANGE),
+                   tr ("setting current VFO mode"));
 }
 
 void HamlibTransceiver::do_poll ()

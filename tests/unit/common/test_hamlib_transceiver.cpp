@@ -82,7 +82,17 @@ namespace
         {
           active->mode_targets.push_back (vfo);
           if (active->reject_tx_mode && vfo == active->tx_vfo) return -RIG_EIO;
+          if (active->split_mode_hits_rx && vfo == active->tx_vfo)
+            active->original.set_mode (rig, active->rx_vfo, mode, width);
           return active->original.set_mode (rig, vfo, mode, width);
+        };
+      // As Hamlib's FT-991 backend does: the split Tx mode lands on the Rx VFO too.
+      caps.set_split_mode = [] (RIG * rig, vfo_t vfo, rmode_t mode, pbwidth_t width)
+        {
+          auto rc = active->original.set_split_mode (rig, vfo, mode, width);
+          if (RIG_OK == rc && active->split_mode_hits_rx)
+            rc = active->original.set_mode (rig, active->rx_vfo, mode, width);
+          return rc;
         };
       caps.get_mode = [] (RIG * rig, vfo_t vfo, rmode_t * mode, pbwidth_t * width)
         {
@@ -161,6 +171,23 @@ namespace
       vfo_queries = 0;
     }
 
+    rmode_t mode_of (vfo_t vfo)
+    {
+      rmode_t mode = RIG_MODE_NONE;
+      pbwidth_t width;
+      original.get_mode (rig, vfo, &mode, &width);
+      return mode;
+    }
+
+    void uncache ()
+    {
+#if HAVE_HAMLIB_CACHING
+      rig_set_cache_timeout_ms (rig, HAMLIB_CACHE_ALL, 0);
+#elif HAVE_HAMLIB_OLD_CACHING
+      rig_set_cache_timeout_ms (rig, CACHE_ALL, 0);
+#endif
+    }
+
     bool poll ()
     {
       return QMetaObject::invokeMethod (transceiver.get (), "handle_timeout", Qt::DirectConnection);
@@ -175,6 +202,7 @@ namespace
     bool rounded;
     int negotiated_resolution = 0;
     bool reject_tx_mode = false;
+    bool split_mode_hits_rx = false;
     bool registered = false;
     RIG * rig = nullptr;
     rig_caps original {};
@@ -662,6 +690,98 @@ private:
     for (auto const& arguments : statuses)
       QVERIFY (qvariant_cast<Transceiver::ModeStatus> (arguments.at (0)).kind
                != Transceiver::ModeStatusKind::Preparing);
+  }
+
+  // CW receives in the rig's CW mode on the Rx VFO and transmits in a data
+  // mode on the Tx VFO. The readback comes from the Rx VFO, so readiness is
+  // judged against CW; once both VFOs are right a repeated command writes
+  // nothing; a command after a hand change puts CW back; and leaving CW puts
+  // the data mode back on both.
+  Q_SLOT void cwReceiveWithDataTransmit ()
+  {
+    RadioModePolicy policy;
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.uncache ();
+    connect (fixture.transceiver.get (), &Transceiver::mode_status,
+             [&] (Transceiver::ModeStatus status, unsigned sequence) {policy.observe (status, sequence);});
+    fixture.establish_split ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    // As Configuration does with every mode command.
+    auto send = [&] (Transceiver::TransceiverState const& command, unsigned sequence)
+      {
+        policy.configure (command.rx_mode ());
+        policy.prepare (sequence);
+        fixture.transceiver->set (command, sequence);
+      };
+
+    auto command = fixture.state;
+    command.frequency (command.frequency () + 10);
+    command.mode (Transceiver::DIG_U);
+    command.rx_mode (Transceiver::CW);
+    send (command, 4);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QTRY_VERIFY_WITH_TIMEOUT (policy.ready (), 10000);
+    QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_CW});
+    QCOMPARE (fixture.mode_of (fixture.tx_vfo), rmode_t {RIG_MODE_PKTUSB});
+
+    fixture.mode_targets.clear ();
+    QVERIFY (fixture.poll ());
+    send (command, 5);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (fixture.mode_targets.empty ());
+    QTRY_VERIFY_WITH_TIMEOUT (policy.ready (), 10000);
+
+    QCOMPARE (fixture.original.set_mode (fixture.rig, fixture.rx_vfo,
+                                         RIG_MODE_PKTUSB, RIG_PASSBAND_NOCHANGE), RIG_OK);
+    QVERIFY (fixture.poll ());
+    QVERIFY (policy.yielded ());
+    send (command, 6);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_CW});
+    QCOMPARE (fixture.mode_of (fixture.tx_vfo), rmode_t {RIG_MODE_PKTUSB});
+    QTRY_VERIFY_WITH_TIMEOUT (policy.ready (), 10000);
+
+    command.rx_mode (Transceiver::UNK);
+    policy.configure (Transceiver::DIG_U);
+    policy.prepare (7);
+    fixture.transceiver->set (command, 7);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_PKTUSB});
+    QCOMPARE (fixture.mode_of (fixture.tx_vfo), rmode_t {RIG_MODE_PKTUSB});
+    QTRY_VERIFY_WITH_TIMEOUT (policy.ready (), 10000);
+  }
+
+  // Some backends write the split Tx mode through the Rx VFO (Hamlib's
+  // FT-991, rigctld without --vfo). With CW on the Rx VFO that write must
+  // not leave it in the data mode, at a mode change or a Tx dial move.
+  Q_SLOT void splitModeWriteDoesNotTakeTheRxVfo ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.uncache ();
+    fixture.establish_split ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.split_mode_hits_rx = true;
+
+    auto command = fixture.state;
+    command.frequency (command.frequency () + 10);
+    command.mode (Transceiver::DIG_U);
+    command.rx_mode (Transceiver::CW);
+    fixture.transceiver->set (command, 4);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_CW});
+    QCOMPARE (fixture.mode_of (fixture.tx_vfo), rmode_t {RIG_MODE_PKTUSB});
+
+    command.tx_frequency (command.tx_frequency () + 10);
+    fixture.transceiver->set (command, 5);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_CW});
+    QCOMPARE (fixture.mode_of (fixture.tx_vfo), rmode_t {RIG_MODE_PKTUSB});
   }
 
   Q_SLOT void optionalAndCompatibleModesArePreserved ()
