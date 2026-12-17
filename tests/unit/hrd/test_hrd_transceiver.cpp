@@ -956,6 +956,82 @@ private slots:
     QVERIFY2 (fixture.server.error ().isEmpty (), qPrintable (fixture.server.error ()));
   }
 
+  void readsModeFromReceiveVfo_data ()
+  {
+    QTest::addColumn<QStringList> ("modeDropdowns");
+    QTest::addColumn<QStringList> ("checkedButtons");
+    QTest::addColumn<QString> ("receiveDropdown");
+    QTest::addColumn<quint64> ("receiveFrequency");
+    QTest::newRow ("main-receives")
+      << QStringList {"Main Mode", "Sub Mode"} << QStringList {"VFO A", "TX A"}
+      << "Main Mode" << quint64 (10368100000);
+    QTest::newRow ("sub-receives")
+      << QStringList {"Main Mode", "Sub Mode"} << QStringList {"VFO B", "TX B"}
+      << "Sub Mode" << quint64 (7074001);
+    QTest::newRow ("vfo-b-receives")
+      << QStringList {"Mode A", "Mode B"} << QStringList {"VFO B", "TX B"}
+      << "Mode B" << quint64 (7074001);
+    // A lone mode dropdown reports whichever VFO is selected.
+    QTest::newRow ("single-dropdown-vfo-b-receives")
+      << QStringList {"Mode"} << QStringList {"VFO B", "TX B"}
+      << "Mode" << quint64 (7074001);
+  }
+
+  void readsModeFromReceiveVfo ()
+  {
+    QFETCH (QStringList, modeDropdowns);
+    QFETCH (QStringList, checkedButtons);
+    QFETCH (QString, receiveDropdown);
+    QFETCH (quint64, receiveFrequency);
+    HRDFixture fixture {ScriptedHRDServer::Profile::normal};
+    ScriptedHRDServer::Capabilities capabilities;
+    capabilities.buttons = QStringList {"VFO A", "VFO B", "TX A", "TX B"};
+    capabilities.checked_buttons = checkedButtons;
+    capabilities.dropdowns = modeDropdowns;
+    // Different orders expose an index decoded with the other VFO's map.
+    QList<QStringList> const orders {{"CW", "USB", "DATA-U"}, {"USB", "DATA-U", "CW"}};
+    for (int i = 0; i < modeDropdowns.size (); ++i)
+      {
+        capabilities.selections[modeDropdowns[i]] = orders[i];
+        capabilities.values[modeDropdowns[i]] = "CW";
+      }
+    capabilities.values[receiveDropdown] = "USB";
+    fixture.server.set_capabilities (capabilities);
+    QVERIFY (fixture.start ());
+    std::vector<Transceiver::ModeStatus> statuses;
+    QObject::connect (fixture.transceiver.get (), &Transceiver::mode_status,
+                      [&] (Transceiver::ModeStatus const& status, unsigned)
+                      {
+                        statuses.push_back (status);
+                      });
+    QVERIFY (fixture.poll ());
+    QCOMPARE (fixture.transceiver->state ().frequency (), receiveFrequency);
+    QVERIFY (!fixture.transceiver->state ().split ());
+    QCOMPARE (fixture.transceiver->state ().mode (), Transceiver::USB);
+
+    auto const before = fixture.server.commands ().size ();
+    auto requested = fixture.transceiver->state ();
+    requested.mode (Transceiver::DIG_U);
+    fixture.transceiver->set (requested, 2);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    auto const writes = fixture.server.commands ().mid (before).filter (" set dropdown ");
+    QVERIFY (!writes.isEmpty ());
+    auto const receive_write = "[1] set dropdown " + QString {receiveDropdown}.replace (' ', '~')
+      + " DATA-U " + QString::number (capabilities.selections[receiveDropdown].indexOf ("DATA-U"));
+    for (auto const& write : writes)
+      QCOMPARE (write, receive_write);
+
+    QVERIFY (fixture.poll ());
+    QCOMPARE (fixture.transceiver->state ().mode (), Transceiver::DIG_U);
+    for (auto const& status : statuses)
+      {
+        QVERIFY2 (Transceiver::ModeStatusKind::Observed != status.kind
+                  || Transceiver::CW != status.mode,
+                  "mode policy observed the mode of the VFO that is not receiving");
+      }
+    QVERIFY2 (fixture.server.error ().isEmpty (), qPrintable (fixture.server.error ()));
+  }
+
   void rejectsRequestedModeMissingFromDropdown ()
   {
     HRDFixture fixture {ScriptedHRDServer::Profile::modes_only_cw};

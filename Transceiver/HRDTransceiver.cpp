@@ -1054,7 +1054,13 @@ void HRDTransceiver::do_poll ()
   // rigs, and some HRD setups report the non-data mode (USB for DATA-U)
   if (!state ().ptt ())
     {
-      observe_mode (get_data_mode (lookup_mode (get_dropdown (mode_A_dropdown_), mode_A_map_)));
+      // A Sub Mode or Mode B dropdown reports VFO B/SUB; a lone mode
+      // dropdown reports whichever VFO is selected.
+      bool const receive_on_B = reversed_ && mode_B_dropdown_ >= 0;
+      auto const mode = receive_on_B
+        ? lookup_mode (get_dropdown (mode_B_dropdown_), mode_B_map_)
+        : lookup_mode (get_dropdown (mode_A_dropdown_), mode_A_map_);
+      observe_mode (get_data_mode (mode));
     }
 }
 
