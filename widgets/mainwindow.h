@@ -2019,6 +2019,10 @@ private:
                                    double msk144_tr_period = 0.);
   bool requestAlternateBandFrequency (Frequency);
   bool reapplyCurrentRigFrequencyCorrection ();
+  // After Settings: if the station (transverter) offset for the unchanged dial
+  // changed, the radio still has the old mapping, so send the dial again.
+  bool reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,
+                                            Radio::FrequencyDelta offset_before);
   void restoreOperatingBandSelection ();
   void WSPR_history(Frequency dialFreq, int ndecodes);
   QString beacon_start_time (int n = 0);

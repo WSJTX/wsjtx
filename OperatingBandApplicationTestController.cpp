@@ -5,11 +5,13 @@
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QDateTime>
 #include <QDir>
 #include <QEvent>
 #include <QEventLoop>
@@ -18,6 +20,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QProcess>
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QProcessEnvironment>
@@ -25,6 +28,9 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <QThread>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QVector>
 #include <QWheelEvent>
@@ -37,6 +43,7 @@
 #include "Modulator/Modulator.hpp"
 #include "models/Bands.hpp"
 #include "models/FrequencyList.hpp"
+#include "models/StationList.hpp"
 #include "ui_mainwindow.h"
 #include "widgets/Theme.hpp"
 #include "widgets/echograph.h"
@@ -58,7 +65,135 @@ namespace
   using Frequency = Radio::Frequency;
   using Frequencies = FrequencyList_v2_101;
 
+  // A real Hamlib rigctld serving its dummy radio over the network, so the
+  // application sees a non-dummy backend: "Monitor returns to last used
+  // frequency" is then the user's choice instead of forced on. The executable
+  // comes from WSJT_RIGCTLD_EXECUTABLE (CMake sets it when it finds one).
+  struct RigctldFixture
+  {
+    QProcess process;
+    ~RigctldFixture () {stop ();}
+    void stop ()
+    {
+      if (process.state () != QProcess::NotRunning)
+        {
+          process.kill ();
+          process.waitForFinished (2000);
+        }
+    }
+    // Returns host:port, or an empty string if rigctld could not be started.
+    QString start (QString const& executable)
+    {
+      quint16 port {0};
+      {
+        QTcpServer probe;
+        if (!probe.listen (QHostAddress::LocalHost, 0)) return {};
+        port = probe.serverPort ();
+      }
+      process.start (executable, {"-m", "1", "-T", "127.0.0.1", "-t", QString::number (port)});
+      if (!process.waitForStarted (5000)) return {};
+      for (int i = 0; i < 50; ++i)
+        {
+          QTcpSocket socket;
+          socket.connectToHost (QHostAddress::LocalHost, port);
+          if (socket.waitForConnected (100)) return QString {"127.0.0.1:%1"}.arg (port);
+          QThread::msleep (100);
+        }
+      return {};
+    }
+  };
+  RigctldFixture& rigctld ()
+  {
+    static RigctldFixture fixture;
+    return fixture;
+  }
+
+  // Stands between the application and rigctld like a radio whose range is
+  // limited: a set-frequency request above the limit is answered "RPRT -1"
+  // (error) and never reaches the radio; everything else is passed through.
+  struct RefusingProxy
+  {
+    QTcpServer server;
+    quint16 upstream {0};
+    double limit_hz {200e6};
+    int refused {0};
+
+    bool refuses (QByteArray const& line) const
+    {
+      auto words = QString::fromLatin1 (line).trimmed ().split (' ', Qt::SkipEmptyParts);
+      if (words.isEmpty ()) return false;
+      auto command = words.takeFirst ();
+      while (command.startsWith ('+') || command.startsWith (';') || command.startsWith ('|'))
+        command.remove (0, 1);
+      if (command != "F" && command != "\\set_freq" && command != "I" && command != "\\set_split_freq")
+        return false;
+      return !words.isEmpty () && words.first ().toDouble () > limit_hz;
+    }
+
+    // Returns host:port to give the application.
+    QString start (quint16 radio_port)
+    {
+      upstream = radio_port;
+      if (!server.listen (QHostAddress::LocalHost, 0)) return {};
+      QObject::connect (&server, &QTcpServer::newConnection, &server, [this] {
+        while (auto * client = server.nextPendingConnection ())
+          {
+            auto * radio = new QTcpSocket {client};
+            radio->connectToHost (QHostAddress::LocalHost, upstream);
+            radio->waitForConnected (2000);
+            QObject::connect (radio, &QTcpSocket::readyRead, client, [client, radio] {
+              client->write (radio->readAll ());
+            });
+            // The radio went away: so does the connection the application holds.
+            QObject::connect (radio, &QTcpSocket::disconnected, client, [client] {
+              client->disconnectFromHost ();
+            });
+            auto buffer = std::make_shared<QByteArray> ();
+            QObject::connect (client, &QTcpSocket::readyRead, client, [this, client, radio, buffer] {
+              buffer->append (client->readAll ());
+              int end;
+              while ((end = buffer->indexOf ('\n')) >= 0)
+                {
+                  auto const line = buffer->left (end + 1);
+                  buffer->remove (0, end + 1);
+                  if (refuses (line))
+                    {
+                      ++refused;
+                      client->write ("RPRT -1\n");
+                    }
+                  else radio->write (line);
+                }
+            });
+          }
+      });
+      return QString {"127.0.0.1:%1"}.arg (server.serverPort ());
+    }
+  };
+  RefusingProxy& refusingProxy ()
+  {
+    static RefusingProxy proxy;
+    return proxy;
+  }
+  // Probe (not a CTest): a saved dial the radio refuses, as with a transverter
+  // offset that puts the IF out of the radio's range.
+  constexpr Radio::Frequency unreachable_dial {10489540000ull};
+
   constexpr int qso_offset {1200};
+  // A 10 GHz transverter: a 145.54 MHz IF radio below a 10 489.54 MHz dial.
+  constexpr Radio::Frequency transverter_dial {10489540000ull};
+  // Away from the 3cm table entry, as when the operator moved the dial
+  // before closing.
+  constexpr Radio::Frequency transverter_off_table_dial {10489500000ull};
+  // An Echo session closed on 144.174 MHz, which is not an Echo table entry.
+  constexpr Radio::Frequency saved_echo_dial {144174000ull};
+  // Not the saved dial and not a table entry: where an Echo session ends.
+  constexpr Radio::Frequency echo_tuned_dial {432065000ull};
+  Radio::Frequency savedTransverterDial ()
+  {
+    return qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_OFF_TABLE")
+      ? transverter_off_table_dial : transverter_dial;
+  }
+  constexpr Radio::FrequencyDelta transverter_offset {-10344000000ll};
   constexpr int fst4w_center {1850};
   constexpr int edited_fst4w_center {1800};
   constexpr Frequency unavailable_mode_saved_dial {14076000};
@@ -162,12 +297,37 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
       settings->setValue ("TxFreq_old", qso_offset);
     }
   settings->setValue ("Common/DialFreq", QVariant::fromValue<Frequency> (
-    echo_startup ? 144174000 : 14074000));
+    echo_startup ? saved_echo_dial : 14074000));
   if (echo_startup)
     {
       auto frequencies = Frequencies::default_items ();
       frequencies.append (item (14076000, Modes::Echo));
       settings->setValue ("Configuration/FrequenciesForRegionModes_v2", QVariant::fromValue (frequencies));
+    }
+  if (echo_startup && qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_ECHO_NO_RESTORE"))
+    {
+      // Echo saved on 144.174 MHz, "Monitor returns to last used frequency"
+      // off, a radio that is not the dummy and starts elsewhere: the dial must
+      // follow the radio and nothing may be sent to it.
+      auto const address = rigctld ().start (qEnvironmentVariable ("WSJT_RIGCTLD_EXECUTABLE"));
+      if (address.isEmpty ()) return "Cannot start rigctld for the Echo no-restore scenario.";
+      settings->setValue ("Configuration/Rig", "Hamlib NET rigctl");
+      settings->setValue ("Configuration/CATNetworkPort", address);
+      settings->setValue ("Configuration/MonitorOFF", false);
+      settings->setValue ("Configuration/MonitorLastUsed", false);
+    }
+  if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_UNREACHABLE_DIAL_PROBE"))
+    {
+      auto const direct = rigctld ().start (qEnvironmentVariable ("WSJT_RIGCTLD_EXECUTABLE"));
+      if (direct.isEmpty ()) return "Cannot start rigctld for the unreachable-dial probe.";
+      auto const address = refusingProxy ().start (direct.section (':', 1).toUShort ());
+      if (address.isEmpty ()) return "Cannot start the refusing proxy.";
+      settings->setValue ("Common/Mode", "FT8");
+      settings->setValue ("Common/DialFreq", QVariant::fromValue<Frequency> (unreachable_dial));
+      settings->setValue ("Configuration/Rig", "Hamlib NET rigctl");
+      settings->setValue ("Configuration/CATNetworkPort", address);
+      settings->setValue ("Configuration/MonitorOFF", false);
+      settings->setValue ("Configuration/MonitorLastUsed", true);
     }
   if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_UNAVAILABLE_MODE"))
     {
@@ -176,6 +336,37 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
       settings->setValue ("Configuration/FrequenciesForRegionModes_v2",
                           QVariant::fromValue (Frequencies::FrequencyItems {
                             item (unavailable_mode_ft8_working_frequency, Modes::FT8)}));
+    }
+  if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_TRANSVERTER"))
+    {
+      // Saved from an earlier session: FT8 at 10 489.54 MHz behind a 3cm
+      // transverter. The 2m FT8 entry from the default list is still there.
+      // WSJT_OPERATING_BAND_TRANSVERTER_MODE=Echo runs the same session in Echo.
+      auto const transverter_mode = qEnvironmentVariable ("WSJT_OPERATING_BAND_TRANSVERTER_MODE", "FT8");
+      settings->setValue ("Common/Mode", transverter_mode);
+      settings->setValue ("Common/DialFreq", QVariant::fromValue<Frequency> (savedTransverterDial ()));
+      auto frequencies = Frequencies::default_items ();
+      frequencies.append (item (transverter_dial, Modes::FT8));
+      settings->setValue ("Configuration/FrequenciesForRegionModes_v2", QVariant::fromValue (frequencies));
+      settings->setValue ("Configuration/stations", QVariant::fromValue (
+        StationList::Stations {{QStringLiteral ("3cm"), transverter_offset, {}}}));
+      settings->setValue ("Configuration/MonitorOFF", false);
+      settings->setValue ("Configuration/MonitorLastUsed", true);
+      // Optional: a network rigctld (host:port) in place of the instant dummy
+      // radio, so a test can give the radio a realistic response time.
+      auto rigctl = qEnvironmentVariable ("WSJT_OPERATING_BAND_RIGCTL");
+      if (rigctl.isEmpty () && qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_OFFSET_CHANGE"))
+        {
+          // The offset-change scenario asks the radio itself, so it brings its own.
+          rigctl = rigctld ().start (qEnvironmentVariable ("WSJT_RIGCTLD_EXECUTABLE"));
+          if (rigctl.isEmpty ()) return "Cannot start rigctld for the offset-change scenario.";
+          qputenv ("WSJT_OPERATING_BAND_RIGCTL", rigctl.toUtf8 ());
+        }
+      if (!rigctl.isEmpty ())
+        {
+          settings->setValue ("Configuration/Rig", "Hamlib NET rigctl");
+          settings->setValue ("Configuration/CATNetworkPort", rigctl);
+        }
     }
   settings->setValue ("Configuration/WaitFeaturesEnabled", true);
   settings->setValue ("Configuration/VHFUHF", true);
@@ -191,9 +382,17 @@ OperatingBandApplicationTestController::OperatingBandApplicationTestController (
   MainWindow * window, DecoderBackend * backend, QObject * parent)
   : QObject {parent}, window_ {window}, backend_ {backend}
   , echo_startup_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_ECHO")}
+  , echo_no_restore_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_ECHO_NO_RESTORE")}
   , unavailable_mode_startup_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_UNAVAILABLE_MODE")}
+  , transverter_startup_ {qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_START_TRANSVERTER")}
   , rx_offset_mode_ {qEnvironmentVariable ("WSJT_OPERATING_BAND_RX_OFFSET_MODE")}
 {
+  // The probe's radio reports a range that excludes the saved 10 GHz dial, as
+  // a real radio's does for an IF it cannot tune.
+  if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_UNREACHABLE_DIAL_PROBE"))
+    window_->m_config.set_rig_tuning_ranges_for_test ({{100000, 200000000}});
+  sampler_.setInterval (5);
+  connect (&sampler_, &QTimer::timeout, this, [this] {pollTransverterStartup ();});
   retry_.setSingleShot (true);
   retry_.setInterval (20);
   connect (&retry_, &QTimer::timeout, this, [this] {prepare ();});
@@ -223,6 +422,11 @@ OperatingBandApplicationTestController::OperatingBandApplicationTestController (
 void OperatingBandApplicationTestController::begin ()
 {
   window_->m_guiTimer.stop ();
+  if (transverter_startup_)
+    {
+      startTransverterStartup ();
+      return;
+    }
   if (echo_startup_
       && !require (window_->m_mode == "Echo" && !window_->m_monitoring,
                    "Saved Echo startup returned with the wrong mode or Monitor enabled.")) return;
@@ -239,6 +443,127 @@ void OperatingBandApplicationTestController::begin ()
   prepare ();
 }
 
+// A transverter user closes WSJT-X on 10 489.54 MHz with the radio on its
+// 145.54 MHz IF. At the next start the radio first reports the IF; the saved
+// dial must still win. The sampler records every state change so a failure
+// shows the order of events.
+void OperatingBandApplicationTestController::startTransverterStartup ()
+{
+  scenario_ = "saved transverter dial at startup";
+  sample_start_ms_ = QDateTime::currentMSecsSinceEpoch ();
+  last_change_ms_ = sample_start_ms_;
+  sampler_.start ();
+}
+
+void OperatingBandApplicationTestController::sampleTransverterStartup ()
+{
+  auto const state = window_->m_operatingFrequency.snapshot ();
+  auto const sample = QStringLiteral ("rx=%1 rig=%2 online=%3 pending=%4/%5 recovery=%6 retunePending=%7 modeActive=%8 monitor=%9 dial=%10")
+    .arg (static_cast<qulonglong> (state.rx))
+    .arg (static_cast<qulonglong> (window_->m_rigState.frequency ()))
+    .arg (static_cast<int> (window_->m_rigState.online ()))
+    .arg (static_cast<int> (state.pendingRx)).arg (static_cast<int> (state.pendingTx))
+    .arg (static_cast<int> (state.recoveryRequired))
+    .arg (static_cast<int> (window_->m_pendingModeRetune.pending ()))
+    .arg (static_cast<int> (window_->m_modeEntries.active ()))
+    .arg (static_cast<int> (window_->m_monitoring))
+    .arg (static_cast<qulonglong> (window_->displayedDialFrequency ()));
+  if (sample == last_sample_) return;
+  last_sample_ = sample;
+  auto const now = QDateTime::currentMSecsSinceEpoch ();
+  last_change_ms_ = now;
+  sample_log_ += QStringLiteral ("  +%1 ms  %2\n").arg (now - sample_start_ms_, 5).arg (sample);
+}
+
+// Finish once the radio is online and nothing has changed for a while; a slow
+// radio can take many seconds to answer, so there is no fixed settling time.
+void OperatingBandApplicationTestController::pollTransverterStartup ()
+{
+  if (finished_ || !transverter_startup_) return;
+  sampleTransverterStartup ();
+  auto const now = QDateTime::currentMSecsSinceEpoch ();
+  auto const state = window_->m_operatingFrequency.snapshot ();
+  bool const settled = window_->m_rigState.online () && !state.pendingRx && !state.pendingTx
+    && now - last_change_ms_ > 2000;
+  // Give up before CTest's TIMEOUT (30 s) kills the run, so the state-change
+  // log below is printed.
+  if (settled || now - sample_start_ms_ > 25000) finishTransverterStartup ();
+}
+
+void OperatingBandApplicationTestController::finishTransverterStartup ()
+{
+  sampler_.stop ();
+  auto const state = window_->m_operatingFrequency.snapshot ();
+  auto const settled_ms = QDateTime::currentMSecsSinceEpoch () - last_change_ms_;
+  std::cerr << "Transverter startup, state changes:\n" << sample_log_.toStdString ();
+  auto const saved = savedTransverterDial ();
+  auto const kept = state.rx == saved
+    && window_->m_rigState.frequency () == saved // decoded: the radio is on the IF
+    && window_->displayedDialFrequency () == saved
+    && window_->m_rigState.online () && !state.pendingRx && !state.recoveryRequired
+    && settled_ms > 2000;
+  if (kept && qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_OFFSET_CHANGE"))
+    {
+      // The operator changes the 3cm station offset in Settings. The dial stays
+      // on the same RF frequency, so the radio has to move by the difference.
+      if (!require (window_->m_monitoring || window_->m_mode == "Echo", "The offset-change scenario needs Monitor on or Echo.")) return;
+      auto const dial = state.rx;
+      // The radio's own frequency, asked of the rigctld the application talks to.
+      auto const rigctl = qEnvironmentVariable ("WSJT_OPERATING_BAND_RIGCTL");
+      if (!require (!rigctl.isEmpty (), "The offset-change scenario needs WSJT_OPERATING_BAND_RIGCTL.")) return;
+      auto const radio_frequency = [&rigctl] () -> Frequency {
+        QTcpSocket socket;
+        socket.connectToHost (QHostAddress::LocalHost, rigctl.section (':', 1).toUShort ());
+        if (!socket.waitForConnected (1000)) {std::cerr << "radio query: no connection to [" << rigctl.toStdString () << "]: " << socket.errorString ().toStdString () << "\n"; return 0;}
+        socket.write ("f\n");
+        socket.flush ();
+        if (!socket.waitForReadyRead (2000)) {std::cerr << "radio query: no answer\n"; return 0;}
+        auto const line = socket.readLine ().trimmed ();
+        std::cerr << "radio query: [" << line.toStdString () << "]\n";
+        return line.toULongLong ();
+      };
+      auto const command_before = radio_frequency ();
+      window_->m_config.stations ()->station_list (
+        {{QStringLiteral ("3cm"), transverter_offset + 100000, {}}});
+      // Control: without the reapply this scenario must fail, or it proves nothing.
+      bool sent {false};
+      if (!qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_OFFSET_NO_REAPPLY"))
+        sent = window_->reapplyDialAfterStationOffsetChange (dial, transverter_offset);
+      std::cerr << "Reapply sent=" << sent << " online=" << window_->m_config.is_transceiver_online () << " mode=" << window_->m_mode.toStdString () << "\n";
+      QEventLoop wait;
+      QTimer poll;
+      int polls {0};
+      bool followed {false};
+      connect (&poll, &QTimer::timeout, &wait, [&] {
+        auto const s = window_->m_operatingFrequency.snapshot ();
+        followed = s.rx == dial && window_->m_rigState.frequency () == dial
+          && !s.pendingRx && !s.recoveryRequired;
+        // Give the radio's next status report time to arrive: a stale state that
+        // still equals the dial must not count as the radio having followed.
+        if (++polls < 25) { followed = false; return; }
+        if (followed || polls > 80) wait.quit ();
+      });
+      poll.start (100);
+      wait.exec ();
+      auto const after = window_->m_operatingFrequency.snapshot ();
+      auto const command_after = radio_frequency ();
+      // The radio's frequency for this dial must have moved by the offset change.
+      bool const moved = command_after == command_before + 100000;
+      std::cerr << "Radio frequency before=" << command_before << " after=" << command_after << "\n";
+      std::cerr << "Offset change: dial=" << after.rx << " rig(decoded)=" << window_->m_rigState.frequency ()
+                << " expected=" << dial << " pendingRx=" << after.pendingRx
+                << " recoveryRequired=" << after.recoveryRequired << "\n";
+      followed = followed && moved;
+      finish (followed, followed
+              ? "After a station offset change the dial stayed and the radio moved by the difference."
+              : "After a station offset change the radio did not follow: the dial and the radio disagree.");
+      return;
+    }
+  finish (kept, kept
+          ? "The saved transverter dial survived startup."
+          : "The saved transverter dial did not survive startup: the radio's IF replaced it.");
+}
+
 void OperatingBandApplicationTestController::prepare ()
 {
   if (finished_) return;
@@ -248,8 +573,57 @@ void OperatingBandApplicationTestController::prepare ()
       retry_.start ();
       return;
     }
-  if (!require (window_->m_config.is_dummy_rig (), "The test requires the dummy radio.")
-      || !require (window_->m_config.transceiver_online (), "Cannot open the dummy radio.")) return;
+  if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_UNREACHABLE_DIAL_PROBE"))
+    {
+      // Wait for the radio to answer, let startup settle, report what the
+      // application did, then try the pulldown's job: a reachable dial.
+      if (!probe_start_)
+        {
+          probe_start_ = QDateTime::currentMSecsSinceEpoch ();
+          timeout_.stop ();
+        }
+      if (QDateTime::currentMSecsSinceEpoch () - probe_start_ < 5000)
+        {
+          retry_.start ();
+          return;
+        }
+      timeout_.stop ();
+      auto report = [this] (char const * when) {
+        auto const s = window_->m_operatingFrequency.snapshot ();
+        std::cerr << "PROBE " << when << ": rx=" << s.rx << " rigRx=" << window_->m_rigState.frequency ()
+                  << " rigOnline=" << window_->m_rigState.online ()
+                  << " pendingRx=" << s.pendingRx << " recoveryRequired=" << s.recoveryRequired
+                  << " refusedByRadio=" << refusingProxy ().refused << "\n";
+      };
+      report ("after startup");
+      bool const accepted = window_->requestNominalFrequencyChange (
+        144100000, MainWindow::FrequencyRequestOrigin::User);
+      std::cerr << "PROBE user request for a reachable dial accepted=" << accepted << "\n";
+      QEventLoop wait;
+      QTimer::singleShot (3000, &wait, &QEventLoop::quit);
+      wait.exec ();
+      report ("3 s after the user request");
+      auto const final_state = window_->m_operatingFrequency.snapshot ();
+      bool const ok = accepted && !final_state.recoveryRequired && refusingProxy ().refused == 0
+        && final_state.rx == 144100000 && window_->m_rigState.frequency () == 144100000;
+      // Drop the proxy's connections before the radio, so closing the rig at
+      // exit finds nothing to wait for.
+      refusingProxy ().server.close ();
+      qDeleteAll (refusingProxy ().server.findChildren<QTcpSocket *> (Qt::FindDirectChildrenOnly));
+      rigctld ().stop ();
+      finish (ok, ok ? "A saved dial outside the radio's range was not sent; the dial followed the radio "
+                       "and a later request was accepted."
+                     : "A saved dial outside the radio's range was sent or locked out later requests.");
+      return;
+    }
+  if (echo_no_restore_)
+    {
+      if (!require (!window_->m_config.is_dummy_rig (), "The no-restore scenario needs a non-dummy radio.")
+          || !require (!window_->m_config.monitor_last_used (), "Restore must be off in this scenario."))
+        return;
+    }
+  else if (!require (window_->m_config.is_dummy_rig (), "The test requires the dummy radio.")
+           || !require (window_->m_config.transceiver_online (), "Cannot open the dummy radio.")) return;
   if (!window_->m_rigState.online ())
     {
       retry_.start ();
@@ -273,19 +647,48 @@ void OperatingBandApplicationTestController::prepare ()
   if (echo_startup_)
     {
       auto const state = window_->m_operatingFrequency.snapshot ();
-      Frequency target {0};
-      auto const row = window_->m_config.frequencies ()->best_working_frequency (state.rx);
-      if (!state.rx || state.pendingRx || state.pendingTx
-          || !window_->workingFrequencyAt (row, target) || state.rx != target)
+      // The saved dial (144.174, not an Echo table entry, the dummy radio
+      // starts on 145.000) must reach the radio and stay, not move to an Echo
+      // table entry, for long enough that a late startup retune would show.
+      // The radio's own reported dial counts too: the application can hold the
+      // saved dial without ever having told the radio.
+      auto const now = QDateTime::currentMSecsSinceEpoch ();
+      auto const radio_dial = window_->m_rigState.frequency ();
+      // Restore off: the dial is whatever the radio reports, and never the
+      // saved one, which the radio was not told about.
+      bool const at_expected = echo_no_restore_
+        ? state.rx && state.rx == radio_dial && radio_dial != saved_echo_dial
+        : state.rx == saved_echo_dial && radio_dial == saved_echo_dial;
+      if (!at_expected || state.pendingRx || state.pendingTx)
+        {
+          echo_stable_since_ = 0;
+          retry_.start ();
+          return;
+        }
+      if (!echo_stable_since_) echo_stable_since_ = now;
+      if (now - echo_stable_since_ < 2000)
         {
           retry_.start ();
           return;
         }
       timeout_.stop ();
-      if (require (window_->m_mode == "Echo" && !window_->m_monitoring
-                   && window_->ui->bandComboBox->currentText () == window_->nominalRxBand (),
-                   "Radio readiness changed saved Echo monitoring or band presentation."))
-        finish (true, "Saved Echo startup established its working frequency with Monitor stopped.");
+      if (!require (window_->m_mode == "Echo" && !window_->m_monitoring
+                    && window_->ui->bandComboBox->currentText () == window_->nominalRxBand (),
+                    "Radio readiness changed saved Echo monitoring or band presentation.")) return;
+      // Closing: the dial Echo was tuned to with Monitor stopped, not the last
+      // monitored one, is what is saved for the next start.
+      if (!require (window_->requestNominalFrequencyChange (
+                      echo_tuned_dial, MainWindow::FrequencyRequestOrigin::User),
+                    "Cannot tune Echo with Monitor stopped.")) return;
+      window_->writeSettings ();
+      window_->m_settings->beginGroup ("Common");
+      auto const saved = window_->m_settings->value ("DialFreq").value<Radio::Frequency> ();
+      window_->m_settings->endGroup ();
+      rigctld ().stop ();
+      if (require (saved == echo_tuned_dial,
+                   "Echo did not save the dial it was tuned to."))
+        finish (true, "Saved Echo startup kept its saved dial with Monitor stopped, "
+                      "and the dial it was tuned to is what is saved.");
       return;
     }
   if (qEnvironmentVariableIsSet ("WSJT_WSPR_RECORDING_TEST"))

@@ -71,7 +71,19 @@ bool OperatingFrequency::requestNominal (Frequency value, Dispatch const& send, 
 {
   if (!value || (dispatchToRig && !dispatch (Path::Rx, value, send))) return false;
   rx_ = tx_ = value;
+  // Before the radio has ever been reached it cannot have been told: remember
+  // that, so the frequency can be sent when the radio first appears.
+  rxUndelivered_ = !dispatchToRig && !radioSeen_;
   return true;
+}
+
+bool OperatingFrequency::reapplyRx (Dispatch const& send)
+{
+  // The dial is unchanged but the radio's frequency for it is not (a station
+  // offset was edited), so the established mapping is stale: send it again.
+  if (!rx_) return false;
+  rxState_.needsReapplication = true;
+  return dispatch (Path::Rx, rx_, send);
 }
 
 bool OperatingFrequency::requestTx (Frequency value, Dispatch const& send, bool dispatchToRig)
@@ -106,8 +118,8 @@ OperatingFrequency::Transition OperatingFrequency::enableMonitor (
   auto result = transition ();
   if (!context.monitorAllowed) return result;
   result.monitor = true;
-  result.restorationAccepted = !context.monitoring && context.restore && !context.echo
-    && requestNominal (remembered_, send, dispatchToRig);
+  result.restorationAccepted = !context.monitoring && context.restore && context.restoreReachable
+    && !context.echo && requestNominal (remembered_, send, dispatchToRig);
   result.after = snapshot ();
   return result;
 }
@@ -128,14 +140,67 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
       rxState_.observed = current.rx;
       if (monitoring && !(startup && context.restore && !context.echo)) remembered_ = rx_;
     }
+  // The first online report of this run, however Monitor stands at that moment.
+  // Following the radio's first frequency is decided on this alone; whether
+  // Monitor can start (startup, above) only decides about restoring.
+  bool const firstOnline = !previous.online && current.online;
+  // Echo never monitors, but it is run on the dial it was closed on, so it
+  // restores that dial like a monitoring mode does. Both Echo paths below use
+  // this one test, so they cannot disagree about whether a restore is allowed.
+  bool const echoRestore = context.echo && context.restore && context.monitorAllowed
+    && context.restoreReachable;
+  bool const deliver = (context.restore && monitoring && context.restoreReachable) || echoRestore;
+  // A restore is wanted but the radio's ranges exclude the saved dial: sending
+  // it would be refused (and a refusal closes rig control). Nothing is sent and
+  // the dial follows the radio below.
+  result.restoreUnreachable = firstOnline && context.restore && !context.restoreReachable
+    && (monitoring || (context.echo && context.monitorAllowed));
+  // A restore is wanted but cannot run just now (transmitting, a WAV file
+  // loading, no input): the dial stays as set rather than following the radio.
+  bool const holdForRestore = context.restore && context.restoreReachable && !context.monitorAllowed
+    && (context.echo || context.monitorAtStartup);
+  if (rxUndelivered_ && current.online && !recoveryRequired_)
+    {
+      if (deliver && dispatchToRig && rx_)
+        {
+          // The dial was set (typically restored at startup) while the radio could
+          // not be reached. The radio is still where it was left, for a transverter
+          // on its IF; unless the dial is sent now, the next observation of the
+          // radio would be adopted as the dial and later retunes would start from it.
+          if (requestNominal (rx_, send, true)) result.restorationAccepted = true;
+        }
+      else if (firstOnline && !deliver && !holdForRestore && current.rx)
+        {
+          // Not monitoring at startup, or not restoring the last frequency: the
+          // radio is not moved and the dial follows it, as ever.
+          rx_ = tx_ = current.rx;
+          rxState_.observed = current.rx;
+          rxUndelivered_ = false;
+          if (result.restoreUnreachable) remembered_ = rx_;
+        }
+    }
+  // Echo never goes through enableMonitor, so nothing else restores its saved
+  // dial if the radio came online before the dial was applied (the dial then
+  // followed the radio's frequency above). Send the remembered dial, once: only
+  // the run's first online report, so a later CAT reconnect cannot send an older
+  // dial after the operator has moved.
+  if (firstOnline && !radioSeen_ && echoRestore && remembered_ && rx_ != remembered_
+      && !result.restorationAccepted && !recoveryRequired_ && !resynchronizing_
+      && !rxState_.pending && requestNominal (remembered_, send, dispatchToRig))
+    result.restorationAccepted = true;
   if (startup)
     {
       result.monitor = monitoring;
       if (monitoring && !context.restore && !context.echo && !recoveryRequired_
           && !resynchronizing_ && !rxState_.pending) remembered_ = rx_;
-      if (monitoring && !context.monitoring && context.restore && !context.echo)
+      if (monitoring && !context.monitoring && context.restore && !context.echo
+          && !result.restorationAccepted)
         result.restorationAccepted = enableMonitor (context, send, dispatchToRig).restorationAccepted;
     }
+  // observe() ignores the radio's reports until the dial has been settled, so
+  // the radio counts as seen only once rxUndelivered_ is resolved (sent, or the
+  // radio's frequency adopted). Otherwise both stay armed for the next report.
+  if (current.online && !rxUndelivered_) radioSeen_ = true;
   result.after = snapshot ();
   return result;
 }
@@ -265,6 +330,10 @@ OperatingFrequency::Transition OperatingFrequency::observe (
     }
   if (evidence.path == Path::Rx && pathState.observed
       && *pathState.observed == evidence.value) return change;
+  // The dial was set while the radio could not be reached, so the radio has not
+  // been told and what it reports (a transverter's IF, say) is not the dial.
+  // reconcile() sends the dial, or adopts the radio's frequency if not monitoring.
+  if (evidence.path == Path::Rx && rxUndelivered_ && !radioSeen_) return change;
   auto const correction = pathState.established ? pathState.established->correction : 0;
   if (correction == std::numeric_limits<Delta>::min ()) return change;
   auto const dial = shiftedDial (evidence.value, -correction);
