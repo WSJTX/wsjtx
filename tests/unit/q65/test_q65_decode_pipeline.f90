@@ -84,6 +84,7 @@ program test_q65_decode_pipeline
 
   call check_q65_drift_compensation()
   call check_q65_dec0_submode_f()
+  call check_q65_wide_spread()
 
   ! The direct decoder loop owns exhaustive submode coverage. MAP65 is a thin
   ! handoff, so exercise both ends of its forwarded submode range.
@@ -182,6 +183,20 @@ contains
     call q65_select(previous_state)
     lclearave=.true.
   end subroutine check_q65_dec0_submode_f
+
+  subroutine check_q65_wide_spread()
+    integer :: submode,depth
+
+    ! Keep sync intact while splitting each data tone into two equal peaks
+    ! 16 bins either side of the nominal frequency (two D spacings or one E).
+    do submode=3,4
+       call make_q65_wave(iwave,submode,split_bins=16)
+       do depth=1,2
+          call run_direct_decode(decoder,iwave,submode,1,depth=depth)
+          if(callback_idec.ne.0) error stop 'Q65 wide spread required AP'
+       enddo
+    enddo
+  end subroutine check_q65_wide_spread
 
   subroutine check_q65_rr73_ap_payload()
     use packjt77, only: pack77_state,pack77_for_state
@@ -293,12 +308,12 @@ contains
     enddo
   end subroutine check_caller_codewords
 
-  subroutine run_direct_decode(decoder,samples,nsubmode,want_callback,want_iflagdec,ntrperiod)
+  subroutine run_direct_decode(decoder,samples,nsubmode,want_callback,want_iflagdec,ntrperiod,depth)
     type(q65_decoder), intent(inout) :: decoder
     integer(int16), intent(in) :: samples(:)
     integer, intent(in) :: nsubmode,want_callback
-    integer, intent(in), optional :: want_iflagdec,ntrperiod
-    integer :: decode_period
+    integer, intent(in), optional :: want_iflagdec,ntrperiod,depth
+    integer :: decode_period,decode_depth
     logical :: want_success
 
     callback_count=0
@@ -313,10 +328,12 @@ contains
     callback_freq=0.0
     callback_iflagdec=-1
     want_success=want_callback.ne.0
+    decode_depth=3
+    if(present(depth)) decode_depth=depth
     decode_period=q65_ntrperiod
     if(present(ntrperiod)) decode_period=ntrperiod
     call decoder%decode(capture_callback,samples,1,100,decode_period,nsubmode, &
-         1000,150,3,850,1150,lclearave,single_decode,lagain,0,lnewdat,2.5, &
+         1000,150,decode_depth,850,1150,lclearave,single_decode,lagain,0,lnewdat,2.5, &
          mycall,hiscall,hisgrid,0,0,.false.,lapcqonly,navg0,nqf)
     if(want_success) then
        if(callback_count.ne.1) error stop 'direct Q65 decode callback count changed'

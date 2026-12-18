@@ -12,6 +12,7 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
   character decoded*37
   real a(3)                        !twkfreq params f,f1,f2
   integer dat4(13)                 !Decoded message (as 13 six-bit integers)
+  integer last_trial
   integer nap(0:11)                !AP return codes
   data nap/0,2,3,2,3,4,2,3,6,4,6,6/
 
@@ -68,7 +69,9 @@ subroutine q65_loops(workspace,c00,npts2,nsps2,nsubmode,ndepth,jpk0,    &
         workspace%s3(1:LL*NN)=workspace%s3(1:LL*NN)/base
         where(workspace%s3(1:LL*NN)>s3lim) workspace%s3(1:LL*NN)=s3lim
         call q65_bzap(workspace%s3(1:LL*NN),LL) !Zap birdies
-        do ibw=ibwa,ibwb
+        last_trial=ibwb
+        if(ndf.eq.0.and.ndt.eq.0) last_trial=q65_last_primary_trial(iaptype)
+        do ibw=ibwa,last_trial
            ndist=ndf**2 + ndt**2 + (ibw-ibw0)**2
            if((ndf.ne.0 .or. ndt.ne.0 .or. mode_q65.lt.8) .and. ndist.gt.maxdist) cycle
            b90=q65_likelihood_width(ibw)

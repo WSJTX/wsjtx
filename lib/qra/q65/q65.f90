@@ -9,6 +9,7 @@ module q65
 
   integer, parameter :: NSTEP=8
   integer, parameter :: Q65_GUARD_BINS=128
+  integer, parameter, private :: wide_indices(9)=[1,3,5,6,7,8,10,11,12]
   real, parameter :: PLOG_MIN=-242.0
   integer, parameter :: isync(22) = [1,9,12,13,15,22,23,26,27,33,35, &
        38,46,50,55,60,62,66,69,74,76,85]
@@ -676,9 +677,16 @@ subroutine q65_symspec(iwave,nmax,iz,jz,s1)
   return
 end subroutine q65_symspec
 
+integer function q65_last_primary_trial(iaptype) result(last)
+  integer, intent(in) :: iaptype
+
+  ! Keep the offset search centered on ibwa..ibwb when widening the blind D/E pass.
+  last=ibwb
+  if(iaptype.eq.0.and.(mode_q65.eq.8.or.mode_q65.eq.16)) last=size(wide_indices)
+end function q65_last_primary_trial
+
 real function q65_likelihood_width(trial) result(width)
   integer, intent(in) :: trial
-  integer, parameter :: wide_indices(9)=[1,3,5,6,7,8,10,11,12]
 
   ! Cover lightly and heavily spread D/E/F signals within the bandwidth trial budget.
   if(mode_q65.eq.8.or.mode_q65.eq.16.or.mode_q65.eq.32) then
@@ -760,7 +768,7 @@ subroutine q65_dec_q012(s3,LL,snr2,dat4,idec,decoded)
         read(c78,1060) apsymbols
      endif
 
-     do ibw=ibwa,ibwb
+     do ibw=ibwa,q65_last_primary_trial(iaptype)
         b90=q65_likelihood_width(ibw)
         b90ts=b90/baud
         call q65_dec2(s3,nsubmode,b90ts,esnodb,irc,dat4,decoded)

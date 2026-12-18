@@ -611,7 +611,7 @@ contains
              if(ntrperiod.le.30) fmt(5:5)='6'
              if(idec.eq.3) nrc=0
              write(diagnostic_line,fmt) display_utc,cmode,nfqso,nQSOprogress,idec,idfbest,idtbest, &
-                  ibwa,ibwb,ibw,ndistbest,nused,icand,ncand,nrc,effort,xdt,    &
+                  ibwa,q65_last_primary_trial(idec),ibw,ndistbest,nused,icand,ncand,nrc,effort,xdt,    &
                   f0,snr2,plog,tdecode,mycall(1:6),c6,c4,trim(decoded)
              call emit_diagnostic(this,diagnostic_line)
           endif
@@ -723,7 +723,7 @@ contains
                 if(ntrperiod.le.30) fmt(5:5)='6'
                 if(idec.eq.3) nrc=0
                 write(diagnostic_line,fmt) display_utc,cmode,nfqso,nQSOprogress,idec,idfbest,    &
-                     idtbest,ibwa,ibwb,ibw,ndistbest,nused,icand,ncand,nrc,  &
+                     idtbest,ibwa,q65_last_primary_trial(idec),ibw,ndistbest,nused,icand,ncand,nrc,  &
                      effort,xdt,f0,snr2,plog,tdecode,mycall(1:6),c6,c4,      &
                      trim(decoded)
                 call emit_diagnostic(this,diagnostic_line)
