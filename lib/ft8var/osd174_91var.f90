@@ -35,25 +35,28 @@ recursive subroutine osd174_91var_core(llr,apmask,ndeep,message77,cw,nhardmin,dm
 ! second pre-processing rule; otherwise the packed table in ws is used.
 ! packed_used reports whether the second rule used the packed table.
 !
-use ldpc_174_91_generator, only : gen=>ldpc_174_91_systematic
+use iso_fortran_env, only: int64
+use osd174_91_packed, only: prepare_osd_basis,pc64
 use decode_completion_module, only : write_decode_progress,report_packed_pass
+integer, parameter :: ntheta=12
 integer*1 apmask(N),apmaskr(N)
 integer*1 g2(N,K)
-integer*1 temp(K),m0(K),me(K),mi(K),misub(K),e2sub(N-K),e2(N-K),ui(N-K)
+integer*1 m0(K),me(K),mi(K),misub(K),e2sub(N-K),ui(N-K)
 integer*1 r2pat(N-K)
 integer indices(N),nxor(N)
 integer*1 cw(N),ce(N),c0(N),hdec(N)
 integer*1 decoded(K)
 integer*1 message77(77)
-integer indx(N),progress_work
+integer progress_work,second
+integer(int64) cols(2,N),rp(K),e20w,base_errors,errors
 integer, intent(in) :: progress_generation
 logical, intent(in) :: slow_pairs
 logical, intent(out) :: packed_used
 type(osd_pair_workspace), intent(inout) :: ws
-real llr(N),rx(N),absrx(N)
+real llr(N),absrx(N)
 logical reset
-integer e20,ekey,key_mask,bucket_mask
-logical lfast,systematic
+integer e20,ekey,bucket_mask
+logical lfast,systematic,masked
 
 integer, DIMENSION(:,:), ALLOCATABLE :: indexes
 integer, DIMENSION(:), ALLOCATABLE :: fp
@@ -74,111 +77,25 @@ interface
   end subroutine fetchit91var
 end interface
 
-npre1=0; npre2=0; d1=0.
-
-rx=llr
-apmaskr=apmask
-
-! Hard decisions on the received word.
-hdec=0            
-where(rx .ge. 0) hdec=1
-
-! Use magnitude of received symbols as a measure of reliability.
-absrx=abs(rx) 
-call indexx(absrx,N,indx)  
-
-! Re-order the columns of the generator matrix in order of decreasing reliability.
-! The matrix is held transposed, g2(column,row), so the row operations of the
-! elimination below run over contiguous bytes.
-do i=1,N
-  g2(i,1:K)=gen(1:K,indx(N+1-i))
-  indices(i)=indx(N+1-i)
+call prepare_osd_basis(llr,K,indices,absrx,hdec,cols,c0,rp,e20w,systematic)
+apmaskr=apmask(indices)
+m0=hdec(1:K)
+! Keep contiguous rows for scoring the candidates that pass the packed screen.
+do i=1,K
+   g2(:,i)=int(ibits(cols((i-1)/64+1,:),mod(i-1,64),1),1)
 enddo
-
-! Do gaussian elimination to create a generator matrix with the most reliable
-! received bits in positions 1:K in order of decreasing reliability (more or less). 
-systematic=.true.
-pivot_rows: do id=1,K
-  do icol=id,K+20  ! The 20 is ad hoc - beware
-    if( g2(icol,id) .eq. 1 ) then
-      if( icol .ne. id ) then ! reorder column
-        temp(1:K)=g2(id,1:K)
-        g2(id,1:K)=g2(icol,1:K)
-        g2(icol,1:K)=temp(1:K)
-        itmp=indices(id)
-        indices(id)=indices(icol)
-        indices(icol)=itmp
-      endif
-      do ii=1,K
-        if( ii .ne. id .and. g2(id,ii) .eq. 1 ) then
-          do j=1,N
-            g2(j,ii)=ieor(g2(j,ii),g2(j,id))
-          enddo
-        endif
-      enddo
-      cycle pivot_rows
-    endif
-  enddo
-  systematic=.false.
-enddo pivot_rows
-
-! The hard decisions for the K MRB bits define the order 0 message, m0. 
-! Encode m0 using the modified generator matrix to find the "order 0" codeword. 
-! Flip various combinations of bits in m0 and re-encode to generate a list of
-! codewords. Return the member of the list that has the smallest Euclidean
-! distance to the received word. 
-
-hdec=hdec(indices)   ! hard decisions from received symbols
-m0=hdec(1:K)         ! zero'th order message
-absrx=absrx(indices) 
-rx=rx(indices)       
-apmaskr=apmaskr(indices)
-
-call mrbencode91var(m0,c0,g2,N,K)
 nxor=ieor(c0,hdec)
 nhardmin=sum(nxor)
 dmin=sum(nxor*absrx)
 
 cw=c0
-ntotal=0
-nrejected=0
 
 if(ndeep.eq.0) goto 998  ! norder=0
 if(ndeep.gt.5) ndeep=5
-if( ndeep.eq. 1) then
-   nord=1
-   npre1=0
-   npre2=0
-   nt=40
-   ntheta=12
-elseif(ndeep.eq.2) then
-   nord=1
-   npre1=1
-   npre2=0
-   nt=40
-   ntheta=12
-elseif(ndeep.eq.3) then
-   nord=1
-   npre1=1
-   npre2=1
-   nt=40
-   ntheta=12
-   ntau=14
-elseif(ndeep.eq.4) then
-   nord=2
-   npre1=1
-   npre2=0
-   nt=40
-   ntheta=12
-   ntau=19
-elseif(ndeep.eq.5) then
-   nord=2
-   npre1=1
-   npre2=1
-   nt=40
-   ntheta=12
-   ntau=19
-endif
+nord=merge(2,1,ndeep.ge.4)
+npre1=merge(1,0,ndeep.ge.2)
+npre2=merge(1,0,ndeep.eq.3.or.ndeep.eq.5)
+ntau=merge(19,14,ndeep.eq.5)
 
 do iorder=1,nord
    progress_work=0
@@ -193,48 +110,38 @@ do iorder=1,nord
       else
          iend=1
       endif
-      do n1=iflag,iend,-1
-         mi=misub
-         mi(n1)=1
-         if(any(iand(apmaskr(1:K),mi).eq.1)) cycle
-         ntotal=ntotal+1
-         me=ieor(m0,mi)
-! The code is linear, so the codeword of me=m0+mi is c0 plus the few columns of
-! g2 that mi selects.
-         if(n1.eq.iflag) then
-            call mrbencode91var(mi,ce,g2,N,K)
-            ce=ieor(ce,c0)
-            e2sub=ieor(ce(K+1:N),hdec(K+1:N))
-            e2=e2sub
-            nd1Kpt=sum(e2sub(1:nt))+1
-            d1=sum(ieor(me(1:K),hdec(1:K))*absrx(1:K))
-         else
-            e2=ieor(e2sub,g2(K+1:N,n1))
-            nd1Kpt=sum(e2(1:nt))+2
+      if(.not.any(iand(apmaskr(1:K),misub).eq.1)) then
+         base_errors=ieor(e20w,rp(iflag))
+         d1=absrx(iflag)
+         if(iorder.eq.2) then
+            second=findloc(misub,1_1,dim=1,back=.true.)
+            base_errors=ieor(base_errors,rp(second))
+            d1=d1+absrx(second)
          endif
-         if(nd1Kpt .le. ntheta) then
-            if(n1.ne.iflag) then
-               call mrbencode91var(mi,ce,g2,N,K)
-               ce=ieor(ce,c0)
-            endif
+         do n1=iflag,iend,-1
+            if(btest(apmaskr(n1),0)) cycle
+            errors=base_errors
+            if(n1.ne.iflag) errors=ieor(errors,rp(n1))
+! The screen charges one for the base pattern even when it flips two bits.
+            if(pc64(errors)+merge(1,2,n1.eq.iflag).gt.ntheta) cycle
+            ce=ieor(c0,g2(:,iflag))
+            if(iorder.eq.2) ce=ieor(ce,g2(:,second))
+            if(n1.ne.iflag) ce=ieor(ce,g2(:,n1))
             nxor=ieor(ce,hdec)
             if(.not.systematic) then
                dd=sum(nxor*absrx)
             elseif(n1.eq.iflag) then
-               dd=d1+sum(e2sub*absrx(K+1:N))
+               dd=d1+sum(nxor(K+1:N)*absrx(K+1:N))
             else
-               dd=d1+ieor(ce(n1),hdec(n1))*absrx(n1)+sum(e2*absrx(K+1:N))
+               dd=d1+absrx(n1)+sum(nxor(K+1:N)*absrx(K+1:N))
             endif
-            if( dd .lt. dmin ) then
+            if(dd.lt.dmin) then
                dmin=dd
                cw=ce
                nhardmin=sum(nxor)
-               nd1Kptbest=nd1Kpt
             endif
-         else 
-            nrejected=nrejected+1
-         endif
-      enddo
+         enddo
+      endif
 ! Get the next test error pattern, iflag will go negative
 ! when the last pattern with weight iorder has been generated.
       call nextpat91var(misub,k,iorder,iflag)
@@ -288,11 +195,12 @@ if(lfast) then
    do while(iflag.ge.0)
       progress_work=progress_work+1
       if(mod(progress_work,32).eq.0) call write_decode_progress(progress_generation)
-      ekey=e20
-      do j=1,K
-         key_mask=merge(not(0),0,misub(j).eq.1)
-         ekey=ieor(ekey,iand(ws%ckey(j),key_mask))
-      enddo
+      masked=any(iand(apmaskr(1:K),misub).eq.1)
+      ekey=ieor(e20,ws%ckey(iflag))
+      if(nord.eq.2) then
+         second=findloc(misub,1_1,dim=1,back=.true.)
+         ekey=ieor(ekey,ws%ckey(second))
+      endif
       do i2=0,ntau
          ipat=ekey
          if(i2.gt.0) ipat=ieor(ipat,ishft(1,ntau-i2))
@@ -314,12 +222,11 @@ if(lfast) then
             endif
             lastpat=ipat
             if(in1.le.0 .or. in2.le.0) exit
-            mi=misub
-            mi(in1)=1
-            mi(in2)=1
-            if(sum(mi).lt.nord+npre1+npre2.or.any(iand(apmaskr(1:K),mi).eq.1)) exit
-            call mrbencode91var(mi,ce,g2,N,K)
-            ce=ieor(ce,c0)
+            if(misub(in1).ne.0.or.misub(in2).ne.0) exit
+            if(btest(apmaskr(in1),0).or.btest(apmaskr(in2),0)) exit
+            if(masked) exit
+            ce=ieor(ieor(c0,g2(:,iflag)),ieor(g2(:,in1),g2(:,in2)))
+            if(nord.eq.2) ce=ieor(ce,g2(:,second))
             nxor=ieor(ce,hdec)
             dd=sum(nxor*absrx)
             if( dd .lt. dmin ) then
@@ -404,7 +311,6 @@ endif
 998 continue
 ! Re-order the codeword to [message bits][parity bits] format. 
 cw(indices)=cw
-hdec(indices)=hdec
 decoded=cw(1:K) 
 call chkcrc14a(decoded,nbadcrc)
 message77=decoded(1:77)

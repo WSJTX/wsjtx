@@ -1,38 +1,22 @@
-subroutine osd174_91(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
-!
-! An ordered-statistics decoder for the (174,91) code.
-! Message payload is 77 bits.  Any or all of a 14-bit CRC can be used for
-! detecting incorrect codewords; the remaining CRC bits are cascaded with the
-! LDPC code.  If p1 (0.le.p1.le.14) CRC bits are used for bad codeword
-! detection, k must be 77+p1, so the valid range of k is [77,91].
-!
-! ndeep=1 and ndeep=2 with 77.le.k.le.91 and finite llr run on bit-packed
-! vectors in osd174_91_fast; FT8 and FT4 call it with ndeep=2 and k=91.  Every
-! other setting, and any llr that is NaN or infinite, runs the original
-! byte-array code, osd174_91_slow.  For a given k the two give identical
-! results.
-!
+module osd174_91_packed
+   use iso_fortran_env, only: int64
+   use ldpc_174_91_generator, only: g91=>ldpc_174_91_systematic
    implicit none
-   integer, parameter:: N=174
-   integer k,ndeep,nhardmin
-   integer*1 apmask(N),cw(N),message91(91)
-   real llr(N),dmin
+   private
+   public :: prepare_osd_basis,pc64
+   integer, parameter :: N=174, NT=40
+   integer :: i
+! Pack each generator column into two words, with row 1 in the low bit.
+   integer(int64), parameter :: weights(64)=[(shiftl(1_int64,i),i=0,63)]
+   integer(int64), parameter :: full_generator(2,N)=reshape([ &
+      matmul(weights,g91(1:64,:)),matmul(weights(:27),g91(65:91,:)) ],[2,N],order=[2,1])
 
-   if((ndeep.eq.1 .or. ndeep.eq.2) .and. k.ge.77 .and. k.le.91 .and. &
-      all(abs(llr).le.huge(llr))) then
-      call osd174_91_fast(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
-   else
-      call osd174_91_slow(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
-   endif
-   return
-end subroutine osd174_91
+contains
 
 subroutine osd174_91_gen(k,g)
 ! Generator matrix for the partial-CRC cascaded code: g(:,c) holds the k bits
 ! of column c, message bit i in bit i-1 of word (i-1)/64+1.
-   use iso_fortran_env, only: int64
    implicit none
-   integer, parameter:: N=174
    integer k
    integer(int64) g(2,N)
    character*14 c14
@@ -59,36 +43,23 @@ subroutine osd174_91_gen(k,g)
    return
 end subroutine osd174_91_gen
 
-subroutine osd174_91_fast(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
-!
-! osd174_91 for ndeep=1,2 on bit-packed columns.  The generator matrix is kept
-! as 174 columns of k bits (two 64-bit words each), so a row operation of the
-! Gaussian elimination is one masked XOR per column, and the test patterns are
-! screened with XOR and a bit count on the first nt parity bits.  The order and
-! values of every comparison and every floating-point sum are those of
-! osd174_91_slow.
-!
-   use iso_fortran_env, only: int64
+subroutine prepare_osd_basis(llr,k,indices,absr,hd,cols,c0b,rp,e20w,systematic)
    use first_call_tsan, only: wsjt_tsan_acquire_first_call,wsjt_tsan_release_first_call
-   implicit none
-   integer, parameter:: N=174
-   integer, parameter:: NT=40
-   integer, intent(in) :: k,ndeep
+   integer, intent(in) :: k
    real, intent(in) :: llr(N)
-   integer*1, intent(in) :: apmask(N)
-   integer*1, intent(out) :: message91(91),cw(N)
-   integer, intent(out) :: nhardmin
-   real, intent(out) :: dmin
-
-   integer(int64), save :: genw(2,N,77:91)
+   integer, intent(out) :: indices(N)
+   real, intent(out) :: absr(N)
+   integer*1, intent(out) :: hd(N),c0b(N)
+   integer(int64), intent(out) :: cols(2,N),rp(91),e20w
+   logical, intent(out) :: systematic
+   integer(int64), save :: genw(2,N,77:90)
    integer, save :: nbuilt=0
-   integer(int64) cols(2,N),s(2),m0w(2),rp(91),e20w,e2s,x,mk
-   integer indx(N),indices(N),ntheta,id,icol,iw,ib,c,i,j,p,ip,n1,itmp,nbadcrc,b
-   real absrx(N),absr(N),d1,dd,tt,ss
-   integer*1 hd(N),c0b(N),ceb(N),apr(91),m96(96)
-   integer mask
-   logical systematic
+   integer :: mask
 
+   if(k.eq.91) then
+      call reduce_basis(full_generator)
+      return
+   endif
    !$omp atomic read seq_cst
    mask=nbuilt
    if(.not.btest(mask,k-77)) then
@@ -104,13 +75,22 @@ subroutine osd174_91_fast(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
       !$omp end critical(first_call)
    endif
 
+   call reduce_basis(genw(:,:,k))
+
+contains
+
+subroutine reduce_basis(generator)
+   integer(int64), intent(in) :: generator(2,N)
+   integer(int64) s(2),m0w(2),x,mk
+   integer indx(N),id,icol,iw,ib,c,i,j,p,itmp,b
+   real absrx(N)
+
 ! Reliability order of the received bits.
    absrx=abs(llr)
    call indexx(absrx,N,indx)
    do i=1,N
       indices(i)=indx(N+1-i)
-      cols(1,i)=genw(1,indices(i),k)
-      cols(2,i)=genw(2,indices(i),k)
+      cols(:,i)=generator(:,indices(i))
    enddo
 
 ! Gaussian elimination: bring the most reliable independent columns to
@@ -122,7 +102,7 @@ subroutine osd174_91_fast(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
    pivot_rows: do id=1,k
       iw=(id-1)/64+1
       ib=mod(id-1,64)
-      do icol=id,k+20   ! the pivot search limit of osd174_91_slow
+      do icol=id,k+20   ! Keep the same bounded pivot search in both decoders.
          if(btest(cols(iw,icol),ib)) then
             if(icol.ne.id) then
                s=cols(:,id)
@@ -154,10 +134,6 @@ subroutine osd174_91_fast(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
          hd(i)=0
       endif
    enddo
-   do i=1,k
-      apr(i)=apmask(indices(i))
-   enddo
-
 ! Order-0 message from the k hard decisions, and its codeword.
    m0w=0
    do i=1,k
@@ -176,16 +152,6 @@ subroutine osd174_91_fast(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
       x=ieor(x,ishft(x,-1))
       c0b(c)=int(iand(x,1_int64),1)
    enddo
-   nhardmin=0
-   dmin=0.
-   do c=1,N
-      if(c0b(c).ne.hd(c)) then
-         nhardmin=nhardmin+1
-         dmin=dmin+absr(c)
-      endif
-   enddo
-   cw=c0b
-
 ! Row i of the first nt parity columns, one bit per column.
    rp=0
    do j=1,NT
@@ -204,6 +170,83 @@ subroutine osd174_91_fast(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
    do j=1,NT
       if(c0b(k+j).ne.hd(k+j)) e20w=ibset(e20w,j-1)
    enddo
+
+end subroutine reduce_basis
+end subroutine prepare_osd_basis
+
+   pure integer function pc64(v)
+! Bit count without assuming a hardware popcount instruction.
+      integer(int64), intent(in) :: v
+      integer(int64) y
+      y=v-iand(ishft(v,-1),z'5555555555555555')
+      y=iand(y,z'3333333333333333')+iand(ishft(y,-2),z'3333333333333333')
+      y=iand(y+ishft(y,-4),z'0F0F0F0F0F0F0F0F')
+      y=y+ishft(y,-8)
+      y=y+ishft(y,-16)
+      y=y+ishft(y,-32)
+      pc64=int(iand(y,127_int64))
+   end function pc64
+
+end module osd174_91_packed
+
+subroutine osd174_91(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
+!
+! An ordered-statistics decoder for the (174,91) code.
+! Message payload is 77 bits.  Any or all of a 14-bit CRC can be used for
+! detecting incorrect codewords; the remaining CRC bits are cascaded with the
+! LDPC code.  If p1 (0.le.p1.le.14) CRC bits are used for bad codeword
+! detection, k must be 77+p1, so the valid range of k is [77,91].
+!
+! ndeep=1 and ndeep=2 with 77.le.k.le.91 and finite llr run on bit-packed
+! vectors in osd174_91_fast; FT8 and FT4 call it with ndeep=2 and k=91.  Every
+! other setting, and any llr that is NaN or infinite, runs the original
+! byte-array code, osd174_91_slow.  For a given k the two give identical
+! results.
+!
+   implicit none
+   integer, parameter:: N=174
+   integer k,ndeep,nhardmin
+   integer*1 apmask(N),cw(N),message91(91)
+   real llr(N),dmin
+
+   if((ndeep.eq.1 .or. ndeep.eq.2) .and. k.ge.77 .and. k.le.91 .and. &
+      all(abs(llr).le.huge(llr))) then
+      call osd174_91_fast(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
+   else
+      call osd174_91_slow(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
+   endif
+   return
+end subroutine osd174_91
+
+subroutine osd174_91_fast(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
+   use iso_fortran_env, only: int64
+   use osd174_91_packed, only: prepare_osd_basis,pc64
+   implicit none
+   integer, parameter:: N=174
+   integer, intent(in) :: k,ndeep
+   real, intent(in) :: llr(N)
+   integer*1, intent(in) :: apmask(N)
+   integer*1, intent(out) :: message91(91),cw(N)
+   integer, intent(out) :: nhardmin
+   real, intent(out) :: dmin
+
+   integer(int64) cols(2,N),rp(91),e20w,e2s
+   integer indices(N),ntheta,c,ip,n1,nbadcrc
+   real absr(N),d1,dd,tt,ss
+   integer*1 hd(N),c0b(N),ceb(N),apr(91),m96(96)
+   logical systematic
+
+   call prepare_osd_basis(llr,k,indices,absr,hd,cols,c0b,rp,e20w,systematic)
+   apr(1:k)=apmask(indices(1:k))
+   nhardmin=0
+   dmin=0.
+   do c=1,N
+      if(c0b(c).ne.hd(c)) then
+         nhardmin=nhardmin+1
+         dmin=dmin+absr(c)
+      endif
+   enddo
+   cw=c0b
 
    if(ndeep.eq.1) then
       ntheta=12
@@ -237,19 +280,6 @@ subroutine osd174_91_fast(llr,k,apmask,ndeep,message91,cw,nhardmin,dmin)
    return
 
 contains
-
-   integer function pc64(v)
-! Bit count without assuming a hardware popcount instruction.
-      integer(int64), intent(in) :: v
-      integer(int64) y
-      y=v-iand(ishft(v,-1),z'5555555555555555')
-      y=iand(y,z'3333333333333333')+iand(ishft(y,-2),z'3333333333333333')
-      y=iand(y+ishft(y,-4),z'0F0F0F0F0F0F0F0F')
-      y=y+ishft(y,-8)
-      y=y+ishft(y,-16)
-      y=y+ishft(y,-32)
-      pc64=int(iand(y,127_int64))
-   end function pc64
 
    subroutine try(ia,ib2)
 ! Full codeword for pattern (ia) or (ia,ib2): order-0 codeword plus rows ia and ib2.
