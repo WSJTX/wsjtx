@@ -738,18 +738,55 @@ private:
     QVERIFY (button.styleSheet ().isEmpty ());
   }
 
-  Q_SLOT void custom_stylesheet_replaces_builtin_rules_and_resolves_relative_assets ()
+  Q_SLOT void custom_stylesheet_keeps_operating_colors_data ()
+  {
+    QTest::addColumn<QString> ("sheet");
+    QTest::newRow ("unrelated-rule") << QStringLiteral ("QLabel#other { color: blue; }");
+    QTest::newRow ("bundled-dark") << QStringLiteral ("file:///:/qdarkstyle/style.qss");
+  }
+
+  Q_SLOT void custom_stylesheet_keeps_operating_colors ()
+  {
+    QFETCH (QString, sheet);
+    ApplicationAppearance const original;
+    qApp->setStyleSheet (sheet);
+    ScopedTestTheme theme {original};
+    QVERIFY (theme.hasExternalStyleSheet ());
+    using State = Theme::State;
+    for (auto id : {Theme::Id::Light, Theme::Id::Dark, Theme::Id::ColorblindSafe, Theme::Id::NightRed})
+      {
+        theme.apply (id, original.font);
+        if (sheet.endsWith ("style.qss"))
+          {
+            QPushButton ordinary;
+            QCOMPARE (ordinary.grab ().toImage ().pixelColor (10, 10), QColor {"#505f69"});
+          }
+        for (QString name : {"monitorButton", "autoButton", "tuneButton"})
+          {
+            QPushButton button;
+            button.setObjectName (name);
+            button.setCheckable (true);
+            button.setChecked (true);
+            auto const state = name == "monitorButton" ? State::Active : State::Transmit;
+            if (name != "tuneButton") Theme::setState (&button, state);
+            button.resize (120, 40);
+            QCOMPARE (button.grab ().toImage ().pixelColor (10, 10), Theme::colors (state, id).background);
+          }
+      }
+  }
+
+  Q_SLOT void custom_stylesheet_overrides_state_rules_and_resolves_relative_assets ()
   {
     QTemporaryDir files;
     QVERIFY (files.isValid ());
     QColor const marker_color {199, 37, 81};
     QPixmap marker {4, 4};
     marker.fill (marker_color);
-    QVERIFY (marker.save (files.filePath ("marker.png")));
+    QVERIFY (marker.save (files.filePath ("marker (1).png")));
     QFile file {files.filePath ("custom.qss")};
     QVERIFY (file.open (QIODevice::WriteOnly));
     file.write ("QPushButton[wsjtxState=warning] { color: #4321ab; border: 0; "
-                "background-color: black; background-image: url(marker.png); }"
+                "background-color: black; background-image: url(\"marker (1).png\"); }"
                 "QLabel[wsjtxState=ft8] { color: #4321ab; background-color: #171819; }"
                 "QLabel[wsjtxState=jttyDiddle] { color: #263748; }"
                 "QSpinBox[wsjtxState=noTxPercentage]:enabled { color: #374859; }");
@@ -769,11 +806,10 @@ private:
     for (bool dark : {false, true, false})
       {
         theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
-        auto const sheet = qApp->styleSheet ();
-        QVERIFY (sheet.startsWith (prefix));
-        QFileInfo const sheet_file {sheet.mid (prefix.size ())};
-        QVERIFY (sheet_file.isAbsolute ());
-        QCOMPARE (sheet_file.canonicalFilePath (), QFileInfo {file}.canonicalFilePath ());
+        QPushButton monitor;
+        monitor.setObjectName ("monitorButton");
+        Theme::setState (&monitor, Theme::State::Active);
+        QCOMPARE (monitor.grab ().toImage ().pixelColor (10, 10), Theme::colors (Theme::State::Active).background);
         QPushButton button;
         Theme::setState (&button, Theme::State::Warning);
         button.resize (80, 30);
@@ -1522,8 +1558,6 @@ private:
       }
 #endif
 
-    // Live Light -> Dark must still apply dark native frames when an external stylesheet
-    // skips QApplication::setStyleSheet() repolishing during Theme::apply().
     {
       ApplicationAppearance original;
       qApp->setStyleSheet (QStringLiteral ("QPushButton { color: red; }"));

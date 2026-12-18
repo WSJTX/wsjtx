@@ -131,6 +131,7 @@ private:
   QApplication& app_;
   std::unique_ptr<SystemAppearance> system_;
   QString external_sheet_;
+  bool bundled_dark_sheet_ {};
   QString native_style_;
   bool startup_dark_ {};
   bool follow_system_ {};

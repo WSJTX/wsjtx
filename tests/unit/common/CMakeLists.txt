@@ -41,7 +41,9 @@ target_link_libraries (test_settings_interchange wsjt_qt wsjt_cxx wsjt_fort_comm
 add_test (NAME test_settings_interchange COMMAND test_settings_interchange)
 set_tests_properties (test_settings_interchange PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+wsjt_qt_add_resources (test_qt_helpers_RCC ${CMAKE_SOURCE_DIR}/contrib/QDarkStyleSheet/qdarkstyle/style.qrc)
 add_executable (test_qt_helpers
+  ${test_qt_helpers_RCC}
   test_qt_helpers.cpp
   ${CMAKE_SOURCE_DIR}/qt_helpers.cpp
   ${CMAKE_SOURCE_DIR}/widgets/Theme.cpp
