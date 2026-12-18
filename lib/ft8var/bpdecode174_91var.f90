@@ -14,25 +14,24 @@ integer Nm(7,M)
 integer Mn(3,N)  ! 3 checks per bit
 integer synd(M)
 real tov(3,N)
-real toc(7,M)
-real tanhtoc(7,M)
+integer edge(7,M)
+real tanhtoc(M,7),products(M,7),prefix(M)
 real zn(N)
 real, intent(in) :: llr(N)
-real Tmn
 
 include "ldpc_174_91_c_reordered_parity.f90"
 
 nclast=0
 decoded=0
-toc=0
 tov=0
-tanhtoc=0
-! initialize messages to checks
+! Map each check input to its slot in the bit's three incoming messages.
 do j=1,M
   do i=1,nrw(j)
-    toc(i,j)=llr((Nm(i,j)))
+    edge(i,j)=findloc(Mn(:,Nm(i,j)),j,dim=1)
   enddo
 enddo
+! Six-bit checks have no seventh factor.
+tanhtoc(:,7)=1.0
 
 ncnt=0
 
@@ -83,31 +82,28 @@ do iter=0,maxiterations
   endif
   nclast=ncheck
 
-! Send messages from bits to check nodes 
   do j=1,M
     do i=1,nrw(j)
       ibj=Nm(i,j)
-      toc(i,j)=zn(ibj)  
-      do kk=1,ncw ! subtract off what the bit had received from the check
-        if( Mn(kk,ibj) .eq. j ) then  
-          toc(i,j)=toc(i,j)-tov(kk,ibj)
-        endif
-      enddo
+      tanhtoc(j,i)=tanh(-0.5*(zn(ibj)-tov(edge(i,j),ibj)))
     enddo
   enddo
 
-! send messages from check nodes to variable nodes
-  do i=1,M
-    tanhtoc(1:7,i)=tanh(-toc(1:7,i)/2)
+! Exclude each input in turn. Vectorize across checks, retaining the
+! original left-to-right multiplication order even for zero inputs.
+  prefix=1.0
+  do i=1,7
+    products(:,i)=prefix
+    do kk=i+1,7
+      products(:,i)=products(:,i)*tanhtoc(:,kk)
+    enddo
+    prefix=prefix*tanhtoc(:,i)
   enddo
 
-  do j=1,N
-    do i=1,ncw
-      ichk=Mn(i,j)  ! Mn(:,j) are the checks that include bit j
-      Tmn=product(tanhtoc(1:nrw(ichk),ichk),mask=Nm(1:nrw(ichk),ichk).ne.j)
-      call platanh(-Tmn,y)
-!      y=atanh(-Tmn)
-      tov(i,j)=2*y
+  do j=1,M
+    do i=1,nrw(j)
+      call platanh(-products(j,i),y)
+      tov(edge(i,j),Nm(i,j))=2*y
     enddo
   enddo
 
