@@ -900,6 +900,10 @@ if (WSJT_ENABLE_TESTS)
         ${CMAKE_BINARY_DIR}/Testing/Jt65Stream)
     set_tests_properties (test_jt65_stream PROPERTIES
       FIXTURES_REQUIRED jt65_engine_wav TIMEOUT 75 LABELS "decoder;jt65;integration")
+    if (WSJT_ENABLE_TSAN)
+      set_tests_properties (test_jt65_stream PROPERTIES
+        ENVIRONMENT "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+    endif ()
     # A pseudo-terminal on stdin; the WAV cases need samples/, which source archives omit.
     if (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
       set (codec_terminal_sample "")
