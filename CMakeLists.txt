@@ -1379,7 +1379,7 @@ if (WSJT_ENABLE_TESTS)
     HINTS ${CMAKE_PREFIX_PATH} ${Hamlib_ROOT} ENV HAMLIB_ROOT PATH_SUFFIXES bin)
   if (WSJT_RIGCTLD_EXECUTABLE)
     add_test (NAME test_wsjtx_operating_band_echo_startup_no_restore
-      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-ECHO-NORESTORE)
+      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-NORESTORE)
     set_tests_properties (test_wsjtx_operating_band_echo_startup_no_restore PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_echo_startup_no_restore;WSJT_OPERATING_BAND_START_ECHO=1;WSJT_OPERATING_BAND_ECHO_NO_RESTORE=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
       LABELS "gui;frequency-control;integration"
