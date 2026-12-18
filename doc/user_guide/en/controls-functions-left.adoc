@@ -38,9 +38,19 @@ adjust the dial frequency in 1 kHz increments.
 
 * A small colored circle appears in green if the CAT control is
 activated and functional.  The green circle contains the character S
-if the rig is detected to be in *Split* mode.  The circle turns red if
-you have requested CAT control but communication with the radio has
-been lost.
+if the rig is detected to be in *Split* mode.  The circle turns red (or
+orange) if you have requested CAT control but communication with the
+radio has been lost, or the radio has refused a frequency request.
++
+The circle is also a button.  While it is red or orange, rig control
+needs recovery and _WSJT-X_ does not send new frequency requests to
+the radio, so choosing a band or frequency from the drop-down list has
+no effect.  Click the circle to retry rig control and restore the
+requested frequency; it turns green when the radio responds.  If it
+turns red again, check the radio, its CAT settings and, when using a
+transverter, the offset in the _Station Information_ table on the
+*File | Settings | Frequencies* tab: a dial frequency that the offset
+maps to an intermediate frequency outside the radio's range is refused.
 
 TIP: Many Icom rigs cannot be queried for split status, current VFO or
 split transmit frequency. When using _WSJT-X_ with such radios you
