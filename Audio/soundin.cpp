@@ -37,39 +37,35 @@ void SoundInput::updateStreamInterruption (QAudio::State state, QAudio::Error er
 
 bool SoundInput::checkStream ()
 {
-  bool result (false);
-  if (m_stream)
+  return m_stream && checkStream (m_stream->state (), m_stream->error ());
+}
+
+bool SoundInput::checkStream (QAudio::State state, QAudio::Error streamError)
+{
+  updateStreamInterruption (state, streamError);
+  if (streamError == QAudio::NoError || streamError == QAudio::UnderrunError) return true;
+
+  if (m_healthTimer) m_healthTimer->stop ();
+  if (!m_destroying) clearStreamDescriptor ();
+  switch (streamError)
     {
-      updateStreamInterruption (m_stream->state (), m_stream->error ());
-      if (m_healthTimer && m_stream->error () != QAudio::NoError
-          && m_stream->error () != QAudio::UnderrunError)
-        m_healthTimer->stop ();
-      switch (m_stream->error ())
-        {
-        case QAudio::OpenError:
-          if (!m_destroying) clearStreamDescriptor ();
-          Q_EMIT error (tr ("An error opening the audio input device has occurred."));
-          break;
-
-        case QAudio::IOError:
-          if (!m_destroying) clearStreamDescriptor ();
-          Q_EMIT error (tr ("An error occurred during read from the audio input device."));
-          break;
-
-        case QAudio::FatalError:
-          if (!m_destroying) clearStreamDescriptor ();
-          Q_EMIT error (tr ("Non-recoverable error, audio input device not usable at this time."));
-          break;
-
-        case QAudio::UnderrunError:
-          result = true;
-          break;
-        case QAudio::NoError:
-          result = true;
-          break;
-        }
+    case QAudio::OpenError:
+      Q_EMIT error (tr ("An error opening the audio input device has occurred."));
+      break;
+    case QAudio::IOError:
+      // The stateChanged sender must survive this callback. A replacement may open before cleanup runs.
+      QMetaObject::invokeMethod (this, [this, sequence = m_streamSequence] {
+        if (sequence == m_streamSequence)
+          reportDeviceUnavailable (tr ("An error occurred during read from the audio input device."));
+      }, Qt::QueuedConnection);
+      break;
+    case QAudio::FatalError:
+      Q_EMIT error (tr ("Non-recoverable error, audio input device not usable at this time."));
+      break;
+    default:
+      break;
     }
-  return result;
+  return false;
 }
 
 void SoundInput::publishStreamDescriptor ()
@@ -341,6 +337,7 @@ void SoundInput::stop()
   if (m_healthTimer) m_healthTimer->stop ();
   if (m_stream)
     {
+      disconnect (m_stream.data (), nullptr, this, nullptr);
       m_stream->stop ();
     }
   if (m_sink) m_sink->finishInput ();

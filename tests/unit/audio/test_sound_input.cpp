@@ -97,6 +97,44 @@ private Q_SLOTS:
     QCOMPARE (notifications, QStringList ({"device unavailable", "selected input disconnected"}));
   }
 
+  void read_error_makes_the_input_retryable_before_reporting_the_error ()
+  {
+    TestAudioSink sink;
+    SoundInput input;
+    input.m_sink = &sink;
+    QSignalSpy unavailable {&input, &AudioInputSource::deviceUnavailable};
+    QSignalSpy errors {&input, &AudioInputSource::error};
+    connect (&input, &AudioInputSource::error, this, [&] {
+      QCOMPARE (sink.finishes, 1);
+      QCOMPARE (unavailable.count (), 1);
+    });
+
+    QVERIFY (input.checkStream (QAudio::ActiveState, QAudio::NoError));
+    QVERIFY (!input.checkStream (QAudio::StoppedState, QAudio::IOError));
+    QVERIFY (!input.checkStream (QAudio::StoppedState, QAudio::IOError));
+    QCoreApplication::sendPostedEvents (&input, QEvent::MetaCall);
+    QCOMPARE (unavailable.count (), 1);
+    QCOMPARE (errors.count (), 1);
+  }
+
+  void retired_stream_read_error_does_not_stop_replacement ()
+  {
+    TestAudioSink original;
+    TestAudioSink replacement;
+    SoundInput input;
+    input.m_sink = &original;
+    QSignalSpy unavailable {&input, &AudioInputSource::deviceUnavailable};
+    QSignalSpy errors {&input, &AudioInputSource::error};
+
+    QVERIFY (!input.checkStream (QAudio::StoppedState, QAudio::IOError));
+    input.stop ();
+    input.m_sink = &replacement;
+    QCoreApplication::sendPostedEvents (&input, QEvent::MetaCall);
+    QCOMPARE (replacement.finishes, 0);
+    QVERIFY (unavailable.isEmpty ());
+    QVERIFY (errors.isEmpty ());
+  }
+
   void suspended_device_loss_preserves_safety_without_a_modal_error ()
   {
     TestAudioSink sink;

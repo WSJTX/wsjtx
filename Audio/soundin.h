@@ -48,6 +48,7 @@ private:
   Q_SLOT void handleStateChanged (QAudio::State);
 
   bool checkStream ();
+  bool checkStream (QAudio::State, QAudio::Error);
   qint64 updateInputTiming (qint64 elapsed, qint64 processed);
   void updateStreamInterruption (QAudio::State, QAudio::Error);
   void publishStreamDescriptor ();
