@@ -609,7 +609,7 @@ void OperatingBandApplicationTestController::prepare ()
       // Drop the proxy's connections before the radio, so closing the rig at
       // exit finds nothing to wait for.
       refusingProxy ().server.close ();
-      qDeleteAll (refusingProxy ().server.findChildren<QTcpSocket *> (Qt::FindDirectChildrenOnly));
+      qDeleteAll (refusingProxy ().server.findChildren<QTcpSocket *> (QString {}, Qt::FindDirectChildrenOnly));
       rigctld ().stop ();
       finish (ok, ok ? "A saved dial outside the radio's range was not sent; the dial followed the radio "
                        "and a later request was accepted."
