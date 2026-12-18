@@ -1,6 +1,7 @@
 // Status=edited
 
-For 64-bit Windows 10 and later: Download and execute the package file
+_WSJT-X_ requires 64-bit Windows 10 version 1809 or later.
+Download and execute the package file
 {win64}. Install _WSJT-X_ into its own directory, for example
 `C:\WSJTX` or `C:\WSJT\WSJTX`, rather than the conventional location +
 `C:\Program Files ...\WSJTX`. All program files relating to _WSJT-X_
