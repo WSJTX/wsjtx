@@ -140,6 +140,9 @@ runs:
         if [ "${{ inputs.recache }}" = "true" ]; then
           echo "CCACHE_RECACHE=1" >> "$GITHUB_ENV"
           echo "Forcing ccache recache for this run"
+        elif [ "${{ inputs.save_ccache }}" != "true" ]; then
+          # Reuse restored objects without storing a second copy of each miss.
+          echo "CCACHE_READONLY=1" >> "$GITHUB_ENV"
         fi
         mkdir -p "$CCACHE_DIR"
         ccache --version
@@ -171,6 +174,7 @@ runs:
           -DFFTW3_ROOT_DIR="${{ steps.image.outputs.fftw_prefix }}" \
           -DWSJT_FFTW_VERSION="${{ steps.image.outputs.fftw_version }}" \
           -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_RULE_MESSAGES=OFF \
           -DWSJTX_QT_MAJOR=5 \
           -DBoost_USE_STATIC_LIBS=ON \
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
@@ -205,14 +209,20 @@ runs:
       id: compile
       shell: bash
       run: |
+        df -h .
         SECONDS=0
         trap 'echo "duration_seconds=$SECONDS" >> "$GITHUB_OUTPUT"' EXIT
         cmake --build "${{ steps.sanitizer.outputs.build_dir }}" -j"$(nproc)"
 
-    - name: Show ccache stats
+    - name: Show sanitizer disk usage and ccache stats
       if: always() && steps.ccache-config.outcome == 'success'
       shell: bash
-      run: ccache --show-stats | tee "$RUNNER_TEMP/sanitizer-ccache-stats.txt"
+      run: |
+        df -h .
+        if [ -d "${{ steps.sanitizer.outputs.build_dir }}" ]; then
+          du -sh "${{ steps.sanitizer.outputs.build_dir }}" "$CCACHE_DIR"
+        fi
+        ccache --show-stats | tee "$RUNNER_TEMP/sanitizer-ccache-stats.txt"
 
     - name: Verify sanitizer instrumentation
       id: instrumentation
