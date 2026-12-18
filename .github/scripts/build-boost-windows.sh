@@ -43,9 +43,9 @@ tar -xjf boost.tar.bz2
 cd "boost_${version_underscores}"
 patch --batch --forward --fuzz=0 -p1 < "$script_dir/boost-log-queue.patch"
 
-
 ./bootstrap.sh --prefix="$install_prefix" --with-libraries=log
-./b2 --with-log -j"$jobs" \
+echo "Building and installing Boost..."
+./b2 -d0 --with-log -j"$jobs" \
   toolset=gcc \
   variant=release \
   link=static \
@@ -57,3 +57,4 @@ patch --batch --forward --fuzz=0 -p1 < "$script_dir/boost-log-queue.patch"
   cflags="${api_floor_flags}" \
   cxxflags="${api_floor_flags}" \
   install
+echo "Boost build and installation complete."
