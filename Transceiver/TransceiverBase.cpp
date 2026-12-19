@@ -843,7 +843,8 @@ void TransceiverBase::begin_mode_command (TransceiverState const& s, unsigned se
     && mode_frequency_ == s.frequency ();
   // An identical command changes nothing on the rig, so a matching readback
   // already taken also answers it; the settle timer may fire before the next.
-  bool const still_observed = same_pending && mode_observation_pending_
+  // Not one taken while held: the rig was still on the old frequency.
+  bool const still_observed = same_pending && !mode_held_ && mode_observation_pending_
     && mode_observed_ == s.rx_mode ();
   mode_expected_ = s.rx_mode ();
   mode_frequency_ = s.frequency ();
