@@ -163,11 +163,15 @@ include::tutorial-example6.adoc[]
 include::jtty.adoc[]
 
 [[JTTY_N1MM]]
-=== JTTY and N1MM Logger+
+=== JTTY and _N1MM Logger+_
 include::jtty_n1mm_integration.adoc[]
 
+[[CW]]
+=== CW
+include::cw.adoc[]
+
 [[QMAP]]
-=== QMAP
+=== _QMAP_
 include::qmap.adoc[]
 
 [[MAKE_QSOS]]

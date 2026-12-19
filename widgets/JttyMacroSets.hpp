@@ -28,11 +28,17 @@ namespace Jtty
   // QSO (see enterSendsKey), or for Off act like the Send message button.
   enum class EnterRole { Off, Run, SearchAndPounce };
 
+  // Each live-entry mode has its own sets, defaults and settings group: a
+  // contest exchange and a CW EME exchange have little in common, and the
+  // serial-number and exchange tokens mean nothing in CW.
+  enum class Flavour { Jtty, Cw };
+
   struct MacroSet
   {
     QString name;
-    // "Run", "S&P" or "Chat" for a built-in set, whose name is fixed and
-    // whose contents can be restored; empty for a user set.
+    // The built-in's key, whose name is fixed and whose contents can be
+    // restored: "Run", "S&P" or "Chat" in JTTY, "CQ", "Answer" or "Chat" in
+    // CW. Empty for a user set.
     QString builtIn;
     std::array<Macro, macroKeyCount> macros;
     EnterRole enterRole {EnterRole::Off};
@@ -40,8 +46,10 @@ namespace Jtty
     bool isBuiltIn () const { return !builtIn.isEmpty (); }
   };
 
-  QVector<MacroSet> defaultMacroSets ();
-  MacroSet defaultMacroSet (QString const& builtIn);
+  QVector<MacroSet> defaultMacroSets (Flavour flavour = Flavour::Jtty);
+  MacroSet defaultMacroSet (QString const& builtIn, Flavour flavour = Flavour::Jtty);
+  // The QSettings group each flavour persists under.
+  QString macroSettingsGroup (Flavour flavour);
 
   // Keys are 1-based: 1-8 are F1-F8, 9-16 are Shift+F1-F8.
   QString macroKeyName (int key);
@@ -53,9 +61,15 @@ namespace Jtty
   // The macro key Enter sends next, or 0 for none.
   //   Run: no DX call F1 (CQ); then F2 (call + exchange); then F3 (TU, log).
   //   S&P: F4 (my call); then F2 (exchange); then F3 (TU, log).
-  int enterSendsKey (EnterRole role, EnterStep step, bool haveDxCall);
+  // CW's Answer set has its answer on F1 and "Sign off" on F4, so S&P opens
+  // with F1 there.
+  int enterSendsKey (EnterRole role, EnterStep step, bool haveDxCall,
+                     Flavour flavour = Flavour::Jtty);
   // The step after macro key 'key' was sent, however it was sent.
-  EnterStep stepAfterKey (EnterRole role, int key, EnterStep step);
+  EnterStep stepAfterKey (EnterRole role, int key, EnterStep step,
+                          Flavour flavour = Flavour::Jtty);
+  // The key S&P opens with: the one that sends my call.
+  int answerKey (Flavour flavour);
 
   // True if text names myCall as a word: the call itself, <CALL>, CALL/P,
   // X/CALL, with punctuation after it (CALL, CALL: ...). Case does not matter.
@@ -77,7 +91,9 @@ namespace Jtty
   class MacroLibrary
   {
   public:
-    MacroLibrary ();
+    explicit MacroLibrary (Flavour flavour = Flavour::Jtty);
+
+    Flavour flavour () const { return m_flavour; }
 
     QVector<MacroSet> const& sets () const { return m_sets; }
     int currentIndex () const { return m_current; }
@@ -109,6 +125,7 @@ namespace Jtty
     void save (QSettings& settings) const;
 
   private:
+    Flavour m_flavour {Flavour::Jtty};
     QVector<MacroSet> m_sets;
     int m_current {0};
   };

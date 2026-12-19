@@ -66,7 +66,7 @@ source tree and makes a clean reconfigure as simple as choosing a new directory.
 
 The supported Windows developer environment is *MSYS2 UCRT64*. MSYS2 supplies
 the compiler, Qt, CMake, and most libraries through its signed package
-repositories. WSJT-X builds the CI-selected Hamlib revision separately.
+repositories. _WSJT-X_ builds the CI-selected Hamlib revision separately.
 
 The project uses UCRT64 as its Windows compatibility contract. Do not
 substitute the MSYS, MINGW64, CLANG64, or another MSYS2 shell: package names,
@@ -207,12 +207,12 @@ External contributors should clone their fork instead and add
 members should use the private repository and the development branch assigned
 to their work.
 
-=== Install OmniRig
+=== Install _OmniRig_
 
-Install https://www.dxatlas.com/OmniRig/[OmniRig] in Windows. The usual
+Install https://www.dxatlas.com/OmniRig/[_OmniRig_] in Windows. The usual
 location is
-`C:\Program Files (x86)\Afreet\OmniRig\OmniRig.exe`. WSJT-X does not link
-against OmniRig at build time, but `dumpcpp` reads the COM type library
+`C:\Program Files (x86)\Afreet\OmniRig\OmniRig.exe`. _WSJT-X_ does not link
+against _OmniRig_ at build time, but `dumpcpp` reads the COM type library
 embedded in this executable to generate the ActiveQt interface.
 
 MSYS2 installs the Qt 6 tool as `dumpcpp` under `/ucrt64/bin` (and the Qt 5
@@ -222,7 +222,7 @@ installed in the same UCRT64 environment.
 
 === Build the CI-selected Hamlib revision
 
-The CI configuration selects the Hamlib revision supported by this WSJT-X
+The CI configuration selects the Hamlib revision supported by this _WSJT-X_
 source. Read it from the checked-out tree rather than assuming that the newest
 Hamlib branch is compatible:
 
@@ -242,7 +242,7 @@ fi
 If this check fails, inspect the `hamlib_branch` setting in
 `.github/workflows/ci.yml` before continuing.
 
-Windows CI applies compatibility patches from the WSJT-X checkout before
+Windows CI applies compatibility patches from the _WSJT-X_ checkout before
 building Hamlib. These fix FUNcube Windows HID handling and a clock-selection
 check that otherwise prevents Hamlib 4.7.2 from building with current MSYS2
 UCRT64 packages. Apply the same patches below.
@@ -262,7 +262,7 @@ git apply \
 ----
 
 If cloning or either patch command fails, stop and check the selected Hamlib
-revision and the patches in the WSJT-X checkout. Apply the patches only once
+revision and the patches in the _WSJT-X_ checkout. Apply the patches only once
 to a fresh Hamlib source checkout. After both patch commands succeed, build
 and install Hamlib:
 
@@ -286,10 +286,10 @@ If the CI pin or either compatibility patch changes, remove or rename
 `hamlib-src` and `hamlib-prefix`, then repeat this section. A shallow clone
 made for an older tag may not contain the new revision.
 
-=== Configure and build WSJT-X
+=== Configure and build _WSJT-X_
 
 Return to the source tree and configure a local developer build. The normal
-build includes WSJT-X, MAP65, and QMAP; add `-DWSJT_SKIP_QMAP=ON` to omit QMAP.
+build includes _WSJT-X_, _MAP65_, and _QMAP_; add `-DWSJT_SKIP_QMAP=ON` to omit _QMAP_.
 
 [source,bash]
 ----
@@ -325,7 +325,7 @@ The important options are:
 | Selects the destination used by the install target.
 
 | `OMNIRIG_TYPE_LIB`
-| Identifies the OmniRig executable whose COM type library `dumpcpp` reads.
+| Identifies the _OmniRig_ executable whose COM type library `dumpcpp` reads.
 
 | `CMAKE_Fortran_FLAGS`
 | Allows current gfortran to compile the project's legacy Fortran interfaces.
@@ -344,7 +344,7 @@ The important options are:
 | Omits the local User Guide when Asciidoctor is not installed.
 
 | `WSJT_SKIP_QMAP=ON`
-| Omits QMAP from the build.
+| Omits _QMAP_ from the build.
 |===
 
 === Run the automated tests
@@ -521,7 +521,7 @@ install, package, or application launch.
 
 Use the native package manager for local-development dependencies, then build
 the CI-selected Hamlib revision into a private workspace. Keeping dependency
-source, installed libraries, and generated build files outside the WSJT-X
+source, installed libraries, and generated build files outside the _WSJT-X_
 checkout makes updates and clean rebuilds easier.
 
 === Install the dependencies
@@ -586,7 +586,7 @@ cd ~/wsjtx-dev/src
 
 === Build the CI-selected Hamlib revision
 
-Start in the root of the WSJT-X checkout. Capture its path and read the Hamlib
+Start in the root of the _WSJT-X_ checkout. Capture its path and read the Hamlib
 revision selected by that source:
 
 [source,bash]
@@ -628,7 +628,7 @@ If the CI-selected revision changes, remove or rename `hamlib-src` and
 === Configure, build, test, and install
 
 These local builds skip manpage generation, which requires additional tools.
-On Linux, configure WSJT-X with the explicit source and workspace paths (add a
+On Linux, configure _WSJT-X_ with the explicit source and workspace paths (add a
 private Qt 6 prefix ahead of `hamlib-prefix` in `CMAKE_PREFIX_PATH` if you
 built Qt 6.12 from source, or pass `-DWSJTX_QT_MAJOR=5` for a Qt 5.15 build):
 

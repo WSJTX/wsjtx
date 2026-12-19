@@ -4007,7 +4007,7 @@ Double-click to reset to the standard 73 message</string>
                  <item>
                   <widget class="QPushButton" name="pbEditJttyMacros">
                    <property name="sizePolicy">
-                    <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+                    <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
                      <horstretch>0</horstretch>
                      <verstretch>0</verstretch>
                     </sizepolicy>
@@ -4016,7 +4016,7 @@ Double-click to reset to the standard 73 message</string>
                     <string>Edit the macros, their button labels, and the macro sets.</string>
                    </property>
                    <property name="text">
-                    <string>Edit macros...</string>
+                    <string>Edit F-key macros ...</string>
                    </property>
                   </widget>
                  </item>
@@ -4037,8 +4037,20 @@ Double-click to reset to the standard 73 message</string>
                </item>
                <item row="2" column="2" alignment="Qt::AlignLeft">
                 <widget class="QCheckBox" name="cbJttyEnterSends">
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                 <property name="minimumSize">
+                  <size>
+                   <width>180</width>
+                   <height>0</height>
+                  </size>
+                 </property>
                  <property name="toolTip">
-                  <string>Enter sends, as chosen for the macro set in Edit macros. Run: CQ, then call + exchange, then TU and log. S&amp;P: my call, then exchange, then TU and log. Chat: like Send message, sending the Tx box with PTT off or ending the over with PTT on.</string>
+                  <string>Enter sends, as chosen for the macro set in Edit F-key macros. Run: CQ, then call + exchange, then TU and log. S&amp;P: my call, then exchange, then TU and log. Chat: like Send message, sending the Tx box with PTT off or ending the over with PTT on.</string>
                  </property>
                  <property name="text">
                   <string>Enter sends message</string>
@@ -4048,13 +4060,23 @@ Double-click to reset to the standard 73 message</string>
                  </property>
                 </widget>
                </item>
+               <item row="2" column="3" alignment="Qt::AlignLeft">
+                <widget class="QCheckBox" name="cbCwRxVfoCw">
+                 <property name="toolTip">
+                  <string>Put the Rx VFO in the rig's CW mode, with its own filters and CW dial reading, while the Tx VFO stays in the data mode. Needs Mode other than None, Split = Rig, and a rig whose two VFOs can hold different modes; greyed out otherwise. Unchecked, both VFOs stay in the data mode and you listen in SSB bandwidth.</string>
+                 </property>
+                 <property name="text">
+                  <string>Rx VFO = CW</string>
+                 </property>
+                </widget>
+               </item>
                <item row="3" column="4">
                 <spacer name="horizontalSpacer_8">
                  <property name="orientation">
                   <enum>Qt::Horizontal</enum>
                  </property>
                  <property name="sizeType">
-                  <enum>QSizePolicy::Minimum</enum>
+                  <enum>QSizePolicy::Expanding</enum>
                  </property>
                  <property name="sizeHint" stdset="0">
                   <size>
@@ -4095,6 +4117,37 @@ Double-click to reset to the standard 73 message</string>
                  </property>
                 </widget>
                </item>
+               <item row="2" column="1">
+                <widget class="QSpinBox" name="sbCwWpm">
+                 <property name="minimumSize">
+                  <size>
+                   <width>75</width>
+                   <height>0</height>
+                  </size>
+                 </property>
+                 <property name="maximumSize">
+                  <size>
+                   <width>100</width>
+                   <height>16777215</height>
+                  </size>
+                 </property>
+                 <property name="toolTip">
+                  <string>Keying speed in words per minute.</string>
+                 </property>
+                 <property name="alignment">
+                  <set>Qt::AlignCenter</set>
+                 </property>
+                 <property name="minimum">
+                  <number>5</number>
+                 </property>
+                 <property name="maximum">
+                  <number>35</number>
+                 </property>
+                 <property name="value">
+                  <number>20</number>
+                 </property>
+                </widget>
+               </item>
                <item row="1" column="0">
                 <layout class="QVBoxLayout" name="verticalLayout_jttySend">
                  <item>
@@ -4129,7 +4182,7 @@ Double-click to reset to the standard 73 message</string>
                     <set>Qt::AlignHCenter</set>
                    </property>
                    <property name="toolTip">
-                    <string>JTTY frames sent / total frames required for the current message.</string>
+                    <string>Sent / total for the current message: JTTY frames, or CW characters.</string>
                    </property>
                   </widget>
                  </item>
@@ -4174,9 +4227,121 @@ Double-click to reset to the standard 73 message</string>
                 </widget>
                </item>
                <item row="3" column="0">
+                <layout class="QHBoxLayout" name="horizontalLayout_cwClear">
+                 <item>
+                  <widget class="QPushButton" name="pbCwClear">
+                   <property name="maximumSize">
+                    <size>
+                     <width>60</width>
+                     <height>16777215</height>
+                    </size>
+                   </property>
+                   <property name="toolTip">
+                    <string>Clear the report and name fields.</string>
+                   </property>
+                   <property name="text">
+                    <string>Clear</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <spacer name="horizontalSpacer_cwClear">
+                   <property name="orientation">
+                    <enum>Qt::Horizontal</enum>
+                   </property>
+                   <property name="sizeHint" stdset="0">
+                    <size>
+                     <width>10</width>
+                     <height>20</height>
+                    </size>
+                   </property>
+                  </spacer>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="labelCwReport">
+                   <property name="text">
+                    <string>Rpt: </string>
+                   </property>
+                   <property name="alignment">
+                    <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </item>
+               <item row="3" column="1">
+                <widget class="QLineEdit" name="cwReportEntry">
+                 <property name="toolTip">
+                  <string>CW signal report, for example 55N or 579. Sent by the %R macro token; 55N if left empty.</string>
+                 </property>
+                 <property name="maxLength">
+                  <number>3</number>
+                 </property>
+                 <property name="alignment">
+                  <set>Qt::AlignHCenter|Qt::AlignVCenter</set>
+                 </property>
+                </widget>
+               </item>
+               <item row="3" column="2" colspan="2">
+                <layout class="QHBoxLayout" name="horizontalLayout_cwName">
+                 <item>
+                  <widget class="QLabel" name="labelCwName">
+                   <property name="text">
+                    <string>Name: </string>
+                   </property>
+                   <property name="alignment">
+                    <set>Qt::AlignLeft|Qt::AlignVCenter</set>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLineEdit" name="cwNameEntry">
+                   <property name="minimumSize">
+                    <size>
+                     <width>150</width>
+                     <height>0</height>
+                    </size>
+                   </property>
+                   <property name="maximumSize">
+                    <size>
+                     <width>200</width>
+                     <height>16777215</height>
+                    </size>
+                   </property>
+                   <property name="toolTip">
+                    <string>The other operator's name, expanded by the %Y macro token.</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <spacer name="horizontalSpacer_cwName">
+                   <property name="orientation">
+                    <enum>Qt::Horizontal</enum>
+                   </property>
+                   <property name="sizeHint" stdset="0">
+                    <size>
+                     <width>10</width>
+                     <height>20</height>
+                    </size>
+                   </property>
+                  </spacer>
+                 </item>
+                </layout>
+               </item>
+               <item row="3" column="0">
                 <widget class="QLabel" name="label_6">
                  <property name="text">
                   <string>Serial Number </string>
+                 </property>
+                 <property name="alignment">
+                  <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+                 </property>
+                </widget>
+               </item>
+               <item row="2" column="0">
+                <widget class="QLabel" name="labelCwWpm">
+                 <property name="text">
+                  <string>WPM </string>
                  </property>
                  <property name="alignment">
                   <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
@@ -5346,6 +5511,7 @@ Double-click to reset to the standard 73 message</string>
     <addaction name="actionQ65"/>
     <addaction name="separator"/>
     <addaction name="actionJTTY"/>
+    <addaction name="actionCW"/>
     <addaction name="actionMSK144"/>
     <addaction name="separator"/>
     <addaction name="actionFST4W"/>
@@ -5801,9 +5967,6 @@ Double-click to reset to the standard 73 message</string>
   <action name="actionCopyright_Notice">
    <property name="text">
     <string>Copyright notice</string>
-   </property>
-   <property name="shortcut">
-    <string>Shift+F1</string>
    </property>
   </action>
   <action name="actionTrademark_Policy">
@@ -6606,6 +6769,17 @@ Double-click to reset to the standard 73 message</string>
    </property>
    <property name="text">
     <string>JTTY</string>
+   </property>
+  </action>
+  <action name="actionCW">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>CW</string>
+   </property>
+   <property name="toolTip">
+    <string>Transmit-only CW, keyed from the keyboard. Received CW is copied by ear.</string>
    </property>
   </action>
  </widget>

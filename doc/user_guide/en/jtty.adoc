@@ -180,7 +180,7 @@ K1ABC`) and leaves PTT on for you to type, *F3* ends the over (`BTU
 W9XYZ DE K1ABC K`), *F4* signs off, and *F5* calls CQ with your grid
 (`CQ K1ABC FN42`). *F6* is left free for a macro of your own. If you
 saved a *Chat* set in an earlier version, click *Restore defaults* in
-*Edit macros...* to get *F5*.
+*Edit F-key macros ...* to get *F5*.
 
 .Contest Operating
 

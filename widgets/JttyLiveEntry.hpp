@@ -63,6 +63,22 @@ namespace Jtty
     }
     return {uncommittedText.left (length), length};
   }
+
+  // The first complete word, or with forceFlush a lone trailing one. CW
+  // renders its audio at commit time, so committing a word at a time keeps a
+  // WPM change no more than a word or so behind.
+  inline IncrementalCommitPlan planFirstWordCommit (
+      QString const& uncommittedText, bool forceFlush)
+  {
+    int start = 0;
+    while (start < uncommittedText.size ()
+           && uncommittedText.at (start) == QLatin1Char {' '}) ++start;
+    int const spaceAt = uncommittedText.indexOf (QLatin1Char {' '}, start);
+    if (spaceAt >= 0) return {uncommittedText.left (spaceAt + 1), spaceAt + 1};
+    if (forceFlush && start < uncommittedText.size ())
+      return {uncommittedText, static_cast<int> (uncommittedText.size ())};
+    return {};
+  }
 }
 
 #endif

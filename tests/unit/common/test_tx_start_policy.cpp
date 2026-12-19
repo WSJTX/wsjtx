@@ -35,7 +35,7 @@ void TestTxStartPolicy::standardMessageModesRequireText ()
 
 void TestTxStartPolicy::generatedPayloadModesDoNotRequireText ()
 {
-  for (auto const& mode : {"Echo", "WSPR", "FST4W", "JTTY"})
+  for (auto const& mode : {"Echo", "WSPR", "FST4W", "JTTY", "CW"})
     {
       QVERIFY (!requires_standard_tx_message (mode));
       QVERIFY (tx_payload_ready (mode, 0));
@@ -60,6 +60,7 @@ void TestTxStartPolicy::missingPayloadStopsOnlyStandardMessageModes ()
   QVERIFY (!should_stop_for_missing_tx_payload ("WSPR", 0, false));
   QVERIFY (!should_stop_for_missing_tx_payload ("FST4W", 0, false));
   QVERIFY (!should_stop_for_missing_tx_payload ("JTTY", 0, false));
+  QVERIFY (!should_stop_for_missing_tx_payload ("CW", 0, false));
   QVERIFY (!should_stop_for_missing_tx_payload ("FT8", 0, true));
 }
 
@@ -76,6 +77,7 @@ void TestTxStartPolicy::canStartTransmitRequiresPayloadAndOpenWindow ()
   QVERIFY (can_start_transmit ("FST4W", true, 0.5, 0, false));
 
   QVERIFY (can_start_transmit ("JTTY", false, 0.95, 0, false));
+  QVERIFY (can_start_transmit ("CW", false, 0.95, 0, false));
 }
 
 void TestTxStartPolicy::generatedPayloadModesRespectStartWindow ()

@@ -9,7 +9,7 @@ used menu items are listed at the right edge of the menu.
 image::MacAppMenu.png[align="left",alt="Mac App Menu"]
 
 This menu appears on the Macintosh only. *Settings* appears here,
-labeled as *Preferences*, rather than on the *File* menu.  *About WSJT-X* appears here rather than on the *Help* menu.
+labeled as *Preferences*, rather than on the *File* menu.  *About _WSJT-X_* appears here rather than on the *Help* menu.
 
 [[FILE_MENU]]
 === File menu
@@ -352,7 +352,7 @@ changes can still be made using the mouse by holding down the ALT key.
 === Save Menu
 image::save-menu.png[align="left",alt="Save Menu"]
 
-You can control the types of information that _WSJT-X saves during an
+You can control the types of information that _WSJT-X_ saves during an
 operating session, perhaps for future analysis or diagnostic purposes.
 For example, check *Save decoded* to save audio files for all
 receiving sequences producing at least one decode. The file `ALL.TXT`
@@ -375,7 +375,7 @@ at the Sun, and at the Moon, instead of at cold sky, so you can compare
 it with what you measure and see whether your receive system is
 performing as it should. The answers update as you type. The predictor
 is an ordinary window, like Astronomical Data: you can leave it open and
-carry on using WSJT-X and its other windows.
+carry on using _WSJT-X_ and its other windows.
 
 The window has three tabs. *Predict* holds what you change from day to
 day: the frequency, the dish diameter and efficiency, the loss ahead of

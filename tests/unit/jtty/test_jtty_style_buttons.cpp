@@ -117,6 +117,23 @@ private slots:
     QCOMPARE (widgets[edit].layout, QStringLiteral ("horizontalLayout_jttyStyle"));
   }
 
+  void theWpmBoxSharesTheSerialNumberGrid ()
+  {
+    // CW shows WPM where JTTY shows Serial Number, so the two must be in the
+    // same grid: a Designer edit that moved one would leave CW without it.
+    auto const widgets = readWidgets (QStringLiteral (WSJTX_SOURCE_DIR "/widgets/mainwindow.ui"));
+    QString wpm, serial, wpmLabel;
+    for (auto const& w : widgets)
+      {
+        if (w.name == QLatin1String ("sbCwWpm")) wpm = w.layout;
+        if (w.name == QLatin1String ("sbSerialNumber_2")) serial = w.layout;
+        if (w.name == QLatin1String ("labelCwWpm")) wpmLabel = w.layout;
+      }
+    QVERIFY (!serial.isEmpty ());
+    QCOMPARE (wpm, serial);
+    QCOMPARE (wpmLabel, serial);
+  }
+
   void theMyCallPrefixBoxSitsInTheJttyGrid ()
   {
     // It once ended up in another page's grid and was never shown.

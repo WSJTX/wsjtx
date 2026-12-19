@@ -9,7 +9,6 @@ namespace Jtty
 {
   namespace
   {
-    QString const groupName {QStringLiteral ("JttyMacroSets")};
 
     MacroSet makeSet (QString const& name, QString const& builtIn, EnterRole enterRole,
                       std::initializer_list<Macro> macros)
@@ -42,8 +41,50 @@ namespace Jtty
     }
   }
 
-  MacroSet defaultMacroSet (QString const& builtIn)
+  QString macroSettingsGroup (Flavour flavour)
   {
+    return flavour == Flavour::Cw ? QStringLiteral ("CwMacroSets")
+                                  : QStringLiteral ("JttyMacroSets");
+  }
+
+  MacroSet defaultMacroSet (QString const& builtIn, Flavour flavour)
+  {
+    if (flavour == Flavour::Cw) {
+      // K1JT's, for CW EME. Trailing spaces are deliberate: they finish the
+      // word so the operator can keep typing after the macro.
+      if (builtIn == QStringLiteral ("CQ")) {
+        return makeSet (builtIn, builtIn, EnterRole::Run, {
+            {QStringLiteral ("CQ"), QStringLiteral ("%[CQ CQ CQ DE %M %M %M K%] ")},
+            {QStringLiteral ("Open"), QStringLiteral ("%[%H DE %M ")},
+            {QStringLiteral ("Over"), QStringLiteral ("%H DE %M%]")},
+            {QStringLiteral ("Sign off"), QStringLiteral ("%H DE %M SK EE%]")},
+          });
+      }
+      if (builtIn == QStringLiteral ("Answer")) {
+        return makeSet (builtIn, builtIn, EnterRole::SearchAndPounce, {
+            {QStringLiteral ("Answer"), QStringLiteral ("%[%H DE %M ")},
+            {QStringLiteral ("Open"), QStringLiteral ("%[%H DE %M ")},
+            {QStringLiteral ("Over"), QStringLiteral ("%H DE %M%] ")},
+            {QStringLiteral ("Sign off"), QStringLiteral ("%H DE %M SK EE%]")},
+          });
+      }
+      if (builtIn == QStringLiteral ("Chat")) {
+        // Pieces, not whole overs: these append and the operator keys with F9.
+        // Only the last two end the over.
+        return makeSet (builtIn, builtIn, EnterRole::Off, {
+            {QStringLiteral ("CQ"), QStringLiteral ("CQ ")},
+            {QStringLiteral ("DE"), QStringLiteral ("DE ")},
+            {QStringLiteral ("DX Call"), QStringLiteral ("%H ")},
+            {QStringLiteral ("My Call"), QStringLiteral ("%M ")},
+            {QStringLiteral ("RRR"), QStringLiteral ("RRR ")},
+            {QStringLiteral ("Rpt"), QStringLiteral ("%R ")},
+            {QStringLiteral ("TNX 73"), QStringLiteral ("TNX 73 ")},
+            {QStringLiteral ("KK"), QStringLiteral ("KK%]")},
+            {QStringLiteral ("SK"), QStringLiteral ("SK EE%]")},
+          });
+      }
+      return {};
+    }
     if (builtIn == QStringLiteral ("Run")) {
       return makeSet (builtIn, builtIn, EnterRole::Run, {
           {QStringLiteral ("CQ"), QStringLiteral ("%[CQ %M CQ%]")},
@@ -80,11 +121,16 @@ namespace Jtty
     return {};
   }
 
-  QVector<MacroSet> defaultMacroSets ()
+  QVector<MacroSet> defaultMacroSets (Flavour flavour)
   {
-    return {defaultMacroSet (QStringLiteral ("Run")),
-            defaultMacroSet (QStringLiteral ("S&P")),
-            defaultMacroSet (QStringLiteral ("Chat"))};
+    if (flavour == Flavour::Cw) {
+      return {defaultMacroSet (QStringLiteral ("CQ"), flavour),
+              defaultMacroSet (QStringLiteral ("Answer"), flavour),
+              defaultMacroSet (QStringLiteral ("Chat"), flavour)};
+    }
+    return {defaultMacroSet (QStringLiteral ("Run"), flavour),
+            defaultMacroSet (QStringLiteral ("S&P"), flavour),
+            defaultMacroSet (QStringLiteral ("Chat"), flavour)};
   }
 
   bool textHasCall (QString const& text, QString const& myCall)
@@ -130,7 +176,13 @@ namespace Jtty
                     : QStringLiteral ("Shift+F%1").arg (key - 8);
   }
 
-  int enterSendsKey (EnterRole role, EnterStep step, bool haveDxCall)
+  int answerKey (Flavour flavour)
+  {
+    return flavour == Flavour::Cw ? 1 : 4;
+  }
+
+  int enterSendsKey (EnterRole role, EnterStep step, bool haveDxCall,
+                     Flavour flavour)
   {
     switch (role) {
     case EnterRole::Off:
@@ -147,7 +199,7 @@ namespace Jtty
     case EnterRole::SearchAndPounce:
       if (!haveDxCall) return 0;
       switch (step) {
-      case EnterStep::Idle: return 4;
+      case EnterStep::Idle: return answerKey (flavour);
       case EnterStep::CallSent: return 2;
       case EnterStep::ExchangeSent: return 3;
       case EnterStep::Done: return 0;
@@ -157,20 +209,23 @@ namespace Jtty
     return 0;
   }
 
-  EnterStep stepAfterKey (EnterRole role, int key, EnterStep step)
+  EnterStep stepAfterKey (EnterRole role, int key, EnterStep step,
+                          Flavour flavour)
   {
     if (role == EnterRole::Off) return step;
+    if (role == EnterRole::SearchAndPounce && key == answerKey (flavour))
+      return EnterStep::CallSent;
     switch (key) {
     case 1: return role == EnterRole::Run ? EnterStep::Idle : step;
     case 2: return EnterStep::ExchangeSent;
     case 3: return EnterStep::Done;
-    case 4: return role == EnterRole::SearchAndPounce ? EnterStep::CallSent : step;
     default: return step;
     }
   }
 
-  MacroLibrary::MacroLibrary ()
-    : m_sets {defaultMacroSets ()}
+  MacroLibrary::MacroLibrary (Flavour flavour)
+    : m_flavour {flavour}
+    , m_sets {defaultMacroSets (flavour)}
   {
   }
 
@@ -258,7 +313,7 @@ namespace Jtty
   bool MacroLibrary::restoreDefaults (int index)
   {
     if (index < 0 || index >= m_sets.size () || !m_sets[index].isBuiltIn ()) return false;
-    auto const defaults = defaultMacroSet (m_sets[index].builtIn);
+    auto const defaults = defaultMacroSet (m_sets[index].builtIn, m_flavour);
     m_sets[index].macros = defaults.macros;
     m_sets[index].enterRole = defaults.enterRole;
     return true;
@@ -267,17 +322,17 @@ namespace Jtty
   void MacroLibrary::load (QSettings& settings)
   {
     QVector<MacroSet> loaded;
-    settings.beginGroup (groupName);
+    settings.beginGroup (macroSettingsGroup (m_flavour));
     int const count = settings.beginReadArray (QStringLiteral ("Sets"));
     for (int i = 0; i < count; ++i) {
       settings.setArrayIndex (i);
       MacroSet set;
       set.name = settings.value (QStringLiteral ("Name")).toString ().simplified ();
       set.builtIn = settings.value (QStringLiteral ("BuiltIn")).toString ();
-      if (set.isBuiltIn () && defaultMacroSet (set.builtIn).name.isEmpty ()) continue;
+      if (set.isBuiltIn () && defaultMacroSet (set.builtIn, m_flavour).name.isEmpty ()) continue;
       if (set.isBuiltIn ()) set.name = set.builtIn;
       set.enterRole = enterRoleFromKey (settings.value (QStringLiteral ("Enter")).toString (),
-                                        defaultMacroSet (set.builtIn).enterRole);
+                                        defaultMacroSet (set.builtIn, m_flavour).enterRole);
       if (set.name.isEmpty ()) continue;
       for (int key = 1; key <= macroKeyCount; ++key) {
         set.macros[key - 1].label = settings.value (QStringLiteral ("Label%1").arg (key)).toString ();
@@ -295,7 +350,7 @@ namespace Jtty
 
     // Built-in sets first, in their usual order, then user sets as saved.
     QVector<MacroSet> sets;
-    for (auto const& builtIn : defaultMacroSets ()) {
+    for (auto const& builtIn : defaultMacroSets (m_flavour)) {
       auto found = std::find_if (loaded.cbegin (), loaded.cend (), [&] (MacroSet const& set) {
         return set.builtIn == builtIn.builtIn;
       });
@@ -311,7 +366,7 @@ namespace Jtty
 
   void MacroLibrary::save (QSettings& settings) const
   {
-    settings.beginGroup (groupName);
+    settings.beginGroup (macroSettingsGroup (m_flavour));
     settings.remove (QString {});
     settings.beginWriteArray (QStringLiteral ("Sets"), m_sets.size ());
     for (int i = 0; i < m_sets.size (); ++i) {

@@ -778,7 +778,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
   if (m_theme.hasExternalStyleSheet ()) m_config.set_interface_theme_custom_stylesheet_notice ();
   ui->pbBestSP->setStatusTip (ui->pbBestSP->accessibleDescription ());
   updateJttySendButton ();
-  ui->Tx_Message->setToolTip (tr ("Ctrl+K sends now (one-shot). Alt+J starts a live session that keeps sending as you type, until Alt+K signs off. Ctrl+Shift+K clears the box. Ctrl+H inserts a chat opener. Ctrl+Up and Ctrl+Down recall earlier overs. Ctrl+= and Ctrl+- change the JTTY font size; Ctrl+0 restores it."));
+  // Rich text so Qt word-wraps it; a plain tooltip this long is one line.
+  ui->Tx_Message->setToolTip (tr ("<html><body><p>Ctrl+K sends now (one-shot). Alt+J starts a live session that keeps sending as you type, until Alt+K signs off. Ctrl+Shift+K clears the box. Ctrl+H inserts a chat opener. Ctrl+Up and Ctrl+Down recall earlier overs. Ctrl+= and Ctrl+- change the font size; Ctrl+0 restores it.</p></body></html>"));
   ui->Tx_Message->installEventFilter (this);
 #ifdef Q_OS_MACOS
   // Qt maps the Command key to ControlModifier on macOS, so the shortcut is Cmd+right-click there
@@ -790,9 +791,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (ui->buttonGroupJttyStyle,
            qOverload<QAbstractButton *> (&QButtonGroup::buttonClicked), this,
            [this] (QAbstractButton * button) {
-    if (m_jttyMacros.selectByName (button->property ("macroSet").toString ())) {
-      refreshJttyMacroControls ();
-    }
+    // Refresh even when nothing matched, so the checked button follows the
+    // library rather than the click.
+    macroLibrary ().selectByName (button->property ("macroSet").toString ());
+    refreshJttyMacroControls ();
   });
   connect (ui->Tx_Message, &QPlainTextEdit::textChanged, this,
            &MainWindow::guardJttyLiveEntryLock);
@@ -810,7 +812,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (this, &MainWindow::jttyTextCompleted, this, [this] (qint64 requestId) {
     for (int i = 0; i < m_jttyLiveEntryPending.size (); ++i) {
       if (m_jttyLiveEntryPending[i].requestId == requestId) {
-        m_jttyLiveEntryFramesSent += m_jttyLiveEntryPending[i].totalFrames;
+        m_jttyLiveEntryUnitsSent += m_jttyLiveEntryPending[i].totalUnits;
+        // The log records a report only once it has actually gone out.
+        if (!m_jttyLiveEntryPending[i].cwReport.isEmpty ())
+          m_cwReportSent = m_jttyLiveEntryPending[i].cwReport;
         m_jttyLiveEntryPending.remove (i);
         m_guardingJttyLiveEntryLock = true;
         applyJttyLiveEntryFormatting ();
@@ -1165,6 +1170,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   ui->actionWSPR->setActionGroup(modeGroup);
   ui->actionEcho->setActionGroup(modeGroup);
   ui->actionJTTY->setActionGroup(modeGroup);
+  ui->actionCW->setActionGroup(modeGroup);
   ui->actionMSK144->setActionGroup(modeGroup);
   ui->actionQ65->setActionGroup(modeGroup);
   ui->actionFreqCal->setActionGroup(modeGroup);
@@ -2980,7 +2986,7 @@ void MainWindow::dataSink(qint64 frames)
   if(m_monitoring || m_diskData) {
     m_wideGraph->dataSink2(s,m_df3,m_ihsym,m_diskData,m_px);
   }
-  if(m_mode=="MSK144") return;
+  if(m_mode=="MSK144" || !ModeTraits::hasDecoder (m_mode)) return;
 
   fixStop();
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
@@ -3656,6 +3662,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     cancelPendingFt8Decode ("settings changed");
     updateJttySentExchange ();  // the contest exchange may have changed
     applyFootswitchSettings ();
+    updateCwRxVfoCwEnabled ();
     checkMSK144ContestType();
     if (m_config.my_callsign () != callsign) {
       m_baseCall = Radio::base_callsign (m_config.my_callsign ());
@@ -4180,7 +4187,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
     }
     QMainWindow::keyPressEvent (e);
   }
-  if(m_mode=="JTTY") {
+  if (liveEntryMode ()) {
     bool handled = jtty_key_struck(e, this);
     if(handled) return;
   }
@@ -7388,8 +7395,7 @@ void MainWindow::requestDecoderRestart (QString const& reason)
 
 bool MainWindow::usesJt9Process () const
 {
-  return "WSPR" != m_mode && "JTTY" != m_mode
-    && "MSK144" != m_mode && !m_bFast9;
+  return ModeTraits::usesJt9Process (m_mode, m_bFast9);
 }
 
 bool MainWindow::beginDecode (
@@ -7435,7 +7441,7 @@ void MainWindow::updateDecodeControls ()
   auto const backendReady = !usesJt9Process () || m_decoderBackend->ready ();
   auto const enabled = !decoderBusy () && backendReady
     && !m_wav_load_coordinator.isLoading ();
-  ui->DecodeButton->setEnabled (enabled && "WSPR" != m_mode
+  ui->DecodeButton->setEnabled (enabled && ModeTraits::hasDecoder (m_mode) && "WSPR" != m_mode
                                 && ("FST4W" != m_mode || m_diskData) && "Echo" != m_mode);
   update_wav_file_actions ();
   statusUpdate ();
@@ -8778,20 +8784,11 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     QFile f(m_appDir + "/txboth");
     if(f.exists() and fmod(tsec,m_TRperiod) < (0.5 + 105.0*576.0/12000.0)) m_bTxTime=true;
 
-// Don't transmit another mode in the 30 m WSPR sub-band
-    Frequency onAirFreq = m_operatingFrequency.rx () + ui->TxFreqSpinBox->value();
-    if ((onAirFreq > 10139900 and onAirFreq < 10140320) and m_mode!="WSPR" and m_mode!="FST4W") {
+    if (wsprGuardBlocksTx ()) {
       m_bTxTime=false;
       if (m_auto) auto_tx_mode (false);
-      if(onAirFreq!=m_onAirFreq0) {
-        m_onAirFreq0=onAirFreq;
-        auto const& message = tr ("Please choose another Tx frequency."
-                                  " WSJT-X will not knowingly transmit another"
-                                  " mode in the WSPR sub-band on 30m.");
-        QTimer::singleShot (0, this, [=] { // don't block guiUpdate
-            MessageBox::warning_message (this, tr ("WSPR Guard Band"), message);
-          });
-      }
+      // Live entry ignores m_bTxTime, so stop it here.
+      if (liveEntryMode () && m_transmitting) abort_jtty_tx ();
     }
 
     if(m_mode=="FT8" and SpecOp::FOX==m_specOp) {
@@ -8905,7 +8902,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
 
       setXIT (ui->TxFreqSpinBox->value ());
     }
-    if(!m_bTxTime and !m_tune and (m_mode != "JTTY")) m_btxok=false;       //Time to stop transmitting
+    if(!m_bTxTime and !m_tune and !liveEntryMode ()) m_btxok=false;       //Time to stop transmitting
   }
 
   if ((m_mode=="WSPR" or m_mode=="FST4W")
@@ -9157,7 +9154,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
       }
     }
     if (g_iptt == 1 && m_iptt0 == 0 && m_config.radio_mode_ready ()) {
-      if (m_mode != "JTTY")
+      if (!liveEntryMode ())
         {
           beginTxEvidenceSession ();
         }
@@ -9177,7 +9174,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     }
     bool const superFoxFoxTx = m_mode=="FT8" && m_config.superFox() && m_specOp==SpecOp::FOX;
     if(m_restart) {
-      if(!superFoxFoxTx && m_mode!="JTTY") write_all("Tx",m_currentMessage);
+      if(!superFoxFoxTx && !liveEntryMode ()) write_all("Tx",m_currentMessage);
       if (m_config.TX_messages () and m_mode!="Echo" and !superFoxFoxTx) {
         ui->decodedTextBrowser2->displayTransmittedText(m_currentMessage.trimmed(),m_mode,
                      ui->TxFreqSpinBox->value(),m_bFastMode,m_TRperiod,m_config.superFox());
@@ -9288,10 +9285,10 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     if (m_mode != "FST4W" && m_mode != "WSPR" && m_mode!="Echo")
       {
         bool const superFoxFoxTx = m_mode=="FT8" && m_config.superFox() && m_specOp==SpecOp::FOX;
-        if(!m_tune && !superFoxFoxTx && m_mode!="JTTY") {
+        if(!m_tune && !superFoxFoxTx && !liveEntryMode ()) {
           write_all("Tx",m_currentMessage);
         }
-          if (m_config.TX_messages () && !m_tune && SpecOp::FOX!=m_specOp && m_mode != "JTTY") {
+          if (m_config.TX_messages () && !m_tune && SpecOp::FOX!=m_specOp && !liveEntryMode ()) {
               ui->decodedTextBrowser2->displayTransmittedText(current_message.trimmed(),
               m_mode,ui->TxFreqSpinBox->value(),m_bFastMode,m_TRperiod,m_config.superFox());
           }
@@ -9481,7 +9478,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
       }
     }
 
-    progressBar.setVisible(m_mode != "JTTY");
+    progressBar.setVisible(!liveEntryMode ());
     progressBar.setTransmitProgress (m_config.progressBar_red () && m_transmitting);
     progressBar.setFormat ("%v/%m");
     if(m_mode=="Echo") {
@@ -9490,7 +9487,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
       if(m_transmitting or m_monitoring) n=int(m_s6)%3;
       progressBar.setValue(n);
     }
-    if(m_mode!="Echo" && m_mode!="JTTY") {
+    if(m_mode!="Echo" && !liveEntryMode ()) {
       if(m_monitoring or m_transmitting) {
         progressBar.setMaximum(m_TRperiod);
         int isec=int(fmod(tsec,m_TRperiod));
@@ -9534,8 +9531,8 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
           if(SpecOp::FOX==m_specOp and ui->tabWidget->currentIndex()==fox_queue_tab_index and foxcom_.nslots==1) {
               t=m_fm1.trimmed();
           }
-          if(m_mode=="FT4" or m_mode == "JTTY") t="Tx: "+ m_currentMessage;
-          if (m_mode == "JTTY") {
+          if(m_mode=="FT4" or liveEntryMode ()) t="Tx: "+ m_currentMessage;
+          if (liveEntryMode ()) {
             tx_status_label.setToolTip (t);
             tx_status_label.setAccessibleDescription (t);
             t = tx_status_label.fontMetrics ().elidedText (
@@ -9588,7 +9585,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
       transmitDisplay(false);
     } else if (!m_diskData && !m_tx_watchdog && m_config.radio_mode_ready ()) {
       Theme::setState (&tx_status_label, State::Normal);
-      tx_status_label.setText(m_mode == "JTTY" ? tr("Stopped") : QString{});
+      tx_status_label.setText(liveEntryMode () ? tr("Stopped") : QString{});
     }
     if (m_tx_inhibited && !m_tx_watchdog && !m_generated_message_error) {
       Theme::setState (&tx_status_label, State::Inhibited);
@@ -9648,7 +9645,7 @@ bool MainWindow::startTx2()
   if (!m_config.radio_mode_ready ()) return false;
   if (jttyDrainInProgress()) return false;
   bool const jtty = m_jttyTxLifecycle.active () && !m_tune;
-  if (m_mode == "JTTY" && !m_tune
+  if (liveEntryMode () && !m_tune
       && (!jtty || jttyTxCommittedSamples () <= 0)) {
     return false;
   }
@@ -9942,7 +9939,7 @@ void MainWindow::stopTx()
   if (!m_tx_watchdog && !m_generated_message_error) {
     Theme::setState (&tx_status_label, State::Normal);
     tx_status_label.setText("");
-    if (!m_tx_inhibited && m_mode == "JTTY") {
+    if (!m_tx_inhibited && liveEntryMode ()) {
       tx_status_label.setToolTip ({});
       tx_status_label.setAccessibleDescription ({});
     }
@@ -10043,7 +10040,7 @@ void MainWindow::stopTx2()
   QString const lastTx = tr ("Last Tx: %1").arg (m_currentMessage.trimmed());
   last_tx_label.setToolTip (lastTx);
   last_tx_label.setAccessibleDescription (lastTx);
-  last_tx_label.setText (m_mode == "JTTY"
+  last_tx_label.setText (liveEntryMode ()
     ? last_tx_label.fontMetrics ().elidedText (
         lastTx, Qt::ElideRight, qMax (150, statusBar ()->width () / 4))
     : lastTx);
@@ -10051,7 +10048,7 @@ void MainWindow::stopTx2()
   resumeMmttyHandoff ();
 #endif
   m_delayedJttyStopContext = {};
-  if (m_mode == "JTTY") feedJttyTransmitQueue ();
+  if (liveEntryMode ()) feedJttyTransmitQueue ();
   if (m_rx_audio_buffer_restart_pending) applyRxAudioBufferSize ();
 }
 
@@ -11730,6 +11727,7 @@ void MainWindow::on_dxCallEntry_textChanged (QString const& call)
 {
   if (m_qsoCompletion && call != m_qsoCompletion->call) endQsoRepeat (QsoRepeatEnd::Superseded);
   m_q65PileupCopiedLastRxCall.clear();
+  clearCwQsoFields ();   // a different station: a new report and a new name
   if (SpecOp::HOUND==m_specOp && m_config.superFox() && !(m_bDoubleClicked or (m_hisCall0 != ""
        && (call.left(6).contains(m_hisCall0) or call.right(6).contains(m_hisCall0))))
        && !ui->DX_Call_Button->isChecked()) {  // allow Wait & Call
@@ -11742,9 +11740,9 @@ void MainWindow::on_dxCallEntry_textChanged (QString const& call)
     && (ui->DX_Call_Button->isChecked () || m_superHoundFoxSelection == SuperHoundFoxSelection::AwaitingDecode);
   m_superHoundFoxSelection = awaitingFox ? SuperHoundFoxSelection::AwaitingDecode : SuperHoundFoxSelection::None;
   if (ui->jttyCallEntry->text () != call) ui->jttyCallEntry->setText (call);
+  if (liveEntryMode ()) m_jttyEnterStep = Jtty::EnterStep::Idle;
   if (m_mode=="JTTY") {
     m_jttyHisCallSnr = -10;  // stale SNR belonged to the previous DX call
-    m_jttyEnterStep = Jtty::EnterStep::Idle;
     ui->jttyReceivedEntry->clear ();
     updateJttySentExchange ();
   }
@@ -12489,19 +12487,38 @@ void MainWindow::switch_mode (Mode mode)
 void MainWindow::WSPR_config(bool b)
 {
   // Hound mode skips switch_mode() to preserve the operating frequency.
+  bool const liveEntry = liveEntryMode ();
   bool const jtty = m_mode == "JTTY";
-  progressBar.setVisible(!jtty);
-  ui->cbLowerCase->setVisible(jtty);
+  bool const cw = m_mode == "CW";
+  progressBar.setVisible(!liveEntry);
+  ui->cbLowerCase->setVisible(liveEntry);
+  ui->cbJttyMyCallPrefix->setVisible (jtty);
+  // Serial Number and WPM share a cell; each mode shows its own.
+  ui->label_6->setVisible (jtty);
+  ui->sbSerialNumber_2->setVisible (jtty);
+  ui->labelCwWpm->setVisible (cw);
+  ui->sbCwWpm->setVisible (cw);
+  ui->cbCwRxVfoCw->setVisible (cw);
+  updateCwRxVfoCwEnabled ();
+  // CW has no Call next and no serial number; it uses those cells for the
+  // report and the other operator's name.
+  ui->label_3->setVisible (!cw);
+  ui->jttyNextCallEntry->setVisible (!cw);
+  ui->pbCwClear->setVisible (cw);
+  ui->labelCwReport->setVisible (cw);
+  ui->cwReportEntry->setVisible (cw);
+  ui->labelCwName->setVisible (cw);
+  ui->cwNameEntry->setVisible (cw);
   updateJttyQsoFieldsVisibility();
   if (jtty) updateJttySentExchange();
   auto const decoded_font = jttyDisplayFont ();
-  if (ui->Tx_Message->styleSheet () != font_as_stylesheet (decoded_font)) setDecodedTextFont (decoded_font);
-  ui->autoButton->setEnabled(!jtty);
-  ui->autoButton->setVisible(!jtty);
+  if (ui->Tx_Message->styleSheet () != widget_font_stylesheet (ui->Tx_Message, decoded_font)) setDecodedTextFont (decoded_font);
+  ui->autoButton->setEnabled(!liveEntry);
+  ui->autoButton->setVisible(!liveEntry);
   ui->rh_decodes_widget->setVisible(!b);     // UR disable for AL + widescreen version
   ui->controls_stack_widget->setCurrentIndex (b && m_mode != "Echo" ? 2 : 0);
   if(m_mode=="Echo") ui->controls_stack_widget->setCurrentIndex(3);
-  if(m_mode=="JTTY") ui->controls_stack_widget->setCurrentIndex(1);
+  if (liveEntry) ui->controls_stack_widget->setCurrentIndex(1);
   ui->QSO_controls_widget->setVisible (!b);
   ui->DX_controls_widget->setVisible (!b or (m_mode=="Echo"));
   ui->lh_decodes_title_label->setVisible(!b and ui->cbMenus->isChecked());
@@ -13233,9 +13250,28 @@ void MainWindow::rigOpen ()
 
 
 
+// Don't transmit another mode in the 30 m WSPR sub-band
+bool MainWindow::wsprGuardBlocksTx ()
+{
+  if (m_mode == "WSPR" || m_mode == "FST4W") return false;
+  Frequency const onAirFreq = transmittedFrequency ();
+  if (onAirFreq <= 10139900 || onAirFreq >= 10140320) return false;
+  if (onAirFreq != m_onAirFreq0) {
+    m_onAirFreq0 = onAirFreq;
+    auto const& message = tr ("Please choose another Tx frequency."
+                              " WSJT-X will not knowingly transmit another"
+                              " mode in the WSPR sub-band on 30m.");
+    QTimer::singleShot (0, this, [=] { // don't block guiUpdate
+        MessageBox::warning_message (this, tr ("WSPR Guard Band"), message);
+      });
+  }
+  return true;
+}
+
 void MainWindow::setXIT(int n, Frequency base)
 {
   if (m_modeSetupActive) return;
+  if (m_mode == "CW") n = cwTxFreq ();
   if (m_config.radio_mode_yielded ()) return;
   auto const kind = RigFrequencyChangePolicy::ChangeKind::TxPathCorrection;
   if (!rigFrequencyChangeDecision (kind).allowed) return;
@@ -13261,13 +13297,18 @@ void MainWindow::setXIT(int n, Frequency base)
   bool update_tx_nominal = false;
   if (!(m_bSimplex || (SpecOp::FOX==m_specOp && m_config.superFox()))) {
     // m_bSimplex is false, so we can use split mode if requested
-    if (m_config.split_mode () && (!m_config.enable_VHF_features () ||
+    // CW is excluded: the Tx audio frequency is the tone the operator hears,
+    // so stepping the dial and compensating in audio would retune it.
+    if (m_config.split_mode () && m_mode != "CW"
+        && (!m_config.enable_VHF_features () ||
         m_mode=="FT4" || m_mode == "FT8" || m_mode=="FST4" || m_mode=="JTTY")) {
       // Don't use XIT for VHF & up
       requested_xit=(n/500)*500 - 1500;
     }
 
-    if ((m_monitoring || m_transmitting)
+    // CW places its Tx dial whether or not Monitor is on: the first over
+    // after a cold start would otherwise go out on the Rx dial.
+    if ((m_monitoring || m_transmitting || cwReceiveModeActive ())
         && m_config.is_transceiver_online ()
         && m_config.split_mode ())
       {
@@ -13276,6 +13317,12 @@ void MainWindow::setXIT(int n, Frequency base)
         auto const dial = OperatingFrequency::shiftedDial (base, requested_xit);
         if (!dial) return;
         requested_tx_nominal = *dial;
+        // The Rx VFO's CW dial reads the carrier, with no audio offset built
+        // in, so the Tx dial must sit a whole tone below it. Not an xit: that
+        // becomes audioOffset, which the tone generator subtracts.
+        if (cwReceiveModeActive () && base > Frequency (n)) {
+          requested_tx_nominal = base - n;
+        }
         update_tx_nominal = true;
       }
   }
@@ -13415,6 +13462,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
         m_startup_trace_run, "rig.first_update",
         QString {"online=%1"}.arg (s.online () ? "true" : "false"));
     }
+  updateCwRxVfoCwEnabled ();
   Transceiver::TransceiverState old_state {m_rigState};
   bool const high_swr = stopForHighSWR (s);
   if (s.ptt () && !high_swr)
@@ -13787,11 +13835,28 @@ void MainWindow::transmit (double snr)
     } else {
       m_jttyTxLifecycle.markTransmitting ();
       m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
-      request.symbols_length = m_nsym_jtty;
-      request.tr_period_s = m_nsym_jtty * request.frames_per_symbol / 12000.0;
+      // CW queues PCM that JTTY's encoder never saw, so m_nsym_jtty says
+      // nothing about it: describe the audio committed so far instead.
+      auto const symbols = m_mode == "CW"
+        ? qint32 ((jttyCommittedSamples + 1535) / 1536) : m_nsym_jtty;
+      request.symbols_length = symbols;
+      request.tr_period_s = symbols * request.frames_per_symbol / 12000.0;
     }
     request.frequency_hz = ui->TxFreqSpinBox_2->value () - m_operatingFrequency.audioOffset ();
     request.tone_spacing = -2.0;
+    request.synchronize = false;
+    dispatchTxRequest (request);
+  }
+
+  if (request.mode == "CW") {
+    // Tune only; CW transmissions go out as PCM above. frames_per_symbol
+    // must be non-zero or the tune tone ends on the first block.
+    m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
+    request.symbols_length = 1;
+    request.frames_per_symbol = 384.0;
+    request.frequency_hz = ui->TxFreqSpinBox_2->value ()
+      - m_operatingFrequency.audioOffset ();
+    request.tone_spacing = 0.0;
     request.synchronize = false;
     dispatchTxRequest (request);
   }
