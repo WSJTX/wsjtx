@@ -75,9 +75,11 @@ use the Universal C Runtime, which is part of Windows 10 and later. Default
 Qt 6 builds also require the Windows 10 API floor (`0x0A00`), which CMake sets
 automatically.
 
-NOTE: The MSYS2 Boost package is suitable for local development. Official
-      Windows builds use a separate static Boost build; see
-      `.github/workflows/build-windows.yml`.
+NOTE: The MSYS2 Qt and Boost packages are suitable for local development.
+      Official Windows releases use a separately configured and patched Qt
+      SDK and link Boost statically. Local installers can differ in size
+      and bundled libraries. Qt's audio and TLS behavior can also differ.
+      See `.github/workflows/build-windows.yml` for the release build.
 
 === Install and update MSYS2
 
