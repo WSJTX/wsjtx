@@ -43,7 +43,7 @@ namespace DecodeRules
   {
     AllowVisibility, SuppressVisibility,
     AllowReporting, SuppressReporting,
-    Notify, Foreground, Background,
+    Notify, Foreground, Background, MarkWanted,
   };
 
   // Decode actions occur once per matched rule, even if several candidates match.
@@ -93,6 +93,7 @@ namespace DecodeRules
     int candidate_index_ {-1};
     QString station_;
     bool selected_ {false};
+    QString rule_name_;
   };
 
   // Semantic reasons are additive and carry no presentation or dispatch state.
@@ -152,6 +153,7 @@ namespace DecodeRules
     QString alert_rule_id;
     int cooldown_seconds {0};
     AlertGroup cooldown_group {AlertGroup::Sender};
+    QStringList wanted_rule_names;
   };
 
   class AlertCooldown final
