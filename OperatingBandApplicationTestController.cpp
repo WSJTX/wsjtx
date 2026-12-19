@@ -17,6 +17,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
@@ -24,6 +25,7 @@
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QProcessEnvironment>
+#include <QSet>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -38,14 +40,18 @@
 #include "Audio/AudioOutputSink.hpp"
 #include "Audio/WavFile.hpp"
 #include "BestSPApplicationTestController.hpp"
+#include "DecodeRuleSettings.hpp"
 #include "DecoderBackend.hpp"
 #include "DecodedMessageReaction.hpp"
 #include "Modulator/Modulator.hpp"
+#include "commons.h"
 #include "models/Bands.hpp"
 #include "models/FrequencyList.hpp"
 #include "models/StationList.hpp"
 #include "ui_mainwindow.h"
+#include "widgets/CallRosterWidget.hpp"
 #include "widgets/Theme.hpp"
+#include "widgets/activeStations.h"
 #include "widgets/echograph.h"
 #include "widgets/fastgraph.h"
 #include "widgets/mainwindow.h"
@@ -59,6 +65,8 @@ extern bool m_band_changed;
 extern bool programStart;
 extern int m_msk144_tr2;
 extern int m_msk144_tr6;
+extern dec_data_t& dec_data;
+extern QSet<QString> earlyDecodeKeys;
 
 namespace
 {
@@ -369,11 +377,32 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
         }
     }
   settings->setValue ("Configuration/WaitFeaturesEnabled", true);
+  settings->setValue ("Configuration/QuickCall", false);
   settings->setValue ("Configuration/VHFUHF", true);
   settings->setValue ("Configuration/pwrBandTxMemory", true);
   settings->setValue ("Configuration/pwrBandTuneMemory", true);
   settings->setValue ("Common/pwrBandTxMemory", QHash<QString, QVariant> {{"20m", 17}, {"40m", 93}});
   settings->setValue ("Common/pwrBandTuneMemory", QHash<QString, QVariant> {{"20m", 27}, {"40m", 103}});
+  settings->sync ();
+  {
+    auto profile = DecodeRules::load_decode_rule_profile (*settings);
+    DecodeRules::Expression callPredicate;
+    callPredicate.kind_ = DecodeRules::Expression::Kind::Predicate;
+    callPredicate.condition_.field_ = DecodeRules::Field::FullCallsign;
+    callPredicate.condition_.operator_ = DecodeRules::Operator::EqualsAny;
+    callPredicate.condition_.values_ = QStringList {QStringLiteral ("JA2HIDE")};
+    DecodeRules::PolicyRule hideRule;
+    hideRule.definition_.id_ = QStringLiteral ("hide-ja2hide");
+    hideRule.definition_.name_ = QStringLiteral ("Hide JA2HIDE");
+    hideRule.definition_.mode_ = DecodeRules::PatternMode::Structured;
+    hideRule.definition_.expression_.kind_ = DecodeRules::Expression::Kind::All;
+    hideRule.definition_.expression_.children_ = {callPredicate};
+    hideRule.actions_ = {{QStringLiteral ("hide"), DecodeRules::PolicyActionKind::SuppressVisibility,
+                          DecodeRules::ActionScope::Decode, QStringLiteral ("band-activity"), {}}};
+    profile.custom.rules.append (hideRule);
+    if (!DecodeRules::save_decode_rule_profile (*settings, profile.custom.rules, profile.builtins))
+      return "Could not save custom Hide from Band Activity decode rule fixture.";
+  }
   settings->sync ();
   return {};
 }
@@ -810,7 +839,8 @@ bool OperatingBandApplicationTestController::echoTune ()
 
 bool OperatingBandApplicationTestController::run ()
 {
-  return setFrequency (14074000) && filtering () && dialFrequencyControls () && queuedDialSteps ()
+  return setFrequency (14074000) && callRosterReception ()
+    && filtering () && dialFrequencyControls () && queuedDialSteps ()
     && editorRequests () && rendering () && modeEntry () && mskModeExit ()
     && modalObservation () && transitions () && hopping () && reporting ()
     && rigFailureConfigurationsMenu ();
@@ -939,6 +969,203 @@ bool OperatingBandApplicationTestController::setFrequency (Frequency frequency, 
     return state.rx == frequency && !state.pendingRx && !state.pendingTx
       && (!window_->m_monitoring || window_->m_rigState.frequency () == state.correctedRx);
   }, "The accepted frequency did not become established.");
+}
+
+bool OperatingBandApplicationTestController::callRosterReception ()
+{
+  scenario_ = "Call Roster first open after live FT8 receptions";
+  constexpr Frequency ft8Dial {14074000};
+  constexpr Frequency alternateDial {14075000};
+  auto * dxCall = window_->ui->dxCallEntry;
+  if (!require (!window_->m_ActiveStationsWidget && window_->m_mode == "FT8"
+                && !window_->m_config.quick_call () && dxCall->text ().isEmpty (),
+                "The fixture did not start in FT8 with the roster closed and Quick Call off.")) return false;
+
+  auto receive = [this] (QString const& utc, QString const& payload, bool replay = false) {
+    QScopedValueRollback<bool> disk {window_->m_diskData, replay};
+    QScopedValueRollback<bool> available {window_->m_dataAvailable, true};
+    QScopedValueRollback<qint32> half_symbols {window_->m_ihsym,
+      window_->m_mode == "FT8" ? window_->m_earlyDecode : window_->m_hsymStop};
+    window_->m_freqNominalPeriod = window_->m_operatingFrequency.rx ();
+    window_->m_currentBandPeriod = window_->nominalRxBand ();
+    dec_data.params.newdat = true;
+    dec_data.params.nagain = false;
+    earlyDecodeKeys.clear ();
+    window_->decode ();
+    if (!require (backend_->activeRequest () && window_->activeDecodeOperatingContextMatchesCurrent (),
+                  "The decoder did not start a request for the current operating context.")) return false;
+
+    bool received {false};
+    auto const processed = connect (window_, &MainWindow::decodedMessageProcessed, this,
+      [&](QString const& message) {received |= message == payload;});
+    auto const marker = window_->m_mode == "FT8" ? "~" : "+";
+    deliverScriptedTestDecode (backend_, QString {"%1 -10  0.3 1500 %2  %3\n"}.arg (utc, marker, payload));
+    completeScriptedTestDecode (backend_);
+    auto const completed = waitUntil ([&] {
+      return received && !backend_->activeRequest () && !window_->decoderBusy ();
+    }, "The scripted decode and its completion did not reach the application.");
+    disconnect (processed);
+    earlyDecodeKeys.clear ();
+    return completed;
+  };
+
+  if (!receive ("120000", "CQ W1AW FN31") || !receive ("120015", "CQ JA1ABC PM95")) return false;
+  window_->on_actionActiveStations_triggered ();
+  auto * stations = window_->m_ActiveStationsWidget.data ();
+  if (!require (stations && stations->callRoster (), "Active Stations did not open a Call Roster.")) return false;
+  auto * roster = stations->callRoster ()->model ();
+  auto const decodeId = [roster] (QString const& call) {
+    auto const * entry = roster->entryForCall (call);
+    return entry && entry->callable ? entry->decodeId : quint64 {};
+  };
+  if (!require (decodeId ("W1AW") && decodeId ("JA1ABC"),
+                "First open lost stations received while the window was closed.")) return false;
+  auto const * w1awEntry = roster->entryForCall ("W1AW");
+  auto const * ja1Entry = roster->entryForCall ("JA1ABC");
+  auto const expectedPoints = w1awEntry && w1awEntry->distanceKm >= 0
+    ? ((w1awEntry->distanceKm / 500) + (w1awEntry->distanceKm > 500 * (w1awEntry->distanceKm / 500) ? 1 : 0) + 1)
+    : -1;
+  if (!require (w1awEntry && w1awEntry->distanceKm > 0 && w1awEntry->points == expectedPoints,
+                "Call Roster ARRL Digi points did not match the 1 + ceil(km / 500) rule.")) return false;
+  if (!require (ja1Entry && ja1Entry->state.isEmpty (),
+                "Foreign station JA1ABC received a non-empty US state or sentinel.")) return false;
+
+  scenario_ = "Call Roster retention across live decode boundaries and WAV replay";
+  if (!receive ("120030", "CQ W9XYZ EN52")
+      || !require (decodeId ("W1AW") && decodeId ("JA1ABC") && decodeId ("W9XYZ"),
+                   "Starting another FT8 period erased prior roster rows.")) return false;
+  auto const oldId = decodeId ("W1AW");
+  auto const oldAge = roster->entryForCall ("W1AW")->lastHeardMs;
+  if (!receive ("120045", "CQ W1AW FN32", true)
+      || !receive ("120100", "CQ K8WNT EN82", true)
+      || !require (decodeId ("W1AW") == oldId && roster->entryForCall ("W1AW")->lastHeardMs == oldAge
+                   && !roster->entryForCall ("K8WNT"),
+                   "A replay refreshed a live row or created a new station.")) return false;
+
+  scenario_ = "Call Roster updates an existing station when decode rules change";
+  auto& config = window_->m_config;
+  auto const blacklist = QStringLiteral ("Blacklisted");
+  auto const wasEnabled = config.builtin_decode_rules ().enabled (blacklist);
+  if (!require (config.set_decode_rule_menu_switch (blacklist, false), "Could not disable the blacklist.")
+      || !receive ("120115", "CQ JA2BAD PM85")) return false;
+  auto const beforeRuleEdit = decodeId ("JA2BAD");
+  if (!require (beforeRuleEdit && roster->entryForCall ("JA2BAD")->visibleByDecodeRules,
+                "The blacklist fixture was not visible before changing its rule.")
+      || !require (config.set_decode_rule_menu_switch (blacklist, true), "Could not enable the blacklist.")) return false;
+  auto const * hidden = roster->entryForCall ("JA2BAD");
+  if (!require (hidden && !hidden->visibleByDecodeRules && hidden->decodeId == beforeRuleEdit,
+                "Applying the blacklist did not hide the already-received decode.")
+      || !require (config.set_decode_rule_menu_switch (blacklist, false), "Could not remove the blacklist filter.")
+      || !require (decodeId ("JA2BAD") == beforeRuleEdit && roster->entryForCall ("JA2BAD")->visibleByDecodeRules,
+                   "Removing the blacklist filter did not restore the existing row.")
+      || !require (config.set_decode_rule_menu_switch (blacklist, wasEnabled),
+                   "Could not restore the preceding blacklist setting.")) return false;
+
+  scenario_ = "Call Roster honors custom Hide from Band Activity decode rules";
+  if (!receive ("120122", "CQ JA2HIDE PM85")) return false;
+  auto const * hiddenByCustomRule = roster->entryForCall ("JA2HIDE");
+  auto const visibleInProxy = [stations] (QString const& call) {
+    auto const * proxy = stations->callRoster ()->proxyModel ();
+    for (int r = 0; r < proxy->rowCount (); ++r)
+      if (proxy->index (r, CallRosterModel::Call).data (CallRosterModel::CallRole).toString () == call) return true;
+    return false;
+  };
+  if (!require (hiddenByCustomRule && !hiddenByCustomRule->visibleByDecodeRules && !visibleInProxy ("JA2HIDE"),
+                "A custom Hide from Band Activity decode rule did not hide the station in Call Roster.")) return false;
+  window_->ui->cbBypass->setChecked (true);
+  if (!require (decodeId ("JA2HIDE") == hiddenByCustomRule->decodeId
+                && roster->entryForCall ("JA2HIDE")->visibleByDecodeRules && visibleInProxy ("JA2HIDE"),
+                "Enabling BP did not reveal a station hidden by a custom Decode Rule.")) return false;
+  window_->ui->cbBypass->setChecked (false);
+  if (!require (!roster->entryForCall ("JA2HIDE")->visibleByDecodeRules && !visibleInProxy ("JA2HIDE"),
+                "Disabling BP did not re-hide a station hidden by a custom Decode Rule.")) return false;
+
+  scenario_ = "Call Roster allows calling again after a directed final 73 and refreshes on ignore-list changes";
+  if (!receive ("120124", "K1ABC W9XYZ 73")) return false;
+  auto const * final73 = roster->entryForCall ("W9XYZ");
+  if (!require (final73 && final73->directedToMe && !final73->readyToCall && final73->callable,
+                "A directed final 73 was not kept callable in Call Roster.")) return false;
+  stations->callRosterCallRequested ("W9XYZ", final73->decodeId, Qt::NoModifier);
+  if (!require (dxCall->text () == "W9XYZ" && !window_->m_auto && !window_->m_rigState.ptt (),
+                "Calling a station after a directed final 73 did not start a fresh QSO.")) return false;
+  dxCall->clear ();
+  auto const hideIgnoredKey = QStringLiteral ("HideIgnored");
+  auto const wasHideIgnored = config.builtin_decode_rules ().enabled (hideIgnoredKey);
+  if (!require (config.set_decode_rule_menu_switch (hideIgnoredKey, true), "Could not enable HideIgnored.")) return false;
+  {
+    QFile ignoreFile {window_->m_config.writeable_data_dir ().absoluteFilePath ("ignore.list")};
+    if (!require (ignoreFile.open (QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate),
+                  "Could not write ignore.list fixture.")) return false;
+    ignoreFile.write ("JA1ABC,\n");
+    ignoreFile.close ();
+    window_->read_ignoreList ();
+    if (!require (roster->entryForCall ("JA1ABC") && !roster->entryForCall ("JA1ABC")->visibleByDecodeRules,
+                  "Updating ignore.list did not refresh retained Call Roster visibility.")) return false;
+    ignoreFile.remove ();
+    window_->read_ignoreList ();
+    if (!require (roster->entryForCall ("JA1ABC") && roster->entryForCall ("JA1ABC")->visibleByDecodeRules,
+                  "Clearing ignore.list did not restore retained Call Roster visibility.")) return false;
+  }
+  if (!require (config.set_decode_rule_menu_switch (hideIgnoredKey, wasHideIgnored),
+                "Could not restore HideIgnored setting.")) return false;
+
+  scenario_ = "Call Roster calling in the live operating context";
+  {
+    QScopedValueRollback<bool> replay {window_->m_diskData, true};
+    stations->callRosterCallRequested ("W1AW", oldId, Qt::NoModifier);
+    if (!require (dxCall->text ().isEmpty (), "A retained Call request prepared a QSO during replay.")) return false;
+  }
+  stations->callRosterCallRequested ("W1AW", oldId, Qt::NoModifier);
+  if (!require (dxCall->text () == "W1AW" && !window_->m_auto && !window_->m_rigState.ptt (),
+                "Call did not prepare the expected DX station with Quick Call off.")) return false;
+  dxCall->clear ();
+  if (!setFrequency (alternateDial)
+      || !require (window_->operatingBand () == "20m" && !decodeId ("W1AW"),
+                   "A same-band dial change retained a station from the old dial.")) return false;
+  stations->callRosterCallRequested ("W1AW", oldId, Qt::NoModifier);
+  if (!require (dxCall->text ().isEmpty () && window_->m_operatingFrequency.rx () == alternateDial,
+                "An expired Call request used the old dial's decode.")) return false;
+
+  scenario_ = "Call Roster rejects a decode after changing mode on the same dial";
+  if (!receive ("120130", "CQ JA1ABC PM95")) return false;
+  auto const oldModeId = decodeId ("JA1ABC");
+  if (!require (oldModeId, "The roster did not recover after a valid decode at the new dial.")) return false;
+  window_->set_mode ("FT4", ModeEntry::RetunePolicy::Preserve);
+  if (!waitUntil ([&] {
+    return window_->m_mode == "FT4" && !window_->m_modeEntries.active ()
+      && !window_->m_pendingModeRetune.pending ();
+  }, "FT4 mode entry did not complete.")
+      || !require (window_->m_operatingFrequency.rx () == alternateDial && !decodeId ("JA1ABC"),
+                   "Changing mode on the same dial retained the old mode's decode.")) return false;
+  stations->callRosterCallRequested ("JA1ABC", oldModeId, Qt::NoModifier);
+  if (!require (dxCall->text ().isEmpty (), "A Call request from the old mode changed the DX station.")) return false;
+  if (!receive ("120145", "CQ W1AW FN31") || !receive ("120152", "CQ W9XYZ EN52")
+      || !require (decodeId ("W1AW") && decodeId ("W9XYZ"),
+                   "Starting another FT4 period erased prior roster rows.")) return false;
+
+  window_->m_ActiveStationsWidget.reset ();
+  scenario_ = "ARRL Digi scores a corrected locator after opening Active Stations";
+  {
+    QScopedValueRollback<MainWindow::SpecOp> contest {window_->m_specOp, MainWindow::SpecOp::ARRL_DIGI};
+    if (!receive ("120200", "CQ W6ABC CM87")) return false;
+    auto const * cached = roster->entryForCall ("W6ABC");
+    if (!require (cached && cached->points > 2 && window_->m_activeCall.value ("W6ABC").points == cached->points,
+                  "The pre-open contest decode did not populate both point displays.")) return false;
+    window_->on_actionActiveStations_triggered ();
+    auto * score = window_->m_ActiveStationsWidget->findChild<QLabel *> ("callRosterScore");
+    if (!require (score && score->isVisible () && score->text () == "0",
+                  "Opening the contest roster did not show the initial score.")) return false;
+    if (!receive ("120207", "K1ABC W6ABC -10")) return false;
+    auto const now = QDateTime::currentDateTimeUtc ();
+    window_->acceptQSO (now, "W6ABC", "FN31", alternateDial, "FT4", "-10", "-10", {}, {}, {},
+                        now, {}, "K1ABC", "FN42", {}, {}, {}, {}, {}, {},
+                        "<call:5>W6ABC <gridsquare:4>FN31 <band:3>20m <mode:3>FT4");
+    if (!require (window_->m_score == 2 && score->text () == "2",
+                  "The logged FN31 grid did not replace the cached CM87 distance in the score.")) return false;
+    window_->m_ActiveStationsWidget.reset ();
+  }
+  window_->set_mode ("FT8", ModeEntry::RetunePolicy::Preserve);
+  return setFrequency (ft8Dial);
 }
 
 bool OperatingBandApplicationTestController::filtering ()

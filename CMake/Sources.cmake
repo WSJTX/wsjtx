@@ -197,6 +197,8 @@ set (wsjtx_CXXSRCS
   Network/HeardByMqtt.cpp
   Network/LiveCQSpots.cpp
   models/HeardByModel.cpp
+  models/CallRosterModel.cpp
+  models/CallRosterProxyModel.cpp
   Audio/WavLoadCoordinator.cpp
   Audio/WavInputLoader.cpp
   Modulator/Modulator.cpp
@@ -225,6 +227,7 @@ set (wsjtx_CXXSRCS
   widgets/astro.cpp
   widgets/messageaveraging.cpp
   widgets/activeStations.cpp
+  widgets/CallRosterWidget.cpp
   widgets/colorhighlighting.cpp
   WSPR/WsprTxScheduler.cpp
   BeaconTxController.cpp
@@ -247,6 +250,7 @@ set (wsjtx_CXXSRCS
   widgets/SpecOpLabel.cpp
   widgets/mainwindow.cpp
   widgets/mainwindow_band.cpp
+  widgets/mainwindow_call_roster.cpp
   widgets/mainwindow_modes.cpp
   widgets/mainwindow_jtty.cpp
   widgets/mainwindow_jtty_receive.cpp

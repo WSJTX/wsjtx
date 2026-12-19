@@ -456,12 +456,29 @@ wsjt_qt_wrap_ui (test_active_stations_UIS ${CMAKE_SOURCE_DIR}/widgets/activeStat
 add_executable (test_active_stations
   test_active_stations.cpp
   ${CMAKE_SOURCE_DIR}/widgets/activeStations.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/CallRosterWidget.cpp
+  ${CMAKE_SOURCE_DIR}/models/CallRosterModel.cpp
+  ${CMAKE_SOURCE_DIR}/models/CallRosterProxyModel.cpp
   ${test_active_stations_UIS}
 )
 target_include_directories (test_active_stations PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries (test_active_stations wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_active_stations test_active_stations)
 set_tests_properties (test_active_stations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+wsjt_qt_wrap_ui (test_call_roster_UIS ${CMAKE_SOURCE_DIR}/widgets/activeStations.ui)
+add_executable (test_call_roster
+  test_call_roster.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/activeStations.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/CallRosterWidget.cpp
+  ${CMAKE_SOURCE_DIR}/models/CallRosterModel.cpp
+  ${CMAKE_SOURCE_DIR}/models/CallRosterProxyModel.cpp
+  ${test_call_roster_UIS}
+)
+target_include_directories (test_call_roster PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries (test_call_roster wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+wsjt_add_qt_test (test_call_roster test_call_roster)
+set_tests_properties (test_call_roster PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 if (WSJT_ENABLE_TSAN)
   # These tests exercise Qt GUI classes but do not test the window-system
