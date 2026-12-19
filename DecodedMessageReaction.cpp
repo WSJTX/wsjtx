@@ -359,9 +359,8 @@ namespace
     }
 
     if (snapshot.doubleClicked
-        && sameStation(fields.destination, snapshot.baseCall)
-        && sameStation(fields.sender, analysis.hisCall)
-        && fields.exchange == "73") {
+        && DecodedMessageReaction::isFinal73ForOperator(message, snapshot.baseCall)
+        && sameStation(fields.sender, analysis.hisCall)) {
       analysis.reason = "double-click on final 73 from current QSO";
       return analysis;
     }
@@ -404,7 +403,7 @@ namespace
     }
 
     if (snapshot.specOp == SpecOp::HOUND
-        && message.messageWords().indexOf(QRegularExpression {R"(R[-+][0-9]+)"}) >= 1) {
+        && DecodedMessageReaction::isOtherHoundReport(analysis.messageWords)) {
       analysis.reason = "hound ignores other hounds";
       return analysis;
     }
@@ -527,6 +526,18 @@ namespace
 
 namespace DecodedMessageReaction
 {
+  bool isFinal73ForOperator(DecodedText const& message, QString const& myCall)
+  {
+    auto const& fields = message.fields();
+    return fields.exchange == "73" && sameStation(fields.destination, myCall);
+  }
+
+  bool isOtherHoundReport(QStringList const& messageWords)
+  {
+    static QRegularExpression const report {R"(R[-+][0-9]+)"};
+    return messageWords.indexOf(report) >= 1;
+  }
+
   bool shouldDeferAutoTxStopAfterRrr(QString const& mode, bool repeatTx, bool sendRr73)
   {
     return !sendRr73 && (mode == "MSK144" || (mode == "Q65" && repeatTx));
