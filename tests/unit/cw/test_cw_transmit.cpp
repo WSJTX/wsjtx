@@ -122,6 +122,16 @@ private slots:
     QCOMPARE (Cw::segmentText (gen, QStringLiteral (" E"), 1500).size (), 1);
   }
 
+  void aDroppedCharacterBetweenSpacesLeavesOneWordGap ()
+  {
+    Cw::Generator gen;
+    gen.setWpm (20.0);
+    auto const segments = Cw::segmentText (gen, QStringLiteral ("A # B"), 1500);
+    QCOMPARE (segments.size (), 3);
+    QCOMPARE (segments.at (1).text, QStringLiteral (" "));
+    QCOMPARE (Cw::sendableCount (QStringLiteral ("A # B")), 3);
+  }
+
   void everySegmentCarriesItsOwnLength ()
   {
     Cw::Generator gen;

@@ -44,10 +44,11 @@ namespace Cw
         // would be heard as a long unexplained pause.
         bool const space = c == QLatin1Char (' ');
         if (space && lastWasSpace) continue;
-        lastWasSpace = space;
         Jtty::TransmitSegment segment;
         if (!generator.appendCharacter (c, segment.pcm)) continue;
         if (segment.pcm.isEmpty ()) continue;
+        // Only once sent: a dropped character leaves no gap to merge with.
+        lastWasSpace = space;
         segment.text = QString {c};
         segment.samples = segment.pcm.size ();
         segment.frequency = frequency;
@@ -74,8 +75,9 @@ namespace Cw
       {
         bool const space = c == QLatin1Char (' ');
         if (space && lastWasSpace) continue;
+        if (!sendable (c)) continue;
         lastWasSpace = space;
-        if (sendable (c)) ++count;
+        ++count;
       }
     return count;
   }
