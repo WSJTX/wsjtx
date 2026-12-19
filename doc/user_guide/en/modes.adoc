@@ -58,7 +58,7 @@ lasts as long as you have something to send. Morse is sent as a keyed
 audio tone through the SSB transmitter rather than by keying the
 radio's own CW keyer. CW mode is aimed particularly at EME. The
 program can adjust the radio's Rx and Tx frequency settings during a
-recepotion or transmission interval, for Doppler tracking.
+reception or transmission interval, for Doppler tracking.
 
 *WSPR* (pronounced "`whisper`") stands for **W**eak **S**ignal
 **P**ropagation **R**eporter.  The WSPR protocol was designed for

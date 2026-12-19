@@ -1,12 +1,12 @@
 CW mode sends Morse code from the keyboard. The mode is *transmit
 only*: received CW is copied by ear, in the time-honored way. Nothing
-appears in the decode windows, and there is no automatic Tx/Rx timing
-or sequencing of messages. A transmission starts when you key up and
+appears in the decode windows, and there is no automatic timing or
+sequencing of messages. A transmission starts when you key up and
 lasts as long as you have something to send. CW shares the JTTY main
 window controls and keyboard conventions. CW can be used on any band,
 but one of its main purposes is CW EME, with transmitted and received
-frequencies automatically adjusted to follow one of the supported
-Doppler tracking methods.
+frequencies automatically following one of the supported Doppler
+tracking methods.
 
 .Transceiver setup
 
@@ -17,22 +17,30 @@ middle of a typical SSB passband. The radio should be in USB or USB-D
 mode when transmitting. The same mode can be used for receiving, but
 you might prefer to receive in CW mode with a narrower filter.
 
-Select one of the following options for *Split Operation* on the 
-*File | Settings | Radio* tab:
+With *Mode* set to *Data/Pkt* or *USB* on the *File | Settings |
+Radio* tab, _WSJT-X_ puts the radio in that mode. With *Mode* =
+*None*, set the radio to USB or USB-D yourself. Then select one of the
+following options for *Split Operation* on the same tab:
 
-- *Rig*: _WSJT-X_ will set VFO A to CW for receiving and VFO B to USB
-   (or USB-D) for transmitting.
+- *None*: _WSJT-X_ uses a single VFO and sets its frequency when you
+  change band or frequency, but receives and transmits on the same
+  frequency and makes no Doppler corrections. Not suitable for EME
+  with Doppler tracking.
 
-- *Fake It*: Set the radio to USB or USB-D manually. _WSJT-X_ will
-  manage frequency settings of the VFO for receiving and transmitting.
+- *Fake It*: _WSJT-X_ uses a single VFO, retuning it between receiving
+  and transmitting so that each is on the frequency required, Doppler
+  corrections included.
 
-- *None*: Set the radio to USB or USB-D manually. There will be no
-  automatic frequency control.
+- *Rig*: _WSJT-X_ will use VFO A for receiving and VFO B for
+  transmitting. If *Rx VFO = CW* is checked, VFO A will be set to CW
+  for receiving, and you may set the rig's Rx filter bandwidth as
+  desired for best CW reception.
 
-With either *Rig* of *Fake It*, the program will adjust Tx dial
+With either *Rig* or *Fake It*, the program will adjust Tx dial
 frequency so that for terrestrial work you are on the other station's
-frequency, and for EME Tx frequency will be set to that required for
-the Doppler tracking method selected in the Astronomical Data window.
+frequency, and for EME your Tx frequency will be set to that required
+for the Doppler tracking method selected in the *Astronomical Data*
+window.
 
 .Transmitting
 

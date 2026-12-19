@@ -5,7 +5,7 @@ The dialog shows whether audio alerts are on. Close it before opening
 Settings to enable audio, choose a voice or test the sound.
 
 The checkable items in the *Filters* menu update the active profile
-immediately. WSJT-X imports each profile’s existing settings the first
+immediately. _WSJT-X_ imports each profile’s existing settings the first
 time you open it in this version. Use *Search rules* to find familiar
 entries such as *Blacklist*, *Whitelist*, *Always Pass* and *CQ in message*.
 
@@ -128,7 +128,7 @@ WSPR, and Echo use separate receive displays.
 
 Set *Cooldown* on a custom *Play alert* action to limit repeats for the full
 sender, grid, or DXCC on the receive band and mode. The interval starts when
-WSJT-X accepts the live sound. Changing the duration recalculates the
+_WSJT-X_ accepts the live sound. Changing the duration recalculates the
 interval from that time. Changing the sound keeps the same interval.
 Muted or rejected sounds, playback, and
 preview leave the interval untouched. Highlights and independently eligible built-in alerts
@@ -150,15 +150,15 @@ off filters. Click *OK* in Settings (or *Apply Rules* when opened from
 
 .Recover an unreadable profile
 
-If WSJT-X cannot save the initial conversion, it keeps using your older
+If _WSJT-X_ cannot save the initial conversion, it keeps using your older
 settings. Make the profile writable, then choose *Retry Migration* on
 the *Colors & Alerts* page.
 
-If WSJT-X cannot read the saved rules, open *Settings | Colors & Alerts* and
+If _WSJT-X_ cannot read the saved rules, open *Settings | Colors & Alerts* and
 choose *Rebuild from Older Settings…*. This immediately rebuilds the rules
 from the older settings still in the profile and preserves the unreadable data
 in that profile. Edits made after migration may be missing from the rebuilt
-rules. If the profile uses a newer format, open it with a version of WSJT-X
+rules. If the profile uses a newer format, open it with a version of _WSJT-X_
 that supports that format.
 
 A restore from *File | Settings backup…* replaces the entire settings

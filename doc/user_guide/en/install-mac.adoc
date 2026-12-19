@@ -6,7 +6,7 @@ app.
 
 If you have already installed a previous version, you can retain it
 by changing its name in the *Applications* folder (such as from _WSJT-X_ to
-_WSJT-X_3.0_).  You can then proceed to the installation phase.
+__WSJT-X_3.0__).  You can then proceed to the installation phase.
 
 Take note also of the following:
 

@@ -65,7 +65,7 @@ I want to control my transceiver with another application as well as _WSJT-X_, i
 This is only possible to do reliably via some kind of rig control server.
 That server must be able to accept both _WSJT-X_ and the other
 application(s) as clients. Using a dumb serial port splitter like the
-VSPE tool is not supported; it may work but it is not reliable due to
+_VSPE_ tool is not supported; it may work but it is not reliable due to
 unmanaged CAT control collisions. Applications like the _Hamlib Rig
 Control Server (rigctld)_, _{omnirig}_, and _{dxlsuite} Commander_ are
 potentially suitable; _WSJT-X_ can act as a client to them all.
