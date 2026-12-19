@@ -354,6 +354,10 @@ void TransceiverBase::set (TransceiverState const& s,
                   && (s.mode () != requested_.mode ()
                       || s.rx_mode () != requested_.rx_mode ()))
                 {
+                  // The readback corrects the Rx mode, but not the Tx mode
+                  // when the Rx VFO has one of its own.
+                  requested_.mode (s.mode ());
+                  requested_.rx_mode (s.rx_mode ());
                   do_mode (s.mode ());
                   do_post_mode (s.mode ());
                 }

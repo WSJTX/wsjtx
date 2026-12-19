@@ -94,6 +94,12 @@ namespace
             rc = active->original.set_mode (rig, active->rx_vfo, mode, width);
           return rc;
         };
+      caps.get_split_mode = [] (RIG * rig, vfo_t vfo, rmode_t * mode, pbwidth_t * width)
+        {
+          ++active->split_mode_queries;
+          return active->original.get_split_mode (rig, vfo, mode, width);
+        };
+      if (!original.get_split_mode) caps.get_split_mode = nullptr;
       caps.get_mode = [] (RIG * rig, vfo_t vfo, rmode_t * mode, pbwidth_t * width)
         {
           active->mode_queries.push_back (vfo);
@@ -217,6 +223,7 @@ namespace
     std::vector<setting_t> level_queries;
     int wattmeter_result = RIG_OK;
     int vfo_queries = 0;
+    int split_mode_queries = 0;
     int ptt_on_count = 0;
     int mode_at_ptt_result = -RIG_EIO;
     rmode_t mode_at_ptt = RIG_MODE_NONE;
@@ -753,6 +760,43 @@ private:
     QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_PKTUSB});
     QCOMPARE (fixture.mode_of (fixture.tx_vfo), rmode_t {RIG_MODE_PKTUSB});
     QTRY_VERIFY_WITH_TIMEOUT (policy.ready (), 10000);
+  }
+
+  // A frequency request that carries CW receive runs do_mode (); the Tx
+  // VFO's mode it sent must count as requested, or every later frequency
+  // request runs it again (seen here as a split-mode read).
+  Q_SLOT void frequencyRequestWithCwReceiveSendsTheModeOnce ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    QVERIFY (fixture.original.get_split_mode);
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.uncache ();
+    fixture.establish_split ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    auto command = fixture.state;
+    command.mode (Transceiver::DIG_U);
+    command.rx_mode (Transceiver::CW);
+    auto request = [&] (unsigned id, unsigned sequence)
+      {
+        command.frequency (command.frequency () + 10);
+        command.frequency_request ({id, id, RigFrequency::Path::Rx, command.frequency ()});
+        fixture.transceiver->set (command, sequence);
+        QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+        for (int poll = 0; poll != 3; ++poll) QVERIFY (fixture.poll ());
+      };
+    request (1, 4);
+    QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_CW});
+    QCOMPARE (fixture.mode_of (fixture.tx_vfo), rmode_t {RIG_MODE_PKTUSB});
+
+    fixture.split_mode_queries = 0;
+    request (2, 5);
+    request (3, 6);
+    QCOMPARE (fixture.split_mode_queries, 0);
+    QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_CW});
+    QCOMPARE (fixture.mode_of (fixture.tx_vfo), rmode_t {RIG_MODE_PKTUSB});
   }
 
   // A command identical to one still settling, with no poll before the
