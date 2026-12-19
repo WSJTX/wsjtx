@@ -339,7 +339,7 @@ void MainWindow::readSettings()
   ui->sbSerialNumber->setValue (m_settings->value ("SerialNumber", 1).toInt ());
   ui->sbSerialNumber_2->setValue (m_settings->value ("SerialNumberJTTY", 1).toInt ());
   ui->sbCwWpm->setValue (m_settings->value ("CW_WPM", 20).toInt ());
-  ui->cbCwRxVfoCw->setChecked (m_settings->value ("CW_RxVfoCw", true).toBool ());
+  ui->cbCwRxVfoCw->setChecked (m_settings->value ("CW_RxVfoCw", false).toBool ());
   m_jttyMacros.load (*m_settings);
   m_cwMacros.load (*m_settings);
   ui->cbJttyEnterSends->setChecked (m_settings->value ("JTTY_EnterSendsMessage", true).toBool ());

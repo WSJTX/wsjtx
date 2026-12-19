@@ -4058,9 +4058,6 @@ Double-click to reset to the standard 73 message</string>
                  <property name="text">
                   <string>Rx VFO = CW</string>
                  </property>
-                 <property name="checked">
-                  <bool>true</bool>
-                 </property>
                 </widget>
                </item>
                <item row="3" column="4">
