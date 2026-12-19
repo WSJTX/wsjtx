@@ -1692,10 +1692,13 @@ void Configuration::send_receive_mode ()
   // Not via prepare_radio_mode (): it returns early while the policy is
   // Preparing, and again once the mode it tracks already matches -- neither
   // of which knows the Rx VFO's mode has to change.
-  if (!m_->split_receive_mode_available () && m == Transceiver::CW)
+  // Without split receive no command carries the override, so there is
+  // nothing to change on the rig.
+  if (!m_->split_receive_mode_available ())
     {
-      LOG_WARN (QString {"receive mode %1 not sent: rig cannot hold separate VFO modes"}
-                .arg (enum_to_qstring (m)));
+      if (m != Transceiver::UNK)
+        LOG_WARN (QString {"receive mode %1 not sent: rig cannot hold separate VFO modes"}
+                  .arg (enum_to_qstring (m)));
       return;
     }
   if (!m_->have_rig () || !m_->cached_rig_state_.frequency ()

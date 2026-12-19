@@ -1844,6 +1844,21 @@ private slots:
     QCOMPARE (k.commands.size (), 0);
   }
 
+  // With Split = Fake It no command carries the receive-mode override, so
+  // turning it on or off has nothing to send.
+  void receiveModeOverrideWithoutSplitReceiveSendsNothing ()
+  {
+    auto& d = dialog ();
+    d.data_mode_ = Configuration::data_mode_data;
+    Keying k {*configuration_, d, TransceiverFactory::split_mode_emulate, 14074000};
+    QVERIFY (!configuration_->split_receive_mode_available ());
+    k.commands.clear ();
+    configuration_->receive_mode_override (Transceiver::CW);
+    configuration_->receive_mode_override (Transceiver::UNK);
+    QCOMPARE (k.commands.size (), 0);
+    QCOMPARE (k.failures, 0);
+  }
+
   void keyingUsesTheRequestedTxFrequencyAfterAnUnsolicitedVfoBReport ()
   {
     Keying k {*configuration_, dialog (), TransceiverFactory::split_mode_rig, 14074000};
