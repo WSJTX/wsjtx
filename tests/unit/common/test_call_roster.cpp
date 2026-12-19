@@ -429,6 +429,10 @@ void TestCallRoster::widgetDefaultsPersistenceAndArrlFooter ()
     reloaded.show ();
     QVERIFY (QTest::qWaitForWindowExposed (&reloaded));
     QApplication::processEvents ();
+
+    // Showing and hiding a column must leave automatic sizing enabled.
+    table->setColumnHidden (CallRosterModel::TxSlot, false);
+    table->setColumnHidden (CallRosterModel::TxSlot, true);
     int const snrNarrow = table->columnWidth (CallRosterModel::Snr);
     int const dxccNarrow = table->columnWidth (CallRosterModel::Dxcc);
     int const statusNarrow = table->columnWidth (CallRosterModel::Status);

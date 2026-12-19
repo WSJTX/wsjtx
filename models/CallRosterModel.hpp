@@ -130,6 +130,7 @@ public:
 
   static QVector<Column> defaultVisibleColumns ();
   static QString columnTitle (Column column);
+  static QString txSlotText (bool even);
   static QString formatAge (qint64 ageSeconds);
   static QString normalizeCall (QString const& call);
 

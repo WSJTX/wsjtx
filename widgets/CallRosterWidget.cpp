@@ -94,7 +94,10 @@ namespace
       case CallRosterModel::State: contentW = dataW (QStringLiteral ("WA"), false); break;
       case CallRosterModel::Azimuth: contentW = dataW (QStringLiteral ("360°"), false); break;
       case CallRosterModel::Distance: contentW = dataW (QStringLiteral ("19999 km"), false); break;
-      case CallRosterModel::TxSlot: contentW = dataW (QStringLiteral ("Even"), false); break;
+      case CallRosterModel::TxSlot:
+        contentW = qMax (dataW (CallRosterModel::txSlotText (true), false),
+                         dataW (CallRosterModel::txSlotText (false), false));
+        break;
       case CallRosterModel::Status:
         contentW = dataW (minimum ? QStringLiteral ("*POTA") : QStringLiteral ("*Island LoTW"), true);
         break;
@@ -147,8 +150,10 @@ CallRosterWidget::CallRosterWidget (QSettings * settings, QFont const& defaultFo
   connect (table_->selectionModel (), &QItemSelectionModel::selectionChanged,
            this, &CallRosterWidget::updateCallAction);
   connect (table_->horizontalHeader (), &QHeaderView::sectionResized, this,
-           [this] (int, int, int) {
-             if (!adjustingColumns_ && isVisible ()) userResizedColumns_ = true;
+           [this] (int, int oldWidth, int newWidth) {
+             // Qt reports hiding or showing a column as a resize to or from zero.
+             if (!adjustingColumns_ && isVisible () && oldWidth > 0 && newWidth > 0)
+               userResizedColumns_ = true;
            });
   connect (table_->horizontalHeader (), &QHeaderView::sortIndicatorChanged, this,
            [this] (int, Qt::SortOrder) { fitElasticColumns (); });
@@ -885,7 +890,7 @@ void CallRosterWidget::updateStatusStrip ()
   if (shown != total)
     {
       countLabel_->setText (tr ("%1 / %2 stations").arg (shown).arg (total));
-      countLabel_->setToolTip (tr ("Decode Rules and local filters can hide stations."));
+      countLabel_->setToolTip (tr ("Band Activity settings (CQ only, BP), Decode Rules and roster filters affect which stations appear."));
     }
   else
     {
@@ -908,7 +913,7 @@ void CallRosterWidget::updateStatusStrip ()
       auto const list = filters.join (QStringLiteral (", "));
       activeFiltersButton_->setText (filters.size () == 1 ? tr ("%1 ×").arg (list)
                                                          : tr ("%1 filters ×").arg (filters.size ()));
-      activeFiltersButton_->setAccessibleName (tr ("Clear filters: %1").arg (list));
+      activeFiltersButton_->setAccessibleName (tr ("Clear roster filters: %1").arg (list));
       activeFiltersButton_->setToolTip (activeFiltersButton_->accessibleName ());
       activeFiltersButton_->setVisible (true);
     }

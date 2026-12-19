@@ -50,6 +50,11 @@ QVector<CallRosterModel::Column> CallRosterModel::defaultVisibleColumns ()
   return {Call, Calling, Snr, Freq, Grid, Dxcc, Age, Status};
 }
 
+QString CallRosterModel::txSlotText (bool even)
+{
+  return even ? tr ("Even", "Transmit period") : tr ("Odd", "Transmit period");
+}
+
 QString CallRosterModel::columnTitle (Column column)
 {
   switch (column)
@@ -169,7 +174,7 @@ QVariant CallRosterModel::data (QModelIndex const& index, int role) const
         case State: return e.state;
         case Azimuth: return e.azimuth >= 0 ? QStringLiteral ("%1°").arg (e.azimuth) : QString {};
         case Distance: return formatDistance (e.distanceKm, useMiles_);
-        case TxSlot: return e.txEven ? QStringLiteral ("Even") : QStringLiteral ("Odd");
+        case TxSlot: return txSlotText (e.txEven);
         case Status: return statusSummary (e);
         case Points: return e.points >= 0 ? QString::number (e.points) : QString {};
         case Message: return e.message;
