@@ -1106,6 +1106,7 @@ private:
   bool wsprGuardBlocksTx ();
   void applyCwReceiveMode();
   bool storeCwReceiveMode();
+  void updateCwRxVfoCwEnabled();
   qint64 liveEntryCommitThreshold() const;
   qint64 liveEntryFillerLead() const;
   void enqueueJttySegments(qint64 requestId, QVector<Jtty::TransmitSegment> segments);

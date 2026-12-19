@@ -3652,6 +3652,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     cancelPendingFt8Decode ("settings changed");
     updateJttySentExchange ();  // the contest exchange may have changed
     applyFootswitchSettings ();
+    updateCwRxVfoCwEnabled ();
     checkMSK144ContestType();
     if (m_config.my_callsign () != callsign) {
       m_baseCall = Radio::base_callsign (m_config.my_callsign ());
@@ -12485,6 +12486,7 @@ void MainWindow::WSPR_config(bool b)
   ui->labelCwWpm->setVisible (cw);
   ui->sbCwWpm->setVisible (cw);
   ui->cbCwRxVfoCw->setVisible (cw);
+  updateCwRxVfoCwEnabled ();
   // CW has no Call next and no serial number; it uses those cells for the
   // report and the other operator's name.
   ui->label_3->setVisible (!cw);
@@ -13447,6 +13449,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
         m_startup_trace_run, "rig.first_update",
         QString {"online=%1"}.arg (s.online () ? "true" : "false"));
     }
+  updateCwRxVfoCwEnabled ();
   Transceiver::TransceiverState old_state {m_rigState};
   bool const high_swr = stopForHighSWR (s);
   if (s.ptt () && !high_swr)

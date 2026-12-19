@@ -73,6 +73,14 @@ bool MainWindow::storeCwReceiveMode()
                                          ? Transceiver::CW : Transceiver::UNK, false);
 }
 
+// Greyed out where it has no effect: Mode = None, Split other than Rig, or
+// a rig that cannot hold separate VFO modes. Those can change as the rig
+// opens, so this follows rig updates as well as Settings.
+void MainWindow::updateCwRxVfoCwEnabled()
+{
+  ui->cbCwRxVfoCw->setEnabled (m_config.split_receive_mode_available ());
+}
+
 // The Tx dial offset follows the Rx VFO's mode, so it moves with it.
 void MainWindow::on_cbCwRxVfoCw_toggled (bool)
 {
