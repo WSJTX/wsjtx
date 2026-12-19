@@ -66,6 +66,9 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       m_modeSetupActive = true;
       m_modeSetupMode = operation->request.mode;
       auto const configured = configureMode (operation->request.mode);
+      // Before anything reads it or sends a command, so the QSY below carries
+      // the new mode's Rx VFO mode. m_modeSetupActive blocks sending here.
+      bool const receive_changed = configured && storeCwReceiveMode ();
       if (configured)
         {
           m_modeEntries.accept (operation->identity);
@@ -83,12 +86,10 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       if (configured) reconcileModeSpectrumProfile ();
       m_modeSetupActive = false;
       m_modeSetupMode.clear ();
-      if (configured) completeModeFrequencyChange (*operation);
+      bool const retuned = configured && completeModeFrequencyChange (*operation);
+      if (receive_changed && !retuned) m_config.send_receive_mode ();
       m_modeEntries.finish (operation->identity);
     }
-  // Not from configureMode (): m_modeSetupActive blocks rig commands there,
-  // so the receive mode would be stored and never sent.
-  applyCwReceiveMode ();
   resumeModeRetune ();
 }
 

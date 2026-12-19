@@ -62,8 +62,15 @@ bool MainWindow::cwReceiveModeActive() const
 // is open -- CW restored at startup, for one.
 void MainWindow::applyCwReceiveMode()
 {
-  m_config.receive_mode_override (m_mode == "CW" && ui->cbCwRxVfoCw->isChecked ()
-                                  ? Transceiver::CW : Transceiver::UNK);
+  if (storeCwReceiveMode ()) m_config.send_receive_mode ();
+}
+
+// Without sending it, so a mode switch's QSY can carry it. Returns whether
+// it changed.
+bool MainWindow::storeCwReceiveMode()
+{
+  return m_config.receive_mode_override (m_mode == "CW" && ui->cbCwRxVfoCw->isChecked ()
+                                         ? Transceiver::CW : Transceiver::UNK, false);
 }
 
 // The Tx dial offset follows the Rx VFO's mode, so it moves with it.

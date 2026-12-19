@@ -1679,11 +1679,12 @@ bool Configuration::split_receive_mode_available () const
 {return m_->split_receive_mode_available ();}
 Transceiver::MODE Configuration::receive_mode_override () const
 {return m_->receive_mode_override_;}
-void Configuration::receive_mode_override (Transceiver::MODE m)
+bool Configuration::receive_mode_override (Transceiver::MODE m, bool send)
 {
-  if (m_->receive_mode_override_ == m) return;
+  if (m_->receive_mode_override_ == m) return false;
   m_->receive_mode_override_ = m;
-  send_receive_mode ();
+  if (send) send_receive_mode ();
+  return true;
 }
 
 void Configuration::send_receive_mode ()

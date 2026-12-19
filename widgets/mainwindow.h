@@ -404,7 +404,7 @@ private:
                                  bool fast_mode, quint32 tr_period, quint32 rx_df,
                                  QString const& dx_call, QString const& dx_grid, bool generate_messages);
   bool configureMode (QString const&);
-  void completeModeFrequencyChange (ModeEntry::Operation const&);
+  bool completeModeFrequencyChange (ModeEntry::Operation const&);
   std::optional<Frequency> freqCalStartTarget ();
   void resumeModeRetune ();
   void setupFST4 ();
@@ -1105,6 +1105,7 @@ private:
   Frequency transmittedFrequency () const;
   bool wsprGuardBlocksTx ();
   void applyCwReceiveMode();
+  bool storeCwReceiveMode();
   qint64 liveEntryCommitThreshold() const;
   qint64 liveEntryFillerLead() const;
   void enqueueJttySegments(qint64 requestId, QVector<Jtty::TransmitSegment> segments);

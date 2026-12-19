@@ -283,7 +283,8 @@ void MainWindow::on_freqcal_range_check_box_toggled (bool checked)
     m_frequency_list_fcal_iter = previous;
 }
 
-void MainWindow::completeModeFrequencyChange (ModeEntry::Operation const& operation)
+// Returns whether a QSY was sent.
+bool MainWindow::completeModeFrequencyChange (ModeEntry::Operation const& operation)
 {
   auto const& request = operation.request;
   auto const policy = ModeEntry::policyFor (request, m_specOp == SpecOp::HOUND);
@@ -326,6 +327,7 @@ void MainWindow::completeModeFrequencyChange (ModeEntry::Operation const& operat
   applyOperatingBandPlan (plan, state, context);
   updateBandEditor (true);
   statusChanged ();
+  return accepted;
 }
 
 void MainWindow::resumeModeRetune ()
