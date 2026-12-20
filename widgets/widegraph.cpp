@@ -13,6 +13,7 @@
 #include "ui_widegraph.h"
 #include "commons.h"
 #include "Configuration.hpp"
+#include "KeyboardFocusFrame.hpp"
 #include "MessageBox.hpp"
 #include "SettingsGroup.hpp"
 #include "PerformanceTrace.hpp"
@@ -64,6 +65,37 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   ui->widePlot->setCurrent(false);
   ui->cbControls->setCursor(Qt::ArrowCursor);
   ui->cbBars->setCursor(Qt::ArrowCursor);
+
+  ui->widePlot->setAccessibleName (tr ("Wide Graph waterfall and spectrum"));
+  ui->cbControls->setAccessibleName (tr ("Show Wide Graph controls"));
+  ui->cbBars->setAccessibleName (tr ("Show frequency bars"));
+  ui->cbFreq->setAccessibleName (tr ("Show frequency at cursor"));
+  ui->cbCalls->setAccessibleName (tr ("Show decoded callsigns"));
+  ui->cbCallTx->setAccessibleName (tr ("Set transmit frequency on callsign click"));
+  ui->bppSpinBox->setAccessibleName (tr ("Bins per pixel"));
+  ui->labTime->setBuddy (ui->timestampComboBox);
+  ui->timestampComboBox->setAccessibleName (tr ("Time stamp position"));
+  ui->fStartSpinBox->setAccessibleName (tr ("Start frequency (Hz)"));
+  ui->waterfallAvgSpinBox->setAccessibleName (tr ("Waterfall averaging"));
+  ui->labPalette->setBuddy (ui->paletteComboBox);
+  ui->paletteComboBox->setAccessibleName (tr ("Waterfall palette"));
+  ui->adjust_palette_push_button->setAccessibleName (tr ("Adjust waterfall palette"));
+  ui->cbFlatten->setAccessibleName (tr ("Flatten spectrum"));
+  ui->cbRef->setAccessibleName (tr ("Use reference spectrum"));
+  ui->spec2dComboBox->setAccessibleName (tr ("Spectrum display"));
+  ui->sbPercent2dPlot->setAccessibleName (tr ("Spectrum height (%)"));
+  ui->smoSpinBox->setAccessibleName (tr ("Linear average smoothing"));
+  for (auto * box : {ui->cbControls, ui->cbBars, ui->cbFreq, ui->cbCalls, ui->cbCallTx, ui->cbFlatten, ui->cbRef})
+    box->setFocusPolicy (Qt::StrongFocus);
+  for (auto * combo : {ui->timestampComboBox, ui->paletteComboBox, ui->spec2dComboBox})
+    combo->setFocusPolicy (Qt::StrongFocus);
+  ui->adjust_palette_push_button->setFocusPolicy (Qt::StrongFocus);
+  for (auto * slider : {ui->gainSlider, ui->zeroSlider, ui->gain2dSlider, ui->zero2dSlider})
+    {
+      slider->setAccessibleName (slider->toolTip ());
+      slider->setFocusPolicy (Qt::StrongFocus);
+      new KeyboardFocusFrame {slider};
+    }
 
   connect(ui->widePlot, SIGNAL(freezeDecode1(int)),this,
           SLOT(wideFreezeDecode(int)));

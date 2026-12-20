@@ -2,6 +2,7 @@
 
 #include <QtTest>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -17,6 +18,7 @@
 
 #include "L10nLoader.hpp"
 #include "Logger.hpp"
+#include "ToolWindowTestHost.hpp"
 #include "commons.h"
 #include "widgets/widegraph.h"
 #include "widgets/plotter.h"
@@ -52,6 +54,47 @@ private Q_SLOTS:
 #else
     qRegisterMetaType<WFPalette::Colours> ("WFPalette::Colours");
 #endif
+  }
+
+  void keyboardNavigation ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    settings.setValue ("WideGraph/HideControls", true);
+    ToolWindowTestHost host;
+    WideGraph graph {&settings, &host};
+    graph.setMode ("FT8");
+    graph.setReferenceSpectrumAvailable (false);
+    auto * controls = graph.findChild<QCheckBox *> ("cbControls");
+    auto * spectrum = graph.findChild<QComboBox *> ("spec2dComboBox");
+    QVERIFY (controls && spectrum);
+    host.checkTabOrder ({"Show Wide Graph controls"});
+    controls->setFocus ();
+    QTest::keyClick (controls, Qt::Key_Space);
+    QVERIFY (controls->isChecked ());
+    QStringList order {"Show Wide Graph controls", "Show frequency bars", "Show frequency at cursor",
+                       "Show decoded callsigns", "Bins per pixel", "Time stamp position",
+                       "Start frequency (Hz)", "Waterfall averaging", "Adjust waterfall palette",
+                       "Waterfall palette", "Flatten spectrum", "Spectrum display",
+                       "Waterfall gain", "Waterfall zero", "Spectrum gain", "Spectrum zero",
+                       "Spectrum height (%)"};
+    host.checkTabOrder (order);
+
+    graph.setMode ("JTTY");
+    graph.setReferenceSpectrumAvailable (true);
+    spectrum->setCurrentIndex (2); // Linear Avg
+    order.replace (3, "Set transmit frequency on callsign click");
+    order.insert (order.indexOf ("Spectrum display"), "Use reference spectrum");
+    order.append ("Linear average smoothing");
+    host.checkTabOrder (order);
+
+    graph.setMode ("FST4");
+    graph.setPlotAppearance (Theme::Id::NightRed);
+    order.removeAll ("Set transmit frequency on callsign click");
+    order.removeAll ("Time stamp position");
+    order.removeAll ("Adjust waterfall palette");
+    host.checkTabOrder (order);
   }
 
   void restoresPaletteAcrossLanguages_data ()

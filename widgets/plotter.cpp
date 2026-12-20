@@ -105,7 +105,7 @@ CPlotter::CPlotter(QWidget *parent) :                  //CPlotter Constructor
 //  m_tol {100}
 {
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-  setFocusPolicy(Qt::StrongFocus);
+  setFocusPolicy(Qt::ClickFocus);
   setAttribute(Qt::WA_PaintOnScreen,false);
   setAutoFillBackground(false);
   setAttribute(Qt::WA_OpaquePaintEvent, false);

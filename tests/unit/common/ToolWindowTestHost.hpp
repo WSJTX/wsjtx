@@ -2,6 +2,7 @@
 #define TOOLWINDOWTESTHOST_HPP
 
 #include <QAccessible>
+#include <QComboBox>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLineEdit>
@@ -30,13 +31,18 @@ public:
         QVERIFY2 ((control->focusPolicy () & Qt::StrongFocus) == Qt::StrongFocus, qPrintable (name));
         auto * accessible = QAccessible::queryAccessibleInterface (control);
         QVERIFY (accessible);
-        // On Unix an editable combo reports its value as its name. Its editor has the label.
-        if (accessible->role () == QAccessible::ComboBox)
+        // On Unix Qt reports the combo's current value as its accessible name.
+        if (auto * combo = qobject_cast<QComboBox *> (control))
           {
-            accessible = accessible->focusChild ();
-            QVERIFY (accessible);
+            QCOMPARE (combo->accessibleName (), name);
+            if (combo->isEditable ())
+              {
+                auto * editor = accessible->focusChild ();
+                QVERIFY (editor);
+                QCOMPARE (editor->text (QAccessible::Name), name);
+              }
           }
-        QCOMPARE (accessible->text (QAccessible::Name), name);
+        else QCOMPARE (accessible->text (QAccessible::Name), name);
         path.append (control);
       }
     QTest::keyClick (path.last (), Qt::Key_Tab);
