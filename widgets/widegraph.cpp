@@ -64,6 +64,8 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   ui->widePlot->setMaximumHeight(800);
   ui->widePlot->setCurrent(false);
   ui->cbControls->setCursor(Qt::ArrowCursor);
+  // The scale behind the checkbox can be white even with a dark control palette.
+  ui->cbControls->setAutoFillBackground (true);
   ui->cbBars->setCursor(Qt::ArrowCursor);
 
   ui->widePlot->setAccessibleName (tr ("Wide Graph waterfall and spectrum"));
