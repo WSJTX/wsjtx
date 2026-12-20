@@ -1,6 +1,8 @@
 #include <QtTest>
 #include <QCheckBox>
 #include <QLabel>
+#include <QPushButton>
+#include <QRadioButton>
 #include <QScreen>
 #include <QRegion>
 #include <QRegularExpression>
@@ -19,6 +21,7 @@ class TestAstro : public QObject
   Q_OBJECT
 
 private slots:
+  void keyboard_navigation ();
   void window_visibility_and_position ();
   void restores_visible_position ();
   void preserves_position_across_available_screens ();
@@ -27,6 +30,46 @@ private slots:
   void keeps_title_bar_visible_after_layout_growth ();
   void moon_now_agrees_with_the_window ();
 };
+
+void TestAstro::keyboard_navigation ()
+{
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  ToolWindowTestHost host;
+  Astro panel {&settings, nullptr, &host};
+  host.checkTabOrder ({"Doppler tracking"});
+  auto * tracking = panel.findChild<QCheckBox *> ("cbDopplerTracking");
+  auto * none = panel.findChild<QRadioButton *> ("rbNoDoppler");
+  auto * set = panel.findChild<QPushButton *> ("pbSet");
+  QVERIFY (tracking && none && set);
+  QTest::keyClick (tracking, Qt::Key_Space);
+  QVERIFY (tracking->isChecked ());
+  host.checkTabOrder ({"Doppler tracking", "None", "Sked frequency (kHz)", "Set kHz",
+                       "Transmit shift (MHz)", "Enable transmit shift", "Echo dither", "Lock sked frequency"});
+  // Exclusive radio navigation uses QApplication's focus widget, even in a hidden test host.
+  QT_WARNING_PUSH
+  QT_WARNING_DISABLE_DEPRECATED
+  QApplication::setActiveWindow (&host);
+  QT_WARNING_POP
+  none->setFocus ();
+  QVERIFY (none->hasFocus ());
+  QTest::keyClick (none, Qt::Key_Up);
+  QCOMPARE (panel.DopplerMethod (), 5);
+  auto * callDX = panel.findChild<QRadioButton *> ("rbCallDx");
+  QVERIFY (callDX);
+  QCOMPARE (host.focusWidget (), callDX);
+  QTest::keyClick (host.focusWidget (), Qt::Key_Tab, Qt::ShiftModifier);
+  QCOMPARE (host.focusWidget (), tracking);
+  QTest::keyClick (tracking, Qt::Key_Tab);
+  QCOMPARE (host.focusWidget (), callDX);
+
+  set->setFocus ();
+  QSignalSpy changes {&panel, &Astro::skedFreq};
+  QTest::keyClick (set, Qt::Key_Space);
+  QCOMPARE (changes.count (), 1);
+  QCOMPARE (host.focusWidget (), set);
+}
 
 void TestAstro::window_visibility_and_position ()
 {

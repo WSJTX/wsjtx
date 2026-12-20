@@ -70,8 +70,25 @@ Astro::Astro(QSettings * settings, Configuration const * configuration, QWidget 
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Astronomical Data"));
   setBackgroundRole (QPalette::Base);
   setAutoFillBackground (true);
+  ui_->sbSked_kHz->setAccessibleName (tr ("Sked frequency (kHz)"));
+  ui_->sbibShift->setAccessibleName (tr ("Transmit shift (MHz)"));
+  ui_->cbEnableShift->setAccessibleName (tr ("Enable transmit shift"));
+  ui_->sbRIT->setAccessibleName (tr ("Receiver incremental tuning (Hz)"));
+  ui_->cbDither->setAccessibleName (tr ("Echo dither"));
+  ui_->cbLockSkedFreq->setAccessibleName (tr ("Lock sked frequency"));
+  for (auto * box : {ui_->cbDopplerTracking, ui_->cbEnableShift, ui_->cbDither, ui_->cbLockSkedFreq})
+    box->setFocusPolicy (Qt::StrongFocus);
+
   connect (ui_->cbDopplerTracking, &QAbstractButton::toggled, ui_->doppler_widget, &QWidget::setVisible);
   read_settings ();
+  for (auto * button : ui_->dt_groupBox->findChildren<QRadioButton *> ())
+    {
+      auto const updateFocus = [button] (bool checked) {
+        button->setFocusPolicy (checked ? Qt::StrongFocus : Qt::ClickFocus);
+      };
+      updateFocus (button->isChecked ());
+      connect (button, &QRadioButton::toggled, button, updateFocus);
+    }
   ui_->text_label->clear ();
 }
 
@@ -601,7 +618,6 @@ void Astro::on_pbSet_clicked()
 {
   double freqMHz=int(m_skedFreq) + 0.001*ui_->sbSked_kHz->value();
   if (ui_->pbSet->hasFocus()) emit skedFreq(freqMHz);
-  ui_->pbSet->clearFocus();
 }
 
 void Astro::setSkedFreq(double freqMHz)
