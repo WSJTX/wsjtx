@@ -18,6 +18,8 @@ MessageAveraging::MessageAveraging(QSettings * settings, QFont const& font, QWid
   ui->setupUi(this);
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Message Averaging"));
   ui->msgAvgPlainTextEdit->setReadOnly (true);
+  ui->msgAvgPlainTextEdit->setAccessibleName (tr ("Averaged messages"));
+  ui->msgAvgPlainTextEdit->setTextInteractionFlags (Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
   changeFont (font);
   read_settings ();
   ui->header_label->setText("   UTC  Sync    DT  Freq   ");

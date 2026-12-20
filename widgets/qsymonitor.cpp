@@ -23,6 +23,9 @@ QSYMonitor::QSYMonitor(QSettings * settings, QFont const& font, Configuration co
   ui->setupUi(this);
   setWindowTitle (QApplication::applicationName () + " - " + tr ("QSY Monitor"));
   ui->QSYMonitorTextBrowser->setReadOnly (true);
+  ui->QSYMonitorTextBrowser->setAccessibleName (tr ("QSY announcements"));
+  ui->QSYMonitorTextBrowser->setTextInteractionFlags (Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+  ui->clearButton->setFocusPolicy (Qt::StrongFocus);
   changeFont (font);
   read_settings ();
   ui->qsyMonitorLabel->setText("  UTC    Call      Freq        Mode");

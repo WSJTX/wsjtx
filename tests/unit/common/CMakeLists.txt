@@ -480,6 +480,22 @@ target_link_libraries (test_call_roster wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_
 wsjt_add_qt_test (test_call_roster test_call_roster)
 set_tests_properties (test_call_roster PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+wsjt_qt_wrap_ui (test_message_windows_UIS
+  ${CMAKE_SOURCE_DIR}/widgets/messageaveraging.ui
+  ${CMAKE_SOURCE_DIR}/widgets/qsymonitor.ui)
+add_executable (test_message_windows
+  test_message_windows.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/messageaveraging.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/qsymonitor.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/QSYMessageParser.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp
+  ${test_message_windows_UIS})
+target_include_directories (test_message_windows PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries (test_message_windows wsjt_qt wsjt_cxx wsjt_fort_common
+  Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+wsjt_add_qt_test (test_message_windows test_message_windows)
+set_tests_properties (test_message_windows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 if (WSJT_ENABLE_TSAN)
   # These tests exercise Qt GUI classes but do not test the window-system
   # integration. Offscreen QPA avoids Arch xcb/DBus startup reports while

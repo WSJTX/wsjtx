@@ -17,5 +17,8 @@ HelpTextWindow::HelpTextWindow (QString const& title, QString const& text, QFont
   setAutoFillBackground (true);
   setStyleSheet (font_as_stylesheet (font));
   setText (text);
+  setTextInteractionFlags (textInteractionFlags () | Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+  setFocusPolicy (Qt::StrongFocus);
+  setSelection (0, 0);
   setMinimumSize (sizeHint ());
 }
