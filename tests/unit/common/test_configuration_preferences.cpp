@@ -2602,6 +2602,13 @@ private Q_SLOTS:
     alertsButton->setChecked (true);
     QVERIFY (!notice->isHidden ());
     QVERIFY (notice->text ().contains ("Radio TX"));
+    auto const deviceName = alertCombo->currentText ().chopped (QStringLiteral (" (Radio TX)").size ());
+    QVERIFY (!deviceName.isEmpty ());
+    for (auto * label : {notice, conflictLabel})
+      {
+        QCOMPARE (label->accessibleDescription (), deviceName);
+        QVERIFY (label->text ().contains (deviceName) || label->toolTip ().contains (deviceName.toHtmlEscaped ()));
+      }
     QVERIFY (configuration_->alert_audio_issue ().isEmpty ());
     QVERIFY (conflictWidget->isVisibleTo (dialog_));
     QCOMPARE (conflictLabel->property ("wsjtxState").toString (), QString {"warning"});

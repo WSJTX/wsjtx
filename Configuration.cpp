@@ -429,6 +429,18 @@ namespace
   }
 #endif
 
+  QString alert_device_name (AudioDeviceInfo const& device, QList<AudioDeviceInfo> const& devices)
+  {
+    auto name = audio_device_single_display_name (device);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (!unique_audio_description (name, devices))
+      name += " (" + QString::fromUtf8 (device.id ()) + ')';
+#else
+    Q_UNUSED (devices);
+#endif
+    return name;
+  }
+
   QString audio_device_display_name (AudioDeviceInfo const& device, QList<AudioDeviceInfo> const& devices)
   {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
@@ -7708,13 +7720,7 @@ QString Configuration::impl::alert_output_label (AlertOutputPin const& pin, Audi
     return pin.is_default () ? tr ("Follow system default (unavailable)")
       : pin.display_name () + " (" + tr ("Not found", "audio device missing") + ')';
 
-  auto name = audio_device_single_display_name (device);
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-  if (!unique_audio_description (name, devices))
-    name += " (" + QString::fromUtf8 (device.id ()) + ')';
-#else
-  Q_UNUSED (devices);
-#endif
+  auto const name = alert_device_name (device, devices);
   if (pin.is_default ())
     return matches_tx ? tr ("Follow system default (%1 — Radio TX)").arg (name)
                       : tr ("Follow system default (%1)").arg (name);
@@ -7791,23 +7797,28 @@ void Configuration::impl::update_alert_audio_status ()
   auto * notice = ui_->decode_rule_audio_notice;
   bool const enabled = ui_->pbAlerts->isChecked ();
   notice->setVisible (enabled && (collides || missing));
-  if (enabled && (collides || missing))
-    {
-      notice->setText (collides ? tr ("Audio alerts paused. Choose an output other than Radio TX.")
-                                 : tr ("Audio alerts paused. Choose an available output."));
-      Theme::setState (notice, Theme::State::Warning);
-      notice->setMargin (4);
-    }
   ui_->pb_test_alerts->setEnabled (!missing);
   ui_->pb_test_alerts->setToolTip (missing ? tr ("The selected output is unavailable.")
                                            : tr ("Play a test sound on the selected output."));
 
   ui_->alert_audio_conflict_widget->setVisible (enabled && collides);
-  if (enabled && collides)
+  if (enabled && (collides || missing))
     {
-      ui_->alert_audio_conflict_label->setText (tr ("Audio alerts paused. This output is also selected for alerts."));
-      Theme::setState (ui_->alert_audio_conflict_label, Theme::State::Warning);
-      ui_->alert_audio_conflict_label->setMargin (4);
+      auto const name = collides ? alert_device_name (effective_device, devices) : QString {};
+      auto const metrics = notice->fontMetrics ();
+      auto const shortened = metrics.elidedText (name.simplified (), Qt::ElideMiddle, 32 * metrics.averageCharWidth ());
+      auto const warning = collides
+        ? tr ("Audio alerts paused. %1 is used for Radio TX. Choose another alert output.").arg (shortened)
+        : tr ("Audio alerts paused. Choose an available output.");
+      for (auto * label : {notice, ui_->alert_audio_conflict_label})
+        {
+          label->setTextFormat (Qt::PlainText);
+          label->setText (warning);
+          label->setToolTip (shortened == name ? QString {} : "<qt>" + name.toHtmlEscaped () + "</qt>");
+          label->setAccessibleDescription (name);
+          Theme::setState (label, Theme::State::Warning);
+          label->setMargin (4);
+        }
     }
 }
 
