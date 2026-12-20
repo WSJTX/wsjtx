@@ -1415,7 +1415,8 @@ void DisplayText::AudioAlerts()
       auto const bit = alertBit (alert.type);
       if (!(pending & bit) || (pending & alert.blocked_by)) continue;
 
-      playAlertSound (m_config->voice_directory ().absoluteFilePath (QLatin1String (alert.file)), this);
+      playAlertSound (m_config->voice_directory ().absoluteFilePath (QLatin1String (alert.file)), this,
+                      m_config->alert_audio_output ());
       for (auto const& entry : row_alerts)
         if ((bit | alert.coalesces) & alertBit (entry.type)) *entry.pending = false;
       alertsTimer.start (alert.delay_ms);

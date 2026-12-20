@@ -1,21 +1,25 @@
 #ifndef ALERT_SOUND_HPP_
 #define ALERT_SOUND_HPP_
 
+#include "Audio/AudioDeviceInfo.hpp"
 #include <QFileInfo>
 #include <QSoundEffect>
 #include <QUrl>
 #include <functional>
 #include <utility>
 
-inline void playAlertSound (QString const& file, QObject * owner, std::function<void (bool)> accepted = {})
+inline void playAlertSound (QString const& file, QObject * owner,
+                            AudioDeviceInfo const& device,
+                            std::function<void (bool)> accepted = {})
 {
   QFileInfo const source {file};
-  if (!source.isFile () || !source.isReadable ())
+  if (device.isNull () || !source.isFile () || !source.isReadable ())
     {
       if (accepted) accepted (false);
       return;
     }
-  auto * effect = new QSoundEffect {owner};
+  // Use the exact endpoint that passed the TX check, even for the system default.
+  auto * effect = new QSoundEffect {device, owner};
   QObject::connect (effect, &QSoundEffect::playingChanged, effect, [effect] {
     if (effect->isPlaying ()) return;
 #if defined (Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)

@@ -2193,7 +2193,60 @@ transmitting periods.</string>
             </property>
            </widget>
           </item>
-          <item row="3" column="0">
+          <item row="3" column="0" colspan="5">
+           <widget class="QWidget" name="alert_audio_conflict_widget" native="true">
+            <layout class="QHBoxLayout" name="alert_audio_conflict_layout">
+             <property name="spacing">
+              <number>6</number>
+             </property>
+             <property name="leftMargin">
+              <number>0</number>
+             </property>
+             <property name="topMargin">
+              <number>0</number>
+             </property>
+             <property name="rightMargin">
+              <number>0</number>
+             </property>
+             <property name="bottomMargin">
+              <number>0</number>
+             </property>
+             <item>
+              <widget class="QLabel" name="alert_audio_conflict_label">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+                 <horstretch>1</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="wordWrap">
+                <bool>true</bool>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="open_alert_audio_button">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                 <horstretch>0</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="toolTip">
+                <string>Open Colors &amp; Alerts to choose a different alert output device.</string>
+               </property>
+               <property name="text">
+                <string>Alert Output…</string>
+               </property>
+               <property name="autoDefault">
+                <bool>false</bool>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item row="4" column="0">
            <widget class="QPushButton" name="refresh_push_button">
             <property name="toolTip">
              <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Refresh audio device list.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
@@ -2203,7 +2256,7 @@ transmitting periods.</string>
             </property>
            </widget>
           </item>
-          <item row="3" column="1" colspan="4">
+          <item row="4" column="1" colspan="4">
            <layout class="QHBoxLayout" name="sound_settings_layout">
             <item>
              <widget class="QCheckBox" name="tci_audio_check_box">
@@ -3984,7 +4037,7 @@ comments field.</string>
             <bool>false</bool>
            </property>
            <property name="toolTip">
-            <string>Alerts play on the system default audio device. Use a different device for radio audio.</string>
+            <string>Enable spoken audio alerts on the selected alert output device.</string>
            </property>
            <property name="text">
             <string>Enable Audio Alerts</string>
@@ -4017,6 +4070,55 @@ comments field.</string>
           </widget>
          </item>
          <item>
+          <spacer name="decode_rule_audio_spacer">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>20</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="decode_rule_audio_output_layout">
+         <item>
+          <widget class="QLabel" name="alert_sound_output_label">
+           <property name="text">
+            <string>Alert &amp;output:</string>
+           </property>
+           <property name="buddy">
+            <cstring>alert_sound_output_combo_box</cstring>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="LazyFillComboBox" name="alert_sound_output_combo_box">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+             <horstretch>1</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="sizeAdjustPolicy">
+            <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+           </property>
+           <property name="minimumContentsLength">
+            <number>18</number>
+           </property>
+           <property name="toolTip">
+            <string>Choose speakers or headphones for audio alerts.</string>
+           </property>
+           <property name="accessibleName">
+            <string>Alert audio output</string>
+           </property>
+          </widget>
+         </item>
+         <item>
           <widget class="QPushButton" name="pb_test_alerts">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -4035,25 +4137,12 @@ comments field.</string>
            </property>
           </widget>
          </item>
-         <item>
-          <spacer name="decode_rule_audio_spacer">
-           <property name="orientation">
-            <enum>Qt::Horizontal</enum>
-           </property>
-           <property name="sizeHint" stdset="0">
-            <size>
-             <width>20</width>
-             <height>20</height>
-            </size>
-           </property>
-          </spacer>
-         </item>
         </layout>
        </item>
        <item>
         <widget class="QLabel" name="decode_rule_audio_notice">
          <property name="text">
-          <string>Alerts use the system default output. Use a different output for radio TX.</string>
+          <string>Audio alerts paused. Choose an output other than Radio TX.</string>
          </property>
          <property name="wordWrap">
           <bool>true</bool>

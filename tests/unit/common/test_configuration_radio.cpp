@@ -795,7 +795,9 @@ private slots:
     for (auto direction : {AudioDirection::Input, AudioDirection::Output})
       for (bool sorted : {false, true})
         {
-          QComboBox devices;
+          QComboBox& devices = direction == AudioDirection::Output
+            ? *ui ().sound_output_combo_box : *ui ().sound_input_combo_box;
+          devices.clear ();
           auto device = d.find_audio_device (direction, &devices, missing);
           QVERIFY (device.isNull ());
           QVERIFY (devices.currentText ().startsWith (missing));
@@ -804,6 +806,8 @@ private slots:
           d.load_audio_devices (direction, &devices, &device);
           QCOMPARE (devices.currentText (), placeholder);
           QVERIFY (devices.currentData ().value<Configuration::impl::audio_info_type> ().first.isNull ());
+          if (direction == AudioDirection::Output)
+            QCOMPARE (d.current_tx_output ().settings_name, missing);
         }
   }
 
@@ -835,6 +839,13 @@ private slots:
         QList<AudioDeviceInfo> const duplicates {*candidate, *candidate};
         QVERIFY (!unique_audio_description (candidate->description (), duplicates));
         QCOMPARE (audio_device_display_name (*candidate, duplicates), candidate->description () + " (" + name + ')');
+        if (direction == AudioDirection::Output)
+          {
+            QVERIFY (resolve_alert_pin ({name, {}}, devices) == *candidate);
+            QVERIFY (resolve_alert_pin ({candidate->description (), {}}, devices) == *candidate);
+            QVERIFY (resolve_alert_pin ({candidate->description (), {}}, duplicates).isNull ());
+            QVERIFY (resolve_alert_pin ({candidate->description (), "absent-output-id"}, devices).isNull ());
+          }
         QComboBox choices;
         auto restored = d.find_audio_device (direction, &choices, name);
         QVERIFY (restored == *candidate);

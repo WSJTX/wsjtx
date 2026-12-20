@@ -40,13 +40,18 @@
 #include <memory>
 
 #include "Configuration.hpp"
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QMediaDevices>
+#endif
 #include "DecodeRuleSettings.hpp"
 #include "MetaDataRegistry.hpp"
 #include "MultiSettings.hpp"
 #include "qt_helpers.hpp"
 #include "models/DecodeHighlightingModel.hpp"
 #include "models/IARURegions.hpp"
+#include "widgets/AlertSound.hpp"
 #include "widgets/DecodeRulesDialog.hpp"
+#include "widgets/LazyFillComboBox.hpp"
 #include "widgets/itoneAndicw.h"
 
 int volatile itone[MAX_NUM_SYMBOLS] {};
@@ -146,6 +151,34 @@ class TestConfigurationPreferences final : public QObject
     QVERIFY (tabs && page && editor);
     tabs->setCurrentWidget (page);
     visit (*editor);
+  }
+
+  static void cancelAlertTest (QString const& reason, std::function<void ()> const& run)
+  {
+    QObject lifetime;
+    bool confirmed = false;
+    QTimer::singleShot (0, &lifetime, [&] {
+      auto * modal = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+      auto close = qScopeGuard ([modal] {if (modal && modal->isVisible ()) modal->reject ();});
+      auto * prompt = qobject_cast<QMessageBox *> (modal);
+      QVERIFY (prompt);
+      QVERIFY (prompt->text ().contains ("Radio TX"));
+      QVERIFY (prompt->informativeText ().contains (reason));
+      QVERIFY (prompt->informativeText ().contains ("VOX"));
+      auto * cancel = prompt->button (QMessageBox::Cancel);
+      QVERIFY (cancel);
+      QVERIFY (prompt->defaultButton () == cancel);
+      confirmed = true;
+      cancel->click ();
+    });
+    run ();
+    QVERIFY (confirmed);
+  }
+
+  static AudioDeviceInfo txDevice (QComboBox * combo, int index)
+  {
+    using AudioInfo = QPair<AudioDeviceInfo, QList<QVariant>>;
+    return combo->itemData (index).value<AudioInfo> ().first;
   }
 
   static void answerDeletePrompt (QPushButton * remove, QString const& title, QMessageBox::ButtonRole choice)
@@ -2400,6 +2433,260 @@ private Q_SLOTS:
     QCOMPARE (changes.count (), 0);
     dialog_->reject ();
     QCOMPARE (language_->currentData ().toString (), QString {"en"});
+  }
+
+  void alertOutputDefaultsAndMissingPinnedDevicePreserved ()
+  {
+    loadConfiguration ();
+    QVERIFY (configuration_->alert_audio_output_name ().isEmpty ());
+    QVERIFY (configuration_->alert_audio_issue ().isEmpty ());
+
+    auto * alertCombo = dialog_->findChild<LazyFillComboBox *> ("alert_sound_output_combo_box");
+    auto * notice = dialog_->findChild<QLabel *> ("decode_rule_audio_notice");
+    auto * testButton = dialog_->findChild<QPushButton *> ("pb_test_alerts");
+    auto * conflictWidget = dialog_->findChild<QWidget *> ("alert_audio_conflict_widget");
+    QVERIFY (alertCombo && notice && testButton && conflictWidget);
+    QVERIFY (!conflictWidget->isVisibleTo (dialog_));
+    QVERIFY (alertCombo->currentText ().startsWith ("Follow system default"));
+    QVERIFY (notice->isHidden ());
+
+    // Missing pinned device warns, disables Test, stays silent on play, and persists across unrelated accepts.
+    configuration_.reset ();
+    settings_->setValue ("Configuration/alert_Enabled", true);
+    settings_->setValue ("Configuration/AlertSoundOutName", "Missing USB Headset");
+    loadConfiguration ();
+    alertCombo = dialog_->findChild<LazyFillComboBox *> ("alert_sound_output_combo_box");
+    notice = dialog_->findChild<QLabel *> ("decode_rule_audio_notice");
+    testButton = dialog_->findChild<QPushButton *> ("pb_test_alerts");
+    QVERIFY (alertCombo && notice && testButton);
+
+    QCOMPARE (configuration_->alert_audio_output_name (), QString {"Missing USB Headset"});
+    QVERIFY (configuration_->alert_audio_output ().isNull ());
+    QVERIFY (!testButton->isEnabled ());
+    QCOMPARE (notice->property ("wsjtxState").toString (), QString {"warning"});
+    QVERIFY (!notice->isHidden ());
+    QVERIFY (configuration_->alert_audio_issue ().contains ("unavailable"));
+    QSignalSpy changes {configuration_.get (), &Configuration::alert_audio_issue_changed};
+    QVERIFY (alertCombo->currentText ().contains ("Not found"));
+
+    auto const sound = QFINDTESTDATA ("../../../sounds/Testing123.wav");
+    QVERIFY (QFileInfo {sound}.isReadable ());
+    QObject owner;
+    bool accepted = true;
+    playAlertSound (sound, &owner, configuration_->alert_audio_output (),
+                    [&] (bool ok) { accepted = ok; });
+    QVERIFY (!accepted);
+    QVERIFY (!owner.findChild<QSoundEffect *> ());
+
+    dialog_->accept ();
+    QCOMPARE (configuration_->alert_audio_output_name (), QString {"Missing USB Headset"});
+
+    QCOMPARE (changes.count (), 0);
+    auto * enabled = dialog_->findChild<QPushButton *> ("pbAlerts");
+    QVERIFY (enabled);
+    enabled->setChecked (false);
+    QVERIFY (notice->isHidden ());
+    QVERIFY (!configuration_->alert_audio_issue ().isEmpty ());
+    dialog_->accept ();
+    QCOMPARE (changes.count (), 1);
+    QVERIFY (configuration_->alert_audio_issue ().isEmpty ());
+
+    // Returning to the default can be rejected or accepted.
+    Q_EMIT alertCombo->about_to_show_popup ();
+    QVERIFY (alertCombo->count () >= 2);
+    alertCombo->setCurrentIndex (0);
+    QVERIFY (alertCombo->currentText ().startsWith ("Follow system default"));
+    dialog_->reject ();
+    QCOMPARE (configuration_->alert_audio_output_name (), QString {"Missing USB Headset"});
+    QVERIFY (!testButton->isEnabled ());
+
+    Q_EMIT alertCombo->about_to_show_popup ();
+    alertCombo->setCurrentIndex (0);
+    dialog_->accept ();
+    QVERIFY (configuration_->alert_audio_output_name ().isEmpty ());
+    configuration_.reset ();
+    QVERIFY (!settings_->contains ("Configuration/AlertSoundOutName"));
+    QVERIFY (!settings_->contains ("Configuration/AlertSoundOutId"));
+  }
+
+  void missingAlertOutputWithoutNameShowsItsId ()
+  {
+    QByteArray const id {"wsjtx-absent-endpoint"};
+    settings_->setValue ("Configuration/AlertSoundOutId", id);
+    loadConfiguration ();
+    auto * output = dialog_->findChild<LazyFillComboBox *> ("alert_sound_output_combo_box");
+    auto * notice = dialog_->findChild<QLabel *> ("decode_rule_audio_notice");
+    QVERIFY (output && notice);
+    QVERIFY (configuration_->alert_audio_output ().isNull ());
+    QVERIFY (output->currentText ().contains (QString::fromUtf8 (id)));
+    QVERIFY (notice->isHidden ());
+    dialog_->accept ();
+    QCOMPARE (settings_->value ("Configuration/AlertSoundOutId").toByteArray (), id);
+    QVERIFY (settings_->value ("Configuration/AlertSoundOutName").toString ().isEmpty ());
+  }
+
+  void automaticAlertsCheckTheResolvedDefaultAgainstCommittedTx ()
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    auto const output = QMediaDevices::defaultAudioOutput ();
+#else
+    auto const output = AudioDeviceInfo::defaultOutputDevice ();
+#endif
+    if (output.isNull ()) QSKIP ("No default audio output.");
+    settings_->setValue ("Configuration/alert_Enabled", true);
+    loadConfiguration ();
+    auto * tx = dialog_->findChild<LazyFillComboBox *> ("sound_output_combo_box");
+    QVERIFY (tx);
+    Q_EMIT tx->about_to_show_popup ();
+    int match = -1;
+    for (int i = 0; i < tx->count (); ++i)
+      if (txDevice (tx, i) == output) match = i;
+    if (match < 0) QSKIP ("Default output unavailable for radio audio.");
+    tx->setCurrentIndex (match);
+    dialog_->accept ();
+    QVERIFY (configuration_->alert_audio_output_name ().isEmpty ());
+    QVERIFY (configuration_->alert_audio_output ().isNull ());
+    QVERIFY (configuration_->alert_audio_issue ().contains ("Radio TX"));
+
+    Q_EMIT tx->about_to_show_popup ();
+    for (int i = 0; i < tx->count (); ++i)
+      {
+        auto const other = txDevice (tx, i);
+        if (other.isNull () || other == output) continue;
+        tx->setCurrentIndex (i);
+        QVERIFY (configuration_->alert_audio_output ().isNull ());
+        dialog_->accept ();
+        QCOMPARE (configuration_->alert_audio_output (), output);
+        QVERIFY (configuration_->alert_audio_issue ().isEmpty ());
+        break;
+      }
+  }
+
+  void alertOutputCollisionWarnsOnBothTabsAndJumps ()
+  {
+    loadConfiguration ();
+    auto * txCombo = dialog_->findChild<LazyFillComboBox *> ("sound_output_combo_box");
+    auto * alertCombo = dialog_->findChild<LazyFillComboBox *> ("alert_sound_output_combo_box");
+    auto * alertsButton = dialog_->findChild<QPushButton *> ("pbAlerts");
+    auto * notice = dialog_->findChild<QLabel *> ("decode_rule_audio_notice");
+    auto * conflictWidget = dialog_->findChild<QWidget *> ("alert_audio_conflict_widget");
+    auto * conflictLabel = dialog_->findChild<QLabel *> ("alert_audio_conflict_label");
+    auto * openAlertButton = dialog_->findChild<QPushButton *> ("open_alert_audio_button");
+    auto * tabs = dialog_->findChild<QTabWidget *> ("configuration_tabs");
+    auto * audioTab = dialog_->findChild<QWidget *> ("audio_tab");
+    auto * rulesTab = dialog_->findChild<QWidget *> ("decode_rules_tab");
+    QVERIFY (txCombo && alertCombo && alertsButton && notice
+             && conflictWidget && conflictLabel && openAlertButton && tabs && audioTab && rulesTab);
+
+    Q_EMIT txCombo->about_to_show_popup ();
+    int realTxIndex = -1;
+    for (int i = 0; i < txCombo->count (); ++i)
+      if (!txDevice (txCombo, i).isNull ())
+        {
+          realTxIndex = i;
+          break;
+        }
+    if (realTxIndex < 0) QSKIP ("No local audio output devices available on this host.");
+
+    txCombo->setCurrentIndex (realTxIndex);
+    auto const tx = txDevice (txCombo, realTxIndex);
+    Q_EMIT alertCombo->about_to_show_popup ();
+    int const matchingAlertIndex = alertCombo->findText ("(Radio TX)", Qt::MatchContains);
+    QVERIFY (matchingAlertIndex > 0);
+    alertCombo->setCurrentIndex (matchingAlertIndex);
+    alertsButton->setChecked (false);
+    QVERIFY (notice->isHidden ());
+    QSignalSpy changes {configuration_.get (), &Configuration::alert_audio_issue_changed};
+    tabs->setCurrentWidget (audioTab);
+    QVERIFY (!conflictWidget->isVisibleTo (dialog_));
+    alertsButton->setChecked (true);
+    QVERIFY (!notice->isHidden ());
+    QVERIFY (notice->text ().contains ("Radio TX"));
+    QVERIFY (configuration_->alert_audio_issue ().isEmpty ());
+    QVERIFY (conflictWidget->isVisibleTo (dialog_));
+    QCOMPARE (conflictLabel->property ("wsjtxState").toString (), QString {"warning"});
+    openAlertButton->click ();
+    QCOMPARE (tabs->currentWidget (), rulesTab);
+
+    auto * test = dialog_->findChild<QPushButton *> ("pb_test_alerts");
+    auto * voices = dialog_->findChild<QComboBox *> ("voices_combo_box");
+    QVERIFY (test && voices);
+    // A broken confirmation guard must never send audio to a real device.
+    voices->setItemData (voices->currentIndex (), directory_.path ());
+    cancelAlertTest ("Radio TX output you selected in Settings", [&] { test->click (); });
+
+    dialog_->accept ();
+    QCOMPARE (changes.count (), 1);
+    QVERIFY (configuration_->alert_audio_issue ().contains ("Radio TX"));
+    auto const savedName = configuration_->alert_audio_output_name ();
+    QVERIFY (!savedName.isEmpty ());
+    QVERIFY (configuration_->alert_audio_output ().isNull ());
+    configuration_.reset ();
+    QCOMPARE (settings_->value ("Configuration/AlertSoundOutName").toString (), savedName);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    QCOMPARE (settings_->value ("Configuration/AlertSoundOutId").toByteArray (), tx.id ());
+#endif
+
+    loadConfiguration ();
+    QCOMPARE (configuration_->alert_audio_output_name (), savedName);
+    QVERIFY (configuration_->alert_audio_issue ().contains ("Radio TX"));
+    QVERIFY (configuration_->alert_audio_output ().isNull ());
+    cancelAlertTest ("matches your Radio TX output.", [&] {
+      configuration_->test_alert_sound (directory_.filePath ("unused.wav"), dialog_);
+    });
+
+    txCombo = dialog_->findChild<LazyFillComboBox *> ("sound_output_combo_box");
+    alertCombo = dialog_->findChild<LazyFillComboBox *> ("alert_sound_output_combo_box");
+    test = dialog_->findChild<QPushButton *> ("pb_test_alerts");
+    voices = dialog_->findChild<QComboBox *> ("voices_combo_box");
+    notice = dialog_->findChild<QLabel *> ("decode_rule_audio_notice");
+    conflictWidget = dialog_->findChild<QWidget *> ("alert_audio_conflict_widget");
+    QVERIFY (txCombo && alertCombo && test && voices && notice && conflictWidget);
+    voices->setItemData (voices->currentIndex (), directory_.path ());
+    Q_EMIT txCombo->about_to_show_popup ();
+    for (int i = 0; i < txCombo->count (); ++i)
+      {
+        auto const other = txDevice (txCombo, i);
+        if (other.isNull () || other == tx) continue;
+        txCombo->setCurrentIndex (i);
+        QVERIFY (conflictWidget->isHidden ());
+        cancelAlertTest ("Your new audio settings have not been applied yet.", [&] { test->click (); });
+        dialog_->reject ();
+        QCOMPARE (txDevice (txCombo, txCombo->currentIndex ()), tx);
+        break;
+      }
+
+    Q_EMIT alertCombo->about_to_show_popup ();
+    QCOMPARE (alertCombo->currentIndex (), alertCombo->findText ("(Radio TX)", Qt::MatchContains));
+    QVERIFY (!conflictWidget->isHidden ());
+    for (int i = 1; i < alertCombo->count (); ++i)
+      {
+        if (alertCombo->itemText (i).contains ("(Radio TX)")) continue;
+        alertCombo->setCurrentIndex (i);
+        QVERIFY (notice->isHidden ());
+        QVERIFY (configuration_->alert_audio_output ().isNull ());
+        QVERIFY (conflictWidget->isHidden ());
+        break;
+      }
+
+    // A disconnected Qt 6 pin must also stay silent when the same settings are opened by Qt 5.
+    configuration_.reset ();
+    QByteArray const absentId {"absent-output-id"};
+    settings_->setValue ("Configuration/AlertSoundOutId", absentId);
+    loadConfiguration ();
+    QVERIFY (configuration_->alert_audio_output ().isNull ());
+    alertCombo = dialog_->findChild<LazyFillComboBox *> ("alert_sound_output_combo_box");
+    test = dialog_->findChild<QPushButton *> ("pb_test_alerts");
+    conflictWidget = dialog_->findChild<QWidget *> ("alert_audio_conflict_widget");
+    QVERIFY (alertCombo && test && conflictWidget);
+    Q_EMIT alertCombo->about_to_show_popup ();
+    Q_EMIT alertCombo->popup_hidden ();
+    QVERIFY (alertCombo->currentText ().contains ("Not found"));
+    QVERIFY (!test->isEnabled ());
+    QVERIFY (conflictWidget->isHidden ());
+    dialog_->accept ();
+    QVERIFY (configuration_->alert_audio_output ().isNull ());
+    QCOMPARE (settings_->value ("Configuration/AlertSoundOutId").toByteArray (), absentId);
   }
 };
 

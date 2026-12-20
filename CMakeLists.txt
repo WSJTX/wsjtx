@@ -784,6 +784,15 @@ endif ()
 # build a library of package Qt functionality
 add_library (wsjt_qt STATIC ${wsjt_qt_CXXSRCS} ${wsjt_qt_GENUISRCS} ${GENAXSRCS}
   DecoderDiagnostics.cpp)
+if (WSJTX_QT_MAJOR STREQUAL "5")
+  target_sources (wsjt_qt PRIVATE Audio/Qt5AudioOutput.cpp)
+  if (APPLE)
+    find_library (COREAUDIO_FRAMEWORK CoreAudio)
+    target_link_libraries (wsjt_qt ${COREAUDIO_FRAMEWORK})
+  elseif (WIN32)
+    target_link_libraries (wsjt_qt ole32)
+  endif ()
+endif ()
 wsjt_enable_qt_automoc (wsjt_qt)
 wsjt_link_system_appearance (wsjt_qt)
 # set wsjtx_udp exports to static variants

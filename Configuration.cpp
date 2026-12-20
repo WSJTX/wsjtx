@@ -266,6 +266,23 @@
 #include "ui_Configuration.h"
 #include "moc_Configuration.cpp"
 
+struct AlertOutputPin
+{
+  QString name;
+  QByteArray id;
+
+  bool is_default () const {return name.isEmpty () && id.isEmpty ();}
+
+  QString display_name () const
+  {
+    if (!name.isEmpty ()) return name;
+    auto const text = QString::fromUtf8 (id);
+    if (!text.trimmed ().isEmpty () && !text.contains (QChar::Null) && text.toUtf8 () == id) return text;
+    return QString::fromLatin1 (id.toHex ());
+  }
+};
+Q_DECLARE_METATYPE (AlertOutputPin)
+
 namespace
 {
   QFontDialog::FontDialogOptions font_dialog_options (QFontDialog::FontDialogOptions options = {})
@@ -323,8 +340,18 @@ namespace
 #endif
   }
 
+  AudioDeviceInfo default_audio_output_device ()
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return QMediaDevices::defaultAudioOutput ();
+#else
+    return AudioDeviceInfo::defaultOutputDevice ();
+#endif
+  }
+
   QString audio_device_settings_name (AudioDeviceInfo const& device)
   {
+    if (device.isNull ()) return {};
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
     // Qt 5 PulseAudio settings identify devices by their native names.
     return QString::fromUtf8 (device.id ());
@@ -335,7 +362,65 @@ namespace
 #endif
   }
 
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
+  constexpr int missing_audio_name_role = Qt::UserRole + 1;
+
+  AlertOutputPin alert_pin (AudioDeviceInfo const& device)
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return {device.description (), device.id ()};
+#else
+    return {device.deviceName (), {}};
+#endif
+  }
+
+  AudioDeviceInfo resolve_alert_pin (AlertOutputPin const& pin, QList<AudioDeviceInfo> const& outputs)
+  {
+    if (pin.is_default ()) return {};
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (!pin.id.isEmpty ())
+      {
+        for (auto const& device : outputs)
+          if (device.id () == pin.id) return device;
+        return {};
+      }
+#if defined (Q_OS_LINUX)
+    // Older PulseAudio settings used the native sink name.
+    auto const native_id = pin.name.toUtf8 ();
+    for (auto const& device : outputs)
+      if (device.id () == native_id) return device;
+#endif
+    auto const& name = pin.name;
+#else
+    auto const name = pin.id.isEmpty () ? pin.name : qt5_output_name_for_id (pin.id);
+#endif
+    if (name.isEmpty ()) return {};
+    AudioDeviceInfo match;
+    for (auto const& device : outputs)
+      {
+        if (device.isNull () || alert_pin (device).name != name) continue;
+        if (!match.isNull ()) return {};
+        match = device;
+      }
+    return match;
+  }
+
+  AudioDeviceInfo alert_target (AlertOutputPin const& pin)
+  {
+    return pin.is_default () ? default_audio_output_device ()
+                             : resolve_alert_pin (pin, available_audio_devices (AudioDirection::Output));
+  }
+
+  QString audio_device_single_display_name (AudioDeviceInfo const& device)
+  {
+    if (device.isNull ()) return {};
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return device.description ();
+#else
+    return device.deviceName ();
+#endif
+  }
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
   bool unique_audio_description (QString const& description, QList<AudioDeviceInfo> const& devices)
   {
     return std::count_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& device) {
@@ -1099,6 +1184,23 @@ private:
   Q_SLOT void on_pb_test_alerts_clicked (bool);
   void read_voices ();
   void read_voice_directory ();
+  enum class TxOutputKind {Local, HamlibNetwork, Tci};
+  struct TxOutputInfo
+  {
+    TxOutputKind kind {TxOutputKind::Local};
+    AudioDeviceInfo device {};
+    QString settings_name {};
+  };
+  TxOutputInfo current_tx_output () const;
+  AlertOutputPin current_alert_pin () const;
+  void test_alert_sound (QString const&, QWidget *, AlertOutputPin const&,
+                         std::optional<TxOutputInfo> const& proposed_tx = {}) const;
+  static bool alert_collides_with_tx (TxOutputInfo const&, AudioDeviceInfo const&);
+  QString alert_output_label (AlertOutputPin const&, AudioDeviceInfo const&,
+                              QList<AudioDeviceInfo> const&, bool matches_tx) const;
+  void load_alert_audio_devices ();
+  void update_alert_audio_status ();
+  AudioDeviceInfo checked_alert_output () const;
 
   // typenames used as arguments must match registered type names :(
   Q_SIGNAL void start_transceiver (unsigned seqeunce_number) const;
@@ -1415,7 +1517,7 @@ private:
   bool clear_DXgrid_;
   bool erase_BandActivity_;
   bool set_RXtoTX_;
-  bool alert_Enabled_;
+  bool alert_Enabled_ {false};
 
   unsigned const input_sample_rate_;
   AudioDeviceInfo audio_input_device_;
@@ -1426,6 +1528,9 @@ private:
   AudioDeviceInfo next_audio_output_device_;
   AudioDevice::Channel audio_output_channel_;
   AudioDevice::Channel next_audio_output_channel_;
+  AlertOutputPin alert_output_pin_;
+  mutable QString alert_audio_issue_;
+  TxOutputInfo committed_tx_output_;
   FileDownload cty_download_;
   FileDownload call3_download_;
   bool call3_download_active_ {false};
@@ -1548,6 +1653,14 @@ AudioDevice::Channel Configuration::audio_output_channel () const
 {
   return m_->rig_params_.hamlib_audio_tx ? AudioDevice::Mono : m_->audio_output_channel_;
 }
+void Configuration::test_alert_sound (QString const& file, QWidget * parent) const
+{
+  m_->test_alert_sound (file, parent, m_->alert_output_pin_);
+}
+QString Configuration::alert_audio_output_name () const {return m_->alert_output_pin_.name;}
+AudioDeviceInfo Configuration::alert_audio_output () const {return m_->checked_alert_output ();}
+QString Configuration::alert_audio_issue () const {return m_->alert_audio_issue_;}
+void Configuration::select_alert_output () {m_->find_tab (m_->ui_->alert_sound_output_combo_box);}
 qint32 Configuration::hamlib_audio_rx_attenuation_db () const {return m_->hamlib_audio_rx_attenuation_db_;}
 bool Configuration::hamlib_audio_rx () const {return m_->rig_params_.hamlib_audio_rx;}
 bool Configuration::hamlib_audio_tx () const {return m_->rig_params_.hamlib_audio_tx;}
@@ -2879,7 +2992,10 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   connect (ui_->decode_rules_recover_button, &QPushButton::clicked, this, &Configuration::impl::recover_decode_rules);
   connect (ui_->pbAlerts, &QPushButton::toggled, this, [this] (bool checked) {
     if (decode_rules_editor_) decode_rules_editor_->set_audio_enabled (checked);
+    update_alert_audio_status ();
   });
+  ui_->alert_audio_conflict_widget->hide ();
+  connect (ui_->open_alert_audio_button, &QPushButton::clicked, self_, &Configuration::select_alert_output);
   ui_->stations_table_view->setAccessibleName (tr ("Station information table"));
   ui_->history_sources_push_button->setAccessibleName (tr ("Manage worked-before history sources"));
   ui_->worked_before_status_line_edit->setAccessibleName (tr ("Worked-before history loading status"));
@@ -2994,6 +3110,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->sound_input_channel_combo_box,
     ui_->sound_output_combo_box,
     ui_->sound_output_channel_combo_box,
+    ui_->open_alert_audio_button,
     ui_->refresh_push_button,
     ui_->tci_audio_check_box,
     ui_->TCI_spin_box,
@@ -3194,6 +3311,10 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     });
   connect (ui_->hamlib_audio_tx_check_box, &QCheckBox::toggled, this, [this] {
       ui_->sound_output_combo_box->setEnabled (!ui_->hamlib_audio_tx_check_box->isChecked ());
+      update_alert_audio_status ();
+    });
+  connect (ui_->tci_audio_check_box, &QCheckBox::toggled, this, [this] {
+      update_alert_audio_status ();
     });
 
   // set up dynamic loading of audio devices
@@ -3206,11 +3327,30 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     });
   connect (ui_->sound_output_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
       QGuiApplication::setOverrideCursor (QCursor {Qt::WaitCursor});
+      QSignalBlocker block {ui_->sound_output_combo_box};
       load_audio_devices (AudioDirection::Output, ui_->sound_output_combo_box, &next_audio_output_device_);
+      block.unblock ();
       update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
       ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
+      update_alert_audio_status ();
       QGuiApplication::restoreOverrideCursor ();
     });
+  connect (ui_->alert_sound_output_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
+      QGuiApplication::setOverrideCursor (QCursor {Qt::WaitCursor});
+      load_alert_audio_devices ();
+      QGuiApplication::restoreOverrideCursor ();
+    });
+  connect (ui_->alert_sound_output_combo_box, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] {
+      update_alert_audio_status ();
+    });
+  connect (ui_->alert_sound_output_combo_box, &LazyFillComboBox::popup_hidden,
+           this, &Configuration::impl::update_alert_audio_status);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  connect (new QMediaDevices {this}, &QMediaDevices::audioOutputsChanged, this, [this] {
+    checked_alert_output ();
+    if (isVisible ()) update_alert_audio_status ();
+  });
+#endif
 
   // set up dynamic loading of network interfaces
   connect (ui_->udp_interfaces_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
@@ -3343,6 +3483,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     connect (ui_->sound_input_combo_box, static_cast<void (QComboBox::*)(int)> (&QComboBox::currentIndexChanged), cb);
     cb = bind (&Configuration::impl::update_audio_channels, this, ui_->sound_output_combo_box, _1, ui_->sound_output_channel_combo_box, true);
     connect (ui_->sound_output_combo_box, static_cast<void (QComboBox::*)(int)> (&QComboBox::currentIndexChanged), cb);
+    connect (ui_->sound_output_combo_box, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] {
+      update_alert_audio_status ();
+    });
   }
 
   //
@@ -3481,6 +3624,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   audio_input_channel_ = next_audio_input_channel_;
   audio_output_device_ = next_audio_output_device_;
   audio_output_channel_ = next_audio_output_channel_;
+  committed_tx_output_ = current_tx_output ();
+  checked_alert_output ();
 
   bool fetch_if_needed {false};
   for (auto const& item : decode_highlighing_model_.items ())
@@ -3555,6 +3700,11 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   {
     SettingsGroup g {settings_, "Configuration"};
     find_audio_devices ();
+  }
+  {
+    QSignalBlocker block {ui_->alert_sound_output_combo_box};
+    ui_->alert_sound_output_combo_box->clear ();
+    ui_->alert_sound_output_combo_box->addItem (QString {}, QVariant::fromValue (alert_output_pin_));
   }
   refresh_theme_colors ();
   ui_->callsign_line_edit->setText (my_callsign_);
@@ -3774,6 +3924,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->remember_network_password_check_box->setChecked (remember_network_password_);
   initializing_models_ = false;
   set_rig_invariants ();
+  update_alert_audio_status ();
   presented_rig_params_ = gather_rig_data ();
 }
 
@@ -4176,6 +4327,15 @@ void Configuration::impl::read_settings ()
   set_RXtoTX_ = settings_->value("set_RXtoTX",false).toBool ();
   alert_Enabled_ = settings_->value("alert_Enabled",false).toBool ();
   voice_ = settings_->value ("Voice", 0).toInt ();
+  alert_output_pin_.name = settings_->value ("AlertSoundOutName").toString ();
+  alert_output_pin_.id = settings_->value ("AlertSoundOutId").toByteArray ();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  if (!alert_output_pin_.name.isEmpty () && alert_output_pin_.id.isEmpty ())
+    {
+      auto const device = alert_target (alert_output_pin_);
+      if (!device.isNull ()) alert_output_pin_ = alert_pin (device);
+    }
+#endif
   read_voices();
   // Reset Rig to None if TCI was selected but no IP address was specified
   if (is_tci_ && settings_->value("CATTCIPort")=="") {
@@ -4225,9 +4385,23 @@ void Configuration::impl::find_audio_devices ()
   //
   saved_name = settings_->value("SoundOutName").toString();
   if (is_tci_ && tci_audio_) saved_name = "TCI audio";  // TCI
-  if (audio_device_settings_name (next_audio_output_device_) != saved_name || next_audio_output_device_.isNull ())
+  auto * output = ui_->sound_output_combo_box;
+  if (!next_audio_output_device_.isNull () && audio_device_settings_name (next_audio_output_device_) == saved_name
+      && output->currentData ().value<audio_info_type> ().first != next_audio_output_device_)
     {
-      next_audio_output_device_ = find_audio_device (AudioDirection::Output, ui_->sound_output_combo_box, saved_name);
+      // Cancel must restore the exact endpoint even when two outputs share a name.
+      for (int i = 0; i < output->count (); ++i)
+        if (output->itemData (i).value<audio_info_type> ().first == next_audio_output_device_)
+          {
+            output->setCurrentIndex (i);
+            break;
+          }
+    }
+  if (audio_device_settings_name (next_audio_output_device_) != saved_name || next_audio_output_device_.isNull ()
+      || output->currentData ().value<audio_info_type> ().first != next_audio_output_device_)
+    {
+      if (!saved_name.isEmpty () || output->currentData ().isValid ()) output->clear ();
+      next_audio_output_device_ = find_audio_device (AudioDirection::Output, output, saved_name);
       next_audio_output_channel_ = AudioDevice::fromString (settings_->value ("AudioOutputChannel", "Mono").toString ());
       update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
       ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
@@ -4441,6 +4615,10 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("set_RXtoTX", set_RXtoTX_);
   settings_->setValue ("alert_Enabled", alert_Enabled_);
   settings_->setValue ("Voice", voice_);
+  if (alert_output_pin_.is_default ()) settings_->remove ("AlertSoundOutName");
+  else settings_->setValue ("AlertSoundOutName", alert_output_pin_.name);
+  if (alert_output_pin_.id.isEmpty ()) settings_->remove ("AlertSoundOutId");
+  else settings_->setValue ("AlertSoundOutId", alert_output_pin_.id);
   settings_->sync ();
 }
 
@@ -4577,6 +4755,7 @@ void Configuration::impl::set_rig_invariants ()
 
   auto CAT_PTT_enabled = available && transceiver_factory_.has_CAT_PTT (rig);
   auto asynchronous_CAT = available && transceiver_factory_.has_asynchronous_CAT (rig);
+  bool const was_tci = is_tci_;
   is_tci_ = available && ui_->rig_combo_box->currentText().startsWith("TCI Cli");
   ui_->tci_audio_check_box->setVisible(is_tci_);
   ui_->TCI_spin_box->setVisible(is_tci_);
@@ -4586,6 +4765,7 @@ void Configuration::impl::set_rig_invariants ()
     ui_->sound_input_channel_combo_box->setCurrentIndex (0);
     ui_->sound_output_channel_combo_box->setCurrentIndex (0);
   }
+  if (was_tci != is_tci_) update_alert_audio_status ();
   set_cat_test_state (Theme::State::Normal);
   ui_->CAT_poll_interval_label->setEnabled (available && !asynchronous_CAT);
   ui_->CAT_poll_interval_spin_box->setEnabled (available && !asynchronous_CAT);
@@ -4902,6 +5082,25 @@ int Configuration::impl::exec ()
   fill_port_combo_box (ui_->footswitch_port_combo_box, ports);
 
   initialize_models (&ports);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  checked_alert_output ();
+  // Qt 5 has no device-change signal. Only poll pages that show the route.
+  QTimer refresh_outputs;
+  connect (&refresh_outputs, &QTimer::timeout, this, &Configuration::impl::update_alert_audio_status);
+  auto update_polling = [this, &refresh_outputs] {
+    auto const page = ui_->configuration_tabs->currentWidget ();
+    if (page == ui_->audio_tab || page == ui_->decode_rules_tab)
+      refresh_outputs.start (2000);
+    else
+      refresh_outputs.stop ();
+  };
+  update_polling ();
+  connect (ui_->configuration_tabs, &QTabWidget::currentChanged, &refresh_outputs,
+           [this, update_polling, &refresh_outputs] {
+             update_polling ();
+             if (refresh_outputs.isActive ()) update_alert_audio_status ();
+           });
+#endif
   // The Windows Hamlib backup is created after construction, so read file details on each open.
   display_file_information ();
 
@@ -5167,6 +5366,8 @@ void Configuration::impl::accept ()
 
   voice_ = ui_->voices_combo_box->currentIndex ();
   read_voice_directory ();
+  alert_output_pin_ = current_alert_pin ();
+  committed_tx_output_ = current_tx_output ();
 
   auto const previous_decodes_from_top = decodes_from_top_;
 
@@ -5360,6 +5561,7 @@ void Configuration::impl::accept ()
   ZZ00_ = ui_->cbZZ00->isChecked();
   NCCC_Sprint_ = ui_->cb_NCCC_Sprint->isChecked();
   alert_Enabled_ = ui_->pbAlerts->isChecked();
+  checked_alert_output ();
 
   auto const language = ui_->language_combo_box->currentData ().toString ();
   if (language != ui_language_preference_)
@@ -6489,6 +6691,7 @@ void Configuration::impl::on_refresh_push_button_clicked ()
   restart_sound_input_device_ = false;
   restart_sound_output_device_ = false;
   restart_tci_device_ = false;
+  update_alert_audio_status ();
 }
 
 void Configuration::impl::on_tci_audio_check_box_clicked(bool checked)
@@ -7403,7 +7606,209 @@ void Configuration::impl::read_voice_directory ()
 void Configuration::impl::on_pb_test_alerts_clicked (bool)
 {
   QDir const selected_voice {ui_->voices_combo_box->currentData ().toString ()};
-  playAlertSound (selected_voice.absoluteFilePath ("Testing123.wav"), this);
+  test_alert_sound (selected_voice.absoluteFilePath ("Testing123.wav"), this, current_alert_pin (), current_tx_output ());
+}
+
+void Configuration::impl::test_alert_sound (QString const& file, QWidget * parent,
+                                            AlertOutputPin const& pin, std::optional<TxOutputInfo> const& proposed_tx) const
+{
+  auto const device = alert_target (pin);
+  if (device.isNull ()) return;
+
+  // The active radio route is unchanged until the user accepts Settings.
+  bool const active = alert_collides_with_tx (committed_tx_output_, device);
+  bool const selected = proposed_tx && alert_collides_with_tx (*proposed_tx, device);
+  if (active || selected)
+    {
+      auto const name = audio_device_single_display_name (device);
+      QString explanation;
+      if (!active)
+        explanation = tr ("The alert output (%1) matches the Radio TX output you selected in Settings.").arg (name);
+      else if (proposed_tx && !selected)
+        explanation = tr ("The alert output (%1) matches your active Radio TX output. "
+                          "Your new audio settings have not been applied yet.").arg (name);
+      else
+        explanation = tr ("The alert output (%1) matches your Radio TX output.").arg (name);
+      auto const choice = MessageBox::warning_message (
+        parent,
+        tr ("Alert output matches Radio TX"),
+        explanation + "\n\n" + tr ("Playing a test sound could trigger VOX or transmit audio over the air.\n\n"
+                                    "Play the test sound anyway?"),
+        QString {},
+        MessageBox::Yes | MessageBox::Cancel,
+        MessageBox::Cancel);
+      if (choice != MessageBox::Yes) return;
+      // The device list can change while the confirmation dialog is open.
+      auto const checked = alert_target (alert_pin (device));
+      if (checked != device) return;
+    }
+  playAlertSound (file, parent, device);
+}
+
+Configuration::impl::TxOutputInfo Configuration::impl::current_tx_output () const
+{
+  if (ui_->hamlib_audio_tx_check_box->isChecked ())
+    {
+      return {TxOutputKind::HamlibNetwork, {}, {}};
+    }
+  if (is_tci_ && ui_->tci_audio_check_box->isChecked ())
+    {
+      return {TxOutputKind::Tci, {}, {}};
+    }
+  auto const data = ui_->sound_output_combo_box->currentData ();
+  AudioDeviceInfo device;
+  if (data.canConvert<audio_info_type> ())
+    {
+      device = data.value<audio_info_type> ().first;
+    }
+  auto const settings_name = device.isNull ()
+    ? ui_->sound_output_combo_box->currentData (missing_audio_name_role).toString ()
+    : audio_device_settings_name (device);
+  return {TxOutputKind::Local, device, settings_name};
+}
+
+AlertOutputPin Configuration::impl::current_alert_pin () const
+{
+  return ui_->alert_sound_output_combo_box->currentData ().value<AlertOutputPin> ();
+}
+
+bool Configuration::impl::alert_collides_with_tx (TxOutputInfo const& tx, AudioDeviceInfo const& device)
+{
+  if (tx.kind != TxOutputKind::Local || device.isNull ()) return false;
+  if (tx.device.isNull ())
+    return !tx.settings_name.isEmpty () && tx.settings_name == audio_device_settings_name (device);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  return tx.device.id () == device.id ();
+#else
+  return tx.device == device || tx.settings_name == audio_device_settings_name (device);
+#endif
+}
+
+AudioDeviceInfo Configuration::impl::checked_alert_output () const
+{
+  auto const device = alert_Enabled_ ? alert_target (alert_output_pin_) : AudioDeviceInfo {};
+  QString issue;
+  if (alert_Enabled_ && device.isNull ())
+    issue = tr ("Audio alerts paused. The selected output is unavailable.");
+  else if (alert_collides_with_tx (committed_tx_output_, device))
+    issue = tr ("Audio alerts paused. The output matches Radio TX.");
+
+  if (issue != alert_audio_issue_)
+    {
+      alert_audio_issue_ = issue;
+      Q_EMIT self_->alert_audio_issue_changed (issue);
+    }
+  return issue.isEmpty () ? device : AudioDeviceInfo {};
+}
+
+QString Configuration::impl::alert_output_label (AlertOutputPin const& pin, AudioDeviceInfo const& device,
+                                                 QList<AudioDeviceInfo> const& devices, bool matches_tx) const
+{
+  if (device.isNull ())
+    return pin.is_default () ? tr ("Follow system default (unavailable)")
+      : pin.display_name () + " (" + tr ("Not found", "audio device missing") + ')';
+
+  auto name = audio_device_single_display_name (device);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  if (!unique_audio_description (name, devices))
+    name += " (" + QString::fromUtf8 (device.id ()) + ')';
+#else
+  Q_UNUSED (devices);
+#endif
+  if (pin.is_default ())
+    return matches_tx ? tr ("Follow system default (%1 — Radio TX)").arg (name)
+                      : tr ("Follow system default (%1)").arg (name);
+  return matches_tx ? tr ("%1 (Radio TX)").arg (name) : name;
+}
+
+void Configuration::impl::load_alert_audio_devices ()
+{
+  auto const selected = current_alert_pin ();
+  auto const tx = current_tx_output ();
+  Q_EMIT self_->enumerating_audio_devices ();
+  auto devices = available_audio_devices (AudioDirection::Output);
+  auto const resolved = resolve_alert_pin (selected, devices);
+  auto const default_device = default_audio_output_device ();
+  if (sortAlphabetically_)
+    {
+      std::stable_sort (devices.begin (), devices.end (), [] (AudioDeviceInfo const& a, AudioDeviceInfo const& b) {
+        return audio_device_single_display_name (a).compare (audio_device_single_display_name (b), Qt::CaseInsensitive) < 0;
+      });
+    }
+
+  auto * combo = ui_->alert_sound_output_combo_box;
+  QSignalBlocker block {combo};
+  combo->clear ();
+  auto add_output = [&] (AlertOutputPin const& pin, AudioDeviceInfo const& device) {
+    combo->addItem (alert_output_label (pin, device, devices, alert_collides_with_tx (tx, device)),
+                    QVariant::fromValue (pin));
+  };
+  add_output ({}, default_device);
+  if (!selected.is_default () && resolved.isNull ())
+    {
+      add_output (selected, {});
+      combo->setCurrentIndex (1);
+    }
+  for (auto const& device : devices)
+    {
+      if (device.isNull ()) continue;
+      bool const current = !resolved.isNull () && device == resolved;
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+      if (!current && !device.supportedCodecs ().contains ("audio/pcm")) continue;
+#endif
+#ifndef WIN32
+      if (!current && sortAlphabetically_ && hideCARD_ && audio_device_settings_name (device).contains ("CARD=")) continue;
+#endif
+      add_output (current && !selected.id.isEmpty () ? selected : alert_pin (device), device);
+      if (current) combo->setCurrentIndex (combo->count () - 1);
+    }
+  block.unblock ();
+  update_alert_audio_status ();
+}
+
+void Configuration::impl::update_alert_audio_status ()
+{
+  if (initializing_models_) return;
+  auto const tx = current_tx_output ();
+  auto const alert = current_alert_pin ();
+  QList<AudioDeviceInfo> devices;
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  if (!alert.is_default ())
+#endif
+    devices = available_audio_devices (AudioDirection::Output);
+  auto const effective_device = alert.is_default () ? default_audio_output_device () : resolve_alert_pin (alert, devices);
+  bool const collides = alert_collides_with_tx (tx, effective_device);
+  bool const missing = effective_device.isNull ();
+
+  auto * combo = ui_->alert_sound_output_combo_box;
+  if (int const idx = combo->currentIndex (); idx >= 0)
+    {
+      QSignalBlocker const block {combo};
+      auto const label = alert_output_label (alert, effective_device, devices, collides);
+      if (combo->itemText (idx) != label) combo->setItemText (idx, label);
+    }
+
+  auto * notice = ui_->decode_rule_audio_notice;
+  bool const enabled = ui_->pbAlerts->isChecked ();
+  notice->setVisible (enabled && (collides || missing));
+  if (enabled && (collides || missing))
+    {
+      notice->setText (collides ? tr ("Audio alerts paused. Choose an output other than Radio TX.")
+                                 : tr ("Audio alerts paused. Choose an available output."));
+      Theme::setState (notice, Theme::State::Warning);
+      notice->setMargin (4);
+    }
+  ui_->pb_test_alerts->setEnabled (!missing);
+  ui_->pb_test_alerts->setToolTip (missing ? tr ("The selected output is unavailable.")
+                                           : tr ("Play a test sound on the selected output."));
+
+  ui_->alert_audio_conflict_widget->setVisible (enabled && collides);
+  if (enabled && collides)
+    {
+      ui_->alert_audio_conflict_label->setText (tr ("Audio alerts paused. This output is also selected for alerts."));
+      Theme::setState (ui_->alert_audio_conflict_label, Theme::State::Warning);
+      ui_->alert_audio_conflict_label->setMargin (4);
+    }
 }
 
 bool Configuration::impl::have_rig ()
@@ -8712,7 +9117,11 @@ AudioDeviceInfo Configuration::impl::find_audio_device (AudioDirection mode, QCo
           return *selected;
         }
       // insert a place holder for the not found device
-      if(!tci_audio_) combo_box->insertItem (0, device_name + " (" + tr ("Not found", "audio device missing") + ")", QVariant::fromValue (audio_info_type {}));
+      if (!tci_audio_)
+        {
+          combo_box->insertItem (0, device_name + " (" + tr ("Not found", "audio device missing") + ")", QVariant::fromValue (audio_info_type {}));
+          combo_box->setItemData (0, device_name, missing_audio_name_role);
+        }
       else {
           combo_box->insertItem (0, "TCI audio", QVariant::fromValue (audio_info_type {}));
       }
@@ -8729,6 +9138,7 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
 
   auto const sample_rate = mode == AudioDirection::Input ? input_sample_rate_ : 48000;
   QString const selected_device_name = combo_box->currentText();
+  auto const missing_name = combo_box->currentData (missing_audio_name_role).toString ();
   auto const selected_data = combo_box->currentData ();
   auto const selected_device = selected_data.canConvert<audio_info_type> ()
     ? selected_data.value<audio_info_type> ().first : *device;
@@ -8741,6 +9151,8 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
         if (!selected_device.isNull ())
           label = selected_device_name + " (" + tr ("Not found", "audio device missing") + ')';
         combo_box->insertItem (0, label, QVariant::fromValue (audio_info_type {}));
+        combo_box->setItemData (0, selected_device.isNull () ? missing_name : audio_device_settings_name (selected_device),
+                                missing_audio_name_role);
         index = 0;
       }
     combo_box->setCurrentIndex (index);

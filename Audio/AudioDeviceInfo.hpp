@@ -9,6 +9,7 @@ using AudioDeviceInfo = QAudioDevice;
 #else
 #include <QAudioDeviceInfo>
 using AudioDeviceInfo = QAudioDeviceInfo;
+QString qt5_output_name_for_id (QByteArray const&);
 #endif
 
 #endif

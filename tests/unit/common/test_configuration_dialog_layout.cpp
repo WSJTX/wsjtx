@@ -737,7 +737,10 @@ void TestConfigurationDialogLayout::decodeRulesPageKeepsEditingAndAudioReachable
 
   QCOMPARE (SettingsDialogLayout::pageScrollArea (ui.decode_rules_tab), nullptr);
   QCOMPARE (ui.voicesLabel->buddy (), ui.voices_combo_box);
-  for (auto * control : QList<QWidget *> {ui.pbAlerts, ui.voices_combo_box, ui.pb_test_alerts,
+  QCOMPARE (ui.alert_sound_output_label->buddy (), ui.alert_sound_output_combo_box);
+  for (auto * control : QList<QWidget *> {ui.pbAlerts, ui.voices_combo_box,
+                                          ui.alert_sound_output_label, ui.alert_sound_output_combo_box,
+                                          ui.pb_test_alerts,
                                           ui.decode_rule_audio_notice, ui.decode_rules_editor_host})
     {
       QVERIFY (control->isVisibleTo (&fixture.dialog));

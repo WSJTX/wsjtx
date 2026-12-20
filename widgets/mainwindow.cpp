@@ -5006,6 +5006,23 @@ void MainWindow::createStatusBar()                           //createStatusBar
   statusBar ()->addPermanentWidget (&swr_label);
   swr_label.setVisible (m_config.PWR_and_SWR () && m_mode != "Echo");
 
+  auto * paused = new QToolButton {statusBar ()};
+  paused->setAutoRaise (true);
+  paused->setIcon (style ()->standardIcon (QStyle::SP_MediaVolumeMuted));
+  paused->setAccessibleName (tr ("Audio alerts paused. Open alert output settings."));
+  auto update_alert_indicator = [paused] (QString const& issue) {
+    paused->setToolTip (issue + " " + tr ("Click to choose an alert output."));
+    paused->setAccessibleDescription (issue);
+    paused->setVisible (!issue.isEmpty ());
+  };
+  statusBar ()->addPermanentWidget (paused);
+  connect (&m_config, &Configuration::alert_audio_issue_changed, paused, update_alert_indicator);
+  update_alert_indicator (m_config.alert_audio_issue ());
+  connect (paused, &QToolButton::clicked, this, [this] {
+    m_config.select_alert_output ();
+    on_actionSettings_triggered ();
+  });
+
   statusBar()->addPermanentWidget(&progressBar);
   progressBar.setMinimumSize (QSize {150, 18});
 
@@ -11940,8 +11957,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
     if(ui->pbBandHopping->isChecked()) {
       bandHopping(true);  // Force band hopping to switch to the next selected frequency
     } else {
-      // Testing the default audio device
-      playAlertSound (m_config.voice_directory ().absoluteFilePath ("Testing_long.wav"), this);
+      m_config.test_alert_sound (m_config.voice_directory ().absoluteFilePath ("Testing_long.wav"), this);
     }
     ui->pbBandHopping->clearFocus();
   }
@@ -17933,7 +17949,8 @@ void MainWindow::remove_old_files(const QString &directoryPath, int daysOld)
 
 void MainWindow::alertQSYmessage ()
 {
-  playAlertSound (app_sounds_directory ().absoluteFilePath ("Message.wav"), this);
+  playAlertSound (app_sounds_directory ().absoluteFilePath ("Message.wav"), this,
+                  m_config.alert_audio_output ());
 }
 
 DecodeOutputPlan::ExperimentalFilterDecision MainWindow::experimentalFT8Filter (DecodedText const& decodedtext, bool filtered) const
@@ -18944,7 +18961,8 @@ void MainWindow::playDecodeAlertSound (bool play_Wanted, bool play_DXcall, Custo
       auto const sound = selectDecodeAlertSound (m_config.alert_Enabled (),
                                                  m_config.alert_DXcall (), m_config.alert_Wanted (),
                                                  play_Wanted, play_DXcall, !m_hisCall.isEmpty ());
-      if (sound != DecodeAlertSound::None) playAlertSound (decodeAlertFile (sound), this);
+      if (sound != DecodeAlertSound::None)
+        playAlertSound (decodeAlertFile (sound), this, m_config.alert_audio_output ());
     };
     // The mute decision belongs to the decoded row; another decode can have arrived by now.
     if (preferred.sound == DecodeAlertSound::None || !m_customAlertCooldown.begin (preferred.key, preferred.cooldown_seconds))
@@ -18952,7 +18970,8 @@ void MainWindow::playDecodeAlertSound (bool play_Wanted, bool play_DXcall, Custo
         play_builtin ();
         return;
       }
-    playAlertSound (decodeAlertFile (preferred.sound), this, [this, preferred, play_builtin] (bool accepted) {
+    playAlertSound (decodeAlertFile (preferred.sound), this, m_config.alert_audio_output (),
+                    [this, preferred, play_builtin] (bool accepted) {
       m_customAlertCooldown.finish (preferred.key, accepted);
       if (!accepted) play_builtin ();
     });

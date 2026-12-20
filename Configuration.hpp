@@ -137,6 +137,11 @@ public:
   AudioDevice::Channel audio_input_channel () const;
   AudioDeviceInfo const& audio_output_device () const;
   AudioDevice::Channel audio_output_channel () const;
+  void test_alert_sound (QString const& file, QWidget * parent) const;
+  QString alert_audio_output_name () const;
+  AudioDeviceInfo alert_audio_output () const;
+  QString alert_audio_issue () const;
+  void select_alert_output ();
   qint32 hamlib_audio_rx_attenuation_db () const;
   bool hamlib_audio_rx () const;
   bool hamlib_audio_tx () const;
@@ -605,6 +610,8 @@ public:
   Q_SIGNAL void recovery_started (QString reason) const;
   Q_SIGNAL void recovery_failed (QString reason) const;
   Q_SIGNAL void hamlib_audio_error (QString reason) const;
+
+  Q_SIGNAL void alert_audio_issue_changed (QString const&);
 
   // signal announces audio devices are being enumerated
   //

@@ -1,14 +1,28 @@
 .Audio alerts
 
-IMPORTANT: Alerts play through the system default audio output. Select a
-different device for radio transmit audio in *Settings | Audio* before
-testing or enabling alerts.
+For *Alert output*, choose your computer’s speakers or headphones.
+If your radio uses its own USB audio device for transmit, you do not
+need a second sound card. The list marks the transmit output as *Radio TX*.
 
-In *Settings | Colors & Alerts*, choose an *Alert voice* and click *Test*.
-Turn on *Enable Audio Alerts* and select the *Alerts* view. Select a rule
-and check the sound you want under *Then*. Click *OK* to save your changes.
-You can configure a rule while audio is off. It will remain silent until
-you enable audio alerts.
+*Follow system default* uses the computer’s current default output.
+Unplugging headphones, for example, can switch the default to the radio.
+Choose a device by name to keep alerts on that device.
+
+_WSJT-X_ pauses automatic audio alerts if the output is unavailable or
+matches *Radio TX*. A muted speaker appears in the status bar when
+_WSJT-X_ detects the problem. Click it to choose another output.
+Check the computer’s sound settings too. Other programs and system
+sounds can still use the radio.
+
+Both *Test* and the right-click test on *Band Hopping* ask for confirmation
+before playing through the current radio transmit device. *Test* also checks
+any pending change to the radio output in *Settings | Audio*.
+
+In *Settings | Colors & Alerts*, choose an *Alert voice* and *Alert output*,
+then click *Test*. Turn on *Enable Audio Alerts* and select the *Alerts* view.
+Select a rule and check the sound you want under *Then*. Click *OK* to save
+your changes. You can configure a rule while audio is off. It will remain silent
+until you enable audio alerts.
 
 image::settings-alerts.png[align="center",alt="Alerts view with audio enabled for My Call in message",width=900]
 
