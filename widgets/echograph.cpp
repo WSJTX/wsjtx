@@ -7,6 +7,7 @@
 #include <QDebug>
 #include <utility>
 #include "echoplot.h"
+#include "KeyboardFocusFrame.hpp"
 #include "ui_echograph.h"
 #include "moc_echograph.cpp"
 #include "PerformanceTrace.hpp"
@@ -27,6 +28,18 @@ EchoGraph::EchoGraph(QSettings * settings, QWidget *parent) :
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Echo Graph"));
   installEventFilter(parent);                   //Installing the filter
   ui->echoPlot->setCursor(Qt::CrossCursor);
+  ui->echoPlot->setAccessibleName (tr ("Echo spectrum"));
+  ui->binsPerPixelSpinBox->setAccessibleName (tr ("Bins per pixel"));
+  ui->gainSlider->setAccessibleName (tr ("Echo spectrum gain"));
+  ui->zeroSlider->setAccessibleName (tr ("Echo spectrum zero"));
+  ui->smoothSpinBox->setAccessibleName (tr ("Echo spectrum smoothing"));
+  for (auto * slider : {ui->gainSlider, ui->zeroSlider})
+    {
+      slider->setFocusPolicy (Qt::StrongFocus);
+      new KeyboardFocusFrame {slider};
+    }
+  ui->cbBaseline->setFocusPolicy (Qt::StrongFocus);
+  ui->pbColors->setFocusPolicy (Qt::StrongFocus);
   setMaximumWidth(2048);
   setMaximumHeight(880);
   ui->echoPlot->setMaximumHeight(800);

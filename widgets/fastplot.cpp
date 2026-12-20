@@ -28,7 +28,7 @@ FPlotter::FPlotter(QWidget *parent) :                  //FPlotter Constructor
   m_bPaint2 {true}
 {
   m_diskData=false;
-  setFocusPolicy(Qt::StrongFocus);
+  setFocusPolicy(Qt::ClickFocus);
   setAttribute(Qt::WA_PaintOnScreen,false);
   setAutoFillBackground(false);
   setAttribute(Qt::WA_OpaquePaintEvent, false);

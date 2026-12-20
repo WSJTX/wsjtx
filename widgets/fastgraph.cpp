@@ -6,6 +6,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include "fastplot.h"
+#include "KeyboardFocusFrame.hpp"
 #include "SettingsGroup.hpp"
 #include "PerformanceTrace.hpp"
 
@@ -29,6 +30,14 @@ FastGraph::FastGraph(QSettings * settings, QWidget *parent) :
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Fast Graph"));
   installEventFilter(parent);                   //Installing the filter
   ui->fastPlot->setCursor(Qt::CrossCursor);
+  ui->fastPlot->setAccessibleName (tr ("Fast Graph waterfall and spectrum"));
+  for (auto * slider : {ui->gainSlider, ui->zeroSlider, ui->greenZeroSlider})
+    {
+      slider->setAccessibleName (slider->toolTip ());
+      slider->setFocusPolicy (Qt::StrongFocus);
+      new KeyboardFocusFrame {slider};
+    }
+  ui->pbAutoLevel->setFocusPolicy (Qt::StrongFocus);
 
   //Restore user's settings
   SettingsGroup g {m_settings, "FastGraph"};

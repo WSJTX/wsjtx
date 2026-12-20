@@ -24,7 +24,7 @@ class TestGraphWindows final : public QObject
   Q_OBJECT
 
   template<typename Graph>
-  void checkGraph (QString const& group)
+  void checkGraph (QString const& group, QString const& firstControl)
   {
     QTemporaryDir directory;
     QVERIFY (directory.isValid ());
@@ -42,6 +42,13 @@ class TestGraphWindows final : public QObject
     auto button = window.template findChild<QPushButton *> ();
     QVERIFY (button);
     QVERIFY (!button->autoDefault ());
+    button->setFocus ();
+    QTest::keyClick (button, Qt::Key_Tab);
+    auto * first = window.template findChild<QWidget *> (firstControl);
+    QVERIFY (first);
+    QCOMPARE (window.focusWidget (), first);
+    QTest::keyClick (first, Qt::Key_Tab, Qt::ShiftModifier);
+    QCOMPARE (window.focusWidget (), button);
     QVERIFY (!settings.contains (key));
     QTest::keyClick (&window, Qt::Key_Escape);
     QVERIFY (!window.isVisible ());
@@ -62,8 +69,23 @@ class TestGraphWindows final : public QObject
   }
 
 private slots:
-  void fastGraph () {checkGraph<FastGraph> ("FastGraph");}
-  void echoGraph () {checkGraph<EchoGraph> ("EchoGraph");}
+  void keyboardNavigation ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    ToolWindowTestHost fastHost;
+    FastGraph fast {&settings, &fastHost};
+    fastHost.checkTabOrder ({"Waterfall gain", "Waterfall zero", "Spectrum zero", "Auto Level"});
+
+    ToolWindowTestHost echoHost;
+    EchoGraph echo {&settings, &echoHost};
+    echoHost.checkTabOrder ({"Bins per pixel", "Echo spectrum gain", "Echo spectrum zero",
+                             "Baseline", "Echo spectrum smoothing", "Colors"});
+  }
+
+  void fastGraph () {checkGraph<FastGraph> ("FastGraph", "gainSlider");}
+  void echoGraph () {checkGraph<EchoGraph> ("EchoGraph", "binsPerPixelSpinBox");}
 
   void echoControlsAtMinimumWidth ()
   {
