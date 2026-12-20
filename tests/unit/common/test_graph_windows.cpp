@@ -64,6 +64,24 @@ class TestGraphWindows final : public QObject
 private slots:
   void fastGraph () {checkGraph<FastGraph> ("FastGraph");}
   void echoGraph () {checkGraph<EchoGraph> ("EchoGraph");}
+
+  void echoControlsAtMinimumWidth ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    EchoGraph window {&settings};
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    window.resize (window.minimumWidth (), window.height ());
+
+    for (auto name : {"binsPerPixelSpinBox", "smoothSpinBox", "pbColors"})
+      {
+        auto control = window.findChild<QWidget *> (name);
+        QVERIFY (control);
+        QVERIFY2 (control->width () >= control->sizeHint ().width (), name);
+      }
+  }
 };
 
 QTEST_MAIN (TestGraphWindows)
