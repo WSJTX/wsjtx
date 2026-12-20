@@ -1,12 +1,48 @@
+[[AUDIO_ALERTS]]
 .Audio alerts
 
-For *Alert output*, choose your computer’s speakers or headphones.
-If your radio uses its own USB audio device for transmit, you do not
-need a second sound card. The list marks the transmit output as *Radio TX*.
+To hear a sound when someone calls you, open *Settings | Colors & Alerts*.
 
-*Follow system default* uses the computer’s current default output.
-Unplugging headphones, for example, can switch the default to the radio.
-Choose a device by name to keep alerts on that device.
+. For *Alert output*, choose your computer’s speakers or headphones.
+  Click *Test* to hear a short test message. If your radio has its own
+  USB audio device, you do not need a second sound card.
+. Turn on *Enable Audio Alerts*. In the *Alerts* view, select *My Call
+  in message*. Under *Then*, check *Play My Call in message alert*.
+
+Click *OK* to use the supplied sound, or continue below to use your own.
+
+image::settings-alerts.png[align="center",alt="Choose the alert output (1), enable the My Call sound (2) and open Edit sounds (3)",width=900]
+
+.To use your own alert sound
+
+[start=3]
+. Next to *Sound set*, click *Edit sounds…*.
+. Select *My Call in message* and click *Choose WAV…*. Choose a short
+  recording such as `Chime.wav`. If you started with an installed set,
+  _WSJT-X_ makes a personal copy. The first copy appears as *Custom*
+  in *Alert Sounds*. The other alerts keep their original sounds.
+. Click *Preview* to hear the chime.
+. Click *OK* in *Alert Sounds*. The new set now appears in *Settings*.
+  Click *OK* there to save it. *Cancel* in *Settings* discards the changes.
+
+image::alert-sounds.png[align="center",alt="Choose a WAV file (4), preview the selected sound (5) and click OK (6)",width=555]
+
+Use a mono or stereo PCM WAV file with 8 or 16 bits per sample, up to
+10 seconds and 8 MiB. A chime of one or two seconds leaves more time
+to hear other alerts. _WSJT-X_ saves a copy, so you can move the
+original file. To undo a replacement, select the alert and click
+*Restore Original*.
+
+*Preview* beside *Search rules* shows what a rule would do without
+playing a sound. You can set up rules with *Enable Audio Alerts* off.
+
+.Alert output
+
+The *Alert output* list marks the transmit device selected on the
+<<AUDIO,*Audio*>> tab as *Radio TX*. *Follow system default* uses the
+computer’s current default output. Unplugging headphones, for example,
+can switch the default to the radio. Choose a device by name to keep
+alerts on that device.
 
 _WSJT-X_ pauses automatic audio alerts if the output is unavailable or
 matches *Radio TX*. A muted speaker appears in the status bar when
@@ -14,17 +50,24 @@ _WSJT-X_ detects the problem. Click it to choose another output.
 Check the computer’s sound settings too. Other programs and system
 sounds can still use the radio.
 
-Both *Test* and the right-click test on *Band Hopping* ask for confirmation
-before playing through the current radio transmit device. *Test* also checks
-any pending change to the radio output in *Settings | Audio*.
+If you choose the transmit device, _WSJT-X_ asks for confirmation
+before playing a sound with *Test*, *Preview* in *Alert Sounds* or
+the right-click test on *Band Hopping*. *Test* and *Preview* also
+check any new selection on the *Audio* tab.
 
-In *Settings | Colors & Alerts*, choose an *Alert voice* and *Alert output*,
-then click *Test*. Turn on *Enable Audio Alerts* and select the *Alerts* view.
-Select a rule and check the sound you want under *Then*. Click *OK* to save
-your changes. You can configure a rule while audio is off. It will remain silent
-until you enable audio alerts.
+.Personal sound sets
 
-image::settings-alerts.png[align="center",alt="Alerts view with audio enabled for My Call in message",width=900]
+Use *New…* to start with the default sounds. Under *Set Options* you can
+duplicate a set or rename or delete a personal set. Configurations
+share the sets, but each can select its own. If you want to change a
+sound for just one configuration, duplicate the set first.
+
+If *Sound set* shows *Unavailable*, _WSJT-X_ cannot read your personal
+sets. It uses the voice shown in parentheses. Leave *Unavailable*
+selected to keep your choice until you restore the sets and restart
+_WSJT-X_. To switch permanently, select an installed voice and click *OK*.
+
+.Worked-before alerts
 
 Worked-before alerts use *Show DXCC, grid and worked-before status* from
 *Settings | General*. If your older settings omitted a highlight color,

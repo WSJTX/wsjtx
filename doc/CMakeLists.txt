@@ -76,6 +76,7 @@ set (UG_IMGS
   images/active_stations_QMAP.png
   images/Add_Frequency.png
   images/Add_station_info.png
+  images/alert-sounds.png
   images/algui.png
   images/AstroData_2.png
   images/Astronomical_data.png

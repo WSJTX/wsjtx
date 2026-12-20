@@ -93,6 +93,10 @@ Display* adds an *Interface theme* selector (*Follow system*, *Light*,
 Color Presets* offers palettes that preserve enabled rules and priority
 order.
 
+- *Audio alerts* can use a separate output device and your own
+`.wav` files. For example, you can substitute a chime for the spoken
+alert when someone calls you. See <<AUDIO_ALERTS,Audio alerts>>.
+
 .Where to find familiar settings
 [cols="1,1",options="header"]
 |===

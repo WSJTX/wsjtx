@@ -2,7 +2,8 @@ Open *Settings | Colors & Alerts* to edit rules and configure audio.
 For quick changes, *Filters | Edit Filters, Colors & Alerts…* opens the
 same rules with *Filters* selected. Click *Apply Rules* to save them.
 The dialog shows whether audio alerts are on. Close it before opening
-Settings to enable audio, choose a voice or test the sound.
+Settings to enable <<AUDIO_ALERTS,audio alerts>>, choose a sound set
+or change the alert output.
 
 The checkable items in the *Filters* menu update the active profile
 immediately. _WSJT-X_ imports each profile’s existing settings the first
@@ -50,6 +51,9 @@ or above −15 dB, choose *New Rule* and name it *6m New Grid (Workable)*.
 . Add a third condition, *SNR is at least*, and set it to *−15 dB*.
 . Under *Then*, select *Highlight* and *Whole decode row*. Choose a gold
   background. Click *Add Action* and select *Play alert* and *Wanted*.
+
+All rules that play *Wanted* use the same recording from the selected
+<<AUDIO_ALERTS,sound set>>.
 
 Choose *Preview* if the preview is hidden. Select the 6 m example
 *CQ W1AW FN31* at −13 dB. With audio alerts enabled, the preview shows
