@@ -56,7 +56,7 @@ namespace
 }
 
 Astro::Astro(QSettings * settings, Configuration const * configuration, QWidget * parent)
-  : QDialog {parent, Qt::WindowTitleHint}
+  : QWidget {parent}
   , settings_ {settings}
   , configuration_ {configuration}
   , ui_ {new Ui::Astro}
@@ -66,6 +66,7 @@ Astro::Astro(QSettings * settings, Configuration const * configuration, QWidget 
   //, m_dx_two_way_dop {0}
 {
   ui_->setupUi (this);
+  if (isWindow ()) setWindowFlags (Qt::Dialog | Qt::WindowTitleHint);
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Astronomical Data"));
   setBackgroundRole (QPalette::Base);
   setAutoFillBackground (true);
@@ -110,7 +111,7 @@ void Astro::read_settings ()
     case 5: ui_->rbCallDx->setChecked (true); break;
     case 10: ui_->rbNoDoppler->setChecked (true); break;
     }
-  move (settings_->value ("window/pos", pos ()).toPoint ());
+  if (isWindow ()) move (settings_->value ("window/pos", pos ()).toPoint ());
 }
 
 void Astro::write_settings ()
@@ -118,7 +119,7 @@ void Astro::write_settings ()
   SettingsGroup g (settings_, "Astro");
   settings_->setValue ("DopplerTracking", ui_->cbDopplerTracking->isChecked());
   settings_->setValue ("DopplerMethod",m_DopplerMethod);
-  settings_->setValue ("window/pos", pos ());
+  if (isWindow ()) settings_->setValue ("window/pos", pos ());
   settings_->setValue ("EnableShift", ui_->cbEnableShift->isChecked());
   settings_->setValue ("ShiftValue",ui_->sbibShift->value());
   settings_->setValue ("LockSkedFreq",ui_->cbLockSkedFreq->isChecked());
@@ -126,18 +127,19 @@ void Astro::write_settings ()
 
 void Astro::showEvent (QShowEvent * event)
 {
-  QDialog::showEvent (event);
+  QWidget::showEvent (event);
   ensure_visible ();
 }
 
 void Astro::resizeEvent (QResizeEvent * event)
 {
-  QDialog::resizeEvent (event);
+  QWidget::resizeEvent (event);
   if (isVisible ()) ensure_visible ();
 }
 
 void Astro::ensure_visible ()
 {
+  if (!isWindow ()) return;
   auto const frame = frameGeometry ();
   auto screen = QGuiApplication::primaryScreen ();
   int largest_overlap = 0;

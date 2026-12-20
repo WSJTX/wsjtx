@@ -1,7 +1,7 @@
 #ifndef FASTGRAPH_H_
 #define FASTGRAPH_H_
 
-#include <QDialog>
+#include <QWidget>
 #include <QScopedPointer>
 
 namespace Ui {
@@ -12,7 +12,7 @@ class QSettings;
 class QCloseEvent;
 class QKeyEvent;
 
-class FastGraph : public QDialog
+class FastGraph : public QWidget
 {
   Q_OBJECT
 
@@ -36,7 +36,7 @@ private slots:
 
 protected:
   void closeEvent (QCloseEvent *) override;
-  void keyPressEvent( QKeyEvent *e ) override;
+  void keyPressEvent (QKeyEvent *) override;
 
 private:
   QSettings * m_settings;

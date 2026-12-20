@@ -7,6 +7,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 
+#include "ToolWindowTestHost.hpp"
 #include "widgets/astro.h"
 #include "widgets/itoneAndicw.h"
 
@@ -18,6 +19,7 @@ class TestAstro : public QObject
   Q_OBJECT
 
 private slots:
+  void window_visibility_and_position ();
   void restores_visible_position ();
   void preserves_position_across_available_screens ();
   void recovers_unavailable_position_data ();
@@ -25,6 +27,35 @@ private slots:
   void keeps_title_bar_visible_after_layout_growth ();
   void moon_now_agrees_with_the_window ();
 };
+
+void TestAstro::window_visibility_and_position ()
+{
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  Astro window {&settings, nullptr};
+  QVERIFY (window.isWindow ());
+  QCOMPARE (window.windowType (), Qt::Dialog);
+  QVERIFY (window.windowFlags ().testFlag (Qt::WindowTitleHint));
+  QVERIFY (!(window.windowFlags () & (Qt::WindowCloseButtonHint | Qt::WindowMinMaxButtonsHint)));
+  window.setAttribute (Qt::WA_DontShowOnScreen);
+  window.show ();
+  window.move (QPoint {40, 60});
+  QTest::keyClick (&window, Qt::Key_Escape);
+  QVERIFY (window.isVisible ());
+  QVERIFY (!window.close ());
+  QVERIFY (window.isVisible ());
+  auto const saved = window.pos ();
+  QCOMPARE (settings.value ("Astro/window/pos").toPoint (), saved);
+
+  {
+    ToolWindowTestHost host;
+    Astro embedded {&settings, nullptr, &host};
+    host.checkChild (embedded);
+    embedded.write_settings ();
+  }
+  QCOMPARE (settings.value ("Astro/window/pos").toPoint (), saved);
+}
 
 // Astro::moon_now (used by the Sun and Moon noise predictor) must give the
 // distance and elevation the Astronomical Data window itself works out and shows.

@@ -1,7 +1,7 @@
 #ifndef ECHOGRAPH_H
 #define ECHOGRAPH_H
 
-#include <QDialog>
+#include <QWidget>
 #include <QScopedPointer>
 #include <QPalette>
 
@@ -13,12 +13,13 @@ namespace Ui {
 
 class QSettings;
 
-class EchoGraph : public QDialog
+class EchoGraph : public QWidget
 {
   Q_OBJECT
 
 protected:
   void closeEvent (QCloseEvent *) override;
+  void keyPressEvent (QKeyEvent *) override;
 
 public:
   explicit EchoGraph(QSettings *, QWidget *parent = 0);

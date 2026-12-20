@@ -608,6 +608,21 @@ set_tests_properties (test_configuration_udp_destinations PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   TIMEOUT 60)
 
+wsjt_qt_wrap_ui (test_graph_windows_UIS
+  ${CMAKE_SOURCE_DIR}/widgets/fastgraph.ui
+  ${CMAKE_SOURCE_DIR}/widgets/echograph.ui)
+add_executable (test_graph_windows test_graph_windows.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/fastgraph.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/fastplot.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/echograph.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/echoplot.cpp
+  ${test_graph_windows_UIS})
+target_include_directories (test_graph_windows PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries (test_graph_windows wsjt_qt wsjt_cxx wsjt_fort_common
+  ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+wsjt_add_qt_test (test_graph_windows test_graph_windows)
+set_tests_properties (test_graph_windows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 set (test_widegraph_palette_RESOURCES "<RCC><qresource prefix=\"/Palettes\">")
 foreach (palette Default Digipan)
   string (APPEND test_widegraph_palette_RESOURCES
