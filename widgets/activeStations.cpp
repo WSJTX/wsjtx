@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -71,7 +72,21 @@ ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget 
       resize (720, 380);
     }
 
-  ui->RecentStationsPlainTextEdit->setReadOnly (true);
+  auto * list = ui->RecentStationsPlainTextEdit;
+  list->setReadOnly (true);
+  list->setTextInteractionFlags (Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+  list->setAccessibleName (tr ("Active stations"));
+  list->viewport ()->installEventFilter (this);
+  ui->sbMaxAge->setAccessibleName (tr ("Maximum age (T/R periods)"));
+  ui->sbMaxRecent->setAccessibleName (tr ("Maximum stations"));
+  ui->label->setBuddy (ui->rate);
+  ui->label_2->setBuddy (ui->score);
+  ui->label_3->setBuddy (ui->bandChanges);
+  ui->bandChanges->setAccessibleName (tr ("Band changes"));
+  ui->score->setAccessibleName (tr ("Score"));
+  for (auto * box : {ui->cbWantedOnly, ui->cbReadyOnly, ui->cbWantedDays})
+    box->setFocusPolicy (Qt::StrongFocus);
+  ui->pbWantedDays->setFocusPolicy (Qt::StrongFocus);
   changeFont (font);
   read_settings ();
   setupUi(DisplayMode::Standard);
@@ -80,7 +95,6 @@ ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget 
   connect(ui->cbWantedOnly, &QCheckBox::toggled, this, &ActiveStations::on_cbWantedOnly_toggled);
   connect(ui->cbWantedDays, &QCheckBox::toggled, this, &ActiveStations::wantedDaysChanged);
   connect(ui->pbWantedDays, &QToolButton::clicked, this, &ActiveStations::chooseWantedDays);
-  connect(ui->RecentStationsPlainTextEdit, SIGNAL(cursorPositionChanged()), this, SLOT(on_textEdit_clicked()));
   connect(m_callRoster, &CallRosterWidget::callRequested,
           this, &ActiveStations::callRosterCallRequested);
 }
@@ -168,6 +182,9 @@ void ActiveStations::write_settings ()
 }
 
 void ActiveStations::setupUi(DisplayMode mode) {
+  ui->rate->setAccessibleName (mode == DisplayMode::Q65 ? tr ("QSOs") : tr ("Rate"));
+  ui->cbReadyOnly->setAccessibleName (mode == DisplayMode::Q65 ? tr ("CQ only") : tr ("Ready only"));
+  ui->cbWantedOnly->setAccessibleName (mode == DisplayMode::Fox ? tr ("My call only") : tr ("Wanted only"));
   if (mode != m_displayMode && mode == DisplayMode::Fox) setClickOK(true);
   m_displayMode=mode;
   ui->cbReadyOnly->setText(" Ready only");
@@ -209,23 +226,17 @@ void ActiveStations::setupUi(DisplayMode mode) {
 
 void ActiveStations::displayRecentStations(DisplayMode mode, QString const& t)
 {
-  setupUi(mode);
+  if (mode != m_displayMode) setupUi(mode);
   if (mode == DisplayMode::Standard) return;
 
-  bool bClickOK=m_clickOK;
-  m_clickOK=false;
   ui->RecentStationsPlainTextEdit->setPlainText(t);
   applyLineFormatting ();
-  m_clickOK=bClickOK;
 }
 
 void ActiveStations::refreshThemeColors ()
 {
-  bool const clickOK = m_clickOK;
-  m_clickOK = false;
   applyLineFormatting ();
   if (m_callRoster) m_callRoster->refreshThemeColors ();
-  m_clickOK = clickOK;
 }
 
 void ActiveStations::applyLineFormatting ()
@@ -263,24 +274,24 @@ int ActiveStations::maxAge()
   return ui->sbMaxAge->value();
 }
 
-void ActiveStations::on_textEdit_clicked()
+bool ActiveStations::eventFilter(QObject *watched, QEvent *event)
 {
-  if(m_clickOK) {
-    QTextCursor cursor;
-    QString text;
-    cursor = ui->RecentStationsPlainTextEdit->textCursor();
-    cursor.movePosition(QTextCursor::StartOfBlock);
-    cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-    text = cursor.selectedText();
-    if(text!="") {
-      int nline=text.left(2).toInt();
-      if(QGuiApplication::keyboardModifiers().testFlag(Qt::ControlModifier)) nline=-nline;
-      if (DisplayMode::Fox != m_displayMode)
-        emit callSandP(nline);
-      else
-        emit queueActiveWindowHound(text);
-    }
+  // Moving the text cursor to read or copy a decode must never call a station.
+  auto *list = ui->RecentStationsPlainTextEdit;
+  if (!m_clickOK || watched != list->viewport() || event->type() != QEvent::MouseButtonPress)
+    return QWidget::eventFilter(watched, event);
+
+  auto const *mouse = static_cast<QMouseEvent *>(event);
+  if (mouse->button() != Qt::LeftButton) return false;
+  auto const cursor = list->cursorForPosition(mouse->pos());
+  auto const text = cursor.block().text();
+  if (text.isEmpty() || mouse->pos().y() > list->cursorRect(cursor).bottom()) return false;
+  if (m_displayMode == DisplayMode::Fox) emit queueActiveWindowHound(text);
+  else {
+    int const number = text.left(2).toInt();
+    emit callSandP(mouse->modifiers().testFlag(Qt::ControlModifier) ? -number : number);
   }
+  return false;
 }
 
 void ActiveStations::setClickOK(bool b)

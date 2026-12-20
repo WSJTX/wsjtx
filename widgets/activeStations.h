@@ -73,18 +73,17 @@ protected:
   void keyPressEvent (QKeyEvent * event) override;
 
 private:
+  bool eventFilter(QObject *, QEvent *) override;
   void read_settings ();
   void write_settings ();
   void applyLineFormatting ();
   Q_SIGNAL void callSandP(int nline);
   Q_SIGNAL void activeStationsDisplay();
-  Q_SIGNAL void cursorPositionChanged();
   Q_SIGNAL void queueActiveWindowHound(QString text);
 
   Q_SLOT void on_cbReadyOnly_toggled(bool b);
   Q_SLOT void on_cbWantedOnly_toggled(bool b);
   Q_SLOT void wantedDaysChanged();
-  Q_SLOT void on_textEdit_clicked();
   void chooseWantedDays();
   void showWantedDays();
 

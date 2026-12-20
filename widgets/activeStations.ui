@@ -243,6 +243,18 @@
    </item>
   </layout>
  </widget>
+ <tabstops>
+  <tabstop>RecentStationsPlainTextEdit</tabstop>
+  <tabstop>sbMaxAge</tabstop>
+  <tabstop>cbWantedOnly</tabstop>
+  <tabstop>sbMaxRecent</tabstop>
+  <tabstop>cbReadyOnly</tabstop>
+  <tabstop>rate</tabstop>
+  <tabstop>bandChanges</tabstop>
+  <tabstop>score</tabstop>
+  <tabstop>cbWantedDays</tabstop>
+  <tabstop>pbWantedDays</tabstop>
+ </tabstops>
  <resources/>
  <connections/>
 </ui>
