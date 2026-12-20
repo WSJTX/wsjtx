@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QCoreApplication>
 #include <QTimer>
+#include <QPointer>
 #include <QMouseEvent>
 #include <QDateTime>
 #include <QTextCharFormat>
@@ -1405,6 +1406,13 @@ void DisplayText::AudioAlerts()
 {
   if (!m_config->alert_Enabled ()) return;
   static std::size_t start_index {};
+  // Both panes share the pending row alerts. A personal WAV may outlast the usual pause.
+  static QPointer<QSoundEffect> playing;
+  if (playing && playing->isPlaying ())
+    {
+      alertsTimer.start (100);
+      return;
+    }
   AlertMask pending {};
   for (auto const& alert : row_alerts)
     if (*alert.pending) pending |= alertBit (alert.type);
@@ -1415,8 +1423,8 @@ void DisplayText::AudioAlerts()
       auto const bit = alertBit (alert.type);
       if (!(pending & bit) || (pending & alert.blocked_by)) continue;
 
-      playAlertSound (m_config->voice_directory ().absoluteFilePath (QLatin1String (alert.file)), this,
-                      m_config->alert_audio_output ());
+      playing = playAlertSound (m_config->alert_sound_file (QLatin1String (alert.file)), this,
+                                m_config->alert_audio_output ());
       for (auto const& entry : row_alerts)
         if ((bit | alert.coalesces) & alertBit (entry.type)) *entry.pending = false;
       alertsTimer.start (alert.delay_ms);

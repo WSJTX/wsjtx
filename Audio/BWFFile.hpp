@@ -169,6 +169,7 @@ public:
 
   // Emulate QFile interface
   bool open (OpenMode) override;
+  bool openStrictPcm ();
   bool open (FILE *, OpenMode, FileHandleFlags = QFile::DontCloseHandle);
   bool open (int fd, OpenMode, FileHandleFlags = QFile::DontCloseHandle);
   bool copy (QString const& new_name);
@@ -227,6 +228,7 @@ protected:
   qint64 writeData (char const* data, qint64 max_size) override;
 
 private:
+  bool openFile (OpenMode, bool strict_pcm);
   class impl;
   pimpl<impl> m_;
 };

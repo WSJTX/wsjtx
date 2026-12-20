@@ -4021,7 +4021,7 @@ comments field.</string>
         <number>6</number>
        </property>
        <item>
-        <layout class="QHBoxLayout" name="decode_rule_audio_layout">
+        <layout class="QHBoxLayout" name="decode_rule_audio_layout" stretch="0,0,1,0,1">
          <item>
           <widget class="QPushButton" name="pbAlerts">
            <property name="sizePolicy">
@@ -4037,7 +4037,7 @@ comments field.</string>
             <bool>false</bool>
            </property>
            <property name="toolTip">
-            <string>Enable spoken audio alerts on the selected alert output device.</string>
+            <string>Enable audio alerts on the selected alert output device.</string>
            </property>
            <property name="text">
             <string>Enable Audio Alerts</string>
@@ -4047,7 +4047,7 @@ comments field.</string>
          <item>
           <widget class="QLabel" name="voicesLabel">
            <property name="text">
-            <string>Alert &amp;voice</string>
+            <string>Sound &amp;set</string>
            </property>
            <property name="buddy">
             <cstring>voices_combo_box</cstring>
@@ -4056,17 +4056,36 @@ comments field.</string>
          </item>
          <item>
           <widget class="QComboBox" name="voices_combo_box">
+           <property name="sizeAdjustPolicy">
+            <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+           </property>
+           <property name="minimumContentsLength">
+            <number>10</number>
+           </property>
            <property name="currentText">
-            <string notr="true">default</string>
+            <string>Default</string>
            </property>
            <property name="maxVisibleItems">
             <number>15</number>
            </property>
            <item>
             <property name="text">
-             <string>default</string>
+             <string>Default</string>
             </property>
            </item>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="manage_alert_sounds">
+           <property name="text">
+            <string>Edit sounds…</string>
+           </property>
+           <property name="toolTip">
+            <string>Preview alerts and assign your own WAV files.</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
           </widget>
          </item>
          <item>
@@ -4127,7 +4146,7 @@ comments field.</string>
             </sizepolicy>
            </property>
            <property name="toolTip">
-            <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Test the alert sounds.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            <string>Play the standard test recording. Use Edit sounds… to hear individual alerts.</string>
            </property>
            <property name="text">
             <string>Test</string>

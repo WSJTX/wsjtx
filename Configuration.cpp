@@ -151,6 +151,7 @@
 #include <QTimeZone>
 #endif
 #include "widgets/AlertSound.hpp"
+#include "widgets/AlertSoundsDialog.hpp"
 #include <QDialog>
 #include <QAction>
 #include <QKeyEvent>
@@ -1194,8 +1195,8 @@ private:
   Q_SLOT void on_cbHideCARD_clicked(bool);
   Q_SLOT void on_Contest_Name_editingFinished ();
   Q_SLOT void on_pb_test_alerts_clicked (bool);
-  void read_voices ();
-  void read_voice_directory ();
+  void show_sound_sets (int index);
+  Q_SLOT void on_manage_alert_sounds_clicked ();
   enum class TxOutputKind {Local, HamlibNetwork, Tci};
   struct TxOutputInfo
   {
@@ -1383,7 +1384,8 @@ private:
   bool alternate_erase_button_;
   bool show_country_names_;
   int LotW_days_since_upload_;
-  int voice_;
+  int sound_set_ {};
+  bool sound_set_unavailable_ {};
 
   TransceiverFactory::ParameterPack rig_params_;
   TransceiverFactory::ParameterPack presented_rig_params_;
@@ -1421,7 +1423,8 @@ private:
   QString cloudLogApiUrl_;
   QString cloudLogApiKey_;
   QString cloudLogRadioName_;
-  QDir voice_directory_;
+  AlertSoundSets sounds_;
+  AlertSoundSets next_sounds_;
   bool send_to_eqsl_;
   QString eqsl_username_;
   QString eqsl_passwd_;
@@ -2464,9 +2467,9 @@ QString Configuration::Territory4() const
   return builtin_decode_rules ().text (QStringLiteral ("Territory4"));
 }
 
-QDir Configuration::voice_directory () const
+QString Configuration::alert_sound_file (QString const& key) const
 {
-  return m_->voice_directory_;
+  return m_->sounds_.file (m_->sound_set_, key);
 }
 
 QStringList Configuration::pass_keywords() const
@@ -3008,6 +3011,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   });
   ui_->alert_audio_conflict_widget->hide ();
   connect (ui_->open_alert_audio_button, &QPushButton::clicked, self_, &Configuration::select_alert_output);
+  ui_->manage_alert_sounds->setAccessibleDescription (tr ("Preview alerts and assign your own WAV files."));
   ui_->stations_table_view->setAccessibleName (tr ("Station information table"));
   ui_->history_sources_push_button->setAccessibleName (tr ("Manage worked-before history sources"));
   ui_->worked_before_status_line_edit->setAccessibleName (tr ("Worked-before history loading status"));
@@ -3921,7 +3925,8 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->cbEraseBandActivity->setChecked(erase_BandActivity_);
   ui_->cbRxToTxAfterQSO->setChecked(set_RXtoTX_);
   ui_->pbAlerts->setChecked (alert_Enabled_);
-  ui_->voices_combo_box->setCurrentIndex (voice_);
+  next_sounds_ = sounds_;
+  show_sound_sets (sound_set_);
   refresh_decode_rule_summary ();
 
   set_cloudlog_test_state (Theme::State::Normal);
@@ -4338,7 +4343,10 @@ void Configuration::impl::read_settings ()
   erase_BandActivity_ = settings_->value("erase_BandActivity",false).toBool ();
   set_RXtoTX_ = settings_->value("set_RXtoTX",false).toBool ();
   alert_Enabled_ = settings_->value("alert_Enabled",false).toBool ();
-  voice_ = settings_->value ("Voice", 0).toInt ();
+  sounds_.load (writeable_data_dir_, app_voice_manifest_path ());
+  auto const sound_set_id = settings_->value ("AlertSoundSet").toString ();
+  sound_set_ = sounds_.selection (sound_set_id, settings_->value ("Voice", 0).toInt ());
+  sound_set_unavailable_ = !sounds_.error.isEmpty () && !sound_set_id.isEmpty ();
   alert_output_pin_.name = settings_->value ("AlertSoundOutName").toString ();
   alert_output_pin_.id = settings_->value ("AlertSoundOutId").toByteArray ();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -4348,7 +4356,6 @@ void Configuration::impl::read_settings ()
       if (!device.isNull ()) alert_output_pin_ = alert_pin (device);
     }
 #endif
-  read_voices();
   // Reset Rig to None if TCI was selected but no IP address was specified
   if (is_tci_ && settings_->value("CATTCIPort")=="") {
     rig_params_.rig_name = "None";
@@ -4626,7 +4633,13 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("erase_BandActivity", erase_BandActivity_);
   settings_->setValue ("set_RXtoTX", set_RXtoTX_);
   settings_->setValue ("alert_Enabled", alert_Enabled_);
-  settings_->setValue ("Voice", voice_);
+  // Preserve both keys while the saved sound set is temporarily unreadable.
+  if (!sound_set_unavailable_)
+    {
+      settings_->setValue ("Voice", sounds_.voice (sound_set_));
+      if (sounds_.installed (sound_set_)) settings_->remove ("AlertSoundSet");
+      else settings_->setValue ("AlertSoundSet", sounds_.sets.at (sound_set_).id);
+    }
   if (alert_output_pin_.is_default ()) settings_->remove ("AlertSoundOutName");
   else settings_->setValue ("AlertSoundOutName", alert_output_pin_.name);
   if (alert_output_pin_.id.isEmpty ()) settings_->remove ("AlertSoundOutId");
@@ -5260,6 +5273,14 @@ void Configuration::impl::accept ()
       return;
     }
 
+  auto const sound_error = next_sounds_.save (sounds_);
+  if (!sound_error.isEmpty ())
+    {
+      ui_->configuration_tabs->setCurrentWidget (ui_->decode_rules_tab);
+      MessageBox::warning_message (this, tr ("Could not save alert sounds"), sound_error);
+      return;
+    }
+
   QDialog::accept();            // do this before accessing custom
                                 // models so that any changes in
                                 // delegates in views get flushed to
@@ -5376,8 +5397,13 @@ void Configuration::impl::accept ()
       check_SWR_ = ui_->check_SWR_check_box->isChecked ();
     }
 
-  voice_ = ui_->voices_combo_box->currentIndex ();
-  read_voice_directory ();
+  sounds_ = next_sounds_;
+  int const selected_sound = ui_->voices_combo_box->currentIndex ();
+  if (selected_sound >= 0 && selected_sound < sounds_.sets.size ())
+    {
+      sound_set_ = selected_sound;
+      sound_set_unavailable_ = false;
+    }
   alert_output_pin_ = current_alert_pin ();
   committed_tx_output_ = current_tx_output ();
 
@@ -7574,58 +7600,56 @@ void Configuration::impl::on_cbHideCARD_clicked (bool)
   hideCARD_ = ui_->cbHideCARD->isChecked();
 }
 
-void Configuration::impl::read_voices ()
+void Configuration::impl::show_sound_sets (int index)
 {
-  auto const base_sounds_directory = app_sounds_directory ();
-  if (ui_->voices_combo_box->count () > 0)
+  auto * combo = ui_->voices_combo_box;
+  combo->clear ();
+  for (int i = 0; i < next_sounds_.sets.size (); ++i)
+    combo->addItem (next_sounds_.sets.at (i).name, next_sounds_.file (i, "Testing123.wav"));
+  if (sound_set_unavailable_)
     {
-      ui_->voices_combo_box->setItemData (0, base_sounds_directory.absolutePath ());
+      combo->addItem (tr ("Unavailable (using %1)").arg (combo->itemText (index)), combo->itemData (index));
+      index = combo->count () - 1;
+      combo->setItemData (index, next_sounds_.error, Qt::ToolTipRole);
     }
-
-  auto const voiceList = app_voice_manifest_path ();
-  QFile file2 {voiceList};
-  QTextStream stream2(&file2);
-  if(!voiceList.isEmpty () && file2.open (QIODevice::ReadOnly | QIODevice::Text)) {
-    auto const voice_root = QFileInfo {file2}.absoluteDir ();
-    while (!stream2.atEnd()) {
-      QString line = stream2.readLine();
-      QString voicePath;
-      QString voiceName;
-      if (!parse_app_voice_entry (line, voicePath, voiceName))
-        {
-          continue;
-        }
-      ui_->voices_combo_box->addItem (voiceName, sounds_subdirectory (voice_root, voicePath).absolutePath ());
-    }
-    stream2.flush();
-    file2.close();
-  } else {
-    voice_=0;
-  }
-  if (voice_ < 0 || voice_ >= ui_->voices_combo_box->count ())
-    {
-      voice_=0;
-    }
-  ui_->voices_combo_box->setCurrentIndex (voice_);
-  read_voice_directory ();
+  combo->setCurrentIndex (index);
 }
 
-void Configuration::impl::read_voice_directory ()
+void Configuration::impl::on_manage_alert_sounds_clicked ()
 {
-  voice_directory_.setPath (ui_->voices_combo_box->currentData ().toString ());
+  if (!next_sounds_.error.isEmpty ())
+    {
+      MessageBox::warning_message (this, tr ("Cannot manage alert sounds"), next_sounds_.error);
+      return;
+    }
+  AlertSoundsDialog dialog {next_sounds_, ui_->voices_combo_box->currentIndex (), this};
+  connect (&dialog, &AlertSoundsDialog::preview, this, [this, &dialog] (QString const& file) {
+    for (auto * sound : dialog.findChildren<QSoundEffect *> (QString {}, Qt::FindDirectChildrenOnly))
+      sound->stop ();
+    test_alert_sound (file, &dialog, current_alert_pin (), current_tx_output ());
+  });
+  if (dialog.exec () == QDialog::Accepted)
+    {
+      next_sounds_ = dialog.library ();
+      show_sound_sets (dialog.selection ());
+    }
 }
 
 void Configuration::impl::on_pb_test_alerts_clicked (bool)
 {
-  QDir const selected_voice {ui_->voices_combo_box->currentData ().toString ()};
-  test_alert_sound (selected_voice.absoluteFilePath ("Testing123.wav"), this, current_alert_pin (), current_tx_output ());
+  test_alert_sound (ui_->voices_combo_box->currentData ().toString (), this, current_alert_pin (), current_tx_output ());
 }
 
 void Configuration::impl::test_alert_sound (QString const& file, QWidget * parent,
                                             AlertOutputPin const& pin, std::optional<TxOutputInfo> const& proposed_tx) const
 {
   auto const device = alert_target (pin);
-  if (device.isNull ()) return;
+  if (device.isNull ())
+    {
+      if (proposed_tx)
+        MessageBox::warning_message (parent, tr ("The selected alert output is unavailable."));
+      return;
+    }
 
   // The active radio route is unchanged until the user accepts Settings.
   bool const active = alert_collides_with_tx (committed_tx_output_, device);
@@ -7799,7 +7823,7 @@ void Configuration::impl::update_alert_audio_status ()
   notice->setVisible (enabled && (collides || missing));
   ui_->pb_test_alerts->setEnabled (!missing);
   ui_->pb_test_alerts->setToolTip (missing ? tr ("The selected output is unavailable.")
-                                           : tr ("Play a test sound on the selected output."));
+                                           : tr ("Play the standard test recording. Use Edit sounds… to hear individual alerts."));
 
   ui_->alert_audio_conflict_widget->setVisible (enabled && collides);
   if (enabled && (collides || missing))

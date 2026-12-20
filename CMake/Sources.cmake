@@ -20,6 +20,7 @@ set (wsjt_qt_CXXSRCS
   widgets/Theme.cpp
   widgets/MessageBox.cpp
   widgets/SuggestedFrequenciesDialog.cpp
+  widgets/AlertSoundsDialog.cpp
   widgets/DecodeRulesDialog.cpp
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
@@ -45,6 +46,7 @@ set (wsjt_qt_CXXSRCS
   validators/LiveFrequencyValidator.cpp
   validators/LiveCQCallsign.cpp
   GetUserId.cpp
+  Audio/AlertSoundSets.cpp
   Audio/AudioDevice.cpp
   Audio/AudioInputSource.hpp
   Audio/HamlibAudioInput.cpp

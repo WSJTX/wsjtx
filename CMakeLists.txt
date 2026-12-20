@@ -811,6 +811,7 @@ endif ()
 add_library (wsjt_qtmm STATIC ${wsjt_qtmm_CXXSRCS} ${wsjt_qtmm_GENUISRCS})
 wsjt_enable_qt_automoc (wsjt_qtmm)
 target_link_libraries (wsjt_qtmm ${WSJT_QT_PACKAGE}::Multimedia)
+target_link_libraries (wsjt_qt wsjt_qtmm)
 
 # build the jt9 slow mode decoder driver
 generate_version_info (jt9_VERSION_RESOURCES

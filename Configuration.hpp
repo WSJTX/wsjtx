@@ -185,7 +185,7 @@ public:
   QStringList pass_keywords () const;
   QStringList blacklist_keywords () const;
   QStringList whitelist_keywords () const;
-  QDir voice_directory () const;
+  QString alert_sound_file (QString const& key) const;
   bool PWR_and_SWR() const;
   bool check_SWR() const;
 

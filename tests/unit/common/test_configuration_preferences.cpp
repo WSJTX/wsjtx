@@ -8,6 +8,8 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFocusEvent>
+#include <QFileDialog>
+#include <QTableWidget>
 #include <QFontDialog>
 #include <QHeaderView>
 #include <QLabel>
@@ -50,6 +52,7 @@
 #include "models/DecodeHighlightingModel.hpp"
 #include "models/IARURegions.hpp"
 #include "widgets/AlertSound.hpp"
+#include "widgets/AlertSoundsDialog.hpp"
 #include "widgets/DecodeRulesDialog.hpp"
 #include "widgets/LazyFillComboBox.hpp"
 #include "widgets/itoneAndicw.h"
@@ -2435,6 +2438,238 @@ private Q_SLOTS:
     QCOMPARE (language_->currentData ().toString (), QString {"en"});
   }
 
+  void personalSoundsPreserveSharedClipsAndRejectInvalidWav ()
+  {
+    QTemporaryDir data;
+    QVERIFY (data.isValid ());
+    QFile manifest {data.filePath ("voices.dat")};
+    QVERIFY (manifest.open (QIODevice::WriteOnly));
+    manifest.write ("de|German\n");
+    manifest.close ();
+    AlertSoundSets original;
+    original.load (QDir {data.path ()}, manifest.fileName ());
+    int selected = original.selection ({}, 1);
+    QCOMPARE (selected, 1);
+    auto draft = original;
+    auto const key = QStringLiteral ("Message.wav");
+    QFile invalid {data.filePath ("bad.wav")};
+    QVERIFY (invalid.open (QIODevice::WriteOnly));
+    invalid.write ("RIFF");
+    invalid.close ();
+    QVERIFY (!draft.assign (selected, key, invalid.fileName ()).isEmpty ());
+    QCOMPARE (selected, 1);
+    QCOMPARE (draft.sets.size (), original.sets.size ());
+
+    QString const source = QFINDTESTDATA ("../../../sounds/Testing123.wav");
+    QCOMPARE (draft.assign (selected, key, source), QString {});
+    auto const path = draft.file (selected, key);
+    auto const duplicate = draft.create ("Other", selected);
+    auto const id = draft.sets.at (duplicate).id;
+    {
+      AlertSoundsDialog editor {draft, duplicate, nullptr};
+      auto * table = editor.findChild<QTableWidget *> ("alert_sounds");
+      auto * preview = editor.findChild<QPushButton *> ("preview_sound");
+      QVERIFY (table && preview);
+      table->setCurrentCell (-1, -1);
+      QVERIFY (!preview->isEnabled ());
+      table->setCurrentCell (table->rowCount () - 1, 0);
+      QSignalSpy played {&editor, &AlertSoundsDialog::preview};
+      preview->click ();
+      QCOMPARE (played.count (), 1);
+      QCOMPARE (played.first ().first ().toString (), path);
+    }
+    QCOMPARE (draft.save (original), QString {});
+    original = draft;
+    draft.sets.removeAt (selected);
+    QCOMPARE (draft.save (original), QString {});
+    AlertSoundSets restored;
+    restored.load (QDir {data.path ()}, manifest.fileName ());
+    auto const removed = original.sets.at (selected).id;
+    int const base = original.voice (selected);
+    QCOMPARE (base, 1);
+    QCOMPARE (restored.selection (removed, base), base);
+    QCOMPARE (restored.selection (removed, selected), 0);
+    QCOMPARE (restored.selection (removed, -1), 0);
+    int const other = restored.selection (id, 0);
+    QCOMPARE (restored.voice (other), base);
+    QCOMPARE (restored.sets.at (other).name, QString {"Other"});
+    QCOMPARE (restored.file (other, key), path);
+    QVERIFY (QFileInfo::exists (path));
+    draft = restored;
+    draft.sets[other].clips.remove (key);
+    QCOMPARE (draft.save (restored), QString {});
+    QVERIFY (!QFileInfo::exists (path));
+    QVERIFY (QFileInfo::exists (source));
+  }
+
+  void unreadableSoundSetsPreserveSelectionUntilReplaced ()
+  {
+    auto const app = QCoreApplication::applicationName ();
+    auto const parent = QFileInfo {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.absoluteDir ();
+    QVERIFY (parent.mkpath ("."));
+    QTemporaryDir data {parent.filePath ("test-alerts-XXXXXX")};
+    QVERIFY (data.isValid ());
+    auto const cleanup = qScopeGuard ([&] {
+      configuration_.reset ();
+      QCoreApplication::setApplicationName (app);
+    });
+    QCoreApplication::setApplicationName (QFileInfo {data.path ()}.fileName ());
+    QVERIFY (QDir {data.path ()}.mkdir ("alert-sounds"));
+    QFile manifest {data.filePath ("alert-sounds/sets.json")};
+    QVERIFY (manifest.open (QIODevice::WriteOnly));
+    manifest.write ("[broken");
+    manifest.close ();
+    settings_->setValue ("Configuration/AlertSoundSet", "evening");
+    settings_->setValue ("Configuration/Voice", 999);
+    loadConfiguration ();
+    configuration_.reset ();
+    QCOMPARE (settings_->value ("Configuration/AlertSoundSet").toString (), QString {"evening"});
+    QCOMPARE (settings_->value ("Configuration/Voice").toInt (), 999);
+
+    loadConfiguration ();
+    auto * sets = dialog_->findChild<QComboBox *> ("voices_combo_box");
+    QVERIFY (sets);
+    int const unavailable = sets->currentIndex ();
+    QVERIFY (unavailable > 0);
+    QVERIFY (sets->currentText ().contains ("Unavailable"));
+    QCOMPARE (sets->currentData (), sets->itemData (0));
+    sets->setCurrentIndex (0);
+    dialog_->reject ();
+    QCOMPARE (sets->currentIndex (), unavailable);
+    ensureAudioChoices ();
+    auto * alerts = dialog_->findChild<QPushButton *> ("pbAlerts");
+    QVERIFY (alerts);
+    alerts->setChecked (true);
+    dialog_->accept ();
+    QVERIFY (configuration_->alert_Enabled ());
+    configuration_.reset ();
+    QCOMPARE (settings_->value ("Configuration/AlertSoundSet").toString (), QString {"evening"});
+    QCOMPARE (settings_->value ("Configuration/Voice").toInt (), 999);
+    QVERIFY (manifest.open (QIODevice::ReadOnly));
+    QCOMPARE (manifest.readAll (), QByteArray {"[broken"});
+    manifest.close ();
+
+    QVERIFY (manifest.open (QIODevice::WriteOnly));
+    manifest.write (R"([{"id":"evening","name":"Evening","base":"","clips":{}}])");
+    manifest.close ();
+    loadConfiguration ();
+    QCOMPARE (dialog_->findChild<QComboBox *> ("voices_combo_box")->currentText (), QString {"Evening"});
+    configuration_.reset ();
+
+    QVERIFY (manifest.open (QIODevice::WriteOnly));
+    manifest.write ("[broken");
+    manifest.close ();
+    loadConfiguration ();
+    sets = dialog_->findChild<QComboBox *> ("voices_combo_box");
+    QVERIFY (sets->currentIndex () > 0);
+    sets->setCurrentIndex (0);
+    dialog_->accept ();
+    configuration_.reset ();
+    QVERIFY (!settings_->contains ("Configuration/AlertSoundSet"));
+    QCOMPARE (settings_->value ("Configuration/Voice").toInt (), 0);
+  }
+
+  void alertSoundEditsFollowSettingsAcceptAndReject ()
+  {
+    auto const app = QCoreApplication::applicationName ();
+    auto const parent = QFileInfo {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.absoluteDir ();
+    QVERIFY (parent.mkpath ("."));
+    QTemporaryDir data {parent.filePath ("test-alerts-XXXXXX")};
+    QVERIFY (data.isValid ());
+    auto const cleanup = qScopeGuard ([&] {
+      configuration_.reset ();
+      QCoreApplication::setApplicationName (app);
+    });
+    QCoreApplication::setApplicationName (QFileInfo {data.path ()}.fileName ());
+    loadConfiguration ();
+    QCOMPARE (configuration_->writeable_data_dir ().canonicalPath (), QDir {data.path ()}.canonicalPath ());
+    auto const key = QStringLiteral ("MyCall.wav");
+    auto const original = configuration_->alert_sound_file (key);
+    auto const wanted = configuration_->alert_sound_file ("Wanted.wav");
+    auto const source = directory_.filePath ("My chime.wav");
+    QVERIFY (QFile::copy (QFINDTESTDATA ("../../../sounds/Testing123.wav"), source));
+    auto * sets = dialog_->findChild<QComboBox *> ("voices_combo_box");
+    QVERIFY (sets);
+    int const count = sets->count ();
+    QString copy;
+    auto edit = [&] (bool restore, bool accept) {
+      auto * manage = dialog_->findChild<QPushButton *> ("manage_alert_sounds");
+      QVERIFY (manage);
+      bool visited = false;
+      QObject lifetime;
+      QTimer::singleShot (0, &lifetime, [&] {
+        auto * modal = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+        auto close = qScopeGuard ([modal] { if (modal && modal->isVisible ()) modal->reject (); });
+        auto * editor = qobject_cast<AlertSoundsDialog *> (modal);
+        QVERIFY (editor);
+        auto * table = editor->findChild<QTableWidget *> ("alert_sounds");
+        auto * choose = editor->findChild<QPushButton *> ("choose_sound");
+        auto * reset = editor->findChild<QPushButton *> ("restore_sound");
+        auto * preview = editor->findChild<QPushButton *> ("preview_sound");
+        QVERIFY (table && choose && reset && preview);
+        QCOMPARE (table->item (table->currentRow (), 0)->data (Qt::UserRole).toString (), key);
+        if (restore)
+          {
+            QVERIFY (reset->isEnabled ());
+            reset->click ();
+            QVERIFY (!reset->isEnabled ());
+            QCOMPARE (editor->library ().file (editor->selection (), key), original);
+          }
+        else
+          {
+            QVERIFY (!reset->isEnabled ());
+            QTimer::singleShot (0, &lifetime, [&] {
+              auto * dialog = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+              auto dismiss = qScopeGuard ([dialog] { if (dialog && dialog->isVisible ()) dialog->reject (); });
+              auto * picker = qobject_cast<QFileDialog *> (dialog);
+              QVERIFY (picker);
+              picker->selectFile (source);
+              dialog->accept ();
+            });
+            choose->click ();
+            QCOMPARE (editor->selection (), count);
+            QCOMPARE (table->item (0, 1)->text (), QString {"My chime.wav"});
+            QVERIFY (reset->isEnabled ());
+            QVERIFY (preview->isEnabled ());
+            copy = editor->library ().file (editor->selection (), key);
+            QVERIFY (copy != source && copy != original && QFileInfo::exists (copy));
+            QCOMPARE (editor->library ().file (editor->selection (), "Wanted.wav"), wanted);
+          }
+        visited = true;
+        if (accept) editor->accept ();
+      });
+      manage->click ();
+      QVERIFY (visited);
+    };
+    edit (false, false);
+    QCOMPARE (sets->count (), count);
+    QVERIFY (!QFileInfo::exists (copy));
+    edit (false, true);
+    QCOMPARE (sets->currentIndex (), count);
+    QCOMPARE (configuration_->alert_sound_file (key), original);
+    dialog_->reject ();
+    QCOMPARE (sets->currentIndex (), 0);
+    QVERIFY (!QFileInfo::exists (copy));
+
+    ensureAudioChoices ();
+    edit (false, true);
+    QVERIFY (QFile::remove (source));
+    dialog_->accept ();
+    QCOMPARE (configuration_->alert_sound_file (key), copy);
+    configuration_.reset ();
+    loadConfiguration ();
+    QCOMPARE (configuration_->alert_sound_file (key), copy);
+    QCOMPARE (configuration_->alert_sound_file ("Wanted.wav"), wanted);
+    edit (true, true);
+    dialog_->reject ();
+    QCOMPARE (configuration_->alert_sound_file (key), copy);
+    ensureAudioChoices ();
+    edit (true, true);
+    dialog_->accept ();
+    QCOMPARE (configuration_->alert_sound_file (key), original);
+    QVERIFY (!QFileInfo::exists (copy));
+  }
+
   void alertOutputDefaultsAndMissingPinnedDevicePreserved ()
   {
     loadConfiguration ();
@@ -2621,6 +2856,22 @@ private Q_SLOTS:
     // A broken confirmation guard must never send audio to a real device.
     voices->setItemData (voices->currentIndex (), directory_.path ());
     cancelAlertTest ("Radio TX output you selected in Settings", [&] { test->click (); });
+
+    auto * manage = dialog_->findChild<QPushButton *> ("manage_alert_sounds");
+    QVERIFY (manage);
+    bool checked = false;
+    QTimer::singleShot (0, manage, [&] {
+      auto * modal = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+      auto close = qScopeGuard ([modal] { if (modal && modal->isVisible ()) modal->reject (); });
+      auto * editor = qobject_cast<AlertSoundsDialog *> (modal);
+      QVERIFY (editor);
+      cancelAlertTest ("Radio TX output you selected in Settings", [&] {
+        Q_EMIT editor->preview (directory_.filePath ("unused.wav"));
+      });
+      checked = true;
+    });
+    manage->click ();
+    QVERIFY (checked);
 
     dialog_->accept ();
     QCOMPARE (changes.count (), 1);

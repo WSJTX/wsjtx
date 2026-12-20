@@ -738,7 +738,7 @@ void TestConfigurationDialogLayout::decodeRulesPageKeepsEditingAndAudioReachable
   QCOMPARE (SettingsDialogLayout::pageScrollArea (ui.decode_rules_tab), nullptr);
   QCOMPARE (ui.voicesLabel->buddy (), ui.voices_combo_box);
   QCOMPARE (ui.alert_sound_output_label->buddy (), ui.alert_sound_output_combo_box);
-  for (auto * control : QList<QWidget *> {ui.pbAlerts, ui.voices_combo_box,
+  for (auto * control : QList<QWidget *> {ui.pbAlerts, ui.voices_combo_box, ui.manage_alert_sounds,
                                           ui.alert_sound_output_label, ui.alert_sound_output_combo_box,
                                           ui.pb_test_alerts,
                                           ui.decode_rule_audio_notice, ui.decode_rules_editor_host})
@@ -746,6 +746,10 @@ void TestConfigurationDialogLayout::decodeRulesPageKeepsEditingAndAudioReachable
       QVERIFY (control->isVisibleTo (&fixture.dialog));
       QVERIFY (ui.decode_rules_tab->rect ().contains (geometryIn (control, ui.decode_rules_tab)));
     }
+  auto const compact_width = ui.voices_combo_box->width ();
+  fixture.dialog.resize (fixture.dialog.width () + 400, fixture.dialog.height ());
+  settleLayouts ();
+  QVERIFY (ui.voices_combo_box->width () > compact_width);
 }
 
 void TestConfigurationDialogLayout::audioPathsFollowInterfaceTheme ()

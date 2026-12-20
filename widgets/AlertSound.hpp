@@ -8,7 +8,7 @@
 #include <functional>
 #include <utility>
 
-inline void playAlertSound (QString const& file, QObject * owner,
+inline QSoundEffect * playAlertSound (QString const& file, QObject * owner,
                             AudioDeviceInfo const& device,
                             std::function<void (bool)> accepted = {})
 {
@@ -16,7 +16,7 @@ inline void playAlertSound (QString const& file, QObject * owner,
   if (device.isNull () || !source.isFile () || !source.isReadable ())
     {
       if (accepted) accepted (false);
-      return;
+      return nullptr;
     }
   // Use the exact endpoint that passed the TX check, even for the system default.
   auto * effect = new QSoundEffect {device, owner};
@@ -42,7 +42,7 @@ inline void playAlertSound (QString const& file, QObject * owner,
   });
   effect->setSource (QUrl::fromLocalFile (file));
   if (effect->status () != QSoundEffect::Error) effect->play ();
-  if (!accepted) return;
+  if (!accepted) return effect;
   auto notify = [effect, completion = std::move (accepted)] () mutable {
     if (!completion || effect->status () == QSoundEffect::Loading) return;
     auto result = std::exchange (completion, {});
@@ -52,6 +52,7 @@ inline void playAlertSound (QString const& file, QObject * owner,
     QObject::connect (effect, &QSoundEffect::statusChanged, effect, std::move (notify));
   else
     notify ();
+  return effect;
 }
 
 #endif

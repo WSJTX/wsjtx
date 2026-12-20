@@ -11957,7 +11957,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
     if(ui->pbBandHopping->isChecked()) {
       bandHopping(true);  // Force band hopping to switch to the next selected frequency
     } else {
-      m_config.test_alert_sound (m_config.voice_directory ().absoluteFilePath ("Testing_long.wav"), this);
+      m_config.test_alert_sound (m_config.alert_sound_file ("Testing_long.wav"), this);
     }
     ui->pbBandHopping->clearFocus();
   }
@@ -17949,7 +17949,7 @@ void MainWindow::remove_old_files(const QString &directoryPath, int daysOld)
 
 void MainWindow::alertQSYmessage ()
 {
-  playAlertSound (app_sounds_directory ().absoluteFilePath ("Message.wav"), this,
+  playAlertSound (m_config.alert_sound_file ("Message.wav"), this,
                   m_config.alert_audio_output ());
 }
 
@@ -18980,7 +18980,7 @@ void MainWindow::playDecodeAlertSound (bool play_Wanted, bool play_DXcall, Custo
 
 QString MainWindow::decodeAlertFile (DecodeAlertSound sound) const
 {
-  return m_config.voice_directory ().absoluteFilePath (
+  return m_config.alert_sound_file (
     sound == DecodeAlertSound::DXcall ? QStringLiteral ("DXcall.wav") : QStringLiteral ("Wanted.wav"));
 }
 
