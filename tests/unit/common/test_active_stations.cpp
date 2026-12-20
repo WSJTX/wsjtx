@@ -236,7 +236,10 @@ void TestActiveStations::wantedDaysCanBeSetFromOutside()
   for (auto * cell : popup->findChildren<QToolButton *>()) {
     auto const day = cell->property("day").toDate();
     if (cell->isEnabled() && day == QDate(2026, 11, 15)) {   // the month of the newest chosen day is shown
-      cell->click();
+      QCOMPARE(cell->accessibleName(), QLocale().toString(day, QLocale::LongFormat));
+      QVERIFY(!cell->isChecked());
+      QTest::keyClick(cell, Qt::Key_Space);
+      QVERIFY(cell->isChecked());
       break;
     }
   }

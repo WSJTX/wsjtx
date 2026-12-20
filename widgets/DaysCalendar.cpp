@@ -44,10 +44,14 @@ namespace DaysCalendar
     auto header = new QHBoxLayout;
     auto previous = new QToolButton {popup};
     previous->setArrowType (Qt::LeftArrow);
+    previous->setAccessibleName (QCoreApplication::translate ("DaysCalendar", "Previous month"));
+    previous->setFocusPolicy (Qt::StrongFocus);
     auto title = new QLabel {popup};
     title->setAlignment (Qt::AlignCenter);
     auto next = new QToolButton {popup};
     next->setArrowType (Qt::RightArrow);
+    next->setAccessibleName (QCoreApplication::translate ("DaysCalendar", "Next month"));
+    next->setFocusPolicy (Qt::StrongFocus);
     header->addWidget (previous);
     header->addWidget (title, 1);
     header->addWidget (next);
@@ -73,6 +77,8 @@ namespace DaysCalendar
     for (int i = 0; i < 42; ++i)
       {
         auto cell = new QToolButton {popup};
+        cell->setCheckable (true);
+        cell->setFocusPolicy (Qt::StrongFocus);
         cell->setFixedSize (32, 24);
         cell->setAutoRaise (true);
         grid->addWidget (cell, 1 + i / 7, i % 7);
@@ -87,6 +93,8 @@ namespace DaysCalendar
     auto buttons = new QHBoxLayout;
     auto clear = new QPushButton {QCoreApplication::translate ("DaysCalendar", "Clear"), popup};
     auto close = new QPushButton {QCoreApplication::translate ("DaysCalendar", "Close"), popup};
+    clear->setFocusPolicy (Qt::StrongFocus);
+    close->setFocusPolicy (Qt::StrongFocus);
     buttons->addWidget (clear);
     buttons->addStretch ();
     buttons->addWidget (close);
@@ -111,12 +119,16 @@ namespace DaysCalendar
           bool const inMonth = day.month () == month->month ();
           cell->setText (inMonth ? QString::number (day.day ()) : QString {});
           cell->setEnabled (inMonth);
+          cell->setAccessibleName (inMonth ? QLocale ().toString (day, QLocale::LongFormat) : QString {});
+          cell->setChecked (inMonth && days->contains (day));
           cell->setProperty ("day", day);
           QString style;
-          if (inMonth && days->contains (day))
-            style = QStringLiteral ("QToolButton{background:%1;color:%2;font-weight:bold}").arg (accent.name (), accent_text.name ());
+          if (cell->isChecked ())
+            style = QStringLiteral ("QToolButton{background:%1;color:%2;font-weight:bold;border:1px solid %1}"
+                                    "QToolButton:focus{border:2px solid %2}").arg (accent.name (), accent_text.name ());
           else if (inMonth && day == today)
             style = QStringLiteral ("QToolButton{border:1px solid %1}").arg (accent.name ());
+          if (!cell->isChecked ()) style += QStringLiteral ("QToolButton:focus{border:2px solid palette(text)}");
           cell->setStyleSheet (style);
         }
       list->setText (days->isEmpty () ? none_text : text (*days, {}));
