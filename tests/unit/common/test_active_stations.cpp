@@ -7,6 +7,7 @@
 #include <QPlainTextEdit>
 #include <QSettings>
 #include <QStackedWidget>
+#include <QTableView>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QToolButton>
@@ -102,7 +103,12 @@ void TestActiveStations::clickRouting()
   QVERIFY(editor);
   widget.setAttribute(Qt::WA_DontShowOnScreen);
   widget.show();
+  auto * roster = widget.findChild<QTableView *>("callRosterTableView");
+  QVERIFY(roster);
+  QCOMPARE(widget.focusWidget(), roster);
   using Mode = ActiveStations::DisplayMode;
+  widget.setupUi(Mode::Fox);
+  QCOMPARE(widget.focusWidget(), editor);
   for (auto mode : {Mode::Fox, Mode::Q65, Mode::Q65Pileup}) {
     widget.displayRecentStations(mode, " 1. W1XYZ FN20\n 2. K1ABC FN42\n");
     widget.findChild<QLabel *>("header_label2")->setText("Translated heading");

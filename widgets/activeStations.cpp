@@ -5,6 +5,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QStackedWidget>
+#include <QTableView>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QDateTime>
@@ -220,7 +221,14 @@ void ActiveStations::setupUi(DisplayMode mode) {
 
   if (m_stack)
     {
-      m_stack->setCurrentWidget (standard ? static_cast<QWidget *> (m_callRoster) : m_legacyPage);
+      auto * page = standard ? static_cast<QWidget *> (m_callRoster) : m_legacyPage;
+      bool const focusList = isWindow () && (m_stack->currentWidget () != page || !focusWidget ());
+      m_stack->setCurrentWidget (page);
+      if (focusList)
+        {
+          if (standard) m_callRoster->tableView ()->setFocus ();
+          else ui->RecentStationsPlainTextEdit->setFocus ();
+        }
     }
 }
 
