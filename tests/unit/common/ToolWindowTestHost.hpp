@@ -2,6 +2,7 @@
 #define TOOLWINDOWTESTHOST_HPP
 
 #include <QAccessible>
+#include <QApplication>
 #include <QComboBox>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -12,6 +13,18 @@
 class ToolWindowTestHost final : public QWidget
 {
 public:
+  // Links, tables and exclusive buttons need application focus even in a hidden test host.
+  void activate ()
+  {
+    setAttribute (Qt::WA_DontShowOnScreen);
+    show ();
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
+    QApplication::setActiveWindow (this);
+    QT_WARNING_POP
+    QVERIFY (isActiveWindow ());
+  }
+
   // The two edits bracket the panel in the host's native focus chain.
   void checkTabOrder (QStringList const& names)
   {

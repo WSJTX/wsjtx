@@ -9,6 +9,8 @@
 #include <QFont>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -90,18 +92,24 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   setWindowTitle (QApplication::applicationName () + " - " + tr ("LiveCQView"));
   credit_->setText (tr ("Spots from <a href=\"https://w3sz.com/livecq.html\">LiveCQ</a>."));
   credit_->setOpenExternalLinks (true);
+  credit_->setTextInteractionFlags (Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+  credit_->setFocusPolicy (Qt::StrongFocus);
   credit_->setWordWrap (true);               // so it can shrink with the window
   model_.set_band_of (std::move (band_of));
   model_.set_sources (false, true);
   model_.set_keep_seconds (3600);                // LiveCQ is asked for the last hour: nothing older is held
   table_->setModel (&model_);
-  table_->setSelectionMode (QAbstractItemView::NoSelection);
+  table_->setAccessibleName (tr ("LiveCQ spots"));
+  table_->setTabKeyNavigation (false);
+  table_->installEventFilter (this);
+  table_->setSelectionMode (QAbstractItemView::SingleSelection);
   table_->setItemDelegate (new OwnCallDelegate {[this] (int row) {
       return !only_my_call_ && row >= 0 && row < model_.rowCount ()
         && 0 == model_.visible (row).sender.compare (last_.call.trimmed (), Qt::CaseInsensitive);
     }, table_});
   table_->setToolTip (tr ("<html><head/><body>"
-                          "<p>With <i>Only my call</i> unchecked, click a row to select that station.</p>"
+                          "<p>With <i>Only my call</i> unchecked, click a row to load that station. "
+                          "Or select a spot with the arrow keys or Space, then press Enter.</p>"
                           "<p>Its call, grid, sked frequency, mode and period are transferred to the main window. "
                           "Tx is not enabled.</p></body></html>"));
   table_->setEditTriggers (QAbstractItemView::NoEditTriggers);
@@ -139,6 +147,8 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   wanted_box_->setObjectName ("wanted");
   hide_mine_box_->setObjectName ("hidemine");
   latest_box_->setObjectName ("latest");
+  for (auto * box : {my_call_box_, wanted_box_, hide_mine_box_, latest_box_})
+    box->setFocusPolicy (Qt::StrongFocus);
   my_call_box_->setToolTip (tr ("<html><head/><body><p>Check to show only the spots of your own call.</p>"
                                 "<p>Unchecked, the spots of all stations on the band of the main window are shown.</p>"
                                 "</body></html>"));
@@ -168,6 +178,7 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   third->addWidget (latest_box_);
   third->addStretch (1);
   clear_button_->setObjectName ("clear");
+  clear_button_->setFocusPolicy (Qt::StrongFocus);
   clear_button_->setMinimumWidth (1);             // may be squeezed, like the other controls
   clear_button_->setToolTip (tr ("<html><head/><body><p>Empty the list.</p>"
                                  "<p>Spots dated no later than the newest one held (of any station) are ignored from "
@@ -205,11 +216,18 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   connect (wanted_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_only_wanted);
   connect (hide_mine_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_hide_my_call);
   connect (latest_box_, &QCheckBox::toggled, this, &LiveCQViewWindow::set_latest_only);
-  connect (table_, &QTableView::clicked, this, [this] (QModelIndex const& index) {
-      if (only_my_call_ || !index.isValid () || index.row () >= model_.rowCount ()) return;
-      auto const& row = model_.visible (index.row ());
-      Q_EMIT station_clicked ({row.sender, row.sender_grid, row.mode, row.sked, row.when});
-    });
+  connect (table_, &QTableView::clicked, this, &LiveCQViewWindow::select_station);
+  connect (table_->selectionModel (), &QItemSelectionModel::selectionChanged, this,
+           [this] (QItemSelection const& selected) {
+             if (selected.isEmpty ()) selected_spot_.reset ();
+             else
+               {
+                 auto const index = selected.first ().topLeft ();
+                 selected_spot_ = SelectedSpot {model_.visible (index.row ()), index.column ()};
+               }
+           });
+  connect (&model_, &QAbstractItemModel::dataChanged, this, &LiveCQViewWindow::restore_selection);
+  connect (&model_, &QAbstractItemModel::modelReset, this, &LiveCQViewWindow::restore_selection);
   connect (days_box_, &WantedDaysControl::changed, this, [this] {
       if (wanted_applied_) model_.refresh ();        // the calls wanted are those not worked on the days
       update_status ();
@@ -458,6 +476,48 @@ void LiveCQViewWindow::write_settings ()
   settings_->setValue ("onlyWanted", only_wanted_);
   settings_->setValue ("hideMyCall", hide_my_call_);
   settings_->setValue ("latestOnly", latest_only_);
+}
+
+void LiveCQViewWindow::restore_selection ()
+{
+  // A full list can replace the report at a still-valid model index.
+  if (!selected_spot_) return;
+  auto const& spot = selected_spot_->report;
+  for (int i = 0; i < model_.rowCount (); ++i)
+    {
+      auto const& row = model_.visible (i);
+      if (row.when != spot.when || row.sender != spot.sender || row.receiver != spot.receiver
+          || row.band != spot.band || row.mode != spot.mode || row.sked != spot.sked) continue;
+      auto const index = model_.index (i, selected_spot_->column);
+      if (!table_->selectionModel ()->isSelected (index)) table_->setCurrentIndex (index);
+      return;
+    }
+  selected_spot_.reset ();
+  table_->clearSelection ();
+}
+
+void LiveCQViewWindow::select_station (QModelIndex const& index)
+{
+  if (only_my_call_ || !index.isValid () || index.row () >= model_.rowCount ()) return;
+  auto const& row = model_.visible (index.row ());
+  Q_EMIT station_clicked ({row.sender, row.sender_grid, row.mode, row.sked, row.when});
+}
+
+bool LiveCQViewWindow::eventFilter (QObject * watched, QEvent * event)
+{
+  if (watched == table_ && event->type () == QEvent::KeyPress)
+    {
+      auto const * key = static_cast<QKeyEvent *> (event);
+      if ((key->key () == Qt::Key_Return || key->key () == Qt::Key_Enter)
+          && !(key->modifiers () & ~Qt::KeypadModifier))
+        {
+          auto const index = table_->currentIndex ();
+          if (!key->isAutoRepeat () && table_->selectionModel ()->isSelected (index))
+            select_station (index);
+          return true;
+        }
+    }
+  return QWidget::eventFilter (watched, event);
 }
 
 void LiveCQViewWindow::showEvent (QShowEvent * e)

@@ -16,6 +16,7 @@
 #include <QtTest>
 
 #include "widgets/HeardByWindow.hpp"
+#include "../common/ToolWindowTestHost.hpp"
 #include "heard_by_fake_broker.hpp"
 #include "livecq_fake_server.hpp"
 
@@ -56,6 +57,27 @@ class TestHeardByWindow : public QObject
 
 private Q_SLOTS:
   void initTestCase () {qRegisterMetaType<QList<HeardByReport>> ();}
+
+  void keyboard_navigation ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    ToolWindowTestHost host;
+    HeardByWindow w {&settings, QFont {}, [] {return HeardByWindow::Context {"K1ABC", "FN42", "FT8", "3cm"};},
+                     band_of, {}, {}, &host};
+    w.set_mqtt (nowhere (), {});
+    w.tick ();
+    w.model ()->add_report (report ("W1AW", "FN31", "FT8", 10489541745ULL, 4, QDateTime::currentSecsSinceEpoch ()));
+    w.tick ();
+    QCOMPARE (w.model ()->rowCount (), 1);
+    host.activate ();
+    QString const credit {"Data from PSK Reporter by Philip Gladstone. Live spots from mqtt.pskreporter.info "
+                          "by Tom Fanning M0LTE. Spots from LiveCQ."};
+    // Tab enters the label, then visits each of its three links.
+    host.checkTabOrder ({"Encrypted (TLS)", "Spot source", "Reception reports", "Clear", credit, credit, credit, credit});
+  }
 
   // Qt does not word-wrap a plain-text tooltip, so a long one runs across the screen; a rich-text one wraps.
   void the_tooltips_are_rich_text_so_that_they_wrap ()

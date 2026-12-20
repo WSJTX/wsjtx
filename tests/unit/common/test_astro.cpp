@@ -47,11 +47,7 @@ void TestAstro::keyboard_navigation ()
   QVERIFY (tracking->isChecked ());
   host.checkTabOrder ({"Doppler tracking", "None", "Sked frequency (kHz)", "Set kHz",
                        "Transmit shift (MHz)", "Enable transmit shift", "Echo dither", "Lock sked frequency"});
-  // Exclusive radio navigation uses QApplication's focus widget, even in a hidden test host.
-  QT_WARNING_PUSH
-  QT_WARNING_DISABLE_DEPRECATED
-  QApplication::setActiveWindow (&host);
-  QT_WARNING_POP
+  host.activate ();
   none->setFocus ();
   QVERIFY (none->hasFocus ());
   QTest::keyClick (none, Qt::Key_Up);
