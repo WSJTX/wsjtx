@@ -29,8 +29,8 @@ include::settings-filters.adoc[]
   *System Contrast* suppresses rule highlight colors.
 
 The orange and blue lists provide separate pasteable fields for callsigns,
-grids, and directional CQ terms (such as `POTA`), callsign prefixes (add `*`
-after a one-letter prefix such as `K*` to include compound prefixes), and
+grids, and directional CQ terms (such as `POTA`), callsign prefixes (add `+*+`
+after a one-letter prefix such as `+K*+` to include compound prefixes), and
 2- or 3-character excluded prefixes (such as `KH6`). Both lists can highlight
 matches and play the Wanted alert independently. If a legacy pattern uses
 unsupported syntax, you can edit the original text. *Convert to structured
