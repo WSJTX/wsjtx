@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QSettings>
@@ -349,6 +350,52 @@ private Q_SLOTS:
     SunNoiseDialog again {&settings};
     QVERIFY (again.result ().valid);
     QVERIFY (std::abs (again.flux () - 59.39) < 0.01);
+  }
+
+  void keyboard_navigation ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    ToolWindowTestHost host;
+    SunNoiseDialog panel {&settings, [] {return SunNoise::MoonNow {true, 372000.0, 33.0};}, &host};
+    auto * tabs = panel.findChild<QTabWidget *> ();
+    QVERIFY (tabs);
+    host.checkTabOrder ({"Predict", "Frequency (MHz)", "Dish diameter", "Aperture efficiency",
+                         "Loss ahead of preamp", "Preamp noise figure (at +20 C)",
+                         "Cold-sky antenna temperature", "Fetch from Learmonth"});
+    tabs->setCurrentIndex (1);
+    host.checkTabOrder ({"Settings", "Cable and preamp temperature", "Preamp NF change per degree C",
+                         "Sun disk diameter", "Apply beam fill to the Sun", "Moon temperature",
+                         "Moon distance now, from my station", "Quiet-Sun flux at 1415 MHz",
+                         "Quiet-Sun flux at 2695 MHz", "Quiet-Sun flux at 4995 MHz", "Quiet-Sun flux at 15400 MHz"});
+  }
+
+  void keyboard_details_and_close ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    SunNoiseDialog window {&settings};
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    auto * tabs = window.findChild<QTabWidget *> ();
+    auto * buttons = window.findChild<QDialogButtonBox *> ();
+    QVERIFY (tabs && buttons);
+    tabs->tabBar ()->setFocus ();
+    QTest::keyClick (tabs->tabBar (), Qt::Key_Right);
+    QTest::keyClick (tabs->tabBar (), Qt::Key_Right);
+    QCOMPARE (tabs->currentIndex (), 2);
+    auto * details = tabs->currentWidget ()->findChild<QLabel *> ();
+    QVERIFY (details && !details->text ().isEmpty ());
+    QTest::keyClick (tabs->tabBar (), Qt::Key_Tab);
+    QCOMPARE (window.focusWidget (), details);
+    QTest::keySequence (details, QKeySequence::SelectAll);
+    QVERIFY (details->hasSelectedText ());
+    QTest::keyClick (details, Qt::Key_Tab);
+    QCOMPARE (window.focusWidget (), buttons->button (QDialogButtonBox::Close));
+    QTest::keyClick (window.focusWidget (), Qt::Key_Tab, Qt::ShiftModifier);
+    QCOMPARE (window.focusWidget (), details);
   }
 
   void window_geometry_and_escape ()
