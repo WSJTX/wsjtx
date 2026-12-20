@@ -63,6 +63,8 @@ CabrilloLogWindow::CabrilloLogWindow (QSettings * settings, Configuration const 
 {
   setWindowTitle (QApplication::applicationName () + " - Cabrillo Log");
   m_->ui_.setupUi (this);
+  m_->ui_.log_table_view->setAccessibleName (tr ("Cabrillo log"));
+  m_->ui_.nQSO_lineEdit->setAccessibleName (tr ("QSO count"));
   m_->format_model_.setSourceModel (m_->log_model_);
   m_->ui_.log_table_view->setModel (&m_->format_model_);
   set_log_view (m_->ui_.log_table_view);
