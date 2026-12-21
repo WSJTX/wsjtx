@@ -802,7 +802,7 @@ private slots:
                          , bool fast_mode, quint32 tr_period, quint32 rx_df, QString const& dx_call
                          , QString const& dx_grid, bool generate_messages);
   void annotate_callsign (QString const& callsign, bool sort_order_provided, quint32 sort_order);
-  void callSandP2(int nline);
+  void callSandP2(int nline, bool doubleClick);
   void qmapCallSandP(QMapDecodeRecord const& record, bool doubleClick);
   void refreshHoundQueueDisplay();
   void queueActiveWindowHound2(QString text);
@@ -1785,6 +1785,7 @@ private:
   QString m_freeTextMsg;
   QString m_freeTextMsg0;
   std::array<QString, MaxActiveStationRows> m_ready2call;
+  Frequency m_q65SelectionDial = 0;
   std::array<QString, MaxQ65PileupCallers> m_callers;
   // Q65 Pileup mode: selected DX call whose last Tx was copied by a decode.
   // The value is consumed by the next matching Q65 Tx message.

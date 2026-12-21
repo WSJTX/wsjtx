@@ -95,7 +95,7 @@ void TestActiveStations::clickRouting()
   QVERIFY(directory.isValid());
   QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
   ActiveStations widget(&settings, QFont{});
-  QSignalSpy station(&widget, SIGNAL(callSandP(int)));
+  QSignalSpy station(&widget, &ActiveStations::callSandP);
   QSignalSpy hound(&widget, SIGNAL(queueActiveWindowHound(QString)));
   QVERIFY(station.isValid());
   QVERIFY(hound.isValid());
@@ -133,7 +133,35 @@ void TestActiveStations::clickRouting()
     QCOMPARE(hound.count(), mode == Mode::Fox ? 1 : 0);
     QCOMPARE(station.count(), mode == Mode::Fox ? 0 : 1);
     if (mode == Mode::Fox) QCOMPARE(hound.at(0).at(0).toString(), QString(" 2. K1ABC FN42"));
-    else QCOMPARE(station.at(0).at(0).toInt(), 2);
+    else {
+      QCOMPARE(station.at(0).at(0).toInt(), 2);
+      QVERIFY(!station.at(0).at(1).toBool());
+    }
+    QTest::mouseDClick(editor->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+    QCOMPARE(hound.count(), mode == Mode::Fox ? 1 : 0);
+    if (mode == Mode::Q65) {
+      QCOMPARE(station.count(), 2);
+      QCOMPARE(station.last().at(0).toInt(), 2);
+      QVERIFY(station.last().at(1).toBool());
+
+      auto const first = editor->cursorRect(QTextCursor(editor->document()->firstBlock())).center();
+      QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::NoModifier, first);
+      QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+      QCOMPARE(station.count(), 4);
+      QCOMPARE(station.last().at(0).toInt(), -2);
+      QVERIFY(!station.last().at(1).toBool());
+      QTest::mouseDClick(editor->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+      QCOMPARE(station.count(), 5);
+      QCOMPARE(station.last().at(0).toInt(), -2);
+      QVERIFY(station.last().at(1).toBool());
+
+      QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+      widget.displayRecentStations(mode, " 1. W1XYZ FN20\n 2. W9XYZ EN50\n");
+      QTest::mouseDClick(editor->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+      QCOMPARE(station.count(), 6);
+    } else {
+      QCOMPARE(station.count(), mode == Mode::Fox ? 0 : 1);
+    }
     if (mode == Mode::Q65Pileup) {
       QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
       QCOMPARE(station.count(), 2);
@@ -148,7 +176,7 @@ void TestActiveStations::fullPileupSelection()
   QVERIFY(directory.isValid());
   QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
   ActiveStations widget(&settings, QFont{});
-  QSignalSpy station(&widget, SIGNAL(callSandP(int)));
+  QSignalSpy station(&widget, &ActiveStations::callSandP);
   QVERIFY(station.isValid());
   auto editor = widget.findChild<QPlainTextEdit *>("RecentStationsPlainTextEdit");
   QVERIFY(editor);

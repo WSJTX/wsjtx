@@ -20,6 +20,7 @@
 #include <QVector>
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 #include "CallRosterWidget.hpp"
 #include "SettingsGroup.hpp"
@@ -187,6 +188,7 @@ void ActiveStations::setupUi(DisplayMode mode) {
   ui->cbReadyOnly->setAccessibleName (mode == DisplayMode::Q65 ? tr ("CQ only") : tr ("Ready only"));
   ui->cbWantedOnly->setAccessibleName (mode == DisplayMode::Fox ? tr ("My call only") : tr ("Wanted only"));
   if (mode != m_displayMode && mode == DisplayMode::Fox) setClickOK(true);
+  if (mode != m_displayMode) m_pressedQ65Row.clear();
   m_displayMode=mode;
   ui->cbReadyOnly->setText(" Ready only");
   ui->cbWantedOnly->setText(tr("# Wanted only"));
@@ -286,9 +288,12 @@ bool ActiveStations::eventFilter(QObject *watched, QEvent *event)
 {
   // Moving the text cursor to read or copy a decode must never call a station.
   auto *list = ui->RecentStationsPlainTextEdit;
-  if (!m_clickOK || watched != list->viewport() || event->type() != QEvent::MouseButtonPress)
+  bool const doubleClick = event->type() == QEvent::MouseButtonDblClick;
+  if (watched != list->viewport() || (!doubleClick && event->type() != QEvent::MouseButtonPress))
     return QWidget::eventFilter(watched, event);
 
+  auto const pressedRow = std::exchange(m_pressedQ65Row, QString{});
+  if (!m_clickOK || (doubleClick && m_displayMode != DisplayMode::Q65)) return false;
   auto const *mouse = static_cast<QMouseEvent *>(event);
   if (mouse->button() != Qt::LeftButton) return false;
   auto const cursor = list->cursorForPosition(mouse->pos());
@@ -296,8 +301,11 @@ bool ActiveStations::eventFilter(QObject *watched, QEvent *event)
   if (text.isEmpty() || mouse->pos().y() > list->cursorRect(cursor).bottom()) return false;
   if (m_displayMode == DisplayMode::Fox) emit queueActiveWindowHound(text);
   else {
+    // A redraw can put a different station under the pointer between clicks.
+    if (doubleClick && text != pressedRow) return false;
+    if (!doubleClick && m_displayMode == DisplayMode::Q65) m_pressedQ65Row = text;
     int const number = text.left(2).toInt();
-    emit callSandP(mouse->modifiers().testFlag(Qt::ControlModifier) ? -number : number);
+    emit callSandP(mouse->modifiers().testFlag(Qt::ControlModifier) ? -number : number, doubleClick);
   }
   return false;
 }

@@ -53,6 +53,7 @@ public:
   void setWantedDays(bool on, QSet<QDate> const& days);
   // The box or the days were changed in this window.
   Q_SIGNAL void wantedDaysEdited();
+  Q_SIGNAL void callSandP(int nline, bool doubleClick);
   void setRate(int n);
   void setScore(int n);
   void setBandChanges(int n);
@@ -77,7 +78,6 @@ private:
   void read_settings ();
   void write_settings ();
   void applyLineFormatting ();
-  Q_SIGNAL void callSandP(int nline);
   Q_SIGNAL void activeStationsDisplay();
   Q_SIGNAL void queueActiveWindowHound(QString text);
 
@@ -89,6 +89,7 @@ private:
 
   QSet<QDate> m_wantedDays;                     // chosen days, kept while unchecked
 
+  QString m_pressedQ65Row;
   DisplayMode m_displayMode = DisplayMode::Standard;
   QSettings * settings_;
   QString m_textbuffer="";                      // F/H mode band decodes

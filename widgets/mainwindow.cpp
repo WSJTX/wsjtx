@@ -5875,7 +5875,7 @@ void MainWindow::on_actionActiveStations_triggered()
   m_ActiveStationsWidget->showNormal();
   m_ActiveStationsWidget->raise();
   m_ActiveStationsWidget->activateWindow();
-  connect(m_ActiveStationsWidget.data(), SIGNAL(callSandP(int)),this,SLOT(callSandP2(int)),static_cast<Qt::ConnectionType>(Qt::UniqueConnection));
+  connect (m_ActiveStationsWidget.data (), &ActiveStations::callSandP, this, &MainWindow::callSandP2, Qt::UniqueConnection);
   // connect up another signal to handle clicks in the Activity window when in Fox mode
   connect(m_ActiveStationsWidget.data(), SIGNAL(queueActiveWindowHound(QString)),this,SLOT(queueActiveWindowHound2(QString)),static_cast<Qt::ConnectionType>(Qt::UniqueConnection));
   connect(m_ActiveStationsWidget.data(), SIGNAL(activeStationsDisplay()),this,SLOT(ARRL_Digi_Display()),static_cast<Qt::ConnectionType>(Qt::UniqueConnection));
@@ -7945,7 +7945,7 @@ void MainWindow::queueActiveWindowHound2(QString line) {
   }
 }
 
-void MainWindow::callSandP2(int n)
+void MainWindow::callSandP2(int n, bool doubleClick)
 {
   setBestSPArmed (false);
   QScopedValueRollback<bool> selectionContext {m_bDoubleClicked};
@@ -7953,6 +7953,7 @@ void MainWindow::callSandP2(int n)
   bool bCtrl = (n<0);
   n=qAbs(n)-1;
   if(n<0) return;
+  if (doubleClick && (m_mode != "Q65" || m_specOp != SpecOp::NONE)) return;
   QStringList w;
   if(m_mode=="Q65" and m_specOp==SpecOp::Q65_PILEUP) {
     if(n>=MaxQ65PileupCallers) return;
@@ -7984,16 +7985,30 @@ void MainWindow::callSandP2(int n)
   if(m_mode!="Q65" and m_ready2call[n]=="") return;
   w=m_ready2call[n].split(' ', SkipEmptyParts);
 
-  bool frequency_changed = false;
   if(m_mode=="Q65") {
     if(w.size() < 7) return;
-    if(!bCtrl) {                          //Do not reset m_operatingFrequency.rx () if CTRL was down
+    if (doubleClick) {
+      // The press already requested the QSY, which may still be pending.
+      if (m_q65SelectionDial && m_q65SelectionDial == m_operatingFrequency.rx ()
+          && ui->dxCallEntry->text () == w[4] && !ui->autoButton->isChecked ())
+        ui->autoButton->click ();
+      return;
+    }
+    bool frequency_changed = false;
+    if(!bCtrl) {
       double kHz=w[1].toDouble();
       int nMHz=m_operatingFrequency.rx ()/1000000;
       frequency_changed = requestNominalFrequencyChange (
         (nMHz*1000 + kHz)* 1000, FrequencyRequestOrigin::User);
     }
+    m_q65SelectionDial = (frequency_changed || bCtrl) ? m_operatingFrequency.rx () : 0;
     applyQ65StationSelection ({w[4], w[5], w[3], w[2], w[6]=="0"});
+    if (m_specOp == SpecOp::NONE) {
+      if (ui->autoButton->isChecked ()) ui->autoButton->click ();
+      if (frequency_changed || (bCtrl && reapplyCurrentRigFrequencyCorrection ()))
+        setXIT (ui->TxFreqSpinBox->value ());
+      return;
+    }
   } else {
     if(w.size() < 6) return;
     cancelAutomaticCQSelection ();
@@ -8025,12 +8040,6 @@ void MainWindow::callSandP2(int n)
       if((ms-ms0)>500) ui->autoButton->click(); // Disable Tx on single click
     } else if((ms-ms0)<=500) {
       ui->autoButton->click(); // Enable Tx again, on double click
-    }
-    if(m_mode=="Q65" && m_ActiveStationsWidget!=NULL) {
-      if (frequency_changed || (bCtrl && reapplyCurrentRigFrequencyCorrection ()))
-        {
-          setXIT (ui->TxFreqSpinBox->value ());
-        }
     }
   } else {
     if(ui->autoButton->isChecked()) {
