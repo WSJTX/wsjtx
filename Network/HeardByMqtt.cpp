@@ -24,6 +24,213 @@ namespace
     out.append (char (b.size () & 0xff));
     return out + b;
   }
+
+  QString share_key_for (HeardByMqtt::Options const& options, QString const& topic)
+  {
+    return QStringLiteral ("%1|%2|%3|%4|%5|%6")
+      .arg (options.host.trimmed ().toLower ())
+      .arg (options.port_in_use ())
+      .arg (options.tls ? QLatin1Char ('1') : QLatin1Char ('0'))
+      .arg (options.tls_name.trimmed ().toLower (),
+            options.status_topic,
+            topic);
+  }
+}
+
+HeardByMqttShare::HeardByMqttShare (QObject * parent)
+  : QObject {parent}
+{
+  clock_.start ();
+}
+
+HeardByMqttShare::~HeardByMqttShare ()
+{
+  auto channels = std::move (channels_);
+  channels_.clear ();
+  for (auto& [key, ch] : channels)
+    {
+      for (auto const& sub : ch.subscribers)
+        {
+          if (sub && sub->shared_channel_ == ch.client.data ())
+            {
+              sub->finish_shared_check (false);
+              if (ch.client) ch.client->disconnect (sub.data ());
+              sub->shared_channel_.clear ();
+            }
+        }
+      if (ch.client)
+        {
+          ch.client->disconnect (this);
+          ch.client->stop ();
+          delete ch.client.data ();
+        }
+    }
+}
+
+HeardByMqtt * HeardByMqttShare::attach (HeardByMqtt * subscriber, QString const& key,
+                                        QString const& topic, QString const& call)
+{
+  auto it = channels_.find (key);
+  bool created = false;
+  if (it == channels_.end ())
+    {
+      Channel ch;
+      auto * raw = new HeardByMqtt {subscriber->options (), this};
+      ch.client = raw;
+      connect (raw, &HeardByMqtt::feed_checked, this, [this, raw] (bool delivering) {
+          on_channel_feed_checked (raw, delivering);
+        });
+      connect (raw, &HeardByMqtt::status_changed, this, [this, raw] (QString const&) {
+          on_channel_status_changed (raw);
+        });
+      it = channels_.emplace (key, std::move (ch)).first;
+      created = true;
+    }
+  if (!it->second.subscribers.contains (subscriber))
+    {
+      it->second.subscribers.push_back (subscriber);
+    }
+  auto * client = it->second.client.data ();
+  if (created && client)
+    {
+      client->start (topic, call);
+    }
+  return client;
+}
+
+void HeardByMqttShare::detach (HeardByMqtt * subscriber, HeardByMqtt * client)
+{
+  for (auto it = channels_.begin (); it != channels_.end (); ++it)
+    {
+      if (it->second.client.data () != client) continue;
+      it->second.subscribers.removeAll (subscriber);
+      it->second.subscribers.removeAll (nullptr);
+      it->second.checkers.removeAll (subscriber);
+      it->second.checkers.removeAll (nullptr);
+      if (it->second.subscribers.isEmpty ())
+        {
+          auto * client_to_close = it->second.client.data ();
+          channels_.erase (it);
+          if (client_to_close)
+            {
+              client_to_close->disconnect (this);
+              client_to_close->stop ();
+              client_to_close->deleteLater ();
+            }
+        }
+      else if (it->second.checkers.isEmpty () && it->second.client && it->second.client->checking ())
+        {
+          it->second.client->cancel_check ();
+        }
+      return;
+    }
+}
+
+void HeardByMqttShare::reconnect_channel (HeardByMqtt * client, int min_gap_ms)
+{
+  for (auto& [key, ch] : channels_)
+    {
+      if (ch.client.data () != client) continue;
+      auto const now = clock_.elapsed ();
+      if (min_gap_ms > 0 && ch.last_reconnect_ms >= 0 && now - ch.last_reconnect_ms < min_gap_ms)
+        {
+          return;
+        }
+      ch.last_reconnect_ms = now;
+      if (ch.client) ch.client->reconnect ();
+      return;
+    }
+}
+
+void HeardByMqttShare::begin_check (HeardByMqtt * subscriber, HeardByMqtt * client, int window_ms)
+{
+  for (auto& [key, ch] : channels_)
+    {
+      if (ch.client.data () != client) continue;
+      if (!ch.checkers.contains (subscriber)) ch.checkers.push_back (subscriber);
+      if (ch.client)
+        {
+          // Give the shared check a small slack over the subscriber timer so
+          // the subscriber handles its own timeout without triggering a brief
+          // re-subscribe on a 1 ms race.
+          int const channel_window = window_ms + 50;
+          if (!ch.client->checking ()) ch.client->check_feed (channel_window);
+          else ch.client->extend_check (channel_window);
+        }
+      return;
+    }
+}
+
+void HeardByMqttShare::end_check (HeardByMqtt * subscriber, HeardByMqtt * client)
+{
+  for (auto& [key, ch] : channels_)
+    {
+      if (ch.client.data () != client) continue;
+      ch.checkers.removeAll (subscriber);
+      ch.checkers.removeAll (nullptr);
+      if (ch.checkers.isEmpty () && ch.client && ch.client->checking ())
+        {
+          ch.client->cancel_check ();
+        }
+      return;
+    }
+}
+
+void HeardByMqttShare::on_channel_feed_checked (HeardByMqtt * client, bool delivering)
+{
+  QList<QPointer<HeardByMqtt>> notify;
+  for (auto& [key, ch] : channels_)
+    {
+      if (ch.client.data () != client) continue;
+      if (delivering)
+        {
+          notify = std::move (ch.checkers);
+          ch.checkers.clear ();
+        }
+      else
+        {
+          // Clean up any dead pointers; remaining active checkers still have
+          // their own timers, so keep the underlying check alive if needed.
+          ch.checkers.removeAll (nullptr);
+          int max_remaining = 0;
+          for (auto const& sub : ch.checkers)
+            {
+              if (sub && sub->checking_ && sub->check_timer_->isActive ())
+                max_remaining = qMax (max_remaining, sub->check_timer_->remainingTime ());
+            }
+          if (max_remaining > 25 && ch.client && ch.client->subscribed ())
+            {
+              ch.client->check_feed (max_remaining + 50);
+            }
+          else
+            {
+              notify = std::move (ch.checkers);
+              ch.checkers.clear ();
+            }
+        }
+      break;
+    }
+  for (auto const& sub : notify)
+    {
+      if (sub) sub->finish_shared_check (true, delivering);
+    }
+}
+
+void HeardByMqttShare::on_channel_status_changed (HeardByMqtt * client)
+{
+  if (!client || client->subscribed ()) return;
+  QList<QPointer<HeardByMqtt>> cancel_list;
+  for (auto& [key, ch] : channels_)
+    {
+      if (ch.client.data () != client) continue;
+      cancel_list = std::move (ch.checkers);
+      ch.checkers.clear ();
+      break;
+    }
+  for (auto const& sub : cancel_list)
+    {
+      if (sub) sub->finish_shared_check (false);
+    }
 }
 
 HeardByMqtt::HeardByMqtt (QObject * parent)
@@ -177,8 +384,49 @@ QByteArray HeardByMqtt::unsubscribe_packet (quint16 id, QString const& topic)
 
 // ---- control ---------------------------------------------------------------
 
+void HeardByMqtt::set_share (HeardByMqttShare * share)
+{
+  if (share_ == share) return;
+  if (shared_channel_) stop ();
+  share_ = share;
+}
+
+bool HeardByMqtt::running () const
+{
+  return shared_channel_ ? shared_channel_->running () : state_ != State::Idle;
+}
+
+bool HeardByMqtt::subscribed () const
+{
+  return shared_channel_ ? shared_channel_->subscribed () : state_ == State::Subscribed;
+}
+
+bool HeardByMqtt::in_backoff () const
+{
+  return shared_channel_ ? shared_channel_->in_backoff () : state_ == State::Backoff;
+}
+
+QString HeardByMqtt::status () const
+{
+  return shared_channel_ ? shared_channel_->status () : status_;
+}
+
+HeardByMqtt::Stats const& HeardByMqtt::stats () const
+{
+  return shared_channel_ ? shared_channel_->stats () : stats_;
+}
+
 void HeardByMqtt::check_feed (int window_ms)
 {
+  if (options_.status_topic.isEmpty ()) return;
+  if (shared_channel_)
+    {
+      if (!shared_channel_->subscribed () || checking_) return;
+      checking_ = true;
+      check_timer_->start (window_ms);
+      if (share_) share_->begin_check (this, shared_channel_.data (), window_ms);
+      return;
+    }
   if (State::Subscribed != state_ || checking_) return;
   checking_ = true;
   check_first_.clear ();
@@ -186,11 +434,33 @@ void HeardByMqtt::check_feed (int window_ms)
   write (subscribe_packet (2, options_.status_topic));
 }
 
+void HeardByMqtt::extend_check (int window_ms)
+{
+  if (!checking_ || State::Subscribed != state_) return;
+  if (check_timer_->remainingTime () < window_ms)
+    {
+      check_timer_->start (window_ms);
+    }
+}
+
+void HeardByMqtt::finish_shared_check (bool emit_result, bool delivering)
+{
+  if (!checking_) return;
+  checking_ = false;
+  check_timer_->stop ();
+  if (emit_result) Q_EMIT feed_checked (delivering);
+}
+
 void HeardByMqtt::cancel_check ()
 {
   if (!checking_) return;
   checking_ = false;
   check_timer_->stop ();
+  if (shared_channel_)
+    {
+      if (share_) share_->end_check (this, shared_channel_.data ());
+      return;
+    }
   if (State::Subscribed == state_) write (unsubscribe_packet (3, options_.status_topic));
 }
 
@@ -200,6 +470,18 @@ void HeardByMqtt::start (QString const& topic, QString const& call)
   topic_ = topic;
   call_ = call;
   stopping_ = false;
+  if (share_)
+    {
+      auto const key = share_key_for (options_, topic_);
+      shared_channel_ = share_->attach (this, key, topic_, call_);
+      if (shared_channel_)
+        {
+          connect (shared_channel_.data (), &HeardByMqtt::spot, this, &HeardByMqtt::spot);
+          connect (shared_channel_.data (), &HeardByMqtt::status_changed, this, &HeardByMqtt::set_status);
+          set_status (shared_channel_->status ());
+          return;
+        }
+    }
   delay_ms_ = options_.backoff_min_ms;
   start_connection ();
 }
@@ -207,6 +489,17 @@ void HeardByMqtt::start (QString const& topic, QString const& call)
 void HeardByMqtt::stop ()
 {
   stopping_ = true;
+  if (shared_channel_)
+    {
+      finish_shared_check (false);
+      auto * ch = shared_channel_.data ();
+      ch->disconnect (this);
+      shared_channel_.clear ();
+      if (share_) share_->detach (this, ch);
+      state_ = State::Idle;
+      set_status (tr ("stopped"));
+      return;
+    }
   if (State::Subscribed == state_ && socket_)
     {
       socket_->write (QByteArray {"\xe0\x00", 2});   // DISCONNECT
@@ -216,6 +509,20 @@ void HeardByMqtt::stop ()
   retry_timer_->stop ();
   state_ = State::Idle;
   set_status (tr ("stopped"));
+}
+
+void HeardByMqtt::reconnect (int min_gap_ms)
+{
+  if (shared_channel_)
+    {
+      if (share_) share_->reconnect_channel (shared_channel_.data (), min_gap_ms);
+      else shared_channel_->reconnect ();
+      return;
+    }
+  if (State::Idle == state_ || topic_.isEmpty ()) return;
+  auto const topic = topic_;
+  auto const call = call_;
+  start (topic, call);
 }
 
 void HeardByMqtt::set_status (QString const& s)
@@ -301,6 +608,7 @@ void HeardByMqtt::start_connection ()
 
 bool HeardByMqtt::encrypted () const
 {
+  if (shared_channel_) return shared_channel_->encrypted ();
   auto const * s = qobject_cast<QSslSocket const *> (socket_.data ());
   return State::Subscribed == state_ && s && s->isEncrypted ();
 }

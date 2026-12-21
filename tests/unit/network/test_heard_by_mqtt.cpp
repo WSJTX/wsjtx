@@ -369,6 +369,9 @@ private Q_SLOTS:
     QCOMPARE (o.port_in_use (), quint16 {1883});          // plain unless asked
     o.tls = true;
     QCOMPARE (o.port_in_use (), quint16 {1884});          // 1883 would only fail
+    o.explicit_port = true;
+    QCOMPARE (o.port_in_use (), quint16 {1883});          // explicit TLS port 1883 is preserved
+    o.explicit_port = false;
     o.port = 4000;
     QCOMPARE (o.port_in_use (), quint16 {4000});          // a chosen port is kept
   }
@@ -488,6 +491,141 @@ private Q_SLOTS:
         c.stop ();
         b.finish ();
       }
+  }
+
+  // ---- Shared connections (HeardByMqttShare) ------------------------------
+
+  void shared_channel_deduplicates_reconnects_and_detaches_safely ()
+  {
+    Broker b {{[] (Broker& br, Conn& c) {
+                 if (!br.handshake (c)) return;
+                 Broker::send (c, Broker::publish ("t", json (sp ("FIRST", 1))));
+                 br.listen (c, 2500);
+               },
+               [] (Broker& br, Conn& c) {
+                 if (!br.handshake (c)) return;
+                 Broker::send (c, Broker::publish ("t", json (sp ("SECOND", 2))));
+                 br.listen (c, 2500);
+               }}};
+    b.start_and_wait ();
+
+    HeardByMqttShare share;
+    auto const opts = fast (b.port ());
+    HeardByMqtt c1 {opts};
+    HeardByMqtt c2 {opts};
+    c1.set_share (&share);
+    c2.set_share (&share);
+
+    QSignalSpy s1 {&c1, &HeardByMqtt::spot};
+    QSignalSpy s2 {&c2, &HeardByMqtt::spot};
+    c1.start ("t", "K1ABC");
+    QTRY_COMPARE_WITH_TIMEOUT (s1.count (), 1, 3000);
+    QCOMPARE (share.active_connections (), 1);
+    QCOMPARE (b.connections (), 1);
+
+    c2.start ("t", "K1ABC");
+    QVERIFY (c2.subscribed ());
+    QCOMPARE (share.active_connections (), 1);
+    QCOMPARE (b.connections (), 1);
+
+    // Reconnecting through one subscriber reconnects the shared transport for both.
+    c1.reconnect (60000);
+    QTRY_COMPARE_WITH_TIMEOUT (b.connections (), 2, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT (s1.count (), 2, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT (s2.count (), 1, 3000);
+    QCOMPARE (s2.at (0).at (0).toJsonObject ()["rc"].toString (), QString {"SECOND"});
+
+    // A second subscriber requesting a rate-limited reconnect within the cooldown
+    // window must not bounce the shared connection a second time.
+    c2.reconnect (60000);
+    QTest::qWait (150);
+    QCOMPARE (b.connections (), 2);
+
+    // Stopping the last subscriber from inside its own spot signal must not crash (deleteLater).
+    c1.stop ();
+    QCOMPARE (share.active_connections (), 1);
+    bool stopped_in_slot = false;
+    connect (&c2, &HeardByMqtt::spot, &c2, [&] (QJsonObject const&, bool) {
+        stopped_in_slot = true;
+        c2.stop ();
+      });
+    c2.reconnect ();
+    QTRY_VERIFY_WITH_TIMEOUT (stopped_in_slot, 3000);
+    QCOMPARE (share.active_connections (), 0);
+    QVERIFY (!c2.running ());
+    QCoreApplication::processEvents ();
+    b.finish ();
+  }
+
+  void shared_channel_isolates_per_subscriber_feed_checks ()
+  {
+    Broker b {{[] (Broker& br, Conn& c) {
+                 if (!br.handshake (c)) return;
+                 br.listen (c, 5000, [&br] (Conn& c, QString const& topic) {
+                     Broker::send (c, Broker::publish (topic, "2026-12-20T10:00:00Z"));
+                     br.sleep (250);
+                     Broker::send (c, Broker::publish (topic, "2026-12-20T10:00:01Z"));
+                   });
+               }}};
+    b.start_and_wait ();
+
+    HeardByMqttShare share;
+    auto const opts = fast (b.port ());
+    HeardByMqtt c1 {opts};
+    HeardByMqtt c2 {opts};
+    c1.set_share (&share);
+    c2.set_share (&share);
+
+    QSignalSpy chk1 {&c1, &HeardByMqtt::feed_checked};
+    QSignalSpy chk2 {&c2, &HeardByMqtt::feed_checked};
+    c1.start ("t", "K1ABC");
+    c2.start ("t", "K1ABC");
+    QTRY_VERIFY_WITH_TIMEOUT (c1.subscribed () && c2.subscribed (), 3000);
+
+    // Both subscribers start a feed check; c1 cancels immediately.
+    // c2 must still receive feed_checked(true), while c1 receives nothing.
+    c1.check_feed (2000);
+    c2.check_feed (2000);
+    QVERIFY (c1.checking () && c2.checking ());
+    c1.cancel_check ();
+    QVERIFY (!c1.checking () && c2.checking ());
+
+    QTRY_COMPARE_WITH_TIMEOUT (chk2.count (), 1, 3000);
+    QCOMPARE (chk2.at (0).at (0).toBool (), true);
+    QCOMPARE (chk1.count (), 0);
+    QVERIFY (!c2.checking ());
+    QTRY_VERIFY_WITH_TIMEOUT (b.unsubscribes () >= 1, 2000);
+
+    c1.stop ();
+    c2.stop ();
+    b.finish ();
+  }
+
+  void shared_channel_keeps_different_endpoints_separate ()
+  {
+    Broker b1 {{[] (Broker& br, Conn& c) {if (br.handshake (c)) br.listen (c, 2000);}}};
+    Broker b2 {{[] (Broker& br, Conn& c) {if (br.handshake (c)) br.listen (c, 2000);}}};
+    b1.start_and_wait ();
+    b2.start_and_wait ();
+
+    HeardByMqttShare share;
+    HeardByMqtt c1 {fast (b1.port ())};
+    HeardByMqtt c2 {fast (b2.port ())};
+    c1.set_share (&share);
+    c2.set_share (&share);
+
+    c1.start ("t", "K1ABC");
+    c2.start ("t", "K1ABC");
+    QTRY_VERIFY_WITH_TIMEOUT (c1.subscribed () && c2.subscribed (), 3000);
+    QCOMPARE (share.active_connections (), 2);
+    QCOMPARE (b1.connections (), 1);
+    QCOMPARE (b2.connections (), 1);
+
+    c1.stop ();
+    c2.stop ();
+    QCOMPARE (share.active_connections (), 0);
+    b1.finish ();
+    b2.finish ();
   }
 };
 

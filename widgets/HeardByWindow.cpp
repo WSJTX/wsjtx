@@ -254,7 +254,7 @@ void HeardByWindow::reconnect_if_still_silent ()
     }
   last_reconnect_ms_ = clock_.elapsed ();
   reconnected_ = true;
-  mqtt_.stop ();                              // started again by the next tick, perhaps on the other server
+  mqtt_.reconnect (timing_.reconnect_every_ms);
 }
 
 // One line of text a row.  The style sheet's font is in the table's metrics only once the
