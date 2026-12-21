@@ -1,4 +1,5 @@
 #include "Configuration.hpp"
+#include "Audio/AudioOutputFormat.hpp"
 #include "DecodeRuleSettings.hpp"
 #include "FrequencyAdapter.hpp"
 #include "RadioModePolicy.hpp"
@@ -986,7 +987,13 @@ private:
   void find_audio_devices ();
   AudioDeviceInfo find_audio_device (AudioDirection, QComboBox *, QString const& device_name);
   void load_audio_devices (AudioDirection, QComboBox *, AudioDeviceInfo *);
+  void populate_audio_devices (AudioDirection, QComboBox *, AudioDeviceInfo *,
+                               QList<AudioDeviceInfo> const& devices);
   void update_audio_channels (QComboBox const *, int, QComboBox *, bool);
+  bool is_local_audio_output_active () const;
+  QString output_channel_issue (int device_index, AudioDevice::Channel channel) const;
+  void update_output_channel_status ();
+  void restore_output_audio_channel (AudioDevice::Channel channel);
 
   void load_network_interfaces (CheckableItemComboBox *, QStringList current);
   Q_SLOT void validate_network_interfaces (QString const&);
@@ -1545,6 +1552,7 @@ private:
   AudioDevice::Channel next_audio_output_channel_;
   AlertOutputPin alert_output_pin_;
   mutable QString alert_audio_issue_;
+  QString default_output_channel_tooltip_;
   TxOutputInfo committed_tx_output_;
   FileDownload cty_download_;
   FileDownload call3_download_;
@@ -3010,6 +3018,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     update_alert_audio_status ();
   });
   ui_->alert_audio_conflict_widget->hide ();
+  default_output_channel_tooltip_ = ui_->sound_output_channel_combo_box->toolTip ();
+  ui_->sound_output_channel_warning_label->hide ();
   connect (ui_->open_alert_audio_button, &QPushButton::clicked, self_, &Configuration::select_alert_output);
   ui_->manage_alert_sounds->setAccessibleDescription (tr ("Preview alerts and assign your own WAV files."));
   ui_->stations_table_view->setAccessibleName (tr ("Station information table"));
@@ -3327,10 +3337,15 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     });
   connect (ui_->hamlib_audio_tx_check_box, &QCheckBox::toggled, this, [this] {
       ui_->sound_output_combo_box->setEnabled (!ui_->hamlib_audio_tx_check_box->isChecked ());
+      update_output_channel_status ();
       update_alert_audio_status ();
     });
   connect (ui_->tci_audio_check_box, &QCheckBox::toggled, this, [this] {
+      update_output_channel_status ();
       update_alert_audio_status ();
+    });
+  connect (ui_->sound_output_channel_combo_box, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] {
+      update_output_channel_status ();
     });
 
   // set up dynamic loading of audio devices
@@ -3346,8 +3361,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
       QSignalBlocker block {ui_->sound_output_combo_box};
       load_audio_devices (AudioDirection::Output, ui_->sound_output_combo_box, &next_audio_output_device_);
       block.unblock ();
-      update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
-      ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
+      restore_output_audio_channel (next_audio_output_channel_);
       update_alert_audio_status ();
       QGuiApplication::restoreOverrideCursor ();
     });
@@ -4422,8 +4436,15 @@ void Configuration::impl::find_audio_devices ()
       if (!saved_name.isEmpty () || output->currentData ().isValid ()) output->clear ();
       next_audio_output_device_ = find_audio_device (AudioDirection::Output, output, saved_name);
       next_audio_output_channel_ = AudioDevice::fromString (settings_->value ("AudioOutputChannel", "Mono").toString ());
-      update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
-      ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
+      restore_output_audio_channel (next_audio_output_channel_);
+    }
+  else
+    {
+      if (ui_->sound_output_channel_combo_box->currentIndex () != next_audio_output_channel_)
+        {
+          ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
+        }
+      update_output_channel_status ();
     }
 }
 
@@ -4789,8 +4810,13 @@ void Configuration::impl::set_rig_invariants ()
     find_audio_devices ();
     ui_->sound_input_channel_combo_box->setCurrentIndex (0);
     ui_->sound_output_channel_combo_box->setCurrentIndex (0);
+    update_output_channel_status ();
   }
-  if (was_tci != is_tci_) update_alert_audio_status ();
+  if (was_tci != is_tci_)
+    {
+      update_output_channel_status ();
+      update_alert_audio_status ();
+    }
   set_cat_test_state (Theme::State::Normal);
   ui_->CAT_poll_interval_label->setEnabled (available && !asynchronous_CAT);
   ui_->CAT_poll_interval_spin_box->setEnabled (available && !asynchronous_CAT);
@@ -5039,6 +5065,36 @@ bool Configuration::impl::validate ()
       find_tab (ui_->sound_output_combo_box);
       MessageBox::information_message (this, tr ("Invalid audio output device"));
       // don't reject as we can work without an audio output
+    }
+
+  if (is_local_audio_output_active ())
+    {
+      auto const output_index = ui_->sound_output_combo_box->currentIndex ();
+      auto const output_data = ui_->sound_output_combo_box->itemData (output_index);
+      auto const output_info = output_data.canConvert<audio_info_type> ()
+        ? output_data.value<audio_info_type> () : audio_info_type {};
+      auto const selected_output_device = output_info.first;
+      auto const selected_channel_index = ui_->sound_output_channel_combo_box->currentIndex ();
+      auto const selected_output_channel = static_cast<AudioDevice::Channel> (selected_channel_index);
+      bool const has_output_capabilities = !selected_output_device.isNull () && !output_info.second.isEmpty ();
+      bool const output_channel_missing = has_output_capabilities
+        && (selected_channel_index < AudioDevice::Mono || selected_channel_index > AudioDevice::Both);
+      QString const output_channel_error = output_channel_missing
+        ? tr ("Select a supported audio output channel for %1.")
+            .arg (ui_->sound_output_combo_box->itemText (output_index))
+        : output_channel_issue (output_index, selected_output_channel);
+      bool const switched_to_local = committed_tx_output_.kind != TxOutputKind::Local;
+      bool const output_route_changed = selected_output_device != audio_output_device_
+        || selected_output_channel != audio_output_channel_;
+      if (!output_channel_error.isEmpty ()
+          && (output_route_changed || switched_to_local
+              || ui_->configuration_tabs->currentWidget () == ui_->audio_tab))
+        {
+          find_tab (ui_->sound_output_channel_combo_box);
+          MessageBox::warning_message (this, tr ("Unsupported audio output channel"),
+                                       output_channel_error);
+          return false;
+        }
     }
 
   if (RadioValidationError::invalid_ptt_method == radio_error)
@@ -5331,9 +5387,12 @@ void Configuration::impl::accept ()
     }
   Q_ASSERT (next_audio_input_channel_ <= AudioDevice::Right);
 
-  if (next_audio_output_channel_ != static_cast<AudioDevice::Channel> (ui_->sound_output_channel_combo_box->currentIndex ()))
+  auto const selected_output_channel_index = ui_->sound_output_channel_combo_box->currentIndex ();
+  if (selected_output_channel_index >= AudioDevice::Mono
+      && selected_output_channel_index <= AudioDevice::Both
+      && next_audio_output_channel_ != static_cast<AudioDevice::Channel> (selected_output_channel_index))
     {
-      next_audio_output_channel_ = static_cast<AudioDevice::Channel> (ui_->sound_output_channel_combo_box->currentIndex ());
+      next_audio_output_channel_ = static_cast<AudioDevice::Channel> (selected_output_channel_index);
     }
   Q_ASSERT (next_audio_output_channel_ <= AudioDevice::Both);
 
@@ -6709,10 +6768,9 @@ void Configuration::impl::on_refresh_push_button_clicked ()
 //  default_audio_output_device_selected_ = load_audio_devices (AudioDirection::Output, ui_->sound_output_combo_box, &audio_output_device_);
 
   update_audio_channels (ui_->sound_input_combo_box, ui_->sound_input_combo_box->currentIndex (), ui_->sound_input_channel_combo_box, false);
-  update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
 
   ui_->sound_input_channel_combo_box->setCurrentIndex (audio_input_channel_);
-  ui_->sound_output_channel_combo_box->setCurrentIndex (audio_output_channel_);
+  restore_output_audio_channel (audio_output_channel_);
 
   restart_sound_input_device_ = false;
   restart_sound_output_device_ = false;
@@ -6728,6 +6786,7 @@ void Configuration::impl::on_tci_audio_check_box_clicked(bool checked)
     ui_->sound_input_channel_combo_box->setCurrentIndex (0);
     ui_->sound_output_channel_combo_box->setCurrentIndex (0);
   }
+  update_output_channel_status ();
 }
 
 void Configuration::impl::on_hamlib_audio_rx_attenuation_spin_box_valueChanged (
@@ -9132,7 +9191,9 @@ AudioDeviceInfo Configuration::impl::find_audio_device (AudioDirection mode, QCo
       if (selected != devices.cend ())
         {
           QList<QVariant> channel_counts;
-          auto scc = audio_channel_counts (*selected, mode == AudioDirection::Input ? input_sample_rate_ : 48000);
+          auto const scc = mode == AudioDirection::Output
+            ? AudioOutputFormat::supportedChannelCounts (*selected, AudioOutputFormat::default_sample_rate_hz)
+            : audio_channel_counts (*selected, input_sample_rate_);
           copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
           combo_box->insertItem (0, audio_device_display_name (*selected, devices),
                                  QVariant::fromValue (audio_info_type {*selected, channel_counts}));
@@ -9155,6 +9216,23 @@ AudioDeviceInfo Configuration::impl::find_audio_device (AudioDirection mode, QCo
 
 // load the available audio devices into the selection combo box
 void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * combo_box, AudioDeviceInfo * device)
+{
+  Q_EMIT self_->enumerating_audio_devices ();
+  if (sortAlphabetically_ && is_tci_ && tci_audio_)
+    {
+      combo_box->clear ();
+      QList<QVariant> channel_counts;
+      channel_counts.append (1);
+      combo_box->addItem ("TCI audio", channel_counts);
+      return;
+    }
+  auto const devices = available_audio_devices (mode);
+  populate_audio_devices (mode, combo_box, device, devices);
+}
+
+void Configuration::impl::populate_audio_devices (AudioDirection mode, QComboBox * combo_box,
+                                                  AudioDeviceInfo * device,
+                                                  QList<AudioDeviceInfo> const& devices)
 {
   using std::copy;
   using std::back_inserter;
@@ -9181,22 +9259,11 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
     combo_box->setCurrentIndex (index);
   };
 
-  Q_EMIT self_->enumerating_audio_devices();
-
   if (sortAlphabetically_) {
-    auto const& devices = available_audio_devices (mode);
     printf ("rig_active_ is: %d and tci_audio_ is %d\n", rig_active_, tci_audio_);
     qDebug () << "qDebug says rig_active_ is: " << rig_active_ << '\n';
     qDebug () << "qDebug says tci_audio_ is: " << tci_audio_ << '\n';
     int current_index = -1;
-    if (is_tci_ && tci_audio_) {
-      QList<QVariant> channel_counts;
-      QList<int> scc({1});
-      copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
-      combo_box->addItem ("TCI audio", channel_counts);
-      current_index = 0;
-      return;
-    }
     // Use a vector to store device names and associated audio_info_type
     std::vector<std::pair<QString, audio_info_type>> device_items;
 
@@ -9211,8 +9278,11 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
 #endif
       // Convert supported channel counts into something we can store in the item model
       QList<QVariant> channel_counts;
-      auto scc = audio_channel_counts (p, sample_rate);
-      if (scc.isEmpty ()) continue;
+      auto const scc = mode == AudioDirection::Output
+        ? AudioOutputFormat::supportedChannelCounts (p, sample_rate)
+        : audio_channel_counts (p, sample_rate);
+      // Keep the currently selected output device even when capabilities are empty/unknown.
+      if (scc.isEmpty () && !(mode == AudioDirection::Output && p == selected_device)) continue;
       copy(scc.cbegin(), scc.cend(), back_inserter(channel_counts));
 
       audio_info_type info = qMakePair(p, channel_counts);
@@ -9233,14 +9303,14 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
     }
     select_current_device (current_index);
   } else {
-    Q_EMIT self_->enumerating_audio_devices ();
     int current_index = -1;
-    auto const& devices = available_audio_devices (mode);
     Q_FOREACH (auto const& p, devices) {
 
       // convert supported channel counts into something we can store in the item model
       QList<QVariant> channel_counts;
-      auto scc = audio_channel_counts (p, sample_rate);
+      auto const scc = mode == AudioDirection::Output
+        ? AudioOutputFormat::supportedChannelCounts (p, sample_rate)
+        : audio_channel_counts (p, sample_rate);
       copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
 
       combo_box->addItem (audio_device_display_name (p, devices), QVariant::fromValue (audio_info_type {p, channel_counts}));
@@ -9340,14 +9410,25 @@ QStringList Configuration::impl::get_selected_network_interfaces (CheckableItemC
 // enable only the channels that are supported by the selected audio device
 void Configuration::impl::update_audio_channels (QComboBox const * source_combo_box, int index, QComboBox * combo_box, bool allow_both)
 {
+  auto const data = source_combo_box->itemData (index);
+  auto const supported = data.canConvert<audio_info_type> ()
+    ? data.value<audio_info_type> ().second : QList<QVariant> {};
+  bool const output_channel = combo_box == ui_->sound_output_channel_combo_box;
+
   // disable all items
   for (int i (0); i < combo_box->count (); ++i)
     {
       combo_box->setItemData (i, combo_box_item_disabled, Qt::UserRole - 1);
+      if (output_channel)
+        {
+          combo_box->setItemData (i, supported.isEmpty ()
+                                    ? QString {}
+                                    : tr ("Not supported by the selected output device at 48 kHz, 16-bit PCM."),
+                                  Qt::ToolTipRole);
+        }
     }
 
-  Q_FOREACH (QVariant const& v
-             , (source_combo_box->itemData (index).value<audio_info_type> ().second))
+  Q_FOREACH (QVariant const& v, supported)
     {
       // enable valid options
       int n {v.toInt ()};
@@ -9355,16 +9436,119 @@ void Configuration::impl::update_audio_channels (QComboBox const * source_combo_
         {
           combo_box->setItemData (AudioDevice::Left, combo_box_item_enabled, Qt::UserRole - 1);
           combo_box->setItemData (AudioDevice::Right, combo_box_item_enabled, Qt::UserRole - 1);
+          if (output_channel)
+            {
+              combo_box->setItemData (AudioDevice::Left, QString {}, Qt::ToolTipRole);
+              combo_box->setItemData (AudioDevice::Right, QString {}, Qt::ToolTipRole);
+            }
           if (allow_both)
             {
               combo_box->setItemData (AudioDevice::Both, combo_box_item_enabled, Qt::UserRole - 1);
+              if (output_channel)
+                {
+                  combo_box->setItemData (AudioDevice::Both, QString {}, Qt::ToolTipRole);
+                }
             }
         }
       else if (1 == n)
         {
           combo_box->setItemData (AudioDevice::Mono, combo_box_item_enabled, Qt::UserRole - 1);
+          if (output_channel)
+            {
+              combo_box->setItemData (AudioDevice::Mono, QString {}, Qt::ToolTipRole);
+            }
         }
     }
+  if (output_channel)
+    {
+      update_output_channel_status ();
+    }
+}
+
+bool Configuration::impl::is_local_audio_output_active () const
+{
+  return !ui_->hamlib_audio_tx_check_box->isChecked ()
+    && !(is_tci_ && ui_->tci_audio_check_box->isChecked ());
+}
+
+QString Configuration::impl::output_channel_issue (int device_index, AudioDevice::Channel channel) const
+{
+  if (!is_local_audio_output_active ()) return {};
+  if (device_index < 0 || device_index >= ui_->sound_output_combo_box->count ()) return {};
+  if (channel < AudioDevice::Mono || channel > AudioDevice::Both) return {};
+  auto const data = ui_->sound_output_combo_box->itemData (device_index);
+  if (!data.canConvert<audio_info_type> ()) return {};
+  auto const info = data.value<audio_info_type> ();
+  // Missing devices and empty capability lists provide no definitive channel mismatch.
+  if (info.first.isNull () || info.second.isEmpty ()) return {};
+
+  int const required = AudioDevice::Mono == channel ? 1 : 2;
+  bool has_mono {false};
+  bool has_stereo {false};
+  for (QVariant const& v : info.second)
+    {
+      int const count = v.toInt ();
+      if (count == required) return {};
+      if (count == 1) has_mono = true;
+      else if (count == 2) has_stereo = true;
+    }
+
+  auto const channel_name = QString::fromLatin1 (AudioDevice::toString (channel));
+  auto const device_name = ui_->sound_output_combo_box->itemText (device_index);
+  if (required == 2 && has_mono)
+    {
+      return tr ("Output channel \"%1\" is not supported by %2 at 48 kHz, 16-bit PCM (only mono is reported). Select Mono to transmit, or choose a stereo-capable device.")
+        .arg (channel_name, device_name);
+    }
+  if (required == 1 && has_stereo)
+    {
+      return tr ("Output channel \"Mono\" is not supported by %1 at 48 kHz, 16-bit PCM (only stereo is reported). Select Left, Right, or Both to transmit, or choose a mono-capable device.")
+        .arg (device_name);
+    }
+  return tr ("Output channel \"%1\" is not supported by %2 at 48 kHz, 16-bit PCM. Select a supported channel or choose another output device.")
+    .arg (channel_name, device_name);
+}
+
+void Configuration::impl::update_output_channel_status ()
+{
+  auto const channel_index = ui_->sound_output_channel_combo_box->currentIndex ();
+  auto const issue = output_channel_issue (ui_->sound_output_combo_box->currentIndex (),
+                                           static_cast<AudioDevice::Channel> (channel_index));
+  auto * label = ui_->sound_output_channel_warning_label;
+  auto * combo = ui_->sound_output_channel_combo_box;
+  label->setVisible (!issue.isEmpty ());
+  if (!issue.isEmpty ())
+    {
+      label->setTextFormat (Qt::PlainText);
+      label->setText (issue);
+      label->setToolTip (issue);
+      label->setAccessibleDescription (issue);
+      label->setMargin (4);
+      Theme::setState (label, Theme::State::Warning);
+      combo->setToolTip (issue);
+      combo->setAccessibleDescription (issue);
+      Theme::setState (combo, Theme::State::Warning);
+    }
+  else
+    {
+      label->clear ();
+      label->setToolTip ({});
+      label->setAccessibleDescription ({});
+      combo->setToolTip (default_output_channel_tooltip_);
+      combo->setAccessibleDescription ({});
+      Theme::setState (combo, Theme::State::Normal);
+    }
+}
+
+void Configuration::impl::restore_output_audio_channel (AudioDevice::Channel channel)
+{
+  update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (),
+                         ui_->sound_output_channel_combo_box, true);
+  if (ui_->sound_output_channel_combo_box->currentIndex () != int (channel))
+    {
+      ui_->sound_output_channel_combo_box->setCurrentIndex (int (channel));
+    }
+  update_output_channel_status ();
 }
 
 void Configuration::impl::find_tab (QWidget * target)

@@ -12,6 +12,7 @@
 
 #include "Logger.hpp"
 #include "Audio/AudioDevice.hpp"
+#include "Audio/AudioOutputFormat.hpp"
 
 #include "moc_soundout.cpp"
 
@@ -182,18 +183,7 @@ void SoundOutput::restart (QIODevice * source, TxEvidence::TxPlaybackContext con
 #endif
   if (deviceAvailable)
     {
-      format = m_device.preferredFormat ();
-      //  qDebug () << "Preferred audio output format:" << format;
-      format.setChannelCount (m_channels);
-      format.setSampleRate (48000);
-#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
-      format.setSampleFormat (QAudioFormat::Int16);
-#else
-      format.setCodec ("audio/pcm");
-      format.setSampleType (QAudioFormat::SignedInt);
-      format.setSampleSize (16);
-      format.setByteOrder (QAudioFormat::Endian (QSysInfo::ByteOrder));
-#endif
+      format = AudioOutputFormat::makeFormat (m_device, int (m_channels));
       if (!format.isValid ())
         {
           failure = tr ("Requested output audio format is not valid.");

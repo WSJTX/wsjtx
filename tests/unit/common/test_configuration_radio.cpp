@@ -22,6 +22,10 @@
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
+#if defined(WSJTX_HAVE_QT6_MULTIMEDIA_PRIVATE)
+#include <QtMultimedia/private/qaudiodevice_p.h>
+#include <memory>
+#endif
 #include "logbook/WorkedBefore.hpp"
 
 // Exercise the private dialog and its auto-connected slots without exposing a test API.
@@ -810,6 +814,365 @@ private slots:
             QCOMPARE (d.current_tx_output ().settings_name, missing);
         }
   }
+
+#if defined(WSJTX_HAVE_QT6_MULTIMEDIA_PRIVATE)
+  static AudioDeviceInfo makeSyntheticOutputDevice (QByteArray const& id,
+                                                    QString const& description,
+                                                    int preferredChannels,
+                                                    int minChannels,
+                                                    int maxChannels)
+  {
+    QAudioDevicePrivate::AudioDeviceFormat caps;
+    caps.minimumSampleRate = 8000;
+    caps.maximumSampleRate = 192000;
+    caps.minimumChannelCount = minChannels;
+    caps.maximumChannelCount = maxChannels;
+    caps.supportedSampleFormats = qAllSupportedSampleFormats ();
+    caps.preferredFormat.setChannelConfig (preferredChannels == 1
+                                           ? QAudioFormat::ChannelConfigMono
+                                           : QAudioFormat::ChannelConfigStereo);
+    caps.preferredFormat.setSampleFormat (QAudioFormat::Float);
+    caps.preferredFormat.setSampleRate (44100);
+    return QAudioDevicePrivate::createQAudioDevice (
+      std::make_unique<QAudioDevicePrivate> (id, QAudioDevice::Output, description, false, caps));
+  }
+
+  static QList<QVariant> variantChannelCounts (AudioDeviceInfo const& device)
+  {
+    QList<QVariant> counts;
+    for (int count : AudioOutputFormat::supportedChannelCounts (device, 48000)) counts << count;
+    return counts;
+  }
+
+  static void setSyntheticOutputList (QComboBox * devices,
+                                      QList<QPair<AudioDeviceInfo, QList<QVariant>>> const& entries,
+                                      int currentIndex)
+  {
+    QSignalBlocker block {devices};
+    devices->clear ();
+    for (auto const& entry : entries)
+      devices->addItem (entry.first.description (),
+                        QVariant::fromValue (Configuration::impl::audio_info_type {entry.first, entry.second}));
+    devices->setCurrentIndex (currentIndex);
+  }
+
+  void unsupportedOutputChannelIsRejectedWithoutRewriting_data ()
+  {
+    QTest::addColumn<QString> ("channelName");
+    QTest::addColumn<int> ("preferredChannels");
+    for (int preferred : {1, 2})
+      for (auto const * name : {"Left", "Right", "Both"})
+        QTest::newRow (qPrintable (QStringLiteral ("%1-pref%2").arg (name).arg (preferred)))
+          << QString::fromLatin1 (name) << preferred;
+  }
+
+  void unsupportedOutputChannelIsRejectedWithoutRewriting ()
+  {
+    QFETCH (QString, channelName);
+    QFETCH (int, preferredChannels);
+    auto const saved = AudioDevice::fromString (channelName);
+    auto const monoDevice = makeSyntheticOutputDevice ("synthetic-mono", "Synthetic Mono Output",
+                                                       preferredChannels, 1, 1);
+    auto const stereoDevice = makeSyntheticOutputDevice ("synthetic-stereo", "Synthetic Stereo Output",
+                                                         preferredChannels, 1, 2);
+    auto const monoCounts = variantChannelCounts (monoDevice);
+    auto const stereoCounts = variantChannelCounts (stereoDevice);
+    QCOMPARE (monoCounts, (QList<QVariant> {1}));
+    QCOMPARE (stereoCounts, (QList<QVariant> {1, 2}));
+
+    auto& d = dialog ();
+    d.is_tci_ = false;
+    d.tci_audio_ = false;
+    d.rig_params_.hamlib_audio_tx = false;
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+    ui ().tci_audio_check_box->setChecked (false);
+    ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    ui ().configuration_tabs->setCurrentWidget (ui ().audio_tab);
+
+    auto * devices = ui ().sound_output_combo_box;
+    auto * channels = ui ().sound_output_channel_combo_box;
+    auto * warning = ui ().sound_output_channel_warning_label;
+
+    setSyntheticOutputList (devices, {{monoDevice, monoCounts}, {stereoDevice, stereoCounts}}, 0);
+    d.next_audio_output_device_ = monoDevice;
+    d.audio_output_device_ = monoDevice;
+    d.next_audio_output_channel_ = saved;
+    d.audio_output_channel_ = saved;
+    d.committed_tx_output_ = d.current_tx_output ();
+    d.restore_output_audio_channel (saved);
+    d.write_settings ();
+
+    // Unsupported choice remains selected and explicitly flagged instead of rewritten to Mono.
+    QVERIFY (channels->model ()->flags (channels->model ()->index (AudioDevice::Mono, 0)).testFlag (Qt::ItemIsEnabled));
+    QVERIFY (!channels->model ()->flags (channels->model ()->index (int (saved), 0)).testFlag (Qt::ItemIsEnabled));
+    QCOMPARE (channels->currentIndex (), int (saved));
+    QVERIFY (!warning->isHidden ());
+    QVERIFY (warning->text ().contains (channelName));
+    QVERIFY (warning->text ().contains (monoDevice.description ()));
+    QVERIFY (channels->toolTip ().contains (channelName));
+    QVERIFY (channels->accessibleDescription ().contains (channelName));
+    QVERIFY (!d.output_channel_issue (0, saved).isEmpty ());
+
+    // Reject accepting the incompatible route on the Audio tab.
+    messages_.clear ();
+    QTimer::singleShot (0, &d, [&] {
+      if (auto * box = d.findChild<QMessageBox *> ()) box->reject ();
+    });
+    QVERIFY (!d.validate ());
+    QCOMPARE (messages_, (QStringList {QStringLiteral ("Unsupported audio output channel")}));
+    messages_.clear ();
+    QCOMPARE (channels->currentIndex (), int (saved));
+    QCOMPARE (settings_->value ("Configuration/AudioOutputChannel").toString (), channelName);
+
+    // Unrelated edits on another tab are not blocked, and the saved route is preserved.
+    ui ().configuration_tabs->setCurrentWidget (ui ().general_tab);
+    QVERIFY (d.validate ());
+    QCOMPARE (configuration_->audio_output_channel (), saved);
+    QVERIFY (!d.output_channel_issue (0, saved).isEmpty ());
+    QCOMPARE (settings_->value ("Configuration/AudioOutputChannel").toString (), channelName);
+
+    // Cancel restores the saved channel even when the device itself did not change.
+    channels->setCurrentIndex (AudioDevice::Mono);
+    QVERIFY (warning->isHidden ());
+    d.reject ();
+    QCOMPARE (channels->currentIndex (), int (saved));
+    QCOMPARE (configuration_->audio_output_channel (), saved);
+    QVERIFY (!warning->isHidden ());
+    QCOMPARE (settings_->value ("Configuration/AudioOutputChannel").toString (), channelName);
+
+    // Switching from a valid stereo device to a mono-only device is blocked from any tab.
+    devices->setCurrentIndex (1);
+    d.audio_output_device_ = stereoDevice;
+    d.next_audio_output_device_ = stereoDevice;
+    d.committed_tx_output_ = d.current_tx_output ();
+    QVERIFY (warning->isHidden ());
+    QVERIFY (d.output_channel_issue (1, saved).isEmpty ());
+    QVERIFY (channels->model ()->flags (channels->model ()->index (int (saved), 0)).testFlag (Qt::ItemIsEnabled));
+    ui ().configuration_tabs->setCurrentWidget (ui ().general_tab);
+    devices->setCurrentIndex (0);
+    QVERIFY (!warning->isHidden ());
+    QCOMPARE (channels->currentIndex (), int (saved));
+    messages_.clear ();
+    QTimer::singleShot (0, &d, [&] {
+      if (auto * box = d.findChild<QMessageBox *> ()) box->reject ();
+    });
+    QVERIFY (!d.validate ());
+    QCOMPARE (messages_, (QStringList {QStringLiteral ("Unsupported audio output channel")}));
+    messages_.clear ();
+    QCOMPARE (ui ().configuration_tabs->currentWidget (), ui ().audio_tab);
+
+    // Explicit operator selection of Mono clears the warning and allows acceptance.
+    channels->setCurrentIndex (AudioDevice::Mono);
+    QVERIFY (warning->isHidden ());
+    QVERIFY (d.validate ());
+    d.next_audio_output_device_ = monoDevice;
+    d.next_audio_output_channel_ = AudioDevice::Mono;
+    d.audio_output_device_ = monoDevice;
+    d.audio_output_channel_ = AudioDevice::Mono;
+    d.write_settings ();
+    QVERIFY (d.output_channel_issue (0, AudioDevice::Mono).isEmpty ());
+    QCOMPARE (settings_->value ("Configuration/AudioOutputChannel").toString (), QString {"Mono"});
+
+    // Switching back to the stereo device restores stereo capability cleanly.
+    devices->setCurrentIndex (1);
+    QVERIFY (channels->model ()->flags (channels->model ()->index (int (saved), 0)).testFlag (Qt::ItemIsEnabled));
+    QVERIFY (warning->isHidden ());
+    QVERIFY (d.validate ());
+  }
+
+  void outputChannelValidationPreservesMissingIncompleteAndNetworkRoutes ()
+  {
+    auto const stereoDevice = makeSyntheticOutputDevice ("synthetic-stereo-only", "Synthetic Stereo Only",
+                                                         2, 2, 2);
+    auto const monoDevice = makeSyntheticOutputDevice ("synthetic-mono-net", "Synthetic Mono Net",
+                                                       1, 1, 1);
+    auto const stereoOnlyCounts = variantChannelCounts (stereoDevice);
+    auto const monoCounts = variantChannelCounts (monoDevice);
+    QCOMPARE (stereoOnlyCounts, (QList<QVariant> {2}));
+    QCOMPARE (monoCounts, (QList<QVariant> {1}));
+
+    auto& d = dialog ();
+    auto * devices = ui ().sound_output_combo_box;
+    auto * channels = ui ().sound_output_channel_combo_box;
+    auto * warning = ui ().sound_output_channel_warning_label;
+
+    d.is_tci_ = false;
+    d.tci_audio_ = false;
+    d.rig_params_.hamlib_audio_tx = false;
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+    ui ().tci_audio_check_box->setChecked (false);
+    ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    ui ().configuration_tabs->setCurrentWidget (ui ().audio_tab);
+
+    // Stereo-only device rejects saved Mono with actionable guidance.
+    setSyntheticOutputList (devices, {{stereoDevice, stereoOnlyCounts}}, 0);
+    d.audio_output_device_ = stereoDevice;
+    d.next_audio_output_device_ = stereoDevice;
+    d.audio_output_channel_ = AudioDevice::Mono;
+    d.next_audio_output_channel_ = AudioDevice::Mono;
+    d.committed_tx_output_ = d.current_tx_output ();
+    d.restore_output_audio_channel (AudioDevice::Mono);
+    QVERIFY (!warning->isHidden ());
+    QVERIFY (warning->text ().contains ("Mono"));
+    QVERIFY (!d.output_channel_issue (0, AudioDevice::Mono).isEmpty ());
+    messages_.clear ();
+    QTimer::singleShot (0, &d, [&] {
+      if (auto * box = d.findChild<QMessageBox *> ()) box->reject ();
+    });
+    QVERIFY (!d.validate ());
+    QCOMPARE (messages_, (QStringList {QStringLiteral ("Unsupported audio output channel")}));
+    messages_.clear ();
+
+    // Missing device (null AudioDeviceInfo) preserves saved Both with no false channel error.
+    {
+      QSignalBlocker block {devices};
+      devices->clear ();
+      devices->addItem ("Missing Output (Not found)",
+                        QVariant::fromValue (Configuration::impl::audio_info_type {}));
+      devices->setCurrentIndex (0);
+    }
+    d.audio_output_device_ = {};
+    d.next_audio_output_device_ = {};
+    d.audio_output_channel_ = AudioDevice::Both;
+    d.next_audio_output_channel_ = AudioDevice::Both;
+    d.restore_output_audio_channel (AudioDevice::Both);
+    QVERIFY (warning->isHidden ());
+    QCOMPARE (channels->currentIndex (), int (AudioDevice::Both));
+    QVERIFY (d.output_channel_issue (0, AudioDevice::Both).isEmpty ());
+    QVERIFY (d.validate ());
+
+    // Present device with empty capability list is treated as incomplete, not a mismatch.
+    setSyntheticOutputList (devices, {{monoDevice, {}}}, 0);
+    d.audio_output_device_ = monoDevice;
+    d.next_audio_output_device_ = monoDevice;
+    d.restore_output_audio_channel (AudioDevice::Both);
+    QVERIFY (warning->isHidden ());
+    QCOMPARE (channels->currentIndex (), int (AudioDevice::Both));
+    QVERIFY (d.output_channel_issue (0, AudioDevice::Both).isEmpty ());
+    QVERIFY (d.validate ());
+
+    // Negative channel index on a device with known capabilities is rejected.
+    setSyntheticOutputList (devices, {{monoDevice, monoCounts}}, 0);
+    d.audio_output_device_ = monoDevice;
+    d.next_audio_output_device_ = monoDevice;
+    d.audio_output_channel_ = AudioDevice::Both;
+    d.next_audio_output_channel_ = AudioDevice::Both;
+    d.restore_output_audio_channel (AudioDevice::Both);
+    channels->setCurrentIndex (-1);
+    messages_.clear ();
+    QTimer::singleShot (0, &d, [&] {
+      if (auto * box = d.findChild<QMessageBox *> ()) box->reject ();
+    });
+    QVERIFY (!d.validate ());
+    QCOMPARE (messages_, (QStringList {QStringLiteral ("Unsupported audio output channel")}));
+    messages_.clear ();
+
+    // TCI audio bypasses local output channel validation.
+    d.restore_output_audio_channel (AudioDevice::Both);
+    QVERIFY (!warning->isHidden ());
+    ui ().rig_combo_box->setCurrentText (QStringLiteral ("TCI Client RX1"));
+    ui ().PTT_CAT_radio_button->setChecked (true);
+    d.tci_audio_ = true;
+    ui ().tci_audio_check_box->setChecked (true);
+    QVERIFY (d.is_tci_);
+    QVERIFY (warning->isHidden ());
+    QVERIFY (d.output_channel_issue (0, AudioDevice::Both).isEmpty ());
+    QVERIFY (d.validate ());
+
+    // Switching back from TCI audio to a mono-only local output with Both re-activates validation.
+    d.committed_tx_output_ = {Configuration::impl::TxOutputKind::Tci, {}, {}};
+    d.tci_audio_ = false;
+    ui ().tci_audio_check_box->setChecked (false);
+    setSyntheticOutputList (devices, {{monoDevice, monoCounts}}, 0);
+    d.restore_output_audio_channel (AudioDevice::Both);
+    QVERIFY (!warning->isHidden ());
+    messages_.clear ();
+    QTimer::singleShot (0, &d, [&] {
+      if (auto * box = d.findChild<QMessageBox *> ()) box->reject ();
+    });
+    QVERIFY (!d.validate ());
+    QCOMPARE (messages_, (QStringList {QStringLiteral ("Unsupported audio output channel")}));
+    messages_.clear ();
+
+    // Hamlib TX bypasses local output channel validation and exposes no local issue.
+    d.rig_params_.hamlib_audio_tx = true;
+    QCOMPARE (d.audio_output_channel_, AudioDevice::Both);
+#if HAVE_HAMLIB_STREAM_API
+    selectNetworkLogin ();
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    QVERIFY (warning->isHidden ());
+    QVERIFY (d.output_channel_issue (0, AudioDevice::Both).isEmpty ());
+    QVERIFY (d.validate ());
+#endif
+  }
+
+  void unknownOutputCapabilitiesSurviveDropdownRefreshAndAccept_data ()
+  {
+    QTest::addColumn<bool> ("sorted");
+    QTest::newRow ("unsorted") << false;
+    QTest::newRow ("sorted") << true;
+  }
+
+  void unknownOutputCapabilitiesSurviveDropdownRefreshAndAccept ()
+  {
+    QFETCH (bool, sorted);
+    auto const unknownSelected = makeSyntheticOutputDevice ("synthetic-unknown-selected",
+                                                            "Synthetic Unknown Output", 2, 0, 0);
+    auto const unknownOther = makeSyntheticOutputDevice ("synthetic-unknown-other",
+                                                         "Synthetic Unselected Unknown", 2, 0, 0);
+    auto const stereoDevice = makeSyntheticOutputDevice ("synthetic-stereo-known",
+                                                         "Synthetic Stereo Output", 2, 1, 2);
+    QVERIFY (AudioOutputFormat::supportedChannelCounts (unknownSelected, 48000).isEmpty ());
+
+    auto& d = dialog ();
+    d.is_tci_ = false;
+    d.tci_audio_ = false;
+    d.rig_params_.hamlib_audio_tx = false;
+    d.sortAlphabetically_ = sorted;
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+    ui ().tci_audio_check_box->setChecked (false);
+    ui ().rig_combo_box->setCurrentText (TransceiverFactory::basic_transceiver_name_);
+    ui ().PTT_VOX_radio_button->setChecked (true);
+    ui ().configuration_tabs->setCurrentWidget (ui ().audio_tab);
+
+    auto * devices = ui ().sound_output_combo_box;
+    auto * channels = ui ().sound_output_channel_combo_box;
+    auto * warning = ui ().sound_output_channel_warning_label;
+
+    setSyntheticOutputList (devices, {{unknownSelected, {}}}, 0);
+    d.audio_output_device_ = unknownSelected;
+    d.next_audio_output_device_ = unknownSelected;
+    d.audio_output_channel_ = AudioDevice::Both;
+    d.next_audio_output_channel_ = AudioDevice::Both;
+    d.committed_tx_output_ = d.current_tx_output ();
+    d.restore_output_audio_channel (AudioDevice::Both);
+
+    {
+      QSignalBlocker block {devices};
+      d.populate_audio_devices (AudioDirection::Output, devices, &d.next_audio_output_device_,
+                                {stereoDevice, unknownSelected, unknownOther});
+    }
+    d.restore_output_audio_channel (d.next_audio_output_channel_);
+
+    QCOMPARE (devices->count (), sorted ? 2 : 3);
+    QCOMPARE (devices->currentText (), unknownSelected.description ());
+    auto const currentInfo = devices->currentData ().value<Configuration::impl::audio_info_type> ();
+    QCOMPARE (currentInfo.first, unknownSelected);
+    QVERIFY (currentInfo.second.isEmpty ());
+    QCOMPARE (channels->currentIndex (), int (AudioDevice::Both));
+    QVERIFY (warning->isHidden ());
+    QVERIFY (d.output_channel_issue (devices->currentIndex (), AudioDevice::Both).isEmpty ());
+
+    d.accept ();
+    QCOMPARE (d.result (), int (QDialog::Accepted));
+    QCOMPARE (d.audio_output_device_, unknownSelected);
+    QCOMPARE (configuration_->audio_output_channel (), AudioDevice::Both);
+    d.write_settings ();
+    QCOMPARE (settings_->value ("Configuration/SoundOutName").toString (),
+              audio_device_settings_name (unknownSelected));
+    QCOMPARE (settings_->value ("Configuration/AudioOutputChannel").toString (), QString {"Both"});
+  }
+#endif
 
   void pulseAudioNamesRoundTripThroughConfiguration ()
   {

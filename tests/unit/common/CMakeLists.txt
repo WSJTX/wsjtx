@@ -68,6 +68,13 @@ target_include_directories (test_configuration_radio PRIVATE
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include_$<CONFIG>)
 target_link_libraries (test_configuration_radio wsjt_qt wsjt_cxx wsjt_fort_common
   Boost::log_setup ${WSJT_QT_PACKAGE}::Test tci_simulator)
+if (WSJTX_QT_MAJOR STREQUAL "6")
+  find_package (Qt6 COMPONENTS MultimediaPrivate QUIET)
+  if (TARGET Qt6::MultimediaPrivate)
+    target_link_libraries (test_configuration_radio Qt6::MultimediaPrivate)
+    target_compile_definitions (test_configuration_radio PRIVATE WSJTX_HAVE_QT6_MULTIMEDIA_PRIVATE=1)
+  endif ()
+endif ()
 wsjt_add_qt_test (test_configuration_radio test_configuration_radio)
 set_tests_properties (test_configuration_radio PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"

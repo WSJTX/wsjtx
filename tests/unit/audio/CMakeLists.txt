@@ -109,6 +109,13 @@ add_executable (test_sound_output
   ${CMAKE_SOURCE_DIR}/Audio/soundout.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp)
 target_link_libraries (test_sound_output wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+if (WSJTX_QT_MAJOR STREQUAL "6")
+  find_package (Qt6 COMPONENTS MultimediaPrivate QUIET)
+  if (TARGET Qt6::MultimediaPrivate)
+    target_link_libraries (test_sound_output Qt6::MultimediaPrivate)
+    target_compile_definitions (test_sound_output PRIVATE WSJTX_HAVE_QT6_MULTIMEDIA_PRIVATE=1)
+  endif ()
+endif ()
 if (WSJTX_QT_MAJOR STREQUAL "5")
   add_library (sound_output_test_plugin MODULE sound_output_test_plugin.cpp)
   target_link_libraries (sound_output_test_plugin ${WSJT_QT_PACKAGE}::Multimedia)

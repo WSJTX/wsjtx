@@ -2194,6 +2194,16 @@ transmitting periods.</string>
            </widget>
           </item>
           <item row="3" column="0" colspan="5">
+           <widget class="QLabel" name="sound_output_channel_warning_label">
+            <property name="visible">
+             <bool>false</bool>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="0" colspan="5">
            <widget class="QWidget" name="alert_audio_conflict_widget" native="true">
             <layout class="QHBoxLayout" name="alert_audio_conflict_layout">
              <property name="spacing">
@@ -2246,7 +2256,7 @@ transmitting periods.</string>
             </layout>
            </widget>
           </item>
-          <item row="4" column="0">
+          <item row="5" column="0">
            <widget class="QPushButton" name="refresh_push_button">
             <property name="toolTip">
              <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Refresh audio device list.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
@@ -2256,7 +2266,7 @@ transmitting periods.</string>
             </property>
            </widget>
           </item>
-          <item row="4" column="1" colspan="4">
+          <item row="5" column="1" colspan="4">
            <layout class="QHBoxLayout" name="sound_settings_layout">
             <item>
              <widget class="QCheckBox" name="tci_audio_check_box">
