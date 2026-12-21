@@ -53,6 +53,10 @@ public:
     // (a transverter offset that puts the IF out of range, say). Sending it
     // would be refused and the refusal closes rig control.
     bool restoreReachable = true;
+    bool inputAvailable = true;
+    bool dummyRig = false;
+
+    bool canMonitor () const { return monitorAllowed && inputAvailable; }
   };
   struct Transition
   {

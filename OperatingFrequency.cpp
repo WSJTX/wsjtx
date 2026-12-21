@@ -96,6 +96,7 @@ bool OperatingFrequency::requestTx (Frequency value, Dispatch const& send, bool 
 bool OperatingFrequency::requestTxPlan (TxPlan const& plan, Dispatch const& send,
                                        bool dispatchToRig, bool updateNominal)
 {
+  if (updateNominal && dispatchToRig && (!rx_ || rxUndelivered_)) return false;
   if (updateNominal && !requestTx (plan.nominal, send, dispatchToRig)) return false;
   audioOffset_ = plan.audioOffset;
   return true;
@@ -105,6 +106,7 @@ bool OperatingFrequency::applyCorrection (Path path,
   RigFrequencyChangePolicy::Activity const& activity, bool correctionsAllowed,
   Dispatch const& send)
 {
+  if (rxUndelivered_) return false;
   if (!RigFrequencyChangePolicy::evaluate (
         RigFrequencyChangePolicy::ChangeKind::TxPathCorrection,
         activity, correctionsAllowed).allowed) return false;
@@ -116,7 +118,7 @@ OperatingFrequency::Transition OperatingFrequency::enableMonitor (
   Context const& context, Dispatch const& send, bool dispatchToRig)
 {
   auto result = transition ();
-  if (!context.monitorAllowed) return result;
+  if (!context.canMonitor ()) return result;
   result.monitor = true;
   result.restorationAccepted = !context.monitoring && context.restore && context.restoreReachable
     && !context.echo && requestNominal (remembered_, send, dispatchToRig);
@@ -129,7 +131,8 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
   Context const& context, Dispatch const& send, bool dispatchToRig)
 {
   auto result = transition ();
-  bool const startup = !previous.online && current.online && context.monitorAllowed;
+  bool const firstOnline = !previous.online && current.online;
+  bool const startup = firstOnline && context.canMonitor ();
   bool const monitoring = startup ? context.monitorAtStartup && !context.echo : context.monitoring;
 
   // Initial discovery has no earlier application mapping. Subsequent frequency
@@ -140,25 +143,16 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
       rxState_.observed = current.rx;
       if (monitoring && !(startup && context.restore && !context.echo)) remembered_ = rx_;
     }
-  // The first online report of this run, however Monitor stands at that moment.
-  // Following the radio's first frequency is decided on this alone; whether
-  // Monitor can start (startup, above) only decides about restoring.
-  bool const firstOnline = !previous.online && current.online;
-  // Echo never monitors, but it is run on the dial it was closed on, so it
-  // restores that dial like a monitoring mode does. Both Echo paths below use
-  // this one test, so they cannot disagree about whether a restore is allowed.
-  bool const echoRestore = context.echo && context.restore && context.monitorAllowed
-    && context.restoreReachable;
-  bool const deliver = (context.restore && monitoring && context.restoreReachable) || echoRestore;
-  // A restore is wanted but the radio's ranges exclude the saved dial: sending
-  // it would be refused (and a refusal closes rig control). Nothing is sent and
-  // the dial follows the radio below.
-  result.restoreUnreachable = firstOnline && context.restore && !context.restoreReachable
-    && (monitoring || (context.echo && context.monitorAllowed));
-  // A restore is wanted but cannot run just now (transmitting, a WAV file
-  // loading, no input): the dial stays as set rather than following the radio.
+  // Echo runs on its saved dial without monitoring. Rig None has no
+  // independent radio frequency to follow.
+  bool const independentOfMonitor = context.echo || context.dummyRig;
+  bool const wantsRestore = context.restore && (monitoring || (independentOfMonitor && context.monitorAllowed));
+  bool const deliver = wantsRestore && context.restoreReachable;
+  result.restoreUnreachable = firstOnline && wantsRestore && !context.restoreReachable;
+  // A WAV load or transmission can defer restoration. A missing input leaves
+  // Monitor off until the operator retries, so keep only the remembered target.
   bool const holdForRestore = context.restore && context.restoreReachable && !context.monitorAllowed
-    && (context.echo || context.monitorAtStartup);
+    && (independentOfMonitor || (context.monitorAtStartup && context.inputAvailable));
   if (rxUndelivered_ && current.online && !recoveryRequired_)
     {
       if (deliver && dispatchToRig && rx_)
@@ -169,29 +163,26 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
           // radio would be adopted as the dial and later retunes would start from it.
           if (requestNominal (rx_, send, true)) result.restorationAccepted = true;
         }
-      else if (firstOnline && !deliver && !holdForRestore && current.rx)
+      else if (firstOnline && !deliver && !holdForRestore)
         {
-          // Not monitoring at startup, or not restoring the last frequency: the
-          // radio is not moved and the dial follows it, as ever.
+          // Zero returns us to initial discovery. The first usable frequency
+          // may arrive as evidence alone, without a matching state update.
           rx_ = tx_ = current.rx;
-          rxState_.observed = current.rx;
+          if (current.rx) rxState_.observed = current.rx;
           rxUndelivered_ = false;
-          if (result.restoreUnreachable) remembered_ = rx_;
+          if (result.restoreUnreachable && rx_) remembered_ = rx_;
         }
     }
-  // Echo never goes through enableMonitor, so nothing else restores its saved
-  // dial if the radio came online before the dial was applied (the dial then
-  // followed the radio's frequency above). Send the remembered dial, once: only
-  // the run's first online report, so a later CAT reconnect cannot send an older
-  // dial after the operator has moved.
-  if (firstOnline && !radioSeen_ && echoRestore && remembered_ && rx_ != remembered_
+  // The radio can come online before the saved dial was applied. Only
+  // restore it on first discovery, never over a later operator retune.
+  if (firstOnline && !radioSeen_ && independentOfMonitor && deliver && remembered_ && rx_ != remembered_
       && !result.restorationAccepted && !recoveryRequired_ && !resynchronizing_
       && !rxState_.pending && requestNominal (remembered_, send, dispatchToRig))
     result.restorationAccepted = true;
   if (startup)
     {
       result.monitor = monitoring;
-      if (monitoring && !context.restore && !context.echo && !recoveryRequired_
+      if (monitoring && rx_ && !context.restore && !context.echo && !recoveryRequired_
           && !resynchronizing_ && !rxState_.pending) remembered_ = rx_;
       if (monitoring && !context.monitoring && context.restore && !context.echo
           && !result.restorationAccepted)

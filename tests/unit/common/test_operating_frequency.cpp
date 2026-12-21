@@ -244,11 +244,22 @@ private slots:
   }
   // (echo column kept for the rows above; Echo restoring is tested separately)
 
-  // Echo never monitors, so only reconcile can restore its saved dial. It must
-  // do so whether the radio's first report arrives before or after the dial was
-  // applied (the order depends on timing; on a slow machine the radio wins).
-  void echoRestoresItsDialWhenTheRadioComesOnlineFirst ()
+  void restoresWithoutMonitor_data ()
   {
+    QTest::addColumn<bool> ("inputAvailable");
+    QTest::addColumn<bool> ("dummy");
+    QTest::addColumn<bool> ("monitorAtStartup");
+    QTest::newRow ("echo") << true << false << true;
+    QTest::newRow ("echo without input") << false << false << true;
+    QTest::newRow ("rig none with Monitor off") << true << true << false;
+    QTest::newRow ("rig none without input") << false << true << true;
+  }
+
+  void restoresWithoutMonitor ()
+  {
+    QFETCH (bool, inputAvailable);
+    QFETCH (bool, dummy);
+    QFETCH (bool, monitorAtStartup);
     // Orders: the radio's report is adopted first; the saved dial is applied
     // locally (radio unreachable) first; the dial arrives with the radio online.
     for (auto const order : {0, 1, 2})
@@ -256,7 +267,10 @@ private slots:
         Owner frequency {rf};
         IndependentRig rig;
         auto context = automatic;
-        context.echo = true;
+        context.echo = !dummy;
+        context.dummyRig = dummy;
+        context.monitorAtStartup = monitorAtStartup;
+        context.inputAvailable = inputAvailable;
         if (order == 2)
           {
             frequency.setConnectionGeneration (1, false);
@@ -264,14 +278,13 @@ private slots:
             QVERIFY (rig.commands.isEmpty ());
           }
         connectOwner (frequency);
-        // The CI failure: the radio's report was adopted as the dial before the
-        // owner was told the radio is online.
         if (order == 1)
           {
             frequency.observe (rig.evidence (Path::Rx), context);
             QCOMPARE (frequency.rx (), intermediate);
           }
         auto const transition = frequency.reconcile (offline, initial, context, std::ref (rig));
+        QVERIFY (!transition.monitor.value_or (false));
         QVERIFY (transition.restorationAccepted);
         QCOMPARE (rig.commands.size (), 1);
         QCOMPARE (rig.commands.at (0).target, rf);
@@ -299,6 +312,114 @@ private slots:
     QVERIFY (!again.restorationAccepted);
     QCOMPARE (rig.commands.size (), 1);
     QCOMPARE (frequency.rx (), rf + 5000);
+  }
+
+  void zeroAtStartupFollowsTheFirstUsableFrequency_data ()
+  {
+    QTest::addColumn<bool> ("evidenceFirst");
+    QTest::newRow ("evidence-first") << true;
+    QTest::newRow ("state-first") << false;
+  }
+
+  void zeroAtStartupFollowsTheFirstUsableFrequency ()
+  {
+    QFETCH (bool, evidenceFirst);
+    Owner frequency {14074000};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (frequency.remembered (), std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.restore = false;
+    rig.appliedRx = 0;
+    auto const zero = rig.report ();
+    auto const startup = frequency.reconcile (offline, zero, context, std::ref (rig));
+    QVERIFY (startup.monitor && *startup.monitor);
+    context.monitoring = true;
+    QCOMPARE (frequency.remembered (), 14074000ULL);
+
+    rig.appliedRx = 10136000;
+    if (evidenceFirst) frequency.observe (rig.evidence (Path::Rx), context);
+    else frequency.reconcile (zero, rig.report (), context, std::ref (rig));
+    QCOMPARE (frequency.rx (), rig.appliedRx);
+    if (evidenceFirst) frequency.reconcile (zero, rig.report (), context, std::ref (rig));
+    else frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.tx (), rig.appliedRx);
+    QCOMPARE (frequency.remembered (), rig.appliedRx);
+    rig.appliedRx += 1000;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rig.appliedRx);
+    QCOMPARE (frequency.tx (), rig.appliedRx);
+    QCOMPARE (frequency.remembered (), rig.appliedRx);
+    QVERIFY (rig.commands.isEmpty ());
+  }
+
+  void automaticCommandsWaitForTheStartupDial ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.restore = false;
+    rig.appliedRx = 0;
+    auto const checkUnresolved = [&] {
+      QVERIFY (!frequency.applyCorrection (Path::Rx, idle, true, std::ref (rig)));
+      QVERIFY (!frequency.requestTxPlan ({frequency.rx () + 500, 500}, std::ref (rig)));
+      QVERIFY (rig.commands.isEmpty ());
+    };
+    checkUnresolved ();
+    frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    checkUnresolved ();
+
+    context.monitoring = true;
+    rig.appliedRx = intermediate;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QVERIFY (frequency.requestTxPlan ({frequency.rx () + 500, 500}, std::ref (rig)));
+    QCOMPARE (rig.commands.size (), 1);
+    QCOMPARE (rig.commands.first ().path, Path::Tx);
+    QCOMPARE (rig.commands.first ().target, intermediate + 500);
+  }
+
+  void unavailableInputFollowsTheRadioUntilManualMonitor_data ()
+  {
+    QTest::addColumn<bool> ("restore");
+    QTest::newRow ("follow") << false;
+    QTest::newRow ("restore") << true;
+  }
+
+  void unavailableInputFollowsTheRadioUntilManualMonitor ()
+  {
+    QFETCH (bool, restore);
+    Owner frequency {rf};
+    IndependentRig rig;
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.restore = restore;
+    context.inputAvailable = false;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    auto const startup = frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QVERIFY (!startup.monitor.value_or (false));
+    QCOMPARE (frequency.rx (), intermediate);
+    rig.appliedRx += 1000;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rig.appliedRx);
+    QCOMPARE (frequency.tx (), rig.appliedRx);
+    QCOMPARE (frequency.remembered (), rf);
+    QVERIFY (rig.commands.isEmpty ());
+
+    context.inputAvailable = true;
+    auto const retry = frequency.enableMonitor (context, std::ref (rig));
+    QVERIFY (retry.monitor && *retry.monitor);
+    QCOMPARE (retry.restorationAccepted, restore);
+    QCOMPARE (frequency.rx (), restore ? rf : rig.appliedRx);
+    QCOMPARE (rig.commands.size (), restore ? 1 : 0);
+    if (restore)
+      {
+        QCOMPARE (rig.commands.first ().path, Path::Rx);
+        QCOMPARE (rig.commands.first ().target, rf);
+      }
   }
 
   // A WAV file is loading when the radio comes online, so Monitor cannot start.

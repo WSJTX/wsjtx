@@ -729,6 +729,8 @@ void OperatingBandApplicationTestController::prepare ()
   if (!rx_offset_mode_.isEmpty ())
     {
       timeout_.stop ();
+      if (!require (window_->m_operatingFrequency.rx () == 14074000,
+                    "Rig None lost the saved dial with Monitor stopped.")) return;
       if (startupRxOffset () && (rx_offset_mode_ == "FST4W" || rxOffsetTransitions ()))
         finish (true, "Receive offsets stayed in sync with the active mode.");
       return;

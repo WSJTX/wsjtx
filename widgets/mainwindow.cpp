@@ -1654,6 +1654,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
         // Re-sending the application's own frequency is not an operator change:
         // a pending calibration start survives it.
         if (m_closing || rigFailed || !m_config.is_transceiver_online ()) return;
+        // The HRD resend must not replace a discovered dial or a newer selection.
+        auto const dial = m_operatingFrequency.rx ();
+        if (dial != m_operatingFrequency.remembered () && (dial || m_rigState.online () || m_monitoring)) return;
         auto const pending_retune = m_pendingModeRetune;
         // Echo is restored (or left following the radio) by the restore policy
         // in OperatingFrequency::reconcile, not by copying the saved dial here.
@@ -15295,9 +15298,9 @@ OperatingFrequency::Context MainWindow::operatingFrequencyContext () const
   // and a refusal closes rig control: do not send it.
   bool const reachable = !m_config.rig_cannot_tune (m_operatingFrequency.rx ())
     && !m_config.rig_cannot_tune (m_operatingFrequency.remembered ());
-  return {m_monitoring, !m_transmitting && !m_wav_load_coordinator.isLoading () && monitorInputAvailable (),
+  return {m_monitoring, !m_transmitting && !m_wav_load_coordinator.isLoading (),
           !m_config.monitor_off_at_startup (), m_config.monitor_last_used (), m_mode == "Echo",
-          m_rigState.ptt (), m_rigState.split (), reachable};
+          m_rigState.ptt (), m_rigState.split (), reachable, monitorInputAvailable (), m_config.is_dummy_rig ()};
 }
 
 bool MainWindow::dispatchNominalFrequency (RigFrequency::Request const& request,
