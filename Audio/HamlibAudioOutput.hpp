@@ -23,6 +23,16 @@ public:
   bool completionIsAsynchronous () const override {return true;}
   bool isIdle () const override {return state_ == State::Stopped || state_ == State::Failed;}
 
+  Q_SLOT void prepareNetworkTx (qint64 id);
+  Q_SLOT void cancelNetworkTx (qint64 id) override;
+  bool hasPreparedNetworkTx (qint64 id) const override;
+  bool activateNetworkTx (qint64 id, QIODevice *, TxEvidence::TxPlaybackContext) override;
+  Q_SIGNAL void networkTxPrepared (qint64 id);
+  Q_SIGNAL void networkTxPreparationFailed (qint64 id, QString message);
+  Q_SIGNAL void networkTxPreparationClosed (qint64 id);
+
+  void cancelPreparation ();
+
   Q_SLOT void setSession (std::shared_ptr<HamlibStreamSession> session);
   Q_SLOT void setFormat (AudioDeviceInfo const&, unsigned channels,
                          int frames_buffered = 0) override;
@@ -37,7 +47,9 @@ public:
 
 private:
   friend class TestHamlibAudioOutput;
-  enum class State {Stopped, Preparing, Feeding, Draining, Tail, Closing, Failed};
+  enum class State {Stopped, Preparing, Prepared, Feeding, Draining, Tail, Closing, Failed};
+  void openStream (QIODevice *, TxEvidence::TxPlaybackContext, qint64 preparationId);
+  void beginFeeding ();
   void pump ();
   void pumpBlock ();
   void opened (quint64 generation, int sampleRate, int channels);
@@ -72,6 +84,7 @@ private:
   TxEvidence::TxBackendError error_ {TxEvidence::TxBackendError::None};
   quint64 connection_epoch_ {0};
   quint64 generation_ {0};
+  qint64 preparation_id_ {0};
   qint64 attempt_ {0};
   quint64 operation_ {0};
   qint64 next_block_ns_ {0};

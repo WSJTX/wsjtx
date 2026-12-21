@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
+#include <QDateTime>
+#include <QDebug>
 #include <QIODevice>
 #include <QThread>
 #include <QTimer>
@@ -48,7 +51,8 @@ void HamlibAudioOutput::setSession (std::shared_ptr<HamlibStreamSession> session
     {
       pending_session_ = std::move (session);
       session_change_pending_ = true;
-      finish ();
+      if (preparation_id_) cancelPreparation ();
+      else finish ();
       if (displaced)
         Q_EMIT error (TxEvidence::TxOutputError {displaced->context, TxEvidence::TxBackendError::Open,
           tr ("Hamlib TX session changed before the queued transmission could start.")});
@@ -97,11 +101,63 @@ void HamlibAudioOutput::restart (QIODevice * source, TxEvidence::TxPlaybackConte
       finish ();
       return;
     }
+  openStream (source, context, 0);
+}
+
+void HamlibAudioOutput::prepareNetworkTx (qint64 id)
+{
+  if (id <= 0 || !isIdle ())
+    {
+      Q_EMIT networkTxPreparationFailed (id, tr ("Hamlib TX cannot prepare another stream."));
+      Q_EMIT networkTxPreparationClosed (id);
+      return;
+    }
+  ++operation_;
+  openStream (nullptr, {}, id);
+}
+
+void HamlibAudioOutput::cancelNetworkTx (qint64 id)
+{
+  if (id && id == preparation_id_) finish ();
+}
+
+void HamlibAudioOutput::cancelPreparation ()
+{
+  if (preparation_id_ && state_ != State::Closing)
+    fail (tr ("Hamlib TX route or session changed during preparation."));
+}
+
+bool HamlibAudioOutput::hasPreparedNetworkTx (qint64 id) const
+{
+  return id && id == preparation_id_ && state_ == State::Prepared
+    && session_ && session_->isValid () && channels_ == 1;
+}
+
+bool HamlibAudioOutput::activateNetworkTx (
+  qint64 id, QIODevice * source, TxEvidence::TxPlaybackContext context)
+{
+  if (!hasPreparedNetworkTx (id) || !source || !source->isReadable ()
+      || source->thread () != thread ()) return false;
+  ++operation_;
+  preparation_id_ = 0;
+  source_ = source;
+  context_ = context;
+  ++attempt_;
+  clock_.start ();
+  timer_->start ();
+  beginFeeding ();
+  return true;
+}
+
+void HamlibAudioOutput::openStream (QIODevice * source, TxEvidence::TxPlaybackContext context,
+                                     qint64 preparationId)
+{
+  preparation_id_ = preparationId;
   context_ = context;
   error_ = TxEvidence::TxBackendError::None;
   close_failed_ = false;
   close_error_.clear ();
-  ++attempt_;
+  if (!preparation_id_) ++attempt_;
   clock_.start ();
   source_ = source;
   accepted_bytes_ = submitted_bytes_ = served_frames_ = backend_pending_bytes_ = 0;
@@ -116,8 +172,8 @@ void HamlibAudioOutput::restart (QIODevice * source, TxEvidence::TxPlaybackConte
       return;
     }
   lead_ms_ = leadSetting.toInt ();
-  if (!session_ || !source_ || !source_->isReadable ()
-      || source_->thread () != thread () || channels_ != 1)
+  if (!session_ || channels_ != 1
+      || (!preparation_id_ && (!source_ || !source_->isReadable () || source_->thread () != thread ())))
     {
       fail (tr ("Hamlib network TX requires an available session and a valid audio source."));
       return;
@@ -147,6 +203,20 @@ void HamlibAudioOutput::opened (quint64 generation, int rate, int channels)
       fail (tr ("Hamlib TX negotiated an unsupported PCM format."));
       return;
     }
+  if (preparation_id_)
+    {
+      timer_->stop ();
+      state_ = State::Prepared;
+      Q_EMIT networkTxPrepared (preparation_id_);
+      return;
+    }
+  beginFeeding ();
+}
+
+void HamlibAudioOutput::beginFeeding ()
+{
+  auto const generation = generation_;
+  bool const prepared = state_ == State::Prepared;
   state_ = State::Feeding;
   next_block_ns_ = clock_.nsecsElapsed ();
   if (lead_ms_)
@@ -159,6 +229,11 @@ void HamlibAudioOutput::opened (quint64 generation, int rate, int channels)
         }
     }
   deadline_ms_ = clock_.elapsed () + stall_ms;
+  if (prepared)
+    {
+      publish (true);
+      if (!matches (generation) || state_ != State::Feeding) return;
+    }
   Q_EMIT audioOutputActive ();
   if (!matches (generation) || state_ != State::Feeding) return;
   Q_EMIT status (tr ("Sending"));
@@ -201,7 +276,7 @@ void HamlibAudioOutput::pumpBlock ()
       if (now >= deadline_ms_) finish ();
       return;
     }
-  if (state_ == State::Stopped || state_ == State::Failed || state_ == State::Closing) return;
+  if (isIdle () || state_ == State::Closing || state_ == State::Prepared) return;
   if (now >= deadline_ms_)
     {
       fail (tr ("Hamlib TX timed out while preparing, feeding, or draining audio."));
@@ -268,6 +343,10 @@ void HamlibAudioOutput::pumpBlock ()
         }
       if (written)
         {
+          if (!submitted_bytes_)
+            qInfo () << "First Hamlib TX PCM queued" << "session" << context_.session_id.value ()
+                     << "generation" << context_.generation.value ()
+                     << "utc_ms" << QDateTime::currentMSecsSinceEpoch () << "elapsed_ms" << now;
           submitted_bytes_ += written;
           pending_.remove (0, int (written));
           deadline_ms_ = now + stall_ms;
@@ -352,6 +431,26 @@ void HamlibAudioOutput::completeClose ()
   auto const changeSession = session_change_pending_;
   session_change_pending_ = false;
   QPointer<HamlibAudioOutput> alive {this};
+  if (auto const id = std::exchange (preparation_id_, 0))
+    {
+      // A prepared stream has no playback context. An unqualified Idle would
+      // complete a replacement Modulator that is waiting for this close.
+      if (changeSession) setSession (std::move (session));
+      auto const replacementOperation = operation_;
+      if (failed) Q_EMIT networkTxPreparationFailed (id, message);
+      if (!alive) return;
+      Q_EMIT networkTxPreparationClosed (id);
+      if (!alive || !start || operation_ != replacementOperation) return;
+      if (closeFailed)
+        {
+          Q_EMIT error (TxEvidence::TxOutputError {start->context, TxEvidence::TxBackendError::Open,
+            tr ("Hamlib TX could not start because preparation failed to close: %1").arg (message)});
+          if (alive && operation_ == replacementOperation) Q_EMIT audioOutputIdle ();
+          return;
+        }
+      restart (start->source, start->context, start->period_offset_ms);
+      return;
+    }
   publish ();
   if (!alive) return;
   if (failed)
@@ -402,8 +501,8 @@ void HamlibAudioOutput::reset ()
 void HamlibAudioOutput::stop ()
 {
   pending_start_.reset ();
-  if (state_ == State::Preparing || state_ == State::Feeding)
-    stop_requested_ = true;
+  if (preparation_id_) finish ();
+  else if (state_ == State::Preparing || state_ == State::Feeding) stop_requested_ = true;
 }
 
 void HamlibAudioOutput::suspend () {reset ();}
@@ -442,7 +541,7 @@ int HamlibAudioOutput::bufferSize () const
 
 int HamlibAudioOutput::unplayedBufferBytes () const
 {
-  if (state_ == State::Stopped || state_ == State::Failed || state_ == State::Closing) return 0;
+  if (preparation_id_ || isIdle () || state_ == State::Closing) return 0;
   auto const tail = state_ == State::Tail
     ? std::clamp<qint64> (deadline_ms_ - clock_.elapsed (), 0, tailMs ())
     : tailMs ();
@@ -454,6 +553,7 @@ int HamlibAudioOutput::unplayedBufferBytes () const
 
 void HamlibAudioOutput::publish (bool startEvent) const
 {
+  if (preparation_id_) return;
   TxEvidence::TxRawPlayoutSnapshot snapshot;
   snapshot.context = context_;
   snapshot.tier = state_ == State::Failed ? TxEvidence::TxPlayoutTier::Unavailable

@@ -1509,6 +1509,15 @@ private slots:
     QVERIFY (!modulator.isActive ());
     QTRY_COMPARE_WITH_TIMEOUT (recording->closes.load (), 1, 1000);
     QVERIFY (!recording->close_returned);
+    QSignalSpy busy {&router, &SoundOutputRouter::networkTxPreparationBusy};
+    QSignalSpy failure {&router, &SoundOutputRouter::networkTxPreparationFailed};
+    QSignalSpy closed {&router, &SoundOutputRouter::networkTxPreparationClosed};
+    router.prepareNetworkTx (99);
+    QCOMPARE (busy.size (), 1);
+    QCOMPARE (busy.first ().first ().toLongLong (), 99);
+    QCOMPARE (closed.size (), 1);
+    QCOMPARE (closed.first ().first ().toLongLong (), 99);
+    QVERIFY (failure.isEmpty ());
     modulator.start (replacement, &router);
     QVERIFY (modulator.isActive ());
     {
@@ -1571,6 +1580,182 @@ private slots:
     QVERIFY (snapshot.committed_end_sample <= 120000 - 3840);
     QVERIFY (snapshot.committed_end_sample > 0);
     modulator.stop (true);
+  }
+
+  void preparedStreamPreservesSampleZero_data ()
+  {
+    QTest::addColumn<int> ("openDelayMs");
+    QTest::addColumn<int> ("leadMs");
+    QTest::newRow ("unbuffered") << 0 << 0;
+    QTest::newRow ("100 ms open") << 100 << 100;
+    QTest::newRow ("500 ms open") << 500 << 200;
+  }
+
+  void preparedStreamPreservesSampleZero ()
+  {
+    QFETCH (int, openDelayMs);
+    QFETCH (int, leadMs);
+    ScopedLead setting {QByteArray::number (leadMs)};
+    auto recording = std::make_shared<Recording> ();
+    recording->open_delay_ms = openDelayMs;
+    SoundOutputRouter router;
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    auto * output = router.hamlib ();
+    output->setSession (session (recording));
+    CountingModulator modulator {48000, 15};
+    QSignalSpy prepared {&router, &SoundOutputRouter::networkTxPrepared};
+    QSignalSpy active {&router, &AudioOutputSink::audioOutputActive};
+    QSignalSpy errors {&router, &AudioOutputSink::error};
+    QSignalSpy evidence {&router, &AudioOutputSink::rawTxPlayoutSnapshot};
+    QSignalSpy committed {&modulator, &Modulator::txSourceCommitted};
+
+    router.prepareNetworkTx (42);
+    QTRY_COMPARE_WITH_TIMEOUT (prepared.size (), 1, 5000);
+    QCOMPARE (prepared.first ().first ().toLongLong (), 42);
+    QVERIFY (router.hasPreparedNetworkTx (42));
+    QVERIFY (!output->timer_->isActive ());
+    QVERIFY (output->tx_epoch_ == NetworkAudioTxTiming::Clock::time_point {});
+    QCOMPARE (router.unplayedBufferBytes (), 0);
+    QVERIFY (active.isEmpty () && evidence.isEmpty () && committed.isEmpty ());
+    QVERIFY (recording->bytes ().isEmpty ());
+    QCOMPARE (recording->opens.load (), 1);
+    QCOMPARE (recording->lead_ms.load (), leadMs);
+    QCOMPARE (modulator.reads, 0);
+
+    TxEvidence::TxRequest request;
+    request.network_preparation_id = 42;
+    request.symbols_length = 1;
+    request.frames_per_symbol = 240;
+    request.scheduled_audio_start_ms = QDateTime::currentMSecsSinceEpoch () + 300;
+    request.scheduled_latest_start_ms = request.scheduled_audio_start_ms + 10750;
+    std::fill_n (foxcom_.wave, 961, 0.5f);
+    foxcom_.wave[0] = 0.25f;
+    modulator.start (request, &router);
+    QCOMPARE (active.size (), 1);
+    QCOMPARE (committed.size (), 1);
+    QVERIFY (!router.hasPreparedNetworkTx (42));
+    router.cancelNetworkTx (42);
+    QTRY_VERIFY_WITH_TIMEOUT (recording->firstNonzeroUtcMs () >= 0, 5000);
+    auto const bytes = recording->bytes ();
+    auto const first = bytes.constData ();
+    auto const snapshot = qvariant_cast<TxEvidence::TxStartSnapshot> (committed.first ().first ());
+    auto const prefix = snapshot.committed_end_sample - 960;
+    QVERIFY (prefix > 0 && prefix * 2 + 2 <= bytes.size ());
+    QVERIFY (std::all_of (first, first + prefix * 2, [] (char b) {return b == 0;}));
+    qint16 marker;
+    std::memcpy (&marker, first + prefix * 2, sizeof marker);
+    QCOMPARE (marker, qint16 {8192});
+    modulator.stop (true);
+    QTRY_VERIFY_WITH_TIMEOUT (router.isIdle (), 5000);
+    QCOMPARE (recording->opens.load (), 1);
+    QCOMPARE (recording->closes.load (), 1);
+    QVERIFY (errors.isEmpty ());
+  }
+
+  void cancelledPreparationCannotActivateItsReplacement ()
+  {
+    auto recording = std::make_shared<Recording> ();
+    auto shared = session (recording);
+    SoundOutputRouter router;
+    router.hamlib ()->setSession (shared);
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    QSignalSpy closed {&router, &SoundOutputRouter::networkTxPreparationClosed};
+    QSignalSpy ready {&router, &SoundOutputRouter::networkTxPrepared};
+    QSignalSpy idle {&router, &AudioOutputSink::audioOutputIdle};
+    QSignalSpy failed {&router, &SoundOutputRouter::networkTxPreparationFailed};
+    router.prepareNetworkTx (7);
+    auto const obsolete = router.hamlib ()->generation_;
+    router.cancelNetworkTx (7);
+    QTRY_COMPARE_WITH_TIMEOUT (closed.size (), 1, 5000);
+    QCOMPARE (closed.first ().first ().toLongLong (), 7);
+    QVERIFY (ready.isEmpty () && failed.isEmpty () && idle.isEmpty ());
+    router.prepareNetworkTx (8);
+    QTRY_COMPARE_WITH_TIMEOUT (ready.size (), 1, 5000);
+
+    Q_EMIT shared->audioTxOpened (obsolete, 48000, 1, 0, {});
+    Q_EMIT shared->audioTxClosed (obsolete);
+    QCoreApplication::sendPostedEvents (router.hamlib (), QEvent::MetaCall);
+    CountingModulator modulator {48000, 15};
+    TxEvidence::TxRequest request;
+    request.network_preparation_id = 7;
+    request.scheduled_audio_start_ms = QDateTime::currentMSecsSinceEpoch ();
+    request.scheduled_latest_start_ms = request.scheduled_audio_start_ms + 10750;
+    QSignalSpy rejected {&modulator, &Modulator::startFailed};
+    modulator.start (request, &router);
+    QCOMPARE (rejected.size (), 1);
+    QVERIFY (router.hasPreparedNetworkTx (8));
+    QCOMPARE (ready.size (), 1);
+    QCOMPARE (closed.size (), 1);
+    QVERIFY (!modulator.isActive ());
+    request.network_preparation_id = 8;
+    request.scheduled_audio_start_ms -= 20000;
+    request.scheduled_latest_start_ms -= 20000;
+    QSignalSpy deferred {&modulator, &Modulator::startDeferred};
+    modulator.start (request, &router);
+    QCOMPARE (deferred.size (), 1);
+    QTRY_COMPARE_WITH_TIMEOUT (closed.size (), 2, 5000);
+    QCOMPARE (closed.last ().first ().toLongLong (), 8);
+    QVERIFY (recording->bytes ().isEmpty ());
+    QVERIFY (idle.isEmpty () && failed.isEmpty ());
+    QCOMPARE (modulator.reads, 0);
+  }
+
+  void playbackQueuedBehindPreparationUsesReplacementSession ()
+  {
+    auto original = std::make_shared<Recording> ();
+    auto replacement = std::make_shared<Recording> ();
+    HamlibAudioOutput output;
+    output.setSession (session (original));
+    QSignalSpy closed {&output, &HamlibAudioOutput::networkTxPreparationClosed};
+    QSignalSpy idle {&output, &AudioOutputSink::audioOutputIdle};
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    output.prepareNetworkTx (11);
+    QTRY_VERIFY_WITH_TIMEOUT (output.hasPreparedNetworkTx (11), 5000);
+    output.setSession (session (replacement));
+    FiniteSource source {QByteArray (1920, 'n')};
+    output.restart (&source, playbackContext ());
+    QTRY_COMPARE_WITH_TIMEOUT (idle.size (), 1, 5000);
+    QCOMPARE (closed.size (), 1);
+    QVERIFY (original->close_returned);
+    QVERIFY (original->bytes ().isEmpty ());
+    QCOMPARE (replacement->bytes (), QByteArray (1920, 'n'));
+    QVERIFY (replacement->close_returned);
+    QVERIFY (errors.isEmpty ());
+  }
+
+  void preparedStreamLossReportsOnlyItsOwnAttempt_data ()
+  {
+    QTest::addColumn<QString> ("cause");
+    for (auto cause : {"route", "session", "close"}) QTest::newRow (cause) << QString::fromLatin1 (cause);
+  }
+
+  void preparedStreamLossReportsOnlyItsOwnAttempt ()
+  {
+    QFETCH (QString, cause);
+    auto recording = std::make_shared<Recording> ();
+    SoundOutputRouter router;
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    router.hamlib ()->setSession (session (recording));
+    QSignalSpy failed {&router, &SoundOutputRouter::networkTxPreparationFailed};
+    QSignalSpy closed {&router, &SoundOutputRouter::networkTxPreparationClosed};
+    QSignalSpy errors {&router, &AudioOutputSink::error};
+    QSignalSpy idle {&router, &AudioOutputSink::audioOutputIdle};
+    router.prepareNetworkTx (9);
+    QTRY_VERIFY_WITH_TIMEOUT (router.hasPreparedNetworkTx (9), 5000);
+    if (cause == "route") router.selectSink (SoundOutputRouter::Sink::Device);
+    else if (cause == "session") router.hamlib ()->setSession (nullptr);
+    else
+      {
+        recording->fail_close = true;
+        router.cancelNetworkTx (9);
+      }
+    QTRY_COMPARE_WITH_TIMEOUT (closed.size (), 1, 5000);
+    QCOMPARE (closed.first ().first ().toLongLong (), 9);
+    QCOMPARE (failed.size (), 1);
+    QCOMPARE (failed.first ().first ().toLongLong (), 9);
+    QVERIFY (recording->close_returned);
+    QVERIFY (recording->bytes ().isEmpty ());
+    QVERIFY (idle.isEmpty () && errors.isEmpty ());
   }
 
   void scheduledNetworkPreparationPreservesWaveformPrefix_data ()
@@ -1654,8 +1839,11 @@ private slots:
     QTest::addColumn<int> ("framesPerSymbol");
     QTest::addColumn<int> ("periodMs");
     QTest::addColumn<int> ("nominalDelayMs");
-    QTest::newRow ("FT8 late Enable TX") << QStringLiteral ("FT8") << 79 << 1920 << 15000 << 500;
-    QTest::newRow ("FT4 late reply") << QStringLiteral ("FT4") << 105 << 576 << 7500 << 300;
+    QTest::addColumn<bool> ("prepared");
+    QTest::newRow ("FT8 late Enable TX") << QStringLiteral ("FT8") << 79 << 1920 << 15000 << 500 << false;
+    QTest::newRow ("FT4 late reply") << QStringLiteral ("FT4") << 105 << 576 << 7500 << 300 << false;
+    QTest::newRow ("FT8 prepared") << QStringLiteral ("FT8") << 79 << 1920 << 15000 << 500 << true;
+    QTest::newRow ("FT4 prepared") << QStringLiteral ("FT4") << 105 << 576 << 7500 << 300 << true;
   }
 
   void permittedLateNetworkStartKeepsOriginalTimeline ()
@@ -1665,6 +1853,7 @@ private slots:
     QFETCH (int, framesPerSymbol);
     QFETCH (int, periodMs);
     QFETCH (int, nominalDelayMs);
+    QFETCH (bool, prepared);
     auto recording = std::make_shared<Recording> ();
     recording->open_delay_ms = 100;
     HamlibAudioOutput output;
@@ -1684,8 +1873,15 @@ private slots:
     QSignalSpy failed {&modulator, &Modulator::startFailed};
     QSignalSpy deferred {&modulator, &Modulator::startDeferred};
     auto const requestedAt = QDateTime::currentMSecsSinceEpoch ();
+    if (prepared)
+      {
+        request.network_preparation_id = 42;
+        output.prepareNetworkTx (42);
+        QTRY_VERIFY_WITH_TIMEOUT (output.hasPreparedNetworkTx (42), 5000);
+        QCOMPARE (modulator.reads, 0);
+      }
     modulator.start (request, &output);
-    QCOMPARE (modulator.reads, 0);
+    if (!prepared) QCOMPARE (modulator.reads, 0);
     QTRY_COMPARE_WITH_TIMEOUT (committed.size (), 1, 1000);
     auto const snapshot = qvariant_cast<TxEvidence::TxStartSnapshot> (committed[0][0]);
     QVERIFY (snapshot.target_known);
@@ -1701,7 +1897,8 @@ private slots:
              << submittedAt - request.scheduled_audio_start_ms
              << "request-to-submission (ms):" << submittedAt - requestedAt;
     QVERIFY (submittedAt >= requestedAt + recording->open_delay_ms);
-    QVERIFY (submittedAt <= requestedAt + recording->open_delay_ms + 150);
+    if (!prepared) QVERIFY (submittedAt <= requestedAt + recording->open_delay_ms + 150);
+    QCOMPARE (recording->opens.load (), 1);
     QCOMPARE (failed.size (), 0);
     QCOMPARE (deferred.size (), 0);
     modulator.stop (true);
