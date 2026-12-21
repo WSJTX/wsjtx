@@ -41,6 +41,8 @@
 
 namespace
 {
+  constexpr auto columnLayoutGroup = "ColumnLayout";
+
   Qt::KeyboardModifiers callModifiers (Qt::KeyboardModifiers raw)
   {
     return raw & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
@@ -82,6 +84,7 @@ namespace
       case CallRosterModel::Call: contentW = dataW (QStringLiteral ("W1AW/P0"), true); break;
       case CallRosterModel::Calling: contentW = dataW (QStringLiteral ("W1AW -12"), true); break;
       case CallRosterModel::Snr: contentW = dataW (QStringLiteral ("-24"), true); break;
+      case CallRosterModel::Spot: contentW = dataW (QStringLiteral ("-18/29m"), true); break;
       case CallRosterModel::Freq: contentW = dataW (QStringLiteral ("2950"), false); break;
       case CallRosterModel::Grid: contentW = dataW (QStringLiteral ("*KM25"), true); break;
       case CallRosterModel::Dxcc:
@@ -830,23 +833,24 @@ void CallRosterWidget::loadSettings ()
         }
     }
 
-  auto const headerState = settings_->value ("Columns/HeaderState").toByteArray ();
-  userResizedColumns_ = settings_->value ("Columns/CustomColumnWidths", false).toBool ();
+  SettingsGroup columns {settings_, columnLayoutGroup};
+  auto const headerState = settings_->value ("HeaderState").toByteArray ();
   if (!headerState.isEmpty ())
     {
+      userResizedColumns_ = settings_->value ("CustomColumnWidths", false).toBool ();
       bool const prevAdjusting = adjustingColumns_;
       adjustingColumns_ = true;
       table_->horizontalHeader ()->restoreState (headerState);
       table_->setColumnHidden (CallRosterModel::Call, false);
-      if (settings_->value ("Columns/ArrlAutoShownPoints", false).toBool () && !arrlDigiMode_)
+      if (settings_->value ("ArrlAutoShownPoints", false).toBool () && !arrlDigiMode_)
         {
           table_->setColumnHidden (CallRosterModel::Points, true);
         }
       adjustingColumns_ = prevAdjusting;
     }
 
-  int const sortCol = settings_->value ("Columns/SortColumn", int (CallRosterModel::Age)).toInt ();
-  int const sortOrd = settings_->value ("Columns/SortOrder", int (Qt::AscendingOrder)).toInt ();
+  int const sortCol = settings_->value ("SortColumn", int (CallRosterModel::Age)).toInt ();
+  int const sortOrd = settings_->value ("SortOrder", int (Qt::AscendingOrder)).toInt ();
   if (sortCol >= 0 && sortCol < CallRosterModel::ColumnCount)
     {
       table_->sortByColumn (sortCol, sortOrd == int (Qt::DescendingOrder)
@@ -867,7 +871,6 @@ void CallRosterWidget::saveSettings ()
   settings_->setValue ("WantedOnly", wantedOnly ());
   settings_->setValue ("ShowFilterBar", quickFilterBarVisible ());
   settings_->setValue ("UseDecodeHighlights", useDecodeHighlights ());
-  settings_->setValue ("Columns/ArrlAutoShownPoints", arrlAutoShownPoints_);
   settings_->setValue ("UseCustomFont", useCustomFont_);
   if (useCustomFont_)
     {
@@ -875,11 +878,13 @@ void CallRosterWidget::saveSettings ()
     }
   if (table_)
     {
+      SettingsGroup columns {settings_, columnLayoutGroup};
+      settings_->setValue ("ArrlAutoShownPoints", arrlAutoShownPoints_);
       auto const * header = table_->horizontalHeader ();
-      settings_->setValue ("Columns/HeaderState", header->saveState ());
-      settings_->setValue ("Columns/CustomColumnWidths", userResizedColumns_);
-      settings_->setValue ("Columns/SortColumn", header->sortIndicatorSection ());
-      settings_->setValue ("Columns/SortOrder", int (header->sortIndicatorOrder ()));
+      settings_->setValue ("HeaderState", header->saveState ());
+      settings_->setValue ("CustomColumnWidths", userResizedColumns_);
+      settings_->setValue ("SortColumn", header->sortIndicatorSection ());
+      settings_->setValue ("SortOrder", int (header->sortIndicatorOrder ()));
     }
 }
 

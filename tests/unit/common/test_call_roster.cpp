@@ -11,6 +11,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -70,6 +71,7 @@ class TestCallRoster : public QObject
 private slots:
   void modelUpsertAndMetadataRetention ();
   void modelAgeFormattingAndExpiry ();
+  void modelSpotAttachmentAgingAndModeIsolation ();
   void proxySortingAndFilters ();
   void wantedAndDirectCallerFilterPrecedence ();
   void widgetDefaultsPersistenceAndArrlFooter ();
@@ -182,6 +184,170 @@ void TestCallRoster::modelAgeFormattingAndExpiry ()
   QVERIFY (renewed->grid.isEmpty ());
   QCOMPARE (renewed->lastHeardMs, report.lastHeardMs);
   QCOMPARE (model.index (0, CallRosterModel::Age).data ().toString (), QString ("1s"));
+}
+
+void TestCallRoster::modelSpotAttachmentAgingAndModeIsolation ()
+{
+  QCOMPARE (CallRosterModel::formatSpot (2, 0), QString ("+2/<1m"));
+  QCOMPARE (CallRosterModel::formatSpot (-11, 59), QString ("-11/<1m"));
+  QCOMPARE (CallRosterModel::formatSpot (0, 60), QString ("+0/1m"));
+  QCOMPARE (CallRosterModel::formatSpot (-18, 1250), QString ("-18/20m"));
+  QCOMPARE (CallRosterModel::baseMode ("Q65-60B"), QString ("Q65"));
+  QCOMPARE (CallRosterModel::baseMode ("JT65B"), QString ("JT65"));
+  QCOMPARE (CallRosterModel::baseMode (" ft8 "), QString ("FT8"));
+  QVERIFY (!CallRosterModel::defaultVisibleColumns ().contains (CallRosterModel::Spot));
+  QCOMPARE (CallRosterModel::kDefaultSpotMaxAgeSeconds, 30 * 60);
+
+  CallRosterModel model;
+  QVERIFY (!model.spotsEnabled ());
+  model.setSpotsEnabled (true);
+  model.setActiveContext ("20m", "FT8");
+  CallRosterPalette pal;
+  pal.spotFg = QColor ("#0b7a3e");
+  pal.spotStaleFg = QColor ("#6b7280");
+  model.setPalette (pal);
+
+  qint64 const t0Sec = 1765000000LL;
+  qint64 const t0Ms = t0Sec * 1000LL;
+  model.tick (t0Ms);
+
+  // Spot cached before local decode arrives on 20m FT8.
+  HeardByReport spot20Ft8;
+  spot20Ft8.sender = "KD0BTO";
+  spot20Ft8.receiver = "JA1XYZ";
+  spot20Ft8.snr = -12;
+  spot20Ft8.when = t0Sec - 120;
+  spot20Ft8.frequency = 14074500;
+  spot20Ft8.mode = "FT8";
+  model.recordSpot (spot20Ft8, "20m");
+
+  // Different mode on the same band (FT4) must not attach to FT8 rows.
+  HeardByReport spot20Ft4 = spot20Ft8;
+  spot20Ft4.receiver = "DL2AAA";
+  spot20Ft4.snr = -4;
+  spot20Ft4.mode = "FT4";
+  model.recordSpot (spot20Ft4, "20m");
+
+  // Spot on another band (15m) is cached across QSYs but not shown on 20m.
+  HeardByReport spot15Ft8 = spot20Ft8;
+  spot15Ft8.receiver = "G3BBB";
+  spot15Ft8.snr = +1;
+  spot15Ft8.frequency = 21074500;
+  model.recordSpot (spot15Ft8, "15m");
+
+  model.upsertDecode (makeEntry ("JA1XYZ", "CQ", -10, 1200, t0Ms, "PM95", "Japan", true), t0Ms);
+  model.upsertDecode (makeEntry ("DL2AAA", "CQ", -6, 1500, t0Ms, "JO62", "Germany", true), t0Ms);
+  model.upsertDecode (makeEntry ("G3BBB", "CQ", -8, 1800, t0Ms, "IO91", "England", true), t0Ms);
+
+  auto const jaIdx = model.index (0, CallRosterModel::Spot);
+  QCOMPARE (jaIdx.data ().toString (), QString ("-12/2m"));
+  QCOMPARE (jaIdx.data (CallRosterModel::HasSpotRole).toBool (), true);
+  QCOMPARE (jaIdx.data (CallRosterModel::SpotRecentRole).toBool (), true);
+  QVERIFY (jaIdx.data (Qt::FontRole).value<QFont> ().bold ());
+  QCOMPARE (jaIdx.data (Qt::ForegroundRole).value<QColor> (), pal.spotFg);
+  QVERIFY (jaIdx.data (Qt::AccessibleTextRole).toString ().contains ("Heard you at -12 dB"));
+  QVERIFY (model.index (1, CallRosterModel::Spot).data ().toString ().isEmpty ());
+  QVERIFY (model.index (1, CallRosterModel::Spot).data (Qt::AccessibleTextRole).toString ().isEmpty ());
+  QVERIFY (model.index (2, CallRosterModel::Spot).data ().toString ().isEmpty ());
+
+  // Switching mode on the same band reattaches mode-matched spots without clearing stations.
+  model.setActiveMode ("FT4");
+  QVERIFY (model.index (0, CallRosterModel::Spot).data ().toString ().isEmpty ());
+  QCOMPARE (model.index (1, CallRosterModel::Spot).data ().toString (), QString ("-4/2m"));
+  model.setActiveMode ("FT8");
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data ().toString (), QString ("-12/2m"));
+
+  // A tick within the same minute leaves the displayed spot unchanged.
+  QSignalSpy dataSpy (&model, &QAbstractItemModel::dataChanged);
+  model.tick (t0Ms + 10000);
+  for (auto const& args : dataSpy)
+    {
+      auto const topLeft = args.at (0).toModelIndex ();
+      auto const bottomRight = args.at (1).toModelIndex ();
+      QVERIFY (topLeft.column () > CallRosterModel::Spot || bottomRight.column () < CallRosterModel::Spot);
+    }
+
+  // A cached report must not keep a silent station on the roster.
+  model.tick (t0Ms + 125000);
+  QCOMPARE (model.rowCount (), 0);
+
+  // A new decode brings back the older report, now muted.
+  model.upsertDecode (makeEntry ("JA1XYZ", "CQ", -10, 1200, t0Ms + 13 * 60 * 1000LL), t0Ms + 13 * 60 * 1000LL);
+  model.tick (t0Ms + 13 * 60 * 1000LL);
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data ().toString (), QString ("-12/15m"));
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data (CallRosterModel::HasSpotRole).toBool (), true);
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data (CallRosterModel::SpotRecentRole).toBool (), false);
+  QVERIFY (!model.index (0, CallRosterModel::Spot).data (Qt::FontRole).value<QFont> ().bold ());
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data (Qt::ForegroundRole).value<QColor> (), pal.spotStaleFg);
+
+  // Degraded feed dims fresh spots without erasing them and notes unavailability in tooltip.
+  HeardByReport freshSpot = spot20Ft8;
+  freshSpot.when = t0Sec + 13 * 60 - 30;
+  model.recordSpot (freshSpot, "20m");
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data (CallRosterModel::SpotRecentRole).toBool (), true);
+  model.setSpotsFeedDegraded (true);
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data (CallRosterModel::HasSpotRole).toBool (), true);
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data (CallRosterModel::SpotRecentRole).toBool (), false);
+  QVERIFY (!model.index (0, CallRosterModel::Spot).data (Qt::FontRole).value<QFont> ().bold ());
+  QVERIFY (model.index (0, CallRosterModel::Spot).data (Qt::ToolTipRole).toString ().contains ("unavailable"));
+  model.setSpotsFeedDegraded (false);
+
+  // Spot expires after 30 minutes.
+  qint64 const afterExpiryMs = (freshSpot.when + 31 * 60) * 1000LL;
+  model.upsertDecode (makeEntry ("JA1XYZ", "CQ", -10, 1200, afterExpiryMs), afterExpiryMs);
+  model.tick (afterExpiryMs);
+  QVERIFY (model.index (0, CallRosterModel::Spot).data ().toString ().isEmpty ());
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data (CallRosterModel::HasSpotRole).toBool (), false);
+
+  // Switching to 15m clears stations but reattaches cached 15m spot when G3BBB is decoded again.
+  model.setActiveContext ("15m", "FT8");
+  QCOMPARE (model.rowCount (), 0);
+  HeardByReport spot15Recent = spot15Ft8;
+  spot15Recent.when = (afterExpiryMs / 1000) - 90;
+  model.recordSpot (spot15Recent, "15m");
+  model.upsertDecode (makeEntry ("G3BBB", "CQ", -7, 1500, afterExpiryMs), afterExpiryMs);
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data ().toString (), QString ("+1/1m"));
+
+  // Spot sorting keeps unspotted stations last in both directions and Heard Me filters properly.
+  CallRosterProxyModel proxy;
+  proxy.setSourceModel (&model);
+  HeardByReport spot15Weak = spot15Recent;
+  spot15Weak.receiver = "K1AAA";
+  spot15Weak.snr = -16;
+  model.recordSpot (spot15Weak, "15m");
+  model.upsertDecode (makeEntry ("K1AAA", "CQ", -9, 1000, afterExpiryMs), afterExpiryMs);
+  model.upsertDecode (makeEntry ("VE3UNSPOTTED", "CQ", +5, 2000, afterExpiryMs), afterExpiryMs);
+
+  proxy.sort (CallRosterModel::Spot, Qt::DescendingOrder);
+  QCOMPARE (proxy.index (0, CallRosterModel::Call).data ().toString (), QString ("G3BBB"));
+  QCOMPARE (proxy.index (1, CallRosterModel::Call).data ().toString (), QString ("K1AAA"));
+  QCOMPARE (proxy.index (2, CallRosterModel::Call).data ().toString (), QString ("VE3UNSPOTTED"));
+  proxy.sort (CallRosterModel::Spot, Qt::AscendingOrder);
+  QCOMPARE (proxy.index (0, CallRosterModel::Call).data ().toString (), QString ("K1AAA"));
+  QCOMPARE (proxy.index (1, CallRosterModel::Call).data ().toString (), QString ("G3BBB"));
+  QCOMPARE (proxy.index (2, CallRosterModel::Call).data ().toString (), QString ("VE3UNSPOTTED"));
+
+  proxy.setHeardMeOnly (true);
+  QCOMPARE (proxy.rowCount (), 2);
+  QCOMPARE (proxy.rowCountWithoutHeardMe (), 3);
+  QVERIFY (proxy.anySpotInSource ());
+  proxy.setSearchText ("UNSPOTTED");
+  QCOMPARE (proxy.rowCount (), 0);
+  QCOMPARE (proxy.rowCountWithoutHeardMe (), 1);
+  QVERIFY (proxy.anySpotInSource ());
+  proxy.setSearchText ("NOMATCH");
+  QCOMPARE (proxy.rowCountWithoutHeardMe (), 0);
+  proxy.setSearchText ({});
+  proxy.setHeardMeOnly (false);
+
+  // Out-of-band dial (empty active band) must never match spots from other bands.
+  model.setActiveContext ({}, "FT8");
+  QCOMPARE (model.rowCount (), 0);
+  model.upsertDecode (makeEntry ("G3BBB", "CQ", -7, 1500, afterExpiryMs), afterExpiryMs);
+  QVERIFY (model.index (0, CallRosterModel::Spot).data ().toString ().isEmpty ());
+  QCOMPARE (model.index (0, CallRosterModel::Spot).data (CallRosterModel::HasSpotRole).toBool (), false);
+  model.recordSpot (spot15Recent, "15m");
+  QVERIFY (model.index (0, CallRosterModel::Spot).data ().toString ().isEmpty ());
 }
 
 void TestCallRoster::proxySortingAndFilters ()
@@ -333,6 +499,17 @@ void TestCallRoster::widgetDefaultsPersistenceAndArrlFooter ()
   QVERIFY (dir.isValid ());
   QSettings settings (dir.filePath ("settings.ini"), QSettings::IniFormat);
 
+  // Earlier builds store a 17-column header with different logical indices.
+  QStandardItemModel previousModel {0, 17};
+  QHeaderView previousHeader {Qt::Horizontal};
+  previousHeader.setModel (&previousModel);
+  previousHeader.hideSection (4); // Grid
+  auto const previousState = previousHeader.saveState ();
+  QString const previousColumns = QStringLiteral ("ActiveStations/CallRoster/Columns/");
+  settings.setValue (previousColumns + "HeaderState", previousState);
+  settings.setValue (previousColumns + "SortColumn", 3);
+  settings.setValue (previousColumns + "SortOrder", int (Qt::DescendingOrder));
+
   {
     ActiveStations widget (&settings, QFont {});
     auto * roster = widget.callRoster ();
@@ -340,6 +517,8 @@ void TestCallRoster::widgetDefaultsPersistenceAndArrlFooter ()
     auto * table = roster->tableView ();
     QVERIFY (table);
 
+    QCOMPARE (table->horizontalHeader ()->sortIndicatorSection (), int (CallRosterModel::Age));
+    QCOMPARE (table->horizontalHeader ()->sortIndicatorOrder (), Qt::AscendingOrder);
     auto const defaults = CallRosterModel::defaultVisibleColumns ();
     for (int col = 0; col < CallRosterModel::ColumnCount; ++col)
       {
@@ -407,6 +586,12 @@ void TestCallRoster::widgetDefaultsPersistenceAndArrlFooter ()
     widget.setArrlDigiMode (true);
     QVERIFY (!table->isColumnHidden (CallRosterModel::Points));
   }
+
+  QCOMPARE (settings.value (previousColumns + "HeaderState").toByteArray (), previousState);
+  QCOMPARE (settings.value (previousColumns + "SortColumn").toInt (), 3);
+  QCOMPARE (settings.value (previousColumns + "SortOrder").toInt (), int (Qt::DescendingOrder));
+  QVERIFY (!settings.contains (previousColumns + "CustomColumnWidths"));
+  QVERIFY (!settings.contains (previousColumns + "ArrlAutoShownPoints"));
 
   // Reload from settings and verify everything persisted.
   {
