@@ -960,8 +960,8 @@ int main(int argc, char *argv[])
       auto const original_font = a.font ();
       auto const apply_application_appearance = [&] {
         auto font = original_font;
-        if (!font.fromString (multi_settings.settings ()->value (
-                              "Configuration/Font", original_font.toString ()).toString ()))
+        if (!font.fromString (font_setting (*multi_settings.settings (), "Configuration/Font",
+                                            original_font.toString ())))
           {
             font = original_font;
           }

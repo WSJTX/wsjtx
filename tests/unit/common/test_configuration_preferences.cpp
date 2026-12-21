@@ -43,6 +43,7 @@
 #include "DecodeRuleSettings.hpp"
 #include "MetaDataRegistry.hpp"
 #include "MultiSettings.hpp"
+#include "qt_helpers.hpp"
 #include "models/DecodeHighlightingModel.hpp"
 #include "models/IARURegions.hpp"
 #include "widgets/DecodeRulesDialog.hpp"
@@ -322,7 +323,7 @@ private Q_SLOTS:
     QCOMPARE (configuration_->decoded_text_font ().pointSize (), size);
     QCOMPARE (changes.count (), 1);
     QCOMPARE (configuration_->text_font (), textFont);
-    QCOMPARE (settings_->value ("Configuration/DecodedTextFont").toString (),
+    QCOMPARE (font_setting (*settings_, "Configuration/DecodedTextFont"),
               configuration_->decoded_text_font ().toString ());
   }
 
@@ -347,8 +348,8 @@ private Q_SLOTS:
     QCOMPARE (configuration_->decoded_text_font (), decodedFont);
     QCOMPARE (textChanges.count (), 0);
     QCOMPARE (decodedChanges.count (), 0);
-    QCOMPARE (settings_->value ("Configuration/Font").toString (), textFont.toString ());
-    QCOMPARE (settings_->value ("Configuration/DecodedTextFont").toString (), decodedFont.toString ());
+    QCOMPARE (font_setting (*settings_, "Configuration/Font"), textFont.toString ());
+    QCOMPARE (font_setting (*settings_, "Configuration/DecodedTextFont"), decodedFont.toString ());
   }
 
   void preferenceInitialization ()

@@ -17,6 +17,7 @@
 #include <QOperatingSystemVersion>
 
 class QDir;
+class QSettings;
 
 // ----------------------
 // Windows version macros
@@ -122,6 +123,9 @@ void throw_qstring (QString const& qs)
 {
   throw std::runtime_error {qs.toLocal8Bit ().constData ()};
 }
+
+QString font_setting (QSettings const&, QString const& key, QString const& fallback = {});
+void set_font_setting (QSettings&, QString const& key, QFont const&);
 
 QString font_as_stylesheet (QFont const&);
 // The scoped sheet set_widget_font_style applies; for callers that compare.

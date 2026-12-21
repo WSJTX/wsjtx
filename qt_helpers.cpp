@@ -3,6 +3,7 @@
 #include <QString>
 #include <QStringView>
 #include <QFont>
+#include <QSettings>
 #include <QWidget>
 #include <QStyle>
 #include <QVariant>
@@ -45,6 +46,58 @@ bool serial_port_name_less (QString const& lhs, QString const& rhs)
   auto const number_order = lhs_number.compare (rhs_number);
   if (number_order) return number_order < 0;
   return lhs < rhs;
+}
+
+namespace
+{
+  QString qt5_font_description (QString const& description)
+  {
+    auto fields = description.split (',');
+    if (fields.size () < 16) return description;
+
+    // Qt 6 stores OpenType weights. Qt 5 uses the closest legacy weight
+    // and expects the optional style name directly after the first ten fields.
+    static constexpr int weights[] = {0, 12, 25, 50, 57, 63, 75, 81, 87};
+    auto const weight = qBound (100, fields.at (4).toInt (), 900);
+    // The nine Qt 6 weights run from 100 to 900, with ties rounded down.
+    auto const nearest = (weight + 49) / 100;
+    fields[4] = QString::number (weights[nearest - 1]);
+    auto legacy = fields.mid (0, 10);
+    if (!fields.value (16).isEmpty ()) legacy.append (fields.at (16));
+    return legacy.join (',');
+  }
+}
+
+QString font_setting (QSettings const& settings, QString const& key, QString const& fallback)
+{
+  auto const description = settings.value (key, fallback).toString ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  // An older release may have changed the font since Qt 6 saved extra attributes.
+  auto const extended = settings.value (key + "Qt6").toString ();
+  if (!extended.isEmpty () && qt5_font_description (extended) == description) return extended;
+  return description;
+#else
+  return qt5_font_description (description);
+#endif
+}
+
+void set_font_setting (QSettings& settings, QString const& key, QFont const& font)
+{
+  auto const description = font.toString ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  settings.setValue (key, qt5_font_description (description));
+  settings.setValue (key + "Qt6", description);
+#else
+  auto const previous = settings.value (key).toString ();
+  if (previous != description)
+    {
+      if (qt5_font_description (previous) == description)
+        settings.setValue (key + "Qt6", previous);
+      else
+        settings.remove (key + "Qt6");
+    }
+  settings.setValue (key, description);
+#endif
 }
 
 QString font_as_stylesheet (QFont const& font)

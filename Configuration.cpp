@@ -3873,7 +3873,7 @@ void Configuration::impl::read_settings ()
   ui_->cbOTP->setChecked(OTPEnabled_);
   ui_->cbShowOTP->setChecked(ShowOTP_);
 
-  if (next_font_.fromString (settings_->value ("Font", QGuiApplication::font ().toString ()).toString ())
+  if (next_font_.fromString (font_setting (*settings_, "Font", QGuiApplication::font ().toString ()))
       && next_font_ != font_)
     {
       font_ = next_font_;
@@ -3883,7 +3883,7 @@ void Configuration::impl::read_settings ()
     {
       next_font_ = font_;
     }
-  if (next_decoded_text_font_.fromString (settings_->value ("DecodedTextFont", "Courier, 10").toString ())
+  if (next_decoded_text_font_.fromString (font_setting (*settings_, "DecodedTextFont", "Courier, 10"))
       && next_decoded_text_font_ != decoded_text_font_)
     {
       decoded_text_font_ = next_decoded_text_font_;
@@ -4257,8 +4257,8 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("PWRandSWR", PWR_and_SWR_);
   settings_->setValue ("CheckSWR", check_SWR_);
 
-  settings_->setValue ("Font", font_.toString ());
-  settings_->setValue ("DecodedTextFont", decoded_text_font_.toString ());
+  set_font_setting (*settings_, "Font", font_);
+  set_font_setting (*settings_, "DecodedTextFont", decoded_text_font_);
   settings_->setValue ("IDint", id_interval_);
   settings_->setValue ("AlignSteps", align_steps_);
   settings_->setValue ("AlignSteps2", align_steps2_);

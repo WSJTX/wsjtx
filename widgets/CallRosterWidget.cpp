@@ -823,7 +823,7 @@ void CallRosterWidget::loadSettings ()
   useCustomFont_ = settings_->value ("UseCustomFont", false).toBool ();
   if (useCustomFont_)
     {
-      auto const fontStr = settings_->value ("CustomFont").toString ();
+      auto const fontStr = font_setting (*settings_, "CustomFont");
       if (fontStr.isEmpty () || !customFont_.fromString (fontStr))
         {
           useCustomFont_ = false;
@@ -871,7 +871,7 @@ void CallRosterWidget::saveSettings ()
   settings_->setValue ("UseCustomFont", useCustomFont_);
   if (useCustomFont_)
     {
-      settings_->setValue ("CustomFont", customFont_.toString ());
+      set_font_setting (*settings_, "CustomFont", customFont_);
     }
   if (table_)
     {
