@@ -37,11 +37,17 @@ namespace
 {
   QTextStream qtout {stdout};
 
-  QString deviceName (AudioDeviceInfo const& device)
+  QString deviceName (AudioDeviceInfo const& device, QList<AudioDeviceInfo> const& devices)
   {
 #if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
-    return device.description ();
+    auto const name = device.description ();
+    if (std::count_if (devices.cbegin (), devices.cend (), [&] (auto const& other) {
+          return other.description () == name;
+        }) > 1)
+      return name + " (" + QString::fromUtf8 (device.id ()) + ')';
+    return name;
 #else
+    Q_UNUSED (devices);
     return device.deviceName ();
 #endif
   }
@@ -373,7 +379,7 @@ int main(int argc, char *argv[])
           int n {0};
           for (auto const& device : input_devices)
             {
-              qtout << ++n << " - [" << deviceName (device) << ']'
+              qtout << ++n << " - [" << deviceName (device, input_devices) << ']'
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
                     << Qt::endl
 #else
@@ -394,7 +400,7 @@ int main(int argc, char *argv[])
           int n {0};
           for (auto const& device : output_devices)
             {
-              qtout << ++n << " - [" << deviceName (device) << ']'
+              qtout << ++n << " - [" << deviceName (device, output_devices) << ']'
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
                     << Qt::endl
 #else
