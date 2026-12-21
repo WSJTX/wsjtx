@@ -151,15 +151,21 @@ int OmniRigTransceiver::do_start ()
                 << " i/f version: " << static_cast<int> (omni_rig_->InterfaceVersion () >> 8 & 0xff)
                 << '.' << static_cast<int> (omni_rig_->InterfaceVersion () && 0xff));
 
-      // fetch the interface of the RigX CoClass and instantiate a proxy object
+      // Own the wrapper that Rig1 ()/Rig2 () return. Do not build a RigX from it:
+      // dumpcpp from Qt 6.7.3 no longer generates RigX (IRigX *), so that would
+      // bind to RigX (QObject *), which creates a RigX from its class ID instead
+      // of using this rig.
       switch (rig_number_)
         {
-        case One: rig_.reset (new OmniRig::RigX (omni_rig_->Rig1 ())); break;
-        case Two: rig_.reset (new OmniRig::RigX (omni_rig_->Rig2 ())); break;
+        case One: rig_.reset (omni_rig_->Rig1 ()); break;
+        case Two: rig_.reset (omni_rig_->Rig2 ()); break;
         }
 
-      Q_ASSERT (rig_);
-      Q_ASSERT (!rig_->isNull ());
+      if (!rig_ || rig_->isNull ())
+        {
+          CAT_ERROR ("OmniRig returned no interface for rig " << rig_number_);
+          throw_qstring (tr ("OmniRig did not provide Rig %1").arg (rig_number_));
+        }
 
       // COM/OLE exceptions get signaled
       connect (&*rig_, SIGNAL (exception (int, QString, QString, QString)), this, SLOT (handle_COM_exception (int, QString, QString, QString)));
@@ -187,10 +193,13 @@ int OmniRigTransceiver::do_start ()
       if (use_for_ptt_ && (TransceiverFactory::PTT_method_DTR == ptt_type_ || TransceiverFactory::PTT_method_RTS == ptt_type_))
         {
           // fetch the interface for the serial port if we need it for PTT
-          port_.reset (new OmniRig::PortBits (rig_->PortBits ()));
+          port_.reset (rig_->PortBits ());
 
-          Q_ASSERT (port_);
-          Q_ASSERT (!port_->isNull ());
+          if (!port_ || port_->isNull ())
+            {
+              CAT_ERROR ("OmniRig returned no serial port interface");
+              throw_qstring (tr ("OmniRig did not provide its serial port for RTS/DTR PTT"));
+            }
 
           // COM/OLE exceptions get signaled
           connect (&*port_, SIGNAL (exception (int, QString, QString, QString)), this, SLOT (handle_COM_exception (int, QString, QString, QString)));
