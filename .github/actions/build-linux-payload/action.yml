@@ -178,6 +178,28 @@ runs:
         ccache --show-config
         ccache --zero-stats
 
+    - name: Prepare Qt-ADS
+      shell: bash
+      env:
+        QT_MAJOR: ${{ inputs.qt_major }}
+        QT_PREFIX: ${{ steps.image.outputs.qt_prefix }}
+      run: |
+        set -euo pipefail
+        . .github/scripts/linux-ci-image-config.sh
+        qt_ads_prefix="$LINUX_QT_ADS_PREFIX"
+        if [ ! -f "$qt_ads_prefix/lib/cmake/qtadvanceddocking-qt${QT_MAJOR}/qtadvanceddocking-qt${QT_MAJOR}Config.cmake" ]; then
+          qt_ads_prefix="${GITHUB_WORKSPACE}/qt-ads-prefix"
+          qt_args=()
+          if [ -n "$QT_PREFIX" ]; then
+            qt_args=(--qt-prefix "$QT_PREFIX")
+          fi
+          .github/scripts/build-qt-ads.sh \
+            --qt-major "$QT_MAJOR" \
+            "${qt_args[@]}" \
+            --prefix "$qt_ads_prefix"
+        fi
+        echo "QT_ADS_PREFIX=$qt_ads_prefix" >> "$GITHUB_ENV"
+
     # Exercise the public CMake default without duplicating its compile graph.
     # AUTO resolves to BOTH on the OpenMP-capable Linux x86_64 toolchain.
     - name: Configure default Fortran graph
@@ -194,7 +216,7 @@ runs:
           -DFFTW3_ROOT_DIR="${{ steps.image.outputs.fftw_prefix }}" \
           -DWSJT_FFTW_VERSION="${{ steps.image.outputs.fftw_version }}" \
           -DWSJTX_QT_MAJOR="${{ inputs.qt_major }}" \
-          -DCMAKE_PREFIX_PATH="${{ steps.image.outputs.qt_prefix }};${{ steps.image.outputs.hamlib_prefix }}" \
+          -DCMAKE_PREFIX_PATH="${{ steps.image.outputs.qt_prefix }};${QT_ADS_PREFIX};${{ steps.image.outputs.hamlib_prefix }}" \
           -DWSJT_SKIP_MANPAGES=ON \
           -Wno-dev
 
@@ -217,7 +239,7 @@ runs:
           -DFFTW3_ROOT_DIR="${{ steps.image.outputs.fftw_prefix }}" \
           -DWSJT_FFTW_VERSION="${{ steps.image.outputs.fftw_version }}" \
           -DWSJTX_QT_MAJOR="${{ inputs.qt_major }}" \
-          -DCMAKE_PREFIX_PATH="${{ steps.image.outputs.qt_prefix }};${{ steps.image.outputs.hamlib_prefix }}" \
+          -DCMAKE_PREFIX_PATH="${{ steps.image.outputs.qt_prefix }};${QT_ADS_PREFIX};${{ steps.image.outputs.hamlib_prefix }}" \
           -DCMAKE_C_COMPILER_LAUNCHER=ccache \
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
           -DWSJT_SKIP_MANPAGES=ON \
@@ -264,7 +286,7 @@ runs:
           -DFFTW3_ROOT_DIR="${{ steps.image.outputs.fftw_prefix }}" \
           -DWSJT_FFTW_VERSION="${{ steps.image.outputs.fftw_version }}" \
           -DWSJTX_QT_MAJOR="${{ inputs.qt_major }}" \
-          -DCMAKE_PREFIX_PATH="${{ steps.image.outputs.qt_prefix }};${{ steps.image.outputs.hamlib_prefix }}" \
+          -DCMAKE_PREFIX_PATH="${{ steps.image.outputs.qt_prefix }};${QT_ADS_PREFIX};${{ steps.image.outputs.hamlib_prefix }}" \
           -DWSJT_SKIP_MANPAGES=ON \
           -DWSJT_FORTRAN_LIBRARY_VARIANTS=NON_OPENMP_ONLY \
           -Wno-dev

@@ -21,6 +21,8 @@ on:
       - ".github/scripts/linux-ccache-compiler-signature.sh"
       - ".github/scripts/fftw-version.sh"
       - ".github/scripts/boost-version.sh"
+      - ".github/scripts/qt-ads-version.sh"
+      - ".github/scripts/build-qt-ads.sh"
       - ".github/scripts/build-fftw.sh"
       - ".github/scripts/build-fftw-smoke-linux.sh"
       - "tests/dependencies/test_fftw_runtime.c"
@@ -242,7 +244,7 @@ jobs:
               while IFS= read -r path; do
                 [ -n "$path" ] || continue
                 case "$path" in
-                  .github/scripts/fftw-version.sh|.github/scripts/boost-version.sh)
+                  .github/scripts/fftw-version.sh|.github/scripts/boost-version.sh|.github/scripts/qt-ads-version.sh|.github/scripts/build-qt-ads.sh)
                     enable_cache_all
                     normal_images=true
                     tsan_images=true

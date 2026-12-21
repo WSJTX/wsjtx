@@ -13,6 +13,8 @@ linux_ci_image_inputs() {
     .github/scripts/fftw-version.sh
     .github/scripts/build-fftw.sh
     .github/scripts/build-fftw-smoke-linux.sh
+    .github/scripts/qt-ads-version.sh
+    .github/scripts/build-qt-ads.sh
     .github/scripts/linux-boost-config.sh
     .github/scripts/boost-version.sh
     .github/scripts/build-boost-linux.sh
@@ -87,6 +89,8 @@ linux_ci_image_inputs() {
         .github/scripts/fftw-version.sh \
         .github/scripts/build-fftw.sh \
         .github/scripts/build-fftw-smoke-linux.sh \
+        .github/scripts/qt-ads-version.sh \
+        .github/scripts/build-qt-ads.sh \
         tests/dependencies/test_fftw_runtime.c \
         .github/scripts/linux-ci-image-fingerprint.sh \
         .github/scripts/linux-ci-image-inputs.sh \

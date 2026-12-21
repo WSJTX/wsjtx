@@ -583,6 +583,46 @@ jobs:
           path: hamlib-prefix
           key: ${{ steps.hamlib-cache.outputs.cache-primary-key }}
 
+      - name: Select Qt-ADS version
+        run: |
+          . .github/scripts/qt-ads-version.sh
+          echo "QT_ADS_VERSION=$QT_ADS_VERSION" >> "$GITHUB_ENV"
+
+      - name: Restore Qt-ADS cache
+        id: qt-ads-cache
+        if: ${{ !inputs.cold_build }}
+        uses: actions/cache/restore@v6
+        with:
+          path: qt-ads-prefix
+          key: qt-ads-macos-${{ inputs.arch }}-${{ env.RUNNER }}-qt${{ inputs.qt_major }}-${{ env.QT_ADS_VERSION }}-min${{ env.DEPLOYMENT_TARGET }}-epoch1-${{ hashFiles('.github/scripts/qt-ads-version.sh', '.github/scripts/build-qt-ads.sh') }}
+
+      - name: Build Qt-ADS
+        id: qt-ads-build
+        if: steps.qt-ads-cache.outputs.cache-hit != 'true'
+        run: |
+          .github/scripts/build-qt-ads.sh \
+            --qt-major "${{ inputs.qt_major }}" \
+            --qt-prefix "${GITHUB_WORKSPACE}/qt-prefix" \
+            --deployment-target "${{ env.DEPLOYMENT_TARGET }}" \
+            --arch "${{ inputs.arch }}" \
+            --prefix "${GITHUB_WORKSPACE}/qt-ads-prefix"
+
+      - name: Verify Qt-ADS prefix
+        run: |
+          test -f "${GITHUB_WORKSPACE}/qt-ads-prefix/lib/libqtadvanceddocking-qt${{ inputs.qt_major }}_static.a"
+          .github/scripts/verify-macos-static-archives.sh \
+            --target "${{ env.DEPLOYMENT_TARGET }}" \
+            --arch "${{ inputs.arch }}" \
+            --mode error \
+            "${GITHUB_WORKSPACE}/qt-ads-prefix/lib/libqtadvanceddocking-qt${{ inputs.qt_major }}_static.a"
+
+      - name: Save Qt-ADS cache
+        if: ${{ !inputs.cold_build && steps.qt-ads-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: qt-ads-prefix
+          key: ${{ steps.qt-ads-cache.outputs.cache-primary-key }}
+
       - name: Prepare Qt release notices
         if: inputs.qt_major == '6'
         run: |
@@ -601,7 +641,7 @@ jobs:
           cmake -S . -B wsjtx-build \
             "${qt_install_args[@]}" \
             -DWSJTX_QT_MAJOR="$QT_MAJOR" \
-            -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/qt-prefix;${GITHUB_WORKSPACE}/boost-static-prefix;${GITHUB_WORKSPACE}/fftw-prefix;${GITHUB_WORKSPACE}/libusb-prefix;${GITHUB_WORKSPACE}/portaudio-prefix;${GITHUB_WORKSPACE}/hamlib-prefix" \
+            -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/qt-prefix;${GITHUB_WORKSPACE}/qt-ads-prefix;${GITHUB_WORKSPACE}/boost-static-prefix;${GITHUB_WORKSPACE}/fftw-prefix;${GITHUB_WORKSPACE}/libusb-prefix;${GITHUB_WORKSPACE}/portaudio-prefix;${GITHUB_WORKSPACE}/hamlib-prefix" \
             -DBoost_USE_STATIC_LIBS=ON \
             -DBOOST_ROOT="${GITHUB_WORKSPACE}/boost-static-prefix" \
             -DBoost_NO_SYSTEM_PATHS=ON \
@@ -1179,7 +1219,7 @@ jobs:
           CACHE_STEPS: ${{ toJSON(steps) }}
           COLD_BUILD: ${{ inputs.cold_build }}
           RECACHE: ${{ inputs.recache }}
-        run: python3 .github/scripts/summarize-native-caches.py --compiler qt libusb portaudio fftw boost hamlib >> "$GITHUB_STEP_SUMMARY"
+        run: python3 .github/scripts/summarize-native-caches.py --compiler qt qt-ads libusb portaudio fftw boost hamlib >> "$GITHUB_STEP_SUMMARY"
 
   sign_distribution:
     if: inputs.signing_mode == 'distribution'

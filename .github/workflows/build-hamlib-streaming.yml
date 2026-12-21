@@ -137,12 +137,27 @@ jobs:
             echo "WSJT_HAMLIB_STREAMING=ON; local-device and Hamlib routing coverage."
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Prepare Qt-ADS
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .github/scripts/linux-ci-image-config.sh
+          qt_ads_prefix="$LINUX_QT_ADS_PREFIX"
+          if [ ! -f "$qt_ads_prefix/lib/cmake/qtadvanceddocking-qt${WSJTX_BUILD_QT_MAJOR}/qtadvanceddocking-qt${WSJTX_BUILD_QT_MAJOR}Config.cmake" ]; then
+            qt_ads_prefix="${GITHUB_WORKSPACE}/qt-ads-prefix"
+            .github/scripts/build-qt-ads.sh \
+              --qt-major "$WSJTX_BUILD_QT_MAJOR" \
+              --qt-prefix "${{ steps.image.outputs.qt_prefix }}" \
+              --prefix "$qt_ads_prefix"
+          fi
+          echo "QT_ADS_PREFIX=$qt_ads_prefix" >> "$GITHUB_ENV"
+
       - name: Configure direct Hamlib streaming
         shell: bash
         run: |
           cmake -S . -B build-hamlib-streaming \
             -DWSJTX_QT_MAJOR="$WSJTX_BUILD_QT_MAJOR" \
-            -DCMAKE_PREFIX_PATH="$HAMLIB_STREAM_PREFIX;${{ steps.image.outputs.qt_prefix }};${{ steps.image.outputs.boost_prefix }}" \
+            -DCMAKE_PREFIX_PATH="$HAMLIB_STREAM_PREFIX;${{ steps.image.outputs.qt_prefix }};${QT_ADS_PREFIX};${{ steps.image.outputs.boost_prefix }}" \
             -DBoost_USE_STATIC_LIBS=ON \
             -DFFTW3_ROOT_DIR="${{ steps.image.outputs.fftw_prefix }}" \
             -DWSJT_FFTW_VERSION="${{ steps.image.outputs.fftw_version }}" \

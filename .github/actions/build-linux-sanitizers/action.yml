@@ -149,11 +149,42 @@ runs:
         ccache --show-config
         ccache --zero-stats
 
+    - name: Prepare Qt-ADS
+      shell: bash
+      run: |
+        set -euo pipefail
+        . .github/scripts/linux-ci-image-config.sh
+        if [ "${{ inputs.sanitizer }}" = "tsan" ]; then
+          qt_ads_prefix="/opt/wsjtx/tsan/qt-ads"
+          if [ ! -f "$qt_ads_prefix/lib/cmake/qtadvanceddocking-qt5/qtadvanceddocking-qt5Config.cmake" ]; then
+            . .github/scripts/tsan-linux-deps-config.sh
+            qt_ads_prefix="${GITHUB_WORKSPACE}/qt-ads-prefix"
+            CC="$CC" CXX="$CXX" .github/scripts/build-qt-ads.sh \
+              --qt-major 5 \
+              --qt-prefix "$TSAN_QT_PREFIX" \
+              --cxx-flags "$TSAN_SANITIZER_FLAGS" \
+              --prefix "$qt_ads_prefix"
+          fi
+        else
+          qt_ads_prefix="$LINUX_QT_ADS_PREFIX"
+          if [ ! -f "$qt_ads_prefix/lib/cmake/qtadvanceddocking-qt5/qtadvanceddocking-qt5Config.cmake" ]; then
+            if ! dpkg -s qtbase5-private-dev >/dev/null 2>&1; then
+              .github/scripts/run-apt-get.sh update
+              .github/scripts/run-apt-get.sh install -y --no-install-recommends qtbase5-private-dev
+            fi
+            qt_ads_prefix="${GITHUB_WORKSPACE}/qt-ads-prefix"
+            .github/scripts/build-qt-ads.sh \
+              --qt-major 5 \
+              --prefix "$qt_ads_prefix"
+          fi
+        fi
+        echo "QT_ADS_PREFIX=$qt_ads_prefix" >> "$GITHUB_ENV"
+
     - name: Configure sanitizer build
       shell: bash
       run: |
         source .github/scripts/boost-version.sh
-        prefix_path="${{ steps.image.outputs.hamlib_prefix }};${{ steps.image.outputs.boost_prefix }}"
+        prefix_path="${{ steps.image.outputs.hamlib_prefix }};${{ steps.image.outputs.boost_prefix }};${QT_ADS_PREFIX}"
         compiler_args=()
         boost_args=(
           -DBoost_DIR="${{ steps.image.outputs.boost_prefix }}/lib/cmake/Boost-${BOOST_VERSION}"
@@ -162,7 +193,7 @@ runs:
           -DBoost_NO_SYSTEM_PATHS=ON
         )
         if [ "${{ inputs.sanitizer }}" = "tsan" ]; then
-          prefix_path="$TSAN_CMAKE_PREFIX_PATH"
+          prefix_path="${TSAN_CMAKE_PREFIX_PATH};${QT_ADS_PREFIX}"
           compiler_args=(
             -DCMAKE_C_COMPILER="$CC"
             -DCMAKE_CXX_COMPILER="$CXX"

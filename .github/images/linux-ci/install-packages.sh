@@ -10,7 +10,7 @@ normal_packages=(
   ca-certificates curl git
   build-essential cmake ccache patch
   libfftw3-dev bzip2
-  qtbase5-dev qttools5-dev qtmultimedia5-dev libqt5serialport5-dev
+  qtbase5-dev qtbase5-private-dev qttools5-dev qtmultimedia5-dev libqt5serialport5-dev
   libqt5sql5-sqlite libqt5websockets5-dev
   libqt5multimedia5-plugins
   libusb-1.0-0-dev libudev-dev

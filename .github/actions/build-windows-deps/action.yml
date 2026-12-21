@@ -31,6 +31,9 @@ outputs:
   hamlib_prefix:
     description: "MSYS path to the Hamlib prefix"
     value: ${{ steps.paths.outputs.hamlib_prefix }}
+  qt_ads_prefix:
+    description: "MSYS path to the static Qt-ADS prefix"
+    value: ${{ steps.paths.outputs.qt_ads_prefix }}
 
 runs:
   using: "composite"
@@ -46,11 +49,14 @@ runs:
       shell: msys2 {0}
       run: |
         . .github/scripts/boost-version.sh
+        . .github/scripts/qt-ads-version.sh
         WORKSPACE=$(cygpath "${GITHUB_WORKSPACE}")
         {
           echo "boost_version=${BOOST_VERSION}"
           echo "boost_source_sha256=${BOOST_SOURCE_SHA256}"
+          echo "qt_ads_version=${QT_ADS_VERSION}"
           echo "qt_prefix=${WORKSPACE}/qt-prefix"
+          echo "qt_ads_prefix=${WORKSPACE}/qt-ads-prefix"
           echo "boost_prefix=${WORKSPACE}/boost-static-prefix"
           echo "fftw_prefix=${WORKSPACE}/fftw-prefix"
           echo "hamlib_prefix=${WORKSPACE}/hamlib-prefix"
@@ -241,10 +247,55 @@ runs:
         path: hamlib-prefix
         key: ${{ steps.hamlib-cache.outputs.cache-primary-key }}
 
+    - name: Restore Qt-ADS cache
+      id: qt-ads-cache
+      if: inputs.cold_build != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: qt-ads-prefix
+        key: qt-ads-windows-windows-latest-ucrt64-qt6-${{ steps.paths.outputs.qt_ads_version }}-winapi${{ inputs.windows_api_floor }}-epoch1-${{ hashFiles('.github/scripts/qt-ads-version.sh', '.github/scripts/build-qt-ads.sh') }}
+
+    - name: Build Qt-ADS
+      id: qt-ads-build
+      if: steps.qt-ads-cache.outputs.cache-hit != 'true'
+      shell: msys2 {0}
+      run: |
+        bash .github/scripts/build-qt-ads.sh \
+          --qt-major 6 \
+          --qt-prefix "${{ steps.paths.outputs.qt_prefix }}" \
+          --windows-api-floor "${{ inputs.windows_api_floor }}" \
+          --prefix "${{ steps.paths.outputs.qt_ads_prefix }}"
+
+    - name: Verify static Qt-ADS archive
+      shell: msys2 {0}
+      run: |
+        prefix="${{ steps.paths.outputs.qt_ads_prefix }}"
+        archive="$prefix/lib/libqtadvanceddocking-qt6_static.a"
+        test -f "$archive"
+        test -f "$prefix/lib/cmake/qtadvanceddocking-qt6/qtadvanceddocking-qt6Config.cmake"
+        for shared in "$prefix"/lib/*qtadvanceddocking*.dll "$prefix"/bin/*qtadvanceddocking*.dll "$prefix"/lib/*qtadvanceddocking*.dll.a; do
+          if [ -e "$shared" ]; then
+            echo "::error::Shared Qt-ADS library in static prefix: $shared"
+            exit 1
+          fi
+        done
+        ar t "$archive" > /dev/null
+        objdump -f "$archive" | awk '
+          /file format/ { objects++; if ($NF !~ /^pe(-bigobj)?-x86-64$/) bad=1 }
+          END { exit (objects == 0 || bad) ? 1 : 0 }
+        '
+
+    - name: Save Qt-ADS cache
+      if: inputs.cold_build != 'true' && inputs.save_caches == 'true' && steps.qt-ads-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: qt-ads-prefix
+        key: ${{ steps.qt-ads-cache.outputs.cache-primary-key }}
+
     - name: Summarize dependency caches
       if: always()
       shell: bash
       env:
         CACHE_STEPS: ${{ toJSON(steps) }}
         COLD_BUILD: ${{ inputs.cold_build }}
-      run: python .github/scripts/summarize-native-caches.py qt boost fftw hamlib >> "$GITHUB_STEP_SUMMARY"
+      run: python .github/scripts/summarize-native-caches.py qt qt-ads boost fftw hamlib >> "$GITHUB_STEP_SUMMARY"
