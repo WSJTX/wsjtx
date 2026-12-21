@@ -189,7 +189,8 @@ public:
   {
     if (buffer_size) sink_.setBufferSize (input_->format ().bytesForFrames (buffer_size));
 #if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
-    if (!category.isEmpty ()) throw std::invalid_argument {"Audio categories are not supported with Qt 6."};
+    if (!category.isEmpty ())
+      std::cerr << "Warning: Qt 6 ignores --category. Using the default playback category.\n";
 #else
     if (category.size ()) sink_.setCategory (category);
 #endif
@@ -358,7 +359,11 @@ int main(int argc, char *argv[])
               app.translate ("main", "Playback to <device-number>"),
               app.translate ("main", "device-number")},
           {{"C", "category"},
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+              app.translate ("main", "Playback category (ignored on Qt 6)"),
+#else
               app.translate ("main", "Playback <category-name>"),
+#endif
               app.translate ("main", "category-name")},
           {{"n", "notify-interval"},
               app.translate ("main", "use notify signals every <interval> milliseconds, zero to use a timer"),
