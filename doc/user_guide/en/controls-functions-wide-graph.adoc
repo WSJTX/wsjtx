@@ -113,3 +113,15 @@ space you can make the Main Window and Wide Graph smaller by hiding
 some controls and labels.  To enable this feature uncheck the box
 labeled *Controls* at top left of the *Wide Graph* window, or the box 
 *Menus* to the right of the *Tune* button on the Main Window.
+
+The *Wide Graph* starts as a separate floating window, but you can
+dock it above or below the Main Window by dragging its title bar over
+the Main Window until the drop arrows appear and releasing on the top
+or bottom arrow, then resizing the divider between them.
+Drag the docked title bar back out, double-click it, or click its
+undock button to float it again, or choose *View -> Reset Window
+Layout* to restore the default floating layout.  Pressing *Esc* closes
+the *Wide Graph* when floating and passes through to the Main Window
+when docked.  Because decoding occurs only within the displayed
+frequency range, narrowing a docked *Wide Graph* can reduce the
+decoded bandwidth unless *Bins/Pixel* is adjusted.
