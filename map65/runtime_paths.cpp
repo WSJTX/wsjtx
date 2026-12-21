@@ -48,6 +48,16 @@ QString writableMap65DataDir()
   return dataDir;
 }
 
+QString map65QthidExecutable(QString const& appDir)
+{
+#ifdef Q_OS_WIN
+  return QStandardPaths::findExecutable("qthid.exe", {appDir});
+#else
+  auto const bundled = QStandardPaths::findExecutable("qthid", {appDir});
+  return bundled.isEmpty() ? QStandardPaths::findExecutable("qthid") : bundled;
+#endif
+}
+
 QString map65SettingsFile(QString const& appDir, QString const& dataDir)
 {
   QString settingsFile = QDir {dataDir}.absoluteFilePath("map65.ini");

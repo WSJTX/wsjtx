@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -60,6 +61,36 @@ class TestMap65RuntimePaths final : public QObject
   Q_OBJECT
 
 private slots:
+#ifdef Q_OS_UNIX
+  void qthidPrefersAdjacentExecutableThenSearchesPath()
+  {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir dir {root.path()};
+    QVERIFY(dir.mkpath("usr/lib/wsjtx/bin"));
+    QVERIFY(dir.mkpath("usr/bin"));
+    auto const appDir = dir.absoluteFilePath("usr/lib/wsjtx/bin");
+    auto const systemDir = dir.absoluteFilePath("usr/bin");
+    auto const previous = qgetenv("PATH");
+    auto const restore = qScopeGuard([&] {
+      if (previous.isNull()) qunsetenv("PATH");
+      else qputenv("PATH", previous);
+    });
+    QVERIFY(qputenv("PATH", QFile::encodeName(systemDir)));
+
+    QVERIFY(map65QthidExecutable(appDir).isEmpty());
+    auto const system = systemDir + "/qthid";
+    auto const adjacent = appDir + "/qthid";
+    QVERIFY(writeFile(system, "#!/bin/sh\n"));
+    QVERIFY(QFile::setPermissions(system, QFile::ReadOwner | QFile::ExeOwner));
+    QCOMPARE(map65QthidExecutable(appDir), system);
+    QVERIFY(writeFile(adjacent, "#!/bin/sh\n"));
+    QCOMPARE(map65QthidExecutable(appDir), system);
+    QVERIFY(QFile::setPermissions(adjacent, QFile::ReadOwner | QFile::ExeOwner));
+    QCOMPARE(map65QthidExecutable(appDir), adjacent);
+  }
+#endif
+
   void sampleRateSettingsRespectAddressSpace()
   {
     QTemporaryDir dir;

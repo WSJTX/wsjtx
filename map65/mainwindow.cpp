@@ -324,6 +324,11 @@ MainWindow::MainWindow(QWidget *parent) :
   qDebug() << "MAINWINDOW created soundInThread SIGNAL/SLOT connections";
 
   connect(&proc_editor, &QProcess::errorOccurred, this, &MainWindow::editor_error);
+  connect(&proc_qthid, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart) {
+      msgBox(tr("Could not start %1.\n%2").arg(proc_qthid.program(), proc_qthid.errorString()));
+    }
+  });
 
   connect(m_gui_timer, &QTimer::timeout, this, &MainWindow::guiUpdate);
 
@@ -3470,7 +3475,12 @@ void MainWindow::on_actionApply_IQ_Calibration_triggered()
 
 void MainWindow::on_actionFUNcube_Dongle_triggered()
 {
-  proc_qthid.start (QDir::toNativeSeparators(m_appDir + "/qthid"), QStringList {});
+  auto const program = map65QthidExecutable(m_appDir);
+  if (program.isEmpty()) {
+    msgBox(tr("Cannot find qthid. Install the FUNcube Dongle controller to use this setting."));
+    return;
+  }
+  proc_qthid.start(QDir::toNativeSeparators(program), QStringList {});
 }
 
 void MainWindow::on_actionEdit_wsjt_log_triggered()
