@@ -4,14 +4,15 @@ set -euo pipefail
 VERSION="${VERSION:?missing}"
 ARCH="${ARCH:?missing}"
 HAMLIB_BRANCH="${HAMLIB_BRANCH:?missing}"
-phase=${ARMHF_RUNTIME_PHASE:-all}
 if [ "$ARCH" != armhf ]; then
   echo "validate-linux-armhf-runtime.sh supports only arch=armhf" >&2
   exit 2
 fi
-case "$phase" in
-  all|test|package) ;;
-  *) echo "Unsupported ARMHF runtime phase: $phase" >&2; exit 2 ;;
+case "${ARMHF_TESTS:?missing}" in
+  skip) ;;
+  standard) filters=(-LE '^(decode-thread-long|runtime)$') ;;
+  all) filters=() ;;
+  *) echo "Unsupported ARMHF test profile: $ARMHF_TESTS" >&2; exit 2 ;;
 esac
 
 github_api_token="${GITHUB_TOKEN:-}"
@@ -27,7 +28,7 @@ if [ "${WSJTX_BUILD_QT_MAJOR:-5}" = 6 ]; then
   export QT_PLUGIN_PATH="$ARMHF_QT6_PREFIX/plugins"
 fi
 
-if [ "$phase" = all ] || [ "$phase" = test ]; then
+if [ "$ARMHF_TESTS" != skip ]; then
   echo "::group::ARMHF CTest"
   started="$(date +%s)"
   set +e
@@ -35,7 +36,7 @@ if [ "$phase" = all ] || [ "$phase" = test ]; then
     cd wsjtx-build
     QT_QPA_PLATFORM=xcb \
       xvfb-run -a -s "-screen 0 1280x1024x24" \
-      ctest --parallel 3 -LE decode-thread-long --output-on-failure --output-junit ctest-results.xml
+      ctest --parallel 3 "${filters[@]}" --output-on-failure --output-junit ctest-results.xml
   ) 2>&1 | tee wsjtx-build/ctest-armhf.log
   status=${PIPESTATUS[0]}
   set -e
@@ -52,7 +53,7 @@ if [ "$phase" = all ] || [ "$phase" = test ]; then
   fi
 fi
 
-if [ "$phase" = all ] || [ "$phase" = package ]; then
+if [ "${BUILD_PACKAGES:?missing}" = true ]; then
   started="$(date +%s)"
   set +e
   GITHUB_TOKEN="$github_api_token" .github/scripts/package-linux-armhf.sh

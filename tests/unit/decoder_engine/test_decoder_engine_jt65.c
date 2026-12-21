@@ -135,6 +135,12 @@ static void prepare(fixture *f, int submode, int kind, int utc)
   decoder_engine_test_jt65_signal(submode, kind, utc, f->samples);
 }
 
+static void prepare_clean_hf(fixture *f, int submode, int utc)
+{
+  prepare(f, submode, 0, utc);
+  f->request.jt65.tolerance_hz = 20;
+}
+
 static void decode(fixture *f, int expect_message)
 {
   decoder_attempt_outcome outcome;
@@ -201,11 +207,11 @@ static void check_lifecycle_and_destroy(fixture *f)
   decoder_engine_options options = {DECODER_ENGINE_ABI};
   CHECK(decoder_engine_reset_session(f->engine) == DECODER_OK);
   CHECK(average_count(f) == 0);
-  prepare(f, 0, 0, 9);
+  prepare_clean_hf(f, 0, 9);
   decode(f, 1);
   CHECK(decoder_engine_destroy(f->engine) == DECODER_OK);
   CHECK(decoder_engine_create(&options, &f->engine) == DECODER_OK);
-  prepare(f, 0, 0, 11);
+  prepare_clean_hf(f, 0, 11);
   decode(f, 1);
   CHECK(decoder_engine_destroy(f->engine) == DECODER_OK);
   free(f->before);
@@ -216,7 +222,7 @@ static void run_smoke(void)
 {
   fixture f = {0};
   create_fixture(&f);
-  prepare(&f, 0, 0, 1);
+  prepare_clean_hf(&f, 0, 1);
   decode(&f, 1);
   release(&f);
   check_lifecycle_and_destroy(&f);
@@ -256,8 +262,10 @@ static void run_tests(void)
   }
 
   for (int submode = 0; submode <= 2; ++submode) {
-    prepare(&f, submode, 0, 1);
+    prepare_clean_hf(&f, submode, 1);
     decode(&f, 1);
+    CHECK(f.count == 1);
+    CHECK(f.last_message.sync > 0.0f);
     if (submode == 0) {
       f.request.phase = DECODER_PHASE_REPEAT;
       ++f.request.analysis_id;
@@ -350,7 +358,7 @@ static void run_tests(void)
   decode(&f, 1);
   CHECK(f.polarity < 0);
   release(&f);
-  prepare(&f, 0, 0, 1);
+  prepare_clean_hf(&f, 0, 1);
   decode(&f, 1);
   release(&f);
 
@@ -413,19 +421,21 @@ static void run_tests(void)
   decode(&f, 0);
   CHECK(average_count(&f) == 1);
   release(&f);
-  prepare(&f, 0, 0, 5);
+  prepare_clean_hf(&f, 0, 5);
   decode(&f, 1);
   CHECK(average_count(&f) == 0);
   release(&f);
 
+  /* Verify deferred auto-clear when the next weak reception enters the history. */
   weak_reception(&f, 1);
   f.request.jt65.auto_clear = 1;
   decode(&f, 0);
+  CHECK(f.sync_only > 0 && average_count(&f) == 1);
   release(&f);
   weak_reception(&f, 3);
   f.request.jt65.auto_clear = 1;
   decode(&f, 1);
-  CHECK(f.max_average >= 2);
+  CHECK(f.max_average == 2);
   release(&f);
   weak_reception(&f, 5);
   f.request.jt65.auto_clear = 1;

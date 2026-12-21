@@ -2,6 +2,8 @@
 #include "commons.h"
 #include <QSettings>
 #include <QApplication>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QDebug>
 #include <utility>
 #include "echoplot.h"
@@ -12,12 +14,16 @@
 #define NSMAX2 1366
 
 EchoGraph::EchoGraph(QSettings * settings, QWidget *parent) :
-  QDialog {parent, Qt::Window | Qt::WindowTitleHint | Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint},
+  QWidget {parent},
   m_settings (settings),
   ui(new Ui::EchoGraph)
 {
   PerformanceTrace::Phase construction {"echograph.construct"};
   ui->setupUi(this);
+  if (isWindow ())
+    {
+      setWindowFlags (Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
+    }
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Echo Graph"));
   installEventFilter(parent);                   //Installing the filter
   ui->echoPlot->setCursor(Qt::CrossCursor);
@@ -27,7 +33,10 @@ EchoGraph::EchoGraph(QSettings * settings, QWidget *parent) :
 
 //Restore user's settings
   m_settings->beginGroup("EchoGraph");
-  restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+  if (isWindow ())
+    {
+      restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+    }
   ui->echoPlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
   ui->echoPlot->setPlotGain(m_settings->value("PlotGain", 0).toInt());
   ui->zeroSlider->setValue(ui->echoPlot->getPlotZero());
@@ -53,14 +62,27 @@ EchoGraph::~EchoGraph()
 void EchoGraph::closeEvent (QCloseEvent * e)
 {
   saveSettings ();
-  QDialog::closeEvent (e);
+  QWidget::closeEvent (e);
+}
+
+void EchoGraph::keyPressEvent (QKeyEvent * e)
+{
+  if (isWindow () && e->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
+    }
+  QWidget::keyPressEvent (e);
 }
 
 void EchoGraph::saveSettings()
 {
 //Save user's settings
   m_settings->beginGroup("EchoGraph");
-  m_settings->setValue ("geometry", saveGeometry ());
+  if (isWindow ())
+    {
+      m_settings->setValue ("geometry", saveGeometry ());
+    }
   m_settings->setValue("PlotZero",ui->echoPlot->m_plotZero);
   m_settings->setValue("PlotGain",ui->echoPlot->m_plotGain);
   m_settings->setValue("Smooth",ui->echoPlot->m_smooth);

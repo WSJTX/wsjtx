@@ -1,6 +1,6 @@
 // Status=review
 
-The WSJT-X Wide Graph window displays the frequency spectrum of
+The _WSJT-X_ Wide Graph window displays the frequency spectrum of
 received audio. Usually, the upper portion shows a waterfall plot of
 the frequency spectrum (a spectrogram) and a line plot of the current
 or average spectrum. Controls at the bottom of the window are used to

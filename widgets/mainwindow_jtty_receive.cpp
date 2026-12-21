@@ -176,7 +176,7 @@ void MainWindow::refreshJttyReceiveLines()
 
 void MainWindow::on_cbLowerCase_toggled(bool)
 {
-  if (m_mode == "JTTY") refreshJttyReceiveLines();
+  if (liveEntryMode ()) refreshJttyReceiveLines();
 }
 
 void MainWindow::cancelJttyReview()

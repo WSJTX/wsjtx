@@ -5,7 +5,7 @@
 #include <utility>
 
 #include <QDateTime>
-#include <QDialog>
+#include <QWidget>
 #include <QScopedPointer>
 
 #include "Radio.hpp"
@@ -17,7 +17,7 @@ namespace Ui {
 }
 
 class Astro final
-  : public QDialog
+  : public QWidget
 {
   Q_OBJECT;
 

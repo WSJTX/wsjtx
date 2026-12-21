@@ -25,6 +25,13 @@ public:
 
 private:
   void prepare ();
+  void prepareNetworkHandoff ();
+  void streamPrepared (qint64 id);
+  void streamClosed (qint64 id);
+  qint64 preparation_ {0};
+  enum class NetworkCase {Stalled, BusyFt8, Deferred, BusyFt4, DirectFt4, LateLocal, AfterWav, ResumeDuringPrep};
+  bool needsLiveFinal () const;
+  NetworkCase networkCase_ {NetworkCase::Stalled};
   bool advance (qint64 frames, bool fresh = false, bool flush = false);
   bool drain ();
   bool require (bool condition, QString const& message);

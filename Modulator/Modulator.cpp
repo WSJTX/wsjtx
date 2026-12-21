@@ -126,6 +126,15 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
 //            << request.tr_period_s;
   Q_ASSERT (stream);
   bool const scheduled = !request.tuning && request.scheduled_audio_start_ms >= 0;
+  auto const preparation = request.network_preparation_id;
+  if (preparation && (!scheduled || isActive () || !stream->hasPreparedNetworkTx (preparation)))
+    {
+      // Queued activation must not reset a newer stream or restart on a new route.
+      stream->cancelNetworkTx (preparation);
+      Q_EMIT startFailed (request.session_id.value (), request.generation.value (),
+                          tr ("The prepared Hamlib TX stream is no longer available."));
+      return;
+    }
   bool const lateStartAllowed = scheduled
     && request.scheduled_latest_start_ms > request.scheduled_audio_start_ms;
   auto const missedDeadline = [request, scheduled, lateStartAllowed] (qint64 now) {
@@ -144,6 +153,7 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
       && (actualStartMs < request.start_window_open_ms
           || actualStartMs > request.start_window_close_ms))
     {
+      if (preparation) stream->cancelNetworkTx (preparation);
       Q_EMIT constrainedStartDecided (request.session_id.value (),
                                       request.generation.value (),
                                       request.start_window_open_ms, false,
@@ -155,6 +165,11 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
   auto const attempt = ++m_startAttempt;
   if (missedSchedule)
     {
+      if (preparation)
+        {
+          stream->cancelNetworkTx (preparation);
+          m_stream.clear ();
+        }
       rejectScheduledStart (request);
       return;
     }
@@ -246,7 +261,7 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
     {
       if (m_stream->completionIsAsynchronous ())
         {
-          m_stream->reset ();
+          if (!preparation) m_stream->reset ();
           if (attempt != m_startAttempt) return;
           m_playbackComplete = connect (m_stream, &AudioOutputSink::audioOutputIdle,
             this, [this, attempt] {
@@ -295,6 +310,11 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
                     setState (Active);
                 }
               if (attempt != m_startAttempt) return;
+              if (request.network_preparation_id)
+                qInfo () << "Prepared Hamlib TX playback" << "attempt" << request.network_preparation_id
+                         << "session" << request.session_id.value () << "generation" << request.generation.value ()
+                         << "target_ms" << request.scheduled_audio_start_ms << "ready_ms" << readyMs
+                         << "skipped_frames" << m_ic << "leading_silence_frames" << m_silentFrames;
               Q_EMIT txSourceCommitted (txStartSnapshot (request.session_id, request.generation,
                 m_mode, m_frameRate, m_silentFrames, m_ic, m_tuning, m_bFastMode,
                 !m_cwId.isEmpty (), m_symbolsLength, m_nsps, m_TRperiod));
@@ -303,7 +323,17 @@ void Modulator::startAt (TxEvidence::TxRequest request, AudioOutputSink * stream
                   request.generation.value (), request.start_window_open_ms, true, readyMs);
             });
         }
-      m_stream->restart (this, {request.session_id, request.generation}, mstr);
+      TxEvidence::TxPlaybackContext const context {request.session_id, request.generation};
+      if (!preparation) m_stream->restart (this, context, mstr);
+      else if (!m_stream->activateNetworkTx (preparation, this, context))
+        {
+          m_stream.clear ();
+          stream->cancelNetworkTx (preparation);
+          stop (true);
+          Q_EMIT startFailed (request.session_id.value (), request.generation.value (),
+                              tr ("Hamlib TX could not activate the prepared stream."));
+          return;
+        }
       if (attempt != m_startAttempt) return;
     }
   else

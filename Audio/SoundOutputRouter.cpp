@@ -21,6 +21,12 @@ SoundOutputRouter::SoundOutputRouter (QObject * parent)
   connect (m_device, &AudioOutputSink::error, this, &SoundOutputRouter::deviceError);
   adopt (m_device);
   adopt (m_hamlib);
+  connect (m_hamlib, &HamlibAudioOutput::networkTxPrepared,
+           this, &SoundOutputRouter::networkTxPrepared);
+  connect (m_hamlib, &HamlibAudioOutput::networkTxPreparationFailed,
+           this, &SoundOutputRouter::networkTxPreparationFailed);
+  connect (m_hamlib, &HamlibAudioOutput::networkTxPreparationClosed,
+           this, &SoundOutputRouter::networkTxPreparationClosed);
 }
 
 void SoundOutputRouter::adopt (AudioOutputSink * child)
@@ -79,6 +85,7 @@ void SoundOutputRouter::selectSink (Sink sink)
       return;
     }
   m_sink = sink;
+  if (sink != Sink::Hamlib) m_hamlib->cancelPreparation ();
 }
 
 void SoundOutputRouter::connectOutputFaults (AudioOutputSink * sink, QObject * receiver,
@@ -123,6 +130,40 @@ void SoundOutputRouter::setFormat (AudioDeviceInfo const& device, unsigned chann
   // format for the next time it is selected; Hamlib needs the channel count.
   m_device->setFormat (device, channels, frames_buffered);
   m_hamlib->setFormat (device, channels, frames_buffered);
+}
+
+void SoundOutputRouter::prepareNetworkTx (qint64 id)
+{
+  if (m_sink != Sink::Hamlib || !isIdle ())
+    {
+      if (m_sink == Sink::Hamlib)
+        Q_EMIT networkTxPreparationBusy (id);
+      else
+        Q_EMIT networkTxPreparationFailed (id, tr ("Hamlib TX output is unavailable."));
+      Q_EMIT networkTxPreparationClosed (id);
+      return;
+    }
+  m_running.clear ();
+  m_hamlib->prepareNetworkTx (id);
+}
+
+void SoundOutputRouter::cancelNetworkTx (qint64 id)
+{
+  m_hamlib->cancelNetworkTx (id);
+}
+
+bool SoundOutputRouter::hasPreparedNetworkTx (qint64 id) const
+{
+  return m_sink == Sink::Hamlib && !m_pendingStart && m_hamlib->hasPreparedNetworkTx (id);
+}
+
+bool SoundOutputRouter::activateNetworkTx (
+  qint64 id, QIODevice * source, TxEvidence::TxPlaybackContext context)
+{
+  if (!hasPreparedNetworkTx (id)) return false;
+  ++m_operation;
+  m_running = m_hamlib;
+  return m_hamlib->activateNetworkTx (id, source, context);
 }
 
 void SoundOutputRouter::restart (QIODevice * source, TxEvidence::TxPlaybackContext context,

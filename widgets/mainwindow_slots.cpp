@@ -185,6 +185,7 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
       m_auto = checked;
       if (pounce && !m_pounceSelectionTimer.isActive ()) m_pounceSelectionTimer.start (3000);
   } else {
+      cancelNetworkPreparation (tr ("Enable Tx disabled."));
       endQsoRepeat (QsoRepeatEnd::OperatorStop);
       cancelAutomaticCQSelection ();
       m_auto = false;
@@ -258,7 +259,7 @@ void MainWindow::on_DecodeButton_clicked (bool /* checked */) //Decode request
     return;
   }
 
-  if(m_mode=="MSK144") {
+  if(m_mode=="MSK144" || !ModeTraits::hasDecoder (m_mode)) {
     ui->DecodeButton->setChecked(false);
   } else if(m_mode=="JTTY") {
     jtty_again();
@@ -608,6 +609,7 @@ void MainWindow::requestTxStop (TxEvidence::TxStopReason reason)
   setBestSPArmed (false);
   m_networkTxAudioStartMs = -1;
   noteTxStopReason (reason);
+  cancelNetworkPreparation (tr ("Transmission stopped."));
   bool const pending_start = m_tx_when_ready || ptt1Timer.isActive () || m_networkTxDrainPending;
   m_tx_when_ready = false;
   ptt1Timer.stop ();
@@ -1193,8 +1195,8 @@ void MainWindow::on_pbSF8_clicked()
 
 void MainWindow::on_pbEditJttyMacros_clicked()
 {
-  JttyMacroEditor editor {m_jttyMacros, this};
+  JttyMacroEditor editor {macroLibrary (), this};
   if (editor.exec () != QDialog::Accepted) return;
-  m_jttyMacros = editor.library ();
+  macroLibrary () = editor.library ();
   refreshJttyMacroControls ();
 }

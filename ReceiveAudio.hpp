@@ -23,6 +23,8 @@ struct ReceiveAudioBlock
   int start;
   int periodFrames;
   qint64 periodStartUtcMs = 0;
+  // Local input uses the detector's rollover clock without positioning its samples.
+  qint64 localPeriodStartUtcMs = 0;
   bool estimatedTiming = false;
   std::vector<short> samples;
   std::shared_ptr<ReceiveAudioSourceState const> source;
@@ -54,6 +56,8 @@ public:
   int frames () const { return source_->frames; }
   int capturedEnd () const { return capturedEnd_; }
 
+  void setLocalPeriodStart (qint64 startUtcMs) {localPeriodStartUtcMs_ = startUtcMs;}
+
   void setPeriodTiming (qint64 startUtcMs, bool estimated)
   {
     periodStartUtcMs_ = startUtcMs;
@@ -70,6 +74,7 @@ public:
   {
     source_->epoch = receiveAudioEpochCounter ().fetch_add (1) + 1;
     capturedEnd_ = 0;
+    localPeriodStartUtcMs_ = 0;
     periodStartUtcMs_ = 0;
     estimatedTiming_ = false;
     auto const capacity = sizeof data_->d2 / sizeof data_->d2[0];
@@ -89,6 +94,7 @@ public:
     block->periodFrames = std::min (NTMAX * RX_SAMPLE_RATE,
                                     int (period * RX_SAMPLE_RATE));
     block->periodStartUtcMs = periodStartUtcMs_;
+    block->localPeriodStartUtcMs = localPeriodStartUtcMs_;
     block->estimatedTiming = estimatedTiming_;
     if (initialSilence)
       {
@@ -106,6 +112,7 @@ private:
   std::unique_ptr<dec_data_t> data_;
   std::shared_ptr<ReceiveAudioSourceState> source_;
   int capturedEnd_ = 0;
+  qint64 localPeriodStartUtcMs_ = 0;
   qint64 periodStartUtcMs_ = 0;
   bool estimatedTiming_ = false;
 };

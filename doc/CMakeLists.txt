@@ -22,6 +22,7 @@ set (UG_SRCS
   controls-functions-status-bar.adoc
   controls-functions-wide-graph.adoc
   cooperating-programs.adoc
+  cw.adoc
   decoder_notes.adoc
   faq.adoc
   font-sizes.adoc

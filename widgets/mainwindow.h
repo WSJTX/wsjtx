@@ -104,6 +104,7 @@ namespace DecoderIpc {class Session;}
 #include "HighlightPolicies.hpp"
 #include "DecoderBackend.hpp"
 #include "Ft8MtdDecodeCoordinator.hpp"
+#include "NetworkTxHandoff.hpp"
 #include "RigFrequencyChangePolicy.hpp"
 #include "BeaconTxController.hpp"
 #include "FootswitchInput.hpp"
@@ -200,6 +201,8 @@ class Cloudlog;
 
 #include "Audio/TxAudioQueue.hpp"
 #include "Modulator/JttyTxStream.hpp"
+#include "Modulator/CwGenerator.hpp"
+#include "widgets/ModeTraits.hpp"
 #include "QsoCompletion.hpp"
 #include <deque>
 
@@ -260,6 +263,12 @@ public:
   bool decoderBackendRunning () const;
   bool diskDataActive () const {return m_diskData;}
   bool monitoringActive () const {return m_monitoring;}
+  // Composes transmissions in the Tx box as they are sent. Guards that mean
+  // JTTY the protocol -- frames, decoder, spectrum, MMTTY -- test m_mode.
+  bool liveEntryMode () const {return ModeTraits::isLiveEntry (m_mode);}
+  // The macro sets of whichever live-entry mode is current.
+  Jtty::MacroLibrary& macroLibrary () {return m_mode == "CW" ? m_cwMacros : m_jttyMacros;}
+  Jtty::MacroLibrary const& macroLibrary () const {return m_mode == "CW" ? m_cwMacros : m_jttyMacros;}
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
   struct LiveAudioTestFt8TransmitRequest
   {
@@ -398,7 +407,7 @@ private:
                                  bool fast_mode, quint32 tr_period, quint32 rx_df,
                                  QString const& dx_call, QString const& dx_grid, bool generate_messages);
   bool configureMode (QString const&);
-  void completeModeFrequencyChange (ModeEntry::Operation const&);
+  bool completeModeFrequencyChange (ModeEntry::Operation const&);
   std::optional<Frequency> freqCalStartTarget ();
   void resumeModeRetune ();
   void setupFST4 ();
@@ -410,11 +419,14 @@ private:
   void setupJT65 ();
   void setupQ65 ();
   void setupJTTY ();
+  void setupCW ();
   bool setupMSK144 ();
   void setupWSPR ();
   void setupEcho ();
   void setupFreqCal ();
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
+  friend class ReceiveHandoffTestController;
+  QDateTime m_networkTxTestUtc;
   friend class BestSPApplicationTestController;
   friend class WaitFeaturesApplicationTestController;
   friend class OperatingBandApplicationTestController;
@@ -722,6 +734,11 @@ private slots:
   void on_actionEnable_AP_DXcall_toggled (bool);
   void on_actionAuto_Clear_Avg_toggled (bool);
   void VHF_features_enabled(bool b);
+  void on_sbCwWpm_valueChanged (int);
+  void on_cbCwRxVfoCw_toggled (bool);
+  void on_pbCwClear_clicked ();
+  QString cwReport () const;
+  void clearCwQsoFields ();
   void on_sbSubmode_valueChanged(int n);
   void on_cbSendMsg_toggled(bool b);
   void on_cbShMsgs_toggled(bool b);
@@ -761,6 +778,7 @@ private slots:
   void on_cbCQTx_toggled(bool b);
   void on_actionMSK144_triggered();
   void on_actionJTTY_triggered();
+  void on_actionCW_triggered();
   void on_actionQ65_triggered();
   void on_actionFreqCal_triggered();
   void splash_done ();
@@ -1001,6 +1019,7 @@ private:
   void recordRawTxPlayout (TxEvidence::TxRawPlayoutSnapshot const& snapshot);
   void noteTxStopReason (TxEvidence::TxStopReason reason);
   void requestTxStop (TxEvidence::TxStopReason reason);
+  QDateTime guiUtcNow () const;
   void guiUpdateAt (QDateTime const& nowUtc);
   void noteTxModeChange (QString const& mode);
   void updateModeControlLock ();
@@ -1085,6 +1104,7 @@ private:
                              bool * added = nullptr);
   double jttyRequestSentFraction(qint64 requestId) const;
   int jttyRequestFramesDone(qint64 requestId) const;
+  int liveEntryRequestUnitsDone(qint64 requestId, int totalUnits) const;
   int countJttyTransmitFrames(QString const& preparedMessage) const;
   Q_SLOT void switchToJttyAfterMmttyStartup();
 #ifdef WIN32
@@ -1108,6 +1128,21 @@ private:
   void execute_jtty_tx(qint64 requestId, QString message, bool isFinal = true);
   void execute_jtty_tones(qint64 requestId, QString const& message,
                           int const itone[], int nsym, int frequency = -1);
+  void execute_live_entry_pcm(qint64 requestId, QString const& message,
+                              QVector<qint16> const& samples);
+  void execute_cw_tx(qint64 requestId, QString message);
+  double cwWpm() const;
+  int cwTxFreq() const;
+  double cwToneHz() const;
+  void syncCwGenerator();
+  bool cwReceiveModeActive() const;
+  Frequency transmittedFrequency () const;
+  bool wsprGuardBlocksTx ();
+  void applyCwReceiveMode();
+  bool storeCwReceiveMode();
+  void updateCwRxVfoCwEnabled();
+  qint64 liveEntryCommitThreshold() const;
+  qint64 liveEntryFillerLead() const;
   void enqueueJttySegments(qint64 requestId, QVector<Jtty::TransmitSegment> segments);
   void enqueueJttyToneSegment(qint64 requestId, QString const& message,
                               int const tones[], int toneCount);
@@ -1326,6 +1361,20 @@ private:
   void handleReceiveAudio (ReceiveAudio audio);
   void showSoundOutMessage (QString const& message);
   bool networkTxStopping () const;
+  void cancelNetworkPreparation (QString const& reason);
+  void releaseNetworkPreparation (qint64 id);
+  bool networkTxSelected () const;
+  bool scheduledNetworkTxMode () const;
+  void queueNetworkTxUpdate ();
+  void networkFinalSubmitted (quint64 epoch, int halfSymbols);
+  bool networkFinalExpected (qint64 slotMs) const;
+  bool prepareNetworkTx (NetworkTxStartPlan const&, qint64 periodMs, qint64 now);
+  int txAudioDelayMs () const;
+  NetworkTxHandoff m_networkHandoff;
+  qint64 m_keyedPreparation {0};
+  qint64 m_closingPreparation {0};
+  qint64 m_monitorStartedMs {-1};
+  QElapsedTimer m_networkStartClock;
   bool expireNetworkTxDrain (quint64 epoch);
   void completeNetworkTxDrain (quint64 epoch);
   bool m_hamlibTxActive {false};
@@ -1394,7 +1443,7 @@ private:
   qint32  m_ft8DecoderStart;
   qint32  m_nsecBandChanged;
   qint32  m_nFT4depth;
-  qint32  m_nsym_jtty;
+  qint32  m_nsym_jtty {0};
   //ft8md
 
   qint32  m_sec0;
@@ -1698,7 +1747,10 @@ private:
   SuperHoundFoxSelection m_superHoundFoxSelection {SuperHoundFoxSelection::None};
   QString m_hisGrid;
   int m_jttyHisCallSnr = -10;  // SNR of the decode selected as DX call, for %R; cleared when the DX call changes
+  // The CW report last actually transmitted by a %R macro; empty until one is.
+  QString m_cwReportSent;
   Jtty::MacroLibrary m_jttyMacros;
+  Jtty::MacroLibrary m_cwMacros {Jtty::Flavour::Cw};
   Jtty::EnterStep m_jttyEnterStep {Jtty::EnterStep::Idle};
   QString m_appDir;
   QString m_cqStr;
@@ -1843,6 +1895,12 @@ private:
   };
   QVector<PendingJttyMessage> m_pendingJttyMessages;
   Jtty::TransmitQueue m_jttyTransmitQueue;
+  // Persistent across an over: phase and the timing residue must carry from
+  // one character's segment to the next.
+  Cw::Generator m_cwGenerator;
+  int m_cwOverTxFreq {0};   // the over's Tx audio frequency; see cwTxFreq ()
+  bool m_cwAfterSpace {true};   // see Cw::segmentText
+  // The audio backend's latest report on the live-entry queue.
   TxAudioQueueProgress m_jttyQueueProgress;
   bool m_feedingJttyTransmitQueue {false};
   // The over being echoed into the QSO Frequency pane, frame by frame.
@@ -1860,11 +1918,12 @@ private:
   bool m_jttyOverPrefixed {false};    // this over's text already got the MyCall prefix
   int m_jttyLiveEntryCommitted {0};  // Tx_Message chars already sent/queued; locked against edits.
   QString m_jttyLiveEntryLockedText;  // cached committed prefix, to detect edits that touch it
-  struct PendingLiveEntryCommit { qint64 requestId; int start, end; int totalFrames {0}; };
+  // cwReport: the report a CW span's %R sends, logged once the span has played.
+  struct PendingLiveEntryCommit { qint64 requestId; int start, end; int totalUnits {0}; QString cwReport {}; };
   // Committed spans not yet confirmed fully transmitted; drives progressive sent/queued coloring and reject-triggered unlocking.
   QVector<PendingLiveEntryCommit> m_jttyLiveEntryPending;
-  // Frames from commits that have fully drained since the box was last cleared; the frame-count label adds this to still-pending progress.
-  int m_jttyLiveEntryFramesSent {0};
+  // Progress from commits that have fully drained since the box was last cleared, in the units the mode counts: JTTY frames, CW characters.
+  int m_jttyLiveEntryUnitsSent {0};
   // Unbroken diddle frames since text last went out; bounds an over the
   // operator has walked away from.
   int m_jttyDiddleFrames {0};
@@ -2142,14 +2201,16 @@ private:
       Ft8MtdDecodeCoordinator::Stage ft8Stage = Ft8MtdDecodeCoordinator::Stage::None,
       qint64 ft8Period = -1);
   DecodePublishResult publishPendingFt8Decode ();
-  void decode (Ft8MtdDecodeCoordinator::Stage stage, qint64 ft8Period = -1);
+  void decode (Ft8MtdDecodeCoordinator::Stage stage, qint64 ft8Period = -1,
+               quint64 liveFinalEpoch = 0);
   qint64 currentFt8DecodePeriod () const;
   QDateTime receiveDateTime () const;
   void beginDecoderInput ();
   bool usesFt8MtdFinal () const;
   int configuredFt8MtdEarlyStageCount () const;
   std::unique_ptr<Ft8MtdDecodeCoordinator::PendingMtdDecode>
-    capturePendingFt8MtdDecode (qint64 period);
+    capturePendingFt8MtdDecode (qint64 period, quint64 liveFinalEpoch);
+  void resetReceiveContext (QString const& reason);
   void cancelPendingFt8Decode (QString const& reason);
   void reportFt8BackpressureDecision (
       Ft8MtdDecodeCoordinator::Decision const& decision, qint64 period);

@@ -10,6 +10,8 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QNetworkAccessManager>
@@ -65,12 +67,13 @@ namespace
 }
 
 SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, QWidget * parent)
-  : QDialog {parent}
+  : QWidget {parent}
   , settings_ {settings}
   , network_ {new QNetworkAccessManager {this}}
   , moon_now_ {std::move (moon_now)}
   , moon_timer_ {new QTimer {this}}
 {
+  if (isWindow ()) setWindowFlags (Qt::Dialog);
   setWindowTitle (tr ("Sun and Moon noise predictor"));
 
   freq_ = new QComboBox;
@@ -279,13 +282,15 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
                                 "measured frequencies are extrapolations, not measurements.")};
   note->setWordWrap (true);
 
-  auto * buttons = new QDialogButtonBox {QDialogButtonBox::Close};
-  connect (buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
-
   auto * layout = new QVBoxLayout {this};
   layout->addWidget (tabs, 1);
   layout->addWidget (note);
-  layout->addWidget (buttons);
+  if (isWindow ())
+    {
+      auto * buttons = new QDialogButtonBox {QDialogButtonBox::Close};
+      connect (buttons, &QDialogButtonBox::rejected, this, &QWidget::close);
+      layout->addWidget (buttons);
+    }
 
   read_settings ();
 
@@ -298,7 +303,6 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   connect (moon_auto_, &QCheckBox::toggled, this, [this] (bool) {recalculate ();});
   connect (freq_, &QComboBox::currentTextChanged, this, [this] (QString const&) {recalculate ();});
   connect (fetch_button_, &QPushButton::clicked, this, &SunNoiseDialog::fetch);
-  connect (this, &QDialog::finished, this, [this] (int) {write_settings ();});
 
   // the Moon moves: keep its distance up to date, but only while the window is
   // on screen (it stays alive when closed; showEvent catches up on reopening)
@@ -319,7 +323,7 @@ SunNoiseDialog::~SunNoiseDialog ()
 void SunNoiseDialog::read_settings ()
 {
   SettingsGroup group {settings_, "SunNoise"};
-  restoreGeometry (settings_->value ("window/geometryTabs").toByteArray ());
+  if (isWindow ()) restoreGeometry (settings_->value ("window/geometryTabs").toByteArray ());
   auto const saved_freq = settings_->value ("FreqMhz", SunNoise::default_freq_mhz).toDouble ();
   freq_->setCurrentText (QString::number (saved_freq >= min_freq_mhz ? saved_freq : SunNoise::default_freq_mhz, 'g', 8));
   loss_->setValue (settings_->value ("LossDb", loss_->value ()).toDouble ());
@@ -341,7 +345,7 @@ void SunNoiseDialog::read_settings ()
 void SunNoiseDialog::write_settings ()
 {
   SettingsGroup group {settings_, "SunNoise"};
-  settings_->setValue ("window/geometryTabs", saveGeometry ());
+  if (isWindow ()) settings_->setValue ("window/geometryTabs", saveGeometry ());
   if (frequency () >= min_freq_mhz) settings_->setValue ("FreqMhz", frequency ());
   settings_->setValue ("LossDb", loss_->value ());
   settings_->setValue ("NfDb", nf_->value ());
@@ -414,9 +418,25 @@ void SunNoiseDialog::learmonth_page (QString const& page)
   recalculate ();
 }
 
+void SunNoiseDialog::closeEvent (QCloseEvent * event)
+{
+  write_settings ();
+  QWidget::closeEvent (event);
+}
+
+void SunNoiseDialog::keyPressEvent (QKeyEvent * e)
+{
+  if (isWindow () && e->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
+    }
+  QWidget::keyPressEvent (e);
+}
+
 void SunNoiseDialog::showEvent (QShowEvent * event)
 {
-  QDialog::showEvent (event);
+  QWidget::showEvent (event);
   recalculate ();        // the Moon has moved since the window was last on screen
 }
 

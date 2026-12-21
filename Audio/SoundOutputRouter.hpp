@@ -53,6 +53,15 @@ public:
   static void connectOutputFaults (AudioOutputSink * sink, QObject * receiver,
                                    FaultHandler invalidateDevice, FaultHandler report);
 
+  Q_SLOT void prepareNetworkTx (qint64 id);
+  Q_SLOT void cancelNetworkTx (qint64 id) override;
+  bool hasPreparedNetworkTx (qint64 id) const override;
+  bool activateNetworkTx (qint64 id, QIODevice *, TxEvidence::TxPlaybackContext) override;
+  Q_SIGNAL void networkTxPrepared (qint64 id);
+  Q_SIGNAL void networkTxPreparationBusy (qint64 id);
+  Q_SIGNAL void networkTxPreparationFailed (qint64 id, QString message);
+  Q_SIGNAL void networkTxPreparationClosed (qint64 id);
+
   bool completionIsAsynchronous () const override;
   bool isIdle () const override;
   int bufferSize () const override;

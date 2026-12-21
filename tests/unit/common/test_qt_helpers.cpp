@@ -1126,7 +1126,7 @@ private:
         for (auto * control : controls)
           {
             set_widget_font_style (control, decoded_font);
-            QCOMPARE (control->styleSheet (), font_as_stylesheet (decoded_font));
+            QCOMPARE (control->styleSheet (), widget_font_stylesheet (control, decoded_font));
             QCOMPARE (control->font ().pointSize (), decoded_font.pointSize ());
           }
         QCOMPARE (qApp->styleSheet (), application_sheet);

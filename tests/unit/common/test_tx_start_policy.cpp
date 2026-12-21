@@ -1,5 +1,6 @@
 #include <QtTest/QtTest>
 
+#include "NetworkTxHandoff.hpp"
 #include "TxStartPolicy.hpp"
 
 class TestTxStartPolicy final
@@ -21,6 +22,10 @@ private slots:
   void networkPreparationUsesFt4MillisecondPeriods ();
   void networkPreparationMatchesDevelopLateStartWindow ();
   void networkPreparationRejectsRepeatedAttempts ();
+  void preparedStreamWaitsForMatchingFinal ();
+  void finalBeforePreparationSurvivesRollover ();
+  void replacedReceptionCannotReleaseTx ();
+  void unmonitoredSlotOnlyNeedsCurrentStream ();
 };
 
 void TestTxStartPolicy::standardMessageModesRequireText ()
@@ -35,7 +40,7 @@ void TestTxStartPolicy::standardMessageModesRequireText ()
 
 void TestTxStartPolicy::generatedPayloadModesDoNotRequireText ()
 {
-  for (auto const& mode : {"Echo", "WSPR", "FST4W", "JTTY"})
+  for (auto const& mode : {"Echo", "WSPR", "FST4W", "JTTY", "CW"})
     {
       QVERIFY (!requires_standard_tx_message (mode));
       QVERIFY (tx_payload_ready (mode, 0));
@@ -60,6 +65,7 @@ void TestTxStartPolicy::missingPayloadStopsOnlyStandardMessageModes ()
   QVERIFY (!should_stop_for_missing_tx_payload ("WSPR", 0, false));
   QVERIFY (!should_stop_for_missing_tx_payload ("FST4W", 0, false));
   QVERIFY (!should_stop_for_missing_tx_payload ("JTTY", 0, false));
+  QVERIFY (!should_stop_for_missing_tx_payload ("CW", 0, false));
   QVERIFY (!should_stop_for_missing_tx_payload ("FT8", 0, true));
 }
 
@@ -76,6 +82,7 @@ void TestTxStartPolicy::canStartTransmitRequiresPayloadAndOpenWindow ()
   QVERIFY (can_start_transmit ("FST4W", true, 0.5, 0, false));
 
   QVERIFY (can_start_transmit ("JTTY", false, 0.95, 0, false));
+  QVERIFY (can_start_transmit ("CW", false, 0.95, 0, false));
 }
 
 void TestTxStartPolicy::generatedPayloadModesRespectStartWindow ()
@@ -183,6 +190,69 @@ void TestTxStartPolicy::networkPreparationRejectsRepeatedAttempts ()
   QVERIFY (network_tx_start_plan (43500, 15000, false, 500, 15000)
     .preparation_window_open);
   QVERIFY (!network_tx_start_plan (0, 0, true, 500).preparation_window_open);
+}
+
+void TestTxStartPolicy::preparedStreamWaitsForMatchingFinal ()
+{
+  NetworkTxHandoff handoff;
+  handoff.observe (15000, 8);
+  auto const id = handoff.begin (network_tx_start_plan (28500, 15000, true, 500), 15000, true);
+  QVERIFY (handoff.prepared (id));
+  QVERIFY (!handoff.ready ());
+  handoff.observe (30000, 9);
+  QVERIFY (!handoff.submitted (9));
+  QVERIFY (!handoff.ready ());
+  // The preceding period's deferred final was accepted after RX rolled over.
+  QVERIFY (handoff.submitted (8));
+  QVERIFY (handoff.ready ());
+  QCOMPARE (handoff.take (), id);
+  QVERIFY (!handoff.ready ());
+}
+
+void TestTxStartPolicy::finalBeforePreparationSurvivesRollover ()
+{
+  NetworkTxHandoff handoff;
+  handoff.observe (7500, 10);
+  handoff.submitted (10);
+  handoff.observe (15000, 11);
+  auto const id = handoff.begin (network_tx_start_plan (15300, 7500, true, 300), 7500, true);
+  QVERIFY (!handoff.waitingForFinal ());
+  QVERIFY (!handoff.ready ());
+  QVERIFY (handoff.prepared (id));
+  QVERIFY (handoff.ready ());
+}
+
+void TestTxStartPolicy::replacedReceptionCannotReleaseTx ()
+{
+  NetworkTxHandoff handoff;
+  handoff.observe (0, 1);
+  handoff.submitted (1);
+  handoff.observe (0, 2);
+  auto const id = handoff.begin (network_tx_start_plan (6000, 7500, false, 300), 7500, true);
+  QVERIFY (handoff.prepared (id));
+  QVERIFY (!handoff.submitted (1));
+  QVERIFY (!handoff.ready ());
+  handoff.resetReception ();
+  QVERIFY (!handoff.submitted (2));
+  QVERIFY (!handoff.ready ());
+}
+
+void TestTxStartPolicy::unmonitoredSlotOnlyNeedsCurrentStream ()
+{
+  NetworkTxHandoff handoff;
+  auto const plan = network_tx_start_plan (13500, 15000, false, 500);
+  auto const cancelled = handoff.begin (plan, 15000, true);
+  QCOMPARE (handoff.take (), cancelled);
+  auto const current = handoff.begin (plan, 15000, false);
+  QVERIFY (!handoff.prepared (cancelled));
+  QVERIFY (!handoff.ready ());
+  QVERIFY (handoff.prepared (current));
+  QVERIFY (handoff.ready ());
+  handoff.expectFinal (15000);
+  QVERIFY (!handoff.ready ());
+  handoff.observe (0, 12);
+  QVERIFY (handoff.submitted (12));
+  QVERIFY (handoff.ready ());
 }
 
 QTEST_MAIN (TestTxStartPolicy)

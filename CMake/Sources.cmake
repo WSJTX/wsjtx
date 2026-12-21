@@ -254,6 +254,7 @@ set (wsjtx_CXXSRCS
   widgets/mainwindow_modes.cpp
   widgets/mainwindow_jtty.cpp
   widgets/mainwindow_jtty_receive.cpp
+  widgets/mainwindow_cw.cpp
   JttyReceiveResultController.cpp
   JttyRecording.cpp
   Modulator/JttyTxStream.cpp

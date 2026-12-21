@@ -780,6 +780,7 @@ git() {
         environment = {
             **os.environ, "ARMHF_DISTRO": "bookworm", "ARCH": "x86_64",
             "ARMHF_BUILD": "false", "ARMHF_BUILD_ONLY": "false", "WSJTX_BUILD_QT_MAJOR": "6",
+            "ARMHF_TESTS": "skip", "BUILD_PACKAGES": "true", "RUNTIME_TESTS": "include",
             "IMAGE_SOURCE": "internal", "IMAGE_DIGEST": "",
             "ARMHF_CROSS_IMAGE_DIGEST": "",
             "REQUEST_REPOSITORY": "WSJTX/wsjtx", "GITHUB_REF": "refs/tags/v4.7.2",

@@ -720,6 +720,31 @@ private Q_SLOTS:
                 "a mode was published while the QSY waited");
   }
 
+  void retried_mode_does_not_reuse_a_readback_taken_while_held ()
+  {
+    using Kind = Transceiver::ModeStatusKind;
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.mode_readable = true;
+    rig.rx_operation = [&] (Radio::Frequency) {rig.defer_rx ();};
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    auto state = request (10, 14074100, 14075200);
+    state.mode (Transceiver::DIG_U);
+    rig.set (state, 2);
+    // The radio is still on the old band and reports the mode that is wanted.
+    rig.report_mode (Transceiver::DIG_U);
+    // The retry goes through, but nothing has been read back from the new
+    // frequency yet.
+    rig.rx_operation = [] (Radio::Frequency) {};
+    statuses.clear ();
+    rig.set (state, 3);
+    QVERIFY (!statuses.isEmpty ());
+    for (auto const& status : statuses)
+      QVERIFY2 (qvariant_cast<Transceiver::ModeStatus> (status.at (0)).kind != Kind::Observed,
+                "the retry was answered by the readback taken while held");
+  }
+
   void pending_readback_and_terminal_failure_are_distinct ()
   {
     Transceiver::logger_type logger;

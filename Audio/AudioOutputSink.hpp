@@ -35,6 +35,11 @@ public:
   Q_SLOT virtual void setAttenuation (qreal) = 0;
   Q_SLOT virtual void resetAttenuation () = 0;
 
+  // A prepared transmission must never fall back to an ordinary restart.
+  virtual bool hasPreparedNetworkTx (qint64) const {return false;}
+  virtual bool activateNetworkTx (qint64, QIODevice *, TxEvidence::TxPlaybackContext) {return false;}
+  virtual void cancelNetworkTx (qint64) {}
+
   virtual int bufferSize () const = 0;
 
   // Bytes buffered for output but not yet played, estimated from device

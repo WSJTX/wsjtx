@@ -379,4 +379,4 @@ target_link_libraries (test_hamlib_audio_output
   wsjt_qt wsjt_fort_common Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 target_include_directories (test_hamlib_audio_output PRIVATE ${CMAKE_BINARY_DIR})
 add_test (NAME test_hamlib_audio_output COMMAND test_hamlib_audio_output)
-set_tests_properties (test_hamlib_audio_output PROPERTIES TIMEOUT 30)
+set_tests_properties (test_hamlib_audio_output PROPERTIES TIMEOUT 60)

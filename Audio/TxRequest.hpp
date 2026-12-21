@@ -36,6 +36,7 @@ namespace TxEvidence
     qint64 scheduled_audio_start_ms {-1};
     // Exclusive deadline for joining the original waveform timeline; unset requires sample zero.
     qint64 scheduled_latest_start_ms {-1};
+    qint64 network_preparation_id {0};
   };
 
   inline bool operator == (TxRequest const& lhs, TxRequest const& rhs)
@@ -59,7 +60,8 @@ namespace TxEvidence
       && lhs.start_window_open_ms == rhs.start_window_open_ms
       && lhs.start_window_close_ms == rhs.start_window_close_ms
       && lhs.scheduled_audio_start_ms == rhs.scheduled_audio_start_ms
-      && lhs.scheduled_latest_start_ms == rhs.scheduled_latest_start_ms;
+      && lhs.scheduled_latest_start_ms == rhs.scheduled_latest_start_ms
+      && lhs.network_preparation_id == rhs.network_preparation_id;
   }
 
   inline bool operator != (TxRequest const& lhs, TxRequest const& rhs)

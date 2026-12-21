@@ -1,6 +1,9 @@
 #include "ReceiveHandoffTestController.hpp"
 
 #include "Audio/FixtureAudioInput.hpp"
+#include "Audio/HamlibAudioOutput.hpp"
+#include "Audio/SoundOutputRouter.hpp"
+#include "Transceiver/HamlibStreamSession.hpp"
 #include "commons.h"
 #include "widgets/mainwindow.h"
 
@@ -15,12 +18,31 @@ extern dec_data_t& dec_data;
 #include <QCoreApplication>
 #include <QEvent>
 #include <QMetaObject>
+#include <QLineEdit>
 
 #include "moc_ReceiveHandoffTestController.cpp"
 
 namespace
 {
 constexpr qint64 periodFrames = 15 * 12000;
+
+#if HAVE_HAMLIB_STREAM_API
+class HandoffBackend final : public HamlibStreamSession::AudioTxBackend
+{
+public:
+  QString configureLead (RIG *, int) override {return {};}
+  QString open (RIG *, int, int, int, int& conversions, QString& summary) override
+  {
+    conversions = 0;
+    summary = QStringLiteral ("Receive handoff fixture");
+    return {};
+  }
+  QString write (QByteArray const&, int, int, qint64&) override
+  {return QStringLiteral ("Unexpected PCM before PTT confirmation.");}
+  QString drain (int, bool& drained) override {drained = true; return {};}
+  QString close () override {return {};}
+};
+#endif
 }
 
 ReceiveHandoffTestController::ReceiveHandoffTestController (
@@ -152,10 +174,206 @@ void ReceiveHandoffTestController::prepare ()
                 tr ("Delayed A/B handoff did not reject A and commit B."))) return;
   std::cerr << "WSJT-X receive handoff stage passed: "
             << diagnostics ().toStdString () << std::endl;
+#if HAVE_HAMLIB_STREAM_API
+  QTimer::singleShot (0, this, &ReceiveHandoffTestController::prepareNetworkHandoff);
+#else
   QTimer::singleShot (0, this, [this] {
     finish (true, tr ("All three receive handoff stages passed."));
   });
+#endif
 }
+
+#if HAVE_HAMLIB_STREAM_API
+bool ReceiveHandoffTestController::needsLiveFinal () const
+{
+  return networkCase_ != NetworkCase::LateLocal && networkCase_ != NetworkCase::AfterWav
+    && networkCase_ != NetworkCase::ResumeDuringPrep;
+}
+
+void ReceiveHandoffTestController::prepareNetworkHandoff ()
+{
+  if (finished_) return;
+  if (window_->decoderBusy () || window_->networkTxStopping ())
+    {
+      QTimer::singleShot (20, this, &ReceiveHandoffTestController::prepareNetworkHandoff);
+      return;
+    }
+  auto * router = window_->m_outputRouter;
+  auto * message = window_->findChild<QLineEdit *> ("tx6");
+  if (!require (window_->m_automated_test && window_->m_config.is_dummy_rig ()
+                && router && message, tr ("Expected a dummy rig and TX router."))) return;
+  window_->m_guiTimer.stop ();
+  if (networkCase_ == NetworkCase::Stalled)
+    {
+      connect (window_, &MainWindow::liveAudioTestReceiveBlock, this, [this] (ReceiveAudio block) {
+        if (!block->start) window_->m_networkTxTestUtc.setMSecsSinceEpoch (block->localPeriodStartUtcMs);
+      });
+      connect (router, &SoundOutputRouter::networkTxPrepared,
+               this, &ReceiveHandoffTestController::streamPrepared);
+      connect (router, &SoundOutputRouter::networkTxPreparationClosed,
+               this, &ReceiveHandoffTestController::streamClosed);
+      auto session = std::make_shared<HamlibStreamSession> (std::make_unique<HandoffBackend> ());
+      QMetaObject::invokeMethod (router, [router, session] {
+        router->selectSink (SoundOutputRouter::Sink::Hamlib);
+        router->hamlib ()->setSession (session);
+      }, Qt::QueuedConnection);
+    }
+  bool const ft4 = networkCase_ == NetworkCase::BusyFt4 || networkCase_ == NetworkCase::DirectFt4;
+  if (networkCase_ == NetworkCase::BusyFt4)
+    {
+      window_->guiUpdate ();
+      window_->on_actionFT4_triggered ();
+      if (!require (window_->m_mode == "FT4", tr ("Unable to select FT4."))) return;
+    }
+  if (!needsLiveFinal ())
+    {
+      window_->guiUpdate ();
+      auto const slot = window_->m_networkHandoff.plan ().slot_start_ms + 7500;
+      window_->on_txFirstCheckBox_stateChanged (window_->m_txFirst ? 0 : 2);
+      window_->monitor (false);
+      if (networkCase_ == NetworkCase::LateLocal)
+        {
+          resetScenario (QStringLiteral ("late local Monitor start"));
+          window_->m_networkTxTestUtc.setMSecsSinceEpoch (slot - 3500);
+          window_->monitor (true);
+        }
+      else if (networkCase_ == NetworkCase::AfterWav)
+        {
+          resetScenario (QStringLiteral ("Enable Tx after WAV playback"));
+          window_->m_diskData = true;
+        }
+      else resetScenario (QStringLiteral ("Monitor during TX preparation"));
+      window_->m_networkTxTestUtc.setMSecsSinceEpoch (slot - 1500);
+      window_->m_ntx = 6;
+      message->setText (QStringLiteral ("CQ K1ABC FN42"));
+      window_->on_autoButton_clicked (true);
+      window_->guiUpdate ();
+      preparation_ = window_->m_networkHandoff.id ();
+      if (!require (preparation_ && window_->m_networkHandoff.plan ().slot_start_ms == slot,
+                    tr ("TX preparation did not start, armed=%1 in-window=%2 stopping=%3")
+                      .arg (window_->m_auto).arg (window_->m_bTxTime)
+                      .arg (window_->networkTxStopping ()))) return;
+      if (networkCase_ == NetworkCase::ResumeDuringPrep) window_->monitor (true);
+      require (!window_->m_networkHandoff.waitingForFinal (),
+               tr ("TX expected a final from an incomplete or absent live period."));
+      return;
+    }
+  bool const busy = networkCase_ == NetworkCase::BusyFt8 || networkCase_ == NetworkCase::BusyFt4;
+  resetScenario (busy ? tr ("%1 with busy decoder").arg (window_->m_mode)
+                 : ft4 ? QStringLiteral ("FT4 network TX")
+                 : networkCase_ == NetworkCase::Deferred ? QStringLiteral ("deferred FT8 network TX")
+                 : QStringLiteral ("network TX with stalled RX"));
+  if (!ft4) window_->m_multithreadFT8 = networkCase_ != NetworkCase::BusyFt8;
+  if (busy && !require (window_->beginDecode (MainWindow::DecodeOwner::Wsprd),
+                        tr ("Could not hold the decoder through the final block."))) return;
+  window_->m_networkTxTestUtc = QDateTime::currentDateTimeUtc ();
+  if (!advance (ft4 ? 72000 : 162000, true) || !drain ()) return;
+  auto const periodMs = ft4 ? 7500 : 15000;
+  auto const period = window_->m_networkTxTestUtc.toMSecsSinceEpoch () / periodMs;
+  window_->m_networkTxTestUtc.setMSecsSinceEpoch ((period + 1) * periodMs - 1500);
+  window_->m_txFirst = period % 2 != 0;
+  window_->m_ntx = 6;
+  message->setText (QStringLiteral ("CQ K1ABC FN42"));
+  window_->installAutoTxEnabled (true);
+  window_->guiUpdate ();
+  preparation_ = window_->m_networkHandoff.id ();
+  require (preparation_ && window_->m_ihsym == (ft4 ? 20 : 46) && !final_submissions_
+           && window_->monitoringActive () && !window_->m_transmitting,
+           tr ("Preparation did not preserve RX before the final block."));
+}
+
+void ReceiveHandoffTestController::streamPrepared (qint64 id)
+{
+  if (networkCase_ == NetworkCase::Deferred)
+    {
+      auto * duplicates = window_->findChild<QAction *> ("actionHide_FT8_dupe_messages");
+      if (!require (duplicates, tr ("Missing FT8 duplicate control."))) return;
+      duplicates->toggle ();
+      duplicates->toggle ();
+      if (!require (window_->m_networkHandoff.id () == id,
+                    tr ("Decoder menu change consumed the scheduled transmission."))) return;
+    }
+  window_->guiUpdate ();
+  if (!needsLiveFinal ())
+    {
+      if (!require (id == preparation_ && window_->m_keyedPreparation == id && window_->m_transmitting,
+                    tr ("Stream readiness did not release TX without a live final."))) return;
+      window_->on_stopTxButton_clicked ();
+      return;
+    }
+  if (!require (id == preparation_ && !window_->m_transmitting && !window_->m_tx_when_ready
+                && window_->monitoringActive () && !final_submissions_,
+                tr ("Stream readiness alone interrupted RX."))) return;
+  if (networkCase_ == NetworkCase::BusyFt8 || networkCase_ == NetworkCase::BusyFt4)
+    {
+      bool const ft4 = networkCase_ == NetworkCase::BusyFt4;
+      window_->m_networkTxTestUtc = window_->m_networkTxTestUtc.addMSecs (ft4 ? 48 : 900);
+      if (!advance (ft4 ? 72576 : 172800) || !drain ()) return;
+      window_->endDecode (MainWindow::DecodeOwner::Wsprd);
+      window_->guiUpdate ();
+      if (!require (window_->m_ihsym == (ft4 ? 21 : 50)
+                    && window_->m_networkHandoff.waitingForFinal () && !window_->m_transmitting,
+                    tr ("An unsubmitted final released TX."))) return;
+    }
+  if (networkCase_ == NetworkCase::Stalled || networkCase_ == NetworkCase::BusyFt8
+      || networkCase_ == NetworkCase::BusyFt4)
+    {
+      window_->m_networkTxTestUtc.setMSecsSinceEpoch (
+        window_->m_networkHandoff.plan ().latest_start_ms);
+      window_->guiUpdate ();
+      require (window_->m_auto && !window_->m_transmitting && window_->monitoringActive ()
+               && !window_->m_networkHandoff.id () && window_->m_closingPreparation == id,
+               tr ("A missing final did not skip just the scheduled TX."));
+      return;
+    }
+  bool const ft4 = networkCase_ == NetworkCase::DirectFt4;
+  auto const generation = decoder_generation_;
+  if (!ft4 && !require (window_->beginDecode (MainWindow::DecodeOwner::Wsprd),
+                        tr ("Could not hold the decoder busy."))) return;
+  window_->m_networkTxTestUtc = window_->m_networkTxTestUtc.addMSecs (ft4 ? 48 : 750);
+  if (!advance (ft4 ? 72576 : 171000) || !drain ()) return;
+  if (!ft4)
+    {
+      window_->guiUpdate ();
+      if (!require (window_->m_ft8MtdDecodeCoordinator.hasPending () && !final_submissions_
+                    && window_->monitoringActive () && !window_->m_transmitting,
+                    tr ("Capturing a deferred request released TX."))) return;
+      window_->endDecode (MainWindow::DecodeOwner::Wsprd);
+      if (!require (window_->publishPendingFt8Decode () == MainWindow::DecodePublishResult::Published,
+                    tr ("Could not publish the deferred final."))) return;
+    }
+  QMetaObject::invokeMethod (window_, [this, id, ft4, generation] {
+    bool const submitted = ft4 ? decoder_generation_ == generation + 1 : final_submissions_ == 1;
+    if (!require (submitted && window_->m_transmitting
+                  && !window_->monitoringActive () && window_->m_keyedPreparation == id,
+                  tr ("Final handoff failed, submitted=%1 waiting=%2 pending=%3 keyed=%4 TX=%5 RX=%6")
+                    .arg (submitted).arg (window_->m_networkHandoff.waitingForFinal ())
+                    .arg (window_->m_networkHandoff.id ()).arg (window_->m_keyedPreparation)
+                    .arg (window_->m_transmitting).arg (window_->monitoringActive ()))) return;
+    window_->on_stopTxButton_clicked ();
+  }, Qt::QueuedConnection);
+}
+
+void ReceiveHandoffTestController::streamClosed (qint64 id)
+{
+  if (!require (id == preparation_ && !window_->m_closingPreparation
+                && !window_->m_transmitting, tr ("Wrong TX preparation closed."))) return;
+  switch (networkCase_)
+    {
+    case NetworkCase::Stalled: networkCase_ = NetworkCase::BusyFt8; break;
+    case NetworkCase::BusyFt8: networkCase_ = NetworkCase::Deferred; break;
+    case NetworkCase::Deferred: networkCase_ = NetworkCase::BusyFt4; break;
+    case NetworkCase::BusyFt4: networkCase_ = NetworkCase::DirectFt4; break;
+    case NetworkCase::DirectFt4: networkCase_ = NetworkCase::LateLocal; break;
+    case NetworkCase::LateLocal: networkCase_ = NetworkCase::AfterWav; break;
+    case NetworkCase::AfterWav: networkCase_ = NetworkCase::ResumeDuringPrep; break;
+    case NetworkCase::ResumeDuringPrep:
+      finish (true, tr ("Receive handoff and scheduled FT8 and FT4 network TX passed."));
+      return;
+    }
+  prepareNetworkHandoff ();
+}
+#endif
 
 void ReceiveHandoffTestController::resetScenario (QString const& name)
 {

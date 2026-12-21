@@ -4,10 +4,12 @@
 #include <QtTest>
 #include <QApplication>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFontMetrics>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QTabWidget>
 #include <QTimer>
@@ -15,6 +17,7 @@
 #include <QTemporaryDir>
 
 #include "logbook/SunNoise.hpp"
+#include "tests/unit/common/ToolWindowTestHost.hpp"
 #include "widgets/SunNoiseDialog.hpp"
 
 namespace
@@ -333,12 +336,49 @@ private Q_SLOTS:
       QVERIFY (d.result ().valid);
       QVERIFY (std::abs (d.flux () - 59.39) < 0.01);   // 1296 MHz, extrapolated
       QVERIFY (d.result ().dilution > 0.99);
-      d.accept ();
+      d.show ();
+      auto buttons = d.findChild<QDialogButtonBox *> ();
+      QVERIFY (buttons);
+      auto close = buttons->button (QDialogButtonBox::Close);
+      QVERIFY (close);
+      close->click ();
+      QVERIFY (!d.isVisible ());
+      QVERIFY (settings.contains ("SunNoise/S1415"));
     }
     // settings come back, all four fluxes included
     SunNoiseDialog again {&settings};
     QVERIFY (again.result ().valid);
     QVERIFY (std::abs (again.flux () - 59.39) < 0.01);
+  }
+
+  void window_geometry_and_escape ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    SunNoiseDialog window {&settings};
+    QVERIFY (window.isWindow ());
+    QCOMPARE (window.windowType (), Qt::Dialog);
+    QVERIFY (window.windowFlags ().testFlag (Qt::WindowCloseButtonHint));
+    QVERIFY (!(window.windowFlags () & Qt::WindowMinMaxButtonsHint));
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    window.move (QPoint {30, 50});
+    QTest::keyClick (&window, Qt::Key_Escape);
+    QVERIFY (!window.isVisible ());
+    auto const saved = settings.value ("SunNoise/window/geometryTabs").toByteArray ();
+    QWidget expected;
+    QVERIFY (expected.restoreGeometry (saved));
+    SunNoiseDialog restored {&settings};
+    QCOMPARE (restored.geometry (), expected.geometry ());
+
+    {
+      ToolWindowTestHost host;
+      SunNoiseDialog embedded {&settings, {}, &host};
+      host.checkChild (embedded);
+      QVERIFY (!embedded.findChild<QDialogButtonBox *> ());
+    }
+    QCOMPARE (settings.value ("SunNoise/window/geometryTabs").toByteArray (), saved);
   }
 
   // Optional: SUN_NOISE_PICTURE_SETTINGS=<png> saves a picture of the Settings tab.

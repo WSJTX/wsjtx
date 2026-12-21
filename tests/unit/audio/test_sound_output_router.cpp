@@ -90,6 +90,29 @@ private:
     QCOMPARE (router.active (), router.device ());
   }
 
+  Q_SLOT void rejected_preparation_never_restarts_the_device ()
+  {
+    SoundOutputRouter router;
+    QSignalSpy failure {&router, &SoundOutputRouter::networkTxPreparationFailed};
+    QSignalSpy closed {&router, &SoundOutputRouter::networkTxPreparationClosed};
+    QSignalSpy idle {&router, &AudioOutputSink::audioOutputIdle};
+    QSignalSpy errors {&router, &AudioOutputSink::error};
+    RampSource ramp {native_rate};
+    for (qint64 id : {1, 2})
+      {
+        if (id == 2) router.selectSink (SoundOutputRouter::Sink::Hamlib);
+        router.prepareNetworkTx (id);
+        QCOMPARE (failure.size (), 1);
+        QCOMPARE (failure.takeFirst ().first ().toLongLong (), id);
+        QCOMPARE (closed.size (), 1);
+        QCOMPARE (closed.takeFirst ().first ().toLongLong (), id);
+        QVERIFY (!router.activateNetworkTx (id, &ramp, context_a));
+      }
+    QVERIFY (idle.isEmpty ());
+    QVERIFY (errors.isEmpty ());
+    QCOMPARE (ramp.served (), qint64 {0});
+  }
+
   Q_SLOT void a_hamlib_fault_is_not_a_device_fault ()
   {
     SoundOutputRouter router;

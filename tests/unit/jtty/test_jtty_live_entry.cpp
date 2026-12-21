@@ -99,6 +99,24 @@ private slots:
     QCOMPARE (plan.length, 0);
   }
 
+  void firstWordCommitReleasesOneWordAtATime ()
+  {
+    auto plan = Jtty::planFirstWordCommit (QStringLiteral ("CQ CQ DE K1JT"), false);
+    QCOMPARE (plan.text, QStringLiteral ("CQ "));
+    QCOMPARE (plan.length, 3);
+    // A leading space stays with the word it precedes.
+    plan = Jtty::planFirstWordCommit (QStringLiteral (" DE K1JT"), false);
+    QCOMPARE (plan.text, QStringLiteral (" DE "));
+    // A word still being typed waits, unless the pause has flushed it.
+    QVERIFY (Jtty::planFirstWordCommit (QStringLiteral ("K1J"), false).text.isEmpty ());
+    QCOMPARE (Jtty::planFirstWordCommit (QStringLiteral ("K1J"), true).text,
+              QStringLiteral ("K1J"));
+    // Flushing still releases only the first of several words.
+    QCOMPARE (Jtty::planFirstWordCommit (QStringLiteral ("DE K1J"), true).text,
+              QStringLiteral ("DE "));
+    QVERIFY (Jtty::planFirstWordCommit ({}, true).text.isEmpty ());
+  }
+
   void commitTriggersOnlyOnceTheBacklogFallsBelowAFrame ()
   {
     QVERIFY (!Jtty::shouldCommitForQueueDepth (Jtty::samplesPerFrame * 3));

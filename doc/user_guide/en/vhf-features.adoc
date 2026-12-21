@@ -37,7 +37,7 @@ frequency-setting commands while transmitting, check *Allow
 Tx-frequency corrections while transmitting*. This option permits
 automatic Doppler, split/Fake It/XIT, and other Tx-frequency corrections
 while the radio is keyed. Microwave EME Doppler corrections can be tens
-of kHz, so WSJT-X does not limit these corrections by size. The option
+of kHz, so _WSJT-X_ does not limit these corrections by size. The option
 never permits a nominal dial or band change while transmitting or tuning.
 Transceivers known to permit
 such changes include the IC-735, IC-756 Pro II, IC-910-H, IC-9700,
@@ -329,7 +329,7 @@ NOTE: These features are available in the fast JT9 submodes as
 well as MSK144. For them to work you must have a CAT controlled radio 
 and *Split operation* activated on the *File | Settings | Radio* tab.
 
-- Normally WSJT-X will send only one 73 message. When copy is marginal
+- Normally _WSJT-X_ will send only one 73 message. When copy is marginal
 and repeat transmissions often required, it may be desirable to send
 more than one. Check the box *MSK144/Q65: Tx until 73 is received* in
 the *File | Settings | General* Behavior group. The repeating times out
@@ -509,7 +509,7 @@ are large. Put your rig in CW mode and set the option *File | Settings
 | Radio | Mode | None* to prevent _WSJT-X_ from trying to change the
 operating mode. Use the *Tune* button to switch between receiving and
 transmitting. No tones will be transmitted as the rig is in CW mode;
-but importantly WSJT-X knows you are transmitting and adjusts the dial
+but importantly _WSJT-X_ knows you are transmitting and adjusts the dial
 frequency as needed for the currently selected Doppler tracking mode.
 Click *Tune* again to revert to receive mode, reactivating the proper
 Doppler corrections for receiving.

@@ -66,6 +66,9 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       m_modeSetupActive = true;
       m_modeSetupMode = operation->request.mode;
       auto const configured = configureMode (operation->request.mode);
+      // Before anything reads it or sends a command, so the QSY below carries
+      // the new mode's Rx VFO mode. m_modeSetupActive blocks sending here.
+      bool const receive_changed = configured && storeCwReceiveMode ();
       if (configured)
         {
           m_modeEntries.accept (operation->identity);
@@ -83,7 +86,8 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       if (configured) reconcileModeSpectrumProfile ();
       m_modeSetupActive = false;
       m_modeSetupMode.clear ();
-      if (configured) completeModeFrequencyChange (*operation);
+      bool const retuned = configured && completeModeFrequencyChange (*operation);
+      if (receive_changed && !retuned) m_config.send_receive_mode ();
       m_modeEntries.finish (operation->identity);
     }
   resumeModeRetune ();
@@ -93,7 +97,8 @@ bool MainWindow::configureMode (QString const& mode)
 {
   if (jttyDrainInProgress ())
     {
-      ui->actionJTTY->setChecked (true);
+      // Refused, so the menu must show the mode still draining.
+      (m_mode == "CW" ? ui->actionCW : ui->actionJTTY)->setChecked (true);
       return false;
     }
   if (mode == "FST4") setupFST4 ();
@@ -105,6 +110,7 @@ bool MainWindow::configureMode (QString const& mode)
   else if (mode == "JT65") setupJT65 ();
   else if (mode == "Q65") setupQ65 ();
   else if (mode == "JTTY") setupJTTY ();
+  else if (mode == "CW") setupCW ();
   else if (mode == "MSK144") return setupMSK144 ();
   else if (mode == "WSPR") setupWSPR ();
   else if (mode == "Echo") setupEcho ();
@@ -164,6 +170,11 @@ void MainWindow::on_actionQ65_triggered()
 void MainWindow::on_actionJTTY_triggered()
 {
   requestModeChange ({QStringLiteral ("JTTY")});
+}
+
+void MainWindow::on_actionCW_triggered()
+{
+  requestModeChange ({QStringLiteral ("CW")});
 }
 
 void MainWindow::on_actionMSK144_triggered()
@@ -801,6 +812,55 @@ void MainWindow::setupQ65()
   statusChanged();
 }
 
+void MainWindow::setupCW()
+{
+  bool const enteringCw = m_mode != "CW";
+  noteTxModeChange (QStringLiteral ("CW"));
+  on_stopButton_clicked();
+  m_mode = "CW";
+  ui->actionCW->setChecked(true);
+  switch_mode (Modes::CW);
+  WSPR_config(false);
+  VHF_features_enabled(false);
+  m_wideGraph->setMode(m_mode);
+  ui->cbAutoSeq->setChecked(false);
+  m_bFastMode=false;
+  m_bFast9=false;
+  // Nothing decodes CW, but the waterfall still has to run for the operator
+  // to tune by, so the spectrum settings follow JTTY's.
+  m_nsps=6912;
+  initializeFFT(m_nsps);
+  m_FFTSize = m_nsps / 2;
+  if (m_tci_audio) Q_EMIT m_config.transceiver_blocksize (m_FFTSize);
+  else Q_EMIT FFTSize (m_FFTSize);
+  m_TRperiod=180;                   // No T/R sequence; a value the timers accept.
+  m_hsymStop=620;
+  m_wideGraph->setPeriod(m_TRperiod,m_nsps);
+  m_detector->setTRPeriod(m_TRperiod);
+  if (enteringCw)
+    {
+      scheduleModeRefresh (50, QStringLiteral ("CW"), [=] {
+        ui->TxFreqSpinBox->setValue(m_settings->value("TxFreq_old",1500).toInt());
+        ui->RxFreqSpinBox->setValue(m_settings->value("RxFreq_old",1500).toInt());
+      });
+    }
+  m_wideGraph->setRxFreq(ui->RxFreqSpinBox_2->value());
+  m_wideGraph->setTol(ui->sbFtol_2->value());
+  m_fastGraph->hide();
+  m_wideGraph->showNormal();
+  setDecodeHeadings("", "");
+  updateJttyPttStateLabel();
+  refreshJttyMacroControls ();   // each live-entry mode has its own macro sets
+  setDecodeTitles(tr ("All Decodes"), tr ("QSO Frequency"));
+  applyModeUiState({ModeUiControl::TxFrequency, ModeUiControl::RxFrequency,
+                    ModeUiControl::FrequencyTolerance, ModeUiControl::HoldTxFrequency});
+  // Transmit only: there is no decoder to choose a depth for.
+  ui->actionMediumDecode->setChecked(true);
+  ui->actionQuickDecode->setEnabled(false);
+  ui->actionDeepestDecode->setEnabled(false);
+  setup_status_bar (false);
+}
+
 void MainWindow::setupJTTY()
 {
   bool const enteringJtty = m_mode != "JTTY";
@@ -839,6 +899,7 @@ void MainWindow::setupJTTY()
   setDecodeHeadings("", "");
   updateJttyDecodeHeadings();
   updateJttyPttStateLabel();
+  refreshJttyMacroControls ();   // each live-entry mode has its own macro sets
   setDecodeTitles(tr ("All Decodes"), tr ("QSO Frequency"));
   applyModeUiState({ModeUiControl::TxFirst, ModeUiControl::TxFrequency,
                     ModeUiControl::RxFrequency, ModeUiControl::FrequencyTolerance,

@@ -90,10 +90,13 @@ void MainWindow::writeSettings()
   m_settings->setValue("FoxNslots",m_Nslots0);
   m_settings->setValue("SerialNumber",ui->sbSerialNumber->value ());
   m_settings->setValue("SerialNumberJTTY",ui->sbSerialNumber_2->value ());
+  m_settings->setValue ("CW_WPM", ui->sbCwWpm->value ());
+  m_settings->setValue ("CW_RxVfoCw", ui->cbCwRxVfoCw->isChecked ());
   m_settings->setValue ("JTTY_EnterSendsMessage", ui->cbJttyEnterSends->isChecked ());
   m_settings->setValue ("JTTY_MyCallPrefix", ui->cbJttyMyCallPrefix->isChecked ());
   m_settings->setValue ("JTTY_FontZoom", m_jttyFontZoom);
   m_jttyMacros.save (*m_settings);
+  m_cwMacros.save (*m_settings);
   // Superseded by the macro sets above.
   m_settings->remove ("JTTY_MessageStyle");
   for (int i = 1; i <= 8; ++i) {
@@ -344,7 +347,10 @@ void MainWindow::readSettings()
   if(!m_config.superFox()) ui->sbNslots->setValue(m_Nslots);
   ui->sbSerialNumber->setValue (m_settings->value ("SerialNumber", 1).toInt ());
   ui->sbSerialNumber_2->setValue (m_settings->value ("SerialNumberJTTY", 1).toInt ());
+  ui->sbCwWpm->setValue (m_settings->value ("CW_WPM", 20).toInt ());
+  ui->cbCwRxVfoCw->setChecked (m_settings->value ("CW_RxVfoCw", false).toBool ());
   m_jttyMacros.load (*m_settings);
+  m_cwMacros.load (*m_settings);
   ui->cbJttyEnterSends->setChecked (m_settings->value ("JTTY_EnterSendsMessage", true).toBool ());
   ui->cbJttyMyCallPrefix->setChecked (m_settings->value ("JTTY_MyCallPrefix", true).toBool ());
   m_jttyFontZoom = m_settings->value ("JTTY_FontZoom", 0).toInt ();

@@ -22,7 +22,9 @@ JttyMacroEditor::JttyMacroEditor (Jtty::MacroLibrary const& library, QWidget * p
   , m_restoreButton {new QPushButton {tr ("Restore defaults")}}
   , m_table {new QTableWidget {Jtty::macroKeyCount, 3}}
 {
-  setWindowTitle (tr ("JTTY Macros"));
+  // Each mode has its own sets; say which these are.
+  setWindowTitle (library.flavour () == Jtty::Flavour::Cw
+                  ? tr ("CW F-key Macros") : tr ("JTTY F-key Macros"));
 
   auto * newButton = new QPushButton {tr ("New...")};
   newButton->setToolTip (tr ("Make a new set, starting from a copy of the one shown."));
@@ -38,15 +40,24 @@ JttyMacroEditor::JttyMacroEditor (Jtty::MacroLibrary const& library, QWidget * p
 
   m_table->setHorizontalHeaderLabels ({tr ("Key"), tr ("Label"), tr ("Macro")});
   m_table->verticalHeader ()->hide ();
-  m_table->horizontalHeader ()->setSectionResizeMode (0, QHeaderView::ResizeToContents);
+  // Wide enough for the longest key name, measured rather than negotiated:
+  // ResizeToContents yields under pressure from the stretched Macro column,
+  // and "Shift+F8" elided to "Shift..." tells the operator nothing.
+  auto const keyWidth = m_table->fontMetrics ().horizontalAdvance (
+    Jtty::macroKeyName (Jtty::macroKeyCount)) + 28;
+  m_table->horizontalHeader ()->setSectionResizeMode (0, QHeaderView::Fixed);
   m_table->horizontalHeader ()->setSectionResizeMode (1, QHeaderView::Interactive);
   m_table->horizontalHeader ()->setSectionResizeMode (2, QHeaderView::Stretch);
+  m_table->setColumnWidth (0, keyWidth);
   m_table->setColumnWidth (1, 120);
   m_table->setSelectionMode (QAbstractItemView::SingleSelection);
 
-  m_enterCombo->addItem (tr ("Run: F1 CQ, F2 exchange, F3 TU"),
+  bool const cw = library.flavour () == Jtty::Flavour::Cw;
+  m_enterCombo->addItem (cw ? tr ("CQ: F1 CQ, F2 open, F3 over")
+                            : tr ("Run: F1 CQ, F2 exchange, F3 TU"),
                          int (Jtty::EnterRole::Run));
-  m_enterCombo->addItem (tr ("S&P: F4 my call, F2 exchange, F3 TU"),
+  m_enterCombo->addItem (cw ? tr ("Answer: F1 answer, F2 open, F3 over")
+                            : tr ("S&P: F4 my call, F2 exchange, F3 TU"),
                          int (Jtty::EnterRole::SearchAndPounce));
   m_enterCombo->addItem (tr ("Send message (the Tx box)"), int (Jtty::EnterRole::Off));
   m_enterCombo->setToolTip (tr ("With Enter sends message checked, what Enter does while this set is in use: step through a contest QSO, or act like the Send message button."));
@@ -57,7 +68,7 @@ JttyMacroEditor::JttyMacroEditor (Jtty::MacroLibrary const& library, QWidget * p
 
   auto * help = new QLabel {tr (
       "%M my call · %H DX call · %Q call next · %N serial number · "
-      "%E exchange · %G grid · %R report · %[ PTT on · %] PTT off · %L log QSO")};
+      "%E exchange · %G grid · %R report · %Y their name · %[ PTT on · %] PTT off · %L log QSO")};
   help->setWordWrap (true);
 
   auto * buttons = new QDialogButtonBox {QDialogButtonBox::Ok | QDialogButtonBox::Cancel};

@@ -186,6 +186,7 @@ class WarmerTriggerPolicyTests(unittest.TestCase):
             ".github/scripts/build-hamlib-windows.sh",              # hashFiles
             ".github/scripts/build-qt-linux.sh",                    # Jammy image fingerprint
             ".github/scripts/macos-qt-cache-key.sh",                # step output is the Qt key
+            ".github/scripts/windows-qt6-cache-key.sh",             # Windows Qt SDK key
             ".github/scripts/build-qt-macos.sh",                    # hashed by the Qt key script
             ".github/scripts/macos-qt6-cache-key.sh",                # Qt 6 release cache
             ".github/scripts/qt6-security-patches.tsv",              # hashed by both Qt 6 SDK keys

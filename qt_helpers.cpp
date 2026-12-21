@@ -91,9 +91,18 @@ QString main_window_style_sheet ([[maybe_unused]] bool uses_fusion_style, QFont 
   return styleSheet;
 }
 
+QString widget_font_stylesheet (QWidget const * widget, QFont const& font)
+{
+  // Scoped to the widget's own type. A selector-less stylesheet is inherited
+  // by children, and a tooltip's label is one of them: the Tx box's
+  // decoded-text font was reaching its tooltip and rendering it monospace.
+  return QString {widget->metaObject ()->className ()}
+    + " {" + font_as_stylesheet (font) + '}';
+}
+
 void set_widget_font_style (QWidget * widget, QFont const& font)
 {
-  auto const sheet = font_as_stylesheet (font);
+  auto const sheet = widget_font_stylesheet (widget, font);
   if (widget->styleSheet () != sheet) widget->setStyleSheet (sheet);
 }
 

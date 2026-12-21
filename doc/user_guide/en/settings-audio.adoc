@@ -19,7 +19,7 @@ to prevent inadvertently transmitting them over the air.
 
 +
 
-NOTE: On Linux, builds using the WSJT-X Qt 6 SDK keep active PulseAudio
+NOTE: On Linux, builds using the _WSJT-X_ Qt 6 SDK keep active PulseAudio
 streams on the selected devices. This prevents audio from switching to
 the desktop speakers if a radio soundcard is unplugged. It also prevents
 moving a running stream with `pavucontrol`, including on systems using

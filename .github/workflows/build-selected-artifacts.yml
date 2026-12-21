@@ -44,10 +44,10 @@ on:
         type: string
         default: ""
       armhf_package_smoke_only:
-        description: "Run the ARMHF package and smoke checks under QEMU without the full CTest suite"
+        description: "Skip ARMHF CTest under QEMU (uncheck to run the standard subset before packaging)"
         required: false
         type: boolean
-        default: false
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.targets }}-${{ inputs.mode }}-${{ inputs.linux_package_validation }}
@@ -240,7 +240,7 @@ jobs:
       arch: armhf
       qt_major: "6"
       armhf_distro: ${{ matrix.distro }}
-      armhf_package_smoke_only: ${{ inputs.armhf_package_smoke_only }}
+      armhf_tests: ${{ inputs.armhf_package_smoke_only && 'skip' || 'standard' }}
       image_tag: ${{ needs.prepare.outputs.linux_image_tag }}
       save_ccache: ${{ github.ref == 'refs/heads/develop' }}
       recache: ${{ inputs.recache }}

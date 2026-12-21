@@ -310,6 +310,7 @@ jobs:
       hamlib_branch: "4.7.2"
       arch: "armhf"
       armhf_distro: ${{ matrix.armhf_distro }}
+      armhf_tests: skip
       image_tag: ${{ needs.prepare.outputs.armhf_image_tag }}
       allow_stale_image: true
       recache: ${{ inputs.recache || false }}

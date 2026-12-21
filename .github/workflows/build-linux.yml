@@ -87,11 +87,11 @@ on:
         required: false
         type: boolean
         default: false
-      armhf_package_smoke_only:
-        description: "Package ARMHF under QEMU and run package smoke checks"
+      armhf_tests:
+        description: "ARMHF CTest profile under QEMU (skip, standard, all)"
         required: false
-        type: boolean
-        default: false
+        type: string
+        default: skip
   # Also runnable on its own ("Run workflow" / gh workflow run) to build a single
   # Linux arch without dispatching the full ci.yml matrix. GitHub only exposes
   # workflow_dispatch when the trigger is on the default branch (develop), so this
@@ -205,6 +205,15 @@ on:
         required: false
         type: boolean
         default: false
+      armhf_tests:
+        description: "ARMHF CTest under QEMU (skip keeps package checks, standard omits runtime and long decode tests)"
+        required: false
+        type: choice
+        options:
+          - skip
+          - standard
+          - all
+        default: skip
       release_channel:
         description: "Build release channel"
         required: false
@@ -231,7 +240,7 @@ on:
 #   aarch64 — validated GCC 12 Bookworm container on ubuntu-24.04-arm,
 #            matching Bookworm C++ headers/runtime and its glibc 2.36 baseline.
 #   armhf  — x86_64 cross-build using the selected Bookworm or Trixie profile,
-#            then native ARMv7 tests and packaging in the matching runtime image.
+#            then ARMv7 tests and packaging under QEMU in the matching runtime image.
 #
 # The native jobs use the build-linux-payload composite action. ARMHF needs
 # separate host-build and target-runtime phases, but shares their artifact
@@ -262,6 +271,8 @@ jobs:
           ARMHF_BUILD: ${{ inputs.arch == 'armhf' }}
           ARCH: ${{ inputs.arch }}
           ARMHF_BUILD_ONLY: ${{ inputs.armhf_build_only }}
+          ARMHF_TESTS: ${{ inputs.armhf_tests }}
+          BUILD_PACKAGES: ${{ inputs.build_packages }}
           IMAGE_SOURCE: ${{ inputs.image_source }}
           IMAGE_DIGEST: ${{ inputs.image_digest }}
           ARMHF_CROSS_IMAGE_DIGEST: ${{ inputs.armhf_cross_image_digest }}
@@ -278,8 +289,23 @@ jobs:
             echo "::error::armhf_build_only is valid only for ARMHF builds"
             exit 2
           fi
+          case "$ARMHF_TESTS" in
+            skip)
+              if [ "$ARCH" = armhf ] && [ "$ARMHF_BUILD_ONLY" != true ] && [ "$BUILD_PACKAGES" != true ]; then
+                echo "::error::Select armhf_tests=standard or all, enable packaging, or select armhf_build_only"
+                exit 2
+              fi
+              ;;
+            standard|all)
+              if [ "$ARCH" != armhf ] || [ "$ARMHF_BUILD_ONLY" = true ]; then
+                echo "::error::ARMHF tests require arch=armhf and armhf_build_only=false"
+                exit 2
+              fi
+              ;;
+            *) echo "::error::Unknown ARMHF test profile: $ARMHF_TESTS"; exit 2 ;;
+          esac
           if [ "$RUNTIME_TESTS" != include ] && [ "$ARCH" = armhf ]; then
-            echo "::error::runtime_tests must be include for ARMHF builds, whose test set is fixed"
+            echo "::error::Use armhf_tests to select ARMHF tests and leave runtime_tests set to include"
             exit 2
           fi
           case "$ARMHF_DISTRO" in
@@ -505,9 +531,6 @@ jobs:
     if: inputs.arch == 'armhf'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # Compile natively on x86_64 with the selected distro cross-toolchain;
-    # test-armhf then runs the target tests and packaging on an ARM runner.
-    #
     # Keep JavaScript actions on the host: the runner's x86_64 Node runtime
     # cannot execute in the ARMv7 container. Every explicit container mounts
     # the checkout at /work so CTest paths stay valid in test-armhf.
@@ -677,9 +700,8 @@ jobs:
           path: .ccache-armhf-${{ inputs.armhf_distro }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
 
-      # test-armhf runs the tests and packaging on an ARM runner from this
-      # tree. tar keeps the modes, links and times upload-artifact drops;
-      # objects and static libraries are only needed to link.
+      # Preserve modes, symlinks and timestamps for the ARMv7 runtime container.
+      # Objects and static libraries are only needed to link.
       - name: Pack ARMHF build tree
         if: ${{ !inputs.armhf_build_only }}
         run: |
@@ -754,7 +776,7 @@ jobs:
   test-armhf:
     needs: [resolve-image, build-armhf]
     if: inputs.arch == 'armhf' && !inputs.armhf_build_only
-    runs-on: ${{ inputs.armhf_package_smoke_only && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       VERSION: ${{ inputs.version }}
@@ -771,46 +793,24 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up ARMv7 QEMU
-        if: inputs.armhf_package_smoke_only
         uses: docker/setup-qemu-action@v4
         with:
           image: tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: linux/arm/v7
 
-      - name: Verify emulated ARMHF packaging mode
-        if: inputs.armhf_package_smoke_only
-        env:
-          BUILD_PACKAGES: ${{ inputs.build_packages }}
-          RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
-        run: |
-          if [ "$BUILD_PACKAGES" != true ]; then
-            echo "::error::ARMHF package smoke mode requires build_packages=true"
-            exit 2
-          fi
-          test "$(docker run --rm --platform linux/arm/v7 "$RUNTIME_IMAGE" getconf LONG_BIT)" = 32
-          echo "ARMHF packages and smoke checks run under QEMU. The full ARMHF CTest suite is omitted." >> "$GITHUB_STEP_SUMMARY"
-
-      # A CPU without 32-bit ARM support cannot run the image, and a registered
-      # qemu-arm handler would run it emulated without saying so.
-      - name: Require native 32-bit ARM execution
-        if: ${{ !inputs.armhf_package_smoke_only }}
+      - name: Verify emulated ARMHF execution
         env:
           RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
         run: |
-          lscpu | grep -E '^(Model name|CPU op-mode)'
-          if ! lscpu | grep -Eq '^CPU op-mode\(s\):.*32-bit'; then
-            echo "::error::This runner cannot execute 32-bit ARM code"
-            exit 1
-          fi
-          if [ -e /proc/sys/fs/binfmt_misc/qemu-arm ]; then
-            echo "::error::A qemu-arm binfmt handler is registered, so ARMHF would run emulated"
-            exit 1
-          fi
           bits=$(docker run --rm --platform linux/arm/v7 "$RUNTIME_IMAGE" getconf LONG_BIT)
           if [ "$bits" != 32 ]; then
             echo "::error::The ARMHF runtime image reports LONG_BIT=${bits}"
             exit 1
           fi
+
+      - name: Record ARMHF package smoke coverage
+        if: inputs.armhf_tests == 'skip'
+        run: echo "ARMHF package smoke mode runs package checks under QEMU and skips CTest." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Download ARMHF build tree
         uses: actions/download-artifact@v8
@@ -828,8 +828,9 @@ jobs:
           ARCH: armhf
           RUNTIME_IMAGE: ${{ needs.resolve-image.outputs.image_reference }}
           WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH: ${{ inputs.allow_stale_image }}
-          ARMHF_RUNTIME_PHASE: ${{ inputs.armhf_package_smoke_only && 'package' || (inputs.build_packages && 'all' || 'test') }}
-          ARMHF_EMULATED: ${{ inputs.armhf_package_smoke_only }}
+          BUILD_PACKAGES: ${{ inputs.build_packages }}
+          ARMHF_TESTS: ${{ inputs.armhf_tests }}
+          ARMHF_EMULATED: "true"
         run: |
           status=0
           GITHUB_TOKEN="${{ github.token }}" docker run --rm --platform linux/arm/v7 \
@@ -842,7 +843,8 @@ jobs:
             -e HAMLIB_BRANCH \
             -e ARCH \
             -e GITHUB_TOKEN \
-            -e ARMHF_RUNTIME_PHASE \
+            -e BUILD_PACKAGES \
+            -e ARMHF_TESTS \
             -e ARMHF_EMULATED \
             -e WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH \
             "$RUNTIME_IMAGE" \
@@ -899,7 +901,7 @@ jobs:
           retention-days: 7
 
       - name: Publish armhf test summary
-        if: ${{ always() && !inputs.armhf_package_smoke_only }}
+        if: ${{ always() && inputs.armhf_tests != 'skip' }}
         run: >-
           python3 .github/scripts/publish-ctest-summary.py
           "Linux armhf ${{ inputs.armhf_distro }}" wsjtx-build/ctest-results.xml
@@ -961,7 +963,7 @@ jobs:
           directory: release-tarballs
           artifact_retention_days: ${{ inputs.artifact_retention_days }}
       - name: Upload test results
-        if: ${{ always() && !inputs.armhf_package_smoke_only }}
+        if: ${{ always() && inputs.armhf_tests != 'skip' }}
         uses: actions/upload-artifact@v7
         with:
           name: ctest-results-linux-armhf-${{ inputs.armhf_distro }}

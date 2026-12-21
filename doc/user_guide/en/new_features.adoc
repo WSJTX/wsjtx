@@ -72,14 +72,14 @@ audio from, and send its transmit audio to, a net-audio server,
 instead of a local sound card.
 
 - *T/R switching from a serial port input* allows a footswitch or
-external controller wired to a serial port to switch the WSJT-X
+external controller wired to a serial port to switch the _WSJT-X_
 T/R status and assert PTT.
 
 - *WSPR* and *FST4W* now upload spots to `wsprnet.eu` as a backup.
 Queued spots are preserved across retries when WSPRnet is slow or
 unavailable.
 
-- *CloudLog* and *Wavelog* integration has been improved, and *eQSL*
+- _Cloudlog_ and _Wavelog_ integration has been improved, and *eQSL*
 uploads now use a secure protocol to protect your login credentials.
 
 - *Band Activity* shows `U.S.A.` and the correct state for a K-family

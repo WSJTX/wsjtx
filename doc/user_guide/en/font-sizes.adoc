@@ -1,7 +1,7 @@
 // Status=review
 
 - You can control the program's font sizes by using a text editor
-(e.g., Windows Notepad or similar) to create a one-line file named
+(e.g., Windows _Notepad_ or similar) to create a one-line file named
 +fonts.txt+ in the _WSJT-X_ installation directory. Enter a single
 line of text with four numbers separated by spaces.  The first two
 numbers control the font size (in points) and weight (on a 0 – 100

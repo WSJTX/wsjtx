@@ -124,6 +124,8 @@ void throw_qstring (QString const& qs)
 }
 
 QString font_as_stylesheet (QFont const&);
+// The scoped sheet set_widget_font_style applies; for callers that compare.
+QString widget_font_stylesheet (QWidget const *, QFont const&);
 void set_widget_font_style (QWidget *, QFont const&);
 
 // Compare port-name prefixes lexically and trailing decimal numbers numerically.

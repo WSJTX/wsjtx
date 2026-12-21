@@ -12,6 +12,7 @@
 
 #include <QApplication>
 #include <QAction>
+#include <QActionGroup>
 #include <QProcessEnvironment>
 #include <QTemporaryFile>
 #include <QTemporaryDir>
@@ -85,6 +86,7 @@
 #include "lib/init_random_seed.h"
 #include "Radio.hpp"
 #include "models/FrequencyList.hpp"
+#include "models/Modes.hpp"
 #include "widgets/SplashScreen.hpp"
 #include "widgets/MessageBox.hpp"       // last to avoid nasty MS macro definitions
 
@@ -1381,6 +1383,33 @@ int main(int argc, char *argv[])
                       }
                     smoke_phase ("MMTTY startup mode verified");
                   }
+                {
+                  // A mode action outside the exclusive group leaves two
+                  // modes checked in the Mode menu at once.
+                  QStringList ungrouped;
+                  QStringList checkedModes;
+                  for (int m = Modes::ALL + 1;
+                       m < Modes::MODES_END_SENTINAL_AND_COUNT; ++m)
+                    {
+                      QString const name {Modes::name (Modes::Mode (m))};
+                      auto * action = w.findChild<QAction *> ("action" + name);
+                      if (!action) {ungrouped << name + " (no action)"; continue;}
+                      auto * group = action->actionGroup ();
+                      if (!group || !group->isExclusive ()) ungrouped << name;
+                      if (action->isChecked ()) checkedModes << name;
+                    }
+                  if (!ungrouped.isEmpty () || checkedModes.size () != 1)
+                    {
+                      std::cerr << "WSJT-X startup smoke: mode actions not exclusive"
+                                << "; ungrouped=[" << ungrouped.join (',').toStdString ()
+                                << "] checked=[" << checkedModes.join (',').toStdString ()
+                                << ']' << std::endl;
+                      w.close ();
+                      a.exit (EXIT_FAILURE);
+                      return;
+                    }
+                  smoke_phase ("mode actions exclusive");
+                }
                 if (w.close ())
                   {
                     smoke_phase ("close accepted");

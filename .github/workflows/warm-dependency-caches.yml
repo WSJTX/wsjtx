@@ -51,6 +51,7 @@ on:
       - ".github/scripts/write-armhf-ci-manifest.sh"
       - ".github/actions/warm-macos-deps/**"
       - ".github/actions/build-windows-deps/**"
+      - ".github/scripts/windows-qt6-cache-key.sh"
       - ".github/patches/hamlib-funcube-windows-hid.patch"
       - ".github/patches/hamlib-windows-precise-time.patch"
       - ".github/scripts/tests/test_hamlib_funcube_patch.py"
@@ -249,7 +250,7 @@ jobs:
                   .github/scripts/boost-log-queue.patch)
                     enable_cache_all
                     ;;
-                  .github/actions/build-windows-deps/*|.github/scripts/build-boost-windows.sh|.github/scripts/build-hamlib-windows.sh|.github/scripts/install-fftw-windows.sh|.github/patches/hamlib-funcube-windows-hid.patch|.github/patches/hamlib-windows-precise-time.patch|.github/scripts/tests/test_hamlib_funcube_patch.py|.github/scripts/tests/test_hamlib_precise_time.c)
+                  .github/actions/build-windows-deps/*|.github/scripts/windows-qt6-cache-key.sh|.github/scripts/build-boost-windows.sh|.github/scripts/build-hamlib-windows.sh|.github/scripts/install-fftw-windows.sh|.github/patches/hamlib-funcube-windows-hid.patch|.github/patches/hamlib-windows-precise-time.patch|.github/scripts/tests/test_hamlib_funcube_patch.py|.github/scripts/tests/test_hamlib_precise_time.c)
                     windows=true
                     ;;
                   .github/scripts/build-qt6.sh|.github/scripts/qt6-source-modules.tsv|.github/scripts/apply-qt6-security-patches.sh|.github/scripts/qt6-security-patches.tsv|.github/scripts/package-qt6-release-source.py)

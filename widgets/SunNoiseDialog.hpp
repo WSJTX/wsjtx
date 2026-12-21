@@ -5,7 +5,7 @@
 #include <functional>
 #include <vector>
 
-#include <QDialog>
+#include <QWidget>
 
 #include "logbook/SunNoise.hpp"
 
@@ -26,7 +26,7 @@ class QTimer;
 //! tabs: Predict (the inputs you change and the two answers), Settings (set
 //! once) and Details (the full working). See logbook/SunNoise.hpp.
 class SunNoiseDialog final
-  : public QDialog
+  : public QWidget
 {
   Q_OBJECT
 
@@ -49,6 +49,8 @@ protected:
   //! The window stays alive when closed, so the Moon's distance is brought up
   //! to date each time it is shown again.
   void showEvent (QShowEvent *) override;
+  void closeEvent (QCloseEvent *) override;
+  void keyPressEvent (QKeyEvent *) override;
 
 private:
   void read_settings ();

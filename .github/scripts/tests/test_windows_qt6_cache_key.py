@@ -10,7 +10,7 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-SCRIPT = ROOT / ".github/scripts/windows-qt6-cache-shadow.sh"
+SCRIPT = ROOT / ".github/scripts/windows-qt6-cache-key.sh"
 ACTION = ROOT / ".github/actions/build-windows-deps/action.yml"
 
 BASELINE_PACKAGES = {
@@ -37,7 +37,7 @@ BASELINE_PACKAGES = {
 }
 
 
-def run_shadow(
+def run_key(
     packages,
     *,
     gcc_version="gcc.exe (Rev7, Built by MSYS2 project) 16.2.0",
@@ -45,8 +45,7 @@ def run_shadow(
     target="x86_64-w64-mingw32",
     dumpspecs="*cpp:\n-D__MSYS2__\n",
     api_floor="0x0A00",
-    recipe_hash="deadbeef",
-    active_key=None,
+    recipe_hash="a" * 64,
     write_summary=False,
 ):
     with tempfile.TemporaryDirectory() as directory:
@@ -82,16 +81,13 @@ def run_shadow(
         (tools / "pacman").write_text(
             "#!/bin/sh\n"
             'if [ "$1" != "-Q" ]; then exit 2; fi\n'
-            'if [ "$#" -eq 1 ]; then\n'
-            f'  cat "{pkg_db}"\n'
-            "  exit 0\n"
-            "fi\n"
-            f'awk -v pkg="$2" \'$1 == pkg {{ print $0; found = 1 }} END {{ exit found ? 0 : 1 }}\' "{pkg_db}"\n',
+            f'cat "{pkg_db}"\n',
             encoding="utf-8",
         )
         for tool in tools.iterdir():
             tool.chmod(0o755)
 
+        output_file = root / "output"
         summary_file = root / "summary.md"
         args = [
             "bash",
@@ -100,36 +96,33 @@ def run_shadow(
             api_floor,
             "--recipe-hash",
             recipe_hash,
+            "--output",
+            str(output_file),
         ]
-        if active_key is not None:
-            args.extend(["--active-key", active_key])
         if write_summary:
-            args.extend(["--write-summary", "--summary", str(summary_file)])
+            args.extend(["--summary", str(summary_file)])
 
         env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
         result = subprocess.run(args, env=env, capture_output=True, text=True, check=True)
-        parsed = {}
-        for line in result.stdout.splitlines():
-            for key in (
-                "active_fingerprint",
-                "shadow_b1_fingerprint",
-                "shadow_b2_fingerprint",
-                "active_key",
-                "shadow_b1_key",
-                "shadow_b2_key",
-            ):
-                if line.startswith(f"{key}="):
-                    parsed[key] = line.split("=", 1)[1]
+        parsed = dict(line.split("=", 1) for line in result.stdout.splitlines()
+                      if re.match(r"^(active|inventory|shadow_b2)_(fingerprint|key)=", line))
+        output = output_file.read_text(encoding="utf-8")
+        if output != f"active_key={parsed['active_key']}\n":
+            raise AssertionError(f"Unexpected Actions output: {output!r}")
         summary_text = summary_file.read_text(encoding="utf-8") if summary_file.exists() else ""
         return parsed, result.stdout, summary_text
 
 
-class WindowsQt6CacheShadowTests(unittest.TestCase):
-    def test_unrelated_msys2_churn_changes_active_but_not_b1_or_b2(self):
-        base, stdout, summary = run_shadow(BASELINE_PACKAGES, write_summary=True)
+class WindowsQt6CacheKeyTests(unittest.TestCase):
+    def test_unrelated_msys2_churn_changes_only_the_inventory_key(self):
+        base, stdout, summary = run_key(BASELINE_PACKAGES, write_summary=True)
         self.assertIn("::group::Windows Qt 6 environment fingerprint inputs", stdout)
-        self.assertIn("### Windows Qt 6 shadow cache keys (observability only)", summary)
-        self.assertIn("Active cache lookup behavior is unchanged.", summary)
+        self.assertIn("Active B1 (strict toolchain)", summary)
+        self.assertIn("Shadow B2 (ABI boundary)", summary)
+        self.assertEqual(base["active_key"],
+                         f"qt6-windows-ucrt64-x86_64-winapi0x0A00-b1-{base['active_fingerprint']}-{'a' * 64}")
+        for key in ("active_key", "shadow_b2_key", "inventory_key"):
+            self.assertIn(f"`{base[key]}`", summary)
 
         churned = dict(BASELINE_PACKAGES)
         churned["mingw-w64-ucrt-x86_64-ccache"] = "4.14.4-1"
@@ -138,14 +131,27 @@ class WindowsQt6CacheShadowTests(unittest.TestCase):
         churned["mingw-w64-ucrt-x86_64-cmake"] = "4.5.1-2"
         churned["pacman-mirrors"] = "20261213-1"
         churned["perl-timedate"] = "2.37-1"
-        after, _, _ = run_shadow(churned)
+        after, _, _ = run_key(churned)
 
-        self.assertNotEqual(base["active_fingerprint"], after["active_fingerprint"])
-        self.assertEqual(base["shadow_b1_fingerprint"], after["shadow_b1_fingerprint"])
-        self.assertEqual(base["shadow_b2_fingerprint"], after["shadow_b2_fingerprint"])
+        self.assertNotEqual(base["inventory_key"], after["inventory_key"])
+        self.assertEqual(base["active_key"], after["active_key"])
+        self.assertEqual(base["shadow_b2_key"], after["shadow_b2_key"])
+
+    def test_compiler_banner_line_endings_do_not_change_b1_or_b2(self):
+        def keys(newline):
+            return run_key(
+                BASELINE_PACKAGES,
+                gcc_version=f"gcc.exe 16.2.0{newline}Copyright",
+                gxx_version=f"g++.exe 16.2.0{newline}Copyright",
+            )[0]
+
+        lf = keys("\n")
+        crlf = keys("\r\n")
+        self.assertEqual(lf["active_key"], crlf["active_key"])
+        self.assertEqual(lf["shadow_b2_key"], crlf["shadow_b2_key"])
 
     def test_mingw_snapshot_and_pkgrel_bump_changes_b1_but_not_b2(self):
-        base, _, _ = run_shadow(BASELINE_PACKAGES)
+        base, _, _ = run_key(BASELINE_PACKAGES)
         bumped = dict(BASELINE_PACKAGES)
         for pkg in (
             "mingw-w64-ucrt-x86_64-crt",
@@ -155,13 +161,13 @@ class WindowsQt6CacheShadowTests(unittest.TestCase):
         ):
             bumped[pkg] = "14.0.0.r777.g38da246f8-2"
         bumped["mingw-w64-ucrt-x86_64-binutils"] = "2.47-6"
-        after, _, _ = run_shadow(bumped)
+        after, _, _ = run_key(bumped)
 
-        self.assertNotEqual(base["shadow_b1_fingerprint"], after["shadow_b1_fingerprint"])
-        self.assertEqual(base["shadow_b2_fingerprint"], after["shadow_b2_fingerprint"])
+        self.assertNotEqual(base["active_key"], after["active_key"])
+        self.assertEqual(base["shadow_b2_key"], after["shadow_b2_key"])
 
     def test_abi_relevant_changes_invalidate_both_b1_and_b2(self):
-        base, _, _ = run_shadow(BASELINE_PACKAGES)
+        base, _, _ = run_key(BASELINE_PACKAGES)
 
         cases = [
             ("gcc pkgrel", {**BASELINE_PACKAGES, "mingw-w64-ucrt-x86_64-gcc": "16.2.0-8"}, {}),
@@ -169,24 +175,28 @@ class WindowsQt6CacheShadowTests(unittest.TestCase):
             ("mingw major", {**BASELINE_PACKAGES, "mingw-w64-ucrt-x86_64-crt": "15.0.0.r1.g0000000-1"}, {}),
             ("binutils upstream", {**BASELINE_PACKAGES, "mingw-w64-ucrt-x86_64-binutils": "2.48-1"}, {}),
             ("dumpspecs", BASELINE_PACKAGES, {"dumpspecs": "*cpp:\n-D__MSYS2_TLS__\n"}),
+            ("gcc version", BASELINE_PACKAGES, {"gcc_version": "gcc.exe 17.0.0"}),
+            ("g++ version", BASELINE_PACKAGES, {"gxx_version": "g++.exe 17.0.0"}),
+            ("target", BASELINE_PACKAGES, {"target": "i686-w64-mingw32"}),
+            ("recipe", BASELINE_PACKAGES, {"recipe_hash": "b" * 64}),
             ("windows api floor", BASELINE_PACKAGES, {"api_floor": "0x0A01"}),
         ]
         for label, pkgs, kwargs in cases:
             with self.subTest(case=label):
-                after, _, _ = run_shadow(pkgs, **kwargs)
-                self.assertNotEqual(base["shadow_b1_fingerprint"], after["shadow_b1_fingerprint"])
-                self.assertNotEqual(base["shadow_b2_fingerprint"], after["shadow_b2_fingerprint"])
+                after, _, _ = run_key(pkgs, **kwargs)
+                self.assertNotEqual(base["active_key"], after["active_key"])
+                self.assertNotEqual(base["shadow_b2_key"], after["shadow_b2_key"])
 
-    def test_bundled_or_disabled_msys2_libs_do_not_invalidate_shadows(self):
-        base, _, _ = run_shadow(BASELINE_PACKAGES)
+    def test_bundled_or_disabled_msys2_libs_do_not_invalidate_b1_or_b2(self):
+        base, _, _ = run_key(BASELINE_PACKAGES)
         for name in ("brotli", "libb2", "pcre2", "zlib", "zstd"):
             with self.subTest(package=name):
                 package = f"mingw-w64-ucrt-x86_64-{name}"
                 version = BASELINE_PACKAGES[package].rsplit("-", 1)[0]
                 changed = {**BASELINE_PACKAGES, package: f"{version}-99"}
-                after, _, _ = run_shadow(changed)
-                self.assertNotEqual(base["active_fingerprint"], after["active_fingerprint"])
-                self.assertEqual(base["shadow_b1_key"], after["shadow_b1_key"])
+                after, _, _ = run_key(changed)
+                self.assertNotEqual(base["inventory_key"], after["inventory_key"])
+                self.assertEqual(base["active_key"], after["active_key"])
                 self.assertEqual(base["shadow_b2_key"], after["shadow_b2_key"])
 
     def test_december_2026_msys2_sequence_replay(self):
@@ -224,38 +234,35 @@ class WindowsQt6CacheShadowTests(unittest.TestCase):
         s_dec15["perl-timedate"] = "2.37-1"
         states.append(s_dec15)
 
-        results = [run_shadow(state)[0] for state in states]
-        self.assertEqual(len({r["active_fingerprint"] for r in results}), 6)
-        self.assertEqual(len({r["shadow_b1_fingerprint"] for r in results}), 2)
-        self.assertEqual(len({r["shadow_b2_fingerprint"] for r in results}), 1)
+        results = [run_key(state)[0] for state in states]
+        self.assertEqual(len({r["inventory_key"] for r in results}), 6)
+        self.assertEqual(len({r["active_key"] for r in results}), 2)
+        self.assertEqual(len({r["shadow_b2_key"] for r in results}), 1)
 
-    def test_missing_package_does_not_abort_instrumentation(self):
+    def test_incomplete_toolchain_or_empty_recipe_cannot_select_a_cache(self):
         sparse = {k: v for k, v in BASELINE_PACKAGES.items() if k != "mingw-w64-ucrt-x86_64-cc-libs"}
-        parsed, stdout, _ = run_shadow(sparse)
-        self.assertIn("mingw-w64-ucrt-x86_64-cc-libs <missing>", stdout)
-        self.assertEqual(len(parsed["shadow_b2_fingerprint"]), 64)
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            run_key(sparse)
+        self.assertIn("mingw-w64-ucrt-x86_64-cc-libs", failure.exception.stderr)
+        with self.assertRaises(subprocess.CalledProcessError):
+            run_key(BASELINE_PACKAGES, recipe_hash="")
 
-    def test_summary_reports_the_supplied_active_cache_key(self):
-        active_key = "qt6-windows-ucrt64-x86_64-active-fingerprint-recipe-hash"
-        parsed, _, summary = run_shadow(BASELINE_PACKAGES, active_key=active_key, write_summary=True)
-        self.assertEqual(parsed["active_key"], active_key)
-        self.assertIn(f"`{active_key}`", summary)
-
-    def test_build_windows_deps_runs_shadow_logger_with_the_restore_key(self):
+    def test_windows_deps_restores_only_b1_and_saves_the_same_key_after_audit(self):
         text = ACTION.read_text(encoding="utf-8")
         steps = re.split(r"^\s+- name: ", text, flags=re.MULTILINE)
-        shadow = next(step for step in steps if step.startswith("Log Windows Qt fingerprint inputs and shadow keys\n"))
-        self.assertIn("continue-on-error: true", shadow)
-        self.assertIn("bash .github/scripts/windows-qt6-cache-shadow.sh", shadow)
-        self.assertIn("ACTIVE_KEY: ${{ steps.qt-cache-key.outputs.active_key }}", shadow)
-        self.assertIn("RECIPE_HASH: ${{ steps.qt-cache-key.outputs.recipe_hash }}", shadow)
-        self.assertIn('--active-key "$ACTIVE_KEY"', shadow)
-
+        resolve = next(step for step in steps if step.startswith("Resolve the Windows Qt SDK cache key\n"))
+        self.assertIn("bash .github/scripts/windows-qt6-cache-key.sh", resolve)
+        self.assertIn('--output "$GITHUB_OUTPUT"', resolve)
+        self.assertIn("RECIPE_HASH: ${{ hashFiles('.github/scripts/build-qt6.sh'", resolve)
         restore = next(step for step in steps if step.startswith("Restore pinned Qt SDK\n"))
         self.assertIn("key: ${{ steps.qt-cache-key.outputs.active_key }}", restore)
-        resolve = next(step for step in steps if step.startswith("Resolve the Windows Qt SDK cache key\n"))
-        self.assertIn("active_key=qt6-windows-ucrt64-x86_64-%s-%s", resolve)
-        self.assertIn("RECIPE_HASH: ${{ hashFiles('.github/scripts/build-qt6.sh'", resolve)
+        self.assertNotIn("restore-keys:", restore)
+        save = next(step for step in steps if step.startswith("Save Qt SDK cache\n"))
+        self.assertIn("key: ${{ steps.qt-cache.outputs.cache-primary-key }}", save)
+        self.assertIn("inputs.save_caches == 'true'", save)
+        for step in (restore, save):
+            self.assertIn("inputs.cold_build != 'true'", step)
+        self.assertLess(text.index("audit-windows-qt6-sdk-imports.py"), text.index("Save Qt SDK cache"))
 
 
 if __name__ == "__main__":
