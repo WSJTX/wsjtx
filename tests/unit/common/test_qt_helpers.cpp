@@ -33,6 +33,11 @@
 #include <limits>
 #include <utility>
 
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #include "qt_helpers.hpp"
 #include "widgets/Theme.hpp"
 
@@ -516,6 +521,30 @@ private:
       }
   }
 
+  Q_SLOT void empty_qso_text_is_a_successful_read ()
+  {
+    QTemporaryFile file;
+    QVERIFY (file.open ());
+    QCOMPARE (read_qso_text (file), std::optional<QString> {QString {}});
+  }
+
+#ifdef Q_OS_UNIX
+  Q_SLOT void qso_text_rejects_partial_reads ()
+  {
+    int ends[2];
+    QVERIFY (::pipe (ends) == 0);
+    auto cleanup = qScopeGuard ([&] { ::close (ends[0]); ::close (ends[1]); });
+    // Keeping the writer open makes the next read fail with EAGAIN instead of reaching EOF.
+    QVERIFY (::fcntl (ends[0], F_SETFL, O_NONBLOCK) != -1);
+    QCOMPARE (::write (ends[1], "W1AW", 4), ssize_t {4});
+    QFile file;
+    QVERIFY (file.open (ends[0], QIODevice::ReadOnly | QIODevice::Text));
+    QCOMPARE (file.peek (4), QByteArray {"W1AW"});
+    QVERIFY (!read_qso_text (file));
+    QCOMPARE (file.error (), QFileDevice::ReadError);
+  }
+#endif
+
   Q_SLOT void mixed_qso_text_preserves_utf8_and_legacy_lines ()
   {
     QTemporaryFile file;
@@ -533,7 +562,7 @@ private:
     QCOMPARE (file.write (data), qint64 (data.size ()));
     QVERIFY (file.seek (0));
     auto const old_comment = QString::fromLocal8Bit (legacy);
-    QCOMPARE (read_qso_text (file), "\n" + old_comment);
+    QCOMPARE (read_qso_text (file), std::optional<QString> {"\n" + old_comment});
     file.close ();
     QVERIFY (append_qso_comment (file.fileName (), unicode));
     QVERIFY (append_qso_comment (file.fileName (), QString {QChar::ReplacementCharacter}));
@@ -541,8 +570,8 @@ private:
     QVERIFY (updated.open (QIODevice::ReadOnly | QIODevice::Text));
     QCOMPARE (updated.readAll (), data + "\n" + unicode.toUtf8 () + "\n\xef\xbf\xbd\n");
     QVERIFY (updated.seek (0));
-    QCOMPARE (read_qso_text (updated), "\n" + old_comment + "\n" + unicode + "\n"
-              + QChar {QChar::ReplacementCharacter} + "\n");
+    QCOMPARE (read_qso_text (updated), std::optional<QString> {"\n" + old_comment + "\n" + unicode + "\n"
+              + QChar {QChar::ReplacementCharacter} + "\n"});
   }
 
   Q_SLOT void appending_preserves_utf16_comments ()
@@ -555,7 +584,7 @@ private:
     QVERIFY (append_qso_comment (file.fileName (), "B"));
     QFile updated {file.fileName ()};
     QVERIFY (updated.open (QIODevice::ReadOnly | QIODevice::Text));
-    QCOMPARE (read_qso_text (updated), QString::fromUtf8 ("A\xc3\xa9\nB\n"));
+    QCOMPARE (read_qso_text (updated), std::optional<QString> {QString::fromUtf8 ("A\xc3\xa9\nB\n")});
   }
 
   Q_SLOT void writable_file_path_uses_writable_dir ()

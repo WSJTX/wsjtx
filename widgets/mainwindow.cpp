@@ -17872,7 +17872,9 @@ void MainWindow::read_txLog()
     auto const previous = txLog;
     QFile logfile {writable_file_path (m_config.writeable_data_dir (), "wsjtx.log")};
     if(logfile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        txLog = read_qso_text (logfile);
+        auto loaded = read_qso_text (logfile);
+        if (!loaded) return;
+        txLog = std::move (*loaded);
         logfile.close();
     } else if (!logfile.exists ()) {
         txLog.clear ();

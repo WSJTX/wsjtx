@@ -393,11 +393,20 @@ namespace
   }
 }
 
-QString read_qso_text (QIODevice& file)
+std::optional<QString> read_qso_text (QFileDevice& file)
 {
-  if (has_wide_bom (file)) return QTextStream {&file}.readAll ();
+  auto const wide = has_wide_bom (file);
+  if (file.error () != QFileDevice::NoError) return std::nullopt;
+  if (wide)
+    {
+      QTextStream stream {&file};
+      auto text = stream.readAll ();
+      if (file.error () != QFileDevice::NoError || stream.status () != QTextStream::Ok) return std::nullopt;
+      return text;
+    }
 
   auto bytes = file.readAll ();
+  if (file.error () != QFileDevice::NoError) return std::nullopt;
   if (bytes.startsWith ("\xef\xbb\xbf")) bytes.remove (0, 3);
   auto text = QString::fromUtf8 (bytes);
   if (!text.contains (QChar::ReplacementCharacter)) return text;

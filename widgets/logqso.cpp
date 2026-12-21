@@ -526,13 +526,13 @@ void LogQSO::loadComments ()
   QFile file {writable_override_or_installed_file_path (m_config->writeable_data_dir (),
                                                        m_config->data_dir (), "comments.txt")};
   ui->comments->clear ();
-  if (!file.open (QIODevice::ReadOnly | QIODevice::Text))
+  auto text = file.open (QIODevice::ReadOnly | QIODevice::Text) ? read_qso_text (file) : std::nullopt;
+  if (!text)
     {
       ui->comments->addItem ("");
       return;
     }
-  auto text = read_qso_text (file);
-  QTextStream comments {&text, QIODevice::ReadOnly};
+  QTextStream comments {&*text, QIODevice::ReadOnly};
   while (!comments.atEnd ()) ui->comments->addItem (comments.readLine ());
 }
 

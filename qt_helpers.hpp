@@ -1,6 +1,7 @@
 #ifndef QT_HELPERS_HPP_
 #define QT_HELPERS_HPP_
 
+#include <optional>
 #include <stdexcept>
 #include <ostream>
 
@@ -17,6 +18,7 @@
 #include <QOperatingSystemVersion>
 
 class QDir;
+class QFileDevice;
 class QSettings;
 
 // ----------------------
@@ -164,7 +166,7 @@ bool parse_app_voice_entry (QString const& record, QString& subdirectory, QStrin
 // Empty lists have no valid index; -1 advances to the first item.
 int next_cyclic_index (int current_index, int item_count);
 
-QString read_qso_text (QIODevice&);
+std::optional<QString> read_qso_text (QFileDevice&);
 bool append_qso_comment (QString const& path, QString const& comment);
 QString writable_file_path (QDir const& writable_dir, QString const& file_name);
 QString writable_override_or_installed_file_path (QDir const& writable_dir, QDir const& installed_dir,
