@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "models/CallRosterModel.hpp"
 #include "DecodeRuleSettings.hpp"
 #include "RoundRobinSelection.hpp"
 #include "ui_mainwindow.h"
@@ -296,10 +297,14 @@ void MainWindow::updateDecodeRuleActions ()
   auto const& rules = m_config.builtin_decode_rules ();
   for (auto const& effect : decodeRuleActions ())
     effect.second->setChecked (rules.enabled (QLatin1String (effect.first)));
+  refreshCallRosterPresentation ();
 }
 
 void MainWindow::readSettings()
 {
+  m_callRosterModel->setMaxAgeSeconds (m_settings->value (QStringLiteral ("ActiveStations/CallRoster/MaxAgeSeconds"),
+                                                          CallRosterModel::kDefaultMaxAgeSeconds).toInt ());
+  m_callRosterModel->setUseMiles (m_config.miles ());
   ui->cbAutoSeq->setVisible(false);
   ui->respondComboBox->setVisible(false);
 

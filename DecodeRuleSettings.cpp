@@ -19,7 +19,7 @@ namespace
   using namespace DecodeRules;
 
   constexpr int minimum_format_version = 1;
-  constexpr int format_version = 3;
+  constexpr int format_version = 4;
   constexpr int maximum_document_bytes = 2 * 1024 * 1024;
   constexpr int maximum_expression_depth = 32;
 
@@ -200,11 +200,12 @@ namespace
     int version = minimum_format_version;
     for (auto const& rule : rules)
       {
-        if (uses_v3_condition (rule.definition_.expression_)) return 3;
+        if (uses_v3_condition (rule.definition_.expression_)) version = 3;
         for (auto const& action : rule.actions_)
           {
-            if (action.cooldown_seconds_) return 3;
-            if (uses_v2_action (action)) version = 2;
+            if (action.kind_ == PolicyActionKind::MarkWanted) return 4;
+            if (action.cooldown_seconds_) version = 3;
+            if (uses_v2_action (action)) version = std::max (version, 2);
           }
       }
     return version;
@@ -226,6 +227,7 @@ namespace
       case PolicyActionKind::Notify: return QStringLiteral ("play-alert");
       case PolicyActionKind::SuppressVisibility: return QStringLiteral ("hide");
       case PolicyActionKind::AllowVisibility: return QStringLiteral ("show");
+      case PolicyActionKind::MarkWanted: return QStringLiteral ("mark-wanted");
       default: return {};
       }
   }
@@ -298,6 +300,11 @@ namespace
       {
         result.kind_ = PolicyActionKind::AllowVisibility;
         result.target_ = QStringLiteral ("band-activity");
+      }
+    else if (version >= 4 && kind == QLatin1String {"mark-wanted"})
+      {
+        result.kind_ = PolicyActionKind::MarkWanted;
+        result.target_ = QStringLiteral ("call-roster");
       }
     else result.kind_ = PolicyActionKind::AllowReporting;
     return result;

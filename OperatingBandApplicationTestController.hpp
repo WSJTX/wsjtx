@@ -30,6 +30,7 @@ private:
   void pollTransverterStartup ();
   void finishTransverterStartup ();
   bool rxOffsetTransitions ();
+  bool callRosterReception ();
   bool filtering ();
   bool dialFrequencyControls ();
   bool queuedDialSteps ();

@@ -142,6 +142,29 @@ private Q_SLOTS:
     QCOMPARE (lookups, 1);
   }
 
+  void editor_combines_wanted_reasons_without_treating_alerts_as_wanted ()
+  {
+    auto const marked = action ("mark", PolicyActionKind::MarkWanted, "call-roster");
+    auto primary = rule ("primary", {marked}, 10);
+    primary.definition_.name_ = "Needed island";
+    auto fallback = rule ("fallback", {marked});
+    fallback.definition_.name_.clear ();
+    auto disabled = rule ("disabled", {marked});
+    disabled.definition_.enabled_ = false;
+    auto unrelated = rule ("unrelated", {marked});
+    unrelated.definition_.pattern_ = "W9XYZ";
+    auto const notify = rule ("notify-only", {action ("notify", PolicyActionKind::Notify, "Wanted")});
+    auto const context = context_for_message ("CQ K1ABC");
+
+    auto const plan = evaluate_editor_rules (PolicySet {{notify, primary, fallback, disabled, unrelated}}, context, false);
+    QVERIFY (plan.valid ());
+    auto const effects = editor_rule_effects (plan);
+    QCOMPARE (effects.wanted_rule_names, (QStringList {"Needed island", "fallback"}));
+    QCOMPARE (effects.alert, QString {"Wanted"});
+    QCOMPARE (effects.alert_rule_id, QString {"notify-only"});
+    QVERIFY (editor_rule_effects (evaluate_editor_rules (PolicySet {{notify}}, context)).wanted_rule_names.isEmpty ());
+  }
+
   void editor_sender_negation_cannot_match_the_destination_or_a_missing_sender ()
   {
     auto exclude = rule ("except", {action ("hide", PolicyActionKind::SuppressVisibility, "band-activity")});

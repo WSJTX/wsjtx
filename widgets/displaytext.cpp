@@ -601,6 +601,16 @@ void DisplayText::new_period ()
   updateReturnToLiveButton ();
 }
 
+bool DisplayText::isCQRow (DecodedText const& decoded, bool highlight73)
+{
+  auto const& fields = decoded.fields ();
+  if (fields.cq || fields.destination.section (QLatin1Char (' '), 0, 0) == QLatin1String ("QRZ")) return true;
+  if (!highlight73) return false;
+  auto const& words = decoded.payloadWords ();
+  return words.contains (QStringLiteral ("73")) || words.contains (QStringLiteral ("RR73"))
+    || !fields.acknowledgedRecipient.isEmpty ();
+}
+
 DisplayText::FormattedDecodeRow DisplayText::formatDecodedRow (
   Configuration const * config,
   DecodedText const& decodedText,
@@ -647,8 +657,7 @@ DisplayText::FormattedDecodeRow DisplayText::formatDecodedRow (
   auto const& words = decodedText.payloadWords ();
   bool const is_73 = words.contains (QStringLiteral ("73")) || words.contains (QStringLiteral ("RR73"))
     || !fields.acknowledgedRecipient.isEmpty ();
-  bool const CQcall = fields.cq || fields.destination.section (QLatin1Char (' '), 0, 0) == QLatin1String ("QRZ")
-    || (is_73 && config->highlight_73 ());
+  bool const CQcall = isCQRow (decodedText, config->highlight_73 ());
   result.cq_row = CQcall;
   result.visible_under_cq_only = CQcall || !options.cq_only;
 
@@ -729,7 +738,7 @@ DisplayText::FormattedDecodeRow DisplayText::formatDecodedRow (
   auto const payload_start = decodedText.payloadOffset ();
   auto const payload_end = std::min (message.size (), payload_start + decodedText.payload ().size ());
   auto const spec_op = options.special_activity.value_or (config->special_op_id ());
-  result.field_highlighting = CQcall || (is_73 && config->highlight_73 ())
+  result.field_highlighting = CQcall
     || (options.mode == QLatin1String ("FT4") && config->highlight_73 () && config->NCCC_Sprint ()
         && (SpecOp::NA_VHF == spec_op) && fields.exchange == QLatin1String ("R"));
 

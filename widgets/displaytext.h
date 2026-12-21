@@ -69,6 +69,7 @@ public:
     bool worked_points_zero {false};
   };
 
+  static bool isCQRow (DecodedText const&, bool highlight73);
   static FormattedDecodeRow formatDecodedRow (Configuration const * config,
                                               DecodedText const& decodedText,
                                               DecodeClassification const& classification,

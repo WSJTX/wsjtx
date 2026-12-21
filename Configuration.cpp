@@ -1808,6 +1808,7 @@ bool Configuration::set_decode_rule_menu_switch (QString const& key, bool enable
       if (!DecodeRules::save_decode_rule_profile (*m_->settings_, current.custom.rules, builtins)) return false;
     }
   current.builtins.options.insert (key, enabled);
+  Q_EMIT decode_rules_changed ();
   return true;
 }
 

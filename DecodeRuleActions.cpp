@@ -20,6 +20,7 @@ namespace
       case Kind::Notify: return 2;
       case Kind::Foreground: return 3;
       case Kind::Background: return 4;
+      case Kind::MarkWanted: return 5;
       }
     return -1;
   }
@@ -47,9 +48,10 @@ namespace
   DecisionKey decision_key (DecodeRules::ActionProposal const& proposal)
   {
     auto const notification = proposal.action_.kind_ == DecodeRules::PolicyActionKind::Notify;
+    auto const wanted = proposal.action_.kind_ == DecodeRules::PolicyActionKind::MarkWanted;
     return std::make_tuple (channel (proposal.action_.kind_), proposal.action_.target_,
                             static_cast<int> (proposal.action_.scope_), proposal.candidate_index_,
-                            notification ? proposal.match_.rule_id_ : QString {},
+                            notification || wanted ? proposal.match_.rule_id_ : QString {},
                             notification ? proposal.action_.id_ : QString {});
   }
 
@@ -115,6 +117,9 @@ namespace DecodeRules
               errors_ << QStringLiteral ("Candidate action in rule %1 requires a candidate predicate.").arg (id);
             if (action.target_.trimmed ().isEmpty ())
               errors_ << QStringLiteral ("Rule %1 has an empty action target.").arg (id);
+            if (action.kind_ == PolicyActionKind::MarkWanted
+                && (action.scope_ != ActionScope::Decode || action.target_ != QLatin1String {"call-roster"}))
+              errors_ << QStringLiteral ("Rule %1 must mark Wanted for the Call Roster.").arg (id);
             if (action.cooldown_seconds_ < 0 || action.cooldown_seconds_ > AlertCooldown::maximum_seconds
                 || static_cast<unsigned> (action.cooldown_group_) > static_cast<unsigned> (AlertGroup::DXCC)
                 || (action.cooldown_seconds_ && action.kind_ != PolicyActionKind::Notify)
@@ -256,6 +261,8 @@ namespace DecodeRules
         auto& proposal = plan.proposals_[index];
         if (!selected.insert (decision_key (proposal)).second) continue;
         proposal.selected_ = true;
+        if (proposal.action_.kind_ == PolicyActionKind::MarkWanted)
+          proposal.rule_name_ = rules_.at (proposal.match_.rule_index_).definition_.name_.trimmed ();
         plan.decisions_ << proposal;
       }
     return plan;
@@ -377,9 +384,13 @@ namespace DecodeRules
                 effects.cooldown_group = action.cooldown_group_;
               }
             break;
+          case PolicyActionKind::MarkWanted:
+            effects.wanted_rule_names << (decision.rule_name_.isEmpty () ? decision.match_.rule_id_ : decision.rule_name_);
+            break;
           default: break;
           }
       }
+    effects.wanted_rule_names.removeDuplicates ();
     return effects;
   }
 }

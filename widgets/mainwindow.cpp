@@ -625,6 +625,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_echoGraph (new EchoGraph(m_settings)),
   m_fastGraph (new FastGraph(m_settings)),
   m_logDlg (new LogQSO (program_title (), m_settings, &m_config, &m_logBook, this)),
+  m_callRosterModel {std::make_unique<CallRosterModel> ()},
   m_dialFreqRxWSPR {0},
   m_detector {new Detector {RX_SAMPLE_RATE, double(NTMAX), downSampleFactor}},
   m_FFTSize {6192 / 2},         // conservative value to avoid buffer overruns
@@ -1088,6 +1089,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
       m_config.set_worked_before_status (m_logBook.load_status (), error);
       showStatusMessage (m_logBook.load_status ());
       showQ65QsoCount ();
+      m_callRosterHistoryComplete = error.isEmpty ();
+      refreshCallRosterPresentation ();
     });
 
   // Network message handlers
@@ -1276,6 +1279,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
       m_equalizationToolsDialog->show ();
     });
 
+  connect (&m_config.lotw_users (), &LotWUsers::load_finished, this, &MainWindow::refreshCallRosterPresentation);
   connect (&m_config.lotw_users (), &LotWUsers::LotW_users_error, this, [this] (QString const& reason) {
       MessageBox::warning_message (this, tr ("Error Loading LotW Users Data"), reason);
     }, Qt::QueuedConnection);
@@ -1324,6 +1328,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
       }
   });
   connect (&m_config, &Configuration::decode_rules_changed, this, &MainWindow::updateDecodeRuleActions);
+  connect (&m_config, &Configuration::decode_highlighting_changed, this, &MainWindow::refreshCallRosterPresentation);
+  connect (ui->cbBypass, &QCheckBox::toggled, this, &MainWindow::refreshCallRosterPresentation);
+  connect (ui->cbCQonly, &QCheckBox::toggled, this, &MainWindow::refreshCallRosterPresentation);
   for (auto const& effect : decodeRuleActions ())
     connect (effect.second, &QAction::triggered, this, [this, key = QString::fromLatin1 (effect.first), action = effect.second] (bool checked) {
       if (!m_config.set_decode_rule_menu_switch (key, checked))
@@ -1629,6 +1636,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
 
   // set up configurations menu
   connect (m_multi_settings, &MultiSettings::configurationNameChanged, [this] (QString const& name) {
+      m_callRosterModel->clearStations ();
       if ("Default" != name) {
         config_label.setText (name);
         config_label.show ();
@@ -3847,6 +3855,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     }
 
     configActiveStations();
+    refreshCallRosterPresentation ();
     check_button_color();
     cancelBestSPForCQSelection ();
     rigFailed = false;
@@ -3925,7 +3934,10 @@ void MainWindow::monitor (bool state)
   m_monitoring = state;
   updateJttyPttStateLabel ();
   if (!state) resetReceiveContext ("monitoring stopped");
-  if (leavingDiskData) updateDecodeControls ();
+  if (leavingDiskData) {
+    updateDecodeControls ();
+    updateCallRosterCallAvailability ();
+  }
   check_button_color();
 }
 
@@ -5829,7 +5841,8 @@ void MainWindow::on_actionLiveCQView_triggered(bool checked)
 void MainWindow::on_actionActiveStations_triggered()
 {
   if(m_ActiveStationsWidget == NULL) {
-    m_ActiveStationsWidget.reset (new ActiveStations {m_settings, m_config.decoded_text_font ()});
+    m_ActiveStationsWidget.reset (new ActiveStations {m_settings, m_config.decoded_text_font (),
+                                                      nullptr, m_callRosterModel.get ()});
     // Connect signals from Message Averaging window
     connect (this, &MainWindow::finished, m_ActiveStationsWidget.data (), &ActiveStations::close);
     // LiveCQView shares the "on days" box and the days
@@ -5838,16 +5851,19 @@ void MainWindow::on_actionActiveStations_triggered()
         m_liveCQViewWindow->set_wanted_days (m_ActiveStationsWidget->wantedDaysOn (), m_ActiveStationsWidget->chosenDays ());
       });
     }
+    connect (m_ActiveStationsWidget.data (), &ActiveStations::callRosterCallRequested,
+             this, &MainWindow::callFromRoster);
   }
+  configActiveStations();
   m_ActiveStationsWidget->showNormal();
   m_ActiveStationsWidget->raise();
   m_ActiveStationsWidget->activateWindow();
-  configActiveStations();
   connect(m_ActiveStationsWidget.data(), SIGNAL(callSandP(int)),this,SLOT(callSandP2(int)),static_cast<Qt::ConnectionType>(Qt::UniqueConnection));
   // connect up another signal to handle clicks in the Activity window when in Fox mode
   connect(m_ActiveStationsWidget.data(), SIGNAL(queueActiveWindowHound(QString)),this,SLOT(queueActiveWindowHound2(QString)),static_cast<Qt::ConnectionType>(Qt::UniqueConnection));
   connect(m_ActiveStationsWidget.data(), SIGNAL(activeStationsDisplay()),this,SLOT(ARRL_Digi_Display()),static_cast<Qt::ConnectionType>(Qt::UniqueConnection));
-  m_ActiveStationsWidget->setScore(m_score);
+  if (m_specOp == SpecOp::ARRL_DIGI) updateRate ();
+  else m_ActiveStationsWidget->setScore(m_score);
   showQ65QsoCount();
 }
 
@@ -5877,6 +5893,7 @@ void MainWindow::read_wav_file (QString const& fname)
 {
   if (jttyDrainInProgress()) return;
   if (m_wav_load_coordinator.isLoading ()) return;
+  updateCallRosterCallAvailability ();
 
   // A delayed band selection would resume live monitoring during file playback.
   cancelDialSteps ();
@@ -5942,6 +5959,7 @@ void MainWindow::wav_file_loaded ()
     m_startAnother = false;
     m_bNoMoreFiles = false;
     m_diskData = false;
+    updateCallRosterCallAvailability ();
     ui->DecodeButton->setChecked(false);
     return;
   }
@@ -7815,15 +7833,8 @@ void MainWindow::finishDecodeUi ()
     m_bNoMoreFiles=false;
   }
 
-  if((m_mode=="FT4" or m_mode=="FT8")
-     and m_latestDecodeTime>=0 and m_ActiveStationsWidget!=NULL) {
-    if(!m_diskData and (m_nDecodes==0)) {
-      m_latestDecodeTime = (QDateTime::currentMSecsSinceEpoch()/1000) % 86400;
-      m_latestDecodeTime =  int(m_latestDecodeTime/m_TRperiod);
-      m_latestDecodeTime =  int(m_latestDecodeTime*m_TRperiod);
-    }
-    ARRL_Digi_Display();  // Update the ARRL_DIGI display
-  }
+  if (m_mode == "FT8" && m_specOp == SpecOp::FOX && m_ActiveStationsWidget)
+    ARRL_Digi_Display ();
 
   if(m_mode!="FT8" or dec_data.params.nzhsym==50 or (m_mode=="FT8" and m_multithreadFT8 and (m_hsymStop==dec_data.params.nzhsym))) m_nDecodes=0; //ft8md
 
@@ -8138,20 +8149,6 @@ void MainWindow::liveCQStationClicked (LiveCQViewWindow::Selection const& select
   }
 }
 
-void MainWindow::activeWorked(QString call, QString band)
-{
-  auto& activeCall = m_activeCall[call];
-  QByteArray ba=activeCall.bands.toLatin1().leftJustified(7, '.');
-  if(band=="160m") ba[0]='a';
-  if(band=="80m")  ba[1]='b';
-  if(band=="40m")  ba[2]='c';
-  if(band=="20m")  ba[3]='d';
-  if(band=="15m")  ba[4]='e';
-  if(band=="10m")  ba[5]='f';
-  if(band=="6m")   ba[6]='g';
-  activeCall.bands=QString::fromLatin1(ba);
-}
-
 bool MainWindow::handleDecoderOutput (DecoderBackend::Output const& output,
                                       bool& decodeCompleted)
 {
@@ -8275,10 +8272,8 @@ void MainWindow::readFromStdout()                             //readFromStdout
   auto const decodeContext = m_activeJt9Decode.context;
   bool bDisplayPoints = false;
   QString all_decodes;
-  if(m_ActiveStationsWidget!=NULL) {
-    bDisplayPoints=(decodeContext.mode=="FT4" or decodeContext.mode=="FT8") and
-      (decodeContext.specOp==SpecOp::ARRL_DIGI or m_ActiveStationsWidget->isVisible());
-  }
+  bDisplayPoints=(decodeContext.mode=="FT4" or decodeContext.mode=="FT8") and
+    (decodeContext.specOp==SpecOp::ARRL_DIGI or (m_ActiveStationsWidget!=NULL and m_ActiveStationsWidget->isVisible()));
   extern bool no_a7_decodes;
   extern QSet<QString> earlyDecodeKeys;
   DecodeOutputPlan::PreparationContext preparationContext;
@@ -8352,6 +8347,13 @@ void MainWindow::readFromStdout()                             //readFromStdout
     auto sharedRuleContext = [&] () -> DecodeRules::DecodeContext const * {
       if (!ruleContext) ruleContext = decodeRuleContext (decodedtext, &decodeContext, &classification, evidence.get ());
       return &*ruleContext;
+    };
+    std::optional<LegacyDecodeHighlights> legacyHighlights;
+    auto sharedLegacyHighlights = [&] () -> LegacyDecodeHighlights const& {
+      if (!legacyHighlights)
+        legacyHighlights = ruleHighlightingEnabled ()
+          ? evaluateLegacyDecodeHighlights (*sharedRuleContext ()) : LegacyDecodeHighlights {};
+      return *legacyHighlights;
     };
     DecodeRules::EditorRuleEffects ruleEffects;
     if (auto const policy = validRuleDecode ? m_config.decode_rule_policy () : nullptr)
@@ -8431,6 +8433,10 @@ void MainWindow::readFromStdout()                             //readFromStdout
         if (evidence) evidence->routing.filtered_before_rules = filtered_before_rules;
         auto const filter = decodeFilterDecision (decodedtext, filtered, &classification);
         filtered = filter.filtered;
+        if (evidence && !decodeContext.diskData && decodeContext.mode != QLatin1String ("Q65")
+            && decodeContext.specOp != SpecOp::FOX && !classification.sender.isEmpty ())
+          recordCallRosterDecode (decodedtext0, decodedtext, classification, decodeContext, ruleEffects,
+                                  sharedLegacyHighlights (), filter, filtered_before_rules, *evidence);
         if (filter.resetPounceScores && !exclusions.excluded ()) m_autoRespondScores.reset ();
         if (!filter.continueProcessing) {
           playDecodeAlertSound (false, false, decodeRuleAlert (ruleEffects, decodedtext, decodeContext, ruleContext ? &*ruleContext : nullptr));
@@ -8481,7 +8487,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
         if (displayed || evaluate_highlight_alerts)
           applyHighlighting (decodedtext, displayed ? ui->decodedTextBrowser : nullptr,
                             evaluate_highlight_alerts, play_Wanted, play_DXcall, &decodeContext,
-                            ruleHighlightingEnabled () ? sharedRuleContext () : nullptr);
+                            nullptr, &sharedLegacyHighlights ());
         if (displayed && (ruleEffects.sender_background.isValid () || ruleEffects.sender_foreground.isValid ()))
           highlight_rule_sender (*ui->decodedTextBrowser, *sharedRuleContext (),
                                  ruleEffects.sender_background, ruleEffects.sender_foreground);
@@ -8490,7 +8496,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
 
         if((m_mode=="FT4" or m_mode=="FT8") and bDisplayPoints and decodedtext1.isStandardMessage()) {
          if (classification.workedOnBand && classification.workedOnBand->call)
-           activeWorked(classification.sender,decodeContext.band);
+           m_activeCall[classification.sender].workedBands.insert (decodeContext.band);
         }
 
         if (!deferCQSelection)
@@ -12046,11 +12052,13 @@ void MainWindow::acceptQSO (QDateTime const& QSO_date_off, QString const& call, 
   if (request) request->context->logState = QsoCompletion::LogState::Accepted;
   QString date = QSO_date_on.toString("yyyyMMdd");
   m_lastloggedcall=call; //ft8md
-  if (!m_logBook.add (call, grid, m_config.bands()->find(dial_freq), mode, ADIF))
+  auto const loggedBand = m_config.bands ()->find (dial_freq);
+  if (!m_logBook.add (call, grid, loggedBand, mode, ADIF))
     {
       MessageBox::warning_message (this, tr ("Log file error"),
                                    tr ("Cannot write to \"%1\"").arg (m_logBook.path ()));
     }
+  refreshCallRosterPresentation ();
 
   m_messageClient->qso_logged (QSO_date_off, call, grid, dial_freq, mode, rpt_sent, rpt_received
                                , tx_power, comments, name, QSO_date_on, operator_call, my_call, my_grid
@@ -12100,8 +12108,8 @@ void MainWindow::acceptQSO (QDateTime const& QSO_date_off, QString const& call, 
     ui->sbSerialNumber->setValue(ui->sbSerialNumber->value() + 1);
   }
 
-  if(m_ActiveStationsWidget!=NULL && sameActivity) {
-    if(operatingMode=="Q65") {
+  if(sameActivity) {
+    if (operatingMode == "Q65" && m_ActiveStationsWidget) {
       if(m_specOp==SpecOp::Q65_PILEUP) {
         auto const fname = QDir::toNativeSeparators(m_config.writeable_data_dir().absoluteFilePath("tsil.3q")).toLatin1();
         rm_q3list_(const_cast<char *>(fname.constData()),
@@ -12109,14 +12117,26 @@ void MainWindow::acceptQSO (QDateTime const& QSO_date_off, QString const& call, 
         refreshPileupList();
       }
       showQ65QsoCount();
-    } else if (loggedActivity==SpecOp::ARRL_DIGI) {
-      QString band=m_config.bands()->find(dial_freq);
-      activeWorked(call,band);
-      int points=m_activeCall[call].points;
+    } else if (loggedActivity == SpecOp::ARRL_DIGI && (operatingMode == "FT8" || operatingMode == "FT4")) {
+      auto& cached = m_activeCall[call];
+      cached.workedBands.insert (loggedBand);
+      int points = cached.points;
+      if (grid.contains (grid_regexp))
+        {
+          int az, km;
+          if (azimuth_and_km (grid.left (4) + QStringLiteral ("mm"), az, km))
+            points = arrlDigiPoints (km);
+        }
+      else if (points <= 0)
+        {
+          auto const * entry = m_callRosterModel->entryForCall (call);
+          if (entry && entry->reception.band == loggedBand && entry->points > 0)
+            points = entry->points;
+        }
       m_score += points;
       ARRL_logged al;
       al.time=QDateTime::currentDateTimeUtc();
-      al.band=band;
+      al.band=loggedBand;
       al.points=points;
       m_arrl_log.append(al);
       updateRate();
@@ -12132,6 +12152,7 @@ void MainWindow::acceptQSO (QDateTime const& QSO_date_off, QString const& call, 
 
 void MainWindow::updateRate()
 {
+  if (!m_ActiveStationsWidget) return;
   int iz=m_arrl_log.size();
   int rate=0;
   int nbc=0;
@@ -13017,8 +13038,9 @@ void MainWindow::on_reset_cabrillo_log_action_triggered ()
       m_activeCall.clear();                      //Erase the QMap of active calls
       m_EMECall.clear();                         //ditto for EME calls
       m_score=0;
+      m_arrl_log.clear ();
       if (m_ActiveStationsWidget) {
-        m_ActiveStationsWidget->setScore(0);
+        updateRate ();
         showQ65QsoCount();             // from the ADIF log, which keeps its records
       }
     }
@@ -13128,6 +13150,7 @@ void MainWindow::on_actionSettings_backup_triggered ()
                                   if (m_fastGraph) m_fastGraph->saveSettings ();
                                   if (m_echoGraph) m_echoGraph->saveSettings ();
                                   if (m_astroWidget && m_astroWidget->isVisible ()) m_astroWidget->write_settings ();
+                                  if (m_ActiveStationsWidget) m_ActiveStationsWidget->saveSettings ();
                                   // QSettings::status () keeps an earlier error even after
                                   // a later sync () succeeds, so prove this write instead:
                                   // store a stamp, sync, and look for it in the file
@@ -17096,6 +17119,7 @@ void MainWindow::set_mode (QString const& mode, ModeEntry::RetunePolicy policy)
 
 void MainWindow::configActiveStations()
 {
+  syncActiveStationsContext ();
   if (m_ActiveStationsWidget) {
     auto displayMode = ActiveStations::DisplayMode::Standard;
     if (m_mode == "Q65") {
@@ -17106,6 +17130,21 @@ void MainWindow::configActiveStations()
     }
     m_ActiveStationsWidget->displayRecentStations(displayMode, "");
   }
+}
+
+void MainWindow::updateCallRosterVisibility (CallRosterEntry& entry, DecodedText const& decoded,
+                                             DecodeOutputPlan::KeywordFilterDecision const& filter,
+                                             bool hiddenByRule) const
+{
+  auto const& rules = m_config.builtin_decode_rules ();
+  auto const& reception = entry.reception;
+  bool const cq_only = ui->cbCQonly->isVisible () && ui->cbCQonly->isChecked ();
+  bool const cq_visible = !cq_only || DisplayText::isCQRow (decoded, m_config.highlight_73 ());
+  entry.keepCallerVisible = !entry.filteredBeforeRules && keepCallerVisible (
+    rules, decoded, reception.receiveCall (), reception.specOp, reception.diskData,
+    ui->cbBypass->isChecked (), filter.ruleKey);
+  entry.visibleByDecodeRules = filter.continueProcessing && (entry.keepCallerVisible
+    || (!hiddenByRule && cq_visible && (!filter.filtered || m_config.filters_for_Wait_and_Pounce_only ())));
 }
 
 void MainWindow::remote_configure (QString const& mode, quint32 frequency_tolerance
@@ -17785,15 +17824,16 @@ void MainWindow::check_button_color()
 
 void MainWindow::read_txLog()
 {
+    auto const previous = txLog;
     QFile logfile {writable_file_path (m_config.writeable_data_dir (), "wsjtx.log")};
     QTextStream logstream(&logfile);
     if(logfile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        while (!logstream.atEnd()) {
-            txLog = logstream.readAll();
-        }
-        logstream.flush();
+        txLog = logstream.readAll();
         logfile.close();
+    } else if (!logfile.exists ()) {
+        txLog.clear ();
     }
+    if (txLog != previous) refreshCallRosterPresentation ();
 }
 
 void MainWindow::on_actionErase_Tx_Log_triggered()
@@ -17804,6 +17844,7 @@ void MainWindow::on_actionErase_Tx_Log_triggered()
     QFile logFile {writable_file_path (m_config.writeable_data_dir (), "wsjtx.log")};
     logFile.remove();
     txLog = "";
+    refreshCallRosterPresentation ();
   }
 }
 
@@ -17832,15 +17873,16 @@ void MainWindow::addCallsignToignoreList()
 
 void MainWindow::read_ignoreList()
 {
+    auto const previous = ignoreList;
     QFile ignoreFile {writable_file_path (m_config.writeable_data_dir (), "ignore.list")};
     QTextStream ignoreStream(&ignoreFile);
     if(ignoreFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        while (!ignoreStream.atEnd()) {
-            ignoreList = ignoreStream.readAll();
-        }
-        ignoreStream.flush();
+        ignoreList = ignoreStream.readAll();
         ignoreFile.close();
+    } else if (!ignoreFile.exists ()) {
+        ignoreList.clear ();
     }
+    if (ignoreList != previous) refreshCallRosterPresentation ();
 }
 
 void MainWindow::on_actionErase_Ignore_List_triggered()
@@ -17851,6 +17893,7 @@ void MainWindow::on_actionErase_Ignore_List_triggered()
     QFile ignoreFile {writable_file_path (m_config.writeable_data_dir (), "ignore.list")};
     ignoreFile.remove();
     ignoreList = "";
+    refreshCallRosterPresentation ();
   }
 }
 
@@ -18741,10 +18784,8 @@ bool MainWindow::userRuleHighlightingEnabled () const
     && !m_config.highlighting_rule_items ().isEmpty ();
 }
 
-void MainWindow::highlightWorkedStatus (DecodeRules::DecodeContext const& context, DisplayText * decodePane)
+QList<QPair<QString, Theme::Text>> MainWindow::workedStatusHighlights (DecodeRules::DecodeContext const& context)
 {
-  if (!decodePane) return;
-
   bool const highlightB4 = ui->actionHighlightB4->isChecked ();
   bool const highlightToday = ui->actionHighlightToday->isChecked ();
   bool const highlightIgnored = ui->actionHighlightIgnored->isChecked ();
@@ -18761,6 +18802,7 @@ void MainWindow::highlightWorkedStatus (DecodeRules::DecodeContext const& contex
   options.territory2_ = highlightTerritory2 ? m_config.Territory2 () : QString {};
   options.territory3_ = highlightTerritory3 ? m_config.Territory3 () : QString {};
   options.territory4_ = highlightTerritory4 ? m_config.Territory4 () : QString {};
+  QList<QPair<QString, Theme::Text>> roles;
   auto const highlights = m_workedStatusHighlighter.evaluate (options, context);
   for (auto const& match : highlights)
     {
@@ -18773,8 +18815,40 @@ void MainWindow::highlightWorkedStatus (DecodeRules::DecodeContext const& contex
         case DecodeRules::Field::CountryName: role = Theme::Text::Territory; break;
         default: continue;
         }
-      decodePane->highlight_callsign (match.callsign_, role, true);
+      roles.append ({match.callsign_, role});
     }
+  return roles;
+}
+
+void MainWindow::highlightWorkedStatus (DecodeRules::DecodeContext const& context, DisplayText * decodePane)
+{
+  if (decodePane)
+    for (auto const& [call, role] : workedStatusHighlights (context))
+      decodePane->highlight_callsign (call, role, true);
+}
+
+HighlightingRules::HighlightEvaluation MainWindow::userHighlights (DecodeRules::DecodeContext const& context) const
+{
+  auto const evaluation = m_config.highlighting_rules ().evaluate (context, false);
+  return HighlightingRules::apply_highlighting (m_config.highlighting_rule_items (), evaluation,
+                                               m_config.highlight_orange (), m_config.highlight_blue ());
+}
+
+MainWindow::LegacyDecodeHighlights MainWindow::evaluateLegacyDecodeHighlights (DecodeRules::DecodeContext const& context)
+{
+  LegacyDecodeHighlights highlights;
+  if (workedStatusHighlightingEnabled ()) highlights.worked = workedStatusHighlights (context);
+  if (userRuleHighlightingEnabled ())
+    {
+      highlights.user = userHighlights (context);
+      highlights.userMessage = context.message_;
+    }
+  return highlights;
+}
+
+bool MainWindow::matchesHighlightWhitelist (QString const& call) const
+{
+  return call.size () > 2 && MessageFilter::containsAny (call, m_config.whitelist_keywords ());
 }
 
 void MainWindow::applyUserHighlighting(DecodeRules::DecodeContext const& context, DisplayText * decodePane,
@@ -18782,9 +18856,7 @@ void MainWindow::applyUserHighlighting(DecodeRules::DecodeContext const& context
 {
   if (!userRuleHighlightingEnabled ()) return;
 
-  auto const evaluation = m_config.highlighting_rules ().evaluate (context, false);
-  auto const highlighting = HighlightingRules::apply_highlighting (m_config.highlighting_rule_items (), evaluation,
-                                                                    m_config.highlight_orange (), m_config.highlight_blue ());
+  auto const highlighting = userHighlights (context);
   if (decodePane) decodePane->highlight_decoded_matches (context.message_, highlighting.matches_);
 
   if (updateAlertState && highlighting.wanted_ && m_config.alert_Enabled ()
@@ -18796,7 +18868,7 @@ void MainWindow::applyUserHighlighting(DecodeRules::DecodeContext const& context
 
 void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText * decodePane, bool updateAlertState,
                                    bool& play_Wanted, bool& play_DXcall, DecodeOperatingContext const * operatingContext,
-                                   DecodeRules::DecodeContext const * ruleContext)
+                                   DecodeRules::DecodeContext const * ruleContext, LegacyDecodeHighlights const * legacyHighlights)
 {
   if (!decodePane && (!updateAlertState || !m_config.alert_Enabled() || m_muted)) return;
 
@@ -18806,17 +18878,34 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
     if (!ownedContext) ownedContext = decodeRuleContext (decodedtext, operatingContext);
     return *ownedContext;
   };
-  if (decodePane && workedStatusHighlightingEnabled ()) highlightWorkedStatus (context (), decodePane);
+  if (decodePane && workedStatusHighlightingEnabled ())
+    {
+      if (legacyHighlights)
+        for (auto const& [call, role] : legacyHighlights->worked)
+          decodePane->highlight_callsign (call, role, true);
+      else
+        highlightWorkedStatus (context (), decodePane);
+    }
 
   // highlight user-defined rules and Whitelist entries
   bool const whitelist_wanted = updateAlertState && m_config.alert_Enabled ()
     && m_config.builtin_decode_rules ().enabled (QStringLiteral ("WantedWhitelist")) && !m_muted;
   if (userRuleHighlightingEnabled () || ui->actionHighlight_Whitelist_entries->isChecked () || whitelist_wanted) {
     if (userRuleHighlightingEnabled ())
-      applyUserHighlighting (context (), decodePane, updateAlertState, play_Wanted);
+      {
+        if (legacyHighlights)
+          {
+            if (decodePane) decodePane->highlight_decoded_matches (legacyHighlights->userMessage, legacyHighlights->user.matches_);
+            if (updateAlertState && legacyHighlights->user.wanted_ && m_config.alert_Enabled ()
+                && m_config.alert_Wanted () && !m_muted)
+              play_Wanted = true;
+          }
+        else
+          applyUserHighlighting (context (), decodePane, updateAlertState, play_Wanted);
+      }
     auto const& deCall = decodedtext.fields().sender;
-    if ((ui->actionHighlight_Whitelist_entries->isChecked () || whitelist_wanted) && deCall.size () > 2
-        && MessageFilter::containsAny (deCall, m_config.whitelist_keywords ())) {
+    if ((ui->actionHighlight_Whitelist_entries->isChecked () || whitelist_wanted)
+        && matchesHighlightWhitelist (deCall)) {
       if (decodePane && ui->actionHighlight_Whitelist_entries->isChecked ())
         decodePane->highlight_callsign (deCall, Theme::Text::Whitelist, true);
       if (whitelist_wanted) play_Wanted = true;

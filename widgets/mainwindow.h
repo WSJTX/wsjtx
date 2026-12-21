@@ -162,6 +162,8 @@ class LogQSO;
 class Transceiver;
 class MessageAveraging;
 class ActiveStations;
+class CallRosterModel;
+struct CallRosterEntry;
 class FoxLogWindow;
 class CabrilloLogWindow;
 class SunNoiseDialog;
@@ -881,9 +883,20 @@ private:
   CompetingCQSelection competingCQSelection () const;
   void cancelBestSPForCQSelection ();
   void completeBestSP (quint64 backendRequest);
+  struct LegacyDecodeHighlights
+  {
+    QList<QPair<QString, Theme::Text>> worked;
+    HighlightingRules::HighlightEvaluation user;
+    QString userMessage;
+  };
+  LegacyDecodeHighlights evaluateLegacyDecodeHighlights (DecodeRules::DecodeContext const&);
+  QList<QPair<QString, Theme::Text>> workedStatusHighlights (DecodeRules::DecodeContext const&);
+  HighlightingRules::HighlightEvaluation userHighlights (DecodeRules::DecodeContext const&) const;
+  bool matchesHighlightWhitelist (QString const&) const;
   void applyHighlighting(const DecodedText& dt, DisplayText * decodePane, bool updateAlertState,
                          bool& play_Wanted, bool& play_DXcall, DecodeOperatingContext const * operatingContext = nullptr,
-                         DecodeRules::DecodeContext const * ruleContext = nullptr);
+                         DecodeRules::DecodeContext const * ruleContext = nullptr,
+                         LegacyDecodeHighlights const * legacyHighlights = nullptr);
   struct RuleSampleEvidence
   {
     QDateTime evaluated;
@@ -1046,6 +1059,23 @@ private:
   QString activeStationsBand() const;
   void showQ65QsoCount();
   void configActiveStations();
+  void syncActiveStationsContext ();
+  DecodeOperatingContext currentCallRosterReception () const;
+  bool callRosterReceptionMatches (DecodeOperatingContext const&) const;
+  void updateCallRosterCallAvailability ();
+  void recordCallRosterDecode (DecodedText const&, DecodedText const& policyDecode,
+                               DecodeClassification const&, DecodeOperatingContext const&,
+                               DecodeRules::EditorRuleEffects const&, LegacyDecodeHighlights const&,
+                               DecodeOutputPlan::KeywordFilterDecision const&, bool filteredBeforeRules,
+                               RuleSampleEvidence const&);
+  void updateCallRosterEntry (CallRosterEntry&, DecodedText const&, DecodeClassification const&,
+                             DecodeRules::EditorRuleEffects const&, LegacyDecodeHighlights const&,
+                             DecodeOutputPlan::KeywordFilterDecision const&);
+  void updateCallRosterVisibility (CallRosterEntry&, DecodedText const&,
+                                   DecodeOutputPlan::KeywordFilterDecision const&,
+                                   bool hiddenByRule) const;
+  void refreshCallRosterPresentation ();
+  void callFromRoster (QString const&, quint64 decodeId, Qt::KeyboardModifiers);
   bool sfox_tx();
   void clearSuperFoxPreparedTx();
   void abortSuperFoxTxStart();
@@ -1278,6 +1308,10 @@ private:
   QScopedPointer<HelpTextWindow> m_prefixes;
   QScopedPointer<HelpTextWindow> m_mouseCmnds;
   QScopedPointer<MessageAveraging> m_msgAvgWidget;
+  std::unique_ptr<CallRosterModel> m_callRosterModel;
+  DecodeOperatingContext m_callRosterReception;
+  quint64 m_nextCallRosterDecodeId {0};
+  bool m_callRosterHistoryComplete {false};
   QScopedPointer<ActiveStations> m_ActiveStationsWidget;
   // great-circle azimuth (degrees) and distance (km) from our grid to a locator; false if either is unusable
   bool azimuth_and_km (QString const& grid, int& az, int& km) const;
@@ -1463,7 +1497,6 @@ private:
   qint32  m_earlyDecode2=47;
   qint32  m_nDecodes=0;
   qint32  m_maxPoints=-1;
-  qint32  m_latestDecodeTime=-1;
   qint32  m_points=-99;
   qint32  m_score=0;
   qint32  m_fDop=0;
@@ -1789,11 +1822,10 @@ private:
   struct ActiveCall
   {
     QString grid4;
-    QString bands;
-    qint32 az;
-    qint32 points;
+    QSet<QString> workedBands;
+    qint32 points {0};
   };
-  QMap<QString,ActiveCall> m_activeCall;   //Key = callsign, value = grid4, az, points for ARRL_DIGI
+  QMap<QString,ActiveCall> m_activeCall;
 
   struct EMECall
   {
@@ -1810,16 +1842,6 @@ private:
 
   DecodedGridHistory m_decodedGridHistory;
 
-  struct RecentCall
-  {
-    qint64 dialFreq;
-    qint32 audioFreq;
-    qint32 snr;
-    qint32 decodeTime;
-    bool   txEven;
-    bool   ready2call;
-  };
-  QMap<QString,RecentCall> m_recentCall;   //Key = callsign, value = snr, dialFreq, audioFreq, decodeTime
   struct ARRL_logged
   {
     QDateTime time;
@@ -2230,8 +2252,8 @@ private:
   bool is77BitMode () const;
   void cease_auto_Tx_after_QSO ();
   Q_SLOT void ARRL_Digi_Display();
+  static int arrlDigiPoints (int km) { return 1 + (km + 499) / 500; }
   void ARRL_Digi_Update(DecodedText dt);
-  void activeWorked(QString call, QString band);
   void refreshPileupList();
   void handleVerifyMsg(int status, QDateTime ts, QString callsign, QString code, unsigned int hz, QString const &response);
   void writeFoxTxMsgs();

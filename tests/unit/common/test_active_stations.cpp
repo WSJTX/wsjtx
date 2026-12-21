@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QToolButton>
@@ -42,20 +43,23 @@ void TestActiveStations::transitions()
   auto wanted = widget.findChild<QCheckBox *>("cbWantedOnly");
   auto label = widget.findChild<QLabel *>("label");
   auto header = widget.findChild<QLabel *>("header_label2");
-  QVERIFY(ready && wanted && label && header);
+  auto stack = widget.findChild<QStackedWidget *>("activeStationsStack");
+  QVERIFY(ready && wanted && label && header && stack);
 
   for (auto previous : modes) {
     for (auto mode : modes) {
       widget.setupUi(previous);
       widget.setupUi(mode);
+      bool const standard = mode == Mode::Standard;
       bool const fox = mode == Mode::Fox;
       bool const pileup = mode == Mode::Q65Pileup;
+      QCOMPARE(stack->currentIndex(), standard ? 0 : 1);
       QCOMPARE(ready->isHidden(), fox || pileup);
       QCOMPARE(wanted->isHidden(), pileup);
       QCOMPARE(wanted->text(), fox ? QString("My call only") : QString("# Wanted only"));
       QCOMPARE(label->isHidden(), fox || pileup);
       QCOMPARE(label->text(), mode == Mode::Q65 ? QString("QSOs:") : QString("Rate:"));
-      QCOMPARE(widget.findChild<QWidget *>("score")->isHidden(), mode != Mode::Standard);
+      QCOMPARE(widget.findChild<QWidget *>("score")->isHidden(), !standard);
       QCOMPARE(widget.findChild<QWidget *>("sbMaxAge")->isHidden(), fox || pileup);
       QCOMPARE(header->text().contains("Fsked"), mode == Mode::Q65);
       QCOMPARE(header->text().contains("Age(h)"), pileup);
@@ -77,7 +81,7 @@ void TestActiveStations::clickRouting()
   auto editor = widget.findChild<QPlainTextEdit *>("RecentStationsPlainTextEdit");
   QVERIFY(editor);
   using Mode = ActiveStations::DisplayMode;
-  for (auto mode : {Mode::Fox, Mode::Q65, Mode::Q65Pileup, Mode::Standard}) {
+  for (auto mode : {Mode::Fox, Mode::Q65, Mode::Q65Pileup}) {
     widget.displayRecentStations(mode, " 2. K1ABC FN42\n");
     widget.findChild<QLabel *>("header_label2")->setText("Translated heading");
     widget.findChild<QCheckBox *>("cbWantedOnly")->setText("Translated filter");

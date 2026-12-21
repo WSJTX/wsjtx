@@ -135,12 +135,12 @@ void MainWindow::applyOperatingBandPlan (OperatingBand::Plan const& plan,
     {
       if (m_ActiveStationsWidget)
         {
-          m_recentCall.clear ();
           if (context.mode != "Q65") m_ActiveStationsWidget->erase ();
         }
       m_secBandChanged = QDateTime::currentMSecsSinceEpoch () / 1000;
       m_wideGraph->setDialFreq (state.frequency.rx / 1.e6);
     }
+  if (plan.rxChanged || plan.rxBandChanged) syncActiveStationsContext ();
   // Q65 Active Stations: #, Wanted only and QSOs are per band, so a band
   // change redraws them at once (not only at the next decode or log entry).
   // Not in Q65 Pileup: its window shows the pileup list (clicks select from

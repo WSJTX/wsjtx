@@ -1182,6 +1182,7 @@ namespace
         result.color_ = QColor {QStringLiteral ("#ffffff")};
       }
     else if (kind == Action::Notify) result.target_ = QStringLiteral ("Wanted");
+    else if (kind == Action::MarkWanted) result.target_ = QStringLiteral ("call-roster");
     else result.target_ = QStringLiteral ("band-activity");
     return result;
   }
@@ -1207,6 +1208,7 @@ namespace
       case Action::Notify: return DecodeRulesDialog::tr ("Play alert");
       case Action::SuppressVisibility: return DecodeRulesDialog::tr ("Hide from Band Activity");
       case Action::AllowVisibility: return DecodeRulesDialog::tr ("Keep in Band Activity");
+      case Action::MarkWanted: return DecodeRulesDialog::tr ("Mark as Wanted");
       default: return {};
       }
   }
@@ -1230,14 +1232,21 @@ namespace
     return name.isEmpty () ? DecodeRulesDialog::tr ("Untitled rule") : name;
   }
 
+  QString action_badge (Action kind)
+  {
+    if (is_highlight (kind)) return DecodeRulesDialog::tr ("Highlight");
+    if (kind == Action::Notify) return DecodeRulesDialog::tr ("Alert");
+    if (kind == Action::MarkWanted) return DecodeRulesDialog::tr ("Wanted");
+    return DecodeRulesDialog::tr ("Filter");
+  }
+
   QStringList rule_action_labels (PolicyRule const& rule, bool include_highlight = true)
   {
     QStringList labels;
     for (auto const& action : rule.actions_)
       {
         if (is_highlight (action.kind_) && !include_highlight) continue;
-        auto const label = is_highlight (action.kind_) ? DecodeRulesDialog::tr ("Highlight")
-          : action.kind_ == Action::Notify ? DecodeRulesDialog::tr ("Alert") : DecodeRulesDialog::tr ("Filter");
+        auto const label = action_badge (action.kind_);
         if (!labels.contains (label)) labels << label;
       }
     if (!rule.definition_.enabled_) labels = QStringList {DecodeRulesDialog::tr ("Off")};
@@ -1249,8 +1258,7 @@ namespace
     QStringList labels;
     for (auto const& action : rule.actions_)
       {
-        auto const label = is_highlight (action.kind_) ? DecodeRulesDialog::tr ("Highlight")
-          : action.kind_ == Action::Notify ? DecodeRulesDialog::tr ("Alert") : DecodeRulesDialog::tr ("Filter");
+        auto const label = action_badge (action.kind_);
         if (!labels.contains (label)) labels << label;
       }
     if (!rule.definition_.enabled_) labels << DecodeRulesDialog::tr ("Off");
@@ -3501,10 +3509,12 @@ void DecodeRulesEditorWidget::build_actions ()
       auto const kind_id = QStringLiteral ("decode_rule_action_%1").arg (number);
       kind->setObjectName (kind_id);
       kind->setAccessibleName (tr ("Action %1 type").arg (number));
-      for (auto type : {Action::Background, Action::Notify, Action::SuppressVisibility, Action::AllowVisibility})
+      for (auto type : {Action::Background, Action::Notify, Action::MarkWanted, Action::SuppressVisibility, Action::AllowVisibility})
         kind->addItem (action_label (type), static_cast<int> (type));
       auto const current_kind = group.is_highlight_group ? Action::Background : actions.at (group.other_index).kind_;
       kind->setCurrentIndex (kind->findData (static_cast<int> (current_kind)));
+      if (current_kind == Action::MarkWanted)
+        kind->setToolTip (tr ("Marks matching stations as wanted in Call Roster."));
       header->addWidget (kind);
 
       connect (kind, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, group, kind, kind_id] {
@@ -3839,6 +3849,8 @@ void DecodeRulesEditorWidget::update_preview ()
       else details << (effects.hide ? tr ("Hidden by %1.") : tr ("Kept visible by %1.")).arg (rule_name (visibility));
     }
   if (alert_rule >= 0) details << tr ("Custom alert by %1.").arg (rule_name (alert_rule));
+  if (!effects.wanted_rule_names.isEmpty ())
+    details << tr ("Call Roster Wanted by %1.").arg (effects.wanted_rule_names.join (QStringLiteral (", ")));
 
   if (selected_in_preview >= 0)
     for (auto const& proposal : plan.proposals_)

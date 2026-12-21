@@ -512,7 +512,7 @@ private Q_SLOTS:
     QVERIFY (root.value ("Common/HideToday").toBool ());
 
     auto future = root.value (unified_key).toMap ();
-    future["custom"] = QByteArray {R"({"version":4,"rules":[]})"};
+    future["custom"] = QByteArray {R"({"version":5,"rules":[]})"};
     future["options"] = QVariant {};
     root.setValue (unified_key, future);
     QCOMPARE (load_decode_rule_profile (root).status, RuleSettingsStatus::UnsupportedVersion);
@@ -523,12 +523,33 @@ private Q_SLOTS:
 
   void newer_versions_are_distinct_from_malformed_settings ()
   {
-    auto newer = decode_rule_settings (R"({"version":4,"unknown":true})");
+    auto newer = decode_rule_settings (R"({"version":5,"unknown":true})");
     QCOMPARE (newer.status, RuleSettingsStatus::UnsupportedVersion);
     QVERIFY (newer.rules.isEmpty ());
     QVERIFY (!newer.policy);
     for (auto const& malformed : {"{","{}","{\"version\":\"1\",\"rules\":[]}","{\"version\":1,\"rules\":null}","{\"version\":0,\"rules\":[]}"})
       QCOMPARE (decode_rule_settings (malformed).status, RuleSettingsStatus::Invalid);
+  }
+
+  void mark_wanted_uses_v4_even_when_an_earlier_rule_needs_v3 ()
+  {
+    auto alert = rule ();
+    alert.actions_[1].cooldown_seconds_ = 120;
+    auto marked = rule ();
+    marked.definition_.id_ = "mark-wanted";
+    marked.actions_ = {{"mark", PolicyActionKind::MarkWanted, ActionScope::Decode, "call-roster", {}}};
+    QList<PolicyRule> const rules {alert, marked};
+
+    auto const bytes = encode_rule_settings (rules);
+    auto json = QJsonDocument::fromJson (bytes).object ();
+    QCOMPARE (json.value ("version").toInt (), 4);
+    auto const decoded = decode_rule_settings (bytes);
+    QCOMPARE (decoded.status, RuleSettingsStatus::Valid);
+    QVERIFY (decoded.rules == rules);
+    QCOMPARE (decoded.rules.first ().actions_.size (), 3);
+
+    json["version"] = 3;
+    QCOMPARE (decode_rule_settings (QJsonDocument {json}.toJson ()).status, RuleSettingsStatus::Invalid);
   }
 
   void v1_and_v2_highlight_schema_compatibility ()
