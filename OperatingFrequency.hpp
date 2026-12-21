@@ -82,6 +82,7 @@ public:
     return rx ? rx->request : RigFrequency::Request {};
   }
   void loadRemembered (Frequency value) { remembered_ = value; }
+  void rememberMonitoredDial ();
   void setDesiredCorrection (Delta rx, Delta tx);
   Delta desiredRxCorrection () const { return rxState_.desiredCorrection; }
   Delta desiredTxCorrection () const { return txState_.desiredCorrection; }

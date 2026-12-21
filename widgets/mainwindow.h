@@ -711,6 +711,7 @@ private slots:
   void alertQSYmessage();
   void on_actionShort_list_of_add_on_prefixes_and_suffixes_triggered();
   bool monitorInputAvailable () const;
+  void setMonitorEnabled (bool checked, bool retryInput = false);
   void monitor (bool);
   void applyMonitorEffects (bool checked, bool restored);
   OperatingFrequency::Context operatingFrequencyContext () const;
@@ -1353,6 +1354,7 @@ private:
   int m_rx_audio_buffer_frames_override {0};  // WSJT_RX_AUDIO_BUFFER_FRAMES, 0 = unset
   int m_rx_audio_buffer_frames_active {0};    // size the capture stream was last opened with
   bool m_rx_audio_buffer_restart_pending {false};
+  std::optional<quint64> m_localInputFailureGeneration;
   bool m_microphonePermissionPending {false};
   bool m_microphonePermissionDenied {false};
   SoundOutputRouter * m_outputRouter {nullptr};

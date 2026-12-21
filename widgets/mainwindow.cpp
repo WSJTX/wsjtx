@@ -1006,8 +1006,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
                }
            });
   connect (m_soundInput, &AudioInputSource::deviceUnavailable, this, [this] {
+    bool const local = !m_tci_audio && !m_config.hamlib_audio_rx ();
+    if (local) m_localInputFailureGeneration = m_config.frequency_generation ();
     requestTxStop (TxEvidence::TxStopReason::Error);
-    if (m_monitoring && !m_tci_audio && !m_config.hamlib_audio_rx ()) monitor (false);
+    if (local && m_monitoring) monitor (false);
   });
   if (!m_automated_test)
     {
@@ -3748,7 +3750,8 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     bool was_monitoring = m_monitoring;
     if (m_monitoring && (receive_source_changed || m_config.restart_tci ()
                          || !next_tci_audio))
-      on_monitorButton_clicked (false);
+      setMonitorEnabled (false);
+    if (receive_source_changed) m_localInputFailureGeneration.reset ();
     if (receive_source_changed && !m_tci_audio) Q_EMIT stopAudioInputStream ();
     if (receive_source_changed && next_tci_audio)
       Q_EMIT m_config.transceiver_audio (false);
@@ -3788,7 +3791,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
           Q_EMIT transmitFrequency (ui->TxFreqSpinBox->value() - m_operatingFrequency.audioOffset ());
         }
       }
-      on_monitorButton_clicked (true); // reset audio streams
+      setMonitorEnabled (true); // reset audio streams
     }
 
     if (rigFailed or operatingBand ().isEmpty ()) displayDialFrequency ();   // reset frequency only when needed
@@ -3881,7 +3884,7 @@ bool MainWindow::monitorInputAvailable () const
 
 void MainWindow::monitor (bool state)
 {
-  if (state && jttyDrainInProgress()) return;
+  if (state && (m_localInputFailureGeneration || jttyDrainInProgress ())) return;
   if (!state) cancelDialSteps ();
   m_config.set_hamlib_receive_expected (state && m_config.hamlib_audio_rx () && !m_tci_audio);
   if (state && !monitorInputAvailable ()) state = false;
@@ -10312,6 +10315,7 @@ int MainWindow::rxAudioBufferFrames () const
 
 void MainWindow::startSoundcardInputStream ()
 {
+  m_localInputFailureGeneration.reset ();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #if QT_CONFIG(permissions)
   m_microphonePermissionDenied = false;
@@ -13740,12 +13744,19 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
     }
 
   m_rigState = s;
-  m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation (), s.online ());
+  auto const generation = m_config.frequency_generation ();
+  m_operatingFrequency.setConnectionGeneration (generation, s.online ());
   if (s.online ()) rigFailed = false;
+  auto context = operatingFrequencyContext ();
+  // A USB radio can return with its sound card. Retry once on a new CAT
+  // connection without applying the old Monitor frequency to the radio.
+  bool const retryInput = m_localInputFailureGeneration && *m_localInputFailureGeneration != generation
+    && s.online () && !s.ptt () && !m_closing && context.canMonitor () && context.monitorAtStartup && !context.echo;
+  if (m_localInputFailureGeneration) context.inputAvailable = false;
   auto const transition = m_operatingFrequency.reconcile (
     {old_state.online (), old_state.ptt (), m_splitMode, old_state.frequency (), old_state.tx_frequency ()},
     {s.online (), s.ptt (), s.split (), s.frequency (), s.tx_frequency ()},
-    operatingFrequencyContext (), [this] (RigFrequency::Request const& request) {
+    context, [this] (RigFrequency::Request const& request) {
       return dispatchNominalFrequency (request, FrequencyRequestOrigin::User, true);
     }, m_config.is_transceiver_online ());
   m_splitMode = s.split ();
@@ -13756,7 +13767,13 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
   if (transition.restorationAccepted || (!old_state.online () && s.online ()))
     m_pendingModeRetune.follow (m_operatingFrequency.snapshot ().rx);
   synchronizeOperatingBandState ();
-  if (transition.monitor)
+  if (retryInput)
+    {
+      m_localInputFailureGeneration.reset ();
+      applyMonitorEffects (true, false);
+      if (m_monitoring) m_operatingFrequency.rememberMonitoredDial ();
+    }
+  else if (transition.monitor)
     {
       applyMonitorEffects (*transition.monitor, transition.restorationAccepted);
     }
@@ -15400,7 +15417,7 @@ void MainWindow::fastPick(int x0, int x1, int y)
 
 void MainWindow::on_actionMeasure_reference_spectrum_triggered()
 {
-  if(!m_monitoring) on_monitorButton_clicked (true);
+  if(!m_monitoring) setMonitorEnabled (true);
   m_bRefSpec=true;
   m_refSpecSecondsRemaining=ReferenceSpectrumMeasureSeconds;
   statusBar()->showMessage(tr("Measuring reference spectrum: %1 s remaining")

@@ -69,6 +69,12 @@ extern QString m_hisCall0;
 
 void MainWindow::on_monitorButton_clicked (bool checked)
 {
+  setMonitorEnabled (checked, true);
+}
+
+void MainWindow::setMonitorEnabled (bool checked, bool retryInput)
+{
+  if (checked && m_localInputFailureGeneration && !retryInput) return;
   if (checked && !monitorInputAvailable ())
     {
       ui->monitorButton->setChecked (false);
@@ -85,6 +91,7 @@ void MainWindow::on_monitorButton_clicked (bool checked)
   if (!m_transmitting) {
     if (checked)
       {
+        m_localInputFailureGeneration.reset ();
         if (m_config.radio_mode_yielded ())
           {
             applyMonitorEffects (true, false);
@@ -556,7 +563,7 @@ void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
     m_sentFirst73=false;
     itone[0]=0;
     if (recovering_mode) applyMonitorEffects (true, false);
-    else on_monitorButton_clicked (true);
+    else setMonitorEnabled (true);
     setXIT (ui->TxFreqSpinBox->value ());
     m_tune=true;
   }

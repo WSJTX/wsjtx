@@ -37,6 +37,7 @@
 #include <QVector>
 #include <QWheelEvent>
 
+#include "Audio/AudioInputSource.hpp"
 #include "Audio/AudioOutputSink.hpp"
 #include "Audio/WavFile.hpp"
 #include "BestSPApplicationTestController.hpp"
@@ -2399,6 +2400,27 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
                 "The rig-failure menu scenario requires monitoring with an online dummy radio."))
     return false;
 
+  int resumes = 0;
+  connect (window_, &MainWindow::resumeAudioInputStream, &cleanup, [&resumes] {++resumes;});
+  auto const loseInput = [this] {
+    QMetaObject::invokeMethod (window_->m_soundInput, &AudioInputSource::deviceUnavailable, Qt::QueuedConnection);
+    return waitUntil ([this] {return !window_->m_monitoring;}, "Input loss did not stop Monitor.");
+  };
+  if (!loseInput ()) return false;
+  window_->monitor (true);
+  if (!require (!window_->m_monitoring && resumes == 0, "An automatic resume retried the failed input.")) return false;
+  window_->ui->monitorButton->click ();
+  if (!require (window_->m_monitoring && resumes == 1, "The Monitor button did not retry the failed input.")) return false;
+
+  if (!loseInput ()) return false;
+  auto const& frequency = window_->m_operatingFrequency;
+  constexpr Frequency newDial = 14074000;
+  if (!setFrequency (newDial, true)
+      || !waitUntil ([&] {return window_->m_rigState.frequency () == newDial;},
+                     "The dummy radio did not retune while the input was down.")) return false;
+  if (!require (!window_->m_monitoring && frequency.remembered () != newDial,
+                "The reconnect test needs a new dial and a different last monitored frequency.")) return false;
+
   // Open Astronomical Data, take the transceiver offline, and verify 1 Hz astro
   // updates and correction reapplication do not reopen a closed transceiver.
   window_->ui->actionAstronomical_data->setChecked (true);
@@ -2503,6 +2525,18 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
   if (!waitUntil ([&] {return window_->m_rigState.online ();},
                   "Retrying from the deferred rig failure dialog did not bring the dummy radio online."))
     return false;
+
+  if (!waitUntil ([this] {return window_->m_monitoring;},
+                  "Reopening the dummy radio did not retry the failed input.")) return false;
+  if (!require (resumes == 2 && frequency.rx () == newDial && frequency.remembered () == newDial,
+                "CAT reconnect should retry the input once and remember the current dial.")) return false;
+  window_->ui->monitorButton->click ();
+  if (!require (!window_->m_monitoring, "Monitor did not stop after reconnect.")) return false;
+  window_->ui->monitorButton->click ();
+  if (!waitUntil ([&] {return !frequency.snapshot ().pendingRx;},
+                  "The Monitor frequency request did not finish.")) return false;
+  if (!require (window_->m_monitoring && frequency.rx () == newDial && window_->m_rigState.frequency () == newDial,
+                "Cycling Monitor after reconnect restored the previous dial.")) return false;
 
   // Closing the window (as when Switch To restarts with another configuration)
   // must discard any deferred failure without flashing a dialog.

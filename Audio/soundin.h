@@ -57,6 +57,7 @@ private:
   QScopedPointer<AudioInputBackend> m_stream;
   QPointer<QTimer> m_healthTimer;
   quint64 m_streamSequence {0};
+  bool m_failurePending {false};
   QPointer<AudioDevice> m_sink;
   std::optional<qint64> m_lastInputOffsetUsecs;
   QAudio::Error m_lastStreamError {QAudio::NoError};

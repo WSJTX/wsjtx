@@ -42,29 +42,34 @@ bool SoundInput::checkStream ()
 
 bool SoundInput::checkStream (QAudio::State state, QAudio::Error streamError)
 {
+  if (m_failurePending) return false;
   updateStreamInterruption (state, streamError);
-  if (streamError == QAudio::NoError || streamError == QAudio::UnderrunError) return true;
-
-  if (m_healthTimer) m_healthTimer->stop ();
-  if (!m_destroying) clearStreamDescriptor ();
+  QString message;
   switch (streamError)
     {
+    case QAudio::NoError:
+    case QAudio::UnderrunError:
+      return true;
     case QAudio::OpenError:
-      Q_EMIT error (tr ("An error opening the audio input device has occurred."));
+      message = tr ("An error opening the audio input device has occurred.");
       break;
     case QAudio::IOError:
-      // The stateChanged sender must survive this callback. A replacement may open before cleanup runs.
-      QMetaObject::invokeMethod (this, [this, sequence = m_streamSequence] {
-        if (sequence == m_streamSequence)
-          reportDeviceUnavailable (tr ("An error occurred during read from the audio input device."));
-      }, Qt::QueuedConnection);
+      message = tr ("An error occurred during read from the audio input device.");
       break;
     case QAudio::FatalError:
-      Q_EMIT error (tr ("Non-recoverable error, audio input device not usable at this time."));
+      message = tr ("Non-recoverable error, audio input device not usable at this time.");
       break;
     default:
-      break;
+      return false;
     }
+
+  m_failurePending = true;
+  if (m_healthTimer) m_healthTimer->stop ();
+  if (!m_destroying) clearStreamDescriptor ();
+  // The stateChanged sender must survive this callback. A replacement may open before cleanup runs.
+  QMetaObject::invokeMethod (this, [this, sequence = m_streamSequence, message] {
+    if (sequence == m_streamSequence) reportDeviceUnavailable (message);
+  }, Qt::QueuedConnection);
   return false;
 }
 
@@ -200,6 +205,8 @@ void SoundInput::start(AudioDeviceInfo const& requestedDevice, int framesPerBuff
 
 void SoundInput::suspend ()
 {
+  // Queued cleanup owns the failed stream and its suspension state.
+  if (m_failurePending) return;
   m_suspended = true;
   m_lastInputOffsetUsecs.reset ();
   if (m_healthTimer) m_healthTimer->stop ();
@@ -222,6 +229,8 @@ void SoundInput::reportDeviceUnavailable (QString const& message)
 
 void SoundInput::resume ()
 {
+  // Reopening calls resume immediately after start, before queued cleanup.
+  if (m_failurePending) return;
   m_suspended = false;
 //  qDebug() << "Resume" << fmod(0.001*QDateTime::currentMSecsSinceEpoch(),6.0);
   if (m_sink)
@@ -245,7 +254,11 @@ void SoundInput::resume ()
 void SoundInput::handleStateChanged (QAudio::State newState)
 {
   if (m_healthTimer && newState != QAudio::ActiveState) m_healthTimer->stop ();
-  if (m_stream) updateStreamInterruption (newState, m_stream->error ());
+  if (m_stream && !checkStream (newState, m_stream->error ()))
+    {
+      Q_EMIT status (tr ("Error"));
+      return;
+    }
   switch (newState)
     {
     case QAudio::IdleState:
@@ -272,14 +285,7 @@ void SoundInput::handleStateChanged (QAudio::State newState)
 
     case QAudio::StoppedState:
       m_lastInputOffsetUsecs.reset ();
-      if (!checkStream ())
-        {
-          Q_EMIT status (tr ("Error"));
-        }
-      else
-        {
-          Q_EMIT status (tr ("Stopped"));
-        }
+      Q_EMIT status (tr ("Stopped"));
       break;
     }
 }
@@ -333,6 +339,7 @@ void SoundInput::reset (bool report_dropped_frames)
 void SoundInput::stop()
 {
   ++m_streamSequence;
+  m_failurePending = false;
   m_lastInputOffsetUsecs.reset ();
   if (m_healthTimer) m_healthTimer->stop ();
   if (m_stream)

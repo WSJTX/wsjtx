@@ -114,6 +114,12 @@ bool OperatingFrequency::applyCorrection (Path path,
   return nominal && dispatch (path, nominal, send);
 }
 
+void OperatingFrequency::rememberMonitoredDial ()
+{
+  if (rx_ && !rxUndelivered_ && !recoveryRequired_ && !resynchronizing_ && !outstandingRxRequest ())
+    remembered_ = rx_;
+}
+
 OperatingFrequency::Transition OperatingFrequency::enableMonitor (
   Context const& context, Dispatch const& send, bool dispatchToRig)
 {
@@ -182,8 +188,7 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
   if (startup)
     {
       result.monitor = monitoring;
-      if (monitoring && rx_ && !context.restore && !context.echo && !recoveryRequired_
-          && !resynchronizing_ && !rxState_.pending) remembered_ = rx_;
+      if (monitoring && !context.restore) rememberMonitoredDial ();
       if (monitoring && !context.monitoring && context.restore && !context.echo
           && !result.restorationAccepted)
         result.restorationAccepted = enableMonitor (context, send, dispatchToRig).restorationAccepted;

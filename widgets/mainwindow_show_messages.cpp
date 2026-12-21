@@ -10,6 +10,7 @@
 
 void MainWindow::showSoundInError(const QString& errorMsg)
 {
+  if (m_closing) return;
   if (m_splash && m_splash->isVisible ()) m_splash->hide ();
   MessageBox::critical_message (this, tr ("Error in Sound Input"), errorMsg);
 }
