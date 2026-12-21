@@ -169,21 +169,7 @@ void LogQSO::loadSettings ()
   m_freqRx = m_settings->value ("FreqRx", "").toString ();
   ui->cbFreqRx->setChecked (m_settings->value ("SaveFreqRx", false).toBool ());
 
-  QString comments_location;  // load the content of comments.txt file to the comments combo box
-  comments_location = writable_override_or_installed_file_path (m_config->writeable_data_dir (),
-                                                               m_config->data_dir (), "comments.txt");
-  QFile file2 {comments_location};
-  QTextStream stream2(&file2);
-  if(file2.open (QIODevice::ReadOnly | QIODevice::Text)) {
-      while (!stream2.atEnd()) {
-          QString line = stream2.readLine();
-          ui->comments->addItem (line);
-      }
-      stream2.flush();
-      file2.close();
-  } else {
-      ui->comments->addItem ("");
-  }
+  loadComments ();
   if (ui->cbComments->isChecked ()) ui->comments->setItemText(ui->comments->currentIndex(), m_comments);
 
   m_settings->endGroup ();
@@ -457,14 +443,7 @@ void LogQSO::accept()
       "," + rptSent + "," + rptRcvd + "," + m_txPower +
       "," + m_comments + "," + name + "," + prop_mode +
       "," + satellite + "," + sat_mode + "," + m_freqRx;
-    QTextStream out(&f);
-    out << logEntry <<
-#if QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
-                 endl
-#else
-                 Qt::endl
-#endif
-                 ;
+    f.write (logEntry.toUtf8 () + '\n');
     f.close();
   }
 
@@ -542,58 +521,33 @@ void LogQSO::commentsChanged(const QString& text)
   m_comments_temp = (ui->comments->currentIndex(), text);
 }
 
+void LogQSO::loadComments ()
+{
+  QFile file {writable_override_or_installed_file_path (m_config->writeable_data_dir (),
+                                                       m_config->data_dir (), "comments.txt")};
+  ui->comments->clear ();
+  if (!file.open (QIODevice::ReadOnly | QIODevice::Text))
+    {
+      ui->comments->addItem ("");
+      return;
+    }
+  auto text = read_qso_text (file);
+  QTextStream comments {&text, QIODevice::ReadOnly};
+  while (!comments.atEnd ()) ui->comments->addItem (comments.readLine ());
+}
+
 void LogQSO::on_addButton_clicked()
 {
   m_settings->setValue ("LogComments", m_comments_temp);
-  if (m_comments_temp != "") {
-      QString comments_location = m_config->writeable_data_dir().absoluteFilePath("comments.txt");
-      if(QFileInfo::exists(m_config->writeable_data_dir().absoluteFilePath("comments.txt"))) {
-      QFile file2 {comments_location};
-        if (file2.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Append)) {
-            QTextStream out(&file2);
-            out << m_comments_temp              // append new line to comments.txt
-    #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
-            << Qt::endl
-    #else
-            << endl
-    #endif
-            ;
-          file2.close();
-          MessageBox::information_message (this,
-                                           "Your comment has been added to the comments list.\n\n"
-                                           "To edit your comments list, open the file\n"
-                                           "\"comments.txt\" from your log directory");
-        }
-      } else {
-          QFile file2 {comments_location};
-         if (file2.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Append)) {
-             QTextStream out(&file2);
-             out << ("\n" + m_comments_temp)    // create file "comments.txt" and add a blank line
-    #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
-              << Qt::endl
-    #else
-              << endl
-    #endif
-            ;
-          file2.close();
-          MessageBox::information_message (this,
-                                           "Your comment has been added to the comments list.\n\n"
-                                           "To edit your comments list, open the file\n"
-                                           "\"comments.txt\" from your log directory");
-         }
-      }
-      ui->comments->clear();               // clear the comments combo box and reload updated content
-      QFile file2 {comments_location};
-      QTextStream stream2(&file2);
-      if(file2.open (QIODevice::ReadOnly | QIODevice::Text)) {
-          while (!stream2.atEnd()) {
-              QString line = stream2.readLine();
-              ui->comments->addItem (line);
-          }
-          stream2.flush();
-          file2.close();
-      }
-  }
+  if (m_comments_temp.isEmpty ()) return;
+
+  auto const path = m_config->writeable_data_dir ().absoluteFilePath ("comments.txt");
+  if (!append_qso_comment (path, m_comments_temp)) return;
+  MessageBox::information_message (this,
+                                   "Your comment has been added to the comments list.\n\n"
+                                   "To edit your comments list, open the file\n"
+                                   "\"comments.txt\" from your log directory");
+  loadComments ();
 }
 
 // closeEvent is only called from the system menu close widget for a

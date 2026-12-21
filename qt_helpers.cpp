@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QTextStream>
 #include <QStringList>
 
 #include <limits>
@@ -380,6 +381,67 @@ int next_cyclic_index (int current_index, int item_count)
     }
 
   return (current_index + 1) % item_count;
+}
+
+namespace
+{
+  bool has_wide_bom (QIODevice& file)
+  {
+    auto const prefix = file.peek (4);
+    return prefix.startsWith ("\xff\xfe") || prefix.startsWith ("\xfe\xff")
+      || prefix == QByteArrayLiteral ("\0\0\xfe\xff");
+  }
+}
+
+QString read_qso_text (QIODevice& file)
+{
+  if (has_wide_bom (file)) return QTextStream {&file}.readAll ();
+
+  auto bytes = file.readAll ();
+  if (bytes.startsWith ("\xef\xbb\xbf")) bytes.remove (0, 3);
+  auto text = QString::fromUtf8 (bytes);
+  if (!text.contains (QChar::ReplacementCharacter)) return text;
+
+  // A Qt 5 log can contain local-code-page lines followed by UTF-8 appends.
+  text.clear ();
+  for (decltype (bytes.size ()) start = 0; start < bytes.size (); )
+    {
+      auto end = bytes.indexOf ('\n', start);
+      if (end < 0) end = bytes.size ();
+      else ++end;
+      auto const line = QByteArray::fromRawData (bytes.constData () + start, end - start);
+      auto decoded = QString::fromUtf8 (line);
+      if (decoded.contains (QChar::ReplacementCharacter) && decoded.toUtf8 () != line)
+        decoded = QString::fromLocal8Bit (line);
+      text += decoded;
+      start = end;
+    }
+  return text;
+}
+
+bool append_qso_comment (QString const& path, QString const& comment)
+{
+  QFile file {path};
+  if (!file.open (QIODevice::ReadWrite | QIODevice::Append | QIODevice::Text)
+      || !file.seek (0)) return false;
+  QTextStream out {&file};
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+  out.setCodec ("UTF-8");
+#endif
+  // Start a new list with a blank choice and keep hand-edited lines separate.
+  if (has_wide_bom (file))
+    {
+      auto const previous = out.readAll ();
+      if (!previous.endsWith ('\n')) out << '\n';
+    }
+  else
+    {
+      if (file.size () && !file.seek (file.size () - 1)) return false;
+      if (file.read (1) != "\n") out << '\n';
+    }
+  out << comment << '\n';
+  out.flush ();
+  return out.status () == QTextStream::Ok && file.flush ();
 }
 
 QString writable_file_path (QDir const& writable_dir, QString const& file_name)

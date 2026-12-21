@@ -22,6 +22,10 @@
 #include <QStyleOptionButton>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+#include <QTextCodec>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -510,6 +514,48 @@ private:
         QCOMPARE (parsed_subdirectory, subdirectory);
         QCOMPARE (parsed_display_name, display_name);
       }
+  }
+
+  Q_SLOT void mixed_qso_text_preserves_utf8_and_legacy_lines ()
+  {
+    QTemporaryFile file;
+    QVERIFY (file.open ());
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+    auto previous = QTextCodec::codecForLocale ();
+    auto restore = qScopeGuard ([previous] { QTextCodec::setCodecForLocale (previous); });
+    auto windows = QTextCodec::codecForName ("Windows-1252");
+    QVERIFY (windows);
+    QTextCodec::setCodecForLocale (windows);
+#endif
+    QByteArray const legacy {"Caf\xe9"};
+    auto const unicode = QString::fromUtf8 ("Caf\xc3\xa9 / \xe6\x9d\xb1\xe4\xba\xac");
+    auto const data = "\xef\xbb\xbf\n" + legacy;
+    QCOMPARE (file.write (data), qint64 (data.size ()));
+    QVERIFY (file.seek (0));
+    auto const old_comment = QString::fromLocal8Bit (legacy);
+    QCOMPARE (read_qso_text (file), "\n" + old_comment);
+    file.close ();
+    QVERIFY (append_qso_comment (file.fileName (), unicode));
+    QVERIFY (append_qso_comment (file.fileName (), QString {QChar::ReplacementCharacter}));
+    QFile updated {file.fileName ()};
+    QVERIFY (updated.open (QIODevice::ReadOnly | QIODevice::Text));
+    QCOMPARE (updated.readAll (), data + "\n" + unicode.toUtf8 () + "\n\xef\xbf\xbd\n");
+    QVERIFY (updated.seek (0));
+    QCOMPARE (read_qso_text (updated), "\n" + old_comment + "\n" + unicode + "\n"
+              + QChar {QChar::ReplacementCharacter} + "\n");
+  }
+
+  Q_SLOT void appending_preserves_utf16_comments ()
+  {
+    QTemporaryFile file;
+    QVERIFY (file.open ());
+    auto const bytes = QByteArray::fromHex ("fffe4100e900");
+    QCOMPARE (file.write (bytes), qint64 (bytes.size ()));
+    file.close ();
+    QVERIFY (append_qso_comment (file.fileName (), "B"));
+    QFile updated {file.fileName ()};
+    QVERIFY (updated.open (QIODevice::ReadOnly | QIODevice::Text));
+    QCOMPARE (read_qso_text (updated), QString::fromUtf8 ("A\xc3\xa9\nB\n"));
   }
 
   Q_SLOT void writable_file_path_uses_writable_dir ()

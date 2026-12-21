@@ -17842,9 +17842,8 @@ void MainWindow::read_txLog()
 {
     auto const previous = txLog;
     QFile logfile {writable_file_path (m_config.writeable_data_dir (), "wsjtx.log")};
-    QTextStream logstream(&logfile);
     if(logfile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        txLog = logstream.readAll();
+        txLog = read_qso_text (logfile);
         logfile.close();
     } else if (!logfile.exists ()) {
         txLog.clear ();
