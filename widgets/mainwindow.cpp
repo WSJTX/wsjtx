@@ -937,6 +937,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
              m_restart = false;
              noteTxStopReason (TxEvidence::TxStopReason::Error);
              stopTx ();
+             showStatusMessage (tr ("Skipping network TX because audio missed the start window."));
            }, Qt::QueuedConnection);
   connect (m_modulator, &Modulator::startFailed, this,
            [this] (qint64 session, qint64 generation, QString const& message) {
@@ -2132,6 +2133,44 @@ void MainWindow::connectAudioOutput ()
     [this] (TxEvidence::TxOutputError const& fault) {showSoundOutError (fault);});
   if (auto * network = m_outputRouter ? m_outputRouter->hamlib () : nullptr)
     {
+      connect (m_outputRouter, &SoundOutputRouter::networkTxPrepared, this, [this] (qint64 id) {
+        if (!m_networkHandoff.prepared (id)) return;
+        qInfo () << "Network TX stream ready" << id << "elapsed ms" << m_networkStartClock.elapsed ();
+        queueNetworkTxUpdate ();
+      });
+      connect (m_outputRouter, &SoundOutputRouter::networkTxPreparationBusy, this, [this] (qint64 id) {
+        if (m_closing || id != m_networkHandoff.id ()) return;
+        auto const reason = tr ("Skipping network TX because the audio output is still busy.");
+        cancelNetworkPreparation (reason);
+        showStatusMessage (reason);
+      });
+      connect (m_outputRouter, &SoundOutputRouter::networkTxPreparationClosed, this, [this] (qint64 id) {
+        if (m_closingPreparation == id)
+          {
+            m_closingPreparation = 0;
+            qInfo () << "Network TX preparation closed" << id;
+          }
+        else if (!m_closing && (m_networkHandoff.id () == id || m_keyedPreparation == id))
+          {
+            // The audio thread closed the stream independently of the GUI.
+            m_networkHandoff.take ();
+            m_keyedPreparation = 0;
+            requestTxStop (TxEvidence::TxStopReason::Error);
+            showSoundOutMessage (tr ("Hamlib closed the prepared TX stream."));
+          }
+      });
+      connect (m_outputRouter, &SoundOutputRouter::networkTxPreparationFailed, this,
+               [this] (qint64 id, QString const& message) {
+        if (m_closing) return;
+        if (id == m_closingPreparation)
+          {
+            qWarning () << "Network TX preparation cleanup" << id << message;
+            return;
+          }
+        if (id != m_networkHandoff.id () && id != m_keyedPreparation) return;
+        requestTxStop (TxEvidence::TxStopReason::Error);
+        showSoundOutMessage (message);
+      });
       connect (&m_config, &Configuration::hamlib_stream_session_changed,
                network, &HamlibAudioOutput::setSession);
       auto session = m_config.hamlib_stream_session ();
@@ -2915,6 +2954,9 @@ void MainWindow::handleReceiveAudio (ReceiveAudio audio)
             }
           continue;
         }
+      if (m_monitoring && networkTxSelected () && (m_mode == "FT8" || m_mode == "FT4"))
+        m_networkHandoff.observe (block->periodStartUtcMs ? block->periodStartUtcMs
+                                                         : block->localPeriodStartUtcMs, block->epoch);
       m_activeReceiveAudio = block;
       dataSink (frames);
       m_activeReceiveAudio.reset ();
@@ -3227,7 +3269,10 @@ void MainWindow::dataSink(qint64 frames)
 #endif
       if (!deferLiveAudioTestFinal)
         {
-          decode (ft8Stage, liveAudioTestFinalPeriod); //Start decoder
+          auto const liveFinal = m_activeReceiveAudio && !m_diskData && m_monitoring
+            && (m_mode == "FT8" || m_mode == "FT4") && m_ihsym == m_hsymStop;
+          decode (ft8Stage, liveAudioTestFinalPeriod,
+                  liveFinal ? m_activeReceiveAudio->epoch : 0);
         }
     }
 
@@ -3640,6 +3685,7 @@ void MainWindow::showQSYMessage(QString message)
 
 void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settings dialog)
 {
+  cancelNetworkPreparation (tr ("Opening settings."));
   if ((m_hamlibTxActive || m_networkTxDrainPending
        || (m_tx_when_ready && m_config.hamlib_audio_tx ()))
       && (m_transmitting || g_iptt == 1 || m_tx_when_ready || m_networkTxDrainPending))
@@ -3659,7 +3705,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
   auto const station_offset_before = dial_before_settings
     ? m_config.stations ()->offset (dial_before_settings) : 0;
   if (QDialog::Accepted == m_config.exec ()) {
-    cancelPendingFt8Decode ("settings changed");
+    resetReceiveContext ("settings changed");
     updateJttySentExchange ();  // the contest exchange may have changed
     applyFootswitchSettings ();
     updateCwRxVfoCwEnabled ();
@@ -3870,9 +3916,15 @@ void MainWindow::monitor (bool state)
       Q_EMIT suspendAudioInputStream ();
     }
   }
+  if (state && !m_monitoring)
+    {
+      m_monitorStartedMs = guiUtcNow ().toMSecsSinceEpoch ();
+      if (m_networkHandoff.id () && networkFinalExpected (m_networkHandoff.plan ().slot_start_ms))
+        m_networkHandoff.expectFinal (qRound64 (1000. * m_TRperiod));
+    }
   m_monitoring = state;
   updateJttyPttStateLabel ();
-  if (!state) cancelPendingFt8Decode ("monitoring stopped");
+  if (!state) resetReceiveContext ("monitoring stopped");
   if (leavingDiskData) updateDecodeControls ();
   check_button_color();
 }
@@ -4996,8 +5048,10 @@ void MainWindow::startTxAudioAfterPttDelay ()
 {
   if (!m_tx_when_ready || !g_iptt || !m_config.radio_mode_ready ()) return;
 
-  auto delay_ms = static_cast<int> (1000 * m_config.txDelay ());
-  if (m_mode == "FT4") delay_ms = 20;
+  auto const delay_ms = txAudioDelayMs ();
+  if (m_keyedPreparation)
+    qInfo () << "Network TX PTT ready" << m_keyedPreparation << "delay ms" << delay_ms
+             << "elapsed ms" << m_networkStartClock.elapsed ();
   ptt1Timer.start (delay_ms);
   m_tx_when_ready = false;
 }
@@ -5014,7 +5068,8 @@ void MainWindow::handleRadioModeControl (bool yielded, bool ready)
     {
       setXIT (ui->TxFreqSpinBox->value ());
       if (m_tune && m_tci_audio) m_config.transceiver_tune (true);
-      startTxAudioAfterPttDelay ();
+      if (!m_keyedPreparation || m_rigState.ptt () || m_tx_inhibited)
+        startTxAudioAfterPttDelay ();
     }
   if (ready) startPendingRigTune ();
   updateRadioModeStatus ();
@@ -5173,7 +5228,8 @@ void MainWindow::closeEvent(QCloseEvent * e)
       PerformanceTrace::milestone (shutdown_run, "shutdown.requested");
     }
   PerformanceTrace::Phase close {"window.close"};
-  cancelPendingFt8Decode ("application closing");
+  resetReceiveContext ("application closing");
+  releaseNetworkPreparation (std::exchange (m_keyedPreparation, 0));
   m_closing = true;
   m_valid = false;              // suppresses subprocess errors
   ++m_networkTxDrainEpoch;
@@ -6102,7 +6158,7 @@ void MainWindow::decode()                                       //decode()
 }
 
 void MainWindow::decode (Ft8MtdDecodeCoordinator::Stage ft8Stage,
-                         qint64 ft8Period)
+                         qint64 ft8Period, quint64 liveFinalEpoch)
 {
   if (ft8Period < 0) ft8Period = currentFt8DecodePeriod ();
   auto const scheduledFt8 = Ft8MtdDecodeCoordinator::Stage::None != ft8Stage;
@@ -6430,7 +6486,7 @@ void MainWindow::decode (Ft8MtdDecodeCoordinator::Stage ft8Stage,
     m_decoderBackend->applySettings (decoderParams);
     if (deferFt8Final)
       {
-        auto pending = capturePendingFt8MtdDecode (ft8Period);
+        auto pending = capturePendingFt8MtdDecode (ft8Period, liveFinalEpoch);
         auto const action = m_ft8MtdDecodeCoordinator.deferFinal (std::move (pending));
         qWarning () << (Ft8MtdDecodeCoordinator::Action::ReplaceFinal == action
                          ? "Replacing pending FT8 final decode"
@@ -6444,6 +6500,8 @@ void MainWindow::decode (Ft8MtdDecodeCoordinator::Stage ft8Stage,
 
     auto const publishResult = publishDecodeRequest (
       decoderParams.newdat, ft8Stage, ft8Period);
+    if (DecodePublishResult::Published == publishResult && liveFinalEpoch)
+      networkFinalSubmitted (liveFinalEpoch, decoderParams.nzhsym);
     if (DecodePublishResult::Published == publishResult && m_mode == "JT65")
       m_jt65ClearAveragesPending = false;
     if (DecodePublishResult::Published == publishResult && m_mode == "Q65") {
@@ -6463,7 +6521,7 @@ void MainWindow::decode (Ft8MtdDecodeCoordinator::Stage ft8Stage,
         if (DecodePublishResult::Unavailable == publishResult
             && Ft8MtdDecodeCoordinator::Stage::Final == ft8Stage)
           {
-            auto pending = capturePendingFt8MtdDecode (ft8Period);
+            auto pending = capturePendingFt8MtdDecode (ft8Period, liveFinalEpoch);
             m_ft8MtdDecodeCoordinator.deferFinal (std::move (pending));
             qWarning () << "Deferring FT8 final decode while decoder starts"
                         << "period:" << ft8Period;
@@ -7190,10 +7248,11 @@ int MainWindow::configuredFt8MtdEarlyStageCount () const
 }
 
 std::unique_ptr<Ft8MtdDecodeCoordinator::PendingMtdDecode>
-MainWindow::capturePendingFt8MtdDecode (qint64 period)
+MainWindow::capturePendingFt8MtdDecode (qint64 period, quint64 liveFinalEpoch)
 {
   auto pending = std::make_unique<Ft8MtdDecodeCoordinator::PendingMtdDecode> ();
   pending->period = period;
+  pending->liveFinalEpoch = liveFinalEpoch;
   pending->request = m_decoderBackend->capture ();
   pending->context = currentDecodeOperatingContext ();
   pending->context.captureReceivedSamples (pending->request->settings ().kin);
@@ -7352,6 +7411,7 @@ MainWindow::DecodePublishResult MainWindow::publishPendingFt8Decode ()
               published.params, published.metadata, published.samples, pending.period);
         }
 #endif
+      networkFinalSubmitted (pending.liveFinalEpoch, pending.request->settings ().nzhsym);
       emitFt8DecoderInvocation (pending.request->settings ());
       qInfo () << "Published pending FT8 final decode"
                << "period:" << pending.period
@@ -7372,6 +7432,13 @@ MainWindow::DecodePublishResult MainWindow::publishPendingFt8Decode ()
     }
   if (DrainResult::Failed == outcome.result) return DecodePublishResult::Failed;
   return DecodePublishResult::Unavailable;
+}
+
+void MainWindow::resetReceiveContext (QString const& reason)
+{
+  cancelNetworkPreparation (reason);
+  m_networkHandoff.resetReception ();
+  cancelPendingFt8Decode (reason);
 }
 
 void MainWindow::cancelPendingFt8Decode (QString const& reason)
@@ -8698,9 +8765,112 @@ void MainWindow::rx_frequency_activity_cleared ()
 }
 
 //------------------------------------------------------------- //guiUpdate()
+bool MainWindow::networkTxSelected () const
+{
+#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
+  if (m_networkTxTestUtc.isValid ()) return true;
+#endif
+  return m_config.hamlib_audio_tx ();
+}
+
+bool MainWindow::scheduledNetworkTxMode () const
+{
+  return networkTxSelected () && !m_tci_audio && !m_tune
+    && (m_mode == "FT4" || (m_mode == "FT8"
+        && !(m_config.superFox () && m_specOp == SpecOp::FOX)));
+}
+
+void MainWindow::queueNetworkTxUpdate ()
+{
+  if (!m_networkHandoff.ready ()) return;
+  auto const id = m_networkHandoff.id ();
+  QMetaObject::invokeMethod (this, [this, id] {
+    if (!m_closing && id == m_networkHandoff.id () && m_networkHandoff.ready ())
+      guiUpdate ();
+  }, Qt::QueuedConnection);
+}
+
+void MainWindow::networkFinalSubmitted (quint64 epoch, int halfSymbols)
+{
+  if (m_networkHandoff.submitted (epoch))
+    {
+      qInfo () << "Network TX final decode submitted" << m_networkHandoff.id ()
+               << "epoch" << epoch << "half-symbol" << halfSymbols
+               << "elapsed ms" << m_networkStartClock.elapsed ();
+      queueNetworkTxUpdate ();
+    }
+}
+
+void MainWindow::releaseNetworkPreparation (qint64 id)
+{
+  if (!id) return;
+  m_closingPreparation = id;
+  auto * router = m_outputRouter;
+  QMetaObject::invokeMethod (router, [router, id] {router->cancelNetworkTx (id);},
+                             Qt::QueuedConnection);
+}
+
+void MainWindow::cancelNetworkPreparation (QString const& reason)
+{
+  auto const id = m_networkHandoff.take ();
+  if (!id) return;
+  m_networkTxLastAttemptedSlotMs = m_networkHandoff.plan ().slot_start_ms;
+  qInfo () << "Network TX preparation cancelled" << id << reason
+           << "elapsed ms" << m_networkStartClock.elapsed ();
+  releaseNetworkPreparation (id);
+  m_networkStartClock.invalidate ();
+}
+
+int MainWindow::txAudioDelayMs () const
+{
+  return m_mode == "FT4" ? 20 : static_cast<int> (1000 * m_config.txDelay ());
+}
+
+bool MainWindow::networkFinalExpected (qint64 slotMs) const
+{
+  // Local capture starts at sample zero on resume. Positioned Hamlib input
+  // fills the missing prefix and can still reach the final block.
+  auto const captureMs = qint64 {m_hsymStop} * m_FFTSize * 1000 / RX_SAMPLE_RATE;
+  return m_monitorStartedMs < slotMs
+    && (m_config.hamlib_audio_rx () || slotMs - m_monitorStartedMs >= captureMs);
+}
+
+bool MainWindow::prepareNetworkTx (NetworkTxStartPlan const& plan, qint64 periodMs, qint64 now)
+{
+  if (!m_auto || !m_outputRouter || m_closing || inSettings) return false;
+  if (now >= plan.latest_start_ms - txAudioDelayMs ())
+    {
+      m_networkTxLastAttemptedSlotMs = plan.slot_start_ms;
+      showStatusMessage (tr ("Skipping network TX because the TX delay exceeds the remaining start window."));
+      return false;
+    }
+  if (!m_networkHandoff.id ())
+    {
+      bool const expectFinal = m_monitoring && networkFinalExpected (plan.slot_start_ms);
+      auto const id = m_networkHandoff.begin (plan, periodMs, expectFinal);
+      m_networkStartClock.start ();
+      qInfo () << "Network TX preparing" << id << m_mode << "slot UTC ms" << plan.slot_start_ms
+               << "audio UTC ms" << plan.audio_start_ms << "waiting for final"
+               << m_networkHandoff.waitingForFinal ();
+      auto * router = m_outputRouter;
+      QMetaObject::invokeMethod (router, [router, id] {router->prepareNetworkTx (id);},
+                                 Qt::QueuedConnection);
+      return false;
+    }
+  return m_networkHandoff.ready () && m_networkHandoff.plan ().slot_start_ms == plan.slot_start_ms;
+}
+
+QDateTime MainWindow::guiUtcNow () const
+{
+#if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
+  if (m_networkTxTestUtc.isValid ()) return m_networkTxTestUtc;
+#endif
+  return QDateTime::currentDateTimeUtc ();
+}
+
 void MainWindow::guiUpdate()
 {
-  guiUpdateAt (QDateTime::currentDateTimeUtc ());
+  guiUpdateAt (guiUtcNow ());
 }
 
 void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
@@ -8728,12 +8898,33 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
   int nsec=ms/1000;
   double tsec=0.001*ms;
   double t2p=fmod(tsec,2*m_TRperiod);
-  bool const scheduledNetworkTx = m_config.hamlib_audio_tx () && !m_tune
-    && (m_mode == "FT4" || (m_mode == "FT8"
-        && !(m_config.superFox () && m_specOp == SpecOp::FOX)));
+  bool const scheduledNetworkTx = scheduledNetworkTxMode ();
   auto const networkStart = network_tx_start_plan (
     nowUtc.toMSecsSinceEpoch (), qRound64 (1000. * m_TRperiod), m_txFirst,
     m_mode == "FT4" ? 300 : 500, m_networkTxLastAttemptedSlotMs);
+  auto const nowMs = nowUtc.toMSecsSinceEpoch ();
+  if (m_networkHandoff.id ())
+    {
+      auto const& plan = m_networkHandoff.plan ();
+      if (nowMs >= plan.latest_start_ms - txAudioDelayMs ())
+        {
+          auto const reason = m_networkHandoff.waitingForFinal ()
+            ? tr ("Skipping network TX because the final receive decode was not submitted.")
+            : tr ("Skipping network TX because the stream or radio was not ready in time.");
+          cancelNetworkPreparation (reason);
+          showStatusMessage (reason);
+        }
+      else if (!scheduledNetworkTx || !m_auto || !networkStart.preparation_window_open
+               || plan.slot_start_ms != networkStart.slot_start_ms)
+        cancelNetworkPreparation (tr ("Scheduled transmission changed."));
+    }
+  if (m_keyedPreparation && nowMs >= m_networkTxLatestStartMs)
+    {
+      noteTxStopReason (TxEvidence::TxStopReason::Error);
+      stopTx ();
+      showStatusMessage (tr ("Skipping network TX because PTT or the TX delay missed the start window."));
+      return;
+    }
   m_s6=fmod(tsec,6.0);
   int nseq = fmod(double(nsec),m_TRperiod);
   m_tRemaining=m_TRperiod - fmod(tsec,m_TRperiod);
@@ -8840,12 +9031,16 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     if (startTransmit && m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall
         && m_waitCallTransmissionsRemaining == 0) {
       stopWCTimeout ();
-    } else if (startTransmit) {
+    } else if (startTransmit && (!scheduledNetworkTx
+               || prepareNetworkTx (networkStart, qRound64 (1000. * m_TRperiod), nowMs))) {
       cancelDialSteps ();
       m_networkTxAudioStartMs = scheduledNetworkTx ? networkStart.audio_start_ms : -1;
       m_networkTxLatestStartMs = scheduledNetworkTx ? networkStart.latest_start_ms : -1;
       if (scheduledNetworkTx)
-        m_networkTxLastAttemptedSlotMs = networkStart.slot_start_ms;
+        {
+          m_networkTxLastAttemptedSlotMs = networkStart.slot_start_ms;
+          m_keyedPreparation = m_networkHandoff.take ();
+        }
       setBestSPArmed (false);
       //### Allow late starts
       icw[0]=m_ncw;
@@ -9119,6 +9314,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
             failedPlanId, false));
           processBeaconActions (m_beaconTxController.txStopped (failedPlanId));
         }
+      releaseNetworkPreparation (std::exchange (m_keyedPreparation, 0));
       show_generated_message_error ();
       if (m_auto) auto_tx_mode (false);
       if (m_transmitting) {
@@ -9153,12 +9349,20 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
         if (n > 3) m_xSent=t.at(n-2) + " " + t.at(n-1);
       }
     }
+    if (m_keyedPreparation && !m_config.radio_mode_ready ())
+      {
+        requestTxStop (TxEvidence::TxStopReason::Error);
+        return;
+      }
     if (g_iptt == 1 && m_iptt0 == 0 && m_config.radio_mode_ready ()) {
       if (!liveEntryMode ())
         {
           beginTxEvidenceSession ();
         }
-      m_hamlibTxActive = m_outputRouter && !m_tci_audio && m_config.hamlib_audio_tx ();
+      m_hamlibTxActive = m_outputRouter && !m_tci_audio && networkTxSelected ();
+      if (m_keyedPreparation)
+        qInfo () << "Network TX PTT requested" << m_keyedPreparation
+                 << "elapsed ms" << m_networkStartClock.elapsed ();
       m_config.transceiver_ptt (true);
       m_tx_when_ready = true;
       if (m_tx_inhibited) startTxAudioAfterPttDelay ();
@@ -9642,6 +9846,11 @@ void MainWindow::useNextCall()
 bool MainWindow::startTx2()
 {
   if (m_closing || networkTxStopping ()) return false;
+  if (m_keyedPreparation && !scheduledNetworkTxMode ())
+    {
+      requestTxStop (TxEvidence::TxStopReason::Error);
+      return false;
+    }
   if (!m_config.radio_mode_ready ()) return false;
   if (jttyDrainInProgress()) return false;
   bool const jtty = m_jttyTxLifecycle.active () && !m_tune;
@@ -9804,7 +10013,7 @@ void MainWindow::noteTxModeChange (QString const& mode)
   if (mode != m_mode)
     {
       cancelWaitAndCallForContextChange ();
-      cancelPendingFt8Decode ("mode changed");
+      resetReceiveContext ("mode changed");
       setBestSPArmed (false);
     }
   if (mode != m_mode && m_beaconTxController.active ())
@@ -9885,6 +10094,7 @@ void MainWindow::captureJttyTxEvidenceTotals (qint64 servedSamples,
 
 void MainWindow::stopTx()
 {
+  releaseNetworkPreparation (std::exchange (m_keyedPreparation, 0));
   m_tx_when_ready = false;
   ptt1Timer.stop ();
   m_networkTxAudioStartMs = -1;
@@ -9983,7 +10193,7 @@ void MainWindow::stopTx()
 
 bool MainWindow::networkTxStopping () const
 {
-  return m_networkTxDrainPending || (m_hamlibTxActive && ptt0Timer.isActive ());
+  return m_closingPreparation || m_networkTxDrainPending || (m_hamlibTxActive && ptt0Timer.isActive ());
 }
 
 bool MainWindow::expireNetworkTxDrain (quint64 epoch)
@@ -9998,6 +10208,8 @@ void MainWindow::completeNetworkTxDrain (quint64 epoch)
 {
   if (m_closing || !m_networkTxDrainPending || epoch != m_networkTxDrainEpoch) return;
   m_networkTxDrainPending = false;
+  if (m_networkStartClock.isValid ())
+    qInfo () << "Network TX drained after ms" << m_networkStartClock.elapsed ();
   updateModeControlLock ();
   stopTxEvidence (0);
   ptt0Timer.start (0);
@@ -10008,6 +10220,11 @@ void MainWindow::completeNetworkTxDrain (quint64 epoch)
 void MainWindow::stopTx2()
 {
   if (m_closing) return;
+  if (m_hamlibTxActive && m_networkStartClock.isValid ())
+    {
+      qInfo () << "Network TX PTT release requested after ms" << m_networkStartClock.elapsed ();
+      m_networkStartClock.invalidate ();
+    }
   m_hamlibTxActive = false;
   // Preserve the originating plan IDs for delayed PTT-off completion; the live
   // mode may no longer be the mode that started Tx or Tune.
@@ -10169,6 +10386,7 @@ void MainWindow::ba2msg(QByteArray ba, char message[])             //ba2msg()
 
 void MainWindow::on_txFirstCheckBox_stateChanged(int nstate)        //TxFirst
 {
+  if (m_txFirst != (nstate == 2)) cancelNetworkPreparation (tr ("TX period changed."));
   m_txFirst = (nstate==2);
 }
 
@@ -13553,7 +13771,7 @@ void MainWindow::handle_transceiver_failure (QString const& reason)
 void MainWindow::stop_transmit_on_rig_failure (QString const& reason)
 {
   noteTxStopReason (TxEvidence::TxStopReason::Error);
-  if (m_hamlibTxActive || m_transmitting || m_tune || m_tx_when_ready
+  if (m_networkHandoff.id () || m_hamlibTxActive || m_transmitting || m_tune || m_tx_when_ready
       || m_networkTxDrainPending || g_iptt == 1)
     requestTxStop (TxEvidence::TxStopReason::Error);
   m_tx_when_ready = false;
@@ -13718,7 +13936,7 @@ void MainWindow::dispatchTxRequest (TxEvidence::TxRequest const& request)
   bool const useTciAudio = request.mode == QStringLiteral ("JTTY") && !request.tuning
     ? m_jttyTxLifecycle.backend () == JttyTxLifecycle::Backend::Tci
     : m_tci_audio;
-  m_hamlibTxActive = !useTciAudio && m_outputRouter && m_config.hamlib_audio_tx ();
+  m_hamlibTxActive = !useTciAudio && m_outputRouter && networkTxSelected ();
   if (useTciAudio)
     {
       if (!request.tuning && rigTuneTimer.isActive ())
@@ -13764,10 +13982,12 @@ void MainWindow::transmit (double snr)
                                : TxAudioQueueEpoch::invalid ();
   request.tuning = m_tune;
   request.silent = m_tune && m_footswitchTune;
-  if (m_config.hamlib_audio_tx () && !m_tune
-      && (m_mode == "FT4" || (m_mode == "FT8"
-          && !(m_config.superFox () && m_specOp == SpecOp::FOX))))
+  if (scheduledNetworkTxMode ())
     {
+      request.network_preparation_id = std::exchange (m_keyedPreparation, 0);
+      if (request.network_preparation_id)
+        qInfo () << "Network TX playback requested" << request.network_preparation_id
+                 << "elapsed ms" << m_networkStartClock.elapsed () << "generation" << txGeneration.value ();
       request.scheduled_audio_start_ms = m_networkTxAudioStartMs;
       request.scheduled_latest_start_ms = m_networkTxLatestStartMs;
     }

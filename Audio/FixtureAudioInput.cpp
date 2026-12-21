@@ -192,7 +192,8 @@ void FixtureAudioInput::resume ()
       m_sink->reset ();
     }
   m_suspended = false;
-  if (m_emitting && m_framesEmitted)
+  // Handoff checkpoints own their capture clock across simulated TX pauses.
+  if (m_emitting && m_framesEmitted && m_profile != Profile::ReceiveHandoff)
     {
       m_pacingStartMs = QDateTime::currentMSecsSinceEpoch ()
         - (m_framesEmitted * 1000 / m_inputSampleRate);

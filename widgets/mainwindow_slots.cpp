@@ -185,6 +185,7 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
       m_auto = checked;
       if (pounce && !m_pounceSelectionTimer.isActive ()) m_pounceSelectionTimer.start (3000);
   } else {
+      cancelNetworkPreparation (tr ("Enable Tx disabled."));
       endQsoRepeat (QsoRepeatEnd::OperatorStop);
       cancelAutomaticCQSelection ();
       m_auto = false;
@@ -608,6 +609,7 @@ void MainWindow::requestTxStop (TxEvidence::TxStopReason reason)
   setBestSPArmed (false);
   m_networkTxAudioStartMs = -1;
   noteTxStopReason (reason);
+  cancelNetworkPreparation (tr ("Transmission stopped."));
   bool const pending_start = m_tx_when_ready || ptt1Timer.isActive () || m_networkTxDrainPending;
   m_tx_when_ready = false;
   ptt1Timer.stop ();

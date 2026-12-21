@@ -913,6 +913,8 @@ qint64 Detector::writeData (char const * data, qint64 maxSize)
     if(!m_positionedWrite && !continuous && m_last_period_offset_ms >= 0 && mstr < m_last_period_offset_ms) {
       resetPeriodBuffer ();
     }
+    if (!m_positionedWrite && !continuous && !m_receiveAudioProducer.frames ())
+      m_receiveAudioProducer.setLocalPeriodStart (now_ms - mstr);
     m_last_period_offset_ms = mstr;
     if (continuous) continuousNotify = m_jttyPublisher.begin (now_ms);
 

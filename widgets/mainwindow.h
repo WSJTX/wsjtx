@@ -104,6 +104,7 @@ namespace DecoderIpc {class Session;}
 #include "HighlightPolicies.hpp"
 #include "DecoderBackend.hpp"
 #include "Ft8MtdDecodeCoordinator.hpp"
+#include "NetworkTxHandoff.hpp"
 #include "RigFrequencyChangePolicy.hpp"
 #include "BeaconTxController.hpp"
 #include "FootswitchInput.hpp"
@@ -422,6 +423,8 @@ private:
   void setupEcho ();
   void setupFreqCal ();
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
+  friend class ReceiveHandoffTestController;
+  QDateTime m_networkTxTestUtc;
   friend class BestSPApplicationTestController;
   friend class WaitFeaturesApplicationTestController;
   friend class OperatingBandApplicationTestController;
@@ -1003,6 +1006,7 @@ private:
   void recordRawTxPlayout (TxEvidence::TxRawPlayoutSnapshot const& snapshot);
   void noteTxStopReason (TxEvidence::TxStopReason reason);
   void requestTxStop (TxEvidence::TxStopReason reason);
+  QDateTime guiUtcNow () const;
   void guiUpdateAt (QDateTime const& nowUtc);
   void noteTxModeChange (QString const& mode);
   void updateModeControlLock ();
@@ -1323,6 +1327,20 @@ private:
   void handleReceiveAudio (ReceiveAudio audio);
   void showSoundOutMessage (QString const& message);
   bool networkTxStopping () const;
+  void cancelNetworkPreparation (QString const& reason);
+  void releaseNetworkPreparation (qint64 id);
+  bool networkTxSelected () const;
+  bool scheduledNetworkTxMode () const;
+  void queueNetworkTxUpdate ();
+  void networkFinalSubmitted (quint64 epoch, int halfSymbols);
+  bool networkFinalExpected (qint64 slotMs) const;
+  bool prepareNetworkTx (NetworkTxStartPlan const&, qint64 periodMs, qint64 now);
+  int txAudioDelayMs () const;
+  NetworkTxHandoff m_networkHandoff;
+  qint64 m_keyedPreparation {0};
+  qint64 m_closingPreparation {0};
+  qint64 m_monitorStartedMs {-1};
+  QElapsedTimer m_networkStartClock;
   bool expireNetworkTxDrain (quint64 epoch);
   void completeNetworkTxDrain (quint64 epoch);
   bool m_hamlibTxActive {false};
@@ -2161,14 +2179,16 @@ private:
       Ft8MtdDecodeCoordinator::Stage ft8Stage = Ft8MtdDecodeCoordinator::Stage::None,
       qint64 ft8Period = -1);
   DecodePublishResult publishPendingFt8Decode ();
-  void decode (Ft8MtdDecodeCoordinator::Stage stage, qint64 ft8Period = -1);
+  void decode (Ft8MtdDecodeCoordinator::Stage stage, qint64 ft8Period = -1,
+               quint64 liveFinalEpoch = 0);
   qint64 currentFt8DecodePeriod () const;
   QDateTime receiveDateTime () const;
   void beginDecoderInput ();
   bool usesFt8MtdFinal () const;
   int configuredFt8MtdEarlyStageCount () const;
   std::unique_ptr<Ft8MtdDecodeCoordinator::PendingMtdDecode>
-    capturePendingFt8MtdDecode (qint64 period);
+    capturePendingFt8MtdDecode (qint64 period, quint64 liveFinalEpoch);
+  void resetReceiveContext (QString const& reason);
   void cancelPendingFt8Decode (QString const& reason);
   void reportFt8BackpressureDecision (
       Ft8MtdDecodeCoordinator::Decision const& decision, qint64 period);
