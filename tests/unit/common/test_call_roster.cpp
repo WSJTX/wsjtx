@@ -498,6 +498,7 @@ void TestCallRoster::widgetCallsOnlyTheSelectedDecode ()
   table->sortByColumn (CallRosterModel::Snr, Qt::DescendingOrder);
   widget.show ();
 
+  qRegisterMetaType<Qt::KeyboardModifiers> ("Qt::KeyboardModifiers");
   QSignalSpy calls (&widget, &ActiveStations::callRosterCallRequested);
   QVERIFY (calls.isValid ());
   auto const pos = [&] (int row, CallRosterModel::Column column) {
@@ -739,7 +740,7 @@ void TestCallRoster::accessibilityTextAndKeyboardShortcuts ()
   caller.workedDxccOnBand = false;
   caller.workedGridOnBandKnown = true;
   caller.workedGridOnBand = false;
-  caller.wantedRuleNames = {QStringLiteral ("Island")};
+  caller.wantedRuleNames = QStringList {QStringLiteral ("Island")};
   caller.lotwUser = true;
   model->upsertDecode (caller, now);
 
