@@ -5319,23 +5319,11 @@ void Configuration::impl::accept ()
   presented_rig_params_ = temp_rig_params;
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
   is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
-  // Check to see whether SoundInThread must be restarted,
-  // and save user parameters.
-  {
-    auto const& selected_device = ui_->sound_input_combo_box->currentData ().value<audio_info_type> ().first;
-    if (selected_device != next_audio_input_device_)
-      {
-        next_audio_input_device_ = selected_device;
-      }
-  }
 
-  {
-    auto const& selected_device = ui_->sound_output_combo_box->currentData ().value<audio_info_type> ().first;
-    if (selected_device != next_audio_output_device_)
-      {
-        next_audio_output_device_ = selected_device;
-      }
-  }
+  // Qt 6 compares devices by ID and direction. A renamed device still
+  // needs its new description saved even when the stream can keep running.
+  next_audio_input_device_ = ui_->sound_input_combo_box->currentData ().value<audio_info_type> ().first;
+  next_audio_output_device_ = ui_->sound_output_combo_box->currentData ().value<audio_info_type> ().first;
 
   if (next_audio_input_channel_ != static_cast<AudioDevice::Channel> (ui_->sound_input_channel_combo_box->currentIndex ()))
     {
@@ -5351,9 +5339,9 @@ void Configuration::impl::accept ()
 
   if (audio_input_device_ != next_audio_input_device_ || next_audio_input_device_.isNull ())
     {
-      audio_input_device_ = next_audio_input_device_;
       restart_sound_input_device_ = true;
     }
+  audio_input_device_ = next_audio_input_device_;
   if (audio_input_channel_ != next_audio_input_channel_)
     {
       audio_input_channel_ = next_audio_input_channel_;
@@ -5361,9 +5349,9 @@ void Configuration::impl::accept ()
     }
   if (audio_output_device_ != next_audio_output_device_ || next_audio_output_device_.isNull ())
     {
-      audio_output_device_ = next_audio_output_device_;
       restart_sound_output_device_ = true;
     }
+  audio_output_device_ = next_audio_output_device_;
   if (audio_output_channel_ != next_audio_output_channel_)
     {
       audio_output_channel_ = next_audio_output_channel_;
