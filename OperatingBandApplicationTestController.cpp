@@ -52,6 +52,7 @@
 #include "ui_mainwindow.h"
 #include "widgets/CallRosterWidget.hpp"
 #include "widgets/Theme.hpp"
+#include "widgets/WideGraphAdsDock.hpp"
 #include "widgets/activeStations.h"
 #include "widgets/echograph.h"
 #include "widgets/fastgraph.h"
@@ -465,7 +466,7 @@ void OperatingBandApplicationTestController::begin ()
     {
       scenario_ = "unavailable saved mode at startup";
       if (!require (window_->m_mode == "FT8" && window_->ui->actionFT8->isChecked ()
-                    && !window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+                    && !WideGraphAdsDock::isHidden (window_->m_wideGraphDock) && window_->m_fastGraph->isHidden ()
                     && window_->m_echoGraph->isHidden (),
                     "Unavailable saved mode did not start in FT8 with Wide Graph.")) return;
     }
@@ -1679,7 +1680,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
   window_->ui->actionEcho->trigger ();
   if (!require (!window_->m_monitoring && !window_->ui->monitorButton->isChecked (),
                 "Same-band Echo entry returned with Monitor enabled.")) return false;
-  if (!require (!window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+  if (!require (!WideGraphAdsDock::isHidden (window_->m_wideGraphDock) && window_->m_fastGraph->isHidden ()
                 && !window_->m_echoGraph->isHidden (),
                 "Echo entry did not show its wide and supplemental spectrum graphs.")) return false;
   if (!waitUntil ([&] {
@@ -1697,7 +1698,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 "An external Echo band change did not stop Monitor.")) return false;
 
   window_->ui->actionFT8->trigger ();
-  if (!require (!window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
+  if (!require (!WideGraphAdsDock::isHidden (window_->m_wideGraphDock) && window_->m_fastGraph->isHidden ()
                 && window_->m_echoGraph->isHidden (),
                 "Leaving Echo did not restore the wide graph and hide the supplemental graph.")) return false;
   if (!require (window_->m_config.enable_VHF_features (), "Submode restore needs the VHF features.")) return false;
@@ -2003,26 +2004,27 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && window_->ui->cbFast9->isChecked () && window_->ui->sbSubmode->value () == 4
                 && window_->m_TRperiod == 15 && window_->ui->RxFreqSpinBox->value () == 1200,
                 "Fast JT9 setup overwrote the remote configuration's submode, period, or RX audio frequency.")) return false;
-  if (!require (window_->m_wideGraph->isHidden () && !window_->m_fastGraph->isHidden (),
+  if (!require (WideGraphAdsDock::isHidden (window_->m_wideGraphDock) && !window_->m_fastGraph->isHidden (),
                 "Fast JT9 did not select the fast spectrum graph.")) return false;
   auto const saved_jt9_fast = window_->m_settings->value ("JT9_Fast", false);
   window_->m_settings->setValue ("JT9_Fast", true);
-  window_->m_wideGraph->setWindowState (Qt::WindowMinimized);
+  auto * wideGraphWindow = window_->m_wideGraph->window ();
+  wideGraphWindow->setWindowState (Qt::WindowMinimized);
   window_->ui->actionFreqCal->trigger ();
   if (!waitUntil ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return !state.pendingRx && !state.pendingTx && !window_->m_modeEntries.active ();
   }, "FreqCal entry from fast JT9 did not finish.")) return false;
   if (!require (window_->m_mode == "FreqCal" && !window_->m_bFast9 && !window_->m_bFastMode
-                && !window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden ()
-                && !window_->m_wideGraph->isMinimized ()
+                && !WideGraphAdsDock::isHidden (window_->m_wideGraphDock) && window_->m_fastGraph->isHidden ()
+                && !wideGraphWindow->isMinimized ()
                 && !window_->ui->sbTR->isHidden () && window_->ui->TxFreqSpinBox->isHidden ()
                 && window_->m_settings->value ("JT9_Fast").toBool (),
                 "FreqCal inherited fast JT9 processing, presentation, or controls.")) return false;
   window_->m_settings->setValue ("JT9_Fast", saved_jt9_fast);
   window_->ui->actionFT8->trigger ();
   if (!require (!window_->m_bFast9 && !window_->m_bFastMode
-                && !window_->m_wideGraph->isHidden () && window_->m_fastGraph->isHidden (),
+                && !WideGraphAdsDock::isHidden (window_->m_wideGraphDock) && window_->m_fastGraph->isHidden (),
                 "Leaving fast JT9 did not restore non-fast state and the wide graph.")) return false;
   if (!setFrequency (14074000, true)) return false;
   bool gui_tick = false;

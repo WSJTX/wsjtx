@@ -1507,7 +1507,7 @@ set_target_properties (wsjtx PROPERTIES
 
 target_include_directories (wsjtx PRIVATE ${FFTW3_INCLUDE_DIRS})
 # Static Qt consumers must precede the selected Fortran archive.
-target_link_libraries (wsjtx PRIVATE ${WSJT_QT_PACKAGE}::SerialPort ${WSJT_QT_PACKAGE}::Network wsjt_cxx wsjt_qt wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
+target_link_libraries (wsjtx PRIVATE ads::${WSJT_QT_ADS_PACKAGE} ${WSJT_QT_PACKAGE}::SerialPort ${WSJT_QT_PACKAGE}::Network wsjt_cxx wsjt_qt wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
 # On macOS the app links the non-OpenMP variant while jt9 carries the GNU
 # OpenMP runtime separately; this keeps Apple Clang libomp out of the bundle.
 if ((NOT WSJT_BUILD_FORTRAN_OPENMP) OR APPLE)

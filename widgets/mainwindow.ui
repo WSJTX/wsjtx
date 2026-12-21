@@ -5328,6 +5328,8 @@ Double-click to reset to the standard 73 message</string>
     <addaction name="actionEnable_QSY_Popups"/>
     <addaction name="actionBand_Buttons"/>
     <addaction name="actionVHF_UHF_Buttons"/>
+    <addaction name="separator"/>
+    <addaction name="actionReset_Window_Layout"/>
    </widget>
    <widget class="QMenu" name="menuFilters">
     <property name="title">
@@ -5579,6 +5581,11 @@ Double-click to reset to the standard 73 message</string>
   <action name="actionWide_Waterfall">
    <property name="text">
     <string>Waterfall</string>
+   </property>
+  </action>
+  <action name="actionReset_Window_Layout">
+   <property name="text">
+    <string>Reset Window Layout</string>
    </property>
   </action>
   <action name="actionOpen">

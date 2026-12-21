@@ -793,6 +793,7 @@ jobs:
           SOUNDDIR="${APP}/Contents/Resources/sounds"
 
           test -s "${DOCDIR}/BOOST-LICENSE.txt"
+          test -s "${DOCDIR}/QT-ADS-LICENSE.txt"
 
           for file in cty.dat cty.dat_copyright.txt grid.dat sat.dat eclipse.txt ALLCALL7.TXT JPLEPH; do
             if [ ! -f "${DATADIR}/${file}" ]; then
@@ -1049,6 +1050,7 @@ jobs:
           test -x "$CHECK_PAYLOAD/wsjtx-component.pkg/Payload/Applications/wsjtx.app/Contents/MacOS/map65"
           APP_PAYLOAD="$CHECK_PAYLOAD/wsjtx-component.pkg/Payload/Applications/wsjtx.app"
           test -s "${APP_PAYLOAD}/Contents/Resources/doc/wsjtx/BOOST-LICENSE.txt"
+          test -s "${APP_PAYLOAD}/Contents/Resources/doc/wsjtx/QT-ADS-LICENSE.txt"
           if [ "$QT_MAJOR" = 6 ]; then
             test -s "$APP_PAYLOAD/Contents/Resources/doc/wsjtx/qt6/NOTICE.txt"
           fi

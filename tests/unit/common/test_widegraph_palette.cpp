@@ -6,8 +6,11 @@
 #include <QComboBox>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QLayout>
+#include <QMainWindow>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSpinBox>
 
 #include <algorithm>
 #include <array>
@@ -16,10 +19,16 @@
 #include <QTemporaryDir>
 #include <QTimer>
 
+#include "DockAreaWidget.h"
+#include "DockManager.h"
+#include "DockOverlay.h"
+#include "DockWidget.h"
+#include "FloatingDockContainer.h"
 #include "L10nLoader.hpp"
 #include "Logger.hpp"
 #include "ToolWindowTestHost.hpp"
 #include "commons.h"
+#include "widgets/WideGraphAdsDock.hpp"
 #include "widgets/widegraph.h"
 #include "widgets/plotter.h"
 
@@ -473,6 +482,262 @@ private Q_SLOTS:
     QCOMPARE (host.cancels, 1);
     embedded.saveSettings ();
     QCOMPARE (settings.value ("WideGraph/geometry").toByteArray (), savedGeometry);
+  }
+
+  void adsDropTargetsStayCenteredDuringDrag ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    QMainWindow mainWindow;
+    mainWindow.setAttribute (Qt::WA_DontShowOnScreen);
+    mainWindow.setCentralWidget (new QWidget {&mainWindow});
+    auto const host = WideGraphAdsDock::create (&mainWindow, &settings);
+    mainWindow.resize (876, 500);
+    mainWindow.show ();
+
+    // Windows detaches the overlays and crosses from the manager during setup.
+    QList<ads::CDockOverlay *> overlays;
+    QList<ads::CDockOverlayCross *> crosses;
+    for (auto * widget : QApplication::allWidgets ())
+      {
+        if (auto * overlay = qobject_cast<ads::CDockOverlay *> (widget)) overlays.append (overlay);
+        if (auto * cross = qobject_cast<ads::CDockOverlayCross *> (widget)) crosses.append (cross);
+      }
+    QCOMPARE (overlays.size (), 2);
+    QCOMPARE (crosses.size (), 2);
+    auto const center = host.manager->mapToGlobal (host.manager->rect ().center ());
+    for (auto * overlay : overlays)
+      {
+        overlay->setAllowedAreas (ads::AllDockAreas);
+        QCOMPARE (overlay->allowedAreas (), ads::TopDockWidgetArea | ads::BottomDockWidgetArea);
+        overlay->showOverlay (host.manager, center);
+        auto const cross = std::find_if (crosses.cbegin (), crosses.cend (),
+                                         [] (auto * widget) { return widget->isVisible (); });
+        QVERIFY (cross != crosses.cend ());
+        (*cross)->layout ()->activate ();
+
+        ads::DockWidgetAreas targets;
+        for (auto * indicator : (*cross)->findChildren<QWidget *> (QString {}, Qt::FindDirectChildrenOnly))
+          {
+            if (!indicator->isVisible ()) continue;
+            auto const y = indicator->mapToGlobal (indicator->rect ().center ()).y ();
+            auto const area = y < center.y () ? ads::TopDockWidgetArea : ads::BottomDockWidgetArea;
+            QVERIFY (!targets.testFlag (area));
+            targets |= area;
+            auto const offset = indicator->width () / 4;
+            for (int dx : {-offset, offset})
+              {
+                QPoint const pos {center.x () + dx, y};
+                // Qt-ADS refreshes the outer areas on each move. Release can precede the next layout pass.
+                overlay->setAllowedAreas (ads::OuterDockAreas);
+                QCOMPARE (overlay->showOverlay (host.manager, pos), area);
+                QCOMPARE (overlay->dropAreaUnderCursor (pos), area);
+              }
+          }
+        QCOMPARE (targets, ads::TopDockWidgetArea | ads::BottomDockWidgetArea);
+        QCOMPARE (overlay->allowedAreas (), targets);
+        overlay->hideOverlay ();
+      }
+  }
+
+  void adsDockHostMigrationPersistenceEscapeAndReset ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    auto const originalAppName = QApplication::applicationName ();
+    QApplication::setApplicationName (QStringLiteral ("WSJT-X - Rig1"));
+    struct AppNameGuard {
+      QString previous;
+      ~AppNameGuard () { QApplication::setApplicationName (previous); }
+    } appNameGuard {originalAppName};
+
+    QSize const legacySize {std::min (900, QApplication::primaryScreen ()->availableGeometry ().width ()), 320};
+    QByteArray legacyGeometry;
+    {
+      WideGraph legacy {&settings};
+      legacy.setAttribute (Qt::WA_DontShowOnScreen);
+      legacy.resize (legacySize);
+      legacy.saveSettings ();
+      legacyGeometry = settings.value ("WideGraph/geometry").toByteArray ();
+      QVERIFY (!legacyGeometry.isEmpty ());
+    }
+
+    // 1. First upgrade (empty state) migrates to floating with legacy geometry.
+    QByteArray dockedState;
+    {
+      struct CancelMainWindow final : QMainWindow
+      {
+        int cancels {0};
+        void keyPressEvent (QKeyEvent * event) override
+        {
+          if (event->matches (QKeySequence::Cancel)) ++cancels;
+          else QMainWindow::keyPressEvent (event);
+        }
+      } mainWindow;
+      mainWindow.setAttribute (Qt::WA_DontShowOnScreen);
+      mainWindow.setCentralWidget (new QWidget {&mainWindow});
+      auto const host = WideGraphAdsDock::create (&mainWindow, &settings);
+      QVERIFY (host.manager && host.dock && host.wideGraph);
+      QCOMPARE (host.dock->objectName (), QString::fromLatin1 (WideGraphAdsDock::object_name));
+      QVERIFY (!host.wideGraph->isWindow ());
+      QVERIFY (WideGraphAdsDock::isHidden (host.dock));
+
+      QVERIFY (!WideGraphAdsDock::restoreState (&mainWindow, host.manager, host.dock, QByteArray {}, legacyGeometry));
+      QVERIFY (host.dock->isInFloatingContainer ());
+      QVERIFY (host.dock->isClosed ());
+      QCOMPARE (host.dock->windowTitle (), QStringLiteral ("WSJT-X - Rig1 - Wide Graph"));
+      auto * floating = host.dock->floatingDockContainer ();
+      QVERIFY (floating);
+      QCOMPARE (floating->parentWidget (), nullptr);
+      QVERIFY (floating->windowFlags ().testFlag (Qt::WindowMinimizeButtonHint));
+      floating->setAttribute (Qt::WA_DontShowOnScreen);
+      QCOMPARE (floating->size (), legacySize);
+
+      // Floating Escape closes the dock, persists waterfall settings immediately,
+      // leaves legacy WideGraph/geometry untouched, and does not reach MainWindow.
+      WideGraphAdsDock::ensureVisible (host.dock);
+      QCoreApplication::processEvents ();
+      QVERIFY (!host.dock->isClosed ());
+      QVERIFY (host.dock->isFloating ());
+      QCOMPARE (host.wideGraph->window (), floating);
+      auto * fStart = host.wideGraph->findChild<QSpinBox *> ("fStartSpinBox");
+      QVERIFY (fStart);
+      fStart->setValue (300);
+      QTest::keyClick (host.wideGraph, Qt::Key_Escape);
+      QVERIFY (host.dock->isClosed ());
+      QCOMPARE (settings.value ("WideGraph/StartFreq").toInt (), 300);
+      QCOMPARE (settings.value ("WideGraph/geometry").toByteArray (), legacyGeometry);
+      QCOMPARE (mainWindow.cancels, 0);
+
+      WideGraphAdsDock::ensureVisible (host.dock);
+      floating = host.dock->floatingDockContainer ();
+      QVERIFY (floating);
+      floating->setAttribute (Qt::WA_DontShowOnScreen);
+      floating->hide ();
+      QVERIFY (!host.dock->isClosed ());
+      QVERIFY (floating->isHidden ());
+      WideGraphAdsDock::ensureVisible (host.dock);
+      QVERIFY (floating->isVisible ());
+
+      floating->setWindowState (Qt::WindowMinimized);
+      QVERIFY (floating->isMinimized ());
+      WideGraphAdsDock::ensureVisible (host.dock);
+      QVERIFY (!floating->isMinimized ());
+      QVERIFY (floating->isVisible ());
+
+      // Showing or activating an already maximized window must preserve its size.
+      floating->showMaximized ();
+      QCoreApplication::processEvents ();
+      QVERIFY (floating->isMaximized ());
+      WideGraphAdsDock::ensureVisible (host.dock);
+      QVERIFY (floating->isMaximized ());
+      WideGraphAdsDock::activate (host.dock);
+      QVERIFY (floating->isMaximized ());
+      floating->showNormal ();
+      QCoreApplication::processEvents ();
+
+      // Docking into Bottom area updates the title and lets Escape propagate to MainWindow.
+      host.manager->addDockWidget (ads::BottomDockWidgetArea, host.dock);
+      mainWindow.show ();
+      WideGraphAdsDock::ensureVisible (host.dock);
+      QCoreApplication::processEvents ();
+      QVERIFY (!host.dock->isFloating ());
+      QCOMPARE (host.wideGraph->window (), &mainWindow);
+      QCOMPARE (host.dock->windowTitle (), QStringLiteral ("Wide Graph"));
+      QTest::keyClick (host.wideGraph, Qt::Key_Escape);
+      QVERIFY (!host.dock->isClosed ());
+      QCOMPARE (mainWindow.cancels, 1);
+
+      // hide() followed by ensureVisible() keeps the docked placement.
+      WideGraphAdsDock::hide (host.dock);
+      QVERIFY (host.dock->isClosed ());
+      QVERIFY (WideGraphAdsDock::isHidden (host.dock));
+      WideGraphAdsDock::ensureVisible (host.dock);
+      QVERIFY (!host.dock->isClosed ());
+      QVERIFY (!WideGraphAdsDock::isHidden (host.dock));
+      QVERIFY (!host.dock->isFloating ());
+
+      dockedState = host.manager->saveState (WideGraphAdsDock::state_version);
+      QVERIFY (!dockedState.isEmpty ());
+    }
+
+    // 2. Subsequent launch restores the Bottom-docked state while keeping initial
+    //    visibility closed until caller shows it, and resetLayout floats at default size.
+    {
+      QMainWindow mainWindow;
+      mainWindow.setAttribute (Qt::WA_DontShowOnScreen);
+      mainWindow.setCentralWidget (new QWidget {&mainWindow});
+      auto const host = WideGraphAdsDock::create (&mainWindow, &settings);
+      auto * const start = host.wideGraph->findChild<QSpinBox *> ("fStartSpinBox");
+      QVERIFY (start);
+      start->setValue (300);
+      settings.setValue ("WideGraph/StartFreq", 500);
+
+      QVERIFY (WideGraphAdsDock::restoreState (&mainWindow, host.manager, host.dock, dockedState, legacyGeometry));
+      QVERIFY (host.dock->isClosed ());
+      QVERIFY (!host.dock->isFloating ());
+      QCOMPARE (host.dock->windowTitle (), QStringLiteral ("Wide Graph"));
+      QCOMPARE (settings.value ("WideGraph/StartFreq").toInt (), 500);
+
+      mainWindow.show ();
+      WideGraphAdsDock::ensureVisible (host.dock);
+      QCoreApplication::processEvents ();
+      QVERIFY (!host.dock->isClosed ());
+      QVERIFY (!host.dock->isFloating ());
+
+      WideGraphAdsDock::resetLayout (&mainWindow, host.manager, host.dock);
+      QVERIFY (host.dock->isFloating ());
+      QVERIFY (!host.dock->isClosed ());
+      auto * floating = host.dock->floatingDockContainer ();
+      QVERIFY (floating);
+      QVERIFY (floating->size () != legacySize);
+      QCOMPARE (host.dock->windowTitle (), QStringLiteral ("WSJT-X - Rig1 - Wide Graph"));
+    }
+
+    // 3. Corrupt saved state falls back to floating at legacyGeometry.
+    {
+      QMainWindow mainWindow;
+      mainWindow.setAttribute (Qt::WA_DontShowOnScreen);
+      mainWindow.setCentralWidget (new QWidget {&mainWindow});
+      auto const host = WideGraphAdsDock::create (&mainWindow, &settings);
+
+      QVERIFY (!WideGraphAdsDock::restoreState (&mainWindow, host.manager, host.dock,
+                                                QByteArrayLiteral ("corrupt-state"), legacyGeometry));
+      QVERIFY (host.dock->isInFloatingContainer ());
+      QVERIFY (host.dock->isClosed ());
+      auto * floating = host.dock->floatingDockContainer ();
+      QVERIFY (floating);
+      QCOMPARE (floating->size (), legacySize);
+      QCOMPARE (host.dock->windowTitle (), QStringLiteral ("WSJT-X - Rig1 - Wide Graph"));
+    }
+
+    // 4. A previously saved sideways docked layout is normalized back to floating on restore.
+    QByteArray sidewaysState;
+    {
+      QMainWindow mainWindow;
+      mainWindow.setAttribute (Qt::WA_DontShowOnScreen);
+      mainWindow.setCentralWidget (new QWidget {&mainWindow});
+      auto const host = WideGraphAdsDock::create (&mainWindow, &settings);
+      host.manager->addDockWidget (ads::LeftDockWidgetArea, host.dock);
+      mainWindow.show ();
+      WideGraphAdsDock::ensureVisible (host.dock);
+      QCoreApplication::processEvents ();
+      sidewaysState = host.manager->saveState (WideGraphAdsDock::state_version);
+      QVERIFY (!sidewaysState.isEmpty ());
+    }
+    {
+      QMainWindow mainWindow;
+      mainWindow.setAttribute (Qt::WA_DontShowOnScreen);
+      mainWindow.setCentralWidget (new QWidget {&mainWindow});
+      auto const host = WideGraphAdsDock::create (&mainWindow, &settings);
+      QVERIFY (!WideGraphAdsDock::restoreState (&mainWindow, host.manager, host.dock,
+                                                sidewaysState, legacyGeometry));
+      QVERIFY (host.dock->isInFloatingContainer ());
+      QVERIFY (WideGraphAdsDock::isHidden (host.dock));
+      QCOMPARE (host.dock->windowTitle (), QStringLiteral ("WSJT-X - Rig1 - Wide Graph"));
+    }
   }
 };
 

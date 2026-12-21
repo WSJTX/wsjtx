@@ -674,12 +674,13 @@ wsjt_qt_add_resources (test_widegraph_palette_RCC ${CMAKE_CURRENT_BINARY_DIR}/te
 wsjt_qt_wrap_ui (test_widegraph_palette_UIS ${CMAKE_SOURCE_DIR}/widgets/widegraph.ui)
 add_executable (test_widegraph_palette test_widegraph_palette.cpp
   ${CMAKE_SOURCE_DIR}/widgets/widegraph.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/WideGraphAdsDock.cpp
   ${CMAKE_SOURCE_DIR}/widgets/plotter.cpp
   ${CMAKE_SOURCE_DIR}/widgets/JttySpectrum.cpp
   ${test_widegraph_palette_UIS}
   ${test_l10n_QM_FILES} ${test_l10n_RCC} ${test_widegraph_palette_RCC})
 target_include_directories (test_widegraph_palette PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries (test_widegraph_palette wsjt_qt wsjt_cxx wsjt_fort_common
+target_link_libraries (test_widegraph_palette ads::${WSJT_QT_ADS_PACKAGE} wsjt_qt wsjt_cxx wsjt_fort_common
   Boost::log_setup ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_widegraph_palette test_widegraph_palette)
 set_tests_properties (test_widegraph_palette PROPERTIES

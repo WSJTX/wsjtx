@@ -2,6 +2,7 @@
 #include "mainwindow.h"
 #include "Call3.hpp"
 #include "Theme.hpp"
+#include "WideGraphAdsDock.hpp"
 #include "RoundRobinSelection.hpp"
 #include "FastDecode.hpp"
 
@@ -630,7 +631,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_WSPR_band_hopping {m_settings, &m_config, this},
   m_rigErrorMessageBox {MessageBox::Critical, tr ("Rig Control Error")
       , MessageBox::Cancel | MessageBox::Ok | MessageBox::Retry, this},
-  m_wideGraph (new WideGraph(m_settings)),
   m_echoGraph (new EchoGraph(m_settings)),
   m_fastGraph (new FastGraph(m_settings)),
   m_logDlg (new LogQSO (program_title (), m_settings, &m_config, &m_logBook, this)),
@@ -785,6 +785,12 @@ MainWindow::MainWindow(QDir const& temp_directory,
   PerformanceTrace::Phase ui_initialize {m_startup_trace_run, "mainwindow.ui_initialize"};
   programStart = true;
   ui->setupUi(this);
+  {
+    auto const wideGraphHost = WideGraphAdsDock::create (this, m_settings);
+    m_dockManager = wideGraphHost.manager;
+    m_wideGraphDock = wideGraphHost.dock;
+    m_wideGraph = wideGraphHost.wideGraph;
+  }
   if (m_theme.hasExternalStyleSheet ()) m_config.set_interface_theme_custom_stylesheet_notice ();
   ui->pbBestSP->setStatusTip (ui->pbBestSP->accessibleDescription ());
   updateJttySendButton ();
@@ -1062,18 +1068,20 @@ MainWindow::MainWindow(QDir const& temp_directory,
           });
 
   // setup the waterfall
-  connect(m_wideGraph.data (), SIGNAL(freezeDecode2(int)),this,SLOT(freezeDecode(int)));
-  connect(m_wideGraph.data (), SIGNAL(f11f12(int)),this,SLOT(bumpFqso(int)));
-  connect(m_wideGraph.data (), SIGNAL(setXIT2(int)),this,SLOT(setXIT(int)));
-  connect(m_wideGraph.data(), &WideGraph::jttyDecodeAgainAtSample,
-          this, &MainWindow::jttyDecodeAgainAtSample);
+  connect (m_wideGraph, &WideGraph::freezeDecode2, this, &MainWindow::freezeDecode);
+  connect (m_wideGraph, &WideGraph::f11f12, this, &MainWindow::bumpFqso);
+  connect (m_wideGraph, &WideGraph::setXIT2, this, [this] (int n) { setXIT (n); });
+  connect (m_wideGraph, &WideGraph::jttyDecodeAgainAtSample,
+           this, &MainWindow::jttyDecodeAgainAtSample);
   installJttyWideGraphKeyFilter ();
   m_wideGraph->setReferenceSpectrumAvailable(
         QFile::exists(m_config.writeable_data_dir ().absoluteFilePath ("refspec.dat")));
 
   connect (m_fastGraph.data (), &FastGraph::fastPick, this, &MainWindow::fastPick);
 
-  connect (this, &MainWindow::finished, m_wideGraph.data (), &WideGraph::close);
+  connect (this, &MainWindow::finished, this, [this] {
+    WideGraphAdsDock::hideFloatingWindows (m_dockManager);
+  });
   connect (this, &MainWindow::finished, m_echoGraph.data (), &EchoGraph::close);
   connect (this, &MainWindow::finished, m_fastGraph.data (), &FastGraph::close);
 
@@ -1824,11 +1832,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
   TxAgainTimer.setSingleShot(true);
   connect(&TxAgainTimer, SIGNAL(timeout()), this, SLOT(TxAgain()));
 
-  connect(m_wideGraph.data (), SIGNAL(setFreq3(int,int)),this,
-          SLOT(setFreq4(int,int)));
+  connect (m_wideGraph, &WideGraph::setFreq3, this, &MainWindow::setFreq4);
   // A double-click on a callsign label (FT8, FT4) does what a double-click on the
   // decode line it came from does: it starts the QSO.
-  connect (m_wideGraph.data (), &WideGraph::callDoubleClicked, this,
+  connect (m_wideGraph, &WideGraph::callDoubleClicked, this,
            [this] (QString const& line, Qt::KeyboardModifiers modifiers) {
              if (m_mode != "FT8" && m_mode != "FT4") return;
              doubleClickOnCall2 (line, QString {}, modifiers, QString {});
@@ -1837,7 +1844,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   // signal (the plotter does that). In JTTY it also sets DX Call, and the Tx
   // frequency if the Wide Graph box "Tx on call" asks for it. That box is a
   // JTTY option; in FT8 and FT4 a click does not touch DX Call or Tx.
-  connect (m_wideGraph.data (), &WideGraph::callClicked, this,
+  connect (m_wideGraph, &WideGraph::callClicked, this,
            [this] (QString const& call, int frequency, bool setTx) {
              if (m_mode != "JTTY") return;
              ui->dxCallEntry->setText (call);
@@ -5418,7 +5425,12 @@ void MainWindow::on_actionLocal_User_Guide_triggered()
 
 void MainWindow::on_actionWide_Waterfall_triggered()      //Display Waterfalls
 {
-  m_wideGraph->showNormal();
+  WideGraphAdsDock::activate (m_wideGraphDock);
+}
+
+void MainWindow::on_actionReset_Window_Layout_triggered ()
+{
+  WideGraphAdsDock::resetLayout (this, m_dockManager, m_wideGraphDock);
 }
 
 void MainWindow::on_actionEcho_Graph_triggered()

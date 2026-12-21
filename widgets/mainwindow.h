@@ -139,6 +139,11 @@ namespace Ui {
   class MainWindow;
 }
 
+namespace ads {
+  class CDockManager;
+  class CDockWidget;
+}
+
 class QWidget;
 class QRadioButton;
 struct QMapDecodeRecord;
@@ -550,6 +555,7 @@ private slots:
   void on_actionOnline_User_Guide_triggered();
   void on_actionLocal_User_Guide_triggered();
   void on_actionWide_Waterfall_triggered();
+  void on_actionReset_Window_Layout_triggered();
   void on_actionOpen_triggered();
   void on_actionOpen_next_in_directory_triggered();
   void on_actionDecode_remaining_files_in_directory_triggered();
@@ -1296,7 +1302,9 @@ private:
   void skipUpdateVersion (QString const& version_string);
 #endif
 
-  QScopedPointer<WideGraph> m_wideGraph;
+  ads::CDockManager * m_dockManager {nullptr};
+  ads::CDockWidget * m_wideGraphDock {nullptr};
+  QPointer<WideGraph> m_wideGraph;
   QScopedPointer<EchoGraph> m_echoGraph;
   QScopedPointer<FastGraph> m_fastGraph;
   QScopedPointer<LogQSO> m_logDlg;

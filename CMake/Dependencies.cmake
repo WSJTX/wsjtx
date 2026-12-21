@@ -223,6 +223,14 @@ endif ()
 message (STATUS "Using ${WSJT_QT_PACKAGE} ${${WSJT_QT_PACKAGE}Core_VERSION}")
 include (QtCompat)
 
+if (UNIX AND NOT APPLE AND WSJTX_QT_MAJOR STREQUAL "6")
+  # Static Qt-ADS on Linux exports Qt6::GuiPrivate in adsTargets.cmake without
+  # calling find_dependency() from qtadvanceddocking-qt6Config.cmake.
+  find_package (Qt6 COMPONENTS GuiPrivate REQUIRED)
+endif ()
+set (WSJT_QT_ADS_PACKAGE "qtadvanceddocking-qt${WSJTX_QT_MAJOR}")
+find_package (${WSJT_QT_ADS_PACKAGE} 5.1 CONFIG REQUIRED)
+
 if (CMAKE_CROSSCOMPILING AND WSJTX_QT_MAJOR STREQUAL "5")
   if (NOT WSJT_QT_HOST_PATH)
     message (FATAL_ERROR

@@ -220,6 +220,7 @@ set (wsjtx_CXXSRCS
   widgets/JttyMacroSets.cpp
   widgets/JttyMacroEditor.cpp
   widgets/widegraph.cpp
+  widgets/WideGraphAdsDock.cpp
   widgets/echograph.cpp
   widgets/echoplot.cpp
   widgets/fastgraph.cpp

@@ -1377,7 +1377,8 @@ bool MainWindow::jtty_key_struck(QKeyEvent * e, QObject * receiver)
   // filter. Judge by the receiver: focus and active window can both be null.
   auto * const target = qobject_cast<QWidget *> (receiver);
   auto * const window = target ? target->window () : nullptr;
-  if (window != this && window != m_wideGraph.data ()) return false;
+  auto * const wideGraphWindow = m_wideGraph ? m_wideGraph->window () : nullptr;
+  if (window != this && (!wideGraphWindow || window != wideGraphWindow)) return false;
   auto * const focusWidget = QApplication::focusWidget ();
   auto const focus = Jtty::classifyKeyFocus (
     focusWidget ? focusWidget : target, ui->Tx_Message, {ui->dxCallEntry, ui->jttyCallEntry, ui->jttySentEntry, ui->jttyReceivedEntry});
