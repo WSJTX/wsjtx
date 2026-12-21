@@ -19077,10 +19077,10 @@ void MainWindow::updateRespondTarget(const DecodedText& decodedtext, bool pounce
 
   bool const selectPounceDistance = pounceCq
     && !fullDuplexBlocked
-    && !txLog.contains(deCall)
-    && deGrid.contains(MainWindow::grid_regexp)
+    && pouncePolicy == AutoRespondPolicy::MaxDistance
     && ui->respondComboBox->isVisible()
-    && pouncePolicy == AutoRespondPolicy::MaxDistance;
+    && deGrid.contains(MainWindow::grid_regexp)
+    && !txLog.contains(deCall);
   bool const selectCurrentDistance = currentPeriodCaller
     && AutoRespondPolicy::MaxDistance == periodPolicy;
   if (selectPounceDistance || selectCurrentDistance) {
@@ -19110,9 +19110,9 @@ void MainWindow::updateRespondTarget(const DecodedText& decodedtext, bool pounce
 
   bool const selectPounceMaximum = pounceCq
     && !fullDuplexBlocked
-    && !txLog.contains(deCall)
+    && pouncePolicy == AutoRespondPolicy::MaxSignal
     && ui->respondComboBox->isVisible()
-    && pouncePolicy == AutoRespondPolicy::MaxSignal;
+    && !txLog.contains(deCall);
   bool const selectCurrentMaximum = currentPeriodCaller
     && AutoRespondPolicy::MaxSignal == periodPolicy;
   if ((selectPounceMaximum || selectCurrentMaximum)
@@ -19134,9 +19134,9 @@ void MainWindow::updateRespondTarget(const DecodedText& decodedtext, bool pounce
 
   bool const selectPounceMinimum = pounceCq
     && !fullDuplexBlocked
-    && !txLog.contains(deCall)
+    && pouncePolicy == AutoRespondPolicy::MinSignal
     && ui->respondComboBox->isVisible()
-    && pouncePolicy == AutoRespondPolicy::MinSignal;
+    && !txLog.contains(deCall);
   bool const selectCurrentMinimum = currentPeriodCaller
     && AutoRespondPolicy::MinSignal == periodPolicy;
   if ((selectPounceMinimum || selectCurrentMinimum)
