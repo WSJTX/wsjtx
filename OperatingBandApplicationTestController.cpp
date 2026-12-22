@@ -933,7 +933,12 @@ bool OperatingBandApplicationTestController::waitUntil (
   poll.setInterval (5);
   watchdog.setSingleShot (true);
   connect (&poll, &QTimer::timeout, &loop, [&] {if (ready ()) loop.quit ();});
-  connect (&watchdog, &QTimer::timeout, &loop, &QEventLoop::quit);
+  connect (&watchdog, &QTimer::timeout, &loop, [&] {
+    // A failed readback can leave the rig error dialog running its own event loop.
+    if (window_->m_operatingFrequency.recoveryRequired () && window_->m_rigErrorMessageBox.isVisible ())
+      window_->m_rigErrorMessageBox.done (0);
+    loop.quit ();
+  });
   poll.start ();
   watchdog.start (5000);
   loop.exec ();
@@ -949,9 +954,25 @@ bool OperatingBandApplicationTestController::waitUntil (
   return require (ready (), failure);
 }
 
+bool OperatingBandApplicationTestController::waitForFrequency (
+  std::function<bool()> const& ready, QString const& failure)
+{
+  if (!window_->m_operatingFrequency.snapshot ().pendingRx) return waitUntil (ready, failure);
+
+  // Queue one poll behind the dummy rig's command. Leave retries to the normal timer.
+  if (!require (window_->m_config.poll_dummy_rig_for_test (),
+                "Could not queue dummy radio readback.")) return false;
+  return waitUntil ([&] {
+    auto const state = window_->m_operatingFrequency.snapshot ();
+    return !state.pendingRx && !state.recoveryRequired
+      && state.establishedRxBasis == RigFrequency::Basis::Readback
+      && window_->m_rigState.frequency () == state.correctedRx && ready ();
+  }, failure);
+}
+
 bool OperatingBandApplicationTestController::setFrequency (Frequency frequency, bool band_selection)
 {
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return !state.pendingRx && !state.pendingTx;
   }, "The preceding frequency operation did not finish before the next request.")) return false;
@@ -967,7 +988,7 @@ bool OperatingBandApplicationTestController::setFrequency (Frequency frequency, 
                 << " recovery=" << state.recoveryRequired << std::endl;
     }
   if (!require (accepted, "The frequency request was rejected.")) return false;
-  return waitUntil ([&] {
+  return waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == frequency && !state.pendingRx && !state.pendingTx
       && (!window_->m_monitoring || window_->m_rigState.frequency () == state.correctedRx);
@@ -1258,7 +1279,7 @@ bool OperatingBandApplicationTestController::enter (QString const& text, Frequen
   editor->selectAll ();
   for (auto const character : text) key (editor, 0, QString {character});
   key (editor, Qt::Key_Return);
-  return waitUntil ([&] {
+  return waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     auto const band = window_->m_config.bands ()->find (expected);
     return state.rx == expected && !state.pendingRx && !state.pendingTx
@@ -1281,7 +1302,7 @@ bool OperatingBandApplicationTestController::dialFrequencyControls ()
                 "Wheel-capable main window controls lost Qt::WheelFocus.")) return false;
 
   auto expectFrequency = [&] (Frequency expected, QString const& message) {
-    return waitUntil ([&] {
+    return waitForFrequency ([&] {
       return window_->m_operatingFrequency.rx () == expected
         && window_->m_rigState.frequency () == expected
         && !window_->m_operatingFrequency.snapshot ().pendingRx;
@@ -1488,7 +1509,7 @@ bool OperatingBandApplicationTestController::editorRequests ()
   if (!setFrequency (14081000)) return false;
   if (!require (box->currentIndex () == row20 && activate (row20),
                 "Cannot activate the already-selected working row.")) return false;
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     return window_->m_operatingFrequency.rx () == 14074000
       && !window_->m_operatingFrequency.snapshot ().pendingRx;
   }, "Activating the selected row did not request its frequency.")) return false;
@@ -1534,8 +1555,8 @@ bool OperatingBandApplicationTestController::editorRequests ()
                   && window_->m_first_error && !window_->m_operatingFrequency.recoveryRequired (),
                   "Starting TCI monitoring used the previous OOB band instead of the accepted target.")) return false;
   }
-  if (!waitUntil ([&] {return !window_->m_operatingFrequency.snapshot ().pendingRx;},
-                   "The TCI OOB-to-valid request did not settle.")) return false;
+  if (!waitForFrequency ([&] {return !window_->m_operatingFrequency.snapshot ().pendingRx;},
+                          "The TCI OOB-to-valid request did not settle.")) return false;
   return setFrequency (14074000, true);
 }
 
@@ -1707,7 +1728,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
   if (!setFrequency (14998500)) return false;
   window_->ui->RxFreqSpinBox->setValue (1500);
   window_->ui->actionFreqCal->trigger ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 9998500 && !state.pendingRx && !state.pendingTx;
   }, "FreqCal did not start at the first reference despite being near the later reference.")) return false;
@@ -1716,7 +1737,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && window_->m_frequency_list_fcal_iter->frequency_ == 10000000,
                 "FreqCal's iterator or audio control disagrees with its initial reference.")) return false;
   window_->freqCalStep ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 14998500 && !state.pendingRx && !state.pendingTx;
   }, "FreqCal did not step from its initial reference to the second reference.")) return false;
@@ -1724,14 +1745,14 @@ bool OperatingBandApplicationTestController::modeEntry ()
   if (!setFrequency (14998500)) return false;
   window_->ui->RxFreqSpinBox->setValue (1700);
   window_->ui->actionFreqCal->trigger ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 9998500 && !state.pendingRx && !state.pendingTx;
   }, "FreqCal's initial reference depended on the prior audio control value.")) return false;
   if (!require (window_->ui->RxFreqSpinBox->value () == 1500,
                 "Normal FreqCal entry retained the prior mode's audio offset.")) return false;
   window_->ui->RxFreqSpinBox->setValue (1700);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 9998300 && !state.pendingRx && !state.pendingTx;
   }, "FreqCal did not establish the changed audio reference.")) return false;
@@ -1740,7 +1761,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && window_->m_operatingFrequency.rx () == 9998300,
                 "Preserving FreqCal changed its dial/audio reference pair.")) return false;
   window_->freqCalStep ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 14998300 && !state.pendingRx && !state.pendingTx;
   }, "FreqCal did not advance to the reference that will be removed.")) return false;
@@ -1755,7 +1776,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && !window_->m_operatingFrequency.snapshot ().pendingRx,
                 "Editing FreqCal audio retuned through a removed reference.")) return false;
   window_->freqCalStep ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 9998200 && !state.pendingRx && !state.pendingTx;
   }, "FreqCal did not safely resume at the remaining reference after the list shrank.")) return false;
@@ -1763,7 +1784,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
   frequencies->frequency_list ({item (10000000, Modes::FreqCal), item (15000000, Modes::FreqCal)});
   auto const monitoring_before_reference = window_->m_monitoring;
   window_->ui->RxFreqSpinBox->setValue (1000);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return !state.pendingRx && !state.pendingTx;
   }, "FreqCal did not settle after the audio change before choosing a reference.")) return false;
@@ -1775,7 +1796,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
     }
   if (!require (reference_row >= 0, "The FreqCal fixture lost its 15 MHz reference row.")) return false;
   window_->on_bandComboBox_activated (reference_row);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 14999000 && !state.pendingRx && !state.pendingTx;
   }, "Choosing a FreqCal reference did not put it at the Rx audio frequency.")) return false;
@@ -1783,34 +1804,34 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && window_->m_frequency_list_fcal_iter->frequency_ == 15000000,
                 "Choosing a FreqCal reference left the calibration position elsewhere.")) return false;
   window_->freqCalStep ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 9999000 && !state.pendingRx && !state.pendingTx;
   }, "The calibration cycle did not continue from the chosen FreqCal reference.")) return false;
   window_->on_bandComboBox_activated (reference_row);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 14999000 && !state.pendingRx && !state.pendingTx;
   }, "Choosing the FreqCal reference again did not put it at the Rx audio frequency.")) return false;
   window_->ui->RxFreqSpinBox->setValue (1200);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 14998800 && !state.pendingRx && !state.pendingTx;
   }, "A FreqCal audio change after choosing a reference did not keep that reference.")) return false;
   window_->ui->RxFreqSpinBox->setValue (1000);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 14999000 && !state.pendingRx && !state.pendingTx
       && window_->m_rigState.frequency () == state.correctedRx;
   }, "FreqCal did not return to the 1000 Hz audio reference.")) return false;
   if (!setFrequency (window_->m_operatingFrequency.rx () + 1000, true)) return false;
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 15000000 && !state.pendingRx && !state.pendingTx;
   }, "A 1 kHz FreqCal dial step onto a reference frequency was not a plain step.")) return false;
   window_->monitor (false);
   window_->ui->monitorButton->click ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return window_->m_monitoring && state.rx == 15000000 && !state.pendingRx && !state.pendingTx;
   }, "Restarting Monitor pulled a FreqCal dial set to a reference frequency back to reference - Rx.")) return false;
@@ -1846,7 +1867,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && window_->m_config.rig_cannot_tune (1600000000),
                 "The set ranges did not reach the FreqCal checks.")) return false;
   window_->ui->actionFreqCal->trigger ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 9998500 && !state.pendingRx && !state.pendingTx;
   }, "FreqCal entry did not skip the reference the radio cannot tune.")) return false;
@@ -1855,15 +1876,17 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && window_->statusBar ()->currentMessage ().contains ("10.000 MHz"),
                 "FreqCal did not name the first reference the radio can tune.")) return false;
   window_->freqCalStep ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 14998500 && !state.pendingRx && !state.pendingTx
+      && window_->m_frequency_list_fcal_iter != frequencies->end ()
       && window_->m_frequency_list_fcal_iter->frequency_ == 15000000;
   }, "FreqCal did not step to the second tunable reference.")) return false;
   window_->freqCalStep ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 9998500 && !state.pendingRx && !state.pendingTx
+      && window_->m_frequency_list_fcal_iter != frequencies->end ()
       && window_->m_frequency_list_fcal_iter->frequency_ == 10000000;
   }, "The FreqCal cycle did not wrap past the reference the radio cannot tune.")) return false;
 
@@ -1890,7 +1913,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
   window_->ui->actionFT8->trigger ();
   if (!setFrequency (14998500)) return false;
   window_->ui->actionFreqCal->trigger ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 150100 && !state.pendingRx && !state.pendingTx;
   }, "FreqCal did not start at a reference just inside the radio's range.")) return false;
@@ -1908,7 +1931,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
   if (!require (window_->ui->freqcal_range_check_box->isHidden (),
                 "The Ignore range box is visible outside FreqCal.")) return false;
   window_->ui->actionFreqCal->trigger ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 9998500 && !state.pendingRx && !state.pendingTx;
   }, "FreqCal entry did not skip the reference below the range before Ignore range is ticked.")) return false;
@@ -1918,7 +1941,7 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 "The Ignore range box is not shown unchecked in FreqCal.")) return false;
   window_->statusBar ()->clearMessage ();
   window_->ui->freqcal_range_check_box->setChecked (true);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 98500 && !state.pendingRx && !state.pendingTx;
   }, "Ticking Ignore range did not restart FreqCal at the first reference.")) return false;
@@ -1928,9 +1951,10 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && !window_->statusBar ()->currentMessage ().contains ("radio's range"),
                 "Ignore range did not select the first reference quietly.")) return false;
   window_->ui->freqcal_range_check_box->setChecked (false);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 9998500 && !state.pendingRx && !state.pendingTx
+      && window_->m_frequency_list_fcal_iter != frequencies->end ()
       && window_->m_frequency_list_fcal_iter->frequency_ == 10000000;
   }, "Unticking Ignore range did not return FreqCal to the first reference in range.")) return false;
   if (!require (!window_->m_config.rig_range_override (),
@@ -1941,14 +1965,14 @@ bool OperatingBandApplicationTestController::modeEntry ()
   window_->ui->actionFT8->trigger ();
   if (!setFrequency (14998500)) return false;
   window_->ui->actionFreqCal->trigger ();
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 98500 && !state.pendingRx && !state.pendingTx;
   }, "A saved Ignore range was not honoured on FreqCal entry.")) return false;
   if (!require (window_->ui->freqcal_range_check_box->isChecked (),
                 "A saved Ignore range was not shown checked in FreqCal.")) return false;
   window_->ui->freqcal_range_check_box->setChecked (false);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return state.rx == 9998500 && !state.pendingRx && !state.pendingTx;
   }, "Clearing the saved Ignore range did not return FreqCal to a reference in range.")) return false;
@@ -2664,7 +2688,7 @@ bool OperatingBandApplicationTestController::hopping ()
   window_->ui->cb40mFT4->setChecked (true);
   window_->ui->pbBandHopping->setChecked (true);
   window_->bandHopping (true);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return window_->m_mode == "FT4" && state.rx == 7047500 && !state.pendingRx && !state.pendingTx;
   }, "The FT8-to-FT4 hop did not establish its target mode and frequency.")) return false;
@@ -2681,7 +2705,7 @@ bool OperatingBandApplicationTestController::hopping ()
   window_->ui->sbQRG1->setValue (14123);
   window_->ui->pbBandHopping->setChecked (true);
   window_->bandHopping (true);
-  if (!waitUntil ([&] {
+  if (!waitForFrequency ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return window_->m_mode == "FT8" && state.rx == 14123000 && !state.pendingRx && !state.pendingTx;
   }, "The custom-frequency hop did not leave Echo at its requested frequency.")) return false;

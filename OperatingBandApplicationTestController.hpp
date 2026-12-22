@@ -45,6 +45,7 @@ private:
   bool reporting ();
   bool rigFailureConfigurationsMenu ();
   bool setFrequency (Radio::Frequency, bool band_selection = false);
+  bool waitForFrequency (std::function<bool()> const&, QString const&);
   bool waitUntil (std::function<bool()> const&, QString const&);
   bool enter (QString const&, Radio::Frequency);
   bool require (bool, QString const&);

@@ -2206,6 +2206,13 @@ void Configuration::transceiver_ptt (bool on)
   m_->transceiver_ptt (on);
 }
 
+bool Configuration::poll_dummy_rig_for_test () const
+{
+  return m_->rig_active_
+    && m_->opened_rig_parameters_.rig_name == TransceiverFactory::basic_transceiver_name_
+    && QMetaObject::invokeMethod (m_->rig_instance_, "handle_timeout", Qt::QueuedConnection);
+}
+
 bool Configuration::transceiver_audio_commanded () const
 {
   return m_->cached_rig_state_.audio ();

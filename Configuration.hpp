@@ -626,6 +626,7 @@ public slots:
 private:
   friend class TestConfigurationRadio;
   friend class OperatingBandApplicationTestController;
+  bool poll_dummy_rig_for_test () const;
   // Audio state last commanded to the rig (for tests).
   bool transceiver_audio_commanded () const;
   class impl;
