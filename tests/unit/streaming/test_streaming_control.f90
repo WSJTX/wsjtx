@@ -4,6 +4,7 @@ program test_streaming_control
        control_type_error, CTRL_UNKNOWN, CTRL_CONFIGURE, CTRL_HALT,         &
        CTRL_PARSE_ERR, CTRL_DISCONTINUITY, CTRL_PACK, CTRL_RENDER, CTRL_FLUSH, &
        MODE_JTTY, MODE_WSPR, encode_request, parse_encode_request, parse_render_request, &
+       slot_request, parse_slot_request, &
        REF_SPECTRUM_OFF, REF_SPECTRUM_MEASURE, REF_SPECTRUM_APPLY
   implicit none
 
@@ -192,21 +193,24 @@ program test_streaming_control
   call expect_action('{"t":"configure","mycall":"]}x\"}","rxfreq":1500}', CTRL_CONFIGURE)
 
   ! The GUI's Aggressive setting is an integer; its Q65 pileup decoding is
-  ! nexp_decode's bit 7, packed with the contest keys.
+  ! nexp_decode's bit 7, packed with the contest keys. A frame that leaves
+  ! noise_blanker_level out sets WSJT-X's NB 0, the upper byte 3 (768).
   call expect_aggressive('{"t":"configure","aggressive":7}', .true., 7, '')
   call expect_aggressive('{"t":"configure","rxfreq":1500}', .false., 0, '')
   call expect_aggressive('{"t":"configure","aggressive":"7"}', .false., 0, 'aggressive')
-  call expect_nexp('{"t":"configure","q65_pileup":true}', .true., 128, '')
-  call expect_nexp('{"t":"configure","q65_pileup":false}', .true., 0, '')
-  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","q65_pileup":true}', .true., 129, '')
+  call expect_nexp('{"t":"configure","q65_pileup":true}', .true., 896, '')
+  call expect_nexp('{"t":"configure","q65_pileup":false}', .true., 768, '')
+  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","q65_pileup":true}', .true., 897, '')
   call expect_nexp('{"t":"configure","q65_pileup":1}', .false., 0, 'q65_pileup')
   ! The GUI's Q65 Pileup activity sets both; q65_pileup in the frame wins.
-  call expect_nexp('{"t":"configure","contest_type":"q65_pileup"}', .true., 129, '')
-  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","single_decode":true}', .true., 161, '')
-  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","q65_pileup":false}', .true., 1, '')
-  call expect_nexp('{"t":"configure","q65_pileup":false,"contest_type":"q65_pileup"}', .true., 1, '')
-  call expect_nexp('{"t":"configure","contest_type":"na_vhf"}', .true., 1, '')
-  call expect_nexp('{"t":"configure","contest_type":"ww_digi"}', .true., 1, '')
+  call expect_nexp('{"t":"configure","contest_type":"q65_pileup"}', .true., 897, '')
+  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","single_decode":true}', .true., 929, '')
+  call expect_nexp('{"t":"configure","contest_type":"q65_pileup","q65_pileup":false}', .true., 769, '')
+  call expect_nexp('{"t":"configure","q65_pileup":false,"contest_type":"q65_pileup"}', .true., 769, '')
+  call expect_nexp('{"t":"configure","contest_type":"na_vhf"}', .true., 769, '')
+  call expect_nexp('{"t":"configure","contest_type":"ww_digi"}', .true., 769, '')
+  ! -3, which WSJT-X cannot send, is still the client's to choose.
+  call expect_nexp('{"t":"configure","contest_type":"none","noise_blanker_level":-3}', .true., 0, '')
   ! contest_type is one of the ten activities exactly, as written: any other
   ! string is out of range, and the frame's group is not set.
   call expect_contest('{"t":"configure","contest_type":"NA_VHF"}', 'range')
@@ -551,6 +555,15 @@ program test_streaming_control
   call expect_problem('{"t":"pack","id":1,"text":"abc}', 'text')
   long_text = repeat('0123456789', 10000)
   call expect_text('{"t":"pack","id":1,"text":"' // long_text // '"}', long_text)
+
+  ! Q65 slot pack/render shares the 12 kHz symbol-FFT submode limit with decode.
+  call expect_slot_accepted('{"t":"pack","id":1,"mode":"Q65","trperiod":15,"submode":"D","text":"CQ K1ABC FN42"}', 3)
+  call expect_slot_accepted('{"t":"pack","id":1,"mode":"Q65","trperiod":30,"submode":"E","text":"CQ K1ABC FN42"}', 4)
+  call expect_slot_accepted('{"t":"pack","id":1,"mode":"Q65","trperiod":60,"submode":"F","text":"CQ K1ABC FN42"}', 5)
+  call expect_slot_accepted('{"t":"pack","id":1,"mode":"Q65","trperiod":300,"submode":"F","text":"CQ K1ABC FN42"}', 5)
+  call expect_slot_problem('{"t":"pack","id":1,"mode":"Q65","trperiod":15,"submode":"E","text":"CQ K1ABC FN42"}', 'submode')
+  call expect_slot_problem('{"t":"pack","id":1,"mode":"Q65","trperiod":15,"submode":"F","text":"CQ K1ABC FN42"}', 'submode')
+  call expect_slot_problem('{"t":"pack","id":1,"mode":"Q65","trperiod":30,"submode":"F","text":"CQ K1ABC FN42"}', 'submode')
 
   if (nfail .eq. 0) then
      print '(a)', 'ALL STREAMING CONTROL CHECKS PASSED'
@@ -1236,5 +1249,22 @@ contains
     call report(frame, req%id_ok .and. len(req%problem) .eq. 0 .and. req%rate .eq. rate .and. &
          req%freq .eq. freq, 'render')
   end subroutine expect_render
+
+  subroutine expect_slot_accepted(frame, expected_submode)
+    character(len=*), intent(in) :: frame
+    integer,          intent(in) :: expected_submode
+    type(slot_request) :: req
+    call parse_slot_request(frame, .false., req)
+    call report(frame, req%id_ok .and. len(req%problem) .eq. 0 .and. &
+         req%submode .eq. expected_submode, 'slot accepted')
+  end subroutine expect_slot_accepted
+
+  subroutine expect_slot_problem(frame, key)
+    character(len=*), intent(in) :: frame, key
+    type(slot_request) :: req
+    call parse_slot_request(frame, .false., req)
+    call report(frame, req%id_ok .and. len(req%problem) .gt. 0 .and. &
+         req%problem_key .eq. key, 'slot problem key')
+  end subroutine expect_slot_problem
 
 end program test_streaming_control

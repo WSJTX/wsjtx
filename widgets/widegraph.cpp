@@ -6,12 +6,14 @@
 #include <QSettings>
 #include <QDateTime>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QTranslator>
 #include <QTimer>
 #include <math.h>
 #include "ui_widegraph.h"
 #include "commons.h"
 #include "Configuration.hpp"
+#include "KeyboardFocusFrame.hpp"
 #include "MessageBox.hpp"
 #include "SettingsGroup.hpp"
 #include "PerformanceTrace.hpp"
@@ -38,7 +40,7 @@ namespace
 }
 
 WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
-  QDialog(parent),
+  QWidget(parent),
   ui(new Ui::WideGraph),
   m_settings (settings),
   m_palettes_path {":/Palettes"},
@@ -51,7 +53,10 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   m_paletteEditorTooltip = ui->adjust_palette_push_button->toolTip ();
 
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Wide Graph"));
-  setWindowFlags (Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
+  if (isWindow ())
+    {
+      setWindowFlags (Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
+    }
   setMaximumWidth (MAX_SCREENSIZE);
   setMaximumHeight (880);
 
@@ -59,7 +64,40 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   ui->widePlot->setMaximumHeight(800);
   ui->widePlot->setCurrent(false);
   ui->cbControls->setCursor(Qt::ArrowCursor);
+  // The scale behind the checkbox can be white even with a dark control palette.
+  ui->cbControls->setAutoFillBackground (true);
   ui->cbBars->setCursor(Qt::ArrowCursor);
+
+  ui->widePlot->setAccessibleName (tr ("Wide Graph waterfall and spectrum"));
+  ui->cbControls->setAccessibleName (tr ("Show Wide Graph controls"));
+  ui->cbBars->setAccessibleName (tr ("Show frequency bars"));
+  ui->cbFreq->setAccessibleName (tr ("Show frequency at cursor"));
+  ui->cbCalls->setAccessibleName (tr ("Show decoded callsigns"));
+  ui->cbCallTx->setAccessibleName (tr ("Set transmit frequency on callsign click"));
+  ui->bppSpinBox->setAccessibleName (tr ("Bins per pixel"));
+  ui->labTime->setBuddy (ui->timestampComboBox);
+  ui->timestampComboBox->setAccessibleName (tr ("Time stamp position"));
+  ui->fStartSpinBox->setAccessibleName (tr ("Start frequency (Hz)"));
+  ui->waterfallAvgSpinBox->setAccessibleName (tr ("Waterfall averaging"));
+  ui->labPalette->setBuddy (ui->paletteComboBox);
+  ui->paletteComboBox->setAccessibleName (tr ("Waterfall palette"));
+  ui->adjust_palette_push_button->setAccessibleName (tr ("Adjust waterfall palette"));
+  ui->cbFlatten->setAccessibleName (tr ("Flatten spectrum"));
+  ui->cbRef->setAccessibleName (tr ("Use reference spectrum"));
+  ui->spec2dComboBox->setAccessibleName (tr ("Spectrum display"));
+  ui->sbPercent2dPlot->setAccessibleName (tr ("Spectrum height (%)"));
+  ui->smoSpinBox->setAccessibleName (tr ("Linear average smoothing"));
+  for (auto * box : {ui->cbControls, ui->cbBars, ui->cbFreq, ui->cbCalls, ui->cbCallTx, ui->cbFlatten, ui->cbRef})
+    box->setFocusPolicy (Qt::StrongFocus);
+  for (auto * combo : {ui->timestampComboBox, ui->paletteComboBox, ui->spec2dComboBox})
+    combo->setFocusPolicy (Qt::StrongFocus);
+  ui->adjust_palette_push_button->setFocusPolicy (Qt::StrongFocus);
+  for (auto * slider : {ui->gainSlider, ui->zeroSlider, ui->gain2dSlider, ui->zero2dSlider})
+    {
+      slider->setAccessibleName (slider->toolTip ());
+      slider->setFocusPolicy (Qt::StrongFocus);
+      new KeyboardFocusFrame {slider};
+    }
 
   connect(ui->widePlot, SIGNAL(freezeDecode1(int)),this,
           SLOT(wideFreezeDecode(int)));
@@ -84,7 +122,10 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   {
     //Restore user's settings
     SettingsGroup g {m_settings, "WideGraph"};
-    restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+    if (isWindow ())
+      {
+        restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+      }
     ui->widePlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
     ui->widePlot->setPlotGain(m_settings->value("PlotGain", 0).toInt());
     ui->widePlot->setPlot2dGain(m_settings->value("Plot2dGain", 0).toInt());
@@ -171,13 +212,16 @@ WideGraph::~WideGraph ()
 void WideGraph::closeEvent (QCloseEvent * e)
 {
   saveSettings ();
-  QDialog::closeEvent (e);
+  QWidget::closeEvent (e);
 }
 
 void WideGraph::saveSettings()                                           //saveSettings
 {
   SettingsGroup g {m_settings, "WideGraph"};
-  m_settings->setValue ("geometry", saveGeometry ());
+  if (isWindow ())
+    {
+      m_settings->setValue ("geometry", saveGeometry ());
+    }
   m_settings->setValue ("PlotZero", ui->widePlot->plotZero());
   m_settings->setValue ("PlotGain", ui->widePlot->plotGain());
   m_settings->setValue ("Plot2dGain", ui->widePlot->plot2dGain());
@@ -332,7 +376,12 @@ void WideGraph::on_waterfallAvgSpinBox_valueChanged(int n)                  //Na
 }
 
 void WideGraph::keyPressEvent(QKeyEvent *e)                                 //F11, F12
-{  
+{
+  if (isWindow () && e->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
+    }
   switch(e->key())
   {
   int n;
@@ -347,7 +396,7 @@ void WideGraph::keyPressEvent(QKeyEvent *e)                                 //F1
     emit f11f12(n);
     break;
   default:
-    QDialog::keyPressEvent (e);
+    QWidget::keyPressEvent (e);
   }
 }
 

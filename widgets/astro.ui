@@ -464,6 +464,22 @@
    <header location="global">mycustomspinbox.h</header>
   </customwidget>
  </customwidgets>
+ <tabstops>
+  <tabstop>cbDopplerTracking</tabstop>
+  <tabstop>rbFullTrack</tabstop>
+  <tabstop>rbOwnEcho</tabstop>
+  <tabstop>rbConstFreqOnMoon</tabstop>
+  <tabstop>rbOnDxEcho</tabstop>
+  <tabstop>rbCallDx</tabstop>
+  <tabstop>rbNoDoppler</tabstop>
+  <tabstop>sbSked_kHz</tabstop>
+  <tabstop>pbSet</tabstop>
+  <tabstop>sbibShift</tabstop>
+  <tabstop>cbEnableShift</tabstop>
+  <tabstop>sbRIT</tabstop>
+  <tabstop>cbDither</tabstop>
+  <tabstop>cbLockSkedFreq</tabstop>
+ </tabstops>
  <resources/>
  <connections/>
 </ui>

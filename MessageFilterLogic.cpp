@@ -6,7 +6,7 @@
 #include "logbook/logbook.h"
 #include "logbook/AD1CCty.hpp"
 
-MessageFilterLogic::FilterResult MessageFilterLogic::evaluateMSK144(const DecodedText& decodedtext, const FilterContext& ctx, LogBook* logbook)
+MessageFilterLogic::FilterResult MessageFilterLogic::evaluateMSK144(const DecodedText& decodedtext, const FilterContext& ctx, LogBook const* logbook)
 {
     auto evaluation = MessageFilterRules::evaluateMSK144Text(
       decodedtext.payloadWords().join(' '), decodedtext.fields().sender, ctx);
@@ -14,6 +14,7 @@ MessageFilterLogic::FilterResult MessageFilterLogic::evaluateMSK144(const Decode
 
     if (result.shouldReturn || !evaluation.filtersApplied) return result;
 
+    QString geographyRule;
     auto const filtered = MessageFilterVisibility::hidesByGeography(decodedtext, ctx,
         [logbook, &ctx] (QString const& deCall) {
             auto const& looked_up = logbook->countries()->lookup(deCall);
@@ -28,7 +29,10 @@ MessageFilterLogic::FilterResult MessageFilterLogic::evaluateMSK144(const Decode
             logbook->match(deCall, ctx.mode, deGrid, looked_up, callB4onBand, countryB4onBand, gridB4onBand,
                            continentB4onBand, CQZoneB4onBand, ITUZoneB4onBand, ctx.currentBand);
             return callB4onBand;
-        });
-    if (filtered) result.filtered = true;
+        }, &geographyRule);
+    if (filtered) {
+        result.filtered = true;
+        if (result.ruleKey.isEmpty()) result.ruleKey = geographyRule;
+    }
     return result;
 }

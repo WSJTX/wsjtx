@@ -229,7 +229,14 @@ class LinuxArtifactValidationTests(unittest.TestCase):
         )
         ldd.chmod(0o755)
         command = 'validate_linux_application_layout "$TREE" appimage'
-        env = dict(TREE=root, PATH=f"{bin_dir}:{os.environ['PATH']}", WSJTX_BUILD_QT_MAJOR=6)
+        readelf = bin_dir / "readelf"
+        readelf.write_text(
+            '#!/bin/sh\n'
+            'test "$3" -ef "$TREE/usr/lib/libQt6Multimedia.so.6" || exit 1\n'
+            'printf " 0x00000001 (NEEDED) Shared library: [%s]\\n" "${NEEDED:-libpulse.so.0}"\n'
+        )
+        readelf.chmod(0o755)
+        env = dict(TREE=root, PATH=f"{bin_dir}:{os.environ['PATH']}", WSJTX_BUILD_QT_MAJOR=6, READELF=readelf)
         bundled = libraries / "libQt6Core.so.6"
         result = self.run_helper(command, QT_LIBRARY=bundled, **env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -239,6 +246,23 @@ class LinuxArtifactValidationTests(unittest.TestCase):
         result = self.run_helper(command, QT_LIBRARY=system, **env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("resolves Qt outside the bundled Qt 6 runtime", result.stderr)
+        result = self.run_helper(command, QT_LIBRARY=bundled, NEEDED="libpipewire-0.3.so.0", **env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires PipeWire at startup", result.stderr)
+        for library in (
+            libraries / "libpipewire-0.3.so.0",
+            libraries / "libpipewire-0.3.so.0.375.0",
+            root / "usr/plugins/audio/libpipewire-0.3.so",
+        ):
+            with self.subTest(library=library):
+                if library.suffix == ".so":
+                    library.symlink_to("missing.so")
+                else:
+                    library.touch()
+                result = self.run_helper(command, QT_LIBRARY=bundled, **env)
+                library.unlink()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("bundles the host PipeWire", result.stderr)
 
     def test_armhf_elf_metadata_accepts_eabi5_hard_float_loader(self):
         result = self.run_helper(
@@ -607,6 +631,130 @@ rpm() {
                 result = self.run_helper(command, VALIDATOR=validator)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Boost runtime dependency", result.stderr)
+
+    def test_stripped_elf_validator_rejects_debug_and_symtab_sections(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "wsjtx"
+            binary.touch()
+            command = r'''
+file() { echo 'ELF 64-bit LSB pie executable, x86-64, dynamically linked'; }
+readelf() { printf '%s\n' "$SECTIONS"; }
+validate_linux_stripped_elf_tree "$TREE" "$MODE"
+'''
+            cases = [
+                ("strict", "  [12] .dynsym           DYNSYM          0 0 10\n  [13] .eh_frame         PROGBITS        0 0 10\n", True, ""),
+                ("strict", "  [ 5] .symtab           SYMTAB          0 0 10\n", False, ".symtab"),
+                ("strict", "  [29] .debug_info       PROGBITS        0 0 10\n", False, ".debug_info"),
+                ("strict", "  [30] .zdebug_info      PROGBITS        0 0 10\n", False, ".zdebug_info"),
+                ("strict", "  [31] .gdb_index        PROGBITS        0 0 10\n", False, ".gdb_index"),
+                ("no-debug", "  [ 5] .symtab           SYMTAB          0 0 10\n", True, ""),
+                ("no-debug", "  [29] .debug_info       PROGBITS        0 0 10\n", False, ".debug_info"),
+            ]
+            for mode, sections, expected_ok, expected_section in cases:
+                with self.subTest(mode=mode, sections=sections.strip()):
+                    result = self.run_helper(command, TREE=directory, MODE=mode, SECTIONS=sections)
+                    self.assertEqual(result.returncode == 0, expected_ok, result.stderr)
+                    if expected_section:
+                        self.assertIn(expected_section, result.stderr)
+
+        with tempfile.TemporaryDirectory() as empty_dir:
+            empty_res = self.run_helper('validate_linux_stripped_elf_tree "$TREE" strict', TREE=empty_dir)
+            self.assertNotEqual(empty_res.returncode, 0)
+            self.assertIn("No ELF executables or shared libraries found", empty_res.stderr)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux") and all(shutil.which(tool) for tool in ("cc", "strip", "readelf")),
+        "Real ELF strip validation requires Linux cc, strip, and readelf",
+    )
+    def test_stripped_elf_validator_rejects_real_debug_binary_and_accepts_stripped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "fixture.c"
+            source.write_text("int main(void) { return 0; }\n")
+            stage = root / "stage"
+            stage.mkdir()
+            binary = stage / "fixture"
+            subprocess.run(["cc", "-g", str(source), "-o", str(binary)], check=True)
+            rejected = self.run_helper('validate_linux_stripped_elf_tree "$TREE" strict', TREE=stage)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("retains unstripped ELF section", rejected.stderr)
+            subprocess.run(["strip", "--strip-unneeded", str(binary)], check=True)
+            accepted = self.run_helper('validate_linux_stripped_elf_tree "$TREE" strict', TREE=stage)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+    def test_native_qt6_package_validator_rejects_unused_qt_artifacts(self):
+        mutations = (
+            ("valid", None, ""),
+            ("pipewire", "usr/lib/arm-linux-gnueabihf/libpipewire-0.3.so.0", "bundles the host PipeWire"),
+            ("unused_lib", "usr/lib/wsjtx/qt6/lib/libQt6ShaderTools.so.6", "unused Qt 6 library"),
+            ("test_lib", "usr/lib/wsjtx/qt6/lib/libQt6Test.so.6", "unused Qt 6 library"),
+            ("embedded_plugin", "usr/lib/wsjtx/qt6/plugins/egldeviceintegrations/libqeglfs-kms-integration.so", "embedded Qt 6 plugin"),
+            ("dev_translation", "usr/lib/wsjtx/qt6/translations/designer_de.qm", "development-tool translation"),
+            ("missing_qtbase_tr", None, "missing Qt 6 qtbase translations"),
+            ("missing_svg", None, "imageformats/libqsvg.so"),
+        )
+        for label, extra_relative, diagnostic in mutations:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "usr/lib/wsjtx/bin").mkdir(parents=True)
+                wsjtx = root / "usr/lib/wsjtx/bin/wsjtx"
+                wsjtx.touch(mode=0o755)
+                (root / "usr/bin").mkdir(parents=True)
+                (root / "usr/bin/wsjtx").symlink_to("../lib/wsjtx/bin/wsjtx")
+                (root / "usr/lib/wsjtx/bin/qt.conf").write_text("[Paths]\nPrefix = ../qt6\n")
+                (root / "usr/share/doc/wsjtx/qt6").mkdir(parents=True)
+                (root / "usr/share/doc/wsjtx/qt6/NOTICE.txt").write_text("notice\n")
+                libs = root / "usr/lib/wsjtx/qt6/lib"
+                libs.mkdir(parents=True)
+                for mod in ("Core", "Widgets", "Multimedia", "DBus"):
+                    (libs / f"libQt6{mod}.so.6").touch()
+                plugins = root / "usr/lib/wsjtx/qt6/plugins"
+                for rel in (
+                    "platforms/libqxcb.so",
+                    "platforms/libqoffscreen.so",
+                    "sqldrivers/libqsqlite.so",
+                    "imageformats/libqsvg.so",
+                    "tls/libqopensslbackend.so",
+                ):
+                    if label == "missing_svg" and rel == "imageformats/libqsvg.so":
+                        continue
+                    p = plugins / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.touch()
+                tr = root / "usr/lib/wsjtx/qt6/translations"
+                tr.mkdir(parents=True)
+                if label != "missing_qtbase_tr":
+                    (tr / "qtbase_de.qm").touch()
+                if extra_relative:
+                    extra = root / extra_relative
+                    extra.parent.mkdir(parents=True, exist_ok=True)
+                    extra.touch()
+                bin_dir = root / "fixture-bin"
+                bin_dir.mkdir()
+                ldd = bin_dir / "ldd"
+                ldd.write_text(
+                    '#!/bin/sh\n'
+                    'printf "libQt6Core.so.6 => %s (fixture)\\n" "$QT_LIBRARY"\n',
+                    encoding="utf-8",
+                )
+                ldd.chmod(0o755)
+                command = r'''
+run_packaged_appimage_startup_smoke() { return 0; }
+validate_native_qt6_package "$TREE" "ca-certificates, libc6 (>= 2.35)"
+'''
+                result = self.run_helper(
+                    command,
+                    TREE=root,
+                    QT_LIBRARY=libs / "libQt6Core.so.6",
+                    READELF="true",
+                    PATH=f"{bin_dir}:{os.environ['PATH']}",
+                    WSJTX_BUILD_QT_MAJOR=6,
+                )
+                if label == "valid":
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(diagnostic, result.stderr)
 
 
 if __name__ == "__main__":

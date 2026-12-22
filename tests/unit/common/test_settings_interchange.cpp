@@ -17,6 +17,7 @@
 #include "models/DecodeHighlightingModel.hpp"
 #include "models/FrequencyList.hpp"
 #include "models/StationList.hpp"
+#include "qt_helpers.hpp"
 #include "widgets/itoneAndicw.h"
 
 int volatile itone[MAX_NUM_SYMBOLS] {};
@@ -70,7 +71,9 @@ namespace
     settings.setValue (prefix + "Palette", QVariant::fromValue (
       WFPalette::Colours {QColor {1, 2, 3}, QColor {210, 220, 230}}));
     settings.setValue (prefix + "DataMode", QVariant::fromValue (Configuration::data_mode_data));
-    settings.setValue (prefix + "Font", QFont {"Sans Serif", 11});
+    QFont font {"Sans Serif", 11, QFont::DemiBold, true};
+    font.setStyleName ("SemiBold Italic");
+    set_font_setting (settings, prefix + "Font", font);
     settings.setValue (prefix + "Geometry", QByteArray::fromHex ("000102ff807f"));
   }
 
@@ -99,8 +102,13 @@ namespace
              "Palette variant changed");
     require (settings.value (prefix + "DataMode").value<Configuration::DataMode> ()
              == Configuration::data_mode_data, "Enum variant changed");
-    require (settings.value (prefix + "Font").value<QFont> ().pointSize () == 11,
-             "Font changed");
+    QFont font;
+    auto const description = settings.value (prefix + "Font").toString ();
+    require (description.count (',') == 10 && description.section (',', 4, 4) == "63",
+             "The font must be readable by Qt 5 releases");
+    require (font.fromString (description) && font.family () == "Sans Serif"
+             && font.pointSize () == 11 && font.weight () == QFont::DemiBold
+             && font.italic () && font.styleName () == "SemiBold Italic", "Font changed");
     require (settings.value (prefix + "Geometry").toByteArray ()
              == QByteArray::fromHex ("000102ff807f"), "Binary geometry changed");
   }
@@ -130,6 +138,26 @@ namespace
              "Legacy escaped INI text changed");
   }
 
+  void check_font_compatibility (QString const& path)
+  {
+    QSettings settings {path, QSettings::IniFormat};
+    QString const key {"Configuration/Font"};
+    // Earlier Qt 6 releases wrote the full description under the original key.
+    settings.setValue (key, "Courier,17,-1,5,700,1,0,0,0,0,0,0,0,0,125,1,Bold Italic,0,0");
+    QFont font;
+    require (font.fromString (font_setting (settings, key)) && font.weight () == QFont::Bold
+             && font.styleName () == "Bold Italic", "Cannot import Qt 6 font");
+    set_font_setting (settings, key, font);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    QFont restored;
+    require (restored.fromString (font_setting (settings, key)) && restored.stretch () == 125,
+             "Qt 6 font attributes lost");
+#endif
+    settings.setValue (key, "Courier,12,-1,5,50,0,0,0,0,0");
+    require (font.fromString (font_setting (settings, key)) && font.pointSize () == 12
+             && font.weight () == QFont::Normal, "Qt 5 font change ignored");
+  }
+
   void check_file (QString const& path, bool rewrite)
   {
     for (auto const& name : {QString {"Default"}, alternate_name, QString {"Default"}})
@@ -140,6 +168,9 @@ namespace
         verify_profile (settings, name);
         if (rewrite)
           {
+            QFont font;
+            require (font.fromString (font_setting (settings, "Configuration/Font")), "Cannot read font");
+            set_font_setting (settings, "Configuration/Font", font);
             for (auto const& key : settings.allKeys ())
               settings.setValue (key, settings.value (key));
           }
@@ -162,6 +193,7 @@ int main (int argc, char * argv[])
           QTemporaryDir directory;
           require (directory.isValid (), "Cannot create profile fixture directory");
           check_legacy_escaped_ini (directory.filePath ("legacy.ini"));
+          check_font_compatibility (directory.filePath ("font.ini"));
           auto const path = directory.filePath ("settings.ini");
           write_file (path);
           check_file (path, true);

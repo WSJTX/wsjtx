@@ -14,6 +14,12 @@ program test_jt9_input_validation
   call assert_true(submode_limit(4) == 6, 'JT4 accepts A-G')
   call assert_true(submode_limit(65) == 2, 'JT65 accepts A-C')
   call assert_true(submode_limit(66) == 5, 'Q65 accepts A-F')
+  call assert_true(submode_limit(66, 15) == 3, 'Q65-15 accepts A-D')
+  call assert_true(submode_limit(66, 30) == 4, 'Q65-30 accepts A-E')
+  call assert_true(submode_limit(66, 60) == 5, 'Q65-60 accepts A-F')
+  call assert_true(submode_limit(66, 120) == 5, 'Q65-120 accepts A-F')
+  call assert_true(submode_limit(66, 300) == 5, 'Q65-300 accepts A-F')
+  call assert_true(submode_limit(66, 45) == 5, 'Q65 retains A-F for an unrecognized period')
   call assert_true(submode_limit(8) == 7, 'modes without submodes retain the token range')
 
   call parse_fixed_text(' W9XYZ ', 7, call_value, ok)

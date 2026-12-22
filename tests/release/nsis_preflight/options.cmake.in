@@ -1,6 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set (WSJTX_NSIS_PREFLIGHT_SCRIPT "@SOURCE_DIR@/CMake/NSIS/GeneratePreflight.cmake")
 set (CMAKE_COMMAND "@CMAKE_COMMAND@")
+set (WSJTX_QT_MAJOR 6)
+if (NOT "@FIXTURE_WINDOWS_BUILD@" STREQUAL "")
+  set (CPACK_NSIS_EXTRA_DEFINES [=[
+    !macro FixtureWindowsBuild output
+      StrCpy ${output} @FIXTURE_WINDOWS_BUILD@
+    !macroend
+    !define /redef WinVerGetBuild "!insertmacro FixtureWindowsBuild"
+]=])
+endif ()
 set (WSJTX_NSIS_LAUNCHER "@CMAKE_CURRENT_BINARY_DIR@/fixture_launcher.exe")
 string (REPLACE "/" "\\" WSJTX_NSIS_LAUNCHER "${WSJTX_NSIS_LAUNCHER}")
 if ("@LATE_CONFLICT@")

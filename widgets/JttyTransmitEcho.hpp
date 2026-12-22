@@ -43,8 +43,10 @@ namespace Jtty
       QStringList completedSegments;  // non-filler segments that finished sending
     };
 
+    // spaceBetweenPieces: JTTY commits word-aligned pieces that may lack the
+    // space between them; CW's pieces are single characters, spaces included.
     Update update (QVector<TransmitQueue::Request> const& requests, qint64 servedSamples,
-                   FillerTest const& isFiller)
+                   FillerTest const& isFiller, bool spaceBetweenPieces = true)
     {
       Update result;
       for (auto const& request : requests) {
@@ -56,7 +58,8 @@ namespace Jtty
           if (sent <= echoed) continue;
           QString chunk = segment.text.mid (echoed, sent - echoed);
           // Separately committed pieces may not carry the space between them.
-          if (!echoed && !m_text.isEmpty () && !m_text.endsWith (QLatin1Char (' '))
+          if (spaceBetweenPieces && !echoed && !m_text.isEmpty ()
+              && !m_text.endsWith (QLatin1Char (' '))
               && !chunk.startsWith (QLatin1Char (' '))) {
             chunk.prepend (QLatin1Char (' '));
           }

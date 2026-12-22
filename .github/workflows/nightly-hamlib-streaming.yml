@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Scheduled Hamlib Streaming
+
+# This is an independent backstop for coupling outside the focused PR path
+# list. It is intentionally separate from Nightly Tests, which gates beta
+# candidates. A successful run is reused until develop moves; a failure is
+# retried the next night, and a manual dispatch always runs.
+on:
+  schedule:
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-hamlib-streaming
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+  actions: read
+
+jobs:
+  prepare:
+    if: github.repository == 'WSJTX/wsjtx-internal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run_tests: ${{ steps.select.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: select
+        name: Select the scheduled test
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCHEDULED_WORKFLOW: nightly-hamlib-streaming.yml
+          SCHEDULED_TITLE: Scheduled Hamlib streaming
+        run: python3 .github/scripts/select_nightly_runtime.py
+
+  streaming:
+    needs: [prepare]
+    if: needs.prepare.outputs.run_tests == 'true'
+    uses: ./.github/workflows/build-hamlib-streaming.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      hamlib_branch: "4.7.2"
+      allow_stale_image: true
+    secrets: inherit
+
+  report-failure:
+    name: Report a failed scheduled run
+    needs: [prepare, streaming]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the scheduled failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          PREPARE: ${{ needs.prepare.result }}
+          STREAMING: ${{ needs.streaming.result }}
+        run: |
+          set -euo pipefail
+          title="Scheduled Hamlib streaming tests failed on develop"
+          failed=""
+          [[ "$PREPARE" == failure ]] && failed+=", prepare"
+          [[ "$STREAMING" == failure ]] && failed+=", Linux x86_64 Hamlib streaming"
+          body="Hamlib streaming tests on develop at ${SHA:0:9} failed: $RUN_URL
+
+          Failed: ${failed#, }"
+          issue=$(gh issue list --state open --search "in:title \"$title\"" \
+                    --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

@@ -4,7 +4,9 @@
 #include <QSettings>
 #include <QApplication>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include "fastplot.h"
+#include "KeyboardFocusFrame.hpp"
 #include "SettingsGroup.hpp"
 #include "PerformanceTrace.hpp"
 
@@ -14,22 +16,35 @@
 #define NSMAX2 1366
 
 FastGraph::FastGraph(QSettings * settings, QWidget *parent) :
-  QDialog {parent, Qt::Window | Qt::WindowTitleHint |
-           Qt::WindowCloseButtonHint |
-           Qt::WindowMinimizeButtonHint},
+  QWidget {parent},
   m_settings {settings},
   m_ave {40},
   ui {new Ui::FastGraph}
 {
   PerformanceTrace::Phase construction {"fastgraph.construct"};
   ui->setupUi(this);
+  if (isWindow ())
+    {
+      setWindowFlags (Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
+    }
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Fast Graph"));
   installEventFilter(parent);                   //Installing the filter
   ui->fastPlot->setCursor(Qt::CrossCursor);
+  ui->fastPlot->setAccessibleName (tr ("Fast Graph waterfall and spectrum"));
+  for (auto * slider : {ui->gainSlider, ui->zeroSlider, ui->greenZeroSlider})
+    {
+      slider->setAccessibleName (slider->toolTip ());
+      slider->setFocusPolicy (Qt::StrongFocus);
+      new KeyboardFocusFrame {slider};
+    }
+  ui->pbAutoLevel->setFocusPolicy (Qt::StrongFocus);
 
   //Restore user's settings
   SettingsGroup g {m_settings, "FastGraph"};
-  restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+  if (isWindow ())
+    {
+      restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+    }
   ui->fastPlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
   ui->fastPlot->setPlotGain(m_settings->value("PlotGain", 0).toInt());
   ui->zeroSlider->setValue(ui->fastPlot->m_plotZero);
@@ -44,7 +59,7 @@ FastGraph::FastGraph(QSettings * settings, QWidget *parent) :
 void FastGraph::closeEvent (QCloseEvent * e)
 {
   saveSettings ();
-  QDialog::closeEvent (e);
+  QWidget::closeEvent (e);
 }
 
 FastGraph::~FastGraph ()
@@ -55,7 +70,10 @@ void FastGraph::saveSettings()
 {
 //Save user's settings
   SettingsGroup g {m_settings, "FastGraph"};
-  m_settings->setValue ("geometry", saveGeometry ());
+  if (isWindow ())
+    {
+      m_settings->setValue ("geometry", saveGeometry ());
+    }
   m_settings->setValue("PlotZero",ui->fastPlot->m_plotZero);
   m_settings->setValue("PlotGain",ui->fastPlot->m_plotGain);
   m_settings->setValue("GreenZero",ui->fastPlot->m_greenZero);
@@ -115,18 +133,12 @@ void FastGraph::setMode(QString mode)                              //setMode
   ui->fastPlot->setMode(mode);
 }
 
-void FastGraph::keyPressEvent(QKeyEvent *e)
+void FastGraph::keyPressEvent (QKeyEvent * e)
 {
-  switch(e->key())
-  {
-/*
-  case Qt::Key_M:
-    if(e->modifiers() & Qt::ControlModifier) {
-      ui->controls_widget->setVisible (!ui->controls_widget->isVisible ());
+  if (isWindow () && e->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
     }
-    break;
-*/
-  default:
-    QDialog::keyPressEvent (e);
-  }
+  QWidget::keyPressEvent (e);
 }

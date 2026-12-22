@@ -124,6 +124,11 @@ void TxInhibitTransceiver::apply_requested_state (bool fresh) noexcept
     }
 
   if (!effective.ptt () && (!fresh || requested_.ptt ())) effective.mode (UNK);
+  if (!fresh)
+    {
+      effective.rx_frequency_command (false);
+      effective.frequency_request (RigFrequency::Path::Rx, {});
+    }
   if (!fresh || (!effective.ptt () && requested_.ptt ()
                  && !effective.frequency_request (RigFrequency::Path::Tx)))
     {
@@ -162,6 +167,7 @@ void TxInhibitTransceiver::apply_requested_state (bool fresh) noexcept
           auto unkey = last_effective_;
           unkey.mode (UNK);
           unkey.ptt (false);
+          unkey.rx_frequency_command (false);
           unkey.tx_frequency_command (false);
           unkey.restore_partial_split (false);
           wrapped_->set (unkey, sequence_number_);

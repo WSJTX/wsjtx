@@ -245,9 +245,16 @@ jobs:
         run: echo "HOMEBREW_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
 
       - name: Install dependencies
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: ${{ inputs.arch == 'x86_64' && '1' || '' }}
         run: |
-          brew install cmake autoconf automake libtool asciidoctor ccache pkg-config
-          if [ "$QT_MAJOR" = 6 ]; then brew install ninja; fi
+          packages=(cmake autoconf automake libtool pkg-config)
+          if [ "$QT_MAJOR" = 6 ]; then packages+=(ninja); fi
+          if [ "$ARCH" = arm64 ]; then packages+=(asciidoctor ccache); fi
+          brew install "${packages[@]}"
+          if [ "$ARCH" = x86_64 ]; then
+            .github/scripts/install-macos-intel-tools.sh
+          fi
 
       - name: Select ccache key
         id: ccache-key
@@ -704,6 +711,16 @@ jobs:
             exit 1
           fi
 
+          if [ "$QT_MAJOR" = 6 ]; then
+            symbols=$(nm -U -j -C "${APP}/Contents/MacOS/wsjtx")
+            for symbol in "qt_static_plugin_QDarwinMicrophonePermissionPlugin()" _QDarwinMicrophonePermissionRequest; do
+              if ! grep -Fxq "$symbol" <<< "$symbols"; then
+                echo "::error::Missing microphone permission symbol in wsjtx: $symbol"
+                exit 1
+              fi
+            done
+          fi
+
           for bin in qmap map65; do
             if [ ! -x "${APP}/Contents/MacOS/${bin}" ]; then
               echo "::error::Expected app companion binary is missing after install: ${APP}/Contents/MacOS/${bin}"
@@ -947,6 +964,10 @@ jobs:
           SCRIPT
           chmod +x "${SCRIPTS}/postinstall"
 
+          plutil -create xml1 "$RUNNER_TEMP/requirements.plist"
+          plutil -insert os -array "$RUNNER_TEMP/requirements.plist"
+          plutil -insert os.0 -string "$DEPLOYMENT_TARGET" "$RUNNER_TEMP/requirements.plist"
+
           pkgbuild --analyze --root "${PAYLOAD}" "$RUNNER_TEMP/components.plist"
           test "$(plutil -extract 0.RootRelativeBundlePath raw "$RUNNER_TEMP/components.plist")" = Applications/wsjtx.app
           plutil -replace 0.BundleIsRelocatable -bool NO "$RUNNER_TEMP/components.plist"
@@ -968,6 +989,7 @@ jobs:
         run: |
           PKG_OUT="wsjtx-${VERSION}-${ARCH}-macOS.pkg"
           productbuild \
+            --product "$RUNNER_TEMP/requirements.plist" \
             --package "$RUNNER_TEMP/wsjtx-component.pkg" \
             "$PKG_OUT"
           echo "path=$PKG_OUT" >> "$GITHUB_OUTPUT"
@@ -979,6 +1001,7 @@ jobs:
           PKG_OUT="${{ steps.package.outputs.path }}"
           CHECK_PAYLOAD="$RUNNER_TEMP/pkg-check"
           pkgutil --expand-full "$PKG_OUT" "$CHECK_PAYLOAD"
+          test "$(xmllint --xpath 'string(//volume-check/allowed-os-versions/os-version/@min)' "$CHECK_PAYLOAD/Distribution")" = "$DEPLOYMENT_TARGET"
           [ "$(/usr/libexec/PlistBuddy -c "Print :0:BundleIsRelocatable" "$RUNNER_TEMP/components.plist")" = "false" ]
           [ "$(/usr/libexec/PlistBuddy -c "Print :0:BundleIsVersionChecked" "$RUNNER_TEMP/components.plist")" = "false" ]
           [ "$(/usr/libexec/PlistBuddy -c "Print :0:BundleOverwriteAction" "$RUNNER_TEMP/components.plist")" = "upgrade" ]
@@ -1017,6 +1040,7 @@ jobs:
           mkdir -p distribution-signing-input
           cp "${{ runner.temp }}/wsjtx-component.pkg" distribution-signing-input/
           cp "${{ runner.temp }}/components.plist" distribution-signing-input/
+          cp "${{ runner.temp }}/requirements.plist" distribution-signing-input/
           cp entitlements.plist distribution-signing-input/
 
       - name: Upload distribution signing input
@@ -1281,6 +1305,7 @@ jobs:
           pkgutil --payload-files "$COMPONENT" >/dev/null
           PKG_OUT="wsjtx-${VERSION}-${ARCH}-macOS.pkg"
           productbuild \
+            --product "$GITHUB_WORKSPACE/signing-input/requirements.plist" \
             --package "$COMPONENT" \
             --sign "$INST_IDENTITY" \
             "$PKG_OUT"
@@ -1392,6 +1417,7 @@ jobs:
       - name: Audit and smoke-test the signed package payload
         run: |
           pkgutil --expand-full "distribution-package/$PKG_NAME" "$RUNNER_TEMP/pkg-check"
+          test "$(xmllint --xpath 'string(//volume-check/allowed-os-versions/os-version/@min)' "$RUNNER_TEMP/pkg-check/Distribution")" = "$DEPLOYMENT_TARGET"
           PAYLOAD="$RUNNER_TEMP/pkg-check/wsjtx-signed-component.pkg/Payload"
           APP="$PAYLOAD/Applications/wsjtx.app"
           .github/scripts/verify-macos-artifacts.sh --target "$DEPLOYMENT_TARGET" --arch "$ARCH" "$PAYLOAD"

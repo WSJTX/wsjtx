@@ -13,6 +13,13 @@
 namespace
 {
   auto const unexpected = TransceiverBase::tr ("Unexpected rig error");
+
+  struct depth_guard
+  {
+    unsigned& depth;
+    explicit depth_guard (unsigned& d) : depth {d} {++depth;}
+    ~depth_guard () {--depth;}
+  };
 }
 
 void TransceiverBase::start (unsigned sequence_number) noexcept
@@ -94,30 +101,38 @@ void TransceiverBase::set (TransceiverState const& s,
           postponed_.erase (std::remove_if (postponed_.begin (), postponed_.end (),
             [&displaced] (auto const& held) {
               if (!held.first.ptt ()) return false;
-              auto const tx = held.first.frequency_request (Path::Tx);
-              if (tx && held.first.tx_frequency_command ()) displaced.append (tx);
+              for (auto path : {Path::Rx, Path::Tx})
+                {
+                  auto const allowed = path == Path::Tx
+                    ? held.first.tx_frequency_command () : held.first.rx_frequency_command ();
+                  auto const req = held.first.frequency_request (path);
+                  if (req && allowed) displaced.append (req);
+                }
               return true;
             }), postponed_.end ());
           bool const halt_held = !postponed_.isEmpty ();
-          // The adapter dispatches each Tx request once and needs an outcome
-          // if cancelling a held key-down also removes its frequency command.
+          // The adapter dispatches each request once and needs an outcome if
+          // cancelling a held key-down also removes its frequency command.
           while (!displaced.isEmpty ())
             {
-              auto const tx = displaced.takeLast ();
-              auto carries_tx = [&tx] (TransceiverState const& state) {
-                return state.tx_frequency_command ()
-                  && same_operation (tx, state.frequency_request (Path::Tx));
+              auto const req = displaced.takeLast ();
+              auto const is_tx = req.path == Path::Tx;
+              auto carries_req = [&req, is_tx] (TransceiverState const& state) {
+                auto const allowed = is_tx
+                  ? state.tx_frequency_command () : state.rx_frequency_command ();
+                return allowed && same_operation (req, state.frequency_request (req.path));
               };
               if (std::any_of (displaced.cbegin (), displaced.cend (),
-                               [&tx] (Request const& r) {return same_operation (tx, r);})
-                  || carries_tx (s)
+                               [&req] (Request const& r) {return same_operation (req, r);})
+                  || carries_req (s)
                   || std::any_of (postponed_.cbegin (), postponed_.cend (),
-                                  [&] (auto const& held) {return carries_tx (held.first);}))
+                                  [&] (auto const& held) {return carries_req (held.first);}))
                 continue;
-              auto const& previous = frequency_results_[1];
-              if (tx.generation >= frequency_generation_
-                  && !(same_operation (tx, previous.request) && previous.outcome != Outcome::Deferred))
-                Q_EMIT frequency_result (Result {tx, Outcome::Deferred, Basis::Retained, actual_.tx_frequency ()});
+              auto const& previous = frequency_results_[is_tx];
+              if (req.generation >= frequency_generation_
+                  && !(same_operation (req, previous.request) && previous.outcome != Outcome::Deferred))
+                Q_EMIT frequency_result (Result {req, Outcome::Deferred, Basis::Retained,
+                  is_tx ? actual_.tx_frequency () : actual_.frequency ()});
             }
           if (waiting_for_ack || halt_held
               || (set_depth_ > 0 && requested_.ptt () && !actual_.ptt () && frequency_wait_active ()))
@@ -143,12 +158,10 @@ void TransceiverBase::set (TransceiverState const& s,
           return;
         }
     }
-  struct depth_guard
-  {
-    unsigned& depth;
-    explicit depth_guard (unsigned& d) : depth {d} {++depth;}
-    ~depth_guard () {--depth;}
-  } guard {set_depth_};
+  depth_guard guard {set_depth_};
+  // Not before the hold above: a held command must not change what a
+  // command still under way sends to the Rx VFO.
+  commanded_rx_mode_ = s.rx_mode_differs () ? s.rx_mode () : UNK;
 
   try {
         do_txvolume (s.txvolume());
@@ -239,6 +252,11 @@ void TransceiverBase::set (TransceiverState const& s,
             requested_.tune (s.tune ());
           }
           if (!audio_cmd) {
+            // A held state can predate the latest VFO A confirmation.
+            auto const rx_dial = [this, &s] {
+              return !s.rx_frequency_command () && actual_.frequency ()
+                ? actual_.frequency () : s.frequency ();
+            };
             bool ptt_on {false};
             bool ptt_off {false};
             if (s.ptt () != requested_.ptt ())
@@ -259,11 +277,13 @@ void TransceiverBase::set (TransceiverState const& s,
                     key_tx_frequency_ = s.tx_frequency ();
                     key_tx_request_ = tx_request;
                   }
-                auto const rx_request = s.frequency_request (RigFrequency::Path::Rx);
+                auto const rx_request = s.rx_frequency_command ()
+                  ? s.frequency_request (RigFrequency::Path::Rx)
+                  : RigFrequency::Request {};
                 if (ptt_on
                     || (rx_request && !RigFrequency::same_operation (rx_request, key_rx_request_)))
                   {
-                    key_rx_frequency_ = s.frequency ();
+                    key_rx_frequency_ = rx_dial ();
                     key_rx_request_ = rx_request;
                   }
               }
@@ -282,13 +302,36 @@ void TransceiverBase::set (TransceiverState const& s,
                 requested_.ptt (false);
               }
 
-          auto const rx_request = s.frequency_request (RigFrequency::Path::Rx);
+          auto const rx_request = s.rx_frequency_command ()
+            ? s.frequency_request (RigFrequency::Path::Rx)
+            : RigFrequency::Request {};
           auto const tx_request = s.tx_frequency_command ()
             ? s.frequency_request (RigFrequency::Path::Tx)
             : RigFrequency::Request {};
+          bool rx_superseded {false};
+          if (s.rx_frequency_command () && !rx_request && s.frequency ())
+            {
+              // An untagged RX write (such as Fake It restoring RX on key-up
+              // after startup or manual tuning) supersedes any pending request
+              // still waiting on the physical RX slot for another path or dial.
+              auto& pending = frequency_results_[0];
+              if (pending.request && pending.outcome == RigFrequency::Outcome::Pending
+                  && (pending.request.path != RigFrequency::Path::Rx
+                      || !RigFrequency::within_resolution (s.frequency (), pending.request.target, frequency_resolution_)))
+                {
+                  auto const superseded = pending;
+                  pending = {};
+                  frequency_polls_remaining_[0] = 0;
+                  rx_superseded = true;
+                  Q_EMIT frequency_result (RigFrequency::Result {
+                    superseded.request, RigFrequency::Outcome::Deferred,
+                    RigFrequency::Basis::Retained, actual_.frequency (), superseded.start_serial});
+                }
+            }
           bool const rx_change = s.frequency ()
-            && (s.frequency () != requested_.frequency ()
-                || (s.mode () != UNK && s.mode () != requested_.mode ()));
+            && ((s.rx_frequency_command () && (rx_superseded || s.frequency () != requested_.frequency ()))
+                || (s.mode () != UNK && (s.mode () != requested_.mode ()
+                                      || s.rx_mode () != requested_.rx_mode ())));
           if (rx_request || tx_request)
             {
               if (rx_request) apply_frequency (s, RigFrequency::Path::Rx, key_up);
@@ -307,8 +350,14 @@ void TransceiverBase::set (TransceiverState const& s,
               bool const tx_applied = tx_matched
                 && (tx_result.outcome == RigFrequency::Outcome::Pending
                     || tx_result.outcome == RigFrequency::Outcome::Established);
-              if (!mode_deferred && s.mode () != UNK && s.mode () != requested_.mode ())
+              if (!mode_deferred && s.mode () != UNK
+                  && (s.mode () != requested_.mode ()
+                      || s.rx_mode () != requested_.rx_mode ()))
                 {
+                  // The readback corrects the Rx mode, but not the Tx mode
+                  // when the Rx VFO has one of its own.
+                  requested_.mode (s.mode ());
+                  requested_.rx_mode (s.rx_mode ());
                   do_mode (s.mode ());
                   do_post_mode (s.mode ());
                 }
@@ -325,13 +374,15 @@ void TransceiverBase::set (TransceiverState const& s,
             }
           else if (rx_change)
             {
-              requested_.frequency (s.frequency ());
+              auto const rx = rx_dial ();
+              requested_.frequency (rx);
               requested_.mode (s.mode ());
-              do_frequency (s.frequency (), s.mode (), key_up);
-              do_post_frequency (s.frequency (), s.mode ());
+              requested_.rx_mode (s.rx_mode ());
+              invoke_frequency (rx, s.mode (), key_up);
+              do_post_frequency (rx, s.mode ());
 
               requested_.frequency (actual_.frequency ());
-              requested_.mode (actual_.mode ());
+              track_mode (actual_.mode ());
             }
           // RX preparation can dispatch another command while waiting for the rig.
           bool const key_tx = ptt_on && requested_.ptt ();
@@ -348,12 +399,13 @@ void TransceiverBase::set (TransceiverState const& s,
                 && RigFrequency::within_resolution (requested_.tx_frequency (), tx, frequency_resolution_);
               if (!rx_prepared_split
                   && (tx != requested_.tx_frequency ()
-                      || (s.mode () != UNK && s.mode () != requested_.mode ())
+                      || (s.mode () != UNK && (s.mode () != requested_.mode ()
+                                      || s.rx_mode () != requested_.rx_mode ()))
                       || (key_tx && (tx || actual_.split ()))))
                 {
                   requested_.tx_frequency (tx);
                   requested_.split (tx != 0);
-                  do_tx_frequency (tx, s.tx_mode (), key_tx);
+                  invoke_tx_frequency (tx, s.tx_mode (), key_tx);
                   do_post_tx_frequency (tx, s.tx_mode ());
                   if (actual_.split () && RigFrequency::within_resolution (actual_.tx_frequency (), tx, frequency_resolution_))
                     partial_split_ = false;
@@ -370,7 +422,7 @@ void TransceiverBase::set (TransceiverState const& s,
           if (ptt_on && requested_.ptt () && s.restore_partial_split ()
               && !key_tx_frequency_ && partial_split_)
             {
-              do_tx_frequency (0, UNK, true);
+              invoke_tx_frequency (0, UNK, true);
               do_post_tx_frequency (0, UNK);
               if (!actual_.split ())
                 {
@@ -411,8 +463,9 @@ void TransceiverBase::set (TransceiverState const& s,
                 }
               for (auto path : {RigFrequency::Path::Rx, RigFrequency::Path::Tx})
                 {
-                  auto const request = (path == RigFrequency::Path::Tx && !s.tx_frequency_command ())
-                    ? RigFrequency::Request {} : s.frequency_request (path);
+                  auto const allowed = path == RigFrequency::Path::Tx
+                    ? s.tx_frequency_command () : s.rx_frequency_command ();
+                  auto const request = allowed ? s.frequency_request (path) : RigFrequency::Request {};
                   auto& result = frequency_results_[path == RigFrequency::Path::Tx];
                   if (request && !(RigFrequency::same_operation (request, result.request)
                                    && result.outcome == RigFrequency::Outcome::Established))
@@ -441,8 +494,9 @@ void TransceiverBase::set (TransceiverState const& s,
     {
       for (auto path : {RigFrequency::Path::Rx, RigFrequency::Path::Tx})
         {
-          auto const request = (path == RigFrequency::Path::Tx && !s.tx_frequency_command ())
-            ? RigFrequency::Request {} : s.frequency_request (path);
+          auto const allowed = path == RigFrequency::Path::Tx
+            ? s.tx_frequency_command () : s.rx_frequency_command ();
+          auto const request = allowed ? s.frequency_request (path) : RigFrequency::Request {};
           auto& result = frequency_results_[path == RigFrequency::Path::Tx];
           if (request && (!RigFrequency::same_operation (request, result.request)
                           || result.outcome == RigFrequency::Outcome::Pending))
@@ -514,7 +568,7 @@ void TransceiverBase::shutdown ()
           if (requested_.split () || partial_split_)
             {
               // try and reset split mode
-              do_tx_frequency (0, UNK, true);
+              invoke_tx_frequency (0, UNK, true);
               do_post_tx_frequency (0, UNK);
               update_split(false); //w3sz tci
             }
@@ -559,6 +613,18 @@ void TransceiverBase::stop () noexcept
   Q_EMIT finished ();
 }
 
+void TransceiverBase::invoke_frequency (Frequency f, MODE m, bool no_ignore)
+{
+  depth_guard guard {frequency_setter_depth_[0]};
+  do_frequency (f, m, no_ignore);
+}
+
+void TransceiverBase::invoke_tx_frequency (Frequency tx, MODE m, bool no_ignore)
+{
+  depth_guard guard {frequency_setter_depth_[1]};
+  do_tx_frequency (tx, m, no_ignore);
+}
+
 void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::Path path, bool force)
 {
   using namespace RigFrequency;
@@ -570,7 +636,7 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
   auto const value = index ? s.tx_frequency () : s.frequency ();
   auto const current = index ? actual_.tx_frequency () : actual_.frequency ();
   bool const arrangement_matches = (!index || actual_.split () == (value != 0))
-    && (s.mode () == UNK || s.mode () == actual_.mode ());
+    && (s.mode () == UNK || s.rx_mode () == actual_.mode ());
   if (same_operation (request, cached.request)
       && cached.outcome != Outcome::Deferred
       && (cached.outcome != Outcome::Established || (current == value && arrangement_matches && !force)))
@@ -585,7 +651,7 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
     Q_EMIT frequency_result (Result {cached.request, Outcome::Deferred, Basis::Retained, current, cached.start_serial});
   Result result {request, Outcome::Pending, Basis::Retained, current, frequency_serial_};
   frequency_results_[index] = result;
-  frequency_polls_remaining_[index] = polls_to_stabilize;
+  frequency_polls_remaining_[index] = frequency_stabilize_polls ();
   if (request.target != value || (!index && !value))
     {
       result.outcome = Outcome::Rejected;
@@ -613,7 +679,7 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
       if (index)
         {
           bool const was_simplex = actual_.split_known () && !actual_.split ();
-          do_tx_frequency (value, s.tx_mode (), force);
+          invoke_tx_frequency (value, s.tx_mode (), force);
           if (result.outcome != Outcome::Deferred) do_post_tx_frequency (value, s.tx_mode ());
           else if (value && was_simplex && actual_.split ())
             {
@@ -623,7 +689,7 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
         }
       else
         {
-          do_frequency (value, s.mode (), force);
+          invoke_frequency (value, s.mode (), force);
           if (result.outcome != Outcome::Deferred) do_post_frequency (value, s.mode ());
         }
     }
@@ -681,13 +747,15 @@ void TransceiverBase::frequency_evidence (RigFrequency::Path path, Frequency val
   using namespace RigFrequency;
   auto const index = path == Path::Tx;
   auto const operation = active_frequency_[index];
-  if (basis == Basis::Retained) basis = operation ? Basis::BackendOperation : Basis::Readback;
+  if (basis == Basis::Retained)
+    basis = (operation || frequency_setter_depth_[index])
+      ? Basis::BackendOperation : Basis::Readback;
   frequency_basis_[index] = basis;
-  if (operation && basis == Basis::BackendOperation
-      && frequency_readback_expected (path, operation.target)) return;
   auto& result = active_frequency_result_[index] ? *active_frequency_result_[index] : frequency_results_[index];
   auto const pending = operation ? operation :
     (result.outcome == Outcome::Pending ? result.request : Request {});
+  if (pending && basis == Basis::BackendOperation
+      && frequency_readback_expected (path, pending.target)) return;
   Q_EMIT frequency_observation (Evidence {pending ? pending.generation : frequency_generation_, ++frequency_serial_,
     pending ? pending.path : path, value, basis, pending});
   if (pending && same_operation (result.request, pending)
@@ -731,7 +799,20 @@ void TransceiverBase::update_mode (MODE m)
 {
   CAT_TRACE ("mode: " << m);
   actual_.mode (m);
-  requested_.mode (m);    // track rig changes
+  track_mode (m);
+}
+
+// Records a mode the rig reports, so the next command resends only what
+// differs. The rig reports the Rx VFO. With an Rx mode of its own that is
+// the Rx mode; the Tx VFO's mode is not observed and stays as commanded.
+void TransceiverBase::track_mode (MODE observed)
+{
+  if (commanded_rx_mode_ == UNK)
+    {
+      requested_.mode (observed);
+      requested_.rx_mode (UNK);
+    }
+  else requested_.rx_mode (observed);
 }
 
 void TransceiverBase::observe_mode (MODE m)
@@ -743,16 +824,35 @@ void TransceiverBase::observe_mode (MODE m)
   mode_observation_pending_ = true;
 }
 
+void TransceiverBase::confirm_mode_readback (MODE m)
+{
+  observe_mode (m);
+  if (mode_settling_ && !mode_command_active_ && !mode_held_
+      && actual_.online () && !actual_.ptt () && m == mode_expected_
+      && mode_observation_sequence_ >= mode_sequence_)
+    {
+      mode_timer_->stop ();
+      settle_mode ();
+    }
+}
+
 void TransceiverBase::begin_mode_command (TransceiverState const& s, unsigned sequence_number)
 {
-  bool const same_pending = mode_settling_ && mode_expected_ == s.mode ()
+  // The readback comes from the Rx VFO, so that is the mode to wait for.
+  bool const same_pending = mode_settling_ && mode_expected_ == s.rx_mode ()
     && mode_frequency_ == s.frequency ();
-  mode_expected_ = s.mode ();
+  // An identical command changes nothing on the rig, so a matching readback
+  // already taken also answers it; the settle timer may fire before the next.
+  // Not one taken while held: the rig was still on the old frequency.
+  bool const still_observed = same_pending && !mode_held_ && mode_observation_pending_
+    && mode_observed_ == s.rx_mode ();
+  mode_expected_ = s.rx_mode ();
   mode_frequency_ = s.frequency ();
   mode_sequence_ = sequence_number;
   mode_command_active_ = true;
   mode_held_ = false;
-  mode_observation_pending_ = false;
+  mode_observation_pending_ = still_observed;
+  if (still_observed) mode_observation_sequence_ = sequence_number;
   publish_mode_status (mode_expected_, ModeStatusKind::Preparing, sequence_number);
   if (same_pending) return;
   if (!mode_timer_)
@@ -790,13 +890,14 @@ void TransceiverBase::finish_mode_command (unsigned sequence_number)
     }
   else
     {
+      auto const settle_ms = mode_stabilize_ms ();
       if (!mode_settling_started_)
         {
           // CAT writes can block the same thread that must poll for confirmation.
           mode_settling_started_ = mode_now_ ();
-          mode_timer_->start (polls_to_stabilize * 500);
+          mode_timer_->start (settle_ms);
         }
-      if (mode_now_ () - *mode_settling_started_ >= polls_to_stabilize * 500)
+      if (mode_now_ () - *mode_settling_started_ >= settle_ms)
         settle_mode ();
       else
         publish_mode_observation ();

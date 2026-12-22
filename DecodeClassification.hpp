@@ -28,6 +28,34 @@ struct DecodeClassification
   std::optional<WorkedBefore> worked;
   std::optional<WorkedBefore> workedOnBand;
   DecodeHighlightingModel::HighlightTypes highlights;
+
+  void addHighlights (bool lotw)
+  {
+    using Highlight = DecodeHighlightingModel::Highlight;
+    auto add = [&] (bool wasWorked, Highlight type) {
+      if (!wasWorked) highlights.push_back (type);
+    };
+    if (worked)
+      {
+        add (worked->entity, Highlight::DXCC);
+        add (worked->grid, Highlight::Grid);
+        add (worked->call, Highlight::Call);
+        add (worked->continent, Highlight::Continent);
+        add (worked->cqZone, Highlight::CQZone);
+        add (worked->ituZone, Highlight::ITUZone);
+      }
+    if (workedOnBand)
+      {
+        add (workedOnBand->entity, Highlight::DXCCBand);
+        add (workedOnBand->grid, Highlight::GridBand);
+        add (workedOnBand->call, Highlight::CallBand);
+        add (workedOnBand->continent, Highlight::ContinentBand);
+        add (workedOnBand->cqZone, Highlight::CQZoneBand);
+        add (workedOnBand->ituZone, Highlight::ITUZoneBand);
+      }
+    if (lotw) highlights.push_back (Highlight::LotW);
+    highlights.push_back (Highlight::CQ);
+  }
 };
 
 inline DecodeClassification classifyDecode (DecodedText const& decoded, QString const& mode,
@@ -55,27 +83,7 @@ inline DecodeClassification classifyDecode (DecodedText const& decoded, QString 
   };
   result.worked = match ({});
   if (!band.isEmpty ()) result.workedOnBand = match (band);
-  using Highlight = DecodeHighlightingModel::Highlight;
-  auto add = [&] (bool worked, Highlight type) {
-    if (!worked) result.highlights.push_back (type);
-  };
-  add (result.worked->entity, Highlight::DXCC);
-  add (result.worked->grid, Highlight::Grid);
-  add (result.worked->call, Highlight::Call);
-  add (result.worked->continent, Highlight::Continent);
-  add (result.worked->cqZone, Highlight::CQZone);
-  add (result.worked->ituZone, Highlight::ITUZone);
-  if (result.workedOnBand)
-    {
-      add (result.workedOnBand->entity, Highlight::DXCCBand);
-      add (result.workedOnBand->grid, Highlight::GridBand);
-      add (result.workedOnBand->call, Highlight::CallBand);
-      add (result.workedOnBand->continent, Highlight::ContinentBand);
-      add (result.workedOnBand->cqZone, Highlight::CQZoneBand);
-      add (result.workedOnBand->ituZone, Highlight::ITUZoneBand);
-    }
-  if (lotw && lotw->user (result.sender)) result.highlights.push_back (Highlight::LotW);
-  result.highlights.push_back (Highlight::CQ);
+  result.addHighlights (lotw && lotw->user (result.sender));
   return result;
 }
 

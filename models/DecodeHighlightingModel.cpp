@@ -1,5 +1,6 @@
 #include "DecodeHighlightingModel.hpp"
 
+#include <QStringView>
 #include <algorithm>
 
 #include <QString>
@@ -11,6 +12,10 @@
 #include <QMap>
 #include <QHash>
 #include <QVector>
+#include <QTextBlockFormat>
+#include <QTextCharFormat>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QTextStream>
 #include <QDataStream>
 #include <QMetaType>
@@ -484,6 +489,112 @@ Theme::TextStyle DecodeHighlightingModel::presentation (ResolvedHighlight const&
     default: result.night_role = Theme::Text::Ignored; break;
     }
   return result;
+}
+
+Theme::TextStyle DecodeHighlightingModel::compose_row_style (
+  ResolvedHighlight const& resolved, QColor const& custom_background,
+  QColor const& custom_foreground, std::optional<Theme::Text> role)
+{
+  auto base = resolved;
+  if (custom_background.isValid ())
+    {
+      base.background_ = {};
+      base.background_source_.reset ();
+      base.background_factory_ = true;
+    }
+  if (custom_foreground.isValid ())
+    {
+      base.foreground_ = {};
+      base.foreground_source_.reset ();
+      base.foreground_factory_ = true;
+    }
+  auto style = presentation (base, role);
+  if (custom_background.isValid ())
+    {
+      style.authored.background = custom_background;
+      if (style.colorblind)
+        {
+          auto& colors = *style.colorblind;
+          colors.background = custom_background;
+          if (!custom_foreground.isValid () && colors.foreground.isValid ()
+              && Theme::contrastRatio (colors.background, colors.foreground) < 4.5)
+            colors.foreground = Theme::contrastingText (colors.background);
+        }
+      style.night_role.reset ();
+    }
+  if (custom_foreground.isValid ())
+    {
+      style.authored.foreground = custom_foreground;
+      if (style.colorblind) style.colorblind->foreground = custom_foreground;
+    }
+  return style;
+}
+
+void DecodeHighlightingModel::apply_row_format (QTextBlockFormat& block, QTextCharFormat& characters,
+                                                Theme::TextStyle const& style)
+{
+  auto const colors = Theme::renderText (style);
+  block.clearBackground ();
+  characters.clearBackground ();
+  characters.clearForeground ();
+  if (colors.background.isValid ()) block.setBackground (colors.background);
+  auto const foreground = Theme::effectiveForeground (colors.background, colors.foreground);
+  if (foreground.isValid ()) characters.setForeground (foreground);
+}
+
+void DecodeHighlightingModel::apply_span_format (QTextCharFormat& characters, Theme::TextStyle const& style)
+{
+  auto const colors = Theme::renderText (style);
+  if (colors.background.isValid ())
+    {
+      characters.setBackground (colors.background);
+      auto const foreground = Theme::effectiveForeground (colors.background, colors.foreground);
+      if (foreground.isValid ()) characters.setForeground (foreground);
+    }
+  else if (colors.foreground.isValid ())
+    {
+      characters.setForeground (colors.foreground);
+    }
+}
+
+QVector<int> DecodeHighlightingModel::message_positions_in_line (QString const& displayed, int payload_start,
+                                                                 int payload_end, QString const& message)
+{
+  if (message.isEmpty ()) return {};
+  auto index = std::max (0, payload_start);
+  auto const end = std::min<qsizetype> (payload_end, displayed.size ());
+  // The logic message can omit the contest acknowledgement shown in the pane.
+  if (!message.startsWith (QLatin1String {"TU; "}) && QStringView {displayed}.mid (index, 4) == QLatin1String {"TU; "})
+    {
+      index += 4;
+      while (index < end && displayed.at (index).isSpace ()) ++index;
+    }
+  QVector<int> message_positions;
+  for (; index < end && message_positions.size () < message.size (); ++index)
+    {
+      auto const ch = displayed.at (index);
+      if (ch == message.at (message_positions.size ())) message_positions << index;
+      else if (ch != QLatin1Char {'<'} && ch != QLatin1Char {'>'}) return {};
+    }
+  return message_positions;
+}
+
+bool DecodeHighlightingModel::select_message_span (QTextCursor& cursor, QVector<int> const& positions,
+                                                   int start, int length, int offset)
+{
+  if (start < 0 || length <= 0 || start > positions.size () - length) return false;
+  auto first = offset + positions.at (start);
+  auto end = offset + positions.at (start + length - 1) + 1;
+  // The decoded callsign omits the angle brackets displayed around a resolved hash.
+  if (first > 0 && cursor.document ()->characterAt (first - 1) == QLatin1Char {'<'}
+      && cursor.document ()->characterAt (end) == QLatin1Char {'>'})
+    {
+      --first;
+      ++end;
+    }
+  cursor.setPosition (first);
+  cursor.setPosition (end, QTextCursor::KeepAnchor);
+  return true;
 }
 
 auto DecodeHighlightingModel::items () const -> HighlightItems const&

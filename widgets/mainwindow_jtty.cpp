@@ -3,6 +3,7 @@
 #include "ui_mainwindow.h"
 #include "widegraph.h"
 #include "commons.h"
+#include "CwTransmit.hpp"
 #include "JttyKeyRouter.hpp"
 #include "JttyMessages.hpp"
 #include "JttyN1mm.hpp"
@@ -68,8 +69,6 @@ namespace
 
 constexpr qint64 kJttySamplesPerFrame = Jtty::samplesPerFrame;
 
-// Lead time for queueing the next diddle; covers the enqueue round trip.
-constexpr qint64 kJttyFillerLeadSamples = kJttySamplesPerFrame / 2;
 
 // Pause after which a trailing unterminated word is released.
 constexpr int kJttyAutoAdvanceIdleMs = 1500;
@@ -102,7 +101,7 @@ void MainWindow::updateJttyDecodeHeadings()
 
 void MainWindow::jtty_tx(QString message)
 {
-  if (!m_config.prepare_radio_mode ()) return;
+  if (wsprGuardBlocksTx () || !m_config.prepare_radio_mode ()) return;
   setXIT (ui->TxFreqSpinBox->value ());
   // Render and enqueue immediately; the shared transmit buffer chains messages
   // gaplessly while playback is underway.
@@ -121,15 +120,21 @@ qint64 MainWindow::submitJttyText(QString message)
 // here carries EOM. Nothing is left for a following PTT-off to mark final.
 void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
 {
-  if (m_mode != "JTTY" || on == m_jttyLiveEntryArmed) return;
+  if (!liveEntryMode () || on == m_jttyLiveEntryArmed) return;
 
   if (on) {
+    if (wsprGuardBlocksTx ()) return;
     if (!m_config.prepare_radio_mode ()) {
       updateRadioModeStatus ();
       return;
     }
     setXIT (ui->TxFreqSpinBox->value ());
     m_jttyLiveEntryArmed = true;
+    if (m_mode == "CW") {
+      m_cwGenerator.reset ();
+      m_cwAfterSpace = true;
+      syncCwGenerator ();
+    }
     m_jttyOverPrefixed = false;   // a new over: it may get the MyCall prefix
     m_jttyDiddling = false;   // stale from the previous session's last filler
     m_jttyDiddleFrames = 0;
@@ -137,6 +142,12 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
     if (!commitJttyLiveEntryPlan (/*forceFlush=*/false, /*holdbackWords=*/0,
                                   /*isFinal=*/finalOver)) {
       sendJttyFillerPadding ();
+    }
+    // A trailing word typed before F9 gets no keystroke to start the idle
+    // flush, so start it here or the word waits for the diddle limit.
+    if (!ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted)
+         .trimmed ().isEmpty ()) {
+      m_jttyAutoAdvanceIdleTimer.start (kJttyAutoAdvanceIdleMs);
     }
   } else {
     // Disarm first so finishJttyDrain stops topping up with filler.
@@ -153,11 +164,15 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
 // Commits the next slice once the backlog falls below one frame.
 void MainWindow::maybeCommitJttyLiveEntry()
 {
-  if (m_mode != "JTTY" || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
+  if (!liveEntryMode () || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
   if (ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted)
       .trimmed ().isEmpty ()) return;
-  if (!Jtty::shouldCommitForQueueDepth (jttyQueuedSamples ())) return;
-  commitJttyLiveEntryPlan (/*forceFlush=*/false, /*holdbackWords=*/0, /*isFinal=*/false);
+  if (!Jtty::shouldCommitForQueueDepth (jttyQueuedSamples (),
+                                        liveEntryCommitThreshold ())) return;
+  // CW commits a word per refill, so a trailing word is released here once
+  // the typing pause has passed, not only by the one idle flush.
+  bool const tailReleased = m_mode == "CW" && !m_jttyAutoAdvanceIdleTimer.isActive ();
+  commitJttyLiveEntryPlan (/*forceFlush=*/tailReleased, /*holdbackWords=*/0, /*isFinal=*/false);
 }
 
 // Filler owns no live-entry span, so cancelling it can't unlock committed text.
@@ -180,15 +195,18 @@ bool MainWindow::jttyPendingIsOnlyFiller() const
 // callback leaves the backend dry for the enqueue round trip, gapping the tone.
 void MainWindow::maybeTopUpJttyFiller()
 {
-  if (m_mode != "JTTY" || !m_jttyLiveEntryArmed) return;
+  if (!liveEntryMode () || !m_jttyLiveEntryArmed) return;
   if (!m_jttyTxLifecycle.active ()) return;
   // More than the playing segment left: text or an earlier top-up is waiting.
   if (m_jttyTransmitQueue.remainingSegments (
         m_jttyQueueProgress.served_samples) > 1) return;
-  if (jttyQueuedSamples () > kJttyFillerLeadSamples) return;
+  if (jttyQueuedSamples () > liveEntryFillerLead ()) return;
   if (m_jttyDiddleFrames >= kJttyMaxDiddleFrames) {
-    showStatusMessage (tr ("PTT dropped: JTTY was sending diddle with nothing "
-                           "to transmit. Press F9 to go back on the air."));
+    showStatusMessage (m_mode == "CW"
+      ? tr ("PTT dropped: CW was keyed with nothing to send. Press F9 to go "
+            "back on the air.")
+      : tr ("PTT dropped: JTTY was sending diddle with nothing "
+            "to transmit. Press F9 to go back on the air."));
     setJttyPttEnabled (false);
     return;
   }
@@ -209,31 +227,32 @@ qint64 MainWindow::jttyQueuedSamples() const
 // Commit now if the queue is low; else restart the trailing-word pause timer.
 void MainWindow::autoAdvanceJttyLiveEntry()
 {
-  if (m_mode != "JTTY" || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
+  if (!liveEntryMode () || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
   QString const uncommitted = ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted);
   if (uncommitted.trimmed ().isEmpty ()) {
     m_jttyAutoAdvanceIdleTimer.stop ();
     return;
   }
-  maybeCommitJttyLiveEntry ();
+  // Restart first: CW reads the timer to tell a pause from a word in progress.
   m_jttyAutoAdvanceIdleTimer.start (kJttyAutoAdvanceIdleMs);
+  maybeCommitJttyLiveEntry ();
 }
 
 // A pause means no keystroke is coming to finish the trailing word.
 void MainWindow::idleFlushJttyLiveEntry()
 {
-  if (m_mode != "JTTY" || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
+  if (!liveEntryMode () || !m_jttyLiveEntryArmed || m_guardingJttyLiveEntryLock) return;
   commitJttyLiveEntryPlan (/*forceFlush=*/true, /*holdbackWords=*/0, /*isFinal=*/false);
 }
 
 // Deprecated alias (Ctrl+K / Send button); the graceful stop is now F9.
 void MainWindow::commitJttyLiveEntry()
 {
-  if (m_mode != "JTTY") return;
+  if (!liveEntryMode ()) return;
   if (!m_jttyLiveEntryArmed) {
     // Nothing streaming: send the box once, as this shortcut always did.
     if (!ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted).trimmed ().isEmpty ()) {
-      if (!m_config.prepare_radio_mode ()) return;
+      if (wsprGuardBlocksTx () || !m_config.prepare_radio_mode ()) return;
       setXIT (ui->TxFreqSpinBox->value ());
     }
     m_jttyAutoAdvanceIdleTimer.stop ();
@@ -253,6 +272,12 @@ void MainWindow::sendJttyFillerPadding()
 {
   qint64 const requestId = ++m_jttyTxRequestId;
   ++m_jttyDiddleFrames;
+  if (m_mode == "CW") {
+    enqueueJttySegments (requestId,
+                         {Cw::fillerSegment (m_cwGenerator,
+                                             cwTxFreq ())});
+    return;
+  }
   execute_jtty_tx (requestId, Jtty::jttyFillerText, /*isFinal=*/false);
 }
 
@@ -270,8 +295,9 @@ QString MainWindow::withJttyOverPrefix(QString const& expanded, QString const& u
                                        bool * added)
 {
   if (added) *added = false;
-  if (Jtty::overPrefixDue (ui->cbJttyMyCallPrefix->isChecked (),
-                           m_jttyMacros.current ().enterRole == Jtty::EnterRole::Off,
+  // CW never prepends MyCall: the operator sends DE <call> as and when wanted.
+  if (Jtty::overPrefixDue (m_mode != "CW" && ui->cbJttyMyCallPrefix->isChecked (),
+                           macroLibrary ().current ().enterRole == Jtty::EnterRole::Off,
                            m_jttyLiveEntryCommitted, m_jttyLiveEntryPending.isEmpty (),
                            m_jttyOverPrefixed, m_jttyLiveEntryArmed,
                            Jtty::textHasCall (jtty_msg_expand (uncommitted),
@@ -286,7 +312,10 @@ QString MainWindow::withJttyOverPrefix(QString const& expanded, QString const& u
 bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, bool isFinal)
 {
   QString const uncommitted = ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted);
-  auto const plan = Jtty::planIncrementalCommit (uncommitted, forceFlush, holdbackWords);
+  // CW takes a word at a time, except for the final flush at PTT off.
+  auto const plan = m_mode == "CW" && !isFinal
+    ? Jtty::planFirstWordCommit (uncommitted, forceFlush)
+    : Jtty::planIncrementalCommit (uncommitted, forceFlush, holdbackWords);
   if (plan.text.trimmed ().isEmpty ()) return false;
 
   QString expanded = jtty_msg_expand (plan.text);
@@ -297,6 +326,17 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
   expanded = Jtty::prepareTransmitText (expanded).text;
 
   if (m_jttyLiveEntryCommitted < 0) return false;
+  if (m_mode == "CW" && !Cw::hasSendable (expanded)) {
+    m_guardingJttyLiveEntryLock = true;
+    QTextCursor drop (ui->Tx_Message->document ());
+    drop.setPosition (m_jttyLiveEntryCommitted);
+    drop.setPosition (m_jttyLiveEntryCommitted + plan.length, QTextCursor::KeepAnchor);
+    drop.removeSelectedText ();
+    m_guardingJttyLiveEntryLock = false;
+    showStatusMessage (tr ("\"%1\" has no Morse form and was removed.")
+                       .arg (plan.text.trimmed ()));
+    return false;
+  }
   auto const available = std::numeric_limits<int>::max () - m_jttyLiveEntryCommitted;
   if (plan.length > available || expanded.size () > available) return false;
   auto const expandedLength = static_cast<int> (expanded.size ());
@@ -310,6 +350,9 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
   m_jttyDiddleFrames = 0;   // real text: the unbroken diddle run ends here
   m_jttyLiveEntryPending.append ({requestId, m_jttyLiveEntryCommitted,
                                   m_jttyLiveEntryCommitted + expandedLength});
+  if (m_mode == "CW") {
+    m_jttyLiveEntryPending.last ().cwReport = Cw::reportSent (expanded, cwReport ());
+  }
   m_jttyLiveEntryCommitted += expandedLength;
   applyJttyLiveEntryFormatting ();
   m_guardingJttyLiveEntryLock = false;
@@ -320,8 +363,10 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
     if (pending.requestId != requestId) continue;
     for (auto const& request : m_jttyTransmitQueue.requests ()) {
       if (request.id != requestId) continue;
+      // Frames for JTTY, characters for CW: what the label counts.
       for (auto const& segment : request.segments) {
-        pending.totalFrames += segment.tones.size () / 59;
+        pending.totalUnits += m_mode == "CW"
+          ? segment.text.size () : segment.tones.size () / 59;
       }
       break;
     }
@@ -334,7 +379,7 @@ bool MainWindow::commitJttyLiveEntryPlan(bool forceFlush, int holdbackWords, boo
 // Esc (and the Ctrl+Shift+K alias): clears the whole box, cancelling Tx.
 void MainWindow::clearJttyLiveEntry()
 {
-  if (m_mode != "JTTY") return;
+  if (!liveEntryMode ()) return;
   m_jttyAutoAdvanceIdleTimer.stop ();
   if (m_jttyTxLifecycle.active () || !m_jttyTransmitQueue.empty ()) {
     abort_jtty_tx ();
@@ -342,7 +387,7 @@ void MainWindow::clearJttyLiveEntry()
   m_jttyLiveEntryPending.clear ();
   m_jttyLiveEntryCommitted = 0;
   m_jttyOverPrefixed = false;
-  m_jttyLiveEntryFramesSent = 0;
+  m_jttyLiveEntryUnitsSent = 0;
   m_jttyLiveEntryArmed = false;
   m_jttyDiddling = false;
   m_jttyLiveEntryLockedText.clear ();
@@ -357,7 +402,7 @@ void MainWindow::clearJttyLiveEntry()
 // Inserts text at the cursor like ordinary typing, redirecting to the end first if the cursor (or its selection) reaches into the locked prefix.
 void MainWindow::insertJttyLiveEntryText(QString const& text)
 {
-  if (m_mode != "JTTY") return;
+  if (!liveEntryMode ()) return;
   QTextCursor cursor = ui->Tx_Message->textCursor ();
   if (qMin (cursor.position (), cursor.anchor ()) < m_jttyLiveEntryCommitted) {
     cursor.movePosition (QTextCursor::End);
@@ -392,12 +437,15 @@ double MainWindow::jttyRequestSentFraction(qint64 requestId) const
     for (auto const& segment : request.segments) {
       int const chars = segment.text.size ();
       totalChars += chars;
-      int const nframes = segment.tones.size () / 59;
-      if (nframes <= 0 || chars <= 0 || !segment.endSample) continue;
+      if (chars <= 0 || !segment.endSample) continue;
       if (m_jttyQueueProgress.served_samples >= segment.endSample) {
         doneChars += chars;
         continue;
       }
+      // No frames to divide it by: the segment is atomic and shows nothing
+      // until it has been heard. CW's characters are always this.
+      int const nframes = segment.tones.size () / 59;
+      if (nframes <= 0) continue;
       qint64 const startSample = segment.endSample - segment.sampleCount ();
       qint64 const elapsed = m_jttyQueueProgress.served_samples - startSample;
       if (elapsed <= 0) continue;
@@ -439,6 +487,20 @@ int MainWindow::jttyRequestFramesDone(qint64 requestId) const
   return 0;
 }
 
+// Progress on one committed span in the units its mode counts. A request drops
+// out of the queue on drain a moment before jttyTextCompleted retires its span,
+// and in that window everything it committed has been sent.
+int MainWindow::liveEntryRequestUnitsDone(qint64 requestId, int totalUnits) const
+{
+  for (auto const& request : m_jttyTransmitQueue.requests ()) {
+    if (request.id != requestId) continue;
+    return m_mode == "CW"
+      ? Cw::sentCharacters (request, m_jttyQueueProgress.served_samples)
+      : jttyRequestFramesDone (requestId);
+  }
+  return totalUnits;
+}
+
 // Dry-run of execute_jtty_tx's segmentation/encoding, without enqueuing, to preview an uncommitted message's frame count.
 int MainWindow::countJttyTransmitFrames(QString const& preparedMessage) const
 {
@@ -452,38 +514,42 @@ int MainWindow::countJttyTransmitFrames(QString const& preparedMessage) const
   return totalFrames;
 }
 
-// Updates the "Frames: sent/total" label: drained history plus pending commits' exact/live-progress totals, plus a dry-run estimate for the uncommitted tail.
+// Updates the sent/total label -- frames for JTTY, characters for CW: drained history plus pending commits' exact/live-progress totals, plus an estimate for the uncommitted tail.
 void MainWindow::updateJttyLiveEntryFrameLabel()
 {
-  if (m_mode != "JTTY") {
+  if (!liveEntryMode ()) {
     ui->labelJttyFrameCount->clear ();
     return;
   }
+  bool const cw = m_mode == "CW";
 
-  int sentFrames = m_jttyLiveEntryFramesSent;
-  int committedFrames = m_jttyLiveEntryFramesSent;
+  int sent = m_jttyLiveEntryUnitsSent;
+  int committed = m_jttyLiveEntryUnitsSent;
   for (auto const& pending : m_jttyLiveEntryPending) {
-    committedFrames += pending.totalFrames;
-    sentFrames += jttyRequestFramesDone (pending.requestId);
+    committed += pending.totalUnits;
+    sent += liveEntryRequestUnitsDone (pending.requestId, pending.totalUnits);
   }
 
   QString const uncommitted =
     ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted);
-  int uncommittedFrames = 0;
+  int pendingUnits = 0;
   if (!uncommitted.trimmed ().isEmpty ()) {
     QString probe = jtty_msg_expand (uncommitted);
     probe = withJttyOverPrefix (probe, uncommitted);
     if (ui->cbLowerCase->isChecked ()) probe = probe.toLower ();
     probe = Jtty::prepareTransmitText (probe).text;
-    uncommittedFrames = countJttyTransmitFrames (probe);
+    // CW needs no dry-run encode: a character is a character.
+    pendingUnits = cw ? Cw::sendableCount (probe)
+                      : countJttyTransmitFrames (probe);
   }
 
-  int const totalFrames = committedFrames + uncommittedFrames;
-  if (totalFrames <= 0) {
+  int const total = committed + pendingUnits;
+  if (total <= 0) {
     ui->labelJttyFrameCount->clear ();
   } else {
     ui->labelJttyFrameCount->setText (
-      tr ("Frames: %1/%2").arg (sentFrames).arg (totalFrames));
+      (cw ? tr ("Characters: %1/%2") : tr ("Frames: %1/%2"))
+        .arg (sent).arg (total));
   }
 }
 
@@ -538,7 +604,7 @@ void MainWindow::applyJttyLiveEntryFormatting()
 // Reverts any edit that reached into the locked/committed prefix, however it got there (typing, backspace, paste, drag-drop).
 void MainWindow::guardJttyLiveEntryLock()
 {
-  if (m_guardingJttyLiveEntryLock || m_mode != "JTTY"
+  if (m_guardingJttyLiveEntryLock || !liveEntryMode ()
       || m_jttyLiveEntryCommitted <= 0) return;
   if (ui->Tx_Message->toPlainText ().left (m_jttyLiveEntryCommitted)
       == m_jttyLiveEntryLockedText) return;
@@ -549,6 +615,7 @@ void MainWindow::guardJttyLiveEntryLock()
 
 void MainWindow::execute_jtty_tx(qint64 requestId, QString message, bool isFinal)
 {
+  if (m_mode == "CW") {execute_cw_tx (requestId, message); return;}
   if (ui->cbLowerCase->isChecked()) message = message.toLower();
   auto encoded = Jtty::encodeTransmitText(message, jttyExchangeProfile(m_config), isFinal);
   switch (encoded.status) {
@@ -578,7 +645,7 @@ void MainWindow::execute_jtty_tx(qint64 requestId, QString message, bool isFinal
 void MainWindow::enqueueJttySegments(
     qint64 requestId, QVector<Jtty::TransmitSegment> segments)
 {
-  if (m_mode != "JTTY" || m_closing || jttyDrainInProgress()
+  if (!liveEntryMode () || m_closing || jttyDrainInProgress()
       || m_config.radio_mode_yielded () || segments.isEmpty()) {
     Q_EMIT jttyTextRejected(requestId, JttyTxRejectReason::NotAvailable);
     return;
@@ -602,10 +669,10 @@ void MainWindow::enqueueJttyToneSegment(qint64 requestId,
 
 void MainWindow::feedJttyTransmitQueue()
 {
-  if (m_feedingJttyTransmitQueue || m_closing || m_mode != "JTTY"
+  if (m_feedingJttyTransmitQueue || m_closing || !liveEntryMode ()
       || jttyDrainInProgress() || m_jttyTxLifecycle.hasPending ()
       || m_delayedJttyStopContext.backend != JttyTxLifecycle::Backend::None
-      || ptt0Timer.isActive ()) return;
+      || ptt0Timer.isActive () || networkTxStopping ()) return;
   auto const next = m_jttyTransmitQueue.nextSegment();
   if (!next) return;
 
@@ -629,9 +696,14 @@ void MainWindow::feedJttyTransmitQueue()
   }
 
   m_feedingJttyTransmitQueue = true;
-  execute_jtty_tones (m_jttyTransmitQueue.nextRequestId (), next->text,
-                      next->tones.constData (), next->tones.size (),
-                      next->frequency);
+  if (next->pcm.isEmpty ()) {
+    execute_jtty_tones (m_jttyTransmitQueue.nextRequestId (), next->text,
+                        next->tones.constData (), next->tones.size (),
+                        next->frequency);
+  } else {
+    execute_live_entry_pcm (m_jttyTransmitQueue.nextRequestId (), next->text,
+                            next->pcm);
+  }
   m_feedingJttyTransmitQueue = false;
 }
 
@@ -646,6 +718,22 @@ void MainWindow::execute_jtty_tones(qint64 requestId, QString const& message,
 
   float const f0=(frequency >= 0 ? frequency : ui->TxFreqSpinBox_2->value ()) - m_operatingFrequency.audioOffset ();
   auto const samples = Jtty::renderTransmitTones(itone, m_nsym_jtty, 48000, f0);
+  if (samples.isEmpty()) {
+    Q_EMIT jttyTextRejected(requestId, JttyTxRejectReason::EncodingFailed);
+    return;
+  }
+  execute_live_entry_pcm (requestId, message, samples);
+}
+
+// The backend half of the live-entry transmit path, reached once a segment's
+// audio exists. JTTY renders tones into it; CW renders Morse.
+void MainWindow::execute_live_entry_pcm(qint64 requestId, QString const& message,
+                                        QVector<qint16> const& samples)
+{
+  if (jttyDrainInProgress()) {
+    Q_EMIT jttyTextRejected(requestId, JttyTxRejectReason::NotAvailable);
+    return;
+  }
   if (samples.isEmpty()) {
     Q_EMIT jttyTextRejected(requestId, JttyTxRejectReason::EncodingFailed);
     return;
@@ -783,7 +871,7 @@ void MainWindow::onJttyBackendProgress(TxAudioQueueProgress progress)
   maybeTopUpJttyFiller ();
   feedJttyTransmitQueue ();
   updateJttySendButton ();
-  if (m_mode == "JTTY" && !m_jttyLiveEntryPending.isEmpty ()) {
+  if (liveEntryMode () && !m_jttyLiveEntryPending.isEmpty ()) {
     m_guardingJttyLiveEntryLock = true;
     applyJttyLiveEntryFormatting ();
     m_guardingJttyLiveEntryLock = false;
@@ -807,7 +895,8 @@ void MainWindow::updateJttyTransmitDisplay(qint64 servedSamples)
   // line per over; echoing ahead of the audio would show text Esc never sent.
   auto const update = m_jttyTxEcho.update (
     m_jttyTransmitQueue.requests (), servedSamples,
-    [] (QString const& text) { return Jtty::isJttyFillerText (text); });
+    [] (QString const& text) { return Jtty::isJttyFillerText (text); },
+    /*spaceBetweenPieces=*/m_mode != "CW");
   for (auto const& text : update.completedSegments) {
     m_currentMessage = text;
 #ifdef WIN32
@@ -821,7 +910,10 @@ void MainWindow::updateJttyTransmitDisplay(qint64 servedSamples)
   }
   JttyReceiveLine::Presentation const presentation {
     0, m_jttyTxEcho.firstRequestId (), m_jttyTxEchoStart, 0.0,
-    m_jttyTxEcho.frequency (), m_jttyTxEcho.text (), -10, true, {}, {},
+    m_jttyTxEcho.frequency (),
+    // Morse has no case: CW shows capitals unless Lower case is checked.
+    m_mode == "CW" ? m_jttyTxEcho.text ().toUpper () : m_jttyTxEcho.text (),
+    -10, true, {}, {},
     [style = jttyTransmittedStyle (m_config)] {
       QTextCharFormat format;
       DisplayText::setThemeSpanFormat (format, style);
@@ -857,7 +949,7 @@ void MainWindow::recallJttyTransmission(int step)
 // recalls it, so its text leaves the Tx box. Unsent type-ahead stays.
 void MainWindow::clearJttySentText()
 {
-  if (m_mode != "JTTY") return;
+  if (!liveEntryMode ()) return;
   int const cut = m_jttyLiveEntryPending.isEmpty ()
     ? m_jttyLiveEntryCommitted : m_jttyLiveEntryPending.constFirst ().start;
   if (cut <= 0) return;
@@ -870,7 +962,7 @@ void MainWindow::clearJttySentText()
     pending.end -= cut;
   }
   m_jttyLiveEntryCommitted -= cut;
-  if (m_jttyLiveEntryPending.isEmpty ()) m_jttyLiveEntryFramesSent = 0;
+  if (m_jttyLiveEntryPending.isEmpty ()) m_jttyLiveEntryUnitsSent = 0;
   applyJttyLiveEntryFormatting ();
   // The lock guard reverts bad edits with undo(), so the removal mustn't be undoable.
   ui->Tx_Message->document ()->clearUndoRedoStacks ();
@@ -881,7 +973,7 @@ void MainWindow::clearJttySentText()
 QFont MainWindow::jttyDisplayFont() const
 {
   QFont font = m_config.decoded_text_font ();
-  if (m_mode == "JTTY" && m_jttyFontZoom && font.pointSize () > 0) {
+  if (liveEntryMode () && m_jttyFontZoom && font.pointSize () > 0) {
     font.setPointSize (qMax (6, font.pointSize () + m_jttyFontZoom));
   }
   return font;
@@ -897,7 +989,7 @@ void MainWindow::zoomJttyFont(int step)
     m_jttyFontZoom = zoom;
     setDecodedTextFont (jttyDisplayFont ());
   }
-  showStatusMessage (tr ("JTTY font size %1 pt").arg (base + zoom));
+  showStatusMessage (tr ("Font size %1 pt").arg (base + zoom));
 }
 
 // PTT has dropped: the over is complete, and ALL.TXT gets it as one line.
@@ -916,7 +1008,9 @@ void MainWindow::updateJttySendButton()
   int const left = m_jttyTransmitQueue.remainingSegments (
     m_jttyQueueProgress.served_samples);
   QString text = tr ("Send message");
-  QString tooltip = tr ("F9 turns PTT on and off: on, the message is sent as you type and diddle fills any gap; off finishes what is queued, then drops PTT. Esc stops immediately and clears the box.");
+  QString tooltip = m_mode == "CW"
+    ? tr ("F9 turns PTT on and off: on, the message is sent as you type and the transmitter stays keyed and silent in any gap; off finishes what is queued, then drops PTT. Esc stops immediately and clears the box.")
+    : tr ("F9 turns PTT on and off: on, the message is sent as you type and diddle fills any gap; off finishes what is queued, then drops PTT. Esc stops immediately and clears the box.");
   if (!m_jttyTransmitQueue.empty ()) {
     text = left ? tr ("Send (%1 left)").arg (left) : tr ("Send (finishing)");
     tooltip += "\n\n" + tr ("Pending text:") + "\n"
@@ -937,9 +1031,11 @@ void MainWindow::updateJttyPttStateLabel()
   using State = Theme::State;
   QString text;
   auto state = State::Normal;
-  if (m_mode == "JTTY") {
+  if (liveEntryMode ()) {
     if (m_jttyLiveEntryArmed) {
-      text = m_jttyDiddling ? tr ("Diddle") : tr ("Tx");
+      // CW's filler is silence, so there is nothing to call diddle.
+      text = m_jttyDiddling
+        ? (m_mode == "CW" ? tr ("Idle") : tr ("Diddle")) : tr ("Tx");
       state = m_jttyDiddling ? State::Waiting : State::Transmit;
     } else if (m_jttyTxLifecycle.active ()) {
       text = tr ("Tx → Rx");
@@ -975,7 +1071,7 @@ void MainWindow::logJttyQso()
 
 void MainWindow::jttyEnterSendsMessage()
 {
-  auto const role = m_jttyMacros.current ().enterRole;
+  auto const role = macroLibrary ().current ().enterRole;
   // Text the operator typed is what Enter sends, in every set. Appending the
   // sequence's next macro to it put words on the air nobody asked for, and a
   // TU macro's %L logged the QSO as a side effect of sending a sentence.
@@ -986,7 +1082,8 @@ void MainWindow::jttyEnterSendsMessage()
     return;
   }
   bool const haveDxCall = !m_hisCall.trimmed ().isEmpty ();
-  int const key = Jtty::enterSendsKey (role, m_jttyEnterStep, haveDxCall);
+  int const key = Jtty::enterSendsKey (role, m_jttyEnterStep, haveDxCall,
+                                       macroLibrary ().flavour ());
   if (!key) {
     showStatusWarning (haveDxCall ? tr ("QSO already logged. Enter a new DX Call.")
                                   : tr ("Enter a DX Call first."));
@@ -1069,6 +1166,7 @@ void MainWindow::interruptJttyTx()
 
 void MainWindow::onJttyBackendDrained(TxAudioQueueDrainState drain)
 {
+  if (m_closing) return;
   feedJttyTransmitQueue ();
   if (m_jttyTxLifecycle.hasPending ()
       || m_jttyTransmitQueue.hasUncommitted ()) return;
@@ -1096,7 +1194,7 @@ void MainWindow::finishJttyDrain(JttyTxLifecycle::Drain const& drain)
     return;
   }
   // Still armed: top up with more filler instead of dropping PTT, keeping the same transmission going rather than ending it and re-keying whenever real content does arrive.
-  if (m_mode == "JTTY" && m_jttyLiveEntryArmed) {
+  if (liveEntryMode () && m_jttyLiveEntryArmed) {
     // Typed text beats diddle when the queue is empty.
     maybeCommitJttyLiveEntry ();
     if (!m_jttyTransmitQueue.empty ()) {
@@ -1274,7 +1372,7 @@ void MainWindow::jttyDecodeAgainAtSample(quint64 reception, qint64 sample)
 // the focused widget sees it. Returns true when the key has been consumed.
 bool MainWindow::jtty_key_struck(QKeyEvent * e, QObject * receiver)
 {
-  if (m_mode != "JTTY") return false;
+  if (!liveEntryMode ()) return false;
   // Child dialogs (Log QSO, message boxes) also pass through MainWindow's
   // filter. Judge by the receiver: focus and active window can both be null.
   auto * const target = qobject_cast<QWidget *> (receiver);
@@ -1286,7 +1384,7 @@ bool MainWindow::jtty_key_struck(QKeyEvent * e, QObject * receiver)
   // A set without a QSO sequence (Chat) sends the Tx box, so Enter in DX Call
   // keeps its usual meaning there.
   bool const enterSends = ui->cbJttyEnterSends->isChecked ()
-    && (m_jttyMacros.current ().enterRole != Jtty::EnterRole::Off
+    && (macroLibrary ().current ().enterRole != Jtty::EnterRole::Off
         || focus != Jtty::KeyFocus::QsoField);
   auto const route = Jtty::routeKey (e->key (), e->modifiers (), e->text (), focus, enterSends);
   using Action = Jtty::KeyRoute::Action;
@@ -1368,7 +1466,7 @@ void MainWindow::updateJttySentExchange()
 void MainWindow::updateJttyQsoFieldsVisibility()
 {
   ui->jttyQsoFieldsWidget->setVisible (
-    m_mode == "JTTY" && m_jttyMacros.current ().enterRole != Jtty::EnterRole::Off);
+    m_mode == "JTTY" && macroLibrary ().current ().enterRole != Jtty::EnterRole::Off);
 }
 
 void MainWindow::appendJttyReceivedExchange(QString const& word)
@@ -1420,7 +1518,7 @@ void MainWindow::installJttyWideGraphKeyFilter()
 bool MainWindow::sendJttyFunctionKey(int index)
 {
   if (index < 1 || index > Jtty::macroKeyCount) return false;
-  auto const control = Jtty::parseMacroControl (m_jttyMacros.macro (index).text);
+  auto const control = Jtty::parseMacroControl (macroLibrary ().macro (index).text);
   if (control.text.isEmpty () && !control.pttOn && !control.pttOff) return false;
   if ((control.text.contains (QStringLiteral ("%H"), Qt::CaseInsensitive) || control.logQso)
       && m_hisCall.trimmed ().isEmpty ()) {
@@ -1456,7 +1554,8 @@ bool MainWindow::sendJttyFunctionKey(int index)
     if (!m_jttyLiveEntryArmed) return true;
     if (control.pttOff) setJttyPttEnabled (false);
   }
-  m_jttyEnterStep = Jtty::stepAfterKey (m_jttyMacros.current ().enterRole, index, m_jttyEnterStep);
+  m_jttyEnterStep = Jtty::stepAfterKey (macroLibrary ().current ().enterRole, index,
+                                        m_jttyEnterStep, macroLibrary ().flavour ());
   // Last: the Log QSO dialog may take focus, and logging may clear DX Call.
   if (control.logQso) logJttyQso ();
   if (startsNextQso) {
@@ -1470,9 +1569,15 @@ bool MainWindow::sendJttyFunctionKey(int index)
 
 QString MainWindow::jtty_msg_expand(QString t, int serialNumber)
 {
-  auto const context = jttyNativeMacroContext(
+  auto context = jttyNativeMacroContext(
     m_config, m_hisCall, serialNumber < 0 ? ui->sbSerialNumber_2->value() : serialNumber,
     m_jttyHisCallSnr);
+  // Only in CW: the fields are hidden in JTTY, and their contents survive a
+  // mode change, so reading them there would resurrect a stale report.
+  if (m_mode == "CW") {
+    context.theirName = ui->cwNameEntry->text ();
+    context.theirReport = cwReport ();
+  }
   return Jtty::expandLiteralMacro(t, context);
 }
 
@@ -1495,19 +1600,34 @@ void MainWindow::refreshJttyMacroControls()
 {
   // Check the button of the current set. A user set has no button: the group
   // is exclusive, so it has to be let go of before every button can be cleared.
-  QString const setName = m_jttyMacros.current ().name;
-  bool const builtInSet = m_jttyMacros.current ().isBuiltIn ();
+  // The built-in sets are named per mode, so the buttons are too.
+  bool const cw = m_mode == "CW";
+  ui->pbJttyRun->setProperty ("macroSet", cw ? QStringLiteral ("CQ") : QStringLiteral ("Run"));
+  ui->pbJttyRun->setText (cw ? tr ("CQ") : tr ("Run"));
+  ui->pbJttyRun->setToolTip (cw
+    ? tr ("CQ: macros for calling CQ and working the stations that answer (F1-F8, Shift+F1-F8).")
+    : tr ("Run: macros for calling CQ and working the stations that answer (F1-F8, Shift+F1-F8)."));
+  ui->pbJttySearchPounce->setProperty ("macroSet", cw ? QStringLiteral ("Answer") : QStringLiteral ("S&P"));
+  ui->pbJttySearchPounce->setText (cw ? tr ("Answer") : tr ("S&&P"));
+  ui->pbJttySearchPounce->setToolTip (cw
+    ? tr ("Answer: macros for answering a station that is calling CQ.")
+    : tr ("Search and Pounce: macros for answering a station that is calling CQ."));
+  ui->pbJttyChat->setToolTip (cw
+    ? tr ("Chat: macros for an ordinary conversation.")
+    : tr ("Chat: macros for an ordinary conversation. Optionally puts your call in front of a message that does not contain it."));
+  QString const setName = macroLibrary ().current ().name;
+  bool const builtInSet = macroLibrary ().current ().isBuiltIn ();
   ui->buttonGroupJttyStyle->setExclusive (false);
   for (auto * const button : ui->buttonGroupJttyStyle->buttons ()) {
     button->setChecked (builtInSet && button->property ("macroSet").toString () == setName);
   }
   ui->buttonGroupJttyStyle->setExclusive (true);
-  ui->cbJttyMyCallPrefix->setEnabled (m_jttyMacros.current ().enterRole == Jtty::EnterRole::Off);
+  ui->cbJttyMyCallPrefix->setEnabled (macroLibrary ().current ().enterRole == Jtty::EnterRole::Off);
   QPushButton * const buttons[Jtty::macroKeyCount] {
     ui->pbF1, ui->pbF2, ui->pbF3, ui->pbF4, ui->pbF5, ui->pbF6, ui->pbF7, ui->pbF8,
     ui->pbSF1, ui->pbSF2, ui->pbSF3, ui->pbSF4, ui->pbSF5, ui->pbSF6, ui->pbSF7, ui->pbSF8};
   for (int key = 1; key <= Jtty::macroKeyCount; ++key) {
-    auto const macro = m_jttyMacros.macro (key);
+    auto const macro = macroLibrary ().macro (key);
     QString const name = Jtty::macroKeyName (key);
     QString const shortName = key <= 8 ? name : QStringLiteral ("S-F%1").arg (key - 8);
     auto * const button = buttons[key - 1];
@@ -1524,7 +1644,7 @@ void MainWindow::switchToJttyAfterMmttyStartup()
 {
   if (m_modeLocked || m_closing) return;
   bool const idle = !m_transmitting && !m_tune && g_iptt != 1
-    && !ptt0Timer.isActive () && !m_jttyTxLifecycle.active ();
+    && !ptt0Timer.isActive () && !networkTxStopping () && !m_jttyTxLifecycle.active ();
 #ifdef WIN32
   if (m_mmttyHandoff.active ()) return;
 #endif
@@ -1709,6 +1829,7 @@ void MainWindow::startPendingMmttyJttyTx()
     m_mmttyJttyOutput.started();
     return;
   }
+  if (networkTxStopping ()) return;
 
   m_mmttyJttyOutput.started();
   startTx2();
@@ -1718,7 +1839,7 @@ bool MainWindow::mmttyNeedsHandoff() const
 {
   if (m_mmttyHandoff.active ()) return true;
   bool const busy = m_transmitting || m_tune || g_iptt == 1
-    || ptt0Timer.isActive ();
+    || ptt0Timer.isActive () || networkTxStopping ();
   return Jtty::MmttyHandoff::SubmitAction::StopThenSubmit
     == Jtty::MmttyHandoff::planSubmission (
       true, m_jttyTxLifecycle.active (), busy);
@@ -1735,9 +1856,9 @@ void MainWindow::beginMmttyHandoff()
   m_preserveMmttyOutputDuringStop = true;
   noteTxStopReason (TxEvidence::TxStopReason::ModeChange);
   if (m_tune) stop_tuning ();
-  if (m_transmitting || g_iptt == 1 || m_jttyTxLifecycle.active ()) {
+  if (m_transmitting || g_iptt == 1 || m_jttyTxLifecycle.active () || m_networkTxDrainPending) {
     stopTx ();
-  } else if (!ptt0Timer.isActive ()) {
+  } else if (!ptt0Timer.isActive () && !networkTxStopping ()) {
     QTimer::singleShot (0, this, &MainWindow::resumeMmttyHandoff);
   }
 }

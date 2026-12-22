@@ -15,6 +15,24 @@ class TestJttyTransmitQueue final
   }
 
 private slots:
+
+  // A committed segment's audio is with the backend; holding it until the
+  // whole over drains would keep every character of a long CW over in memory.
+  void committedPcmIsReleased ()
+  {
+    Jtty::TransmitQueue queue;
+    Jtty::TransmitSegment a;
+    a.text = QStringLiteral ("C");
+    a.pcm = QVector<qint16> (4800, 1);
+    a.samples = a.pcm.size ();
+    auto b = a;
+    b.text = QStringLiteral ("Q");
+    queue.append (1, {a, b});
+    QVERIFY (queue.commitNext (4800));
+    QCOMPARE (queue.requests ().at (0).segments.at (0).pcm.size (), 0);
+    QCOMPARE (queue.requests ().at (0).segments.at (0).sampleCount (), qint64 (4800));
+    QCOMPARE (queue.nextSegment ()->pcm.size (), 4800);
+  }
   void fifoPreservesFullSegmentsAndLaterRequests ()
   {
     Jtty::TransmitQueue queue;
@@ -35,6 +53,24 @@ private slots:
     QVERIFY (!queue.nextSegment ());
     QCOMPARE (queue.nextRequestId (), qint64 {0});
     QCOMPARE (queue.requests ().at (0).segments.at (0).text, full);
+  }
+
+  void anExplicitLengthOverridesTheToneCount ()
+  {
+    // JTTY leaves samples at 0 and the length follows from its tones. Audio
+    // that is not JTTY tones -- CW -- carries its own length instead.
+    Jtty::TransmitSegment tones = segment ("TONES", 4);
+    QCOMPARE (tones.sampleCount (), qint64 {4 * 1536});
+    Jtty::TransmitSegment keyed;
+    keyed.text = "CQ";
+    keyed.samples = 7777;
+    QCOMPARE (keyed.sampleCount (), qint64 {7777});
+    // The queue measures progress by the same call, so both kinds work.
+    Jtty::TransmitQueue queue;
+    queue.append (1, {keyed});
+    queue.commitNext (7777);
+    QCOMPARE (queue.remainingSegments (7776), 1);
+    QCOMPARE (queue.remainingSegments (7777), 0);
   }
 
   void progressDoesNotCompleteRequests ()
@@ -168,6 +204,29 @@ private slots:
 
     echo.reset ();
     QVERIFY (echo.isEmpty ());
+  }
+
+  void cwEchoJoinsCharactersUnspaced ()
+  {
+    qint64 const unit = 100;
+    QVector<Jtty::TransmitSegment> segments;
+    QString const text {QStringLiteral ("hi yo")};
+    for (int i = 0; i < text.size (); ++i) {
+      Jtty::TransmitSegment segment;
+      segment.text = text.mid (i, 1);
+      segment.samples = unit;
+      segment.endSample = (i + 1) * unit;
+      segment.frequency = 600;
+      segments.append (segment);
+    }
+    QVector<Jtty::TransmitQueue::Request> const requests {{3, segments, 1}};
+    auto const isFiller = [] (QString const&) { return false; };
+
+    Jtty::TransmitEcho echo;
+    echo.update (requests, 2 * unit, isFiller, false);
+    QCOMPARE (echo.text (), QStringLiteral ("hi"));
+    echo.update (requests, 5 * unit, isFiller, false);
+    QCOMPARE (echo.text (), QStringLiteral ("hi yo"));
   }
 
   void historyRecallsLikeAShell ()

@@ -13,6 +13,12 @@
 #endif
 
 #include "Audio/soundout.h"
+#include "Audio/AudioOutputFormat.hpp"
+
+#if defined(WSJTX_HAVE_QT6_MULTIMEDIA_PRIVATE)
+#include <QtMultimedia/private/qaudiodevice_p.h>
+#include <memory>
+#endif
 
 #if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
 namespace
@@ -433,6 +439,25 @@ private Q_SLOTS:
 
 #endif
 
+  void underrun_keeps_health_polling_until_a_hard_error ()
+  {
+    SoundOutput output;
+    ++output.m_backendStartSequence;
+    output.m_healthTimer = new QTimer {&output};
+    output.m_healthTimer->start (1000);
+    QSignalSpy errors {&output, &AudioOutputSink::error};
+    output.reportStreamError (QAudio::UnderrunError);
+    QVERIFY (output.m_healthTimer->isActive ());
+    output.reportStreamError (QAudio::UnderrunError);
+    QCOMPARE (errors.count (), 1);
+    output.reportStreamError (QAudio::NoError);
+    output.reportStreamError (QAudio::UnderrunError);
+    QCOMPARE (errors.count (), 2);
+    output.reportStreamError (QAudio::IOError);
+    QVERIFY (!output.m_healthTimer->isActive ());
+    QCOMPARE (errors.count (), 3);
+  }
+
   void stopped_output_does_not_keep_polling_health ()
   {
     SoundOutput output;
@@ -601,6 +626,47 @@ private Q_SLOTS:
     QCOMPARE (active.count (), 0);
     QCOMPARE (snapshots.count (), 0);
   }
+
+#if defined(WSJTX_HAVE_QT6_MULTIMEDIA_PRIVATE)
+  void shared_format_helper_matches_restart_rejection ()
+  {
+    auto makeDevice = [] (int preferredChannels, int minChannels, int maxChannels) {
+      QAudioDevicePrivate::AudioDeviceFormat caps;
+      caps.minimumSampleRate = 8000;
+      caps.maximumSampleRate = 192000;
+      caps.minimumChannelCount = minChannels;
+      caps.maximumChannelCount = maxChannels;
+      caps.supportedSampleFormats = qAllSupportedSampleFormats ();
+      caps.preferredFormat.setChannelConfig (preferredChannels == 1
+                                             ? QAudioFormat::ChannelConfigMono
+                                             : QAudioFormat::ChannelConfigStereo);
+      caps.preferredFormat.setSampleFormat (QAudioFormat::Float);
+      caps.preferredFormat.setSampleRate (44100);
+      return QAudioDevicePrivate::createQAudioDevice (
+        std::make_unique<QAudioDevicePrivate> (QByteArray {"synthetic"}, QAudioDevice::Output,
+                                               QStringLiteral ("Synthetic"), false, caps));
+    };
+
+    for (int preferred : {1, 2})
+      {
+        auto const mono = makeDevice (preferred, 1, 1);
+        auto const stereo = makeDevice (preferred, 1, 2);
+        auto const unknown = makeDevice (preferred, 0, 0);
+        QCOMPARE (AudioOutputFormat::supportedChannelCounts (mono), (QList<int> {1}));
+        QCOMPARE (AudioOutputFormat::supportedChannelCounts (stereo), (QList<int> {1, 2}));
+        QVERIFY (AudioOutputFormat::supportedChannelCounts (unknown).isEmpty ());
+        auto const format2 = AudioOutputFormat::makeFormat (mono, 2);
+        QVERIFY (format2.isValid ());
+        QCOMPARE (format2.sampleRate (), 48000);
+        QCOMPARE (format2.channelCount (), 2);
+        QCOMPARE (format2.sampleFormat (), QAudioFormat::Int16);
+        QVERIFY (!mono.isFormatSupported (format2));
+        auto const format1 = AudioOutputFormat::makeFormat (mono, 1);
+        QVERIFY (format1.isValid ());
+        QVERIFY (mono.isFormatSupported (format1));
+      }
+  }
+#endif
 };
 
 QTEST_GUILESS_MAIN (TestSoundOutput)

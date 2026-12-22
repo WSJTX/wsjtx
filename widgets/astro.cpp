@@ -12,6 +12,8 @@
 #include <QRegion>
 #include <QDebug>
 #include <math.h>
+#include <algorithm>
+#include <cmath>
 
 #include "Configuration.hpp"
 #include "SettingsGroup.hpp"
@@ -41,10 +43,20 @@ namespace
   constexpr int ephemeris_invalid_input = 2;
   constexpr int ephemeris_unavailable = 3;
   constexpr double half_light_second_km = 149896.229;   // echo delay -> distance
+
+  // Topocentric angular separation (degrees) of the Sun and Moon from their
+  // azimuths and elevations (degrees); spherical law of cosines.
+  double sun_moon_separation (double azsun, double elsun, double azmoon, double elmoon)
+  {
+    constexpr double deg = 3.14159265358979323846 / 180.0;
+    double c = std::sin (elsun * deg) * std::sin (elmoon * deg)
+      + std::cos (elsun * deg) * std::cos (elmoon * deg) * std::cos ((azsun - azmoon) * deg);
+    return std::acos (std::max (-1.0, std::min (1.0, c))) / deg;
+  }
 }
 
 Astro::Astro(QSettings * settings, Configuration const * configuration, QWidget * parent)
-  : QDialog {parent, Qt::WindowTitleHint}
+  : QWidget {parent}
   , settings_ {settings}
   , configuration_ {configuration}
   , ui_ {new Ui::Astro}
@@ -54,11 +66,29 @@ Astro::Astro(QSettings * settings, Configuration const * configuration, QWidget 
   //, m_dx_two_way_dop {0}
 {
   ui_->setupUi (this);
+  if (isWindow ()) setWindowFlags (Qt::Dialog | Qt::WindowTitleHint);
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Astronomical Data"));
   setBackgroundRole (QPalette::Base);
   setAutoFillBackground (true);
+  ui_->sbSked_kHz->setAccessibleName (tr ("Sked frequency (kHz)"));
+  ui_->sbibShift->setAccessibleName (tr ("Transmit shift (MHz)"));
+  ui_->cbEnableShift->setAccessibleName (tr ("Enable transmit shift"));
+  ui_->sbRIT->setAccessibleName (tr ("Receiver incremental tuning (Hz)"));
+  ui_->cbDither->setAccessibleName (tr ("Echo dither"));
+  ui_->cbLockSkedFreq->setAccessibleName (tr ("Lock sked frequency"));
+  for (auto * box : {ui_->cbDopplerTracking, ui_->cbEnableShift, ui_->cbDither, ui_->cbLockSkedFreq})
+    box->setFocusPolicy (Qt::StrongFocus);
+
   connect (ui_->cbDopplerTracking, &QAbstractButton::toggled, ui_->doppler_widget, &QWidget::setVisible);
   read_settings ();
+  for (auto * button : ui_->dt_groupBox->findChildren<QRadioButton *> ())
+    {
+      auto const updateFocus = [button] (bool checked) {
+        button->setFocusPolicy (checked ? Qt::StrongFocus : Qt::ClickFocus);
+      };
+      updateFocus (button->isChecked ());
+      connect (button, &QRadioButton::toggled, button, updateFocus);
+    }
   ui_->text_label->clear ();
 }
 
@@ -98,7 +128,7 @@ void Astro::read_settings ()
     case 5: ui_->rbCallDx->setChecked (true); break;
     case 10: ui_->rbNoDoppler->setChecked (true); break;
     }
-  move (settings_->value ("window/pos", pos ()).toPoint ());
+  if (isWindow ()) move (settings_->value ("window/pos", pos ()).toPoint ());
 }
 
 void Astro::write_settings ()
@@ -106,7 +136,7 @@ void Astro::write_settings ()
   SettingsGroup g (settings_, "Astro");
   settings_->setValue ("DopplerTracking", ui_->cbDopplerTracking->isChecked());
   settings_->setValue ("DopplerMethod",m_DopplerMethod);
-  settings_->setValue ("window/pos", pos ());
+  if (isWindow ()) settings_->setValue ("window/pos", pos ());
   settings_->setValue ("EnableShift", ui_->cbEnableShift->isChecked());
   settings_->setValue ("ShiftValue",ui_->sbibShift->value());
   settings_->setValue ("LockSkedFreq",ui_->cbLockSkedFreq->isChecked());
@@ -114,18 +144,19 @@ void Astro::write_settings ()
 
 void Astro::showEvent (QShowEvent * event)
 {
-  QDialog::showEvent (event);
+  QWidget::showEvent (event);
   ensure_visible ();
 }
 
 void Astro::resizeEvent (QResizeEvent * event)
 {
-  QDialog::resizeEvent (event);
+  QWidget::resizeEvent (event);
   if (isVisible ()) ensure_visible ();
 }
 
 void Astro::ensure_visible ()
 {
+  if (!isWindow ()) return;
   auto const frame = frameGeometry ();
   auto screen = QGuiApplication::primaryScreen ();
   int largest_overlap = 0;
@@ -304,6 +335,7 @@ auto Astro::astroUpdate(QDateTime const& t, QString const& mygrid, QString const
       "Dec:    " << decmoon << "\n"
       "SunAz:  " << azsun << "\n"
       "SunEl:  " << elsun << "\n"
+      "SunSep: " << sun_moon_separation (azsun, elsun, azmoon, elmoon) << "\n"
       "Freq:   " << freq / 1.e6 << "\n";
     if (ephemeris_result == ephemeris_analytic_fallback)
       {
@@ -586,7 +618,6 @@ void Astro::on_pbSet_clicked()
 {
   double freqMHz=int(m_skedFreq) + 0.001*ui_->sbSked_kHz->value();
   if (ui_->pbSet->hasFocus()) emit skedFreq(freqMHz);
-  ui_->pbSet->clearFocus();
 }
 
 void Astro::setSkedFreq(double freqMHz)

@@ -540,6 +540,14 @@ if (WSJT_BUILD_FORTRAN_OPENMP)
   target_link_libraries (wsjt_fort_omp
     PUBLIC wsjt_cxx ${FFTW3_LIBRARIES}
     PRIVATE wsjt_fortran_openmp)
+  if (WSJT_ENABLE_TSAN)
+    target_sources (wsjt_fort_omp PRIVATE lib/openmp_tsan.c)
+    target_link_options (wsjt_fort_omp INTERFACE
+      "LINKER:--wrap=GOMP_parallel"
+      "LINKER:--wrap=GOMP_barrier"
+      "LINKER:--wrap=GOMP_critical_name_start"
+      "LINKER:--wrap=GOMP_critical_name_end")
+  endif ()
 endif ()
 
 # Naming a missing target in target_link_libraries does not fail at configure
@@ -584,7 +592,7 @@ endfunction ()
 # Link the OpenMP Fortran variant onto an app target (jt9, wsjtx).
 # Per-app stack/heap sizing stays at the call site.
 function (wsjt_link_fortran_openmp tgt)
-  target_link_libraries (${tgt} wsjt_fort_omp)
+  target_link_libraries (${tgt} PRIVATE wsjt_fort_omp)
   set_target_properties (${tgt} PROPERTIES
     Fortran_MODULE_DIRECTORY ${WSJT_FORTRAN_OPENMP_MODULE_DIR})
 endfunction ()
@@ -776,6 +784,15 @@ endif ()
 # build a library of package Qt functionality
 add_library (wsjt_qt STATIC ${wsjt_qt_CXXSRCS} ${wsjt_qt_GENUISRCS} ${GENAXSRCS}
   DecoderDiagnostics.cpp)
+if (WSJTX_QT_MAJOR STREQUAL "5")
+  target_sources (wsjt_qt PRIVATE Audio/Qt5AudioOutput.cpp)
+  if (APPLE)
+    find_library (COREAUDIO_FRAMEWORK CoreAudio)
+    target_link_libraries (wsjt_qt ${COREAUDIO_FRAMEWORK})
+  elseif (WIN32)
+    target_link_libraries (wsjt_qt ole32)
+  endif ()
+endif ()
 wsjt_enable_qt_automoc (wsjt_qt)
 wsjt_link_system_appearance (wsjt_qt)
 # set wsjtx_udp exports to static variants
@@ -794,6 +811,7 @@ endif ()
 add_library (wsjt_qtmm STATIC ${wsjt_qtmm_CXXSRCS} ${wsjt_qtmm_GENUISRCS})
 wsjt_enable_qt_automoc (wsjt_qtmm)
 target_link_libraries (wsjt_qtmm ${WSJT_QT_PACKAGE}::Multimedia)
+target_link_libraries (wsjt_qt wsjt_qtmm)
 
 # build the jt9 slow mode decoder driver
 generate_version_info (jt9_VERSION_RESOURCES
@@ -830,7 +848,12 @@ if (WSJT_ENABLE_TESTS)
   add_test (NAME test_jt9_cli_validation
     COMMAND ${CMAKE_COMMAND} -DJT9=$<TARGET_FILE:jt9>
             -DWSJT_CODEC=$<TARGET_FILE:wsjt-codec>
+            -DWSJT_ENABLE_TSAN=${WSJT_ENABLE_TSAN}
             -P ${CMAKE_SOURCE_DIR}/tests/unit/jt9/test_jt9_cli_validation.cmake)
+  if (WSJT_ENABLE_TSAN)
+    set_property (TEST test_jt9_cli_validation APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
   add_test (NAME test_jt9_stream_option
     COMMAND ${CMAKE_COMMAND} -DJT9=$<TARGET_FILE:jt9> -DWSJT_CODEC=$<TARGET_FILE:wsjt-codec>
             -DWORK_DIR=${CMAKE_BINARY_DIR}/Testing/StreamOption
@@ -887,6 +910,10 @@ if (WSJT_ENABLE_TESTS)
         ${CMAKE_BINARY_DIR}/Testing/Jt65Stream)
     set_tests_properties (test_jt65_stream PROPERTIES
       FIXTURES_REQUIRED jt65_engine_wav TIMEOUT 75 LABELS "decoder;jt65;integration")
+    if (WSJT_ENABLE_TSAN)
+      set_tests_properties (test_jt65_stream PROPERTIES
+        ENVIRONMENT "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+    endif ()
     # A pseudo-terminal on stdin; the WAV cases need samples/, which source archives omit.
     if (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
       set (codec_terminal_sample "")
@@ -1052,6 +1079,9 @@ if (WSJT_ENABLE_TESTS)
       samples/FST4+FST4W/201230_0300.wav
       test/fixtures/fst4w_201230_0300.expected.txt
       --fst4w -p 1800 -f 1433 -F 100 -d 3)
+    if (WSJT_ENABLE_TSAN)
+      set_tests_properties (test_jt9_golden_fst4w_201230_0300 PROPERTIES TIMEOUT 600)
+    endif ()
     wsjt_add_jt9_golden_test (
       test_jt9_golden_ft4_000000_000002
       samples/FT4/000000_000002.wav
@@ -1189,13 +1219,13 @@ endif ()
 
 if (WSJT_BUILD_FORTRAN_OPENMP)
   wsjt_link_fortran_openmp (jt9)
-  target_link_libraries (jt9 wsjt_cxx)
+  target_link_libraries (jt9 PRIVATE wsjt_cxx)
   if (WIN32)
     set_property (TARGET jt9 APPEND_STRING PROPERTY
       LINK_FLAGS " -Wl,--stack,16777216")
   endif ()
 else ()
-  target_link_libraries (jt9 wsjt_fort wsjt_cxx)
+  target_link_libraries (jt9 PRIVATE wsjt_fort wsjt_cxx)
 endif ()
 
 # Build wsjt-codec with shared-memory worker mode disabled.
@@ -1218,16 +1248,16 @@ if (WSJT_BUILD_FORTRAN_OPENMP)
     set_property (TARGET wsjt-codec APPEND_STRING PROPERTY
       LINK_FLAGS " -Wl,--stack,16777216")
   endif ()
-  target_link_libraries (wsjt-codec wsjt_cxx)
+  target_link_libraries (wsjt-codec PRIVATE wsjt_cxx)
 else ()
-  target_link_libraries (wsjt-codec wsjt_fort wsjt_cxx)
+  target_link_libraries (wsjt-codec PRIVATE wsjt_fort wsjt_cxx)
 endif ()
 # lib/stream_stdin.c reads stdin on its own thread.
 find_package (Threads REQUIRED)
-target_link_libraries (wsjt-codec Threads::Threads)
+target_link_libraries (wsjt-codec PRIVATE Threads::Threads)
 # WSPR decodes through wsprd_decode (lib/wsprd/wsprd_decode.h), over the
 # decoder the Fortran archive holds (wsjt_wspr).
-target_link_libraries (wsjt-codec wsprd_decode)
+target_link_libraries (wsjt-codec PRIVATE wsprd_decode)
 
 if (WSJT_ENABLE_TESTS AND (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
   if (APPLE)
@@ -1326,6 +1356,13 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;ft4;integration"
     PROCESSORS 1
     TIMEOUT 30)
+  add_test (NAME test_wsjtx_decode_rules_recovery
+    COMMAND $<TARGET_FILE:wsjtx> --best-sp-test --rig-name CTEST-DECODE-RULES-RECOVERY)
+  set_tests_properties (test_wsjtx_decode_rules_recovery PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_decode_rules_recovery;WSJT_TEST_DECODE_RULES_RECOVERY=1"
+    LABELS "gui;integration"
+    PROCESSORS 1
+    TIMEOUT 30)
   add_test (NAME test_wsjtx_wait_features
     COMMAND $<TARGET_FILE:wsjtx> --wait-features-test --rig-name CTEST-WAIT-FEATURES)
   set_tests_properties (test_wsjtx_wait_features PROPERTIES
@@ -1333,6 +1370,12 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;qso;integration"
     PROCESSORS 1
     TIMEOUT 90)
+  add_test (NAME test_wsjtx_wspr_recording
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-WSPR-RECORDING)
+  set_tests_properties (test_wsjtx_wspr_recording PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_wspr_recording;WSJT_WSPR_RECORDING_TEST=1"
+    LABELS "gui;audio;integration"
+    TIMEOUT 45)
   add_test (NAME test_wsjtx_operating_band
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND)
   set_tests_properties (test_wsjtx_operating_band PROPERTIES
@@ -1340,10 +1383,84 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;frequency-control;integration"
     PROCESSORS 1
     TIMEOUT 120)
+  # A real rigctld gives the application a non-dummy radio, so "Monitor returns
+  # to last used frequency" can be off (the dummy radio forces it on).
+  find_program (WSJT_RIGCTLD_EXECUTABLE NAMES rigctld
+    HINTS ${CMAKE_PREFIX_PATH} ${Hamlib_ROOT} ENV HAMLIB_ROOT PATH_SUFFIXES bin)
+  if (WSJT_RIGCTLD_EXECUTABLE)
+    add_test (NAME test_wsjtx_operating_band_echo_startup_no_restore
+      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-NORESTORE)
+    set_tests_properties (test_wsjtx_operating_band_echo_startup_no_restore PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_echo_startup_no_restore;WSJT_OPERATING_BAND_START_ECHO=1;WSJT_OPERATING_BAND_ECHO_NO_RESTORE=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+      LABELS "gui;frequency-control;integration"
+      PROCESSORS 1
+      TIMEOUT 30)
+    # The saved dial is outside the radio's reported range: it must not be sent
+    # (a refusal closes rig control), and later requests must still work.
+    add_test (NAME test_wsjtx_operating_band_unreachable_saved_dial
+      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-UNREACHABLE)
+    set_tests_properties (test_wsjtx_operating_band_unreachable_saved_dial PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_unreachable_saved_dial;WSJT_OPERATING_BAND_UNREACHABLE_DIAL_PROBE=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+      LABELS "gui;frequency-control;integration"
+      PROCESSORS 1
+      TIMEOUT 30)
+    # Editing the station (transverter) offset for the dial in use: the dial
+    # stays and the radio's own frequency must move by the difference. Asked of
+    # the radio itself, in FT8 with Monitor on and in Echo with Monitor off.
+    foreach (offset_mode FT8 Echo)
+      string (TOLOWER ${offset_mode} offset_mode_lc)
+      add_test (NAME test_wsjtx_operating_band_offset_change_${offset_mode_lc}
+        COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-OFFSET-${offset_mode})
+      set_tests_properties (test_wsjtx_operating_band_offset_change_${offset_mode_lc} PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_offset_change_${offset_mode_lc};WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_OFFSET_CHANGE=1;WSJT_OPERATING_BAND_TRANSVERTER_MODE=${offset_mode};WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+        LABELS "gui;frequency-control;integration"
+        PROCESSORS 1
+        TIMEOUT 40)
+    endforeach ()
+  endif ()
   add_test (NAME test_wsjtx_operating_band_echo_startup
     COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-ECHO)
   set_tests_properties (test_wsjtx_operating_band_echo_startup PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_echo_startup;WSJT_OPERATING_BAND_START_ECHO=1"
+    LABELS "gui;frequency-control;integration"
+    PROCESSORS 1
+    TIMEOUT 30)
+  add_test (NAME test_wsjtx_echo_tune
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-TUNE)
+  set_tests_properties (test_wsjtx_echo_tune PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_echo_tune;WSJT_ECHO_TUNE_TEST=1"
+    LABELS "gui;audio;integration"
+    PROCESSORS 1
+    TIMEOUT 60)
+  if (WSJT_ENABLE_TSAN)
+    set_property (TEST test_wsjtx_operating_band test_wsjtx_echo_tune APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
+  add_test (NAME test_wsjtx_operating_band_unavailable_mode_startup
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-UNAVAILABLE-MODE)
+  set_tests_properties (test_wsjtx_operating_band_unavailable_mode_startup PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_unavailable_mode_startup;WSJT_OPERATING_BAND_START_UNAVAILABLE_MODE=1"
+    LABELS "gui;frequency-control;integration"
+    PROCESSORS 1
+    TIMEOUT 30)
+  add_test (NAME test_wsjtx_operating_band_transverter_startup
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-XVTR)
+  set_tests_properties (test_wsjtx_operating_band_transverter_startup PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_transverter_startup;WSJT_OPERATING_BAND_START_TRANSVERTER=1"
+    LABELS "gui;frequency-control;integration"
+    PROCESSORS 1
+    TIMEOUT 30)
+  add_test (NAME test_wsjtx_operating_band_transverter_startup_off_table
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-XVTR-OFF)
+  set_tests_properties (test_wsjtx_operating_band_transverter_startup_off_table PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_transverter_startup_off_table;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1"
+    LABELS "gui;frequency-control;integration"
+    PROCESSORS 1
+    TIMEOUT 30)
+  add_test (NAME test_wsjtx_operating_band_transverter_startup_echo
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-XVTR-ECHO)
+  set_tests_properties (test_wsjtx_operating_band_transverter_startup_echo PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_transverter_startup_echo;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_TRANSVERTER_MODE=Echo"
     LABELS "gui;frequency-control;integration"
     PROCESSORS 1
     TIMEOUT 30)
@@ -1390,11 +1507,11 @@ set_target_properties (wsjtx PROPERTIES
 
 target_include_directories (wsjtx PRIVATE ${FFTW3_INCLUDE_DIRS})
 # Static Qt consumers must precede the selected Fortran archive.
-target_link_libraries (wsjtx ${WSJT_QT_PACKAGE}::SerialPort ${WSJT_QT_PACKAGE}::Network wsjt_cxx wsjt_qt wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
+target_link_libraries (wsjtx PRIVATE ${WSJT_QT_PACKAGE}::SerialPort ${WSJT_QT_PACKAGE}::Network wsjt_cxx wsjt_qt wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
 # On macOS the app links the non-OpenMP variant while jt9 carries the GNU
 # OpenMP runtime separately; this keeps Apple Clang libomp out of the bundle.
 if ((NOT WSJT_BUILD_FORTRAN_OPENMP) OR APPLE)
-  target_link_libraries (wsjtx wsjt_fort)
+  target_link_libraries (wsjtx PRIVATE wsjt_fort)
 else ()
   wsjt_link_fortran_openmp (wsjtx)
   if (WIN32)
@@ -1405,6 +1522,11 @@ endif ()
 
 if (WSJT_ENABLE_TSAN)
   target_compile_definitions (wsjtx PRIVATE WSJT_TSAN_TEST_PROFILE)
+endif ()
+
+# Let Qt select permission plugins from the app's Info.plist.
+if (APPLE AND WSJTX_QT_MAJOR STREQUAL "6")
+  qt6_finalize_target (wsjtx)
 endif ()
 
 if (APPLE AND WSJT_ENABLE_TESTS)
@@ -1865,7 +1987,7 @@ add_executable (message_aggregator
   )
 wsjt_qt_link_gui_entrypoint (message_aggregator)
 wsjt_enable_qt_automoc (message_aggregator)
-target_link_libraries (message_aggregator wsjt_qt ${WSJT_QT_PACKAGE}::Widgets wsjtx_udp-static)
+target_link_libraries (message_aggregator PRIVATE wsjt_qt ${WSJT_QT_PACKAGE}::Widgets wsjtx_udp-static)
 
 if (WSJT_CREATE_WINMAIN)
   set_target_properties (message_aggregator PROPERTIES WIN32_EXECUTABLE ON)
@@ -1917,6 +2039,10 @@ add_dependencies (wsjtx revisiontag)
 add_dependencies (jt9 revisiontag)
 add_dependencies (wsjt-codec revisiontag)
 add_dependencies (wsprd revisiontag)
+add_dependencies (udp_daemon revisiontag)
+if (TARGET ft8sim)
+  add_dependencies (ft8sim revisiontag)
+endif ()
 
 
 #

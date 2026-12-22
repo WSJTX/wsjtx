@@ -46,6 +46,27 @@ struct ProcessResult
   QProcess::ExitStatus exitStatus {QProcess::CrashExit};
   QByteArray standardOutput;
   QByteArray standardError;
+  // From writing input (runOpenSession: from closing it) to exit;
+  // on a timeout, includes the kill and up to 5 s waiting for it.
+  qint64 elapsedMs {-1};
+
+  // What a failing check prints. A hung process may have written nothing
+  // to stderr, so add how long it ran and what it wrote to stdout.
+  QByteArray diagnostics () const
+  {
+    QByteArray text {standardError};
+    if (timedOut)
+      {
+        text += "\n[timed out after " + QByteArray::number (elapsedMs) + " ms;"
+          " stdout held " + QByteArray::number (standardOutput.size ()) + " bytes";
+        if (!standardOutput.isEmpty ())
+          {
+            text += ": " + standardOutput.left (400);
+          }
+        text += ']';
+      }
+    return text;
+  }
 };
 
 struct ParsedEvents
@@ -121,17 +142,24 @@ ProcessResult runProcess (QString const& executable, QStringList const& argument
     {
       process.closeWriteChannel ();
     }
+  QElapsedTimer timer;
+  timer.start ();
   if (!process.waitForFinished (timeoutMs))
     {
       result.timedOut = true;
+      // Take what it wrote before the kill: on a hang this is the only
+      // evidence of how far it got.
+      result.standardOutput = process.readAllStandardOutput ();
+      result.standardError = process.readAllStandardError ();
       process.kill ();
       process.waitForFinished (5000);
     }
+  result.elapsedMs = timer.elapsed ();
 
   result.exitCode = process.exitCode ();
   result.exitStatus = process.exitStatus ();
-  result.standardOutput = process.readAllStandardOutput ();
-  result.standardError = process.readAllStandardError ();
+  result.standardOutput += process.readAllStandardOutput ();
+  result.standardError += process.readAllStandardError ();
   return result;
 }
 
@@ -218,8 +246,8 @@ ProcessResult runJt9 (QByteArray const& input, QStringList options = {},
 
 void verifyCompleted (ProcessResult const& result, int expectedExitCode)
 {
-  QVERIFY2 (result.started, result.standardError.constData ());
-  QVERIFY2 (!result.timedOut, result.standardError.constData ());
+  QVERIFY2 (result.started, result.diagnostics ().constData ());
+  QVERIFY2 (!result.timedOut, result.diagnostics ().constData ());
   QCOMPARE (result.exitStatus, QProcess::NormalExit);
   QCOMPARE (result.exitCode, expectedExitCode);
 }
@@ -342,12 +370,17 @@ OpenSession runOpenSession (QByteArray const& input, int waitMs, SessionDone don
   if (process.state () == QProcess::Running)
     {
       process.closeWriteChannel ();
+      QElapsedTimer closing;
+      closing.start ();
       if (!process.waitForFinished (120000))
         {
           session.result.timedOut = true;
+          session.openOutput += process.readAllStandardOutput ();
+          session.openError += process.readAllStandardError ();
           process.kill ();
           process.waitForFinished (5000);
         }
+      session.result.elapsedMs = closing.elapsed ();
     }
   session.result.exitCode = process.exitCode ();
   session.result.exitStatus = process.exitStatus ();
@@ -1631,6 +1664,10 @@ private slots:
       << k1abc << QStringList {};
     // A carried rxfreq is held to 200..5000 Hz on entry, as WSJT-X's Rx Freq,
     // so it is never declined there (test/apply_routing_test.f90, frame RX/TX).
+    QTest::newRow ("Q65-15E") << q65 << q65Keys << QJsonObject {{"submode", "E"}}
+      << QString {"submode"} << QString {"Q65"} << QString {"submode must be from 0 to 3 at 15 s in Q65"} << k1abc << QStringList {};
+    QTest::newRow ("Q65-30F") << q65 << q65Keys << QJsonObject {{"trperiod", 30}, {"submode", "F"}}
+      << QString {"submode"} << QString {"Q65"} << QString {"submode must be from 0 to 4 at 30 s in Q65"} << k1abc << QStringList {};
     QTest::newRow ("Q65 trperiod 45") << q65 << q65Keys << QJsonObject {{"trperiod", 45}} << QString {"trperiod"} << QString {"Q65"}
       << QString {"trperiod must be one of 15, 30, 60, 120 or 300 s in Q65"} << k1abc << QStringList {};
     QTest::newRow ("FST4 noise_blanker_level 30") << fst4 << fst4Keys << QJsonObject {{"noise_blanker_level", 30}}

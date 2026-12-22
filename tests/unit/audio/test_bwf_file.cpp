@@ -5,6 +5,7 @@
 #include <QTemporaryDir>
 #include <QtMultimedia/QAudioFormat>
 
+#include "Audio/AlertSoundSets.hpp"
 #include "Audio/BWFFile.hpp"
 #include "Audio/WavFile.hpp"
 
@@ -142,6 +143,24 @@ class TestBWFFile
   Q_OBJECT
 
 private:
+  Q_SLOT void save_recreates_missing_directory_and_reports_blocked_paths ()
+  {
+    QTemporaryDir root;
+    QVERIFY (root.isValid ());
+    auto const name = root.filePath ("missing/save/261105_184600");
+    short const audio[] {1, -2, 3};
+    auto const save = [&] (QString const& path) {
+      return Radio::WavFile::save (path, audio, 3, "K1ABC", "FN42", "FT8", 0,
+                                   14074000, {}, {}, {});
+    };
+    QCOMPARE (save (name), QString {});
+    auto const wav = name + ".wav";
+    QCOMPARE (Radio::WavFile::load (wav, 3).frames, 3);
+    auto const blocked = wav + "/261105_184615";
+    QVERIFY (save (blocked).contains (blocked));
+    QCOMPARE (Radio::WavFile::load (wav, 3).frames, 3);
+  }
+
   Q_SLOT void preserves_pcm_metadata_outside_device_formats_data ()
   {
     QTest::addColumn<int> ("byteOrder");
@@ -183,6 +202,60 @@ private:
     QCOMPARE (file.format ().sampleSize (), 24);
 #endif
     QVERIFY (!Radio::WavFile::load (name, 10).isValid ());
+  }
+
+  Q_SLOT void alert_import_checks_pcm_and_duration_data ()
+  {
+    QTest::addColumn<QByteArray> ("format");
+    QTest::addColumn<int> ("bytes");
+    QTest::addColumn<bool> ("accepted");
+    auto unknown = fmt_chunk ();
+    unknown.replace (8, 2, le16 (0));
+    QTest::newRow ("undefined format") << unknown << 24000 << false;
+    QTest::newRow ("invalid frame size") << fmt_chunk (1, 12000, 16, 1) << 24000 << false;
+    QTest::newRow ("invalid byte rate") << fmt_chunk (1, 12000, 16, 2, 12000) << 24000 << false;
+    QTest::newRow ("24 bit") << fmt_chunk (1, 12000, 24) << 36000 << false;
+    QTest::newRow ("partial frame") << fmt_chunk () << 99 << false;
+    QTest::newRow ("mono 8 bit") << fmt_chunk (1, 8000, 8) << 80000 << true;
+    QTest::newRow ("one sample over") << fmt_chunk (1, 8000, 8) << 80001 << false;
+    QTest::newRow ("stereo 16 bit") << fmt_chunk (2, 44100) << 1764000 << true;
+    QTest::newRow ("one frame over") << fmt_chunk (2, 44100) << 1764004 << false;
+  }
+
+  Q_SLOT void alert_import_checks_pcm_and_duration ()
+  {
+    QFETCH (QByteArray, format);
+    QFETCH (int, bytes);
+    QFETCH (bool, accepted);
+    QTemporaryDir data;
+    QVERIFY (data.isValid ());
+    QFile source {data.filePath ("sample.wav")};
+    QVERIFY (source.open (QIODevice::WriteOnly));
+    auto const wav = wave_file ({info_list_chunk (), format, data_chunk (QByteArray (bytes, 'x'))});
+    QCOMPARE (source.write (wav), qint64 (wav.size ()));
+    source.close ();
+
+    AlertSoundSets sounds;
+    sounds.load (QDir {data.path ()}, {});
+    int index = 0;
+    auto const error = sounds.assign (index, "MyCall.wav", source.fileName ());
+    QCOMPARE (error.isEmpty (), accepted);
+    QCOMPARE (index != 0, accepted);
+    if (!accepted)
+      QVERIFY (QDir {data.filePath ("alert-sounds")}.entryList (QDir::Files).isEmpty ());
+  }
+
+  Q_SLOT void undefined_format_remains_readable_for_radio_recordings ()
+  {
+    auto format = fmt_chunk ();
+    format.replace (8, 2, le16 (0));
+    auto const name = write_temp_file (wave_file ({format, data_chunk ("abcd")}));
+    QVERIFY (!name.isEmpty ());
+    BWFFile file {QAudioFormat {}, name};
+    QVERIFY (file.open (QIODevice::ReadOnly));
+    QCOMPARE (file.readAll (), QByteArray {"abcd"});
+    file.close ();
+    QFile::remove (name);
   }
 
   Q_SLOT void opens_valid_pcm_wave ()

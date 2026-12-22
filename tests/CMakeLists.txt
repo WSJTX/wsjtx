@@ -1,5 +1,8 @@
 find_package (${WSJT_QT_PACKAGE} COMPONENTS Test REQUIRED)
 
+option (WSJT_ENABLE_EXTENDED_TSAN_TESTS
+  "Run the full FST4 engine test and serial FT8 low-pass comparisons under ThreadSanitizer." OFF)
+
 option (WSJT_CAPTURE_QTTEST_REPORTS "Write a native QtTest report for each CTest invocation." OFF)
 if (WSJT_CAPTURE_QTTEST_REPORTS)
   file (MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/qttest-reports")
@@ -125,6 +128,7 @@ add_subdirectory (unit/audio)
 add_subdirectory (unit/band_hopping)
 add_subdirectory (unit/common)
 add_subdirectory (unit/crc)
+add_subdirectory (unit/cw)
 add_subdirectory (unit/logging)
 add_subdirectory (unit/decoder_ipc)
 add_subdirectory (unit/decoder_engine)

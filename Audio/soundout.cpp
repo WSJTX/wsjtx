@@ -12,6 +12,7 @@
 
 #include "Logger.hpp"
 #include "Audio/AudioDevice.hpp"
+#include "Audio/AudioOutputFormat.hpp"
 
 #include "moc_soundout.cpp"
 
@@ -101,8 +102,9 @@ bool SoundOutput::checkStream (bool startup)
 
 bool SoundOutput::reportStreamError (QAudio::Error streamError, bool startup)
 {
+  if (streamError != QAudio::UnderrunError) m_underrunReported = false;
   if (streamError == QAudio::NoError) return true;
-  if (m_healthTimer) m_healthTimer->stop ();
+  if (m_healthTimer && streamError != QAudio::UnderrunError) m_healthTimer->stop ();
   // A backend may emit Stopped synchronously from start(). Report its final result once.
   if (m_startingSequence == m_backendStartSequence)
     {
@@ -124,6 +126,9 @@ bool SoundOutput::reportStreamError (QAudio::Error streamError, bool startup)
       break;
 
     case QAudio::UnderrunError:
+      // Some backends keep reporting the same underrun after playback recovers.
+      if (m_underrunReported) return true;
+      m_underrunReported = true;
       message = tr ("Audio data not being fed to the audio output device fast enough.");
       break;
 
@@ -136,7 +141,7 @@ bool SoundOutput::reportStreamError (QAudio::Error streamError, bool startup)
     }
   if (startup && streamError != QAudio::UnderrunError) m_startupError = streamError;
   Q_EMIT error ({m_context, txBackendError (streamError), message});
-  return false;
+  return streamError == QAudio::UnderrunError;
 }
 
 void SoundOutput::setFormat (AudioDeviceInfo const& device, unsigned channels, int frames_buffered)
@@ -158,6 +163,7 @@ void SoundOutput::restart (QIODevice * source, TxEvidence::TxPlaybackContext con
     }
   m_context = context;
   auto const backendStartSequence = ++m_backendStartSequence;
+  m_underrunReported = false;
   m_startupError = QAudio::NoError;
   m_deferredStartupError = QAudio::NoError;
   QString failure;
@@ -177,18 +183,7 @@ void SoundOutput::restart (QIODevice * source, TxEvidence::TxPlaybackContext con
 #endif
   if (deviceAvailable)
     {
-      format = m_device.preferredFormat ();
-      //  qDebug () << "Preferred audio output format:" << format;
-      format.setChannelCount (m_channels);
-      format.setSampleRate (48000);
-#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
-      format.setSampleFormat (QAudioFormat::Int16);
-#else
-      format.setCodec ("audio/pcm");
-      format.setSampleType (QAudioFormat::SignedInt);
-      format.setSampleSize (16);
-      format.setByteOrder (QAudioFormat::Endian (QSysInfo::ByteOrder));
-#endif
+      format = AudioOutputFormat::makeFormat (m_device, int (m_channels));
       if (!format.isValid ())
         {
           failure = tr ("Requested output audio format is not valid.");
@@ -498,7 +493,7 @@ void SoundOutput::handleStateChanged (QAudio::State newState,
 
     case QAudio::ActiveState:
       if (m_healthTimer && m_startingSequence != backendStartSequence
-          && m_stream->error () == QAudio::NoError)
+          && (m_stream->error () == QAudio::NoError || m_stream->error () == QAudio::UnderrunError))
         m_healthTimer->start ();
       Q_EMIT status (tr ("Sending"));
       if (!isCurrentStream (context, backendStartSequence)) return;

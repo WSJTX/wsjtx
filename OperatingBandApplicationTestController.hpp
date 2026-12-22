@@ -24,8 +24,16 @@ private:
   void prepare ();
   bool run ();
   bool startupRxOffset ();
+  bool echoTune ();
+  void startTransverterStartup ();
+  void sampleTransverterStartup ();
+  void pollTransverterStartup ();
+  void finishTransverterStartup ();
   bool rxOffsetTransitions ();
+  bool callRosterReception ();
   bool filtering ();
+  bool dialFrequencyControls ();
+  bool queuedDialSteps ();
   bool editorRequests ();
   bool rendering ();
   bool modeEntry ();
@@ -33,7 +41,9 @@ private:
   bool modalObservation ();
   bool transitions ();
   bool hopping ();
+  bool wsprRecording ();
   bool reporting ();
+  bool rigFailureConfigurationsMenu ();
   bool setFrequency (Radio::Frequency, bool band_selection = false);
   bool waitUntil (std::function<bool()> const&, QString const&);
   bool enter (QString const&, Radio::Frequency);
@@ -48,7 +58,17 @@ private:
   bool finished_ {false};
   bool succeeded_ {false};
   bool echo_startup_ {false};
+  bool echo_no_restore_ {false};
+  bool unavailable_mode_startup_ {false};
+  qint64 echo_stable_since_ {0};
+  qint64 probe_start_ {0};
+  bool transverter_startup_ {false};
   QString const rx_offset_mode_;
+  QTimer sampler_;
+  QString last_sample_;
+  QString sample_log_;
+  qint64 sample_start_ms_ {0};
+  qint64 last_change_ms_ {0};
 };
 
 #endif

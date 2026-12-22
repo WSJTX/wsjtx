@@ -2,6 +2,10 @@
 
 #include <QSettings>
 #include <QApplication>
+#include <QKeyEvent>
+#include <QKeySequence>
+#include <QStackedWidget>
+#include <QTableView>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QDateTime>
@@ -9,13 +13,16 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QVector>
 #include <algorithm>
 #include <memory>
+#include <utility>
 
+#include "CallRosterWidget.hpp"
 #include "SettingsGroup.hpp"
 #include "Theme.hpp"
 #include "qt_helpers.hpp"
@@ -38,20 +45,60 @@ namespace
   }
 }
 
-ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget *parent) :
+ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget *parent,
+                               CallRosterModel * rosterModel) :
   QWidget(parent),
   settings_ {settings},
   ui(new Ui::ActiveStations)
 {
-  ui->setupUi(this);
+  auto * rootLayout = new QVBoxLayout {this};
+  rootLayout->setContentsMargins (0, 0, 0, 0);
+  rootLayout->setSpacing (0);
+
+  m_stack = new QStackedWidget {this};
+  m_stack->setObjectName (QStringLiteral ("activeStationsStack"));
+  rootLayout->addWidget (m_stack);
+
+  m_callRoster = new CallRosterWidget {settings_, font, m_stack, rosterModel};
+  m_callRoster->setObjectName (QStringLiteral ("callRosterWidget"));
+  m_stack->addWidget (m_callRoster);
+
+  m_legacyPage = new QWidget {m_stack};
+  m_legacyPage->setObjectName (QStringLiteral ("legacyActiveStationsPage"));
+  ui->setupUi (m_legacyPage);
+  m_stack->addWidget (m_legacyPage);
+
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Active Stations"));
-  ui->RecentStationsPlainTextEdit->setReadOnly (true);
+  if (isWindow ())
+    {
+      resize (720, 380);
+    }
+
+  auto * list = ui->RecentStationsPlainTextEdit;
+  list->setReadOnly (true);
+  list->setTextInteractionFlags (Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+  list->setAccessibleName (tr ("Active stations"));
+  list->viewport ()->installEventFilter (this);
+  ui->sbMaxAge->setAccessibleName (tr ("Maximum age (T/R periods)"));
+  ui->sbMaxRecent->setAccessibleName (tr ("Maximum stations"));
+  ui->label->setBuddy (ui->rate);
+  ui->label_2->setBuddy (ui->score);
+  ui->label_3->setBuddy (ui->bandChanges);
+  ui->bandChanges->setAccessibleName (tr ("Band changes"));
+  ui->score->setAccessibleName (tr ("Score"));
+  for (auto * box : {ui->cbWantedOnly, ui->cbReadyOnly, ui->cbWantedDays})
+    box->setFocusPolicy (Qt::StrongFocus);
+  ui->pbWantedDays->setFocusPolicy (Qt::StrongFocus);
   changeFont (font);
   read_settings ();
   setupUi(DisplayMode::Standard);
+
+  connect(ui->cbReadyOnly, &QCheckBox::toggled, this, &ActiveStations::on_cbReadyOnly_toggled);
+  connect(ui->cbWantedOnly, &QCheckBox::toggled, this, &ActiveStations::on_cbWantedOnly_toggled);
   connect(ui->cbWantedDays, &QCheckBox::toggled, this, &ActiveStations::wantedDaysChanged);
   connect(ui->pbWantedDays, &QToolButton::clicked, this, &ActiveStations::chooseWantedDays);
-  connect(ui->RecentStationsPlainTextEdit, SIGNAL(cursorPositionChanged()), this, SLOT(on_textEdit_clicked()));
+  connect(m_callRoster, &CallRosterWidget::callRequested,
+          this, &ActiveStations::callRosterCallRequested);
 }
 
 ActiveStations::~ActiveStations()
@@ -59,10 +106,21 @@ ActiveStations::~ActiveStations()
   write_settings ();
 }
 
+void ActiveStations::keyPressEvent (QKeyEvent * event)
+{
+  if (isWindow () && event->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
+    }
+  QWidget::keyPressEvent (event);
+}
+
 void ActiveStations::changeFont (QFont const& font)
 {
   ui->header_label2->setStyleSheet (font_as_stylesheet (font));
   ui->RecentStationsPlainTextEdit->setStyleSheet (font_as_stylesheet (font));
+  if (m_callRoster) m_callRoster->changeFont (font);
   updateGeometry ();
 }
 
@@ -89,7 +147,11 @@ void ActiveStations::addLine(QString line) {
 void ActiveStations::read_settings ()
 {
   SettingsGroup group {settings_, "ActiveStations"};
-  restoreGeometry (settings_->value ("window/geometry").toByteArray ());
+  if (isWindow ())
+    {
+      auto const geom = settings_->value ("window/geometry").toByteArray ();
+      if (!geom.isEmpty ()) restoreGeometry (geom);
+    }
   ui->sbMaxRecent->setValue(settings_->value("MaxRecent",10).toInt());
   ui->sbMaxAge->setValue(settings_->value("MaxAge",10).toInt());
   ui->cbReadyOnly->setChecked(settings_->value("ReadyOnly",false).toBool());
@@ -107,7 +169,10 @@ void ActiveStations::read_settings ()
 void ActiveStations::write_settings ()
 {
   SettingsGroup group {settings_, "ActiveStations"};
-  settings_->setValue ("window/geometry", saveGeometry ());
+  if (isWindow ())
+    {
+      settings_->setValue ("window/geometry", saveGeometry ());
+    }
   settings_->setValue("MaxRecent",ui->sbMaxRecent->value());
   settings_->setValue("MaxAge",ui->sbMaxAge->value());
   settings_->setValue("ReadyOnly",ui->cbReadyOnly->isChecked());
@@ -119,7 +184,11 @@ void ActiveStations::write_settings ()
 }
 
 void ActiveStations::setupUi(DisplayMode mode) {
+  ui->rate->setAccessibleName (mode == DisplayMode::Q65 ? tr ("QSOs") : tr ("Rate"));
+  ui->cbReadyOnly->setAccessibleName (mode == DisplayMode::Q65 ? tr ("CQ only") : tr ("Ready only"));
+  ui->cbWantedOnly->setAccessibleName (mode == DisplayMode::Fox ? tr ("My call only") : tr ("Wanted only"));
   if (mode != m_displayMode && mode == DisplayMode::Fox) setClickOK(true);
+  if (mode != m_displayMode) m_pressedQ65Row.clear();
   m_displayMode=mode;
   ui->cbReadyOnly->setText(" Ready only");
   ui->cbWantedOnly->setText(tr("# Wanted only"));
@@ -151,25 +220,33 @@ void ActiveStations::setupUi(DisplayMode mode) {
   ui->sbMaxAge->setVisible(numbered);
   ui->label->setVisible(numbered);
   ui->rate->setVisible(numbered);
+
+  if (m_stack)
+    {
+      auto * page = standard ? static_cast<QWidget *> (m_callRoster) : m_legacyPage;
+      bool const focusList = isWindow () && (m_stack->currentWidget () != page || !focusWidget ());
+      m_stack->setCurrentWidget (page);
+      if (focusList)
+        {
+          if (standard) m_callRoster->tableView ()->setFocus ();
+          else ui->RecentStationsPlainTextEdit->setFocus ();
+        }
+    }
 }
 
 void ActiveStations::displayRecentStations(DisplayMode mode, QString const& t)
 {
-  setupUi(mode);
+  if (mode != m_displayMode) setupUi(mode);
+  if (mode == DisplayMode::Standard) return;
 
-  bool bClickOK=m_clickOK;
-  m_clickOK=false;
   ui->RecentStationsPlainTextEdit->setPlainText(t);
   applyLineFormatting ();
-  m_clickOK=bClickOK;
 }
 
 void ActiveStations::refreshThemeColors ()
 {
-  bool const clickOK = m_clickOK;
-  m_clickOK = false;
   applyLineFormatting ();
-  m_clickOK = clickOK;
+  if (m_callRoster) m_callRoster->refreshThemeColors ();
 }
 
 void ActiveStations::applyLineFormatting ()
@@ -207,24 +284,30 @@ int ActiveStations::maxAge()
   return ui->sbMaxAge->value();
 }
 
-void ActiveStations::on_textEdit_clicked()
+bool ActiveStations::eventFilter(QObject *watched, QEvent *event)
 {
-  if(m_clickOK) {
-    QTextCursor cursor;
-    QString text;
-    cursor = ui->RecentStationsPlainTextEdit->textCursor();
-    cursor.movePosition(QTextCursor::StartOfBlock);
-    cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-    text = cursor.selectedText();
-    if(text!="") {
-      int nline=text.left(2).toInt();
-      if(QGuiApplication::keyboardModifiers().testFlag(Qt::ControlModifier)) nline=-nline;
-      if (DisplayMode::Fox != m_displayMode)
-        emit callSandP(nline);
-      else
-        emit queueActiveWindowHound(text);
-    }
+  // Moving the text cursor to read or copy a decode must never call a station.
+  auto *list = ui->RecentStationsPlainTextEdit;
+  bool const doubleClick = event->type() == QEvent::MouseButtonDblClick;
+  if (watched != list->viewport() || (!doubleClick && event->type() != QEvent::MouseButtonPress))
+    return QWidget::eventFilter(watched, event);
+
+  auto const pressedRow = std::exchange(m_pressedQ65Row, QString{});
+  if (!m_clickOK || (doubleClick && m_displayMode != DisplayMode::Q65)) return false;
+  auto const *mouse = static_cast<QMouseEvent *>(event);
+  if (mouse->button() != Qt::LeftButton) return false;
+  auto const cursor = list->cursorForPosition(mouse->pos());
+  auto const text = cursor.block().text();
+  if (text.isEmpty() || mouse->pos().y() > list->cursorRect(cursor).bottom()) return false;
+  if (m_displayMode == DisplayMode::Fox) emit queueActiveWindowHound(text);
+  else {
+    // A redraw can put a different station under the pointer between clicks.
+    if (doubleClick && text != pressedRow) return false;
+    if (!doubleClick && m_displayMode == DisplayMode::Q65) m_pressedQ65Row = text;
+    int const number = text.left(2).toInt();
+    emit callSandP(mouse->modifiers().testFlag(Qt::ControlModifier) ? -number : number, doubleClick);
   }
+  return false;
 }
 
 void ActiveStations::setClickOK(bool b)
@@ -239,7 +322,9 @@ void ActiveStations::erase()
 
 bool ActiveStations::readyOnly()
 {
-  return ui->cbReadyOnly->isChecked();
+  return m_displayMode == DisplayMode::Standard && m_callRoster
+           ? m_callRoster->readyOnly ()
+           : ui->cbReadyOnly->isChecked();
 }
 
 void ActiveStations::on_cbReadyOnly_toggled(bool b)
@@ -250,7 +335,9 @@ void ActiveStations::on_cbReadyOnly_toggled(bool b)
 
 bool ActiveStations::wantedOnly()
 {
-  return ui->cbWantedOnly->isChecked();
+  return m_displayMode == DisplayMode::Standard && m_callRoster
+           ? m_callRoster->hideWorkedOnBand ()
+           : ui->cbWantedOnly->isChecked();
 }
 
 void ActiveStations::on_cbWantedOnly_toggled(bool b)
@@ -318,15 +405,29 @@ void ActiveStations::setWantedDays(bool on, QSet<QDate> const& days)
 void ActiveStations::setRate(int n)
 {
   ui->rate->setText(QString::number(n));
+  if (m_callRoster) m_callRoster->setRate (n);
 }
 
 void ActiveStations::setScore(int n)
 {
   ui->score->setText(QLocale(QLocale::English).toString(n));
+  if (m_callRoster) m_callRoster->setScore (n);
 }
 
 void ActiveStations::setBandChanges(int n)
 {
   Theme::setState (ui->bandChanges, n >= 8 ? Theme::State::Error : Theme::State::Normal);
   ui->bandChanges->setText(QString::number(n));
+  if (m_callRoster) m_callRoster->setBandChanges (n);
+}
+
+void ActiveStations::setArrlDigiMode (bool enabled)
+{
+  if (m_callRoster) m_callRoster->setArrlDigiMode (enabled);
+}
+
+void ActiveStations::saveSettings ()
+{
+  write_settings ();
+  if (m_callRoster) m_callRoster->saveSettings ();
 }

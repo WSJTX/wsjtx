@@ -10,7 +10,8 @@ module ft8_engine_kernel
   use ft8_decode, only: c2fox,g2fox,nsnrfox,nfreqfox,n30fox,n30z,nfox,ft8_a8d,MAXFOX,fox_list_reset
   use ft8_decodevar, only: ltry_a8
   use ft8_decode_ranges, only: max_ft8_decode_ranges, partition_ft8_decode_range
-  use ft8_mtd_residual, only: mtd_prepare,mtd_finish,mtd_worker_residual,mtd_worker_spectrum
+  use ft8_mtd_residual, only: mtd_prepare,mtd_finish,mtd_worker_residual,mtd_worker_spectrum, &
+       mtd_worker_sync_spectra
   use decoder_callbacks, only: decoder_callback_context,counting_ft8_decoder, &
        counting_ft8_decodervar,ft8_decoded,ft8_decodedvar
   use decode_completion_module, only: decode_completion_result,reset_decode_completion, &
@@ -427,7 +428,8 @@ contains
                 params%lft8lowth,params%lft8subpass,params%lhideft8dupes,     &
                 active_progress_generation,                                  &
                 mtd_worker_residual(:,nthr),                                  &
-                mtd_worker_spectrum(:,nthr))
+                mtd_worker_spectrum(:,nthr),                                  &
+                mtd_worker_sync_spectra(:,:,nthr))
 !$omp end parallel
 
            call report_ft8_result_overflow()

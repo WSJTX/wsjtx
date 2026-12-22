@@ -27,6 +27,9 @@ on:
       - ".github/scripts/install-fftw-windows.sh"
       - ".github/scripts/run-apt-get.sh"
       - ".github/scripts/build-hamlib-linux.sh"
+      - ".github/scripts/build-hamlib-streaming-linux.sh"
+      - ".github/scripts/hamlib-streaming-config.sh"
+      - ".github/scripts/verify-hamlib-streaming.py"
       - ".github/scripts/tsan-linux-deps-config.sh"
       - ".github/scripts/build-qt-tsan-linux.sh"
       - ".github/scripts/build-qt-linux.sh"
@@ -48,6 +51,7 @@ on:
       - ".github/scripts/write-armhf-ci-manifest.sh"
       - ".github/actions/warm-macos-deps/**"
       - ".github/actions/build-windows-deps/**"
+      - ".github/scripts/windows-qt6-cache-key.sh"
       - ".github/patches/hamlib-funcube-windows-hid.patch"
       - ".github/patches/hamlib-windows-precise-time.patch"
       - ".github/scripts/tests/test_hamlib_funcube_patch.py"
@@ -246,7 +250,7 @@ jobs:
                   .github/scripts/boost-log-queue.patch)
                     enable_cache_all
                     ;;
-                  .github/actions/build-windows-deps/*|.github/scripts/build-boost-windows.sh|.github/scripts/build-hamlib-windows.sh|.github/scripts/install-fftw-windows.sh|.github/patches/hamlib-funcube-windows-hid.patch|.github/patches/hamlib-windows-precise-time.patch|.github/scripts/tests/test_hamlib_funcube_patch.py|.github/scripts/tests/test_hamlib_precise_time.c)
+                  .github/actions/build-windows-deps/*|.github/scripts/windows-qt6-cache-key.sh|.github/scripts/build-boost-windows.sh|.github/scripts/build-hamlib-windows.sh|.github/scripts/install-fftw-windows.sh|.github/patches/hamlib-funcube-windows-hid.patch|.github/patches/hamlib-windows-precise-time.patch|.github/scripts/tests/test_hamlib_funcube_patch.py|.github/scripts/tests/test_hamlib_precise_time.c)
                     windows=true
                     ;;
                   .github/scripts/build-qt6.sh|.github/scripts/qt6-source-modules.tsv|.github/scripts/apply-qt6-security-patches.sh|.github/scripts/qt6-security-patches.tsv|.github/scripts/package-qt6-release-source.py)
@@ -566,6 +570,34 @@ jobs:
       save_ccache: true
       artifact_retention_days: 1
 
+  # Keep the newest develop entry per MSYS2 package configuration and cache version.
+  # Pruning is housekeeping, so its failure must not fail the warmer.
+  prune-msys2-cache:
+    needs:
+      - detect
+      - warm-windows-x86_64-deps
+      - warm-windows-ccache
+    if: always() && !cancelled() && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    continue-on-error: true
+    outputs:
+      prune_outcome: ${{ steps.prune.outcome }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: prune
+        name: Prune superseded MSYS2 package caches
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          python3 .github/scripts/prune_msys2_cache.py
+          --repository ${{ github.repository }}
+          --ref refs/heads/develop
+          --apply
+
   warm-macos-arm64-deps:
     concurrency:
       group: warm-macos-arm64-deps-${{ github.ref }}
@@ -680,6 +712,7 @@ jobs:
       - warm-linux-asan-ubsan-ccache
       - warm-windows-x86_64-deps
       - warm-windows-ccache
+      - prune-msys2-cache
       - warm-macos-arm64-deps
       - warm-macos-x86_64-deps
       - warm-macos-arm64-ccache
@@ -700,6 +733,9 @@ jobs:
           print("| Job | Result |")
           print("| --- | --- |")
           for name, job in json.loads(os.environ["JOBS"]).items():
-              print(f"| {name} | {job['result']} |")
+              result = job["result"]
+              if name == "prune-msys2-cache":
+                  result = job.get("outputs", {}).get("prune_outcome") or result
+              print(f"| {name} | {result} |")
           print("\nSkipped jobs did not validate their caches. See each job's cache summary for restore and build details.")
           PY

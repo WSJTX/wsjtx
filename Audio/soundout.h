@@ -78,6 +78,7 @@ private:
   TxEvidence::TxPlaybackContext m_context;
   qint64 m_backendStartSequence;
   qint64 m_startingSequence {0};
+  bool m_underrunReported {false};
   QAudio::Error m_startupError {QAudio::NoError};
   QAudio::Error m_deferredStartupError {QAudio::NoError};
 };

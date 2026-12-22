@@ -106,20 +106,16 @@ include::settings-reporting.adoc[]
 include::settings-frequencies.adoc[]
 
 [[COLORS]]
-=== Colors
+=== Logbook
 include::settings-colors.adoc[]
+
+[[DECODE_RULES]]
+=== Colors & Alerts
+include::settings-decode-rules.adoc[]
 
 [[ADVANCED]]
 === Advanced
 include::settings-advanced.adoc[]
-
-[[ALERTS]]
-=== Audible Alerts
-include::settings-alerts.adoc[]
-
-[[FILTERS]]
-=== Filters
-include::settings-filters.adoc[]
 
 [[KEYBOARD_MOUSE]]
 == Keyboard and Mouse Commands
@@ -167,11 +163,15 @@ include::tutorial-example6.adoc[]
 include::jtty.adoc[]
 
 [[JTTY_N1MM]]
-=== JTTY and N1MM Logger+
+=== JTTY and _N1MM Logger+_
 include::jtty_n1mm_integration.adoc[]
 
+[[CW]]
+=== CW
+include::cw.adoc[]
+
 [[QMAP]]
-=== QMAP
+=== _QMAP_
 include::qmap.adoc[]
 
 [[MAKE_QSOS]]

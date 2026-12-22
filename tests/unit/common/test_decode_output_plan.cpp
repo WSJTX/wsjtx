@@ -3,6 +3,7 @@
 #include <functional>
 
 #include "DecodeOutputPlan.hpp"
+#include "TxLog.hpp"
 #include "Decoder/decodedtext.h"
 
 class TestDecodeOutputPlan final
@@ -80,6 +81,26 @@ class TestDecodeOutputPlan final
   }
 
 private slots:
+  void hiddenRowsStartPeriodWithoutConsumingSeparator()
+  {
+    DecodeOutputPlan::BandActivityPeriod period;
+    QDate const day {2026, 12, 12};
+    QVERIFY(period.begin(day, "120000", "FT8"));
+    QVERIFY(!period.begin(day, "120000", "FT8"));
+    QVERIFY(period.separatorPending());
+    period.separatorInserted();
+    QVERIFY(!period.begin(day, "120000", "FT8"));
+    QVERIFY(!period.separatorPending());
+
+    // No separator is consumed in an entirely hidden period or with spacers disabled.
+    QVERIFY(period.begin(day, "120015", "FT8"));
+    QVERIFY(!period.begin(day, "120015", "FT8"));
+    QVERIFY(period.begin(day, "120030", "FT8"));
+    QVERIFY(period.separatorPending());
+    QVERIFY(period.begin(day.addDays(1), "120030", "FT8"));
+    QVERIFY(period.begin(day.addDays(1), "120030", "MSK144"));
+  }
+
   void wireFormatRegressionCorpus_data()
   {
     QTest::addColumn<QByteArray>("rawLine");
@@ -767,6 +788,7 @@ private slots:
     auto decision = DecodeOutputPlan::decideKeywordFilter(decoded, context);
     QCOMPARE(decision.filtered, matched);
     QCOMPARE(decision.continueProcessing, !matched);
+    QCOMPARE(decision.ruleKey, matched ? QStringLiteral("Blacklisted") : QString {});
 
     context.blacklistEnabled = false;
     context.whitelistEnabled = true;
@@ -774,6 +796,8 @@ private slots:
     decision = DecodeOutputPlan::decideKeywordFilter(decoded, context);
     QCOMPARE(decision.filtered, !matched);
     QCOMPARE(decision.continueProcessing, matched);
+    QCOMPARE(decision.whitelistMatched, matched);
+    QCOMPARE(decision.ruleKey, matched ? QString {} : QStringLiteral("Whitelisted"));
 
     context.alwaysPass = true;
     context.passKeywords = context.blacklistKeywords;
@@ -923,8 +947,7 @@ private slots:
       visibilityContext.hideIgnored = options & HideIgnored;
       visibilityContext.ignoreList = "W1AW,";
       visibilityContext.hideWorkedToday = options & HideWorkedToday;
-      visibilityContext.today = "2026-07-11";
-      visibilityContext.txLog = "2026-07-11,12:34:56,W1AW,FN31";
+      visibilityContext.workedRecently = [] (QString const& call) { return call == "W1AW"; };
       auto const visibilityDecision = DecodeOutputPlan::decideVisibilityFilter(message,
                                                                                 visibilityContext);
       finalFiltered = visibilityDecision.filtered;
@@ -1002,6 +1025,8 @@ private slots:
       QVERIFY(decision.filtered);
       QCOMPARE(decision.reason, country.contains(territory)
                ? QString {"geography or worked-before filter"} : QString {"ignore-list filter"});
+      QCOMPARE(decision.ruleKey, country.contains(territory)
+               ? QStringLiteral("HideTerritory1") : QStringLiteral("HideIgnored"));
     }
   }
 
@@ -1034,9 +1059,7 @@ private slots:
 
     context = DecodeOutputPlan::VisibilityFilterContext {};
     context.hideWorkedToday = true;
-    context.today = "2026-07-11";
-    context.yesterday = "2026-07-10";
-    context.txLog = "2026-07-11,12:34:56,W1AW,FN31";
+    context.workedRecently = [] (QString const& call) { return call == "W1AW"; };
     decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
     QVERIFY(decision.filtered);
     QCOMPARE(decision.reason, QString {"recently-worked filter"});
@@ -1059,6 +1082,7 @@ private slots:
     context.hideWorkedBefore = true;
     decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
     QVERIFY(decision.filtered);
+    QCOMPARE(decision.ruleKey, QStringLiteral("HideB4"));
     QCOMPARE(lookups, 1);
   }
 
@@ -1071,8 +1095,7 @@ private slots:
     context.hideIgnored = true;
     context.ignoreList = "K1ABC,";
     context.hideWorkedToday = true;
-    context.today = "2026-07-11";
-    context.txLog = "2026-07-11,12:34:56,K1ABC,FN42";
+    context.workedRecently = [] (QString const& call) { return call == "K1ABC"; };
     QVERIFY(!DecodeOutputPlan::decideVisibilityFilter(message, context).filtered);
   }
 
@@ -1196,8 +1219,9 @@ private slots:
     }
     DecodeOutputPlan::VisibilityFilterContext context;
     context.hideWorkedToday = true;
-    context.today = "2026-07-11";
-    context.txLog = QString {"2026-07-10,23:59:45,2026-07-11,00:00:15,%1,FN31,14.074000,FT8,-13,-10,,,,,,,\n"}.arg(loggedCall);
+    TxLog log;
+    log.replaceText (QString {"2026-07-10,23:59:45,2026-07-11,00:00:15,%1,FN31,14.074000,FT8,-13,-10,,,,,,,\n"}.arg(loggedCall));
+    context.workedRecently = [&log] (QString const& call) { return log.workedRecently (call, {2026, 7, 11}, false); };
 
     auto const decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
     QCOMPARE(decision.filtered, filtered);
@@ -1253,17 +1277,196 @@ private slots:
     DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
     DecodeOutputPlan::VisibilityFilterContext context;
     context.hideWorkedToday = true;
-    context.today = "2026-07-11";
-    context.yesterday = "2026-07-10";
-    context.txLog = "2026-07-10,12:33:40,2026-07-10,12:34:56,W1AW,FN31,14.074000,FT8,-13,-10,,,,,,,\n";
+    TxLog log;
+    log.replaceText ("2026-07-10,12:33:40,2026-07-10,12:34:56,W1AW,FN31,14.074000,FT8,-13,-10,,,,,,,\n");
+    bool includeYesterday = false;
+    context.workedRecently = [&] (QString const& call) { return log.workedRecently (call, {2026, 7, 11}, includeYesterday); };
 
     auto decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
     QVERIFY(!decision.filtered);
 
-    context.includeYesterday = true;
+    includeYesterday = true;
     decision = DecodeOutputPlan::decideVisibilityFilter(message, context);
     QVERIFY(decision.filtered);
     QCOMPARE(decision.reason, QString {"recently-worked filter"});
+  }
+
+  void recentCallsMatchLiteralCallsigns_data()
+  {
+    QTest::addColumn<QString>("txLog");
+    QTest::addColumn<QString>("call");
+    QTest::addColumn<QString>("today");
+    QTest::addColumn<bool>("includeYesterday");
+    QTest::addColumn<bool>("expected");
+
+    QString const todayLog =
+      "2026-07-11,12:34:00,2026-07-11,12:34:56,K8R,FN31,50.260000,MSK144,+05,+02,,,,,,,\n";
+    QString const yesterdayCompoundLog =
+      "2026-07-10,23:58:00,2026-07-10,23:59:15,K8R/P,FN31,50.260000,MSK144,+05,+02,,,,,,,\n";
+    QString const prefixCompoundLog =
+      "2026-07-11,12:34:00,2026-07-11,12:34:56,EA8/K8R,IL18,50.260000,MSK144,+05,+02,,,,,,,\n";
+    QString const emptyCallLog =
+      "2026-07-11,12:34:00,2026-07-11,12:34:56,,FN31,50.260000,MSK144,+05,+02,,,,,,,\n";
+    QString const literalPlaceholderLog =
+      "2026-07-11,12:34:00,2026-07-11,12:34:56,...,FN31,50.260000,MSK144,+05,+02,,,,,,,\n";
+
+    QTest::newRow("unresolved hash does not match 3-letter call today")
+      << todayLog << QString {"..."} << QString {"2026-07-11"} << true << false;
+    QTest::newRow("unresolved hash does not match literal placeholder")
+      << literalPlaceholderLog << QString {"..."} << QString {"2026-07-11"} << true << false;
+    QTest::newRow("regex metacharacter in call does not act as wildcard")
+      << todayLog << QString {"K.R"} << QString {"2026-07-11"} << false << false;
+    QTest::newRow("empty sender never matches empty csv call field")
+      << emptyCallLog << QString {} << QString {"2026-07-11"} << true << false;
+    QTest::newRow("literal call matches today")
+      << todayLog << QString {"K8R"} << QString {"2026-07-11"} << false << true;
+    QTest::newRow("compound call does not match yesterday when disabled")
+      << yesterdayCompoundLog << QString {"K8R/P"} << QString {"2026-07-11"} << false << false;
+    QTest::newRow("compound call matches yesterday when enabled")
+      << yesterdayCompoundLog << QString {"K8R/P"} << QString {"2026-07-11"} << true << true;
+    QTest::newRow("base call does not partially match suffix compound")
+      << yesterdayCompoundLog << QString {"K8R"} << QString {"2026-07-11"} << true << false;
+    QTest::newRow("base call does not partially match prefix compound")
+      << prefixCompoundLog << QString {"K8R"} << QString {"2026-07-11"} << false << false;
+    QTest::newRow("empty today date does not match arbitrary dates")
+      << todayLog << QString {"K8R"} << QString {} << true << false;
+  }
+
+  void recentCallsMatchLiteralCallsigns()
+  {
+    QFETCH(QString, txLog);
+    QFETCH(QString, call);
+    QFETCH(QString, today);
+    QFETCH(bool, includeYesterday);
+    QFETCH(bool, expected);
+
+    TxLog log;
+    log.replaceText (txLog);
+    QCOMPARE (log.workedRecently (call, QDate::fromString (today, Qt::ISODate), includeYesterday), expected);
+  }
+
+  void recentCallsFollowLogAndUtcDate ()
+  {
+    TxLog log;
+    QDate const today {2028, 3, 1};
+    QString const first {"2028-02-29,23:59:45,2028-03-01,00:00:15,W1AW,FN31,14.074000,FT8,\n"
+                         "2028-02-29,23:30:00,K1ABC,FN42,7.047500,FT4,\n"};
+    QVERIFY (!log.workedRecently ("W1AW", today, true));
+    QVERIFY (log.replaceText (first));
+    QVERIFY (log.prepare (today));
+    QVERIFY (log.workedRecently ("W1AW", today, false));
+    QVERIFY (!log.workedRecently ("K1ABC", today, false));
+    QVERIFY (log.workedRecently ("K1ABC", today, true));
+    QVERIFY (!log.replaceText (first));
+    QVERIFY (!log.prepare (today));
+
+    auto const leapDay = today.addDays (-1);
+    QVERIFY (log.prepare (leapDay));
+    QVERIFY (!log.workedRecently ("W1AW", leapDay, true));
+    QVERIFY (log.workedRecently ("K1ABC", leapDay, false));
+    QVERIFY (!log.workedRecently ("W1AW", today.addDays (2), true));
+    QVERIFY (log.workedRecently ("W1AW", today.addDays (1), true));
+    QVERIFY (!log.prepare (today.addDays (1)));
+
+    auto const appended = first + "2028-03-01,01:00:00,EA8/K8R,FN31,\n";
+    QVERIFY (log.replaceText (appended));
+    QVERIFY (log.workedRecently ("EA8/K8R", today, false));
+    QVERIFY (log.containsText ("K8R"));
+    QVERIFY (!log.workedRecently ("K8R", today, false));
+    QVERIFY (log.replaceText (first));
+    QVERIFY (log.prepare (today));
+    QVERIFY (!log.workedRecently ("EA8/K8R", today, true));
+    QVERIFY (log.replaceText (QString {first}.replace ("W1AW", "W2AW")));
+    QVERIFY (!log.workedRecently ("W1AW", today, true));
+    QVERIFY (log.workedRecently ("W2AW", today, false));
+    log.clear ();
+    QVERIFY (!log.containsText ("W2AW"));
+    QVERIFY (!log.workedRecently ("W2AW", today, true));
+  }
+
+  void recentCallsAgreeWithTextSearch ()
+  {
+    QDate const today {2026, 7, 11};
+    QString text;
+    for (int i = 0; i < 2000; ++i)
+      {
+        auto const date = today.addDays (-(i % 100)).toString (Qt::ISODate);
+        text += QString {"%1,10:01:15,%1,10:02:30,K%2ABC,FN42,14.074000,FT8,-13,-10,,,,,,,\n"}
+          .arg (date).arg (i % 10);
+      }
+    text += "2026-07-11,09:00:00,W1AW/P,FN31,7.047500,FT4,,,,comment2026-07-10,99:99:99,K.R,\n"
+            "2026-07-11,1:02:03,K2XX,\n2026-07-11,11:02:0x,K3XX,\n"
+            "2026-07-11,11:02:03,K4XX\n2026-07-11,11:02:03,K5XX";
+    TxLog log;
+    log.replaceText (text);
+    for (QString const call : {"K0ABC", "K1ABC", "K2ABC", "k0abc", "W1AW", "W1AW/P",
+                               "K.R", "K2XX", "K3XX", "K4XX", "K5XX", "JA1ABC"})
+      {
+        auto const matches = [&] (QDate date) {
+          return text.contains (QRegularExpression {QRegularExpression::escape (date.toString (Qt::ISODate))
+            + ",[0-9]{2}:[0-9]{2}:[0-9]{2}," + QRegularExpression::escape (call) + ','});
+        };
+        auto const worked = matches (today);
+        QCOMPARE (log.workedRecently (call, today, false), worked);
+        QCOMPARE (log.workedRecently (call, today, true), worked || matches (today.addDays (-1)));
+      }
+  }
+
+  void recentCallsReusePreparedIndexAcrossSenders ()
+  {
+    QDate const today {2026, 7, 11};
+    TxLog log;
+    log.replaceText ("2026-07-10,12:34:56,W1AW,FN31,\n");
+    QVERIFY (log.prepare (today));
+    DecodeOutputPlan::SelectionFilterContext selection;
+    selection.ignoreWorkedToday = [&] (QString const& call) { return log.workedRecently (call, today, true); };
+    DecodeOutputPlan::VisibilityFilterContext visibility;
+    visibility.hideWorkedToday = true;
+    visibility.workedRecently = selection.ignoreWorkedToday;
+    DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};
+    for (int i = 0; i < 2000; ++i)
+      {
+        auto const call = QString::asprintf ("K%d%c%cA", i % 10, 'A' + i / 10 % 26, 'A' + i / 260);
+        QVERIFY (!DecodeOutputPlan::selectionExclusions (call, false, selection).excluded ());
+      }
+    QVERIFY (DecodeOutputPlan::decideVisibilityFilter (message, visibility).filtered);
+    QVERIFY (DecodeOutputPlan::selectionExclusions ("W1AW", false, selection).workedRecently);
+    QVERIFY (!log.prepare (today));
+  }
+
+  void selectionExclusionsPreserveIndependentRules ()
+  {
+    DecodeOutputPlan::SelectionFilterContext context;
+    context.ignoreList = "W1AW,EA8/W1AW/P,";
+    QDate todayUtc {2027, 1, 1};
+    TxLog log;
+    log.replaceText ("2026-12-31,23:59:59,W1AW,FN31,\n2027-01-01,00:00:01,JA1ABC,PM95,\n2027-01-01,00:00:02,...,FN31,\n");
+    auto const decision = [&] (QString const& call, bool worked = false) {
+      return DecodeOutputPlan::selectionExclusions (call, worked, context);
+    };
+    QVERIFY (!decision ("W1AW", true).excluded ());
+    context.ignoreWorkedOnBand = true;
+    QVERIFY (decision ("W1AW", true).workedOnBand);
+    QVERIFY (!decision ("W1AW").excluded ());
+    context.ignoreListed = true;
+    QVERIFY (decision ("W1AW").listed);
+    QVERIFY (!decision ("EA8/W1AW").excluded ());
+    bool includeYesterday = false;
+    context.ignoreWorkedToday = [&] (QString const& call) { return log.workedRecently (call, todayUtc, includeYesterday); };
+    QVERIFY (!decision ("...").workedRecently);
+    QVERIFY (decision ("JA1ABC").workedRecently);
+    QVERIFY (!decision ("W1AW").workedRecently);
+    includeYesterday = true;
+    auto const all = decision ("W1AW", true);
+    QVERIFY (all.listed && all.workedOnBand && all.workedRecently);
+    context.bypass = true;
+    auto const bypassed = decision ("W1AW", true);
+    QVERIFY (bypassed.listed && !bypassed.workedOnBand && bypassed.workedRecently);
+    QVERIFY (!decision ("EA8/W1AW", true).excluded ());
+    QVERIFY (!decision ("", true).excluded ());
+    todayUtc = todayUtc.addDays (1);
+    QVERIFY (!decision ("W1AW").workedRecently);
+    QVERIFY (decision ("JA1ABC").workedRecently);
   }
 
   void experimentalFilterMarksUnknownLowSnrPayload()

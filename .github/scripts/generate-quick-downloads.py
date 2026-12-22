@@ -87,7 +87,7 @@ def main(argv):
     ]
 
     if macos:
-        out += ["", "### macOS"]
+        out += ["", "### macOS", "", "**Requires macOS 14.4 (Sonoma) or later.**", ""]
         if "Apple Silicon" in macos:
             out.append(f"- Apple Silicon: [{macos['Apple Silicon']}]({url(macos['Apple Silicon'])})")
         if "Intel" in macos:

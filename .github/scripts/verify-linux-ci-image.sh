@@ -12,6 +12,7 @@ expected_arch=$2
 expected_hamlib_ref=$3
 manifest=${WSJTX_CI_IMAGE_MANIFEST:-/opt/wsjtx-ci/image.env}
 image_prefix=${WSJTX_CI_PREFIX_OVERRIDE:-/opt/wsjtx}
+hamlib_stream_available=false
 
 config_dir=/usr/local/share/wsjtx-ci
 if [ ! -f "$config_dir/linux-ci-image-config.sh" ]; then
@@ -84,6 +85,13 @@ case "$expected_flavor" in
     esac
     if [ "$profile" = normal-jammy ]; then
       . "$config_dir/qt5-source-config.sh"
+      stream_config=$config_dir/hamlib-streaming-config.sh
+      if [ ! -f "$stream_config" ]; then
+        stream_config="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hamlib-streaming-config.sh"
+      fi
+      # shellcheck source=.github/scripts/hamlib-streaming-config.sh
+      . "$stream_config"
+      HAMLIB_STREAM_PREFIX=$image_prefix/hamlib-stream
       require_equal image_profile normal-jammy "${image_profile:-}"
       require_equal os_id ubuntu "${os_id:-}"
       require_equal os_version 22.04 "${os_version:-}"
@@ -183,6 +191,18 @@ if [ "${WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH:-false}" = true ] &&
   recipe_match=false
 else
   require_equal recipe_sha256 "$expected_recipe" "${recipe_sha256:-}"
+fi
+if [ "$profile" = normal-jammy ]; then
+  if [ "$recipe_match" = true ]; then
+    require_equal hamlib_stream_commit "$HAMLIB_STREAM_COMMIT" "${hamlib_stream_commit:-}"
+  fi
+  if [ "${hamlib_stream_commit:-}" = "$HAMLIB_STREAM_COMMIT" ]; then
+    python3 "$config_dir/verify-hamlib-streaming.py" installed-dependency \
+      "$HAMLIB_STREAM_PREFIX" "$HAMLIB_STREAM_COMMIT"
+    hamlib_stream_available=true
+  else
+    echo "::warning::The fallback image predates the prepared Hamlib streaming dependency" >&2
+  fi
 fi
 require_equal compiler "$expected_compiler" "${compiler:-}"
 test -n "${compiler:-}"
@@ -364,6 +384,10 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
       fi
       if [ "$profile" = normal-jammy ]; then
         printf 'glibc_ceiling=2.35\n'
+        if [ "$hamlib_stream_available" = true ]; then
+          printf 'hamlib_stream_prefix=%s\n' "$HAMLIB_STREAM_PREFIX"
+          printf 'hamlib_stream_commit=%s\n' "$HAMLIB_STREAM_COMMIT"
+        fi
       fi
       printf 'hamlib_prefix=%s\n' "$hamlib_prefix"
       printf 'boost_prefix=%s\n' "$boost_prefix"

@@ -21,6 +21,7 @@ namespace
     std::function<void (Frequency)> tx_operation;
     std::function<void ()> mode_refresh;
     int rx_commands = 0;
+    Frequency last_rx_written = 0;
     int tx_commands = 0;
     MODE last_tx_mode = UNK;
     int mode_commands = 0;
@@ -28,6 +29,8 @@ namespace
     bool mode_readable = false;
     bool readable = true;
     int resolution_code = 0;
+    unsigned stabilize_polls = polls_to_stabilize;
+    int mode_timeout_ms = static_cast<int> (polls_to_stabilize * 500);
     void observe_rx (Frequency value) {update_rx_frequency (value, Basis::Readback);}
     void observe_tx (Frequency value) {update_other_frequency (value, Basis::Readback);}
     void observe_split (bool value) {update_split (value);}
@@ -49,6 +52,7 @@ namespace
     void do_stop () override {}
     void do_frequency (Frequency value, MODE, bool) override
     {
+      last_rx_written = value;
       ++rx_commands;
       if (rx_operation) rx_operation (value);
       else update_rx_frequency (value);
@@ -64,7 +68,9 @@ namespace
     void do_ptt (bool value) override {update_PTT (value);}
     bool frequency_readback_expected (Path, Frequency) const override
     {return readback_expected && readable;}
+    unsigned frequency_stabilize_polls () const override {return stabilize_polls;}
     bool mode_readback_expected () const override {return mode_readable;}
+    int mode_stabilize_ms () const override {return mode_timeout_ms;}
     void refresh_mode_observation () override {if (mode_refresh) mode_refresh ();}
   };
 
@@ -714,6 +720,31 @@ private Q_SLOTS:
                 "a mode was published while the QSY waited");
   }
 
+  void retried_mode_does_not_reuse_a_readback_taken_while_held ()
+  {
+    using Kind = Transceiver::ModeStatusKind;
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.mode_readable = true;
+    rig.rx_operation = [&] (Radio::Frequency) {rig.defer_rx ();};
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    auto state = request (10, 14074100, 14075200);
+    state.mode (Transceiver::DIG_U);
+    rig.set (state, 2);
+    // The radio is still on the old band and reports the mode that is wanted.
+    rig.report_mode (Transceiver::DIG_U);
+    // The retry goes through, but nothing has been read back from the new
+    // frequency yet.
+    rig.rx_operation = [] (Radio::Frequency) {};
+    statuses.clear ();
+    rig.set (state, 3);
+    QVERIFY (!statuses.isEmpty ());
+    for (auto const& status : statuses)
+      QVERIFY2 (qvariant_cast<Transceiver::ModeStatus> (status.at (0)).kind != Kind::Observed,
+                "the retry was answered by the readback taken while held");
+  }
+
   void pending_readback_and_terminal_failure_are_distinct ()
   {
     Transceiver::logger_type logger;
@@ -1151,6 +1182,240 @@ private Q_SLOTS:
     QCOMPARE (rig.tx_commands, 2);
     QVERIFY (!rig.state ().split ());
     QVERIFY (rig.state ().ptt ());
+  }
+
+  void non_rx_authority_command_never_writes_defers_or_retries_rx_frequency ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.readback_expected = true;
+    rig.resolution_code = 1;
+    rig.start (1);
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+
+    // Issue a tagged RX QSY and withhold its readback so the request stays Pending.
+    State qsy;
+    qsy.online (true);
+    qsy.frequency (14075000);
+    qsy.frequency_request ({1, 1, Path::Rx, 14075000});
+    rig.set (qsy, 2);
+    QCOMPARE (rig.rx_commands, 1);
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Pending);
+
+    // An audio update (period/blocksize) carrying no RX authority must not overwrite
+    // Pending with Deferred or touch the dial, even if a stale tag is present.
+    auto const results_before_audio = results.size ();
+    State audio_update = qsy;
+    audio_update.rx_frequency_command (false);
+    audio_update.period (15.0);
+    rig.set (audio_update, 3);
+    audio_update.blocksize (1024);
+    rig.set (audio_update, 4);
+    QCOMPARE (rig.rx_commands, 1);
+    QCOMPARE (results.size (), results_before_audio);
+
+    // A volume update with a stale or quantized target and no RX authority issues zero writes.
+    State vol_update;
+    vol_update.online (true);
+    vol_update.frequency (14074000);
+    vol_update.rx_frequency_command (false);
+    vol_update.txvolume (0.5);
+    rig.set (vol_update, 5);
+    QCOMPARE (rig.rx_commands, 1);
+
+    // Delivering the quantized readback establishes the original Pending request.
+    rig.observe_rx (14074996);
+    auto const established = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (established.request.id, quint64 {1});
+    QCOMPARE (established.outcome, Outcome::Established);
+    QCOMPARE (established.basis, Basis::Readback);
+    QCOMPARE (established.applied, Radio::Frequency {14074996});
+
+    // Follow-up volume update carrying the unrounded nominal target still issues zero writes.
+    State post_vol;
+    post_vol.online (true);
+    post_vol.frequency (14075000); // differs from rounded 14074996 in requested_
+    post_vol.rx_frequency_command (false);
+    post_vol.txvolume (0.6);
+    rig.set (post_vol, 6);
+    QCOMPARE (rig.rx_commands, 1);
+  }
+
+  void untagged_setter_echo_reports_backend_operation_and_requires_readback ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.readback_expected = true;
+    rig.start (1);
+    QSignalSpy observations {&rig, &Transceiver::frequency_observation};
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+
+    // Untagged RX and TX setter echoes must be labeled BackendOperation, never Readback.
+    State untagged_rx;
+    untagged_rx.online (true);
+    untagged_rx.frequency (14075000);
+    untagged_rx.tx_frequency_command (false);
+    rig.set (untagged_rx, 2);
+    QCOMPARE (rig.rx_commands, 1);
+    QVERIFY (!observations.isEmpty ());
+    auto const rx_ev = qvariant_cast<Evidence> (observations.last ().at (0));
+    QCOMPARE (rx_ev.path, Path::Rx);
+    QCOMPARE (rx_ev.basis, Basis::BackendOperation);
+
+    // A subsequent tagged RX request for the same frequency must NOT short-circuit on the
+    // untagged setter echo; it must run the setter and wait for genuine Readback.
+    State tagged_rx;
+    tagged_rx.online (true);
+    tagged_rx.frequency (14075000);
+    tagged_rx.frequency_request ({1, 10, Path::Rx, 14075000});
+    tagged_rx.tx_frequency_command (false);
+    rig.set (tagged_rx, 3);
+    QCOMPARE (rig.rx_commands, 2);
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Pending);
+
+    // Untagged TX setter echo while a tagged TX request is Pending must NOT establish it.
+    State tagged_tx;
+    tagged_tx.online (true);
+    tagged_tx.frequency (14075000);
+    tagged_tx.rx_frequency_command (false);
+    tagged_tx.tx_frequency (14076000);
+    tagged_tx.split (true);
+    tagged_tx.frequency_request ({1, 11, Path::Tx, 14076000});
+    rig.set (tagged_tx, 4);
+    QCOMPARE (rig.tx_commands, 1);
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Pending);
+
+    State key_down;
+    key_down.online (true);
+    key_down.frequency (14075000);
+    key_down.rx_frequency_command (false);
+    key_down.tx_frequency (14076000);
+    key_down.split (true);
+    key_down.ptt (true);
+    rig.set (key_down, 5);
+    QCOMPARE (rig.tx_commands, 2);
+    // Still Pending until real Readback arrives.
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Pending);
+
+    rig.observe_rx (14075000);
+    rig.observe_tx (14076000);
+    bool rx_established = false;
+    bool tx_established = false;
+    for (auto const& args : results)
+      {
+        auto const r = qvariant_cast<Result> (args.at (0));
+        if (r.request.id == 10 && r.outcome == Outcome::Established && r.basis == Basis::Readback)
+          rx_established = true;
+        if (r.request.id == 11 && r.outcome == Outcome::Established && r.basis == Basis::Readback)
+          tx_established = true;
+      }
+    QVERIFY (rx_established);
+    QVERIFY (tx_established);
+  }
+
+  void mode_only_command_without_rx_authority_preserves_actual_dial ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    // Operator manually tuned the dial to 14.079 MHz before a stale mode-only command arrived.
+    rig.observe_rx (14079000);
+    State mode_only;
+    mode_only.online (true);
+    mode_only.frequency (14074000); // stale GUI cache
+    mode_only.rx_frequency_command (false);
+    mode_only.tx_frequency_command (false);
+    mode_only.mode (Transceiver::DIG_U);
+    rig.set (mode_only, 2);
+    QCOMPARE (rig.rx_commands, 1);
+    QCOMPARE (rig.last_rx_written, Radio::Frequency {14079000});
+  }
+
+  void custom_stabilize_budgets_govern_frequency_and_mode_confirmation ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.readback_expected = true;
+    rig.mode_readable = true;
+    rig.stabilize_polls = 6;
+    rig.mode_timeout_ms = 5000;
+    qint64 clock = 1000;
+    rig.mode_now_ = [&] {return clock;};
+    rig.start (1);
+
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+    QSignalSpy statuses {&rig, &Transceiver::mode_status};
+    State qsy;
+    qsy.online (true);
+    qsy.frequency (14075000);
+    qsy.mode (Transceiver::DIG_U);
+    qsy.frequency_request ({1, 1, Path::Rx, 14075000});
+    qsy.tx_frequency_command (false);
+    rig.set (qsy, 2);
+
+    // Survives past the default 3-poll and 1500 ms windows.
+    for (int poll = 0; poll < 5; ++poll)
+      {
+        rig.observe_rx (14074000);
+        rig.poll_complete ();
+      }
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Pending);
+
+    clock += 4000;
+    rig.set (qsy, 3);
+    QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).kind,
+              Transceiver::ModeStatusKind::Preparing);
+
+    // Readback on the final poll confirms both frequency and mode.
+    rig.observe_rx (14075000);
+    rig.poll_complete ();
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Established);
+    rig.report_mode (Transceiver::DIG_U);
+    QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).kind,
+              Transceiver::ModeStatusKind::Observed);
+    QCOMPARE (qvariant_cast<Transceiver::ModeStatus> (statuses.last ().at (0)).mode,
+              Transceiver::DIG_U);
+  }
+
+  void untagged_rx_write_supersedes_pending_tx_request_on_rx_slot ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.readback_expected = true;
+    rig.start (1);
+
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+    // Simulate Fake It key-down placing a Path::Tx request onto the physical RX slot.
+    State key_down;
+    key_down.online (true);
+    key_down.frequency (14074500);
+    key_down.frequency_request (Path::Rx, {1, 7, Path::Tx, 14074500});
+    key_down.tx_frequency_command (false);
+    key_down.ptt (true);
+    rig.set (key_down, 2);
+    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Pending);
+
+    // Key-up restores the RX dial without a tagged RX request (e.g. startup or manual dial).
+    State key_up;
+    key_up.online (true);
+    key_up.frequency (14074000);
+    key_up.rx_frequency_command (true);
+    key_up.tx_frequency_command (false);
+    key_up.ptt (false);
+    rig.set (key_up, 3);
+    auto const superseded = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (superseded.request.id, quint64 {7});
+    QCOMPARE (superseded.request.path, Path::Tx);
+    QCOMPARE (superseded.outcome, Outcome::Deferred);
+
+    // Subsequent RX polls must not fail the superseded TX request.
+    auto const before_polls = results.size ();
+    for (int poll = 0; poll < 5; ++poll)
+      {
+        rig.observe_rx (14074000);
+        rig.poll_complete ();
+      }
+    QCOMPARE (results.size (), before_polls);
   }
 
   void repeated_nested_failure_is_reported_once_per_connection ()

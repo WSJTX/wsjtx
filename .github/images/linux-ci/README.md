@@ -52,6 +52,11 @@ Normal x64 CI and releases build WSJT-X once using Ubuntu 22.04, GCC 12,
 CMake 3.25.3 and shared Qt 6.12.1 from the `linux-jammy` image. Qt 6 jobs
 select the private CMake under `/opt/wsjtx/cmake`. Qt 5 jobs use Jammy's
 distribution CMake 3.22.
+The image also carries the commit-pinned Hamlib direct-audio fork under
+`/opt/wsjtx/hamlib-stream`. The dedicated streaming workflow verifies and uses
+that prefix, avoiding a Hamlib source build on each run. During the first image
+rollout, an older validated generation may temporarily fall back to building
+the same pinned commit from source.
 The Jammy publisher caches the Qt build layers in the registry under `linux-jammy:buildcache`.
 Noble remains an internal ASan/UBSan builder in the same promoted generation;
 it is not part of the six-image release dependency selection.
@@ -83,7 +88,7 @@ For a single-platform check, dispatch `publish-linux-ci-images.yml` with
 `include_armhf=false`, and `image_set=normal`. Each ARMHF profile builds its
 cross-builder followed by its matching runtime image. The resulting immutable
 tag can then be passed to `build-linux.yml` with the matching architecture and
-ARMHF distro for application tests and packaging. Broaden validation after that
+ARMHF distro for package checks and optional CTest runs. Broaden validation after that
 build passes. `candidate_profile=x86_64` selects Jammy. `candidate_profile=all`
 publishes the complete cohort, including the internal Noble sanitizer image.
 
@@ -105,8 +110,9 @@ normal Linux image cohort. All four ARMHF images are built, promoted, and rolled
 back in the same generation. Image manifests bind each pair's distro, time ABI,
 compiler, sysroot package digest, and compiler runtime libraries. Compile/link
 smokes assert the expected `time_t` width and exercise time functions under QEMU.
-These image checks precede promotion; full ARMHF application tests and packaging
-run in full CI and releases. ARMHF cache warming follows successful promotion.
+These image checks precede promotion. Full CI and releases check both sets of
+packages under QEMU. [ARMHF CTest runs](../../../ci-cd/DEVELOPMENT_WORKFLOW.md#armhf-validation)
+are opt-in. ARMHF cache warming follows successful promotion.
 
 Opt-in full-ci, release, and standalone armhf builds resolve the last promoted
 Bookworm runtime generation once and require both complete distro pairs; a missing
@@ -224,8 +230,8 @@ restore prefix include the distro, so Bookworm and Trixie never share archives.
 ARMHF warming compiles production and test targets and runs the binary audits,
 then saves objects without preparing an AppDir or executing runtime tests and
 packaging. Image-pair verification, including its brief QEMU checks, remains
-required. The `armhf_build_only` workflow input defaults to false, preserving
-full ARMHF CI; build-only cache writes require `develop`.
+required. The `armhf_build_only` workflow input defaults to false. Build-only
+cache writes require `develop`.
 
 The cache-refresh workflow selects ARMHF weekly, for a push to `develop` that changes the FFTW or Boost version or the Boost log patch, and through its `linux-armhf` and `all` manual targets. Other pushes, such as CMake, workflow or source changes, do not select it; their ARMHF objects are compiled at the next weekly run. Successful internal ARMHF image promotion warms both distro builds for the exact new generation afterward; a warmer failure does not undo promotion.
 Standalone and post-promotion warmers share a concurrency group, and an image

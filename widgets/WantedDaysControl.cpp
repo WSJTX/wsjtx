@@ -41,6 +41,8 @@ WantedDaysControl::WantedDaysControl (QWidget * parent)
 {
   box_->setObjectName ("wantedDaysBox");
   button_->setObjectName ("wantedDaysButton");
+  box_->setFocusPolicy (Qt::StrongFocus);
+  button_->setFocusPolicy (Qt::StrongFocus);
   box_->setToolTip (tr ("<html><head/><body><p>Check to count only QSOs made on the chosen days (UTC) as worked, "
                         "for example the days of a contest. <i>Only wanted</i> then means not worked on this "
                         "band on those days.</p><p>The box and the days are shared with <i>Active Stations</i>.</p>"

@@ -72,14 +72,14 @@ audio from, and send its transmit audio to, a net-audio server,
 instead of a local sound card.
 
 - *T/R switching from a serial port input* allows a footswitch or
-external controller wired to a serial port to switch the WSJT-X
+external controller wired to a serial port to switch the _WSJT-X_
 T/R status and assert PTT.
 
 - *WSPR* and *FST4W* now upload spots to `wsprnet.eu` as a backup.
 Queued spots are preserved across retries when WSPRnet is slow or
 unavailable.
 
-- *CloudLog* and *Wavelog* integration has been improved, and *eQSL*
+- _Cloudlog_ and _Wavelog_ integration has been improved, and *eQSL*
 uploads now use a secure protocol to protect your login credentials.
 
 - *Band Activity* shows `U.S.A.` and the correct state for a K-family
@@ -89,9 +89,25 @@ DXCC entity of the callsign's home area.
 - *Interface themes and decode color presets:* *Settings | General |
 Display* adds an *Interface theme* selector (*Follow system*, *Light*,
 *Dark*, *Dark (red-green friendly)*, and *Night (Red)*) replacing *View
-| Use Dark Style*, and *Settings | Colors* adds accessibility and
-shack-environment *Color presets...* that preserve enabled rules and
-priority order.
+| Use Dark Style*, and *Settings | Colors & Alerts | Manage | Built-in
+Color Presets* offers palettes that preserve enabled rules and priority
+order.
+
+- *Audio alerts* can use a separate output device and your own
+`.wav` files. For example, you can substitute a chime for the spoken
+alert when someone calls you. See <<AUDIO_ALERTS,Audio alerts>>.
+
+.Where to find familiar settings
+[cols="1,1",options="header"]
+|===
+|Previously |Now
+|Colors, highlights and audio alerts |<<DECODE_RULES,Colors & Alerts>>
+|Blacklist, Whitelist and other filters |<<FILTERS_MENU,Filters menu>> or *Colors & Alerts* → *Filters*
+|Reporting → QSO logging |<<COLORS,Logbook>> → *QSO Logging*
+|Colors → Worked-before history and LoTW users |<<COLORS,Logbook>>
+|Advanced → Cloudlog, Wavelog and eQSL |<<REPORTING,Reporting>>
+|Colors → CTY.dat and CALL3.TXT |<<REFERENCE_DATABASES,Advanced → Reference Databases>>
+|===
 
 - *Settings* dialogs are more accessible, and keyboard navigation and
 focus handling are improved. Dialogs are laid out responsively rather

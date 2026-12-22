@@ -43,7 +43,8 @@ cd "boost_${version_underscores}"
 patch --batch --forward --fuzz=0 -p1 < "$script_dir/boost-log-queue.patch"
 
 ./bootstrap.sh --prefix="$prefix" --with-libraries=log
-./b2 -j"$(sysctl -n hw.ncpu)" \
+echo "Building and installing Boost..."
+./b2 -d0 -j"$(sysctl -n hw.ncpu)" \
   toolset=clang \
   variant=release \
   link=static \
@@ -56,3 +57,4 @@ patch --batch --forward --fuzz=0 -p1 < "$script_dir/boost-log-queue.patch"
   architecture="$boost_arch" \
   address-model=64 \
   install
+echo "Boost build and installation complete."

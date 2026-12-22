@@ -478,6 +478,11 @@
  *      limit the  number of active  highlighting requests to  no more
  *      than 100.
  *
+ *      For compatibility, the Callsign field also accepts a literal
+ *      multi-word phrase of up to 37 ASCII characters. Matching ignores
+ *      case and preserves spacing. Phrases apply only to messages already
+ *      displayed and are never saved for subsequent decodes.
+ *
  *      Using a callsign of "CLEARALL!" and anything for the
  *      color values will clear the internal highlighting data. It will
  *      NOT remove the highlighting on the screen, however. The exclamation
@@ -521,6 +526,11 @@
  *      the current frequency is NOT in the frequency table for that
  *      mode, a frequency change (to the default frequency for that band
  *      and mode) may occur.
+ *
+ *      When Generate Messages is true, WSJT-X triggers the Generate Std
+ *      Msgs button: regenerating standard messages for the current DX
+ *      Call, or clearing Tx1-Tx4 and any unfrozen Tx5 (along with its
+ *      cached callsign) when DX Call is empty.
  *
  * AnnotationInfo   In     16                     quint32
  *                         Id (unique key)        utf8

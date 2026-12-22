@@ -4,6 +4,7 @@ program test_packjt77_hash_state
   use packjt77_test_helpers
   use ft8_mod1, only : mycall, hiscall, lhound, mybcall, hisbcall, hisgrid4, apcqsym, apsym, aptypebits, &
        apsymmyns2, apsymmynsrr73, apsymmyns73, apsymmynsrrr, apsymdxstd, apsymdxnsrr73, apsymdxns73, apsymsp, nhaptypes, &
+       apsymdxns1, apsymdxnsrrr, apsymdxnsr73, apsymdxns732, &
        idtone56_valid, idtonecqdx_valid, idtonecqdx, aptypebitsmy, aptypebitsdx
   implicit none
 
@@ -1456,6 +1457,36 @@ contains
     read(c77,'(77i1)') expected
     call assert_true('73 template built for the DX call entered in hound mode', &
          i3.eq.4 .and. all(apsymdxns73.eq.2*expected-1))
+    mycall='W1AW'
+    mybcall='W1AW'
+    hiscall='PJ2/K1XYZ'
+    hisbcall='K1XYZ'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call pack77_for_state(knowledge,'W1AW <PJ2/K1XYZ> -16',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('report template with a hashed DX call',i3==1.and.all(apsymdxns1==2*expected(:58)-1))
+
+! A /P report with a hashed DX call cannot be packed. The signoffs hash MyCall instead.
+    mycall='W1AW/P'
+    hiscall='PJ4/K1ABC'
+    hisbcall='K1ABC'
+    call fillhashvar(1,.false.,knowledge)
+    call ft8apsetvar(lmycallstd,lhiscallstd,1,knowledge)
+    call assert_true('unpackable report template invalid',apsymdxns1(1)==99.and.apsymdxns1(30)==99)
+    call pack77_for_state(knowledge,'W1AW/P K1ABC RRR',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('/P MyCall template with a nonstandard DX call',i3==2.and.all(apsym(:29)==2*expected(:29)-1) &
+         .and.apsym(30)==99.and.all(aptypebitsmy==2*expected(75:77)-1))
+    call pack77_for_state(knowledge,'<W1AW/P> PJ4/K1ABC RRR',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('RRR rebuilt after an unpackable report',i3==4.and.all(apsymdxnsrrr==2*expected-1))
+    call pack77_for_state(knowledge,'<W1AW/P> PJ4/K1ABC RR73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('RR73 rebuilt after an unpackable report',i3==4.and.all(apsymdxnsr73==2*expected-1))
+    call pack77_for_state(knowledge,'<W1AW/P> PJ4/K1ABC 73',i3,n3,c77,pack77_options(record_tx_hashes=.false.))
+    read(c77,'(77i1)') expected
+    call assert_true('73 rebuilt after an unpackable report',i3==4.and.all(apsymdxns732==2*expected-1))
     lhiscallstd=.true.
 
 ! The hound schedule looks for the DX call (types 31 and 36) in the CALLING state too,

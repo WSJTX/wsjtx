@@ -202,6 +202,28 @@ private slots:
     QCOMPARE (Jtty::stepAfterKey (sp, 1, EnterStep::CallSent), EnterStep::CallSent);
   }
 
+  // CW's Answer set answers on F1; its F4 is "Sign off", which must never be
+  // the first thing Enter sends.
+  void cwAnswerEnterSequence ()
+  {
+    using Jtty::EnterStep;
+    auto const cw = Jtty::Flavour::Cw;
+    auto const answer = Jtty::defaultMacroSet (QStringLiteral ("Answer"), cw);
+    QCOMPARE (answer.enterRole, Jtty::EnterRole::SearchAndPounce);
+    auto const sp = answer.enterRole;
+    int const first = Jtty::enterSendsKey (sp, EnterStep::Idle, true, cw);
+    QCOMPARE (first, 1);
+    QCOMPARE (answer.macros[first - 1].label, QStringLiteral ("Answer"));
+    QCOMPARE (Jtty::stepAfterKey (sp, 1, EnterStep::Idle, cw), EnterStep::CallSent);
+    QCOMPARE (Jtty::enterSendsKey (sp, EnterStep::CallSent, true, cw), 2);
+    QCOMPARE (Jtty::stepAfterKey (sp, 2, EnterStep::CallSent, cw), EnterStep::ExchangeSent);
+    QCOMPARE (Jtty::enterSendsKey (sp, EnterStep::ExchangeSent, true, cw), 3);
+    QCOMPARE (Jtty::stepAfterKey (sp, 3, EnterStep::ExchangeSent, cw), EnterStep::Done);
+    QCOMPARE (Jtty::enterSendsKey (sp, EnterStep::Done, true, cw), 0);
+    QCOMPARE (Jtty::stepAfterKey (sp, 4, EnterStep::CallSent, cw), EnterStep::CallSent);
+    QCOMPARE (Jtty::enterSendsKey (sp, EnterStep::Idle, false, cw), 0);
+  }
+
   void enterOffSendsNothing ()
   {
     using Jtty::EnterStep;
@@ -318,6 +340,71 @@ private slots:
     QCOMPARE (library.sets ().size (), 3);
     QVERIFY (library.sets ()[0].macros == Jtty::defaultMacroSet (QStringLiteral ("Run")).macros);
     QCOMPARE (library.currentIndex (), 0);
+  }
+
+  void cwDefaultsCarryTheirMacros ()
+  {
+    Jtty::MacroLibrary cw {Jtty::Flavour::Cw};
+    // CQ: a whole over, keying and unkeying itself.
+    QCOMPARE (cw.sets ().at (0).macros[0].label, QStringLiteral ("CQ"));
+    QCOMPARE (cw.sets ().at (0).macros[0].text,
+              QStringLiteral ("%[CQ CQ CQ DE %M %M %M K%] "));
+    // Openers leave the over running, so they end in a space to finish the
+    // word and let typing continue.
+    QVERIFY (cw.sets ().at (0).macros[1].text.endsWith (QLatin1Char (' ')));
+    QVERIFY (cw.sets ().at (1).macros[0].text.endsWith (QLatin1Char (' ')));
+    // Chat's pieces append; only the last two end the over.
+    auto const& chat = cw.sets ().at (2);
+    QCOMPARE (chat.macros[5].text, QStringLiteral ("%R "));
+    QVERIFY (!chat.macros[0].text.contains (QStringLiteral ("%]")));
+    QVERIFY (chat.macros[7].text.endsWith (QStringLiteral ("%]")));
+    QVERIFY (chat.macros[8].text.endsWith (QStringLiteral ("%]")));
+    // JTTY's are untouched by any of this.
+    Jtty::MacroLibrary jtty;
+    QCOMPARE (jtty.sets ().at (0).macros[0].text, QStringLiteral ("%[CQ %M CQ%]"));
+  }
+
+  void cwAndJttySetsAreIndependent ()
+  {
+    QString const path = settingsPath (QStringLiteral ("perMode"));
+    {
+      QSettings settings {path, QSettings::IniFormat};
+      Jtty::MacroLibrary jtty;
+      Jtty::MacroLibrary cw {Jtty::Flavour::Cw};
+      // Built-ins differ by flavour, in name and in Enter role.
+      QCOMPARE (jtty.sets ().at (0).name, QStringLiteral ("Run"));
+      QCOMPARE (cw.sets ().at (0).name, QStringLiteral ("CQ"));
+      QCOMPARE (cw.sets ().at (1).name, QStringLiteral ("Answer"));
+      QCOMPARE (cw.sets ().at (2).name, QStringLiteral ("Chat"));
+      QCOMPARE (int (cw.sets ().at (0).enterRole), int (Jtty::EnterRole::Run));
+      QCOMPARE (int (cw.sets ().at (1).enterRole), int (Jtty::EnterRole::SearchAndPounce));
+      QCOMPARE (int (cw.sets ().at (2).enterRole), int (Jtty::EnterRole::Off));
+      // CW's defaults are its own, not JTTY's.
+      QVERIFY (cw.sets ().at (0).macros[0].text.contains (QStringLiteral ("CQ CQ CQ")));
+      jtty.setMacro (0, 1, {QStringLiteral ("J"), QStringLiteral ("%[JTTY%]")});
+      cw.setMacro (0, 1, {QStringLiteral ("C"), QStringLiteral ("%[CW%]")});
+      jtty.save (settings);
+      cw.save (settings);
+    }
+    {
+      QSettings settings {path, QSettings::IniFormat};
+      // Each reads back its own, from its own group.
+      Jtty::MacroLibrary jtty;
+      Jtty::MacroLibrary cw {Jtty::Flavour::Cw};
+      jtty.load (settings);
+      cw.load (settings);
+      QCOMPARE (jtty.macro (1).text, QStringLiteral ("%[JTTY%]"));
+      QCOMPARE (cw.macro (1).text, QStringLiteral ("%[CW%]"));
+      QCOMPARE (jtty.sets ().at (0).name, QStringLiteral ("Run"));
+      QCOMPARE (cw.sets ().at (0).name, QStringLiteral ("CQ"));
+    }
+    {
+      // The groups are distinct, so an existing JTTY profile is untouched by
+      // CW's arrival.
+      QSettings settings {path, QSettings::IniFormat};
+      QVERIFY (settings.childGroups ().contains (QStringLiteral ("JttyMacroSets")));
+      QVERIFY (settings.childGroups ().contains (QStringLiteral ("CwMacroSets")));
+    }
   }
 
   void loadRestoresMissingBuiltInsAndDropsBadEntries ()

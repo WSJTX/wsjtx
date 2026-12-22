@@ -28,7 +28,7 @@ FPlotter::FPlotter(QWidget *parent) :                  //FPlotter Constructor
   m_bPaint2 {true}
 {
   m_diskData=false;
-  setFocusPolicy(Qt::StrongFocus);
+  setFocusPolicy(Qt::ClickFocus);
   setAttribute(Qt::WA_PaintOnScreen,false);
   setAutoFillBackground(false);
   setAttribute(Qt::WA_OpaquePaintEvent, false);
@@ -188,7 +188,6 @@ void FPlotter::draw()                                         //draw()
 
   painter1.setPen(penGreen);                                // Upper green curve
   int j=0;
-  m_greenGain=10;
   float greenGain = pow(10.0,(m_greenGain/20.0));
   for(int x=k0; x<=fast_jh; x++) {
     int y = 0.9*m_h - greenGain*fast_green[x] - m_greenZero + 40;

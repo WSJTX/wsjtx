@@ -13,7 +13,19 @@ if (WSJT_BUILD_UTILS)
     ECHOSIM_EXECUTABLE="$<TARGET_FILE:echosim>")
   add_dependencies (test_echosim_wav_trailer echosim)
   wsjt_add_qt_test (test_echosim_wav_trailer test_echosim_wav_trailer)
+  if (WSJT_ENABLE_TSAN)
+    set_property (TEST test_echosim_wav_trailer APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
 endif ()
+
+add_executable (test_wspr_recording
+  test_wspr_recording.cpp
+  ${CMAKE_SOURCE_DIR}/WSPR/WsprRecording.cpp)
+target_include_directories (test_wspr_recording PRIVATE ${CMAKE_BINARY_DIR})
+target_link_libraries (test_wspr_recording
+  wsjt_qtmm wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+wsjt_add_qt_test (test_wspr_recording test_wspr_recording)
 
 add_executable (test_wav_input_loading
   test_wav_input_loading.cpp
@@ -62,6 +74,16 @@ target_link_libraries (test_audio_input_stream_descriptor
 wsjt_add_qt_test (test_audio_input_stream_descriptor
   test_audio_input_stream_descriptor)
 
+add_executable (test_detector_d2_capacity
+  test_detector_d2_capacity.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
+  ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp
+  ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
+target_link_libraries (test_detector_d2_capacity
+  ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_detector_d2_capacity test_detector_d2_capacity)
+set_tests_properties (test_detector_d2_capacity PROPERTIES TIMEOUT 30)
+
 add_executable (test_sound_input
   test_sound_input.cpp
   ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
@@ -87,6 +109,13 @@ add_executable (test_sound_output
   ${CMAKE_SOURCE_DIR}/Audio/soundout.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp)
 target_link_libraries (test_sound_output wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+if (WSJTX_QT_MAJOR STREQUAL "6")
+  find_package (Qt6 COMPONENTS MultimediaPrivate QUIET)
+  if (TARGET Qt6::MultimediaPrivate)
+    target_link_libraries (test_sound_output Qt6::MultimediaPrivate)
+    target_compile_definitions (test_sound_output PRIVATE WSJTX_HAVE_QT6_MULTIMEDIA_PRIVATE=1)
+  endif ()
+endif ()
 if (WSJTX_QT_MAJOR STREQUAL "5")
   add_library (sound_output_test_plugin MODULE sound_output_test_plugin.cpp)
   target_link_libraries (sound_output_test_plugin ${WSJT_QT_PACKAGE}::Multimedia)
@@ -134,6 +163,12 @@ set (receive_handoff_scenarios
     clock_resampler_preserves_packetization_and_gaps
     arrival_finish_flushes_only_captured_tail
     disciplined_continuous_segment_boundaries
+    positioned_late_start
+    positioned_late_start_skips_reference_prefix
+    wspr_downsample_silence_resets_and_matches_replay
+    positioned_late_start_blocked_resets_positioning
+    echo_capture_starts_at_first_sample
+    echo_quarantine_recovers_without_utc_boundary
     positioned_fractional_period_crosses_midnight
     positioned_downsampling_keeps_boundary_history
     unknown_gap_retains_prefix_and_recovers_at_boundary
@@ -185,6 +220,7 @@ endforeach ()
 set_tests_properties (${receive_handoff_tests} PROPERTIES
   TIMEOUT 30 LABELS "receive-handoff")
 if (WSJT_ENABLE_TSAN)
+  set_tests_properties (test_receive_audio_handoff PROPERTIES TIMEOUT 180)
   # Do not inherit GUI event-dispatch suppressions: they can hide the very
   # application callback accesses that these tests are intended to expose.
   set_tests_properties (${receive_handoff_tests} PROPERTIES
@@ -350,4 +386,4 @@ target_link_libraries (test_hamlib_audio_output
   wsjt_qt wsjt_fort_common Boost::log_setup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 target_include_directories (test_hamlib_audio_output PRIVATE ${CMAKE_BINARY_DIR})
 add_test (NAME test_hamlib_audio_output COMMAND test_hamlib_audio_output)
-set_tests_properties (test_hamlib_audio_output PROPERTIES TIMEOUT 30)
+set_tests_properties (test_hamlib_audio_output PROPERTIES TIMEOUT 60)

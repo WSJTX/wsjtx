@@ -14,17 +14,18 @@ program test_ft8var_subtract_lowpass
   use ft8_mtd_residual, only: mtd_start_sample
   implicit none
   interface
-    subroutine subtractft8var(residual,itone,f0,dt,delta)
+    subroutine subtractft8var(residual,itone,f0,dt,delta,cref)
       real, intent(inout) :: residual(180000)
       integer, intent(in) :: itone(79)
       real, intent(in) :: f0,dt
-      real, intent(out), optional :: delta(151680)
+      real, intent(out) :: delta(151680)
+      complex, intent(out) :: cref(151680)
     end subroutine subtractft8var
   end interface
   integer, parameter :: NMAX=15*12000,NFRAME=1920*79,NFILT=4000,H=NFILT/2
-  real :: dd0(NMAX),dd(NMAX),xjunk
+  real :: dd0(NMAX),dd(NMAX),delta(NFRAME),xjunk
   real(real64) :: corr(NMAX),worst,sumw,window(-H:H),endc(H+1)
-  complex :: cref(NFRAME)
+  complex :: cref(NFRAME),scratch(NFRAME)
   complex(real64) :: camp(NFRAME),cfilt(NFRAME)
   integer :: itone(79),i,j,k,nstart,case_id,nfail
   integer(int64) :: state
@@ -106,7 +107,16 @@ program test_ft8var_subtract_lowpass
     enddo
 
     dd=dd0
-    call subtractft8var(dd,itone,f0,dt)
+    delta=huge(1.0)
+    call subtractft8var(dd,itone,f0,dt,delta,scratch)
+    do i=1,NFRAME
+      j=nstart-1+i
+      if(j.ge.1 .and. j.le.NMAX) then
+        if(dd(j).ne.dd0(j)+delta(i)) error stop 'residual did not receive delta'
+      elseif(delta(i).ne.0) then
+        error stop 'delta is not zero outside the buffer'
+      endif
+    enddo
     worst=0
     do j=1,NMAX
       worst=max(worst,abs(real(dd(j),real64)-real(dd0(j),real64)-corr(j)))

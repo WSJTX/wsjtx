@@ -301,6 +301,7 @@ private slots:
       TestablePlotter plotter;
       plotter.setMode (mode);
       plotter.setCallsEnabled (true);
+      plotter.setBinsPerPixel (3);
       plotter.resize (1500, 400);
       QCoreApplication::processEvents ();
       auto l = label ("K1ABC", 1000);
@@ -309,11 +310,14 @@ private slots:
       QSignalSpy line (&plotter, &CPlotter::callDoubleClicked);
       QSignalSpy decode (&plotter, &CPlotter::freezeDecode1);
       auto const rect = plotter.callLabelRect ("K1ABC");
+      QVERIFY (!rect.isNull ());
       plotter.doubleClickAt (rect.center ());
       QCOMPARE (line.size (), 1);
       QCOMPARE (line[0][0].toString (), l.line);
       QCOMPARE (decode.size (), 0);                 // not the waterfall's "decode here"
-      plotter.doubleClickAt (plotter.callLabelRect ("W1AW").center ());
+      auto const w1awRect = plotter.callLabelRect ("W1AW");
+      QVERIFY (!w1awRect.isNull ());
+      plotter.doubleClickAt (w1awRect.center ());
       QCOMPARE (line.size (), 1);
       QCOMPARE (decode.size (), 0);
       // a double-click on the waterfall itself is what it always was
@@ -358,6 +362,53 @@ private slots:
     QSignalSpy clicked (&plotter, &CPlotter::callClicked);
     plotter.releaseAt ({400, 40});
     QCOMPARE (clicked.size (), 0);
+  }
+
+  void shrinkingOrShiftingSpanDropsOffscreenCallLabels ()
+  {
+    TestablePlotter plotter;
+    plotter.setMode ("FT8");
+    plotter.setCallsEnabled (true);
+    plotter.setBinsPerPixel (4);
+    plotter.setStartFreq (200);
+    plotter.resize (1200, 400);
+    QCoreApplication::processEvents ();
+
+    auto makeFt8 = [] (QString const& call, float freq) {
+      auto l = label (call, freq);
+      l.width = WaterfallCalls::ft8SignalWidth;
+      return l;
+    };
+    plotter.setCallLabels ({
+      makeFt8 ("K1ABC", 500.0f),
+      makeFt8 ("W1AW", 1000.0f),
+      makeFt8 ("K2DEF", 2400.0f),
+      makeFt8 ("N3GHI", 2800.0f),
+    });
+
+    // All four stations are inside the initial visible span (~200..3715 Hz).
+    QCOMPARE (plotter.shownCallLabels (),
+              (QStringList {"K1ABC", "W1AW", "K2DEF", "N3GHI"}));
+
+    // Shrink the width so the right edge (~1665 Hz) excludes K2DEF and N3GHI.
+    plotter.resize (500, 400);
+    QCoreApplication::processEvents ();
+    QCOMPARE (plotter.shownCallLabels (), (QStringList {"K1ABC", "W1AW"}));
+    QVERIFY (plotter.callLabelRect ("K2DEF").isNull ());
+    QVERIFY (plotter.callLabelRect ("N3GHI").isNull ());
+
+    // Raise Start Hz past K1ABC so it leaves on the left while W1AW stays visible.
+    plotter.setStartFreq (700);
+    QCoreApplication::processEvents ();
+    QCOMPARE (plotter.shownCallLabels (), (QStringList {"W1AW"}));
+    QVERIFY (plotter.callLabelRect ("K1ABC").isNull ());
+
+    // Restoring Start Hz and width brings all four labels back over their traces.
+    plotter.setStartFreq (200);
+    plotter.resize (1200, 400);
+    QCoreApplication::processEvents ();
+    QCOMPARE (plotter.shownCallLabels (),
+              (QStringList {"K1ABC", "W1AW", "K2DEF", "N3GHI"}));
   }
 };
 

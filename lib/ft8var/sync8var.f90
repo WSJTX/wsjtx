@@ -1,4 +1,4 @@
-subroutine sync8var(residual,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass, &
+subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass, &
      lqsothread,ncandthin,ndtcenter,progress_generation)
 
   use iso_fortran_env, only: int64
@@ -10,9 +10,8 @@ subroutine sync8var(residual,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass
   use decode_completion_module, only : write_decode_progress
   real, target, intent(in) :: residual(180000)
   include 'ft8_params.f90'
+  real, intent(out) :: s(NH1,NHSYM)
   complex cx(0:NH1)
-  real, allocatable, save :: s(:,:)
-  !$omp threadprivate(s)
   real x(NFFT1),sync2d(NH1,jzb:jzt),red(NH1),candidate0(5,450),candidate(4,460),tall(30),freq,rcandthin,dtcenter
   real candidate_sync(450),baseline_sum
   real signal_a(NH1),signal_b(NH1),signal_c(NH1),signal_cq(NH1)
@@ -65,8 +64,6 @@ subroutine sync8var(residual,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass
     if(cache_hit) goto 800
   endif
 
-  if(.not.allocated(s)) allocate(s(NH1,NHSYM))
-
   if(ipass.eq.1 .or. ipass.eq.4 .or. ipass.eq.7) then
     do j=1,NHSYM
       ia=(j-1)*NSTEP + 1
@@ -76,7 +73,7 @@ subroutine sync8var(residual,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass
       x(961:2880)=facx*residual(ia:ib); x(961)=x(961)*1.9; x(2880)=x(2880)*1.9
       if(j.ne.NHSYM) then; x(2881:3081)=residual(ib+1:ib+201)*windowx; else; x(2881:3081)=0.; endif
       x(3082:)=0.
-      if(j.eq.1) call four2avar_get_plan(cx,NFFT1,1,-1,0,sync_plan)
+      if(j.eq.1) call four2a_get_plan(cx,NFFT1,1,-1,0,sync_plan)
       call sfftw_execute_dft_r2c(sync_plan,x,cx)
       do i=iaw,ibw+max_sync_stencil
         s(i,j)=SQRT(real(cx(i))**2 + aimag(cx(i))**2)
@@ -93,7 +90,7 @@ subroutine sync8var(residual,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass
       x(961:2880)=facx*residual(ia:ib); x(961)=x(961)*1.9; x(2880)=x(2880)*1.9
       if(j.ne.NHSYM) then; x(2881:3081)=residual(ib+1:ib+201)*windowx; else; x(2881:3081)=0.; endif
       x(3082:)=0.
-      if(j.eq.1) call four2avar_get_plan(cx,NFFT1,1,-1,0,sync_plan)
+      if(j.eq.1) call four2a_get_plan(cx,NFFT1,1,-1,0,sync_plan)
       call sfftw_execute_dft_r2c(sync_plan,x,cx)
       do i=iaw,ibw+max_sync_stencil
         s(i,j)=real(cx(i))**2 + aimag(cx(i))**2
@@ -110,7 +107,7 @@ subroutine sync8var(residual,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass
       x(961:2880)=facx*residual(ia:ib); x(961)=x(961)*1.9; x(2880)=x(2880)*1.9
       if(j.ne.NHSYM) then; x(2881:3081)=residual(ib+1:ib+201)*windowx; else; x(2881:3081)=0.; endif
       x(3082:)=0.
-      if(j.eq.1) call four2avar_get_plan(cx,NFFT1,1,-1,0,sync_plan)
+      if(j.eq.1) call four2a_get_plan(cx,NFFT1,1,-1,0,sync_plan)
       call sfftw_execute_dft_r2c(sync_plan,x,cx)
       do i=iaw,ibw+max_sync_stencil
         s(i,j)=abs(real(cx(i))) + abs(aimag(cx(i)))

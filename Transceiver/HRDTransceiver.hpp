@@ -73,12 +73,13 @@ private:
   // This dictionary type maps Transceiver::MODE to a list of mode
   // drop down selection indexes that equate to that mode.  It is used
   // to map internal MODE values to HRD drop down selections and vice
-  // versa.
+  // versa. The first index is the selection written for that mode.
   using ModeMap = std::vector<std::tuple<MODE, std::vector<int> > >;
 
   void map_modes (int dropdown, ModeMap *);
   int lookup_mode (MODE, ModeMap const&) const;
   MODE lookup_mode (int, ModeMap const&) const;
+  bool has_data_control () const; // set_data_mode can switch data mode
   void set_data_mode (MODE);
   MODE get_data_mode (MODE);
 

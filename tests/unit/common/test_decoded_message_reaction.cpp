@@ -698,6 +698,20 @@ private slots:
     QVERIFY(decision.disposition == DecodedMessageReaction::ReactionDisposition::Reacted);
   }
 
+  void manualSelectionRecognizesPortableFinal73()
+  {
+    auto context = baseContext();
+    context.doubleClicked = true;
+    context.selectionOrigin = DecodedMessageReaction::SelectionOrigin::ManualLeftPane;
+    DecodedText const message {"120000 -10  0.3 0815 ~  K1ABC/P W1AW 73"};
+    QVERIFY(DecodedMessageReaction::isFinal73ForOperator(message, context.myCall));
+    QVERIFY(!DecodedMessageReaction::isFinal73ForOperator(message, "K1JT"));
+
+    auto const decision = DecodedMessageReaction::planProcessMessage(message, context);
+    QCOMPARE(decision.disposition, DecodedMessageReaction::ReactionDisposition::NoReaction);
+    QCOMPARE(decision.reason, QString {"double-click on final 73 from current QSO"});
+  }
+
   void houndIgnoresOtherHoundNegativeReport()
   {
     auto context = baseContext();
@@ -715,6 +729,9 @@ private slots:
     auto context = baseContext();
     context.specOp = SpecialOperatingActivity::HOUND;
     DecodedText message {"0605 -10  0.3 0815 ~  K1JT W10AAA R+03"};
+    QVERIFY(DecodedMessageReaction::isOtherHoundReport(message.messageWords()));
+    DecodedText const fox {"120000 -10  0.3 0815 ~  K1ABC W1AW +03"};
+    QVERIFY(!DecodedMessageReaction::isOtherHoundReport(fox.messageWords()));
 
     auto const decision = DecodedMessageReaction::planProcessMessage(message, context);
 

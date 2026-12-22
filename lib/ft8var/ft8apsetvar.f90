@@ -12,7 +12,7 @@ subroutine ft8apsetvar(lmycallstd,lhiscallstd,numthreads,knowledge)
   character*12 mycallsave
   logical(1) lhoundsave
   logical firstsave
-  integer :: i1,i3,n3,nlenmyc,nlen
+  integer :: i1,i3,n3,nlen
   logical lnohiscall,unpk77_successvar,first
   logical(1) lhoundprev
   logical(1), intent(in) :: lmycallstd,lhiscallstd
@@ -42,7 +42,6 @@ entry reset_ft8apsetvar()
   i1=0
   i3=-1
   n3=-1
-  nlenmyc=0
 ! AP mask generation packs and unpacks synthetic messages only to derive symbol
 ! masks; it must not teach those calls to the shared hash or recent-call state.
   no_record_options=unpack77_options(record_hashes=.false., &
@@ -55,15 +54,17 @@ entry reset_ft8apsetvar()
     mycallsave=mycallprev; lhoundsave=lhoundprev; firstsave=first
     first=.false.; mycallprev=mycall; lhoundprev=lhound
     aptypebits=[-1,-1,1]; aptypebitsmy=[-1,-1,1]; aptypebitsdx=[-1,-1,1]
-! The nonstandard MyCall templates are invalid until a rebuild has built them, so a
-! rebuild that stops early does not leave the previous DX call's templates.
+! A rejected report must not suppress valid signoffs or reuse the previous calls' templates.
+    apsym=0; apsym(1)=99; apsym(30)=99
     apsymmyns2=0; apsymmyns2(1)=99; apsymmyns2(30)=99
     apsymmynsrr73=0; apsymmynsrr73(1)=99; apsymmynsrr73(30)=99
     apsymmyns73=0; apsymmyns73(1)=99; apsymmyns73(30)=99
     apsymmynsrrr=0; apsymmynsrrr(1)=99; apsymmynsrrr(30)=99
     apsymdxstd=0; apsymdxstd(1)=99; apsymdxstd(30)=99
-! The nonstandard DX call templates are built below for a nonstandard DX call
-! outside hound mode, and are invalid otherwise.
+    apsymdxns1=0; apsymdxns1(1)=99; apsymdxns1(30)=99
+    apsymdxnsrrr=0; apsymdxnsrrr(1)=99; apsymdxnsrrr(30)=99
+    apsymdxnsr73=0; apsymdxnsr73(1)=99; apsymdxnsr73(30)=99
+    apsymdxns732=0; apsymdxns732(1)=99; apsymdxns732(30)=99
     apsymdxnsrr73=0; apsymdxnsrr73(1)=99; apsymdxnsrr73(30)=99
     apsymdxns73=0; apsymdxns73(1)=99; apsymdxns73(30)=99
 
@@ -94,11 +95,6 @@ entry reset_ft8apsetvar()
              (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 1
         read(c77,'(77i1)',err=1) apcqsym(1:77)
         apcqsym=2*apcqsym-1
-! The MyCall and DX call template is not built for a /P DX call when MyCall is
-! nonstandard. The hound templates below use base calls and are built for it.
-        if(i3.eq.2 .and. .not.lhound .and. .not.lmycallstd) then
-          apsym=0; apsym(1)=99; apsym(30)=99 ! not built for this DX call
-        endif
       endif
 
     endif
@@ -148,58 +144,10 @@ entry reset_ft8apsetvar()
 
     if(.not.lhound .and. .not.lmycallstd .and. len_trim(mycall).gt.2) then
       if(lhiscallstd) then
-! The report and each type 4 message are built on their own: a message the packer
-! or the configured unpacker rejects (the report for a /P DX call, a type 4 message
-! for an 11-character MyCall ending in /A) leaves only its own template invalid.
-        msg='<'//trim(mycall)//'> '//trim(hiscall)//' -15'
-        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-        if(i3.eq.1 .and. msg.eq.msgchk .and. unpk77_successvar) then
-          read(c77,'(58i1)',iostat=ios) apsymmyns2(1:58)
-          if(ios.eq.0) then
-            apsymmyns2=2*apsymmyns2-1
-          else
-            apsymmyns2=0; apsymmyns2(1)=99; apsymmyns2(30)=99
-          endif
-        endif
-
-        nlenmyc=len_trim(mycall)
-        msg=trim(mycall)//' <'//trim(hiscall)//'> RR73'
-        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-        if(i3.eq.4 .and. msg.eq.msgchk .and. unpk77_successvar) then
-          read(c77,'(77i1)',iostat=ios) apsymmynsrr73(1:77)
-          if(ios.eq.0) then
-            apsymmynsrr73=2*apsymmynsrr73-1
-          else
-            apsymmynsrr73=0; apsymmynsrr73(1)=99; apsymmynsrr73(30)=99
-          endif
-        endif
-
-        msg=trim(mycall)//' <'//trim(hiscall)//'> 73'
-        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-        if(i3.eq.4 .and. msg.eq.msgchk .and. unpk77_successvar) then
-          read(c77,'(77i1)',iostat=ios) apsymmyns73(1:77)
-          if(ios.eq.0) then
-            apsymmyns73=2*apsymmyns73-1
-          else
-            apsymmyns73=0; apsymmyns73(1)=99; apsymmyns73(30)=99
-          endif
-        endif
-
-        msg=trim(mycall)//' <'//trim(hiscall)//'> RRR'
-        call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-        call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-        if(i3.eq.4 .and. msg.eq.msgchk .and. unpk77_successvar) then
-          read(c77,'(77i1)',iostat=ios) apsymmynsrrr(1:77)
-          if(ios.eq.0) then
-            apsymmynsrrr=2*apsymmynsrrr-1
-          else
-            apsymmynsrrr=0; apsymmynsrrr(1)=99; apsymmynsrrr(30)=99
-          endif
-        endif
-
+        call build_qso_template('<'//trim(mycall)//'> '//trim(hiscall)//' -15',1,apsymmyns2)
+        call build_qso_template(trim(mycall)//' <'//trim(hiscall)//'> RRR',4,apsymmynsrrr)
+        call build_qso_template(trim(mycall)//' <'//trim(hiscall)//'> RR73',4,apsymmynsrr73)
+        call build_qso_template(trim(mycall)//' <'//trim(hiscall)//'> 73',4,apsymmyns73)
       else if(lnohiscall) then
 
         msg='<'//trim(mycall)//'> ZZ1ZZZ -15'
@@ -213,7 +161,15 @@ entry reset_ft8apsetvar()
 
     if(len_trim(mycall).lt.3) return
 
-    if(.not.lhound .and. lmycallstd .and. (lhiscallstd .or. lnohiscall)) then
+    if(.not.lhound .and. lmycallstd) then
+      if(.not.lhiscallstd.and..not.lnohiscall) then
+        call build_qso_template(trim(mycall)//' <'//trim(hiscall)//'> -16',1,apsymdxns1)
+        call build_qso_template('<'//trim(mycall)//'> '//trim(hiscall)//' RRR',4,apsymdxnsrrr)
+        call build_qso_template('<'//trim(mycall)//'> '//trim(hiscall)//' RR73',4,apsymdxnsr73)
+        call build_qso_template('<'//trim(mycall)//'> '//trim(hiscall)//' 73',4,apsymdxns732)
+! Use a second copy of MyCall to obtain its 29 bits without a hashed DX call.
+        hiscallt=mycall
+      endif
       msg=trim(mycall)//' '//trim(hiscallt)//' RRR'
       i3=0; n3=0
       call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
@@ -221,7 +177,7 @@ entry reset_ft8apsetvar()
 !read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
       if((i3.ne.1 .and. i3.ne.2) .or. (msg.ne.msgchk) .or. .not.unpk77_successvar) go to 9
       read(c77,'(58i1)',err=9) apsym(1:58)
-      apsym=2*apsym-1; if(lnohiscall) apsym(30)=99
+      apsym=2*apsym-1; if(lnohiscall .or. .not.lhiscallstd) apsym(30)=99
       if(i3.eq.2) aptypebits=[-1,1,-1]
       nlen=len_trim(mycall)
       if(nlen.gt.2) then
@@ -259,40 +215,6 @@ entry reset_ft8apsetvar()
       apsymsp=2*apsymsp-1!; if(lnohiscall) apsymsp(30)=99
     endif
 
-    if(.not.lhound .and. lmycallstd .and. .not.lhiscallstd .and. len_trim(hiscall).gt.2) then
-      msg=trim(mycall)//' <'//trim(hiscall)//'> -16' ! report, rreport
-      call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-      call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-!read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
-      if(i3.ne.1 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 11
-      read(c77,'(58i1)',err=11) apsymdxns1(1:58)
-      apsymdxns1=2*apsymdxns1-1
-
-      msg='<'//trim(mycall)//'> '//trim(hiscall)//' RRR'
-      call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-      call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-!read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
-      if(i3.ne.4 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 12
-      read(c77,'(77i1)',err=12) apsymdxnsrrr(1:77)
-      apsymdxnsrrr=2*apsymdxnsrrr-1
-
-      msg='<'//trim(mycall)//'> '//trim(hiscall)//' RR73'
-      call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-      call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-!read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
-      if(i3.ne.4 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 13
-      read(c77,'(77i1)',err=13) apsymdxnsr73(1:77)
-      apsymdxnsr73=2*apsymdxnsr73-1
-
-      msg='<'//trim(mycall)//'> '//trim(hiscall)//' 73'
-      call pack77_for_state(codec,msg,i3,n3,c77,no_tx_hash_options)
-      call unpack77_configured_for_state(codec,c77,1,msgchk,unpk77_successvar,no_record_options)
-!read(c77(75:77),'(b3)') k3; print *,'i3 =',k3; print *,msgchk
-      if(i3.ne.4 .or. msg.ne.msgchk .or. .not.unpk77_successvar) go to 14
-      read(c77,'(77i1)',err=14) apsymdxns732(1:77)
-      apsymdxns732=2*apsymdxns732-1
-    endif
-
   endif
 
   go to 32
@@ -304,12 +226,26 @@ entry reset_ft8apsetvar()
 8 apsymmyns1=0; apsymmyns1(1)=99; go to 32
 9 apsym=0; apsym(1)=99; apsym(30)=99; go to 32
 10 apsymsp=0; apsymsp(1)=99; apsymsp(30)=99; go to 32
-11 apsymdxns1=0; apsymdxns1(1)=99; apsymdxns1(30)=99; go to 32
-12 apsymdxnsrrr=0; apsymdxnsrrr(1)=99; apsymdxnsrrr(30)=99; go to 32
-13 apsymdxnsr73=0; apsymdxnsr73(1)=99; apsymdxnsr73(30)=99; go to 32
-14 apsymdxns732=0; apsymdxns732(1)=99; apsymdxns732(30)=99; go to 32
 
 32 continue
 
   return
+contains
+
+  subroutine build_qso_template(message,message_type,symbols)
+    character(len=*), intent(in) :: message
+    integer, intent(in) :: message_type
+    integer, intent(inout) :: symbols(:)
+    integer :: bits(77),status,kind,subtype
+    character(len=77) :: packed
+    character(len=37) :: decoded
+    logical :: valid
+
+    call pack77_for_state(codec,message,kind,subtype,packed,no_tx_hash_options)
+    if(kind/=message_type) return
+    call unpack77_configured_for_state(codec,packed,1,decoded,valid,no_record_options)
+    if(.not.valid.or.decoded/=message) return
+    read(packed,'(77i1)',iostat=status) bits
+    if(status==0) symbols=2*bits(:size(symbols))-1
+  end subroutine build_qso_template
 end subroutine ft8apsetvar

@@ -61,8 +61,8 @@ private:
   TransceiverFactory::PTTMethod ptt_type_;
   QScopedPointer<OmniRig::OmniRigX> omni_rig_;
   RigNumber rig_number_;
-  QScopedPointer<OmniRig::RigX> rig_;
-  QScopedPointer<OmniRig::PortBits> port_;
+  QScopedPointer<OmniRig::IRigX> rig_;
+  QScopedPointer<OmniRig::IPortBits> port_;
   QString rig_type_;
   int readable_params_;
   int writable_params_;

@@ -180,7 +180,7 @@ K1ABC`) and leaves PTT on for you to type, *F3* ends the over (`BTU
 W9XYZ DE K1ABC K`), *F4* signs off, and *F5* calls CQ with your grid
 (`CQ K1ABC FN42`). *F6* is left free for a macro of your own. If you
 saved a *Chat* set in an earlier version, click *Restore defaults* in
-*Edit macros...* to get *F5*.
+*Edit F-key macros ...* to get *F5*.
 
 .Contest Operating
 
@@ -212,7 +212,7 @@ Mouse shortcuts in the decode windows help you fill these fields:
 
 *%L* logs the QSO when its key is pressed, just as clicking *Log QSO*
 does, so the *Prompt me to log QSO* setting on the *Settings |
-Reporting* tab still applies. It then advances the serial number.
+Logbook* tab still applies. It then advances the serial number.
 
 *Enter Sends Message.* With *Enter sends message* checked, *Enter*
 sends whichever message comes next in a contest QSO, so you can work

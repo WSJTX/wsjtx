@@ -79,3 +79,9 @@ target_include_directories (test_qmap_q65_connection PRIVATE ${CMAKE_BINARY_DIR}
 target_link_libraries (test_qmap_q65_connection PRIVATE qmap_impl)
 add_test (NAME test_qmap_q65_connection COMMAND test_qmap_q65_connection)
 add_test (NAME test_qmap_q65_connection_30_second_half COMMAND test_qmap_q65_connection 30)
+
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST test_qmap_qm_rate test_qmap_q65_connection
+    test_qmap_q65_connection_30_second_half APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()

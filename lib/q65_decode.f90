@@ -12,6 +12,7 @@ module q65_decode
   private
   public :: q65_decoder,q65_options,q65_decode_callback,q65_diagnostic_callback
   public :: nsnr0,nfreq0,xdt0,msg0,cq0
+  public :: q65_max_submode
 
   type q65_options
     integer :: utc=0,period=60,submode=0,receive_frequency=1500,tolerance=1000
@@ -76,6 +77,24 @@ module q65_decode
   end interface
 
 contains
+
+  pure integer function q65_max_submode(period) result(highest)
+    integer, intent(in) :: period
+
+    ! spec64 indexes up to 65 * 2**submode + Q65_GUARD_BINS - 1 in the nsps/2
+    ! symbol FFT and needs LL = 64 * 2**submode + 2 * Q65_GUARD_BINS <= nsps/2
+    ! so the wrapped lower guard band does not overlap the upper one.
+    select case(period)
+    case(15)
+       highest=3
+    case(30)
+       highest=4
+    case(60,120,300)
+       highest=5
+    case default
+       highest=-1
+    end select
+  end function
 
   subroutine initialize(this)
     class(q65_decoder), target, intent(inout) :: this
@@ -209,6 +228,7 @@ contains
     character(len=12) mycall,hiscall
     character(len=6) hisgrid
     status=-1
+    if(options%submode<0.or.options%submode>q65_max_submode(options%period)) return
     npts=options%period*12000
     ! Engine input preparation supplies a full period with an internally padded tail.
     if(sample_count<1.or.sample_count>npts.or.size(samples)<npts) return
@@ -296,7 +316,7 @@ contains
 ! Input:  iwave            Raw data, i*2
 !         nutc             UTC for time-tagging the decode
 !         ntrperiod        T/R sequence length (s)
-!         nsubmode         Tone-spacing indicator, 0-4 for A-E
+!         nsubmode         Tone-spacing indicator, 0-5 for A-F
 !         nfqso            Target signal frequency (Hz)
 !         ntol             Search range around nfqso (Hz)
 !         ndepth           Optional decoding level
@@ -334,7 +354,6 @@ contains
     real xdtdecodes(100)
     real f0decodes(100)
     integer dat4(13)                      !Decoded message as 12 6-bit integers
-    integer dgen(13)
     integer nqf(20)
     integer stageno                       !Added by W3SZ
     integer time,history_status
@@ -346,7 +365,11 @@ contains
     type(q3list), pointer :: callers(:)
     integer :: effort,display_utc
 
-
+    nqf=0
+    if(nsubmode<0.or.nsubmode>q65_max_submode(ntrperiod)) then
+       navg0=0
+       return
+    endif
     call this%initialize()
     call q65_select(this%state)
     this%state%legacy_output=.not.this%engine_active
@@ -358,7 +381,6 @@ contains
        this%state%analytic_valid=.false.
     endif
     callers=>this%callers
-    nqf=0
     effort=ndepth
     display_utc=nutc
     if(this%engine_active.and.ntrperiod>=60) display_utc=nutc/100
@@ -454,8 +476,6 @@ contains
           call q65_set_list(mycall,hiscall,hisgrid,codewords,ncw)
        endif
     endif
-    dgen=0
-    call q65_enc(dgen,codewords)         !Initialize the Q65 codec
     nused=1
     iavg=0
 
@@ -611,7 +631,7 @@ contains
              if(ntrperiod.le.30) fmt(5:5)='6'
              if(idec.eq.3) nrc=0
              write(diagnostic_line,fmt) display_utc,cmode,nfqso,nQSOprogress,idec,idfbest,idtbest, &
-                  ibwa,ibwb,ibw,ndistbest,nused,icand,ncand,nrc,effort,xdt,    &
+                  ibwa,q65_last_primary_trial(idec),ibw,ndistbest,nused,icand,ncand,nrc,effort,xdt,    &
                   f0,snr2,plog,tdecode,mycall(1:6),c6,c4,trim(decoded)
              call emit_diagnostic(this,diagnostic_line)
           endif
@@ -723,7 +743,7 @@ contains
                 if(ntrperiod.le.30) fmt(5:5)='6'
                 if(idec.eq.3) nrc=0
                 write(diagnostic_line,fmt) display_utc,cmode,nfqso,nQSOprogress,idec,idfbest,    &
-                     idtbest,ibwa,ibwb,ibw,ndistbest,nused,icand,ncand,nrc,  &
+                     idtbest,ibwa,q65_last_primary_trial(idec),ibw,ndistbest,nused,icand,ncand,nrc,  &
                      effort,xdt,f0,snr2,plog,tdecode,mycall(1:6),c6,c4,      &
                      trim(decoded)
                 call emit_diagnostic(this,diagnostic_line)

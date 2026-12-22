@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <iostream>
 #include <exception>
 #include <stdexcept>
@@ -36,14 +37,42 @@ namespace
 {
   QTextStream qtout {stdout};
 
-  QString deviceName (AudioDeviceInfo const& device)
+  QString deviceName (AudioDeviceInfo const& device, QList<AudioDeviceInfo> const& devices)
   {
 #if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
-    return device.description ();
+    auto const name = device.description ();
+    if (std::count_if (devices.cbegin (), devices.cend (), [&] (auto const& other) {
+          return other.description () == name;
+        }) > 1)
+      return name + " (" + QString::fromUtf8 (device.id ()) + ')';
+    return name;
 #else
+    Q_UNUSED (devices);
     return device.deviceName ();
 #endif
   }
+
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  QAudioFormat nearestPcmFormat (AudioDeviceInfo const& device, QAudioFormat format)
+  {
+    auto const minRate = device.minimumSampleRate ();
+    auto const maxRate = device.maximumSampleRate ();
+    auto const minChannels = device.minimumChannelCount ();
+    auto const maxChannels = device.maximumChannelCount ();
+    if (minRate <= 0 || minRate > maxRate || minChannels <= 0 || minChannels > maxChannels)
+      return {};
+
+    format.setSampleRate (std::clamp (format.sampleRate (), minRate, maxRate));
+    format.setChannelCount (std::clamp (format.channelCount (), minChannels, maxChannels));
+    // BWFFile writes integer PCM even when the device prefers floating point.
+    for (auto type : {QAudioFormat::Int16, QAudioFormat::Int32, QAudioFormat::UInt8})
+      {
+        format.setSampleFormat (type);
+        if (device.isFormatSupported (format)) return format;
+      }
+    return {};
+  }
+#endif
 }
 
 class Record final
@@ -160,7 +189,8 @@ public:
   {
     if (buffer_size) sink_.setBufferSize (input_->format ().bytesForFrames (buffer_size));
 #if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
-    if (!category.isEmpty ()) throw std::invalid_argument {"Audio categories are not supported with Qt 6."};
+    if (!category.isEmpty ())
+      std::cerr << "Warning: Qt 6 ignores --category. Using the default playback category.\n";
 #else
     if (category.size ()) sink_.setCategory (category);
 #endif
@@ -329,7 +359,11 @@ int main(int argc, char *argv[])
               app.translate ("main", "Playback to <device-number>"),
               app.translate ("main", "device-number")},
           {{"C", "category"},
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+              app.translate ("main", "Playback category (ignored on Qt 6)"),
+#else
               app.translate ("main", "Playback <category-name>"),
+#endif
               app.translate ("main", "category-name")},
           {{"n", "notify-interval"},
               app.translate ("main", "use notify signals every <interval> milliseconds, zero to use a timer"),
@@ -350,7 +384,7 @@ int main(int argc, char *argv[])
           int n {0};
           for (auto const& device : input_devices)
             {
-              qtout << ++n << " - [" << deviceName (device) << ']'
+              qtout << ++n << " - [" << deviceName (device, input_devices) << ']'
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
                     << Qt::endl
 #else
@@ -371,7 +405,7 @@ int main(int argc, char *argv[])
           int n {0};
           for (auto const& device : output_devices)
             {
-              qtout << ++n << " - [" << deviceName (device) << ']'
+              qtout << ++n << " - [" << deviceName (device, output_devices) << ']'
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
                     << Qt::endl
 #else
@@ -455,6 +489,8 @@ int main(int argc, char *argv[])
           audio_format.setChannelCount (num_channels);
 #if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
           audio_format.setSampleFormat (QAudioFormat::Int16);
+          if (!audio_format.isValid () || audio_format.channelCount () != num_channels)
+            throw std::invalid_argument {"Invalid recording sample rate or channel count."};
 
           auto source = input_device ? input_devices[input_device - 1] : QMediaDevices::defaultAudioInput ();
 #else
@@ -467,7 +503,12 @@ int main(int argc, char *argv[])
           if (!source.isFormatSupported (audio_format))
             {
 #if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
-              throw std::invalid_argument {"Requested recording format is not supported by the audio device."};
+              audio_format = nearestPcmFormat (source, audio_format);
+              if (!audio_format.isValid ())
+                throw std::invalid_argument {"No supported integer PCM recording format found."};
+              std::cerr << "Warning: requested format unsupported. Recording at "
+                        << audio_format.sampleRate () << " Hz, " << audio_format.channelCount ()
+                        << " channel(s), " << audio_format.bytesPerSample () * 8 << "-bit PCM.\n";
 #else
               qtout << "warning, requested format not supported, using nearest"
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)

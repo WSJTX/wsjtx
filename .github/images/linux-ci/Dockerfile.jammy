@@ -10,7 +10,11 @@ COPY .github/images/linux-ci/install-packages.sh /usr/local/bin/install-packages
 COPY .github/images/linux-ci/qt6-sdk-packages.sh /usr/local/share/wsjtx-ci/
 RUN chmod +x /usr/local/bin/run-apt-get /usr/local/bin/install-packages \
     && test -n "$IMAGE_REFRESH_EPOCH" \
-    && /usr/local/bin/install-packages jammy
+    && /usr/local/bin/install-packages jammy \
+    && /usr/local/bin/run-apt-get update \
+    && /usr/local/bin/run-apt-get install -y --no-install-recommends libsamplerate0-dev \
+    && /usr/local/bin/run-apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY .github/scripts/linux-ci-image-config.sh \
      .github/scripts/linux-boost-config.sh \
@@ -24,6 +28,9 @@ COPY .github/scripts/linux-ci-image-config.sh \
      .github/scripts/qt5-source-config.sh \
      .github/scripts/build-qt-linux.sh \
      .github/scripts/build-hamlib-linux.sh \
+     .github/scripts/build-hamlib-streaming-linux.sh \
+     .github/scripts/hamlib-streaming-config.sh \
+     .github/scripts/verify-hamlib-streaming.py \
      .github/scripts/linux-ccache-compiler-signature.sh \
      .github/scripts/verify-linux-ci-image.sh \
      /usr/local/share/wsjtx-ci/
@@ -38,8 +45,10 @@ RUN set -eux; \
     mkdir -p /tmp/wsjtx-hamlib-build; \
     cd /tmp/wsjtx-hamlib-build; \
     /usr/local/share/wsjtx-ci/build-hamlib-linux.sh "$LINUX_HAMLIB_COMMIT" "$LINUX_HAMLIB_PREFIX"; \
+    mkdir -p /tmp/wsjtx-hamlib-streaming-build; \
+    /usr/local/share/wsjtx-ci/build-hamlib-streaming-linux.sh /tmp/wsjtx-hamlib-streaming-build; \
     cd /; \
-    rm -rf /tmp/wsjtx-hamlib-build
+    rm -rf /tmp/wsjtx-hamlib-build /tmp/wsjtx-hamlib-streaming-build
 RUN set -eu; \
     . /usr/local/share/wsjtx-ci/linux-ci-image-config.sh; \
     curl --fail --show-error --silent --location --retry 3 \

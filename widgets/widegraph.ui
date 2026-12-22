@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
  <class>WideGraph</class>
- <widget class="QDialog" name="WideGraph">
+ <widget class="QWidget" name="WideGraph">
   <property name="geometry">
    <rect>
     <x>0</x>
@@ -286,12 +286,6 @@
           </item>
           <item>
            <widget class="QPushButton" name="adjust_palette_push_button">
-            <property name="maximumSize">
-             <size>
-              <width>65</width>
-              <height>16777215</height>
-             </size>
-            </property>
             <property name="toolTip">
              <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Enter definition for a new color palette.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
             </property>
@@ -706,9 +700,25 @@
  </customwidgets>
  <tabstops>
   <tabstop>cbControls</tabstop>
+  <tabstop>cbBars</tabstop>
+  <tabstop>cbFreq</tabstop>
+  <tabstop>cbCallTx</tabstop>
+  <tabstop>cbCalls</tabstop>
+  <tabstop>bppSpinBox</tabstop>
+  <tabstop>timestampComboBox</tabstop>
+  <tabstop>fStartSpinBox</tabstop>
+  <tabstop>waterfallAvgSpinBox</tabstop>
   <tabstop>adjust_palette_push_button</tabstop>
+  <tabstop>paletteComboBox</tabstop>
   <tabstop>cbFlatten</tabstop>
   <tabstop>cbRef</tabstop>
+  <tabstop>spec2dComboBox</tabstop>
+  <tabstop>gainSlider</tabstop>
+  <tabstop>zeroSlider</tabstop>
+  <tabstop>gain2dSlider</tabstop>
+  <tabstop>zero2dSlider</tabstop>
+  <tabstop>sbPercent2dPlot</tabstop>
+  <tabstop>smoSpinBox</tabstop>
  </tabstops>
  <resources/>
  <connections/>

@@ -102,6 +102,7 @@ export MACOSX_DEPLOYMENT_TARGET="$deployment_target"
 export QMAKE_MACOSX_DEPLOYMENT_TARGET="$deployment_target"
 
 configure_args=(
+  -silent
   -opensource
   -confirm-license
   -release
@@ -158,8 +159,11 @@ echo "Configuring Qt ${QT_VERSION} for ${arch}, deployment target ${deployment_t
 ./configure "${configure_args[@]}"
 
 jobs="$(sysctl -n hw.ncpu)"
+echo "Building Qt ${QT_VERSION}..."
 make -j"$jobs"
-make install
+echo "Installing Qt..."
+make -s install
+echo "Qt build and installation complete."
 
 "${prefix}/bin/qtpaths" --qt-version | awk -v expected="$QT_VERSION" '
   $0 != expected {

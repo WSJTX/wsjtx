@@ -15,15 +15,16 @@ module q65_test_fixture
 
 contains
 
-  subroutine make_q65_wave(iwave,nsubmode)
+  subroutine make_q65_wave(iwave,nsubmode,split_bins)
     integer(int16), intent(out) :: iwave(:)
     integer, intent(in) :: nsubmode
+    integer, intent(in), optional :: split_bins
     integer, parameter :: complex_rate=6000
     integer, parameter :: samples_per_symbol=3600
     integer, parameter :: leading_silence=complex_rate
     real, parameter :: pi=3.14159265358979323846
     real, parameter :: amplitude=28000.0
-    real :: phase,frequency,tone_spacing
+    real :: phase,frequency,tone_spacing,level
     integer :: symbol,sample,complex_sample
 
     iwave=0_int16
@@ -35,8 +36,12 @@ contains
           complex_sample=leading_silence+(symbol-1)*samples_per_symbol+sample
           if(2*complex_sample+2.gt.size(iwave)) return
           phase=phase+2.0*pi*frequency/real(complex_rate)
-          iwave(2*complex_sample+1)=int(nint(amplitude*cos(phase)),int16)
-          iwave(2*complex_sample+2)=int(nint(-amplitude*sin(phase)),int16)
+          level=amplitude
+          if(present(split_bins).and.q65_tones(symbol).ne.0) then
+             level=amplitude*cos(2.0*pi*split_bins*sample/samples_per_symbol)
+          endif
+          iwave(2*complex_sample+1)=int(nint(level*cos(phase)),int16)
+          iwave(2*complex_sample+2)=int(nint(-level*sin(phase)),int16)
        enddo
     enddo
   end subroutine make_q65_wave

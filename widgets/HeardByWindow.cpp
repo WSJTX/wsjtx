@@ -65,12 +65,16 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
                         "Live spots from <a href=\"https://www.mqtt.pskreporter.info/\">mqtt.pskreporter.info</a> by Tom Fanning M0LTE. "
                         "Spots from <a href=\"https://w3sz.com/livecq.html\">LiveCQ</a>."));
   credit_->setOpenExternalLinks (true);
+  credit_->setTextInteractionFlags (Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+  credit_->setFocusPolicy (Qt::StrongFocus);
   credit_->setWordWrap (true);               // so it can shrink with the window
   model_.set_band_of (std::move (band_of));
   model_.set_distance_to (std::move (distance_to));
   model_.set_bearing_to (std::move (bearing_to));
   table_->setModel (&model_);
-  table_->setSelectionMode (QAbstractItemView::NoSelection);
+  table_->setAccessibleName (tr ("Reception reports"));
+  table_->setTabKeyNavigation (false);
+  table_->setSelectionMode (QAbstractItemView::SingleSelection);
   table_->setEditTriggers (QAbstractItemView::NoEditTriggers);
   table_->setShowGrid (false);
   table_->verticalHeader ()->hide ();
@@ -88,6 +92,7 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
 
   auto * bottom = new QHBoxLayout;
   clear_button_->setObjectName ("clear");
+  clear_button_->setFocusPolicy (Qt::StrongFocus);
   clear_button_->setMinimumWidth (1);             // may be squeezed, like the other controls
   clear_button_->setToolTip (tr ("<html><head/><body><p>Empty the list.</p>"
                                  "<p>Spots dated no later than the newest one listed from the same service (a service "
@@ -111,6 +116,9 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
                             "plain one.</p>"
                             "</body></html>"));
   tls_box_->setObjectName ("tls");
+  tls_box_->setFocusPolicy (Qt::StrongFocus);
+  source_box_->setFocusPolicy (Qt::StrongFocus);
+  source_box_->setAccessibleName (tr ("Spot source"));
   source_box_->addItem (tr ("LiveCQ + PSK Reporter"), int (Source::Both));
   source_box_->addItem (tr ("LiveCQ"), int (Source::LiveCq));
   source_box_->addItem (tr ("PSK Reporter"), int (Source::PskReporter));
@@ -124,7 +132,9 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   auto * top = new QHBoxLayout;
   top_ = top;
   top->addWidget (tls_box_);
-  top->addWidget (new QLabel {tr ("Source:")});
+  auto * source_label = new QLabel {tr ("Source:")};
+  source_label->setBuddy (source_box_);
+  top->addWidget (source_label);
   top->addWidget (source_box_);
   top->addStretch (1);
   auto * second = new QHBoxLayout;             // what the main window uses

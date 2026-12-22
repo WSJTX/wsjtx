@@ -7,6 +7,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <QHash>
 #include <map>
 #include <tuple>
@@ -364,7 +365,7 @@ namespace
         if (field.valid_type)
           {
             auto type = descriptor[type_delimiter + 1].toUpper ();
-            field.valid_type = type >= QChar {'A'} && type <= QChar {'Z'};
+            field.valid_type = field.name == "LOTW_QSL_RCVD" ? type == QChar {'E'} : type >= QChar {'A'} && type <= QChar {'Z'};
           }
       }
     auto length_text = descriptor.mid (delimiter + 1,
@@ -386,7 +387,7 @@ namespace
         return field;
       }
 
-    bool const used = used_adif_field (field.name);
+    bool const used = used_adif_field (field.name) || field.name == "LOTW_QSL_RCVD";
     if (used && character_lengths)
       {
         auto opening = input.indexOf ('<', field.data_start);
@@ -579,6 +580,7 @@ namespace
   {
     QHash<QString, QString> fields;
     QHash<QString, QString> history_fields;
+    QSet<QString> ambiguous_history_fields;
     QVector<adif_issue> issues;
     quint64 warning_count {0};
     bool partial {false};
@@ -605,7 +607,7 @@ namespace
     bool call_seen {false};
     bool frozen {false};
     QSet<QString> damaged_fields;
-    QSet<QString> ambiguous_history_fields;
+    auto& ambiguous_history_fields = record.ambiguous_history_fields;
     int position {0};
     while ((position = input.indexOf (QChar {'<'}, position)) >= 0)
       {
@@ -619,8 +621,8 @@ namespace
         if (!unterminated && (name == "EOR" || (header && name == "EOH"))
             && !descriptor.contains (':')) break;
         bool const used = !header && used_adif_field (name);
-        bool const history_field = !header && (name == "DXCC" || name == "STATE" || name == "TIME_ON");
-        record.contact = record.contact || used;
+        bool const history_field = !header && (name == "DXCC" || name == "STATE" || name == "TIME_ON" || name == "LOTW_QSL_RCVD");
+        record.contact = record.contact || used || history_field;
         if (used && name == "CALL")
           {
             if (call_seen)
@@ -662,7 +664,8 @@ namespace
             if (history_field && !frozen)
               {
                 auto const value = input.mid (field.data_start, field.end - field.data_start).trimmed ().toUpper ();
-                if (!record.history_fields.contains (name)) record.history_fields.insert (name, value);
+                if (!field.valid_type && name == "LOTW_QSL_RCVD") ambiguous_history_fields.insert (name);
+                else if (!record.history_fields.contains (name)) record.history_fields.insert (name, value);
                 else if (record.history_fields.value (name) != value) ambiguous_history_fields.insert (name);
               }
             if (used && !frozen)
@@ -670,7 +673,11 @@ namespace
                 auto value = input.mid (field.data_start, field.end - field.data_start);
                 if (!record.fields.contains (name)) record.fields.insert (name, value);
                 else if (record.fields.value (name) != value)
-                  warn (position, name, QCoreApplication::translate ("WorkedBefore", "Conflicting duplicate field; first readable value retained"));
+                  {
+                    if (record.fields.value (name).trimmed ().compare (value.trimmed (), Qt::CaseInsensitive) != 0)
+                      ambiguous_history_fields.insert (name);
+                    warn (position, name, QCoreApplication::translate ("WorkedBefore", "Conflicting duplicate field; first readable value retained"));
+                  }
               }
           }
         position = field.recover_boundary ? field.data_start : field.end;
@@ -736,6 +743,8 @@ namespace
     QString call;
   };
 
+  enum class LotwStatus { Unconfirmed = 0, Unknown = 1, Confirmed = 2 };
+
   struct history_entry
   {
     QString call, grid, band, mode, submode, dxcc, wae, dxcc_name, wae_name, continent, subdivision, source;
@@ -743,11 +752,15 @@ namespace
     QDate date;
     QDateTime time;
     bool minute_precision {false};
+    LotwStatus lotw_status {LotwStatus::Unknown};
   };
 
-  history_entry history_record (adif_record const& record, AD1CCty::Record const& entity, QString const& source, QDate date)
+  history_entry history_record (adif_record const& record, AD1CCty::Record const& entity, QString const& source,
+                                QDate date, bool supplemental = false)
   {
-    auto field = [&record] (char const * name) {return record.fields.value (name).trimmed ().toUpper ();};
+    auto field = [&record] (char const * name) {
+      return record.ambiguous_history_fields.contains (name) ? QString {} : record.fields.value (name).trimmed ().toUpper ();
+    };
     history_entry result;
     result.call = field ("CALL");
     result.grid = field ("GRIDSQUARE");
@@ -762,6 +775,12 @@ namespace
     result.cq_zone = entity.CQ_zone;
     result.itu_zone = entity.ITU_zone;
     result.source = source;
+    if (supplemental)
+      {
+        auto const status = record.history_fields.value ("LOTW_QSL_RCVD");
+        if (status == "Y" || status == "V") result.lotw_status = LotwStatus::Confirmed;
+        else if (status == "N") result.lotw_status = LotwStatus::Unconfirmed;
+      }
     bool valid_country {false};
     auto const country = record.history_fields.value ("DXCC").toInt (&valid_country);
     auto const state = record.history_fields.value ("STATE");
@@ -770,7 +789,8 @@ namespace
     if (valid_country && country > 0 && subdivision_code.match (state).hasMatch ())
       result.subdivision = QString::number (country) + ':' + state;
     // Scoped history also accepts a date padded with whitespace.
-    if (!date.isValid ()) date = adif_date (field ("QSO_DATE"));
+    if (record.ambiguous_history_fields.contains ("QSO_DATE")) date = {};
+    else if (!date.isValid ()) date = adif_date (field ("QSO_DATE"));
     result.date = date;
     auto const time_text = record.history_fields.value ("TIME_ON");
     auto const time = adif_time (time_text);
@@ -799,7 +819,7 @@ namespace
 
   source_result loader (QString const& path, AD1CCty const * prefixes,
                         PerformanceTrace::RunId run, std::atomic_bool const& stop,
-                        QByteArray const * data = nullptr, bool pending_append = false)
+                        QByteArray const * data = nullptr, bool pending_append = false, bool supplemental = false)
   {
     check_load_cancelled (stop, "file");
     PerformanceTrace::Phase parse {run, "logbook.parse"};
@@ -947,7 +967,7 @@ namespace
                             insert_worked (worked, worked_entry {call.toUpper (), record.fields.value ("GRIDSQUARE").left (4).toUpper (),
                               record.fields.value ("BAND").toUpper (), record.mode (), entity,
                               date});
-                            result.evidence.append (history_record (record, entity, path, date));
+                            result.evidence.append (history_record (record, entity, path, date, supplemental));
                             ++result.imported_records;
                             if (record.partial) ++result.partial_records;
                             outcome = record.partial ? QCoreApplication::translate ("WorkedBefore", "Contact imported with unavailable fields")
@@ -1069,31 +1089,61 @@ namespace
     bool cancelled {false};
   };
 
+  struct history_evidence
+  {
+    QString source;
+    unsigned lotw_statuses {0};
+
+    bool has (LotwStatus status) const
+    {
+      return lotw_statuses & static_cast<unsigned> (status);
+    }
+
+    void merge (history_evidence const& other)
+    {
+      // Contacts can share an indexed time without sharing a LoTW status.
+      if (source.isEmpty () || (!has (LotwStatus::Confirmed) && other.has (LotwStatus::Confirmed)))
+        source = other.source;
+      lotw_statuses |= other.lotw_statuses;
+    }
+  };
+
   class history_times
   {
   public:
-    using Entry = std::pair<qint64, QString>;
+    using Entry = std::pair<qint64, history_evidence>;
     using const_iterator = QVector<Entry>::const_iterator;
 
-    void add (qint64 time, QString const& source, bool ordered)
+    void add (qint64 time, history_evidence const& evidence, bool ordered)
     {
       if (!ordered || values_.isEmpty () || values_.constLast ().first < time)
-        values_.append ({time, source});
+        values_.append ({time, evidence});
       else
         {
           auto const position = lower_bound (time);
-          if (position == end () || position->first != time)
-            {
-              auto const offset = position - values_.cbegin ();
-              values_.insert (values_.begin () + offset, {time, source});
-            }
+          auto const offset = position - values_.cbegin ();
+          if (position != end () && position->first == time)
+            values_[offset].second.merge (evidence);
+          else
+            values_.insert (values_.begin () + offset, {time, evidence});
         }
     }
 
     void finalize ()
     {
       std::sort (values_.begin (), values_.end (), [] (Entry const& a, Entry const& b) {return a.first < b.first;});
-      values_.erase (std::unique (values_.begin (), values_.end (), [] (Entry const& a, Entry const& b) {return a.first == b.first;}), values_.end ());
+      auto last = values_.begin ();
+      for (auto entry = values_.begin (); entry != values_.end (); ++entry)
+        {
+          if (last != values_.begin () && (last - 1)->first == entry->first)
+            (last - 1)->second.merge (entry->second);
+          else
+            {
+              if (last != entry) *last = std::move (*entry);
+              ++last;
+            }
+        }
+      values_.erase (last, values_.end ());
       values_.squeeze ();
     }
 
@@ -1103,9 +1153,11 @@ namespace
     {
       return std::lower_bound (begin (), end (), time, [] (Entry const& entry, qint64 value) {return entry.first < value;});
     }
-    const_iterator upper_bound (qint64 time) const
+    const_iterator first_ending_after (qint64 time, qint64 precision) const
     {
-      return std::upper_bound (begin (), end (), time, [] (qint64 value, Entry const& entry) {return value < entry.first;});
+      return std::upper_bound (begin (), end (), time, [precision] (qint64 value, Entry const& entry) {
+        return value < entry.first + precision;
+      });
     }
 
   private:
@@ -1115,38 +1167,61 @@ namespace
   struct history_bucket
   {
     history_times dated, minutes, days;
-    QString undated;
+    history_evidence undated, summary;
 
     void add (history_entry const& entry, bool ordered)
     {
+      history_evidence const evidence {entry.source, static_cast<unsigned> (entry.lotw_status)};
+      summary.merge (evidence);
       if (entry.time.isValid ())
-        (entry.minute_precision ? minutes : dated).add (entry.time.toMSecsSinceEpoch (), entry.source, ordered);
-      else if (entry.date.isValid ()) days.add (QDateTime {entry.date, QTime {0, 0}, Qt::UTC}.toMSecsSinceEpoch (), entry.source, ordered);
-      else undated = entry.source;
+        (entry.minute_precision ? minutes : dated).add (entry.time.toMSecsSinceEpoch (), evidence, ordered);
+      else if (entry.date.isValid ()) days.add (QDateTime {entry.date, QTime {0, 0}, Qt::UTC}.toMSecsSinceEpoch (), evidence, ordered);
+      else undated.merge (evidence);
     }
 
     void finalize () {dated.finalize (); minutes.finalize (); days.finalize ();}
 
-    QString evidence (DecodeRules::HistoryQuery const& query) const
+    QString evidence (DecodeRules::HistoryQuery const& query, std::optional<LotwStatus> status = {}) const
     {
-      if (!query.since_.isValid () && !query.until_.isValid () && !undated.isEmpty ()) return undated;
-      auto const first = query.since_.isValid () ? dated.lower_bound (query.since_.toMSecsSinceEpoch ()) : dated.begin ();
-      if (first != dated.end () && (!query.until_.isValid () || first->first < query.until_.toMSecsSinceEpoch ())) return first->second;
-      for (auto const& range : {std::pair<history_times const *, qint64> {&minutes, 60000}, std::pair<history_times const *, qint64> {&days, 86400000}})
+      if (status && !summary.has (*status)) return {};
+      if (!query.since_.isValid () && !query.until_.isValid ())
         {
-          auto const complete = query.since_.isValid () ? range.first->lower_bound (query.since_.toMSecsSinceEpoch ()) : range.first->begin ();
-          if (complete != range.first->end () && (!query.until_.isValid () || complete->first + range.second <= query.until_.toMSecsSinceEpoch ())) return complete->second;
+          if (status) return summary.source;
+          if (!undated.source.isEmpty ()) return undated.source;
         }
+      auto const within = [&] (history_times const& times, qint64 precision) -> QString {
+        auto const first = query.since_.isValid () ? times.lower_bound (query.since_.toMSecsSinceEpoch ()) : times.begin ();
+        auto const last = !query.until_.isValid () ? times.end () : precision == 0
+          ? times.lower_bound (query.until_.toMSecsSinceEpoch ())
+          : times.first_ending_after (query.until_.toMSecsSinceEpoch (), precision);
+        if (first >= last) return {};
+        auto const found = status ? std::find_if (first, last, [&] (history_times::Entry const& entry) {
+          return entry.second.has (*status);
+        }) : first;
+        return found == last ? QString {} : found->second.source;
+      };
+      for (auto const& range : {std::pair<history_times const *, qint64> {&dated, 0}, {&minutes, 60000}, {&days, 86400000}})
+        if (auto const source = within (*range.first, range.second); !source.isEmpty ()) return source;
       return {};
     }
 
     bool uncertain (DecodeRules::HistoryQuery const& query) const
     {
-      if (!undated.isEmpty ()) return true;
+      if (!undated.source.isEmpty ()) return true;
       for (auto const& range : {std::pair<history_times const *, qint64> {&minutes, 60000}, std::pair<history_times const *, qint64> {&days, 86400000}})
         {
-          auto const overlap = query.since_.isValid () ? range.first->upper_bound (query.since_.toMSecsSinceEpoch () - range.second) : range.first->begin ();
-          if (overlap != range.first->end () && (!query.until_.isValid () || overlap->first < query.until_.toMSecsSinceEpoch ())) return true;
+          if (query.since_.isValid ())
+            {
+              auto const start = query.since_.toMSecsSinceEpoch ();
+              auto const overlap = range.first->first_ending_after (start, range.second);
+              if (overlap != range.first->end () && overlap->first < start) return true;
+            }
+          if (query.until_.isValid ())
+            {
+              auto const end = query.until_.toMSecsSinceEpoch ();
+              auto const overlap = range.first->first_ending_after (end, range.second);
+              if (overlap != range.first->end () && overlap->first < end) return true;
+            }
         }
       return false;
     }
@@ -1161,9 +1236,11 @@ namespace
     QHash<QString, QString> dxcc_names, wae_names;
     DecodeRules::SourceCoverage coverage {DecodeRules::SourceCoverage::Unavailable};
     quint64 revision {0};
+    bool has_lotw_evidence {false};
 
     void add (history_entry const& entry, bool ordered = true)
     {
+      has_lotw_evidence |= entry.lotw_status != LotwStatus::Unknown;
       dxcc_names.insert (entry.dxcc, entry.dxcc_name);
       wae_names.insert (entry.wae, entry.wae_name);
       auto subject = [&] (Dimension dimension, QString const& value) {
@@ -1220,7 +1297,8 @@ namespace
         }
     }
 
-    DecodeRules::HistoryFact query (DecodeRules::CallCandidate const& candidate, DecodeRules::HistoryQuery const& query) const
+    DecodeRules::HistoryFact query (DecodeRules::CallCandidate const& candidate, DecodeRules::HistoryQuery const& query,
+                                   bool confirmation = false) const
     {
       using namespace DecodeRules;
       HistoryFact result;
@@ -1229,7 +1307,7 @@ namespace
       result.provenance_ = {FactSource::Logbook, QStringLiteral ("local-adif"), {}, query.grid_precision_, revision, {}};
       if (!validate_history_query (query) || query.band_selector_.kind_ != ScopeSelector::Kind::Any
           || query.mode_selector_.kind_ != ScopeSelector::Kind::Any || query.time_.kind_ != TimeSelector::Kind::AllTime) return result;
-      if (query.criterion_ != HistoryQuery::Criterion::Worked)
+      if (query.criterion_ != (confirmation ? HistoryQuery::Criterion::Confirmed : HistoryQuery::Criterion::Worked))
         {
           result.coverage_ = SourceCoverage::Unavailable;
           result.provenance_.detail_ = QStringLiteral ("Confirmation evidence is unavailable.");
@@ -1269,13 +1347,14 @@ namespace
       auto const submode = requested_mode.isEmpty () ? QStringLiteral ("*")
         : mode == requested_mode ? query.submode_.toUpper () : requested_mode;
       auto const exact = bucket (query.dimension_, subject, band, mode, submode);
-      auto const source = exact ? exact->evidence (query) : QString {};
+      auto const source = exact ? exact->evidence (query, confirmation ? std::optional<LotwStatus> {LotwStatus::Confirmed} : std::nullopt) : QString {};
       bool const all_time = !query.since_.isValid () && !query.until_.isValid ();
-      if (!source.isEmpty () || (all_time && query.band_.isEmpty () && query.mode_.isEmpty () && unrestricted_match (candidate, query)))
+      if (!source.isEmpty () || (!confirmation && all_time && query.band_.isEmpty () && query.mode_.isEmpty () && unrestricted_match (candidate, query)))
         {
           result.known_ = result.value_ = true;
           if (!source.isEmpty ()) result.provenance_.source_id_ = source;
-          result.provenance_.detail_ = QStringLiteral ("Worked evidence in the applicable loaded history.");
+          result.provenance_.detail_ = confirmation ? QStringLiteral ("Confirmed via LoTW in the applicable loaded history.")
+            : QStringLiteral ("Worked evidence in the applicable loaded history.");
           return result;
         }
       bool uncertain = exact && !all_time && exact->uncertain (query);
@@ -1289,6 +1368,11 @@ namespace
         missing_evidence (QStringLiteral ("One or more configured history sources are incomplete or unavailable."));
       auto const missing_time = QStringLiteral ("Some potentially applicable contacts lack contact time at the precision required by this interval.");
       if (uncertain) missing_evidence (missing_time);
+      if (confirmation && exact && !exact->evidence (query, LotwStatus::Unknown).isEmpty ())
+        {
+          uncertain = true;
+          missing_evidence (QStringLiteral ("Some in-scope contacts lack an explicit LoTW status."));
+        }
       QStringList uncertain_subjects {QString {}};
       if (query.dimension_ == Dimension::DXCC)
         uncertain_subjects = QStringList {QString::number (static_cast<int> (candidate.dxcc_identity_.namespace_)) + ":?"};
@@ -1331,6 +1415,23 @@ namespace
       result.known_ = result.coverage_ == SourceCoverage::Complete;
       result.provenance_.detail_ = result.known_ ? QStringLiteral ("Absent from the applicable loaded history; contacts outside that history are unknown.")
         : missing.join (' ');
+      return result;
+    }
+
+    DecodeRules::ConfirmationResult confirmation (DecodeRules::CallCandidate const& candidate,
+                                                  DecodeRules::HistoryQuery const& scope) const
+    {
+      using namespace DecodeRules;
+      ConfirmationResult result;
+      result.revision_ = revision;
+      result.source_id_ = QStringLiteral ("supplemental-adif");
+      auto const& policy = scope.confirmation_policy_;
+      result.policy_supported_ = policy.id_ == "lotw-only" && policy.accepted_authorities_ == QStringList {QStringLiteral ("LoTW")};
+      if (!result.policy_supported_ || !has_lotw_evidence) return result;
+      auto const fact = query (candidate, scope, true);
+      result.coverage_ = !fact.known_ && fact.coverage_ == SourceCoverage::Complete ? SourceCoverage::Partial : fact.coverage_;
+      if (fact.known_ && fact.value_)
+        result.evidence_.append ({QStringLiteral ("LoTW"), ConfirmationEvidence::Status::Confirmed, {}, fact.provenance_.source_id_, revision});
       return result;
     }
   };
@@ -1457,7 +1558,7 @@ namespace
                 --result.files_expected;
                 continue;
               }
-            auto source = loader (path, prefixes, run, stop);
+            auto source = loader (path, prefixes, run, stop, nullptr, false, path != primary);
             result.evidence += source.evidence;
             bool recovered = source.status == source_status::Incomplete;
             result.warnings += source.diagnostic_count;
@@ -2041,6 +2142,8 @@ WorkedBefore::HistorySnapshot WorkedBefore::history_snapshot () const
   auto const snapshot = m_->history_;
   return {snapshot->revision, [snapshot] (DecodeRules::CallCandidate const& candidate, DecodeRules::HistoryQuery const& query) {
       return snapshot->query (candidate, query);
+    }, [snapshot] (DecodeRules::CallCandidate const& candidate, DecodeRules::HistoryQuery const& query) {
+      return snapshot->confirmation (candidate, query);
     }};
 }
 

@@ -3,10 +3,15 @@ program test_q65_set_list_suffix
 ! a station sends.  A standard callsign with a /R or /P suffix is still a
 ! standard callsign (type 1 for /R, type 2 for /P), so the list must hold the
 ! suffixed messages, not nonstandard <hashed> forms.  Any other suffix (/M)
-! makes the call nonstandard.
+! makes the call nonstandard.  The contest-mode list (q65_set_list2) adds the
+! current call only when a grid is given, the call is standard and it fits the
+! six-character field the list uses, and skips messages that only encode as
+! free text.
 
+  use types, only: q3list
+  use q65_callers, only: Q65_MAX_CALLERS,Q65_MAX_CODEWORDS
   implicit none
-  external :: genq65,q65_set_list,stdcall_suffix
+  external :: genq65,q65_set_list,q65_set_list2,stdcall_suffix
   integer, parameter :: MAX_NCW=411
   integer :: codewords(63,MAX_NCW)
   integer :: ncw,nfail
@@ -42,6 +47,28 @@ program test_q65_set_list_suffix
   call check_not_in_list('K1ABC','JN6','CQ K1ABC JN6')
   call check_not_in_list('K1ABC','JN6','K1JT K1ABC JN6')
 
+! Contest-mode list: with a grid given, the current call is added only when it
+! is standard and has at most six characters.
+  call check_list2_current('K1AB/P',11)
+  call check_list2_current('K1AB/R',11)
+  call check_list2_current('K1AB/M',1)
+  call check_list2_current('KA1AB/P',1)
+  call check_list2_current('K1ABC/P',1)
+  call check_list2_current('K1ABC',11)
+
+! Stored caller K1ABC without a grid (an edited tsil.3q or an API client can
+! supply one; decoding cannot).  `K1JT K1ABC R` only encodes as free text, so
+! its two rows are not listed: 1 zero row plus 4 messages with two flag values.
+  call check_list2_caller('K1JT','K1ABC','    ',9, &
+       ['K1JT K1ABC      ','K1JT K1ABC RRR  ','K1JT K1ABC RR73 ','K1JT K1ABC 73   '], &
+       ['K1JT K1ABC R    '])
+! Compound MyCall: `PJ4/K1JT K1ABC <message>` has no standard-call form (type 4
+! needs the other call in <> brackets), so every message only encodes as free
+! text and nothing is listed but the zero row.
+  call check_list2_caller('PJ4/K1JT','K1ABC','FN42',1, &
+       [character(len=1)::], &
+       ['PJ4/K1JT K1ABC FN42  ','PJ4/K1JT K1ABC R FN42','PJ4/K1JT K1ABC RRR   '])
+
   if(nfail.ne.0) then
      print *, 'Q65 set_list suffix tests FAILED:',nfail
      error stop 1
@@ -49,6 +76,86 @@ program test_q65_set_list_suffix
   print *, 'Q65 set_list suffix tests passed'
 
 contains
+
+  subroutine check_list2_current(call0,expected_ncw)
+    character(len=*), intent(in) :: call0
+    integer, intent(in) :: expected_ncw
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    type(q3list) :: callers(Q65_MAX_CALLERS)
+    integer, allocatable :: cw(:,:)
+    integer :: ncw2
+    allocate(cw(63,Q65_MAX_CODEWORDS))
+    mycall='K1JT'
+    hiscall=call0
+    hisgrid='FN42'
+    call q65_set_list2(mycall,hiscall,hisgrid,callers,0,cw,ncw2)
+    if(ncw2.ne.expected_ncw) then
+       print *, 'q65_set_list2 with current call ',trim(call0),': ncw =',ncw2,' expected ',expected_ncw
+       nfail=nfail+1
+    endif
+  end subroutine check_list2_current
+
+  subroutine check_list2_caller(mycall0,caller,grid,expected_ncw,present,absent)
+    character(len=*), intent(in) :: mycall0,caller,grid
+    integer, intent(in) :: expected_ncw
+    character(len=*), intent(in) :: present(:),absent(:)
+    character(len=12) :: mycall,hiscall
+    character(len=6) :: hisgrid
+    type(q3list) :: callers(Q65_MAX_CALLERS)
+    integer, allocatable :: cw(:,:)
+    integer :: ncw2,i
+    allocate(cw(63,Q65_MAX_CODEWORDS))
+    mycall=mycall0
+    hiscall='W1AW'
+    hisgrid='      '
+    callers(1)%call=caller
+    callers(1)%grid=grid
+    call q65_set_list2(mycall,hiscall,hisgrid,callers,1,cw,ncw2)
+    if(ncw2.ne.expected_ncw) then
+       print *, 'q65_set_list2 ',trim(mycall0),' with caller ',trim(caller),': ncw =',ncw2,' expected ',expected_ncw
+       nfail=nfail+1
+    endif
+    do i=1,size(present)
+       if(.not.row_in(cw,ncw2,present(i))) then
+          print *, 'q65_set_list2: not listed: ',trim(present(i))
+          nfail=nfail+1
+       endif
+    enddo
+    do i=1,size(absent)
+       if(row_in(cw,ncw2,absent(i))) then
+          print *, 'q65_set_list2: listed although it falls back to free text: ',trim(absent(i))
+          nfail=nfail+1
+       endif
+    enddo
+  end subroutine check_list2_caller
+
+  logical function row_in(cw,n,msg)
+    integer, intent(in) :: cw(:,:),n
+    character(len=*), intent(in) :: msg
+    character(len=37) :: m,msgsent
+    integer :: itone(85),ref(63),isync(22),i0,j,k,i,i3,n3
+    data isync/1,9,12,13,15,22,23,26,27,33,35,38,46,50,55,60,62,66,69,74,76,85/
+    row_in=.false.
+    m=msg
+    call genq65(m,0,msgsent,itone,i3,n3,0)
+    i0=1
+    j=0
+    do k=1,85
+       if(k.eq.isync(i0)) then
+          i0=min(i0+1,22)
+          cycle
+       endif
+       j=j+1
+       ref(j)=itone(k)-1
+    enddo
+    do i=2,n
+       if(all(cw(1:63,i).eq.ref)) then
+          row_in=.true.
+          return
+       endif
+    enddo
+  end function row_in
 
   subroutine check_stdcall(call0,expected)
     character(len=*), intent(in) :: call0

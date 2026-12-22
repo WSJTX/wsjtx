@@ -1,37 +1,76 @@
-_WSJT-X_ can be configured to issue audible alerts when messages with
-specified content are decoded. This feature requires computer access
-to at least two audio output devices: one for transmitted audio, and a
-different one for audible alerts. The device for transmitted audio is
-selected on the *Audio* tab; alerts are always played on the *Default*
-audio device, most commonly the loudspeaker of your computer.  To
-activate audio alerts, check any desired boxes on the *Alerts* menu
-and click the button *Enable Audio Alerts*.
+[[AUDIO_ALERTS]]
+.Audio alerts
 
+To hear a sound when someone calls you, open *Settings | Colors & Alerts*.
 
-image::settings-alerts.png[align="center",alt="Settings Alerts"]
+. For *Alert output*, choose your computer’s speakers or headphones.
+  Click *Test* to hear a short test message. If your radio has its own
+  USB audio device, you do not need a second sound card.
+. Turn on *Enable Audio Alerts*. In the *Alerts* view, select *My Call
+  in message*. Under *Then*, check *Play My Call in message alert*.
 
+Click *OK* to use the supplied sound, or continue below to use your own.
 
-Categories above the line require checking the box *Show DXCC, grid
-and worked before status* in the *Display* section of the *File |
-Settings | General* tab. To identify what triggered one of these
-alerts, ensure that corresponding categories in the *File | Settings |
-Colors* tab are selected. Use the checkboxes *Highlight DX Call in
-message* and *Highlight DX Grid in message* in the *Display* section
-of *File | Settings | General* to help identify what triggered an
-alert for *DX Call or DX Grid in message*.
+image::settings-alerts.png[align="center",alt="Choose the alert output (1), enable the My Call sound (2) and open Edit sounds (3)",width=900]
 
-TIP: If a callsign appears in the Ignore list or falls in a checked
-*Ignore ...* category on the *Filters* menu, no alert sounds will be
-played unless you have checked the *BP* (Bypass) checkbox. This
-feature can be used to mute the alerts for a certain callsign with one
-click on the *Ignore* button (just below the *DX Grid* box on the main
-window). To reset everything and reactivate the alert, click on *File
-| Erase Ignore List* or uncheck the *Filters | Ignore ...* item.
+.To use your own alert sound
 
-IMPORTANT: Before using of audio alerts, make sure they are played
-only on your local speaker and _not_ sent to the transmitter!  You can
-check by right-clicking on the *Band Hopping* button in Tab 3, as
-shown below. A test message will then be played.
+[start=3]
+. Next to *Sound set*, click *Edit sounds…*.
+. Select *My Call in message* and click *Choose WAV…*. Choose a short
+  recording such as `Chime.wav`. If you started with an installed set,
+  _WSJT-X_ makes a personal copy. The first copy appears as *Custom*
+  in *Alert Sounds*. The other alerts keep their original sounds.
+. Click *Preview* to hear the chime.
+. Click *OK* in *Alert Sounds*. The new set now appears in *Settings*.
+  Click *OK* there to save it. *Cancel* in *Settings* discards the changes.
 
-image::testalerts.png[align="center",alt="testalerts"]
+image::alert-sounds.png[align="center",alt="Choose a WAV file (4), preview the selected sound (5) and click OK (6)",width=555]
 
+Use a mono or stereo PCM WAV file with 8 or 16 bits per sample, up to
+10 seconds and 8 MiB. A chime of one or two seconds leaves more time
+to hear other alerts. _WSJT-X_ saves a copy, so you can move the
+original file. To undo a replacement, select the alert and click
+*Restore Original*.
+
+*Preview* beside *Search rules* shows what a rule would do without
+playing a sound. You can set up rules with *Enable Audio Alerts* off.
+
+.Alert output
+
+The *Alert output* list marks the transmit device selected on the
+<<AUDIO,*Audio*>> tab as *Radio TX*. *Follow system default* uses the
+computer’s current default output. Unplugging headphones, for example,
+can switch the default to the radio. Choose a device by name to keep
+alerts on that device.
+
+_WSJT-X_ pauses automatic audio alerts if the output is unavailable or
+matches *Radio TX*. A muted speaker appears in the status bar when
+_WSJT-X_ detects the problem. Click it to choose another output.
+Check the computer’s sound settings too. Other programs and system
+sounds can still use the radio.
+
+If you choose the transmit device, _WSJT-X_ asks for confirmation
+before playing a sound with *Test*, *Preview* in *Alert Sounds* or
+the right-click test on *Band Hopping*. *Test* and *Preview* also
+check any new selection on the *Audio* tab.
+
+.Personal sound sets
+
+Use *New…* to start with the default sounds. Under *Set Options* you can
+duplicate a set or rename or delete a personal set. Configurations
+share the sets, but each can select its own. If you want to change a
+sound for just one configuration, duplicate the set first.
+
+If *Sound set* shows *Unavailable*, _WSJT-X_ cannot read your personal
+sets. It uses the voice shown in parentheses. Leave *Unavailable*
+selected to keep your choice until you restore the sets and restart
+_WSJT-X_. To switch permanently, select an installed voice and click *OK*.
+
+.Worked-before alerts
+
+Worked-before alerts use *Show DXCC, grid and worked-before status* from
+*Settings | General*. If your older settings omitted a highlight color,
+its alert remains available in the *Alerts* view. The CQ alert plays only
+on a parsed CQ. Signoffs can use the CQ row colors when *Highlight also
+messages with 73 or RR73* is enabled in *Logbook*.

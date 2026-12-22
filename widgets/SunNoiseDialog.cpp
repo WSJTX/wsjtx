@@ -10,6 +10,8 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QNetworkAccessManager>
@@ -18,11 +20,13 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QShowEvent>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include "KeyboardFocusFrame.hpp"
 #include "SettingsGroup.hpp"
 
 #include "moc_SunNoiseDialog.cpp"
@@ -65,16 +69,19 @@ namespace
 }
 
 SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, QWidget * parent)
-  : QDialog {parent}
+  : QWidget {parent}
   , settings_ {settings}
   , network_ {new QNetworkAccessManager {this}}
   , moon_now_ {std::move (moon_now)}
   , moon_timer_ {new QTimer {this}}
 {
+  if (isWindow ()) setWindowFlags (Qt::Dialog);
   setWindowTitle (tr ("Sun and Moon noise predictor"));
 
   freq_ = new QComboBox;
   freq_->setEditable (true);
+  freq_->setAccessibleName (tr ("Frequency (MHz)"));
+  freq_->lineEdit ()->setAccessibleName (freq_->accessibleName ());
   freq_->setInsertPolicy (QComboBox::NoInsert);
   freq_->setToolTip (tr ("Frequency in MHz, 1000 or more: choose a band or type any frequency."));
   for (auto mhz : band_mhz) freq_->addItem (QString::number (mhz, 'f', 0));
@@ -109,6 +116,7 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
                        "radio/optical ratio that is only known up to 1.4 GHz (held above that, a guess)."));
   sun_deg_->setSpecialValueText (tr ("auto"));
   beam_fill_ = new QCheckBox {tr ("Apply beam fill to the Sun")};
+  beam_fill_->setFocusPolicy (Qt::StrongFocus);
   beam_fill_->setChecked (true);
   beam_fill_->setToolTip (tr ("When the dish beam is not much wider than the Sun, the Sun is no longer "
                               "a point source and the Sun noise is lower than Ae S / 2k. Negligible "
@@ -116,6 +124,7 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   moon_k_ = spin (0, 400, 0, 5, tr (" K"), SunNoise::default_moon_temperature,
                   tr ("Brightness temperature of the Moon, the same on every band."));
   moon_auto_ = new QCheckBox {tr ("Moon distance now, from my station")};
+  moon_auto_->setFocusPolicy (Qt::StrongFocus);
   moon_auto_->setChecked (true);
   moon_auto_->setToolTip (tr ("Takes the Moon's distance from your station and the present time, the "
                               "same way as the Astronomical Data window, and keeps it up to date."));
@@ -127,9 +136,11 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
     {
       anchor_[i] = spin (0, 5000, 1, 1, tr (" sfu"), 0,
                          tr ("Quiet-Sun flux at %1 MHz. 0 = not used.").arg (anchor_freq[i], 0, 'f', 0));
+      anchor_[i]->setAccessibleName (tr ("Quiet-Sun flux at %1 MHz").arg (anchor_freq[i], 0, 'f', 0));
       quality_[i] = new QLabel;
     }
   fetch_button_ = new QPushButton {tr ("Fetch from Learmonth")};
+  fetch_button_->setFocusPolicy (Qt::StrongFocus);
   fetch_button_->setToolTip (tr ("Reads the BOM Space Weather Services quiet-Sun page "
                                  "(sws.bom.gov.au). Nothing about you is sent."));
   fetch_status_ = new QLabel;
@@ -161,12 +172,15 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   details_label_ = new QLabel;
   details_label_->setTextFormat (Qt::RichText);
   details_label_->setAlignment (Qt::AlignTop | Qt::AlignLeft);
-  details_label_->setTextInteractionFlags (Qt::TextSelectableByMouse);
+  details_label_->setTextInteractionFlags (Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+  details_label_->setFocusPolicy (Qt::StrongFocus);
+  details_label_->setMargin (3);
+  new KeyboardFocusFrame {details_label_};
 
   // ---- tab 1: Predict: what you change, and the two answers ---------------
   auto * where = new QGroupBox {tr ("Frequency and dish")};
   auto * where_form = form (where);
-  where_form->addRow (tr ("Frequency (MHz)"), freq_);
+  where_form->addRow (freq_->accessibleName (), freq_);
   where_form->addRow (tr ("Dish diameter"), dish_);
   where_form->addRow (tr ("Aperture efficiency"), efficiency_);
 
@@ -271,6 +285,8 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   details_layout->addStretch ();
 
   auto * tabs = new QTabWidget;
+  tabs->tabBar ()->setFocusPolicy (Qt::StrongFocus);
+  new KeyboardFocusFrame {tabs->tabBar ()};
   tabs->addTab (predict, tr ("Predict"));
   tabs->addTab (settings_tab, tr ("Settings"));
   tabs->addTab (details_tab, tr ("Details"));
@@ -279,13 +295,16 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
                                 "measured frequencies are extrapolations, not measurements.")};
   note->setWordWrap (true);
 
-  auto * buttons = new QDialogButtonBox {QDialogButtonBox::Close};
-  connect (buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
-
   auto * layout = new QVBoxLayout {this};
   layout->addWidget (tabs, 1);
   layout->addWidget (note);
-  layout->addWidget (buttons);
+  if (isWindow ())
+    {
+      auto * buttons = new QDialogButtonBox {QDialogButtonBox::Close};
+      buttons->button (QDialogButtonBox::Close)->setFocusPolicy (Qt::StrongFocus);
+      connect (buttons, &QDialogButtonBox::rejected, this, &QWidget::close);
+      layout->addWidget (buttons);
+    }
 
   read_settings ();
 
@@ -298,7 +317,6 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   connect (moon_auto_, &QCheckBox::toggled, this, [this] (bool) {recalculate ();});
   connect (freq_, &QComboBox::currentTextChanged, this, [this] (QString const&) {recalculate ();});
   connect (fetch_button_, &QPushButton::clicked, this, &SunNoiseDialog::fetch);
-  connect (this, &QDialog::finished, this, [this] (int) {write_settings ();});
 
   // the Moon moves: keep its distance up to date, but only while the window is
   // on screen (it stays alive when closed; showEvent catches up on reopening)
@@ -319,7 +337,7 @@ SunNoiseDialog::~SunNoiseDialog ()
 void SunNoiseDialog::read_settings ()
 {
   SettingsGroup group {settings_, "SunNoise"};
-  restoreGeometry (settings_->value ("window/geometryTabs").toByteArray ());
+  if (isWindow ()) restoreGeometry (settings_->value ("window/geometryTabs").toByteArray ());
   auto const saved_freq = settings_->value ("FreqMhz", SunNoise::default_freq_mhz).toDouble ();
   freq_->setCurrentText (QString::number (saved_freq >= min_freq_mhz ? saved_freq : SunNoise::default_freq_mhz, 'g', 8));
   loss_->setValue (settings_->value ("LossDb", loss_->value ()).toDouble ());
@@ -341,7 +359,7 @@ void SunNoiseDialog::read_settings ()
 void SunNoiseDialog::write_settings ()
 {
   SettingsGroup group {settings_, "SunNoise"};
-  settings_->setValue ("window/geometryTabs", saveGeometry ());
+  if (isWindow ()) settings_->setValue ("window/geometryTabs", saveGeometry ());
   if (frequency () >= min_freq_mhz) settings_->setValue ("FreqMhz", frequency ());
   settings_->setValue ("LossDb", loss_->value ());
   settings_->setValue ("NfDb", nf_->value ());
@@ -414,9 +432,25 @@ void SunNoiseDialog::learmonth_page (QString const& page)
   recalculate ();
 }
 
+void SunNoiseDialog::closeEvent (QCloseEvent * event)
+{
+  write_settings ();
+  QWidget::closeEvent (event);
+}
+
+void SunNoiseDialog::keyPressEvent (QKeyEvent * e)
+{
+  if (isWindow () && e->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
+    }
+  QWidget::keyPressEvent (e);
+}
+
 void SunNoiseDialog::showEvent (QShowEvent * event)
 {
-  QDialog::showEvent (event);
+  QWidget::showEvent (event);
   recalculate ();        // the Moon has moved since the window was last on screen
 }
 
@@ -451,6 +485,7 @@ void SunNoiseDialog::recalculate ()
       for (auto * label : {sun_value_, moon_value_, settings_sun_, settings_moon_})
         label->setText (QStringLiteral ("-"));
       info_label_->setText (tr ("Enter a frequency of 1000 MHz or more."));
+      details_label_->hide ();
       details_label_->clear ();
       show_warnings ({});
       return;
@@ -542,6 +577,7 @@ void SunNoiseDialog::recalculate ()
   settings_moon_->setText (moon_text);
   if (!result_.valid)
     {
+      details_label_->hide ();
       details_label_->clear ();
       show_warnings (warnings);
       return;
@@ -596,4 +632,5 @@ void SunNoiseDialog::recalculate ()
   if (!agreement.isEmpty ()) {gap (); text_row (agreement);}
   table += QStringLiteral ("</table>");
   details_label_->setText (table);
+  details_label_->show ();
 }

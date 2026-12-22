@@ -2,7 +2,10 @@
 
 #include <QtTest>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QMessageBox>
 #include <QPushButton>
 
@@ -15,6 +18,7 @@
 
 #include "L10nLoader.hpp"
 #include "Logger.hpp"
+#include "ToolWindowTestHost.hpp"
 #include "commons.h"
 #include "widgets/widegraph.h"
 #include "widgets/plotter.h"
@@ -50,6 +54,47 @@ private Q_SLOTS:
 #else
     qRegisterMetaType<WFPalette::Colours> ("WFPalette::Colours");
 #endif
+  }
+
+  void keyboardNavigation ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    settings.setValue ("WideGraph/HideControls", true);
+    ToolWindowTestHost host;
+    WideGraph graph {&settings, &host};
+    graph.setMode ("FT8");
+    graph.setReferenceSpectrumAvailable (false);
+    auto * controls = graph.findChild<QCheckBox *> ("cbControls");
+    auto * spectrum = graph.findChild<QComboBox *> ("spec2dComboBox");
+    QVERIFY (controls && spectrum);
+    host.checkTabOrder ({"Show Wide Graph controls"});
+    controls->setFocus ();
+    QTest::keyClick (controls, Qt::Key_Space);
+    QVERIFY (controls->isChecked ());
+    QStringList order {"Show Wide Graph controls", "Show frequency bars", "Show frequency at cursor",
+                       "Show decoded callsigns", "Bins per pixel", "Time stamp position",
+                       "Start frequency (Hz)", "Waterfall averaging", "Adjust waterfall palette",
+                       "Waterfall palette", "Flatten spectrum", "Spectrum display",
+                       "Waterfall gain", "Waterfall zero", "Spectrum gain", "Spectrum zero",
+                       "Spectrum height (%)"};
+    host.checkTabOrder (order);
+
+    graph.setMode ("JTTY");
+    graph.setReferenceSpectrumAvailable (true);
+    spectrum->setCurrentIndex (2); // Linear Avg
+    order.replace (3, "Set transmit frequency on callsign click");
+    order.insert (order.indexOf ("Spectrum display"), "Use reference spectrum");
+    order.append ("Linear average smoothing");
+    host.checkTabOrder (order);
+
+    graph.setMode ("FST4");
+    graph.setPlotAppearance (Theme::Id::NightRed);
+    order.removeAll ("Set transmit frequency on callsign click");
+    order.removeAll ("Time stamp position");
+    order.removeAll ("Adjust waterfall palette");
+    host.checkTabOrder (order);
   }
 
   void restoresPaletteAcrossLanguages_data ()
@@ -372,6 +417,62 @@ private Q_SLOTS:
         window.saveSettings ();
         QCOMPARE (settings.value ("WideGraph/WaterfallPalette").toString (), QString {palette});
       }
+  }
+
+  void standaloneWindowAndKeyHandling ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    WideGraph window {&settings};
+    QVERIFY (window.isWindow ());
+    QCOMPARE (window.windowType (), Qt::Window);
+    QVERIFY (window.windowFlags ().testFlag (Qt::WindowCloseButtonHint));
+    QVERIFY (window.windowFlags ().testFlag (Qt::WindowMinimizeButtonHint));
+
+    QSignalSpy f11f12Spy {&window, &WideGraph::f11f12};
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    QTest::keyClick (&window, Qt::Key_F11);
+    QTest::keyClick (&window, Qt::Key_F12);
+    QTest::keyClick (&window, Qt::Key_F11, Qt::ControlModifier);
+    QTest::keyClick (&window, Qt::Key_F12, Qt::ControlModifier);
+    QCOMPARE (f11f12Spy.count (), 4);
+    QCOMPARE (f11f12Spy.at (0).at (0).toInt (), 11);
+    QCOMPARE (f11f12Spy.at (1).at (0).toInt (), 12);
+    QCOMPARE (f11f12Spy.at (2).at (0).toInt (), 111);
+    QCOMPARE (f11f12Spy.at (3).at (0).toInt (), 112);
+
+    QVERIFY (!settings.contains ("WideGraph/geometry"));
+    QTest::keyClick (&window, Qt::Key_Escape);
+    QVERIFY (!window.isVisible ());
+    QVERIFY (settings.contains ("WideGraph/geometry"));
+    auto const savedGeometry = settings.value ("WideGraph/geometry").toByteArray ();
+    QVERIFY (!savedGeometry.isEmpty ());
+
+    struct CancelHost final : QWidget
+    {
+      int cancels {0};
+      void keyPressEvent (QKeyEvent * event) override
+      {
+        if (event->matches (QKeySequence::Cancel)) ++cancels;
+        else QWidget::keyPressEvent (event);
+      }
+    } host;
+    host.setAttribute (Qt::WA_DontShowOnScreen);
+    WideGraph embedded {&settings, &host};
+    QVERIFY (!embedded.isWindow ());
+    QCOMPARE (embedded.windowFlags (), QWidget {&host}.windowFlags ());
+    host.show ();
+    embedded.show ();
+    QCoreApplication::processEvents ();
+    QTest::keyClick (&embedded, Qt::Key_Escape);
+    QVERIFY (embedded.isVisible ());
+    QCOMPARE (host.cancels, 1);
+    embedded.saveSettings ();
+    QCOMPARE (settings.value ("WideGraph/geometry").toByteArray (), savedGeometry);
   }
 };
 

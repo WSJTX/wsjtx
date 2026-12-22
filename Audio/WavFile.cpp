@@ -3,6 +3,8 @@
 #include <limits>
 #include <QAudioFormat>
 #include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QTimeZone>
 #include "Audio/BWFFile.hpp"
 #include "revision_utils.hpp"
@@ -122,27 +124,34 @@ QString WavFile::save (QString const& name, short const * data, int samples,
       {{{'I','C','M','T'}}, comment.toLocal8Bit ()},
       {{{'D','G','R','D'}}, dgrd.toLocal8Bit()},  //added for Bob KA1GT
         };
-  auto file_name = name + ".wav";
-  BWFFile wav {format, file_name, list_info};
-  if (!wav.open (BWFFile::WriteOnly)
-      || 0 > wav.write (reinterpret_cast<char const *> (data)
-                        , sizeof (short) * samples))
-    {
-      return file_name + ": " + wav.errorString ();
-    }
-  return QString {};
+  BWFFile wav {format, name + ".wav", list_info};
+  return writeRecording (wav, data, samples, QIODevice::WriteOnly);
+}
+
+QString WavFile::writeRecording (BWFFile& wav, short const * data, qint64 samples,
+                                 QIODevice::OpenMode mode)
+{
+  auto const path = wav.fileName ();
+  if (!QDir {}.mkpath (QFileInfo {path}.absolutePath ())) {
+    return path + ": " + BWFFile::tr ("Cannot create the recording directory");
+  }
+  if (!wav.open (mode)) return path + ": " + wav.errorString ();
+
+  qint64 const bytes = samples * sizeof (short);
+  bool const written = wav.write (reinterpret_cast<char const *> (data), bytes) == bytes;
+  QString const writeError = written ? QString {} : wav.errorString ();
+  bool const finalized = wav.finalize ();
+  if (written && finalized) return {};
+
+  QFile::remove (path);
+  return path + ": " + (written ? wav.errorString () : writeError);
 }
 
 void WavFile::killWaveFile (QString const& name, bool saveAll, bool saveDecoded,
-                            bool bDecoded, QString const& mode)
+                            bool bDecoded)
 {
-  if (name.size () && !(saveAll || (saveDecoded && bDecoded))) {
-    QFile f1 {name + ".wav"};
-    if (f1.exists ()) f1.remove ();
-    if (mode == "WSPR" || mode == "FST4W") {
-      QFile f2 {name + ".c2"};
-      if (f2.exists ()) f2.remove ();
-    }
+  if (!name.isEmpty () && !(saveAll || (saveDecoded && bDecoded))) {
+    QFile::remove (name + ".wav");
   }
 }
 

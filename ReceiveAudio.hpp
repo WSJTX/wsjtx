@@ -23,10 +23,13 @@ struct ReceiveAudioBlock
   int start;
   int periodFrames;
   qint64 periodStartUtcMs = 0;
+  // Local input uses the detector's rollover clock without positioning its samples.
+  qint64 localPeriodStartUtcMs = 0;
   bool estimatedTiming = false;
   std::vector<short> samples;
   std::shared_ptr<ReceiveAudioSourceState const> source;
-  int end () const { return start + int (samples.size ()); }
+  int silentPrefix = 0;
+  int end () const { return silentPrefix ? silentPrefix : start + int (samples.size ()); }
   int sourceFrames () const { return source ? source->frames : 0; }
 };
 using ReceiveAudio = std::shared_ptr<ReceiveAudioBlock const>;
@@ -53,6 +56,8 @@ public:
   int frames () const { return source_->frames; }
   int capturedEnd () const { return capturedEnd_; }
 
+  void setLocalPeriodStart (qint64 startUtcMs) {localPeriodStartUtcMs_ = startUtcMs;}
+
   void setPeriodTiming (qint64 startUtcMs, bool estimated)
   {
     periodStartUtcMs_ = startUtcMs;
@@ -69,6 +74,7 @@ public:
   {
     source_->epoch = receiveAudioEpochCounter ().fetch_add (1) + 1;
     capturedEnd_ = 0;
+    localPeriodStartUtcMs_ = 0;
     periodStartUtcMs_ = 0;
     estimatedTiming_ = false;
     auto const capacity = sizeof data_->d2 / sizeof data_->d2[0];
@@ -78,7 +84,7 @@ public:
     setFrames (0);
   }
 
-  ReceiveAudio capture (int end, double period)
+  ReceiveAudio capture (int end, double period, bool initialSilence = false)
   {
     static int const registered = qRegisterMetaType<ReceiveAudio> ("ReceiveAudio");
     (void) registered;
@@ -88,8 +94,15 @@ public:
     block->periodFrames = std::min (NTMAX * RX_SAMPLE_RATE,
                                     int (period * RX_SAMPLE_RATE));
     block->periodStartUtcMs = periodStartUtcMs_;
+    block->localPeriodStartUtcMs = localPeriodStartUtcMs_;
     block->estimatedTiming = estimatedTiming_;
-    block->samples.assign (data_->d2 + capturedEnd_, data_->d2 + end);
+    if (initialSilence)
+      {
+        Q_ASSERT (!capturedEnd_ && end > 0);
+        block->silentPrefix = end;
+      }
+    else
+      block->samples.assign (data_->d2 + capturedEnd_, data_->d2 + end);
     block->source = source_;
     capturedEnd_ = end;
     return block;
@@ -99,6 +112,7 @@ private:
   std::unique_ptr<dec_data_t> data_;
   std::shared_ptr<ReceiveAudioSourceState> source_;
   int capturedEnd_ = 0;
+  qint64 localPeriodStartUtcMs_ = 0;
   qint64 periodStartUtcMs_ = 0;
   bool estimatedTiming_ = false;
 };
@@ -116,7 +130,13 @@ public:
       if (!block || !block->source || block->epoch != block->source->epoch
           || block->epoch <= invalidThrough_) return false;
     }
-    if (block->samples.empty () || block->start < 0 || block->end () > NTMAX * RX_SAMPLE_RATE
+    if (block->silentPrefix)
+      {
+        if (block->silentPrefix < 0 || block->silentPrefix > block->periodFrames
+            || block->start || !block->samples.empty () || block->epoch == epoch_) return false;
+      }
+    else if (block->samples.empty ()) return false;
+    if (block->start < 0 || block->end () > NTMAX * RX_SAMPLE_RATE
         || block->periodFrames < 0 || block->periodFrames > NTMAX * RX_SAMPLE_RATE
         || block->periodStartUtcMs < 0)
       return false;

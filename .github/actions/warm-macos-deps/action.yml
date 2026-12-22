@@ -49,6 +49,8 @@ runs:
       run: echo "HOMEBREW_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
 
     - name: Install dependencies
+      env:
+        HOMEBREW_NO_INSTALL_UPGRADE: ${{ inputs.arch == 'x86_64' && '1' || '' }}
       shell: bash
       run: brew install cmake ninja autoconf automake libtool pkg-config
 

@@ -66,6 +66,15 @@ following:
    are being reviewed. New decodes continue to accumulate below, and
    the pane returns to live output when scrolled back to the end.
 
+ - Settings > Colors & Alerts brings highlights, filters and audio
+   alerts together. Use Filters > Edit Filters, Colors & Alerts for
+   quick rule changes. Set the audio switch and voice in Settings.
+
+   Logbook now contains QSO logging (formerly under Reporting),
+   worked-before history and LoTW users. Cloudlog, Wavelog and eQSL
+   uploads moved from Advanced to Reporting. Find CTY.dat and CALL3.TXT
+   downloads under Advanced > Reference Databases.
+
  - FT4 Best S+P selects once after decoding finishes, with new DXCC
    entities ahead of callsigns not worked on the current band. Its
    independent options are under Settings > Advanced > Best S+P.
@@ -74,7 +83,7 @@ following:
    colors, enabled rules, rule order, and UI language no longer control
    selection, so stations previously masked by another highlight can
    become eligible. Worked-before matching still follows Highlight by
-   Mode and Include extra WAE entities on Colors. Status messages and
+   Mode and Include extra WAE entities on Logbook. Status messages and
    the accessible checked state report arming, cancellation, timeout,
    and selection reasons. New-entity eligibility remains available when
    the operating band is unknown. Arming rejects active QSO states, and

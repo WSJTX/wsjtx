@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 class DecodedText;
@@ -220,6 +221,9 @@ namespace DecodedMessageReaction
     QString reason;
     QVector<QsoReactionEffect> effects;
   };
+
+  bool isFinal73ForOperator(DecodedText const& message, QString const& myCall);
+  bool isOtherHoundReport(QStringList const& messageWords);
 
   bool shouldDeferAutoTxStopAfterRrr(QString const& mode, bool repeatTx, bool sendRr73);
   void applyAutoTxStopAfterLogging(QString const& mode, bool repeatTx, bool sendRr73,

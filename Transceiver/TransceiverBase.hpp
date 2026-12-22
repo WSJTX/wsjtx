@@ -90,6 +90,11 @@ public:
   TransceiverState const& state () const {return actual_;}
 
 protected:
+  // The Rx VFO mode the current command asks for, or UNK when it wants the
+  // same mode on both VFOs. state () is the rig's observed state, so it
+  // cannot answer this.
+  MODE commanded_rx_mode () const {return commanded_rx_mode_;}
+
   //
   // Error exception which is thrown to signal unexpected errors.
   //
@@ -138,8 +143,13 @@ protected:
 
   virtual bool do_pre_update () {return true;}
   virtual bool frequency_readback_expected (RigFrequency::Path, Frequency) const {return false;}
+  virtual unsigned frequency_stabilize_polls () const {return polls_to_stabilize;}
   virtual bool mode_readback_expected () const {return false;}
+  virtual int mode_stabilize_ms () const {return static_cast<int> (polls_to_stabilize * 500);}
   virtual void refresh_mode_observation () {}
+
+  void invoke_frequency (Frequency, MODE, bool no_ignore);
+  void invoke_tx_frequency (Frequency, MODE, bool no_ignore);
 
   // sub classes report rig state changes with these methods
   void update_rx_frequency (Frequency, RigFrequency::Basis = RigFrequency::Basis::Retained);
@@ -150,6 +160,7 @@ protected:
   void update_split (bool);
   void update_mode (MODE);
   void observe_mode (MODE);
+  void confirm_mode_readback (MODE);
   void update_PTT (bool = true);
   void update_level (int = 0);
   void update_power (unsigned int = 0);
@@ -211,6 +222,7 @@ private:
   void apply_frequency (TransceiverState const&, RigFrequency::Path, bool force);
   void frequency_evidence (RigFrequency::Path, Frequency, RigFrequency::Basis);
   void begin_mode_command (TransceiverState const&, unsigned sequence_number);
+  void track_mode (MODE observed);
   void finish_mode_command (unsigned sequence_number);
   void hold_mode_command (unsigned sequence_number);
   void settle_mode ();
@@ -238,9 +250,11 @@ private:
   RigFrequency::Request key_tx_request_;
   RigFrequency::Request key_rx_request_;
   unsigned set_depth_ {0};
+  unsigned frequency_setter_depth_[2] {0, 0};
   bool replaying_ {false};
   QList<QPair<TransceiverState, unsigned>> postponed_;
   TransceiverState actual_;
+  MODE commanded_rx_mode_ = UNK;
   TransceiverState last_;
   unsigned last_sequence_number_;    // from set state operation
   RigFrequency::Request active_frequency_[2];

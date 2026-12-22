@@ -22,6 +22,7 @@ public:
     std::unique_ptr<CapturedDecode> request;
     DecodeOperatingContext context;
     qint64 period {0};
+    quint64 liveFinalEpoch {0};
   };
 
   enum class PendingPublishResult

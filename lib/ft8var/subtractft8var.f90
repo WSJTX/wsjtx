@@ -1,4 +1,4 @@
-subroutine subtractft8var(residual,itone,f0,dt,delta)
+subroutine subtractft8var(residual,itone,f0,dt,delta,cref)
 
 ! Subtract an ft8 signal
 !
@@ -6,51 +6,29 @@ subroutine subtractft8var(residual,itone,f0,dt,delta)
 ! Reference signal : cref(t)  = exp( j*(2*pi*f0*t+phi(t)) )
 ! Complex amp      : cfilt(t) = LPF[ dd(t)*CONJG(cref(t)) ]
 ! Subtract         : dd(t)    = dd(t) - 2*REAL{cref*cfilt}
+!
+! delta(i) returns what was added to residual at frame sample i, and zero where
+! the frame lies outside the buffer.  cref is the caller's scratch for the
+! reference waveform, so concurrent callers each pass their own.
 
-  use ft8_mod1, only : NFILT1,endcorr
+  use ft8_mod1, only : NFILT1,endcorr,window1_sum
   use ft8_mtd_residual, only : mtd_start_sample
 ! NMAX=15*12000,NFRAME=1920*79
   parameter (NMAX=180000,NFRAME=151680)
-  complex cref(nframe),cfilt(nframe)
-  complex*16 erot(0:NFILT1-1)
-  real sumw
-  real*8 twopi8
-  logical first
+  real*8, parameter :: twopi8=8.0d0*atan(1.0d0)
+  complex*16, parameter :: erot(0:NFILT1-1)= &
+       [(cmplx(cos(twopi8*k/NFILT1),sin(twopi8*k/NFILT1),kind=8),k=0,NFILT1-1)]
   real, intent(inout) :: residual(NMAX)
-  real, intent(out), optional :: delta(NFRAME)
+  real, intent(out) :: delta(NFRAME)
+  complex, intent(out) :: cref(NFRAME)
   integer, intent(in) :: itone(79)
   real, intent(in) :: f0,dt
-  data first/.true./
-  save cref,cfilt,erot,sumw,first
-  !$omp threadprivate(cref,cfilt,erot,sumw,first)
-
-  if(first) then
-     pi=4.0*atan(1.0)
-! sumw must equal the one cwfilter uses for endcorr
-     sumw=0.0
-     do j=-NFILT1/2,NFILT1/2
-        sumw=sumw+cos(pi*j/NFILT1)**2
-     enddo
-     twopi8=8.0d0*atan(1.0d0)
-     do k=0,NFILT1-1
-        erot(k)=dcmplx(cos(twopi8*k/NFILT1),sin(twopi8*k/NFILT1))
-     enddo
-     first=.false.
-  endif
-
   nstart=mtd_start_sample(dt)
-  if(present(delta)) delta=0.0
   call gen_ft8wavevar(itone,79,1920,2.0,12000.0,f0,cref,xjunk,1,NFRAME)
-  call lowpass(cfilt,nframe)
-  cfilt(1:NFILT1/2+1)=cfilt(1:NFILT1/2+1)*endcorr
-  cfilt(nframe:nframe-NFILT1/2:-1)=cfilt(nframe:nframe-NFILT1/2:-1)*endcorr
-  do i=1,nframe
-     j=nstart+i-1
-     if(j.ge.1 .and. j.le.NMAX) then
-        correction=-2*REAL(cfilt(i)*cref(i))
-        residual(j)=residual(j)+correction
-        if(present(delta)) delta(i)=correction
-     endif
+  call lowpass(delta,nframe)
+! The filter reads residual until the last sample leaves its window.
+  do i=max(1,2-nstart),min(nframe,NMAX+1-nstart)
+     residual(nstart+i-1)=residual(nstart+i-1)+delta(i)
   enddo
   return
 
@@ -67,45 +45,55 @@ contains
     endif
   end function cin
 
-  subroutine lowpass(cout,n)
-! cout(i) = sum(j=-NFILT1/2:NFILT1/2) window(j)/sumw * cin(i+1+j), with cin=0
-! outside 1..n (the assumption endcorr is built on).  The window,
-! cos(pi*j/NFILT1)**2 = (1+cos(2*pi*j/NFILT1))/2, is a constant plus one cosine,
-! so the sum is sa/2 + (conjg(e)*sc + e*sb)/4, where e=erot(mod(i+1,NFILT1))
-! and sa, sb, sc are the running sums of cin, cin*conjg(erot) and cin*erot over
-! the window; each output slides them by one sample.  The sums are double
-! precision so that adding and removing about 150000 samples does not drift.
-! The window is centred on sample i+1, not i.  The tables are the same in every
-! thread but are built per thread so that no thread depends on another's first call.
+  subroutine lowpass(correction,n)
+! correction(i) = -2*REAL(cfilt(i)*cref(i)) inside the buffer, 0 outside, where
+! cfilt(i) = sum(j=-h:h) window(j)/window1_sum * cin(i+1+j), h=NFILT1/2, with cin=0
+! outside 1..n (the assumption endcorr is built on), times endcorr within h+1
+! samples of either end of the frame.  The window is centred on sample i+1, not i.
+! With phi(k) = 2*pi*k/NFILT1, window(j) = (1+cos(phi(j)))/2 and
+! cos(phi(k)-phi(o)) = cos(phi(k))cos(phi(o)) + sin(phi(k))sin(phi(o)), the sum
+! is (sa + cos(phi(o))*sp + sin(phi(o))*sq)/2 for o=i+1, where sa, sp and sq are
+! the window's sums of cin(k), cin(k)*cos(phi(k)) and cin(k)*sin(phi(k)).  The
+! samples entering and leaving the window lie half a period from o+1 and o, so
+! their weights are the negated table entries at o+1 and o.  The sums are
+! double precision so that adding and removing about 150000 samples does not
+! drift.
     integer n
-    complex cout(n)
-    complex*16 sa,sb,sc,t,u
-    integer i,k,h
+    real correction(n)
+    real*8, parameter :: scale=-1.0d0/window1_sum
+    complex*16 sa,sp,sq,t,tin,tout,w
+    real*8 co,so,cn,sn,f
+    integer i,k,h,o,id
     h=NFILT1/2
-    sa=0; sb=0; sc=0
+    sa=0; sp=0; sq=0
     do k=1,min(n,2+h)                       !window for i=1 is k=2-h..2+h
        t=cin(k)
        sa=sa+t
-       sb=sb+t*conjg(erot(modulo(k,NFILT1)))
-       sc=sc+t*erot(modulo(k,NFILT1))
+       sp=sp+t*real(erot(k),8)
+       sq=sq+t*aimag(erot(k))
     enddo
+    o=2
+    co=real(erot(o),8); so=aimag(erot(o))
     do i=1,n
-       u=0.25d0*(conjg(erot(modulo(i+1,NFILT1)))*sc + erot(modulo(i+1,NFILT1))*sb)
-       cout(i)=(0.5d0*sa+u)/sumw
-       k=i+2+h                              !enters for the next sample
-       if(k.le.n) then
-          t=cin(k)
-          sa=sa+t
-          sb=sb+t*conjg(erot(modulo(k,NFILT1)))
-          sc=sc+t*erot(modulo(k,NFILT1))
+       w=sa+co*sp+so*sq
+       id=nstart-1+i
+       if(id.ge.1 .and. id.le.NMAX) then
+          f=scale
+          if(i.le.h+1) f=f*endcorr(i)
+          if(i.ge.n-h) f=f*endcorr(n+1-i)
+          correction(i)=f*(real(w,8)*real(cref(i))-aimag(w)*aimag(cref(i)))
+       else
+          correction(i)=0.0
        endif
-       k=i+1-h                              !leaves
-       if(k.ge.1) then
-          t=cin(k)
-          sa=sa-t
-          sb=sb-t*conjg(erot(modulo(k,NFILT1)))
-          sc=sc-t*erot(modulo(k,NFILT1))
-       endif
+       o=o+1
+       if(o.eq.NFILT1) o=0
+       cn=real(erot(o),8); sn=aimag(erot(o))
+       tin=cin(i+2+h)
+       tout=cin(i+1-h)
+       sa=sa+(tin-tout)
+       sp=sp+(tout*co-tin*cn)
+       sq=sq+(tout*so-tin*sn)
+       co=cn; so=sn
     enddo
   end subroutine lowpass
 

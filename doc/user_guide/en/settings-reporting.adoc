@@ -1,13 +1,9 @@
-// Status=review
-[[FIG_CONFIG_RPT]]
-image::reporting.png[align="center",alt="Reporting Screen"]
+For automatic logging and log file options, see <<COLORS,Logbook>>.
 
-- _Logging_: Choose any desired options from this group.  Operators in
-a multi-operator station may wish to enter their home callsign as *Op
-Call*.
+image::reporting.png[align="center",alt="Reporting settings for spotting, application connections and QSO uploads",width=900]
 
 - _PSK Reporter spotting_: Check *Enable PSK Reporter Spotting* to send
-reception reports to the {pskreporter} mapping facility. WSJT-X connects
+reception reports to the {pskreporter} mapping facility. _WSJT-X_ connects
 to PSK Reporter automatically; no server address is required.
 
 - _Application connections (WSJT-X UDP)_: This group of options controls
@@ -28,13 +24,20 @@ Companion applications use this connection to exchange information with
 _WSJT-X_. If your companion application needs to send requests to
 _WSJT-X_, check *Accept UDP requests*.
 
+When _WSJT-X_ accepts a *Reply*, *Free Text*, or *Configure* request,
+*Notify on accepted UDP request* asks your desktop to draw attention to
+_WSJT-X_. This can flash the Windows taskbar button or bring the window
+to the front. To reopen a minimized window, check *Accepted UDP request
+restores window*. You can use either option independently. Leave both
+unchecked to handle these requests in the background.
+
 - _ADIF output (UDP)_: Check *Enable ADIF output* to
 send a plain ADIF record over UDP whenever you log a QSO. Enter the
 receiving logging application's IP address and port. This feed sends
 logged contacts only; it does not send decodes or status updates, and it
-does not use the WSJT-X UDP message format described above.
+does not use the _WSJT-X_ UDP message format described above.
 
-If a companion application receives logged contacts through the WSJT-X
+If a companion application receives logged contacts through the _WSJT-X_
 connection and forwards them to a separate logger, configure that
 forwarding in the companion application. ADIF output is not required for
 that path; enable it only when a receiving application is configured to
@@ -49,3 +52,8 @@ blank to disable that feed. Recognized PSK Reporter destinations show an
 explanation as you type and cannot be saved in these fields. Existing
 mistaken destinations are cleared automatically when their configuration
 is loaded.
+
+- _Cloudlog or Wavelog_: Configure QSO uploads and optional live radio
+updates here. Enable only one publisher for each radio.
+
+- _eQSL.cc_: Enter your account details to upload logged contacts to eQSL.

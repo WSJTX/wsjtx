@@ -1,4 +1,18 @@
 #include "OperatingFrequency.hpp"
+#include <limits>
+
+std::optional<OperatingFrequency::Frequency> OperatingFrequency::shiftedDial (Frequency base, Delta delta)
+{
+  if (delta < 0)
+    {
+      auto const magnitude = static_cast<Frequency> (-(delta + 1)) + 1;
+      if (base <= magnitude) return {};
+      return base - magnitude;
+    }
+  auto const offset = static_cast<Frequency> (delta);
+  if (base > std::numeric_limits<Frequency>::max () - offset) return {};
+  return base + offset;
+}
 
 OperatingFrequency::Snapshot OperatingFrequency::snapshot () const
 {
@@ -11,12 +25,12 @@ OperatingFrequency::Snapshot OperatingFrequency::snapshot () const
 
 OperatingFrequency::Frequency OperatingFrequency::correctedRx () const
 {
-  return rx_ + (rxState_.established ? rxState_.established->correction : 0);
+  return rxState_.established ? shiftedDial (rx_, rxState_.established->correction).value_or (rx_) : rx_;
 }
 
 OperatingFrequency::Frequency OperatingFrequency::correctedTx () const
 {
-  return tx_ + (txState_.established ? txState_.established->correction : 0);
+  return txState_.established ? shiftedDial (tx_, txState_.established->correction).value_or (tx_) : tx_;
 }
 
 void OperatingFrequency::setDesiredCorrection (Delta rx, Delta tx)
@@ -29,7 +43,8 @@ bool OperatingFrequency::dispatch (Path path, Frequency nominal, Dispatch const&
 {
   auto& pathState = state (path);
   if (!online_ || recoveryRequired_ || pathState.pending) return false;
-  auto const target = nominal + pathState.desiredCorrection;
+  auto const target = shiftedDial (nominal, pathState.desiredCorrection);
+  if (!target || !*target) return false;
   // A retry still waiting is for another frequency: the established one must
   // be requested again so that the retry is replaced.
   if (!pathState.needsReapplication && !pathState.retrying && pathState.established
@@ -38,7 +53,7 @@ bool OperatingFrequency::dispatch (Path path, Frequency nominal, Dispatch const&
       && pathState.established->correction == pathState.desiredCorrection)
     return true;
 
-  Mapping mapping {{generation_, ++nextRequest_, path, target}, nominal,
+  Mapping mapping {{generation_, ++nextRequest_, path, *target}, nominal,
                    pathState.desiredCorrection};
   pathState.pending = mapping;
   if (send (mapping.request))
@@ -56,7 +71,19 @@ bool OperatingFrequency::requestNominal (Frequency value, Dispatch const& send, 
 {
   if (!value || (dispatchToRig && !dispatch (Path::Rx, value, send))) return false;
   rx_ = tx_ = value;
+  // Before the radio has ever been reached it cannot have been told: remember
+  // that, so the frequency can be sent when the radio first appears.
+  rxUndelivered_ = !dispatchToRig && !radioSeen_;
   return true;
+}
+
+bool OperatingFrequency::reapplyRx (Dispatch const& send)
+{
+  // The dial is unchanged but the radio's frequency for it is not (a station
+  // offset was edited), so the established mapping is stale: send it again.
+  if (!rx_) return false;
+  rxState_.needsReapplication = true;
+  return dispatch (Path::Rx, rx_, send);
 }
 
 bool OperatingFrequency::requestTx (Frequency value, Dispatch const& send, bool dispatchToRig)
@@ -69,6 +96,7 @@ bool OperatingFrequency::requestTx (Frequency value, Dispatch const& send, bool 
 bool OperatingFrequency::requestTxPlan (TxPlan const& plan, Dispatch const& send,
                                        bool dispatchToRig, bool updateNominal)
 {
+  if (updateNominal && dispatchToRig && (!rx_ || rxUndelivered_)) return false;
   if (updateNominal && !requestTx (plan.nominal, send, dispatchToRig)) return false;
   audioOffset_ = plan.audioOffset;
   return true;
@@ -78,6 +106,7 @@ bool OperatingFrequency::applyCorrection (Path path,
   RigFrequencyChangePolicy::Activity const& activity, bool correctionsAllowed,
   Dispatch const& send)
 {
+  if (rxUndelivered_) return false;
   if (!RigFrequencyChangePolicy::evaluate (
         RigFrequencyChangePolicy::ChangeKind::TxPathCorrection,
         activity, correctionsAllowed).allowed) return false;
@@ -85,14 +114,20 @@ bool OperatingFrequency::applyCorrection (Path path,
   return nominal && dispatch (path, nominal, send);
 }
 
+void OperatingFrequency::rememberMonitoredDial ()
+{
+  if (rx_ && !rxUndelivered_ && !recoveryRequired_ && !resynchronizing_ && !outstandingRxRequest ())
+    remembered_ = rx_;
+}
+
 OperatingFrequency::Transition OperatingFrequency::enableMonitor (
   Context const& context, Dispatch const& send, bool dispatchToRig)
 {
   auto result = transition ();
-  if (!context.monitorAllowed) return result;
+  if (!context.canMonitor ()) return result;
   result.monitor = true;
-  result.restorationAccepted = !context.monitoring && context.restore && !context.echo
-    && requestNominal (remembered_, send, dispatchToRig);
+  result.restorationAccepted = !context.monitoring && context.restore && context.restoreReachable
+    && !context.echo && requestNominal (remembered_, send, dispatchToRig);
   result.after = snapshot ();
   return result;
 }
@@ -102,7 +137,8 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
   Context const& context, Dispatch const& send, bool dispatchToRig)
 {
   auto result = transition ();
-  bool const startup = !previous.online && current.online && context.monitorAllowed;
+  bool const firstOnline = !previous.online && current.online;
+  bool const startup = firstOnline && context.canMonitor ();
   bool const monitoring = startup ? context.monitorAtStartup && !context.echo : context.monitoring;
 
   // Initial discovery has no earlier application mapping. Subsequent frequency
@@ -113,14 +149,54 @@ OperatingFrequency::Transition OperatingFrequency::reconcile (
       rxState_.observed = current.rx;
       if (monitoring && !(startup && context.restore && !context.echo)) remembered_ = rx_;
     }
+  // Echo runs on its saved dial without monitoring. Rig None has no
+  // independent radio frequency to follow.
+  bool const independentOfMonitor = context.echo || context.dummyRig;
+  bool const wantsRestore = context.restore && (monitoring || (independentOfMonitor && context.monitorAllowed));
+  bool const deliver = wantsRestore && context.restoreReachable;
+  result.restoreUnreachable = firstOnline && wantsRestore && !context.restoreReachable;
+  // A WAV load or transmission can defer restoration. A missing input leaves
+  // Monitor off until the operator retries, so keep only the remembered target.
+  bool const holdForRestore = context.restore && context.restoreReachable && !context.monitorAllowed
+    && (independentOfMonitor || (context.monitorAtStartup && context.inputAvailable));
+  if (rxUndelivered_ && current.online && !recoveryRequired_)
+    {
+      if (deliver && dispatchToRig && rx_)
+        {
+          // The dial was set (typically restored at startup) while the radio could
+          // not be reached. The radio is still where it was left, for a transverter
+          // on its IF; unless the dial is sent now, the next observation of the
+          // radio would be adopted as the dial and later retunes would start from it.
+          if (requestNominal (rx_, send, true)) result.restorationAccepted = true;
+        }
+      else if (firstOnline && !deliver && !holdForRestore)
+        {
+          // Zero returns us to initial discovery. The first usable frequency
+          // may arrive as evidence alone, without a matching state update.
+          rx_ = tx_ = current.rx;
+          if (current.rx) rxState_.observed = current.rx;
+          rxUndelivered_ = false;
+          if (result.restoreUnreachable && rx_) remembered_ = rx_;
+        }
+    }
+  // The radio can come online before the saved dial was applied. Only
+  // restore it on first discovery, never over a later operator retune.
+  if (firstOnline && !radioSeen_ && independentOfMonitor && deliver && remembered_ && rx_ != remembered_
+      && !result.restorationAccepted && !recoveryRequired_ && !resynchronizing_
+      && !rxState_.pending && requestNominal (remembered_, send, dispatchToRig))
+    result.restorationAccepted = true;
   if (startup)
     {
       result.monitor = monitoring;
-      if (monitoring && !context.restore && !context.echo && !recoveryRequired_
-          && !resynchronizing_ && !rxState_.pending) remembered_ = rx_;
-      if (monitoring && !context.monitoring && context.restore && !context.echo)
+      if (monitoring && !context.restore) rememberMonitoredDial ();
+      if (monitoring && !context.monitoring && context.restore && !context.echo
+          && !result.restorationAccepted)
         result.restorationAccepted = enableMonitor (context, send, dispatchToRig).restorationAccepted;
     }
+  // observe() ignores the radio's reports until the dial has been settled, so
+  // the radio counts as seen only once rxUndelivered_ is resolved (sent, or the
+  // radio's frequency adopted). Otherwise both stay armed for the next report.
+  if (current.online && !rxUndelivered_) radioSeen_ = true;
   result.after = snapshot ();
   return result;
 }
@@ -250,9 +326,16 @@ OperatingFrequency::Transition OperatingFrequency::observe (
     }
   if (evidence.path == Path::Rx && pathState.observed
       && *pathState.observed == evidence.value) return change;
-  pathState.observed = evidence.value;
+  // The dial was set while the radio could not be reached, so the radio has not
+  // been told and what it reports (a transverter's IF, say) is not the dial.
+  // reconcile() sends the dial, or adopts the radio's frequency if not monitoring.
+  if (evidence.path == Path::Rx && rxUndelivered_ && !radioSeen_) return change;
   auto const correction = pathState.established ? pathState.established->correction : 0;
-  auto const nominal = evidence.value - correction;
+  if (correction == std::numeric_limits<Delta>::min ()) return change;
+  auto const dial = shiftedDial (evidence.value, -correction);
+  if (!dial) return change;
+  pathState.observed = evidence.value;
+  auto const nominal = *dial;
   if (evidence.path == Path::Rx)
     {
       if (rx_ != nominal) tx_ = nominal;

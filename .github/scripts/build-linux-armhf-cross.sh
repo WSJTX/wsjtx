@@ -99,7 +99,7 @@ if [ "$ARMHF_BUILD_ONLY" = true ]; then
   exit 0
 fi
 echo "::group::Prepare ARMHF AppDir"
-cmake --install wsjtx-build --prefix /work/AppDir/usr
+cmake --install wsjtx-build --strip --prefix /work/AppDir/usr
 validate_linux_application_tree AppDir appdir "$ARCH"
 echo "::endgroup::"
 echo "ARMHF cross-build complete for version=$VERSION"

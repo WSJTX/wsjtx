@@ -164,18 +164,19 @@ contains
   end subroutine test_candidate_refresh
 
   subroutine test_real_subtractor_equivalence()
-    real, allocatable :: source(:),expected(:),actual(:)
+    real, allocatable :: source(:),expected(:),actual(:),delta(:)
+    complex, allocatable :: cref(:)
     integer :: i,tones(79),outcome
 
     allocate(source(mtd_residual_samples),expected(mtd_residual_samples), &
-         actual(mtd_residual_samples))
+         actual(mtd_residual_samples),delta(frame_samples),cref(frame_samples))
     do i=1,mtd_residual_samples
        source(i)=0.01*sin(6.2831853*1000.0*real(i)/12000.0+0.3)
     enddo
     tones=0
     endcorr=1.0
     expected=source
-    call subtractft8var(expected,tones,1000.0,0.5)
+    call subtractft8var(expected,tones,1000.0,0.5,delta,cref)
 
     call mtd_prepare(source,1)
     call mtd_publish_worker(1)

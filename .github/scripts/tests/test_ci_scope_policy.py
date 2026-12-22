@@ -11,7 +11,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 CI = (ROOT / ".github/workflows/ci.yml").read_text()
 SCRIPT = ROOT / ".github/scripts/select-ci-scope.sh"
-SCOPE_LABELS = ["full-ci", "sanitizers", "thread-sanitizer"]
+SCOPE_LABELS = ["full-ci", "hamlib-streaming", "sanitizers", "thread-sanitizer"]
 FULL_CI_LEGS = ("macos", "macos-intel", "linux-arm", "linux-armhf", "windows")
 RETENTION_LEGS = ("linux", "linux-arm", "linux-armhf", "macos", "macos-intel", "windows")
 PR = "refs/pull/852/merge"
@@ -110,6 +110,50 @@ def scope(full_ci, asan, tsan, runtime_tests):
 
 
 class CiScopePolicyTests(unittest.TestCase):
+    def test_linux_packaging_uses_the_merge_delta_and_defaults_to_validation(self):
+        self.assertIn("fetch-depth: 2", job("prepare"))
+        self.assertIn("select-linux-packaging.sh", step("packaging-policy"))
+        self.assertIn("build_packages: ${{ needs.prepare.outputs.build_linux_packages == 'true' }}",
+                      job("linux"))
+        with tempfile.TemporaryDirectory() as directory:
+            repo = pathlib.Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.org",
+                     "-c", "commit.gpgsign=false", *args], cwd=repo, text=True).strip()
+
+            def selected():
+                output = repo / "result"
+                output.write_text("")
+                subprocess.run(["bash", str(SCRIPT.with_name("select-linux-packaging.sh"))],
+                               cwd=repo, check=True, capture_output=True,
+                               env={"PATH": os.environ["PATH"], "EVENT_NAME": "pull_request",
+                                    "GITHUB_OUTPUT": str(output)})
+                return output.read_text().strip()
+
+            git("init", "-q")
+            git("commit", "--allow-empty", "-qm", "root")
+            base = git("rev-parse", "HEAD")
+            self.assertEqual(selected(), "build_packages=true")
+            for path, expected in (
+                ("widgets/mainwindow.cpp", "false"),
+                ("CMake/Install.cmake", "true"),
+                (".github/actions/build-linux-payload/action.yml", "true"),
+                (".github/scripts/package-linux-qt6-native.py", "true"),
+                (".github/scripts/linuxdeploy-excludelist.txt", "true"),
+            ):
+                with self.subTest(path=path):
+                    git("read-tree", base)
+                    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                    (repo / path).write_text("change")
+                    git("add", "--", path)
+                    tree = git("write-tree")
+                    head = git("commit-tree", tree, "-p", base, "-m", "topic")
+                    merge = git("commit-tree", tree, "-p", base, "-p", head, "-m", "merge")
+                    git("update-ref", "HEAD", merge)
+                    self.assertEqual(selected(), "build_packages=" + expected)
+
     def test_scope_script_self_test_passes(self):
         result = subprocess.run(["bash", str(SCRIPT), "--self-test"],
                                 env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
@@ -128,6 +172,7 @@ class CiScopePolicyTests(unittest.TestCase):
             ("opened with full-ci", dict(event="pull_request", action="opened", labels="full-ci", base="develop", head="topic", ref=PR), full),
             ("reopened with full-ci", dict(event="pull_request", action="reopened", labels="bug,full-ci", base="develop", head="topic", ref=PR), full),
             ("another label on a full-ci PR", dict(event="pull_request", action="labeled", label="documentation", labels="documentation,full-ci", base="develop", head="topic", ref=PR), routine),
+            ("hamlib-streaming applied", dict(event="pull_request", action="labeled", label="hamlib-streaming", labels="hamlib-streaming", base="develop", head="topic", ref=PR), routine),
             ("sanitizers on any PR event", dict(event="pull_request", action="synchronize", labels="sanitizers", base="develop", head="topic", ref=PR), scope("false", "true", "false", "exclude")),
             ("sanitizers applied to a full-ci PR", dict(event="pull_request", action="labeled", label="sanitizers", labels="full-ci,sanitizers", base="develop", head="topic", ref=PR), scope("false", "true", "false", "exclude")),
             ("thread-sanitizer", dict(event="pull_request", action="synchronize", labels="thread-sanitizer", base="develop", head="topic", ref=PR), scope("false", "false", "true", "exclude")),
@@ -165,11 +210,13 @@ class CiScopePolicyTests(unittest.TestCase):
         self.assertEqual(labeled_clause(prepare_if()).replace(scope_list, "github.event.label.name == 'full-ci'"),
                          full_ci_only)
 
-    def test_every_scope_label_changes_the_scope_and_no_other_label_does(self):
+    def test_every_general_scope_label_changes_the_general_scope(self):
         routine = run_scope("pull_request", "synchronize", "", "", "develop", "topic", PR)
-        for label in SCOPE_LABELS:
+        for label in ("full-ci", "sanitizers", "thread-sanitizer"):
             with self.subTest(label=label):
                 self.assertNotEqual(run_scope("pull_request", "labeled", label, label, "develop", "topic", PR), routine)
+        self.assertEqual(run_scope("pull_request", "labeled", "hamlib-streaming", "hamlib-streaming",
+                                   "develop", "topic", PR), routine)
         for label in ("documentation", "dependencies", "not-full-ci", "full-ci-later"):
             with self.subTest(label=label):
                 self.assertEqual(run_scope("pull_request", "labeled", label, label, "develop", "topic", PR), routine)
@@ -192,6 +239,7 @@ class CiScopePolicyTests(unittest.TestCase):
             # A sanitizer label starts its own run beside a full run in progress.
             ("sanitizers applied", pr("labeled", "sanitizers"), True, 9001),
             ("thread-sanitizer applied", pr("labeled", "thread-sanitizer"), True, 9001),
+            ("hamlib-streaming applied", pr("labeled", "hamlib-streaming"), True, 9001),
             ("Sanitizers applied", pr("labeled", "Sanitizers"), True, 9001),
             ("not-full-ci applied", pr("labeled", "not-full-ci"), False, 9001),
             ("Documentation applied", pr("labeled", "Documentation"), False, 9001),

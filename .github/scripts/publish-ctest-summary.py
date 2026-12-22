@@ -1,20 +1,46 @@
 #!/usr/bin/env python3
 """Render ctest-results.xml (JUnit) as a GitHub Actions step summary.
 
-Usage: publish-ctest-summary.py <label> [path-to-xml]
+Usage: publish-ctest-summary.py <label> [path-to-xml] [--slowest]
 
 Output goes to stdout; callers redirect into $GITHUB_STEP_SUMMARY.
 Missing or malformed XML produces a legible notice rather than a hard fail
 so the summary step stays non-blocking (the ctest step is the fail gate).
 """
+import argparse
+import math
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
+def slowest_tests(suite):
+    measured = []
+    for case in suite.findall("testcase"):
+        if case.find("skipped") is not None:
+            continue
+        try:
+            seconds = float(case.get("time", ""))
+        except ValueError:
+            continue
+        if math.isfinite(seconds) and seconds >= 0:
+            measured.append((seconds, case.get("name", "?")))
+    if measured:
+        print("### Slowest tests\n")
+        print("| Test | Time (s) |")
+        print("|------|----------|")
+        for seconds, name in sorted(measured, reverse=True)[:10]:
+            print(f"| `{name}` | {seconds:.2f} |")
+        print("\n### All tests\n")
+
+
 def main() -> int:
-    label = sys.argv[1] if len(sys.argv) > 1 else ""
-    xml_path = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("ctest-results.xml")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("label", nargs="?", default="")
+    parser.add_argument("xml_path", nargs="?", type=Path, default=Path("ctest-results.xml"))
+    parser.add_argument("--slowest", action="store_true")
+    args = parser.parse_args()
+    label, xml_path = args.label, args.xml_path
 
     if not xml_path.exists():
         print(f"## Test Results — {label}")
@@ -48,6 +74,8 @@ def main() -> int:
     print()
     print(f"**{passed}/{total} passed** ({failures} failed, {errors} errors, {skipped} skipped)")
     print()
+    if args.slowest:
+        slowest_tests(suite)
     print("| Result | Test | Time (s) |")
     print("|--------|------|----------|")
     for case in suite.findall("testcase"):

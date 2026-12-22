@@ -176,6 +176,25 @@ def evaluate(expression, ref, event_name, runtime_tests):
 
 
 class RuntimeTestsPolicyTests(unittest.TestCase):
+    def test_selected_package_validation_is_opt_in_and_native_linux_only(self):
+        workflow = read(".github/workflows/build-selected-artifacts.yml")
+        profile = inputs(workflow, "workflow_dispatch")["linux_package_validation"]
+        self.assertEqual((profile["type"], profile["default"]), ("boolean", "false"))
+        jobs = mapping(under(workflow.splitlines(), "jobs", 0), 2)
+        native = {"linux-smoke-x64", "linux-x64", "linux-arm64"}
+        self.assertTrue(native.issubset(jobs))
+        for name, (_, lines) in jobs.items():
+            with self.subTest(job=name):
+                if name not in native:
+                    self.assertNotIn("inputs.linux_package_validation", "\n".join(lines))
+                    continue
+                settings = mapping(under(lines, "with", 4), 6)
+                self.assertEqual(settings["build_packages"][0], "true")
+                self.assertEqual(settings["runtime_tests"][0],
+                                 "${{ inputs.linux_package_validation && 'exclude' || 'include' }}")
+                self.assertEqual(settings["recache"][0],
+                                 "${{ inputs.recache && !inputs.linux_package_validation }}")
+
     def ctest_command(self):
         value, lines = step(read(PAYLOAD), "Run tests")[0]["run"]
         self.assertEqual(value, ">-")
@@ -257,6 +276,46 @@ class RuntimeTestsPolicyTests(unittest.TestCase):
                                         env={"PATH": os.environ["PATH"], "RUNTIME_TESTS": value},
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
+    def test_armhf_defaults_to_package_smoke_and_allows_explicit_ctest(self):
+        workflow = read(LINUX)
+        dispatch = inputs(workflow, "workflow_dispatch")["armhf_tests"]
+        self.assertEqual(dispatch["options"], ["skip", "standard", "all"])
+        self.assertEqual(dispatch["default"], "skip")
+        self.assertEqual(inputs(workflow, "workflow_call")["armhf_tests"]["default"], "skip")
+        selected = read(".github/workflows/build-selected-artifacts.yml")
+        smoke = inputs(selected, "workflow_dispatch")["armhf_package_smoke_only"]
+        self.assertEqual((smoke["type"], smoke["default"]), ("boolean", "true"))
+        jobs = mapping(under(selected.splitlines(), "jobs", 0), 2)
+        settings = mapping(under(jobs["linux-armhf"][1], "with", 4), 6)
+        self.assertEqual(settings["armhf_tests"][0],
+                         "${{ inputs.armhf_package_smoke_only && 'skip' || 'standard' }}")
+
+    def test_armhf_rejects_incompatible_profiles_before_compiling(self):
+        fields, body = next((fields, body) for job, fields, body in steps(read(LINUX))
+                            if job == "resolve-image" and fields.get("id", ("",))[0] == "resolve")
+        env = nested(fields, "env", body)
+        for name in ("ARMHF_TESTS", "ARMHF_BUILD_ONLY", "BUILD_PACKAGES"):
+            self.assertEqual(env[name], "${{ inputs." + name.lower() + " }}")
+        script = textwrap.dedent("\n".join(fields["run"][1]))
+        guard = script[script.index('if [ "$ARMHF_BUILD_ONLY"'):script.index('case "$ARMHF_DISTRO"')]
+        for arch, profile, build_only, packages, valid in (
+            ("armhf", "skip", False, True, True),
+            ("armhf", "skip", True, False, True),
+            ("armhf", "skip", False, False, False),
+            ("armhf", "standard", False, True, True),
+            ("armhf", "all", False, False, True),
+            ("armhf", "standard", True, True, False),
+            ("armhf", "unknown", False, True, False),
+            ("x86_64", "skip", False, False, True),
+            ("aarch64", "all", False, True, False),
+        ):
+            with self.subTest(arch=arch, profile=profile, build_only=build_only, packages=packages):
+                result = subprocess.run(["bash", "-eu", "-c", guard], capture_output=True, text=True,
+                                        env={"PATH": os.environ["PATH"], "ARCH": arch, "ARMHF_TESTS": profile,
+                                             "ARMHF_BUILD_ONLY": str(build_only).lower(),
+                                             "BUILD_PACKAGES": str(packages).lower(), "RUNTIME_TESTS": "include"})
+                self.assertEqual(result.returncode, 0 if valid else 2, result.stdout + result.stderr)
 
     def test_armhf_rejects_anything_but_include(self):
         resolve = [(fields, body) for job, fields, body in steps(read(LINUX))

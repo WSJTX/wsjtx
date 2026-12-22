@@ -22,6 +22,7 @@
 #include <QScopedValueRollback>
 #include <QTest>
 #include <QSignalSpy>
+#include <QThread>
 #include <QTimer>
 #include <QPointer>
 #include <QVector>
@@ -715,7 +716,7 @@ class TestTciTransceiverCharacterization final
   Q_OBJECT
 
 private:
-  bool start_with_split_reply (RigHarness& harness)
+  static bool start_with_split_reply (RigHarness& harness)
   {
     auto& rig = static_cast<TCITransceiver&> (harness.rig ());
     auto const first_report = rig.split_report_serial_;
@@ -1918,6 +1919,55 @@ private slots:
     QVERIFY (!rig.busy_split_);
     QVERIFY (!rig.tci_timer5_->isActive ());
     scenario.cancel ();
+  }
+
+  void thread_quit_during_split_confirmation_data ()
+  {
+    QTest::addColumn<bool> ("keying");
+    QTest::newRow ("shutdown") << false;
+    QTest::newRow ("before-ptt") << true;
+  }
+
+  void thread_quit_during_split_confirmation ()
+  {
+    QFETCH (bool, keying);
+    bool interrupted = false;
+    bool closed = false;
+    int failures = 0;
+    CapturedCatLog commands;
+    std::unique_ptr<QThread> worker {QThread::create ([&] {
+      RigHarness harness;
+      if (!harness.listen () || !start_with_split_reply (harness)) return;
+      auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+      rig.split_confirm_timeout_ms_ = 60000;
+      harness.set_command_handler ([&] (QString const& verb, QStringList const& args, int) {
+        if (verb != "split_enable") return false;
+        if (args == QStringList {"0"} && rig.tci_loop5_->isRunning () && rig.tci_timer5_->isActive ()) {
+          interrupted = true;
+          QThread::currentThread ()->quit ();
+        }
+        return true;
+      });
+      if (keying) {
+        // The last report matches the target but predates an outstanding split-off.
+        rig.split_ = true;
+        rig.last_sent_split_ = false;
+        auto requested = state_from (harness);
+        requested.tx_frequency (14075000);
+        requested.split (true);
+        requested.ptt (true);
+        harness.set_now (requested, 31);
+      } else rig.stop ();
+      closed = !rig.commander_ && !rig.split_wait_active_ && !rig.busy_split_ && !rig.tci_timer5_->isActive ();
+      failures = harness.failure_count ();
+    })};
+    worker->start ();
+    if (!worker->wait (30000)) qFatal ("TCI thread did not finish after quit during split confirmation");
+    QVERIFY (interrupted);
+    QVERIFY (closed);
+    QCOMPARE (failures, keying ? 1 : 0);
+    QVERIFY (!commands.text ().contains ("TCI Command Sent: trx:0,true"));
+    QVERIFY (commands.text ().contains ("TCI Command Sent: split_enable:0,false;"));
   }
 
   void split_wait_reentry_and_lifecycle_data ()
@@ -4502,31 +4552,40 @@ private slots:
               -1);
   }
 
+  void ptt_on_during_a_vfo_a_wait_without_split_keys_after_it_data ()
+  {
+    QTest::addColumn<bool> ("repeat_request");
+    QTest::newRow ("tagged") << true;
+    QTest::newRow ("cached-dial") << false;
+  }
+
   void ptt_on_during_a_vfo_a_wait_without_split_keys_after_it ()
   {
     using namespace RigFrequency;
     RigHarness harness;
     QVERIFY (harness.listen ());
     QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
-    // The radio confirms the new VFO A only 150 ms after the command.
+    QFETCH (bool, repeat_request);
+    auto requested = state_from (harness);
+    QCOMPARE (requested.frequency (), initial_frequency);
+    requested.frequency (14073000);
+    requested.frequency_request ({1, 1, Path::Rx, 14073000});
+    auto keyed = repeat_request ? requested : state_from (harness);
+    keyed.rx_frequency_command (repeat_request);
+    keyed.ptt (true);
     harness.set_command_handler (
-      [&harness] (QString const& verb, QStringList const& args, int)
+      [&harness, keyed] (QString const& verb, QStringList const& args, int)
       {
         if (verb != QStringLiteral ("vfo") || args != QStringList {"0", "0", "14073000"})
           return false;
-        harness.server ().send_text_later (QStringLiteral ("vfo:0,0,14073000;"), 150);
+        // Deliver key-down inside the VFO A wait before confirming the new dial.
+        harness.set_now (keyed, 152);
+        harness.server ().send_text (QStringLiteral ("vfo:0,0,14073000;"));
         return true;
       });
-    auto requested = state_from (harness);
-    requested.frequency (14073000);
-    requested.frequency_request ({1, 1, Path::Rx, 14073000});
-    auto keyed = requested;
-    keyed.ptt (true);
     auto const failure_cursor = harness.failure_count ();
     auto const operation_start = harness.server ().transcript ().size ();
-    // The PTT-on arrives inside the Rx request's wait; keying waits for VFO A.
     harness.set (requested, 151);
-    harness.set (keyed, 152);
     QVERIFY2 (harness.server ().wait_for (
       [&harness] {return harness.state ().ptt ();}, 5000), qPrintable (harness.diagnostics ()));
     QCOMPARE (harness.failure_count (), failure_cursor);
@@ -4536,6 +4595,11 @@ private slots:
     auto const trx = message_index (harness.server (), operation_start, Direction::ClientToServer,
                                     QStringLiteral ("trx"));
     QVERIFY (confirmed >= 0 && confirmed < trx);
+    QCOMPARE (harness.state ().frequency (), requested.frequency ());
+    QCOMPARE (message_index (harness.server (), confirmed + 1, Direction::ClientToServer,
+                             QStringLiteral ("vfo"),
+                             [] (Message const& message) {return has_args (message, {"0", "0", "14074000"});}),
+              -1);
   }
 
   void simplex_ptt_on_during_a_vfo_a_wait_while_split_is_reported_on_is_held ()

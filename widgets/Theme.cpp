@@ -3,13 +3,18 @@
 #include <QApplication>
 #include <QDir>
 #include <QEvent>
+#include <QFile>
+#include <QFileInfo>
 #include <QFont>
 #include <QPainter>
 #include <QProxyStyle>
+#include <QRegularExpression>
+#include <QScopeGuard>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
 #include <QStyleOption>
+#include <QTextStream>
 #include <QVariant>
 #include <QWidget>
 
@@ -399,14 +404,17 @@ namespace
   };
 
   template<typename Visit>
-  void visit_rules (ThemeSpec const& spec, Visit visit)
+  void visit_rules (ThemeSpec const& spec, bool external, Visit visit)
   {
     for (auto const& style : state_styles)
       {
         auto selector = state_selector (style.name);
         switch (style.paint)
           {
-          case Paint::Pair: selector.prepend ('*'); break;
+          case Paint::Pair:
+            // Match the specificity of QPushButton:checked in external themes.
+            selector = external ? '*' + selector + ", QPushButton" + selector : '*' + selector;
+            break;
           case Paint::Foreground: selector = "QLineEdit" + selector + ":enabled, QLabel" + selector + ":enabled"; break;
           case Paint::Progress: selector.prepend ("QProgressBar"); break;
           }
@@ -416,8 +424,10 @@ namespace
       visit (ColorRule {'*' + state_selector (badge_names[i]), spec.badges[i]});
     for (auto const& style : widget_state_styles)
       {
-        auto selector = QString::fromLatin1 (style.widget_class) + '#' + QLatin1String {style.object_name}
-          + state_selector (state_name (style));
+        auto selector = QString::fromLatin1 (style.widget_class);
+        // Aliases are unique to their widget. An ID would outrank a user rule for the same state.
+        if (!external || !style.alias) selector += '#' + QLatin1String {style.object_name};
+        selector += state_selector (state_name (style));
         if (style.only_enabled) selector += ":enabled";
         visit (ColorRule {selector, spec.widgets.*style.role});
       }
@@ -536,7 +546,7 @@ namespace
           painter->setRenderHint (QPainter::Antialiasing, false);
           painter->setPen (QPen {control_border_color (option), 1});
           painter->setBrush (Qt::NoBrush);
-          painter->drawRect (option->rect.adjusted (0, 0, -1, -1));
+          painter->drawRect (QRectF {option->rect}.adjusted (0.5, 0.5, -0.5, -0.5));
           painter->restore ();
           break;
         case PE_IndicatorRadioButton:
@@ -585,7 +595,34 @@ namespace
     }
   };
 
-  QString style_sheet (ThemeSpec const& spec, QFont const& font, bool system_contrast)
+  QString read_style_sheet (QString const& path)
+  {
+    QFile file {path};
+    if (!file.open (QIODevice::ReadOnly))
+      {
+        qWarning () << "Could not load stylesheet" << path << file.errorString ();
+        return {};
+      }
+    auto const source = QTextStream {&file}.readAll ();
+    // Qt resolves relative images only when the entire application sheet is a file URL.
+    auto const directory = QFileInfo {file}.absoluteDir ();
+    QRegularExpression const url {QStringLiteral (R"qss(\burl\(\s*(?:"([^"]+)"|'([^']+)'|([^)'"]+))\s*\))qss")};
+    auto urls = url.globalMatch (source);
+    QString result;
+    qsizetype offset = 0;
+    while (urls.hasNext ())
+      {
+        auto const match = urls.next ();
+        auto const asset = match.captured (match.lastCapturedIndex ()).trimmed ();
+        if (!QDir::isRelativePath (asset)) continue;
+        result += source.mid (offset, match.capturedStart () - offset);
+        result += "url(\"" + directory.absoluteFilePath (asset) + "\")";
+        offset = match.capturedEnd ();
+      }
+    return result + source.mid (offset);
+  }
+
+  QString style_sheet (ThemeSpec const& spec, QFont const& font, bool system_contrast, bool external)
   {
     auto sheet = main_window_style_sheet (spec.uses_fusion_style && !system_contrast, font);
     if (system_contrast)
@@ -613,7 +650,7 @@ namespace
              "\nQPushButton[macroSet]:checked {font-weight: bold; border: 1px solid palette(mid); border-radius: 3px;}"
              "\nQLabel#labelJttyPttState[wsjtxState] {font-weight: bold; font-size: 14pt;"
              "border-radius: 4px; padding: 2px 8px;}";
-    visit_rules (spec, [&] (ColorRule const& rule) {sheet += style_rule (spec, rule);});
+    visit_rules (spec, external, [&] (ColorRule const& rule) {sheet += style_rule (spec, rule);});
     sheet += "\nQLabel" + state_selector (style_for (State::Inhibited).name) + " {font-weight: bold;}";
     return sheet;
   }
@@ -686,7 +723,7 @@ QVector<Theme::ContrastPair> Theme::contrastPairs (Id id)
 {
   auto const& spec = spec_for (id);
   QVector<ContrastPair> pairs;
-  visit_rules (spec, [&] (ColorRule const& rule) {
+  visit_rules (spec, false, [&] (ColorRule const& rule) {
     if (rule.paint == Paint::Progress)
       {
         pairs.push_back ({rule.selector + "::chunk", rule.colors});
@@ -834,14 +871,12 @@ Theme::Theme (QApplication& app)
   if (external_sheet_.startsWith (prefix))
     {
       auto const path = external_sheet_.mid (prefix.size ());
-      if (QDir::isRelativePath (path))
-        {
-          external_sheet_ = prefix + QDir::current ().absoluteFilePath (path);
-        }
+      bundled_dark_sheet_ = path == ":/qdarkstyle/style.qss";
+      external_sheet_ = read_style_sheet (path);
     }
 
   // Read the underlying style's name before the stylesheet wraps it.
-  if (!external_sheet_.isEmpty ()) app_.setStyleSheet ({});
+  if (!app_.styleSheet ().isEmpty ()) app_.setStyleSheet ({});
   auto const startup_palette = app_.palette ();
   startup_dark_ = luminance (startup_palette.color (QPalette::WindowText))
     > luminance (startup_palette.color (QPalette::Window));
@@ -875,18 +910,62 @@ Theme::Theme (QApplication& app)
 #endif
 }
 
+ThemeProgressBar::ThemeProgressBar ([[maybe_unused]] Theme const& theme)
+{
+#if defined (Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+  // Qt 5 needs a stylesheet because the native bar can be blank on Tahoe (QTBUG-138947).
+  // Qt 6.12 includes https://github.com/qt/qtbase/commit/ae6f389942d60959fcae0f5d9f2bb6eadd8efb06.
+  // Fusion draws the time label that Cocoa's progress style omits.
+  if (!theme.hasExternalStyleSheet ())
+    {
+      period_style_ = QStyleFactory::create (QStringLiteral ("Fusion"));
+      if (period_style_) period_style_->setParent (this);
+    }
+#endif
+}
+
+void ThemeProgressBar::setTransmitProgress (bool transmit)
+{
+  bool const changed = transmit_progress_ != transmit;
+  transmit_progress_ = transmit;
+  if (period_style_)
+    {
+      if (changed) update ();
+      return;
+    }
+
+  auto receive = State::Normal;
+#if defined (Q_OS_MACOS) || defined (Q_OS_WIN)
+  receive = State::ReceiveProgress;
+#endif
+  Theme::setState (this, transmit ? State::TransmitProgress : receive);
+}
+
 void ThemeProgressBar::paintEvent (QPaintEvent * event)
 {
-  if (!Theme::nightRendering ())
+  bool const night = Theme::nightRendering ();
+  if (!night && (!period_style_ || Theme::systemContrast ()))
     {
       QProgressBar::paintEvent (event);
       return;
     }
 
-  auto const state = property ("wsjtxState").toString () == QStringLiteral ("transmitProgress")
-    ? State::TransmitProgress : State::ReceiveProgress;
+  auto const state = transmit_progress_ ? State::TransmitProgress : State::ReceiveProgress;
   auto const track = Theme::progressTrackColors (state);
   auto const chunk = Theme::colors (state);
+  if (!night)
+    {
+      QStyleOptionProgressBar option;
+      initStyleOption (&option);
+      option.palette.setColor (QPalette::Base, track.background);
+      option.palette.setColor (QPalette::Text, track.foreground);
+      option.palette.setColor (QPalette::Highlight, chunk.background);
+      option.palette.setColor (QPalette::HighlightedText, chunk.foreground);
+      QPainter painter {this};
+      period_style_->drawControl (QStyle::CE_ProgressBar, &option, &painter, this);
+      return;
+    }
+
   auto const well = rect ().adjusted (1, 1, -1, -1);
   auto const span = static_cast<double> (maximum ()) - minimum ();
   auto const fraction = span > 0. ? std::clamp ((value () - static_cast<double> (minimum ())) / span, 0., 1.) : 0.;
@@ -918,12 +997,23 @@ void ThemeProgressBar::paintEvent (QPaintEvent * event)
     }
 }
 
-Theme::~Theme () = default;
+Theme::~Theme ()
+{
+#ifdef Q_OS_WIN
+  app_.removeEventFilter (this);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+  if (!QCoreApplication::closingDown ()) setWindowsColorScheme (std::nullopt);
+#endif
+#endif
+}
 
 Theme::Id Theme::resolveSystemTheme ()
 {
 #ifdef Q_OS_MACOS
   if (app_.platformName () == QStringLiteral ("cocoa")) setMacApplicationAppearance (std::nullopt);
+#endif
+#if defined (Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+  setWindowsColorScheme (std::nullopt);
 #endif
   system_->start ();
   switch (system_->scheme ())
@@ -959,6 +1049,10 @@ void Theme::apply (std::optional<Id> requested, QFont const& font)
   if (requested && app_.platformName () == QStringLiteral ("cocoa"))
     setMacApplicationAppearance (spec.dark_chrome);
 #endif
+#if defined (Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+  if (requested)
+    setWindowsColorScheme (spec.dark_chrome ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+#endif
   if (contrast)
     {
       if (entered_or_left_contrast) app_.setStyle (native_style_);
@@ -971,7 +1065,10 @@ void Theme::apply (std::optional<Id> requested, QFont const& font)
       app_.setPalette (spec.palette ? make_palette (*spec.palette) : light_palette_);
     }
   if (app_.font () != font) app_.setFont (font);
-  auto const sheet = external_sheet_.isEmpty () ? style_sheet (spec, font, contrast) : external_sheet_;
+  auto sheet = style_sheet (spec, font, contrast, hasExternalStyleSheet ());
+  // The bundled theme supplies generic checked-button colors. Custom rules take precedence on ties.
+  if (bundled_dark_sheet_) sheet.prepend (external_sheet_ + '\n');
+  else if (!external_sheet_.isEmpty ()) sheet += '\n' + external_sheet_;
   if (app_.styleSheet () != sheet) app_.setStyleSheet (sheet);
 #ifdef Q_OS_WIN
   if (changed && app_.platformName () == QStringLiteral ("windows"))
@@ -980,20 +1077,39 @@ void Theme::apply (std::optional<Id> requested, QFont const& font)
 }
 
 #ifdef Q_OS_WIN
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+void Theme::setWindowsColorScheme (std::optional<Qt::ColorScheme> scheme)
+{
+  if (app_.platformName () != QStringLiteral ("windows") || windows_color_scheme_ == scheme) return;
+  windows_color_scheme_ = scheme;
+  auto const restore = qScopeGuard ([this] {
+    updating_windows_color_scheme_ = false;
+    system_->setIgnoreQtColorSchemeChanges (false);
+  });
+  updating_windows_color_scheme_ = true;
+  system_->setIgnoreQtColorSchemeChanges (true);
+  if (scheme) app_.styleHints ()->setColorScheme (*scheme);
+  else app_.styleHints ()->unsetColorScheme ();
+}
+#endif
+
 bool Theme::eventFilter (QObject * watched, QEvent * event)
 {
-  if (event->type () == QEvent::Show || event->type () == QEvent::WinIdChange)
+  auto const type = event->type ();
+  if (type == QEvent::Show || type == QEvent::WinIdChange
+      || type == QEvent::ApplicationPaletteChange || type == QEvent::ThemeChange)
     {
-      if (auto * widget = qobject_cast<QWidget *> (watched)) applyNativeChrome (widget);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (type == QEvent::ThemeChange && updating_windows_color_scheme_) return false;
+#endif
+      if (auto * widget = qobject_cast<QWidget *> (watched); widget && widget->isWindow ())
+        applyNativeChrome (widget);
     }
   return false;
 }
 
 void Theme::applyNativeChrome (QWidget * widget, [[maybe_unused]] bool reset) const
 {
-#if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
-  if (!reset && !nightRendering ()) return;
-#endif
   if (!widget->isWindow () || widget->windowFlags ().testFlag (Qt::FramelessWindowHint)
       || widget->windowType () == Qt::Popup || widget->windowType () == Qt::ToolTip)
     {
@@ -1009,11 +1125,11 @@ void Theme::applyNativeChrome (QWidget * widget, [[maybe_unused]] bool reset) co
   COLORREF constexpr system_color = 0xffffffff;
   auto const dark = darkChrome () && !systemContrast ();
   BOOL const immersive = dark ? TRUE : FALSE;
-#if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
-  if (nightRendering () || systemContrast ())
-#endif
-    DwmSetWindowAttribute (hwnd, immersive_dark_mode, &immersive, sizeof immersive);
+  DwmSetWindowAttribute (hwnd, immersive_dark_mode, &immersive, sizeof immersive);
 
+#if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
+  if (!reset && !nightRendering ()) return;
+#endif
   auto const captionColor = [this, dark] (QPalette::ColorRole role) -> COLORREF {
 #if QT_VERSION >= QT_VERSION_CHECK (6, 4, 0)
     if (!nightRendering ()) return system_color;

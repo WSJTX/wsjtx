@@ -293,7 +293,7 @@ public:
   }
 
   bool initialize (BWFFile * self, OpenMode mode);
-  bool read_header ();
+  bool read_header (bool strict_pcm = false);
   bool write_header (PcmFormat);
   bool update_header ();
 
@@ -338,8 +338,9 @@ bool BWFFile::impl::initialize (BWFFile * self, OpenMode mode)
   return result;
 }
 
-bool BWFFile::impl::read_header ()
+bool BWFFile::impl::read_header (bool strict_pcm)
 {
+  bool have_format = false;
   header_length_ = -1;
   data_size_ = -1;
   if (!(file_.openMode () & ReadOnly)) return false;
@@ -394,16 +395,26 @@ bool BWFFile::impl::read_header ()
                       FormatChunk fmt;
                       if (file_.read (reinterpret_cast<char *> (&fmt), sizeof fmt) != sizeof fmt) return false;
                       auto const audio_format = be ? qFromBigEndian<quint16> (fmt.audio_format) : qFromLittleEndian<quint16> (fmt.audio_format);
-                      if (audio_format != 0 && audio_format != 1) return false; // not PCM nor undefined
+                      // Older radio recordings may leave the format tag undefined.
+                      if (audio_format != 1 && (strict_pcm || audio_format != 0)) return false;
                       auto const channels = be ? qFromBigEndian<quint16> (fmt.num_channels) : qFromLittleEndian<quint16> (fmt.num_channels);
                       auto const sample_rate = be ? qFromBigEndian<quint32> (fmt.sample_rate) : qFromLittleEndian<quint32> (fmt.sample_rate);
                       auto const bits_per_sample = be ? qFromBigEndian<quint16> (fmt.bits_per_sample) : qFromLittleEndian<quint16> (fmt.bits_per_sample);
                       if (!valid_pcm_format (channels, sample_rate, bits_per_sample)) return false;
+                      if (strict_pcm)
+                        {
+                          auto const align = be ? qFromBigEndian (fmt.block_align) : qFromLittleEndian (fmt.block_align);
+                          auto const rate = be ? qFromBigEndian (fmt.byte_rate) : qFromLittleEndian (fmt.byte_rate);
+                          if (have_format || align != channels * (bits_per_sample / 8)
+                              || rate != quint64 (sample_rate) * align) return false;
+                        }
+                      have_format = true;
                       format_ = {static_cast<int> (sample_rate), channels, bits_per_sample,
                                  be ? QSysInfo::BigEndian : QSysInfo::LittleEndian};
                     }
                   else if (!memcmp (&wave_desc.id_, "data", 4))
                     {
+                      if (strict_pcm && (!have_format || data_size_ >= 0)) return false;
                       data_size_ = wave_size;
                       header_length_ = file_.pos ();
                     }
@@ -622,6 +633,16 @@ BWFFile::~BWFFile ()
 
 bool BWFFile::open (OpenMode mode)
 {
+  return openFile (mode, false);
+}
+
+bool BWFFile::openStrictPcm ()
+{
+  return openFile (ReadOnly, true);
+}
+
+bool BWFFile::openFile (OpenMode mode, bool strict_pcm)
+{
   bool success {false};
   if (!(mode & WriteOnly))
     {
@@ -631,7 +652,7 @@ bool BWFFile::open (OpenMode mode)
         }
       else
         {
-          if (!(success = m_->read_header ()))
+          if (!(success = m_->read_header (strict_pcm)))
             {
               if (FileError::NoError == m_->file_.error ())
                 {

@@ -6,7 +6,7 @@ subroutine cwfilter(first,knowledge,render_legacy)
 
   use ft8_mod1, only : windowc1,windowx,pivalue,facx,mcq,m73,mrrr,one,twopi,facc1,dt,csync,idtone25,csynccq, &
                        idtone25_valid, &
-                       NFILT1,endcorr,ctwkw,ctwkn,ctwk256
+                       NFILT1,endcorr,window1_sum,ctwkw,ctwkn,ctwk256
   use jt65_mod9, only: load_callsign_database, callsign_database_available
   use prog_args ! path to files
   use streaming_emit, only: streaming_emit_enabled
@@ -151,13 +151,11 @@ subroutine cwfilter(first,knowledge,render_legacy)
 
 ! Edge correction for the low-pass in subtractft8var
   if(first) then
-    sumw=0.0
     do j=-NFILT1/2,NFILT1/2
        window1(j)=cos(pivalue*j/NFILT1)**2
-       sumw=sumw+window1(j)
     enddo
     do j=1,NFILT1/2+1
-      endcorr(j)=1.0/(1.0-sum(window1(j-1:NFILT1/2))/sumw)
+      endcorr(j)=1.0/(1.0-sum(window1(j-1:NFILT1/2))/window1_sum)
     enddo
   endif
 

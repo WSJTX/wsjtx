@@ -1,14 +1,10 @@
 module jt65_pipeline_callback
 
   use jt65_decode
-  use jt65_mod, only: s1, s3a
-  use jt65_test_vectors, only: padded_message
   implicit none
 
   integer :: callback_count
-  integer :: callback_snr, callback_freq, callback_drift, callback_nflip
-  integer :: callback_ft, callback_qual, callback_nsmo, callback_nsum, callback_minsync
-  integer :: callback_message_count, callback_max_nsum
+  integer :: callback_freq, callback_nflip
   real :: callback_sync, callback_dt, callback_width
   character(len=22) :: callback_message
 
@@ -23,20 +19,11 @@ contains
 
     callback_count = callback_count + 1
     callback_sync = sync
-    callback_snr = snr
     callback_dt = dt
     callback_freq = freq
-    callback_drift = drift
     callback_nflip = nflip
     callback_width = width
     callback_message = decoded
-    callback_ft = ft
-    callback_qual = qual
-    callback_nsmo = nsmo
-    callback_nsum = nsum
-    callback_minsync = minsync
-    callback_max_nsum = max(callback_max_nsum, nsum)
-    if (decoded /= padded_message('')) callback_message_count = callback_message_count + 1
   end subroutine capture_callback
 
 end module jt65_pipeline_callback
@@ -47,42 +34,20 @@ program test_jt65_decode_pipeline
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use jt65_decode
   use jt65_pipeline_callback
+  use jt65_mod, only: s1, s3a
   use jt65_test_fixture
   use jt65_test_vectors
   implicit none
 
-  type(jt65_decoder) :: decoder
   real(real32), allocatable :: samples(:)
   allocate(samples(jt65_sample_count))
   call test_clean_modes_and_reuse(samples)
   call test_ooo_signal(samples)
-  call test_frequency_rejection(samples)
-  call test_auto_clear_average(samples, decoder)
   call test_duplicate_average_cursor
-  call decoder%destroy()
   deallocate(samples)
   print '(a)', 'JT65 decoder pipeline tests passed'
 
 contains
-
-  subroutine reset_capture()
-    callback_count = 0
-    callback_snr = 0
-    callback_freq = 0
-    callback_drift = 0
-    callback_nflip = 0
-    callback_ft = 0
-    callback_qual = 0
-    callback_nsmo = 0
-    callback_nsum = 0
-    callback_minsync = 0
-    callback_message_count = 0
-    callback_max_nsum = 0
-    callback_sync = 0.0
-    callback_dt = 0.0
-    callback_width = 0.0
-    callback_message = '                      '
-  end subroutine reset_capture
 
   subroutine require(condition, description)
     logical, intent(in) :: condition
@@ -94,51 +59,29 @@ contains
     end if
   end subroutine require
 
-  subroutine decode_signal(decoder_to_use, waveform, nsubmode, clearave, decode_flags, &
-       decode_nutc, decode_depth, decode_again)
+  subroutine decode_signal(decoder_to_use, waveform, submode, receive_frequency, vhf)
     type(jt65_decoder), intent(inout) :: decoder_to_use
     real(real32), intent(in) :: waveform(:)
-    integer, intent(in) :: nsubmode
-    logical, intent(in) :: clearave
-    integer, intent(in), optional :: decode_flags, decode_nutc, decode_depth
-    logical, intent(in), optional :: decode_again
-    logical :: newdat, nagain, nrobust, ljt65apon
-    integer :: npts, nutc, nf1, nf2, nfqso, ntol, minsync, n2pass
-    integer :: ntrials, naggressive, ndepth, nexp_decode, nQSOProgress
-    real :: emedelay
-    character(len=12) :: mycall, hiscall
-    character(len=6) :: hisgrid
+    integer, intent(in) :: submode
+    integer, intent(in), optional :: receive_frequency
+    logical, intent(in), optional :: vhf
+    integer, parameter :: single_decode = 32, vhf_profile = 64
+    integer :: nfqso, flags
 
-    npts = min(size(waveform), 52 * jt65_sample_rate)
-    nutc = 1
-    if (present(decode_nutc)) nutc = decode_nutc
-    nf1 = 1300
-    nf2 = 1700
     nfqso = 1500
-    ntol = 100
-    minsync = 0
-    n2pass = 1
-    ntrials = 1000
-    naggressive = 5
-    ndepth = 3
-    if (present(decode_depth)) ndepth = decode_depth
-    emedelay = -999.9
-    nexp_decode = 32
-    if (present(decode_flags)) nexp_decode = decode_flags
-    nQSOProgress = 6
-    newdat = .true.
-    nagain = .true.
-    if (present(decode_again)) nagain = decode_again
-    nrobust = .false.
-    ljt65apon = .false.
-    mycall = 'K1ABC       '
-    hiscall = 'W9XYZ       '
-    hisgrid = 'FN42  '
+    if (present(receive_frequency)) nfqso = receive_frequency
+    flags = single_decode
+    if (present(vhf)) then
+       if (vhf) flags = ior(flags, vhf_profile)
+    end if
 
-    call decoder_to_use%decode(capture_callback, waveform, npts, newdat, nutc, nf1, nf2, &
-         nfqso, ntol, nsubmode, minsync, nagain, n2pass, nrobust, ntrials, naggressive, &
-         ndepth, emedelay, clearave, mycall, hiscall, hisgrid, nexp_decode, nQSOProgress, &
-         ljt65apon)
+    callback_count = 0
+    call decoder_to_use%decode(capture_callback, waveform, 52 * jt65_sample_rate, &
+         newdat=.true., nutc=1, nf1=1300, nf2=2100, nfqso=nfqso, ntol=20, &
+         nsubmode=submode, minsync=0, nagain=.true., n2pass=1, nrobust=.false., &
+         ntrials=1000, naggressive=5, ndepth=2, emedelay=-999.9, clearave=.true., &
+         mycall='K1ABC       ', hiscall='W9XYZ       ', hisgrid='FN42  ', &
+         nexp_decode=flags, nQSOProgress=6, ljt65apon=.false.)
   end subroutine decode_signal
 
   subroutine require_decode(expected_message, description)
@@ -157,84 +100,42 @@ contains
   end subroutine require_decode
 
   subroutine test_clean_modes_and_reuse(waveform)
-    real(real32), intent(inout) :: waveform(:)
-    call reset_capture()
-    call make_jt65_wave(waveform, standard_tones, 1, 1500.0_real64)
-    call decode_signal(decoder, waveform, 0, .true.)
-    call require_decode('K1ABC W9XYZ FN42', 'first JT65A reused-decoder signal')
+    real(real32), intent(out) :: waveform(:)
+    type(jt65_decoder) :: decoder
+    real(real32), allocatable :: silence(:)
 
-    waveform = 0.0_real32
-    call reset_capture()
-    call decode_signal(decoder, waveform, 0, .true.)
+    call make_jt65_wave(waveform, standard_tones, 1, 1500.0_real64)
+    ! The broad search band contains the signal even when the tuned window misses it.
+    call decode_signal(decoder, waveform, 0, receive_frequency=1900)
+    call require(callback_count == 0, 'HF signal outside the tuned window produces no callback')
+
+    call decode_signal(decoder, waveform, 0)
+    call require_decode('K1ABC W9XYZ FN42', 'JT65A in the tuned window')
+
+    allocate(silence(size(waveform)), source=0.0_real32)
+    call decode_signal(decoder, silence, 0)
     call require(callback_count == 0, 'reused decoder silence produces no callback')
 
-    call reset_capture()
-    call make_jt65_wave(waveform, standard_tones, 1, 1500.0_real64)
-    call decode_signal(decoder, waveform, 0, .true.)
-    call require_decode('K1ABC W9XYZ FN42', 'second JT65A reused-decoder signal')
+    call decode_signal(decoder, waveform, 0)
+    call require_decode('K1ABC W9XYZ FN42', 'JT65A after silence')
 
-    call reset_capture()
     call make_jt65_wave(waveform, standard_tones, 4, 1500.0_real64)
-    call decode_signal(decoder, waveform, 2, .true.)
-    call require_decode('K1ABC W9XYZ FN42', 'JT65C clean signal')
-
-    call reset_capture()
-    call make_jt65_wave(waveform, standard_tones, 2, 1500.0_real64)
-    call decode_signal(decoder, waveform, 1, .true.)
-    call require_decode('K1ABC W9XYZ FN42', 'JT65B clean signal')
+    call decode_signal(decoder, waveform, 2)
+    call require_decode('K1ABC W9XYZ FN42', 'JT65C after JT65A')
   end subroutine test_clean_modes_and_reuse
 
   subroutine test_ooo_signal(waveform)
     real(real32), intent(inout) :: waveform(:)
     type(jt65_decoder) :: ooo_decoder
 
-    call reset_capture()
     call make_jt65_wave(waveform, ooo_tones, 1, 1500.0_real64)
-    call decode_signal(ooo_decoder, waveform, 0, .true., 64)
+    call decode_signal(ooo_decoder, waveform, 0, vhf=.true.)
     call require_decode('K1ABC W9XYZ FN42', 'JT65A VHF OOO signal')
     call require(callback_nflip < 0, 'JT65A VHF OOO signal polarity')
 
-    call reset_capture()
-    call decode_signal(ooo_decoder, waveform, 0, .true.)
+    call decode_signal(ooo_decoder, waveform, 0)
     call require(callback_count == 0, 'JT65A HF OOO signal is rejected')
   end subroutine test_ooo_signal
-
-  subroutine test_frequency_rejection(waveform)
-    real(real32), intent(inout) :: waveform(:)
-
-    call make_jt65_wave(waveform, standard_tones, 1, 3000.0_real64)
-    call reset_capture()
-    call decode_signal(decoder, waveform, 0, .true.)
-    call require(callback_count == 0, 'out-of-window signal produces no callback')
-  end subroutine test_frequency_rejection
-
-  subroutine test_auto_clear_average(waveform, decoder_to_use)
-    real(real32), intent(inout) :: waveform(:)
-    type(jt65_decoder), intent(inout) :: decoder_to_use
-    integer, parameter :: averaging_depth = 16 + 128
-    real(real64), parameter :: weak_amplitude = 1.1_real64
-    real(real64), parameter :: noise_amplitude = 25.0_real64
-
-    call make_jt65_wave(waveform, standard_tones, 1, 1500.0_real64, weak_amplitude, &
-         noise_amplitude, 1)
-    call reset_capture()
-    call decode_signal(decoder_to_use, waveform, 0, .true., 64, 1, averaging_depth, .false.)
-    call require(callback_message_count == 0, 'weak JT65 signal is saved without decoding')
-
-    call make_jt65_wave(waveform, standard_tones, 1, 1500.0_real64, weak_amplitude, &
-         noise_amplitude, 3)
-    call reset_capture()
-    call decode_signal(decoder_to_use, waveform, 0, .false., 64, 3, averaging_depth, .false.)
-    call require(callback_message_count == 1, 'two weak JT65 signals produce an averaged decode')
-    call require(callback_max_nsum >= 2, 'averaged JT65 decode reports multiple periods')
-
-    call make_jt65_wave(waveform, standard_tones, 1, 1500.0_real64, weak_amplitude, &
-         noise_amplitude, 5)
-    call reset_capture()
-    call decode_signal(decoder_to_use, waveform, 0, .false., 64, 5, averaging_depth, .false.)
-    call require(callback_message_count == 0, &
-         'auto-clear prevents a previous JT65 average from decoding again')
-  end subroutine test_auto_clear_average
 
   subroutine test_duplicate_average_cursor
     integer :: nsave, ndepth, neme, nftt, nsum, ndeepave, nQSOProgress

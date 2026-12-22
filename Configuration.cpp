@@ -1,4 +1,6 @@
 #include "Configuration.hpp"
+#include "Audio/AudioOutputFormat.hpp"
+#include "DecodeRuleSettings.hpp"
 #include "FrequencyAdapter.hpp"
 #include "RadioModePolicy.hpp"
 
@@ -150,6 +152,7 @@
 #include <QTimeZone>
 #endif
 #include "widgets/AlertSound.hpp"
+#include "widgets/AlertSoundsDialog.hpp"
 #include <QDialog>
 #include <QAction>
 #include <QKeyEvent>
@@ -248,6 +251,7 @@
 #include "models/StationList.hpp"
 #include "Network/NetworkServerLookup.hpp"
 #include "Network/FoxVerifier.hpp"
+#include "widgets/DecodeRulesDialog.hpp"
 #include "widgets/MessageBox.hpp"
 #include "widgets/SettingsDialogLayout.hpp"
 #include "widgets/SuggestedFrequenciesDialog.hpp"
@@ -263,6 +267,23 @@
 
 #include "ui_Configuration.h"
 #include "moc_Configuration.cpp"
+
+struct AlertOutputPin
+{
+  QString name;
+  QByteArray id;
+
+  bool is_default () const {return name.isEmpty () && id.isEmpty ();}
+
+  QString display_name () const
+  {
+    if (!name.isEmpty ()) return name;
+    auto const text = QString::fromUtf8 (id);
+    if (!text.trimmed ().isEmpty () && !text.contains (QChar::Null) && text.toUtf8 () == id) return text;
+    return QString::fromLatin1 (id.toHex ());
+  }
+};
+Q_DECLARE_METATYPE (AlertOutputPin)
 
 namespace
 {
@@ -321,8 +342,18 @@ namespace
 #endif
   }
 
+  AudioDeviceInfo default_audio_output_device ()
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return QMediaDevices::defaultAudioOutput ();
+#else
+    return AudioDeviceInfo::defaultOutputDevice ();
+#endif
+  }
+
   QString audio_device_settings_name (AudioDeviceInfo const& device)
   {
+    if (device.isNull ()) return {};
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
     // Qt 5 PulseAudio settings identify devices by their native names.
     return QString::fromUtf8 (device.id ());
@@ -333,8 +364,57 @@ namespace
 #endif
   }
 
-  QString audio_device_display_name (AudioDeviceInfo const& device)
+  constexpr int missing_audio_name_role = Qt::UserRole + 1;
+
+  AlertOutputPin alert_pin (AudioDeviceInfo const& device)
   {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return {device.description (), device.id ()};
+#else
+    return {device.deviceName (), {}};
+#endif
+  }
+
+  AudioDeviceInfo resolve_alert_pin (AlertOutputPin const& pin, QList<AudioDeviceInfo> const& outputs)
+  {
+    if (pin.is_default ()) return {};
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (!pin.id.isEmpty ())
+      {
+        for (auto const& device : outputs)
+          if (device.id () == pin.id) return device;
+        return {};
+      }
+#if defined (Q_OS_LINUX)
+    // Older PulseAudio settings used the native sink name.
+    auto const native_id = pin.name.toUtf8 ();
+    for (auto const& device : outputs)
+      if (device.id () == native_id) return device;
+#endif
+    auto const& name = pin.name;
+#else
+    auto const name = pin.id.isEmpty () ? pin.name : qt5_output_name_for_id (pin.id);
+#endif
+    if (name.isEmpty ()) return {};
+    AudioDeviceInfo match;
+    for (auto const& device : outputs)
+      {
+        if (device.isNull () || alert_pin (device).name != name) continue;
+        if (!match.isNull ()) return {};
+        match = device;
+      }
+    return match;
+  }
+
+  AudioDeviceInfo alert_target (AlertOutputPin const& pin)
+  {
+    return pin.is_default () ? default_audio_output_device ()
+                             : resolve_alert_pin (pin, available_audio_devices (AudioDirection::Output));
+  }
+
+  QString audio_device_single_display_name (AudioDeviceInfo const& device)
+  {
+    if (device.isNull ()) return {};
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     return device.description ();
 #else
@@ -342,12 +422,48 @@ namespace
 #endif
   }
 
-  QList<int> audio_channel_counts (AudioDeviceInfo const& device)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  bool unique_audio_description (QString const& description, QList<AudioDeviceInfo> const& devices)
+  {
+    return std::count_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& device) {
+      return device.description () == description;
+    }) == 1;
+  }
+#endif
+
+  QString alert_device_name (AudioDeviceInfo const& device, QList<AudioDeviceInfo> const& devices)
+  {
+    auto name = audio_device_single_display_name (device);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (!unique_audio_description (name, devices))
+      name += " (" + QString::fromUtf8 (device.id ()) + ')';
+#else
+    Q_UNUSED (devices);
+#endif
+    return name;
+  }
+
+  QString audio_device_display_name (AudioDeviceInfo const& device, QList<AudioDeviceInfo> const& devices)
+  {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
+    if (!unique_audio_description (device.description (), devices))
+      return device.description () + " (" + audio_device_settings_name (device) + ')';
+#else
+    Q_UNUSED (devices);
+#endif
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return device.description ();
+#else
+    return device.deviceName ();
+#endif
+  }
+
+  QList<int> audio_channel_counts (AudioDeviceInfo const& device, unsigned sample_rate)
   {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     QList<int> channels;
     auto format = device.preferredFormat ();
-    format.setSampleRate (48000);
+    format.setSampleRate (sample_rate);
     format.setSampleFormat (QAudioFormat::Int16);
     for (int count : {1, 2})
       {
@@ -356,16 +472,8 @@ namespace
       }
     return channels;
 #else
+    Q_UNUSED (sample_rate);
     return device.supportedChannelCounts ();
-#endif
-  }
-
-  bool supports_audio_pcm (AudioDeviceInfo const& device)
-  {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    return !audio_channel_counts (device).isEmpty ();
-#else
-    return device.supportedCodecs ().contains ("audio/pcm");
 #endif
   }
 
@@ -700,7 +808,6 @@ private:
 
   QComboBox region_combo_box_;
   QComboBox mode_combo_box_;
-  QComboBox voices_combo_box_;
   FrequencyLineEdit frequency_line_edit_;
   QLineEdit description_line_edit_;
   QLineEdit source_line_edit_;
@@ -812,7 +919,7 @@ public:
                  , QDir const& temp_directory
                  , QSettings * settings
                  , LogBook * logbook
-                 , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib);
+                 , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate);
   ~impl ();
 
   bool have_rig ();
@@ -869,11 +976,24 @@ private:
 
   void read_settings ();
   void write_settings ();
+  friend class Configuration;
+  bool save_decode_rules (DecodeRules::RuleSettings const&, DecodeRules::BuiltinRuleSettings const&, QWidget *);
+  void apply_decode_rules (DecodeRules::RuleSettings, DecodeRules::BuiltinRuleSettings const&);
+  void refresh_decode_rule_summary ();
+  void bind_rule_preview (DecodeRulesEditorWidget&, QString const& key);
+  void set_decode_rule_samples_active (bool);
+  void recover_decode_rules ();
 
   void find_audio_devices ();
   AudioDeviceInfo find_audio_device (AudioDirection, QComboBox *, QString const& device_name);
   void load_audio_devices (AudioDirection, QComboBox *, AudioDeviceInfo *);
+  void populate_audio_devices (AudioDirection, QComboBox *, AudioDeviceInfo *,
+                               QList<AudioDeviceInfo> const& devices);
   void update_audio_channels (QComboBox const *, int, QComboBox *, bool);
+  bool is_local_audio_output_active () const;
+  QString output_channel_issue (int device_index, AudioDevice::Channel channel) const;
+  void update_output_channel_status ();
+  void restore_output_audio_channel (AudioDevice::Channel channel);
 
   void load_network_interfaces (CheckableItemComboBox *, QStringList current);
   Q_SLOT void validate_network_interfaces (QString const&);
@@ -895,6 +1015,31 @@ private:
     return (WSJT_RIG_NONE_CAN_SPLIT || !operating_rig_is_dummy ())
       && params.split_mode != TransceiverFactory::split_mode_none;
   }
+  // What the rig's current VFO should read back as. Readiness is judged on
+  // this, not on configured_mode (): with a receive-mode override the Rx VFO
+  // is meant to differ, and comparing against the Tx mode would never match.
+  Transceiver::MODE expected_rig_mode () const
+  {
+    auto const rx = effective_receive_mode ();
+    return rx == Transceiver::UNK ? configured_mode () : rx;
+  }
+  Transceiver::MODE effective_receive_mode () const
+  {
+    return split_receive_mode_available () ? receive_mode_override_ : Transceiver::UNK;
+  }
+  // Whether the rig can hold the CW mode on its Rx VFO while transmitting in
+  // a data mode on the other. The Tx dial offset depends on the same answer,
+  // so both must read it here rather than each deciding for itself.
+  bool split_receive_mode_available () const
+  {
+    auto const& params = operating_rig_params ();
+    if (configured_mode () == Transceiver::UNK) return false;   // "None": hands off
+    if (params.split_mode != TransceiverFactory::split_mode_rig) return false;
+    if (!split_mode ()) return false;
+    auto const& rigs = transceiver_factory_.supported_transceivers ();
+    auto const rig = rigs.find (params.rig_name);
+    return rig != rigs.end () && rig->can_set_split_mode_;
+  }
   TransceiverFactory::ParameterPack const& operating_rig_params () const
   {
     return rig_active_ ? opened_rig_params_ : rig_params_;
@@ -905,12 +1050,14 @@ private:
   }
   MODE configured_mode () const;
   void send_transceiver (MODE = Transceiver::UNK, MODE tx_mode = Transceiver::UNK,
+                         RigFrequency::Request const& rx_request = {},
                          RigFrequency::Request const& tx_request = {});
   bool prepare_radio_mode ();
   void handle_mode_status (Transceiver::ModeStatus const&, unsigned);
   void notify_mode_control (RadioModePolicy::State);
-  enum class TestPttState { Idle, Preparing, Active };
+  enum class TestPttState { Idle, Opening, Preparing, Active };
   void set_test_ptt_state (TestPttState, QString const& status = {});
+  void prepare_test_ptt ();
   void finish_test_ptt_preparation ();
   void stop_test_ptt ();
   bool open_rig (bool force = false, TransceiverFactory::ParameterPack const * parameters = nullptr);
@@ -927,12 +1074,17 @@ private:
                                int result, quint64 stream_generation,
                                quint64 stream_lifetime, QString const& message);
   static qint64 recovery_now ();
+  bool rig_reported_online () const { return rig_active_ && recovery_cat_online_; }
+  bool rig_params_match (TransceiverFactory::ParameterPack const& draft,
+                         TransceiverFactory::ParameterPack const& active) const;
   bool rig_restart_required (TransceiverFactory::ParameterPack const&, bool) const;
   bool tx_inhibit_blocks_rig_restart (TransceiverFactory::ParameterPack const&, bool) const;
   void warn_tx_inhibit_restart_blocked ();
   //bool set_mode ();
   void close_rig (bool failed = false);
   TransceiverFactory::ParameterPack gather_rig_data ();
+  TransceiverFactory::ParameterPack current_rig_data () const;
+  bool rig_available (QString const&) const;
   static void populate_rig_selector (QComboBox&, TransceiverFactory::Transceivers const&, QString const& saved_rig);
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
@@ -997,7 +1149,6 @@ private:
   Q_SLOT void delete_macro ();
   void delete_selected_macros (QModelIndexList);
   void move_selected_macros (int);
-  void move_selected_highlighting_rule (int);
   void after_CTY_downloaded();
   void set_CTY_DAT_version(QString const& version);
   void error_during_CTY_download (QString const& reason);
@@ -1019,15 +1170,11 @@ private:
   void update_DXCC_control_availability ();
   Q_SLOT void on_PWR_and_SWR_check_box_toggled (bool);
   void update_PWR_and_SWR_control_availability ();
-  void apply_color_preset (DecodeHighlightingModel::ColorPreset const& preset);
-  void reset_highlighting (QString const& confirmation, DecodeHighlightingModel::HighlightItems const& items);
   QString adif_log_path (QString const& custom) const
   {
     return custom.isEmpty () ? writable_file_path (writeable_data_dir_, "wsjtx_log.adi") : custom;
   }
   void update_highlighting_rules ();
-  Q_SLOT void on_move_highlighting_up_push_button_clicked (bool = false);
-  Q_SLOT void on_move_highlighting_down_push_button_clicked (bool = false);
   Q_SLOT void on_rescan_log_push_button_clicked (bool);
   Q_SLOT void on_history_sources_push_button_clicked (bool);
   Q_SLOT void on_CTY_download_button_clicked (bool);
@@ -1054,52 +1201,26 @@ private:
   Q_SLOT void on_cbSortAlphabetically_clicked(bool);
   Q_SLOT void on_cbHideCARD_clicked(bool);
   Q_SLOT void on_Contest_Name_editingFinished ();
-  Q_SLOT void on_Blacklist1_editingFinished ();
-  Q_SLOT void on_Blacklist2_editingFinished ();
-  Q_SLOT void on_Blacklist3_editingFinished ();
-  Q_SLOT void on_Blacklist4_editingFinished ();
-  Q_SLOT void on_Blacklist5_editingFinished ();
-  Q_SLOT void on_Blacklist6_editingFinished ();
-  Q_SLOT void on_Blacklist7_editingFinished ();
-  Q_SLOT void on_Blacklist8_editingFinished ();
-  Q_SLOT void on_Blacklist9_editingFinished ();
-  Q_SLOT void on_Blacklist10_editingFinished ();
-  Q_SLOT void on_Blacklist11_editingFinished ();
-  Q_SLOT void on_Blacklist12_editingFinished ();
-  Q_SLOT void on_Whitelist1_editingFinished ();
-  Q_SLOT void on_Whitelist2_editingFinished ();
-  Q_SLOT void on_Whitelist3_editingFinished ();
-  Q_SLOT void on_Whitelist4_editingFinished ();
-  Q_SLOT void on_Whitelist5_editingFinished ();
-  Q_SLOT void on_Whitelist6_editingFinished ();
-  Q_SLOT void on_Whitelist7_editingFinished ();
-  Q_SLOT void on_Whitelist8_editingFinished ();
-  Q_SLOT void on_Whitelist9_editingFinished ();
-  Q_SLOT void on_Whitelist10_editingFinished ();
-  Q_SLOT void on_Whitelist11_editingFinished ();
-  Q_SLOT void on_Whitelist12_editingFinished ();
-  Q_SLOT void on_Pass1_editingFinished ();
-  Q_SLOT void on_Pass2_editingFinished ();
-  Q_SLOT void on_Pass3_editingFinished ();
-  Q_SLOT void on_Pass4_editingFinished ();
-  Q_SLOT void on_Pass5_editingFinished ();
-  Q_SLOT void on_Pass6_editingFinished ();
-  Q_SLOT void on_Pass7_editingFinished ();
-  Q_SLOT void on_Pass8_editingFinished ();
-  Q_SLOT void on_Pass9_editingFinished ();
-  Q_SLOT void on_Pass10_editingFinished ();
-  Q_SLOT void on_Pass11_editingFinished ();
-  Q_SLOT void on_Pass12_editingFinished ();
-  Q_SLOT void on_Territory1_editingFinished ();
-  Q_SLOT void on_Territory2_editingFinished ();
-  Q_SLOT void on_Territory3_editingFinished ();
-  Q_SLOT void on_Territory4_editingFinished ();
-  Q_SLOT void on_highlight_orange_callsigns_editingFinished ();
-  Q_SLOT void on_highlight_blue_callsigns_editingFinished ();
-  Q_SLOT void on_voices_combo_box_currentIndexChanged (int);
   Q_SLOT void on_pb_test_alerts_clicked (bool);
-  void read_voices ();
-  void read_voice_directory ();
+  void show_sound_sets (int index);
+  Q_SLOT void on_manage_alert_sounds_clicked ();
+  enum class TxOutputKind {Local, HamlibNetwork, Tci};
+  struct TxOutputInfo
+  {
+    TxOutputKind kind {TxOutputKind::Local};
+    AudioDeviceInfo device {};
+    QString settings_name {};
+  };
+  TxOutputInfo current_tx_output () const;
+  AlertOutputPin current_alert_pin () const;
+  void test_alert_sound (QString const&, QWidget *, AlertOutputPin const&,
+                         std::optional<TxOutputInfo> const& proposed_tx = {}) const;
+  static bool alert_collides_with_tx (TxOutputInfo const&, AudioDeviceInfo const&);
+  QString alert_output_label (AlertOutputPin const&, AudioDeviceInfo const&,
+                              QList<AudioDeviceInfo> const&, bool matches_tx) const;
+  void load_alert_audio_devices ();
+  void update_alert_audio_status ();
+  AudioDeviceInfo checked_alert_output () const;
 
   // typenames used as arguments must match registered type names :(
   Q_SIGNAL void start_transceiver (unsigned seqeunce_number) const;
@@ -1214,6 +1335,7 @@ private:
   std::optional<Frequency> observed_rig_tx_;
   quint64 observed_rig_tx_serial_ = 0;
   std::optional<bool> observed_rig_split_;
+  RigFrequency::Request dispatched_rx_ {};
   RigFrequency::Request dispatched_tx_ {};
   bool deferred_frequency_retry_scheduled_ = false;
   std::function<RigFrequencyChangePolicy::Activity ()> frequency_activity_provider_;
@@ -1241,9 +1363,16 @@ private:
   StationDialog * station_dialog_;
 
   DecodeHighlightingModel decode_highlighing_model_;
-  DecodeHighlightingModel next_decode_highlighing_model_;
   HighlightingRules::HighlightingRuleItems highlighting_rule_items_;
   HighlightingRules::RuleSet highlighting_rules_;
+  DecodeRules::DecodeRuleProfile decode_rule_profile_;
+  DecodeRules::BuiltinRuleSettings next_builtin_rules_;
+  std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)> builtin_rule_preview_;
+  QList<DecodeRules::PolicyRule> next_decode_rules_;
+  std::function<QList<DecodeRules::EditorSample> ()> decode_rule_samples_;
+  bool decode_rule_samples_loaded_ {false};
+  bool direct_rule_editor_active_ {false};
+  DecodeRulesEditorWidget * decode_rules_editor_ {nullptr};
   bool highlight_by_mode_;
   bool best_sp_new_dxcc_ {true};
   bool best_sp_new_call_on_band_ {true};
@@ -1258,13 +1387,12 @@ private:
   bool highlight_only_fields_;
   bool include_WAE_entities_;
   bool highlight_73_;
-  bool highlight_orange_;
-  bool highlight_blue_;
   bool bSpecialOp_;
   bool alternate_erase_button_;
   bool show_country_names_;
   int LotW_days_since_upload_;
-  int voice_;
+  int sound_set_ {};
+  bool sound_set_unavailable_ {};
 
   TransceiverFactory::ParameterPack rig_params_;
   TransceiverFactory::ParameterPack presented_rig_params_;
@@ -1299,52 +1427,11 @@ private:
   QString FD_exchange_;
   QString RTTY_exchange_;
   QString Contest_Name_;
-  QString Blacklist1_;
-  QString Blacklist2_;
-  QString Blacklist3_;
-  QString Blacklist4_;
-  QString Blacklist5_;
-  QString Blacklist6_;
-  QString Blacklist7_;
-  QString Blacklist8_;
-  QString Blacklist9_;
-  QString Blacklist10_;
-  QString Blacklist11_;
-  QString Blacklist12_;
-  QString Whitelist1_;
-  QString Whitelist2_;
-  QString Whitelist3_;
-  QString Whitelist4_;
-  QString Whitelist5_;
-  QString Whitelist6_;
-  QString Whitelist7_;
-  QString Whitelist8_;
-  QString Whitelist9_;
-  QString Whitelist10_;
-  QString Whitelist11_;
-  QString Whitelist12_;
-  QString Pass1_;
-  QString Pass2_;
-  QString Pass3_;
-  QString Pass4_;
-  QString Pass5_;
-  QString Pass6_;
-  QString Pass7_;
-  QString Pass8_;
-  QString Pass9_;
-  QString Pass10_;
-  QString Pass11_;
-  QString Pass12_;
-  QString Territory1_;
-  QString Territory2_;
-  QString Territory3_;
-  QString Territory4_;
-  QString highlight_orange_callsigns_;
-  QString highlight_blue_callsigns_;
   QString cloudLogApiUrl_;
   QString cloudLogApiKey_;
   QString cloudLogRadioName_;
-  QDir voice_directory_;
+  AlertSoundSets sounds_;
+  AlertSoundSets next_sounds_;
   bool send_to_eqsl_;
   QString eqsl_username_;
   QString eqsl_passwd_;
@@ -1420,12 +1507,6 @@ private:
   bool bSuperFox_;
   bool Individual_Contest_Name_;
   bool NCCC_Sprint_;
-  bool Blacklisted_;
-  bool Whitelisted_;
-  bool AlwaysPass_;
-  bool filters_for_Wait_and_Pounce_only_;
-  bool filters_for_word2_;
-  bool twoDays_;
   bool bCloudLog_;
   bool cloudLogRadioEnabled_;
   int  SelectedActivity_;
@@ -1447,35 +1528,20 @@ private:
   bool udpWindowToFront_;
   bool udpWindowRestore_;
   DataMode data_mode_;
+  Transceiver::MODE receive_mode_override_ {Transceiver::UNK};
   bool bLowSidelobes_;
   bool sortAlphabetically_;
   bool hideCARD_;
   bool AzElExtraLines_;
   bool pwrBandTxMemory_;
   bool pwrBandTuneMemory_;
-  bool highlight_DXcall_;
   bool clear_DXcall_;
-  bool highlight_DXgrid_;
   bool clear_DXgrid_;
   bool erase_BandActivity_;
   bool set_RXtoTX_;
-  bool alert_CQ_;
-  bool alert_MyCall_;
-  bool alert_DXCC_;
-  bool alert_DXCCOB_;
-  bool alert_Grid_;
-  bool alert_GridOB_;
-  bool alert_Continent_;
-  bool alert_ContinentOB_;
-  bool alert_CQZ_;
-  bool alert_CQZOB_;
-  bool alert_ITUZ_;
-  bool alert_ITUZOB_;
-  bool alert_DXcall_;
-  bool alert_Wanted_;
-  bool alert_QSYmessage_;
-  bool alert_Enabled_;
+  bool alert_Enabled_ {false};
 
+  unsigned const input_sample_rate_;
   AudioDeviceInfo audio_input_device_;
   AudioDeviceInfo next_audio_input_device_;
   AudioDevice::Channel audio_input_channel_;
@@ -1484,6 +1550,10 @@ private:
   AudioDeviceInfo next_audio_output_device_;
   AudioDevice::Channel audio_output_channel_;
   AudioDevice::Channel next_audio_output_channel_;
+  AlertOutputPin alert_output_pin_;
+  mutable QString alert_audio_issue_;
+  QString default_output_channel_tooltip_;
+  TxOutputInfo committed_tx_output_;
   FileDownload cty_download_;
   FileDownload call3_download_;
   bool call3_download_active_ {false};
@@ -1507,8 +1577,8 @@ private:
 // delegate to implementation class
 Configuration::Configuration (QNetworkAccessManager * network_manager, QDir const& temp_directory,
                               QSettings * settings, LogBook * logbook, QWidget * parent,
-                              SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib)
-  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports, hamlib}
+                              SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate)
+  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports, hamlib, input_sample_rate}
 {
 }
 
@@ -1606,6 +1676,14 @@ AudioDevice::Channel Configuration::audio_output_channel () const
 {
   return m_->rig_params_.hamlib_audio_tx ? AudioDevice::Mono : m_->audio_output_channel_;
 }
+void Configuration::test_alert_sound (QString const& file, QWidget * parent) const
+{
+  m_->test_alert_sound (file, parent, m_->alert_output_pin_);
+}
+QString Configuration::alert_audio_output_name () const {return m_->alert_output_pin_.name;}
+AudioDeviceInfo Configuration::alert_audio_output () const {return m_->checked_alert_output ();}
+QString Configuration::alert_audio_issue () const {return m_->alert_audio_issue_;}
+void Configuration::select_alert_output () {m_->find_tab (m_->ui_->alert_sound_output_combo_box);}
 qint32 Configuration::hamlib_audio_rx_attenuation_db () const {return m_->hamlib_audio_rx_attenuation_db_;}
 bool Configuration::hamlib_audio_rx () const {return m_->rig_params_.hamlib_audio_rx;}
 bool Configuration::hamlib_audio_tx () const {return m_->rig_params_.hamlib_audio_tx;}
@@ -1722,17 +1800,54 @@ bool Configuration::twoPass() const {return m_->twoPass_;}
 bool Configuration::superFox() const {return m_->bSuperFox_;}
 bool Configuration::Individual_Contest_Name() const {return m_->Individual_Contest_Name_;}
 bool Configuration::NCCC_Sprint() const {return m_->NCCC_Sprint_;}
-bool Configuration::Blacklisted() const {return m_->Blacklisted_;}
-bool Configuration::Whitelisted() const {return m_->Whitelisted_;}
-bool Configuration::AlwaysPass() const {return m_->AlwaysPass_;}
-bool Configuration::filters_for_Wait_and_Pounce_only() const {return m_->filters_for_Wait_and_Pounce_only_;}
-bool Configuration::filters_for_word2() const {return m_->filters_for_word2_;}
-bool Configuration::twoDays() const {return m_->twoDays_;}
+bool Configuration::Blacklisted() const {return builtin_decode_rules ().enabled (QStringLiteral ("Blacklisted"));}
+bool Configuration::Whitelisted() const {return builtin_decode_rules ().enabled (QStringLiteral ("Whitelisted"));}
+bool Configuration::AlwaysPass() const {return builtin_decode_rules ().enabled (QStringLiteral ("AlwaysPass"));}
+bool Configuration::filters_for_Wait_and_Pounce_only() const {return builtin_decode_rules ().enabled (QStringLiteral ("FiltersForWaitAndPounceOnly"));}
+bool Configuration::filters_for_word2() const {return builtin_decode_rules ().enabled (QStringLiteral ("FiltersForWord2"));}
+bool Configuration::twoDays() const {return builtin_decode_rules ().enabled (QStringLiteral ("TwoDays"));}
 bool Configuration::PWR_and_SWR () const {return m_->PWR_and_SWR_;}
 bool Configuration::check_SWR () const {return m_->check_SWR_;}
 bool Configuration::x2ToneSpacing() const {return m_->x2ToneSpacing_;}
 bool Configuration::x4ToneSpacing() const {return m_->x4ToneSpacing_;}
 bool Configuration::split_mode () const {return m_->split_mode ();}
+bool Configuration::split_receive_mode_available () const
+{return m_->split_receive_mode_available ();}
+Transceiver::MODE Configuration::receive_mode_override () const
+{return m_->receive_mode_override_;}
+bool Configuration::receive_mode_override (Transceiver::MODE m, bool send)
+{
+  if (m_->receive_mode_override_ == m) return false;
+  m_->receive_mode_override_ = m;
+  if (send) send_receive_mode ();
+  return true;
+}
+
+void Configuration::send_receive_mode ()
+{
+  auto const m = m_->receive_mode_override_;
+  // Not via prepare_radio_mode (): it returns early while the policy is
+  // Preparing, and again once the mode it tracks already matches -- neither
+  // of which knows the Rx VFO's mode has to change.
+  // Without split receive no command carries the override, so there is
+  // nothing to change on the rig.
+  if (!m_->split_receive_mode_available ())
+    {
+      if (m != Transceiver::UNK)
+        LOG_WARN (QString {"receive mode %1 not sent: rig cannot hold separate VFO modes"}
+                  .arg (enum_to_qstring (m)));
+      return;
+    }
+  if (!m_->have_rig () || !m_->cached_rig_state_.frequency ()
+      || !m_->frequency_change_allowed (RigFrequencyChangePolicy::ChangeKind::NominalQsy))
+    {
+      LOG_WARN (QString {"receive mode %1 not sent: rig not ready"}.arg (enum_to_qstring (m)));
+      return;
+    }
+  m_->cached_rig_state_.online (true);
+  LOG_DEBUG (QString {"receive mode %1 sent"}.arg (enum_to_qstring (m)));
+  m_->send_transceiver (m_->configured_mode ());
+}
 QString Configuration::opCall() const {return m_->opCall_;}
 void Configuration::opCall (QString const& call) {m_->opCall_ = call;}
 QString Configuration::udp_server_name () const {return m_->udp_server_name_;}
@@ -1766,6 +1881,84 @@ LotWUsers const& Configuration::lotw_users () const {return m_->lotw_users_;}
 DecodeHighlightingModel const& Configuration::decode_highlighting () const {return m_->decode_highlighing_model_;}
 HighlightingRules::RuleSet const& Configuration::highlighting_rules () const {return m_->highlighting_rules_;}
 HighlightingRules::HighlightingRuleItems const& Configuration::highlighting_rule_items () const {return m_->highlighting_rule_items_;}
+DecodeRules::PolicySet const * Configuration::decode_rule_policy () const {return m_->decode_rule_profile_.custom.policy.get ();}
+bool Configuration::decode_rule_filters_enabled () const {return m_->decode_rule_profile_.custom.filters_enabled;}
+DecodeRules::BuiltinRuleSettings const& Configuration::builtin_decode_rules () const {return m_->decode_rule_profile_.builtins;}
+bool Configuration::unified_decode_rules_available () const {return m_->decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid;}
+void Configuration::select_decode_rules_page ()
+{
+  m_->ui_->configuration_tabs->setCurrentWidget (m_->ui_->decode_rules_tab);
+}
+bool Configuration::edit_decode_rules (QWidget * parent)
+{
+  if (!unified_decode_rules_available () || m_->isVisible () || m_->direct_rule_editor_active_) return false;
+  QScopedValueRollback<bool> editing {m_->direct_rule_editor_active_, true};
+  auto const& profile = m_->decode_rule_profile_;
+  DecodeRulesDialog dialog {profile.custom.rules, m_->decode_rule_samples_ ? m_->decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
+                            parent, profile.builtins, m_->builtin_rule_preview_, m_->alert_Enabled_, m_->decoded_text_font_};
+  dialog.setWindowModality (Qt::WindowModal);
+  m_->bind_rule_preview (dialog.editor (), QStringLiteral ("Configuration/window/filterPreview"));
+  dialog.prepare_direct_apply ();
+  while (dialog.exec () == QDialog::Accepted)
+    {
+      if (profile.custom.rules == dialog.rules () && profile.builtins == dialog.builtins ()) return false;
+      auto rules = DecodeRules::compile_rule_settings (dialog.rules ());
+      if (!m_->save_decode_rules (rules, dialog.builtins (), parent)) continue;
+      m_->apply_decode_rules (std::move (rules), dialog.builtins ());
+      return true;
+    }
+  return false;
+}
+bool Configuration::set_decode_rule_menu_switch (QString const& key, bool enabled)
+{
+  if (m_->direct_rule_editor_active_ || m_->isVisible ()) return false;
+  auto& current = m_->decode_rule_profile_;
+  auto builtins = current.builtins;
+  if (builtins.options.value (key).userType () != QMetaType::Bool) return false;
+  if (builtins.enabled (key) == enabled) return true;
+  if (!unified_decode_rules_available ())
+    {
+      auto const& source = *m_->settings_;
+      if (source.status () == QSettings::FormatError) return false;
+      QSettings writer {source.fileName (), source.format ()};
+      writer.beginGroup (source.group ());
+      writer.sync ();
+      if (writer.status () != QSettings::NoError) return false;
+      auto const legacy_key = QStringLiteral ("Common/") + key;
+      auto const previous = writer.value (legacy_key);
+      writer.setValue (legacy_key, enabled);
+      writer.sync ();
+      if (writer.status () != QSettings::NoError)
+        {
+          if (previous.isValid ()) writer.setValue (legacy_key, previous);
+          else writer.remove (legacy_key);
+          return false;
+        }
+      if (key == QLatin1String ("HighlightWhitelistEntries"))
+        current.builtins.options.insert (QStringLiteral ("WantedWhitelist"),
+          enabled && writer.value (QStringLiteral ("Configuration/alert_Wanted"), false).toBool ());
+    }
+  else
+    {
+      builtins.options.insert (key, enabled);
+      if (!DecodeRules::save_decode_rule_profile (*m_->settings_, current.custom.rules, builtins)) return false;
+    }
+  current.builtins.options.insert (key, enabled);
+  Q_EMIT decode_rules_changed ();
+  return true;
+}
+
+void Configuration::set_builtin_decode_rule_preview (
+  std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)> preview)
+{
+  m_->builtin_rule_preview_ = std::move (preview);
+  if (m_->decode_rules_editor_) m_->decode_rules_editor_->set_builtin_preview (m_->builtin_rule_preview_);
+}
+void Configuration::set_decode_rule_samples (std::function<QList<DecodeRules::EditorSample> ()> samples)
+{
+  m_->decode_rule_samples_ = std::move (samples);
+  if (m_->decode_rules_editor_) m_->set_decode_rule_samples_active (m_->decode_rules_editor_->isVisible ());
+}
 bool Configuration::highlight_by_mode () const {return m_->highlight_by_mode_;}
 bool Configuration::best_sp_new_dxcc () const {return m_->best_sp_new_dxcc_;}
 bool Configuration::best_sp_new_call_on_band () const {return m_->best_sp_new_call_on_band_;}
@@ -1784,32 +1977,34 @@ void Configuration::set_worked_before_status (QString const& status, QString con
 bool Configuration::highlight_only_fields () const {return m_->highlight_only_fields_;}
 bool Configuration::include_WAE_entities () const {return m_->include_WAE_entities_;}
 bool Configuration::highlight_73 () const {return m_->highlight_73_;}
-bool Configuration::highlight_orange () const {return m_->highlight_orange_;}
-bool Configuration::highlight_blue () const {return m_->highlight_blue_;}
+bool Configuration::highlight_orange () const {return builtin_decode_rules ().enabled (QStringLiteral ("HighlightOrange"));}
+bool Configuration::highlight_blue () const {return builtin_decode_rules ().enabled (QStringLiteral ("HighlightBlue"));}
 bool Configuration::bSpecialOp () const {return m_->bSpecialOp_;}
 bool Configuration::alternate_erase_button () const {return m_->alternate_erase_button_;}
 bool Configuration::show_country_names () const {return m_->show_country_names_;}
-bool Configuration::highlight_DXcall () const {return m_->highlight_DXcall_;}
+bool Configuration::highlight_DXcall () const {return builtin_decode_rules ().enabled (QStringLiteral ("highlight_DXcall"));}
 bool Configuration::clear_DXcall () const {return m_->clear_DXcall_;}
-bool Configuration::highlight_DXgrid () const {return m_->highlight_DXgrid_;}
+bool Configuration::highlight_DXgrid () const {return builtin_decode_rules ().enabled (QStringLiteral ("highlight_DXgrid"));}
 bool Configuration::clear_DXgrid () const {return m_->clear_DXgrid_;}
 bool Configuration::erase_BandActivity () const {return m_->erase_BandActivity_;}
 bool Configuration::set_RXtoTX () const {return m_->set_RXtoTX_;}
-bool Configuration::alert_CQ () const {return m_->alert_CQ_;}
-bool Configuration::alert_MyCall () const {return m_->alert_MyCall_;}
-bool Configuration::alert_DXCC () const {return m_->alert_DXCC_;}
-bool Configuration::alert_DXCCOB () const {return m_->alert_DXCCOB_;}
-bool Configuration::alert_Grid () const {return m_->alert_Grid_;}
-bool Configuration::alert_GridOB () const {return m_->alert_GridOB_;}
-bool Configuration::alert_Continent () const {return m_->alert_Continent_;}
-bool Configuration::alert_ContinentOB () const {return m_->alert_ContinentOB_;}
-bool Configuration::alert_CQZ () const {return m_->alert_CQZ_;}
-bool Configuration::alert_CQZOB () const {return m_->alert_CQZOB_;}
-bool Configuration::alert_ITUZ () const {return m_->alert_ITUZ_;}
-bool Configuration::alert_ITUZOB () const {return m_->alert_ITUZOB_;}
-bool Configuration::alert_DXcall () const {return m_->alert_DXcall_;}
-bool Configuration::alert_Wanted () const {return m_->alert_Wanted_;}
-bool Configuration::alert_QSYmessage () const {return m_->alert_QSYmessage_;}
+bool Configuration::alert_CQ () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_CQ"));}
+bool Configuration::alert_MyCall () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_MyCall"));}
+bool Configuration::alert_DXCC () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_DXCC"));}
+bool Configuration::alert_DXCCOB () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_DXCCOB"));}
+bool Configuration::alert_Grid () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_Grid"));}
+bool Configuration::alert_GridOB () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_GridOB"));}
+bool Configuration::alert_Continent () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_Continent"));}
+bool Configuration::alert_ContinentOB () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_ContinentOB"));}
+bool Configuration::alert_CQZ () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_CQZ"));}
+bool Configuration::alert_CQZOB () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_CQZOB"));}
+bool Configuration::alert_ITUZ () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_ITUZ"));}
+bool Configuration::alert_ITUZOB () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_ITUZOB"));}
+bool Configuration::alert_DXcall () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_DXcall"));}
+bool Configuration::alert_Wanted () const {auto const& rules = builtin_decode_rules ();
+  return rules.enabled (QStringLiteral ("WantedOrange")) || rules.enabled (QStringLiteral ("WantedBlue"))
+    || rules.enabled (QStringLiteral ("WantedWhitelist"));}
+bool Configuration::alert_QSYmessage () const {return builtin_decode_rules ().enabled (QStringLiteral ("alert_QSYmessage"));}
 bool Configuration::alert_Enabled () const {return m_->alert_Enabled_;}
 
 
@@ -1839,6 +2034,12 @@ void Configuration::enable_calibration (bool on)
 bool Configuration::is_transceiver_online () const
 {
   return m_->rig_active_;
+}
+
+bool Configuration::rig_unavailable () const
+{
+  auto const& rig = m_->rig_params_.rig_name;
+  return !m_->rig_active_ && !rig.isEmpty () && !m_->rig_available (rig);
 }
 
 bool Configuration::is_dummy_rig () const
@@ -1977,7 +2178,7 @@ bool Configuration::transceiver_tx_frequency (Frequency f, RigFrequencyChangePol
 
 bool Configuration::prepare_radio_mode ()
 {
-  return m_->prepare_radio_mode ();
+  return !rig_unavailable () && m_->prepare_radio_mode ();
 }
 
 bool Configuration::radio_mode_ready () const
@@ -2254,237 +2455,44 @@ QString Configuration::Contest_Name() const
   return m_->Contest_Name_;
 }
 
-QString Configuration::Blacklist1() const
-{
-  return m_->Blacklist1_;
-}
-
-QString Configuration::Blacklist2() const
-{
-  return m_->Blacklist2_;
-}
-
-QString Configuration::Blacklist3() const
-{
-  return m_->Blacklist3_;
-}
-
-QString Configuration::Blacklist4() const
-{
-  return m_->Blacklist4_;
-}
-
-QString Configuration::Blacklist5() const
-{
-  return m_->Blacklist5_;
-}
-
-QString Configuration::Blacklist6() const
-{
-  return m_->Blacklist6_;
-}
-
-QString Configuration::Blacklist7() const
-{
-  return m_->Blacklist7_;
-}
-
-QString Configuration::Blacklist8() const
-{
-  return m_->Blacklist8_;
-}
-
-QString Configuration::Blacklist9() const
-{
-  return m_->Blacklist9_;
-}
-
-QString Configuration::Blacklist10() const
-{
-  return m_->Blacklist10_;
-}
-
-QString Configuration::Blacklist11() const
-{
-  return m_->Blacklist11_;
-}
-
-QString Configuration::Blacklist12() const
-{
-  return m_->Blacklist12_;
-}
-
-QString Configuration::Whitelist1() const
-{
-  return m_->Whitelist1_;
-}
-
-QString Configuration::Whitelist2() const
-{
-  return m_->Whitelist2_;
-}
-
-QString Configuration::Whitelist3() const
-{
-  return m_->Whitelist3_;
-}
-
-QString Configuration::Whitelist4() const
-{
-  return m_->Whitelist4_;
-}
-
-QString Configuration::Whitelist5() const
-{
-  return m_->Whitelist5_;
-}
-
-QString Configuration::Whitelist6() const
-{
-  return m_->Whitelist6_;
-}
-
-QString Configuration::Whitelist7() const
-{
-  return m_->Whitelist7_;
-}
-
-QString Configuration::Whitelist8() const
-{
-  return m_->Whitelist8_;
-}
-
-QString Configuration::Whitelist9() const
-{
-  return m_->Whitelist9_;
-}
-
-QString Configuration::Whitelist10() const
-{
-  return m_->Whitelist10_;
-}
-
-QString Configuration::Whitelist11() const
-{
-  return m_->Whitelist11_;
-}
-
-QString Configuration::Whitelist12() const
-{
-  return m_->Whitelist12_;
-}
-
-QString Configuration::Pass1() const
-{
-  return m_->Pass1_;
-}
-
-QString Configuration::Pass2() const
-{
-  return m_->Pass2_;
-}
-
-QString Configuration::Pass3() const
-{
-  return m_->Pass3_;
-}
-
-QString Configuration::Pass4() const
-{
-  return m_->Pass4_;
-}
-
-QString Configuration::Pass5() const
-{
-  return m_->Pass5_;
-}
-
-QString Configuration::Pass6() const
-{
-  return m_->Pass6_;
-}
-
-QString Configuration::Pass7() const
-{
-  return m_->Pass7_;
-}
-
-QString Configuration::Pass8() const
-{
-  return m_->Pass8_;
-}
-
-QString Configuration::Pass9() const
-{
-  return m_->Pass9_;
-}
-
-QString Configuration::Pass10() const
-{
-  return m_->Pass10_;
-}
-
-QString Configuration::Pass11() const
-{
-  return m_->Pass11_;
-}
-
-QString Configuration::Pass12() const
-{
-  return m_->Pass12_;
-}
-
 QString Configuration::Territory1() const
 {
-  return m_->Territory1_;
+  return builtin_decode_rules ().text (QStringLiteral ("Territory1"));
 }
 
 QString Configuration::Territory2() const
 {
-  return m_->Territory2_;
+  return builtin_decode_rules ().text (QStringLiteral ("Territory2"));
 }
 
 QString Configuration::Territory3() const
 {
-  return m_->Territory3_;
+  return builtin_decode_rules ().text (QStringLiteral ("Territory3"));
 }
 
 QString Configuration::Territory4() const
 {
-  return m_->Territory4_;
+  return builtin_decode_rules ().text (QStringLiteral ("Territory4"));
 }
 
-QString Configuration::highlight_orange_callsigns() const
+QString Configuration::alert_sound_file (QString const& key) const
 {
-  return m_->highlight_orange_callsigns_;
-}
-
-QString Configuration::highlight_blue_callsigns() const
-{
-  return m_->highlight_blue_callsigns_;
-}
-
-QDir Configuration::voice_directory () const
-{
-  return m_->voice_directory_;
+  return m_->sounds_.file (m_->sound_set_, key);
 }
 
 QStringList Configuration::pass_keywords() const
 {
-  return {m_->Pass1_, m_->Pass2_, m_->Pass3_, m_->Pass4_, m_->Pass5_, m_->Pass6_,
-          m_->Pass7_, m_->Pass8_, m_->Pass9_, m_->Pass10_, m_->Pass11_, m_->Pass12_};
+  return builtin_decode_rules ().entries (QStringLiteral ("Pass"));
 }
 
 QStringList Configuration::blacklist_keywords() const
 {
-  return {m_->Blacklist1_, m_->Blacklist2_, m_->Blacklist3_, m_->Blacklist4_, m_->Blacklist5_, m_->Blacklist6_,
-          m_->Blacklist7_, m_->Blacklist8_, m_->Blacklist9_, m_->Blacklist10_, m_->Blacklist11_, m_->Blacklist12_};
+  return builtin_decode_rules ().entries (QStringLiteral ("Blacklist"));
 }
 
 QStringList Configuration::whitelist_keywords() const
 {
-  return {m_->Whitelist1_, m_->Whitelist2_, m_->Whitelist3_, m_->Whitelist4_, m_->Whitelist5_, m_->Whitelist6_,
-          m_->Whitelist7_, m_->Whitelist8_, m_->Whitelist9_, m_->Whitelist10_, m_->Whitelist11_, m_->Whitelist12_};
+  return builtin_decode_rules ().entries (QStringLiteral ("Whitelist"));
 }
 
 auto Configuration::special_op_id () const -> SpecialOperatingActivity
@@ -2600,7 +2608,9 @@ namespace
 
 bool Configuration::impl::eventFilter (QObject *object, QEvent *event)
 {
-  if (object == ui_->frequencies_tab)
+  if (object == decode_rules_editor_ && event->type () == QEvent::Show && !decode_rule_samples_loaded_)
+    set_decode_rule_samples_active (true);
+  else if (object == ui_->frequencies_tab)
     {
       if (event->type () == QEvent::Show || event->type () == QEvent::Hide)
         {
@@ -2780,7 +2790,7 @@ bool Configuration::impl::move_settings_focus (QList<QWidget *> const& path, int
 
 Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network_manager
                            , QDir const& temp_directory, QSettings * settings, LogBook * logbook
-                           , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib)
+                           , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate)
   : QDialog {parent}
   , construction_trace_ {"configuration.construct"}
   , self_ {self}
@@ -2811,8 +2821,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , highlight_only_fields_ {false}
   , include_WAE_entities_ {false}
   , highlight_73_ {false}
-  , highlight_orange_ {false}
-  , highlight_blue_ {false}
   , bSpecialOp_ {false}
   , alternate_erase_button_ {false}
   , show_country_names_ {false}
@@ -2831,6 +2839,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
                                 // saved in settings
   , udp_server_name_edited_ {false}
   , dns_lookup_id_ {-1}
+  , input_sample_rate_ {input_sample_rate}
   , audio_input_channel_ {AudioDevice::Mono}
   , next_audio_input_channel_ {AudioDevice::Mono}
   , audio_output_channel_ {AudioDevice::Mono}
@@ -2934,68 +2943,16 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   update_rig_invariants_when_checked (ui_->split_mode_button_group);
   update_rig_invariants_when_checked (ui_->TX_mode_button_group);
   update_rig_invariants_when_checked (ui_->TX_audio_source_button_group);
+  for (auto field : {ui_->network_username_line_edit, ui_->network_password_line_edit})
+    connect (field, &QLineEdit::textChanged, this, &Configuration::impl::set_rig_invariants);
+  for (auto route : {ui_->hamlib_audio_rx_check_box, ui_->hamlib_audio_tx_check_box})
+    connect (route, &QCheckBox::toggled, this, &Configuration::impl::set_rig_invariants);
   connect (ui_->tci_audio_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
   connect (ui_->PWR_and_SWR_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
   connect (ui_->CAT_port_combo_box->lineEdit (), &QLineEdit::editingFinished,
            this, [this] { update_network_credentials (true); });
   connect (ui_->CAT_port_combo_box, QOverload<int>::of (&QComboBox::activated),
            this, [this] { update_network_credentials (true); });
-
-  auto set_accessible_line_edit_names = [] (QList<QLineEdit *> const& line_edits,
-                                            QString const& name_template) {
-    for (int index = 0; index < line_edits.size (); ++index)
-      {
-        line_edits.at (index)->setAccessibleName (name_template.arg (index + 1));
-      }
-  };
-  set_accessible_line_edit_names ({
-    ui_->Territory1,
-    ui_->Territory2,
-    ui_->Territory3,
-    ui_->Territory4,
-  }, tr ("Wanted territory %1"));
-  set_accessible_line_edit_names ({
-    ui_->Blacklist1,
-    ui_->Blacklist2,
-    ui_->Blacklist3,
-    ui_->Blacklist4,
-    ui_->Blacklist5,
-    ui_->Blacklist6,
-    ui_->Blacklist7,
-    ui_->Blacklist8,
-    ui_->Blacklist9,
-    ui_->Blacklist10,
-    ui_->Blacklist11,
-    ui_->Blacklist12,
-  }, tr ("Blacklist keyword %1"));
-  set_accessible_line_edit_names ({
-    ui_->Whitelist1,
-    ui_->Whitelist2,
-    ui_->Whitelist3,
-    ui_->Whitelist4,
-    ui_->Whitelist5,
-    ui_->Whitelist6,
-    ui_->Whitelist7,
-    ui_->Whitelist8,
-    ui_->Whitelist9,
-    ui_->Whitelist10,
-    ui_->Whitelist11,
-    ui_->Whitelist12,
-  }, tr ("Whitelist keyword %1"));
-  set_accessible_line_edit_names ({
-    ui_->Pass1,
-    ui_->Pass2,
-    ui_->Pass3,
-    ui_->Pass4,
-    ui_->Pass5,
-    ui_->Pass6,
-    ui_->Pass7,
-    ui_->Pass8,
-    ui_->Pass9,
-    ui_->Pass10,
-    ui_->Pass11,
-    ui_->Pass12,
-  }, tr ("Always pass keyword %1"));
 
   ui_->CAT_port_combo_box->setAccessibleName (tr ("CAT control port"));
   ui_->CAT_serial_baud_combo_box->setAccessibleName (tr ("CAT baud rate"));
@@ -3048,22 +3005,24 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
            this, &Configuration::impl::show_suggested_frequencies);
   connect (suggestions_dismiss_button_, &QPushButton::clicked,
            this, &Configuration::impl::dismiss_suggestions);
+  decode_rules_editor_ = new DecodeRulesEditorWidget {
+    next_decode_rules_, {},
+    ui_->decode_rules_editor_host, next_builtin_rules_, builtin_rule_preview_,
+    ui_->pbAlerts->isChecked (), next_decoded_text_font_};
+  ui_->decode_rules_editor_host_layout->addWidget (decode_rules_editor_, 1);
+  bind_rule_preview (*decode_rules_editor_, QStringLiteral ("Configuration/window/settingsPreview"));
+  decode_rules_editor_->installEventFilter (this);
+  connect (ui_->decode_rules_recover_button, &QPushButton::clicked, this, &Configuration::impl::recover_decode_rules);
+  connect (ui_->pbAlerts, &QPushButton::toggled, this, [this] (bool checked) {
+    if (decode_rules_editor_) decode_rules_editor_->set_audio_enabled (checked);
+    update_alert_audio_status ();
+  });
+  ui_->alert_audio_conflict_widget->hide ();
+  default_output_channel_tooltip_ = ui_->sound_output_channel_combo_box->toolTip ();
+  ui_->sound_output_channel_warning_label->hide ();
+  connect (ui_->open_alert_audio_button, &QPushButton::clicked, self_, &Configuration::select_alert_output);
+  ui_->manage_alert_sounds->setAccessibleDescription (tr ("Preview alerts and assign your own WAV files."));
   ui_->stations_table_view->setAccessibleName (tr ("Station information table"));
-  ui_->highlighting_list_view->setAccessibleName (tr ("Decode highlighting rules"));
-  ui_->highlighting_list_view->setAccessibleDescription (tr ("Highlighting rules and priorities for decoded messages."));
-  ui_->highlighting_actions_tool_button->setAccessibleName (tr ("Decode highlighting actions"));
-  ui_->highlighting_actions_tool_button->setAccessibleDescription (
-    tr ("Change colors or restore Default 1 colors and enabled state for the selected highlighting rule."));
-  ui_->move_highlighting_up_push_button->setAccessibleName (tr ("Move selected highlighting rule up"));
-  ui_->move_highlighting_up_push_button->setAccessibleDescription (tr ("Move the selected highlighting rule earlier in priority order."));
-  ui_->move_highlighting_down_push_button->setAccessibleName (tr ("Move selected highlighting rule down"));
-  ui_->move_highlighting_down_push_button->setAccessibleDescription (tr ("Move the selected highlighting rule later in priority order."));
-  ui_->color_presets_tool_button->setAccessibleName (tr ("Decode highlighting color presets"));
-  ui_->color_presets_tool_button->setAccessibleDescription (tr ("Apply colors to all decode highlighting rules without changing which rules are enabled or their priority."));
-  ui_->reset_highlighting_tool_button->setAccessibleName (tr ("Reset decode highlighting"));
-  ui_->reset_highlighting_tool_button->setAccessibleDescription (tr ("Restore colors, enabled rules, and priority order to a complete default configuration."));
-  ui_->highlight_orange_callsigns->setAccessibleName (tr ("Orange highlight callsigns and grids"));
-  ui_->highlight_blue_callsigns->setAccessibleName (tr ("Blue highlight callsigns and grids"));
   ui_->history_sources_push_button->setAccessibleName (tr ("Manage worked-before history sources"));
   ui_->worked_before_status_line_edit->setAccessibleName (tr ("Worked-before history loading status"));
   ui_->worked_before_status_line_edit->setAccessibleDescription (tr ("Last scan result. Open History sources for source paths and error details."));
@@ -3078,10 +3037,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->insert_blank_check_box,
     ui_->cb_detailed_blank_line,
     ui_->miles_check_box,
-    ui_->cbHighlightDXcall,
     ui_->font_push_button,
     ui_->TX_messages_check_box,
-    ui_->cbHighlightDXgrid,
     ui_->decoded_text_font_push_button,
     ui_->DXCC_check_box,
     ui_->ppfx_check_box,
@@ -3179,6 +3136,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->sound_input_channel_combo_box,
     ui_->sound_output_combo_box,
     ui_->sound_output_channel_combo_box,
+    ui_->open_alert_audio_button,
     ui_->refresh_push_button,
     ui_->tci_audio_check_box,
     ui_->TCI_spin_box,
@@ -3204,15 +3162,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   });
 
   register_settings_focus_page (ui_->reporting_tab, {
-    ui_->prompt_to_log_check_box,
-    ui_->opCallEntry,
-    ui_->cbAutoLog,
-    ui_->cbContestingOnly,
-    ui_->cbZZ00,
-    ui_->cbLog4digitGrids,
-    ui_->log_as_RTTY_check_box,
-    ui_->report_in_comments_check_box,
-    ui_->specOp_in_comments_check_box,
     ui_->psk_reporter_check_box,
     ui_->psk_reporter_tcpip_check_box,
     ui_->udp_server_line_edit,
@@ -3225,6 +3174,17 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->enable_n1mm_broadcast_check_box,
     ui_->n1mm_server_name_line_edit,
     ui_->n1mm_server_port_spin_box,
+    ui_->cbCloudlog,
+    ui_->leCloudlogApiUrl,
+    ui_->leCloudlogApiKey,
+    ui_->cbCloudlogStationProfile,
+    ui_->pbTestCloudlog,
+    ui_->cbCloudlogRadio,
+    ui_->leCloudlogRadioName,
+    ui_->cbEQSL,
+    ui_->eqsluser_edit,
+    ui_->eqslpasswd_edit,
+    ui_->eqslnick_edit,
   });
 
   register_settings_focus_page (ui_->frequencies_tab, {
@@ -3239,29 +3199,25 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   });
 
   register_settings_focus_page (ui_->colors_tab, {
-    ui_->highlighting_list_view,
-    ui_->highlighting_actions_tool_button,
-    ui_->move_highlighting_up_push_button,
-    ui_->move_highlighting_down_push_button,
-    ui_->color_presets_tool_button,
-    ui_->reset_highlighting_tool_button,
+    ui_->prompt_to_log_check_box,
+    ui_->opCallEntry,
+    ui_->cbAutoLog,
+    ui_->cbContestingOnly,
+    ui_->cbZZ00,
+    ui_->cbLog4digitGrids,
+    ui_->log_as_RTTY_check_box,
+    ui_->report_in_comments_check_box,
+    ui_->specOp_in_comments_check_box,
     ui_->history_sources_push_button,
     ui_->rescan_log_push_button,
     ui_->worked_before_status_line_edit,
     ui_->highlight_by_mode_check_box,
-    ui_->highlight_orange_check_box,
-    ui_->highlight_orange_callsigns,
     ui_->only_fields_check_box,
     ui_->include_WAE_check_box,
-    ui_->highlight_blue_check_box,
-    ui_->highlight_blue_callsigns,
     ui_->highlight_73_check_box,
     ui_->LotW_CSV_URL_line_edit,
     ui_->LotW_CSV_fetch_push_button,
     ui_->LotW_days_since_upload_spin_box,
-    ui_->CTY_download_button,
-    ui_->CALL3_download_button,
-    ui_->CALL3_EME_download_button,
   });
 
   register_settings_focus_page (ui_->advanced_tab, {
@@ -3298,87 +3254,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     ui_->rbQ65pileup,
     ui_->cbContestName,
     ui_->Contest_Name,
-    ui_->cbCloudlog,
-    ui_->leCloudlogApiUrl,
-    ui_->leCloudlogApiKey,
-    ui_->cbCloudlogStationProfile,
-    ui_->pbTestCloudlog,
-    ui_->cbCloudlogRadio,
-    ui_->leCloudlogRadioName,
-    ui_->cbEQSL,
-    ui_->eqsluser_edit,
-    ui_->eqslpasswd_edit,
-    ui_->eqslnick_edit,
-  });
-
-  register_settings_focus_page (ui_->alerts_tab, {
-    ui_->voices_combo_box,
-    ui_->pb_test_alerts,
-    ui_->cbContinent,
-    ui_->cbContinentOB,
-    ui_->cbDXCC,
-    ui_->cbDXCCOB,
-    ui_->cbCQZ,
-    ui_->cbCQZOB,
-    ui_->cbITUZ,
-    ui_->cbITUZOB,
-    ui_->cbGrid,
-    ui_->cbGridOB,
-    ui_->cbMyCall,
-    ui_->cbWanted,
-    ui_->cbDXcall,
-    ui_->cbQSYmessage,
-    ui_->cbCQ,
-    ui_->pbAlerts,
-  });
-
-  register_settings_focus_page (ui_->filters_tab, {
-    ui_->Territory1,
-    ui_->Territory2,
-    ui_->Territory3,
-    ui_->Territory4,
-    ui_->cbBlacklist,
-    ui_->Blacklist1,
-    ui_->Blacklist2,
-    ui_->Blacklist3,
-    ui_->Blacklist4,
-    ui_->Blacklist5,
-    ui_->Blacklist6,
-    ui_->Blacklist7,
-    ui_->Blacklist8,
-    ui_->Blacklist9,
-    ui_->Blacklist10,
-    ui_->Blacklist11,
-    ui_->Blacklist12,
-    ui_->cbWhitelist,
-    ui_->Whitelist1,
-    ui_->Whitelist2,
-    ui_->Whitelist3,
-    ui_->Whitelist4,
-    ui_->Whitelist5,
-    ui_->Whitelist6,
-    ui_->Whitelist7,
-    ui_->Whitelist8,
-    ui_->Whitelist9,
-    ui_->Whitelist10,
-    ui_->Whitelist11,
-    ui_->Whitelist12,
-    ui_->cbPass,
-    ui_->Pass1,
-    ui_->Pass2,
-    ui_->Pass3,
-    ui_->Pass4,
-    ui_->Pass5,
-    ui_->Pass6,
-    ui_->Pass7,
-    ui_->Pass8,
-    ui_->Pass9,
-    ui_->Pass10,
-    ui_->Pass11,
-    ui_->Pass12,
-    ui_->cb_filters_for_word2,
-    ui_->cb_filters_for_Wait_and_Pounce_only,
-    ui_->cb_twoDays,
+    ui_->CTY_download_button,
+    ui_->CALL3_download_button,
+    ui_->CALL3_EME_download_button,
   });
 
   auto update_visibility_when_toggled = [this] (QAbstractButton *button) {
@@ -3453,9 +3331,24 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
       settings_->contains ("SeenSuggestedFrequencyKeys")};
   }
 
+  // Rig validation can uncheck an unsupported route during the same toggled signal.
+  connect (ui_->hamlib_audio_rx_check_box, &QCheckBox::toggled, this, [this] {
+      ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (ui_->hamlib_audio_rx_check_box->isChecked ());
+    });
+  connect (ui_->hamlib_audio_tx_check_box, &QCheckBox::toggled, this, [this] {
+      ui_->sound_output_combo_box->setEnabled (!ui_->hamlib_audio_tx_check_box->isChecked ());
+      update_output_channel_status ();
+      update_alert_audio_status ();
+    });
+  connect (ui_->tci_audio_check_box, &QCheckBox::toggled, this, [this] {
+      update_output_channel_status ();
+      update_alert_audio_status ();
+    });
+  connect (ui_->sound_output_channel_combo_box, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] {
+      update_output_channel_status ();
+    });
+
   // set up dynamic loading of audio devices
-  connect (ui_->hamlib_audio_rx_check_box, &QCheckBox::toggled,
-           ui_->hamlib_audio_rx_attenuation_spin_box, &QWidget::setEnabled);
   connect (ui_->sound_input_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
       QGuiApplication::setOverrideCursor (QCursor {Qt::WaitCursor});
       load_audio_devices (AudioDirection::Input, ui_->sound_input_combo_box, &next_audio_input_device_);
@@ -3465,15 +3358,29 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     });
   connect (ui_->sound_output_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
       QGuiApplication::setOverrideCursor (QCursor {Qt::WaitCursor});
+      QSignalBlocker block {ui_->sound_output_combo_box};
       load_audio_devices (AudioDirection::Output, ui_->sound_output_combo_box, &next_audio_output_device_);
-      update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
-      ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
+      block.unblock ();
+      restore_output_audio_channel (next_audio_output_channel_);
+      update_alert_audio_status ();
       QGuiApplication::restoreOverrideCursor ();
     });
-
-  connect (ui_->hamlib_audio_tx_check_box, &QCheckBox::toggled, this, [this] (bool checked) {
-      ui_->sound_output_combo_box->setEnabled (!checked);
+  connect (ui_->alert_sound_output_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
+      QGuiApplication::setOverrideCursor (QCursor {Qt::WaitCursor});
+      load_alert_audio_devices ();
+      QGuiApplication::restoreOverrideCursor ();
     });
+  connect (ui_->alert_sound_output_combo_box, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] {
+      update_alert_audio_status ();
+    });
+  connect (ui_->alert_sound_output_combo_box, &LazyFillComboBox::popup_hidden,
+           this, &Configuration::impl::update_alert_audio_status);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  connect (new QMediaDevices {this}, &QMediaDevices::audioOutputsChanged, this, [this] {
+    checked_alert_output ();
+    if (isVisible ()) update_alert_audio_status ();
+  });
+#endif
 
   // set up dynamic loading of network interfaces
   connect (ui_->udp_interfaces_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
@@ -3606,6 +3513,9 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     connect (ui_->sound_input_combo_box, static_cast<void (QComboBox::*)(int)> (&QComboBox::currentIndexChanged), cb);
     cb = bind (&Configuration::impl::update_audio_channels, this, ui_->sound_output_combo_box, _1, ui_->sound_output_channel_combo_box, true);
     connect (ui_->sound_output_combo_box, static_cast<void (QComboBox::*)(int)> (&QComboBox::currentIndexChanged), cb);
+    connect (ui_->sound_output_combo_box, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] {
+      update_alert_audio_status ();
+    });
   }
 
   //
@@ -3723,73 +3633,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   stations_actions_menu->addAction (&station_delete_action_);
   ui_->stations_actions_tool_button->setMenu (stations_actions_menu);
 
-  //
-  // colours and highlighting setup
-  //
-  ui_->highlighting_list_view->setModel (&next_decode_highlighing_model_);
-  ui_->highlighting_list_view->setTabKeyNavigation (false);
-  auto highlighting_actions_menu = new QMenu {ui_->highlighting_actions_tool_button};
-  highlighting_actions_menu->addActions (ui_->highlighting_list_view->actions ());
-  connect (highlighting_actions_menu, &QMenu::aboutToShow, this, [this, highlighting_actions_menu] {
-      auto const has_current_rule = ui_->highlighting_list_view->currentIndex ().isValid ();
-      for (auto action : highlighting_actions_menu->actions ())
-        {
-          action->setEnabled (has_current_rule);
-        }
-    });
-  ui_->highlighting_actions_tool_button->setMenu (highlighting_actions_menu);
-
-  auto color_presets_menu = new QMenu {ui_->color_presets_tool_button};
-  using Preset = DecodeHighlightingModel::ColorPreset;
-  std::vector<std::pair<QAction *, Preset const *>> color_presets;
-  auto add_color_preset = [this, color_presets_menu, &color_presets] (QString const& label, Preset const& preset) {
-      auto action = color_presets_menu->addAction (label);
-      action->setCheckable (true);
-      color_presets.emplace_back (action, &preset);
-      connect (action, &QAction::triggered, this, [this, colors = &preset] {
-          apply_color_preset (*colors);
-        });
-    };
-  add_color_preset (tr ("Default 1 colors (original)"), DecodeHighlightingModel::default_color_preset ());
-  add_color_preset (tr ("Default 2 colors (alternative)"), DecodeHighlightingModel::default2_color_preset ());
-  color_presets_menu->addSeparator ();
-  add_color_preset (tr ("Red/green color-vision friendly"), DecodeHighlightingModel::red_green_color_vision_preset ());
-  add_color_preset (tr ("Blue/yellow color-vision friendly"), DecodeHighlightingModel::blue_yellow_color_vision_preset ());
-  add_color_preset (tr ("High contrast"), DecodeHighlightingModel::high_contrast_color_preset ());
-  color_presets_menu->addSeparator ();
-  add_color_preset (tr ("Dark shack"), DecodeHighlightingModel::dark_shack_color_preset ());
-  add_color_preset (tr ("Solarized"), DecodeHighlightingModel::solarized_color_preset ());
-  add_color_preset (tr ("Monochrome"), DecodeHighlightingModel::monochrome_color_preset ());
-  connect (color_presets_menu, &QMenu::aboutToShow, this, [this, color_presets] {
-      QAction * matching_action = nullptr;
-      for (auto const& [action, preset] : color_presets)
-        if (next_decode_highlighing_model_.matches_color_preset (*preset))
-          {
-            if (matching_action)
-              {
-                matching_action = nullptr;
-                break;
-              }
-            matching_action = action;
-          }
-      for (auto const& entry : color_presets)
-        entry.first->setChecked (entry.first == matching_action);
-    });
-  ui_->color_presets_tool_button->setMenu (color_presets_menu);
-
-  auto reset_highlighting_menu = new QMenu {ui_->reset_highlighting_tool_button};
-  auto reset_default_action = reset_highlighting_menu->addAction (tr ("Default 1"));
-  connect (reset_default_action, &QAction::triggered, this, [this] {
-      reset_highlighting (tr ("Reset all decode highlighting and priorities to Default 1 values"),
-                          DecodeHighlightingModel::default_items ());
-    });
-  auto reset_default2_action = reset_highlighting_menu->addAction (tr ("Default 2"));
-  connect (reset_default2_action, &QAction::triggered, this, [this] {
-      reset_highlighting (tr ("Reset all decode highlighting and priorities to Default 2 values"),
-                          DecodeHighlightingModel::default_items2 ());
-    });
-  ui_->reset_highlighting_tool_button->setMenu (reset_highlighting_menu);
-
   {
     PerformanceTrace::Phase rig_models {"configuration.rig_models"};
     populate_rig_selector (*ui_->rig_combo_box, transceiver_factory_.supported_transceivers (), rig_params_.rig_name);
@@ -3811,6 +3654,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   audio_input_channel_ = next_audio_input_channel_;
   audio_output_device_ = next_audio_output_device_;
   audio_output_channel_ = next_audio_output_channel_;
+  committed_tx_output_ = current_tx_output ();
+  checked_alert_output ();
 
   bool fetch_if_needed {false};
   for (auto const& item : decode_highlighing_model_.items ())
@@ -3885,6 +3730,11 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   {
     SettingsGroup g {settings_, "Configuration"};
     find_audio_devices ();
+  }
+  {
+    QSignalBlocker block {ui_->alert_sound_output_combo_box};
+    ui_->alert_sound_output_combo_box->clear ();
+    ui_->alert_sound_output_combo_box->addItem (QString {}, QVariant::fromValue (alert_output_pin_));
   }
   refresh_theme_colors ();
   ui_->callsign_line_edit->setText (my_callsign_);
@@ -3968,12 +3818,6 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->cbSuperFox->setChecked(bSuperFox_);
   ui_->cbContestName->setChecked(Individual_Contest_Name_);
   ui_->cb_NCCC_Sprint->setChecked(NCCC_Sprint_);
-  ui_->cbBlacklist->setChecked(Blacklisted_);
-  ui_->cbWhitelist->setChecked(Whitelisted_);
-  ui_->cbPass->setChecked(AlwaysPass_);
-  ui_->cb_filters_for_Wait_and_Pounce_only->setChecked(filters_for_Wait_and_Pounce_only_);
-  ui_->cb_filters_for_word2->setChecked(filters_for_word2_);
-  ui_->cb_twoDays->setChecked(twoDays_);
   ui_->cbSpecialOpActivity->setChecked(bSpecialOp_);
   ui_->cbCloudlog->setChecked(bCloudLog_);
   ui_->cbEQSL->setChecked(send_to_eqsl_);
@@ -4075,9 +3919,10 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
         FrequencyList_v2_101::default_items (), frequencies_.frequency_list ()))
     persist_seen_suggestions ();
   refresh_suggestion_notice ();
+  next_decode_rules_ = decode_rule_profile_.custom.rules;
+  next_builtin_rules_ = decode_rule_profile_.builtins;
   next_stations_.station_list (stations_.station_list ());
 
-  next_decode_highlighing_model_.items (decode_highlighing_model_.items ());
   ui_->highlight_by_mode_check_box->setChecked (highlight_by_mode_);
   ui_->best_sp_new_dxcc_check_box->setChecked (best_sp_new_dxcc_);
   ui_->best_sp_new_call_on_band_check_box->setChecked (best_sp_new_call_on_band_);
@@ -4087,32 +3932,16 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->only_fields_check_box->setChecked (highlight_only_fields_);
   ui_->include_WAE_check_box->setChecked (include_WAE_entities_);
   ui_->highlight_73_check_box->setChecked (highlight_73_);
-  ui_->highlight_orange_check_box->setChecked (highlight_orange_);
-  ui_->highlight_blue_check_box->setChecked (highlight_blue_);
   ui_->alternate_erase_button_check_box->setChecked (alternate_erase_button_);
   ui_->LotW_days_since_upload_spin_box->setValue (LotW_days_since_upload_);
-  ui_->cbHighlightDXcall->setChecked(highlight_DXcall_);
   ui_->cbClearDXcall->setChecked(clear_DXcall_);
-  ui_->cbHighlightDXgrid->setChecked(highlight_DXgrid_);
   ui_->cbClearDXgrid->setChecked(clear_DXgrid_);
   ui_->cbEraseBandActivity->setChecked(erase_BandActivity_);
   ui_->cbRxToTxAfterQSO->setChecked(set_RXtoTX_);
-  ui_->cbCQ->setChecked(alert_CQ_);
-  ui_->cbMyCall->setChecked(alert_MyCall_);
-  ui_->cbDXCC->setChecked(alert_DXCC_);
-  ui_->cbDXCCOB->setChecked(alert_DXCCOB_);
-  ui_->cbGrid->setChecked(alert_Grid_);
-  ui_->cbGridOB->setChecked(alert_GridOB_);
-  ui_->cbContinent->setChecked(alert_Continent_);
-  ui_->cbContinentOB->setChecked(alert_ContinentOB_);
-  ui_->cbCQZ->setChecked(alert_CQZ_);
-  ui_->cbCQZOB->setChecked(alert_CQZOB_);
-  ui_->cbITUZ->setChecked(alert_ITUZ_);
-  ui_->cbITUZOB->setChecked(alert_ITUZOB_);
-  ui_->cbDXcall->setChecked(alert_DXcall_);
-  ui_->cbWanted->setChecked(alert_Wanted_);
-  ui_->cbQSYmessage->setChecked(alert_QSYmessage_);
-  ui_->pbAlerts->setChecked(alert_Enabled_);
+  ui_->pbAlerts->setChecked (alert_Enabled_);
+  next_sounds_ = sounds_;
+  show_sound_sets (sound_set_);
+  refresh_decode_rule_summary ();
 
   set_cloudlog_test_state (Theme::State::Normal);
 
@@ -4126,11 +3955,13 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->remember_network_password_check_box->setChecked (remember_network_password_);
   initializing_models_ = false;
   set_rig_invariants ();
+  update_alert_audio_status ();
   presented_rig_params_ = gather_rig_data ();
 }
 
 void Configuration::impl::done (int r)
 {
+  set_decode_rule_samples_active (false);
   stop_test_ptt ();
   // do this here since window is still on screen at this point
   SettingsGroup g {settings_, "Configuration"};
@@ -4151,11 +3982,10 @@ void Configuration::impl::refresh_theme_colors ()
     }
   ui_->callsign_line_edit->setPalette (palette);
   ui_->grid_line_edit->setPalette (palette);
-  ui_->decode_highlighting_theme_note->setVisible (Theme::activeId () == Theme::Id::ColorblindSafe);
-  ui_->highlighting_list_view->refreshThemeColors ();
   update_home_coordinates_style ();
   set_cat_test_state (cat_test_state_);
   set_cloudlog_test_state (cloudlog_test_state_);
+  if (decode_rules_editor_) decode_rules_editor_->refresh_theme ();
 }
 
 void Configuration::impl::set_cat_test_state (Theme::State state)
@@ -4179,6 +4009,7 @@ Configuration::InterfaceTheme Configuration::impl::selected_interface_theme () c
 void Configuration::impl::read_settings ()
 {
   interface_theme_ = Configuration::read_interface_theme (*settings_);
+  decode_rule_profile_ = DecodeRules::load_decode_rule_profile (*settings_);
   SettingsGroup g {settings_, "Configuration"};
   LOG_INFO(QString{"Configuration Settings (%1)"}.arg(settings_->fileName()));
 
@@ -4205,91 +4036,6 @@ void Configuration::impl::read_settings ()
   ui_->RTTY_Exchange->setText(RTTY_exchange_);
   ui_->Contest_Name->setText(Contest_Name_);
 
-  Blacklist1_ = settings_->value ("Blacklist1",QString {}).toString ();
-  Blacklist2_ = settings_->value ("Blacklist2",QString {}).toString ();
-  Blacklist3_ = settings_->value ("Blacklist3",QString {}).toString ();
-  Blacklist4_ = settings_->value ("Blacklist4",QString {}).toString ();
-  Blacklist5_ = settings_->value ("Blacklist5",QString {}).toString ();
-  Blacklist6_ = settings_->value ("Blacklist6",QString {}).toString ();
-  Blacklist7_ = settings_->value ("Blacklist7",QString {}).toString ();
-  Blacklist8_ = settings_->value ("Blacklist8",QString {}).toString ();
-  Blacklist9_ = settings_->value ("Blacklist9",QString {}).toString ();
-  Blacklist10_ = settings_->value ("Blacklist10",QString {}).toString ();
-  Blacklist11_ = settings_->value ("Blacklist11",QString {}).toString ();
-  Blacklist12_ = settings_->value ("Blacklist12",QString {}).toString ();
-  Whitelist1_ = settings_->value ("Whitelist1",QString {}).toString ();
-  Whitelist2_ = settings_->value ("Whitelist2",QString {}).toString ();
-  Whitelist3_ = settings_->value ("Whitelist3",QString {}).toString ();
-  Whitelist4_ = settings_->value ("Whitelist4",QString {}).toString ();
-  Whitelist5_ = settings_->value ("Whitelist5",QString {}).toString ();
-  Whitelist6_ = settings_->value ("Whitelist6",QString {}).toString ();
-  Whitelist7_ = settings_->value ("Whitelist7",QString {}).toString ();
-  Whitelist8_ = settings_->value ("Whitelist8",QString {}).toString ();
-  Whitelist9_ = settings_->value ("Whitelist9",QString {}).toString ();
-  Whitelist10_ = settings_->value ("Whitelist10",QString {}).toString ();
-  Whitelist11_ = settings_->value ("Whitelist11",QString {}).toString ();
-  Whitelist12_ = settings_->value ("Whitelist12",QString {}).toString ();
-  Pass1_ = settings_->value ("Pass1",QString {}).toString ();
-  Pass2_ = settings_->value ("Pass2",QString {}).toString ();
-  Pass3_ = settings_->value ("Pass3",QString {}).toString ();
-  Pass4_ = settings_->value ("Pass4",QString {}).toString ();
-  Pass5_ = settings_->value ("Pass5",QString {}).toString ();
-  Pass6_ = settings_->value ("Pass6",QString {}).toString ();
-  Pass7_ = settings_->value ("Pass7",QString {}).toString ();
-  Pass8_ = settings_->value ("Pass8",QString {}).toString ();
-  Pass9_ = settings_->value ("Pass9",QString {}).toString ();
-  Pass10_ = settings_->value ("Pass10",QString {}).toString ();
-  Pass11_ = settings_->value ("Pass11",QString {}).toString ();
-  Pass12_ = settings_->value ("Pass12",QString {}).toString ();
-  Territory1_ = settings_->value ("Territory1",QString {}).toString ();
-  Territory2_ = settings_->value ("Territory2",QString {}).toString ();
-  Territory3_ = settings_->value ("Territory3",QString {}).toString ();
-  Territory4_ = settings_->value ("Territory4",QString {}).toString ();
-  highlight_orange_callsigns_ = settings_->value ("HighlightOrangeCallsigns",QString {}).toString ();
-  highlight_blue_callsigns_ = settings_->value ("HighlightBlueCallsigns",QString {}).toString ();
-  update_highlighting_rules ();
-  ui_->Blacklist1->setText(Blacklist1_);
-  ui_->Blacklist2->setText(Blacklist2_);
-  ui_->Blacklist3->setText(Blacklist3_);
-  ui_->Blacklist4->setText(Blacklist4_);
-  ui_->Blacklist5->setText(Blacklist5_);
-  ui_->Blacklist6->setText(Blacklist6_);
-  ui_->Blacklist7->setText(Blacklist7_);
-  ui_->Blacklist8->setText(Blacklist8_);
-  ui_->Blacklist9->setText(Blacklist9_);
-  ui_->Blacklist10->setText(Blacklist10_);
-  ui_->Blacklist11->setText(Blacklist11_);
-  ui_->Blacklist12->setText(Blacklist12_);
-  ui_->Whitelist1->setText(Whitelist1_);
-  ui_->Whitelist2->setText(Whitelist2_);
-  ui_->Whitelist3->setText(Whitelist3_);
-  ui_->Whitelist4->setText(Whitelist4_);
-  ui_->Whitelist5->setText(Whitelist5_);
-  ui_->Whitelist6->setText(Whitelist6_);
-  ui_->Whitelist7->setText(Whitelist7_);
-  ui_->Whitelist8->setText(Whitelist8_);
-  ui_->Whitelist9->setText(Whitelist9_);
-  ui_->Whitelist10->setText(Whitelist10_);
-  ui_->Whitelist11->setText(Whitelist11_);
-  ui_->Whitelist12->setText(Whitelist12_);
-  ui_->Pass1->setText(Pass1_);
-  ui_->Pass2->setText(Pass2_);
-  ui_->Pass3->setText(Pass3_);
-  ui_->Pass4->setText(Pass4_);
-  ui_->Pass5->setText(Pass5_);
-  ui_->Pass6->setText(Pass6_);
-  ui_->Pass7->setText(Pass7_);
-  ui_->Pass8->setText(Pass8_);
-  ui_->Pass9->setText(Pass9_);
-  ui_->Pass10->setText(Pass10_);
-  ui_->Pass11->setText(Pass11_);
-  ui_->Pass12->setText(Pass12_);
-  ui_->Territory1->setText(Territory1_);
-  ui_->Territory2->setText(Territory2_);
-  ui_->Territory3->setText(Territory3_);
-  ui_->Territory4->setText(Territory4_);
-  ui_->highlight_orange_callsigns->setText(highlight_orange_callsigns_);
-  ui_->highlight_blue_callsigns->setText(highlight_blue_callsigns_);
   PWR_and_SWR_ = settings_->value ("PWRandSWR", false).toBool ();
   check_SWR_ = settings_->value ("CheckSWR", false).toBool ();
 
@@ -4309,7 +4055,7 @@ void Configuration::impl::read_settings ()
   ui_->cbOTP->setChecked(OTPEnabled_);
   ui_->cbShowOTP->setChecked(ShowOTP_);
 
-  if (next_font_.fromString (settings_->value ("Font", QGuiApplication::font ().toString ()).toString ())
+  if (next_font_.fromString (font_setting (*settings_, "Font", QGuiApplication::font ().toString ()))
       && next_font_ != font_)
     {
       font_ = next_font_;
@@ -4319,12 +4065,10 @@ void Configuration::impl::read_settings ()
     {
       next_font_ = font_;
     }
-  if (next_decoded_text_font_.fromString (settings_->value ("DecodedTextFont", "Courier, 10").toString ())
+  if (next_decoded_text_font_.fromString (font_setting (*settings_, "DecodedTextFont", "Courier, 10"))
       && next_decoded_text_font_ != decoded_text_font_)
     {
       decoded_text_font_ = next_decoded_text_font_;
-      next_decode_highlighing_model_.set_font (decoded_text_font_);
-      ui_->highlighting_list_view->reset ();
       Q_EMIT self_->decoded_text_font_changed (decoded_text_font_);
     }
   else
@@ -4439,7 +4183,8 @@ void Configuration::impl::read_settings ()
 
   auto highlight_items = settings_->value ("DecodeHighlighting", QVariant::fromValue (DecodeHighlightingModel::default_items ())).value<DecodeHighlightingModel::HighlightItems> ();
   if (!highlight_items.size ()) highlight_items = DecodeHighlightingModel::default_items ();
-  decode_highlighing_model_.items (highlight_items);
+  decode_highlighing_model_.items (decode_rule_profile_.builtins.colors);
+  update_highlighting_rules ();
   auto selection_setting = [&] (char const * key, DecodeHighlightingModel::Highlight type) {
     if (!settings_->contains (key))
       {
@@ -4473,8 +4218,6 @@ void Configuration::impl::read_settings ()
   highlight_only_fields_ = settings_->value("OnlyFieldsSought", false).toBool ();
   include_WAE_entities_ = settings_->value("IncludeWAEEntities", false).toBool ();
   highlight_73_ = settings_->value("Highlight73", true).toBool ();
-  highlight_orange_ = settings_->value("HighlightOrange", false).toBool ();
-  highlight_blue_ = settings_->value("HighlightBlue", false).toBool ();
   alternate_erase_button_ = settings_->value("AlternateEraseButtonBehavior", true).toBool ();
   show_country_names_ = settings_->value("AlwaysShowCountryNames", false).toBool ();
   LotW_days_since_upload_ = settings_->value ("LotWDaysSinceLastUpload", 365).toInt ();
@@ -4485,7 +4228,7 @@ void Configuration::impl::read_settings ()
   specOp_in_comments_ = settings_->value("specOptoComments", false).toBool ();
   rig_params_.rig_name = settings_->value ("Rig", TransceiverFactory::basic_transceiver_name_).toString ();
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
-  is_tci_ = rig_params_.rig_name.startsWith("TCI Cli");
+  is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
   rig_params_.tci_port = settings_->value ("CATTCIPort","").toString ();
   rig_params_.network_port = settings_->value ("CATNetworkPort").toString ();
   bool const matching_credentials =
@@ -4563,12 +4306,6 @@ void Configuration::impl::read_settings ()
   bSuperFox_ = settings_->value("SuperFox",true).toBool ();
   Individual_Contest_Name_ = settings_->value("Individual_Contest_Name",false).toBool ();
   NCCC_Sprint_ = settings_->value("NCCC_Sprint",false).toBool ();
-  Blacklisted_ = settings_->value("Blacklisted",false).toBool ();
-  Whitelisted_ = settings_->value("Whitelisted",false).toBool ();
-  AlwaysPass_ = settings_->value("AlwaysPass",false).toBool ();
-  filters_for_Wait_and_Pounce_only_ = settings_->value("FiltersForWaitAndPounceOnly",false).toBool ();
-  filters_for_word2_ = settings_->value("FiltersForWord2",false).toBool ();
-  twoDays_ = settings_->value("TwoDays",false).toBool ();
   bSpecialOp_ = settings_->value("SpecialOpActivity",false).toBool ();
   bCloudLog_ = settings_->value("CloudLog",false).toBool ();
   cloudLogApiUrl_ = settings_->value ("CloudLogApiUrl", QString {}).toString ();
@@ -4615,30 +4352,24 @@ void Configuration::impl::read_settings ()
   AzElExtraLines_ = settings_->value("AzElExtraLines",false).toBool ();
   pwrBandTxMemory_ = settings_->value("pwrBandTxMemory",false).toBool ();
   pwrBandTuneMemory_ = settings_->value("pwrBandTuneMemory",false).toBool ();
-  highlight_DXcall_ = settings_->value("highlight_DXcall",true).toBool ();
   clear_DXcall_ = settings_->value("clear_DXcall",false).toBool ();
-  highlight_DXgrid_ = settings_->value("highlight_DXgrid",true).toBool ();
   clear_DXgrid_ = settings_->value("clear_DXgrid",false).toBool ();
   erase_BandActivity_ = settings_->value("erase_BandActivity",false).toBool ();
   set_RXtoTX_ = settings_->value("set_RXtoTX",false).toBool ();
-  alert_CQ_ = settings_->value("alert_CQ",false).toBool ();
-  alert_MyCall_ = settings_->value("alert_MyCall",false).toBool ();
-  alert_DXCC_ = settings_->value("alert_DXCC",false).toBool ();
-  alert_DXCCOB_ = settings_->value("alert_DXCCOB",false).toBool ();
-  alert_Grid_ = settings_->value("alert_Grid",false).toBool ();
-  alert_GridOB_ = settings_->value("alert_GridOB",false).toBool ();
-  alert_Continent_ = settings_->value("alert_Continent",false).toBool ();
-  alert_ContinentOB_ = settings_->value("alert_ContinentOB",false).toBool ();
-  alert_CQZ_ = settings_->value("alert_CQZ",false).toBool ();
-  alert_CQZOB_ = settings_->value("alert_CQZOB",false).toBool ();
-  alert_ITUZ_ = settings_->value("alert_ITUZ",false).toBool ();
-  alert_ITUZOB_ = settings_->value("alert_ITUZOB",false).toBool ();
-  alert_DXcall_ = settings_->value("alert_DXcall",false).toBool ();
-  alert_Wanted_ = settings_->value("alert_Wanted",false).toBool ();
-  alert_QSYmessage_ = settings_->value("alert_QSYmessage",false).toBool ();
   alert_Enabled_ = settings_->value("alert_Enabled",false).toBool ();
-  voice_ = settings_->value ("Voice", 0).toInt ();
-  read_voices();
+  sounds_.load (writeable_data_dir_, app_voice_manifest_path ());
+  auto const sound_set_id = settings_->value ("AlertSoundSet").toString ();
+  sound_set_ = sounds_.selection (sound_set_id, settings_->value ("Voice", 0).toInt ());
+  sound_set_unavailable_ = !sounds_.error.isEmpty () && !sound_set_id.isEmpty ();
+  alert_output_pin_.name = settings_->value ("AlertSoundOutName").toString ();
+  alert_output_pin_.id = settings_->value ("AlertSoundOutId").toByteArray ();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  if (!alert_output_pin_.name.isEmpty () && alert_output_pin_.id.isEmpty ())
+    {
+      auto const device = alert_target (alert_output_pin_);
+      if (!device.isNull ()) alert_output_pin_ = alert_pin (device);
+    }
+#endif
   // Reset Rig to None if TCI was selected but no IP address was specified
   if (is_tci_ && settings_->value("CATTCIPort")=="") {
     rig_params_.rig_name = "None";
@@ -4687,12 +4418,33 @@ void Configuration::impl::find_audio_devices ()
   //
   saved_name = settings_->value("SoundOutName").toString();
   if (is_tci_ && tci_audio_) saved_name = "TCI audio";  // TCI
-  if (audio_device_settings_name (next_audio_output_device_) != saved_name || next_audio_output_device_.isNull ())
+  auto * output = ui_->sound_output_combo_box;
+  if (!next_audio_output_device_.isNull () && audio_device_settings_name (next_audio_output_device_) == saved_name
+      && output->currentData ().value<audio_info_type> ().first != next_audio_output_device_)
     {
-      next_audio_output_device_ = find_audio_device (AudioDirection::Output, ui_->sound_output_combo_box, saved_name);
+      // Cancel must restore the exact endpoint even when two outputs share a name.
+      for (int i = 0; i < output->count (); ++i)
+        if (output->itemData (i).value<audio_info_type> ().first == next_audio_output_device_)
+          {
+            output->setCurrentIndex (i);
+            break;
+          }
+    }
+  if (audio_device_settings_name (next_audio_output_device_) != saved_name || next_audio_output_device_.isNull ()
+      || output->currentData ().value<audio_info_type> ().first != next_audio_output_device_)
+    {
+      if (!saved_name.isEmpty () || output->currentData ().isValid ()) output->clear ();
+      next_audio_output_device_ = find_audio_device (AudioDirection::Output, output, saved_name);
       next_audio_output_channel_ = AudioDevice::fromString (settings_->value ("AudioOutputChannel", "Mono").toString ());
-      update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
-      ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
+      restore_output_audio_channel (next_audio_output_channel_);
+    }
+  else
+    {
+      if (ui_->sound_output_channel_combo_box->currentIndex () != next_audio_output_channel_)
+        {
+          ui_->sound_output_channel_combo_box->setCurrentIndex (next_audio_output_channel_);
+        }
+      update_output_channel_status ();
     }
 }
 
@@ -4716,53 +4468,11 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("Field_Day_Exchange", FD_exchange_);
   settings_->setValue ("RTTY_Exchange", RTTY_exchange_);
   settings_->setValue ("Contest_Name", Contest_Name_);
-  settings_->setValue ("Blacklist1", Blacklist1_);
-  settings_->setValue ("Blacklist2", Blacklist2_);
-  settings_->setValue ("Blacklist3", Blacklist3_);
-  settings_->setValue ("Blacklist4", Blacklist4_);
-  settings_->setValue ("Blacklist5", Blacklist5_);
-  settings_->setValue ("Blacklist6", Blacklist6_);
-  settings_->setValue ("Blacklist7", Blacklist7_);
-  settings_->setValue ("Blacklist8", Blacklist8_);
-  settings_->setValue ("Blacklist9", Blacklist9_);
-  settings_->setValue ("Blacklist10", Blacklist10_);
-  settings_->setValue ("Blacklist11", Blacklist11_);
-  settings_->setValue ("Blacklist12", Blacklist12_);
-  settings_->setValue ("Whitelist1", Whitelist1_);
-  settings_->setValue ("Whitelist2", Whitelist2_);
-  settings_->setValue ("Whitelist3", Whitelist3_);
-  settings_->setValue ("Whitelist4", Whitelist4_);
-  settings_->setValue ("Whitelist5", Whitelist5_);
-  settings_->setValue ("Whitelist6", Whitelist6_);
-  settings_->setValue ("Whitelist7", Whitelist7_);
-  settings_->setValue ("Whitelist8", Whitelist8_);
-  settings_->setValue ("Whitelist9", Whitelist9_);
-  settings_->setValue ("Whitelist10", Whitelist10_);
-  settings_->setValue ("Whitelist11", Whitelist11_);
-  settings_->setValue ("Whitelist12", Whitelist12_);
-  settings_->setValue ("Pass1", Pass1_);
-  settings_->setValue ("Pass2", Pass2_);
-  settings_->setValue ("Pass3", Pass3_);
-  settings_->setValue ("Pass4", Pass4_);
-  settings_->setValue ("Pass5", Pass5_);
-  settings_->setValue ("Pass6", Pass6_);
-  settings_->setValue ("Pass7", Pass7_);
-  settings_->setValue ("Pass8", Pass8_);
-  settings_->setValue ("Pass9", Pass9_);
-  settings_->setValue ("Pass10", Pass10_);
-  settings_->setValue ("Pass11", Pass11_);
-  settings_->setValue ("Pass12", Pass12_);
-  settings_->setValue ("Territory1", Territory1_);
-  settings_->setValue ("Territory2", Territory2_);
-  settings_->setValue ("Territory3", Territory3_);
-  settings_->setValue ("Territory4", Territory4_);
-  settings_->setValue ("HighlightOrangeCallsigns", highlight_orange_callsigns_);
-  settings_->setValue ("HighlightBlueCallsigns", highlight_blue_callsigns_);
   settings_->setValue ("PWRandSWR", PWR_and_SWR_);
   settings_->setValue ("CheckSWR", check_SWR_);
 
-  settings_->setValue ("Font", font_.toString ());
-  settings_->setValue ("DecodedTextFont", decoded_text_font_.toString ());
+  set_font_setting (*settings_, "Font", font_);
+  set_font_setting (*settings_, "DecodedTextFont", decoded_text_font_);
   settings_->setValue ("IDint", id_interval_);
   settings_->setValue ("AlignSteps", align_steps_);
   settings_->setValue ("AlignSteps2", align_steps2_);
@@ -4808,7 +4518,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("Macros", macros_.stringList ());
   settings_->setValue ("stations", QVariant::fromValue (stations_.station_list ()));
   settings_->setValue ("FrequenciesForRegionModes_v2", QVariant::fromValue (frequencies_.frequency_list ()));
-  settings_->setValue ("DecodeHighlighting", QVariant::fromValue (decode_highlighing_model_.items ()));
   settings_->setValue ("HighlightByMode", highlight_by_mode_);
   settings_->setValue ("BestSPNewDXCC", best_sp_new_dxcc_);
   settings_->setValue ("BestSPNewCallOnBand", best_sp_new_call_on_band_);
@@ -4826,8 +4535,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("OnlyFieldsSought", highlight_only_fields_);
   settings_->setValue ("IncludeWAEEntities", include_WAE_entities_);
   settings_->setValue ("Highlight73", highlight_73_);
-  settings_->setValue ("HighlightOrange", highlight_orange_);
-  settings_->setValue ("HighlightBlue", highlight_blue_);
   settings_->setValue ("AlternateEraseButtonBehavior", alternate_erase_button_);
   settings_->setValue ("AlwaysShowCountryNames", show_country_names_);
   settings_->setValue ("LotWDaysSinceLastUpload", LotW_days_since_upload_);
@@ -4836,14 +4543,21 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("specOptoComments", specOp_in_comments_);
   settings_->setValue ("Rig", rig_params_.rig_name);
   settings_->setValue ("CATNetworkPort", rig_params_.network_port);
-  settings_->setValue ("CATNetworkCredentialsRig", rig_params_.rig_name);
-  settings_->setValue ("CATNetworkCredentialsEndpoint", rig_params_.network_port);
-  settings_->setValue ("CATNetworkUsername", rig_params_.network_username);
-  settings_->setValue ("CATNetworkRememberPassword", remember_network_password_);
-  if (remember_network_password_)
-    settings_->setValue ("CATNetworkPassword", rig_params_.network_password);
-  else
-    settings_->remove ("CATNetworkPassword");
+  // An unavailable backend cannot load these options. Leave the saved
+  // values and their original destination intact until the rig is replaced.
+  if (rig_available (rig_params_.rig_name))
+    {
+      settings_->setValue ("CATNetworkCredentialsRig", rig_params_.rig_name);
+      settings_->setValue ("CATNetworkCredentialsEndpoint", rig_params_.network_port);
+      settings_->setValue ("CATNetworkUsername", rig_params_.network_username);
+      settings_->setValue ("CATNetworkRememberPassword", remember_network_password_);
+      if (remember_network_password_)
+        settings_->setValue ("CATNetworkPassword", rig_params_.network_password);
+      else
+        settings_->remove ("CATNetworkPassword");
+      settings_->setValue ("HamlibAudioRx", rig_params_.hamlib_audio_rx);
+      settings_->setValue ("HamlibAudioTx", rig_params_.hamlib_audio_tx);
+    }
   settings_->setValue ("CATUSBPort", rig_params_.usb_port);
   settings_->setValue ("CATSerialPort", rig_params_.serial_port);
   settings_->setValue ("CATSerialRate", rig_params_.baud);
@@ -4882,8 +4596,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("CATForceRTS", rig_params_.force_rts);
   settings_->setValue ("RTS", rig_params_.rts_high);
   settings_->setValue ("TXAudioSource", QVariant::fromValue (rig_params_.audio_source));
-  settings_->setValue ("HamlibAudioRx", rig_params_.hamlib_audio_rx);
-  settings_->setValue ("HamlibAudioTx", rig_params_.hamlib_audio_tx);
   settings_->setValue ("Polling", rig_params_.poll_interval);
   settings_->setValue ("SplitMode", QVariant::fromValue (rig_params_.split_mode));
   settings_->setValue ("VHFUHF", enable_VHF_features_);
@@ -4902,12 +4614,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("SuperFox", bSuperFox_);
   settings_->setValue ("Individual_Contest_Name", Individual_Contest_Name_);
   settings_->setValue ("NCCC_Sprint", NCCC_Sprint_);
-  settings_->setValue ("Blacklisted", Blacklisted_);
-  settings_->setValue ("Whitelisted", Whitelisted_);
-  settings_->setValue ("AlwaysPass", AlwaysPass_);
-  settings_->setValue ("FiltersForWaitAndPounceOnly", filters_for_Wait_and_Pounce_only_);
-  settings_->setValue ("FiltersForWord2", filters_for_word2_);
-  settings_->setValue ("TwoDays", twoDays_);
   settings_->setValue ("SelectedActivity", SelectedActivity_);
   settings_->setValue ("SpecialOpActivity", bSpecialOp_);
   settings_->setValue ("CloudLog", bCloudLog_);
@@ -4938,9 +4644,7 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("pwrBandTuneMemory", pwrBandTuneMemory_);
   settings_->setValue ("Region", QVariant::fromValue (region_));
   settings_->setValue ("AutoGrid", use_dynamic_grid_);
-  settings_->setValue ("highlight_DXcall", highlight_DXcall_);
   settings_->setValue ("clear_DXcall", clear_DXcall_);
-  settings_->setValue ("highlight_DXgrid", highlight_DXgrid_);
   settings_->setValue ("OTPinterval", OTPinterval_);
   settings_->setValue ("OTPUrl", OTPUrl_);
   settings_->setValue ("OTPSeed", OTPSeed_);
@@ -4949,23 +4653,18 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("clear_DXgrid", clear_DXgrid_);
   settings_->setValue ("erase_BandActivity", erase_BandActivity_);
   settings_->setValue ("set_RXtoTX", set_RXtoTX_);
-  settings_->setValue ("alert_CQ", alert_CQ_);
-  settings_->setValue ("alert_MyCall", alert_MyCall_);
-  settings_->setValue ("alert_DXCC", alert_DXCC_);
-  settings_->setValue ("alert_DXCCOB", alert_DXCCOB_);
-  settings_->setValue ("alert_Grid", alert_Grid_);
-  settings_->setValue ("alert_GridOB", alert_GridOB_);
-  settings_->setValue ("alert_Continent", alert_Continent_);
-  settings_->setValue ("alert_ContinentOB", alert_ContinentOB_);
-  settings_->setValue ("alert_CQZ", alert_CQZ_);
-  settings_->setValue ("alert_CQZOB", alert_CQZOB_);
-  settings_->setValue ("alert_ITUZ", alert_ITUZ_);
-  settings_->setValue ("alert_ITUZOB", alert_ITUZOB_);
-  settings_->setValue ("alert_DXcall", alert_DXcall_);
-  settings_->setValue ("alert_Wanted", alert_Wanted_);
-  settings_->setValue ("alert_QSYmessage", alert_QSYmessage_);
   settings_->setValue ("alert_Enabled", alert_Enabled_);
-  settings_->setValue ("Voice", voice_);
+  // Preserve both keys while the saved sound set is temporarily unreadable.
+  if (!sound_set_unavailable_)
+    {
+      settings_->setValue ("Voice", sounds_.voice (sound_set_));
+      if (sounds_.installed (sound_set_)) settings_->remove ("AlertSoundSet");
+      else settings_->setValue ("AlertSoundSet", sounds_.sets.at (sound_set_).id);
+    }
+  if (alert_output_pin_.is_default ()) settings_->remove ("AlertSoundOutName");
+  else settings_->setValue ("AlertSoundOutName", alert_output_pin_.name);
+  if (alert_output_pin_.id.isEmpty ()) settings_->remove ("AlertSoundOutId");
+  else settings_->setValue ("AlertSoundOutId", alert_output_pin_.id);
   settings_->sync ();
 }
 
@@ -5084,8 +4783,15 @@ void Configuration::impl::set_rig_invariants ()
   normalize_rig_selections ();
   update_network_credentials ();
   auto const& rig = ui_->rig_combo_box->currentText ();
-  bool const audio_rx = HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
-  bool const audio_tx = HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
+  bool const available = rig_available (rig);
+  auto const notice = ui_->rig_combo_box->currentData (Qt::ToolTipRole).toString ();
+  ui_->rig_combo_box->setToolTip (notice);
+  ui_->rig_combo_box->setAccessibleDescription (notice);
+  ui_->rig_label->setText (available ? QCoreApplication::translate ("configuration_dialog", "Rig:")
+                                     : tr ("Rig unavailable:"));
+  ui_->PTT_method_group_box->setEnabled (available);
+  bool const audio_rx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
+  bool const audio_tx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
   ui_->hamlib_audio_rx_check_box->setEnabled (audio_rx);
   ui_->hamlib_audio_tx_check_box->setEnabled (audio_tx);
   if (!audio_rx) ui_->hamlib_audio_rx_check_box->setChecked (false);
@@ -5093,9 +4799,10 @@ void Configuration::impl::set_rig_invariants ()
   auto const& ptt_port = ui_->PTT_port_combo_box->currentText ();
   auto ptt_method = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
 
-  auto CAT_PTT_enabled = transceiver_factory_.has_CAT_PTT (rig);
-  auto asynchronous_CAT = transceiver_factory_.has_asynchronous_CAT (rig);
-  is_tci_ = ui_->rig_combo_box->currentText().startsWith("TCI Cli");
+  auto CAT_PTT_enabled = available && transceiver_factory_.has_CAT_PTT (rig);
+  auto asynchronous_CAT = available && transceiver_factory_.has_asynchronous_CAT (rig);
+  bool const was_tci = is_tci_;
+  is_tci_ = available && ui_->rig_combo_box->currentText().startsWith("TCI Cli");
   ui_->tci_audio_check_box->setVisible(is_tci_);
   ui_->TCI_spin_box->setVisible(is_tci_);
 //  ui_->refresh_push_button->setVisible(is_tci_);
@@ -5103,10 +4810,16 @@ void Configuration::impl::set_rig_invariants ()
     find_audio_devices ();
     ui_->sound_input_channel_combo_box->setCurrentIndex (0);
     ui_->sound_output_channel_combo_box->setCurrentIndex (0);
+    update_output_channel_status ();
   }
+  if (was_tci != is_tci_)
+    {
+      update_output_channel_status ();
+      update_alert_audio_status ();
+    }
   set_cat_test_state (Theme::State::Normal);
-  ui_->CAT_poll_interval_label->setEnabled (!asynchronous_CAT);
-  ui_->CAT_poll_interval_spin_box->setEnabled (!asynchronous_CAT);
+  ui_->CAT_poll_interval_label->setEnabled (available && !asynchronous_CAT);
+  ui_->CAT_poll_interval_spin_box->setEnabled (available && !asynchronous_CAT);
 
   auto port_type = transceiver_factory_.CAT_port_type (rig);
 
@@ -5126,15 +4839,16 @@ void Configuration::impl::set_rig_invariants ()
 
   ui_->PTT_RTS_radio_button->setEnabled (!((is_serial_CAT && ptt_port == cat_port && is_hw_handshake) || is_tci_));
 
-  if (TransceiverFactory::basic_transceiver_name_ == rig)
+  if (!available || TransceiverFactory::basic_transceiver_name_ == rig)
     {
       // makes no sense with rig as "None"
       ui_->monitor_last_used_check_box->setEnabled (false);
 
       ui_->CAT_control_group_box->setEnabled (false);
       ui_->test_CAT_push_button->setEnabled (false);
-      ui_->test_PTT_push_button->setEnabled (TransceiverFactory::PTT_method_DTR == ptt_method
-                                             || TransceiverFactory::PTT_method_RTS == ptt_method);
+      ui_->test_PTT_push_button->setEnabled (available
+                                             && (TransceiverFactory::PTT_method_DTR == ptt_method
+                                                 || TransceiverFactory::PTT_method_RTS == ptt_method));
       ui_->TX_audio_source_group_box->setEnabled (false);
       ui_->PWR_and_SWR_check_box->setChecked (false);
       ui_->PWR_and_SWR_check_box->setEnabled (false);
@@ -5165,15 +4879,19 @@ void Configuration::impl::set_rig_invariants ()
                                                 || !ui_->PTT_RTS_radio_button->isEnabled ()
                                                 || !ui_->PTT_RTS_radio_button->isChecked ()));
     }
-  ui_->mode_group_box->setEnabled (WSJT_RIG_NONE_CAN_SPLIT
-                                   || TransceiverFactory::basic_transceiver_name_ != rig);
-  ui_->split_operation_group_box->setEnabled (WSJT_RIG_NONE_CAN_SPLIT
-                                              || TransceiverFactory::basic_transceiver_name_ != rig);
+  ui_->mode_group_box->setEnabled (available
+                                   && (WSJT_RIG_NONE_CAN_SPLIT
+                                       || TransceiverFactory::basic_transceiver_name_ != rig));
+  ui_->split_operation_group_box->setEnabled (available
+                                              && (WSJT_RIG_NONE_CAN_SPLIT
+                                                  || TransceiverFactory::basic_transceiver_name_ != rig));
 }
 
 auto Configuration::impl::validate_radio_settings () -> RadioValidationError
 {
   set_rig_invariants ();
+  if (!rig_available (ui_->rig_combo_box->currentText ()))
+    return RadioValidationError::none;
 
   if (!ui_->PTT_method_button_group->checkedButton ()->isEnabled ())
     {
@@ -5349,6 +5067,36 @@ bool Configuration::impl::validate ()
       // don't reject as we can work without an audio output
     }
 
+  if (is_local_audio_output_active ())
+    {
+      auto const output_index = ui_->sound_output_combo_box->currentIndex ();
+      auto const output_data = ui_->sound_output_combo_box->itemData (output_index);
+      auto const output_info = output_data.canConvert<audio_info_type> ()
+        ? output_data.value<audio_info_type> () : audio_info_type {};
+      auto const selected_output_device = output_info.first;
+      auto const selected_channel_index = ui_->sound_output_channel_combo_box->currentIndex ();
+      auto const selected_output_channel = static_cast<AudioDevice::Channel> (selected_channel_index);
+      bool const has_output_capabilities = !selected_output_device.isNull () && !output_info.second.isEmpty ();
+      bool const output_channel_missing = has_output_capabilities
+        && (selected_channel_index < AudioDevice::Mono || selected_channel_index > AudioDevice::Both);
+      QString const output_channel_error = output_channel_missing
+        ? tr ("Select a supported audio output channel for %1.")
+            .arg (ui_->sound_output_combo_box->itemText (output_index))
+        : output_channel_issue (output_index, selected_output_channel);
+      bool const switched_to_local = committed_tx_output_.kind != TxOutputKind::Local;
+      bool const output_route_changed = selected_output_device != audio_output_device_
+        || selected_output_channel != audio_output_channel_;
+      if (!output_channel_error.isEmpty ()
+          && (output_route_changed || switched_to_local
+              || ui_->configuration_tabs->currentWidget () == ui_->audio_tab))
+        {
+          find_tab (ui_->sound_output_channel_combo_box);
+          MessageBox::warning_message (this, tr ("Unsupported audio output channel"),
+                                       output_channel_error);
+          return false;
+        }
+    }
+
   if (RadioValidationError::invalid_ptt_method == radio_error)
     {
       find_tab (ui_->PTT_method_button_group->checkedButton ());
@@ -5405,7 +5153,7 @@ int Configuration::impl::exec ()
   // macros can be modified in the main window
   next_macros_.setStringList (macros_.stringList ());
 
-  have_rig_ = rig_active_;	// record that we started with a rig open
+  have_rig_ = rig_active_ || pending_rig_open_;
   if (recovery_.active ()) have_rig_ = true;
   recovery_manual_replacement_ = false;
   rig_changed_ = false;
@@ -5415,17 +5163,50 @@ int Configuration::impl::exec ()
   fill_port_combo_box (ui_->footswitch_port_combo_box, ports);
 
   initialize_models (&ports);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  checked_alert_output ();
+  // Qt 5 has no device-change signal. Only poll pages that show the route.
+  QTimer refresh_outputs;
+  connect (&refresh_outputs, &QTimer::timeout, this, &Configuration::impl::update_alert_audio_status);
+  auto update_polling = [this, &refresh_outputs] {
+    auto const page = ui_->configuration_tabs->currentWidget ();
+    if (page == ui_->audio_tab || page == ui_->decode_rules_tab)
+      refresh_outputs.start (2000);
+    else
+      refresh_outputs.stop ();
+  };
+  update_polling ();
+  connect (ui_->configuration_tabs, &QTabWidget::currentChanged, &refresh_outputs,
+           [this, update_polling, &refresh_outputs] {
+             update_polling ();
+             if (refresh_outputs.isActive ()) update_alert_audio_status ();
+           });
+#endif
   // The Windows Hamlib backup is created after construction, so read file details on each open.
   display_file_information ();
 
-  return QDialog::exec();
+  // Rig recovery can open Settings while the direct editor owns the rule draft.
+  if (!direct_rule_editor_active_) return QDialog::exec ();
+  auto * tabs = ui_->configuration_tabs;
+  auto const index = tabs->indexOf (ui_->decode_rules_tab);
+  tabs->setTabEnabled (index, false);
+  auto const result = QDialog::exec ();
+  tabs->setTabEnabled (index, true);
+  return result;
 }
 
 TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
 {
   update_network_credentials (true);
+  return current_rig_data ();
+}
+
+TransceiverFactory::ParameterPack Configuration::impl::current_rig_data () const
+{
   TransceiverFactory::ParameterPack result;
   result.rig_name = ui_->rig_combo_box->currentText ();
+  if (!rig_available (result.rig_name) && result.rig_name == rig_params_.rig_name)
+    return rig_params_;
 
   switch (transceiver_factory_.CAT_port_type (result.rig_name))
     {
@@ -5498,9 +5279,39 @@ void Configuration::impl::accept ()
       return;			// not accepting
     }
 
+  bool const edit_rules = !direct_rule_editor_active_ && decode_rules_editor_
+    && decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid;
+  if (edit_rules)
+    {
+      if (!decode_rules_editor_->is_valid ())
+        {
+          ui_->configuration_tabs->setCurrentWidget (ui_->decode_rules_tab);
+          MessageBox::warning_message (this, tr ("Could not save decode rules"), decode_rules_editor_->validation_error ());
+          return;
+        }
+      next_decode_rules_ = decode_rules_editor_->effective_rules ();
+      next_builtin_rules_ = decode_rules_editor_->builtins ();
+    }
+
+  std::optional<DecodeRules::RuleSettings> updated_decode_rules;
+  if (edit_rules && (next_decode_rules_ != decode_rule_profile_.custom.rules || next_builtin_rules_ != decode_rule_profile_.builtins))
+    {
+      updated_decode_rules = DecodeRules::compile_rule_settings (next_decode_rules_);
+      if (updated_decode_rules->status != DecodeRules::RuleSettingsStatus::Valid)
+        {
+          ui_->configuration_tabs->setCurrentWidget (ui_->decode_rules_tab);
+          MessageBox::warning_message (this, tr ("Could not save decode rules"), updated_decode_rules->errors.value (0));
+          return;
+        }
+    }
+
   auto const temp_rig_params = gather_rig_data ();
-  // Port and polling controls can display defaults absent from the saved profile.
-  if (temp_rig_params != (rig_active_ ? opened_rig_params_ : presented_rig_params_))
+  // Keep the actual connection profile when the widgets only supply display defaults.
+  auto const current = pending_rig_open_ ? pending_rig_parameters_
+    : rig_active_ ? opened_rig_params_
+    : recovery_.active () ? recovery_parameters_ : presented_rig_params_;
+  bool const matches_current = rig_params_match (temp_rig_params, current);
+  if (!matches_current)
     {
       if (tx_inhibit_blocks_rig_restart (temp_rig_params, false))
         {
@@ -5510,6 +5321,20 @@ void Configuration::impl::accept ()
       recovery_qualification_suspended_ = true;
       cancel_recovery ();
       if (!open_rig ()) return;
+    }
+
+  if (updated_decode_rules && !save_decode_rules (*updated_decode_rules, next_builtin_rules_, this))
+    {
+      ui_->configuration_tabs->setCurrentWidget (ui_->decode_rules_tab);
+      return;
+    }
+
+  auto const sound_error = next_sounds_.save (sounds_);
+  if (!sound_error.isEmpty ())
+    {
+      ui_->configuration_tabs->setCurrentWidget (ui_->decode_rules_tab);
+      MessageBox::warning_message (this, tr ("Could not save alert sounds"), sound_error);
+      return;
     }
 
   QDialog::accept();            // do this before accessing custom
@@ -5535,34 +5360,26 @@ void Configuration::impl::accept ()
   if (next_decoded_text_font_ != decoded_text_font_)
     {
       decoded_text_font_ = next_decoded_text_font_;
-      next_decode_highlighing_model_.set_font (decoded_text_font_);
-      ui_->highlighting_list_view->reset ();
       Q_EMIT self_->decoded_text_font_changed (decoded_text_font_);
     }
 
   remember_network_password_ = transceiver_factory_.has_network_credentials (temp_rig_params.rig_name)
     && ui_->remember_network_password_check_box->isChecked ();
-  rig_params_ = temp_rig_params; // now we can go live with the rig
-                                 // related configuration parameters
+  if (temp_rig_params.rig_name != rig_params_.rig_name && !rig_available (rig_params_.rig_name))
+    {
+      // Keep the disabled entry until OK so Cancel can restore the saved rig.
+      QSignalBlocker blocker {ui_->rig_combo_box};
+      ui_->rig_combo_box->removeItem (ui_->rig_combo_box->findText (rig_params_.rig_name));
+    }
+  rig_params_ = matches_current ? current : temp_rig_params;
+  presented_rig_params_ = temp_rig_params;
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
-  is_tci_ = rig_params_.rig_name.startsWith("TCI Cli");
-  // Check to see whether SoundInThread must be restarted,
-  // and save user parameters.
-  {
-    auto const& selected_device = ui_->sound_input_combo_box->currentData ().value<audio_info_type> ().first;
-    if (selected_device != next_audio_input_device_)
-      {
-        next_audio_input_device_ = selected_device;
-      }
-  }
+  is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
 
-  {
-    auto const& selected_device = ui_->sound_output_combo_box->currentData ().value<audio_info_type> ().first;
-    if (selected_device != next_audio_output_device_)
-      {
-        next_audio_output_device_ = selected_device;
-      }
-  }
+  // Qt 6 compares devices by ID and direction. A renamed device still
+  // needs its new description saved even when the stream can keep running.
+  next_audio_input_device_ = ui_->sound_input_combo_box->currentData ().value<audio_info_type> ().first;
+  next_audio_output_device_ = ui_->sound_output_combo_box->currentData ().value<audio_info_type> ().first;
 
   if (next_audio_input_channel_ != static_cast<AudioDevice::Channel> (ui_->sound_input_channel_combo_box->currentIndex ()))
     {
@@ -5570,17 +5387,20 @@ void Configuration::impl::accept ()
     }
   Q_ASSERT (next_audio_input_channel_ <= AudioDevice::Right);
 
-  if (next_audio_output_channel_ != static_cast<AudioDevice::Channel> (ui_->sound_output_channel_combo_box->currentIndex ()))
+  auto const selected_output_channel_index = ui_->sound_output_channel_combo_box->currentIndex ();
+  if (selected_output_channel_index >= AudioDevice::Mono
+      && selected_output_channel_index <= AudioDevice::Both
+      && next_audio_output_channel_ != static_cast<AudioDevice::Channel> (selected_output_channel_index))
     {
-      next_audio_output_channel_ = static_cast<AudioDevice::Channel> (ui_->sound_output_channel_combo_box->currentIndex ());
+      next_audio_output_channel_ = static_cast<AudioDevice::Channel> (selected_output_channel_index);
     }
   Q_ASSERT (next_audio_output_channel_ <= AudioDevice::Both);
 
   if (audio_input_device_ != next_audio_input_device_ || next_audio_input_device_.isNull ())
     {
-      audio_input_device_ = next_audio_input_device_;
       restart_sound_input_device_ = true;
     }
+  audio_input_device_ = next_audio_input_device_;
   if (audio_input_channel_ != next_audio_input_channel_)
     {
       audio_input_channel_ = next_audio_input_channel_;
@@ -5588,9 +5408,9 @@ void Configuration::impl::accept ()
     }
   if (audio_output_device_ != next_audio_output_device_ || next_audio_output_device_.isNull ())
     {
-      audio_output_device_ = next_audio_output_device_;
       restart_sound_output_device_ = true;
     }
+  audio_output_device_ = next_audio_output_device_;
   if (audio_output_channel_ != next_audio_output_channel_)
     {
       audio_output_channel_ = next_audio_output_channel_;
@@ -5618,53 +5438,21 @@ void Configuration::impl::accept ()
   FD_exchange_= ui_->Field_Day_Exchange->text ().toUpper ();
   RTTY_exchange_= ui_->RTTY_Exchange->text ().toUpper ();
   Contest_Name_= ui_->Contest_Name->text ().toUpper ();
-  Blacklist1_= ui_->Blacklist1->text ().toUpper ();
-  Blacklist2_= ui_->Blacklist2->text ().toUpper ();
-  Blacklist3_= ui_->Blacklist3->text ().toUpper ();
-  Blacklist4_= ui_->Blacklist4->text ().toUpper ();
-  Blacklist5_= ui_->Blacklist5->text ().toUpper ();
-  Blacklist6_= ui_->Blacklist6->text ().toUpper ();
-  Blacklist7_= ui_->Blacklist7->text ().toUpper ();
-  Blacklist8_= ui_->Blacklist8->text ().toUpper ();
-  Blacklist9_= ui_->Blacklist9->text ().toUpper ();
-  Blacklist10_= ui_->Blacklist10->text ().toUpper ();
-  Blacklist11_= ui_->Blacklist11->text ().toUpper ();
-  Blacklist12_= ui_->Blacklist12->text ().toUpper ();
-  Whitelist1_= ui_->Whitelist1->text ().toUpper ();
-  Whitelist2_= ui_->Whitelist2->text ().toUpper ();
-  Whitelist3_= ui_->Whitelist3->text ().toUpper ();
-  Whitelist4_= ui_->Whitelist4->text ().toUpper ();
-  Whitelist5_= ui_->Whitelist5->text ().toUpper ();
-  Whitelist6_= ui_->Whitelist6->text ().toUpper ();
-  Whitelist7_= ui_->Whitelist7->text ().toUpper ();
-  Whitelist8_= ui_->Whitelist8->text ().toUpper ();
-  Whitelist9_= ui_->Whitelist9->text ().toUpper ();
-  Whitelist10_= ui_->Whitelist10->text ().toUpper ();
-  Whitelist11_= ui_->Whitelist11->text ().toUpper ();
-  Whitelist12_= ui_->Whitelist12->text ().toUpper ();
-  Pass1_= ui_->Pass1->text ().toUpper ();
-  Pass2_= ui_->Pass2->text ().toUpper ();
-  Pass3_= ui_->Pass3->text ().toUpper ();
-  Pass4_= ui_->Pass4->text ().toUpper ();
-  Pass5_= ui_->Pass5->text ().toUpper ();
-  Pass6_= ui_->Pass6->text ().toUpper ();
-  Pass7_= ui_->Pass7->text ().toUpper ();
-  Pass8_= ui_->Pass8->text ().toUpper ();
-  Pass9_= ui_->Pass9->text ().toUpper ();
-  Pass10_= ui_->Pass10->text ().toUpper ();
-  Pass11_= ui_->Pass11->text ().toUpper ();
-  Pass12_= ui_->Pass12->text ().toUpper ();
-  Territory1_= ui_->Territory1->text ();
-  Territory2_= ui_->Territory2->text ();
-  Territory3_= ui_->Territory3->text ();
-  Territory4_= ui_->Territory4->text ();
-  highlight_orange_callsigns_= ui_-> highlight_orange_callsigns->text ().toUpper ();
-  highlight_blue_callsigns_= ui_-> highlight_blue_callsigns->text ().toUpper ();
-  update_highlighting_rules ();
-  PWR_and_SWR_ = ui_->PWR_and_SWR_check_box->isChecked ();
-  check_SWR_ = ui_->check_SWR_check_box->isChecked ();
+  if (rig_available (rig_params_.rig_name))
+    {
+      PWR_and_SWR_ = ui_->PWR_and_SWR_check_box->isChecked ();
+      check_SWR_ = ui_->check_SWR_check_box->isChecked ();
+    }
 
-  read_voice_directory ();
+  sounds_ = next_sounds_;
+  int const selected_sound = ui_->voices_combo_box->currentIndex ();
+  if (selected_sound >= 0 && selected_sound < sounds_.sets.size ())
+    {
+      sound_set_ = selected_sound;
+      sound_set_unavailable_ = false;
+    }
+  alert_output_pin_ = current_alert_pin ();
+  committed_tx_output_ = current_tx_output ();
 
   auto const previous_decodes_from_top = decodes_from_top_;
 
@@ -5719,7 +5507,7 @@ void Configuration::impl::accept ()
   TX_messages_ = ui_->TX_messages_check_box->isChecked ();
   data_mode_ = static_cast<DataMode> (ui_->TX_mode_button_group->checkedId ());
   auto const previous_mode_control = radio_mode_policy_.state ();
-  radio_mode_policy_.configure (configured_mode ());
+  radio_mode_policy_.configure (expected_rig_mode ());
   notify_mode_control (previous_mode_control);
   bLowSidelobes_ = ui_->rbLowSidelobes->isChecked();
   save_directory_.setPath (ui_->save_path_display_label->text ());
@@ -5740,12 +5528,6 @@ void Configuration::impl::accept ()
   bSuperFox_ = ui_->cbSuperFox->isChecked ();
   Individual_Contest_Name_ = ui_->cbContestName->isChecked ();
   NCCC_Sprint_ = ui_->cb_NCCC_Sprint->isChecked ();
-  Blacklisted_ = ui_->cbBlacklist->isChecked ();
-  Whitelisted_ = ui_->cbWhitelist->isChecked ();
-  AlwaysPass_ = ui_->cbPass->isChecked ();
-  filters_for_Wait_and_Pounce_only_ = ui_->cb_filters_for_Wait_and_Pounce_only->isChecked ();
-  filters_for_word2_ = ui_->cb_filters_for_word2->isChecked ();
-  twoDays_ = ui_->cb_twoDays->isChecked ();
   bSpecialOp_ = ui_->cbSpecialOpActivity->isChecked ();
   bCloudLog_ = ui_->cbCloudlog->isChecked ();
   send_to_eqsl_ = ui_->cbEQSL->isChecked ();
@@ -5840,19 +5622,12 @@ void Configuration::impl::accept ()
       stations_.sort (StationList::band_column);
     }
 
-  if (decode_highlighing_model_.items () != next_decode_highlighing_model_.items ())
-    {
-      decode_highlighing_model_.items (next_decode_highlighing_model_.items ());
-      Q_EMIT self_->decode_highlighting_changed (decode_highlighing_model_);
-    }
   highlight_by_mode_ = ui_->highlight_by_mode_check_box->isChecked ();
   best_sp_new_dxcc_ = ui_->best_sp_new_dxcc_check_box->isChecked ();
   best_sp_new_call_on_band_ = ui_->best_sp_new_call_on_band_check_box->isChecked ();
   highlight_only_fields_ = ui_->only_fields_check_box->isChecked ();
   include_WAE_entities_ = ui_->include_WAE_check_box->isChecked ();
   highlight_73_ = ui_->highlight_73_check_box->isChecked ();
-  highlight_orange_ = ui_->highlight_orange_check_box->isChecked ();
-  highlight_blue_ = ui_->highlight_blue_check_box->isChecked ();
   alternate_erase_button_ = ui_->alternate_erase_button_check_box->isChecked ();
   show_country_names_ = ui_->show_country_names_check_box->isChecked ();
   LotW_days_since_upload_ = ui_->LotW_days_since_upload_spin_box->value ();
@@ -5864,36 +5639,14 @@ void Configuration::impl::accept ()
     dynamic_grid_.clear ();
   }
   use_dynamic_grid_ = ui_->use_dynamic_grid->isChecked();
-  highlight_DXcall_ = ui_->cbHighlightDXcall->isChecked();
   clear_DXcall_ = ui_->cbClearDXcall->isChecked();
-  highlight_DXgrid_ = ui_->cbHighlightDXgrid->isChecked();
   clear_DXgrid_ = ui_->cbClearDXgrid->isChecked();
   erase_BandActivity_ = ui_->cbEraseBandActivity->isChecked();
   set_RXtoTX_ = ui_->cbRxToTxAfterQSO->isChecked();
   ZZ00_ = ui_->cbZZ00->isChecked();
   NCCC_Sprint_ = ui_->cb_NCCC_Sprint->isChecked();
-  Blacklisted_ = ui_->cbBlacklist->isChecked();
-  Whitelisted_ = ui_->cbWhitelist->isChecked();
-  AlwaysPass_ = ui_->cbPass->isChecked();
-  filters_for_Wait_and_Pounce_only_ = ui_->cb_filters_for_Wait_and_Pounce_only->isChecked();
-  filters_for_word2_ = ui_->cb_filters_for_word2->isChecked();
-  twoDays_ = ui_->cb_twoDays->isChecked();
-  alert_CQ_ = ui_->cbCQ->isChecked();
-  alert_MyCall_ = ui_->cbMyCall->isChecked();
-  alert_DXCC_ = ui_->cbDXCC->isChecked();
-  alert_DXCCOB_ = ui_->cbDXCCOB->isChecked();
-  alert_Grid_ = ui_->cbGrid->isChecked();
-  alert_GridOB_ = ui_->cbGridOB->isChecked();
-  alert_Continent_ = ui_->cbContinent->isChecked();
-  alert_ContinentOB_ = ui_->cbContinentOB->isChecked();
-  alert_CQZ_ = ui_->cbCQZ->isChecked();
-  alert_CQZOB_ = ui_->cbCQZOB->isChecked();
-  alert_ITUZ_ = ui_->cbITUZ->isChecked();
-  alert_ITUZOB_ = ui_->cbITUZOB->isChecked();
-  alert_DXcall_ = ui_->cbDXcall->isChecked();
-  alert_Wanted_ = ui_->cbWanted->isChecked();
-  alert_QSYmessage_ = ui_->cbQSYmessage->isChecked();
   alert_Enabled_ = ui_->pbAlerts->isChecked();
+  checked_alert_output ();
 
   auto const language = ui_->language_combo_box->currentData ().toString ();
   if (language != ui_language_preference_)
@@ -5925,6 +5678,8 @@ void Configuration::impl::accept ()
   next_supplemental_history_files_ = history_files;
   supplemental_history_folders_ = history_folders;
   next_supplemental_history_folders_ = history_folders;
+  if (updated_decode_rules)
+    apply_decode_rules (std::move (*updated_decode_rules), next_builtin_rules_);
   write_settings ();		// make visible to all
   if (history_changed) Q_EMIT self_->supplemental_history_sources_changed ();
   if (previous_decodes_from_top != decodes_from_top_)
@@ -5953,6 +5708,7 @@ void Configuration::impl::reject ()
   if (!recovery_.active () && !recovery_stopped_
       && (rig_changed_ || recovery_manual_replacement_))
     {
+      pending_rig_open_ = false;
       if (have_rig_)
         {
           // we have to do this since the rig has been opened since we
@@ -5980,26 +5736,120 @@ void Configuration::impl::on_font_push_button_clicked ()
   next_font_ = QFontDialog::getFont (nullptr, next_font_, this, QString {}, font_dialog_options ());
 }
 
-void Configuration::impl::apply_color_preset (DecodeHighlightingModel::ColorPreset const& preset)
+bool Configuration::impl::save_decode_rules (DecodeRules::RuleSettings const& rules,
+                                             DecodeRules::BuiltinRuleSettings const& builtins, QWidget * parent)
 {
-  if (!next_decode_highlighing_model_.apply_color_preset (preset))
-    {
-      MessageBox::warning_message (
-        this,
-        tr ("Color Preset Error"),
-        tr ("The selected color preset could not be applied. "
-            "Reset decode highlighting to a default configuration and try again."));
-    }
+  if (rules.status == DecodeRules::RuleSettingsStatus::Valid
+      && DecodeRules::save_decode_rule_profile (*settings_, rules.rules, builtins)) return true;
+  MessageBox::warning_message (parent, tr ("Could not save decode rules"),
+                               rules.errors.value (0, tr ("The decode rules could not be written to this profile.")));
+  return false;
 }
 
-void Configuration::impl::reset_highlighting (QString const& confirmation, DecodeHighlightingModel::HighlightItems const& items)
+void Configuration::impl::apply_decode_rules (DecodeRules::RuleSettings rules, DecodeRules::BuiltinRuleSettings const& builtins)
 {
-  if (MessageBox::Yes == MessageBox::query_message (this
-                                                    , tr ("Reset Decode Highlighting")
-                                                    , confirmation))
+  decode_rule_profile_.custom = std::move (rules);
+  decode_rule_profile_.builtins = builtins;
+  next_decode_rules_ = decode_rule_profile_.custom.rules;
+  next_builtin_rules_ = builtins;
+  refresh_decode_rule_summary ();
+  update_highlighting_rules ();
+  if (decode_highlighing_model_.items () != builtins.colors)
     {
-      next_decode_highlighing_model_.items (items);
+      decode_highlighing_model_.items (builtins.colors);
+      Q_EMIT self_->decode_highlighting_changed (decode_highlighing_model_);
     }
+  Q_EMIT self_->decode_rules_changed ();
+}
+
+void Configuration::impl::recover_decode_rules ()
+{
+  if (decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::MigrationPending)
+    {
+      auto profile = DecodeRules::load_decode_rule_profile (*settings_);
+      if (profile.status == DecodeRules::RuleSettingsStatus::MigrationPending)
+        {
+          MessageBox::warning_message (this, tr ("Could not migrate decode rules"),
+                                       tr ("Check that the profile is writable and try again."));
+          return;
+        }
+      decode_rule_profile_.status = profile.status;
+      apply_decode_rules (std::move (profile.custom), profile.builtins);
+      return;
+    }
+  if (decode_rule_profile_.status != DecodeRules::RuleSettingsStatus::Invalid) return;
+  if (MessageBox::Yes != MessageBox::query_message (
+        this, tr ("Rebuild Decode Rules"),
+        tr ("Rebuild this profile's decode rules from its older settings? "
+            "Edits made since migration may be missing. WSJT-X keeps the unreadable data in the profile. "
+            "The rebuild takes effect immediately."),
+        {}, MessageBox::Yes | MessageBox::No, MessageBox::No))
+    return;
+  auto recovered = DecodeRules::recover_decode_rule_profile (*settings_);
+  if (!recovered)
+    {
+      MessageBox::warning_message (this, tr ("Could not rebuild decode rules"),
+                                   tr ("Check that the profile is writable and try again."));
+      return;
+    }
+  decode_rule_profile_.status = recovered->status;
+  apply_decode_rules (std::move (recovered->custom), recovered->builtins);
+}
+
+void Configuration::impl::bind_rule_preview (DecodeRulesEditorWidget& editor, QString const& key)
+{
+  if (settings_->contains (key)) editor.set_preview_visible (settings_->value (key).toBool ());
+  connect (&editor, &DecodeRulesEditorWidget::preview_toggled, this, [this, key] (bool visible) {
+    settings_->setValue (key, visible);
+  });
+}
+
+void Configuration::impl::set_decode_rule_samples_active (bool active)
+{
+  if (active)
+    decode_rules_editor_->set_samples (decode_rule_samples_ ? decode_rule_samples_ () : QList<DecodeRules::EditorSample> {});
+  else if (decode_rule_samples_loaded_)
+    decode_rules_editor_->release_samples ();
+  decode_rule_samples_loaded_ = active;
+}
+
+void Configuration::impl::refresh_decode_rule_summary ()
+{
+  using DecodeRules::RuleSettingsStatus;
+  auto const status = decode_rule_profile_.status;
+  bool const editable = status == RuleSettingsStatus::Valid;
+  ui_->decode_rules_editor_host->setVisible (editable);
+  ui_->decode_rules_summary_label->setVisible (!editable);
+  bool const retry = status == RuleSettingsStatus::MigrationPending;
+  ui_->decode_rules_recover_button->setVisible (retry || status == RuleSettingsStatus::Invalid);
+  ui_->decode_rules_recover_button->setText (retry ? tr ("&Retry Migration") : tr ("&Rebuild from Older Settings…"));
+
+  if (editable)
+    {
+      ui_->decode_rules_summary_label->clear ();
+      if (decode_rules_editor_)
+        decode_rules_editor_->reset (next_decode_rules_, next_builtin_rules_, builtin_rule_preview_,
+                                     ui_->pbAlerts->isChecked (), next_decoded_text_font_);
+      return;
+    }
+
+  set_decode_rule_samples_active (false);
+  QString summary;
+  switch (status)
+    {
+    case RuleSettingsStatus::Valid:
+      break;
+    case RuleSettingsStatus::Invalid:
+      summary = tr ("Saved decode rules could not be read. Rebuild from this profile's older settings to edit rules again.");
+      break;
+    case RuleSettingsStatus::MigrationPending:
+      summary = tr ("Your older decode rules are still active. Check that this profile is writable, then retry migration.");
+      break;
+    case RuleSettingsStatus::UnsupportedVersion:
+      summary = tr ("Saved decode rules use a newer format. Open this profile in a newer version of WSJT-X to edit them.");
+      break;
+    }
+  ui_->decode_rules_summary_label->setText (summary);
 }
 
 void Configuration::impl::on_rescan_log_push_button_clicked (bool /*clicked*/)
@@ -6349,7 +6199,7 @@ void Configuration::impl::on_CTY_download_button_clicked (bool /*clicked*/)
 
 void Configuration::impl::set_CTY_DAT_version(QString const& version)
 {
-  ui_->CTY_file_label->setText(QString{"CTY File Version: %1"}.arg(version));
+  ui_->CTY_file_label->setText (tr ("Country data (CTY.dat)\nVersion: %1").arg (version));
 }
 
 void Configuration::impl::error_during_CTY_download (QString const& reason)
@@ -6363,7 +6213,7 @@ void Configuration::impl::after_CTY_downloaded ()
   ui_->CTY_download_button->setEnabled (true);
   if (logbook_) {
     logbook_->rescan ();
-    ui_->CTY_file_label->setText(QString{"CTY File Version: %1"}.arg(logbook_->cty_version()));
+    set_CTY_DAT_version (logbook_->cty_version ());
   }
 }
 
@@ -6392,7 +6242,7 @@ void Configuration::impl::start_CALL3_download (QString const& filename)
   if (QFile::exists (current)) QFile::rename (current, backup);
   call3_download_.configure (network_manager_, "https://wsjt-x-improved.sourceforge.io/" + filename,
                             current, "Downloading latest CALL3.TXT file");
-  ui_->CALL3_file_label->setText (tr ("Downloading ..."));
+  ui_->CALL3_file_label->setText (tr ("Callsigns (CALL3.TXT)\nDownloading…"));
   call3_download_.start_download ();
 }
 
@@ -6434,11 +6284,9 @@ void Configuration::impl::read_CALL3_version ()
         call3stream.flush();
         call3file.close();
     }
-  if (text.contains("// Version:")) {
-    ui_->CALL3_file_label->setText("CALL3 File Version:" + text.mid(11,30));
-  } else {
-    ui_->CALL3_file_label->setText("CALL3 File Version: not available");
-  }
+  auto const version = text.contains ("// Version:") ? text.mid (11, 30).trimmed () : QString {};
+  ui_->CALL3_file_label->setText (tr ("Callsigns (CALL3.TXT)\nVersion: %1")
+                                .arg (version.isEmpty () ? tr ("not available") : version));
 }
 
 void Configuration::impl::on_LotW_CSV_fetch_push_button_clicked (bool /*checked*/)
@@ -6452,6 +6300,7 @@ void Configuration::impl::on_decoded_text_font_push_button_clicked ()
   next_decoded_text_font_ = QFontDialog::getFont (nullptr, next_decoded_text_font_, this,
                                                  tr ("WSJT-X Decoded Text Font Chooser"),
                                                  font_dialog_options (QFontDialog::MonospacedFonts));
+  if (decode_rules_editor_) decode_rules_editor_->set_decode_font (next_decoded_text_font_);
 }
 
 void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
@@ -6829,19 +6678,15 @@ void Configuration::impl::on_test_PTT_push_button_clicked (bool checked)
 
   if (open_rig ())
     {
-      if (self_->radio_mode_ready ())
+      if (!rig_reported_online ())
+        set_test_ptt_state (TestPttState::Opening,
+          tr ("Opening the radio. Click Cancel PTT test to cancel."));
+      else if (self_->radio_mode_ready ())
         {
           set_test_ptt_state (TestPttState::Active);
           self_->transceiver_ptt (true);
         }
-      else
-        {
-          set_test_ptt_state (TestPttState::Preparing,
-            tr ("Preparing radio mode. Click Cancel PTT test to cancel."));
-          if (prepare_radio_mode ()) finish_test_ptt_preparation ();
-          else set_test_ptt_state (TestPttState::Idle,
-            tr ("Cannot prepare the radio mode for the PTT test. Check CAT and wait for transmit activity to stop, then try again."));
-        }
+      else prepare_test_ptt ();
     }
   else if (showing_requested_ptt)
     {
@@ -6851,10 +6696,14 @@ void Configuration::impl::on_test_PTT_push_button_clicked (bool checked)
 
 void Configuration::impl::set_test_ptt_state (TestPttState state, QString const& status)
 {
+  auto const previous = test_ptt_state_;
   test_ptt_state_ = state;
-  ui_->test_PTT_push_button->setText (state == TestPttState::Preparing
-    ? tr ("Cancel PTT test") : tr ("Test PTT"));
-  if (state == TestPttState::Preparing) ui_->test_PTT_push_button->setEnabled (true);
+  bool const waiting = state == TestPttState::Opening || state == TestPttState::Preparing;
+  ui_->test_PTT_push_button->setText (waiting ? tr ("Cancel PTT test") : tr ("Test PTT"));
+  if (waiting) ui_->test_PTT_push_button->setEnabled (true);
+  else if (previous == TestPttState::Opening && !rig_reported_online ()
+           && ui_->rig_combo_box->currentText () != TransceiverFactory::basic_transceiver_name_)
+    ui_->test_PTT_push_button->setEnabled (false);
   if (state != TestPttState::Active) ui_->test_PTT_push_button->setChecked (false);
   ui_->test_PTT_push_button->setAccessibleDescription (status);
   ui_->test_PTT_status_label->setText (status);
@@ -6869,6 +6718,15 @@ void Configuration::impl::stop_test_ptt ()
   if (active) self_->transceiver_ptt (false);
 }
 
+void Configuration::impl::prepare_test_ptt ()
+{
+  set_test_ptt_state (TestPttState::Preparing,
+    tr ("Preparing radio mode. Click Cancel PTT test to cancel."));
+  if (self_->radio_mode_ready () || prepare_radio_mode ()) finish_test_ptt_preparation ();
+  else set_test_ptt_state (TestPttState::Idle,
+    tr ("Cannot prepare the radio mode for the PTT test. Check CAT and wait for transmit activity to stop, then try again."));
+}
+
 void Configuration::impl::finish_test_ptt_preparation ()
 {
   if (test_ptt_state_ != TestPttState::Preparing) return;
@@ -6879,7 +6737,7 @@ void Configuration::impl::finish_test_ptt_preparation ()
       return;
     }
   if (!self_->radio_mode_ready ()) return;
-  if (!isVisible () || !rig_active_ || !cached_rig_state_.online () || tx_inhibit_active_
+  if (!isVisible () || !rig_reported_online () || tx_inhibit_active_
       || rig_restart_required (gather_rig_data (), false)
       || !frequency_change_allowed (RigFrequencyChangePolicy::ChangeKind::NominalQsy))
     {
@@ -6910,14 +6768,14 @@ void Configuration::impl::on_refresh_push_button_clicked ()
 //  default_audio_output_device_selected_ = load_audio_devices (AudioDirection::Output, ui_->sound_output_combo_box, &audio_output_device_);
 
   update_audio_channels (ui_->sound_input_combo_box, ui_->sound_input_combo_box->currentIndex (), ui_->sound_input_channel_combo_box, false);
-  update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (), ui_->sound_output_channel_combo_box, true);
 
   ui_->sound_input_channel_combo_box->setCurrentIndex (audio_input_channel_);
-  ui_->sound_output_channel_combo_box->setCurrentIndex (audio_output_channel_);
+  restore_output_audio_channel (audio_output_channel_);
 
   restart_sound_input_device_ = false;
   restart_sound_output_device_ = false;
   restart_tci_device_ = false;
+  update_alert_audio_status ();
 }
 
 void Configuration::impl::on_tci_audio_check_box_clicked(bool checked)
@@ -6928,6 +6786,7 @@ void Configuration::impl::on_tci_audio_check_box_clicked(bool checked)
     ui_->sound_input_channel_combo_box->setCurrentIndex (0);
     ui_->sound_output_channel_combo_box->setCurrentIndex (0);
   }
+  update_output_channel_status ();
 }
 
 void Configuration::impl::on_hamlib_audio_rx_attenuation_spin_box_valueChanged (
@@ -7150,51 +7009,27 @@ void Configuration::impl::on_move_macro_down_push_button_clicked (bool /* checke
   move_selected_macros (1);
 }
 
-void Configuration::impl::move_selected_highlighting_rule (int delta)
-{
-  auto const current_index = ui_->highlighting_list_view->currentIndex ();
-  if (!current_index.isValid () || 0 == delta)
-    {
-      return;
-    }
-
-  auto items = next_decode_highlighing_model_.items ();
-  auto const row = current_index.row ();
-  auto const target_row = row + delta;
-  if (row < 0 || row >= items.size () || target_row < 0 || target_row >= items.size ())
-    {
-      return;
-    }
-
-  qSwap (items[row], items[target_row]);
-  next_decode_highlighing_model_.items (items);
-
-  auto const moved_index = next_decode_highlighing_model_.index (target_row, 0);
-  ui_->highlighting_list_view->setCurrentIndex (moved_index);
-  if (auto selection_model = ui_->highlighting_list_view->selectionModel ())
-    {
-      selection_model->clearSelection ();
-      selection_model->select (moved_index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
-    }
-}
-
-void Configuration::impl::on_move_highlighting_up_push_button_clicked (bool /* checked */)
-{
-  move_selected_highlighting_rule (-1);
-}
-
 void Configuration::impl::update_highlighting_rules ()
 {
-  auto rules = HighlightingRules::parseLegacyEntries (highlight_blue_callsigns_, HighlightingRules::Color::Blue);
-  rules.append (HighlightingRules::parseLegacyEntries (highlight_orange_callsigns_, HighlightingRules::Color::Orange));
+  auto const& builtins = decode_rule_profile_.builtins;
+  HighlightingRules::HighlightingRuleItems rules;
+  bool const blue_highlight = builtins.enabled (QStringLiteral ("HighlightBlue"));
+  bool const blue_wanted = builtins.enabled (QStringLiteral ("WantedBlue"));
+  if (blue_highlight || blue_wanted)
+    rules.append (HighlightingRules::parseLegacyEntries (
+      builtins.text (QStringLiteral ("HighlightBlueCallsigns")),
+      blue_highlight ? HighlightingRules::Color::Blue : HighlightingRules::Color::None,
+      blue_wanted));
+  bool const orange_highlight = builtins.enabled (QStringLiteral ("HighlightOrange"));
+  bool const orange_wanted = builtins.enabled (QStringLiteral ("WantedOrange"));
+  if (orange_highlight || orange_wanted)
+    rules.append (HighlightingRules::parseLegacyEntries (
+      builtins.text (QStringLiteral ("HighlightOrangeCallsigns")),
+      orange_highlight ? HighlightingRules::Color::Orange : HighlightingRules::Color::None,
+      orange_wanted));
   if (rules == highlighting_rule_items_) return;
   highlighting_rule_items_ = rules;
   highlighting_rules_ = HighlightingRules::RuleSet {HighlightingRules::definitions_for (rules)};
-}
-
-void Configuration::impl::on_move_highlighting_down_push_button_clicked (bool /* checked */)
-{
-  move_selected_highlighting_rule (1);
 }
 
 void Configuration::impl::on_add_macro_push_button_clicked (bool /* checked */)
@@ -7812,271 +7647,260 @@ void Configuration::impl::on_cbHideCARD_clicked (bool)
   hideCARD_ = ui_->cbHideCARD->isChecked();
 }
 
-void Configuration::impl::on_Blacklist1_editingFinished ()
+void Configuration::impl::show_sound_sets (int index)
 {
-  ui_->Blacklist1->setText (ui_->Blacklist1->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist2_editingFinished ()
-{
-  ui_->Blacklist2->setText (ui_->Blacklist2->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist3_editingFinished ()
-{
-  ui_->Blacklist3->setText (ui_->Blacklist3->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist4_editingFinished ()
-{
-  ui_->Blacklist4->setText (ui_->Blacklist4->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist5_editingFinished ()
-{
-  ui_->Blacklist5->setText (ui_->Blacklist5->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist6_editingFinished ()
-{
-  ui_->Blacklist6->setText (ui_->Blacklist6->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist7_editingFinished ()
-{
-  ui_->Blacklist7->setText (ui_->Blacklist7->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist8_editingFinished ()
-{
-  ui_->Blacklist8->setText (ui_->Blacklist8->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist9_editingFinished ()
-{
-  ui_->Blacklist9->setText (ui_->Blacklist9->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist10_editingFinished ()
-{
-  ui_->Blacklist10->setText (ui_->Blacklist10->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist11_editingFinished ()
-{
-  ui_->Blacklist11->setText (ui_->Blacklist11->text ().toUpper ());
-}
-
-void Configuration::impl::on_Blacklist12_editingFinished ()
-{
-  ui_->Blacklist12->setText (ui_->Blacklist12->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist1_editingFinished ()
-{
-  ui_->Whitelist1->setText (ui_->Whitelist1->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist2_editingFinished ()
-{
-  ui_->Whitelist2->setText (ui_->Whitelist2->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist3_editingFinished ()
-{
-  ui_->Whitelist3->setText (ui_->Whitelist3->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist4_editingFinished ()
-{
-  ui_->Whitelist4->setText (ui_->Whitelist4->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist5_editingFinished ()
-{
-  ui_->Whitelist5->setText (ui_->Whitelist5->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist6_editingFinished ()
-{
-  ui_->Whitelist6->setText (ui_->Whitelist6->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist7_editingFinished ()
-{
-  ui_->Whitelist7->setText (ui_->Whitelist7->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist8_editingFinished ()
-{
-  ui_->Whitelist8->setText (ui_->Whitelist8->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist9_editingFinished ()
-{
-  ui_->Whitelist9->setText (ui_->Whitelist9->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist10_editingFinished ()
-{
-  ui_->Whitelist10->setText (ui_->Whitelist10->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist11_editingFinished ()
-{
-  ui_->Whitelist11->setText (ui_->Whitelist11->text ().toUpper ());
-}
-
-void Configuration::impl::on_Whitelist12_editingFinished ()
-{
-  ui_->Whitelist12->setText (ui_->Whitelist12->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass1_editingFinished ()
-{
-  ui_->Pass1->setText (ui_->Pass1->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass2_editingFinished ()
-{
-  ui_->Pass2->setText (ui_->Pass2->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass3_editingFinished ()
-{
-  ui_->Pass3->setText (ui_->Pass3->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass4_editingFinished ()
-{
-  ui_->Pass4->setText (ui_->Pass4->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass5_editingFinished ()
-{
-  ui_->Pass5->setText (ui_->Pass5->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass6_editingFinished ()
-{
-  ui_->Pass6->setText (ui_->Pass6->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass7_editingFinished ()
-{
-  ui_->Pass7->setText (ui_->Pass7->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass8_editingFinished ()
-{
-  ui_->Pass8->setText (ui_->Pass8->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass9_editingFinished ()
-{
-  ui_->Pass9->setText (ui_->Pass9->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass10_editingFinished ()
-{
-  ui_->Pass10->setText (ui_->Pass10->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass11_editingFinished ()
-{
-  ui_->Pass11->setText (ui_->Pass11->text ().toUpper ());
-}
-
-void Configuration::impl::on_Pass12_editingFinished ()
-{
-  ui_->Pass12->setText (ui_->Pass12->text ().toUpper ());
-}
-
-void Configuration::impl::on_Territory1_editingFinished ()
-{
-  ui_->Territory1->setText (ui_->Territory1->text ());
-}
-
-void Configuration::impl::on_Territory2_editingFinished ()
-{
-  ui_->Territory2->setText (ui_->Territory2->text ());
-}
-
-void Configuration::impl::on_Territory3_editingFinished ()
-{
-  ui_->Territory3->setText (ui_->Territory3->text ());
-}
-
-void Configuration::impl::on_Territory4_editingFinished ()
-{
-  ui_->Territory4->setText (ui_->Territory4->text ());
-}
-
-void Configuration::impl::on_highlight_orange_callsigns_editingFinished ()
-{
-  ui_->highlight_orange_callsigns->setText (ui_->highlight_orange_callsigns->text ().toUpper ());
-}
-
-void Configuration::impl::on_highlight_blue_callsigns_editingFinished ()
-{
-  ui_->highlight_blue_callsigns->setText (ui_->highlight_blue_callsigns->text ().toUpper ());
-}
-
-void Configuration::impl::on_voices_combo_box_currentIndexChanged (int /* index */)
-{
-  voice_ = ui_->voices_combo_box->currentIndex();
-  read_voice_directory ();
-}
-
-void Configuration::impl::read_voices ()
-{
-  auto const base_sounds_directory = app_sounds_directory ();
-  if (ui_->voices_combo_box->count () > 0)
+  auto * combo = ui_->voices_combo_box;
+  combo->clear ();
+  for (int i = 0; i < next_sounds_.sets.size (); ++i)
+    combo->addItem (next_sounds_.sets.at (i).name, next_sounds_.file (i, "Testing123.wav"));
+  if (sound_set_unavailable_)
     {
-      ui_->voices_combo_box->setItemData (0, base_sounds_directory.absolutePath ());
+      combo->addItem (tr ("Unavailable (using %1)").arg (combo->itemText (index)), combo->itemData (index));
+      index = combo->count () - 1;
+      combo->setItemData (index, next_sounds_.error, Qt::ToolTipRole);
     }
-
-  auto const voiceList = app_voice_manifest_path ();
-  QFile file2 {voiceList};
-  QTextStream stream2(&file2);
-  if(!voiceList.isEmpty () && file2.open (QIODevice::ReadOnly | QIODevice::Text)) {
-    auto const voice_root = QFileInfo {file2}.absoluteDir ();
-    while (!stream2.atEnd()) {
-      QString line = stream2.readLine();
-      QString voicePath;
-      QString voiceName;
-      if (!parse_app_voice_entry (line, voicePath, voiceName))
-        {
-          continue;
-        }
-      ui_->voices_combo_box->addItem (voiceName, sounds_subdirectory (voice_root, voicePath).absolutePath ());
-    }
-    stream2.flush();
-    file2.close();
-  } else {
-    voice_=0;
-  }
-  if (voice_ < 0 || voice_ >= ui_->voices_combo_box->count ())
-    {
-      voice_=0;
-    }
-  ui_->voices_combo_box->setCurrentIndex (voice_);
-  read_voice_directory ();
+  combo->setCurrentIndex (index);
 }
 
-void Configuration::impl::read_voice_directory ()
+void Configuration::impl::on_manage_alert_sounds_clicked ()
 {
-  voice_directory_.setPath (ui_->voices_combo_box->currentData ().toString ());
+  if (!next_sounds_.error.isEmpty ())
+    {
+      MessageBox::warning_message (this, tr ("Cannot manage alert sounds"), next_sounds_.error);
+      return;
+    }
+  AlertSoundsDialog dialog {next_sounds_, ui_->voices_combo_box->currentIndex (), this};
+  connect (&dialog, &AlertSoundsDialog::preview, this, [this, &dialog] (QString const& file) {
+    for (auto * sound : dialog.findChildren<QSoundEffect *> (QString {}, Qt::FindDirectChildrenOnly))
+      sound->stop ();
+    test_alert_sound (file, &dialog, current_alert_pin (), current_tx_output ());
+  });
+  if (dialog.exec () == QDialog::Accepted)
+    {
+      next_sounds_ = dialog.library ();
+      show_sound_sets (dialog.selection ());
+    }
 }
 
 void Configuration::impl::on_pb_test_alerts_clicked (bool)
 {
-  read_voice_directory ();
-  playAlertSound (voice_directory_.absoluteFilePath ("Testing123.wav"), this);
+  test_alert_sound (ui_->voices_combo_box->currentData ().toString (), this, current_alert_pin (), current_tx_output ());
+}
+
+void Configuration::impl::test_alert_sound (QString const& file, QWidget * parent,
+                                            AlertOutputPin const& pin, std::optional<TxOutputInfo> const& proposed_tx) const
+{
+  auto const device = alert_target (pin);
+  if (device.isNull ())
+    {
+      if (proposed_tx)
+        MessageBox::warning_message (parent, tr ("The selected alert output is unavailable."));
+      return;
+    }
+
+  // The active radio route is unchanged until the user accepts Settings.
+  bool const active = alert_collides_with_tx (committed_tx_output_, device);
+  bool const selected = proposed_tx && alert_collides_with_tx (*proposed_tx, device);
+  if (active || selected)
+    {
+      auto const name = audio_device_single_display_name (device);
+      QString explanation;
+      if (!active)
+        explanation = tr ("The alert output (%1) matches the Radio TX output you selected in Settings.").arg (name);
+      else if (proposed_tx && !selected)
+        explanation = tr ("The alert output (%1) matches your active Radio TX output. "
+                          "Your new audio settings have not been applied yet.").arg (name);
+      else
+        explanation = tr ("The alert output (%1) matches your Radio TX output.").arg (name);
+      auto const choice = MessageBox::warning_message (
+        parent,
+        tr ("Alert output matches Radio TX"),
+        explanation + "\n\n" + tr ("Playing a test sound could trigger VOX or transmit audio over the air.\n\n"
+                                    "Play the test sound anyway?"),
+        QString {},
+        MessageBox::Yes | MessageBox::Cancel,
+        MessageBox::Cancel);
+      if (choice != MessageBox::Yes) return;
+      // The device list can change while the confirmation dialog is open.
+      auto const checked = alert_target (alert_pin (device));
+      if (checked != device) return;
+    }
+  playAlertSound (file, parent, device);
+}
+
+Configuration::impl::TxOutputInfo Configuration::impl::current_tx_output () const
+{
+  if (ui_->hamlib_audio_tx_check_box->isChecked ())
+    {
+      return {TxOutputKind::HamlibNetwork, {}, {}};
+    }
+  if (is_tci_ && ui_->tci_audio_check_box->isChecked ())
+    {
+      return {TxOutputKind::Tci, {}, {}};
+    }
+  auto const data = ui_->sound_output_combo_box->currentData ();
+  AudioDeviceInfo device;
+  if (data.canConvert<audio_info_type> ())
+    {
+      device = data.value<audio_info_type> ().first;
+    }
+  auto const settings_name = device.isNull ()
+    ? ui_->sound_output_combo_box->currentData (missing_audio_name_role).toString ()
+    : audio_device_settings_name (device);
+  return {TxOutputKind::Local, device, settings_name};
+}
+
+AlertOutputPin Configuration::impl::current_alert_pin () const
+{
+  return ui_->alert_sound_output_combo_box->currentData ().value<AlertOutputPin> ();
+}
+
+bool Configuration::impl::alert_collides_with_tx (TxOutputInfo const& tx, AudioDeviceInfo const& device)
+{
+  if (tx.kind != TxOutputKind::Local || device.isNull ()) return false;
+  if (tx.device.isNull ())
+    return !tx.settings_name.isEmpty () && tx.settings_name == audio_device_settings_name (device);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  return tx.device.id () == device.id ();
+#else
+  return tx.device == device || tx.settings_name == audio_device_settings_name (device);
+#endif
+}
+
+AudioDeviceInfo Configuration::impl::checked_alert_output () const
+{
+  auto const device = alert_Enabled_ ? alert_target (alert_output_pin_) : AudioDeviceInfo {};
+  QString issue;
+  if (alert_Enabled_ && device.isNull ())
+    issue = tr ("Audio alerts paused. The selected output is unavailable.");
+  else if (alert_collides_with_tx (committed_tx_output_, device))
+    issue = tr ("Audio alerts paused. The output matches Radio TX.");
+
+  if (issue != alert_audio_issue_)
+    {
+      alert_audio_issue_ = issue;
+      Q_EMIT self_->alert_audio_issue_changed (issue);
+    }
+  return issue.isEmpty () ? device : AudioDeviceInfo {};
+}
+
+QString Configuration::impl::alert_output_label (AlertOutputPin const& pin, AudioDeviceInfo const& device,
+                                                 QList<AudioDeviceInfo> const& devices, bool matches_tx) const
+{
+  if (device.isNull ())
+    return pin.is_default () ? tr ("Follow system default (unavailable)")
+      : pin.display_name () + " (" + tr ("Not found", "audio device missing") + ')';
+
+  auto const name = alert_device_name (device, devices);
+  if (pin.is_default ())
+    return matches_tx ? tr ("Follow system default (%1 — Radio TX)").arg (name)
+                      : tr ("Follow system default (%1)").arg (name);
+  return matches_tx ? tr ("%1 (Radio TX)").arg (name) : name;
+}
+
+void Configuration::impl::load_alert_audio_devices ()
+{
+  auto const selected = current_alert_pin ();
+  auto const tx = current_tx_output ();
+  Q_EMIT self_->enumerating_audio_devices ();
+  auto devices = available_audio_devices (AudioDirection::Output);
+  auto const resolved = resolve_alert_pin (selected, devices);
+  auto const default_device = default_audio_output_device ();
+  if (sortAlphabetically_)
+    {
+      std::stable_sort (devices.begin (), devices.end (), [] (AudioDeviceInfo const& a, AudioDeviceInfo const& b) {
+        return audio_device_single_display_name (a).compare (audio_device_single_display_name (b), Qt::CaseInsensitive) < 0;
+      });
+    }
+
+  auto * combo = ui_->alert_sound_output_combo_box;
+  QSignalBlocker block {combo};
+  combo->clear ();
+  auto add_output = [&] (AlertOutputPin const& pin, AudioDeviceInfo const& device) {
+    combo->addItem (alert_output_label (pin, device, devices, alert_collides_with_tx (tx, device)),
+                    QVariant::fromValue (pin));
+  };
+  add_output ({}, default_device);
+  if (!selected.is_default () && resolved.isNull ())
+    {
+      add_output (selected, {});
+      combo->setCurrentIndex (1);
+    }
+  for (auto const& device : devices)
+    {
+      if (device.isNull ()) continue;
+      bool const current = !resolved.isNull () && device == resolved;
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+      if (!current && !device.supportedCodecs ().contains ("audio/pcm")) continue;
+#endif
+#ifndef WIN32
+      if (!current && sortAlphabetically_ && hideCARD_ && audio_device_settings_name (device).contains ("CARD=")) continue;
+#endif
+      add_output (current && !selected.id.isEmpty () ? selected : alert_pin (device), device);
+      if (current) combo->setCurrentIndex (combo->count () - 1);
+    }
+  block.unblock ();
+  update_alert_audio_status ();
+}
+
+void Configuration::impl::update_alert_audio_status ()
+{
+  if (initializing_models_) return;
+  auto const tx = current_tx_output ();
+  auto const alert = current_alert_pin ();
+  QList<AudioDeviceInfo> devices;
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  if (!alert.is_default ())
+#endif
+    devices = available_audio_devices (AudioDirection::Output);
+  auto const effective_device = alert.is_default () ? default_audio_output_device () : resolve_alert_pin (alert, devices);
+  bool const collides = alert_collides_with_tx (tx, effective_device);
+  bool const missing = effective_device.isNull ();
+
+  auto * combo = ui_->alert_sound_output_combo_box;
+  if (int const idx = combo->currentIndex (); idx >= 0)
+    {
+      QSignalBlocker const block {combo};
+      auto const label = alert_output_label (alert, effective_device, devices, collides);
+      if (combo->itemText (idx) != label) combo->setItemText (idx, label);
+    }
+
+  auto * notice = ui_->decode_rule_audio_notice;
+  bool const enabled = ui_->pbAlerts->isChecked ();
+  notice->setVisible (enabled && (collides || missing));
+  ui_->pb_test_alerts->setEnabled (!missing);
+  ui_->pb_test_alerts->setToolTip (missing ? tr ("The selected output is unavailable.")
+                                           : tr ("Play the standard test recording. Use Edit sounds… to hear individual alerts."));
+
+  ui_->alert_audio_conflict_widget->setVisible (enabled && collides);
+  if (enabled && (collides || missing))
+    {
+      auto const name = collides ? alert_device_name (effective_device, devices) : QString {};
+      auto const metrics = notice->fontMetrics ();
+      auto const shortened = metrics.elidedText (name.simplified (), Qt::ElideMiddle, 32 * metrics.averageCharWidth ());
+      auto const warning = collides
+        ? tr ("Audio alerts paused. %1 is used for Radio TX. Choose another alert output.").arg (shortened)
+        : tr ("Audio alerts paused. Choose an available output.");
+      for (auto * label : {notice, ui_->alert_audio_conflict_label})
+        {
+          label->setTextFormat (Qt::PlainText);
+          label->setText (warning);
+          label->setToolTip (shortened == name ? QString {} : "<qt>" + name.toHtmlEscaped () + "</qt>");
+          label->setAccessibleDescription (name);
+          Theme::setState (label, Theme::State::Warning);
+          label->setMargin (4);
+        }
+    }
 }
 
 bool Configuration::impl::have_rig ()
 {
+  auto const& rig = ui_->rig_combo_box->currentText ();
+  if (!rig_available (rig))
+    {
+      LOG_WARN ("Rig control remains offline because the saved rig is unavailable: " << rig);
+      return false;
+    }
   if (!open_rig ())
     {
       MessageBox::critical_message (this, tr ("Rig control error")
@@ -8264,6 +8088,7 @@ void Configuration::impl::mark_rig_offline ()
   observed_rig_tx_.reset ();
   observed_rig_tx_serial_ = 0;
   observed_rig_split_.reset ();
+  dispatched_rx_ = {};
   dispatched_tx_ = {};
   mode_awaits_frequency_ = false;
   mode_held_by_deferral_ = false;
@@ -8335,6 +8160,11 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
   auto result = false;
 
   auto const rig_data = parameters ? *parameters : gather_rig_data ();
+  if (!rig_available (rig_data.rig_name))
+    {
+      LOG_WARN ("Refusing to open unavailable rig: " << rig_data.rig_name);
+      return false;
+    }
   if (tx_inhibit_blocks_rig_restart (rig_data, force))
     {
       LOG_INFO ("refusing to restart the rig while TX inhibit is active");
@@ -8356,7 +8186,10 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
             {
               Q_EMIT self_->footswitch_port_needed ();
             }
-          close_rig ();
+          rig_changed_ = true;
+          // Deferred opens and recovery retries already closed the old connection.
+          // Closing again would also cancel a PTT test waiting for this replacement.
+          if (!parameters || rig_active_) close_rig ();
           if (rig_teardown_pending_)
             {
               pending_rig_parameters_ = rig_data;
@@ -8479,7 +8312,8 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
                         quint32 expiries, quint32 invalid) {
                   if (generation != tx_inhibit_generation_) return;
                   tx_inhibit_active_ = inhibited;
-                  if (inhibited && test_ptt_state_ == TestPttState::Preparing)
+                  if (inhibited && (test_ptt_state_ == TestPttState::Opening
+                                    || test_ptt_state_ == TestPttState::Preparing))
                     set_test_ptt_state (TestPttState::Idle,
                       tr ("PTT test canceled because TX inhibit is active."));
                   if (inhibited)
@@ -8530,8 +8364,6 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           if (recovery_.active ()) recovery_terminal (e.what ());
           else handle_transceiver_failure (e.what ());
         }
-
-      rig_changed_ = true;
     }
   else
     {
@@ -8540,10 +8372,17 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
   return result;
 }
 
+bool Configuration::impl::rig_params_match (
+  TransceiverFactory::ParameterPack const& draft,
+  TransceiverFactory::ParameterPack const& active) const
+{
+  return draft == active || (active == rig_params_ && draft == presented_rig_params_);
+}
+
 bool Configuration::impl::rig_restart_required (
   TransceiverFactory::ParameterPack const& rig_data, bool force) const
 {
-  return force || !rig_active_ || rig_data != opened_rig_params_;
+  return force || !rig_active_ || !rig_params_match (rig_data, opened_rig_params_);
 }
 
 bool Configuration::impl::tx_inhibit_blocks_rig_restart (
@@ -8591,11 +8430,19 @@ void Configuration::impl::notify_mode_control (RadioModePolicy::State previous)
 }
 
 void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
+                                            RigFrequency::Request const& rx_request,
                                             RigFrequency::Request const& tx_request)
 {
   auto command = cached_rig_state_;
   command.mode (mode);
   command.tx_mode (tx_mode);
+  command.rx_mode (effective_receive_mode ());
+  command.rx_frequency_command (bool (rx_request));
+  command.frequency_request (RigFrequency::Path::Rx, rx_request);
+  if (rx_request)
+    {
+      command.frequency (rx_request.target);
+    }
   command.tx_frequency_command (bool (tx_request));
   command.frequency_request (RigFrequency::Path::Tx, tx_request);
   if (tx_request)
@@ -8630,12 +8477,14 @@ void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
       // VFO A has not reached also counts as not there.
       auto const rx_plan = frequency_adapter_.snapshot (RigFrequency::Path::Rx);
       bool const rx_requested = rx_plan.queued || rx_plan.pending || rx_plan.established;
-      // While an Rx request is unfinished the cached VFO A is normally that
-      // request's target (set at dispatch), so VFO A is judged by the radio's
-      // last report, when there is one.
+      // While an Rx request is unfinished, judge VFO A by the radio's last
+      // report when available; fall back to an active dispatch target only when
+      // the rig has not reported a dial frequency yet.
       bool const rx_unfinished = rx_plan.queued || rx_plan.pending;
-      auto const vfo_a = rx_unfinished && rig_rx_frequency_
-        ? rig_rx_frequency_ : command.frequency ();
+      auto const vfo_a = rx_unfinished
+        ? (rig_rx_frequency_ ? rig_rx_frequency_
+                             : (dispatched_rx_ ? dispatched_rx_.target : command.frequency ()))
+        : command.frequency ();
       bool const rx_follows_plan = rx_requested
         ? !frequency_adapter_.intent (RigFrequency::Path::Rx, vfo_a, true)
         : tx_plan_vfo_a_
@@ -8647,7 +8496,14 @@ void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
       // split-on has enabled split without applying its frequency.
       auto tx = frequency_adapter_.latest_target (RigFrequency::Path::Tx, false);
       if (!tx && rx_follows_plan)
-        tx = frequency_adapter_.intent (RigFrequency::Path::Tx, showing, true);
+        {
+          // Split can be on even when there is no frequency readback for VFO B.
+          if (!showing && operating_rig_params ().split_mode == TransceiverFactory::split_mode_rig
+              && observed_rig_split_.value_or (false))
+            tx = frequency_adapter_.latest_target (RigFrequency::Path::Tx, true);
+          else
+            tx = frequency_adapter_.intent (RigFrequency::Path::Tx, showing, true);
+        }
       if (tx)
         {
           // A request that carries another target would be rejected next to
@@ -8680,7 +8536,7 @@ void Configuration::impl::send_transceiver (MODE mode, MODE tx_mode,
   if (mode != Transceiver::UNK && !command.ptt ())
     {
       auto const previous = radio_mode_policy_.state ();
-      radio_mode_policy_.configure (configured_mode ());
+      radio_mode_policy_.configure (expected_rig_mode ());
       radio_mode_policy_.prepare (sequence);
       notify_mode_control (previous);
     }
@@ -8691,12 +8547,13 @@ bool Configuration::impl::prepare_radio_mode ()
 {
   auto const previous = radio_mode_policy_.state ();
   auto const desired = configured_mode ();
-  radio_mode_policy_.configure (desired);
+  radio_mode_policy_.configure (expected_rig_mode ());
   notify_mode_control (previous);
   if (desired == Transceiver::UNK || operating_rig_is_dummy ()) return true;
   if (radio_mode_policy_.state () == RadioModePolicy::State::Preparing) return true;
+  // The rig reports the Rx VFO's mode, which with an override is not desired.
   if (radio_mode_policy_.ready () && radio_mode_policy_.has_prepared ()
-      && cached_rig_state_.mode () == desired) return true;
+      && cached_rig_state_.mode () == expected_rig_mode ()) return true;
   if (!frequency_change_allowed (RigFrequencyChangePolicy::ChangeKind::NominalQsy)
       || !have_rig () || !cached_rig_state_.frequency ()) return false;
   cached_rig_state_.online (true);
@@ -8708,9 +8565,9 @@ void Configuration::impl::handle_mode_status (Transceiver::ModeStatus const& sta
                                                unsigned sequence)
 {
   auto const previous = radio_mode_policy_.state ();
-  radio_mode_policy_.configure (configured_mode ());
+  radio_mode_policy_.configure (expected_rig_mode ());
   radio_mode_policy_.observe (status, sequence);
-  if (radio_mode_policy_.ready () && status.mode == configured_mode ()
+  if (radio_mode_policy_.ready () && status.mode == expected_rig_mode ()
       && (status.kind == Transceiver::ModeStatusKind::Observed
           || status.kind == Transceiver::ModeStatusKind::Applied))
     cached_rig_state_.mode (status.mode);
@@ -8775,8 +8632,7 @@ void Configuration::impl::dispatch_frequencies ()
       cached_rig_state_.online (true);
       if (path == RigFrequency::Path::Rx)
         {
-          cached_rig_state_.frequency_request (*command);
-          cached_rig_state_.frequency (command->target);
+          dispatched_rx_ = *command;
         }
       else
         {
@@ -8808,6 +8664,7 @@ void Configuration::impl::dispatch_frequencies ()
         && !cached_rig_state_.ptt () && rig.split_mode == TransceiverFactory::split_mode_rig
         && transceiver_factory_.supported_transceivers ()[rig.rig_name].can_set_split_mode_;
       send_transceiver (mode, prepare_tx ? configured_mode () : Transceiver::UNK,
+                        path == RigFrequency::Path::Rx ? *command : RigFrequency::Request {},
                         path == RigFrequency::Path::Tx ? *command : RigFrequency::Request {});
     }
 }
@@ -8823,6 +8680,23 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
     << " start_serial=" << (result.start_serial ? std::to_string (*result.start_serial) : "unknown")
     << " backend=" << frequency_outcome_name (result.outcome)
     << " adapter=" << (translated ? frequency_outcome_name (translated->outcome) : "ignored"));
+  if (result.request.path == RigFrequency::Path::Rx
+      && result.request.generation == frequency_adapter_.generation ()
+      && RigFrequency::same_operation (result.request, dispatched_rx_)
+      && result.outcome != RigFrequency::Outcome::Pending)
+    {
+      // Mode yield can cancel adapter bookkeeping before the CAT thread
+      // acknowledges a write. Only a confirmed application changes the cache.
+      if (result.outcome == RigFrequency::Outcome::Established
+          && (!translated || translated->outcome == RigFrequency::Outcome::Established)
+          && result.basis != RigFrequency::Basis::Retained
+          && RigFrequency::within_resolution (result.applied, dispatched_rx_.target,
+                                               frequency_adapter_.resolution ()))
+        {
+          cached_rig_state_.frequency (result.applied ? result.applied : dispatched_rx_.target);
+        }
+      dispatched_rx_ = {};
+    }
   if (result.request.path == RigFrequency::Path::Tx
       && result.request.generation == frequency_adapter_.generation ()
       && RigFrequency::same_operation (result.request, dispatched_tx_)
@@ -8834,7 +8708,7 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
           && (!translated || translated->outcome == RigFrequency::Outcome::Established)
           && result.basis != RigFrequency::Basis::Retained
           && RigFrequency::within_resolution (result.applied, dispatched_tx_.target,
-                                               FrequencyAdapter::resolution_hz (rig_resolution_)))
+                                               frequency_adapter_.resolution ()))
         {
           cached_rig_state_.tx_frequency (dispatched_tx_.target);
           cached_rig_state_.split (dispatched_tx_.target != 0);
@@ -9160,7 +9034,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
       ui_->test_PTT_push_button->setChecked (
         tx_inhibit_active_ ? cached_rig_state_.ptt () : state.ptt ());
 
-      if (isVisible ())
+      if (isVisible () && rig_params_match (current_rig_data (), opened_rig_params_))
         {
           set_cat_test_state (Theme::State::Active);
 
@@ -9204,6 +9078,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
           dispatch_frequencies ();
         }
     }
+  if (state.online () && test_ptt_state_ == TestPttState::Opening) prepare_test_ptt ();
 }
 
 void Configuration::impl::handle_transceiver_failure (QString const& reason)
@@ -9279,6 +9154,7 @@ void Configuration::impl::close_rig (bool failed)
   observed_rig_tx_.reset ();
   observed_rig_tx_serial_ = 0;
   observed_rig_split_.reset ();
+  dispatched_rx_ = {};
   dispatched_tx_ = {};
   update_recovery_timer ();
   ++tx_inhibit_generation_;
@@ -9307,23 +9183,29 @@ AudioDeviceInfo Configuration::impl::find_audio_device (AudioDirection mode, QCo
         return audio_device_settings_name (device) == device_name;
       });
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_LINUX)
-      if (selected == devices.cend ())
+      if (selected == devices.cend () && unique_audio_description (device_name, devices))
         selected = std::find_if (devices.cbegin (), devices.cend (), [&] (AudioDeviceInfo const& device) {
-          return audio_device_display_name (device) == device_name;
+          return device.description () == device_name;
         });
 #endif
       if (selected != devices.cend ())
         {
           QList<QVariant> channel_counts;
-          auto scc = audio_channel_counts (*selected);
+          auto const scc = mode == AudioDirection::Output
+            ? AudioOutputFormat::supportedChannelCounts (*selected, AudioOutputFormat::default_sample_rate_hz)
+            : audio_channel_counts (*selected, input_sample_rate_);
           copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
-          combo_box->insertItem (0, audio_device_display_name (*selected),
+          combo_box->insertItem (0, audio_device_display_name (*selected, devices),
                                  QVariant::fromValue (audio_info_type {*selected, channel_counts}));
           combo_box->setCurrentIndex (0);
           return *selected;
         }
       // insert a place holder for the not found device
-      if(!tci_audio_) combo_box->insertItem (0, device_name + " (" + tr ("Not found", "audio device missing") + ")", QVariant::fromValue (audio_info_type {}));
+      if (!tci_audio_)
+        {
+          combo_box->insertItem (0, device_name + " (" + tr ("Not found", "audio device missing") + ")", QVariant::fromValue (audio_info_type {}));
+          combo_box->setItemData (0, device_name, missing_audio_name_role);
+        }
       else {
           combo_box->insertItem (0, "TCI audio", QVariant::fromValue (audio_info_type {}));
       }
@@ -9335,10 +9217,29 @@ AudioDeviceInfo Configuration::impl::find_audio_device (AudioDirection mode, QCo
 // load the available audio devices into the selection combo box
 void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * combo_box, AudioDeviceInfo * device)
 {
+  Q_EMIT self_->enumerating_audio_devices ();
+  if (sortAlphabetically_ && is_tci_ && tci_audio_)
+    {
+      combo_box->clear ();
+      QList<QVariant> channel_counts;
+      channel_counts.append (1);
+      combo_box->addItem ("TCI audio", channel_counts);
+      return;
+    }
+  auto const devices = available_audio_devices (mode);
+  populate_audio_devices (mode, combo_box, device, devices);
+}
+
+void Configuration::impl::populate_audio_devices (AudioDirection mode, QComboBox * combo_box,
+                                                  AudioDeviceInfo * device,
+                                                  QList<AudioDeviceInfo> const& devices)
+{
   using std::copy;
   using std::back_inserter;
 
+  auto const sample_rate = mode == AudioDirection::Input ? input_sample_rate_ : 48000;
   QString const selected_device_name = combo_box->currentText();
+  auto const missing_name = combo_box->currentData (missing_audio_name_role).toString ();
   auto const selected_data = combo_box->currentData ();
   auto const selected_device = selected_data.canConvert<audio_info_type> ()
     ? selected_data.value<audio_info_type> ().first : *device;
@@ -9349,37 +9250,27 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
       {
         auto label = selected_device_name;
         if (!selected_device.isNull ())
-          label = audio_device_display_name (selected_device) + " (" + tr ("Not found", "audio device missing") + ')';
+          label = selected_device_name + " (" + tr ("Not found", "audio device missing") + ')';
         combo_box->insertItem (0, label, QVariant::fromValue (audio_info_type {}));
+        combo_box->setItemData (0, selected_device.isNull () ? missing_name : audio_device_settings_name (selected_device),
+                                missing_audio_name_role);
         index = 0;
       }
     combo_box->setCurrentIndex (index);
   };
 
-  Q_EMIT self_->enumerating_audio_devices();
-
   if (sortAlphabetically_) {
-    auto const& devices = available_audio_devices (mode);
     printf ("rig_active_ is: %d and tci_audio_ is %d\n", rig_active_, tci_audio_);
     qDebug () << "qDebug says rig_active_ is: " << rig_active_ << '\n';
     qDebug () << "qDebug says tci_audio_ is: " << tci_audio_ << '\n';
     int current_index = -1;
-    if (is_tci_ && tci_audio_) {
-      QList<QVariant> channel_counts;
-      QList<int> scc({1});
-      copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
-      combo_box->addItem ("TCI audio", channel_counts);
-      current_index = 0;
-      return;
-    }
     // Use a vector to store device names and associated audio_info_type
     std::vector<std::pair<QString, audio_info_type>> device_items;
 
     Q_FOREACH(auto const& p, devices) {
-      // Check if the device supports the "audio/pcm" codec
-      if (!supports_audio_pcm (p)) {
-          continue; // Skip devices that do not support "audio/pcm"
-      }
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+      if (!p.supportedCodecs ().contains ("audio/pcm")) continue;
+#endif
 #ifndef WIN32
       if (hideCARD_ && audio_device_settings_name (p).contains("CARD=")) {
           continue; // skip ALSA devices on Linux -- we never use them
@@ -9387,11 +9278,15 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
 #endif
       // Convert supported channel counts into something we can store in the item model
       QList<QVariant> channel_counts;
-      auto scc = audio_channel_counts (p);
+      auto const scc = mode == AudioDirection::Output
+        ? AudioOutputFormat::supportedChannelCounts (p, sample_rate)
+        : audio_channel_counts (p, sample_rate);
+      // Keep the currently selected output device even when capabilities are empty/unknown.
+      if (scc.isEmpty () && !(mode == AudioDirection::Output && p == selected_device)) continue;
       copy(scc.cbegin(), scc.cend(), back_inserter(channel_counts));
 
       audio_info_type info = qMakePair(p, channel_counts);
-      device_items.emplace_back(audio_device_display_name (p), info);
+      device_items.emplace_back(audio_device_display_name (p, devices), info);
     }
     // Sort the device items by device name
       std::sort(device_items.begin(), device_items.end(), [](const std::pair<QString, audio_info_type>& a, const std::pair<QString, audio_info_type>& b) {
@@ -9408,17 +9303,17 @@ void Configuration::impl::load_audio_devices(AudioDirection mode, QComboBox * co
     }
     select_current_device (current_index);
   } else {
-    Q_EMIT self_->enumerating_audio_devices ();
     int current_index = -1;
-    auto const& devices = available_audio_devices (mode);
     Q_FOREACH (auto const& p, devices) {
 
       // convert supported channel counts into something we can store in the item model
       QList<QVariant> channel_counts;
-      auto scc = audio_channel_counts (p);
+      auto const scc = mode == AudioDirection::Output
+        ? AudioOutputFormat::supportedChannelCounts (p, sample_rate)
+        : audio_channel_counts (p, sample_rate);
       copy (scc.cbegin (), scc.cend (), back_inserter (channel_counts));
 
-      combo_box->addItem (audio_device_display_name (p), QVariant::fromValue (audio_info_type {p, channel_counts}));
+      combo_box->addItem (audio_device_display_name (p, devices), QVariant::fromValue (audio_info_type {p, channel_counts}));
       if (p == selected_device) {
           current_index = combo_box->count () - 1;
       }
@@ -9515,14 +9410,25 @@ QStringList Configuration::impl::get_selected_network_interfaces (CheckableItemC
 // enable only the channels that are supported by the selected audio device
 void Configuration::impl::update_audio_channels (QComboBox const * source_combo_box, int index, QComboBox * combo_box, bool allow_both)
 {
+  auto const data = source_combo_box->itemData (index);
+  auto const supported = data.canConvert<audio_info_type> ()
+    ? data.value<audio_info_type> ().second : QList<QVariant> {};
+  bool const output_channel = combo_box == ui_->sound_output_channel_combo_box;
+
   // disable all items
   for (int i (0); i < combo_box->count (); ++i)
     {
       combo_box->setItemData (i, combo_box_item_disabled, Qt::UserRole - 1);
+      if (output_channel)
+        {
+          combo_box->setItemData (i, supported.isEmpty ()
+                                    ? QString {}
+                                    : tr ("Not supported by the selected output device at 48 kHz, 16-bit PCM."),
+                                  Qt::ToolTipRole);
+        }
     }
 
-  Q_FOREACH (QVariant const& v
-             , (source_combo_box->itemData (index).value<audio_info_type> ().second))
+  Q_FOREACH (QVariant const& v, supported)
     {
       // enable valid options
       int n {v.toInt ()};
@@ -9530,16 +9436,119 @@ void Configuration::impl::update_audio_channels (QComboBox const * source_combo_
         {
           combo_box->setItemData (AudioDevice::Left, combo_box_item_enabled, Qt::UserRole - 1);
           combo_box->setItemData (AudioDevice::Right, combo_box_item_enabled, Qt::UserRole - 1);
+          if (output_channel)
+            {
+              combo_box->setItemData (AudioDevice::Left, QString {}, Qt::ToolTipRole);
+              combo_box->setItemData (AudioDevice::Right, QString {}, Qt::ToolTipRole);
+            }
           if (allow_both)
             {
               combo_box->setItemData (AudioDevice::Both, combo_box_item_enabled, Qt::UserRole - 1);
+              if (output_channel)
+                {
+                  combo_box->setItemData (AudioDevice::Both, QString {}, Qt::ToolTipRole);
+                }
             }
         }
       else if (1 == n)
         {
           combo_box->setItemData (AudioDevice::Mono, combo_box_item_enabled, Qt::UserRole - 1);
+          if (output_channel)
+            {
+              combo_box->setItemData (AudioDevice::Mono, QString {}, Qt::ToolTipRole);
+            }
         }
     }
+  if (output_channel)
+    {
+      update_output_channel_status ();
+    }
+}
+
+bool Configuration::impl::is_local_audio_output_active () const
+{
+  return !ui_->hamlib_audio_tx_check_box->isChecked ()
+    && !(is_tci_ && ui_->tci_audio_check_box->isChecked ());
+}
+
+QString Configuration::impl::output_channel_issue (int device_index, AudioDevice::Channel channel) const
+{
+  if (!is_local_audio_output_active ()) return {};
+  if (device_index < 0 || device_index >= ui_->sound_output_combo_box->count ()) return {};
+  if (channel < AudioDevice::Mono || channel > AudioDevice::Both) return {};
+  auto const data = ui_->sound_output_combo_box->itemData (device_index);
+  if (!data.canConvert<audio_info_type> ()) return {};
+  auto const info = data.value<audio_info_type> ();
+  // Missing devices and empty capability lists provide no definitive channel mismatch.
+  if (info.first.isNull () || info.second.isEmpty ()) return {};
+
+  int const required = AudioDevice::Mono == channel ? 1 : 2;
+  bool has_mono {false};
+  bool has_stereo {false};
+  for (QVariant const& v : info.second)
+    {
+      int const count = v.toInt ();
+      if (count == required) return {};
+      if (count == 1) has_mono = true;
+      else if (count == 2) has_stereo = true;
+    }
+
+  auto const channel_name = QString::fromLatin1 (AudioDevice::toString (channel));
+  auto const device_name = ui_->sound_output_combo_box->itemText (device_index);
+  if (required == 2 && has_mono)
+    {
+      return tr ("Output channel \"%1\" is not supported by %2 at 48 kHz, 16-bit PCM (only mono is reported). Select Mono to transmit, or choose a stereo-capable device.")
+        .arg (channel_name, device_name);
+    }
+  if (required == 1 && has_stereo)
+    {
+      return tr ("Output channel \"Mono\" is not supported by %1 at 48 kHz, 16-bit PCM (only stereo is reported). Select Left, Right, or Both to transmit, or choose a mono-capable device.")
+        .arg (device_name);
+    }
+  return tr ("Output channel \"%1\" is not supported by %2 at 48 kHz, 16-bit PCM. Select a supported channel or choose another output device.")
+    .arg (channel_name, device_name);
+}
+
+void Configuration::impl::update_output_channel_status ()
+{
+  auto const channel_index = ui_->sound_output_channel_combo_box->currentIndex ();
+  auto const issue = output_channel_issue (ui_->sound_output_combo_box->currentIndex (),
+                                           static_cast<AudioDevice::Channel> (channel_index));
+  auto * label = ui_->sound_output_channel_warning_label;
+  auto * combo = ui_->sound_output_channel_combo_box;
+  label->setVisible (!issue.isEmpty ());
+  if (!issue.isEmpty ())
+    {
+      label->setTextFormat (Qt::PlainText);
+      label->setText (issue);
+      label->setToolTip (issue);
+      label->setAccessibleDescription (issue);
+      label->setMargin (4);
+      Theme::setState (label, Theme::State::Warning);
+      combo->setToolTip (issue);
+      combo->setAccessibleDescription (issue);
+      Theme::setState (combo, Theme::State::Warning);
+    }
+  else
+    {
+      label->clear ();
+      label->setToolTip ({});
+      label->setAccessibleDescription ({});
+      combo->setToolTip (default_output_channel_tooltip_);
+      combo->setAccessibleDescription ({});
+      Theme::setState (combo, Theme::State::Normal);
+    }
+}
+
+void Configuration::impl::restore_output_audio_channel (AudioDevice::Channel channel)
+{
+  update_audio_channels (ui_->sound_output_combo_box, ui_->sound_output_combo_box->currentIndex (),
+                         ui_->sound_output_channel_combo_box, true);
+  if (ui_->sound_output_channel_combo_box->currentIndex () != int (channel))
+    {
+      ui_->sound_output_channel_combo_box->setCurrentIndex (int (channel));
+    }
+  update_output_channel_status ();
 }
 
 void Configuration::impl::find_tab (QWidget * target)
@@ -9561,6 +9570,8 @@ void Configuration::impl::populate_rig_selector (QComboBox& combo, TransceiverFa
 {
   QSignalBlocker blocker {&combo};
   combo.clear ();
+  combo.setToolTip ({});
+  combo.setAccessibleDescription ({});
 
   struct RigItem
   {
@@ -9585,8 +9596,34 @@ void Configuration::impl::populate_rig_selector (QComboBox& combo, TransceiverFa
   for (auto const& item : items)
     combo.addItem (item.name, item.model);
 
-  if (!rigs.isEmpty ())
-    combo.setCurrentText (rigs.contains (saved_rig) ? saved_rig : rigs.firstKey ());
+  if (rigs.contains (saved_rig))
+    {
+      combo.setCurrentText (saved_rig);
+    }
+  else if (!saved_rig.isEmpty ())
+    {
+      auto const unavailable = tr ("This saved rig is not available in this version. Select a supported rig to enable radio control.");
+      auto const index = none != rigs.cend () ? 1 : 0;
+      combo.insertItem (index, saved_rig);
+      combo.setItemData (index, combo_box_item_disabled, Qt::UserRole - 1);
+      combo.setItemData (index, unavailable, Qt::ToolTipRole);
+      combo.setCurrentIndex (index);
+      combo.setToolTip (unavailable);
+      combo.setAccessibleDescription (unavailable);
+    }
+  else if (none != rigs.cend ())
+    {
+      combo.setCurrentText (none.key ());
+    }
+  else
+    {
+      combo.setCurrentIndex (-1);
+    }
+}
+
+bool Configuration::impl::rig_available (QString const& rig) const
+{
+  return transceiver_factory_.supported_transceivers ().contains (rig);
 }
 
 QList<QSerialPortInfo> Configuration::impl::available_serial_ports () const

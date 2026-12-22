@@ -20,6 +20,8 @@ set (wsjt_qt_CXXSRCS
   widgets/Theme.cpp
   widgets/MessageBox.cpp
   widgets/SuggestedFrequenciesDialog.cpp
+  widgets/AlertSoundsDialog.cpp
+  widgets/DecodeRulesDialog.cpp
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
   Network/DecodedTime.cpp
@@ -44,6 +46,7 @@ set (wsjt_qt_CXXSRCS
   validators/LiveFrequencyValidator.cpp
   validators/LiveCQCallsign.cpp
   GetUserId.cpp
+  Audio/AlertSoundSets.cpp
   Audio/AudioDevice.cpp
   Audio/AudioInputSource.hpp
   Audio/HamlibAudioInput.cpp
@@ -92,6 +95,8 @@ set (wsjt_qt_CXXSRCS
   widgets/WantedDaysControl.cpp
   widgets/EmeCabrilloDialog.cpp
   MultiSettings.cpp
+  SettingsBackup.cpp
+  Call3.cpp
   validators/MaidenheadLocatorValidator.cpp
   validators/CallsignValidator.cpp
   widgets/SplashScreen.cpp
@@ -110,6 +115,7 @@ set (wsjt_qt_CXXSRCS
   DecodeRules.cpp
   DecodeContextBuilder.cpp
   DecodeRuleActions.cpp
+  DecodeRuleSettings.cpp
   HighlightPolicies.cpp
   models/FoxLog.cpp
   widgets/AbstractLogWindow.cpp
@@ -135,6 +141,7 @@ set (wsjt_qt_CXXSRCS
   MessageFilterLogic.cpp
   MessageFilterVisibility.cpp
   DecodeOutputPlan.cpp
+  TxLog.cpp
   DecodeEventLine.cpp
   DecodedGridHistory.cpp
   DecodedMessageReaction.cpp
@@ -193,6 +200,8 @@ set (wsjtx_CXXSRCS
   Network/HeardByMqtt.cpp
   Network/LiveCQSpots.cpp
   models/HeardByModel.cpp
+  models/CallRosterModel.cpp
+  models/CallRosterProxyModel.cpp
   Audio/WavLoadCoordinator.cpp
   Audio/WavInputLoader.cpp
   Modulator/Modulator.cpp
@@ -221,6 +230,7 @@ set (wsjtx_CXXSRCS
   widgets/astro.cpp
   widgets/messageaveraging.cpp
   widgets/activeStations.cpp
+  widgets/CallRosterWidget.cpp
   widgets/colorhighlighting.cpp
   WSPR/WsprTxScheduler.cpp
   BeaconTxController.cpp
@@ -237,14 +247,17 @@ set (wsjtx_CXXSRCS
   FootswitchInput.cpp
   OperatingBand.cpp
   ModeEntry.cpp
+  ModeSpectrumProfile.cpp
   Ft8MtdDecodeCoordinator.cpp
   FastDecode.cpp
   widgets/SpecOpLabel.cpp
   widgets/mainwindow.cpp
   widgets/mainwindow_band.cpp
+  widgets/mainwindow_call_roster.cpp
   widgets/mainwindow_modes.cpp
   widgets/mainwindow_jtty.cpp
   widgets/mainwindow_jtty_receive.cpp
+  widgets/mainwindow_cw.cpp
   JttyReceiveResultController.cpp
   JttyRecording.cpp
   Modulator/JttyTxStream.cpp
@@ -257,7 +270,9 @@ set (wsjtx_CXXSRCS
   main.cpp
   Network/wsprnet.cpp
   WSPR/WSPRBandHopping.cpp
+  WSPR/WsprRecording.cpp
   widgets/ExportCabrillo.cpp
+  widgets/SettingsBackupDialog.cpp
   widgets/QSYMessage.cpp 
   widgets/QSYMessageParser.cpp
   widgets/QSYMessageCreator.cpp
@@ -317,6 +332,7 @@ set (wsjt_FSRCS
   lib/msk_spectrum.f90
   lib/jpl_ephemeris_status.f90
   lib/crc.f90
+  lib/ft8/ldpc_174_91_generator.f90
   lib/fftw3mod.f90
   lib/hashing.f90
   lib/iso_c_utilities.f90
@@ -343,6 +359,7 @@ set (wsjt_FSRCS
   lib/get_q3list.f90
   lib/jt9_decode.f90
   lib/options.f90
+  lib/jt9_cli.f90
   lib/packjt.f90
   lib/77bit/packjt77_schema.f90
   lib/77bit/packjt77_grammar.f90
@@ -654,12 +671,10 @@ set (wsjt_FSRCS
   lib/ft8var/chkspecial8var.f90
   lib/ft8var/cwfilter.f90
   lib/ft8var/datacor.f90
-  lib/ft8var/encode174_91var.f90
   lib/ft8var/extract_callvar.f90
   lib/ft8var/filbigvar.f90
   lib/ft8var/fillhashvar.f90
   lib/ft8var/filtersfreevar.f90
-  lib/ft8var/four2avar.f90
   lib/ft8var/ft8_fft32.f90
   lib/ft8var/ft8_symbol_spectrum.f90
   lib/ft8var/ft8_bit_metrics.f90

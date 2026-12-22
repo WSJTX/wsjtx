@@ -6,8 +6,6 @@ module four2a_patience
 end module four2a_patience
 
 subroutine four2a(a,nfft,ndim,isign,iform)
-  use fftw_tsan, only: wsjt_tsan_acquire_fftw, wsjt_tsan_release_fftw,      &
-       wsjt_tsan_acquire_four2a_setup, wsjt_tsan_release_four2a_setup
 
 ! IFORM = 1, 0 or -1, as data is
 ! complex, real, or the first half of a complex array.  Transform
@@ -28,6 +26,21 @@ subroutine four2a(a,nfft,ndim,isign,iform)
 ! This version of four2a makes calls to the FFTW library to do the 
 ! actual computations.
 
+  complex a(*)
+  integer*8 fft_plan
+
+  call four2a_get_plan(a,nfft,ndim,isign,iform,fft_plan)
+  if(nfft.ge.0) call sfftw_execute(fft_plan)
+
+end subroutine four2a
+
+! Borrow a buffer-bound plan until cache cleanup after all decoding has joined.
+! Plans are only appended while decoding runs, and nplan is published after the
+! new entry is complete, so a plan already in the table is found without
+! taking the lock.
+subroutine four2a_get_plan(a,nfft,ndim,isign,iform,fft_plan)
+  use fftw_tsan, only: wsjt_tsan_acquire_fftw, wsjt_tsan_release_fftw,      &
+       wsjt_tsan_acquire_four2a_setup, wsjt_tsan_release_four2a_setup
   use fftw3
   use four2a_patience, only: patience_override
   parameter (NPMAX=2100)                 !Max number of stored plans
@@ -37,14 +50,26 @@ subroutine four2a(a,nfft,ndim,isign,iform)
   integer nn(NPMAX),ns(NPMAX),nf(NPMAX)  !Params of stored plans 
   integer*8 nl(NPMAX),nloc               !More params of plans
   integer*8 plan(NPMAX)                  !Pointers to stored plans
+  integer*8, intent(out) :: fft_plan
   logical found_plan
+  integer nplan_published
   data nplan/0/                          !Number of stored plans
   common/patience/npatience,nthreads     !Patience and threads for FFTW plans
   save plan,nplan,nn,ns,nf,nl
 
+  fft_plan=0
   if(nfft.lt.0) go to 999
 
   nloc=loc(a)
+  !$omp atomic read seq_cst
+  nplan_published=nplan
+  do i=1,nplan_published
+     if(nfft.eq.nn(i) .and. isign.eq.ns(i) .and.                     &
+          iform.eq.nf(i) .and. nloc.eq.nl(i)) then
+        fft_plan=plan(i)
+        return
+     end if
+  enddo
 
   found_plan = .false.
   !$omp critical(four2a_setup)
@@ -60,8 +85,7 @@ subroutine four2a(a,nfft,ndim,isign,iform)
   if(i.ge.NPMAX) stop 'Too many FFTW plans requested.'
 
   if (.not. found_plan) then
-     nplan=nplan+1
-     i=nplan
+     i=nplan+1
 
      nn(i)=nfft
      ns(i)=isign
@@ -105,16 +129,18 @@ subroutine four2a(a,nfft,ndim,isign,iform)
         a(1:size(backup))=backup
         deallocate(backup)
      endif
+     !$omp atomic write seq_cst
+     nplan=i
   end if
+  fft_plan=plan(i)
   call wsjt_tsan_release_four2a_setup()
   !$omp end critical(four2a_setup)
-
-  call sfftw_execute(plan(i))
   return
 
 999 continue
 
-  !$omp critical(four2a)
+  !$omp critical(four2a_setup)
+  call wsjt_tsan_acquire_four2a_setup()
   do i=1,nplan
 ! The test is only to silence a compiler warning:
      if(ndim.ne.-999) then
@@ -125,8 +151,10 @@ subroutine four2a(a,nfft,ndim,isign,iform)
         !$omp end critical(fftw)
      end if
   enddo
+  !$omp atomic write seq_cst
   nplan=0
-  !$omp end critical(four2a)
+  call wsjt_tsan_release_four2a_setup()
+  !$omp end critical(four2a_setup)
 
   return
-end subroutine four2a
+end subroutine four2a_get_plan

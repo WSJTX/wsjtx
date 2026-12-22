@@ -26,7 +26,7 @@ program test_ft8_sync_fft_concurrent
     !$omp end parallel
     if(actual_workers.ne.workers) error stop 'four FFT workers required'
     if(any(failures.ne.0)) error stop 'concurrent borrowed FFT plan failed'
-    call four2avar(unused,-1,1,1,1)
+    call four2a(unused,-1,1,1,1)
   enddo
 
 contains
@@ -48,7 +48,7 @@ contains
     enddo
     buffer(1:nfft)=input(1:nfft)
     buffer(nfft+1:)=0.
-    call four2avar_get_plan(spectrum,nfft,1,-1,0,handle)
+    call four2a_get_plan(spectrum,nfft,1,-1,0,handle)
     if(handle.eq.0) then
       failure=1
       return
@@ -65,13 +65,13 @@ contains
       buffer(1:nfft)=input(1:nfft)
       buffer(nfft+1:)=0.
       reference_buffer=buffer
-      call four2avar_get_plan(spectrum,nfft,1,-1,0,cached_handle)
+      call four2a_get_plan(spectrum,nfft,1,-1,0,cached_handle)
       if(cached_handle.ne.handle .or. any(buffer(1:nfft).ne.input(1:nfft))) then
         failure=2
         return
       endif
       call sfftw_execute_dft_r2c(handle,buffer,spectrum)
-      call four2avar(reference,nfft,1,-1,0)
+      call four2a(reference,nfft,1,-1,0)
       tolerance=5.e-5*max(1.,maxval(abs(reference(0:nfft/2))))
       if(any(abs(spectrum(0:nfft/2)-reference(0:nfft/2)).gt.tolerance)) then
         failure=3

@@ -21,37 +21,62 @@ program test_superfox_unpack_unsupported
   use sfox_unpack_module, only: sfox_unpack_for_state
   implicit none
 
-  integer*1 xin(0:49), xdec(0:49)
+  integer*1 xin(0:49), xbase(0:49), xdec(0:49)
   logical*1 more_cqs, send_msg
   character*120 line
   character*26 free_text
   character*10 ckey
   character*13 foxcall
+  character(len=13), parameter :: previous_call='K9AN'
   character*329 msgbits
-  integer notp, pack_error
+  integer, parameter :: unsupported_types(5) = (/ 1, 4, 5, 6, 7 /)
+  integer idx, i3, otp_mode, notp, pack_error, failures
   integer(c_int), target :: count=0
   type(pack77_state) :: knowledge
 
   line='K1JT W1AW'
   free_text=' '
   ckey='0000123456'
-  more_cqs=.false.
+  more_cqs=.true.
   send_msg=.false.
+  failures=0
 
   call sfox_pack(line,ckey,more_cqs,send_msg,free_text,xin,pack_error)
   if(pack_error.ne.0) error stop 'sfox_pack failed'
 
-  xdec=xin(49:0:-1)
-  write(msgbits,1000) xdec(0:46)
-1000 format(47b7.7)
-  msgbits(327:329)='001'
-  read(msgbits,1001) xdec(0:46)
-1001 format(47b7)
+  xbase=xin(49:0:-1)
 
-  notp=0
-  foxcall=''
-  call sfox_unpack(123456,xdec,0,1500.0,0.0,foxcall,notp)
-  call sfox_unpack_for_state(knowledge,observe,c_loc(count),123456,xdec,0,1500.0,0.0,foxcall,notp)
-  if(count.ne.0) error stop 'unsupported frame emitted typed children'
-  write(*,*) 'unsupported i3=1 ignored'
+  do idx=1,size(unsupported_types)
+     i3=unsupported_types(idx)
+     xdec=xbase
+     write(msgbits,'(47b7.7)') xdec(0:46)
+     write(msgbits(327:329),'(b3.3)') i3
+     read(msgbits,'(47b7)') xdec(0:46)
+
+     do otp_mode=0,1
+        count=0
+        notp=otp_mode
+        foxcall=previous_call
+        call sfox_unpack(123456,xdec,0,1500.0,0.0,foxcall,notp)
+        if(foxcall.ne.previous_call) then
+           write(*,'(a,i0,a,i0,a,a)') 'FAIL: i3=',i3,' otp_mode=',otp_mode,' legacy changed foxcall=',trim(foxcall)
+           failures=failures+1
+        endif
+
+        notp=otp_mode
+        foxcall=previous_call
+        call sfox_unpack_for_state(knowledge,observe,c_loc(count),123456,xdec,0,1500.0,0.0,foxcall,notp)
+        if(count.ne.0) then
+           write(*,'(a,i0,a,i0,a,i0)') 'FAIL: i3=',i3,' otp_mode=',otp_mode,' emitted children=',count
+           failures=failures+1
+        endif
+        if(foxcall.ne.previous_call) then
+           write(*,'(a,i0,a,i0,a,a)') 'FAIL: i3=',i3,' otp_mode=',otp_mode,' changed foxcall=',trim(foxcall)
+           failures=failures+1
+        endif
+     enddo
+  enddo
+
+  if(failures.ne.0) error stop 'unsupported frame emitted observations or state'
+  write(*,*) 'unsupported i3 values ignored'
 end program test_superfox_unpack_unsupported

@@ -3,11 +3,12 @@
 
 #include <memory>
 
+#include <QByteArray>
+
 #include "TransceiverFactory.hpp"
 #include "PollingTransceiver.hpp"
 
 class QTcpSocket;
-class QByteArray;
 class QString;
 
 //
@@ -24,6 +25,30 @@ class DXLabSuiteCommanderTransceiver final
   Q_OBJECT;                     // for translation context
 
 public:
+  static constexpr qint64 max_reply_bytes {64 * 1024};
+  static constexpr unsigned commander_stabilize_polls {10};
+  static constexpr int commander_mode_stabilize_ms {5000};
+
+  enum class ReplyReadStatus
+  {
+    Ok,
+    ReadError,
+    Timeout,
+    Malformed,
+    TooLarge
+  };
+
+  struct ReplyReadResult
+  {
+    ReplyReadStatus status {ReplyReadStatus::Ok};
+    QByteArray payload;
+  };
+
+  static ReplyReadResult read_bounded_reply (QTcpSocket * socket,
+                                             qint64 max_bytes = max_reply_bytes,
+                                             int wait_timeout_ms = 30000,
+                                             unsigned max_timeouts = 4);
+
   static void register_transceivers (logger_type *, TransceiverFactory::Transceivers *, unsigned id);
 
   // takes ownership of wrapped Transceiver
@@ -41,9 +66,11 @@ protected:
 
   void do_poll () override;
   bool frequency_readback_expected (RigFrequency::Path, Frequency) const override;
+  unsigned frequency_stabilize_polls () const override;
+  int mode_stabilize_ms () const override;
 
 private:
-  MODE get_mode ();
+  MODE query_mode ();
   void simple_command (QString const&);
   QString command_with_reply (QString const&);
   bool write_to_port (QString const&);

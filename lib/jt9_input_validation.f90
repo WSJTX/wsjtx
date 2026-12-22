@@ -8,8 +8,11 @@ module jt9_input_validation
 
 contains
 
-  pure integer function submode_limit(mode) result(limit)
+  pure integer function submode_limit(mode, period_seconds) result(limit)
+    use q65_decode, only: q65_max_submode
     integer, intent(in) :: mode
+    integer, intent(in), optional :: period_seconds
+    integer :: q65_limit
 
     ! Modes that ignore submode retain the CLI token range.
     limit = 7
@@ -20,6 +23,10 @@ contains
       limit = 2
     case (66)
       limit = 5
+      if (present(period_seconds)) then
+        q65_limit = q65_max_submode(period_seconds)
+        if (q65_limit >= 0) limit = q65_limit
+      end if
     end select
   end function submode_limit
 

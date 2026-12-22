@@ -56,15 +56,18 @@ runs:
           echo "hamlib_prefix=${WORKSPACE}/hamlib-prefix"
         } >> "$GITHUB_OUTPUT"
 
-    - name: Fingerprint the Windows Qt build environment
-      id: qt-environment
+    - name: Resolve the Windows Qt SDK cache key
+      id: qt-cache-key
+      continue-on-error: ${{ inputs.cold_build == 'true' }}
       shell: msys2 {0}
+      env:
+        WINDOWS_API_FLOOR: ${{ inputs.windows_api_floor }}
+        RECIPE_HASH: ${{ hashFiles('.github/scripts/build-qt6.sh', '.github/scripts/qt6-source-modules.tsv', '.github/scripts/qt6-security-patches.tsv', '.github/scripts/apply-qt6-security-patches.sh', '.github/scripts/package-qt6-release-source.py', '.github/actions/build-windows-deps/qt6-toolchain.cmake') }}
       run: |
-        fingerprint=$(
-          set -o pipefail
-          { gcc --version && gcc -dumpmachine && pacman -Q; } | sha256sum | cut -d ' ' -f 1
-        )
-        echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+        bash .github/scripts/windows-qt6-cache-key.sh \
+          --windows-api-floor "$WINDOWS_API_FLOOR" \
+          --recipe-hash "$RECIPE_HASH" \
+          --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
     - name: Restore pinned Qt SDK
       id: qt-cache
@@ -72,7 +75,7 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: qt-prefix
-        key: qt6-windows-ucrt64-x86_64-${{ steps.qt-environment.outputs.fingerprint }}-${{ hashFiles('.github/scripts/build-qt6.sh', '.github/scripts/qt6-source-modules.tsv', '.github/scripts/qt6-security-patches.tsv', '.github/scripts/apply-qt6-security-patches.sh', '.github/scripts/package-qt6-release-source.py', '.github/actions/build-windows-deps/qt6-toolchain.cmake') }}
+        key: ${{ steps.qt-cache-key.outputs.active_key }}
 
     - name: Build pinned Qt SDK
       id: qt-build
@@ -82,6 +85,9 @@ runs:
         QT_PREFIX: ${{ steps.paths.outputs.qt_prefix }}
       run: |
         WORKSPACE=$(cygpath "${GITHUB_WORKSPACE}")
+        mkdir -p "$WORKSPACE/qt-work/empty-pkgconfig"
+        unset PKG_CONFIG_PATH PKG_CONFIG_SYSROOT_DIR
+        PKG_CONFIG_LIBDIR="$WORKSPACE/qt-work/empty-pkgconfig" \
         CMAKE_TOOLCHAIN_FILE="$(cygpath -am .github/actions/build-windows-deps/qt6-toolchain.cmake)" \
           .github/scripts/build-qt6.sh \
           --prefix "$QT_PREFIX" --work-root "$WORKSPACE/qt-work" --jobs "$(nproc)" \
@@ -115,6 +121,9 @@ runs:
             END { exit imported }
           '
         done
+        python3 .github/scripts/audit-windows-qt6-sdk-imports.py \
+          --qt-prefix "$(cygpath -am "$QT_PREFIX")" \
+          --system-dir "$(cygpath -am "$(cygpath -S)")"
 
     - name: Save Qt SDK cache
       if: inputs.cold_build != 'true' && inputs.save_caches == 'true' && steps.qt-cache.outputs.cache-hit != 'true'

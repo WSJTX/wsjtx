@@ -3,10 +3,16 @@ name: CI
 on:
   push:
     branches: [develop, "release/**"]
+    # Markdown is prose only: nothing in the build reads it. The User Guide is
+    # AsciiDoc under doc/, which the macOS and Windows legs do build, so it is
+    # deliberately not ignored here.
+    paths-ignore: ['**/*.md']
   pull_request:
     branches: [develop, "release/**"]
+    paths-ignore: ['**/*.md']
     # `labeled` is added to the defaults (opened/synchronize/reopened) so
-    # that applying `full-ci`, `sanitizers`, or `thread-sanitizer` to an
+    # that applying `full-ci`, `hamlib-streaming`, `sanitizers`, or
+    # `thread-sanitizer` to an
     # already-open PR triggers
     # a fresh run that includes the requested opt-in jobs (see the gates below).
     # Any other label skips `prepare`, so that run is skipped whole and cancels
@@ -72,7 +78,7 @@ jobs:
       github.event_name != 'push' ||
       !startsWith(github.ref, 'refs/heads/release/')) && (
         github.event.action != 'labeled' ||
-        contains(fromJSON('["full-ci","sanitizers","thread-sanitizer"]'), github.event.label.name) ||
+        contains(fromJSON('["full-ci","hamlib-streaming","sanitizers","thread-sanitizer"]'), github.event.label.name) ||
         startsWith(github.base_ref, 'release/') ||
         startsWith(github.head_ref, 'release/'))
     runs-on: ubuntu-latest
@@ -87,8 +93,12 @@ jobs:
       asan: ${{ steps.scope.outputs.asan }}
       tsan: ${{ steps.scope.outputs.tsan }}
       runtime_tests: ${{ steps.scope.outputs.runtime_tests }}
+      hamlib_streaming: ${{ steps.streaming-scope.outputs.run }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Compare the tested PR merge tree with its base parent.
+          fetch-depth: 2
       - name: Validate workflow job timeouts
         run: .github/scripts/validate-workflow-timeouts.py
       - name: Run CI policy self-tests
@@ -121,6 +131,16 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
         run: .github/scripts/select-ci-scope.sh
+      - id: streaming-scope
+        name: Select Hamlib streaming coverage
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_LABEL: ${{ github.event.label.name }}
+          FULL_CI: ${{ steps.scope.outputs.full_ci }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: .github/scripts/select-hamlib-streaming-ci.py
       # PRs can consume develop caches, so only trusted develop executions may
       # publish the Linux cache shared with later pull-request builds.
       - id: ccache-policy
@@ -130,8 +150,8 @@ jobs:
           REQUEST_SAVE_CCACHE: ${{ inputs.save_ccache || false }}
           RECACHE: ${{ inputs.recache || false }}
         run: .github/scripts/select-linux-ccache-save.sh
-      # Routine PRs and develop pushes build and test without packaging.
-      # Full CI, manual runs, and release-branch pushes also validate packages.
+      # Packaging changes exercise the native x64 packages without expanding
+      # the test scope or opting into the full platform matrix.
       - id: packaging-policy
         name: Select Linux packaging policy
         env:
@@ -157,13 +177,17 @@ jobs:
             RESOLVE_ARMHF=true .github/scripts/resolve-linux-ci-image-tag.py
           fi
 
-  # The default path runs Linux x86_64 with stock and streaming Hamlib.
-  # Sanitizer and broader platform coverage are opt-in.
+  # The default path runs Linux x86_64 with stock Hamlib. Streaming Hamlib
+  # runs for its owned paths and explicit opt-ins. Sanitizer and broader
+  # platform coverage are opt-in.
   # The legs key on prepare's scope outputs (select-ci-scope.sh).
   #
-  #   * Every push / PR to develop runs `linux` and `hamlib-streaming`.
-  #     Routine PRs and develop pushes skip runtime-labelled tests in `linux`.
+  #   * Every push / PR to develop runs `linux`. Routine PRs and develop
+  #     pushes skip runtime-labelled tests in `linux`;
   #     nightly-runtime-tests.yml runs them on develop.
+  #   * Hamlib streaming runs when its owned paths change, with full-ci, when
+  #     the `hamlib-streaming` label is applied, and on manual CI runs. A
+  #     separate scheduled workflow covers coupling outside the path list.
   #   * ASan + UBSan: runs on PRs carrying `sanitizers`, and with full-ci.
   #   * TSan: runs only on PRs carrying `thread-sanitizer`.
   #   * Opt-in matrix (`linux-arm`, `linux-armhf`, macos, macos-intel, windows): runs when
@@ -228,6 +252,7 @@ jobs:
 
   hamlib-streaming:
     needs: [prepare, linux]
+    if: needs.prepare.outputs.hamlib_streaming == 'true'
     uses: ./.github/workflows/build-hamlib-streaming.yml
     with:
       hamlib_branch: "4.7.2"
@@ -290,6 +315,7 @@ jobs:
       hamlib_branch: "4.7.2"
       arch: "armhf"
       armhf_distro: ${{ matrix.armhf_distro }}
+      armhf_tests: skip
       image_tag: ${{ needs.prepare.outputs.armhf_image_tag }}
       allow_stale_image: true
       recache: ${{ inputs.recache || false }}

@@ -33,7 +33,7 @@ subroutine agccft8(nfa,nfb)
 
   do j=1,10
     i0=(j-1)*nhstep; x11=fac1*w11*dd8(i0+1:i0+NFFT)
-    call four2avar(c11,NFFT,1,-1,0)                !r2c forward FFT
+    call four2a(c11,NFFT,1,-1,0)                !r2c forward FFT
     do i=nf1,nf2
       s33=ABS(c11(i)); ss33(i)=SQRT(s33)
     enddo
@@ -44,7 +44,7 @@ subroutine agccft8(nfa,nfb)
 
   do j=169,178
     i0=(j-1)*nhstep; x11=fac1*w11*dd8(i0+1:i0+NFFT)
-    call four2avar(c11,NFFT,1,-1,0)                !r2c forward FFT
+    call four2a(c11,NFFT,1,-1,0)                !r2c forward FFT
     do i=nf1,nf2
       s33=ABS(c11(i)); ss33(i)=SQRT(s33)
     enddo

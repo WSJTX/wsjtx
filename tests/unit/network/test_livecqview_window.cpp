@@ -17,6 +17,7 @@
 #include <QtTest>
 
 #include "widgets/LiveCQViewWindow.hpp"
+#include "../common/ToolWindowTestHost.hpp"
 #include "widgets/WantedDaysControl.hpp"
 #include "livecq_fake_server.hpp"
 
@@ -73,6 +74,112 @@ private Q_SLOTS:
     qRegisterMetaType<QList<HeardByReport>> ();
     qRegisterMetaType<QSet<QDate>> ("QSet<QDate>");
     qRegisterMetaType<LiveCQViewWindow::Selection> ("Selection");     // as the signal names it
+  }
+
+  void keyboard_navigation ()
+  {
+    LiveCQFakeServer livecq {reply ()};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    ToolWindowTestHost host;
+    W w {&settings, QFont {}, [] {return context;}, band_of, &host};
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.set_only_my_call (false);
+    w.set_wanted_days (true, {});
+    host.setAttribute (Qt::WA_DontShowOnScreen);
+    host.show ();
+    QTRY_COMPARE (w.model ()->rowCount (), 2);
+    host.activate ();
+    auto * table = w.findChild<QTableView *> ();
+    auto * latest = w.findChild<QCheckBox *> ("latest");
+    QVERIFY (table && latest);
+    QSignalSpy selected {&w, &W::station_clicked};
+    latest->setFocus ();
+    QTest::keyClick (latest, Qt::Key_Tab);
+    QCOMPARE (host.focusWidget (), table);
+    QVERIFY (!table->selectionModel ()->hasSelection ());
+    QTest::keyClick (table, Qt::Key_Return);
+    QCOMPARE (selected.count (), 0);
+    QTest::keyClick (table, Qt::Key_Space);
+    QTest::keyClick (table, Qt::Key_Enter, Qt::KeypadModifier);
+    QCOMPARE (selected.count (), 1);
+    QCOMPARE (selected.takeFirst ().first ().value<W::Selection> ().call, w.model ()->visible (0).sender);
+    table->clearSelection ();
+    QTest::keyClick (table, Qt::Key_Return);
+    QCOMPARE (selected.count (), 0);
+    QTest::keyClick (table, Qt::Key_Down);
+    QCOMPARE (table->currentIndex ().row (), 1);
+    QTest::keyClick (table, Qt::Key_Return, Qt::ShiftModifier);
+    QKeyEvent repeat {QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, {}, true};
+    QApplication::sendEvent (table, &repeat);
+    QCOMPARE (selected.count (), 0);
+    QTest::keyClick (table, Qt::Key_Return);
+    QCOMPARE (selected.count (), 1);
+    QCOMPARE (selected.first ().first ().value<W::Selection> ().call, w.model ()->visible (1).sender);
+
+    host.checkTabOrder ({"Only my call", "Only wanted", "On days", "Choose days …", "Hide my call",
+                         "Most Recent", "LiveCQ spots", "Clear", "Spots from LiveCQ.", "Spots from LiveCQ."});
+    w.set_only_my_call (true);
+    host.checkTabOrder ({"Only my call", "Most Recent", "LiveCQ spots", "Clear", "Spots from LiveCQ.", "Spots from LiveCQ."});
+    table->setCurrentIndex (w.model ()->index (0, HeardByModel::Sender));
+    QVERIFY (table->currentIndex ().isValid ());
+    QTest::keyClick (table, Qt::Key_Return);
+    QCOMPARE (selected.count (), 1);
+  }
+
+  void keyboard_selection_follows_the_report_until_it_leaves_the_list ()
+  {
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    W w {&settings, QFont {}, [] {return context;}, band_of};
+    w.set_only_my_call (false);
+    w.tick ();
+    auto * table = w.findChild<QTableView *> ();
+    QVERIFY (table);
+    auto * model = w.model ();
+    model->set_max_shown (3);
+    QSignalSpy selected {&w, &W::station_clicked};
+    auto const now = QDateTime::currentSecsSinceEpoch ();
+    auto const add = [model, now] (QString const& call, int age, QString const& sked) {
+      HeardByReport r;
+      r.source = HeardByReport::Source::LiveCq;
+      r.receiver = "W9IP";
+      r.sender = call;
+      r.mode = "Q65-60B";
+      r.when = now - age;
+      r.frequency = 144120478;
+      r.sked = sked;
+      return model->add_report (r);
+    };
+    QVERIFY (add ("AA1AAA", 240, "144.120"));
+    QVERIFY (add ("BB1BBB", 180, "144.121"));
+    model->tick (now);
+    table->setCurrentIndex (model->index (0, HeardByModel::Sender));
+    model->tick (now + 60);
+    QCOMPARE (table->currentIndex (), model->index (0, HeardByModel::Sender));
+
+    // First grow the list, then shift the rows in place at the cap.
+    QVERIFY (add ("CC1CCC", 120, "144.122"));
+    model->tick (now + 60);
+    QCOMPARE (table->currentIndex (), model->index (1, HeardByModel::Sender));
+    QVERIFY (add ("DD1DDD", 60, "144.123"));
+    model->tick (now + 60);
+    QCOMPARE (table->currentIndex (), model->index (2, HeardByModel::Sender));
+    QCOMPARE (selected.count (), 0);
+    QTest::keyClick (table, Qt::Key_Return);
+    QCOMPARE (selected.count (), 1);
+    QCOMPARE (selected.takeFirst ().first ().value<W::Selection> ().call, QString {"BB1BBB"});
+
+    // A new report of the same station cannot inherit the old selection.
+    w.set_latest_only (true);
+    QVERIFY (add ("BB1BBB", 0, "144.135"));
+    model->tick (now + 60);
+    QCOMPARE (model->visible (0).sked, QString {"144.135"});
+    QVERIFY (!table->selectionModel ()->hasSelection ());
+    QTest::keyClick (table, Qt::Key_Return);
+    QCOMPARE (selected.count (), 0);
   }
 
   // Only what is on the band in use is kept; the list starts again on another band.

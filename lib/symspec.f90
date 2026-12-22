@@ -120,4 +120,14 @@ subroutine symspec(shared_data,k,nsps,ingain,bLowSidelobes,    &
 900 npts8=k/8
 
   return
+! A late receiver has no spectra to display for the missing UTC prefix.
+! Resume the saved FFT position and average as if those steps were silent.
+entry symspec_silence(shared_data,k,nsps,ihsym)
+  k0=k
+  ja=k
+  ihsym=k/(nsps/2)
+  ssum=0.
+  shared_data%ss=0.
+  shared_data%savg=0.
+  syellow=0.
 end subroutine symspec

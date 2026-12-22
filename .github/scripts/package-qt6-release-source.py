@@ -17,6 +17,8 @@ QT_VERSION = "6.12.1"
 MODULES_FILE = Path(".github/scripts/qt6-source-modules.tsv")
 SECURITY_PATCHES_FILE = Path(".github/scripts/qt6-security-patches.tsv")
 PATCH_DIR = Path(".github/patches/qt6")
+CAPTURE_DURATION = (PATCH_DIR / "qt6.12.1-capture-duration.patch").as_posix()
+PIPEWIRE_OPT_IN = PATCH_DIR / "qt6.12.1-pipewire-opt-in.patch"
 SOUNDEFFECT_DRAIN = (PATCH_DIR / "qt6.12.1-pulse-soundeffect-drain.patch").as_posix()
 PULSE_PATCHES = {
     (PATCH_DIR / "qt6.12.1-pulse-device-fixes.patch").as_posix(),
@@ -97,6 +99,20 @@ def built_modules(prefix):
     if pinned != expected or any(expected.get(module) != sha for module, sha in built.items()):
         raise ValueError("Qt SDK module hashes differ from the release source manifest")
     return built
+
+
+def verify_linux_audio(prefix):
+    header = prefix / "include/QtMultimedia" / QT_VERSION / "QtMultimedia/private/qtmultimedia-config_p.h"
+    definitions = header.read_text(encoding="utf-8").splitlines()
+    for feature in ("pulseaudio", "pipewire", "pipewire_symbolloader"):
+        if f"#define QT_FEATURE_{feature} 1" not in definitions:
+            raise ValueError(f"Qt SDK requires QT_FEATURE_{feature} enabled in {header}")
+
+    checksum = digest(ROOT / PIPEWIRE_OPT_IN)
+    receipt = ["qtmultimedia", checksum, PIPEWIRE_OPT_IN.as_posix()]
+    if receipt not in rows(prefix / RECEIPTS[2], 3):
+        raise ValueError(f"Qt SDK is missing the matching PipeWire patch receipt: {PIPEWIRE_OPT_IN}")
+    check_digest(prefix / "qt6-applied-patches" / PIPEWIRE_OPT_IN.name, checksum)
 
 
 def copy_inside(path, source, destination):
@@ -180,6 +196,8 @@ def write_notices(prefix, version, output):
     if "qtmultimedia" in built:
         platform = recipe_inputs.get("platform", "")
         applied = {location for module, _, location in patches if module == "qtmultimedia"}
+        if CAPTURE_DURATION not in applied:
+            raise ValueError(f"Qt SDK is missing capture duration patch receipt: {CAPTURE_DURATION}")
         if platform == "Linux" and (missing := PULSE_PATCHES - applied):
             raise ValueError(f"Linux release SDK is missing PulseAudio patch receipts: {sorted(missing)}")
         if platform == "Windows" or platform.startswith(("MINGW32_NT-", "MINGW64_NT-")):
@@ -304,6 +322,8 @@ def main():
     sdk = subparsers.add_parser("sdk-licenses")
     sdk.add_argument("--qt-prefix", type=Path, required=True)
     sdk.add_argument("--sources", type=Path, required=True)
+    audio = subparsers.add_parser("verify-linux-audio")
+    audio.add_argument("--qt-prefix", type=Path, required=True)
     notices = subparsers.add_parser("notices")
     notices.add_argument("--qt-prefix", type=Path, required=True)
     source = subparsers.add_parser("source")
@@ -314,6 +334,9 @@ def main():
         command.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
+        if args.command == "verify-linux-audio":
+            verify_linux_audio(args.qt_prefix)
+            return
         if args.command == "sdk-licenses":
             stage_licenses(args.qt_prefix, args.sources)
             return

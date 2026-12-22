@@ -22,13 +22,13 @@ public:
 
     QString return_value;
     bool finished();
-    static QString formatDecodeMessage(QDateTime ts, QString callsign, unsigned int hz, QString const& verify_message);
+    static QString formatDecodeMessage(QDateTime ts, QString callsign, unsigned int hz, QString const& verify_message, QString const& expected_code = {});
     static QString default_url();
     static QString normalize_url(QString const& text);
 
 private:
-    QNetworkAccessManager* manager_;
-    QNetworkReply* reply_;
+    QNetworkAccessManager* manager_ {nullptr};
+    QNetworkReply* reply_ {nullptr};
     QNetworkRequest request_;
     QUrl q_url_;
     bool finished_;

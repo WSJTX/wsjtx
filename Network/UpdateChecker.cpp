@@ -303,6 +303,11 @@ void UpdateChecker::abort ()
 
 void UpdateChecker::check_for_updates (Channel channel, bool manual)
 {
+  if (!manual && current_version_.is_devel ())
+    {
+      return;
+    }
+
   if (!network_manager_)
     {
       Q_EMIT check_failed (tr ("Network access is unavailable."), manual);

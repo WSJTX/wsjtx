@@ -346,6 +346,11 @@ if (WSJT_ENABLE_TESTS)
     ENVIRONMENT "OMP_NUM_THREADS=1"
     RUN_SERIAL TRUE
     TIMEOUT 180)
+  if (WSJT_ENABLE_TSAN)
+    set_property (TEST test_map65_deep_search_cache test_map65_q65_dphi
+      test_map65_q65_fcal test_map65_candidate_peaks APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
 
   add_executable (test_map65_symspec_contract
     ${CMAKE_SOURCE_DIR}/tests/unit/map65/test_map65_symspec_contract.f90)

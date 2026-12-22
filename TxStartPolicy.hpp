@@ -39,7 +39,8 @@ inline NetworkTxStartPlan network_tx_start_plan (
 inline bool requires_standard_tx_message (QString const& mode)
 {
   // These modes synthesize their Tx payload outside the standard Tx1-Tx6 slots.
-  return mode != "Echo" && mode != "WSPR" && mode != "FST4W" && mode != "JTTY";
+  return mode != "Echo" && mode != "WSPR" && mode != "FST4W" && mode != "JTTY"
+    && mode != "CW";
 }
 
 inline bool tx_payload_ready (QString const& mode, int standard_message_length)
@@ -56,7 +57,8 @@ inline bool should_stop_for_missing_tx_payload (QString const& mode,
 
 inline bool tx_start_window_open (QString const& mode, bool tx_time, double period_fraction)
 {
-  return mode == "JTTY"
+  // Live entry keys whenever the operator presses F9, with no T/R slots.
+  return mode == "JTTY" || mode == "CW"
     || (tx_time && period_fraction < TxStartLatestPeriodFraction);
 }
 

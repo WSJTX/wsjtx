@@ -12,6 +12,7 @@
 
 #include <QApplication>
 #include <QAction>
+#include <QActionGroup>
 #include <QProcessEnvironment>
 #include <QTemporaryFile>
 #include <QTemporaryDir>
@@ -19,12 +20,6 @@
 #include <QLocale>
 #include <QTranslator>
 #include <QCoreApplication>
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-#if QT_CONFIG(permissions)
-#include <QPermissions>
-#include <QEventLoop>
-#endif
-#endif
 #include <QRegularExpression>
 #include <QObject>
 #include <QSettings>
@@ -91,6 +86,7 @@
 #include "lib/init_random_seed.h"
 #include "Radio.hpp"
 #include "models/FrequencyList.hpp"
+#include "models/Modes.hpp"
 #include "widgets/SplashScreen.hpp"
 #include "widgets/MessageBox.hpp"       // last to avoid nasty MS macro definitions
 
@@ -751,6 +747,56 @@ int main(int argc, char *argv[])
       process_bootstrap.finish ();
       PerformanceTrace::milestone ("logging.ready");
       PerformanceTrace::Phase process_prepare {"process.prepare"};
+      // Take the instance lock BEFORE the settings are opened: opening them
+      // backs up and may restore the settings file, which must never happen
+      // underneath a running instance of the same rig name.
+
+      // find the temporary files path
+      QDir temp_dir {QStandardPaths::writableLocation (QStandardPaths::TempLocation)};
+      Q_ASSERT (temp_dir.exists ()); // sanity check
+
+      // disallow multiple instances with same instance key
+      auto const instance_lock_path = temp_dir.absoluteFilePath (a.applicationName () + ".lock");
+      QLockFile instance_lock {instance_lock_path};
+      instance_lock.setStaleLockTime (0);
+      while (!instance_lock.tryLock ())
+        {
+          if (QLockFile::LockFailedError == instance_lock.error ())
+            {
+              switch (query_lock_file_recovery (instance_lock, instance_lock_path))
+                {
+                case LockFileAction::RemoveLockFile:
+                  {
+                    auto const removal = remove_stale_lock_file (instance_lock, instance_lock_path);
+                    if (!removal.removed)
+                    {
+                      auto details = lock_file_details (instance_lock, instance_lock_path);
+                      if (!removal.error.isEmpty ())
+                        {
+                          details += '\n';
+                          details += removal.error;
+                        }
+                      MessageBox::warning_message (nullptr
+                                                   , a.translate ("main", "Unable to remove stale lock file")
+                                                   , a.translate ("main", "Close any running WSJT-X instance or remove the lock file manually after confirming WSJT-X is not running.")
+                                                   , details);
+                    }
+                  }
+                  break;
+
+                case LockFileAction::Retry:
+                  break;
+
+                case LockFileAction::Stop:
+                  throw std::runtime_error {"Multiple instances must have unique rig names"};
+                }
+            }
+          else
+            {
+              throw std::runtime_error {"Failed to access lock file"};
+            }
+        }
+
       QString settings_file;
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
       std::unique_ptr<QTemporaryDir> qso_test_directory;
@@ -802,52 +848,6 @@ int main(int argc, char *argv[])
           settings->setValue ("Common/Mode", "FT8");
         }
 #endif
-
-      // find the temporary files path
-      QDir temp_dir {QStandardPaths::writableLocation (QStandardPaths::TempLocation)};
-      Q_ASSERT (temp_dir.exists ()); // sanity check
-
-      // disallow multiple instances with same instance key
-      auto const instance_lock_path = temp_dir.absoluteFilePath (a.applicationName () + ".lock");
-      QLockFile instance_lock {instance_lock_path};
-      instance_lock.setStaleLockTime (0);
-      while (!instance_lock.tryLock ())
-        {
-          if (QLockFile::LockFailedError == instance_lock.error ())
-            {
-              switch (query_lock_file_recovery (instance_lock, instance_lock_path))
-                {
-                case LockFileAction::RemoveLockFile:
-                  {
-                    auto const removal = remove_stale_lock_file (instance_lock, instance_lock_path);
-                    if (!removal.removed)
-                    {
-                      auto details = lock_file_details (instance_lock, instance_lock_path);
-                      if (!removal.error.isEmpty ())
-                        {
-                          details += '\n';
-                          details += removal.error;
-                        }
-                      MessageBox::warning_message (nullptr
-                                                   , a.translate ("main", "Unable to remove stale lock file")
-                                                   , a.translate ("main", "Close any running WSJT-X instance or remove the lock file manually after confirming WSJT-X is not running.")
-                                                   , details);
-                    }
-                  }
-                  break;
-
-                case LockFileAction::Retry:
-                  break;
-
-                case LockFileAction::Stop:
-                  throw std::runtime_error {"Multiple instances must have unique rig names"};
-                }
-            }
-          else
-            {
-              throw std::runtime_error {"Failed to access lock file"};
-            }
-        }
 
       // Release the mapping before the instance lock, including on startup failure.
       DecoderIpc::Session decoderSession;
@@ -960,8 +960,8 @@ int main(int argc, char *argv[])
       auto const original_font = a.font ();
       auto const apply_application_appearance = [&] {
         auto font = original_font;
-        if (!font.fromString (multi_settings.settings ()->value (
-                              "Configuration/Font", original_font.toString ()).toString ()))
+        if (!font.fromString (font_setting (*multi_settings.settings (), "Configuration/Font",
+                                            original_font.toString ())))
           {
             font = original_font;
           }
@@ -1076,6 +1076,7 @@ int main(int argc, char *argv[])
           runtime_prepare.finish ();
 
           apply_application_appearance ();
+          if (!automated_test) multi_settings.show_backup_notice (splash.get ());
 
           // run the application UI
           smoke_phase ("constructing MainWindow");
@@ -1140,29 +1141,6 @@ int main(int argc, char *argv[])
               settings->setValue ("Configuration/clear_DXcall", !qso_keep_call);
               settings->setValue ("Configuration/clear_DXgrid", !qso_keep_grid);
             }
-#endif
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-#if QT_CONFIG(permissions)
-          if (!automated_test)
-            {
-              QMicrophonePermission permission;
-              auto status = a.checkPermission (permission);
-              if (status == Qt::PermissionStatus::Undetermined)
-                {
-                  QEventLoop permission_loop;
-                  bool completed {false};
-                  a.requestPermission (permission, &permission_loop, [&] (QPermission const& result) {
-                    status = result.status ();
-                    completed = true;
-                    permission_loop.quit ();
-                  });
-                  if (!completed) permission_loop.exec ();
-                }
-              if (status == Qt::PermissionStatus::Denied)
-                MessageBox::warning_message (nullptr, QObject::tr ("Microphone access denied"),
-                  QObject::tr ("Audio input is unavailable. Allow microphone access in system privacy settings, then restart WSJT-X."));
-            }
-#endif
 #endif
           MainWindow w(temp_dir, &multi_settings, decoderSession, downSampleFactor, splash.get (), env,
                        automated_test, hamlib_update, theme, std::move (audio_input),
@@ -1405,6 +1383,33 @@ int main(int argc, char *argv[])
                       }
                     smoke_phase ("MMTTY startup mode verified");
                   }
+                {
+                  // A mode action outside the exclusive group leaves two
+                  // modes checked in the Mode menu at once.
+                  QStringList ungrouped;
+                  QStringList checkedModes;
+                  for (int m = Modes::ALL + 1;
+                       m < Modes::MODES_END_SENTINAL_AND_COUNT; ++m)
+                    {
+                      QString const name {Modes::name (Modes::Mode (m))};
+                      auto * action = w.findChild<QAction *> ("action" + name);
+                      if (!action) {ungrouped << name + " (no action)"; continue;}
+                      auto * group = action->actionGroup ();
+                      if (!group || !group->isExclusive ()) ungrouped << name;
+                      if (action->isChecked ()) checkedModes << name;
+                    }
+                  if (!ungrouped.isEmpty () || checkedModes.size () != 1)
+                    {
+                      std::cerr << "WSJT-X startup smoke: mode actions not exclusive"
+                                << "; ungrouped=[" << ungrouped.join (',').toStdString ()
+                                << "] checked=[" << checkedModes.join (',').toStdString ()
+                                << ']' << std::endl;
+                      w.close ();
+                      a.exit (EXIT_FAILURE);
+                      return;
+                    }
+                  smoke_phase ("mode actions exclusive");
+                }
                 if (w.close ())
                   {
                     smoke_phase ("close accepted");

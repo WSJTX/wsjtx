@@ -253,7 +253,7 @@ set_tests_properties (test_jtty_waterfall PROPERTIES ENVIRONMENT "QT_QPA_PLATFOR
 add_executable (test_jtty_recording
   test_jtty_recording.cpp
   ${CMAKE_SOURCE_DIR}/JttyRecording.cpp)
-target_link_libraries (test_jtty_recording wsjt_qt wsjt_qtmm ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+target_link_libraries (test_jtty_recording wsjt_qtmm wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 wsjt_add_qt_test (test_jtty_recording test_jtty_recording)
 
 add_executable (test_jtty_receive_history test_jtty_receive_history.cpp)

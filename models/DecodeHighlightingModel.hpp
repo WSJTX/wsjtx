@@ -17,6 +17,9 @@ class QObject;
 class QFont;
 class QDataStream;
 class QDebug;
+class QTextBlockFormat;
+class QTextCharFormat;
+class QTextCursor;
 
 class DecodeHighlightingModel final
   : public QAbstractListModel
@@ -78,6 +81,16 @@ public:
   static ResolvedHighlight resolve_colors (HighlightItems const&, HighlightTypes const&, ResolvedHighlight const&);
   static Theme::TextStyle presentation (HighlightInfo const&);
   static Theme::TextStyle presentation (ResolvedHighlight const&, std::optional<Theme::Text> role = {});
+  static Theme::TextStyle compose_row_style (ResolvedHighlight const&,
+                                             QColor const& custom_background = {},
+                                             QColor const& custom_foreground = {},
+                                             std::optional<Theme::Text> role = {});
+  static void apply_row_format (QTextBlockFormat&, QTextCharFormat&, Theme::TextStyle const&);
+  static void apply_span_format (QTextCharFormat&, Theme::TextStyle const&);
+  static QVector<int> message_positions_in_line (QString const& displayed, int payload_start, int payload_end,
+                                                 QString const& message);
+  static bool select_message_span (QTextCursor&, QVector<int> const& positions, int start, int length,
+                                   int offset = 0);
   HighlightItems const& items () const;
   void items (HighlightItems const&);
   bool matches_color_preset (ColorPreset const&) const;

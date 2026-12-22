@@ -45,8 +45,8 @@
 ! ECHO's S is the GUI's Echo message, one to six letters and digits (longer
 ! is too_long); TUNE takes none.
 ! The other keys, each refused (bad_request) in a mode it does not name:
-!   submode   JT4 A to G, JT9 A to H, JT65 A to C, Q65 A to C (trperiod 15),
-!             A to D (30), A to E (60 and 300), A to F (120): a letter of
+!   submode   JT4 A to G, JT9 A to H, JT65 A to C, Q65 A to D (trperiod 15),
+!             A to E (30), A to F (60, 120 and 300): a letter of
 !             either case, or a JSON integer, 0 for A and so on. Required.
 !   trperiod  FST4 15, 30, 60, 120, 300, 900 or 1800; FST4W 120, 300, 900 or
 !             1800; Q65 15, 30, 60, 120 or 300; MSK144 and fast JT9 5, 10, 15

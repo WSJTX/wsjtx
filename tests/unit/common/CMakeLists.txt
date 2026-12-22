@@ -8,6 +8,10 @@ target_include_directories (test_astro PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries (test_astro wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_astro test_astro)
 set_tests_properties (test_astro PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST test_astro APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()
 
 add_executable (test_radio_callsign test_radio_callsign.cpp)
 target_link_libraries (test_radio_callsign wsjt_qt ${WSJT_QT_PACKAGE}::Test)
@@ -16,6 +20,13 @@ wsjt_add_qt_test (test_radio_callsign test_radio_callsign)
 add_executable (test_tx_output_fault_policy test_tx_output_fault_policy.cpp)
 target_link_libraries (test_tx_output_fault_policy ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_tx_output_fault_policy test_tx_output_fault_policy)
+
+add_executable (test_settings_backup
+  test_settings_backup.cpp
+  ${CMAKE_SOURCE_DIR}/SettingsBackup.cpp)
+target_include_directories (test_settings_backup PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_settings_backup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_settings_backup test_settings_backup)
 
 add_executable (test_frequency_list
   test_frequency_list.cpp
@@ -30,7 +41,9 @@ target_link_libraries (test_settings_interchange wsjt_qt wsjt_cxx wsjt_fort_comm
 add_test (NAME test_settings_interchange COMMAND test_settings_interchange)
 set_tests_properties (test_settings_interchange PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+wsjt_qt_add_resources (test_qt_helpers_RCC ${CMAKE_SOURCE_DIR}/contrib/QDarkStyleSheet/qdarkstyle/style.qrc)
 add_executable (test_qt_helpers
+  ${test_qt_helpers_RCC}
   test_qt_helpers.cpp
   ${CMAKE_SOURCE_DIR}/qt_helpers.cpp
   ${CMAKE_SOURCE_DIR}/widgets/Theme.cpp
@@ -55,11 +68,18 @@ target_include_directories (test_configuration_radio PRIVATE
   ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include_$<CONFIG>)
 target_link_libraries (test_configuration_radio wsjt_qt wsjt_cxx wsjt_fort_common
   Boost::log_setup ${WSJT_QT_PACKAGE}::Test tci_simulator)
+if (WSJTX_QT_MAJOR STREQUAL "6")
+  find_package (Qt6 COMPONENTS MultimediaPrivate QUIET)
+  if (TARGET Qt6::MultimediaPrivate)
+    target_link_libraries (test_configuration_radio Qt6::MultimediaPrivate)
+    target_compile_definitions (test_configuration_radio PRIVATE WSJTX_HAVE_QT6_MULTIMEDIA_PRIVATE=1)
+  endif ()
+endif ()
 wsjt_add_qt_test (test_configuration_radio test_configuration_radio)
 set_tests_properties (test_configuration_radio PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   LABELS "frequency-control;threading"
-  TIMEOUT 180)
+  TIMEOUT 300)
 if (WSJT_ENABLE_TSAN)
   set_property (TEST test_configuration_radio APPEND PROPERTY ENVIRONMENT
     "TSAN_OPTIONS=halt_on_error=1:exitcode=66")
@@ -86,6 +106,10 @@ add_executable (test_callsign_validator
 )
 target_link_libraries (test_callsign_validator ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Gui)
 wsjt_add_qt_test (test_callsign_validator test_callsign_validator)
+
+add_executable (test_call3 test_call3.cpp)
+target_link_libraries (test_call3 wsjt_qt ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_call3 test_call3)
 
 add_executable (test_livecq_callsign
   test_livecq_callsign.cpp
@@ -194,6 +218,10 @@ add_executable (test_decode_rule_actions
 )
 target_link_libraries (test_decode_rule_actions ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Gui)
 wsjt_add_qt_test (test_decode_rule_actions test_decode_rule_actions)
+
+add_executable (test_decode_rule_settings test_decode_rule_settings.cpp)
+target_link_libraries (test_decode_rule_settings wsjt_qt ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_decode_rule_settings test_decode_rule_settings)
 
 add_executable (test_highlight_policies
   test_highlight_policies.cpp
@@ -339,6 +367,13 @@ add_executable (test_hamlib_vfo_role_state
 target_link_libraries (test_hamlib_vfo_role_state Hamlib::Hamlib ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_hamlib_vfo_role_state test_hamlib_vfo_role_state)
 
+add_executable (test_dxlab_commander_transceiver
+  test_dxlab_commander_transceiver.cpp
+)
+target_link_libraries (test_dxlab_commander_transceiver wsjt_qt ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_dxlab_commander_transceiver test_dxlab_commander_transceiver)
+set_tests_properties (test_dxlab_commander_transceiver PROPERTIES TIMEOUT 60)
+
 add_executable (test_active_station_list
   test_active_station_list.cpp
   ${CMAKE_SOURCE_DIR}/ActiveStationList.cpp
@@ -428,12 +463,45 @@ wsjt_qt_wrap_ui (test_active_stations_UIS ${CMAKE_SOURCE_DIR}/widgets/activeStat
 add_executable (test_active_stations
   test_active_stations.cpp
   ${CMAKE_SOURCE_DIR}/widgets/activeStations.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/CallRosterWidget.cpp
+  ${CMAKE_SOURCE_DIR}/models/CallRosterModel.cpp
+  ${CMAKE_SOURCE_DIR}/models/CallRosterProxyModel.cpp
   ${test_active_stations_UIS}
 )
 target_include_directories (test_active_stations PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries (test_active_stations wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_active_stations test_active_stations)
 set_tests_properties (test_active_stations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+wsjt_qt_wrap_ui (test_call_roster_UIS ${CMAKE_SOURCE_DIR}/widgets/activeStations.ui)
+add_executable (test_call_roster
+  test_call_roster.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/activeStations.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/CallRosterWidget.cpp
+  ${CMAKE_SOURCE_DIR}/models/CallRosterModel.cpp
+  ${CMAKE_SOURCE_DIR}/models/CallRosterProxyModel.cpp
+  ${test_call_roster_UIS}
+)
+target_include_directories (test_call_roster PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries (test_call_roster wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+wsjt_add_qt_test (test_call_roster test_call_roster)
+set_tests_properties (test_call_roster PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+wsjt_qt_wrap_ui (test_message_windows_UIS
+  ${CMAKE_SOURCE_DIR}/widgets/messageaveraging.ui
+  ${CMAKE_SOURCE_DIR}/widgets/qsymonitor.ui)
+add_executable (test_message_windows
+  test_message_windows.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/messageaveraging.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/qsymonitor.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/QSYMessageParser.cpp
+  ${CMAKE_SOURCE_DIR}/Logger.cpp
+  ${test_message_windows_UIS})
+target_include_directories (test_message_windows PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries (test_message_windows wsjt_qt wsjt_cxx wsjt_fort_common
+  Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+wsjt_add_qt_test (test_message_windows test_message_windows)
+set_tests_properties (test_message_windows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 if (WSJT_ENABLE_TSAN)
   # These tests exercise Qt GUI classes but do not test the window-system
@@ -495,9 +563,21 @@ target_include_directories (test_mode_entry PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries (test_mode_entry ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_mode_entry test_mode_entry)
 
+add_executable (test_mode_spectrum_profile
+  test_mode_spectrum_profile.cpp
+  ${CMAKE_SOURCE_DIR}/ModeSpectrumProfile.cpp
+)
+target_include_directories (test_mode_spectrum_profile PRIVATE ${CMAKE_BINARY_DIR})
+target_link_libraries (test_mode_spectrum_profile ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_mode_spectrum_profile test_mode_spectrum_profile)
+
 add_executable (test_frequency_adapter test_frequency_adapter.cpp)
 target_link_libraries (test_frequency_adapter ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_frequency_adapter test_frequency_adapter)
+
+add_executable (test_udp_window_notification test_udp_window_notification.cpp)
+target_link_libraries (test_udp_window_notification ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_udp_window_notification test_udp_window_notification)
 
 add_executable (test_mainwindow_compact_controls
   test_mainwindow_compact_controls.cpp
@@ -546,6 +626,9 @@ wsjt_add_qt_test (test_configuration_preferences test_configuration_preferences)
 set_tests_properties (test_configuration_preferences PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   TIMEOUT 60)
+if (WSJT_ENABLE_TSAN)
+  set_tests_properties (test_configuration_preferences PROPERTIES TIMEOUT 360)
+endif ()
 if (CMAKE_HOST_WIN32 AND WIN32)
   # The offscreen plugin uses FreeType and needs a font directory for the chooser.
   set_property (TEST test_configuration_preferences APPEND PROPERTY ENVIRONMENT
@@ -564,6 +647,21 @@ wsjt_add_qt_test (test_configuration_udp_destinations test_configuration_udp_des
 set_tests_properties (test_configuration_udp_destinations PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   TIMEOUT 60)
+
+wsjt_qt_wrap_ui (test_graph_windows_UIS
+  ${CMAKE_SOURCE_DIR}/widgets/fastgraph.ui
+  ${CMAKE_SOURCE_DIR}/widgets/echograph.ui)
+add_executable (test_graph_windows test_graph_windows.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/fastgraph.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/fastplot.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/echograph.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/echoplot.cpp
+  ${test_graph_windows_UIS})
+target_include_directories (test_graph_windows PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries (test_graph_windows wsjt_qt wsjt_cxx wsjt_fort_common
+  ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+wsjt_add_qt_test (test_graph_windows test_graph_windows)
+set_tests_properties (test_graph_windows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 set (test_widegraph_palette_RESOURCES "<RCC><qresource prefix=\"/Palettes\">")
 foreach (palette Default Digipan)

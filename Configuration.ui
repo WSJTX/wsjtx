@@ -307,13 +307,6 @@
             </property>
            </widget>
           </item>
-          <item row="3" column="1">
-           <widget class="QCheckBox" name="cbHighlightDXgrid">
-            <property name="text">
-             <string>Highlight DX Grid in message</string>
-            </property>
-           </widget>
-          </item>
           <item row="4" column="2">
            <widget class="QCheckBox" name="show_country_names_check_box">
             <property name="text">
@@ -375,13 +368,6 @@
             </property>
             <property name="text">
              <string>&amp;Tx messages to Rx frequency window</string>
-            </property>
-           </widget>
-          </item>
-          <item row="2" column="1">
-           <widget class="QCheckBox" name="cbHighlightDXcall">
-            <property name="text">
-             <string>Highlight DX Call in message</string>
             </property>
            </widget>
           </item>
@@ -2207,7 +2193,70 @@ transmitting periods.</string>
             </property>
            </widget>
           </item>
-          <item row="3" column="0">
+          <item row="3" column="0" colspan="5">
+           <widget class="QLabel" name="sound_output_channel_warning_label">
+            <property name="visible">
+             <bool>false</bool>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="0" colspan="5">
+           <widget class="QWidget" name="alert_audio_conflict_widget" native="true">
+            <layout class="QHBoxLayout" name="alert_audio_conflict_layout">
+             <property name="spacing">
+              <number>6</number>
+             </property>
+             <property name="leftMargin">
+              <number>0</number>
+             </property>
+             <property name="topMargin">
+              <number>0</number>
+             </property>
+             <property name="rightMargin">
+              <number>0</number>
+             </property>
+             <property name="bottomMargin">
+              <number>0</number>
+             </property>
+             <item>
+              <widget class="QLabel" name="alert_audio_conflict_label">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+                 <horstretch>1</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="wordWrap">
+                <bool>true</bool>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="open_alert_audio_button">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                 <horstretch>0</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+               <property name="toolTip">
+                <string>Open Colors &amp; Alerts to choose a different alert output device.</string>
+               </property>
+               <property name="text">
+                <string>Alert Output…</string>
+               </property>
+               <property name="autoDefault">
+                <bool>false</bool>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item row="5" column="0">
            <widget class="QPushButton" name="refresh_push_button">
             <property name="toolTip">
              <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Refresh audio device list.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
@@ -2217,7 +2266,7 @@ transmitting periods.</string>
             </property>
            </widget>
           </item>
-          <item row="3" column="1" colspan="4">
+          <item row="5" column="1" colspan="4">
            <layout class="QHBoxLayout" name="sound_settings_layout">
             <item>
              <widget class="QCheckBox" name="tci_audio_check_box">
@@ -2683,156 +2732,10 @@ QListView::item:hover {
        <string>Reportin&amp;g</string>
       </attribute>
       <attribute name="toolTip">
-       <string>Reporting and logging settings</string>
+       <string>Spotting, application connections and QSO uploads</string>
       </attribute>
-      <layout class="QVBoxLayout" name="verticalLayout_5">
-       <item>
-        <widget class="QGroupBox" name="logging_group_box">
-         <property name="title">
-          <string>Logging</string>
-         </property>
-         <layout class="QGridLayout" name="gridLayout_14">
-          <item row="6" column="0">
-           <widget class="QCheckBox" name="specOp_in_comments_check_box">
-            <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Check this option to note any Special Operating Activity in the comments field.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-            </property>
-            <property name="text">
-             <string>Special operating activity to comments</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <spacer name="horizontalSpacer_6">
-            <property name="orientation">
-             <enum>Qt::Horizontal</enum>
-            </property>
-            <property name="sizeHint" stdset="0">
-             <size>
-              <width>136</width>
-              <height>20</height>
-             </size>
-            </property>
-           </spacer>
-          </item>
-          <item row="0" column="0">
-           <widget class="QCheckBox" name="prompt_to_log_check_box">
-            <property name="toolTip">
-             <string>The program will pop up a partially completed Log QSO dialog when you send a 73 or free text message.</string>
-            </property>
-            <property name="text">
-             <string>Promp&amp;t me to log QSO</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="3">
-           <widget class="QLineEdit" name="opCallEntry">
-            <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;The callsign of the operator, if different from the station callsign.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="1">
-           <widget class="QCheckBox" name="cbZZ00">
-            <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Log 'ZZ00' as grid if the other station doesn't send you a grid.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-            </property>
-            <property name="text">
-             <string>Fill missing grids with 'ZZ00'</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="2">
-           <widget class="QLabel" name="label_13">
-            <property name="text">
-             <string>Op Call:</string>
-            </property>
-            <property name="buddy">
-             <cstring>opCallEntry</cstring>
-            </property>
-           </widget>
-          </item>
-          <item row="5" column="0">
-           <widget class="QCheckBox" name="report_in_comments_check_box">
-            <property name="toolTip">
-             <string>Some logging programs will not accept the type of reports
-saved by this program.
-Check this option to save the sent and received reports in the
-comments field.</string>
-            </property>
-            <property name="text">
-             <string>d&amp;B reports to comments</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="0">
-           <layout class="QHBoxLayout" name="horizontalLayout_12">
-            <item>
-             <widget class="QCheckBox" name="cbAutoLog">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Check to have QSOs logged automatically, when complete.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>Log automatically</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QCheckBox" name="cbContestingOnly">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Use 'Log automatically' only for special operating activities.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>Contesting only</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <spacer name="horizontalSpacer_14">
-              <property name="orientation">
-               <enum>Qt::Horizontal</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>40</width>
-                <height>20</height>
-               </size>
-              </property>
-             </spacer>
-            </item>
-           </layout>
-          </item>
-          <item row="4" column="0">
-           <widget class="QCheckBox" name="log_as_RTTY_check_box">
-            <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Some logging programs will not accept WSJT-X mode names.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-            </property>
-            <property name="text">
-             <string>Con&amp;vert mode to RTTY</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="2" colspan="2">
-           <widget class="QCheckBox" name="cbLog4digitGrids">
-            <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Shorten 6-digit grid entries and log 4-digit grids instead.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-            </property>
-            <property name="text">
-             <string>Log 4-digit grids</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <widget class="Line" name="line_8">
-         <property name="orientation">
-          <enum>Qt::Horizontal</enum>
-         </property>
-        </widget>
-       </item>
-       <item>
+      <layout class="QGridLayout" name="reporting_layout">
+       <item row="0" column="0" colspan="2">
         <widget class="QGroupBox" name="network_group_box">
          <property name="title">
           <string>PSK Reporter spotting</string>
@@ -2861,7 +2764,7 @@ comments field.</string>
          </layout>
         </widget>
        </item>
-       <item>
+       <item row="1" column="0" colspan="2">
         <widget class="QGroupBox" name="groupBox_4">
          <property name="title">
           <string>Application connections (WSJT-X UDP)</string>
@@ -2904,7 +2807,7 @@ comments field.</string>
               <item>
                <widget class="QLabel" name="udp_server_error_label">
                 <property name="sizePolicy">
-                 <sizepolicy hsizetype="Maximum" vsizetype="Preferred">
+                 <sizepolicy hsizetype="Maximum" vsizetype="Minimum">
                   <horstretch>0</horstretch>
                   <verstretch>0</verstretch>
                  </sizepolicy>
@@ -3034,7 +2937,7 @@ comments field.</string>
          </layout>
         </widget>
        </item>
-       <item>
+       <item row="2" column="0" colspan="2">
         <widget class="QGroupBox" name="n1mm_group_box">
          <property name="title">
           <string>ADIF output (UDP)</string>
@@ -3102,7 +3005,7 @@ comments field.</string>
             <item>
              <widget class="QLabel" name="n1mm_server_error_label">
               <property name="sizePolicy">
-               <sizepolicy hsizetype="Maximum" vsizetype="Preferred">
+               <sizepolicy hsizetype="Maximum" vsizetype="Minimum">
                 <horstretch>0</horstretch>
                 <verstretch>0</verstretch>
                </sizepolicy>
@@ -3136,7 +3039,285 @@ comments field.</string>
          </layout>
         </widget>
        </item>
-       <item>
+       <item row="3" column="0">
+        <widget class="QGroupBox" name="gbCloudlog">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="minimumSize">
+          <size>
+           <width>0</width>
+           <height>0</height>
+          </size>
+         </property>
+         <property name="toolTip">
+          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Upload logged QSOs to Cloudlog or Wavelog.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+         </property>
+         <property name="title">
+          <string>Cloudlog or Wavelog</string>
+         </property>
+         <layout class="QGridLayout" name="gridLayout_22">
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="cbCloudlog">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Upload logged QSOs to Cloudlog or Wavelog. Disable this if WaveLogGate already uploads these contacts.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="accessibleName">
+             <string>Upload QSOs to Cloudlog or Wavelog</string>
+            </property>
+            <property name="text">
+             <string>Upload QSOs to Cloudlog or Wavelog</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <layout class="QGridLayout" name="cloudlog_gridLayout">
+            <item row="0" column="0">
+             <widget class="QLabel" name="api_url_label">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;API URL for Cloudlog or Wavelog.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>API URL: </string>
+              </property>
+              <property name="buddy">
+               <cstring>leCloudlogApiUrl</cstring>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="0">
+             <widget class="QLabel" name="api_key_label">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your API key.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>API Key: </string>
+              </property>
+              <property name="buddy">
+               <cstring>leCloudlogApiKey</cstring>
+              </property>
+             </widget>
+            </item>
+            <item row="2" column="0">
+             <widget class="QLabel" name="station_profile_label">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your Cloudlog or Wavelog station profile.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>Station profile: </string>
+              </property>
+              <property name="buddy">
+               <cstring>cbCloudlogStationProfile</cstring>
+              </property>
+             </widget>
+            </item>
+            <item row="2" column="1" colspan="2">
+             <widget class="QComboBox" name="cbCloudlogStationProfile">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="minimumSize">
+               <size>
+                <width>0</width>
+                <height>0</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>16777215</width>
+                <height>16777215</height>
+               </size>
+              </property>
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your Cloudlog or Wavelog station profile.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="editable">
+               <bool>true</bool>
+              </property>
+              <property name="insertPolicy">
+               <enum>QComboBox::NoInsert</enum>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="1" colspan="3">
+             <widget class="QLineEdit" name="leCloudlogApiKey">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your API key.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="echoMode">
+               <enum>QLineEdit::Password</enum>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="1" colspan="3">
+             <widget class="QLineEdit" name="leCloudlogApiUrl">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;API URL for Cloudlog or Wavelog.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+             </widget>
+            </item>
+            <item row="2" column="3">
+             <widget class="QPushButton" name="pbTestCloudlog">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Check the Cloudlog or Wavelog connection, API key, station profile, and upload path where safe.&lt;/p&gt;&lt;p&gt;The button will turn green if the connection can upload QSOs, orange if the key is valid but read-only, and red if the configuration is unusable.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>Check Connection</string>
+              </property>
+             </widget>
+            </item>
+            <item row="3" column="0" colspan="4">
+             <widget class="QCheckBox" name="cbCloudlogRadio">
+              <property name="toolTip">
+               <string>Send live frequency and mode changes to Cloudlog or Wavelog. Wavelog API v2 tokens also need the radio:write scope. Enable only one live-status publisher per radio. Disable this if WaveLogGate already reports this radio.</string>
+              </property>
+              <property name="accessibleName">
+               <string>Report live radio status to Cloudlog or Wavelog</string>
+              </property>
+              <property name="text">
+               <string>Report live radio status</string>
+              </property>
+             </widget>
+            </item>
+            <item row="4" column="0">
+             <widget class="QLabel" name="cloudlog_radio_name_label">
+              <property name="text">
+               <string>Radio name: </string>
+              </property>
+              <property name="buddy">
+               <cstring>leCloudlogRadioName</cstring>
+              </property>
+             </widget>
+            </item>
+            <item row="4" column="1" colspan="3">
+             <widget class="QLineEdit" name="leCloudlogRadioName">
+              <property name="toolTip">
+               <string>Name identifying this WSJT-X radio in Cloudlog or Wavelog. Use a different name for each running instance.</string>
+              </property>
+              <property name="maxLength">
+               <number>250</number>
+              </property>
+              <property name="placeholderText">
+               <string>WSJT-X</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item row="3" column="1">
+        <widget class="QGroupBox" name="gbEQSL">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="minimumSize">
+          <size>
+           <width>0</width>
+           <height>0</height>
+          </size>
+         </property>
+         <property name="toolTip">
+          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Upload logged QSOs to eqsl.cc.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+         </property>
+         <property name="title">
+          <string>eQSL.cc</string>
+         </property>
+         <layout class="QGridLayout" name="gridLayout_220">
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="cbEQSL">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Upload logged QSOs to eqsl.cc.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="accessibleName">
+             <string>Upload QSOs to eQSL.cc</string>
+            </property>
+            <property name="text">
+             <string>Upload QSOs to eQSL.cc</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <layout class="QGridLayout" name="eqsl_gridLayout" columnstretch="0,1">
+            <item row="0" column="0">
+             <widget class="QLabel" name="eqsluser_label">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your username.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>Username:</string>
+              </property>
+              <property name="buddy">
+               <cstring>eqsluser_edit</cstring>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="0">
+             <widget class="QLabel" name="eqslpasswd_label">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your logon password.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>Password:</string>
+              </property>
+              <property name="buddy">
+               <cstring>eqslpasswd_edit</cstring>
+              </property>
+             </widget>
+            </item>
+            <item row="2" column="0">
+             <widget class="QLabel" name="eqslnick_label">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your QTH nickname, if you have more than one QTH.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>QTH:</string>
+              </property>
+              <property name="buddy">
+               <cstring>eqslnick_edit</cstring>
+              </property>
+             </widget>
+            </item>
+            <item row="2" column="1">
+             <widget class="QLineEdit" name="eqslnick_edit">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your QTH nickname, if you have more than one QTH.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="1">
+             <widget class="QLineEdit" name="eqslpasswd_edit">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your logon password.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="echoMode">
+               <enum>QLineEdit::Password</enum>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="1">
+             <widget class="QLineEdit" name="eqsluser_edit">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your username.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item row="4" column="0" colspan="2">
         <spacer name="verticalSpacer_4">
          <property name="orientation">
           <enum>Qt::Vertical</enum>
@@ -3463,176 +3644,148 @@ Right click for insert and delete options.</string>
      </widget>
      <widget class="QWidget" name="colors_tab">
       <attribute name="title">
-       <string>Colors</string>
+       <string>Logbook</string>
       </attribute>
       <layout class="QVBoxLayout" name="verticalLayout_7">
        <item>
-        <widget class="QGroupBox" name="groupBox_12">
+        <widget class="QGroupBox" name="logging_group_box">
          <property name="title">
-          <string>Decode Highlighting</string>
+          <string>QSO Logging</string>
          </property>
-         <layout class="QGridLayout" name="gridLayout_5">
-          <item row="0" column="0" colspan="2">
-           <widget class="QLabel" name="decode_highlighting_theme_note">
-            <property name="visible">
-             <bool>false</bool>
+         <layout class="QGridLayout" name="gridLayout_14">
+          <item row="4" column="0">
+           <widget class="QCheckBox" name="specOp_in_comments_check_box">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Check this option to note any Special Operating Activity in the comments field.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
             </property>
             <property name="text">
-             <string>This theme adapts default highlight colors for red-green color vision. To use different colors, choose another preset or edit individual rules.</string>
-            </property>
-            <property name="wordWrap">
-             <bool>true</bool>
+             <string>Special operating activity to comments</string>
             </property>
            </widget>
           </item>
-          <item row="2" column="0" colspan="2">
-           <layout class="QHBoxLayout" name="horizontalLayout_20">
-            <item>
-             <widget class="QPushButton" name="highlighting_actions_tool_button">
-              <property name="toolTip">
-               <string>Change colors, or restore the selected highlighting rule to its Default 1 colors and enabled state.</string>
-              </property>
-              <property name="focusPolicy">
-               <enum>Qt::StrongFocus</enum>
-              </property>
-              <property name="text">
-               <string>Actions...</string>
-              </property>
-              <property name="autoDefault">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QPushButton" name="move_highlighting_up_push_button">
-              <property name="toolTip">
-               <string>Move the selected highlighting rule earlier in priority order.</string>
-              </property>
-              <property name="text">
-               <string>Move Up</string>
-              </property>
-              <property name="autoDefault">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QPushButton" name="move_highlighting_down_push_button">
-              <property name="toolTip">
-               <string>Move the selected highlighting rule later in priority order.</string>
-              </property>
-              <property name="text">
-               <string>Move Down</string>
-              </property>
-              <property name="autoDefault">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <spacer name="highlighting_rule_actions_spacer">
-              <property name="orientation">
-               <enum>Qt::Horizontal</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>40</width>
-                <height>20</height>
-               </size>
-              </property>
-             </spacer>
-            </item>
-           </layout>
-          </item>
-          <item row="3" column="0" colspan="2">
-           <layout class="QHBoxLayout" name="highlighting_global_actions_layout">
-            <item>
-             <widget class="QPushButton" name="color_presets_tool_button">
-              <property name="toolTip">
-               <string>Apply a predefined color scheme without changing enabled rules or priority.</string>
-              </property>
-              <property name="focusPolicy">
-               <enum>Qt::StrongFocus</enum>
-              </property>
-              <property name="text">
-               <string>Color presets...</string>
-              </property>
-              <property name="autoDefault">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QPushButton" name="reset_highlighting_tool_button">
-              <property name="toolTip">
-               <string>Restore colors, enabled rules, and priority order to a complete default configuration.</string>
-              </property>
-              <property name="focusPolicy">
-               <enum>Qt::StrongFocus</enum>
-              </property>
-              <property name="text">
-               <string>Reset highlighting...</string>
-              </property>
-              <property name="autoDefault">
-               <bool>false</bool>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <spacer name="highlighting_global_actions_spacer">
-              <property name="orientation">
-               <enum>Qt::Horizontal</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>40</width>
-                <height>20</height>
-               </size>
-              </property>
-             </spacer>
-            </item>
-           </layout>
-          </item>
-          <item row="1" column="0" colspan="2">
-           <widget class="DecodeHighlightingListView" name="highlighting_list_view">
-            <property name="sizePolicy">
-             <sizepolicy hsizetype="Expanding" vsizetype="Minimum">
-              <horstretch>0</horstretch>
-              <verstretch>0</verstretch>
-             </sizepolicy>
-            </property>
-            <property name="contextMenuPolicy">
-             <enum>Qt::ActionsContextMenu</enum>
-            </property>
-            <property name="verticalScrollBarPolicy">
-             <enum>Qt::ScrollBarAlwaysOff</enum>
-            </property>
-            <property name="acceptDrops">
-             <bool>true</bool>
-            </property>
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="prompt_to_log_check_box">
             <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Use the check boxes to enable or disable rules. Right-click a rule to change or unset its foreground or background color, or restore its Default 1 colors and enabled state. Drag rules to change their priority; higher rules have higher priority.&lt;/p&gt;&lt;p&gt;Each foreground or background color can be set or unset. An unset color is not assigned by that rule, allowing a lower-priority rule to supply it.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+             <string>The program will pop up a partially completed Log QSO dialog when you send a 73 or free text message.</string>
             </property>
-            <property name="editTriggers">
-             <set>QAbstractItemView::NoEditTriggers</set>
-            </property>
-            <property name="dragEnabled">
-             <bool>true</bool>
-            </property>
-            <property name="dragDropMode">
-             <enum>QAbstractItemView::InternalMove</enum>
-            </property>
-            <property name="defaultDropAction">
-             <enum>Qt::MoveAction</enum>
-            </property>
-            <property name="selectionMode">
-             <enum>QAbstractItemView::SingleSelection</enum>
-            </property>
-            <property name="resizeMode">
-             <enum>QListView::Adjust</enum>
+            <property name="text">
+             <string>Promp&amp;t me to log QSO</string>
             </property>
            </widget>
           </item>
+          <item row="0" column="2">
+           <widget class="QLineEdit" name="opCallEntry">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;The callsign of the operator, if different from the station callsign.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1" colspan="2">
+           <widget class="QCheckBox" name="cbZZ00">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Log 'ZZ00' as grid if the other station doesn't send you a grid.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="text">
+             <string>Fill missing grids with 'ZZ00'</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QLabel" name="label_13">
+            <property name="text">
+             <string>Op Call:</string>
+            </property>
+            <property name="buddy">
+             <cstring>opCallEntry</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="0">
+           <widget class="QCheckBox" name="report_in_comments_check_box">
+            <property name="toolTip">
+             <string>Some logging programs will not accept the type of reports
+saved by this program.
+Check this option to save the sent and received reports in the
+comments field.</string>
+            </property>
+            <property name="text">
+             <string>d&amp;B reports to comments</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <layout class="QHBoxLayout" name="horizontalLayout_12">
+            <item>
+             <widget class="QCheckBox" name="cbAutoLog">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Check to have QSOs logged automatically, when complete.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>Log automatically</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="cbContestingOnly">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Use 'Log automatically' only for special operating activities.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>Contesting only</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="horizontalSpacer_14">
+              <property name="orientation">
+               <enum>Qt::Horizontal</enum>
+              </property>
+              <property name="sizeHint" stdset="0">
+               <size>
+                <width>40</width>
+                <height>20</height>
+               </size>
+              </property>
+             </spacer>
+            </item>
+           </layout>
+          </item>
+          <item row="2" column="0">
+           <widget class="QCheckBox" name="log_as_RTTY_check_box">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Some logging programs will not accept WSJT-X mode names.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="text">
+             <string>Con&amp;vert mode to RTTY</string>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="1" colspan="2">
+           <widget class="QCheckBox" name="cbLog4digitGrids">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Shorten 6-digit grid entries and log 4-digit grids instead.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="text">
+             <string>Log 4-digit grids</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="Line" name="line_8">
+         <property name="orientation">
+          <enum>Qt::Horizontal</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="groupBox_12">
+         <property name="title">
+          <string>Worked-Before History</string>
+         </property>
+         <layout class="QGridLayout" name="gridLayout_5">
           <item row="4" column="0" colspan="2">
            <layout class="QHBoxLayout" name="worked_before_actions_layout">
             <item>
@@ -3735,40 +3888,6 @@ Right click for insert and delete options.</string>
               </property>
               <property name="text">
                <string>Highlight by Mode</string>
-              </property>
-             </widget>
-            </item>
-            <item row="0" column="2">
-             <widget class="QCheckBox" name="highlight_orange_check_box">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Highlight callsigns, grids, prefixes, or directional CQ calls with orange background color. Separate callsigns, grids, and directional calls with commas; spaces after commas are allowed. Include a trailing comma after each callsign or grid, and end each prefix with a semicolon. A leading comma is not required, and a single directional call needs no comma. Wildcards (*) are allowed after single-character prefixes to match compound-prefix entities too (e.g. ;K*;); without the wildcard, a single-character prefix only matches calls whose 2nd character is a digit. To exclude a 2- or 3-character prefix even when a wildcard would otherwise match it, place an exclamation mark before and after it (e.g. ;K*;!KH6!KL!KP!).&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>Highlight orange:</string>
-              </property>
-             </widget>
-            </item>
-            <item row="2" column="2">
-             <widget class="QCheckBox" name="highlight_blue_check_box">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Highlight callsigns, grids, prefixes, or directional CQ calls with blue background color. Separate callsigns, grids, and directional calls with commas; spaces after commas are allowed. Include a trailing comma after each callsign or grid, and end each prefix with a semicolon. A leading comma is not required, and a single directional call needs no comma. Wildcards (*) are allowed after single-character prefixes to match compound-prefix entities too (e.g. ;K*;); without the wildcard, a single-character prefix only matches calls whose 2nd character is a digit. To exclude a 2- or 3-character prefix even when a wildcard would otherwise match it, place an exclamation mark before and after it (e.g. ;K*;!KH6!KL!KP!).&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>Highlight blue:</string>
-              </property>
-             </widget>
-            </item>
-            <item row="1" column="2">
-             <widget class="QLineEdit" name="highlight_orange_callsigns">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Highlight callsigns, grids, prefixes, or directional CQ calls with orange background color. Separate callsigns, grids, and directional calls with commas; spaces after commas are allowed. Include a trailing comma after each callsign or grid, and end each prefix with a semicolon. A leading comma is not required, and a single directional call needs no comma. Wildcards (*) are allowed after single-character prefixes to match compound-prefix entities too (e.g. ;K*;); without the wildcard, a single-character prefix only matches calls whose 2nd character is a digit. To exclude a 2- or 3-character prefix even when a wildcard would otherwise match it, place an exclamation mark before and after it (e.g. ;K*;!KH6!KL!KP!).&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-             </widget>
-            </item>
-            <item row="3" column="2">
-             <widget class="QLineEdit" name="highlight_blue_callsigns">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Highlight callsigns, grids, prefixes, or directional CQ calls with blue background color. Separate callsigns, grids, and directional calls with commas; spaces after commas are allowed. Include a trailing comma after each callsign or grid, and end each prefix with a semicolon. A leading comma is not required, and a single directional call needs no comma. Wildcards (*) are allowed after single-character prefixes to match compound-prefix entities too (e.g. ;K*;); without the wildcard, a single-character prefix only matches calls whose 2nd character is a digit. To exclude a 2- or 3-character prefix even when a wildcard would otherwise match it, place an exclamation mark before and after it (e.g. ;K*;!KH6!KL!KP!).&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
               </property>
              </widget>
             </item>
@@ -3889,9 +4008,9 @@ Right click for insert and delete options.</string>
         </widget>
        </item>
        <item>
-        <spacer name="horizontalSpacer_8">
+        <spacer name="logbook_spacer">
          <property name="orientation">
-          <enum>Qt::Horizontal</enum>
+          <enum>Qt::Vertical</enum>
          </property>
          <property name="sizeHint" stdset="0">
           <size>
@@ -3901,62 +4020,205 @@ Right click for insert and delete options.</string>
          </property>
         </spacer>
        </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="decode_rules_tab">
+      <attribute name="title">
+       <string>Colors &amp;&amp; Alerts</string>
+      </attribute>
+      <layout class="QVBoxLayout" name="decode_rules_layout">
+       <property name="spacing">
+        <number>6</number>
+       </property>
        <item>
-        <widget class="QGroupBox" name="cty_groupBox">
-         <property name="title">
-          <string>CTY File Download</string>
+        <layout class="QHBoxLayout" name="decode_rule_audio_layout" stretch="0,0,1,0,1">
+         <item>
+          <widget class="QPushButton" name="pbAlerts">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="checkable">
+            <bool>true</bool>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+           <property name="toolTip">
+            <string>Enable audio alerts on the selected alert output device.</string>
+           </property>
+           <property name="text">
+            <string>Enable Audio Alerts</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="voicesLabel">
+           <property name="text">
+            <string>Sound &amp;set</string>
+           </property>
+           <property name="buddy">
+            <cstring>voices_combo_box</cstring>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="voices_combo_box">
+           <property name="sizeAdjustPolicy">
+            <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+           </property>
+           <property name="minimumContentsLength">
+            <number>10</number>
+           </property>
+           <property name="currentText">
+            <string>Default</string>
+           </property>
+           <property name="maxVisibleItems">
+            <number>15</number>
+           </property>
+           <item>
+            <property name="text">
+             <string>Default</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="manage_alert_sounds">
+           <property name="text">
+            <string>Edit sounds…</string>
+           </property>
+           <property name="toolTip">
+            <string>Preview alerts and assign your own WAV files.</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="decode_rule_audio_spacer">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>20</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="decode_rule_audio_output_layout">
+         <item>
+          <widget class="QLabel" name="alert_sound_output_label">
+           <property name="text">
+            <string>Alert &amp;output:</string>
+           </property>
+           <property name="buddy">
+            <cstring>alert_sound_output_combo_box</cstring>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="LazyFillComboBox" name="alert_sound_output_combo_box">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+             <horstretch>1</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="sizeAdjustPolicy">
+            <enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum>
+           </property>
+           <property name="minimumContentsLength">
+            <number>18</number>
+           </property>
+           <property name="toolTip">
+            <string>Choose speakers or headphones for audio alerts.</string>
+           </property>
+           <property name="accessibleName">
+            <string>Alert audio output</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="pb_test_alerts">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="toolTip">
+            <string>Play the standard test recording. Use Edit sounds… to hear individual alerts.</string>
+           </property>
+           <property name="text">
+            <string>Test</string>
+           </property>
+           <property name="autoDefault">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QLabel" name="decode_rule_audio_notice">
+         <property name="text">
+          <string>Audio alerts paused. Choose an output other than Radio TX.</string>
          </property>
-         <layout class="QHBoxLayout" name="cty_horizontalLayout">
-          <item>
-           <widget class="QLabel" name="CTY_file_label">
-            <property name="text">
-             <string>CTY File Version: </string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="CTY_download_button">
-            <property name="text">
-             <string>Download Latest CTY.dat</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
         </widget>
        </item>
        <item>
-        <widget class="QGroupBox" name="call3_groupBox">
-         <property name="title">
-          <string>CALL3 File Download</string>
+        <widget class="QLabel" name="decode_rules_summary_label">
+         <property name="textFormat">
+          <enum>Qt::PlainText</enum>
          </property>
-         <layout class="QHBoxLayout" name="call3_horizontalLayout">
-          <item>
-           <widget class="QLabel" name="CALL3_file_label">
-            <property name="text">
-             <string>CALL3 File Version:</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="CALL3_download_button">
-            <property name="toolTip">
-             <string>Dowload latest CALL3.TXT file.</string>
-            </property>
-            <property name="text">
-             <string>Download CALL3.TXT for terrestrial use</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="CALL3_EME_download_button">
-            <property name="toolTip">
-             <string>Dowload latest CALL3.TXT file for EME. This version is suitable for JT65 Deep Search.</string>
-            </property>
-            <property name="text">
-             <string>Download CALL3.TXT for EME</string>
-            </property>
-           </widget>
-          </item>
+         <property name="alignment">
+          <set>Qt::AlignLeading|Qt::AlignLeft|Qt::AlignTop</set>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item alignment="Qt::AlignLeft">
+        <widget class="QPushButton" name="decode_rules_recover_button">
+         <property name="text">
+          <string>&amp;Rebuild from Older Settings…</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QWidget" name="decode_rules_editor_host" native="true">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+           <horstretch>0</horstretch>
+           <verstretch>1</verstretch>
+          </sizepolicy>
+         </property>
+         <layout class="QVBoxLayout" name="decode_rules_editor_host_layout">
+          <property name="leftMargin">
+           <number>0</number>
+          </property>
+          <property name="topMargin">
+           <number>0</number>
+          </property>
+          <property name="rightMargin">
+           <number>0</number>
+          </property>
+          <property name="bottomMargin">
+           <number>0</number>
+          </property>
          </layout>
         </widget>
        </item>
@@ -3967,7 +4229,7 @@ Right click for insert and delete options.</string>
        <string>Advanced</string>
       </attribute>
       <layout class="QGridLayout" name="gridLayout_9">
-       <item row="1" column="0" colspan="2">
+       <item row="2" column="0" colspan="2">
         <widget class="QGroupBox" name="best_sp_group_box">
          <property name="title">
           <string>Best S+P</string>
@@ -3990,7 +4252,7 @@ Right click for insert and delete options.</string>
           <item row="1" column="0" colspan="2">
            <widget class="QLabel" name="best_sp_explanation_label">
             <property name="text">
-             <string>New DXCC entities have priority. Highlight colors, enabled rules, and rule order do not affect selection.</string>
+             <string>New DXCC entities have priority. Filter and automatic-selection rules apply. Highlight settings do not affect eligibility or priority.</string>
             </property>
             <property name="wordWrap">
              <bool>true</bool>
@@ -4000,186 +4262,12 @@ Right click for insert and delete options.</string>
           <item row="2" column="0" colspan="2">
            <widget class="QLabel" name="best_sp_matching_explanation_label">
             <property name="text">
-             <string>Worked-before matching follows 'Highlight by Mode' and 'Include extra WAE entities' on Colors.</string>
+             <string>Worked-before matching follows 'Highlight by Mode' and 'Include extra WAE entities' on Logbook.</string>
             </property>
             <property name="wordWrap">
              <bool>true</bool>
             </property>
            </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item row="3" column="0">
-        <widget class="QGroupBox" name="gbCloudlog">
-         <property name="sizePolicy">
-          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-           <horstretch>0</horstretch>
-           <verstretch>0</verstretch>
-          </sizepolicy>
-         </property>
-         <property name="minimumSize">
-          <size>
-           <width>0</width>
-           <height>0</height>
-          </size>
-         </property>
-         <property name="toolTip">
-          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Upload logged QSOs to Cloudlog or Wavelog.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-         </property>
-         <property name="title">
-          <string>Cloudlog or Wavelog</string>
-         </property>
-         <layout class="QGridLayout" name="gridLayout_22">
-          <item row="0" column="0">
-           <widget class="QCheckBox" name="cbCloudlog">
-            <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Upload logged QSOs to Cloudlog or Wavelog. Disable this if WaveLogGate already uploads these contacts.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-            </property>
-            <property name="accessibleName">
-             <string>Upload QSOs to Cloudlog or Wavelog</string>
-            </property>
-            <property name="text">
-             <string>Upload QSOs to Cloudlog or Wavelog</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="0">
-           <layout class="QGridLayout" name="cloudlog_gridLayout">
-            <item row="0" column="0">
-             <widget class="QLabel" name="api_url_label">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;API URL for Cloudlog or Wavelog.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>API URL: </string>
-              </property>
-              <property name="buddy">
-               <cstring>leCloudlogApiUrl</cstring>
-              </property>
-             </widget>
-            </item>
-            <item row="1" column="0">
-             <widget class="QLabel" name="api_key_label">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your API key.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>API Key: </string>
-              </property>
-              <property name="buddy">
-               <cstring>leCloudlogApiKey</cstring>
-              </property>
-             </widget>
-            </item>
-            <item row="2" column="0">
-             <widget class="QLabel" name="station_profile_label">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your Cloudlog or Wavelog station profile.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>Station profile: </string>
-              </property>
-              <property name="buddy">
-               <cstring>cbCloudlogStationProfile</cstring>
-              </property>
-             </widget>
-            </item>
-            <item row="2" column="1" colspan="2">
-             <widget class="QComboBox" name="cbCloudlogStationProfile">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-              <property name="minimumSize">
-               <size>
-                <width>0</width>
-                <height>0</height>
-               </size>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>16777215</width>
-                <height>16777215</height>
-               </size>
-              </property>
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your Cloudlog or Wavelog station profile.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="editable">
-               <bool>true</bool>
-              </property>
-              <property name="insertPolicy">
-               <enum>QComboBox::NoInsert</enum>
-              </property>
-             </widget>
-            </item>
-            <item row="1" column="1" colspan="3">
-             <widget class="QLineEdit" name="leCloudlogApiKey">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your API key.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="echoMode">
-               <enum>QLineEdit::Password</enum>
-              </property>
-             </widget>
-            </item>
-            <item row="0" column="1" colspan="3">
-             <widget class="QLineEdit" name="leCloudlogApiUrl">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;API URL for Cloudlog or Wavelog.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-             </widget>
-            </item>
-            <item row="2" column="3">
-             <widget class="QPushButton" name="pbTestCloudlog">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Check the Cloudlog or Wavelog connection, API key, station profile, and upload path where safe.&lt;/p&gt;&lt;p&gt;The button will turn green if the connection can upload QSOs, orange if the key is valid but read-only, and red if the configuration is unusable.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>Check Connection</string>
-              </property>
-             </widget>
-            </item>
-            <item row="3" column="0" colspan="4">
-             <widget class="QCheckBox" name="cbCloudlogRadio">
-              <property name="toolTip">
-               <string>Send live frequency and mode changes to Cloudlog or Wavelog. Wavelog API v2 tokens also need the radio:write scope. Enable only one live-status publisher per radio. Disable this if WaveLogGate already reports this radio.</string>
-              </property>
-              <property name="accessibleName">
-               <string>Report live radio status to Cloudlog or Wavelog</string>
-              </property>
-              <property name="text">
-               <string>Report live radio status</string>
-              </property>
-             </widget>
-            </item>
-            <item row="4" column="0">
-             <widget class="QLabel" name="cloudlog_radio_name_label">
-              <property name="text">
-               <string>Radio name: </string>
-              </property>
-              <property name="buddy">
-               <cstring>leCloudlogRadioName</cstring>
-              </property>
-             </widget>
-            </item>
-            <item row="4" column="1" colspan="3">
-             <widget class="QLineEdit" name="leCloudlogRadioName">
-              <property name="toolTip">
-               <string>Name identifying this WSJT-X radio in Cloudlog or Wavelog. Use a different name for each running instance.</string>
-              </property>
-              <property name="maxLength">
-               <number>250</number>
-              </property>
-              <property name="placeholderText">
-               <string>WSJT-X</string>
-              </property>
-             </widget>
-            </item>
-           </layout>
           </item>
          </layout>
         </widget>
@@ -4277,88 +4365,6 @@ Right click for insert and delete options.</string>
             </property>
            </widget>
           </item>
-          <item row="3" column="0" colspan="2">
-           <widget class="QGroupBox" name="groupBox_10">
-            <property name="sizePolicy">
-             <sizepolicy hsizetype="Preferred" vsizetype="Minimum">
-              <horstretch>0</horstretch>
-              <verstretch>0</verstretch>
-             </sizepolicy>
-            </property>
-            <property name="accessibleName">
-             <string>Tone spacing</string>
-            </property>
-            <property name="title">
-             <string>Tone spacing</string>
-            </property>
-            <layout class="QHBoxLayout" name="horizontalLayout_19">
-             <item>
-              <widget class="QCheckBox" name="cbx2ToneSpacing">
-               <property name="toolTip">
-                <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Generate Tx audio with twice the normal tone spacing.  Intended for special LF/MF transmitters that use a divide-by-2 before generating RF.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-               </property>
-               <property name="accessibleName">
-                <string>2x tone spacing</string>
-               </property>
-               <property name="text">
-                <string>x 2</string>
-               </property>
-              </widget>
-             </item>
-             <item>
-              <widget class="QCheckBox" name="cbx4ToneSpacing">
-               <property name="enabled">
-                <bool>true</bool>
-               </property>
-               <property name="toolTip">
-                <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Generate Tx audio with four times the normal tone spacing. Intended for special LF/MF transmitters that use a divide-by-4 before generating RF.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-               </property>
-               <property name="accessibleName">
-                <string>4x tone spacing</string>
-               </property>
-               <property name="text">
-                <string>x 4 </string>
-               </property>
-              </widget>
-             </item>
-            </layout>
-           </widget>
-          </item>
-          <item row="4" column="0" colspan="2">
-           <widget class="QGroupBox" name="groupBox_7">
-            <property name="sizePolicy">
-             <sizepolicy hsizetype="Preferred" vsizetype="Minimum">
-              <horstretch>0</horstretch>
-              <verstretch>0</verstretch>
-             </sizepolicy>
-            </property>
-            <property name="accessibleName">
-             <string>Waterfall spectra</string>
-            </property>
-            <property name="title">
-             <string>Waterfall spectra</string>
-            </property>
-            <layout class="QHBoxLayout" name="horizontalLayout_16">
-             <item>
-              <widget class="QRadioButton" name="rbLowSidelobes">
-               <property name="text">
-                <string>Low sidelobes</string>
-               </property>
-               <property name="checked">
-                <bool>true</bool>
-               </property>
-              </widget>
-             </item>
-             <item>
-              <widget class="QRadioButton" name="rbMaxSensitivity">
-               <property name="text">
-                <string>Most sensitive</string>
-               </property>
-              </widget>
-             </item>
-            </layout>
-           </widget>
-          </item>
          </layout>
         </widget>
        </item>
@@ -4430,111 +4436,89 @@ Right click for insert and delete options.</string>
          </layout>
         </widget>
        </item>
-       <item row="3" column="1">
-        <widget class="QGroupBox" name="gbEQSL">
+       <item row="1" column="0">
+        <widget class="QGroupBox" name="groupBox_10">
          <property name="sizePolicy">
-          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+          <sizepolicy hsizetype="Preferred" vsizetype="Minimum">
            <horstretch>0</horstretch>
            <verstretch>0</verstretch>
           </sizepolicy>
          </property>
-         <property name="minimumSize">
-          <size>
-           <width>0</width>
-           <height>0</height>
-          </size>
-         </property>
-         <property name="toolTip">
-          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Upload logged QSOs to eqsl.cc.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+         <property name="accessibleName">
+          <string>Tone spacing</string>
          </property>
          <property name="title">
-          <string>eQSL.cc</string>
+          <string>Tone spacing</string>
          </property>
-         <layout class="QGridLayout" name="gridLayout_220">
-          <item row="0" column="0">
-           <widget class="QCheckBox" name="cbEQSL">
+         <layout class="QHBoxLayout" name="horizontalLayout_19">
+          <item>
+           <widget class="QCheckBox" name="cbx2ToneSpacing">
             <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Upload logged QSOs to eqsl.cc.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Generate Tx audio with twice the normal tone spacing.  Intended for special LF/MF transmitters that use a divide-by-2 before generating RF.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
             </property>
             <property name="accessibleName">
-             <string>Upload QSOs to eQSL.cc</string>
+             <string>2x tone spacing</string>
             </property>
             <property name="text">
-             <string>Upload QSOs to eQSL.cc</string>
+             <string>x 2</string>
             </property>
            </widget>
           </item>
-          <item row="1" column="0">
-           <layout class="QGridLayout" name="eqsl_gridLayout" columnstretch="0,1">
-            <item row="0" column="0">
-             <widget class="QLabel" name="eqsluser_label">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your username.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>Username:</string>
-              </property>
-              <property name="buddy">
-               <cstring>eqsluser_edit</cstring>
-              </property>
-             </widget>
-            </item>
-            <item row="1" column="0">
-             <widget class="QLabel" name="eqslpasswd_label">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your logon password.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>Password:</string>
-              </property>
-              <property name="buddy">
-               <cstring>eqslpasswd_edit</cstring>
-              </property>
-             </widget>
-            </item>
-            <item row="2" column="0">
-             <widget class="QLabel" name="eqslnick_label">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your QTH nickname, if you have more than one QTH.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="text">
-               <string>QTH:</string>
-              </property>
-              <property name="buddy">
-               <cstring>eqslnick_edit</cstring>
-              </property>
-             </widget>
-            </item>
-            <item row="2" column="1">
-             <widget class="QLineEdit" name="eqslnick_edit">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your QTH nickname, if you have more than one QTH.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-             </widget>
-            </item>
-            <item row="1" column="1">
-             <widget class="QLineEdit" name="eqslpasswd_edit">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your logon password.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-              <property name="echoMode">
-               <enum>QLineEdit::Password</enum>
-              </property>
-             </widget>
-            </item>
-            <item row="0" column="1">
-             <widget class="QLineEdit" name="eqsluser_edit">
-              <property name="toolTip">
-               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Your username.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-              </property>
-             </widget>
-            </item>
-           </layout>
+          <item>
+           <widget class="QCheckBox" name="cbx4ToneSpacing">
+            <property name="enabled">
+             <bool>true</bool>
+            </property>
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Generate Tx audio with four times the normal tone spacing. Intended for special LF/MF transmitters that use a divide-by-4 before generating RF.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="accessibleName">
+             <string>4x tone spacing</string>
+            </property>
+            <property name="text">
+             <string>x 4 </string>
+            </property>
+           </widget>
           </item>
          </layout>
         </widget>
        </item>
-       <item row="2" column="0" colspan="2">
+       <item row="1" column="1">
+        <widget class="QGroupBox" name="groupBox_7">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Preferred" vsizetype="Minimum">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="accessibleName">
+          <string>Waterfall spectra</string>
+         </property>
+         <property name="title">
+          <string>Waterfall spectra</string>
+         </property>
+         <layout class="QHBoxLayout" name="horizontalLayout_16">
+          <item>
+           <widget class="QRadioButton" name="rbLowSidelobes">
+            <property name="text">
+             <string>Low sidelobes</string>
+            </property>
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QRadioButton" name="rbMaxSensitivity">
+            <property name="text">
+             <string>Most sensitive</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item row="3" column="0" colspan="2">
         <widget class="QGroupBox" name="gbSpecialOpActivity">
          <property name="title">
           <string>Special operating activity</string>
@@ -5154,6 +5138,68 @@ Right click for insert and delete options.</string>
         </widget>
        </item>
        <item row="4" column="0" colspan="2">
+        <widget class="QGroupBox" name="reference_databases_group_box">
+         <property name="title">
+          <string>Reference Databases</string>
+         </property>
+         <layout class="QGridLayout" name="reference_databases_layout" columnstretch="1,0,0">
+          <item row="0" column="0">
+           <widget class="QLabel" name="CTY_file_label">
+            <property name="text">
+             <string>Country data (CTY.dat)</string>
+            </property>
+            <property name="textFormat">
+             <enum>Qt::PlainText</enum>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1" colspan="2">
+           <widget class="QPushButton" name="CTY_download_button">
+            <property name="text">
+             <string>Download Latest CTY.dat</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QLabel" name="CALL3_file_label">
+            <property name="text">
+             <string>Callsigns (CALL3.TXT)</string>
+            </property>
+            <property name="textFormat">
+             <enum>Qt::PlainText</enum>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QPushButton" name="CALL3_download_button">
+            <property name="toolTip">
+             <string>Replace CALL3.TXT with the terrestrial callsign database.</string>
+            </property>
+            <property name="text">
+             <string>Download Terrestrial</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="2">
+           <widget class="QPushButton" name="CALL3_EME_download_button">
+            <property name="toolTip">
+             <string>Replace CALL3.TXT with the EME callsign database for JT65 Deep Search.</string>
+            </property>
+            <property name="text">
+             <string>Download EME</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item row="5" column="0" colspan="2">
         <spacer name="verticalSpacer_9">
          <property name="orientation">
           <enum>Qt::Vertical</enum>
@@ -5165,713 +5211,6 @@ Right click for insert and delete options.</string>
           </size>
          </property>
         </spacer>
-       </item>
-      </layout>
-     </widget>
-     <widget class="QWidget" name="alerts_tab">
-      <attribute name="title">
-       <string>Alerts</string>
-      </attribute>
-      <layout class="QGridLayout" name="gridLayout_20">
-       <item row="12" column="0">
-        <widget class="QLabel" name="label_23">
-         <property name="text">
-          <string>Ensure that you have made meaningful settings on the Colors tab, so that you see which message triggered the alert.</string>
-         </property>
-        </widget>
-       </item>
-       <item row="5" column="0">
-        <spacer name="verticalSpacer_11">
-         <property name="orientation">
-          <enum>Qt::Vertical</enum>
-         </property>
-         <property name="sizeType">
-          <enum>QSizePolicy::Fixed</enum>
-         </property>
-         <property name="sizeHint" stdset="0">
-          <size>
-           <width>20</width>
-           <height>10</height>
-          </size>
-         </property>
-        </spacer>
-       </item>
-       <item row="11" column="0">
-        <widget class="QLabel" name="label_25">
-         <property name="text">
-          <string>NOTES</string>
-         </property>
-        </widget>
-       </item>
-       <item row="2" column="0">
-        <widget class="QLabel" name="label_19">
-         <property name="text">
-          <string>Ensure that your rig is NOT connected via &quot;Default Device&quot;.</string>
-         </property>
-        </widget>
-       </item>
-       <item row="4" column="0">
-        <widget class="QLabel" name="label_21">
-         <property name="text">
-          <string>Audio Alerts will be played on the default audio device (usually the loudspeaker of your PC).</string>
-         </property>
-        </widget>
-       </item>
-       <item row="10" column="0">
-        <spacer name="verticalSpacer_8">
-         <property name="orientation">
-          <enum>Qt::Vertical</enum>
-         </property>
-         <property name="sizeType">
-          <enum>QSizePolicy::Fixed</enum>
-         </property>
-         <property name="sizeHint" stdset="0">
-          <size>
-           <width>20</width>
-           <height>10</height>
-          </size>
-         </property>
-        </spacer>
-       </item>
-       <item row="7" column="0">
-        <spacer name="verticalSpacer_6">
-         <property name="orientation">
-          <enum>Qt::Vertical</enum>
-         </property>
-         <property name="sizeType">
-          <enum>QSizePolicy::Fixed</enum>
-         </property>
-         <property name="sizeHint" stdset="0">
-          <size>
-           <width>20</width>
-           <height>10</height>
-          </size>
-         </property>
-        </spacer>
-       </item>
-       <item row="14" column="0">
-        <widget class="QLabel" name="label_24">
-         <property name="text">
-          <string>&quot;Wanted callsigns, grids, prefixes and directional calls&quot; uses the entries from &quot;Highlight orange&quot; and &quot;Highlight blue&quot;.</string>
-         </property>
-        </widget>
-       </item>
-       <item row="3" column="0">
-        <widget class="QLabel" name="label_20">
-         <property name="text">
-          <string>This requirement is fulfilled when your rig is connected via USB audio.</string>
-         </property>
-        </widget>
-       </item>
-       <item row="8" column="0">
-        <widget class="QGroupBox" name="groupBox_9">
-         <property name="sizePolicy">
-          <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-           <horstretch>0</horstretch>
-           <verstretch>1</verstretch>
-          </sizepolicy>
-         </property>
-         <property name="title">
-          <string>Audio Alerts</string>
-         </property>
-         <layout class="QGridLayout" name="gridLayout_18">
-          <property name="leftMargin">
-           <number>0</number>
-          </property>
-          <property name="topMargin">
-           <number>0</number>
-          </property>
-          <property name="rightMargin">
-           <number>0</number>
-          </property>
-          <property name="bottomMargin">
-           <number>0</number>
-          </property>
-          <property name="spacing">
-           <number>6</number>
-          </property>
-          <item row="0" column="0">
-           <widget class="QCheckBox" name="cbContinent">
-            <property name="toolTip">
-             <string>New Continent</string>
-            </property>
-            <property name="text">
-             <string>New Continent</string>
-            </property>
-           </widget>
-          </item>
-          <item row="10" column="0">
-           <widget class="QCheckBox" name="cbMyCall">
-            <property name="toolTip">
-             <string>My Call in message</string>
-            </property>
-            <property name="text">
-             <string>My Call</string>
-            </property>
-           </widget>
-          </item>
-          <item row="2" column="0">
-           <widget class="QCheckBox" name="cbCQZ">
-            <property name="toolTip">
-             <string>New CQ Zone</string>
-            </property>
-            <property name="text">
-             <string>New CQ Zone</string>
-            </property>
-           </widget>
-          </item>
-          <item row="11" column="1">
-           <widget class="QCheckBox" name="cbQSYmessage">
-            <property name="text">
-             <string>Message received</string>
-            </property>
-           </widget>
-          </item>
-          <item row="11" column="0">
-           <widget class="QCheckBox" name="cbDXcall">
-            <property name="toolTip">
-             <string>DX Call or DX Grid in message</string>
-            </property>
-            <property name="text">
-             <string>DX Call or DX Grid in message</string>
-            </property>
-           </widget>
-          </item>
-          <item row="10" column="1">
-           <widget class="QCheckBox" name="cbWanted">
-            <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Wanted callsigns, grids, prefixes and directional calls. This alert category uses the entries from &amp;quot;Highlight orange&amp;quot; and &amp;quot;Highlight blue&amp;quot;.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-            </property>
-            <property name="text">
-             <string>Wanted callsigns, grids, prefixes and directional calls</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="1">
-           <widget class="QCheckBox" name="cbDXCCOB">
-            <property name="toolTip">
-             <string>New DXCC on Band</string>
-            </property>
-            <property name="text">
-             <string>New DXCC on Band</string>
-            </property>
-           </widget>
-          </item>
-          <item row="0" column="1">
-           <widget class="QCheckBox" name="cbContinentOB">
-            <property name="toolTip">
-             <string>New Continent on Band</string>
-            </property>
-            <property name="text">
-             <string>New Continent on Band</string>
-            </property>
-           </widget>
-          </item>
-          <item row="5" column="1">
-           <widget class="QCheckBox" name="cbGridOB">
-            <property name="toolTip">
-             <string>New Grid on Band</string>
-            </property>
-            <property name="text">
-             <string>New Grid on Band</string>
-            </property>
-           </widget>
-          </item>
-          <item row="5" column="0">
-           <widget class="QCheckBox" name="cbGrid">
-            <property name="toolTip">
-             <string>New Grid</string>
-            </property>
-            <property name="text">
-             <string>New Grid</string>
-            </property>
-           </widget>
-          </item>
-          <item row="1" column="0">
-           <widget class="QCheckBox" name="cbDXCC">
-            <property name="toolTip">
-             <string>New DXCC</string>
-            </property>
-            <property name="text">
-             <string>New DXCC</string>
-            </property>
-           </widget>
-          </item>
-          <item row="3" column="0">
-           <widget class="QCheckBox" name="cbITUZ">
-            <property name="toolTip">
-             <string>New ITU Zone</string>
-            </property>
-            <property name="text">
-             <string>New ITU Zone</string>
-            </property>
-           </widget>
-          </item>
-          <item row="9" column="0" colspan="2">
-           <widget class="Line" name="line_9">
-            <property name="orientation">
-             <enum>Qt::Horizontal</enum>
-            </property>
-           </widget>
-          </item>
-          <item row="3" column="1">
-           <widget class="QCheckBox" name="cbITUZOB">
-            <property name="toolTip">
-             <string>New ITU Zone on Band</string>
-            </property>
-            <property name="text">
-             <string>New ITU Zone on Band</string>
-            </property>
-           </widget>
-          </item>
-          <item row="2" column="1">
-           <widget class="QCheckBox" name="cbCQZOB">
-            <property name="toolTip">
-             <string>New CQ Zone on Band</string>
-            </property>
-            <property name="text">
-             <string>New CQ Zone on Band</string>
-            </property>
-           </widget>
-          </item>
-          <item row="12" column="0">
-           <widget class="QCheckBox" name="cbCQ">
-            <property name="toolTip">
-             <string>CQ in message</string>
-            </property>
-            <property name="text">
-             <string>CQ in message</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item row="0" column="0">
-        <widget class="QLabel" name="label_16">
-         <property name="text">
-          <string>IMPORTANT </string>
-         </property>
-        </widget>
-       </item>
-       <item row="6" column="0">
-        <layout class="QHBoxLayout" name="voiceSelectLayout" stretch="1,2,1,1,3">
-         <item>
-          <widget class="QLabel" name="voicesLabel">
-           <property name="text">
-            <string>Voices:</string>
-           </property>
-           <property name="buddy">
-            <cstring>voices_combo_box</cstring>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QComboBox" name="voices_combo_box">
-           <property name="currentText">
-            <string notr="true">default</string>
-           </property>
-           <property name="maxVisibleItems">
-            <number>15</number>
-           </property>
-           <item>
-            <property name="text">
-             <string>default</string>
-            </property>
-           </item>
-          </widget>
-         </item>
-         <item>
-          <spacer name="voiceSpacer_1">
-           <property name="orientation">
-            <enum>Qt::Horizontal</enum>
-           </property>
-           <property name="sizeHint" stdset="0">
-            <size>
-             <width>10</width>
-             <height>20</height>
-            </size>
-           </property>
-          </spacer>
-         </item>
-         <item>
-          <widget class="QPushButton" name="pb_test_alerts">
-           <property name="toolTip">
-            <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Test the alert sounds.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-           </property>
-           <property name="text">
-            <string>Test</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <spacer name="voiceSpacer_2">
-           <property name="orientation">
-            <enum>Qt::Horizontal</enum>
-           </property>
-           <property name="sizeHint" stdset="0">
-            <size>
-             <width>40</width>
-             <height>20</height>
-            </size>
-           </property>
-          </spacer>
-         </item>
-        </layout>
-       </item>
-       <item row="1" column="0">
-        <widget class="QLabel" name="label_17">
-         <property name="text">
-          <string>Use of this feature requires that your computer is equipped with two sound cards.</string>
-         </property>
-        </widget>
-       </item>
-       <item row="13" column="0">
-        <widget class="QLabel" name="label_22">
-         <property name="text">
-          <string>Alert categories above the line require to have the box &quot;Show DXCC, grid, and worked-before status&quot; on the General tab checked.</string>
-         </property>
-        </widget>
-       </item>
-       <item row="9" column="0">
-        <layout class="QHBoxLayout" name="horizontalLayout_21">
-         <item>
-          <spacer name="horizontalSpacer_20">
-           <property name="orientation">
-            <enum>Qt::Horizontal</enum>
-           </property>
-           <property name="sizeHint" stdset="0">
-            <size>
-             <width>40</width>
-             <height>15</height>
-            </size>
-           </property>
-          </spacer>
-         </item>
-         <item>
-          <widget class="QPushButton" name="pbAlerts">
-           <property name="sizePolicy">
-            <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
-             <horstretch>0</horstretch>
-             <verstretch>0</verstretch>
-            </sizepolicy>
-           </property>
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>35</height>
-            </size>
-           </property>
-           <property name="toolTip">
-            <string>Toggle Audio Alerts on/off. Alerts will be played on &quot;DefaultAudioDevice&quot;. DON'T ENABLE AUDIO ALERTS WHEN YOUR RIG IS CONNECTED VIA THIS SOUNDCARD !!!</string>
-           </property>
-           <property name="text">
-            <string>Enable Audio Alerts</string>
-           </property>
-           <property name="checkable">
-            <bool>true</bool>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <spacer name="horizontalSpacer_21">
-           <property name="orientation">
-            <enum>Qt::Horizontal</enum>
-           </property>
-           <property name="sizeHint" stdset="0">
-            <size>
-             <width>40</width>
-             <height>15</height>
-            </size>
-           </property>
-          </spacer>
-         </item>
-        </layout>
-       </item>
-      </layout>
-     </widget>
-     <widget class="QWidget" name="filters_tab">
-      <attribute name="title">
-       <string>Filters</string>
-      </attribute>
-      <layout class="QGridLayout" name="gridLayout_13">
-       <item row="0" column="0">
-        <layout class="QGridLayout" name="gridLayout_19">
-         <item row="7" column="1">
-          <widget class="QLineEdit" name="Blacklist10"/>
-         </item>
-         <item row="10" column="2">
-          <widget class="QLineEdit" name="Whitelist3"/>
-         </item>
-         <item row="6" column="0">
-          <widget class="QLineEdit" name="Blacklist5"/>
-         </item>
-         <item row="1" column="0" colspan="4" alignment="Qt::AlignBottom">
-          <widget class="QLabel" name="territory_label">
-           <property name="sizePolicy">
-            <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-             <horstretch>0</horstretch>
-             <verstretch>0</verstretch>
-            </sizepolicy>
-           </property>
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>20</height>
-            </size>
-           </property>
-           <property name="text">
-            <string>Territories 1-4 for the Hide checkboxes in the View menu</string>
-           </property>
-          </widget>
-         </item>
-         <item row="3" column="0" colspan="4">
-          <widget class="QLabel" name="blacklist_label">
-           <property name="text">
-            <string>Blacklist</string>
-           </property>
-          </widget>
-         </item>
-         <item row="7" column="2">
-          <widget class="QLineEdit" name="Blacklist11"/>
-         </item>
-         <item row="5" column="2">
-          <widget class="QLineEdit" name="Blacklist3"/>
-         </item>
-         <item row="0" column="0" colspan="4">
-          <widget class="QLabel" name="label_18">
-           <property name="sizePolicy">
-            <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-             <horstretch>0</horstretch>
-             <verstretch>0</verstretch>
-            </sizepolicy>
-           </property>
-           <property name="text">
-            <string>Filters for the Band Activity window</string>
-           </property>
-           <property name="alignment">
-            <set>Qt::AlignLeading|Qt::AlignLeft|Qt::AlignTop</set>
-           </property>
-          </widget>
-         </item>
-         <item row="22" column="0">
-          <spacer name="verticalSpacer_10">
-           <property name="orientation">
-            <enum>Qt::Vertical</enum>
-           </property>
-           <property name="sizeHint" stdset="0">
-            <size>
-             <width>20</width>
-             <height>40</height>
-            </size>
-           </property>
-          </spacer>
-         </item>
-         <item row="15" column="1">
-          <widget class="QLineEdit" name="Pass2"/>
-         </item>
-         <item row="12" column="2">
-          <widget class="QLineEdit" name="Whitelist11"/>
-         </item>
-         <item row="6" column="3">
-          <widget class="QLineEdit" name="Blacklist8"/>
-         </item>
-         <item row="11" column="2">
-          <widget class="QLineEdit" name="Whitelist7"/>
-         </item>
-         <item row="5" column="0">
-          <widget class="QLineEdit" name="Blacklist1"/>
-         </item>
-         <item row="4" column="0" colspan="4">
-          <widget class="QCheckBox" name="cbBlacklist">
-           <property name="text">
-            <string>Hide messages containing the following callsigns or keywords:</string>
-           </property>
-          </widget>
-         </item>
-         <item row="17" column="3">
-          <widget class="QLineEdit" name="Pass12"/>
-         </item>
-         <item row="7" column="0">
-          <widget class="QLineEdit" name="Blacklist9"/>
-         </item>
-         <item row="11" column="0">
-          <widget class="QLineEdit" name="Whitelist5"/>
-         </item>
-         <item row="15" column="2">
-          <widget class="QLineEdit" name="Pass3"/>
-         </item>
-         <item row="9" column="0" colspan="4">
-          <widget class="QCheckBox" name="cbWhitelist">
-           <property name="text">
-            <string>Show only messages containing the following callsigns or keywords:</string>
-           </property>
-          </widget>
-         </item>
-         <item row="10" column="0">
-          <widget class="QLineEdit" name="Whitelist1"/>
-         </item>
-         <item row="12" column="3">
-          <widget class="QLineEdit" name="Whitelist12"/>
-         </item>
-         <item row="2" column="0">
-          <widget class="QLineEdit" name="Territory1"/>
-         </item>
-         <item row="20" column="0" colspan="4">
-          <widget class="QCheckBox" name="cb_filters_for_Wait_and_Pounce_only">
-           <property name="toolTip">
-            <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Use filters for Wait and Pounce, CQ: First, etc. only (all messages are still displayed).&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-           </property>
-           <property name="text">
-            <string>Use filters for Wait and Pounce, CQ: First, etc. only (all messages are still displayed)</string>
-           </property>
-          </widget>
-         </item>
-         <item row="2" column="3">
-          <widget class="QLineEdit" name="Territory4"/>
-         </item>
-         <item row="17" column="0">
-          <widget class="QLineEdit" name="Pass9"/>
-         </item>
-         <item row="12" column="1">
-          <widget class="QLineEdit" name="Whitelist10"/>
-         </item>
-         <item row="17" column="1">
-          <widget class="QLineEdit" name="Pass10"/>
-         </item>
-         <item row="6" column="2">
-          <widget class="QLineEdit" name="Blacklist7"/>
-         </item>
-         <item row="10" column="3">
-          <widget class="QLineEdit" name="Whitelist4"/>
-         </item>
-         <item row="16" column="1">
-          <widget class="QLineEdit" name="Pass6"/>
-         </item>
-         <item row="15" column="3">
-          <widget class="QLineEdit" name="Pass4"/>
-         </item>
-         <item row="7" column="3">
-          <widget class="QLineEdit" name="Blacklist12"/>
-         </item>
-         <item row="12" column="0">
-          <widget class="QLineEdit" name="Whitelist9"/>
-         </item>
-         <item row="5" column="1">
-          <widget class="QLineEdit" name="Blacklist2"/>
-         </item>
-         <item row="16" column="3">
-          <widget class="QLineEdit" name="Pass8"/>
-         </item>
-         <item row="18" column="0">
-          <spacer name="verticalSpacer_12">
-           <property name="orientation">
-            <enum>Qt::Vertical</enum>
-           </property>
-           <property name="sizeType">
-            <enum>QSizePolicy::Fixed</enum>
-           </property>
-           <property name="sizeHint" stdset="0">
-            <size>
-             <width>20</width>
-             <height>20</height>
-            </size>
-           </property>
-          </spacer>
-         </item>
-         <item row="10" column="1">
-          <widget class="QLineEdit" name="Whitelist2"/>
-         </item>
-         <item row="6" column="1">
-          <widget class="QLineEdit" name="Blacklist6"/>
-         </item>
-         <item row="14" column="0" colspan="4">
-          <widget class="QCheckBox" name="cbPass">
-           <property name="text">
-            <string>Always pass messages with the following keywords:</string>
-           </property>
-          </widget>
-         </item>
-         <item row="15" column="0">
-          <widget class="QLineEdit" name="Pass1"/>
-         </item>
-         <item row="16" column="2">
-          <widget class="QLineEdit" name="Pass7"/>
-         </item>
-         <item row="8" column="0" colspan="4" alignment="Qt::AlignBottom">
-          <widget class="QLabel" name="whitelist_label">
-           <property name="sizePolicy">
-            <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-             <horstretch>0</horstretch>
-             <verstretch>0</verstretch>
-            </sizepolicy>
-           </property>
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>20</height>
-            </size>
-           </property>
-           <property name="text">
-            <string>Whitelist</string>
-           </property>
-          </widget>
-         </item>
-         <item row="16" column="0">
-          <widget class="QLineEdit" name="Pass5"/>
-         </item>
-         <item row="11" column="3">
-          <widget class="QLineEdit" name="Whitelist8"/>
-         </item>
-         <item row="19" column="0" colspan="4">
-          <widget class="QCheckBox" name="cb_filters_for_word2">
-           <property name="toolTip">
-            <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Apply filters only to the callsigns of the calling stations. Usually the second word of the messages is analyzed, for directional calls the third word.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-           </property>
-           <property name="text">
-            <string>Apply filters only to the callsigns of the calling stations</string>
-           </property>
-          </widget>
-         </item>
-         <item row="17" column="2">
-          <widget class="QLineEdit" name="Pass11"/>
-         </item>
-         <item row="5" column="3">
-          <widget class="QLineEdit" name="Blacklist4"/>
-         </item>
-         <item row="13" column="0" colspan="4">
-          <widget class="QLabel" name="always_pass_label">
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>20</height>
-            </size>
-           </property>
-           <property name="text">
-            <string>Always Pass</string>
-           </property>
-          </widget>
-         </item>
-         <item row="2" column="1">
-          <widget class="QLineEdit" name="Territory2"/>
-         </item>
-         <item row="2" column="2">
-          <widget class="QLineEdit" name="Territory3"/>
-         </item>
-         <item row="11" column="1">
-          <widget class="QLineEdit" name="Whitelist6"/>
-         </item>
-         <item row="21" column="0" colspan="4">
-          <widget class="QCheckBox" name="cb_twoDays">
-           <property name="toolTip">
-            <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Use “worked today and yesterday” instead of “worked today” for the 3 related Quick Filters.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-           </property>
-           <property name="text">
-            <string>Quick Filters: Hide/Ignore/Highlight &quot;worked today and yesterday&quot; instead of &quot;worked today&quot; (UTC)</string>
-           </property>
-          </widget>
-         </item>
-        </layout>
        </item>
       </layout>
      </widget>
@@ -5893,11 +5232,6 @@ Right click for insert and delete options.</string>
   </layout>
  </widget>
  <customwidgets>
-  <customwidget>
-   <class>DecodeHighlightingListView</class>
-   <extends>QListView</extends>
-   <header>widgets/DecodeHighlightingListView.hpp</header>
-  </customwidget>
   <customwidget>
    <class>LazyFillComboBox</class>
    <extends>QComboBox</extends>
@@ -5972,10 +5306,6 @@ Right click for insert and delete options.</string>
   <tabstop>move_macro_up_push_button</tabstop>
   <tabstop>move_macro_down_push_button</tabstop>
   <tabstop>macros_list_view</tabstop>
-  <tabstop>prompt_to_log_check_box</tabstop>
-  <tabstop>log_as_RTTY_check_box</tabstop>
-  <tabstop>report_in_comments_check_box</tabstop>
-  <tabstop>opCallEntry</tabstop>
   <tabstop>psk_reporter_check_box</tabstop>
   <tabstop>udp_server_line_edit</tabstop>
   <tabstop>udp_server_port_spin_box</tabstop>
@@ -5987,13 +5317,27 @@ Right click for insert and delete options.</string>
   <tabstop>enable_n1mm_broadcast_check_box</tabstop>
   <tabstop>n1mm_server_name_line_edit</tabstop>
   <tabstop>n1mm_server_port_spin_box</tabstop>
+  <tabstop>cbCloudlog</tabstop>
+  <tabstop>leCloudlogApiUrl</tabstop>
+  <tabstop>leCloudlogApiKey</tabstop>
+  <tabstop>cbCloudlogStationProfile</tabstop>
+  <tabstop>pbTestCloudlog</tabstop>
+  <tabstop>cbCloudlogRadio</tabstop>
+  <tabstop>leCloudlogRadioName</tabstop>
+  <tabstop>cbEQSL</tabstop>
+  <tabstop>eqsluser_edit</tabstop>
+  <tabstop>eqslpasswd_edit</tabstop>
+  <tabstop>eqslnick_edit</tabstop>
   <tabstop>calibration_slope_ppm_spin_box</tabstop>
   <tabstop>calibration_intercept_spin_box</tabstop>
   <tabstop>frequencies_actions_tool_button</tabstop>
   <tabstop>frequencies_table_view</tabstop>
   <tabstop>stations_actions_tool_button</tabstop>
   <tabstop>stations_table_view</tabstop>
-  <tabstop>highlighting_list_view</tabstop>
+  <tabstop>prompt_to_log_check_box</tabstop>
+  <tabstop>log_as_RTTY_check_box</tabstop>
+  <tabstop>report_in_comments_check_box</tabstop>
+  <tabstop>opCallEntry</tabstop>
   <tabstop>LotW_CSV_URL_line_edit</tabstop>
   <tabstop>LotW_CSV_fetch_push_button</tabstop>
   <tabstop>sbNtrials</tabstop>
@@ -6029,62 +5373,9 @@ Right click for insert and delete options.</string>
   <tabstop>rbQ65pileup</tabstop>
   <tabstop>cbContestName</tabstop>
   <tabstop>Contest_Name</tabstop>
-  <tabstop>cbCloudlog</tabstop>
-  <tabstop>leCloudlogApiUrl</tabstop>
-  <tabstop>leCloudlogApiKey</tabstop>
-  <tabstop>cbCloudlogStationProfile</tabstop>
-  <tabstop>pbTestCloudlog</tabstop>
-  <tabstop>cbCloudlogRadio</tabstop>
-  <tabstop>leCloudlogRadioName</tabstop>
-  <tabstop>cbEQSL</tabstop>
-  <tabstop>eqsluser_edit</tabstop>
-  <tabstop>eqslpasswd_edit</tabstop>
-  <tabstop>eqslnick_edit</tabstop>
-  <tabstop>Territory1</tabstop>
-  <tabstop>Territory2</tabstop>
-  <tabstop>Territory3</tabstop>
-  <tabstop>Territory4</tabstop>
-  <tabstop>cbBlacklist</tabstop>
-  <tabstop>Blacklist1</tabstop>
-  <tabstop>Blacklist2</tabstop>
-  <tabstop>Blacklist3</tabstop>
-  <tabstop>Blacklist4</tabstop>
-  <tabstop>Blacklist5</tabstop>
-  <tabstop>Blacklist6</tabstop>
-  <tabstop>Blacklist7</tabstop>
-  <tabstop>Blacklist8</tabstop>
-  <tabstop>Blacklist9</tabstop>
-  <tabstop>Blacklist10</tabstop>
-  <tabstop>Blacklist11</tabstop>
-  <tabstop>Blacklist12</tabstop>
-  <tabstop>cbWhitelist</tabstop>
-  <tabstop>Whitelist1</tabstop>
-  <tabstop>Whitelist2</tabstop>
-  <tabstop>Whitelist3</tabstop>
-  <tabstop>Whitelist4</tabstop>
-  <tabstop>Whitelist5</tabstop>
-  <tabstop>Whitelist6</tabstop>
-  <tabstop>Whitelist7</tabstop>
-  <tabstop>Whitelist8</tabstop>
-  <tabstop>Whitelist9</tabstop>
-  <tabstop>Whitelist10</tabstop>
-  <tabstop>Whitelist11</tabstop>
-  <tabstop>Whitelist12</tabstop>
-  <tabstop>cbPass</tabstop>
-  <tabstop>Pass1</tabstop>
-  <tabstop>Pass2</tabstop>
-  <tabstop>Pass3</tabstop>
-  <tabstop>Pass4</tabstop>
-  <tabstop>Pass5</tabstop>
-  <tabstop>Pass6</tabstop>
-  <tabstop>Pass7</tabstop>
-  <tabstop>Pass8</tabstop>
-  <tabstop>Pass9</tabstop>
-  <tabstop>Pass10</tabstop>
-  <tabstop>Pass11</tabstop>
-  <tabstop>Pass12</tabstop>
-  <tabstop>cb_filters_for_word2</tabstop>
-  <tabstop>cb_filters_for_Wait_and_Pounce_only</tabstop>
+  <tabstop>CTY_download_button</tabstop>
+  <tabstop>CALL3_download_button</tabstop>
+  <tabstop>CALL3_EME_download_button</tabstop>
  </tabstops>
  <resources/>
  <connections>

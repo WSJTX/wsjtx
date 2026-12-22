@@ -34,7 +34,7 @@ class WantedDaysControl;
 // days chosen with its "On days" box, if that box is checked (the box and the days are
 // Active Stations' own: a change in either window is made in the other).
 // "Most Recent" lists the newest spot of each transmitting station.  With "Only my call"
-// unchecked a click on a row selects its station (station_clicked).
+// unchecked a click or Enter on a row selects its station (station_clicked).
 // LiveCQ is asked once a minute, only while the window is shown and the main
 // window is at 50 MHz or higher (it has no spots below). A changed call, and showing the
 // window again, ask at once; a changed band or "Only my call" asks once livecq_min_gap_ms has
@@ -63,7 +63,7 @@ public:
   };
   using ContextProvider = std::function<Context ()>;
 
-  // The station of a row that was clicked: what is needed to call it.
+  // What the main window needs to call the selected station.
   struct Selection
   {
     QString call;
@@ -105,8 +105,7 @@ public:
   void set_wanted_days (bool on, QSet<QDate> const&);
   // "On days" or the chosen days were changed here.
   Q_SIGNAL void wanted_days_changed (bool on, QSet<QDate> const& days);
-  // A row was clicked (left button), with Only my call unchecked: the rows are then the stations that
-  // call CQ or QRZ.  With Only my call checked a click does nothing: the rows are our own spots.
+  // Selecting a station is available only when the list includes other stations.
   Q_SIGNAL void station_clicked (Selection const&);
   void set_user_agent (QByteArray const& agent) {livecq_.set_user_agent (agent);}
 
@@ -132,6 +131,9 @@ protected:
   void resizeEvent (QResizeEvent *) override;
 
 private:
+  bool eventFilter (QObject *, QEvent *) override;
+  void select_station (QModelIndex const&);
+  void restore_selection ();
   void read_settings ();
   void write_settings ();
   void update_status ();
@@ -148,6 +150,12 @@ private:
   Timing timing_;
   HeardByModel model_;
   QTableView * table_;
+  struct SelectedSpot
+  {
+    HeardByModel::Row report;
+    int column;
+  };
+  std::optional<SelectedSpot> selected_spot_;
   QHBoxLayout * second_ {nullptr};   // mode and band, and "Only my call" and "Only wanted"
   QHBoxLayout * third_ {nullptr};    // "On days", "Hide my call" and "Most Recent"
   QLabel * status_;

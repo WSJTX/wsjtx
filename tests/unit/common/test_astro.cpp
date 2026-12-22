@@ -1,12 +1,15 @@
 #include <QtTest>
 #include <QCheckBox>
 #include <QLabel>
+#include <QPushButton>
+#include <QRadioButton>
 #include <QScreen>
 #include <QRegion>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QTemporaryDir>
 
+#include "ToolWindowTestHost.hpp"
 #include "widgets/astro.h"
 #include "widgets/itoneAndicw.h"
 
@@ -18,6 +21,8 @@ class TestAstro : public QObject
   Q_OBJECT
 
 private slots:
+  void keyboard_navigation ();
+  void window_visibility_and_position ();
   void restores_visible_position ();
   void preserves_position_across_available_screens ();
   void recovers_unavailable_position_data ();
@@ -25,6 +30,71 @@ private slots:
   void keeps_title_bar_visible_after_layout_growth ();
   void moon_now_agrees_with_the_window ();
 };
+
+void TestAstro::keyboard_navigation ()
+{
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  ToolWindowTestHost host;
+  Astro panel {&settings, nullptr, &host};
+  host.checkTabOrder ({"Doppler tracking"});
+  auto * tracking = panel.findChild<QCheckBox *> ("cbDopplerTracking");
+  auto * none = panel.findChild<QRadioButton *> ("rbNoDoppler");
+  auto * set = panel.findChild<QPushButton *> ("pbSet");
+  QVERIFY (tracking && none && set);
+  QTest::keyClick (tracking, Qt::Key_Space);
+  QVERIFY (tracking->isChecked ());
+  host.checkTabOrder ({"Doppler tracking", "None", "Sked frequency (kHz)", "Set kHz",
+                       "Transmit shift (MHz)", "Enable transmit shift", "Echo dither", "Lock sked frequency"});
+  host.activate ();
+  none->setFocus ();
+  QVERIFY (none->hasFocus ());
+  QTest::keyClick (none, Qt::Key_Up);
+  QCOMPARE (panel.DopplerMethod (), 5);
+  auto * callDX = panel.findChild<QRadioButton *> ("rbCallDx");
+  QVERIFY (callDX);
+  QCOMPARE (host.focusWidget (), callDX);
+  QTest::keyClick (host.focusWidget (), Qt::Key_Tab, Qt::ShiftModifier);
+  QCOMPARE (host.focusWidget (), tracking);
+  QTest::keyClick (tracking, Qt::Key_Tab);
+  QCOMPARE (host.focusWidget (), callDX);
+
+  set->setFocus ();
+  QSignalSpy changes {&panel, &Astro::skedFreq};
+  QTest::keyClick (set, Qt::Key_Space);
+  QCOMPARE (changes.count (), 1);
+  QCOMPARE (host.focusWidget (), set);
+}
+
+void TestAstro::window_visibility_and_position ()
+{
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  Astro window {&settings, nullptr};
+  QVERIFY (window.isWindow ());
+  QCOMPARE (window.windowType (), Qt::Dialog);
+  QVERIFY (window.windowFlags ().testFlag (Qt::WindowTitleHint));
+  QVERIFY (!(window.windowFlags () & (Qt::WindowCloseButtonHint | Qt::WindowMinMaxButtonsHint)));
+  window.setAttribute (Qt::WA_DontShowOnScreen);
+  window.show ();
+  window.move (QPoint {40, 60});
+  QTest::keyClick (&window, Qt::Key_Escape);
+  QVERIFY (window.isVisible ());
+  QVERIFY (!window.close ());
+  QVERIFY (window.isVisible ());
+  auto const saved = window.pos ();
+  QCOMPARE (settings.value ("Astro/window/pos").toPoint (), saved);
+
+  {
+    ToolWindowTestHost host;
+    Astro embedded {&settings, nullptr, &host};
+    host.checkChild (embedded);
+    embedded.write_settings ();
+  }
+  QCOMPARE (settings.value ("Astro/window/pos").toPoint (), saved);
+}
 
 // Astro::moon_now (used by the Sun and Moon noise predictor) must give the
 // distance and elevation the Astronomical Data window itself works out and shows.

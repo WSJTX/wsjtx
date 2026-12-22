@@ -355,8 +355,9 @@ contains
     call bit_ok_ndepth('use_averaging alone -> ndepth 0x10',          'use_averaging',          16)
     call bit_ok_ndepth('deep_ap_search alone -> ndepth 0x20',         'deep_ap_search',         32)
     call bit_ok_ndepth('q65_auto_clear_average alone -> ndepth 0x80', 'q65_auto_clear_average', 128)
-    call bit_ok_nexp('single_decode alone -> nexp 0x20', 'single_decode', 32)
-    call bit_ok_nexp('vhf_features alone -> nexp 0x40',  'vhf_features',  64)
+    ! A frame that leaves noise_blanker_level out sets it to 0 (upper byte 3, 768).
+    call bit_ok_nexp('single_decode alone -> nexp 0x20 + 768', 'single_decode', 800)
+    call bit_ok_nexp('vhf_features alone -> nexp 0x40 + 768',  'vhf_features',  832)
   end subroutine frame_M
 
   ! Helper: parse {"t":"configure","<key>":true} and assert ndepth_packed == want

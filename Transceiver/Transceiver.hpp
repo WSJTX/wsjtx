@@ -144,6 +144,7 @@ public:
     Frequency frequency () const {return rx_frequency_;}
     Frequency tx_frequency () const {return tx_frequency_;}
     bool restore_partial_split () const {return restore_partial_split_;}
+    bool rx_frequency_command () const {return rx_frequency_command_;}
     bool tx_frequency_command () const {return tx_frequency_command_;}
     RigFrequency::Request const& frequency_request (RigFrequency::Path path) const
     { return frequency_requests_[path == RigFrequency::Path::Tx]; }
@@ -151,6 +152,10 @@ public:
     bool split () const {return Split::on == split_;}
     MODE mode () const {return mode_;}
     MODE tx_mode () const {return tx_mode_ == UNK ? mode_ : tx_mode_;}
+    // CW wants the rig's CW mode on the Rx VFO while the Tx VFO stays in a
+    // data mode. UNK means both VFOs take mode ().
+    MODE rx_mode () const {return rx_mode_ == UNK ? mode_ : rx_mode_;}
+    bool rx_mode_differs () const {return rx_mode_ != UNK && rx_mode_ != mode_;}
     bool ptt () const {return ptt_;}
     bool audio () const {return audio_;}
     bool tx_audio () const {return tx_audio_;}
@@ -185,6 +190,7 @@ public:
     void frequency (Frequency f) {rx_frequency_ = f;}
     void tx_frequency (Frequency f) {tx_frequency_ = f;}
     void restore_partial_split (bool restore) {restore_partial_split_ = restore;}
+    void rx_frequency_command (bool state) {rx_frequency_command_ = state;}
     void tx_frequency_command (bool state) {tx_frequency_command_ = state;}
     void frequency_request (RigFrequency::Request const& request)
     { frequency_requests_[request.path == RigFrequency::Path::Tx] = request; }
@@ -193,6 +199,7 @@ public:
     void split (bool state) {split_ = state ? Split::on : Split::off;}
     void mode (MODE m) {mode_ = m;}
     void tx_mode (MODE m) {tx_mode_ = m;}
+    void rx_mode (MODE m) {rx_mode_ = m;}
     void ptt (bool state) {ptt_ = state;}
     void audio (bool state) {audio_ = state;}
     void tx_audio (bool state) {tx_audio_ = state;}
@@ -227,11 +234,13 @@ public:
     bool online_;
     Frequency rx_frequency_;
     Frequency tx_frequency_;    // 0 means use Rx
+    bool rx_frequency_command_ = true;
     bool tx_frequency_command_ = true;
     bool restore_partial_split_ = false;
     RigFrequency::Request frequency_requests_[2];
     MODE mode_;
     MODE tx_mode_ = UNK;
+    MODE rx_mode_ = UNK;
     enum class Split {unknown, off, on} split_;
     bool ptt_;
     bool audio_;

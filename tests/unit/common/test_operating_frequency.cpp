@@ -67,6 +67,27 @@ class TestOperatingFrequency : public QObject
 {
   Q_OBJECT
 private slots:
+  void outOfRangeCorrectionsPreserveNominalDial ()
+  {
+    Owner frequency;
+    connectOwner (frequency);
+    IndependentRig rig;
+    frequency.setDesiredCorrection (1000, -1000);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig)));
+    rig.establish (frequency, 0);
+    rig.appliedRx = 500;
+    frequency.observe (rig.evidence (Path::Rx), monitoring ());
+    QCOMPARE (frequency.rx (), rf);
+    QVERIFY (!frequency.requestTx (500, std::ref (rig)));
+    frequency.setDesiredCorrection (-1000, 0);
+    QVERIFY (!frequency.requestNominal (1000, std::ref (rig)));
+    QVERIFY (!frequency.requestNominal (500, std::ref (rig)));
+    QCOMPARE (rig.commands.size (), 1);
+    QCOMPARE (frequency.rx (), rf);
+    QVERIFY (frequency.requestNominal (1001, std::ref (rig)));
+    QCOMPARE (rig.commands.last ().target, Radio::Frequency {1});
+  }
+
   void cfomCorrectionDeferredDuringStopTail_data ()
   {
     QTest::addColumn<qint64> ("initialCorrection");
@@ -219,8 +240,331 @@ private slots:
     QTest::addColumn<bool> ("echo");
     QTest::addColumn<bool> ("allowed");
     QTest::newRow ("disabled") << false << false << true;
-    QTest::newRow ("echo") << true << true << true;
     QTest::newRow ("monitor-blocked") << true << false << false;
+  }
+  // (echo column kept for the rows above; Echo restoring is tested separately)
+
+  void restoresWithoutMonitor_data ()
+  {
+    QTest::addColumn<bool> ("inputAvailable");
+    QTest::addColumn<bool> ("dummy");
+    QTest::addColumn<bool> ("monitorAtStartup");
+    QTest::newRow ("echo") << true << false << true;
+    QTest::newRow ("echo without input") << false << false << true;
+    QTest::newRow ("rig none with Monitor off") << true << true << false;
+    QTest::newRow ("rig none without input") << false << true << true;
+  }
+
+  void restoresWithoutMonitor ()
+  {
+    QFETCH (bool, inputAvailable);
+    QFETCH (bool, dummy);
+    QFETCH (bool, monitorAtStartup);
+    // Orders: the radio's report is adopted first; the saved dial is applied
+    // locally (radio unreachable) first; the dial arrives with the radio online.
+    for (auto const order : {0, 1, 2})
+      {
+        Owner frequency {rf};
+        IndependentRig rig;
+        auto context = automatic;
+        context.echo = !dummy;
+        context.dummyRig = dummy;
+        context.monitorAtStartup = monitorAtStartup;
+        context.inputAvailable = inputAvailable;
+        if (order == 2)
+          {
+            frequency.setConnectionGeneration (1, false);
+            QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+            QVERIFY (rig.commands.isEmpty ());
+          }
+        connectOwner (frequency);
+        if (order == 1)
+          {
+            frequency.observe (rig.evidence (Path::Rx), context);
+            QCOMPARE (frequency.rx (), intermediate);
+          }
+        auto const transition = frequency.reconcile (offline, initial, context, std::ref (rig));
+        QVERIFY (!transition.monitor.value_or (false));
+        QVERIFY (transition.restorationAccepted);
+        QCOMPARE (rig.commands.size (), 1);
+        QCOMPARE (rig.commands.at (0).target, rf);
+        QCOMPARE (frequency.rx (), rf);
+        QCOMPARE (frequency.remembered (), rf);
+      }
+  }
+
+  // The restore belongs to the run's first online report. A later CAT reconnect
+  // must not send the older saved dial after the operator has moved.
+  void echoDoesNotResendItsDialAfterAReconnect ()
+  {
+    Owner frequency {rf};
+    connectOwner (frequency);
+    IndependentRig rig;
+    auto context = automatic;
+    context.echo = true;
+    QVERIFY (frequency.reconcile (offline, initial, context, std::ref (rig)).restorationAccepted);
+    rig.establish (frequency, 0);
+    // The operator tunes elsewhere; Echo follows the radio.
+    rig.appliedRx = rf + 5000;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rf + 5000);
+    auto const again = frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QVERIFY (!again.restorationAccepted);
+    QCOMPARE (rig.commands.size (), 1);
+    QCOMPARE (frequency.rx (), rf + 5000);
+  }
+
+  void zeroAtStartupFollowsTheFirstUsableFrequency_data ()
+  {
+    QTest::addColumn<bool> ("evidenceFirst");
+    QTest::newRow ("evidence-first") << true;
+    QTest::newRow ("state-first") << false;
+  }
+
+  void zeroAtStartupFollowsTheFirstUsableFrequency ()
+  {
+    QFETCH (bool, evidenceFirst);
+    Owner frequency {14074000};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (frequency.remembered (), std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.restore = false;
+    rig.appliedRx = 0;
+    auto const zero = rig.report ();
+    auto const startup = frequency.reconcile (offline, zero, context, std::ref (rig));
+    QVERIFY (startup.monitor && *startup.monitor);
+    context.monitoring = true;
+    QCOMPARE (frequency.remembered (), 14074000ULL);
+
+    rig.appliedRx = 10136000;
+    if (evidenceFirst) frequency.observe (rig.evidence (Path::Rx), context);
+    else frequency.reconcile (zero, rig.report (), context, std::ref (rig));
+    QCOMPARE (frequency.rx (), rig.appliedRx);
+    if (evidenceFirst) frequency.reconcile (zero, rig.report (), context, std::ref (rig));
+    else frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.tx (), rig.appliedRx);
+    QCOMPARE (frequency.remembered (), rig.appliedRx);
+    rig.appliedRx += 1000;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rig.appliedRx);
+    QCOMPARE (frequency.tx (), rig.appliedRx);
+    QCOMPARE (frequency.remembered (), rig.appliedRx);
+    QVERIFY (rig.commands.isEmpty ());
+  }
+
+  void automaticCommandsWaitForTheStartupDial ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.restore = false;
+    rig.appliedRx = 0;
+    auto const checkUnresolved = [&] {
+      QVERIFY (!frequency.applyCorrection (Path::Rx, idle, true, std::ref (rig)));
+      QVERIFY (!frequency.requestTxPlan ({frequency.rx () + 500, 500}, std::ref (rig)));
+      QVERIFY (rig.commands.isEmpty ());
+    };
+    checkUnresolved ();
+    frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    checkUnresolved ();
+
+    context.monitoring = true;
+    rig.appliedRx = intermediate;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QVERIFY (frequency.requestTxPlan ({frequency.rx () + 500, 500}, std::ref (rig)));
+    QCOMPARE (rig.commands.size (), 1);
+    QCOMPARE (rig.commands.first ().path, Path::Tx);
+    QCOMPARE (rig.commands.first ().target, intermediate + 500);
+  }
+
+  void unavailableInputFollowsTheRadioUntilManualMonitor_data ()
+  {
+    QTest::addColumn<bool> ("restore");
+    QTest::newRow ("follow") << false;
+    QTest::newRow ("restore") << true;
+  }
+
+  void unavailableInputFollowsTheRadioUntilManualMonitor ()
+  {
+    QFETCH (bool, restore);
+    Owner frequency {rf};
+    IndependentRig rig;
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.restore = restore;
+    context.inputAvailable = false;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    auto const startup = frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QVERIFY (!startup.monitor.value_or (false));
+    QCOMPARE (frequency.rx (), intermediate);
+    rig.appliedRx += 1000;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rig.appliedRx);
+    QCOMPARE (frequency.tx (), rig.appliedRx);
+    QCOMPARE (frequency.remembered (), rf);
+    QVERIFY (rig.commands.isEmpty ());
+
+    context.inputAvailable = true;
+    auto const retry = frequency.enableMonitor (context, std::ref (rig));
+    QVERIFY (retry.monitor && *retry.monitor);
+    QCOMPARE (retry.restorationAccepted, restore);
+    QCOMPARE (frequency.rx (), restore ? rf : rig.appliedRx);
+    QCOMPARE (rig.commands.size (), restore ? 1 : 0);
+    if (restore)
+      {
+        QCOMPARE (rig.commands.first ().path, Path::Rx);
+        QCOMPARE (rig.commands.first ().target, rf);
+      }
+  }
+
+  // A WAV file is loading when the radio comes online, so Monitor cannot start.
+  // With the last frequency not restored the dial still has to follow the radio:
+  // the first report was dropped as undelivered and nothing asks for another.
+  void firstFrequencyIsFollowedWhileMonitorIsBlocked ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.restore = false;
+    context.monitorAllowed = false;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rf);  // dropped: the radio has not been told yet
+    frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QCOMPARE (frequency.rx (), intermediate);
+    QVERIFY (rig.commands.isEmpty ());
+    // Settled: later reports are followed as usual.
+    rig.appliedRx += 1000;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), intermediate + 1000);
+  }
+
+  // A restore that cannot run yet (Monitor blocked) leaves the dial as set and
+  // the radio unseen; the radio's IF is still not adopted, and Monitor sends the
+  // dial when it can.
+  void blockedRestoreKeepsTheSavedDialUntilMonitorStarts ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.monitorAllowed = false;
+    frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QCOMPARE (frequency.rx (), rf);
+    QVERIFY (rig.commands.isEmpty ());
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rf);
+    context.monitorAllowed = true;
+    QVERIFY (frequency.enableMonitor (context, std::ref (rig)).restorationAccepted);
+    QCOMPARE (rig.commands.size (), 1);
+    QCOMPARE (rig.commands.at (0).target, rf);
+  }
+
+  // The first send is refused: the dial must stay undelivered and the radio
+  // unseen together, so a later reading (the IF) is not adopted and re-sent.
+  void refusedFirstSendKeepsTheDialUndelivered ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    rig.accepted = false;
+    auto const context = monitoring ();
+    QVERIFY (!frequency.reconcile (offline, rig.report (), context, std::ref (rig)).restorationAccepted);
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), rf);
+    // The radio is reconciled again once it accepts the request.
+    rig.accepted = true;
+    QVERIFY (frequency.reconcile (rig.report (), rig.report (), context, std::ref (rig)).restorationAccepted);
+    QCOMPARE (frequency.rx (), rf);
+    QCOMPARE (rig.commands.last ().target, rf);
+  }
+
+  // A station offset changed for the same dial: the established mapping is
+  // stale, so the dial is sent again; without it nothing would go out.
+  void reapplyRxSendsTheUnchangedDialAgain ()
+  {
+    Owner frequency {rf};
+    connectOwner (frequency);
+    IndependentRig rig;
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig)));
+    rig.establish (frequency, 0);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig)));
+    QCOMPARE (rig.commands.size (), 1);
+    QVERIFY (frequency.reapplyRx (std::ref (rig)));
+    QCOMPARE (rig.commands.size (), 2);
+    QCOMPARE (rig.commands.at (1).target, rig.commands.at (0).target);
+    QVERIFY (frequency.snapshot ().pendingRx);
+  }
+
+  // The radio's reported ranges exclude the saved dial (a transverter offset that
+  // puts the IF out of range). Sending it would be refused, and the refusal closes
+  // rig control, so nothing is sent: the dial follows the radio and later
+  // requests work.
+  void unreachableSavedDialIsNotSentAndTheDialFollowsTheRadio ()
+  {
+    for (auto const echo : {false, true})
+      {
+        Owner frequency {rf};
+        IndependentRig rig;
+        frequency.setConnectionGeneration (1, false);
+        QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+        connectOwner (frequency);
+        auto context = monitoring ();
+        context.echo = echo;
+        context.monitoring = !echo;
+        context.restoreReachable = false;
+        frequency.observe (rig.evidence (Path::Rx), context);
+        auto const result = frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+        QVERIFY (!result.restorationAccepted);
+        QVERIFY (result.restoreUnreachable);
+        QVERIFY (rig.commands.isEmpty ());
+        QVERIFY (!frequency.recoveryRequired ());
+        QCOMPARE (frequency.rx (), intermediate);
+        QCOMPARE (frequency.remembered (), intermediate);
+        // Not locked out: a request for a reachable dial is sent.
+        QVERIFY (frequency.requestNominal (intermediate + 2000, std::ref (rig)));
+        QCOMPARE (rig.commands.size (), 1);
+      }
+  }
+
+  // Reachable (or no ranges known) behaves as before.
+  void reachableSavedDialIsStillRestored ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto const context = monitoring ();
+    QVERIFY (context.restoreReachable);
+    frequency.observe (rig.evidence (Path::Rx), context);
+    auto const result = frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QVERIFY (result.restorationAccepted);
+    QVERIFY (!result.restoreUnreachable);
+    QCOMPARE (rig.commands.at (0).target, rf);
+  }
+  void echoWithoutRestoreFollowsTheRadio ()
+  {
+    Owner frequency {rf};
+    connectOwner (frequency);
+    IndependentRig rig;
+    auto context = automatic;
+    context.echo = true;
+    context.restore = false;
+    QVERIFY (!frequency.reconcile (offline, initial, context, std::ref (rig)).restorationAccepted);
+    QVERIFY (rig.commands.isEmpty ());
+    QCOMPARE (frequency.rx (), intermediate);
   }
 
   void restorationEligibility ()
@@ -883,6 +1227,67 @@ private slots:
     QVERIFY (frequency.recoveryRequired ());
     QVERIFY (!frequency.requestTx (intermediate + 1000, emulate));
     QCOMPARE (frequency.tx (), intermediate + 500);
+  }
+
+  // A transverter user restarts: the saved dial is re-applied before the radio
+  // can be reached (no command), then the radio reports its IF. The IF must not
+  // become the dial; the saved dial is sent to the radio instead.
+  void savedDialSurvivesTheRadiosFirstReport ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    QVERIFY (rig.commands.isEmpty ());
+    connectOwner (frequency);
+    // The radio's first reading arrives as evidence before the owner is told
+    // the radio is online.
+    frequency.observe (rig.evidence (Path::Rx), automatic);
+    QCOMPARE (frequency.rx (), rf);
+    auto const result = frequency.reconcile (offline, rig.report (), monitoring (), std::ref (rig));
+    QVERIFY (result.restorationAccepted);
+    QCOMPARE (frequency.rx (), rf);
+    QCOMPARE (rig.commands.size (), 1);
+    QCOMPARE (rig.commands.at (0).target, rf);
+    QVERIFY (frequency.snapshot ().pendingRx);
+  }
+
+  // "Monitor returns to last used frequency" off: the radio is never moved at
+  // startup, whatever the saved dial was; the dial follows the radio.
+  void noRestoreLeavesTheRadioAlone ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = monitoring ();
+    context.restore = false;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    auto const result = frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QVERIFY (!result.restorationAccepted);
+    QVERIFY (rig.commands.isEmpty ());
+    QCOMPARE (frequency.rx (), intermediate);
+    QCOMPARE (frequency.remembered (), intermediate);
+  }
+
+  // Not monitoring: the dial still follows the radio, as before.
+  void unmonitoredStartupFollowsTheRadio ()
+  {
+    Owner frequency {rf};
+    IndependentRig rig;
+    frequency.setConnectionGeneration (1, false);
+    QVERIFY (frequency.requestNominal (rf, std::ref (rig), false));
+    connectOwner (frequency);
+    auto context = automatic;
+    context.monitorAtStartup = false;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    frequency.reconcile (offline, rig.report (), context, std::ref (rig));
+    QCOMPARE (frequency.rx (), intermediate);
+    QVERIFY (rig.commands.isEmpty ());
+    rig.appliedRx += 1000;
+    frequency.observe (rig.evidence (Path::Rx), context);
+    QCOMPARE (frequency.rx (), intermediate + 1000);
   }
 
   void connectedLocalIntentSurvivesUnchangedPolling ()

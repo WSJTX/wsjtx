@@ -185,13 +185,13 @@ Or use the GitHub web UI: go to the repo, click "Compare & pull request" on the 
 
 When the PR is opened (and on every subsequent push), the default CI path builds and tests Linux x86_64. It leaves out the streaming runtime tests, which CTest labels `runtime`, and so does a push to `develop`; Nightly Tests runs them on `develop` each night, beside a Windows build of the whole suite, and pushes to `release/**`, full CI, manual runs, and a PR to or from a `release/` branch run them. A beta cut takes only a `develop` commit that passed both push CI and Nightly Tests ([Test Failure Policy](#test-failure-policy)). To run the runtime tests on a PR branch without full CI, see the [Quick Reference](#12-quick-reference).
 
-Apply the `full-ci` label once, when the PR is otherwise ready. Applying it, or opening or reopening a PR that carries it, starts one run of all supported targets with the runtime tests and the ASan + UBSan job. Dispatching CI manually runs the same targets without the sanitizer job:
+Apply the `full-ci` label once, when the PR is otherwise ready. Applying it, or opening or reopening a PR that carries it, starts one run of all supported targets with runtime tests on the native platforms, ARMHF package checks and the ASan + UBSan job. Dispatching CI manually runs the same targets without the sanitizer job:
 
 - **macOS ARM64** — builds; the app is ad-hoc signed and the package is unsigned
 - **macOS Intel x86_64** — builds; the app is ad-hoc signed and the package is unsigned
 - **Linux x86_64** — builds
 - **Linux aarch64** — builds (ARM Linux, via `ubuntu-24.04-arm`)
-- **Linux armhf** — cross-builds on `ubuntu-24.04`, then tests and packages in the armhf container on `ubuntu-24.04-arm`
+- **Linux armhf** — cross-builds Bookworm and Trixie on x86_64 and [checks the packages under QEMU](#armhf-validation)
 - **Windows x86_64** — builds via MSYS2/MinGW; the installer is unsigned
 
 Remove the label once that run has finished. Later pushes get the default run whether or not the label is still on the PR, and a push while the full run is in progress cancels it. To repeat full CI, re-apply the label; **Re-run all jobs** on the full run repeats it on that run's commit. The `sanitizers` and `thread-sanitizer` labels add the ASan + UBSan or TSan job to the run that applying them starts, and to every later run while they stay on the PR. That run is separate: it cancels no run in progress, a full run included, and a later push does not cancel it. Applying any other label starts a run that skips every job and cancels nothing. A PR to or from a `release/` branch keeps the earlier behaviour: applying any label starts a run, and every run while it carries `full-ci` is a full run. Merging or closing a PR cancels its CI still in progress, except, on a PR not to or from a `release/` branch, a run that applying `sanitizers` or `thread-sanitizer` started.
@@ -327,6 +327,8 @@ CI/CD serves two purposes: **quality gates** (does it compile?) and **release au
 - Build artifacts are uploaded for inspection. CI keeps its packages, installers, and executables for 7 days; for downloads that last longer, build them with Build Selected Artifacts ([Quick Reference](#12-quick-reference)), which keeps the repository default of 90 days.
 - **Tests pass on every platform** (Qt helpers, decoder smoke tests, Fortran unit tests registered with CTest). See [Test Failure Policy](#test-failure-policy) below.
 
+PRs changing Linux packaging inputs also build and validate the x86_64 DEB, RPM, AppImage and CLI archives, including AppImage startup and a clean Ubuntu 22.04 DEB install. The paths in `.github/scripts/select-linux-packaging.sh` are compared against the PR merge commit's first parent. An unavailable comparison enables packaging. This choice leaves the test labels and platform matrix unchanged.
+
 **What CI does not check:**
 - Code style or linting
 - Documentation generation
@@ -351,7 +353,7 @@ CI runs on GitHub-hosted runners:
 | macOS Intel x86_64 | `macos-15-intel` | x86_64 | $0.062 per minute |
 | Linux x86_64 | `ubuntu-24.04` | x86_64 | $0.006 per minute |
 | Linux aarch64 | `ubuntu-24.04-arm` | aarch64 | $0.005 per minute |
-| Linux armhf | `ubuntu-24.04` (cross-build), then `ubuntu-24.04-arm` + container (tests and packaging) | armhf | $0.006 per minute (cross-build), then $0.005 per minute |
+| Linux armhf | `ubuntu-24.04` (cross-build and ARMv7 container under QEMU) | armhf | $0.006 per minute |
 | Windows | `windows-latest` + MSYS2 | x86_64 | $0.010 per minute |
 | Orchestration (scheduler, tagging, promotion, gates) | `ubuntu-latest` | x86_64 | $0.006 per minute |
 
@@ -359,9 +361,35 @@ CI runs on GitHub-hosted runners:
 
 **Caching:** Native dependency builds (Hamlib, Boost, and FFTW, plus Qt, libusb, and PortAudio on macOS), MSYS2 packages, and compiler objects (ccache) are cached to reduce build times; Linux dependencies come prebuilt in the CI images. First-run builds are slower; subsequent builds use the cache. Refresh Build Caches (`warm-dependency-caches.yml`) refreshes the caches every Monday and the Linux CI images monthly, and runs on dispatch and on a push to `develop` that changes a file hashed into a dependency-cache key, or a Linux CI image input. It does not watch workflow files, so a push that changes a value a dependency key carries does not start it. After changing `hamlib_branch`, a macOS `runner`, or a `deployment_target` (literals in the workflows that call the builds, such as `ci.yml`, `release.yml` and `warm-dependency-caches.yml`; `rg -n 'hamlib_branch|deployment_target|runner:' .github/workflows` lists every one), dispatch it with `gh workflow run warm-dependency-caches.yml --ref develop -f targets=macos`, and for `hamlib_branch` also with `-f targets=windows`; after changing `build-windows.yml`'s MSYS2 package list or `WSJT_WINDOWS_API_FLOOR`, dispatch it with `-f targets=windows`. Linux compiler caches are pruned automatically: after a `develop` push's Linux builds, and in each Refresh Build Caches run on `develop`, every `ccache-linux-*` entry on `develop` except the newest of each configuration is deleted. When more than 20 entries are due, the prune deletes none and logs an error, and the run still passes; [Cache Management](DEPLOYMENT_PLAYBOOK.md#cache-management) shows how to prune by hand. Before saving its compiler cache, the ASan + UBSan build evicts the objects that build did not use and trims the rest to a size cap.
 
+### Native Linux package validation
+
+Build Selected Artifacts defaults to the full test profile on native Linux. For a packaging check on a development branch, set `linux_package_validation=true`. Native x86_64 and aarch64 jobs, including the x64 gate in `linux-smoke-first` mode, reuse compiler objects even if `recache` was selected. They rebuild the packages, run the non-runtime tests and keep all selected installation and portable artifact checks. Release refs keep their normal test filter. ARMHF and other platforms retain their own settings.
+
+The native Linux summaries show compiler cache hits, compilation and test durations, the ten slowest measured tests and time spent packaging and uploading artifacts. Elapsed time starts at the first step, after container startup. The first checkpoint above 85% of the 180-minute job limit emits a warning. Earlier checkpoints remain in the log if the runner stops before the final report.
+
+### ARMHF validation
+
+GitHub [retired native 32-bit ARM execution](https://github.blog/changelog/2026-11-12-actions-for-arm32-linux-windows-retirement/) on hosted runners. Full CI, release candidates and public releases cross-compile and audit the application and test binaries for both Debian Bookworm and Trixie. Under ARMv7 QEMU, CI verifies the runtime, builds and checks the DEB, RPM, AppImage and CLI archives, exercises the small shared-memory failure path and starts the installed DEB in a clean Debian container. These jobs skip CTest because many decoder tests exceed their timeouts under emulation.
+
+The **Build Linux** workflow supports three `armhf_tests` profiles. The default `skip` keeps package checks. `standard` excludes the `runtime` and `decode-thread-long` labels. `all` runs every enabled test registered in the build. Both test profiles run before packaging and can hit the job limit. Use `build_packages=false` with either profile to run tests alone. **Build Selected Artifacts** defaults to package checks for ARMHF. Clear `armhf_package_smoke_only` to add the standard tests.
+
+```bash
+gh workflow run build-linux.yml --ref develop -f arch=armhf -f armhf_distro=bookworm -f armhf_tests=standard -f build_packages=false
+```
+
+On a Raspberry Pi, use a 32-bit ARMHF build and compatible userspace for ARMHF coverage. A native ARM64 build exercises the 64-bit ABI. From a build configured with `WSJT_ENABLE_TESTS=ON`, run CTest directly. Prefix the commands with `xvfb-run -a` on a headless system.
+
+```bash
+ctest -R '^test_jt65_decode_pipeline$' --output-on-failure
+ctest -j2 -LE '^(runtime|decode-thread-long)$' --output-on-failure
+ctest -j2 --output-on-failure
+```
+
+The last command runs all enabled tests in that build. To include opt-in timing or GUI smoke tests, configure with `-DWSJT_ENABLE_STREAM_TIMING_TESTS=ON` or `-DWSJT_ENABLE_GUI_SMOKE_TESTS=ON` and rebuild.
+
 ### Test Failure Policy
 
-Tests run via ctest at the end of each platform's build job, after compilation succeeds. The streaming runtime tests carry the label `runtime` (`tests/unit/streaming/CMakeLists.txt`). A routine pull-request run and a push to `develop` leave them out of their Linux x86_64 leg with `ctest -LE '^runtime$'`, so a beta cut also requires a pass of Nightly Tests (below). Every other leg runs them, and so does Linux x86_64 on pushes to `release/**`, in Nightly Tests, in full-ci and dispatched runs, and in a PR to or from a `release/` branch. Among them, the decode-thread rows that took 30 s or more on some platform when labelled also carry the label `decode-thread-long`. armhf and macOS Intel, the slow legs, always leave them out with `ctest -LE decode-thread-long`. So does every leg in a release candidate build and a tag build, whose tree has passed them in the Linux x86_64 push CI of its `release/` branch. Everywhere else they run: Linux x86_64 in every run that runs the runtime tests, including the nightly and a `release/` branch's push CI; aarch64 and macOS arm64 in full-ci, dispatched and Refresh Build Caches runs; and Windows, which registers only the inline ones. The policy is **hard-fail everywhere**:
+Native builds run CTest after compilation. ARMHF uses the [validation profiles above](#armhf-validation). The streaming runtime tests carry the label `runtime` (`tests/unit/streaming/CMakeLists.txt`). A routine pull-request run and a push to `develop` leave them out of their Linux x86_64 leg with `ctest -LE '^runtime$'`, so a beta cut also requires a pass of Nightly Tests (below). Except for the optional native Linux package validation profile above, the other native platforms run them, and so does Linux x86_64 on pushes to `release/**`, in Nightly Tests, in full-ci and dispatched runs, and in a PR to or from a `release/` branch. Among them, the decode-thread rows that took 30 s or more on some platform when labelled also carry the label `decode-thread-long`. macOS Intel always leaves them out with `ctest -LE decode-thread-long`. So does every leg in a release candidate build and a tag build, whose tree has passed them in the Linux x86_64 push CI of its `release/` branch. Everywhere else they run: Linux x86_64 in every run that runs the runtime tests, including the nightly and a `release/` branch's push CI; aarch64 and macOS arm64 in full-ci, dispatched and Refresh Build Caches runs; and Windows, which registers only the inline ones. The policy is **hard-fail everywhere**:
 
 - Any test failure fails the platform's build job
 - A failed build job fails the entire CI run (red X on the PR or push)
@@ -748,6 +776,7 @@ After a newest-line GA promotion, public `master` advances to the GA commit and 
 | Manually trigger CI | `gh workflow run ci.yml --ref develop` |
 | Run full CI on my PR | Once the PR is ready, `gh pr edit <PR> --add-label full-ci`; after that run, `gh pr edit <PR> --remove-label full-ci`. See [step 6](#6-ci-runs-automatically). |
 | Build one platform from my branch | `gh workflow run build-selected-artifacts.yml --ref <branch> -f targets=windows-x64`; the other single targets are `macos-arm64`, `macos-x64`, `linux-x64`, and `linux-arm64`. For armhf: `gh workflow run build-linux.yml --ref <branch> -f arch=armhf -f armhf_distro=bookworm -f allow_stale_image=true` (or `armhf_distro=trixie`). |
+| Validate Linux packages on my branch | `gh workflow run build-selected-artifacts.yml --ref <branch> -f targets=linux-x64 -f linux_package_validation=true` (or use `linux-arm64`) |
 | Run the runtime tests on my branch | `gh workflow run build-linux.yml --ref <branch> -f build_packages=false -f runtime_tests=only -f allow_stale_image=true` |
 | Check the nightly tests on `develop` | `gh run list --workflow nightly-runtime-tests.yml`; to run them at once, `gh workflow run nightly-runtime-tests.yml --ref develop`. On Wednesday or Thursday (UTC), a dispatch that passes can cut a beta after a failed one ([restart after a failure](DEPLOYMENT_PLAYBOOK.md#restart-after-a-failure)). |
 | Refresh the Windows caches after changing `build-windows.yml` | `gh workflow run warm-dependency-caches.yml --ref develop -f targets=windows` |

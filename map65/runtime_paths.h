@@ -6,6 +6,7 @@
 class QSettings;
 
 QString writableMap65DataDir();
+QString map65QthidExecutable(QString const& appDir);
 QString map65SettingsFile(QString const& appDir, QString const& dataDir);
 QString map65RuntimeFile(QString const& dataDir, QString const& fileName);
 QString map65RuntimeSourceFile(QString const& appDir, QString const& installedDataDir,

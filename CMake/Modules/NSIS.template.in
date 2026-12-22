@@ -33,6 +33,7 @@ Unicode true
 
   !include "MUI2.nsh"
   !include "nsDialogs.nsh"
+  !include "WinVer.nsh"
 
 ;--------------------------------
 ;Include Logic Lib and add a DirExists command
@@ -1133,6 +1134,14 @@ SectionEnd
 ; "Program Files" for AllUsers, "My Documents" for JustMe...
 
 Function .onInit
+!if "@WSJTX_QT_MAJOR@" == "6"
+  ${IfNot} ${AtLeastBuild} 17763
+    MessageBox MB_OK|MB_ICONSTOP "This version of WSJT-X requires Windows 10 version 1809 or later." /SD IDOK
+    SetErrorLevel 1150 ; ERROR_OLD_WIN_VERSION
+    Abort
+  ${EndIf}
+!endif
+
   Push $0
   Push $1
   Push $2

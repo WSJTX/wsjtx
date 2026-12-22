@@ -277,20 +277,6 @@ int HRDTransceiver::do_start ()
   tx_A_button_ = find_button (QRegularExpression ("^(TX~main|TX~-~A|TX~A)$"));
   tx_B_button_ = find_button (QRegularExpression ("^(TX~sub|TX~-~B|TX~B)$"));
 
-  if ((mode_A_dropdown_ = find_dropdown (QRegularExpression ("^(Main Mode|Mode|Mode A)$"))) >= 0)
-    {
-      map_modes (mode_A_dropdown_, &mode_A_map_);
-    }
-  else
-    {
-      Q_ASSERT (mode_A_dropdown_ <= 0);
-    }
-
-  if ((mode_B_dropdown_ = find_dropdown (QRegularExpression ("^(Sub Mode|Mode B)$"))) >= 0)
-    {
-      map_modes (mode_B_dropdown_, &mode_B_map_);
-    }
-
   // Can't do this with ^Data$ as the button name because some Kenwood
   // rigs have a "Data" button which is for turning the DSP on and off
   // so we must filter by rig name as well
@@ -312,6 +298,21 @@ int HRDTransceiver::do_start ()
     {
       data_mode_dropdown_selection_on_ = find_dropdown_selection (data_mode_dropdown_, QRegularExpression ("^(On|Data1|D1|D1-FIL1)$"));
       data_mode_dropdown_selection_off_ = find_dropdown_selection (data_mode_dropdown_, QRegularExpression ("^(Off)$"));
+    }
+
+  // mode mapping depends on the data controls found above
+  if ((mode_A_dropdown_ = find_dropdown (QRegularExpression ("^(Main Mode|Mode|Mode A)$"))) >= 0)
+    {
+      map_modes (mode_A_dropdown_, &mode_A_map_);
+    }
+  else
+    {
+      Q_ASSERT (mode_A_dropdown_ <= 0);
+    }
+
+  if ((mode_B_dropdown_ = find_dropdown (QRegularExpression ("^(Sub Mode|Mode B)$"))) >= 0)
+    {
+      map_modes (mode_B_dropdown_, &mode_B_map_);
     }
 
   ptt_button_ = find_button (QRegularExpression ("^(TX)$"));
@@ -429,12 +430,27 @@ std::vector<int> HRDTransceiver::find_dropdown_selection (int dropdown, QRegular
 
 void HRDTransceiver::map_modes (int dropdown, ModeMap *map)
 {
+  auto dig_u = find_dropdown_selection (dropdown, QRegularExpression ("^(DIG|DIGU|DATA-U|PKT-U|DATA|AFSK|USER-U|USB)$"));
+  auto const selections = dropdowns_.value (dropdown_names_.value (dropdown));
+  if (!has_data_control () && !dig_u.empty () && selections[dig_u.front ()] == "USB")
+    {
+      // A plain USB selection needs a separate Data control. A generic
+      // data label can use a sideband selected in the rig settings.
+      QRegularExpression const upper_data {"^(DIGU|DATA-U|PKT-U|USER-U)$"};
+      auto const preferred = std::find_if (dig_u.begin () + 1, dig_u.end (),
+                                           [&] (int index) {return upper_data.match (selections[index]).hasMatch ();});
+      if (preferred != dig_u.end ())
+        {
+          std::rotate (dig_u.begin (), preferred, preferred + 1);
+        }
+    }
+
   // order matters here (both in the map and in the regexps)
   map->push_back (std::forward_as_tuple (CW, find_dropdown_selection (dropdown, QRegularExpression ("^(CW|CW\\(N\\)|CW-LSB|CWL)$"))));
   map->push_back (std::forward_as_tuple (CW_R, find_dropdown_selection (dropdown, QRegularExpression ("^(CW-R|CW-R\\(N\\)|CW|CW-USB|CWU)$"))));
   map->push_back (std::forward_as_tuple (LSB, find_dropdown_selection (dropdown, QRegularExpression ("^(LSB\\(N\\)|LSB)$"))));
   map->push_back (std::forward_as_tuple (USB, find_dropdown_selection (dropdown, QRegularExpression ("^(USB\\(N\\)|USB)$"))));
-  map->push_back (std::forward_as_tuple (DIG_U, find_dropdown_selection (dropdown, QRegularExpression ("^(DIG|DIGU|DATA-U|PKT-U|DATA|AFSK|USER-U|USB)$"))));
+  map->push_back (std::forward_as_tuple (DIG_U, std::move (dig_u)));
   map->push_back (std::forward_as_tuple (DIG_L, find_dropdown_selection (dropdown, QRegularExpression ("^(DIG|DIGL|DATA-L|PKT-L|DATA-R|USER-L|LSB)$"))));
   map->push_back (std::forward_as_tuple (FSK, find_dropdown_selection (dropdown, QRegularExpression ("^(DIG|FSK|RTTY|RTTY-LSB)$"))));
   map->push_back (std::forward_as_tuple (FSK_R, find_dropdown_selection (dropdown, QRegularExpression ("^(DIG|FSK-R|RTTY-R|RTTY|RTTY-USB)$"))));
@@ -568,6 +584,15 @@ void HRDTransceiver::set_button (int button_index, bool checked)
       CAT_ERROR ("invalid button");
       throw error {tr ("Ham Radio Deluxe: button not available")};
     }
+}
+
+bool HRDTransceiver::has_data_control () const
+{
+  return data_mode_toggle_button_ >= 0
+    || (data_mode_on_button_ >= 0 && data_mode_off_button_ >= 0)
+    || (data_mode_dropdown_ >= 0
+        && data_mode_dropdown_selection_off_.size ()
+        && data_mode_dropdown_selection_on_.size ());
 }
 
 void HRDTransceiver::set_data_mode (MODE m)
@@ -1054,7 +1079,13 @@ void HRDTransceiver::do_poll ()
   // rigs, and some HRD setups report the non-data mode (USB for DATA-U)
   if (!state ().ptt ())
     {
-      observe_mode (get_data_mode (lookup_mode (get_dropdown (mode_A_dropdown_), mode_A_map_)));
+      // A Sub Mode or Mode B dropdown reports VFO B/SUB; a lone mode
+      // dropdown reports whichever VFO is selected.
+      bool const receive_on_B = reversed_ && mode_B_dropdown_ >= 0;
+      auto const mode = receive_on_B
+        ? lookup_mode (get_dropdown (mode_B_dropdown_), mode_B_map_)
+        : lookup_mode (get_dropdown (mode_A_dropdown_), mode_A_map_);
+      observe_mode (get_data_mode (mode));
     }
 }
 

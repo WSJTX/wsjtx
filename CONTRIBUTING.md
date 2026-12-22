@@ -27,8 +27,9 @@ Read the [source-build guide](doc/user_guide/en/install-from-source.adoc) before
 setting up a toolchain. It is the maintained source for dependencies and build
 commands; build recipes are intentionally not duplicated here.
 
-WSJT-X is a mixed C++, C, and Fortran project built with CMake and Qt 5. A
-normal developer cycle uses an out-of-source build directory:
+WSJT-X is a mixed C++, C, and Fortran project built with CMake and Qt 6 (with
+optional Qt 5 compatibility builds). A normal developer cycle uses an
+out-of-source build directory:
 
 ```bash
 cmake -S . -B build  # Add the options from the platform guide.

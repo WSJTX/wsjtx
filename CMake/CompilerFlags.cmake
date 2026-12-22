@@ -177,7 +177,7 @@ if (WSJT_ENABLE_ASAN_UBSAN)
     $<$<COMPILE_LANGUAGE:Fortran>:-fsanitize=address,undefined>
     -fno-sanitize-recover=all
     -fno-omit-frame-pointer
-    -g
+    -g1
     -O1
     )
   target_link_libraries (wsjt_sanitizers INTERFACE

@@ -10,6 +10,9 @@ module ft8_mod1
        numdeccq=40,nummycsig=5,numdecmyc=25,nmaxthreads=24)
   real*4 dd8(nps)
   real endcorr(NFILT1/2+1)
+! The weights of the cos**2 low-pass window, j=-NFILT1/2..NFILT1/2, sum to
+! exactly NFILT1/2.
+  real, parameter :: window1_sum=0.5*NFILT1
   complex csync(0:6,32),csynce(0:18,32),csyncsd(0:18,32),         &
        csyncsdcq(0:57,32),csynccq(0:7,32),ctwkw(11,32),ctwkn(11,32),      &
        ctwk256(256)
@@ -33,8 +36,7 @@ module ft8_mod1
        apsymdxns732(77),apsymmynsrrr(77),idtonedxcns73(58),               &
        idtonefox73(58),idtonespec(58),nintcount,aptypebits(3),aptypebitsmy(3),aptypebitsdx(3),idtonecqdx(58)
   integer, parameter :: mrr73(19)=2*PACK77_TYPE1_RR73_TAIL-1
-  integer*1 gen(91,174)
-  logical one(0:511,0:8),first_osd
+  logical one(0:511,0:8)
   logical, private :: lqsomsgdcd=.false.
   logical, private :: result_overflow=.false.
   logical(1) lapmyc,lagcc,lagccbail,lhound,lenabledxcsearch,              &
@@ -117,7 +119,6 @@ module ft8_mod1
        36,36,36,35,35,35/             ! Tx5 73
   data nintcount/0/
   data avexdt/0.0/
-  data first_osd/.true./
   data idtone25_valid/25*.false./
   data idtone56_valid/56*.false./
   data idtone76_valid/76*.false./
@@ -555,6 +556,29 @@ contains
 !$omp end critical(find_dupes)
   end function ft8_message_seen
 
+  ! The caller holds find_dupes through history publication and the decode callback.
+  subroutine ft8_store_call_dt_locked(message,free_text,even_interval,odd_interval,dt)
+    implicit none
+    character(len=37), intent(in) :: message
+    logical, intent(in) :: free_text,even_interval,odd_interval
+    real, intent(in) :: dt
+    character(len=12) :: call2
+
+    if(free_text) return
+    call extract_callvar(message,call2)
+    if(len_trim(call2).eq.0) return
+
+    if(even_interval) then
+       calldteven(2:)=calldteven(:size(calldteven)-1)
+       calldteven(1)%call2=call2
+       calldteven(1)%dt=dt
+    else if(odd_interval) then
+       calldtodd(2:)=calldtodd(:size(calldtodd)-1)
+       calldtodd(1)%call2=call2
+       calldtodd(1)%dt=dt
+    endif
+  end subroutine ft8_store_call_dt_locked
+
   subroutine ft8_lookup_call_dt(call,even_interval,odd_interval,found,dt)
     implicit none
     character(len=*), intent(in) :: call
@@ -619,7 +643,6 @@ contains
     idtonecqdx_valid=.false.
     csyncsd_valid=.false.
     csyncsdcq_valid=.false.
-    first_osd=.true.
     lapmyc=.false.
     mycall12_0='dummy'
     mycall12_00='dummy'

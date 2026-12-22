@@ -13,7 +13,9 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QHostAddress>
+#include <QKeyEvent>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QNetworkDatagram>
 #include <QRegularExpression>
 #include <QUdpSocket>
@@ -22,6 +24,7 @@
 #include <limits>
 
 extern bool blocked;
+extern bool keepTx5;
 extern bool programStart;
 
 QString MainWindow::checkQsoCompletionTest (QString const& requestedProfile)
@@ -43,12 +46,41 @@ QString MainWindow::checkQsoCompletionTest (QString const& requestedProfile)
     return "Rig error alert must be owned by MainWindow.";
 
   m_guiTimer.stop ();
+  auto const call3 = m_config.writeable_data_dir ().filePath ("CALL3.TXT");
+  auto * addComment = m_logDlg->findChild<QPushButton *> ("addButton");
+  if (!addComment || QFile::exists (call3))
+    return "Expected Log QSO's Add button and a fresh callsign database.";
+  ui->dxCallEntry->setText ("K0TEST/P");
+  ui->dxGridEntry->setText ("EN34AB");
+  addComment->click ();
+  if (QFile::exists (call3))
+    return "Log QSO's Add comment button wrote CALL3.TXT.";
+  ui->addButton->click ();
+  ui->dxGridEntry->clear ();
+  ui->lookupButton->click ();
+  if (ui->dxGridEntry->text () != "EN34AB")
+    return "Lookup did not recover the locator saved by the main window's Add button.";
+  ui->dxGridEntry->setText ("EN34CD");
+  lookup ();
+  if (ui->dxGridEntry->text () != "EN34CD")
+    return "Lookup overwrote a more recent six-character grid.";
+  ui->dxGridEntry->setText ("EN34");
+  lookup ();
+  if (ui->dxGridEntry->text () != "EN34AB")
+    return "Lookup did not extend a matching grid square.";
+  ui->dxCallEntry->clear ();
+  ui->dxGridEntry->clear ();
+
   QObject scope;
   connect (&scope, &QObject::destroyed, this, [this] {
     logQSOTimer.stop ();
     m_pendingLogQsos.clear ();
     endQsoRepeat (QsoRepeatEnd::Superseded);
     if (!m_logDlg->isHidden ()) m_logDlg->reject ();
+    if (keepTx5) {
+      keepTx5 = false;
+      setTxMessageStyle (ui->tx5->currentText (), ui->tx5->lineEdit ());
+    }
     auto_tx_mode (false);
   });
   auto waitUntil = [] (auto const& ready, int timeout = 5000) {
@@ -769,6 +801,155 @@ QString MainWindow::checkQsoCompletionTest (QString const& requestedProfile)
   }
 
   if (!settleLogs ()) return "Queued QSO logging did not settle.";
+
+  {
+    auto clickGenerate = [&] (bool expectSelectTx1) {
+      if (expectSelectTx1) {
+        ui->txrb6->setChecked (true);
+        m_ntx = 6;
+      }
+      ui->genStdMsgsPushButton->click ();
+      if (!expectSelectTx1) return true;
+      return waitUntil ([&] {return m_ntx == 1 && ui->txrb1->isChecked ();});
+    };
+    auto toggleFreezeTx5 = [&] {
+      raise ();
+      activateWindow ();
+      ui->txb5->setFocus ();
+      if (!waitUntil ([&] {return ui->txb5->hasFocus ();})) return false;
+      QMouseEvent rightClick {QEvent::MouseButtonPress, QPointF {}, QPointF {},
+                              Qt::RightButton, Qt::RightButton, Qt::NoModifier};
+      mousePressEvent (&rightClick);
+      return true;
+    };
+    auto sendAltG = [&] {
+      QKeyEvent altG {QEvent::KeyPress, Qt::Key_G, Qt::AltModifier};
+      keyPressEvent (&altG);
+    };
+    auto tx1To4Empty = [&] {
+      return ui->tx1->text ().isEmpty () && ui->tx2->text ().isEmpty ()
+        && ui->tx3->text ().isEmpty () && ui->tx4->text ().isEmpty ();
+    };
+
+    endQsoRepeat (QsoRepeatEnd::Superseded);
+    auto_tx_mode (false);
+    m_mode = "FT8";
+    m_specOp = SpecOp::NONE;
+    m_baseCall = "K1ABC";
+    m_bShMsgs = false;
+    m_send_RR73 = true;
+    m_rpt = "-10";
+    m_bDoubleClicked = false;
+    ui->tx1->setEnabled (true);
+    clearDX ();
+    QString const expectedCq {"CQ K1ABC FN42"};
+
+    // Populate standard messages for a callsign via the Generate Std Msgs button.
+    ui->dxCallEntry->setText ("W1AW");
+    if (!clickGenerate (true))
+      return "Generate Std Msgs did not select Tx1 for a populated DX Call.";
+    if (ui->tx1->text () != "W1AW K1ABC FN42"
+        || ui->tx2->text () != "W1AW K1ABC -10"
+        || ui->tx3->text () != "W1AW K1ABC R-10"
+        || ui->tx4->text () != "W1AW K1ABC RR73"
+        || ui->tx5->currentText () != "W1AW K1ABC 73"
+        || ui->tx6->text () != expectedCq)
+      return "Generate Std Msgs did not populate Tx1-Tx6 as expected.";
+
+    // Manually deleting DX Call and clicking Generate Std Msgs must clear unfrozen Tx5.
+    ui->dxCallEntry->clear ();
+    if (!m_hisCall.isEmpty ())
+      return "Clearing DX Call did not clear m_hisCall.";
+    clickGenerate (false);
+    if (!tx1To4Empty () || !ui->tx5->currentText ().isEmpty ()
+        || !m_lastCallsign.isEmpty () || ui->tx6->text () != expectedCq)
+      return QString {"Generate Std Msgs with empty DX Call left stale messages: "
+                      "tx1=[%1] tx4=[%2] tx5=[%3] lastCall=[%4] tx6=[%5]"}
+        .arg (ui->tx1->text (), ui->tx4->text (), ui->tx5->currentText (),
+              m_lastCallsign, ui->tx6->text ());
+
+    // Re-entering the same callsign after clearing must regenerate Tx5.
+    ui->dxCallEntry->setText ("W1AW");
+    if (!clickGenerate (true))
+      return "Generate Std Msgs did not select Tx1 when re-entering the same callsign.";
+    if (ui->tx5->currentText () != "W1AW K1ABC 73")
+      return "Re-entering the same callsign after clearing did not regenerate Tx5.";
+
+    // Clicking Generate Std Msgs for the same populated callsign must preserve custom Tx5.
+    ui->tx5->setCurrentText ("TNX FER QSO");
+    if (!clickGenerate (true))
+      return "Generate Std Msgs did not select Tx1 for a repeated same-call generation.";
+    if (ui->tx5->currentText () != "TNX FER QSO")
+      return "Generate Std Msgs overwrote a custom unfrozen Tx5 for the same callsign.";
+
+    // Alt+G still forces Tx5 regeneration for the same callsign and clears it when empty.
+    sendAltG ();
+    if (ui->tx5->currentText () != "W1AW K1ABC 73")
+      return "Alt+G did not force Tx5 back to the standard 73 message.";
+    ui->dxCallEntry->clear ();
+    sendAltG ();
+    if (!tx1To4Empty () || !ui->tx5->currentText ().isEmpty ()
+        || !m_lastCallsign.isEmpty () || ui->tx6->text () != expectedCq)
+      return "Alt+G with empty DX Call did not clear Tx1-Tx5 and cached callsign.";
+
+    // Explicitly frozen Tx5 (right-click on Tx5 button) must survive empty Generate, Alt+G, and new call.
+    ui->dxCallEntry->setText ("W1AW");
+    if (!clickGenerate (true))
+      return "Generate Std Msgs failed during frozen-Tx5 setup.";
+    ui->tx5->setCurrentText ("GL 73 CUSTOM");
+    if (!toggleFreezeTx5 ()
+        || !keepTx5 || ui->tx5->property ("wsjtxState").toString () != "warning")
+      return "Right-clicking Tx5 did not freeze Tx5 with warning styling.";
+    ui->dxCallEntry->clear ();
+    clickGenerate (false);
+    if (!tx1To4Empty () || ui->tx5->currentText () != "GL 73 CUSTOM"
+        || ui->tx6->text () != expectedCq
+        || ui->tx5->property ("wsjtxState").toString () != "warning")
+      return "Generate Std Msgs with empty DX Call cleared or restyled a frozen Tx5.";
+    sendAltG ();
+    if (ui->tx5->currentText () != "GL 73 CUSTOM")
+      return "Alt+G with empty DX Call cleared a frozen Tx5.";
+    ui->dxCallEntry->setText ("W2XYZ");
+    if (!clickGenerate (true))
+      return "Generate Std Msgs did not select Tx1 while Tx5 was frozen.";
+    if (ui->tx5->currentText () != "GL 73 CUSTOM")
+      return "Generate Std Msgs for a new callsign overwrote a frozen Tx5.";
+    if (!toggleFreezeTx5 ()
+        || keepTx5 || !ui->tx5->property ("wsjtxState").toString ().isEmpty ())
+      return "Right-clicking Tx5 a second time did not unfreeze Tx5.";
+
+    // Conditional (automatic/internal) empty-call generation must still preserve unfrozen Tx5.
+    ui->dxCallEntry->clear ();
+    clickGenerate (false);
+    ui->tx5->setCurrentText ("TEST DE K1ABC");
+    genStdMsgs (m_rpt);
+    if (ui->tx5->currentText () != "TEST DE K1ABC")
+      return "Conditional empty-call genStdMsgs cleared an unfrozen Tx5.";
+
+    // UDP Configure with generate_messages follows button semantics without clearing an active contact.
+    if (!ui->dxCallEntry->isVisible () || !ui->genStdMsgsPushButton->isVisible ())
+      return "DX Call and Generate Std Msgs controls must be visible for UDP Configure checks.";
+    ui->dxCallEntry->setText ("W1AW");
+    if (!clickGenerate (true))
+      return "Generate Std Msgs failed during UDP Configure setup.";
+    ui->tx5->setCurrentText ("CUSTOM SIGN");
+    ui->txrb6->setChecked (true);
+    m_ntx = 6;
+    auto constexpr unset = std::numeric_limits<quint32>::max ();
+    applyRemoteConfiguration (unset, {}, false, unset, unset, {}, {}, true);
+    if (!waitUntil ([&] {return m_ntx == 1 && ui->txrb1->isChecked ();}))
+      return "UDP Configure with generate_messages did not select Tx1 for an active contact.";
+    if (ui->dxCallEntry->text () != "W1AW" || ui->tx5->currentText () != "CUSTOM SIGN")
+      return "UDP Configure with omitted DX Call cleared the contact or custom Tx5.";
+    ui->dxCallEntry->clear ();
+    applyRemoteConfiguration (unset, {}, false, unset, unset, {}, {}, true);
+    if (!tx1To4Empty () || !ui->tx5->currentText ().isEmpty ()
+        || !m_lastCallsign.isEmpty () || ui->tx6->text () != expectedCq)
+      return "UDP Configure with empty DX Call and generate_messages did not clear Tx5.";
+
+    clearDX ();
+  }
+
   if (!waitUntil ([&] {
         collectNotifications ();
         return loggedNotifications >= accepted && adifNotifications >= accepted;

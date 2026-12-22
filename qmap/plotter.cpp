@@ -73,29 +73,25 @@ void CPlotter::applySize()
     m_ZoomScalePixmap = QPixmap(w,30);    //(no change on resize...)
     m_ScalePixmap.fill(Qt::white);
     m_ZoomScalePixmap.fill(Qt::yellow);
-
-    // m_zwf (the zoom row's raw per-bin history) is intentionally NOT
-    // cleared here -- it's sized independently of the widget and already
-    // holds the real data; only the just-recreated pixmaps above lost
-    // their pixels.
   }
   SetCenterFreq(-1);
   DrawOverlay();      // recomputes m_binsPerPixel/m_fSpan for the new width
-  if(changed) {
-    // Repaint both rows from the raw data that survived, now that
-    // DrawOverlay() above has updated m_fSpan/m_binsPerPixel to match
-    // the new width -- rebuildWideFromHistory() needs the *current*
-    // frequency-per-pixel to remap old rows by frequency, not raw index.
-    rebuildWideFromHistory();
-    m_paintAllZoom = true;      // forces paintEvent to fully repaint the
-                                 // zoom row from m_zwf at the new size
+  if(changed) rebuildWaterfalls();
+}
+
+void CPlotter::rebuildWaterfalls()
+{
+  // The history and the next averaged row must share the same left edge, even at .000 MHz.
+  if(m_nkhz && !m_WaterfallPixmap.isNull()) {
+    double const df=m_fSample/double(m_nfft);
+    SetStartFreq(*m_nkhz - 0.5*m_WaterfallPixmap.width()*m_binsPerPixel*df/1000.0);
   }
+  rebuildWideFromHistory();
+  m_zoomFirstBin.reset();
 }
 
 void CPlotter::paintEvent(QPaintEvent *)                    // paintEvent()
 {
-  static int x00=-99;
-
   if(m_paintEventBusy) return;
   m_paintEventBusy=true;
   QPainter painter(this);
@@ -114,42 +110,21 @@ void CPlotter::paintEvent(QPaintEvent *)                    // paintEvent()
   }
 
   painter.drawPixmap(0,h+30,m_ZoomScalePixmap);
-  painter.drawPixmap(0,h+60,m_ZoomWaterfallPixmap);
-
-  QRect target(0,h+30,w,30);           // (x,y,width,height)
-  QRect source(0,0,w,30);
-  painter.drawPixmap(target,m_ZoomScalePixmap,source);
 
   float df=m_fSample/double(m_nfft);
-  int x0=m_nfft/2 + (0.001*(m_ZoomStartFreq+m_fCal)+m_fQSO-m_nkhz) * 1000.0/df + 0.5;
+  int x0=m_nfft/2 + (0.001*(m_ZoomStartFreq+m_fCal)+m_fQSO-m_nkhz.value_or(0)) * 1000.0/df + 0.5;
 
-  QPainter painter1(&m_WaterfallPixmap);
   QPainter painter2(&m_ZoomWaterfallPixmap);
-  for(int i=0; i<w; i++) {                      //Paint the top row
-    painter2.setPen(m_ColorTbl[m_zwf[x0+i]]);
-    painter2.drawPoint(i,0);
-  }
-  if(m_paintAllZoom or (x0 != x00 and x00 != -99)) {
-    // If new fQSO, paint all rows
-    int k=x0;
-    for(int j=1; j<h; j++) {
-      k += m_nfft;
-      if(x0 != x00 and x00 != -99) {
-        for(int i=0; i<w; i++) {
-          painter2.setPen(m_ColorTbl[m_zwf[i+k]]);
-          painter2.drawPoint(i,j);
-        }
-      }
-      if(j == 13 and x0 == x00) {
-        painter2.setPen(m_ColorTbl[255]);
-        painter2.drawText(5,10,m_sutc);
-      }
+  bool const rebuild = m_zoomFirstBin != x0;
+  int const rows = qMin(m_zoomRows, rebuild ? h : 1);
+  for(int j=0; j<rows; j++) {
+    for(int i=0; i<w; i++) {
+      int const bin=x0+i;
+      painter2.setPen(bin>=0 && bin<m_nfft ? m_ColorTbl[m_zwf[j*m_nfft+bin]] : QColor(Qt::black));
+      painter2.drawPoint(i,j);
     }
-  } else if(m_line == 13) {
-    painter2.setPen(m_ColorTbl[255]);
-    UTCstr();
-    painter2.drawText(5,10,m_sutc);
   }
+  painter2.end();
 
 //  if(m_line==63) {
   if(m_bDecodeFinished) {
@@ -181,12 +156,17 @@ void CPlotter::paintEvent(QPaintEvent *)                    // paintEvent()
     m_bDecodeFinished=false;
   }
 
-  m_paintAllZoom=false;
-  x00=x0;
+  m_zoomFirstBin=x0;
 
   QRect target2(0,h+60,w,h);           // (x,y,width,height)
   QRect source2(0,0,w,h);
   painter.drawPixmap(target2,m_ZoomWaterfallPixmap,source2);
+  if(!m_zoomTimestamps.isEmpty()) {
+    painter.setClipRect(target2);
+    painter.setPen(m_ColorTbl[255]);
+    for(auto const& timestamp : m_zoomTimestamps)
+      painter.drawText(5,target2.top()+10+timestamp.row,timestamp.text);
+  }
   m_paintEventBusy=false;
 }
 
@@ -213,7 +193,12 @@ void CPlotter::draw(float s[], int i0, float splot[])                 //draw()
   //(must do this before attaching a QPainter object)
   m_WaterfallPixmap.scroll(0,1,0,0,w,h);
   m_ZoomWaterfallPixmap.scroll(0,1,0,0, w, h);
-  memmove(&m_zwf[m_nfft],m_zwf,m_nfft*(h-1));
+  m_zoomRows = std::min({m_zoomRows+1, h, kMaxZoomHistory});
+  memmove(&m_zwf[m_nfft],m_zwf,m_nfft*(m_zoomRows-1));
+  for(auto& timestamp : m_zoomTimestamps) ++timestamp.row;
+  while(!m_zoomTimestamps.isEmpty() && m_zoomTimestamps.last().row>=m_zoomRows)
+    m_zoomTimestamps.removeLast();
+
   QPainter painter1(&m_WaterfallPixmap);
   QPainter painter2D(&m_2DPixmap);
 
@@ -291,10 +276,10 @@ void CPlotter::draw(float s[], int i0, float splot[])                 //draw()
   if(s[0]>1.0e29) m_line=0;
   m_line++;
   if(m_line == 13) {
-    UTCstr();
+    auto const timestamp = utcTimestamp();
     painter1.setPen(m_ColorTbl[255]);
-    painter1.drawText(5,10,m_sutc);
-    m_paintAllZoom=true;
+    painter1.drawText(5,10,timestamp);
+    m_zoomTimestamps.prepend({0,timestamp});
   }
   update();                              //trigger a new paintEvent
 }
@@ -341,7 +326,7 @@ void CPlotter::rebuildWideFromHistory()
   }
 }
 
-void CPlotter::UTCstr()
+QString CPlotter::utcTimestamp() const
 {
   int ihr,imin;
   if(datcom_.ndiskdat != 0) {
@@ -353,7 +338,7 @@ void CPlotter::UTCstr()
     ihr=imin/60;
     imin=imin % 60;
   }
-  m_sutc = QString {"%1:%2"}.arg (ihr,2,10,QLatin1Char('0')).arg (imin,2,10,QLatin1Char('0'));
+  return QString {"%1:%2"}.arg (ihr,2,10,QLatin1Char('0')).arg (imin,2,10,QLatin1Char('0'));
 }
 
 void CPlotter::DrawOverlay()                                 //DrawOverlay()
@@ -564,7 +549,10 @@ int CPlotter::XfromFreq(float f)                               //XfromFreq()
 float CPlotter::FreqfromX(int x)                               //FreqfromX()
 {
   float w = m_WaterfallPixmap.width();
-  double f =m_CenterFreq - 0.5*m_fSpan + m_fSpan * x/w;
+  // Measure from the left edge of the picture and scale, m_StartFreq.  m_CenterFreq is snapped
+  // to a 5 kHz grid (SetCenterFreq), so using it here put every click up to 2.5 kHz away from
+  // the frequency the scale and waterfall show at that pixel.
+  double f =m_StartFreq + m_fSpan * x/w;
   return f;
 }
 
@@ -680,7 +668,7 @@ int CPlotter::getPlotGain()                               //getPlotGain()
 void CPlotter::SetCenterFreq(int f)                   //setCenterFreq()
 {
 // f is the integer kHz portion of cfreq, from Linrad packets
-  if(f<0) f=m_nkhz;
+  if(f<0) f=m_nkhz.value_or(0);
   int ns = (f+m_FreqOffset-0.5*m_fSpan)/5.0 + 0.5;
   double fs = 5*ns;
   m_CenterFreq = fs + 0.5*m_fSpan;
@@ -691,14 +679,14 @@ qint64 CPlotter::centerFreq()                             //centerFreq()
   return m_CenterFreq;
 }
 
-void CPlotter::SetStartFreq(quint64 f)                    //SetStartFreq()
+void CPlotter::SetStartFreq(double f)                    //SetStartFreq()
 {
   m_StartFreq=f;
 //    resizeEvent(NULL);
   DrawOverlay();
 }
 
-qint64 CPlotter::startFreq()                              //startFreq()
+double CPlotter::startFreq()                              //startFreq()
 {
   return m_StartFreq;
 }
@@ -847,18 +835,9 @@ void CPlotter::setNSpan(int n)                                  //setNSpan()
 void CPlotter::applySpan(int n)                                 //applySpan()
 {
   m_nSpan=n;
-  int const w=m_WaterfallPixmap.width();
-  if(m_WaterfallPixmap.isNull() || w<=0) return;   //Not sized yet: the span is used when it is
-
-  // DrawOverlay() recomputes m_binsPerPixel and m_fSpan from m_nSpan.  Then centre the new span on
-  // the same frequency as each new spectrum does (WideGraph::dataSink2), so that the history
-  // rebuilt below lines up with the scale.
+  if(m_WaterfallPixmap.isNull()) return;
   DrawOverlay();
-  double const df=m_fSample/double(m_nfft);
-  qint64 const sf=m_nkhz - 0.5*w*m_binsPerPixel*df/1000.0;
-  SetStartFreq(sf);                                //Redraws the overlay
-  rebuildWideFromHistory();
-  m_paintAllZoom=true;
+  rebuildWaterfalls();
   update();
 }
 
@@ -937,7 +916,7 @@ void CPlotter::setMode65(int n)
 void CPlotter::set2Dspec(bool b)
 {
   m_2Dspec=b;
-  m_paintAllZoom=!b;
+  if(!b) m_zoomFirstBin.reset();
   DrawOverlay();                         //Redraw scales and ticks
   update();                              //trigger a new paintEvent}
 }

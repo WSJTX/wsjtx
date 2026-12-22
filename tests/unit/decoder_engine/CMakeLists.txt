@@ -202,8 +202,18 @@ add_executable (test_decoder_engine_fst4 test_decoder_engine_fst4.c)
 set_target_properties (test_decoder_engine_fst4 PROPERTIES LINKER_LANGUAGE CXX)
 target_include_directories (test_decoder_engine_fst4 PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_decoder_engine_fst4 PRIVATE test_decoder_engine_fst4_signal Threads::Threads)
-add_test (NAME test_decoder_engine_fst4 COMMAND test_decoder_engine_fst4 --small-stack)
-set_tests_properties (test_decoder_engine_fst4 PROPERTIES TIMEOUT 360
+set (fst4_engine_args --small-stack)
+set (fst4_engine_timeout 360)
+if (WSJT_ENABLE_TSAN)
+  if (WSJT_ENABLE_EXTENDED_TSAN_TESTS)
+    # The full one-thread suite can take more than 20 minutes under TSan.
+    set (fst4_engine_timeout 7200)
+  else ()
+    set (fst4_engine_args --small-stack-smoke)
+  endif ()
+endif ()
+add_test (NAME test_decoder_engine_fst4 COMMAND test_decoder_engine_fst4 ${fst4_engine_args})
+set_tests_properties (test_decoder_engine_fst4 PROPERTIES TIMEOUT ${fst4_engine_timeout}
   ENVIRONMENT "OMP_DYNAMIC=FALSE;OMP_NUM_THREADS=1;OMP_THREAD_LIMIT=1;OMP_STACKSIZE=1M")
 option (WSJT_ENABLE_FST4_LONG_TESTS "Run FST4 engine long-period regressions." OFF)
 if (WSJT_ENABLE_FST4_LONG_TESTS)
@@ -293,6 +303,25 @@ add_test (NAME test_jt4_12000_read_extent COMMAND ${CMAKE_COMMAND}
 set_tests_properties (test_jt4_12000_read_extent PROPERTIES
   FIXTURES_REQUIRED jt4_engine_wav LABELS "decoder;jt4;integration" TIMEOUT 60)
 
+if (WSJT_ENABLE_TSAN)
+  set_tests_properties (test_decoder_engine PROPERTIES TIMEOUT 360)
+  if (TEST test_decoder_engine_omp)
+    set_tests_properties (test_decoder_engine_omp PROPERTIES TIMEOUT 360)
+    set_property (TEST test_decoder_engine_omp test_decoder_engine_ft4_omp
+      APPEND PROPERTY ENVIRONMENT "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+  endif ()
+  set_property (TEST
+    test_decoder_engine
+    test_decoder_engine_ft4
+    test_decoder_engine_jt65_host
+    test_decoder_engine_q65_host
+    test_decoder_engine_q65_host_contest
+    test_decoder_engine_fst4_host
+    test_decoder_engine_jt4_host
+    test_jt4_engine_cli
+    test_jt4_12000_read_extent
+    APPEND PROPERTY ENVIRONMENT "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()
 
 add_executable (test_decoder_engine_wspr test_decoder_engine_wspr.c)
 set_target_properties (test_decoder_engine_wspr PROPERTIES LINKER_LANGUAGE CXX)

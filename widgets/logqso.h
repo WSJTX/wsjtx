@@ -50,6 +50,7 @@ protected:
 
 private:
   void loadSettings ();
+  void loadComments ();
   void storeSettings () const;
   void propModeChanged ();
   void commentsChanged(const QString& text);

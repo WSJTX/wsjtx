@@ -1,0 +1,111 @@
+CW mode sends Morse code from the keyboard. The mode is *transmit
+only*: received CW is copied by ear, in the time-honored way. Nothing
+appears in the decode windows, and there is no automatic timing or
+sequencing of messages. A transmission starts when you key up and
+lasts as long as you have something to send. CW shares the JTTY main
+window controls and keyboard conventions. CW can be used on any band,
+but one of its main purposes is CW EME, with transmitted and received
+frequencies automatically following one of the supported Doppler
+tracking methods.
+
+.Transceiver setup
+
+CW mode transmits a keyed and shaped audio tone through the SSB
+transmitter, as in other _WSJT-X_ modes, with the tone sent at your
+selected *Tx* audio frequency. The normal choice is 1500 Hz, near the
+middle of a typical SSB passband. The radio should be in USB or USB-D
+mode when transmitting. The same mode can be used for receiving, but
+you might prefer to receive in CW mode with a narrower filter.
+
+With *Mode* set to *Data/Pkt* or *USB* on the *File | Settings |
+Radio* tab, _WSJT-X_ puts the radio in that mode. With *Mode* =
+*None*, set the radio to USB or USB-D yourself. Then select one of the
+following options for *Split Operation* on the same tab:
+
+- *None*: _WSJT-X_ uses a single VFO and sets its frequency when you
+  change band or frequency, but receives and transmits on the same
+  frequency and makes no Doppler corrections. Not suitable for EME
+  with Doppler tracking.
+
+- *Fake It*: _WSJT-X_ uses a single VFO, retuning it between receiving
+  and transmitting so that each is on the frequency required, Doppler
+  corrections included.
+
+- *Rig*: _WSJT-X_ will use VFO A for receiving and VFO B for
+  transmitting. If *Rx VFO = CW* is checked, VFO A will be set to CW
+  for receiving, and you may set the rig's Rx filter bandwidth as
+  desired for best CW reception.
+
+With either *Rig* or *Fake It*, the program will adjust Tx dial
+frequency so that for terrestrial work you are on the other station's
+frequency, and for EME your Tx frequency will be set to that required
+for the Doppler tracking method selected in the *Astronomical Data*
+window.
+
+.Transmitting
+
+Type or use F-Keys to enter text into the *Send message* box. If focus
+is currently in some other editable widget, click in the *Send message*
+box first.
+
+- Press *F9* to turn PTT on. Any text in the box is sent at once, one
+character at a time, and you can keep typing while it goes out. If the
+box runs empty while PTT is on, the transmitter stays keyed and
+silent, waiting for more.
+
+- Press *F9* again to turn PTT off. Whatever is already in the box is
+sent first, then PTT drops. With PTT off you can type ahead: compose
+your next transmission while the other station is sending, then press
+*F9* (or an F-key) to send it.
+
+- *Send message* sends what is in the box and then returns to receive,
+like pressing *F9* twice.
+
+- *Esc* stops a transmission immediately and clears the *Tx message*
+box.
+
+- Check *Lower case* if you find lower-case text easier to read. Morse
+carries no case, so this affects only what you see.
+
+Letters, digits, and the punctuation marks *. , / ? = + : -* are sent.
+Macro tokens are expanded before transmission. Other characters with
+no Morse equivalent are silently skipped.
+
+Text in the box changes appearance as a transmission progresses. Text
+you can still edit is plain. Text committed for transmission turns
+gray and can no longer be changed. Text already sent is highlighted in
+the same color as your transmissions in the *QSO Frequency* window,
+one character at a time. When PTT drops, already-sent text is removed
+from the box, but anything you have typed ahead remains.
+
+A label below *Send message* shows the number of characters sent and
+the total to be sent.
+
+An indicator label above *Send message* shows the transmitter state:
+*Tx* (red) while sending, *Idle* (orange) while PTT is on with nothing
+to send, *Tx -> Rx* (pink) while queued text finishes after you turn
+PTT off, and *Rx* (green) while monitoring. It is blank when *Monitor*
+is off.
+
+NOTE: If you leave the transmitter keyed with nothing to send, PTT
+drops on its own after a time that depends on the code speed. Press
+*F9* to go back on the air.
+
+Each of your transmissions appears as one line in the *QSO Frequency*
+window, growing as each character is sent, and is written to
++ALL.TXT+ as one line when PTT drops. After an *Esc*, the line shows
+exactly what went out.
+
+.Function-Key Macros
+
+Function keys *F1* through *F8*, and *Shift+F1* through *Shift+F8*,
+send programmable macros, exactly as in JTTY, and the same 16 macros
+appear as a 4×4 grid of buttons on the panel. The *%M*, *%H*, *%R*,
+*%Y*, *%[* and *%]* tokens all work in CW and will likely be among the
+most useful.  Token *%R* expands to the text in the box labeled *Rpt:*,
+and *%Y* expands to that in *Name:*.
+
+CW has its own macro sets, separate from JTTY's: *CQ*, *Answer* and
+*Chat*, in place of JTTY's *Run*, *S&P* and *Chat*. Editing them does
+not disturb your JTTY macros, and vice versa. Click *Edit F-key
+macros...* to change them.

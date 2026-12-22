@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Where the long decode-thread rows (label decode-thread-long) are left out.
 
-ci-cd/DEVELOPMENT_WORKFLOW.md, Test Failure Policy: armhf and macOS Intel always
-leave them out, and every leg does in a release build, a run from a tag or a
-release/ branch other than its push CI. Each test pins a ctest command whole,
+ci-cd/DEVELOPMENT_WORKFLOW.md, Test Failure Policy: macOS Intel always leaves
+them out. ARMHF runs them only on request. Release builds leave them out
+on all platforms. Each test pins a ctest command whole,
 so an added exclusion fails it as surely as a dropped one.
 """
 
@@ -50,9 +50,13 @@ class DecodeThreadLongPolicyTests(unittest.TestCase):
         self.assertOneCtest(".github/workflows/build-windows.yml",
                             '          ctest --parallel 3 ${{ (' + RELEASE + ')' + EXCLUDE + ' ' + OUTPUTS + '\n')
 
-    def test_armhf_always_leaves_them_out(self):
-        self.assertOneCtest(".github/scripts/validate-linux-armhf-runtime.sh",
-                            '      ctest --parallel 3 -LE decode-thread-long ' + OUTPUTS + '\n')
+    def test_armhf_only_runs_long_and_runtime_tests_in_the_all_profile(self):
+        text = self.read(".github/scripts/validate-linux-armhf-runtime.sh")
+        self.assertIn("standard) filters=(-LE '^(decode-thread-long|runtime)$') ;;", text)
+        self.assertIn("all) filters=() ;;", text)
+        self.assertIn('if [ "$ARMHF_TESTS" != skip ]; then', text)
+        self.assertIn('      ctest --parallel 3 "${filters[@]}" ' + OUTPUTS + '\n', text)
+        self.assertEqual(text.count("ctest "), 1, "one ctest command")
 
 
 if __name__ == "__main__":

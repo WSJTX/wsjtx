@@ -20,7 +20,6 @@
 #include <QWheelEvent>
 #include <QWindow>
 
-#include "models/DecodeHighlightingModel.hpp"
 #include "widgets/SettingsDialogLayout.hpp"
 #include "widgets/Theme.hpp"
 
@@ -40,14 +39,11 @@ namespace
         }
 
       ui.setupUi (&dialog);
-      highlighting_model.set_font (dialog.font ());
-      ui.highlighting_list_view->setModel (&highlighting_model);
       SettingsDialogLayout::install (ui);
     }
 
     QDialog dialog;
     Ui::configuration_dialog ui;
-    DecodeHighlightingModel highlighting_model;
   };
 
   QList<QWidget *> scrollablePages (Ui::configuration_dialog const& ui)
@@ -59,8 +55,6 @@ namespace
       ui.reporting_tab,
       ui.colors_tab,
       ui.advanced_tab,
-      ui.alerts_tab,
-      ui.filters_tab,
     };
   }
 
@@ -74,9 +68,8 @@ namespace
       ui.reporting_tab,
       ui.frequencies_tab,
       ui.colors_tab,
+      ui.decode_rules_tab,
       ui.advanced_tab,
-      ui.alerts_tab,
-      ui.filters_tab,
     };
   }
 
@@ -165,7 +158,7 @@ private Q_SLOTS:
   void keyboardFocusRevealsOffscreenControls ();
   void queuedRevealIgnoresUnfocusedControl ();
   void wheelEventsScrollThePage ();
-  void colorsPageOwnsVerticalScrolling ();
+  void decodeRulesPageKeepsEditingAndAudioReachable ();
   void audioPathsFollowInterfaceTheme ();
   void menuActionButtonsReservePopupIndicatorSpace ();
 };
@@ -228,9 +221,8 @@ void TestConfigurationDialogLayout::pagesRetainIdentityAndScrollingPolicy ()
     "reporting_tab",
     "frequencies_tab",
     "colors_tab",
+    "decode_rules_tab",
     "advanced_tab",
-    "alerts_tab",
-    "filters_tab",
   };
 
   QCOMPARE (ui.configuration_tabs->count (), page_names.size ());
@@ -240,6 +232,17 @@ void TestConfigurationDialogLayout::pagesRetainIdentityAndScrollingPolicy ()
       QCOMPARE (pages.at (index)->objectName (), page_names.at (index));
       QVERIFY (!ui.configuration_tabs->tabText (index).isEmpty ());
     }
+  QCOMPARE (ui.configuration_tabs->tabText (ui.configuration_tabs->indexOf (ui.colors_tab)),
+            QStringLiteral ("Logbook"));
+  QCOMPARE (ui.configuration_tabs->tabText (ui.configuration_tabs->indexOf (ui.decode_rules_tab)),
+            QStringLiteral ("Colors && Alerts"));
+  QVERIFY (ui.colors_tab->isAncestorOf (ui.logging_group_box));
+  QVERIFY (ui.colors_tab->isAncestorOf (ui.LotW_CSV_fetch_push_button));
+  QVERIFY (ui.advanced_tab->isAncestorOf (ui.reference_databases_group_box));
+  for (auto * button : {ui.CTY_download_button, ui.CALL3_download_button, ui.CALL3_EME_download_button})
+    QVERIFY (ui.reference_databases_group_box->isAncestorOf (button));
+  QVERIFY (ui.reporting_tab->isAncestorOf (ui.gbCloudlog));
+  QVERIFY (ui.reporting_tab->isAncestorOf (ui.gbEQSL));
 
   SettingsDialogLayout::install (ui);
   for (auto * page : scrollablePages (ui))
@@ -266,8 +269,8 @@ void TestConfigurationDialogLayout::pagesRetainIdentityAndScrollingPolicy ()
   QVERIFY (general_scroll_area->widget ()->isAncestorOf (ui.callsign_line_edit));
   QCOMPARE (ui.callsign_label->buddy (), ui.callsign_line_edit);
   auto * colors_scroll_area = SettingsDialogLayout::pageScrollArea (ui.colors_tab);
-  QVERIFY (colors_scroll_area->widget ()->isAncestorOf (ui.highlighting_list_view));
-  QCOMPARE (ui.highlighting_list_view->verticalScrollBarPolicy (), Qt::ScrollBarAlwaysOff);
+  QVERIFY (colors_scroll_area->widget ()->isAncestorOf (ui.history_sources_push_button));
+  QCOMPARE (SettingsDialogLayout::pageScrollArea (ui.decode_rules_tab), nullptr);
   QCOMPARE (SettingsDialogLayout::pageScrollArea (ui.tx_macros_tab), nullptr);
   QCOMPARE (SettingsDialogLayout::pageScrollArea (ui.frequencies_tab), nullptr);
   QVERIFY (ui.configuration_tabs->tabBar ()->usesScrollButtons ());
@@ -420,6 +423,16 @@ void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry ()
   auto * audio_scroll_area = SettingsDialogLayout::pageScrollArea (ui.audio_tab);
   QVERIFY (audio_scroll_area);
   QVERIFY (isFullyInside (ui.hamlib_audio_rx_group_box, audio_scroll_area->widget ()));
+  // The offscreen fallback font can make a single checkbox wider than the viewport.
+  auto const checkbox_width = qMax (ui.hamlib_audio_rx_check_box->sizeHint ().width (),
+                                    ui.hamlib_audio_tx_check_box->sizeHint ().width ());
+  auto const compact_size = dialog.size ();
+  auto const extra_width = checkbox_width + 2 - audio_scroll_area->viewport ()->width ();
+  if (extra_width > 0)
+    {
+      dialog.resize (dialog.width () + extra_width, dialog.height ());
+      settleLayouts ();
+    }
   for (auto * control : QList<QWidget *> {ui.hamlib_audio_rx_check_box, ui.hamlib_audio_tx_check_box,
                             ui.hamlib_audio_rx_attenuation_spin_box})
     {
@@ -438,6 +451,7 @@ void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry ()
             .arg (control->width ()).arg (control->height ())));
     }
 
+  dialog.resize (compact_size);
   ui.configuration_tabs->setCurrentWidget (ui.advanced_tab);
   settleLayouts ();
   for (auto * label : {ui.best_sp_explanation_label, ui.best_sp_matching_explanation_label})
@@ -462,29 +476,6 @@ void TestConfigurationDialogLayout::compactControlsKeepNaturalGeometry ()
         }
     }
 
-  ui.configuration_tabs->setCurrentWidget (ui.colors_tab);
-  for (int width : {420, 640, 1100})
-    {
-      dialog.resize (width, 480);
-      settleLayouts ();
-      QCOMPARE (dialog.width (), width);
-      auto * up = ui.move_highlighting_up_push_button;
-      auto * down = ui.move_highlighting_down_push_button;
-      for (auto * button : {up, down})
-        {
-          QVERIFY (button->width () >= button->minimumSizeHint ().width ());
-          QVERIFY2 (button->width () <= button->sizeHint ().width () + 2,
-                    qPrintable (QString {"%1 dialogWidth=%2 actual=%3 hint=%4"}
-                      .arg (button->objectName ()).arg (width)
-                      .arg (sizeText (button->size ()), sizeText (button->sizeHint ()))));
-          QVERIFY (isFullyInside (button, ui.groupBox_12));
-        }
-      QVERIFY (qAbs (up->geometry ().center ().y ()
-                     - down->geometry ().center ().y ()) <= 2);
-      QVERIFY (ui.highlighting_actions_tool_button->geometry ().right ()
-               < up->geometry ().left ());
-      QVERIFY (up->geometry ().right () < down->geometry ().left ());
-    }
 }
 
 void TestConfigurationDialogLayout::constrainedDialogKeepsNavigationAndActionsReachable_data ()
@@ -663,18 +654,18 @@ void TestConfigurationDialogLayout::keyboardFocusRevealsOffscreenControls ()
       return dialog.isActiveWindow () && target->isVisible () && target->isEnabled ();
     }, 10000);
   };
-  ui.configuration_tabs->setCurrentWidget (ui.advanced_tab);
+  ui.configuration_tabs->setCurrentWidget (ui.reporting_tab);
   showDialog (dialog, {620, 360});
 
-  auto * advanced_scroll_area = SettingsDialogLayout::pageScrollArea (ui.advanced_tab);
-  auto * vertical_scroll_bar = advanced_scroll_area->verticalScrollBar ();
+  auto * reporting_scroll_area = SettingsDialogLayout::pageScrollArea (ui.reporting_tab);
+  auto * vertical_scroll_bar = reporting_scroll_area->verticalScrollBar ();
   QVERIFY (vertical_scroll_bar->maximum () > 0);
   vertical_scroll_bar->setValue (vertical_scroll_bar->minimum ());
-  advanced_scroll_area->horizontalScrollBar ()->setValue (
-    advanced_scroll_area->horizontalScrollBar ()->minimum ());
+  reporting_scroll_area->horizontalScrollBar ()->setValue (
+    reporting_scroll_area->horizontalScrollBar ()->minimum ());
   settleLayouts ();
 
-  QVERIFY (!isFullyVisible (ui.pbTestCloudlog, advanced_scroll_area));
+  QVERIFY (!isFullyVisible (ui.pbTestCloudlog, reporting_scroll_area));
   auto const button_box_geometry = geometryIn (ui.configuration_dialog_button_box, &dialog);
   QVERIFY2 (prepare_focus (ui.pbTestCloudlog), qPrintable (focus_diagnostics (ui.pbTestCloudlog)));
   ui.pbTestCloudlog->setFocus (Qt::TabFocusReason);
@@ -682,58 +673,8 @@ void TestConfigurationDialogLayout::keyboardFocusRevealsOffscreenControls ()
   QTRY_VERIFY2_WITH_TIMEOUT (QApplication::focusWidget () == ui.pbTestCloudlog,
                             qPrintable (focus_diagnostics (ui.pbTestCloudlog)), 10000);
   QTRY_VERIFY (vertical_scroll_bar->value () > vertical_scroll_bar->minimum ());
-  QTRY_VERIFY (isFullyVisible (ui.pbTestCloudlog, advanced_scroll_area));
+  QTRY_VERIFY (isFullyVisible (ui.pbTestCloudlog, reporting_scroll_area));
   QCOMPARE (geometryIn (ui.configuration_dialog_button_box, &dialog), button_box_geometry);
-
-  ui.configuration_tabs->setCurrentWidget (ui.filters_tab);
-  dialog.resize ({420, 480});
-  settleLayouts ();
-  auto * filters_scroll_area = SettingsDialogLayout::pageScrollArea (ui.filters_tab);
-  auto * horizontal_scroll_bar = filters_scroll_area->horizontalScrollBar ();
-  QVERIFY (horizontal_scroll_bar->maximum () > 0);
-  auto * ok = ui.configuration_dialog_button_box->button (QDialogButtonBox::Ok);
-  QVERIFY2 (prepare_focus (ok), qPrintable (focus_diagnostics (ok)));
-  ok->setFocus (Qt::TabFocusReason);
-  QTRY_VERIFY2_WITH_TIMEOUT (QApplication::focusWidget () == ok,
-                            qPrintable (focus_diagnostics (ok)), 10000);
-  horizontal_scroll_bar->setValue (horizontal_scroll_bar->maximum ());
-  filters_scroll_area->verticalScrollBar ()->setValue (
-    filters_scroll_area->verticalScrollBar ()->minimum ());
-  settleLayouts ();
-  auto const filters_button_box_geometry = geometryIn (
-    ui.configuration_dialog_button_box, &dialog);
-
-  auto * left_side_control = ui.Territory1;
-  auto const initial_horizontal_position = horizontal_scroll_bar->value ();
-  QVERIFY (!isFullyVisible (left_side_control, filters_scroll_area));
-  QVERIFY2 (prepare_focus (left_side_control), qPrintable (focus_diagnostics (left_side_control)));
-  left_side_control->setFocus (Qt::TabFocusReason);
-  QTRY_VERIFY2_WITH_TIMEOUT (QApplication::focusWidget () == left_side_control,
-                            qPrintable (focus_diagnostics (left_side_control)), 10000);
-  QTRY_VERIFY (horizontal_scroll_bar->value () < initial_horizontal_position);
-  QTRY_VERIFY (isFullyVisible (left_side_control, filters_scroll_area));
-  QCOMPARE (geometryIn (ui.configuration_dialog_button_box, &dialog),
-            filters_button_box_geometry);
-
-  ui.configuration_tabs->setCurrentWidget (ui.colors_tab);
-  settleLayouts ();
-  auto * colors_scroll_area = SettingsDialogLayout::pageScrollArea (ui.colors_tab);
-  QVERIFY2 (prepare_focus (ui.move_highlighting_up_push_button),
-            qPrintable (focus_diagnostics (ui.move_highlighting_up_push_button)));
-  ui.move_highlighting_up_push_button->setFocus (Qt::TabFocusReason);
-  QTRY_VERIFY2_WITH_TIMEOUT (QApplication::focusWidget () == ui.move_highlighting_up_push_button,
-                            qPrintable (focus_diagnostics (ui.move_highlighting_up_push_button)), 10000);
-  QTRY_VERIFY (isFullyVisible (ui.move_highlighting_up_push_button, colors_scroll_area));
-  QCOMPARE (ui.move_highlighting_up_push_button->nextInFocusChain (),
-            ui.move_highlighting_down_push_button);
-  QCOMPARE (ui.move_highlighting_down_push_button->previousInFocusChain (),
-            ui.move_highlighting_up_push_button);
-  QVERIFY2 (prepare_focus (ui.move_highlighting_down_push_button),
-            qPrintable (focus_diagnostics (ui.move_highlighting_down_push_button)));
-  ui.move_highlighting_down_push_button->setFocus (Qt::TabFocusReason);
-  QTRY_VERIFY2_WITH_TIMEOUT (QApplication::focusWidget () == ui.move_highlighting_down_push_button,
-                            qPrintable (focus_diagnostics (ui.move_highlighting_down_push_button)), 10000);
-  QTRY_VERIFY (isFullyVisible (ui.move_highlighting_down_push_button, colors_scroll_area));
 }
 
 void TestConfigurationDialogLayout::queuedRevealIgnoresUnfocusedControl ()
@@ -741,7 +682,7 @@ void TestConfigurationDialogLayout::queuedRevealIgnoresUnfocusedControl ()
   DialogFixture fixture;
   auto& dialog = fixture.dialog;
   auto& ui = fixture.ui;
-  ui.configuration_tabs->setCurrentWidget (ui.advanced_tab);
+  ui.configuration_tabs->setCurrentWidget (ui.reporting_tab);
   showDialog (dialog, {620, 360});
   dialog.raise ();
   dialog.activateWindow ();
@@ -750,7 +691,7 @@ void TestConfigurationDialogLayout::queuedRevealIgnoresUnfocusedControl ()
   auto * footer_button = ui.configuration_dialog_button_box->button (QDialogButtonBox::Ok);
   footer_button->setFocus ();
   QCOMPARE (QApplication::focusWidget (), footer_button);
-  auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.advanced_tab);
+  auto * scroll_area = SettingsDialogLayout::pageScrollArea (ui.reporting_tab);
   QCoreApplication::sendPostedEvents (scroll_area, QEvent::MetaCall);
   auto * scroll_bar = scroll_area->verticalScrollBar ();
   QVERIFY (scroll_bar->maximum () > scroll_bar->minimum ());
@@ -787,42 +728,28 @@ void TestConfigurationDialogLayout::wheelEventsScrollThePage ()
 
 }
 
-void TestConfigurationDialogLayout::colorsPageOwnsVerticalScrolling ()
+void TestConfigurationDialogLayout::decodeRulesPageKeepsEditingAndAudioReachable ()
 {
-  // Match Configuration::impl::impl, which installs page scroll areas before attaching models.
-  QDialog dialog;
-  Ui::configuration_dialog ui;
-  ui.setupUi (&dialog);
-  SettingsDialogLayout::install (ui);
-  DecodeHighlightingModel highlighting_model;
-  highlighting_model.set_font (dialog.font ());
-  ui.highlighting_list_view->setModel (&highlighting_model);
+  DialogFixture fixture;
+  auto& ui = fixture.ui;
+  ui.configuration_tabs->setCurrentWidget (ui.decode_rules_tab);
+  showDialog (fixture.dialog, {560, 420});
 
-  ui.configuration_tabs->setCurrentWidget (ui.colors_tab);
-  showDialog (dialog, {900, 920});
-  auto const * model = ui.highlighting_list_view->model ();
-  QVERIFY (model);
-  auto const last_row = model->index (model->rowCount () - 1, 0);
-  QVERIFY (last_row.isValid ());
-  QVERIFY (ui.highlighting_list_view->viewport ()->rect ().contains (
-    ui.highlighting_list_view->visualRect (last_row)));
-
-  dialog.resize ({620, 360});
+  QCOMPARE (SettingsDialogLayout::pageScrollArea (ui.decode_rules_tab), nullptr);
+  QCOMPARE (ui.voicesLabel->buddy (), ui.voices_combo_box);
+  QCOMPARE (ui.alert_sound_output_label->buddy (), ui.alert_sound_output_combo_box);
+  for (auto * control : QList<QWidget *> {ui.pbAlerts, ui.voices_combo_box, ui.manage_alert_sounds,
+                                          ui.alert_sound_output_label, ui.alert_sound_output_combo_box,
+                                          ui.pb_test_alerts,
+                                          ui.decode_rule_audio_notice, ui.decode_rules_editor_host})
+    {
+      QVERIFY (control->isVisibleTo (&fixture.dialog));
+      QVERIFY (ui.decode_rules_tab->rect ().contains (geometryIn (control, ui.decode_rules_tab)));
+    }
+  auto const compact_width = ui.voices_combo_box->width ();
+  fixture.dialog.resize (fixture.dialog.width () + 400, fixture.dialog.height ());
   settleLayouts ();
-
-  auto * page_scroll_area = SettingsDialogLayout::pageScrollArea (ui.colors_tab);
-  auto * page_scroll_bar = page_scroll_area->verticalScrollBar ();
-  QCOMPARE (ui.highlighting_list_view->model ()->rowCount (), 16);
-  QCOMPARE (ui.highlighting_list_view->verticalScrollBarPolicy (), Qt::ScrollBarAlwaysOff);
-  QCOMPARE (ui.highlighting_list_view->verticalScrollBar ()->maximum (), 0);
-  QVERIFY (page_scroll_bar->maximum () > 0);
-  QVERIFY (ui.highlighting_list_view->viewport ()->rect ().contains (
-    ui.highlighting_list_view->visualRect (last_row)));
-
-  page_scroll_bar->setValue (page_scroll_bar->minimum ());
-  sendWheelEvent (ui.highlighting_list_view->viewport (), {0, -120});
-  QVERIFY (page_scroll_bar->value () > page_scroll_bar->minimum ());
-  QCOMPARE (ui.highlighting_list_view->verticalScrollBar ()->value (), 0);
+  QVERIFY (ui.voices_combo_box->width () > compact_width);
 }
 
 void TestConfigurationDialogLayout::audioPathsFollowInterfaceTheme ()
@@ -870,9 +797,6 @@ void TestConfigurationDialogLayout::menuActionButtonsReservePopupIndicatorSpace 
   QPushButton * const buttons[] {
     ui.frequencies_actions_tool_button,
     ui.stations_actions_tool_button,
-    ui.highlighting_actions_tool_button,
-    ui.color_presets_tool_button,
-    ui.reset_highlighting_tool_button,
   };
   for (auto * button : buttons)
     {

@@ -469,7 +469,10 @@ git() {
         self.assertEqual(PUBLISH.count("actions: write"), 1)
         self.assertIn("\npermissions:\n  contents: read\n  packages: write\n", PUBLISH)
         write_jobs = {name for name, body in self.warmer_jobs().items() if "actions: write" in body}
-        self.assertEqual(write_jobs, {"refresh-linux-images", "refresh-tsan-image", "prune-linux-ccache"})
+        self.assertEqual(
+            write_jobs,
+            {"refresh-linux-images", "refresh-tsan-image", "prune-linux-ccache", "prune-msys2-cache"},
+        )
 
     def test_ci_rerun_only_retries_first_attempts_blocked_on_the_promoted_image(self):
         spec = importlib.util.spec_from_file_location(
@@ -777,6 +780,7 @@ git() {
         environment = {
             **os.environ, "ARMHF_DISTRO": "bookworm", "ARCH": "x86_64",
             "ARMHF_BUILD": "false", "ARMHF_BUILD_ONLY": "false", "WSJTX_BUILD_QT_MAJOR": "6",
+            "ARMHF_TESTS": "skip", "BUILD_PACKAGES": "true", "RUNTIME_TESTS": "include",
             "IMAGE_SOURCE": "internal", "IMAGE_DIGEST": "",
             "ARMHF_CROSS_IMAGE_DIGEST": "",
             "REQUEST_REPOSITORY": "WSJTX/wsjtx", "GITHUB_REF": "refs/tags/v4.7.2",

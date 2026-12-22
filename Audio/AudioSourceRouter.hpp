@@ -68,6 +68,8 @@ private:
   unsigned m_downSampleFactor {1};
   AudioDevice::Channel m_channel {AudioDevice::Mono};
   bool m_started {false};
+  enum class DeviceState {Normal, Unavailable, Reopening};
+  DeviceState m_deviceState {DeviceState::Normal};
   bool m_suspended {true};
 };
 

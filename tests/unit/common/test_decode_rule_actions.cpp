@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <algorithm>
 
 #include "DecodeRuleActions.hpp"
 
@@ -29,6 +30,174 @@ class TestDecodeRuleActions : public QObject
   }
 
 private Q_SLOTS:
+  void editor_resolves_visibility_color_and_audio_independently ()
+  {
+    auto orange = action ("color", PolicyActionKind::Background, "sender");
+    orange.color_ = QColor {Qt::yellow};
+    auto blue = orange;
+    blue.color_ = QColor {Qt::blue};
+    auto wanted = rule ("wanted", {orange, action ("notify", PolicyActionKind::Notify, "Wanted")});
+    auto weak = rule ("weak", {blue, action ("hide", PolicyActionKind::SuppressVisibility, "band-activity"),
+                               action ("notify", PolicyActionKind::Notify, "DXcall")});
+    auto exception = rule ("exception", {action ("show", PolicyActionKind::AllowVisibility, "band-activity")});
+    DecodeContext context;
+    context.message_ = "CQ K1ABC FN42";
+
+    auto const decisions = [&] (QList<PolicyRule> const& rules) {
+      return editor_rule_effects (evaluate_editor_rules (PolicySet {rules}, context));
+    };
+    auto const hidden = decisions ({wanted, weak, exception});
+    QVERIFY (hidden.hide);
+    QCOMPARE (hidden.sender_background, orange.color_);
+    QCOMPARE (hidden.alert, QString {"Wanted"});
+
+    auto const shown = decisions ({exception, weak, wanted});
+    QVERIFY (!shown.hide);
+    QCOMPARE (shown.sender_background, blue.color_);
+    QCOMPARE (shown.alert, QString {"DXcall"});
+  }
+
+  void alert_cooldown_starts_on_acceptance_and_preview_is_read_only ()
+  {
+    using State = AlertCooldown::State;
+    using namespace std::chrono;
+    auto now = AlertCooldown::Clock::time_point {};
+    AlertCooldown cooldown {[&] {return now;}};
+    DecodeContext reception;
+    reception.band_ = "20m";
+    reception.mode_ = "FT8";
+    CallCandidate sender;
+    sender.full_callsign_ = "EA8/W1AW";
+    sender.is_target_ = true;
+    sender.grid_ = "IL18";
+    sender.provenance_[Field::Grid] = {FactSource::Decode};
+    reception.calls_ = {sender};
+    EditorRuleEffects effects;
+    effects.alert = "Wanted";
+    effects.alert_rule_id = "wanted";
+    effects.cooldown_seconds = 10;
+
+    auto const key = alert_cooldown_key (effects, reception);
+    QVERIFY (key.has_value ());
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::Ready);
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::Ready);
+    QVERIFY (cooldown.begin (key, effects.cooldown_seconds));
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::Pending);
+    QVERIFY (!cooldown.begin (key, effects.cooldown_seconds));
+    now += seconds {20};
+    cooldown.finish (key, false);
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::Ready);
+    QVERIFY (cooldown.begin (key, effects.cooldown_seconds));
+    now += seconds {20};
+    cooldown.finish (key, true);
+    now += milliseconds {9999};
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::CoolingDown);
+    QVERIFY (!cooldown.begin (key, effects.cooldown_seconds));
+
+    auto edited = effects;
+    edited.alert = "DXcall";
+    QCOMPARE (cooldown.state (alert_cooldown_key (edited, reception), edited.cooldown_seconds), State::CoolingDown);
+    edited.cooldown_seconds = 5;
+    QVERIFY (cooldown.begin (key, edited.cooldown_seconds));
+    cooldown.finish (key, false);
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::CoolingDown);
+
+    auto other = reception;
+    other.mode_ = "FT4";
+    QCOMPARE (cooldown.state (alert_cooldown_key (effects, other), effects.cooldown_seconds), State::Ready);
+    other = reception;
+    other.band_ = "6m";
+    QCOMPARE (cooldown.state (alert_cooldown_key (effects, other), effects.cooldown_seconds), State::Ready);
+    other = reception;
+    other.calls_[0].full_callsign_ = "W1AW";
+    QCOMPARE (cooldown.state (alert_cooldown_key (effects, other), effects.cooldown_seconds), State::Ready);
+    auto other_rule = effects;
+    other_rule.alert_rule_id = "independent";
+    QCOMPARE (cooldown.state (alert_cooldown_key (other_rule, reception), effects.cooldown_seconds), State::Ready);
+    other.playback_ = true;
+    QVERIFY (!alert_cooldown_key (effects, other));
+    now += milliseconds {1};
+    QCOMPARE (cooldown.state (key, effects.cooldown_seconds), State::Ready);
+    edited.cooldown_seconds = 120;
+    QCOMPARE (cooldown.state (key, edited.cooldown_seconds), State::CoolingDown);
+    QVERIFY (cooldown.begin (key, effects.cooldown_seconds));
+    cooldown.finish (key, true);
+
+    effects.cooldown_group = AlertGroup::Grid;
+    other = reception;
+    other.calls_[0].full_callsign_ = "EA8/VE3XYZ";
+    QVERIFY (alert_cooldown_key (effects, other) == alert_cooldown_key (effects, reception));
+    other.calls_[0].grid_ = "IL28";
+    QVERIFY (alert_cooldown_key (effects, other) != alert_cooldown_key (effects, reception));
+    other.calls_[0].provenance_.clear ();
+    QVERIFY (!alert_cooldown_key (effects, other));
+
+    effects.cooldown_group = AlertGroup::DXCC;
+    int lookups = 0;
+    other.geography_ = [&] (CallCandidate& candidate) {++lookups; candidate.dxcc_identity_ = {EntityKey::Namespace::CTYPrimaryPrefix, "EA8"};};
+    QVERIFY (alert_cooldown_key (effects, other));
+    QCOMPARE (lookups, 1);
+    effects.cooldown_seconds = 0;
+    QVERIFY (!alert_cooldown_key (effects, other));
+    QCOMPARE (lookups, 1);
+  }
+
+  void editor_combines_wanted_reasons_without_treating_alerts_as_wanted ()
+  {
+    auto const marked = action ("mark", PolicyActionKind::MarkWanted, "call-roster");
+    auto primary = rule ("primary", {marked}, 10);
+    primary.definition_.name_ = "Needed island";
+    auto fallback = rule ("fallback", {marked});
+    fallback.definition_.name_.clear ();
+    auto disabled = rule ("disabled", {marked});
+    disabled.definition_.enabled_ = false;
+    auto unrelated = rule ("unrelated", {marked});
+    unrelated.definition_.pattern_ = "W9XYZ";
+    auto const notify = rule ("notify-only", {action ("notify", PolicyActionKind::Notify, "Wanted")});
+    auto const context = context_for_message ("CQ K1ABC");
+
+    auto const plan = evaluate_editor_rules (PolicySet {{notify, primary, fallback, disabled, unrelated}}, context, false);
+    QVERIFY (plan.valid ());
+    auto const effects = editor_rule_effects (plan);
+    QCOMPARE (effects.wanted_rule_names, (QStringList {"Needed island", "fallback"}));
+    QCOMPARE (effects.alert, QString {"Wanted"});
+    QCOMPARE (effects.alert_rule_id, QString {"notify-only"});
+    QVERIFY (editor_rule_effects (evaluate_editor_rules (PolicySet {{notify}}, context)).wanted_rule_names.isEmpty ());
+  }
+
+  void editor_sender_negation_cannot_match_the_destination_or_a_missing_sender ()
+  {
+    auto exclude = rule ("except", {action ("hide", PolicyActionKind::SuppressVisibility, "band-activity")});
+    exclude.definition_.mode_ = PatternMode::Structured;
+    Expression call;
+    call.kind_ = Expression::Kind::Predicate;
+    call.condition_.field_ = Field::FullCallsign;
+    call.condition_.operator_ = Operator::EqualsAny;
+    call.condition_.values_ = QStringList {"K1ABC"};
+    exclude.definition_.expression_.kind_ = Expression::Kind::Not;
+    exclude.definition_.expression_.children_ << call;
+    PolicySet policy {{exclude}};
+    QVERIFY (policy.valid ());
+
+    DecodeContext context;
+    CallCandidate destination;
+    destination.full_callsign_ = "W9XYZ";
+    CallCandidate sender;
+    sender.full_callsign_ = "K1ABC";
+    sender.is_target_ = true;
+    context.calls_ = {destination, sender};
+    QVERIFY (!editor_rule_effects (evaluate_editor_rules (policy, context)).hide);
+    context.calls_.removeLast ();
+    auto const missing = evaluate_editor_rules (policy, context);
+    QVERIFY (!editor_rule_effects (missing).hide);
+    QVERIFY (std::any_of (missing.evaluation_.explanations_.cbegin (), missing.evaluation_.explanations_.cend (), [] (auto const& item) {
+      return item.kind_ == Expression::Kind::Not && item.outcome_ == Truth::Unknown;
+    }));
+    sender.full_callsign_ = "K2ABC";
+    context.calls_ << sender;
+    QVERIFY (editor_rule_effects (evaluate_editor_rules (policy, context)).hide);
+  }
+
   void semantic_reasons_are_additive_without_appearance ()
   {
     auto wanted = rule ("needed", {});
@@ -74,6 +243,18 @@ private Q_SLOTS:
     auto annotations_only = PolicySet {{wanted}}.evaluate (context);
     QCOMPARE (annotations_only.annotations_.size (), 1);
     QVERIFY (annotations_only.decisions_.isEmpty ());
+
+    context.calls_[0].dxcc_identity_ = {};
+    int lookups = 0;
+    context.geography_ = [&] (CallCandidate& call) {
+      ++lookups;
+      call.dxcc_identity_.value_ = "K";
+    };
+    auto const lazy = policies.evaluate (context, false);
+    QCOMPARE (lazy.annotations_.size (), plan.annotations_.size ());
+    QCOMPARE (lazy.annotations_.first ().subject_, plan.annotations_.first ().subject_);
+    QCOMPARE (lookups, 1);
+    QVERIFY (!context.calls_.first ().dxcc_identity_.valid ());
   }
 
   void annotations_require_valid_subject_and_scope ()
@@ -400,6 +581,31 @@ private Q_SLOTS:
     auto plan = PolicySet {{disabled, unmatched}}.evaluate (context_for_message ("CQ K1ABC"));
     QVERIFY (plan.valid ());
     QVERIFY (plan.decisions_.isEmpty ());
+  }
+
+  void editor_effects_resolve_row_and_sender_channels_independently ()
+  {
+    QColor const row_bg {"#224466"};
+    QColor const row_bg_low {"#664422"};
+    QColor const row_fg {"#f5f5f5"};
+    QColor const sender_bg {"#ffd76b"};
+    QColor const sender_fg {"#112233"};
+    auto high = rule ("high", {
+      {"rbg", PolicyActionKind::Background, ActionScope::Decode, "row", row_bg},
+      {"sfg", PolicyActionKind::Foreground, ActionScope::Decode, "sender", sender_fg},
+    }, 10);
+    auto low = rule ("low", {
+      {"rbg2", PolicyActionKind::Background, ActionScope::Decode, "row", row_bg_low},
+      {"rfg", PolicyActionKind::Foreground, ActionScope::Decode, "row", row_fg},
+      {"sbg", PolicyActionKind::Background, ActionScope::Decode, "sender", sender_bg},
+    }, 5);
+    auto const plan = evaluate_editor_rules (PolicySet {{high, low}}, context_for_message ("CQ K1ABC"));
+    QVERIFY (plan.valid ());
+    auto const effects = editor_rule_effects (plan);
+    QCOMPARE (effects.row_background, row_bg);
+    QCOMPARE (effects.row_foreground, row_fg);
+    QCOMPARE (effects.sender_background, sender_bg);
+    QCOMPARE (effects.sender_foreground, sender_fg);
   }
 };
 

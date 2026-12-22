@@ -67,7 +67,11 @@ namespace DecodeRules
               entry.provenance_.source_id_ = context.receiver_id_ + '/' + context.session_id_ + '/' + context.observation_id_;
               entry.provenance_.observed_at_ = context.observation_utc_.toUTC ();
               entry.provenance_.precision_ = grid.size ();
-              entry.provenance_.detail_ = QStringLiteral ("Directly decoded sender grid; receive period %1").arg (context.receive_period_id_);
+              auto const receive_context = QStringList {context.band_, context.mode_}.join (QLatin1Char {' '}).trimmed ();
+              entry.provenance_.detail_ = receive_context.isEmpty ()
+                ? QStringLiteral ("Sender grid decoded in receive period %1").arg (context.receive_period_id_)
+                : QStringLiteral ("Sender grid decoded on %1 in receive period %2")
+                    .arg (receive_context, context.receive_period_id_);
               ordered_.emplace (entry.order_, key);
               entries_.insert (key, entry);
               found = entries_.find (key);
@@ -79,7 +83,11 @@ namespace DecodeRules
               if (!grid.startsWith (found->grid_))
                 found->grid_ = found->grid_.startsWith (grid) ? grid : QString {};
               found->provenance_.precision_ = found->grid_.size ();
-              found->provenance_.detail_ = QStringLiteral ("Conflicting reports at the same reception time; only shared precision is retained");
+              if (!found->conflicting_)
+                {
+                  found->conflicting_ = true;
+                  found->provenance_.detail_ += QStringLiteral (". Reports at the same reception time conflicted. The retained grid uses their shared precision");
+                }
             }
           if (found != entries_.end () && found->received_ <= reception)
             {
@@ -98,6 +106,7 @@ namespace DecodeRules
       QString observation_id_;
       Order order_;
       FactProvenance provenance_;
+      bool conflicting_ {false};
     };
 
     static bool identified (DecodeContext const& context)

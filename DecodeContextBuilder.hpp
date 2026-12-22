@@ -19,7 +19,10 @@ namespace DecodeRules
     // Only current, independently qualified location evidence belongs here.
     std::function<SubdivisionKey (QString const&)> subdivision_;
     QString subdivision_source_;
+    bool lazy_geography_ {false};
   };
+
+  bool addressed_to_operator (DecodedText const&, QString const& operator_call);
 
   // Build facts from the receive context, keeping DXCC identity independent of the display view.
   DecodeContext build_context (DecodedText const&, DecodeOperatingContext const&,

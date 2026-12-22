@@ -152,6 +152,12 @@ std::vector<short> runReferenceSpectrum (std::vector<short> const& original,
 }
 
 dec_data_t& dec_data = storage;
+extern "C" void symspec_silence_ (dec_data_t *, int *, int *, int *);
+extern "C" void symspec_ (dec_data_t *, int *, int *, int *, bool *, int *,
+                          float *, float *, float *, int *, int *, float *, int *);
+extern "C" void wspr_downsample_ (short *, int *);
+extern "C" void wspr_downsample_silence_ (int *);
+extern "C" struct { float c0[180000][2]; } c0com_;
 extern "C" void receive_reference_probe (short *, int);
 extern "C" void receive_reference_apply_probe (short *, int);
 extern "C" void fil4_state_ (qint16 *, qint32 *, qint16 *, qint32 *, float *);
@@ -1077,6 +1083,308 @@ private Q_SLOTS:
     QVERIFY (anchors[1] >= previousEndMs && anchors[1] <= previousEndMs + 2);
     QCOMPARE (detector.timingStatistics ().countedOmittedFrames, quint64 (omittedFrames));
     QCOMPARE (detector.timingStatistics ().discontinuities, quint64 (0));
+  }
+
+  void positioned_late_start_data ()
+  {
+    QTest::addColumn<int> ("rate");
+    QTest::addColumn<int> ("period");
+    QTest::newRow ("native WSPR") << 12000 << 120;
+    QTest::newRow ("downsampled FST4") << 48000 << 1800;
+  }
+
+  void positioned_late_start ()
+  {
+    QFETCH (int, rate);
+    QFETCH (int, period);
+    int const factor = rate / 12000;
+    Detector detector {unsigned (rate), double (period), unsigned (factor)};
+    constexpr int step = 3456;
+    detector.setBlockSize (step);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor (rate));
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    int blocks = 0;
+    int symbols = 0, nsps = 2 * step;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      ++blocks;
+      QVERIFY (consumer.accept (audio, *received));
+      int end = audio->end ();
+      if (blocks == 1)
+        {
+          QCOMPARE (audio->silentPrefix, end);
+          symspec_silence_ (received.get (), &end, &nsps, &symbols);
+        }
+      else
+        {
+          QCOMPARE (audio->silentPrefix, 0);
+          int gain = 0, smoothing = 0, eighths = 0, percentile = 0;
+          float power = 0, width = 0, peak = 0;
+          bool windowed = false;
+          std::array<float, NSMAX> bins {};
+          symspec_ (received.get (), &end, &nsps, &gain, &windowed, &smoothing,
+                    &power, bins.data (), &width, &symbols, &eighths, &peak, &percentile);
+          QVERIFY (std::isfinite (peak) && peak > 0);
+        }
+    });
+    AudioInputBlockTiming timing;
+    int const offsetMs = period * 1000 - 2100;
+    timing.arrivalUtcMs = 1800000 + offsetMs;
+    auto const samples = noiseSamples (step * factor);
+    int const prefix = offsetMs * 12;
+    int const whole = prefix / step * step;
+    int const partial = prefix - whole;
+    auto const bytes = qint64 (samples.size () * sizeof (short));
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        bytes, timing), bytes);
+    QCOMPARE (blocks, 2);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (1800000));
+    QCOMPARE (received->params.kin, whole + step);
+    QCOMPARE (symbols, whole / step + 1);
+    QVERIFY (std::all_of (received->d2, received->d2 + whole,
+                          [] (short s) { return s == 0; }));
+    std::vector<short> expected (step);
+    if (factor == 4)
+      {
+        std::vector<short> raw (step * factor);
+        std::copy_n (samples.begin (), (step - partial) * factor, raw.begin () + partial * factor);
+        std::array<float, 49> history {};
+        qint32 input = raw.size (), output = step;
+        fil4_state_ (raw.data (), &input, expected.data (), &output, history.data ());
+      }
+    else
+      std::copy_n (samples.begin (), step - partial, expected.begin () + partial);
+    QVERIFY (std::equal (expected.begin (), expected.end (), received->d2 + whole));
+  }
+
+  void positioned_late_start_skips_reference_prefix_data ()
+  {
+    QTest::addColumn<int> ("mode");
+    QTest::newRow ("measure") << 1;
+    QTest::newRow ("apply") << 2;
+  }
+
+  void positioned_late_start_skips_reference_prefix ()
+  {
+    QFETCH (int, mode);
+    constexpr int rate = 48000;
+    constexpr int period = 1800;
+    constexpr int factor = 4;
+    constexpr int step = 3456;
+    Detector detector {rate, double (period), factor};
+    detector.setBlockSize (step);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor (rate));
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    ReferenceSpectrumInput refInput;
+    QVector<QPair<int, int>> calls;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      auto const previousEpoch = consumer.epoch ();
+      QVERIFY (consumer.accept (audio, *received));
+      if (previousEpoch != consumer.epoch ()) refInput.reset ();
+      int const end = audio->end ();
+      if (audio->silentPrefix)
+        {
+          refInput.reset (end);
+          return;
+        }
+      refInput.consume (received->d2, end, mode, [&] (short * ptr, int count) {
+        calls.append ({int (ptr - received->d2), count});
+      });
+    });
+    AudioInputBlockTiming timing;
+    int const offsetMs = period * 1000 - 2100;
+    timing.arrivalUtcMs = 1800000 + offsetMs;
+    auto const samples = noiseSamples (step * factor);
+    int const whole = (offsetMs * 12) / step * step;
+    auto const bytes = qint64 (samples.size () * sizeof (short));
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        bytes, timing), bytes);
+    QCOMPARE (calls.size (), 2);
+    QCOMPARE (calls[0], qMakePair (0, 0));
+    QCOMPARE (calls[1], qMakePair (whole, step));
+  }
+
+  void wspr_downsample_silence_resets_and_matches_replay ()
+  {
+    constexpr int step = 3456;
+    constexpr int nmax = 120 * 12000;
+    // Contaminate c0 and mixlpf state with a 1-block period (k0 == 3456).
+    std::vector<short> loud (nmax, 0);
+    for (int i = 0; i < step; ++i)
+      loud[i] = short (12000.0 * std::sin (2.0 * 3.14159265358979323846 * 1500.0 * i / 12000.0));
+    int first = step;
+    wspr_downsample_ (loud.data (), &first);
+    bool hadEnergy = false;
+    for (int i = 0; i < 384; ++i)
+      if (c0com_.c0[i][0] != 0.f || c0com_.c0[i][1] != 0.f) hadEnergy = true;
+    QVERIFY (hadEnergy);
+
+    // Next period starts with silentPrefix == 3456 (would collide with k0 == 3456).
+    std::vector<short> d2 (nmax, 0);
+    auto const live = noiseSamples (step);
+    std::copy (live.begin (), live.end (), d2.begin () + step);
+    int prefix = step;
+    wspr_downsample_silence_ (&prefix);
+    int second = 2 * step;
+    wspr_downsample_ (d2.data (), &second);
+    for (int i = 0; i < 384; ++i)
+      {
+        QCOMPARE (c0com_.c0[i][0], 0.f);
+        QCOMPARE (c0com_.c0[i][1], 0.f);
+      }
+    std::vector<std::array<float, 2>> fastSingle (832);
+    for (int i = 0; i < 832; ++i) fastSingle[i] = {c0com_.c0[i][0], c0com_.c0[i][1]};
+
+    // Compare against a clean full-replay reference for the same silent + live period.
+    int zeroReset = 0;
+    wspr_downsample_silence_ (&zeroReset);
+    wspr_downsample_ (d2.data (), &first);
+    wspr_downsample_ (d2.data (), &second);
+    for (int i = 0; i < 832; ++i)
+      {
+        QVERIFY (std::abs (fastSingle[i][0] - c0com_.c0[i][0]) < 1e-3f);
+        QVERIFY (std::abs (fastSingle[i][1] - c0com_.c0[i][1]) < 1e-3f);
+      }
+
+    // Late WSPR-120 start: skip whole silent prefix and verify numerical equivalence.
+    int const whole = (117900 * 12) / step * step;
+    std::fill (d2.begin (), d2.end (), short {0});
+    std::copy (live.begin (), live.end (), d2.begin () + whole);
+    int latePrefix = whole;
+    int lateEnd = whole + step;
+    wspr_downsample_silence_ (&latePrefix);
+    wspr_downsample_ (d2.data (), &lateEnd);
+    int const outEnd = (lateEnd / 512) * 64;
+    std::vector<std::array<float, 2>> fastLate (outEnd);
+    for (int i = 0; i < outEnd; ++i) fastLate[i] = {c0com_.c0[i][0], c0com_.c0[i][1]};
+
+    wspr_downsample_silence_ (&zeroReset);
+    wspr_downsample_ (d2.data (), &lateEnd);
+    for (int i = 0; i < outEnd; ++i)
+      {
+        QVERIFY (std::abs (fastLate[i][0] - c0com_.c0[i][0]) < 1e-3f);
+        QVERIFY (std::abs (fastLate[i][1] - c0com_.c0[i][1]) < 1e-3f);
+      }
+
+    // Late FST4W-300 prefix past NMAX must leave k0 reset for the next normal WSPR block.
+    int beyondNmax = 200 * 12000;
+    wspr_downsample_silence_ (&beyondNmax);
+    wspr_downsample_ (loud.data (), &first);
+    bool nextHasEnergy = false;
+    for (int i = 0; i < 384; ++i)
+      if (c0com_.c0[i][0] != 0.f || c0com_.c0[i][1] != 0.f) nextHasEnergy = true;
+    QVERIFY (nextHasEnergy);
+  }
+
+  void positioned_late_start_blocked_resets_positioning ()
+  {
+    constexpr int step = 3456;
+    Detector detector {12000, 120.0, 1};
+    detector.setBlockSize (step);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setStreamDescriptor (arrivalDescriptor (12000));
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    int blocks = 0;
+    int silentBlocks = 0;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      ++blocks;
+      QVERIFY (consumer.accept (audio, *received));
+      if (audio->silentPrefix) ++silentBlocks;
+    });
+    auto const samples = noiseSamples (step);
+    auto const bytes = qint64 (samples.size () * sizeof (short));
+    AudioInputBlockTiming timing;
+    int const offsetMs = 117900;
+    timing.arrivalUtcMs = 1800000 + offsetMs;
+    set_dec_data_input_blocked (true);
+    auto unblock = qScopeGuard ([] { set_dec_data_input_blocked (false); });
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        bytes, timing), bytes);
+    QCOMPARE (blocks, 0);
+    set_dec_data_input_blocked (false);
+    timing.arrivalUtcMs += 288;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                        bytes, timing), bytes);
+    int const whole = ((offsetMs + 288) * 12) / step * step;
+    QCOMPARE (blocks, 2);
+    QCOMPARE (silentBlocks, 1);
+    QCOMPARE (received->params.kin, whole + step);
+  }
+
+  void echo_capture_starts_at_first_sample ()
+  {
+    Detector detector {12000, 3.0, 1};
+    detector.setBlockSize (3456);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setTRPeriod (3.0, Detector::PeriodOrigin::FirstSample);
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    int blocks = 0;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      ++blocks;
+      QVERIFY (consumer.accept (audio, *received));
+    });
+    std::vector<short> samples (3456, patternA);
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 92700;
+    for (int i = 1; i <= 9; ++i)
+      {
+        QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (samples.data ()),
+                                            6912, timing), qint64 (6912));
+        QCOMPARE (blocks, i);
+        timing.arrivalUtcMs += 288;
+      }
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (92700));
+    QCOMPARE (received->params.kin, 9 * 3456);
+    QVERIFY (std::all_of (received->d2, received->d2 + 9 * 3456,
+                          [] (short sample) { return sample == patternA; }));
+  }
+
+  void echo_quarantine_recovers_without_utc_boundary ()
+  {
+    Detector detector {12000, 3.0, 1};
+    detector.setBlockSize (3456);
+    QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
+    detector.setTRPeriod (3.0, Detector::PeriodOrigin::FirstSample);
+    detector.setStreamDescriptor (arrivalDescriptor ());
+    auto received = std::make_unique<dec_data_t> ();
+    ReceiveAudioConsumer consumer;
+    int blocks = 0;
+    connect (&detector, &Detector::audioBlock, this, [&] (ReceiveAudio audio) {
+      ++blocks;
+      QVERIFY (consumer.accept (audio, *received));
+    });
+    std::vector<short> initial (3456, patternA);
+    std::vector<short> resumed (3456, patternB);
+    AudioInputBlockTiming timing;
+    timing.arrivalUtcMs = 92700;
+    timing.locallyDrained = true;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (initial.data ()),
+                                        6912, timing), qint64 (6912));
+    QCOMPARE (blocks, 1);
+    AudioInputBlockTiming broken;
+    broken.arrivalUtcMs = 93500;
+    broken.unplaceable = true;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (initial.data ()),
+                                        6912, broken), qint64 (6912));
+    auto const blocksAfterQuarantine = blocks;
+    // Recover mid-UTC-period (94200 % 3000 == 1200 ms) without waiting for 96000.
+    AudioInputBlockTiming clean;
+    clean.arrivalUtcMs = 94200;
+    clean.locallyDrained = true;
+    QCOMPARE (detector.writeInputBlock (reinterpret_cast<char const *> (resumed.data ()),
+                                        6912, clean), qint64 (6912));
+    QCOMPARE (detector.timingStatistics ().estimatedRecoveries, quint64 (1));
+    QCOMPARE (blocks, blocksAfterQuarantine + 1);
+    QCOMPARE (consumer.periodStartUtcMs (), qint64 (94200));
+    QCOMPARE (received->params.kin, 3456);
+    QVERIFY (std::all_of (received->d2, received->d2 + 3456,
+                          [] (short sample) { return sample == patternB; }));
   }
 
   void positioned_fractional_period_crosses_midnight ()

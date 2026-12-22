@@ -46,15 +46,19 @@ add_test (NAME test_ft8_fft32 COMMAND test_ft8_fft32)
 add_executable (test_ft8_subtract_lowpass
   test_ft8_subtract_lowpass.f90)
 wsjt_link_common_fortran (test_ft8_subtract_lowpass)
-add_test (NAME test_ft8_subtract_lowpass COMMAND test_ft8_subtract_lowpass)
-set_tests_properties (test_ft8_subtract_lowpass PROPERTIES TIMEOUT 120)
 
 add_executable (test_ft8var_subtract_lowpass
   test_ft8var_subtract_lowpass.f90)
 target_include_directories (test_ft8var_subtract_lowpass PRIVATE ${CMAKE_BINARY_DIR})
 wsjt_link_common_fortran (test_ft8var_subtract_lowpass)
-add_test (NAME test_ft8var_subtract_lowpass COMMAND test_ft8var_subtract_lowpass)
-set_tests_properties (test_ft8var_subtract_lowpass PROPERTIES TIMEOUT 120)
+
+# Both comparisons run on one thread. The separate FT8var concurrency test
+# exercises simultaneous calls to the subtraction routine.
+if (NOT WSJT_ENABLE_TSAN OR WSJT_ENABLE_EXTENDED_TSAN_TESTS)
+  add_test (NAME test_ft8_subtract_lowpass COMMAND test_ft8_subtract_lowpass)
+  add_test (NAME test_ft8var_subtract_lowpass COMMAND test_ft8var_subtract_lowpass)
+  set_tests_properties (test_ft8_subtract_lowpass test_ft8var_subtract_lowpass PROPERTIES TIMEOUT 120)
+endif ()
 
 add_executable (test_osd174_91_distance test_osd174_91_distance.f90)
 wsjt_link_common_fortran (test_osd174_91_distance)
@@ -64,10 +68,10 @@ add_executable (test_osd174_91_fast
   test_osd174_91_fast.f90)
 wsjt_link_common_fortran (test_osd174_91_fast)
 foreach (k 91 85 77)
-  add_test (NAME test_osd174_91_fast_k${k} COMMAND test_osd174_91_fast 3000 ${k})
+  add_test (NAME test_osd174_91_fast_k${k} COMMAND test_osd174_91_fast curated ${k})
   set_tests_properties (test_osd174_91_fast_k${k} PROPERTIES TIMEOUT 120)
 endforeach ()
-add_test (NAME test_osd174_91_fast_ties COMMAND test_osd174_91_fast 10000 91 ties)
+add_test (NAME test_osd174_91_fast_ties COMMAND test_osd174_91_fast curated 91 ties)
 set_tests_properties (test_osd174_91_fast_ties PROPERTIES TIMEOUT 120)
 
 # Not registered under TSan: this test calls the decoder from one thread and
@@ -80,7 +84,8 @@ set_tests_properties (test_osd174_91_fast_ties PROPERTIES TIMEOUT 120)
 # ndeep 3, and the pair pass improves the result in 3 and 11. Case 1 catches a
 # pair pass that ignores the a-priori mask and case 3 one that skips the chain
 # walk. The ties list is all-hard-decision inputs with many exact ties: 35
-# catches a chain built in the other order and 80 a chain cut short. The lists
+# catches a chain built in the other order, 80 a chain cut short, and 77
+# (ndeep 5) a walk that takes pairs with other keys from a shared chain. The lists
 # are passed as "curated", so the test also checks that the normal list reaches
 # every ndeep and that the pair pass improves at least one result. Plain builds
 # run every case.
@@ -90,7 +95,7 @@ if (NOT WSJT_ENABLE_TSAN)
   wsjt_link_common_fortran (test_osd174_91var_pairs)
   if (WSJT_ENABLE_ASAN_UBSAN)
     set (osd_pairs_args 50 normal curated 1 3 10 11 30 40 50)
-    set (osd_pairs_ties_args 80 ties curated 3 35 80)
+    set (osd_pairs_ties_args 80 ties curated 3 35 77 80)
     set (osd_pairs_timeout 20)
   else ()
     set (osd_pairs_args 3000)
@@ -210,3 +215,7 @@ target_compile_options (test_ft8_callsign_database PRIVATE
 add_test (NAME test_ft8_callsign_database
   COMMAND test_ft8_callsign_database "${CMAKE_SOURCE_DIR}/ALLCALL7.TXT")
 set_tests_properties (test_ft8_callsign_database PROPERTIES TIMEOUT 30)
+if (WSJT_ENABLE_TSAN)
+  set_property (TEST test_ft8_callsign_database APPEND PROPERTY ENVIRONMENT
+    "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
+endif ()

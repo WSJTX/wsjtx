@@ -21,7 +21,10 @@ subroutine q65_set_list2(mycall,hiscall,hisgrid,callers,nhist2,codewords,ncw)
   ncw=0
   if(nhist2.lt.0 .or. nhist2.gt.Q65_MAX_CALLERS) return
 
-  call stdcall(hiscall,std)
+  call stdcall_suffix(hiscall,std)
+! The current call is listed through the six-character field c6 below, so a
+! longer call cannot be listed.
+  if(len_trim(hiscall).gt.6) std=.false.
   jmax=nhist2
   if(std .and. isgrid(hisgrid(1:4))) then
      jmax=nhist2+1
@@ -58,6 +61,12 @@ subroutine q65_set_list2(mycall,hiscall,hisgrid,callers,nhist2,codewords,ncw)
         do iflag=0,1
            i=i+1
            call genq65(msg,0,msgsent,itone,i3,n3,iflag)
+! Not a candidate: bad message, or a message that fell back to free text
+           if(i3.lt.0 .or. (i3.eq.0 .and. n3.eq.0) .or.                   &
+                msgsent(1:3).eq.'***') then
+              i=i-1
+              cycle
+           endif
            i0=1
            jj=0
            do kk=1,85

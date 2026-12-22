@@ -1,52 +1,40 @@
-Filters provide a way to limit what is displayed in the *Band Activity*
-window. Define desired filtering categories using entry fields and
-checkboxes on the *Filters* tab. You can turn many filters on or off
-by checking lines on the main-window <<FILTERS_MENU,*Filters*>>
-menu.
+.Built-in filters
 
-image::filters1.png[align="center",alt="Filters"]
+Choose *Filters* above the rule list, then select *Blacklist* to hide
+matches, *Whitelist* to hide non-matches or *Always Pass* to allow
+exceptions. The *Matching & Scope* controls are shared by all three lists.
 
-You can specify up to four territories for which hiding messages can
-be switched on or off using options on the main window *Filters* menu.
-You can hide messages from a specific continent, or stations worked
-before on a band. There are entry fields for a *Blacklist*, a
-*Whitelist*, and an *Always Pass* list, and these can be used in
-combination. *Blacklist* might be used to suppress decodes from pirate
-stations, contest messages, or other messages with unwanted
-content. You can enter whole callsigns, parts of callsigns, or
-keywords. *Whitelist* can be used if you're interested _only_ in
-messages with certain grids, calls, or keywords. All other messages
-(except those allowed by the *Always Pass* list) will then be
-suppressed. *Always Pass* will enable display of decodes from specific
-stations even though the respective country or continent is hidden.
+image::filters1.png[align="center",alt="Filters view with Keep callers visible enabled",width=900]
 
-You can optionally apply filters only to callsigns of transmitting
-stations, or use the filters only for *Wait and Pounce* operation. In
-the latter case, all messages will be displayed in the *Band Activity*
-window, but *Wait and Pounce* will respond only to stations that meet
-the set filter criteria.
-
-When any filter is active that limits display of some decodes, the
-status label at bottom left of the main window changes from green
-"Receiving" to cyan "Receiving, Filters on".
-
-TIP: Filters are automatically disabled for Special Operating modes,
-to ensure that you don’t accidentally miss a station.
-
-.Ignore List
-
-A click on the *Ignore* button (located on the main window below the
-*DX Grid* box) adds the callsign present in the *DX Call* box to your
-*Ignore List*. If you have also checked the box *Ignore stations from
-the Ignore List* on the main-window *Filters* menu, such stations are
-automatically ignored when you use one of the *CQ: ...* options or
-*Wait and Reply* or *Wait and Call*. These two Wait features respect
-the Ignore List independently of filters that only hide displayed
-messages. The "Ignore List" will be created in your log
-directory the first time a station is added to it.  You can erase the
-"Ignore List" from the *File* menu.
-
-TIP: For callsigns in the *Ignore List* or corresponding to a selected
-*Ignore ...* Quick Filters, no alert sounds are played unless you have
-activated the *BP* (bypass) checkbox. This can be used to temporarily
-mute the alerts for a certain callsign.
+* Paste Blacklist, Whitelist, and Always Pass entries separated by commas,
+  tabs, or line breaks. Choose whether to match
+  anywhere in the message or at the start of the sending callsign, and
+  whether filtering applies to Band Activity or automatic selection only.
+  Whitelist highlighting and its Wanted alert work independently on the same list.
+* Always Pass takes priority over the keyword, territory, continent, and
+  worked-before-on-band hide filters. Hide Ignored and Hide Today can still
+  apply. A territory uses the country name shown for the selected DXCC or WAE
+  entity.
+* Built-in filters can affect *Band Activity*, *Wait and Pounce*, and
+  *Best S+P*. The selection-only setting keeps filtered rows visible.
+  Use *BP* in the main window for temporary bypass. The editor describes
+  which rules and parts of automatic selection respond to bypass.
+* Under *Station status*, the automatic exclusions for *Ignore List*,
+  *Worked Before on Band*, and *Worked Today* apply to *Wait & Pounce*,
+  automatic replies to your CQ, and *Best S+P*. They leave an ongoing QSO
+  alone. *BP* bypasses the worked-before-on-band exclusion. The Ignore List
+  and Worked Today exclusions remain in effect with *BP* on. Select
+  *Include yesterday* to extend Worked Today by one UTC day.
+* *Keep callers visible* under *Station status* is off by default. In normal operation, it keeps
+  messages addressed to your callsign in *Band Activity* through custom hides,
+  CQ-only, geography, and worked-before or worked-today display filters.
+  Blacklist, Whitelist, and Ignore List display blocks still apply. When
+  filters apply only to automatic selection, they do not prevent a caller
+  from appearing. A period separator precedes the first visible decode.
+  Automatic station selection, transmit, and alerts use their own settings.
+* The *Ignore* button below *DX Grid* adds the current *DX Call* to the
+  Ignore List. The *Ignore List* rule lets you hide, highlight, or skip
+  those stations during automatic selection. Display, highlighting, and
+  alert rules match a full sending callsign against a complete list entry.
+  Enter separate calls for W1AW and EA8/W1AW. Wait & Reply/Call compares base
+  callsigns. Use *File | Erase Ignore List* to clear the saved calls.

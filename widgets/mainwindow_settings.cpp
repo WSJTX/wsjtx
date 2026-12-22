@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+#include "models/CallRosterModel.hpp"
+#include "DecodeRuleSettings.hpp"
 #include "RoundRobinSelection.hpp"
 #include "ui_mainwindow.h"
 #include "widegraph.h"
@@ -88,10 +90,13 @@ void MainWindow::writeSettings()
   m_settings->setValue("FoxNslots",m_Nslots0);
   m_settings->setValue("SerialNumber",ui->sbSerialNumber->value ());
   m_settings->setValue("SerialNumberJTTY",ui->sbSerialNumber_2->value ());
+  m_settings->setValue ("CW_WPM", ui->sbCwWpm->value ());
+  m_settings->setValue ("CW_RxVfoCw", ui->cbCwRxVfoCw->isChecked ());
   m_settings->setValue ("JTTY_EnterSendsMessage", ui->cbJttyEnterSends->isChecked ());
   m_settings->setValue ("JTTY_MyCallPrefix", ui->cbJttyMyCallPrefix->isChecked ());
   m_settings->setValue ("JTTY_FontZoom", m_jttyFontZoom);
   m_jttyMacros.save (*m_settings);
+  m_cwMacros.save (*m_settings);
   // Superseded by the macro sets above.
   m_settings->remove ("JTTY_MessageStyle");
   for (int i = 1; i <= 8; ++i) {
@@ -156,6 +161,10 @@ void MainWindow::writeSettings()
   m_settings->setValue("SWL",ui->cbSWL->isChecked());
   if(m_mode=="MSK144" && hasMsk144BaseFrequency ()) {
     m_settings->setValue ("DialFreq", QVariant::fromValue(m_msk144basefreq));  // MSK144 QSY
+  } else if (m_mode == "Echo" && m_operatingFrequency.rx ()) {
+    // Echo never monitors, so remembered () is the last monitored dial. Echo is
+    // run on the dial it was closed on: save the dial it actually used.
+    m_settings->setValue ("DialFreq", QVariant::fromValue(m_operatingFrequency.rx ()));
   } else {
     m_settings->setValue ("DialFreq", QVariant::fromValue(m_operatingFrequency.remembered ()));
   }
@@ -249,36 +258,53 @@ void MainWindow::writeSettings()
   m_settings->setValue ("BandButtons", ui->actionBand_Buttons->isChecked() );
   m_settings->setValue ("VHFUHFButtons", ui->actionVHF_UHF_Buttons->isChecked() );
   m_settings->setValue ("tx1State", m_tx1_enabled_preference);
-  m_settings->setValue ("HighlightB4", ui->actionHighlightB4->isChecked() );
-  m_settings->setValue ("HighlightToday", ui->actionHighlightToday->isChecked() );
-  m_settings->setValue ("HighlightIgnored", ui->actionHighlightIgnored->isChecked() );
-  m_settings->setValue ("HideB4", ui->actionHideB4->isChecked() );
-  m_settings->setValue ("HideToday", ui->actionHideToday->isChecked() );
-  m_settings->setValue ("HideIgnored", ui->actionHideIgnored->isChecked() );
-  m_settings->setValue ("IgnoreB4", ui->actionIgnoreB4->isChecked() );
-  m_settings->setValue ("IgnoreToday", ui->actionIgnoreToday->isChecked() );
-  m_settings->setValue ("IgnoreIgnored", ui->actionIgnoreIgnored->isChecked() );
-  m_settings->setValue ("HideTerritory1", ui->actionHideTerritory1->isChecked() );
-  m_settings->setValue ("HideTerritory2", ui->actionHideTerritory2->isChecked() );
-  m_settings->setValue ("HideTerritory3", ui->actionHideTerritory3->isChecked() );
-  m_settings->setValue ("HideTerritory4", ui->actionHideTerritory4->isChecked() );
-  m_settings->setValue ("HighlightTerritory1", ui->actionHighlightTerritory1->isChecked() );
-  m_settings->setValue ("HighlightTerritory2", ui->actionHighlightTerritory2->isChecked() );
-  m_settings->setValue ("HighlightTerritory3", ui->actionHighlightTerritory3->isChecked() );
-  m_settings->setValue ("HighlightTerritory4", ui->actionHighlightTerritory4->isChecked() );
-  m_settings->setValue ("HideEU", ui->actionHideEU->isChecked() );
-  m_settings->setValue ("HideNA", ui->actionHideNA->isChecked() );
-  m_settings->setValue ("HideSA", ui->actionHideSA->isChecked() );
-  m_settings->setValue ("HideAS", ui->actionHideAS->isChecked() );
-  m_settings->setValue ("HideAF", ui->actionHideAF->isChecked() );
-  m_settings->setValue ("HideOC", ui->actionHideOC->isChecked() );
-  m_settings->setValue ("HideAN", ui->actionHideAN->isChecked() );
-  m_settings->setValue ("HighlightWhitelistEntries", ui->actionHighlight_Whitelist_entries->isChecked() );
   m_settings->endGroup();
+}
+
+std::array<std::pair<char const *, QAction *>, 25> MainWindow::decodeRuleActions () const
+{
+  return {{
+    {"HighlightB4", ui->actionHighlightB4},
+    {"HighlightToday", ui->actionHighlightToday},
+    {"HighlightIgnored", ui->actionHighlightIgnored},
+    {"HideB4", ui->actionHideB4},
+    {"HideToday", ui->actionHideToday},
+    {"HideIgnored", ui->actionHideIgnored},
+    {"IgnoreB4", ui->actionIgnoreB4},
+    {"IgnoreToday", ui->actionIgnoreToday},
+    {"IgnoreIgnored", ui->actionIgnoreIgnored},
+    {"HideTerritory1", ui->actionHideTerritory1},
+    {"HideTerritory2", ui->actionHideTerritory2},
+    {"HideTerritory3", ui->actionHideTerritory3},
+    {"HideTerritory4", ui->actionHideTerritory4},
+    {"HighlightTerritory1", ui->actionHighlightTerritory1},
+    {"HighlightTerritory2", ui->actionHighlightTerritory2},
+    {"HighlightTerritory3", ui->actionHighlightTerritory3},
+    {"HighlightTerritory4", ui->actionHighlightTerritory4},
+    {"HideEU", ui->actionHideEU},
+    {"HideNA", ui->actionHideNA},
+    {"HideSA", ui->actionHideSA},
+    {"HideAS", ui->actionHideAS},
+    {"HideAF", ui->actionHideAF},
+    {"HideOC", ui->actionHideOC},
+    {"HideAN", ui->actionHideAN},
+    {"HighlightWhitelistEntries", ui->actionHighlight_Whitelist_entries},
+  }};
+}
+
+void MainWindow::updateDecodeRuleActions ()
+{
+  auto const& rules = m_config.builtin_decode_rules ();
+  for (auto const& effect : decodeRuleActions ())
+    effect.second->setChecked (rules.enabled (QLatin1String (effect.first)));
+  refreshCallRosterPresentation ();
 }
 
 void MainWindow::readSettings()
 {
+  m_callRosterModel->setMaxAgeSeconds (m_settings->value (QStringLiteral ("ActiveStations/CallRoster/MaxAgeSeconds"),
+                                                          CallRosterModel::kDefaultMaxAgeSeconds).toInt ());
+  m_callRosterModel->setUseMiles (m_config.miles ());
   ui->cbAutoSeq->setVisible(false);
   ui->respondComboBox->setVisible(false);
 
@@ -321,7 +347,10 @@ void MainWindow::readSettings()
   if(!m_config.superFox()) ui->sbNslots->setValue(m_Nslots);
   ui->sbSerialNumber->setValue (m_settings->value ("SerialNumber", 1).toInt ());
   ui->sbSerialNumber_2->setValue (m_settings->value ("SerialNumberJTTY", 1).toInt ());
+  ui->sbCwWpm->setValue (m_settings->value ("CW_WPM", 20).toInt ());
+  ui->cbCwRxVfoCw->setChecked (m_settings->value ("CW_RxVfoCw", false).toBool ());
   m_jttyMacros.load (*m_settings);
+  m_cwMacros.load (*m_settings);
   ui->cbJttyEnterSends->setChecked (m_settings->value ("JTTY_EnterSendsMessage", true).toBool ());
   ui->cbJttyMyCallPrefix->setChecked (m_settings->value ("JTTY_MyCallPrefix", true).toBool ());
   m_jttyFontZoom = m_settings->value ("JTTY_FontZoom", 0).toInt ();
@@ -436,31 +465,6 @@ void MainWindow::readSettings()
   ui->actionVHF_UHF_Buttons->setChecked(m_settings->value("VHFUHFButtons", false).toBool());
   m_tx1_enabled_preference = m_settings->value("tx1State", true).toBool();
   ui->tx1->setEnabled(m_tx1_enabled_preference);
-  ui->actionHighlightB4->setChecked(m_settings->value("HighlightB4", false).toBool());
-  ui->actionHighlightToday->setChecked(m_settings->value("HighlightToday", false).toBool());
-  ui->actionHighlightIgnored->setChecked(m_settings->value("HighlightIgnored", false).toBool());
-  ui->actionHideB4->setChecked(m_settings->value("HideB4", false).toBool());
-  ui->actionHideToday->setChecked(m_settings->value("HideToday", false).toBool());
-  ui->actionHideIgnored->setChecked(m_settings->value("HideIgnored", false).toBool());
-  ui->actionIgnoreB4->setChecked(m_settings->value("IgnoreB4", false).toBool());
-  ui->actionIgnoreToday->setChecked(m_settings->value("IgnoreToday", false).toBool());
-  ui->actionIgnoreIgnored->setChecked(m_settings->value("IgnoreIgnored", false).toBool());
-  ui->actionHideTerritory1->setChecked(m_settings->value("HideTerritory1", false).toBool());
-  ui->actionHideTerritory2->setChecked(m_settings->value("HideTerritory2", false).toBool());
-  ui->actionHideTerritory3->setChecked(m_settings->value("HideTerritory3", false).toBool());
-  ui->actionHideTerritory4->setChecked(m_settings->value("HideTerritory4", false).toBool());
-  ui->actionHighlightTerritory1->setChecked(m_settings->value("HighlightTerritory1", false).toBool());
-  ui->actionHighlightTerritory2->setChecked(m_settings->value("HighlightTerritory2", false).toBool());
-  ui->actionHighlightTerritory3->setChecked(m_settings->value("HighlightTerritory3", false).toBool());
-  ui->actionHighlightTerritory4->setChecked(m_settings->value("HighlightTerritory4", false).toBool());
-  ui->actionHideEU->setChecked(m_settings->value("HideEU", false).toBool());
-  ui->actionHideNA->setChecked(m_settings->value("HideNA", false).toBool());
-  ui->actionHideSA->setChecked(m_settings->value("HideSA", false).toBool());
-  ui->actionHideAS->setChecked(m_settings->value("HideAS", false).toBool());
-  ui->actionHideAF->setChecked(m_settings->value("HideAF", false).toBool());
-  ui->actionHideOC->setChecked(m_settings->value("HideOC", false).toBool());
-  ui->actionHideAN->setChecked(m_settings->value("HideAN", false).toBool());
-  ui->actionHighlight_Whitelist_entries->setChecked(m_settings->value("HighlightWhitelistEntries", false).toBool());
 //  m_mode=m_settings->value("Mode","FT8").toString();
   ui->actionNone->setChecked(m_settings->value("SaveNone",true).toBool());
   ui->actionSave_decoded->setChecked(m_settings->value("SaveDecoded",false).toBool());

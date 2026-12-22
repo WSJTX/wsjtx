@@ -27,7 +27,8 @@ while IFS=$'\t' read -r module checksum; do
         -DINPUT_libmd4c=qt -DFEATURE_system_textmarkdownreader=OFF
       ) ;;
     qtmultimedia)
-      options+=(-DFEATURE_ffmpeg=OFF -DFEATURE_gstreamer=OFF -DFEATURE_pulseaudio=ON -DFEATURE_pipewire=OFF) ;;
+      options+=(-DFEATURE_ffmpeg=OFF -DFEATURE_gstreamer=OFF
+                -DFEATURE_pulseaudio=ON -DFEATURE_pipewire=ON -DFEATURE_pipewire_symbolloader=ON) ;;
     qttools)
       options+=(
         -DFEATURE_assistant=OFF -DFEATURE_designer=OFF -DFEATURE_clang=OFF
@@ -52,6 +53,7 @@ done < "$host/qt6-built-modules.tsv"
 
 cp "$host"/qt6-{source-modules,built-modules,applied-patches}.tsv "$target/"
 cp -a "$host/qt6-applied-patches" "$target/"
+python3 "$recipe/package-qt6-release-source.py" verify-linux-audio --qt-prefix "$target"
 {
   printf 'version=6.12.1\nplatform=Linux\narchitecture=armhf\ndistro=%s\ntime_bits=%s\n' \
     "$ARMHF_DISTRO" "$ARMHF_TIME_BITS"

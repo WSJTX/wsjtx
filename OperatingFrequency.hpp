@@ -49,6 +49,14 @@ public:
     bool echo;
     bool transmitting = false;
     bool split = false;
+    // False when the radio's reported ranges exclude the dial to be restored
+    // (a transverter offset that puts the IF out of range, say). Sending it
+    // would be refused and the refusal closes rig control.
+    bool restoreReachable = true;
+    bool inputAvailable = true;
+    bool dummyRig = false;
+
+    bool canMonitor () const { return monitorAllowed && inputAvailable; }
   };
   struct Transition
   {
@@ -56,6 +64,9 @@ public:
     Snapshot after;
     std::optional<bool> monitor;
     bool restorationAccepted = false;
+    // A restore was wanted but the radio's reported ranges exclude the dial, so
+    // nothing was sent and the dial follows the radio instead.
+    bool restoreUnreachable = false;
   };
 
   explicit OperatingFrequency (Frequency remembered = 0) : remembered_ {remembered} {}
@@ -64,13 +75,22 @@ public:
   Frequency remembered () const { return remembered_; }
   Delta audioOffset () const { return audioOffset_; }
   Snapshot snapshot () const;
+  static std::optional<Frequency> shiftedDial (Frequency, Delta);
+  RigFrequency::Request outstandingRxRequest () const
+  {
+    auto const& rx = rxState_.pending ? rxState_.pending : rxState_.retrying;
+    return rx ? rx->request : RigFrequency::Request {};
+  }
   void loadRemembered (Frequency value) { remembered_ = value; }
+  void rememberMonitoredDial ();
   void setDesiredCorrection (Delta rx, Delta tx);
   Delta desiredRxCorrection () const { return rxState_.desiredCorrection; }
   Delta desiredTxCorrection () const { return txState_.desiredCorrection; }
   Frequency correctedRx () const;
   Frequency correctedTx () const;
   bool requestNominal (Frequency, Dispatch const&, bool dispatchToRig = true);
+  // Send the current Rx dial again although it has not changed.
+  bool reapplyRx (Dispatch const&);
   bool requestTx (Frequency, Dispatch const&, bool dispatchToRig = true);
   bool requestTxPlan (TxPlan const&, Dispatch const&, bool dispatchToRig = true,
                       bool updateNominal = true);
@@ -125,6 +145,10 @@ private:
   bool online_ = false;
   bool recoveryRequired_ = false;
   bool resynchronizing_ = false;
+  // The last nominal Rx request (the restore at startup, say) was accepted
+  // before the radio was ever reached, so the radio has not been told.
+  bool rxUndelivered_ = false;
+  bool radioSeen_ = false;
 };
 
 #endif

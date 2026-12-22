@@ -235,15 +235,12 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
             self.assertIn("armhf_distro: [bookworm, trixie]", armhf)
             self.assertIn("armhf_distro: ${{ matrix.armhf_distro }}", armhf)
             self.assertIn("fail-fast: false", armhf)
+            self.assertIn("armhf_tests: skip\n", armhf)
             if filename == "ci.yml":
-                self.assertNotIn("armhf_package_smoke_only", armhf)
                 self.assertIn("    if: needs.prepare.outputs.full_ci == 'true'\n", armhf)
                 self.assertIn("full_ci: ${{ steps.scope.outputs.full_ci }}\n", job(workflow, "prepare"))
             else:
-                self.assertIn(
-                    "armhf_package_smoke_only: ${{ needs.prepare.outputs.version == '3.3.0-beta13' }}",
-                    armhf,
-                )
+                self.assertIn("build_packages: true\n", armhf)
                 self.assertIn("image_source: public-release", armhf)
                 self.assertIn("needs.prepare.outputs.armhf_trixie_digest", armhf)
                 self.assertIn("needs.prepare.outputs.armhf_trixie_cross_digest", armhf)

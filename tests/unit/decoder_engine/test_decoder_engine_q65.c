@@ -411,6 +411,18 @@ static void run_tests(void)
   decode(&f, 1);
   release(&f);
 
+  const int widest[][2] = {{15, 3}, {30, 4}};
+  for (size_t i = 0; i < sizeof widest / sizeof widest[0]; ++i) {
+    int period = widest[i][0], submode = widest[i][1];
+    prepare(&f, period, submode, 0, 0);
+    decode(&f, 1);
+    release(&f);
+    for (int wider = submode + 1; wider <= 5; ++wider) {
+      initialize_request(&f, period, wider, 0, 0);
+      CHECK(decoder_engine_decode(f.engine, &f.request, &f.audio, observe, &f, &outcome) == DECODER_INVALID);
+    }
+  }
+
   initialize_request(&f, 15, 0, 0, 0);
   f.request.phase = DECODER_PHASE_EARLY;
   CHECK(decoder_engine_decode(f.engine, &f.request, &f.audio, observe, &f, &outcome) == DECODER_INVALID);

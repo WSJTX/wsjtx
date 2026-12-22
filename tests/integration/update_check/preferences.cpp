@@ -26,7 +26,6 @@ QString MainWindow::checkUpdatePreferencesTest ()
   auto const url = QUrl::fromLocalFile (releases.fileName ());
   m_updateChecker->set_releases_url (url);
   m_updateChecker->set_latest_release_url (url);
-  m_updateChecker->set_current_version (UpdateChecker::SemanticVersion::parse ("3.3.0"));
   m_guiTimer.stop ();
   QScopedValueRollback<bool> transmitting {m_transmitting, true};
   m_updatePollTimer.start ();
@@ -46,6 +45,26 @@ QString MainWindow::checkUpdatePreferencesTest ()
   unsigned completed = 0;
   QObject scope;
   connect (m_updateChecker.data (), &UpdateChecker::check_completed_utc, &scope, [&] {++completed;});
+
+  m_updateChecker->set_current_version (
+    UpdateChecker::SemanticVersion::from_build_metadata (3, 3, 0, "DEVEL", ""));
+  preferences (true, "beta");
+  if (m_updateChecker->is_checking ()
+      || completed != 0
+      || m_multi_settings->common_value (beta_key).isValid ()
+      || m_notifiedUpdateRelease
+      || !m_updateBanner->isHidden ())
+    return "Development builds must not dispatch background update checks or show the banner.";
+
+  UpdateChecker::ReleaseInfo beta_release;
+  beta_release.version_string = QStringLiteral ("3.4.0-beta1");
+  beta_release.version = UpdateChecker::SemanticVersion::parse (beta_release.version_string);
+  beta_release.prerelease = true;
+  if (shouldNotifyBackgroundUpdate (beta_release))
+    return "Development builds must suppress background update notifications.";
+
+  preferences (false, "stable");
+  m_updateChecker->set_current_version (UpdateChecker::SemanticVersion::parse ("3.3.0"));
 
   preferences (true, "stable");
   if (m_updateChecker->is_checking ()) return "Re-enabling a freshly checked channel dispatched a request.";

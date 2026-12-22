@@ -21,7 +21,7 @@ wsjt_link_common_fortran (test_superfox_unpack)
 
 add_test (NAME test_superfox_unpack COMMAND test_superfox_unpack)
 set_tests_properties (test_superfox_unpack PROPERTIES
-  PASS_REGULAR_EXPRESSION "CQ K1JT FN20;.*2S/IZFUZBRXJF")
+  PASS_REGULAR_EXPRESSION "CQ K1JT FN20.*2S/IZFUZBRXJF.*SuperFox unpack checks passed")
 
 add_executable (test_superfox_unpack_unsupported
   test_superfox_unpack_unsupported.f90)
@@ -32,7 +32,7 @@ wsjt_link_common_fortran (test_superfox_unpack_unsupported)
 add_test (NAME test_superfox_unpack_unsupported
   COMMAND test_superfox_unpack_unsupported)
 set_tests_properties (test_superfox_unpack_unsupported PROPERTIES
-  PASS_REGULAR_EXPRESSION "unsupported i3=1 ignored"
+  PASS_REGULAR_EXPRESSION "unsupported i3 values ignored"
   FAIL_REGULAR_EXPRESSION "~")
 
 add_executable (test_superfox_init test_superfox_init.f90)

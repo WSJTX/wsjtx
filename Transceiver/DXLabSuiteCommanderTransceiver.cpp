@@ -1,6 +1,7 @@
 #include "DXLabSuiteCommanderTransceiver.hpp"
 
 #include <QTcpSocket>
+#include <QDeadlineTimer>
 #include <QRegularExpression>
 #include <QLocale>
 #include <QThread>
@@ -35,6 +36,167 @@ namespace
       }
     return "USB";
   }
+
+  enum class FrameStatus
+  {
+    Incomplete,
+    Complete,
+    Malformed,
+    TooLarge
+  };
+
+  FrameStatus inspect_reply (QByteArray const& buffer, qint64 max_bytes)
+  {
+    if (buffer.isEmpty ())
+      {
+        return FrameStatus::Incomplete;
+      }
+    if ('<' != buffer.at (0))
+      {
+        return FrameStatus::Malformed;
+      }
+
+    auto const size = static_cast<qint64> (buffer.size ());
+    auto const close = buffer.indexOf ('>');
+    if (close < 0 || close >= max_bytes)
+      {
+        return size >= max_bytes ? FrameStatus::TooLarge : FrameStatus::Incomplete;
+      }
+
+    auto const colon = buffer.indexOf (':');
+    if (colon <= 1 || colon >= close)
+      {
+        return FrameStatus::Malformed;
+      }
+
+    auto const digits_start = colon + 1;
+    if (digits_start == close)
+      {
+        return FrameStatus::Malformed;
+      }
+
+    qint64 payload_length {0};
+    for (auto i = digits_start; i < close; ++i)
+      {
+        char const ch = buffer.at (i);
+        if (ch < '0' || ch > '9')
+          {
+            return FrameStatus::Malformed;
+          }
+        auto const digit = static_cast<qint64> (ch - '0');
+        if (digit > max_bytes || payload_length > (max_bytes - digit) / 10)
+          {
+            return FrameStatus::TooLarge;
+          }
+        payload_length = payload_length * 10 + digit;
+      }
+
+    auto const header_length = static_cast<qint64> (close) + 1;
+    if (size > max_bytes || payload_length > max_bytes - header_length)
+      {
+        return FrameStatus::TooLarge;
+      }
+
+    auto const expected_total = header_length + payload_length;
+    return size < expected_total
+      ? FrameStatus::Incomplete
+      : FrameStatus::Complete;
+  }
+}
+
+auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
+                                                         qint64 max_bytes,
+                                                         int wait_timeout_ms,
+                                                         unsigned max_timeouts) -> ReplyReadResult
+{
+  if (!socket)
+    {
+      return {ReplyReadStatus::ReadError, {}};
+    }
+  if (max_bytes < 0)
+    {
+      socket->abort ();
+      return {ReplyReadStatus::TooLarge, {}};
+    }
+
+  QByteArray buffer;
+  unsigned timeouts_remaining {max_timeouts};
+  QDeadlineTimer completion {QDeadlineTimer::Forever};
+
+  for (;;)
+    {
+      // waitForReadyRead appears to be unreliable on Windows, occasionally
+      // timing out when data is waiting, so retry on SocketTimeoutError up
+      // to max_timeouts times per reply.
+      while (!socket->bytesAvailable ())
+        {
+          if (QAbstractSocket::ConnectedState != socket->state ())
+            {
+              return {ReplyReadStatus::ReadError, {}};
+            }
+
+          auto const remaining = completion.remainingTime ();
+          int const wait_ms = remaining >= 0 && (wait_timeout_ms < 0 || remaining < wait_timeout_ms)
+            ? int (remaining) : wait_timeout_ms;
+          if (socket->waitForReadyRead (wait_ms))
+            {
+              if (socket->bytesAvailable () > 0)
+                {
+                  break;
+                }
+              if (QAbstractSocket::ConnectedState != socket->state ())
+                {
+                  return {ReplyReadStatus::ReadError, {}};
+                }
+            }
+          else if (QAbstractSocket::SocketTimeoutError != socket->error ())
+            {
+              return {ReplyReadStatus::ReadError, {}};
+            }
+
+          if (timeouts_remaining <= 1 || completion.hasExpired ())
+            {
+              return {ReplyReadStatus::Timeout, {}};
+            }
+          --timeouts_remaining;
+        }
+
+      while (auto const available = socket->bytesAvailable ())
+        {
+          auto const remaining = max_bytes - static_cast<qint64> (buffer.size ());
+          auto const chunk = socket->read (available > remaining ? remaining + 1 : available);
+          if (chunk.isEmpty ())
+            {
+              return {ReplyReadStatus::ReadError, {}};
+            }
+          buffer.append (chunk);
+          if (static_cast<qint64> (buffer.size ()) > max_bytes)
+            {
+              break;
+            }
+        }
+
+      switch (inspect_reply (buffer, max_bytes))
+        {
+        case FrameStatus::TooLarge:
+          socket->abort ();
+          return {ReplyReadStatus::TooLarge, {}};
+
+        case FrameStatus::Malformed:
+          socket->abort ();
+          return {ReplyReadStatus::Malformed, {}};
+
+        case FrameStatus::Complete:
+          return {ReplyReadStatus::Ok, buffer};
+
+        case FrameStatus::Incomplete:
+          // Allow a slow command to start, but give all remaining fragments
+          // a single deadline once Commander has begun sending the reply.
+          if (completion.isForever ()) completion.setRemainingTime (2000);
+          else if (completion.hasExpired ()) return {ReplyReadStatus::Timeout, {}};
+          break;
+        }
+    }
 }
 
 void DXLabSuiteCommanderTransceiver::register_transceivers (logger_type * /*logger*/,
@@ -68,6 +230,7 @@ int DXLabSuiteCommanderTransceiver::do_start ()
       commander_ = new QTcpSocket {this}; // QObject takes ownership
     }
 
+  commander_->setReadBufferSize (max_reply_bytes + 1);
   commander_->connectToHost (std::get<0> (server_details), std::get<1> (server_details));
   if (!commander_->waitForConnected ())
     {
@@ -209,22 +372,34 @@ bool DXLabSuiteCommanderTransceiver::frequency_readback_expected (RigFrequency::
   return !state ().ptt () && (path == RigFrequency::Path::Rx || target);
 }
 
+unsigned DXLabSuiteCommanderTransceiver::frequency_stabilize_polls () const
+{
+  // Commander queues writes onto its own serial polling loop and serves
+  // cached state until it re-queries the rig, which can exceed 1.5 s.
+  return commander_stabilize_polls;
+}
+
+int DXLabSuiteCommanderTransceiver::mode_stabilize_ms () const
+{
+  return commander_mode_stabilize_ms;
+}
+
 void DXLabSuiteCommanderTransceiver::do_frequency (Frequency f, MODE m, bool /*no_ignore*/)
 {
   CAT_TRACE (f << ' ' << state ());
   auto f_string = frequency_to_string (f);
-  if (UNK != m && m != get_mode ())
+  if (UNK != m && (!ptt_request_pending () || m != state ().mode ()))
     {
       auto m_string = map_mode (m);
       auto params =  ("<xcvrfreq:%1>" + f_string + "<xcvrmode:%2>" + m_string + "<preservesplitanddual:1>Y").arg (f_string.size ()).arg (m_string.size ());
       simple_command (("<command:14>CmdSetFreqMode<parameters:%1>" + params).arg (params.size ()));
-      update_mode (m);
     }
   else
     {
       auto params =  ("<xcvrfreq:%1>" + f_string).arg (f_string.size ());
       simple_command (("<command:10>CmdSetFreq<parameters:%1>" + params).arg (params.size ()));
     }
+  if (UNK != m) update_mode (m);
   update_rx_frequency (f);
 }
 
@@ -279,28 +454,6 @@ void DXLabSuiteCommanderTransceiver::do_poll ()
       throw error {tr ("DX Lab Suite Commander didn't respond correctly polling frequency: ") + reply};
     }
 
-  if (state ().split ())
-    {
-      reply = command_with_reply ("<command:12>CmdGetTXFreq<parameters:0>");
-      if (0 == reply.indexOf ("<CmdTXFreq:"))
-        {
-          auto f = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
-          if (f)
-            {
-              if (!state ().ptt ()) // Commander is not reliable on frequency
-                                // polls while transmitting
-                {
-                  update_other_frequency (f);
-                }
-            }
-        }
-      else
-        {
-          CAT_ERROR ("get tx frequency unexpected response" << reply);
-          throw error {tr ("DX Lab Suite Commander didn't respond correctly polling TX frequency: ") + reply};
-        }
-    }
-
   reply = command_with_reply ("<command:12>CmdSendSplit<parameters:0>");
   if (0 == reply.indexOf ("<CmdSplit:"))
     {
@@ -325,10 +478,32 @@ void DXLabSuiteCommanderTransceiver::do_poll ()
       throw error {tr ("DX Lab Suite Commander didn't respond correctly polling split status: ") + reply};
     }
 
-  get_mode ();
+  if (state ().split ())
+    {
+      reply = command_with_reply ("<command:12>CmdGetTXFreq<parameters:0>");
+      if (0 == reply.indexOf ("<CmdTXFreq:"))
+        {
+          auto f = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
+          if (f)
+            {
+              if (!state ().ptt ()) // Commander is not reliable on frequency
+                                // polls while transmitting
+                {
+                  update_other_frequency (f);
+                }
+            }
+        }
+      else
+        {
+          CAT_ERROR ("get tx frequency unexpected response" << reply);
+          throw error {tr ("DX Lab Suite Commander didn't respond correctly polling TX frequency: ") + reply};
+        }
+    }
+
+  confirm_mode_readback (query_mode ());
 }
 
-auto DXLabSuiteCommanderTransceiver::get_mode () -> MODE
+auto DXLabSuiteCommanderTransceiver::query_mode () -> MODE
 {
   MODE m {UNK};
   auto reply = command_with_reply ("<command:11>CmdSendMode<parameters:0>");
@@ -380,7 +555,6 @@ auto DXLabSuiteCommanderTransceiver::get_mode () -> MODE
           CAT_ERROR ("unexpected mode name" << mode);
           throw error {tr ("DX Lab Suite Commander sent an unrecognised mode: \"") + mode + '"'};
         }
-      observe_mode (m);
     }
   else
     {
@@ -417,45 +591,59 @@ QString DXLabSuiteCommanderTransceiver::command_with_reply (QString const& cmd)
           };
     }
 
-  // waitForReadReady appears to be unreliable on Windows timing out
-  // when data is waiting so retry a few times
-  unsigned retries {5};
-  bool replied {false};
-  while (!replied && --retries)
+  auto const reply = read_bounded_reply (commander_);
+  switch (reply.status)
     {
-      replied = commander_->waitForReadyRead ();
-      if (!replied && commander_->error () != commander_->SocketTimeoutError)
-        {
-          CAT_ERROR (cmd << "failed to read reply:" << commander_->errorString ());
-          throw error {
-            tr ("DX Lab Suite Commander send command \"%1\" read reply failed: %2\n")
-              .arg (cmd)
-              .arg (commander_->errorString ())
-              };
-        }
-    }
+    case ReplyReadStatus::Ok:
+      break;
 
-  if (!replied)
-    {
-      CAT_ERROR (cmd << "retries exhausted");
+    case ReplyReadStatus::ReadError:
+      CAT_ERROR (cmd << "failed to read reply:" << commander_->errorString ());
       throw error {
-        tr ("DX Lab Suite Commander retries exhausted sending command \"%1\"")
+        tr ("DX Lab Suite Commander send command \"%1\" read reply failed: %2\n")
           .arg (cmd)
-          };
+          .arg (commander_->errorString ())
+        };
+
+    case ReplyReadStatus::Timeout:
+      CAT_ERROR (cmd << "timed out waiting for reply");
+      throw error {
+        tr ("Timed out waiting for DX Lab Suite Commander to reply to \"%1\"")
+          .arg (cmd)
+        };
+
+    case ReplyReadStatus::Malformed:
+      CAT_ERROR (cmd << "received a malformed reply");
+      throw error {
+        tr ("DX Lab Suite Commander sent a malformed reply to command \"%1\"")
+          .arg (cmd)
+        };
+
+    case ReplyReadStatus::TooLarge:
+      CAT_ERROR (cmd << " reply exceeded " << max_reply_bytes << " bytes");
+      throw error {
+        tr ("DX Lab Suite Commander reply to command \"%1\" exceeded %2 bytes")
+          .arg (cmd)
+          .arg (max_reply_bytes)
+        };
     }
 
-  QString result = commander_->readAll ();
-
+  auto result = QString::fromUtf8 (reply.payload);
   if (!result.isEmpty ())
-  {
-  CAT_TRACE (cmd << " -> " << QString {result});
-  return result;                // converting raw UTF-8 bytes to QString
-  }
-  return "";
+    {
+      CAT_TRACE (cmd << " -> " << result);
+      return result;
+    }
+  return {};
 }
 
 bool DXLabSuiteCommanderTransceiver::write_to_port (QString const& s)
 {
+  if (!commander_ || !commander_->isOpen () || QAbstractSocket::ConnectedState != commander_->state ())
+    {
+      return false;
+    }
+
   auto data = s.toLocal8Bit ();
   auto to_send = data.constData ();
   auto length = data.size ();

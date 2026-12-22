@@ -18,9 +18,14 @@
 #include <QScopeGuard>
 #include <QSpinBox>
 #include <QStyle>
+#include <QStyleHints>
 #include <QStyleOptionButton>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+#include <QTextCodec>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -28,14 +33,20 @@
 #include <limits>
 #include <utility>
 
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #include "qt_helpers.hpp"
 #include "widgets/Theme.hpp"
 
-#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+#ifdef Q_OS_WIN
 #include <QDialog>
 #include <QOperatingSystemVersion>
 #include <QScreen>
 #include <QtCore/qt_windows.h>
+#include <dwmapi.h>
 #endif
 
 namespace
@@ -510,6 +521,72 @@ private:
       }
   }
 
+  Q_SLOT void empty_qso_text_is_a_successful_read ()
+  {
+    QTemporaryFile file;
+    QVERIFY (file.open ());
+    QCOMPARE (read_qso_text (file), std::optional<QString> {QString {}});
+  }
+
+#ifdef Q_OS_UNIX
+  Q_SLOT void qso_text_rejects_partial_reads ()
+  {
+    int ends[2];
+    QVERIFY (::pipe (ends) == 0);
+    auto cleanup = qScopeGuard ([&] { ::close (ends[0]); ::close (ends[1]); });
+    // Keeping the writer open makes the next read fail with EAGAIN instead of reaching EOF.
+    QVERIFY (::fcntl (ends[0], F_SETFL, O_NONBLOCK) != -1);
+    QCOMPARE (::write (ends[1], "W1AW", 4), ssize_t {4});
+    QFile file;
+    QVERIFY (file.open (ends[0], QIODevice::ReadOnly | QIODevice::Text));
+    QCOMPARE (file.peek (4), QByteArray {"W1AW"});
+    QVERIFY (!read_qso_text (file));
+    QCOMPARE (file.error (), QFileDevice::ReadError);
+  }
+#endif
+
+  Q_SLOT void mixed_qso_text_preserves_utf8_and_legacy_lines ()
+  {
+    QTemporaryFile file;
+    QVERIFY (file.open ());
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+    auto previous = QTextCodec::codecForLocale ();
+    auto restore = qScopeGuard ([previous] { QTextCodec::setCodecForLocale (previous); });
+    auto windows = QTextCodec::codecForName ("Windows-1252");
+    QVERIFY (windows);
+    QTextCodec::setCodecForLocale (windows);
+#endif
+    QByteArray const legacy {"Caf\xe9"};
+    auto const unicode = QString::fromUtf8 ("Caf\xc3\xa9 / \xe6\x9d\xb1\xe4\xba\xac");
+    auto const data = "\xef\xbb\xbf\n" + legacy;
+    QCOMPARE (file.write (data), qint64 (data.size ()));
+    QVERIFY (file.seek (0));
+    auto const old_comment = QString::fromLocal8Bit (legacy);
+    QCOMPARE (read_qso_text (file), std::optional<QString> {"\n" + old_comment});
+    file.close ();
+    QVERIFY (append_qso_comment (file.fileName (), unicode));
+    QVERIFY (append_qso_comment (file.fileName (), QString {QChar::ReplacementCharacter}));
+    QFile updated {file.fileName ()};
+    QVERIFY (updated.open (QIODevice::ReadOnly | QIODevice::Text));
+    QCOMPARE (updated.readAll (), data + "\n" + unicode.toUtf8 () + "\n\xef\xbf\xbd\n");
+    QVERIFY (updated.seek (0));
+    QCOMPARE (read_qso_text (updated), std::optional<QString> {"\n" + old_comment + "\n" + unicode + "\n"
+              + QChar {QChar::ReplacementCharacter} + "\n"});
+  }
+
+  Q_SLOT void appending_preserves_utf16_comments ()
+  {
+    QTemporaryFile file;
+    QVERIFY (file.open ());
+    auto const bytes = QByteArray::fromHex ("fffe4100e900");
+    QCOMPARE (file.write (bytes), qint64 (bytes.size ()));
+    file.close ();
+    QVERIFY (append_qso_comment (file.fileName (), "B"));
+    QFile updated {file.fileName ()};
+    QVERIFY (updated.open (QIODevice::ReadOnly | QIODevice::Text));
+    QCOMPARE (read_qso_text (updated), std::optional<QString> {QString::fromUtf8 ("A\xc3\xa9\nB\n")});
+  }
+
   Q_SLOT void writable_file_path_uses_writable_dir ()
   {
     QTemporaryDir writable;
@@ -736,18 +813,55 @@ private:
     QVERIFY (button.styleSheet ().isEmpty ());
   }
 
-  Q_SLOT void custom_stylesheet_replaces_builtin_rules_and_resolves_relative_assets ()
+  Q_SLOT void custom_stylesheet_keeps_operating_colors_data ()
+  {
+    QTest::addColumn<QString> ("sheet");
+    QTest::newRow ("unrelated-rule") << QStringLiteral ("QLabel#other { color: blue; }");
+    QTest::newRow ("bundled-dark") << QStringLiteral ("file:///:/qdarkstyle/style.qss");
+  }
+
+  Q_SLOT void custom_stylesheet_keeps_operating_colors ()
+  {
+    QFETCH (QString, sheet);
+    ApplicationAppearance const original;
+    qApp->setStyleSheet (sheet);
+    ScopedTestTheme theme {original};
+    QVERIFY (theme.hasExternalStyleSheet ());
+    using State = Theme::State;
+    for (auto id : {Theme::Id::Light, Theme::Id::Dark, Theme::Id::ColorblindSafe, Theme::Id::NightRed})
+      {
+        theme.apply (id, original.font);
+        if (sheet.endsWith ("style.qss"))
+          {
+            QPushButton ordinary;
+            QCOMPARE (ordinary.grab ().toImage ().pixelColor (10, 10), QColor {"#505f69"});
+          }
+        for (QString name : {"monitorButton", "autoButton", "tuneButton"})
+          {
+            QPushButton button;
+            button.setObjectName (name);
+            button.setCheckable (true);
+            button.setChecked (true);
+            auto const state = name == "monitorButton" ? State::Active : State::Transmit;
+            if (name != "tuneButton") Theme::setState (&button, state);
+            button.resize (120, 40);
+            QCOMPARE (button.grab ().toImage ().pixelColor (10, 10), Theme::colors (state, id).background);
+          }
+      }
+  }
+
+  Q_SLOT void custom_stylesheet_overrides_state_rules_and_resolves_relative_assets ()
   {
     QTemporaryDir files;
     QVERIFY (files.isValid ());
     QColor const marker_color {199, 37, 81};
     QPixmap marker {4, 4};
     marker.fill (marker_color);
-    QVERIFY (marker.save (files.filePath ("marker.png")));
+    QVERIFY (marker.save (files.filePath ("marker (1).png")));
     QFile file {files.filePath ("custom.qss")};
     QVERIFY (file.open (QIODevice::WriteOnly));
     file.write ("QPushButton[wsjtxState=warning] { color: #4321ab; border: 0; "
-                "background-color: black; background-image: url(marker.png); }"
+                "background-color: black; background-image: url(\"marker (1).png\"); }"
                 "QLabel[wsjtxState=ft8] { color: #4321ab; background-color: #171819; }"
                 "QLabel[wsjtxState=jttyDiddle] { color: #263748; }"
                 "QSpinBox[wsjtxState=noTxPercentage]:enabled { color: #374859; }");
@@ -767,11 +881,10 @@ private:
     for (bool dark : {false, true, false})
       {
         theme.apply (dark ? Theme::Id::Dark : Theme::Id::Light, font);
-        auto const sheet = qApp->styleSheet ();
-        QVERIFY (sheet.startsWith (prefix));
-        QFileInfo const sheet_file {sheet.mid (prefix.size ())};
-        QVERIFY (sheet_file.isAbsolute ());
-        QCOMPARE (sheet_file.canonicalFilePath (), QFileInfo {file}.canonicalFilePath ());
+        QPushButton monitor;
+        monitor.setObjectName ("monitorButton");
+        Theme::setState (&monitor, Theme::State::Active);
+        QCOMPARE (monitor.grab ().toImage ().pixelColor (10, 10), Theme::colors (Theme::State::Active).background);
         QPushButton button;
         Theme::setState (&button, Theme::State::Warning);
         button.resize (80, 30);
@@ -951,7 +1064,7 @@ private:
         QVERIFY2 (is_red (pair.colors.background), qPrintable (pair.name));
         QVERIFY2 (is_red (pair.colors.foreground), qPrintable (pair.name));
       }
-    ThemeProgressBar bar;
+    ThemeProgressBar bar {theme};
     bar.resize (160, 24);
     bar.setValue (50);
     auto image = bar.grab ().toImage ();
@@ -960,6 +1073,10 @@ private:
     for (auto y = 0; y < image.height (); ++y)
       for (auto x = 0; x < image.width (); ++x)
         QVERIFY (is_red (image.pixelColor (x, y)));
+
+    bar.setTransmitProgress (true);
+    image = bar.grab ().toImage ();
+    QCOMPARE (image.pixelColor (image.width () / 16, image.height () / 4), Theme::colors (Theme::State::TransmitProgress).background);
 
     for (auto const * name : {"pbAlerts", "test_PTT_push_button"})
       {
@@ -1084,7 +1201,7 @@ private:
         for (auto * control : controls)
           {
             set_widget_font_style (control, decoded_font);
-            QCOMPARE (control->styleSheet (), font_as_stylesheet (decoded_font));
+            QCOMPARE (control->styleSheet (), widget_font_stylesheet (control, decoded_font));
             QCOMPARE (control->font ().pointSize (), decoded_font.pointSize ());
           }
         QCOMPARE (qApp->styleSheet (), application_sheet);
@@ -1171,6 +1288,57 @@ private:
           }
       }
   }
+
+#ifdef Q_OS_MACOS
+  Q_SLOT void mac_progress_keeps_its_label_and_track_when_keying ()
+  {
+    ScopedTestTheme theme;
+    theme.apply (Theme::Id::Light, qApp->font ());
+    ThemeProgressBar bar {theme};
+    bar.resize (150, 18);
+    bar.setRange (0, 15);
+    bar.setFormat ("%v/%m");
+    bar.setTextVisible (false);
+
+    auto image_at = [&] (int value) {
+      bar.setValue (value);
+      return bar.grab ().toImage ();
+    };
+    auto fill_rows = [] (QImage const& empty, QImage const& filled) {
+      QVector<int> rows;
+      int const x = filled.width () / 8;
+      for (int y = 0; y < filled.height (); ++y)
+        if (empty.pixelColor (x, y) != filled.pixelColor (x, y)) rows.append (y);
+      return rows;
+    };
+
+    bar.setTransmitProgress (false);
+    auto const rx_empty = image_at (0);
+    auto const rx = image_at (7);
+    bar.setTransmitProgress (true);
+    auto const tx_empty = image_at (0);
+    auto const tx = image_at (7);
+#if QT_VERSION < QT_VERSION_CHECK (6, 0, 0)
+    QCOMPARE (bar.property ("wsjtxState").toString (), QStringLiteral ("transmitProgress"));
+#else
+    QVERIFY (!bar.property ("wsjtxState").isValid ());
+#endif
+    auto const rx_rows = fill_rows (rx_empty, rx);
+    QVERIFY (!rx_rows.isEmpty ());
+    QCOMPARE (fill_rows (tx_empty, tx), rx_rows);
+    int const x = rx.width () / 8;
+    int const y = rx_rows.at (rx_rows.size () / 2);
+    auto const rx_fill = rx.pixelColor (x, y);
+    auto const tx_fill = tx.pixelColor (x, y);
+    QVERIFY (rx_fill.blue () > rx_fill.red ());
+    QVERIFY (tx_fill.red () > tx_fill.blue ());
+    bar.setTextVisible (true);
+    QVERIFY (image_at (7) != tx);
+    bar.setTextVisible (false);
+    bar.setTransmitProgress (false);
+    QCOMPARE (image_at (7), rx);
+  }
+#endif
 
   Q_SLOT void checked_jtty_macro_uses_application_theme ()
   {
@@ -1298,7 +1466,190 @@ private:
       }
   }
 
-#if defined (Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+#ifdef Q_OS_WIN
+  Q_SLOT void windows_theme_aligns_color_scheme_and_dark_chrome ()
+  {
+    if (QGuiApplication::platformName () != QStringLiteral ("windows"))
+      QSKIP ("The Windows platform plugin is required");
+
+    bool const win11 = QOperatingSystemVersion::current ()
+      >= QOperatingSystemVersion {QOperatingSystemVersion::Windows, 10, 0, 22000};
+    DWORD constexpr immersive_dark_mode = 20;
+    auto const verify_dwm_dark = [win11] (QWidget const& widget, bool expected) {
+      auto const hwnd = reinterpret_cast<HWND> (widget.internalWinId ());
+      QVERIFY (hwnd);
+      BOOL value {};
+      auto const hr = DwmGetWindowAttribute (hwnd, immersive_dark_mode, &value, sizeof value);
+      if (FAILED (hr))
+        {
+          QVERIFY2 (!win11, "DwmGetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE) failed on Windows 11");
+          return;
+        }
+      QCOMPARE (value != FALSE, expected);
+    };
+
+    auto const font = qApp->font ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+    HIGHCONTRASTW hc {};
+    hc.cbSize = sizeof hc;
+    bool const high_contrast = SystemParametersInfoW (SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0)
+      && (hc.dwFlags & HCF_HIGHCONTRASTON);
+    auto const system_scheme = qApp->styleHints ()->colorScheme ();
+#endif
+
+    {
+      ScopedTestTheme theme;
+      QSignalSpy appearance_changes {&theme, &Theme::systemAppearanceChanged};
+
+      QWidget main_window;
+      main_window.setGeometry (80, 80, 320, 140);
+      main_window.show ();
+
+      QWidget hidden_window;
+      hidden_window.setGeometry (120, 120, 260, 120);
+      hidden_window.show ();
+      hidden_window.hide ();
+
+      QWidget unshown_window;
+      QWidget frameless_window {nullptr, Qt::FramelessWindowHint};
+      frameless_window.setGeometry (140, 140, 200, 100);
+      frameless_window.show ();
+
+      theme.apply (Theme::Id::Light, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (!high_contrast) QCOMPARE (qApp->styleHints ()->colorScheme (), Qt::ColorScheme::Light);
+#endif
+      verify_dwm_dark (main_window, false);
+
+      // Explicit Dark must update live windows, new dialogs, and hidden windows
+      // without creating native handles for never-shown windows or touching frameless ones.
+      theme.apply (Theme::Id::Dark, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (!high_contrast) QCOMPARE (qApp->styleHints ()->colorScheme (), Qt::ColorScheme::Dark);
+#endif
+      QCOMPARE (unshown_window.internalWinId (), WId {0});
+      verify_dwm_dark (main_window, true);
+      verify_dwm_dark (frameless_window, false);
+
+      QDialog dialog {&main_window};
+      dialog.setGeometry (100, 100, 280, 120);
+      dialog.show ();
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (dialog, true);
+      dialog.close ();
+
+      hidden_window.show ();
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (hidden_window, true);
+      hidden_window.hide ();
+
+      // Back-to-back queued ApplicationPaletteChange events must not revert dark frames.
+      auto tweaked = qApp->palette ();
+      tweaked.setColor (QPalette::AlternateBase, QColor {"#212121"});
+      qApp->setPalette (tweaked);
+      tweaked.setColor (QPalette::AlternateBase, QColor {"#222222"});
+      qApp->setPalette (tweaked);
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (main_window, true);
+
+      // Colorblind Safe and Night Red both use dark native frames, and Night Red must
+      // keep immersive dark mode enabled after queued palette events and when exiting to Dark.
+      theme.apply (Theme::Id::ColorblindSafe, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (!high_contrast) QCOMPARE (qApp->styleHints ()->colorScheme (), Qt::ColorScheme::Dark);
+#endif
+      verify_dwm_dark (main_window, true);
+
+      theme.apply (Theme::Id::NightRed, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (!high_contrast) QCOMPARE (qApp->styleHints ()->colorScheme (), Qt::ColorScheme::Dark);
+#endif
+      verify_dwm_dark (main_window, true);
+
+      theme.apply (Theme::Id::Dark, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      if (!high_contrast) QCOMPARE (qApp->styleHints ()->colorScheme (), Qt::ColorScheme::Dark);
+#endif
+      verify_dwm_dark (main_window, true);
+
+      // Follow system must clear the explicit override before reading the system scheme,
+      // and neither Follow system nor explicit switches should emit spurious system changes.
+      theme.apply (std::nullopt, font);
+      QCoreApplication::processEvents ();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+      QCOMPARE (qApp->styleHints ()->colorScheme (), system_scheme);
+      if (!high_contrast && system_scheme == Qt::ColorScheme::Light)
+        {
+          QCOMPARE (Theme::activeId (), Theme::Id::Light);
+          verify_dwm_dark (main_window, false);
+        }
+      else if (!high_contrast && system_scheme == Qt::ColorScheme::Dark)
+        {
+          QCOMPARE (Theme::activeId (), Theme::Id::Dark);
+          verify_dwm_dark (main_window, true);
+        }
+#endif
+      // Ownership changes that keep the same resolved theme ID must still update cleanly
+      // without emitting spurious systemAppearanceChanged notifications.
+      auto const resolved = Theme::activeId ();
+      theme.apply (resolved, font);
+      QCoreApplication::processEvents ();
+      theme.apply (std::nullopt, font);
+      QCoreApplication::processEvents ();
+      theme.apply (Theme::Id::Dark, font);
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (main_window, true);
+      theme.apply (std::nullopt, font);
+      QCoreApplication::processEvents ();
+      QCOMPARE (appearance_changes.count (), 0);
+    }
+
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+    // Destroying a Theme whose active override differs from the OS scheme must relinquish it.
+    if (!high_contrast && system_scheme != Qt::ColorScheme::Unknown)
+      {
+        ApplicationAppearance const original;
+        auto const restore = qScopeGuard ([&] {
+          Theme {*qApp}.apply (original.id, original.font);
+          qApp->setStyleSheet ({});
+          if (!original.style.isEmpty () && qApp->style ()->objectName () != original.style)
+            qApp->setStyle (original.style);
+          qApp->setPalette (original.palette);
+          qApp->setStyleSheet (original.sheet);
+        });
+        {
+          Theme transient {*qApp};
+          auto const opposite = system_scheme == Qt::ColorScheme::Light ? Theme::Id::Dark : Theme::Id::Light;
+          transient.apply (opposite, font);
+          QCOMPARE (qApp->styleHints ()->colorScheme (),
+                    opposite == Theme::Id::Dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+        }
+        QCOMPARE (qApp->styleHints ()->colorScheme (), system_scheme);
+      }
+#endif
+
+    {
+      ApplicationAppearance original;
+      qApp->setStyleSheet (QStringLiteral ("QPushButton { color: red; }"));
+      ScopedTestTheme theme {std::move (original)};
+      QWidget main_window;
+      main_window.setGeometry (80, 80, 320, 140);
+      main_window.show ();
+      theme.apply (Theme::Id::Light, font);
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (main_window, false);
+
+      theme.apply (Theme::Id::Dark, font);
+      QCoreApplication::processEvents ();
+      verify_dwm_dark (main_window, true);
+    }
+  }
+
   Q_SLOT void theme_updates_live_windows_and_new_dialog_captions ()
   {
     if (!qEnvironmentVariableIsSet ("WSJTX_TEST_NATIVE_CHROME")
@@ -1324,6 +1675,7 @@ private:
 
     ScopedTestTheme theme;
     auto const font = qApp->font ();
+    theme.apply (Theme::Id::Light, font);
     QWidget main_window {nullptr, Qt::WindowStaysOnTopHint};
     main_window.setGeometry (QRect {origin, QSize {380, 160}});
     main_window.show ();
@@ -1332,16 +1684,24 @@ private:
     auto const light_caption = caption_pixel (main_window);
     QVERIFY (light_caption.isValid ());
 
+    auto const is_dark_caption = [&] (QColor const& actual) {
+#if QT_VERSION < QT_VERSION_CHECK (6, 4, 0)
+      return actual == qApp->palette ().color (QPalette::Window);
+#else
+      return actual.isValid () && Theme::contrastRatio (actual, Qt::white) >= 7.0
+        && Theme::contrastRatio (actual, light_caption) >= 3.0;
+#endif
+    };
+
     theme.apply (Theme::Id::Dark, font);
-    auto const dark_caption = qApp->palette ().color (QPalette::Window);
-    QTRY_COMPARE (caption_pixel (main_window), dark_caption);
+    QTRY_VERIFY (is_dark_caption (caption_pixel (main_window)));
 
     QDialog dialog {&main_window, Qt::Dialog | Qt::WindowStaysOnTopHint};
     dialog.setGeometry (QRect {origin + QPoint {20, 40}, QSize {320, 120}});
     dialog.show ();
     dialog.activateWindow ();
     QVERIFY (QTest::qWaitForWindowActive (&dialog));
-    QTRY_COMPARE (caption_pixel (dialog), dark_caption);
+    QTRY_VERIFY (is_dark_caption (caption_pixel (dialog)));
     dialog.close ();
 
     theme.apply (Theme::Id::NightRed, font);
@@ -1369,6 +1729,12 @@ private:
     };
     QTRY_VERIFY (caption_has_red_text ());
     night_dialog.close ();
+
+    // Resetting Night Red back to Dark must restore dark chrome rather than light gray.
+    theme.apply (Theme::Id::Dark, font);
+    main_window.activateWindow ();
+    QVERIFY (QTest::qWaitForWindowActive (&main_window));
+    QTRY_VERIFY (is_dark_caption (caption_pixel (main_window)));
 
     theme.apply (Theme::Id::Light, font);
     main_window.activateWindow ();

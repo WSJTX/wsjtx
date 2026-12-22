@@ -6,13 +6,13 @@
 #include <QDateTime>
 #include <QTimer>
 #include <QSignalBlocker>
-#include <QFile>
-#include <QTextStream>
+#include "Call3.hpp"
 #include <QDebug>
 #include <QInputDialog>
 #include <QColor>
 #include <QVector>
 #include <QSettings>
+#include <QStatusBar>
 #include <QtMath>
 #include "MessageBox.hpp"
 #include "JttyMacroEditor.hpp"
@@ -48,7 +48,6 @@ extern bool second_Fox_alert;
 extern bool no_Fox_alert;
 extern bool pounce;
 extern bool filtered;
-extern bool ignored;
 extern bool keepTx5;
 extern bool no_logging;
 extern bool BlankLineInserted;
@@ -62,7 +61,6 @@ extern bool programStart;
 extern int m_msk144_tr;
 extern int m_msk144_tr2;
 extern int m_msk144_tr6;
-extern QString txLog;
 extern QString ignoreList;
 extern QString ALLCALL7;
 extern QString m_hisCall0;
@@ -70,6 +68,20 @@ extern QString m_hisCall0;
 
 void MainWindow::on_monitorButton_clicked (bool checked)
 {
+  setMonitorEnabled (checked, true);
+}
+
+void MainWindow::setMonitorEnabled (bool checked, bool retryInput)
+{
+  if (checked && m_localInputFailureGeneration && !retryInput) return;
+  if (checked && !monitorInputAvailable ())
+    {
+      ui->monitorButton->setChecked (false);
+      statusBar ()->showMessage (m_microphonePermissionDenied
+        ? tr ("Allow microphone access in system privacy settings, then restart WSJT-X.")
+        : tr ("Select an audio input device in Settings before enabling Monitor."), 5000);
+      return;
+    }
   if (m_wav_load_coordinator.isLoading ()) {
     ui->monitorButton->setChecked (false);
     return;
@@ -78,6 +90,7 @@ void MainWindow::on_monitorButton_clicked (bool checked)
   if (!m_transmitting) {
     if (checked)
       {
+        m_localInputFailureGeneration.reset ();
         if (m_config.radio_mode_yielded ())
           {
             applyMonitorEffects (true, false);
@@ -108,6 +121,7 @@ void MainWindow::applyMonitorEffects (bool checked, bool restored)
 {
   auto const prior = m_monitoring;
   monitor (checked);
+  if (checked != m_monitoring) return;
   if (restored) setXIT (ui->TxFreqSpinBox->value ());
   if (checked && !prior)
     {
@@ -177,13 +191,13 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
       m_auto = checked;
       if (pounce && !m_pounceSelectionTimer.isActive ()) m_pounceSelectionTimer.start (3000);
   } else {
+      cancelNetworkPreparation (tr ("Enable Tx disabled."));
       endQsoRepeat (QsoRepeatEnd::OperatorStop);
       cancelAutomaticCQSelection ();
       m_auto = false;
       m_bCallingCQ = false;
       ui->autoButton->setChecked(false);  // ensure autoButton is unchecked
       filtered = false;
-      ignored = false;
       m_muted = false;
       m_autoRespondScores.reset();
   }
@@ -235,7 +249,6 @@ void MainWindow::on_stopButton_clicked()                       //stopButton
   cancelAutomaticCQSelection ();
   ui->autoButton->setChecked(false);  // ensure auoButton is unchecked
   filtered = false;
-  ignored = false;
   m_muted = false;
   check_button_color();
 }
@@ -252,7 +265,7 @@ void MainWindow::on_DecodeButton_clicked (bool /* checked */) //Decode request
     return;
   }
 
-  if(m_mode=="MSK144") {
+  if(m_mode=="MSK144" || !ModeTraits::hasDecoder (m_mode)) {
     ui->DecodeButton->setChecked(false);
   } else if(m_mode=="JTTY") {
     jtty_again();
@@ -400,105 +413,15 @@ void MainWindow::on_lookupButton_clicked()                    //Lookup button
   m_msErase=ms;
 }
 
-void MainWindow::on_addButton_clicked()                       //Add button
+void MainWindow::addCallToDatabase ()
 {
-  if(!ui->dxGridEntry->text ().size ()) {
-    MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
-                                 , tr ("Please enter a valid grid locator"));
-    return;
-  }
-  m_call3Modified=false;
-  QString hisCall=ui->dxCallEntry->text();
-  QString hisgrid=ui->dxGridEntry->text();
-  QString newEntry=hisCall + "," + hisgrid;
-
-  //  int ret = MessageBox::query_message(this, tr ("Add to CALL3.TXT"),
-  //       tr ("Is %1 known to be active on EME?").arg (newEntry));
-  //  if(ret==MessageBox::Yes) {
-  //    newEntry += ",EME,,";
-  //  } else {
-  newEntry += ",,,";
-  //  }
-
-  QFile f1 {m_config.writeable_data_dir ().absoluteFilePath ("CALL3.TXT")};
-  if(!f1.open(QIODevice::ReadWrite | QIODevice::Text)) {
-    MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
-                                 , tr ("Cannot open \"%1\" for read/write: %2")
-                                 .arg (f1.fileName ()).arg (f1.errorString ()));
-    return;
-  }
-  if(f1.size()==0) {
-    QTextStream out(&f1);
-    out << "ZZZZZZ"
-#if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
-        << Qt::endl
-#else
-        << endl
-#endif
-      ;
-    f1.seek (0);
-  }
-  QFile f2 {m_config.writeable_data_dir ().absoluteFilePath ("CALL3.TMP")};
-  if(!f2.open(QIODevice::ReadWrite | QIODevice::Truncate | QIODevice::Text)) {
-    MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
-                                 , tr ("Cannot open \"%1\" for writing: %2")
-                                 .arg (f2.fileName ()).arg (f2.errorString ()));
-    return;
-  }
-  {
-    QTextStream in(&f1);          //Read from CALL3.TXT
-    QTextStream out(&f2);         //Copy into CALL3.TMP
-    QString hc=hisCall;
-    QString hc1="";
-    QString hc2="000000";
-    QString s;
-    do {
-      s=in.readLine();
-      hc1=hc2;
-      if(s.mid(0,2)=="//") {
-        out << s + QChar::LineFeed; //Copy all comment lines
-      } else {
-        int i1=s.indexOf(",");
-        hc2=s.mid(0,i1);
-        if(hc>hc1 && hc<hc2) {
-          out << newEntry + QChar::LineFeed;
-          out << s + QChar::LineFeed;
-          m_call3Modified=true;
-        } else if(hc==hc2) {
-          QString t {tr ("%1\nis already in CALL3.TXT"
-                         ", do you wish to replace it?").arg (s)};
-          int ret = MessageBox::query_message (this, tr ("Add to CALL3.TXT"), t);
-          if(ret==MessageBox::Yes) {
-            out << newEntry + QChar::LineFeed;
-            m_call3Modified=true;
-          }
-        } else {
-          if(s!="") out << s + QChar::LineFeed;
-        }
-      }
-    } while(!s.isNull());
-    if(hc>hc1 && !m_call3Modified) out << newEntry + QChar::LineFeed;
-  }
-
-  if(m_call3Modified) {
-    auto const& old_path = m_config.writeable_data_dir ().absoluteFilePath ("CALL3.OLD");
-    QFile f0 {old_path};
-    if (f0.exists ()) f0.remove ();
-    f1.copy (old_path);                       // copying as we want to
-                                              // preserve symlinks
-    if (!f1.open (QFile::WriteOnly | QFile::Text)) {
-      m_call3Modified = false;
-      MessageBox::warning_message (this, tr ("Add to CALL3.TXT")
-                                   , tr ("Cannot open \"%1\" for writing: %2")
-                                   .arg (f1.fileName ()).arg (f1.errorString ()));
-      return;
-    }
-    f2.seek (0);
-    QByteArray tmp = f2.readAll();
-    if (tmp != (const char*)NULL) f1.write (tmp);                 // copy contents
-    else qDebug() << "tmp==NULL at f1.write";
-    f2.remove ();
-  }
+  auto const title = tr ("Add to CALL3.TXT");
+  auto const error = Call3::update (m_config.writeable_data_dir (), ui->dxCallEntry->text (),
+    ui->dxGridEntry->text (), [this, &title] (QString const& entry) {
+      auto const question = tr ("%1\nis already in CALL3.TXT. Update the grid for all entries for this callsign?").arg (entry);
+      return MessageBox::query_message (this, title, question) == MessageBox::Yes;
+    });
+  if (!error.isEmpty ()) MessageBox::warning_message (this, title, error);
 }
 
 void MainWindow::on_ignoreButton_clicked()                    //Ignore button
@@ -550,7 +473,7 @@ void MainWindow::cancelWaitAndCallForContextChange ()
 void MainWindow::on_genStdMsgsPushButton_clicked()          //genStdMsgs button
 {
   ui->pbBandHopping->setChecked(false); // disable band hopping
-  genStdMsgsForSelection(m_rpt);
+  genStdMsgsForSelection(m_rpt, ui->dxCallEntry->text().isEmpty());
   if (!m_bDoubleClicked && m_hisCall!="") {
       if (ui->tx1->isEnabled ()) {
           QTimer::singleShot (0, this, [this] {selectTxNextMessage(1);});
@@ -570,6 +493,14 @@ void MainWindow::on_tuneButton_clicked (bool checked)
 
 void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
 {
+  if (checked && (tuneButtonTimer.isActive () || networkTxStopping ()))
+    {
+      ui->tuneButton->setChecked (false);
+      showStatusMessage (tuneButtonTimer.isActive ()
+        ? tr ("Wait for Tune to finish stopping before starting Tune.")
+        : tr ("Wait for Hamlib TX audio to finish before starting Tune."));
+      return;
+    }
   if (checked) endQsoRepeat (QsoRepeatEnd::Superseded);
   cancelRigTune ();
   bool const recovering_mode = checked && !m_config.radio_mode_ready ();
@@ -627,10 +558,11 @@ void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
   if (m_tune) {
     tuneButtonTimer.start(250);
   } else {
+    cancelDialSteps ();
     m_sentFirst73=false;
     itone[0]=0;
     if (recovering_mode) applyMonitorEffects (true, false);
-    else on_monitorButton_clicked (true);
+    else setMonitorEnabled (true);
     setXIT (ui->TxFreqSpinBox->value ());
     m_tune=true;
   }
@@ -663,7 +595,6 @@ void MainWindow::reset_transmit_controls_after_stop (bool keepWaitAndCall)
   m_footswitchTune=false;
   m_bTxTime=false;
   filtered = false;
-  ignored = false;
   m_muted = false;
   check_button_color();
 }
@@ -684,6 +615,7 @@ void MainWindow::requestTxStop (TxEvidence::TxStopReason reason)
   setBestSPArmed (false);
   m_networkTxAudioStartMs = -1;
   noteTxStopReason (reason);
+  cancelNetworkPreparation (tr ("Transmission stopped."));
   bool const pending_start = m_tx_when_ready || ptt1Timer.isActive () || m_networkTxDrainPending;
   m_tx_when_ready = false;
   ptt1Timer.stop ();
@@ -779,7 +711,7 @@ void MainWindow::on_cbFast9_clicked(bool b)
   }
   progressBar.setMaximum(int(m_TRperiod));
   m_wideGraph->setPeriod(m_TRperiod,m_nsps);
-  fast_config(b);
+  setFastModeControls(b);
   statusChanged ();
 }
 
@@ -1269,8 +1201,8 @@ void MainWindow::on_pbSF8_clicked()
 
 void MainWindow::on_pbEditJttyMacros_clicked()
 {
-  JttyMacroEditor editor {m_jttyMacros, this};
+  JttyMacroEditor editor {macroLibrary (), this};
   if (editor.exec () != QDialog::Accepted) return;
-  m_jttyMacros = editor.library ();
+  macroLibrary () = editor.library ();
   refreshJttyMacroControls ();
 }

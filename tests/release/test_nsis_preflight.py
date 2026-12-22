@@ -188,12 +188,15 @@ class Suite:
         with (self.root / log).open("w", encoding="utf-8") as output:
             subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=True)
 
-    def build(self, version, late=False):
+    def build(self, version, late=False, windows_build=None):
         name = f"v{version}" + ("-late" if late else "")
+        if windows_build:
+            name += f"-win{windows_build}"
         build = self.root / name
         self.command([self.args.cmake, "-S", str(self.args.source / "tests/release/nsis_preflight"),
                       "-B", str(build), "-G", self.args.generator,
                       "-DSOURCE_DIR=" + str(self.args.source), "-DFIXTURE_ID=" + self.identity,
+                      "-DFIXTURE_WINDOWS_BUILD=" + str(windows_build or ""),
                       "-DFIXTURE_VERSION=" + str(version), "-DLATE_CONFLICT=" + ("ON" if late else "OFF")],
                      name + "-configure.log")
         self.command([self.args.cmake, "--build", str(build), "--config", "Release"], name + "-build.log")
@@ -373,11 +376,21 @@ class Suite:
         self.build(1)
         self.build(2)
         self.build(2, late=True)
+        self.build(2, windows_build=17762)
+        self.build(2, windows_build=17763)
         self.install("v1")
         self.install()
         require((self.destination / "data/00 first.txt").read_text() == "First payload version 2\n", "Upgrade failed")
         require((self.destination / "data/Unicode café/dollar $ payload.txt").is_file(), "Escaped payload missing")
         self.record("fresh install and ordinary upgrade with Unicode and spaces")
+
+        self.baseline()
+        before = snapshot(self.destination, self.key)
+        code = self.start("v2-win17762").wait(timeout=30)
+        require(code == 1150, f"Expected ERROR_OLD_WIN_VERSION, got {code}")
+        require(snapshot(self.destination, self.key) == before, "Rejected upgrade changed the installation")
+        self.install("v2-win17763")
+        self.record("Windows 10 upgrade requires build 17763 or later")
 
         @contextlib.contextmanager
         def running():

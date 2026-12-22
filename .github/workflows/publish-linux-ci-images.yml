@@ -353,7 +353,7 @@ jobs:
       (inputs.candidate_profile == 'all' || inputs.candidate_profile == 'x86_64') && inputs.image_set == 'normal'
     needs: metadata
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     steps:

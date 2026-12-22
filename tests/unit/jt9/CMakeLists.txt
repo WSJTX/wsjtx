@@ -23,3 +23,7 @@ endif ()
 add_executable (test_jt9_wav_policy test_jt9_wav_policy.f90)
 wsjt_link_common_fortran (test_jt9_wav_policy)
 add_test (NAME test_jt9_wav_policy COMMAND test_jt9_wav_policy)
+
+add_executable (test_jt9_cli_parse test_jt9_cli_parse.f90)
+wsjt_link_common_fortran (test_jt9_cli_parse)
+add_test (NAME test_jt9_cli_parse COMMAND test_jt9_cli_parse)

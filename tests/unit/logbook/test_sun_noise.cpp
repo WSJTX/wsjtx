@@ -4,17 +4,21 @@
 #include <QtTest>
 #include <QApplication>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFontMetrics>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QRegularExpression>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QSettings>
 #include <QTemporaryDir>
 
 #include "logbook/SunNoise.hpp"
+#include "tests/unit/common/ToolWindowTestHost.hpp"
 #include "widgets/SunNoiseDialog.hpp"
 
 namespace
@@ -333,12 +337,95 @@ private Q_SLOTS:
       QVERIFY (d.result ().valid);
       QVERIFY (std::abs (d.flux () - 59.39) < 0.01);   // 1296 MHz, extrapolated
       QVERIFY (d.result ().dilution > 0.99);
-      d.accept ();
+      d.show ();
+      auto buttons = d.findChild<QDialogButtonBox *> ();
+      QVERIFY (buttons);
+      auto close = buttons->button (QDialogButtonBox::Close);
+      QVERIFY (close);
+      close->click ();
+      QVERIFY (!d.isVisible ());
+      QVERIFY (settings.contains ("SunNoise/S1415"));
     }
     // settings come back, all four fluxes included
     SunNoiseDialog again {&settings};
     QVERIFY (again.result ().valid);
     QVERIFY (std::abs (again.flux () - 59.39) < 0.01);
+  }
+
+  void keyboard_navigation ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    ToolWindowTestHost host;
+    SunNoiseDialog panel {&settings, [] {return SunNoise::MoonNow {true, 372000.0, 33.0};}, &host};
+    auto * tabs = panel.findChild<QTabWidget *> ();
+    QVERIFY (tabs);
+    host.checkTabOrder ({"Predict", "Frequency (MHz)", "Dish diameter", "Aperture efficiency",
+                         "Loss ahead of preamp", "Preamp noise figure (at +20 C)",
+                         "Cold-sky antenna temperature", "Fetch from Learmonth"});
+    tabs->setCurrentIndex (1);
+    host.checkTabOrder ({"Settings", "Cable and preamp temperature", "Preamp NF change per degree C",
+                         "Sun disk diameter", "Apply beam fill to the Sun", "Moon temperature",
+                         "Moon distance now, from my station", "Quiet-Sun flux at 1415 MHz",
+                         "Quiet-Sun flux at 2695 MHz", "Quiet-Sun flux at 4995 MHz", "Quiet-Sun flux at 15400 MHz"});
+  }
+
+  void keyboard_details_and_close ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    SunNoiseDialog window {&settings};
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    auto * tabs = window.findChild<QTabWidget *> ();
+    auto * buttons = window.findChild<QDialogButtonBox *> ();
+    QVERIFY (tabs && buttons);
+    tabs->tabBar ()->setFocus ();
+    QTest::keyClick (tabs->tabBar (), Qt::Key_Right);
+    QTest::keyClick (tabs->tabBar (), Qt::Key_Right);
+    QCOMPARE (tabs->currentIndex (), 2);
+    auto * details = tabs->currentWidget ()->findChild<QLabel *> ();
+    QVERIFY (details && !details->text ().isEmpty ());
+    QTest::keyClick (tabs->tabBar (), Qt::Key_Tab);
+    QCOMPARE (window.focusWidget (), details);
+    QTest::keySequence (details, QKeySequence::SelectAll);
+    QVERIFY (details->hasSelectedText ());
+    QTest::keyClick (details, Qt::Key_Tab);
+    QCOMPARE (window.focusWidget (), buttons->button (QDialogButtonBox::Close));
+    QTest::keyClick (window.focusWidget (), Qt::Key_Tab, Qt::ShiftModifier);
+    QCOMPARE (window.focusWidget (), details);
+  }
+
+  void window_geometry_and_escape ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    SunNoiseDialog window {&settings};
+    QVERIFY (window.isWindow ());
+    QCOMPARE (window.windowType (), Qt::Dialog);
+    QVERIFY (window.windowFlags ().testFlag (Qt::WindowCloseButtonHint));
+    QVERIFY (!(window.windowFlags () & Qt::WindowMinMaxButtonsHint));
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    window.move (QPoint {30, 50});
+    QTest::keyClick (&window, Qt::Key_Escape);
+    QVERIFY (!window.isVisible ());
+    auto const saved = settings.value ("SunNoise/window/geometryTabs").toByteArray ();
+    QWidget expected;
+    QVERIFY (expected.restoreGeometry (saved));
+    SunNoiseDialog restored {&settings};
+    QCOMPARE (restored.geometry (), expected.geometry ());
+
+    {
+      ToolWindowTestHost host;
+      SunNoiseDialog embedded {&settings, {}, &host};
+      host.checkChild (embedded);
+      QVERIFY (!embedded.findChild<QDialogButtonBox *> ());
+    }
+    QCOMPARE (settings.value ("SunNoise/window/geometryTabs").toByteArray (), saved);
   }
 
   // Optional: SUN_NOISE_PICTURE_SETTINGS=<png> saves a picture of the Settings tab.
@@ -449,34 +536,45 @@ private Q_SLOTS:
     QVERIFY (dir.isValid ());
     QSettings settings {dir.filePath ("v.ini"), QSettings::IniFormat};
     int asked {0};
-    SunNoiseDialog d {&settings, [&asked] () {
+    double distance_km {360000.0};
+    SunNoiseDialog d {&settings, [&asked, &distance_km] () {
       ++asked;
-      return SunNoise::MoonNow {true, 360000.0, 20.0};
+      return SunNoise::MoonNow {true, distance_km, 20.0};
     }};
-    // the once-a-minute timer, made quick for the test
     QTimer * timer {nullptr};
-    for (auto * t : d.findChildren<QTimer *> ())
+    for (auto * t : d.findChildren<QTimer *> (QString {}, Qt::FindDirectChildrenOnly))
       if (t->interval () == 60 * 1000) timer = t;
     QVERIFY (timer);
-    timer->setInterval (20);
+    auto const expire = [timer] {
+      return QMetaObject::invokeMethod (timer, "timeout", Qt::DirectConnection);
+    };
 
-    QTest::qWait (150);
-    QCOMPARE (asked, 0);           // never shown: nothing asked, whatever the timer does
+    QVERIFY (expire ());
+    QCOMPARE (asked, 0);
 
     d.show ();
     QVERIFY (asked >= 1);
-    asked = 0;
-    QTest::qWait (150);
-    QVERIFY (asked >= 2);          // on screen: the timer keeps the distance fresh
+    QCOMPARE (d.result ().moon_deg, SunNoise::moon_angle_deg (distance_km));
+    QVERIFY (!timer->isSingleShot ());
+    for (double distance : {370000.0, 380000.0})
+      {
+        distance_km = distance;
+        auto const before = asked;
+        QVERIFY (timer->isActive ());
+        QVERIFY (expire ());
+        QCOMPARE (asked, before + 1);
+        QCOMPARE (d.result ().moon_deg, SunNoise::moon_angle_deg (distance_km));
+      }
 
     d.hide ();
-    QTest::qWait (30);
-    asked = 0;
-    QTest::qWait (150);
-    QCOMPARE (asked, 0);           // closed: silent again
+    distance_km = 390000.0;
+    auto const before = asked;
+    QVERIFY (expire ());
+    QCOMPARE (asked, before);
 
     d.show ();
-    QVERIFY (asked >= 1);          // shown again: brought up to date at once
+    QVERIFY (asked > before);
+    QCOMPARE (d.result ().moon_deg, SunNoise::moon_angle_deg (distance_km));
   }
 };
 

@@ -10,6 +10,7 @@
 class QSettings;
 class QMainWindow;
 class QMenu;
+class QWidget;
 
 //
 // MultiSettings - Manage multiple configuration names
@@ -74,6 +75,9 @@ public:
   MultiSettings (MultiSettings const&) = delete;
   MultiSettings& operator = (MultiSettings const&) = delete;
   ~MultiSettings ();
+
+  // Show any startup backup or restore notice once the UI is ready.
+  void show_backup_notice (QWidget * splash);
 
   // Add multiple configurations navigation and maintenance actions to
   // a provided  menu. The provided  main window object  instance will

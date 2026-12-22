@@ -19,7 +19,9 @@ or touches its settings. To remove the fixture after inspection, run its
 `Uninstall.exe /S` and remove that run's work directory.
 
 The default suite checks fresh installation and upgrade in a path containing
-spaces and non-ASCII characters; locks on a running executable, loaded DLL,
+spaces and non-ASCII characters. It substitutes Windows build numbers in the
+fixture to check that build 17762 leaves the installation untouched and
+17763 allows the upgrade. It also checks locks on a running executable, loaded DLL,
 ordinary files, uninstaller, and obsolete executable; read-only and denied-write
 files; directory collisions; and an unrelated running executable named
 `wsjtx.exe`. Before each blocked attempt it records all existing destination

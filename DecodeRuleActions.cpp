@@ -20,6 +20,7 @@ namespace
       case Kind::Notify: return 2;
       case Kind::Foreground: return 3;
       case Kind::Background: return 4;
+      case Kind::MarkWanted: return 5;
       }
     return -1;
   }
@@ -47,9 +48,10 @@ namespace
   DecisionKey decision_key (DecodeRules::ActionProposal const& proposal)
   {
     auto const notification = proposal.action_.kind_ == DecodeRules::PolicyActionKind::Notify;
+    auto const wanted = proposal.action_.kind_ == DecodeRules::PolicyActionKind::MarkWanted;
     return std::make_tuple (channel (proposal.action_.kind_), proposal.action_.target_,
                             static_cast<int> (proposal.action_.scope_), proposal.candidate_index_,
-                            notification ? proposal.match_.rule_id_ : QString {},
+                            notification || wanted ? proposal.match_.rule_id_ : QString {},
                             notification ? proposal.action_.id_ : QString {});
   }
 
@@ -65,7 +67,8 @@ namespace DecodeRules
   bool operator == (PolicyAction const& lhs, PolicyAction const& rhs)
   {
     return lhs.id_ == rhs.id_ && lhs.kind_ == rhs.kind_ && lhs.scope_ == rhs.scope_
-      && lhs.target_ == rhs.target_ && lhs.color_ == rhs.color_;
+      && lhs.target_ == rhs.target_ && lhs.color_ == rhs.color_
+      && lhs.cooldown_seconds_ == rhs.cooldown_seconds_ && lhs.cooldown_group_ == rhs.cooldown_group_;
   }
 
   bool operator == (PolicyRule const& lhs, PolicyRule const& rhs)
@@ -114,6 +117,14 @@ namespace DecodeRules
               errors_ << QStringLiteral ("Candidate action in rule %1 requires a candidate predicate.").arg (id);
             if (action.target_.trimmed ().isEmpty ())
               errors_ << QStringLiteral ("Rule %1 has an empty action target.").arg (id);
+            if (action.kind_ == PolicyActionKind::MarkWanted
+                && (action.scope_ != ActionScope::Decode || action.target_ != QLatin1String {"call-roster"}))
+              errors_ << QStringLiteral ("Rule %1 must mark Wanted for the Call Roster.").arg (id);
+            if (action.cooldown_seconds_ < 0 || action.cooldown_seconds_ > AlertCooldown::maximum_seconds
+                || static_cast<unsigned> (action.cooldown_group_) > static_cast<unsigned> (AlertGroup::DXCC)
+                || (action.cooldown_seconds_ && action.kind_ != PolicyActionKind::Notify)
+                || (!action.cooldown_seconds_ && action.cooldown_group_ != AlertGroup::Sender))
+              errors_ << QStringLiteral ("Rule %1 has an invalid alert cooldown.").arg (id);
             bool const is_color = action.kind_ == PolicyActionKind::Foreground || action.kind_ == PolicyActionKind::Background;
             if (is_color != action.color_.isValid ())
               errors_ << QStringLiteral ("Rule %1 must supply a color only for a color action.").arg (id);
@@ -136,7 +147,8 @@ namespace DecodeRules
     evaluation_options.include_diagnostics_ = explain;
     evaluation_options.maximum_explanations_ = maximum_annotation_explanations;
     evaluation_options.evidence_rules_ = annotation_rules_;
-    plan.evaluation_ = matcher_.evaluate (context, evaluation_options);
+    RuleSet::Candidates candidates {context};
+    plan.evaluation_ = matcher_.evaluate (candidates, evaluation_options);
     if (!plan.evaluation_.errors_.isEmpty ())
       {plan.errors_ << plan.evaluation_.errors_; return plan;}
     using EvidenceKey = std::pair<int, int>;
@@ -179,7 +191,7 @@ namespace DecodeRules
             HistoryQuery resolved;
             if (!resolve_history_query (definition.query_, context, &resolved)) continue;
             auto const& candidate = context.calls_.at (match.candidate_index_);
-            auto const subject = history_subject (candidate, resolved);
+            auto const subject = candidates.subject (match.candidate_index_, resolved);
             if (subject.isEmpty ()) continue;
             auto const station = candidate.full_callsign_.isEmpty () ? candidate.callsign_ : candidate.full_callsign_;
             auto const key = std::make_tuple (definition.category_, station, subject, history_query_key (resolved));
@@ -249,8 +261,136 @@ namespace DecodeRules
         auto& proposal = plan.proposals_[index];
         if (!selected.insert (decision_key (proposal)).second) continue;
         proposal.selected_ = true;
+        if (proposal.action_.kind_ == PolicyActionKind::MarkWanted)
+          proposal.rule_name_ = rules_.at (proposal.match_.rule_index_).definition_.name_.trimmed ();
         plan.decisions_ << proposal;
       }
     return plan;
+  }
+
+  AlertCooldown::AlertCooldown (std::function<Clock::time_point ()> now)
+    : now_ {std::move (now)}
+  {
+  }
+
+  AlertCooldown::State AlertCooldown::state (std::optional<Key> const& key, int seconds) const
+  {
+    if (!key) return State::Ready;
+    auto const found = alerts_.find (*key);
+    if (found == alerts_.end ()) return State::Ready;
+    if (found->second.pending) return State::Pending;
+    return now_ () - *found->second.accepted < std::chrono::seconds {seconds} ? State::CoolingDown : State::Ready;
+  }
+
+  bool AlertCooldown::begin (std::optional<Key> const& key, int seconds)
+  {
+    if (!key) return true;
+    if (state (key, seconds) != State::Ready) return false;
+    auto const now = now_ ();
+    if (now >= prune_after_)
+      {
+        // A duration edit can make an earlier accepted sound relevant again.
+        for (auto it = alerts_.begin (); it != alerts_.end ();)
+          {
+            if (!it->second.pending && now - *it->second.accepted >= std::chrono::seconds {maximum_seconds})
+              it = alerts_.erase (it);
+            else ++it;
+          }
+        prune_after_ = now + std::chrono::minutes {1};
+      }
+    alerts_[*key].pending = true;
+    return true;
+  }
+
+  void AlertCooldown::finish (std::optional<Key> const& key, bool accepted)
+  {
+    if (!key) return;
+    auto const found = alerts_.find (*key);
+    if (found == alerts_.end () || !found->second.pending) return;
+    found->second.pending = false;
+    if (accepted) found->second.accepted = now_ ();
+    else if (!found->second.accepted) alerts_.erase (found);
+  }
+
+  std::optional<AlertCooldown::Key> alert_cooldown_key (EditorRuleEffects const& effects, DecodeContext const& context)
+  {
+    if (!effects.cooldown_seconds || effects.alert_rule_id.isEmpty () || context.playback_
+        || context.band_.isEmpty () || context.mode_.isEmpty ()) return std::nullopt;
+    auto const sender = std::find_if (context.calls_.cbegin (), context.calls_.cend (), [] (auto const& call) {return call.is_target_;});
+    if (sender == context.calls_.cend ()) return std::nullopt;
+    QString group;
+    switch (effects.cooldown_group)
+      {
+      case AlertGroup::Sender:
+        group = sender->full_callsign_.toUpper ();
+        break;
+      case AlertGroup::Grid:
+        if (sender->provenance_.value (Field::Grid).source_ == FactSource::Decode) group = sender->grid_.toUpper ();
+        break;
+      case AlertGroup::DXCC:
+        {
+          auto station = *sender;
+          if (!station.dxcc_identity_.valid () && context.geography_) context.geography_ (station);
+          if (station.dxcc_identity_.valid () && station.dxcc_identity_.namespace_ == EntityKey::Namespace::CTYPrimaryPrefix)
+            group = station.dxcc_identity_.key ();
+          break;
+        }
+      }
+    if (group.isEmpty ()) return std::nullopt;
+    return AlertCooldown::Key {effects.alert_rule_id, effects.cooldown_group, group, context.band_.toUpper (), context.mode_.toUpper ()};
+  }
+
+  ActionPlan evaluate_editor_rules (PolicySet const& policy, DecodeContext const& context, bool explain)
+  {
+    if (context.calls_.isEmpty () || (context.calls_.size () == 1 && context.calls_.front ().is_target_))
+      return policy.evaluate (context, explain);
+
+    auto sender_context = context;
+    sender_context.calls_.clear ();
+    auto const sender = std::find_if (context.calls_.cbegin (), context.calls_.cend (), [] (CallCandidate const& call) {
+      return call.is_target_;
+    });
+    if (sender != context.calls_.cend ()) sender_context.calls_ << *sender;
+    return policy.evaluate (sender_context, explain);
+  }
+
+  EditorRuleEffects editor_rule_effects (ActionPlan const& plan)
+  {
+    EditorRuleEffects effects;
+    if (!plan.valid ()) return effects;
+    for (auto const& decision : plan.decisions_)
+      {
+        auto const& action = decision.action_;
+        if (action.scope_ != ActionScope::Decode) continue;
+        switch (action.kind_)
+          {
+          case PolicyActionKind::SuppressVisibility:
+            if (action.target_ == QStringLiteral ("band-activity")) effects.hide = true;
+            break;
+          case PolicyActionKind::Background:
+            if (action.target_ == QStringLiteral ("row")) effects.row_background = action.color_;
+            else if (action.target_ == QStringLiteral ("sender")) effects.sender_background = action.color_;
+            break;
+          case PolicyActionKind::Foreground:
+            if (action.target_ == QStringLiteral ("row")) effects.row_foreground = action.color_;
+            else if (action.target_ == QStringLiteral ("sender")) effects.sender_foreground = action.color_;
+            break;
+          case PolicyActionKind::Notify:
+            if (effects.alert.isEmpty () && (action.target_ == QStringLiteral ("Wanted") || action.target_ == QStringLiteral ("DXcall")))
+              {
+                effects.alert = action.target_;
+                effects.alert_rule_id = decision.match_.rule_id_;
+                effects.cooldown_seconds = action.cooldown_seconds_;
+                effects.cooldown_group = action.cooldown_group_;
+              }
+            break;
+          case PolicyActionKind::MarkWanted:
+            effects.wanted_rule_names << (decision.rule_name_.isEmpty () ? decision.match_.rule_id_ : decision.rule_name_);
+            break;
+          default: break;
+          }
+      }
+    effects.wanted_rule_names.removeDuplicates ();
+    return effects;
   }
 }

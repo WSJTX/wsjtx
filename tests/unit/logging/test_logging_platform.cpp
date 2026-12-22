@@ -6,6 +6,9 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+#include <QTextCodec>
+#endif
 
 #include <boost/log/core.hpp>
 #include <set>
@@ -39,6 +42,14 @@ private:
   QtMessageHandler previous_handler_ {};
 
 private slots:
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0) && defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+  void initTestCase ()
+  {
+    // Qt 5 encodes filenames using the locale. Boost.Log receives UTF-8 paths.
+    QTextCodec::setCodecForLocale (QTextCodec::codecForName ("UTF-8"));
+  }
+#endif
+
   void init ()
   {
     previous_handler_ = qInstallMessageHandler (nullptr);

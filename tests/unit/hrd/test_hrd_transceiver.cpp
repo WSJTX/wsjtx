@@ -956,6 +956,169 @@ private slots:
     QVERIFY2 (fixture.server.error ().isEmpty (), qPrintable (fixture.server.error ()));
   }
 
+  void readsModeFromReceiveVfo_data ()
+  {
+    QTest::addColumn<QStringList> ("modeDropdowns");
+    QTest::addColumn<QStringList> ("checkedButtons");
+    QTest::addColumn<QString> ("receiveDropdown");
+    QTest::addColumn<quint64> ("receiveFrequency");
+    QTest::newRow ("main-receives")
+      << QStringList {"Main Mode", "Sub Mode"} << QStringList {"VFO A", "TX A"}
+      << "Main Mode" << quint64 (10368100000);
+    QTest::newRow ("sub-receives")
+      << QStringList {"Main Mode", "Sub Mode"} << QStringList {"VFO B", "TX B"}
+      << "Sub Mode" << quint64 (7074001);
+    QTest::newRow ("vfo-b-receives")
+      << QStringList {"Mode A", "Mode B"} << QStringList {"VFO B", "TX B"}
+      << "Mode B" << quint64 (7074001);
+    // A lone mode dropdown reports whichever VFO is selected.
+    QTest::newRow ("single-dropdown-vfo-b-receives")
+      << QStringList {"Mode"} << QStringList {"VFO B", "TX B"}
+      << "Mode" << quint64 (7074001);
+  }
+
+  void readsModeFromReceiveVfo ()
+  {
+    QFETCH (QStringList, modeDropdowns);
+    QFETCH (QStringList, checkedButtons);
+    QFETCH (QString, receiveDropdown);
+    QFETCH (quint64, receiveFrequency);
+    HRDFixture fixture {ScriptedHRDServer::Profile::normal};
+    ScriptedHRDServer::Capabilities capabilities;
+    capabilities.buttons = QStringList {"VFO A", "VFO B", "TX A", "TX B"};
+    capabilities.checked_buttons = checkedButtons;
+    capabilities.dropdowns = modeDropdowns;
+    // Different orders expose an index decoded with the other VFO's map.
+    QList<QStringList> const orders {{"CW", "USB", "DATA-U"}, {"USB", "DATA-U", "CW"}};
+    for (int i = 0; i < modeDropdowns.size (); ++i)
+      {
+        capabilities.selections[modeDropdowns[i]] = orders[i];
+        capabilities.values[modeDropdowns[i]] = "CW";
+      }
+    capabilities.values[receiveDropdown] = "USB";
+    fixture.server.set_capabilities (capabilities);
+    QVERIFY (fixture.start ());
+    std::vector<Transceiver::ModeStatus> statuses;
+    QObject::connect (fixture.transceiver.get (), &Transceiver::mode_status,
+                      [&] (Transceiver::ModeStatus const& status, unsigned)
+                      {
+                        statuses.push_back (status);
+                      });
+    QVERIFY (fixture.poll ());
+    QCOMPARE (fixture.transceiver->state ().frequency (), receiveFrequency);
+    QVERIFY (!fixture.transceiver->state ().split ());
+    QCOMPARE (fixture.transceiver->state ().mode (), Transceiver::USB);
+
+    auto const before = fixture.server.commands ().size ();
+    auto requested = fixture.transceiver->state ();
+    requested.mode (Transceiver::DIG_U);
+    fixture.transceiver->set (requested, 2);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    auto const writes = fixture.server.commands ().mid (before).filter (" set dropdown ");
+    QVERIFY (!writes.isEmpty ());
+    auto const receive_write = "[1] set dropdown " + QString {receiveDropdown}.replace (' ', '~')
+      + " DATA-U " + QString::number (capabilities.selections[receiveDropdown].indexOf ("DATA-U"));
+    for (auto const& write : writes)
+      QCOMPARE (write, receive_write);
+
+    QVERIFY (fixture.poll ());
+    QCOMPARE (fixture.transceiver->state ().mode (), Transceiver::DIG_U);
+    for (auto const& status : statuses)
+      {
+        QVERIFY2 (Transceiver::ModeStatusKind::Observed != status.kind
+                  || Transceiver::CW != status.mode,
+                  "mode policy observed the mode of the VFO that is not receiving");
+      }
+    QVERIFY2 (fixture.server.error ().isEmpty (), qPrintable (fixture.server.error ()));
+  }
+
+  void prefersUpperDataSelectionOverPlainUsb_data ()
+  {
+    QTest::addColumn<QString> ("radio");
+    QTest::addColumn<QStringList> ("buttons");
+    QTest::addColumn<QStringList> ("modes");
+    QTest::addColumn<QStringList> ("dataSelections");
+    QTest::addColumn<int> ("mode");
+    QTest::addColumn<QStringList> ("writes");
+    QTest::addColumn<int> ("readback");
+
+    QTest::newRow ("upper-data-listed-before-usb")
+      << "FTDX-3000" << QStringList {} << QStringList {"CW", "DATA-U", "USB"} << QStringList {}
+      << int (Transceiver::DIG_U) << QStringList {"Mode DATA-U 1"} << int (Transceiver::DIG_U);
+    QTest::newRow ("later-upper-data-selection-wins")
+      << "FTDX-3000" << QStringList {} << QStringList {"CW", "PKT-U", "DATA-U", "USB"} << QStringList {}
+      << int (Transceiver::DIG_U) << QStringList {"Mode DATA-U 2"} << int (Transceiver::DIG_U);
+    QTest::newRow ("generic-labels-keep-list-order")
+      << "FTDX-3000" << QStringList {} << QStringList {"CW", "DIG", "DATA", "AFSK", "USB"} << QStringList {}
+      << int (Transceiver::DIG_U) << QStringList {"Mode USB 4"} << int (Transceiver::USB);
+    QTest::newRow ("upper-data-listed-after-usb")
+      << "FT-991" << QStringList {} << QStringList {"LSB", "USB", "CW", "DATA-U"} << QStringList {}
+      << int (Transceiver::DIG_U) << QStringList {"Mode DATA-U 3"} << int (Transceiver::DIG_U);
+    QTest::newRow ("dig-listed-after-usb")
+      << "FT-817" << QStringList {} << QStringList {"LSB", "USB", "CW", "CW-R", "AM", "FM", "DIG", "PKT"}
+      << QStringList {} << int (Transceiver::DIG_U) << QStringList {"Mode DIG 6"} << int (Transceiver::DIG_U);
+
+    // IC-7610 controls reported through HRD 6.9: the data modes are reached
+    // through the plain mode plus the separate Data dropdown.
+    QStringList const icom_buttons {"TX", "Split", "VFO", "VFO A", "A = B", "VFO B", "A / B"};
+    QStringList const icom_modes {"LSB", "USB", "AM", "CW", "RTTY", "FM", "CW-R", "RTTY-R", "PSK", "PSK-R"};
+    QStringList const icom_data {"Off", "Data1", "Data2", "Data3"};
+    QTest::newRow ("separate-data-control")
+      << "IC-7610" << icom_buttons << icom_modes << icom_data
+      << int (Transceiver::DIG_U) << QStringList {"Mode USB 1", "Data Data1 1"} << int (Transceiver::DIG_U);
+    QTest::newRow ("separate-data-control-plain-usb")
+      << "IC-7610" << icom_buttons << icom_modes << icom_data
+      << int (Transceiver::USB) << QStringList {"Mode USB 1", "Data Off 0"} << int (Transceiver::USB);
+    QTest::newRow ("separate-data-control-with-upper-data-listed")
+      << "IC-7610" << icom_buttons << QStringList {"CW", "DATA-U", "USB"} << icom_data
+      << int (Transceiver::DIG_U) << QStringList {"Mode USB 2", "Data Data1 1"} << int (Transceiver::DIG_U);
+  }
+
+  void prefersUpperDataSelectionOverPlainUsb ()
+  {
+    QFETCH (QString, radio);
+    QFETCH (QStringList, buttons);
+    QFETCH (QStringList, modes);
+    QFETCH (QStringList, dataSelections);
+    QFETCH (int, mode);
+    QFETCH (QStringList, writes);
+    QFETCH (int, readback);
+    HRDFixture fixture {ScriptedHRDServer::Profile::normal};
+    ScriptedHRDServer::Capabilities capabilities;
+    capabilities.radio = radio;
+    capabilities.buttons = buttons;
+    if (buttons.contains ("VFO A")) capabilities.checked_buttons = QStringList {"VFO A"};
+    capabilities.dropdowns = QStringList {"Mode"};
+    capabilities.selections["Mode"] = modes;
+    capabilities.values["Mode"] = "CW";
+    if (!dataSelections.isEmpty ())
+      {
+        capabilities.dropdowns << "Data";
+        capabilities.selections["Data"] = dataSelections;
+        capabilities.values["Data"] = "Off";
+      }
+    fixture.server.set_capabilities (capabilities);
+    QVERIFY (fixture.start ());
+    QVERIFY (fixture.poll ());
+    QCOMPARE (fixture.transceiver->state ().mode (), Transceiver::CW);
+
+    auto const before = fixture.server.commands ().size ();
+    auto requested = fixture.transceiver->state ();
+    requested.mode (static_cast<Transceiver::MODE> (mode));
+    fixture.transceiver->set (requested, 2);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    auto actual_writes = fixture.server.commands ().mid (before).filter (" set dropdown ");
+    actual_writes.removeDuplicates ();
+    QStringList expected_writes;
+    for (auto const& write : writes)
+      expected_writes << "[1] set dropdown " + write;
+    QCOMPARE (actual_writes, expected_writes);
+
+    QVERIFY (fixture.poll ());
+    QCOMPARE (int (fixture.transceiver->state ().mode ()), readback);
+    QVERIFY2 (fixture.server.error ().isEmpty (), qPrintable (fixture.server.error ()));
+  }
+
   void rejectsRequestedModeMissingFromDropdown ()
   {
     HRDFixture fixture {ScriptedHRDServer::Profile::modes_only_cw};

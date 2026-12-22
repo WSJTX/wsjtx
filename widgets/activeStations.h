@@ -7,8 +7,13 @@
 #include <QDate>
 #include <QSet>
 
+#include "models/CallRosterModel.hpp"
+
+class QKeyEvent;
 class QSettings;
 class QFont;
+class QStackedWidget;
+class CallRosterWidget;
 
 namespace Ui {
   class ActiveStations;
@@ -22,7 +27,8 @@ class ActiveStations
 public:
   enum class DisplayMode { Standard, Q65, Q65Pileup, Fox };
 
-  explicit ActiveStations(QSettings *, QFont const&, QWidget * parent = 0);
+  explicit ActiveStations(QSettings *, QFont const&, QWidget * parent = nullptr,
+                          CallRosterModel * rosterModel = nullptr);
   ~ActiveStations();
   void displayRecentStations(DisplayMode, QString const&);
   void setupUi(DisplayMode);
@@ -47,39 +53,51 @@ public:
   void setWantedDays(bool on, QSet<QDate> const& days);
   // The box or the days were changed in this window.
   Q_SIGNAL void wantedDaysEdited();
+  Q_SIGNAL void callSandP(int nline, bool doubleClick);
   void setRate(int n);
-  void setBandChanges(int n);
   void setScore(int n);
+  void setBandChanges(int n);
   void clearStations();
   void addLine(QString);
+
+  // Modern Call Roster (DisplayMode::Standard) API
+  void setArrlDigiMode (bool enabled);
+  void saveSettings ();
+  CallRosterWidget * callRoster () const { return m_callRoster; }
+  Q_SIGNAL void callRosterCallRequested (QString const& call, quint64 decodeId, Qt::KeyboardModifiers modifiers);
 
   bool m_clickOK=false;
   bool m_bReadyOnly;
   bool m_bWantedOnly;
 
+protected:
+  void keyPressEvent (QKeyEvent * event) override;
+
 private:
+  bool eventFilter(QObject *, QEvent *) override;
   void read_settings ();
   void write_settings ();
   void applyLineFormatting ();
-  Q_SIGNAL void callSandP(int nline);
   Q_SIGNAL void activeStationsDisplay();
-  Q_SIGNAL void cursorPositionChanged();
   Q_SIGNAL void queueActiveWindowHound(QString text);
 
   Q_SLOT void on_cbReadyOnly_toggled(bool b);
   Q_SLOT void on_cbWantedOnly_toggled(bool b);
   Q_SLOT void wantedDaysChanged();
-  Q_SLOT void on_textEdit_clicked();
   void chooseWantedDays();
   void showWantedDays();
 
   QSet<QDate> m_wantedDays;                     // chosen days, kept while unchecked
 
+  QString m_pressedQ65Row;
   DisplayMode m_displayMode = DisplayMode::Standard;
   QSettings * settings_;
   QString m_textbuffer="";                      // F/H mode band decodes
   QMap<int, QString> m_decodes_by_frequency;    // store decodes for F/H band awareness by frequency
 
+  QStackedWidget * m_stack {nullptr};
+  CallRosterWidget * m_callRoster {nullptr};
+  QWidget * m_legacyPage {nullptr};
   QScopedPointer<Ui::ActiveStations> ui;
 };
 

@@ -6,10 +6,13 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QSettings>
+#include <QStackedWidget>
+#include <QTableView>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QToolButton>
 
+#include "ToolWindowTestHost.hpp"
 #include "widgets/activeStations.h"
 #include "widgets/DaysCalendar.hpp"
 #include "widgets/WantedDaysControl.hpp"
@@ -22,6 +25,7 @@ class TestActiveStations : public QObject
 
 private slots:
   void transitions();
+  void keyboardNavigation();
   void clickRouting();
   void fullPileupSelection();
   void filterToggleRequestsOneRedraw();
@@ -42,20 +46,23 @@ void TestActiveStations::transitions()
   auto wanted = widget.findChild<QCheckBox *>("cbWantedOnly");
   auto label = widget.findChild<QLabel *>("label");
   auto header = widget.findChild<QLabel *>("header_label2");
-  QVERIFY(ready && wanted && label && header);
+  auto stack = widget.findChild<QStackedWidget *>("activeStationsStack");
+  QVERIFY(ready && wanted && label && header && stack);
 
   for (auto previous : modes) {
     for (auto mode : modes) {
       widget.setupUi(previous);
       widget.setupUi(mode);
+      bool const standard = mode == Mode::Standard;
       bool const fox = mode == Mode::Fox;
       bool const pileup = mode == Mode::Q65Pileup;
+      QCOMPARE(stack->currentIndex(), standard ? 0 : 1);
       QCOMPARE(ready->isHidden(), fox || pileup);
       QCOMPARE(wanted->isHidden(), pileup);
       QCOMPARE(wanted->text(), fox ? QString("My call only") : QString("# Wanted only"));
       QCOMPARE(label->isHidden(), fox || pileup);
       QCOMPARE(label->text(), mode == Mode::Q65 ? QString("QSOs:") : QString("Rate:"));
-      QCOMPARE(widget.findChild<QWidget *>("score")->isHidden(), mode != Mode::Standard);
+      QCOMPARE(widget.findChild<QWidget *>("score")->isHidden(), !standard);
       QCOMPARE(widget.findChild<QWidget *>("sbMaxAge")->isHidden(), fox || pileup);
       QCOMPARE(header->text().contains("Fsked"), mode == Mode::Q65);
       QCOMPARE(header->text().contains("Age(h)"), pileup);
@@ -64,35 +71,102 @@ void TestActiveStations::transitions()
   }
 }
 
+void TestActiveStations::keyboardNavigation()
+{
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+  ToolWindowTestHost host;
+  ActiveStations widget(&settings, QFont{}, &host);
+  using Mode = ActiveStations::DisplayMode;
+  widget.setupUi(Mode::Q65);
+  widget.setWantedDays(true, {});
+  host.checkTabOrder({"Active stations", "Maximum age (T/R periods)", "Wanted only",
+                      "CQ only", "QSOs", "On days", "Choose days …"});
+  widget.setupUi(Mode::Fox);
+  host.checkTabOrder({"Active stations", "My call only"});
+  widget.setupUi(Mode::Q65Pileup);
+  host.checkTabOrder({"Active stations"});
+}
+
 void TestActiveStations::clickRouting()
 {
   QTemporaryDir directory;
   QVERIFY(directory.isValid());
   QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
   ActiveStations widget(&settings, QFont{});
-  QSignalSpy station(&widget, SIGNAL(callSandP(int)));
+  QSignalSpy station(&widget, &ActiveStations::callSandP);
   QSignalSpy hound(&widget, SIGNAL(queueActiveWindowHound(QString)));
   QVERIFY(station.isValid());
   QVERIFY(hound.isValid());
   auto editor = widget.findChild<QPlainTextEdit *>("RecentStationsPlainTextEdit");
   QVERIFY(editor);
+  widget.setAttribute(Qt::WA_DontShowOnScreen);
+  widget.show();
+  auto * roster = widget.findChild<QTableView *>("callRosterTableView");
+  QVERIFY(roster);
+  QCOMPARE(widget.focusWidget(), roster);
   using Mode = ActiveStations::DisplayMode;
-  for (auto mode : {Mode::Fox, Mode::Q65, Mode::Q65Pileup, Mode::Standard}) {
-    widget.displayRecentStations(mode, " 2. K1ABC FN42\n");
+  widget.setupUi(Mode::Fox);
+  QCOMPARE(widget.focusWidget(), editor);
+  for (auto mode : {Mode::Fox, Mode::Q65, Mode::Q65Pileup}) {
+    widget.displayRecentStations(mode, " 1. W1XYZ FN20\n 2. K1ABC FN42\n");
     widget.findChild<QLabel *>("header_label2")->setText("Translated heading");
     widget.findChild<QCheckBox *>("cbWantedOnly")->setText("Translated filter");
-    widget.setClickOK(false);
-    editor->moveCursor(QTextCursor::Start);
     station.clear();
     hound.clear();
-    QVERIFY(QMetaObject::invokeMethod(&widget, "on_textEdit_clicked", Qt::DirectConnection));
+    widget.setClickOK(true);
+    editor->setFocus();
+    QTest::keyClick(editor, Qt::Key_Down);
+    QCOMPARE(editor->textCursor().blockNumber(), 1);
+    QTest::keyClick(editor, Qt::Key_Right, Qt::ShiftModifier);
+    QVERIFY(editor->textCursor().hasSelection());
+    QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      QPoint(5, editor->viewport()->height() - 1));
+    QCOMPARE(station.count() + hound.count(), 0);
+    auto const point = editor->cursorRect(QTextCursor(editor->document()->findBlockByNumber(1))).center();
+    widget.setClickOK(false);
+    QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::NoModifier, point);
     QCOMPARE(station.count() + hound.count(), 0);
     widget.setClickOK(true);
-    QVERIFY(QMetaObject::invokeMethod(&widget, "on_textEdit_clicked", Qt::DirectConnection));
+    QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::NoModifier, point);
     QCOMPARE(hound.count(), mode == Mode::Fox ? 1 : 0);
     QCOMPARE(station.count(), mode == Mode::Fox ? 0 : 1);
     if (mode == Mode::Fox) QCOMPARE(hound.at(0).at(0).toString(), QString(" 2. K1ABC FN42"));
-    else QCOMPARE(station.at(0).at(0).toInt(), 2);
+    else {
+      QCOMPARE(station.at(0).at(0).toInt(), 2);
+      QVERIFY(!station.at(0).at(1).toBool());
+    }
+    QTest::mouseDClick(editor->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+    QCOMPARE(hound.count(), mode == Mode::Fox ? 1 : 0);
+    if (mode == Mode::Q65) {
+      QCOMPARE(station.count(), 2);
+      QCOMPARE(station.last().at(0).toInt(), 2);
+      QVERIFY(station.last().at(1).toBool());
+
+      auto const first = editor->cursorRect(QTextCursor(editor->document()->firstBlock())).center();
+      QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::NoModifier, first);
+      QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+      QCOMPARE(station.count(), 4);
+      QCOMPARE(station.last().at(0).toInt(), -2);
+      QVERIFY(!station.last().at(1).toBool());
+      QTest::mouseDClick(editor->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+      QCOMPARE(station.count(), 5);
+      QCOMPARE(station.last().at(0).toInt(), -2);
+      QVERIFY(station.last().at(1).toBool());
+
+      QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+      widget.displayRecentStations(mode, " 1. W1XYZ FN20\n 2. W9XYZ EN50\n");
+      QTest::mouseDClick(editor->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+      QCOMPARE(station.count(), 6);
+    } else {
+      QCOMPARE(station.count(), mode == Mode::Fox ? 0 : 1);
+    }
+    if (mode == Mode::Q65Pileup) {
+      QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+      QCOMPARE(station.count(), 2);
+      QCOMPARE(station.last().at(0).toInt(), -2);
+    }
   }
 }
 
@@ -102,7 +176,7 @@ void TestActiveStations::fullPileupSelection()
   QVERIFY(directory.isValid());
   QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
   ActiveStations widget(&settings, QFont{});
-  QSignalSpy station(&widget, SIGNAL(callSandP(int)));
+  QSignalSpy station(&widget, &ActiveStations::callSandP);
   QVERIFY(station.isValid());
   auto editor = widget.findChild<QPlainTextEdit *>("RecentStationsPlainTextEdit");
   QVERIFY(editor);
@@ -112,6 +186,8 @@ void TestActiveStations::fullPileupSelection()
   }
   widget.setClickOK(false);
   widget.displayRecentStations(ActiveStations::DisplayMode::Q65Pileup, rows);
+  widget.setAttribute(Qt::WA_DontShowOnScreen);
+  widget.show();
   auto cursor = editor->textCursor();
   cursor.movePosition(QTextCursor::Start);
   for (int row = 1; row < Q65_CALLER_CAPACITY; ++row) {
@@ -120,7 +196,7 @@ void TestActiveStations::fullPileupSelection()
   editor->setTextCursor(cursor);
   station.clear();
   widget.setClickOK(true);
-  QVERIFY(QMetaObject::invokeMethod(&widget, "on_textEdit_clicked", Qt::DirectConnection));
+  QTest::mouseClick(editor->viewport(), Qt::LeftButton, Qt::NoModifier, editor->cursorRect().center());
   QCOMPARE(station.count(), 1);
   QCOMPARE(station.at(0).at(0).toInt(), Q65_CALLER_CAPACITY);
 }
@@ -194,7 +270,10 @@ void TestActiveStations::wantedDaysCanBeSetFromOutside()
   for (auto * cell : popup->findChildren<QToolButton *>()) {
     auto const day = cell->property("day").toDate();
     if (cell->isEnabled() && day == QDate(2026, 11, 15)) {   // the month of the newest chosen day is shown
-      cell->click();
+      QCOMPARE(cell->accessibleName(), QLocale().toString(day, QLocale::LongFormat));
+      QVERIFY(!cell->isChecked());
+      QTest::keyClick(cell, Qt::Key_Space);
+      QVERIFY(cell->isChecked());
       break;
     }
   }

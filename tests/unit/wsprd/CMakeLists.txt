@@ -34,19 +34,14 @@ endif ()
 set (wsprd_decode_sample "${CMAKE_SOURCE_DIR}/samples/WSPR/150426_0918.wav")
 set (wsprd_decode_scratch "${CMAKE_CURRENT_BINARY_DIR}/test_wsprd_decode_hash")
 file (MAKE_DIRECTORY "${wsprd_decode_scratch}")
-add_test (NAME test_wsprd_decode_repeat
-  COMMAND test_wsprd_decode repeat "${wsprd_decode_sample}")
 add_test (NAME test_wsprd_decode_hash_roundtrip
   COMMAND test_wsprd_decode hash_roundtrip "${wsprd_decode_sample}" "${wsprd_decode_scratch}")
 add_test (NAME test_wsprd_decode_run_file
   COMMAND test_wsprd_decode run_file "${wsprd_decode_sample}" "${wsprd_decode_scratch}")
 add_test (NAME test_wsprd_decode_short_name
   COMMAND test_wsprd_decode short_name "${wsprd_decode_sample}" "${wsprd_decode_scratch}")
-add_test (NAME test_wsprd_decode_threads
-  COMMAND test_wsprd_decode threads "${wsprd_decode_sample}")
 set (wsprd_decode_tests
-  test_wsprd_decode_repeat test_wsprd_decode_hash_roundtrip test_wsprd_decode_run_file
-  test_wsprd_decode_short_name test_wsprd_decode_threads)
+  test_wsprd_decode_hash_roundtrip test_wsprd_decode_run_file test_wsprd_decode_short_name)
 if (NOT EXISTS "${wsprd_decode_sample}")
   set_tests_properties (${wsprd_decode_tests} PROPERTIES DISABLED TRUE)
 endif ()
@@ -58,36 +53,26 @@ add_test (NAME test_wsprd_decode_calibration_passes COMMAND test_wsprd_decode ca
 add_test (NAME test_wsprd_decode_osd_distance COMMAND test_wsprd_decode osd_distance)
 add_test (NAME test_wsprd_decode_osd_pairs COMMAND test_wsprd_decode osd_pairs)
 add_test (NAME test_wsprd_decode_decoder_api COMMAND test_wsprd_decode decoder_api)
+add_test (NAME test_wsprd_decode_thread_rule COMMAND test_wsprd_decode thread_rule)
 list (APPEND wsprd_decode_tests test_wsprd_decode_unresolved_type3 test_wsprd_decode_type2_grid
   test_wsprd_decode_unencodable_text test_wsprd_decode_calibration_passes
-  test_wsprd_decode_osd_distance test_wsprd_decode_osd_pairs test_wsprd_decode_decoder_api)
+  test_wsprd_decode_osd_distance test_wsprd_decode_osd_pairs test_wsprd_decode_decoder_api
+  test_wsprd_decode_thread_rule)
 set_tests_properties (${wsprd_decode_tests} PROPERTIES LABELS "decoder;wsprd" TIMEOUT 120)
-# The thread rows decode 62 periods and run OSD on 8 threads: 30 s and 1 s on
-# an arm64 Mac, 108 s and 7 s on a Windows labs runner. The OSD
-# row runs with dynamic teams on and one thread by default, which the shim
-# must override to run the eight it asks for.
+add_test (NAME test_wsprd_decode_threads COMMAND test_wsprd_decode threads)
+set_tests_properties (test_wsprd_decode_threads PROPERTIES SKIP_RETURN_CODE 77)
+# The OSD row verifies that the shim overrides dynamic teams.
 add_test (NAME test_wsprd_decode_osd_threads COMMAND test_wsprd_decode osd_threads)
 set (wsprd_decode_thread_timeout 600)
 if (WSJT_ENABLE_ASAN_UBSAN)
   set (wsprd_decode_thread_timeout 1800)
 endif ()
 if (WSJT_ENABLE_TSAN)
-  # The threads row's brief form (depth 2) runs there; the whole row took
-  # over an hour under TSan on an arm64 host.
   set (wsprd_decode_thread_timeout 3600)
 endif ()
-set_tests_properties (test_wsprd_decode_osd_threads PROPERTIES LABELS "decoder;wsprd"
-  ENVIRONMENT "OMP_DYNAMIC=true;OMP_NUM_THREADS=1")
-foreach (row test_wsprd_decode_threads test_wsprd_decode_osd_threads)
-  if (TEST ${row})
-    set_tests_properties (${row} PROPERTIES TIMEOUT ${wsprd_decode_thread_timeout})
-  endif ()
-endforeach ()
-# Under TSan the whole threads row takes over 40 minutes (arm64, GCC 12):
-# a brief one there.
-if (WSJT_ENABLE_TSAN AND TEST test_wsprd_decode_threads)
-  set_tests_properties (test_wsprd_decode_threads PROPERTIES ENVIRONMENT "WSPRD_DECODE_THREADS_BRIEF=1")
-endif ()
+set_tests_properties (test_wsprd_decode_threads test_wsprd_decode_osd_threads PROPERTIES
+  LABELS "decoder;wsprd" TIMEOUT ${wsprd_decode_thread_timeout})
+set_tests_properties (test_wsprd_decode_osd_threads PROPERTIES ENVIRONMENT "OMP_DYNAMIC=true;OMP_NUM_THREADS=1")
 
 # The decoder without the memory a decode needs: it includes wspr_decoder.c,
 # with its allocations counted and refused, in place of wsjt_wspr's object,

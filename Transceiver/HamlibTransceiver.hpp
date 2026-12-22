@@ -36,6 +36,7 @@ private:
   void do_frequency (Frequency, MODE, bool no_ignore) override;
   void do_tx_frequency (Frequency, MODE, bool no_ignore) override;
   void do_mode (MODE) override;
+  void restore_rx_mode ();
   void do_ptt (bool) override;
   void do_tune (bool) override;
 

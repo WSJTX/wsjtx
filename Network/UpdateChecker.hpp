@@ -48,6 +48,7 @@ public:
     bool valid {false};
 
     bool is_prerelease () const {return prerelease_kind != PrereleaseKind::None;}
+    bool is_devel () const {return valid && prerelease_kind == PrereleaseKind::Devel;}
     QString normalized_string () const;
 
     static SemanticVersion parse (QString const& version_or_tag);

@@ -1,6 +1,7 @@
 #ifndef QT_HELPERS_HPP_
 #define QT_HELPERS_HPP_
 
+#include <optional>
 #include <stdexcept>
 #include <ostream>
 
@@ -17,6 +18,8 @@
 #include <QOperatingSystemVersion>
 
 class QDir;
+class QFileDevice;
+class QSettings;
 
 // ----------------------
 // Windows version macros
@@ -123,7 +126,12 @@ void throw_qstring (QString const& qs)
   throw std::runtime_error {qs.toLocal8Bit ().constData ()};
 }
 
+QString font_setting (QSettings const&, QString const& key, QString const& fallback = {});
+void set_font_setting (QSettings&, QString const& key, QFont const&);
+
 QString font_as_stylesheet (QFont const&);
+// The scoped sheet set_widget_font_style applies; for callers that compare.
+QString widget_font_stylesheet (QWidget const *, QFont const&);
 void set_widget_font_style (QWidget *, QFont const&);
 
 // Compare port-name prefixes lexically and trailing decimal numbers numerically.
@@ -158,6 +166,8 @@ bool parse_app_voice_entry (QString const& record, QString& subdirectory, QStrin
 // Empty lists have no valid index; -1 advances to the first item.
 int next_cyclic_index (int current_index, int item_count);
 
+std::optional<QString> read_qso_text (QFileDevice&);
+bool append_qso_comment (QString const& path, QString const& comment);
 QString writable_file_path (QDir const& writable_dir, QString const& file_name);
 QString writable_override_or_installed_file_path (QDir const& writable_dir, QDir const& installed_dir,
                                                   QString const& file_name);
