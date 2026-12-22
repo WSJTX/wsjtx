@@ -71,7 +71,11 @@ set (wsjt_qt_CXXSRCS
   Audio/IqReceivePipeline.cpp
   Audio/IqReceiveWriter.cpp
   Audio/IqMultiChannelRx.cpp
+  Audio/IqMultiDecoder.cpp
+  Audio/IqDecodeMerge.cpp
+  Audio/IqDecodeText.cpp
   Audio/IqCenter.cpp
+  Audio/IqHuntSlots.cpp
   Audio/IqMultiChannelHub.cpp
   Transceiver/HamlibIqReceiver.cpp
   Transceiver/TCITransceiver.cpp

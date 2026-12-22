@@ -393,6 +393,11 @@ add_executable (test_iq_channelizer
 target_link_libraries (test_iq_channelizer ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_iq_channelizer test_iq_channelizer)
 
+add_executable (test_iq_decode_merge
+  test_iq_decode_merge.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqDecodeMerge.cpp)
+target_link_libraries (test_iq_decode_merge ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_decode_merge test_iq_decode_merge)
 
 add_executable (test_iq_time_anchor
   test_iq_time_anchor.cpp
@@ -458,6 +463,14 @@ wsjt_add_qt_test (test_iq_waterfall_clicks test_iq_waterfall_clicks)
 set_tests_properties (test_iq_waterfall_clicks PROPERTIES TIMEOUT 30)
 
 
+add_executable (test_iq_multi_decoder
+  test_iq_multi_decoder.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqMultiDecoder.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqDecodeText.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqDecodeMerge.cpp)
+target_link_libraries (test_iq_multi_decoder ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_multi_decoder test_iq_multi_decoder)
+set_tests_properties (test_iq_multi_decoder PROPERTIES TIMEOUT 10)
 
 add_executable (test_iq_center
   test_iq_center.cpp
@@ -470,6 +483,16 @@ target_link_libraries (test_iq_center ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE
 wsjt_add_qt_test (test_iq_center test_iq_center)
 set_tests_properties (test_iq_center PROPERTIES TIMEOUT 10)
 
+add_executable (test_iq_hunt_slots
+  test_iq_hunt_slots.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqHuntSlots.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqMultiChannelRx.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqReceivePipeline.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqChannelizer.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqTimeAnchor.cpp)
+target_link_libraries (test_iq_hunt_slots ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_hunt_slots test_iq_hunt_slots)
+set_tests_properties (test_iq_hunt_slots PROPERTIES TIMEOUT 10)
 
 add_executable (test_iq_multi_channel_hub
   test_iq_multi_channel_hub.cpp

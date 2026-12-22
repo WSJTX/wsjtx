@@ -11,6 +11,7 @@
 #include "widgets/AlertSound.hpp"
 #include "widgets/UdpWindowNotification.hpp"
 #include <QCoreApplication>
+#include <QThread>
 #include <cstring>
 #include <cstdlib>
 #include <cmath>
@@ -131,8 +132,13 @@
 #include "colorhighlighting.h"
 #include "widegraph.h"
 #include "IqWaterfall.hpp"
+#include "Audio/IqMultiChannelHub.hpp"
 #include "Audio/IqStreamRate.hpp"
+#include "Audio/IqMultiChannelRx.hpp"
+#include "Audio/IqMultiDecoder.hpp"
+#include "Audio/IqDecodeText.hpp"
 #include "Audio/IqCenter.hpp"
+#include "Audio/IqHuntSlots.hpp"
 #include "Audio/IqTxAntenna.hpp"
 #include "logqso.h"
 #include "Decoder/decodedtext.h"
@@ -2037,6 +2043,38 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (m_iqWaterfall, &IqWaterfall::callDoubleClicked, this,
            [this] (QString const line, Qt::KeyboardModifiers modifiers) {     // a copy: the labels can be cleared meanwhile
              if (m_mode != "FT8" && m_mode != "FT4" && m_mode != "JT65" && m_mode != "Q65") return;
+             auto const wide = m_iqWideLines.constFind (line);
+             if (wide != m_iqWideLines.constEnd ())
+               {
+                 if (m_iqWideMode != m_mode) return;      // heard in another mode
+                 // decoded outside the band the decoder reads: move the dial just far enough to bring it
+                 // inside, then set up the QSO from the line as for a main label, never enabling Tx; the
+                 // line's audio column is relative to the old dial, so Rx and Tx are put on the signal afterwards
+                 auto const dial = m_operatingFrequency.rx ();
+                 double const rf = wide.value ();
+                 if (iqRefusedBySpecialOp (line)) return;
+                 double range_low, range_high;
+                 iqLabelRange (range_low, range_high, m_mode);
+                 auto const target = IqHuntSlots::wideDial (rf, static_cast<double> (dial), range_low, range_high);
+                 if (!dial) return;
+                 if (!target.ok)
+                   {
+                     statusBar ()->showMessage (tr ("The main decoder reads no audio range in this mode, so that signal cannot be placed."), 8000);
+                     return;
+                   }
+                 if (!iqLabelRetuneStaysInBand (target.dial_hz)) return;
+                 if (requestNominalFrequencyChange (static_cast<Frequency> (std::llround (target.dial_hz)),
+                                                    FrequencyRequestOrigin::User))
+                   {
+                     {
+                       QScopedValueRollback<bool> no_tx {m_suppressTxEnable, true};
+                       doubleClickOnCall2 (line, QString {}, modifiers, QString {});
+                     }
+                     iqPlaceOnSignal (target.audio_hz, modifiers);
+                     if (m_auto && m_operatingFrequency.rx () != dial) auto_tx_mode (false);
+                   }
+                 return;
+               }
              QScopedValueRollback<bool> no_tx {m_suppressTxEnable, true};
              doubleClickOnCall2 (line, QString {}, modifiers, QString {});
            });
@@ -2098,10 +2136,76 @@ MainWindow::MainWindow(QDir const& temp_directory,
       m_iqTxReported = tx;
       iqTxAntennaCheck ();
     });
+  // FT8, JT65 and Q65 decoded over the whole displayed span: the extra channels of the
+  // IQ stream are decoded by jt9 processes of their own, and what they hear
+  // outside the band of the main decoder is listed in Band Activity and marked
+  // in the IQ window.
+  // The decoder works on a thread of its own: Windows sometimes takes seconds to start a
+  // process, and that must not stop the window.
+  m_iqMultiThread = new QThread {this};
+  m_iqMulti = new IqMultiDecoder;
+  m_iqMulti->moveToThread (m_iqMultiThread);
+  connect (m_iqMultiThread, &QThread::finished, m_iqMulti, &QObject::deleteLater);
+  connect (m_iqMulti, &IqMultiDecoder::periodSkipped, this,
+           [this, noted = std::make_shared<QElapsedTimer> ()] {
+             if (noted->isValid () && !noted->hasExpired (60000)) return;
+             noted->start ();
+             showStatusWarning (tr ("Wide decode could not keep up: a period was skipped"));
+           });
+  m_iqMultiThread->start ();
+  m_iqWideTimer = new QTimer {this};
+  m_iqWideTimer->setInterval (2000);
+  connect (m_iqWideTimer, &QTimer::timeout, this, &MainWindow::updateIqWide);
+  m_iqWideTimer->start ();
   m_iqBandTimer = new QTimer {this};
   m_iqBandTimer->setInterval (500);
   connect (m_iqBandTimer, &QTimer::timeout, this, &MainWindow::iqBandWatch);
   m_iqBandTimer->start ();
+  connect (m_iqWaterfall, &IqWaterfall::wideDecodeChanged, this, &MainWindow::updateIqWide);
+  connect (m_iqMulti, &IqMultiDecoder::decoded, this,
+           [this] (QList<IqMultiDecoder::Decode> const& list, qint64 period_start) {
+             if (m_closing) return;
+             if (period_start < m_iqWideBandChangeUtc) return;     // heard on the band left
+             if (!m_iqWaterfall->wideDecode ()) return;           // switched off while a period was decoding
+             double const dial = m_iqPeriodDial.value (period_start,
+                                                       static_cast<double> (m_operatingFrequency.rx ()));
+             for (auto it = m_iqPeriodDial.begin (); it != m_iqPeriodDial.end ();)
+               it = it.key () <= period_start ? m_iqPeriodDial.erase (it) : std::next (it);
+             for (auto const& d : list)
+               {
+                 double const rf = d.offset_hz;                     // the channels are given in radio frequency
+                 double const rel = rf - dial;
+                 if (std::abs (rel) > 100000.0) continue;           // heard on another band
+                 // what the main decoder reads is shown by the main decoder
+                 double main_low = 0.0, main_high = 0.0;
+                 iqMainDecodeRange (main_low, main_high, m_mode);
+                 if (rel >= main_low && rel <= main_high) continue;
+                 if (d.mode != m_mode) continue;                    // the mode was changed meanwhile
+                 if (!IqMultiDecoder::plausible (d.message)) continue;
+                 int const audio = std::max (0, std::min (9999, static_cast<int> (std::lround (rel))));
+                 // jt9's own column layout, which DecodedText reads by position
+                 QString const marker = m_mode == "FT8" ? "~" : m_mode == "JT65" ? "#" : ":";
+                 QString const line = QString {"%1%2%3%4 %5  %6"}.arg (d.utc).arg (d.snr, 4)
+                   .arg (d.dt, 5, 'f', 1).arg (audio, 5).arg (marker).arg (d.message);
+                 m_iqWideLines.insert (line, rf);
+                 m_iqWideMode = m_mode;
+                 ui->decodedTextBrowser->insertText (QString {"%1   (%2)"}
+                                                       .arg (IqDecodeText::wideLine (IqDecodeText::mainTime (d.utc, d.mode), d.snr, d.dt, rel, d.message),
+                                                             tr ("Wide decode")));
+                 DecodedText const text {line, m_mode};
+                 auto const& fields = text.fields ();
+                 m_iqWaterfall->callUpdate (fields.destination, fields.sender, fields.cq, rf, 0.0,
+                                            m_TRperiod, m_config.my_callsign (), line,
+                                            m_wideGraph->signalBandwidth ());
+               }
+             if (m_iqWideLines.size () > 2000)
+               {
+                 // the labels would no longer find their lines
+                 m_iqWaterfall->clearCallsWhere ([this] (QString const& l) {return m_iqWideLines.contains (l);});
+                 m_iqWideLines.clear ();
+               }
+           });
+  updateIqWide ();
   if (m_iq_audio)
     {
       // the antenna chosen in the window (for the band in use, if the band check above found one)
@@ -2406,6 +2510,14 @@ MainWindow::~MainWindow()
   m_footswitch.stop ();
   m_config.set_frequency_activity_provider ({});
   PerformanceTrace::Phase destructor {"mainwindow.destructor_body"};
+  // the hub's sinks hold a pointer to this window: none may stay installed
+  IqMultiChannelHub::instance ().setPlan ({}, 60.0, {});
+  if (m_iqMultiThread)
+    {
+      m_iqMultiThread->quit ();
+      m_iqMultiThread->wait ();
+      m_iqMulti = nullptr;
+    }
   // wav12 shares FFT state that main() releases after this window is destroyed.
   {
     PerformanceTrace::Phase wav_load_wait {"wav_load.shutdown_wait"};
@@ -5437,6 +5549,144 @@ void MainWindow::paintEvent (QPaintEvent * event)
     }
 }
 
+// Decoding FT8, JT65 and Q65 over the whole span shown in the IQ window: works out
+// which extra channels of the IQ stream are wanted and tells the stream reader.
+void MainWindow::updateIqWide ()
+{
+  if (!m_iqWaterfall || !m_iqMulti) return;
+  auto& hub = IqMultiChannelHub::instance ();
+  bool const mode_ok = m_iq_audio && (m_mode == "Q65" || m_mode == "JT65" || m_mode == "FT8");
+  m_iqWaterfall->setWideDecodeAvailable (
+    mode_ok, tr ("Wide decode needs radio IQ and FT8, JT65 or Q65"));
+  iqBandWatch ();
+  if (m_iqWideMode != m_mode)
+    {
+      // wide labels of another mode must not start a QSO in this one
+      m_iqWaterfall->clearCallsWhere ([this] (QString const& line) {return m_iqWideLines.contains (line);});
+      m_iqWideLines.clear ();
+      m_iqWideMode = m_mode;
+      ++m_iqWideGeneration;                  // periods the hub already posted are of the old mode
+    }
+  double const dial = static_cast<double> (m_operatingFrequency.rx ());
+  if (!mode_ok || !m_iqWaterfall->wideDecode () || !m_iqWaterfall->isVisible ()
+      || dial <= 0.0 || m_iqWaterfall->centreHz () <= 0.0)
+    {
+      hub.setPlan ({}, m_TRperiod, {});
+      ++m_iqWideGeneration;                  // periods the hub already posted are no longer wanted
+      m_iqWaterfall->setWideCoverage (false);
+      return;
+    }
+  constexpr double pitch_hz = 3000.0;      // channels are 4.6 kHz wide: 1.6 kHz of overlap
+  double lo = 0.0, hi = 0.0;
+  m_iqWaterfall->viewRangeRelCentre (lo, hi);
+  // The view follows the dial, and a changed list restarts every channel (the periods under
+  // way are lost). So the channels are planned for the view plus a margin and kept while the
+  // view stays inside that range.
+  double const centre = m_iqWaterfall->centreHz ();
+  // The stream carries the rate of its newest row, which is not the chosen one until the stream is reopened.
+  int const stream_rate = m_iqWaterfall->runningRateHz ();
+  int const max_channels = std::min (m_iqWaterfall->maxChannels (), IqStreamRate::maxChannels (stream_rate));
+  double const usable = IqStreamRate::usableHz (stream_rate);
+  bool outside = false;                     // a planned channel the stream no longer carries
+  // IqChannelizer::fits rounds the channel's offset to a bin (5.86 Hz) before it tests the edges,
+  // so the test here keeps half a bin of slack to never call a channel inside that fits rejects
+  constexpr double half_bin_hz = 3.0;
+  for (double f : m_iqPlanFrequencies)
+    if (f - centre + 100.0 - half_bin_hz < -usable || f - centre + 4900.0 + half_bin_hz > usable) outside = true;
+  // carry part of the view that the plan left out (unless the channel limit is what stopped it).
+  double const need_lo = std::max (lo, -usable + 112.0);   // the audio range of the outermost channels
+  double const need_hi = std::min (hi, usable - 112.0);
+  bool const short_of_view = !m_iqPlanFrequencies.empty () && need_hi > need_lo
+    && static_cast<int> (m_iqPlanFrequencies.size ()) < max_channels
+    && (centre + need_lo < m_iqCoverLo - 20.0 || centre + need_hi > m_iqCoverHi + 20.0);
+  if (m_iqPlanFrequencies.empty () || outside || short_of_view || max_channels != m_iqPlanChannels
+      || stream_rate != m_iqPlanRate || centre + lo < m_iqPlanLo || centre + hi > m_iqPlanHi)
+    {
+      m_iqPlanRate = stream_rate;
+      m_iqPlanHi = centre + hi + pitch_hz;
+      m_iqPlanChannels = max_channels;
+      m_iqPlanFrequencies.clear ();
+      for (double z : IqMultiChannelRx::planZeroOffsets (lo - pitch_hz, hi + pitch_hz, pitch_hz, max_channels,
+                                                         stream_rate,
+                                                         IqStreamRate::usable_fraction))
+        m_iqPlanFrequencies.push_back (centre + z);          // audio 0 Hz of the channel
+      if (!m_iqPlanFrequencies.empty ())
+        {
+          auto const [first, last] = std::minmax_element (m_iqPlanFrequencies.begin (), m_iqPlanFrequencies.end ());
+          m_iqCoverLo = *first + 200.0;
+          m_iqCoverHi = *last + 4800.0;
+        }
+    }
+  auto frequencies = m_iqPlanFrequencies;
+  {
+    // decoded: the main decoder's own range, and the channels' audio (200 to 4800 Hz of each; the
+    // channels overlap, so they form one range). The plan can be empty (view above the stream).
+    std::vector<std::pair<double, double>> ranges;
+    double main_low = 0.0, main_high = 0.0;
+    ranges.emplace_back (dial - centre + main_low, dial - centre + main_high);
+    if (!frequencies.empty ())
+      {
+        auto const [first, last] = std::minmax_element (frequencies.begin (), frequencies.end ());
+        ranges.emplace_back (*first - centre + 200.0, *last - centre + 4800.0);
+      }
+    m_iqWaterfall->setWideCoverage (true, ranges);
+  }
+  IqMultiDecoder::Params params;
+  params.jt9_path = QDir {QCoreApplication::applicationDirPath ()}.filePath (
+#if defined (Q_OS_WIN)
+    "jt9.exe");
+#else
+    "jt9");
+#endif
+  params.mode = m_mode;
+  params.submode = QChar {'A' + std::max (0, std::min (4, ui->sbSubmode->value ()))};
+  params.vhf = m_config.enable_VHF_features ();
+  params.call3_path = m_config.writeable_data_dir ().absoluteFilePath ("CALL3.TXT");
+  params.share_dir = m_decoderDataDir.absolutePath ();
+  params.my_call = m_config.my_callsign ();
+  params.maxParallel = std::max (2, std::min (12, QThread::idealThreadCount () - 1));
+  params.period_s = m_TRperiod;
+  QPointer<MainWindow> const self {this};
+  unsigned const generation = m_iqWideGeneration;
+  // the period length is the one it was cut under; the mode and submode are those of the refresh
+  // that installed this sink (up to 2 s old, and the hub can be behind the stream)
+  hub.setPlan (std::move (frequencies), m_TRperiod,
+               [self, params, generation] (IqMultiChannelRx::Period period, std::vector<double> freqs) {
+                 if (!self) return;
+                 QMetaObject::invokeMethod (
+                   self.data (), [self, params, generation, period = std::move (period),
+                                  freqs = std::move (freqs)] () mutable {
+                     if (!self || !self->m_iqMulti || self->m_closing || !self->m_iqWaterfall->wideDecode ()
+                         || generation != self->m_iqWideGeneration) return;
+                     // a channel whose whole band the main decoder reads is not decoded again
+                     double nfa = 0.0, nfb = 0.0;
+                     double const dial = static_cast<double> (self->m_operatingFrequency.rx ());
+                     for (std::size_t k = freqs.size (); k-- > 0;)
+                       if (freqs[k] - dial + 200.0 >= nfa - 300.0 && freqs[k] - dial + 4800.0 <= nfb + 300.0
+                           && k < period.audio.size ())
+                         {
+                           freqs.erase (freqs.begin () + static_cast<std::ptrdiff_t> (k));
+                           period.audio.erase (period.audio.begin () + static_cast<std::ptrdiff_t> (k));
+                         }
+                     if (freqs.empty ()) return;
+                     // what is main band and what is not is judged against this dial
+                     self->m_iqPeriodDial.insert (static_cast<qint64> (period.start_utc_s), dial);
+                   }, Qt::QueuedConnection);
+               });
+}
+
+// handleDecodeSelection would refuse these (Hound off the :00/:30 period) or take the line for an
+// entry of the Hounds list (Fox), after the mode and dial had been moved: so nothing is moved
+bool MainWindow::iqRefusedBySpecialOp (QString const& line)
+{
+  if (m_specOp != SpecOp::FOX
+      && !(m_specOp == SpecOp::HOUND && DecodedText {line, m_mode}.timeInSeconds () % 30 != 0))
+    return false;
+  statusBar ()->showMessage (m_specOp == SpecOp::FOX ? tr ("Fox: select a Hound in the Hounds list.")
+                             : tr ("Hound: select a Fox at :00 or :30."), 5000);
+  return true;
+}
+
 // Rx goes onto the signal; Tx too unless Hold Tx Freq is checked. Shift or Ctrl still takes Tx there,
 // as a Band Activity double click does. (The line's own audio column, which a double click may have put
 // in Tx, is relative to the old dial and is not the signal's frequency here.)
@@ -5453,6 +5703,13 @@ bool MainWindow::iqLabelRetuneStaysInBand (double hz)
   if (m_config.bands ()->find (static_cast<Frequency> (std::llround (hz))) == m_config.bands ()->find (dial)) return true;
   statusBar ()->showMessage (tr ("That would leave the band in use, so nothing was changed."), 8000);
   return false;
+}
+
+void MainWindow::iqLabelRange (double& low_hz, double& high_hz, QString const& mode) const
+{
+  iqMainDecodeRange (low_hz, high_hz, mode, false);
+  low_hz = std::max (200.0, low_hz);
+  if (mode == "JT65") high_hz = std::min (high_hz, 4000.0);
 }
 
 QString MainWindow::iqAntennaKey (QString const& band)
@@ -5588,6 +5845,24 @@ void MainWindow::iqSendTxAntenna (int port)
   m_config.transceiver_tx_antenna (port);
 }
 
+void MainWindow::iqMainDecodeRange (double& low_hz, double& high_hz, QString const& mode, bool near_rx_window) const
+{
+  low_hz = m_wideGraph->nStartFreq ();
+  high_hz = m_wideGraph->Fmax ();
+  if (mode == "FT8" && SpecOp::HOUND == m_specOp && !ui->cbRxAll->isChecked () && !m_config.superFox ())
+    high_hz = std::min (high_hz, 1000.0);
+  // JT65 also looks only near Rx with VHF features on and an Ftol under 1000 (jt65_decode.f90)
+  bool const near_rx = mode == "Q65" ? m_config.single_decode ()
+    : mode == "JT65" && (m_config.single_decode () || (m_config.enable_VHF_features () && ui->sbFtol->value () < 1000));
+  if (near_rx && near_rx_window)
+    {
+      double const rx = m_wideGraph->rxFreq ();
+      double const tol = ui->sbFtol->value ();
+      low_hz = std::max (low_hz, mode == "JT65" ? std::max (200.0, rx - tol) : rx - tol);
+      high_hz = std::min (high_hz, mode == "JT65" ? std::min (4000.0, rx + tol) : rx + tol);
+    }
+}
+
 // Called every half second: what belongs to one band is dropped when the band changes.
 void MainWindow::iqBandWatch ()
 {
@@ -5604,6 +5879,8 @@ void MainWindow::iqBandWatch ()
   m_iqBand = now_band;
   iqCenterForBand ();
   m_iqWaterfall->clearCalls ();
+  m_iqWideLines.clear ();
+  m_iqWideBandChangeUtc = QDateTime::currentSecsSinceEpoch ();
   // The antenna this band was last used with, or the one in use when none was chosen for it. The
   // radio recalls a band's own antenna on a band change, so it is always sent. Nothing is sent
   // until the operator has chosen an antenna in the window once.
@@ -5693,6 +5970,9 @@ void MainWindow::closeEvent(QCloseEvent * e)
       // whether the radio IQ spectrum window is open is remembered with its other settings
       m_settings->setValue ("IqWaterfallVisible", m_iqWaterfall->isVisible ());
       if (m_iqWaterfall->isVisible ()) m_iqWaterfall->saveSettings ();
+      if (m_iqWideTimer) m_iqWideTimer->stop ();
+      if (m_iqBandTimer) m_iqBandTimer->stop ();
+      IqMultiChannelHub::instance ().setPlan ({}, 60.0, {});
     }
   {
     PerformanceTrace::Phase settings_write {"mainwindow.settings_write"};

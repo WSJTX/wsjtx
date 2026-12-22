@@ -11,6 +11,7 @@
 #include <QThread>
 #include <QProcess>
 #include "Theme.hpp"
+#include "Audio/IqHuntSlots.hpp"
 #include <QTimer>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -158,6 +159,7 @@ class QSharedMemory;
 class JttyReceiveLine;
 class QSplashScreen;
 class IqWaterfall;
+class IqMultiDecoder;
 class QAction;
 class QSettings;
 class QLineEdit;
@@ -1310,12 +1312,30 @@ private:
   ads::CDockWidget * m_wideGraphDock {nullptr};
   QPointer<WideGraph> m_wideGraph;
   IqWaterfall * m_iqWaterfall {nullptr};   // radio IQ spectrum window, owned by Qt
+  IqMultiDecoder * m_iqMulti {nullptr};    // FT8, JT65 and Q65 decoding over the whole IQ span
+  QThread * m_iqMultiThread {nullptr};     // m_iqMulti lives here: starting jt9 can stall for seconds
+  QTimer * m_iqWideTimer {nullptr};
   QTimer * m_iqBandTimer {nullptr};
   QString m_iqBand;                        // the band the IQ window's labels and antenna belong to
+  std::vector<double> m_iqPlanFrequencies; // the channels now planned (radio frequency of audio 0 Hz)
+  double m_iqPlanLo {0.0}, m_iqPlanHi {0.0}; // the radio frequencies they were planned for
+  double m_iqCoverLo {0.0}, m_iqCoverHi {0.0}; // the radio frequencies their audio covers
+  QHash<qint64, double> m_iqPeriodDial;    // period start -> the dial when it went to the decoder
+  int m_iqPlanChannels {0};
   int m_iqPlanRate {0};                    // the stream rate the plan was made for
+  qint64 m_iqWideBandChangeUtc {0};        // periods that began before this are of another band
+  QHash<QString, double> m_iqWideLines;    // decoded line -> its radio frequency
+  QString m_iqWideMode;                    // the mode the lines in m_iqWideLines were decoded in
+  unsigned m_iqWideGeneration {0};         // changes each time Wide decode is turned off
+  // what the main decoder reads, relative to the dial: the Wide Graph's range, narrower in FT8
+  // Hound, in JT65/Q65 single decode and in JT65 with VHF features and an Ftol under 1000
+  void iqMainDecodeRange (double& low_hz, double& high_hz, QString const& mode, bool near_rx_window = true) const;
+  void updateIqWide ();
+  bool iqRefusedBySpecialOp (QString const& line);
   // A double click on a label never changes band: false, with a status message, when hz is not in the band of the dial
   bool iqLabelRetuneStaysInBand (double hz);
   void iqPlaceOnSignal (int audio, Qt::KeyboardModifiers modifiers = {});
+  void iqLabelRange (double& low_hz, double& high_hz, QString const& mode) const;
   bool m_suppressTxEnable {false};         // set while an IQ-window label sets up a QSO: Tx is not enabled
   quint64 m_iqHuntPlaceSerial {0};          // the latest double click on a slot label
   void iqBandWatch ();
