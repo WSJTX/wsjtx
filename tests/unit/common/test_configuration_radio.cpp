@@ -4462,6 +4462,236 @@ private slots:
       }
   }
 
+  void radioIqRigConnectionLossReopensTheRigInPlace ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;                // as if the rig were open
+    ui ().rig_combo_box->setCurrentText (flex);
+    QSignalSpy lost {configuration_.get (), &Configuration::radio_connection_lost};
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+
+    // the radio closed the connection: no recovery, no failure dialog, the application is told, and
+    // the rig is opened again once the radio has had time to drop the old client
+    QString const reason {Transceiver::connection_lost_prefix () + ": the radio closed the connection"};
+    d.handle_transceiver_failure (reason);
+    QVERIFY (!configuration_->recovery_active ());
+    QCOMPARE (recoveries.count (), 0);
+    QCOMPARE (failures.count (), 0);
+    QCOMPARE (lost.count (), 1);
+    QCOMPARE (lost.at (0).at (0).toString (), reason);
+    QVERIFY (!d.rig_active_);
+    QCoreApplication::processEvents ();
+    QVERIFY2 (d.pending_rig_open_, "the rig was not scheduled to open again");
+    d.pending_rig_open_ = false;         // do not let the test open a rig
+    d.radio_iq_closed_at_.invalidate ();
+
+    // any other failure of the same rig still takes the usual path
+    lost.clear ();
+    d.handle_transceiver_failure ("connection reset");
+    QCOMPARE (lost.count (), 0);
+    QVERIFY (configuration_->recovery_active () || failures.count () == 1 || recoveries.count () == 1);
+
+    // and a rig that is not a radio IQ rig is not closed for the same text
+    selectNetworkLogin ();
+    d.handle_transceiver_failure (reason);
+    QCOMPARE (lost.count (), 0);
+  }
+
+  void aRecoveryThatClosesARadioIqRigIsAnnouncedAtEveryClose ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;                // as if the rig were open
+    ui ().rig_combo_box->setCurrentText (flex);
+    QSignalSpy closed {configuration_.get (), &Configuration::radio_closed_for_recovery};
+    QSignalSpy lost {configuration_.get (), &Configuration::radio_connection_lost};
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+
+    // a failure other than a lost connection is recovered: the rig is closed and opened again, so
+    // the application is told when the rig is closed
+    d.handle_transceiver_failure ("connection reset");
+    QVERIFY (configuration_->recovery_active ());
+    QCOMPARE (recoveries.count (), 1);
+    QCOMPARE (closed.count (), 1);
+    QCOMPARE (lost.count (), 0);
+    QVERIFY (!d.rig_active_);
+
+    // a failure while the same recovery goes on (it ends only after the connection has been healthy
+    // for a while) closes the rig again, and the new connection needs its own restore
+    d.rig_active_ = true;
+    d.handle_transceiver_failure ("connection reset");
+    QCOMPARE (recoveries.count (), 1);
+    QCOMPARE (closed.count (), 2);
+    configuration_->stop_recovery ();
+
+    // a rig that is not a radio IQ rig has no new slice to restore
+    selectNetworkLogin ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    closed.clear ();
+    recoveries.clear ();
+    d.handle_transceiver_failure ("connection reset");
+    QCOMPARE (recoveries.count (), 1);   // recovered, as for any rig
+    QCOMPARE (closed.count (), 0);
+    configuration_->stop_recovery ();
+  }
+
+  void aLostRadioIqConnectionIsReopenedWithTheAcceptedSettings ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.rig_params_.split_mode = TransceiverFactory::split_mode_none;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;                // as if the rig were open
+    ui ().rig_combo_box->setCurrentText (flex);
+    ui ().split_rig_radio_button->setChecked (true);   // changed in the dialog, not accepted
+
+    d.handle_transceiver_failure (Transceiver::connection_lost_prefix () + ": the radio closed the connection");
+    QCoreApplication::processEvents ();
+    QVERIFY2 (d.pending_rig_open_, "the rig was not scheduled to open again");
+    // the rig that was lost is opened again as it was, not with what the dialog shows now
+    QCOMPARE (d.pending_rig_parameters_.split_mode, TransceiverFactory::split_mode_none);
+    d.pending_rig_open_ = false;         // do not let the test open a rig
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void aLostRadioIqConnectionIsNotReopenedWhenTheApplicationCloses ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;                // as if the rig were open
+    ui ().rig_combo_box->setCurrentText (flex);
+
+    d.handle_transceiver_failure (Transceiver::connection_lost_prefix () + ": the radio closed the connection");
+    // the application closes before the reopen timer fires
+    configuration_->transceiver_offline ();
+    QCoreApplication::processEvents ();
+    QVERIFY2 (!d.pending_rig_open_, "a rig was opened after the application went offline");
+    QVERIFY (!d.rig_active_);
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void radioIqRigIsNotReopenedForChangesNotYetAccepted ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    d.rig_params_.split_mode = TransceiverFactory::split_mode_none;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;                // as if the rig were open
+    ui ().rig_combo_box->setCurrentText (flex);
+    ui ().split_rig_radio_button->setChecked (true);   // a change that needs a new connection, not accepted yet
+    d.radio_iq_closed_at_.start ();      // an open would wait instead of reaching a rig
+    auto const generation = d.rig_generation_;
+
+    // Anything that prepares the radio mode (a transmission starting, Tune) asks for the rig; the rig
+    // that is open serves it, the change waits for OK
+    QVERIFY (d.have_rig ());
+    QVERIFY (d.rig_active_);
+    QCOMPARE (d.rig_generation_, generation);
+    QVERIFY (!d.pending_rig_open_);
+    d.pending_rig_open_ = false;
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void radioIqRestoreHoldRefusesTransmissionUntilReleased ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (flex);
+    QVERIFY (d.radio_iq_rig_);
+    QVERIFY (configuration_->radio_mode_ready ());
+
+    // while a reopened radio IQ rig is not restored, no transmission may start
+    configuration_->set_rig_restore_hold (true);
+    QVERIFY (configuration_->rig_restore_hold ());
+    QVERIFY (!configuration_->radio_mode_ready ());
+
+    configuration_->set_rig_restore_hold (false);
+    QVERIFY (!configuration_->rig_restore_hold ());
+    QVERIFY (configuration_->radio_mode_ready ());
+
+    // choosing another rig drops the hold without anyone releasing it
+    configuration_->set_rig_restore_hold (true);
+    selectNetworkLogin ();
+    QVERIFY (!d.radio_iq_rig_);
+    QVERIFY (!configuration_->rig_restore_hold ());
+    QVERIFY (configuration_->radio_mode_ready ());
+  }
+
+  void radioIqRestoreHoldDoesNotBlockPreparingTheMode ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (flex);
+    QVERIFY (d.radio_iq_rig_);
+    // a mode to prepare and an open rig with a dial, so that prepare_radio_mode () gets past its early
+    // returns to the point where it sends the mode
+    d.data_mode_ = Configuration::data_mode_data;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;
+    d.cached_rig_state_.frequency (14074000);
+    QSignalSpy sent {&d, &Configuration::impl::set_transceiver};
+
+    // the restore of the dial is a user request that needs the mode: the hold must not refuse it
+    configuration_->set_rig_restore_hold (true);
+    QVERIFY (!configuration_->radio_mode_ready ());
+    QVERIFY (configuration_->prepare_radio_mode ());
+    QCOMPARE (sent.count (), 1);
+  }
+
   void radioIqRigAppliesTheInputAttenuationAtOnce ()
   {
     if (!HamlibIqReceiver::supported ())

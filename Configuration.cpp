@@ -188,6 +188,7 @@
 #include <QLocale>
 #include <QThread>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QStandardPaths>
 #include <QOperatingSystemVersion>
@@ -1414,6 +1415,13 @@ private:
   bool is_tci_;
   bool iq_audio_;
   bool radio_iq_rig_;  // radio IQ choice offered: Hamlib IQ build and a rig with an IQ stream
+  // The radio drops a closed client a moment after the connection closes. With SmartSDR also
+  // connected, a new connection opened at once is refused as one client too many.
+  QElapsedTimer radio_iq_closed_at_;
+  int radio_iq_open_retries_ {0};
+  static constexpr int radio_iq_reopen_pause_ms = 2500;
+  static constexpr int radio_iq_open_retry_limit = 3;
+  static constexpr int radio_iq_open_retry_ms = 2000;
   bool rig_active_;
   bool tx_inhibit_active_ {false};
   bool tx_inhibit_status_forwarded_ {false};
@@ -5440,6 +5448,7 @@ void Configuration::impl::accept ()
         }
       recovery_qualification_suspended_ = true;
       cancel_recovery ();
+      radio_iq_open_retries_ = 0;
       if (!open_rig ()) return;
     }
 
@@ -8122,6 +8131,9 @@ void Configuration::impl::recover (QString const& reason)
   recovery_reason_ = reason;
   recovery_ready_ = false;
   close_rig (true);
+  // Every close: a recovery stays active until its connection has been healthy for a while, and
+  // a failure in that time opens the rig on another new slice.
+  if (radio_iq_rig_) Q_EMIT self_->radio_closed_for_recovery ();
   update_recovery_timer ();
   recovery_publish ();
   if (!rig_teardown_pending_) recovery_teardown_complete ();
@@ -8337,6 +8349,20 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
               pending_rig_parameters_ = rig_data;
               pending_rig_open_ = true;
               return true;
+            }
+          if (radio_iq_closed_at_.isValid ())
+            {
+              qint64 const remaining = radio_iq_reopen_pause_ms - radio_iq_closed_at_.elapsed ();
+              if (remaining > 0 && transceiver_factory_.may_have_radio_iq (rig_data.rig_name))
+                {
+                  pending_rig_parameters_ = rig_data;
+                  pending_rig_open_ = true;
+                  QTimer::singleShot (static_cast<int> (remaining) + 20, this, [this] {
+                      if (pending_rig_open_ && !rig_teardown_pending_) recovery_teardown_complete ();
+                    });
+                  return true;
+                }
+              radio_iq_closed_at_.invalidate ();
             }
           frequency_adapter_.default_projection (
             {0, calibration_.intercept, calibration_.slope_ppm, !frequency_calibration_disabled_});
@@ -9208,6 +9234,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 {
   LOG_TRACE ("#: " << sequence_number << ' ' << state);
   recovery_cat_online_ = state.online ();
+  if (state.online ()) radio_iq_open_retries_ = 0;
   recovery_established_ = recovery_established_ || recovery_session_proven ();
 
   // only follow rig on some information, ignore other stuff
@@ -9272,6 +9299,33 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 void Configuration::impl::handle_transceiver_failure (QString const& reason)
 {
   LOG_ERROR ("handle_transceiver_failure: " << summarize_transceiver_failure (reason));
+  if (radio_iq_rig_ && reason.startsWith (Transceiver::connection_lost_prefix ()))
+    {
+      // A new connection to this radio gets a new slice at the radio's defaults: the rig is closed
+      // and opened again after the pause, and the application restores what it had.
+      close_rig (true);
+      Q_EMIT self_->radio_connection_lost (reason);
+      // A close or a newer open before the timer fires (the application closing, OK) replaces it.
+      QTimer::singleShot (0, this, [this, generation = rig_generation_] {
+          if (generation == rig_generation_ && !rig_active_ && !pending_rig_open_)
+            open_rig (true, &opened_rig_params_);
+        });
+      return;
+    }
+  if (radio_iq_rig_ && rig_active_ && radio_iq_open_retries_ < radio_iq_open_retry_limit
+      && (reason.contains (QLatin1String ("maximum number of connected clients"))
+          || reason.contains (QLatin1String ("0xf3000001"))))
+    {
+      // The radio had not yet dropped the old client; open again shortly instead of asking the operator.
+      ++radio_iq_open_retries_;
+      LOG_WARN ("radio client limit reached while opening, retry " << radio_iq_open_retries_);
+      close_rig (true);
+      QTimer::singleShot (radio_iq_open_retry_ms, this, [this, generation = rig_generation_] {
+          if (generation == rig_generation_ && !rig_active_ && !pending_rig_open_)
+            open_rig (true, &opened_rig_params_);
+        });
+      return;
+    }
   recovery_established_ = recovery_established_ || recovery_session_proven ();
   if (recovery_.active () || (hamlib_stream_session_ && recovery_established_
                             && !recovery_qualification_suspended_
@@ -9312,6 +9366,8 @@ void Configuration::impl::close_rig (bool failed)
   if (rig_active_)
     {
       rig_active_ = false;
+      if (HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (opened_rig_params_.rig_name))
+        radio_iq_closed_at_.start ();
       Q_EMIT self_->transceiver_closing (failed);
       set_cat_test_state (Theme::State::Error);
       LOG_TRACE ("emitting stop_transceiver");

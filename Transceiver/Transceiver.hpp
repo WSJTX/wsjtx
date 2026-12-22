@@ -75,6 +75,11 @@ class Transceiver
   Q_OBJECT
 
 public:
+  // Start of the error text of a radio IQ rig whose connection the radio closed. The rig is opened
+  // again after a pause and the application then restores the antennas, the dial and Monitor (a new
+  // connection gets a new slice at the radio's defaults).
+  static QString connection_lost_prefix () {return QStringLiteral ("The connection to the radio was lost");}
+
   using Frequency = Radio::Frequency;
   using logger_type = boost::log::sources::severity_channel_logger_mt<boost::log::trivial::severity_level>;
 

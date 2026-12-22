@@ -1378,6 +1378,11 @@ private:
   bool m_iqTxResent {false};               // the stored port was sent again since the band, rig or choice changed
   void iqTxAntennaCheck ();                // shows the transmit antenna and holds Tx until it is confirmed
   void iqSendTxAntenna (int port);
+  void iqResendAntennas ();                // sends the stored antennas of the band again
+  void resumeMonitorAfterRigRestart ();
+  void beginRigRestore ();                 // saves the dial and Monitor, holds Tx and stops Monitor until the rig is back
+  void holdTxForRigRestore ();             // stops the restore timer, holds transmission until the restore
+  void abandonRigRestore ();               // drops a pending restore and releases the hold
   bool iqTxKeyed () const;                 // a transmission, PTT request or rig tune is under way
   std::optional<int> iqStoredTxAntenna (QString const& band) const;   // the confirmed port of a band, if valid
   QAction * m_actionIqSpectrum {nullptr};
@@ -1808,8 +1813,16 @@ private:
   std::optional<QsoLogRequest> m_openLogQso;
   QTimer killFileTimer;
   QTimer tuneButtonTimer;
+  // A radio IQ rig reopened after a settings change or a lost connection is online again after a few
+  // seconds; the restore of the antennas, the dial and Monitor waits for it.
   static constexpr int rig_restart_monitor_delay_ms = 5000;     // after the new connection is online
   static constexpr int rig_restore_dial_tries = 20;             // one a second; then the hold is released
+  QTimer m_resumeMonitorTimer;
+  bool m_resumeMonitorAfterRig {false};
+  bool m_resumeMonitorWanted {false};     // the restore turns Monitor on (after a lost connection: it was on)
+  bool m_resumeMonitorRigOnline {false};
+  Frequency m_resumeDial {0};
+  int m_resumeDialTries {0};              // requests of the dial that the application refused
   QTimer rigTuneTimer;
   QTimer uploadTimer;
   QTimer tuneATU_Timer;

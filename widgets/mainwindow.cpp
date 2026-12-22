@@ -1610,11 +1610,26 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (&m_config, &Configuration::transceiver_jtty_enqueue_failed, this, &MainWindow::onJttyBackendEnqueueFailed);
   connect (&m_config, &Configuration::transceiver_closing, this, &MainWindow::handle_transceiver_closing);
   connect (&m_config, &Configuration::transceiver_failure, this, &MainWindow::handle_transceiver_failure);
+  connect (&m_config, &Configuration::radio_connection_lost, this, [this] (QString const& reason) {
+      // The rig is opened again by Configuration; what this application had is sent again once the
+      // new connection is online.
+      stop_transmit_on_rig_failure (reason);
+      statusBar ()->showMessage (tr ("Connection to the radio lost (%1); reconnecting").arg (reason), 20000);
+      beginRigRestore ();
+    });
+  m_resumeMonitorTimer.setSingleShot (true);
+  connect (&m_resumeMonitorTimer, &QTimer::timeout, this, &MainWindow::resumeMonitorAfterRigRestart);
   connect (&m_config, &Configuration::recovery_started,
            this, &MainWindow::stop_transmit_on_rig_failure);
+  // The recovery opens the rig again, which gives a radio IQ rig a new slice at the radio's defaults.
+  // Only when the receive audio comes from the radio: the restore ends by turning Monitor back on.
+  connect (&m_config, &Configuration::radio_closed_for_recovery, this, [this] {
+      if (m_iq_audio) beginRigRestore ();
+    });
   connect (&m_config, &Configuration::hamlib_audio_error, this, &MainWindow::showSoundInError);
   connect (&m_config, &Configuration::recovery_failed, this, [this] (QString const& reason) {
     stop_transmit_on_rig_failure (reason);
+    abandonRigRestore ();
     m_first_error = false;
     rigFailure (reason, true);
   });
@@ -4100,6 +4115,22 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
                                                               next_tci_audio, next_iq_audio)
       || network_rx_changed;
     bool was_monitoring = m_monitoring;
+    bool const reopening_radio_iq = next_iq_audio && m_config.restart_tci ();
+    if (reopening_radio_iq)
+      {
+        // The rig is opened again and its new connection starts on a slice at the radio's defaults.
+        // What is scheduled or under way is stopped and transmission is held until the antennas, the
+        // dial and Monitor have been sent to it (resumeMonitorAfterRigRestart).
+        stop_transmit_on_rig_failure (tr ("The radio is being reopened"));
+        holdTxForRigRestore ();
+        // A restore that is already pending keeps the dial it saved.
+        if (!m_resumeMonitorAfterRig) m_resumeDial = m_operatingFrequency.rx ();
+        m_resumeMonitorAfterRig = true;
+        m_resumeMonitorWanted = true;          // Monitor always comes back, also when a transmission was running
+        m_resumeMonitorRigOnline = false;
+      }
+    else if (!next_iq_audio)
+      abandonRigRestore ();
     if (m_monitoring && (receive_source_changed || m_config.restart_tci ()
                          || !next_rx_from_radio))
       setMonitorEnabled (false);
@@ -4156,7 +4187,9 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
           Q_EMIT transmitFrequency (ui->TxFreqSpinBox->value() - m_operatingFrequency.audioOffset ());
         }
       }
-      setMonitorEnabled (true); // reset audio streams
+      // A reopened radio IQ rig gets Monitor back from resumeMonitorAfterRigRestart.
+      if (!reopening_radio_iq)
+        setMonitorEnabled (true); // reset audio streams
     }
 
     if (rigFailed or operatingBand ().isEmpty ()) displayDialFrequency ();   // reset frequency only when needed
@@ -5527,6 +5560,11 @@ void MainWindow::updateRadioModeStatus ()
           details = tr ("This version does not support %1. Select a rig in Settings | Radio to enable rig control.")
             .arg (m_config.rig_name ());
         }
+      else if (m_config.rig_restore_hold ())
+        {
+          tx_status_label.setText (tr ("Restoring the radio; Tx is held"));
+          details = tr ("The radio is being opened again. Transmission is held until the antennas, the dial and the mode have been sent to it.");
+        }
       else if (m_config.tx_antenna_hold ())
         {
           auto const hold_kind = static_cast<IqTxAntennaView::Hold> (m_iqTxHold);
@@ -6230,6 +6268,9 @@ void MainWindow::iqMainDecodeRange (double& low_hz, double& high_hz, QString con
 void MainWindow::iqBandWatch ()
 {
   if (!m_iqWaterfall) return;
+  // Until the restore after a reopen has sent the dial back, the dial is the new slice's default and
+  // not a band the operator chose
+  if (m_resumeMonitorAfterRig) return;
   QString const now_band = m_config.bands ()->find (m_operatingFrequency.rx ());
   // a held center that no longer covers the dial is replaced before it is sent
   iqCenterFollowDial ();
@@ -6273,6 +6314,102 @@ void MainWindow::iqBandWatch ()
   iqTxAntennaCheck ();
 }
 
+void MainWindow::iqResendAntennas ()
+{
+  if (!m_iq_audio || !m_iqWaterfall) return;
+  // The same values as a band change sends: what the operator chose for this band, or for Rx the
+  // one in use when none was chosen for it.
+  if (m_iqAntennaChosen)
+    {
+      int const antenna = !m_iqBand.isEmpty () && m_settings->contains (iqAntennaKey (m_iqBand))
+        ? std::max (1, m_settings->value (iqAntennaKey (m_iqBand)).toInt ()) : m_iqWaterfall->rxAntenna ();
+      m_iqWaterfall->setRxAntenna (antenna);
+      sendIqAntenna (m_iqWaterfall->rxAntenna ());
+    }
+  if (auto const port = iqStoredTxAntenna (m_iqBand); port && !iqTxKeyed ())
+    iqSendTxAntenna (*port);
+  iqTxAntennaCheck ();
+}
+
+void MainWindow::resumeMonitorAfterRigRestart ()
+{
+  m_resumeMonitorTimer.stop ();
+  if (m_closing) return;
+  if (!m_resumeMonitorAfterRig || !m_resumeMonitorRigOnline)
+    {
+      abandonRigRestore ();
+      return;
+    }
+  if (m_transmitting || g_iptt == 1)
+    {
+      m_resumeMonitorTimer.start (1000);     // the stop requested when the rig was reopened has not finished
+      return;
+    }
+  if (m_resumeDialTries == 0)
+    {
+      iqResendAntennas ();
+      // Monitor may already be on: the rig coming online again counts as a start-up, which turns it on.
+      if (m_resumeMonitorWanted && !m_monitoring) on_monitorButton_clicked (true);
+    }
+  // Monitor restores the dial only when "Monitor returns to last used frequency" is set; the dial
+  // this application had is requested again in any case, which also prepares the radio mode.
+  if (m_resumeDial)
+    {
+      bool const requested = m_monitoring
+        ? requestNominalFrequencyChange (m_resumeDial, FrequencyRequestOrigin::User)
+        : requestBandChange (m_resumeDial, FrequencyRequestOrigin::User);  // sent although Monitor is off
+      if (!requested)
+        {
+          // The request is refused while a transmission or its timers are still winding down.
+          if (++m_resumeDialTries < rig_restore_dial_tries)
+            {
+              m_resumeMonitorTimer.start (1000);
+              return;
+            }
+          statusBar ()->showMessage (tr ("The dial could not be restored; set it again"), 20000);
+        }
+    }
+  m_resumeMonitorAfterRig = false;
+  m_resumeDial = 0;
+  m_resumeDialTries = 0;
+  m_config.set_rig_restore_hold (false);
+  updateRadioModeStatus ();
+}
+
+void MainWindow::beginRigRestore ()
+{
+  // A restore that is already pending keeps what it saved: by now the dial and Monitor are those
+  // of the new connection.
+  if (!m_resumeMonitorAfterRig)
+    {
+      m_resumeMonitorWanted = m_monitoring;
+      m_resumeDial = m_operatingFrequency.rx ();
+    }
+  m_resumeMonitorRigOnline = false;
+  m_resumeMonitorAfterRig = true;
+  holdTxForRigRestore ();
+  if (m_monitoring) on_monitorButton_clicked (false);
+}
+
+void MainWindow::holdTxForRigRestore ()
+{
+  m_resumeMonitorTimer.stop ();
+  m_resumeDialTries = 0;
+  m_config.set_rig_restore_hold (true);
+  updateRadioModeStatus ();
+}
+
+void MainWindow::abandonRigRestore ()
+{
+  m_resumeMonitorTimer.stop ();
+  m_resumeMonitorAfterRig = false;
+  m_resumeMonitorRigOnline = false;
+  m_resumeDial = 0;
+  m_resumeDialTries = 0;
+  m_config.set_rig_restore_hold (false);
+  updateRadioModeStatus ();
+}
+
 void MainWindow::sendIqAntenna (int antenna)
 {
   // The configuration sends only a value that differs from the last one, and the radio may have
@@ -6288,6 +6425,7 @@ void MainWindow::closeEvent(QCloseEvent * e)
   if (jttyDrainInProgress()) { closeAfterJttyDrain(); e->ignore(); return; }
   if (m_closing) { e->accept(); return; }
   m_closing = true;
+  m_resumeMonitorTimer.stop ();
   m_decoderBackend->prepareForClose ();
   drainJttyReceive();
   auto const active_run = PerformanceTrace::current_run ();
@@ -14840,6 +14978,18 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
     showStatusMessage (tr ("The saved frequency is outside the radio's range (check the "
                            "transverter offset). Following the radio at %1 MHz.")
                        .arg (Radio::pretty_frequency_MHz_string (transition.after.rx)));
+  if (m_resumeMonitorAfterRig && !m_resumeMonitorRigOnline && s.online () && s.frequency ())
+    {
+      if (!m_iq_audio)
+        {
+          abandonRigRestore ();                              // another radio was chosen meanwhile
+        }
+      else
+        {
+          m_resumeMonitorRigOnline = true;
+          m_resumeMonitorTimer.start (rig_restart_monitor_delay_ms);
+        }
+    }
   if (transition.restorationAccepted || (!old_state.online () && s.online ()))
     m_pendingModeRetune.follow (m_operatingFrequency.snapshot ().rx);
   synchronizeOperatingBandState ();
@@ -16400,7 +16550,7 @@ OperatingFrequency::Context MainWindow::operatingFrequencyContext () const
     && !m_config.rig_cannot_tune (m_operatingFrequency.remembered ());
   return {m_monitoring, !m_transmitting && !m_wav_load_coordinator.isLoading (),
           !m_config.monitor_off_at_startup (), m_config.monitor_last_used (), m_mode == "Echo",
-          m_rigState.ptt (), m_rigState.split (), reachable, monitorInputAvailable (), m_config.is_dummy_rig ()};
+          m_rigState.ptt (), m_rigState.split (), reachable, monitorInputAvailable (), m_config.is_dummy_rig (), m_config.iq_audio ()};
 }
 
 bool MainWindow::dispatchNominalFrequency (RigFrequency::Request const& request,

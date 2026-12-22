@@ -55,6 +55,9 @@ public:
     bool restoreReachable = true;
     bool inputAvailable = true;
     bool dummyRig = false;
+    // The rig gives every connection a slice of its own at a default frequency, so the
+    // first one found has nothing to follow: the saved dial is sent to it.
+    bool newSlice = false;
 
     bool canMonitor () const { return monitorAllowed && inputAvailable; }
   };

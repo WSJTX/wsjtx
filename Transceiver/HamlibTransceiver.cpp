@@ -1540,6 +1540,17 @@ void HamlibTransceiver::do_poll ()
   pbwidth_t w;
   split_t s;
 
+#if HAVE_HAMLIB_IQ_API
+  // The radio closed the connection: the Flex backend marks the link down but keeps answering a
+  // frequency poll from its cache, so the loss has to be read here to be seen.
+  if (m_->iq_receiver_
+      && RIG_COMM_STATUS_DISCONNECTED == HAMLIB_STATE (m_->rig_.data ())->comm_status)
+    {
+      throw error {connection_lost_prefix () + QStringLiteral (": ")
+          + QString::fromUtf8 (rig_strcommreason (HAMLIB_STATE (m_->rig_.data ())->comm_reason))};
+    }
+#endif
+
   // The user chose another IQ stream rate: reopen the stream at it. Not while transmitting.
   // A stream a failed rate change left closed is reopened by the next rate that is not the refused one.
   if (m_->iq_receiver_

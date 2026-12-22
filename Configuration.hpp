@@ -526,8 +526,12 @@ public:
   void set_tx_antenna_hold (bool hold);
   bool tx_antenna_hold () const;
 
+  // While set, transmission is held (radio_mode_ready () is false): a radio IQ rig is being opened
+  // again and what this application had is not yet sent to the new connection. prepare_radio_mode ()
+  // is not held: restoring the dial needs it. It has no effect when another rig is chosen.
   void set_rig_restore_hold (bool hold);
   bool rig_restore_hold () const;
+
   // Set modulation start TCI audio
   //
   Q_SLOT void transceiver_modulator_start (TxEvidence::TxRequest request = {});
@@ -633,6 +637,13 @@ public:
   // re-established with a call to transceiver_online(true) assuming
   // the fault condition has been rectified or is transient.
   Q_SIGNAL void transceiver_failure (QString const& reason) const;
+
+  // A radio IQ rig lost its connection: the rig is closed and opened again after a pause, and what the
+  // application had is sent to it again
+  Q_SIGNAL void radio_connection_lost (QString const& reason) const;
+  // A radio IQ rig was closed to be opened again by the recovery (each time it is closed): the
+  // new connection starts on a slice at the radio's defaults
+  Q_SIGNAL void radio_closed_for_recovery () const;
   Q_SIGNAL void recovery_status (QString text, RecoveryStatus status) const;
   Q_SIGNAL void recovery_started (QString reason) const;
   Q_SIGNAL void recovery_failed (QString reason) const;
