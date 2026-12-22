@@ -92,6 +92,10 @@ namespace OperatingBand
   Frequency displayedDial (OperatingFrequency::Snapshot const&, bool ptt, bool split);
   std::optional<Frequency> calibrationDial (Frequency reference, int audioOffset);
   std::optional<Frequency> calibrationReference (Frequency dial, int audioOffset);
+  // The dial a start-up mode retune measures from. A radio IQ rig opens on a new
+  // slice at the radio's default dial, so until its first online update (while the
+  // dial is still being discovered) what it reports does not say where the operator was.
+  Frequency modeRetuneReference (Frequency rigRx, Frequency remembered, bool radioIq, bool discovering);
 
   class Controller
   {

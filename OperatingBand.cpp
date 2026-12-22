@@ -68,6 +68,11 @@ namespace OperatingBand
     return dial + static_cast<Frequency> (audioOffset);
   }
 
+  Frequency modeRetuneReference (Frequency rigRx, Frequency remembered, bool radioIq, bool discovering)
+  {
+    return radioIq && discovering && remembered ? remembered : rigRx;
+  }
+
   Plan Controller::transition (State const& state, Context const& context, Event event)
   {
     Plan plan;

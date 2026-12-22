@@ -511,6 +511,12 @@ public:
 
   // Receive antenna of a radio IQ slice, 1 to 6 (ANT1, ANT2, RX A, XVTR A,
   // RX B, XVTR B for a Flex); 0 sends no antenna command.
+  Q_SLOT void transceiver_rx_antenna (int antenna);
+  // RF frequency (Hz) the radio IQ stream is held centered on, wherever the dial goes; 0 follows the dial
+  Q_SLOT void transceiver_iq_center (double hz);
+  // Attenuation of the audio made from the radio IQ stream, in dB (0 to 90), applied at once
+  Q_SLOT void transceiver_iq_attenuation (int db);
+
   // Set modulation start TCI audio
   //
   Q_SLOT void transceiver_modulator_start (TxEvidence::TxRequest request = {});
@@ -580,6 +586,7 @@ public:
   Q_SIGNAL void transceiver_TCIframesWritten (qint64) const;
   Q_SIGNAL void transceiverReceiveAudio (ReceiveAudio) const;
   Q_SIGNAL void transceiverReceiveStatus (QString const&) const;
+  Q_SIGNAL void transceiverIqSpectrum (IqSpectrumRow const&) const;
   Q_SIGNAL void continuousAudioAvailable (JttyReceiveMailboxPtr) const;
   Q_SIGNAL void continuousReceptionStopped (JttyReceiveMailboxPtr) const;
   Q_SIGNAL void continuousReceiveDrained (quint64 requestId, JttyReceiveMailboxPtr) const;

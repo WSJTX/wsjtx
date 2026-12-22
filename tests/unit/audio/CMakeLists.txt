@@ -448,6 +448,16 @@ set_tests_properties (test_iq_stream_rate PROPERTIES TIMEOUT 10)
 
 
 
+add_executable (test_iq_center
+  test_iq_center.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqCenter.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqMultiChannelRx.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqReceivePipeline.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqChannelizer.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqTimeAnchor.cpp)
+target_link_libraries (test_iq_center ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_center test_iq_center)
+set_tests_properties (test_iq_center PROPERTIES TIMEOUT 10)
 
 
 add_executable (test_iq_multi_channel_hub

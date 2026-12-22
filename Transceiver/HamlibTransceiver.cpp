@@ -3,6 +3,8 @@
 #include "HamlibStreamSession.hpp"
 #include "HamlibMode.hpp"
 
+#include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <cmath>
 #include <tuple>
@@ -404,6 +406,10 @@ public:
   std::atomic<bool> iq_gate_ {false};
   qint64 iq_last_retune_ms_ {0};
   int iq_retunes_ {0};
+  // the stream rate that could not be opened, so it is not retried on every poll
+  int iq_rate_refused_ {0};
+  // a rate change left the stream closed (the old rate could not be reopened either)
+  bool iq_stopped_ {false};
 
   static int debug_callback (enum rig_debug_level_e level, rig_ptr_t arg, char const * format, va_list ap);
 };
@@ -631,6 +637,12 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
                     Q_EMIT receiveStatus (text);
                   }, Qt::QueuedConnection);
               }});
+          qRegisterMetaType<IqSpectrumRow> ("IqSpectrumRow");
+          m_->iq_receiver_->setSpectrumSink ([this] (IqSpectrumRow row) {
+              QMetaObject::invokeMethod (this, [this, row = std::move (row)] {
+                  Q_EMIT iqSpectrum (row);
+                }, Qt::QueuedConnection);
+            });
         }
 
       switch (connection_port_type (m_->model_))
@@ -1098,8 +1110,27 @@ int HamlibTransceiver::do_start ()
   m_->stream_session_->attach (m_->rig_.data ());
   if (m_->iq_receiver_)
     {
+      m_->iq_stopped_ = false;
       std::string why;
+      int const rate = IqStreamRate::requested ().load ();
+      // a saved rate whose stream cannot be opened must not keep CAT from starting: fall back to the default
+      m_->iq_receiver_->start (m_->rig_.data (), rate, &why);
+      std::string const first_why = why;
+      if (!m_->iq_receiver_->running ()
+          && (rate == IqStreamRate::default_hz
+              || !m_->iq_receiver_->start (m_->rig_.data (), IqStreamRate::default_hz, &why)))
         {
+          throw error {rate == IqStreamRate::default_hz
+                       ? tr ("Radio IQ receive: %1").arg (QString::fromStdString (why))
+                       : tr ("Radio IQ receive: %1 (at %2 kHz: %3)").arg (QString::fromStdString (why))
+                           .arg (rate / 1000).arg (QString::fromStdString (first_why))};
+        }
+      if (m_->iq_receiver_->rateHz () != rate)
+        {
+          m_->iq_rate_refused_ = rate;
+          Q_EMIT receiveStatus (tr ("Radio IQ at %1 kHz: %2; using %3 kHz")
+                                .arg (rate / 1000).arg (QString::fromStdString (first_why))
+                                .arg (IqStreamRate::default_hz / 1000));
         }
       m_->iq_receiver_->setDialHz (static_cast<double> (state ().frequency ()));
     }
@@ -1110,6 +1141,7 @@ int HamlibTransceiver::do_start ()
 
 void HamlibTransceiver::do_stop ()
 {
+  m_->iq_stopped_ = false;
   m_->stream_session_->detach ();
   if (m_->rig_open_ && m_->is_dummy_ && !m_->ptt_only_)
     {
@@ -1157,6 +1189,36 @@ void HamlibTransceiver::do_audio (bool on)
 void HamlibTransceiver::do_period (double period)
 {
   if (m_->iq_receiver_) m_->iq_receiver_->setPeriod (period);
+}
+
+void HamlibTransceiver::do_rx_antenna (int antenna)
+{
+  // Only for a radio IQ slice, which the radio creates on its default antenna.
+  if (!m_->iq_receiver_ || antenna < 1 || antenna > 6) return;
+  vfo_t const vfo = has_vfo (m_->rig_.data (), RIG_VFO_B) ? RIG_VFO_CURR : RIG_VFO_MAIN;
+  value_t option;
+  std::memset (&option, 0, sizeof option);
+  int const rc = rig_set_ant (m_->rig_.data (), vfo, static_cast<ant_t> (RIG_ANT_1 << (antenna - 1)), option);
+  CAT_TRACE ("IQ receive antenna " << antenna << " rc " << rc);
+}
+
+bool HamlibTransceiver::do_iq_center (double hz)
+{
+  // A Hamlib without the token (or a rig without radio IQ) has nothing to hold the center with,
+  // so there is nothing to retry.
+  auto const token = rig_token_lookup (m_->rig_.data (), "iq_center");
+  if (!m_->iq_receiver_ || RIG_CONF_END == token) return true;
+  char value[32];
+  std::snprintf (value, sizeof value, "%.0f", hz);
+  int const rc = rig_set_conf (m_->rig_.data (), token, value);
+  CAT_TRACE ("IQ center " << value << " Hz rc " << rc);
+  return RIG_OK == rc;
+}
+
+void HamlibTransceiver::do_iq_attenuation (int db)
+{
+  // applied to the next block of the stream, from any thread
+  if (m_->iq_receiver_) m_->iq_receiver_->setGainDb (-static_cast<double> (std::clamp (db, 0, 90)));
 }
 
 void HamlibTransceiver::do_blocksize (qint32 frames)
@@ -1446,6 +1508,48 @@ void HamlibTransceiver::do_poll ()
   rmode_t m;
   pbwidth_t w;
   split_t s;
+
+  // The user chose another IQ stream rate: reopen the stream at it. Not while transmitting.
+  // A stream a failed rate change left closed is reopened by the next rate that is not the refused one.
+  if (m_->iq_receiver_
+      && (m_->iq_stopped_
+          || (m_->iq_receiver_->running ()
+              && m_->iq_receiver_->rateHz () != IqStreamRate::requested ().load ()))
+      && m_->iq_rate_refused_ != IqStreamRate::requested ().load () && !state ().ptt ())
+    {
+      int const rate = IqStreamRate::requested ().load ();
+      int const previous = m_->iq_receiver_->rateHz ();
+      std::string why;
+      if (m_->iq_receiver_->start (m_->rig_.data (), rate, &why))
+        {
+          m_->iq_stopped_ = false;
+          m_->iq_rate_refused_ = 0;
+          m_->iq_receiver_->setDialHz (static_cast<double> (state ().frequency ()));
+          m_->iq_retunes_ = 0;
+          Q_EMIT receiveStatus (tr ("Radio IQ: stream restarted at %1 kHz").arg (rate / 1000));
+        }
+      else
+        {
+          // start() closed the stream it replaced: open it again at the rate it had
+          m_->iq_rate_refused_ = rate;
+          std::string again_why = why;
+          bool const again = previous != rate
+            && m_->iq_receiver_->start (m_->rig_.data (), previous, &again_why);
+          m_->iq_stopped_ = !again;
+          if (again) m_->iq_receiver_->setDialHz (static_cast<double> (state ().frequency ()));
+          Q_EMIT receiveStatus (again
+                                ? tr ("Radio IQ at %1 kHz: %2; staying at %3 kHz").arg (rate / 1000)
+                                    .arg (QString::fromStdString (why)).arg (previous / 1000)
+                                : tr ("Radio IQ at %1 kHz: %2; the stream is stopped: %3").arg (rate / 1000)
+                                    .arg (QString::fromStdString (why)).arg (QString::fromStdString (again_why)));
+        }
+    }
+  else if (m_->iq_receiver_ && !m_->iq_stopped_
+           && m_->iq_receiver_->rateHz () == IqStreamRate::requested ().load ())
+    {
+      // back at the running rate: a later choice of the refused one is tried again
+      m_->iq_rate_refused_ = 0;
+    }
 
   // A new IQ slice may ignore the tune sent while it is being created and
   // stay where the radio put it. If the receiver cannot place the dial in the

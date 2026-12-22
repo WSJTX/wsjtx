@@ -608,8 +608,12 @@ private slots:
     ui ().rig_combo_box->addItem (other_login_rig_, 99906);
     ui ().rig_combo_box->addItem ("Network without login fixture", 99907);
     ui ().rig_combo_box->addItem ("Receive audio fixture", 99908);
+    // Only a build with radio IQ streaming offers the choice, so only it gets the fixture.
+    if (HamlibIqReceiver::supported ())
+      {
         rigs.insert (radio_iq_rig_, Caps {99909, Caps::network, true, false, false, false, false, true, true, true});
         ui ().rig_combo_box->addItem (radio_iq_rig_, 99909);
+      }
     d.rig_params_.rig_name = serial_rig_;
     d.rig_params_.serial_port = "/dev/test-cat";
     d.rig_params_.network_port = "localhost:4532";
@@ -4305,6 +4309,181 @@ private slots:
         QCOMPARE (!ui ().iq_audio_check_box->isHidden (),
                   factory.may_have_radio_iq (ui ().rig_combo_box->currentText ()));
       }
+  }
+
+  void radioIqAndHamlibAudioRxExcludeEachOther ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    // always the fixture: which real rigs offer radio IQ depends on the Hamlib in use
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    ui ().rig_combo_box->setCurrentText (flex);
+    bool const txOffered = HAVE_HAMLIB_STREAM_API
+      && dialog ().transceiver_factory_.may_have_hamlib_audio_tx (flex);
+    ui ().iq_audio_check_box->setChecked (false);
+    ui ().hamlib_audio_rx_check_box->setChecked (false);
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+
+    // Radio IQ replaces Hamlib audio for receiving only.
+    ui ().hamlib_audio_rx_check_box->setChecked (true);
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    ui ().iq_audio_check_box->setChecked (true);
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked ());
+    QVERIFY (ui ().hamlib_audio_tx_check_box->isChecked ());
+    QVERIFY (ui ().iq_audio_check_box->isChecked ());
+
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    QVERIFY (ui ().iq_audio_check_box->isChecked ());
+    // This rig always receives from its IQ stream: a Hamlib audio Rx request is reverted and
+    // leaves radio IQ checked.
+    ui ().hamlib_audio_rx_check_box->setChecked (true);
+    QVERIFY (ui ().iq_audio_check_box->isChecked ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked ());
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+
+    // Whatever the check boxes show, the applied settings never have IQ and Hamlib audio Rx.
+    ui ().iq_audio_check_box->setChecked (false);
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    {
+      // Without the signals the rig's invariants do not run, so both boxes can show a checked state.
+      QSignalBlocker block_iq {ui ().iq_audio_check_box};
+      QSignalBlocker block_rx {ui ().hamlib_audio_rx_check_box};
+      ui ().hamlib_audio_rx_check_box->setChecked (true);
+      ui ().iq_audio_check_box->setChecked (true);
+    }
+    QVERIFY (ui ().hamlib_audio_rx_check_box->isChecked ());
+    QVERIFY (ui ().hamlib_audio_tx_check_box->isChecked ());
+    auto const data = dialog ().gather_rig_data ();
+    QVERIFY (data.poll_interval & iq__audio);
+    QVERIFY (!data.hamlib_audio_rx);
+    QCOMPARE (data.hamlib_audio_tx, txOffered);
+
+    // Changing to a Flex rig clears Hamlib audio Rx that was set for another rig.
+    ui ().iq_audio_check_box->setChecked (false);
+    ui ().hamlib_audio_rx_check_box->setChecked (false);
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+    selectNetworkLogin ();
+    ui ().hamlib_audio_rx_check_box->setChecked (true);
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    ui ().iq_audio_check_box->setChecked (true);
+    QVERIFY (ui ().hamlib_audio_rx_check_box->isChecked ());
+    ui ().rig_combo_box->setCurrentText (flex);
+    QVERIFY (ui ().iq_audio_check_box->isChecked ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked ());
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isChecked (), txOffered);
+  }
+
+  void radioIqRigAlwaysReceivesIqAndTransmitsThroughHamlibAudio ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    // always the fixture: which real rigs offer radio IQ depends on the Hamlib in use
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    // whatever an earlier configuration stored, this rig has no choice
+    settings_->setValue ("Configuration/Rig", flex);
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", false);
+    settings_->setValue ("Configuration/IQAudio", false);
+    dialog ().read_settings ();
+    QVERIFY (configuration_->iq_audio ());
+    QVERIFY (!configuration_->hamlib_audio_rx ());
+    QVERIFY (configuration_->hamlib_audio_tx ());
+
+    // the dialog shows the three boxes fixed
+    ui ().rig_combo_box->setCurrentText (flex);
+    QVERIFY (ui ().iq_audio_check_box->isChecked () && !ui ().iq_audio_check_box->isEnabled ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked () && !ui ().hamlib_audio_rx_check_box->isEnabled ());
+    QVERIFY (!ui ().hamlib_audio_tx_check_box->isEnabled ());
+    // choosing another rig gives the choice back
+    selectNetworkLogin ();
+    QVERIFY (ui ().iq_audio_check_box->isEnabled ());
+  }
+
+  void radioIqNeedsNoSoundCardInput ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    QString other;
+    for (int i = 0; i < ui ().rig_combo_box->count () && other.isEmpty (); ++i)
+      {
+        auto const name = ui ().rig_combo_box->itemText (i);
+        if (!dialog ().transceiver_factory_.may_have_radio_iq (name)) other = name;
+      }
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (flex);
+    ui ().hamlib_audio_rx_check_box->setChecked (false);
+    ui ().sound_input_combo_box->clear ();
+    ui ().sound_input_channel_combo_box->clear ();
+    d.next_audio_input_device_ = AudioDeviceInfo {};
+    if (ui ().sound_output_combo_box->currentIndex () < 0)
+      ui ().sound_output_combo_box->addItem ("Test output");
+
+    // the fixture records and dismisses every message box in messages_
+    messages_.clear ();
+
+    // this rig always receives from its IQ stream, whatever the box was set to
+    ui ().iq_audio_check_box->setChecked (false);
+    QVERIFY (d.validate ());
+    QVERIFY2 (messages_.isEmpty (), qPrintable (messages_.join ('|')));
+    QVERIFY (ui ().iq_audio_check_box->isChecked ());
+
+    // no sound card input is used, and the input attenuation applies to the IQ audio
+    QVERIFY (!ui ().sound_input_combo_box->isEnabled ());
+    QVERIFY (!ui ().sound_input_channel_combo_box->isEnabled ());
+    QVERIFY (ui ().hamlib_audio_rx_attenuation_spin_box->isEnabled ());
+
+    // a stale ticked box on a rig that cannot do radio IQ does not excuse the input
+    if (!other.isEmpty ())
+      {
+        messages_.clear ();
+        ui ().rig_combo_box->setCurrentText (other);
+        ui ().iq_audio_check_box->setChecked (true);
+        QVERIFY (!d.validate ());
+        QCOMPARE (messages_, QStringList {Configuration::impl::tr ("Invalid audio input device")});
+        messages_.clear ();             // the fixture fails a test that leaves a message box unaccounted for
+        QVERIFY (ui ().sound_input_combo_box->isEnabled ());
+        QVERIFY (ui ().sound_input_channel_combo_box->isEnabled ());
+      }
+  }
+
+  void radioIqRigAppliesTheInputAttenuationAtOnce ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (flex);
+    acceptWithoutOpeningRig ();
+    QVERIFY (configuration_->iq_audio ());
+
+    // moving the control changes the attenuation of the IQ audio at once, with no restart
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (20);
+    QVERIFY (!commands.isEmpty ());
+    QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).iq_attenuation (), 20);
+    commands.clear ();
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (0);
+    QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).iq_attenuation (), 0);
+
+    // Cancel puts back the value Settings was opened with, on the radio as well as in the box
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (30);
+    QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).iq_attenuation (), 30);
+    d.reject ();
+    QCOMPARE (ui ().hamlib_audio_rx_attenuation_spin_box->value (), 0);
+    QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).iq_attenuation (), 0);
+    QCOMPARE (configuration_->hamlib_audio_rx_attenuation_db (), 0);
+
+    // another rig has no IQ audio to attenuate
+    selectNetworkLogin ();
+    commands.clear ();
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (10);
+    QVERIFY (commands.isEmpty ());
   }
 
   void registeredHamlibAudioAvailability ()

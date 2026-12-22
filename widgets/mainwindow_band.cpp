@@ -301,7 +301,9 @@ bool MainWindow::completeModeFrequencyChange (ModeEntry::Operation const& operat
       else if (!calibration_start)
         {
           Frequency frequency;
-          if (workingFrequencyAt (m_config.frequencies ()->best_working_frequency (m_operatingFrequency.rx ()), frequency)) target = frequency;
+          auto const reference = OperatingBand::modeRetuneReference (
+            m_operatingFrequency.rx (), m_operatingFrequency.remembered (), m_iq_audio, m_config.rig_ranges_pending ());
+          if (workingFrequencyAt (m_config.frequencies ()->best_working_frequency (reference), frequency)) target = frequency;
         }
       auto const state = m_operatingFrequency.snapshot ();
       // The rig's ranges arrive with its first online update, which can follow

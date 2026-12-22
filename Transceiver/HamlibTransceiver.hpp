@@ -41,6 +41,9 @@ private:
   void do_tune (bool) override;
   void do_audio (bool) override;
   void do_period (double) override;
+  void do_rx_antenna (int) override;
+  bool do_iq_center (double) override;
+  void do_iq_attenuation (int) override;
   void do_blocksize (qint32) override;
 
   void do_poll () override;
@@ -48,6 +51,7 @@ private:
   bool mode_readback_expected () const override;
 
   bool ptt_on_ = false;
+  bool interlock_refusal_ = false;
   bool do_pwr_ = false;
   bool do_swr_ = false;
 

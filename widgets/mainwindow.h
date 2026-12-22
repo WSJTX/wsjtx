@@ -157,6 +157,8 @@ class QPaintEvent;
 class QSharedMemory;
 class JttyReceiveLine;
 class QSplashScreen;
+class IqWaterfall;
+class QAction;
 class QSettings;
 class QLineEdit;
 class QFont;
@@ -1307,6 +1309,23 @@ private:
   std::unique_ptr<DockWorkspace> m_dockWorkspace;
   ads::CDockWidget * m_wideGraphDock {nullptr};
   QPointer<WideGraph> m_wideGraph;
+  IqWaterfall * m_iqWaterfall {nullptr};   // radio IQ spectrum window, owned by Qt
+  QTimer * m_iqBandTimer {nullptr};
+  QString m_iqBand;                        // the band the IQ window's labels and antenna belong to
+  int m_iqPlanRate {0};                    // the stream rate the plan was made for
+  quint64 m_iqHuntPlaceSerial {0};          // the latest double click on a slot label
+  void iqBandWatch ();
+  void sendIqAntenna (int antenna);
+  void iqCenterRequested (double hz);      // the operator entered an IQ center (Hz, 0 = follow the dial)
+  void iqCenterForBand ();                 // the IQ center a band returns to
+  void iqCenterFollowDial ();              // the held IQ center goes to the dial when a dial move leaves it uncovered
+  double m_iqCenterHeld {0.0};             // the IQ center asked for (Hz), 0 = follows the dial; offered to the
+                                           // configuration on every band watch, which passes it on once the rig is active
+  static QString iqCenterKey (QString const& band);
+  int m_iqBandAntenna {1};                 // the antenna the band now in use is using
+  bool m_iqAntennaChosen {false};          // the operator has chosen an antenna in the window
+  static QString iqAntennaKey (QString const& band);
+  QAction * m_actionIqSpectrum {nullptr};
   QScopedPointer<EchoGraph> m_echoGraph;
   QScopedPointer<FastGraph> m_fastGraph;
   QScopedPointer<LogQSO> m_logDlg;
@@ -1734,6 +1753,8 @@ private:
   std::optional<QsoLogRequest> m_openLogQso;
   QTimer killFileTimer;
   QTimer tuneButtonTimer;
+  static constexpr int rig_restart_monitor_delay_ms = 5000;     // after the new connection is online
+  static constexpr int rig_restore_dial_tries = 20;             // one a second; then the hold is released
   QTimer rigTuneTimer;
   QTimer uploadTimer;
   QTimer tuneATU_Timer;

@@ -205,6 +205,26 @@ void TransceiverBase::set (TransceiverState const& s,
             audio_cmd = true;
             requested_.blocksize (s.blocksize ());
           }
+          if (requested_.rx_antenna() != s.rx_antenna()) {
+            do_rx_antenna (s.rx_antenna());
+            audio_cmd = true;
+            requested_.rx_antenna (s.rx_antenna ());
+          }
+          if (requested_.iq_center() != s.iq_center()) {
+            // A center that the radio refuses is sent again with the next state, and it is an audio
+            // command only once accepted: while it is refused, every later state would otherwise
+            // skip its PTT and frequency changes. The state that finally takes it may also key or
+            // unkey, and neither is held behind it.
+            if (do_iq_center (s.iq_center())) {
+              requested_.iq_center (s.iq_center ());
+              if (requested_.ptt () == s.ptt ()) audio_cmd = true;
+            }
+          }
+          if (requested_.iq_attenuation() != s.iq_attenuation()) {
+            do_iq_attenuation (s.iq_attenuation());
+            audio_cmd = true;
+            requested_.iq_attenuation (s.iq_attenuation ());
+          }
           if (!period_applied_ || applied_period_ != s.period()) {
             bool const had_applied_period {period_applied_};
             do_period (s.period());

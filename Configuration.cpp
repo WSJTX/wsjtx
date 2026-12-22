@@ -943,6 +943,9 @@ public:
   void transceiver_tune (bool);
   void transceiver_period (double);
   void transceiver_blocksize (qint32);
+  void transceiver_rx_antenna (int);
+  void transceiver_iq_center (double);
+  void transceiver_iq_attenuation (int);
   void transceiver_modulator_start (TxEvidence::TxRequest const&);
   void transceiver_enqueue_jtty_pcm (QByteArray const&, TxAudioQueueEpoch, qint64);
   void transceiver_clear_jtty_pcm (TxAudioQueueEpoch);
@@ -2292,6 +2295,24 @@ void Configuration::transceiver_blocksize (qint32 blocksize)
 
   if (!m_->can_control_rig ("transceiver_blocksize")) return;
   m_->transceiver_blocksize (blocksize);
+}
+
+void Configuration::transceiver_rx_antenna (int antenna)
+{
+  if (!m_->can_control_rig ("transceiver_rx_antenna")) return;
+  m_->transceiver_rx_antenna (antenna);
+}
+
+void Configuration::transceiver_iq_center (double hz)
+{
+  if (!m_->can_control_rig ("transceiver_iq_center")) return;
+  m_->transceiver_iq_center (hz);
+}
+
+void Configuration::transceiver_iq_attenuation (int db)
+{
+  if (!m_->can_control_rig ("transceiver_iq_attenuation")) return;
+  m_->transceiver_iq_attenuation (db);
 }
 
 void Configuration::transceiver_modulator_start (TxEvidence::TxRequest request)
@@ -5100,7 +5121,10 @@ bool Configuration::impl::validate ()
         }
     }
 
-  if (!ui_->hamlib_audio_rx_check_box->isChecked () && ui_->sound_input_combo_box->currentIndex () < 0
+  // The sound card input is not the receive source with Hamlib network audio or radio IQ.
+  bool const sound_input_unused = ui_->hamlib_audio_rx_check_box->isChecked ()
+    || (radio_iq_rig_ && ui_->iq_audio_check_box->isChecked ());
+  if (!sound_input_unused && ui_->sound_input_combo_box->currentIndex () < 0
       && next_audio_input_device_.isNull ())
     {
       find_tab (ui_->sound_input_combo_box);
@@ -5108,7 +5132,7 @@ bool Configuration::impl::validate ()
       return false;
     }
 
-  if (!ui_->hamlib_audio_rx_check_box->isChecked () && ui_->sound_input_channel_combo_box->currentIndex () < 0
+  if (!sound_input_unused && ui_->sound_input_channel_combo_box->currentIndex () < 0
       && next_audio_input_device_.isNull ())
     {
       find_tab (ui_->sound_input_combo_box);
@@ -6856,6 +6880,8 @@ void Configuration::impl::on_hamlib_audio_rx_attenuation_spin_box_valueChanged (
   int attenuationDb)
 {
   Q_EMIT self_->hamlib_audio_rx_attenuation_changed (attenuationDb);
+  // the audio made from the radio IQ stream takes the same setting, at once and without a restart
+  if (radio_iq_rig_ && iq_audio_ && rig_active_) transceiver_iq_attenuation (attenuationDb);
 }
 
 void Configuration::impl::on_grid_line_edit_editingFinished ()
@@ -8302,6 +8328,7 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           cached_rig_state_.txvolume (txvolume);
           cached_rig_state_.receive_policy (receive_policy);
           cached_rig_state_.receive_context (receive_context);
+          if (radio_iq_rig_ && iq_audio_) cached_rig_state_.iq_attenuation (hamlib_audio_rx_attenuation_db_);
 
           // hook up Configuration transceiver control signals to Transceiver slots
           //
@@ -8330,6 +8357,8 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           rig_connections_ << connect (rig.get (), &Transceiver::tciframeswritten, this, &Configuration::impl::handle_transceiver_tciframeswritten);
           rig_connections_ << connect (rig.get (), &Transceiver::receiveAudio, self_, &Configuration::transceiverReceiveAudio);
           rig_connections_ << connect (rig.get (), &Transceiver::receiveStatus, self_, &Configuration::transceiverReceiveStatus);
+          qRegisterMetaType<IqSpectrumRow> ("IqSpectrumRow");
+          rig_connections_ << connect (rig.get (), &Transceiver::iqSpectrum, self_, &Configuration::transceiverIqSpectrum);
           rig_connections_ << connect (rig.get (), &Transceiver::continuousAudioAvailable,
                                        self_, &Configuration::continuousAudioAvailable);
           rig_connections_ << connect (rig.get (), &Transceiver::continuousReceptionStopped,
@@ -8960,6 +8989,36 @@ void Configuration::impl::transceiver_blocksize (qint32 blocksize)
     cached_rig_state_.blocksize (blocksize);
     send_transceiver ();
   }
+}
+
+void Configuration::impl::transceiver_rx_antenna (int antenna)
+{
+  cached_rig_state_.online (true); // we want the rig online
+  if (cached_rig_state_.rx_antenna () != antenna)
+    {
+      cached_rig_state_.rx_antenna (antenna);
+      send_transceiver ();
+    }
+}
+
+void Configuration::impl::transceiver_iq_center (double hz)
+{
+  cached_rig_state_.online (true); // we want the rig online
+  if (cached_rig_state_.iq_center () != hz)
+    {
+      cached_rig_state_.iq_center (hz);
+      send_transceiver ();
+    }
+}
+
+void Configuration::impl::transceiver_iq_attenuation (int db)
+{
+  cached_rig_state_.online (true); // we want the rig online
+  if (cached_rig_state_.iq_attenuation () != db)
+    {
+      cached_rig_state_.iq_attenuation (db);
+      send_transceiver ();
+    }
 }
 
 void Configuration::impl::transceiver_spread (double spread)

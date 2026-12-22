@@ -133,6 +133,10 @@ protected:
   virtual void do_receive_policy (ReceivePolicy) {}
   virtual void do_receive_context (quint64) {}
   virtual void do_blocksize (qint32) {}
+  virtual void do_rx_antenna (int) {}
+  // false: the radio refused the center, so the request stays and a later set () repeats it
+  virtual bool do_iq_center (double) {return true;}
+  virtual void do_iq_attenuation (int) {}
   virtual void do_spread(double) {}
   virtual void do_nsym(int) {}
   virtual void do_trfrequency(double) {}

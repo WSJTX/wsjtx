@@ -532,6 +532,14 @@ private Q_SLOTS:
     QCOMPARE (*top, std::numeric_limits<Frequency>::max ());
   }
 
+  void mode_retune_reference_ignores_the_default_dial_of_a_new_radio_iq_slice ()
+  {
+    QCOMPARE (modeRetuneReference (14100000, 3573000, true, true), Frequency {3573000});
+    QCOMPARE (modeRetuneReference (14100000, 3573000, false, true), Frequency {14100000});
+    QCOMPARE (modeRetuneReference (14100000, 3573000, true, false), Frequency {14100000});
+    QCOMPARE (modeRetuneReference (14100000, 0, true, true), Frequency {14100000});
+  }
+
   void rig_tuning_ranges_answer_unknown_inside_or_outside ()
   {
     using RigFrequency::tunable;

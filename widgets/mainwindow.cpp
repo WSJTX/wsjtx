@@ -130,6 +130,9 @@
 #include "activeStations.h"
 #include "colorhighlighting.h"
 #include "widegraph.h"
+#include "IqWaterfall.hpp"
+#include "Audio/IqStreamRate.hpp"
+#include "Audio/IqCenter.hpp"
 #include "logqso.h"
 #include "Decoder/decodedtext.h"
 #include "Radio.hpp"
@@ -1975,6 +1978,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
   // to turn off split on the rig e.g. WSPR
   {
     PerformanceTrace::Phase rig_start {m_startup_trace_run, "rig.start_request"};
+    // the rig opens the IQ stream at this rate, before the IQ window exists to say it
+    IqStreamRate::requested () = IqStreamRate::validOrDefault (
+        m_settings->value ("IqWaterfall/StreamRate", IqStreamRate::default_hz).toInt ());
     m_config.transceiver_online ();
   }
   bool vhf {m_config.enable_VHF_features ()};
@@ -1982,6 +1988,51 @@ MainWindow::MainWindow(QDir const& temp_directory,
   ui->txFirstCheckBox->setChecked(m_txFirst);
   morse_(const_cast<char *> (m_config.my_callsign ().toLatin1().constData()),
          const_cast<int *> (icw), &m_ncw, (FCL)m_config.my_callsign().length());
+  // The radio IQ spectrum window; hidden until chosen from the View menu, and
+  // kept only while radio IQ is the receive source.
+  m_iqWaterfall = new IqWaterfall {m_settings, this};
+  m_actionIqSpectrum = ui->menuView->addAction (tr ("Radio IQ Spectrum"));
+  m_actionIqSpectrum->setEnabled (m_iq_audio);
+  connect (m_actionIqSpectrum, &QAction::triggered, this, [this] {
+      m_iqWaterfall->show ();
+      m_iqWaterfall->raise ();
+    });
+  connect (&m_config, &Configuration::transceiverIqSpectrum, this,
+           [this] (IqSpectrumRow const& row) {
+             if (m_iq_audio) m_iqWaterfall->addRow (row, static_cast<double> (m_operatingFrequency.rx ()));
+           });
+  // The receive antenna is remembered for each band. Nothing is sent to the radio until an antenna
+  // has been chosen in the window; a stored RxAntenna of 1 or more (written whether or not one
+  // was chosen) counts as chosen. The answer is stored, so it is decided once.
+  m_iqAntennaChosen = m_settings->value ("IqWaterfall/AntennaChosen",
+                                         m_settings->value ("IqWaterfall/RxAntenna", 0).toInt () > 0).toBool ();
+  m_settings->setValue ("IqWaterfall/AntennaChosen", m_iqAntennaChosen);
+  // The stream is opened at the rate chosen in the window (saved with it), and reopened when it changes.
+  IqStreamRate::requested () = m_iqWaterfall->streamRateHz ();
+  connect (m_iqWaterfall, &IqWaterfall::streamRateChanged, this, [this] (int rate_hz) {
+      IqStreamRate::requested () = rate_hz;
+    });
+  connect (m_iqWaterfall, &IqWaterfall::centerRequested, this, [this] (double hz) {iqCenterRequested (hz);});
+  connect (m_iqWaterfall, &IqWaterfall::rxAntennaChosen, this, [this] (int antenna) {
+      m_iqAntennaChosen = true;
+      m_settings->setValue ("IqWaterfall/AntennaChosen", true);
+      iqBandWatch ();                        // a band change not yet noticed comes first
+      m_iqWaterfall->setRxAntenna (antenna); // it may have shown the new band's antenna meanwhile
+      m_iqBandAntenna = antenna;
+      if (!m_iqBand.isEmpty ()) m_settings->setValue (iqAntennaKey (m_iqBand), antenna);
+      sendIqAntenna (antenna);
+    });
+  m_iqBandTimer = new QTimer {this};
+  m_iqBandTimer->setInterval (500);
+  connect (m_iqBandTimer, &QTimer::timeout, this, &MainWindow::iqBandWatch);
+  m_iqBandTimer->start ();
+  if (m_iq_audio)
+    {
+      // the antenna chosen in the window (for the band in use, if the band check above found one)
+      if (m_iqAntennaChosen) m_config.transceiver_rx_antenna (m_iqWaterfall->rxAntenna ());
+      if (m_settings->value ("IqWaterfallVisible", false).toBool ())
+        QTimer::singleShot (0, this, [this] {m_iqWaterfall->show ();});
+    }
   PerformanceTrace::Phase mode_initialize {m_startup_trace_run, "mode.initialize"};
   ui->cbShMsgs->setChecked(m_bShMsgs);
   ui->cbSWL->setChecked(m_bSWL);
@@ -3783,6 +3834,10 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     m_tci_audio = next_tci_audio;
     m_iq_audio = next_iq_audio;
     m_iqPeriodSent = 0.0;
+        // The window must not outlive radio IQ: it would still be able to retune the next rig.
+        if (m_iqWaterfall) m_iqWaterfall->setRadioIqActive (m_iq_audio);
+        if (!m_iq_audio) ++m_iqHuntPlaceSerial;      // a placement still waiting is for the rig left
+    if (m_actionIqSpectrum) m_actionIqSpectrum->setEnabled (m_iq_audio);
     if (receive_source_changed)
       {
         m_receiveConsumer.invalidate ();
@@ -5275,6 +5330,112 @@ void MainWindow::paintEvent (QPaintEvent * event)
     }
 }
 
+QString MainWindow::iqAntennaKey (QString const& band)
+{
+  return "IqWaterfall/AntennaByBand/" + band;
+}
+
+QString MainWindow::iqCenterKey (QString const& band)
+{
+  return "IqWaterfall/CenterByBand/" + band;
+}
+
+void MainWindow::iqCenterRequested (double hz)
+{
+  if (!m_iq_audio) return;                 // the window can stay open after radio IQ is turned off
+  iqBandWatch ();                          // a band change not yet noticed comes first
+  double const dial = static_cast<double> (m_operatingFrequency.rx ());
+  if (hz > 0.0 && dial <= 0.0) return;    // no dial yet: nothing to judge a center by, and nothing to drop
+  double const held = IqCenter::clampRequest (hz, dial, m_iqWaterfall->runningRateHz (),
+                                              IqStreamRate::usable_fraction);
+  if (hz > 0.0 && std::fabs (held - hz) > 50.0)
+    statusBar ()->showMessage (tr ("The IQ center is limited to %1 MHz so that the dial stays inside the stream.")
+                               .arg (held / 1e6, 0, 'f', 4), 8000);
+  if (!m_iqBand.isEmpty ())
+    {
+      if (held > 0.0) m_settings->setValue (iqCenterKey (m_iqBand), held);
+      else m_settings->remove (iqCenterKey (m_iqBand));
+    }
+  m_iqCenterHeld = held;
+  m_config.transceiver_iq_center (held);
+}
+
+// A band returns to the center it had: kept while the dial is still covered by it, the dial's own
+// frequency (stored in its place) when it is not, and nothing is held for a band that never had one.
+void MainWindow::iqCenterForBand ()
+{
+  double const stored = !m_iqBand.isEmpty () ? m_settings->value (iqCenterKey (m_iqBand), 0.0).toDouble () : 0.0;
+  if (!m_iq_audio)
+    {
+      // without radio IQ no stream rate is known to judge the dial by, and nothing is rewritten:
+      // the stored center is simply the one to hold when the stream is there
+      m_iqCenterHeld = stored;
+      return;
+    }
+  double const dial = static_cast<double> (m_operatingFrequency.rx ());
+  auto const back = IqCenter::onBandReturn (stored, dial, m_iqWaterfall->runningRateHz (),
+                                            IqStreamRate::usable_fraction);
+  if (!m_iqBand.isEmpty ())
+    {
+      if (back.store_hz > 0.0) m_settings->setValue (iqCenterKey (m_iqBand), back.store_hz);
+      else m_settings->remove (iqCenterKey (m_iqBand));
+    }
+  m_iqCenterHeld = back.held_hz;
+  m_config.transceiver_iq_center (back.held_hz);
+}
+
+// The radio holds the center wherever the dial goes. When a move within the band leaves the dial
+// uncovered, the center goes to the dial, and that is what the band keeps.
+void MainWindow::iqCenterFollowDial ()
+{
+  if (!m_iqWaterfall || !m_iq_audio) return;
+  auto const move = IqCenter::onDialMove (m_iqCenterHeld, m_iqBand, m_config.bands ()->find (m_operatingFrequency.rx ()),
+                                          static_cast<double> (m_operatingFrequency.rx ()),
+                                          m_iqWaterfall->runningRateHz (), IqStreamRate::usable_fraction);
+  if (!move.changed) return;
+  m_iqCenterHeld = move.held_hz;
+  if (!m_iqBand.isEmpty ()) m_settings->setValue (iqCenterKey (m_iqBand), move.store_hz);
+  m_config.transceiver_iq_center (m_iqCenterHeld);
+}
+
+// Called every half second: what belongs to one band is dropped when the band changes.
+void MainWindow::iqBandWatch ()
+{
+  if (!m_iqWaterfall) return;
+  QString const now_band = m_config.bands ()->find (m_operatingFrequency.rx ());
+  // a held center that no longer covers the dial is replaced before it is sent
+  iqCenterFollowDial ();
+  // the configuration sends a value only when it differs, and drops it while the rig is not active
+  if (m_iq_audio) m_config.transceiver_iq_center (m_iqCenterHeld);
+  if (now_band == m_iqBand) return;
+  // the band being left keeps the antenna it was using (not one picked a moment ago for the next band)
+  if (m_iq_audio && m_iqAntennaChosen && !m_iqBand.isEmpty ())
+    m_settings->setValue (iqAntennaKey (m_iqBand), m_iqBandAntenna);
+  m_iqBand = now_band;
+  iqCenterForBand ();
+  m_iqWaterfall->clearCalls ();
+  // The antenna this band was last used with, or the one in use when none was chosen for it. The
+  // radio recalls a band's own antenna on a band change, so it is always sent. Nothing is sent
+  // until the operator has chosen an antenna in the window once.
+  if (m_iq_audio && m_iqAntennaChosen)
+    {
+      int const antenna = !now_band.isEmpty () && m_settings->contains (iqAntennaKey (now_band))
+        ? std::max (1, m_settings->value (iqAntennaKey (now_band)).toInt ()) : m_iqWaterfall->rxAntenna ();
+      m_iqWaterfall->setRxAntenna (antenna);
+      sendIqAntenna (m_iqWaterfall->rxAntenna ());   // the combo's value is clamped to its entries (1..6)
+    }
+  m_iqBandAntenna = m_iqWaterfall->rxAntenna ();
+}
+
+void MainWindow::sendIqAntenna (int antenna)
+{
+  // The configuration sends only a value that differs from the last one, and the radio may have
+  // changed the antenna itself with a band change made at the radio: so a different value is
+  // always sent first.
+  m_config.transceiver_rx_antenna (0);
+  m_config.transceiver_rx_antenna (antenna);
+}
+
 void MainWindow::closeEvent(QCloseEvent * e)
 {
   cancelRigTune ();
@@ -5330,6 +5491,12 @@ void MainWindow::closeEvent(QCloseEvent * e)
     PerformanceTrace::Phase rig_shutdown {"rig.shutdown_request"};
     m_config.transceiver_offline ();
   }
+  if (m_iqWaterfall)
+    {
+      // whether the radio IQ spectrum window is open is remembered with its other settings
+      m_settings->setValue ("IqWaterfallVisible", m_iqWaterfall->isVisible ());
+      if (m_iqWaterfall->isVisible ()) m_iqWaterfall->saveSettings ();
+    }
   {
     PerformanceTrace::Phase settings_write {"mainwindow.settings_write"};
     writeSettings ();
@@ -15388,6 +15555,7 @@ bool MainWindow::requestNominalFrequencyChange (Frequency frequency,
   if (!tryRequestNominalFrequencyChange (frequency, origin, m_monitoring)) return false;
   m_pendingModeRetune.cancel ();
   synchronizeOperatingBandState (FrequencyChangeIntent::NominalRequest);
+  iqCenterFollowDial ();                 // an IQ center the new dial leaves uncovered follows it now, not at the next tick
   return true;
 }
 

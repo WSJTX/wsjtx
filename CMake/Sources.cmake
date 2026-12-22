@@ -71,6 +71,7 @@ set (wsjt_qt_CXXSRCS
   Audio/IqReceivePipeline.cpp
   Audio/IqReceiveWriter.cpp
   Audio/IqMultiChannelRx.cpp
+  Audio/IqCenter.cpp
   Audio/IqMultiChannelHub.cpp
   Transceiver/HamlibIqReceiver.cpp
   Transceiver/TCITransceiver.cpp
@@ -230,6 +231,7 @@ set (wsjtx_CXXSRCS
   widgets/JttyMacroEditor.cpp
   widgets/widegraph.cpp
   widgets/DockWorkspace.cpp
+  widgets/IqWaterfall.cpp
   widgets/echograph.cpp
   widgets/echoplot.cpp
   widgets/fastgraph.cpp

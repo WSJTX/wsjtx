@@ -20,8 +20,11 @@ namespace
 
     QVector<double> applied_periods;
     QStringList events;
+    QVector<double> iq_centers;
+    QVector<bool> ptt_calls;
     double backend_period {15.0};
     bool fail_next_period {false};
+    bool accept_iq_center {true};
 
   protected:
     int do_start () override {return 0;}
@@ -29,7 +32,7 @@ namespace
     void do_frequency (Frequency, MODE, bool) override {}
     void do_tx_frequency (Frequency, MODE, bool) override {}
     void do_mode (MODE) override {}
-    void do_ptt (bool) override {}
+    void do_ptt (bool on) override {ptt_calls.append (on); update_PTT (on);}
 
     void do_period (double period) override
     {
@@ -47,6 +50,7 @@ namespace
     {
       events.append (QStringLiteral ("modulator"));
     }
+    bool do_iq_center (double hz) override {iq_centers.append (hz); return accept_iq_center;}
   };
 
   Transceiver::TransceiverState online_state ()
@@ -156,6 +160,108 @@ private slots:
     QCOMPARE (failures.count (), 1);
     QCOMPARE (rig.applied_periods, expected);
     QCOMPARE (rig.backend_period, 120.0);
+  }
+  void the_iq_center_is_sent_only_when_it_changes ()
+  {
+    Transceiver::logger_type logger {
+      boost::log::keywords::channel = "TEST"};
+    PeriodRecordingTransceiver rig {&logger};
+    auto state = online_state ();
+    rig.set (state, 1);
+    state.iq_center (7057800.0);
+    rig.set (state, 2);
+    rig.set (state, 3);
+    state.rx_antenna (3);
+    rig.set (state, 4);
+    state.iq_center (0.0);
+    rig.set (state, 5);
+
+    QVector<double> const centers {7057800.0, 0.0};
+    QCOMPARE (rig.iq_centers, centers);
+  }
+
+  void a_refused_iq_center_is_sent_again_until_the_radio_takes_it ()
+  {
+    Transceiver::logger_type logger {
+      boost::log::keywords::channel = "TEST"};
+    PeriodRecordingTransceiver rig {&logger};
+    rig.accept_iq_center = false;
+    auto state = online_state ();
+    rig.set (state, 1);
+    state.iq_center (7057800.0);
+    rig.set (state, 2);
+    rig.set (state, 3);
+    rig.accept_iq_center = true;
+    rig.set (state, 4);
+    rig.set (state, 5);
+
+    QVector<double> const centers {7057800.0, 7057800.0, 7057800.0};
+    QCOMPARE (rig.iq_centers, centers);
+  }
+
+  void a_refused_iq_center_does_not_hold_back_the_ptt ()
+  {
+    Transceiver::logger_type logger {
+      boost::log::keywords::channel = "TEST"};
+    PeriodRecordingTransceiver rig {&logger};
+    rig.accept_iq_center = false;
+    auto state = online_state ();
+    rig.set (state, 1);
+    state.iq_center (7057800.0);
+    rig.set (state, 2);
+
+    // the center is still refused: the key-down and the key-up of the period are sent
+    state.ptt (true);
+    rig.set (state, 3);
+    state.ptt (false);
+    rig.set (state, 4);
+
+    QVector<bool> const ptt {true, false};
+    QCOMPARE (rig.ptt_calls, ptt);
+  }
+
+  void an_iq_center_taken_on_the_key_up_state_does_not_hold_back_the_key_up ()
+  {
+    Transceiver::logger_type logger {
+      boost::log::keywords::channel = "TEST"};
+    PeriodRecordingTransceiver rig {&logger};
+    rig.accept_iq_center = false;
+    auto state = online_state ();
+    rig.set (state, 1);
+    state.iq_center (7057800.0);
+    rig.set (state, 2);
+
+    state.ptt (true);
+    rig.set (state, 3);
+
+    // the radio takes the center again with the state that ends the transmission
+    rig.accept_iq_center = true;
+    state.ptt (false);
+    rig.set (state, 4);
+
+    QVector<double> const centers {7057800.0, 7057800.0, 7057800.0};
+    QCOMPARE (rig.iq_centers, centers);
+    QVector<bool> const ptt {true, false};
+    QCOMPARE (rig.ptt_calls, ptt);
+  }
+
+  void an_iq_center_taken_on_the_key_down_state_does_not_hold_back_the_key_down ()
+  {
+    Transceiver::logger_type logger {
+      boost::log::keywords::channel = "TEST"};
+    PeriodRecordingTransceiver rig {&logger};
+    rig.accept_iq_center = false;
+    auto state = online_state ();
+    rig.set (state, 1);
+    state.iq_center (7057800.0);
+    rig.set (state, 2);
+
+    rig.accept_iq_center = true;
+    state.ptt (true);
+    rig.set (state, 3);
+
+    QVector<bool> const ptt {true};
+    QCOMPARE (rig.ptt_calls, ptt);
   }
 };
 
