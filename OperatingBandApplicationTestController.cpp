@@ -2032,7 +2032,7 @@ bool OperatingBandApplicationTestController::mskModeExit ()
   std::array<Destination, 4> const destinations {{
     {"FT8", window_->ui->actionFT8, 50313000, 15},
     {"FT4", window_->ui->actionFT4, 50318000, 7.5},
-    {"Q65", window_->ui->actionQ65, 50275000, 30},
+    {"Q65", window_->ui->actionQ65, 50275000, 120},
     {"JT65", window_->ui->actionJT65, 50276000, 60}
   }};
   QScopedValueRollback<int> remembered_period {m_msk144_tr6, 5};
@@ -2042,8 +2042,8 @@ bool OperatingBandApplicationTestController::mskModeExit ()
       {
         scenario_ = QString {"MSK144 to %1 with %2 radio work"}.arg (
           destination.mode, pending ? "pending" : "settled");
-        window_->m_settings->setValue ("TRPeriod_Q65", 30);
-        window_->ui->actionMSK144->trigger ();
+        // The fixture selects 2 m next, so skip the working frequency on the previous band.
+        window_->set_mode ("MSK144", ModeEntry::RetunePolicy::Preserve);
         if (!setFrequency (144360000, true)) return false;
         window_->ui->sbTR->setValue (30);
         m_msk144_tr6 = 5;
@@ -2052,7 +2052,8 @@ bool OperatingBandApplicationTestController::mskModeExit ()
         if (destination.mode == "FT8" && !pending
             && !waitUntil ([&] {return restore.intercepted ();},
                            "The held MSK144 restore did not reach its timer delivery checkpoint.")) return false;
-        if (!require (window_->m_mode == "MSK144" && restore.hold (),
+        if (!require (window_->m_mode == "MSK144" && window_->m_msk144basefreq == 50280000
+                      && window_->m_TRperiod == 30 && restore.hold (),
                       "The MSK144 exit fixture did not arm its band-period restore callback.")) return false;
 
         QVector<RigFrequency::Request> held;
@@ -2079,6 +2080,8 @@ bool OperatingBandApplicationTestController::mskModeExit ()
           if (result.request.target == destination.frequency) target_requested = true;
           if (result.request.target == 50278000) intermediate_jt9 = true;
         });
+        if (destination.mode == "Q65")
+          window_->m_settings->setValue ("TRPeriod_Q65", int (destination.period));
         destination.action->trigger ();
         if (!require (window_->m_mode == destination.mode
                       && window_->m_TRperiod == destination.period
@@ -2086,17 +2089,24 @@ bool OperatingBandApplicationTestController::mskModeExit ()
                       "Leaving MSK144 did not finish the destination mode setup.")) return false;
         if (pending)
           {
-            if (!require (window_->m_pendingModeRetune.pending () && !target_requested,
+            auto const still_held = [&] {
+              auto const state = window_->m_operatingFrequency.snapshot ();
+              return window_->m_pendingModeRetune.pending () && !target_requested
+                && state.pendingRx && state.pendingTx
+                && RigFrequency::same_operation (window_->m_operatingFrequency.outstandingRxRequest (), held.at (0));
+            };
+            if (!require (still_held (),
                           "Mode entry did not wait for the pending radio paths.")) return false;
             for (auto const& request : held)
               Q_EMIT window_->m_config.frequency_result (
                 {request, RigFrequency::Outcome::Pending, RigFrequency::Basis::Retained, 0});
-            if (!require (window_->m_pendingModeRetune.pending () && !target_requested,
+            if (!require (still_held (),
                           "Request acceptance was mistaken for radio readiness.")) return false;
             Q_EMIT window_->m_config.frequency_result (
               {held.at (0), RigFrequency::Outcome::Established,
                RigFrequency::Basis::Readback, held.at (0).target});
             if (!require (window_->m_pendingModeRetune.pending () && !target_requested
+                          && window_->m_operatingFrequency.rx () == held.at (0).target
                           && !window_->m_operatingFrequency.snapshot ().pendingRx
                           && window_->m_operatingFrequency.snapshot ().pendingTx,
                           "RX readiness incorrectly released a mode retune while TX was pending.")) return false;
@@ -2111,6 +2121,7 @@ bool OperatingBandApplicationTestController::mskModeExit ()
             && window_->m_rigState.frequency () == state.correctedRx;
         }, "Leaving MSK144 did not establish the destination working frequency.")) return false;
         if (!require (target_requested && !intermediate_jt9
+                      && window_->m_operatingFrequency.snapshot ().establishedRxBasis == RigFrequency::Basis::Readback
                       && window_->m_msk144basefreq == 0
                       && window_->ui->bandComboBox->currentText () == "6m"
                       && window_->m_bandReportingTimer.interval () == int (600 * destination.period)
