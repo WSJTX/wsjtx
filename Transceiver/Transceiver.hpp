@@ -344,6 +344,8 @@ public:
   Q_SIGNAL void tci_mod_active (bool);
 
   // A condition the operator should know about that stops or degrades
+  // receive audio from the radio, or refuses a transmission (shown in the
+  // status bar).
   Q_SIGNAL void receiveStatus (QString const& message);
 
   // The receive and transmit antenna ports the radio reports for the slice, 1 up (0 unknown).

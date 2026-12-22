@@ -76,6 +76,9 @@ set (wsjt_qt_CXXSRCS
   Audio/IqDecodeText.cpp
   Audio/IqCenter.cpp
   Audio/IqHuntSlots.cpp
+  Audio/IqHuntQueue.cpp
+  Audio/IqHuntRun.cpp
+  Audio/IqHuntScheduler.cpp
   Audio/IqMultiChannelHub.cpp
   Transceiver/HamlibIqReceiver.cpp
   Transceiver/TCITransceiver.cpp
@@ -236,6 +239,7 @@ set (wsjtx_CXXSRCS
   widgets/widegraph.cpp
   widgets/DockWorkspace.cpp
   widgets/IqWaterfall.cpp
+  widgets/IqHuntPanel.cpp
   widgets/echograph.cpp
   widgets/echoplot.cpp
   widgets/fastgraph.cpp

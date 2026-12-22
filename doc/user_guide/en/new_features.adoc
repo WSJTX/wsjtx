@@ -42,6 +42,9 @@ MHz and 2.3 GHz-and-up band groups, lets you fill in grids that were
 not already logged, and shows your claimed score beside the file as it
 will be saved. See <<EME_CABRILLO,ARRL EME contest log>>.
 
+waterfall sets up a reply to that station. This feature is new and
+still being tested. See <<RADIO_IQ,Radio IQ Spectrum>>.
+
 - *Active Stations* window in Q65 mode now offers features for
 counting QSOs in the ADIF log on the current band and on particular
 days, such as the days of a contest.

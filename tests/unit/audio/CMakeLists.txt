@@ -462,6 +462,16 @@ target_link_libraries (test_iq_waterfall_clicks ${WSJT_QT_PACKAGE}::Core ${WSJT_
 wsjt_add_qt_test (test_iq_waterfall_clicks test_iq_waterfall_clicks)
 set_tests_properties (test_iq_waterfall_clicks PROPERTIES TIMEOUT 30)
 
+add_executable (test_iq_hunt_panel
+  test_iq_hunt_panel.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/IqHuntPanel.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqHuntScheduler.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqHuntQueue.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqHuntRun.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqDecodeText.cpp)
+target_link_libraries (test_iq_hunt_panel ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_hunt_panel test_iq_hunt_panel)
+set_tests_properties (test_iq_hunt_panel PROPERTIES TIMEOUT 30)
 
 add_executable (test_iq_multi_decoder
   test_iq_multi_decoder.cpp
@@ -505,4 +515,20 @@ target_link_libraries (test_iq_multi_channel_hub ${WSJT_QT_PACKAGE}::Core ${WSJT
 wsjt_add_qt_test (test_iq_multi_channel_hub test_iq_multi_channel_hub)
 set_tests_properties (test_iq_multi_channel_hub PROPERTIES TIMEOUT 20)
 
+add_executable (test_iq_hunt_queue_run
+  test_iq_hunt_queue_run.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqHuntQueue.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqHuntRun.cpp)
+target_link_libraries (test_iq_hunt_queue_run ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_hunt_queue_run test_iq_hunt_queue_run)
+set_tests_properties (test_iq_hunt_queue_run PROPERTIES TIMEOUT 10)
 
+add_executable (test_iq_hunt_scheduler
+  test_iq_hunt_scheduler.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqHuntScheduler.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqHuntQueue.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqHuntRun.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqDecodeText.cpp)
+target_link_libraries (test_iq_hunt_scheduler ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_hunt_scheduler test_iq_hunt_scheduler)
+set_tests_properties (test_iq_hunt_scheduler PROPERTIES TIMEOUT 30)

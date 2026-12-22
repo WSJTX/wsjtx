@@ -11,6 +11,7 @@
 #include <QThread>
 #include <QProcess>
 #include "Theme.hpp"
+#include "Audio/IqHuntRun.hpp"
 #include "Audio/IqHuntSlots.hpp"
 #include <QTimer>
 #include <QDateTime>
@@ -160,6 +161,8 @@ class JttyReceiveLine;
 class QSplashScreen;
 class IqWaterfall;
 class IqMultiDecoder;
+class IqHuntPanel;
+class IqHuntScheduler;
 class QAction;
 class QSettings;
 class QLineEdit;
@@ -1331,13 +1334,33 @@ private:
   // Hound, in JT65/Q65 single decode and in JT65 with VHF features and an Ftol under 1000
   void iqMainDecodeRange (double& low_hz, double& high_hz, QString const& mode, bool near_rx_window = true) const;
   void updateIqWide ();
+  // Other modes decoded from the same IQ stream (up to three slots, listed in the IQ window)
+  void updateIqHunt ();
+  struct IqHuntLine {IqHuntRun::Slot what; double rf; double table_hz;};
+  bool iqHuntSwitchTo (IqHuntRun::Slot what, double rf, double table_hz, int * audio_out = nullptr);
+  void iqHuntLineClicked (QString const& line, IqHuntLine clicked, Qt::KeyboardModifiers modifiers);
   bool iqRefusedBySpecialOp (QString const& line);
   // A double click on a label never changes band: false, with a status message, when hz is not in the band of the dial
   bool iqLabelRetuneStaysInBand (double hz);
   void iqPlaceOnSignal (int audio, Qt::KeyboardModifiers modifiers = {});
+  // Where the dial goes for a double click on a signal of an other-modes row, by the range the main
+  // decoder reads in that mode (the Rx window is not used: Rx is about to move onto the signal)
+  IqHuntSlots::DialTarget iqHuntTarget (IqHuntRun::Slot what, double rf, double table_hz) const;
+  // The audio range of mode that a double click may place a signal in
   void iqLabelRange (double& low_hz, double& high_hz, QString const& mode) const;
+  int iqHuntPlace (IqHuntRun::Slot what, double rf, double table_hz, bool mode_changed, int * audio_out);
+  void iqHuntPlaceLater (IqHuntRun::Slot what, double rf, double table_hz, int tries, quint64 serial);
   bool m_suppressTxEnable {false};         // set while an IQ-window label sets up a QSO: Tx is not enabled
+  QHash<QString, IqHuntLine> m_iqHuntLines; // decoded line of an other-mode slot -> where it came from
+  IqHuntPanel * m_iqHuntPanel {nullptr};
+  IqHuntScheduler * m_iqHunt {nullptr};
   quint64 m_iqHuntPlaceSerial {0};          // the latest double click on a slot label
+  QThread * m_iqHuntThread {nullptr};      // m_iqHunt lives here, like m_iqMulti
+  unsigned m_iqHuntGeneration[3] {0, 0, 0}; // changes each time a slot is replanned or the band changes
+  QString m_iqHuntSignature[3];            // what each slot's hub group was last planned for
+  double m_iqHuntTable[3] {0.0, 0.0, 0.0}; // each slot's working frequency
+  std::vector<double> m_iqHuntLastFrequencies[3]; // radio frequencies of each slot's last plan (a slid channel keeps its place)
+  double m_iqHuntLastTable[3] {0.0, 0.0, 0.0};   // the working frequency that plan was for
   void iqBandWatch ();
   void sendIqAntenna (int antenna);
   void iqCenterRequested (double hz);      // the operator entered an IQ center (Hz, 0 = follow the dial)

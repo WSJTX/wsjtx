@@ -162,6 +162,10 @@ bool MainWindow::prepareAutoTxEnable (TxControlOrigin origin, TxEnableIntent int
 
 bool MainWindow::setAutoTxEnabled (bool checked, TxControlOrigin origin, TxEnableIntent intent)
 {
+  if (checked && m_suppressTxEnable) {
+    ui->autoButton->setChecked (m_auto);
+    return false;
+  }
   if (checked && !prepareAutoTxEnable (origin, intent)) {
     ui->autoButton->setChecked (m_auto);
     return false;
