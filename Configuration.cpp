@@ -6864,6 +6864,13 @@ void Configuration::impl::finish_test_ptt_preparation ()
         tr ("The radio mode could not be confirmed. Check the radio mode and CAT settings, then try Test PTT again."));
       return;
     }
+  if (tx_antenna_hold_)
+    {
+      set_test_ptt_state (TestPttState::Idle,
+        tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
+            "Choose or confirm it in the Radio IQ Spectrum window first."));
+      return;
+    }
   if (!self_->radio_mode_ready ()) return;
   if (!isVisible () || !rig_reported_online () || tx_inhibit_active_
       || rig_restart_required (gather_rig_data (), false)
@@ -8398,6 +8405,7 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           rig_connections_ << connect (rig.get (), &Transceiver::tciframeswritten, this, &Configuration::impl::handle_transceiver_tciframeswritten);
           rig_connections_ << connect (rig.get (), &Transceiver::receiveAudio, self_, &Configuration::transceiverReceiveAudio);
           rig_connections_ << connect (rig.get (), &Transceiver::receiveStatus, self_, &Configuration::transceiverReceiveStatus);
+          rig_connections_ << connect (rig.get (), &Transceiver::keyDownRefused, self_, &Configuration::transceiverKeyDownRefused);
           rig_connections_ << connect (rig.get (), &Transceiver::antennasReported, self_, &Configuration::transceiverAntennas);
           qRegisterMetaType<IqSpectrumRow> ("IqSpectrumRow");
           rig_connections_ << connect (rig.get (), &Transceiver::iqSpectrum, self_, &Configuration::transceiverIqSpectrum);

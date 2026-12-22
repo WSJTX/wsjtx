@@ -1589,6 +1589,12 @@ MainWindow::MainWindow(QDir const& temp_directory,
            [this] (QString const& message) {
              if (rxFromRadio ()) showStatusWarning (message);
            });
+  connect (&m_config, &Configuration::transceiverKeyDownRefused, this,
+           [this] {
+             if (m_tune || m_transmitting || g_iptt == 1 || m_tx_when_ready
+                 || ptt1Timer.isActive ())
+               requestTxStop (TxEvidence::TxStopReason::Error);
+           });
   connect (&m_config, &Configuration::transceiver_TCImodActive, this, &MainWindow::tci_mod_active);
   connect(&m_config, &Configuration::continuousAudioAvailable, this,
           [this](JttyReceiveMailboxPtr mailbox) {

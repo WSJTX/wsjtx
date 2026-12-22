@@ -597,6 +597,7 @@ public:
   Q_SIGNAL void transceiver_TCIframesWritten (qint64) const;
   Q_SIGNAL void transceiverReceiveAudio (ReceiveAudio) const;
   Q_SIGNAL void transceiverReceiveStatus (QString const&) const;
+  Q_SIGNAL void transceiverKeyDownRefused () const;
   Q_SIGNAL void transceiverAntennas (int rx, int tx) const;   // as the radio reports them, 1 up, 0 unknown
   Q_SIGNAL void transceiverIqSpectrum (IqSpectrumRow const&) const;
   Q_SIGNAL void continuousAudioAvailable (JttyReceiveMailboxPtr) const;

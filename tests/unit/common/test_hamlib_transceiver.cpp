@@ -13,9 +13,11 @@
 #include <QDir>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QtTest>
 
 #include "RadioModePolicy.hpp"
+#include "Transceiver/EmulateSplitTransceiver.hpp"
 #include "Transceiver/HamlibTransceiver.hpp"
 #include "Transceiver/TxInhibitTransceiver.hpp"
 #include "widgets/itoneAndicw.h"
@@ -121,6 +123,24 @@ namespace
       if (single_vfo_addressing) caps.get_vfo = nullptr;
       caps.set_ptt = [] (RIG * rig, vfo_t vfo, ptt_t ptt)
         {
+          if (active->ptt_error_evicted)
+            {
+              // The way the backend reports it: the radio's text is logged, and
+              // more logging then pushes it out of rigerror ()'s short history.
+              rig_debug (RIG_DEBUG_ERR, "%s\n", active->ptt_error_evicted);
+              for (int i = 0; i < 30; ++i) add2debugmsgsave ("unrelated log line\n");
+              return -RIG_EPROTO;
+            }
+          if (active->ptt_error)
+            {
+              // Put the text in Hamlib's message history directly: rig_debug called
+              // from C++ records nothing in some Hamlib versions.
+              rig_debug_clear ();
+              add2debugmsgsave ((QByteArray {active->ptt_error} + "\n").constData ());
+              if (active->log_unrelated_line)
+                rig_debug (RIG_DEBUG_ERR, "%s\n", "slice set failed");
+              return active->ptt_error_code;
+            }
           if (RIG_PTT_OFF != ptt)
             {
               pbwidth_t width;
@@ -142,20 +162,30 @@ namespace
       active = nullptr;
     }
 
-    HamlibTransceiver& start (bool read_meters = false, bool wrap_ptt = false)
+    // refusal_at_open: the radio IQ rig's refusal handling is on before the rig is opened;
+    // managed_recovery: the rig is opened as it is with Hamlib audio, which turns PTT off after the open
+    HamlibTransceiver& start (bool read_meters = false, bool wrap_ptt = false, bool emulate_split = false,
+                              bool refusal_at_open = false, bool managed_recovery = false)
     {
       TransceiverFactory::ParameterPack parameters {};
       parameters.ptt_type = TransceiverFactory::PTT_method_CAT;
       parameters.split_mode = TransceiverFactory::split_mode_rig;
+      parameters.hamlib_audio_tx = managed_recovery;
       if (read_meters) parameters.poll_interval |= do__pwr;
-      auto backend = std::make_unique<HamlibTransceiver> (&logger, model, parameters);
-      auto& hamlib = *backend;
+      auto hamlib_backend = std::make_unique<HamlibTransceiver> (&logger, model, parameters);
+      auto& hamlib = *hamlib_backend;
+      if (refusal_at_open) hamlib.treat_interlock_as_refusal (true);
+      std::unique_ptr<Transceiver> backend = std::move (hamlib_backend);
+      if (emulate_split)
+        backend = std::make_unique<EmulateSplitTransceiver> (&logger, std::move (backend));
       if (wrap_ptt)
         transceiver = std::make_unique<TxInhibitTransceiver> (&logger, std::move (backend));
       else
         transceiver = std::move (backend);
       QObject::connect (transceiver.get (), &Transceiver::failure,
                         [&] (QString const& message) { failure = message; });
+      QObject::connect (transceiver.get (), &Transceiver::receiveStatus,
+                        [&] (QString const& text) { notices_from_start << text; });
       QObject::connect (transceiver.get (), &Transceiver::update,
                         [&] (Transceiver::TransceiverState const& value, unsigned) { state = value; });
       QObject::connect (transceiver.get (), &Transceiver::resolution,
@@ -209,6 +239,11 @@ namespace
     int negotiated_resolution = 0;
     bool reject_tx_mode = false;
     bool split_mode_hits_rx = false;
+    char const * ptt_error = nullptr;
+    int ptt_error_code = -RIG_EPROTO;   // what the radio's refusal is reported as
+    QStringList notices_from_start;
+    char const * ptt_error_evicted = nullptr;
+    bool log_unrelated_line = false;
     bool registered = false;
     RIG * rig = nullptr;
     rig_caps original {};
@@ -509,6 +544,318 @@ private:
     QCOMPARE (fixture.ptt_on_count, 1);
     QCOMPARE (fixture.mode_at_ptt_result, RIG_OK);
     QCOMPARE (fixture.mode_at_ptt, rmode_t {RIG_MODE_PKTUSB});
+  }
+
+  Q_SLOT void radioInterlockRefusalIsNotARigFailure ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    // as the application has it: wrapped in TxInhibitTransceiver, which must pass the notice on
+    auto& hamlib = fixture.start (false, true);
+    hamlib.treat_interlock_as_refusal (true);
+    QStringList notices;
+    QObject::connect (fixture.transceiver.get (), &Transceiver::receiveStatus,
+                      [&] (QString const& text) { notices << text; });
+    QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    fixture.ptt_error = "Interlock is preventing transmission";
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (!fixture.state.ptt ());
+    QCOMPARE (notices.size (), 1);
+    QVERIFY (notices.first ().contains ("interlock"));
+    QCOMPARE (refusals.count (), 1);
+
+    // the application stops the transmission that never started: no failure, no second notice
+    fixture.state.ptt (false);
+    fixture.transceiver->set (fixture.state, 4);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (notices.size (), 1);
+    QCOMPARE (refusals.count (), 1);
+  }
+
+  Q_SLOT void aPttOffRefusedAfterOurOwnKeyDownFailsTheRigEvenWithTheInterlockText ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start (false, true);
+    hamlib.treat_interlock_as_refusal (true);
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.ptt_on_count, 1);
+
+    // the interlock text in the shared history does not show that the radio stopped transmitting
+    fixture.ptt_error = "Interlock is preventing transmission";
+    QStringList notices;
+    QObject::connect (fixture.transceiver.get (), &Transceiver::receiveStatus,
+                      [&] (QString const& text) { notices << text; });
+    fixture.state.ptt (false);
+    fixture.transceiver->set (fixture.state, 4);
+
+    QVERIFY2 (fixture.failure.contains ("PTT off"), qPrintable (fixture.failure));
+    // the PTT off retried while closing is refused too, and is not reported as harmless
+    QVERIFY2 (notices.isEmpty (), qPrintable (notices.join ('\n')));
+  }
+
+  Q_SLOT void aPttOffRefusedAtOpenBecauseTxIsInhibitedIsNotARigFailure ()
+  {
+    if (!HAVE_HAMLIB_STREAM_API)
+      QSKIP ("a rig is opened with Hamlib audio only with the Hamlib streaming API");
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    // the radio refuses the PTT off that follows the open because Tx is inhibited
+    fixture.ptt_error = "Interlock is preventing transmission";
+    fixture.start (false, false, false, true, true);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.notices_from_start.size (), 1);
+    QVERIFY (fixture.notices_from_start.first ().contains ("inhibited"));
+  }
+
+  Q_SLOT void otherPttOffErrorsStillFailTheRig ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start (false, true);
+    hamlib.treat_interlock_as_refusal (true);
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    fixture.ptt_error = "Rig is on fire";
+    fixture.state.ptt (false);
+    fixture.transceiver->set (fixture.state, 4);
+
+    QVERIFY (!fixture.failure.isEmpty ());
+  }
+
+  Q_SLOT void interlockRefusalReachesTheApplicationThroughFakeItSplit ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start (false, true, true);
+    hamlib.treat_interlock_as_refusal (true);
+    QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+
+    fixture.ptt_error = "Interlock is preventing transmission";
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (refusals.count (), 1);
+  }
+
+  Q_SLOT void interlockRefusalIsRecognisedWhenTheHistoryNoLongerHasItsText ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    // the log callback the application installs at start-up
+    HamlibTransceiver::install_log_callback (&fixture.logger);
+    auto const restore = qScopeGuard ([] {
+      rig_set_debug (RIG_DEBUG_NONE);
+      rig_set_debug_callback (nullptr, nullptr);
+    });
+    auto& hamlib = fixture.start (false, true);
+    hamlib.treat_interlock_as_refusal (true);
+    QStringList notices;
+    QObject::connect (fixture.transceiver.get (), &Transceiver::receiveStatus,
+                      [&] (QString const& text) { notices << text; });
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+
+    fixture.ptt_error_evicted = "Interlock is preventing transmission";
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (notices.size (), 1);
+    QVERIFY (notices.first ().contains ("interlock"));
+  }
+
+  Q_SLOT void interlockRefusalFailsTheRigWithoutTheIqStream ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start ();
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+
+    fixture.ptt_error = "Interlock is preventing transmission";
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QVERIFY (!fixture.failure.isEmpty ());
+  }
+
+  Q_SLOT void otherPttErrorsStillFailTheRig ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start ();
+    hamlib.treat_interlock_as_refusal (true);
+    QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+
+    // the radio did not answer: that is a failure of the connection, not a refusal
+    fixture.ptt_error = "Rig is on fire";
+    fixture.ptt_error_code = -RIG_ETIMEOUT;
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QVERIFY (!fixture.failure.isEmpty ());
+    QCOMPARE (refusals.count (), 0);
+  }
+
+  Q_SLOT void otherPttErrorsStillFailTheRigWithTheLogCallback ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    HamlibTransceiver::install_log_callback (&fixture.logger);
+    auto const restore = qScopeGuard ([] {
+      rig_set_debug (RIG_DEBUG_NONE);
+      rig_set_debug_callback (nullptr, nullptr);
+    });
+    auto& hamlib = fixture.start ();
+    hamlib.treat_interlock_as_refusal (true);
+    QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+
+    // A timeout is not a refusal, whatever the history holds.
+    fixture.ptt_error = "Rig is on fire";
+    fixture.ptt_error_code = -RIG_ETIMEOUT;
+    fixture.log_unrelated_line = true;
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QVERIFY (!fixture.failure.isEmpty ());
+    QCOMPARE (refusals.count (), 0);
+  }
+
+  Q_SLOT void aRefusalWithoutTheInterlockTextIsNotARigFailure ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start ();
+    hamlib.treat_interlock_as_refusal (true);
+    QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
+    QStringList notices;
+    QObject::connect (fixture.transceiver.get (), &Transceiver::receiveStatus,
+                      [&] (QString const& text) { notices << text; });
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+
+    // another client is keyed: the radio answers with an error status and says nothing of its interlock
+    fixture.ptt_error = "SmartSDR err=0xe2000000";
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (!fixture.state.ptt ());
+    QCOMPARE (refusals.count (), 1);
+    QCOMPARE (notices.size (), 1);
+    QVERIFY (notices.first ().contains ("another client"));
+
+    // the application stops the transmission that never started: no failure, no second notice
+    fixture.state.ptt (false);
+    fixture.transceiver->set (fixture.state, 4);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (notices.size (), 1);
+  }
+
+  Q_SLOT void aPttOffRefusedAtOpenWhileAnotherClientIsKeyedIsNotARigFailure ()
+  {
+    if (!HAVE_HAMLIB_STREAM_API)
+      QSKIP ("a rig is opened with Hamlib audio only with the Hamlib streaming API");
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    // the radio refuses the PTT off that follows the open because another client is keyed
+    fixture.ptt_error = "SmartSDR err=0xe2000000";
+    fixture.start (false, false, false, true, true);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.notices_from_start.size (), 1);
+    QVERIFY (fixture.notices_from_start.first ().contains ("PTT off"));
+  }
+
+  Q_SLOT void aRefusalReportedAsRejectedIsARefusalToo ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start ();
+    hamlib.treat_interlock_as_refusal (true);
+    QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+
+    // a Hamlib backend that reports the radio's error status as a rejected command
+    fixture.ptt_error = "SmartSDR err=0xe2000000";
+    fixture.ptt_error_code = -RIG_ERJCTED;
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (refusals.count (), 1);
+  }
+
+  Q_SLOT void aPttOffRefusedAtOpenAsRejectedIsNotARigFailure ()
+  {
+    if (!HAVE_HAMLIB_STREAM_API)
+      QSKIP ("a rig is opened with Hamlib audio only with the Hamlib streaming API");
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.ptt_error = "SmartSDR err=0xe2000000";
+    fixture.ptt_error_code = -RIG_ERJCTED;
+    fixture.start (false, false, false, true, true);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.notices_from_start.size (), 1);
+  }
+
+  Q_SLOT void aPttOffThatTimesOutAtOpenStillFailsTheRig ()
+  {
+    if (!HAVE_HAMLIB_STREAM_API)
+      QSKIP ("a rig is opened with Hamlib audio only with the Hamlib streaming API");
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.ptt_error = "no answer";
+    fixture.ptt_error_code = -RIG_ETIMEOUT;
+    fixture.start (false, false, false, true, true);
+
+    QVERIFY (!fixture.failure.isEmpty ());
   }
 
   Q_SLOT void splitTransmitKeepsEstablishedRoles ()

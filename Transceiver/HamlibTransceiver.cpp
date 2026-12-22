@@ -412,8 +412,15 @@ public:
   bool iq_stopped_ {false};
 
   static int debug_callback (enum rig_debug_level_e level, rig_ptr_t arg, char const * format, va_list ap);
+
+  // Counts the Hamlib log lines that carry the radio's interlock text, seen as
+  // they are logged (rigerror ()'s shared history of about 20 lines can lose
+  // them). Needs install_log_callback: Hamlib logs the radio's text at trace
+  // level. Counts lines from every thread.
+  static std::atomic<unsigned> interlock_lines_;
 };
 
+std::atomic<unsigned> HamlibTransceiver::impl::interlock_lines_ {0};
 freq_t HamlibTransceiver::impl::dummy_frequency_;
 rmode_t HamlibTransceiver::impl::dummy_mode_ {RIG_MODE_NONE};
 
@@ -423,6 +430,7 @@ int HamlibTransceiver::impl::debug_callback (enum rig_debug_level_e level, rig_p
   auto logger = reinterpret_cast<logger_type *> (arg);
   auto message = QString::vasprintf (format, ap);
   va_end (ap);
+  if (message.contains ("Interlock", Qt::CaseInsensitive)) ++interlock_lines_;
   auto severity = boost::log::trivial::trace;
   switch (level)
     {
@@ -441,11 +449,16 @@ int HamlibTransceiver::impl::debug_callback (enum rig_debug_level_e level, rig_p
   return 0;
 }
 
-void HamlibTransceiver::register_transceivers (logger_type * logger,
-                                               TransceiverFactory::Transceivers * registry)
+void HamlibTransceiver::install_log_callback (logger_type * logger)
 {
   rig_set_debug_callback (impl::debug_callback, logger);
   rig_set_debug (RIG_DEBUG_TRACE);
+}
+
+void HamlibTransceiver::register_transceivers (logger_type * logger,
+                                               TransceiverFactory::Transceivers * registry)
+{
+  install_log_callback (logger);
   BOOST_LOG_SEV (*logger, boost::log::trivial::info) << "Hamlib version: " << rig_version ();
   rig_load_all_backends ();
   rig_list_foreach_model (register_callback, registry);
@@ -607,6 +620,7 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
       if (params.poll_interval & do__pwr) { do_pwr_ = true; do_swr_ = true;}
       if ((params.poll_interval & iq__audio) == iq__audio)
         {
+          interlock_refusal_ = true;
           m_->iq_receiver_.reset (new HamlibIqReceiver {
               [this] (std::vector<ReceiveAudio> blocks) {
                 if (!m_->iq_gate_ || dec_data_input_blocked ()) return;
@@ -853,6 +867,7 @@ int HamlibTransceiver::do_start ()
 
   m_->error_check (rig_open (m_->rig_.data ()), tr ("opening connection to rig"));
   m_->rig_open_ = true;
+  ptt_on_ = false;              // a new connection has keyed nothing
   if (!m_->stream_session_->isValid ()) throw error {tr ("Rig connection was cancelled")};
   if (m_->managed_recovery_) do_ptt (false);
 
@@ -1759,6 +1774,17 @@ void HamlibTransceiver::do_ptt (bool on)
   if (on && !m_->stream_session_->isValid ())
     throw error {tr ("Rig connection was cancelled")};
   if (on) m_->stream_session_->setTransmitting (true);
+  // The radio answered with an error status, which the Flex backend returns as -RIG_EPROTO, or as
+  // -RIG_ERJCTED in newer versions (a lost connection is a timeout or an I/O error): the connection
+  // is alive and the radio refused, because its interlock inhibits Tx or because another client is
+  // keyed.
+  auto const radio_refused = [this] (int rc) {
+    return interlock_refusal_ && (-RIG_EPROTO == rc || -RIG_ERJCTED == rc);
+  };
+  auto const interlock_text = [] (int rc, unsigned lines_before) {
+    return impl::interlock_lines_ != lines_before
+      || QString {rigerror (rc)}.contains ("Interlock", Qt::CaseInsensitive);
+  };
   if (on)
     {
        if (ptt_port_configured (m_->rig_.data ()))
@@ -1766,18 +1792,56 @@ void HamlibTransceiver::do_ptt (bool on)
           ptt_on_ = true;
           CAT_TRACE ("rig_set_ptt PTT=true");
           auto ptt_type = rig_get_caps_int (m_->model_, RIG_CAPS_PTT_TYPE);
-          m_->error_check (rig_set_ptt (m_->rig_.data (), RIG_VFO_CURR
-                                        , RIG_PTT_RIG_MICDATA == ptt_type && m_->back_ptt_port_
-                                        ? RIG_PTT_ON_DATA : RIG_PTT_ON), tr ("setting PTT on"));
+          auto const interlock_lines_before = impl::interlock_lines_.load ();
+          auto const rc = rig_set_ptt (m_->rig_.data (), RIG_VFO_CURR
+                                       , RIG_PTT_RIG_MICDATA == ptt_type && m_->back_ptt_port_
+                                       ? RIG_PTT_ON_DATA : RIG_PTT_ON);
+          if (radio_refused (rc))
+            {
+              // A refusal (Tx is inhibited on this band, or another client is keyed) is not a
+              // connection failure: closing the rig would also drop the IQ stream and its slice.
+              ptt_on_ = false;
+              m_->stream_session_->setTransmitting (false);
+              key_down_refused ();
+              // Before the notice: the application's stop clears the status line.
+              Q_EMIT keyDownRefused ();
+              Q_EMIT receiveStatus (interlock_text (rc, interlock_lines_before)
+                                    ? tr ("The radio refused to transmit: its interlock is preventing transmission")
+                                    : tr ("The radio refused to transmit: another client may be transmitting"));
+              update_PTT (false);
+              return;
+            }
+          m_->error_check (rc, tr ("setting PTT on"));
         }
     }
   else
     {
       if (ptt_port_configured (m_->rig_.data ()))
         {
-          ptt_on_ = false;
+          auto const was_keyed = ptt_on_;
           CAT_TRACE ("rig_set_ptt PTT=false");
-          m_->error_check (rig_set_ptt (m_->rig_.data (), RIG_VFO_CURR, RIG_PTT_OFF), tr ("setting PTT off"));
+          auto const interlock_lines_before = impl::interlock_lines_.load ();
+          auto const rc = rig_set_ptt (m_->rig_.data (), RIG_VFO_CURR, RIG_PTT_OFF);
+          if (radio_refused (rc) && interlock_text (rc, interlock_lines_before) && !was_keyed)
+            {
+              // This client never keyed, and nothing is keyed while Tx is inhibited, so there is
+              // nothing to turn off (the rig is opened with a PTT off): not a failure of the
+              // connection. The message history is shared, so after our own key-down it does not
+              // show that the radio stopped transmitting.
+              Q_EMIT receiveStatus (tr ("The radio's Tx is inhibited: its interlock is preventing transmission"));
+            }
+          else if (radio_refused (rc) && !was_keyed)
+            {
+              // This client is not transmitting, so there is nothing to turn off; the radio refuses
+              // while another client is keyed. A refused unkey of our own transmission still fails.
+              Q_EMIT receiveStatus (tr ("The radio refused PTT off: another client may be transmitting"));
+            }
+          else
+            {
+              m_->error_check (rc, tr ("setting PTT off"));
+            }
+          // only now: after a failed unkey the retry while closing must still see that we keyed
+          ptt_on_ = false;
         }
     }
 

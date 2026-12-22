@@ -348,6 +348,10 @@ public:
   // status bar).
   Q_SIGNAL void receiveStatus (QString const& message);
 
+  // The radio refused a key-down; nothing is transmitting. The application
+  // ends the transmission it believes is under way.
+  Q_SIGNAL void keyDownRefused ();
+
   // The receive and transmit antenna ports the radio reports for the slice, 1 up (0 unknown).
   Q_SIGNAL void antennasReported (int rx, int tx);
 

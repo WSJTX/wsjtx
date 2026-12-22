@@ -19,6 +19,9 @@ class HamlibTransceiver final
 
 public:
   static void register_transceivers (logger_type *, TransceiverFactory::Transceivers *);
+  // Routes Hamlib's log to the logger; do_ptt's interlock refusal check
+  // depends on it.
+  static void install_log_callback (logger_type *);
   static void unregister_transceivers ();
 
   explicit HamlibTransceiver (logger_type *, unsigned model_number, TransceiverFactory::ParameterPack const&,
@@ -28,6 +31,12 @@ public:
   ~HamlibTransceiver ();
 
   std::shared_ptr<HamlibStreamSession> streamSession () const;
+
+  // With the radio's IQ stream in use, a PTT-on that the radio refuses with
+  // an interlock message leaves the rig open (closing it would also lose the
+  // stream and its slice). Set when the IQ receiver is created; tests set it
+  // directly.
+  void treat_interlock_as_refusal (bool on) { interlock_refusal_ = on; }
 
 private:
   void load_user_settings ();

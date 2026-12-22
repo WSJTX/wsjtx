@@ -175,6 +175,7 @@ void TransceiverBase::set (TransceiverState const& s,
   try
     {
       last_sequence_number_ = sequence_number;
+      if (!s.ptt ()) ptt_refused_ = false;
       may_update u {this, true};
       bool was_online {requested_.online ()};
       if (!s.online () && was_online)
@@ -284,7 +285,10 @@ void TransceiverBase::set (TransceiverState const& s,
             };
             bool ptt_on {false};
             bool ptt_off {false};
-            if (s.ptt () != requested_.ptt ())
+            // A refused key-down is not repeated by a later send of the same
+            // state (Enable Tx, a Tx frequency change); the next PTT-on after a
+            // PTT-off tries again.
+            if (s.ptt () != requested_.ptt () && !(s.ptt () && ptt_refused_))
               {
                 ptt_on = s.ptt ();
                 ptt_off = !s.ptt ();
@@ -609,6 +613,7 @@ void TransceiverBase::shutdown ()
   actual_ = TransceiverState {};
   requested_ = TransceiverState {};
   partial_split_ = false;
+  ptt_refused_ = false;
   period_applied_ = false;
   applied_period_ = 0.0;
 }

@@ -167,6 +167,9 @@ protected:
   void observe_mode (MODE);
   void confirm_mode_readback (MODE);
   void update_PTT (bool = true);
+  // The radio refused the key-down just attempted; a later send of the same
+  // PTT-on state is ignored until a state with PTT off arrives.
+  void key_down_refused () {ptt_refused_ = true;}
   void update_level (int = 0);
   void update_power (unsigned int = 0);
   void update_swr (unsigned int = 0);
@@ -250,6 +253,7 @@ private:
 
   TransceiverState requested_;
   bool partial_split_ {false};
+  bool ptt_refused_ {false};
   Frequency key_tx_frequency_ {0};
   Frequency key_rx_frequency_ {0};
   RigFrequency::Request key_tx_request_;
