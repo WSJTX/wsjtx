@@ -1414,6 +1414,7 @@ private:
   std::function<double (QString const&)> distance_to_grid () const;
   std::function<double (QString const&)> bearing_to_grid () const;
   LiveCQSpotsShare * m_liveCqShare {nullptr};   // Heard by and LiveCQView ask LiveCQ once for the same question
+  HeardByMqttShare * m_heardByMqttShare {nullptr}; // Heard by and Call Roster share matching PSK Reporter MQTT feeds
   QScopedPointer<HeardByWindow> m_heardByWindow;
   QScopedPointer<LiveCQViewWindow> m_liveCQViewWindow;
   QScopedPointer<FoxLogWindow> m_foxLogWindow;

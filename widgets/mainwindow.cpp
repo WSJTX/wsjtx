@@ -1702,7 +1702,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
 
   // set up configurations menu
   connect (m_multi_settings, &MultiSettings::configurationNameChanged, [this] (QString const& name) {
-      m_callRosterModel->clearStations ();
+      m_callRosterModel->clearAll ();
       if ("Default" != name) {
         config_label.setText (name);
         config_label.show ();
@@ -7029,6 +7029,8 @@ void MainWindow::on_actionHeard_by_triggered(bool checked)
     m_heardByWindow->set_user_agent (http_user_agent ().toUtf8 ());
     if (!m_liveCqShare) m_liveCqShare = new LiveCQSpotsShare {this};
     m_heardByWindow->livecq ()->set_share (m_liveCqShare);
+    if (!m_heardByMqttShare) m_heardByMqttShare = new HeardByMqttShare {this};
+    m_heardByWindow->mqtt ()->set_share (m_heardByMqttShare);
     connect (this, &MainWindow::finished, m_heardByWindow.data (), &HeardByWindow::close);
     // the View menu item follows the window, also when it is closed with its own X
     connect (m_heardByWindow.data (), &HeardByWindow::visibility_changed, this, [this] (bool shown) {
@@ -7109,6 +7111,11 @@ void MainWindow::on_actionActiveStations_triggered()
   if(m_ActiveStationsWidget == NULL) {
     m_ActiveStationsWidget.reset (new ActiveStations {m_settings, m_config.decoded_text_font (),
                                                       nullptr, m_callRosterModel.get ()});
+    m_ActiveStationsWidget->setBandLookup ([this] (quint64 freq) {
+        return m_config.bands ()->find (freq);
+      });
+    if (!m_heardByMqttShare) m_heardByMqttShare = new HeardByMqttShare {this};
+    m_ActiveStationsWidget->setMqttShare (m_heardByMqttShare);
     // Connect signals from Message Averaging window
     connect (this, &MainWindow::finished, m_ActiveStationsWidget.data (), &ActiveStations::close);
     // LiveCQView shares the "on days" box and the days

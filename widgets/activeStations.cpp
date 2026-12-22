@@ -427,6 +427,22 @@ void ActiveStations::setArrlDigiMode (bool enabled)
   if (m_callRoster) m_callRoster->setArrlDigiMode (enabled);
 }
 
+void ActiveStations::setStationContext (QString const& myCall, QString const& myGrid,
+                                        QString const& band, QString const& mode, bool arrlDigi)
+{
+  if (m_callRoster) m_callRoster->setStationContext (myCall, myGrid, band, mode, arrlDigi);
+}
+
+void ActiveStations::setBandLookup (std::function<QString (quint64)> lookup)
+{
+  if (m_callRoster) m_callRoster->setBandLookup (std::move (lookup));
+}
+
+void ActiveStations::setMqttShare (HeardByMqttShare * share)
+{
+  if (m_callRoster) m_callRoster->setMqttShare (share);
+}
+
 void ActiveStations::saveSettings ()
 {
   write_settings ();

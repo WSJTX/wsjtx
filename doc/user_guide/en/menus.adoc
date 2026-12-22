@@ -72,6 +72,33 @@ the past hour.
 
 image::active_stations.png[align="center",alt="Active Stations"]
 
+In standard operating modes, *Active Stations* shows a sortable *Call Roster*
+of locally decoded stations. You can optionally enable *Receive PSK Reporter
+spots* from the *Options* menu to show a *Spot* column listing the most recent
+signal report (dB and age, retained for 30 minutes) from locally decoded
+stations that have reported hearing your callsign on the current band and mode.
+
+*Options | Max Age* defaults to 2 minutes to keep the roster focused on
+stations you have heard recently. If reports often arrive after stations
+have dropped off the list, try 5 to 10 minutes. A longer list may include
+stations that have already moved on. If you decode a station again while
+its report is still within the 30-minute window, the report reappears
+alongside the new decode.
+
+Reception is off by default and connects only while *Active Stations* is open
+(a minimized window still counts as open), sending your station callsign
+(*My Call*) over an encrypted TLS connection to `mqtt.pskreporter.info` on port
+1884 (with an optional *Advanced server settings* override in *PSK Reporter spot
+settings...*). Receiving spots in the Call Roster is separate from uploading
+your own decodes in *Settings | Reporting*. A blank *Spot* cell means no recent
+matching report. Some stations do not upload to PSK Reporter. If the feed
+stalls or becomes unavailable, local decodes and calling remain usable and
+the status button reports the feed state. When both *Active Stations* and
+*Heard by* use the same broker, TLS setting, and callsign, they share one
+connection. Data from
+https://pskreporter.info/[PSK Reporter] by Philip Gladstone. Live spots from
+https://www.mqtt.pskreporter.info/[mqtt.pskreporter.info] by Tom Fanning M0LTE.
+
 When _WSJT-X_ is used together with sister program _QMAP_, the *Active
 Stations* window displays the frequencies, SNRs, Q65 sub-modes, and
 Maidenhead locators for stations recently decoded by _QMAP_ over its

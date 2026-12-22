@@ -7,6 +7,8 @@
 #include <QDate>
 #include <QSet>
 
+#include <functional>
+
 #include "models/CallRosterModel.hpp"
 
 class QKeyEvent;
@@ -14,6 +16,7 @@ class QSettings;
 class QFont;
 class QStackedWidget;
 class CallRosterWidget;
+class HeardByMqttShare;
 
 namespace Ui {
   class ActiveStations;
@@ -62,6 +65,10 @@ public:
 
   // Modern Call Roster (DisplayMode::Standard) API
   void setArrlDigiMode (bool enabled);
+  void setStationContext (QString const& myCall, QString const& myGrid,
+                          QString const& band, QString const& mode, bool arrlDigi);
+  void setBandLookup (std::function<QString (quint64)> lookup);
+  void setMqttShare (HeardByMqttShare * share);
   void saveSettings ();
   CallRosterWidget * callRoster () const { return m_callRoster; }
   Q_SIGNAL void callRosterCallRequested (QString const& call, quint64 decodeId, Qt::KeyboardModifiers modifiers);

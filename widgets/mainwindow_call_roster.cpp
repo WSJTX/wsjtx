@@ -61,12 +61,27 @@ void MainWindow::syncActiveStationsContext ()
   m_callRosterModel->setUseMiles (m_config.miles ());
   if (!sameReception (reception, m_callRosterReception))
     {
-      m_callRosterModel->clearStations ();
+      if (reception.receiveCall () != m_callRosterReception.receiveCall ())
+        {
+          m_callRosterModel->clearAll ();
+          m_callRosterModel->setActiveContext (reception.band, reception.mode);
+        }
+      else if (reception.band != m_callRosterModel->activeBand ())
+        {
+          m_callRosterModel->setActiveContext (reception.band, reception.mode);
+        }
+      else
+        {
+          m_callRosterModel->clearStations ();
+          m_callRosterModel->setActiveContext (reception.band, reception.mode);
+        }
       m_callRosterReception = reception;
     }
   if (m_ActiveStationsWidget)
     {
-      m_ActiveStationsWidget->setArrlDigiMode (reception.specOp == SpecOp::ARRL_DIGI);
+      m_ActiveStationsWidget->setStationContext (reception.receiveCall (), reception.myGrid,
+                                                 reception.band, reception.mode,
+                                                 reception.specOp == SpecOp::ARRL_DIGI);
       updateCallRosterCallAvailability ();
     }
 }

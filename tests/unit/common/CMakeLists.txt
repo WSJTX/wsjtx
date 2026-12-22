@@ -485,13 +485,15 @@ wsjt_qt_wrap_ui (test_active_stations_UIS ${CMAKE_SOURCE_DIR}/widgets/activeStat
 add_executable (test_active_stations
   test_active_stations.cpp
   ${CMAKE_SOURCE_DIR}/widgets/activeStations.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/CallRosterSpotDialog.cpp
   ${CMAKE_SOURCE_DIR}/widgets/CallRosterWidget.cpp
   ${CMAKE_SOURCE_DIR}/models/CallRosterModel.cpp
   ${CMAKE_SOURCE_DIR}/models/CallRosterProxyModel.cpp
+  ${CMAKE_SOURCE_DIR}/Network/HeardByMqtt.cpp
   ${test_active_stations_UIS}
 )
 target_include_directories (test_active_stations PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries (test_active_stations wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+target_link_libraries (test_active_stations wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_active_stations test_active_stations)
 set_tests_properties (test_active_stations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -499,13 +501,15 @@ wsjt_qt_wrap_ui (test_call_roster_UIS ${CMAKE_SOURCE_DIR}/widgets/activeStations
 add_executable (test_call_roster
   test_call_roster.cpp
   ${CMAKE_SOURCE_DIR}/widgets/activeStations.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/CallRosterSpotDialog.cpp
   ${CMAKE_SOURCE_DIR}/widgets/CallRosterWidget.cpp
   ${CMAKE_SOURCE_DIR}/models/CallRosterModel.cpp
   ${CMAKE_SOURCE_DIR}/models/CallRosterProxyModel.cpp
+  ${CMAKE_SOURCE_DIR}/Network/HeardByMqtt.cpp
   ${test_call_roster_UIS}
 )
-target_include_directories (test_call_roster PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries (test_call_roster wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+target_include_directories (test_call_roster PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_SOURCE_DIR}/tests/unit/network)
+target_link_libraries (test_call_roster wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_call_roster test_call_roster)
 set_tests_properties (test_call_roster PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 

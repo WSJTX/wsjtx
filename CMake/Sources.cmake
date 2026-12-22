@@ -250,6 +250,7 @@ set (wsjtx_CXXSRCS
   widgets/astro.cpp
   widgets/messageaveraging.cpp
   widgets/activeStations.cpp
+  widgets/CallRosterSpotDialog.cpp
   widgets/CallRosterWidget.cpp
   widgets/colorhighlighting.cpp
   WSPR/WsprTxScheduler.cpp
