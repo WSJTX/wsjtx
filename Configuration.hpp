@@ -202,6 +202,10 @@ public:
   double degrade() const;
   double txDelay() const;
   bool tci_audio() const;
+  // Receive audio from the radio's IQ stream through Hamlib. Transmit audio
+  // then comes from the sound card output, or from Hamlib network audio when
+  // its transmit box is checked.
+  bool iq_audio() const;
   bool id_after_73 () const;
   bool tx_frequency_corrections_allowed () const;
   bool progressBar_red () const;
@@ -505,6 +509,8 @@ public:
   //
   Q_SLOT void transceiver_blocksize (qint32 = 6912 / 2);
 
+  // Receive antenna of a radio IQ slice, 1 to 6 (ANT1, ANT2, RX A, XVTR A,
+  // RX B, XVTR B for a Flex); 0 sends no antenna command.
   // Set modulation start TCI audio
   //
   Q_SLOT void transceiver_modulator_start (TxEvidence::TxRequest request = {});
@@ -573,6 +579,7 @@ public:
   Q_SIGNAL void transceiver_update (Transceiver::TransceiverState const&) const;
   Q_SIGNAL void transceiver_TCIframesWritten (qint64) const;
   Q_SIGNAL void transceiverReceiveAudio (ReceiveAudio) const;
+  Q_SIGNAL void transceiverReceiveStatus (QString const&) const;
   Q_SIGNAL void continuousAudioAvailable (JttyReceiveMailboxPtr) const;
   Q_SIGNAL void continuousReceptionStopped (JttyReceiveMailboxPtr) const;
   Q_SIGNAL void continuousReceiveDrained (quint64 requestId, JttyReceiveMailboxPtr) const;

@@ -319,6 +319,9 @@ public:
   // rig audio data transfer  w3sz tci
   Q_SIGNAL void tci_mod_active (bool);
 
+  // A condition the operator should know about that stops or degrades
+  Q_SIGNAL void receiveStatus (QString const& message);
+
   // Diagnostics only: source commitment and TCI protocol-send progress.
   Q_SIGNAL void txSourceCommitted (TxEvidence::TxStartSnapshot);
   Q_SIGNAL void rawTxPlayoutSnapshot (TxEvidence::TxRawPlayoutSnapshot);

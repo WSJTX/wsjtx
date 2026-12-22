@@ -45,6 +45,8 @@ Properties to 0 dB.
 
 +
 
+* _Receive radio IQ_: shown only for *FlexRadio (Receive IQ)*. For that
+radio it is always checked and cannot be changed: the radio is received from its IQ
 * _Save Directory_: _WSJT-X_ can save its received audio sequences as
 `.wav` files.  A default directory for these files is provided; you
 can select another location if desired.

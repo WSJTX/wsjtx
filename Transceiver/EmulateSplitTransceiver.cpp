@@ -34,6 +34,7 @@ EmulateSplitTransceiver::EmulateSplitTransceiver (logger_type * logger,
   connect (wrapped_.get (), &Transceiver::continuousReceiveDrained,
            this, &Transceiver::continuousReceiveDrained);
   connect (wrapped_.get (), &Transceiver::tci_mod_active, this, &Transceiver::tci_mod_active);
+  connect (wrapped_.get (), &Transceiver::receiveStatus, this, &Transceiver::receiveStatus);
   connect (wrapped_.get (), &Transceiver::txSourceCommitted, this, &Transceiver::txSourceCommitted);
   connect (wrapped_.get (), &Transceiver::rawTxPlayoutSnapshot, this, &Transceiver::rawTxPlayoutSnapshot);
   connect (wrapped_.get (), &Transceiver::finished, this, &Transceiver::finished);

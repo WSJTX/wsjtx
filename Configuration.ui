@@ -2269,6 +2269,16 @@ transmitting periods.</string>
           <item row="5" column="1" colspan="4">
            <layout class="QHBoxLayout" name="sound_settings_layout">
             <item>
+             <widget class="QCheckBox" name="iq_audio_check_box">
+              <property name="toolTip">
+               <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;This radio always receives from its IQ stream through Hamlib and transmits through Hamlib network audio, so these boxes are fixed. No sound card input or output is used. The DAX TX sound card output does not work with radio IQ.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+              </property>
+              <property name="text">
+               <string>Receive radio IQ</string>
+              </property>
+             </widget>
+            </item>
+            <item>
              <widget class="QCheckBox" name="tci_audio_check_box">
               <property name="toolTip">
                <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Use TCI Audio when available.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
@@ -2396,10 +2406,10 @@ transmitting periods.</string>
              </sizepolicy>
             </property>
             <property name="toolTip">
-             <string>Manual network input attenuation. Zero dB leaves samples unchanged; increase attenuation to reduce the receive level. With receiver noise and no signals, choose a setting that gives about 20 to 30 dB on the main-window meter. No automatic normalization is applied.</string>
+             <string>Manual input attenuation of the Hamlib network audio or of the radio IQ audio. Increase attenuation to reduce the receive level. For Hamlib network audio zero dB leaves samples unchanged, no automatic normalization is applied, and with receiver noise and no signals a setting that gives about 20 to 30 dB on the main-window meter is a good choice. Radio IQ audio is first set to a fixed level, followed over about 30 seconds, and the attenuation lowers it from there, at once and without a restart. The channels of Wide decode and Other modes follow it too.</string>
             </property>
             <property name="accessibleName">
-             <string>Hamlib network input attenuation</string>
+             <string>Input attenuation</string>
             </property>
             <property name="accessibleDescription">
              <string>Manual attenuation from 0 to 90 dB. Zero leaves samples unchanged; higher values make the input quieter. Choose a setting for about 20 to 30 dB of receiver noise on the main-window meter; this is not automatic normalization.</string>

@@ -3,6 +3,13 @@
 
 #include "TxStartPolicy.hpp"
 
+// Monitor has to be cycled when receive audio comes from somewhere else. TCI audio and radio IQ
+// both come from the radio, but from different connections.
+inline bool receive_source_changes (bool wasTci, bool wasIq, bool nextTci, bool nextIq)
+{
+  return wasTci != nextTci || wasIq != nextIq;
+}
+
 // GUI-thread state. RX can finish before Enable Tx, and a deferred final can
 // be submitted after capture has advanced to the following period.
 class NetworkTxHandoff

@@ -26,6 +26,14 @@ private slots:
   void finalBeforePreparationSurvivesRollover ();
   void replacedReceptionCannotReleaseTx ();
   void unmonitoredSlotOnlyNeedsCurrentStream ();
+  void tciToRadioIqIsAnotherReceiveSource ()
+  {
+    QVERIFY (receive_source_changes (true, false, false, true));
+    QVERIFY (receive_source_changes (false, true, true, false));
+    QVERIFY (receive_source_changes (false, false, false, true));
+    QVERIFY (!receive_source_changes (false, true, false, true));
+    QVERIFY (!receive_source_changes (false, false, false, false));
+  }
 };
 
 void TestTxStartPolicy::standardMessageModesRequireText ()

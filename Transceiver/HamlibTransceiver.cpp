@@ -26,6 +26,12 @@
 #include <hamlib/rig_state.h>
 #endif
 #include "HamlibVfoRoleState.hpp"
+#include "HamlibIqReceiver.hpp"
+#include "Audio/IqStreamRate.hpp"
+#include "DecDataMutex.hpp"
+#include <QDateTime>
+#include <atomic>
+#include <memory>
 #include "pimpl_impl.hpp"
 #include "moc_HamlibTransceiver.cpp"
 
@@ -107,6 +113,35 @@ namespace
 #else
     Q_UNUSED (model);
     return {false, false};
+#endif
+  }
+
+  bool radio_iq_availability (rig_model_t model)
+  {
+#if HAVE_HAMLIB_IQ_API && defined (RIG_MODEL_SMARTSDR_IQ)
+    // Radio IQ replaces the sound card and Hamlib audio of the rig, so it is offered only by the
+    // model that gives the program a slice of its own. The other SmartSDR models advertise the same
+    // stream, but use a slice that already exists, and a saved profile of one of them would
+    // otherwise have its audio settings taken over.
+    if (model != RIG_MODEL_SMARTSDR_IQ) return false;
+    auto const * caps = rig_get_caps (model);
+    if (!caps || !caps->stream_open || !caps->stream_close || !caps->stream_caps)
+      return false;
+    // The receiver opens CF32 at the rate chosen in the IQ window (96 kHz by default, and the
+    // fallback), so only a rig that natively offers both qualifies (an Icom network rig
+    // offers IQ_RX too, but only as CS16 at 48 kHz).
+    for (auto stream = caps->stream_caps; stream->formats; ++stream)
+      {
+        if (stream->type != RIG_STREAM_TYPE_IQ_RX
+            || !(stream->formats & RIG_STREAM_FORMAT_IQ_CF32))
+          continue;
+        for (auto rate = stream->sample_rates; *rate; ++rate)
+          if (IqStreamRate::default_hz == *rate) return true;
+      }
+    return false;
+#else
+    Q_UNUSED (model);
+    return false;
 #endif
   }
 
@@ -223,7 +258,8 @@ namespace
                                                      , RIG_PTT_RIG_MICDATA == ptt_type
                                                      , false, false
                                                      , has_network_credentials (rig_model)
-                                                     , audio.first, audio.second);
+                                                     , audio.first, audio.second
+                                                     , radio_iq_availability (rig_model));
     (*rigs)[key].can_set_split_mode_ =
       rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_SPLIT_FREQ_MODE)
       || rig_get_function_ptr (rig_model, RIG_FUNCTION_SET_SPLIT_MODE)
@@ -362,6 +398,12 @@ public:
   bool do_snr_;
   bool do_pwr_;
   bool do_swr_;
+
+  // Radio IQ receive (Hamlib stream); declared after rig_ so it is destroyed first.
+  std::unique_ptr<HamlibIqReceiver> iq_receiver_;
+  std::atomic<bool> iq_gate_ {false};
+  qint64 iq_last_retune_ms_ {0};
+  int iq_retunes_ {0};
 
   static int debug_callback (enum rig_debug_level_e level, rig_ptr_t arg, char const * format, va_list ap);
 };
@@ -557,6 +599,39 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
     {
       // printf("Hamlib open params: power_on=%d power_off=%d ptt_share=%d\n",(params.poll_interval & rig__power) == rig__power,(params.poll_interval & rig__power_off) == rig__power_off,(params.poll_interval & ptt__share) == ptt__share);
       if (params.poll_interval & do__pwr) { do_pwr_ = true; do_swr_ = true;}
+      if ((params.poll_interval & iq__audio) == iq__audio)
+        {
+          m_->iq_receiver_.reset (new HamlibIqReceiver {
+              [this] (std::vector<ReceiveAudio> blocks) {
+                if (!m_->iq_gate_ || dec_data_input_blocked ()) return;
+                QMetaObject::invokeMethod (this, [this, blocks = std::move (blocks)] {
+                    for (auto const& block : blocks) Q_EMIT receiveAudio (block);
+                  }, Qt::QueuedConnection);
+              },
+              [this] (HamlibIqReceiver::Event event, std::string const& detail) {
+                QString text;
+                switch (event)
+                  {
+                  case HamlibIqReceiver::Event::OutOfRange:
+                    text = tr ("Radio IQ: the dial frequency is outside the IQ stream, so there is no receive audio");
+                    break;
+                  case HamlibIqReceiver::Event::NoUtcTime:
+                    text = tr ("Radio IQ: the stream has no usable time stamps, so receive periods cannot be aligned");
+                    break;
+                  case HamlibIqReceiver::Event::StreamStopped:
+                    text = tr ("Radio IQ: the stream stopped (%1)").arg (QString::fromStdString (detail));
+                    break;
+                  case HamlibIqReceiver::Event::SamplesLost:
+                    text = tr ("Radio IQ: %1 of the stream were lost; the periods under way may be incomplete")
+                      .arg (QString::fromStdString (detail));
+                    break;
+                  }
+                LOG_LOG_LOCATION (this->logger (), info, "IQ receive: " << text.toStdString ());
+                QMetaObject::invokeMethod (this, [this, text] {
+                    Q_EMIT receiveStatus (text);
+                  }, Qt::QueuedConnection);
+              }});
+        }
 
       switch (connection_port_type (m_->model_))
         {
@@ -1021,6 +1096,14 @@ int HamlibTransceiver::do_start ()
 
   if (!m_->stream_session_->isValid ()) throw error {tr ("Rig connection was cancelled")};
   m_->stream_session_->attach (m_->rig_.data ());
+  if (m_->iq_receiver_)
+    {
+      std::string why;
+        {
+        }
+      m_->iq_receiver_->setDialHz (static_cast<double> (state ().frequency ()));
+    }
+
   CAT_TRACE ("finished start " << state () << " reversed=" << m_->vfo_roles_.reversed () << " resolution=" << resolution);
   return resolution;
 }
@@ -1041,6 +1124,7 @@ void HamlibTransceiver::do_stop ()
             impl::dummy_mode_ = mode;
         }
     }
+  if (m_->iq_receiver_) m_->iq_receiver_->stop ();
   if (m_->rig_)
     {
       rig_close (m_->rig_.data ());
@@ -1063,9 +1147,27 @@ bool HamlibTransceiver::frequency_readback_expected (RigFrequency::Path path, Fr
     && (rig_get_caps_int (m_->model_, RIG_CAPS_TARGETABLE_VFO) & RIG_TARGETABLE_FREQ);
 }
 
+void HamlibTransceiver::do_audio (bool on)
+{
+  if (!m_->iq_receiver_) return;
+  if (on) m_->iq_receiver_->restartPeriod ();
+  m_->iq_gate_ = on;
+}
+
+void HamlibTransceiver::do_period (double period)
+{
+  if (m_->iq_receiver_) m_->iq_receiver_->setPeriod (period);
+}
+
+void HamlibTransceiver::do_blocksize (qint32 frames)
+{
+  if (m_->iq_receiver_) m_->iq_receiver_->setBlockFrames (frames);
+}
+
 void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
 {
   if (!m_->stream_session_->isValid ()) return;
+  if (m_->iq_receiver_) m_->iq_receiver_->setDialHz (static_cast<double> (f));
   CAT_TRACE ("f: " << f << " mode: " << m << " reversed: " << m_->vfo_roles_.reversed ());
 
   // only change when receiving or simplex or direct VFO addressing
@@ -1344,6 +1446,40 @@ void HamlibTransceiver::do_poll ()
   rmode_t m;
   pbwidth_t w;
   split_t s;
+
+  // A new IQ slice may ignore the tune sent while it is being created and
+  // stay where the radio put it. If the receiver cannot place the dial in the
+  // stream, ask the radio again, a few times, a few seconds apart.
+  if (m_->iq_receiver_ && m_->iq_receiver_->running ())
+    {
+      auto const status = m_->iq_receiver_->status ();
+      auto const now_ms = QDateTime::currentMSecsSinceEpoch ();
+      auto const dial = state ().frequency ();
+      // Not while keyed: the 1 Hz step would move the slice that is transmitting. The attempts are not
+      // used up, so the re-tune is made once the transmission has ended.
+      if (status.centre_hz > 0.0 && !status.in_range && dial && !state ().ptt ()
+          && m_->iq_retunes_ < 4 && now_ms - m_->iq_last_retune_ms_ > 4000)
+        {
+          m_->iq_last_retune_ms_ = now_ms;
+          ++m_->iq_retunes_;
+          CAT_TRACE ("IQ center " << static_cast<long long> (status.centre_hz) << " does not cover the dial; re-tuning to "
+                     << dial << " (attempt " << m_->iq_retunes_ << ')');
+          // The same path as a tune requested by the application, so the
+          // radio gets the same command. Hamlib does not send a frequency it
+          // believes is already set, so step 1 Hz away on the same VFO first.
+          vfo_t const target_vfo = has_vfo (m_->rig_.data (), RIG_VFO_B) ? RIG_VFO_CURR : RIG_VFO_MAIN;
+          rig_set_freq (m_->rig_.data (), target_vfo, static_cast<freq_t> (dial) + 1);
+          try
+            {
+              invoke_frequency (dial, UNK, true);
+            }
+          catch (std::exception const& e)
+            {
+              CAT_TRACE ("IQ re-tune failed: " << e.what ());
+            }
+        }
+      if (status.in_range) m_->iq_retunes_ = 0;
+    }
 
   if (m_->get_vfo_works_ && rig_get_function_ptr (m_->model_, RIG_FUNCTION_GET_VFO))
     {

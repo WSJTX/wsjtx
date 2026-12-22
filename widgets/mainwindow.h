@@ -1592,6 +1592,11 @@ private:
   bool	  m_tci_mod_active;
   bool    m_tci;
   bool    m_tci_audio;
+  bool    m_iq_audio;            // receive audio from the radio IQ stream
+  double  m_iqPeriodSent {0.0};  // T/R period last given to the radio IQ receiver
+  // Receive audio comes from the radio (TCI or IQ), not the sound card.
+  // Transmit-side behaviour keeps following m_tci_audio.
+  bool rxFromRadio () const {return m_tci_audio || m_iq_audio;}
   int     m_currentMessageType;
   QString m_currentMessage;
   int     m_lastMessageType;

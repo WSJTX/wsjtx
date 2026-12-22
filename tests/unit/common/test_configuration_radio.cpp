@@ -296,6 +296,7 @@ class TestConfigurationRadio final : public QObject
   std::unique_ptr<FrequencySession> session_;
   QString const login_rig_ {"Network login fixture"};
   QString const other_login_rig_ {"Other network login fixture"};
+  QString const radio_iq_rig_ {"Radio IQ fixture"};
 
   void selectNetworkLogin ()
   {
@@ -607,6 +608,8 @@ private slots:
     ui ().rig_combo_box->addItem (other_login_rig_, 99906);
     ui ().rig_combo_box->addItem ("Network without login fixture", 99907);
     ui ().rig_combo_box->addItem ("Receive audio fixture", 99908);
+        rigs.insert (radio_iq_rig_, Caps {99909, Caps::network, true, false, false, false, false, true, true, true});
+        ui ().rig_combo_box->addItem (radio_iq_rig_, 99909);
     d.rig_params_.rig_name = serial_rig_;
     d.rig_params_.serial_port = "/dev/test-cat";
     d.rig_params_.network_port = "localhost:4532";
@@ -4276,6 +4279,32 @@ private slots:
     QVERIFY (!ui ().hamlib_audio_tx_check_box->isChecked ());
     QVERIFY (!ui ().hamlib_audio_rx_check_box->isEnabled ());
     QVERIFY (!ui ().hamlib_audio_tx_check_box->isEnabled ());
+  }
+
+  void radioIqIsOfferedByStreamCapability ()
+  {
+    auto const& factory = dialog ().transceiver_factory_;
+    for (auto it = factory.supported_transceivers ().cbegin ();
+         it != factory.supported_transceivers ().cend (); ++it)
+      {
+        bool const offered = factory.may_have_radio_iq (it.key ());
+        // An Icom network rig offers IQ_RX too, but only as CS16 at 48 kHz.
+        QVERIFY2 (!offered || !it.key ().contains ("Icom"), qPrintable (it.key ()));
+#ifdef RIG_MODEL_SMARTSDR_IQ
+        // The other SmartSDR models advertise the stream as well, but use a slice that exists.
+        QVERIFY2 (!offered || it->model_number_ == RIG_MODEL_SMARTSDR_IQ || it.key () == radio_iq_rig_,
+                  qPrintable (it.key ()));
+#endif
+        if (!HamlibIqReceiver::supported () || it->model_number_ == RIG_MODEL_DUMMY
+            || it->model_number_ == RIG_MODEL_NETRIGCTL)
+          QVERIFY2 (!offered, qPrintable (it.key ()));
+      }
+    for (int i = 0; i < ui ().rig_combo_box->count (); ++i)
+      {
+        ui ().rig_combo_box->setCurrentIndex (i);
+        QCOMPARE (!ui ().iq_audio_check_box->isHidden (),
+                  factory.may_have_radio_iq (ui ().rig_combo_box->currentText ()));
+      }
   }
 
   void registeredHamlibAudioAvailability ()

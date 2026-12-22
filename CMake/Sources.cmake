@@ -65,6 +65,14 @@ set (wsjt_qt_CXXSRCS
   Transceiver/HamlibStreamSession.hpp
   Transceiver/HamlibTransceiver.cpp
   Transceiver/HamlibStreamSessionFailure.cpp
+  Audio/IqChannelizer.cpp
+  Audio/IqSpectrum.cpp
+  Audio/IqTimeAnchor.cpp
+  Audio/IqReceivePipeline.cpp
+  Audio/IqReceiveWriter.cpp
+  Audio/IqMultiChannelRx.cpp
+  Audio/IqMultiChannelHub.cpp
+  Transceiver/HamlibIqReceiver.cpp
   Transceiver/TCITransceiver.cpp
   Transceiver/HRDMessage.cpp
   Transceiver/HRDTransceiver.cpp

@@ -716,6 +716,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_tci_mod_active {false},  // TCI
   m_tci {false},  // TCI
   m_tci_audio {false},  // TCI
+  m_iq_audio {false},
   m_currentMessageType {-1},
   m_lastMessageType {-1},
   m_bShMsgs {false},
@@ -1018,7 +1019,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
                }
            });
   connect (m_soundInput, &AudioInputSource::deviceUnavailable, this, [this] {
-    bool const local = !m_tci_audio && !m_config.hamlib_audio_rx ();
+    bool const local = !rxFromRadio () && !m_config.hamlib_audio_rx ();
     if (local) m_localInputFailureGeneration = m_config.frequency_generation ();
     requestTxStop (TxEvidence::TxStopReason::Error);
     if (local && m_monitoring) monitor (false);
@@ -1056,7 +1057,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (this, &MainWindow::FFTSize, m_detector, &Detector::setBlockSize);
   connect (m_detector, &Detector::audioBlock, this,
            [this] (ReceiveAudio audio) {
-             if (!m_tci_audio) handleReceiveAudio (std::move (audio));
+             if (!rxFromRadio ()) handleReceiveAudio (std::move (audio));
            });
   connect (&m_audioThread, &QThread::finished, m_detector, &QObject::deleteLater);
   connect(m_detector, &Detector::continuousAudioAvailable, this,
@@ -1570,7 +1571,11 @@ MainWindow::MainWindow(QDir const& temp_directory,
            });
   connect (&m_config, &Configuration::transceiverReceiveAudio, this,
            [this] (ReceiveAudio audio) {
-             if (m_tci_audio) handleReceiveAudio (std::move (audio));
+             if (rxFromRadio ()) handleReceiveAudio (std::move (audio));
+           });
+  connect (&m_config, &Configuration::transceiverReceiveStatus, this,
+           [this] (QString const& message) {
+             if (rxFromRadio ()) showStatusWarning (message);
            });
   connect (&m_config, &Configuration::transceiver_TCImodActive, this, &MainWindow::tci_mod_active);
   connect(&m_config, &Configuration::continuousAudioAvailable, this,
@@ -1940,12 +1945,13 @@ MainWindow::MainWindow(QDir const& temp_directory,
   
   m_tci = m_config.is_tci();
   m_tci_audio = (m_config.tci_audio() && m_config.is_tci());
+  m_iq_audio = m_config.iq_audio ();
 
   {
     PerformanceTrace::Phase audio_start {m_startup_trace_run, "audio.start_request"};
     if (!m_tci_audio) {
       applyAudioSourceSelection ();
-      startSoundcardInputStream ();
+      if (!rxFromRadio ()) startSoundcardInputStream ();
       if (m_config.hamlib_audio_tx () || !m_config.audio_output_device ().isNull ())
         {
           Q_EMIT initializeAudioOutputStream (m_config.audio_output_device ()
@@ -3761,28 +3767,34 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     bool const next_tci_audio = m_config.tci_audio () && m_config.is_tci ();
     bool const network_rx_changed = previous_hamlib_rx != m_config.hamlib_audio_rx ();
     bool const network_tx_changed = previous_hamlib_tx != m_config.hamlib_audio_tx ();
-    bool const receive_source_changed = next_tci_audio != m_tci_audio || network_rx_changed;
+    bool const next_iq_audio = m_config.iq_audio ();
+    bool const next_rx_from_radio = next_tci_audio || next_iq_audio;
+    bool const receive_source_changed = receive_source_changes (m_tci_audio, m_iq_audio,
+                                                              next_tci_audio, next_iq_audio)
+      || network_rx_changed;
     bool was_monitoring = m_monitoring;
     if (m_monitoring && (receive_source_changed || m_config.restart_tci ()
-                         || !next_tci_audio))
+                         || !next_rx_from_radio))
       setMonitorEnabled (false);
     if (receive_source_changed) m_localInputFailureGeneration.reset ();
-    if (receive_source_changed && !m_tci_audio) Q_EMIT stopAudioInputStream ();
-    if (receive_source_changed && next_tci_audio)
+    if (receive_source_changed && !rxFromRadio ()) Q_EMIT stopAudioInputStream ();
+    if (receive_source_changed && next_rx_from_radio)
       Q_EMIT m_config.transceiver_audio (false);
     m_tci_audio = next_tci_audio;
+    m_iq_audio = next_iq_audio;
+    m_iqPeriodSent = 0.0;
     if (receive_source_changed)
       {
         m_receiveConsumer.invalidate ();
         m_receiveQueue.clear ();
       }
     applyAudioSourceSelection ();
+    if (!rxFromRadio ()
+        && (receive_source_changed || m_config.restart_audio_input ())) {
+      startSoundcardInputStream ();
+      if (!was_monitoring) Q_EMIT suspendAudioInputStream ();
+    }
     if (!m_tci_audio) {
-      if(receive_source_changed || m_config.restart_audio_input ()) {
-        startSoundcardInputStream ();
-        if (!was_monitoring) Q_EMIT suspendAudioInputStream ();
-      }
-
       if ((network_tx_changed || m_config.restart_audio_output ())
           && (m_config.hamlib_audio_tx () || !m_config.audio_output_device ().isNull ())) {
         Q_EMIT initializeAudioOutputStream (m_config.audio_output_device ()
@@ -3791,7 +3803,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
       }
     }
     if (was_monitoring && (receive_source_changed || m_config.restart_tci ()
-                           || !m_tci_audio)
+                           || !rxFromRadio ())
         && !m_monitoring && !m_transmitting && g_iptt!=1) {
       if(m_mode=="MSK144") {
         if (m_tci_audio) {
@@ -3893,7 +3905,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
 
 bool MainWindow::monitorInputAvailable () const
 {
-  return m_tci_audio || m_config.hamlib_audio_rx () || !m_audioRouter || m_automated_test
+  return rxFromRadio () || m_config.hamlib_audio_rx () || !m_audioRouter || m_automated_test
     || (!m_microphonePermissionDenied && !m_config.audio_input_device ().isNull ());
 }
 
@@ -3920,10 +3932,10 @@ void MainWindow::monitor (bool state)
          float t_rxdelay=0.001*(QDateTime::currentMSecsSinceEpoch() - m_msEchoTxStart);
          if(t_rxdelay > 2.3 && t_rxdelay < 2.8 && m_tEcho > t_rxdelay) ms=int(1000*(m_tEcho-t_rxdelay));
       }
-      if (m_tci_audio) {
+      if (rxFromRadio ()) {
         if(ms>=10) {
           QTimer::singleShot (ms, this, [this] {
-            if (m_monitoring && m_tci_audio)
+            if (m_monitoring && rxFromRadio ())
               Q_EMIT m_config.transceiver_audio (true);
           });
         } else {
@@ -3932,7 +3944,7 @@ void MainWindow::monitor (bool state)
       } else {
         if(ms>=10) {
           QTimer::singleShot (ms, this, [this] {
-            if (m_monitoring && !m_tci_audio) Q_EMIT resumeAudioInputStream ();
+            if (m_monitoring && !rxFromRadio ()) Q_EMIT resumeAudioInputStream ();
           });
         } else {
           Q_EMIT resumeAudioInputStream ();
@@ -3940,7 +3952,7 @@ void MainWindow::monitor (bool state)
       }
     }
   } else {
-    if (m_tci_audio) {
+    if (rxFromRadio ()) {
       Q_EMIT m_config.transceiver_audio(false);
     } else {
       Q_EMIT suspendAudioInputStream ();
@@ -8934,6 +8946,18 @@ void MainWindow::guiUpdate()
 void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
 {
   if (jttyDrainInProgress()) return;
+  // The radio IQ receiver cuts periods itself, so it must be told the
+  // current T/R period (the rig state starts at 120 s).
+  // While the rig is not active Configuration drops the period, so it is not
+  // counted as sent until the rig is back.
+  // A reopened rig starts again at 120 s, so a period sent to the old one is forgotten.
+  if (!m_config.is_transceiver_online ()) m_iqPeriodSent = 0.0;
+  if (m_iq_audio && m_TRperiod > 0.0 && m_TRperiod != m_iqPeriodSent
+      && m_config.is_transceiver_online ())
+    {
+      m_iqPeriodSent = m_TRperiod;
+      Q_EMIT m_config.transceiver_period (m_TRperiod);
+    }
   static char message[38];
   static char msgsent[38];
   double txDuration;
@@ -10395,7 +10419,7 @@ void MainWindow::startSoundcardInputStream ()
 // interrupted.
 void MainWindow::applyRxAudioBufferSize ()
 {
-  if (m_tci_audio || m_config.hamlib_audio_rx () || m_closing) return;
+  if (rxFromRadio () || m_config.hamlib_audio_rx () || m_closing) return;
   if (rxAudioBufferFrames () == m_rx_audio_buffer_frames_active)
     {
       m_rx_audio_buffer_restart_pending = false;
@@ -12319,7 +12343,7 @@ void MainWindow::initializeFFT(int nsps)
 {
   m_nsps = nsps;
   m_FFTSize = m_nsps / 2;
-  if (m_tci_audio) Q_EMIT m_config.transceiver_blocksize(m_FFTSize);
+  if (rxFromRadio ()) Q_EMIT m_config.transceiver_blocksize(m_FFTSize);
   else Q_EMIT FFTSize(m_FFTSize);
 }
 
@@ -12327,7 +12351,7 @@ void MainWindow::initializeFFT(int nsps, int fftSize)
 {
   m_nsps = nsps;
   m_FFTSize = fftSize;
-  if (m_tci_audio) Q_EMIT m_config.transceiver_blocksize(m_FFTSize);
+  if (rxFromRadio ()) Q_EMIT m_config.transceiver_blocksize(m_FFTSize);
   else Q_EMIT FFTSize(m_FFTSize);
 }
 
@@ -13825,9 +13849,11 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
 
 void MainWindow::handle_transceiver_closing (bool failed)
 {
+  // A reopened rig starts again at 120 s, so a period sent to the old one is forgotten.
+  m_iqPeriodSent = 0.0;
   m_operatingFrequency.disconnect ();
   m_cloudlog.updateRadio ({});
-  if (m_tci_audio)
+  if (rxFromRadio ())
     {
       m_receiveConsumer.invalidate ();
       m_receiveQueue.clear ();
@@ -14240,7 +14266,7 @@ void MainWindow::transmit (double snr)
     }
     m_toneSpacing=6000.0/m_nsps;
     m_FFTSize = 7 * 512;
-    if (m_tci_audio) Q_EMIT m_config.transceiver_blocksize (m_FFTSize);
+    if (rxFromRadio ()) Q_EMIT m_config.transceiver_blocksize (m_FFTSize);
     else Q_EMIT FFTSize (m_FFTSize);
     int nsym;
     nsym=NUM_MSK144_SYMBOLS;
@@ -14529,7 +14555,7 @@ void MainWindow::on_sbTR_valueChanged(int value)
           }
        }
     m_fastGraph->setTRPeriod (value);
-    if (!m_modeSetupActive && m_tci_audio)
+    if (!m_modeSetupActive && rxFromRadio ())
       Q_EMIT m_config.transceiver_period(m_TRperiod);
     if (!m_tci_audio) {
       m_modulator->setTRPeriod(m_TRperiod); // TODO - not thread safe

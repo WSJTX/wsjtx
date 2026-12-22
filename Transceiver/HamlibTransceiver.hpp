@@ -39,6 +39,9 @@ private:
   void restore_rx_mode ();
   void do_ptt (bool) override;
   void do_tune (bool) override;
+  void do_audio (bool) override;
+  void do_period (double) override;
+  void do_blocksize (qint32) override;
 
   void do_poll () override;
   bool frequency_readback_expected (RigFrequency::Path, Frequency) const override;

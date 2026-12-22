@@ -387,3 +387,78 @@ target_link_libraries (test_hamlib_audio_output
 target_include_directories (test_hamlib_audio_output PRIVATE ${CMAKE_BINARY_DIR})
 add_test (NAME test_hamlib_audio_output COMMAND test_hamlib_audio_output)
 set_tests_properties (test_hamlib_audio_output PROPERTIES TIMEOUT 60)
+add_executable (test_iq_channelizer
+  test_iq_channelizer.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqChannelizer.cpp)
+target_link_libraries (test_iq_channelizer ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_channelizer test_iq_channelizer)
+
+
+add_executable (test_iq_time_anchor
+  test_iq_time_anchor.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqTimeAnchor.cpp)
+target_link_libraries (test_iq_time_anchor ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_time_anchor test_iq_time_anchor)
+
+
+add_executable (test_iq_receive_pipeline
+  test_iq_receive_pipeline.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqReceivePipeline.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqChannelizer.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqTimeAnchor.cpp)
+target_link_libraries (test_iq_receive_pipeline ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_receive_pipeline test_iq_receive_pipeline)
+
+add_executable (test_iq_receive_writer
+  test_iq_receive_writer.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqReceiveWriter.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqReceivePipeline.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqChannelizer.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqTimeAnchor.cpp)
+target_link_libraries (test_iq_receive_writer ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_receive_writer test_iq_receive_writer)
+
+add_executable (test_iq_spectrum
+  test_iq_spectrum.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqSpectrum.cpp)
+target_link_libraries (test_iq_spectrum ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_spectrum test_iq_spectrum)
+
+add_executable (test_iq_multi_channel_rx
+  test_iq_multi_channel_rx.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqMultiChannelRx.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqReceivePipeline.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqChannelizer.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqTimeAnchor.cpp)
+target_link_libraries (test_iq_multi_channel_rx ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_multi_channel_rx test_iq_multi_channel_rx)
+set_tests_properties (test_iq_multi_channel_rx PROPERTIES TIMEOUT 10)
+
+add_executable (test_iq_stream_rate
+  test_iq_stream_rate.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqMultiChannelRx.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqReceivePipeline.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqChannelizer.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqSpectrum.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqTimeAnchor.cpp)
+target_link_libraries (test_iq_stream_rate ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_stream_rate test_iq_stream_rate)
+set_tests_properties (test_iq_stream_rate PROPERTIES TIMEOUT 10)
+
+
+
+
+
+
+add_executable (test_iq_multi_channel_hub
+  test_iq_multi_channel_hub.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqMultiChannelHub.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqMultiChannelRx.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqReceivePipeline.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqChannelizer.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqTimeAnchor.cpp)
+target_link_libraries (test_iq_multi_channel_hub ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_multi_channel_hub test_iq_multi_channel_hub)
+set_tests_properties (test_iq_multi_channel_hub PROPERTIES TIMEOUT 20)
+
+
