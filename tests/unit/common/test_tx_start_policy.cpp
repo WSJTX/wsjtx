@@ -26,6 +26,40 @@ private slots:
   void finalBeforePreparationSurvivesRollover ();
   void replacedReceptionCannotReleaseTx ();
   void unmonitoredSlotOnlyNeedsCurrentStream ();
+  void radioIqExpectsNoFinalAfterTheWriterStartsOverWhileMonitoring ()
+  {
+    RadioIqRestart restart;
+    restart.periodSent (7.5, 1000);
+    QCOMPARE (restart.joinedSince (5000), qint64 {5000});   // Monitor turned on later
+    QCOMPARE (restart.joinedSince (500), qint64 {1000});
+    restart.periodSent (7.5, 9000);                         // the same period does not empty the writer
+    QCOMPARE (restart.joinedSince (500), qint64 {1000});
+    restart.periodSent (15.0, 18000);                       // FT4 to FT8
+    QCOMPARE (restart.joinedSince (500), qint64 {18000});
+    QVERIFY (!network_final_expected (NetworkRxStart::WholePeriods, restart.joinedSince (500),
+                                      30000, 15000, 12960));
+    restart.rigClosed ();
+    restart.periodSent (15.0, 40000);                       // the rig opened again
+    QCOMPARE (restart.joinedSince (500), qint64 {40000});
+    restart.restarted (52000);                              // another stream rate
+    QCOMPARE (restart.joinedSince (500), qint64 {52000});
+    // The receiver sends rows of three bin widths, interleaved.
+    auto rows = [&restart] (int rate, qint64 now) {
+      for (std::size_t size : {16384u, 32768u, 196608u})
+        {
+          auto const bins = IqStreamRate::fftSizeFor (rate, size);
+          restart.spectrumRow (static_cast<double> (rate) / bins, bins, now);
+        }
+    };
+    rows (96000, 53000);
+    rows (96000, 60000);
+    QCOMPARE (restart.joinedSince (500), qint64 {52000});
+    rows (48000, 61000);                                    // the reopen arrives later
+    QCOMPARE (restart.joinedSince (500), qint64 {61000});
+    rows (48000, 62000);
+    QCOMPARE (restart.joinedSince (500), qint64 {61000});
+  }
+
   void tciToRadioIqIsAnotherReceiveSource ()
   {
     QVERIFY (receive_source_changes (true, false, false, true));
@@ -34,6 +68,8 @@ private slots:
     QVERIFY (!receive_source_changes (false, true, false, true));
     QVERIFY (!receive_source_changes (false, false, false, false));
   }
+
+  void radioIqExpectsNoFinalForThePeriodUnderWayAtTheRestart ();
 };
 
 void TestTxStartPolicy::standardMessageModesRequireText ()
@@ -261,6 +297,21 @@ void TestTxStartPolicy::unmonitoredSlotOnlyNeedsCurrentStream ()
   handoff.observe (0, 12);
   QVERIFY (handoff.submitted (12));
   QVERIFY (handoff.ready ());
+}
+
+void TestTxStartPolicy::radioIqExpectsNoFinalForThePeriodUnderWayAtTheRestart ()
+{
+  // monitoring restarted 250 ms into the FT8 or FT4 period before the slot
+  QVERIFY (!network_final_expected (NetworkRxStart::WholePeriods, 15250, 30000, 15000, 14400));
+  QVERIFY (!network_final_expected (NetworkRxStart::WholePeriods, 7750, 15000, 7500, 6048));
+  // at or before that period's start the writer delivers all of it
+  QVERIFY (network_final_expected (NetworkRxStart::WholePeriods, 15000, 30000, 15000, 14400));
+  QVERIFY (network_final_expected (NetworkRxStart::WholePeriods, 1000, 30000, 15000, 14400));
+  QVERIFY (!network_final_expected (NetworkRxStart::WholePeriods, 30000, 30000, 15000, 14400));
+  // local capture and positioned Hamlib audio do decode a period joined late
+  QVERIFY (network_final_expected (NetworkRxStart::AtSampleZero, 15250, 30000, 15000, 14400));
+  QVERIFY (!network_final_expected (NetworkRxStart::AtSampleZero, 16000, 30000, 15000, 14400));
+  QVERIFY (network_final_expected (NetworkRxStart::Positioned, 29000, 30000, 15000, 14400));
 }
 
 QTEST_MAIN (TestTxStartPolicy)

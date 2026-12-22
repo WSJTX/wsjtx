@@ -2029,7 +2029,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
     });
   connect (&m_config, &Configuration::transceiverIqSpectrum, this,
            [this] (IqSpectrumRow const& row) {
-             if (m_iq_audio) m_iqWaterfall->addRow (row, static_cast<double> (m_operatingFrequency.rx ()));
+             if (!m_iq_audio) return;
+             m_iqRestart.spectrumRow (row.bin_hz, row.db.size (), guiUtcNow ().toMSecsSinceEpoch ());
+             m_iqWaterfall->addRow (row, static_cast<double> (m_operatingFrequency.rx ()));
            });
   // A click in the IQ window acts as in the Wide Graph (left: Rx, Shift or
   // right: Tx, Ctrl: both) when it lies from 200 to 5000 Hz above the dial. Only a
@@ -2135,6 +2137,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
   // The stream is opened at the rate chosen in the window (saved with it), and reopened when it changes.
   IqStreamRate::requested () = m_iqWaterfall->streamRateHz ();
   connect (m_iqWaterfall, &IqWaterfall::streamRateChanged, this, [this] (int rate_hz) {
+      if (rate_hz != IqStreamRate::requested ().load ())
+        {
+          m_iqRestart.restarted (guiUtcNow ().toMSecsSinceEpoch ());
+        }
       IqStreamRate::requested () = rate_hz;
     });
   connect (m_iqWaterfall, &IqWaterfall::centerRequested, this, [this] (double hz) {iqCenterRequested (hz);});
@@ -10067,11 +10073,12 @@ int MainWindow::txAudioDelayMs () const
 
 bool MainWindow::networkFinalExpected (qint64 slotMs) const
 {
-  // Local capture starts at sample zero on resume. Positioned Hamlib input
-  // fills the missing prefix and can still reach the final block.
+  auto const rx = m_iq_audio ? NetworkRxStart::WholePeriods
+    : m_config.hamlib_audio_rx () ? NetworkRxStart::Positioned : NetworkRxStart::AtSampleZero;
   auto const captureMs = qint64 {m_hsymStop} * m_FFTSize * 1000 / RX_SAMPLE_RATE;
-  return m_monitorStartedMs < slotMs
-    && (m_config.hamlib_audio_rx () || slotMs - m_monitorStartedMs >= captureMs);
+  auto const joinedMs = m_iq_audio ? m_iqRestart.joinedSince (m_monitorStartedMs) : m_monitorStartedMs;
+  return network_final_expected (rx, joinedMs, slotMs,
+                                 qRound64 (1000. * m_TRperiod), captureMs);
 }
 
 bool MainWindow::prepareNetworkTx (NetworkTxStartPlan const& plan, qint64 periodMs, qint64 now)
@@ -10125,6 +10132,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
       && m_config.is_transceiver_online ())
     {
       m_iqPeriodSent = m_TRperiod;
+      m_iqRestart.periodSent (m_TRperiod, guiUtcNow ().toMSecsSinceEpoch ());
       Q_EMIT m_config.transceiver_period (m_TRperiod);
     }
   static char message[38];
@@ -15033,6 +15041,7 @@ void MainWindow::handle_transceiver_closing (bool failed)
 {
   // A reopened rig starts again at 120 s, so a period sent to the old one is forgotten.
   m_iqPeriodSent = 0.0;
+  m_iqRestart.rigClosed ();
   m_iqTxReported = 0;                    // the new session reports its own transmit antenna
   m_iqTxResent = false;
   iqTxAntennaCheck ();
