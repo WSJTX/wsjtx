@@ -47,6 +47,17 @@ Properties to 0 dB.
 
 * _Receive radio IQ_: shown only for *FlexRadio (Receive IQ)*. For that
 radio it is always checked and cannot be changed: the radio is received from its IQ
+stream instead of the sound card, _Transmit through Hamlib network audio_
+is checked too, and _Receive from Hamlib network audio_ is cleared. The
+*DAX TX (FlexRadio DAX)* output does not work with radio IQ. See
+<<RADIO_IQ,Radio IQ Spectrum>>.
+
+* _Input attenuation_: lowers the receive level of Hamlib network audio,
+and of the audio made from the radio IQ stream, by 0 to 90 dB. A change
+takes effect at once. With radio IQ the audio is first set to a fixed
+level and the attenuation lowers it from there; the channels of Wide
+decode and Other modes follow it too.
+
 * _Save Directory_: _WSJT-X_ can save its received audio sequences as
 `.wav` files.  A default directory for these files is provided; you
 can select another location if desired.

@@ -42,6 +42,10 @@ MHz and 2.3 GHz-and-up band groups, lets you fill in grids that were
 not already logged, and shows your claimed score beside the file as it
 will be saved. See <<EME_CABRILLO,ARRL EME contest log>>.
 
+- *Radio IQ Spectrum* (FlexRadio): receive from the radio's IQ stream,
+see it in a wideband waterfall, and decode FT8, JT65 and Q65 across the
+displayed span (*Wide decode*) and up to three other modes at
+once, including FT4 and WSPR. A double click on a call label on the
 waterfall sets up a reply to that station. This feature is new and
 still being tested. See <<RADIO_IQ,Radio IQ Spectrum>>.
 
