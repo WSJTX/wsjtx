@@ -836,31 +836,8 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
     }
   }
 
-  float bw=9.0*12000.0/m_nsps;               //JT9
-  if(m_mode=="FT4") bw=3*12000.0/576.0;      //FT4  ### (3x, or 4x???) ###
-  if(m_mode=="FT8") bw=7*12000.0/1920.0;     //FT8
-  if(m_mode=="JTTY") bw=3*12000.0/384.0;     //JTTY
-  if(m_mode.startsWith("FST4")) {
-    int h=int(pow(2.0,m_nSubMode));
-    int nsps=800;
-    if(m_TRperiod==30) nsps=1680;
-    if(m_TRperiod==60) nsps=4000;
-    if(m_TRperiod==120) nsps=8400;
-    if(m_TRperiod==300) nsps=21504;
-    if(m_TRperiod==900) nsps=66560;
-    if(m_TRperiod==1800) nsps=134400;
-    float baud=12000.0/nsps;
-    bw=3.0*h*baud;
-  }
+  float bw=signalBandwidth();
   if(m_mode=="JT4") {                        //JT4
-    bw=3*11025.0/2520.0;                     //Max tone spacing (3/4 of actual BW)
-    if(m_nSubMode==1) bw=2*bw;
-    if(m_nSubMode==2) bw=4*bw;
-    if(m_nSubMode==3) bw=9*bw;
-    if(m_nSubMode==4) bw=18*bw;
-    if(m_nSubMode==5) bw=36*bw;
-    if(m_nSubMode==6) bw=72*bw;
-
     painter0.setPen(receivePen);
     x1=XfromFreq(m_rxFreq-m_tol);
     x2=XfromFreq(m_rxFreq+m_tol);
@@ -879,33 +856,6 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       painter0.drawLine(drawablePixel(x1, scaleWidth), 12,
                         drawablePixel(x1, scaleWidth), 18);
     }
-  }
-
-  if(m_mode=="JT9" and m_nSubMode>0) {     //JT9
-    bw=8.0*12000.0/m_nsps;
-    if(m_nSubMode==1) bw=2*bw;   //B
-    if(m_nSubMode==2) bw=4*bw;   //C
-    if(m_nSubMode==3) bw=8*bw;   //D
-    if(m_nSubMode==4) bw=16*bw;  //E
-    if(m_nSubMode==5) bw=32*bw;  //F
-    if(m_nSubMode==6) bw=64*bw;  //G
-    if(m_nSubMode==7) bw=128*bw; //H
-  }
-
-  if(m_mode=="Q65") {                      //Q65
-    int h=int(pow(2.0,m_nSubMode));
-    int nsps=1800;
-    if(m_TRperiod==30) nsps=3600;
-    if(m_TRperiod==60) nsps=7200;
-    if(m_TRperiod==120) nsps=16000;
-    if(m_TRperiod==300) nsps=41472;
-    float baud=12000.0/nsps;
-    bw=65.0*h*baud;
-  }
-  if(m_mode=="JT65") {                     //JT65
-    bw=65.0*11025.0/4096.0;
-    if(m_nSubMode==1) bw=2*bw;   //B
-    if(m_nSubMode==2) bw=4*bw;   //C
   }
 
   painter0.setPen(receivePen);
@@ -1335,6 +1285,88 @@ void CPlotter::mouseDoubleClickEvent (QMouseEvent * event)
   } else {
       event->ignore ();           // let parent handle
   }
+}
+
+float CPlotter::signalBandwidth (QString const& mode, int nSubMode, double TRperiod, int jt9_nsps)
+{
+  float bw=9.0*12000.0/jt9_nsps;               //JT9
+  if(mode=="FT4") bw=3*12000.0/576.0;      //FT4  ### (3x, or 4x???) ###
+  if(mode=="FT8") bw=7*12000.0/1920.0;     //FT8
+  if(mode=="JTTY") bw=3*12000.0/384.0;     //JTTY
+  if(mode.startsWith("FST4")) {
+    int h=int(pow(2.0,nSubMode));
+    int nsps=800;
+    if(TRperiod==30) nsps=1680;
+    if(TRperiod==60) nsps=4000;
+    if(TRperiod==120) nsps=8400;
+    if(TRperiod==300) nsps=21504;
+    if(TRperiod==900) nsps=66560;
+    if(TRperiod==1800) nsps=134400;
+    float baud=12000.0/nsps;
+    bw=3.0*h*baud;
+  }
+  if(mode=="JT4") {                        //JT4
+    bw=3*11025.0/2520.0;                     //Max tone spacing (3/4 of actual BW)
+    if(nSubMode==1) bw=2*bw;
+    if(nSubMode==2) bw=4*bw;
+    if(nSubMode==3) bw=9*bw;
+    if(nSubMode==4) bw=18*bw;
+    if(nSubMode==5) bw=36*bw;
+    if(nSubMode==6) bw=72*bw;
+  }
+  if(mode=="JT9" and nSubMode>0) {     //JT9
+    bw=8.0*12000.0/jt9_nsps;
+    if(nSubMode==1) bw=2*bw;   //B
+    if(nSubMode==2) bw=4*bw;   //C
+    if(nSubMode==3) bw=8*bw;   //D
+    if(nSubMode==4) bw=16*bw;  //E
+    if(nSubMode==5) bw=32*bw;  //F
+    if(nSubMode==6) bw=64*bw;  //G
+    if(nSubMode==7) bw=128*bw; //H
+  }
+  if(mode=="Q65") {                      //Q65
+    int h=int(pow(2.0,nSubMode));
+    int nsps=1800;
+    if(TRperiod==30) nsps=3600;
+    if(TRperiod==60) nsps=7200;
+    if(TRperiod==120) nsps=16000;
+    if(TRperiod==300) nsps=41472;
+    float baud=12000.0/nsps;
+    bw=65.0*h*baud;
+  }
+  if(mode=="JT65") {                     //JT65
+    bw=65.0*11025.0/4096.0;
+    if(nSubMode==1) bw=2*bw;   //B
+    if(nSubMode==2) bw=4*bw;   //C
+  }
+  return bw;
+}
+
+float CPlotter::signalBandwidth () const
+{
+  return signalBandwidth (m_mode, m_nSubMode, m_TRperiod, m_nsps);
+}
+
+CPlotter::AudioBars CPlotter::audioBars () const
+{
+  // the same modes and widths as the Rx and Tx passband bars drawn below
+  AudioBars bars;
+  float const bw = signalBandwidth ();
+  bool const passband = m_mode.startsWith("FT") or m_mode.startsWith("JT") or m_mode=="Q65"
+    or m_mode.startsWith("FST4");
+  if (passband) {
+    bars.rx = true;
+    bars.rx_bandwidth = (m_mode=="FT8" and m_bSuperHound) ? 1500.0f : bw;
+  }
+  if (passband or m_mode.mid(0,4)=="WSPR") {
+    bars.tx = true;
+    bars.tx_bandwidth = (m_mode=="FT8" and m_bSuperFox) ? 1500.0f : bw;
+    if (m_mode=="WSPR") {
+      bars.tx_bandwidth = 4*12000.0f/8192.0f;
+      bars.tx_offset = -0.5f*bars.tx_bandwidth;
+    }
+  }
+  return bars;
 }
 
 void CPlotter::setNsps(double trperiod, int nsps)                    //setNsps

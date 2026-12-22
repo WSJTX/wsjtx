@@ -67,6 +67,26 @@ public:
   int  rxFreq();
   void setFsample(int n);
   void setNsps(double trperiod, int nsps);
+
+  // Width in Hz of a signal of the current mode, from its lowest to its
+  // highest tone (the width of the Rx and Tx passband bars).
+  float signalBandwidth () const;
+
+  // The same for any mode: sub-mode index (A is 0), T/R period in seconds, and the JT9 symbol length.
+  static float signalBandwidth (QString const& mode, int nSubMode, double TRperiod, int jt9_nsps);
+
+  // The Rx and Tx passband bars of the current mode: whether each is drawn,
+  // its width, and where it starts relative to the audio frequency.
+  struct AudioBars
+  {
+    bool rx {false};
+    bool tx {false};
+    float rx_bandwidth {0.0f};
+    float tx_bandwidth {0.0f};
+    float tx_offset {0.0f};
+  };
+  AudioBars audioBars () const;
+
   void setTxFreq(int n);
   void setMode(QString mode);
   void setSubMode(int n);

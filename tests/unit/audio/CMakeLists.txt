@@ -445,6 +445,13 @@ target_link_libraries (test_iq_stream_rate ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PA
 wsjt_add_qt_test (test_iq_stream_rate test_iq_stream_rate)
 set_tests_properties (test_iq_stream_rate PROPERTIES TIMEOUT 10)
 
+add_executable (test_iq_waterfall_clicks
+  test_iq_waterfall_clicks.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/IqWaterfall.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/IqSpectrum.cpp)
+target_link_libraries (test_iq_waterfall_clicks ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_waterfall_clicks test_iq_waterfall_clicks)
+set_tests_properties (test_iq_waterfall_clicks PROPERTIES TIMEOUT 30)
 
 
 

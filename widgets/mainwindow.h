@@ -1313,6 +1313,10 @@ private:
   QTimer * m_iqBandTimer {nullptr};
   QString m_iqBand;                        // the band the IQ window's labels and antenna belong to
   int m_iqPlanRate {0};                    // the stream rate the plan was made for
+  // A double click on a label never changes band: false, with a status message, when hz is not in the band of the dial
+  bool iqLabelRetuneStaysInBand (double hz);
+  void iqPlaceOnSignal (int audio, Qt::KeyboardModifiers modifiers = {});
+  bool m_suppressTxEnable {false};         // set while an IQ-window label sets up a QSO: Tx is not enabled
   quint64 m_iqHuntPlaceSerial {0};          // the latest double click on a slot label
   void iqBandWatch ();
   void sendIqAntenna (int antenna);

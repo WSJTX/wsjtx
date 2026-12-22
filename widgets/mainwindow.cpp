@@ -2001,6 +2001,63 @@ MainWindow::MainWindow(QDir const& temp_directory,
            [this] (IqSpectrumRow const& row) {
              if (m_iq_audio) m_iqWaterfall->addRow (row, static_cast<double> (m_operatingFrequency.rx ()));
            });
+  // A click in the IQ window acts as in the Wide Graph (left: Rx, Shift or
+  // right: Tx, Ctrl: both) when it lies from 200 to 5000 Hz above the dial. Only a
+  // click outside that range changes the radio frequency (the window sends it after
+  // the double-click interval): if the dial stays in the band in use, it moves so
+  // the clicked frequency falls at 1500 Hz, the audio frequencies chosen by the
+  // click are put there, and an armed Enable Tx is switched off.
+  connect (m_iqWaterfall, &IqWaterfall::frequencyClicked, this, [this] (double rf, IqWaterfall::Target target) {
+      constexpr int decode_low = 200, decode_high = 5000, retune_audio = 1500;
+      auto const dial = m_operatingFrequency.rx ();
+      if (!dial) return;
+      auto const apply = [this, target] (int audio) {
+          int const rx = ui->RxFreqSpinBox->value (), tx = ui->TxFreqSpinBox->value ();
+          switch (target)
+            {
+            case IqWaterfall::Target::Rx: setFreq4 (audio, tx); break;
+            case IqWaterfall::Target::Tx: setFreq4 (rx, audio); break;
+            case IqWaterfall::Target::Both: setFreq4 (audio, audio); break;
+            }
+        };
+      double const offset = rf - static_cast<double> (dial);
+      if (offset >= decode_low && offset <= decode_high)
+        apply (static_cast<int> (std::lround (offset)));
+      else if (rf > retune_audio && iqLabelRetuneStaysInBand (rf - retune_audio)
+               && requestNominalFrequencyChange (static_cast<Frequency> (std::llround (rf)) - retune_audio,
+                                                 FrequencyRequestOrigin::User))
+        {
+          apply (retune_audio);
+          // the next transmission would otherwise go out on the new frequency unasked
+          if (m_auto) auto_tx_mode (false);
+        }
+    });
+  // a double click on a call label sets up a QSO (DX call, grid, messages) but never enables Tx
+  connect (m_iqWaterfall, &IqWaterfall::callDoubleClicked, this,
+           [this] (QString const line, Qt::KeyboardModifiers modifiers) {     // a copy: the labels can be cleared meanwhile
+             if (m_mode != "FT8" && m_mode != "FT4" && m_mode != "JT65" && m_mode != "Q65") return;
+             QScopedValueRollback<bool> no_tx {m_suppressTxEnable, true};
+             doubleClickOnCall2 (line, QString {}, modifiers, QString {});
+           });
+  connect (m_iqWaterfall, &IqWaterfall::decodeAgainRequested, this, [this] {freezeDecode (2);});
+  // wheel over the window: up or down the band, an eighth of the view a notch
+  connect (m_iqWaterfall, &IqWaterfall::tuneRequested, this, [this] (double delta_hz) {
+      auto const dial = m_operatingFrequency.rx ();
+      double const target = static_cast<double> (dial) + delta_hz;
+      if (!dial || target <= 0.0) return;
+      requestNominalFrequencyChange (static_cast<Frequency> (std::llround (target)), FrequencyRequestOrigin::User);
+    });
+  // the Rx and Tx audio frequencies as bars, as in the Wide Graph
+  auto const iq_marks = [this] {
+      auto const bars = m_wideGraph->audioBars ();     // the Wide Graph's own modes and widths
+      m_iqWaterfall->setAudioMarks (ui->RxFreqSpinBox->value (), ui->TxFreqSpinBox->value (),
+                                    bars.rx ? bars.rx_bandwidth : -1.0, bars.tx ? bars.tx_bandwidth : -1.0,
+                                    bars.tx_offset);
+    };
+  connect (ui->RxFreqSpinBox, QOverload<int>::of (&QSpinBox::valueChanged), m_iqWaterfall, iq_marks);
+  connect (ui->TxFreqSpinBox, QOverload<int>::of (&QSpinBox::valueChanged), m_iqWaterfall, iq_marks);
+  connect (&m_config, &Configuration::transceiverIqSpectrum, m_iqWaterfall, iq_marks);
+  iq_marks ();
   // The receive antenna is remembered for each band. Nothing is sent to the radio until an antenna
   // has been chosen in the window; a stored RxAntenna of 1 or more (written whether or not one
   // was chosen) counts as chosen. The answer is stored, so it is decided once.
@@ -5328,6 +5385,24 @@ void MainWindow::paintEvent (QPaintEvent * event)
       m_startup_paint_reported = true;
       PerformanceTrace::finish_run (m_startup_trace_run, "ui.first_paint");
     }
+}
+
+// Rx goes onto the signal; Tx too unless Hold Tx Freq is checked. Shift or Ctrl still takes Tx there,
+// as a Band Activity double click does. (The line's own audio column, which a double click may have put
+// in Tx, is relative to the old dial and is not the signal's frequency here.)
+void MainWindow::iqPlaceOnSignal (int audio, Qt::KeyboardModifiers modifiers)
+{
+  bool const hold = ui->cbHoldTxFreq->isChecked ()
+    && !(modifiers & (Qt::ShiftModifier | Qt::ControlModifier));
+  setFreq4 (audio, hold ? ui->TxFreqSpinBox->value () : audio);
+}
+
+bool MainWindow::iqLabelRetuneStaysInBand (double hz)
+{
+  auto const dial = m_operatingFrequency.rx ();
+  if (m_config.bands ()->find (static_cast<Frequency> (std::llround (hz))) == m_config.bands ()->find (dial)) return true;
+  statusBar ()->showMessage (tr ("That would leave the band in use, so nothing was changed."), 8000);
+  return false;
 }
 
 QString MainWindow::iqAntennaKey (QString const& band)
@@ -8713,6 +8788,18 @@ void MainWindow::readFromStdout()                             //readFromStdout
           m_wideGraph->callUpdate (fields.destination, fields.sender, fields.cq,
                                    decodedtext0.frequencyOffset (), decodeContext.trPeriod,
                                    decodeContext.myCall, decodedtext0.string ());
+        }
+        // The IQ window also labels JT65 and Q65 (the Wide Graph does not).
+        if (m_iq_audio && m_iqWaterfall && ordinarily_displayed && !decodeContext.diskData
+            && (decodeContext.mode == "FT8" || decodeContext.mode == "FT4"
+                || decodeContext.mode == "JT65" || decodeContext.mode == "Q65")
+            && m_mode == decodeContext.mode && decodeContext.specOp != SpecOp::FOX) {
+          auto const& fields = decodedtext0.fields ();
+          m_iqWaterfall->callUpdate (fields.destination, fields.sender, fields.cq,
+                                     decodedtext0.frequencyOffset (),
+                                     static_cast<double> (m_operatingFrequency.rx ()),
+                                     decodeContext.trPeriod, decodeContext.myCall, decodedtext0.string (),
+                                     m_wideGraph->signalBandwidth ());
         }
         bool const evaluate_highlight_alerts = ordinarily_displayed || (m_config.alert_Enabled () && !m_muted);
         if (displayed || evaluate_highlight_alerts)
