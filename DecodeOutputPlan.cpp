@@ -344,13 +344,6 @@ namespace DecodeOutputPlan
     return false;
   }
 
-  bool workedRecentlyInTxLog (QString const& txLog, QString const& sender, QDate const& today, bool includeYesterday)
-  {
-    if (!today.isValid ()) return false;
-    return workedRecentlyInTxLog (txLog, sender, today.toString (Qt::ISODate),
-                                  today.addDays (-1).toString (Qt::ISODate), includeYesterday);
-  }
-
   SelectionExclusions selectionExclusions (QString const& sender, bool workedOnBand,
                                            SelectionFilterContext const& context)
   {
@@ -358,7 +351,7 @@ namespace DecodeOutputPlan
     return {
       context.ignoreListed && ignoreListContains (context.ignoreList, sender),
       context.ignoreWorkedOnBand && !context.bypass && workedOnBand,
-      context.ignoreWorkedToday && workedRecentlyInTxLog (context.txLog, sender, context.todayUtc, context.includeYesterday)
+      context.ignoreWorkedToday && context.ignoreWorkedToday (sender)
     };
   }
 
@@ -416,10 +409,7 @@ namespace DecodeOutputPlan
         return ignoreListContains (context.ignoreList, call);
       };
     if (context.hideWorkedToday && resolvedSender)
-      decodeContext.worked_today_ = [&context] (QString const& call) {
-        return workedRecentlyInTxLog(context.txLog, call, context.today, context.yesterday,
-                                     context.includeYesterday);
-      };
+      decodeContext.worked_today_ = context.workedRecently;
 
     QList<DecodeRules::PolicyRule> rules;
     QStringList reasons;
@@ -479,20 +469,6 @@ namespace DecodeOutputPlan
       }
     }
     return decision;
-  }
-
-  bool workedRecentlyInTxLog(QString const& txLog, QString const& call,
-                             QString const& today, QString const& yesterday,
-                             bool includeYesterday)
-  {
-    if (txLog.isEmpty() || call.isEmpty() || call == QLatin1String {"..."}) return false;
-    QString const timeAndCall = QStringLiteral (",[0-9]{2}:[0-9]{2}:[0-9]{2},")
-      + QRegularExpression::escape(call) + QLatin1Char (',');
-    auto matchesDate = [&] (QString const& date) {
-      if (date.isEmpty()) return false;
-      return txLog.contains(QRegularExpression {QRegularExpression::escape(date) + timeAndCall});
-    };
-    return matchesDate(today) || (includeYesterday && matchesDate(yesterday));
   }
 
   bool shouldDisplayLeft(bool averaged, QString const& mode, SpecOp specOp, bool filtered,

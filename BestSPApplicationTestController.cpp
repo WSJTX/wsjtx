@@ -465,7 +465,7 @@ bool BestSPApplicationTestController::run ()
   auto * scripted = static_cast<ScriptedDecoderBackend *> (backend_);
   if (!require (window_->m_config.unified_decode_rules_available (),
                 "The legacy profile did not migrate to Decode Rules.")) return false;
-  if (!previewRuleExamples ()) return false;
+  if (!previewRuleExamples () || !workedTodaySelections ()) return false;
   for (auto const& candidate : {QStringLiteral ("JA2BAD"), QStringLiteral ("VE3ABC")})
     {
       auto const payload = QStringLiteral ("CQ %1 FN31").arg (candidate);
@@ -620,6 +620,83 @@ bool BestSPApplicationTestController::run ()
     && competingCQSelections () && contextAndReplyPaths () && translatedSelections ()
     && settingsCQSelection () && pounceSelections () && hiddenDecodeAlert ()
     && customRowAndOverlayAcceptanceTest ();
+}
+
+bool BestSPApplicationTestController::workedTodaySelections ()
+{
+  scenario_ = "Worked Today selection and display";
+  auto& config = window_->m_config;
+  QFile log {config.writeable_data_dir ().absoluteFilePath ("wsjtx.log")};
+  if (!require (log.open (QIODevice::WriteOnly | QIODevice::NewOnly),
+                "Could not create the isolated text log.")) return false;
+  auto restore = qScopeGuard ([&] {
+    log.remove ();
+    window_->read_txLog ();
+    window_->ui->cbBypass->setChecked (false);
+    config.set_decode_rule_menu_switch ("IgnoreToday", false);
+    config.set_decode_rule_menu_switch ("HideToday", false);
+    config.set_decode_rule_menu_switch ("HighlightToday", false);
+  });
+  // Keep the live decode worked even if the test straddles UTC midnight.
+  auto const today = QDateTime::currentDateTimeUtc ().date ();
+  for (auto const& date : {today, today.addDays (1)})
+    {
+      auto const line = QStringLiteral ("%1,12:00:00,%1,12:01:00,JA1ABC,PM95,7.074000,FT8,-10,-12,,,,,,,\n")
+        .arg (date.toString (Qt::ISODate)).toUtf8 ();
+      if (!require (log.write (line) == line.size (), "Could not seed the isolated text log.")) return false;
+    }
+  log.close ();
+  window_->read_txLog ();
+
+  DecodeClassification facts;
+  facts.sender = "JA1ABC";
+  auto draft = config.builtin_decode_rules ();
+  draft.options.insert ("IgnoreToday", true);
+  auto const after_last_contact = today.addDays (2);
+  if (!require (!window_->selectionExclusions (facts, after_last_contact, &draft).workedRecently,
+                "Today's exclusion included yesterday without the option.")) return false;
+  draft.options.insert ("TwoDays", true);
+  if (!require (window_->selectionExclusions (facts, after_last_contact, &draft).workedRecently,
+                "The draft did not extend the exclusion to yesterday.")) return false;
+
+  if (!require (config.set_decode_rule_menu_switch ("HighlightToday", true),
+                "Could not enable Worked Today highlighting.")) return false;
+  for (bool ignore : {false, true})
+    {
+      if (!require (config.set_decode_rule_menu_switch ("IgnoreToday", ignore)
+                    && config.set_decode_rule_menu_switch ("HideToday", !ignore),
+                    "Could not configure Worked Today filters.")) return false;
+      for (bool bypass : {false, true})
+        {
+          if (!startRequest (14080000, QString {"%1 Today with BP %2"}
+                             .arg (ignore ? "Ignore" : "Hide", bypass ? "on" : "off"))) return false;
+          window_->ui->cbBypass->setChecked (bypass);
+          auto * pane = window_->ui->decodedTextBrowser;
+          pane->clear ();
+          if (!record ("CQ JA1ABC PM95")) return false;
+          auto const samples = window_->decodeRuleSamples ();
+          if (!require (!samples.isEmpty () && samples.first ().context.legacy_sender_ == "JA1ABC",
+                        "The logged caller was missing from the preview samples.")) return false;
+          auto const& rules = config.builtin_decode_rules ();
+          auto const preview = window_->previewBuiltinDecodeRules (rules, samples.first ());
+          bool const hidden = !ignore && !bypass;
+          bool const excluded = ignore || hidden;
+          if (!require (pane->toPlainText ().contains ("CQ JA1ABC PM95") == !hidden
+                        && preview.hides_band_activity == hidden
+                        && preview.filters_automatic_selection == excluded,
+                        "Worked Today visibility or selection disagreed with preview.")) return false;
+          auto const highlights = window_->workedStatusHighlights (samples.first ().context);
+          if (!require (highlights.contains (qMakePair (QStringLiteral ("JA1ABC"), Theme::Text::Ignored)),
+                        "Worked Today did not highlight the received sender.")) return false;
+          auto example = samples.first ();
+          example.example.emplace ();
+          auto const synthetic = window_->previewBuiltinDecodeRules (rules, example);
+          if (!require (!synthetic.hides_band_activity && !synthetic.filters_automatic_selection,
+                        "The operator's text log affected a synthetic example.")) return false;
+          if (!record ("CQ W1AW FN31") || !complete (excluded ? "W1AW" : "JA1ABC")) return false;
+        }
+    }
+  return true;
 }
 
 bool BestSPApplicationTestController::decodeRuleRecovery ()

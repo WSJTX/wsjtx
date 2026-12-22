@@ -61,7 +61,6 @@ extern bool programStart;
 extern int m_msk144_tr;
 extern int m_msk144_tr2;
 extern int m_msk144_tr6;
-extern QString txLog;
 extern QString ignoreList;
 extern QString ALLCALL7;
 extern QString m_hisCall0;

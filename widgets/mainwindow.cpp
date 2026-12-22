@@ -183,6 +183,7 @@
 #include "FoxOperatorActions.hpp"
 #include "DecodedMessageReaction.hpp"
 #include "DecodeOutputPlan.hpp"
+#include "TxLog.hpp"
 #include "SuperFoxTxPlanner.h"
 #include "widgets/QSYMessage.h"
 #include "widgets/QSYMessageCreator.h"
@@ -489,7 +490,6 @@ bool programStart = true;
 int m_msk144_tr {30};
 int m_msk144_tr2 {30};
 int m_msk144_tr6 {15};
-QString txLog;
 QString ignoreList;
 QString ALLCALL7 = "";
 QString m_hisCall0 = "";
@@ -497,6 +497,15 @@ QSet<QString> earlyDecodeKeys;
 
 namespace
 {
+  TxLog txLog;
+
+  auto recentLookup (QDate todayUtc, bool includeYesterday, bool example = false)
+  {
+    return [todayUtc, includeYesterday, example] (QString const& call) {
+      return !example && txLog.workedRecently (call, todayUtc, includeYesterday);
+    };
+  }
+
   bool ignoredCall (QString const& callsign)
   {
     return DecodeOutputPlan::ignoreListContains (ignoreList, callsign);
@@ -538,7 +547,7 @@ namespace
   {
     if (bypass) return {};
     if (hideIgnored && ignoredCall (call)) return QStringLiteral ("HideIgnored");
-    if (hideToday && DecodeOutputPlan::workedRecentlyInTxLog (txLog, call, QDateTime::currentDateTimeUtc ().date (), includeYesterday))
+    if (hideToday && txLog.workedRecently (call, QDateTime::currentDateTimeUtc ().date (), includeYesterday))
       return QStringLiteral ("HideToday");
     return {};
   }
@@ -17869,17 +17878,19 @@ void MainWindow::check_button_color()
 
 void MainWindow::read_txLog()
 {
-    auto const previous = txLog;
     QFile logfile {writable_file_path (m_config.writeable_data_dir (), "wsjtx.log")};
-    if(logfile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    QString text;
+    if (logfile.open (QIODevice::ReadOnly | QIODevice::Text)) {
         auto loaded = read_qso_text (logfile);
         if (!loaded) return;
-        txLog = std::move (*loaded);
-        logfile.close();
-    } else if (!logfile.exists ()) {
-        txLog.clear ();
-    }
-    if (txLog != previous) refreshCallRosterPresentation ();
+        text = std::move (*loaded);
+        logfile.close ();
+    } else if (logfile.exists ()) return;
+    if (!txLog.replaceText (std::move (text))) return;
+    if (ui->actionIgnoreToday->isChecked () || ui->actionHideToday->isChecked ()
+        || ui->actionHighlightToday->isChecked ())
+      txLog.prepare (QDateTime::currentDateTimeUtc ().date ());
+    refreshCallRosterPresentation ();
 }
 
 void MainWindow::on_actionErase_Tx_Log_triggered()
@@ -17889,7 +17900,7 @@ void MainWindow::on_actionErase_Tx_Log_triggered()
   if(ret==MessageBox::Yes) {
     QFile logFile {writable_file_path (m_config.writeable_data_dir (), "wsjtx.log")};
     logFile.remove();
-    txLog = "";
+    txLog.clear ();
     refreshCallRosterPresentation ();
   }
 }
@@ -18155,7 +18166,6 @@ DecodeOutputPlan::VisibilityFilterContext MainWindow::visibilityFilterContext (D
   visibility.hideAntarctica = enabled (ui->actionHideAN, QStringLiteral ("HideAN"));
   visibility.hideIgnored = enabled (ui->actionHideIgnored, QStringLiteral ("HideIgnored"));
   visibility.hideWorkedToday = enabled (ui->actionHideToday, QStringLiteral ("HideToday"));
-  visibility.includeYesterday = rules.enabled (QStringLiteral ("TwoDays"));
   return visibility;
 }
 
@@ -18211,15 +18221,10 @@ DecodeOutputPlan::SelectionExclusions MainWindow::selectionExclusions (
   DecodeOutputPlan::SelectionFilterContext context;
   context.ignoreListed = enabled (ui->actionIgnoreIgnored, QStringLiteral ("IgnoreIgnored"));
   context.ignoreWorkedOnBand = enabled (ui->actionIgnoreB4, QStringLiteral ("IgnoreB4"));
-  context.ignoreWorkedToday = enabled (ui->actionIgnoreToday, QStringLiteral ("IgnoreToday"));
   context.bypass = ui->cbBypass->isChecked ();
   if (!example && context.ignoreListed) context.ignoreList = ignoreList;
-  if (!example && context.ignoreWorkedToday)
-    {
-      context.includeYesterday = draft ? draft->enabled (QStringLiteral ("TwoDays")) : m_config.twoDays ();
-      context.txLog = txLog;
-      context.todayUtc = todayUtc;
-    }
+  if (!example && enabled (ui->actionIgnoreToday, QStringLiteral ("IgnoreToday")))
+    context.ignoreWorkedToday = recentLookup (todayUtc, draft ? draft->enabled (QStringLiteral ("TwoDays")) : m_config.twoDays ());
   return DecodeOutputPlan::selectionExclusions (facts.sender, facts.workedOnBand && facts.workedOnBand->call, context);
 }
 
@@ -18238,15 +18243,10 @@ DecodeOutputPlan::KeywordFilterDecision MainWindow::decodeFilterDecision (
   auto visibility = visibilityFilterContext (draft);
   visibility.alreadyFiltered = keywordDecision.filtered;
   visibility.alwaysPassed = keywordDecision.alwaysPassed;
-  if (!sample || !sample->example) {
-    visibility.ignoreList = ignoreList;
-    visibility.txLog = txLog;
-  }
-  if (visibility.hideWorkedToday) {
-    auto const date = QDateTime::currentDateTimeUtc ().date ();
-    visibility.today = date.toString (Qt::ISODate);
-    visibility.yesterday = date.addDays (-1).toString (Qt::ISODate);
-  }
+  if (!sample || !sample->example) visibility.ignoreList = ignoreList;
+  if (visibility.hideWorkedToday)
+    visibility.workedRecently = recentLookup (QDateTime::currentDateTimeUtc ().date (),
+                                              rules.enabled (QStringLiteral ("TwoDays")), sample && sample->example);
   visibility.countryName = [this, classification, sample] (QString const& deCall) {
     auto const entity_view = m_config.include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
     if (classification && classification->sender == deCall && classification->entity)
@@ -18390,17 +18390,7 @@ DecodeRules::DecodeContext MainWindow::decodeRuleContext (DecodedText const& dec
       cache.insert (key, callB4onBand);
       return callB4onBand;
     };
-  auto const now_utc = QDateTime::currentDateTimeUtc ();
-  auto const today = now_utc.toString ("yyyy-MM-dd");
-  auto const yesterday = now_utc.addDays (-1).toString ("yyyy-MM-dd");
-  context.worked_today_ = [today, yesterday, two_days = m_config.twoDays (), cache = QMap<QString, bool> {}]
-    (QString const& call) mutable {
-      auto const cached = cache.constFind (call);
-      if (cached != cache.cend ()) return cached.value ();
-      bool const worked = DecodeOutputPlan::workedRecentlyInTxLog (txLog, call, today, yesterday, two_days);
-      cache.insert (call, worked);
-      return worked;
-    };
+  context.worked_today_ = recentLookup (QDateTime::currentDateTimeUtc ().date (), m_config.twoDays ());
   context.ignored_ = [cache = QMap<QString, bool> {}] (QString const& call) mutable {
     auto const cached = cache.constFind (call);
     if (cached != cache.cend ()) return cached.value ();
@@ -18726,9 +18716,8 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
       context.worked_before_ = [&classification] (QString const&, QString const&) {
         return classification.workedOnBand && classification.workedOnBand->call;
       };
-      context.worked_today_ = [include_yesterday, &sample] (QString const& call) {
-        return !sample.example && DecodeOutputPlan::workedRecentlyInTxLog (txLog, call, QDateTime::currentDateTimeUtc ().date (), include_yesterday);
-      };
+      context.worked_today_ = recentLookup (QDateTime::currentDateTimeUtc ().date (), include_yesterday,
+                                            sample.example.has_value ());
       context.ignored_ = [&sample] (QString const& call) {return !sample.example && ignoredCall (call);};
       HighlightPolicies::WorkedStatusHighlighter highlighter;
       for (auto const& match : highlighter.evaluate (status, context))
@@ -19082,7 +19071,7 @@ void MainWindow::updateRespondTarget(const DecodedText& decodedtext, bool pounce
     && pouncePolicy == AutoRespondPolicy::MaxDistance
     && ui->respondComboBox->isVisible()
     && deGrid.contains(MainWindow::grid_regexp)
-    && !txLog.contains(deCall);
+    && !txLog.containsText (deCall);
   bool const selectCurrentDistance = currentPeriodCaller
     && AutoRespondPolicy::MaxDistance == periodPolicy;
   if (selectPounceDistance || selectCurrentDistance) {
@@ -19114,7 +19103,7 @@ void MainWindow::updateRespondTarget(const DecodedText& decodedtext, bool pounce
     && !fullDuplexBlocked
     && pouncePolicy == AutoRespondPolicy::MaxSignal
     && ui->respondComboBox->isVisible()
-    && !txLog.contains(deCall);
+    && !txLog.containsText (deCall);
   bool const selectCurrentMaximum = currentPeriodCaller
     && AutoRespondPolicy::MaxSignal == periodPolicy;
   if ((selectPounceMaximum || selectCurrentMaximum)
@@ -19138,7 +19127,7 @@ void MainWindow::updateRespondTarget(const DecodedText& decodedtext, bool pounce
     && !fullDuplexBlocked
     && pouncePolicy == AutoRespondPolicy::MinSignal
     && ui->respondComboBox->isVisible()
-    && !txLog.contains(deCall);
+    && !txLog.containsText (deCall);
   bool const selectCurrentMinimum = currentPeriodCaller
     && AutoRespondPolicy::MinSignal == periodPolicy;
   if ((selectPounceMinimum || selectCurrentMinimum)

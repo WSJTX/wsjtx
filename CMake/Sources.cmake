@@ -141,6 +141,7 @@ set (wsjt_qt_CXXSRCS
   MessageFilterLogic.cpp
   MessageFilterVisibility.cpp
   DecodeOutputPlan.cpp
+  TxLog.cpp
   DecodeEventLine.cpp
   DecodedGridHistory.cpp
   DecodedMessageReaction.cpp

@@ -44,6 +44,7 @@ private:
   void prepare ();
   bool waitUntil (std::function<bool()> const&, QString const& failure);
   bool run ();
+  bool workedTodaySelections ();
   bool armingEligibility ();
   bool audioFrequencyChanges ();
   bool competingCQSelections ();

@@ -157,10 +157,7 @@ namespace DecodeOutputPlan
     bool hideIgnored {false};
     QString ignoreList;
     bool hideWorkedToday {false};
-    bool includeYesterday {false};
-    QString txLog;
-    QString today;
-    QString yesterday;
+    std::function<bool (QString const&)> workedRecently;
     // Lazy resolvers so expensive logbook lookups run only when a matching
     // hide filter is enabled and the message was not always-passed.
     std::function<QString (QString const& deCall)> countryName;
@@ -179,12 +176,9 @@ namespace DecodeOutputPlan
   {
     bool ignoreListed {false};
     bool ignoreWorkedOnBand {false};
-    bool ignoreWorkedToday {false};
-    bool includeYesterday {false};
     bool bypass {false};
     QString ignoreList;
-    QString txLog;
-    QDate todayUtc;
+    std::function<bool (QString const&)> ignoreWorkedToday;
   };
 
   struct SelectionExclusions
@@ -198,7 +192,6 @@ namespace DecodeOutputPlan
 
   SelectionExclusions selectionExclusions (QString const& sender, bool workedOnBand,
                                            SelectionFilterContext const& context);
-  bool workedRecentlyInTxLog (QString const& txLog, QString const& sender, QDate const& today, bool includeYesterday);
 
   struct ExperimentalFilterContext
   {
@@ -261,9 +254,6 @@ namespace DecodeOutputPlan
                                             KeywordFilterContext const& context);
   VisibilityFilterDecision decideVisibilityFilter(DecodedText const& message,
                                                   VisibilityFilterContext const& context);
-  bool workedRecentlyInTxLog(QString const& txLog, QString const& call,
-                             QString const& today, QString const& yesterday,
-                             bool includeYesterday);
   bool shouldDisplayLeft(bool averaged, QString const& mode, SpecialOperatingActivity specOp,
                          bool filtered, bool filtersForWaitAndPounceOnly);
   RoutingDecision decideRouting(DecodedText const& originalMessage, DecodedText const& displayMessage,
