@@ -626,22 +626,29 @@
  *      the text is non-empty after stripping JTTY filler. Review of
  *      retained audio does not send JTTYText. Start is the UTC start
  *      of the transmission and Delta frequency is the rounded receive
- *      offset in Hz. Message id is stable while a transmission grows;
+ *      offset in Hz. Start is invalid when the source is a .wav file
+ *      whose name carries no usable timestamp: listeners will see a
+ *      null QDateTime and should fall back to their own arrival time.
+ *      Message id is stable while a transmission grows;
  *      listeners key on (Id, Message id). Message id restarts at 1
  *      each time WSJT-X starts, so (Id, Message id) is unique only
  *      within one run; listeners should also compare Start to tell
  *      messages apart across a restart. Text contains the whole
  *      message so far, with filler stripped, allowing recovery after
- *      a missed datagram. Complete is false while growing and true on
- *      any terminal update. A message may receive more than one
+ *      a missed datagram. Complete is false while the message is
+ *      growing and true once reception has ended. Ending includes a
+ *      reception that was interrupted or that expired, so Complete
+ *      does not mean the text is a complete message -- only that no
+ *      more of it is coming. A message may receive more than one
  *      terminal update, so Complete = true can repeat for the same
  *      message; listeners should treat a repeat as a replacement of
  *      that message, not a new one. Off air is true for a .wav source,
- *      as for Decode. Live text is sent only while WSJT-X is on the
- *      dial frequency it was received on, so the frequency in Status
- *      applies to it; text received before a change of dial frequency
- *      is not sent after it. Older listeners ignore this new message
- *      type.
+ *      as for Decode. Live text is sent only when the current dial
+ *      frequency matches the one it was received on, so the frequency
+ *      in Status applies to it. That is a check made as each update is
+ *      sent, not a guarantee about the whole message: tuning away and
+ *      back can still let a queued update through. Older listeners
+ *      ignore this new message type.
  */
 
 #include <QDataStream>

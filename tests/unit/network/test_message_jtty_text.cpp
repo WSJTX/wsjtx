@@ -97,6 +97,37 @@ private slots:
     QVERIFY (decodes.isEmpty ());
   }
 
+  // A .wav whose name carries no usable timestamp leaves Start invalid. The
+  // display has its own fallback; the wire does not, so listeners see a null
+  // QDateTime and the protocol notes tell them to use their arrival time.
+  void anInvalidStartSurvivesTheRoundTrip ()
+  {
+    QString const id {"WSJT-X"};
+    QDateTime const start {};   // as m_UTCdiskDateTime is left when parsing fails
+    QVERIFY (!start.isValid ());
+    QByteArray message;
+    NetworkMessage::Builder out {&message, NetworkMessage::JTTYText, id, 3};
+    out << qint64 {7} << start << quint32 {1500} << qint32 {-8}
+        << QByteArray {"CQ K1ABC"} << false << true;
+    QCOMPARE (out.status (), QDataStream::Ok);
+    NetworkMessage::Reader in {message};
+    qint64 read_id {};
+    QDateTime read_start {QDate {2000, 1, 1}, QTime {0, 0}, Qt::UTC};   // must be overwritten
+    quint32 read_frequency {};
+    qint32 read_snr {};
+    QByteArray read_text;
+    bool read_complete {}, read_off_air {};
+    in >> read_id >> read_start >> read_frequency >> read_snr >> read_text
+       >> read_complete >> read_off_air;
+    QCOMPARE (in.status (), QDataStream::Ok);
+    QVERIFY (in.atEnd ());
+    // The invalid time travels as invalid rather than as an epoch or a throw.
+    QVERIFY (!read_start.isValid ());
+    QCOMPARE (read_id, qint64 {7});
+    QCOMPARE (QString::fromUtf8 (read_text), QStringLiteral ("CQ K1ABC"));
+    QCOMPARE (read_off_air, true);
+  }
+
   void clientSendsGrowingAndCompleteText ()
   {
     QUdpSocket receiver;
