@@ -517,6 +517,17 @@ public:
   // Attenuation of the audio made from the radio IQ stream, in dB (0 to 90), applied at once
   Q_SLOT void transceiver_iq_attenuation (int db);
 
+  // Transmit antenna of a radio IQ slice, same numbering; 0 sends no command. Only an explicit
+  // operator choice calls this; the receive antenna never changes it.
+  Q_SLOT void transceiver_tx_antenna (int antenna);
+
+  // While set, transmission is held (radio_mode_ready () is false): the transmit antenna of the
+  // band in use has not been confirmed by the operator, or the radio does not report it.
+  void set_tx_antenna_hold (bool hold);
+  bool tx_antenna_hold () const;
+
+  void set_rig_restore_hold (bool hold);
+  bool rig_restore_hold () const;
   // Set modulation start TCI audio
   //
   Q_SLOT void transceiver_modulator_start (TxEvidence::TxRequest request = {});
@@ -586,6 +597,7 @@ public:
   Q_SIGNAL void transceiver_TCIframesWritten (qint64) const;
   Q_SIGNAL void transceiverReceiveAudio (ReceiveAudio) const;
   Q_SIGNAL void transceiverReceiveStatus (QString const&) const;
+  Q_SIGNAL void transceiverAntennas (int rx, int tx) const;   // as the radio reports them, 1 up, 0 unknown
   Q_SIGNAL void transceiverIqSpectrum (IqSpectrumRow const&) const;
   Q_SIGNAL void continuousAudioAvailable (JttyReceiveMailboxPtr) const;
   Q_SIGNAL void continuousReceptionStopped (JttyReceiveMailboxPtr) const;

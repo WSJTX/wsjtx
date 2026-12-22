@@ -155,7 +155,7 @@ bool MainWindow::prepareAutoTxEnable (TxControlOrigin origin, TxEnableIntent int
 {
   if (!canEnableAutoTx (origin, intent)) return false;
   cancelRigTune ();
-  if (m_config.prepare_radio_mode ()) return true;
+  if (!m_config.tx_antenna_hold () && m_config.prepare_radio_mode ()) return true;
   updateRadioModeStatus ();
   return false;
 }
@@ -504,7 +504,8 @@ void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
   if (checked) endQsoRepeat (QsoRepeatEnd::Superseded);
   cancelRigTune ();
   bool const recovering_mode = checked && !m_config.radio_mode_ready ();
-  if (checked && ((origin == TxControlOrigin::Automatic && m_config.radio_mode_yielded ())
+  if (checked && (m_config.tx_antenna_hold ()
+                  || (origin == TxControlOrigin::Automatic && m_config.radio_mode_yielded ())
                   || !m_config.prepare_radio_mode ()))
     {
       ui->tuneButton->setChecked (false);

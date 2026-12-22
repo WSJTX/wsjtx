@@ -20,6 +20,8 @@ namespace
 
     QVector<double> applied_periods;
     QStringList events;
+    QVector<int> rx_antennas;
+    QVector<int> tx_antennas;
     QVector<double> iq_centers;
     QVector<bool> ptt_calls;
     double backend_period {15.0};
@@ -50,6 +52,9 @@ namespace
     {
       events.append (QStringLiteral ("modulator"));
     }
+
+    void do_rx_antenna (int antenna) override {rx_antennas.append (antenna);}
+    void do_tx_antenna (int antenna) override {tx_antennas.append (antenna);}
     bool do_iq_center (double hz) override {iq_centers.append (hz); return accept_iq_center;}
   };
 
@@ -161,6 +166,45 @@ private slots:
     QCOMPARE (rig.applied_periods, expected);
     QCOMPARE (rig.backend_period, 120.0);
   }
+
+  void receive_antenna_never_sends_a_transmit_antenna ()
+  {
+    Transceiver::logger_type logger {
+      boost::log::keywords::channel = "TEST"};
+    PeriodRecordingTransceiver rig {&logger};
+    auto state = online_state ();
+    rig.set (state, 1);
+    state.rx_antenna (6);
+    rig.set (state, 2);
+    state.rx_antenna (2);
+    rig.set (state, 3);
+
+    QVector<int> const rx {6, 2};
+    QCOMPARE (rig.rx_antennas, rx);
+    QVERIFY (rig.tx_antennas.isEmpty ());
+  }
+
+  void transmit_antenna_is_sent_only_when_it_changes ()
+  {
+    Transceiver::logger_type logger {
+      boost::log::keywords::channel = "TEST"};
+    PeriodRecordingTransceiver rig {&logger};
+    auto state = online_state ();
+    rig.set (state, 1);
+    state.tx_antenna (4);
+    rig.set (state, 2);
+    rig.set (state, 3);
+    state.rx_antenna (5);
+    rig.set (state, 4);
+    state.tx_antenna (0);
+    rig.set (state, 5);
+
+    QVector<int> const tx {4, 0};
+    QCOMPARE (rig.tx_antennas, tx);
+    QVector<int> const rx {5};
+    QCOMPARE (rig.rx_antennas, rx);
+  }
+
   void the_iq_center_is_sent_only_when_it_changes ()
   {
     Transceiver::logger_type logger {

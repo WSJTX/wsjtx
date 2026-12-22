@@ -1329,6 +1329,14 @@ private:
   int m_iqBandAntenna {1};                 // the antenna the band now in use is using
   bool m_iqAntennaChosen {false};          // the operator has chosen an antenna in the window
   static QString iqAntennaKey (QString const& band);
+  static QString iqTxAntennaKey (QString const& band);
+  int m_iqTxReported {0};                  // the transmit antenna the radio reports, 0 unknown
+  int m_iqTxHold {0};                      // IqTxAntennaView::Hold of the last check
+  bool m_iqTxResent {false};               // the stored port was sent again since the band, rig or choice changed
+  void iqTxAntennaCheck ();                // shows the transmit antenna and holds Tx until it is confirmed
+  void iqSendTxAntenna (int port);
+  bool iqTxKeyed () const;                 // a transmission, PTT request or rig tune is under way
+  std::optional<int> iqStoredTxAntenna (QString const& band) const;   // the confirmed port of a band, if valid
   QAction * m_actionIqSpectrum {nullptr};
   QScopedPointer<EchoGraph> m_echoGraph;
   QScopedPointer<FastGraph> m_fastGraph;

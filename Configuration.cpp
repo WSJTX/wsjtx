@@ -946,6 +946,10 @@ public:
   void transceiver_rx_antenna (int);
   void transceiver_iq_center (double);
   void transceiver_iq_attenuation (int);
+  void transceiver_tx_antenna (int);
+  bool tx_antenna_hold_ {false};
+  bool rig_restore_hold_ {false};
+  bool mode_policy_ready () const;
   void transceiver_modulator_start (TxEvidence::TxRequest const&);
   void transceiver_enqueue_jtty_pcm (QByteArray const&, TxAudioQueueEpoch, qint64);
   void transceiver_clear_jtty_pcm (TxAudioQueueEpoch);
@@ -2191,10 +2195,35 @@ bool Configuration::prepare_radio_mode ()
   return !rig_unavailable () && m_->prepare_radio_mode ();
 }
 
+bool Configuration::impl::mode_policy_ready () const
+{
+  return configured_mode () == Transceiver::UNK || operating_rig_is_dummy ()
+    || radio_mode_policy_.ready ();
+}
+
 bool Configuration::radio_mode_ready () const
 {
-  return m_->configured_mode () == Transceiver::UNK || m_->operating_rig_is_dummy ()
-    || m_->radio_mode_policy_.ready ();
+  return !m_->tx_antenna_hold_ && !rig_restore_hold () && m_->mode_policy_ready ();
+}
+
+void Configuration::set_rig_restore_hold (bool hold)
+{
+  m_->rig_restore_hold_ = hold;
+}
+
+bool Configuration::rig_restore_hold () const
+{
+  return m_->rig_restore_hold_ && m_->radio_iq_rig_;
+}
+
+void Configuration::set_tx_antenna_hold (bool hold)
+{
+  m_->tx_antenna_hold_ = hold;
+}
+
+bool Configuration::tx_antenna_hold () const
+{
+  return m_->tx_antenna_hold_;
 }
 
 bool Configuration::radio_mode_yielded () const
@@ -2313,6 +2342,12 @@ void Configuration::transceiver_iq_attenuation (int db)
 {
   if (!m_->can_control_rig ("transceiver_iq_attenuation")) return;
   m_->transceiver_iq_attenuation (db);
+}
+
+void Configuration::transceiver_tx_antenna (int antenna)
+{
+  if (!m_->can_control_rig ("transceiver_tx_antenna")) return;
+  m_->transceiver_tx_antenna (antenna);
 }
 
 void Configuration::transceiver_modulator_start (TxEvidence::TxRequest request)
@@ -6768,6 +6803,12 @@ void Configuration::impl::on_test_PTT_push_button_clicked (bool checked)
       if (!rig_reported_online ())
         set_test_ptt_state (TestPttState::Opening,
           tr ("Opening the radio. Click Cancel PTT test to cancel."));
+      else if (tx_antenna_hold_)
+        {
+          set_test_ptt_state (TestPttState::Idle,
+            tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
+                "Choose or confirm it in the Radio IQ Spectrum window first."));
+        }
       else if (self_->radio_mode_ready ())
         {
           set_test_ptt_state (TestPttState::Active);
@@ -8357,6 +8398,7 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           rig_connections_ << connect (rig.get (), &Transceiver::tciframeswritten, this, &Configuration::impl::handle_transceiver_tciframeswritten);
           rig_connections_ << connect (rig.get (), &Transceiver::receiveAudio, self_, &Configuration::transceiverReceiveAudio);
           rig_connections_ << connect (rig.get (), &Transceiver::receiveStatus, self_, &Configuration::transceiverReceiveStatus);
+          rig_connections_ << connect (rig.get (), &Transceiver::antennasReported, self_, &Configuration::transceiverAntennas);
           qRegisterMetaType<IqSpectrumRow> ("IqSpectrumRow");
           rig_connections_ << connect (rig.get (), &Transceiver::iqSpectrum, self_, &Configuration::transceiverIqSpectrum);
           rig_connections_ << connect (rig.get (), &Transceiver::continuousAudioAvailable,
@@ -8751,7 +8793,7 @@ void Configuration::impl::dispatch_frequencies ()
         }
       else if (path == RigFrequency::Path::Rx && mode_awaits_frequency_)
         {
-          if (self_->radio_mode_ready ()) mode_awaits_frequency_ = false;
+          if (mode_policy_ready ()) mode_awaits_frequency_ = false;
           else mode = configured_mode ();
         }
       if (path == RigFrequency::Path::Rx && mode != Transceiver::UNK) mode_held_by_deferral_ = false;
@@ -9017,6 +9059,16 @@ void Configuration::impl::transceiver_iq_attenuation (int db)
   if (cached_rig_state_.iq_attenuation () != db)
     {
       cached_rig_state_.iq_attenuation (db);
+      send_transceiver ();
+    }
+}
+
+void Configuration::impl::transceiver_tx_antenna (int antenna)
+{
+  cached_rig_state_.online (true); // we want the rig online
+  if (cached_rig_state_.tx_antenna () != antenna)
+    {
+      cached_rig_state_.tx_antenna (antenna);
       send_transceiver ();
     }
 }

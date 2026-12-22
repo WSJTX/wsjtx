@@ -89,6 +89,7 @@ QDebug operator << (QDebug d, Transceiver::TransceiverState const& s)
     << "; RX_ANTENNA: " << s.rx_antenna_
     << "; IQ_CENTER: " << s.iq_center_
     << "; IQ_ATTENUATION: " << s.iq_attenuation_
+    << "; TX_ANTENNA: " << s.tx_antenna_
     << "; SYMBOLSLENGTH: " << s.tx_request_.symbols_length
     << "; FRAMESPERSYMBOL: " << s.tx_request_.frames_per_symbol
     << "; TRFREQUENCY: " << s.tx_request_.frequency_hz << "Hz"
@@ -160,6 +161,7 @@ bool differs_except_meters (Transceiver::TransceiverState const& lhs, Transceive
     || lhs.rx_antenna_ != rhs.rx_antenna_
     || lhs.iq_center_ != rhs.iq_center_
     || lhs.iq_attenuation_ != rhs.iq_attenuation_
+    || lhs.tx_antenna_ != rhs.tx_antenna_
     || lhs.tx_request_ != rhs.tx_request_
     || lhs.spread_ != rhs.spread_
     || lhs.nsym_ != rhs.nsym_

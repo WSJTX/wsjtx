@@ -134,6 +134,7 @@ public:
       , rx_antenna_ {0}
       , iq_center_ {0.0}
       , iq_attenuation_ {0}
+      , tx_antenna_ {0}
       ,	spread_ {0.0}
       ,	nsym_ {79}
       , volume_ {0}
@@ -177,6 +178,9 @@ public:
     double iq_center () const {return iq_center_;}
     // Attenuation in dB (0 to 90) applied to the audio made from the radio IQ stream; 0 leaves it as it is.
     int iq_attenuation () const {return iq_attenuation_;}
+    // Transmit antenna of a radio IQ slice, 1 up as above; 0 leaves it as it is. Set only by an
+    // explicit operator choice, never as a side effect of the receive antenna.
+    int tx_antenna () const {return tx_antenna_;}
     unsigned symbolslength () const {return tx_request_.symbols_length;}
     double framespersymbol () const {return tx_request_.frames_per_symbol;}
     double trfrequency () const {return tx_request_.frequency_hz;}
@@ -224,6 +228,7 @@ public:
     void rx_antenna (int antenna) {rx_antenna_ = antenna;}
     void iq_center (double hz) {iq_center_ = hz;}
     void iq_attenuation (int db) {iq_attenuation_ = db;}
+    void tx_antenna (int antenna) {tx_antenna_ = antenna;}
     void symbolslength (unsigned symbolslength) {tx_request_.symbols_length = symbolslength;}
     void framespersymbol (double framespersymbol) {tx_request_.frames_per_symbol = framespersymbol;}
     void trfrequency (double trfrequency) {tx_request_.frequency_hz = trfrequency;}
@@ -269,6 +274,7 @@ public:
     int rx_antenna_;
     double iq_center_;
     int iq_attenuation_;
+    int tx_antenna_;
     TxEvidence::TxRequest tx_request_;
     double spread_;
     int nsym_;
@@ -339,6 +345,9 @@ public:
 
   // A condition the operator should know about that stops or degrades
   Q_SIGNAL void receiveStatus (QString const& message);
+
+  // The receive and transmit antenna ports the radio reports for the slice, 1 up (0 unknown).
+  Q_SIGNAL void antennasReported (int rx, int tx);
 
   // Wideband spectrum of a radio IQ stream (see IqWaterfall).
   Q_SIGNAL void iqSpectrum (IqSpectrumRow const& row);

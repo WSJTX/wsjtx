@@ -1221,6 +1221,22 @@ void HamlibTransceiver::do_iq_attenuation (int db)
   if (m_->iq_receiver_) m_->iq_receiver_->setGainDb (-static_cast<double> (std::clamp (db, 0, 90)));
 }
 
+void HamlibTransceiver::do_tx_antenna (int antenna)
+{
+  // Only an explicit RIG_VFO_TX request sets the transmit antenna; Hamlib checks the port against
+  // the list the slice that keys reports.
+  if (!m_->iq_receiver_ || antenna < 1 || antenna > 6) return;
+  value_t option;
+  std::memset (&option, 0, sizeof option);
+  int const rc = rig_set_ant (m_->rig_.data (), RIG_VFO_TX, static_cast<ant_t> (RIG_ANT_1 << (antenna - 1)), option);
+  CAT_TRACE ("IQ transmit antenna " << antenna << " rc " << rc);
+  if (rc != RIG_OK)
+    {
+      static char const * const names[] {"ANT1", "ANT2", "RX A", "XVTR A", "RX B", "XVTR B"};
+      Q_EMIT receiveStatus (tr ("The radio did not accept transmit antenna %1").arg (names[antenna - 1]));
+    }
+}
+
 void HamlibTransceiver::do_blocksize (qint32 frames)
 {
   if (m_->iq_receiver_) m_->iq_receiver_->setBlockFrames (frames);
@@ -1583,6 +1599,23 @@ void HamlibTransceiver::do_poll ()
             }
         }
       if (status.in_range) m_->iq_retunes_ = 0;
+    }
+
+  if (m_->iq_receiver_ && m_->iq_receiver_->running ())
+    {
+      // What the radio says its antennas are, so the window shows the truth.
+      value_t option;
+      std::memset (&option, 0, sizeof option);
+      ant_t curr {RIG_ANT_NONE}, tx_ant {RIG_ANT_NONE}, rx_ant {RIG_ANT_NONE};
+      vfo_t const ant_vfo = has_vfo (m_->rig_.data (), RIG_VFO_B) ? RIG_VFO_CURR : RIG_VFO_MAIN;
+      if (RIG_OK == rig_get_ant (m_->rig_.data (), ant_vfo, RIG_ANT_CURR, &option, &curr, &tx_ant, &rx_ant))
+        {
+          auto const port = [] (ant_t a) {
+            for (int i = 0; i < 6; ++i) if (a == (RIG_ANT_1 << i)) return i + 1;
+            return 0;
+          };
+          Q_EMIT antennasReported (port (rx_ant), port (tx_ant));
+        }
     }
 
   if (m_->get_vfo_works_ && rig_get_function_ptr (m_->model_, RIG_FUNCTION_GET_VFO))

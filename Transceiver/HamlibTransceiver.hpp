@@ -44,6 +44,7 @@ private:
   void do_rx_antenna (int) override;
   bool do_iq_center (double) override;
   void do_iq_attenuation (int) override;
+  void do_tx_antenna (int) override;
   void do_blocksize (qint32) override;
 
   void do_poll () override;

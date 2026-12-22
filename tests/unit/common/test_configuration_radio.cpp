@@ -4285,6 +4285,17 @@ private slots:
     QVERIFY (!ui ().hamlib_audio_tx_check_box->isEnabled ());
   }
 
+  void txAntennaHoldBlocksTransmissionUntilReleased ()
+  {
+    QVERIFY (configuration_->radio_mode_ready ());
+    QVERIFY (!configuration_->tx_antenna_hold ());
+    configuration_->set_tx_antenna_hold (true);
+    QVERIFY (configuration_->tx_antenna_hold ());
+    QVERIFY (!configuration_->radio_mode_ready ());
+    configuration_->set_tx_antenna_hold (false);
+    QVERIFY (configuration_->radio_mode_ready ());
+  }
+
   void radioIqIsOfferedByStreamCapability ()
   {
     auto const& factory = dialog ().transceiver_factory_;

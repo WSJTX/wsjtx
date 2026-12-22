@@ -400,6 +400,10 @@ add_executable (test_iq_time_anchor
 target_link_libraries (test_iq_time_anchor ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_iq_time_anchor test_iq_time_anchor)
 
+add_executable (test_iq_tx_antenna test_iq_tx_antenna.cpp)
+target_include_directories (test_iq_tx_antenna PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_iq_tx_antenna ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_iq_tx_antenna test_iq_tx_antenna)
 
 add_executable (test_iq_receive_pipeline
   test_iq_receive_pipeline.cpp

@@ -133,6 +133,7 @@
 #include "IqWaterfall.hpp"
 #include "Audio/IqStreamRate.hpp"
 #include "Audio/IqCenter.hpp"
+#include "Audio/IqTxAntenna.hpp"
 #include "logqso.h"
 #include "Decoder/decodedtext.h"
 #include "Radio.hpp"
@@ -2079,6 +2080,24 @@ MainWindow::MainWindow(QDir const& temp_directory,
       if (!m_iqBand.isEmpty ()) m_settings->setValue (iqAntennaKey (m_iqBand), antenna);
       sendIqAntenna (antenna);
     });
+  connect (m_iqWaterfall, &IqWaterfall::txAntennaChosen, this, [this] (int port) {
+      if (iqTxKeyed ())
+        {
+          iqTxAntennaCheck ();               // the box goes back to what is true
+          MessageBox::warning_message (this, tr ("Transmit antenna"),
+                                       tr ("The transmit antenna is not changed during a transmission."));
+          return;
+        }
+      iqBandWatch ();
+      if (!m_iqBand.isEmpty ()) m_settings->setValue (iqTxAntennaKey (m_iqBand), port);
+      m_iqTxResent = true;                   // this send is the operator's choice
+      iqSendTxAntenna (port);
+      iqTxAntennaCheck ();
+    });
+  connect (&m_config, &Configuration::transceiverAntennas, this, [this] (int, int tx) {
+      m_iqTxReported = tx;
+      iqTxAntennaCheck ();
+    });
   m_iqBandTimer = new QTimer {this};
   m_iqBandTimer->setInterval (500);
   connect (m_iqBandTimer, &QTimer::timeout, this, &MainWindow::iqBandWatch);
@@ -2087,6 +2106,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
     {
       // the antenna chosen in the window (for the band in use, if the band check above found one)
       if (m_iqAntennaChosen) m_config.transceiver_rx_antenna (m_iqWaterfall->rxAntenna ());
+      iqTxAntennaCheck ();
       if (m_settings->value ("IqWaterfallVisible", false).toBool ())
         QTimer::singleShot (0, this, [this] {m_iqWaterfall->show ();});
     }
@@ -3889,11 +3909,18 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     if (receive_source_changed && next_rx_from_radio)
       Q_EMIT m_config.transceiver_audio (false);
     m_tci_audio = next_tci_audio;
+    bool const iq_changed = m_iq_audio != next_iq_audio;
     m_iq_audio = next_iq_audio;
     m_iqPeriodSent = 0.0;
+    if (iq_changed)
+      {
+        m_iqTxReported = 0;
+        m_iqTxResent = false;
+        iqTxAntennaCheck ();
         // The window must not outlive radio IQ: it would still be able to retune the next rig.
         if (m_iqWaterfall) m_iqWaterfall->setRadioIqActive (m_iq_audio);
         if (!m_iq_audio) ++m_iqHuntPlaceSerial;      // a placement still waiting is for the rig left
+      }
     if (m_actionIqSpectrum) m_actionIqSpectrum->setEnabled (m_iq_audio);
     if (receive_source_changed)
       {
@@ -5301,6 +5328,29 @@ void MainWindow::updateRadioModeStatus ()
           details = tr ("This version does not support %1. Select a rig in Settings | Radio to enable rig control.")
             .arg (m_config.rig_name ());
         }
+      else if (m_config.tx_antenna_hold ())
+        {
+          auto const hold_kind = static_cast<IqTxAntennaView::Hold> (m_iqTxHold);
+          if (hold_kind == IqTxAntennaView::Hold::Unconfirmed)
+            {
+              tx_status_label.setText (tr ("Choose the Tx antenna (IQ window)"));
+              details = tr ("No transmit antenna has been chosen for this band. Choose or confirm one in the Tx box of the "
+                            "Radio IQ Spectrum window; transmission is held until then.");
+            }
+          else if (hold_kind == IqTxAntennaView::Hold::Mismatch)
+            {
+              tx_status_label.setText (tr ("Tx antenna differs from the one chosen"));
+              details = tr ("The radio reports a transmit antenna other than the one chosen for this band. The chosen one is "
+                            "sent once more; transmission is held until the radio reports it. If it keeps reporting another, "
+                            "choose the antenna in the Tx box again.");
+            }
+          else
+            {
+              tx_status_label.setText (tr ("Waiting for the radio's Tx antenna"));
+              details = tr ("Waiting for the radio to report its transmit antenna; transmission is held until it shows the "
+                            "one chosen for this band.");
+            }
+        }
       else if (m_config.radio_mode_yielded ())
         {
           tx_status_label.setText (tr ("Radio mode not ready; Enable Tx is off"));
@@ -5473,6 +5523,71 @@ void MainWindow::iqCenterFollowDial ()
   m_config.transceiver_iq_center (m_iqCenterHeld);
 }
 
+QString MainWindow::iqTxAntennaKey (QString const& band)
+{
+  return "IqWaterfall/TxAntennaByBand/" + band;
+}
+
+// A band's transmit antenna is stored only when the operator chooses or confirms it in the window.
+// Inside a band, transmission is held until the radio reports exactly that port.
+bool MainWindow::iqTxKeyed () const
+{
+  return m_transmitting || g_iptt || m_rigState.ptt () || rigTuneTimer.isActive ();
+}
+
+std::optional<int> MainWindow::iqStoredTxAntenna (QString const& band) const
+{
+  if (band.isEmpty () || !m_settings->contains (iqTxAntennaKey (band))) return std::nullopt;
+  int const port = m_settings->value (iqTxAntennaKey (band)).toInt ();
+  if (port != 1 && port != 2 && port != 4 && port != 6) return std::nullopt;   // not a transmit port
+  return port;
+}
+
+void MainWindow::iqTxAntennaCheck ()
+{
+  if (!m_iqWaterfall) return;
+  auto const stored = iqStoredTxAntenna (m_iqBand);
+  auto const view = iq_tx_antenna_view (m_iq_audio, !m_iqBand.isEmpty (), stored, m_iqTxReported);
+  m_iqTxHold = static_cast<int> (view.hold);
+  m_iqWaterfall->showTxAntenna (view.shown_port, view.settled);
+  bool const hold = view.hold != IqTxAntennaView::Hold::None;
+  if (m_config.tx_antenna_hold () != hold)
+    {
+      m_config.set_tx_antenna_hold (hold);
+      updateRadioModeStatus ();
+    }
+  // A rig tune waiting for the radio mode is not restarted when the hold ends, so any hold drops it.
+  if (view.hold != IqTxAntennaView::Hold::None && !iqTxKeyed ())
+    cancelRigTune ();
+  // A band with no confirmed Tx antenna: what was armed before must not start when the operator
+  // chooses one. The other holds wait for the radio to report the port already confirmed, so what
+  // is armed may continue then (WSPR band hopping, an Enable Tx that survives a CAT reopen).
+  // Checked on every call, so a hold that began during a transmission is still handled afterwards.
+  if (view.hold == IqTxAntennaView::Hold::Unconfirmed && !iqTxKeyed ())
+    {
+      if (m_auto) auto_tx_mode (false);
+      if (ui->tuneButton->isChecked ())
+        {
+          ui->tuneButton->setChecked (false);
+          setTuneEnabled (false, TxControlOrigin::Local);
+        }
+    }
+  // The radio's own port (a rig reopened, or a recall after the band change) differs from the one
+  // the operator confirmed: send the confirmed one, once, unless a transmission is under way.
+  if (view.hold == IqTxAntennaView::Hold::Mismatch && stored && !m_iqTxResent && !iqTxKeyed ())
+    {
+      m_iqTxResent = true;
+      iqSendTxAntenna (*stored);
+    }
+}
+
+void MainWindow::iqSendTxAntenna (int port)
+{
+  m_iqTxReported = 0;                      // the next report must show this port
+  m_config.transceiver_tx_antenna (0);     // a different value first: the radio may have changed it itself
+  m_config.transceiver_tx_antenna (port);
+}
+
 // Called every half second: what belongs to one band is dropped when the band changes.
 void MainWindow::iqBandWatch ()
 {
@@ -5500,6 +5615,13 @@ void MainWindow::iqBandWatch ()
       sendIqAntenna (m_iqWaterfall->rxAntenna ());   // the combo's value is clamped to its entries (1..6)
     }
   m_iqBandAntenna = m_iqWaterfall->rxAntenna ();
+  // The transmit antenna the operator confirmed for this band; nothing is sent for a band without
+  // one. Tx is held until the radio reports it. During a transmission the check sends it afterwards.
+  m_iqTxReported = 0;
+  m_iqTxResent = false;
+  if (auto const port = iqStoredTxAntenna (now_band); m_iq_audio && port && !iqTxKeyed ())
+    iqSendTxAntenna (*port);
+  iqTxAntennaCheck ();
 }
 
 void MainWindow::sendIqAntenna (int antenna)
@@ -12040,7 +12162,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
              && rigFrequencyChangeDecision (RigFrequencyChangePolicy::ChangeKind::NominalQsy).allowed)
       {
         if (m_auto) auto_tx_mode (false);
-        if (m_config.prepare_radio_mode ())
+        if (!m_config.tx_antenna_hold () && m_config.prepare_radio_mode ())
           {
             m_pendingRigTune = true;
             startPendingRigTune ();
@@ -14066,6 +14188,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
   if (transition.restorationAccepted || (!old_state.online () && s.online ()))
     m_pendingModeRetune.follow (m_operatingFrequency.snapshot ().rx);
   synchronizeOperatingBandState ();
+  if (m_iqWaterfall) iqBandWatch ();     // a band change must not wait for the half-second timer
   if (retryInput)
     {
       m_localInputFailureGeneration.reset ();
@@ -14105,6 +14228,9 @@ void MainWindow::handle_transceiver_closing (bool failed)
 {
   // A reopened rig starts again at 120 s, so a period sent to the old one is forgotten.
   m_iqPeriodSent = 0.0;
+  m_iqTxReported = 0;                    // the new session reports its own transmit antenna
+  m_iqTxResent = false;
+  iqTxAntennaCheck ();
   m_operatingFrequency.disconnect ();
   m_cloudlog.updateRadio ({});
   if (rxFromRadio ())
@@ -15466,7 +15592,8 @@ void MainWindow::processBeaconActions (BeaconTx::Controller::Actions actions)
             action.planId, applyBeaconBandChange (action.hopping));
           break;
         case BeaconTx::ActionKind::StartAutomaticTune:
-          if (m_config.radio_mode_yielded ()) break;
+          // Nothing starts the tune while Tx is refused, so the controller must not wait for it.
+          if (m_config.radio_mode_yielded () || m_config.tx_antenna_hold ()) break;
           followup = m_beaconTxController.tuneStarted (
             BeaconTx::TuneKind::Automatic, action.planId);
           if (m_beaconTxController.tuneKind () == BeaconTx::TuneKind::Automatic

@@ -137,6 +137,7 @@ protected:
   // false: the radio refused the center, so the request stays and a later set () repeats it
   virtual bool do_iq_center (double) {return true;}
   virtual void do_iq_attenuation (int) {}
+  virtual void do_tx_antenna (int) {}
   virtual void do_spread(double) {}
   virtual void do_nsym(int) {}
   virtual void do_trfrequency(double) {}

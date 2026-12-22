@@ -225,6 +225,11 @@ void TransceiverBase::set (TransceiverState const& s,
             audio_cmd = true;
             requested_.iq_attenuation (s.iq_attenuation ());
           }
+          if (requested_.tx_antenna() != s.tx_antenna()) {
+            do_tx_antenna (s.tx_antenna());
+            audio_cmd = true;
+            requested_.tx_antenna (s.tx_antenna ());
+          }
           if (!period_applied_ || applied_period_ != s.period()) {
             bool const had_applied_period {period_applied_};
             do_period (s.period());
