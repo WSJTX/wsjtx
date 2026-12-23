@@ -6580,6 +6580,8 @@ void MainWindow::closeEvent(QCloseEvent * e)
     }
   PerformanceTrace::Phase close {"window.close"};
   resetReceiveContext ("application closing");
+  if (m_hamlibTxActive || m_keyedPreparation)
+    QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::abortTransmit, Qt::QueuedConnection);
   releaseNetworkPreparation (std::exchange (m_keyedPreparation, 0));
   m_closing = true;
   m_valid = false;              // suppresses subprocess errors
@@ -11420,13 +11422,15 @@ void MainWindow::captureJttyTxEvidenceTotals (qint64 servedSamples,
 
 void MainWindow::stopTx()
 {
+  bool const networkNormalEnd = m_hamlibTxActive
+    && m_pendingTxStopReason == TxEvidence::TxStopReason::NormalEnd;
+  if (!networkNormalEnd && (m_hamlibTxActive || m_keyedPreparation))
+    QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::abortTransmit, Qt::QueuedConnection);
   releaseNetworkPreparation (std::exchange (m_keyedPreparation, 0));
   m_tx_when_ready = false;
   ptt1Timer.stop ();
   m_networkTxAudioStartMs = -1;
   m_networkTxLatestStartMs = -1;
-  bool const networkNormalEnd = m_hamlibTxActive
-    && m_pendingTxStopReason == TxEvidence::TxStopReason::NormalEnd;
   auto const jttyStop = m_jttyTxLifecycle.beginStop ();
   bool const jttyTx = bool (jttyStop);
 #ifdef WIN32
@@ -11454,8 +11458,6 @@ void MainWindow::stopTx()
   else Q_EMIT endTransmitMessage (m_hamlibTxActive && !networkNormalEnd);
   m_networkTxDrainPending = networkNormalEnd;
   auto const networkDrainEpoch = ++m_networkTxDrainEpoch;
-  if (m_hamlibTxActive && !networkNormalEnd)
-    QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::reset, Qt::QueuedConnection);
   if (jttyTx && !tciAudio) {
     if (networkNormalEnd)
       QMetaObject::invokeMethod (m_jttyTxStream, &JttyTxStream::finish, Qt::QueuedConnection);

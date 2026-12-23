@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QSignalBlocker>
 #include "Call3.hpp"
+#include "Audio/AudioOutputSink.hpp"
 #include <QDebug>
 #include <QInputDialog>
 #include <QColor>
@@ -575,7 +576,12 @@ void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
     m_tune=true;
   }
   if (m_tci_audio) Q_EMIT m_config.transceiver_tune(checked);
-  else Q_EMIT tune (checked);
+  else
+    {
+      if (!checked && m_hamlibTxActive)
+        QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::abortTransmit, Qt::QueuedConnection);
+      Q_EMIT tune (checked);
+    }
 }
 
 void MainWindow::reset_transmit_controls_after_stop (bool keepWaitAndCall)

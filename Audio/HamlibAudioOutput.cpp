@@ -376,6 +376,7 @@ void HamlibAudioOutput::finish (State terminal, bool preferUnkey)
   if (state_ == State::Closing)
     {
       if (terminal == State::Failed) close_terminal_ = terminal;
+      if (preferUnkey) session_->requestAudioTxClose (generation_, true);
       return;
     }
   close_terminal_ = terminal;
@@ -490,11 +491,15 @@ void HamlibAudioOutput::completeClose ()
   if (changeSession) setSession (std::move (session));
 }
 
-void HamlibAudioOutput::reset ()
+void HamlibAudioOutput::reset () {reset (false);}
+
+void HamlibAudioOutput::abortTransmit () {reset (true);}
+
+void HamlibAudioOutput::reset (bool preferUnkey)
 {
   ++operation_;
   pending_start_.reset ();
-  finish (state_ == State::Failed ? State::Failed : State::Stopped, true);
+  finish (state_ == State::Failed ? State::Failed : State::Stopped, preferUnkey);
 }
 
 void HamlibAudioOutput::stop ()

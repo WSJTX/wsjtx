@@ -41,6 +41,7 @@ public:
   Q_SLOT void suspend () override;
   Q_SLOT void resume () override;
   Q_SLOT void reset () override;
+  Q_SLOT void abortTransmit () override;
   Q_SLOT void stop () override;
   Q_SLOT void setAttenuation (qreal attenuation) override;
   Q_SLOT void resetAttenuation () override;
@@ -56,6 +57,7 @@ private:
   void progress (quint64 generation, qint64 accepted, qint64 pending);
   void drained (quint64 generation);
   void fail (QString const& message);
+  void reset (bool preferUnkey);
   void finish (State terminal = State::Stopped, bool preferUnkey = false);
   void closed (quint64 generation);
   void completeClose ();

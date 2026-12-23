@@ -800,6 +800,33 @@ private slots:
     QCOMPARE (recording->bytes (), QByteArray (1920, 'n'));
   }
 
+  void txAbortReachesRunningHamlibSink ()
+  {
+    auto recording = std::make_shared<Recording> ();
+    auto shared = session (recording);
+    SoundOutputRouter router;
+    router.selectSink (SoundOutputRouter::Sink::Hamlib);
+    router.hamlib ()->setSession (shared);
+    FiniteSource source {QByteArray (1920 * 50, 'x')};
+    QSignalSpy active {&router, &AudioOutputSink::audioOutputActive};
+    QSignalSpy idle {&router, &AudioOutputSink::audioOutputIdle};
+    router.restart (&source, playbackContext ());
+    QTRY_COMPARE (active.size (), 1);
+
+    shared->setTransmitting (true);
+    router.selectSink (SoundOutputRouter::Sink::Device);
+    router.abortTransmit ();
+    router.reset ();
+    {
+      std::lock_guard<std::mutex> lock {shared->audio_tx_mutex_};
+      QVERIFY (shared->audio_tx_close_prefers_unkey_);
+    }
+    shared->setTransmitting (false);
+    QTRY_COMPARE (idle.size (), 1);
+    QCOMPARE (recording->closes.load (), 1);
+    QCOMPARE (recording->drains.load (), 0);
+  }
+
   void restartWaitsForCloseAndHonorsLatestIntent_data ()
   {
     QTest::addColumn<bool> ("replaceSession");
@@ -1447,7 +1474,8 @@ private slots:
     auto recording = std::make_shared<Recording> ();
     recording->hold_close = true;
     HamlibAudioOutput output;
-    output.setSession (session (recording));
+    auto shared = session (recording);
+    output.setSession (shared);
     Modulator modulator {48000, 15};
     TxEvidence::TxRequest request;
     request.tuning = true;
@@ -1457,9 +1485,14 @@ private slots:
     QSignalSpy errors {&output, &AudioOutputSink::error};
     modulator.start (request, &output);
     QTRY_COMPARE (active.size (), 1);
+    shared->setTransmitting (true);
     modulator.tune (false);
     QTRY_COMPARE (recording->closes.load (), 1);
     QVERIFY (!recording->close_returned);
+    {
+      std::lock_guard<std::mutex> lock {shared->audio_tx_mutex_};
+      QVERIFY (!shared->audio_tx_close_prefers_unkey_);
+    }
     modulator.start (request, &output);
     {
       std::lock_guard<std::mutex> lock {recording->mutex};
@@ -1467,10 +1500,12 @@ private slots:
       recording->close_condition.notify_all ();
     }
     QTRY_COMPARE_WITH_TIMEOUT (active.size (), 2, 1000);
+    QVERIFY (shared->isTransmitting ());
     QVERIFY (modulator.isActive ());
     QVERIFY (modulator.isOpen ());
     QCOMPARE (idle.size (), 0);
     QCOMPARE (errors.size (), 0);
+    shared->setTransmitting (false);
     modulator.tune (false);
     QTRY_COMPARE (idle.size (), 1);
     QCOMPARE (recording->drains.load (), 0);
