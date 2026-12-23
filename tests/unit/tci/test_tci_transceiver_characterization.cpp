@@ -5064,6 +5064,213 @@ private slots:
               qPrintable (harness.diagnostics ()));
     QCOMPARE (vfo_sends (harness, operation_start, {"0", "1", "14076000"}), 5);
   }
+
+  void case_insensitive_generic_server_commands_modes_and_booleans ()
+  {
+    RigHarness harness;
+    harness.set_startup_handler ([] (TciSimServer& server)
+    {
+      server.send_text (QStringLiteral (
+        "PROTOCOL:590Ctrl,1.9;DEVICE:TS590SG;TRX_COUNT:2;CHANNELS_COUNT:2;"
+        "VFO:0,0,14074000;VFO:0,1,14074000;MODULATION:0,USB;SPLIT_ENABLE:0,FALSE;"
+        "START;READY;"));
+    });
+    auto split_state = std::make_shared<bool> (false);
+    QVERIFY (harness.listen ());
+    harness.set_command_handler ([&harness, split_state] (QString const& verb, QStringList const& args, int)
+    {
+      if (verb == QStringLiteral ("vfo") && args.size () >= 3)
+        {
+          harness.server ().send_text (QStringLiteral ("VFO:%1,%2,%3")
+                                       .arg (args.at (0), args.at (1), args.at (2)));
+          return true;
+        }
+      if (verb == QStringLiteral ("modulation") && args.size () >= 2)
+        {
+          harness.server ().send_text (QStringLiteral ("MODULATION:%1,%2")
+                                       .arg (args.at (0), args.at (1).toUpper ()));
+          return true;
+        }
+      if (verb == QStringLiteral ("split_enable"))
+        {
+          if (args.size () == 2 || (args.size () == 1 && args.at (0) != QStringLiteral ("0")))
+            {
+              auto const value = args.size () == 2 ? args.at (1) : args.at (0);
+              *split_state = value == QStringLiteral ("true");
+            }
+          harness.server ().send_text (QStringLiteral ("SPLIT_ENABLE:0,%1")
+                                       .arg (*split_state ? "TRUE" : "FALSE"));
+          return true;
+        }
+      if (verb == QStringLiteral ("trx") && args.size () >= 2)
+        {
+          harness.server ().send_text (QStringLiteral ("TRX:%1,%2")
+                                       .arg (args.at (0), args.at (1).toUpper ()));
+          return true;
+        }
+      return false;
+    });
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.state ().frequency (), Frequency {14074000});
+    QCOMPARE (harness.state ().mode (), Transceiver::USB);
+
+    // Switching frequency and mode with uppercase replies must not stall or fail.
+    QElapsedTimer elapsed;
+    elapsed.start ();
+    auto requested = state_from (harness);
+    requested.frequency (7074000);
+    requested.mode (Transceiver::DIG_U);
+    auto const mode_cursor = harness.set (requested, 210);
+    QVERIFY2 (harness.wait_for_state (mode_cursor, 210, [] (State const& state) {
+      return state.frequency () == 7074000 && state.mode () == Transceiver::DIG_U;
+    }, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (elapsed.elapsed () < 900, "mode confirmation should not hit the 1 s timeout");
+
+    // Split enable, TX VFO, and PTT transitions with uppercase booleans.
+    requested = state_from (harness);
+    requested.tx_frequency (7076000);
+    requested.split (true);
+    requested.ptt (true);
+    auto const tx_cursor = harness.set (requested, 211);
+    QVERIFY2 (harness.wait_for_state (tx_cursor, 211, [] (State const& state) {
+      return state.split () && state.tx_frequency () == 7076000 && state.ptt ();
+    }, 3000), qPrintable (harness.diagnostics ()));
+
+    requested.ptt (false);
+    auto const rx_cursor = harness.set (requested, 212);
+    QVERIFY2 (harness.wait_for_state (rx_cursor, 212, [] (State const& state) {
+      return !state.ptt ();
+    }, 3000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), 0);
+  }
+
+  void batched_mode_reply_during_mode_wait_still_processes_following_commands ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+
+    rig.busy_mode_ = true;
+    rig.requested_mode_ = QStringLiteral ("digu");
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("MODULATION:0,DIGU;VFO:0,0,7074000;SPLIT_ENABLE:0,TRUE;")));
+    rig.busy_mode_ = false;
+
+    QCOMPARE (rig.mode_, QStringLiteral ("digu"));
+    QCOMPARE (rig.rx_frequency_, QStringLiteral ("7074000"));
+    QCOMPARE (rig.split_, true);
+  }
+
+  void malformed_booleans_and_bare_commands_do_not_corrupt_state ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+
+    // Invalid boolean on TRX must not acknowledge a pending PTT wait or alter PTT_.
+    QSignalSpy ptt_done {&rig, &TCITransceiver::tci_done3};
+    rig.PTT_ = false;
+    rig.requested_PTT_ = false;
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("TRX:0,bogus;")));
+    QCOMPARE (ptt_done.count (), 0);
+    QCOMPARE (rig.PTT_, false);
+
+    // Valid uppercase boolean on TRX updates state and acknowledges wait.
+    rig.requested_PTT_ = true;
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("TRX:0,TRUE;")));
+    QCOMPARE (ptt_done.count (), 1);
+    QCOMPARE (rig.PTT_, true);
+
+    // Invalid boolean on RX_ENABLE must not acknowledge a pending RX2 wait.
+    QSignalSpy rx2_done {&rig, &TCITransceiver::tci_done4};
+    rig.rx2_ = false;
+    rig.requested_rx2_ = false;
+    rig.busy_rx2_ = true;
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("RX_ENABLE:1,notabool;")));
+    QCOMPARE (rx2_done.count (), 0);
+    QCOMPARE (rig.rx2_, false);
+
+    // Valid mixed-case boolean on RX_ENABLE updates state and acknowledges wait.
+    rig.requested_rx2_ = true;
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("RX_ENABLE:1,True;")));
+    QCOMPARE (rx2_done.count (), 1);
+    QCOMPARE (rig.rx2_, true);
+    rig.busy_rx2_ = false;
+
+    // Bare commands without arguments must not treat the verb as arg[0].
+    rig.stream_audio_ = false;
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("audio_start;audio_start:;protocol;device;")));
+    QCOMPARE (rig.stream_audio_, false);
+  }
+
+  void case_insensitive_protocol_and_device_order_preserves_esdr3_tx_headroom ()
+  {
+    // TCI 2.1 lists DEVICE before PROTOCOL in its initialization sequence.
+    {
+      RigHarness harness;
+      harness.set_startup_handler ([] (TciSimServer& server)
+      {
+        server.send_text (QStringLiteral (
+          "DEVICE:SUNSDR2DX;PROTOCOL:EXPERTSDR3,2.1;VFO:0,0,14074000;"
+          "MODULATION:0,DIGU;SPLIT_ENABLE:0,FALSE;START;READY;"));
+      });
+      QVERIFY (harness.listen ());
+      QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+      auto const& rig = static_cast<TCITransceiver const&> (harness.rig ());
+      QVERIFY (rig.ESDR3);
+      QVERIFY (!rig.HPSDR);
+      QVERIFY (rig.stream_channels_supported_);
+      QVERIFY (rig.tx_top_);
+    }
+
+    // Legacy ExpertSDR2 on SunSDR2PRO still lowers tx_top_ regardless of case.
+    {
+      RigHarness harness;
+      harness.set_startup_handler ([] (TciSimServer& server)
+      {
+        server.send_text (QStringLiteral (
+          "DEVICE:sunsdr2pro;PROTOCOL:ExpertSDR2,1.6;VFO:0,0,14074000;"
+          "MODULATION:0,DIGU;SPLIT_ENABLE:0,FALSE;START;READY;"));
+      });
+      QVERIFY (harness.listen ());
+      QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+      auto const& rig = static_cast<TCITransceiver const&> (harness.rig ());
+      QVERIFY (!rig.ESDR3);
+      QVERIFY (!rig.HPSDR);
+      QVERIFY (!rig.stream_channels_supported_);
+      QVERIFY (!rig.tx_top_);
+    }
+
+    // Mixed-case Thetis protocol identification sets HPSDR and modern channels.
+    {
+      RigHarness harness;
+      harness.set_startup_handler ([] (TciSimServer& server)
+      {
+        server.send_text (QStringLiteral (
+          "PROTOCOL:tHeTiS,1.9;VFO:0,0,14074000;MODULATION:0,DIGU;"
+          "SPLIT_ENABLE:0,FALSE;START;READY;"));
+      });
+      QVERIFY (harness.listen ());
+      QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+      auto const& rig = static_cast<TCITransceiver const&> (harness.rig ());
+      QVERIFY (!rig.ESDR3);
+      QVERIFY (rig.HPSDR);
+      QVERIFY (rig.stream_channels_supported_);
+    }
+  }
 };
 
 QTEST_GUILESS_MAIN (TestTciTransceiverCharacterization)

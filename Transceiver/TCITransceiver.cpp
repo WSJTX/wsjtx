@@ -718,14 +718,11 @@ void TCITransceiver::onMessageReceived(const QString &str)
 {
   Q_ASSERT (QThread::currentThread () == thread ());
   qDebug() << "From WEB" << str;
-  QStringList cmd_list = str.split(";", SkipEmptyParts);
-  for (QString cmds : cmd_list){
-    QStringList cmd = cmds.split(":", SkipEmptyParts);
-    if (cmd.isEmpty ()) continue;
-    QStringList args = cmd.last().split(",", SkipEmptyParts);
-    Tci_Cmd const idCmd = mapCmd_.value (cmd.first (), Cmd_Unknown);
+  for (auto const& command : TciProtocol::parse_frame (str)) {
+    auto const& args = command.args;
+    Tci_Cmd const idCmd = mapCmd_.value (command.name, Cmd_Unknown);
     if (idCmd != Cmd_Power && idCmd != Cmd_SWR && idCmd != Cmd_Smeter && idCmd != Cmd_AppFocus && idCmd != Cmd_RxSensors && idCmd != Cmd_TxSensors) { printf("%s TCI message received:|%s| ",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),str.toStdString().c_str()); printf("idCmd : %d args : %s\n",idCmd,args.join("|").toStdString().c_str());}
-    qDebug() << cmds << idCmd;
+    qDebug() << command.name << idCmd;
     if (idCmd <=0) continue;
 
     switch (idCmd) {
@@ -831,18 +828,15 @@ void TCITransceiver::onMessageReceived(const QString &str)
         printf("%s Cmd_Mode : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 2)) break;
         if(args.at(0)==rx_) {
-          if (ESDR3 || HPSDR) {
-            if (args.at(1) == "0" ) {
-              if (!has_required_args (args, 3)) break;
-              mode_ = args.at(2).toLower();
-            } else {
-              mode_ = args.at(1).toLower();
-            }
-          } else mode_ = args.at(1);
+          if ((ESDR3 || HPSDR) && args.at(1) == "0") {
+            if (!has_required_args (args, 3)) break;
+            mode_ = TciProtocol::to_ascii_lower (args.at(2));
+          } else {
+            mode_ = TciProtocol::to_ascii_lower (args.at(1));
+          }
           observe_mode (get_mode ());
-          if (busy_mode_) {
-            if (requested_mode_.isEmpty() || requested_mode_ == mode_) tci_done8();
-            return;
+          if (busy_mode_ && (requested_mode_.isEmpty() || requested_mode_ == mode_)) {
+            tci_done8();
           }
         }
         break;
@@ -850,9 +844,9 @@ void TCITransceiver::onMessageReceived(const QString &str)
         printf("%s Cmd_SplitEnable : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 2)) break;
         if(args.at(0)==rx_) {
-          if (args.at(1) == "false") split_ = false;
-          else if (args.at(1) == "true") split_ = true;
-          else break;
+          bool enabled {false};
+          if (!TciProtocol::parse_bool (args.at(1), &enabled)) break;
+          split_ = enabled;
           ++split_report_serial_;
           if (!tci_Ready) {started_split_ = split_;}
           else if (busy_split_) {
@@ -879,8 +873,9 @@ void TCITransceiver::onMessageReceived(const QString &str)
         printf("%s Cmd_Trx : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 2)) break;
         if(args.at(0)==rx_) {
-          if (args.at(1) == "false") PTT_ = false;
-          else if (args.at(1) == "true") PTT_ = true;
+          bool active {false};
+          if (!TciProtocol::parse_bool (args.at(1), &active)) break;
+          PTT_ = active;
           if (tci_Ready && requested_PTT_ == PTT_) tci_done3();
           else if (tci_Ready && !PTT_) {
             requested_PTT_ = PTT_;
@@ -905,8 +900,9 @@ void TCITransceiver::onMessageReceived(const QString &str)
         printf("%s Cmd_RxEnable : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 2)) break;
         if(args.at(0)=="1") {
-          if (args.at(1) == "false") rx2_ = false;
-          else if (args.at(1) == "true") rx2_ = true;
+          bool enabled {false};
+          if (!TciProtocol::parse_bool (args.at(1), &enabled)) break;
+          rx2_ = enabled;
           if(!tci_Ready) {requested_rx2_ = rx2_; started_rx2_ = rx2_;}
           else if (tci_Ready && busy_rx2_ && requested_rx2_ == rx2_) {
             tci_done4();
@@ -959,15 +955,22 @@ void TCITransceiver::onMessageReceived(const QString &str)
       case Cmd_Version:
         printf("%s CmdVersion : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 1)) break;
-        if(args.at(0)=="ExpertSDR3") ESDR3 = true;
-        else if (args.at(0)=="Thetis") HPSDR = true;
+        if (TciProtocol::equals_ascii_case_insensitive (args.at (0), QLatin1String {"ExpertSDR3"})) {
+          ESDR3 = true;
+          tx_top_ = true;
+        }
+        else if (TciProtocol::equals_ascii_case_insensitive (args.at (0), QLatin1String {"Thetis"})) {
+          HPSDR = true;
+        }
         stream_channels_supported_ = has_required_args (args, 2)
           && TciStream::protocol_has_channels (args.at (1));
         break;
       case Cmd_Device:
         printf("%s CmdDevice : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 1)) break;
-        if((args.at(0)=="SunSDR2DX" || args.at(0)=="SunSDR2PRO") && !ESDR3) tx_top_ = false;
+        if ((TciProtocol::equals_ascii_case_insensitive (args.at (0), QLatin1String {"SunSDR2DX"})
+             || TciProtocol::equals_ascii_case_insensitive (args.at (0), QLatin1String {"SunSDR2PRO"}))
+            && !ESDR3) tx_top_ = false;
         printf ("tx_top_:%d\n",tx_top_);
         break;
       case Cmd_Ready:
@@ -1939,75 +1942,16 @@ void TCITransceiver::do_poll ()
 
 auto TCITransceiver::get_mode (bool requested) -> MODE
 {
-  MODE m {UNK};
-  if (requested) {
-    if ("am" == requested_mode_)
-    {
-      m = AM;
-    }
-    else if ("cw" == requested_mode_)
-    {
-      m = CW;
-    }
-    else if ("wfm" == requested_mode_)
-    {
-      m = FM;
-    }
-    else if ("nfm" == requested_mode_)
-    {
-      m = DIG_FM;
-    }
-    else if ("lsb" == requested_mode_)
-    {
-      m = LSB;
-    }
-    else if ("usb" == requested_mode_)
-    {
-      m = USB;
-    }
-    else if ("digl" == requested_mode_)
-    {
-      m = DIG_L;
-    }
-    else if ("digu" == requested_mode_)
-    {
-      m = DIG_U;
-    }
-  } else {
-    if ("am" == mode_)
-    {
-      m = AM;
-    }
-    else if ("cw" == mode_)
-    {
-      m = CW;
-    }
-    else if ("wfm" == mode_)
-    {
-      m = FM;
-    }
-    else if ("nfm" == mode_)
-    {
-      m = DIG_FM;
-    }
-    else if ("lsb" == mode_)
-    {
-      m = LSB;
-    }
-    else if ("usb" == mode_)
-    {
-      m = USB;
-    }
-    else if ("digl" == mode_)
-    {
-      m = DIG_L;
-    }
-    else if ("digu" == mode_)
-    {
-      m = DIG_U;
-    }
-  }
-  return m;
+  auto const& mode = requested ? requested_mode_ : mode_;
+  if ("am" == mode) return AM;
+  if ("cw" == mode) return CW;
+  if ("wfm" == mode) return FM;
+  if ("nfm" == mode) return DIG_FM;
+  if ("lsb" == mode) return LSB;
+  if ("usb" == mode) return USB;
+  if ("digl" == mode) return DIG_L;
+  if ("digu" == mode) return DIG_U;
+  return UNK;
 }
 
 QString TCITransceiver::mode_to_command (QString m_string) const
