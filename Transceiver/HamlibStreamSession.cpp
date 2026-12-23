@@ -1,4 +1,5 @@
 #include "Transceiver/HamlibStreamSession.hpp"
+#include "Transceiver/HamlibRigLock.hpp"
 #include "Audio/NetworkAudioTxTiming.hpp"
 
 #include <algorithm>
@@ -23,27 +24,6 @@
 
 namespace
 {
-  class RigApiLock final
-  {
-  public:
-    explicit RigApiLock (RIG * rig)
-      : rig_ {rig}
-    {
-      rig_lock (rig_, 1);
-    }
-
-    ~RigApiLock ()
-    {
-      rig_lock (rig_, 0);
-    }
-
-    RigApiLock (RigApiLock const&) = delete;
-    RigApiLock& operator = (RigApiLock const&) = delete;
-
-  private:
-    RIG * rig_;
-  };
-
   bool contains (int32_t const * values, int count, int value)
   {
     for (int i = 0; i < count && values[i]; ++i)
@@ -89,7 +69,7 @@ namespace
   public:
     QString configureLead (RIG * rig, int leadMs) override
     {
-      RigApiLock lock {rig};
+      HamlibRigLock lock {rig};
       auto const token = rig_token_lookup (rig, "net_tx_lead_ms");
       if (token == RIG_CONF_END)
         return leadMs ? QObject::tr ("The active Hamlib backend does not support TX audio lead.") : QString {};
@@ -103,7 +83,7 @@ namespace
                   int& conversions, QString& summary) override
     {
       rig_ = rig;
-      RigApiLock lock {rig_};
+      HamlibRigLock lock {rig_};
       auto const count = rig_stream_caps_count (rig_);
       bool supported {false};
       for (int i = 0; i < count; ++i)
@@ -154,6 +134,7 @@ namespace
 
     QString drain (int timeoutMs, bool& drained) override
     {
+      HamlibRigLock lock {rig_};
       auto const rc = rig_stream_drain (rig_, stream_, timeoutMs);
       drained = rc == RIG_OK;
       if (drained || rc == -RIG_ETIMEOUT) return {};
@@ -164,7 +145,7 @@ namespace
     QString close () override
     {
       if (!stream_) return {};
-      RigApiLock lock {rig_};
+      HamlibRigLock lock {rig_};
       auto * stream = stream_;
       stream_ = nullptr;
       auto const rc = rig_stream_close (rig_, stream);
@@ -780,7 +761,7 @@ HamlibStreamSession::OpenResult HamlibStreamSession::openAudioRxLocked ()
       return result;
     }
 
-  RigApiLock const rig_lock {rig_};
+  HamlibRigLock const rig_lock {rig_};
   struct rig_stream_caps const * selected {nullptr};
   auto const count = rig_stream_caps_count (rig_);
   if (count < 0)
@@ -902,7 +883,7 @@ bool HamlibStreamSession::closeAudioRxLocked (QString * error,
   audio_rx_stream_ = nullptr;
   if (stream && rig_)
     {
-      RigApiLock const rig_lock {rig_};
+      HamlibRigLock const rig_lock {rig_};
       auto const rc = rig_stream_close (rig_, stream);
       if (RIG_OK != rc)
         {
