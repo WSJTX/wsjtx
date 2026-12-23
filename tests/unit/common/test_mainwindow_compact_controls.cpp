@@ -3,11 +3,14 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QSpinBox>
 #include <QImage>
 #include <QPainter>
 #include <QVBoxLayout>
 #include <QTest>
+#include "models/Bands.hpp"
+#include "widgets/BandComboBox.hpp"
 #include "widgets/CompactButtonSize.hpp"
 #include "widgets/CurrentPageHeightStackedWidget.hpp"
 #include "widgets/FormColumnAlignment.hpp"
@@ -17,6 +20,32 @@ class CompactControlsTest : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void bandNamesFitWithoutScrolling ()
+  {
+    Bands const bands;
+    BandComboBox box;
+    box.setEditable (true);
+    box.setSizeAdjustPolicy (QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    box.addItem ("24048.200");
+    auto * editor = box.lineEdit ();
+    auto font = box.font ();
+    for (int points : {9, 14, 9})
+      {
+        font.setPointSize (points);
+        box.setFont (font);
+        box.updateMinimumWidth (bands);
+        box.resize (box.minimumWidth (), box.sizeHint ().height ());
+        for (auto const& name : bands)
+          {
+            box.setEditText (name);
+            editor->home (false);
+            auto const start = box.grab ().toImage ();
+            editor->end (false);
+            QVERIFY2 (start == box.grab ().toImage (), qPrintable (name));
+          }
+      }
+  }
+
   void currentStackPageHeight ()
   {
     CurrentPageHeightStackedWidget stack;

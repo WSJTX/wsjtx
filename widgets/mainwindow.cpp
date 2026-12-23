@@ -2668,6 +2668,8 @@ void MainWindow::applyApplicationStyle (QFont const& font)
 
 void MainWindow::updateMainWindowControlSizes()
 {
+  ui->bandComboBox->updateMinimumWidth (*m_config.bands ());
+
   auto setMinimumHintWidth = [] (QWidget * widget)
     {
       widget->setMinimumWidth (0);
