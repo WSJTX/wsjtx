@@ -1,5 +1,6 @@
 #include "widegraph.h"
 #include <algorithm>
+#include <cmath>
 #include <QCheckBox>
 #include <QDateTime>
 #include <QLocale>
@@ -536,7 +537,14 @@ void WideGraph::on_cbFcenter_stateChanged(int n)
 
 void WideGraph::on_fCenterLineEdit_editingFinished()
 {
-  m_dForceCenterFreq=ui->fCenterLineEdit->text().toDouble();
+  auto * editor = ui->fCenterLineEdit;
+  bool ok = false;
+  const double frequency = editor->text().replace(',', '.').toDouble(&ok);
+  if (ok && std::isfinite(frequency)) {
+    m_dForceCenterFreq = frequency;
+  } else {
+    editor->setText(QString::number(m_dForceCenterFreq, 'f', QLocale::FloatingPointShortest));
+  }
 }
 
 void WideGraph::on_pbSetRxHardware_clicked()
