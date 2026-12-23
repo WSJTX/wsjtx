@@ -119,7 +119,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
        </widget>
       </item>
       <item row="1" column="0" colspan="2">
-       <layout class="QGridLayout" name="gridLayout" columnstretch="0,2,2,0,1,2,2">
+       <layout class="QGridLayout" name="gridLayout" columnstretch="0,0,0,0,0,0,1">
         <item row="3" column="2">
          <widget class="QComboBox" name="fAddComboBox">
           <property name="sizePolicy">
@@ -208,7 +208,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
           </item>
          </layout>
         </item>
-        <item row="5" column="4" colspan="2">
+        <item row="4" column="4" colspan="2" alignment="Qt::AlignHCenter">
          <widget class="QSlider" name="NBslider">
           <property name="enabled">
            <bool>false</bool>
@@ -239,7 +239,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
           </property>
          </widget>
         </item>
-        <item row="5" column="3" alignment="Qt::AlignHCenter">
+        <item row="4" column="3" alignment="Qt::AlignHCenter">
          <widget class="QCheckBox" name="NBcheckBox">
           <property name="text">
            <string>NB</string>
@@ -275,7 +275,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
           </property>
          </spacer>
         </item>
-        <item row="2" column="2">
+        <item row="2" column="2" alignment="Qt::AlignRight">
          <widget class="RestrictedSpinBox" name="tolSpinBox">
           <property name="accessibleName">
            <string>Frequency tolerance (Hz)</string>
@@ -364,7 +364,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
           </property>
          </widget>
         </item>
-        <item row="3" column="3">
+        <item row="3" column="3" alignment="Qt::AlignLeft">
          <widget class="QLabel" name="fAdd_label">
           <property name="minimumSize">
            <size>
@@ -380,7 +380,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
           </property>
          </widget>
         </item>
-        <item row="1" column="0" rowspan="5">
+        <item row="1" column="0" rowspan="4">
          <widget class="QFrame" name="xMeterFrame">
           <property name="minimumSize">
            <size>
@@ -412,7 +412,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
           </property>
          </widget>
         </item>
-        <item row="2" column="3">
+        <item row="2" column="3" alignment="Qt::AlignLeft">
          <widget class="QLabel" name="labTol2">
           <property name="text">
            <string>Tol</string>
@@ -453,7 +453,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
           </property>
          </widget>
         </item>
-        <item row="3" column="1" rowspan="3">
+        <item row="3" column="1" rowspan="2">
          <layout class="QVBoxLayout" name="verticalLayout_2">
           <item>
            <widget class="QLabel" name="labUTC">
