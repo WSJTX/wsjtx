@@ -565,7 +565,7 @@ int CPlotter::waterfallTop () const
 
 int CPlotter::callStripTop () const
 {
-  return std::max (30, m_h1 - callStripHeight);     // m_h1: where the spectrum starts
+  return std::max (waterfallTop (), m_h1 - callStripHeight);
 }
 
 void CPlotter::setCallsEnabled (bool enabled)
@@ -604,19 +604,22 @@ QVector<CPlotter::PlacedCall> CPlotter::layoutCallLabels () const
   if (!hasCallStrip ()) return {};
   int const width = m_scale.width ();
   if (width <= 0 || !(m_scale.hzPerPixel () > 0.0)) return {};
-  QFontMetrics const fm {callLabelFont ()};
   int const rowHeight = callStripHeight / 2;
+  int const top = callStripTop ();
+  int const rows = (m_h1 - top) / rowHeight;
+  if (rows <= 0) return {};
+  QFontMetrics const fm {callLabelFont ()};
   auto const placed = WaterfallCalls::place (
       m_callLabels,
       [this] (double f) {return m_scale.unclampedXFromFreqHz (f);},
       [&fm] (QString const& call) {return double (fm.horizontalAdvance (call));},
-      width);
+      width, rows);
   QVector<PlacedCall> out;
   for (auto const& p : placed) {
     auto const& label = m_callLabels[p.index];
     int const w = fm.horizontalAdvance (label.call);
     int const x = int (p.xCentre) - w / 2;
-    out.append ({label, QRect (x, callStripTop () + p.row * rowHeight, w, rowHeight)});
+    out.append ({label, QRect (x, top + p.row * rowHeight, w, rowHeight)});
   }
   return out;
 }
@@ -630,7 +633,7 @@ QStringList CPlotter::shownCallLabels () const
 
 QRect CPlotter::callLabelBox (QRect const& textRect)
 {
-  return textRect.adjusted (-3, 0, 3, 0);       // the text plus a little room, under the 4 px gap
+  return textRect.adjusted (-3, 0, 3, 0);
 }
 
 bool CPlotter::isOnCallLabel (QPoint const& pos) const
@@ -664,10 +667,11 @@ void CPlotter::drawCallStrip (QPainter& painter)
     case WaterfallCalls::Kind::Cq: colour = colors.cqCall; break;
     case WaterfallCalls::Kind::Other: break;
     }
-    // Only the label has a dark background; the waterfall shows between labels.
-    painter.fillRect (callLabelBox (p.rect), plotBackground (background));
+    // Glyphs can extend past their advance width into the box padding.
+    auto const box = callLabelBox (p.rect);
+    painter.fillRect (box, plotBackground (background));
     painter.setPen (plotForeground (colour));
-    painter.drawText (p.rect, Qt::AlignCenter, p.label.call);
+    painter.drawText (box, Qt::AlignCenter, p.label.call);
   }
   painter.restore ();
 }

@@ -253,7 +253,7 @@ private:
   qint32  m_Percent2DScreen;
   qint32  m_Percent2DScreen0;
   qint32  m_h;
-  qint32  m_h1;
+  qint32  m_h1 {0};
   qint32  m_h2;
   qint32  m_rxFreq;
   qint32  m_rxFreq0=0;
