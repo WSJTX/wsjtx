@@ -86,7 +86,10 @@ no receive audio_. The radio's IQ center does not cover the dial. See
 <<RADIO_IQ_CENTER,What moves the IQ center>>.
 * _Radio IQ: the stream has no usable time stamps, so receive periods
 cannot be aligned_.
-* _Radio IQ: the stream stopped_, with the reason in brackets.
+* _Radio IQ: the stream stopped_, with the reason in brackets. Choosing
+another IQ stream rate opens it again.
+* _Radio IQ: no data from the radio_, with the time it has been silent
+(see <<RADIO_IQ_NOTES,Notes>>).
 
 If the radio closes the connection to _WSJT-X_, the status line says
 _Connection to the radio lost (reason); reconnecting_, any transmission
@@ -569,6 +572,9 @@ fails the rig if the radio refuses it.
 [[RADIO_IQ_NOTES]]
 === Notes
 
+* When the radio's IQ data stops arriving for 5 seconds while the radio
+is still connected, the status line says so, again every 30 seconds, and
+once more when the data returns. During a transmission it says nothing.
 * Transmit audio goes out through Hamlib network audio, with its
 transmit box on the *Audio* tab checked. *DAX TX (FlexRadio DAX)* does
 not work with radio IQ. Transmitting through Hamlib network audio

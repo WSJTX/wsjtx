@@ -31,6 +31,8 @@ public:
     OutOfRange,       // the dial lies outside the stream; the audio is silent
     NoUtcTime,        // the stream has no usable UTC stamps; no periods can be cut
     StreamStopped,    // reading failed; detail names the reason
+    NoData,           // the stream is open but nothing arrives; detail is for how long, e.g. "5 s"
+    DataResumed,      // it arrives again after NoData
     SamplesLost       // the stream had a hole; detail is its length, e.g. "850 ms"
   };
 
@@ -60,6 +62,9 @@ public:
 
   static bool supported ();
 
+  // Before start (). How long nothing may arrive before NoData is reported.
+  void setNoDataLimit (double seconds) {no_data_limit_s_ = seconds;}
+
   // Before start ().
   void setSpectrumSink (SpectrumSink sink) {spectrum_ = std::move (sink);}
 
@@ -77,6 +82,8 @@ public:
   void setBlockFrames (int frames) {block_frames_ = frames;}
   void setGainDb (double db) {gain_db_ = db;}
   void restartPeriod () {restart_ = true;}
+  // While the radio transmits a silent stream is not reported.
+  void setKeyed (bool keyed) {keyed_ = keyed;}
 
   Status status () const;
 
@@ -97,6 +104,8 @@ private:
   std::atomic<int> block_frames_ {3456};
   std::atomic<double> gain_db_ {0.0};
   std::atomic<bool> restart_ {false};
+  std::atomic<bool> keyed_ {false};
+  double no_data_limit_s_ {5.0};
   std::atomic<bool> in_range_ {true};
   std::atomic<bool> time_ok_ {false};
   std::atomic<std::uint64_t> lost_ {0};

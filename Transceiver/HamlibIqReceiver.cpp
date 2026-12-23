@@ -1,6 +1,7 @@
 #include "HamlibIqReceiver.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <complex>
 #include <string>
 #include <utility>
@@ -48,6 +49,17 @@ HamlibIqReceiver::Status HamlibIqReceiver::status () const
 
 #if HAVE_HAMLIB_IQ_API
 
+namespace
+{
+  // the error alone: rigerror () adds Hamlib's debug history
+  std::string error_text (int rc)
+  {
+    std::string text {rigerror2 (rc)};
+    while (!text.empty () && ('\n' == text.back () || '\r' == text.back ())) text.pop_back ();
+    return text;
+  }
+}
+
 bool HamlibIqReceiver::start (void * rig, int sample_rate_hz, std::string * error)
 {
   stop ();
@@ -68,7 +80,7 @@ bool HamlibIqReceiver::start (void * rig, int sample_rate_hz, std::string * erro
   rig_stream_config_free (cfg);
   if (rc != RIG_OK || !stream)
     {
-      if (error) *error = std::string {"cannot open the IQ stream: "} + rigerror (rc);
+      if (error) *error = "cannot open the IQ stream: " + error_text (rc);
       return false;
     }
   rig_ = rig;
@@ -117,6 +129,8 @@ void HamlibIqReceiver::run ()
   unsigned long reads = 0;
   bool range_active = false, time_active = false, out_of_range = false;
   clock::time_point range_told, time_told, out_since;
+  bool no_data = false;
+  clock::time_point no_data_told, last_data = clock::now ();
 
   // Report a condition when it begins and every 30 s while it lasts.
   auto announce = [&] (bool condition, bool& active, clock::time_point& told, Event event) {
@@ -139,13 +153,31 @@ void HamlibIqReceiver::run ()
       rig_stream_read_info info {};
       int const rc = rig_stream_read (rig, stream, buf.data (), buf.size () * sizeof buf[0],
                                       &got, 500, &info);
-      if (rc == -RIG_ETIMEOUT) continue;
+      if (rc == -RIG_ETIMEOUT || (rc == RIG_OK && !got))
+        {
+          // The radio's data can stop while its control connection stays up.
+          auto const now = clock::now ();
+          if (keyed_) last_data = now;
+          double const silent_s = std::chrono::duration<double> (now - last_data).count ();
+          if (silent_s >= no_data_limit_s_ && (!no_data || now - no_data_told >= repeat))
+            {
+              no_data = true;
+              no_data_told = now;
+              if (events_) events_ (Event::NoData, std::to_string (std::lround (silent_s)) + " s");
+            }
+          continue;
+        }
       if (rc != RIG_OK)
         {
-          if (!stop_ && events_) events_ (Event::StreamStopped, rigerror (rc));
+          if (!stop_ && events_) events_ (Event::StreamStopped, error_text (rc));
           break;
         }
-      if (!got) continue;
+      last_data = clock::now ();
+      if (no_data)
+        {
+          no_data = false;
+          if (events_) events_ (Event::DataResumed, {});
+        }
       ++reads;
 
       rig_stream_metadata meta {};

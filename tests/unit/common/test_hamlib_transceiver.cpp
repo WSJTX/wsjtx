@@ -1,7 +1,9 @@
 #include "wsjtx_config.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -14,10 +16,13 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QScopeGuard>
+#include <QThread>
 #include <QtTest>
 
 #include "RadioModePolicy.hpp"
 #include "Transceiver/EmulateSplitTransceiver.hpp"
+#include "Audio/IqStreamRate.hpp"
+#include "Transceiver/HamlibIqReceiver.hpp"
 #include "Transceiver/HamlibTransceiver.hpp"
 #include "Transceiver/TxInhibitTransceiver.hpp"
 #include "widgets/itoneAndicw.h"
@@ -150,6 +155,9 @@ namespace
             }
           return active->original.set_ptt (rig, vfo, ptt);
         };
+#if HAVE_HAMLIB_IQ_API
+      if (stream_read) caps.stream_read = stream_read;
+#endif
       registered = RIG_OK == rig_register (&caps);
     }
 
@@ -231,6 +239,9 @@ namespace
     }
 
     static RigFixture * active;
+#if HAVE_HAMLIB_IQ_API
+    static int (* stream_read) (RIG *, rig_stream_t *, void *, size_t, size_t *, int, rig_stream_read_info *);
+#endif
     rig_model_t model = 0;
     vfo_t rx_vfo;
     vfo_t tx_vfo;
@@ -266,6 +277,24 @@ namespace
   };
 
   RigFixture * RigFixture::active = nullptr;
+
+#if HAVE_HAMLIB_IQ_API
+  int (* RigFixture::stream_read) (RIG *, rig_stream_t *, void *, size_t, size_t *, int, rig_stream_read_info *)
+    = nullptr;
+
+  // What the IQ stream gives next: a block of zeros, nothing, or an error.
+  std::atomic<int> stream_result {RIG_OK};
+
+  int scripted_stream_read (RIG *, rig_stream_t *, void * buffer, size_t size, size_t * got, int,
+                            rig_stream_read_info *)
+  {
+    QThread::msleep (10);
+    int const rc = stream_result;
+    *got = RIG_OK == rc ? std::min (size, size_t {8000}) : 0;
+    std::memset (buffer, 0, *got);
+    return rc;
+  }
+#endif
 }
 
 class TestHamlibTransceiver : public QObject
@@ -1251,6 +1280,73 @@ private:
     QCOMPARE (fixture.original.set_freq (fixture.rig, fixture.rx_vfo, 14082000), RIG_OK);
     QVERIFY (fixture.poll ());
     QCOMPARE (hamlib.iq_dial_hz (), 14082000.0);
+  }
+#endif
+
+#if HAVE_HAMLIB_IQ_API
+  Q_SLOT void aSilentIqStreamIsReportedAndItsReturnToo ()
+  {
+    RigFixture::stream_read = scripted_stream_read;
+    auto const restore = qScopeGuard ([] {RigFixture::stream_read = nullptr; stream_result = RIG_OK;});
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    std::atomic<int> silent {0}, resumed {0}, stopped {0};
+    HamlibIqReceiver receiver {{}, [&] (HamlibIqReceiver::Event event, std::string const&) {
+        if (event == HamlibIqReceiver::Event::NoData) ++silent;
+        if (event == HamlibIqReceiver::Event::DataResumed) ++resumed;
+        if (event == HamlibIqReceiver::Event::StreamStopped) ++stopped;
+      }};
+    receiver.setNoDataLimit (0.4);
+    // nothing arrives from the start, but the radio is transmitting
+    stream_result = -RIG_ETIMEOUT;
+    receiver.setKeyed (true);
+    std::string error;
+    QVERIFY2 (receiver.start (fixture.rig, 96000, &error), error.c_str ());
+    QTest::qWait (700);
+    QCOMPARE (silent.load (), 0);
+    // reported once, although the first block never came
+    receiver.setKeyed (false);
+    QTRY_COMPARE_WITH_TIMEOUT (silent.load (), 1, 3000);
+    QCOMPARE (resumed.load (), 0);
+    stream_result = RIG_OK;
+    QTRY_COMPARE_WITH_TIMEOUT (resumed.load (), 1, 3000);
+    // a short gap is not reported
+    stream_result = -RIG_ETIMEOUT;
+    QTest::qWait (100);
+    stream_result = RIG_OK;
+    QTest::qWait (100);
+    QCOMPARE (silent.load (), 1);
+    QCOMPARE (resumed.load (), 1);
+    QCOMPARE (stopped.load (), 0);
+    QVERIFY (receiver.running ());
+  }
+
+  Q_SLOT void anotherRateReopensAnIqStreamThatEndedWithAnError ()
+  {
+    RigFixture::stream_read = scripted_stream_read;
+    int const rate = IqStreamRate::requested ().load ();
+    auto const restore = qScopeGuard ([rate] {
+        RigFixture::stream_read = nullptr;
+        stream_result = RIG_OK;
+        IqStreamRate::requested () = rate;
+      });
+    IqStreamRate::requested () = 96000;
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start (false, false, false, false, false, true);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    stream_result = -RIG_EIO;
+    QTRY_VERIFY_WITH_TIMEOUT (!fixture.notices_from_start.filter ("stream stopped").isEmpty (), 3000);
+    QVERIFY (!fixture.notices_from_start.filter ("stream stopped").first ().contains ('\n'));   // one line
+    stream_result = RIG_OK;
+    QVERIFY (fixture.poll ());                    // the same rate leaves it closed
+    QVERIFY (fixture.notices_from_start.filter ("restarted").isEmpty ());
+    IqStreamRate::requested () = 48000;
+    QVERIFY (fixture.poll ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.notices_from_start.filter ("restarted at 48 kHz").size (), 1);
   }
 #endif
 

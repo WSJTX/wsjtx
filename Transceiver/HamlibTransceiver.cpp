@@ -639,7 +639,15 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
                     text = tr ("Radio IQ: the stream has no usable time stamps, so receive periods cannot be aligned");
                     break;
                   case HamlibIqReceiver::Event::StreamStopped:
-                    text = tr ("Radio IQ: the stream stopped (%1)").arg (QString::fromStdString (detail));
+                    text = tr ("Radio IQ: the stream stopped (%1). Choose another IQ stream rate to open it again")
+                      .arg (QString::fromStdString (detail));
+                    break;
+                  case HamlibIqReceiver::Event::NoData:
+                    text = tr ("Radio IQ: no data from the radio for %1, so nothing is received. Check the network")
+                      .arg (QString::fromStdString (detail));
+                    break;
+                  case HamlibIqReceiver::Event::DataResumed:
+                    text = tr ("Radio IQ: data from the radio again");
                     break;
                   case HamlibIqReceiver::Event::SamplesLost:
                     text = tr ("Radio IQ: %1 of the stream were lost; the periods under way may be incomplete")
@@ -1557,11 +1565,10 @@ void HamlibTransceiver::do_poll ()
 #endif
 
   // The user chose another IQ stream rate: reopen the stream at it. Not while transmitting.
-  // A stream a failed rate change left closed is reopened by the next rate that is not the refused one.
+  // A stream a failed rate change left closed is reopened by the next rate that is not the refused one,
+  // and one that ended with a read error by any other rate.
   if (m_->iq_receiver_
-      && (m_->iq_stopped_
-          || (m_->iq_receiver_->running ()
-              && m_->iq_receiver_->rateHz () != IqStreamRate::requested ().load ()))
+      && (m_->iq_stopped_ || m_->iq_receiver_->rateHz () != IqStreamRate::requested ().load ())
       && m_->iq_rate_refused_ != IqStreamRate::requested ().load () && !state ().ptt ())
     {
       int const rate = IqStreamRate::requested ().load ();
@@ -1792,6 +1799,7 @@ void HamlibTransceiver::do_ptt (bool on)
     CAT_TRACE ("PTT: " << on << " " << state () << " reversed=" << m_->vfo_roles_.reversed ());
   if (on && !m_->stream_session_->isValid ())
     throw error {tr ("Rig connection was cancelled")};
+  if (m_->iq_receiver_) m_->iq_receiver_->setKeyed (on);
   if (on) m_->stream_session_->setTransmitting (true);
   // The radio answered with an error status, which the Flex backend returns as -RIG_EPROTO, or as
   // -RIG_ERJCTED in newer versions (a lost connection is a timeout or an I/O error): the connection
@@ -1820,6 +1828,7 @@ void HamlibTransceiver::do_ptt (bool on)
               // A refusal (Tx is inhibited on this band, or another client is keyed) is not a
               // connection failure: closing the rig would also drop the IQ stream and its slice.
               ptt_on_ = false;
+              if (m_->iq_receiver_) m_->iq_receiver_->setKeyed (false);
               m_->stream_session_->setTransmitting (false);
               key_down_refused ();
               // Before the notice: the application's stop clears the status line.
