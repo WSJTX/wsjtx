@@ -575,6 +575,9 @@ fails the rig if the radio refuses it.
 [[RADIO_IQ_NOTES]]
 === Notes
 
+* JTTY does not receive from radio IQ; use another receive source for it.
+The status line says so when JTTY and radio IQ come
+together, and the JTTY window shows _No Rx (radio IQ)_.
 * When the radio's IQ data stops arriving for 5 seconds while the radio
 is still connected, the status line says so, again every 30 seconds, and
 once more when the data returns. During a transmission it says nothing.

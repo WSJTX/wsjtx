@@ -99,6 +99,18 @@ void MainWindow::updateJttyDecodeHeadings()
   ui->rh_decodes_headings_label->setText(prefix + tr ("Message"));
 }
 
+// JTTY takes its live audio from the continuous receive path, which radio IQ does not feed.
+void MainWindow::noteJttyWithoutIqReceive ()
+{
+  updateJttyPttStateLabel ();
+  if (!m_iq_audio || m_mode != "JTTY") return;
+  // after the mode change or the Settings dialog has written its own messages
+  QTimer::singleShot (1000, this, [this] {
+      if (m_iq_audio && m_mode == "JTTY")
+        showStatusWarning (tr ("JTTY cannot receive from radio IQ: nothing will be decoded"));
+    });
+}
+
 void MainWindow::jtty_tx(QString message)
 {
   if (wsprGuardBlocksTx () || !m_config.prepare_radio_mode ()) return;
@@ -1040,6 +1052,9 @@ void MainWindow::updateJttyPttStateLabel()
     } else if (m_jttyTxLifecycle.active ()) {
       text = tr ("Tx → Rx");
       state = State::Finishing;
+    } else if (m_iq_audio && m_mode == "JTTY") {
+      text = tr ("No Rx (radio IQ)");
+      state = State::Warning;
     } else if (m_monitoring) {
       text = tr ("Rx");
       state = State::Active;

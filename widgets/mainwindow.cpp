@@ -4162,6 +4162,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
         // The window must not outlive radio IQ: it would still be able to retune the next rig.
         if (m_iqWaterfall) m_iqWaterfall->setRadioIqActive (m_iq_audio);
         if (!m_iq_audio) ++m_iqHuntPlaceSerial;      // a placement still waiting is for the rig left
+        noteJttyWithoutIqReceive ();
       }
     if (m_actionIqSpectrum) m_actionIqSpectrum->setEnabled (m_iq_audio);
     if (receive_source_changed)
@@ -13948,6 +13949,7 @@ void MainWindow::switch_mode (Mode mode)
     m_q65PileupCopiedCallers.clear();
   }
   updateJttyReceivePolicy(m_mode == "JTTY");
+  noteJttyWithoutIqReceive ();
   if (m_mode != "Q65" && m_specOp==SpecOp::Q65_PILEUP) {
       m_config.setSpecial_None();
       m_specOp=m_config.special_op_id();

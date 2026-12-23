@@ -1098,6 +1098,7 @@ private:
   void displayFoxTxMsgs();
   void jtty_tx(QString message);
   void setJttyPttEnabled(bool on, bool finalOver = false);
+  void noteJttyWithoutIqReceive ();
   void updateJttyPttStateLabel();
   void maybeCommitJttyLiveEntry();
   void maybeTopUpJttyFiller();
