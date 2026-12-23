@@ -136,6 +136,7 @@ protected:
   //re-implemented widget event handlers
   void paintEvent(QPaintEvent *event) override;
   void resizeEvent(QResizeEvent* event) override;
+  void changeEvent(QEvent *event) override;
   void mouseMoveEvent(QMouseEvent * event) override;
   void mouseReleaseEvent (QMouseEvent * event) override;
   void mouseDoubleClickEvent (QMouseEvent * event) override;
@@ -144,6 +145,7 @@ private:
 
   int XfromFreq(float f);
   float FreqfromX(int x);
+  void ensureBackingPixmaps (bool forceRedraw, bool triggerUpdate);
   void drawSavedWaterfall();
   double waterfallGain () const;
   QColor plotForeground (QColor const& legacy) const;
@@ -152,8 +154,8 @@ private:
   bool colorblindPlot () const {return m_plotTheme == Theme::Id::ColorblindSafe && !m_systemContrast;}
   bool monochromePlot () const {return nightPlot () || m_systemContrast.has_value ();}
   void drawWaterfallRow (QPainter&, float const *, int row, int visible);
-  void drawWaterfallLabel (QPainter&, int row, QString const&);
-  void drawJttyLabels (QPainter& painter, bool newestOnly);
+  void drawWaterfallLabel (QPainter&, int y, QString const&);
+  void drawWaterfallLabels (QPainter& painter);
   bool hasCallStrip () const
   {
     return m_mode == "JTTY" || ((m_mode == "FT8" || m_mode == "FT4") && m_callsEnabled);
@@ -216,6 +218,7 @@ private:
   QPixmap m_OverlayPixmap;
   QPoint  m_pos;
   QSize   m_Size;
+  qreal   m_dpr {0.0};
   QString m_Str;
   QVector<float> m_swideDisplay;
   QVector<float> m_savgDisplay;
