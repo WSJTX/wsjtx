@@ -16,7 +16,8 @@ void BandComboBox::updateMinimumWidth (Bands const& bands)
 {
   // The popup lists frequencies, but the editor normally shows a band name.
   ensurePolished ();
-  auto const metrics = lineEdit ()->fontMetrics ();
+  auto const * editor = lineEdit ();
+  auto const metrics = editor ? editor->fontMetrics () : fontMetrics ();
   int width = metrics.horizontalAdvance (Bands::oob ());
   for (auto const& band : bands)
     width = qMax (width, metrics.horizontalAdvance (band));

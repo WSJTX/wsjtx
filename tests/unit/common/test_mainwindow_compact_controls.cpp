@@ -23,19 +23,26 @@ private Q_SLOTS:
   void bandNamesFitWithoutScrolling ()
   {
     Bands const bands;
+    QStringList names {Bands::oob ()};
+    for (auto const& name : bands) names << name;
+
     BandComboBox box;
+    box.updateMinimumWidth (bands);
+    QVERIFY (box.minimumWidth () > 0);
     box.setEditable (true);
     box.setSizeAdjustPolicy (QComboBox::AdjustToMinimumContentsLengthWithIcon);
     box.addItem ("24048.200");
     auto * editor = box.lineEdit ();
     auto font = box.font ();
+    QList<int> widths;
     for (int points : {9, 14, 9})
       {
         font.setPointSize (points);
         box.setFont (font);
         box.updateMinimumWidth (bands);
+        widths << box.minimumWidth ();
         box.resize (box.minimumWidth (), box.sizeHint ().height ());
-        for (auto const& name : bands)
+        for (auto const& name : names)
           {
             box.setEditText (name);
             editor->home (false);
@@ -44,6 +51,8 @@ private Q_SLOTS:
             QVERIFY2 (start == box.grab ().toImage (), qPrintable (name));
           }
       }
+    QVERIFY (widths.at (1) > widths.first ());
+    QCOMPARE (widths.last (), widths.first ());
   }
 
   void currentStackPageHeight ()
