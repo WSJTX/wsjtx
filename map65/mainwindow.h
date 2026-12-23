@@ -154,7 +154,6 @@ private slots:
   void on_actionCuteSDR_triggered();
   void on_autoButton_clicked();
   void on_stopTxButton_clicked();
-  void on_tolSpinBox_valueChanged(int arg1);
   void on_actionAstro_Data_triggered();
   void on_stopButton_clicked();
   void on_actionRelease_Notes_triggered();
@@ -246,7 +245,6 @@ private:
   qint64  m_msErase;
   qint32  m_waterfallAvg;
   qint32  m_DF;
-  qint32  m_tol;
   qint32  m_QSOfreq0;
   qint32  m_ntx;
   qint32  m_txFreq;

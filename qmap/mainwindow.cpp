@@ -74,9 +74,11 @@ MainWindow::MainWindow(QWidget *parent) :
         "QLabel { background-color : black; color : yellow; }");
   ui->labFreq->setStyleSheet( \
         "QLabel { background-color : black; color : yellow; }");
-  ui->labTol1->setStyleSheet( \
-        "QLabel { background-color : white; color : black; }");
-  ui->labTol1->setFrameStyle(QFrame::Panel | QFrame::Sunken);
+  ui->tolSpinBox->values({20, 50, 100, 200, 500, 1000});
+  ui->tolSpinBox->setValue(500);
+  m_wide_graph_window->setTol(ui->tolSpinBox->value());
+  connect(ui->tolSpinBox, QOverload<int>::of(&QSpinBox::valueChanged),
+          m_wide_graph_window.get(), &WideGraph::setTol);
 
   QActionGroup* paletteGroup = new QActionGroup(this);
   ui->actionCuteSDR->setActionGroup(paletteGroup);
@@ -205,8 +207,6 @@ MainWindow::MainWindow(QWidget *parent) :
   m_monitoring=true;                           // Start with Monitoring ON
   soundInThread.setMonitoring(m_monitoring);
   m_diskData=false;
-  m_tol=500;
-  m_wide_graph_window->setTol(m_tol);
   m_wide_graph_window->setFcal(m_fCal);
   m_wide_graph_window->setFsample(qmap_runtime::activeRateHz());
   QString rev{"QMAP v" + QCoreApplication::applicationVersion() + " " + revision()};
@@ -746,14 +746,6 @@ void MainWindow::createStatusBar()                           //createStatusBar
   statusBar()->addWidget(lab5);
 }
 
-void MainWindow::on_tolSpinBox_valueChanged(int i)             //tolSpinBox
-{
-  static int ntol[] = {10,20,50,100,200,500,1000};
-  m_tol=ntol[i];
-  m_wide_graph_window->setTol(m_tol);
-  ui->labTol1->setText(QString::number(ntol[i]));
-}
-
 void MainWindow::on_actionExit_triggered()                     //Exit()
 {
   close ();
@@ -1020,13 +1012,12 @@ void MainWindow::freezeDecode(int n)                          //freezeDecode()
     return;
   }
   if(n==2) {
-    ui->tolSpinBox->setValue(5);
-    datcom_.ntol=m_tol;
+    ui->tolSpinBox->setValue(500);
     datcom_.mousedf=0;
   } else {
-    ui->tolSpinBox->setValue(qMin(3,ui->tolSpinBox->value()));
-    datcom_.ntol=m_tol;
+    ui->tolSpinBox->setValue(qMin(100,ui->tolSpinBox->value()));
   }
+  datcom_.ntol=ui->tolSpinBox->value();
   m_nDoubleClicked++;
   if(!m_decoderBusy) {
     datcom_.nagain=1;
@@ -1089,7 +1080,7 @@ void MainWindow::decode()                                       //decode()
   datcom_.nfb=nfb;
   datcom_.nfcal=m_fCal;
   datcom_.nfshift=nfshift;
-  datcom_.ntol=m_tol;
+  datcom_.ntol=ui->tolSpinBox->value();
   m_nutc0=datcom_.nutc;
   datcom_.nfsample=qmap_runtime::activeRateHz();
   datcom_.nBaseSubmode=m_modeQ65;

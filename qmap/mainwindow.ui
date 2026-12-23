@@ -276,70 +276,14 @@ li.checked::marker { content: &quot;\2612&quot;; }
          </spacer>
         </item>
         <item row="2" column="2">
-         <layout class="QHBoxLayout" name="horizontalLayout" stretch="3,0">
-          <item>
-           <widget class="QLabel" name="labTol1">
-            <property name="sizePolicy">
-             <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-              <horstretch>0</horstretch>
-              <verstretch>0</verstretch>
-             </sizepolicy>
-            </property>
-            <property name="minimumSize">
-             <size>
-              <width>0</width>
-              <height>0</height>
-             </size>
-            </property>
-            <property name="maximumSize">
-             <size>
-              <width>16777215</width>
-              <height>16777215</height>
-             </size>
-            </property>
-            <property name="text">
-             <string>500</string>
-            </property>
-            <property name="alignment">
-             <set>Qt::AlignCenter</set>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QSpinBox" name="tolSpinBox">
-            <property name="enabled">
-             <bool>true</bool>
-            </property>
-            <property name="sizePolicy">
-             <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
-              <horstretch>0</horstretch>
-              <verstretch>0</verstretch>
-             </sizepolicy>
-            </property>
-            <property name="minimumSize">
-             <size>
-              <width>0</width>
-              <height>23</height>
-             </size>
-            </property>
-            <property name="maximumSize">
-             <size>
-              <width>18</width>
-              <height>16777215</height>
-             </size>
-            </property>
-            <property name="minimum">
-             <number>1</number>
-            </property>
-            <property name="maximum">
-             <number>6</number>
-            </property>
-            <property name="value">
-             <number>5</number>
-            </property>
-           </widget>
-          </item>
-         </layout>
+         <widget class="RestrictedSpinBox" name="tolSpinBox">
+          <property name="accessibleName">
+           <string>Frequency tolerance (Hz)</string>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignCenter</set>
+          </property>
+         </widget>
         </item>
         <item row="4" column="2">
          <layout class="QHBoxLayout" name="horizontalLayout_2">
@@ -470,29 +414,14 @@ li.checked::marker { content: &quot;\2612&quot;; }
         </item>
         <item row="2" column="3">
          <widget class="QLabel" name="labTol2">
-          <property name="sizePolicy">
-           <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-            <horstretch>0</horstretch>
-            <verstretch>0</verstretch>
-           </sizepolicy>
-          </property>
-          <property name="minimumSize">
-           <size>
-            <width>0</width>
-            <height>0</height>
-           </size>
-          </property>
-          <property name="maximumSize">
-           <size>
-            <width>16777215</width>
-            <height>16777215</height>
-           </size>
-          </property>
           <property name="text">
            <string>Tol</string>
           </property>
           <property name="alignment">
            <set>Qt::AlignCenter</set>
+          </property>
+          <property name="buddy">
+           <cstring>tolSpinBox</cstring>
           </property>
          </widget>
         </item>
@@ -1072,6 +1001,11 @@ li.checked::marker { content: &quot;\2612&quot;; }
    <class>DisplayText</class>
    <extends>QTextBrowser</extends>
    <header>displaytext.h</header>
+  </customwidget>
+  <customwidget>
+   <class>RestrictedSpinBox</class>
+   <extends>QSpinBox</extends>
+   <header>widgets/RestrictedSpinBox.hpp</header>
   </customwidget>
  </customwidgets>
  <resources/>

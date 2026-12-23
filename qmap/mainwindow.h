@@ -60,7 +60,6 @@ private slots:
   void on_actionAbout_triggered();
   void on_actionLinrad_triggered();
   void on_actionCuteSDR_triggered();
-  void on_tolSpinBox_valueChanged(int arg1);
   void on_actionAstro_Data_triggered();
   void on_actionWide_Waterfall_triggered();
   void on_actionVertical_Waterfall_triggered();
@@ -111,7 +110,6 @@ private:
   QPointer<QTimer> m_gui_timer;
   qint32  m_waterfallAvg;
   qint32  m_DF;
-  qint32  m_tol;
   qint32  m_astroFont;
   qint32  m_fCal;
   qint32  m_sec0;

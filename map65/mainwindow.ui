@@ -782,27 +782,9 @@ p, li { white-space: pre-wrap; }
           <item>
            <layout class="QHBoxLayout" name="horizontalLayout">
             <item>
-             <widget class="QLabel" name="labTol1">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Fixed" vsizetype="Preferred">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-              <property name="minimumSize">
-               <size>
-                <width>42</width>
-                <height>0</height>
-               </size>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>42</width>
-                <height>18</height>
-               </size>
-              </property>
-              <property name="text">
-               <string>500</string>
+             <widget class="RestrictedSpinBox" name="tolSpinBox">
+              <property name="accessibleName">
+               <string>Frequency tolerance (Hz)</string>
               </property>
               <property name="alignment">
                <set>Qt::AlignCenter</set>
@@ -810,55 +792,12 @@ p, li { white-space: pre-wrap; }
              </widget>
             </item>
             <item>
-             <widget class="QSpinBox" name="tolSpinBox">
-              <property name="enabled">
-               <bool>true</bool>
-              </property>
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-              <property name="minimumSize">
-               <size>
-                <width>0</width>
-                <height>23</height>
-               </size>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>18</width>
-                <height>16777215</height>
-               </size>
-              </property>
-              <property name="minimum">
-               <number>1</number>
-              </property>
-              <property name="maximum">
-               <number>6</number>
-              </property>
-              <property name="value">
-               <number>5</number>
-              </property>
-             </widget>
-            </item>
-            <item>
              <widget class="QLabel" name="labTol2">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Fixed" vsizetype="Preferred">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>20</width>
-                <height>16777215</height>
-               </size>
-              </property>
               <property name="text">
                <string>Tol</string>
+              </property>
+              <property name="buddy">
+               <cstring>tolSpinBox</cstring>
               </property>
              </widget>
             </item>
@@ -2029,6 +1968,11 @@ p, li { white-space: pre-wrap; }
    <class>DisplayText</class>
    <extends>QTextBrowser</extends>
    <header>displaytext.h</header>
+  </customwidget>
+  <customwidget>
+   <class>RestrictedSpinBox</class>
+   <extends>QSpinBox</extends>
+   <header>widgets/RestrictedSpinBox.hpp</header>
   </customwidget>
  </customwidgets>
  <resources/>

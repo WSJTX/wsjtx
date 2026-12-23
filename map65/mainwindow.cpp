@@ -1,6 +1,7 @@
 //------------------------------------------------------------------ MainWindow
 #include "mainwindow.h"
 #include "sample_rates.h"
+#include <algorithm>
 #include <fftw3.h>
 #include <QDir>
 #include <QRegularExpression>
@@ -173,9 +174,7 @@ MainWindow::MainWindow(QWidget *parent) :
 //  on_EraseButton_clicked();  //placing this here is a bug that will sometimes produce a crash on startup.
   ui->labUTC->setStyleSheet( \
         "QLabel { background-color : black; color : yellow; }");
-  ui->labTol1->setStyleSheet( \
-        "QLabel { background-color : white; color : black; }");
-  ui->labTol1->setFrameStyle(QFrame::Panel | QFrame::Sunken);
+  ui->tolSpinBox->values({20, 50, 100, 200, 500, 1000});
   ui->dxStationGroupBox->setStyleSheet("QFrame{border: 5px groove red}");
 
   QActionGroup* paletteGroup = new QActionGroup(this);
@@ -384,6 +383,9 @@ MainWindow::MainWindow(QWidget *parent) :
   fftwf_import_wisdom_from_filename (QDir {m_dataDir}.absoluteFilePath ("map65_wisdom.dat").toLocal8Bit ());
 
   readSettings();		             //Restore user's setup params
+  m_wide_graph_window->setTol(ui->tolSpinBox->value());
+  connect(ui->tolSpinBox, QOverload<int>::of(&QSpinBox::valueChanged),
+          m_wide_graph_window.get(), &WideGraph::setTol);
 
   // Push mycall/mygrid/hiscall/hisgrid/neme to the Fortran side here, right
   // after settings load, instead of waiting for the first
@@ -1033,7 +1035,7 @@ void MainWindow::writeSettings()
   settings.setValue("otherUrl",m_otherUrl); //liveCQ
   settings.setValue("spotPSK",m_spot_to_psk_reporter);
   settings.setValue("PSKReporterTCPIP",m_psk_reporter_tcpip);
-  settings.setValue("FTol",m_tol);
+  settings.setValue("FTol",ui->tolSpinBox->value());
 	settings.endGroup();
   }
   
@@ -1190,17 +1192,10 @@ void MainWindow::readSettings()
   m_spot_to_psk_reporter = pskReporterSettings.enabled;
   m_psk_reporter_tcpip = pskReporterSettings.use_tcpip;
 
-  m_tol=settings.value("FTol",500).toInt();
-  m_wide_graph_window->setTol(m_tol);
-  int i = 5;
-  if(m_tol==20) i=1;
-  if(m_tol==50) i=2;
-  if(m_tol==100) i=3;
-  if(m_tol==200) i=4;
-  if(m_tol==500) i=5;
-  if(m_tol==1000) i=6;
-  ui->labTol1->setText(QString::number(m_tol));
-  ui->tolSpinBox->setValue(i);
+  auto const tolerance = settings.value("FTol",500).toInt();
+  auto const& tolerances = ui->tolSpinBox->values();
+  ui->tolSpinBox->setValue(std::binary_search(tolerances.begin(), tolerances.end(), tolerance)
+                           ? tolerance : 500);
 
   qDebug() << "In mainwindow m_spot_to_psk_reporter is: " << m_spot_to_psk_reporter;
 
@@ -1985,14 +1980,6 @@ void MainWindow::updateDecoderLagIndicator()
   }
 }
 
-void MainWindow::on_tolSpinBox_valueChanged(int i)             //tolSpinBox
-{
-  static int ntol[] = {10,20,50,100,200,500,1000};
-  m_tol=ntol[i];
-  m_wide_graph_window->setTol(m_tol);
-  ui->labTol1->setText(QString::number(ntol[i]));
-}
-
 void MainWindow::on_actionExit_triggered()                     //Exit()
 {
   close ();
@@ -2346,13 +2333,12 @@ void MainWindow::on_DecodeButton_clicked()                    //Decode request
 void MainWindow::freezeDecode(int n)                          //freezeDecode()
 {
   if(n==2) {
-    ui->tolSpinBox->setValue(5);
-    setNtol(m_tol);
+    ui->tolSpinBox->setValue(500);
     setMousedf(0);
   } else {
-    ui->tolSpinBox->setValue(qMin(3,ui->tolSpinBox->value()));
-    setNtol(m_tol);
+    ui->tolSpinBox->setValue(qMin(100,ui->tolSpinBox->value()));
   }
+  setNtol(ui->tolSpinBox->value());
   if(!m_decoderBusy) {
     setNagain(1);
     setNewdat(0);
@@ -2433,7 +2419,7 @@ void MainWindow::decode()                                       //decode()
   setMcall3(0);
   if(m_call3Modified) setMcall3(1);
   setNtimeout(m_timeout);
-  setNtol(m_tol);
+  setNtol(ui->tolSpinBox->value());
   setNxant(0);
   if(m_xpolx) setNxant(1);
   if(getNutc() < m_nutc0) m_map65RxLog |= 1;  //Date and Time to map65_rx.log
