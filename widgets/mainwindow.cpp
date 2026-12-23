@@ -2641,10 +2641,9 @@ void MainWindow::applyApplicationStyle (QFont const& font)
   ui->outAttenuation->setUsesFusionStyling (fusion);
   auto const theme = Theme::activeId ();
   auto const contrast = Theme::systemContrast ();
-  auto const night = Theme::nightRendering ();
   auto const system_palette = contrast ? std::optional<QPalette> {qApp->palette ()} : std::nullopt;
   m_wideGraph->setPlotAppearance (theme, system_palette);
-  m_echoGraph->setPlotAppearance (night, system_palette);
+  m_echoGraph->setPlotAppearance (theme, system_palette);
   if (previous_theme != theme || previous_contrast != contrast)
     {
       ui->decodedTextBrowser->refreshThemeColors ();

@@ -6,6 +6,7 @@
 #include <QPalette>
 
 #include <optional>
+#include "Theme.hpp"
 
 namespace Ui {
   class EchoGraph;
@@ -26,7 +27,7 @@ public:
   ~EchoGraph();
 
   void   plotSpec();
-  void setPlotAppearance (bool night, std::optional<QPalette> systemContrast = {});
+  void setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast = {});
   void   saveSettings();
   void   clearAvg();
   bool   baseline();

@@ -1,7 +1,9 @@
 #include "echoplot.h"
+#include "PlotterHiDpi.hpp"
 #include "commons.h"
 #include <algorithm>
 #include <math.h>
+#include <QEvent>
 #include <QPainter>
 #include <utility>
 #include <QPen>
@@ -49,31 +51,56 @@ QSize EPlotter::sizeHint() const
   return QSize(180, 180);
 }
 
+void EPlotter::ensureBackingPixmaps (bool forceRedraw, bool triggerUpdate)
+{
+  if (!size ().isValid () || size ().isEmpty ()) return;
+  auto const dpr = PlotterHiDpi::effectiveDpr (*this);
+  bool const sizeChanged = (m_Size != size ());
+  bool const dprChanged = !qFuzzyCompare (m_dpr, dpr);
+  if (!sizeChanged && !dprChanged && !forceRedraw) return;
+
+  if (sizeChanged || dprChanged) {
+    m_dpr = dpr;
+    m_Size = size ();
+    m_w = m_Size.width ();
+    m_h = m_Size.height ();
+    m_h1 = 30;
+    m_h2 = std::max (1, m_h - m_h1);
+    m_2DPixmap = PlotterHiDpi::makePixmap ({m_w, m_h2}, m_dpr);
+    m_2DPixmap.fill (plotBackground (Qt::black));
+    m_OverlayPixmap = PlotterHiDpi::makePixmap ({m_w, m_h2}, m_dpr);
+    m_ScalePixmap = PlotterHiDpi::makePixmap ({m_w, m_h1}, m_dpr);
+    m_ScalePixmap.fill (plotBackground (m_plotTheme == Theme::Id::Light ? Qt::white : Qt::black));
+    m_fSpan = m_w * m_fftBinWidth * m_binsPerPixel;
+    m_StartFreq = 50 * int ((-0.5 * m_fSpan) / 50.0 - 0.5);
+  }
+  DrawOverlay ();
+  draw ();
+  if (triggerUpdate) update ();
+}
+
 void EPlotter::resizeEvent(QResizeEvent* )                    //resizeEvent()
 {
-  if(!size().isValid()) return;
-  if( m_Size != size() ) {  //if changed, resize pixmaps to new screensize
-    m_Size = size();
-    m_w = m_Size.width();
-    m_h = m_Size.height();
-    m_h1=30;
-    m_h2=m_h-m_h1;
-    m_2DPixmap = QPixmap(m_Size.width(), m_h2);
-    m_2DPixmap.fill (plotBackground (Qt::black));
-    m_OverlayPixmap = QPixmap(m_Size.width(), m_h2);
-    m_ScalePixmap = QPixmap(m_w,30);
-    m_ScalePixmap.fill (plotBackground (Qt::white));
-    m_fSpan=m_w*m_fftBinWidth*m_binsPerPixel;
-    m_StartFreq=50 * int((-0.5*m_fSpan)/50.0 - 0.5);
+  ensureBackingPixmaps (true, false);
+}
+
+void EPlotter::changeEvent (QEvent * event)
+{
+  QFrame::changeEvent (event);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+  if (event->type () == QEvent::DevicePixelRatioChange) {
+    ensureBackingPixmaps (false, true);
   }
-  DrawOverlay();
-  draw();
+#endif
 }
 
 void EPlotter::paintEvent(QPaintEvent *)                    // paintEvent()
 {
   if(m_paintEventBusy) return;
   m_paintEventBusy=true;
+  if (!qFuzzyCompare (m_dpr, PlotterHiDpi::effectiveDpr (*this))) {
+    ensureBackingPixmaps (false, false);
+  }
   QPainter painter(this);
   painter.drawPixmap(0,0,m_ScalePixmap);
   painter.drawPixmap(0,m_h1,m_2DPixmap);
@@ -83,21 +110,21 @@ void EPlotter::paintEvent(QPaintEvent *)                    // paintEvent()
 QColor EPlotter::plotForeground (QColor const& legacy) const
 {
   if (m_systemContrast) return m_systemContrast->color (QPalette::Text);
-  if (m_nightPlot) return {0xf4, 0, 0};
+  if (nightPlot ()) return {0xf4, 0, 0};
   return legacy;
 }
 
 QColor EPlotter::plotBackground (QColor const& legacy) const
 {
   if (m_systemContrast) return m_systemContrast->color (QPalette::Base);
-  if (m_nightPlot) return Qt::black;
+  if (nightPlot ()) return Qt::black;
   return legacy;
 }
 
-void EPlotter::setPlotAppearance (bool night, std::optional<QPalette> systemContrast)
+void EPlotter::setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast)
 {
-  if (m_nightPlot == night && m_systemContrast == systemContrast) return;
-  m_nightPlot = night;
+  if (m_plotTheme == theme && m_systemContrast == systemContrast) return;
+  m_plotTheme = theme;
   m_systemContrast = std::move (systemContrast);
   DrawOverlay ();
   draw ();
@@ -211,7 +238,7 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
 
   m_hdivs = m_w*m_fftBinWidth*m_binsPerPixel/m_freqPerDiv + 0.9999;
 
-  painter.setPen (QPen (m_nightPlot ? QColor {0x74, 0, 0} : plotForeground (Qt::white), 1, Qt::DotLine));
+  painter.setPen (QPen (nightPlot () ? QColor {0x74, 0, 0} : plotForeground (Qt::white), 1, Qt::DotLine));
   for( int i=1; i<m_hdivs; i++)                   //draw vertical grids
   {
     x=int(i*pixPerHdiv);
@@ -225,7 +252,8 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
   }
 
   QRect rect0;
-  m_ScalePixmap.fill (plotBackground (Qt::white));
+  bool const lightScale = (m_plotTheme == Theme::Id::Light);
+  m_ScalePixmap.fill (plotBackground (lightScale ? Qt::white : Qt::black));
   QPainter painter0(&m_ScalePixmap);
   painter0.setBackground (palette ().brush (backgroundRole ()));
 
@@ -235,8 +263,8 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
   QFontMetrics metrics(Font);
   Font.setWeight(QFont::Normal);
   painter0.setFont(Font);
-  painter0.setPen (plotForeground (Qt::black));
-  painter0.drawRect(0, 0, m_w, 30);
+  painter0.setPen (plotForeground (lightScale ? Qt::black : Qt::white));
+  painter0.drawRect(0, 0, std::max (0, m_w - 1), std::max (0, m_h1 - 1));
 
 //draw tick marks on upper scale
   for( int i=1; i<m_hdivs; i++) {         //major ticks
@@ -346,7 +374,7 @@ void EPlotter::setColors(qint32 n)                               //setSmooth()
   draw();
 }
 
-int EPlotter::plotWidth(){return m_2DPixmap.width();}
+int EPlotter::plotWidth(){return m_w;}
 
 void EPlotter::UpdateOverlay() {DrawOverlay();}
 
