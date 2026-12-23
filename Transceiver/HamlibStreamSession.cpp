@@ -637,13 +637,20 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
       }
       if (drain)
         {
-          auto const deadline = audioTxNow () + Milliseconds {2000};
+          auto deadline = audioTxNow () + Milliseconds {NetworkAudioTxTiming::finish_timeout_ms};
+          bool firstAttempt {true};
           while (!stopped () && !drained && failure.isEmpty ())
             {
               {
                 HamlibRigLock const lock {rig_};
                 if (stopped ()) break;
-                auto const remaining = std::chrono::ceil<Milliseconds> (deadline - audioTxNow ()).count ();
+                auto const now = audioTxNow ();
+                if (firstAttempt)
+                  {
+                    deadline = std::min (deadline, now + Milliseconds {2000});
+                    firstAttempt = false;
+                  }
+                auto const remaining = std::chrono::ceil<Milliseconds> (deadline - now).count ();
                 if (remaining > 0)
                   failure = audio_tx_backend_->drain (static_cast<int> (std::min<qint64> (20, remaining)), drained);
               }

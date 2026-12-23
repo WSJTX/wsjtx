@@ -356,8 +356,7 @@ void HamlibAudioOutput::pumpBlock ()
   if (pending_.isEmpty () && stop_requested_)
     {
       state_ = State::Draining;
-      // Leave room for already-queued host blocks so HamlibStreamSession's 2 s drain timeout reports first.
-      deadline_ms_ = now + 2000 + (lead_ms_ ? lead_ms_ + block_ms : queue_ms) + 100;
+      deadline_ms_ = now + NetworkAudioTxTiming::finish_timeout_ms - tailMs ();
       if (!session_->drainAudioTx (generation_))
         fail (tr ("Hamlib TX could not start its drain."));
     }

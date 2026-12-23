@@ -112,6 +112,7 @@
 #include "Audio/AudioSourceRouter.hpp"
 #include "Audio/SoundOutputRouter.hpp"
 #include "Audio/HamlibAudioOutput.hpp"
+#include "Audio/NetworkAudioTxTiming.hpp"
 #include "Transceiver/HamlibStreamSession.hpp"
 #include "Modulator/Modulator.hpp"
 #include "Detector/Detector.hpp"
@@ -11497,7 +11498,7 @@ void MainWindow::stopTx()
             }, Qt::QueuedConnection);
         }
     }, Qt::QueuedConnection);
-    QTimer::singleShot (3000, this, [this, networkDrainEpoch] {
+    QTimer::singleShot (NetworkAudioTxTiming::finish_timeout_ms, this, [this, networkDrainEpoch] {
       if (expireNetworkTxDrain (networkDrainEpoch))
         showSoundOutMessage (tr ("Hamlib network audio did not finish its transmit tail."));
     });

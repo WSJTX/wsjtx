@@ -18,6 +18,8 @@
 #include <hamlib/rig_state.h>
 
 #include "Transceiver/HamlibStreamSession.hpp"
+#include "Audio/NetworkAudioTxTiming.hpp"
+#include "Transceiver/HamlibRigLock.hpp"
 
 namespace
 {
@@ -288,11 +290,17 @@ class TestHamlibStreamSession final : public QObject
   public:
     using Clock = HamlibStreamSession::AudioTxClock::Clock;
     std::function<void ()> waiting;
+    std::function<void ()> clockRead;
 
     Clock::time_point now () const override
     {
-      std::lock_guard<std::mutex> lock {mutex_};
-      return now_;
+      Clock::time_point sampled;
+      {
+        std::lock_guard<std::mutex> lock {mutex_};
+        sampled = now_;
+      }
+      if (clockRead) clockRead ();
+      return sampled;
     }
 
     void waitUntil (Clock::time_point deadline) override
@@ -983,6 +991,54 @@ private slots:
     session.detach ();
     QVERIFY2 (!overlap, "CAT control acquired the API lock before TX drain finished");
     QCOMPARE (errors.size (), 0);
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void catContentionLeavesTimeForDrain_data ()
+  {
+    QTest::addColumn<int> ("catWaitMs");
+    QTest::addColumn<bool> ("shouldDrain");
+    QTest::newRow ("within finish watchdog") << 2100 << true;
+    QTest::newRow ("finish watchdog expired") << NetworkAudioTxTiming::finish_timeout_ms << false;
+  }
+
+  void catContentionLeavesTimeForDrain ()
+  {
+    QFETCH (int, catWaitMs);
+    QFETCH (bool, shouldDrain);
+    std::promise<void> drainQueued;
+    auto started = drainQueued.get_future ();
+    std::atomic_bool sampled {false};
+    auto clock = std::make_shared<ManualAudioTxClock> ();
+    clock->clockRead = [&] {
+      if (!sampled.exchange (true)) drainQueued.set_value ();
+    };
+    TxRigFixture fixture;
+    QVERIFY (fixture.rig);
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.audio_tx_clock_ = clock;
+    session.attach (fixture.rig.get ());
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy drained {&session, &HamlibStreamSession::audioTxDrained};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    std::atomic_int drainCalls {0};
+    fixture.drainAction = [&] {++drainCalls; return RIG_OK;};
+
+    auto const generation = session.requestAudioTx (48000, 1);
+    QTRY_COMPARE (opened.size (), 1);
+    {
+      HamlibRigLock const cat {fixture.rig.get ()};
+      QVERIFY (session.drainAudioTx (generation));
+      QVERIFY (started.wait_for (std::chrono::seconds {3}) == std::future_status::ready);
+      clock->advance (std::chrono::milliseconds {catWaitMs});
+    }
+    QTRY_COMPARE (drained.size () + errors.size (), 1);
+    QCOMPARE (drainCalls.load (), shouldDrain ? 1 : 0);
+    QCOMPARE (drained.size (), shouldDrain ? 1 : 0);
+    if (!shouldDrain)
+      QVERIFY (errors.front ().at (1).toString ().contains (QStringLiteral ("drain timed out")));
+    session.detach ();
     QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
   }
 
