@@ -1098,6 +1098,8 @@ private:
   void displayFoxTxMsgs();
   void jtty_tx(QString message);
   void setJttyPttEnabled(bool on, bool finalOver = false);
+  bool prepareLiveEntryTx ();   // false, with the reason shown, when a JTTY or CW transmission must not start now
+  bool liveEntryTxHeld ();      // the part of it that the Tx antenna and the restore of a reopened radio decide
   void noteJttyWithoutIqReceive ();
   void updateJttyPttStateLabel();
   void maybeCommitJttyLiveEntry();
