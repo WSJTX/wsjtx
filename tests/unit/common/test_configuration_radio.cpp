@@ -4762,6 +4762,48 @@ private slots:
     d.radio_iq_closed_at_.invalidate ();
   }
 
+  void radioIqRigGivesTheHamlibAudioChoicesBack ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    auto& d = dialog ();
+    QVERIFY2 (d.transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto const select_login = [&] {
+      selectNetworkLogin ();
+      ui ().network_username_line_edit->setText ("user");
+      ui ().network_password_line_edit->setText ("password");
+    };
+    auto const rx = [&] {return ui ().hamlib_audio_rx_check_box->isChecked ();};
+    auto const tx = [&] {return ui ().hamlib_audio_tx_check_box->isChecked ();};
+    select_login ();
+    ui ().hamlib_audio_rx_check_box->setChecked (true);
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+    ui ().rig_combo_box->setCurrentText (flex);
+    QVERIFY (!rx () && tx ());
+    acceptWithoutOpeningRig ();
+    QVERIFY (configuration_->iq_audio ());
+    d.write_settings ();
+    QCOMPARE (settings_->value ("Configuration/Rig").toString (), flex);
+    QVERIFY (settings_->value ("Configuration/HamlibAudioRx").toBool ());
+    QVERIFY (!settings_->value ("Configuration/HamlibAudioTx").toBool ());
+
+    // after a restart, Settings opened again, and a Cancel in between
+    d.read_settings ();
+    d.initialize_models ();
+    QVERIFY (!rx () && tx ());
+    select_login ();
+    QVERIFY (rx () && !tx ());
+    d.rig_changed_ = false;
+    d.reject ();
+    QVERIFY (!rx () && tx ());
+    select_login ();
+    QVERIFY (rx () && !tx ());
+    acceptWithoutOpeningRig ();
+    QVERIFY (configuration_->hamlib_audio_rx ());
+    QVERIFY (!configuration_->hamlib_audio_tx ());
+  }
+
   void registeredHamlibAudioAvailability ()
   {
     auto const& factory = dialog ().transceiver_factory_;

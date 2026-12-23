@@ -1415,6 +1415,12 @@ private:
   bool is_tci_;
   bool iq_audio_;
   bool radio_iq_rig_;  // radio IQ choice offered: Hamlib IQ build and a rig with an IQ stream
+  // A radio IQ rig fixes the Hamlib audio Rx and Tx boxes. These are the choices they held for the
+  // other rigs, put back when such a rig is selected again.
+  struct HamlibAudioChoice {bool rx {false}; bool tx {false};};
+  HamlibAudioChoice hamlib_audio_choice_;       // accepted, used while the accepted rig is a radio IQ rig
+  HamlibAudioChoice next_hamlib_audio_choice_;  // the dialog's
+  bool hamlib_audio_fixed_ {false};             // the dialog's boxes are fixed by a radio IQ rig
   // The radio drops a closed client a moment after the connection closes. With SmartSDR also
   // connected, a new connection opened at once is refused as one client too many.
   QElapsedTimer radio_iq_closed_at_;
@@ -3847,6 +3853,8 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->hamlib_audio_rx_attenuation_spin_box->setValue (hamlib_audio_rx_attenuation_db_);
   ui_->hamlib_audio_rx_check_box->setChecked (rig_params_.hamlib_audio_rx);
   ui_->hamlib_audio_tx_check_box->setChecked (rig_params_.hamlib_audio_tx);
+  next_hamlib_audio_choice_ = hamlib_audio_choice_;
+  hamlib_audio_fixed_ = HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name);
   ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (rig_params_.hamlib_audio_rx || radio_iq_rig_);
   ui_->sbTxDelay->setValue (txDelay_);
   ui_->sbAggressive->setValue (aggressive_);
@@ -4361,6 +4369,8 @@ void Configuration::impl::read_settings ()
   rig_params_.hamlib_audio_rx = false;
   rig_params_.hamlib_audio_tx = false;
 #endif
+  hamlib_audio_choice_ = {settings_->value ("HamlibAudioRx", false).toBool (),
+                          settings_->value ("HamlibAudioTx", false).toBool ()};
   rig_params_.ptt_port = settings_->value ("PTTport").toString ();
   data_mode_ = settings_->value ("DataMode", QVariant::fromValue (data_mode_none)).value<Configuration::DataMode> ();
   bLowSidelobes_ = settings_->value("LowSidelobes",true).toBool();
@@ -4661,8 +4671,10 @@ void Configuration::impl::write_settings ()
         settings_->setValue ("CATNetworkPassword", rig_params_.network_password);
       else
         settings_->remove ("CATNetworkPassword");
-      settings_->setValue ("HamlibAudioRx", rig_params_.hamlib_audio_rx);
-      settings_->setValue ("HamlibAudioTx", rig_params_.hamlib_audio_tx);
+      // a radio IQ rig does not use the stored choice, so what is stored stays that of the other rigs
+      bool const iq_rig = HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name);
+      settings_->setValue ("HamlibAudioRx", iq_rig ? hamlib_audio_choice_.rx : rig_params_.hamlib_audio_rx);
+      settings_->setValue ("HamlibAudioTx", iq_rig ? hamlib_audio_choice_.tx : rig_params_.hamlib_audio_tx);
     }
   settings_->setValue ("CATUSBPort", rig_params_.usb_port);
   settings_->setValue ("CATSerialPort", rig_params_.serial_port);
@@ -4898,6 +4910,22 @@ void Configuration::impl::set_rig_invariants ()
   ui_->PTT_method_group_box->setEnabled (available);
   bool const audio_rx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
   bool const audio_tx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
+  radio_iq_rig_ = HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (rig);
+  if (radio_iq_rig_ != hamlib_audio_fixed_)
+    {
+      hamlib_audio_fixed_ = radio_iq_rig_;      // first: changing a box calls this function again
+      if (radio_iq_rig_)
+        {
+          next_hamlib_audio_choice_ = {ui_->hamlib_audio_rx_check_box->isChecked (),
+                                       ui_->hamlib_audio_tx_check_box->isChecked ()};
+        }
+      else
+        {
+          auto const choice = next_hamlib_audio_choice_;
+          ui_->hamlib_audio_rx_check_box->setChecked (audio_rx && choice.rx);
+          ui_->hamlib_audio_tx_check_box->setChecked (audio_tx && choice.tx);
+        }
+    }
   ui_->hamlib_audio_rx_check_box->setEnabled (audio_rx);
   ui_->hamlib_audio_tx_check_box->setEnabled (audio_tx);
   if (!audio_rx) ui_->hamlib_audio_rx_check_box->setChecked (false);
@@ -4910,7 +4938,6 @@ void Configuration::impl::set_rig_invariants ()
   bool const was_tci = is_tci_;
   is_tci_ = available && ui_->rig_combo_box->currentText().startsWith("TCI Cli");
   ui_->tci_audio_check_box->setVisible(is_tci_);
-  radio_iq_rig_ = HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (ui_->rig_combo_box->currentText ());
   ui_->iq_audio_check_box->setVisible (radio_iq_rig_);
   // A radio IQ rig always receives from its IQ stream and transmits through Hamlib network audio.
   ui_->iq_audio_check_box->setEnabled (!radio_iq_rig_);
@@ -5505,6 +5532,7 @@ void Configuration::impl::accept ()
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
   is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
   radio_iq_rig_ = HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name);
+  if (radio_iq_rig_) hamlib_audio_choice_ = next_hamlib_audio_choice_;
 
   // Qt 6 compares devices by ID and direction. A renamed device still
   // needs its new description saved even when the stream can keep running.
