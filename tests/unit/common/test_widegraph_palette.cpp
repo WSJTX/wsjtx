@@ -106,19 +106,38 @@ private Q_SLOTS:
     host.checkTabOrder (order);
   }
 
-  void spectrumPercentageAtMinimumWidth ()
+  void spinBoxesAtMinimumWidth_data ()
   {
+    QTest::addColumn<QString> ("mode");
+    for (auto mode : {"FT8", "FST4", "FST4W"})
+      QTest::newRow (mode) << QString::fromLatin1 (mode);
+  }
+
+  void spinBoxesAtMinimumWidth ()
+  {
+    QFETCH (QString, mode);
     QTemporaryDir directory;
     QVERIFY (directory.isValid ());
     QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
     WideGraph graph {&settings};
     graph.setAttribute (Qt::WA_DontShowOnScreen);
-    graph.setMode ("FT8");
-    graph.show ();
-    graph.resize (graph.minimumWidth (), graph.height ());
+    graph.setMode (mode);
+    auto * bins = graph.findChild<QSpinBox *> ("bppSpinBox");
     auto * percent = graph.findChild<QSpinBox *> ("sbPercent2dPlot");
-    QVERIFY (percent && percent->isVisible ());
-    QVERIFY (percent->width () >= percent->sizeHint ().width ());
+    QVERIFY (bins && percent);
+    bins->setValue (bins->maximum ());
+    percent->setValue (percent->maximum ());
+    graph.resize (graph.maximumWidth (), graph.height ());
+    graph.show ();
+    graph.layout ()->activate ();
+    auto const wide = graph.width ();
+    graph.resize (graph.minimumWidth (), graph.height ());
+    QVERIFY (graph.width () < wide);
+    for (auto * spin : {bins, percent})
+      {
+        QVERIFY (spin->isVisible ());
+        QVERIFY2 (spin->width () >= spin->sizeHint ().width (), qPrintable (spin->objectName ()));
+      }
   }
 
   void restoresPaletteAcrossLanguages_data ()
