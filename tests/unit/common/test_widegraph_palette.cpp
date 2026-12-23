@@ -106,6 +106,21 @@ private Q_SLOTS:
     host.checkTabOrder (order);
   }
 
+  void spectrumPercentageAtMinimumWidth ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    WideGraph graph {&settings};
+    graph.setAttribute (Qt::WA_DontShowOnScreen);
+    graph.setMode ("FT8");
+    graph.show ();
+    graph.resize (graph.minimumWidth (), graph.height ());
+    auto * percent = graph.findChild<QSpinBox *> ("sbPercent2dPlot");
+    QVERIFY (percent && percent->isVisible ());
+    QVERIFY (percent->width () >= percent->sizeHint ().width ());
+  }
+
   void restoresPaletteAcrossLanguages_data ()
   {
     QTest::addColumn<QString> ("saved_palette");
