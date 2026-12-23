@@ -1227,16 +1227,10 @@
            <item>
             <widget class="QSpinBox" name="sbNB">
              <property name="sizePolicy">
-              <sizepolicy hsizetype="MinimumExpanding" vsizetype="Fixed">
+              <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
                <horstretch>0</horstretch>
                <verstretch>0</verstretch>
               </sizepolicy>
-             </property>
-             <property name="maximumSize">
-              <size>
-               <width>100</width>
-               <height>16777215</height>
-              </size>
              </property>
              <property name="alignment">
               <set>Qt::AlignCenter</set>
