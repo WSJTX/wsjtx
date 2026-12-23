@@ -72,6 +72,7 @@ public:
 
   // Any thread.
   void setDialHz (double dial_hz) {dial_hz_ = dial_hz;}
+  double dialHz () const {return dial_hz_;}
   void setPeriod (double seconds) {period_s_ = seconds;}
   void setBlockFrames (int frames) {block_frames_ = frames;}
   void setGainDb (double db) {gain_db_ = db;}

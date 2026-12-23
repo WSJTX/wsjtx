@@ -1194,6 +1194,11 @@ bool HamlibTransceiver::frequency_readback_expected (RigFrequency::Path path, Fr
     && (rig_get_caps_int (m_->model_, RIG_CAPS_TARGETABLE_VFO) & RIG_TARGETABLE_FREQ);
 }
 
+double HamlibTransceiver::iq_dial_hz () const
+{
+  return m_->iq_receiver_ ? m_->iq_receiver_->dialHz () : 0.0;
+}
+
 void HamlibTransceiver::do_audio (bool on)
 {
   if (!m_->iq_receiver_) return;
@@ -1686,6 +1691,9 @@ void HamlibTransceiver::do_poll ()
           f = std::round (f);
           CAT_TRACE ("rig_get_freq frequency=" << Radio::frequency (f));
           update_rx_frequency (f);
+          // The slice can be moved at the radio, and the IQ audio is made around its frequency. While
+          // keyed the reading can be the transmit frequency.
+          if (m_->iq_receiver_ && !state ().ptt ()) m_->iq_receiver_->setDialHz (f);
         }
 
       if ((WSJT_RIG_NONE_CAN_SPLIT || !m_->is_dummy_)

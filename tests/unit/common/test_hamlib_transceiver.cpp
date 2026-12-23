@@ -165,9 +165,10 @@ namespace
     // refusal_at_open: the radio IQ rig's refusal handling is on before the rig is opened;
     // managed_recovery: the rig is opened as it is with Hamlib audio, which turns PTT off after the open
     HamlibTransceiver& start (bool read_meters = false, bool wrap_ptt = false, bool emulate_split = false,
-                              bool refusal_at_open = false, bool managed_recovery = false)
+                              bool refusal_at_open = false, bool managed_recovery = false, bool radio_iq = false)
     {
       TransceiverFactory::ParameterPack parameters {};
+      if (radio_iq) parameters.poll_interval |= iq__audio;
       parameters.ptt_type = TransceiverFactory::PTT_method_CAT;
       parameters.split_mode = TransceiverFactory::split_mode_rig;
       parameters.hamlib_audio_tx = managed_recovery;
@@ -1216,6 +1217,42 @@ private:
     QCOMPARE (fixture.mode_of (fixture.rx_vfo), rmode_t {RIG_MODE_CW});
     QCOMPARE (fixture.mode_of (fixture.tx_vfo), rmode_t {RIG_MODE_PKTUSB});
   }
+
+#if HAVE_HAMLIB_IQ_API
+  Q_SLOT void iqAudioFollowsTheSliceMovedAtTheRadio ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start (false, false, false, false, false, true);   // Dummy has an IQ stream
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.uncache ();
+    fixture.state.online (true);
+    fixture.state.frequency (14074000);
+    fixture.transceiver->set (fixture.state, 2);
+    QCOMPARE (hamlib.iq_dial_hz (), 14074000.0);
+    for (int i = 0; i < 3; ++i) QVERIFY (fixture.poll ());
+
+    // moved at the radio, not by the application: read back by the poll
+    QCOMPARE (fixture.original.set_freq (fixture.rig, fixture.rx_vfo, 14080000), RIG_OK);
+    QVERIFY (fixture.poll ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.state.frequency (), Transceiver::Frequency {14080000});
+    QCOMPARE (hamlib.iq_dial_hz (), 14080000.0);
+
+    // while keyed without split the reading is the transmit frequency
+    auto command = fixture.state;
+    command.ptt (true);
+    fixture.transceiver->set (command, 3);
+    QCOMPARE (fixture.original.set_freq (fixture.rig, fixture.rx_vfo, 14081000), RIG_OK);
+    QVERIFY (fixture.poll ());
+    QCOMPARE (hamlib.iq_dial_hz (), 14080000.0);
+    command.ptt (false);
+    fixture.transceiver->set (command, 4);
+    QCOMPARE (fixture.original.set_freq (fixture.rig, fixture.rx_vfo, 14082000), RIG_OK);
+    QVERIFY (fixture.poll ());
+    QCOMPARE (hamlib.iq_dial_hz (), 14082000.0);
+  }
+#endif
 
   Q_SLOT void optionalAndCompatibleModesArePreserved ()
   {

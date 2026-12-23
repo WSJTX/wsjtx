@@ -38,6 +38,9 @@ public:
   // directly.
   void treat_interlock_as_refusal (bool on) { interlock_refusal_ = on; }
 
+  // The dial the IQ receive audio is made around, 0 without an IQ receiver (for tests).
+  double iq_dial_hz () const;
+
 private:
   void load_user_settings ();
   int do_start () override;
