@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <QCheckBox>
 #include <QDateTime>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
@@ -68,7 +69,8 @@ WideGraph::WideGraph (QString const& settings_filename, QWidget * parent)
   m_bForceCenterFreq=settings.value("ForceCenterFreqBool",false).toBool();
   m_dForceCenterFreq=settings.value("ForceCenterFreqMHz",144.125).toDouble();
   ui->cbFcenter->setChecked(m_bForceCenterFreq);
-  ui->fCenterLineEdit->setText(QString::number(m_dForceCenterFreq));
+  ui->fCenterLineEdit->setText(
+    QString::number(m_dForceCenterFreq, 'f', QLocale::FloatingPointShortest));
   m_bLockTxRx=settings.value("LockTxRx",false).toBool();
   ui->cbLockTxRx->setChecked(m_bLockTxRx);
 
