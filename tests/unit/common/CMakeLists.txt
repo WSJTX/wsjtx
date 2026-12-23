@@ -686,3 +686,22 @@ wsjt_add_qt_test (test_widegraph_palette test_widegraph_palette)
 set_tests_properties (test_widegraph_palette PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   TIMEOUT 30)
+
+# The Windows offscreen plugin does not load system fonts.
+if (WIN32)
+  set (graph_test_platform windows)
+else ()
+  set (graph_test_platform offscreen)
+endif ()
+foreach (percent IN ITEMS 150 200)
+  if (percent EQUAL 150)
+    set (graph_test_scale 1.5)
+  else ()
+    set (graph_test_scale 2)
+  endif ()
+  wsjt_add_qt_test (test_graph_windows_scaled_${percent} test_graph_windows echoScaleAtDisplayResolution)
+  wsjt_add_qt_test (test_widegraph_palette_scaled_${percent} test_widegraph_palette hidpiScaleAndWaterfallTimestamps)
+  set_tests_properties (test_graph_windows_scaled_${percent} test_widegraph_palette_scaled_${percent} PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=${graph_test_platform};QT_ENABLE_HIGHDPI_SCALING=1;QT_SCALE_FACTOR=${graph_test_scale}"
+    TIMEOUT 30)
+endforeach ()

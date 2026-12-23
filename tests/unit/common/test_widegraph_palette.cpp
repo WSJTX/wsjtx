@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <QLocale>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -771,6 +772,97 @@ private Q_SLOTS:
       QVERIFY (host.dock->isInFloatingContainer ());
       QVERIFY (WideGraphAdsDock::isHidden (host.dock));
       QCOMPARE (host.dock->windowTitle (), QStringLiteral ("WSJT-X - Rig1 - Wide Graph"));
+    }
+  }
+
+  void hidpiScaleAndWaterfallTimestamps ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    WideGraph window {&settings};
+    auto * plotter = window.findChild<CPlotter *> ("widePlot");
+    QVERIFY (plotter);
+    plotter->setMode ("FT8");
+    plotter->setNsps (15, 6912);
+    plotter->setCurrent (false);
+    plotter->setCumulative (false);
+    plotter->setLinearAvg (false);
+    plotter->setReference (false);
+    plotter->setQ65_Sync (false);
+    plotter->setFlatten (false, false);
+    plotter->setWaterfallAvg (2);
+    plotter->setBars (false);
+    plotter->setTimestamp (1);
+    plotter->setDiskUTC (123456);
+    plotter->setDataFromDisk (true);
+    plotter->setRxBand ("40m");
+    window.resize (800, 380);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    int const labelHeight = plotter->fontMetrics ().height ();
+    std::array<float, MAX_SCREENSIZE> values {};
+    values.fill (1.1e30f);
+    plotter->draw (values.data (), true, false);
+    values.fill (0.f);
+    for (int row = 0; row < labelHeight; ++row) {
+      plotter->draw (values.data (), true, false);
+    }
+
+    qreal const dpr = std::max<qreal> (1.0, plotter->devicePixelRatioF ());
+    QImage image (static_cast<int> (std::ceil (plotter->width () * dpr)),
+                  static_cast<int> (std::ceil (plotter->height () * dpr)),
+                  QImage::Format_RGB32);
+    image.setDevicePixelRatio (dpr);
+    image.fill (Qt::black);
+    plotter->render (&image, {}, {}, QWidget::DrawWindowBackground);
+
+    // Verify zero fractional-DPR waterfall scroll drift: the green separator sits
+    // at exact logical row waterfallTop() + labelHeight.
+    int const sepLogicalY = plotter->waterfallTop () + labelHeight;
+    int const sepPhysicalY = std::clamp (static_cast<int> (std::floor ((sepLogicalY + 0.5) * dpr)),
+                                         0, image.height () - 1);
+    QCOMPARE (image.pixelColor (static_cast<int> (20 * dpr), sepPhysicalY), QColor {Qt::green});
+
+    // Verify timestamp glyphs are present above the separator line.
+    int const wfTopPhys = static_cast<int> (std::floor (plotter->waterfallTop () * dpr));
+    int const sepTopPhys = static_cast<int> (std::floor (sepLogicalY * dpr));
+    bool sawTimestampInk = false;
+    for (int py = wfTopPhys; py < sepTopPhys && !sawTimestampInk; ++py) {
+      for (int px = 0; px < std::min (image.width (), static_cast<int> (200 * dpr)); ++px) {
+        if (image.pixelColor (px, py) != QColor {Qt::black}) {
+          sawTimestampInk = true;
+          break;
+        }
+      }
+    }
+    QVERIFY (sawTimestampInk);
+
+    if (dpr >= 2.0) {
+      int const scale = static_cast<int> (std::floor (dpr));
+      auto const countSubPixels = [&] (QRect logicalRect) {
+        int distinct = 0;
+        for (int ly = logicalRect.top (); ly <= logicalRect.bottom (); ++ly) {
+          for (int lx = logicalRect.left (); lx <= logicalRect.right (); ++lx) {
+            int const px = lx * scale;
+            int const py = ly * scale;
+            if (px + 1 >= image.width () || py + 1 >= image.height ()) continue;
+            auto const c00 = image.pixel (px, py);
+            if (image.pixel (px + 1, py) != c00
+                || image.pixel (px, py + 1) != c00
+                || image.pixel (px + 1, py + 1) != c00) {
+              ++distinct;
+            }
+          }
+        }
+        return distinct;
+      };
+      int const scaleSubPixels = countSubPixels (QRect {0, 0, plotter->width () - 1, 29});
+      int const tsSubPixels = countSubPixels (QRect {0, plotter->waterfallTop (), 200, labelHeight - 1});
+      QVERIFY2 (scaleSubPixels > 50, qPrintable (QString {"WideGraph scale lacked 2x detail: %1"}.arg (scaleSubPixels)));
+      QVERIFY2 (tsSubPixels > 20, qPrintable (QString {"Waterfall timestamp lacked 2x detail: %1"}.arg (tsSubPixels)));
     }
   }
 };
