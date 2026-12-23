@@ -718,6 +718,7 @@ set (wsjt_FSRCS
   lib/ft8var/jt65_mod5.f90
   lib/ft8var/jt65_mod9.f90
   lib/ft8var/msgparservar.f90
+  lib/ft8var/osd174_91_pair_score.f90
   lib/ft8var/osd174_91var.f90
   lib/ft8var/partint.f90
   lib/ft8var/partintft8.f90

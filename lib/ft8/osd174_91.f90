@@ -43,7 +43,7 @@ subroutine osd174_91_gen(k,g)
    return
 end subroutine osd174_91_gen
 
-subroutine prepare_osd_basis(llr,k,indices,absr,hd,cols,c0b,rp,e20w,systematic)
+subroutine prepare_osd_basis(llr,k,indices,absr,hd,cols,c0b,rp,e20w,systematic,parity_rows)
    use first_call_tsan, only: wsjt_tsan_acquire_first_call,wsjt_tsan_release_first_call
    integer, intent(in) :: k
    real, intent(in) :: llr(N)
@@ -52,6 +52,7 @@ subroutine prepare_osd_basis(llr,k,indices,absr,hd,cols,c0b,rp,e20w,systematic)
    integer*1, intent(out) :: hd(N),c0b(N)
    integer(int64), intent(out) :: cols(2,N),rp(91),e20w
    logical, intent(out) :: systematic
+   integer(int64), optional, intent(out) :: parity_rows(2,91)
    integer(int64), save :: genw(2,N,77:90)
    integer, save :: nbuilt=0
    integer :: mask
@@ -80,99 +81,247 @@ subroutine prepare_osd_basis(llr,k,indices,absr,hd,cols,c0b,rp,e20w,systematic)
 contains
 
 subroutine reduce_basis(generator)
+   use iso_fortran_env, only: int32
    integer(int64), intent(in) :: generator(2,N)
-   integer(int64) s(2),m0w(2),x,mk
-   integer indx(N),id,icol,iw,ib,c,i,j,p,itmp,b
+   integer, parameter :: lanes=4
+   integer(int32) words(N+lanes-1,3),delta(3),row_mask(lanes)
+   integer(int64) m0w(2),x,block(0:63)
+   integer indx(N),id,icol,iw,ib,c,i,j,pivot_column,slot(N),pivot_slot,unit_position(N)
    real absrx(N)
 
-! Reliability order of the received bits.
    absrx=abs(llr)
-   call indexx(absrx,N,indx)
-   do i=1,N
-      indices(i)=indx(N+1-i)
-      cols(:,i)=generator(:,indices(i))
-   enddo
+   call reliability_order(absrx,indx)
+   indices=indx(N:1:-1)
+   ! Three 31-bit fields keep the 91 rows in signed 32-bit range and
+   ! let a 128-bit vector update four columns at a time.
+   words(:N,1)=int(ibits(generator(1,:),0,31),int32)
+   words(:N,2)=int(ibits(generator(1,:),31,31),int32)
+   words(:N,3)=int(ior(shiftr(generator(1,:),62),shiftl(generator(2,:),2)),int32)
+   words(N+1:,:)=0
+   ! Index slots directly by reliability position for the pivot scan.
+   ! The inverse map tracks only unclaimed unit columns as they move.
+   slot=indices
+   unit_position(indices)=[(i,i=1,N)]
 
-! Gaussian elimination: bring the most reliable independent columns to
-! positions 1:k as unit vectors.  Column c is stored with row i in bit i-1;
-! "row ii = row ii + row id for every row ii (not id) that has a 1 in the pivot
-! column" becomes, for each column c with a 1 in row id, column c = column c +
-! (pivot column without bit id).
    systematic=.true.
    pivot_rows: do id=1,k
-      iw=(id-1)/64+1
-      ib=mod(id-1,64)
-      do icol=id,k+20   ! Keep the same bounded pivot search in both decoders.
-         if(btest(cols(iw,icol),ib)) then
-            if(icol.ne.id) then
-               s=cols(:,id)
-               cols(:,id)=cols(:,icol)
-               cols(:,icol)=s
-               itmp=indices(id)
-               indices(id)=indices(icol)
-               indices(icol)=itmp
-            endif
-            s=cols(:,id)
-            s(iw)=ibclr(s(iw),ib)
-            do c=1,N
-               mk=-iand(ishft(cols(iw,c),-ib),1_int64)
-               cols(1,c)=ieor(cols(1,c),iand(mk,s(1)))
-               cols(2,c)=ieor(cols(2,c),iand(mk,s(2)))
-            enddo
-            cycle pivot_rows
-         endif
+      iw=(id-1)/31+1
+      ib=mod(id-1,31)
+      do icol=id,k+20
+         pivot_slot=slot(icol)
+         if(.not.btest(words(pivot_slot,iw),ib)) cycle
+         pivot_column=indices(icol)
+         indices(icol)=indices(id)
+         unit_position(indices(id))=icol
+         indices(id)=pivot_column
+         slot(icol)=slot(id)
+         slot(id)=id
+         if(pivot_slot.eq.id) cycle pivot_rows
+
+         ! The pivot takes slot id. Its old slot takes the original
+         ! unit column, which the same row operation turns into the old pivot.
+         ! No other unit column has a bit in this row.
+         delta=ieor(words(pivot_slot,:),words(id,:))
+         slot(unit_position(id))=pivot_slot
+         words(pivot_slot,:)=words(id,:)
+         ! Expand the pivot bit to an XOR mask in four columns at a time.
+         do c=k+1,N,lanes
+            row_mask=shifta(shiftl(words(c:c+lanes-1,iw),31-ib),31)
+            words(c:c+lanes-1,1)=ieor(words(c:c+lanes-1,1),iand(row_mask,delta(1)))
+            words(c:c+lanes-1,2)=ieor(words(c:c+lanes-1,2),iand(row_mask,delta(2)))
+            words(c:c+lanes-1,3)=ieor(words(c:c+lanes-1,3),iand(row_mask,delta(3)))
+         enddo
+         cycle pivot_rows
       enddo
       systematic=.false.
    enddo pivot_rows
 
-! Received values in the new column order.
    do i=1,N
-      absr(i)=absrx(indices(i))
-      if(llr(indices(i)).ge.0.) then
-         hd(i)=1
-      else
-         hd(i)=0
-      endif
+      j=slot(i)
+      cols(1,i)=ior(ior(int(words(j,1),int64),shiftl(int(words(j,2),int64),31)),shiftl(int(words(j,3),int64),62))
+      cols(2,i)=shiftr(words(j,3),2)
    enddo
-! Order-0 message from the k hard decisions, and its codeword.
+
+! Received values in the new column order.
+   absr=absrx(indices)
+   hd=merge(1_1,0_1,llr(indices).ge.0.)
+   ! Pack the two message words separately to avoid a branch per hard decision.
    m0w=0
-   do i=1,k
-      if(hd(i).eq.1) then
-         iw=(i-1)/64+1
-         m0w(iw)=ibset(m0w(iw),mod(i-1,64))
-      endif
+   do i=1,64
+      m0w(1)=ior(m0w(1),shiftl(int(hd(i),int64),i-1))
+   enddo
+   do i=65,k
+      m0w(2)=ior(m0w(2),shiftl(int(hd(i),int64),i-65))
    enddo
    do c=1,N
       x=ieor(iand(m0w(1),cols(1,c)),iand(m0w(2),cols(2,c)))
-      x=ieor(x,ishft(x,-32))
-      x=ieor(x,ishft(x,-16))
-      x=ieor(x,ishft(x,-8))
-      x=ieor(x,ishft(x,-4))
-      x=ieor(x,ishft(x,-2))
-      x=ieor(x,ishft(x,-1))
-      c0b(c)=int(iand(x,1_int64),1)
+      c0b(c)=int(poppar(x),1)
    enddo
 ! Row i of the first nt parity columns, one bit per column.
-   rp=0
-   do j=1,NT
-      c=k+j
-      do iw=1,2
-         x=cols(iw,c)
-         do while(x.ne.0)
-            b=trailz(x)
-            p=(iw-1)*64+b+1
-            rp(p)=ibset(rp(p),j-1)
-            x=ibclr(x,b)
+   if(present(parity_rows)) then
+      do c=1,2
+         id=k+(c-1)*64
+         do iw=1,2
+            ib=min(64,N-id)
+            block(0:ib-1)=cols(iw,id+1:id+ib)
+            block(ib:)=0_int64
+            call transpose64(block)
+            i=(iw-1)*64+1
+            j=min(i+63,size(rp))
+            parity_rows(c,i:j)=block(0:j-i)
          enddo
       enddo
-   enddo
+      rp=iand(parity_rows(1,:),shiftl(1_int64,NT)-1)
+   else
+      do iw=1,2
+         block(0:NT-1)=cols(iw,k+1:k+NT)
+         block(NT:)=0_int64
+         call transpose64(block)
+         i=(iw-1)*64+1
+         j=min(i+63,size(rp))
+         rp(i:j)=block(0:j-i)
+      enddo
+   endif
    e20w=0
    do j=1,NT
-      if(c0b(k+j).ne.hd(k+j)) e20w=ibset(e20w,j-1)
+      e20w=ior(e20w,shiftl(int(ieor(c0b(k+j),hd(k+j)),int64),j-1))
    enddo
 
 end subroutine reduce_basis
 end subroutine prepare_osd_basis
+
+subroutine reliability_order(magnitude,order)
+   use ieee_arithmetic, only: ieee_is_finite
+   use iso_fortran_env, only: int32
+   real, intent(in) :: magnitude(N)
+   integer, intent(out) :: order(N)
+   integer, parameter :: chunk=16, leaf=7
+   integer :: j,left_mask,right_mask,left_start,right_end,previous_left
+   integer, parameter :: bits(chunk)=[(shiftl(1,j),j=0,chunk-1)]
+   integer(int64) keys(2-chunk:N+chunk-1),pivot,temp,lower,upper
+   integer lo,hi,left,right,middle,top,stack(N),i
+
+   if(storage_size(magnitude).ne.32.or..not.all(ieee_is_finite(magnitude))) then
+      call indexx(magnitude,N,order)
+      return
+   endif
+
+   ! Keep indexx's partitioning of ties. The low byte moves with the
+   ! magnitude but must never break a tie in a comparison.
+   ! Padding permits a full block load at either end. The partition
+   ! sentinels at lo+1 and hi stop each scan before padding can be used.
+   keys(:0)=0
+   keys(N+1:)=0
+   do i=1,N
+      keys(i)=ior(shiftl(int(transfer(magnitude(i),0_int32),int64),8),int(i,int64))
+   enddo
+   ! Each stacked range holds at least leaf+1 keys, disjoint from every other range.
+   lo=1
+   hi=N
+   top=0
+   do
+      if(hi-lo.lt.leaf) then
+         if(top.eq.0) exit
+         hi=stack(top)
+         lo=stack(top-1)
+         top=top-2
+      else
+         middle=(lo+hi)/2
+         temp=keys(middle)
+         keys(middle)=keys(lo+1)
+         keys(lo+1)=temp
+         call exchange(keys(lo+1),keys(hi))
+         call exchange(keys(lo),keys(hi))
+         call exchange(keys(lo+1),keys(lo))
+         pivot=keys(lo)
+         lower=shiftl(shiftr(pivot,8),8)
+         upper=ior(pivot,255_int64)
+         ! Each set bit marks where indexx would stop a scan, including ties.
+         left_start=lo+2
+         right_end=hi-1
+         left=lo+1
+         right=hi
+         left_mask=0
+         right_mask=0
+         do
+            do while(left_mask.eq.0)
+               left_mask=sum(merge(bits,0,keys(left_start:left_start+chunk-1).ge.lower))
+               left_start=left_start+chunk
+            enddo
+            do while(right_mask.eq.0)
+               right_mask=sum(merge(bits(chunk:1:-1),0,keys(right_end-chunk+1:right_end).le.upper))
+               right_end=right_end-chunk
+            enddo
+            ! The last exchanged pair now bounds both scans, even when a
+            ! prefetched mask still describes the keys before the exchange.
+            previous_left=left
+            left=min(right,left_start-chunk+trailz(left_mask))
+            right=max(previous_left,right_end+chunk-trailz(right_mask))
+            if(right.le.left) then
+               ! A self-swap advances both scans past the equal middle key.
+               if(right.eq.left) then
+                  left=left+1
+                  right=right-1
+               endif
+               exit
+            endif
+            left_mask=iand(left_mask,left_mask-1)
+            right_mask=iand(right_mask,right_mask-1)
+            temp=keys(left)
+            keys(left)=keys(right)
+            keys(right)=temp
+         enddo
+         keys(lo)=keys(right)
+         keys(right)=pivot
+         if(right-lo.le.leaf) then
+            lo=left
+         elseif(hi-left.lt.leaf) then
+            hi=right-1
+         else
+            stack(top+1:top+2)=[left,hi]
+            hi=right-1
+            top=top+2
+         endif
+      endif
+   enddo
+   ! Partition boundaries are already ordered. Odd-even transposition
+   ! finishes all short runs together without exchanging equal keys.
+   do j=1,leaf
+      left=2-mod(j,2)
+      call exchange(keys(left:N-1:2),keys(left+1:N:2))
+   enddo
+   order=int(iand(keys(1:N),255_int64))
+contains
+   elemental subroutine exchange(a,b)
+      integer(int64), intent(inout) :: a,b
+      integer(int64) swap
+      swap=a
+      a=merge(b,swap,shiftr(swap,8).gt.shiftr(b,8))
+      b=merge(swap,b,shiftr(swap,8).gt.shiftr(b,8))
+   end subroutine exchange
+end subroutine reliability_order
+
+pure subroutine transpose64(block)
+   integer(int64), intent(inout) :: block(0:63)
+   integer(int64), parameter :: masks(6)=[int(z'00000000FFFFFFFF',int64),int(z'0000FFFF0000FFFF',int64), &
+        int(z'00FF00FF00FF00FF',int64),int(z'0F0F0F0F0F0F0F0F',int64), &
+        int(z'3333333333333333',int64),int(z'5555555555555555',int64)]
+   integer :: stage,width,first,i
+   integer(int64) :: exchange
+
+   ! Exchange off-diagonal blocks to turn each column bit into its row bit.
+   !GCC$ unroll 6
+   do stage=1,6
+      width=ishft(64,-stage)
+      do first=0,63,2*width
+         do i=first,first+width-1
+            exchange=iand(ieor(shiftr(block(i),width),block(i+width)),masks(stage))
+            block(i)=ieor(block(i),shiftl(exchange,width))
+            block(i+width)=ieor(block(i+width),exchange)
+         enddo
+      enddo
+   enddo
+end subroutine transpose64
 
    pure integer function pc64(v)
 ! Bit count without assuming a hardware popcount instruction.
