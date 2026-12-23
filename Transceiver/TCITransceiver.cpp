@@ -1668,7 +1668,10 @@ void TCITransceiver::do_ptt (bool on)
     if (on != PTT_) {
       if (!inConnected && !error_.isEmpty()) throw error {error_};
       else if (busy_PTT_ || !tci_Ready || !_power_) return;
-      else busy_PTT_ = true;
+      // The server can select the microphone if the requested stream has stopped.
+      if (on && tci_audio_ && !stream_audio_)
+        throw error {tr ("TCI audio stream is not active")};
+      busy_PTT_ = true;
       requested_PTT_ = on;
       auto cmd = CmdTrx + SmDP + rx_ + SmCM + (on ? "true" : "false");
       if (on && tci_audio_) cmd += SmCM + "tci";

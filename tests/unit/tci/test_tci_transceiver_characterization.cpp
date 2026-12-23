@@ -3743,6 +3743,49 @@ private slots:
     QCOMPARE (commands.at (1).args, (QStringList {"0", "false"}));
   }
 
+  void stopped_tci_audio_blocks_rekey_but_allows_unkey ()
+  {
+    RigHarness harness {legacy_rig_factory (tci__audio)};
+    QVERIFY (harness.listen ());
+    QVERIFY2 (start_with_split_reply (harness), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    auto& server = harness.server ();
+
+    auto state = state_from (harness);
+    state.ptt (true);
+    auto cursor = harness.set (state, 2);
+    QVERIFY2 (harness.wait_for_state (cursor, 2, [] (State const& state) {return state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+
+    QSignalSpy stream_changed {&rig, &TCITransceiver::tci_done7};
+    server.send_text (QStringLiteral ("audio_stop:0;"));
+    QTRY_COMPARE_WITH_TIMEOUT (stream_changed.size (), 1, 3000);
+    QVERIFY (!rig.stream_audio_);
+    QVERIFY (harness.state ().ptt ());
+
+    state.ptt (false);
+    cursor = harness.set (state, 3);
+    QVERIFY2 (harness.wait_for_state (cursor, 3, [] (State const& state) {return !state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    auto const commands = server.messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QCOMPARE (commands.size (), 2);
+    QCOMPARE (commands.at (1).args, (QStringList {"0", "false"}));
+
+    auto const failure_cursor = harness.failure_count ();
+    state.ptt (true);
+    auto const rekey_start = server.transcript ().size ();
+    cursor = harness.set (state, 4);
+    QVERIFY2 (server.wait_for ([&] {
+      return (harness.failure_count () > failure_cursor && server.client_disconnected ())
+        || harness.observed_state_since (cursor, 4, [] (State const& state) {return state.ptt ();});
+    }, 5000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (message_index (server, rekey_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")) < 0, qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor + 1);
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI audio stream is not active")),
+              qPrintable (harness.diagnostics ()));
+  }
+
   void ptt_off_during_the_key_down_acknowledgement_unkeys ()
   {
     RigHarness harness;
