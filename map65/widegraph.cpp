@@ -2,12 +2,10 @@
 #include <algorithm>
 #include <QCheckBox>
 #include <QDateTime>
-#include <QHBoxLayout>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
-#include <QVBoxLayout>
 #include "SettingsGroup.hpp"
 #include "ui_widegraph.h"
 #include "globals.h"
@@ -25,6 +23,7 @@ WideGraph::WideGraph (QString const& settings_filename, QWidget * parent)
   setWindowFlags(Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint);
   installEventFilter(parent); //Installing the filter
   ui->widePlot->setCursor(Qt::CrossCursor);
+  ui->labFreq->setAttribute(Qt::WA_TransparentForMouseEvents);
   setMaximumWidth(2048);
   setMaximumHeight(880);
   ui->widePlot->setMaximumHeight(800);
@@ -110,70 +109,23 @@ WideGraph::WideGraph (QString const& settings_filename, QWidget * parent)
   connect(&m_ageTimer, &QTimer::timeout, this, &WideGraph::ageDecodeLabels);
   m_ageTimer.start(1000);   // 1 Hz prune
 
-  // -- Decoded-callsign overlay controls -- QMAP port (DG2YCB 2026-05-13)
-  // Three widgets appended to the existing horizontalLayout_3 row
-  // (FreqSpan / WaterfallAvg / etc.) so they share the same line:
-  //   [? Show callsigns]  [age N x TR]  [Clear]
-  // Persisted to the .ini under [WideGraph]/{decode_labels_enabled,
-  // decode_label_periods}.
-  {
-    auto* showCb = new QCheckBox("Show callsigns", this);
-    showCb->setObjectName("decodeLabelShowCb");
-    showCb->setChecked(m_decodeLabelsEnabled);
-    showCb->setToolTip("Overlay decoded callsigns on the waterfall at "
-                       "their decoded frequency. Q65 labels render "
-                       "yellow, JT65 labels cyan. Uncheck to hide all "
-                       "labels (existing entries are cleared).");
-    connect(showCb, &QCheckBox::toggled,
-            this, &WideGraph::setDecodeLabelsEnabled);
-    // Keep the row checkbox in sync when the View-menu mirror flips it.
-    connect(this, &WideGraph::decodeLabelsEnabledChanged,
-            showCb, &QCheckBox::setChecked);
+  ui->decodeLabelShowCb->setChecked(m_decodeLabelsEnabled);
+  connect(ui->decodeLabelShowCb, &QCheckBox::toggled,
+          this, &WideGraph::setDecodeLabelsEnabled);
+  connect(this, &WideGraph::decodeLabelsEnabledChanged,
+          ui->decodeLabelShowCb, &QCheckBox::setChecked);
 
-    auto* ageSpin = new QSpinBox(this);
-    ageSpin->setObjectName("decodeLabelAgeSpin");
-    ageSpin->setRange(1, 5);
-    ageSpin->setValue(m_decodeLabelPeriods);
-    ageSpin->setSuffix(" x TR");
-    ageSpin->setToolTip("How many TR periods a decoded callsign label "
-                        "stays on the waterfall after its last fresh "
-                        "decode. Default 5 = 5 minutes for Q65-60.");
-    connect(ageSpin, QOverload<int>::of(&QSpinBox::valueChanged),
-            this, [this](int v) {
-                m_decodeLabelPeriods = v;
-                ageDecodeLabels();   // immediate sweep with new lifetime
-            });
+  ui->decodeLabelAgeSpin->setValue(m_decodeLabelPeriods);
+  connect(ui->decodeLabelAgeSpin, QOverload<int>::of(&QSpinBox::valueChanged),
+          this, [this](int periods) {
+            m_decodeLabelPeriods = periods;
+            ageDecodeLabels();
+          });
 
-    auto* clearBtn = new QPushButton("Clear", this);
-    clearBtn->setObjectName("decodeLabelClearBtn");
-    clearBtn->setToolTip("Remove all decoded callsign labels from the "
-                         "waterfall. Existing decodes will re-appear "
-                         "if MAP65 decodes them again.");
-    connect(clearBtn, &QPushButton::clicked, this, [this]() {
-        m_decodeLabels.clear();
-        if (ui && ui->widePlot) ui->widePlot->setDecodeLabels(m_decodeLabels);
-    });
-
-    // Insert into the existing controls row (horizontalLayout_3) just
-    // before its trailing stretch, so the new widgets share the line
-    // with FreqSpan/WaterfallAvg instead of wrapping below.
-    if (auto* row = findChild<QHBoxLayout*>("horizontalLayout_3")) {
-      row->addWidget(showCb);
-      row->addWidget(ageSpin);
-      row->addWidget(clearBtn);
-    } else {
-      // Fallback: own row appended to inner verticalLayout.
-      auto* row2 = new QHBoxLayout;
-      row2->setContentsMargins(0, 0, 0, 0);
-      row2->addWidget(showCb);
-      row2->addWidget(ageSpin);
-      row2->addWidget(clearBtn);
-      row2->addStretch();
-      if (auto* inner = findChild<QVBoxLayout*>("verticalLayout")) {
-        inner->addLayout(row2);
-      }
-    }
-  }
+  connect(ui->decodeLabelClearBtn, &QPushButton::clicked, this, [this]() {
+    m_decodeLabels.clear();
+    ui->widePlot->setDecodeLabels(m_decodeLabels);
+  });
 }
 
 WideGraph::~WideGraph()
@@ -185,9 +137,6 @@ WideGraph::~WideGraph()
 void WideGraph::resizeEvent(QResizeEvent* )                    //resizeEvent()
 {
   if(!size().isValid()) return;
-  int w = size().width();
-  int h = size().height();
-  ui->labFreq->setGeometry(QRect(w-256,h-100,227,41));
   updateSpanFromSpinbox();
 }
 

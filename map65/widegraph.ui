@@ -40,98 +40,57 @@
      <property name="lineWidth">
       <number>1</number>
      </property>
-     <widget class="QLabel" name="labFreq">
-      <property name="geometry">
-       <rect>
-        <x>940</x>
-        <y>230</y>
-        <width>211</width>
-        <height>41</height>
-       </rect>
-      </property>
-      <property name="font">
-       <font>
-        <pointsize>12</pointsize>
-       </font>
-      </property>
-      <property name="styleSheet">
-       <string notr="true">QLabel {
+     <layout class="QGridLayout" name="frequencyOverlay">
+      <item row="0" column="0" alignment="Qt::AlignRight|Qt::AlignBottom">
+       <widget class="QLabel" name="labFreq">
+        <property name="font">
+         <font>
+          <pointsize>12</pointsize>
+         </font>
+        </property>
+        <property name="styleSheet">
+         <string notr="true">QLabel {
 	background-color: rgba(0, 0, 0, 0);
 	color: yellow;
 }</string>
-      </property>
-      <property name="text">
-       <string>Rx:  144.118.200
+        </property>
+        <property name="text">
+         <string>Rx:  144.118.200
 Tx:  144.127.317</string>
-      </property>
-      <property name="alignment">
-       <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
-      </property>
-     </widget>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+        </property>
+       </widget>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
     <layout class="QVBoxLayout" name="verticalLayout">
      <item>
-      <layout class="QHBoxLayout" name="horizontalLayout_3">
-	   <item>
-		 <widget class="QLabel" name="srLabel">
-		  <property name="text">
-		   <string>SR</string>
-		  </property>
-		  <property name="alignment">
-		   <set>Qt::AlignRight|Qt::AlignVCenter</set>
-		  </property>
-		 </widget>
-		</item>
-		<item>
-		 <widget class="QLabel" name="srValueLabel">
-		  <property name="minimumSize">
-		   <size>
-			<width>30</width>
-			<height>0</height>
-		   </size>
-		  </property>
-		  <property name="text">
-		   <string>96</string>
-		  </property>
-		  <property name="alignment">
-		   <set>Qt::AlignLeft|Qt::AlignVCenter</set>
-		  </property>
-		 </widget>
-	   </item>	   
+      <layout class="QHBoxLayout" name="plotControls">
        <item>
-        <spacer name="horizontalSpacer_2">
-         <property name="orientation">
-          <enum>Qt::Horizontal</enum>
+        <widget class="QLabel" name="srLabel">
+         <property name="text">
+          <string>SR</string>
          </property>
-         <property name="sizeHint" stdset="0">
-          <size>
-           <width>40</width>
-           <height>20</height>
-          </size>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="srValueLabel">
+         <property name="text">
+          <string>96</string>
          </property>
-        </spacer>
+        </widget>
        </item>
        <item>
         <widget class="QSpinBox" name="freqOffsetSpinBox">
          <property name="sizePolicy">
-          <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+          <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
            <horstretch>0</horstretch>
            <verstretch>0</verstretch>
           </sizepolicy>
-         </property>
-         <property name="minimumSize">
-          <size>
-           <width>60</width>
-           <height>0</height>
-          </size>
-         </property>
-         <property name="maximumSize">
-          <size>
-           <width>16777215</width>
-           <height>16777215</height>
-          </size>
          </property>
          <property name="suffix">
           <string> kHz</string>
@@ -156,22 +115,10 @@ Tx:  144.127.317</string>
        <item>
         <widget class="QSpinBox" name="freqSpanSpinBox">
          <property name="sizePolicy">
-          <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+          <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
            <horstretch>0</horstretch>
            <verstretch>0</verstretch>
           </sizepolicy>
-         </property>
-         <property name="minimumSize">
-          <size>
-           <width>60</width>
-           <height>0</height>
-          </size>
-         </property>
-         <property name="maximumSize">
-          <size>
-           <width>16777215</width>
-           <height>16777215</height>
-          </size>
          </property>
          <property name="suffix">
           <string> kHz</string>
@@ -301,6 +248,10 @@ Tx:  144.127.317</string>
          </property>
         </spacer>
        </item>
+      </layout>
+     </item>
+     <item>
+      <layout class="QHBoxLayout" name="frequencyAndCallsignControls">
        <item>
         <widget class="QCheckBox" name="cbLockTxRx">
          <property name="text">
@@ -326,12 +277,6 @@ Tx:  144.127.317</string>
            <verstretch>0</verstretch>
           </sizepolicy>
          </property>
-         <property name="maximumSize">
-          <size>
-           <width>65</width>
-           <height>16777215</height>
-          </size>
-         </property>
          <property name="text">
           <string>1296.065</string>
          </property>
@@ -346,6 +291,61 @@ Tx:  144.127.317</string>
           <string>Set Rx Freq</string>
          </property>
         </widget>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="decodeLabelShowCb">
+         <property name="toolTip">
+          <string>Overlay decoded callsigns on the waterfall at their decoded frequency. Q65 labels render yellow, JT65 labels cyan. Uncheck to hide all labels (existing entries are cleared).</string>
+         </property>
+         <property name="text">
+          <string>Show callsigns</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QSpinBox" name="decodeLabelAgeSpin">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="toolTip">
+          <string>How many TR periods a decoded callsign label stays on the waterfall after its last fresh decode. Default 5 = 5 minutes for Q65-60.</string>
+         </property>
+         <property name="suffix">
+          <string> x TR</string>
+         </property>
+         <property name="minimum">
+          <number>1</number>
+         </property>
+         <property name="maximum">
+          <number>5</number>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="decodeLabelClearBtn">
+         <property name="toolTip">
+          <string>Remove all decoded callsign labels from the waterfall. Existing decodes will re-appear if MAP65 decodes them again.</string>
+         </property>
+         <property name="text">
+          <string>Clear</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="frequencyControlsSpacer">
+         <property name="orientation">
+          <enum>Qt::Horizontal</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>0</width>
+           <height>0</height>
+          </size>
+         </property>
+        </spacer>
        </item>
       </layout>
      </item>
