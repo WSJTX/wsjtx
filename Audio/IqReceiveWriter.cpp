@@ -71,7 +71,7 @@ std::vector<ReceiveAudio> IqReceiveWriter::process (IqReceivePipeline& pipe)
   if (!pipe.anchorValid ()) return blocks;     // no time yet: nothing can be placed
 
   // slow level estimate, seeded from the first audio with signal in it
-  if (pipe.inRange ())
+  if (pipe.inRange () && !level_held_)
     {
       double sum = 0.0;
       for (float x : chunk) sum += static_cast<double> (x) * x;

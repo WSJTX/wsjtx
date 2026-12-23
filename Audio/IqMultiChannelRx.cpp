@@ -91,11 +91,11 @@ void IqMultiChannelRx::push (std::complex<float> const * iq, std::size_t count,
   for (std::size_t k = 0; k < channels_.size (); ++k)
     {
       channels_[k]->pipeline.push (iq, count, read);
-      drain (*channels_[k], k);
+      drain (*channels_[k], k, read.own_tx);
     }
 }
 
-void IqMultiChannelRx::drain (Channel& ch, std::size_t index)
+void IqMultiChannelRx::drain (Channel& ch, std::size_t index, bool level_held)
 {
   std::size_t const n = ch.pipeline.available ();
   if (!n) return;
@@ -105,7 +105,7 @@ void IqMultiChannelRx::drain (Channel& ch, std::size_t index)
   if (!ch.pipeline.anchorValid ()) return;     // no time yet: nothing can be placed
 
   // the same slow level estimate IqReceiveWriter uses: decoders expect audio-level samples
-  if (ch.pipeline.inRange ())
+  if (ch.pipeline.inRange () && !level_held)
     {
       double sum = 0.0;
       for (float x : chunk) sum += static_cast<double> (x) * x;

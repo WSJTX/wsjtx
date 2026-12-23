@@ -32,6 +32,7 @@ public:
     bool time_valid {false};
     double host_utc_s {0.0};          // stamp of the first sample
     double centre_hz {0.0};           // RF frequency at baseband DC
+    bool own_tx {false};              // taken during, or just after, a transmission of ours
   };
 
   // usable_fraction and flat_hi_hz are those of IqChannelizer::Config.

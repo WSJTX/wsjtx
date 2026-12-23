@@ -218,6 +218,33 @@ private:
     QVERIFY2 (std::abs (rms - 3000.0) < 450.0, qPrintable (QString::number (rms)));
   }
 
+  Q_SLOT void our_own_transmission_leaves_the_level_as_it_was ()
+  {
+    // level of the noise in the last second, after 12 s with a signal 60 dB above it in between
+    auto level = [] (bool transmission, bool held) {
+      IqReceivePipeline p;
+      p.setDialHz (dial0);
+      IqReceiveWriter w;
+      w.setPeriod (15.0);
+      Stream s {boundary + 2.0, transmission ? boundary + 14.0 : boundary + 2.0};
+      std::vector<ReceiveAudio> blocks;
+      for (int second = 0; second < 39; ++second)
+        {
+          s.feed (p, static_cast<std::uint64_t> (second) * rate, rate);
+          w.setLevelHeld (held && second >= 12 && second < 26);
+          for (auto& b : w.process (p)) blocks.push_back (std::move (b));
+        }
+      auto const frames = assemble (blocks).back ().frames;
+      double sum = 0.0;
+      for (auto i = frames.size () - 12000; i < frames.size (); ++i) sum += double (frames[i]) * frames[i];
+      return std::sqrt (sum / 12000.0);
+    };
+    double const quiet = level (false, false);
+    QVERIFY (quiet > 1000.0);
+    QVERIFY2 (std::abs (level (true, true) / quiet - 1.0) < 0.1, "the transmission changed the level");
+    QVERIFY (level (true, false) < 0.1 * quiet);     // what the hold prevents
+  }
+
   Q_SLOT void reset_skips_to_the_next_boundary ()
   {
     IqReceivePipeline p;

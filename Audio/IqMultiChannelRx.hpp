@@ -84,7 +84,7 @@ private:
     int filled {0};
   };
 
-  void drain (Channel&, std::size_t index);
+  void drain (Channel&, std::size_t index, bool level_held);
   void deliver (long long id, double start_utc_s, std::size_t index, std::vector<short>&& audio);
 
   int rate_;

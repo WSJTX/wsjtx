@@ -131,6 +131,9 @@ void HamlibIqReceiver::run ()
   clock::time_point range_told, time_told, out_since;
   bool no_data = false;
   clock::time_point no_data_told, last_data = clock::now ();
+  // The stream arrives late, so our signal is still in it for a while after the key is up.
+  auto const own_tx_tail = std::chrono::seconds {2};
+  clock::time_point last_keyed = clock::now () - own_tx_tail;
 
   // Report a condition when it begins and every 30 s while it lasts.
   auto announce = [&] (bool condition, bool& active, clock::time_point& told, Event event) {
@@ -173,6 +176,7 @@ void HamlibIqReceiver::run ()
           break;
         }
       last_data = clock::now ();
+      if (keyed_) last_keyed = last_data;
       if (no_data)
         {
           no_data = false;
@@ -214,6 +218,7 @@ void HamlibIqReceiver::run ()
       read.time_valid = utc;
       read.host_utc_s = static_cast<double> (info.seconds) + info.picoseconds * 1e-12;
       read.centre_hz = centre;
+      read.own_tx = last_data - last_keyed < own_tx_tail;
       pipeline.push (buf.data (), got / sizeof buf[0], read);
       // The channels of the multi-channel decoder use this pipeline's time base: the
       // stream stamps only some reads, and a stamp it missed would leave them without time.
@@ -268,6 +273,7 @@ void HamlibIqReceiver::run ()
       // a few unstamped reads are normal; many with no anchor are not
       announce (reads > 400 && !pipeline.anchorValid (), time_active, time_told, Event::NoUtcTime);
 
+      writer.setLevelHeld (read.own_tx);
       // The blocks share their source state with the decoder side, which reads it under the mutex.
       auto blocks = writer.process (pipeline, dec_data_mutex ());
       if (!blocks.empty () && blocks_) blocks_ (std::move (blocks));

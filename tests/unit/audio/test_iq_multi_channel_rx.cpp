@@ -127,6 +127,47 @@ private Q_SLOTS:
                 qPrintable (QString::number (attenuated[c] / unset[c])));
   }
 
+  void our_own_transmission_leaves_every_channel_at_its_level ()
+  {
+    // a steady tone in each of two channels, 40 dB stronger from 3 s to 5 s; its level in the last period
+    auto level = [] (bool transmission, bool marked) {
+      IqMultiChannelRx rx {rate};
+      rx.setPeriod (2.0);
+      rx.setOffsets ({dial, dial + 3000.0});
+      double const f = dial + 1000.0 - centre, g = f + 3000.0;
+      std::array<double, 2> last {-1.0, -1.0};
+      std::vector<cf> x (9600);
+      for (int block = 0; block < 85; ++block)
+        {
+          double const start = 0.1 * block;
+          float const a = transmission && start >= 3.0 && start < 5.0 ? 0.5f : 0.005f;
+          for (std::size_t i = 0; i < x.size (); ++i)
+            {
+              double const t = start + static_cast<double> (i) / rate;
+              x[i] = std::polar (a, static_cast<float> (2 * pi * std::fmod (f * t, 1.0)))
+                + std::polar (a, static_cast<float> (2 * pi * std::fmod (g * t, 1.0)));
+            }
+          IqReceivePipeline::Read r;
+          r.sample_index = static_cast<std::uint64_t> (block) * x.size ();
+          r.centre_hz = centre;
+          r.time_valid = true;
+          r.host_utc_s = base_utc + 0.1 + start;
+          r.own_tx = marked && start >= 2.9 && start < 5.5;
+          rx.push (x.data (), x.size (), r);
+          for (auto const& p : rx.takePeriods ())
+            last = {level_at (p.audio[0], 1000.0), level_at (p.audio[1], 1000.0)};
+        }
+      return last;
+    };
+    auto const quiet = level (false, false), held = level (true, true), pulled = level (true, false);
+    for (std::size_t c = 0; c < 2; ++c)
+      {
+        QVERIFY (quiet[c] > 200.0);
+        QVERIFY2 (std::abs (held[c] / quiet[c] - 1.0) < 0.1, "the transmission changed the level");
+        QVERIFY (pulled[c] < 0.2 * quiet[c]);        // what the hold prevents
+      }
+  }
+
   void a_signal_keeps_its_time_within_the_period ()
   {
     IqMultiChannelRx rx {rate};

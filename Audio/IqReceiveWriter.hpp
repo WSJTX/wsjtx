@@ -31,6 +31,8 @@ public:
   void setPeriod (double seconds);
   void setBlockFrames (int frames);
   void setGainDb (double db) {user_gain_ = std::pow (10.0, db / 20.0);}
+  // Keeps the level estimate as it is: our own transmission is in the stream and would pull it down.
+  void setLevelHeld (bool held) {level_held_ = held;}
 
   // Forget the period in progress. Output resumes at the next boundary.
   void reset ();
@@ -58,6 +60,7 @@ private:
   bool seen_any_ {false};
 
   double user_gain_ {1.0};
+  bool level_held_ {false};
   double power_ {0.0};                  // slow mean square of the input
   bool power_seeded_ {false};
 };

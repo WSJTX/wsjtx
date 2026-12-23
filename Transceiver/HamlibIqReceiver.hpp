@@ -82,7 +82,7 @@ public:
   void setBlockFrames (int frames) {block_frames_ = frames;}
   void setGainDb (double db) {gain_db_ = db;}
   void restartPeriod () {restart_ = true;}
-  // While the radio transmits a silent stream is not reported.
+  // While we transmit a silent stream is not reported and the receive level is not adjusted.
   void setKeyed (bool keyed) {keyed_ = keyed;}
 
   Status status () const;

@@ -74,8 +74,8 @@ unless such a radio is chosen.
 The audio the main decoder hears comes from the IQ stream, cut at the
 dial frequency, so the Wide Graph, the decoders and everything else
 work as before. That audio is set to a fixed level, followed over
-about 30 seconds, and the *Input attenuation* control on the *Audio* tab
-lowers it from there. A change takes effect at once, without a restart.
+about 30 seconds but held while _WSJT-X_ transmits, and the *Input
+attenuation* control on the *Audio* tab lowers it from there. A change takes effect at once, without a restart.
 The channels of *Wide decode* and of *Other modes* are set to the same
 fixed level and follow the same control.
 
