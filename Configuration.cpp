@@ -5597,6 +5597,9 @@ void Configuration::impl::accept ()
   ntrials_ = ui_->sbNtrials->value ();
   volume_ = ui_->TCI_spin_box->value ();
   hamlib_audio_rx_attenuation_db_ = ui_->hamlib_audio_rx_attenuation_spin_box->value ();
+  // it may have been changed while the dialog showed another rig
+  if (rig_active_ && (opened_rig_params_.poll_interval & iq__audio) == iq__audio)
+    transceiver_iq_attenuation (hamlib_audio_rx_attenuation_db_);
   txDelay_ = ui_->sbTxDelay->value ();
   aggressive_ = ui_->sbAggressive->value ();
   degrade_ = ui_->sbDegrade->value ();
@@ -6938,7 +6941,11 @@ void Configuration::impl::on_hamlib_audio_rx_attenuation_spin_box_valueChanged (
 {
   Q_EMIT self_->hamlib_audio_rx_attenuation_changed (attenuationDb);
   // the audio made from the radio IQ stream takes the same setting, at once and without a restart
-  if (radio_iq_rig_ && iq_audio_ && rig_active_) transceiver_iq_attenuation (attenuationDb);
+  // (the open rig decides: Test CAT can have opened one that is not accepted yet, and Cancel puts
+  // the old value back while the dialog may still show another rig)
+  if (rig_active_ && (opened_rig_params_.poll_interval & iq__audio) == iq__audio
+      && (radio_iq_rig_ || initializing_models_))
+    transceiver_iq_attenuation (attenuationDb);
 }
 
 void Configuration::impl::on_grid_line_edit_editingFinished ()
@@ -8402,7 +8409,10 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           cached_rig_state_.txvolume (txvolume);
           cached_rig_state_.receive_policy (receive_policy);
           cached_rig_state_.receive_context (receive_context);
-          if (radio_iq_rig_ && iq_audio_) cached_rig_state_.iq_attenuation (hamlib_audio_rx_attenuation_db_);
+          // the control's value, which outside Settings is the accepted one: Test CAT opens the rig
+          // before OK accepts it
+          if ((rig_data.poll_interval & iq__audio) == iq__audio)
+            cached_rig_state_.iq_attenuation (ui_->hamlib_audio_rx_attenuation_spin_box->value ());
 
           // hook up Configuration transceiver control signals to Transceiver slots
           //

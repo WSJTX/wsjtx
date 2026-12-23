@@ -4727,6 +4727,41 @@ private slots:
     QVERIFY (commands.isEmpty ());
   }
 
+  void testCatOpensTheRadioIqRigWithTheAttenuationShown ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    auto& d = dialog ();
+    QVERIFY2 (d.transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    // Hamlib's Dummy opens without a radio; only the state the application sends it is checked
+    auto& rigs = const_cast<TransceiverFactory::Transceivers&> (d.transceiver_factory_.supported_transceivers ());
+    rigs[flex].model_number_ = RIG_MODEL_DUMMY;
+    selectNetworkLogin ();
+    acceptWithoutOpeningRig ();
+    QVERIFY (!configuration_->iq_audio ());        // the accepted rig has no IQ audio
+
+    d.rig_active_ = false;
+    ui ().rig_combo_box->setCurrentText (flex);
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (20);
+    d.radio_iq_closed_at_.invalidate ();
+    ui ().test_CAT_push_button->click ();
+    QVERIFY (d.rig_active_);
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 20);
+
+    // the control acts on the rig Test CAT opened, and Cancel puts the accepted value back on it
+    // whatever rig the dialog shows by then
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (10);
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 10);
+    selectNetworkLogin ();
+    d.rig_changed_ = false;                        // the reopening of the accepted rig is not under test
+    d.recovery_manual_replacement_ = false;
+    d.reject ();
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 0);
+    configuration_->transceiver_offline ();
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
   void registeredHamlibAudioAvailability ()
   {
     auto const& factory = dialog ().transceiver_factory_;
