@@ -56,7 +56,7 @@ private:
   void progress (quint64 generation, qint64 accepted, qint64 pending);
   void drained (quint64 generation);
   void fail (QString const& message);
-  void finish (State terminal = State::Stopped);
+  void finish (State terminal = State::Stopped, bool preferUnkey = false);
   void closed (quint64 generation);
   void completeClose ();
   void publish (bool startEvent = false) const;

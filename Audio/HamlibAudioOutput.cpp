@@ -372,7 +372,7 @@ void HamlibAudioOutput::drained (quint64 generation)
   publish ();
 }
 
-void HamlibAudioOutput::finish (State terminal)
+void HamlibAudioOutput::finish (State terminal, bool preferUnkey)
 {
   if (state_ == State::Closing)
     {
@@ -387,7 +387,7 @@ void HamlibAudioOutput::finish (State terminal)
   if (session_ && generation_)
     {
       state_ = State::Closing;
-      session_->requestAudioTxClose (generation_);
+      session_->requestAudioTxClose (generation_, preferUnkey);
       publish ();
       return;
     }
@@ -495,7 +495,7 @@ void HamlibAudioOutput::reset ()
 {
   ++operation_;
   pending_start_.reset ();
-  finish (state_ == State::Failed ? State::Failed : State::Stopped);
+  finish (state_ == State::Failed ? State::Failed : State::Stopped, true);
 }
 
 void HamlibAudioOutput::stop ()

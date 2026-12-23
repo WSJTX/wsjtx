@@ -399,6 +399,7 @@ quint64 HamlibStreamSession::requestAudioTx (int sampleRate, int channels,
 #endif
     audio_tx_epoch_ = {};
     audio_tx_drain_requested_ = false;
+    audio_tx_close_prefers_unkey_ = false;
     auto const validFormat = sampleRate >= 8000 && sampleRate <= 192000
       && !(sampleRate % 50) && channels >= 1 && channels <= 2;
     audio_tx_frame_bytes_ = validFormat ? channels * static_cast<int> (sizeof (qint16)) : 0;
@@ -478,12 +479,13 @@ bool HamlibStreamSession::audioTxCloseFailed (quint64 generation) const
     && audio_tx_close_result_.completed && !audio_tx_close_result_.error.isEmpty ();
 }
 
-void HamlibStreamSession::requestAudioTxClose (quint64 generation)
+void HamlibStreamSession::requestAudioTxClose (quint64 generation, bool preferUnkey)
 {
   {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
     if (!generation || generation != active_audio_tx_generation_) return;
     stop_audio_tx_ = true;
+    audio_tx_close_prefers_unkey_ |= preferUnkey;
 #ifdef Q_OS_WIN
     audio_tx_wait_->cancel ();
 #endif
@@ -499,6 +501,7 @@ void HamlibStreamSession::closeAudioTxLocked ()
   {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
     stop_audio_tx_ = true;
+    audio_tx_close_prefers_unkey_ = false;
 #ifdef Q_OS_WIN
     audio_tx_wait_->cancel ();
 #endif
@@ -740,12 +743,25 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
     }
   bool aborted;
   {
-    std::lock_guard<std::mutex> lock {audio_tx_mutex_};
+    std::unique_lock<std::mutex> lock {audio_tx_mutex_};
     aborted = stop_audio_tx_ || !isValid ();
     audio_tx_ready_ = false;
     audio_tx_queue_.clear ();
     audio_tx_pending_bytes_ = 0;
     stop_audio_tx_ = true;
+    // Halt schedules PTT-off separately. Give it the control connection
+    // before closing the stream, with a bound if the rig cannot unkey.
+    auto const mayClose = [&] {
+      return !audio_tx_close_prefers_unkey_ || !isValid () || !isTransmitting ();
+    };
+    if (!mayClose ())
+      {
+        auto const deadline = audioTxNow () + Milliseconds {500};
+        if (audio_tx_clock_)
+          audio_tx_clock_->waitForConditionUntil (audio_tx_condition_, lock, deadline, mayClose);
+        else
+          audio_tx_condition_.wait_until (lock, deadline, mayClose);
+      }
   }
   auto const closeError = audio_tx_backend_ ? audio_tx_backend_->close () : QString {};
   {

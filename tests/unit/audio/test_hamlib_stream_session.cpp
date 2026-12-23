@@ -91,7 +91,7 @@ namespace
     {
       std::lock_guard<std::mutex> lock {state_->mutex};
       ++state_->drainCalls;
-      if (timeoutMs != 20) return QStringLiteral ("unbounded drain timeout");
+      if (timeoutMs <= 0 || timeoutMs > 20) return QStringLiteral ("unbounded drain timeout");
       drained = state_->drainable;
       return {};
     }
@@ -119,7 +119,8 @@ namespace
     int writeCalls {0};
     int closeCalls {0};
     int leadMs {0};
-    std::function<void ()> drainAction;
+    std::function<int ()> drainAction;
+    std::function<void ()> closeAction;
     QVector<int> configuredLeads;
     QVector<int> openedLeads;
     confparams configuration[2] {};
@@ -147,6 +148,7 @@ namespace
         auto& fixture = *static_cast<TxRigFixture *> (HAMLIB_STATE (rig)->obj);
         std::lock_guard<std::mutex> lock {fixture.mutex};
         ++fixture.closeCalls;
+        if (fixture.closeAction) fixture.closeAction ();
         return fixture.closeResult;
       };
       caps.stream_write = [] (RIG * rig, rig_stream_t *, void const * data,
@@ -161,8 +163,7 @@ namespace
       };
       caps.stream_drain = [] (RIG * rig, rig_stream_t *, int) -> int {
         auto& fixture = *static_cast<TxRigFixture *> (HAMLIB_STATE (rig)->obj);
-        if (fixture.drainAction) fixture.drainAction ();
-        return RIG_OK;
+        return fixture.drainAction ? fixture.drainAction () : RIG_OK;
       };
       rig->caps = &caps;
       HAMLIB_STATE (rig.get ())->obj = this;
@@ -286,6 +287,7 @@ class TestHamlibStreamSession final : public QObject
   {
   public:
     using Clock = HamlibStreamSession::AudioTxClock::Clock;
+    std::function<void ()> waiting;
 
     Clock::time_point now () const override
     {
@@ -304,6 +306,7 @@ class TestHamlibStreamSession final : public QObject
                                 Clock::time_point,
                                 std::function<bool ()> const& ready) override
     {
+      if (waiting) waiting ();
       condition.wait (lock, ready);
       return true;
     }
@@ -963,6 +966,7 @@ private slots:
         drainEntered.set_value ();
         overlap = acquired.wait_for (std::chrono::milliseconds {500}) == std::future_status::ready;
         drainLeft.set_value ();
+        return RIG_OK;
       };
     std::thread cat_control {[&]
       {
@@ -979,6 +983,64 @@ private slots:
     session.detach ();
     QVERIFY2 (!overlap, "CAT control acquired the API lock before TX drain finished");
     QCOMPARE (errors.size (), 0);
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+  }
+
+  void haltedDrainLetsPttOffPrecedeClose ()
+  {
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto drainStarted = entered.get_future ();
+    auto drainReply = release.get_future ();
+    std::promise<bool> closeOrder;
+    auto order = closeOrder.get_future ();
+    std::atomic_bool observedOrder {false};
+    std::atomic_int drainCalls {0};
+    std::atomic_bool closedWhileKeyed {false};
+    TxRigFixture fixture;
+    QVERIFY (fixture.rig);
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    auto clock = std::make_shared<ManualAudioTxClock> ();
+    HamlibStreamSession session;
+    session.audio_tx_clock_ = clock;
+    session.attach (fixture.rig.get ());
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy closed {&session, &HamlibStreamSession::audioTxClosed};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    fixture.drainAction = [&] {
+      if (++drainCalls == 1)
+        {
+          entered.set_value ();
+          drainReply.wait_for (std::chrono::seconds {3});
+        }
+      return -RIG_ETIMEOUT;
+    };
+    clock->waiting = [&] {
+      if (!observedOrder.exchange (true)) closeOrder.set_value (true);
+    };
+    fixture.closeAction = [&] {
+      closedWhileKeyed = session.isTransmitting ();
+      if (!observedOrder.exchange (true)) closeOrder.set_value (false);
+    };
+
+    auto const generation = session.requestAudioTx (48000, 1);
+    QTRY_COMPARE (opened.size (), 1);
+    session.setTransmitting (true);
+    QVERIFY (session.drainAudioTx (generation));
+    auto const began = drainStarted.wait_for (std::chrono::seconds {2});
+    session.requestAudioTxClose (generation, true);
+    release.set_value ();
+    auto const observed = order.wait_for (std::chrono::seconds {2});
+    // This is the acknowledgement boundary used by HamlibTransceiver::do_ptt.
+    session.setTransmitting (false);
+    QTRY_COMPARE (closed.size (), 1);
+    QVERIFY (began == std::future_status::ready);
+    QVERIFY (observed == std::future_status::ready);
+    QVERIFY (order.get ());
+    QCOMPARE (drainCalls.load (), 1);
+    QVERIFY (!closedWhileKeyed.load ());
+    QCOMPARE (errors.size (), 0);
+    session.detach ();
     QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
   }
 
