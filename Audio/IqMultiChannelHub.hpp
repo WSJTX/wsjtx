@@ -38,8 +38,8 @@ public:
   // and sink), cut from the same IQ stream. setPlan is group 0 (Wide decode); the others serve
   // the other-mode slots. Changing one group leaves the others running.
   static constexpr int max_groups = 4;
-  // Turning a group off (no sink) does not return while a sink is still running on the hub's
-  // thread, so afterwards that group's sink is not called. Other groups keep running.
+  // Turning a group off (no sink) does not return while that group's sink is running on the hub's
+  // thread, and afterwards it is not called. It does not wait for the filtering or for other groups.
   void setGroupPlan (int group, std::vector<double> frequencies_hz, double period_s, PeriodSink sink);
 
   // The stream reader calls this when a new stream starts (its sample numbers begin again) with
@@ -70,7 +70,7 @@ private:
   mutable std::mutex mutex_;
   std::condition_variable wake_;
   std::condition_variable idle_;
-  bool in_sink_ {false};
+  int sink_group_ {-1};             // the group whose sink the hub thread is calling, -1 for none
   bool release_rx_ {false};         // a plan was emptied: the hub thread frees that group's channel buffers
   std::thread thread_;
   bool stop_ {false};
@@ -80,6 +80,7 @@ private:
     double period_s {60.0};
     PeriodSink sink;
     unsigned version {0};           // bumped on a plan change or a stream restart
+    unsigned turned_off {0};        // how many times the group was turned off
   };
   Group groups_[max_groups];
   bool anyOffsets () const;

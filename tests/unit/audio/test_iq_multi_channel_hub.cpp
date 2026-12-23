@@ -5,6 +5,7 @@
 #include <complex>
 #include <cstdint>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "Audio/IqMultiChannelHub.hpp"
@@ -109,6 +110,79 @@ private Q_SLOTS:
       }
     QVERIFY2 (levels[0] > 200.0, "the channel lacks its tone");
     QVERIFY2 (std::abs (levels[1] / levels[0] - 0.1) < 0.005, qPrintable (QString::number (levels[1] / levels[0])));
+  }
+
+  void turning_a_group_off_waits_for_its_own_sink_only ()
+  {
+    auto& hub = IqMultiChannelHub::instance ();
+    std::atomic<bool> in_sink {false}, let_go {false};
+    std::atomic<int> primary_calls {0};
+    struct Clear
+    {
+      IqMultiChannelHub& hub;
+      std::atomic<bool>& let_go;
+      ~Clear ()
+      {
+        let_go = true;
+        hub.setPlan ({}, 2.0, nullptr);
+        hub.setGroupPlan (1, {}, 2.0, nullptr);
+      }
+    } clear {hub, let_go};
+    hub.restart ();
+    hub.setPlan ({14074000.0}, 9.0, [&] (IqMultiChannelRx::Period, std::vector<double>) {++primary_calls;});
+    hub.setGroupPlan (1, {14090000.0}, 2.0, [&] (IqMultiChannelRx::Period, std::vector<double>) {
+        in_sink = true;
+        // bounded, so that a hub that waits for it fails the check instead of hanging
+        for (int i = 0; i < 300 && !let_go; ++i) QThread::msleep (10);
+        in_sink = false;
+      });
+    feed (14075000.0, 0, 4.3);
+    QTRY_VERIFY_WITH_TIMEOUT (in_sink.load (), 5000);
+    hub.setPlan ({}, 9.0, nullptr);              // another group's sink is running: no wait
+    QVERIFY (in_sink.load ());
+    std::atomic<bool> off {false};
+    std::thread stopper {[&] {hub.setGroupPlan (1, {}, 2.0, nullptr); off = true;}};
+    QTest::qWait (50);
+    bool const returned_early = off;             // its own sink is still running
+    let_go = true;
+    stopper.join ();
+    QVERIFY (!returned_early);
+    QVERIFY (!in_sink.load ());
+    QCOMPARE (primary_calls.load (), 0);
+  }
+
+  void a_group_turned_off_and_on_again_does_not_call_the_old_sink ()
+  {
+    auto& hub = IqMultiChannelHub::instance ();
+    std::atomic<bool> in_sink {false}, let_go {false};
+    std::atomic<int> old_calls {0}, new_calls {0};
+    struct Clear
+    {
+      IqMultiChannelHub& hub;
+      std::atomic<bool>& let_go;
+      ~Clear ()
+      {
+        let_go = true;
+        hub.setPlan ({}, 2.0, nullptr);
+        hub.setGroupPlan (1, {}, 2.0, nullptr);
+      }
+    } clear {hub, let_go};
+    hub.restart ();
+    // both groups complete the same period with the same samples: while the first group's sink
+    // runs, the hub still has the second group's old sink to call
+    hub.setPlan ({14074000.0}, 2.0, [&] (IqMultiChannelRx::Period, std::vector<double>) {
+        in_sink = true;
+        for (int i = 0; i < 300 && !let_go; ++i) QThread::msleep (10);
+      });
+    hub.setGroupPlan (1, {14090000.0}, 2.0, [&] (IqMultiChannelRx::Period, std::vector<double>) {++old_calls;});
+    feed (14075000.0, 0, 8.6);
+    QTRY_VERIFY_WITH_TIMEOUT (in_sink.load (), 5000);
+    QCOMPARE (old_calls.load (), 0);
+    hub.setGroupPlan (1, {}, 2.0, nullptr);
+    hub.setGroupPlan (1, {14090000.0}, 2.0, [&] (IqMultiChannelRx::Period, std::vector<double>) {++new_calls;});
+    let_go = true;
+    QTRY_VERIFY_WITH_TIMEOUT (new_calls.load () > 0, 5000);
+    QCOMPARE (old_calls.load (), 0);
   }
 
   void groups_keep_their_own_period_and_channels ()

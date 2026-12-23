@@ -50,6 +50,7 @@ void IqMultiChannelHub::setGroupPlan (int group, std::vector<double> offsets, do
     g.offsets = std::move (offsets);
     g.period_s = period_s;
     g.sink = std::move (sink);
+    if (!g.sink) ++g.turned_off;
     if (changed) ++g.version;
     if (g.offsets.empty () && thread_.joinable ()) release_rx_ = true;
     if (!anyOffsets ())
@@ -63,9 +64,9 @@ void IqMultiChannelHub::setGroupPlan (int group, std::vector<double> offsets, do
         thread_ = std::thread {[this] {run ();}};
       }
     // Turning a group off: its sink may be running on the hub thread, and when this returns
-    // it is not. (A new plan does not wait: the hub thread can be behind, and it takes the
-    // lock again straight away. A group that was already off has no sink to wait for.)
-    if (!g.sink && !was_off) idle_.wait (lock, [this] {return !in_sink_;});
+    // it is not. The hub thread looks at the group again before each call, so none follows.
+    // (A new plan does not wait. A group that was already off has no sink to wait for.)
+    if (!g.sink && !was_off) idle_.wait (lock, [this, group] {return sink_group_ != group;});
   }
   wake_.notify_all ();
 }
@@ -138,21 +139,7 @@ void IqMultiChannelHub::run ()
         queue_.pop_front ();
         queued_samples_ -= item.iq.size ();
         for (int k = 0; k < max_groups; ++k) snap[k] = groups_[k];
-        in_sink_ = true;                // cleared below; setGroupPlan waits for that
       }
-      struct Idle
-      {
-        IqMultiChannelHub& hub;
-        ~Idle ()
-        {
-          {
-            std::lock_guard<std::mutex> lock {hub.mutex_};
-            hub.in_sink_ = false;
-          }
-          hub.idle_.notify_all ();
-        }
-      };
-      Idle idle {*this};
       for (int k = 0; k < max_groups; ++k)
         {
           Group& g = snap[k];
@@ -178,7 +165,25 @@ void IqMultiChannelHub::run ()
           s.rx.push (item.iq.data (), item.iq.size (), item.read);
           for (auto& p : s.rx.takePeriods ())
             {
-              if (g.sink) g.sink (std::move (p), s.rx.offsets ());
+              if (!g.sink) continue;
+              {
+                std::lock_guard<std::mutex> lock {mutex_};
+                if (groups_[k].turned_off != g.turned_off) break;   // turned off since the snapshot was taken
+                sink_group_ = k;                // setGroupPlan waits for the end of this call
+              }
+              struct Idle
+              {
+                IqMultiChannelHub& hub;
+                ~Idle ()
+                {
+                  {
+                    std::lock_guard<std::mutex> lock {hub.mutex_};
+                    hub.sink_group_ = -1;
+                  }
+                  hub.idle_.notify_all ();
+                }
+              } idle {*this};
+              g.sink (std::move (p), s.rx.offsets ());
             }
         }
     }
