@@ -1626,6 +1626,13 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (&m_config, &Configuration::radio_closed_for_recovery, this, [this] {
       if (m_iq_audio) beginRigRestore ();
     });
+  // A rig change in Settings: what is scheduled is stopped and the dial saved while it is still the
+  // operator's. Monitor is left to the restore and to on_actionSettings_triggered.
+  connect (&m_config, &Configuration::radio_iq_rig_replaced, this, [this] {
+      if (!m_iq_audio) return;
+      stop_transmit_on_rig_failure (tr ("The radio is being reopened"));
+      beginRigRestore (false);
+    });
   connect (&m_config, &Configuration::hamlib_audio_error, this, &MainWindow::showSoundInError);
   connect (&m_config, &Configuration::recovery_failed, this, [this] (QString const& reason) {
     stop_transmit_on_rig_failure (reason);
@@ -4140,6 +4147,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
         m_resumeMonitorAfterRig = true;
         m_resumeMonitorWanted = true;          // Monitor always comes back, also when a transmission was running
         m_resumeMonitorRigOnline = false;
+        m_resumeMonitorCycle = false;          // it is turned off below
       }
     else if (!next_iq_audio)
       abandonRigRestore ();
@@ -6360,19 +6368,25 @@ void MainWindow::resumeMonitorAfterRigRestart ()
       m_resumeMonitorTimer.start (1000);     // the stop requested when the rig was reopened has not finished
       return;
     }
+  Frequency const dial = m_resumeDial;     // turning Monitor on may request the last used frequency
   if (m_resumeDialTries == 0)
     {
-      iqResendAntennas ();
+      // A band chosen since the rig was closed gets its antennas from iqBandWatch, as after any
+      // band change.
+      if (!dial || m_config.bands ()->find (dial) == m_iqBand) iqResendAntennas ();
       // Monitor may already be on: the rig coming online again counts as a start-up, which turns it on.
+      if (m_resumeMonitorWanted && m_resumeMonitorCycle && m_monitoring) on_monitorButton_clicked (false);
+      m_resumeMonitorCycle = false;
       if (m_resumeMonitorWanted && !m_monitoring) on_monitorButton_clicked (true);
     }
   // Monitor restores the dial only when "Monitor returns to last used frequency" is set; the dial
   // this application had is requested again in any case, which also prepares the radio mode.
-  if (m_resumeDial)
+  m_resumeDial = dial;
+  if (dial)
     {
       bool const requested = m_monitoring
-        ? requestNominalFrequencyChange (m_resumeDial, FrequencyRequestOrigin::User)
-        : requestBandChange (m_resumeDial, FrequencyRequestOrigin::User);  // sent although Monitor is off
+        ? requestNominalFrequencyChange (dial, FrequencyRequestOrigin::User)
+        : requestBandChange (dial, FrequencyRequestOrigin::User);  // sent although Monitor is off
       if (!requested)
         {
           // The request is refused while a transmission or its timers are still winding down.
@@ -6391,7 +6405,12 @@ void MainWindow::resumeMonitorAfterRigRestart ()
   updateRadioModeStatus ();
 }
 
-void MainWindow::beginRigRestore ()
+void MainWindow::noteDialChosen (Frequency frequency, FrequencyRequestOrigin origin)
+{
+  if (m_resumeMonitorAfterRig && FrequencyRequestOrigin::User == origin) m_resumeDial = frequency;
+}
+
+void MainWindow::beginRigRestore (bool stop_monitor)
 {
   // A restore that is already pending keeps what it saved: by now the dial and Monitor are those
   // of the new connection.
@@ -6403,7 +6422,8 @@ void MainWindow::beginRigRestore ()
   m_resumeMonitorRigOnline = false;
   m_resumeMonitorAfterRig = true;
   holdTxForRigRestore ();
-  if (m_monitoring) on_monitorButton_clicked (false);
+  m_resumeMonitorCycle = !stop_monitor;
+  if (stop_monitor && m_monitoring) on_monitorButton_clicked (false);
 }
 
 void MainWindow::holdTxForRigRestore ()
@@ -14484,6 +14504,7 @@ bool MainWindow::requestBandChange (Frequency frequency, FrequencyRequestOrigin 
       return false;
     }
 
+  noteDialChosen (frequency, origin);
   m_pendingModeRetune.cancel ();
   synchronizeOperatingBandState (FrequencyChangeIntent::BandSelection);
   updateBandEditor (true);
@@ -15002,7 +15023,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
         {
           abandonRigRestore ();                              // another radio was chosen meanwhile
         }
-      else
+      else if (m_config.radio_iq_rig_open ())     // not another rig that Test CAT opened
         {
           m_resumeMonitorRigOnline = true;
           m_resumeMonitorTimer.start (rig_restart_monitor_delay_ms);
@@ -16591,6 +16612,7 @@ bool MainWindow::requestNominalFrequencyChange (Frequency frequency,
                                                 FrequencyRequestOrigin origin)
 {
   if (!tryRequestNominalFrequencyChange (frequency, origin, m_monitoring)) return false;
+  noteDialChosen (frequency, origin);
   m_pendingModeRetune.cancel ();
   synchronizeOperatingBandState (FrequencyChangeIntent::NominalRequest);
   iqCenterFollowDial ();                 // an IQ center the new dial leaves uncovered follows it now, not at the next tick

@@ -1097,6 +1097,7 @@ private:
   static void populate_rig_selector (QComboBox&, TransceiverFactory::Transceivers const&, QString const& saved_rig);
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
+  bool radio_iq_rig_open () const;
   void update_network_credentials (bool commit_endpoint = false);
   enum class RadioValidationError { none, invalid_ptt_method, invalid_ptt_port, invalid_footswitch_port };
   static bool footswitch_port_clashes (QString const& footswitch_port, QString const& cat_serial_port,
@@ -2223,6 +2224,11 @@ bool Configuration::radio_mode_ready () const
 void Configuration::set_rig_restore_hold (bool hold)
 {
   m_->rig_restore_hold_ = hold;
+}
+
+bool Configuration::radio_iq_rig_open () const
+{
+  return m_->radio_iq_rig_open ();
 }
 
 bool Configuration::rig_restore_hold () const
@@ -5626,8 +5632,7 @@ void Configuration::impl::accept ()
   volume_ = ui_->TCI_spin_box->value ();
   hamlib_audio_rx_attenuation_db_ = ui_->hamlib_audio_rx_attenuation_spin_box->value ();
   // it may have been changed while the dialog showed another rig
-  if (rig_active_ && (opened_rig_params_.poll_interval & iq__audio) == iq__audio)
-    transceiver_iq_attenuation (hamlib_audio_rx_attenuation_db_);
+  if (radio_iq_rig_open ()) transceiver_iq_attenuation (hamlib_audio_rx_attenuation_db_);
   txDelay_ = ui_->sbTxDelay->value ();
   aggressive_ = ui_->sbAggressive->value ();
   degrade_ = ui_->sbDegrade->value ();
@@ -6971,8 +6976,7 @@ void Configuration::impl::on_hamlib_audio_rx_attenuation_spin_box_valueChanged (
   // the audio made from the radio IQ stream takes the same setting, at once and without a restart
   // (the open rig decides: Test CAT can have opened one that is not accepted yet, and Cancel puts
   // the old value back while the dialog may still show another rig)
-  if (rig_active_ && (opened_rig_params_.poll_interval & iq__audio) == iq__audio
-      && (radio_iq_rig_ || initializing_models_))
+  if (radio_iq_rig_open () && (radio_iq_rig_ || initializing_models_))
     transceiver_iq_attenuation (attenuationDb);
 }
 
@@ -7638,12 +7642,13 @@ void Configuration::impl::on_azel_path_select_push_button_clicked (bool /* check
 
 void Configuration::impl::on_calibration_intercept_spin_box_valueChanged (double)
 {
-  rig_active_ = false;          // force reset
+  // a radio IQ rig stays open: a reopened one has lost its dial, and OK applies the calibration anyway
+  if (!radio_iq_rig_open ()) rig_active_ = false;          // force reset
 }
 
 void Configuration::impl::on_calibration_slope_ppm_spin_box_valueChanged (double)
 {
-  rig_active_ = false;          // force reset
+  if (!radio_iq_rig_open ()) rig_active_ = false;          // force reset
 }
 
 void Configuration::impl::on_prompt_to_log_check_box_toggled (bool checked)
@@ -8343,6 +8348,11 @@ void Configuration::impl::handle_recovery_failure (HamlibStreamSession::FailureK
   recover (message);
 }
 
+bool Configuration::impl::radio_iq_rig_open () const
+{
+  return rig_active_ && (opened_rig_params_.poll_interval & iq__audio) == iq__audio;
+}
+
 bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPack const * parameters)
 {
   if (recovery_stopped_) return false;
@@ -8376,6 +8386,7 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
               Q_EMIT self_->footswitch_port_needed ();
             }
           rig_changed_ = true;
+          if (!parameters && radio_iq_rig_open ()) Q_EMIT self_->radio_iq_rig_replaced ();
           // Deferred opens and recovery retries already closed the old connection.
           // Closing again would also cancel a PTT test waiting for this replacement.
           if (!parameters || rig_active_) close_rig ();

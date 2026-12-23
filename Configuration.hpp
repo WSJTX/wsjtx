@@ -532,6 +532,9 @@ public:
   void set_rig_restore_hold (bool hold);
   bool rig_restore_hold () const;
 
+  // The rig that is open, which with Settings open need not be the accepted one, is a radio IQ rig.
+  bool radio_iq_rig_open () const;
+
   // Set modulation start TCI audio
   //
   Q_SLOT void transceiver_modulator_start (TxEvidence::TxRequest request = {});
@@ -644,6 +647,10 @@ public:
   // A radio IQ rig was closed to be opened again by the recovery (each time it is closed): the
   // new connection starts on a slice at the radio's defaults
   Q_SIGNAL void radio_closed_for_recovery () const;
+
+  // Settings (Test CAT, Test PTT, OK, or Cancel after one of them) is about to close an open radio IQ
+  // rig to open one again: until the slot returns the dial is still the operator's.
+  Q_SIGNAL void radio_iq_rig_replaced () const;
   Q_SIGNAL void recovery_status (QString text, RecoveryStatus status) const;
   Q_SIGNAL void recovery_started (QString reason) const;
   Q_SIGNAL void recovery_failed (QString reason) const;

@@ -97,7 +97,9 @@ stops, and _WSJT-X_ opens the connection again and restores the
 antennas and the dial as after a change of the radio settings, and turns
 *Monitor* on again if it was on. Transmission stays held until they are
 restored. The same restore follows when _WSJT-X_ closes the connection
-and opens it again to recover from another error.
+and opens it again to recover from another error, and after *Test CAT*,
+whether you then press *OK* or *Cancel*. If you choose another band or
+frequency while the restore is under way, that one is used.
 
 [[RADIO_IQ_WINDOW]]
 === The window

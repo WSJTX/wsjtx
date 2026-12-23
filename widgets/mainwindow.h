@@ -1381,7 +1381,8 @@ private:
   void iqSendTxAntenna (int port);
   void iqResendAntennas ();                // sends the stored antennas of the band again
   void resumeMonitorAfterRigRestart ();
-  void beginRigRestore ();                 // saves the dial and Monitor, holds Tx and stops Monitor until the rig is back
+  void beginRigRestore (bool stop_monitor = true);   // saves the dial and Monitor, holds Tx and stops Monitor until the rig is back
+  void noteDialChosen (Frequency, FrequencyRequestOrigin);   // a pending restore sends this dial instead of the saved one
   void holdTxForRigRestore ();             // stops the restore timer, holds transmission until the restore
   void abandonRigRestore ();               // drops a pending restore and releases the hold
   bool iqTxKeyed () const;                 // a transmission, PTT request or rig tune is under way
@@ -1823,6 +1824,7 @@ private:
   bool m_resumeMonitorAfterRig {false};
   bool m_resumeMonitorWanted {false};     // the restore turns Monitor on (after a lost connection: it was on)
   bool m_resumeMonitorRigOnline {false};
+  bool m_resumeMonitorCycle {false};      // Monitor was left on: the restore turns it off and on for the new connection
   Frequency m_resumeDial {0};
   int m_resumeDialTries {0};              // requests of the dial that the application refused
   QTimer rigTuneTimer;

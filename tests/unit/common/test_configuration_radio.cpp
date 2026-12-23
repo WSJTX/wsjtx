@@ -4745,8 +4745,11 @@ private slots:
     ui ().rig_combo_box->setCurrentText (flex);
     ui ().hamlib_audio_rx_attenuation_spin_box->setValue (20);
     d.radio_iq_closed_at_.invalidate ();
+    QSignalSpy replaced {configuration_.get (), &Configuration::radio_iq_rig_replaced};
     ui ().test_CAT_push_button->click ();
     QVERIFY (d.rig_active_);
+    QVERIFY (configuration_->radio_iq_rig_open ());
+    QCOMPARE (replaced.count (), 0);               // no radio IQ rig was open before
     QCOMPARE (d.cached_rig_state_.iq_attenuation (), 20);
 
     // the control acts on the rig Test CAT opened, and Cancel puts the accepted value back on it
@@ -4759,6 +4762,61 @@ private slots:
     d.reject ();
     QCOMPARE (d.cached_rig_state_.iq_attenuation (), 0);
     configuration_->transceiver_offline ();
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void replacingAnOpenRadioIqRigIsAnnouncedBeforeItIsClosed ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    auto& d = dialog ();
+    QVERIFY2 (d.transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    ui ().rig_combo_box->setCurrentText (flex);
+    acceptWithoutOpeningRig ();                    // leaves the rig marked open
+    QVERIFY (configuration_->radio_iq_rig_open ());
+    bool open_when_told = false;
+    int told = 0;
+    connect (configuration_.get (), &Configuration::radio_iq_rig_replaced, this, [&] {
+        ++told;
+        open_when_told = d.rig_active_;
+      });
+    ui ().test_CAT_push_button->click ();
+    QCOMPARE (told, 1);
+    QVERIFY (open_when_told);
+    QVERIFY (!d.rig_active_);                      // closed; it opens again after a pause
+    QVERIFY (d.pending_rig_open_);
+    disconnect (configuration_.get (), &Configuration::radio_iq_rig_replaced, this, nullptr);
+    d.pending_rig_open_ = false;                   // do not let the test open a rig
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void calibrationAndAttenuationReachAnOpenRadioIqRigWithoutReopeningIt ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    auto& d = dialog ();
+    QVERIFY2 (d.transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    ui ().rig_combo_box->setCurrentText (flex);
+    acceptWithoutOpeningRig ();                    // leaves the rig marked open
+    QVERIFY (configuration_->radio_iq_rig_open ());
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 0);
+
+    ui ().calibration_slope_ppm_spin_box->setValue (1.5);
+    QVERIFY (configuration_->radio_iq_rig_open ());
+    ui ().calibration_intercept_spin_box->setValue (2.0);
+    QVERIFY (configuration_->radio_iq_rig_open ());
+
+    selectNetworkLogin ();                         // look at another rig, change the attenuation, come back
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (20);
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 0);
+    ui ().rig_combo_box->setCurrentText (flex);
+    acceptWithoutOpeningRig ();
+    QVERIFY (configuration_->radio_iq_rig_open ());
+    QCOMPARE (d.calibration_.slope_ppm, 1.5);
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 20);
+    d.pending_rig_open_ = false;                   // do not let the test open a rig
     d.radio_iq_closed_at_.invalidate ();
   }
 
