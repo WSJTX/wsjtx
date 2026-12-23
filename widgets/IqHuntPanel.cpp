@@ -132,7 +132,7 @@ IqHuntPanel::IqHuntPanel (QSettings * settings, QWidget * parent)
   grid->addWidget (budget_, 0, 3, 1, 2);
   connect (budget_, QOverload<double>::of (&QDoubleSpinBox::valueChanged), this, [this] (double) {Q_EMIT settingsChanged ();});
   auto * reset = new QPushButton {tr ("Reset counts"), this};
-  reset->setToolTip (tr ("Set the dropped counts of all rows back to zero"));
+  reset->setToolTip (tr ("Set the dropped and failed counts of all rows back to zero"));
   connect (reset, &QPushButton::clicked, this, [this] {Q_EMIT resetCountsRequested ();});
   grid->addWidget (reset, 0, 5, Qt::AlignLeft);
   grid->setColumnStretch (5, 1);

@@ -381,7 +381,8 @@ NOTE: The processor load of 24 Wide decode channels and of the other
 modes may be significant. If the decoders cannot keep up, a Wide decode
 period that is replaced by a newer one before it was decoded is skipped;
 the status line then says _Wide decode could not keep up: a period was
-skipped_, at most once a minute. On Windows the Wide decode processes
+skipped_, at most once a minute. When decoders fail it says how many of
+them did, also at most once a minute. On Windows the Wide decode processes
 run below normal priority. If the stream reader falls about ten seconds
 behind, the decoder channels start over, and the periods under way are
 lost.
@@ -431,7 +432,9 @@ at the edge of the stream may be moved, see below);
 * a status text that shows the frequency decoded and, when there are
 any, the number dropped. A period is dropped once for each channel, so
 a row with four channels shows 4 when one period is lost (3 when one
-channel is left out).
+channel is left out). The number failed counts the decoders that could
+not start, stopped with an error or were ended because they took too
+long; what such a decoder printed is not used.
 
 A WSPR row uses one channel and searches 1500 +/- 110 Hz of it.
 

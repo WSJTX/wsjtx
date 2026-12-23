@@ -30,6 +30,7 @@ struct IqMultiDecoder::Job
   int next {0};
   int running {0};
   int done {0};
+  int failed {0};
   std::vector<IqChannelDecode> found;
 };
 
@@ -180,7 +181,10 @@ void IqMultiDecoder::channel_done (int k)
   if (!job_) return;
   Job& j = *job_;
   QProcess& p = *j.procs[k];
-  QString const text = QString::fromLocal8Bit (p.readAllStandardOutput ());
+  bool const ok = p.exitStatus () == QProcess::NormalExit && p.exitCode () == 0
+    && p.error () != QProcess::FailedToStart;
+  if (!ok) ++j.failed;
+  QString const text = ok ? QString::fromLocal8Bit (p.readAllStandardOutput ()) : QString {};
   for (QString const& line : text.split ('\n'))
     {
       int snr, audio;
@@ -242,6 +246,7 @@ void IqMultiDecoder::channel_done (int k)
       QMetaObject::invokeMethod (this, [this] {if (job_) start_next ();}, Qt::QueuedConnection);
     }
   Q_EMIT decoded (out, start);
+  if (finished_job->failed) Q_EMIT decodersFailed (finished_job->failed, static_cast<int> (finished_job->offsets.size ()));
   // finished_job (and the QProcess that is still inside its finished signal) is
   // released on the next event loop turn
   Job * raw = finished_job.release ();

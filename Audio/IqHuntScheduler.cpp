@@ -149,6 +149,7 @@ void IqHuntScheduler::cancel ()
   reported_.clear ();
   queue_ = IqHuntQueue {};
   queue_.setBudget (params_.budget_s);
+  for (auto& f : failed_) f = 0;
   timer_->stop ();
   publishDropped ();
 }
@@ -188,6 +189,7 @@ void IqHuntScheduler::cancelSlot (int slot)
 void IqHuntScheduler::resetDropped ()
 {
   queue_.resetDropped ();
+  for (auto& f : failed_) f = 0;
   publishDropped ();
 }
 
@@ -287,9 +289,10 @@ void IqHuntScheduler::finished (std::uint64_t id)
   running_.erase (it);
   QList<Result> results;
   bool const ok = r->proc->exitStatus () == QProcess::NormalExit
+                  && r->proc->exitCode () == 0
                   && r->proc->error () != QProcess::FailedToStart;
-  if (!ok) ++failed_;
   Waiting const& w = r->w;
+  if (!ok && w.slot >= 0 && w.slot < max_slots) ++failed_[w.slot];
   if (ok && w.what.mode == Mode::WSPR)
     {
       QFile f {QDir {r->dir}.filePath ("ALL_WSPR.TXT")};

@@ -79,7 +79,7 @@ public:
   // is reported for them (its setting changed, so they belong to what is no longer shown).
   void cancelSlot (int slot);
 
-  // Sets the dropped counts of all slots back to zero. Waiting and running periods are not touched.
+  // Sets the dropped and failed counts of all slots back to zero. Waiting and running periods are not touched.
   void resetDropped ();
 
   // Readable from another thread: the count as it was after the last queue change.
@@ -88,7 +88,12 @@ public:
     return slot >= 0 && slot < max_slots ? dropped_[slot].load () : 0;
   }
   int droppedTotal () const {return queue_.droppedTotal ();}
-  int failed () const {return failed_;}
+  // Periods whose decoder could not start, crashed, was ended for taking too long or reported an
+  // error, readable from another thread. A cancelled one is not a failure.
+  int failed (int slot) const
+  {
+    return slot >= 0 && slot < max_slots ? failed_[slot].load () : 0;
+  }
   int running () const {return static_cast<int> (running_.size ());}
   int pending () const {return static_cast<int> (queue_.pending ());}
 
@@ -122,7 +127,6 @@ private:
   std::map<std::uint64_t, Waiting> waiting_;
   std::map<std::uint64_t, std::unique_ptr<Running>> running_;
   std::uint64_t next_id_ {1};
-  int failed_ {0};
   struct Reported
   {
     int slot;
@@ -134,6 +138,7 @@ private:
   QTimer * timer_ {nullptr};
   static constexpr int max_slots {8};
   std::atomic<int> dropped_[max_slots] {};
+  std::atomic<int> failed_[max_slots] {};
 };
 
 Q_DECLARE_METATYPE (IqHuntScheduler::Result)

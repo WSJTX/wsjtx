@@ -2187,6 +2187,12 @@ MainWindow::MainWindow(QDir const& temp_directory,
              noted->start ();
              showStatusWarning (tr ("Wide decode could not keep up: a period was skipped"));
            });
+  connect (m_iqMulti, &IqMultiDecoder::decodersFailed, this,
+           [this, noted = std::make_shared<QElapsedTimer> ()] (int failed, int total) {
+             if (m_closing || (noted->isValid () && !noted->hasExpired (60000))) return;
+             noted->start ();
+             showStatusWarning (tr ("Wide decode: %1 of %2 decoders failed in the last period").arg (failed).arg (total));
+           });
   m_iqMultiThread->start ();
   m_iqWideTimer = new QTimer {this};
   m_iqWideTimer->setInterval (2000);
@@ -6081,6 +6087,8 @@ void MainWindow::updateIqHunt ()
                 status += tr (", channel moved %1 Hz to fit").arg (std::lround (placed->slide_hz));
               int const dropped = m_iqHunt->dropped (i);
               if (dropped > 0) status += tr (", %1 dropped").arg (dropped);
+              int const failed = m_iqHunt->failed (i);
+              if (failed > 0) status += tr (", %1 failed").arg (failed);
             }
         }
       m_iqHuntPanel->setStatus (i, status);

@@ -85,6 +85,10 @@ Q_SIGNALS:
   // A period was replaced by a newer one before it was decoded: the decoder is behind.
   void periodSkipped ();
 
+  // In a period some decoders could not start, crashed, were ended for taking too long or
+  // reported an error; their output is not used. Not given for a cancelled period.
+  void decodersFailed (int failed, int total);
+
 private:
   struct Job;
   void start_next ();

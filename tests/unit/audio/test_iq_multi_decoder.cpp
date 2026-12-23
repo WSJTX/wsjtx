@@ -30,6 +30,12 @@ namespace
       return i >= 0 && i + 1 < a.size () && a.at (i + 1) == value;
     };
     QStringList lines;
+    if (a.first () == "--ft8" && has ("-r", "FAIL"))
+      {
+        // one channel prints a decode and then fails, the other is fine
+        std::puts ("0235 -12  0.3 1480 ~  CQ K1ABC FN42");
+        return QDir::fromNativeSeparators (a.last ()).contains ("/ch0/") ? 2 : 0;
+      }
     if (a.first () == "--ft8")
       {
         if (!has ("-d", "3") || !has ("-p", "15") || a.contains ("-c") || a.contains ("-X")) return 0;
@@ -218,10 +224,43 @@ private Q_SLOTS:
     period.start_utc_s = 15.0;
     period.audio.assign (2, std::vector<short> (1200, 0));
     QSignalSpy spy {&decoder, &IqMultiDecoder::decoded};
+    QSignalSpy failed {&decoder, &IqMultiDecoder::decodersFailed};
     decoder.decode (period, {-10000.0, 10000.0});
     QVERIFY (spy.wait (3000));
+    QCOMPARE (failed.count (), 1);
+    QCOMPARE (failed.at (0).at (0).toInt (), 2);
     QCOMPARE (spy.count (), 1);
     QVERIFY (spy.at (0).at (0).value<QList<IqMultiDecoder::Decode>> ().isEmpty ());
+  }
+
+  void a_jt9_that_reports_an_error_is_counted_and_its_output_not_used ()
+  {
+    IqMultiDecoder decoder;
+    IqMultiDecoder::Params params;
+    params.jt9_path = QCoreApplication::applicationFilePath ();
+    params.mode = "FT8";
+    params.share_dir = "FAIL";
+    params.period_s = 15.0;
+    decoder.setParams (params);
+    IqMultiChannelRx::Period period;
+    period.id = 1;
+    period.start_utc_s = 15.0;
+    period.audio.assign (2, std::vector<short> (1200, 0));
+    QSignalSpy spy {&decoder, &IqMultiDecoder::decoded};
+    QSignalSpy failed {&decoder, &IqMultiDecoder::decodersFailed};
+    decoder.decode (period, {14074000.0, 14084000.0});
+    QVERIFY (spy.wait (8000));
+    auto const list = spy.at (0).at (0).value<QList<IqMultiDecoder::Decode>> ();
+    QCOMPARE (list.size (), 1);
+    QCOMPARE (list.at (0).channel, 1);
+    QCOMPARE (failed.count (), 1);
+    QCOMPARE (failed.at (0).at (0).toInt (), 1);
+    QCOMPARE (failed.at (0).at (1).toInt (), 2);
+    // ended on purpose: not a failure
+    decoder.decode (period, {14074000.0, 14084000.0});
+    decoder.cancel ();
+    QCoreApplication::processEvents ();
+    QCOMPARE (failed.count (), 1);
   }
 
   void keeps_real_messages_and_drops_noise ()

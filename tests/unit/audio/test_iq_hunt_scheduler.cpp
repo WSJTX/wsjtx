@@ -28,6 +28,11 @@ namespace
       int const i = a.indexOf (option);
       return i >= 0 && i + 1 < a.size () && a.at (i + 1) == value;
     };
+    if (has ("-c", "FAIL"))
+      {
+        std::puts ("174400 -12  0.3 1480 ~  CQ K1ABC FN42");
+        return 2;
+      }
     if (a.first () == "--ft8")
       {
         if (!has ("-d", "3") || !has ("-p", "15") || !has ("-c", "W3SZ") || !has ("-r", "SHARE")
@@ -127,7 +132,7 @@ private Q_SLOTS:
     QCOMPARE (r.at (0).frequency_hz, 7074000.0 + 1480.0);   // the dial plus the audio frequency
     QCOMPARE (r.at (0).utc, QString ("174415"));             // the stand-in echoes the wav's name
     QCOMPARE (s.droppedTotal (), 0);
-    QCOMPARE (s.failed (), 0);
+    QCOMPARE (s.failed (2), 0);
     // the job directories are removed
     QVERIFY (QDir {dir.path ()}.entryList (QDir::Dirs | QDir::NoDotAndDotDot).isEmpty ());
   }
@@ -352,8 +357,36 @@ private Q_SLOTS:
     s.setParams (p);
     s.setClock ([] {return t0 + 20.0;});
     s.submit (0, {Mode::FT8}, t0, std::vector<short> (12000, 0), 7074000.0);
-    QTRY_COMPARE_WITH_TIMEOUT (s.failed (), 1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT (s.failed (0), 1, 5000);
     QCOMPARE (s.running (), 0);
+  }
+
+  void aDecoderThatReportsAnErrorIsCountedForItsSlotAndItsOutputNotUsed ()
+  {
+    QTemporaryDir dir;
+    IqHuntScheduler s;
+    s.setWorkDir (dir.path ());
+    auto p = params (1);
+    p.my_call = "FAIL";                       // the stand-in prints a decode, then exits with status 2
+    s.setParams (p);
+    s.setClock ([] {return t0 + 20.0;});
+    QSignalSpy spy {&s, &IqHuntScheduler::decoded};
+    std::vector<short> const audio (12000, 0);
+    s.submit (1, {Mode::FT8}, t0, audio, 7074000.0);
+    QTRY_COMPARE_WITH_TIMEOUT (s.failed (1), 1, 5000);
+    QCOMPARE (s.failed (0), 0);
+    QCOMPARE (spy.count (), 0);
+    s.resetDropped ();
+    QCOMPARE (s.failed (1), 0);
+    // ended on purpose: not a failure
+    s.submit (1, {Mode::FT8}, t0, audio, 7074000.0);
+    s.cancelSlot (1);
+    QCoreApplication::processEvents ();
+    QCOMPARE (s.failed (1), 0);
+    s.submit (2, {Mode::FT8}, t0, audio, 7074000.0);
+    s.cancel ();
+    QCoreApplication::processEvents ();
+    QCOMPARE (s.failed (2), 0);
   }
 };
 
