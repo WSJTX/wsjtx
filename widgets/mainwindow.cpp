@@ -637,6 +637,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   ui(new Ui::MainWindow),
   m_config {&m_network_manager, temp_directory, m_settings, &m_logBook, this, nullptr, &hamlib_update,
             RX_SAMPLE_RATE * downSampleFactor},
+  m_astroController {m_settings, &m_config},
   m_decoderDataDir {decoder_data_path.isEmpty ()
                     ? m_config.data_dir () : QDir {decoder_data_path}},
   m_logBook {&m_config},
@@ -1924,6 +1925,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
   setDecodeHeadings(t, t);
   ui_initialize.finish ();
   PerformanceTrace::Phase settings_restore {m_startup_trace_run, "mainwindow.settings_restore"};
+  connect (&m_astroController, &AstroController::tracking_update,
+           this, &MainWindow::resetAstroRigCorrection);
   readSettings();            //Restore user's setup parameters
   updateDecodeRuleActions ();
   settings_restore.finish ();
@@ -2640,7 +2643,6 @@ MainWindow::~MainWindow()
     PerformanceTrace::Phase wav_load_wait {"wav_load.shutdown_wait"};
     m_wav_load_coordinator.waitForFinished ();
   }
-  if(m_astroWidget) m_astroWidget.reset ();
   if(m_sunNoiseDialog) m_sunNoiseDialog.reset ();
   if(m_QSYMessageCreatorWidget) m_QSYMessageCreatorWidget.reset ();
   if(m_QSYMessageWidget) m_QSYMessageWidget.reset ();
@@ -2895,7 +2897,7 @@ QFuture<QString> MainWindow::save_wave_file (QString name, int samples, Frequenc
     std::copy (dec_data.d2, dec_data.d2 + samples, data->begin ());
   }
 
-  auto const dgrd = m_astroWidget ? QString::number (m_astroWidget->getDgrd (), 'f', 1) : QString {"NoVal"};
+  auto const dgrd = astroDataEnabled () ? QString::number (m_astroController.getDgrd (), 'f', 1) : QString {"NoVal"};
   QString const my_callsign = m_config.my_callsign ();
   QString const my_grid = m_config.my_grid ();
   QString const mode = m_mode;
@@ -3525,8 +3527,7 @@ void MainWindow::dataSink(qint64 frames)
   if(bCallDecoder) {
     if(m_mode=="Echo") {
       float dBerr=0.0;
-      int nfrit=0;
-      if(m_astroWidget) nfrit=m_astroWidget->nfRIT();
+      int nfrit = astroDataEnabled () ? m_astroController.nfRIT () : 0;
       int nauto=0;
       if(m_auto) nauto=1;
       int nqual=0;
@@ -3537,7 +3538,7 @@ void MainWindow::dataSink(qint64 frames)
       float width=m_fSpread;
       echocom_.nclearave=m_nclearave;
       int nDop=m_fAudioShift;
-      if(m_astroWidget && m_astroWidget->DopplerMethod()==2) nDop=0;   //Using CFOM
+      if(astroDataEnabled () && m_astroController.DopplerMethod ()==2) nDop=0;   //Using CFOM
       int nDopTotal=m_fDop;
       int navg=ui->sbEchoAvg->value();
       int ndf=0;
@@ -3593,8 +3594,8 @@ void MainWindow::dataSink(qint64 frames)
         if(ndf<0 or ndf>30) ndf=0;
         QString t;
         if (!m_diskData) {
-            if (m_astroWidget) {
-              auto const dgrd = QByteArray::number(m_astroWidget->getDgrd(), 'f', 1);
+            if (astroDataEnabled ()) {
+              auto const dgrd = QByteArray::number(m_astroController.getDgrd (), 'f', 1);
               t = t.asprintf("%7.4f  %5.2f %7d %7.1f %5s %5d %5d %6d %6.1f %7.1f  %3d",hour,xlevel,
                      nDopTotal,width,dgrd.constData(),echocom_.nsum,nqual,qRound(dfreq),sigdb,dBerr,ndf);
               t = t0 + t + "  " + rxcall;
@@ -6548,7 +6549,7 @@ void MainWindow::closeEvent(QCloseEvent * e)
     PerformanceTrace::Phase settings_write {"mainwindow.settings_write"};
     writeSettings ();
   }
-  if(m_astroWidget) m_astroWidget.reset ();
+  m_astroWidget.reset ();
   if(m_sunNoiseDialog) m_sunNoiseDialog.reset ();
   if(m_QSYMessageCreatorWidget) {
     QCloseEvent closeEvent;
@@ -6845,44 +6846,52 @@ void MainWindow::trim_view (bool checked)
   ui->rh_decodes_headings_label->setVisible(!checked);
 }
 
+bool MainWindow::astroDataEnabled () const
+{
+  // The View action controls astronomical updates and their rig corrections.
+  return ui->actionAstronomical_data->isChecked ();
+}
+
+void MainWindow::resetAstroRigCorrection ()
+{
+  m_operatingFrequency.setDesiredCorrection (0, 0);
+  reapplyCurrentRigFrequencyCorrection ();
+  setXIT (ui->TxFreqSpinBox->value ());
+  displayDialFrequency ();
+}
+
 void MainWindow::on_actionAstronomical_data_toggled (bool checked)
 {
   if (checked)
     {
-      m_astroWidget.reset (new Astro {m_settings, &m_config});
-
-      // hook up termination signal
-      connect (this, &MainWindow::finished, m_astroWidget.data (), &Astro::close);
-      connect (m_astroWidget.data (), &Astro::tracking_update, [this] {
-          m_operatingFrequency.setDesiredCorrection (0, 0);
-          reapplyCurrentRigFrequencyCorrection ();
-          setXIT (ui->TxFreqSpinBox->value ());
-          displayDialFrequency ();
-        });
-      connect (m_astroWidget.data (), &Astro::skedFreq, this, &MainWindow::skedFreq);
-
-      m_astroWidget->showNormal();
+      if (!m_astroWidget)
+        {
+          m_astroWidget.reset (new Astro {m_settings, m_astroController});
+          m_astroWidget->setAttribute (Qt::WA_QuitOnClose, false);
+          connect (m_astroWidget.data (), &Astro::closed, this,
+                   [this] { ui->actionAstronomical_data->setChecked (false); });
+          connect (m_astroWidget.data (), &Astro::skedFreq, this, &MainWindow::skedFreq);
+        }
+      m_astroController.nominal_frequency (m_operatingFrequency.rx (), m_operatingFrequency.tx (),
+                                           QApplication::keyboardModifiers ().testFlag (Qt::ControlModifier));
+      m_astroWidget->showNormal ();
       m_astroWidget->raise ();
       m_astroWidget->activateWindow ();
-      m_astroWidget->nominal_frequency (m_operatingFrequency.rx (), m_operatingFrequency.tx ());
-      if (!programStart) m_astroWidget->setSkedFreq(m_skedFreq);
-  } else
+    }
+  else
     {
-      m_astroWidget.reset ();
+      if (m_astroWidget) m_astroWidget->hide ();
+      m_astroController.write_settings ();
+      resetAstroRigCorrection ();
     }
 }
 
-void MainWindow::skedFreq(double freqMHz)
+void MainWindow::skedFreq (double freqMHz)
 {
-  Frequency f=qRound64(1000000.0*freqMHz);
-  if (requestBandChange (f, FrequencyRequestOrigin::User))
-    {
-      m_skedFreq=freqMHz;
-    }
-  else if (m_astroWidget)
-    {
-      m_astroWidget->setSkedFreq (m_skedFreq);
-    }
+  auto const frequency = qRound64 (1000000.0 * freqMHz);
+  auto const previous = m_astroController.sked_frequency ();
+  m_astroController.set_sked_frequency (requestBandChange (frequency, FrequencyRequestOrigin::User)
+                                        ? freqMHz : previous);
 }
 
 void MainWindow::on_actionQSYMessage_Creator_triggered()
@@ -14398,18 +14407,17 @@ void MainWindow::on_actionSun_noise_predictor_triggered()
   // the other windows and does not block them.
   if (!m_sunNoiseDialog)
     {
-      // The Moon's distance from this station. While the Astronomical Data window
-      // is open its own figures are used (asking astrosub as well would disturb the
-      // Doppler rate it keeps between updates); otherwise ask astrosub directly.
+      // Reuse the recent station ephemeris to avoid disturbing the rate
+      // that astrosub keeps between Doppler updates.
       m_sunNoiseDialog.reset (new SunNoiseDialog {m_settings, [this] () {
         SunNoise::MoonNow now;
         auto const utc = QDateTime::currentDateTimeUtc ();
         double distance {0.0}, elevation {0.0};
         QDateTime when;
-        if (m_astroWidget && m_astroWidget->moon_distance_elevation (distance, elevation, &when)
+        if (astroDataEnabled () && m_astroController.moon_distance_elevation (distance, elevation, &when)
             && when.secsTo (utc) <= 5)
           now = SunNoise::MoonNow {true, distance, elevation};
-        else if (Astro::moon_now (utc, m_config.my_grid (),
+        else if (AstroController::moon_now (utc, m_config.my_grid (),
                                   m_config.has_precise_home_coordinates (), m_config.home_latitude (),
                                   m_config.home_longitude (),
                                   m_config.data_dir ().absoluteFilePath ("JPLEPH"),
@@ -14455,7 +14463,6 @@ void MainWindow::saveToolWindowSettings ()
 {
   if (m_fastGraph) m_fastGraph->saveSettings ();
   if (m_echoGraph) m_echoGraph->saveSettings ();
-  if (m_astroWidget && m_astroWidget->isVisible ()) m_astroWidget->write_settings ();
   if (m_ActiveStationsWidget) m_ActiveStationsWidget->saveSettings ();
   if (m_msgAvgWidget) m_msgAvgWidget->write_settings ();
   if (m_heardByWindow) m_heardByWindow->write_settings ();
@@ -15579,9 +15586,9 @@ void MainWindow::transmit (double snr)
   if(m_mode=="Echo") {
     m_fDither=0.;
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
-    if(m_astroWidget && m_astroWidget->bDither()) m_fDither = QRandomGenerator::global()->bounded(20.0) - 10.0; //Dither by +/- 10 Hz
+    if(astroDataEnabled () && m_astroController.dither ()) m_fDither = QRandomGenerator::global()->bounded(20.0) - 10.0; //Dither by +/- 10 Hz
 #else
-    if(m_astroWidget && m_astroWidget->bDither()) m_fDither = 20.0*(double(qrand())/RAND_MAX) - 10.0; //Dither by +/- 10 Hz
+    if(astroDataEnabled () && m_astroController.dither ()) m_fDither = 20.0*(double(qrand())/RAND_MAX) - 10.0; //Dither by +/- 10 Hz
 #endif
 
     unsigned int numEchoSymbols=6;
@@ -16513,7 +16520,7 @@ void MainWindow::processBeaconActions (BeaconTx::Controller::Actions actions)
 
 void MainWindow::astroUpdate ()
 {
-  if (m_astroWidget) {
+  if (astroDataEnabled ()) {
     // no Doppler correction while CTRL pressed allows manual tuning
     if (Qt::ControlModifier & QApplication::queryKeyboardModifiers ()) return;
     if (m_tci && (operatingBand ().isEmpty ())) {
@@ -16521,7 +16528,7 @@ void MainWindow::astroUpdate ()
       return;
     }
 
-    auto correction = m_astroWidget->astroUpdate(QDateTime::currentDateTimeUtc (),
+    auto correction = m_astroController.astroUpdate(QDateTime::currentDateTimeUtc (),
          m_config.my_grid(), m_hisGrid, m_config.has_precise_home_coordinates (),
          m_config.home_latitude (), m_config.home_longitude (),
          m_operatingFrequency.rx (),"Echo" == m_mode,
@@ -16531,13 +16538,13 @@ void MainWindow::astroUpdate ()
     m_tEcho=correction.techo;
 
     bool const audioCorrectionAllowed = !m_transmitting || m_config.tx_frequency_corrections_allowed ();
-    if (!m_astroWidget->doppler_tracking() or m_astroWidget->DopplerMethod()==0) {
+    if (!m_astroController.doppler_tracking ()) {
       // We are not using RF Doppler correction
       if (audioCorrectionAllowed) m_fAudioShift=m_fDop;
       m_operatingFrequency.setDesiredCorrection (0, 0);
       reapplyCurrentRigFrequencyCorrection ();
       return;
-    } else if (m_astroWidget->DopplerMethod()==10) {  // else if added for enableShift fx
+    } else if (m_astroController.DopplerMethod ()==10) {  // else if added for enableShift fx
       // We are not using RF Doppler correction
       if (audioCorrectionAllowed) m_fAudioShift=m_fDop;
     }

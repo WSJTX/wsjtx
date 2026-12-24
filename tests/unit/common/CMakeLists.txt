@@ -23,6 +23,7 @@ set_tests_properties (test_tool_windows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=
 
 add_executable (test_astro
   test_astro.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/AstroController.cpp
   ${CMAKE_SOURCE_DIR}/widgets/astro.cpp
   ${test_astro_UIS}
 )

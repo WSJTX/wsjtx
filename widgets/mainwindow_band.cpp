@@ -147,8 +147,9 @@ void MainWindow::applyOperatingBandPlan (OperatingBand::Plan const& plan,
   // m_callers) and no per-band count, as for Ctrl+Shift+R.
   if (plan.rxBandChanged && context.mode == "Q65" && m_ActiveStationsWidget
       && m_specOp != SpecOp::Q65_PILEUP) displayQ65ActiveStations ();
-  if (plan.nominalChanged && m_astroWidget)
-    m_astroWidget->nominal_frequency (state.frequency.rx, state.frequency.tx);
+  if (plan.nominalChanged && astroDataEnabled ())
+    m_astroController.nominal_frequency (state.frequency.rx, state.frequency.tx,
+                                         QApplication::keyboardModifiers ().testFlag (Qt::ControlModifier));
   if (plan.reporting)
     {
       auto const deadline = *plan.reporting;
@@ -198,11 +199,8 @@ void MainWindow::applyOperatingBandPlan (OperatingBand::Plan const& plan,
   if (!current ()) return;
   if (plan.refreshWidegraph) m_wideGraph->setRxBand (state.band);
   if (plan.bandChanged) m_band_changed = true;
-  if (plan.setSkedFrequency && m_astroWidget)
-    {
-      m_astroWidget->setSkedFreq (state.dial * 0.000001);
-      m_skedFreq = state.dial * 0.000001;
-    }
+  if (plan.setSkedFrequency && astroDataEnabled ())
+    m_astroController.set_sked_frequency (state.dial * 0.000001);
   if (plan.eraseActivity)
     {
       ui->decodedTextBrowser->erase ();

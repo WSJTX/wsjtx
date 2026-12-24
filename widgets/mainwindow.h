@@ -78,6 +78,7 @@ namespace DecoderIpc {class Session;}
 #include "Network/UpdateChecker.hpp"
 #include "logbook/logbook.h"
 #include "astro.h"
+#include "AstroController.hpp"
 #include "qtextbrowser.h"
 #include "widgets/QSYMessageCreator.h"
 #include "widgets/QSYMessage.h"
@@ -1043,6 +1044,8 @@ private:
   void stopTxEvidence (int tailMs);
   void captureJttyTxEvidenceTotals (qint64 servedSamples, qint64 totalSamples,
                                     QString const& diagnostic);
+  bool astroDataEnabled () const;
+  void resetAstroRigCorrection ();
   void astroUpdate ();
   void writeAllTxt(QString message);
   void auto_sequence (DecodedText const& message, unsigned start_tolerance, unsigned stop_tolerance,
@@ -1274,6 +1277,7 @@ private:
 #endif
 
   Configuration m_config;
+  AstroController m_astroController;
   QDir m_decoderDataDir;
   LogBook m_logBook;            // must be after Configuration construction
   Cloudlog m_cloudlog;
@@ -1513,7 +1517,6 @@ private:
   double  m_s6;
   double  m_fDither {0.};
   double  m_fAudioShift {0.};
-  double  m_skedFreq {1296.065};
 
   float   m_DTtol;
   float   m_t0;

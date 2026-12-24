@@ -42,6 +42,8 @@ namespace {
 
 void MainWindow::writeSettings()
 {
+  m_astroController.write_settings ();
+  if (m_astroWidget && m_astroWidget->isVisible ()) m_astroWidget->save_position ();
   m_settings->beginGroup("MainWindow");
   if (ui->actionSWL_Mode->isChecked ())
     {
@@ -75,7 +77,7 @@ void MainWindow::writeSettings()
   m_settings->setValue("TxFirst",m_txFirst);
   m_settings->setValue("DXcall",ui->dxCallEntry->text());
   m_settings->setValue("DXgrid",ui->dxGridEntry->text());
-  m_settings->setValue("AstroDisplayed", m_astroWidget && m_astroWidget->isVisible());
+  m_settings->setValue("AstroDisplayed", astroDataEnabled ());
   m_settings->setValue("MsgAvgDisplayed", m_msgAvgWidget && m_msgAvgWidget->isVisible ());
   m_settings->setValue("FoxLogDisplayed", m_foxLogWindow && m_foxLogWindow->isVisible ());
   m_settings->setValue("ContestLogDisplayed", m_contestLogWindow && m_contestLogWindow->isVisible ());
@@ -171,7 +173,7 @@ void MainWindow::writeSettings()
   } else {
     m_settings->setValue ("DialFreq", QVariant::fromValue(m_operatingFrequency.remembered ()));
   }
-  m_settings->setValue("SkedFreq",m_skedFreq);
+  m_settings->setValue ("SkedFreq", m_astroController.sked_frequency ());
   m_settings->setValue("OutAttenuation", ui->outAttenuation->value ());
   m_settings->setValue("NoSuffix",m_noSuffix);
   m_settings->setValue("GUItab",ui->tabWidget->currentIndex());
@@ -503,8 +505,7 @@ void MainWindow::readSettings()
   ui->sbTR_FST4W->setValue (m_settings->value ("TRPeriod_FST4W", 15).toInt());
   m_operatingFrequency.loadRemembered (m_settings->value ("DialFreq",
     QVariant::fromValue<Frequency> (default_frequency)).value<Frequency> ());
-  m_skedFreq=m_settings->value("SkedFreq",1296.065).toDouble();
-  QTimer::singleShot (1000, [=] {if (m_astroWidget) m_astroWidget->setSkedFreq(m_skedFreq);});
+  m_astroController.set_sked_frequency (m_settings->value ("SkedFreq", 1296.065).toDouble ());
   if(m_mode=="MSK144") m_msk144basefreq = m_operatingFrequency.remembered ();  // MSK144 QSY
   ui->WSPRfreqSpinBox->setValue(0); // ensure a change is signaled
   ui->WSPRfreqSpinBox->setValue(m_settings->value("WSPRfreq",1500).toInt());

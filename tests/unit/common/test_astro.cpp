@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <cmath>
 #include <QCheckBox>
 #include <QLabel>
 #include <QPushButton>
@@ -7,9 +8,11 @@
 #include <QRegion>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSpinBox>
 #include <QTemporaryDir>
 
 #include "ToolWindowTestHost.hpp"
+#include "widgets/AstroController.hpp"
 #include "widgets/astro.h"
 #include "widgets/itoneAndicw.h"
 
@@ -29,6 +32,11 @@ private slots:
   void recovers_unavailable_position ();
   void keeps_title_bar_visible_after_layout_growth ();
   void moon_now_agrees_with_the_window ();
+  void preserves_tracking_across_views_data ();
+  void preserves_tracking_across_views ();
+  void binds_radio_button_state ();
+  void round_trips_doppler_settings ();
+  void computes_doppler_corrections ();
 };
 
 void TestAstro::keyboard_navigation ()
@@ -36,8 +44,9 @@ void TestAstro::keyboard_navigation ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  AstroController controller {&settings, nullptr};
   ToolWindowTestHost host;
-  Astro panel {&settings, nullptr, &host};
+  Astro panel {&settings, controller, &host};
   host.checkTabOrder ({"Doppler tracking"});
   auto * tracking = panel.findChild<QCheckBox *> ("cbDopplerTracking");
   auto * none = panel.findChild<QRadioButton *> ("rbNoDoppler");
@@ -51,7 +60,7 @@ void TestAstro::keyboard_navigation ()
   none->setFocus ();
   QVERIFY (none->hasFocus ());
   QTest::keyClick (none, Qt::Key_Up);
-  QCOMPARE (panel.DopplerMethod (), 5);
+  QCOMPARE (controller.DopplerMethod (), 5);
   auto * callDX = panel.findChild<QRadioButton *> ("rbCallDx");
   QVERIFY (callDX);
   QCOMPARE (host.focusWidget (), callDX);
@@ -72,50 +81,57 @@ void TestAstro::window_visibility_and_position ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  Astro window {&settings, nullptr};
+  AstroController controller {&settings, nullptr};
+  Astro window {&settings, controller};
   QVERIFY (window.isWindow ());
   QCOMPARE (window.windowType (), Qt::Dialog);
   QVERIFY (window.windowFlags ().testFlag (Qt::WindowTitleHint));
-  QVERIFY (!(window.windowFlags () & (Qt::WindowCloseButtonHint | Qt::WindowMinMaxButtonsHint)));
+  QVERIFY (window.windowFlags ().testFlag (Qt::WindowCloseButtonHint));
+  QVERIFY (!(window.windowFlags () & Qt::WindowMinMaxButtonsHint));
   window.setAttribute (Qt::WA_DontShowOnScreen);
   window.show ();
   window.move (QPoint {40, 60});
-  QTest::keyClick (&window, Qt::Key_Escape);
-  QVERIFY (window.isVisible ());
-  QVERIFY (!window.close ());
-  QVERIFY (window.isVisible ());
   auto const saved = window.pos ();
+  QSignalSpy closed {&window, &Astro::closed};
+  QTest::keyClick (&window, Qt::Key_Escape);
+  QVERIFY (!window.isVisible ());
+  QCOMPARE (closed.count (), 1);
+  window.show ();
+  QVERIFY (window.close ());
+  QVERIFY (!window.isVisible ());
+  QCOMPARE (closed.count (), 2);
   QCOMPARE (settings.value ("Astro/window/pos").toPoint (), saved);
 
   {
     ToolWindowTestHost host;
-    Astro embedded {&settings, nullptr, &host};
+    Astro embedded {&settings, controller, &host};
     host.checkChild (embedded);
-    embedded.write_settings ();
+    embedded.save_position ();
   }
   QCOMPARE (settings.value ("Astro/window/pos").toPoint (), saved);
 }
 
-// Astro::moon_now (used by the Sun and Moon noise predictor) must give the
+// AstroController::moon_now (used by the Sun and Moon noise predictor) must give the
 // distance and elevation the Astronomical Data window itself works out and shows.
 void TestAstro::moon_now_agrees_with_the_window ()
 {
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  Astro window {&settings, nullptr};     // no configuration: analytic ephemeris, no azel.dat
+  AstroController controller {&settings, nullptr};
+  Astro window {&settings, controller};
   QDateTime const t {QDate {2026, 11, 27}, QTime {12, 30, 0}, Qt::UTC};
 
   double window_distance {0.0}, window_elevation {0.0};
-  QVERIFY (!window.moon_distance_elevation (window_distance, window_elevation));   // nothing yet
-  window.astroUpdate (t, "JN68lm", "", false, 0.0, 0.0, 10368000000ull,
+  QVERIFY (!controller.moon_distance_elevation (window_distance, window_elevation));   // nothing yet
+  controller.astroUpdate (t, "JN68lm", "", false, 0.0, 0.0, 10368000000ull,
                       false, false, false, false, 60.0);
   QDateTime when;
-  QVERIFY (window.moon_distance_elevation (window_distance, window_elevation, &when));
+  QVERIFY (controller.moon_distance_elevation (window_distance, window_elevation, &when));
   QCOMPARE (when, t);
 
   double distance {0.0}, elevation {0.0};
-  QVERIFY (Astro::moon_now (t, "JN68lm", false, 0.0, 0.0, QString {}, distance, elevation));
+  QVERIFY (AstroController::moon_now (t, "JN68lm", false, 0.0, 0.0, QString {}, distance, elevation));
   QCOMPARE (distance, window_distance);
   QCOMPARE (elevation, window_elevation);
 
@@ -133,7 +149,7 @@ void TestAstro::moon_now_agrees_with_the_window ()
   QVERIFY (elevation >= -90.0 && elevation <= 90.0);
 
   // an unusable ephemeris or date gives nothing, not nonsense
-  QVERIFY (!Astro::moon_now (QDateTime {QDate {}, QTime {}, Qt::UTC}, "JN68lm", false, 0.0, 0.0,
+  QVERIFY (!AstroController::moon_now (QDateTime {QDate {}, QTime {}, Qt::UTC}, "JN68lm", false, 0.0, 0.0,
                              QString {}, distance, elevation));
 }
 
@@ -150,7 +166,8 @@ void TestAstro::restores_visible_position ()
           auto const saved = screen->availableGeometry ().topLeft () + QPoint {20, 30};
           settings.setValue ("Astro/window/pos", saved);
           settings.setValue ("Astro/DopplerTracking", tracking);
-          Astro window {&settings, nullptr};
+          AstroController controller {&settings, nullptr};
+          Astro window {&settings, controller};
           window.findChild<QLabel *> ("text_label")->setText (QString {"UTC: 12:34:56\n"}.repeated (10));
           window.show ();
           QCoreApplication::processEvents ();
@@ -173,7 +190,8 @@ void TestAstro::preserves_position_across_available_screens ()
   QPoint saved;
   QRegion available_region;
   {
-    Astro window {&settings, nullptr};
+    AstroController controller {&settings, nullptr};
+    Astro window {&settings, controller};
     auto const label = window.findChild<QLabel *> ("text_label");
     auto const tracking = window.findChild<QCheckBox *> ("cbDopplerTracking");
     label->setText (QString {"UTC: 12:34:56\n"}.repeated (10));
@@ -237,7 +255,8 @@ void TestAstro::preserves_position_across_available_screens ()
     QCOMPARE (settings.value ("Astro/window/pos").toPoint (), saved);
   }
   QCOMPARE (settings.value ("Astro/window/pos").toPoint (), saved);
-  Astro restored {&settings, nullptr};
+  AstroController restored_controller {&settings, nullptr};
+  Astro restored {&settings, restored_controller};
   restored.findChild<QLabel *> ("text_label")->setText (QString {"UTC: 12:34:56\n"}.repeated (10));
   restored.show ();
   QCoreApplication::processEvents ();
@@ -283,7 +302,8 @@ void TestAstro::recovers_unavailable_position ()
   settings.setValue ("Astro/DopplerTracking", tracking);
   QPoint recovered;
   {
-    Astro window {&settings, nullptr};
+    AstroController controller {&settings, nullptr};
+    Astro window {&settings, controller};
     window.findChild<QLabel *> ("text_label")->setText (QString {"UTC: 12:34:56\n"}.repeated (25));
     window.show ();
     QCoreApplication::processEvents ();
@@ -302,7 +322,8 @@ void TestAstro::recovers_unavailable_position ()
     window.close ();
     QCOMPARE (settings.value ("Astro/window/pos").toPoint (), recovered);
   }
-  Astro restored {&settings, nullptr};
+  AstroController restored_controller {&settings, nullptr};
+  Astro restored {&settings, restored_controller};
   restored.findChild<QLabel *> ("text_label")->setText (QString {"UTC: 12:34:56\n"}.repeated (25));
   restored.show ();
   QCoreApplication::processEvents ();
@@ -314,7 +335,8 @@ void TestAstro::keeps_title_bar_visible_after_layout_growth ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  Astro window {&settings, nullptr};
+  AstroController controller {&settings, nullptr};
+  Astro window {&settings, controller};
   window.show ();
   QCoreApplication::processEvents ();
   auto available = QGuiApplication::primaryScreen ()->availableGeometry ();
@@ -331,6 +353,186 @@ void TestAstro::keeps_title_bar_visible_after_layout_growth ()
   QVERIFY (frame.height () > initial_height);
   QVERIFY (available.contains (frame.topLeft ()));
   QVERIFY (frame.intersected (available).height () >= initial_height);
+}
+
+void TestAstro::preserves_tracking_across_views_data ()
+{
+  QTest::addColumn<bool> ("embedded");
+  QTest::newRow ("standalone") << false;
+  QTest::newRow ("embedded") << true;
+}
+
+void TestAstro::preserves_tracking_across_views ()
+{
+  QFETCH (bool, embedded);
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  AstroController controller {&settings, nullptr};
+  ToolWindowTestHost host;
+  auto * parent = embedded ? &host : nullptr;
+  QDateTime const t {QDate {2026, 11, 27}, QTime {12, 30}, Qt::UTC};
+  controller.set_sked_frequency (1296.125);
+
+  QString message;
+  double dgrd;
+  {
+    Astro view {&settings, controller, parent};
+    view.setAttribute (Qt::WA_DontShowOnScreen);
+    if (parent) parent->show ();
+    view.show ();
+    view.findChild<QCheckBox *> ("cbDopplerTracking")->click ();
+    view.findChild<QRadioButton *> ("rbConstFreqOnMoon")->click ();
+    QVERIFY (controller.doppler_tracking ());
+    auto const correction = controller.astroUpdate (t, "JN68lm", "FN20qi", false, 0., 0.,
+                                                     1296125000, false, false, false, false, 60.);
+    QVERIFY (correction.rx != 0);
+    dgrd = controller.getDgrd ();
+    QVERIFY (std::isfinite (dgrd) && dgrd != 0.);
+    message = view.findChild<QLabel *> ("text_label")->text ();
+    QVERIFY (!message.isEmpty ());
+    QSignalSpy tracking_changed {&controller, &AstroController::tracking_update};
+
+    view.hide ();
+    QVERIFY (!view.isVisible ());
+    QVERIFY (controller.doppler_tracking ());
+    QCOMPARE (controller.DopplerMethod (), 2);
+    view.show ();
+    QVERIFY (view.isVisible ());
+    QVERIFY (view.close ());
+    QVERIFY (!view.isVisible ());
+    QCOMPARE (tracking_changed.count (), 0);
+  }
+
+  QVERIFY (controller.doppler_tracking ());
+  QCOMPARE (controller.DopplerMethod (), 2);
+  QCOMPARE (controller.getDgrd (), dgrd);
+  {
+    Astro view {&settings, controller, parent};
+    QVERIFY (view.findChild<QCheckBox *> ("cbDopplerTracking")->isChecked ());
+    QVERIFY (view.findChild<QRadioButton *> ("rbConstFreqOnMoon")->isChecked ());
+    QCOMPARE (view.findChild<QLabel *> ("text_label")->text (), message);
+    QCOMPARE (view.findChild<QSpinBox *> ("sbSked_kHz")->value (), 125);
+
+    view.findChild<QRadioButton *> ("rbNoDoppler")->click ();
+    controller.astroUpdate (t, "JN68lm", "", false, 0., 0., 1296125000,
+                            true, false, false, false, 6.);
+    auto * rit = view.findChild<QSpinBox *> ("sbRIT");
+    QVERIFY (rit->isEnabled ());
+    rit->setValue (-200);
+    view.findChild<QCheckBox *> ("cbDither")->setChecked (true);
+    QCOMPARE (controller.nfRIT (), -200);
+  }
+
+  Astro restored {&settings, controller, parent};
+  auto * rit = restored.findChild<QSpinBox *> ("sbRIT");
+  QVERIFY (rit->isEnabled ());
+  QCOMPARE (rit->value (), -200);
+  QCOMPARE (controller.nfRIT (), -200);
+  QVERIFY (restored.findChild<QCheckBox *> ("cbDither")->isChecked ());
+}
+
+void TestAstro::binds_radio_button_state ()
+{
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  AstroController controller {&settings, nullptr};
+  Astro view {&settings, controller};
+  auto * none = view.findChild<QRadioButton *> ("rbNoDoppler");
+  auto * full = view.findChild<QRadioButton *> ("rbFullTrack");
+  QVERIFY (none && full && none->isChecked ());
+
+  QSignalSpy tracking_changed {&controller, &AstroController::tracking_update};
+  full->setChecked (true);
+  QCOMPARE (controller.DopplerMethod (), 1);
+  QCOMPARE (tracking_changed.count (), 1);
+
+  controller.set_doppler_method (0);
+  QVERIFY (none->isChecked ());
+  QCOMPARE (none->focusPolicy (), Qt::StrongFocus);
+  QCOMPARE (full->focusPolicy (), Qt::ClickFocus);
+  QCOMPARE (tracking_changed.count (), 2);
+  view.findChild<QCheckBox *> ("cbEnableShift")->setChecked (true);
+  none->click ();
+  QCOMPARE (controller.DopplerMethod (), 10);
+  QCOMPARE (tracking_changed.count (), 3);
+}
+
+void TestAstro::round_trips_doppler_settings ()
+{
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  AstroController controller {&settings, nullptr};
+  controller.set_tracking_selected (true);
+  controller.set_doppler_method (4);
+  controller.set_shift_enabled (true);
+  controller.set_shift_mhz (-7);
+  controller.set_sked_locked (true);
+  controller.nominal_frequency (1296065000, 1296065000, false);
+  controller.nominal_frequency (1296070000, 1296070000, false);
+  QCOMPARE (controller.nominal_rx (), Radio::Frequency {1296065000});
+  controller.nominal_frequency (1296070000, 1296070000, true);
+  QCOMPARE (controller.nominal_rx (), Radio::Frequency {1296070000});
+  controller.write_settings ();
+  settings.sync ();
+  QCOMPARE (settings.status (), QSettings::NoError);
+  QCOMPARE (settings.value ("Astro/EnableShift").toBool (), true);
+
+  QSettings reopened {settings.fileName (), QSettings::IniFormat};
+  AstroController restored {&reopened, nullptr};
+  QVERIFY (restored.doppler_tracking ());
+  QCOMPARE (restored.DopplerMethod (), 4);
+  QCOMPARE (restored.shift_mhz (), -7);
+  QVERIFY (restored.sked_locked ());
+  QVERIFY (!restored.shift_enabled ());
+}
+
+void TestAstro::computes_doppler_corrections ()
+{
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  AstroController controller {&settings, nullptr};
+  QDateTime const t {QDate {2026, 11, 27}, QTime {12, 30}, Qt::UTC};
+  auto const update = [&] (QDateTime const& at, bool midpoint, bool auto_tx = false) {
+    return controller.astroUpdate (at, "JN68lm", "FN20qi", false, 0., 0., 10368000000ull,
+                                   false, false, auto_tx, midpoint, 60.);
+  };
+  auto const dx = update (t, false);
+  auto const self = update (t, false, true);
+  auto const dx_midpoint = update (t.addSecs (30), false);
+  QVERIFY (std::isfinite (dx.dop) && std::isfinite (self.dop) && std::isfinite (dx_midpoint.dop));
+  QVERIFY (dx.dop != self.dop && dx.dop != dx_midpoint.dop);
+  QVERIFY (std::isfinite (dx.width) && dx.width > 0.);
+  QVERIFY (std::isfinite (dx.techo) && dx.techo > 0.);
+  QCOMPARE (dx.rx, Radio::FrequencyDelta {0});
+  QCOMPARE (dx.tx, Radio::FrequencyDelta {0});
+
+  controller.set_tracking_selected (true);
+  controller.set_doppler_method (1);
+  auto const full = update (t, false);
+  QCOMPARE (full.rx, Radio::FrequencyDelta (dx.dop));
+  QCOMPARE (full.tx, -full.rx);
+  QCOMPARE (full.dop, dx.dop);
+  QCOMPARE (full.width, dx.width);
+  QCOMPARE (full.techo, dx.techo);
+
+  auto const midpoint = update (t, true);
+  QCOMPARE (midpoint.rx, full.rx);
+  QCOMPARE (midpoint.tx, -Radio::FrequencyDelta (dx_midpoint.dop));
+  QCOMPARE (midpoint.techo, dx_midpoint.techo);
+
+  controller.set_doppler_method (2);
+  auto const moon = update (t, false);
+  QCOMPARE (moon.rx, Radio::FrequencyDelta (self.dop) / 2);
+  QCOMPARE (moon.tx, -moon.rx);
+  controller.set_tracking_selected (false);
+  auto const disabled = update (t, false);
+  QCOMPARE (disabled.rx, Radio::FrequencyDelta {0});
+  QCOMPARE (disabled.tx, Radio::FrequencyDelta {0});
+  QCOMPARE (disabled.dop, dx.dop);
 }
 
 QTEST_MAIN (TestAstro)

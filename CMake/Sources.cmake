@@ -247,6 +247,7 @@ set (wsjtx_CXXSRCS
   widgets/about.cpp
   widgets/UpdateBanner.cpp
   widgets/UpdateDialog.cpp
+  widgets/AstroController.cpp
   widgets/astro.cpp
   widgets/messageaveraging.cpp
   widgets/activeStations.cpp
