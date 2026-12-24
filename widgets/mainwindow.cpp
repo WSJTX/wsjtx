@@ -5716,12 +5716,12 @@ void MainWindow::on_contest_log_action_triggered()
 
       // Connect signals from contest log window
       connect (this, &MainWindow::finished, m_contestLogWindow.data (), &CabrilloLogWindow::close);
+      connect (m_logBook.contest_log (), &CabrilloLog::qso_count_changed,
+               m_contestLogWindow.data (), &CabrilloLogWindow::set_nQSO);
     }
   m_contestLogWindow->showNormal ();
   m_contestLogWindow->raise ();
   m_contestLogWindow->activateWindow ();
-  // connect signal from m_logBook.contest_log to m_contestLogWindow
-  connect(m_logBook.contest_log(), &CabrilloLog::qso_count_changed, m_contestLogWindow.data (), &CabrilloLogWindow::set_nQSO);
   m_contestLogWindow->set_nQSO(m_logBook.contest_log()->n_qso());
 }
 

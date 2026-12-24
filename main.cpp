@@ -391,6 +391,9 @@ int main(int argc, char *argv[])
       parser.addOption (startup_smoke_test_option);
 
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+      QCommandLineOption contest_log_test_option {"contest-log-test",
+        "Check QSO count updates after reopening the Cabrillo log in an isolated instance."};
+      parser.addOption (contest_log_test_option);
       QCommandLineOption live_audio_test_option (
         QStringList {} << "live-audio-test",
         "Feed a WAV fixture through the live receive path.", "wav-path");
@@ -549,6 +552,8 @@ int main(int argc, char *argv[])
 
       startup_smoke_test = parser.isSet (startup_smoke_test_option);
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+      bool const contest_log_test = parser.isSet (contest_log_test_option);
+      startup_smoke_test = startup_smoke_test || contest_log_test;
       live_audio_test = parser.isSet (live_audio_test_option);
       jtty_live_audio_test = parser.isSet (jtty_live_audio_test_option);
       jtty_tx_loopback_test = parser.isSet (jtty_tx_loopback_test_option);
@@ -1354,7 +1359,7 @@ int main(int argc, char *argv[])
                     ? parser.value (mode_option).toUpper () : QStringLiteral ("JTTY");
                   if (!parser.isSet (mode_option)) w.set_mode_from_command_line ("FT8");
                 }
-              QTimer::singleShot (1000, &w, [&a, &w, &smoke_phase, &startup_smoke_ready, expectedMmttyMode] {
+              QTimer::singleShot (1000, &w, [&, expectedMmttyMode] {
                 smoke_phase ("event loop reached");
                 if (auto *modal = QApplication::activeModalWidget ())
                   {
@@ -1411,6 +1416,16 @@ int main(int argc, char *argv[])
                     }
                   smoke_phase ("mode actions exclusive");
                 }
+#ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+                if (contest_log_test)
+                  if (auto const error = w.checkContestLogTest (); !error.isEmpty ())
+                    {
+                      std::cerr << error.toStdString () << std::endl;
+                      w.close ();
+                      a.exit (EXIT_FAILURE);
+                      return;
+                    }
+#endif
                 if (w.close ())
                   {
                     smoke_phase ("close accepted");

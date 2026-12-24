@@ -1341,6 +1341,12 @@ if (WSJT_ENABLE_TESTS)
     WaitFeaturesApplicationTestController.cpp
     OperatingBandApplicationTestController.cpp)
   target_compile_definitions (wsjtx PRIVATE WSJT_ENABLE_LIVE_AUDIO_TEST=1)
+  target_sources (wsjtx PRIVATE tests/integration/contest_log/reopen.cpp)
+  add_test (NAME test_wsjtx_contest_log_reopen
+    COMMAND $<TARGET_FILE:wsjtx> --contest-log-test --rig-name CTEST-CONTEST-LOG)
+  set_tests_properties (test_wsjtx_contest_log_reopen PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_contest_log"
+    LABELS "gui;integration" TIMEOUT 45)
   if (WSJT_ENABLE_UPDATE_CHECK)
     target_sources (wsjtx PRIVATE tests/integration/update_check/preferences.cpp)
     add_test (NAME test_wsjtx_update_preferences

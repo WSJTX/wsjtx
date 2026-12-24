@@ -320,6 +320,7 @@ public:
   QString checkUpdatePreferencesTest ();
 #endif
   QString checkQsoCompletionTest (QString const& requestedProfile);
+  QString checkContestLogTest ();
   QString checkFoxHoundExchangeTest (QString const& station);
   bool liveAudioTestJttyStreamActive () const
   {
