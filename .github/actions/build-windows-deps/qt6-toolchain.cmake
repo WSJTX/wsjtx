@@ -32,3 +32,4 @@ set (FEATURE_harmonydeployqt OFF CACHE BOOL "Qt HarmonyOS deployment tools")
 set (FEATURE_windeployqt OFF CACHE BOOL "Qt Windows deployment tool")
 
 set (FEATURE_direct2d1_1 OFF CACHE BOOL "Qt Direct2D platform plugin")
+set (FEATURE_dbus OFF CACHE BOOL "Qt D-Bus support")
