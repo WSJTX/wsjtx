@@ -149,6 +149,32 @@ private slots:
     QCOMPARE (again.size (), 0);
   }
 
+  void autoBinsMoveCallTargetsWithoutMovingAudioRows ()
+  {
+    TestablePlotter plotter;
+    plotter.setBinsPerPixel (4);
+    plotter.setAutoBins (plotter.Fmax (), 1000);
+    plotter.setCallLabels ({label ("K1ABC", 1000)});
+    plotter.push ({12, 0, 6912, 180000, false});
+    auto const original = plotter.callLabelRect ("K1ABC");
+    QVERIFY (!original.isNull ());
+    plotter.resize (350, 350);
+    QCOMPARE (plotter.binsPerPixel (), 8);
+    plotter.push ({12, 6912, 13824, 180576, false});
+    auto const moved = plotter.callLabelRect ("K1ABC");
+    QVERIFY (!moved.isNull () && !moved.intersects (original));
+    QSignalSpy clicked (&plotter, &CPlotter::callClicked);
+    plotter.releaseAt (moved.center ());
+    QCOMPARE (clicked.size (), 1);
+    QCOMPARE (clicked[0][1].toInt (), 1000);
+    QSignalSpy selected (&plotter, &CPlotter::jttyDecodeAgainAtSample);
+    plotter.clickRow (1);
+    QCOMPARE (selected.size (), 1);
+    QCOMPARE (selected[0][1].toLongLong (), 6912);
+    plotter.resize (700, 350);
+    QCOMPARE (plotter.callLabelRect ("K1ABC"), original);
+  }
+
   void theStripBetweenLabelsIsNotACoveredArea ()
   {
     TestablePlotter plotter;

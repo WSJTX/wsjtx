@@ -102,7 +102,7 @@ private Q_SLOTS:
     QTest::keyClick (controls, Qt::Key_Space);
     QVERIFY (controls->isChecked ());
     QStringList order {"Show Wide Graph controls", "Show frequency bars", "Show frequency at cursor",
-                       "Show decoded callsigns", "Bins per pixel", "Time stamp position",
+                       "Show decoded callsigns", "Bins per pixel", "Automatic bins per pixel", "Time stamp position",
                        "Start frequency (Hz)", "Waterfall averaging", "Adjust waterfall palette",
                        "Waterfall palette", "Flatten spectrum", "Spectrum display",
                        "Waterfall gain", "Waterfall zero", "Spectrum gain", "Spectrum zero",
@@ -946,11 +946,116 @@ private Q_SLOTS:
     }
   }
 
+  void autoBinsAcrossDockingAndRestart ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    settings.setValue ("WideGraph/BinsPerPixel", 5);
+    settings.setValue ("WideGraph/HideControls", true);
+    int target;
+    QString manualTip;
+    QString autoTip;
+    {
+      QMainWindow mainWindow;
+      mainWindow.setAttribute (Qt::WA_DontShowOnScreen);
+      mainWindow.setCentralWidget (new QWidget {&mainWindow});
+      WideGraphHost host {mainWindow, settings};
+      auto& graph = *host.wideGraph;
+      graph.setMode ("FT8");
+      graph.setPeriod (15, 6912);
+      auto * automatic = graph.findChild<QCheckBox *> ("cbAutoBins");
+      auto * bins = graph.findChild<QSpinBox *> ("bppSpinBox");
+      auto * start = graph.findChild<QSpinBox *> ("fStartSpinBox");
+      QVERIFY (automatic && bins && start);
+      QVERIFY (!automatic->isChecked ());
+      manualTip = automatic->toolTip ();
+      QVERIFY (!manualTip.isEmpty ());
+      QVERIFY (bins->isEnabled ());
+      mainWindow.resize (700, 600);
+      mainWindow.show ();
+      QVERIFY (!host.workspace.restoreLayout (settings));
+      auto * floating = host.dock->floatingDockContainer ();
+      QVERIFY (floating);
+      floating->setAttribute (Qt::WA_DontShowOnScreen);
+      DockWorkspace::ensureVisible (host.dock);
+      floating->resize (900, 320);
+      QTRY_VERIFY (graph.Fmax () > 3100);
+      target = graph.Fmax ();
+      floating->resize (700, 320);
+      QTRY_VERIFY (graph.Fmax () < target);
+      QCOMPARE (bins->value (), 5);
+      floating->resize (900, 320);
+      QTRY_COMPARE (graph.Fmax (), target);
+      automatic->click ();
+      QVERIFY (!bins->isEnabled ());
+      autoTip = automatic->toolTip ();
+      QVERIFY (autoTip.contains (QLocale ().toString (target)));
+      floating->resize (700, 320);
+      QTRY_VERIFY (bins->value () > 5);
+      QVERIFY (graph.Fmax () > target);
+      QCOMPARE (automatic->toolTip (), autoTip);
+      floating->resize (900, 320);
+      QTRY_COMPARE (graph.Fmax (), target);
+      host.manager->addDockWidget (ads::BottomDockWidgetArea, host.dock);
+      DockWorkspace::ensureVisible (host.dock);
+      QTRY_VERIFY (!host.dock->isFloating () && bins->value () > 5);
+      QVERIFY (graph.Fmax () >= target);
+      int const narrowBins = bins->value ();
+      graph.findChild<QCheckBox *> ("cbControls")->click ();
+      QTRY_VERIFY (bins->isVisible () && bins->width () >= bins->sizeHint ().width ()
+                   && bins->height () >= bins->sizeHint ().height ());
+      QVERIFY (automatic->isVisible () && automatic->width () >= automatic->sizeHint ().width ());
+      auto * spectrum = graph.findChild<QComboBox *> ("spec2dComboBox");
+      QVERIFY (spectrum);
+      QTRY_VERIFY (spectrum->geometry ().left () > automatic->geometry ().right ());
+      int const controlsHeight = bins->parentWidget ()->height ();
+      start->setValue (1000);
+      QCOMPARE (graph.nStartFreq (), 1000);
+      QVERIFY (bins->value () < narrowBins && graph.Fmax () >= target);
+      start->setValue (0);
+      graph.setPeriod (120, 40960);
+      QVERIFY (bins->value () > narrowBins && graph.Fmax () >= target);
+      graph.setPeriod (15, 6912);
+      mainWindow.resize (1100, 600);
+      QTRY_VERIFY (bins->value () < narrowBins);
+      QVERIFY (graph.Fmax () >= target);
+      for (int width : {1100, 845, 800, 700})
+        {
+          mainWindow.resize (width, 600);
+          QTRY_COMPARE (graph.width (), width);
+          QTRY_COMPARE (bins->parentWidget ()->height (), controlsHeight);
+          QVERIFY (bins->width () >= bins->sizeHint ().width ());
+        }
+      QTRY_COMPARE (bins->value (), narrowBins);
+      graph.saveSettings ();
+      QCOMPARE (settings.value ("WideGraph/BinsPerPixel").toInt (), 5);
+    }
+    WideGraph restored {&settings};
+    restored.setAttribute (Qt::WA_DontShowOnScreen);
+    restored.resize (700, 320);
+    restored.show ();
+    auto * automatic = restored.findChild<QCheckBox *> ("cbAutoBins");
+    auto * bins = restored.findChild<QSpinBox *> ("bppSpinBox");
+    QVERIFY (automatic->isChecked () && !bins->isEnabled ());
+    QVERIFY (restored.Fmax () >= target);
+    QCOMPARE (automatic->toolTip (), autoTip);
+    automatic->click ();
+    QCOMPARE (automatic->toolTip (), manualTip);
+    QVERIFY (bins->isEnabled ());
+    QCOMPARE (bins->value (), 5);
+    QCOMPARE (restored.Fmax (), 2563);
+    restored.saveSettings ();
+    QCOMPARE (settings.value ("WideGraph/AutoEndHz").toInt (), 0);
+  }
+
   void hidpiScaleAndWaterfallTimestamps ()
   {
     QTemporaryDir directory;
     QVERIFY (directory.isValid ());
     QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    settings.setValue ("WideGraph/BinsPerPixel", 4);
+    settings.setValue ("WideGraph/HideControls", true);
     WideGraph window {&settings};
     auto * plotter = window.findChild<CPlotter *> ("widePlot");
     QVERIFY (plotter);
@@ -978,9 +1083,26 @@ private Q_SLOTS:
     values.fill (1.1e30f);
     plotter->draw (values.data (), true, false);
     values.fill (0.f);
+    values[300] = 1000.f;
     for (int row = 0; row < labelHeight; ++row) {
       plotter->draw (values.data (), true, false);
     }
+
+    window.findChild<QCheckBox *> ("cbAutoBins")->click ();
+    window.resize (400, 380);
+    QCOMPARE (plotter->binsPerPixel (), 8);
+    auto const narrow = renderPlot (*plotter);
+    int const y = plotter->waterfallTop ();
+    QVERIFY (narrow.pixel (150, y) != narrow.pixel (149, y));
+    QCOMPARE (narrow.pixel (300, y), narrow.pixel (149, y));
+    values[300] = 0;
+    values[150] = 1000.f;
+    plotter->draw (values.data (), true, false);
+    window.resize (800, 380);
+    QCOMPARE (plotter->binsPerPixel (), 4);
+    auto const wide = renderPlot (*plotter);
+    QCOMPARE (wide.pixel (300, y), wide.pixel (300, y + 1));
+    QVERIFY (wide.pixel (300, y) != wide.pixel (150, y));
 
     qreal const dpr = std::max<qreal> (1.0, plotter->devicePixelRatioF ());
     QImage image (static_cast<int> (std::ceil (plotter->width () * dpr)),
@@ -992,7 +1114,7 @@ private Q_SLOTS:
 
     // Verify zero fractional-DPR waterfall scroll drift: the green separator sits
     // at exact logical row waterfallTop() + labelHeight.
-    int const sepLogicalY = plotter->waterfallTop () + labelHeight;
+    int const sepLogicalY = plotter->waterfallTop () + labelHeight + 1;
     int const sepPhysicalY = std::clamp (static_cast<int> (std::floor ((sepLogicalY + 0.5) * dpr)),
                                          0, image.height () - 1);
     QCOMPARE (image.pixelColor (static_cast<int> (20 * dpr), sepPhysicalY), QColor {Qt::green});
@@ -1034,6 +1156,122 @@ private Q_SLOTS:
       int const tsSubPixels = countSubPixels (QRect {0, plotter->waterfallTop (), 200, labelHeight - 1});
       QVERIFY2 (scaleSubPixels > 50, qPrintable (QString {"WideGraph scale lacked 2x detail: %1"}.arg (scaleSubPixels)));
       QVERIFY2 (tsSubPixels > 20, qPrintable (QString {"Waterfall timestamp lacked 2x detail: %1"}.arg (tsSubPixels)));
+    }
+  }
+
+  void startChangesDoNotSmearFlattenedRows ()
+  {
+    auto const makePlot = [] (QSettings& settings, int startHz, int bpp, int width, int height) {
+      settings.setValue ("WideGraph/BinsPerPixel", bpp);
+      settings.setValue ("WideGraph/StartFreq", startHz);
+      settings.setValue ("WideGraph/HideControls", true);
+      settings.setValue ("WideGraph/Flatten", true);
+      settings.setValue ("WideGraph/UseRef", false);
+      settings.setValue ("WideGraph/Percent2D", 30);
+      auto window = std::make_unique<WideGraph> (&settings);
+      window->setAttribute (Qt::WA_DontShowOnScreen);
+      window->resize (width, height);
+      window->show ();
+      QCoreApplication::processEvents ();
+      auto * plotter = window->findChild<CPlotter *> ("widePlot");
+      plotter->setMode ("FT8");
+      plotter->setNsps (15, 6912);
+      plotter->setCurrent (true);
+      plotter->setCumulative (false);
+      plotter->setLinearAvg (false);
+      plotter->setReference (false);
+      plotter->setQ65_Sync (false);
+      plotter->setFlatten (true, false);
+      plotter->setWaterfallAvg (15);
+      plotter->setPlotGain (0);
+      plotter->setPlotZero (50);
+      plotter->setPlot2dGain (0);
+      plotter->setPlot2dZero (20);
+      plotter->setBars (false);
+      plotter->setTimestamp (0);
+      return std::pair {std::move (window), plotter};
+    };
+
+    double const df = 1500.0 / 2048.0;
+
+    // 1. Decreasing Start exposes missing low frequencies (500 -> 0 Hz).
+    {
+      QTemporaryDir directory;
+      QVERIFY (directory.isValid ());
+      QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+      auto [window, plotter] = makePlot (settings, 500, 5, 1400, 320);
+      std::array<float, MAX_SCREENSIZE> values {};
+      int const jz = static_cast<int> (5000.0 / (5 * df));
+      std::fill_n (values.begin (), jz, 100.f);
+      int const peakPx = static_cast<int> (std::lround ((1500.0 - 500.0) / (5 * df)));
+      values[peakPx] = 5000.f;
+      plotter->draw (values.data (), true, false);
+      plotter->setStartFreq (0);
+      auto const image = renderPlot (*plotter);
+      int const y = plotter->waterfallTop ();
+      int const floorPx = static_cast<int> (std::lround (1000.0 / (5 * df)));
+      int const floorPx2 = static_cast<int> (std::lround (3000.0 / (5 * df)));
+      int const shiftedPeakPx = static_cast<int> (std::lround (1500.0 / (5 * df)));
+      int const missingPx = static_cast<int> (std::lround (200.0 / (5 * df)));
+      QColor const floorColor {image.pixel (floorPx, y)};
+      QVERIFY (floorColor != QColor {Qt::black});
+      QCOMPARE (QColor {image.pixel (missingPx, y)}, QColor {Qt::black});
+      QCOMPARE (QColor {image.pixel (floorPx2, y)}, floorColor);
+      QVERIFY (QColor {image.pixel (shiftedPeakPx, y)} != floorColor);
+
+      // The 2D Current trace must draw valid data and omit the missing [0, 500 Hz) region.
+      int const spectrumTop = plotter->height () * 7 / 10;
+      int const spectrumBottom = plotter->height () - 2;
+      auto const hasGreenInk = [&] (int px) {
+        for (int py = spectrumTop + 2; py < spectrumBottom; ++py) {
+          auto const c = QColor {image.pixel (px, py)};
+          if (c.green () > c.red () + 40 && c.green () > c.blue () + 40) return true;
+        }
+        return false;
+      };
+      QVERIFY (hasGreenInk (floorPx));
+      QVERIFY (!hasGreenInk (missingPx));
+    }
+
+    // 2. Increasing Start at bpp = 5 pulls the trailing zero at jz = 1365 into view.
+    {
+      QTemporaryDir directory;
+      QVERIFY (directory.isValid ());
+      QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+      auto [window, plotter] = makePlot (settings, 0, 5, 1400, 320);
+      std::array<float, MAX_SCREENSIZE> values {};
+      int const jz = static_cast<int> (5000.0 / (5 * df));
+      std::fill_n (values.begin (), jz, 100.f);
+      plotter->draw (values.data (), true, false);
+      plotter->setStartFreq (500);
+      auto const image = renderPlot (*plotter);
+      int const y = plotter->waterfallTop ();
+      int const floorPx = static_cast<int> (std::lround ((1500.0 - 500.0) / (5 * df)));
+      int const nearEdgePx = static_cast<int> (std::lround ((4900.0 - 500.0) / (5 * df)));
+      QColor const floorColor {image.pixel (floorPx, y)};
+      QVERIFY (floorColor != QColor {Qt::black});
+      QCOMPARE (QColor {image.pixel (nearEdgePx, y)}, floorColor);
+    }
+
+    // 3. Increasing Start at bpp = 2 crosses the 2048-pixel storage limit (~3000 Hz).
+    {
+      QTemporaryDir directory;
+      QVERIFY (directory.isValid ());
+      QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+      auto [window, plotter] = makePlot (settings, 0, 2, 1000, 320);
+      std::array<float, MAX_SCREENSIZE> values {};
+      values.fill (100.f);
+      plotter->draw (values.data (), true, false);
+      plotter->setStartFreq (2000);
+      auto const image = renderPlot (*plotter);
+      int const y = plotter->waterfallTop ();
+      int const floorPx = static_cast<int> (std::lround ((2200.0 - 2000.0) / (2 * df)));
+      int const floorPx2 = static_cast<int> (std::lround ((2800.0 - 2000.0) / (2 * df)));
+      int const missingPx = static_cast<int> (std::lround ((3200.0 - 2000.0) / (2 * df)));
+      QColor const floorColor {image.pixel (floorPx, y)};
+      QVERIFY (floorColor != QColor {Qt::black});
+      QCOMPARE (QColor {image.pixel (floorPx2, y)}, floorColor);
+      QCOMPARE (QColor {image.pixel (missingPx, y)}, QColor {Qt::black});
     }
   }
 };
