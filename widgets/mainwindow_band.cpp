@@ -301,8 +301,10 @@ bool MainWindow::completeModeFrequencyChange (ModeEntry::Operation const& operat
       else if (!calibration_start)
         {
           Frequency frequency;
-          auto const reference = OperatingBand::modeRetuneReference (
-            m_operatingFrequency.rx (), m_operatingFrequency.remembered (), m_iq_audio, m_config.rig_ranges_pending ());
+          // a new connection starts on a dial of the radio's: the band is the one to be restored
+          auto const reference = m_resumeMonitorAfterRig && m_resumeDial ? m_resumeDial
+            : OperatingBand::modeRetuneReference (
+                m_operatingFrequency.rx (), m_operatingFrequency.remembered (), m_iq_audio, m_config.rig_ranges_pending ());
           if (workingFrequencyAt (m_config.frequencies ()->best_working_frequency (reference), frequency)) target = frequency;
         }
       auto const state = m_operatingFrequency.snapshot ();
@@ -318,6 +320,8 @@ bool MainWindow::completeModeFrequencyChange (ModeEntry::Operation const& operat
             {
               auto const origin = request.userInitiated ? FrequencyRequestOrigin::User : FrequencyRequestOrigin::Automatic;
               accepted = tryRequestNominalFrequencyChange (*target, origin, true);
+              // a restore still waiting for the radio must not put the old mode's dial back
+              if (accepted && m_resumeMonitorAfterRig) m_resumeDial = *target;
             }
         }
     }

@@ -33,6 +33,7 @@ private:
   bool callRosterReception ();
   bool filtering ();
   bool dialFrequencyControls ();
+  bool radioIqDial ();
   bool queuedDialSteps ();
   bool editorRequests ();
   bool rendering ();

@@ -98,8 +98,8 @@ antennas and the dial as after a change of the radio settings, and turns
 *Monitor* on again if it was on. Transmission stays held until they are
 restored. The same restore follows when _WSJT-X_ closes the connection
 and opens it again to recover from another error, and after *Test CAT*,
-whether you then press *OK* or *Cancel*. If you choose another band or
-frequency while the restore is under way, that one is used. If the
+whether you then press *OK* or *Cancel*. If you choose another band,
+frequency or mode while the restore is under way, that one is used. If the
 radio stays away so long that _WSJT-X_ gives up and reports a rig
 failure, *Retry* restores the same things once the radio answers.
 
