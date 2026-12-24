@@ -200,6 +200,9 @@ eighth of the displayed span per step (rounded to 250, 500, 1000, 2500,
 |Ctrl+wheel |Zooms: changes the span.
 |===
 
+The wheel moves the dial only inside the band in use, and *Enable Tx* is
+switched off when it does.
+
 A click from 200 to 5000 Hz above the dial changes only the audio
 frequencies. A click outside that range moves the dial, so that the
 frequency you clicked lands at 1500 Hz, but only after the double click

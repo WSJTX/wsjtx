@@ -2062,14 +2062,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
       double const offset = rf - static_cast<double> (dial);
       if (offset >= decode_low && offset <= decode_high)
         apply (static_cast<int> (std::lround (offset)));
-      else if (rf > retune_audio && iqLabelRetuneStaysInBand (rf - retune_audio)
-               && requestNominalFrequencyChange (static_cast<Frequency> (std::llround (rf)) - retune_audio,
-                                                 FrequencyRequestOrigin::User))
-        {
-          apply (retune_audio);
-          // the next transmission would otherwise go out on the new frequency unasked
-          if (m_auto) auto_tx_mode (false);
-        }
+      else if (iqMoveDial (rf - retune_audio))
+        apply (retune_audio);
     });
   // a double click on a call label sets up a QSO (DX call, grid, messages) but never enables Tx
   connect (m_iqWaterfall, &IqWaterfall::callDoubleClicked, this,
@@ -2117,12 +2111,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
              doubleClickOnCall2 (line, QString {}, modifiers, QString {});
            });
   connect (m_iqWaterfall, &IqWaterfall::decodeAgainRequested, this, [this] {freezeDecode (2);});
-  // wheel over the window: up or down the band, an eighth of the view a notch
+  // wheel over the window: up or down the band in use, an eighth of the view a notch
   connect (m_iqWaterfall, &IqWaterfall::tuneRequested, this, [this] (double delta_hz) {
-      auto const dial = m_operatingFrequency.rx ();
-      double const target = static_cast<double> (dial) + delta_hz;
-      if (!dial || target <= 0.0) return;
-      requestNominalFrequencyChange (static_cast<Frequency> (std::llround (target)), FrequencyRequestOrigin::User);
+      if (auto const dial = m_operatingFrequency.rx ()) iqMoveDial (static_cast<double> (dial) + delta_hz);
     });
   // the Rx and Tx audio frequencies as bars, as in the Wide Graph
   auto const iq_marks = [this] {
@@ -5925,6 +5916,17 @@ bool MainWindow::iqLabelRetuneStaysInBand (double hz)
   if (m_config.bands ()->find (static_cast<Frequency> (std::llround (hz))) == m_config.bands ()->find (dial)) return true;
   statusBar ()->showMessage (tr ("That would leave the band in use, so nothing was changed."), 8000);
   return false;
+}
+
+// The dial moved from the IQ window by a click outside the audio range or by the wheel.
+bool MainWindow::iqMoveDial (double hz)
+{
+  if (hz <= 0.0 || !iqLabelRetuneStaysInBand (hz)
+      || !requestNominalFrequencyChange (static_cast<Frequency> (std::llround (hz)), FrequencyRequestOrigin::User))
+    return false;
+  // the next transmission would otherwise go out on the new frequency unasked
+  if (m_auto) auto_tx_mode (false);
+  return true;
 }
 
 void MainWindow::iqLabelRange (double& low_hz, double& high_hz, QString const& mode) const

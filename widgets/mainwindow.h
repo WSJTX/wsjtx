@@ -1345,6 +1345,7 @@ private:
   bool iqRefusedBySpecialOp (QString const& line);
   // A double click on a label never changes band: false, with a status message, when hz is not in the band of the dial
   bool iqLabelRetuneStaysInBand (double hz);
+  bool iqMoveDial (double hz);
   void iqPlaceOnSignal (int audio, Qt::KeyboardModifiers modifiers = {});
   // Where the dial goes for a double click on a signal of an other-modes row, by the range the main
   // decoder reads in that mode (the Rx window is not used: Rx is about to move onto the signal)
