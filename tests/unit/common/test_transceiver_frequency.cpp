@@ -787,8 +787,10 @@ private Q_SLOTS:
     QSignalSpy results {&rig, &Transceiver::frequency_result};
     rig.set (request (10, 14074100, 14075200), 2);
     QCOMPARE (qvariant_cast<Result> (results.at (1).at (0)).outcome, Outcome::Established);
-    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).outcome, Outcome::Failed);
-    QCOMPARE (qvariant_cast<Result> (results.last ().at (0)).request.path, Path::Tx);
+    auto const failed = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (failed.outcome, Outcome::Failed);
+    QCOMPARE (failed.request.path, Path::Tx);
+    QCOMPARE (failed.failure_reason, QStringLiteral ("TX unavailable"));
   }
 
   void unchanged_frequency_still_applies_a_mode_change ()

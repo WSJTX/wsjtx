@@ -9027,6 +9027,9 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
       std::string observed_tx_field;
       if (!is_tx)
         observed_tx_field = " observed_tx=" + (observed_rig_tx_ ? std::to_string (*observed_rig_tx_) : std::string {"unknown"});
+      auto const backend_error = summarize_transceiver_failure (result.failure_reason);
+      auto const backend_error_field = backend_error.isEmpty () ? QString {}
+        : QStringLiteral (" error=\"%1\"").arg (backend_error);
       LOG_LOG_LOCATION (transceiver_factory_.logger (), error,
         "frequency application failed rig=\"" << rig.rig_name
         << "\" split_mode=" << split_mode_name (rig.split_mode)
@@ -9042,7 +9045,8 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
         << " observed_split=" << (observed_split_text ? observed_split_text : "unknown")
         << " resolution_hz=" << resolution_hz
         << " backend=" << frequency_outcome_name (result.outcome)
-        << " adapter=" << frequency_outcome_name (translated->outcome));
+        << " adapter=" << frequency_outcome_name (translated->outcome)
+        << backend_error_field.toStdString ());
       auto const format_mhz = [] (Radio::Frequency value) {
         return Radio::frequency_MHz_string (value, 6, QLocale::c ()) + QStringLiteral (" MHz");
       };
@@ -9067,9 +9071,9 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
       details << QStringLiteral ("Outcome: backend=%1, adapter=%2")
         .arg (QString::fromLatin1 (frequency_outcome_name (result.outcome)),
               QString::fromLatin1 (frequency_outcome_name (translated->outcome)));
-      auto const reason =
-        tr ("Frequency application could not be established.")
+      auto reason = tr ("Frequency application could not be established.")
         + '\n' + details.join (QStringLiteral (" | "));
+      if (!result.failure_reason.isEmpty ()) reason += '\n' + result.failure_reason;
       close_rig (true);
       Q_EMIT self_->frequency_failure (reason);
       return;

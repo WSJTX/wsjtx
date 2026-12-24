@@ -5,6 +5,7 @@
 #include <vector>
 #include <QtGlobal>
 #include <QMetaType>
+#include <QString>
 #include "Radio.hpp"
 
 namespace RigFrequency
@@ -73,6 +74,7 @@ namespace RigFrequency
     bool retry = false;
     // Polled split state observed after a Tx command was issued, if any.
     std::optional<bool> observed_split {};
+    QString failure_reason {};
   };
 
   struct Evidence

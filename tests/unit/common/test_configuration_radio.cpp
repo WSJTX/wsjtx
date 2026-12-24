@@ -6971,6 +6971,7 @@ private slots:
     QVERIFY2 (rx_log.contains ("backend=Failed adapter=Failed"), qPrintable (rx_log));
 
     // Case 2: TX failure with no readback (Retained) and polled split OFF.
+    auto const refused = QStringLiteral ("CAT rejected the transmit frequency.");
     output->str ({});
     output->clear ();
     {
@@ -6982,12 +6983,14 @@ private slots:
       RigFrequency::Result tx_result {tx_req, RigFrequency::Outcome::Failed,
                                       RigFrequency::Basis::Retained, 0};
       tx_result.observed_split = false;
+      tx_result.failure_reason = refused;
       d.handle_frequency_result (tx_result);
     }
     core->flush ();
     QCOMPARE (failure_reasons.size (), 2);
     auto const tx_lines = failure_reasons.last ().split ('\n');
-    QCOMPARE (tx_lines.size (), 2);
+    QCOMPARE (tx_lines.size (), 3);
+    QCOMPARE (tx_lines.at (2), refused);
     QVERIFY2 (tx_lines.at (1).contains ("Path: TX"), qPrintable (tx_lines.at (1)));
     QVERIFY2 (tx_lines.at (1).contains ("Target: 14.074500 MHz"), qPrintable (tx_lines.at (1)));
     QVERIFY2 (tx_lines.at (1).contains ("Last readback: none (Retained)"), qPrintable (tx_lines.at (1)));
@@ -7001,6 +7004,7 @@ private slots:
     QVERIFY2 (!tx_log.contains ("observed_tx="), qPrintable (tx_log));
     QVERIFY2 (tx_log.contains ("observed_split=OFF resolution_hz=1 backend=Failed adapter=Failed"),
               qPrintable (tx_log));
+    QVERIFY2 (tx_log.contains (QStringLiteral ("error=\"%1\"").arg (refused)), qPrintable (tx_log));
 
     // Case 3: Non-Retained adapter rejection on Fake It uses "reported:" and omits Split.
     output->str ({});

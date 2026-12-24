@@ -534,6 +534,7 @@ void TransceiverBase::set (TransceiverState const& s,
                 ? result.start_serial : std::nullopt;
               result = {request, RigFrequency::Outcome::Failed, RigFrequency::Basis::Retained,
                 path == RigFrequency::Path::Tx ? actual_.tx_frequency () : actual_.frequency (), start_serial};
+              result.failure_reason = message;
               Q_EMIT frequency_result (result);
             }
         }
@@ -705,6 +706,14 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
   if (index) polled_split_.reset ();
   auto const previous = active_frequency_[index];
   auto const previous_result = active_frequency_result_[index];
+  auto const report_failure = [&] (QString const& reason) {
+    active_frequency_[index] = previous;
+    active_frequency_result_[index] = previous_result;
+    result = {request, Outcome::Failed, Basis::Retained, current, result.start_serial};
+    result.failure_reason = reason;
+    if (same_operation (frequency_results_[index].request, request)) frequency_results_[index] = result;
+    Q_EMIT frequency_result (result);
+  };
   active_frequency_[index] = request;
   active_frequency_result_[index] = &result;
   try
@@ -726,13 +735,14 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
           if (result.outcome != Outcome::Deferred) do_post_frequency (value, s.mode ());
         }
     }
+  catch (std::exception const& e)
+    {
+      report_failure (QString::fromUtf8 (e.what ()));
+      throw;
+    }
   catch (...)
     {
-      active_frequency_[index] = previous;
-      active_frequency_result_[index] = previous_result;
-      result = {request, Outcome::Failed, Basis::Retained, current, result.start_serial};
-      if (same_operation (frequency_results_[index].request, request)) frequency_results_[index] = result;
-      Q_EMIT frequency_result (result);
+      report_failure (unexpected);
       throw;
     }
   active_frequency_[index] = previous;
