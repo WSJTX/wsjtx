@@ -15088,6 +15088,14 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
 
 void MainWindow::handle_transceiver_closing (bool failed)
 {
+  // The last report stays until the next connection answers, and can be that of a transmission.
+  // Not for other rigs: a PTT that ends at the reconnection makes them send the dial again, which
+  // the restore does for this one.
+  if (m_iq_audio)
+    {
+      m_rigState.ptt (false);
+      m_rigState.tune (false);
+    }
   // A reopened rig starts again at 120 s, so a period sent to the old one is forgotten.
   m_iqPeriodSent = 0.0;
   m_iqRestart.rigClosed ();

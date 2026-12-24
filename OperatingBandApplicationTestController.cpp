@@ -2558,7 +2558,11 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
   window_->ui->actionAstronomical_data->setChecked (true);
   if (!require (window_->m_astroWidget != nullptr,
                 "Astronomical Data did not open for the rig-failure test.")) return false;
-  window_->m_config.transceiver_offline ();
+  {
+    QScopedValueRollback<bool> const radio_iq {window_->m_iq_audio, true};
+    window_->m_rigState.ptt (true);            // closed while transmitting
+    window_->m_config.transceiver_offline ();
+  }
   if (!waitUntil ([&] {return !window_->m_config.is_transceiver_online ();},
                   "The dummy transceiver did not go offline.")) return false;
   window_->astroUpdate ();
@@ -2567,6 +2571,8 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
   if (!require (!window_->m_config.is_transceiver_online (),
                 "astroUpdate() or reapplyCurrentRigFrequencyCorrection() reopened an offline transceiver."))
     return false;
+  if (!require (window_->nominalFrequencyChangeAllowed (MainWindow::FrequencyRequestOrigin::Automatic),
+                "The PTT of a closed connection blocks a change of the dial.")) return false;
 
   // Verify re-entrancy protection while m_rigErrorMessageBox.exec() is open,
   // and verify clicking Configurations... resets m_first_error and queues popup().
