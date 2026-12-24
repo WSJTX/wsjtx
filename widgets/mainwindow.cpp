@@ -1636,7 +1636,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (&m_config, &Configuration::hamlib_audio_error, this, &MainWindow::showSoundInError);
   connect (&m_config, &Configuration::recovery_failed, this, [this] (QString const& reason) {
     stop_transmit_on_rig_failure (reason);
-    abandonRigRestore ();
+    // Retry opens the rig on a new slice: what was in use before the failure waits for it. A radio
+    // without IQ accepted in Settings ends the wait.
+    if (m_iq_audio) beginRigRestore ();
+    else abandonRigRestore ();
     m_first_error = false;
     rigFailure (reason, true);
   });
