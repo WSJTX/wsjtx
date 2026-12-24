@@ -32,7 +32,7 @@ public:
   {
     QString jt9_path;
     QString mode {"JT65"};          // JT65, Q65 or FT8
-    QChar submode {'B'};            // A..E
+    QChar submode {'B'};            // A..F
     int depth {3};                  // fixed (JT65: with the deep search, bit 32); the operator's decode depth and Ftol do not apply
     int ftol {3000};
     bool vhf {false};               // the main decoder's VHF features (jt9 -X 64), JT65 and Q65 only (JT65 always)

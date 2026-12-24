@@ -14,7 +14,7 @@ namespace IqHuntRun
   struct Slot
   {
     Mode mode {Mode::FT8};
-    char submode {'A'};               // JT65 A-C, Q65 A-E
+    char submode {'A'};               // JT65 A-C, Q65 A-F
     int period_s {15};                // Q65: 15, 30, 60, 120 or 300
   };
 

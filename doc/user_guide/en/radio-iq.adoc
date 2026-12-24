@@ -430,7 +430,8 @@ the IQ decodes lists, decodes up to three more modes at once, with or
 without Wide decode. Each of the three rows has:
 
 * the mode: *None*, *FT8*, *FT4*, *JT65*, *Q65* or *WSPR*;
-* the submode (JT65 A to C, Q65 A to E);
+* the submode (JT65 A to C, Q65 A to E, A to C at 15 s, A to D at 30 s
+and A to F at 120 s);
 * the period in seconds (Q65 only; 15, 30, 60, 120 or 300);
 * the number of channels, 1 to 8 (not for WSPR). The channels are
 3 kHz apart and start at the mode's working frequency on the current

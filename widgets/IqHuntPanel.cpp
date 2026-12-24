@@ -1,5 +1,7 @@
 #include "IqHuntPanel.hpp"
 
+#include "Audio/Q65Submode.hpp"
+
 #include <algorithm>
 
 #include <QAction>
@@ -106,10 +108,10 @@ IqHuntPanel::IqHuntPanel (QSettings * settings, QWidget * parent)
       if (settings_)
         {
           r.mode->setCurrentIndex (std::max (0, std::min (5, settings_->value (key + "Mode", 0).toInt ())));
-          update_row (i);
+          r.period->setCurrentIndex (std::max (0, std::min (4, settings_->value (key + "Period", 2).toInt ())));
+          update_row (i);                    // the submodes offered depend on the period
           r.submode->setCurrentIndex (std::max (0, std::min (r.submode->count () - 1,
                                                              settings_->value (key + "Submode", 0).toInt ())));
-          r.period->setCurrentIndex (std::max (0, std::min (4, settings_->value (key + "Period", 2).toInt ())));
           r.channels->setValue (settings_->value (key + "Channels", 1).toInt ());
         }
       else
@@ -121,7 +123,10 @@ IqHuntPanel::IqHuntPanel (QSettings * settings, QWidget * parent)
           Q_EMIT settingsChanged ();
         });
       connect (r.submode, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] (int) {Q_EMIT settingsChanged ();});
-      connect (r.period, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] (int) {Q_EMIT settingsChanged ();});
+      connect (r.period, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this, i] (int) {
+          update_row (i);
+          Q_EMIT settingsChanged ();
+        });
       connect (r.channels, QOverload<int>::of (&QSpinBox::valueChanged), this, [this] (int) {Q_EMIT settingsChanged ();});
     }
   budget_->setRange (15.0, 300.0);
@@ -204,10 +209,13 @@ void IqHuntPanel::update_row (int index)
   int const i = r.mode->currentIndex ();
   bool const none = i == 0;
   Mode const m = mode_of_index (i);
+  int const chosen = r.submode->currentIndex ();
   r.submode->blockSignals (true);
   r.submode->clear ();
-  int const letters = none ? 0 : m == Mode::JT65 ? 3 : m == Mode::Q65 ? 5 : 0;
+  int const letters = none ? 0 : m == Mode::JT65 ? 3
+    : m == Mode::Q65 ? q65HighestSubmode (r.period->currentData ().toInt ()) + 1 : 0;
   for (int k = 0; k < letters; ++k) r.submode->addItem (QString (QChar {'A' + k}));
+  if (letters > 0) r.submode->setCurrentIndex (std::max (0, std::min (letters - 1, chosen)));
   r.submode->blockSignals (false);
   r.submode->setVisible (letters > 0);
   r.period->setVisible (!none && m == Mode::Q65);

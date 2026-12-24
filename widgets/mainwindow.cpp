@@ -141,6 +141,7 @@
 #include "Audio/IqCenter.hpp"
 #include "Audio/IqHuntSlots.hpp"
 #include "Audio/IqTxAntenna.hpp"
+#include "Audio/Q65Submode.hpp"
 #include "IqHuntPanel.hpp"
 #include "logqso.h"
 #include "Decoder/decodedtext.h"
@@ -5784,7 +5785,8 @@ void MainWindow::updateIqWide ()
     "jt9");
 #endif
   params.mode = m_mode;
-  params.submode = QChar {'A' + std::max (0, std::min (4, ui->sbSubmode->value ()))};
+  int const widest = m_mode == "Q65" ? q65HighestSubmode (static_cast<int> (m_TRperiod)) : 2;   // JT65: C
+  params.submode = QChar {'A' + std::max (0, std::min (widest, ui->sbSubmode->value ()))};
   params.vhf = m_config.enable_VHF_features ();
   params.call3_path = m_config.writeable_data_dir ().absoluteFilePath ("CALL3.TXT");
   params.share_dir = m_decoderDataDir.absolutePath ();
@@ -9299,7 +9301,7 @@ void MainWindow::applyQ65StationSelection (Q65StationSelection const& selection)
   if (!selection.submode.isEmpty ()) {              // Q65: with none the period and submode are left alone
     auto const period = selection.submode.startsWith ("30") ? 30 : 60;
     // on_sbTR_valueChanged sets the submode's maximum for the period, but only runs when the period changes
-    if (period == ui->sbTR->value ()) ui->sbSubmode->setMaximum (30 == period ? 3 : 4);
+    if (period == ui->sbTR->value ()) ui->sbSubmode->setMaximum (q65HighestSubmode (period));
     else ui->sbTR->setValue (period);
     auto const submode = QString {"ABCDEF"}.indexOf (selection.submode.right (1));
     if (submode >= 0) ui->sbSubmode->setValue (submode);
@@ -15778,14 +15780,8 @@ void MainWindow::on_sbTR_valueChanged(int value)
 
        if ("Q65" == m_mode)
          {
-         switch (value)
-             {
-              case 15: ui->sbSubmode->setMaximum (2); break;
-              case 30: ui->sbSubmode->setMaximum (3); break;
-              case 120: ui->sbSubmode->setMaximum (5); break;
-              default: ui->sbSubmode->setMaximum (4); break;
-              }
-          }
+           ui->sbSubmode->setMaximum (q65HighestSubmode (value));
+         }
        }
     m_fastGraph->setTRPeriod (value);
     if (!m_modeSetupActive && rxFromRadio ())

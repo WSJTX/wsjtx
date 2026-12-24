@@ -1,8 +1,11 @@
 #include <QtTest>
 
 #include <QApplication>
+#include <QComboBox>
 #include <QScrollBar>
+#include <QSettings>
 #include <QTableWidget>
+#include <QTemporaryDir>
 
 #include "Audio/IqHuntScheduler.hpp"
 #include "widgets/IqHuntPanel.hpp"
@@ -33,6 +36,32 @@ class IqHuntPanelListTest : public QObject
   Q_OBJECT
 
 private:
+  // The main window clamps a submode to these limits, and jt9 rejects 15E: a slot must not offer more.
+  Q_SLOT void q65_submodes_follow_the_period ()
+  {
+    QTemporaryDir dir;
+    QSettings settings {dir.filePath ("panel.ini"), QSettings::IniFormat};
+    settings.setValue ("IqHunt/Slot0/Mode", 4);        // Q65
+    settings.setValue ("IqHunt/Slot0/Submode", 4);     // E, saved with a period that has no E
+    settings.setValue ("IqHunt/Slot0/Period", 0);      // 15 s
+    settings.setValue ("IqHunt/Slot1/Mode", 4);
+    settings.setValue ("IqHunt/Slot1/Submode", 5);     // F
+    settings.setValue ("IqHunt/Slot1/Period", 3);      // 120 s
+    IqHuntPanel panel {&settings};
+    QCOMPARE (panel.slot (0).what.submode, 'C');
+    QCOMPARE (panel.slot (1).what.submode, 'F');
+
+    QList<QComboBox *> periods;
+    for (auto * box : panel.findChildren<QComboBox *> ()) if (box->findData (300) >= 0) periods << box;
+    QCOMPARE (periods.size (), 3);
+    for (auto const& row : {qMakePair (300, 'E'), qMakePair (30, 'D'), qMakePair (120, 'D')})
+      {
+        periods[1]->setCurrentIndex (periods[1]->findData (row.first));
+        QCOMPARE (panel.slot (1).what.period_s, row.first);
+        QCOMPARE (panel.slot (1).what.submode, row.second);     // kept while the period has it
+      }
+  }
+
   void fill (IqHuntPanel & panel, Mode mode, int first, int count)
   {
     for (int i = 0; i < count; ++i) panel.addResults ({result (mode, first + i)});
