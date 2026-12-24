@@ -24,3 +24,9 @@ set (FEATURE_openssl_linked OFF CACHE BOOL "Qt linked OpenSSL support")
 set (FEATURE_openssl_hash OFF CACHE BOOL "Qt OpenSSL hash support")
 set (FEATURE_schannel ON CACHE BOOL "Qt Schannel TLS backend")
 set (FEATURE_ssl ON CACHE BOOL "Qt SSL/TLS support")
+
+# WSJT-X stages Windows runtime dependencies with CMake BundleUtilities.
+set (FEATURE_androiddeployqt OFF CACHE BOOL "Qt Android deployment tools")
+set (FEATURE_wasmdeployqt OFF CACHE BOOL "Qt WebAssembly deployment tool")
+set (FEATURE_harmonydeployqt OFF CACHE BOOL "Qt HarmonyOS deployment tools")
+set (FEATURE_windeployqt OFF CACHE BOOL "Qt Windows deployment tool")
