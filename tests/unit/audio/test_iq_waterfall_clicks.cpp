@@ -37,6 +37,15 @@ private:
 
   // What the window system delivers for a double click: press, release, the double-click event in
   // place of the second press, release. (QTest::mouseDClick sends the double-click event alone.)
+  void add_row ()
+  {
+    IqSpectrumRow row;
+    row.centre_hz = dial_hz;
+    row.bin_hz = 96000.0 / 4096.0;
+    row.db.assign (4096, -100.0f);
+    w_->addRow (row, dial_hz);
+  }
+
   void double_click (QPoint pos)
   {
     QTest::mouseClick (w_, Qt::LeftButton, {}, pos);
@@ -103,12 +112,7 @@ private Q_SLOTS:
     w_->resize (900, 700);
     w_->show ();
     QVERIFY (QTest::qWaitForWindowExposed (w_));
-    // rows are kept only while the window is visible
-    IqSpectrumRow row;
-    row.centre_hz = dial_hz;
-    row.bin_hz = 96000.0 / 4096.0;
-    row.db.assign (4096, -100.0f);
-    w_->addRow (row, dial_hz);
+    add_row ();                          // rows are kept only while the window is visible
     near_x_ = x_with_offset (300.0, 4500.0);
     far_x_ = x_with_offset (-1e9, -20000.0);
     QVERIFY (near_x_ >= 0);
@@ -319,6 +323,27 @@ private Q_SLOTS:
     QCOMPARE (spy.count (), 0);
   }
 
+  void theHistoryIsKeptWhileHiddenAndReleasedWhenTheRigIsNoLongerRadioIq ()
+  {
+    auto const empty = [this] {
+        for (auto const * label : w_->findChildren<QLabel *> ()) if (label->text () == "no data yet") return true;
+        return false;
+      };
+    QEvent leave {QEvent::Leave};            // the readout shows again whether there are rows
+    QCoreApplication::sendEvent (w_, &leave);
+    QVERIFY (!empty ());
+    w_->hide ();
+    w_->show ();
+    QCoreApplication::sendEvent (w_, &leave);
+    QVERIFY (!empty ());
+
+    w_->setRadioIqActive (false);
+    w_->setRadioIqActive (true);
+    w_->show ();
+    QCoreApplication::sendEvent (w_, &leave);
+    QVERIFY (empty ());
+  }
+
   void theWindowIsClosedAndDisabledWhenTheRigIsNoLongerRadioIq ()
   {
     QSignalSpy spy {w_, &IqWaterfall::frequencyClicked};
@@ -334,6 +359,7 @@ private Q_SLOTS:
     QVERIFY (w_->isEnabled ());
     w_->show ();
     QVERIFY (QTest::qWaitForWindowExposed (w_));
+    add_row ();
     QTest::mouseClick (w_, Qt::LeftButton, {}, QPoint {near_x_, y_});
     QCOMPARE (spy.count (), 1);
   }

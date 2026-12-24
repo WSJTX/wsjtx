@@ -747,7 +747,11 @@ void IqWaterfall::leaveEvent (QEvent *)
 void IqWaterfall::setRadioIqActive (bool active)
 {
   setEnabled (active);
-  if (!active) hide ();     // also drops a click still waiting for its double click
+  if (active) return;
+  hide ();     // also drops a click still waiting for its double click
+  // Hiding the window keeps the history for when it is shown again; another radio has no use for it.
+  for (auto& store : tier_rows_) store.clear ();
+  show_idle_readout ();
 }
 
 void IqWaterfall::hideEvent (QHideEvent *)
