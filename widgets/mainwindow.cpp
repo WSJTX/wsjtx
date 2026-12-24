@@ -15049,7 +15049,6 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
     m_pendingModeRetune.follow (m_operatingFrequency.snapshot ().rx);
   synchronizeOperatingBandState ();
   if (m_iqWaterfall) iqBandWatch ();     // a band change must not wait for the half-second timer
-  if (!old_state.online () && s.online ()) iqTxAntennaCheck ();     // the rig may be another one
   if (retryInput)
     {
       m_localInputFailureGeneration.reset ();

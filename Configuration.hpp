@@ -528,7 +528,8 @@ public:
 
   // While set, transmission is held (radio_mode_ready () is false): a radio IQ rig is being opened
   // again and what this application had is not yet sent to the new connection. prepare_radio_mode ()
-  // is not held: restoring the dial needs it. It has no effect when another rig is chosen.
+  // is not held: restoring the dial needs it. It does not hold another rig that was
+  // opened meanwhile.
   void set_rig_restore_hold (bool hold);
   bool rig_restore_hold () const;
 

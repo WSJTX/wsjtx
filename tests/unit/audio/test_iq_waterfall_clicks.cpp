@@ -36,8 +36,6 @@ private:
   int near_x_ {-1}, far_x_ {-1}, y_ {0};
   bool boxTookFocus_ {false};
 
-  // What the window system delivers for a double click: press, release, the double-click event in
-  // place of the second press, release. (QTest::mouseDClick sends the double-click event alone.)
   void add_row ()
   {
     IqSpectrumRow row;
@@ -47,6 +45,8 @@ private:
     w_->addRow (row, dial_hz);
   }
 
+  // What the window system delivers for a double click: press, release, the double-click event in
+  // place of the second press, release. (QTest::mouseDClick sends the double-click event alone.)
   void double_click (QPoint pos)
   {
     QTest::mouseClick (w_, Qt::LeftButton, {}, pos);
