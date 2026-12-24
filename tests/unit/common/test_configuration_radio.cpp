@@ -4518,8 +4518,21 @@ private slots:
     QCOMPARE (lost.count (), 0);
     QVERIFY (configuration_->recovery_active () || failures.count () == 1 || recoveries.count () == 1);
 
-    // and a rig that is not a radio IQ rig is not closed for the same text
+    // the rig that is open decides, not the one the dialog shows
+    configuration_->stop_recovery ();
     selectNetworkLogin ();
+    d.rig_active_ = true;
+    d.handle_transceiver_failure (reason);
+    QCOMPARE (lost.count (), 1);
+    QCoreApplication::processEvents ();
+    d.pending_rig_open_ = false;
+    d.radio_iq_closed_at_.invalidate ();
+
+    // and a rig that is not a radio IQ rig is not closed for the same text
+    lost.clear ();
+    d.opened_rig_params_.rig_name = login_rig_;
+    d.rig_active_ = true;
+    ui ().rig_combo_box->setCurrentText (flex);
     d.handle_transceiver_failure (reason);
     QCOMPARE (lost.count (), 0);
   }
@@ -4558,10 +4571,16 @@ private slots:
     d.handle_transceiver_failure ("connection reset");
     QCOMPARE (recoveries.count (), 1);
     QCOMPARE (closed.count (), 2);
+
+    // also while the dialog shows another rig that is not accepted
+    selectNetworkLogin ();
+    d.rig_active_ = true;
+    d.handle_transceiver_failure ("connection reset");
+    QCOMPARE (closed.count (), 3);
     configuration_->stop_recovery ();
 
     // a rig that is not a radio IQ rig has no new slice to restore
-    selectNetworkLogin ();
+    d.opened_rig_params_.rig_name = login_rig_;
     d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
     d.recovery_established_ = true;
     d.rig_params_.hamlib_audio_tx = true;
@@ -4673,10 +4692,15 @@ private slots:
     QVERIFY (!configuration_->rig_restore_hold ());
     QVERIFY (configuration_->radio_mode_ready ());
 
-    // choosing another rig drops the hold without anyone releasing it
+    // looking at another rig in the dialog does not drop the hold; opening one does, without
+    // anyone releasing it
     configuration_->set_rig_restore_hold (true);
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;
     selectNetworkLogin ();
     QVERIFY (!d.radio_iq_rig_);
+    QVERIFY (configuration_->rig_restore_hold ());
+    d.opened_rig_params_.rig_name = login_rig_;
     QVERIFY (!configuration_->rig_restore_hold ());
     QVERIFY (configuration_->radio_mode_ready ());
   }

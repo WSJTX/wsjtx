@@ -1615,7 +1615,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
       // new connection is online.
       stop_transmit_on_rig_failure (reason);
       statusBar ()->showMessage (tr ("Connection to the radio lost (%1); reconnecting").arg (reason), 20000);
-      beginRigRestore ();
+      if (m_iq_audio) beginRigRestore ();    // not for a rig that only Test CAT opened
     });
   m_resumeMonitorTimer.setSingleShot (true);
   connect (&m_resumeMonitorTimer, &QTimer::timeout, this, &MainWindow::resumeMonitorAfterRigRestart);

@@ -1098,6 +1098,7 @@ private:
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
   bool radio_iq_rig_open () const;
+  bool opened_rig_has_radio_iq () const;
   QString tx_antenna_hold_text () const;
   void update_network_credentials (bool commit_endpoint = false);
   enum class RadioValidationError { none, invalid_ptt_method, invalid_ptt_port, invalid_footswitch_port };
@@ -1416,7 +1417,9 @@ private:
   bool rig_range_override_ {false};    // FreqCal's "Ignore range" box
   bool is_tci_;
   bool iq_audio_;
-  bool radio_iq_rig_;  // radio IQ choice offered: Hamlib IQ build and a rig with an IQ stream
+  // The rig shown in Settings has radio IQ. While the dialog is open it need not be the accepted
+  // one or the open one: opened_rig_has_radio_iq () and radio_iq_rig_open () tell about that.
+  bool radio_iq_rig_;
   // A radio IQ rig fixes the Hamlib audio Rx and Tx boxes. These are the choices they held for the
   // other rigs, put back when such a rig is selected again.
   struct HamlibAudioChoice {bool rx {false}; bool tx {false};};
@@ -2234,7 +2237,8 @@ bool Configuration::radio_iq_rig_open () const
 
 bool Configuration::rig_restore_hold () const
 {
-  return m_->rig_restore_hold_ && m_->radio_iq_rig_;
+  // it does not hold another rig that was opened meanwhile
+  return m_->rig_restore_hold_ && (!m_->rig_active_ || m_->opened_rig_has_radio_iq ());
 }
 
 void Configuration::set_tx_antenna_hold (bool hold)
@@ -8092,9 +8096,7 @@ bool Configuration::impl::have_rig ()
 {
   // A radio IQ rig that is open is used as it is. Opening it again starts a new slice at the radio's
   // defaults, which only the restore after OK puts right, so changes made in the dialog wait for OK.
-  if (rig_active_ && HamlibIqReceiver::supported ()
-      && transceiver_factory_.may_have_radio_iq (opened_rig_params_.rig_name))
-    return true;
+  if (rig_active_ && opened_rig_has_radio_iq ()) return true;
   auto const& rig = ui_->rig_combo_box->currentText ();
   if (!rig_available (rig))
     {
@@ -8182,7 +8184,7 @@ void Configuration::impl::recover (QString const& reason)
   close_rig (true);
   // Every close: a recovery stays active until its connection has been healthy for a while, and
   // a failure in that time opens the rig on another new slice.
-  if (radio_iq_rig_) Q_EMIT self_->radio_closed_for_recovery ();
+  if (opened_rig_has_radio_iq ()) Q_EMIT self_->radio_closed_for_recovery ();
   update_recovery_timer ();
   recovery_publish ();
   if (!rig_teardown_pending_) recovery_teardown_complete ();
@@ -8355,6 +8357,12 @@ void Configuration::impl::handle_recovery_failure (HamlibStreamSession::FailureK
       return;
     }
   recover (message);
+}
+
+// The rig that is open or, once closed, the one that was open last.
+bool Configuration::impl::opened_rig_has_radio_iq () const
+{
+  return HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (opened_rig_params_.rig_name);
 }
 
 bool Configuration::impl::radio_iq_rig_open () const
@@ -9361,7 +9369,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 void Configuration::impl::handle_transceiver_failure (QString const& reason)
 {
   LOG_ERROR ("handle_transceiver_failure: " << summarize_transceiver_failure (reason));
-  if (radio_iq_rig_ && reason.startsWith (Transceiver::connection_lost_prefix ()))
+  if (opened_rig_has_radio_iq () && reason.startsWith (Transceiver::connection_lost_prefix ()))
     {
       // A new connection to this radio gets a new slice at the radio's defaults: the rig is closed
       // and opened again after the pause, and the application restores what it had.
@@ -9374,7 +9382,7 @@ void Configuration::impl::handle_transceiver_failure (QString const& reason)
         });
       return;
     }
-  if (radio_iq_rig_ && rig_active_ && radio_iq_open_retries_ < radio_iq_open_retry_limit
+  if (opened_rig_has_radio_iq () && rig_active_ && radio_iq_open_retries_ < radio_iq_open_retry_limit
       && (reason.contains (QLatin1String ("maximum number of connected clients"))
           || reason.contains (QLatin1String ("0xf3000001"))))
     {
@@ -9428,7 +9436,7 @@ void Configuration::impl::close_rig (bool failed)
   if (rig_active_)
     {
       rig_active_ = false;
-      if (HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (opened_rig_params_.rig_name))
+      if (opened_rig_has_radio_iq ())
         radio_iq_closed_at_.start ();
       Q_EMIT self_->transceiver_closing (failed);
       set_cat_test_state (Theme::State::Error);
