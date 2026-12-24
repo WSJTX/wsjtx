@@ -1283,7 +1283,8 @@ private:
   struct DeferredRigFailure
   {
     QString reason;
-    bool show_reason {false};
+    bool show_reason;
+    QDateTime reported_at;
   };
   std::optional<DeferredRigFailure> m_deferredRigFailure;
   bool m_configurationsMenuOpen {false};
@@ -2133,7 +2134,8 @@ private:
   void updateReferenceSpectrumCountdown();
   bool shortList(QString callsign) const;
   void transmit (double snr = 99.);
-  void rigFailure (QString const& reason, bool show_reason = false);
+  void rigFailure (QString const& reason, bool show_reason = false,
+                   QDateTime const& reported_at = QDateTime::currentDateTimeUtc ());
   bool configurationsMenuActive () const;
   void scheduleDeferredRigFailureFlush ();
   void flushDeferredRigFailure ();

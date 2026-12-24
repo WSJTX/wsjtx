@@ -2621,14 +2621,17 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
 
   // Neither astroUpdate() nor another rigFailure() may dismiss the open menu.
   window_->astroUpdate ();
-  window_->rigFailure ("Failure while menu open", false);
+  auto const report_time = QStringLiteral ("2020-01-02T03:04:05.678Z");
+  auto const reported_at = QDateTime::fromString (report_time, Qt::ISODateWithMs);
+  window_->rigFailure ("Failure while menu open", false, reported_at);
   QCoreApplication::processEvents ();
   if (!require (window_->ui->menuConfig->isVisible ()
                 && !window_->m_rigErrorMessageBox.isVisible ()
                 && !window_->m_config.is_transceiver_online ()
                 && window_->m_deferredRigFailure.has_value ()
                 && window_->m_deferredRigFailure->reason == "Failure while menu open"
-                && window_->m_deferredRigFailure->show_reason,
+                && window_->m_deferredRigFailure->show_reason
+                && window_->m_deferredRigFailure->reported_at == reported_at,
                 "The open Configurations menu was dismissed or lost deferred failure details."))
     return false;
 
@@ -2643,8 +2646,9 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
     deferred_dialog_seen = true;
     deferred_dialog_matched = window_->m_rigErrorMessageBox.informativeText ()
         .contains ("Failure while menu open")
-      && window_->m_rigErrorMessageBox.detailedText ()
-        .contains ("Failure while menu open");
+      && window_->m_rigErrorMessageBox.detailedText ().contains ("Failure while menu open")
+      && window_->m_rigErrorMessageBox.detailedText ().endsWith (
+        QStringLiteral ("Timestamp: ") + report_time);
     if (auto * retry = window_->m_rigErrorMessageBox.button (MessageBox::Retry))
       retry->click ();
   });
@@ -2658,7 +2662,7 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
     return false;
   drive_deferred_dialog.stop ();
   if (!require (deferred_dialog_matched && !window_->m_deferredRigFailure.has_value (),
-                "The deferred rig failure dialog did not preserve reason/show_reason or clear state."))
+                "The deferred rig failure dialog did not preserve its reason or timestamp, or did not clear state."))
     return false;
   if (!waitUntil ([&] {return window_->m_rigState.online ();},
                   "Retrying from the deferred rig failure dialog did not bring the dummy radio online."))

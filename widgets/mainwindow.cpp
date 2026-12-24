@@ -15212,16 +15212,16 @@ void MainWindow::flushDeferredRigFailure ()
     }
   auto const deferred = *m_deferredRigFailure;
   m_deferredRigFailure.reset ();
-  rigFailure (deferred.reason, deferred.show_reason);
+  rigFailure (deferred.reason, deferred.show_reason, deferred.reported_at);
 }
 
-void MainWindow::rigFailure (QString const& reason, bool show_reason)
+void MainWindow::rigFailure (QString const& reason, bool show_reason, QDateTime const& reported_at)
 {
   if (m_closing || m_rigErrorDialogActive || m_rigErrorMessageBox.isVisible ()) return;
   if (configurationsMenuActive ())
     {
       bool const preserve_reason = m_deferredRigFailure && m_deferredRigFailure->show_reason;
-      m_deferredRigFailure = DeferredRigFailure {reason, show_reason || preserve_reason};
+      m_deferredRigFailure = DeferredRigFailure {reason, show_reason || preserve_reason, reported_at};
       return;
     }
   bool const recovery_required = m_operatingFrequency.recoveryRequired ();
@@ -15254,9 +15254,9 @@ void MainWindow::rigFailure (QString const& reason, bool show_reason)
       if (m_splash && m_splash->isVisible ()) m_splash->hide ();
       m_rigErrorMessageBox.setDetailedText (reason + "\n\nTimestamp: "
 #if QT_VERSION >= QT_VERSION_CHECK (5, 8, 0)
-                                            + QDateTime::currentDateTimeUtc ().toString (Qt::ISODateWithMs)
+                                            + reported_at.toString (Qt::ISODateWithMs)
 #else
-                                            + QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-ddTHH:mm:ss.zzzZ")
+                                            + reported_at.toString ("yyyy-MM-ddTHH:mm:ss.zzzZ")
 #endif
                                             );
 
