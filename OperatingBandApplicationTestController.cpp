@@ -2681,7 +2681,8 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
   // and resets default/focus back to Ok on a subsequent ordinary rig failure.
   {
     auto const headline = QStringLiteral (
-      "Frequency application could not be established. Retry rig control to restore the requested frequency.");
+      "Frequency application could not be established.");
+    auto const retry_prompt = QStringLiteral ("Retry rig control to restore the requested frequency");
     auto const detail_line = QStringLiteral (
       "Path: RX | Target: 14.074000 MHz | Last readback: 14.073500 MHz | Resolution: 1 Hz | Outcome: backend=Failed, adapter=Failed");
     bool freq_dialog_seen {false};
@@ -2697,6 +2698,7 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
       auto const detail = window_->m_rigErrorMessageBox.detailedText ();
       freq_dialog_ok = retry != nullptr
         && info.contains (headline)
+        && info.contains (retry_prompt)
         && !info.contains (detail_line)
         && !info.contains ("Do you want to reconfigure")
         && detail.contains (headline)
@@ -2731,6 +2733,7 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
       auto const info = window_->m_rigErrorMessageBox.informativeText ();
       ordinary_dialog_ok = ok != nullptr
         && !info.contains (headline)
+        && !info.contains (retry_prompt)
         && info.contains ("Do you want to reconfigure")
         && window_->m_rigErrorMessageBox.defaultButton () == ok
         && window_->m_rigErrorMessageBox.focusWidget () == ok;
@@ -2748,6 +2751,40 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
     if (!waitUntil ([&] {return !window_->m_rigErrorMessageBox.isVisible ();},
                     "Ordinary rig failure dialog did not close."))
       return false;
+
+    // Every failure source must offer Retry while frequency recovery is pending.
+    auto const check_pending_recovery = [&] (auto const& emit_failure, QString const& expected_summary) {
+      bool dialog_ok {false};
+      QTimer drive_dialog;
+      drive_dialog.setInterval (10);
+      connect (&drive_dialog, &QTimer::timeout, this, [&] {
+        if (!window_->m_rigErrorMessageBox.isVisible ()) return;
+        drive_dialog.stop ();
+        auto * retry = window_->m_rigErrorMessageBox.button (MessageBox::Retry);
+        auto const info = window_->m_rigErrorMessageBox.informativeText ();
+        dialog_ok = retry != nullptr
+          && info.startsWith (expected_summary + retry_prompt)
+          && !info.contains ("Do you want to reconfigure")
+          && window_->m_rigErrorMessageBox.defaultButton () == retry
+          && window_->m_rigErrorMessageBox.focusWidget () == retry;
+        if (retry) retry->click ();
+        else window_->m_rigErrorMessageBox.done (0);
+      });
+      window_->m_operatingFrequency.requireRecovery ();
+      drive_dialog.start ();
+      emit_failure ();
+      drive_dialog.stop ();
+      return require (dialog_ok, "A rig failure during frequency recovery did not prompt for and default to Retry.")
+        && waitUntil ([&] {
+          return !window_->m_operatingFrequency.recoveryRequired () && window_->m_rigState.online ();
+        }, "Retry did not complete the pending frequency recovery.");
+    };
+    if (!check_pending_recovery ([&] {
+      Q_EMIT window_->m_config.transceiver_failure ("CAT connection lost");
+    }, QString {})) return false;
+    if (!check_pending_recovery ([&] {
+      Q_EMIT window_->m_config.recovery_failed ("Authentication failed");
+    }, QStringLiteral ("Authentication failed\n"))) return false;
   }
 
   // Closing the window (as when Switch To restarts with another configuration)

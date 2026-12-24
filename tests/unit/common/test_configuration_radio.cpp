@@ -6953,7 +6953,7 @@ private slots:
     auto const rx_lines = failure_reasons.last ().split ('\n');
     QCOMPARE (rx_lines.size (), 2);
     QCOMPARE (rx_lines.at (0),
-              QStringLiteral ("Frequency application could not be established. Retry rig control to restore the requested frequency."));
+              QStringLiteral ("Frequency application could not be established."));
     QVERIFY2 (rx_lines.at (1).contains ("Path: RX"), qPrintable (rx_lines.at (1)));
     QVERIFY2 (rx_lines.at (1).contains ("Target: 14.075000 MHz"), qPrintable (rx_lines.at (1)));
     QVERIFY2 (rx_lines.at (1).contains ("Last readback: 14.074500 MHz"), qPrintable (rx_lines.at (1)));

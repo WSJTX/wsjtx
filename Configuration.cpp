@@ -9068,7 +9068,7 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
         .arg (QString::fromLatin1 (frequency_outcome_name (result.outcome)),
               QString::fromLatin1 (frequency_outcome_name (translated->outcome)));
       auto const reason =
-        tr ("Frequency application could not be established. Retry rig control to restore the requested frequency.")
+        tr ("Frequency application could not be established.")
         + '\n' + details.join (QStringLiteral (" | "));
       close_rig (true);
       Q_EMIT self_->frequency_failure (reason);

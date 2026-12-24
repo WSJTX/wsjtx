@@ -15224,7 +15224,10 @@ void MainWindow::rigFailure (QString const& reason, bool show_reason)
       m_deferredRigFailure = DeferredRigFailure {reason, show_reason || preserve_reason};
       return;
     }
-  auto information = tr ("Do you want to reconfigure the radio interface?");
+  bool const recovery_required = m_operatingFrequency.recoveryRequired ();
+  auto information = recovery_required
+    ? tr ("Retry rig control to restore the requested frequency, or choose OK to change the radio settings.")
+    : tr ("Do you want to reconfigure the radio interface?");
   if (show_reason)
     {
       for (auto const& line : reason.split (QRegularExpression {"[\\r\\n]+"}, SkipEmptyParts))
@@ -15234,10 +15237,7 @@ void MainWindow::rigFailure (QString const& reason, bool show_reason)
           constexpr int maximum_length {500};
           if (summary.size () > maximum_length)
             summary = summary.left (maximum_length - 3) + "...";
-          if (m_operatingFrequency.recoveryRequired ())
-            information = summary;
-          else
-            information.prepend (summary + '\n');
+          information.prepend (summary + '\n');
           break;
         }
     }
@@ -15260,9 +15260,7 @@ void MainWindow::rigFailure (QString const& reason, bool show_reason)
 #endif
                                             );
 
-      auto const default_button = m_operatingFrequency.recoveryRequired ()
-        ? MessageBox::Retry : MessageBox::Ok;
-      m_rigErrorMessageBox.setDefaultButton (default_button);
+      m_rigErrorMessageBox.setDefaultButton (recovery_required ? MessageBox::Retry : MessageBox::Ok);
       if (auto * button = m_rigErrorMessageBox.defaultButton ())
         {
           button->setFocus ();
