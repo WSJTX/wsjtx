@@ -34,6 +34,8 @@ public:
     setDiskUTC (-1);
     setDataFromDisk (false);
     setTol (100);
+    // A native desktop can cap the plot width and put test signals off screen.
+    setAttribute (Qt::WA_DontShowOnScreen);
     resize (700, 350);
     show ();
     QCoreApplication::processEvents ();

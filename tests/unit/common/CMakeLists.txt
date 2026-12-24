@@ -656,11 +656,6 @@ set_tests_properties (test_configuration_preferences PROPERTIES
 if (WSJT_ENABLE_TSAN)
   set_tests_properties (test_configuration_preferences PROPERTIES TIMEOUT 360)
 endif ()
-if (CMAKE_HOST_WIN32 AND WIN32)
-  # The offscreen plugin uses FreeType and needs a font directory for the chooser.
-  set_property (TEST test_configuration_preferences APPEND PROPERTY ENVIRONMENT
-    "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
-endif ()
 
 foreach (target test_displaytext test_frequency_editors)
   add_dependencies (${target} translations)
@@ -713,6 +708,12 @@ wsjt_add_qt_test (test_widegraph_palette test_widegraph_palette)
 set_tests_properties (test_widegraph_palette PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   TIMEOUT 30)
+
+if (CMAKE_HOST_WIN32 AND WIN32)
+  # The offscreen font chooser and waterfall timestamps need real font metrics.
+  set_property (TEST test_configuration_preferences test_widegraph_palette APPEND PROPERTY ENVIRONMENT
+    "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
+endif ()
 
 # The Windows offscreen plugin does not load system fonts.
 if (WIN32)
