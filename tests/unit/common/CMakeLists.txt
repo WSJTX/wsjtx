@@ -699,7 +699,9 @@ foreach (percent IN ITEMS 150 200)
   else ()
     set (graph_test_scale 2)
   endif ()
-  wsjt_add_qt_test (test_graph_windows_scaled_${percent} test_graph_windows echoScaleAtDisplayResolution)
+  wsjt_add_qt_test (test_graph_windows_scaled_${percent} test_graph_windows
+    echoScaleAtDisplayResolution fastScaleAtDisplayResolution
+    fastGraphFirstRunPlotSize fastGraphKeepsIsolatedSignals)
   wsjt_add_qt_test (test_widegraph_palette_scaled_${percent} test_widegraph_palette hidpiScaleAndWaterfallTimestamps)
   set_tests_properties (test_graph_windows_scaled_${percent} test_widegraph_palette_scaled_${percent} PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=${graph_test_platform};QT_ENABLE_HIGHDPI_SCALING=1;QT_SCALE_FACTOR=${graph_test_scale}"

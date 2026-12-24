@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <QImage>
+#include <QMouseEvent>
+#include <QScopeGuard>
+#include <QSignalSpy>
 #include <QPushButton>
 #include <QScreen>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QtMath>
 #include <QtTest>
 
 #include <algorithm>
@@ -26,6 +30,14 @@ QVector<QColor> g_ColorTbl;
 
 namespace
 {
+  bool hasColor (QImage const& image, QColor const& expected)
+  {
+    for (int y = 0; y < image.height (); ++y)
+      for (int x = 0; x < image.width (); ++x)
+        if (image.pixelColor (x, y) == expected) return true;
+    return false;
+  }
+
   QImage renderAtDeviceDpr (QWidget& widget)
   {
     qreal const dpr = std::max<qreal> (1.0, widget.devicePixelRatioF ());
@@ -145,6 +157,341 @@ private slots:
         QVERIFY (control);
         QVERIFY2 (control->width () >= control->sizeHint ().width (), name);
       }
+  }
+
+  void fastGraphResizableAndMapsFastPick ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    FastGraph window {&settings};
+    auto * plotter = window.findChild<FPlotter *> ("fastPlot");
+    QVERIFY (plotter);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.setMode ("JT9");
+    window.setTRPeriod (30.0);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    window.resize (480, 240);
+    QCoreApplication::processEvents ();
+    QVERIFY (plotter->width () < 703);
+
+    window.resize (780, 420);
+    QCoreApplication::processEvents ();
+    QVERIFY (plotter->width () > 703);
+    QVERIFY (plotter->height () > 300);
+
+    window.saveSettings ();
+    FastGraph restored {&settings};
+    QWidget expected;
+    QVERIFY (expected.restoreGeometry (settings.value ("FastGraph/geometry").toByteArray ()));
+    QCOMPARE (restored.size (), expected.size ());
+
+    window.resize (1100, 440);
+    QCoreApplication::processEvents ();
+    QVERIFY (plotter->width () > 1000);
+    QVERIFY (plotter->height () > 350);
+
+    QSignalSpy pickSpy (&window, &FastGraph::fastPick);
+    int const midX = plotter->width () / 2;
+    QTest::mouseClick (plotter, Qt::LeftButton, Qt::NoModifier, QPoint {midX, 50});
+    QCOMPARE (pickSpy.size (), 1);
+    int const upperMidCol = (pickSpy[0][0].toInt () + pickSpy[0][1].toInt ()) / 2;
+    QVERIFY2 (std::abs (upperMidCol - 351) <= 3, qPrintable (QString::number (upperMidCol)));
+    QVERIFY (pickSpy[0][2].toInt () <= 120);
+
+    QTest::mouseClick (plotter, Qt::LeftButton, Qt::NoModifier, QPoint {midX, plotter->height () - 30});
+    QCOMPARE (pickSpy.size (), 2);
+    int const lowerMidCol = (pickSpy[1][0].toInt () + pickSpy[1][1].toInt ()) / 2;
+    QVERIFY2 (std::abs (lowerMidCol - 351) <= 3, qPrintable (QString::number (lowerMidCol)));
+    QVERIFY (pickSpy[1][2].toInt () > 120);
+  }
+
+  void fastGraphFirstRunPlotSize ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    FastGraph window {&settings};
+    auto * plot = window.findChild<FPlotter *> ("fastPlot");
+    QVERIFY (plot);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    // Restoring geometry limits the window to the screen, so only an axis with
+    // enough space must have its preferred size.
+    auto const preferred = window.sizeHint () + window.frameGeometry ().size () - window.size ();
+    auto const available = window.screen ()->availableSize ();
+    if (preferred.width () <= available.width ())
+      QCOMPARE (plot->width (), plot->sizeHint ().width ());
+    else
+      QVERIFY (plot->width () >= plot->minimumSizeHint ().width () && plot->width () < plot->sizeHint ().width ());
+    if (preferred.height () <= available.height ())
+      QCOMPARE (plot->height (), plot->sizeHint ().height ());
+    else
+      QVERIFY (plot->height () >= plot->minimumSizeHint ().height () && plot->height () < plot->sizeHint ().height ());
+  }
+
+  void fastGraphKeepsIsolatedSignals_data ()
+  {
+    QTest::addColumn<QSize> ("size");
+    QTest::newRow ("original") << QSize {703, 220};
+    QTest::newRow ("shorter") << QSize {703, 180};
+    QTest::newRow ("narrower") << QSize {596, 220};
+    QTest::newRow ("minimum") << QSize {420, 180};
+  }
+
+  void fastGraphKeepsIsolatedSignals ()
+  {
+    QFETCH (QSize, size);
+    constexpr int columns {703};
+    constexpr int bins {64};
+    constexpr float quiet {8000.f};
+    constexpr float strong {50000.f};
+    constexpr int quietLevel {40};
+    constexpr int visibleLevel {90};
+    auto const cleanup = qScopeGuard ([] {
+      fast_jh = 0;
+      fast_jh2 = 0;
+      std::fill_n (fast_s, 44992, 0.f);
+      std::fill_n (fast_s2, 44992, 0.f);
+      g_ColorTbl.clear ();
+    });
+    g_ColorTbl.clear ();
+    for (int i = 0; i < 255; ++i) g_ColorTbl.append (QColor {i, i, i});
+
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    FastGraph window {&settings};
+    auto * plot = window.findChild<FPlotter *> ("fastPlot");
+    QVERIFY (plot);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.setTRPeriod (15);
+    window.show ();
+    window.resize (size + window.size () - plot->size ());
+    QCoreApplication::processEvents ();
+    QCOMPARE (plot->size (), size);
+
+    // The brightest level drawn in one panel for a range of signal columns.
+    auto const brightest = [&] (QImage const& image, int panel, double first, double last) {
+      qreal const dpr = image.devicePixelRatio ();
+      double const panelHeight = (size.height () - 20) / 2;
+      int const top = qCeil ((20 + panel * panelHeight + 2) * dpr);
+      int const bottom = qFloor ((20 + panel * panelHeight + panelHeight * 0.6) * dpr);
+      int const left = std::max (0, qFloor (first * size.width () * dpr / columns));
+      int const right = std::min (image.width (), qCeil (last * size.width () * dpr / columns));
+      int high {0};
+      for (int x = left; x < right; ++x)
+        for (int y = top; y < bottom; ++y) high = std::max (high, qRed (image.pixel (x, y)));
+      return high;
+    };
+
+    // One-column signals, received in small steps, then moved to the lower panel.
+    constexpr int spacing {12};
+    std::fill_n (fast_s, 44992, quiet);
+    for (int column = 5; column < columns; column += spacing)
+      std::fill_n (fast_s + bins * column, bins, strong);
+    for (fast_jh = 6; fast_jh < columns - 1; fast_jh += 14) window.plotSpec (true, 120000);
+    fast_jh = columns - 1;
+    window.plotSpec (true, 120000);
+    std::copy_n (fast_s, 44992, fast_s2);
+    auto const upper = renderAtDeviceDpr (*plot);
+    fast_jh2 = fast_jh;
+    fast_jh = 6;
+    window.plotSpec (true, 120015);
+    auto const lower = renderAtDeviceDpr (*plot);
+    for (int column = 5; column < columns; column += spacing) {
+      for (int panel : {0, 1}) {
+        auto const& image = panel ? lower : upper;
+        int const level = brightest (image, panel, column, column + 1);
+        QVERIFY2 (level >= visibleLevel, qPrintable (QString {"Column %1 in panel %2 has level %3"}
+          .arg (column).arg (panel).arg (level)));
+        if (column + 9 < columns)
+          QVERIFY (std::abs (brightest (image, panel, column + 4, column + 8) - quietLevel) <= 1);
+      }
+    }
+
+    // One-bin signals, including those beside the scale frame and divider.
+    for (int bin = 0; bin < bins; ++bin) {
+      std::fill_n (fast_s, 44992, quiet);
+      for (int column = 0; column < columns; ++column) fast_s[bins * column + bin] = strong;
+      std::copy_n (fast_s, 44992, fast_s2);
+      fast_jh = fast_jh2 = columns - 1;
+      plot->setPlotGain (0);
+      window.plotSpec (true, 120015);
+      auto const image = renderAtDeviceDpr (*plot);
+      qreal const dpr = image.devicePixelRatio ();
+      int const x = image.width () / 2;
+      int const panelHeight = (size.height () - 20) / 2;
+      for (int panel : {0, 1}) {
+        int level {0};
+        // The first row of each panel belongs to the scale frame or divider.
+        for (int y = qRound ((20 + panel * panelHeight + 1) * dpr);
+             y < qFloor ((20 + (panel + 1) * panelHeight - 2) * dpr); ++y)
+          level = std::max (level, qRed (image.pixel (x, y)));
+        QVERIFY2 (level >= visibleLevel && level <= 250, qPrintable (QString {"Bin %1 in panel %2 has level %3"}
+          .arg (bin).arg (panel).arg (level)));
+      }
+    }
+  }
+
+  void fastGraphThemes ()
+  {
+    auto const cleanup = qScopeGuard ([] {
+      fast_jh = 0;
+      fast_jh2 = 0;
+      std::fill_n (fast_green, 703, 0.f);
+      std::fill_n (fast_green2, 703, 0.f);
+      std::fill_n (fast_s, 44992, 0.f);
+      std::fill_n (fast_s2, 44992, 0.f);
+      g_ColorTbl.clear ();
+    });
+
+    QVector<QColor> paletteColors;
+    paletteColors.reserve (255);
+    for (int i = 0; i < 255; ++i) {
+      paletteColors.append (QColor {0, std::min (255, i), std::min (255, 40 + i)});
+    }
+    g_ColorTbl = paletteColors;
+    fast_jh = 350;
+    fast_jh2 = 350;
+    for (int col = 0; col < 350; ++col) {
+      fast_green[col] = 50.f;
+      fast_green2[col] = 50.f;
+      for (int bin = 0; bin < 64; ++bin) {
+        fast_s[64 * col + bin] = 15000.f;
+        fast_s2[64 * col + bin] = 15000.f;
+      }
+    }
+
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    FastGraph window {&settings};
+    auto * plotter = window.findChild<FPlotter *> ("fastPlot");
+    QVERIFY (plotter);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.setMode ("JT9");
+    window.setTRPeriod (30.0);
+    window.show ();
+    QCoreApplication::processEvents ();
+    window.plotSpec (true, 123456);
+    QTest::mouseClick (plotter, Qt::LeftButton, Qt::NoModifier, QPoint {200, 60});
+
+    window.setPlotAppearance (Theme::Id::Light);
+    auto const light = renderAtDeviceDpr (*plotter);
+    QVERIFY (hasColor (light, QColor {Qt::green}));
+    QVERIFY (hasColor (light, QColor {Qt::yellow}));
+
+    window.setPlotAppearance (Theme::Id::Dark);
+    auto const dark = renderAtDeviceDpr (*plotter);
+    QVERIFY (hasColor (dark, QColor {"#0A0C10"}));
+    QVERIFY (hasColor (dark, QColor {"#3DDC84"}));
+    QVERIFY (hasColor (dark, QColor {"#F2CA60"}));
+
+    window.setPlotAppearance (Theme::Id::ColorblindSafe);
+    auto const safe = renderAtDeviceDpr (*plotter);
+    QVERIFY (hasColor (safe, QColor {"#4CC2FF"}));
+    QVERIFY (!hasColor (safe, QColor {Qt::green}));
+
+    window.setPlotAppearance (Theme::Id::NightRed);
+    auto const night = renderAtDeviceDpr (*plotter);
+    bool sawRed = false;
+    for (int y = 0; y < night.height (); ++y) {
+      for (int x = 0; x < night.width (); ++x) {
+        auto const pixel = night.pixel (x, y);
+        QVERIFY2 (!qGreen (pixel) && !qBlue (pixel),
+                  qPrintable (QString {"Unexpected %1 at (%2, %3)"}
+                    .arg (QColor::fromRgb (pixel).name ()).arg (x).arg (y)));
+        sawRed |= qRed (pixel) > 0;
+      }
+    }
+    QVERIFY (sawRed);
+
+    QPalette contrastPalette;
+    contrastPalette.setColor (QPalette::Base, QColor {"#080818"});
+    contrastPalette.setColor (QPalette::Text, QColor {"#ffff80"});
+    window.setPlotAppearance (Theme::Id::Light, contrastPalette);
+    auto const contrast = renderAtDeviceDpr (*plotter);
+    QVERIFY (hasColor (contrast, QColor {"#080818"}));
+    QVERIFY (hasColor (contrast, QColor {"#ffff80"}));
+
+    window.setPlotAppearance (Theme::Id::Light);
+    QCOMPARE (g_ColorTbl, paletteColors);
+    QVERIFY (hasColor (renderAtDeviceDpr (*plotter), QColor {Qt::green}));
+  }
+
+  void fastGraphOverlayLifetime ()
+  {
+    auto const cleanup = qScopeGuard ([] { fast_jh = 0; });
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    FastGraph graph {&settings};
+    auto * plot = graph.findChild<FPlotter *> ("fastPlot");
+    QVERIFY (plot);
+    graph.setAttribute (Qt::WA_DontShowOnScreen);
+    graph.setMode ("JT9");
+    graph.setTRPeriod (30);
+    graph.show ();
+    fast_jh = 350;
+    graph.plotSpec (true, 123400);
+
+    auto const hover = [plot] {
+      QPointF const pos {plot->width () / 2., 50.};
+      QMouseEvent move {QEvent::MouseMove, pos, QPointF {plot->mapToGlobal (pos.toPoint ())},
+                        Qt::NoButton, Qt::NoButton, Qt::NoModifier};
+      QCoreApplication::sendEvent (plot, &move);
+    };
+    auto const plain = renderAtDeviceDpr (*plot);
+    hover ();
+    QVERIFY (renderAtDeviceDpr (*plot) != plain);
+    graph.setTRPeriod (15);
+    auto const changed = renderAtDeviceDpr (*plot);
+    QEvent leave {QEvent::Leave};
+    QCoreApplication::sendEvent (plot, &leave);
+    QCOMPARE (renderAtDeviceDpr (*plot), changed);
+
+    auto const hasBracket = [plot] {
+      return hasColor (renderAtDeviceDpr (*plot), Qt::yellow);
+    };
+    auto const pick = [plot] {
+      QTest::mouseClick (plot, Qt::LeftButton, Qt::NoModifier, QPoint {plot->width () / 2, 50});
+    };
+    QVERIFY (!hasBracket ());
+    pick ();
+    QVERIFY (hasBracket ());
+    graph.resize (520, 280);
+    ++fast_jh;
+    graph.plotSpec (true, 123400);
+    QVERIFY (hasBracket ());
+    fast_jh = 7;
+    graph.plotSpec (true, 123415);
+    QVERIFY (!hasBracket ());
+    pick ();
+    QVERIFY (hasBracket ());
+    graph.setMode ("MSK144");
+    QVERIFY (!hasBracket ());
+  }
+
+  void fastScaleAtDisplayResolution ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    FastGraph graph {&settings};
+    auto * plot = graph.findChild<FPlotter *> ("fastPlot");
+    QVERIFY (plot);
+    graph.setAttribute (Qt::WA_DontShowOnScreen);
+    graph.setTRPeriod (30);
+    graph.resize (514, 375);
+    graph.show ();
+    auto const image = renderAtDeviceDpr (*plot);
+    if (image.devicePixelRatio () >= 2.0)
+      QVERIFY (countSubLogicalPixelBlocks (image, QRect {0, 0, plot->width (), 20}) > 50);
   }
 
   void echoScaleFollowsTheme ()
