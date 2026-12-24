@@ -700,7 +700,7 @@ foreach (percent IN ITEMS 150 200)
     set (graph_test_scale 2)
   endif ()
   wsjt_add_qt_test (test_graph_windows_scaled_${percent} test_graph_windows
-    echoScaleAtDisplayResolution fastScaleAtDisplayResolution
+    echoScaleAtDisplayResolution echoScaleFollowsTheme fastScaleAtDisplayResolution
     fastGraphFirstRunPlotSize fastGraphKeepsIsolatedSignals)
   wsjt_add_qt_test (test_widegraph_palette_scaled_${percent} test_widegraph_palette hidpiScaleAndWaterfallTimestamps)
   set_tests_properties (test_graph_windows_scaled_${percent} test_widegraph_palette_scaled_${percent} PROPERTIES

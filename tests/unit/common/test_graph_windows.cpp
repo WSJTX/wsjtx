@@ -506,14 +506,20 @@ private slots:
     echo.show ();
     QCoreApplication::processEvents ();
 
+    // Sample below the frequency labels and above the minor ticks.
+    auto const scaleBackground = [&] {
+      auto const image = renderAtDeviceDpr (*echoPlot);
+      return image.pixelColor (QPoint {4, 22} * image.devicePixelRatio ());
+    };
+
     echo.setPlotAppearance (Theme::Id::Light);
-    QCOMPARE (renderAtDeviceDpr (*echoPlot).pixelColor (4, 4), QColor {Qt::white});
+    QCOMPARE (scaleBackground (), QColor {Qt::white});
 
     echo.setPlotAppearance (Theme::Id::Dark);
-    QCOMPARE (renderAtDeviceDpr (*echoPlot).pixelColor (4, 4), QColor {Qt::black});
+    QCOMPARE (scaleBackground (), QColor {Qt::black});
 
     echo.setPlotAppearance (Theme::Id::ColorblindSafe);
-    QCOMPARE (renderAtDeviceDpr (*echoPlot).pixelColor (4, 4), QColor {Qt::black});
+    QCOMPARE (scaleBackground (), QColor {Qt::black});
 
     echo.setPlotAppearance (Theme::Id::NightRed);
     auto const echoNight = renderAtDeviceDpr (*echoPlot);
