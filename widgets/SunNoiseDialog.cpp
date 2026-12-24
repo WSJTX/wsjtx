@@ -168,8 +168,8 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   info_label_->setMinimumWidth (300);
   info_label_->setTextInteractionFlags (Qt::TextSelectableByMouse);
   warning_label_ = new QLabel;
+  warning_label_->setObjectName (QStringLiteral ("sunNoiseWarning"));
   warning_label_->setWordWrap (true);
-  warning_label_->setStyleSheet (QStringLiteral ("color: #b00000;"));
   details_label_ = new QLabel;
   details_label_->setTextFormat (Qt::RichText);
   details_label_->setAlignment (Qt::AlignTop | Qt::AlignLeft);

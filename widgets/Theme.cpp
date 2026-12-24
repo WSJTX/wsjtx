@@ -440,6 +440,7 @@ namespace
     visit (ColorRule {"QPushButton#pbAlerts:checked", widgets.success});
     visit (ColorRule {"QPushButton#tuneButton:checked, QPushButton#pbTxNext:checked, QPushButton#test_PTT_push_button:checked", widgets.transmit});
     visit (ColorRule {"QCheckBox#cbUploadWSPR_Spots:unchecked", widgets.warning});
+    visit (ColorRule {"QLabel#sunNoiseWarning", widgets.warning});
     visit (ColorRule {"QLineEdit[wsjtxShorthand=\"true\"]", widgets.information});
     visit (ColorRule {"QComboBox#tx5[wsjtxShorthand=\"true\"]", widgets.information});
     for (auto state : {State::FreeText, State::Information, State::Warning})
