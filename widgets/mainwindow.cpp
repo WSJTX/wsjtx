@@ -2,7 +2,7 @@
 #include "mainwindow.h"
 #include "Call3.hpp"
 #include "Theme.hpp"
-#include "WideGraphAdsDock.hpp"
+#include "DockWorkspace.hpp"
 #include "RoundRobinSelection.hpp"
 #include "FastDecode.hpp"
 
@@ -785,12 +785,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
   PerformanceTrace::Phase ui_initialize {m_startup_trace_run, "mainwindow.ui_initialize"};
   programStart = true;
   ui->setupUi(this);
-  {
-    auto const wideGraphHost = WideGraphAdsDock::create (this, m_settings);
-    m_dockManager = wideGraphHost.manager;
-    m_wideGraphDock = wideGraphHost.dock;
-    m_wideGraph = wideGraphHost.wideGraph;
-  }
+  m_dockWorkspace = std::make_unique<DockWorkspace> (*this);
+  m_wideGraph = new WideGraph {m_settings, this};
+  m_wideGraphDock = m_wideGraph->addToWorkspace (*m_dockWorkspace);
   if (m_theme.hasExternalStyleSheet ()) m_config.set_interface_theme_custom_stylesheet_notice ();
   ui->pbBestSP->setStatusTip (ui->pbBestSP->accessibleDescription ());
   updateJttySendButton ();
@@ -1080,7 +1077,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (m_fastGraph.data (), &FastGraph::fastPick, this, &MainWindow::fastPick);
 
   connect (this, &MainWindow::finished, this, [this] {
-    WideGraphAdsDock::hideFloatingWindows (m_dockManager);
+    m_dockWorkspace->hideFloatingWindows ();
   });
   connect (this, &MainWindow::finished, m_echoGraph.data (), &EchoGraph::close);
   connect (this, &MainWindow::finished, m_fastGraph.data (), &FastGraph::close);
@@ -5427,12 +5424,12 @@ void MainWindow::on_actionLocal_User_Guide_triggered()
 
 void MainWindow::on_actionWide_Waterfall_triggered()      //Display Waterfalls
 {
-  WideGraphAdsDock::activate (m_wideGraphDock);
+  DockWorkspace::activate (m_wideGraphDock);
 }
 
 void MainWindow::on_actionReset_Window_Layout_triggered ()
 {
-  WideGraphAdsDock::resetLayout (this, m_dockManager, m_wideGraphDock);
+  m_dockWorkspace->resetLayout ();
 }
 
 void MainWindow::on_actionEcho_Graph_triggered()

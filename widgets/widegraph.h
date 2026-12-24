@@ -20,6 +20,12 @@ namespace Ui {
 }
 
 class QSettings;
+class DockWorkspace;
+
+namespace ads
+{
+  class CDockWidget;
+}
 class Configuration;
 
 class WideGraph : public QWidget
@@ -28,6 +34,7 @@ class WideGraph : public QWidget
 
 public:
   explicit WideGraph(QSettings *, QWidget *parent = 0);
+  ads::CDockWidget * addToWorkspace (DockWorkspace& workspace);
   ~WideGraph ();
 
   void   dataSink2(float s[], float df3, int ihsym, int ndiskdata, float pdB);

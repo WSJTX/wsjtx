@@ -4,9 +4,7 @@
 #include "RoundRobinSelection.hpp"
 #include "ui_mainwindow.h"
 #include "widegraph.h"
-#include "WideGraphAdsDock.hpp"
-#include "SettingsGroup.hpp"
-#include "DockManager.h"
+#include "DockWorkspace.hpp"
 #include "commons.h"
 #include "MessageBox.hpp"
 #include "widgets/messageaveraging.h"
@@ -73,11 +71,6 @@ void MainWindow::writeSettings()
         }
     }
   m_settings->setValue ("state", saveState ());
-  if (m_dockManager)
-    {
-      m_settings->setValue (WideGraphAdsDock::state_key,
-                            m_dockManager->saveState (WideGraphAdsDock::state_version));
-    }
   m_settings->setValue("MRUdir", m_path);
   m_settings->setValue("TxFirst",m_txFirst);
   m_settings->setValue("DXcall",ui->dxCallEntry->text());
@@ -117,7 +110,8 @@ void MainWindow::writeSettings()
   m_settings->setValue("JTTY_LowerCase",ui->cbLowerCase->isChecked());
   m_settings->remove ("JTTY_IncludeTime");
   m_settings->endGroup();
-  if (m_wideGraph) m_wideGraph->saveSettings ();
+  m_dockWorkspace->saveLayout (*m_settings);
+  m_dockWorkspace->savePanelSettings ();
 
   // do this in the General group because we save the parameters from various places
   if(m_mode=="JT9") {
@@ -317,12 +311,6 @@ void MainWindow::readSettings()
   ui->cbAutoSeq->setVisible(false);
   ui->respondComboBox->setVisible(false);
 
-  QByteArray legacyWideGraphGeometry;
-  {
-    SettingsGroup g {m_settings, "WideGraph"};
-    legacyWideGraphGeometry = m_settings->value ("geometry").toByteArray ();
-  }
-
   m_settings->beginGroup("MainWindow");
   std::array<QByteArray, 3> the_geometries;
   the_geometries[0] = m_settings->value ("geometry", saveGeometry ()).toByteArray ();
@@ -337,8 +325,9 @@ void MainWindow::readSettings()
   change_layout (current_view_mode);
   geometries (current_view_mode, the_geometries);
   restoreState (m_settings->value ("state", saveState ()).toByteArray ());
-  auto const savedAdsState = m_settings->value (WideGraphAdsDock::state_key).toByteArray ();
-  WideGraphAdsDock::restoreState (this, m_dockManager, m_wideGraphDock, savedAdsState, legacyWideGraphGeometry);
+  m_settings->endGroup ();
+  m_dockWorkspace->restoreLayout (*m_settings);
+  m_settings->beginGroup ("MainWindow");
   setDXInfo(m_settings->value ("DXcall", QString {}).toString (),
            m_settings->value ("DXgrid", QString {}).toString ());
   m_path = m_settings->value("MRUdir", m_config.save_directory ().absolutePath ()).toString ();

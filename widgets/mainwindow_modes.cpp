@@ -1,6 +1,6 @@
 #include "mainwindow.h"
 #include "ModeSpectrumProfile.hpp"
-#include "WideGraphAdsDock.hpp"
+#include "DockWorkspace.hpp"
 #include "ui_mainwindow.h"
 #include "widegraph.h"
 #include "fastgraph.h"
@@ -42,14 +42,14 @@ void MainWindow::reconcileModeSpectrumProfile ()
 
   if (profile.primary == PrimarySpectrum::Fast)
     {
-      WideGraphAdsDock::hide (m_wideGraphDock);
+      DockWorkspace::hide (m_wideGraphDock);
       if (m_fastGraph->isMinimized ()) m_fastGraph->showNormal ();
       else m_fastGraph->show ();
     }
   else
     {
       m_fastGraph->hide ();
-      WideGraphAdsDock::ensureVisible (m_wideGraphDock);
+      DockWorkspace::ensureVisible (m_wideGraphDock);
     }
 
   if (profile.echoSupplement) m_echoGraph->show ();
@@ -847,7 +847,7 @@ void MainWindow::setupCW()
   m_wideGraph->setRxFreq(ui->RxFreqSpinBox_2->value());
   m_wideGraph->setTol(ui->sbFtol_2->value());
   m_fastGraph->hide();
-  WideGraphAdsDock::ensureVisible (m_wideGraphDock);
+  DockWorkspace::ensureVisible (m_wideGraphDock);
   setDecodeHeadings("", "");
   updateJttyPttStateLabel();
   refreshJttyMacroControls ();   // each live-entry mode has its own macro sets

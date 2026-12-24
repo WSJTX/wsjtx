@@ -674,7 +674,7 @@ wsjt_qt_add_resources (test_widegraph_palette_RCC ${CMAKE_CURRENT_BINARY_DIR}/te
 wsjt_qt_wrap_ui (test_widegraph_palette_UIS ${CMAKE_SOURCE_DIR}/widgets/widegraph.ui)
 add_executable (test_widegraph_palette test_widegraph_palette.cpp
   ${CMAKE_SOURCE_DIR}/widgets/widegraph.cpp
-  ${CMAKE_SOURCE_DIR}/widgets/WideGraphAdsDock.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/DockWorkspace.cpp
   ${CMAKE_SOURCE_DIR}/widgets/plotter.cpp
   ${CMAKE_SOURCE_DIR}/widgets/JttySpectrum.cpp
   ${test_widegraph_palette_UIS}

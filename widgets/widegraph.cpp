@@ -1,4 +1,5 @@
 #include "widegraph.h"
+#include "DockWorkspace.hpp"
 #include <utility>
 
 #include <algorithm>
@@ -37,6 +38,16 @@ namespace
       }
     return false;
   }
+}
+
+ads::CDockWidget * WideGraph::addToWorkspace (DockWorkspace& workspace)
+{
+  return workspace.addPanel ({"wideGraphDock", tr ("Wide Graph"),
+                              ads::TopDockWidgetArea | ads::BottomDockWidgetArea,
+                              "WideGraph/geometry", {845, 270},
+                              DockWorkspace::FloatingPlacement::BesideMainWindow,
+                              [this] { saveSettings (); }, DockWorkspace::EscapePolicy::CloseFloatingPanel},
+                             this);
 }
 
 WideGraph::WideGraph(QSettings * settings, QWidget *parent) :

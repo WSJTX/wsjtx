@@ -139,8 +139,9 @@ namespace Ui {
   class MainWindow;
 }
 
+class DockWorkspace;
+
 namespace ads {
-  class CDockManager;
   class CDockWidget;
 }
 
@@ -1302,7 +1303,7 @@ private:
   void skipUpdateVersion (QString const& version_string);
 #endif
 
-  ads::CDockManager * m_dockManager {nullptr};
+  std::unique_ptr<DockWorkspace> m_dockWorkspace;
   ads::CDockWidget * m_wideGraphDock {nullptr};
   QPointer<WideGraph> m_wideGraph;
   QScopedPointer<EchoGraph> m_echoGraph;
