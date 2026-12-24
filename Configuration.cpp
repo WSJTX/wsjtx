@@ -1098,6 +1098,7 @@ private:
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
   bool radio_iq_rig_open () const;
+  QString tx_antenna_hold_text () const;
   void update_network_credentials (bool commit_endpoint = false);
   enum class RadioValidationError { none, invalid_ptt_method, invalid_ptt_port, invalid_footswitch_port };
   static bool footswitch_port_clashes (QString const& footswitch_port, QString const& cat_serial_port,
@@ -6851,8 +6852,7 @@ void Configuration::impl::on_test_PTT_push_button_clicked (bool checked)
       else if (tx_antenna_hold_)
         {
           set_test_ptt_state (TestPttState::Idle,
-            tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
-                "Choose or confirm it in the Radio IQ Spectrum window first."));
+            tx_antenna_hold_text ());
         }
       else if (self_->radio_mode_ready ())
         {
@@ -6900,6 +6900,16 @@ void Configuration::impl::prepare_test_ptt ()
     tr ("Cannot prepare the radio mode for the PTT test. Check CAT and wait for transmit activity to stop, then try again."));
 }
 
+QString Configuration::impl::tx_antenna_hold_text () const
+{
+  if (iq_audio_ && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name))
+    return tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
+               "Choose or confirm it in the Radio IQ Spectrum window first.");
+  // the window belongs to the accepted radio, and this one was only opened by Test CAT
+  return tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
+             "Click OK, then choose or confirm it in the Radio IQ Spectrum window.");
+}
+
 void Configuration::impl::finish_test_ptt_preparation ()
 {
   if (test_ptt_state_ != TestPttState::Preparing) return;
@@ -6912,8 +6922,7 @@ void Configuration::impl::finish_test_ptt_preparation ()
   if (tx_antenna_hold_)
     {
       set_test_ptt_state (TestPttState::Idle,
-        tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
-            "Choose or confirm it in the Radio IQ Spectrum window first."));
+        tx_antenna_hold_text ());
       return;
     }
   if (!self_->radio_mode_ready ()) return;
@@ -8450,8 +8459,12 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           cached_rig_state_.receive_context (receive_context);
           // the control's value, which outside Settings is the accepted one: Test CAT opens the rig
           // before OK accepts it
-          if ((rig_data.poll_interval & iq__audio) == iq__audio)
+          bool const radio_iq = (rig_data.poll_interval & iq__audio) == iq__audio;
+          if (radio_iq)
             cached_rig_state_.iq_attenuation (ui_->hamlib_audio_rx_attenuation_spin_box->value ());
+          // A radio IQ rig keys only once the application has judged its transmit antenna, and no
+          // other rig waits for a judgement made about the one before it.
+          tx_antenna_hold_ = radio_iq;
 
           // hook up Configuration transceiver control signals to Transceiver slots
           //

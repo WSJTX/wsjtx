@@ -4296,6 +4296,21 @@ private slots:
     QVERIFY (configuration_->radio_mode_ready ());
   }
 
+  void anotherRigIsNotHeldForTheAntennaOfARadioIqRig ()
+  {
+    auto& d = dialog ();
+    configuration_->set_tx_antenna_hold (true);    // judged for a radio IQ rig that was open
+    auto& rigs = const_cast<TransceiverFactory::Transceivers&> (d.transceiver_factory_.supported_transceivers ());
+    selectNetworkLogin ();
+    rigs[login_rig_].model_number_ = RIG_MODEL_DUMMY;      // Hamlib's Dummy opens without a radio
+    d.rig_active_ = false;
+    ui ().test_CAT_push_button->click ();
+    QVERIFY (d.rig_active_);
+    QVERIFY (!configuration_->radio_iq_rig_open ());
+    QVERIFY (!configuration_->tx_antenna_hold ());
+    configuration_->transceiver_offline ();
+  }
+
   void radioIqIsOfferedByStreamCapability ()
   {
     auto const& factory = dialog ().transceiver_factory_;
@@ -4751,6 +4766,9 @@ private slots:
     QVERIFY (configuration_->radio_iq_rig_open ());
     QCOMPARE (replaced.count (), 0);               // no radio IQ rig was open before
     QCOMPARE (d.cached_rig_state_.iq_attenuation (), 20);
+    // it cannot be keyed before the application has judged its transmit antenna
+    QVERIFY (configuration_->tx_antenna_hold ());
+    QVERIFY (!configuration_->radio_mode_ready ());
 
     // the control acts on the rig Test CAT opened, and Cancel puts the accepted value back on it
     // whatever rig the dialog shows by then

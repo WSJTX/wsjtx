@@ -6228,7 +6228,9 @@ void MainWindow::iqTxAntennaCheck ()
 {
   if (!m_iqWaterfall) return;
   auto const stored = iqStoredTxAntenna (m_iqBand);
-  auto const view = iq_tx_antenna_view (m_iq_audio, !m_iqBand.isEmpty (), stored, m_iqTxReported);
+  // Test CAT can have opened another rig than the accepted one: the rig that would key is judged.
+  bool const iq_rig = m_config.is_transceiver_online () ? m_config.radio_iq_rig_open () : m_iq_audio;
+  auto const view = iq_tx_antenna_view (iq_rig, !m_iqBand.isEmpty (), stored, m_iqTxReported);
   m_iqTxHold = static_cast<int> (view.hold);
   m_iqWaterfall->showTxAntenna (view.shown_port, view.settled);
   bool const hold = view.hold != IqTxAntennaView::Hold::None;
@@ -15033,6 +15035,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
     m_pendingModeRetune.follow (m_operatingFrequency.snapshot ().rx);
   synchronizeOperatingBandState ();
   if (m_iqWaterfall) iqBandWatch ();     // a band change must not wait for the half-second timer
+  if (!old_state.online () && s.online ()) iqTxAntennaCheck ();     // the rig may be another one
   if (retryInput)
     {
       m_localInputFailureGeneration.reset ();
