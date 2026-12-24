@@ -5578,8 +5578,8 @@ void MainWindow::updateRadioModeStatus ()
         }
       else if (m_config.rig_restore_hold ())
         {
-          tx_status_label.setText (tr ("Restoring the radio; Tx is held"));
-          details = tr ("The radio is being opened again. Transmission is held until the antennas, the dial and the mode have been sent to it.");
+          tx_status_label.setText (tr ("Radio not restored yet; Tx is held"));
+          details = tr ("Transmission is held until the radio is connected and the antennas, the dial and the mode have been sent to it.");
         }
       else if (m_config.tx_antenna_hold ())
         {

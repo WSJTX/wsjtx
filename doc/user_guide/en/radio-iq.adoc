@@ -67,7 +67,7 @@ its defaults, so _WSJT-X_ then sends the stored antennas and the dial it
 had back to the radio and turns *Monitor* on, even if it was off before.
 Transmission is stopped and *Enable Tx* is turned off when the connection
 is closed, and transmission stays held until the antennas and the dial
-have been sent; the status line says _Restoring the radio; Tx is held_.
+have been sent; the status line says _Radio not restored yet; Tx is held_.
 . Choose *View | Radio IQ Spectrum*. The menu item is greyed out
 unless such a radio is chosen.
 
