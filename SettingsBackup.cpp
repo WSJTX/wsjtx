@@ -13,6 +13,7 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QTemporaryFile>
+#include <QUuid>
 
 namespace
 {
@@ -584,6 +585,15 @@ namespace SettingsBackup
         if (key.endsWith (key_suffix) && s->value (key).toString () == value) return true;
       }
     return false;
+  }
+
+  bool sync_current_settings (QSettings& settings)
+  {
+    // QSettings retains an earlier error status even after a successful write.
+    auto const stamp = QUuid::createUuid ().toString (QUuid::WithoutBraces);
+    settings.setValue ("SettingsBackup/FlushStamp", stamp);
+    settings.sync ();
+    return file_holds_value (settings.fileName (), "SettingsBackup/FlushStamp", stamp);
   }
 
   Result run (QString const& settings_path, QDateTime const& now, int keep)

@@ -136,6 +136,11 @@ AbstractLogWindow::AbstractLogWindow (QString const& settings_key, QSettings * s
 
 AbstractLogWindow::~AbstractLogWindow ()
 {
+  write_settings ();
+}
+
+void AbstractLogWindow::write_settings ()
+{
   SettingsGroup g {m_->settings_, m_->settings_key_};
   m_->settings_->setValue ("window/geometry", saveGeometry ());
 }

@@ -76,6 +76,8 @@ public:
 
   Q_SLOT void getDxBase(QString value);
 
+  void write_settings ();
+
 protected:
   void showEvent(QShowEvent *event) override {
     QWidget::showEvent(event); // Call the base class implementation
@@ -106,7 +108,6 @@ private:
   QChar m_modeEME = 'V';
 
   void read_settings();
-  void write_settings();
   void send_message(const QString message);
   QString getGenMessage();
 

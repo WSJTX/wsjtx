@@ -13191,29 +13191,30 @@ void MainWindow::on_actionErase_WSPR_hashtable_triggered()
 }
 
 
+void MainWindow::saveToolWindowSettings ()
+{
+  if (m_fastGraph) m_fastGraph->saveSettings ();
+  if (m_echoGraph) m_echoGraph->saveSettings ();
+  if (m_astroWidget && m_astroWidget->isVisible ()) m_astroWidget->write_settings ();
+  if (m_ActiveStationsWidget) m_ActiveStationsWidget->saveSettings ();
+  if (m_msgAvgWidget) m_msgAvgWidget->write_settings ();
+  if (m_heardByWindow) m_heardByWindow->write_settings ();
+  if (m_liveCQViewWindow) m_liveCQViewWindow->write_settings ();
+  if (m_sunNoiseDialog) m_sunNoiseDialog->write_settings ();
+  if (m_foxLogWindow) m_foxLogWindow->write_settings ();
+  if (m_contestLogWindow) m_contestLogWindow->write_settings ();
+  if (m_QSYMessageCreatorWidget) m_QSYMessageCreatorWidget->write_settings ();
+  if (m_QSYMessageWidget) m_QSYMessageWidget->write_settings ();
+  if (m_qsymonitorWidget) m_qsymonitorWidget->write_settings ();
+  if (m_logDlg && m_logDlg->isVisible ()) m_logDlg->storeSettings ();
+}
+
 void MainWindow::on_actionSettings_backup_triggered ()
 {
-  // the dialog copies the settings file as it is on disk, so first
-  // bring the file up to date with what the program holds
   SettingsBackupDialog dialog {m_settings, [this] {
                                   writeSettings ();
-                                  // These windows normally save their settings when closed.
-                                  if (m_wideGraph) m_wideGraph->saveSettings ();
-                                  if (m_fastGraph) m_fastGraph->saveSettings ();
-                                  if (m_echoGraph) m_echoGraph->saveSettings ();
-                                  if (m_astroWidget && m_astroWidget->isVisible ()) m_astroWidget->write_settings ();
-                                  if (m_ActiveStationsWidget) m_ActiveStationsWidget->saveSettings ();
-                                  // QSettings::status () keeps an earlier error even after
-                                  // a later sync () succeeds, so prove this write instead:
-                                  // store a stamp, sync, and look for it in the file
-                                  auto const stamp = QString::number (QDateTime::currentMSecsSinceEpoch ());
-                                  {
-                                    SettingsGroup group {m_settings, "SettingsBackup"};
-                                    m_settings->setValue ("FlushStamp", stamp);
-                                  }
-                                  m_settings->sync ();
-                                  return SettingsBackup::file_holds_value (
-                                    m_settings->fileName (), "SettingsBackup/FlushStamp", stamp);
+                                  saveToolWindowSettings ();
+                                  return SettingsBackup::sync_current_settings (*m_settings);
                                 }, this};
   dialog.exec ();
 }

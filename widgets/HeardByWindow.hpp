@@ -118,6 +118,8 @@ public:
   // true when the window is shown, false when it is hidden or closed
   Q_SIGNAL void visibility_changed (bool shown);
 
+  void write_settings ();
+
 protected:
   void showEvent (QShowEvent *) override;
   void hideEvent (QHideEvent *) override;
@@ -126,7 +128,6 @@ protected:
 
 private:
   void read_settings ();
-  void write_settings ();
   void update_status ();
   void fit_width ();            // no wider than the columns need
   void stop_feed ();

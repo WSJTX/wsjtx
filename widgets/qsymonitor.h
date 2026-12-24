@@ -22,6 +22,8 @@ public:
   Q_SLOT void getQSYData(QString value);
   void getBandModeFreq(QString theTime, QString theCall, QString value);
 
+  void write_settings ();
+
 protected:
   void closeEvent(QCloseEvent *event) override;
 
@@ -30,7 +32,6 @@ private:
   Configuration const * configuration_;
   Ui::QSYMonitor *ui;
   void read_settings ();
-  void write_settings ();
   void createQSYLine (QString value);
 
 

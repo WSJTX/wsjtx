@@ -45,6 +45,8 @@ public:
   //! Feed a fetched Learmonth page as if it had just arrived.
   void learmonth_page (QString const& page);
 
+  void write_settings ();
+
 protected:
   //! The window stays alive when closed, so the Moon's distance is brought up
   //! to date each time it is shown again.
@@ -54,7 +56,6 @@ protected:
 
 private:
   void read_settings ();
-  void write_settings ();
   void fetch ();
   void recalculate ();
   double frequency () const;   // MHz as typed or chosen; 0 if not a number

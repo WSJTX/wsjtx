@@ -1985,6 +1985,7 @@ private:
   void updateFrequencyToleranceRowAlignment();
   void setDecodedTextFont (QFont const&);
   void writeSettings();
+  void saveToolWindowSettings ();
   void createStatusBar();
   void handleTxInhibitStatus (bool supported, bool inhibited, QString const& holder,
                               quint32 hold_rx, quint32 release_rx,

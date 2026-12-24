@@ -124,6 +124,8 @@ public:
   // true when the window is shown, false when it is hidden or closed
   Q_SIGNAL void visibility_changed (bool shown);
 
+  void write_settings ();
+
 protected:
   void showEvent (QShowEvent *) override;
   void hideEvent (QHideEvent *) override;
@@ -135,7 +137,6 @@ private:
   void select_station (QModelIndex const&);
   void restore_selection ();
   void read_settings ();
-  void write_settings ();
   void update_status ();
   void fit_width ();            // no wider than the columns need
   void apply_choices ();        // the model follows the boxes

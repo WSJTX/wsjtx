@@ -70,6 +70,35 @@ private Q_SLOTS:
     ini_ = dir_.filePath ("WSJT-X.ini");
   }
 
+  void manual_copy_includes_settings_flushed_in_this_session ()
+  {
+    write (ini_, good_ini ());
+    QSettings settings {ini_, QSettings::IniFormat};
+    settings.setValue ("MainWindow/adsState", QByteArray {"current layout"});
+    settings.setValue ("LiveCQView/geometry", QByteArray {"open window geometry"});
+    QVERIFY (!read (ini_).contains ("adsState"));
+
+    QVERIFY (SettingsBackup::sync_current_settings (settings));
+    auto const copy = SettingsBackup::save_copy (ini_, dir_.filePath ("manual.ini"));
+    QVERIFY (copy.ok);
+    QSettings snapshot {copy.file, QSettings::IniFormat};
+    QCOMPARE (snapshot.value ("MainWindow/adsState").toByteArray (), QByteArray {"current layout"});
+    QCOMPARE (snapshot.value ("LiveCQView/geometry").toByteArray (), QByteArray {"open window geometry"});
+  }
+
+  void flush_fails_until_the_settings_file_can_be_written ()
+  {
+    auto const parent = dir_.filePath ("blocked");
+    write (parent, "a file prevents creating the settings directory");
+    auto const path = QDir {parent}.filePath ("settings.ini");
+    QSettings settings {path, QSettings::IniFormat};
+    settings.setValue ("Common/Mode", "FT8");
+    QVERIFY (!SettingsBackup::sync_current_settings (settings));
+    QVERIFY (QFile::remove (parent));
+    QVERIFY (SettingsBackup::sync_current_settings (settings));
+    QVERIFY (read (path).contains ("Mode=FT8"));
+  }
+
   void no_file_is_left_alone ()
   {
     auto const r = SettingsBackup::run (ini_, day (1));

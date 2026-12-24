@@ -32,6 +32,7 @@ public:
   void set_log_view (QTableView *);
 
   void set_log_view_font (QFont const&);
+  void write_settings ();
 
 private:
   virtual void log_model_changed (int row = -1) = 0;

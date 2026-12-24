@@ -5,6 +5,8 @@
 #include <QString>
 #include <QStringList>
 
+class QSettings;
+
 //
 // SettingsBackup - a daily, versioned copy of the settings (.ini) file
 //
@@ -102,6 +104,9 @@ namespace SettingsBackup
   // that value (used to prove that a write reached the disk)
   bool file_holds_value (QString const& file, QString const& key_suffix,
                          QString const& value);
+
+  // Sync the current settings and verify that this write reached the file.
+  bool sync_current_settings (QSettings& settings);
 
   // at start-up: apply a restore the user staged, repair a damaged file,
   // make the daily backup
