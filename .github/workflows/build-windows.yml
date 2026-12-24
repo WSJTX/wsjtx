@@ -97,7 +97,7 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 210
+    timeout-minutes: 270
     outputs:
       installer-artifact-id: ${{ steps.upload_installer.outputs.artifact-id }}
     env:
