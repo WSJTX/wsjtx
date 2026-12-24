@@ -29,6 +29,13 @@ public:
   void setStartHz(int startHz) { m_startHz = startHz; }
 
   int binsPerPixel() const { return m_binsPerPixel; }
+  int binsToCover (int endHz, int maximum) const
+  {
+    if (!m_width || !(m_fftBinWidthHz > 0)) return m_binsPerPixel;
+    double const bins = (endHz - m_startHz) / (m_width * m_fftBinWidthHz);
+    return int (std::clamp (std::ceil (bins), 1., double (maximum)));
+  }
+
   void setBinsPerPixel(int binsPerPixel)
   {
     m_binsPerPixel = std::max(1, binsPerPixel);

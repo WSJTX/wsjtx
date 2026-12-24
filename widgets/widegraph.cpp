@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <QApplication>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QDateTime>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -62,6 +63,8 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
 {
   PerformanceTrace::Phase construction {"widegraph.construct"};
   ui->setupUi(this);
+  ui->smoSpinBox->hide ();
+  ui->controls_widget->installEventFilter (this);
   m_paletteEditorTooltip = ui->adjust_palette_push_button->toolTip ();
 
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Wide Graph"));
@@ -87,6 +90,8 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   ui->cbCalls->setAccessibleName (tr ("Show decoded callsigns"));
   ui->cbCallTx->setAccessibleName (tr ("Set transmit frequency on callsign click"));
   ui->bppSpinBox->setAccessibleName (tr ("Bins per pixel"));
+  ui->cbAutoBins->setAccessibleName (tr ("Automatic bins per pixel"));
+  ui->cbAutoBins->setFocusPolicy (Qt::StrongFocus);
   ui->labTime->setBuddy (ui->timestampComboBox);
   ui->timestampComboBox->setAccessibleName (tr ("Time stamp position"));
   ui->fStartSpinBox->setAccessibleName (tr ("Start frequency (Hz)"));
@@ -159,14 +164,12 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
     ui->cbCalls->setChecked (m_settings->value ("CallLabels", true).toBool ());
     ui->widePlot->setCallsEnabled (ui->cbCalls->isChecked ());
     ui->widePlot->showFreq(m_freq);
-    int n = m_settings->value("BinsPerPixel",5).toInt();
     m_bFlatten=m_settings->value("Flatten",true).toBool();
     m_bRef=m_settings->value("UseRef",false).toBool();
     ui->cbFlatten->setChecked(m_bFlatten);
     ui->widePlot->setFlatten(m_bFlatten,m_bRef);
     ui->cbRef->setChecked(m_bRef);
     ui->widePlot->setBreadth(m_settings->value("PlotWidth",1000).toInt());
-    ui->bppSpinBox->setValue(n);
     m_nsmo=m_settings->value("SmoothYellow",1).toInt();
     ui->smoSpinBox->setValue(m_nsmo);
     m_Percent2DScreen=m_settings->value("Percent2D",30).toInt();
@@ -185,11 +188,28 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
     if(ui->widePlot->Reference()) ui->spec2dComboBox->setCurrentIndex(3);
     if(ui->widePlot->Q65_Sync()) ui->spec2dComboBox->setCurrentIndex(4);
     if(ui->widePlot->TotalPower()) ui->spec2dComboBox->setCurrentIndex(5);
-    int nbpp=m_settings->value("BinsPerPixel",4).toInt();
-    ui->widePlot->setBinsPerPixel(nbpp);
+    ui->bppSpinBox->setValue (m_settings->value ("BinsPerPixel", 4).toInt ());
+    ui->widePlot->setBinsPerPixel (ui->bppSpinBox->value ());
     ui->sbPercent2dPlot->setValue(m_Percent2DScreen);
     ui->widePlot->setStartFreq(m_settings->value("StartFreq",0).toInt());
     ui->fStartSpinBox->setValue(ui->widePlot->startFreq());
+    connect (ui->widePlot, &CPlotter::autoBinsChanged, this, [this] (int bins) {
+        QSignalBlocker blocker {ui->bppSpinBox};
+        ui->bppSpinBox->setValue (bins);
+      });
+    int const endHz = m_settings->value ("AutoEndHz", 0).toInt ();
+    ui->cbAutoBins->setChecked (endHz > 0 && endHz <= 5000);
+    auto setAutoEnd = [this, manualTip = ui->cbAutoBins->toolTip ()] (int target) {
+      ui->bppSpinBox->setEnabled (!target);
+      ui->widePlot->setAutoBins (target, ui->bppSpinBox->maximum ());
+      ui->cbAutoBins->setToolTip (target
+        ? tr ("Keeping %L1 Hz in view. Uncheck Auto to restore manual Bins/Pixel and select a different range.").arg (target)
+        : manualTip);
+    };
+    if (ui->cbAutoBins->isChecked ()) setAutoEnd (endHz);
+    connect (ui->cbAutoBins, &QCheckBox::toggled, this, [this, setAutoEnd] (bool enabled) {
+        setAutoEnd (enabled ? Fmax () : 0);
+      });
     m_waterfallPalette=m_settings->value("WaterfallPalette","Default").toString();
     m_userPalette = WFPalette {m_settings->value("UserPalette").value<WFPalette::Colours> ()};
     ui->controls_widget->setVisible(!m_settings->value("HideControls",false).toBool());
@@ -215,10 +235,55 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
     }
   if (index >= 0) ui->paletteComboBox->setCurrentIndex (index);
   readPalette ();
+  ui->controls_widget->setMinimumWidth (std::max (ui->gridLayout->minimumSize ().width (),
+                                                  ui->spectrumLayout->minimumSize ().width ()));
 }
 
 WideGraph::~WideGraph ()
 {
+}
+
+void WideGraph::setCompactControls (bool compact)
+{
+  if (compact == m_compactControls) return;
+  m_compactControls = compact;
+  ui->line->setVisible (!compact);
+  ui->gridLayout->setHorizontalSpacing (compact ? 2 : 5);
+  ui->spectrumLayout->setHorizontalSpacing (compact ? 2 : 5);
+  ui->bppSpinBox->setPrefix (compact ? tr ("Bins ") : tr ("Bins/Pixel  "));
+  ui->labTime->setText (compact ? tr ("Stamp ") : tr ("Time stamp "));
+  ui->waterfallAvgSpinBox->setPrefix (compact ? tr ("Avg ") : tr ("N Avg "));
+  ui->fStartSpinBox->setSuffix (compact ? QString {} : tr (" Hz"));
+  ui->labPalette->setVisible (!compact);
+  ui->adjust_palette_push_button->setText (compact ? tr ("Palette…") : tr ("Adjust..."));
+  ui->cbRef->setText (compact ? tr ("Ref") : tr ("Ref Spec"));
+  ui->sbPercent2dPlot->setPrefix (compact ? tr ("2D ") : tr ("Spec "));
+  ui->smoSpinBox->setPrefix (compact ? tr ("Sm ") : tr ("Smooth  "));
+  for (auto * combo : {ui->paletteComboBox, ui->spec2dComboBox})
+    combo->setSizePolicy (compact ? QSizePolicy::Ignored : QSizePolicy::Preferred, QSizePolicy::Fixed);
+}
+
+bool WideGraph::eventFilter (QObject * object, QEvent * event)
+{
+  if (object == ui->controls_widget && !ui->controls_widget->isHidden ()
+      && (event->type () == QEvent::Resize || event->type () == QEvent::Show
+          || event->type () == QEvent::LayoutRequest)) {
+    setCompactControls (ui->controls_widget->width () < 960);
+    int const waterfallWidth = ui->gridLayout->minimumSize ().width ();
+    int const spectrumWidth = ui->spectrumLayout->minimumSize ().width ();
+    ui->controls_widget->setMinimumWidth (std::max (waterfallWidth, spectrumWidth));
+    int const rowWidth = waterfallWidth + spectrumWidth
+      + 2 * ui->controlRows->spacing () + ui->line_2->sizeHint ().width ();
+    bool const wrap = ui->controls_widget->width () < rowWidth;
+    auto const direction = wrap ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+    if (direction != ui->controlRows->direction ()) {
+      ui->line_2->setVisible (!wrap);
+      ui->controlRows->setDirection (direction);
+      ui->widePlot->setMinimumHeight (wrap ? ui->widePlot->minimumSizeHint ().height () : 100);
+      ui->controlRows->activate ();
+    }
+  }
+  return QWidget::eventFilter (object, event);
 }
 
 void WideGraph::closeEvent (QCloseEvent * e)
@@ -239,7 +304,8 @@ void WideGraph::saveSettings()                                           //saveS
   m_settings->setValue ("Plot2dGain", ui->widePlot->plot2dGain());
   m_settings->setValue ("Plot2dZero", ui->widePlot->plot2dZero());
   m_settings->setValue ("PlotWidth", ui->widePlot->plotWidth ());
-  m_settings->setValue ("BinsPerPixel", ui->bppSpinBox->value ());
+  m_settings->setValue ("BinsPerPixel", ui->widePlot->manualBins ());
+  m_settings->setValue ("AutoEndHz", ui->widePlot->autoEndHz ());
   m_settings->setValue ("SmoothYellow", ui->smoSpinBox->value ());
   m_settings->setValue ("Percent2D",m_Percent2DScreen);
   m_settings->setValue ("WaterfallAvg", ui->waterfallAvgSpinBox->value ());
@@ -249,7 +315,6 @@ void WideGraph::saveSettings()                                           //saveS
   m_settings->setValue ("Reference", ui->widePlot->Reference());
   m_settings->setValue ("Q65_Sync", ui->widePlot->Q65_Sync());
   m_settings->setValue ("TotalPower", ui->widePlot->TotalPower());
-  m_settings->setValue ("BinsPerPixel", ui->widePlot->binsPerPixel ());
   m_settings->setValue ("StartFreq", ui->widePlot->startFreq ());
   m_settings->setValue ("WaterfallPalette", m_waterfallPalette);
   m_settings->setValue ("UserPalette", QVariant::fromValue (m_userPalette.colours ()));
@@ -292,6 +357,7 @@ void WideGraph::dataSink2(float s[], float df3, int ihsym, int ndiskdata, float 
     int jz=5000.0/(nbpp*df3);
 		if(jz>MAX_SCREENSIZE) jz=MAX_SCREENSIZE;
     m_jz=jz;
+    std::fill (m_swide + jz, std::end (m_swide), 0.f);
     for (int j=0; j<jz; j++) {
       float ss=0.0;
       float smax=0;
@@ -446,6 +512,7 @@ int WideGraph::fSpan()
 #if defined (WSJT_ENABLE_LIVE_AUDIO_TEST)
 void WideGraph::setFrequencyScale(int startFrequency, int binsPerPixel, int plotWidth)
 {
+  ui->cbAutoBins->setChecked (false);
   ui->widePlot->setFixedWidth(plotWidth);
   ui->widePlot->setStartFreq(startFrequency);
   ui->widePlot->setBinsPerPixel(binsPerPixel);
@@ -552,7 +619,7 @@ void WideGraph::on_spec2dComboBox_currentIndexChanged(int index)
   ui->widePlot->setReference(false);
   ui->widePlot->setQ65_Sync(false);
   ui->widePlot->setTotalPower(false);
-  ui->smoSpinBox->setEnabled(false);
+  ui->smoSpinBox->setVisible (index == 2);
   switch (index)
     {
     case 0:                     // Current
@@ -563,7 +630,6 @@ void WideGraph::on_spec2dComboBox_currentIndexChanged(int index)
       break;
     case 2:                     // Linear Avg
       ui->widePlot->setLinearAvg(true);
-      ui->smoSpinBox->setEnabled(true);
       break;
     case 3:                     // Reference
       ui->widePlot->setReference(true);

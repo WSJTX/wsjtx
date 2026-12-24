@@ -60,6 +60,9 @@ public:
   void UpdateOverlay();
   void setDataFromDisk(bool b);
   void setBinsPerPixel(int n);
+  void setAutoBins (int endHz, int maximum);
+  int manualBins () const {return m_manualBins;}
+  int autoEndHz () const {return m_autoEndHz;}
   int  binsPerPixel();
   void setWaterfallAvg(int n);
   void setRxFreq(int n);
@@ -145,6 +148,7 @@ public:
   int  callStripTop () const;
 
 signals:
+  void autoBinsChanged (int bins);
   void freezeDecode1(int n);
   void setFreq1(int rxFreq, int txFreq);
   void jttyDecodeAgainAtSample (quint64 reception, qint64 endSample);
@@ -167,13 +171,15 @@ private:
   float FreqfromX(int x);
   void ensureBackingPixmaps (bool forceRedraw, bool triggerUpdate);
   void drawSavedWaterfall();
+  std::pair<int, int> loadWaterfallRow (int row, int visible);
+  void updateAutoBins ();
   double waterfallGain () const;
   QColor plotForeground (QColor const& legacy) const;
   QColor plotBackground (QColor const& legacy) const;
   bool nightPlot () const {return m_plotTheme == Theme::Id::NightRed;}
   bool colorblindPlot () const {return m_plotTheme == Theme::Id::ColorblindSafe && !m_systemContrast;}
   bool monochromePlot () const {return nightPlot () || m_systemContrast.has_value ();}
-  void drawWaterfallRow (QPainter&, float const *, int row, int visible);
+  void drawWaterfallRow (QPainter&, float const *, int row, int visible, int start = 0);
   void drawWaterfallLabel (QPainter&, int y, QString const&);
   void drawWaterfallLabels (QPainter& painter);
   bool hasCallStrip () const
@@ -247,6 +253,7 @@ private:
     JttyWaterfallRow audio;
     bool timestamp = false;
     QString intervalLabel;
+    WaterfallScale scale;
   };
   std::deque<WaterfallRow> m_waterfallRows;
   JttyWaterfallRow m_pendingJttyRow;
@@ -288,6 +295,9 @@ private:
   char    m_sutc[6];
 
   WaterfallScale m_scale;
+  int m_autoEndHz = 0;
+  int m_manualBins = 1;
+  int m_maxBins = 1;
 
 private slots:
   void leaveEvent(QEvent *event) override;

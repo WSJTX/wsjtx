@@ -108,6 +108,7 @@ public slots:
   void setDialFreq(double d);
 
 protected:
+  bool eventFilter (QObject *, QEvent *) override;
   void keyPressEvent (QKeyEvent *e) override;
   void closeEvent (QCloseEvent *) override;
 
@@ -133,6 +134,7 @@ private slots:
   void on_sbPercent2dPlot_valueChanged(int n);
 
 private:
+  void setCompactControls (bool compact);
   void readPalette ();
   void replot();
   void drawJttyAverage ();
@@ -146,13 +148,13 @@ private:
   QDir m_palettes_path;
   WFPalette m_userPalette;
   QString m_paletteEditorTooltip;
+  bool m_compactControls = false;
 
   double m_tr0;
   double m_TRperiod;
 
   qint32 m_waterfallAvg;
   qint32 m_nsps;
-  qint32 m_fMax;
   qint32 m_nSubMode;
   qint32 m_nsmo;
   qint32 m_Percent2DScreen;
@@ -169,7 +171,7 @@ private:
   QString m_rxBand;
   QString m_mode;
   QString m_waterfallPalette;  
-  float   m_swide[MAX_SCREENSIZE];
+  float   m_swide[MAX_SCREENSIZE] {};
   std::array<double, JttySpectrumFrame::BinCount> m_jttySpectrumSum {};
   JttyWaterfallRow m_jttyAverageRow;
   JttyWaterfallRow m_jttyLastRow;

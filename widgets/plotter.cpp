@@ -78,6 +78,15 @@ extern "C" {
   void plotsave_(float swide[], int* m_w , int* m_h1, int* irow);
 }
 
+static void flattenWaterfallRow (float * samples, int begin, int end, int flatten)
+{
+  int count = end - begin;
+  if (count <= 0) return;
+  // flat4 divides npts by nseg (10); avoid zero-length segments on tiny slices.
+  int mode = count >= 10 ? flatten : 0;
+  flat4_ (samples + begin, &count, &mode);
+}
+
 extern dec_data_t& dec_data;
 
 CPlotter::CPlotter(QWidget *parent) :                  //CPlotter Constructor
@@ -156,6 +165,7 @@ void CPlotter::ensureBackingPixmaps (bool forceRedraw, bool triggerUpdate)
     if (sizeChanged) {
       m_Size = size ();
       m_scale.setWidth (m_Size.width ());
+      updateAutoBins ();
       m_h = m_Size.height ();
       m_h2 = m_Percent2DScreen * m_h / 100.0;
       if (m_h2 > m_h - kScaleHeight) m_h2 = m_h - kScaleHeight;
@@ -194,12 +204,9 @@ void CPlotter::ensureBackingPixmaps (bool forceRedraw, bool triggerUpdate)
     } else {
       int waterfallWidth = m_WaterfallPixmap.width ();
       if (!m_waterfallRows.empty () && waterfallWidth > 0) {
-        m_replotRow.resize (waterfallWidth);
-        int newest = 0;
-        plotsave_ (m_replotRow.data (), &waterfallWidth, &m_h1, &newest);
         QScopedValueRollback<bool> const repainting {m_bReplot, true};
         m_bFirst = true;
-        draw (m_replotRow.data (), false, m_mode == "Q65" && m_bQ65_Sync);
+        draw (nullptr, false, m_mode == "Q65" && m_bQ65_Sync);
       } else {
         m_2DPixmap = m_OverlayPixmap;
       }
@@ -270,7 +277,7 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
   if(bScroll and !m_bReplot) {
     m_WaterfallPixmap.scroll(0,1,0,0,waterfallWidth,m_h1);
     m_waterfallRows.push_front ({m_pendingJttyRow,
-        m_pendingJttyRow.reception && m_jttyRowsSinceTimestamp >= fontMetrics ().height (), {}});
+        m_pendingJttyRow.reception && m_jttyRowsSinceTimestamp >= fontMetrics ().height (), {}, m_scale});
     if (m_waterfallRows.front ().timestamp) m_jttyRowsSinceTimestamp = 0;
     ++m_jttyRowsSinceTimestamp;
     if (m_waterfallRows.size () > static_cast<std::size_t> (m_h1)) m_waterfallRows.pop_back ();
@@ -317,11 +324,21 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
     plotsave_(swide,&waterfallWidth,&m_h1,&irow);
   }
 
+  int validBegin = 0;
+  int validEnd = izVisible;
+  if (!bScroll && !m_waterfallRows.empty ()) {
+    auto const& saved = m_waterfallRows.front ().scale;
+    if (!swide || saved.startHz () != m_scale.startHz () || saved.hzPerPixel () != m_scale.hzPerPixel ()) {
+      std::tie (validBegin, validEnd) = loadWaterfallRow (0, izVisible);
+      swide = m_replotRow.data ();
+    }
+  }
+  if (!swide) return;
   m_swideDisplay.resize(waterfallWidth);
   std::copy(swide, swide + waterfallWidth, m_swideDisplay.data());
   float *swidePlot = m_swideDisplay.data();
-  if(swidePlot[0]<1.e29 and izVisible>0) {
-    flat4_(swidePlot,&izVisible,&m_Flatten);
+  if (swidePlot[0] < 1.e29 && validEnd > validBegin) {
+    flattenWaterfallRow (swidePlot, validBegin, validEnd, m_Flatten);
   }
 
   if(bScroll and !m_bReplot) {
@@ -343,6 +360,8 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
     ++m_line;
   }
 
+  auto const& saved = m_waterfallRows.empty () ? m_scale : m_waterfallRows.front ().scale;
+  int const averageOffset = j0 - int (saved.startHz () / saved.fftBinWidthHz () + 0.5);
   float y2min=1.e30;
   float y2max=-1.e30;
   for(int i=0; i<izVisible; i++) {
@@ -350,11 +369,11 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
     y2=0;
     if(m_bCurrent) y2 = gain2d*y + m_plot2dZero;            //Current
 
-    if(bScroll) {
+    if (bScroll || m_bReplot) {
       float sum=0.0;
-      int j=m_scale.binsPerPixel()*i;
-      for(int k=0; k<m_scale.binsPerPixel() && j<m_savgDisplay.size(); k++) {
-        sum+=m_savgDisplay[j++];
+      int j = averageOffset + m_scale.binsPerPixel () * i;
+      for(int k=0; k<m_scale.binsPerPixel() && j<m_savgDisplay.size(); ++k, ++j) {
+        if (j >= 0 && saved.fftBinWidthHz () == m_scale.fftBinWidthHz ()) sum += m_savgDisplay[j];
       }
       m_sum[i]=sum;
     }
@@ -380,9 +399,10 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
 
     }
 
-    if(i==izVisible-1 and !m_bQ65_Sync and !m_bTotalPower) {
+    if(i==izVisible-1 and !m_bQ65_Sync and !m_bTotalPower and (!m_bCurrent || j > 0)) {
       painter2D.drawPolyline(LineBuf,j);
     }
+    if (m_bCurrent && (i < validBegin || i >= validEnd)) continue;
     LineBuf[j].setX(i);
     LineBuf[j].setY(int(0.9*m_h2-y2*m_h2/70.0));
     if(y2<y2min) y2min=y2;
@@ -513,14 +533,14 @@ double CPlotter::waterfallGain () const
   return std::sqrt (m_scale.binsPerPixel () * m_waterfallAvg / 15.0) * std::pow (10.0, 0.015 * m_plotGain);
 }
 
-void CPlotter::drawWaterfallRow (QPainter& painter, float const * samples, int row, int visible)
+void CPlotter::drawWaterfallRow (QPainter& painter, float const * samples, int row, int visible, int start)
 {
   auto const& plot = plotColors (m_plotTheme);
   if (visible > 0 && samples[0] > 1.4e30 && colorblindPlot ()) {
     // The saved row marks a TX period. Clear the gaps even when the pixmap scrolled.
-    painter.fillRect (0, row, visible, 1, Qt::black);
+    painter.fillRect (start, row, visible, 1, Qt::black);
     painter.setPen (QPen {plot.transmitBoundary, 1, Qt::DashLine});
-    painter.drawLine (0, row, visible - 1, row);
+    painter.drawLine (start, row, start + visible - 1, row);
     return;
   }
   painter.setPen (plotBackground (Qt::black));
@@ -536,7 +556,7 @@ void CPlotter::drawWaterfallRow (QPainter& painter, float const * samples, int r
     float const scaled = 10.0 * gain * level + m_plotZero;
     auto const colorIndex = static_cast<int> (std::clamp (scaled, 0.f, 254.f));
     if (sample < 1.e29) painter.setPen (colors[colorIndex]);
-    painter.drawPoint (i, row);
+    painter.drawPoint (start + i, row);
   }
 }
 
@@ -577,6 +597,48 @@ void CPlotter::drawWaterfallLabels (QPainter& painter)
   painter.restore ();
 }
 
+std::pair<int, int> CPlotter::loadWaterfallRow (int row, int visible)
+{
+  int width = m_WaterfallPixmap.width ();
+  m_replotRow.resize (width);
+  plotsave_ (m_replotRow.data (), &width, &m_h1, &row);
+  if (visible <= 0 || m_replotRow[0] > 1.e29) return {0, 0};
+
+  auto const& saved = m_waterfallRows[row].scale;
+  double const hzPerPixel = saved.hzPerPixel ();
+  int const srcBegin = saved.startHz () < 0
+    ? std::clamp (int (std::ceil (-saved.startHz () / hzPerPixel)), 0, width)
+    : 0;
+  double const maxSrcHz = (NSMAX - 1) * saved.fftBinWidthHz ();
+  int const srcEnd = std::clamp (
+    int (std::floor ((maxSrcHz - saved.startHz ()) / hzPerPixel)), 0, width);
+  if (saved.startHz () == m_scale.startHz () && hzPerPixel == m_scale.hzPerPixel ()) {
+    return {std::min (srcBegin, visible), std::min (srcEnd, visible)};
+  }
+
+  // Always sample the original row so repeated resizing cannot blur a trace.
+  // Keep narrow peaks when several saved pixels fall in one display pixel.
+  m_swideDisplay.fill (0.f, width);
+  double const offset = (m_scale.startHz () - saved.startHz ()) / hzPerPixel;
+  double const step = m_scale.hzPerPixel () / hzPerPixel;
+  int validBegin = visible;
+  int validEnd = 0;
+  for (int x = 0; x < visible; ++x) {
+    int const rawFirst = qRound (offset + x * step);
+    int const rawLast = std::max (rawFirst + 1, qRound (offset + (x + 1) * step));
+    int const first = std::max (srcBegin, rawFirst);
+    int const last = std::min (srcEnd, rawLast);
+    if (first >= last) continue;
+    float peak = m_replotRow[first];
+    for (int i = first + 1; i < last; ++i) peak = std::max (peak, m_replotRow[i]);
+    m_swideDisplay[x] = peak;
+    validBegin = std::min (validBegin, x);
+    validEnd = x + 1;
+  }
+  m_replotRow.swap (m_swideDisplay);
+  return validBegin < validEnd ? std::pair {validBegin, validEnd} : std::pair {0, 0};
+}
+
 void CPlotter::drawSavedWaterfall()
 {
   if (m_bReplot || m_WaterfallPixmap.isNull ()) return;
@@ -589,20 +651,22 @@ void CPlotter::drawSavedWaterfall()
     update ();
     return;
   }
-  m_replotRow.resize (waterfallWidth);
   int const rowCount = static_cast<int> (m_waterfallRows.size ());
   {
     QPainter painter (&m_WaterfallPixmap);
     for (int row = 0; row < rowCount; ++row) {
-      plotsave_ (m_replotRow.data (), &waterfallWidth, &m_h1, &row);
-      if (m_replotRow[0] < 1.e29 && visible > 0) flat4_ (m_replotRow.data (), &visible, &m_Flatten);
-      drawWaterfallRow (painter, m_replotRow.constData (), row, visible);
+      auto const [validBegin, validEnd] = loadWaterfallRow (row, visible);
+      if (m_replotRow[0] > 1.e29) {
+        drawWaterfallRow (painter, m_replotRow.constData (), row, visible);
+      } else if (validEnd > validBegin) {
+        flattenWaterfallRow (m_replotRow.data (), validBegin, validEnd, m_Flatten);
+        drawWaterfallRow (painter, m_replotRow.constData () + validBegin, row,
+                          validEnd - validBegin, validBegin);
+      }
     }
   }
-  int newest = 0;
-  plotsave_ (m_replotRow.data (), &waterfallWidth, &m_h1, &newest);
   m_bFirst = true;
-  draw (m_replotRow.data (), false, m_mode == "Q65" && m_bQ65_Sync);
+  draw (nullptr, false, m_mode == "Q65" && m_bQ65_Sync);
   update ();
 }
 
@@ -1118,6 +1182,7 @@ void CPlotter::setPlot2dZero(int plot2dZero)              //setPlot2dZero
 void CPlotter::setStartFreq(int f)                    //SetStartFreq()
 {
   m_scale.setStartHz(f);
+  updateAutoBins ();
   resizeEvent(NULL);
   DrawOverlay();
   update();
@@ -1132,9 +1197,31 @@ int CPlotter::plotWidth(){return m_scale.width();}                //plotWidth
 void CPlotter::UpdateOverlay() {DrawOverlay();}                  //UpdateOverlay
 void CPlotter::setDataFromDisk(bool b) {m_dataFromDisk=b;}       //setDataFromDisk
 
+void CPlotter::updateAutoBins ()
+{
+  int const bins = m_autoEndHz ? m_scale.binsToCover (m_autoEndHz, m_maxBins) : m_manualBins;
+  if (bins == m_scale.binsPerPixel ()) return;
+  m_scale.setBinsPerPixel (bins);
+  emit autoBinsChanged (bins);
+}
+
+void CPlotter::setAutoBins (int endHz, int maximum)
+{
+  m_autoEndHz = endHz;
+  m_maxBins = maximum;
+  updateAutoBins ();
+  ensureBackingPixmaps (true, true);
+}
+
 void CPlotter::setBinsPerPixel(int n)                         //setBinsPerPixel
 {
+  m_manualBins = n;
+  if (m_autoEndHz) return;
   m_scale.setBinsPerPixel(n);
+  if (!m_waterfallRows.empty ()) {
+    ensureBackingPixmaps (true, true);
+    return;
+  }
   DrawOverlay();                         //Redraw scales and ticks
   update();                              //trigger a new paintEvent}
 }
@@ -1379,6 +1466,11 @@ void CPlotter::setNsps(double trperiod, int nsps)                    //setNsps
   if(m_nsps==82944)  fftBinWidth=1500.0/12288.0;
   if(m_nsps==252000) fftBinWidth=1500.0/32768.0;
   m_scale.setFftBinWidthHz(fftBinWidth);
+  if (m_autoEndHz) {
+    updateAutoBins ();
+    ensureBackingPixmaps (true, true);
+    return;
+  }
   DrawOverlay();                         //Redraw scales and ticks
   update();                              //trigger a new paintEvent}
 }
