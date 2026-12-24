@@ -64,12 +64,6 @@
             <height>20</height>
            </size>
           </property>
-          <property name="maximumSize">
-           <size>
-            <width>16777215</width>
-            <height>20</height>
-           </size>
-          </property>
           <property name="accessibleName">
            <string>Band Activity decoded messages headings</string>
           </property>
@@ -152,12 +146,6 @@
           <property name="minimumSize">
            <size>
             <width>300</width>
-            <height>20</height>
-           </size>
-          </property>
-          <property name="maximumSize">
-           <size>
-            <width>16777215</width>
             <height>20</height>
            </size>
           </property>
