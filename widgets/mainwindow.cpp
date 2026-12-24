@@ -1566,7 +1566,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
            [this] (QString const& reason) {
              m_operatingFrequency.requireRecovery ();
              m_first_error = false;
-             handle_transceiver_failure (reason);
+             stop_transmit_on_rig_failure (reason);
+             rigFailure (reason, true);
            });
   connect (&m_config, &Configuration::transceiverReceiveAudio, this,
            [this] (ReceiveAudio audio) {
@@ -13956,7 +13957,10 @@ void MainWindow::rigFailure (QString const& reason, bool show_reason)
           constexpr int maximum_length {500};
           if (summary.size () > maximum_length)
             summary = summary.left (maximum_length - 3) + "...";
-          information.prepend (summary + '\n');
+          if (m_operatingFrequency.recoveryRequired ())
+            information = summary;
+          else
+            information.prepend (summary + '\n');
           break;
         }
     }
@@ -13978,6 +13982,14 @@ void MainWindow::rigFailure (QString const& reason, bool show_reason)
                                             + QDateTime::currentDateTimeUtc ().toString ("yyyy-MM-ddTHH:mm:ss.zzzZ")
 #endif
                                             );
+
+      auto const default_button = m_operatingFrequency.recoveryRequired ()
+        ? MessageBox::Retry : MessageBox::Ok;
+      m_rigErrorMessageBox.setDefaultButton (default_button);
+      if (auto * button = m_rigErrorMessageBox.defaultButton ())
+        {
+          button->setFocus ();
+        }
 
       // don't call slot functions directly to avoid recursion
       m_rigErrorMessageBox.exec ();

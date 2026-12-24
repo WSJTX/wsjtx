@@ -71,6 +71,8 @@ namespace RigFrequency
     // On a Deferred result: the request is kept and will be retried, so its
     // confirmation is still expected. False for a request that was dropped.
     bool retry = false;
+    // Polled split state observed after a Tx command was issued, if any.
+    std::optional<bool> observed_split {};
   };
 
   struct Evidence

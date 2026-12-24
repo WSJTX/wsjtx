@@ -326,6 +326,17 @@ namespace
     return "Unknown";
   }
 
+  char const * split_mode_name (TransceiverFactory::SplitMode mode)
+  {
+    switch (mode)
+      {
+      case TransceiverFactory::split_mode_none: return "None";
+      case TransceiverFactory::split_mode_rig: return "Rig";
+      case TransceiverFactory::split_mode_emulate: return "Fake It";
+      }
+    return "Unknown";
+  }
+
   constexpr char interface_theme_key[] {"Common/InterfaceTheme"};
   constexpr char legacy_dark_style_key[] {"Common/DarkStyle"};
 
@@ -8767,9 +8778,63 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
   if (translated->outcome == RigFrequency::Outcome::Failed
       || translated->outcome == RigFrequency::Outcome::Rejected)
     {
+      auto const is_tx = result.request.path == RigFrequency::Path::Tx;
+      auto const resolution_hz = frequency_adapter_.resolution ();
+      auto const& rig = operating_rig_params ();
+      char const * observed_split_text = nullptr;
+      if (rig.split_mode != TransceiverFactory::split_mode_emulate)
+        {
+          auto const& source_split = is_tx ? result.observed_split : observed_rig_split_;
+          if (source_split) observed_split_text = *source_split ? "ON" : "OFF";
+        }
+      std::string observed_tx_field;
+      if (!is_tx)
+        observed_tx_field = " observed_tx=" + (observed_rig_tx_ ? std::to_string (*observed_rig_tx_) : std::string {"unknown"});
+      LOG_LOG_LOCATION (transceiver_factory_.logger (), error,
+        "frequency application failed rig=\"" << rig.rig_name
+        << "\" split_mode=" << split_mode_name (rig.split_mode)
+        << " generation=" << result.request.generation
+        << " id=" << result.request.id
+        << " path=" << (is_tx ? "TX" : "RX")
+        << " nominal_target=" << translated->request.target
+        << " rig_target=" << result.request.target
+        << " applied=" << result.applied
+        << " basis=" << frequency_basis_name (result.basis)
+        << " observed_rx=" << rig_rx_frequency_
+        << observed_tx_field
+        << " observed_split=" << (observed_split_text ? observed_split_text : "unknown")
+        << " resolution_hz=" << resolution_hz
+        << " backend=" << frequency_outcome_name (result.outcome)
+        << " adapter=" << frequency_outcome_name (translated->outcome));
+      auto const format_mhz = [] (Radio::Frequency value) {
+        return Radio::frequency_MHz_string (value, 6, QLocale::c ()) + QStringLiteral (" MHz");
+      };
+      QStringList details;
+      details << QStringLiteral ("Path: %1").arg (is_tx ? QStringLiteral ("TX") : QStringLiteral ("RX"));
+      auto target_detail = QStringLiteral ("Target: %1").arg (format_mhz (translated->request.target));
+      if (result.request.target != translated->request.target)
+        target_detail += QStringLiteral (" (rig: %1)").arg (format_mhz (result.request.target));
+      details << target_detail;
+      auto const basis_text = QString::fromLatin1 (frequency_basis_name (result.basis));
+      if (result.basis == RigFrequency::Basis::Readback)
+        details << QStringLiteral ("Last readback: %1").arg (format_mhz (result.applied));
+      else if (result.basis == RigFrequency::Basis::Retained && result.applied)
+        details << QStringLiteral ("Last readback: none (prior: %1, %2)").arg (format_mhz (result.applied), basis_text);
+      else if (result.applied)
+        details << QStringLiteral ("Last readback: none (reported: %1, %2)").arg (format_mhz (result.applied), basis_text);
+      else
+        details << QStringLiteral ("Last readback: none (%1)").arg (basis_text);
+      if (is_tx && observed_split_text)
+        details << QStringLiteral ("Split: %1").arg (QString::fromLatin1 (observed_split_text));
+      details << QStringLiteral ("Resolution: %1 Hz").arg (resolution_hz);
+      details << QStringLiteral ("Outcome: backend=%1, adapter=%2")
+        .arg (QString::fromLatin1 (frequency_outcome_name (result.outcome)),
+              QString::fromLatin1 (frequency_outcome_name (translated->outcome)));
+      auto const reason =
+        tr ("Frequency application could not be established. Retry rig control to restore the requested frequency.")
+        + '\n' + details.join (QStringLiteral (" | "));
       close_rig (true);
-      Q_EMIT self_->frequency_failure (
-        tr ("Frequency application could not be established. Retry rig control to restore the requested frequency."));
+      Q_EMIT self_->frequency_failure (reason);
       return;
     }
   dispatch_frequencies ();

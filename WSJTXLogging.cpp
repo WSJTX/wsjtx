@@ -139,7 +139,7 @@ namespace
     //
     auto sys_sink = boost::make_shared<sinks::asynchronous_sink<sinks::text_file_backend>>
       (
-       keywords::auto_flush = false
+       keywords::auto_flush = true
 #if BOOST_VERSION / 100 >= 1070
        , keywords::file_name = app_data.absoluteFilePath ("wsjtx_syslog.log").toStdWString ()
        , keywords::target_file_name =
@@ -195,7 +195,7 @@ namespace
     };
     sink_setting ("Destination", "TextFile");
     sink_setting ("Asynchronous", "true");
-    sink_setting ("AutoFlush", "false");
+    sink_setting ("AutoFlush", "true");
 #if BOOST_VERSION / 100 >= 1070
     sink_setting ("FileName", app_data.absoluteFilePath ("wsjtx_syslog.log"));
     sink_setting ("TargetFileName",

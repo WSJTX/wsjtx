@@ -107,6 +107,27 @@ private slots:
     QVERIFY (QDir {QDir {data_path_}.filePath ("logs")}.entryList (QDir::Files).isEmpty ());
   }
 
+  void default_sink_flushes_errors_while_running ()
+  {
+    auto const path = QDir {data_path_}.filePath ("wsjtx_syslog.log");
+    {
+      WSJTXLogging logging {config_path_, QDir {data_path_}};
+      LOG_INFO ("excluded-live-info");
+      LOG_WARN ("excluded-live-warning");
+    }
+    QVERIFY (!QFile::exists (path));
+
+    {
+      WSJTXLogging logging {config_path_, QDir {data_path_}};
+      LOG_ERROR ("live-system-error");
+      emit_channel ("RIGCTRL", boost::log::trivial::error, "live-rig-error");
+      QTRY_VERIFY_WITH_TIMEOUT (
+        read_file (path).contains ("live-system-error")
+        && read_file (path).contains ("live-rig-error"),
+        5000);
+    }
+  }
+
   void asynchronous_writers_flush_exactly_once ()
   {
     write_config (R"([Sinks.SYSLOG]

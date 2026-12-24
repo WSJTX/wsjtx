@@ -2575,6 +2575,80 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
   if (!require (window_->m_monitoring && frequency.rx () == newDial && window_->m_rigState.frequency () == newDial,
                 "Cycling Monitor after reconnect restored the previous dial.")) return false;
 
+  // Verify frequency_failure surfaces its guidance, includes diagnostic details
+  // in Show Details only, defaults and focuses Retry while recovery is required,
+  // and resets default/focus back to Ok on a subsequent ordinary rig failure.
+  {
+    auto const headline = QStringLiteral (
+      "Frequency application could not be established. Retry rig control to restore the requested frequency.");
+    auto const detail_line = QStringLiteral (
+      "Path: RX | Target: 14.074000 MHz | Last readback: 14.073500 MHz | Resolution: 1 Hz | Outcome: backend=Failed, adapter=Failed");
+    bool freq_dialog_seen {false};
+    bool freq_dialog_ok {false};
+    QTimer drive_freq_dialog;
+    drive_freq_dialog.setInterval (10);
+    connect (&drive_freq_dialog, &QTimer::timeout, this, [&] {
+      if (!window_->m_rigErrorMessageBox.isVisible ()) return;
+      drive_freq_dialog.stop ();
+      freq_dialog_seen = true;
+      auto * retry = window_->m_rigErrorMessageBox.button (MessageBox::Retry);
+      auto const info = window_->m_rigErrorMessageBox.informativeText ();
+      auto const detail = window_->m_rigErrorMessageBox.detailedText ();
+      freq_dialog_ok = retry != nullptr
+        && info.contains (headline)
+        && !info.contains (detail_line)
+        && !info.contains ("Do you want to reconfigure")
+        && detail.contains (headline)
+        && detail.contains (detail_line)
+        && window_->m_rigErrorMessageBox.defaultButton () == retry
+        && window_->m_rigErrorMessageBox.focusWidget () == retry;
+      if (retry) retry->click ();
+      else window_->m_rigErrorMessageBox.done (0);
+    });
+
+    drive_freq_dialog.start ();
+    Q_EMIT window_->m_config.frequency_failure (headline + '\n' + detail_line);
+    drive_freq_dialog.stop ();
+
+    if (!require (freq_dialog_seen && freq_dialog_ok,
+                  "frequency_failure dialog did not surface reason/details or default and focus Retry."))
+      return false;
+    if (!waitUntil ([&] {
+      return !window_->m_operatingFrequency.recoveryRequired () && window_->m_rigState.online ();
+    }, "Clicking Retry on frequency_failure did not clear recovery and bring the dummy radio online."))
+      return false;
+
+    bool ordinary_dialog_seen {false};
+    bool ordinary_dialog_ok {false};
+    QTimer drive_ordinary_dialog;
+    drive_ordinary_dialog.setInterval (10);
+    connect (&drive_ordinary_dialog, &QTimer::timeout, this, [&] {
+      if (!window_->m_rigErrorMessageBox.isVisible ()) return;
+      drive_ordinary_dialog.stop ();
+      ordinary_dialog_seen = true;
+      auto * ok = window_->m_rigErrorMessageBox.button (MessageBox::Ok);
+      auto const info = window_->m_rigErrorMessageBox.informativeText ();
+      ordinary_dialog_ok = ok != nullptr
+        && !info.contains (headline)
+        && info.contains ("Do you want to reconfigure")
+        && window_->m_rigErrorMessageBox.defaultButton () == ok
+        && window_->m_rigErrorMessageBox.focusWidget () == ok;
+      window_->m_rigErrorMessageBox.done (0);
+    });
+
+    window_->m_first_error = false;
+    drive_ordinary_dialog.start ();
+    window_->rigFailure ("Ordinary rig failure", false);
+    drive_ordinary_dialog.stop ();
+
+    if (!require (ordinary_dialog_seen && ordinary_dialog_ok,
+                  "Reused rig failure dialog did not reset default/focus back to Ok or clear prior summary."))
+      return false;
+    if (!waitUntil ([&] {return !window_->m_rigErrorMessageBox.isVisible ();},
+                    "Ordinary rig failure dialog did not close."))
+      return false;
+  }
+
   // Closing the window (as when Switch To restarts with another configuration)
   // must discard any deferred failure without flashing a dialog.
   window_->m_config.transceiver_offline ();

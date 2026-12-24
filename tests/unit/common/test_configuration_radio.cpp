@@ -3,9 +3,14 @@
 #include <QTemporaryDir>
 #include <QSemaphore>
 #include <atomic>
+#include <boost/make_shared.hpp>
 #include <boost/log/core.hpp>
 #include <boost/log/expressions.hpp>
+#include <boost/log/sinks/sync_frontend.hpp>
+#include <boost/log/sinks/text_ostream_backend.hpp>
 #include <boost/log/trivial.hpp>
+#include <sstream>
+#include "WSJTXLogging.hpp"
 #include "OperatingFrequency.hpp"
 #include "TciSimServer.hpp"
 #include "TciSimScript.hpp"
@@ -31,6 +36,7 @@
 // Exercise the private dialog and its auto-connected slots without exposing a test API.
 #include "Configuration.cpp"
 #include "Transceiver/EmulateSplitTransceiver.hpp"
+#include "Transceiver/PollingTransceiver.hpp"
 #include "Transceiver/TransceiverBase.hpp"
 #include "widgets/itoneAndicw.h"
 
@@ -6270,6 +6276,203 @@ private slots:
         QVERIFY (report->isReadOnly ());
         QCOMPARE (report->toPlainText (), summary + "\n\n" + errors);
       }));
+  }
+
+  void frequencyFailureLogsErrorAndIncludesDiagnosticDetails ()
+  {
+    namespace logging = boost::log;
+    using sink_type = logging::sinks::synchronous_sink<logging::sinks::text_ostream_backend>;
+    auto output = boost::make_shared<std::ostringstream> ();
+    auto sink = boost::make_shared<sink_type> ();
+    sink->locked_backend ()->add_stream (output);
+    sink->set_filter (WSJTXLogging::default_filter ());
+    sink->set_formatter (
+      logging::expressions::stream
+      << "[" << logging::expressions::attr<std::string> ("Channel")
+      << "][" << logging::trivial::severity
+      << "] " << logging::expressions::smessage);
+    auto core = logging::core::get ();
+    core->add_sink (sink);
+    QObject sink_guard;
+    connect (&sink_guard, &QObject::destroyed, this, [core, sink] {
+      core->flush ();
+      core->remove_sink (sink);
+    });
+
+    auto& d = dialog ();
+    d.rig_params_.rig_name = QStringLiteral ("DX Lab Suite Commander");
+    d.rig_params_.split_mode = TransceiverFactory::split_mode_rig;
+    d.opened_rig_params_ = d.rig_params_;
+
+    QStringList failure_reasons;
+    QObject spy_scope;
+    connect (configuration_.get (), &Configuration::frequency_failure, &spy_scope,
+             [&] (QString const& reason) {failure_reasons.append (reason);});
+
+    // Case 1: RX poll timeout with fresh mismatching readback.
+    {
+      Keying k {*configuration_, d, TransceiverFactory::split_mode_rig, 14074000};
+      d.frequency_adapter_.resolution (10);
+      d.rig_rx_frequency_ = 14074000;
+      d.observed_rig_tx_ = 14073000;
+      d.observed_rig_split_ = false;
+      QVERIFY (d.transceiver_frequency (14075000, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+      auto const rx_req = k.commands.last ().frequency_request (RigFrequency::Path::Rx);
+      QVERIFY (rx_req);
+      d.handle_frequency_result ({rx_req, RigFrequency::Outcome::Failed,
+                                  RigFrequency::Basis::Readback, 14074500});
+    }
+    core->flush ();
+    QCOMPARE (failure_reasons.size (), 1);
+    auto const rx_lines = failure_reasons.last ().split ('\n');
+    QCOMPARE (rx_lines.size (), 2);
+    QCOMPARE (rx_lines.at (0),
+              QStringLiteral ("Frequency application could not be established. Retry rig control to restore the requested frequency."));
+    QVERIFY2 (rx_lines.at (1).contains ("Path: RX"), qPrintable (rx_lines.at (1)));
+    QVERIFY2 (rx_lines.at (1).contains ("Target: 14.075000 MHz"), qPrintable (rx_lines.at (1)));
+    QVERIFY2 (rx_lines.at (1).contains ("Last readback: 14.074500 MHz"), qPrintable (rx_lines.at (1)));
+    QVERIFY2 (rx_lines.at (1).contains ("Resolution: 10 Hz"), qPrintable (rx_lines.at (1)));
+    QVERIFY2 (rx_lines.at (1).contains ("Outcome: backend=Failed, adapter=Failed"), qPrintable (rx_lines.at (1)));
+
+    auto const rx_log = QString::fromStdString (output->str ());
+    QVERIFY2 (rx_log.contains ("[RIGCTRL][error]"), qPrintable (rx_log));
+    QVERIFY2 (rx_log.contains ("rig=\"DX Lab Suite Commander\""), qPrintable (rx_log));
+    QVERIFY2 (rx_log.contains ("split_mode=Rig"), qPrintable (rx_log));
+    QVERIFY2 (rx_log.contains ("path=RX nominal_target=14075000 rig_target=14075000 applied=14074500 basis=Readback"),
+              qPrintable (rx_log));
+    QVERIFY2 (rx_log.contains ("observed_rx=14074000 observed_tx=14073000 observed_split=OFF resolution_hz=10"),
+              qPrintable (rx_log));
+    QVERIFY2 (rx_log.contains ("backend=Failed adapter=Failed"), qPrintable (rx_log));
+
+    // Case 2: TX failure with no readback (Retained) and polled split OFF.
+    output->str ({});
+    output->clear ();
+    {
+      Keying k {*configuration_, d, TransceiverFactory::split_mode_rig, 14074000};
+      d.frequency_adapter_.resolution (1);
+      QVERIFY (d.transceiver_tx_frequency (14074500, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+      auto const tx_req = k.commands.last ().frequency_request (RigFrequency::Path::Tx);
+      QVERIFY (tx_req);
+      RigFrequency::Result tx_result {tx_req, RigFrequency::Outcome::Failed,
+                                      RigFrequency::Basis::Retained, 0};
+      tx_result.observed_split = false;
+      d.handle_frequency_result (tx_result);
+    }
+    core->flush ();
+    QCOMPARE (failure_reasons.size (), 2);
+    auto const tx_lines = failure_reasons.last ().split ('\n');
+    QCOMPARE (tx_lines.size (), 2);
+    QVERIFY2 (tx_lines.at (1).contains ("Path: TX"), qPrintable (tx_lines.at (1)));
+    QVERIFY2 (tx_lines.at (1).contains ("Target: 14.074500 MHz"), qPrintable (tx_lines.at (1)));
+    QVERIFY2 (tx_lines.at (1).contains ("Last readback: none (Retained)"), qPrintable (tx_lines.at (1)));
+    QVERIFY2 (tx_lines.at (1).contains ("Split: OFF"), qPrintable (tx_lines.at (1)));
+    QVERIFY2 (tx_lines.at (1).contains ("Resolution: 1 Hz"), qPrintable (tx_lines.at (1)));
+
+    auto const tx_log = QString::fromStdString (output->str ());
+    QVERIFY2 (tx_log.contains ("[RIGCTRL][error]"), qPrintable (tx_log));
+    QVERIFY2 (tx_log.contains ("path=TX nominal_target=14074500 rig_target=14074500 applied=0 basis=Retained"),
+              qPrintable (tx_log));
+    QVERIFY2 (!tx_log.contains ("observed_tx="), qPrintable (tx_log));
+    QVERIFY2 (tx_log.contains ("observed_split=OFF resolution_hz=1 backend=Failed adapter=Failed"),
+              qPrintable (tx_log));
+
+    // Case 3: Non-Retained adapter rejection on Fake It uses "reported:" and omits Split.
+    output->str ({});
+    output->clear ();
+    {
+      Keying k {*configuration_, d, TransceiverFactory::split_mode_emulate, 14074000};
+      d.frequency_adapter_.resolution (1);
+      d.observed_rig_split_ = true;
+      QVERIFY (d.transceiver_tx_frequency (14074500, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+      auto const tx_req = k.commands.last ().frequency_request (RigFrequency::Path::Tx);
+      QVERIFY (tx_req);
+      RigFrequency::Result mismatch {tx_req, RigFrequency::Outcome::Established,
+                                     RigFrequency::Basis::BackendOperation, 14074600};
+      d.handle_frequency_result (mismatch);
+    }
+    core->flush ();
+    QCOMPARE (failure_reasons.size (), 3);
+    auto const fake_lines = failure_reasons.last ().split ('\n');
+    QCOMPARE (fake_lines.size (), 2);
+    QVERIFY2 (fake_lines.at (1).contains ("Last readback: none (reported: 14.074600 MHz, BackendOperation)"),
+              qPrintable (fake_lines.at (1)));
+    QVERIFY2 (!fake_lines.at (1).contains ("Split:"), qPrintable (fake_lines.at (1)));
+    QVERIFY2 (fake_lines.at (1).contains ("Outcome: backend=Established, adapter=Failed"),
+              qPrintable (fake_lines.at (1)));
+
+    // Case 4: Real PollingTransceiver through a 3-poll split-stays-off timeout.
+    // Optimistic update_split(true) publishes split=ON via set(), while polls
+    // read split=OFF (withheld while retries_ > 0); poll 3's timeout must still
+    // report Split: OFF / observed_split=OFF rather than the optimistic ON.
+    output->str ({});
+    output->clear ();
+    {
+      struct SplitStaysOffPollingRig final : PollingTransceiver
+      {
+        explicit SplitStaysOffPollingRig (logger_type * logger)
+          : PollingTransceiver {logger, 0, nullptr} {}
+        int do_start () override
+        {
+          update_rx_frequency (14074000, RigFrequency::Basis::Readback);
+          update_split (false);
+          return 0;
+        }
+        void do_stop () override {}
+        void do_frequency (Frequency f, MODE, bool) override {update_rx_frequency (f);}
+        void do_tx_frequency (Frequency tx, MODE, bool) override
+        {
+          update_split (tx != 0);
+          update_other_frequency (tx);
+        }
+        void do_mode (MODE m) override {update_mode (m);}
+        void do_ptt (bool on) override {update_PTT (on);}
+        void do_poll () override
+        {
+          update_rx_frequency (14074000);
+          update_split (false);
+        }
+        bool frequency_readback_expected (RigFrequency::Path path, Frequency target) const override
+        {
+          return path == RigFrequency::Path::Rx || target != 0;
+        }
+      };
+
+      d.rig_params_.rig_name = QStringLiteral ("Hamlib Test Rig");
+      Keying k {*configuration_, d, TransceiverFactory::split_mode_rig, 14074000};
+      d.frequency_adapter_.resolution (1);
+      SplitStaysOffPollingRig polling_rig {&d.transceiver_factory_.logger ()};
+      QObject wire_scope;
+      connect (&polling_rig, &Transceiver::update, &wire_scope,
+               [&] (Transceiver::TransceiverState const& s, unsigned seq) {
+                 d.handle_transceiver_update (s, seq);
+               });
+      connect (&polling_rig, &Transceiver::frequency_result, &wire_scope,
+               [&] (RigFrequency::Result const& r) {
+                 d.handle_frequency_result (r);
+               });
+      connect (&polling_rig, &Transceiver::frequency_observation, &wire_scope,
+               [&] (RigFrequency::Evidence const& e) {
+                 d.handle_frequency_observation (e);
+               });
+      polling_rig.start (0);
+      QVERIFY (d.transceiver_tx_frequency (14074500, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+      polling_rig.set (k.commands.last (), d.transceiver_command_number_);
+      // Optimistic write published split=ON into Configuration's observed_rig_split_.
+      QCOMPARE (d.observed_rig_split_, std::optional<bool> {true});
+      for (int poll = 0; poll < 3; ++poll)
+        QVERIFY (QMetaObject::invokeMethod (&polling_rig, "handle_timeout", Qt::DirectConnection));
+      polling_rig.stop ();
+    }
+    core->flush ();
+    QCOMPARE (failure_reasons.size (), 4);
+    auto const poll_lines = failure_reasons.last ().split ('\n');
+    QCOMPARE (poll_lines.size (), 2);
+    QVERIFY2 (poll_lines.at (1).contains ("Path: TX"), qPrintable (poll_lines.at (1)));
+    QVERIFY2 (poll_lines.at (1).contains ("Last readback: none (Retained)"), qPrintable (poll_lines.at (1)));
+    QVERIFY2 (poll_lines.at (1).contains ("Split: OFF"), qPrintable (poll_lines.at (1)));
+    auto const poll_log = QString::fromStdString (output->str ());
+    QVERIFY2 (poll_log.contains ("observed_split=OFF"), qPrintable (poll_log));
+    QVERIFY2 (!poll_log.contains ("observed_split=ON"), qPrintable (poll_log));
   }
 
   void historySourceDialogStagesRemovalAndShowsLiveStatus ()

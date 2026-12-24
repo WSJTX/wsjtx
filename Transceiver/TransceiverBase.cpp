@@ -517,6 +517,8 @@ void TransceiverBase::startup ()
   CAT_TRACE ("startup\n");
   failure_reported_ = false;
   for (auto& basis : frequency_basis_) basis = RigFrequency::Basis::Retained;
+  for (auto& serial : frequency_readback_serial_) serial = 0;
+  polled_split_.reset ();
   for (auto& result : frequency_results_) result = RigFrequency::Result {};
   QString message;
   try
@@ -670,6 +672,7 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
       return;
     }
   Q_EMIT frequency_result (result);
+  if (index) polled_split_.reset ();
   auto const previous = active_frequency_[index];
   auto const previous_result = active_frequency_result_[index];
   active_frequency_[index] = request;
@@ -736,6 +739,20 @@ void TransceiverBase::frequency_poll_complete ()
           && frequency_polls_remaining_[index] && !--frequency_polls_remaining_[index])
         {
           result.outcome = Outcome::Failed;
+          auto const observed = index ? actual_.tx_frequency () : actual_.frequency ();
+          bool const fresh_readback = frequency_basis_[index] == Basis::Readback
+            && observed != 0
+            && (!result.start_serial || frequency_readback_serial_[index] > *result.start_serial);
+          if (fresh_readback)
+            {
+              result.applied = observed;
+              result.basis = Basis::Readback;
+            }
+          else
+            {
+              result.basis = Basis::Retained;
+            }
+          if (index) result.observed_split = polled_split_;
           Q_EMIT frequency_result (result);
         }
     }
@@ -756,7 +773,9 @@ void TransceiverBase::frequency_evidence (RigFrequency::Path path, Frequency val
     (result.outcome == Outcome::Pending ? result.request : Request {});
   if (pending && basis == Basis::BackendOperation
       && frequency_readback_expected (path, pending.target)) return;
-  Q_EMIT frequency_observation (Evidence {pending ? pending.generation : frequency_generation_, ++frequency_serial_,
+  auto const serial = ++frequency_serial_;
+  if (basis == Basis::Readback) frequency_readback_serial_[index] = serial;
+  Q_EMIT frequency_observation (Evidence {pending ? pending.generation : frequency_generation_, serial,
     pending ? pending.path : path, value, basis, pending});
   if (pending && same_operation (result.request, pending)
       && within_resolution (value, pending.target, frequency_resolution_))
@@ -792,6 +811,8 @@ void TransceiverBase::update_split (bool state)
 {
   CAT_TRACE ("state: " << state);
   actual_.split (state);
+  if (!active_frequency_[1] && !frequency_setter_depth_[1])
+    polled_split_ = state;
   if (!state) partial_split_ = false;
 }
 

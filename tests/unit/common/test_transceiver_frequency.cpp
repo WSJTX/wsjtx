@@ -1418,6 +1418,86 @@ private Q_SLOTS:
     QCOMPARE (results.size (), before_polls);
   }
 
+  void poll_timeout_reports_only_fresh_readback ()
+  {
+    Transceiver::logger_type logger;
+    FrequencyRig rig {&logger};
+    rig.start (1);
+    rig.readback_expected = true;
+    QSignalSpy results {&rig, &Transceiver::frequency_result};
+
+    // Fresh mismatching RX readback must be reported with Basis::Readback.
+    auto rx_only = request (10, 14075000, 0);
+    rx_only.frequency_request (Path::Tx, {});
+    rig.set (rx_only, 2);
+    rig.observe_rx (14074500);
+    for (int i = 0; i < 3; ++i) rig.poll_complete ();
+    auto const rx_failed = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (rx_failed.request.id, quint64 {10});
+    QCOMPARE (rx_failed.outcome, Outcome::Failed);
+    QCOMPARE (rx_failed.basis, Basis::Readback);
+    QCOMPARE (rx_failed.applied, Radio::Frequency {14074500});
+
+    // Optimistic TX update with no subsequent TX readback (even while RX polls
+    // continue and report split still OFF) must keep the pre-write value,
+    // Basis::Retained, and the polled split state (not optimistic split ON).
+    rig.start (3);
+    rig.observe_tx (14074100);
+    State tx_only;
+    tx_only.online (true);
+    tx_only.frequency (14074000);
+    tx_only.rx_frequency_command (false);
+    tx_only.tx_frequency (14074500);
+    tx_only.split (true);
+    tx_only.frequency_request ({1, 20, Path::Tx, 14074500});
+    rig.set (tx_only, 4);
+    for (int i = 0; i < 3; ++i)
+      {
+        rig.observe_rx (14074000);
+        rig.observe_split (false);
+        rig.poll_complete ();
+      }
+    auto const tx_failed = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (tx_failed.request.id, quint64 {20});
+    QCOMPARE (tx_failed.outcome, Outcome::Failed);
+    QCOMPARE (tx_failed.basis, Basis::Retained);
+    QCOMPARE (tx_failed.applied, Radio::Frequency {14074100});
+    QCOMPARE (tx_failed.observed_split, std::optional<bool> {false});
+
+    // A zero TX readback (e.g. VFO B reported as 0) must not count as a fresh
+    // readback, and omitting split polls after the TX write leaves observed_split empty.
+    rig.start (5);
+    rig.observe_tx (14074100);
+    tx_only.frequency_request ({1, 21, Path::Tx, 14074600});
+    tx_only.tx_frequency (14074600);
+    rig.set (tx_only, 6);
+    for (int i = 0; i < 3; ++i)
+      {
+        rig.observe_tx (0);
+        rig.poll_complete ();
+      }
+    auto const zero_tx_failed = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (zero_tx_failed.request.id, quint64 {21});
+    QCOMPARE (zero_tx_failed.outcome, Outcome::Failed);
+    QCOMPARE (zero_tx_failed.basis, Basis::Retained);
+    QCOMPARE (zero_tx_failed.applied, Radio::Frequency {14074100});
+    QVERIFY (!zero_tx_failed.observed_split.has_value ());
+
+    // A setter that leaves prior Basis::Readback untouched without a fresh poll
+    // must still report Basis::Retained on timeout.
+    rig.start (7);
+    rig.rx_operation = [] (Radio::Frequency) {};
+    auto silent_rx = request (30, 14076000, 0);
+    silent_rx.frequency_request (Path::Tx, {});
+    rig.set (silent_rx, 8);
+    for (int i = 0; i < 3; ++i) rig.poll_complete ();
+    auto const silent_failed = qvariant_cast<Result> (results.last ().at (0));
+    QCOMPARE (silent_failed.request.id, quint64 {30});
+    QCOMPARE (silent_failed.outcome, Outcome::Failed);
+    QCOMPARE (silent_failed.basis, Basis::Retained);
+    QCOMPARE (silent_failed.applied, Radio::Frequency {14074000});
+  }
+
   void repeated_nested_failure_is_reported_once_per_connection ()
   {
     Transceiver::logger_type logger;

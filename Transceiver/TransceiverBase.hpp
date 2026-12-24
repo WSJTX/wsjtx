@@ -261,6 +261,8 @@ private:
   RigFrequency::Result * active_frequency_result_[2] {nullptr, nullptr};
   RigFrequency::Result frequency_results_[2];
   RigFrequency::Basis frequency_basis_[2] {RigFrequency::Basis::Retained, RigFrequency::Basis::Retained};
+  quint64 frequency_readback_serial_[2] {0, 0};
+  std::optional<bool> polled_split_;
   unsigned frequency_polls_remaining_[2] {0, 0};
   quint64 frequency_generation_ {0};
   quint64 frequency_serial_ {0};
