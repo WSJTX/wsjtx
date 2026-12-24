@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
@@ -410,14 +411,14 @@ private Q_SLOTS:
     QVERIFY (!(window.windowFlags () & Qt::WindowMinMaxButtonsHint));
     window.setAttribute (Qt::WA_DontShowOnScreen);
     window.show ();
-    window.move (QPoint {30, 50});
+    window.move (window.screen ()->availableGeometry ().topLeft () + QPoint {30, 50});
+    auto const reachableGeometry = window.geometry ();
     QTest::keyClick (&window, Qt::Key_Escape);
     QVERIFY (!window.isVisible ());
     auto const saved = settings.value ("SunNoise/window/geometryTabs").toByteArray ();
-    QWidget expected;
-    QVERIFY (expected.restoreGeometry (saved));
+    QVERIFY (!saved.isEmpty ());
     SunNoiseDialog restored {&settings};
-    QCOMPARE (restored.geometry (), expected.geometry ());
+    QCOMPARE (restored.geometry (), reachableGeometry);
 
     {
       ToolWindowTestHost host;
