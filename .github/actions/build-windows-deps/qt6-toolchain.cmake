@@ -33,3 +33,4 @@ set (FEATURE_windeployqt OFF CACHE BOOL "Qt Windows deployment tool")
 
 set (FEATURE_direct2d1_1 OFF CACHE BOOL "Qt Direct2D platform plugin")
 set (FEATURE_dbus OFF CACHE BOOL "Qt D-Bus support")
+set (FEATURE_qmake OFF CACHE BOOL "Qt qmake build tool")
