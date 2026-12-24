@@ -1017,7 +1017,16 @@ bool OperatingBandApplicationTestController::radioIqDial ()
   auto const ft4 = window_->m_operatingFrequency.rx ();
   if (!require (ft4 == 7047500 && window_->m_resumeDial == ft4,
                 "FT4 did not take its dial in the band to be restored, or the restore would undo it.")) return false;
-  window_->abandonRigRestore ();
+
+  // Monitor turned on before the radio was back: the restore asks the new connection for its audio
+  window_->monitor (true);
+  int toggled {0};
+  auto const counting = connect (window_->ui->monitorButton, &QAbstractButton::toggled, this, [&toggled] {++toggled;});
+  window_->resumeMonitorAfterRigRestart ();
+  disconnect (counting);
+  if (!require (window_->m_monitoring && toggled == 2 && !window_->m_resumeMonitorAfterRig,
+                "The restore left Monitor on without asking for the audio of the new connection.")) return false;
+  if (!waitForFrequency (settled, "The restored dial did not settle.")) return false;
   window_->ui->actionFT8->trigger ();
   if (!waitForFrequency (settled, "The return to FT8 did not finish.")) return false;
 

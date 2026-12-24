@@ -4142,7 +4142,6 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
         m_resumeMonitorAfterRig = true;
         m_resumeMonitorWanted = true;          // Monitor always comes back, also when a transmission was running
         m_resumeMonitorRigOnline = false;
-        m_resumeMonitorCycle = false;          // it is turned off below
       }
     else if (!next_iq_audio)
       abandonRigRestore ();
@@ -6390,10 +6389,11 @@ void MainWindow::resumeMonitorAfterRigRestart ()
       // A band chosen since the rig was closed gets its antennas from iqBandWatch, as after any
       // band change.
       if (!dial || m_config.bands ()->find (dial) == m_iqBand) iqResendAntennas ();
-      // Monitor may already be on: the rig coming online again counts as a start-up, which turns it on.
-      if (m_resumeMonitorWanted && m_resumeMonitorCycle && m_monitoring) on_monitorButton_clicked (false);
-      m_resumeMonitorCycle = false;
-      if (m_resumeMonitorWanted && !m_monitoring) on_monitorButton_clicked (true);
+      // Monitor may already be on: a mode change turns it on, also while no radio is connected to
+      // take the request for its audio. Off and on asks the new connection.
+      bool const on = m_resumeMonitorWanted || m_monitoring;
+      if (m_monitoring) on_monitorButton_clicked (false);
+      if (on) on_monitorButton_clicked (true);
     }
   // Monitor restores the dial only when "Monitor returns to last used frequency" is set; the dial
   // this application had is requested again in any case, which also prepares the radio mode.
@@ -6438,7 +6438,6 @@ void MainWindow::beginRigRestore (bool stop_monitor)
   m_resumeMonitorRigOnline = false;
   m_resumeMonitorAfterRig = true;
   holdTxForRigRestore ();
-  m_resumeMonitorCycle = !stop_monitor;
   if (stop_monitor && m_monitoring) on_monitorButton_clicked (false);
 }
 

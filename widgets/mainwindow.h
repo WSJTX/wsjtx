@@ -1827,7 +1827,6 @@ private:
   bool m_resumeMonitorAfterRig {false};
   bool m_resumeMonitorWanted {false};     // the restore turns Monitor on (after a lost connection: it was on)
   bool m_resumeMonitorRigOnline {false};
-  bool m_resumeMonitorCycle {false};      // Monitor was left on: the restore turns it off and on for the new connection
   Frequency m_resumeDial {0};
   int m_resumeDialTries {0};              // requests of the dial that the application refused
   QTimer rigTuneTimer;
