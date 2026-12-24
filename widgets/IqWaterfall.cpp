@@ -1,6 +1,7 @@
 #include "IqWaterfall.hpp"
 
 #include "Audio/IqStreamRate.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -185,7 +186,7 @@ IqWaterfall::IqWaterfall (QSettings * settings, QWidget * parent)
       channels_box_->setValue (channels_wanted_);
       panel_h_ = std::max (150, std::min (800, settings_->value ("PanelHeight", panel_height).toInt ()));
       antenna = std::max (1, std::min (antenna_box_->count (), settings_->value ("RxAntenna", 1).toInt ()));
-      restoreGeometry (settings_->value ("Geometry").toByteArray ());
+      WindowGeometryGuard::restore (*this, settings_->value ("Geometry").toByteArray ());
       settings_->endGroup ();
     }
   else

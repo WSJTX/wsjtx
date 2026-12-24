@@ -10,6 +10,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <vector>
 
 #include "Audio/IqSpectrum.hpp"
