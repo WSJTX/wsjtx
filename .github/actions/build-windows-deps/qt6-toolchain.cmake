@@ -30,3 +30,5 @@ set (FEATURE_androiddeployqt OFF CACHE BOOL "Qt Android deployment tools")
 set (FEATURE_wasmdeployqt OFF CACHE BOOL "Qt WebAssembly deployment tool")
 set (FEATURE_harmonydeployqt OFF CACHE BOOL "Qt HarmonyOS deployment tools")
 set (FEATURE_windeployqt OFF CACHE BOOL "Qt Windows deployment tool")
+
+set (FEATURE_direct2d1_1 OFF CACHE BOOL "Qt Direct2D platform plugin")
