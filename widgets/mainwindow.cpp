@@ -4152,7 +4152,10 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     if (receive_source_changed) m_localInputFailureGeneration.reset ();
     if (receive_source_changed && !rxFromRadio ()) Q_EMIT stopAudioInputStream ();
     if (receive_source_changed && next_rx_from_radio)
-      Q_EMIT m_config.transceiver_audio (false);
+      {
+        if (next_tci_audio) Q_EMIT m_config.transceiver_period (m_TRperiod);
+        Q_EMIT m_config.transceiver_audio (false);
+      }
     m_tci_audio = next_tci_audio;
     bool const iq_changed = m_iq_audio != next_iq_audio;
     m_iq_audio = next_iq_audio;

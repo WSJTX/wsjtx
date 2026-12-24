@@ -1186,7 +1186,6 @@ private:
   Q_SLOT void handle_leavingSettings ();
   Q_SLOT void on_calibration_slope_ppm_spin_box_valueChanged (double);
   Q_SLOT void handle_transceiver_tciframeswritten (qint64);
-  Q_SLOT void handle_transceiver_tci_mod_active (bool);
   Q_SLOT void handle_transceiver_update (TransceiverState const&, unsigned sequence_number);
   Q_SLOT void handle_transceiver_failure (QString const& reason);
   Q_SLOT void on_DXCC_check_box_toggled (bool);
@@ -2313,7 +2312,6 @@ void Configuration::transceiver_period (double period)
   qDebug () << "Configuration::transceiver_period:" << period << m_->cached_rig_state_;
 #endif
 
-  if (!m_->can_control_rig ("transceiver_period")) return;
   m_->transceiver_period (period);
 }
 
@@ -8442,13 +8440,14 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
             {0, calibration_.intercept, calibration_.slope_ppm, !frequency_calibration_disabled_});
 
           auto const txvolume = cached_rig_state_.txvolume ();
+          auto const period = cached_rig_state_.period ();
           auto const receive_policy = cached_rig_state_.receive_policy ();
           auto const receive_context = cached_rig_state_.receive_context ();
 
-          // create a new Transceiver object
+          // TCI can receive audio as soon as its stream opens.
           std::shared_ptr<HamlibStreamSession> stream_session;
           auto rig = transceiver_factory_.create (
-            rig_data, transceiver_thread_, &stream_session);
+            rig_data, transceiver_thread_, &stream_session, period);
           auto const generation = ++rig_generation_;
           rig_instance_generation_ = generation;
           opened_rig_parameters_ = rig_data;
@@ -8474,6 +8473,7 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
             hamlib_stream_session_);
           cached_rig_state_ = Transceiver::TransceiverState {};
           cached_rig_state_.txvolume (txvolume);
+          cached_rig_state_.period (period);
           cached_rig_state_.receive_policy (receive_policy);
           cached_rig_state_.receive_context (receive_context);
           // the control's value, which outside Settings is the accepted one: Test CAT opens the rig
@@ -8522,7 +8522,10 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
                                        self_, &Configuration::continuousReceptionStopped);
           rig_connections_ << connect (rig.get (), &Transceiver::continuousReceiveDrained,
                                        self_, &Configuration::continuousReceiveDrained);
-          rig_connections_ << connect (rig.get (), &Transceiver::tci_mod_active, this, &Configuration::impl::handle_transceiver_tci_mod_active);
+          rig_connections_ << connect (rig.get (), &Transceiver::tci_mod_active, this,
+            [this, generation] (bool active) {
+              if (generation == rig_generation_) Q_EMIT self_->transceiver_TCImodActive (active);
+            });
           rig_connections_ << connect (rig.get (), &Transceiver::txSourceCommitted, self_, &Configuration::txSourceCommitted);
           rig_connections_ << connect (rig.get (), &Transceiver::rawTxPlayoutSnapshot, self_, &Configuration::rawTxPlayoutSnapshot);
           rig_connections_ << connect (rig.get (), &Transceiver::jtty_drained, self_, &Configuration::transceiver_jtty_drained);
@@ -9189,9 +9192,9 @@ void Configuration::impl::transceiver_tune (bool on)
 
 void Configuration::impl::transceiver_period (double period)
 {
-  cached_rig_state_.online (true); // we want the rig online
-//    printf("%s(%0.1f) Configuration #:%d period: %0.1f cached: %0.1f\n",QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),transceiver_command_number_+1,period,cached_rig_state_.period());
   cached_rig_state_.period (period);
+  if (!rig_active_) return;
+  cached_rig_state_.online (true);
   send_transceiver ();
 }
 
@@ -9358,11 +9361,6 @@ void Configuration::impl::handle_transceiver_tciframeswritten (qint64 count)
   Q_EMIT self_->transceiver_TCIframesWritten (count);
 }
 
-void Configuration::impl::handle_transceiver_tci_mod_active (bool on)
-{
-  Q_EMIT self_->transceiver_TCImodActive (on);
-}
-
 void Configuration::impl::handle_leavingSettings ()
 {
   Q_EMIT self_->leavingSettings (true);
@@ -9507,6 +9505,8 @@ void Configuration::impl::close_rig (bool failed)
       rig_active_ = false;
       if (opened_rig_has_radio_iq ())
         radio_iq_closed_at_.start ();
+      if (transceiver_factory_.CAT_port_type (opened_rig_params_.rig_name) == TransceiverFactory::Capabilities::tci)
+        Q_EMIT self_->transceiver_TCImodActive (false);
       Q_EMIT self_->transceiver_closing (failed);
       set_cat_test_state (Theme::State::Error);
       LOG_TRACE ("emitting stop_transceiver");

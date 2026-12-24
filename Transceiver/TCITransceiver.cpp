@@ -185,7 +185,7 @@ void TCITransceiver::register_transceivers (logger_type *, TransceiverFactory::T
 
 TCITransceiver::TCITransceiver (logger_type * logger, std::unique_ptr<TransceiverBase> wrapped,QString const& rignr,
                                QString const& address, bool use_for_ptt,
-                               int poll_interval, QObject * parent, UtcClock utc_clock)
+                               int poll_interval, QObject * parent, UtcClock utc_clock, double initial_period)
   : PollingTransceiver {logger, poll_interval, parent}
   , wrapped_ {std::move (wrapped)}
   , rx_ {rignr}
@@ -238,6 +238,7 @@ TCITransceiver::TCITransceiver (logger_type * logger, std::unique_ptr<Transceive
   , tci_loop7_ {nullptr}
   , tci_timer8_ {nullptr}
   , tci_loop8_ {nullptr}
+  , m_period {initial_period}
   , m_downSampleFactor {4}
   , m_buffer ((m_downSampleFactor > 1) ?
               new short [max_buffer_size * m_downSampleFactor] : nullptr)
@@ -586,6 +587,7 @@ void TCITransceiver::do_stop ()
   Q_ASSERT (QThread::currentThread () == thread ());
   abort_split_wait ();
   auto const session = split_session_;
+  if (m_state != Idle) do_modulator_stop (true);
   bool const endingContinuous = m_receivePolicy == ReceivePolicy::ContinuousJtty;
   if (m_receivePolicy == ReceivePolicy::ContinuousJtty) audio_ = false;
   receive_discontinuity (JttyReceiveReason::SourceChanged);
@@ -2033,6 +2035,10 @@ void TCITransceiver::do_modulator_start (TxEvidence::TxRequest const& request)
   if (m_state != Idle) {
     throw error {tr ("TCI modulator not Idle")};
   }
+  bool const timed = !request.tuning && request.mode != QStringLiteral ("JTTY");
+  auto const period_ms = 1000.0 * request.tr_period_s;
+  if (timed && !(period_ms >= 1.0 && period_ms <= std::numeric_limits<int>::max ()))
+    throw error {tr ("Invalid TCI transmit period")};
   m_quickClose = false;
   m_txMode = request.mode;
   m_jttyLastProgress = {};
@@ -2067,10 +2073,10 @@ void TCITransceiver::do_modulator_start (TxEvidence::TxRequest const& request)
   m_ic = 0;
   m_silentFrames = 0;
   m_state = Active;
-  if (!m_tuning)
+  if (timed)
     {
       qint64 const ms0 = utc_msecs () % 86400000;
-      unsigned const mstr = ms0 % int (1000.0 * m_period);
+      unsigned const mstr = ms0 % int (period_ms);
       if (mstr > delay_ms)
         m_ic = qint64 (mstr - delay_ms) * (audioSampleRate / 1000);
       if (m_ic == 0 && request.synchronize)
@@ -2091,7 +2097,7 @@ void TCITransceiver::do_modulator_start (TxEvidence::TxRequest const& request)
   m_tciFinalSnapshotEmitted = false;
   printf ("%s TCI modulator mode=%s period=%.3f startdelay_ms=%u ASR=%u m_ic=%lld s_Frames=%lld synchronize=%d m_tuning=%d State=%d\n",
           QDateTime::fromMSecsSinceEpoch (m_tciStartMsecs, Qt::UTC).toString ("hh:mm:ss.zzz").toStdString ().c_str (),
-          m_txMode.toStdString ().c_str (), m_period, delay_ms, audioSampleRate,
+          m_txMode.toStdString ().c_str (), m_TRperiod, delay_ms, audioSampleRate,
           static_cast<long long> (m_ic), static_cast<long long> (m_silentFrames),
           request.synchronize, m_tuning, m_state);
   if (m_txMode == "JTTY" && !m_tuning && !m_jttyDrainTimer->isActive ()) m_jttyDrainTimer->start ();

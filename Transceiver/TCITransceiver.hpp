@@ -40,7 +40,7 @@ public:
   explicit TCITransceiver (logger_type * logger, std::unique_ptr<TransceiverBase> wrapped, QString const& rignr,
                                            QString const& address, bool use_for_ptt,
                                            int poll_interval, QObject * parent = nullptr,
-                                           UtcClock utc_clock = {});
+                                           UtcClock utc_clock = {}, double initial_period = 15.0);
 
 enum Tci_Cmd {
 Cmd_Unknown,
@@ -331,7 +331,7 @@ private:
   // Receive audio buffering
     void clear ();                // discard buffer contents
 
-  double m_period = 15.0;
+  double m_period;
   qint64 utc_msecs () const;
   UtcClock utc_clock_;
   ReceiveAudioProducer m_receiveAudioProducer;

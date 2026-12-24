@@ -820,6 +820,8 @@ private slots:
     QVERIFY2 (audio.rms (256) > 0.6, "Tune must produce audio even late in a 120-second cycle");
     QVERIFY (audio.rms (0, 32) < 0.03);
     QVERIFY (audio.active);
+    QVERIFY (harness.stop ());
+    QVERIFY (!audio.active);
   }
 
   void tune_continues_beyond_message_limit ()
@@ -1019,33 +1021,47 @@ private slots:
     QCOMPARE (drain_count, 1);
   }
 
-  void timed_ft8_retains_start_offset_and_finite_waveform_data ()
+  void timed_messages_use_the_transmit_period_data ()
   {
+    QTest::addColumn<QString> ("mode");
+    QTest::addColumn<double> ("receivePeriod");
     QTest::addColumn<qint64> ("now");
     QTest::addColumn<bool> ("synchronize");
     QTest::addColumn<int> ("silent");
     QTest::addColumn<int> ("offset");
-    QTest::newRow ("early-synchronized") << qint64 (100) << true << 19200 << 0;
-    QTest::newRow ("late-synchronized") << qint64 (1000) << true << 0 << 24000;
-    QTest::newRow ("late-unsynchronized") << qint64 (1000) << false << 0 << 24000;
-    QTest::newRow ("early-unsynchronized") << qint64 (100) << false << 0 << 0;
+    QTest::newRow ("early-synchronized") << QString {"FT8"} << 15.0 << qint64 (100) << true << 19200 << 0;
+    QTest::newRow ("late-synchronized") << QString {"FT8"} << 15.0 << qint64 (1000) << true << 0 << 24000;
+    QTest::newRow ("late-unsynchronized") << QString {"FT8"} << 15.0 << qint64 (1000) << false << 0 << 24000;
+    QTest::newRow ("early-unsynchronized") << QString {"FT8"} << 15.0 << qint64 (100) << false << 0 << 0;
+    QTest::newRow ("ft4-stale-receive-period") << QString {"FT4"} << 120.0 << qint64 (7900) << true << 0 << 4800;
+    QTest::newRow ("ft8-stale-receive-period") << QString {"FT8"} << 120.0 << qint64 (15600) << true << 0 << 4800;
   }
 
-  void timed_ft8_retains_start_offset_and_finite_waveform ()
+  void timed_messages_use_the_transmit_period ()
   {
+    QFETCH (QString, mode);
+    QFETCH (double, receivePeriod);
     QFETCH (qint64, now);
     QFETCH (bool, synchronize);
     QFETCH (int, silent);
     QFETCH (int, offset);
-    qint64 constexpr endpoint = 79 * 4 * 1920;
+    TxEvidence::TxRequest request;
+    request.mode = mode;
+    request.synchronize = synchronize;
+    if (mode == "FT4")
+      {
+        request.symbols_length = 105;
+        request.frames_per_symbol = 576;
+        request.tone_spacing = -2.0;
+      }
+    request.tr_period_s = mode == "FT4" ? 7.5 : 15.0;
+    auto const endpoint = qint64 (request.symbols_length * 4 * request.frames_per_symbol);
     for (int i = 0; i <= endpoint; ++i) foxcom_.wave[i] = 0.2f + 0.1f * (i % 17) / 16;
     RigHarness harness {clocked_rig_factory (now)};
     QVERIFY (harness.listen ());
     QVERIFY (harness.start ());
     AudioProbe audio {harness};
-    TxEvidence::TxRequest request;
-    request.synchronize = synchronize;
-    audio.start (request, 15);
+    audio.start (request, receivePeriod);
     QCOMPARE (audio.commitment.committed_end_sample, silent + endpoint - offset);
     QVERIFY (audio.commitment.target_known);
     qint64 position {0};

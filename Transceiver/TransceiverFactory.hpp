@@ -197,7 +197,8 @@ public:
   //
   std::unique_ptr<Transceiver> create (
     ParameterPack const&, QThread * target_thread = nullptr,
-    std::shared_ptr<HamlibStreamSession> * stream_session = nullptr);
+    std::shared_ptr<HamlibStreamSession> * stream_session = nullptr,
+    double tci_period = 15.0);
   
   Transceiver::logger_type& logger () { return logger_; }
   

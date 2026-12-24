@@ -14,6 +14,7 @@
 #include "OperatingFrequency.hpp"
 #include "TciSimServer.hpp"
 #include "TciSimScript.hpp"
+#include "Transceiver/TCIStream.hpp"
 #include <QThreadPool>
 #include <QScrollBar>
 #include <QSet>
@@ -1372,6 +1373,123 @@ private slots:
     QCOMPARE (app.catThread.load (), dialog ().transceiver_thread_);
     QVERIFY (app.catThread.load () != QThread::currentThread ());
     QVERIFY (!app.wrongThread.load ());
+  }
+
+  void tciReconnectRetainsAudioPeriod_data ()
+  {
+    QTest::addColumn<double> ("period");
+    QTest::addColumn<bool> ("dropWhileModulating");
+    QTest::newRow ("FT8-receiving") << 15.0 << false;
+    QTest::newRow ("FT4-transmitting") << 7.5 << true;
+  }
+
+  void tciReconnectRetainsAudioPeriod ()
+  {
+    QFETCH (double, period);
+    QFETCH (bool, dropWhileModulating);
+    session_.reset (new FrequencySession {*configuration_});
+    auto& s = *session_;
+    auto& d = dialog ();
+    QVERIFY (s.server.listen ());
+    connect (&s.server, &TciSimServer::text_received, &s, [&s] (QString const& raw, int) {
+      for (auto const& message : raw.split (';', Qt::SkipEmptyParts))
+        if (message == "audio_start:0" || message == "audio_stop:0")
+          s.server.send_text (message);
+    });
+    ui ().rig_combo_box->setCurrentText ("TCI Client RX1");
+    ui ().CAT_port_combo_box->setEditText (QString {"127.0.0.1:%1"}.arg (s.server.port ()));
+    ui ().PTT_CAT_radio_button->setChecked (true);
+    ui ().split_none_radio_button->setChecked (true);
+    ui ().tci_audio_check_box->setChecked (true);
+    ui ().CAT_poll_interval_spin_box->setValue (1);
+    d.rig_params_ = d.gather_rig_data ();
+    d.rig_is_dummy_ = false;
+    if (!dropWhileModulating) configuration_->transceiver_period (period);
+
+    QList<bool> activity;
+    ReceiveAudio received;
+    QObject observer;
+    connect (configuration_.get (), &Configuration::transceiver_TCImodActive, &observer,
+      [&activity] (bool active) {activity.append (active);});
+    connect (configuration_.get (), &Configuration::transceiverReceiveAudio, &observer,
+      [&received] (ReceiveAudio const& audio) {received = audio;});
+    if (dropWhileModulating)
+      connect (configuration_.get (), &Configuration::transceiver_closing, &observer,
+        [&d] (bool failed) {
+          if (!failed) return;
+          auto * retiring = d.rig_instance_.data ();
+          QVERIFY (retiring);
+          // Queue an activity report while the retiring adapter is still connected to Configuration.
+          QVERIFY (QMetaObject::invokeMethod (retiring, [retiring] {
+            Q_EMIT retiring->tci_mod_active (true);
+          }, Qt::BlockingQueuedConnection));
+        });
+
+    QVERIFY (configuration_->transceiver_online ());
+    QVERIFY (s.server.wait_for ([&] {return s.previous.online || !s.failures.isEmpty ();}, 7000));
+    QVERIFY2 (s.previous.online && s.failures.isEmpty (), qPrintable (s.failures.join ("; ")));
+
+    if (dropWhileModulating)
+      {
+        configuration_->transceiver_period (period);
+        QVERIFY (s.server.wait_for ([&] {return configuration_->radio_mode_ready ();}, 5000));
+        configuration_->transceiver_ptt (true);
+        QVERIFY (s.server.wait_for ([&] {return s.activity.rigPtt || !s.failures.isEmpty ();}, 5000));
+        QVERIFY (s.activity.rigPtt);
+        TxEvidence::TxRequest request;
+        request.mode = "FT4";
+        request.tr_period_s = period;
+        request.symbols_length = 105;
+        request.frames_per_symbol = 576;
+        configuration_->transceiver_modulator_start (request);
+        QVERIFY (s.server.wait_for ([&] {return !activity.isEmpty ();}, 5000));
+        QCOMPARE (activity, (QList<bool> {true}));
+      }
+
+    QByteArray rxPacket;
+    QVERIFY (TciStream::prepare_float_frame (&rxPacket, TciStream::MaxFloatSamples));
+    auto * header = TciStream::header (&rxPacket);
+    header->receiver = 0;
+    header->sampleRate = 48000;
+    header->format = TciStream::Float32Format;
+    header->type = TciStream::RxAudioStream;
+    header->length = TciStream::MaxFloatSamples;
+    header->channels = 2;
+    auto const pullReceiveBlock = [&] {
+      received.reset ();
+      for (int i = 0; i < 8; ++i)
+        if (!s.server.send_binary (rxPacket)) return false;
+      return s.server.wait_for ([&] {return bool (received);}, 5000);
+    };
+
+    if (!dropWhileModulating)
+      {
+        QVERIFY (pullReceiveBlock ());
+        QCOMPARE (received->periodFrames, int (period * RX_SAMPLE_RATE));
+      }
+
+    auto const connection = s.server.connection_generation ();
+    s.server.abort_client ();
+    QVERIFY (s.server.wait_for ([&] {
+      return !s.failures.isEmpty () && !d.rig_teardown_pending_;
+    }, 8000));
+    s.previous.online = false;
+    QVERIFY (configuration_->transceiver_online ());
+    QVERIFY (s.server.wait_for ([&] {
+      return s.server.connection_generation () > connection && s.previous.online;
+    }, 7000));
+    QVERIFY (!s.activity.rigPtt);
+
+    QVERIFY (pullReceiveBlock ());
+    QCOMPARE (received->periodFrames, int (period * RX_SAMPLE_RATE));
+    if (dropWhileModulating) QCOMPARE (activity, (QList<bool> {true, false}));
+
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    configuration_->transceiver_audio (true);
+    QCOMPARE (commands.size (), 1);
+    auto const monitor = commands.constFirst ().constFirst ().value<Transceiver::TransceiverState> ();
+    QVERIFY (monitor.audio ());
+    QCOMPARE (monitor.period (), period);
   }
 
   void reconnectDiscardsPendingFrequencyApplication_data ()
