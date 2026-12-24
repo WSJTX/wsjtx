@@ -264,7 +264,7 @@ void TestAstro::recovers_unavailable_position_data ()
       QTest::newRow (qPrintable (QString {"below-screens"} + suffix))
         << QPoint {bounds.left (), bounds.bottom () + 1000} << tracking;
       QTest::newRow (qPrintable (QString {"hidden-title-bar"} + suffix))
-        << QPoint {bounds.left (), bounds.top () - 10} << tracking;
+        << QPoint {bounds.left (), bounds.top () - 75} << tracking;
       QTest::newRow (qPrintable (QString {"clipped-right-edge"} + suffix))
         << QPoint {bounds.right () - 10, bounds.top ()} << tracking;
       QTest::newRow (qPrintable (QString {"clipped-bottom-edge"} + suffix))
@@ -329,14 +329,8 @@ void TestAstro::keeps_title_bar_visible_after_layout_growth ()
   QCoreApplication::processEvents ();
   auto const frame = window.frameGeometry ();
   QVERIFY (frame.height () > initial_height);
-  bool accessible = false;
-  for (auto screen : QGuiApplication::screens ())
-    {
-      auto const bounds = screen->availableGeometry ();
-      accessible |= bounds.contains (frame.topLeft ())
-        && frame.intersected (bounds).size () == frame.size ().boundedTo (bounds.size ());
-    }
-  QVERIFY (accessible);
+  QVERIFY (available.contains (frame.topLeft ()));
+  QVERIFY (frame.intersected (available).height () >= initial_height);
 }
 
 QTEST_MAIN (TestAstro)

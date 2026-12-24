@@ -1,4 +1,5 @@
 #include "activeStations.h"
+#include "WindowGeometryGuard.hpp"
 
 #include <QSettings>
 #include <QApplication>
@@ -150,7 +151,7 @@ void ActiveStations::read_settings ()
   if (isWindow ())
     {
       auto const geom = settings_->value ("window/geometry").toByteArray ();
-      if (!geom.isEmpty ()) restoreGeometry (geom);
+      WindowGeometryGuard::restore (*this, geom);
     }
   ui->sbMaxRecent->setValue(settings_->value("MaxRecent",10).toInt());
   ui->sbMaxAge->setValue(settings_->value("MaxAge",10).toInt());

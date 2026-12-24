@@ -606,6 +606,41 @@ private Q_SLOTS:
       }
   }
 
+  void adsRestoresReachableFloatingGeometry ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    auto const available = QApplication::primaryScreen ()->availableGeometry ();
+    QRect savedFrame;
+    {
+      QMainWindow mainWindow;
+      mainWindow.setCentralWidget (new QWidget {&mainWindow});
+      WideGraphHost host {mainWindow, settings};
+      host.workspace.resetLayout ();
+      auto * floating = host.dock->floatingDockContainer ();
+      QVERIFY (floating);
+      floating->setAttribute (Qt::WA_DontShowOnScreen);
+      floating->move (available.topLeft () + QPoint {-150, 100});
+      savedFrame = floating->frameGeometry ();
+      QVERIFY (savedFrame.left () < available.left ());
+      QVERIFY (savedFrame.intersected (available).width () >= 48);
+      host.workspace.saveLayout (settings);
+    }
+    {
+      QMainWindow mainWindow;
+      mainWindow.setCentralWidget (new QWidget {&mainWindow});
+      WideGraphHost host {mainWindow, settings};
+      QVERIFY (host.workspace.restoreLayout (settings));
+      QVERIFY (host.dock->isClosed ());
+      auto * floating = host.dock->floatingDockContainer ();
+      QVERIFY (floating);
+      floating->setAttribute (Qt::WA_DontShowOnScreen);
+      DockWorkspace::ensureVisible (host.dock);
+      QCOMPARE (floating->frameGeometry (), savedFrame);
+    }
+  }
+
   void adsDockHostMigrationPersistenceEscapeAndReset ()
   {
     QTemporaryDir directory;

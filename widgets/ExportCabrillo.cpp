@@ -1,4 +1,5 @@
 #include "ExportCabrillo.h"
+#include "WindowGeometryGuard.hpp"
 
 #include <QApplication>
 #include <QFileDialog>
@@ -37,7 +38,7 @@ ExportCabrillo::~ExportCabrillo ()
 void ExportCabrillo::read_settings ()
 {
   SettingsGroup group {settings_, "ExportCabrillo"};
-  restoreGeometry (settings_->value("window/geometry").toByteArray());
+  WindowGeometryGuard::restore (*this, settings_->value("window/geometry").toByteArray());
   ui->location_line_edit->setText(settings_->value("Location").toString());
   ui->contest_line_edit->setText(settings_->value("Contest").toString());
   ui->call_line_edit->setText(settings_->value("Callsign").toString());

@@ -1,4 +1,5 @@
 #include "messageaveraging.h"
+#include "WindowGeometryGuard.hpp"
 
 #include <QSettings>
 #include <QApplication>
@@ -60,7 +61,7 @@ void MessageAveraging::setContentFont(QFont const& font)
 void MessageAveraging::read_settings ()
 {
   SettingsGroup group {settings_, "MessageAveraging"};
-  restoreGeometry (settings_->value ("window/geometry").toByteArray ());
+  WindowGeometryGuard::restore (*this, settings_->value ("window/geometry").toByteArray ());
 }
 
 void MessageAveraging::write_settings ()

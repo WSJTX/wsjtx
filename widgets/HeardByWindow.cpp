@@ -1,4 +1,5 @@
 #include "HeardByWindow.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include <algorithm>
 #include <QApplication>
@@ -380,11 +381,11 @@ void HeardByWindow::change_font (QFont const& font)
 void HeardByWindow::read_settings ()
 {
   SettingsGroup g {settings_, "HeardBy"};
-  move (settings_->value ("window/pos", pos ()).toPoint ());
   // restoreGeometry () is limited by the maximum width, which fit_width () has already set
   // from the columns of a list that is still empty
   setMaximumWidth (QWIDGETSIZE_MAX);
-  restoreGeometry (settings_->value ("geometry").toByteArray ());
+  if (!WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ()))
+    WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
   if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
   tls_ = settings_->value ("tls", true).toBool ();
   auto const source = settings_->value ("source", int (Source::Both)).toInt ();

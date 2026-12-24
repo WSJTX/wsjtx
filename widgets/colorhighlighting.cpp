@@ -1,4 +1,5 @@
 #include "colorhighlighting.h"
+#include "WindowGeometryGuard.hpp"
 
 #include <QApplication>
 #include <QString>
@@ -38,7 +39,7 @@ ColorHighlighting::~ColorHighlighting()
 void ColorHighlighting::read_settings ()
 {
   SettingsGroup group {settings_, "ColorScheme"};
-  restoreGeometry (settings_->value ("window/geometry").toByteArray ());
+  WindowGeometryGuard::restore (*this, settings_->value ("window/geometry").toByteArray ());
 }
 
 void ColorHighlighting::write_settings ()

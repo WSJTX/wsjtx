@@ -1,4 +1,5 @@
 #include "DockWorkspace.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include <algorithm>
 
@@ -20,6 +21,7 @@
 #include <QSettings>
 #include <QSize>
 #include <QSplitter>
+#include <QXmlStreamReader>
 
 #include "DockAreaTitleBar.h"
 #include "DockAreaWidget.h"
@@ -283,50 +285,69 @@ namespace
   void apply_default_floating_geometry (QMainWindow& mainWindow, ads::CFloatingDockContainer * floating,
                                         DockWorkspace::PanelSpec const& spec)
   {
-    if (!floating) return;
+    if (!floating
+        || (floating->windowState () & (Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen)))
+      return;
 
-    auto size = spec.floatingSize;
+    floating->resize (spec.floatingSize);
     auto * screen = mainWindow.screen () ? mainWindow.screen ()
       : QGuiApplication::primaryScreen ();
-    if (!screen)
-      {
-        floating->resize (size);
-        return;
-      }
+    if (!screen) return;
 
     auto const available = screen->availableGeometry ();
-    if (available.isValid ())
-      {
-        size.setWidth (std::min (size.width (), available.width ()));
-        size.setHeight (std::min (size.height (), available.height ()));
-      }
-    floating->resize (size);
-
     if (!available.isValid ()) return;
 
-    int x = available.left () + std::max (0, (available.width () - size.width ()) / 2);
-    int y = available.top () + std::max (0, (available.height () - size.height ()) / 2);
+    auto const frame = floating->frameGeometry ();
+    auto const size = frame.size ().boundedTo (available.size ());
+    auto position = available.topLeft ()
+      + QPoint {(available.width () - size.width ()) / 2, (available.height () - size.height ()) / 2};
     if (spec.floatingPlacement == DockWorkspace::FloatingPlacement::BesideMainWindow
         && mainWindow.width () > 0 && mainWindow.height () > 0)
       {
         auto const host = mainWindow.frameGeometry ();
-        x = std::clamp (host.left (), available.left (),
-                        std::max (available.left (), available.right () - size.width () + 1));
+        position.setX (host.left ());
         if (host.top () - size.height () >= available.top ())
           {
-            y = host.top () - size.height ();
+            position.setY (host.top () - size.height ());
           }
-        else if (host.bottom () + 1 + size.height () <= available.bottom () + 1)
+        else if (host.bottom () + size.height () <= available.bottom ())
           {
-            y = host.bottom () + 1;
+            position.setY (host.bottom () + 1);
           }
         else
           {
-            y = std::clamp (host.top (), available.top (),
-                            std::max (available.top (), available.bottom () - size.height () + 1));
+            position.setY (host.top ());
           }
       }
-    floating->move (x, y);
+    floating->move (floating->pos () + position - frame.topLeft ());
+    WindowGeometryGuard::fitOnScreen (*floating, *screen);
+  }
+
+  QByteArray saved_floating_geometry (QByteArray const& state, QString const& dockName)
+  {
+    // Qt-ADS stores QWidget geometry as hex inside the floating container.
+    QXmlStreamReader xml {state.startsWith ("<?xml") ? state : qUncompress (state)};
+    if (!xml.readNextStartElement ()) return {};
+    while (xml.readNextStartElement ())
+      {
+        if (xml.name () != QLatin1String ("Container")
+            || xml.attributes ().value (QLatin1String ("Floating")) != QLatin1String ("1"))
+          {
+            xml.skipCurrentElement ();
+            continue;
+          }
+        if (!xml.readNextStartElement () || xml.name () != QLatin1String ("Geometry")) return {};
+        auto const geometry = QByteArray::fromHex (xml.readElementText ().toLatin1 ());
+        while (!xml.atEnd ())
+          {
+            xml.readNext ();
+            if (xml.isEndElement () && xml.name () == QLatin1String ("Container")) break;
+            if (xml.isStartElement () && xml.name () == QLatin1String ("Widget")
+                && xml.attributes ().value (QLatin1String ("Name")) == dockName)
+              return geometry;
+          }
+      }
+    return {};
   }
 
   void float_panel (DockWidget * dock)
@@ -584,11 +605,17 @@ bool DockWorkspace::restoreLayout (QSettings const& settings)
             {
               auto const legacy = dock->spec.legacyGeometryKey.isEmpty () ? QByteArray {}
                 : settings.value (dock->spec.legacyGeometryKey).toByteArray ();
-              if (legacy.isEmpty () || !floating->restoreGeometry (legacy))
+              if (!WindowGeometryGuard::restore (*floating, legacy))
                 {
                   apply_default_floating_geometry (m_mainWindow, floating, dock->spec);
                 }
             }
+        }
+      else if (auto * floating = dock->floatingDockContainer ())
+        {
+          auto const geometry = saved_floating_geometry (state, dock->objectName ());
+          if (!WindowGeometryGuard::restore (*floating, geometry))
+            WindowGeometryGuard::ensureReachable (*floating);
         }
       hide (dock);
       dock->updateTitle ();

@@ -1,4 +1,5 @@
 #include "LiveCQViewWindow.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include <functional>
 
@@ -454,11 +455,11 @@ void LiveCQViewWindow::change_font (QFont const& font)
 void LiveCQViewWindow::read_settings ()
 {
   SettingsGroup g {settings_, "LiveCQView"};
-  move (settings_->value ("window/pos", pos ()).toPoint ());
   // restoreGeometry () is limited by the maximum width, which fit_width () may already have set
   // from the columns of a list that is still empty
   setMaximumWidth (QWIDGETSIZE_MAX);
-  restoreGeometry (settings_->value ("geometry").toByteArray ());
+  if (!WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ()))
+    WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
   if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
   only_my_call_ = settings_->value ("onlyMyCall", true).toBool ();
   only_wanted_ = settings_->value ("onlyWanted", false).toBool ();

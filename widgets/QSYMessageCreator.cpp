@@ -1,4 +1,5 @@
 #include "QSYMessageCreator.h"
+#include "WindowGeometryGuard.hpp"
 #include <QApplication>
 #include <QSettings>
 #include <QRadioButton>
@@ -911,7 +912,7 @@ void QSYMessageCreator::closeEvent (QCloseEvent * e)
 void QSYMessageCreator::read_settings ()
 {
   SettingsGroup g (settings_, "QSYMessageCreator");
-  move (settings_->value ("window/pos", pos ()).toPoint ());
+  WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
 
   QByteArray readKHzData = settings_->value("kHzFreqMap").toByteArray();
   QDataStream readKHzStream(&readKHzData, QIODevice::ReadOnly);

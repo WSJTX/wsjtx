@@ -1,4 +1,5 @@
 #include "qsymonitor.h"
+#include "WindowGeometryGuard.hpp"
 #include "ui_qsymonitor.h"
 #include "SettingsGroup.hpp"
 #include "Configuration.hpp"
@@ -44,8 +45,8 @@ void QSYMonitor::getQSYData(QString value)
 void QSYMonitor::read_settings ()
 {
   SettingsGroup g (settings_, "QSYMonitor");
-  move (settings_->value ("window/pos", pos ()).toPoint ());
-  restoreGeometry(settings_->value("geometry").toByteArray());
+  if (!WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ()))
+    WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
 }
 
 void QSYMonitor::write_settings ()

@@ -1,4 +1,5 @@
 #include "echograph.h"
+#include "WindowGeometryGuard.hpp"
 #include "commons.h"
 #include <QSettings>
 #include <QApplication>
@@ -48,7 +49,7 @@ EchoGraph::EchoGraph(QSettings * settings, QWidget *parent) :
   m_settings->beginGroup("EchoGraph");
   if (isWindow ())
     {
-      restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+      WindowGeometryGuard::restore (*this, m_settings->value ("geometry", saveGeometry ()).toByteArray ());
     }
   ui->echoPlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
   ui->echoPlot->setPlotGain(m_settings->value("PlotGain", 0).toInt());

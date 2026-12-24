@@ -116,7 +116,6 @@ private slots:
 private:
   void read_settings ();
   void check_split ();
-  void ensure_visible ();
 
   QSettings * settings_;
   Configuration const * configuration_;

@@ -1,4 +1,5 @@
 #include "astro.h"
+#include "WindowGeometryGuard.hpp"
 
 #include <QApplication>
 #include <QFile>
@@ -8,8 +9,6 @@
 #include <QTimeZone>
 #include <QDir>
 #include <QCloseEvent>
-#include <QScreen>
-#include <QRegion>
 #include <QDebug>
 #include <math.h>
 #include <algorithm>
@@ -145,46 +144,13 @@ void Astro::write_settings ()
 void Astro::showEvent (QShowEvent * event)
 {
   QWidget::showEvent (event);
-  ensure_visible ();
+  WindowGeometryGuard::ensureReachable (*this);
 }
 
 void Astro::resizeEvent (QResizeEvent * event)
 {
   QWidget::resizeEvent (event);
-  if (isVisible ()) ensure_visible ();
-}
-
-void Astro::ensure_visible ()
-{
-  if (!isWindow ()) return;
-  auto const frame = frameGeometry ();
-  auto screen = QGuiApplication::primaryScreen ();
-  int largest_overlap = 0;
-  for (auto candidate : QGuiApplication::screens ())
-    {
-      auto const available = candidate->availableGeometry ();
-      if (available.contains (frame)) return;
-      QRegion uncovered {frame};
-      for (auto sibling : candidate->virtualSiblings ())
-        uncovered -= QRegion {sibling->availableGeometry ()};
-      if (uncovered.isEmpty ()) return;
-      auto const overlap = frame.intersected (available);
-      auto const area = overlap.width () * overlap.height ();
-      if (area > largest_overlap)
-        {
-          screen = candidate;
-          largest_overlap = area;
-        }
-    }
-  if (!screen) return;
-
-  auto const available = screen->availableGeometry ();
-  // Oversized fixed layouts stay anchored at the top so the title bar is reachable.
-  auto const x = qBound (available.left (), frame.left (),
-                        qMax (available.left (), available.right () - frame.width () + 1));
-  auto const y = qBound (available.top (), frame.top (),
-                        qMax (available.top (), available.bottom () - frame.height () + 1));
-  move (pos () + QPoint {x, y} - frame.topLeft ());
+  if (isVisible ()) WindowGeometryGuard::ensureReachable (*this);
 }
 
 bool Astro::moon_now (QDateTime const& t, QString const& mygrid, bool use_home_coordinates,

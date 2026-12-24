@@ -1,3 +1,8 @@
+add_executable (test_window_geometry test_window_geometry.cpp)
+target_link_libraries (test_window_geometry wsjt_qt ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_window_geometry test_window_geometry)
+set_tests_properties (test_window_geometry PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 wsjt_qt_wrap_ui (test_astro_UIS ${CMAKE_SOURCE_DIR}/widgets/astro.ui)
 add_executable (test_astro
   test_astro.cpp

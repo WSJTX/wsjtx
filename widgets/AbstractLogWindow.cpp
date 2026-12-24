@@ -1,4 +1,5 @@
 #include "AbstractLogWindow.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include <algorithm>
 #include <QSettings>
@@ -149,7 +150,7 @@ void AbstractLogWindow::set_log_view (QTableView * log_view)
 {
   // do this here because we know the UI must be setup before this
   SettingsGroup g {m_->settings_, m_->settings_key_};
-  restoreGeometry (m_->settings_->value ("window/geometry").toByteArray ());
+  WindowGeometryGuard::restore (*this, m_->settings_->value ("window/geometry").toByteArray ());
   m_->log_view_ = log_view;
   set_log_view_font (m_->configuration_->decoded_text_font ());
   log_view->setSortingEnabled (true);

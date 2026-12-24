@@ -1,4 +1,5 @@
 #include "fastgraph.h"
+#include "WindowGeometryGuard.hpp"
 
 #include "commons.h"
 #include <QSettings>
@@ -45,7 +46,10 @@ FastGraph::FastGraph(QSettings * settings, QWidget *parent) :
   if (isWindow ())
     {
       resize (sizeHint ());
-      restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+      if (m_settings->contains ("geometry"))
+        WindowGeometryGuard::restore (*this, m_settings->value ("geometry").toByteArray ());
+      else
+        restoreGeometry (saveGeometry ());
     }
   ui->fastPlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
   ui->fastPlot->setPlotGain(m_settings->value("PlotGain", 0).toInt());

@@ -104,14 +104,14 @@ class TestGraphWindows final : public QObject
     QTest::keyClick (first, Qt::Key_Tab, Qt::ShiftModifier);
     QCOMPARE (window.focusWidget (), button);
     QVERIFY (!settings.contains (key));
+    auto const savedGeometry = window.geometry ();
     QTest::keyClick (&window, Qt::Key_Escape);
     QVERIFY (!window.isVisible ());
     QVERIFY (settings.contains (group + "/PlotGain"));
     auto const saved = settings.value (key).toByteArray ();
-    QWidget expected;
-    QVERIFY (expected.restoreGeometry (saved));
+    QVERIFY (!saved.isEmpty ());
     Graph restored {&settings};
-    QCOMPARE (restored.geometry (), expected.geometry ());
+    QCOMPARE (restored.geometry (), savedGeometry);
 
     {
       ToolWindowTestHost host;

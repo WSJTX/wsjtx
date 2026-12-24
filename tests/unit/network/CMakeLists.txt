@@ -74,6 +74,7 @@ set_tests_properties (test_livecq_spots PROPERTIES TIMEOUT 30)
 add_executable (test_heard_by_window
   test_heard_by_window.cpp
   ${CMAKE_SOURCE_DIR}/widgets/HeardByWindow.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/WindowGeometryGuard.cpp
   ${CMAKE_SOURCE_DIR}/Network/HeardByMqtt.cpp
   ${CMAKE_SOURCE_DIR}/Network/LiveCQSpots.cpp
   ${CMAKE_SOURCE_DIR}/models/HeardByModel.cpp

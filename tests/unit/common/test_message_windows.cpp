@@ -1,5 +1,6 @@
 #include <QtTest>
 #include <QPlainTextEdit>
+#include <QScreen>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTextBrowser>
@@ -57,6 +58,28 @@ private slots:
     help.setFocus ();
     QTest::keyClick (&help, Qt::Key_Right, Qt::ShiftModifier);
     QCOMPARE (help.selectedText (), QString {"F"});
+  }
+
+  void qsyMonitorRestoresLegacyPosition ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    auto const file = directory.filePath ("settings.ini");
+    auto const workArea = QGuiApplication::primaryScreen ()->availableGeometry ();
+    auto desktop = workArea;
+    for (auto const * screen : QGuiApplication::screens ())
+      desktop = desktop.united (screen->availableGeometry ());
+    {
+      QSettings settings {file, QSettings::IniFormat};
+      settings.setValue ("QSYMonitor/window/pos", desktop.bottomRight () + QPoint {1000, 1000});
+      settings.sync ();
+      QCOMPARE (settings.status (), QSettings::NoError);
+    }
+
+    QSettings settings {file, QSettings::IniFormat};
+    QSYMonitor window {&settings, QFont {}, nullptr};
+    QVERIFY (workArea.contains (window.frameGeometry ().topLeft ()));
+    QVERIFY (workArea.intersects (window.geometry ()));
   }
 };
 
