@@ -202,14 +202,14 @@ eighth of the displayed span per step (rounded to 250, 500, 1000, 2500,
 |Ctrl+wheel |Zooms: changes the span.
 |===
 
-The wheel moves the dial only inside the band in use, and *Enable Tx* is
-switched off when it does.
+When the dial is in a band, the wheel does not take it out of that band.
+*Enable Tx* is switched off when the wheel moves the dial.
 
 A click from 200 to 5000 Hz above the dial changes only the audio
 frequencies. A click outside that range moves the dial, so that the
 frequency you clicked lands at 1500 Hz, but only after the double click
-interval has passed without a second click, and only if the dial stays in
-the band in use. When the dial moves, *Enable Tx* is switched off, so
+interval has passed without a second click, and, with the dial in a band,
+only if it stays in that band. When the dial moves, *Enable Tx* is switched off, so
 that the next transmission does not go out on the new frequency
 unasked. Clicks on the controls, the lists below the display and the
 divider do nothing. Clicking a call label means the frequency of that

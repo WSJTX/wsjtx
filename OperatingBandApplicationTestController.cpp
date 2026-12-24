@@ -991,6 +991,11 @@ bool OperatingBandApplicationTestController::radioIqDial ()
   if (!waitForFrequency ([&] {return settled () && window_->m_operatingFrequency.rx () == 14079000;},
                          "The dial did not move inside the band.")) return false;
 
+  if (!setFrequency (13995000)
+      || !require (window_->iqMoveDial (14005000.), "The dial could not be moved into a band from outside.")
+      || !waitForFrequency (settled, "The move into the band did not finish.")
+      || !setFrequency (14079000)) return false;
+
   // a recovery that gives up keeps the dial and Monitor for the next connection
   QScopedValueRollback<bool> const no_dialog {window_->m_rigErrorDialogActive, true};
   bool const monitoring = window_->m_monitoring;

@@ -5931,7 +5931,9 @@ bool MainWindow::iqLabelRetuneStaysInBand (double hz)
 // The dial moved from the IQ window by a click outside the audio range or by the wheel.
 bool MainWindow::iqMoveDial (double hz)
 {
-  if (hz <= 0.0 || !iqLabelRetuneStaysInBand (hz)
+  // from outside every band there is no band to stay in
+  bool const in_band = !m_config.bands ()->find (m_operatingFrequency.rx ()).isEmpty ();
+  if (hz <= 0.0 || (in_band && !iqLabelRetuneStaysInBand (hz))
       || !requestNominalFrequencyChange (static_cast<Frequency> (std::llround (hz)), FrequencyRequestOrigin::User))
     return false;
   // the next transmission would otherwise go out on the new frequency unasked
