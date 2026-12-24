@@ -6386,6 +6386,9 @@ void MainWindow::resumeMonitorAfterRigRestart ()
   Frequency const dial = m_resumeDial;     // turning Monitor on may request the last used frequency
   if (m_resumeDialTries == 0)
     {
+      // A connection lost with a dial request unanswered leaves dial requests blocked until a retry.
+      if (m_operatingFrequency.recoveryRequired () && m_config.is_transceiver_online ())
+        m_operatingFrequency.retry (m_config.frequency_generation ());
       // A band chosen since the rig was closed gets its antennas from iqBandWatch, as after any
       // band change.
       if (!dial || m_config.bands ()->find (dial) == m_iqBand) iqResendAntennas ();

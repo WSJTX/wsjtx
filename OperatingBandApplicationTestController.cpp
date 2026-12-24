@@ -1009,14 +1009,18 @@ bool OperatingBandApplicationTestController::radioIqDial ()
                 "A recovery that gave up dropped what the next connection needs.")) return false;
 
   // a mode chosen while the restore waits brings its own dial, in the band that was in use and
-  // not in the one the new connection starts on
+  // not in the one the new connection starts on; also when the connection was lost with a dial
+  // request unanswered, which blocks the requests made meanwhile
+  if (!require (window_->requestBandChange (14080000, MainWindow::FrequencyRequestOrigin::Automatic)
+                && window_->m_operatingFrequency.snapshot ().pendingRx, "Cannot leave a dial request unanswered.")) return false;
+  window_->m_operatingFrequency.requireRecovery ();
   window_->m_resumeDial = 7074000;
   window_->m_resumeMonitorRigOnline = true;      // the dummy radio is online; no restore of it
   window_->ui->actionFT4->trigger ();
-  if (!waitForFrequency (settled, "The change to FT4 did not finish.")) return false;
-  auto const ft4 = window_->m_operatingFrequency.rx ();
-  if (!require (ft4 == 7047500 && window_->m_resumeDial == ft4,
+  if (!require (window_->m_mode == "FT4" && window_->m_operatingFrequency.snapshot ().pendingRx
+                && window_->m_resumeDial == 7047500,
                 "FT4 did not take its dial in the band to be restored, or the restore would undo it.")) return false;
+  if (!waitUntil (settled, "The change to FT4 did not finish.")) return false;
 
   // Monitor turned on before the radio was back: the restore asks the new connection for its audio
   window_->monitor (true);
@@ -1024,9 +1028,15 @@ bool OperatingBandApplicationTestController::radioIqDial ()
   auto const counting = connect (window_->ui->monitorButton, &QAbstractButton::toggled, this, [&toggled] {++toggled;});
   window_->resumeMonitorAfterRigRestart ();
   disconnect (counting);
-  if (!require (window_->m_monitoring && toggled == 2 && !window_->m_resumeMonitorAfterRig,
+  if (!require (window_->m_monitoring && toggled == 2,
                 "The restore left Monitor on without asking for the audio of the new connection.")) return false;
-  if (!waitForFrequency (settled, "The restored dial did not settle.")) return false;
+  // Monitor may have asked for its own last dial first; the restore then tries again after a second
+  if (!waitForFrequency (settled, "The dial that Monitor asked for did not settle.")
+      || !waitUntil ([&] {return !window_->m_resumeMonitorAfterRig && !window_->m_operatingFrequency.recoveryRequired ();},
+                     "A dial request unanswered at the loss blocked the restore.")
+      || !waitForFrequency ([&] {return settled () && window_->m_operatingFrequency.rx () == 7047500
+                                && window_->m_rigState.frequency () == 7047500;},
+                         "The radio did not get the restored dial.")) return false;
   window_->ui->actionFT8->trigger ();
   if (!waitForFrequency (settled, "The return to FT8 did not finish.")) return false;
 
