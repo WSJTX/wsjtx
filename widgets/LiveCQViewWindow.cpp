@@ -455,12 +455,14 @@ void LiveCQViewWindow::change_font (QFont const& font)
 void LiveCQViewWindow::read_settings ()
 {
   SettingsGroup g {settings_, "LiveCQView"};
-  // restoreGeometry () is limited by the maximum width, which fit_width () may already have set
-  // from the columns of a list that is still empty
-  setMaximumWidth (QWIDGETSIZE_MAX);
-  if (!WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ()))
-    WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
-  if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
+  if (isWindow ())
+    {
+      // The empty table's width cap would otherwise limit geometry restoration.
+      setMaximumWidth (QWIDGETSIZE_MAX);
+      if (!WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ()))
+        WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
+      if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
+    }
   only_my_call_ = settings_->value ("onlyMyCall", true).toBool ();
   only_wanted_ = settings_->value ("onlyWanted", false).toBool ();
   hide_my_call_ = settings_->value ("hideMyCall", false).toBool ();
@@ -470,9 +472,12 @@ void LiveCQViewWindow::read_settings ()
 void LiveCQViewWindow::write_settings ()
 {
   SettingsGroup g {settings_, "LiveCQView"};
-  settings_->setValue ("window/pos", pos ());
-  settings_->setValue ("geometry", saveGeometry ());
-  settings_->setValue ("userWidth", qMax (user_width_, width ()));    // the window may be capped narrow now
+  if (isWindow ())
+    {
+      settings_->setValue ("window/pos", pos ());
+      settings_->setValue ("geometry", saveGeometry ());
+      settings_->setValue ("userWidth", qMax (user_width_, width ()));
+    }
   settings_->setValue ("onlyMyCall", only_my_call_);
   settings_->setValue ("onlyWanted", only_wanted_);
   settings_->setValue ("hideMyCall", hide_my_call_);
@@ -606,7 +611,7 @@ void LiveCQViewWindow::tick ()
 // Wider than the columns need is only empty space: cap the window there.
 void LiveCQViewWindow::fit_width ()
 {
-  if (!layout ()) return;
+  if (!isWindow () || !layout ()) return;
   auto const margins = layout ()->contentsMargins ();
   auto const table = table_->horizontalHeader ()->length () + 2 * table_->frameWidth ()
     + style ()->pixelMetric (QStyle::PM_ScrollBarExtent);        // room for the vertical bar
@@ -630,7 +635,7 @@ void LiveCQViewWindow::fit_width ()
 void LiveCQViewWindow::resizeEvent (QResizeEvent * e)
 {
   QWidget::resizeEvent (e);
-  if (!fitting_ && isVisible () && e->size ().width () != e->oldSize ().width ()) user_width_ = width ();
+  if (isWindow () && !fitting_ && isVisible () && e->size ().width () != e->oldSize ().width ()) user_width_ = width ();
 }
 
 QString LiveCQViewWindow::status_text () const

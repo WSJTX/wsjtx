@@ -26,6 +26,7 @@ public:
 
 protected:
   void closeEvent(QCloseEvent *event) override;
+  void keyPressEvent (QKeyEvent *) override;
 
 private:
   QSettings * settings_;

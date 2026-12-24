@@ -4,6 +4,23 @@ wsjt_add_qt_test (test_window_geometry test_window_geometry)
 set_tests_properties (test_window_geometry PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 wsjt_qt_wrap_ui (test_astro_UIS ${CMAKE_SOURCE_DIR}/widgets/astro.ui)
+wsjt_qt_wrap_ui (test_tool_windows_UIS
+  ${CMAKE_SOURCE_DIR}/widgets/colorhighlighting.ui
+  ${CMAKE_SOURCE_DIR}/widgets/messageaveraging.ui
+  ${CMAKE_SOURCE_DIR}/widgets/qsymonitor.ui)
+add_executable (test_tool_windows
+  test_tool_windows.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/colorhighlighting.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/messageaveraging.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/qsymonitor.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/QSYMessageParser.cpp
+  ${test_tool_windows_UIS})
+target_include_directories (test_tool_windows PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries (test_tool_windows wsjt_qt wsjt_cxx wsjt_fort_common
+  Boost::log_setup ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_tool_windows test_tool_windows)
+set_tests_properties (test_tool_windows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
 add_executable (test_astro
   test_astro.cpp
   ${CMAKE_SOURCE_DIR}/widgets/astro.cpp

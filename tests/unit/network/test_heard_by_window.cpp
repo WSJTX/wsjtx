@@ -58,6 +58,19 @@ class TestHeardByWindow : public QObject
 private Q_SLOTS:
   void initTestCase () {qRegisterMetaType<QList<HeardByReport>> ();}
 
+  void window_geometry ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("settings.ini"), QSettings::IniFormat};
+    settings.setValue ("HeardBy/source", int (HeardByWindow::Source::PskReporter));
+    ToolWindowTestHost::checkGeometry (settings, "HeardBy/geometry", [&] (QWidget * parent) {
+      return std::make_unique<HeardByWindow> (&settings, QFont {},
+        [] {return HeardByWindow::Context {};}, band_of,
+        HeardByModel::DistanceTo {}, HeardByModel::BearingTo {}, parent);
+    }, false, Qt::Window, {"HeardBy/window/pos", "HeardBy/userWidth"});
+  }
+
   void keyboard_navigation ()
   {
     QTemporaryFile ini;

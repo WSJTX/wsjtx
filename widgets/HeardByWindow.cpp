@@ -381,12 +381,14 @@ void HeardByWindow::change_font (QFont const& font)
 void HeardByWindow::read_settings ()
 {
   SettingsGroup g {settings_, "HeardBy"};
-  // restoreGeometry () is limited by the maximum width, which fit_width () has already set
-  // from the columns of a list that is still empty
-  setMaximumWidth (QWIDGETSIZE_MAX);
-  if (!WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ()))
-    WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
-  if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
+  if (isWindow ())
+    {
+      // The empty table's width cap would otherwise limit geometry restoration.
+      setMaximumWidth (QWIDGETSIZE_MAX);
+      if (!WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ()))
+        WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
+      if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
+    }
   tls_ = settings_->value ("tls", true).toBool ();
   auto const source = settings_->value ("source", int (Source::Both)).toInt ();
   source_ = source >= 0 && source <= int (Source::PskReporter) ? Source (source) : Source::Both;
@@ -395,9 +397,12 @@ void HeardByWindow::read_settings ()
 void HeardByWindow::write_settings ()
 {
   SettingsGroup g {settings_, "HeardBy"};
-  settings_->setValue ("window/pos", pos ());
-  settings_->setValue ("geometry", saveGeometry ());
-  settings_->setValue ("userWidth", qMax (user_width_, width ()));    // the window may be capped narrow now
+  if (isWindow ())
+    {
+      settings_->setValue ("window/pos", pos ());
+      settings_->setValue ("geometry", saveGeometry ());
+      settings_->setValue ("userWidth", qMax (user_width_, width ()));
+    }
   settings_->setValue ("tls", tls_);
   settings_->setValue ("source", int (source_));
 }
@@ -533,7 +538,7 @@ void HeardByWindow::tick ()
 // Wider than the columns need is only empty space: cap the window there.
 void HeardByWindow::fit_width ()
 {
-  if (!layout ()) return;
+  if (!isWindow () || !layout ()) return;
   auto const margins = layout ()->contentsMargins ();
   auto const table = table_->horizontalHeader ()->length () + 2 * table_->frameWidth ()
     + style ()->pixelMetric (QStyle::PM_ScrollBarExtent);        // room for the vertical bar
@@ -555,7 +560,7 @@ void HeardByWindow::fit_width ()
 void HeardByWindow::resizeEvent (QResizeEvent * e)
 {
   QWidget::resizeEvent (e);
-  if (!fitting_ && isVisible () && e->size ().width () != e->oldSize ().width ()) user_width_ = width ();
+  if (isWindow () && !fitting_ && isVisible () && e->size ().width () != e->oldSize ().width ()) user_width_ = width ();
 }
 
 QString HeardByWindow::status_text () const

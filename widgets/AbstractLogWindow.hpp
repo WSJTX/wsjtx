@@ -35,6 +35,8 @@ public:
   void write_settings ();
 
 private:
+  void closeEvent (QCloseEvent *) override;
+  void keyPressEvent (QKeyEvent *) override;
   virtual void log_model_changed (int row = -1) = 0;
 
   class impl;

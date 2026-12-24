@@ -7,6 +7,9 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLineEdit>
+#include <QScreen>
+#include <QSettings>
+#include <QVBoxLayout>
 #include <QWidget>
 #include <QtTest>
 
@@ -81,6 +84,63 @@ public:
     QTest::keyClick (&child, Qt::Key_Escape);
     QVERIFY (child.isVisible ());
     QCOMPARE (cancels, 1);
+  }
+
+  template<typename MakeWindow>
+  static void checkGeometry (QSettings& settings, QString const& key, MakeWindow make_window,
+                             bool escape_closes = true, Qt::WindowType type = Qt::Window,
+                             QStringList const& extra_keys = {})
+  {
+    QByteArray saved;
+    {
+      auto window = make_window (nullptr);
+      QVERIFY (window->isWindow ());
+      QCOMPARE (window->windowType (), type);
+      window->setAttribute (Qt::WA_DontShowOnScreen);
+      window->show ();
+      window->move (window->screen ()->availableGeometry ().topLeft () + QPoint {45, 55});
+      auto const geometry = window->saveGeometry ();
+      QVERIFY (!settings.contains (key));
+      QTest::keyClick (window.get (), Qt::Key_Escape);
+      QCOMPARE (window->isVisible (), !escape_closes);
+      if (!escape_closes) QVERIFY (window->close ());
+      saved = settings.value (key).toByteArray ();
+      QCOMPARE (saved, geometry);
+    }
+    {
+      QWidget expected;
+      QVERIFY (expected.restoreGeometry (saved));
+      auto restored = make_window (nullptr);
+      QCOMPARE (restored->geometry (), expected.geometry ());
+    }
+
+    QList<QVariant> extra_values;
+    for (auto const& extra_key : extra_keys) extra_values.append (settings.value (extra_key));
+    ToolWindowTestHost host;
+    host.setAttribute (Qt::WA_DontShowOnScreen);
+    QVBoxLayout layout {&host};
+    layout.setContentsMargins (0, 0, 0, 0);
+    host.resize (1000, 600);
+    auto const host_geometry = host.geometry ();
+    {
+      auto child = make_window (&host);
+      QVERIFY (!child->isWindow ());
+      QCOMPARE (child->windowFlags (), QWidget {&host}.windowFlags ());
+      QCOMPARE (child->pos (), QPoint {});
+      QCOMPARE (child->maximumWidth (), QWIDGETSIZE_MAX);
+      layout.addWidget (child.get ());
+      host.show ();
+      QCOMPARE (host.geometry (), host_geometry);
+      QCOMPARE (child->geometry (), host.rect ());
+      QTest::keyClick (child.get (), Qt::Key_Escape);
+      QVERIFY (child->isVisible ());
+      QCOMPARE (host.cancels, 1);
+      QVERIFY (child->close ());
+    }
+    QCOMPARE (host.geometry (), host_geometry);
+    QCOMPARE (settings.value (key).toByteArray (), saved);
+    for (int i = 0; i < extra_keys.size (); ++i)
+      QCOMPARE (settings.value (extra_keys.at (i)), extra_values.at (i));
   }
 
 private:

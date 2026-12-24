@@ -76,6 +76,16 @@ private Q_SLOTS:
     qRegisterMetaType<LiveCQViewWindow::Selection> ("Selection");     // as the signal names it
   }
 
+  void window_geometry ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("settings.ini"), QSettings::IniFormat};
+    ToolWindowTestHost::checkGeometry (settings, "LiveCQView/geometry", [&] (QWidget * parent) {
+      return std::make_unique<W> (&settings, QFont {}, [] {return W::Context {};}, band_of, parent);
+    }, false, Qt::Window, {"LiveCQView/window/pos", "LiveCQView/userWidth"});
+  }
+
   void keyboard_navigation ()
   {
     LiveCQFakeServer livecq {reply ()};
