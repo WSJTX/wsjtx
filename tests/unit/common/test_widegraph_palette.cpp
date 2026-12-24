@@ -809,6 +809,7 @@ private Q_SLOTS:
 
   void adsWorkspaceUsesDraggedPanelAreas ()
   {
+    auto const previousWidgets = QApplication::allWidgets ();
     QMainWindow window;
     window.setAttribute (Qt::WA_DontShowOnScreen);
     window.setCentralWidget (new QWidget {&window});
@@ -830,6 +831,7 @@ private Q_SLOTS:
     QList<ads::CDockOverlay *> overlays;
     for (auto * widget : QApplication::allWidgets ())
       {
+        if (previousWidgets.contains (widget)) continue;
         if (auto * overlay = qobject_cast<ads::CDockOverlay *> (widget)) overlays.append (overlay);
       }
     QCOMPARE (overlays.size (), 2);
