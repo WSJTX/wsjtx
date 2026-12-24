@@ -8,12 +8,23 @@
 #define FPLOTTER_H_
 
 #include <QFrame>
+#include <QImage>
+#include <QPalette>
+#include <QSize>
 #include <QString>
 #include <QPixmap>
+#include <QRect>
 #include <QVector>
 #include <QColor>
 
+#include <optional>
+
+#include "Theme.hpp"
+
+class QEvent;
 class QMouseEvent;
+class QPaintEvent;
+class QResizeEvent;
 
 class FPlotter : public QFrame
 {
@@ -22,62 +33,78 @@ public:
   explicit FPlotter(QWidget *parent = 0);
   ~FPlotter();
 
-  qint32  m_w;
+  QSize minimumSizeHint() const override;
+  QSize sizeHint() const override;
+
   qint32  m_plotZero;
   qint32  m_plotGain;
   qint32  m_greenGain {10};
   qint32  m_greenZero;
-  qint32  m_x0;
-  qint32  m_x1;
-  qint32  m_y0;
   qint32  m_UTCdisk;
   bool    m_diskData;
 
-  void draw();		                                    //Update the Fast plot
+  void draw();
   void setPlotZero(int plotZero);
   void setPlotGain(int plotGain);
   void setGreenZero(int n);
   void setTRperiod(double p);
-  void drawScale();
   void setMode(QString mode);
+  void setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast = {});
 
 signals:
   void fastPick (int x0, int x1, int y);
 
 protected:
-  //re-implemented widget event handlers
-  void paintEvent(QPaintEvent *event);
-//  void resizeEvent(QResizeEvent* event);
-
-private slots:
-  void mousePressEvent(QMouseEvent *event);
-  void mouseMoveEvent(QMouseEvent *event);
+  void paintEvent(QPaintEvent *event) override;
+  void resizeEvent(QResizeEvent *event) override;
+  void changeEvent(QEvent *event) override;
+  void leaveEvent(QEvent *event) override;
+  void mousePressEvent(QMouseEvent *event) override;
+  void mouseMoveEvent(QMouseEvent *event) override;
 
 private:
+  void ensureBackingPixmaps ();
+  void drawScale ();
+  void drawContent (bool triggerUpdate);
+  double colsPerSecond() const;
+  double pixelsPerColumn() const;
+  double pixelsPerSecond() const;
+  int panelHeight() const;
+  int specHeight() const;
+  QRect specDeviceRect (int panel) const;
+  QColor plotForeground (QColor const& legacy) const;
+  QColor plotBackground (QColor const& legacy) const;
+  bool nightPlot () const {return m_plotTheme == Theme::Id::NightRed;}
+  bool monochromePlot () const {return nightPlot () || m_systemContrast.has_value ();}
 
-  void MakeTimeStrs();
-  int XfromTime(float t);
-  float TimefromX(int x);
-  qint64 RoundFreq(qint64 freq, int resolution);
+  Theme::Id m_plotTheme {Theme::Id::Light};
+  std::optional<QPalette> m_systemContrast;
+  QVector<QColor> m_appearanceColors;
 
   QPixmap m_ScalePixmap;
-  QString m_HDivText[483];
-  QString m_t;
-  QString m_t0;
-  QString m_t1;
+  QPixmap m_HorizPixmap;
+  QImage  m_upperSpecImage;
+  QImage  m_lowerSpecImage;
+  QSize   m_Size;
+  qreal   m_dpr {0.0};
+
+  QString m_currentTime;
+  QString m_previousTime;
   QString m_mode;
 
-  double  m_pixPerSecond;
   double  m_TRperiod;
 
-  qint32  m_hdivs;
-  qint32  m_h;
-  qint32  m_h1;
-  qint32  m_h2;
-  QPixmap m_HorizPixmap;
-  qint32  m_jh0;
+  qint32  m_plotWidth;
+  qint32  m_scaleHeight;
+  qint32  m_contentHeight;
+  qint32  m_lastColumn;
 
-  bool    m_bPaint2;
+  std::optional<double> m_hoverSeconds;
+  qint32  m_pickCol0 {0};
+  qint32  m_pickCol1 {0};
+  qint32  m_pickPanel {0};
+
+  bool    m_rebuildSpectra;
 };
 
 extern float fast_green[703];

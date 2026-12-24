@@ -3,6 +3,10 @@
 
 #include <QWidget>
 #include <QScopedPointer>
+#include <QPalette>
+
+#include <optional>
+#include "Theme.hpp"
 
 namespace Ui {
   class FastGraph;
@@ -21,6 +25,7 @@ public:
   ~FastGraph ();
 
   void   plotSpec(bool diskData, int UTCdisk);
+  void   setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast = {});
   void   saveSettings();
   void   setTRPeriod(double p);
   void   setMode(QString mode);

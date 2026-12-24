@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <utility>
 #include "fastplot.h"
 #include "KeyboardFocusFrame.hpp"
 #include "SettingsGroup.hpp"
@@ -43,6 +44,7 @@ FastGraph::FastGraph(QSettings * settings, QWidget *parent) :
   SettingsGroup g {m_settings, "FastGraph"};
   if (isWindow ())
     {
+      resize (sizeHint ());
       restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
     }
   ui->fastPlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
@@ -86,6 +88,11 @@ void FastGraph::plotSpec(bool diskData, int UTCdisk)
   ui->fastPlot->m_diskData=diskData;
   ui->fastPlot->m_UTCdisk=UTCdisk;
   ui->fastPlot->draw();
+}
+
+void FastGraph::setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast)
+{
+  ui->fastPlot->setPlotAppearance (theme, std::move (systemContrast));
 }
 
 void FastGraph::on_gainSlider_valueChanged(int value)
