@@ -34,6 +34,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QVector>
 #include <QWheelEvent>
 
@@ -45,6 +46,7 @@
 #include "DecoderBackend.hpp"
 #include "DecodedMessageReaction.hpp"
 #include "Modulator/Modulator.hpp"
+#include "Transceiver/TransceiverFactory.hpp"
 #include "commons.h"
 #include "models/Bands.hpp"
 #include "models/FrequencyList.hpp"
@@ -54,6 +56,7 @@
 #include "widgets/Theme.hpp"
 #include "widgets/DockWorkspace.hpp"
 #include "widgets/activeStations.h"
+#include "widgets/astro.h"
 #include "widgets/echograph.h"
 #include "widgets/fastgraph.h"
 #include "widgets/mainwindow.h"
@@ -308,6 +311,23 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
     }
   settings->setValue ("Common/DialFreq", QVariant::fromValue<Frequency> (
     echo_startup ? saved_echo_dial : 14074000));
+  if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_DOPPLER"))
+    {
+      auto const address = rigctld ().start (qEnvironmentVariable ("WSJT_RIGCTLD_EXECUTABLE"));
+      if (address.isEmpty ()) return "Cannot start rigctld for Doppler tracking.";
+      settings->setValue ("Configuration/Rig", "Hamlib NET rigctl");
+      settings->setValue ("Configuration/CATNetworkPort", address);
+      settings->setValue ("Configuration/MonitorOFF", false);
+      settings->setValue ("Configuration/MonitorLastUsed", true);
+      auto const split = qEnvironmentVariable ("WSJT_OPERATING_BAND_DOPPLER") == "no-split"
+        ? TransceiverFactory::split_mode_none : TransceiverFactory::split_mode_rig;
+      settings->setValue ("Configuration/SplitMode", QVariant::fromValue (split));
+      settings->setValue ("Common/Mode", "Q65");
+      settings->setValue ("Common/DialFreq", QVariant::fromValue (saved_echo_dial));
+      settings->setValue ("MainWindow/AstroDisplayed", false);
+      settings->setValue ("Astro/DopplerTracking", true);
+      settings->setValue ("Astro/DopplerMethod", 2);
+    }
   if (echo_startup)
     {
       auto frequencies = Frequencies::default_items ();
@@ -647,6 +667,20 @@ void OperatingBandApplicationTestController::prepare ()
                      : "A saved dial outside the radio's range was sent or locked out later requests.");
       return;
     }
+  if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_DOPPLER"))
+    {
+      auto const state = window_->m_operatingFrequency.snapshot ();
+      if (!window_->m_monitoring || state.pendingRx || state.pendingTx
+          || state.rx != saved_echo_dial || window_->m_rigState.frequency () != saved_echo_dial)
+        {
+          retry_.start ();
+          return;
+        }
+      timeout_.stop ();
+      if (dopplerTracking ())
+        finish (true, "Doppler tracking followed the Moon with Astronomical Data closed.");
+      return;
+    }
   if (echo_no_restore_)
     {
       if (!require (!window_->m_config.is_dummy_rig (), "The no-restore scenario needs a non-dummy radio.")
@@ -759,6 +793,88 @@ void OperatingBandApplicationTestController::prepare ()
       return;
     }
   if (run ()) finish (true, "All operating-band application scenarios passed.");
+}
+
+bool OperatingBandApplicationTestController::dopplerTracking ()
+{
+  scenario_ = "Doppler tracking with Astronomical Data hidden";
+  auto * view = window_->ui->actionAstronomical_data;
+  auto * status = window_->findChild<QToolButton *> ("dopplerStatus");
+  auto * stop = window_->findChild<QAction *> ("stopDopplerTracking");
+  auto const& frequency = window_->m_operatingFrequency;
+  auto const& astro = window_->m_astroController;
+  auto const settled = [&] {
+    auto const state = frequency.snapshot ();
+    return state.rx == saved_echo_dial && !state.pendingRx && !state.pendingTx
+      && window_->m_rigState.frequency () == state.correctedRx;
+  };
+  window_->m_networkTxTestUtc = QDateTime::fromString ("2026-11-27T12:30:00Z", Qt::ISODate);
+  window_->astroUpdate ();
+  if (!require (status && status->menu () && stop && status->menu ()->actions ().contains (view)
+                && status->menu ()->actions ().contains (stop) && status->isHidden ()
+                && !view->isChecked () && !astro.tracking_selected () && settled (),
+                "A saved tracking preference with the window closed must start disarmed.")) return false;
+  view->trigger ();
+  auto * panel = window_->m_astroWidget.data ();
+  auto * tracking = panel ? panel->findChild<QCheckBox *> ("cbDopplerTracking") : nullptr;
+  if (!require (tracking && !tracking->isChecked () && astro.DopplerMethod () == 2,
+                "Opening the panel should retain CFOM without enabling it.")) return false;
+  tracking->click ();
+  window_->astroUpdate ();
+  if (qEnvironmentVariable ("WSJT_OPERATING_BAND_DOPPLER") == "no-split")
+    {
+      panel->close ();
+      if (!require (!window_->m_config.split_mode () && panel->isHidden () && settled ()
+                    && !frequency.desiredRxCorrection () && !frequency.desiredTxCorrection ()
+                    && status->isVisible () && status->text () == "Doppler inactive"
+                    && status->accessibleDescription ().contains ("Split Operation")
+                    && stop->isEnabled () && astro.tracking_selected (),
+                    "Selected Doppler tracking must show as inactive without split.")) return false;
+      window_->m_astroController.set_shift_enabled (true);
+      window_->m_astroController.set_doppler_method (10);
+      if (!require (status->isVisible () && status->text () == "Tx shift inactive"
+                    && stop->text () == "Stop Tx shift" && stop->isEnabled (),
+                    "Selected Tx shift must show as inactive without split.")) return false;
+      stop->trigger ();
+      return require (status->isHidden () && !tracking->isChecked () && panel->isHidden (),
+                      "Stop must clear the selection with split disabled.");
+    }
+  auto const rx = frequency.desiredRxCorrection ();
+  auto const tx = frequency.desiredTxCorrection ();
+  if (!require (rx && tx && status->isVisible () && status->text () == "Doppler",
+                "Missing active CFOM corrections or status.")
+      || !waitUntil (settled, "Radio did not apply the receive correction.")) return false;
+  panel->close ();
+  if (!require (!view->isChecked () && panel->isHidden () && status->isVisible ()
+                && frequency.desiredRxCorrection () == rx && frequency.desiredTxCorrection () == tx
+                && settled (), "Closing the panel disturbed tracking.")) return false;
+  window_->m_networkTxTestUtc = window_->m_networkTxTestUtc.addSecs (3600);
+  window_->astroUpdate ();
+  if (!require (frequency.desiredRxCorrection () && frequency.desiredRxCorrection () != rx
+                && frequency.desiredTxCorrection () && frequency.desiredTxCorrection () != tx,
+                "Corrections did not advance with the panel closed.")
+      || !waitUntil (settled, "Radio did not follow the new correction.")) return false;
+  view->trigger ();
+  if (!require (tracking->isChecked () && settled (), "Reopening changed tracking.")) return false;
+  view->trigger ();
+  if (!require (astro.doppler_tracking () && frequency.desiredRxCorrection () && settled (),
+                "Hiding through View disturbed tracking.")) return false;
+  stop->trigger ();
+  if (!require (!tracking->isChecked () && status->isHidden () && !view->isChecked ()
+                && !frequency.desiredRxCorrection () && !frequency.desiredTxCorrection (),
+                "Stop did not clear tracking while hidden.")
+      || !waitUntil (settled, "Radio did not return to the nominal dial.")) return false;
+  view->trigger ();
+  tracking->click ();
+  view->trigger ();
+  window_->astroUpdate ();
+  if (!require (frequency.desiredRxCorrection () && frequency.desiredTxCorrection (),
+                "Re-enabling tracking while in Q65 did not restore correction.")
+      || !waitUntil (settled, "Re-enabled correction did not reach the rig.")) return false;
+  window_->ui->actionFT8->trigger ();
+  return require (window_->m_mode == "FT8" && !astro.tracking_selected () && status->isHidden ()
+                  && !frequency.desiredRxCorrection () && !frequency.desiredTxCorrection (),
+                  "Doppler tracking carried over into FT8.");
 }
 
 bool OperatingBandApplicationTestController::echoTune ()

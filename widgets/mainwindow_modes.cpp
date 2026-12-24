@@ -62,6 +62,7 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
   if (setup) m_modeSetupContinuations.insert (identity, std::move (setup));
   while (auto operation = m_modeEntries.takeNext ())
     {
+      auto const previous_mode = m_mode;
       bool const leaving_fst4w = m_mode == "FST4W" && operation->request.mode != "FST4W";
       m_modeSetupActive = true;
       m_modeSetupMode = operation->request.mode;
@@ -72,6 +73,10 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       if (configured)
         {
           m_modeEntries.accept (operation->identity);
+          if (m_mode != previous_mode && m_mode != "Echo" && m_mode != "Q65"
+              && m_mode != "JT65" && m_mode != "JT4" && m_mode != "CW"
+              && m_astroController.doppler_tracking ())
+            m_astroController.set_tracking_selected (false);
           cancelDialSteps ();
           m_pendingModeRetune.cancel ();
           if (leaving_fst4w)

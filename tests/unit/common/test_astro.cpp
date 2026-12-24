@@ -457,6 +457,16 @@ void TestAstro::binds_radio_button_state ()
   none->click ();
   QCOMPARE (controller.DopplerMethod (), 10);
   QCOMPARE (tracking_changed.count (), 3);
+  controller.set_tracking_selected (true);
+  controller.write_settings ();
+  AstroController restarted {&settings, nullptr};
+  QVERIFY (!restarted.doppler_tracking ());
+  QCOMPARE (restarted.DopplerMethod (), 10);
+  restarted.set_shift_enabled (true);
+  QVERIFY (restarted.doppler_tracking ());
+  view.findChild<QCheckBox *> ("cbEnableShift")->click ();
+  QVERIFY (!controller.doppler_tracking ());
+  QCOMPARE (tracking_changed.count (), 5);
 }
 
 void TestAstro::round_trips_doppler_settings ()

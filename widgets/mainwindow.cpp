@@ -1925,9 +1925,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
   setDecodeHeadings(t, t);
   ui_initialize.finish ();
   PerformanceTrace::Phase settings_restore {m_startup_trace_run, "mainwindow.settings_restore"};
+  readSettings();            //Restore user's setup parameters
   connect (&m_astroController, &AstroController::tracking_update,
            this, &MainWindow::resetAstroRigCorrection);
-  readSettings();            //Restore user's setup parameters
   updateDecodeRuleActions ();
   settings_restore.finish ();
   PerformanceTrace::Phase runtime_initialize {m_startup_trace_run, "mainwindow.runtime_initialize"};
@@ -3538,7 +3538,7 @@ void MainWindow::dataSink(qint64 frames)
       float width=m_fSpread;
       echocom_.nclearave=m_nclearave;
       int nDop=m_fAudioShift;
-      if(astroDataEnabled () && m_astroController.DopplerMethod ()==2) nDop=0;   //Using CFOM
+      if(m_astroController.doppler_tracking () && m_astroController.DopplerMethod ()==2) nDop=0;   //Using CFOM
       int nDopTotal=m_fDop;
       int navg=ui->sbEchoAvg->value();
       int ndf=0;
@@ -4291,6 +4291,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     if (m_footswitchPortReleased) applyFootswitchSettings ();  // Test CAT/PTT released its port
   }
   m_config.pause_recovery (false);
+  updateDopplerStatus ();
 }
 
 
@@ -5430,6 +5431,22 @@ void MainWindow::createStatusBar()                           //createStatusBar
   statusBar ()->addPermanentWidget (&swr_label);
   swr_label.setVisible (m_config.PWR_and_SWR () && m_mode != "Echo");
 
+  m_dopplerStatus = new QToolButton {statusBar ()};
+  m_dopplerStatus->setObjectName ("dopplerStatus");
+  m_dopplerStatus->setPopupMode (QToolButton::InstantPopup);
+  m_dopplerStatus->setFocusPolicy (Qt::StrongFocus);
+  auto * menu = new QMenu {m_dopplerStatus};
+  menu->addAction (ui->actionAstronomical_data);
+  m_stopDopplerTracking = menu->addAction (tr ("Stop Doppler tracking"));
+  m_stopDopplerTracking->setObjectName ("stopDopplerTracking");
+  connect (m_stopDopplerTracking, &QAction::triggered, this, [this] {
+    m_astroController.set_tracking_selected (false);
+  });
+  m_dopplerStatus->setMenu (menu);
+  statusBar ()->addPermanentWidget (m_dopplerStatus);
+  connect (&m_astroController, &AstroController::tracking_update, this, &MainWindow::updateDopplerStatus);
+  updateDopplerStatus ();
+
   auto * paused = new QToolButton {statusBar ()};
   paused->setAutoRaise (true);
   paused->setIcon (style ()->standardIcon (QStyle::SP_MediaVolumeMuted));
@@ -5664,6 +5681,25 @@ void MainWindow::update_generated_message_error ()
   tx_status_label.setText (tr ("Tx message cannot be encoded; Enable Tx is off"));
   tx_status_label.setToolTip (details);
   tx_status_label.setAccessibleDescription (details);
+}
+
+void MainWindow::updateDopplerStatus ()
+{
+  bool const shift_only = m_astroController.DopplerMethod () == 10;
+  bool const split = m_config.split_mode ();
+  auto const label = shift_only
+    ? (split ? tr ("Tx shift") : tr ("Tx shift inactive"))
+    : (split ? tr ("Doppler") : tr ("Doppler inactive"));
+  auto const tip = !split
+    ? tr ("Rig correction requires Split Operation set to Rig or Fake It with a supported rig.")
+    : shift_only
+      ? tr ("Tx shift is enabled. Show Astronomical Data or stop the shift.")
+      : tr ("Doppler tracking is enabled. Show Astronomical Data or stop tracking.");
+  m_dopplerStatus->setText (label);
+  m_dopplerStatus->setToolTip (tip);
+  m_dopplerStatus->setAccessibleDescription (tip);
+  m_stopDopplerTracking->setText (shift_only ? tr ("Stop Tx shift") : tr ("Stop Doppler tracking"));
+  m_dopplerStatus->setVisible (m_astroController.doppler_tracking ());
 }
 
 void MainWindow::setup_status_bar (bool vhf)
@@ -6848,8 +6884,8 @@ void MainWindow::trim_view (bool checked)
 
 bool MainWindow::astroDataEnabled () const
 {
-  // The View action controls astronomical updates and their rig corrections.
-  return ui->actionAstronomical_data->isChecked ();
+  return ui->actionAstronomical_data->isChecked () || m_astroController.doppler_tracking ()
+    || m_mode == "Echo";
 }
 
 void MainWindow::resetAstroRigCorrection ()
@@ -6882,7 +6918,6 @@ void MainWindow::on_actionAstronomical_data_toggled (bool checked)
     {
       if (m_astroWidget) m_astroWidget->hide ();
       m_astroController.write_settings ();
-      resetAstroRigCorrection ();
     }
 }
 
@@ -16528,7 +16563,7 @@ void MainWindow::astroUpdate ()
       return;
     }
 
-    auto correction = m_astroController.astroUpdate(QDateTime::currentDateTimeUtc (),
+    auto correction = m_astroController.astroUpdate(guiUtcNow (),
          m_config.my_grid(), m_hisGrid, m_config.has_precise_home_coordinates (),
          m_config.home_latitude (), m_config.home_longitude (),
          m_operatingFrequency.rx (),"Echo" == m_mode,

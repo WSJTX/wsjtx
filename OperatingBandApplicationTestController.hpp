@@ -25,6 +25,7 @@ private:
   bool run ();
   bool startupRxOffset ();
   bool echoTune ();
+  bool dopplerTracking ();
   void startTransverterStartup ();
   void sampleTransverterStartup ();
   void pollTransverterStartup ();

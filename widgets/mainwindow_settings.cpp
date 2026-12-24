@@ -77,7 +77,7 @@ void MainWindow::writeSettings()
   m_settings->setValue("TxFirst",m_txFirst);
   m_settings->setValue("DXcall",ui->dxCallEntry->text());
   m_settings->setValue("DXgrid",ui->dxGridEntry->text());
-  m_settings->setValue("AstroDisplayed", astroDataEnabled ());
+  m_settings->setValue("AstroDisplayed", ui->actionAstronomical_data->isChecked ());
   m_settings->setValue("MsgAvgDisplayed", m_msgAvgWidget && m_msgAvgWidget->isVisible ());
   m_settings->setValue("FoxLogDisplayed", m_foxLogWindow && m_foxLogWindow->isVisible ());
   m_settings->setValue("ContestLogDisplayed", m_contestLogWindow && m_contestLogWindow->isVisible ());
@@ -372,7 +372,9 @@ void MainWindow::readSettings()
   m_mode=m_settings->value("Mode","FT8").toString();
   m_settings->endGroup();
 
-  // do this outside of settings group because it uses groups internally
+  // Older profiles can have tracking checked after View turned corrections off.
+  // Never resume rig control on startup with its controls hidden.
+  if (!displayAstro) m_astroController.set_tracking_selected (false);
   ui->actionAstronomical_data->setChecked (displayAstro);
   ui->actionEnable_QSY_Popups->setChecked (enableQSYpopups);
 

@@ -150,6 +150,7 @@ namespace ads {
 
 class QWidget;
 class QRadioButton;
+class QToolButton;
 struct QMapDecodeRecord;
 class QFocusFrame;
 class QFrame;
@@ -1764,6 +1765,8 @@ private:
   QLabel band_hopping_label;
   QLabel swr_label;
   QLabel ndecodes_label;
+  QToolButton * m_dopplerStatus {};
+  QAction * m_stopDopplerTracking {};
   ThemeProgressBar progressBar {m_theme};
   QLabel watchdog_label;
   QLabel * m_txFrequencyLabel {};
@@ -2093,6 +2096,7 @@ private:
   void writeSettings();
   void saveToolWindowSettings ();
   void createStatusBar();
+  void updateDopplerStatus ();
   void handleTxInhibitStatus (bool supported, bool inhibited, QString const& holder,
                               quint32 hold_rx, quint32 release_rx,
                               quint32 expiries, quint32 invalid);

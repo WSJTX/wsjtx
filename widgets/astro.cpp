@@ -27,6 +27,8 @@ Astro::Astro (QSettings * settings, AstroController& controller, QWidget * paren
   ui_->sbRIT->setAccessibleName (tr ("Receiver incremental tuning (Hz)"));
   ui_->cbDither->setAccessibleName (tr ("Echo dither"));
   ui_->cbLockSkedFreq->setAccessibleName (tr ("Lock sked frequency"));
+  ui_->cbDopplerTracking->setToolTip (tr ("Tracking continues when this window is closed. "
+                                         "Uncheck here or use the status bar to stop tracking."));
   for (auto * box : {ui_->cbDopplerTracking, ui_->cbEnableShift, ui_->cbDither, ui_->cbLockSkedFreq})
     box->setFocusPolicy (Qt::StrongFocus);
 

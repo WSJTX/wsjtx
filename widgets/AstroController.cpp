@@ -65,6 +65,7 @@ void AstroController::write_settings () const
 
 void AstroController::set_tracking_selected (bool selected)
 {
+  if (tracking_selected_ == selected) return;
   tracking_selected_ = selected;
   Q_EMIT tracking_update ();
 }
@@ -74,6 +75,13 @@ void AstroController::set_doppler_method (int method)
   if (doppler_method_ == method) return;
   doppler_method_ = method;
   Q_EMIT tracking_update ();
+}
+
+void AstroController::set_shift_enabled (bool enabled)
+{
+  if (shift_enabled_ == enabled) return;
+  shift_enabled_ = enabled;
+  if (doppler_method_ == 10) Q_EMIT tracking_update ();
 }
 
 void AstroController::nominal_frequency (Frequency rx, Frequency tx, bool control_pressed)

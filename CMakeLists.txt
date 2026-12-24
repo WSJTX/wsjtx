@@ -1394,6 +1394,18 @@ if (WSJT_ENABLE_TESTS)
   find_program (WSJT_RIGCTLD_EXECUTABLE NAMES rigctld
     HINTS ${CMAKE_PREFIX_PATH} ${Hamlib_ROOT} ENV HAMLIB_ROOT PATH_SUFFIXES bin)
   if (WSJT_RIGCTLD_EXECUTABLE)
+    add_test (NAME test_wsjtx_operating_band_doppler
+      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-DOPPLER)
+    set_tests_properties (test_wsjtx_operating_band_doppler PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_doppler;WSJT_OPERATING_BAND_DOPPLER=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+      LABELS "gui;frequency-control;integration"
+      TIMEOUT 45)
+    add_test (NAME test_wsjtx_operating_band_doppler_no_split
+      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-DOPPLER-NO-SPLIT)
+    set_tests_properties (test_wsjtx_operating_band_doppler_no_split PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_doppler_no_split;WSJT_OPERATING_BAND_DOPPLER=no-split;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+      LABELS "gui;frequency-control;integration"
+      TIMEOUT 45)
     add_test (NAME test_wsjtx_operating_band_echo_startup_no_restore
       COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-NORESTORE)
     set_tests_properties (test_wsjtx_operating_band_echo_startup_no_restore PROPERTIES

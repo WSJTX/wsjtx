@@ -77,7 +77,10 @@ public:
                          double TR_period);
 
   bool tracking_selected () const { return tracking_selected_; }
-  bool doppler_tracking () const { return tracking_selected_ && doppler_method_; }
+  bool doppler_tracking () const
+  {
+    return tracking_selected_ && (doppler_method_ == 10 ? shift_enabled_ : doppler_method_ != 0);
+  }
   int DopplerMethod () const { return doppler_method_; }
   int nfRIT () const { return doppler_method_ == 0 ? rit_ : 0; }
   double getDgrd () const { return m_dgrd; }
@@ -97,7 +100,7 @@ public:
   void set_tracking_selected (bool selected);
   void set_doppler_method (int method);
   void set_dither (bool enabled) { dither_ = enabled; }
-  void set_shift_enabled (bool enabled) { shift_enabled_ = enabled; }
+  void set_shift_enabled (bool enabled);
   void set_shift_mhz (int mhz) { shift_mhz_ = qBound (-30, mhz, 30); }
   void set_sked_locked (bool locked) { sked_locked_ = locked; }
   void set_rit (int hz) { rit_ = hz; }
