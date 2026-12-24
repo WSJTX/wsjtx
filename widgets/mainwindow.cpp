@@ -5860,7 +5860,12 @@ bool MainWindow::iqHuntSwitchTo (IqHuntRun::Slot what, double rf, double table_h
   if (mode_changed) action->trigger ();
   // a mode change can be refused (for example while JTTY is still sending): nothing else is done
   if (!action->isChecked ()) return false;
-  if (what.mode == IqHuntRun::Mode::Q65) ui->sbTR->setValue (what.period_s);
+  if (what.mode == IqHuntRun::Mode::Q65)
+    {
+      ui->sbTR->setValue (what.period_s);
+      // set with the period only when that changes; JT65 leaves its own limit
+      ui->sbSubmode->setMaximum (q65HighestSubmode (what.period_s));
+    }
   if (what.mode == IqHuntRun::Mode::JT65 || what.mode == IqHuntRun::Mode::Q65)
     ui->sbSubmode->setValue (what.submode - 'A');
   // a newer double click replaces the placement a pending one is still waiting to make

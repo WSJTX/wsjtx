@@ -1015,6 +1015,29 @@ bool OperatingBandApplicationTestController::radioIqDial ()
   window_->abandonRigRestore ();
   window_->ui->actionFT8->trigger ();
   if (!waitForFrequency (settled, "The return to FT8 did not finish.")) return false;
+
+  // a slot's Q65 result taken up from JT65, with the period unchanged (it is saved a second after
+  // it was last set)
+  auto const saved_period = window_->m_settings->value ("TRPeriod_Q65", 30);
+  window_->ui->actionQ65->trigger ();
+  window_->ui->sbTR->setValue (120);
+  window_->ui->actionJT65->trigger ();
+  if (!waitForFrequency (settled, "The change to JT65 did not finish.")) return false;
+  if (!require (window_->ui->sbTR->value () == 120, "JT65 changed the period control.")) return false;
+  IqHuntRun::Slot slot;
+  slot.mode = IqHuntRun::Mode::Q65;
+  slot.submode = 'F';
+  slot.period_s = 120;
+  window_->m_settings->setValue ("TRPeriod_Q65", 120);
+  auto const dial = static_cast<double> (window_->m_operatingFrequency.rx ());
+  int audio {0};
+  window_->iqHuntSwitchTo (slot, dial + 1500., dial, &audio);
+  ++window_->m_iqHuntPlaceSerial;                // the placement on the dial is not under test
+  if (!require (window_->m_mode == "Q65" && window_->ui->sbSubmode->value () == 5,
+                "A Q65-120F result did not set submode F.")) return false;
+  window_->m_settings->setValue ("TRPeriod_Q65", saved_period);
+  window_->ui->actionFT8->trigger ();
+  if (!waitForFrequency (settled, "Leaving Q65 did not finish.")) return false;
   if (monitoring != window_->m_monitoring) window_->monitor (monitoring);
   return setFrequency (14074000);
 }
