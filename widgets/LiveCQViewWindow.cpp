@@ -1,4 +1,5 @@
 #include "LiveCQViewWindow.hpp"
+#include "PanelControlRow.hpp"
 #include "WindowGeometryGuard.hpp"
 
 #include <functional>
@@ -166,13 +167,14 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   for (QWidget * w : {static_cast<QWidget *> (my_call_box_), static_cast<QWidget *> (wanted_box_),
                       static_cast<QWidget *> (hide_mine_box_), static_cast<QWidget *> (latest_box_)})
     w->setMinimumWidth (1);
-  auto * second = new QHBoxLayout;             // what the main window uses, and the first two choices
+  livecq_status_->setWordWrap (true);
+  auto * second = new PanelControlRow;
   second_ = second;
   second->addWidget (in_use_);
   second->addWidget (my_call_box_);
   second->addWidget (wanted_box_);
   second->addStretch (1);
-  auto * third = new QHBoxLayout;              // the other choices
+  auto * third = new PanelControlRow;
   third_ = third;
   third->addWidget (days_box_);
   third->addWidget (hide_mine_box_);

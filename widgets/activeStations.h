@@ -35,6 +35,8 @@ public:
   ~ActiveStations();
   void displayRecentStations(DisplayMode, QString const&);
   void setupUi(DisplayMode);
+  bool showingRoster () const { return m_displayMode == DisplayMode::Standard; }
+  void focusStationList ();
   void changeFont (QFont const&);
   void refreshThemeColors ();
   int  maxRecent();
@@ -85,6 +87,7 @@ private:
   void read_settings ();
   void write_settings ();
   void applyLineFormatting ();
+  void fitStationHeader ();
   Q_SIGNAL void activeStationsDisplay();
   Q_SIGNAL void queueActiveWindowHound(QString text);
 

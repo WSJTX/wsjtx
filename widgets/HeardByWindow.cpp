@@ -1,4 +1,5 @@
 #include "HeardByWindow.hpp"
+#include "PanelControlRow.hpp"
 #include "WindowGeometryGuard.hpp"
 
 #include <algorithm>
@@ -130,13 +131,16 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   for (QWidget * w : {static_cast<QWidget *> (tls_box_), static_cast<QWidget *> (source_box_)})
     w->setMinimumWidth (1);
   livecq_status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
-  auto * top = new QHBoxLayout;
+  livecq_status_->setWordWrap (true);
+  auto * top = new PanelControlRow;
   top_ = top;
   top->addWidget (tls_box_);
   auto * source_label = new QLabel {tr ("Source:")};
   source_label->setBuddy (source_box_);
-  top->addWidget (source_label);
-  top->addWidget (source_box_);
+  auto * source = new QHBoxLayout;
+  source->addWidget (source_label);
+  source->addWidget (source_box_);
+  top->addLayout (source);
   top->addStretch (1);
   auto * second = new QHBoxLayout;             // what the main window uses
   second_ = second;

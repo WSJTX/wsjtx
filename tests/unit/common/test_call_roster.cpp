@@ -84,6 +84,7 @@ private slots:
   void widgetAttachesToLiveRoster ();
   void widgetCallsOnlyTheSelectedDecode ();
   void dockReadinessIsWindowGuards ();
+  void narrowPanelKeepsFiltersAndActionsReachable ();
   void spotOptInDefaultsAndDialog ();
   void spotConsentToggleFlow ();
   void mqttLiveSpotIntegrationStallAndOutageRecovery ();
@@ -836,6 +837,36 @@ void TestCallRoster::dockReadinessIsWindowGuards ()
     delete embedded;
   }
   QCOMPARE (settings.value ("ActiveStations/window/geometry").toByteArray (), savedStandaloneGeometry);
+}
+
+void TestCallRoster::narrowPanelKeepsFiltersAndActionsReachable ()
+{
+  QTemporaryDir dir;
+  QVERIFY (dir.isValid ());
+  QSettings settings {dir.filePath ("settings.ini"), QSettings::IniFormat};
+  QWidget host;
+  host.setAttribute (Qt::WA_DontShowOnScreen);
+  ActiveStations panel {&settings, QFont {}, &host};
+  auto * roster = panel.callRoster ();
+  roster->setQuickFilterBarVisible (true);
+  roster->setPskSpotsEnabled (true);
+  panel.setArrlDigiMode (true);
+  panel.setScore (1234);
+  host.resize (360, 520);
+  panel.resize (host.size ());
+  host.show ();
+  QVERIFY (panel.minimumSizeHint ().width () <= host.width ());
+  QVERIFY (roster->tableView ()->viewport ()->height () > 0);
+  for (auto const name : {"callRosterReadyOnly", "callRosterHideWorked", "callRosterWantedOnly",
+                          "callRosterHeardMeOnly", "callRosterFilterEdit", "callRosterCloseFilterBar",
+                          "callRosterPskStatus", "callRosterArrlFooter", "callRosterCallButton",
+                          "callRosterOptionsButton"})
+    {
+      auto * control = roster->findChild<QWidget *> (name);
+      QVERIFY2 (control && control->isVisible (), name);
+      QVERIFY2 (control->parentWidget ()->rect ().contains (control->geometry ()), name);
+      QVERIFY2 (control->width () >= control->minimumSizeHint ().width (), name);
+    }
 }
 
 void TestCallRoster::spotOptInDefaultsAndDialog ()

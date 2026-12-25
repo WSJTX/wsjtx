@@ -38,6 +38,7 @@
 #include <utility>
 
 #include "CallRosterSpotDialog.hpp"
+#include "PanelControlRow.hpp"
 #include "SettingsGroup.hpp"
 #include "Theme.hpp"
 #include "qt_helpers.hpp"
@@ -247,7 +248,7 @@ void CallRosterWidget::buildUi ()
   // Optional collapsible quick-filter bar (hidden by default to maximize table area)
   filterBar_ = new QWidget {this};
   filterBar_->setObjectName (QStringLiteral ("callRosterFilterBar"));
-  auto * barLayout = new QHBoxLayout {filterBar_};
+  auto * barLayout = new PanelControlRow {filterBar_};
   barLayout->setContentsMargins (6, 3, 6, 3);
   barLayout->setSpacing (8);
 
@@ -362,7 +363,7 @@ void CallRosterWidget::buildUi ()
 
   statusBar_ = new QWidget {this};
   statusBar_->setObjectName (QStringLiteral ("callRosterStatusBar"));
-  auto * statusLayout = new QHBoxLayout {statusBar_};
+  auto * statusLayout = new PanelControlRow {statusBar_};
   statusLayout->setContentsMargins (6, 2, 6, 2);
   statusLayout->setSpacing (8);
 
@@ -1370,7 +1371,9 @@ void CallRosterWidget::updateStatusStrip ()
   else
     {
       auto const list = filters.join (QStringLiteral (", "));
-      activeFiltersButton_->setText (filters.size () == 1 ? tr ("%1 ×").arg (list)
+      auto const metrics = activeFiltersButton_->fontMetrics ();
+      auto const label = metrics.elidedText (list, Qt::ElideRight, 16 * metrics.averageCharWidth ());
+      activeFiltersButton_->setText (filters.size () == 1 ? tr ("%1 ×").arg (label)
                                                          : tr ("%1 filters ×").arg (filters.size ()));
       activeFiltersButton_->setAccessibleName (tr ("Clear roster filters: %1").arg (list));
       activeFiltersButton_->setToolTip (activeFiltersButton_->accessibleName ());

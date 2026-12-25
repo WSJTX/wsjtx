@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QScrollBar>
 #include <QStackedWidget>
 #include <QTableView>
 #include <QTextBlock>
@@ -65,6 +66,7 @@ ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget 
   m_stack->addWidget (m_callRoster);
 
   m_legacyPage = new QWidget {m_stack};
+  m_legacyPage->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Ignored);
   m_legacyPage->setObjectName (QStringLiteral ("legacyActiveStationsPage"));
   ui->setupUi (m_legacyPage);
   m_stack->addWidget (m_legacyPage);
@@ -77,6 +79,9 @@ ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget 
 
   auto * list = ui->RecentStationsPlainTextEdit;
   list->setReadOnly (true);
+  list->setLineWrapMode (QPlainTextEdit::NoWrap);
+  connect (list->horizontalScrollBar (), &QScrollBar::valueChanged, this,
+           [this] (int offset) { ui->header_label2->move (-offset, 0); });
   list->setTextInteractionFlags (Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
   list->setAccessibleName (tr ("Active stations"));
   list->viewport ()->installEventFilter (this);
@@ -120,6 +125,7 @@ void ActiveStations::keyPressEvent (QKeyEvent * event)
 void ActiveStations::changeFont (QFont const& font)
 {
   ui->header_label2->setStyleSheet (font_as_stylesheet (font));
+  fitStationHeader ();
   ui->RecentStationsPlainTextEdit->setStyleSheet (font_as_stylesheet (font));
   if (m_callRoster) m_callRoster->changeFont (font);
   updateGeometry ();
@@ -222,17 +228,31 @@ void ActiveStations::setupUi(DisplayMode mode) {
   ui->label->setVisible(numbered);
   ui->rate->setVisible(numbered);
 
-  if (m_stack)
+  fitStationHeader ();
+  auto * page = standard ? static_cast<QWidget *> (m_callRoster) : m_legacyPage;
+  bool const changed = m_stack->currentWidget () != page;
+  bool const focusList = isWindow () ? changed || !focusWidget ()
+                                    : changed && isAncestorOf (QApplication::focusWidget ());
+  if (changed)
     {
-      auto * page = standard ? static_cast<QWidget *> (m_callRoster) : m_legacyPage;
-      bool const focusList = isWindow () && (m_stack->currentWidget () != page || !focusWidget ());
+      // Hidden controls must not set the minimum width of the other page.
+      m_stack->currentWidget ()->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Ignored);
+      page->setSizePolicy (QSizePolicy::Preferred, QSizePolicy::Preferred);
       m_stack->setCurrentWidget (page);
-      if (focusList)
-        {
-          if (standard) m_callRoster->tableView ()->setFocus ();
-          else ui->RecentStationsPlainTextEdit->setFocus ();
-        }
     }
+  if (focusList) focusStationList ();
+}
+
+void ActiveStations::fitStationHeader ()
+{
+  ui->header_label2->adjustSize ();
+  ui->headerViewport->setFixedHeight (ui->header_label2->height ());
+}
+
+void ActiveStations::focusStationList ()
+{
+  if (showingRoster ()) m_callRoster->tableView ()->setFocus ();
+  else ui->RecentStationsPlainTextEdit->setFocus ();
 }
 
 void ActiveStations::displayRecentStations(DisplayMode mode, QString const& t)
