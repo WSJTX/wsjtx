@@ -891,7 +891,7 @@ CallRosterWidget::FeedState CallRosterWidget::spotFeedState () const
 {
   if (!pskSpotsEnabled_) return FeedState::Off;
   if (!isValidTopicCallsign (myCall_)) return FeedState::NoCall;
-  if (!isVisible ()) return FeedState::Idle;
+  if (!tickTimer_.isActive ()) return FeedState::Idle;
   if (mqtt_.in_backoff ()) return FeedState::Unavailable;
   if (feedHealth_ == FeedHealth::Silent) return FeedState::Stalled;
   if (mqtt_.subscribed ()) return FeedState::Live;
@@ -1197,7 +1197,7 @@ void CallRosterWidget::setSpotTiming (SpotTiming const& timing)
 void CallRosterWidget::tickNow (qint64 nowMs)
 {
   model_->tick (nowMs);
-  if (isVisible () && pskSpotsEnabled_ && mqtt_.subscribed () && !mqtt_.checking ()
+  if (tickTimer_.isActive () && pskSpotsEnabled_ && mqtt_.subscribed () && !mqtt_.checking ()
       && !mqtt_.options ().status_topic.isEmpty ())
     {
       auto const t = feedClock_.elapsed ();
@@ -1313,13 +1313,15 @@ void CallRosterWidget::saveSettings ()
 
 void CallRosterWidget::syncMqttFeed ()
 {
-  bool const wantFeed = isVisible () && pskSpotsEnabled_ && isValidTopicCallsign (myCall_);
+  bool const wantFeed = tickTimer_.isActive () && pskSpotsEnabled_ && isValidTopicCallsign (myCall_);
   if (!wantFeed)
     {
       if (mqtt_.running ()) mqtt_.stop ();
       subscribedTopic_.clear ();
       feedHealth_ = FeedHealth::Unknown;
       lastFeedCheckMs_ = -1;
+      reconnectedOnSilent_ = false;
+      reconnectTimer_.stop ();
       updatePskStatusIndicator ();
       return;
     }
@@ -1756,15 +1758,35 @@ void CallRosterWidget::resetCustomFont ()
   applyEffectiveFont ();
 }
 
+void CallRosterWidget::setWorkspaceActive (bool active)
+{
+  workspaceManaged_ = true;
+  setMonitoring (active);
+}
+
+void CallRosterWidget::setMonitoring (bool active)
+{
+  if (tickTimer_.isActive () == active) return;
+  if (active)
+    {
+      tickTimer_.start ();
+      tickNow (QDateTime::currentMSecsSinceEpoch ());
+    }
+  else
+    {
+      tickTimer_.stop ();
+      showCallStatus ({});
+    }
+  syncMqttFeed ();
+}
+
 void CallRosterWidget::showEvent (QShowEvent * event)
 {
   QWidget::showEvent (event);
   if (event->spontaneous ()) return;
   fitRowHeight ();
   fitElasticColumns ();
-  tickTimer_.start ();
-  tickNow (QDateTime::currentMSecsSinceEpoch ());
-  syncMqttFeed ();
+  if (!workspaceManaged_) setMonitoring (true);
 }
 
 void CallRosterWidget::hideEvent (QHideEvent * event)
@@ -1774,18 +1796,13 @@ void CallRosterWidget::hideEvent (QHideEvent * event)
       QWidget::hideEvent (event);
       return;
     }
-  tickTimer_.stop ();
   pressedCall_ = {};
   pressedButtonCall_ = {};
-  showCallStatus ({});
-  saveSettings ();
-  if (mqtt_.running ()) mqtt_.stop ();
-  subscribedTopic_.clear ();
-  feedHealth_ = FeedHealth::Unknown;
-  lastFeedCheckMs_ = -1;
-  reconnectedOnSilent_ = false;
-  reconnectTimer_.stop ();
-  updatePskStatusIndicator ();
+  if (!workspaceManaged_)
+    {
+      setMonitoring (false);
+      saveSettings ();
+    }
   QWidget::hideEvent (event);
 }
 

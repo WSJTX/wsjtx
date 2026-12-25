@@ -28,9 +28,9 @@ class QTableView;
 // Source (LiveCQ, PSK Reporter or both) chooses what is listed.  The list is
 // always our own call, on the band of the main window; only that band is held, so a
 // change of band starts the list again and spots of other bands are dropped.
-// LiveCQ is asked once a minute, only while the window is shown and the main
-// window is at 50 MHz or higher (it has no spots below).  A changed call, and showing the
-// window again, ask at once; a change of band (the list starts again), choosing LiveCQ again
+// LiveCQ is asked once a minute, only while the window is open and the main
+// window is at 50 MHz or higher (it has no spots below). Changing callsign or reopening
+// the window asks at once. A change of band (the list starts again), choosing LiveCQ again
 // after PSK Reporter alone, or coming back from a band below 50 MHz, asks once livecq_min_gap_ms
 // has passed since the last request.  The list is not cleared while the rig is outside every band.
 // The Clear button empties the list (HeardByModel::clear_through_newest): reports of a service
@@ -50,7 +50,7 @@ class QTableView;
 // own status topic (HeardByMqtt::check_feed) tells "nobody reports
 // you" from "the feed is silent", shown in a banner.  Only our own
 // call's spots are ever subscribed to.
-// Nothing is asked of PSK Reporter unless this window is shown.  Call,
+// Nothing is asked of PSK Reporter unless this window is open.  Call,
 // grid, mode and band come from the main window through the context
 // callback, once a second.
 //
@@ -100,6 +100,8 @@ public:
   ~HeardByWindow () override;
 
   void change_font (QFont const&);
+  // The workspace controls monitoring because open background tabs receive hide events.
+  void setWorkspaceActive (bool active);
   void set_user_agent (QByteArray const& agent) {livecq_.set_user_agent (agent);}
 
   // for tests
@@ -127,6 +129,7 @@ protected:
   void resizeEvent (QResizeEvent *) override;
 
 private:
+  void set_monitoring (bool active);
   void read_settings ();
   void update_status ();
   void fit_width ();            // no wider than the columns need
@@ -173,6 +176,7 @@ private:
   QString livecq_text_;
   QString livecq_count_text_;   // the last text that counted a reply's spots
   bool tls_ {true};
+  bool workspace_managed_ {false};
   QTimer timer_;
   Context last_;
   QElapsedTimer clock_;

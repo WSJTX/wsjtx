@@ -352,7 +352,7 @@ void LiveCQViewWindow::set_only_my_call (bool on)
   livecq_key_.clear ();                         // asked again, after the minimum gap
   livecq_text_.clear ();
   apply_choices ();
-  if (isVisible ()) tick ();
+  if (timer_.isActive ()) tick ();
 }
 
 void LiveCQViewWindow::set_only_wanted (bool on)
@@ -405,11 +405,27 @@ void LiveCQViewWindow::apply_choices ()
   table_->setColumnHidden (HeardByModel::SenderGrid, only_my_call_);
 }
 
-void LiveCQViewWindow::stop_asking ()
+void LiveCQViewWindow::setWorkspaceActive (bool active)
 {
-  livecq_.abort ();
-  livecq_key_.clear ();
-  livecq_asked_ms_ = -1;
+  workspace_managed_ = true;
+  set_monitoring (active);
+}
+
+void LiveCQViewWindow::set_monitoring (bool active)
+{
+  if (timer_.isActive () == active) return;
+  if (active)
+    {
+      timer_.start ();
+      tick ();
+    }
+  else
+    {
+      timer_.stop ();
+      livecq_.abort ();
+      livecq_key_.clear ();
+      livecq_asked_ms_ = -1;
+    }
 }
 
 void LiveCQViewWindow::ask_livecq (Context const& c)
@@ -532,8 +548,7 @@ void LiveCQViewWindow::showEvent (QShowEvent * e)
   if (e->spontaneous ()) return;               // restored from minimized: nothing was let go
   fit_row_height ();
   if (!user_width_) user_width_ = width ();
-  timer_.start ();
-  tick ();
+  if (!workspace_managed_) set_monitoring (true);
   Q_EMIT visibility_changed (true);
 }
 
@@ -544,16 +559,14 @@ void LiveCQViewWindow::hideEvent (QHideEvent * e)
       QWidget::hideEvent (e);                  // minimized, or on another desktop: still listening
       return;
     }
-  timer_.stop ();
-  stop_asking ();                              // nothing is asked while the window is closed
+  if (!workspace_managed_) set_monitoring (false);
   QWidget::hideEvent (e);
   Q_EMIT visibility_changed (false);
 }
 
 void LiveCQViewWindow::closeEvent (QCloseEvent * e)
 {
-  timer_.stop ();
-  stop_asking ();
+  set_monitoring (false);
   write_settings ();
   e->accept ();
 }
@@ -592,7 +605,7 @@ void LiveCQViewWindow::tick ()
       model_.refresh ();
     }
   fit_width ();
-  if (isVisible () && (!only_my_call_ || !c.call.trimmed ().isEmpty ()))
+  if (timer_.isActive () && (!only_my_call_ || !c.call.trimmed ().isEmpty ()))
     {
       if (only_my_call_ && !valid_call (c.call))
         {

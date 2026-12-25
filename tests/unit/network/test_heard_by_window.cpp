@@ -478,6 +478,50 @@ private Q_SLOTS:
     w.close ();
   }
 
+  void workspace_tracks_both_feeds_while_the_tab_is_in_the_background ()
+  {
+    using namespace fake_broker;
+    Broker feed {{[] (Broker& br, Conn& c) {
+      if (br.handshake (c)) br.listen (c, 30000);
+    }}};
+    feed.start_and_wait ();
+    LiveCQFakeServer livecq {"[]"};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    ToolWindowTestHost host;
+    HeardByWindow::Context ctx {"K1ABC", "FN42", "Q65", "2m", 144120000};
+    HeardByWindow w {&settings, QFont {}, [&ctx] {return ctx;}, band_of,
+                     [] (QString const&) {return -1.0;}, {}, &host};
+    HeardByWindow::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    w.set_mqtt (fast (feed.port ()), timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.setWorkspaceActive (false);
+    host.show ();
+    QVERIFY (w.isVisible ());
+    QVERIFY (!w.mqtt ()->running ());
+    QVERIFY (!w.livecq ()->busy ());
+
+    w.setWorkspaceActive (true);
+    QTRY_VERIFY_WITH_TIMEOUT (w.mqtt ()->subscribed () && !w.livecq ()->busy (), 5000);
+    QCOMPARE (livecq.requests ().size (), 1);
+    w.hide ();
+    QVERIFY (w.mqtt ()->subscribed ());
+    ctx.band = "70cm";
+    ctx.dial_hz = 432065000;
+    w.tick ();
+    QTRY_VERIFY_WITH_TIMEOUT (livecq.request ().contains ("bandSum=8"), 5000);
+    QCOMPARE (feed.connections (), 1);
+
+    w.setWorkspaceActive (false);
+    w.show ();
+    w.tick ();
+    QVERIFY (!w.mqtt ()->running ());
+    QVERIFY (!w.reconnect_armed ());
+    QVERIFY (!w.livecq ()->busy ());
+  }
+
   // Minimizing (a spontaneous hide) does not let go of the feed; closing or hiding does.
   void minimizing_keeps_the_feed ()
   {

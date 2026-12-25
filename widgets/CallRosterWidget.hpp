@@ -70,6 +70,8 @@ public:
                           QString const& band, QString const& mode, bool arrlDigi);
   void setBandLookup (BandLookup lookup);
   void setMqttShare (HeardByMqttShare * share);
+  // Monitor while the roster page is selected in an open dock, including background tabs.
+  void setWorkspaceActive (bool active);
 
   void changeFont (QFont const& defaultFont);
   void refreshThemeColors ();
@@ -142,6 +144,7 @@ private:
   void fitRowHeight ();
   void fitElasticColumns ();
   void loadSettings ();
+  void setMonitoring (bool active);
   void syncMqttFeed ();
   void handleSpotToggleTriggered (bool checked);
   void updateStatusStrip ();
@@ -174,6 +177,7 @@ private:
   BandLookup bandLookup_;
   SpotTiming spotTiming_;
   QElapsedTimer feedClock_;
+  bool workspaceManaged_ {false};
   QTimer tickTimer_;
   QTimer callStatusTimer_;
   QTimer reconnectTimer_;

@@ -189,7 +189,7 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
         {
           stop_feed ();                  // a new connection, the other way
           last_check_ms_ = -1;
-          if (isVisible ()) tick ();
+          if (timer_.isActive ()) tick ();
         }
     });
   reconnect_timer_.setSingleShot (true);
@@ -273,7 +273,7 @@ void HeardByWindow::set_source (Source s)
   source_box_->setCurrentIndex (source_box_->findData (int (s)));
   livecq_text_.clear ();
   apply_choices ();
-  if (isVisible ()) tick ();
+  if (timer_.isActive ()) tick ();
 }
 
 void HeardByWindow::apply_choices ()
@@ -407,15 +407,37 @@ void HeardByWindow::write_settings ()
   settings_->setValue ("source", int (source_));
 }
 
+void HeardByWindow::setWorkspaceActive (bool active)
+{
+  workspace_managed_ = true;
+  set_monitoring (active);
+}
+
+void HeardByWindow::set_monitoring (bool active)
+{
+  if (timer_.isActive () == active) return;
+  if (active)
+    {
+      own_ref_ms_ = clock_.elapsed ();
+      timer_.start ();
+      tick ();
+    }
+  else
+    {
+      timer_.stop ();
+      stop_feed ();
+      livecq_.abort ();
+      livecq_asked_ms_ = -1;
+    }
+}
+
 void HeardByWindow::showEvent (QShowEvent * e)
 {
   QWidget::showEvent (e);
   if (e->spontaneous ()) return;               // restored from minimized: nothing was let go
-  own_ref_ms_ = clock_.elapsed ();
   fit_row_height ();
   if (!user_width_) user_width_ = width ();
-  timer_.start ();
-  tick ();
+  if (!workspace_managed_) set_monitoring (true);
   Q_EMIT visibility_changed (true);
 }
 
@@ -426,20 +448,14 @@ void HeardByWindow::hideEvent (QHideEvent * e)
       QWidget::hideEvent (e);                  // minimized, or on another desktop: still listening
       return;
     }
-  timer_.stop ();
-  stop_feed ();                 // nothing is asked while the window is closed
-  livecq_.abort ();
-  livecq_asked_ms_ = -1;
+  if (!workspace_managed_) set_monitoring (false);
   QWidget::hideEvent (e);
   Q_EMIT visibility_changed (false);
 }
 
 void HeardByWindow::closeEvent (QCloseEvent * e)
 {
-  timer_.stop ();
-  stop_feed ();
-  livecq_.abort ();
-  livecq_asked_ms_ = -1;
+  set_monitoring (false);
   write_settings ();
   e->accept ();
 }
@@ -480,7 +496,7 @@ void HeardByWindow::tick ()
                           c.band.isEmpty () ? tr ("no band") : c.band));
   model_.tick ();                               // rebuilds only when spots came, changed or expired
   fit_width ();
-  if (isVisible () && !c.call.trimmed ().isEmpty ())
+  if (timer_.isActive () && !c.call.trimmed ().isEmpty ())
     {
       if (!valid_call (c.call))
         {

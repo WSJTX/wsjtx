@@ -87,6 +87,7 @@ private slots:
   void spotOptInDefaultsAndDialog ();
   void spotConsentToggleFlow ();
   void mqttLiveSpotIntegrationStallAndOutageRecovery ();
+  void workspaceKeepsOptedInRosterLiveUntilClosed ();
   void sharedMqttFeedMatchesOrSeparatesByEndpoint ();
   void decodeHighlightStyleFollowsThemeAndToggles ();
   void accessibilityTextAndKeyboardShortcuts ();
@@ -1198,6 +1199,43 @@ void TestCallRoster::mqttLiveSpotIntegrationStallAndOutageRecovery ()
 
   widget.hide ();
   broker.finish ();
+}
+
+void TestCallRoster::workspaceKeepsOptedInRosterLiveUntilClosed ()
+{
+  using namespace fake_broker;
+  Broker broker {{[] (Broker& br, Conn& c) {
+    if (br.handshake (c)) br.listen (c, 30000);
+  }}};
+  broker.start_and_wait ();
+  HeardByMqttShare share;
+  QTemporaryDir dir;
+  QVERIFY (dir.isValid ());
+  QSettings settings {dir.filePath ("settings.ini"), QSettings::IniFormat};
+  ActiveStations widget {&settings, QFont {}};
+  auto * roster = widget.callRoster ();
+  widget.setMqttShare (&share);
+  roster->setMqttOptions (fast (broker.port ()));
+  widget.setStationContext ("W1AW", "FN31", "20m", "FT8", false);
+  roster->setWorkspaceActive (false);
+  widget.show ();
+  roster->setWorkspaceActive (true);
+  QCOMPARE (roster->spotFeedState (), CallRosterWidget::FeedState::Off);
+  QCOMPARE (share.active_connections (), 0);
+  roster->setPskSpotsEnabled (true);
+  QTRY_VERIFY_WITH_TIMEOUT (roster->mqtt ()->subscribed (), 5000);
+  widget.hide ();
+  QCOMPARE (roster->spotFeedState (), CallRosterWidget::FeedState::Live);
+  QCOMPARE (share.active_connections (), 1);
+  widget.show ();
+  QVERIFY (roster->mqtt ()->subscribed ());
+  QCOMPARE (broker.connections (), 1);
+
+  roster->setWorkspaceActive (false);
+  QCOMPARE (share.active_connections (), 0);
+  widget.setStationContext ("K1ABC", "FN42", "20m", "FT8", false);
+  QCOMPARE (roster->spotFeedState (), CallRosterWidget::FeedState::Idle);
+  QVERIFY (!roster->mqtt ()->running ());
 }
 
 void TestCallRoster::sharedMqttFeedMatchesOrSeparatesByEndpoint ()

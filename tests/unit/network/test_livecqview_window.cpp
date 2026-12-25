@@ -589,6 +589,44 @@ private Q_SLOTS:
     w.close ();
   }
 
+  void workspace_polls_in_the_background_and_cancels_on_close ()
+  {
+    LiveCQFakeServer livecq {reply ()};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    ToolWindowTestHost host;
+    auto ctx = context;
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, &host};
+    W::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    w.set_timing (timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.setWorkspaceActive (false);
+    host.show ();
+    QVERIFY (w.isVisible ());
+    QVERIFY (!w.livecq ()->busy ());
+
+    w.setWorkspaceActive (true);
+    QVERIFY (w.livecq ()->busy ());
+    w.hide ();
+    QVERIFY (w.livecq ()->busy ());
+    QTRY_COMPARE_WITH_TIMEOUT (w.model ()->rowCount (), 1, 5000);
+    ctx.band = "70cm";
+    ctx.dial_hz = 432065000;
+    QTRY_VERIFY_WITH_TIMEOUT (livecq.request ().contains ("bandSum=8") && !w.livecq ()->busy (), 5000);
+    w.show ();
+    w.setWorkspaceActive (true);
+    QVERIFY (!w.livecq ()->busy ());
+
+    w.set_only_my_call (false);
+    QVERIFY (w.livecq ()->busy ());
+    w.setWorkspaceActive (false);
+    QVERIFY (!w.livecq ()->busy ());
+    w.tick ();
+    QVERIFY (!w.livecq ()->busy ());
+  }
+
   // minimizing is not closing: LiveCQ is still asked
   void minimizing_keeps_asking ()
   {
