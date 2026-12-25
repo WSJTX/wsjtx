@@ -141,14 +141,19 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   source->addWidget (source_label);
   source->addWidget (source_box_);
   top->addLayout (source);
-  top->addStretch (1);
-  auto * second = new QHBoxLayout;             // what the main window uses
+  if (isWindow ()) top->addStretch (1);
+  auto * second = isWindow () ? new QHBoxLayout : top;
   second_ = second;
   second->addWidget (in_use_);
   second->addStretch (1);
   auto * layout = new QVBoxLayout {this};
+  if (!isWindow ())
+    {
+      layout->setContentsMargins (4, 4, 4, 4);
+      layout->setSpacing (2);
+    }
   layout->addLayout (top);
-  layout->addLayout (second);
+  if (second != top) layout->addLayout (second);
   layout->addWidget (banner_);
   layout->addWidget (table_);
   layout->addLayout (bottom);

@@ -9,6 +9,7 @@
 #include "CallRosterWidget.hpp"
 #include "DockManager.h"
 #include "DockWidget.h"
+#include "DockWidgetTab.h"
 #include "DockWorkspace.hpp"
 #include "FloatingDockContainer.h"
 #include "WantedDaysControl.hpp"
@@ -48,6 +49,7 @@ void MainWindow::registerCompanionPanels ()
                      QString const& geometry, QSize size, std::function<void ()> save,
                      QString const& group = {}, QPoint offset = {}) {
     auto * host = new QWidget;
+    host->setMinimumSize (300, 160);
     auto * layout = new QVBoxLayout {host};
     layout->setContentsMargins (0, 0, 0, 0);
     auto * dock = m_dockWorkspace->addPanel (
@@ -56,6 +58,9 @@ void MainWindow::registerCompanionPanels ()
          DockWorkspace::EscapePolicy::CloseFloatingPanel, DockWorkspace::TabGroup::Companions, group, offset}, host);
     connect (action, &QAction::triggered, this, [this, dock] (bool open) { setCompanionOpen (dock, open); });
     connect (dock, &ads::CDockWidget::viewToggled, this, [this] { updateCompanionActivity (); });
+    connect (dock->tabWidget (), &ads::CDockWidgetTab::clicked, this, [this, dock] {
+      if (dock->isVisible () && dock->isCurrentTab ()) focusCompanion (dock);
+    }, Qt::QueuedConnection);
     return dock;
   };
 
@@ -95,9 +100,12 @@ void MainWindow::setCompanionOpen (ads::CDockWidget * dock, bool open, bool acti
       DockWorkspace::hide (dock);
       return;
     }
-  if (dock == m_activeStationsDock) prepareActiveStations ();
-  else if (dock == m_heardByDock) prepareHeardBy ();
-  else prepareLiveCQView ();
+  if (dock->isClosed ())
+    {
+      if (dock == m_activeStationsDock) prepareActiveStations ();
+      else if (dock == m_heardByDock) prepareHeardBy ();
+      else prepareLiveCQView ();
+    }
 
   if (!activate)
     {
@@ -106,7 +114,12 @@ void MainWindow::setCompanionOpen (ads::CDockWidget * dock, bool open, bool acti
     }
   DockWorkspace::activate (dock);
   updateCompanionActivity ();
-  if (dock == m_activeStationsDock) m_ActiveStationsWidget->focusStationList ();
+  focusCompanion (dock);
+}
+
+void MainWindow::focusCompanion (ads::CDockWidget * dock)
+{
+  if (dock == m_activeStationsDock && m_ActiveStationsWidget) m_ActiveStationsWidget->focusStationList ();
   else if (auto * table = dock->widget ()->findChild<QTableView *> ()) table->setFocus ();
 }
 

@@ -1078,6 +1078,7 @@ private:
   void showQ65QsoCount();
   void configActiveStations();
   void registerCompanionPanels ();
+  void focusCompanion (ads::CDockWidget *);
   void setCompanionOpen (ads::CDockWidget *, bool open, bool activate = true);
   void updateCompanionActivity ();
   void prepareHeardBy ();

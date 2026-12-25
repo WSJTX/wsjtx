@@ -173,8 +173,8 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   second->addWidget (in_use_);
   second->addWidget (my_call_box_);
   second->addWidget (wanted_box_);
-  second->addStretch (1);
-  auto * third = new PanelControlRow;
+  if (isWindow ()) second->addStretch (1);
+  auto * third = isWindow () ? new PanelControlRow : second;
   third_ = third;
   third->addWidget (days_box_);
   third->addWidget (hide_mine_box_);
@@ -199,8 +199,13 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   bottom->addWidget (clear_button_);
   bottom->addWidget (status_, 1);
   auto * layout = new QVBoxLayout {this};
+  if (!isWindow ())
+    {
+      layout->setContentsMargins (4, 4, 4, 4);
+      layout->setSpacing (2);
+    }
   layout->addLayout (second);
-  layout->addLayout (third);
+  if (third != second) layout->addLayout (third);
   layout->addWidget (table_);
   layout->addLayout (bottom);
   layout->addWidget (livecq_status_);

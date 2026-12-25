@@ -3062,7 +3062,6 @@ void MainWindow::updateMainWindowControlSizes()
     ui->sbFtol_2->sizeHint ().width (),
     ui->sbFtol_2->fontMetrics ().horizontalAdvance (toleranceText) + toleranceChrome));
 
-#if defined (Q_OS_WIN) || defined (Q_OS_LINUX)
   // These short action labels are not dialog confirmation buttons. Keep their
   // native decoration, but give the message editors the otherwise reserved space.
   for (auto * button : {static_cast<QPushButton *> (ui->lookupButton),
@@ -3077,7 +3076,6 @@ void MainWindow::updateMainWindowControlSizes()
       button->setSizePolicy (QSizePolicy::Ignored, button->sizePolicy ().verticalPolicy ());
       ui->lookup_control_layout->setStretchFactor (button, 1);
     }
-#endif
   for (auto * button : {static_cast<QPushButton *> (ui->txb1),
                         static_cast<QPushButton *> (ui->txb2),
                         static_cast<QPushButton *> (ui->txb3),
