@@ -748,8 +748,7 @@ private Q_SLOTS:
 
       // Showing or activating an already maximized window must preserve its size.
       floating->showMaximized ();
-      QCoreApplication::processEvents ();
-      QVERIFY (floating->isMaximized ());
+      QTRY_VERIFY (floating->isMaximized ());
       DockWorkspace::ensureVisible (host.dock);
       QVERIFY (floating->isMaximized ());
       DockWorkspace::activate (host.dock);
@@ -957,6 +956,44 @@ private Q_SLOTS:
       }
   }
 
+  void adsCompanionDropSurvivesQueuedRelease ()
+  {
+    auto const previousWidgets = QApplication::allWidgets ();
+    QMainWindow window;
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.setCentralWidget (new QWidget {&window});
+    window.setMinimumWidth (750);
+    DockWorkspace workspace {window};
+    auto * roster = workspace.addPanel (companion ("Roster"), new QWidget);
+    auto * heard = workspace.addPanel (companion ("HeardBy"), new QWidget);
+    auto * manager = workspace.manager ();
+    auto * target = manager->addDockWidget (ads::RightDockWidgetArea, roster);
+    DockWorkspace::ensureVisible (roster);
+    DockWorkspace::ensureVisible (heard);
+    window.resize (876, 600);
+    window.show ();
+    QVERIFY (manager->centralWidget ()->width () >= 750);
+
+    auto * source = heard->widget ();
+    QTest::mousePress (source, Qt::LeftButton);
+    auto const pos = target->mapToGlobal (target->titleBarGeometry ().center ());
+    auto const overlays = newOverlays (previousWidgets);
+    QCOMPARE (overlays.size (), 2);
+    for (auto * overlay : overlays)
+      {
+        overlay->setAllowedAreas (target->allowedAreas ());
+        overlay->showOverlay (target, pos);
+      }
+    QTest::mouseRelease (source, Qt::LeftButton);
+    // Native title-bar drops dispatch pending callbacks before ADS reads
+    // the target a second time to commit the drop.
+    QCoreApplication::sendPostedEvents (manager, QEvent::MetaCall);
+    QVERIFY (target->allowedAreas ().testFlag (ads::CenterDockWidgetArea));
+    for (auto * overlay : overlays) overlay->hideOverlay ();
+    QCoreApplication::sendPostedEvents (manager, QEvent::MetaCall);
+    QVERIFY (!target->allowedAreas ().testFlag (ads::CenterDockWidgetArea));
+  }
+
   void adsWideGraphOnlyUpgrade ()
   {
     QTemporaryDir directory;
@@ -1059,6 +1096,10 @@ private Q_SLOTS:
       {
         auto * frame = roster->floatingDockContainer ();
         QVERIFY (frame);
+        QCOMPARE (frame->windowTitle (), roster->windowTitle ());
+        area->setCurrentDockWidget (heard);
+        QCOMPARE (frame->windowTitle (), heard->windowTitle ());
+        area->setCurrentDockWidget (roster);
         QVERIFY (QApplication::primaryScreen ()->availableGeometry ().contains (frame->frameGeometry ().topLeft ()));
       }
     QTest::keyClick (roster->widget (), Qt::Key_Escape);

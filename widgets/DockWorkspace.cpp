@@ -145,7 +145,8 @@ namespace
   {
   public:
     explicit FloatingStyleSync (ads::CDockManager * manager)
-      : m_manager {manager}
+      : QObject {manager}
+      , m_manager {manager}
     {
       if (m_manager) m_manager->installEventFilter (this);
     }
@@ -212,11 +213,33 @@ namespace
     QList<QPointer<QWidget>> m_detachedOverlays;
   };
 
-  class DockWidget final : public ads::CDockWidget
+  class ContentHeightDock : public ads::CDockWidget
+  {
+  public:
+    using ads::CDockWidget::CDockWidget;
+
+  protected:
+    bool event (QEvent * event) override
+    {
+      auto const handled = ads::CDockWidget::event (event);
+      // ADS caches the hint when the dock is added, before mode selection
+      // hides unused rows. Keep enough height for the current controls.
+      if ((event->type () == QEvent::Show || event->type () == QEvent::LayoutRequest)
+          && isVisible () && dockAreaWidget () && widget () && !isInFloatingContainer ())
+        {
+          auto * area = dockAreaWidget ();
+          auto const titleHeight = area->titleBar ()->isVisible () ? area->titleBar ()->minimumSizeHint ().height () : 0;
+          area->setMinimumHeight (qMax (widget ()->minimumHeight (), widget ()->minimumSizeHint ().height ()) + titleHeight);
+        }
+      return handled;
+    }
+  };
+
+  class DockWidget final : public ContentHeightDock
   {
   public:
     DockWidget (ads::CDockManager * manager, DockWorkspace::PanelSpec spec)
-      : ads::CDockWidget {manager, spec.title}
+      : ContentHeightDock {manager, spec.title}
       , spec {std::move (spec)}
     {
       setObjectName (this->spec.objectName);
@@ -251,8 +274,19 @@ namespace
   protected:
     bool event (QEvent * event) override
     {
-      bool const handled = ads::CDockWidget::event (event);
+      bool const handled = ContentHeightDock::event (event);
       if (event->type () == QEvent::ParentChange) updateTitle ();
+      if (event->type () == QEvent::Show && isInFloatingContainer () && isCurrentTab ())
+        {
+          auto * floating = floatingDockContainer ();
+          if (floating->dockContainer ()->dockAreaCount () == 1 && floating->windowTitle () != windowTitle ())
+            {
+              // After restore ADS can miss the selection change. Its title
+              // handler updates both native and custom floating title bars.
+              QEvent title {QEvent::WindowTitleChange};
+              ContentHeightDock::event (&title);
+            }
+        }
       return handled;
     }
 
@@ -497,11 +531,14 @@ private:
       else if (m_manager->m_dragSource
                && (event->type () == QEvent::MouseButtonRelease || event->type () == QEvent::NonClientAreaMouseButtonRelease
                    || event->type () == QEvent::Drop
+                   || (event->type () == QEvent::Hide && watched == m_manager->containerOverlay ())
                    || (event->type () == QEvent::KeyPress && static_cast<QKeyEvent *> (event)->key () == Qt::Key_Escape)))
         {
-          // ADS still consults the target mask while handling this release.
+          // ADS processes queued events between resizing the floating window
+          // and committing the drop. Keep the target mask until the overlays close.
           QTimer::singleShot (0, m_manager, [manager = m_manager, source = m_manager->m_dragSource] {
-            if (manager->m_dragSource == source && !(QApplication::mouseButtons () & Qt::LeftButton))
+            if (manager->m_dragSource == source && !(QApplication::mouseButtons () & Qt::LeftButton)
+                && !manager->containerOverlay ()->isVisible () && !manager->dockAreaOverlay ()->isVisible ())
               manager->setDragSource (nullptr);
           });
         }
@@ -623,9 +660,14 @@ DockWorkspace::DockWorkspace (QMainWindow& mainWindow)
                     });
   if (centralContent)
     {
-      auto * centralDock = new ads::CDockWidget {manager, QStringLiteral ("MainWindowCentral")};
+      auto * centralDock = new ContentHeightDock {manager, QStringLiteral ("MainWindowCentral")};
       centralDock->setObjectName (QStringLiteral ("mainWindowCentral"));
       centralDock->setWidget (centralContent, ads::CDockWidget::ForceNoScrollArea);
+      // The original window minimum belongs to the operating controls. A
+      // side dock needs additional room even at the smallest window size.
+      centralDock->setMinimumSize (mainWindow.minimumSize ().expandedTo (centralDock->minimumSizeHint ()));
+      centralDock->setMinimumSizeHintMode (ads::CDockWidget::MinimumSizeHintFromDockWidgetMinimumSize);
+      mainWindow.setMinimumSize (0, 0);
       manager->setCentralWidget (centralDock);
     }
 }
@@ -637,6 +679,8 @@ ads::CDockWidget * DockWorkspace::addPanel (PanelSpec spec, QWidget * content)
   auto * dock = new DockWidget {m_manager, std::move (spec)};
   m_manager->panels.append (dock);
   dock->setWidget (content, ads::CDockWidget::ForceNoScrollArea);
+  if (dock->spec.tabGroup == TabGroup::Companions)
+    dock->setMinimumSizeHintMode (ads::CDockWidget::MinimumSizeHintFromContentMinimumSize);
   dock->setFeature (ads::CDockWidget::DockWidgetClosable, true);
   dock->setFeature (ads::CDockWidget::DockWidgetMovable, true);
   dock->setFeature (ads::CDockWidget::DockWidgetFloatable, true);
