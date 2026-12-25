@@ -3,6 +3,7 @@
 
 #include <functional>
 
+#include <QPoint>
 #include <QSize>
 #include <QString>
 
@@ -22,6 +23,7 @@ class DockWorkspace
 {
 public:
   enum class FloatingPlacement { BesideMainWindow, ScreenCenter };
+  enum class TabGroup { None, Companions };
   enum class EscapePolicy { Propagate, CloseFloatingPanel };
 
   struct PanelSpec
@@ -34,17 +36,22 @@ public:
     FloatingPlacement floatingPlacement;
     std::function<void ()> saveSettings;
     EscapePolicy escapePolicy;
+    TabGroup tabGroup {TabGroup::None};
+    QString legacyWindowGroup {};
+    QPoint floatingOffset {};
   };
 
   explicit DockWorkspace (QMainWindow& mainWindow);
 
-  // Workspace panels occupy separate split areas. Each starts hidden and floating.
+  // Panels start hidden and floating. Only members of the same non-None group can share tabs.
   ads::CDockWidget * addPanel (PanelSpec spec, QWidget * content);
   ads::CDockManager * manager () const;
 
   void saveLayout (QSettings& settings) const;
   void savePanelSettings () const;
   bool restoreLayout (QSettings const& settings);
+  // Apply after mode and View settings have reopened the startup panels.
+  void restoreTabSelection ();
   void resetLayout ();
   void hideFloatingWindows ();
 

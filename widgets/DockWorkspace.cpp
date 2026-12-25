@@ -9,6 +9,7 @@
 #include <QDropEvent>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QHash>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QList>
@@ -18,9 +19,11 @@
 #include <QRect>
 #include <QScopedValueRollback>
 #include <QScreen>
+#include <QSet>
 #include <QSettings>
 #include <QSize>
 #include <QSplitter>
+#include <QTimer>
 #include <QXmlStreamReader>
 
 #include "DockAreaTitleBar.h"
@@ -217,6 +220,14 @@ namespace
       , spec {std::move (spec)}
     {
       setObjectName (this->spec.objectName);
+      if (this->spec.tabGroup != DockWorkspace::TabGroup::None)
+        {
+          // ADS uses palette(light) for inactive labels, a dark shade in our night themes.
+          tabWidget ()->setStyleSheet (QStringLiteral (
+            "#dockWidgetTabLabel { color: palette(text); }"
+            "ads--CDockWidgetTab { border-bottom: 2px solid transparent; }"
+            "ads--CDockWidgetTab[activeTab=\"true\"] { border-bottom-color: palette(highlight); }"));
+        }
       connect (this, &ads::CDockWidget::topLevelChanged, this, &DockWidget::updateTitle);
     }
 
@@ -228,7 +239,8 @@ namespace
     void updateTitle ()
     {
       auto const appName = QApplication::applicationName ();
-      bool const floatingTitle = isFloating () || (isClosed () && isInFloatingContainer ());
+      auto * floating = floatingDockContainer ();
+      bool const floatingTitle = floating && floating->dockWidgets ().size () == 1;
       setWindowTitle (floatingTitle && !appName.isEmpty ()
                       ? appName + QStringLiteral (" - ") + spec.title
                       : spec.title);
@@ -247,7 +259,7 @@ namespace
     void keyPressEvent (QKeyEvent * event) override
     {
       if (spec.escapePolicy == DockWorkspace::EscapePolicy::CloseFloatingPanel
-          && isFloating () && event->matches (QKeySequence::Cancel))
+          && isInFloatingContainer () && event->matches (QKeySequence::Cancel))
         {
           closeDockWidget ();
           return;
@@ -256,10 +268,23 @@ namespace
     }
   };
 
+  using TabGroup = DockWorkspace::TabGroup;
+
+  TabGroup tab_group (QList<ads::CDockWidget *> const& docks)
+  {
+    auto const * first = docks.isEmpty () ? nullptr : dynamic_cast<DockWidget *> (docks.front ());
+    if (!first) return TabGroup::None;
+    auto const group = first->spec.tabGroup;
+    for (auto * dock : docks)
+      {
+        auto const * panel = dynamic_cast<DockWidget *> (dock);
+        if (!panel || panel->spec.tabGroup != group) return TabGroup::None;
+      }
+    return group;
+  }
+
   ads::DockWidgetAreas restored_edges (ads::CDockAreaWidget * area, ads::CDockContainerWidget * container)
   {
-    if (area->dockWidgetsCount () != 1) return ads::NoDockWidgetArea;
-
     // ADS saves the split tree without the original drop target. A panel
     // between siblings may have reached the same position from either side.
     ads::DockWidgetAreas edges;
@@ -319,41 +344,66 @@ namespace
             position.setY (host.top ());
           }
       }
-    floating->move (floating->pos () + position - frame.topLeft ());
+    floating->move (floating->pos () + position + spec.floatingOffset - frame.topLeft ());
     WindowGeometryGuard::fitOnScreen (*floating, *screen);
   }
 
-  QByteArray saved_floating_geometry (QByteArray const& state, QString const& dockName)
+  // ADS accepts repeated widget IDs and an absent central widget. Check these
+  // before it reparents any widgets, and collect geometry once per container.
+  bool read_layout (QByteArray const& state, ads::CDockWidget * central,
+                    QHash<QString, QByteArray>& geometries)
   {
-    // Qt-ADS stores QWidget geometry as hex inside the floating container.
     QXmlStreamReader xml {state.startsWith ("<?xml") ? state : qUncompress (state)};
-    if (!xml.readNextStartElement ()) return {};
-    while (xml.readNextStartElement ())
+    QSet<QString> names;
+    bool haveContainer = false;
+    bool floating = false;
+    QByteArray geometry;
+    while (!xml.atEnd ())
       {
-        if (xml.name () != QLatin1String ("Container")
-            || xml.attributes ().value (QLatin1String ("Floating")) != QLatin1String ("1"))
+        xml.readNext ();
+        if (!xml.isStartElement ()) continue;
+        auto const attributes = xml.attributes ();
+        if (xml.name () == QLatin1String ("Container"))
           {
-            xml.skipCurrentElement ();
-            continue;
+            floating = attributes.value (QLatin1String ("Floating")) == QLatin1String ("1");
+            if (floating != haveContainer) return false;
+            haveContainer = true;
+            geometry.clear ();
           }
-        if (!xml.readNextStartElement () || xml.name () != QLatin1String ("Geometry")) return {};
-        auto const geometry = QByteArray::fromHex (xml.readElementText ().toLatin1 ());
-        while (!xml.atEnd ())
+        else if (xml.name () == QLatin1String ("Geometry"))
           {
-            xml.readNext ();
-            if (xml.isEndElement () && xml.name () == QLatin1String ("Container")) break;
-            if (xml.isStartElement () && xml.name () == QLatin1String ("Widget")
-                && xml.attributes ().value (QLatin1String ("Name")) == dockName)
-              return geometry;
+            geometry = QByteArray::fromHex (xml.readElementText ().toLatin1 ());
+          }
+        else if (xml.name () == QLatin1String ("Widget"))
+          {
+            auto const name = attributes.value (QLatin1String ("Name")).toString ();
+            if (names.contains (name)) return false;
+            names.insert (name);
+            if (central && name == central->objectName ()
+                && (floating || attributes.value (QLatin1String ("Closed")) != QLatin1String ("0")))
+              return false;
+            if (floating) geometries.insert (name, geometry);
           }
       }
-    return {};
+    return !xml.hasError () && haveContainer && (!central || names.contains (central->objectName ()));
+  }
+
+  bool valid_placement (DockWidget * dock)
+  {
+    auto * area = dock->dockAreaWidget ();
+    if (!area || dock->isAutoHide ()) return false;
+    if (area->dockWidgetsCount () > 1 && tab_group (area->dockWidgets ()) == TabGroup::None)
+      return false;
+
+    // In a floating split the original panel is an anchor with no required edge.
+    return dock->isInFloatingContainer ()
+      || bool (restored_edges (area, dock->dockContainer ()) & dock->spec.allowedAreas);
   }
 
   void float_panel (DockWidget * dock)
   {
-    if (dock->isClosed ()) dock->toggleView (true);
-    if (!dock->isFloating ()) dock->setFloating ();
+    if (!has_own_floating_window (dock))
+      dock->dockManager ()->addDockWidgetFloating (dock);
   }
 }
 
@@ -372,32 +422,62 @@ public:
 
   QList<DockWidget *> panels;
   bool restoringLayout {false};
+  QList<DockWidget *> selectedTabs;
+
+  void setDragSource (QWidget * source)
+  {
+    m_dragSource = source;
+    auto const group = tab_group (draggedDocks ());
+    // ADS accepts drops on a title bar from the area's own mask, even when
+    // the overlay center is disabled. Include closed tabs in the policy.
+    for (auto * container : dockContainers ())
+      {
+        for (int i = 0; i < container->dockAreaCount (); ++i)
+          {
+            auto * area = container->dockArea (i);
+            bool const compatible = group != TabGroup::None && group == tab_group (area->dockWidgets ());
+            area->setAllowedAreas (compatible ? ads::AllDockAreas : ads::OuterDockAreas);
+          }
+      }
+  }
 
   ads::DockWidgetAreas dragAreas ()
   {
     // Native title-bar drags can update the overlays before Qt delivers a mouse event.
     for (auto * floating : floatingWidgets ())
       {
-        if (floating->isDraggingActive ()) m_dragSource = floating;
+        if (floating->isDraggingActive () && m_dragSource != floating) setDragSource (floating);
       }
-
-    if (auto * tab = qobject_cast<ads::CDockWidgetTab *> (m_dragSource.data ()))
+    auto const docks = draggedDocks ();
+    if (docks.isEmpty () && panels.size () == 1) return panels.front ()->spec.allowedAreas;
+    ads::DockWidgetAreas areas = ads::OuterDockAreas;
+    for (auto * dock : docks)
       {
-        return areasFor ({tab->dockWidget ()});
+        auto * panel = dynamic_cast<DockWidget *> (dock);
+        areas &= panel ? panel->spec.allowedAreas : ads::NoDockWidgetArea;
       }
-    if (auto * titleBar = qobject_cast<ads::CDockAreaTitleBar *> (m_dragSource.data ()))
-      {
-        return areasFor (titleBar->dockAreaWidget ()->dockWidgets ());
-      }
-    if (auto * floating = qobject_cast<ads::CFloatingDockContainer *> (m_dragSource.data ()))
-      {
-        return areasFor (floating->dockWidgets ());
-      }
-    if (panels.size () == 1) return panels.front ()->spec.allowedAreas;
-    return ads::NoDockWidgetArea;
+    if (tab_group (docks) != TabGroup::None) areas |= ads::CenterDockWidgetArea;
+    return docks.isEmpty () ? ads::NoDockWidgetArea : areas;
   }
 
 private:
+  QList<ads::CDockWidget *> draggedDocks () const
+  {
+    if (auto * tab = qobject_cast<ads::CDockWidgetTab *> (m_dragSource.data ()))
+      {
+        return {tab->dockWidget ()};
+      }
+    if (auto * titleBar = qobject_cast<ads::CDockAreaTitleBar *> (m_dragSource.data ()))
+      {
+        return titleBar->dockAreaWidget ()->dockWidgets ();
+      }
+    if (auto * floating = qobject_cast<ads::CFloatingDockContainer *> (m_dragSource.data ()))
+      {
+        return floating->dockWidgets ();
+      }
+    return {};
+  }
+
   class DragSourceFilter final : public QObject
   {
   public:
@@ -409,10 +489,21 @@ private:
   protected:
     bool eventFilter (QObject * watched, QEvent * event) override
     {
-      if (event->type () == QEvent::MouseButtonPress
+      if ((event->type () == QEvent::MouseButtonPress || event->type () == QEvent::NonClientAreaMouseButtonPress)
           && static_cast<QMouseEvent *> (event)->button () == Qt::LeftButton)
         {
           m_manager->selectDragSource (qobject_cast<QWidget *> (watched));
+        }
+      else if (m_manager->m_dragSource
+               && (event->type () == QEvent::MouseButtonRelease || event->type () == QEvent::NonClientAreaMouseButtonRelease
+                   || event->type () == QEvent::Drop
+                   || (event->type () == QEvent::KeyPress && static_cast<QKeyEvent *> (event)->key () == Qt::Key_Escape)))
+        {
+          // ADS still consults the target mask while handling this release.
+          QTimer::singleShot (0, m_manager, [manager = m_manager, source = m_manager->m_dragSource] {
+            if (manager->m_dragSource == source && !(QApplication::mouseButtons () & Qt::LeftButton))
+              manager->setDragSource (nullptr);
+          });
         }
       else if (event->type () == QEvent::DragEnter || event->type () == QEvent::DragMove)
         {
@@ -437,34 +528,23 @@ private:
         if (auto * tab = qobject_cast<ads::CDockWidgetTab *> (parent);
             tab && tab->dockWidget ()->dockManager () == this)
           {
-            m_dragSource = tab;
+            setDragSource (tab);
             return;
           }
         if (auto * titleBar = qobject_cast<ads::CDockAreaTitleBar *> (parent);
             titleBar && titleBar->dockAreaWidget ()->dockManager () == this)
           {
-            m_dragSource = titleBar;
+            setDragSource (titleBar);
             return;
           }
         if (auto * floating = qobject_cast<ads::CFloatingDockContainer *> (parent);
             floating && floating->dockContainer ()->dockManager () == this)
           {
-            m_dragSource = floating;
+            setDragSource (floating);
             return;
           }
       }
-    m_dragSource.clear ();
-  }
-
-  ads::DockWidgetAreas areasFor (QList<ads::CDockWidget *> const& docks) const
-  {
-    ads::DockWidgetAreas areas = ads::OuterDockAreas;
-    for (auto * dock : docks)
-      {
-        auto * panel = dynamic_cast<DockWidget *> (dock);
-        areas &= panel ? panel->spec.allowedAreas : ads::NoDockWidgetArea;
-      }
-    return docks.isEmpty () ? ads::NoDockWidgetArea : areas;
+    setDragSource (nullptr);
   }
 
   QPointer<QWidget> m_dragSource;
@@ -476,7 +556,9 @@ DockWorkspace::DockWorkspace (QMainWindow& mainWindow)
 {
   ads::CDockManager::setConfigFlag (ads::CDockManager::OpaqueSplitterResize, true);
   ads::CDockManager::setConfigFlag (ads::CDockManager::FloatingContainerHasWidgetTitle, true);
-  ads::CDockManager::setConfigFlag (ads::CDockManager::DockAreaHasTabsMenuButton, false);
+  ads::CDockManager::setConfigFlag (ads::CDockManager::DockAreaHasTabsMenuButton, true);
+  ads::CDockManager::setConfigFlag (ads::CDockManager::DockAreaDynamicTabsMenuButtonVisibility, true);
+  ads::CDockManager::setConfigFlag (ads::CDockManager::DockAreaHasCloseButton, false);
   ads::CDockManager::setConfigFlag (ads::CDockManager::DockAreaHideDisabledButtons, true);
   ads::CDockManager::setConfigFlag (ads::CDockManager::DoubleClickUndocksWidget, true);
   ads::CDockManager::setConfigFlag (ads::CDockManager::FocusHighlighting, false);
@@ -588,48 +670,71 @@ bool DockWorkspace::restoreLayout (QSettings const& settings)
 {
   QScopedValueRollback<bool> const restoring {m_manager->restoringLayout, true};
   auto const state = settings.value (state_key).toByteArray ();
-  bool const restored = !state.isEmpty () && m_manager->restoreState (state, state_version);
-  // ADS restores visibility with placement. Mode setup decides which panels to show.
-  bool allRestored = restored;
+  QHash<QString, QByteArray> geometries;
+  bool const restored = !state.isEmpty () && read_layout (state, m_manager->centralWidget (), geometries)
+    && m_manager->restoreState (state, state_version);
+
+  // Snapshot membership before moving any panel. Removing one member of an
+  // incompatible stack would otherwise make the remaining member look valid.
+  m_manager->selectedTabs.clear ();
+  QList<DockWidget *> fallback;
+  QSet<ads::CFloatingDockContainer *> adjusted;
   for (auto * dock : m_manager->panels)
     {
-      auto * area = dock->dockAreaWidget ();
-      bool const valid = area && !dock->isAutoHide ()
-        && (has_own_floating_window (dock)
-            || bool (restored_edges (area, dock->dockContainer ()) & dock->spec.allowedAreas));
-      if (!restored || !valid)
+      if (!restored || !valid_placement (dock))
         {
-          allRestored = false;
-          if (!has_own_floating_window (dock)) float_panel (dock);
-          if (auto * floating = dock->floatingDockContainer ())
-            {
-              auto const legacy = dock->spec.legacyGeometryKey.isEmpty () ? QByteArray {}
-                : settings.value (dock->spec.legacyGeometryKey).toByteArray ();
-              if (!WindowGeometryGuard::restore (*floating, legacy))
-                {
-                  apply_default_floating_geometry (m_mainWindow, floating, dock->spec);
-                }
-            }
+          fallback.append (dock);
+          continue;
         }
-      else if (auto * floating = dock->floatingDockContainer ())
+      if (dock->isCurrentTab () && dock->dockAreaWidget ()->dockWidgetsCount () > 1)
+        m_manager->selectedTabs.append (dock);
+      if (auto * floating = dock->floatingDockContainer (); floating && !adjusted.contains (floating))
         {
-          auto const geometry = saved_floating_geometry (state, dock->objectName ());
-          if (!WindowGeometryGuard::restore (*floating, geometry))
+          adjusted.insert (floating);
+          if (!WindowGeometryGuard::restore (*floating, geometries.value (dock->objectName ())))
             WindowGeometryGuard::ensureReachable (*floating);
         }
+    }
+
+  for (auto * dock : fallback)
+    {
+      float_panel (dock);
+      auto * floating = dock->floatingDockContainer ();
+      auto const& spec = dock->spec;
+      if (spec.legacyGeometryKey.isEmpty ()
+          || !WindowGeometryGuard::restore (*floating, settings.value (spec.legacyGeometryKey).toByteArray ()))
+        {
+          apply_default_floating_geometry (m_mainWindow, floating, spec);
+          if (!spec.legacyWindowGroup.isEmpty ())
+            WindowGeometryGuard::restorePosition (*floating, settings.value (spec.legacyWindowGroup + "/window/pos"));
+        }
+      else if (!spec.legacyWindowGroup.isEmpty () && floating->screen () && !floating->isMaximized ())
+        {
+          // An empty spot table could cap the saved width below the operator's choice.
+          auto const width = settings.value (spec.legacyWindowGroup + "/userWidth").toInt ();
+          if (width > floating->width ())
+            {
+              floating->resize (qMin (width, floating->screen ()->availableGeometry ().width ()), floating->height ());
+              WindowGeometryGuard::fitOnScreen (*floating, *floating->screen ());
+            }
+        }
+    }
+
+  // ADS restores visibility with placement. Mode setup decides which panels to show.
+  for (auto * dock : m_manager->panels)
+    {
       hide (dock);
       dock->updateTitle ();
     }
+  m_manager->setDragSource (nullptr);
+  return restored && fallback.isEmpty ();
+}
 
-  // ADS reads target area masks from the saved layout, including older layouts.
-  for (auto * container : m_manager->dockContainers ())
-    {
-      for (int i = 0; i < container->dockAreaCount (); ++i)
-        {
-          container->dockArea (i)->setAllowedAreas (ads::OuterDockAreas);
-        }
-    }
-  return allRestored;
+void DockWorkspace::restoreTabSelection ()
+{
+  for (auto * dock : m_manager->selectedTabs)
+    if (!dock->isClosed ()) dock->setAsCurrentTab ();
+  m_manager->selectedTabs.clear ();
 }
 
 void DockWorkspace::ensureVisible (ads::CDockWidget * dock)
@@ -692,11 +797,18 @@ void DockWorkspace::hideFloatingWindows ()
 
 void DockWorkspace::resetLayout ()
 {
+  QScopedValueRollback<bool> const restoring {m_manager->restoringLayout, true};
+  m_manager->selectedTabs.clear ();
+  m_manager->setDragSource (nullptr);
   for (auto * dock : m_manager->panels)
     {
+      bool const keepClosed = dock->spec.tabGroup == TabGroup::Companions && dock->isClosed ();
       float_panel (dock);
-      apply_default_floating_geometry (m_mainWindow, dock->floatingDockContainer (), dock->spec);
-      activate (dock);
+      auto * floating = dock->floatingDockContainer ();
+      floating->setWindowState (Qt::WindowNoState);
+      apply_default_floating_geometry (m_mainWindow, floating, dock->spec);
+      if (keepClosed) hide (dock);
+      else activate (dock);
       dock->updateTitle ();
     }
 }

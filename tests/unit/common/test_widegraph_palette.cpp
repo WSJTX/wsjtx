@@ -60,6 +60,25 @@ namespace
     ads::CDockWidget * dock;
   };
 
+  DockWorkspace::PanelSpec companion (QString const& name)
+  {
+    return {name, name, ads::LeftDockWidgetArea | ads::RightDockWidgetArea | ads::BottomDockWidgetArea,
+            name + "/geometry", {320, 220}, DockWorkspace::FloatingPlacement::ScreenCenter,
+            {}, DockWorkspace::EscapePolicy::CloseFloatingPanel, DockWorkspace::TabGroup::Companions,
+            name};
+  }
+
+  QList<ads::CDockOverlay *> newOverlays (QWidgetList const& previousWidgets)
+  {
+    QList<ads::CDockOverlay *> overlays;
+    for (auto * widget : QApplication::allWidgets ())
+      {
+        if (previousWidgets.contains (widget)) continue;
+        if (auto * overlay = qobject_cast<ads::CDockOverlay *> (widget)) overlays.append (overlay);
+      }
+    return overlays;
+  }
+
   QImage renderPlot (CPlotter& plotter)
   {
     QImage image (plotter.size (), QImage::Format_RGB32);
@@ -863,12 +882,7 @@ private Q_SLOTS:
     window.resize (800, 600);
     window.show ();
 
-    QList<ads::CDockOverlay *> overlays;
-    for (auto * widget : QApplication::allWidgets ())
-      {
-        if (previousWidgets.contains (widget)) continue;
-        if (auto * overlay = qobject_cast<ads::CDockOverlay *> (widget)) overlays.append (overlay);
-      }
+    auto const overlays = newOverlays (previousWidgets);
     QCOMPARE (overlays.size (), 2);
 
     for (auto * dock : {vertical, horizontal, vertical})
@@ -889,6 +903,213 @@ private Q_SLOTS:
           }
         QTest::mouseRelease (tab, Qt::LeftButton);
       }
+  }
+
+  void adsCompanionDropTargets ()
+  {
+    auto const previousWidgets = QApplication::allWidgets ();
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    QMainWindow window;
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.setCentralWidget (new QWidget {&window});
+    WideGraphHost host {window, settings};
+    auto * central = host.manager->findDockWidget ("mainWindowCentral");
+    QVERIFY (central);
+    auto * roster = host.workspace.addPanel (companion ("Roster"), new QWidget);
+    auto * heard = host.workspace.addPanel (companion ("HeardBy"), new QWidget);
+    host.manager->addDockWidget (ads::TopDockWidgetArea, host.dock);
+    host.manager->addDockWidget (ads::LeftDockWidgetArea, roster);
+    host.manager->addDockWidget (ads::RightDockWidgetArea, heard);
+    window.resize (1100, 600);
+    window.show ();
+
+    auto const overlays = newOverlays (previousWidgets);
+    QCOMPARE (overlays.size (), 2);
+    for (auto * source : {roster, host.dock, roster})
+      {
+        auto * tab = source->tabWidget ();
+        QTest::mousePress (tab, Qt::LeftButton);
+        QVERIFY (!central->dockAreaWidget ()->allowedAreas ().testFlag (ads::CenterDockWidgetArea));
+        auto const edges = source == roster ? companion ("Roster").allowedAreas
+          : ads::TopDockWidgetArea | ads::BottomDockWidgetArea;
+        for (auto * target : {heard->dockAreaWidget (), host.dock->dockAreaWidget ()})
+          {
+            bool const compatible = source == roster && target == heard->dockAreaWidget ();
+            QCOMPARE (target->allowedAreas ().testFlag (ads::CenterDockWidgetArea), compatible);
+            auto const title = target->titleBarGeometry ();
+            QVERIFY (title.isValid ());
+            auto const pos = target->mapToGlobal (title.center ());
+            for (auto * overlay : overlays)
+              {
+                overlay->setAllowedAreas (target->allowedAreas ());
+                overlay->showOverlay (target, pos);
+                QCOMPARE (overlay->allowedAreas () & ads::OuterDockAreas, edges);
+                QCOMPARE (overlay->allowedAreas ().testFlag (ads::CenterDockWidgetArea), compatible);
+                // ADS also accepts a drop over the title bar without a center indicator.
+                overlay->setAllowedAreas (ads::NoDockWidgetArea);
+                QCOMPARE (overlay->dropAreaUnderCursor (pos) == ads::CenterDockWidgetArea, compatible);
+                overlay->hideOverlay ();
+              }
+          }
+        QTest::mouseRelease (tab, Qt::LeftButton);
+      }
+  }
+
+  void adsWideGraphOnlyUpgrade ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    {
+      QMainWindow window;
+      window.setCentralWidget (new QWidget {&window});
+      WideGraphHost host {window, settings};
+      host.manager->addDockWidget (ads::BottomDockWidgetArea, host.dock);
+      settings.setValue ("MainWindow/adsState", host.manager->saveState (1));
+    }
+
+    auto const origin = QApplication::primaryScreen ()->availableGeometry ().topLeft ();
+    QWidget legacy;
+    legacy.setGeometry (QRect {origin + QPoint {40, 60}, QSize {393, 241}});
+    auto rosterSpec = companion ("ActiveStations");
+    rosterSpec.legacyGeometryKey = "ActiveStations/window/geometry";
+    settings.setValue (rosterSpec.legacyGeometryKey, legacy.saveGeometry ());
+    auto const position = origin + QPoint {72, 84};
+    settings.setValue ("HeardBy/window/pos", position);
+    settings.setValue ("LiveCQView/geometry", legacy.saveGeometry ());
+    settings.setValue ("LiveCQView/userWidth", 457);
+    QMainWindow window;
+    window.setCentralWidget (new QWidget {&window});
+    WideGraphHost host {window, settings};
+    auto * roster = host.workspace.addPanel (rosterSpec, new QWidget);
+    auto * heard = host.workspace.addPanel (companion ("HeardBy"), new QWidget);
+    auto * live = host.workspace.addPanel (companion ("LiveCQView"), new QWidget);
+    host.workspace.restoreLayout (settings);
+    QVERIFY (host.dock->dockContainer () == host.manager);
+    for (auto * dock : {roster, heard, live})
+      {
+        QVERIFY (dock->isClosed ());
+        QVERIFY (dock->floatingDockContainer ());
+        QCOMPARE (dock->floatingDockContainer ()->dockWidgets ().size (), 1);
+      }
+    QCOMPARE (roster->floatingDockContainer ()->size (), legacy.size ());
+    QCOMPARE (heard->floatingDockContainer ()->pos (), position);
+    QCOMPARE (live->floatingDockContainer ()->size (), QSize (457, legacy.height ()));
+  }
+
+  void adsCompanionTabs_data ()
+  {
+    QTest::addColumn<bool> ("floating");
+    QTest::newRow ("docked") << false;
+    QTest::newRow ("floating") << true;
+  }
+
+  void adsCompanionTabs ()
+  {
+    QFETCH (bool, floating);
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    {
+      QMainWindow window;
+      window.setCentralWidget (new QWidget {&window});
+      DockWorkspace workspace {window};
+      auto * roster = workspace.addPanel (companion ("Roster"), new QWidget);
+      auto * heard = workspace.addPanel (companion ("HeardBy"), new QWidget);
+      auto * live = workspace.addPanel (companion ("LiveCQView"), new QWidget);
+      if (!floating) workspace.manager ()->addDockWidget (ads::RightDockWidgetArea, roster);
+      DockWorkspace::ensureVisible (roster);
+      auto * area = roster->dockAreaWidget ();
+      workspace.manager ()->addDockWidgetTabToArea (heard, area);
+      workspace.manager ()->addDockWidgetTabToArea (live, area);
+      DockWorkspace::hide (live);
+      area->setCurrentDockWidget (roster);
+      if (floating)
+        {
+          auto * frame = roster->floatingDockContainer ();
+          QVERIFY (frame);
+          frame->resize (420, 250);
+          frame->move (QApplication::primaryScreen ()->virtualGeometry ().topRight () + QPoint {100, 0});
+        }
+      workspace.saveLayout (settings);
+    }
+
+    QMainWindow window;
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.setCentralWidget (new QWidget {&window});
+    DockWorkspace workspace {window};
+    auto * live = workspace.addPanel (companion ("LiveCQView"), new QWidget);
+    auto * heard = workspace.addPanel (companion ("HeardBy"), new QWidget);
+    auto * roster = workspace.addPanel (companion ("Roster"), new QWidget);
+    QVERIFY (workspace.restoreLayout (settings));
+    window.show ();
+    DockWorkspace::ensureVisible (roster);
+    DockWorkspace::ensureVisible (heard);
+    workspace.restoreTabSelection ();
+    auto * area = roster->dockAreaWidget ();
+    QVERIFY (area);
+    QList<ads::CDockWidget *> const savedOrder {roster, heard, live};
+    QCOMPARE (area->dockWidgets (), savedOrder);
+    QCOMPARE (area->currentDockWidget (), roster);
+    QCOMPARE (roster->isInFloatingContainer (), floating);
+    QVERIFY (live->isClosed ());
+    if (floating)
+      {
+        auto * frame = roster->floatingDockContainer ();
+        QVERIFY (frame);
+        QVERIFY (QApplication::primaryScreen ()->availableGeometry ().contains (frame->frameGeometry ().topLeft ()));
+      }
+    QTest::keyClick (roster->widget (), Qt::Key_Escape);
+    QCOMPARE (roster->isClosed (), floating);
+    QVERIFY (!heard->isClosed ());
+    workspace.resetLayout ();
+    QCOMPARE (roster->isClosed (), floating);
+    QVERIFY (!heard->isClosed ());
+    QVERIFY (live->isClosed ());
+    for (auto * dock : {roster, heard, live})
+      {
+        QVERIFY (dock->floatingDockContainer ());
+        QCOMPARE (dock->floatingDockContainer ()->dockWidgets ().size (), 1);
+      }
+  }
+
+  void adsRejectsIncompatibleSavedTabs_data ()
+  {
+    QTest::addColumn<bool> ("central");
+    QTest::newRow ("central") << true;
+    QTest::newRow ("spectrum") << false;
+  }
+
+  void adsRejectsIncompatibleSavedTabs ()
+  {
+    QFETCH (bool, central);
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    {
+      QMainWindow window;
+      window.setCentralWidget (new QWidget {&window});
+      WideGraphHost host {window, settings};
+      auto * roster = host.workspace.addPanel (companion ("Roster"), new QWidget);
+      host.manager->addDockWidget (ads::BottomDockWidgetArea, host.dock);
+      auto * target = central ? host.manager->findDockWidget ("mainWindowCentral") : host.dock;
+      QVERIFY (target);
+      host.manager->addDockWidgetTabToArea (roster, target->dockAreaWidget ());
+      DockWorkspace::hide (roster);
+      host.workspace.saveLayout (settings);
+    }
+    QMainWindow window;
+    window.setCentralWidget (new QWidget {&window});
+    WideGraphHost host {window, settings};
+    auto * roster = host.workspace.addPanel (companion ("Roster"), new QWidget);
+    QVERIFY (!host.workspace.restoreLayout (settings));
+    auto * controls = host.manager->findDockWidget ("mainWindowCentral");
+    QVERIFY (controls && controls->dockAreaWidget ());
+    QCOMPARE (controls->dockAreaWidget ()->dockWidgetsCount (), 1);
+    QVERIFY (roster->isClosed () && roster->isInFloatingContainer ());
+    QVERIFY (roster->dockAreaWidget () != host.dock->dockAreaWidget ());
   }
 
   void adsWorkspaceRestoresAndResetsEachPanel ()
