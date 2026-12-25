@@ -1341,6 +1341,12 @@ if (WSJT_ENABLE_TESTS)
     WaitFeaturesApplicationTestController.cpp
     OperatingBandApplicationTestController.cpp)
   target_compile_definitions (wsjtx PRIVATE WSJT_ENABLE_LIVE_AUDIO_TEST=1)
+  target_sources (wsjtx PRIVATE tests/integration/companion_panels.cpp)
+  add_test (NAME test_wsjtx_companion_panels
+    COMMAND $<TARGET_FILE:wsjtx> --test-mode --startup-smoke-test --rig-name CTEST-COMPANIONS)
+  set_tests_properties (test_wsjtx_companion_panels PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_COMPANION_PANELS_TEST=1;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_companion_panels"
+    LABELS "gui;integration" TIMEOUT 45)
   target_sources (wsjtx PRIVATE tests/integration/contest_log/reopen.cpp)
   add_test (NAME test_wsjtx_contest_log_reopen
     COMMAND $<TARGET_FILE:wsjtx> --contest-log-test --rig-name CTEST-CONTEST-LOG)

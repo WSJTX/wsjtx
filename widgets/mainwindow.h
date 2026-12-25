@@ -330,6 +330,7 @@ public:
 #endif
   QString checkQsoCompletionTest (QString const& requestedProfile);
   QString checkContestLogTest ();
+  QString checkCompanionPanelsTest ();
   QString checkFoxHoundExchangeTest (QString const& station);
   bool liveAudioTestJttyStreamActive () const
   {
@@ -741,9 +742,6 @@ private slots:
   void stopFootswitchTx ();
   void auto_tx_mode(bool);
   void on_actionMessage_averaging_triggered();
-  void on_actionActiveStations_triggered();
-  void on_actionHeard_by_triggered(bool checked);
-  void on_actionLiveCQView_triggered(bool checked);
   void on_contest_log_action_triggered ();
   void on_fox_log_action_triggered ();
   void on_actionColors_triggered();
@@ -1079,6 +1077,12 @@ private:
   QString activeStationsBand() const;
   void showQ65QsoCount();
   void configActiveStations();
+  void registerCompanionPanels ();
+  void setCompanionOpen (ads::CDockWidget *, bool open, bool activate = true);
+  void updateCompanionActivity ();
+  void prepareHeardBy ();
+  void prepareLiveCQView ();
+  void prepareActiveStations ();
   void syncActiveStationsContext ();
   DecodeOperatingContext currentCallRosterReception () const;
   bool callRosterReceptionMatches (DecodeOperatingContext const&) const;
@@ -1323,6 +1327,10 @@ private:
   std::unique_ptr<DockWorkspace> m_dockWorkspace;
   ads::CDockWidget * m_wideGraphDock {nullptr};
   QPointer<WideGraph> m_wideGraph;
+  ads::CDockWidget * m_activeStationsDock {nullptr};
+  ads::CDockWidget * m_heardByDock {nullptr};
+  ads::CDockWidget * m_liveCQViewDock {nullptr};
+  bool m_arrangingCompanions {true};
   IqWaterfall * m_iqWaterfall {nullptr};   // radio IQ spectrum window, owned by Qt
   IqMultiDecoder * m_iqMulti {nullptr};    // FT8, JT65 and Q65 decoding over the whole IQ span
   QThread * m_iqMultiThread {nullptr};     // m_iqMulti lives here: starting jt9 can stall for seconds
@@ -2095,6 +2103,7 @@ private:
   void setDecodedTextFont (QFont const&);
   void writeSettings();
   void saveToolWindowSettings ();
+  bool flushSettingsForBackup ();
   void createStatusBar();
   void updateDopplerStatus ();
   void handleTxInhibitStatus (bool supported, bool inhibited, QString const& holder,

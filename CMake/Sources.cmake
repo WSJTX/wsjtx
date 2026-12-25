@@ -276,6 +276,7 @@ set (wsjtx_CXXSRCS
   widgets/mainwindow.cpp
   widgets/mainwindow_band.cpp
   widgets/mainwindow_call_roster.cpp
+  widgets/mainwindow_companions.cpp
   widgets/mainwindow_modes.cpp
   widgets/mainwindow_jtty.cpp
   widgets/mainwindow_jtty_receive.cpp

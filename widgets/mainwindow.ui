@@ -6111,6 +6111,9 @@ Double-click to reset to the standard 73 message</string>
    </property>
   </action>
   <action name="actionActiveStations">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
    <property name="text">
     <string>Active Stations</string>
    </property>

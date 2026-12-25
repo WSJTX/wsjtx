@@ -5,6 +5,7 @@
 #include "ui_mainwindow.h"
 #include "widegraph.h"
 #include "DockWorkspace.hpp"
+#include "DockWidget.h"
 #include "commons.h"
 #include "MessageBox.hpp"
 #include "widgets/messageaveraging.h"
@@ -81,9 +82,9 @@ void MainWindow::writeSettings()
   m_settings->setValue("MsgAvgDisplayed", m_msgAvgWidget && m_msgAvgWidget->isVisible ());
   m_settings->setValue("FoxLogDisplayed", m_foxLogWindow && m_foxLogWindow->isVisible ());
   m_settings->setValue("ContestLogDisplayed", m_contestLogWindow && m_contestLogWindow->isVisible ());
-  m_settings->setValue("ActiveStationsDisplayed", m_ActiveStationsWidget && m_ActiveStationsWidget->isVisible ());
-  m_settings->setValue("HeardByDisplayed", m_heardByWindow && m_heardByWindow->isVisible ());
-  m_settings->setValue("LiveCQViewDisplayed", m_liveCQViewWindow && m_liveCQViewWindow->isVisible ());
+  m_settings->setValue("ActiveStationsDisplayed", !m_activeStationsDock->isClosed ());
+  m_settings->setValue("HeardByDisplayed", !m_heardByDock->isClosed ());
+  m_settings->setValue("LiveCQViewDisplayed", !m_liveCQViewDock->isClosed ());
   m_settings->setValue("QSYMessageCreatorDisplayed", m_QSYMessageCreatorWidget && m_QSYMessageCreatorWidget->isVisible ());
   m_settings->setValue("ShowQSYMessages", ui->actionEnable_QSY_Popups->isChecked());
   m_settings->setValue("QSYMonitorDisplayed", m_qsymonitorWidget && m_qsymonitorWidget->isVisible ());
@@ -635,9 +636,12 @@ void MainWindow::readSettings()
   if (displayMsgAvg) on_actionMessage_averaging_triggered();
   if (displayFoxLog) on_fox_log_action_triggered ();
   if (displayContestLog) on_contest_log_action_triggered ();
-  if (displayActiveStations) on_actionActiveStations_triggered();
-  if (displayHeardBy) on_actionHeard_by_triggered (true);
-  if (displayLiveCQView) on_actionLiveCQView_triggered (true);
+  if (displayActiveStations) setCompanionOpen (m_activeStationsDock, true, false);
+  if (displayHeardBy) setCompanionOpen (m_heardByDock, true, false);
+  if (displayLiveCQView) setCompanionOpen (m_liveCQViewDock, true, false);
+  m_dockWorkspace->restoreTabSelection ();
+  m_arrangingCompanions = false;
+  updateCompanionActivity ();
   if (displayQSYMessageCreator) on_actionQSYMessage_Creator_triggered();
   if (displayQSYMonitor) on_actionQSY_Monitor_triggered();
 

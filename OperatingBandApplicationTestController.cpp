@@ -1246,7 +1246,7 @@ bool OperatingBandApplicationTestController::callRosterReception ()
   };
 
   if (!receive ("120000", "CQ W1AW FN31") || !receive ("120015", "CQ JA1ABC PM95")) return false;
-  window_->on_actionActiveStations_triggered ();
+  window_->ui->actionActiveStations->trigger ();
   auto * stations = window_->m_ActiveStationsWidget.data ();
   if (!require (stations && stations->callRoster (), "Active Stations did not open a Call Roster.")) return false;
   auto * roster = stations->callRoster ()->model ();
@@ -1379,6 +1379,7 @@ bool OperatingBandApplicationTestController::callRosterReception ()
       || !require (decodeId ("W1AW") && decodeId ("W9XYZ"),
                    "Starting another FT4 period erased prior roster rows.")) return false;
 
+  window_->setCompanionOpen (window_->m_activeStationsDock, false);
   window_->m_ActiveStationsWidget.reset ();
   scenario_ = "ARRL Digi scores a corrected locator after opening Active Stations";
   {
@@ -1387,7 +1388,7 @@ bool OperatingBandApplicationTestController::callRosterReception ()
     auto const * cached = roster->entryForCall ("W6ABC");
     if (!require (cached && cached->points > 2 && window_->m_activeCall.value ("W6ABC").points == cached->points,
                   "The pre-open contest decode did not populate both point displays.")) return false;
-    window_->on_actionActiveStations_triggered ();
+    window_->ui->actionActiveStations->trigger ();
     auto * score = window_->m_ActiveStationsWidget->findChild<QLabel *> ("callRosterScore");
     if (!require (score && score->isVisible () && score->text () == "0",
                   "Opening the contest roster did not show the initial score.")) return false;
@@ -1398,6 +1399,7 @@ bool OperatingBandApplicationTestController::callRosterReception ()
                         "<call:5>W6ABC <gridsquare:4>FN31 <band:3>20m <mode:3>FT4");
     if (!require (window_->m_score == 2 && score->text () == "2",
                   "The logged FN31 grid did not replace the cached CM87 distance in the score.")) return false;
+    window_->setCompanionOpen (window_->m_activeStationsDock, false);
     window_->m_ActiveStationsWidget.reset ();
   }
   window_->set_mode ("FT8", ModeEntry::RetunePolicy::Preserve);

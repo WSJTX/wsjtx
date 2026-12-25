@@ -554,6 +554,7 @@ int main(int argc, char *argv[])
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
       bool const contest_log_test = parser.isSet (contest_log_test_option);
       startup_smoke_test = startup_smoke_test || contest_log_test;
+      bool const companion_test = startup_smoke_test && qEnvironmentVariableIsSet ("WSJT_COMPANION_PANELS_TEST");
       live_audio_test = parser.isSet (live_audio_test_option);
       jtty_live_audio_test = parser.isSet (jtty_live_audio_test_option);
       jtty_tx_loopback_test = parser.isSet (jtty_tx_loopback_test_option);
@@ -806,7 +807,7 @@ int main(int argc, char *argv[])
       QString settings_file;
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
       std::unique_ptr<QTemporaryDir> qso_test_directory;
-      if (qso_completion_test || fox_hound_exchange_test)
+      if (qso_completion_test || fox_hound_exchange_test || companion_test)
         {
           qso_test_directory = std::make_unique<QTemporaryDir> (
             QDir::tempPath () + "/wsjtx-qso-completion-XXXXXX");
@@ -817,6 +818,8 @@ int main(int argc, char *argv[])
 #endif
       MultiSettings multi_settings {parser.value (cfg_option), settings_file};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+      if (companion_test)
+        multi_settings.settings ()->setValue ("MainWindow/LiveCQViewDisplayed", true);
       if (scripted_radio_test)
         {
           auto const error = operating_band_test
@@ -1417,8 +1420,9 @@ int main(int argc, char *argv[])
                   smoke_phase ("mode actions exclusive");
                 }
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
-                if (contest_log_test)
-                  if (auto const error = w.checkContestLogTest (); !error.isEmpty ())
+                if (contest_log_test || companion_test)
+                  if (auto const error = companion_test ? w.checkCompanionPanelsTest () : w.checkContestLogTest ();
+                      !error.isEmpty ())
                     {
                       std::cerr << error.toStdString () << std::endl;
                       w.close ();

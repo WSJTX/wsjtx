@@ -173,7 +173,7 @@
 #include "EmeCabrilloDialog.hpp"
 #include "SunNoiseDialog.hpp"
 #include "SettingsGroup.hpp"
-#include "widgets/WantedDaysControl.hpp"
+#include "DockWidget.h"
 #include "HamlibLibraryFiles.hpp"
 #include "Network/Cloudlog.hpp"
 #include "ui_mainwindow.h"
@@ -803,6 +803,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_dockWorkspace = std::make_unique<DockWorkspace> (*this);
   m_wideGraph = new WideGraph {m_settings, this};
   m_wideGraphDock = m_wideGraph->addToWorkspace (*m_dockWorkspace);
+  registerCompanionPanels ();
   if (m_theme.hasExternalStyleSheet ()) m_config.set_interface_theme_custom_stylesheet_notice ();
   ui->pbBestSP->setStatusTip (ui->pbBestSP->accessibleDescription ());
   updateJttySendButton ();
@@ -6519,6 +6520,7 @@ void MainWindow::closeEvent(QCloseEvent * e)
   if (jttyDrainInProgress()) { closeAfterJttyDrain(); e->ignore(); return; }
   if (m_closing) { e->accept(); return; }
   m_closing = true;
+  updateCompanionActivity ();
   m_resumeMonitorTimer.stop ();
   m_decoderBackend->prepareForClose ();
   drainJttyReceive();
@@ -6596,16 +6598,6 @@ void MainWindow::closeEvent(QCloseEvent * e)
     QCloseEvent closeEvent;
     QApplication::sendEvent(m_QSYMessageWidget.data(), &closeEvent);
     m_QSYMessageWidget.reset ();
-  }
-  if (m_heardByWindow) {
-    QCloseEvent closeEvent;
-    QApplication::sendEvent (m_heardByWindow.data (), &closeEvent);
-    m_heardByWindow.reset ();
-  }
-  if (m_liveCQViewWindow) {
-    QCloseEvent closeEvent;
-    QApplication::sendEvent (m_liveCQViewWindow.data (), &closeEvent);
-    m_liveCQViewWindow.reset ();
   }
   if(m_qsymonitorWidget) {
     QCloseEvent closeEvent;
@@ -6692,7 +6684,11 @@ void MainWindow::on_actionWide_Waterfall_triggered()      //Display Waterfalls
 
 void MainWindow::on_actionReset_Window_Layout_triggered ()
 {
-  m_dockWorkspace->resetLayout ();
+  {
+    QScopedValueRollback<bool> const guard {m_arrangingCompanions, true};
+    m_dockWorkspace->resetLayout ();
+  }
+  updateCompanionActivity ();
 }
 
 void MainWindow::on_actionEcho_Graph_triggered()
@@ -7050,141 +7046,6 @@ std::function<double (QString const&)> MainWindow::bearing_to_grid () const
     // the same spot has no direction
     return azimuth_and_km (grid, az, km) && km > 0 ? static_cast<double> (az) : -1.0;
   };
-}
-
-void MainWindow::on_actionHeard_by_triggered(bool checked)
-{
-  if (!checked) {
-    if (m_heardByWindow && m_heardByWindow->isMinimized ()) {      // the item was still checked: bring it back
-      ui->actionHeard_by->setChecked (true);
-      m_heardByWindow->showNormal ();
-      m_heardByWindow->raise ();
-      m_heardByWindow->activateWindow ();
-    } else if (m_heardByWindow) {
-      m_heardByWindow->close ();
-    }
-    return;
-  }
-  if (!m_heardByWindow) {
-    auto context = [this] {
-      return HeardByWindow::Context {m_config.my_callsign (), m_config.my_grid (), m_mode, nominalRxBand ()
-                                     , static_cast<quint64> (m_operatingFrequency.rx ())};
-    };
-    auto band_of = [this] (quint64 frequency) {return m_config.bands ()->find (frequency);};
-    m_heardByWindow.reset (new HeardByWindow {m_settings, m_config.decoded_text_font (),
-                                              context, band_of, distance_to_grid (), bearing_to_grid ()});
-    m_heardByWindow->set_user_agent (http_user_agent ().toUtf8 ());
-    if (!m_liveCqShare) m_liveCqShare = new LiveCQSpotsShare {this};
-    m_heardByWindow->livecq ()->set_share (m_liveCqShare);
-    if (!m_heardByMqttShare) m_heardByMqttShare = new HeardByMqttShare {this};
-    m_heardByWindow->mqtt ()->set_share (m_heardByMqttShare);
-    connect (this, &MainWindow::finished, m_heardByWindow.data (), &HeardByWindow::close);
-    // the View menu item follows the window, also when it is closed with its own X
-    connect (m_heardByWindow.data (), &HeardByWindow::visibility_changed, this, [this] (bool shown) {
-      QSignalBlocker block {ui->actionHeard_by};
-      ui->actionHeard_by->setChecked (shown);
-    });
-  }
-  m_heardByWindow->showNormal ();
-  m_heardByWindow->raise ();
-  m_heardByWindow->activateWindow ();
-}
-
-void MainWindow::on_actionLiveCQView_triggered(bool checked)
-{
-  if (!checked) {
-    if (m_liveCQViewWindow && m_liveCQViewWindow->isMinimized ()) {      // the item was still checked: bring it back
-      ui->actionLiveCQView->setChecked (true);
-      m_liveCQViewWindow->showNormal ();
-      m_liveCQViewWindow->raise ();
-      m_liveCQViewWindow->activateWindow ();
-    } else if (m_liveCQViewWindow) {
-      m_liveCQViewWindow->close ();
-    }
-    return;
-  }
-  if (!m_liveCQViewWindow) {
-    auto context = [this] {
-      return LiveCQViewWindow::Context {m_config.my_callsign (), m_mode, nominalRxBand ()
-                                        , static_cast<quint64> (m_operatingFrequency.rx ())};
-    };
-    auto band_of = [this] (quint64 frequency) {return m_config.bands ()->find (frequency);};
-    m_liveCQViewWindow.reset (new LiveCQViewWindow {m_settings, m_config.decoded_text_font (),
-                                                    context, band_of});
-    m_liveCQViewWindow->set_user_agent (http_user_agent ().toUtf8 ());
-    if (!m_liveCqShare) m_liveCqShare = new LiveCQSpotsShare {this};
-    m_liveCQViewWindow->livecq ()->set_share (m_liveCqShare);
-    // Wanted: not worked on the band (log and history files), on the days chosen with the window's
-    // "On days" (with no band nothing counts as worked).  The box and the days are Active Stations'
-    // too: they start as it has them (its saved choice if that window has not been opened in this
-    // run), and a change in either window is made in the other.
-    m_liveCQViewWindow->set_wanted ([this] (QString const& call, QString const& band) {
-      return band.isEmpty () || !m_logBook.call_worked_on_band (call, band, m_liveCQViewWindow->wanted_days ());
-    });
-    {
-      auto const shared = m_ActiveStationsWidget
-        ? WantedDaysControl::Choice {m_ActiveStationsWidget->wantedDaysOn (), m_ActiveStationsWidget->chosenDays ()}
-        : WantedDaysControl::load (m_settings, "ActiveStations");
-      m_liveCQViewWindow->set_wanted_days (shared.on, shared.days);
-    }
-    connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::station_clicked, this, &MainWindow::liveCQStationClicked);
-    connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::wanted_days_changed, this,
-             [this] (bool on, QSet<QDate> const& days) {
-      if (m_ActiveStationsWidget) {
-        m_ActiveStationsWidget->setWantedDays (on, days);
-      } else {
-        WantedDaysControl::save (m_settings, "ActiveStations", {on, days});
-      }
-    });
-    if (m_ActiveStationsWidget) {
-      connect (m_ActiveStationsWidget.data (), &ActiveStations::wantedDaysEdited, m_liveCQViewWindow.data (), [this] {
-        m_liveCQViewWindow->set_wanted_days (m_ActiveStationsWidget->wantedDaysOn (), m_ActiveStationsWidget->chosenDays ());
-      });
-    }
-    connect (this, &MainWindow::finished, m_liveCQViewWindow.data (), &LiveCQViewWindow::close);
-    // the View menu item follows the window, also when it is closed with its own X
-    connect (m_liveCQViewWindow.data (), &LiveCQViewWindow::visibility_changed, this, [this] (bool shown) {
-      QSignalBlocker block {ui->actionLiveCQView};
-      ui->actionLiveCQView->setChecked (shown);
-    });
-  }
-  m_liveCQViewWindow->showNormal ();
-  m_liveCQViewWindow->raise ();
-  m_liveCQViewWindow->activateWindow ();
-}
-
-void MainWindow::on_actionActiveStations_triggered()
-{
-  if(m_ActiveStationsWidget == NULL) {
-    m_ActiveStationsWidget.reset (new ActiveStations {m_settings, m_config.decoded_text_font (),
-                                                      nullptr, m_callRosterModel.get ()});
-    m_ActiveStationsWidget->setBandLookup ([this] (quint64 freq) {
-        return m_config.bands ()->find (freq);
-      });
-    if (!m_heardByMqttShare) m_heardByMqttShare = new HeardByMqttShare {this};
-    m_ActiveStationsWidget->setMqttShare (m_heardByMqttShare);
-    // Connect signals from Message Averaging window
-    connect (this, &MainWindow::finished, m_ActiveStationsWidget.data (), &ActiveStations::close);
-    // LiveCQView shares the "on days" box and the days
-    if (m_liveCQViewWindow) {
-      connect (m_ActiveStationsWidget.data (), &ActiveStations::wantedDaysEdited, m_liveCQViewWindow.data (), [this] {
-        m_liveCQViewWindow->set_wanted_days (m_ActiveStationsWidget->wantedDaysOn (), m_ActiveStationsWidget->chosenDays ());
-      });
-    }
-    connect (m_ActiveStationsWidget.data (), &ActiveStations::callRosterCallRequested,
-             this, &MainWindow::callFromRoster);
-  }
-  configActiveStations();
-  m_ActiveStationsWidget->showNormal();
-  m_ActiveStationsWidget->raise();
-  m_ActiveStationsWidget->activateWindow();
-  connect (m_ActiveStationsWidget.data (), &ActiveStations::callSandP, this, &MainWindow::callSandP2, Qt::UniqueConnection);
-  // connect up another signal to handle clicks in the Activity window when in Fox mode
-  connect(m_ActiveStationsWidget.data(), SIGNAL(queueActiveWindowHound(QString)),this,SLOT(queueActiveWindowHound2(QString)),static_cast<Qt::ConnectionType>(Qt::UniqueConnection));
-  connect(m_ActiveStationsWidget.data(), SIGNAL(activeStationsDisplay()),this,SLOT(ARRL_Digi_Display()),static_cast<Qt::ConnectionType>(Qt::UniqueConnection));
-  if (m_specOp == SpecOp::ARRL_DIGI) updateRate ();
-  else m_ActiveStationsWidget->setScore(m_score);
-  showQ65QsoCount();
 }
 
 void MainWindow::on_actionOpen_triggered()                     //Open File
@@ -9602,7 +9463,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
   bool bDisplayPoints = false;
   QString all_decodes;
   bDisplayPoints=(decodeContext.mode=="FT4" or decodeContext.mode=="FT8") and
-    (decodeContext.specOp==SpecOp::ARRL_DIGI or (m_ActiveStationsWidget!=NULL and m_ActiveStationsWidget->isVisible()));
+    (decodeContext.specOp==SpecOp::ARRL_DIGI or (m_ActiveStationsWidget!=NULL and !m_activeStationsDock->isClosed ()));
   extern bool no_a7_decodes;
   extern QSet<QString> earlyDecodeKeys;
   DecodeOutputPlan::PreparationContext preparationContext;
@@ -9873,7 +9734,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
           && m_specOp!=SpecOp::FOX && m_specOp!=SpecOp::HOUND
           && ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked()) {
         bool bProcessMsgNormally=autoRespondPolicy () != AutoRespondPolicy::None or
-                                   (m_ActiveStationsWidget!=NULL and !m_ActiveStationsWidget->isVisible());
+                                   (m_ActiveStationsWidget!=NULL and m_activeStationsDock->isClosed ());
         if (!decodedtext.fields().sender.isEmpty()) {
           auto const& exchange = decodedtext.fields().exchange;
           if(exchange.startsWith("R+") || exchange.startsWith("R-")
@@ -14498,10 +14359,7 @@ void MainWindow::saveToolWindowSettings ()
 {
   if (m_fastGraph) m_fastGraph->saveSettings ();
   if (m_echoGraph) m_echoGraph->saveSettings ();
-  if (m_ActiveStationsWidget) m_ActiveStationsWidget->saveSettings ();
   if (m_msgAvgWidget) m_msgAvgWidget->write_settings ();
-  if (m_heardByWindow) m_heardByWindow->write_settings ();
-  if (m_liveCQViewWindow) m_liveCQViewWindow->write_settings ();
   if (m_sunNoiseDialog) m_sunNoiseDialog->write_settings ();
   if (m_foxLogWindow) m_foxLogWindow->write_settings ();
   if (m_contestLogWindow) m_contestLogWindow->write_settings ();
@@ -14511,13 +14369,16 @@ void MainWindow::saveToolWindowSettings ()
   if (m_logDlg && m_logDlg->isVisible ()) m_logDlg->storeSettings ();
 }
 
+bool MainWindow::flushSettingsForBackup ()
+{
+  writeSettings ();
+  saveToolWindowSettings ();
+  return SettingsBackup::sync_current_settings (*m_settings);
+}
+
 void MainWindow::on_actionSettings_backup_triggered ()
 {
-  SettingsBackupDialog dialog {m_settings, [this] {
-                                  writeSettings ();
-                                  saveToolWindowSettings ();
-                                  return SettingsBackup::sync_current_settings (*m_settings);
-                                }, this};
+  SettingsBackupDialog dialog {m_settings, [this] { return flushSettingsForBackup (); }, this};
   dialog.exec ();
 }
 
@@ -18531,6 +18392,7 @@ void MainWindow::configActiveStations()
       displayMode = ActiveStations::DisplayMode::Fox;
     }
     m_ActiveStationsWidget->displayRecentStations(displayMode, "");
+    updateCompanionActivity ();
   }
 }
 

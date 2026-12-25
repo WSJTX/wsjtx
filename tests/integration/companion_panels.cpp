@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "widgets/mainwindow.h"
+
+#include <QSettings>
+#include <QTemporaryDir>
+
+#include "DockAreaWidget.h"
+#include "DockManager.h"
+#include "DockWidget.h"
+#include "SettingsBackup.hpp"
+#include "widgets/DockWorkspace.hpp"
+#include "widgets/activeStations.h"
+#include "ui_mainwindow.h"
+
+QString MainWindow::checkCompanionPanelsTest ()
+{
+  if (m_ActiveStationsWidget || m_heardByWindow || !m_liveCQViewWindow
+      || ui->actionActiveStations->isChecked () || ui->actionHeard_by->isChecked ()
+      || !ui->actionLiveCQView->isChecked () || !m_liveCQViewDock->isFloating ())
+    return "Startup did not open just the requested LiveCQ window.";
+
+  QSet<QDate> const days {QDate {2026, 1, 4}};
+  m_liveCQViewWindow->set_wanted_days (true, days);
+  m_liveCQViewWindow->wanted_days_changed (true, days);
+  ui->actionActiveStations->trigger ();
+  ui->actionHeard_by->trigger ();
+  if (!m_ActiveStationsWidget || !m_heardByWindow || m_ActiveStationsWidget->wantedDays () != days)
+    return "The View actions lost the wanted days set before opening Active Stations.";
+  m_ActiveStationsWidget->setWantedDays (false, days);
+  m_ActiveStationsWidget->wantedDaysEdited ();
+  if (!m_liveCQViewWindow->wanted_days ().isEmpty ()) return "LiveCQ did not follow Active Stations.";
+
+  auto * manager = m_dockWorkspace->manager ();
+  auto * area = manager->addDockWidget (ads::RightDockWidgetArea, m_activeStationsDock);
+  manager->addDockWidgetTabToArea (m_heardByDock, area);
+  manager->addDockWidgetTabToArea (m_liveCQViewDock, area);
+  area->setCurrentDockWidget (m_heardByDock);
+  if (!ui->actionActiveStations->isChecked () || !ui->actionHeard_by->isChecked ()
+      || !ui->actionLiveCQView->isChecked () || m_ActiveStationsWidget->isVisible ())
+    return "Choosing Heard by changed the open state of a background tab.";
+
+  m_liveCQViewWindow->set_latest_only (true);
+  m_heardByWindow->set_source (HeardByWindow::Source::PskReporter);
+  QTemporaryDir dir;
+  if (!dir.isValid () || !flushSettingsForBackup ()) return "Could not flush the open panels.";
+  auto const copy = SettingsBackup::save_copy (m_settings->fileName (), dir.filePath ("copy.ini"));
+  if (!copy.ok) return "Could not copy the current layout.";
+  QSettings saved {copy.file, QSettings::IniFormat};
+  if (!saved.value ("MainWindow/ActiveStationsDisplayed").toBool ()
+      || !saved.value ("MainWindow/HeardByDisplayed").toBool ()
+      || !saved.value ("MainWindow/LiveCQViewDisplayed").toBool ()
+      || saved.value ("MainWindow/adsState").toByteArray () != manager->saveState (1)
+      || !saved.value ("LiveCQView/latestOnly").toBool ()
+      || saved.value ("HeardBy/source").toInt () != int (HeardByWindow::Source::PskReporter))
+    return "The backup lost the layout or options of an open panel.";
+
+  m_heardByDock->closeDockWidget ();
+  if (ui->actionHeard_by->isChecked () || !ui->actionActiveStations->isChecked ()
+      || !ui->actionLiveCQView->isChecked ()) return "Closing one tab changed another View action.";
+  ui->actionLiveCQView->trigger ();
+  ui->actionReset_Window_Layout->trigger ();
+  if (!m_activeStationsDock->isFloating () || !m_heardByDock->isClosed () || !m_liveCQViewDock->isClosed ()
+      || ui->actionHeard_by->isChecked () || ui->actionLiveCQView->isChecked ())
+    return "Reset changed which companion panels are open.";
+  ui->actionLiveCQView->trigger ();
+  if (!m_liveCQViewDock->isFloating () || !ui->actionLiveCQView->isChecked ())
+    return "A closed tab did not reopen as a floating window after reset.";
+  return {};
+}
