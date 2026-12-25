@@ -137,6 +137,12 @@ namespace
       rig_mode_ = std::move (rig_mode);
     }
 
+    void set_frequency_replies (QList<QByteArray> replies)
+    {
+      QMutexLocker lock {&mutex_};
+      frequency_replies_ = std::move (replies);
+    }
+
     void set_tx_state (QByteArray tx_state)
     {
       QMutexLocker lock {&mutex_};
@@ -384,7 +390,8 @@ namespace
                     pending_mode_after_stale_.clear ();
                     stale_polls_remaining_ = 0;
                   }
-                rx_freq = rx_freq_;
+                rx_freq = command.contains ("CmdGetFreq") && !frequency_replies_.isEmpty ()
+                  ? frequency_replies_.takeFirst () : rx_freq_;
                 tx_freq = tx_freq_;
                 split = split_;
                 rig_mode = rig_mode_;
@@ -461,6 +468,7 @@ namespace
     quint16 port_ {0};
     Mode mode_ {Mode::Normal};
     QByteArray rx_freq_ {"14,074.001"};
+    QList<QByteArray> frequency_replies_;
     QByteArray tx_freq_ {"14,075.001"};
     QByteArray split_ {"OFF"};
     QByteArray rig_mode_ {"DATA-U"};
@@ -491,6 +499,11 @@ namespace
           &logger, {}, address, true, 0});
       QObject::connect (transceiver.get (), &Transceiver::failure,
                         [&] (QString const& message) { failure = message; });
+      QObject::connect (transceiver.get (), &Transceiver::frequency_observation,
+                        [&] (RigFrequency::Evidence const& report)
+                        {
+                          if (report.path == RigFrequency::Path::Rx) rx_observations.append (report.value);
+                        });
       QObject::connect (transceiver.get (), &Transceiver::update,
                         [&] (Transceiver::TransceiverState const& value, unsigned)
                         {
@@ -509,6 +522,7 @@ namespace
     Transceiver::logger_type logger;
     std::unique_ptr<DXLabSuiteCommanderTransceiver> transceiver;
     QString failure;
+    QList<Transceiver::Frequency> rx_observations;
     Transceiver::TransceiverState state;
   };
 
@@ -875,6 +889,71 @@ private slots:
     QCOMPARE (fixture.transceiver->state ().mode (), Transceiver::USB);
     QCOMPARE (fixture.transceiver->state ().split (), true);
     QCOMPARE (fixture.transceiver->state ().tx_frequency (), quint64 (14075001));
+  }
+
+  void startupWaitsForProbeRestoration ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_state ("14,074.000", "14,075.000", "OFF", "DATA-U");
+    // The rounded 55 Hz probe triggers a second probe at 51 Hz to distinguish 10 and 20 Hz steps.
+    fixture.server.set_frequency_replies ({"14,074.000", "14,074.060", "14,074.050", "14,074.050", ".000"});
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.rx_observations, (QList<Transceiver::Frequency> {14074000}));
+    QCOMPARE (fixture.transceiver->state ().frequency (), quint64 (14074000));
+    QCOMPARE (fixture.server.commands ().filter ("CmdSetFreq"),
+              (QStringList {expected_set_freq_command (14074055), expected_set_freq_command (14074051),
+                            expected_set_freq_command (14074000)}));
+
+    fixture.server.set_state ("14,074.050", "14,075.000", "OFF", "DATA-U");
+    QVERIFY (fixture.poll ());
+    QCOMPARE (fixture.rx_observations.last (), quint64 (14074050));
+  }
+
+  void startupDoesNotMistakeCachedOriginalForRestoration ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_state ("14,074.000", "14,075.000", "OFF", "DATA-U");
+    fixture.server.set_frequency_replies ({"14,074.000", "14,074.000", "14,074.000", "14,074.055"});
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (fixture.poll ());
+    QCOMPARE (fixture.rx_observations, (QList<Transceiver::Frequency> {14074000, 14074000}));
+  }
+
+  void startupRespectsManualTuningDuringProbe ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_frequency_replies ({"14,074.000"});
+    fixture.server.set_state ("18,100.000", "18,101.000", "OFF", "DATA-U");
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.rx_observations, (QList<Transceiver::Frequency> {18100000}));
+    QCOMPARE (fixture.server.commands ().filter ("CmdSetFreq"),
+              QStringList {expected_set_freq_command (14074055)});
+  }
+
+  void failedProbeStillRequestsRestoration ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_frequency_replies ({"14,074.000", "invalid"});
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.contains ("unrecognized frequency"), qPrintable (fixture.failure));
+    QTRY_VERIFY_WITH_TIMEOUT (fixture.server.peer_disconnected (), 5000);
+    QCOMPARE (fixture.server.commands ().filter ("CmdSetFreq"),
+              (QStringList {expected_set_freq_command (14074055), expected_set_freq_command (14074000)}));
+    QVERIFY (fixture.rx_observations.isEmpty ());
+  }
+
+  void startupRejectsUnrestoredProbe ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_frequency_replies ({"14,074.000"});
+    fixture.server.set_state ("14,074.055", "14,075.000", "OFF", "DATA-U");
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.contains ("restore"), qPrintable (fixture.failure));
+    QVERIFY (!fixture.transceiver->state ().online ());
+    QVERIFY (fixture.rx_observations.isEmpty ());
   }
 
   void unavailableFrequenciesCannotConfirmThePreviousDials ()

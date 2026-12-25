@@ -74,6 +74,9 @@ protected:
   int mode_stabilize_ms () const override;
 
 private:
+  void send_frequency (Frequency, QDeadlineTimer = QDeadlineTimer::Forever);
+  Frequency query_frequency (QDeadlineTimer = QDeadlineTimer::Forever);
+  void poll_state (Frequency);
   MODE query_mode ();
   void simple_command (QString const&, QDeadlineTimer = QDeadlineTimer::Forever);
   QString command_with_reply (QString const&, QDeadlineTimer = QDeadlineTimer::Forever);

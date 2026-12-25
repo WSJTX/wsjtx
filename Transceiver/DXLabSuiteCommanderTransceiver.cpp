@@ -1,5 +1,7 @@
 #include "DXLabSuiteCommanderTransceiver.hpp"
 
+#include <optional>
+
 #include <QTcpSocket>
 #include <QDeadlineTimer>
 #include <QRegularExpression>
@@ -14,6 +16,22 @@
 namespace
 {
   char const * const commander_transceiver_name {"DX Lab Suite Commander"};
+
+  // Allow the same ten half-second polls used to confirm an operating frequency.
+  constexpr int probe_poll_ms = 500;
+  constexpr int probe_timeout_ms = DXLabSuiteCommanderTransceiver::commander_stabilize_polls * probe_poll_ms;
+
+  // A zero resolution code means an exact probe echo. An unrelated dial has no code.
+  std::optional<int> probe_resolution (Radio::Frequency base, Radio::Frequency dial)
+  {
+    if (dial == base + 55 || dial == base + 51) return 0;
+    if (dial == base + 50) return -1;  // 10 Hz truncated
+    if (dial == base + 60) return 1;   // 10 or 20 Hz rounded
+    if (dial == base + 40) return -2;  // 20 Hz truncated
+    if (dial == base) return -3;       // 100 Hz truncated
+    if (dial == base + 100) return 3;  // 100 Hz rounded
+    return std::nullopt;
+  }
 
   QString map_mode (Transceiver::MODE mode)
   {
@@ -239,64 +257,74 @@ int DXLabSuiteCommanderTransceiver::do_start ()
       throw error {tr ("Failed to connect to DX Lab Suite Commander\n") + commander_->errorString ()};
     }
 
-  // sleeps here are to ensure Commander has actually queried the rig
-  // rather than returning cached data which maybe stale or simply
-  // read backs of not yet committed values, the 2s delays are
-  // arbitrary but hopefully enough as the actual time required is rig
-  // and Commander setting dependent
-  int resolution {0};
+  // Commander serves cached values until its serial polling loop reaches the rig.
   QThread::msleep (2000);
-  auto reply = command_with_reply ("<command:10>CmdGetFreq<parameters:0>");
-  if (0 == reply.indexOf ("<CmdFreq:"))
+  auto const original = query_frequency ();
+  if (!original || original % 10)
     {
-      auto f = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
-      if (f && !(f % 10))
-        {
-          auto test_frequency = f - f % 100 + 55;
-          auto f_string = frequency_to_string (test_frequency);
-          auto params =  ("<xcvrfreq:%1>" + f_string).arg (f_string.size ());
-          simple_command (("<command:10>CmdSetFreq<parameters:%1>" + params).arg (params.size ()));
-          QThread::msleep (2000);
-          reply = command_with_reply ("<command:10>CmdGetFreq<parameters:0>");
-          if (0 == reply.indexOf ("<CmdFreq:"))
-            {
-              auto new_frequency = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
-              switch (static_cast<Radio::FrequencyDelta> (new_frequency - test_frequency))
-                {
-                case -5: resolution = -1; break;  // 10Hz truncated
-                case 5: resolution = 1; break;    // 10Hz rounded
-                case -15: resolution = -2; break; // 20Hz truncated
-                case -55: resolution = -3; break; // 100Hz truncated
-                case 45: resolution = 3; break;   // 100Hz rounded
-                }
-              if (1 == resolution)      // may be 20Hz rounded
-                {
-                  test_frequency = f - f % 100 + 51;
-                  f_string = frequency_to_string (test_frequency);
-                  params =  ("<xcvrfreq:%1>" + f_string).arg (f_string.size ());
-                  simple_command (("<command:10>CmdSetFreq<parameters:%1>" + params).arg (params.size ()));
-                  QThread::msleep (2000);
-                  reply = command_with_reply ("<command:10>CmdGetFreq<parameters:0>");
-                  new_frequency = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
-                  if (9 == static_cast<Radio::FrequencyDelta> (new_frequency - test_frequency))
-                    {
-                      resolution = 2;   // 20Hz rounded
-                    }
-                }
-              f_string = frequency_to_string (f);
-              params =  ("<xcvrfreq:%1>" + f_string).arg (f_string.size ());
-              simple_command (("<command:10>CmdSetFreq<parameters:%1>" + params).arg (params.size ()));
-            }
-        }
-    }
-  else
-    {
-      CAT_ERROR ("get frequency unexpected response" << reply);
-      throw error {tr ("DX Lab Suite Commander didn't respond correctly reading frequency: ") + reply};
+      do_poll ();
+      return 0;
     }
 
-  do_poll ();
-  return resolution;
+  auto const base = original - original % 100;
+  auto const measure = [this] (Frequency test) {
+    // Bypass do_frequency so the temporary dial cannot count as operating frequency evidence.
+    QDeadlineTimer const deadline {probe_timeout_ms, Qt::PreciseTimer};
+    send_frequency (test, deadline);
+    QThread::msleep (2000);
+    return query_frequency (deadline);
+  };
+
+  Frequency measured {0};
+  int resolution {0};
+  try
+    {
+      measured = measure (base + 55);
+      resolution = probe_resolution (base, measured).value_or (0);
+      // Both 10 and 20 Hz steps round 55 to 60, but only 20 Hz rounds 51 to 60.
+      if (resolution == 1)
+        {
+          measured = measure (base + 51);
+          if (measured == base + 60) resolution = 2;
+        }
+    }
+  catch (...)
+    {
+      // A failed measurement can leave the rig retuned. Preserve the original error.
+      try { send_frequency (original, QDeadlineTimer {probe_timeout_ms}); } catch (...) {}
+      throw;
+    }
+
+  // A dial outside the possible probe results indicates an external retune. Leave it alone.
+  if (measured && measured != original && !probe_resolution (base, measured))
+    {
+      poll_state (measured);
+      return 0;
+    }
+
+  QDeadlineTimer const deadline {probe_timeout_ms, Qt::PreciseTimer};
+  send_frequency (original, deadline);
+  bool saw_probe = measured && measured != original;
+  while (!deadline.hasExpired ())
+    {
+      auto const dial = query_frequency (deadline);
+      bool const last_poll = deadline.remainingTime () <= probe_poll_ms;
+      auto const step = probe_resolution (base, dial);
+      if (dial && dial != original && step)
+        {
+          if (!saw_probe) resolution = *step;
+          saw_probe = true;
+        }
+      // Until the probe appears, the original reading may still predate both writes.
+      else if (dial && (dial != original || saw_probe || last_poll))
+        {
+          poll_state (dial);
+          return resolution;
+        }
+      if (last_poll) break;
+      QThread::msleep (probe_poll_ms);
+    }
+  throw error {tr ("DX Lab Suite Commander did not restore the frequency after the tuning step test.")};
 }
 
 void DXLabSuiteCommanderTransceiver::do_stop ()
@@ -378,20 +406,26 @@ int DXLabSuiteCommanderTransceiver::mode_stabilize_ms () const
   return commander_mode_stabilize_ms;
 }
 
+void DXLabSuiteCommanderTransceiver::send_frequency (Frequency f, QDeadlineTimer deadline)
+{
+  auto const value = frequency_to_string (f);
+  auto const params = ("<xcvrfreq:%1>" + value).arg (value.size ());
+  simple_command (("<command:10>CmdSetFreq<parameters:%1>" + params).arg (params.size ()), deadline);
+}
+
 void DXLabSuiteCommanderTransceiver::do_frequency (Frequency f, MODE m, bool /*no_ignore*/)
 {
   CAT_TRACE (f << ' ' << state ());
-  auto f_string = frequency_to_string (f);
   if (UNK != m && (!ptt_request_pending () || m != state ().mode ()))
     {
+      auto f_string = frequency_to_string (f);
       auto m_string = map_mode (m);
       auto params =  ("<xcvrfreq:%1>" + f_string + "<xcvrmode:%2>" + m_string + "<preservesplitanddual:1>Y").arg (f_string.size ()).arg (m_string.size ());
       simple_command (("<command:14>CmdSetFreqMode<parameters:%1>" + params).arg (params.size ()));
     }
   else
     {
-      auto params =  ("<xcvrfreq:%1>" + f_string).arg (f_string.size ());
-      simple_command (("<command:10>CmdSetFreq<parameters:%1>" + params).arg (params.size ()));
+      send_frequency (f);
     }
   if (UNK != m) update_mode (m);
   update_rx_frequency (f);
@@ -429,24 +463,30 @@ void DXLabSuiteCommanderTransceiver::do_mode (MODE m)
 
 void DXLabSuiteCommanderTransceiver::do_poll ()
 {
-  auto reply = command_with_reply ("<command:10>CmdGetFreq<parameters:0>");
-  if (0 == reply.indexOf ("<CmdFreq:"))
-    {
-      auto f = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
-      // Commander reports .000 until it knows the dial, and is unreliable during TX.
-      if (!state ().ptt ())
-        {
-          if (f) update_rx_frequency (f);
-          else invalidate_frequency_readback (RigFrequency::Path::Rx);
-        }
-    }
-  else
+  poll_state (query_frequency ());
+}
+
+auto DXLabSuiteCommanderTransceiver::query_frequency (QDeadlineTimer deadline) -> Frequency
+{
+  auto const reply = command_with_reply ("<command:10>CmdGetFreq<parameters:0>", deadline);
+  if (!reply.startsWith ("<CmdFreq:"))
     {
       CAT_ERROR ("get frequency unexpected response" << reply);
       throw error {tr ("DX Lab Suite Commander didn't respond correctly polling frequency: ") + reply};
     }
+  return string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
+}
 
-  reply = command_with_reply ("<command:12>CmdSendSplit<parameters:0>");
+void DXLabSuiteCommanderTransceiver::poll_state (Frequency rx)
+{
+  // Commander reports .000 until it knows the dial, and is unreliable during TX.
+  if (!state ().ptt ())
+    {
+      if (rx) update_rx_frequency (rx);
+      else invalidate_frequency_readback (RigFrequency::Path::Rx);
+    }
+
+  auto reply = command_with_reply ("<command:12>CmdSendSplit<parameters:0>");
   if (0 == reply.indexOf ("<CmdSplit:"))
     {
       auto split = reply.mid (reply.indexOf ('>') + 1);

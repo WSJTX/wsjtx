@@ -394,7 +394,7 @@ add_executable (test_dxlab_commander_transceiver
 )
 target_link_libraries (test_dxlab_commander_transceiver wsjt_qt ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_dxlab_commander_transceiver test_dxlab_commander_transceiver)
-set_tests_properties (test_dxlab_commander_transceiver PROPERTIES TIMEOUT 60)
+set_tests_properties (test_dxlab_commander_transceiver PROPERTIES TIMEOUT 120)
 
 add_executable (test_active_station_list
   test_active_station_list.cpp
