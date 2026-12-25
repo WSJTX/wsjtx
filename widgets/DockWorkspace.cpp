@@ -12,6 +12,7 @@
 #include <QHash>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QLayout>
 #include <QList>
 #include <QMainWindow>
 #include <QMouseEvent>
@@ -224,12 +225,15 @@ namespace
       auto const handled = ads::CDockWidget::event (event);
       // ADS caches the hint when the dock is added, before mode selection
       // hides unused rows. Keep enough height for the current controls.
-      if ((event->type () == QEvent::Show || event->type () == QEvent::LayoutRequest)
+      if ((event->type () == QEvent::Show || event->type () == QEvent::LayoutRequest || event->type () == QEvent::Resize)
           && isVisible () && dockAreaWidget () && widget () && !isInFloatingContainer ())
         {
           auto * area = dockAreaWidget ();
           auto const titleHeight = area->titleBar ()->isVisible () ? area->titleBar ()->minimumSizeHint ().height () : 0;
-          area->setMinimumHeight (qMax (widget ()->minimumHeight (), widget ()->minimumSizeHint ().height ()) + titleHeight);
+          int height = qMax (widget ()->minimumHeight (), widget ()->minimumSizeHint ().height ()) + titleHeight;
+          if (auto * layout = area->layout (); layout && layout->hasHeightForWidth ())
+            height = qMax (height, layout->totalMinimumHeightForWidth (area->width ()));
+          if (area->minimumHeight () != height) area->setMinimumHeight (height);
         }
       return handled;
     }

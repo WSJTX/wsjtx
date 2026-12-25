@@ -134,7 +134,7 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   livecq_status_->setWordWrap (true);
   auto * top = new PanelControlRow;
   top_ = top;
-  top->addWidget (tls_box_);
+  top->addControl (tls_box_);
   auto * source_label = new QLabel {tr ("Source:")};
   source_label->setBuddy (source_box_);
   auto * source = new QHBoxLayout;

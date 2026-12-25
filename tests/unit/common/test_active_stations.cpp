@@ -80,16 +80,27 @@ void TestActiveStations::narrowQ65Filters ()
   QWidget host;
   host.setAttribute (Qt::WA_DontShowOnScreen);
   ActiveStations widget {&settings, QFont {}, &host};
-  widget.resize (300, 400);
   host.show ();
   widget.setupUi (ActiveStations::DisplayMode::Q65);
   auto * wanted = widget.findChild<QCheckBox *> ("cbWantedOnly");
   auto * ready = widget.findChild<QCheckBox *> ("cbReadyOnly");
   QVERIFY (wanted && ready);
-  QTRY_VERIFY (wanted->isVisible () && ready->isVisible ()
-               && wanted->width () >= wanted->sizeHint ().width ()
-               && ready->width () >= ready->sizeHint ().width ()
-               && !wanted->geometry ().intersects (ready->geometry ()));
+  auto * page = wanted->parentWidget ();
+  auto * list = page->findChild<QPlainTextEdit *> ();
+  QVERIFY (list);
+  int const minimum = widget.layout ()->minimumHeightForWidth (300);
+  QCOMPARE (minimum, page->layout ()->totalMinimumHeightForWidth (300));
+  widget.resize (300, minimum);
+  for (auto name : {"sbMaxAge", "cbWantedOnly", "cbReadyOnly", "cbWantedDays", "pbWantedDays"})
+    {
+      auto * control = page->findChild<QWidget *> (name);
+      QVERIFY2 (control && control->isVisible (), name);
+      QVERIFY2 (page->rect ().contains (control->geometry ()) && control->y () > list->geometry ().bottom (), name);
+    }
+  QVERIFY (ready->geometry ().bottom () < page->findChild<QCheckBox *> ("cbWantedDays")->y ());
+  QVERIFY (wanted->width () >= wanted->sizeHint ().width ());
+  QVERIFY (ready->width () >= ready->sizeHint ().width ());
+  QVERIFY (!wanted->geometry ().intersects (ready->geometry ()));
 }
 
 void TestActiveStations::keyboardNavigation()

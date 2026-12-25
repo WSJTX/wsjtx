@@ -86,6 +86,33 @@ private Q_SLOTS:
     }, false, Qt::Window, {"LiveCQView/window/pos", "LiveCQView/userWidth"});
   }
 
+  void wrapped_filters_fit_above_the_table ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("view.ini"), QSettings::IniFormat};
+    ToolWindowTestHost host;
+    W w {&settings, QFont {}, [] {return W::Context {"", "FT8", "20m", 14074000};}, band_of, &host};
+    w.set_only_my_call (false);
+    host.activate ();
+    auto * row = w.layout ()->itemAt (0)->layout ();
+    QVERIFY (row);
+    int const width = 300;
+    int const inner = width - w.layout ()->contentsMargins ().left () - w.layout ()->contentsMargins ().right ();
+    QVERIFY (row->heightForWidth (inner) > row->sizeHint ().height ());
+    QCOMPARE (row->minimumHeightForWidth (inner), row->heightForWidth (inner));
+    w.resize (width, w.layout ()->minimumHeightForWidth (width));
+    auto * table = w.findChild<QTableView *> ();
+    QVERIFY (table);
+    for (auto name : {"mycall", "wanted", "wantedDaysBox", "wantedDaysButton", "hidemine", "latest"})
+      {
+        auto * box = w.findChild<QWidget *> (name);
+        QVERIFY2 (box && box->isVisible (), name);
+        QRect const bounds {box->mapTo (&w, QPoint {}), box->size ()};
+        QVERIFY2 (w.rect ().contains (bounds) && bounds.bottom () < table->y (), name);
+      }
+  }
+
   void keyboard_navigation ()
   {
     LiveCQFakeServer livecq {reply ()};

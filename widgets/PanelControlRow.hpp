@@ -13,11 +13,21 @@ class PanelControlRow final : public QHBoxLayout
 public:
   using QHBoxLayout::QHBoxLayout;
 
+  // Native styles can extend a checkbox beyond its layout item. A wrapped
+  // row needs the entire control rectangle to stay clear of the next row.
+  void addControl (QWidget * control)
+  {
+    control->setAttribute (Qt::WA_LayoutUsesWidgetRect);
+    addWidget (control);
+  }
+
   bool hasHeightForWidth () const override { return true; }
   int heightForWidth (int width) const override
   {
     return width >= sizeHint ().width () ? sizeHint ().height () : wrap ({0, 0, width, 0}, false);
   }
+
+  int minimumHeightForWidth (int width) const override { return heightForWidth (width); }
 
   QSize minimumSize () const override
   {
@@ -43,6 +53,8 @@ private:
   {
     auto const margins = contentsMargins ();
     auto const available = rect.marginsRemoved (margins);
+    // A style with per-control spacing can report -1 for the whole layout.
+    int const gap = qMax (0, spacing ());
     int x = 0, y = 0, height = 0;
     for (int i = 0; i < count (); ++i)
       {
@@ -51,7 +63,7 @@ private:
         auto const size = item->sizeHint ();
         if (x && x + size.width () > available.width ())
           {
-            y += height + spacing ();
+            y += height + gap;
             x = height = 0;
           }
         if (apply)
@@ -60,7 +72,7 @@ private:
                               qMin (available.width (), size.width ()), size.height ()};
             item->setGeometry (QStyle::visualRect (parentWidget ()->layoutDirection (), available, cell));
           }
-        x += size.width () + spacing ();
+        x += size.width () + gap;
         height = qMax (height, size.height ());
       }
     return margins.top () + y + height + margins.bottom ();

@@ -36,6 +36,28 @@
 
 namespace
 {
+  // QStackedLayout reports its preferred height as the minimum for a given
+  // width. Only the visible page's controls need space above or below its list.
+  class StationPagesLayout final : public QVBoxLayout
+  {
+  public:
+    explicit StationPagesLayout (QStackedWidget * stack)
+      : QVBoxLayout {stack->parentWidget ()}, stack_ {stack}
+    {
+      setContentsMargins (0, 0, 0, 0);
+      addWidget (stack);
+    }
+
+    int minimumHeightForWidth (int width) const override
+    {
+      auto * page = stack_->currentWidget ();
+      return page ? page->layout ()->totalMinimumHeightForWidth (width) : -1;
+    }
+
+  private:
+    QStackedWidget * stack_;
+  };
+
   QVector<QDate> sortedDays (QSet<QDate> const& days)
   {
     return DaysCalendar::sorted (days);
@@ -54,13 +76,9 @@ ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget 
   settings_ {settings},
   ui(new Ui::ActiveStations)
 {
-  auto * rootLayout = new QVBoxLayout {this};
-  rootLayout->setContentsMargins (0, 0, 0, 0);
-  rootLayout->setSpacing (0);
-
   m_stack = new QStackedWidget {this};
   m_stack->setObjectName (QStringLiteral ("activeStationsStack"));
-  rootLayout->addWidget (m_stack);
+  new StationPagesLayout {m_stack};
 
   m_callRoster = new CallRosterWidget {settings_, font, m_stack, rosterModel};
   m_callRoster->setObjectName (QStringLiteral ("callRosterWidget"));
@@ -78,7 +96,7 @@ ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget 
                              static_cast<QWidget *> (ui->cbReadyOnly)})
         {
           ui->gridLayout_2->removeWidget (control);
-          filters->addWidget (control);
+          filters->addControl (control);
         }
       filters->addStretch ();
       ui->gridLayout_2->addLayout (filters, 0, 0, 1, 6);

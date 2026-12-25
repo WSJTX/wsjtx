@@ -171,14 +171,14 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   auto * second = new PanelControlRow;
   second_ = second;
   second->addWidget (in_use_);
-  second->addWidget (my_call_box_);
-  second->addWidget (wanted_box_);
+  second->addControl (my_call_box_);
+  second->addControl (wanted_box_);
   if (isWindow ()) second->addStretch (1);
   auto * third = isWindow () ? new PanelControlRow : second;
   third_ = third;
   third->addWidget (days_box_);
-  third->addWidget (hide_mine_box_);
-  third->addWidget (latest_box_);
+  third->addControl (hide_mine_box_);
+  third->addControl (latest_box_);
   third->addStretch (1);
   clear_button_->setObjectName ("clear");
   clear_button_->setFocusPolicy (Qt::StrongFocus);

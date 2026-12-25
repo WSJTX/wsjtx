@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "widgets/mainwindow.h"
 
+#include <QCheckBox>
 #include <QSettings>
+#include <QTableView>
 #include <QTemporaryDir>
 
 #include "DockAreaWidget.h"
@@ -32,6 +34,26 @@ QString MainWindow::checkCompanionPanelsTest ()
 
   auto * manager = m_dockWorkspace->manager ();
   auto * area = manager->addDockWidget (ads::RightDockWidgetArea, m_activeStationsDock);
+  auto * controls = manager->centralWidget ()->dockAreaWidget ();
+  auto const centralHeight = controls->minimumHeight ();
+  auto * lower = manager->addDockWidget (ads::BottomDockWidgetArea, m_liveCQViewDock, area);
+  m_liveCQViewWindow->set_only_my_call (false);
+  resize (controls->minimumWidth () + 900, 800);
+  QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest);
+  manager->setSplitterSizes (controls, {width (), 1});
+  manager->setSplitterSizes (lower, {height (), 1});
+  auto * latest = m_liveCQViewWindow->findChild<QCheckBox *> ("latest");
+  auto * table = m_liveCQViewWindow->findChild<QTableView *> ();
+  if (!latest || !table || !latest->isVisible () || !table->isVisible ()
+      || !m_liveCQViewWindow->rect ().contains (latest->geometry ())
+      || latest->geometry ().bottom () >= table->y () || table->viewport ()->height () <= 0)
+    return "Most Recent overlaps the table at the minimum LiveCQ split.";
+  auto const narrowHeight = lower->height ();
+  manager->setSplitterSizes (controls, {1, width ()});
+  manager->setSplitterSizes (lower, {height (), 1});
+  if (lower->height () >= narrowHeight || controls->minimumHeight () != centralHeight)
+    return "Widening LiveCQ kept the wrapped height or changed the operating controls' minimum.";
+
   manager->addDockWidgetTabToArea (m_heardByDock, area);
   manager->addDockWidgetTabToArea (m_liveCQViewDock, area);
   area->setCurrentDockWidget (m_heardByDock);
@@ -39,7 +61,6 @@ QString MainWindow::checkCompanionPanelsTest ()
       || !ui->actionLiveCQView->isChecked () || m_ActiveStationsWidget->isVisible ())
     return "Choosing Heard by changed the open state of a background tab.";
 
-  auto * controls = manager->centralWidget ()->dockAreaWidget ();
   auto const standardWidth = controls->minimumWidth ();
   on_actionQ65_triggered ();
   if (m_ActiveStationsWidget->showingRoster () || controls->minimumWidth () <= standardWidth)

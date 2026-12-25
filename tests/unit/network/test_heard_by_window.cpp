@@ -71,6 +71,29 @@ private Q_SLOTS:
     }, false, Qt::Window, {"HeardBy/window/pos", "HeardBy/userWidth"});
   }
 
+  void wrapped_filters_fit_above_the_table ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("heard.ini"), QSettings::IniFormat};
+    ToolWindowTestHost host;
+    HeardByWindow w {&settings, QFont {}, [] {return HeardByWindow::Context {"", "", "FT8", "20m", 14074000};},
+                     band_of, {}, {}, &host};
+    host.activate ();
+    w.resize (300, w.layout ()->minimumHeightForWidth (300));
+    auto * table = w.findChild<QTableView *> ();
+    auto * tls = w.findChild<QCheckBox *> ("tls");
+    auto * source = w.findChild<QComboBox *> ();
+    QVERIFY (table && tls && source);
+    QWidget * controls[] {tls, source};
+    for (auto * control : controls)
+      {
+        QVERIFY (control->isVisible ());
+        QVERIFY (w.rect ().contains (control->geometry ()));
+        QVERIFY (control->geometry ().bottom () < table->y ());
+      }
+  }
+
   void keyboard_navigation ()
   {
     QTemporaryFile ini;
