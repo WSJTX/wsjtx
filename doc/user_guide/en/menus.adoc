@@ -56,6 +56,22 @@ theme colors, with disabled rules dimmed. Configure rules and presets in
 available only when *FlexRadio (Receive IQ)* is chosen in the radio
 settings. See <<RADIO_IQ,Radio IQ Spectrum>>.
 
+.Docking station lists
+
+*Active Stations*, *Heard by* and *LiveCQView* open in separate windows
+by default. Drag a title bar over the Main Window and drop it on the
+left, right or bottom arrow. To share the same space, drop one list on
+the center of another. For example, you can switch between stations
+you have decoded in *Active Stations* and reports of your signal in
+*Heard by*. You can also group the lists in a floating window.
+
+An open tab stays checked in *View* and continues to receive spots
+when you select another tab or minimize the window. Close the tab to
+stop its feed. Drag a tab out or double-click it to float it again.
+*Esc* closes the current floating tab and passes through to the Main
+Window when docked. _WSJT-X_ remembers the layout. *View -> Reset
+Window Layout* separates the lists without reopening closed ones.
+
 [[ACTIVE_STATIONS]]
 .Active Stations
 
@@ -135,7 +151,7 @@ image::active_stations_QMAP.png[align="center",width=411]
 https://w3sz.com/livecq.html[LiveCQ]. Open it from the *View* menu; the
 menu item is checked while the window is open, and unchecks when you
 close the window with its X. PSK Reporter and LiveCQ are asked for spots
-only while the window is shown (a minimized window still counts as shown).
+only while the window is open.
 
 *Source* chooses LiveCQ, PSK Reporter or both; a spot that both report
 is listed once, with LiveCQ's dB, mode and MHz and the later of
@@ -203,7 +219,7 @@ by the stations that report there.
 the band that _WSJT-X_ is using, and nothing else: PSK Reporter is not
 used. Open it from the *View* menu; the menu item is checked while the
 window is open. LiveCQ is asked once a minute for the newest spots of the
-last hour (spots older than an hour are dropped), for the band in use only, and only while the window is shown
+last hour (spots older than an hour are dropped), for the band in use only, and only while the window is open
 and _WSJT-X_ is at 50 MHz or higher. When you change band the list starts
 again with the spots of the new band. LiveCQ receives the band, your
 callsign (with *Only my call*), the program version and revision, the
@@ -228,8 +244,8 @@ transmitting station, whoever heard it; unchecked, every spot the other choices
 allow is listed again. Changing *Only my call*, *Only wanted* or *Hide my call*
 keeps the spots already held and filters them; for *Only my call*, LiveCQ's
 reply to the new question adds the rest. LiveCQ gives at most 200
-spots in each reply and the window lists the newest 200; a minimized
-window still counts as shown. LiveCQ is not asked while _WSJT-X_ is on a
+spots in each reply and the window lists the newest 200.
+LiveCQ is not asked while _WSJT-X_ is on a
 frequency outside every band, or on a band it does not serve (4 m, for
 example). When *Heard by* and LiveCQView ask LiveCQ the same question within
 10 seconds of each other (LiveCQView with *Only my call* checked), it is asked
