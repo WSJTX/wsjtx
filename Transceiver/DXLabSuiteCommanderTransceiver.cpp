@@ -439,13 +439,11 @@ void DXLabSuiteCommanderTransceiver::do_poll ()
   if (0 == reply.indexOf ("<CmdFreq:"))
     {
       auto f = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
-      if (f)
+      // Commander reports .000 until it knows the dial, and is unreliable during TX.
+      if (!state ().ptt ())
         {
-          if (!state ().ptt ()) // Commander is not reliable on frequency
-                                // polls while transmitting
-            {
-              update_rx_frequency (f);
-            }
+          if (f) update_rx_frequency (f);
+          else invalidate_frequency_readback (RigFrequency::Path::Rx);
         }
     }
   else
@@ -484,13 +482,10 @@ void DXLabSuiteCommanderTransceiver::do_poll ()
       if (0 == reply.indexOf ("<CmdTXFreq:"))
         {
           auto f = string_to_frequency (reply.mid (reply.indexOf ('>') + 1));
-          if (f)
+          if (!state ().ptt ())
             {
-              if (!state ().ptt ()) // Commander is not reliable on frequency
-                                // polls while transmitting
-                {
-                  update_other_frequency (f);
-                }
+              if (f) update_other_frequency (f);
+              else invalidate_frequency_readback (RigFrequency::Path::Tx);
             }
         }
       else
@@ -510,6 +505,8 @@ auto DXLabSuiteCommanderTransceiver::query_mode () -> MODE
   if (0 == reply.indexOf ("<CmdMode:"))
     {
       auto mode = reply.mid (reply.indexOf ('>') + 1);
+      // CmdMode:0 clears the cached mode without confirming a pending mode change.
+      if (mode.isEmpty ()) return UNK;
       if ("AM" == mode)
         {
           m = AM;

@@ -159,6 +159,7 @@ protected:
   // sub classes report rig state changes with these methods
   void update_rx_frequency (Frequency, RigFrequency::Basis = RigFrequency::Basis::Retained);
   void update_other_frequency (Frequency = 0, RigFrequency::Basis = RigFrequency::Basis::Retained);
+  void invalidate_frequency_readback (RigFrequency::Path);
   void defer_frequency (RigFrequency::Path);
   void fail_pending_frequencies ();
   void frequency_poll_complete ();

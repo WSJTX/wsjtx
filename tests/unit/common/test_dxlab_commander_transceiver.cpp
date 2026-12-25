@@ -851,6 +851,60 @@ private slots:
     QCOMPARE (fixture.transceiver->state ().tx_frequency (), quint64 (14075001));
   }
 
+  void unavailableFrequenciesCannotConfirmThePreviousDials ()
+  {
+    using namespace RigFrequency;
+    QVector<Result> results;
+    CommanderFixture fixture;
+    fixture.server.set_state ("14,074.001", "14,075.001", "ON", "DATA-U");
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    auto& rig = *fixture.transceiver;
+    QObject::connect (&rig, &Transceiver::frequency_result,
+                      [&] (Result const& result) { results.append (result); });
+    auto command = rig.state ();
+    command.mode (Transceiver::UNK);
+    Request const rx {1, 1, Path::Rx, 14074001};
+    Request const tx {1, 2, Path::Tx, 14075001};
+    command.frequency_request (rx);
+    // Replay a confirmed RX request alongside a new TX request after both dials disappear.
+    command.tx_frequency_command (false);
+    rig.set (command, 2);
+    QCOMPARE (results.size (), 1);
+    QCOMPARE (results.first ().outcome, Outcome::Established);
+    results.clear ();
+    command.tx_frequency_command (true);
+    command.frequency_request (tx);
+
+    fixture.server.set_state (".000", ".000", "ON", "DATA-U");
+    QVERIFY (fixture.poll ());
+    QCOMPARE (rig.state ().frequency (), rx.target);
+    QCOMPARE (rig.state ().tx_frequency (), tx.target);
+    fixture.server.clear_commands ();
+    rig.set (command, 3);
+    QVERIFY (fixture.poll ());
+    QVERIFY (!results.isEmpty ());
+    for (auto const& result : results) QCOMPARE (result.outcome, Outcome::Pending);
+    auto const writes = commands_before_first_poll (fixture.server.commands ());
+    QCOMPARE (writes, (QStringList {expected_set_freq_command (rx.target),
+                                    expected_qsx_split_command (tx.target, true)}));
+
+    results.clear ();
+    fixture.server.set_state ("14,074.001", ".000", "ON", "DATA-U");
+    QVERIFY (fixture.poll ());
+    QCOMPARE (results.size (), 1);
+    QVERIFY (same_operation (results.first ().request, rx));
+    QCOMPARE (results.first ().outcome, Outcome::Established);
+    QCOMPARE (results.first ().basis, Basis::Readback);
+    for (unsigned i = 2; i < DXLabSuiteCommanderTransceiver::commander_stabilize_polls; ++i)
+      QVERIFY (fixture.poll ());
+    QCOMPARE (results.size (), 2);
+    QVERIFY (same_operation (results.last ().request, tx));
+    QCOMPARE (results.last ().outcome, Outcome::Failed);
+    QCOMPARE (results.last ().basis, Basis::Retained);
+    QCOMPARE (results.last ().observed_split, std::optional<bool> {true});
+  }
+
   void toleratesSlowCommanderCacheOnRxAndFailsAfterBudget ()
   {
     using namespace RigFrequency;
@@ -1021,6 +1075,7 @@ private slots:
     QTest::addColumn<QByteArray> ("initialMode");
     QTest::addColumn<bool> ("expireWithoutPoll");
     QTest::newRow ("no-readback") << QByteArray {"CW"} << true;
+    QTest::newRow ("unreported-mode") << QByteArray {} << false;
     QTest::newRow ("changed-mode") << QByteArray {"CW"} << false;
     QTest::newRow ("same-mode") << QByteArray {"DATA-U"} << false;
   }
@@ -1065,6 +1120,13 @@ private slots:
         }
     QVERIFY (timer);
     QCOMPARE (timer->interval (), 5000);
+    if (initialMode.isEmpty ())
+      {
+        QVERIFY (fixture.poll ());
+        QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+        QCOMPARE (policy.state (), RadioModePolicy::State::Preparing);
+        QVERIFY (timer->isActive ());
+      }
     if (expireWithoutPoll)
       {
         timer->stop ();
@@ -1084,9 +1146,22 @@ private slots:
     QVERIFY (fixture.poll ());
     QVERIFY (policy.ready ());
 
+    if (initialMode.isEmpty ())
+      {
+        fixture.server.set_state ("14,075.001", "14,075.001", "OFF", "");
+        QVERIFY (fixture.poll ());
+        QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+        QCOMPARE (fixture.transceiver->state ().mode (), Transceiver::UNK);
+      }
     fixture.server.set_state ("14,075.001", "14,075.001", "OFF", "CW");
     QVERIFY (fixture.poll ());
     QVERIFY (policy.yielded ());
+    if (initialMode.isEmpty ())
+      {
+        fixture.server.set_state ("14,075.001", "14,075.001", "OFF", "INVALID");
+        QVERIFY (fixture.poll ());
+        QVERIFY (fixture.failure.contains ("unrecognised mode"));
+      }
   }
 
   void bandChangeAssertsModeOverDestinationBandRecall ()

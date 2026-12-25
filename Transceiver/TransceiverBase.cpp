@@ -847,6 +847,15 @@ void TransceiverBase::update_other_frequency (Frequency tx, RigFrequency::Basis 
   frequency_evidence (RigFrequency::Path::Tx, tx, basis);
 }
 
+void TransceiverBase::invalidate_frequency_readback (RigFrequency::Path path)
+{
+  // Keep the displayed dial, but neither a new request nor a replay can rely on it.
+  auto const index = path == RigFrequency::Path::Tx;
+  frequency_basis_[index] = RigFrequency::Basis::Retained;
+  auto& cached = frequency_results_[index];
+  if (cached.outcome == RigFrequency::Outcome::Established) cached = {};
+}
+
 void TransceiverBase::update_split (bool state)
 {
   CAT_TRACE ("state: " << state);
