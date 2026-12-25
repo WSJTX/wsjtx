@@ -174,6 +174,8 @@
 #include "SunNoiseDialog.hpp"
 #include "SettingsGroup.hpp"
 #include "DockWidget.h"
+#include "DockAreaWidget.h"
+#include "DockManager.h"
 #include "HamlibLibraryFiles.hpp"
 #include "Network/Cloudlog.hpp"
 #include "ui_mainwindow.h"
@@ -3182,6 +3184,14 @@ void MainWindow::updateFrequencyToleranceRowAlignment()
   auto const leftMargin = m_frequencyToleranceLabel->isHidden ()
     ? m_txFrequencyLabel->sizeHint ().width () + 4 : 0;
   m_frequencyToleranceRow->setContentsMargins (leftMargin, 0, 0, 0);
+
+  // Reserve the aligned second column only in modes that use it. The
+  // stacked control pages' combined size hint includes hidden modes.
+  auto * central = m_dockWorkspace->manager ()->centralWidget ();
+  bool const secondColumn = !m_submodeLabel->isHidden () || !m_frequencyToleranceLabel->isHidden ()
+    || !m_maxDriftLabel->isHidden ();
+  int const extra = secondColumn ? m_submodeLabel->minimumWidth () + 4 + ui->sbSubmode->minimumWidth () : 0;
+  central->dockAreaWidget ()->setMinimumWidth (central->minimumWidth () + extra);
 }
 
 void MainWindow::setDecodedTextFont (QFont const& font)
@@ -13398,7 +13408,6 @@ void MainWindow::applyModeUiState(ModeUiState state)
   setLabeledControlVisible(ModeUiControl::TxFrequency, ui->TxFreqSpinBox, m_txFrequencyLabel);
   setLabeledControlVisible(ModeUiControl::RxFrequency, ui->RxFreqSpinBox, m_rxFrequencyLabel);
   setLabeledControlVisible(ModeUiControl::FrequencyTolerance, ui->sbFtol, m_frequencyToleranceLabel);
-  updateFrequencyToleranceRowAlignment ();
   setLabeledControlVisible(ModeUiControl::Report, ui->rptSpinBox, m_reportLabel);
   setTrPeriodVisible(visible(ModeUiControl::TrPeriod));
 
@@ -13448,6 +13457,7 @@ void MainWindow::applyModeUiState(ModeUiState state)
   ui->sbF_High->setVisible(showHighFrequency);
   ui->actionAuto_Clear_Avg->setVisible(visible(ModeUiControl::AutoClearAverage));
   setLabeledControlVisible(ModeUiControl::MaxDrift, ui->sbMaxDrift, m_maxDriftLabel);
+  updateFrequencyToleranceRowAlignment ();
   if (visible(ModeUiControl::FoxQueueTab)) ui->tabWidget->setCurrentIndex(fox_queue_tab_index);
 
   ui->pbBestSP->setVisible(m_mode=="FT4");

@@ -25,6 +25,7 @@ class TestActiveStations : public QObject
 
 private slots:
   void transitions();
+  void narrowQ65Filters ();
   void keyboardNavigation();
   void clickRouting();
   void fullPileupSelection();
@@ -69,6 +70,26 @@ void TestActiveStations::transitions()
       QCOMPARE(header->text().contains("Message"), fox);
     }
   }
+}
+
+void TestActiveStations::narrowQ65Filters ()
+{
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  QWidget host;
+  host.setAttribute (Qt::WA_DontShowOnScreen);
+  ActiveStations widget {&settings, QFont {}, &host};
+  widget.resize (300, 400);
+  host.show ();
+  widget.setupUi (ActiveStations::DisplayMode::Q65);
+  auto * wanted = widget.findChild<QCheckBox *> ("cbWantedOnly");
+  auto * ready = widget.findChild<QCheckBox *> ("cbReadyOnly");
+  QVERIFY (wanted && ready);
+  QTRY_VERIFY (wanted->isVisible () && ready->isVisible ()
+               && wanted->width () >= wanted->sizeHint ().width ()
+               && ready->width () >= ready->sizeHint ().width ()
+               && !wanted->geometry ().intersects (ready->geometry ()));
 }
 
 void TestActiveStations::keyboardNavigation()

@@ -25,6 +25,7 @@
 #include <utility>
 
 #include "CallRosterWidget.hpp"
+#include "PanelControlRow.hpp"
 #include "SettingsGroup.hpp"
 #include "Theme.hpp"
 #include "qt_helpers.hpp"
@@ -69,6 +70,19 @@ ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget 
   m_legacyPage->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Ignored);
   m_legacyPage->setObjectName (QStringLiteral ("legacyActiveStationsPage"));
   ui->setupUi (m_legacyPage);
+  if (!isWindow ())
+    {
+      ui->verticalLayout->setContentsMargins (4, 4, 4, 4);
+      auto * filters = new PanelControlRow;
+      for (auto * control : {static_cast<QWidget *> (ui->sbMaxAge), static_cast<QWidget *> (ui->cbWantedOnly),
+                             static_cast<QWidget *> (ui->cbReadyOnly)})
+        {
+          ui->gridLayout_2->removeWidget (control);
+          filters->addWidget (control);
+        }
+      filters->addStretch ();
+      ui->gridLayout_2->addLayout (filters, 0, 0, 1, 6);
+    }
   m_stack->addWidget (m_legacyPage);
 
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Active Stations"));

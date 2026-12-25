@@ -39,6 +39,16 @@ QString MainWindow::checkCompanionPanelsTest ()
       || !ui->actionLiveCQView->isChecked () || m_ActiveStationsWidget->isVisible ())
     return "Choosing Heard by changed the open state of a background tab.";
 
+  auto * controls = manager->centralWidget ()->dockAreaWidget ();
+  auto const standardWidth = controls->minimumWidth ();
+  on_actionQ65_triggered ();
+  if (m_ActiveStationsWidget->showingRoster () || controls->minimumWidth () <= standardWidth)
+    return "Q65 did not make room for submode and drift beside the legacy station list.";
+  on_actionFT8_triggered ();
+  if (!m_ActiveStationsWidget->showingRoster () || controls->minimumWidth () != standardWidth
+      || area->currentDockWidget () != m_heardByDock)
+    return "Returning to FT8 lost the compact layout or selected tab.";
+
   m_liveCQViewWindow->set_latest_only (true);
   m_heardByWindow->set_source (HeardByWindow::Source::PskReporter);
   QTemporaryDir dir;
