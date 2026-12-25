@@ -5,7 +5,6 @@
 #include <QRegularExpression>
 #include <QLocale>
 #include <QThread>
-#include <QDateTime>
 
 #include "qt_helpers.hpp"
 #include "Network/NetworkServerLookup.hpp"
@@ -107,7 +106,8 @@ namespace
 auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
                                                          qint64 max_bytes,
                                                          int wait_timeout_ms,
-                                                         unsigned max_timeouts) -> ReplyReadResult
+                                                         unsigned max_timeouts,
+                                                         QDeadlineTimer deadline) -> ReplyReadResult
 {
   if (!socket)
     {
@@ -121,7 +121,6 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
 
   QByteArray buffer;
   unsigned timeouts_remaining {max_timeouts};
-  QDeadlineTimer completion {QDeadlineTimer::Forever};
 
   for (;;)
     {
@@ -135,7 +134,8 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
               return {ReplyReadStatus::ReadError, {}};
             }
 
-          auto const remaining = completion.remainingTime ();
+          auto const remaining = deadline.remainingTime ();
+          if (!remaining) return {ReplyReadStatus::Timeout, {}};
           int const wait_ms = remaining >= 0 && (wait_timeout_ms < 0 || remaining < wait_timeout_ms)
             ? int (remaining) : wait_timeout_ms;
           if (socket->waitForReadyRead (wait_ms))
@@ -154,7 +154,7 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
               return {ReplyReadStatus::ReadError, {}};
             }
 
-          if (timeouts_remaining <= 1 || completion.hasExpired ())
+          if (timeouts_remaining <= 1 || deadline.hasExpired ())
             {
               return {ReplyReadStatus::Timeout, {}};
             }
@@ -176,6 +176,8 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
             }
         }
 
+      // A complete reply may already be buffered when a blocking wait returns late.
+      if (deadline.hasExpired ()) return {ReplyReadStatus::Timeout, {}};
       switch (inspect_reply (buffer, max_bytes))
         {
         case FrameStatus::TooLarge:
@@ -190,10 +192,9 @@ auto DXLabSuiteCommanderTransceiver::read_bounded_reply (QTcpSocket * socket,
           return {ReplyReadStatus::Ok, buffer};
 
         case FrameStatus::Incomplete:
-          // Allow a slow command to start, but give all remaining fragments
-          // a single deadline once Commander has begun sending the reply.
-          if (completion.isForever ()) completion.setRemainingTime (2000);
-          else if (completion.hasExpired ()) return {ReplyReadStatus::Timeout, {}};
+          // Fragments share two seconds from the first byte, capped by the operation deadline.
+          if (deadline.isForever () || deadline.remainingTime () > 2000)
+            deadline.setRemainingTime (2000, Qt::PreciseTimer);
           break;
         }
     }
@@ -315,30 +316,26 @@ void DXLabSuiteCommanderTransceiver::do_ptt (bool on)
   CAT_TRACE (on << ' ' << state ());
   if (use_for_ptt_)
     {
-      simple_command (on  ? "<command:5>CmdTX<parameters:0>" : "<command:5>CmdRX<parameters:0>");
+      // Include socket waits and retries. Shutdown gets its own deadline to send CmdRX.
+      QDeadlineTimer const deadline {1000, Qt::PreciseTimer};
+      simple_command (on ? "<command:5>CmdTX<parameters:0>" : "<command:5>CmdRX<parameters:0>", deadline);
 
-      bool tx {!on};
-      auto start = QDateTime::currentMSecsSinceEpoch ();
-      // we must now wait for Tx on the rig, we will wait a short while
-      // before bailing out
-      while (tx != on && QDateTime::currentMSecsSinceEpoch () - start < 1000)
+      while (!deadline.hasExpired ())
         {
-          auto reply = command_with_reply ("<command:9>CmdSendTx<parameters:0>");
+          auto reply = command_with_reply ("<command:9>CmdSendTx<parameters:0>", deadline);
           if (0 == reply.indexOf ("<CmdTX:"))
             {
               auto state = reply.mid (reply.indexOf ('>') + 1);
-              if ("ON" == state)
-                {
-                  tx = true;
-                }
-              else if ("OFF" == state)
-                {
-                  tx = false;
-                }
-              else
+              if ("ON" != state && "OFF" != state)
                 {
                   CAT_ERROR ("unexpected TX state" << state);
                   throw error {tr ("DX Lab Suite Commander sent an unrecognised TX state: ") + state};
+                }
+              if (deadline.hasExpired ()) break;
+              if (on == ("ON" == state))
+                {
+                  update_PTT (on);
+                  return;
                 }
             }
           else
@@ -346,16 +343,13 @@ void DXLabSuiteCommanderTransceiver::do_ptt (bool on)
               CAT_ERROR ("get TX unexpected response" << reply);
               throw error {tr ("DX Lab Suite Commander didn't respond correctly polling TX status: ") + reply};
             }
-          if (tx != on) QThread::msleep (10); // don't thrash Commander
+          if (deadline.remainingTime () <= 10) break;
+          QThread::msleep (10); // limit the status query rate
         }
-      update_PTT (tx);
-      if (tx != on)
-        {
-          CAT_ERROR ("rig failed to respond to PTT: " << on);
-          throw error {tr ("Transceiver did not respond to PTT On/Off quickly enough; \n"
-                           "reduce DX Lab Suite Commander's 'Command Interval' setting \n"
-                           "or contact DXLab support at DXLab@groups.io.")};
-      }
+      CAT_ERROR ("rig failed to respond to PTT: " << on);
+      throw error {tr ("Transceiver did not respond to PTT On/Off quickly enough; \n"
+                       "reduce DX Lab Suite Commander's 'Command Interval' setting \n"
+                       "or contact DXLab support at DXLab@groups.io.")};
     }
   else
     {
@@ -561,24 +555,24 @@ auto DXLabSuiteCommanderTransceiver::query_mode () -> MODE
   return m;
 }
 
-void DXLabSuiteCommanderTransceiver::simple_command (QString const& cmd)
+void DXLabSuiteCommanderTransceiver::simple_command (QString const& cmd, QDeadlineTimer deadline)
 {
   if (!commander_) return;
 
   CAT_TRACE (cmd);
 
-  if (!write_to_port (cmd))
+  if (!write_to_port (cmd, deadline))
     {
       CAT_ERROR ("failed:" << commander_->errorString ());
       throw error {tr ("DX Lab Suite Commander send command failed\n") + commander_->errorString ()};
     }
 }
 
-QString DXLabSuiteCommanderTransceiver::command_with_reply (QString const& cmd)
+QString DXLabSuiteCommanderTransceiver::command_with_reply (QString const& cmd, QDeadlineTimer deadline)
 {
   if (!commander_) return QString {};
 
-  if (!write_to_port (cmd))
+  if (!write_to_port (cmd, deadline))
     {
       CAT_ERROR ("failed to send command:" << commander_->errorString ());
       throw error {
@@ -588,7 +582,7 @@ QString DXLabSuiteCommanderTransceiver::command_with_reply (QString const& cmd)
           };
     }
 
-  auto const reply = read_bounded_reply (commander_);
+  auto const reply = read_bounded_reply (commander_, max_reply_bytes, socket_wait_ms, max_reply_timeouts, deadline);
   switch (reply.status)
     {
     case ReplyReadStatus::Ok:
@@ -634,7 +628,7 @@ QString DXLabSuiteCommanderTransceiver::command_with_reply (QString const& cmd)
   return {};
 }
 
-bool DXLabSuiteCommanderTransceiver::write_to_port (QString const& s)
+bool DXLabSuiteCommanderTransceiver::write_to_port (QString const& s, QDeadlineTimer deadline)
 {
   if (!commander_ || !commander_->isOpen () || QAbstractSocket::ConnectedState != commander_->state ())
     {
@@ -648,8 +642,10 @@ bool DXLabSuiteCommanderTransceiver::write_to_port (QString const& s)
   qint64 total_bytes_sent {0};
   while (total_bytes_sent < length)
     {
+      if (deadline.hasExpired ()) return false;
       auto bytes_sent = commander_->write (to_send + total_bytes_sent, length - total_bytes_sent);
-      if (bytes_sent < 0 || !commander_->waitForBytesWritten ())
+      auto const wait_ms = deadline.isForever () ? socket_wait_ms : int (deadline.remainingTime ());
+      if (bytes_sent <= 0 || !commander_->waitForBytesWritten (wait_ms))
         {
           return false;
         }

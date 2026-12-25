@@ -94,6 +94,7 @@ namespace
     {
       Normal,
       MultiChunk,
+      DelayKeyConfirmation,
       MalformedReplyOnNextFreq,
       OversizedStreamOnNextFreq,
       OversizedFloodOnConnect
@@ -307,7 +308,7 @@ namespace
       QByteArray incoming;
       while (!stop_.load ())
         {
-          if (peer->waitForReadyRead (50))
+          if (peer->bytesAvailable () || peer->waitForReadyRead (50))
             {
               incoming += peer->readAll ();
             }
@@ -426,6 +427,15 @@ namespace
                 }
               else if (command.contains ("CmdSendTx"))
                 {
+                  if (current_mode == Mode::DelayKeyConfirmation && tx_state == "ON")
+                    {
+                      // A timely unkey interrupts the wait. Otherwise offer a late, valid ON reply.
+                      QDeadlineTimer watchdog {4000};
+                      while (!stop_.load () && !watchdog.hasExpired () && !peer->bytesAvailable ()
+                             && peer->state () == QAbstractSocket::ConnectedState)
+                        peer->waitForReadyRead (50);
+                      if (peer->bytesAvailable ()) continue;
+                    }
                   reply = frame ("CmdTX", tx_state);
                 }
               else
@@ -548,8 +558,16 @@ class TestDXLabCommanderTransceiver final
   Q_OBJECT
 
 private slots:
+  void readsSingleChunkFramedReply_data ()
+  {
+    QTest::addColumn<bool> ("expired");
+    QTest::newRow ("normal") << false;
+    QTest::newRow ("buffered-after-deadline") << true;
+  }
+
   void readsSingleChunkFramedReply ()
   {
+    QFETCH (bool, expired);
     ScriptedPeerServer server {[] (QTcpSocket * peer, std::atomic<bool> const&) {
       peer->write ("<CmdFreq:10>14,074.001");
       peer->flush ();
@@ -563,9 +581,17 @@ private slots:
     socket.connectToHost (QHostAddress::LocalHost, server.port ());
     QVERIFY (socket.waitForConnected (1000));
 
-    auto const result = DXLabSuiteCommanderTransceiver::read_bounded_reply (&socket, DXLabSuiteCommanderTransceiver::max_reply_bytes, 500, 2);
-    QCOMPARE (result.status, DXLabSuiteCommanderTransceiver::ReplyReadStatus::Ok);
-    QCOMPARE (result.payload, QByteArray {"<CmdFreq:10>14,074.001"});
+    using Commander = DXLabSuiteCommanderTransceiver;
+    QByteArray const frame {"<CmdFreq:10>14,074.001"};
+    QDeadlineTimer deadline {QDeadlineTimer::Forever};
+    if (expired)
+      {
+        QTRY_COMPARE_WITH_TIMEOUT (socket.bytesAvailable (), frame.size (), 5000);
+        deadline.setRemainingTime (0);
+      }
+    auto const result = Commander::read_bounded_reply (&socket, Commander::max_reply_bytes, 500, 2, deadline);
+    QCOMPARE (result.status, expired ? Commander::ReplyReadStatus::Timeout : Commander::ReplyReadStatus::Ok);
+    QCOMPARE (result.payload, expired ? QByteArray {} : frame);
   }
 
   void readsMultiChunkFramedReplyAcrossFiveChunks ()
@@ -985,6 +1011,27 @@ private slots:
     QCOMPARE (results.last ().outcome, Outcome::Established);
     QCOMPARE (results.last ().basis, Basis::Readback);
     QVERIFY (same_operation (results.last ().request, tx));
+  }
+
+  void missingKeyConfirmationTriggersRelease ()
+  {
+    CommanderFixture fixture;
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.server.clear_commands ();
+    fixture.server.set_mode (ScriptedCommanderServer::Mode::DelayKeyConfirmation);
+    auto command = fixture.transceiver->state ();
+    command.ptt (true);
+    fixture.transceiver->set (command, 2);
+    QVERIFY2 (fixture.failure.contains ("Timed out"), qPrintable (fixture.failure));
+    QVERIFY (!fixture.transceiver->state ().ptt ());
+    QTRY_VERIFY_WITH_TIMEOUT (fixture.server.peer_disconnected (), 5000);
+    auto const commands = fixture.server.commands ();
+    auto const key = commands.indexOf ("<command:5>CmdTX<parameters:0>");
+    QVERIFY (key >= 0);
+    auto const query = commands.indexOf ("<command:9>CmdSendTx<parameters:0>", key + 1);
+    QVERIFY (query > key);
+    QVERIFY (commands.indexOf ("<command:5>CmdRX<parameters:0>", query + 1) > query);
   }
 
   void fakeItKeyCycleWithoutRxRequestDoesNotFailCommander ()
