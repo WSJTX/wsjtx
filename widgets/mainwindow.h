@@ -11,6 +11,8 @@
 #include <QThread>
 #include <QProcess>
 #include "Theme.hpp"
+#include "Audio/IqHuntRun.hpp"
+#include "Audio/IqHuntSlots.hpp"
 #include <QTimer>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -157,6 +159,11 @@ class QPaintEvent;
 class QSharedMemory;
 class JttyReceiveLine;
 class QSplashScreen;
+class IqWaterfall;
+class IqMultiDecoder;
+class IqHuntPanel;
+class IqHuntScheduler;
+class QAction;
 class QSettings;
 class QLineEdit;
 class QFont;
@@ -1091,6 +1098,9 @@ private:
   void displayFoxTxMsgs();
   void jtty_tx(QString message);
   void setJttyPttEnabled(bool on, bool finalOver = false);
+  bool prepareLiveEntryTx ();   // false, with the reason shown, when a JTTY or CW transmission must not start now
+  bool liveEntryTxHeld ();      // the part of it that the Tx antenna and the restore of a reopened radio decide
+  void noteJttyWithoutIqReceive ();
   void updateJttyPttStateLabel();
   void maybeCommitJttyLiveEntry();
   void maybeTopUpJttyFiller();
@@ -1307,6 +1317,80 @@ private:
   std::unique_ptr<DockWorkspace> m_dockWorkspace;
   ads::CDockWidget * m_wideGraphDock {nullptr};
   QPointer<WideGraph> m_wideGraph;
+  IqWaterfall * m_iqWaterfall {nullptr};   // radio IQ spectrum window, owned by Qt
+  IqMultiDecoder * m_iqMulti {nullptr};    // FT8, JT65 and Q65 decoding over the whole IQ span
+  QThread * m_iqMultiThread {nullptr};     // m_iqMulti lives here: starting jt9 can stall for seconds
+  QTimer * m_iqWideTimer {nullptr};
+  QTimer * m_iqBandTimer {nullptr};
+  QString m_iqBand;                        // the band the IQ window's labels and antenna belong to
+  std::vector<double> m_iqPlanFrequencies; // the channels now planned (radio frequency of audio 0 Hz)
+  double m_iqPlanLo {0.0}, m_iqPlanHi {0.0}; // the radio frequencies they were planned for
+  double m_iqCoverLo {0.0}, m_iqCoverHi {0.0}; // the radio frequencies their audio covers
+  QHash<qint64, double> m_iqPeriodDial;    // period start -> the dial when it went to the decoder
+  int m_iqPlanChannels {0};
+  int m_iqPlanRate {0};                    // the stream rate the plan was made for
+  qint64 m_iqWideBandChangeUtc {0};        // periods that began before this are of another band
+  QHash<QString, double> m_iqWideLines;    // decoded line -> its radio frequency
+  QString m_iqWideMode;                    // the mode the lines in m_iqWideLines were decoded in
+  unsigned m_iqWideGeneration {0};         // changes each time Wide decode is turned off
+  // what the main decoder reads, relative to the dial: the Wide Graph's range, narrower in FT8
+  // Hound, in JT65/Q65 single decode and in JT65 with VHF features and an Ftol under 1000
+  void iqMainDecodeRange (double& low_hz, double& high_hz, QString const& mode, bool near_rx_window = true) const;
+  void updateIqWide ();
+  // Other modes decoded from the same IQ stream (up to three slots, listed in the IQ window)
+  void updateIqHunt ();
+  struct IqHuntLine {IqHuntRun::Slot what; double rf; double table_hz;};
+  bool iqHuntSwitchTo (IqHuntRun::Slot what, double rf, double table_hz, int * audio_out = nullptr);
+  void iqHuntLineClicked (QString const& line, IqHuntLine clicked, Qt::KeyboardModifiers modifiers);
+  bool iqRefusedBySpecialOp (QString const& line);
+  // A double click on a label never changes band: false, with a status message, when hz is not in the band of the dial
+  bool iqLabelRetuneStaysInBand (double hz);
+  bool iqMoveDial (double hz);
+  void iqPlaceOnSignal (int audio, Qt::KeyboardModifiers modifiers = {});
+  // Where the dial goes for a double click on a signal of an other-modes row, by the range the main
+  // decoder reads in that mode (the Rx window is not used: Rx is about to move onto the signal)
+  IqHuntSlots::DialTarget iqHuntTarget (IqHuntRun::Slot what, double rf, double table_hz) const;
+  // The audio range of mode that a double click may place a signal in
+  void iqLabelRange (double& low_hz, double& high_hz, QString const& mode) const;
+  int iqHuntPlace (IqHuntRun::Slot what, double rf, double table_hz, bool mode_changed, int * audio_out);
+  void iqHuntPlaceLater (IqHuntRun::Slot what, double rf, double table_hz, int tries, quint64 serial);
+  bool m_suppressTxEnable {false};         // set while an IQ-window label sets up a QSO: Tx is not enabled
+  QHash<QString, IqHuntLine> m_iqHuntLines; // decoded line of an other-mode slot -> where it came from
+  IqHuntPanel * m_iqHuntPanel {nullptr};
+  IqHuntScheduler * m_iqHunt {nullptr};
+  quint64 m_iqHuntPlaceSerial {0};          // the latest double click on a slot label
+  QThread * m_iqHuntThread {nullptr};      // m_iqHunt lives here, like m_iqMulti
+  unsigned m_iqHuntGeneration[3] {0, 0, 0}; // changes each time a slot is replanned or the band changes
+  QString m_iqHuntSignature[3];            // what each slot's hub group was last planned for
+  double m_iqHuntTable[3] {0.0, 0.0, 0.0}; // each slot's working frequency
+  std::vector<double> m_iqHuntLastFrequencies[3]; // radio frequencies of each slot's last plan (a slid channel keeps its place)
+  double m_iqHuntLastTable[3] {0.0, 0.0, 0.0};   // the working frequency that plan was for
+  void iqBandWatch ();
+  void sendIqAntenna (int antenna);
+  void iqCenterRequested (double hz);      // the operator entered an IQ center (Hz, 0 = follow the dial)
+  void iqCenterForBand ();                 // the IQ center a band returns to
+  void iqCenterFollowDial ();              // the held IQ center goes to the dial when a dial move leaves it uncovered
+  double m_iqCenterHeld {0.0};             // the IQ center asked for (Hz), 0 = follows the dial; offered to the
+                                           // configuration on every band watch, which passes it on once the rig is active
+  static QString iqCenterKey (QString const& band);
+  int m_iqBandAntenna {1};                 // the antenna the band now in use is using
+  bool m_iqAntennaChosen {false};          // the operator has chosen an antenna in the window
+  static QString iqAntennaKey (QString const& band);
+  static QString iqTxAntennaKey (QString const& band);
+  int m_iqTxReported {0};                  // the transmit antenna the radio reports, 0 unknown
+  int m_iqTxHold {0};                      // IqTxAntennaView::Hold of the last check
+  bool m_iqTxResent {false};               // the stored port was sent again since the band, rig or choice changed
+  void iqTxAntennaCheck ();                // shows the transmit antenna and holds Tx until it is confirmed
+  void iqSendTxAntenna (int port);
+  void iqResendAntennas ();                // sends the stored antennas of the band again
+  void resumeMonitorAfterRigRestart ();
+  void beginRigRestore (bool stop_monitor = true);   // saves the dial and Monitor, holds Tx and stops Monitor until the rig is back
+  void noteDialChosen (Frequency, FrequencyRequestOrigin);   // a pending restore sends this dial instead of the saved one
+  void holdTxForRigRestore ();             // stops the restore timer, holds transmission until the restore
+  void abandonRigRestore ();               // drops a pending restore and releases the hold
+  bool iqTxKeyed () const;                 // a transmission, PTT request or rig tune is under way
+  std::optional<int> iqStoredTxAntenna (QString const& band) const;   // the confirmed port of a band, if valid
+  QAction * m_actionIqSpectrum {nullptr};
   QScopedPointer<EchoGraph> m_echoGraph;
   QScopedPointer<FastGraph> m_fastGraph;
   QScopedPointer<LogQSO> m_logDlg;
@@ -1592,6 +1676,12 @@ private:
   bool	  m_tci_mod_active;
   bool    m_tci;
   bool    m_tci_audio;
+  bool    m_iq_audio;            // receive audio from the radio IQ stream
+  double  m_iqPeriodSent {0.0};  // T/R period last given to the radio IQ receiver
+  RadioIqRestart m_iqRestart;
+  // Receive audio comes from the radio (TCI or IQ), not the sound card.
+  // Transmit-side behaviour keeps following m_tci_audio.
+  bool rxFromRadio () const {return m_tci_audio || m_iq_audio;}
   int     m_currentMessageType;
   QString m_currentMessage;
   int     m_lastMessageType;
@@ -1729,6 +1819,16 @@ private:
   std::optional<QsoLogRequest> m_openLogQso;
   QTimer killFileTimer;
   QTimer tuneButtonTimer;
+  // A radio IQ rig reopened after a settings change or a lost connection is online again after a few
+  // seconds; the restore of the antennas, the dial and Monitor waits for it.
+  static constexpr int rig_restart_monitor_delay_ms = 5000;     // after the new connection is online
+  static constexpr int rig_restore_dial_tries = 20;             // one a second; then the hold is released
+  QTimer m_resumeMonitorTimer;
+  bool m_resumeMonitorAfterRig {false};
+  bool m_resumeMonitorWanted {false};     // the restore turns Monitor on (after a lost connection: it was on)
+  bool m_resumeMonitorRigOnline {false};
+  Frequency m_resumeDial {0};
+  int m_resumeDialTries {0};              // requests of the dial that the application refused
   QTimer rigTuneTimer;
   QTimer uploadTimer;
   QTimer tuneATU_Timer;

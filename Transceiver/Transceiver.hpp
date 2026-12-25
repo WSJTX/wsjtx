@@ -17,6 +17,7 @@
 #include "Audio/TxPlaybackEvidence.hpp"
 #include "Audio/TxRequest.hpp"
 #include "ReceiveAudio.hpp"
+#include "Audio/IqSpectrum.hpp"
 #include "JttyReceiveAudio.hpp"
 
 class QString;
@@ -74,6 +75,11 @@ class Transceiver
   Q_OBJECT
 
 public:
+  // Start of the error text of a radio IQ rig whose connection the radio closed. The rig is opened
+  // again after a pause and the application then restores the antennas, the dial and Monitor (a new
+  // connection gets a new slice at the radio's defaults).
+  static QString connection_lost_prefix () {return QStringLiteral ("The connection to the radio was lost");}
+
   using Frequency = Radio::Frequency;
   using logger_type = boost::log::sources::severity_channel_logger_mt<boost::log::trivial::severity_level>;
 
@@ -130,6 +136,10 @@ public:
       , quick_ {false}
       , period_ {120.0}
       , blocksize_ {3456}
+      , rx_antenna_ {0}
+      , iq_center_ {0.0}
+      , iq_attenuation_ {0}
+      , tx_antenna_ {0}
       ,	spread_ {0.0}
       ,	nsym_ {79}
       , volume_ {0}
@@ -165,6 +175,17 @@ public:
     ReceivePolicy receive_policy () const { return receive_policy_; }
     quint64 receive_context () const { return receive_context_; }
     qint32 blocksize () const {return blocksize_;}
+    // Receive antenna of a radio IQ slice, 1 up (Hamlib RIG_ANT_1 ...); 0 leaves it as it is.
+    int rx_antenna () const {return rx_antenna_;}
+    // RF frequency in Hz that the radio IQ stream is kept centered on, wherever the dial goes; the
+    // application replaces it by the dial's frequency when the dial would leave the stream. 0 centers
+    // the stream on the dial.
+    double iq_center () const {return iq_center_;}
+    // Attenuation in dB (0 to 90) applied to the audio made from the radio IQ stream; 0 leaves it as it is.
+    int iq_attenuation () const {return iq_attenuation_;}
+    // Transmit antenna of a radio IQ slice, 1 up as above; 0 leaves it as it is. Set only by an
+    // explicit operator choice, never as a side effect of the receive antenna.
+    int tx_antenna () const {return tx_antenna_;}
     unsigned symbolslength () const {return tx_request_.symbols_length;}
     double framespersymbol () const {return tx_request_.frames_per_symbol;}
     double trfrequency () const {return tx_request_.frequency_hz;}
@@ -209,6 +230,10 @@ public:
     void receive_policy (ReceivePolicy policy) { receive_policy_ = policy; }
     void receive_context (quint64 context) { receive_context_ = context; }
     void blocksize (qint32 blocksize) {blocksize_ = blocksize;}
+    void rx_antenna (int antenna) {rx_antenna_ = antenna;}
+    void iq_center (double hz) {iq_center_ = hz;}
+    void iq_attenuation (int db) {iq_attenuation_ = db;}
+    void tx_antenna (int antenna) {tx_antenna_ = antenna;}
     void symbolslength (unsigned symbolslength) {tx_request_.symbols_length = symbolslength;}
     void framespersymbol (double framespersymbol) {tx_request_.frames_per_symbol = framespersymbol;}
     void trfrequency (double trfrequency) {tx_request_.frequency_hz = trfrequency;}
@@ -251,6 +276,10 @@ public:
     ReceivePolicy receive_policy_ = ReceivePolicy::Timed;
     quint64 receive_context_ = 0;
     qint32 blocksize_;
+    int rx_antenna_;
+    double iq_center_;
+    int iq_attenuation_;
+    int tx_antenna_;
     TxEvidence::TxRequest tx_request_;
     double spread_;
     int nsym_;
@@ -319,6 +348,21 @@ public:
   // rig audio data transfer  w3sz tci
   Q_SIGNAL void tci_mod_active (bool);
 
+  // A condition the operator should know about that stops or degrades
+  // receive audio from the radio, or refuses a transmission (shown in the
+  // status bar).
+  Q_SIGNAL void receiveStatus (QString const& message);
+
+  // The radio refused a key-down; nothing is transmitting. The application
+  // ends the transmission it believes is under way.
+  Q_SIGNAL void keyDownRefused ();
+
+  // The receive and transmit antenna ports the radio reports for the slice, 1 up (0 unknown).
+  Q_SIGNAL void antennasReported (int rx, int tx);
+
+  // Wideband spectrum of a radio IQ stream (see IqWaterfall).
+  Q_SIGNAL void iqSpectrum (IqSpectrumRow const& row);
+
   // Diagnostics only: source commitment and TCI protocol-send progress.
   Q_SIGNAL void txSourceCommitted (TxEvidence::TxStartSnapshot);
   Q_SIGNAL void rawTxPlayoutSnapshot (TxEvidence::TxRawPlayoutSnapshot);
@@ -351,6 +395,7 @@ private:
 
 Q_DECLARE_METATYPE (Transceiver::TransceiverState);
 Q_DECLARE_METATYPE (Transceiver::ModeStatus);
+Q_DECLARE_METATYPE (IqSpectrumRow);
 
 #if !defined (QT_NO_DEBUG_STREAM)
 QDebug operator << (QDebug, Transceiver::TransceiverState const&);

@@ -36,6 +36,7 @@ extern "C"  {
 
 #cmakedefine01 HAVE_HAMLIB_OLD_CACHING
 #cmakedefine01 HAVE_HAMLIB_CACHING
+#cmakedefine01 HAVE_HAMLIB_IQ_API
 #cmakedefine01 HAVE_HAMLIB_GET_CONF2
 #cmakedefine01 HAVE_HAMLIB_STREAM_API
 

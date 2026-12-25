@@ -12,6 +12,7 @@
 #include "JttySpectrum.hpp"
 #include "WaterfallCalls.hpp"
 #include "Theme.hpp"
+#include "plotter.h"
 
 #define MAX_SCREENSIZE 2048
 
@@ -52,6 +53,9 @@ public:
   void   clearCalls ();
   // JTTY: a WAV file's labels stay until the next file or until live decodes.
   void   setJttyCallsFromFile (bool fromFile);
+  // Width of a signal of the current mode, and the Rx and Tx bars drawn for it.
+  float  signalBandwidth () const;
+  CPlotter::AudioBars audioBars () const;
   void   setRxFreq(int n);
   int    rxFreq();
   int    nStartFreq();

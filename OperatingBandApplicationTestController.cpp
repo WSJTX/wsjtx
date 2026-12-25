@@ -843,7 +843,7 @@ bool OperatingBandApplicationTestController::echoTune ()
 
 bool OperatingBandApplicationTestController::run ()
 {
-  return setFrequency (14074000) && callRosterReception ()
+  return setFrequency (14074000) && radioIqDial () && callRosterReception ()
     && filtering () && dialFrequencyControls () && queuedDialSteps ()
     && editorRequests () && rendering () && modeEntry () && mskModeExit ()
     && modalObservation () && transitions () && hopping () && reporting ()
@@ -969,6 +969,101 @@ bool OperatingBandApplicationTestController::waitForFrequency (
       && state.establishedRxBasis == RigFrequency::Basis::Readback
       && window_->m_rigState.frequency () == state.correctedRx && ready ();
   }, failure);
+}
+
+// The dial as the Radio IQ window and the restore after a reopened radio handle it. The dummy radio
+// has no IQ stream, so the functions behind the window are called directly.
+bool OperatingBandApplicationTestController::radioIqDial ()
+{
+  scenario_ = "radio IQ dial";
+  auto const settled = [this] {
+    auto const state = window_->m_operatingFrequency.snapshot ();
+    return !state.pendingRx && !state.pendingTx && !window_->m_modeEntries.active ();
+  };
+
+  // the wheel and a far click: inside the band, and never with Enable Tx left on
+  window_->auto_tx_mode (true);
+  if (!require (window_->m_auto, "Cannot arm Enable Tx.")) return false;
+  if (!require (!window_->iqMoveDial (13900000.) && window_->m_operatingFrequency.rx () == 14074000 && window_->m_auto,
+                "A move out of the band in use was not refused.")) return false;
+  if (!require (window_->iqMoveDial (14079000.) && !window_->m_auto,
+                "A move of the dial left Enable Tx on.")) return false;
+  if (!waitForFrequency ([&] {return settled () && window_->m_operatingFrequency.rx () == 14079000;},
+                         "The dial did not move inside the band.")) return false;
+
+  if (!setFrequency (13995000)
+      || !require (window_->iqMoveDial (14005000.), "The dial could not be moved into a band from outside.")
+      || !waitForFrequency (settled, "The move into the band did not finish.")
+      || !setFrequency (14079000)) return false;
+
+  // a recovery that gives up keeps the dial and Monitor for the next connection
+  QScopedValueRollback<bool> const no_dialog {window_->m_rigErrorDialogActive, true};
+  bool const monitoring = window_->m_monitoring;
+  {
+    QScopedValueRollback<bool> const radio_iq {window_->m_iq_audio, true};
+    window_->beginRigRestore (false);
+    Q_EMIT window_->m_config.recovery_failed ("test");
+  }
+  if (!require (window_->m_resumeMonitorAfterRig && window_->m_resumeDial == 14079000
+                && window_->m_resumeMonitorWanted == monitoring,
+                "A recovery that gave up dropped what the next connection needs.")) return false;
+
+  // a mode chosen while the restore waits brings its own dial, in the band that was in use and
+  // not in the one the new connection starts on; also when the connection was lost with a dial
+  // request unanswered, which blocks the requests made meanwhile
+  if (!require (window_->requestBandChange (14080000, MainWindow::FrequencyRequestOrigin::Automatic)
+                && window_->m_operatingFrequency.snapshot ().pendingRx, "Cannot leave a dial request unanswered.")) return false;
+  window_->m_operatingFrequency.requireRecovery ();
+  window_->m_resumeDial = 7074000;
+  window_->m_resumeMonitorRigOnline = true;      // the dummy radio is online; no restore of it
+  window_->ui->actionFT4->trigger ();
+  if (!require (window_->m_mode == "FT4" && window_->m_operatingFrequency.snapshot ().pendingRx
+                && window_->m_resumeDial == 7047500,
+                "FT4 did not take its dial in the band to be restored, or the restore would undo it.")) return false;
+  if (!waitUntil (settled, "The change to FT4 did not finish.")) return false;
+
+  // Monitor turned on before the radio was back: the restore asks the new connection for its audio
+  window_->monitor (true);
+  int toggled {0};
+  auto const counting = connect (window_->ui->monitorButton, &QAbstractButton::toggled, this, [&toggled] {++toggled;});
+  window_->resumeMonitorAfterRigRestart ();
+  disconnect (counting);
+  if (!require (window_->m_monitoring && toggled == 2,
+                "The restore left Monitor on without asking for the audio of the new connection.")) return false;
+  // Monitor may have asked for its own last dial first; the restore then tries again after a second
+  if (!waitForFrequency (settled, "The dial that Monitor asked for did not settle.")
+      || !waitUntil ([&] {return !window_->m_resumeMonitorAfterRig && !window_->m_operatingFrequency.recoveryRequired ();},
+                     "A dial request unanswered at the loss blocked the restore.")
+      || !waitForFrequency ([&] {return settled () && window_->m_operatingFrequency.rx () == 7047500
+                                && window_->m_rigState.frequency () == 7047500;},
+                         "The radio did not get the restored dial.")) return false;
+  window_->ui->actionFT8->trigger ();
+  if (!waitForFrequency (settled, "The return to FT8 did not finish.")) return false;
+
+  // a slot's Q65 result taken up from JT65, with the period unchanged (it is saved a second after
+  // it was last set)
+  auto const saved_period = window_->m_settings->value ("TRPeriod_Q65", 30);
+  window_->ui->actionQ65->trigger ();
+  window_->ui->sbTR->setValue (120);
+  window_->ui->actionJT65->trigger ();
+  if (!waitForFrequency (settled, "The change to JT65 did not finish.")) return false;
+  if (!require (window_->ui->sbTR->value () == 120, "JT65 changed the period control.")) return false;
+  IqHuntRun::Slot slot;
+  slot.mode = IqHuntRun::Mode::Q65;
+  slot.submode = 'F';
+  slot.period_s = 120;
+  window_->m_settings->setValue ("TRPeriod_Q65", 120);
+  auto const dial = static_cast<double> (window_->m_operatingFrequency.rx ());
+  int audio {0};
+  window_->iqHuntSwitchTo (slot, dial + 1500., dial, &audio);
+  ++window_->m_iqHuntPlaceSerial;                // the placement on the dial is not under test
+  if (!require (window_->m_mode == "Q65" && window_->ui->sbSubmode->value () == 5,
+                "A Q65-120F result did not set submode F.")) return false;
+  window_->m_settings->setValue ("TRPeriod_Q65", saved_period);
+  window_->ui->actionFT8->trigger ();
+  if (!waitForFrequency (settled, "Leaving Q65 did not finish.")) return false;
+  if (monitoring != window_->m_monitoring) window_->monitor (monitoring);
+  return setFrequency (14074000);
 }
 
 bool OperatingBandApplicationTestController::setFrequency (Frequency frequency, bool band_selection)
@@ -2463,7 +2558,11 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
   window_->ui->actionAstronomical_data->setChecked (true);
   if (!require (window_->m_astroWidget != nullptr,
                 "Astronomical Data did not open for the rig-failure test.")) return false;
-  window_->m_config.transceiver_offline ();
+  {
+    QScopedValueRollback<bool> const radio_iq {window_->m_iq_audio, true};
+    window_->m_rigState.ptt (true);            // closed while transmitting
+    window_->m_config.transceiver_offline ();
+  }
   if (!waitUntil ([&] {return !window_->m_config.is_transceiver_online ();},
                   "The dummy transceiver did not go offline.")) return false;
   window_->astroUpdate ();
@@ -2472,6 +2571,8 @@ bool OperatingBandApplicationTestController::rigFailureConfigurationsMenu ()
   if (!require (!window_->m_config.is_transceiver_online (),
                 "astroUpdate() or reapplyCurrentRigFrequencyCorrection() reopened an offline transceiver."))
     return false;
+  if (!require (window_->nominalFrequencyChangeAllowed (MainWindow::FrequencyRequestOrigin::Automatic),
+                "The PTT of a closed connection blocks a change of the dial.")) return false;
 
   // Verify re-entrancy protection while m_rigErrorMessageBox.exec() is open,
   // and verify clicking Configurations... resets m_first_error and queues popup().

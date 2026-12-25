@@ -2,6 +2,7 @@
 #include "Audio/AudioOutputFormat.hpp"
 #include "DecodeRuleSettings.hpp"
 #include "FrequencyAdapter.hpp"
+#include "Transceiver/HamlibIqReceiver.hpp"
 #include "RadioModePolicy.hpp"
 
 //
@@ -187,6 +188,7 @@
 #include <QLocale>
 #include <QThread>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QStandardPaths>
 #include <QOperatingSystemVersion>
@@ -953,6 +955,13 @@ public:
   void transceiver_tune (bool);
   void transceiver_period (double);
   void transceiver_blocksize (qint32);
+  void transceiver_rx_antenna (int);
+  void transceiver_iq_center (double);
+  void transceiver_iq_attenuation (int);
+  void transceiver_tx_antenna (int);
+  bool tx_antenna_hold_ {false};
+  bool rig_restore_hold_ {false};
+  bool mode_policy_ready () const;
   void transceiver_modulator_start (TxEvidence::TxRequest const&);
   void transceiver_enqueue_jtty_pcm (QByteArray const&, TxAudioQueueEpoch, qint64);
   void transceiver_clear_jtty_pcm (TxAudioQueueEpoch);
@@ -1099,6 +1108,9 @@ private:
   static void populate_rig_selector (QComboBox&, TransceiverFactory::Transceivers const&, QString const& saved_rig);
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
+  bool radio_iq_rig_open () const;
+  bool opened_rig_has_radio_iq () const;
+  QString tx_antenna_hold_text () const;
   void update_network_credentials (bool commit_endpoint = false);
   enum class RadioValidationError { none, invalid_ptt_method, invalid_ptt_port, invalid_footswitch_port };
   static bool footswitch_port_clashes (QString const& footswitch_port, QString const& cat_serial_port,
@@ -1415,6 +1427,23 @@ private:
   bool rig_ranges_fixed_ {false};      // tests only: ranges set by hand
   bool rig_range_override_ {false};    // FreqCal's "Ignore range" box
   bool is_tci_;
+  bool iq_audio_;
+  // The rig shown in Settings has radio IQ. While the dialog is open it need not be the accepted
+  // one or the open one: opened_rig_has_radio_iq () and radio_iq_rig_open () tell about that.
+  bool radio_iq_rig_;
+  // A radio IQ rig fixes the Hamlib audio Rx and Tx boxes. These are the choices they held for the
+  // other rigs, put back when such a rig is selected again.
+  struct HamlibAudioChoice {bool rx {false}; bool tx {false};};
+  HamlibAudioChoice hamlib_audio_choice_;       // accepted, used while the accepted rig is a radio IQ rig
+  HamlibAudioChoice next_hamlib_audio_choice_;  // the dialog's
+  bool hamlib_audio_fixed_ {false};             // the dialog's boxes are fixed by a radio IQ rig
+  // The radio drops a closed client a moment after the connection closes. With SmartSDR also
+  // connected, a new connection opened at once is refused as one client too many.
+  QElapsedTimer radio_iq_closed_at_;
+  int radio_iq_open_retries_ {0};
+  static constexpr int radio_iq_reopen_pause_ms = 2500;
+  static constexpr int radio_iq_open_retry_limit = 3;
+  static constexpr int radio_iq_open_retry_ms = 2000;
   bool rig_active_;
   bool tx_inhibit_active_ {false};
   bool tx_inhibit_status_forwarded_ {false};
@@ -1719,7 +1748,7 @@ bool Configuration::hamlib_updates_supported () const
 std::shared_ptr<HamlibStreamSession> Configuration::hamlib_stream_session () const {return m_->hamlib_stream_session_;}
 void Configuration::set_hamlib_audio_rx_active (bool active)
 {
-  m_->ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (active);
+  m_->ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (active || (m_->radio_iq_rig_ && m_->iq_audio_));
 }
 bool Configuration::restart_audio_input () const {return m_->restart_sound_input_device_;}
 bool Configuration::restart_audio_output () const {return m_->restart_sound_output_device_;}
@@ -1738,6 +1767,10 @@ double Configuration::degrade() const {return m_->degrade_;}
 double Configuration::txDelay() const {return m_->txDelay_;}
 qint32 Configuration::RxBandwidth() const {return m_->RxBandwidth_;}
 bool Configuration::tci_audio () const {return m_->tci_audio_;}
+bool Configuration::iq_audio () const
+{
+  return m_->iq_audio_ && m_->radio_iq_rig_;
+}
 bool Configuration::id_after_73 () const {return m_->id_after_73_;}
 bool Configuration::tx_frequency_corrections_allowed () const {return m_->tx_frequency_corrections_allowed_;}
 bool Configuration::progressBar_red () const {return m_->progressBar_red_;}
@@ -2192,10 +2225,41 @@ bool Configuration::prepare_radio_mode ()
   return !rig_unavailable () && m_->prepare_radio_mode ();
 }
 
+bool Configuration::impl::mode_policy_ready () const
+{
+  return configured_mode () == Transceiver::UNK || operating_rig_is_dummy ()
+    || radio_mode_policy_.ready ();
+}
+
 bool Configuration::radio_mode_ready () const
 {
-  return m_->configured_mode () == Transceiver::UNK || m_->operating_rig_is_dummy ()
-    || m_->radio_mode_policy_.ready ();
+  return !m_->tx_antenna_hold_ && !rig_restore_hold () && m_->mode_policy_ready ();
+}
+
+void Configuration::set_rig_restore_hold (bool hold)
+{
+  m_->rig_restore_hold_ = hold;
+}
+
+bool Configuration::radio_iq_rig_open () const
+{
+  return m_->radio_iq_rig_open ();
+}
+
+bool Configuration::rig_restore_hold () const
+{
+  // it does not hold another rig that was opened meanwhile
+  return m_->rig_restore_hold_ && (!m_->rig_active_ || m_->opened_rig_has_radio_iq ());
+}
+
+void Configuration::set_tx_antenna_hold (bool hold)
+{
+  m_->tx_antenna_hold_ = hold;
+}
+
+bool Configuration::tx_antenna_hold () const
+{
+  return m_->tx_antenna_hold_;
 }
 
 bool Configuration::radio_mode_yielded () const
@@ -2296,6 +2360,30 @@ void Configuration::transceiver_blocksize (qint32 blocksize)
 
   if (!m_->can_control_rig ("transceiver_blocksize")) return;
   m_->transceiver_blocksize (blocksize);
+}
+
+void Configuration::transceiver_rx_antenna (int antenna)
+{
+  if (!m_->can_control_rig ("transceiver_rx_antenna")) return;
+  m_->transceiver_rx_antenna (antenna);
+}
+
+void Configuration::transceiver_iq_center (double hz)
+{
+  if (!m_->can_control_rig ("transceiver_iq_center")) return;
+  m_->transceiver_iq_center (hz);
+}
+
+void Configuration::transceiver_iq_attenuation (int db)
+{
+  if (!m_->can_control_rig ("transceiver_iq_attenuation")) return;
+  m_->transceiver_iq_attenuation (db);
+}
+
+void Configuration::transceiver_tx_antenna (int antenna)
+{
+  if (!m_->can_control_rig ("transceiver_tx_antenna")) return;
+  m_->transceiver_tx_antenna (antenna);
 }
 
 void Configuration::transceiver_modulator_start (TxEvidence::TxRequest request)
@@ -2846,6 +2934,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , last_port_type_ {TransceiverFactory::Capabilities::none}
   , rig_is_dummy_ {false}
   , is_tci_ {false}
+  , iq_audio_ {false}
+  , radio_iq_rig_ {false}
   , rig_active_ {false}
   , have_rig_ {false}
   , rig_changed_ {false}
@@ -3351,7 +3441,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
 
   // Rig validation can uncheck an unsupported route during the same toggled signal.
   connect (ui_->hamlib_audio_rx_check_box, &QCheckBox::toggled, this, [this] {
-      ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (ui_->hamlib_audio_rx_check_box->isChecked ());
+      ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (ui_->hamlib_audio_rx_check_box->isChecked ()
+                                                             || radio_iq_rig_);
     });
   connect (ui_->hamlib_audio_tx_check_box, &QCheckBox::toggled, this, [this] {
       ui_->sound_output_combo_box->setEnabled (!ui_->hamlib_audio_tx_check_box->isChecked ());
@@ -3399,6 +3490,20 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     if (isVisible ()) update_alert_audio_status ();
   });
 #endif
+
+  // A radio IQ rig receives from its IQ stream only: set_rig_invariants keeps radio IQ checked and
+  // Hamlib audio Rx unchecked for it on every toggle of the Hamlib audio boxes, so a request to check
+  // Rx is reverted and does not clear radio IQ. These rules cover the toggles made while the models
+  // are being initialized, when set_rig_invariants returns early. Hamlib audio Tx is not a receive
+  // path and is not affected.
+  connect (ui_->iq_audio_check_box, &QCheckBox::toggled, this, [this] (bool checked) {
+      if (checked && radio_iq_rig_)
+        ui_->hamlib_audio_rx_check_box->setChecked (false);
+    });
+  connect (ui_->hamlib_audio_rx_check_box, &QCheckBox::toggled, this, [this] {
+      if (ui_->hamlib_audio_rx_check_box->isChecked () && radio_iq_rig_)
+        ui_->iq_audio_check_box->setChecked (false);
+    });
 
   // set up dynamic loading of network interfaces
   connect (ui_->udp_interfaces_combo_box, &LazyFillComboBox::about_to_show_popup, [this] () {
@@ -3770,12 +3875,16 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->hamlib_audio_rx_attenuation_spin_box->setValue (hamlib_audio_rx_attenuation_db_);
   ui_->hamlib_audio_rx_check_box->setChecked (rig_params_.hamlib_audio_rx);
   ui_->hamlib_audio_tx_check_box->setChecked (rig_params_.hamlib_audio_tx);
-  ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (rig_params_.hamlib_audio_rx);
+  next_hamlib_audio_choice_ = hamlib_audio_choice_;
+  hamlib_audio_fixed_ = HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name);
+  ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (rig_params_.hamlib_audio_rx || radio_iq_rig_);
   ui_->sbTxDelay->setValue (txDelay_);
   ui_->sbAggressive->setValue (aggressive_);
   ui_->sbDegrade->setValue (degrade_);
   ui_->sbBandwidth->setValue (RxBandwidth_);
   ui_->tci_audio_check_box->setChecked (tci_audio_);
+  ui_->iq_audio_check_box->setChecked (iq_audio_);
+  ui_->iq_audio_check_box->setVisible (radio_iq_rig_);
   ui_->PTT_method_button_group->button (rig_params_.ptt_type)->setChecked (true);
   ui_->PWR_and_SWR_check_box->setChecked (PWR_and_SWR_);
   ui_->check_SWR_check_box->setChecked (check_SWR_);
@@ -4120,6 +4229,7 @@ void Configuration::impl::read_settings ()
   azel_directory_.setPath (settings_->value ("AzElDir", default_azel_directory_.absolutePath ()).toString ());
 
   tci_audio_ = settings_->value ("TCIAudio", false).toBool ();
+  iq_audio_ = settings_->value ("IQAudio", false).toBool ();
 
   type_2_msg_gen_ = settings_->value ("Type2MsgGen", QVariant::fromValue (Configuration::type_2_msg_3_full)).value<Configuration::Type2MsgGen> ();
 
@@ -4247,6 +4357,7 @@ void Configuration::impl::read_settings ()
   rig_params_.rig_name = settings_->value ("Rig", TransceiverFactory::basic_transceiver_name_).toString ();
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
   is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
+  radio_iq_rig_ = HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name);
   rig_params_.tci_port = settings_->value ("CATTCIPort","").toString ();
   rig_params_.network_port = settings_->value ("CATNetworkPort").toString ();
   bool const matching_credentials =
@@ -4280,6 +4391,8 @@ void Configuration::impl::read_settings ()
   rig_params_.hamlib_audio_rx = false;
   rig_params_.hamlib_audio_tx = false;
 #endif
+  hamlib_audio_choice_ = {settings_->value ("HamlibAudioRx", false).toBool (),
+                          settings_->value ("HamlibAudioTx", false).toBool ()};
   rig_params_.ptt_port = settings_->value ("PTTport").toString ();
   data_mode_ = settings_->value ("DataMode", QVariant::fromValue (data_mode_none)).value<Configuration::DataMode> ();
   bLowSidelobes_ = settings_->value("LowSidelobes",true).toBool();
@@ -4358,6 +4471,12 @@ void Configuration::impl::read_settings ()
     {
       rig_params_.hamlib_audio_rx = false;
       rig_params_.hamlib_audio_tx = false;
+    }
+  else if (radio_iq_rig_)
+    {
+      iq_audio_ = true;
+      rig_params_.hamlib_audio_rx = false;
+      rig_params_.hamlib_audio_tx = true;
     }
   broadcast_to_n1mm_ = settings_->value ("BroadcastToN1MM", false).toBool ();
   accept_udp_requests_ = settings_->value ("AcceptUDPRequests", false).toBool ();
@@ -4502,6 +4621,7 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("Aggressive", aggressive_);
   settings_->setValue ("RxBandwidth", RxBandwidth_);
   settings_->setValue ("TCIAudio", tci_audio_);
+  settings_->setValue ("IQAudio", iq_audio_);
   settings_->setValue ("CATTCIPort", rig_params_.tci_port);
   settings_->setValue ("PTTMethod", QVariant::fromValue (rig_params_.ptt_type));
   settings_->setValue ("PTTport", rig_params_.ptt_port);
@@ -4573,8 +4693,10 @@ void Configuration::impl::write_settings ()
         settings_->setValue ("CATNetworkPassword", rig_params_.network_password);
       else
         settings_->remove ("CATNetworkPassword");
-      settings_->setValue ("HamlibAudioRx", rig_params_.hamlib_audio_rx);
-      settings_->setValue ("HamlibAudioTx", rig_params_.hamlib_audio_tx);
+      // a radio IQ rig does not use the stored choice, so what is stored stays that of the other rigs
+      bool const iq_rig = HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name);
+      settings_->setValue ("HamlibAudioRx", iq_rig ? hamlib_audio_choice_.rx : rig_params_.hamlib_audio_rx);
+      settings_->setValue ("HamlibAudioTx", iq_rig ? hamlib_audio_choice_.tx : rig_params_.hamlib_audio_tx);
     }
   settings_->setValue ("CATUSBPort", rig_params_.usb_port);
   settings_->setValue ("CATSerialPort", rig_params_.serial_port);
@@ -4810,6 +4932,22 @@ void Configuration::impl::set_rig_invariants ()
   ui_->PTT_method_group_box->setEnabled (available);
   bool const audio_rx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_rx (rig);
   bool const audio_tx = available && HAVE_HAMLIB_STREAM_API && transceiver_factory_.may_have_hamlib_audio_tx (rig);
+  radio_iq_rig_ = HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (rig);
+  if (radio_iq_rig_ != hamlib_audio_fixed_)
+    {
+      hamlib_audio_fixed_ = radio_iq_rig_;      // first: changing a box calls this function again
+      if (radio_iq_rig_)
+        {
+          next_hamlib_audio_choice_ = {ui_->hamlib_audio_rx_check_box->isChecked (),
+                                       ui_->hamlib_audio_tx_check_box->isChecked ()};
+        }
+      else
+        {
+          auto const choice = next_hamlib_audio_choice_;
+          ui_->hamlib_audio_rx_check_box->setChecked (audio_rx && choice.rx);
+          ui_->hamlib_audio_tx_check_box->setChecked (audio_tx && choice.tx);
+        }
+    }
   ui_->hamlib_audio_rx_check_box->setEnabled (audio_rx);
   ui_->hamlib_audio_tx_check_box->setEnabled (audio_tx);
   if (!audio_rx) ui_->hamlib_audio_rx_check_box->setChecked (false);
@@ -4822,6 +4960,21 @@ void Configuration::impl::set_rig_invariants ()
   bool const was_tci = is_tci_;
   is_tci_ = available && ui_->rig_combo_box->currentText().startsWith("TCI Cli");
   ui_->tci_audio_check_box->setVisible(is_tci_);
+  ui_->iq_audio_check_box->setVisible (radio_iq_rig_);
+  // A radio IQ rig always receives from its IQ stream and transmits through Hamlib network audio.
+  ui_->iq_audio_check_box->setEnabled (!radio_iq_rig_);
+  if (radio_iq_rig_)
+    {
+      ui_->iq_audio_check_box->setChecked (true);
+      ui_->hamlib_audio_rx_check_box->setChecked (false);
+      ui_->hamlib_audio_rx_check_box->setEnabled (false);
+      ui_->hamlib_audio_tx_check_box->setChecked (audio_tx);
+      ui_->hamlib_audio_tx_check_box->setEnabled (false);
+    }
+  // no sound card input is used; the input attenuation applies to the IQ audio
+  ui_->sound_input_combo_box->setEnabled (!radio_iq_rig_);
+  ui_->sound_input_channel_combo_box->setEnabled (!radio_iq_rig_);
+  if (radio_iq_rig_) ui_->hamlib_audio_rx_attenuation_spin_box->setEnabled (true);
   ui_->TCI_spin_box->setVisible(is_tci_);
 //  ui_->refresh_push_button->setVisible(is_tci_);
   if (is_tci_ && tci_audio_) {
@@ -5060,7 +5213,10 @@ bool Configuration::impl::validate ()
         }
     }
 
-  if (!ui_->hamlib_audio_rx_check_box->isChecked () && ui_->sound_input_combo_box->currentIndex () < 0
+  // The sound card input is not the receive source with Hamlib network audio or radio IQ.
+  bool const sound_input_unused = ui_->hamlib_audio_rx_check_box->isChecked ()
+    || (radio_iq_rig_ && ui_->iq_audio_check_box->isChecked ());
+  if (!sound_input_unused && ui_->sound_input_combo_box->currentIndex () < 0
       && next_audio_input_device_.isNull ())
     {
       find_tab (ui_->sound_input_combo_box);
@@ -5068,7 +5224,7 @@ bool Configuration::impl::validate ()
       return false;
     }
 
-  if (!ui_->hamlib_audio_rx_check_box->isChecked () && ui_->sound_input_channel_combo_box->currentIndex () < 0
+  if (!sound_input_unused && ui_->sound_input_channel_combo_box->currentIndex () < 0
       && next_audio_input_device_.isNull ())
     {
       find_tab (ui_->sound_input_combo_box);
@@ -5275,10 +5431,13 @@ TransceiverFactory::ParameterPack Configuration::impl::current_rig_data () const
   result.poll_interval = ui_->CAT_poll_interval_spin_box->value ();
   if (ui_->PWR_and_SWR_check_box->isChecked ()) result.poll_interval |= do__pwr;
   if (is_tci_ && ui_->tci_audio_check_box->isChecked ()) result.poll_interval |= tci__audio;
+  bool const radio_iq = radio_iq_rig_ && ui_->iq_audio_check_box->isChecked ();
+  if (radio_iq) result.poll_interval |= iq__audio;
   result.ptt_type = static_cast<TransceiverFactory::PTTMethod> (ui_->PTT_method_button_group->checkedId ());
   result.ptt_port = ui_->PTT_port_combo_box->currentText ();
   result.audio_source = static_cast<TransceiverFactory::TXAudioSource> (ui_->TX_audio_source_button_group->checkedId ());
   result.hamlib_audio_rx = HAVE_HAMLIB_STREAM_API
+    && !radio_iq
     && transceiver_factory_.may_have_hamlib_audio_rx (result.rig_name)
     && ui_->hamlib_audio_rx_check_box->isChecked ();
   result.hamlib_audio_tx = HAVE_HAMLIB_STREAM_API
@@ -5338,6 +5497,7 @@ void Configuration::impl::accept ()
         }
       recovery_qualification_suspended_ = true;
       cancel_recovery ();
+      radio_iq_open_retries_ = 0;
       if (!open_rig ()) return;
     }
 
@@ -5393,6 +5553,8 @@ void Configuration::impl::accept ()
   presented_rig_params_ = temp_rig_params;
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
   is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
+  radio_iq_rig_ = HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name);
+  if (radio_iq_rig_) hamlib_audio_choice_ = next_hamlib_audio_choice_;
 
   // Qt 6 compares devices by ID and direction. A renamed device still
   // needs its new description saved even when the stream can keep running.
@@ -5485,11 +5647,14 @@ void Configuration::impl::accept ()
   ntrials_ = ui_->sbNtrials->value ();
   volume_ = ui_->TCI_spin_box->value ();
   hamlib_audio_rx_attenuation_db_ = ui_->hamlib_audio_rx_attenuation_spin_box->value ();
+  // it may have been changed while the dialog showed another rig
+  if (radio_iq_rig_open ()) transceiver_iq_attenuation (hamlib_audio_rx_attenuation_db_);
   txDelay_ = ui_->sbTxDelay->value ();
   aggressive_ = ui_->sbAggressive->value ();
   degrade_ = ui_->sbDegrade->value ();
   RxBandwidth_ = ui_->sbBandwidth->value ();
   tci_audio_ = ui_->tci_audio_check_box->isChecked ();
+  iq_audio_ = ui_->iq_audio_check_box->isChecked ();
   id_after_73_ = ui_->CW_id_after_73_check_box->isChecked ();
   tx_frequency_corrections_allowed_ = ui_->tx_frequency_corrections_check_box->isChecked ();
   progressBar_red_ = ui_->progress_bar_check_box->isChecked ();
@@ -6699,6 +6864,11 @@ void Configuration::impl::on_test_PTT_push_button_clicked (bool checked)
       if (!rig_reported_online ())
         set_test_ptt_state (TestPttState::Opening,
           tr ("Opening the radio. Click Cancel PTT test to cancel."));
+      else if (tx_antenna_hold_)
+        {
+          set_test_ptt_state (TestPttState::Idle,
+            tx_antenna_hold_text ());
+        }
       else if (self_->radio_mode_ready ())
         {
           set_test_ptt_state (TestPttState::Active);
@@ -6745,6 +6915,16 @@ void Configuration::impl::prepare_test_ptt ()
     tr ("Cannot prepare the radio mode for the PTT test. Check CAT and wait for transmit activity to stop, then try again."));
 }
 
+QString Configuration::impl::tx_antenna_hold_text () const
+{
+  if (iq_audio_ && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name))
+    return tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
+               "Choose or confirm it in the Radio IQ Spectrum window first.");
+  // the window belongs to the accepted radio, and this one was only opened by Test CAT
+  return tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
+             "Click OK, then choose or confirm it in the Radio IQ Spectrum window.");
+}
+
 void Configuration::impl::finish_test_ptt_preparation ()
 {
   if (test_ptt_state_ != TestPttState::Preparing) return;
@@ -6752,6 +6932,12 @@ void Configuration::impl::finish_test_ptt_preparation ()
     {
       set_test_ptt_state (TestPttState::Idle,
         tr ("The radio mode could not be confirmed. Check the radio mode and CAT settings, then try Test PTT again."));
+      return;
+    }
+  if (tx_antenna_hold_)
+    {
+      set_test_ptt_state (TestPttState::Idle,
+        tx_antenna_hold_text ());
       return;
     }
   if (!self_->radio_mode_ready ()) return;
@@ -6811,6 +6997,11 @@ void Configuration::impl::on_hamlib_audio_rx_attenuation_spin_box_valueChanged (
   int attenuationDb)
 {
   Q_EMIT self_->hamlib_audio_rx_attenuation_changed (attenuationDb);
+  // the audio made from the radio IQ stream takes the same setting, at once and without a restart
+  // (the open rig decides: Test CAT can have opened one that is not accepted yet, and Cancel puts
+  // the old value back while the dialog may still show another rig)
+  if (radio_iq_rig_open () && (radio_iq_rig_ || initializing_models_))
+    transceiver_iq_attenuation (attenuationDb);
 }
 
 void Configuration::impl::on_grid_line_edit_editingFinished ()
@@ -7475,12 +7666,13 @@ void Configuration::impl::on_azel_path_select_push_button_clicked (bool /* check
 
 void Configuration::impl::on_calibration_intercept_spin_box_valueChanged (double)
 {
-  rig_active_ = false;          // force reset
+  // a radio IQ rig stays open: a reopened one has lost its dial, and OK applies the calibration anyway
+  if (!radio_iq_rig_open ()) rig_active_ = false;          // force reset
 }
 
 void Configuration::impl::on_calibration_slope_ppm_spin_box_valueChanged (double)
 {
-  rig_active_ = false;          // force reset
+  if (!radio_iq_rig_open ()) rig_active_ = false;          // force reset
 }
 
 void Configuration::impl::on_prompt_to_log_check_box_toggled (bool checked)
@@ -7913,6 +8105,9 @@ void Configuration::impl::update_alert_audio_status ()
 
 bool Configuration::impl::have_rig ()
 {
+  // A radio IQ rig that is open is used as it is. Opening it again starts a new slice at the radio's
+  // defaults, which only the restore after OK puts right, so changes made in the dialog wait for OK.
+  if (rig_active_ && opened_rig_has_radio_iq ()) return true;
   auto const& rig = ui_->rig_combo_box->currentText ();
   if (!rig_available (rig))
     {
@@ -7998,6 +8193,9 @@ void Configuration::impl::recover (QString const& reason)
   recovery_reason_ = reason;
   recovery_ready_ = false;
   close_rig (true);
+  // Every close: a recovery stays active until its connection has been healthy for a while, and
+  // a failure in that time opens the rig on another new slice.
+  if (opened_rig_has_radio_iq ()) Q_EMIT self_->radio_closed_for_recovery ();
   update_recovery_timer ();
   recovery_publish ();
   if (!rig_teardown_pending_) recovery_teardown_complete ();
@@ -8172,6 +8370,17 @@ void Configuration::impl::handle_recovery_failure (HamlibStreamSession::FailureK
   recover (message);
 }
 
+// The rig that is open or, once closed, the one that was open last.
+bool Configuration::impl::opened_rig_has_radio_iq () const
+{
+  return HamlibIqReceiver::supported () && transceiver_factory_.may_have_radio_iq (opened_rig_params_.rig_name);
+}
+
+bool Configuration::impl::radio_iq_rig_open () const
+{
+  return rig_active_ && (opened_rig_params_.poll_interval & iq__audio) == iq__audio;
+}
+
 bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPack const * parameters)
 {
   if (recovery_stopped_) return false;
@@ -8192,7 +8401,7 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
     {
       try
         {
-          if (is_tci_ && rig_active_ && tci_audio_) restart_tci_device_ = true;
+          if (rig_active_ && ((is_tci_ && tci_audio_) || (radio_iq_rig_ && iq_audio_))) restart_tci_device_ = true;
           // The running footswitch still holds its saved port, which the
           // settings being opened (e.g. Test CAT) may now use for CAT or PTT.
           if (footswitch_enabled_
@@ -8205,6 +8414,7 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
               Q_EMIT self_->footswitch_port_needed ();
             }
           rig_changed_ = true;
+          if (!parameters && radio_iq_rig_open ()) Q_EMIT self_->radio_iq_rig_replaced ();
           // Deferred opens and recovery retries already closed the old connection.
           // Closing again would also cancel a PTT test waiting for this replacement.
           if (!parameters || rig_active_) close_rig ();
@@ -8213,6 +8423,20 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
               pending_rig_parameters_ = rig_data;
               pending_rig_open_ = true;
               return true;
+            }
+          if (radio_iq_closed_at_.isValid ())
+            {
+              qint64 const remaining = radio_iq_reopen_pause_ms - radio_iq_closed_at_.elapsed ();
+              if (remaining > 0 && transceiver_factory_.may_have_radio_iq (rig_data.rig_name))
+                {
+                  pending_rig_parameters_ = rig_data;
+                  pending_rig_open_ = true;
+                  QTimer::singleShot (static_cast<int> (remaining) + 20, this, [this] {
+                      if (pending_rig_open_ && !rig_teardown_pending_) recovery_teardown_complete ();
+                    });
+                  return true;
+                }
+              radio_iq_closed_at_.invalidate ();
             }
           frequency_adapter_.default_projection (
             {0, calibration_.intercept, calibration_.slope_ppm, !frequency_calibration_disabled_});
@@ -8252,6 +8476,14 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           cached_rig_state_.txvolume (txvolume);
           cached_rig_state_.receive_policy (receive_policy);
           cached_rig_state_.receive_context (receive_context);
+          // the control's value, which outside Settings is the accepted one: Test CAT opens the rig
+          // before OK accepts it
+          bool const radio_iq = (rig_data.poll_interval & iq__audio) == iq__audio;
+          if (radio_iq)
+            cached_rig_state_.iq_attenuation (ui_->hamlib_audio_rx_attenuation_spin_box->value ());
+          // A radio IQ rig keys only once the application has judged its transmit antenna, and no
+          // other rig waits for a judgement made about the one before it.
+          tx_antenna_hold_ = radio_iq;
 
           // hook up Configuration transceiver control signals to Transceiver slots
           //
@@ -8279,6 +8511,11 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
             });
           rig_connections_ << connect (rig.get (), &Transceiver::tciframeswritten, this, &Configuration::impl::handle_transceiver_tciframeswritten);
           rig_connections_ << connect (rig.get (), &Transceiver::receiveAudio, self_, &Configuration::transceiverReceiveAudio);
+          rig_connections_ << connect (rig.get (), &Transceiver::receiveStatus, self_, &Configuration::transceiverReceiveStatus);
+          rig_connections_ << connect (rig.get (), &Transceiver::keyDownRefused, self_, &Configuration::transceiverKeyDownRefused);
+          rig_connections_ << connect (rig.get (), &Transceiver::antennasReported, self_, &Configuration::transceiverAntennas);
+          qRegisterMetaType<IqSpectrumRow> ("IqSpectrumRow");
+          rig_connections_ << connect (rig.get (), &Transceiver::iqSpectrum, self_, &Configuration::transceiverIqSpectrum);
           rig_connections_ << connect (rig.get (), &Transceiver::continuousAudioAvailable,
                                        self_, &Configuration::continuousAudioAvailable);
           rig_connections_ << connect (rig.get (), &Transceiver::continuousReceptionStopped,
@@ -8671,7 +8908,7 @@ void Configuration::impl::dispatch_frequencies ()
         }
       else if (path == RigFrequency::Path::Rx && mode_awaits_frequency_)
         {
-          if (self_->radio_mode_ready ()) mode_awaits_frequency_ = false;
+          if (mode_policy_ready ()) mode_awaits_frequency_ = false;
           else mode = configured_mode ();
         }
       if (path == RigFrequency::Path::Rx && mode != Transceiver::UNK) mode_held_by_deferral_ = false;
@@ -8965,6 +9202,46 @@ void Configuration::impl::transceiver_blocksize (qint32 blocksize)
   }
 }
 
+void Configuration::impl::transceiver_rx_antenna (int antenna)
+{
+  cached_rig_state_.online (true); // we want the rig online
+  if (cached_rig_state_.rx_antenna () != antenna)
+    {
+      cached_rig_state_.rx_antenna (antenna);
+      send_transceiver ();
+    }
+}
+
+void Configuration::impl::transceiver_iq_center (double hz)
+{
+  cached_rig_state_.online (true); // we want the rig online
+  if (cached_rig_state_.iq_center () != hz)
+    {
+      cached_rig_state_.iq_center (hz);
+      send_transceiver ();
+    }
+}
+
+void Configuration::impl::transceiver_iq_attenuation (int db)
+{
+  cached_rig_state_.online (true); // we want the rig online
+  if (cached_rig_state_.iq_attenuation () != db)
+    {
+      cached_rig_state_.iq_attenuation (db);
+      send_transceiver ();
+    }
+}
+
+void Configuration::impl::transceiver_tx_antenna (int antenna)
+{
+  cached_rig_state_.online (true); // we want the rig online
+  if (cached_rig_state_.tx_antenna () != antenna)
+    {
+      cached_rig_state_.tx_antenna (antenna);
+      send_transceiver ();
+    }
+}
+
 void Configuration::impl::transceiver_spread (double spread)
 {
   cached_rig_state_.online (true); // we want the rig online
@@ -9092,6 +9369,7 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 {
   LOG_TRACE ("#: " << sequence_number << ' ' << state);
   recovery_cat_online_ = state.online ();
+  if (state.online ()) radio_iq_open_retries_ = 0;
   recovery_established_ = recovery_established_ || recovery_session_proven ();
 
   // only follow rig on some information, ignore other stuff
@@ -9156,6 +9434,33 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
 void Configuration::impl::handle_transceiver_failure (QString const& reason)
 {
   LOG_ERROR ("handle_transceiver_failure: " << summarize_transceiver_failure (reason));
+  if (opened_rig_has_radio_iq () && reason.startsWith (Transceiver::connection_lost_prefix ()))
+    {
+      // A new connection to this radio gets a new slice at the radio's defaults: the rig is closed
+      // and opened again after the pause, and the application restores what it had.
+      close_rig (true);
+      Q_EMIT self_->radio_connection_lost (reason);
+      // A close or a newer open before the timer fires (the application closing, OK) replaces it.
+      QTimer::singleShot (0, this, [this, generation = rig_generation_] {
+          if (generation == rig_generation_ && !rig_active_ && !pending_rig_open_)
+            open_rig (true, &opened_rig_params_);
+        });
+      return;
+    }
+  if (opened_rig_has_radio_iq () && rig_active_ && radio_iq_open_retries_ < radio_iq_open_retry_limit
+      && (reason.contains (QLatin1String ("maximum number of connected clients"))
+          || reason.contains (QLatin1String ("0xf3000001"))))
+    {
+      // The radio had not yet dropped the old client; open again shortly instead of asking the operator.
+      ++radio_iq_open_retries_;
+      LOG_WARN ("radio client limit reached while opening, retry " << radio_iq_open_retries_);
+      close_rig (true);
+      QTimer::singleShot (radio_iq_open_retry_ms, this, [this, generation = rig_generation_] {
+          if (generation == rig_generation_ && !rig_active_ && !pending_rig_open_)
+            open_rig (true, &opened_rig_params_);
+        });
+      return;
+    }
   recovery_established_ = recovery_established_ || recovery_session_proven ();
   if (recovery_.active () || (hamlib_stream_session_ && recovery_established_
                             && !recovery_qualification_suspended_
@@ -9196,6 +9501,8 @@ void Configuration::impl::close_rig (bool failed)
   if (rig_active_)
     {
       rig_active_ = false;
+      if (opened_rig_has_radio_iq ())
+        radio_iq_closed_at_.start ();
       Q_EMIT self_->transceiver_closing (failed);
       set_cat_test_state (Theme::State::Error);
       LOG_TRACE ("emitting stop_transceiver");

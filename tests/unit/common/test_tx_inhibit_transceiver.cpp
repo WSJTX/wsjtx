@@ -47,6 +47,8 @@ public:
   void send_receive_audio (ReceiveAudio audio) { Q_EMIT receiveAudio (audio); }
   void send_mode (ModeStatus const& status, unsigned sequence)
   { Q_EMIT mode_status (status, sequence); }
+  void send_antennas (int rx, int tx) { Q_EMIT antennasReported (rx, tx); }
+  void send_spectrum (IqSpectrumRow const& row) { Q_EMIT iqSpectrum (row); }
 
   TransceiverState last_state;
   QVector<TransceiverState> states;
@@ -185,6 +187,41 @@ private:
     fake->send_receive_audio (block);
 
     QCOMPARE (observed, ReceiveAudio {block});
+  }
+
+  Q_SLOT void forwardsReportedAntennas ()
+  {
+    auto * fake = new FakeInhibitTransceiver;
+    TxInhibitTransceiver transceiver {nullptr, std::unique_ptr<Transceiver> {fake}};
+    QVector<QPair<int, int>> reports;
+    connect (&transceiver, &Transceiver::antennasReported,
+             this, [&reports] (int rx, int tx) { reports.append ({rx, tx}); });
+
+    fake->send_antennas (2, 3);
+
+    QCOMPARE (reports.size (), 1);
+    QCOMPARE (reports.first ().first, 2);
+    QCOMPARE (reports.first ().second, 3);
+  }
+
+  Q_SLOT void forwardsIqSpectrumRows ()
+  {
+    auto * fake = new FakeInhibitTransceiver;
+    TxInhibitTransceiver transceiver {nullptr, std::unique_ptr<Transceiver> {fake}};
+    QVector<IqSpectrumRow> rows;
+    connect (&transceiver, &Transceiver::iqSpectrum,
+             this, [&rows] (IqSpectrumRow const& row) { rows.append (row); });
+    IqSpectrumRow row;
+    row.centre_hz = 3572000.0;
+    row.bin_hz = 23.4375;
+    row.db = {-90.0f, -60.0f, -30.0f};
+
+    fake->send_spectrum (row);
+
+    QCOMPARE (rows.size (), 1);
+    QCOMPARE (rows.first ().centre_hz, 3572000.0);
+    QCOMPARE (rows.first ().bin_hz, 23.4375);
+    QCOMPARE (rows.first ().db, row.db);
   }
 
   Q_SLOT void holdFiltersPttAndTuneWithoutChangingReportedRigState ()

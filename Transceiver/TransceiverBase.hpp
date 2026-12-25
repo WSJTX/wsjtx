@@ -133,6 +133,11 @@ protected:
   virtual void do_receive_policy (ReceivePolicy) {}
   virtual void do_receive_context (quint64) {}
   virtual void do_blocksize (qint32) {}
+  virtual void do_rx_antenna (int) {}
+  // false: the radio refused the center, so the request stays and a later set () repeats it
+  virtual bool do_iq_center (double) {return true;}
+  virtual void do_iq_attenuation (int) {}
+  virtual void do_tx_antenna (int) {}
   virtual void do_spread(double) {}
   virtual void do_nsym(int) {}
   virtual void do_trfrequency(double) {}
@@ -162,6 +167,9 @@ protected:
   void observe_mode (MODE);
   void confirm_mode_readback (MODE);
   void update_PTT (bool = true);
+  // The radio refused the key-down just attempted; a later send of the same
+  // PTT-on state is ignored until a state with PTT off arrives.
+  void key_down_refused () {ptt_refused_ = true;}
   void update_level (int = 0);
   void update_power (unsigned int = 0);
   void update_swr (unsigned int = 0);
@@ -245,6 +253,7 @@ private:
 
   TransceiverState requested_;
   bool partial_split_ {false};
+  bool ptt_refused_ {false};
   Frequency key_tx_frequency_ {0};
   Frequency key_rx_frequency_ {0};
   RigFrequency::Request key_tx_request_;

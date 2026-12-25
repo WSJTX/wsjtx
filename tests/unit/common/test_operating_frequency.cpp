@@ -293,6 +293,41 @@ private slots:
       }
   }
 
+  // A radio IQ slice is new at every connection: the saved dial is sent to it at start-up whatever
+  // the Monitor options say, and only then.
+  void aNewSliceGetsTheSavedDialAtStartup_data ()
+  {
+    QTest::addColumn<bool> ("newSlice");
+    QTest::addColumn<bool> ("monitorAtStartup");
+    QTest::newRow ("new slice, Monitor on") << true << true;
+    QTest::newRow ("new slice, Monitor off") << true << false;
+    QTest::newRow ("ordinary rig, Monitor on") << false << true;
+  }
+
+  void aNewSliceGetsTheSavedDialAtStartup ()
+  {
+    QFETCH (bool, newSlice);
+    QFETCH (bool, monitorAtStartup);
+    Owner frequency {rf};
+    IndependentRig rig;
+    auto context = automatic;
+    context.restore = false;
+    context.newSlice = newSlice;
+    context.monitorAtStartup = monitorAtStartup;
+    connectOwner (frequency);
+    frequency.reconcile (offline, initial, context, std::ref (rig));
+    QCOMPARE (rig.commands.size (), newSlice ? 1 : 0);
+    if (newSlice)
+      {
+        QCOMPARE (rig.commands.at (0).target, rf);
+        QCOMPARE (frequency.rx (), rf);
+      }
+    else
+      {
+        QCOMPARE (frequency.rx (), intermediate);
+      }
+  }
+
   // The restore belongs to the run's first online report. A later CAT reconnect
   // must not send the older saved dial after the operator has moved.
   void echoDoesNotResendItsDialAfterAReconnect ()

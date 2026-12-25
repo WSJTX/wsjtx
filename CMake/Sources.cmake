@@ -65,6 +65,22 @@ set (wsjt_qt_CXXSRCS
   Transceiver/HamlibStreamSession.hpp
   Transceiver/HamlibTransceiver.cpp
   Transceiver/HamlibStreamSessionFailure.cpp
+  Audio/IqChannelizer.cpp
+  Audio/IqSpectrum.cpp
+  Audio/IqTimeAnchor.cpp
+  Audio/IqReceivePipeline.cpp
+  Audio/IqReceiveWriter.cpp
+  Audio/IqMultiChannelRx.cpp
+  Audio/IqMultiDecoder.cpp
+  Audio/IqDecodeMerge.cpp
+  Audio/IqDecodeText.cpp
+  Audio/IqCenter.cpp
+  Audio/IqHuntSlots.cpp
+  Audio/IqHuntQueue.cpp
+  Audio/IqHuntRun.cpp
+  Audio/IqHuntScheduler.cpp
+  Audio/IqMultiChannelHub.cpp
+  Transceiver/HamlibIqReceiver.cpp
   Transceiver/TCITransceiver.cpp
   Transceiver/HRDMessage.cpp
   Transceiver/HRDTransceiver.cpp
@@ -222,6 +238,8 @@ set (wsjtx_CXXSRCS
   widgets/JttyMacroEditor.cpp
   widgets/widegraph.cpp
   widgets/DockWorkspace.cpp
+  widgets/IqWaterfall.cpp
+  widgets/IqHuntPanel.cpp
   widgets/echograph.cpp
   widgets/echoplot.cpp
   widgets/fastgraph.cpp

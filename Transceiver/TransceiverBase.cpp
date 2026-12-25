@@ -175,6 +175,7 @@ void TransceiverBase::set (TransceiverState const& s,
   try
     {
       last_sequence_number_ = sequence_number;
+      if (!s.ptt ()) ptt_refused_ = false;
       may_update u {this, true};
       bool was_online {requested_.online ()};
       if (!s.online () && was_online)
@@ -204,6 +205,31 @@ void TransceiverBase::set (TransceiverState const& s,
             do_blocksize (s.blocksize());
             audio_cmd = true;
             requested_.blocksize (s.blocksize ());
+          }
+          if (requested_.rx_antenna() != s.rx_antenna()) {
+            do_rx_antenna (s.rx_antenna());
+            audio_cmd = true;
+            requested_.rx_antenna (s.rx_antenna ());
+          }
+          if (requested_.iq_center() != s.iq_center()) {
+            // A center that the radio refuses is sent again with the next state, and it is an audio
+            // command only once accepted: while it is refused, every later state would otherwise
+            // skip its PTT and frequency changes. The state that finally takes it may also key or
+            // unkey, and neither is held behind it.
+            if (do_iq_center (s.iq_center())) {
+              requested_.iq_center (s.iq_center ());
+              if (requested_.ptt () == s.ptt ()) audio_cmd = true;
+            }
+          }
+          if (requested_.iq_attenuation() != s.iq_attenuation()) {
+            do_iq_attenuation (s.iq_attenuation());
+            audio_cmd = true;
+            requested_.iq_attenuation (s.iq_attenuation ());
+          }
+          if (requested_.tx_antenna() != s.tx_antenna()) {
+            do_tx_antenna (s.tx_antenna());
+            audio_cmd = true;
+            requested_.tx_antenna (s.tx_antenna ());
           }
           if (!period_applied_ || applied_period_ != s.period()) {
             bool const had_applied_period {period_applied_};
@@ -259,7 +285,10 @@ void TransceiverBase::set (TransceiverState const& s,
             };
             bool ptt_on {false};
             bool ptt_off {false};
-            if (s.ptt () != requested_.ptt ())
+            // A refused key-down is not repeated by a later send of the same
+            // state (Enable Tx, a Tx frequency change); the next PTT-on after a
+            // PTT-off tries again.
+            if (s.ptt () != requested_.ptt () && !(s.ptt () && ptt_refused_))
               {
                 ptt_on = s.ptt ();
                 ptt_off = !s.ptt ();
@@ -586,6 +615,7 @@ void TransceiverBase::shutdown ()
   actual_ = TransceiverState {};
   requested_ = TransceiverState {};
   partial_split_ = false;
+  ptt_refused_ = false;
   period_applied_ = false;
   applied_period_ = 0.0;
 }

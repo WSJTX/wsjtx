@@ -492,6 +492,16 @@ void WideGraph::callUpdate (QString const& destination, QString const& sender, b
   }
 }
 
+float WideGraph::signalBandwidth () const
+{
+  return ui->widePlot->signalBandwidth ();
+}
+
+CPlotter::AudioBars WideGraph::audioBars () const
+{
+  return ui->widePlot->audioBars ();
+}
+
 void WideGraph::clearCalls ()
 {
   m_calls.clear ();

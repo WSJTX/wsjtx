@@ -202,6 +202,10 @@ public:
   double degrade() const;
   double txDelay() const;
   bool tci_audio() const;
+  // Receive audio from the radio's IQ stream through Hamlib. Transmit audio
+  // then comes from the sound card output, or from Hamlib network audio when
+  // its transmit box is checked.
+  bool iq_audio() const;
   bool id_after_73 () const;
   bool tx_frequency_corrections_allowed () const;
   bool progressBar_red () const;
@@ -505,6 +509,33 @@ public:
   //
   Q_SLOT void transceiver_blocksize (qint32 = 6912 / 2);
 
+  // Receive antenna of a radio IQ slice, 1 to 6 (ANT1, ANT2, RX A, XVTR A,
+  // RX B, XVTR B for a Flex); 0 sends no antenna command.
+  Q_SLOT void transceiver_rx_antenna (int antenna);
+  // RF frequency (Hz) the radio IQ stream is held centered on, wherever the dial goes; 0 follows the dial
+  Q_SLOT void transceiver_iq_center (double hz);
+  // Attenuation of the audio made from the radio IQ stream, in dB (0 to 90), applied at once
+  Q_SLOT void transceiver_iq_attenuation (int db);
+
+  // Transmit antenna of a radio IQ slice, same numbering; 0 sends no command. Only an explicit
+  // operator choice calls this; the receive antenna never changes it.
+  Q_SLOT void transceiver_tx_antenna (int antenna);
+
+  // While set, transmission is held (radio_mode_ready () is false): the transmit antenna of the
+  // band in use has not been confirmed by the operator, or the radio does not report it.
+  void set_tx_antenna_hold (bool hold);
+  bool tx_antenna_hold () const;
+
+  // While set, transmission is held (radio_mode_ready () is false): a radio IQ rig is being opened
+  // again and what this application had is not yet sent to the new connection. prepare_radio_mode ()
+  // is not held: restoring the dial needs it. It does not hold another rig that was
+  // opened meanwhile.
+  void set_rig_restore_hold (bool hold);
+  bool rig_restore_hold () const;
+
+  // The rig that is open, which with Settings open need not be the accepted one, is a radio IQ rig.
+  bool radio_iq_rig_open () const;
+
   // Set modulation start TCI audio
   //
   Q_SLOT void transceiver_modulator_start (TxEvidence::TxRequest request = {});
@@ -573,6 +604,10 @@ public:
   Q_SIGNAL void transceiver_update (Transceiver::TransceiverState const&) const;
   Q_SIGNAL void transceiver_TCIframesWritten (qint64) const;
   Q_SIGNAL void transceiverReceiveAudio (ReceiveAudio) const;
+  Q_SIGNAL void transceiverReceiveStatus (QString const&) const;
+  Q_SIGNAL void transceiverKeyDownRefused () const;
+  Q_SIGNAL void transceiverAntennas (int rx, int tx) const;   // as the radio reports them, 1 up, 0 unknown
+  Q_SIGNAL void transceiverIqSpectrum (IqSpectrumRow const&) const;
   Q_SIGNAL void continuousAudioAvailable (JttyReceiveMailboxPtr) const;
   Q_SIGNAL void continuousReceptionStopped (JttyReceiveMailboxPtr) const;
   Q_SIGNAL void continuousReceiveDrained (quint64 requestId, JttyReceiveMailboxPtr) const;
@@ -606,6 +641,17 @@ public:
   // re-established with a call to transceiver_online(true) assuming
   // the fault condition has been rectified or is transient.
   Q_SIGNAL void transceiver_failure (QString const& reason) const;
+
+  // A radio IQ rig lost its connection: the rig is closed and opened again after a pause, and what the
+  // application had is sent to it again
+  Q_SIGNAL void radio_connection_lost (QString const& reason) const;
+  // A radio IQ rig was closed to be opened again by the recovery (each time it is closed): the
+  // new connection starts on a slice at the radio's defaults
+  Q_SIGNAL void radio_closed_for_recovery () const;
+
+  // Settings (Test CAT, Test PTT, OK, or Cancel after one of them) is about to close an open radio IQ
+  // rig to open one again: until the slot returns the dial is still the operator's.
+  Q_SIGNAL void radio_iq_rig_replaced () const;
   Q_SIGNAL void recovery_status (QString text, RecoveryStatus status) const;
   Q_SIGNAL void recovery_started (QString reason) const;
   Q_SIGNAL void recovery_failed (QString reason) const;

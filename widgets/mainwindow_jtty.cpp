@@ -99,9 +99,42 @@ void MainWindow::updateJttyDecodeHeadings()
   ui->rh_decodes_headings_label->setText(prefix + tr ("Message"));
 }
 
+// While the Tx antenna or the restore of a reopened radio holds transmission nothing would be keyed,
+// so nothing is queued either and the text stays in the box. What is already being sent goes on.
+bool MainWindow::liveEntryTxHeld ()
+{
+  bool const sending = m_transmitting || m_jttyTxLifecycle.active ();
+  if (!sending && (m_config.rig_restore_hold () || m_config.tx_antenna_hold ()))
+    {
+      updateRadioModeStatus ();
+      showStatusWarning (m_config.rig_restore_hold ()
+                         ? tr ("Not sent: the radio is being restored. Send it again when that is done.")
+                         : tr ("Not sent: Tx is held until the radio reports the Tx antenna chosen for this band."));
+      return true;
+    }
+  return false;
+}
+
+bool MainWindow::prepareLiveEntryTx ()
+{
+  return !liveEntryTxHeld () && m_config.prepare_radio_mode ();
+}
+
+// JTTY takes its live audio from the continuous receive path, which radio IQ does not feed.
+void MainWindow::noteJttyWithoutIqReceive ()
+{
+  updateJttyPttStateLabel ();
+  if (!m_iq_audio || m_mode != "JTTY") return;
+  // after the mode change or the Settings dialog has written its own messages
+  QTimer::singleShot (1000, this, [this] {
+      if (m_iq_audio && m_mode == "JTTY")
+        showStatusWarning (tr ("JTTY cannot receive from radio IQ: nothing will be decoded"));
+    });
+}
+
 void MainWindow::jtty_tx(QString message)
 {
-  if (wsprGuardBlocksTx () || !m_config.prepare_radio_mode ()) return;
+  if (wsprGuardBlocksTx () || !prepareLiveEntryTx ()) return;
   setXIT (ui->TxFreqSpinBox->value ());
   // Render and enqueue immediately; the shared transmit buffer chains messages
   // gaplessly while playback is underway.
@@ -124,7 +157,7 @@ void MainWindow::setJttyPttEnabled(bool on, bool finalOver)
 
   if (on) {
     if (wsprGuardBlocksTx ()) return;
-    if (!m_config.prepare_radio_mode ()) {
+    if (!prepareLiveEntryTx ()) {
       updateRadioModeStatus ();
       return;
     }
@@ -252,7 +285,7 @@ void MainWindow::commitJttyLiveEntry()
   if (!m_jttyLiveEntryArmed) {
     // Nothing streaming: send the box once, as this shortcut always did.
     if (!ui->Tx_Message->toPlainText ().mid (m_jttyLiveEntryCommitted).trimmed ().isEmpty ()) {
-      if (wsprGuardBlocksTx () || !m_config.prepare_radio_mode ()) return;
+      if (wsprGuardBlocksTx () || !prepareLiveEntryTx ()) return;
       setXIT (ui->TxFreqSpinBox->value ());
     }
     m_jttyAutoAdvanceIdleTimer.stop ();
@@ -420,7 +453,7 @@ void MainWindow::insertJttyChatOpener()
 // Deprecated alias (Alt+K): appends the sign-off, then stops gracefully.
 void MainWindow::insertJttyChatSignoff()
 {
-  if (m_mode != "JTTY" || !m_config.prepare_radio_mode ()) return;
+  if (m_mode != "JTTY" || !prepareLiveEntryTx ()) return;
   setXIT (ui->TxFreqSpinBox->value ());
   insertJttyLiveEntryText (QStringLiteral ("DE %M K "));
   commitJttyLiveEntry ();
@@ -646,7 +679,8 @@ void MainWindow::enqueueJttySegments(
     qint64 requestId, QVector<Jtty::TransmitSegment> segments)
 {
   if (!liveEntryMode () || m_closing || jttyDrainInProgress()
-      || m_config.radio_mode_yielded () || segments.isEmpty()) {
+      || m_config.radio_mode_yielded () || segments.isEmpty()
+      || liveEntryTxHeld ()) {          // text from another program comes here directly
     Q_EMIT jttyTextRejected(requestId, JttyTxRejectReason::NotAvailable);
     return;
   }
@@ -1040,6 +1074,9 @@ void MainWindow::updateJttyPttStateLabel()
     } else if (m_jttyTxLifecycle.active ()) {
       text = tr ("Tx → Rx");
       state = State::Finishing;
+    } else if (m_iq_audio && m_mode == "JTTY") {
+      text = tr ("No Rx (radio IQ)");
+      state = State::Warning;
     } else if (m_monitoring) {
       text = tr ("Rx");
       state = State::Active;

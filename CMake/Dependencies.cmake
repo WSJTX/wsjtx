@@ -186,6 +186,50 @@ int main (void)
   endif ()
 endif ()
 
+# Radio IQ receive needs the IQ stream type, the complex sample format and the
+# stream metadata (center frequency, time source) on top of the stream API.
+set (HAVE_HAMLIB_IQ_API 0)
+if (HAVE_HAMLIB_STREAM_API)
+  cmake_push_check_state (RESET)
+  set (CMAKE_REQUIRED_INCLUDES ${Hamlib_INCLUDE_DIR})
+  set (CMAKE_REQUIRED_LIBRARIES Hamlib::Hamlib)
+  # Recheck after dependency changes in an existing build directory.
+  unset (WSJT_HAMLIB_IQ_API_LINKS CACHE)
+  check_c_source_compiles ("
+#include <hamlib/rig.h>
+
+int main (void)
+{
+  RIG * rig = 0;
+  rig_stream_t * stream = 0;
+  struct rig_stream_config * config = rig_stream_config_alloc ();
+  struct rig_stream_read_info info = {0};
+  struct rig_stream_metadata meta = {0};
+  volatile int result = 0;
+
+  if (config)
+    {
+      config->type = RIG_STREAM_TYPE_IQ_RX;
+      config->format = RIG_STREAM_FORMAT_IQ_CF32;
+    }
+  result += rig_stream_read_metadata (rig, stream, &meta);
+  result += (meta.field_mask & RIG_STREAM_META_CENTER_FREQ) ? (int) meta.center_freq : 0;
+  result += info.time_valid + (int) info.sample_index + (int) info.seconds
+    + (int) info.picoseconds;
+  result += info.time_source == RIG_STREAM_TIME_SRC_HOST
+    || info.time_source == RIG_STREAM_TIME_SRC_GPS
+    || info.time_source == RIG_STREAM_TIME_SRC_NTP
+    || info.time_source == RIG_STREAM_TIME_SRC_PTP;
+  rig_stream_config_free (config);
+  return result;
+}
+" WSJT_HAMLIB_IQ_API_LINKS)
+  cmake_pop_check_state ()
+  if (WSJT_HAMLIB_IQ_API_LINKS)
+    set (HAVE_HAMLIB_IQ_API 1)
+  endif ()
+endif ()
+
 if (WSJT_HAMLIB_STREAMING STREQUAL "ON" AND NOT HAVE_HAMLIB_STREAM_API)
   message (FATAL_ERROR
     "The selected Hamlib headers and library do not provide the stream API "
@@ -195,6 +239,7 @@ if (WSJT_HAMLIB_STREAMING STREQUAL "ON" AND NOT HAVE_HAMLIB_STREAM_API)
     "Use matching headers and library from a Hamlib build with rig_stream_* support.")
 endif ()
 message (STATUS "Direct Hamlib network audio: ${HAVE_HAMLIB_STREAM_API} (WSJT_HAMLIB_STREAMING=${WSJT_HAMLIB_STREAMING})")
+message (STATUS "Radio IQ over Hamlib: ${HAVE_HAMLIB_IQ_API}")
 
 find_package (Usb REQUIRED)
 

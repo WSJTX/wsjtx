@@ -101,6 +101,11 @@ bool TransceiverFactory::may_have_hamlib_audio_tx (QString const& name) const
   return supported_transceivers ()[name].may_have_hamlib_audio_tx_;
 }
 
+bool TransceiverFactory::may_have_radio_iq (QString const& name) const
+{
+  return supported_transceivers ()[name].may_have_radio_iq_;
+}
+
 std::unique_ptr<Transceiver> TransceiverFactory::create (
   ParameterPack const& params, QThread * target_thread,
   std::shared_ptr<HamlibStreamSession> * stream_session)

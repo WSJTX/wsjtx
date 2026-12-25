@@ -19,6 +19,9 @@ class HamlibTransceiver final
 
 public:
   static void register_transceivers (logger_type *, TransceiverFactory::Transceivers *);
+  // Routes Hamlib's log to the logger; do_ptt's interlock refusal check
+  // depends on it.
+  static void install_log_callback (logger_type *);
   static void unregister_transceivers ();
 
   explicit HamlibTransceiver (logger_type *, unsigned model_number, TransceiverFactory::ParameterPack const&,
@@ -28,6 +31,15 @@ public:
   ~HamlibTransceiver ();
 
   std::shared_ptr<HamlibStreamSession> streamSession () const;
+
+  // With the radio's IQ stream in use, a PTT-on that the radio refuses with
+  // an interlock message leaves the rig open (closing it would also lose the
+  // stream and its slice). Set when the IQ receiver is created; tests set it
+  // directly.
+  void treat_interlock_as_refusal (bool on) { interlock_refusal_ = on; }
+
+  // The dial the IQ receive audio is made around, 0 without an IQ receiver (for tests).
+  double iq_dial_hz () const;
 
 private:
   void load_user_settings ();
@@ -39,12 +51,20 @@ private:
   void restore_rx_mode ();
   void do_ptt (bool) override;
   void do_tune (bool) override;
+  void do_audio (bool) override;
+  void do_period (double) override;
+  void do_rx_antenna (int) override;
+  bool do_iq_center (double) override;
+  void do_iq_attenuation (int) override;
+  void do_tx_antenna (int) override;
+  void do_blocksize (qint32) override;
 
   void do_poll () override;
   bool frequency_readback_expected (RigFrequency::Path, Frequency) const override;
   bool mode_readback_expected () const override;
 
   bool ptt_on_ = false;
+  bool interlock_refusal_ = false;
   bool do_pwr_ = false;
   bool do_swr_ = false;
 
