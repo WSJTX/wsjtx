@@ -544,6 +544,6 @@ private:
   }
 };
 
-QTEST_MAIN (TestBWFFile)
+QTEST_GUILESS_MAIN (TestBWFFile)
 
 #include "test_bwf_file.moc"
