@@ -578,12 +578,12 @@ private:
 
   Q_SLOT void radioInterlockRefusalIsNotARigFailure ()
   {
+    QStringList notices;
     RigFixture fixture {RIG_VFO_A};
     QVERIFY (fixture.registered);
     // as the application has it: wrapped in TxInhibitTransceiver, which must pass the notice on
     auto& hamlib = fixture.start (false, true);
     hamlib.treat_interlock_as_refusal (true);
-    QStringList notices;
     QObject::connect (fixture.transceiver.get (), &Transceiver::receiveStatus,
                       [&] (QString const& text) { notices << text; });
     QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
@@ -613,6 +613,7 @@ private:
 
   Q_SLOT void aPttOffRefusedAfterOurOwnKeyDownFailsTheRigEvenWithTheInterlockText ()
   {
+    QStringList notices;
     RigFixture fixture {RIG_VFO_A};
     QVERIFY (fixture.registered);
     auto& hamlib = fixture.start (false, true);
@@ -628,7 +629,6 @@ private:
 
     // the interlock text in the shared history does not show that the radio stopped transmitting
     fixture.ptt_error = "Interlock is preventing transmission";
-    QStringList notices;
     QObject::connect (fixture.transceiver.get (), &Transceiver::receiveStatus,
                       [&] (QString const& text) { notices << text; });
     fixture.state.ptt (false);
@@ -697,6 +697,7 @@ private:
 
   Q_SLOT void interlockRefusalIsRecognisedWhenTheHistoryNoLongerHasItsText ()
   {
+    QStringList notices;
     RigFixture fixture {RIG_VFO_A};
     QVERIFY (fixture.registered);
     // the log callback the application installs at start-up
@@ -707,7 +708,6 @@ private:
     });
     auto& hamlib = fixture.start (false, true);
     hamlib.treat_interlock_as_refusal (true);
-    QStringList notices;
     QObject::connect (fixture.transceiver.get (), &Transceiver::receiveStatus,
                       [&] (QString const& text) { notices << text; });
     fixture.state.online (true);
@@ -793,12 +793,12 @@ private:
 
   Q_SLOT void aRefusalWithoutTheInterlockTextIsNotARigFailure ()
   {
+    QStringList notices;
     RigFixture fixture {RIG_VFO_A};
     QVERIFY (fixture.registered);
     auto& hamlib = fixture.start ();
     hamlib.treat_interlock_as_refusal (true);
     QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
-    QStringList notices;
     QObject::connect (fixture.transceiver.get (), &Transceiver::receiveStatus,
                       [&] (QString const& text) { notices << text; });
     fixture.state.online (true);
