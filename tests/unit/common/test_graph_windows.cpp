@@ -141,6 +141,69 @@ private slots:
   void fastGraph () {checkGraph<FastGraph> ("FastGraph", "gainSlider");}
   void echoGraph () {checkGraph<EchoGraph> ("EchoGraph", "binsPerPixelSpinBox");}
 
+  void echoScaleLabelsStayInsideAndSeparated ()
+  {
+    EPlotter plot;
+    plot.setPlotAppearance (Theme::Id::Light);
+    plot.setAttribute (Qt::WA_DontShowOnScreen);
+    for (int bins : {1, 2, 4})
+      {
+        plot.m_binsPerPixel = bins;
+        for (int width : {340, 625, 2450})
+          {
+            plot.resize (width, 160);
+            plot.show ();
+            plot.DrawOverlay ();
+            QCoreApplication::processEvents ();
+            auto const image = renderAtDeviceDpr (plot);
+            qreal const dpr = image.devicePixelRatio ();
+            int const yBegin = qRound (3 * dpr);
+            int const yEnd = qRound (16 * dpr);
+            int const rightInside = std::max (0, qRound ((width - 2) * dpr));
+            auto hasInkAtColumn = [&] (int px) {
+              for (int py = yBegin; py <= yEnd && py < image.height (); ++py)
+                if (image.pixelColor (px, py) != Qt::white) return true;
+              return false;
+            };
+            QVERIFY2 (!hasInkAtColumn (rightInside),
+                      qPrintable (QString {"Right-edge label crossed border at w=%1 bpp=%2"}.arg (width).arg (bins)));
+            int const xBegin = qRound (1 * dpr);
+            int const xEnd = std::min (image.width () - 1, qRound ((width - 2) * dpr));
+            int runs = 0;
+            int minGap = width;
+            int gap = 0;
+            bool inRun = false;
+            for (int px = xBegin; px <= xEnd; ++px)
+              {
+                bool const ink = hasInkAtColumn (px);
+                if (ink)
+                  {
+                    if (!inRun)
+                      {
+                        if (runs > 0) minGap = std::min (minGap, gap);
+                        ++runs;
+                        inRun = true;
+                      }
+                    gap = 0;
+                  }
+                else if (inRun)
+                  {
+                    // Allow small inter-character gaps within one multi-digit label (e.g. "-250").
+                    ++gap;
+                    if (gap >= qRound (4 * dpr)) inRun = false;
+                  }
+                else if (runs > 0)
+                  {
+                    ++gap;
+                  }
+              }
+            QVERIFY2 (runs >= 3, qPrintable (QString {"Too few scale labels (%1) at w=%2 bpp=%3"}.arg (runs).arg (width).arg (bins)));
+            QVERIFY2 (minGap >= qRound (4 * dpr),
+                      qPrintable (QString {"Labels overlapped (gap=%1) at w=%2 bpp=%3"}.arg (minGap).arg (width).arg (bins)));
+          }
+      }
+  }
+
   void echoControlsAtMinimumWidth ()
   {
     QTemporaryDir directory;

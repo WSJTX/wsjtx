@@ -2,7 +2,7 @@
 #include "PlotterHiDpi.hpp"
 #include "commons.h"
 #include <algorithm>
-#include <math.h>
+#include <cmath>
 #include <QEvent>
 #include <QPainter>
 #include <utility>
@@ -251,7 +251,6 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
     painter.drawLine(0,y,m_w,y);
   }
 
-  QRect rect0;
   bool const lightScale = (m_plotTheme == Theme::Id::Light);
   m_ScalePixmap.fill (plotBackground (lightScale ? Qt::white : Qt::black));
   QPainter painter0(&m_ScalePixmap);
@@ -278,29 +277,27 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
     painter0.drawLine(x,24,x,30);
   }
 
-//draw frequency values
-  MakeFrequencyStrs();
-  for( int i=0; i<=m_hdivs; i++) {
-    if(0==i) {
-      //left justify the leftmost text
-      x = (int)( (float)i*pixPerHdiv);
-      rect0.setRect(x,0, (int)pixPerHdiv, 20);
-      painter0.drawText(rect0, Qt::AlignLeft|Qt::AlignVCenter,
-                       m_HDivText[i]);
+  int const maxWidth = std::max (metrics.horizontalAdvance (QString::number (m_StartFreq)),
+                                 metrics.horizontalAdvance (QString::number (m_StartFreq + m_hdivs * m_freqPerDiv)));
+  int const step = pixPerHdiv > 0.0f
+    ? std::max (1, static_cast<int> (std::ceil ((maxWidth + 6.0) / pixPerHdiv)))
+    : 1;
+  int const startDiv = m_freqPerDiv > 0 ? m_StartFreq / m_freqPerDiv : 0;
+  int lastRight = -1;
+  for (int i = 0; i <= m_hdivs; ++i) {
+    if ((startDiv + i) % step != 0) continue;
+    auto const label = QString::number (m_StartFreq + i * m_freqPerDiv);
+    int const width = metrics.horizontalAdvance (label);
+    int const left = i == 0 ? 1 : int (i * pixPerHdiv) - width / 2;
+    if (left + width >= m_w) break;
+    if (i == 0 && step <= m_hdivs) {
+      auto const nextLabel = QString::number (m_StartFreq + step * m_freqPerDiv);
+      int const nextLeft = int (step * pixPerHdiv) - metrics.horizontalAdvance (nextLabel) / 2;
+      if (left + width + 6 > nextLeft) continue;
     }
-    else if(m_hdivs == i) {
-      //right justify the rightmost text
-      x = (int)( (float)i*pixPerHdiv - pixPerHdiv);
-      rect0.setRect(x,0, (int)pixPerHdiv, 20);
-      painter0.drawText(rect0, Qt::AlignRight|Qt::AlignVCenter,
-                       m_HDivText[i]);
-    } else {
-      //center justify the rest of the text
-      x = (int)( (float)i*pixPerHdiv - pixPerHdiv/2);
-      rect0.setRect(x,0, (int)pixPerHdiv, 20);
-      painter0.drawText(rect0, Qt::AlignHCenter|Qt::AlignVCenter,
-                       m_HDivText[i]);
-    }
+    if (lastRight >= 0 && left < lastRight + 4) continue;
+    painter0.drawText (QRect {left, 0, width, 20}, Qt::AlignCenter, label);
+    lastRight = left + width;
   }
 
 /*
@@ -309,15 +306,6 @@ void EPlotter::DrawOverlay()                                 //DrawOverlay()
   x = XfromFreq(m_TxFreq);
   painter0.drawLine(x,17,x,30);
 */
-}
-
-void EPlotter::MakeFrequencyStrs()                       //MakeFrequencyStrs
-{
-  float freq;
-  for(int i=0; i<=m_hdivs; i++) {
-    freq=m_StartFreq + i*m_freqPerDiv;
-    m_HDivText[i].setNum((int)freq);
-  }
 }
 
 int EPlotter::XfromFreq(float f)                               //XfromFreq()

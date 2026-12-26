@@ -68,7 +68,6 @@ protected:
 private:
 
   void ensureBackingPixmaps (bool forceRedraw, bool triggerUpdate);
-  void MakeFrequencyStrs();
   int XfromFreq(float f);
   float FreqfromX(int x);
   qint64 RoundFreq(qint64 freq, int resolution);
@@ -86,7 +85,6 @@ private:
   QSize   m_Size;
   qreal   m_dpr {0.0};
   QString m_Str;
-  QString m_HDivText[483];
 
   double  m_fftBinWidth;
 
