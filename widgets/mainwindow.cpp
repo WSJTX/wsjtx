@@ -5,6 +5,7 @@
 #include <QAudioOutput>
 #include <QSound>
 #include <QCoreApplication>
+#include <QSignalBlocker>
 #include <cinttypes>
 #include <cstring>
 #include <cmath>
@@ -1989,7 +1990,11 @@ void MainWindow::readSettings()
   outBufSize=m_settings->value("OutBufSize",4096).toInt();
   ui->cbHoldTxFreq->setChecked (m_settings->value ("HoldTxFreq", false).toBool ());
   HoldTxFreqStatus = m_settings->value ("HoldTxFreq", false).toBool ();
-  ui->cbCQonly->setChecked (m_settings->value ("CQonly", false).toBool ());
+  {
+    // Restoring this display filter must not request a decode before jt9 is running.
+    QSignalBlocker blocker {ui->cbCQonly};
+    ui->cbCQonly->setChecked (m_settings->value ("CQonly", false).toBool ());
+  }
   ui->cbBypass->setChecked (m_settings->value ("BypassFilters", false).toBool ());
   m_pwrBandTxMemory=m_settings->value("pwrBandTxMemory").toHash();
   m_pwrBandTuneMemory=m_settings->value("pwrBandTuneMemory").toHash();
