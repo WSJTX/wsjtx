@@ -16,6 +16,7 @@ class OperatingBandApplicationTestController final : public QObject
 {
 public:
   OperatingBandApplicationTestController (MainWindow *, DecoderBackend *, QObject * parent = nullptr);
+  static void stopFixtures ();
   static QString prepareSettings (QSettings *);
   void begin ();
   bool succeeded () const {return succeeded_;}

@@ -11,6 +11,8 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QProcess>
+#include <QScopeGuard>
+#include "tests/integration/GuiTestWorkspace.hpp"
 #include <QSaveFile>
 #include <QTemporaryDir>
 
@@ -245,10 +247,20 @@ QString MainWindow::checkFoxHoundExchangeTest (QString const& station)
           QTemporaryDir audio;
           require (audio.isValid (), "Cannot create the exchange audio directory.");
           QProcess hound, compoundHound;
+          auto const stopPeers = qScopeGuard ([&] {
+            for (auto * peer : {&hound, &compoundHound})
+              if (peer->state () != QProcess::NotRunning)
+                {
+                  peer->kill ();
+                  peer->waitForFinished (2000);
+                }
+          });
           for (auto * child : {&hound, &compoundHound})
             {
               auto const role = child == &hound ? QString {"hound"} : QString {"compound"};
               auto environment = QProcessEnvironment::systemEnvironment ();
+              require (GuiTest::prepare (environment, QDir {environment.value ("WSJT_TEST_ROOT")}, role),
+                       "Cannot prepare the station profile.");
               environment.insert ("WSJTX_FOX_HOUND_AUDIO", audio.path ());
               child->setProcessEnvironment (environment);
               child->setProcessChannelMode (QProcess::ForwardedChannels);

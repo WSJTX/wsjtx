@@ -12,6 +12,7 @@
 
 #include <QApplication>
 #include <QAction>
+#include <QScopeGuard>
 #include <QActionGroup>
 #include <QProcessEnvironment>
 #include <QTemporaryFile>
@@ -813,6 +814,9 @@ int main(int argc, char *argv[])
         throw std::runtime_error {"Invalid initial test settings sync"};
       if (companion_test)
         multi_settings.settings ()->setValue ("MainWindow/LiveCQViewDisplayed", true);
+      auto const release_radio = qScopeGuard ([operating_band_test] {
+        if (operating_band_test) OperatingBandApplicationTestController::stopFixtures ();
+      });
       if (scripted_radio_test)
         {
           auto const error = operating_band_test
@@ -833,7 +837,6 @@ int main(int argc, char *argv[])
         }
       if (fox_hound_exchange_test)
         {
-          qputenv ("WSJT_QMAP_SHARED_MEMORY_KEY", a.applicationName ().toUtf8 ());
           auto * settings = multi_settings.settings ();
           auto const error = BestSPApplicationTestController::prepareSettings (settings);
           if (!error.isEmpty ()) throw std::runtime_error {error.toStdString ()};

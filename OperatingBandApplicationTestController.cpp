@@ -285,6 +285,14 @@ namespace
   };
 }
 
+void OperatingBandApplicationTestController::stopFixtures ()
+{
+  auto& server = refusingProxy ().server;
+  server.close ();
+  qDeleteAll (server.findChildren<QTcpSocket *> (QString {}, Qt::FindDirectChildrenOnly));
+  rigctld ().stop ();
+}
+
 QString OperatingBandApplicationTestController::prepareSettings (QSettings * settings)
 {
   auto const error = BestSPApplicationTestController::prepareSettings (settings);
@@ -664,9 +672,7 @@ void OperatingBandApplicationTestController::prepare ()
         && final_state.rx == 144100000 && window_->m_rigState.frequency () == 144100000;
       // Drop the proxy's connections before the radio, so closing the rig at
       // exit finds nothing to wait for.
-      refusingProxy ().server.close ();
-      qDeleteAll (refusingProxy ().server.findChildren<QTcpSocket *> (QString {}, Qt::FindDirectChildrenOnly));
-      rigctld ().stop ();
+      stopFixtures ();
       finish (ok, ok ? "A saved dial outside the radio's range was not sent; the dial followed the radio "
                        "and a later request was accepted."
                      : "A saved dial outside the radio's range was sent or locked out later requests.");

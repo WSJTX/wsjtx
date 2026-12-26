@@ -1351,17 +1351,15 @@ if (WSJT_ENABLE_TESTS)
     OperatingBandApplicationTestController.cpp)
   target_compile_definitions (wsjtx PRIVATE WSJT_ENABLE_LIVE_AUDIO_TEST=1)
   target_sources (wsjtx PRIVATE tests/integration/companion_panels.cpp)
-  add_test (NAME test_wsjtx_companion_panels
-    COMMAND $<TARGET_FILE:wsjtx> --test-mode --startup-smoke-test --rig-name CTEST-COMPANIONS)
+  wsjt_gui_test (test_wsjtx_companion_panels 45 $<TARGET_FILE:wsjtx> --test-mode --startup-smoke-test --rig-name CTEST-COMPANIONS)
   set_tests_properties (test_wsjtx_companion_panels PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_COMPANION_PANELS_TEST=1;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_companion_panels"
-    LABELS "gui;integration" TIMEOUT 45)
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_COMPANION_PANELS_TEST=1"
+    LABELS "gui;integration")
   target_sources (wsjtx PRIVATE tests/integration/contest_log/reopen.cpp)
-  add_test (NAME test_wsjtx_contest_log_reopen
-    COMMAND $<TARGET_FILE:wsjtx> --contest-log-test --rig-name CTEST-CONTEST-LOG)
+  wsjt_gui_test (test_wsjtx_contest_log_reopen 45 $<TARGET_FILE:wsjtx> --contest-log-test --rig-name CTEST-CONTEST-LOG)
   set_tests_properties (test_wsjtx_contest_log_reopen PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_contest_log"
-    LABELS "gui;integration" TIMEOUT 45)
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    LABELS "gui;integration")
   if (WSJT_ENABLE_UPDATE_CHECK)
     target_sources (wsjtx PRIVATE tests/integration/update_check/preferences.cpp)
     wsjt_gui_test (test_wsjtx_update_preferences 45 $<TARGET_FILE:wsjtx> --update-check-test --rig-name CTEST-UPDATE)
@@ -1606,36 +1604,22 @@ if (WSJT_ENABLE_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSS
 endif ()
 
 if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS)
-  add_test (NAME test_wsjtx_fox_hound_exchange
-    COMMAND $<TARGET_FILE:wsjtx> --fox-hound-exchange-test fox --rig-name CTEST-FOX)
+  wsjt_gui_test (test_wsjtx_fox_hound_exchange 90 $<TARGET_FILE:wsjtx> --fox-hound-exchange-test fox --rig-name CTEST-FOX)
   set_tests_properties (test_wsjtx_fox_hound_exchange PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-    LABELS "gui;qso;ft8;integration" PROCESSORS 3 TIMEOUT 90)
+    LABELS "gui;qso;ft8;integration" PROCESSORS 3)
 
   foreach (profile IN ITEMS automatic prompt disabled automatic-keep prompt-keep disabled-keep
       automatic-keep-call automatic-keep-grid)
-    set (qso_test_root "${CMAKE_BINARY_DIR}/Testing/QsoCompletion/${profile}")
-    file (MAKE_DIRECTORY
-      "${qso_test_root}/config" "${qso_test_root}/data"
-      "${qso_test_root}/cache" "${qso_test_root}/tmp")
-    set (qso_test_environment
-      "XDG_CONFIG_HOME=${qso_test_root}/config"
-      "XDG_DATA_HOME=${qso_test_root}/data"
-      "XDG_CACHE_HOME=${qso_test_root}/cache"
-      "QT_QPA_PLATFORM=offscreen"
-      "WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-qso-completion-${profile}")
-    if (NOT APPLE)
-      list (APPEND qso_test_environment "TMPDIR=${qso_test_root}/tmp")
-    endif ()
+    set (qso_test_environment "QT_QPA_PLATFORM=offscreen")
     if (WSJT_ENABLE_TSAN)
       list (APPEND qso_test_environment "TSAN_OPTIONS=${wsjt_tsan_gui_options}")
     endif ()
-    add_test (NAME test_wsjtx_qso_completion_${profile}
-      COMMAND $<TARGET_FILE:wsjtx> --test-mode --qso-completion-test ${profile}
+    wsjt_gui_test (test_wsjtx_qso_completion_${profile} 30 $<TARGET_FILE:wsjtx> --test-mode --qso-completion-test ${profile}
         --rig-name CTEST-QSO-COMPLETION-${profile})
     set_tests_properties (test_wsjtx_qso_completion_${profile} PROPERTIES
       ENVIRONMENT "${qso_test_environment}" LABELS "gui;qso;integration"
-      PROCESSORS 1 TIMEOUT 30)
+      PROCESSORS 1)
   endforeach ()
 endif ()
 
