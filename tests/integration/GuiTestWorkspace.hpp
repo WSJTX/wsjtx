@@ -20,14 +20,19 @@ namespace GuiTest
     for (auto const& base : {qEnvironmentVariable ("WSJT_TEST_BASE"), QDir::tempPath (), fallback})
       {
         if (!QDir::isAbsolutePath (base) || !QFileInfo {base}.isDir ()) continue;
-        auto root = std::make_unique<QTemporaryDir> (QDir {base}.filePath ("wj-XXXXXX"));
+        auto const parent = QDir {base}.canonicalPath ();
+        if (parent.isEmpty ()) continue;
+        auto const pattern = QDir {parent}.filePath ("wj-XXXXXX");
+#ifdef Q_OS_WIN
+        // Leave room for role names, recordings, backups and lock suffixes.
+        if (pattern.size () > 150) continue;
+#else
+        if (QFile::encodeName (pattern).size () > 360) continue;
+#endif
+        auto root = std::make_unique<QTemporaryDir> (pattern);
         if (!root->isValid ()) continue;
         auto const path = QDir {root->path ()}.canonicalPath ();
-        if (path.isEmpty () || QFile::encodeName (path).size () > 360) continue;
-#ifdef Q_OS_WIN
-        // Reserve room for the role, generated recording names, backups and lock suffixes.
-        if (path.size () > 150) continue;
-#endif
+        if (path.isEmpty () || QDir {path}.absolutePath () != root->path ()) continue;
         return root;
       }
     return {};

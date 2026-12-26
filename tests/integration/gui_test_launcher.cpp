@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QLockFile>
 #include <QProcess>
+#include <QSharedMemory>
 #include <QThread>
 #include <iostream>
 #ifdef Q_OS_WIN
@@ -16,6 +17,10 @@
 #else
 #include <signal.h>
 #include <unistd.h>
+#ifdef Q_OS_LINUX
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#endif
 #endif
 
 namespace
@@ -65,6 +70,17 @@ namespace
       }
     if (!passed)
       {
+#ifndef Q_OS_WIN
+        // A killed Qt client cannot detach its System V segment. Use the
+        // same key directory after confirming the whole process tree exited.
+        if (!qputenv ("TMPDIR", QFile::encodeName (profile.filePath ("tmp")))) return false;
+        QSharedMemory qmap {"wj-" + id + "-" + profile.dirName ()};
+        if (qmap.attach ())
+          {
+            if (!qmap.detach ()) return false;
+          }
+        else if (qmap.error () != QSharedMemory::NotFound) return false;
+#endif
         QFile writer {ini + ".lock"};
         auto const owner = writer.open (QIODevice::ReadOnly) ? writer.readLine (32).trimmed () : QByteArray {};
         std::cerr << "role=" << profile.dirName ().toStdString ()
@@ -130,6 +146,10 @@ namespace
 #else
     bool prepare ()
     {
+#ifdef Q_OS_LINUX
+      // Container PID 1 need not reap orphaned decoder processes.
+      if (prctl (PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)) return false;
+#endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
       setChildProcessModifier ([] {if (setpgid (0, 0)) _exit (125);});
 #endif
@@ -137,7 +157,15 @@ namespace
       return true;
     }
 
-    bool empty () const {return group_ <= 0 || (::kill (-group_, 0) < 0 && errno == ESRCH);}
+    bool empty () const
+    {
+      if (group_ <= 0) return true;
+#ifdef Q_OS_LINUX
+      if (state () == NotRunning)
+        while (waitpid (-group_, nullptr, WNOHANG) > 0) {}
+#endif
+      return ::kill (-group_, 0) < 0 && errno == ESRCH;
+    }
     void stopTree ()
     {
       if (group_ <= 0) return;
