@@ -8,6 +8,11 @@ class TestWindowGeometry : public QObject
 {
   Q_OBJECT
 
+  struct GeometryWindow : MultiGeometryWidget<2>
+  {
+    void change_layout (std::size_t) override {}
+  };
+
 private slots:
   void reachableFrame_data ()
   {
@@ -80,13 +85,55 @@ private slots:
       }
   }
 
+  void carriedGeometrySurvivesStartupLayout ()
+  {
+    GeometryWindow window;
+    QWidget source;
+    source.resize (300, 200);
+    auto const standalone = source.saveGeometry ();
+    source.resize (350, 250);
+    window.geometries (1, {QByteArray {}, standalone}, source.saveGeometry ());
+    window.setMinimumSize (400, 300);
+    window.show ();
+    QCOMPARE (window.size (), QSize (400, 300));
+    QCOMPARE (window.geometries ()[1], standalone);
+    window.setMinimumWidth (420);
+    QCOMPARE (window.geometries ()[1], standalone);
+    window.resize (470, 350);
+    window.resize (420, 300);
+    QCOMPARE (window.geometries ()[1], window.saveGeometry ());
+  }
+
+  void movingBackKeepsViewGeometry ()
+  {
+    GeometryWindow window;
+    window.show ();
+    window.select_geometry (1, true);
+    auto const start = window.pos ();
+    window.move (start + QPoint {20, 10});
+    window.move (start);
+    QCOMPARE (window.geometries ()[1], window.saveGeometry ());
+  }
+
+  void invalidCarriedGeometryFallsBackToView ()
+  {
+    GeometryWindow window;
+    QWidget source;
+    source.resize (320, 240);
+    auto const normal = source.saveGeometry ();
+    source.resize (380, 260);
+    window.geometries (1, {normal, source.saveGeometry ()}, QByteArray {"invalid"});
+    QCOMPARE (window.size (), source.size ());
+    QVERIFY (!window.carriesGeometry ());
+    window.geometries (1, {normal, {}}, QByteArray {"invalid"});
+    QCOMPARE (window.size (), QSize (320, 240));
+    QVERIFY (window.geometries ()[1].isEmpty ());
+  }
+
   void restoresSelectedLayout ()
   {
     auto const workArea = QGuiApplication::primaryScreen ()->availableGeometry ();
-    struct Window : MultiGeometryWidget<2>
-    {
-      void change_layout (std::size_t) override {}
-    } window;
+    GeometryWindow window;
     QWidget saved;
     saved.setGeometry (QRect {workArea.topLeft () + QPoint {90, 100}, QSize {300, 200}});
     auto const visible = saved.saveGeometry ();

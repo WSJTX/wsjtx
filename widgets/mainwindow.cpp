@@ -6840,9 +6840,15 @@ bool MainWindow::pendingCqAutoRespondIntent() const
     && selectedTxMessage().contains(cq_or_qrz_message_regexp);
 }
 
+bool MainWindow::hasDockedPanels () const
+{
+  // The operating controls occupy the central dock area in every layout.
+  return m_dockWorkspace->manager ()->openedDockAreas ().size () > 1;
+}
+
 void MainWindow::on_actionSWL_Mode_triggered (bool checked)
 {
-  select_geometry (checked ? 1 : ui->cbMenus->isChecked () ? 0 : 2);
+  select_geometry (checked ? 1 : ui->cbMenus->isChecked () ? 0 : 2, hasDockedPanels ());
 }
 
 void MainWindow::trim_view (bool checked)
@@ -16925,7 +16931,7 @@ void MainWindow::updateHoundVerificationStyle ()
 
 void MainWindow::on_cbMenus_toggled(bool b)
 {
-  select_geometry (!b ? 2 : ui->actionSWL_Mode->isChecked () ? 1 : 0);
+  select_geometry (!b ? 2 : ui->actionSWL_Mode->isChecked () ? 1 : 0, hasDockedPanels ());
 }
 
 void MainWindow::on_cbAutoSeq_toggled(bool b)

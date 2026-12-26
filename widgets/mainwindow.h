@@ -1050,6 +1050,7 @@ private:
   void auto_sequence (DecodedText const& message, unsigned start_tolerance, unsigned stop_tolerance,
                       bool excludeCqReply = false);
   void trim_view (bool b);
+  bool hasDockedPanels () const;
   void updateDecodeTitles (bool menus);
   void foxTest();
   void setColorHighlighting();
@@ -2095,6 +2096,7 @@ private:
 
   //---------------------------------------------------- private functions
   void readSettings();
+  void readViewSettings ();
   void configureModeControlsLayout();
   void updateModeControlsLayout();
   void applyApplicationStyle(QFont const&);

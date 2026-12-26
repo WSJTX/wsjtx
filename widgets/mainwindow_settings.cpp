@@ -46,33 +46,13 @@ void MainWindow::writeSettings()
   m_astroController.write_settings ();
   if (m_astroWidget && m_astroWidget->isVisible ()) m_astroWidget->save_position ();
   m_settings->beginGroup("MainWindow");
-  if (ui->actionSWL_Mode->isChecked ())
-    {
-      m_settings->setValue ("SWLView", true);
-      m_settings->setValue ("ShowMenus", ui->cbMenus->isChecked ());
-      m_settings->setValue ("geometry", geometries ()[0]);
-      m_settings->setValue ("SWLModeGeometry", saveGeometry ());
-      m_settings->setValue ("geometryNoControls", geometries ()[2]);
-    }
-  else
-    {
-      if (ui->cbMenus->isChecked())
-        {
-          m_settings->setValue ("SWLView", ui->actionSWL_Mode->isChecked ());
-          m_settings->setValue ("ShowMenus", true);
-          m_settings->setValue ("geometry", saveGeometry ());
-          m_settings->setValue ("SWLModeGeometry", geometries ()[1]);
-          m_settings->setValue ("geometryNoControls", geometries ()[2]);
-        }
-      else
-        {
-          m_settings->setValue ("SWLView", ui->actionSWL_Mode->isChecked ());
-          m_settings->setValue ("ShowMenus", false);
-          m_settings->setValue ("geometry", geometries ()[0]);
-          m_settings->setValue ("SWLModeGeometry", geometries ()[1]);
-          m_settings->setValue ("geometryNoControls", saveGeometry ());
-        }
-    }
+  auto const views = geometries ();
+  m_settings->setValue ("SWLView", ui->actionSWL_Mode->isChecked ());
+  m_settings->setValue ("ShowMenus", ui->cbMenus->isChecked ());
+  m_settings->setValue ("geometry", views[0]);
+  m_settings->setValue ("SWLModeGeometry", views[1]);
+  m_settings->setValue ("geometryNoControls", views[2]);
+  m_settings->setValue ("CarriedGeometry", carriesGeometry () ? saveGeometry () : QByteArray {});
   m_settings->setValue ("state", saveState ());
   m_settings->setValue("MRUdir", m_path);
   m_settings->setValue("TxFirst",m_txFirst);
@@ -306,6 +286,32 @@ void MainWindow::updateDecodeRuleActions ()
   refreshCallRosterPresentation ();
 }
 
+void MainWindow::readViewSettings ()
+{
+  m_settings->beginGroup("MainWindow");
+  std::array<QByteArray, 3> the_geometries;
+  the_geometries[0] = m_settings->value ("geometry", saveGeometry ()).toByteArray ();
+  the_geometries[1] = m_settings->value ("SWLModeGeometry").toByteArray ();
+  the_geometries[2] = m_settings->value ("geometryNoControls").toByteArray ();
+  auto SWL_mode = m_settings->value ("SWLView", false).toBool ();
+  auto show_menus = m_settings->value ("ShowMenus", true).toBool ();
+  auto current_view_mode = SWL_mode ? 1 : show_menus ? 0 : 2;
+  // Legacy profiles initialized both unused views alike, but always saved the active window.
+  if (!m_settings->contains ("CarriedGeometry") && the_geometries[1] == the_geometries[2])
+    {
+      if (current_view_mode != 1) the_geometries[1].clear ();
+      if (current_view_mode != 2) the_geometries[2].clear ();
+    }
+  ui->actionSWL_Mode->setChecked (SWL_mode);
+  {
+    QSignalBlocker const blocker {ui->cbMenus};
+    ui->cbMenus->setChecked (show_menus);
+  }
+  change_layout (current_view_mode);
+  geometries (current_view_mode, the_geometries, m_settings->value ("CarriedGeometry").toByteArray ());
+  m_settings->endGroup ();
+}
+
 void MainWindow::readSettings()
 {
   m_callRosterModel->setMaxAgeSeconds (m_settings->value (QStringLiteral ("ActiveStations/CallRoster/MaxAgeSeconds"),
@@ -314,19 +320,9 @@ void MainWindow::readSettings()
   ui->cbAutoSeq->setVisible(false);
   ui->respondComboBox->setVisible(false);
 
+  readViewSettings ();
   m_settings->beginGroup("MainWindow");
-  std::array<QByteArray, 3> the_geometries;
-  the_geometries[0] = m_settings->value ("geometry", saveGeometry ()).toByteArray ();
-  the_geometries[1] = m_settings->value ("SWLModeGeometry", saveGeometry ()).toByteArray ();
-  the_geometries[2] = m_settings->value ("geometryNoControls", saveGeometry ()).toByteArray ();
-  auto SWL_mode = m_settings->value ("SWLView", false).toBool ();
-  auto show_menus = m_settings->value ("ShowMenus", true).toBool ();
-  ui->actionSWL_Mode->setChecked (SWL_mode);
-  ui->cbMenus->setChecked (show_menus);
   ui->cbLowerCase->setChecked(m_settings->value("JTTY_LowerCase",false).toBool());
-  auto current_view_mode = SWL_mode ? 1 : show_menus ? 0 : 2;
-  change_layout (current_view_mode);
-  geometries (current_view_mode, the_geometries);
   restoreState (m_settings->value ("state", saveState ()).toByteArray ());
   m_settings->endGroup ();
   m_dockWorkspace->restoreLayout (*m_settings);

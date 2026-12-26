@@ -282,7 +282,9 @@ changed, it shows a message in the status bar instead.
 *SWL Mode* reduces the main window to show just the menus, decodes
 windows, and status bar. You may find this useful when running
 multiple instances of the application. The size and location of the
-main window are saved and recalled independently for this view.
+main window are saved and recalled independently for this view. While
+panels are docked in the main window, entering or leaving *SWL Mode*
+keeps the current window size.
 
 image::view_SWL.png[align="left",alt="View SWL"]
 

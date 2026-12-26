@@ -98,6 +98,29 @@ QString MainWindow::checkCompanionPanelsTest ()
     return "A closed tab did not reopen as a floating window after reset.";
   auto const layout = [] { QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest); };
   QStringList failures;
+  resize (1200, 760);
+  layout ();
+  auto const normal = size ();
+  ui->cbMenus->setChecked (false);
+  layout ();
+  if (size () != normal) failures << "First Menus trim changed the standalone size.";
+  resize (1100, 710);
+  auto const trimmed = size ();
+  ui->cbMenus->setChecked (true);
+  layout ();
+  if (size () != normal) failures << "Menus did not restore the normal size.";
+  ui->actionSWL_Mode->trigger ();
+  layout ();
+  resize (1000, 600);
+  auto const swl = size ();
+  ui->actionSWL_Mode->trigger ();
+  layout ();
+  if (size () != normal) failures << "Leaving SWL did not restore the normal size.";
+  writeSettings ();
+  auto const savedTrim = m_settings->value ("MainWindow/geometryNoControls").toByteArray ();
+  auto const savedSwl = m_settings->value ("MainWindow/SWLModeGeometry").toByteArray ();
+  readViewSettings ();
+
   manager->addDockWidget (ads::BottomDockWidgetArea, m_wideGraphDock);
   area = manager->addDockWidget (ads::RightDockWidgetArea, m_activeStationsDock);
   manager->addDockWidgetTabToArea (m_liveCQViewDock, area);
@@ -113,6 +136,8 @@ QString MainWindow::checkCompanionPanelsTest ()
         && mode != ui->actionFST4W && mode != ui->actionFreqCal;
       resize (1346, mode == ui->actionCW || mode == ui->actionJTTY ? 900 : 757);
       layout ();
+      auto const workspace = size ();
+      auto const decodeHeight = ui->decodedTextBrowser->viewport ()->height ();
       auto const checkView = [&] (QString const& step, bool menus) {
         layout ();
         bool const titles = menus && twoPanes;
@@ -120,10 +145,16 @@ QString MainWindow::checkCompanionPanelsTest ()
             || ui->rh_decodes_title_label->isVisible () != titles
             || ui->rh_decodes_title_label->isHidden () == titles)
           failures << mode->text () + " has incorrect decode titles " + step;
+        if (size () != workspace)
+          failures << QString ("%1 changed from %2x%3 to %4x%5 %6")
+            .arg (mode->text ()).arg (workspace.width ()).arg (workspace.height ())
+            .arg (width ()).arg (height ()).arg (step);
       };
       checkView ("on entry", true);
       ui->cbMenus->setChecked (false);
       checkView ("without Menus", false);
+      if (mode == ui->actionFT8 && ui->decodedTextBrowser->viewport ()->height () <= decodeHeight)
+        failures << "Hiding Menus did not increase Band Activity height.";
       ui->cbMenus->setChecked (true);
       checkView ("after restoring Menus", true);
       ui->actionSWL_Mode->trigger ();
@@ -141,5 +172,183 @@ QString MainWindow::checkCompanionPanelsTest ()
   ui->actionFT8->trigger ();
   ui->cbMenus->setChecked (true);
   layout ();
+  ui->cbMenus->setChecked (false);
+  layout ();
+  auto const docked = size ();
+  writeSettings ();
+  if (m_settings->value ("MainWindow/geometryNoControls").toByteArray () != savedTrim
+      || m_settings->value ("MainWindow/SWLModeGeometry").toByteArray () != savedSwl)
+    failures << "Docked layout changes overwrote the standalone geometries.";
+  resize (width () + 100, height () + 100);
+  readViewSettings ();
+  layout ();
+  if (size () != docked || ui->cbMenus->isChecked ())
+    failures << "Reloading the trimmed workspace lost its size or Menus setting.";
+  ui->actionReset_Window_Layout->trigger ();
+  ui->cbMenus->setChecked (true);
+  layout ();
+  ui->cbMenus->setChecked (false);
+  layout ();
+  if (size () != trimmed) failures << "Menus did not restore the standalone trim size.";
+  manager->addDockWidget (ads::RightDockWidgetArea, m_activeStationsDock);
+  layout ();
+  resize (width () + 80, height () + 80);
+  auto const dockedTrim = size ();
+  ui->actionReset_Window_Layout->trigger ();
+  ui->cbMenus->setChecked (true);
+  layout ();
+  ui->cbMenus->setChecked (false);
+  layout ();
+  if (size () != dockedTrim) failures << "Resizing a docked window with Menus off was not saved for that view.";
+  ui->cbMenus->setChecked (true);
+  layout ();
+  ui->actionSWL_Mode->trigger ();
+  layout ();
+  if (size () != swl) failures << "SWL did not restore its standalone size.";
+  ui->actionSWL_Mode->trigger ();
+  layout ();
+
+  for (bool listening : {false, true})
+    {
+      auto const toggle = [&] {
+        if (listening) ui->actionSWL_Mode->trigger ();
+        else ui->cbMenus->toggle ();
+        layout ();
+      };
+      QString const view = listening ? "SWL" : "Menus off";
+      resize (1240, 780);
+      manager->addDockWidget (ads::RightDockWidgetArea, m_activeStationsDock);
+      layout ();
+      if (manager->openedDockAreas ().size () != 2) return "Expected one dock beside the controls.";
+      auto const original = size ();
+      toggle ();
+      if (listening) m_activeStationsDock->closeDockWidget ();
+      else m_activeStationsDock->setFloating ();
+      layout ();
+      if (manager->openedDockAreas ().size () != 1 || !m_liveCQViewDock->isFloating ())
+        return "Floating or closed panels counted as open main window docks.";
+      resize (1120, 720);
+      auto const resized = size ();
+      writeSettings ();
+      if (!m_settings->value ("MainWindow/CarriedGeometry").toByteArray ().isEmpty ())
+        failures << view + " did not save the standalone resize for its view.";
+      toggle ();
+      if (size () != original) failures << view + " lost normal size after undocking.";
+      readViewSettings ();
+      layout ();
+      if (size () != resized) failures << view + " lost the standalone resize on reload.";
+      toggle ();
+      if (size () != original) failures << view + " lost normal size on reload.";
+    }
+
+  m_settings->setValue ("MainWindow/ShowMenus", false);
+  m_settings->setValue ("MainWindow/SWLView", false);
+  m_settings->remove ("MainWindow/CarriedGeometry");
+  m_settings->remove ("MainWindow/geometryNoControls");
+  auto const fallback = size ();
+  m_settings->setValue ("MainWindow/geometry", saveGeometry ());
+  resize (width () + 100, height () + 100);
+  readViewSettings ();
+  layout ();
+  if (size () != fallback) failures << "Missing Menus-off geometry ignored the saved normal size.";
+  resize (width () + 50, height () + 50);
+  auto const custom = size ();
+  ui->cbMenus->setChecked (true);
+  layout ();
+  if (size () != fallback) failures << "Resizing the fallback view replaced the normal size.";
+  ui->cbMenus->setChecked (false);
+  layout ();
+  if (size () != custom) failures << "Menus did not retain the new standalone size.";
+  ui->cbMenus->setChecked (true);
+  layout ();
+
+  resize (1300, 860);
+  layout ();
+  auto const undockedNormal = size ();
+  ui->cbMenus->setChecked (false);
+  layout ();
+  resize (1100, 710);
+  auto const undockedTrim = size ();
+  manager->addDockWidget (ads::RightDockWidgetArea, m_activeStationsDock);
+  ui->cbMenus->setChecked (true);
+  layout ();
+  m_activeStationsDock->setFloating ();
+  layout ();
+  ui->cbMenus->setChecked (false);
+  layout ();
+  if (size () != undockedTrim) failures << "Docking with Menus off lost its size.";
+  ui->cbMenus->setChecked (true);
+  layout ();
+  if (size () != undockedNormal) failures << "Docking with Menus off replaced the normal size.";
+
+  manager->addDockWidget (ads::BottomDockWidgetArea, m_wideGraphDock);
+  layout ();
+  resize (1300, 900);
+  layout ();
+  auto const waterfallNormal = size ();
+  ui->cbMenus->setChecked (false);
+  ui->actionMSK144->trigger ();
+  layout ();
+  if (hasDockedPanels ()) return "MSK144 left the waterfall docked.";
+  resize (1100, 710);
+  auto const mskTrim = size ();
+  ui->actionFT8->trigger ();
+  ui->cbMenus->setChecked (true);
+  layout ();
+  ui->actionMSK144->trigger ();
+  ui->cbMenus->setChecked (false);
+  layout ();
+  if (size () != mskTrim) failures << "Mode changes with a docked waterfall lost the Menus-off size.";
+  ui->cbMenus->setChecked (true);
+  layout ();
+  if (size () != waterfallNormal) failures << "Mode changes with a docked waterfall replaced the normal size.";
+  ui->actionFT8->trigger ();
+  layout ();
+
+  ui->cbMenus->setChecked (false);
+  layout ();
+  resize (1500, 950);
+  m_wideGraphDock->setFloating ();
+  layout ();
+  auto const undocked = size ();
+  writeSettings ();
+  resize (1200, 760);
+  readViewSettings ();
+  layout ();
+  if (size () != undocked) failures << "Reloading after undocking lost the size on screen.";
+  ui->cbMenus->setChecked (true);
+  layout ();
+
+  // Earlier versions saved their startup size for views that were never used.
+  auto const upgraded = size ();
+  m_settings->setValue ("MainWindow/ShowMenus", true);
+  m_settings->setValue ("MainWindow/geometry", saveGeometry ());
+  resize (900, 700);
+  auto const legacySize = size ();
+  m_settings->setValue ("MainWindow/SWLModeGeometry", saveGeometry ());
+  m_settings->setValue ("MainWindow/geometryNoControls", saveGeometry ());
+  m_settings->remove ("MainWindow/CarriedGeometry");
+  readViewSettings ();
+  layout ();
+  ui->cbMenus->setChecked (false);
+  layout ();
+  if (size () != upgraded) failures << "First Menus trim shrank a window from an earlier version.";
+  ui->cbMenus->setChecked (true);
+  layout ();
+  ui->actionSWL_Mode->trigger ();
+  layout ();
+  if (size () != upgraded) failures << "First SWL entry shrank a window from an earlier version.";
+  ui->actionSWL_Mode->trigger ();
+  layout ();
+  for (bool listening : {false, true})
+    {
+      resize (upgraded);
+      m_settings->setValue ("MainWindow/SWLView", listening);
+      m_settings->setValue ("MainWindow/ShowMenus", false);
+      readViewSettings ();
+      layout ();
+      if (size () != legacySize)
+        failures << (listening ? "Upgrading lost the active SWL size." : "Upgrading lost the active Menus-off size.");
+    }
   return failures.join ('\n');
 }
