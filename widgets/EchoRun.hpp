@@ -4,21 +4,29 @@
 class EchoRun
 {
 public:
-  void transmitted () { transmitted_ = true; }
-  void reset () { transmitted_ = false; }
+  void transmitted () { state_ = State::AwaitingReturn; }
+  void reset () { state_ = State::Idle; }
 
   // Enable Tx can go off before the last reflected signal is measured.
-  bool useOwnPath (bool autoTx) const { return autoTx || transmitted_; }
+  bool useOwnPath (bool autoTx) const { return autoTx || state_ == State::AwaitingReturn; }
 
   bool finishMeasurement (bool autoTx)
   {
-    if (autoTx || !transmitted_) return false;
+    if (state_ != State::AwaitingReturn) return false;
+    state_ = State::Measured;
+    return !autoTx && stopIfMeasured ();
+  }
+
+  bool stopIfMeasured ()
+  {
+    if (state_ != State::Measured) return false;
     reset ();
     return true;
   }
 
 private:
-  bool transmitted_ = false;
+  enum class State { Idle, AwaitingReturn, Measured };
+  State state_ {State::Idle};
 };
 
 #endif

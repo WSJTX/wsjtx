@@ -3530,6 +3530,7 @@ void MainWindow::dataSink(qint64 frames)
 
   if(bCallDecoder) {
     if(m_mode=="Echo") {
+      if (!m_diskData && !m_monitoring && !m_auto) return;
       float dBerr=0.0;
       int nfrit = astroDataEnabled () ? m_astroController.nfRIT () : 0;
       int nauto = m_diskData ? m_auto : m_echoRun.useOwnPath (m_auto);

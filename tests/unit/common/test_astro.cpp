@@ -525,7 +525,14 @@ void TestAstro::computes_doppler_corrections ()
   auto const echo_running = echo (true);
   run.transmitted ();
   QVERIFY (!run.finishMeasurement (true));
+  QCOMPARE (echo (false).dop, dx.dop);
+  QCOMPARE (echo (false).width, dx.width);
+  QVERIFY (run.stopIfMeasured ());
+  QVERIFY (!run.stopIfMeasured ());
   run.transmitted ();
+  QVERIFY (!run.finishMeasurement (true));
+  run.transmitted ();
+  QVERIFY (!run.stopIfMeasured ());
   auto const echo_stopped = echo (false);
   QVERIFY (run.finishMeasurement (false));
   QVERIFY (!run.finishMeasurement (false));

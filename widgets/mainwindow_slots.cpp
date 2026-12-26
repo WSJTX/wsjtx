@@ -200,6 +200,7 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
       endQsoRepeat (QsoRepeatEnd::OperatorStop);
       cancelAutomaticCQSelection ();
       m_auto = false;
+      if (m_mode == "Echo" && !m_diskData && m_echoRun.stopIfMeasured ()) monitor (false);
       m_bCallingCQ = false;
       ui->autoButton->setChecked(false);  // ensure autoButton is unchecked
       filtered = false;
