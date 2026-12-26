@@ -51,6 +51,7 @@
 #include "DecodeRuleSettings.hpp"
 #include "DecoderBackend.hpp"
 #include "DecodedMessageReaction.hpp"
+#include "DockWidget.h"
 #include "Modulator/Modulator.hpp"
 #include "Transceiver/TransceiverFactory.hpp"
 #include "commons.h"
@@ -1105,16 +1106,32 @@ bool OperatingBandApplicationTestController::dopplerTracking ()
                 && !view->isChecked () && !astro.tracking_selected () && settled (),
                 "A saved tracking preference with the window closed must start disarmed.")) return false;
   view->trigger ();
+  auto * dock = window_->m_astroDock;
   auto * panel = window_->m_astroWidget.data ();
   auto * tracking = panel ? panel->findChild<QCheckBox *> ("cbDopplerTracking") : nullptr;
-  if (!require (tracking && !tracking->isChecked () && astro.DopplerMethod () == 2,
-                "Opening the panel should retain CFOM without enabling it.")) return false;
+  if (!require (dock && tracking && view->isChecked () && !dock->isClosed () && panel->isVisible (),
+                "View did not open the Astronomical Data dock.")
+      || !require (!tracking->isChecked () && astro.DopplerMethod () == 2,
+                   "Opening the panel should retain CFOM without enabling it.")) return false;
+  auto const panelClosed = [&] {
+    return dock->isClosed () && !view->isChecked () && !panel->isVisible ();
+  };
   tracking->click ();
   window_->astroUpdate ();
-  if (qEnvironmentVariable ("WSJT_OPERATING_BAND_DOPPLER") == "no-split")
+  bool const noSplit = qEnvironmentVariable ("WSJT_OPERATING_BAND_DOPPLER") == "no-split";
+  auto const rx = frequency.desiredRxCorrection ();
+  auto const tx = frequency.desiredTxCorrection ();
+  if (!noSplit)
     {
-      panel->close ();
-      if (!require (!window_->m_config.split_mode () && panel->isHidden () && settled ()
+      if (!require (rx && tx && status->isVisible () && status->text () == "Doppler",
+                    "Missing active CFOM corrections or status.")
+          || !waitUntil (settled, "Radio did not apply the receive correction.")) return false;
+    }
+  dock->closeDockWidget ();
+  if (!require (panelClosed (), "Closing the Astro dock must hide the panel and uncheck Astronomical Data.")) return false;
+  if (noSplit)
+    {
+      if (!require (!window_->m_config.split_mode () && settled ()
                     && !frequency.desiredRxCorrection () && !frequency.desiredTxCorrection ()
                     && status->isVisible () && status->text () == "Doppler inactive"
                     && status->accessibleDescription ().contains ("Split Operation")
@@ -1126,16 +1143,10 @@ bool OperatingBandApplicationTestController::dopplerTracking ()
                     && stop->text () == "Stop Tx shift" && stop->isEnabled (),
                     "Selected Tx shift must show as inactive without split.")) return false;
       stop->trigger ();
-      return require (status->isHidden () && !tracking->isChecked () && panel->isHidden (),
+      return require (status->isHidden () && !tracking->isChecked () && panelClosed (),
                       "Stop must clear the selection with split disabled.");
     }
-  auto const rx = frequency.desiredRxCorrection ();
-  auto const tx = frequency.desiredTxCorrection ();
-  if (!require (rx && tx && status->isVisible () && status->text () == "Doppler",
-                "Missing active CFOM corrections or status.")
-      || !waitUntil (settled, "Radio did not apply the receive correction.")) return false;
-  panel->close ();
-  if (!require (!view->isChecked () && panel->isHidden () && status->isVisible ()
+  if (!require (status->isVisible ()
                 && frequency.desiredRxCorrection () == rx && frequency.desiredTxCorrection () == tx
                 && settled (), "Closing the panel disturbed tracking.")) return false;
   window_->m_networkTxTestUtc = window_->m_networkTxTestUtc.addSecs (3600);
@@ -1145,12 +1156,15 @@ bool OperatingBandApplicationTestController::dopplerTracking ()
                 "Corrections did not advance with the panel closed.")
       || !waitUntil (settled, "Radio did not follow the new correction.")) return false;
   view->trigger ();
-  if (!require (tracking->isChecked () && settled (), "Reopening changed tracking.")) return false;
+  if (!require (view->isChecked () && !dock->isClosed () && panel->isVisible (),
+                "View did not reopen the Astronomical Data dock.")
+      || !require (tracking->isChecked () && settled (), "Reopening changed tracking.")) return false;
   view->trigger ();
-  if (!require (astro.doppler_tracking () && frequency.desiredRxCorrection () && settled (),
-                "Hiding through View disturbed tracking.")) return false;
+  if (!require (panelClosed (), "View did not close the Astronomical Data dock.")
+      || !require (astro.doppler_tracking () && frequency.desiredRxCorrection () && settled (),
+                   "Hiding through View disturbed tracking.")) return false;
   stop->trigger ();
-  if (!require (!tracking->isChecked () && status->isHidden () && !view->isChecked ()
+  if (!require (!tracking->isChecked () && status->isHidden () && panelClosed ()
                 && !frequency.desiredRxCorrection () && !frequency.desiredTxCorrection (),
                 "Stop did not clear tracking while hidden.")
       || !waitUntil (settled, "Radio did not return to the nominal dial.")) return false;

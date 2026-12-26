@@ -3,6 +3,7 @@
 
 #include <QApplication>
 #include <QKeyEvent>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
 
@@ -19,8 +20,12 @@ Astro::Astro (QSettings * settings, AstroController& controller, QWidget * paren
   ui_->setupUi (this);
   if (isWindow ()) setWindowFlags (Qt::Dialog | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Astronomical Data"));
-  setBackgroundRole (QPalette::Base);
-  setAutoFillBackground (true);
+  if (isWindow ())
+    {
+      setBackgroundRole (QPalette::Base);
+      setAutoFillBackground (true);
+    }
+  else parent->installEventFilter (this);
   ui_->sbSked_kHz->setAccessibleName (tr ("Sked frequency (kHz)"));
   ui_->sbibShift->setAccessibleName (tr ("Transmit shift (MHz)"));
   ui_->cbEnableShift->setAccessibleName (tr ("Enable transmit shift"));
@@ -29,7 +34,9 @@ Astro::Astro (QSettings * settings, AstroController& controller, QWidget * paren
   ui_->cbLockSkedFreq->setAccessibleName (tr ("Lock sked frequency"));
   ui_->cbDopplerTracking->setToolTip (tr ("Tracking continues when this window is closed. "
                                          "Uncheck here or use the status bar to stop tracking."));
-  for (auto * box : {ui_->cbDopplerTracking, ui_->cbEnableShift, ui_->cbDither, ui_->cbLockSkedFreq})
+  ui_->cbKeepAboveMainWindow->hide ();
+  for (auto * box : {ui_->cbDopplerTracking, ui_->cbKeepAboveMainWindow,
+                     ui_->cbEnableShift, ui_->cbDither, ui_->cbLockSkedFreq})
     box->setFocusPolicy (Qt::StrongFocus);
 
   doppler_buttons_ = {ui_->rbNoDoppler, ui_->rbFullTrack, ui_->rbConstFreqOnMoon,
@@ -47,6 +54,7 @@ Astro::Astro (QSettings * settings, AstroController& controller, QWidget * paren
     move (settings_->value ("Astro/window/pos", pos ()).toPoint ());
 
   connect (ui_->cbDopplerTracking, &QCheckBox::toggled, &controller_, &AstroController::set_tracking_selected);
+  connect (ui_->cbKeepAboveMainWindow, &QCheckBox::toggled, this, &Astro::keepAboveMainWindowToggled);
   auto const select_method = [this] (int method) {
     controller_.set_doppler_method (method == 0 && controller_.shift_enabled () ? 10 : method);
   };
@@ -75,6 +83,7 @@ void Astro::sync_tracking_controls ()
   QSignalBlocker const block {ui_->cbDopplerTracking};
   ui_->cbDopplerTracking->setChecked (selected);
   ui_->doppler_widget->setVisible (selected);
+  arrangeControls ();
   auto const method = controller_.DopplerMethod () == 10 ? 0 : controller_.DopplerMethod ();
   if (method >= 0 && method < int (doppler_buttons_.size ()))
     {
@@ -142,11 +151,56 @@ void Astro::keyPressEvent (QKeyEvent * event)
 void Astro::showEvent (QShowEvent * event)
 {
   QWidget::showEvent (event);
-  WindowGeometryGuard::ensureReachable (*this);
+  arrangeControls ();
+  if (isWindow ()) WindowGeometryGuard::ensureReachable (*this);
 }
 
 void Astro::resizeEvent (QResizeEvent * event)
 {
   QWidget::resizeEvent (event);
-  if (isVisible ()) WindowGeometryGuard::ensureReachable (*this);
+  if (isWindow () && isVisible ()) WindowGeometryGuard::ensureReachable (*this);
+}
+
+bool Astro::eventFilter (QObject * watched, QEvent * event)
+{
+  if (watched == parentWidget () && event->type () == QEvent::Resize) arrangeControls ();
+  return QWidget::eventFilter (watched, event);
+}
+
+QSize Astro::sideBySideSizeHint () const
+{
+  auto const data = ui_->verticalLayout_3->sizeHint ();
+  auto const controls = ui_->doppler_widget->sizeHint ();
+  auto const * grid = ui_->gridLayout;
+  auto const margins = grid->contentsMargins ();
+  return {data.width () + grid->horizontalSpacing () + controls.width () + margins.left () + margins.right (),
+          qMax (data.height (), controls.height ()) + margins.top () + margins.bottom ()};
+}
+
+void Astro::setKeepAboveMainWindowVisible (bool visible)
+{
+  if (ui_->cbKeepAboveMainWindow->isHidden () != visible) return;
+  ui_->cbKeepAboveMainWindow->setVisible (visible);
+  arrangeControls ();
+}
+
+void Astro::setKeepAboveMainWindow (bool enabled)
+{
+  QSignalBlocker const block {ui_->cbKeepAboveMainWindow};
+  ui_->cbKeepAboveMainWindow->setChecked (enabled);
+}
+
+void Astro::arrangeControls ()
+{
+  if (isWindow ()) return;
+  auto * grid = ui_->gridLayout;
+  auto const sideBySide = sideBySideSizeHint ();
+  auto available = parentWidget ()->size ();
+  // Stacking adds a scrollbar that can itself prevent returning to two columns.
+  if (auto * scroll = qobject_cast<QScrollArea *> (parentWidget ()->parentWidget ()))
+    if (scroll->maximumViewportSize ().height () >= sideBySide.height ())
+      available = scroll->maximumViewportSize ();
+  bool const stack = available.width () < sideBySide.width ();
+  if (stack != bool (grid->itemAtPosition (1, 0)))
+    grid->addWidget (ui_->doppler_widget, stack ? 1 : 0, stack ? 0 : 1);
 }

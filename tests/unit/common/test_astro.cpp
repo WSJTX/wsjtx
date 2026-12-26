@@ -75,6 +75,18 @@ void TestAstro::keyboard_navigation ()
   QTest::keyClick (set, Qt::Key_Space);
   QCOMPARE (changes.count (), 1);
   QCOMPARE (host.focusWidget (), set);
+
+  auto * keepAbove = panel.findChild<QCheckBox *> ("cbKeepAboveMainWindow");
+  QVERIFY (keepAbove && keepAbove->isHidden ());
+  panel.setKeepAboveMainWindowVisible (true);
+  QVERIFY (!keepAbove->isHidden ());
+  QCOMPARE (keepAbove->focusPolicy (), Qt::StrongFocus);
+  QSignalSpy keepAboveChanges {&panel, &Astro::keepAboveMainWindowToggled};
+  keepAbove->setFocus ();
+  QTest::keyClick (keepAbove, Qt::Key_Space);
+  QVERIFY (keepAbove->isChecked ());
+  QCOMPARE (keepAboveChanges.count (), 1);
+  QCOMPARE (keepAboveChanges.at (0).at (0).toBool (), true);
 }
 
 void TestAstro::window_visibility_and_position ()

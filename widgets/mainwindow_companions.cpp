@@ -2,6 +2,7 @@
 #include "mainwindow.h"
 
 #include <QEvent>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QTableView>
 #include <QVBoxLayout>
@@ -12,6 +13,7 @@
 #include "DockWidgetTab.h"
 #include "DockWorkspace.hpp"
 #include "FloatingDockContainer.h"
+#include "SunNoiseDialog.hpp"
 #include "WantedDaysControl.hpp"
 #include "activeStations.h"
 #include "models/Bands.hpp"
@@ -47,7 +49,7 @@ void MainWindow::registerCompanionPanels ()
 
   auto add = [this] (QAction * action, QString const& name, QString const& title,
                      QString const& geometry, QSize size, std::function<void ()> save,
-                     QString const& group = {}, QPoint offset = {}) {
+                     QString const& group = {}, QPoint offset = {}, QString const& tabTitle = {}) {
     auto * host = new QWidget;
     host->setMinimumSize (300, 160);
     auto * layout = new QVBoxLayout {host};
@@ -55,8 +57,15 @@ void MainWindow::registerCompanionPanels ()
     auto * dock = m_dockWorkspace->addPanel (
         {name, title, ads::LeftDockWidgetArea | ads::RightDockWidgetArea | ads::BottomDockWidgetArea,
          geometry, size, DockWorkspace::FloatingPlacement::ScreenCenter, std::move (save),
-         DockWorkspace::EscapePolicy::CloseFloatingPanel, DockWorkspace::TabGroup::Companions, group, offset}, host);
-    connect (action, &QAction::triggered, this, [this, dock] (bool open) { setCompanionOpen (dock, open); });
+         DockWorkspace::EscapePolicy::CloseFloatingPanel, DockWorkspace::TabGroup::Companions, group, offset, tabTitle}, host);
+    if (action == ui->actionAstronomical_data)
+      connect (action, &QAction::toggled, this, [this, dock] (bool open) {
+        setCompanionOpen (dock, open, !m_arrangingCompanions);
+      });
+    else
+      connect (action, &QAction::triggered, this, [this, dock, action] (bool checked) {
+        setCompanionOpen (dock, !action->isCheckable () || checked);
+      });
     connect (dock, &ads::CDockWidget::viewToggled, this, [this] { updateCompanionActivity (); });
     connect (dock->tabWidget (), &ads::CDockWidgetTab::clicked, this, [this, dock] {
       if (dock->isVisible () && dock->isCurrentTab ()) focusCompanion (dock);
@@ -73,6 +82,30 @@ void MainWindow::registerCompanionPanels ()
   m_liveCQViewDock = add (ui->actionLiveCQView, "liveCQViewDock", tr ("LiveCQ"),
                           "LiveCQView/geometry", {720, 360},
                           [this] { if (m_liveCQViewWindow) m_liveCQViewWindow->write_settings (); }, "LiveCQView", {64, 64});
+  m_astroDock = add (ui->actionAstronomical_data, "astroDock", tr ("Astronomical Data"),
+                     {}, {350, 500}, [this] {
+                       m_astroController.write_settings ();
+                       m_settings->setValue ("Astro/KeepAboveMainWindow",
+                                             DockWorkspace::floatingKeepAboveMainWindow (m_astroDock));
+                       if (m_astroWidget) DockWorkspace::saveFloatingGeometry (m_astroDock, *m_settings);
+                     }, "Astro", {}, tr ("Astro"));
+  m_dockWorkspace->setFloatingKeepAboveMainWindow (
+      m_astroDock, m_settings->value ("Astro/KeepAboveMainWindow", false).toBool ());
+  m_sunNoiseDock = add (ui->actionSun_noise_predictor, "sunNoiseDock", tr ("Sun Noise Predictor"),
+                        "SunNoise/window/geometryTabs", {800, 560},
+                        [this] {
+                          if (!m_sunNoiseDialog) return;
+                          m_sunNoiseDialog->write_settings ();
+                          DockWorkspace::saveFloatingGeometry (m_sunNoiseDock, *m_settings);
+                        }, {}, {}, tr ("Sun Noise"));
+  m_foxLogDock = add (ui->fox_log_action, "foxLogDock", tr ("Fox Log"),
+                      "Fox Log Window/window/geometry", {453, 238}, [this] {
+                        if (m_foxLogWindow) DockWorkspace::saveFloatingGeometry (m_foxLogDock, *m_settings);
+                      });
+  m_contestLogDock = add (ui->contest_log_action, "contestLogDock", tr ("Contest Log"),
+                          "Cabrillo Log Window/window/geometry", {493, 210}, [this] {
+                            if (m_contestLogWindow) DockWorkspace::saveFloatingGeometry (m_contestLogDock, *m_settings);
+                          });
 }
 
 void MainWindow::updateCompanionActivity ()
@@ -83,6 +116,7 @@ void MainWindow::updateCompanionActivity ()
     action->setChecked (!dock->isClosed ());
     return !m_closing && m_dockWorkspace->manager ()->isVisible () && !DockWorkspace::isHidden (dock);
   };
+  active (m_astroDock, ui->actionAstronomical_data);
   bool const stations = active (m_activeStationsDock, ui->actionActiveStations);
   bool const heard = active (m_heardByDock, ui->actionHeard_by);
   bool const live = active (m_liveCQViewDock, ui->actionLiveCQView);
@@ -104,12 +138,19 @@ void MainWindow::setCompanionOpen (ads::CDockWidget * dock, bool open, bool acti
     {
       if (dock == m_activeStationsDock) prepareActiveStations ();
       else if (dock == m_heardByDock) prepareHeardBy ();
-      else prepareLiveCQView ();
+      else if (dock == m_liveCQViewDock) prepareLiveCQView ();
+      else if (dock == m_astroDock) prepareAstro ();
+      else if (dock == m_sunNoiseDock) prepareSunNoise ();
+      else if (dock == m_foxLogDock) prepareFoxLog ();
+      else if (dock == m_contestLogDock) prepareContestLog ();
     }
 
   if (!activate)
     {
+      bool const suppressActivation = floating && !floating->testAttribute (Qt::WA_ShowWithoutActivating);
+      if (suppressActivation) floating->setAttribute (Qt::WA_ShowWithoutActivating);
       DockWorkspace::ensureVisible (dock);
+      if (suppressActivation) floating->setAttribute (Qt::WA_ShowWithoutActivating, false);
       return;
     }
   DockWorkspace::activate (dock);

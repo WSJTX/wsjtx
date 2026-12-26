@@ -684,7 +684,6 @@ private slots:
   void on_actionExport_Cabrillo_log_triggered();
   void on_actionExport_EME_Cabrillo_log_triggered();
   void on_actionSettings_backup_triggered ();
-  void on_actionSun_noise_predictor_triggered();
   bool startTx2();
   void startP1();
   void stopTx();
@@ -723,7 +722,6 @@ private slots:
   void handle_transceiver_failure (QString const& reason);
   void stop_transmit_on_rig_failure (QString const& reason);
   void handle_leavingSettings();
-  void on_actionAstronomical_data_toggled (bool);
   void on_actionQSYMessage_Creator_triggered();
   void on_actionQSY_Monitor_triggered();
   void alertQSYmessage();
@@ -742,8 +740,6 @@ private slots:
   void stopFootswitchTx ();
   void auto_tx_mode(bool);
   void on_actionMessage_averaging_triggered();
-  void on_contest_log_action_triggered ();
-  void on_fox_log_action_triggered ();
   void on_actionColors_triggered();
   void on_actionInclude_averaging_toggled (bool);
   void on_actionInclude_correlation_toggled (bool);
@@ -1085,6 +1081,11 @@ private:
   void updateCompanionActivity ();
   void prepareHeardBy ();
   void prepareLiveCQView ();
+  void prepareAstro ();
+  void fitFloatingAstro ();
+  void prepareSunNoise ();
+  void prepareFoxLog ();
+  void prepareContestLog ();
   void prepareActiveStations ();
   void syncActiveStationsContext ();
   DecodeOperatingContext currentCallRosterReception () const;
@@ -1339,6 +1340,11 @@ private:
   ads::CDockWidget * m_activeStationsDock {nullptr};
   ads::CDockWidget * m_heardByDock {nullptr};
   ads::CDockWidget * m_liveCQViewDock {nullptr};
+  ads::CDockWidget * m_astroDock {nullptr};
+  QSize m_astroCompactSize;
+  ads::CDockWidget * m_sunNoiseDock {nullptr};
+  ads::CDockWidget * m_foxLogDock {nullptr};
+  ads::CDockWidget * m_contestLogDock {nullptr};
   bool m_arrangingCompanions {true};
   IqWaterfall * m_iqWaterfall {nullptr};   // radio IQ spectrum window, owned by Qt
   IqMultiDecoder * m_iqMulti {nullptr};    // FT8, JT65 and Q65 decoding over the whole IQ span
@@ -2109,6 +2115,7 @@ private:
   void set_application_font (QFont const&);
   void updateMainWindowControlSizes();
   void updateFrequencyToleranceRowAlignment();
+  void updateCentralMinimumWidth();
   void setDecodedTextFont (QFont const&);
   void writeSettings();
   void saveToolWindowSettings ();

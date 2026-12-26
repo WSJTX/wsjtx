@@ -52,6 +52,7 @@ FoxLogWindow::FoxLogWindow (QSettings * settings, QFont const& decoded_text_font
   m_->ui_.log_table_view->setItemDelegateForColumn (3, new MaidenheadLocatorDelegate {this});
   m_->ui_.log_table_view->setItemDelegateForColumn (6, new ForeignKeyDelegate {bands, 0, this});
   m_->ui_.log_table_view->horizontalHeader ()->moveSection (6, 1); // move band to first column
+  if (!isWindow ()) m_->ui_.rate_label->setWordWrap (true);
   m_->ui_.rate_label->setText ("");
   m_->ui_.queued_label->setNum (0);
   m_->ui_.callers_label->setNum (0);

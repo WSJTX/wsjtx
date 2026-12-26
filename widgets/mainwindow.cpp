@@ -70,6 +70,8 @@
 #include <QAction>
 #include <QButtonGroup>
 #include <QActionGroup>
+#include <QDialogButtonBox>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTimeZone>
 #include <QScopedValueRollback>
@@ -180,6 +182,8 @@
 #include "SunNoiseDialog.hpp"
 #include "SettingsGroup.hpp"
 #include "DockWidget.h"
+#include "FloatingDockContainer.h"
+#include "WindowGeometryGuard.hpp"
 #include "DockAreaWidget.h"
 #include "DockManager.h"
 #include "HamlibLibraryFiles.hpp"
@@ -1762,7 +1766,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
                                                                  });
 
   // set up configurations menu
-  connect (m_multi_settings, &MultiSettings::configurationNameChanged, [this] (QString const& name) {
+  connect (m_multi_settings, &MultiSettings::configurationNameChanged, this, [this] (QString const& name) {
       m_callRosterModel->clearAll ();
       if ("Default" != name) {
         config_label.setText (name);
@@ -2709,7 +2713,6 @@ MainWindow::~MainWindow()
     PerformanceTrace::Phase wav_load_wait {"wav_load.shutdown_wait"};
     m_wav_load_coordinator.waitForFinished ();
   }
-  if(m_sunNoiseDialog) m_sunNoiseDialog.reset ();
   if(m_QSYMessageCreatorWidget) m_QSYMessageCreatorWidget.reset ();
   if(m_QSYMessageWidget) m_QSYMessageWidget.reset ();
   if(m_qsymonitorWidget) m_qsymonitorWidget.reset ();
@@ -3061,6 +3064,7 @@ void MainWindow::set_application_font (QFont const& font)
       ui->label->setMinimumWidth (2.8*pointSize + 8);
       ui->label->setAlignment(Qt::AlignCenter);
       ui->outAttenuation->setMinimumWidth (2.8*pointSize + 8);
+      updateCentralMinimumWidth ();
   }
 }
 
@@ -3251,14 +3255,102 @@ void MainWindow::updateFrequencyToleranceRowAlignment()
   auto const leftMargin = m_frequencyToleranceLabel->isHidden ()
     ? m_txFrequencyLabel->sizeHint ().width () + 4 : 0;
   m_frequencyToleranceRow->setContentsMargins (leftMargin, 0, 0, 0);
+  updateCentralMinimumWidth ();
+}
 
-  // Reserve the aligned second column only in modes that use it. The
-  // stacked control pages' combined size hint includes hidden modes.
+void MainWindow::updateCentralMinimumWidth()
+{
+  if (!m_dockWorkspace) return;
   auto * central = m_dockWorkspace->manager ()->centralWidget ();
-  bool const secondColumn = !m_submodeLabel->isHidden () || !m_frequencyToleranceLabel->isHidden ()
-    || !m_maxDriftLabel->isHidden ();
-  int const extra = secondColumn ? m_submodeLabel->minimumWidth () + 4 + ui->sbSubmode->minimumWidth () : 0;
-  central->dockAreaWidget ()->setMinimumWidth (central->minimumWidth () + extra);
+  auto * area = central ? central->dockAreaWidget () : nullptr;
+  if (!area) return;
+
+  int width = central->minimumWidth ();
+  if (!ui->lower_panel_widget->isHidden ())
+    {
+      auto const gridSpacing = ui->gridLayout_5->horizontalSpacing () >= 0
+        ? ui->gridLayout_5->horizontalSpacing () : ui->gridLayout_5->spacing ();
+      int const bandWidth = ui->band_controls_widget->isHidden ()
+        ? 0 : ui->band_controls_widget->minimumSizeHint ().width ();
+      int const meterWidth = ui->verticalLayout_11->minimumSize ().width ();
+      int const modeButtonsWidth = ui->modeButtonsWidget->isHidden ()
+        ? 0 : ui->modeButtonsWidget->minimumSizeHint ().width ();
+      int const leftWidth = qMax (bandWidth,
+                                  meterWidth + (modeButtonsWidth > 0 ? gridSpacing + modeButtonsWidth : 0));
+
+      int dxWidth = 0;
+      for (auto * widget : {static_cast<QWidget *> (ui->labDialFreq),
+                            static_cast<QWidget *> (ui->DX_controls_widget),
+                            static_cast<QWidget *> (ui->labUTC)})
+        if (!widget->isHidden ()) dxWidth = qMax (dxWidth, widget->minimumSizeHint ().width ());
+
+      int stackWidth = 0;
+      if (!ui->controls_stack_widget->isHidden ())
+        if (auto * page = ui->controls_stack_widget->currentWidget ())
+          {
+            auto invalidateLayout = [] (auto&& self, QLayout * layout) -> void {
+              if (!layout) return;
+              for (int i = 0; i < layout->count (); ++i)
+                {
+                  auto * item = layout->itemAt (i);
+                  if (auto * childLayout = item->layout ())
+                    self (self, childLayout);
+                  else if (auto * childWidget = item->widget ())
+                    {
+                      self (self, childWidget->layout ());
+                      childWidget->updateGeometry ();
+                    }
+                }
+              layout->invalidate ();
+            };
+            // The Tx-even / Hold-Tx row wraps vertically when narrow, so measure
+            // the QSO controls page at its wrapped minimum to keep the floor stable.
+            bool const wrapCheckboxes = page == ui->controls_stack_widget->widget (0)
+              && m_modeCheckboxRow && m_modeCheckboxRow->direction () == QBoxLayout::LeftToRight
+              && !ui->txFirstCheckBox->isHidden () && !ui->cbHoldTxFreq->isHidden ();
+            if (wrapCheckboxes) m_modeCheckboxRow->setDirection (QBoxLayout::TopToBottom);
+            invalidateLayout (invalidateLayout, page->layout ());
+            page->updateGeometry ();
+            stackWidth = page->minimumSizeHint ().width ();
+            if (wrapCheckboxes)
+              {
+                m_modeCheckboxRow->setDirection (QBoxLayout::LeftToRight);
+                invalidateLayout (invalidateLayout, page->layout ());
+                page->updateGeometry ();
+              }
+          }
+
+      int driveWidth = 0;
+      for (auto * widget : {static_cast<QWidget *> (ui->label),
+                            static_cast<QWidget *> (ui->outAttenuation)})
+        if (!widget->isHidden ()) driveWidth = qMax (driveWidth, widget->minimumSizeHint ().width ());
+
+      int lowerRowWidth = 0;
+      for (int columnWidth : {leftWidth, dxWidth, stackWidth, driveWidth})
+        if (columnWidth > 0)
+          lowerRowWidth += (lowerRowWidth > 0 ? gridSpacing : 0) + columnWidth;
+
+      auto const gridMargins = ui->gridLayout_5->contentsMargins ();
+      lowerRowWidth += gridMargins.left () + gridMargins.right ();
+      ui->horizontalLayout_2->invalidate ();
+      int panelWidth = qMax (lowerRowWidth, ui->horizontalLayout_2->minimumSize ().width ());
+
+      auto const lowerMargins = ui->lower_panel_widget->layout ()
+        ? ui->lower_panel_widget->layout ()->contentsMargins () : QMargins {};
+      panelWidth += lowerMargins.left () + lowerMargins.right ();
+
+      auto const centralMargins = ui->centralWidget->layout ()
+        ? ui->centralWidget->layout ()->contentsMargins () : QMargins {};
+      int extraWidth = centralMargins.left () + centralMargins.right ();
+      for (QWidget * widget = ui->centralWidget; widget;
+           widget = widget == area ? nullptr : widget->parentWidget ())
+        {
+          auto const margins = widget->contentsMargins ();
+          extraWidth += margins.left () + margins.right ();
+        }
+      width = qMax (width, panelWidth + extraWidth);
+    }
+  if (area->minimumWidth () != width) area->setMinimumWidth (width);
 }
 
 void MainWindow::setDecodedTextFont (QFont const& font)
@@ -5043,6 +5135,7 @@ void MainWindow::displayDialFrequency ()
 
   Theme::setState (ui->labDialFreq, valid ? State::Readout : State::OutOfBand);
   ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (dial_frequency));
+  updateCentralMinimumWidth ();
 }
 
 void MainWindow::cancelWaitRetry(bool reply)
@@ -6691,8 +6784,6 @@ void MainWindow::closeEvent(QCloseEvent * e)
     PerformanceTrace::Phase settings_write {"mainwindow.settings_write"};
     writeSettings ();
   }
-  m_astroWidget.reset ();
-  if(m_sunNoiseDialog) m_sunNoiseDialog.reset ();
   if(m_QSYMessageCreatorWidget) {
     QCloseEvent closeEvent;
     QApplication::sendEvent(m_QSYMessageCreatorWidget.data(), &closeEvent);
@@ -6797,6 +6888,8 @@ void MainWindow::on_actionReset_Window_Layout_triggered ()
       profile.primary == PrimarySpectrum::Fast ? m_fastGraphDock : m_wideGraphDock};
     if (profile.echoSupplement) openGraphs.append (m_echoGraphDock);
     m_dockWorkspace->resetLayout (openGraphs);
+    m_astroCompactSize = {};
+    fitFloatingAstro ();
   }
   updateCompanionActivity ();
 }
@@ -6888,6 +6981,7 @@ void MainWindow::change_layout (std::size_t n)
       break;
     }
   cancelBestSPForCQSelection ();
+  updateCentralMinimumWidth ();
 }
 
 void MainWindow::cycleRespondMode()
@@ -7051,29 +7145,57 @@ void MainWindow::resetAstroRigCorrection ()
   displayDialFrequency ();
 }
 
-void MainWindow::on_actionAstronomical_data_toggled (bool checked)
+void MainWindow::prepareAstro ()
 {
-  if (checked)
+  if (!m_astroWidget)
     {
-      if (!m_astroWidget)
-        {
-          m_astroWidget.reset (new Astro {m_settings, m_astroController});
-          m_astroWidget->setAttribute (Qt::WA_QuitOnClose, false);
-          connect (m_astroWidget.data (), &Astro::closed, this,
-                   [this] { ui->actionAstronomical_data->setChecked (false); });
-          connect (m_astroWidget.data (), &Astro::skedFreq, this, &MainWindow::skedFreq);
-        }
-      m_astroController.nominal_frequency (m_operatingFrequency.rx (), m_operatingFrequency.tx (),
-                                           QApplication::keyboardModifiers ().testFlag (Qt::ControlModifier));
-      m_astroWidget->showNormal ();
-      m_astroWidget->raise ();
-      m_astroWidget->activateWindow ();
+      auto * scroll = new QScrollArea {m_astroDock->widget ()};
+      scroll->setBackgroundRole (QPalette::Window);
+      scroll->setFocusPolicy (Qt::NoFocus);
+      scroll->setFrameShape (QFrame::NoFrame);
+      scroll->setAlignment (Qt::AlignHCenter | Qt::AlignTop);
+      m_astroWidget.reset (new Astro {m_settings, m_astroController, scroll->viewport ()});
+      m_astroWidget->setKeepAboveMainWindow (DockWorkspace::floatingKeepAboveMainWindow (m_astroDock));
+      m_astroWidget->setKeepAboveMainWindowVisible (m_astroDock->isInFloatingContainer ());
+      scroll->setWidget (m_astroWidget.data ());
+      m_astroDock->widget ()->layout ()->addWidget (scroll);
+      connect (m_astroWidget.data (), &Astro::skedFreq, this, &MainWindow::skedFreq);
+      connect (m_astroWidget.data (), &Astro::keepAboveMainWindowToggled, this, [this] (bool keepAbove) {
+        m_settings->setValue ("Astro/KeepAboveMainWindow", keepAbove);
+        m_dockWorkspace->setFloatingKeepAboveMainWindow (m_astroDock, keepAbove);
+      });
+      connect (&m_astroController, &AstroController::tracking_update, this, &MainWindow::fitFloatingAstro);
+      connect (m_astroDock, &ads::CDockWidget::visibilityChanged, this, &MainWindow::fitFloatingAstro);
+      connect (m_astroDock, &ads::CDockWidget::topLevelChanged, this, &MainWindow::fitFloatingAstro);
     }
-  else
+  if (m_operatingFrequency.rx ())
+    m_astroController.nominal_frequency (m_operatingFrequency.rx (), m_operatingFrequency.tx (),
+                                         QApplication::keyboardModifiers ().testFlag (Qt::ControlModifier));
+}
+
+void MainWindow::fitFloatingAstro ()
+{
+  if (!m_astroWidget) return;
+  m_astroWidget->setKeepAboveMainWindowVisible (m_astroDock->isInFloatingContainer ());
+  auto * floating = m_astroDock->floatingDockContainer ();
+  if (!floating || floating->dockWidgets ().size () != 1)
     {
-      if (m_astroWidget) m_astroWidget->hide ();
-      m_astroController.write_settings ();
+      m_astroCompactSize = {};
+      return;
     }
+  if (!floating->isVisible () || floating->isMaximized () || floating->isFullScreen ()) return;
+  if (!m_astroController.tracking_selected ())
+    {
+      if (m_astroCompactSize.isValid ()) floating->resize (m_astroCompactSize);
+      m_astroCompactSize = {};
+      return;
+    }
+  auto const frame = floating->size () - m_astroDock->widget ()->size ();
+  auto const size = floating->size ().expandedTo (m_astroWidget->sideBySideSizeHint () + frame);
+  if (size == floating->size ()) return;
+  if (!m_astroCompactSize.isValid ()) m_astroCompactSize = floating->size ();
+  floating->resize (size);
+  if (auto * screen = floating->screen ()) WindowGeometryGuard::fitOnScreen (*floating, *screen);
 }
 
 void MainWindow::skedFreq (double freqMHz)
@@ -7117,40 +7239,31 @@ void MainWindow::on_actionQSY_Monitor_triggered()
   m_qsymonitorWidget->activateWindow();
 }
 
-void MainWindow::on_fox_log_action_triggered()
+void MainWindow::prepareFoxLog ()
 {
   if (!m_foxLogWindow)
     {
       m_foxLogWindow.reset (new FoxLogWindow {m_settings, m_config.decoded_text_font (),
                                               m_config.bands (), m_config.writeable_data_dir (),
-                                              m_logBook.fox_log ()});
-
-      // Connect signals from fox log window
-      connect (this, &MainWindow::finished, m_foxLogWindow.data (), &FoxLogWindow::close);
+                                              m_logBook.fox_log (), m_foxLogDock->widget ()});
+      m_foxLogDock->widget ()->layout ()->addWidget (m_foxLogWindow.data ());
       connect (m_foxLogWindow.data (), &FoxLogWindow::reset_log_model, [this] () {
           m_logBook.fox_log ()->reset ();
         });
     }
-  m_foxLogWindow->showNormal ();
-  m_foxLogWindow->raise ();
-  m_foxLogWindow->activateWindow ();
 }
 
-void MainWindow::on_contest_log_action_triggered()
+void MainWindow::prepareContestLog ()
 {
   if (!m_contestLogWindow)
     {
       m_contestLogWindow.reset (new CabrilloLogWindow {m_settings, m_config.decoded_text_font (),
-                                                       m_logBook.contest_log ()->model ()});
-
-      // Connect signals from contest log window
-      connect (this, &MainWindow::finished, m_contestLogWindow.data (), &CabrilloLogWindow::close);
+                                                       m_logBook.contest_log ()->model (),
+                                                       m_contestLogDock->widget ()});
+      m_contestLogDock->widget ()->layout ()->addWidget (m_contestLogWindow.data ());
       connect (m_logBook.contest_log (), &CabrilloLog::qso_count_changed,
                m_contestLogWindow.data (), &CabrilloLogWindow::set_nQSO);
     }
-  m_contestLogWindow->showNormal ();
-  m_contestLogWindow->raise ();
-  m_contestLogWindow->activateWindow ();
   m_contestLogWindow->set_nQSO(m_logBook.contest_log()->n_qso());
 }
 
@@ -13634,6 +13747,7 @@ void MainWindow::applyModeUiState(ModeUiState state)
   m_lastCallsign.clear ();     // ensures Tx5 is updated for new modes
   b=m_mode.startsWith("FST4");
   ui->sbNB->setVisible(b);
+  updateCentralMinimumWidth ();
   genStdMsgs (m_rpt, true);
   configActiveStations();
   ui->lh_decodes_widget->updateAccessibility ();
@@ -14130,6 +14244,7 @@ void MainWindow::WSPR_config(bool b)
   ui->DX_controls_widget->setVisible (!b or (m_mode=="Echo"));
   ui->logQSOButton->setVisible(!b);
   updateDecodeControls ();
+  updateCentralMinimumWidth ();
   bool bFST4W=(m_mode=="FST4W");
   ui->sbTxPercent->setEnabled(!bFST4W
                               or configuredRoundRobinPolicy ().kind == BeaconTx::RoundRobinPolicy::Kind::Random);
@@ -14449,10 +14564,8 @@ void MainWindow::on_actionExport_EME_Cabrillo_log_triggered()
   dialog.exec ();
 }
 
-void MainWindow::on_actionSun_noise_predictor_triggered()
+void MainWindow::prepareSunNoise ()
 {
-  // An ordinary window, like the Astronomical Data window: it stays open beside
-  // the other windows and does not block them.
   if (!m_sunNoiseDialog)
     {
       // Reuse the recent station ephemeris to avoid disturbing the rate
@@ -14472,13 +14585,16 @@ void MainWindow::on_actionSun_noise_predictor_triggered()
                                   distance, elevation))
           now = SunNoise::MoonNow {true, distance, elevation};
         return now;
-      }});
-      m_sunNoiseDialog->setAttribute (Qt::WA_QuitOnClose, false);
-      connect (this, &MainWindow::finished, m_sunNoiseDialog.data (), &SunNoiseDialog::close);
+      }, m_sunNoiseDock->widget ()});
+      auto * layout = m_sunNoiseDock->widget ()->layout ();
+      layout->addWidget (m_sunNoiseDialog.data ());
+      auto * buttons = m_sunNoiseDialog->addCloseButton ();
+      auto updateButtons = [this, buttons] { buttons->setVisible (m_sunNoiseDock->isFloating ()); };
+      connect (m_sunNoiseDock, &ads::CDockWidget::topLevelChanged, buttons, updateButtons);
+      connect (m_sunNoiseDock, &ads::CDockWidget::visibilityChanged, buttons, updateButtons);
+      updateButtons ();
+      connect (buttons, &QDialogButtonBox::rejected, m_sunNoiseDock, &ads::CDockWidget::closeDockWidget);
     }
-  m_sunNoiseDialog->showNormal ();
-  m_sunNoiseDialog->raise ();
-  m_sunNoiseDialog->activateWindow ();
 }
 
 
@@ -14511,9 +14627,6 @@ void MainWindow::on_actionErase_WSPR_hashtable_triggered()
 void MainWindow::saveToolWindowSettings ()
 {
   if (m_msgAvgWidget) m_msgAvgWidget->write_settings ();
-  if (m_sunNoiseDialog) m_sunNoiseDialog->write_settings ();
-  if (m_foxLogWindow) m_foxLogWindow->write_settings ();
-  if (m_contestLogWindow) m_contestLogWindow->write_settings ();
   if (m_QSYMessageCreatorWidget) m_QSYMessageCreatorWidget->write_settings ();
   if (m_QSYMessageWidget) m_QSYMessageWidget->write_settings ();
   if (m_qsymonitorWidget) m_qsymonitorWidget->write_settings ();
@@ -17820,7 +17933,7 @@ bool MainWindow::foxTxSequencer()
         m_hisGrid = qso.grid;
         m_rptSent = qso.sent;
         m_rptRcvd = qso.rcvd;
-        if (!m_foxLogWindow) on_fox_log_action_triggered();
+        if (!m_foxLogWindow) setCompanionOpen (m_foxLogDock, true, false);
         if (m_logBook.fox_log()->add_QSO(QSO_time, m_hisCall, m_hisGrid,
                                          m_rptSent, m_rptRcvd, processedOperatingBand ())) {
           writeFoxQSO(QString {" Log:  %1 %2 %3 %4 %5"}.arg(m_hisCall).arg(m_hisGrid)
@@ -18090,7 +18203,7 @@ list2Done:
         m_hisGrid=m_foxQSO[hc1].grid;
         m_rptSent=m_foxQSO[hc1].sent;
         m_rptRcvd=m_foxQSO[hc1].rcvd;
-        if (!m_foxLogWindow) on_fox_log_action_triggered ();
+        if (!m_foxLogWindow) setCompanionOpen (m_foxLogDock, true, false);
         if (m_logBook.fox_log ()->add_QSO (QSO_time, m_hisCall, m_hisGrid, m_rptSent, m_rptRcvd, processedOperatingBand ()))
           {
             writeFoxQSO (QString {" Log:  %1 %2 %3 %4 %5"}.arg (m_hisCall).arg (m_hisGrid)
@@ -18544,7 +18657,7 @@ void MainWindow::chkFT4()
       ui->labDXped->setVisible(true);
       ui->labDXped->setText(t0);
     }
-    if(m_specOp!=SpecOp::Q65_PILEUP) on_contest_log_action_triggered();
+    if(m_specOp!=SpecOp::Q65_PILEUP) setCompanionOpen (m_contestLogDock, true, false);
   }
   if (SpecOp::HOUND == m_specOp or SpecOp::FOX == m_specOp) {
     ui->labDXped->setVisible(false);

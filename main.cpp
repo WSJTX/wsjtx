@@ -717,6 +717,7 @@ static int run_application (int argc, char *argv[], bool& startup_smoke_test,
         || jt4_wav_test || jt9_wav_test || jt65_wav_test || q65_wav_test || fst4_wav_test || fst4w_wav_test;
 #else
       automated_test = startup_smoke_test;
+      constexpr bool companion_test = false;
 #endif
       auto const smoke_phase = [startup_smoke_test] (char const *phase) {
         if (startup_smoke_test)
@@ -991,7 +992,6 @@ static int run_application (int argc, char *argv[], bool& startup_smoke_test,
       process_prepare.finish ();
 
       int result;
-      bool startup_smoke_ready {false};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
 #if WSJT_ENABLE_UPDATE_CHECK
       bool update_check_succeeded {false};
@@ -1014,6 +1014,7 @@ static int run_application (int argc, char *argv[], bool& startup_smoke_test,
       HamlibUpdateState hamlib_update {QDir {QCoreApplication::applicationDirPath ()}};
       do
         {
+          bool startup_smoke_ready {false};
           PerformanceTrace::Phase runtime_prepare {"runtime.prepare"};
           // dump settings
           auto sys_lg = sys::get ();
@@ -1510,7 +1511,7 @@ static int run_application (int argc, char *argv[], bool& startup_smoke_test,
 #endif
 
         }
-      while (!multi_settings.exit () && !result && !automated_test);
+      while (!multi_settings.exit () && !result && (!automated_test || companion_test));
 
       GuiTestTrace::phase (result ? "scenario.failed" : "scenario.passed");
       // clean up lazily initialized resources

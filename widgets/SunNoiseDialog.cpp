@@ -19,6 +19,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSettings>
 #include <QShowEvent>
 #include <QTabBar>
@@ -148,24 +149,14 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   fetch_status_->setWordWrap (true);
   fetch_status_->hide ();          // shown once there is something to say
 
-  auto const big = [] (QColor const& colour, double scale) {
-    auto * label = new QLabel {QStringLiteral ("-")};
-    auto font = label->font ();
-    font.setPointSizeF (font.pointSizeF () * scale);
-    font.setBold (true);
-    label->setFont (font);
-    label->setStyleSheet (QStringLiteral ("color: %1;").arg (colour.name ()));
-    return label;
-  };
-  QColor const sun_colour {0xb0, 0x60, 0x00};
-  QColor const moon_colour {0x30, 0x50, 0x90};
-  sun_value_ = big (sun_colour, 2.4);
-  moon_value_ = big (moon_colour, 2.4);
-  settings_sun_ = big (sun_colour, 1.5);
-  settings_moon_ = big (moon_colour, 1.5);
+  sun_value_ = new QLabel;
+  moon_value_ = new QLabel;
+  settings_sun_ = new QLabel;
+  settings_moon_ = new QLabel;
+  style_results ();
   info_label_ = new QLabel;
   info_label_->setWordWrap (true);
-  info_label_->setMinimumWidth (300);
+  if (isWindow ()) info_label_->setMinimumWidth (300);
   info_label_->setTextInteractionFlags (Qt::TextSelectableByMouse);
   warning_label_ = new QLabel;
   warning_label_->setObjectName (QStringLiteral ("sunNoiseWarning"));
@@ -288,9 +279,27 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   auto * tabs = new QTabWidget;
   tabs->tabBar ()->setFocusPolicy (Qt::StrongFocus);
   new KeyboardFocusFrame {tabs->tabBar ()};
-  tabs->addTab (predict, tr ("Predict"));
-  tabs->addTab (settings_tab, tr ("Settings"));
-  tabs->addTab (details_tab, tr ("Details"));
+  auto page = [this] (QWidget * content) -> QWidget * {
+    if (isWindow ()) return content;
+    auto * scroll = new QScrollArea;
+    scroll->setBackgroundRole (QPalette::Window);
+    scroll->setFocusPolicy (Qt::NoFocus);
+    scroll->setFrameShape (QFrame::NoFrame);
+    scroll->setWidgetResizable (true);
+    scroll->setWidget (content);
+    return scroll;
+  };
+  tabs->addTab (page (predict), tr ("Predict"));
+  tabs->addTab (page (settings_tab), tr ("Settings"));
+  tabs->addTab (page (details_tab), tr ("Details"));
+  if (!isWindow ())
+    {
+      for (auto * f : {where_form, rx_form, chain_form, beam_form, moon_form, learmonth_form})
+        f->setRowWrapPolicy (QFormLayout::WrapLongRows);
+      predict_layout_ = predict_layout;
+      settings_columns_ = settings_columns;
+      settings_answers_ = settings_answers;
+    }
 
   auto * note = new QLabel {tr ("Single-polarisation receiver assumed. Fluxes outside Learmonth's "
                                 "measured frequencies are extrapolations, not measurements.")};
@@ -300,12 +309,7 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   layout->addWidget (tabs, 1);
   layout->addWidget (note);
   if (isWindow ())
-    {
-      auto * buttons = new QDialogButtonBox {QDialogButtonBox::Close};
-      buttons->button (QDialogButtonBox::Close)->setFocusPolicy (Qt::StrongFocus);
-      connect (buttons, &QDialogButtonBox::rejected, this, &QWidget::close);
-      layout->addWidget (buttons);
-    }
+    connect (addCloseButton (), &QDialogButtonBox::rejected, this, &QWidget::close);
 
   read_settings ();
 
@@ -335,10 +339,18 @@ SunNoiseDialog::~SunNoiseDialog ()
   write_settings ();
 }
 
+QDialogButtonBox * SunNoiseDialog::addCloseButton ()
+{
+  auto * buttons = new QDialogButtonBox {QDialogButtonBox::Close};
+  buttons->button (QDialogButtonBox::Close)->setFocusPolicy (Qt::StrongFocus);
+  layout ()->addWidget (buttons);
+  return buttons;
+}
+
 void SunNoiseDialog::read_settings ()
 {
   SettingsGroup group {settings_, "SunNoise"};
-  WindowGeometryGuard::restore (*this, settings_->value ("window/geometryTabs").toByteArray ());
+  if (isWindow ()) WindowGeometryGuard::restore (*this, settings_->value ("window/geometryTabs").toByteArray ());
   auto const saved_freq = settings_->value ("FreqMhz", SunNoise::default_freq_mhz).toDouble ();
   freq_->setCurrentText (QString::number (saved_freq >= min_freq_mhz ? saved_freq : SunNoise::default_freq_mhz, 'g', 8));
   loss_->setValue (settings_->value ("LossDb", loss_->value ()).toDouble ());
@@ -449,6 +461,39 @@ void SunNoiseDialog::keyPressEvent (QKeyEvent * e)
   QWidget::keyPressEvent (e);
 }
 
+void SunNoiseDialog::style_results ()
+{
+  auto const dark = palette ().color (QPalette::Window).lightness () < 128;
+  auto style = [this, dark] (QLabel * label, QString const& colour, double scale) {
+    auto const size = font ().pixelSize () > 0
+      ? QStringLiteral ("%1px").arg (qRound (font ().pixelSize () * scale))
+      : QStringLiteral ("%1pt").arg (font ().pointSizeF () * scale);
+    label->setStyleSheet (QStringLiteral ("font-weight: bold; font-size: %1; color: %2;")
+                          .arg (size, dark ? QStringLiteral ("palette(window-text)") : colour));
+  };
+  style (sun_value_, "#b06000", 2.4);
+  style (moon_value_, "#305090", 2.4);
+  style (settings_sun_, "#b06000", 1.5);
+  style (settings_moon_, "#305090", 1.5);
+}
+
+void SunNoiseDialog::changeEvent (QEvent * event)
+{
+  QWidget::changeEvent (event);
+  if (sun_value_ && (event->type () == QEvent::PaletteChange || event->type () == QEvent::FontChange))
+    style_results ();
+}
+
+void SunNoiseDialog::resizeEvent (QResizeEvent * event)
+{
+  QWidget::resizeEvent (event);
+  if (!predict_layout_) return;
+  auto const narrow = width () < fontMetrics ().horizontalAdvance ('0') * 85;
+  auto const direction = narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+  for (auto * layout : {predict_layout_, settings_columns_, settings_answers_})
+    layout->setDirection (direction);
+}
+
 void SunNoiseDialog::showEvent (QShowEvent * event)
 {
   QWidget::showEvent (event);
@@ -476,7 +521,7 @@ void SunNoiseDialog::recalculate ()
     if (show == warning_label_->isHidden ())
       {
         warning_label_->setVisible (show);
-        if (isVisible ()) QTimer::singleShot (0, this, [this] {adjustSize ();});
+        if (isWindow () && isVisible ()) QTimer::singleShot (0, this, [this] {adjustSize ();});
       }
   };
   auto const freq = frequency ();

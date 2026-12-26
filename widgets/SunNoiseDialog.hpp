@@ -10,8 +10,10 @@
 #include "logbook/SunNoise.hpp"
 
 class QSettings;
+class QBoxLayout;
 class QCheckBox;
 class QComboBox;
+class QDialogButtonBox;
 class QDoubleSpinBox;
 class QLabel;
 class QNetworkAccessManager;
@@ -45,6 +47,7 @@ public:
   //! Feed a fetched Learmonth page as if it had just arrived.
   void learmonth_page (QString const& page);
 
+  QDialogButtonBox * addCloseButton ();
   void write_settings ();
 
 protected:
@@ -52,9 +55,12 @@ protected:
   //! to date each time it is shown again.
   void showEvent (QShowEvent *) override;
   void closeEvent (QCloseEvent *) override;
+  void changeEvent (QEvent *) override;
+  void resizeEvent (QResizeEvent *) override;
   void keyPressEvent (QKeyEvent *) override;
 
 private:
+  void style_results ();
   void read_settings ();
   void fetch ();
   void recalculate ();
@@ -62,6 +68,9 @@ private:
 
   static constexpr int anchor_count = 4;
 
+  QBoxLayout * predict_layout_ {};
+  QBoxLayout * settings_columns_ {};
+  QBoxLayout * settings_answers_ {};
   QSettings * settings_;
   QNetworkAccessManager * network_;
   MoonNowFunction moon_now_;
@@ -83,7 +92,7 @@ private:
   QLabel * quality_[anchor_count];
   QPushButton * fetch_button_;
   QLabel * fetch_status_;
-  QLabel * sun_value_;
+  QLabel * sun_value_ {};
   QLabel * moon_value_;
   QLabel * settings_sun_;     // the same two answers on the Settings tab
   QLabel * settings_moon_;

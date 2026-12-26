@@ -453,6 +453,16 @@
        </item>
       </layout>
      </item>
+     <item>
+      <widget class="QCheckBox" name="cbKeepAboveMainWindow">
+       <property name="toolTip">
+        <string>Keep the floating Astronomical Data window in front of the Main Window without staying above other applications.</string>
+       </property>
+       <property name="text">
+        <string>Keep above Main Window</string>
+       </property>
+      </widget>
+     </item>
     </layout>
    </item>
   </layout>
@@ -466,6 +476,7 @@
  </customwidgets>
  <tabstops>
   <tabstop>cbDopplerTracking</tabstop>
+  <tabstop>cbKeepAboveMainWindow</tabstop>
   <tabstop>rbFullTrack</tabstop>
   <tabstop>rbOwnEcho</tabstop>
   <tabstop>rbConstFreqOnMoon</tabstop>

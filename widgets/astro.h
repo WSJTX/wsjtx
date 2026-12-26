@@ -22,11 +22,16 @@ public:
   explicit Astro (QSettings * settings, AstroController& controller, QWidget * parent = nullptr);
   ~Astro () override;
   void save_position ();
+  QSize sideBySideSizeHint () const;
+  void setKeepAboveMainWindowVisible (bool visible);
+  void setKeepAboveMainWindow (bool enabled);
 
   Q_SIGNAL void closed ();
   Q_SIGNAL void skedFreq (double freqMHz) const;
+  Q_SIGNAL void keepAboveMainWindowToggled (bool enabled);
 
 protected:
+  bool eventFilter (QObject *, QEvent *) override;
   void showEvent (QShowEvent *) override;
   void resizeEvent (QResizeEvent *) override;
   void hideEvent (QHideEvent *) override;
@@ -36,6 +41,7 @@ protected:
 private:
   Q_SLOT void on_pbSet_clicked ();
 
+  void arrangeControls ();
   void sync_tracking_controls ();
   void sync_ephemeris ();
   void sync_nominal_frequency ();

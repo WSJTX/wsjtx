@@ -327,6 +327,33 @@ private Q_SLOTS:
     QVERIFY (d.minimumSizeHint ().width () <= w);
   }
 
+  void result_fonts_follow_pixel_size ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    SunNoiseDialog window {&settings};
+    window.learmonth_page (page);
+    auto font = window.font ();
+    font.setPixelSize (15);
+    window.setFont (font);
+    window.ensurePolished ();
+    auto * tabs = window.findChild<QTabWidget *> ();
+    QVERIFY (tabs);
+    for (int i = 0; i < 2; ++i)
+      {
+        int results = 0;
+        for (auto * label : tabs->widget (i)->findChildren<QLabel *> ())
+          if (label->text ().endsWith (" dB"))
+            {
+              ++results;
+              QVERIFY (label->font ().bold ());
+              QCOMPARE (label->font ().pixelSize (), i == 0 ? 36 : 23);
+            }
+        QCOMPARE (results, 2);
+      }
+  }
+
   void dialog ()
   {
     QTemporaryDir dir;

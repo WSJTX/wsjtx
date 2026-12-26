@@ -58,21 +58,28 @@ theme colors, with disabled rules dimmed. Configure rules and presets in
 available only when *FlexRadio (Receive IQ)* is chosen in the radio
 settings. See <<RADIO_IQ,Radio IQ Spectrum>>.
 
-.Docking station lists
+.Docking companion windows
 
-*Active Stations*, *Heard by* and *LiveCQView* open in separate windows
-by default. Drag a title bar over the Main Window and drop it on the
-left, right or bottom arrow. To share the same space, drop one list on
-the center of another. For example, you can switch between stations
-you have decoded in *Active Stations* and reports of your signal in
-*Heard by*. You can also group the lists in a floating window.
+*Active Stations*, *Heard by*, *LiveCQView*, *Astronomical Data*,
+*Fox Log*, *Contest Log* and the <<SUN_NOISE,Sun and Moon noise predictor>>
+open in separate windows by default. Drag a title bar
+over the Main Window and drop it on the left, right or bottom arrow.
+Drop one window on the center of another to group them as tabs,
+either docked or floating. For example, you can put *Fox Log* or
+*Contest Log* next to *Active Stations* in the same tab bar.
 
-An open tab stays checked in *View* and continues to receive spots
+An open station list stays checked in *View* and continues to receive spots
 when you select another tab or minimize the window. Close the tab to
-stop its feed. Drag a tab out or double-click it to float it again.
+stop its feed. Doppler tracking continues when you switch from
+*Astro* to *Sun Noise* or close *Astro*. A floating *Astronomical Data*
+window can optionally stay in front of the Main Window via its
+*Keep above Main Window* check box without staying above other
+applications.
+
+Drag a tab out or double-click it to float it again.
 *Esc* closes the current floating tab and passes through to the Main
 Window when docked. _WSJT-X_ remembers the layout. *View -> Reset
-Window Layout* separates the lists without reopening closed ones.
+Window Layout* separates the windows without reopening closed ones.
 
 image::docked-workspace.png[align="center",alt="Main Window with docked Wide Graph and tabbed Active Stations and Heard by panels",width=900]
 
@@ -544,9 +551,9 @@ image::tools-menu.png[align="left",alt="Tools Menu"]
 above. It predicts how many dB the noise rises when the dish is pointed
 at the Sun, and at the Moon, instead of at cold sky, so you can compare
 it with what you measure and see whether your receive system is
-performing as it should. The answers update as you type. The predictor
-is an ordinary window, like Astronomical Data: you can leave it open and
-carry on using _WSJT-X_ and its other windows.
+performing as it should. The answers update as you type. You can dock
+the predictor with *Astronomical Data*. Open it from *Tools* each time
+you start _WSJT-X_ to use it in its saved position.
 
 The window has three tabs. *Predict* holds what you change from day to
 day: the frequency, the dish diameter and efficiency, the loss ahead of
