@@ -98,6 +98,40 @@ program test_avecho_metadata
        width,disk_data,echo_call,txcall,rxcall)
   if(width.ne.12.) error stop 7
 
+  nauto=0
+  ndop=0
+  call measure_message('AAAAAA',5000,20,1)
+  if(rxcall.ne.'AAAAAA') error stop 11
+  call measure_message('      ',0,0,1)
+  call measure_message('BBBBBB',500,20,0)
+  if(rxcall.ne.'BBBBBB') error stop 12
+  ndop=-20000
+  call measure_message('      ',0,0,1)
+  ndop=0
+  call measure_message('CCCCCC',50,20,0)
+  if(rxcall.ne.'CCCCCC') error stop 13
+
   print*,'Echo metadata test passed'
+
+contains
+
+  subroutine measure_message(message,amplitude,spacing,clear)
+    character(len=6), intent(in) :: message
+    integer, intent(in) :: amplitude,spacing,clear
+    integer i
+    real hz
+
+    nclearave=clear
+    ndf=spacing
+    idir=1
+    call gen_echocall(message,itone)
+    do i=1,ntx
+       hz=f1+ndf*itone(1+(i-1)/4096)
+       id2(i)=nint(amplitude*sin(2.*acos(-1.)*hz*(i-1)/12000.))
+    enddo
+    call save_echo_params(ndop_total,ndop,nfrit,f1,width,ndf,itone,id2,idir)
+    call avecho(id2,ndop,nfrit,nauto,navg,nqual,f1,xlevel,snrdb,db_err,dfreq, &
+         width,disk_data,echo_call,txcall,rxcall)
+  end subroutine measure_message
 
 end program test_avecho_metadata
