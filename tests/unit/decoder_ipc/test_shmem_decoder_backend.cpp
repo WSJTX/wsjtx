@@ -72,8 +72,8 @@ namespace
       DecoderBackend::LaunchSettings launch;
       launch.programDirectory = QStringLiteral (SHMEM_WORKER_DIRECTORY);
       launch.writeableDataDirectory = directory.path ();
-      launch.temporaryDirectory = directory.path ();
-      launch.dataDirectory = directory.path ();
+      launch.temporaryDirectory = directory.filePath ("scratch");
+      launch.dataDirectory = directory.filePath ("resources");
       launch.environment = QProcessEnvironment::systemEnvironment ();
       backend->start (launch);
     }
@@ -191,7 +191,9 @@ void TestShmemDecoderBackend::launchesTheWorkerOnTheSession ()
   QList<QByteArray> const expected {
     "-s", harness.key.toLocal8Bit (),
     "--ipc-lock", harness.session.workerLockPath ().toLocal8Bit (),
-    "-w", "1", "-m", threads, "-e", program, "-a", path, "-t", path, "-r", path,
+    "-w", "1", "-m", threads, "-e", program, "-a", path,
+    "-t", QDir::toNativeSeparators (harness.directory.filePath ("scratch")).toLocal8Bit (),
+    "-r", QDir::toNativeSeparators (harness.directory.filePath ("resources")).toLocal8Bit (),
     "OMP_STACKSIZE=10M", ""};
   QCOMPARE (recorded ().split ('\n'), expected);
 }

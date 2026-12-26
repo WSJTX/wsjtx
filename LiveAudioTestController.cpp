@@ -30,6 +30,7 @@ extern dec_data_t& dec_data;
 #include <QLabel>
 #include <QProgressBar>
 #include <QRegularExpression>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include "ApplicationPaths.hpp"
 #include <QStatusBar>
@@ -951,6 +952,11 @@ void LiveAudioTestController::prepareJttyInput ()
   m_jttyCheckStage = JttyCheckStage::Live;
   auto const mailboxError = m_window->checkLiveAudioTestJttyMailboxOverflow ();
   if (!mailboxError.isEmpty ()) { fail (mailboxError); return; }
+  // Both the generated fixture and the captured transmission use a 1500 Hz tone.
+  auto * receive = m_window->findChild<QSpinBox *> ("RxFreqSpinBox_2");
+  if (!receive) { fail (tr ("JTTY receive frequency control was not found.")); return; }
+  receive->setValue (1500);
+  if (receive->value () != 1500) { fail (tr ("Cannot tune the JTTY fixture.")); return; }
   auto * lowerCase = m_window->findChild<QAbstractButton *> ("cbLowerCase");
   if (!lowerCase) { fail (tr ("JTTY display options were not found.")); return; }
   lowerCase->setChecked (false);

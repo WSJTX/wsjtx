@@ -117,7 +117,9 @@ namespace
       auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST> (storage_.data ());
       if (!InitializeProcThreadAttributeList (list, 1, 0, &size)) return false;
       attributes_ = list;
-      if (!UpdateProcThreadAttribute (list, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+      // MinGW exposes the attribute number without the JOB_LIST macro.
+      auto const jobList = ProcThreadAttributeValue (ProcThreadAttributeJobList, FALSE, TRUE, FALSE);
+      if (!UpdateProcThreadAttribute (list, 0, jobList,
                                       &job_, sizeof job_, nullptr, nullptr)) return false;
       setCreateProcessArgumentsModifier ([this] (CreateProcessArguments * args) {
         startup_.StartupInfo = *args->startupInfo;

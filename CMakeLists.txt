@@ -1347,6 +1347,27 @@ if (WSJT_ENABLE_TESTS)
     set_tests_properties (${name} PROPERTIES TIMEOUT ${timeout})
   endfunction ()
 
+  add_executable (wsjtx_gui_run_check tests/integration/test_gui_run.cpp)
+  target_link_libraries (wsjtx_gui_run_check PRIVATE ${WSJT_QT_PACKAGE}::Core)
+  add_dependencies (wsjtx wsjtx_gui_run_check)
+  wsjt_gui_test (test_wsjtx_run_lifecycle 60 $<TARGET_FILE:wsjtx_gui_run_check> $<TARGET_FILE:wsjtx>)
+  set_tests_properties (test_wsjtx_run_lifecycle PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" PROCESSORS 2 LABELS "gui;integration")
+
+  # The platform probe intentionally crosses the Windows lock path limit.
+  # Keep it outside CTest and the packaged application's manifest.
+  add_library (settings_path_probe_object OBJECT EXCLUDE_FROM_ALL tests/integration/settings_path_probe.cpp)
+  target_link_libraries (settings_path_probe_object PRIVATE ${WSJT_QT_PACKAGE}::Core)
+  add_executable (settings_path_probe EXCLUDE_FROM_ALL $<TARGET_OBJECTS:settings_path_probe_object>)
+  target_link_libraries (settings_path_probe PRIVATE ${WSJT_QT_PACKAGE}::Core)
+  if (WIN32)
+    set (WSJTX_MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/long-path.manifest")
+    configure_file (CMake/Modules/wsjtx-manifest.rc.in settings-path-probe.rc @ONLY)
+    add_executable (settings_path_probe_aware EXCLUDE_FROM_ALL
+      $<TARGET_OBJECTS:settings_path_probe_object> "${CMAKE_CURRENT_BINARY_DIR}/settings-path-probe.rc")
+    target_link_libraries (settings_path_probe_aware PRIVATE ${WSJT_QT_PACKAGE}::Core)
+  endif ()
+
   target_sources (wsjtx PRIVATE widgets/mainwindow_qso_test.cpp widgets/mainwindow_fox_hound_test.cpp
     WaitFeaturesApplicationTestController.cpp
     OperatingBandApplicationTestController.cpp)
