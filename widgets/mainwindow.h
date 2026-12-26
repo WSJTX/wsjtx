@@ -79,6 +79,7 @@ namespace DecoderIpc {class Session;}
 #include "logbook/logbook.h"
 #include "astro.h"
 #include "AstroController.hpp"
+#include "EchoRun.hpp"
 #include "qtextbrowser.h"
 #include "widgets/QSYMessageCreator.h"
 #include "widgets/QSYMessage.h"
@@ -1712,8 +1713,7 @@ private:
   bool    m_bTxTime;
   bool    m_bSimplex; // not using split even if it is available
   bool    m_bEchoTxOK;
-  bool    m_bTransmittedEcho;
-  bool    m_bEchoTxed;
+  EchoRun m_echoRun;
   bool    m_bFastMode=false;
   bool    m_bFast9;
   bool    m_bFastDecodeCalled;

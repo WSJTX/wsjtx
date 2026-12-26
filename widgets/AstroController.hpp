@@ -72,7 +72,7 @@ public:
                          Frequency frequency,
                          bool bEchoMode,
                          bool bTx,
-                         bool bAuto,
+                         bool useOwnPath,
                          bool no_tx_QSY,
                          double TR_period);
 

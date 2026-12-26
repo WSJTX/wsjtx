@@ -742,8 +742,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_bTxTime {false},
   m_bSimplex {false},
   m_bEchoTxOK {false},
-  m_bTransmittedEcho {false},
-  m_bEchoTxed {false},
   m_bFast9 {false},
   m_bFastDecodeCalled {false},
   m_bDoubleClickAfterCQnnn {false},
@@ -3534,8 +3532,7 @@ void MainWindow::dataSink(qint64 frames)
     if(m_mode=="Echo") {
       float dBerr=0.0;
       int nfrit = astroDataEnabled () ? m_astroController.nfRIT () : 0;
-      int nauto=0;
-      if(m_auto) nauto=1;
+      int nauto = m_diskData ? m_auto : m_echoRun.useOwnPath (m_auto);
       int nqual=0;
       float f1=1500.0 + m_fDither;
       float xlevel=0.0;
@@ -3573,9 +3570,8 @@ void MainWindow::dataSink(qint64 frames)
       QString rxcall {QString::fromLatin1(crxcall)};
 
       //Don't restart Monitor after an Echo transmission
-      if(m_bEchoTxed and !m_auto) {
+      if (!m_diskData && m_echoRun.finishMeasurement (m_auto)) {
         monitor(false);
-        m_bEchoTxed=false;
       }
 
       if(m_monitoring or m_auto or m_diskData) {
@@ -10173,7 +10169,6 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     tx1=0.0;
     tx2=txDuration;
     if(m_auto and m_s6>4.0) m_bEchoTxOK=true;
-    if(m_transmitting) m_bEchoTxed=true;
   }
 
   if(m_mode=="WSPR" or m_mode=="FST4W") {
@@ -11132,7 +11127,7 @@ bool MainWindow::startTx2()
         processBeaconActions (m_beaconTxController.txStartResult (beaconPlanId, true));
       }
     ui->signal_meter_widget->setValue(0,0);
-    if(m_mode=="Echo" and !m_tune) m_bTransmittedEcho=true;
+    if (m_mode == "Echo" && !m_tune) m_echoRun.transmitted ();
 
     if((m_mode=="WSPR" or m_mode=="FST4W") and !m_tune) {
       if (m_config.TX_messages ()) {
@@ -11252,6 +11247,7 @@ void MainWindow::noteTxModeChange (QString const& mode)
   }
   if (mode != m_mode)
     {
+      m_echoRun.reset ();
       cancelWaitAndCallForContextChange ();
       resetReceiveContext ("mode changed");
       setBestSPArmed (false);
@@ -16439,11 +16435,13 @@ void MainWindow::astroUpdate ()
       return;
     }
 
+    bool const echoMode = m_mode == "Echo";
+    bool const useOwnPath = echoMode && !m_diskData ? m_echoRun.useOwnPath (m_auto) : m_auto;
     auto correction = m_astroController.astroUpdate(guiUtcNow (),
          m_config.my_grid(), m_hisGrid, m_config.has_precise_home_coordinates (),
          m_config.home_latitude (), m_config.home_longitude (),
-         m_operatingFrequency.rx (),"Echo" == m_mode,
-         m_transmitting,m_auto,!m_config.tx_frequency_corrections_allowed (),m_TRperiod);
+         m_operatingFrequency.rx (), echoMode, m_transmitting, useOwnPath,
+         !m_config.tx_frequency_corrections_allowed (),m_TRperiod);
     m_fDop=correction.dop;
     m_fSpread=correction.width;
     m_tEcho=correction.techo;

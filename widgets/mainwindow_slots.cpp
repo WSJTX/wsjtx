@@ -88,6 +88,7 @@ void MainWindow::setMonitorEnabled (bool checked, bool retryInput)
   }
 
   if (!m_transmitting) {
+    if (m_mode == "Echo" && (!checked || !m_monitoring)) m_echoRun.reset ();
     if (checked)
       {
         m_localInputFailureGeneration.reset ();
@@ -235,6 +236,7 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
 void MainWindow::on_stopButton_clicked()                       //stopButton
 {
   ui->pbBandHopping->setChecked(false); // disable band hopping
+  m_echoRun.reset ();
   monitor (false);
   m_loopall=false;
   finishReferenceSpectrumMeasurement(true);

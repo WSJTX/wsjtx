@@ -139,7 +139,7 @@ bool AstroController::moon_distance_elevation (double& distance_km, double& elev
 
 auto AstroController::astroUpdate(QDateTime const& t, QString const& mygrid, QString const& hisgrid,
      bool use_home_coordinates, double home_latitude, double home_longitude, Frequency freq,
-     bool bEchoMode, bool bTx, bool bAuto, bool no_tx_QSY, double TR_period) -> Correction
+     bool bEchoMode, bool bTx, bool useOwnPath, bool no_tx_QSY, double TR_period) -> Correction
 {
   Frequency freq_moon {freq};
   double azsun,elsun,azmoon,elmoon,azmoondx,elmoondx;
@@ -266,7 +266,7 @@ auto AstroController::astroUpdate(QDateTime const& t, QString const& mygrid, QSt
   Correction correction;
   correction.dop=dop00;
   correction.width=width1;
-  if(hisgrid!="" and !bAuto) {
+  if(hisgrid!="" and !useOwnPath) {
     correction.dop=dop;
     correction.width=width2;
   }

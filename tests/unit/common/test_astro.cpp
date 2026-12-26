@@ -13,6 +13,7 @@
 
 #include "ToolWindowTestHost.hpp"
 #include "widgets/AstroController.hpp"
+#include "widgets/EchoRun.hpp"
 #include "widgets/astro.h"
 #include "widgets/itoneAndicw.h"
 
@@ -512,6 +513,34 @@ void TestAstro::computes_doppler_corrections ()
   };
   auto const dx = update (t, false);
   auto const self = update (t, false, true);
+  EchoRun run;
+  auto const echo = [&] (bool auto_tx) {
+    return controller.astroUpdate (t, "JN68lm", "FN20qi", false, 0., 0., 10368000000ull,
+                                   true, false, run.useOwnPath (auto_tx), false, 60.);
+  };
+  QVERIFY (std::isfinite (self.width) && self.width > 0. && self.width != dx.width);
+  auto const monitor = echo (false);
+  QCOMPARE (monitor.dop, dx.dop);
+  QCOMPARE (monitor.width, dx.width);
+  auto const echo_running = echo (true);
+  run.transmitted ();
+  QVERIFY (!run.finishMeasurement (true));
+  run.transmitted ();
+  auto const echo_stopped = echo (false);
+  QVERIFY (run.finishMeasurement (false));
+  QVERIFY (!run.finishMeasurement (false));
+  QCOMPARE (echo (false).dop, dx.dop);
+  run.transmitted ();
+  run.reset ();
+  QCOMPARE (echo (false).width, dx.width);
+  auto const blank = controller.astroUpdate (t, "JN68lm", "", false, 0., 0.,
+                                              10368000000ull, false, false, false, false, 60.);
+  QCOMPARE (echo_stopped.dop, self.dop);
+  QCOMPARE (echo_stopped.width, self.width);
+  QCOMPARE (echo_running.dop, self.dop);
+  QCOMPARE (echo_running.width, self.width);
+  QCOMPARE (blank.dop, self.dop);
+  QCOMPARE (blank.width, self.width);
   auto const dx_midpoint = update (t.addSecs (30), false);
   QVERIFY (std::isfinite (dx.dop) && std::isfinite (self.dop) && std::isfinite (dx_midpoint.dop));
   QVERIFY (dx.dop != self.dop && dx.dop != dx_midpoint.dop);
@@ -521,6 +550,10 @@ void TestAstro::computes_doppler_corrections ()
   QCOMPARE (dx.tx, Radio::FrequencyDelta {0});
 
   controller.set_tracking_selected (true);
+  controller.set_doppler_method (4);
+  auto const tracked_monitor = echo (false);
+  QCOMPARE (tracked_monitor.dop, dx.dop);
+  QCOMPARE (tracked_monitor.rx, Radio::FrequencyDelta (dx.dop));
   controller.set_doppler_method (1);
   auto const full = update (t, false);
   QCOMPARE (full.rx, Radio::FrequencyDelta (dx.dop));
