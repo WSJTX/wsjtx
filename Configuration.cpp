@@ -191,6 +191,7 @@
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QStandardPaths>
+#include "ApplicationPaths.hpp"
 #include <QOperatingSystemVersion>
 #include <QFont>
 #include <QFontDialog>
@@ -2907,7 +2908,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , doc_dir_ {doc_path ()}
   , data_dir_ {installed_data_directory ()}
   , temp_dir_ {temp_directory}
-  , writeable_data_dir_ {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}
+  , writeable_data_dir_ {ApplicationPaths::data ()}
   , lotw_users_ {network_manager_}
   , cloudlog_ {self, network_manager_}
   , restart_sound_input_device_ {false}
@@ -6367,7 +6368,7 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
 void Configuration::impl::on_CTY_download_button_clicked (bool /*clicked*/)
 {
   ui_->CTY_download_button->setEnabled (false); // disable button until download is complete
-  QDir dataPath {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
+  QDir dataPath {ApplicationPaths::data ()};
   cty_download_.configure(network_manager_,
                           "https://www.country-files.com/bigcty/cty.dat",
                           dataPath.absoluteFilePath("cty.dat"),

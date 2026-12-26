@@ -12,6 +12,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QStandardPaths>
+#include "ApplicationPaths.hpp"
 #include <QFile>
 #include <QTimer>
 #include <QJsonDocument>
@@ -823,7 +824,7 @@ void HamlibTransceiver::load_user_settings ()
   //
   // user defined Hamlib settings
   //
-  auto settings_file_name = QStandardPaths::locate (QStandardPaths::AppConfigLocation
+  auto settings_file_name = ApplicationPaths::configurationFile (QStandardPaths::AppConfigLocation
                                                     , "hamlib_settings.json");
   if (!settings_file_name.isEmpty ())
     {

@@ -54,6 +54,7 @@
 #include <QNetworkReply> // TCI
 #include <QUrl>
 #include <QStandardPaths>
+#include "ApplicationPaths.hpp"
 #include <QDir>
 #include <QDebug>
 #include <QtConcurrent/QtConcurrentRun>
@@ -18645,18 +18646,18 @@ bool MainWindow::sfox_tx() {
 void MainWindow::on_actionDefault_event_logging_triggered()
 {
 #if defined(Q_OS_WIN)
-    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.absoluteFilePath ("wsjtx_log_config.ini"));
+    QFile::remove (QDir {ApplicationPaths::data ()}.absoluteFilePath ("wsjtx_log_config.ini"));
 #else
-    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::ConfigLocation)}.absoluteFilePath ("wsjtx_log_config.ini"));
+    QFile::remove (QDir {ApplicationPaths::config ()}.absoluteFilePath ("wsjtx_log_config.ini"));
 #endif
 }
 
 void MainWindow::on_actionDiagnostic_mode_triggered()
 {
 #if defined(Q_OS_WIN)
-    static QFile f {QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.absoluteFilePath ("wsjtx_log_config.ini")};
+    static QFile f {QDir {ApplicationPaths::data ()}.absoluteFilePath ("wsjtx_log_config.ini")};
 #else
-    static QFile f {QDir {QStandardPaths::writableLocation (QStandardPaths::ConfigLocation)}.absoluteFilePath ("wsjtx_log_config.ini")};
+    static QFile f {QDir {ApplicationPaths::config ()}.absoluteFilePath ("wsjtx_log_config.ini")};
 #endif
     if(!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
       QMessageBox mb;
@@ -18665,7 +18666,7 @@ void MainWindow::on_actionDiagnostic_mode_triggered()
       return;
     }
     QString instance = "";
-    QString path = QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation);
+    QString path = ApplicationPaths::data ();
     QStringList tw;
     if (path.contains("/WSJT-X")) tw=path.split("/WSJT-X");
     if (tw.size () > 1 && tw[1].remove(" - ") != "") instance = tw[1].remove(" - ") + "/";
@@ -18714,9 +18715,9 @@ void MainWindow::on_actionDiagnostic_mode_triggered()
 void MainWindow::on_actionDisable_event_logging_triggered()
 {
 #if defined(Q_OS_WIN)
-    static QFile f {QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.absoluteFilePath ("wsjtx_log_config.ini")};
+    static QFile f {QDir {ApplicationPaths::data ()}.absoluteFilePath ("wsjtx_log_config.ini")};
 #else
-    static QFile f {QDir {QStandardPaths::writableLocation (QStandardPaths::ConfigLocation)}.absoluteFilePath ("wsjtx_log_config.ini")};
+    static QFile f {QDir {ApplicationPaths::config ()}.absoluteFilePath ("wsjtx_log_config.ini")};
 #endif
     if(!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
       QMessageBox mb;
@@ -18731,7 +18732,7 @@ void MainWindow::on_actionDisable_event_logging_triggered()
     QTextStream out(&f);
     out << EventConfig;
     f.close();
-    QFile::remove (QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.absoluteFilePath ("wsjtx_syslog.log"));
+    QFile::remove (QDir {ApplicationPaths::data ()}.absoluteFilePath ("wsjtx_syslog.log"));
 }
 
 void MainWindow:: on_actionBand_Buttons_triggered ()

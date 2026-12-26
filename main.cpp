@@ -60,13 +60,14 @@
 #include "SettingsGroup.hpp"
 //#include "TraceFile.hpp"
 #include "WSJTXLogging.hpp"
+#include "ApplicationPaths.hpp"
 #include "MultiSettings.hpp"
 #include "widgets/Theme.hpp"
 #include "widgets/mainwindow.h"
 #include "Audio/AudioInputSource.hpp"
 #include "Audio/soundout.h"
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
-#include <QUuid>
+#include "tests/integration/GuiTestWorkspace.hpp"
 #include "BestSPApplicationTestController.hpp"
 #include "WaitFeaturesApplicationTestController.hpp"
 #include "OperatingBandApplicationTestController.hpp"
@@ -278,7 +279,11 @@ namespace
   {
     for (int i = 1; i < argc; ++i)
       {
-        if (QByteArray {argv[i]} == QByteArrayLiteral ("--test-mode")) return true;
+        auto const option = QByteArray {argv[i]};
+        if (option == "--test-mode" || option == "--startup-smoke-test") return true;
+#ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+        if (option.startsWith ("--") && option.endsWith ("-test")) return true;
+#endif
       }
     return false;
   }
@@ -300,7 +305,7 @@ int main(int argc, char *argv[])
   QApplication::setAttribute (Qt::AA_UseHighDpiPixmaps);
 #endif
 
-  auto const env = QProcessEnvironment::systemEnvironment ();
+  std::unique_ptr<QTemporaryDir> owned_workspace;
 
   ExceptionCatchingApplication a(argc, argv);
   Theme theme {a};
@@ -736,37 +741,28 @@ int main(int argc, char *argv[])
 
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
       bool const scripted_radio_test = best_sp_test || wait_features_test || operating_band_test || update_check_test;
-      if (scripted_radio_test || qso_completion_test || fox_hound_exchange_test)
-        a.setApplicationName (a.applicationName () + (qso_completion_test ? " - QsoCompletion-"
-                              : fox_hound_exchange_test ? " - FoxHound-"
-                              : update_check_test ? " - UpdateCheck-"
-                              : operating_band_test ? " - OperatingBand-"
-                              : wait_features_test ? " - WaitFeatures-" : " - BestSP-")
-                              + QUuid::createUuid ().toString (QUuid::WithoutBraces));
-      auto scripted_test_environment = scripted_radio_test
-        || qso_completion_test || fox_hound_exchange_test
-        ? std::make_unique<BestSPTestEnvironment> () : nullptr;
+      if (scripted_radio_test || qso_completion_test || fox_hound_exchange_test || companion_test
+          || contest_log_test || (automated_test && qEnvironmentVariableIsSet ("WSJT_TEST_ROOT")
+                                  && !qEnvironmentVariableIsSet ("WSJT_TEST_NATIVE_PROFILE")))
+        GuiTest::selectProfile (owned_workspace);
 #endif
-      // now we have the application name we can open the logging and settings
-      WSJTXLogging lg;
-      LOG_INFO (program_title (revision ()) << " - Program startup");
-      process_bootstrap.finish ();
-      PerformanceTrace::milestone ("logging.ready");
-      PerformanceTrace::Phase process_prepare {"process.prepare"};
+      auto const env = QProcessEnvironment::systemEnvironment ();
       // Take the instance lock BEFORE the settings are opened: opening them
       // backs up and may restore the settings file, which must never happen
       // underneath a running instance of the same rig name.
 
       // find the temporary files path
-      QDir temp_dir {QStandardPaths::writableLocation (QStandardPaths::TempLocation)};
+      QDir temp_dir {ApplicationPaths::managed () ? ApplicationPaths::profile
+                     : QStandardPaths::writableLocation (QStandardPaths::TempLocation)};
       Q_ASSERT (temp_dir.exists ()); // sanity check
 
       // disallow multiple instances with same instance key
-      auto const instance_lock_path = temp_dir.absoluteFilePath (a.applicationName () + ".lock");
+      auto const instance_lock_path = temp_dir.absoluteFilePath (ApplicationPaths::managed () ? QString {"instance.lock"} : a.applicationName () + ".lock");
       QLockFile instance_lock {instance_lock_path};
       instance_lock.setStaleLockTime (0);
       while (!instance_lock.tryLock ())
         {
+          if (automated_test) throw std::runtime_error {"Cannot acquire the test instance lock"};
           if (QLockFile::LockFailedError == instance_lock.error ())
             {
               switch (query_lock_file_recovery (instance_lock, instance_lock_path))
@@ -803,20 +799,18 @@ int main(int argc, char *argv[])
             }
         }
 
-      QString settings_file;
-#ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
-      std::unique_ptr<QTemporaryDir> qso_test_directory;
-      if (qso_completion_test || fox_hound_exchange_test || companion_test)
-        {
-          qso_test_directory = std::make_unique<QTemporaryDir> (
-            QDir::tempPath () + "/wsjtx-qso-completion-XXXXXX");
-          if (!qso_test_directory->isValid ())
-            throw std::runtime_error {"Cannot create a temporary QSO test directory"};
-          settings_file = qso_test_directory->filePath ("settings.ini");
-        }
-#endif
+      WSJTXLogging lg;
+      LOG_INFO (program_title (revision ()) << " - Program startup");
+      process_bootstrap.finish ();
+      PerformanceTrace::milestone ("logging.ready");
+      PerformanceTrace::Phase process_prepare {"process.prepare"};
+      auto const settings_file = ApplicationPaths::managed ()
+        ? ApplicationPaths::config () + "/settings.ini" : QString {};
       MultiSettings multi_settings {parser.value (cfg_option), settings_file};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+      if (ApplicationPaths::managed () && (multi_settings.settings ()->fileName () != settings_file
+          || multi_settings.settings ()->status () != QSettings::NoError || QFileInfo::exists (settings_file + ".lock")))
+        throw std::runtime_error {"Invalid initial test settings sync"};
       if (companion_test)
         multi_settings.settings ()->setValue ("MainWindow/LiveCQViewDisplayed", true);
       if (scripted_radio_test)
@@ -871,7 +865,7 @@ int main(int argc, char *argv[])
 
       // Create a unique writeable temporary directory in a suitable location
       bool temp_ok {false};
-      QString unique_directory {ExceptionCatchingApplication::applicationName ()};
+      QString unique_directory {ApplicationPaths::managed () ? QString {"scratch"} : a.applicationName ()};
       do
         {
           if (!temp_dir.mkpath (unique_directory)
@@ -927,7 +921,7 @@ int main(int argc, char *argv[])
       }
 
       // create writeable data directory if not already there
-      auto writeable_data_dir = QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
+      auto writeable_data_dir = QDir {ApplicationPaths::data ()};
       if (!writeable_data_dir.mkpath ("."))
         {
           MessageBox::critical_message (nullptr, a.translate ("main", "Failed to create data directory"),
@@ -951,7 +945,13 @@ int main(int argc, char *argv[])
       // on system crash or application crash
       // db.exec ("PRAGMA synchronous=OFF"); // system crash risk
       // db.exec ("PRAGMA journal_mode=MEMORY"); // application crash risk
-      QSqlQuery {db}.exec ("PRAGMA locking_mode=EXCLUSIVE");
+      {
+        QSqlQuery policy {db};
+        bool const applied = policy.exec ("PRAGMA locking_mode=EXCLUSIVE");
+        if (ApplicationPaths::managed () && (!applied || !policy.next () || policy.value (0).toString () != "exclusive"
+            || QFileInfo {db.databaseName ()}.canonicalFilePath () != writeable_data_dir.absoluteFilePath ("db.sqlite")))
+          throw std::runtime_error {"Cannot verify exclusive test database"};
+      }
       process_prepare.finish ();
 
       int result;

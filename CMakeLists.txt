@@ -1364,155 +1364,118 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;integration" TIMEOUT 45)
   if (WSJT_ENABLE_UPDATE_CHECK)
     target_sources (wsjtx PRIVATE tests/integration/update_check/preferences.cpp)
-    add_test (NAME test_wsjtx_update_preferences
-      COMMAND $<TARGET_FILE:wsjtx> --update-check-test --rig-name CTEST-UPDATE)
+    wsjt_gui_test (test_wsjtx_update_preferences 45 $<TARGET_FILE:wsjtx> --update-check-test --rig-name CTEST-UPDATE)
     set_tests_properties (test_wsjtx_update_preferences PROPERTIES
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_update"
-      LABELS "gui;network;integration" TIMEOUT 45)
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      LABELS "gui;network;integration")
   endif ()
-  add_test (NAME test_wsjtx_best_sp
-    COMMAND $<TARGET_FILE:wsjtx> --best-sp-test --rig-name CTEST-BEST-SP)
+  wsjt_gui_test (test_wsjtx_best_sp 30 $<TARGET_FILE:wsjtx> --best-sp-test --rig-name CTEST-BEST-SP)
   set_tests_properties (test_wsjtx_best_sp PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_best_sp"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     LABELS "gui;ft4;integration"
-    PROCESSORS 1
-    TIMEOUT 30)
-  add_test (NAME test_wsjtx_decode_rules_recovery
-    COMMAND $<TARGET_FILE:wsjtx> --best-sp-test --rig-name CTEST-DECODE-RULES-RECOVERY)
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_decode_rules_recovery 30 $<TARGET_FILE:wsjtx> --best-sp-test --rig-name CTEST-DECODE-RULES-RECOVERY)
   set_tests_properties (test_wsjtx_decode_rules_recovery PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_decode_rules_recovery;WSJT_TEST_DECODE_RULES_RECOVERY=1"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_TEST_DECODE_RULES_RECOVERY=1"
     LABELS "gui;integration"
-    PROCESSORS 1
-    TIMEOUT 30)
-  add_test (NAME test_wsjtx_wait_features
-    COMMAND $<TARGET_FILE:wsjtx> --wait-features-test --rig-name CTEST-WAIT-FEATURES)
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_wait_features 90 $<TARGET_FILE:wsjtx> --wait-features-test --rig-name CTEST-WAIT-FEATURES)
   set_tests_properties (test_wsjtx_wait_features PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_wait_features"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     LABELS "gui;qso;integration"
-    PROCESSORS 1
-    TIMEOUT 90)
-  add_test (NAME test_wsjtx_wspr_recording
-    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-WSPR-RECORDING)
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_wspr_recording 45 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-WSPR-RECORDING)
   set_tests_properties (test_wsjtx_wspr_recording PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_wspr_recording;WSJT_WSPR_RECORDING_TEST=1"
-    LABELS "gui;audio;integration"
-    TIMEOUT 45)
-  add_test (NAME test_wsjtx_operating_band
-    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND)
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_WSPR_RECORDING_TEST=1"
+    LABELS "gui;audio;integration")
+  wsjt_gui_test (test_wsjtx_operating_band 120 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND)
   set_tests_properties (test_wsjtx_operating_band PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     LABELS "gui;frequency-control;integration"
-    PROCESSORS 1
-    TIMEOUT 120)
+    PROCESSORS 1)
   # A real rigctld gives the application a non-dummy radio, so "Monitor returns
   # to last used frequency" can be off (the dummy radio forces it on).
   find_program (WSJT_RIGCTLD_EXECUTABLE NAMES rigctld
     HINTS ${CMAKE_PREFIX_PATH} ${Hamlib_ROOT} ENV HAMLIB_ROOT PATH_SUFFIXES bin)
   if (WSJT_RIGCTLD_EXECUTABLE)
-    add_test (NAME test_wsjtx_operating_band_doppler
-      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-DOPPLER)
+    wsjt_gui_test (test_wsjtx_operating_band_doppler 45 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-DOPPLER)
     set_tests_properties (test_wsjtx_operating_band_doppler PROPERTIES
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_doppler;WSJT_OPERATING_BAND_DOPPLER=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
-      LABELS "gui;frequency-control;integration"
-      TIMEOUT 45)
-    add_test (NAME test_wsjtx_operating_band_doppler_no_split
-      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-DOPPLER-NO-SPLIT)
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_DOPPLER=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+      LABELS "gui;frequency-control;integration")
+    wsjt_gui_test (test_wsjtx_operating_band_doppler_no_split 45 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-DOPPLER-NO-SPLIT)
     set_tests_properties (test_wsjtx_operating_band_doppler_no_split PROPERTIES
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_doppler_no_split;WSJT_OPERATING_BAND_DOPPLER=no-split;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
-      LABELS "gui;frequency-control;integration"
-      TIMEOUT 45)
-    add_test (NAME test_wsjtx_operating_band_echo_startup_no_restore
-      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-NORESTORE)
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_DOPPLER=no-split;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+      LABELS "gui;frequency-control;integration")
+    wsjt_gui_test (test_wsjtx_operating_band_echo_startup_no_restore 30 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-NORESTORE)
     set_tests_properties (test_wsjtx_operating_band_echo_startup_no_restore PROPERTIES
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_echo_startup_no_restore;WSJT_OPERATING_BAND_START_ECHO=1;WSJT_OPERATING_BAND_ECHO_NO_RESTORE=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_ECHO=1;WSJT_OPERATING_BAND_ECHO_NO_RESTORE=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
       LABELS "gui;frequency-control;integration"
-      PROCESSORS 1
-      TIMEOUT 30)
+      PROCESSORS 1)
     # The saved dial is outside the radio's reported range: it must not be sent
     # (a refusal closes rig control), and later requests must still work.
-    add_test (NAME test_wsjtx_operating_band_unreachable_saved_dial
-      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-UNREACHABLE)
+    wsjt_gui_test (test_wsjtx_operating_band_unreachable_saved_dial 30 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-UNREACHABLE)
     set_tests_properties (test_wsjtx_operating_band_unreachable_saved_dial PROPERTIES
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_unreachable_saved_dial;WSJT_OPERATING_BAND_UNREACHABLE_DIAL_PROBE=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_UNREACHABLE_DIAL_PROBE=1;WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
       LABELS "gui;frequency-control;integration"
-      PROCESSORS 1
-      TIMEOUT 30)
+      PROCESSORS 1)
     # Editing the station (transverter) offset for the dial in use: the dial
     # stays and the radio's own frequency must move by the difference. Asked of
     # the radio itself, in FT8 with Monitor on and in Echo with Monitor off.
     foreach (offset_mode FT8 Echo)
       string (TOLOWER ${offset_mode} offset_mode_lc)
-      add_test (NAME test_wsjtx_operating_band_offset_change_${offset_mode_lc}
-        COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-OFFSET-${offset_mode})
+      wsjt_gui_test (test_wsjtx_operating_band_offset_change_${offset_mode_lc} 40 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-OFFSET-${offset_mode})
       set_tests_properties (test_wsjtx_operating_band_offset_change_${offset_mode_lc} PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_offset_change_${offset_mode_lc};WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_OFFSET_CHANGE=1;WSJT_OPERATING_BAND_TRANSVERTER_MODE=${offset_mode};WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_OFFSET_CHANGE=1;WSJT_OPERATING_BAND_TRANSVERTER_MODE=${offset_mode};WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
         LABELS "gui;frequency-control;integration"
-        PROCESSORS 1
-        TIMEOUT 40)
+        PROCESSORS 1)
     endforeach ()
   endif ()
-  add_test (NAME test_wsjtx_operating_band_echo_startup
-    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-ECHO)
+  wsjt_gui_test (test_wsjtx_operating_band_echo_startup 30 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-ECHO)
   set_tests_properties (test_wsjtx_operating_band_echo_startup PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_echo_startup;WSJT_OPERATING_BAND_START_ECHO=1"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_ECHO=1"
     LABELS "gui;frequency-control;integration"
-    PROCESSORS 1
-    TIMEOUT 30)
-  add_test (NAME test_wsjtx_echo_tune
-    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-TUNE)
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_echo_tune 60 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-TUNE)
   set_tests_properties (test_wsjtx_echo_tune PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_echo_tune;WSJT_ECHO_TUNE_TEST=1"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_ECHO_TUNE_TEST=1"
     LABELS "gui;audio;integration"
-    PROCESSORS 1
-    TIMEOUT 60)
-  add_test (NAME test_wsjtx_echo_measurements
-    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-RX)
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_echo_measurements 60 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-RX)
   set_tests_properties (test_wsjtx_echo_measurements PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_echo_measurements;WSJT_ECHO_MEASUREMENT_TEST=1"
-    LABELS "gui;audio;integration"
-    TIMEOUT 60)
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_ECHO_MEASUREMENT_TEST=1"
+    LABELS "gui;audio;integration")
   if (WSJT_ENABLE_TSAN)
     set_property (TEST test_wsjtx_operating_band test_wsjtx_echo_tune test_wsjtx_echo_measurements APPEND PROPERTY ENVIRONMENT
       "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
   endif ()
-  add_test (NAME test_wsjtx_operating_band_unavailable_mode_startup
-    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-UNAVAILABLE-MODE)
+  wsjt_gui_test (test_wsjtx_operating_band_unavailable_mode_startup 30 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-UNAVAILABLE-MODE)
   set_tests_properties (test_wsjtx_operating_band_unavailable_mode_startup PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_unavailable_mode_startup;WSJT_OPERATING_BAND_START_UNAVAILABLE_MODE=1"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_UNAVAILABLE_MODE=1"
     LABELS "gui;frequency-control;integration"
-    PROCESSORS 1
-    TIMEOUT 30)
-  add_test (NAME test_wsjtx_operating_band_transverter_startup
-    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-XVTR)
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_operating_band_transverter_startup 30 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-XVTR)
   set_tests_properties (test_wsjtx_operating_band_transverter_startup PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_transverter_startup;WSJT_OPERATING_BAND_START_TRANSVERTER=1"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_TRANSVERTER=1"
     LABELS "gui;frequency-control;integration"
-    PROCESSORS 1
-    TIMEOUT 30)
-  add_test (NAME test_wsjtx_operating_band_transverter_startup_off_table
-    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-XVTR-OFF)
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_operating_band_transverter_startup_off_table 30 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-XVTR-OFF)
   set_tests_properties (test_wsjtx_operating_band_transverter_startup_off_table PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_transverter_startup_off_table;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1"
     LABELS "gui;frequency-control;integration"
-    PROCESSORS 1
-    TIMEOUT 30)
-  add_test (NAME test_wsjtx_operating_band_transverter_startup_echo
-    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-XVTR-ECHO)
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_operating_band_transverter_startup_echo 30 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-XVTR-ECHO)
   set_tests_properties (test_wsjtx_operating_band_transverter_startup_echo PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_operating_band_transverter_startup_echo;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_TRANSVERTER_MODE=Echo"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_TRANSVERTER_MODE=Echo"
     LABELS "gui;frequency-control;integration"
-    PROCESSORS 1
-    TIMEOUT 30)
+    PROCESSORS 1)
   foreach (mode IN ITEMS FT8 FST4W)
     string (TOLOWER "${mode}" mode_suffix)
     set (test_name "test_wsjtx_operating_band_rx_offsets_${mode_suffix}")
-    add_test (NAME ${test_name}
-      COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-RX-OFFSETS-${mode})
+    wsjt_gui_test (${test_name} 30 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-RX-OFFSETS-${mode})
     set_tests_properties (${test_name} PROPERTIES
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-${test_name};WSJT_OPERATING_BAND_RX_OFFSET_MODE=${mode}"
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_RX_OFFSET_MODE=${mode}"
       LABELS "gui;frequency-control;integration"
-      PROCESSORS 1
-      TIMEOUT 30)
+      PROCESSORS 1)
   endforeach ()
 endif ()
 

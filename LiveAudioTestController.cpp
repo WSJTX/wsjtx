@@ -31,6 +31,7 @@ extern dec_data_t& dec_data;
 #include <QProgressBar>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include "ApplicationPaths.hpp"
 #include <QStatusBar>
 #include <QEvent>
 #include <QMetaObject>
@@ -905,7 +906,7 @@ void LiveAudioTestController::prepareJttyWhenReady ()
   auto * savePath = m_window->findChild<QLabel *> ("save_path_display_label");
   auto * saveDecoded = m_window->findChild<QAction *> ("actionSave_decoded");
   auto * unsplitLog = m_window->findChild<QAction *> ("actionDon_t_split_ALL_TXT");
-  QDir const dataDirectory {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
+  QDir const dataDirectory {ApplicationPaths::data ()};
   if (!savePath || !saveDecoded || !unsplitLog) {
     fail (tr ("JTTY recording or logging controls were not found."));
     return;

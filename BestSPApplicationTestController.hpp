@@ -21,17 +21,6 @@ std::unique_ptr<AudioOutputSink> makeBestSPTestAudioOutput ();
 void deliverScriptedTestDecode (DecoderBackend *, QString const& line);
 void completeScriptedTestDecode (DecoderBackend *);
 
-class BestSPTestEnvironment final
-{
-public:
-  BestSPTestEnvironment ();
-  ~BestSPTestEnvironment ();
-
-private:
-  QString settingsPath_;
-  QString dataPath_;
-};
-
 class BestSPApplicationTestController final : public QObject
 {
 public:

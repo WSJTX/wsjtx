@@ -30,6 +30,8 @@
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
+#include "ApplicationPaths.hpp"
+#include "tests/integration/GuiTestWorkspace.hpp"
 #include <QStatusBar>
 #include <QTextBlock>
 #include <QTextBrowser>
@@ -214,21 +216,6 @@ void completeScriptedTestDecode (DecoderBackend * backend)
   static_cast<ScriptedDecoderBackend *> (backend)->complete ();
 }
 
-BestSPTestEnvironment::BestSPTestEnvironment ()
-  : settingsPath_ {QDir {QStandardPaths::writableLocation (QStandardPaths::ConfigLocation)}
-      .filePath (QCoreApplication::applicationName () + ".ini")}
-  , dataPath_ {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}
-{
-}
-
-BestSPTestEnvironment::~BestSPTestEnvironment ()
-{
-  if (QDir::isAbsolutePath (settingsPath_)) QFile::remove (settingsPath_);
-  if (QDir::isAbsolutePath (dataPath_)
-      && QFileInfo {dataPath_}.fileName () == QCoreApplication::applicationName ())
-    QDir {dataPath_}.removeRecursively ();
-}
-
 QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
 {
   settings->clear ();
@@ -237,7 +224,11 @@ QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
     {
       QSettings source {restart_source, QSettings::IniFormat};
       source.sync ();
+      if (source.status () != QSettings::NoError || source.allKeys ().isEmpty ())
+        return "Cannot read the saved restart profile.";
       for (auto const& key : source.allKeys ()) settings->setValue (key, source.value (key));
+      for (auto const& key : {"Configuration/SaveDir", "Configuration/AzElDir",
+                              "Configuration/AdifLogFile", "MRUdir"}) settings->remove (key);
     }
   else
     {
@@ -271,7 +262,9 @@ QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
         }
     }
   settings->sync ();
-  QDir const data {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
+  if (settings->status () != QSettings::NoError || QFileInfo::exists (settings->fileName () + ".lock"))
+    return "Cannot synchronize the isolated settings.";
+  QDir const data {ApplicationPaths::data ()};
   if (!QDir {}.mkpath (data.path ())) return "Cannot create isolated Best S+P data directory.";
   QFile countries {data.filePath ("cty.dat")};
   if (!countries.open (QIODevice::WriteOnly | QIODevice::Text)) return countries.errorString ();
@@ -1069,7 +1062,8 @@ bool BestSPApplicationTestController::customRowAndOverlayAcceptanceTest ()
     QProcess child;
     auto env = QProcessEnvironment::systemEnvironment ();
     env.insert ("QT_QPA_PLATFORM", "offscreen");
-    env.insert ("WSJT_QMAP_SHARED_MEMORY_KEY", "mem_qmap-test_wsjtx_best_sp_v2_restart");
+    if (!require (GuiTest::prepare (env, QDir {env.value ("WSJT_TEST_ROOT")}, "restart"),
+                  "Cannot prepare the restart profile.")) return false;
     env.insert ("WSJT_TEST_DECODE_RULES_V2_RESTART", window_->m_settings->fileName ());
     child.setProcessEnvironment (env);
     child.start (QCoreApplication::applicationFilePath (),

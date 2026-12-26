@@ -2,6 +2,10 @@
 #pragma once
 
 #include <QDir>
+#include <QCoreApplication>
+#include <QRegularExpression>
+#include <stdexcept>
+#include "../../ApplicationPaths.hpp"
 #include <QFile>
 #include <QFileInfo>
 #include <QProcessEnvironment>
@@ -56,5 +60,42 @@ namespace GuiTest
     env.insert ("XDG_CACHE_HOME", dir.filePath (".qttest/cache"));
 #endif
     return true;
+  }
+
+  inline void selectProfile (std::unique_ptr<QTemporaryDir>& owner)
+  {
+    auto env = QProcessEnvironment::systemEnvironment ();
+    if (!env.contains ("WSJT_TEST_ROOT"))
+      {
+        owner = allocate ({});
+        if (!owner) throw std::runtime_error {"Cannot allocate GUI workspace. Set WSJT_TEST_BASE."};
+        auto const original = env;
+        env.insert ("WSJT_TEST_ID", identity ());
+        if (!prepare (env, QDir {QDir {owner->path ()}.canonicalPath ()}, "main"))
+          throw std::runtime_error {"Cannot prepare GUI workspace"};
+        for (auto const& key : env.keys ())
+          if (env.value (key) != original.value (key))
+            qputenv (key.toLatin1 ().constData (), env.value (key).toLocal8Bit ());
+      }
+    auto const role = env.value ("WSJT_TEST_ROLE");
+    auto const id = env.value ("WSJT_TEST_ID");
+    QDir const root {env.value ("WSJT_TEST_ROOT")};
+    if (!QRegularExpression {"^[a-f0-9]{16}$"}.match (id).hasMatch ()
+        || !QStringList {"main", "restart", "hound", "compound", "replay"}.contains (role)
+        || !root.isAbsolute () || root.canonicalPath () != root.path ()
+        || !root.dirName ().startsWith ("wj-")
+        || env.value ("WSJT_QMAP_SHARED_MEMORY_KEY") != "wj-" + id + "-" + role)
+      throw std::runtime_error {"Invalid managed GUI assignment"};
+    auto const profile = root.filePath (role);
+    for (auto const& child : {"tmp", "config", "data", "cache", "runtime"})
+      {
+        auto const path = QDir {profile}.filePath (child);
+        if (!QFileInfo {path}.isDir () || QDir {path}.canonicalPath () != path)
+          throw std::runtime_error {"Invalid managed GUI directory"};
+      }
+    if (QDir {QDir::tempPath ()}.canonicalPath () != profile + "/tmp")
+      throw std::runtime_error {"Unexpected effective GUI temporary directory"};
+    ApplicationPaths::profile = profile;
+    QCoreApplication::setApplicationName ("WSJT-X - " + id + "-" + role + " - test");
   }
 }

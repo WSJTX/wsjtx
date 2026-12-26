@@ -29,6 +29,7 @@
 #include <QTextStream>
 #include <QString>
 #include <QStandardPaths>
+#include "ApplicationPaths.hpp"
 #include <QRegularExpression>
 #include <QMessageLogContext>
 #include <QApplication>
@@ -226,8 +227,8 @@ namespace
 }
 
 WSJTXLogging::WSJTXLogging ()
-  : WSJTXLogging {QStandardPaths::locate (QStandardPaths::ConfigLocation, "wsjtx_log_config.ini"),
-                 QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}}
+  : WSJTXLogging {ApplicationPaths::configurationFile (QStandardPaths::ConfigLocation, "wsjtx_log_config.ini"),
+                 QDir {ApplicationPaths::data ()}}
 {
 }
 
@@ -254,7 +255,7 @@ WSJTXLogging::WSJTXLogging (QString const& configuration_file, QDir const& app_d
          {"DocumentsLocation", QStandardPaths::writableLocation (QStandardPaths::DocumentsLocation)},
          {"TempLocation", QStandardPaths::writableLocation (QStandardPaths::TempLocation)},
          {"HomeLocation", QStandardPaths::writableLocation (QStandardPaths::HomeLocation)},
-         {"CacheLocation", QStandardPaths::writableLocation (QStandardPaths::CacheLocation)},
+         {"CacheLocation", ApplicationPaths::cache ()},
          {"GenericCacheLocation", QStandardPaths::writableLocation (QStandardPaths::GenericCacheLocation)},
          {"GenericDataLocation", QStandardPaths::writableLocation (QStandardPaths::GenericDataLocation)},
          {"AppDataLocation", QStandardPaths::writableLocation (QStandardPaths::AppDataLocation)},
