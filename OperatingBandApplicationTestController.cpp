@@ -2333,11 +2333,13 @@ bool OperatingBandApplicationTestController::modeEntry ()
   if (!setFrequency (14074000, true)) return false;
   if (!require (window_->m_config.enable_VHF_features () && !window_->ui->cbFast9->isChecked (),
                 "The remote JT9 fixture requires VHF features and initially disabled fast mode.")) return false;
+  window_->ui->lower_panel_widget->hide ();
   window_->remote_configure ("JT9", 50, "E", true, 15, 1200, {}, {}, false);
   if (!waitUntil ([&] {
     auto const state = window_->m_operatingFrequency.snapshot ();
     return !state.pendingRx && !state.pendingTx && !window_->m_modeEntries.active ();
   }, "Remote JT9 configuration did not finish its mode-entry request.")) return false;
+  window_->ui->lower_panel_widget->show ();
   if (!require (window_->m_mode == "JT9" && window_->m_bFast9
                 && window_->ui->cbFast9->isChecked () && window_->ui->sbSubmode->value () == 4
                 && window_->m_TRperiod == 15 && window_->ui->RxFreqSpinBox->value () == 1200,

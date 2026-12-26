@@ -1262,7 +1262,7 @@ bool BestSPApplicationTestController::competingCQSelections ()
     window_->ui->respondComboBox->setCurrentIndex (
       window_->ui->respondComboBox->findData (static_cast<int> (policy)));
   };
-  auto const activate = [this, &selectPolicy] (bool waitCall) {
+  auto const activate = [this, &selectPolicy] (bool waitCall, bool autoSeq = true) {
     window_->ui->cbAutoSeq->setChecked (true);
     if (waitCall)
       {
@@ -1273,7 +1273,7 @@ bool BestSPApplicationTestController::competingCQSelections ()
                         "The Wait and Call control did not activate its intent.");
       }
     selectPolicy (AutoRespondPolicy::First);
-    window_->ui->respondComboBox->setVisible (true);
+    window_->ui->cbAutoSeq->setChecked (autoSeq);
     window_->activateWindow ();
     window_->ui->autoButton->setFocus ();
     QApplication::processEvents (QEventLoop::ExcludeUserInputEvents);
@@ -1333,28 +1333,47 @@ bool BestSPApplicationTestController::competingCQSelections ()
   if (!require (window_->m_bestSP.armed (), "Inhibited Wait and Call prevented arming.")
       || !complete ("W1AW")) return false;
 
-  for (int const dormant : {0, 1, 2})
+  enum class Pause {Policy, AutoSeq, Swl, ArmWhileOff};
+  struct Scenario {Pause pause; QString description;};
+  Scenario const scenarios[] {
+    {Pause::Policy, "response policy reactivates dormant Pounce"},
+    {Pause::AutoSeq, "Auto Seq reactivates dormant Pounce"},
+    {Pause::Swl, "leaving SWL view reactivates dormant Pounce"},
+    {Pause::ArmWhileOff, "Pounce armed with Auto Seq off activates when restored"}
+  };
+  for (auto const& [pause, description] : scenarios)
     {
-      QString const scenarios[] {"response policy reactivates dormant Pounce",
-                                 "Auto Seq reactivates dormant Pounce",
-                                 "leaving SWL view reactivates dormant Pounce"};
-      if (!startRequest (14080000, scenarios[dormant])) return false;
+      if (!startRequest (14080000, description)) return false;
       window_->setBestSPArmed (false);
-      if (!activate (false)) return false;
-      if (dormant == 0) selectPolicy (AutoRespondPolicy::None);
-      else if (dormant == 1) window_->ui->cbAutoSeq->setChecked (false);
-      else window_->ui->actionSWL_Mode->trigger ();
+      if (!activate (false, pause != Pause::ArmWhileOff)) return false;
+      if (pause == Pause::Policy) selectPolicy (AutoRespondPolicy::None);
+      else if (pause == Pause::AutoSeq) window_->ui->cbAutoSeq->setChecked (false);
+      else if (pause == Pause::Swl) window_->ui->actionSWL_Mode->trigger ();
+      auto const * button = window_->ui->autoButton;
+      if (pause == Pause::ArmWhileOff
+          && !require (button->toolTip ().contains ("armed but paused")
+                       && button->accessibleDescription () == button->toolTip (),
+                       "Dormant Pounce was reported as active.")) return false;
       QKeyEvent key {QEvent::KeyPress, Qt::Key_B, Qt::AltModifier};
       QApplication::sendEvent (window_, &key);
       if (!require (pounce && window_->m_bestSP.armed (), "Dormant Pounce prevented arming.")
           || !record ("CQ JA1ABC PM95")) return false;
-      if (dormant == 0) selectPolicy (AutoRespondPolicy::First);
-      else if (dormant == 1) window_->ui->cbAutoSeq->setChecked (true);
-      else window_->ui->actionSWL_Mode->trigger ();
+      if (pause == Pause::Policy) selectPolicy (AutoRespondPolicy::First);
+      else if (pause == Pause::Swl) window_->ui->actionSWL_Mode->trigger ();
+      else window_->ui->cbAutoSeq->setChecked (true);
       if (!feedbackMatches (false, pounceCanceled)) return false;
       scripted->record ("CQ W1AW FN31");
       if (!complete ("W1AW")) return false;
     }
+
+  if (!startRequest (14080000, "Pounce still competes while the lower panel is hidden")) return false;
+  window_->setBestSPArmed (false);
+  if (!activate (false)) return false;
+  window_->ui->lower_panel_widget->hide ();
+  if (!attemptArming (true, pounceRejected)) return false;
+  scripted->record ("CQ W1AW FN31");
+  if (!complete ("W1AW")) return false;
+  window_->ui->lower_panel_widget->show ();
 
   if (!startRequest (14080000, "no eligible winner retains arming across receptions")) return false;
   auto const armedFeedback = window_->ui->pbBestSP->accessibleDescription ();
@@ -1748,13 +1767,29 @@ bool BestSPApplicationTestController::contextAndReplyPaths ()
       if (!startRequest (14080000, policy == AutoRespondPolicy::First
                          ? "direct reply reaches CQ First while Best S+P is armed"
                          : "direct reply reaches CQ Max Distance while Best S+P is armed")) return false;
-      window_->ui->respondComboBox->setVisible (true);
+      window_->ui->cbAutoSeq->setChecked (true);
       window_->ui->respondComboBox->setCurrentIndex (
         window_->ui->respondComboBox->findData (static_cast<int> (policy)));
       window_->genStdMsgs ("-10");
       window_->setTxMsg (6);
       window_->m_bCallingCQ = true;
       window_->ui->autoButton->click ();
+      if (!require (window_->pendingCqAutoRespondIntent (), "No pending CQ in the normal layout.")) return false;
+      window_->ui->actionSWL_Mode->trigger ();
+      if (!require (!window_->pendingCqAutoRespondIntent (), "SWL view allowed a new CQ response.")) return false;
+      window_->ui->actionSWL_Mode->trigger ();
+      if (policy == AutoRespondPolicy::First)
+        {
+          window_->showMinimized ();
+          if (!require (window_->isMinimized (), "Cannot minimize the CQ test window.")) return false;
+        }
+      else
+        {
+          window_->ui->lower_panel_widget->hide ();
+          if (!require (!window_->ui->respondComboBox->isVisible (), "The response control is still visible.")) return false;
+        }
+      if (!require (window_->pendingCqAutoRespondIntent () && window_->m_bestSP.armed (),
+                    "The window layout suppressed pending CQ or canceled Best S+P.")) return false;
       window_->m_autoRespondPeriodState.observePeriod (
         window_->m_dateTimeSeqStart, true, window_->pendingCqAutoRespondIntent (), policy);
       if (!require (window_->m_bestSP.armed ()
@@ -1765,6 +1800,8 @@ bool BestSPApplicationTestController::contextAndReplyPaths ()
                     && window_->m_auto && window_->m_QSOProgress != QsoProgress::Calling,
                     "A directed reply was suppressed instead of reaching the CQ responder.")
           || !complete ("W1AW")) return false;
+      window_->ui->lower_panel_widget->show ();
+      window_->showNormal ();
     }
 
   if (!startRequest (14080000, "configuration rename preserves retained reception")) return false;

@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 
 #include <QAction>
 #include <QApplication>
@@ -228,8 +229,140 @@ bool WaitFeaturesApplicationTestController::enableTxIs (bool enabled) const
     && palette.color (QPalette::ButtonText) == colors.foreground;
 }
 
+bool WaitFeaturesApplicationTestController::modeControlEligibility ()
+{
+  using Activity = MainWindow::SpecOp;
+  auto * ui = window_->ui.data ();
+  window_->m_guiTimer.stop ();
+  auto checkRemoteDx = [&] (bool acceptsDx, bool generates) {
+    ui->dxCallEntry->clear ();
+    ui->dxGridEntry->clear ();
+    bool generated = false;
+    auto const connection = connect (ui->genStdMsgsPushButton, &QPushButton::clicked,
+                                     this, [&] {generated = true;});
+    constexpr auto unchanged = std::numeric_limits<quint32>::max ();
+    window_->remote_configure ({}, unchanged, {}, false, unchanged, unchanged, "W1AW", "FN31", true);
+    disconnect (connection);
+    return require (ui->dxCallEntry->text () == (acceptsDx ? "W1AW" : "")
+                    && ui->dxGridEntry->text () == (acceptsDx ? "FN31" : "")
+                    && generated == generates,
+                    "Unexpected remote DX fields or standard message generation.");
+  };
+  struct Case
+  {
+    QString mode;
+    bool eligible;
+  };
+  Case const cases[] {
+    {"FT8", true}, {"FT4", true}, {"WSPR", false}, {"FST4", true}, {"FST4W", false},
+    {"JT4", true}, {"JT9", true}, {"JT65", true}, {"Echo", false}, {"MSK144", true},
+    {"JTTY", false}, {"CW", false}, {"Q65", true}, {"FreqCal", false}, {"FT8", true}
+  };
+  for (auto const& test : cases)
+    {
+      scenario_ = test.mode + " operating controls";
+      window_->set_mode (test.mode, ModeEntry::RetunePolicy::Preserve);
+      if (!require (window_->m_mode == test.mode, "Mode entry was rejected.")
+          || !require (ui->cbAutoSeq->isEnabled () == test.eligible,
+                       "Auto Seq availability disagrees with the mode.")
+          || !require (ui->actionHide_AP_info->isVisible () == (test.mode == "FT8"),
+                       "Hide AP information is available in the wrong mode.")) return false;
+      if (test.mode == "CW" || test.mode == "JTTY" || test.mode == "Echo")
+        {
+          if (!checkRemoteDx (true, false)) return false;
+        }
+      else if (test.mode == "WSPR" || test.mode == "FST4W" || test.mode == "FreqCal")
+        {
+          if (!checkRemoteDx (false, false)) return false;
+        }
+      ui->cbAutoSeq->setChecked (false);
+      if (!require (!window_->respondActive (), "Respond remained active without Auto Seq.")) return false;
+      ui->cbAutoSeq->setChecked (true);
+      bool const restoresRespond = test.eligible && test.mode != "JT4";
+      if (!require (ui->respondComboBox->isVisible () == restoresRespond,
+                    "Restoring Auto Seq left the wrong response selector state.")) return false;
+      for (auto const activity : {Activity::NONE, Activity::NA_VHF, Activity::EU_VHF,
+                                  Activity::FIELD_DAY, Activity::RTTY, Activity::WW_DIGI,
+                                  Activity::ARRL_DIGI, Activity::Q65_PILEUP})
+        {
+          QScopedValueRollback<Activity> contest {window_->m_specOp, activity};
+          if (!require (window_->autoSequenceActive () == test.eligible
+                        && window_->respondActive () == restoresRespond,
+                        QString {"Unexpected sequencing state for activity %1."}.arg (int (activity)))) return false;
+        }
+    }
+  ui->actionSWL_Mode->trigger ();
+  if (!checkRemoteDx (false, false)) return false;
+  ui->actionSWL_Mode->trigger ();
+  if (!checkRemoteDx (true, true)) return false;
+  auto& config = window_->m_config;
+  bool const originalSuperFox = config.superFox ();
+  for (bool const superFox : {false, true})
+    {
+      if (config.superFox () != superFox) config.toggle_SF ();
+      for (auto const activity : {Activity::FOX, Activity::HOUND})
+        {
+          if (activity == Activity::FOX)
+            {
+              config.setSpecial_Fox ();
+              window_->m_specOp = config.special_op_id ();
+              window_->set_mode ("FT8", ModeEntry::RetunePolicy::Preserve);
+            }
+          else window_->configureHound (true, ModeEntry::RetunePolicy::Preserve);
+          if (!require (window_->m_specOp == activity && config.superFox () == superFox
+                        && !ui->cbAutoSeq->isEnabled () && !ui->actionHide_AP_info->isVisible ()
+                        && ui->cbAutoSeq->isChecked () && !window_->autoSequenceActive ()
+                        && !window_->respondActive (), "Unexpected Fox/Hound sequencing state.")) return false;
+          if (activity == Activity::FOX)
+            {
+              window_->set_mode ("FT4", ModeEntry::RetunePolicy::Preserve);
+              if (!require (window_->m_mode == "FT4" && window_->m_specOp == Activity::FOX
+                            && ui->cbAutoSeq->isEnabled () && window_->autoSequenceActive (),
+                            "FT4 lost Auto Seq with Fox configured.")) return false;
+              window_->set_mode ("FT8", ModeEntry::RetunePolicy::Preserve);
+              if (!require (!window_->autoSequenceActive (), "Returning to Fox enabled Auto Seq.")) return false;
+            }
+          window_->on_ft8Button_clicked ();
+          if (!require (window_->m_specOp == Activity::NONE && ui->cbAutoSeq->isEnabled ()
+                        && ui->actionHide_AP_info->isVisible () && window_->respondActive (),
+                        "The FT8 button did not restore ordinary FT8 operation.")) return false;
+        }
+    }
+  if (config.superFox () != originalSuperFox) config.toggle_SF ();
+  for (QString const mode : {"JT4", "JT65", "JT9"})
+    {
+      scenario_ = mode + " Pounce with inherited Auto Seq off";
+      window_->set_mode (mode == "JT9" ? "JTTY" : "CW", ModeEntry::RetunePolicy::Preserve);
+      window_->set_mode (mode, ModeEntry::RetunePolicy::Preserve);
+      ui->respondComboBox->setCurrentIndex (ui->respondComboBox->findData (int (AutoRespondPolicy::First)));
+      if (!require (window_->m_mode == mode && !ui->cbAutoSeq->isChecked ()
+                    && ui->respondComboBox->isVisible (), "Unexpected JT mode entry state.")) return false;
+      if (!require (!window_->m_auto && !pounce && window_->respondActive (),
+                    "JT mode was not ready to arm Pounce.")) return false;
+      window_->activateWindow ();
+      ui->autoButton->setFocus ();
+      if (!waitUntil ([ui] { return ui->autoButton->hasFocus (); }, "Enable Tx did not receive focus.")) return false;
+      QMouseEvent press {QEvent::MouseButtonPress, QPointF {}, QPointF {window_->mapToGlobal (QPoint {})},
+                         Qt::RightButton, Qt::RightButton, Qt::NoModifier};
+      QApplication::sendEvent (window_, &press);
+      if (!require (pounce && window_->competingCQSelection () == MainWindow::CompetingCQSelection::WaitAndPounce,
+                    "Right-click did not arm Pounce.")) return false;
+      QString const marker = mode == "JT65" ? "#" : mode == "JT9" ? "@" : "$";
+      DecodedText cq {"1200 -10  0.3 1900 " + marker + "  CQ JA1ABC PM95"};
+      window_->updateRespondTarget (cq, pounce, QDateTime::currentDateTimeUtc (), false, false);
+      if (!require (window_->m_auto && window_->m_hisCall == "JA1ABC" && ui->dxGridEntry->text () == "PM95",
+                    "Pounce did not select the CQ after leaving live entry.")) return false;
+      window_->on_stopButton_clicked ();
+      if (mode == "JT4" && !require (ui->dxCallEntry->text ().isEmpty () && ui->dxGridEntry->text ().isEmpty (),
+                                     "Stop retained the JT4 Pounce target.")) return false;
+      window_->auto_tx_mode (false);
+    }
+  return true;
+}
+
 bool WaitFeaturesApplicationTestController::run ()
 {
+  if (!modeControlEligibility ()) return false;
   if (!startReception ("FT8", "Recent decodes retain initial filters and Rx Frequency alerts")) return false;
   {
     auto * ui = window_->ui.data ();

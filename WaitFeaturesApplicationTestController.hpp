@@ -23,6 +23,7 @@ public:
 private:
   void prepare ();
   bool run ();
+  bool modeControlEligibility ();
   bool qrmYieldScenarios ();
   bool callingBudgetScenarios ();
   bool correctionScenarios ();

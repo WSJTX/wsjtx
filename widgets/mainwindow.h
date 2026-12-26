@@ -35,7 +35,6 @@
 #include <QFutureSynchronizer>
 #include <QFutureWatcher>
 #include <array>
-#include <initializer_list>
 #include <memory>
 #include <optional>
 
@@ -2320,7 +2319,23 @@ private:
     MaxDrift,
     FoxQueueTab
   };
-  using ModeUiState = std::initializer_list<ModeUiControl>;
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+  friend uint qHash (ModeUiControl control, uint seed) noexcept
+  {
+    return ::qHash (static_cast<int> (control), seed);
+  }
+#endif
+  using ModeUiState = QSet<ModeUiControl>;
+  ModeUiState m_modeControls;
+  bool m_swlView {false};
+  bool m_respondEnabled {false};
+  bool operatingControl (ModeUiControl) const;
+  bool autoSequenceAvailable () const;
+  bool autoSequenceActive () const;
+  void setRespondEnabled (bool enabled);
+  bool respondActive () const;
+  bool cqTxFrequencyAvailable () const;
+  bool cqTxFrequencyActive () const;
   void applyModeUiState(ModeUiState);
   QChar current_submode () const; // returns QChar {0} if submode is not appropriate
   void write_transmit_entry (QString const& file_name);

@@ -217,7 +217,7 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
     m_autoRespondScores.reset();
   }
   m_maxPoints=-1;
-  if (checked && ui->respondComboBox->isVisible() && autoRespondPolicy () != AutoRespondPolicy::None
+  if (checked && respondActive () && autoRespondPolicy () != AutoRespondPolicy::None
       && CALLING == m_QSOProgress) {
       m_bAutoReply = false;         // ready for next
   }
@@ -245,7 +245,7 @@ void MainWindow::on_stopButton_clicked()                       //stopButton
   invalidateWaitRetries ();
   no_wait_and_call = false;
   m_specOp=m_config.special_op_id();
-  if (ui->respondComboBox->isVisible() and autoRespondPolicy () != AutoRespondPolicy::None and !m_diskData) {
+  if (respondActive () and autoRespondPolicy () != AutoRespondPolicy::None and !m_diskData) {
     m_autoRespondScores.reset();
     if (!(m_mode=="Q65" or m_mode=="JT65")) {
       clearDX();                                   // clear dxCallEntry
@@ -592,7 +592,7 @@ void MainWindow::reset_transmit_controls_after_stop (bool keepWaitAndCall)
   tuneATU_Timer.stop ();        // stop tune watchdog when stopping Tune manually
   no_wait_and_call = false;
   m_specOp=m_config.special_op_id();
-  if (ui->respondComboBox->isVisible() && autoRespondPolicy () != AutoRespondPolicy::None) {
+  if (respondActive () && autoRespondPolicy () != AutoRespondPolicy::None) {
       m_autoRespondScores.reset();
   }
   cancelAutomaticCQSelection ();
@@ -812,7 +812,7 @@ MainWindow::CompetingCQSelection MainWindow::competingCQSelection () const
   };
   if (wait_and_call && !no_wait_and_call && wait_and_call_arming_eligible (context))
     return CompetingCQSelection::WaitAndCall;
-  if (pounce && context.waitFeaturesEnabled && ui->respondComboBox->isVisible ()
+  if (pounce && context.waitFeaturesEnabled && respondActive ()
       && autoRespondPolicy () != AutoRespondPolicy::None)
     return CompetingCQSelection::WaitAndPounce;
   return CompetingCQSelection::None;

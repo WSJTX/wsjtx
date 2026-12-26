@@ -6773,6 +6773,7 @@ void MainWindow::on_actionTrademark_Policy_triggered()
 // Implement the MultiGeometryWidget::change_layout() operation.
 void MainWindow::change_layout (std::size_t n)
 {
+  m_swlView = n == 1;
   switch (n)
     {
     case 1:                     // SWL view
@@ -6833,18 +6834,52 @@ AutoRespondPolicy MainWindow::autoRespondPolicy() const
   return AutoRespondPolicy::None;
 }
 
+bool MainWindow::operatingControl (ModeUiControl control) const
+{
+  return !m_swlView && !liveEntryMode () && m_modeControls.contains (control);
+}
+
+bool MainWindow::autoSequenceAvailable () const
+{
+  return m_modeControls.contains (ModeUiControl::AutoSequence) && !liveEntryMode ()
+    && (m_mode != "FT8" || (m_specOp != SpecOp::FOX && m_specOp != SpecOp::HOUND));
+}
+
+bool MainWindow::autoSequenceActive () const
+{
+  return !m_swlView && autoSequenceAvailable () && ui->cbAutoSeq->isChecked ();
+}
+
+void MainWindow::setRespondEnabled (bool enabled)
+{
+  m_respondEnabled = enabled && m_modeControls.contains (ModeUiControl::Respond);
+  ui->respondComboBox->setVisible (m_respondEnabled);
+}
+
+bool MainWindow::respondActive () const
+{
+  return !m_swlView && m_respondEnabled;
+}
+
+bool MainWindow::cqTxFrequencyAvailable () const
+{
+  return m_modeControls.contains (ModeUiControl::CqTxFrequency)
+    && (m_config.my_callsign () == m_baseCall || shortList (m_config.my_callsign ()));
+}
+
+bool MainWindow::cqTxFrequencyActive () const
+{
+  return !m_swlView && ui->cbCQTx->isChecked () && cqTxFrequencyAvailable ();
+}
+
 bool MainWindow::pendingCqAutoRespondIntent() const
 {
   return m_auto
     && !m_diskData
     && !m_tune
-    && SpecOp::FOX != m_specOp
-    && SpecOp::HOUND != m_specOp
+    && m_specOp != SpecOp::FOX && m_specOp != SpecOp::HOUND
     && CALLING == m_QSOProgress
-    && ui->cbAutoSeq->isVisible()
-    && ui->cbAutoSeq->isEnabled()
-    && ui->cbAutoSeq->isChecked()
-    && ui->respondComboBox->isVisible()
+    && autoSequenceActive () && respondActive ()
     && AutoRespondPolicy::None != autoRespondPolicy()
     && selectedTxMessage().contains(cq_or_qrz_message_regexp);
 }
@@ -10654,8 +10689,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
         }
     }
 
-    bool b=("FT8"==m_mode or "FT4"==m_mode or "Q65"==m_mode or "JT65"==m_mode or "JT9"==m_mode) and ui->cbAutoSeq->isVisible ()
-        && ui->cbAutoSeq->isEnabled () && ui->cbAutoSeq->isChecked ();
+    bool b=("FT8"==m_mode or "FT4"==m_mode or "Q65"==m_mode or "JT65"==m_mode or "JT9"==m_mode) and autoSequenceActive ();
     if(is_73 and (m_config.disable_TX_on_73() or b)) {
       m_nextCall="";  //### Temporary: disable use of "TU;" messages;
       if(m_nextCall!="") {
@@ -11481,7 +11515,7 @@ void MainWindow::stopTx2()
     m_config.transceiver_ptt (false); //Lower PTT
   }
   if (m_mode == "JT9" && m_bFast9
-      && ui->cbAutoSeq->isVisible () && ui->cbAutoSeq->isEnabled () && ui->cbAutoSeq->isChecked ()
+      && autoSequenceActive ()
       && m_ntx == 5 && m_nTx73 >= 5) {
     on_stopTxButton_clicked ();
     m_nTx73 = 0;
@@ -11881,7 +11915,7 @@ void MainWindow::handleDecodeSelection(
     return;
   }
   int nmod = fmod(double(message.timeInSeconds()),2.0*m_TRperiod);
-  if(ui->txFirstCheckBox->isVisible() && !ui->txFirstCheckBox->isEnabled() && (
+  if(operatingControl (ModeUiControl::TxFirst) && !(m_tx_first_user_enabled && m_tx_first_mode_enabled) && (
         (nmod!=0 && !ui->txFirstCheckBox->isChecked()) or
         (nmod==0 && ui->txFirstCheckBox->isChecked()))) {
       auto const& msg = tr("This station transmits in the same time slot as you do.\n\n"
@@ -11984,8 +12018,7 @@ DecodedMessageReaction::QsoReactionSnapshot MainWindow::qsoReactionSnapshot(
   snapshot.callingCq = m_bCallingCQ;
   snapshot.sentFirst73 = m_sentFirst73;
   snapshot.autoSequenceChecked = ui->cbAutoSeq->isChecked();
-  snapshot.autoSequenceEnabled = ui->cbAutoSeq->isVisible()
-    && ui->cbAutoSeq->isEnabled() && ui->cbAutoSeq->isChecked();
+  snapshot.autoSequenceEnabled = autoSequenceActive ();
   snapshot.quickCall = m_config.quick_call();
   snapshot.repeatTx = m_config.repeat_Tx();
   if (m_qsoCompletion) {
@@ -12347,7 +12380,7 @@ void MainWindow::genCQMsg ()
   auto is_type_two = !is77BitMode () && is_compound && stdCall (m_baseCall) && !shortList (my_callsign);
   if(my_callsign.size () && m_config.my_grid().size ()) {
     auto const& grid = m_config.my_grid ();
-    if (ui->cbCQTx->isEnabled () && ui->cbCQTx->isVisible () && ui->cbCQTx->isChecked ()) {
+    if (cqTxFrequencyActive ()) {
       if(stdCall (my_callsign)
          || is_type_two) {
         msgtype (QString {"CQ %1 %2 %3"}
@@ -12712,7 +12745,7 @@ void MainWindow::clearDX ()
   ui->dxCallEntry->clear ();
   if (m_config.clear_DXgrid () or (SpecOp::HOUND == m_specOp && m_config.superFox())) ui->dxGridEntry->clear ();
   if (!keepTx5) ui->tx5->setCurrentText("");   // clear tx5
-  if (ui->respondComboBox->isVisible()) {
+  if (respondActive ()) {
     m_autoRespondScores.reset();
   }
   m_lastCallsign.clear ();
@@ -12950,7 +12983,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
     clearDX();                                   // clear dxCallEntry
     ui->dxGridEntry->clear ();                   // clear dxGridEntry
     if (!keepTx5) ui->tx5->setCurrentText("");   // clear tx5
-    if (ui->respondComboBox->isVisible()) {
+    if (respondActive ()) {
       m_autoRespondScores.reset();
     }
     ui->DX_Call_Button->clearFocus();
@@ -13012,7 +13045,8 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
                            message, ui->respondComboBox, QRect {}, 5000);
       });
     } else {
-      if (!pounce && !m_auto && m_config.Wait_features_enabled() && SpecOp::FOX!=m_specOp) {
+      if (!pounce && !m_auto && operatingControl (ModeUiControl::Respond)
+          && m_config.Wait_features_enabled () && m_specOp != SpecOp::FOX) {
         cancelAutomaticCQSelection ();
         m_autoRespondScores.reset ();
         pounce = true;
@@ -13255,7 +13289,7 @@ void MainWindow::on_dxGridEntry_textChanged (QString const& grid)
 void MainWindow::cease_auto_Tx_after_QSO ()
 {
   if (SpecOp::FOX != m_specOp
-      && ui->cbAutoSeq->isVisible () && ui->cbAutoSeq->isEnabled () && ui->cbAutoSeq->isChecked ())
+      && autoSequenceActive ())
     {
       // ensure that auto Tx is disabled even if disable Tx
       // on 73 is not checked, unless in Fox mode where it is allowed
@@ -13401,8 +13435,9 @@ void MainWindow::updateRate()
 
 void MainWindow::applyModeUiState(ModeUiState state)
 {
-  auto visible = [state] (ModeUiControl control) {
-    return std::find(state.begin(), state.end(), control) != state.end();
+  m_modeControls = std::move (state);
+  auto visible = [this] (ModeUiControl control) {
+    return m_modeControls.contains (control);
   };
   auto setLabeledControlVisible = [&visible] (ModeUiControl control, QWidget * widget, QLabel * label) {
     auto const show = visible(control);
@@ -13420,12 +13455,12 @@ void MainWindow::applyModeUiState(ModeUiState state)
   auto const showCqTxFrequency = visible(ModeUiControl::CqTxFrequency);
   ui->sbCQTxFreq->setVisible(showCqTxFrequency);
   ui->cbCQTx->setVisible(showCqTxFrequency);
-  auto const isCompoundCall = m_config.my_callsign() != m_baseCall;
-  ui->cbCQTx->setEnabled(showCqTxFrequency && (!isCompoundCall || shortList(m_config.my_callsign())));
+  ui->cbCQTx->setEnabled (cqTxFrequencyAvailable ());
 
   ui->cbShMsgs->setVisible(visible(ModeUiControl::ShortMessages));
   ui->cbFast9->setVisible(visible(ModeUiControl::Fast9));
   ui->cbAutoSeq->setVisible(visible(ModeUiControl::AutoSequence));
+  ui->cbAutoSeq->setEnabled (autoSequenceAvailable ());
   ui->cbTx6->setVisible(visible(ModeUiControl::Tx6));
   ui->pbR2T->setVisible(visible(ModeUiControl::CopyRxToTx));
   ui->pbT2R->setVisible(visible(ModeUiControl::CopyTxToRx));
@@ -13448,7 +13483,7 @@ void MainWindow::applyModeUiState(ModeUiState state)
   ui->actionHide_AP_info->setVisible(showFt8Ap);
   ui->actionEnable_AP_JT65->setVisible(visible(ModeUiControl::ApJt65));
   ui->actionEnable_AP_DXcall->setVisible(visible(ModeUiControl::ApDxCall));
-  ui->respondComboBox->setVisible(visible(ModeUiControl::Respond));
+  setRespondEnabled (autoSequenceAvailable ());
   ui->measure_check_box->setVisible(visible(ModeUiControl::Measure));
   ui->freqcal_range_check_box->setVisible(visible(ModeUiControl::FreqCalRange));
   ui->labDXped->setVisible(visible(ModeUiControl::DxpedLabel));
@@ -14010,6 +14045,8 @@ void MainWindow::setFastModeControls(bool fast)
 
 void MainWindow::setTrPeriodVisible(bool visible)
 {
+  if (visible) m_modeControls.insert (ModeUiControl::TrPeriod);
+  else m_modeControls.remove (ModeUiControl::TrPeriod);
   ui->sbTR->setVisible(visible);
   m_trPeriodLabel->setVisible(visible);
 }
@@ -14734,8 +14771,7 @@ void MainWindow::setXIT(int n, Frequency base)
   m_operatingFrequency.setConnectionGeneration (
     m_config.frequency_generation (), m_config.is_transceiver_online ());
   // If "CQ nnn ..." feature is active, set the proper Tx frequency
-  if(m_config.split_mode () && ui->cbCQTx->isEnabled () && ui->cbCQTx->isVisible () &&
-     ui->cbCQTx->isChecked())
+  if (m_config.split_mode () && cqTxFrequencyActive ())
     {
       if (6 == m_ntx || (7 == m_ntx && m_gen_message_is_cq))
         {
@@ -15523,7 +15559,7 @@ void MainWindow::transmit (double snr)
 
 // In auto-sequencing mode, stop after 5 transmissions of "73" message.
   if (m_bFastMode || m_bFast9) {
-    if (ui->cbAutoSeq->isVisible () && ui->cbAutoSeq->isEnabled () && ui->cbAutoSeq->isChecked ()) {
+    if (autoSequenceActive ()) {
       if(m_ntx==5) {
         m_nTx73 += 1;
       } else {
@@ -16764,7 +16800,7 @@ void MainWindow::statusUpdate () const
     {
       ftol = ui->sbFST4W_FTol->value ();
     }
-  else if (!(ui->sbFtol->isVisible () && ui->sbFtol->isEnabled ()))
+  else if (!(operatingControl (ModeUiControl::FrequencyTolerance) && ui->sbFtol->isEnabled ()))
     {
       ftol = quint32_max;
     }
@@ -16775,7 +16811,7 @@ void MainWindow::statusUpdate () const
       tr_period = ui->sbTR_FST4W->value ();
       rx_frequency = ui->sbFST4W_RxFreq->value ();
     }
-  else if (!(ui->sbTR->isVisible () && ui->sbTR->isEnabled ()))
+  else if (!(operatingControl (ModeUiControl::TrPeriod) && ui->sbTR->isEnabled ()))
     {
       tr_period = quint32_max;
     }
@@ -16923,8 +16959,8 @@ void MainWindow::on_cbMenus_toggled(bool b)
 void MainWindow::on_cbAutoSeq_toggled(bool b)
 {
   if (!b) m_autoRespondPeriodState.disarm();
-  ui->respondComboBox->setVisible((m_mode=="FT8" or m_mode=="FT4" or m_mode=="FST4"
-      or m_mode=="Q65" or m_mode=="MSK144" or m_mode=="JT65" or m_mode=="JT9") and b);
+  // JT4 offers Respond on mode entry only. Toggling Auto Seq leaves it off.
+  setRespondEnabled (b && m_mode != "JT4" && autoSequenceAvailable ());
   check_button_color();
   cancelBestSPForCQSelection ();
 }
@@ -18352,11 +18388,10 @@ void MainWindow::write_all(QString txRx, QString message,
 void MainWindow::chkFT4()
 {
   if(m_mode!="FT4") return;
-  ui->cbAutoSeq->setEnabled(true);
-  ui->respondComboBox->setVisible(true);
+  ui->cbAutoSeq->setEnabled (autoSequenceAvailable ());
   ui->respondComboBox->setEnabled(true);
   ui->labDXped->setVisible(m_specOp!=SpecOp::NONE);
-  ui->respondComboBox->setVisible(ui->cbAutoSeq->isChecked());
+  setRespondEnabled (ui->cbAutoSeq->isChecked ());
 
   m_specOp=m_config.special_op_id();
   if(m_specOp!=SpecOp::NONE and m_specOp!=SpecOp::FOX and m_specOp!=SpecOp::HOUND) {
@@ -18436,7 +18471,7 @@ void MainWindow::applyRemoteConfiguration (quint32 frequency_tolerance
                                    , QString const& dx_call, QString const& dx_grid, bool generate_messages)
 {
   auto is_FST4W = "FST4W" == m_mode;
-  if (frequency_tolerance != quint32_max && (ui->sbFtol->isVisible () || is_FST4W))
+  if (frequency_tolerance != quint32_max && (operatingControl (ModeUiControl::FrequencyTolerance) || is_FST4W))
     {
       m_block_udp_status_updates = true;
       if (is_FST4W)
@@ -18449,11 +18484,11 @@ void MainWindow::applyRemoteConfiguration (quint32 frequency_tolerance
         }
       m_block_udp_status_updates = false;
     }
-  if (submode.size () && ui->sbSubmode->isVisible ())
+  if (submode.size () && operatingControl (ModeUiControl::Submode))
     {
       ui->sbSubmode->setValue (submode.toUpper ().at (0).toLatin1 () - 'A');
     }
-  if (ui->cbFast9->isVisible () && ui->cbFast9->isChecked () != fast_mode)
+  if (operatingControl (ModeUiControl::Fast9) && ui->cbFast9->isChecked () != fast_mode)
     {
       if (m_modeSetupActive && m_mode == "JT9")
         {
@@ -18464,7 +18499,7 @@ void MainWindow::applyRemoteConfiguration (quint32 frequency_tolerance
         }
       else ui->cbFast9->click ();
     }
-  if (tr_period != quint32_max && ui->sbTR->isVisible ())
+  if (tr_period != quint32_max && operatingControl (ModeUiControl::TrPeriod))
     {
       if (is_FST4W)
         {
@@ -18477,7 +18512,7 @@ void MainWindow::applyRemoteConfiguration (quint32 frequency_tolerance
           ui->sbTR->interpretText ();
         }
     }
-  if (rx_df != quint32_max && ui->RxFreqSpinBox->isVisible ())
+  if (rx_df != quint32_max && operatingControl (ModeUiControl::RxFrequency))
     {
       m_block_udp_status_updates = true;
       if (is_FST4W)
@@ -18492,15 +18527,18 @@ void MainWindow::applyRemoteConfiguration (quint32 frequency_tolerance
         }
       m_block_udp_status_updates = false;
     }
-  if (dx_call.size () && ui->dxCallEntry->isVisible ())
+  bool const dxFields = !m_swlView && !m_modeControls.contains (ModeUiControl::WsprControls)
+    && m_mode != "FreqCal";
+  if (dx_call.size () && dxFields)
     {
       ui->dxCallEntry->setText (dx_call);
     }
-  if (dx_grid.size () && ui->dxGridEntry->isVisible ())
+  if (dx_grid.size () && dxFields)
     {
       ui->dxGridEntry->setText (dx_grid);
     }
-  if (generate_messages && ui->genStdMsgsPushButton->isVisible ())
+  if (generate_messages && dxFields && !liveEntryMode () && m_mode != "Echo"
+      && ui->tabWidget->currentIndex () == standard_messages_tab_index)
     {
       ui->genStdMsgsPushButton->click ();
     }
@@ -18803,7 +18841,11 @@ void MainWindow::check_button_color()
     }
 
     QString autoButtonToolTip {"Toggle Auto-Tx On/Off"};
-    if (pounce) {
+    if (pounce && (!respondActive () || respondPolicy == AutoRespondPolicy::None)) {
+        autoButtonToolTip = "Toggle Auto-Tx On/Off.\n"
+                            "Wait & Pounce is armed but paused.\n"
+                            "Right-click to turn Wait & Pounce Off.";
+    } else if (pounce) {
         autoButtonToolTip = "Toggle Auto-Tx On/Off.\n"
                             "Wait & Pounce is On.\n"
                             "Right-click to turn Wait & Pounce Off.";
@@ -18832,8 +18874,7 @@ void MainWindow::check_button_color()
                                          "Right-click to enable Wait & Pounce using %1."}.arg(respondMode);
         }
     }
-    if (ui->cbAutoSeq->isChecked()
-        && AutoRespondPolicy::None != autoRespondPolicy()) {
+    if (autoSequenceActive () && respondActive () && respondPolicy != AutoRespondPolicy::None) {
         autoButtonToolTip += "\nA direct caller may replace a pending CQ or QRZ.";
     }
     ui->autoButton->setToolTip(autoButtonToolTip);
@@ -20252,13 +20293,13 @@ void MainWindow::updateRespondTarget(const DecodedText& decodedtext, bool pounce
   auto const periodPolicy = m_autoRespondPeriodState.policy();
   auto const pouncePolicy = autoRespondPolicy ();
   bool const pounceCq = pounce
+    && respondActive ()
     && decodedtext.fields().cq
     && m_config.Wait_features_enabled();
 
   bool const selectPounceFirst = pounceCq
     && !fullDuplexBlocked
     && !m_autoRespondSelectionLatch.isSelected()
-    && ui->respondComboBox->isVisible()
     && pouncePolicy == AutoRespondPolicy::First;
   bool const selectCurrentFirst = currentPeriodCaller
     && AutoRespondPolicy::First == periodPolicy
@@ -20280,7 +20321,6 @@ void MainWindow::updateRespondTarget(const DecodedText& decodedtext, bool pounce
   bool const selectPounceDistance = pounceCq
     && !fullDuplexBlocked
     && pouncePolicy == AutoRespondPolicy::MaxDistance
-    && ui->respondComboBox->isVisible()
     && deGrid.contains(MainWindow::grid_regexp)
     && !txLog.containsText (deCall);
   bool const selectCurrentDistance = currentPeriodCaller
@@ -20313,7 +20353,6 @@ void MainWindow::updateRespondTarget(const DecodedText& decodedtext, bool pounce
   bool const selectPounceMaximum = pounceCq
     && !fullDuplexBlocked
     && pouncePolicy == AutoRespondPolicy::MaxSignal
-    && ui->respondComboBox->isVisible()
     && !txLog.containsText (deCall);
   bool const selectCurrentMaximum = currentPeriodCaller
     && AutoRespondPolicy::MaxSignal == periodPolicy;
@@ -20337,7 +20376,6 @@ void MainWindow::updateRespondTarget(const DecodedText& decodedtext, bool pounce
   bool const selectPounceMinimum = pounceCq
     && !fullDuplexBlocked
     && pouncePolicy == AutoRespondPolicy::MinSignal
-    && ui->respondComboBox->isVisible()
     && !txLog.containsText (deCall);
   bool const selectCurrentMinimum = currentPeriodCaller
     && AutoRespondPolicy::MinSignal == periodPolicy;

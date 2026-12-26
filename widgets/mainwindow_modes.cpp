@@ -411,12 +411,10 @@ void MainWindow::setupFT8()
                     ModeUiControl::Respond, ModeUiControl::CqOnly});
   setTxButtonsEnabled(true);
   setTxFirstModeEnabled (true);
-  ui->cbAutoSeq->setEnabled(true);
   if(SpecOp::FOX==m_specOp) {
     ui->txFirstCheckBox->setChecked(true);
     setTxFirstModeEnabled (false);
     ui->cbHoldTxFreq->setChecked(true);
-    ui->cbAutoSeq->setEnabled(false);
     m_wideGraph->setSuperFox(false);
     if(m_config.superFox()) {
       ui->TxFreqSpinBox->setValue(750);            //SuperFox transmits at 750 Hz
@@ -439,7 +437,6 @@ void MainWindow::setupFT8()
     ui->houndButton->setChecked(true);
     ui->txFirstCheckBox->setChecked(false);
     setTxFirstModeEnabled (false);
-    ui->cbAutoSeq->setEnabled(false);
     if(ui->tabWidget->currentIndex() == fox_queue_tab_index) {
       ui->tabWidget->setCurrentIndex(standard_messages_tab_index);
     }
