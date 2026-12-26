@@ -2674,6 +2674,11 @@ MainWindow::~MainWindow()
                            static_cast<std::size_t> (mem_qmap.size ()));
     mem_qmap.unlock ();
   }
+  if (m_automated_test && mem_qmap.isAttached ())
+    {
+      ipc_qmap = nullptr;
+      mem_qmap.detach ();
+    }
 // Force linking of Fortran function stdmsg().
   QString t="1234567890123456789012345678901234567";
   if(stdmsg_(const_cast <char *> (t.toLatin1().constData()),(FCL)37)) return;

@@ -290,7 +290,7 @@ namespace
   }
 }
 
-int main(int argc, char *argv[])
+static int run_application (int argc, char *argv[], bool& startup_smoke_test)
 {
   PerformanceTrace::begin_run ("startup", "initial");
   PerformanceTrace::Phase process_bootstrap {"process.bootstrap"};
@@ -310,7 +310,6 @@ int main(int argc, char *argv[])
 
   ExceptionCatchingApplication a(argc, argv);
   Theme theme {a};
-  bool startup_smoke_test {false};
   bool automated_test {false};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
   bool live_audio_test {false};
@@ -938,6 +937,13 @@ int main(int argc, char *argv[])
           throw std::runtime_error {"Failed to find SQLite Qt driver"};
         }
       auto db = QSqlDatabase::addDatabase ("QSQLITE");
+      auto const close_database = qScopeGuard ([&db, automated_test] {
+        if (!automated_test) return;
+        auto const connection = db.connectionName ();
+        db.close ();
+        db = QSqlDatabase {};
+        QSqlDatabase::removeDatabase (connection);
+      });
       db.setDatabaseName (writeable_data_dir.absoluteFilePath ("db.sqlite"));
       if (!db.open ())
         {
@@ -1488,11 +1494,23 @@ int main(int argc, char *argv[])
       fftwf_forget_wisdom ();
       fftwf_cleanup ();
 
-      temp_dir.removeRecursively (); // clean up temp files
-      if (startup_smoke_test && !result)
+      if (automated_test)
         {
-          smoke_phase ("cleanup complete");
-          std::cout << "WSJT-X startup smoke test passed" << std::endl;
+          decoderSession.detach ();
+          if (ApplicationPaths::managed ())
+            multi_settings.settings ()->setValue ("GuiTest/CompletedRun", env.value ("WSJT_TEST_ID"));
+          auto const status = multi_settings.finalize ();
+          if (status != MultiSettings::Finalization::Complete)
+            {
+              std::cerr << (status == MultiSettings::Finalization::SyncFailed
+                            ? "Final settings sync failed" : "Exit backup failed") << std::endl;
+              result = EXIT_FAILURE;
+            }
+        }
+      if (!temp_dir.removeRecursively () && automated_test)
+        {
+          std::cerr << "Scratch cleanup failed" << std::endl;
+          result = EXIT_FAILURE;
         }
       return result;
     }
@@ -1514,4 +1532,16 @@ int main(int argc, char *argv[])
       throw;			// hoping the runtime might tell us more about the exception
     }
   return -1;
+}
+
+int main (int argc, char *argv[])
+{
+  bool smoke {false};
+  int const result = run_application (argc, argv, smoke);
+  if (smoke && !result)
+    {
+      std::cerr << "WSJT-X startup smoke: cleanup complete" << std::endl;
+      std::cout << "WSJT-X startup smoke test passed" << std::endl;
+    }
+  return result;
 }

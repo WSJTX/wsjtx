@@ -236,6 +236,7 @@ public:
   void create_menu_actions (QMainWindow * main_window, QMenu * menu);
   bool exit ();
 
+  Finalization finalization_ {Finalization::Pending};
   SettingsBackup::Result startup_backup_;
   QSettings settings_;
   QString current_;
@@ -298,21 +299,27 @@ MultiSettings::MultiSettings (QString const& config_name, QString const& setting
 
 MultiSettings::~MultiSettings ()
 {
-  // The program is closing: write what is held, then make the daily backup
-  // if there is none yet today (a first session, or one that ran for days,
-  // would otherwise have no backup of its settings).
+  finalize ();
+}
+
+MultiSettings::Finalization MultiSettings::finalize () noexcept
+{
+  auto& status = m_->finalization_;
+  if (status != Finalization::Pending) return status;
+  status = Finalization::SyncFailed;
   try
     {
       m_->settings_.sync ();
+      if (m_->settings_.status () == QSettings::NoError) status = Finalization::BackupFailed;
       auto const result = SettingsBackup::run_at_exit (m_->settings_.fileName ());
-      if (result.message.size ())
-        {
-          LOG_INFO (result.message);
-        }
+      if (status != Finalization::SyncFailed && result.action != SettingsBackup::Result::Action::failed)
+        status = Finalization::Complete;
+      if (!result.message.isEmpty ()) LOG_INFO (result.message);
     }
   catch (...)
     {
     }
+  return status;
 }
 
 void MultiSettings::show_backup_notice (QWidget * splash)

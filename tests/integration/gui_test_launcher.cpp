@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "GuiTestWorkspace.hpp"
+#include "DecoderIpc.hpp"
+#include "lib/DecoderWorkerLock.hpp"
+#include "lib/NativeSharedMemory.hpp"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -16,6 +19,47 @@
 
 namespace
 {
+  bool releaseProfile (QDir const& profile, QString const& id, bool& passed)
+  {
+    auto const lock = profile.filePath ("instance.lock");
+    QLockFile instance {lock};
+    instance.setStaleLockTime (0);
+    if (QFileInfo::exists (lock)) passed = false;
+    if (!instance.tryLock ()) return false;
+    DecoderWorkerLock worker {QFile::encodeName (lock + ".decoder").constData ()};
+    if (!worker.tryLock ()) return false;
+    auto const key = DecoderIpc::memoryName (lock).toStdString ();
+    NativeSharedMemory mapping;
+    if (mapping.attach (key))
+      {
+        passed = false;
+        if (!mapping.detach ()) return false;
+#ifdef Q_OS_WIN
+        return false;
+#else
+        if (!NativeSharedMemory::remove (key)) return false;
+#endif
+      }
+    else if (!mapping.notFound ()) return false;
+    auto const ini = profile.filePath ("config/settings.ini");
+    if (passed)
+      {
+        QFile file {ini};
+        QLockFile writer {ini + ".lock"};
+        if (!file.open (QIODevice::ReadOnly) || !file.readAll ().contains ("CompletedRun=" + id.toLatin1 ())
+            || !QFileInfo {profile.filePath ("data/db.sqlite")}.isFile ()
+            || QFileInfo::exists (ini + ".lock") || !writer.tryLock ())
+          passed = false;
+        else
+          {
+            writer.unlock ();
+            if (QFileInfo::exists (ini + ".lock")) passed = false;
+          }
+      }
+    instance.unlock ();
+    return !QFileInfo::exists (lock);
+  }
+
   // Descendants must be contained before the first instruction of the driver.
   class Driver final : public QProcess
   {
@@ -143,6 +187,18 @@ int main (int argc, char ** argv)
       std::cerr << "Cannot confirm process cleanup. Retaining workspace." << std::endl;
       return 1;
     }
+  if (name != "test_q65_submode_startup")
+    for (auto const& role : {"main", "restart", "hound", "compound", "replay"})
+      {
+        QDir const profile {dir.filePath (role)};
+        if (!profile.exists ()) continue;
+        if (profile.canonicalPath () != profile.path () || !releaseProfile (profile, id, ok))
+          {
+            std::cerr << "Unconfirmed GUI resource ownership for " << role << ". Retaining workspace." << std::endl;
+            return 1;
+          }
+      }
+  if (!ok) std::cerr << "GUI driver or post-exit verification failed" << std::endl;
   if (!root->remove ())
     {
       std::cerr << "GUI workspace cleanup failed" << std::endl;

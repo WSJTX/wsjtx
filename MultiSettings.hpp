@@ -76,6 +76,9 @@ public:
   MultiSettings& operator = (MultiSettings const&) = delete;
   ~MultiSettings ();
 
+  enum class Finalization { Pending, Complete, SyncFailed, BackupFailed };
+  Finalization finalize () noexcept;
+
   // Show any startup backup or restore notice once the UI is ready.
   void show_backup_notice (QWidget * splash);
 
