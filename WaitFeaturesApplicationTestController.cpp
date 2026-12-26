@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "WaitFeaturesApplicationTestController.hpp"
+#include "GuiTestTrace.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -52,7 +53,11 @@ QString WaitFeaturesApplicationTestController::prepareSettings (QSettings * sett
   settings->setValue ("Configuration/AutoLog", false);
   settings->setValue ("Configuration/PromptToLog", false);
   settings->setValue ("Tune/Mode", "FT8");
+  GuiTestTrace::phase ("seed.sync");
   settings->sync ();
+  if (settings->status () != QSettings::NoError || QFileInfo::exists (settings->fileName () + ".lock"))
+    return "Cannot synchronize the isolated settings.";
+  GuiTestTrace::phase ("seed.synced");
   return {};
 }
 
@@ -72,6 +77,7 @@ WaitFeaturesApplicationTestController::WaitFeaturesApplicationTestController (
 
 void WaitFeaturesApplicationTestController::begin ()
 {
+  GuiTestTrace::phase ("controller.begin");
   window_->m_guiTimer.stop ();
   timeout_.start ();
   prepare ();

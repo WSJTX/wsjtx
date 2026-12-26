@@ -44,6 +44,7 @@ namespace GuiTest
     QDir dir {root.filePath (role)};
     for (auto const& child : {"tmp", "config", "data", "cache", "runtime"})
       if (!dir.mkdir (child)) return false;
+    env.remove ("WSJT_TEST_NATIVE_PROFILE");
     env.insert ("WSJT_TEST_ROOT", root.absolutePath ());
     env.insert ("WSJT_TEST_ROLE", role);
     env.insert ("WSJT_QMAP_SHARED_MEMORY_KEY", "wj-" + env.value ("WSJT_TEST_ID") + "-" + role);
@@ -95,6 +96,13 @@ namespace GuiTest
       }
     if (QDir {QDir::tempPath ()}.canonicalPath () != profile + "/tmp")
       throw std::runtime_error {"Unexpected effective GUI temporary directory"};
+#ifdef Q_OS_LINUX
+    if (QDir::homePath () != profile
+        || QStandardPaths::writableLocation (QStandardPaths::ConfigLocation) != profile + "/.qttest/config"
+        || !QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation).startsWith (profile + "/.qttest/")
+        || !QStandardPaths::writableLocation (QStandardPaths::CacheLocation).startsWith (profile + "/.qttest/"))
+      throw std::runtime_error {"Unexpected effective GUI home or test paths"};
+#endif
     ApplicationPaths::profile = profile;
     QCoreApplication::setApplicationName ("WSJT-X - " + id + "-" + role + " - test");
   }

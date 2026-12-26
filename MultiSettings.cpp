@@ -1,4 +1,5 @@
 #include "MultiSettings.hpp"
+#include "GuiTestTrace.hpp"
 
 #include <stdexcept>
 #include <utility>
@@ -69,7 +70,11 @@ namespace
   QString backed_up_settings_path (QString const& settings_file, SettingsBackup::Result& result)
   {
     auto const path = settings_file.isEmpty () ? settings_path () : settings_file;
+    GuiTestTrace::phase ("backup.startup");
     result = SettingsBackup::run (path);
+    if (ApplicationPaths::managed () && result.needs_attention ())
+      throw std::runtime_error {"Unexpected startup backup or recovery failure"};
+    GuiTestTrace::phase ("settings.open");
     if (result.message.size ())
       {
         LOG_INFO (result.message);
@@ -309,7 +314,9 @@ MultiSettings::Finalization MultiSettings::finalize () noexcept
   status = Finalization::SyncFailed;
   try
     {
+      GuiTestTrace::phase ("settings.final-sync");
       m_->settings_.sync ();
+      GuiTestTrace::phase ("backup.exit");
       if (m_->settings_.status () == QSettings::NoError) status = Finalization::BackupFailed;
       auto const result = SettingsBackup::run_at_exit (m_->settings_.fileName ());
       if (status != Finalization::SyncFailed && result.action != SettingsBackup::Result::Action::failed)
@@ -465,7 +472,9 @@ MultiSettings::impl::impl (MultiSettings const * parent, QString const& config_n
       reposition_type_ = RepositionType::save_and_replace;
       reposition ();
     }
+  GuiTestTrace::phase ("settings.initial-sync");
   settings_.sync ();
+  GuiTestTrace::phase ("settings.initial-synced");
   ensure_private_settings_file (settings_.fileName ());
 }
 

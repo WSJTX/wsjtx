@@ -3390,6 +3390,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     default_azel_directory_ = writeable_data_dir_;
     if (!default_save_directory_.mkpath (save_dir) || !default_save_directory_.cd (save_dir))
       {
+        if (ApplicationPaths::managed ()) throw std::runtime_error {"Cannot create test save directory"};
         MessageBox::critical_message (this, tr ("Failed to create save directory"),
                                       tr ("path: \"%1\%")
                                       .arg (default_save_directory_.absoluteFilePath (save_dir)));
@@ -3402,6 +3403,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     QString samples_dir {"samples"};
     if (!default_save_directory_.mkpath (samples_dir))
       {
+        if (ApplicationPaths::managed ()) throw std::runtime_error {"Cannot create test samples directory"};
         MessageBox::critical_message (this, tr ("Failed to create samples directory"),
                                       tr ("path: \"%1\"")
                                       .arg (default_save_directory_.absoluteFilePath (samples_dir)));

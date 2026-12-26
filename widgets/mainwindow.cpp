@@ -55,6 +55,7 @@
 #include <QUrl>
 #include <QStandardPaths>
 #include "ApplicationPaths.hpp"
+#include "GuiTestTrace.hpp"
 #include <QDir>
 #include <QDebug>
 #include <QtConcurrent/QtConcurrentRun>
@@ -1411,7 +1412,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
       m_activeJt9Decode = {};
       updateDecodeControls ();
     });
+  if (ApplicationPaths::managed ())
+    connect (m_decoderBackend.get (), &DecoderBackend::processStarted, this, [] {GuiTestTrace::phase ("decoder.started");});
   connect(m_decoderBackend.get (), &DecoderBackend::becameReady, this, [this] {
+    GuiTestTrace::phase ("decoder.ready");
       m_decoderCompletedSinceStart = false;
       updateDecodeControls ();
       Q_EMIT decoderBackendStarted ();
@@ -1949,6 +1953,12 @@ MainWindow::MainWindow(QDir const& temp_directory,
       {
         if (!quitFile.remove ())
           {
+            if (m_automated_test)
+              {
+                GuiTestTrace::phase ("decoder.quit-file-failed");
+                QTimer::singleShot (0, this, [] {QCoreApplication::exit (EXIT_FAILURE);});
+                break;
+              }
             MessageBox::query_message (this, tr ("Error removing \"%1\"").arg (quitFile.fileName ())
                                        , tr ("Click OK to retry"));
           }
@@ -6628,10 +6638,12 @@ void MainWindow::closeEvent(QCloseEvent * e)
   plotsave_(&sw,&nw,&nh,&irow);
   {
     PerformanceTrace::Phase decoder_shutdown {"decoder.shutdown"};
+    GuiTestTrace::phase ("decoder.shutdown");
     m_decoderBackend->shutdownAtClose ();
   }
   Q_EMIT finished ();
   QMainWindow::closeEvent (e);
+  GuiTestTrace::phase (e->isAccepted () ? "close.accepted" : "close.rejected");
   close.finish ();
 }
 
@@ -14946,6 +14958,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
       startTxAudioAfterPttDelay ();
     }
 
+  if (!m_rigState.online () && s.online ()) GuiTestTrace::phase ("rig.online");
   m_rigState = s;
   auto const generation = m_config.frequency_generation ();
   m_operatingFrequency.setConnectionGeneration (generation, s.online ());

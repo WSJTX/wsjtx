@@ -5,6 +5,7 @@
 #include "lib/NativeSharedMemory.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QLockFile>
 #include <QProcess>
@@ -19,9 +20,15 @@
 
 namespace
 {
-  bool releaseProfile (QDir const& profile, QString const& id, bool& passed)
+  bool releaseProfile (QDir const& profile, QString const& id, bool native, bool& passed)
   {
-    auto const lock = profile.filePath ("instance.lock");
+    auto const name = "WSJT-X - CTEST-Q65-" + QString::fromLatin1 (
+      QCryptographicHash::hash (profile.path ().toUtf8 (), QCryptographicHash::Md5).toHex ()) + " - test";
+    auto const lock = profile.filePath (native ? "tmp/" + name + ".lock" : QString {"instance.lock"});
+    auto const ini = profile.filePath (native ? ".qttest/config/" + name + ".ini" : QString {"config/settings.ini"});
+    QFile journal {profile.filePath ("phases")};
+    auto const trace = journal.open (QIODevice::ReadOnly) ? journal.readAll () : QByteArray {};
+    if (!native && !trace.endsWith ("phase=application.complete\n")) passed = false;
     QLockFile instance {lock};
     instance.setStaleLockTime (0);
     if (QFileInfo::exists (lock)) passed = false;
@@ -41,13 +48,13 @@ namespace
 #endif
       }
     else if (!mapping.notFound ()) return false;
-    auto const ini = profile.filePath ("config/settings.ini");
     if (passed)
       {
         QFile file {ini};
         QLockFile writer {ini + ".lock"};
-        if (!file.open (QIODevice::ReadOnly) || !file.readAll ().contains ("CompletedRun=" + id.toLatin1 ())
-            || !QFileInfo {profile.filePath ("data/db.sqlite")}.isFile ()
+        if (!file.open (QIODevice::ReadOnly)
+            || (!native && (!file.readAll ().contains ("CompletedRun=" + id.toLatin1 ())
+                            || !QFileInfo {profile.filePath ("data/db.sqlite")}.isFile ()))
             || QFileInfo::exists (ini + ".lock") || !writer.tryLock ())
           passed = false;
         else
@@ -55,6 +62,16 @@ namespace
             writer.unlock ();
             if (QFileInfo::exists (ini + ".lock")) passed = false;
           }
+      }
+    if (!passed)
+      {
+        QFile writer {ini + ".lock"};
+        auto const owner = writer.open (QIODevice::ReadOnly) ? writer.readLine (32).trimmed () : QByteArray {};
+        std::cerr << "role=" << profile.dirName ().toStdString ()
+                  << " iniLockLength=" << writer.fileName ().size ()
+                  << " lockPresent=" << writer.exists ()
+                  << " lockMatchesProcess=" << (!owner.isEmpty () && trace.contains (" pid=" + owner + " "))
+                  << std::endl << trace.right (2048).constData () << std::flush;
       }
     instance.unlock ();
     return !QFileInfo::exists (lock);
@@ -187,18 +204,18 @@ int main (int argc, char ** argv)
       std::cerr << "Cannot confirm process cleanup. Retaining workspace." << std::endl;
       return 1;
     }
-  if (name != "test_q65_submode_startup")
-    for (auto const& role : {"main", "restart", "hound", "compound", "replay"})
-      {
-        QDir const profile {dir.filePath (role)};
-        if (!profile.exists ()) continue;
-        if (profile.canonicalPath () != profile.path () || !releaseProfile (profile, id, ok))
-          {
-            std::cerr << "Unconfirmed GUI resource ownership for " << role << ". Retaining workspace." << std::endl;
-            return 1;
-          }
-      }
-  if (!ok) std::cerr << "GUI driver or post-exit verification failed" << std::endl;
+  for (auto const& role : {"main", "restart", "hound", "compound", "replay"})
+    {
+      QDir const profile {dir.filePath (role)};
+      if (!profile.exists ()) continue;
+      if (profile.canonicalPath () != profile.path () || !releaseProfile (profile, id, name == "test_q65_submode_startup", ok))
+        {
+          std::cerr << "Unconfirmed GUI resource ownership for " << role << ". Retaining workspace." << std::endl;
+          return 1;
+        }
+    }
+  std::cerr << "run=" << id.toStdString () << " phase=process.exit status="
+            << (ok ? "verified" : "failed") << std::endl;
   if (!root->remove ())
     {
       std::cerr << "GUI workspace cleanup failed" << std::endl;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "BestSPApplicationTestController.hpp"
+#include "GuiTestTrace.hpp"
 
 #include <cstdlib>
 #include <algorithm>
@@ -261,9 +262,11 @@ QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
           settings->setValue ("Common/HideEU", true);
         }
     }
+  GuiTestTrace::phase ("seed.sync");
   settings->sync ();
   if (settings->status () != QSettings::NoError || QFileInfo::exists (settings->fileName () + ".lock"))
     return "Cannot synchronize the isolated settings.";
+  GuiTestTrace::phase ("seed.synced");
   QDir const data {ApplicationPaths::data ()};
   if (!QDir {}.mkpath (data.path ())) return "Cannot create isolated Best S+P data directory.";
   QFile countries {data.filePath ("cty.dat")};
@@ -296,6 +299,7 @@ BestSPApplicationTestController::BestSPApplicationTestController (
 
 void BestSPApplicationTestController::begin ()
 {
+  GuiTestTrace::phase ("controller.begin");
   window_->m_guiTimer.stop ();
   timeout_.start ();
   prepare ();

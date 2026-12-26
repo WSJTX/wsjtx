@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "OperatingBandApplicationTestController.hpp"
+#include "GuiTestTrace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -418,7 +419,11 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
   settings->setValue ("Configuration/pwrBandTuneMemory", true);
   settings->setValue ("Common/pwrBandTxMemory", QHash<QString, QVariant> {{"20m", 17}, {"40m", 93}});
   settings->setValue ("Common/pwrBandTuneMemory", QHash<QString, QVariant> {{"20m", 27}, {"40m", 103}});
+  GuiTestTrace::phase ("seed.sync");
   settings->sync ();
+  if (settings->status () != QSettings::NoError || QFileInfo::exists (settings->fileName () + ".lock"))
+    return "Cannot synchronize the isolated settings.";
+  GuiTestTrace::phase ("seed.synced");
   {
     auto profile = DecodeRules::load_decode_rule_profile (*settings);
     DecodeRules::Expression callPredicate;
@@ -438,7 +443,11 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
     if (!DecodeRules::save_decode_rule_profile (*settings, profile.custom.rules, profile.builtins))
       return "Could not save custom Hide from Band Activity decode rule fixture.";
   }
+  GuiTestTrace::phase ("seed.sync");
   settings->sync ();
+  if (settings->status () != QSettings::NoError || QFileInfo::exists (settings->fileName () + ".lock"))
+    return "Cannot synchronize the isolated settings.";
+  GuiTestTrace::phase ("seed.synced");
   return {};
 }
 
@@ -485,6 +494,7 @@ OperatingBandApplicationTestController::OperatingBandApplicationTestController (
 
 void OperatingBandApplicationTestController::begin ()
 {
+  GuiTestTrace::phase ("controller.begin");
   window_->m_guiTimer.stop ();
   if (transverter_startup_)
     {
