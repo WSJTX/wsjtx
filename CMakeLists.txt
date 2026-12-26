@@ -2032,11 +2032,7 @@ include (CMake/Install.cmake)
 
 
 find_package (Git QUIET)
-# Without SOURCE_DATE_EPOCH or Git the expiry is fixed at configure time,
-# so a later install does not rebuild main.cpp.
-string (TIMESTAMP wsjtx_CONFIGURE_EPOCH "%s" UTC)
-# creates or updates ${PROJECT_BINARY_DIR}/scs_version.h and
-# prerelease_expiry.h using cmake scripts
+# Creates or updates ${PROJECT_BINARY_DIR}/scs_version.h.
 add_custom_target (revisiontag
   COMMAND ${CMAKE_COMMAND}
   -D SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
@@ -2044,16 +2040,9 @@ add_custom_target (revisiontag
   -D OUTPUT_DIR=${PROJECT_BINARY_DIR}
   -D SOURCE_REVISION=${WSJT_SOURCE_REVISION}
   -P ${CMAKE_CURRENT_SOURCE_DIR}/CMake/getsvn.cmake
-  COMMAND ${CMAKE_COMMAND}
-  -D CHANNEL=${WSJT_RELEASE_CHANNEL}
-  -D SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
-  -D OUTPUT_DIR=${PROJECT_BINARY_DIR}
-  -D GIT_EXECUTABLE=${GIT_EXECUTABLE}
-  -D CONFIGURE_EPOCH=${wsjtx_CONFIGURE_EPOCH}
-  -P ${CMAKE_CURRENT_SOURCE_DIR}/CMake/prerelease_expiry.cmake
   VERBATIM
-  BYPRODUCTS scs_version.h prerelease_expiry.h
-  COMMENT "Getting source control system revision and prerelease expiry information"
+  BYPRODUCTS scs_version.h
+  COMMENT "Getting source control system revision information"
   )
 # explicitly say that the wsjt_qt depends on custom target, this is
 # done indirectly so that the revisiontag target gets built exactly

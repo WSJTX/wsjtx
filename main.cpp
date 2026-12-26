@@ -53,7 +53,6 @@
 #include "HamlibLibraryFiles.hpp"
 #include "Logger.hpp"
 #include "PerformanceTrace.hpp"
-#include "prerelease_expiry.h"
 #include "revision_utils.hpp"
 #include "MetaDataRegistry.hpp"
 #include "qt_helpers.hpp"
@@ -964,8 +963,6 @@ int main(int argc, char *argv[])
       bool qso_completion_succeeded {false};
       bool fox_hound_exchange_succeeded {false};
 #endif
-      auto const prerelease_expiration = QDateTime::fromSecsSinceEpoch (WSJT_PRERELEASE_EXPIRY, Qt::UTC);
-      bool prerelease_notice_pending = WSJT_PRERELEASE_EXPIRY > 0;
       auto const original_font = a.font ();
       auto const apply_application_appearance = [&] {
         auto font = original_font;
@@ -1190,26 +1187,6 @@ int main(int argc, char *argv[])
           w.show();
           PerformanceTrace::milestone ("ui.show_returned");
           smoke_phase ("MainWindow shown");
-          if (prerelease_notice_pending)
-            {
-              prerelease_notice_pending = false;
-              QTimer::singleShot (0, &w, [&w, automated_test, prerelease_expiration] {
-                if (!automated_test)
-                  {
-                    auto const expiration_date = QLocale::c ().toString (
-                      prerelease_expiration.date (), "MMMM d, yyyy");
-                    MessageBox::critical_message (
-                      &w,
-                      "This is a pre-release version of WSJT-X " + version (false) + " made\n"
-                      "available for testing purposes.  By design it will\n"
-                      "be nonfunctional after " + expiration_date + ".");
-                  }
-                if (!automated_test && QDateTime::currentDateTimeUtc () >= prerelease_expiration)
-                  {
-                    w.close ();
-                  }
-              });
-            }
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
           std::unique_ptr<LiveAudioTestController> live_audio_controller;
           std::unique_ptr<ReceiveHandoffTestController> receive_handoff_controller;

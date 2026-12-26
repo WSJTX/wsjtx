@@ -70,8 +70,6 @@ add_test (
   NAME test_release_build_type
   COMMAND ${CMAKE_COMMAND}
     -D SOURCE_DIR=${CMAKE_SOURCE_DIR}
-    -D TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/release-build-type
-    -D GIT_EXECUTABLE=${GIT_EXECUTABLE}
     -P ${CMAKE_SOURCE_DIR}/tests/release/test_build_type.cmake)
 
 add_test (
@@ -87,18 +85,6 @@ add_test (
     -D SOURCE_DIR=${CMAKE_SOURCE_DIR}
     -D TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/nsis-preflight-manifest
     -P ${CMAKE_SOURCE_DIR}/tests/release/test_nsis_preflight_manifest.cmake)
-
-# A cross-compiled tree runs its tests in another container than the one that built it.
-if (NOT CMAKE_CROSSCOMPILING)
-  add_test (
-    NAME test_release_expiry_build_step
-    COMMAND ${CMAKE_COMMAND}
-      -D SOURCE_DIR=${CMAKE_SOURCE_DIR}
-      -D BINARY_DIR=${CMAKE_BINARY_DIR}
-      -D TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/release-expiry-build-step
-      -P ${CMAKE_SOURCE_DIR}/tests/release/test_expiry_build_step.cmake)
-  set_tests_properties (test_release_expiry_build_step PROPERTIES RUN_SERIAL TRUE)
-endif ()
 
 foreach (package_tool dpkg rpm)
   add_test (
