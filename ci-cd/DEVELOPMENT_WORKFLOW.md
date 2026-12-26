@@ -387,6 +387,22 @@ ctest -j2 --output-on-failure
 
 The last command runs all enabled tests in that build. To include opt-in timing or GUI smoke tests, configure with `-DWSJT_ENABLE_STREAM_TIMING_TESTS=ON` or `-DWSJT_ENABLE_GUI_SMOKE_TESTS=ON` and rebuild.
 
+### Diagnosing GUI tests
+
+Run GUI cases through CTest so the launcher owns the application, its workers and their temporary files. For example, `ctest -R '^test_wsjtx_run_lifecycle$' --output-on-failure` checks rejection while an instance lock is held, then runs two copies with the same rig name. Manual `--test-mode` profiles remain persistent.
+
+Set `WSJT_TEST_BASE` to an existing short, writable directory to prefer it over the system temporary directory and the test working directory. Each invocation creates a fresh subdirectory. On failure, report the CTest name, run ID, role, last phase and lock length. A scenario can pass before the application saves its settings and exits. Check the launcher's final status and any cleanup errors. Review raw logs for private paths before sharing them.
+
+To investigate the Windows INI lock boundary, run these optional diagnostics from a UCRT64 build directory with developer tests enabled and a short temporary path.
+
+```bash
+cmake --build . --target settings_path_probe settings_path_probe_aware
+./settings_path_probe.exe
+./settings_path_probe_aware.exe
+```
+
+The probes use the same compiled code. Only the second opts into long paths. Each tests shallow and deep directories at lock path lengths of 259 through 262 UTF-16 units, excluding the terminator. A nonzero result can indicate a retained lock even when the first write reached disk. Compare `self`, `reacquired` and the last sync reached. Record the existing Windows long-path policy with the results. Neither probe changes the policy or the application manifest.
+
 ### Test Failure Policy
 
 Native builds run CTest after compilation. ARMHF uses the [validation profiles above](#armhf-validation). The streaming runtime tests carry the label `runtime` (`tests/unit/streaming/CMakeLists.txt`). A routine pull-request run and a push to `develop` leave them out of their Linux x86_64 leg with `ctest -LE '^runtime$'`, so a beta cut also requires a pass of Nightly Tests (below). Except for the optional native Linux package validation profile above, the other native platforms run them, and so does Linux x86_64 on pushes to `release/**`, in Nightly Tests, in full-ci and dispatched runs, and in a PR to or from a `release/` branch. Among them, the decode-thread rows that took 30 s or more on some platform when labelled also carry the label `decode-thread-long`. macOS Intel always leaves them out with `ctest -LE decode-thread-long`. So does every leg in a release candidate build and a tag build, whose tree has passed them in the Linux x86_64 push CI of its `release/` branch. Everywhere else they run: Linux x86_64 in every run that runs the runtime tests, including the nightly and a `release/` branch's push CI; aarch64 and macOS arm64 in full-ci, dispatched and Refresh Build Caches runs; and Windows, which registers only the inline ones. The policy is **hard-fail everywhere**:
