@@ -97,6 +97,7 @@
 #include "revision_utils.hpp"
 #include "qt_helpers.hpp"
 #include "CompactButtonSize.hpp"
+#include "MainWindowHelp.hpp"
 #include "FormColumnAlignment.hpp"
 #include "Network/NetworkAccessManager.hpp"
 #include "Network/DecodedTime.hpp"
@@ -812,10 +813,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   // Rich text so Qt word-wraps it; a plain tooltip this long is one line.
   ui->Tx_Message->setToolTip (tr ("<html><body><p>Ctrl+K sends now (one-shot). Alt+J starts a live session that keeps sending as you type, until Alt+K signs off. Ctrl+Shift+K clears the box. Ctrl+H inserts a chat opener. Ctrl+Up and Ctrl+Down recall earlier overs. Ctrl+= and Ctrl+- change the font size; Ctrl+0 restores it.</p></body></html>"));
   ui->Tx_Message->installEventFilter (this);
-#ifdef Q_OS_MACOS
-  // Qt maps the Command key to ControlModifier on macOS, so the shortcut is Cmd+right-click there
-  ui->q65Button->setToolTip (tr ("<html><head/><body><p>Switch to Q65 mode.<br> Cmd+right-click to switch to Q65 Pileup mode.</p></body></html>"));
-#endif
   configureModeControlsLayout ();
   // The style buttons live in mainwindow.ui; each names its macro set in the
   // "macroSet" property, so another button needs no code.
@@ -4289,6 +4286,8 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
 
     configActiveStations();
     refreshCallRosterPresentation ();
+    // A newly selected activity can prevent MSK144 setup from reaching statusChanged().
+    MainWindowHelp::updateModeHelp (*ui, m_mode, m_specOp, m_config.superFox ());
     check_button_color();
     cancelBestSPForCQSelection ();
     rigFailed = false;
@@ -5090,6 +5089,7 @@ void MainWindow::statusChanged()
     m_q65PileupCopiedCallers.clear();
   }
   if (m_specOp==SpecOp::Q65_PILEUP && m_mode != "Q65") on_actionQ65_triggered();
+  MainWindowHelp::updateModeHelp (*ui, m_mode, m_specOp, m_config.superFox ());
   QTimer::singleShot (50, this, &MainWindow::refreshWaitFeatureControls);
   statusUpdate ();
   QFile f {m_config.temp_dir ().absoluteFilePath ("wsjtx_status.txt")};
@@ -13551,12 +13551,9 @@ void MainWindow::updateMainWindowAccessibility()
   if (ui->bandComboBox->lineEdit ()) ui->bandComboBox->lineEdit ()->setAccessibleName (tr ("Operating band text"));
   ui->outAttenuation->setAccessibleName (tr ("Transmit power attenuation"));
   ui->outAttenuation->setAccessibleDescription (tr ("Adjust transmit drive attenuation."));
-  ui->cbMenus->setAccessibleName (tr ("Menus"));
-  ui->cbMenus->setAccessibleDescription (tr ("Show or hide the menu bar."));
+  MainWindowHelp::setViewHelp (ui->cbMenus, ui->actionSWL_Mode);
   ui->readFreq->setAccessibleName (tr ("Rig control status"));
   ui->labDialFreq->setAccessibleName (tr ("USB dial frequency"));
-  ui->houndButton->setAccessibleName (tr ("Hound mode"));
-  ui->houndButton->setAccessibleDescription (tr ("Toggle FT8 hound mode. Right-click to toggle SuperFox mode."));
 
   auto const message_selector_name = tr ("Message panel selector");
   auto const message_selector_description = tr ("Switches between standard messages, Fox queue, and band hopping pages. Press 1, 2, or 3 while focused to select a page.");

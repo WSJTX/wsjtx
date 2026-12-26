@@ -2204,7 +2204,27 @@ bool OperatingBandApplicationTestController::modeEntry ()
                 && window_->m_operatingFrequency.rx () == 14091000
                 && !window_->m_operatingFrequency.snapshot ().pendingRx,
                 "Entering Hound replaced the nonstandard operating frequency.")) return false;
+  if (!require (window_->ui->houndButton->accessibleDescription ().contains ("Return to ordinary FT8 without changing the dial"),
+                "Entering Hound did not update its shortcut description.")) return false;
   window_->on_houndButton_clicked (false);
+  if (!require (window_->m_operatingFrequency.rx () == 14091000
+                && window_->ui->houndButton->accessibleDescription ().contains ("Enter FT8 Hound"),
+                "Leaving Hound retuned or kept its shortcut description.")) return false;
+
+  window_->m_config.setSpecial_Q65_Pileup ();
+  window_->ui->actionQ65->trigger ();
+  if (!setFrequency (50290000, true)) return false;
+  if (!require (window_->ui->q65Button->accessibleDescription ().contains ("Leave Q65 Pileup. The dial may retune"),
+                "Entering Q65 Pileup did not update its shortcut description.")) return false;
+  window_->ui->q65Button->click ();
+  if (!waitForFrequency ([&] {
+    auto const state = window_->m_operatingFrequency.snapshot ();
+    return state.rx == 50275000 && !state.pendingRx && !state.pendingTx;
+  }, "Leaving Q65 Pileup did not return to the working frequency.")) return false;
+  if (!require (window_->m_specOp == MainWindow::SpecOp::NONE
+                && window_->ui->q65Button->accessibleDescription ().contains ("Q65 is active."),
+                "Leaving Q65 Pileup kept its shortcut description.")) return false;
+  window_->ui->actionFT8->trigger ();
   if (!setFrequency (14074000, true)) return false;
   if (!require (window_->m_config.enable_VHF_features () && !window_->ui->cbFast9->isChecked (),
                 "The remote JT9 fixture requires VHF features and initially disabled fast mode.")) return false;

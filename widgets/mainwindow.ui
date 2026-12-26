@@ -4927,9 +4927,6 @@ Double-click to reset to the standard 73 message</string>
              <property name="focusPolicy">
               <enum>Qt::StrongFocus</enum>
              </property>
-             <property name="toolTip">
-              <string>Toggle FT8 hound mode On/Off.&lt;br&gt;Right-click to activate or deactivate SuperFox mode.</string>
-             </property>
              <property name="text">
               <string>H</string>
              </property>
@@ -4955,9 +4952,6 @@ Double-click to reset to the standard 73 message</string>
              <property name="focusPolicy">
               <enum>Qt::StrongFocus</enum>
              </property>
-             <property name="toolTip">
-              <string>Switch to FT8 mode.&lt;br&gt;Right-click to toggle last used contest mode On/Off.</string>
-             </property>
              <property name="text">
               <string>FT8</string>
              </property>
@@ -4976,9 +4970,6 @@ Double-click to reset to the standard 73 message</string>
                <width>16777215</width>
                <height>16777215</height>
               </size>
-             </property>
-             <property name="toolTip">
-              <string>Switch to FT4 mode</string>
              </property>
              <property name="text">
               <string>FT4</string>
@@ -5002,9 +4993,6 @@ Double-click to reset to the standard 73 message</string>
              <property name="focusPolicy">
               <enum>Qt::StrongFocus</enum>
              </property>
-             <property name="toolTip">
-              <string>Switch to MSK144 mode</string>
-             </property>
              <property name="text">
               <string>MSK</string>
              </property>
@@ -5026,9 +5014,6 @@ Double-click to reset to the standard 73 message</string>
              </property>
              <property name="focusPolicy">
               <enum>Qt::StrongFocus</enum>
-             </property>
-             <property name="toolTip">
-              <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Switch to Q65 mode.&lt;br&gt; Ctrl+right-click to switch to Q65 Pileup mode.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
              </property>
              <property name="text">
               <string>Q65</string>
@@ -5052,9 +5037,6 @@ Double-click to reset to the standard 73 message</string>
              <property name="focusPolicy">
               <enum>Qt::StrongFocus</enum>
              </property>
-             <property name="toolTip">
-              <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Switch to JT65 mode. &lt;br&gt;Right-click to switch to JT9 mode.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-             </property>
              <property name="text">
               <string>JT65</string>
              </property>
@@ -5067,9 +5049,6 @@ Double-click to reset to the standard 73 message</string>
                <width>32</width>
                <height>0</height>
               </size>
-             </property>
-             <property name="toolTip">
-              <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Switch to Echo mode&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
              </property>
              <property name="text">
               <string>Echo</string>
@@ -6052,9 +6031,6 @@ Double-click to reset to the standard 73 message</string>
    </property>
    <property name="text">
     <string>SWL Mode</string>
-   </property>
-   <property name="toolTip">
-    <string>Hide lower panel controls to maximize deocde windows</string>
    </property>
   </action>
   <action name="actionQSG_Q65">

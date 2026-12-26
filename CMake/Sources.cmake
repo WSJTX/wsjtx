@@ -273,6 +273,7 @@ set (wsjtx_CXXSRCS
   Ft8MtdDecodeCoordinator.cpp
   FastDecode.cpp
   widgets/SpecOpLabel.cpp
+  widgets/MainWindowHelp.hpp
   widgets/mainwindow.cpp
   widgets/mainwindow_band.cpp
   widgets/mainwindow_call_roster.cpp
