@@ -368,6 +368,10 @@ public:
   rmode_t map_mode (Transceiver::MODE mode) const;
   std::tuple<vfo_t, vfo_t> get_vfos (bool for_split, bool split_ptt_active) const;
   std::tuple<vfo_t, vfo_t> resolve_vfos (bool for_split) const;
+  vfo_t rx_command_vfo () const
+  {
+    return has_vfo (rig_.data (), RIG_VFO_B) ? vfo_roles_.rx_target () : RIG_VFO_MAIN;
+  }
 
   HamlibTransceiver::logger_type mutable * logger_;
   unsigned model_;
@@ -387,7 +391,7 @@ public:
   static freq_t dummy_frequency_;
   static rmode_t dummy_mode_;
 
-  HamlibVfoRoleState mutable vfo_roles_;
+  HamlibVfoRoleState mutable vfo_roles_ {model_};
 
   bool freq_query_works_;
   bool mode_query_works_;
@@ -1043,7 +1047,7 @@ int HamlibTransceiver::do_start ()
 
           if (m_->mode_query_works_ && !(rig_get_caps_int (m_->model_, RIG_CAPS_TARGETABLE_VFO) & RIG_TARGETABLE_MODE))
             {
-              if (RIG_OK == rig_get_mode (m_->rig_.data (), RIG_VFO_CURR, &m, &w))
+              if (RIG_OK == rig_get_mode (m_->rig_.data (), m_->vfo_roles_.rx_target (), &m, &w))
                 {
                   CAT_TRACE ("rig_get_mode current mode=" << rig_strrmode (m) << " bw=" << w);
                 }
@@ -1086,10 +1090,11 @@ int HamlibTransceiver::do_start ()
   if (m_->freq_query_works_)
     {
       freq_t current_frequency;
-      m_->error_check (rig_get_freq (m_->rig_.data (), RIG_VFO_CURR, &current_frequency), tr ("getting current VFO frequency"));
+      m_->error_check (rig_get_freq (m_->rig_.data (), m_->vfo_roles_.rx_target (), &current_frequency), tr ("getting current VFO frequency"));
       current_frequency = std::round (current_frequency);
       Frequency f = current_frequency;
-      if (f && !(f % 10))
+      // K4 CAT tunes in 1 Hz steps. Avoid probing a potentially active Tx VFO on open.
+      if (m_->model_ != RIG_MODEL_K4 && f && !(f % 10))
         {
           auto test_frequency = f - f % 100 + 55;
           m_->error_check (rig_set_freq (m_->rig_.data (), RIG_VFO_CURR, test_frequency), tr ("setting frequency"));
@@ -1289,13 +1294,7 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
             : m_->get_vfos (true, false);
           tx_mode_vfo = std::get<1> (vfos);
         }
-      // for the 1st time as a band change may cause a recalled mode to be
-      // set
-      vfo_t target_vfo = RIG_VFO_CURR;
-      if (!has_vfo (m_->rig_.data (), RIG_VFO_B))
-        {
-          target_vfo = RIG_VFO_MAIN; // no VFO A/B so force to Rx on MAIN
-        }
+      auto const target_vfo = m_->rx_command_vfo ();
       m_->error_check (rig_set_freq (m_->rig_.data (), target_vfo, f), tr ("setting frequency"));
       update_rx_frequency (f);
 
@@ -1317,7 +1316,7 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
 
               // for the 2nd time because a mode change may have caused a
               // frequency change
-              m_->error_check (rig_set_freq (m_->rig_.data (), RIG_VFO_CURR, f), tr ("setting frequency"));
+              m_->error_check (rig_set_freq (m_->rig_.data (), m_->vfo_roles_.rx_target (), f), tr ("setting frequency"));
 
               // for the second time because some rigs change mode according
               // to frequency such as the TS-2000 auto mode setting
@@ -1471,11 +1470,7 @@ void HamlibTransceiver::do_mode (MODE mode)
   pbwidth_t current_width;
   auto new_mode = HamlibMode::to_hamlib (mode);
 
-  vfo_t target_vfo = RIG_VFO_CURR;
-  if (!has_vfo (m_->rig_.data (), RIG_VFO_B))
-    {
-      target_vfo = RIG_VFO_MAIN; // no VFO A/B so force to Rx on MAIN
-    }
+  auto const target_vfo = m_->rx_command_vfo ();
 
   // The Rx VFO may want a different mode from the Tx VFO: CW uses the rig's
   // CW mode to receive while transmitting in a data mode. Only honoured with
@@ -1533,7 +1528,7 @@ void HamlibTransceiver::restore_rx_mode ()
 {
   auto const rx_mode = commanded_rx_mode ();
   if (UNK == rx_mode || !m_->mode_query_works_ || m_->one_VFO_ || state ().ptt ()) return;
-  vfo_t const target = has_vfo (m_->rig_.data (), RIG_VFO_B) ? RIG_VFO_CURR : RIG_VFO_MAIN;
+  auto const target = m_->rx_command_vfo ();
   rmode_t current;
   pbwidth_t width;
   m_->error_check (HamlibMode::get_uncached_mode (m_->rig_.data (), target, &current, &width),
@@ -1694,7 +1689,7 @@ void HamlibTransceiver::do_poll ()
       // only read if possible and when receiving or simplex
       if (!state ().ptt () || !state ().split ())
         {
-          m_->error_check (rig_get_freq (m_->rig_.data (), RIG_VFO_CURR, &f), tr ("getting current VFO frequency"));
+          m_->error_check (rig_get_freq (m_->rig_.data (), m_->vfo_roles_.rx_target (), &f), tr ("getting current VFO frequency"));
           f = std::round (f);
           CAT_TRACE ("rig_get_freq frequency=" << Radio::frequency (f));
           update_rx_frequency (f);
@@ -1732,7 +1727,7 @@ void HamlibTransceiver::do_poll ()
       // what you need to do to get 4kHz Rx b.w and modulation into
       // the rig through the data socket or USB. I.e.  USB for Rx and
       // DATA-USB for Tx.
-      auto rc = rig_get_mode (m_->rig_.data (), RIG_VFO_CURR, &m, &w);
+      auto rc = rig_get_mode (m_->rig_.data (), m_->vfo_roles_.rx_target (), &m, &w);
       if (RIG_OK == rc)
         {
           CAT_TRACE ("rig_get_mode mode=" << rig_strrmode (m) << " bw=" << w);
