@@ -41,8 +41,13 @@ namespace
       {
         QLockFile first {path};
         if (!first.tryLock ()) return false;
+        std::cout << " unlock.begin" << std::flush;
         first.unlock ();
-        if (QFileInfo::exists (path)) ok = false;
+        QFile lock {path};
+        bool const self = lock.open (QIODevice::ReadOnly)
+          && lock.readLine ().trimmed ().toLongLong () == QCoreApplication::applicationPid ();
+        std::cout << " left=" << lock.exists () << " self=" << self << std::flush;
+        if (lock.exists ()) ok = false;
       }
     QLockFile next {path};
     bool const acquired = next.tryLock ();
@@ -57,7 +62,9 @@ namespace
     child.setProcessChannelMode (QProcess::ForwardedChannels);
     child.start (QCoreApplication::applicationFilePath (), {mode, ini});
     if (!child.waitForStarted ()) return false;
-    if (!child.waitForFinished (5000))
+    // Qt can spend nearly eight seconds retrying a failed Windows unlock.
+    // Let the first sync return so the trace can distinguish a second-sync hang.
+    if (!child.waitForFinished (15000))
       {
         child.kill ();
         child.waitForFinished ();
