@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "GuiTestWorkspace.hpp"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QLockFile>
+#include <QProcess>
+#include <QThread>
+#include <iostream>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#else
+#include <signal.h>
+#include <unistd.h>
+#endif
+
+namespace
+{
+  // Descendants must be contained before the first instruction of the driver.
+  class Driver final : public QProcess
+  {
+  public:
+#ifdef Q_OS_WIN
+    ~Driver () override
+    {
+      if (attributes_) DeleteProcThreadAttributeList (attributes_);
+      if (job_) CloseHandle (job_);
+    }
+
+    bool prepare ()
+    {
+      job_ = CreateJobObjectW (nullptr, nullptr);
+      JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits {};
+      limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+      if (!job_ || !SetInformationJobObject (job_, JobObjectExtendedLimitInformation,
+                                              &limits, sizeof limits)) return false;
+      SIZE_T size {0};
+      InitializeProcThreadAttributeList (nullptr, 1, 0, &size);
+      storage_.resize (int (size));
+      auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST> (storage_.data ());
+      if (!InitializeProcThreadAttributeList (list, 1, 0, &size)) return false;
+      attributes_ = list;
+      if (!UpdateProcThreadAttribute (list, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                                      &job_, sizeof job_, nullptr, nullptr)) return false;
+      setCreateProcessArgumentsModifier ([this] (CreateProcessArguments * args) {
+        startup_.StartupInfo = *args->startupInfo;
+        startup_.StartupInfo.cb = sizeof startup_;
+        startup_.lpAttributeList = attributes_;
+        args->startupInfo = &startup_.StartupInfo;
+        args->flags |= EXTENDED_STARTUPINFO_PRESENT;
+      });
+      return true;
+    }
+
+    bool empty () const
+    {
+      JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info {};
+      return QueryInformationJobObject (job_, JobObjectBasicAccountingInformation,
+                                        &info, sizeof info, nullptr) && !info.ActiveProcesses;
+    }
+
+    void stopTree () {TerminateJobObject (job_, 1);}
+
+  private:
+    HANDLE job_ {};
+    STARTUPINFOEXW startup_ {};
+    QByteArray storage_;
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes_ {};
+#else
+    bool prepare ()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+      setChildProcessModifier ([] {if (setpgid (0, 0)) _exit (125);});
+#endif
+      connect (this, &QProcess::started, this, [this] {group_ = pid_t (processId ());});
+      return true;
+    }
+
+    bool empty () const {return group_ <= 0 || (::kill (-group_, 0) < 0 && errno == ESRCH);}
+    void stopTree ()
+    {
+      if (group_ <= 0) return;
+      ::kill (-group_, SIGTERM);
+      if (state () != NotRunning) waitForFinished (500);
+      if (!empty ()) ::kill (-group_, SIGKILL);
+    }
+
+  private:
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    void setupChildProcess () override {if (setpgid (0, 0)) _exit (125);}
+#endif
+    pid_t group_ {};
+#endif
+  };
+}
+
+int main (int argc, char ** argv)
+{
+  QCoreApplication app {argc, argv};
+  auto args = app.arguments ().mid (1);
+  if (args.size () < 3) return 2;
+  auto const name = args.takeFirst ();
+  int const seconds = args.takeFirst ().toInt ();
+  if (seconds <= 0 || seconds > 3600) return 2;
+  auto const program = args.takeFirst ();
+  auto root = GuiTest::allocate (QDir::currentPath ());
+  if (!root)
+    {
+      std::cerr << "Cannot allocate a short writable GUI workspace. Set WSJT_TEST_BASE." << std::endl;
+      return 1;
+    }
+  QDir const dir {QDir {root->path ()}.canonicalPath ()};
+  auto env = QProcessEnvironment::systemEnvironment ();
+  auto const id = GuiTest::identity ();
+  env.insert ("WSJT_TEST_ID", id);
+  if (!GuiTest::prepare (env, dir, "main")) return 1;
+  std::cerr << name.toStdString () << " run=" << id.toStdString ()
+            << " rootLength=" << dir.path ().size () << std::endl;
+  Driver driver;
+  if (!driver.prepare ()) return 1;
+  driver.setProcessEnvironment (env);
+  driver.setProcessChannelMode (QProcess::ForwardedChannels);
+  QElapsedTimer elapsed;
+  elapsed.start ();
+  root->setAutoRemove (false);
+  driver.start (program, args);
+  bool const started = driver.waitForStarted (5000);
+  bool const finished = started && (driver.state () == QProcess::NotRunning
+      || driver.waitForFinished (int (qMax<qint64> (0, seconds * 1000 - elapsed.elapsed ()))));
+  bool ok = finished && driver.exitStatus () == QProcess::NormalExit && driver.exitCode () == 0;
+  if (!finished || !driver.empty ())
+    {
+      std::cerr << (!started ? "driver launch failed" : !finished ? "driver timeout" : "surviving descendant")
+                << std::endl;
+      ok = false;
+      driver.stopTree ();
+      if (driver.state () != QProcess::NotRunning) driver.waitForFinished (1000);
+      elapsed.restart ();
+      while (!driver.empty () && elapsed.elapsed () < 1000) QThread::msleep (10);
+    }
+  if (!driver.empty () || driver.state () != QProcess::NotRunning)
+    {
+      std::cerr << "Cannot confirm process cleanup. Retaining workspace." << std::endl;
+      return 1;
+    }
+  if (!root->remove ())
+    {
+      std::cerr << "GUI workspace cleanup failed" << std::endl;
+      return 1;
+    }
+  return ok ? 0 : 1;
+}

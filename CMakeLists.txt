@@ -1337,6 +1337,15 @@ wsjt_enable_qt_automoc (wsjtx)
 target_sources (wsjtx PRIVATE widgets/mainwindow_qso.cpp)
 
 if (WSJT_ENABLE_TESTS)
+  add_executable (wsjtx_gui_test_launcher tests/integration/gui_test_launcher.cpp)
+  target_link_libraries (wsjtx_gui_test_launcher PRIVATE ${WSJT_QT_PACKAGE}::Core)
+  add_dependencies (wsjtx wsjtx_gui_test_launcher)
+  function (wsjt_gui_test name timeout)
+    math (EXPR deadline "${timeout} - 4")
+    add_test (NAME ${name} COMMAND wsjtx_gui_test_launcher "${name}" "${deadline}" ${ARGN})
+    set_tests_properties (${name} PROPERTIES TIMEOUT ${timeout})
+  endfunction ()
+
   target_sources (wsjtx PRIVATE widgets/mainwindow_qso_test.cpp widgets/mainwindow_fox_hound_test.cpp
     WaitFeaturesApplicationTestController.cpp
     OperatingBandApplicationTestController.cpp)
