@@ -142,6 +142,7 @@ namespace Ui {
   class MainWindow;
 }
 
+class CentralLayout;
 class DockWorkspace;
 
 namespace ads {
@@ -1050,7 +1051,6 @@ private:
                       bool excludeCqReply = false);
   void trim_view (bool b);
   bool hasDockedPanels () const;
-  void updateDecodeTitles (bool menus);
   void foxTest();
   void setColorHighlighting();
   void chkFT4();
@@ -1327,6 +1327,7 @@ private:
   void skipUpdateVersion (QString const& version_string);
 #endif
 
+  std::unique_ptr<CentralLayout> m_centralLayout;
   std::unique_ptr<DockWorkspace> m_dockWorkspace;
   ads::CDockWidget * m_wideGraphDock {nullptr};
   QPointer<WideGraph> m_wideGraph;

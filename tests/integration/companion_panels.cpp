@@ -16,6 +16,7 @@
 #include "SettingsBackup.hpp"
 #include "widgets/DockWorkspace.hpp"
 #include "widgets/activeStations.h"
+#include "widgets/CentralLayout.hpp"
 #include "ui_mainwindow.h"
 
 QString MainWindow::checkCompanionPanelsTest ()
@@ -121,12 +122,19 @@ QString MainWindow::checkCompanionPanelsTest ()
   ui->cbMenus->setChecked (true);
   layout ();
   if (size () != normal) failures << "Menus did not restore the normal size.";
+
+  auto * splitter = ui->decodes_splitter;
+  auto * deck = ui->lower_panel_widget;
+  auto const splitterHeight = splitter->height ();
   ui->actionSWL_Mode->trigger ();
   layout ();
+  if (!deck->isHidden () || splitter->height () <= splitterHeight)
+    return "SWL did not release the operating controls' space.";
   resize (1000, 600);
   auto const swl = size ();
   ui->actionSWL_Mode->trigger ();
   layout ();
+  if (!deck->isVisible ()) return "Leaving SWL did not restore the operating controls.";
   if (size () != normal) failures << "Leaving SWL did not restore the normal size.";
   writeSettings ();
   auto const savedTrim = m_settings->value ("MainWindow/geometryNoControls").toByteArray ();
@@ -163,7 +171,7 @@ QString MainWindow::checkCompanionPanelsTest ()
             .arg (width ()).arg (height ()).arg (step);
       };
       checkView ("on entry", true);
-      if (mode == ui->actionJTTY || mode == ui->actionCW)
+      if (mode == ui->actionFT8 || mode == ui->actionJTTY || mode == ui->actionCW)
         {
           right->setFocus ();
           if (!focusNextChild () || focusWidget () != ui->logQSOButton
@@ -395,6 +403,92 @@ QString MainWindow::checkCompanionPanelsTest ()
   if (size () != undocked) failures << "Reloading after undocking lost the size on screen.";
   ui->cbMenus->setChecked (true);
   layout ();
+
+  auto * options = ui->decode_options_widget;
+  auto * paneLayout = ui->verticalLayout_6;
+  if (!options->isAncestorOf (ui->cbLowerCase) || !options->isAncestorOf (ui->jttyQsoFieldsWidget))
+    return "The decode options row must own both Lower case and the JTTY contest fields.";
+  auto const policy = deck->sizePolicy ();
+  if (policy.horizontalPolicy () != QSizePolicy::Preferred || policy.verticalPolicy () != QSizePolicy::Maximum)
+    return "The operating controls must leave extra height for decodes.";
+  if (manager->centralWidget ()->widget () != ui->centralWidget
+      || splitter->orientation () != Qt::Horizontal || splitter->count () != 2
+      || splitter->widget (0) != ui->lh_decodes_widget || splitter->widget (1) != ui->rh_decodes_widget
+      || splitter->x () != deck->x () || splitter->width () != deck->width ()
+      || deck->y () != splitter->geometry ().bottom () + 1 + paneLayout->spacing ())
+    return "The two decode panes must span the operating controls with one gap in FT8.";
+
+  splitter->setSizes ({700, 450});
+  auto const sizes = splitter->sizes ();
+  if (sizes.first () <= sizes.last () || !flushSettingsForBackup ()
+      || m_settings->value ("Common/SplitterState").toByteArray () != splitter->saveState ())
+    return "The backup lost the custom decode split.";
+  splitter->setSizes ({450, 700});
+  m_settings->beginGroup ("Common");
+  m_centralLayout->restoreSplitter (*m_settings);
+  m_settings->endGroup ();
+  if (splitter->sizes () != sizes) return "Restoring the decode split lost the pane widths.";
+
+  on_actionWSPR_triggered ();
+  QCoreApplication::sendPostedEvents (splitter, QEvent::LayoutRequest);
+  if (!ui->rh_decodes_widget->isHidden () || ui->lh_decodes_widget->width () != splitter->width ())
+    return "WSPR did not give Band Activity the full width.";
+  for (auto * style : {ui->pbJttyRun, ui->pbJttySearchPounce})
+    {
+      on_actionJTTY_triggered ();
+      style->click ();
+      paneLayout->activate ();
+      if (!style->isChecked () || !ui->jttyQsoFieldsWidget->isVisible () || !ui->cbLowerCase->isVisible ()
+          || options->y () <= splitter->geometry ().bottom () || options->geometry ().bottom () >= deck->y ())
+        return "JTTY contest fields and Lower case must fit between decodes and operating controls.";
+      right->setFocus ();
+      if (!focusNextChild () || focusWidget () != ui->logQSOButton)
+        return "JTTY options interrupted tab traversal from Rx Frequency to Log QSO.";
+      ui->outAttenuation->setFocus ();
+      for (QWidget * expected : {static_cast<QWidget *> (ui->cbLowerCase), static_cast<QWidget *> (ui->jttyCallEntry),
+                                 static_cast<QWidget *> (ui->jttySentEntry), static_cast<QWidget *> (ui->jttyReceivedEntry)})
+        {
+          if (!focusNextChild () || focusWidget () != expected)
+            return "Tab did not traverse JTTY live-entry controls after the operating controls.";
+        }
+      on_actionFT8_triggered ();
+      if (!options->isHidden ()) return "FT8 retained the JTTY options row.";
+      on_actionCW_triggered ();
+      if (!ui->cbLowerCase->isVisible () || ui->jttyQsoFieldsWidget->isVisible ())
+        return "CW must show Lower case without JTTY contest fields.";
+    }
+  on_actionJTTY_triggered ();
+  ui->pbJttyChat->click ();
+  if (!ui->pbJttyChat->isChecked () || !ui->cbLowerCase->isVisible () || ui->jttyQsoFieldsWidget->isVisible ())
+    return "JTTY Chat must show Lower case without contest fields.";
+  on_actionFT8_triggered ();
+  on_actionJTTY_triggered ();
+  if (!ui->pbJttyChat->isChecked () || !ui->cbLowerCase->isVisible () || ui->jttyQsoFieldsWidget->isVisible ())
+    return "Returning from FT8 lost the JTTY Chat options.";
+  for (bool jtty : {true, false})
+    {
+      if (jtty) ui->pbJttyRun->click ();
+      else on_actionCW_triggered ();
+      ui->cbMenus->setChecked (false);
+      paneLayout->activate ();
+      if (!deck->isVisible () || !ui->cbLowerCase->isVisible ()
+          || ui->jttyQsoFieldsWidget->isVisible () != jtty
+          || options->y () <= splitter->geometry ().bottom () || options->geometry ().bottom () >= deck->y ())
+        return "Hiding menus disrupted the live entry options row.";
+      ui->cbMenus->setChecked (true);
+      ui->actionSWL_Mode->trigger ();
+      paneLayout->activate ();
+      if (!deck->isHidden () || !ui->cbLowerCase->isVisible ()
+          || ui->jttyQsoFieldsWidget->isVisible () != jtty || options->y () <= splitter->geometry ().bottom ())
+        return "SWL must keep the live entry options below the decodes.";
+      ui->actionSWL_Mode->trigger ();
+    }
+  on_actionFT8_triggered ();
+  paneLayout->activate ();
+  auto * row = paneLayout->itemAt (paneLayout->indexOf (options));
+  if (!ui->rh_decodes_widget->isVisible () || !row || !row->isEmpty ()
+      || row->expandingDirections ().testFlag (Qt::Horizontal))
+    return "FT8 did not restore Rx Frequency or remove the entire options row.";
 
   // Earlier versions saved their startup size for views that were never used.
   auto const upgraded = size ();

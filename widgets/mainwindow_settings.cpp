@@ -2,6 +2,7 @@
 #include "models/CallRosterModel.hpp"
 #include "DecodeRuleSettings.hpp"
 #include "RoundRobinSelection.hpp"
+#include "widgets/CentralLayout.hpp"
 #include "ui_mainwindow.h"
 #include "widegraph.h"
 #include "DockWorkspace.hpp"
@@ -182,7 +183,7 @@ void MainWindow::writeSettings()
   m_settings->setValue ("JT65AP", ui->actionEnable_AP_JT65->isChecked ());
   m_settings->setValue ("AutoClearAvg", ui->actionAuto_Clear_Avg->isChecked ());
   m_settings->setValue ("DisableClicksOnWaterfall", ui->actionDisable_clicks_on_waterfall->isChecked ());
-  m_settings->setValue("SplitterState",ui->decodes_splitter->saveState());
+  m_centralLayout->saveSplitter (*m_settings);
   m_settings->setValue("Blanker",ui->sbNB->value());
   m_settings->setValue("Score",m_score);
   m_settings->setValue("EchoAvg",ui->sbEchoAvg->value());
@@ -607,7 +608,7 @@ void MainWindow::readSettings()
   ui->actionEnable_AP_JT65->setChecked (m_settings->value ("JT65AP", false).toBool());
   ui->actionAuto_Clear_Avg->setChecked (m_settings->value ("AutoClearAvg", false).toBool());
   ui->actionDisable_clicks_on_waterfall->setChecked (m_settings->value ("DisableClicksOnWaterfall", false).toBool());
-  ui->decodes_splitter->restoreState(m_settings->value("SplitterState").toByteArray());
+  m_centralLayout->restoreSplitter (*m_settings);
   ui->sbNB->setValue(m_settings->value("Blanker",0).toInt());
   ui->sbEchoAvg->setValue(m_settings->value("EchoAvg",10).toInt());
   {

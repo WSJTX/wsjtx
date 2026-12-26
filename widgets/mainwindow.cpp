@@ -2,6 +2,7 @@
 #include "mainwindow.h"
 #include "Call3.hpp"
 #include "Theme.hpp"
+#include "CentralLayout.hpp"
 #include "DockWorkspace.hpp"
 #include "RoundRobinSelection.hpp"
 #include "FastDecode.hpp"
@@ -793,6 +794,9 @@ MainWindow::MainWindow(QDir const& temp_directory,
   ui->setupUi(this);
   ui->lh_decodes_widget->setRole (DecodePane::Role::BandActivity);
   ui->rh_decodes_widget->setRole (DecodePane::Role::RxFrequency);
+  m_centralLayout = std::make_unique<CentralLayout> (*ui->verticalLayout_6, *ui->decodes_splitter,
+                                                     *ui->lh_decodes_widget, *ui->rh_decodes_widget,
+                                                     *ui->decode_options_widget, *ui->lower_panel_widget);
   m_dockWorkspace = std::make_unique<DockWorkspace> (*this);
   m_wideGraph = new WideGraph {m_settings, this};
   m_wideGraphDock = m_wideGraph->addToWorkspace (*m_dockWorkspace);
@@ -2685,7 +2689,6 @@ MainWindow::~MainWindow()
 
 void MainWindow::configureModeControlsLayout()
 {
-  ui->lower_panel_widget->setSizePolicy (QSizePolicy::Preferred, QSizePolicy::Maximum);
   ui->horizontalLayout_6->setStretch (0, 0);
   ui->horizontalLayout_6->setStretch (1, 1);
   ui->tabWidget->setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -4441,7 +4444,7 @@ void MainWindow::initializeUpdateChecker ()
            this, &MainWindow::applyUpdatePreferences);
 
   m_updateBanner = new UpdateBanner {ui->centralWidget};
-  ui->verticalLayout_6->insertWidget (0, m_updateBanner);
+  m_centralLayout->addUpdateBanner (m_updateBanner);
   connect (m_updateBanner, &UpdateBanner::details_requested,
            this, &MainWindow::showUpdateDetailsDialog);
   connect (m_updateBanner, &UpdateBanner::skip_version_requested,
@@ -6770,19 +6773,19 @@ void MainWindow::change_layout (std::size_t n)
     {
     case 1:                     // SWL view
       ui->menuBar->show ();
-      ui->lower_panel_widget->hide ();
+      m_centralLayout->setOperatingControlsVisible (false);
       trim_view (false);        // ensure we can switch back
       break;
 
     case 2:                     // hide menus view
       ui->menuBar->hide ();
-      ui->lower_panel_widget->show ();
+      m_centralLayout->setOperatingControlsVisible (true);
       trim_view (true);
       break;
 
     default:                    // normal view
       ui->menuBar->setVisible (ui->cbMenus->isChecked ());
-      ui->lower_panel_widget->show ();
+      m_centralLayout->setOperatingControlsVisible (true);
       trim_view (!ui->cbMenus->isChecked ());
       break;
     }
@@ -6856,8 +6859,7 @@ void MainWindow::on_actionSWL_Mode_triggered (bool checked)
 void MainWindow::trim_view (bool checked)
 {
   auto const spacing = checked ? 1 : 6;
-  ui->lh_decodes_widget->setSpacing (spacing);
-  ui->rh_decodes_widget->setSpacing (spacing);
+  m_centralLayout->setDecodePresentation (!checked, spacing);
   std::array<QLayout *, 17> const compactLayouts {{
     ui->gridLayout_5,
     ui->horizontalLayout_2,
@@ -6886,16 +6888,6 @@ void MainWindow::trim_view (bool checked)
   } else {
       statusBar ()->addWidget(&auto_tx_label);
   }
-  updateDecodeTitles (!checked);
-  ui->lh_decodes_widget->setHeadingsVisible (!checked);
-  ui->rh_decodes_widget->setHeadingsVisible (!checked);
-}
-
-void MainWindow::updateDecodeTitles (bool menus)
-{
-  bool const showTitles = menus && !ui->rh_decodes_widget->isHidden ();
-  ui->lh_decodes_widget->setTitleVisible (showTitles);
-  ui->rh_decodes_widget->setTitleVisible (showTitles);
 }
 
 bool MainWindow::astroDataEnabled () const
@@ -13931,8 +13923,7 @@ void MainWindow::switch_mode (Mode mode)
   ui->tabWidget->setVisible(!b);
   if(b) {
     ui->DX_controls_widget->setVisible(false);
-    ui->rh_decodes_widget->setVisible (false);     // UR disable for AL + widescreen versions
-    updateDecodeTitles (current () == 1 || ui->cbMenus->isChecked ());
+    m_centralLayout->setRightDecodeVisible (false);
   }
   QTimer::singleShot (500, this, [=] {
     if (!(m_mode=="Echo" or ((m_mode=="Q65" or m_mode=="JT65") && m_config.decode_at_52s()))
@@ -13948,7 +13939,7 @@ void MainWindow::WSPR_config(bool b)
   bool const jtty = m_mode == "JTTY";
   bool const cw = m_mode == "CW";
   progressBar.setVisible(!liveEntry);
-  ui->cbLowerCase->setVisible(liveEntry);
+  m_centralLayout->setDecodeOptionsVisible (liveEntry);
   ui->cbJttyMyCallPrefix->setVisible (jtty);
   // Serial Number and WPM share a cell; each mode shows its own.
   ui->label_6->setVisible (jtty);
@@ -13972,13 +13963,12 @@ void MainWindow::WSPR_config(bool b)
   if (ui->Tx_Message->styleSheet () != widget_font_stylesheet (ui->Tx_Message, decoded_font)) setDecodedTextFont (decoded_font);
   ui->autoButton->setEnabled(!liveEntry);
   ui->autoButton->setVisible(!liveEntry);
-  ui->rh_decodes_widget->setVisible(!b);     // UR disable for AL + widescreen version
+  m_centralLayout->setRightDecodeVisible (!b);
   ui->controls_stack_widget->setCurrentIndex (b && m_mode != "Echo" ? 2 : 0);
   if(m_mode=="Echo") ui->controls_stack_widget->setCurrentIndex(3);
   if (liveEntry) ui->controls_stack_widget->setCurrentIndex(1);
   ui->QSO_controls_widget->setVisible (!b);
   ui->DX_controls_widget->setVisible (!b or (m_mode=="Echo"));
-  updateDecodeTitles (current () == 1 || ui->cbMenus->isChecked ());
   ui->logQSOButton->setVisible(!b);
   updateDecodeControls ();
   bool bFST4W=(m_mode=="FST4W");

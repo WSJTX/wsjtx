@@ -159,6 +159,16 @@ add_executable (test_displaytext
 target_link_libraries (test_displaytext wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_displaytext test_displaytext)
 
+add_executable (test_central_layout
+  test_central_layout.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/CentralLayout.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/DecodePane.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/displaytext.cpp
+)
+target_link_libraries (test_central_layout wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_central_layout test_central_layout)
+set_tests_properties (test_central_layout PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable (test_multi_settings_permissions
   test_multi_settings_permissions.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp
