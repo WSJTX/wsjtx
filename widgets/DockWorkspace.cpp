@@ -26,6 +26,7 @@
 #include <QSplitter>
 #include <QStyle>
 #include <QTimer>
+#include <QWindow>
 #include <QXmlStreamReader>
 
 #include "DockAreaTitleBar.h"
@@ -283,19 +284,26 @@ namespace
       auto const appName = QApplication::applicationName ();
       auto * floating = floatingDockContainer ();
       bool const floatingTitle = floating && floating->dockWidgets ().size () == 1;
-      setWindowTitle (floatingTitle && !appName.isEmpty ()
-                      ? appName + QStringLiteral (" - ") + spec.title
-                      : spec.title);
+      if (floatingTitle && !appName.isEmpty ())
+        setWindowTitle (appName + QStringLiteral (" - ") + spec.title);
+      else
+        setWindowTitle (floatingTitle || spec.tabTitle.isEmpty () ? spec.title : spec.tabTitle);
     }
 
     DockWorkspace::PanelSpec const spec;
     bool standalone {false};
+    bool keepAboveMainWindow {false};
+    std::function<void ()> onParentChanged {};
 
   protected:
     bool event (QEvent * event) override
     {
       bool const handled = ContentHeightDock::event (event);
-      if (event->type () == QEvent::ParentChange) updateTitle ();
+      if (event->type () == QEvent::ParentChange)
+        {
+          updateTitle ();
+          if (onParentChanged) onParentChanged ();
+        }
       if ((event->type () == QEvent::Show || event->type () == QEvent::LayoutRequest)
           && isVisible () && standalone && isInFloatingContainer ())
         update_floating_bounds (floatingDockContainer ());
@@ -503,6 +511,72 @@ namespace
     if (!has_own_floating_window (dock))
       dock->dockManager ()->addDockWidgetFloating (dock);
   }
+
+  bool wants_floating_owner (ads::CFloatingDockContainer const * floating)
+  {
+    if (!floating) return false;
+    auto const docks = floating->dockWidgets ();
+    for (auto * item : docks)
+      {
+        auto const * dock = dynamic_cast<DockWidget const *> (item);
+        if (dock && dock->keepAboveMainWindow && (!dock->isClosed () || docks.size () == 1))
+          return true;
+      }
+    return false;
+  }
+
+  void update_floating_owner (QMainWindow& mainWindow, ads::CDockManager * manager,
+                              ads::CFloatingDockContainer * floating)
+  {
+    if (!floating) return;
+    bool const keepAbove = wants_floating_owner (floating);
+    QWidget * const targetParent = keepAbove ? static_cast<QWidget *> (manager) : nullptr;
+    auto flags = floating->windowFlags ();
+    if (keepAbove)
+      {
+#ifdef Q_OS_MACOS
+        // Cocoa keeps owned windows above their parent when they are Dialog
+        // windows without hiding on deactivation or rising above other apps.
+        flags = (flags & ~Qt::WindowType_Mask) | Qt::Dialog;
+#endif
+        flags &= ~Qt::WindowMinimizeButtonHint;
+      }
+    else
+      {
+#ifdef Q_OS_MACOS
+        flags = (flags & ~Qt::WindowType_Mask) | Qt::Window;
+#endif
+        flags |= Qt::WindowMinimizeButtonHint;
+      }
+
+    if (floating->parentWidget () != targetParent || floating->windowFlags () != flags)
+      {
+        bool const wasVisible = floating->isVisible ();
+        bool const wasActive = floating->isActiveWindow ();
+        auto const geometry = floating->geometry ();
+        auto const state = floating->windowState ();
+        floating->setParent (targetParent, flags);
+        if (auto * handle = floating->windowHandle ())
+          handle->setTransientParent (keepAbove ? mainWindow.windowHandle () : nullptr);
+        if (geometry.isValid () && !geometry.isEmpty ()) floating->setGeometry (geometry);
+        if (wasVisible)
+          {
+            if (state & Qt::WindowMaximized) floating->showMaximized ();
+            else floating->show ();
+            if (wasActive)
+              {
+                floating->raise ();
+                floating->activateWindow ();
+              }
+          }
+      }
+    else if (auto * handle = floating->windowHandle ())
+      {
+        auto * desiredTransient = keepAbove ? mainWindow.windowHandle () : nullptr;
+        if (handle->transientParent () != desiredTransient)
+          handle->setTransientParent (desiredTransient);
+      }
+  }
 }
 
 class DockWorkspace::Manager final : public ads::CDockManager
@@ -709,26 +783,21 @@ DockWorkspace::DockWorkspace (QMainWindow& mainWindow)
 #endif
 
   QObject::connect (manager, &ads::CDockManager::floatingWidgetCreated, manager,
-                    [styleSync] (ads::CFloatingDockContainer * floating) {
+                    [&mainWindow, manager, styleSync] (ads::CFloatingDockContainer * floating) {
                       if (!floating) return;
                       // Detach floating containers from MainWindow's widget parent
                       // chain before first show so they behave as peer top-level
                       // windows (allowing MainWindow to rise in front on Windows
-                      // and macOS) instead of owned always-on-top tool windows.
-                      // CDockManager still tracks and deletes registered floating
-                      // containers in its destructor.
-                      auto const flags = floating->windowFlags () | Qt::WindowMinimizeButtonHint;
-                      if (floating->parentWidget ())
-                        {
-                          floating->setParent (nullptr, flags);
-                        }
-                      else if (floating->windowFlags () != flags)
-                        {
-                          floating->setWindowFlags (flags);
-                        }
+                      // and macOS) unless a hosted panel opts in to staying above
+                      // MainWindow. CDockManager still tracks and deletes
+                      // registered floating containers in its destructor.
+                      update_floating_owner (mainWindow, manager, floating);
                       styleSync->applyTo (floating);
                       auto * container = floating->dockContainer ();
-                      auto update = [floating] { update_floating_bounds (floating); };
+                      auto update = [&mainWindow, manager, floating] {
+                        update_floating_bounds (floating);
+                        update_floating_owner (mainWindow, manager, floating);
+                      };
                       QObject::connect (container, &ads::CDockContainerWidget::dockAreasAdded, floating, update);
                       QObject::connect (container, &ads::CDockContainerWidget::dockAreasRemoved, floating, update);
                     });
@@ -768,6 +837,16 @@ ads::CDockWidget * DockWorkspace::addPanel (PanelSpec spec, QWidget * content)
   dock->setFeature (ads::CDockWidget::DockWidgetPinnable, false);
   m_manager->addDockWidgetFloating (dock);
   dock->toggleView (false);
+  auto syncOwners = [this] {
+    for (auto * floating : m_manager->floatingWidgets ())
+      update_floating_owner (m_mainWindow, m_manager, floating);
+  };
+  dock->onParentChanged = [dock, syncOwners] {
+    if (dock->keepAboveMainWindow) syncOwners ();
+  };
+  QObject::connect (dock, &ads::CDockWidget::viewToggled, m_manager, [dock, syncOwners] {
+    if (dock->keepAboveMainWindow) syncOwners ();
+  });
   QObject::connect (dock, &ads::CDockWidget::closed, m_manager, [manager = m_manager, dock] {
     if (!manager->restoringLayout) dock->saveSettings ();
   });
@@ -795,6 +874,18 @@ void DockWorkspace::saveLayout (QSettings& settings) const
   settings.setValue (state_key, m_manager->saveState (state_version));
   for (auto * dock : m_manager->panels)
     if (dock->isVisible ()) dock->saveFloatingGeometry (settings);
+}
+
+void DockWorkspace::saveFloatingGeometry (ads::CDockWidget const * dock, QSettings& settings)
+{
+  auto const * panel = dynamic_cast<DockWidget const *> (dock);
+  if (!panel || !has_own_floating_window (panel)) return;
+  auto const& spec = panel->spec;
+  auto * floating = panel->floatingDockContainer ();
+  if (!spec.legacyGeometryKey.isEmpty ())
+    settings.setValue (spec.legacyGeometryKey, floating->saveGeometry ());
+  else if (!spec.legacyWindowGroup.isEmpty ())
+    settings.setValue (spec.legacyWindowGroup + "/window/pos", floating->pos ());
 }
 
 void DockWorkspace::savePanelSettings () const
@@ -931,6 +1022,21 @@ void DockWorkspace::hideFloatingWindows ()
   for (auto * floating : m_manager->floatingWidgets ()) floating->hide ();
 }
 
+void DockWorkspace::setFloatingKeepAboveMainWindow (ads::CDockWidget * dock, bool keepAbove)
+{
+  auto * panel = dynamic_cast<DockWidget *> (dock);
+  if (!panel || panel->keepAboveMainWindow == keepAbove) return;
+  panel->keepAboveMainWindow = keepAbove;
+  for (auto * floating : m_manager->floatingWidgets ())
+    update_floating_owner (m_mainWindow, m_manager, floating);
+}
+
+bool DockWorkspace::floatingKeepAboveMainWindow (ads::CDockWidget const * dock)
+{
+  auto const * panel = dynamic_cast<DockWidget const *> (dock);
+  return panel && panel->keepAboveMainWindow;
+}
+
 void DockWorkspace::resetLayout (QList<ads::CDockWidget *> const& openGraphs)
 {
   QScopedValueRollback<bool> const restoring {m_manager->restoringLayout, true};
@@ -943,6 +1049,7 @@ void DockWorkspace::resetLayout (QList<ads::CDockWidget *> const& openGraphs)
       float_panel (dock);
       auto * floating = dock->floatingDockContainer ();
       floating->setWindowState (Qt::WindowNoState);
+      update_floating_owner (m_mainWindow, m_manager, floating);
       apply_default_floating_geometry (m_mainWindow, floating, dock->spec);
       if (keepClosed) hide (dock);
       else activate (dock);

@@ -1161,6 +1161,97 @@ private Q_SLOTS:
     QCOMPARE (live->floatingDockContainer ()->size (), QSize (457, legacy.height ()));
   }
 
+  void adsCompanionFloatingGeometry ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    QMainWindow window;
+    window.setCentralWidget (new QWidget {&window});
+    DockWorkspace workspace {window};
+    auto astroSpec = companion ("Astro");
+    astroSpec.legacyGeometryKey.clear ();
+    astroSpec.title = "Astronomical Data";
+    astroSpec.tabTitle = "Astro";
+    auto * astro = workspace.addPanel (astroSpec, new QWidget);
+    auto * log = workspace.addPanel (companion ("Log"), new QWidget);
+    auto const position = QApplication::primaryScreen ()->availableGeometry ().topLeft () + QPoint {46, 54};
+    settings.setValue ("Astro/window/pos", position);
+    workspace.restoreLayout (settings);
+    QCOMPARE (astro->floatingDockContainer ()->pos (), position);
+    DockWorkspace::ensureVisible (astro);
+    DockWorkspace::ensureVisible (log);
+    astro->floatingDockContainer ()->move (position + QPoint {10, 12});
+    log->floatingDockContainer ()->resize (410, 270);
+    DockWorkspace::saveFloatingGeometry (astro, settings);
+    DockWorkspace::saveFloatingGeometry (log, settings);
+    auto const saved = settings.value ("Log/geometry").toByteArray ();
+    QCOMPARE (saved, log->floatingDockContainer ()->saveGeometry ());
+    auto const moved = astro->floatingDockContainer ()->pos ();
+    QCOMPARE (settings.value ("Astro/window/pos").toPoint (), moved);
+
+    workspace.manager ()->addDockWidgetTabToArea (log, astro->dockAreaWidget ());
+    astro->floatingDockContainer ()->resize (510, 310);
+    DockWorkspace::saveFloatingGeometry (log, settings);
+    QCOMPARE (settings.value ("Log/geometry").toByteArray (), saved);
+    workspace.manager ()->addDockWidget (ads::RightDockWidgetArea, astro);
+    QCOMPARE (astro->windowTitle (), astroSpec.tabTitle);
+    DockWorkspace::saveFloatingGeometry (astro, settings);
+    QCOMPARE (settings.value ("Astro/window/pos").toPoint (), moved);
+  }
+
+  void adsCompanionKeepAboveMainWindow ()
+  {
+    QMainWindow window;
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.setCentralWidget (new QWidget {&window});
+    DockWorkspace workspace {window};
+    auto * astro = workspace.addPanel (companion ("Astro"), new QWidget);
+    auto * log = workspace.addPanel (companion ("Log"), new QWidget);
+    window.show ();
+    DockWorkspace::ensureVisible (astro);
+    DockWorkspace::ensureVisible (log);
+
+    auto * astroFloating = astro->floatingDockContainer ();
+    auto * logFloating = log->floatingDockContainer ();
+    QVERIFY (astroFloating && logFloating);
+    QVERIFY (!astroFloating->parentWidget ());
+    QVERIFY (astroFloating->windowFlags ().testFlag (Qt::WindowMinimizeButtonHint));
+    QVERIFY (!astroFloating->windowFlags ().testFlag (Qt::WindowStaysOnTopHint));
+
+    auto const beforeGeometry = astroFloating->geometry ();
+    workspace.setFloatingKeepAboveMainWindow (astro, true);
+    QVERIFY (DockWorkspace::floatingKeepAboveMainWindow (astro));
+    QCOMPARE (astroFloating->parentWidget (), static_cast<QWidget *> (workspace.manager ()));
+    QVERIFY (!astroFloating->windowFlags ().testFlag (Qt::WindowStaysOnTopHint));
+    QVERIFY (!astroFloating->windowFlags ().testFlag (Qt::WindowMinimizeButtonHint));
+    QVERIFY (astroFloating->isVisible ());
+    QCOMPARE (astroFloating->geometry (), beforeGeometry);
+    QVERIFY (!logFloating->parentWidget ());
+
+    // Tabbing onto another floating container keeps it above MainWindow while Astro stays open.
+    workspace.manager ()->addDockWidgetTabToArea (astro, log->dockAreaWidget ());
+    QCOMPARE (logFloating->parentWidget (), static_cast<QWidget *> (workspace.manager ()));
+    astro->closeDockWidget ();
+    QVERIFY (!logFloating->parentWidget ());
+    QVERIFY (logFloating->windowFlags ().testFlag (Qt::WindowMinimizeButtonHint));
+
+    DockWorkspace::ensureVisible (astro);
+    QCOMPARE (logFloating->parentWidget (), static_cast<QWidget *> (workspace.manager ()));
+    workspace.manager ()->addDockWidget (ads::RightDockWidgetArea, astro);
+    QVERIFY (!logFloating->parentWidget ());
+
+    workspace.resetLayout ();
+    QVERIFY (astro->isFloating () && astro->floatingDockContainer ());
+    QCOMPARE (astro->floatingDockContainer ()->parentWidget (), static_cast<QWidget *> (workspace.manager ()));
+    QVERIFY (!log->floatingDockContainer ()->parentWidget ());
+
+    workspace.setFloatingKeepAboveMainWindow (astro, false);
+    QVERIFY (!DockWorkspace::floatingKeepAboveMainWindow (astro));
+    QVERIFY (!astro->floatingDockContainer ()->parentWidget ());
+    QVERIFY (astro->floatingDockContainer ()->windowFlags ().testFlag (Qt::WindowMinimizeButtonHint));
+  }
+
   void adsCompanionTabs_data ()
   {
     QTest::addColumn<bool> ("floating");

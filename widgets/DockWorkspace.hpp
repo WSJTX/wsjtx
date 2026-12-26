@@ -40,6 +40,7 @@ public:
     TabGroup tabGroup {TabGroup::None};
     QString legacyWindowGroup {};
     QPoint floatingOffset {};
+    QString tabTitle {};
   };
 
   explicit DockWorkspace (QMainWindow& mainWindow);
@@ -51,12 +52,15 @@ public:
   ads::CDockManager * manager () const;
 
   void saveLayout (QSettings& settings) const;
+  static void saveFloatingGeometry (ads::CDockWidget const *, QSettings&);
   void savePanelSettings () const;
   bool restoreLayout (QSettings const& settings);
   // Apply after mode and View settings have reopened the startup panels.
   void restoreTabSelection ();
   void resetLayout (QList<ads::CDockWidget *> const& openGraphs = {});
   void hideFloatingWindows ();
+  void setFloatingKeepAboveMainWindow (ads::CDockWidget * dock, bool keepAbove);
+  static bool floatingKeepAboveMainWindow (ads::CDockWidget const * dock);
 
   static void ensureVisible (ads::CDockWidget * dock);
   static void activate (ads::CDockWidget * dock);
