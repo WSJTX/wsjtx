@@ -1714,6 +1714,8 @@ private:
   bool    m_bSimplex; // not using split even if it is available
   bool    m_bEchoTxOK;
   EchoRun m_echoRun;
+  enum class EchoSource { Own, Monitor, Playback };
+  EchoSource m_echoAverageSource {EchoSource::Monitor};
   bool    m_bFastMode=false;
   bool    m_bFast9;
   bool    m_bFastDecodeCalled;

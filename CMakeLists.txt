@@ -1456,8 +1456,14 @@ if (WSJT_ENABLE_TESTS)
     LABELS "gui;audio;integration"
     PROCESSORS 1
     TIMEOUT 60)
+  add_test (NAME test_wsjtx_echo_measurements
+    COMMAND $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-RX)
+  set_tests_properties (test_wsjtx_echo_measurements PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_echo_measurements;WSJT_ECHO_MEASUREMENT_TEST=1"
+    LABELS "gui;audio;integration"
+    TIMEOUT 60)
   if (WSJT_ENABLE_TSAN)
-    set_property (TEST test_wsjtx_operating_band test_wsjtx_echo_tune APPEND PROPERTY ENVIRONMENT
+    set_property (TEST test_wsjtx_operating_band test_wsjtx_echo_tune test_wsjtx_echo_measurements APPEND PROPERTY ENVIRONMENT
       "TSAN_OPTIONS=${wsjt_tsan_fortran_options}")
   endif ()
   add_test (NAME test_wsjtx_operating_band_unavailable_mode_startup

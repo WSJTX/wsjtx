@@ -3540,7 +3540,12 @@ void MainWindow::dataSink(qint64 frames)
       float sigdb=0.0;
       float dfreq=0.0;
       float width=m_fSpread;
-      echocom_.nclearave=m_nclearave;
+      // Enable Tx selects own-path Doppler before the first transmission.
+      auto const source = m_diskData ? EchoSource::Playback
+                        : m_echoRun.awaitingReturn () ? EchoSource::Own : EchoSource::Monitor;
+      bool const sourceChanged = source != m_echoAverageSource;
+      echocom_.nclearave = m_nclearave || sourceChanged;
+      m_echoAverageSource = source;
       int nDop=m_fAudioShift;
       if(m_astroController.doppler_tracking () && m_astroController.DopplerMethod ()==2) nDop=0;   //Using CFOM
       int nDopTotal=m_fDop;
@@ -3570,56 +3575,50 @@ void MainWindow::dataSink(qint64 frames)
       crxcall[6]=0;
       QString rxcall {QString::fromLatin1(crxcall)};
 
-      //Don't restart Monitor after an Echo transmission
-      if (!m_diskData && m_echoRun.finishMeasurement (m_auto)) {
-        monitor(false);
+      QString t0,t1;
+      if(m_diskData) {
+        t0=t0.asprintf("%06d  ",m_UTCdisk);
+      } else {
+        QDateTime now=receiveDateTime();
+        int ihr=now.toString("hh").toInt();
+        int imin=now.toString("mm").toInt();
+        int isec=now.toString("ss").toInt();
+        isec -= isec % (nauto ? 6 : 3);
+        t0=t0.asprintf("%02d%02d%02d  ",ihr,imin,isec);
+        t1=now.toString("yyMMdd_");
+      }
+      int n=t0.toInt();
+      int nsec=((n/10000)*3600) + (((n/100)%100)*60) + (n%100);
+      if(!m_echoRunning or echocom_.nsum<2) m_echoSec0=nsec;
+      float hour=n/10000 + ((n/100)%100)/60.0 + (n%100)/3600.0;
+      m_echoRunning=true;
+      if(ndf<0 or ndf>30) ndf=0;
+      QString t;
+      if (!m_diskData) {
+          if (astroDataEnabled ()) {
+            auto const dgrd = QByteArray::number(m_astroController.getDgrd (), 'f', 1);
+            t = t.asprintf("%7.4f  %5.2f %7d %7.1f %5s %5d %5d %6d %6.1f %7.1f  %3d",hour,xlevel,
+                   nDopTotal,width,dgrd.constData(),echocom_.nsum,nqual,qRound(dfreq),sigdb,dBerr,ndf);
+            t = t0 + t + "  " + rxcall;
+          } else {
+            t = t.asprintf("%7.4f  %5.2f",hour,xlevel);
+            t = t0 + t + "  Astronomical Data off; Level only";
+          }
+      } else {
+          t = t.asprintf("%7.4f  %5.2f %7d %7.1f       %5d %5d %6d %6.1f %7.1f  %3d",hour,xlevel,
+                 nDopTotal,width,echocom_.nsum,nqual,qRound(dfreq),sigdb,dBerr,ndf);
+          t = t0 + t + "        " + rxcall;
       }
 
-      if(m_monitoring or m_auto or m_diskData) {
-        QString t0,t1;
-        if(m_diskData) {
-          t0=t0.asprintf("%06d  ",m_UTCdisk);
-        } else {
-          QDateTime now=receiveDateTime();
-          int ihr=now.toString("hh").toInt();
-          int imin=now.toString("mm").toInt();
-          int isec=now.toString("ss").toInt();
-          if(m_auto) isec=isec - isec%6;
-          if(!m_auto) isec=isec - isec%3;
-          t0=t0.asprintf("%02d%02d%02d  ",ihr,imin,isec);
-          t1=now.toString("yyMMdd_");
-        }
-        int n=t0.toInt();
-        int nsec=((n/10000)*3600) + (((n/100)%100)*60) + (n%100);
-        if(!m_echoRunning or echocom_.nsum<2) m_echoSec0=nsec;
-        float hour=n/10000 + ((n/100)%100)/60.0 + (n%100)/3600.0;
-        m_echoRunning=true;
-        if(ndf<0 or ndf>30) ndf=0;
-        QString t;
-        if (!m_diskData) {
-            if (astroDataEnabled ()) {
-              auto const dgrd = QByteArray::number(m_astroController.getDgrd (), 'f', 1);
-              t = t.asprintf("%7.4f  %5.2f %7d %7.1f %5s %5d %5d %6d %6.1f %7.1f  %3d",hour,xlevel,
-                     nDopTotal,width,dgrd.constData(),echocom_.nsum,nqual,qRound(dfreq),sigdb,dBerr,ndf);
-              t = t0 + t + "  " + rxcall;
-            } else {
-              t = t.asprintf("%7.4f  %5.2f",hour,xlevel);
-              t = t0 + t + "  Astronomical Data off; Level only";
-            }
-        } else {
-            t = t.asprintf("%7.4f  %5.2f %7d %7.1f       %5d %5d %6d %6.1f %7.1f  %3d",hour,xlevel,
-                   nDopTotal,width,echocom_.nsum,nqual,qRound(dfreq),sigdb,dBerr,ndf);
-            t = t0 + t + "        " + rxcall;
-        }
+      if(!bEchoCall) t=t.left(84);
+      if(ui) ui->decodedTextBrowser->insertText(t);
+      t=t1 + t;
+      write_all("Rx",t);
+      if(m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
 
-        if(!bEchoCall) t=t.left(84);
-        if(ui) ui->decodedTextBrowser->insertText(t);
-        t=t1 + t;
-        write_all("Rx",t);
-        if(m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
-      }
-
-      if(m_echoGraph->isVisible()) m_echoGraph->plotSpec();
+      // An out-of-range return leaves the previous plot untouched in avecho.
+      if (sourceChanged && !echocom_.nsum) m_echoGraph->clearAvg ();
+      else if (m_echoGraph->isVisible ()) m_echoGraph->plotSpec ();
       if(m_saveAll and !m_diskData) {
         if(ui->rbEchoMessage->isChecked()) ndf=ui->sbToneSpacing->value();
         int idir=1;
@@ -3627,6 +3626,7 @@ void MainWindow::dataSink(qint64 frames)
         m_fSpread=width;
       }
       m_nclearave=0;
+      if (!m_diskData && m_echoRun.finishMeasurement (m_auto)) monitor (false);
     }
 
     if(m_mode=="FreqCal") return;

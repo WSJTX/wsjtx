@@ -7,12 +7,14 @@ public:
   void transmitted () { state_ = State::AwaitingReturn; }
   void reset () { state_ = State::Idle; }
 
+  bool awaitingReturn () const { return state_ == State::AwaitingReturn; }
+
   // Enable Tx can go off before the last reflected signal is measured.
-  bool useOwnPath (bool autoTx) const { return autoTx || state_ == State::AwaitingReturn; }
+  bool useOwnPath (bool autoTx) const { return autoTx || awaitingReturn (); }
 
   bool finishMeasurement (bool autoTx)
   {
-    if (state_ != State::AwaitingReturn) return false;
+    if (!awaitingReturn ()) return false;
     state_ = State::Measured;
     return !autoTx && stopIfMeasured ();
   }

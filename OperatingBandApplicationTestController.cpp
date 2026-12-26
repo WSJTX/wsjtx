@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
 #include <memory>
 
 #include <QAction>
@@ -296,6 +298,9 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
       settings->setValue ("Common/EchoFixedTone", false);
       settings->setValue ("Common/EchoMessageRB", true);
       settings->setValue ("Common/EchoToneSpacing", 10);
+    }
+  if (qEnvironmentVariableIsSet ("WSJT_ECHO_TUNE_TEST") || qEnvironmentVariableIsSet ("WSJT_ECHO_MEASUREMENT_TEST"))
+    {
       settings->setValue ("Common/TxFreq", 1500);
       settings->setValue ("Configuration/TxDelay", 0.);
     }
@@ -787,6 +792,11 @@ void OperatingBandApplicationTestController::prepare ()
       return;
     }
   timeout_.stop ();
+  if (qEnvironmentVariableIsSet ("WSJT_ECHO_MEASUREMENT_TEST"))
+    {
+      if (echoMeasurements ()) finish (true, "Echo reported the last return and started a fresh monitor average.");
+      return;
+    }
   if (qEnvironmentVariableIsSet ("WSJT_ECHO_TUNE_TEST"))
     {
       if (echoTune ()) finish (true, "Tune stayed independent of the Echo waveform.");
@@ -877,6 +887,92 @@ bool OperatingBandApplicationTestController::dopplerTracking ()
                   "Doppler tracking carried over into FT8.");
 }
 
+bool OperatingBandApplicationTestController::echoReady () const
+{
+  auto const state = window_->m_operatingFrequency.snapshot ();
+  return !state.pendingRx && !state.pendingTx && !window_->m_pendingModeRetune.pending ()
+    && !window_->m_modeEntries.active () && !window_->m_tune && !window_->m_transmitting
+    && !window_->m_rigState.ptt () && !window_->ptt0Timer.isActive ()
+    && !window_->ptt1Timer.isActive () && !window_->tuneButtonTimer.isActive ()
+    && !window_->m_modulator->isActive ();
+}
+
+bool OperatingBandApplicationTestController::echoMeasurements ()
+{
+  scenario_ = "Echo returns and receive-only monitoring";
+  auto& w = *window_;
+  auto * ui = w.ui.data ();
+  auto const start = QDateTime::fromString ("2026-01-01T12:00:00Z", Qt::ISODate);
+  w.m_networkTxTestUtc = start;
+  ui->actionEcho->trigger ();
+  if (!waitUntil ([&] {return echoReady ();}, "Echo not ready.")) return false;
+  ui->rbFixedTone->click ();
+  ui->sbEchoAvg->setValue (10);
+  w.m_hisGrid = "JN68lm";
+  w.m_astroController.set_tracking_selected (false);
+  auto transmit = [&] (QDateTime const& when) {
+    w.guiUpdateAt (when.addSecs (-1));
+    w.guiUpdateAt (when);
+    if (!waitUntil ([&] {return w.m_rigState.ptt () && w.m_modulator->isActive ();},
+                    "Echo did not transmit.")) return false;
+    w.guiUpdateAt (when.addSecs (3));
+    return waitUntil ([&] {return echoReady () && w.m_monitoring;}, "Echo did not return to receive.");
+  };
+  auto measure = [&] (bool tone) {
+    w.astroUpdate ();
+    auto const hz = 1500 + int (w.m_fAudioShift);
+    for (int i = 0; i < 36000; ++i)
+      dec_data.d2[i] = tone ? static_cast<short> (8000 * std::sin (6.283185307179586 * hz * i / 12000.)) : 0;
+    w.beginDecoderInput ();
+    for (int i = 1; i <= 9; ++i) w.dataSink (i * 3456);
+  };
+
+  ui->autoButton->click ();
+  if (!transmit (start)) return false;
+  measure (true);
+  auto const silentSpectrum = [] {
+    return std::all_of (std::begin (echocom_.red), std::end (echocom_.red), [] (float value) {return value == 0;});
+  };
+  if (!require (echocom_.nsum == 1 && w.m_monitoring && w.m_auto && !silentSpectrum ()
+                && std::all_of (std::begin (echocom_.red), std::end (echocom_.red),
+                                [] (float value) {return std::isfinite (value);}),
+                "First return missing or invalid.")) return false;
+  if (!transmit (start.addSecs (6))) return false;
+  ui->autoButton->click ();
+  if (!require (!w.m_auto && w.m_monitoring, "Monitor stopped before the last return.")) return false;
+  auto const before = ui->decodedTextBrowser->toPlainText ();
+  QFile log {w.m_config.writeable_data_dir ().filePath ("all_echo.txt")};
+  auto const offset = log.size ();
+  measure (true);
+  auto const line = ui->decodedTextBrowser->toPlainText ().mid (before.size ()).trimmed ();
+  if (!require (!w.m_monitoring && echocom_.nsum == 2, "Last return lost the running average.")
+      || !require (!line.isEmpty () && !line.contains ('\n'), "Expected one final Echo line.")
+      || !require (log.open (QIODevice::ReadOnly | QIODevice::Text) && log.seek (offset)
+                   && log.readAll ().trimmed ().mid (7) == line.toUtf8 (), "Final Echo log entry disagrees with the display."))
+    return false;
+
+  ui->monitorButton->click ();
+  if (!waitUntil ([&] {return echoReady () && w.m_monitoring;}, "Monitor did not start.")) return false;
+  measure (false);
+  if (!require (echocom_.nsum == 1 && silentSpectrum (),
+                "Silent monitoring inherited the transmitted spectrum.")) return false;
+  measure (false);
+  if (!require (echocom_.nsum == 2, "Monitor did not accumulate consecutive measurements.")) return false;
+
+  ui->autoButton->click ();
+  measure (false);  // Monitor can deliver a period before the first transmit slot.
+  if (!transmit (start.addSecs (18))) return false;
+  measure (true);
+  ui->autoButton->click ();
+  if (!require (echocom_.nsum == 1, "First return inherited audio from before transmission.")
+      || !require (!w.m_auto && !w.m_monitoring,
+                "Disabling Tx after a completed return left another measurement pending.")) return false;
+  auto const completed = ui->decodedTextBrowser->toPlainText ();
+  measure (false);
+  return require (echocom_.nsum == 1 && !silentSpectrum () && ui->decodedTextBrowser->toPlainText () == completed,
+                  "Queued audio changed the completed return after Monitor stopped.");
+}
+
 bool OperatingBandApplicationTestController::echoTune ()
 {
   auto * ui = window_->ui.data ();
@@ -884,14 +980,7 @@ bool OperatingBandApplicationTestController::echoTune ()
   auto const start = QDateTime::fromString ("2026-01-01T12:00:00Z", Qt::ISODate);
   if (!require (ui->rbEchoMessage->isChecked () && ui->leEchoMessage->text () == "K1ABC",
                 "The saved Echo message was not restored.")) return false;
-  auto ready = [&] {
-    auto const state = window_->m_operatingFrequency.snapshot ();
-    return !state.pendingRx && !state.pendingTx && !window_->m_pendingModeRetune.pending ()
-      && !window_->m_modeEntries.active () && !window_->m_tune && !window_->m_transmitting
-      && !window_->m_rigState.ptt () && !window_->ptt0Timer.isActive ()
-      && !window_->ptt1Timer.isActive () && !window_->tuneButtonTimer.isActive ()
-      && !modulator->isActive ();
-  };
+  auto ready = [&] {return echoReady ();};
   auto transmit = [&] (QString const& mode, QRadioButton * option, bool tune) {
     scenario_ = mode + (tune ? " Tune" : " TX") + " with Echo " + option->text ();
     if (!waitUntil (ready, "Radio not ready.")
