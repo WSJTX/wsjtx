@@ -2371,6 +2371,13 @@ bool OperatingBandApplicationTestController::modeEntry ()
   auto const tick = connect (&window_->m_guiTimer, &QTimer::timeout, this, [&] {gui_tick = true;});
   window_->m_guiTimer.start (100);
   window_->ui->actionQ65->trigger ();
+  auto * averaging = window_->ui->actionInclude_averaging;
+  bool const savedAveraging = averaging->isChecked ();
+  averaging->setChecked (true);
+  averaging->setVisible (false);
+  bool const averagingWhileHidden = window_->averagingEnabled ();
+  averaging->setVisible (true);
+  averaging->setChecked (savedAveraging);
   auto const ticked = waitUntil ([&] {return gui_tick;}, "The normal GUI scheduler did not run.");
   window_->m_guiTimer.stop ();
   disconnect (tick);
@@ -2378,6 +2385,8 @@ bool OperatingBandApplicationTestController::modeEntry ()
                            && window_->nominalRxBand () == "20m",
                            "A normal GUI update changed the authoritative operating band.")) return false;
   window_->ui->actionFT8->trigger ();
+  if (!require (averagingWhileHidden && !window_->supportsAveraging (),
+                "Averaging eligibility did not follow Q65 and FT8 mode entry.")) return false;
   return setFrequency (14074000, true);
 }
 

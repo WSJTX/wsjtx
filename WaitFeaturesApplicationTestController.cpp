@@ -291,10 +291,15 @@ bool WaitFeaturesApplicationTestController::modeControlEligibility ()
                         QString {"Unexpected sequencing state for activity %1."}.arg (int (activity)))) return false;
         }
     }
+  bool const savedCqOnly = ui->cbCQonly->isChecked ();
+  ui->cbCQonly->setChecked (true);
   ui->actionSWL_Mode->trigger ();
-  if (!checkRemoteDx (false, false)) return false;
+  if (!require (!window_->cqOnlyActive (), "SWL view retained CQ-only filtering.")
+      || !checkRemoteDx (false, false)) return false;
   ui->actionSWL_Mode->trigger ();
-  if (!checkRemoteDx (true, true)) return false;
+  if (!require (window_->cqOnlyActive (), "Leaving SWL lost the CQ-only selection.")
+      || !checkRemoteDx (true, true)) return false;
+  ui->cbCQonly->setChecked (savedCqOnly);
   auto& config = window_->m_config;
   bool const originalSuperFox = config.superFox ();
   for (bool const superFox : {false, true})
@@ -918,10 +923,11 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
   }
 
   for (bool const averaged : {false, true}) {
+    if (averaged && !setOption ("enable_VHF_features_check_box", true)) return false;
     if (!startReception (averaged ? "Q65" : "FT8", averaged ? "Exclude averaged Q65 CQ replies" : "Exclude FT8 CQ replies")) return false;
     if (averaged) window_->ui->actionInclude_averaging->setChecked (true);
     window_->clearDX ();
-    if (averaged) window_->ui->actionInclude_averaging->setVisible (true);
+    if (averaged && !require (window_->averagingEnabled (), "Q65 averaging is unavailable.")) return false;
     selectPolicy (AutoRespondPolicy::First);
     window_->auto_tx_mode (true);
     window_->m_bCallingCQ = true;
@@ -945,7 +951,8 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
                     .arg (window_->m_autoRespondPeriodState.canClaimFirst (period)))) return false;
   }
 
-  if (!startReception ("FT8", "Ignore List preserves an established exchange")) return false;
+  if (!setOption ("enable_VHF_features_check_box", false)
+      || !startReception ("FT8", "Ignore List preserves an established exchange")) return false;
   window_->auto_tx_mode (true);
   window_->ui->actionIgnoreIgnored->setChecked (true);
   ignoreList = "W1AW,";

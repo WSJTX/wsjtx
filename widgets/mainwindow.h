@@ -2334,8 +2334,11 @@ private:
   bool autoSequenceActive () const;
   void setRespondEnabled (bool enabled);
   bool respondActive () const;
+  bool cqOnlyActive () const;
   bool cqTxFrequencyAvailable () const;
   bool cqTxFrequencyActive () const;
+  bool averagingEnabled () const;
+  bool supportsAveraging () const;
   void applyModeUiState(ModeUiState);
   QChar current_submode () const; // returns QChar {0} if submode is not appropriate
   void write_transmit_entry (QString const& file_name);

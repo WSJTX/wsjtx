@@ -220,7 +220,7 @@ namespace DecodeOutputPlan
     int wideGraphRxFrequency {0};
     int q65Tolerance {10};
     bool enableVhfFeatures {false};
-    bool includeAveragingVisible {false};
+    bool averagingAvailable {false};
     bool includeAveraging {false};
     bool blockRightDisplay {false};
   };

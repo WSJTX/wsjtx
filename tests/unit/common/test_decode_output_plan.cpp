@@ -1562,6 +1562,22 @@ private slots:
     QVERIFY(decision.displayRight);
   }
 
+  void singlePeriodJt65UsesRightPaneOnlyWhenAveragingIsAvailableButOff()
+  {
+    DecodedText const message {"060500 -10  0.3 1900 #  K1ABC W1AW R-10"};
+    auto context = routingContext();
+    context.mode = "JT65";
+    auto const displayRight = [&] {
+      return DecodeOutputPlan::decideRouting(message, message, false, context).displayRight;
+    };
+    QVERIFY(!displayRight());
+    context.enableVhfFeatures = true;
+    context.averagingAvailable = true;
+    QVERIFY(displayRight());
+    context.includeAveraging = true;
+    QVERIFY(!displayRight());
+  }
+
   void blockedRightDisplayOverridesRouting()
   {
     DecodedText const message {"060500 -10  0.3 1500 ~  CQ W1AW FN31"};

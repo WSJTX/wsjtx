@@ -3915,7 +3915,7 @@ void MainWindow::fastSink(qint64 frames)
         StateColors const customRowColors {ruleEffects.row_background, ruleEffects.row_foreground};
         displayed_left = bandActivityDisplay ()->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
           m_logBook, m_currentBandPeriod, m_config.ppfx (),
-          ui->cbCQonly->isVisible() && ui->cbCQonly->isChecked(),
+          cqOnlyActive (),
           haveFSpread, fSpread, bDisplayPoints, m_points, distance, m_muted, &classification, !hiddenByRule, customRowColors, true, beforeRow);
         if (!hiddenByRule) ui->lh_decodes_widget->restoreHorizontalScroll ();
 
@@ -5128,20 +5128,11 @@ void MainWindow::statusChanged()
   if (m_specOp==SpecOp::FOX) {
     if (m_config.superFox()) ui->comboBoxCQ->setCurrentIndex(0);    // No directional calls supported yet for SuperFox mode
   }
-  if (m_config.enable_VHF_features() && (m_mode=="JT4" or m_mode=="Q65" or m_mode=="JT65")) {
-    ui->actionInclude_averaging->setVisible(true);
-    ui->actionAuto_Clear_Avg->setVisible(true);
-  } else {
-    ui->actionInclude_averaging->setVisible(false);
-    ui->actionAuto_Clear_Avg->setVisible(false);
-  }
-  if (m_config.enable_VHF_features() && m_mode=="Q65") {
-    ui->actionDisable_clicks_on_waterfall->setVisible(true);
-  } else {
-    ui->actionDisable_clicks_on_waterfall->setVisible(false);
-  }
+  ui->actionInclude_averaging->setVisible (supportsAveraging ());
+  ui->actionAuto_Clear_Avg->setVisible (supportsAveraging ());
+  ui->actionDisable_clicks_on_waterfall->setVisible (m_config.enable_VHF_features () && m_mode == "Q65");
   if (m_mode=="JT4" or m_mode=="Q65" or m_mode=="JT65") {
-    if (ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked()) {
+    if (averagingEnabled ()) {
       setDecodeTitles(tr ("Single-Period Decodes"), tr ("Average Decodes"));
     } else {
       if (m_config.enable_VHF_features()) {
@@ -6861,6 +6852,11 @@ bool MainWindow::respondActive () const
   return !m_swlView && m_respondEnabled;
 }
 
+bool MainWindow::cqOnlyActive () const
+{
+  return operatingControl (ModeUiControl::CqOnly) && ui->cbCQonly->isChecked ();
+}
+
 bool MainWindow::cqTxFrequencyAvailable () const
 {
   return m_modeControls.contains (ModeUiControl::CqTxFrequency)
@@ -6870,6 +6866,16 @@ bool MainWindow::cqTxFrequencyAvailable () const
 bool MainWindow::cqTxFrequencyActive () const
 {
   return !m_swlView && ui->cbCQTx->isChecked () && cqTxFrequencyAvailable ();
+}
+
+bool MainWindow::supportsAveraging () const
+{
+  return m_config.enable_VHF_features () && m_modeControls.contains (ModeUiControl::IncludeAveraging);
+}
+
+bool MainWindow::averagingEnabled () const
+{
+  return supportsAveraging () && ui->actionInclude_averaging->isChecked ();
 }
 
 bool MainWindow::pendingCqAutoRespondIntent() const
@@ -7167,7 +7173,7 @@ void MainWindow::read_wav_file (QString const& fname)
     }
   }
 
-  if (m_config.insert_blank() && !(ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked())) {   // insert blank line
+  if (m_config.insert_blank() && !averagingEnabled ()) {   // insert blank line
     if(!fname.isEmpty ()) {
       bandActivityDisplay ()->insertLineSpacer("----- " + baseName + " -----");
     }
@@ -7521,10 +7527,9 @@ void MainWindow::decode (Ft8MtdDecodeCoordinator::Stage ft8Stage,
   dec_data.params.nfqso=m_wideGraph->rxFreq();
   dec_data.params.nftx = ui->TxFreqSpinBox->value ();
   qint32 depth {m_ndepth};
-  if (!ui->actionInclude_averaging->isVisible ()) depth &= ~16;
-  if (!ui->actionInclude_correlation->isVisible ()) depth &= ~32;
-  if (!ui->actionEnable_AP_DXcall->isVisible ()) depth &= ~64;
-  if (!ui->actionAuto_Clear_Avg->isVisible()) depth &= ~128;
+  if (!supportsAveraging ()) depth &= ~(16 | 128);
+  if (!m_config.enable_VHF_features () || !m_modeControls.contains (ModeUiControl::IncludeCorrelation)) depth &= ~32;
+  if (!m_modeControls.contains (ModeUiControl::ApDxCall)) depth &= ~64;
   dec_data.params.ndepth=depth;
   dec_data.params.n2pass=1;
   if(m_config.twoPass()) dec_data.params.n2pass=2;
@@ -7558,12 +7563,13 @@ void MainWindow::decode (Ft8MtdDecodeCoordinator::Stage ft8Stage,
   if(dec_data.params.newdat==1 and !m_diskData) m_nutc0=dec_data.params.nutc;
   dec_data.params.nmode=9;
   if(m_mode=="JT65") dec_data.params.nmode=65;
-  if(m_mode=="JT65") dec_data.params.ljt65apon = ui->actionEnable_AP_JT65->isVisible () &&
+  if(m_mode=="JT65") dec_data.params.ljt65apon = m_config.enable_VHF_features () &&
+      m_modeControls.contains (ModeUiControl::ApJt65) &&
       ui->actionEnable_AP_JT65->isChecked ();
   if(m_mode=="Q65") dec_data.params.nmode=66;
   if(m_mode=="JT4") dec_data.params.nmode=4;
   if(m_mode=="FT8") dec_data.params.nmode=8;
-  if(m_mode=="FT8") dec_data.params.lft8apon = ui->actionEnable_AP_FT8->isVisible () &&
+  if(m_mode=="FT8") dec_data.params.lft8apon = m_modeControls.contains (ModeUiControl::ApFt8) &&
       ui->actionEnable_AP_FT8->isChecked ();
   if(m_mode=="FT8") dec_data.params.napwid=50;
   if(m_mode=="FT4") {
@@ -7590,7 +7596,7 @@ void MainWindow::decode (Ft8MtdDecodeCoordinator::Stage ft8Stage,
   dec_data.params.dttol=m_DTtol;
   dec_data.params.emedelay=0.0;
   if(m_config.decode_at_52s()) dec_data.params.emedelay=2.5;
-  dec_data.params.minSync=ui->syncSpinBox->isVisible () ? m_minSync : 0;
+  dec_data.params.minSync=operatingControl (ModeUiControl::Sync) ? m_minSync : 0;
   dec_data.params.nexp_decode=int(m_specOp);
   if(dec_data.params.nexp_decode==5) dec_data.params.nexp_decode=1;  //NA VHF, WW Digi, ARRL Digi contests
   if(dec_data.params.nexp_decode==8) dec_data.params.nexp_decode=1;  //and Q65 Pileup all use 4-character
@@ -9772,7 +9778,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
       routingContext.wideGraphRxFrequency = m_wideGraph->rxFreq();
       routingContext.q65Tolerance = ui->sbFtol->value();
       routingContext.enableVhfFeatures = m_config.enable_VHF_features();
-      routingContext.includeAveragingVisible = ui->actionInclude_averaging->isVisible();
+      routingContext.averagingAvailable = supportsAveraging ();
       routingContext.includeAveraging = ui->actionInclude_averaging->isChecked();
       routingContext.blockRightDisplay = block_right_display;
       auto const routingDecision =
@@ -9783,7 +9789,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
       // Reply also to averaged messages that are only displayed in the right window
       if(m_bCallingCQ && !m_bAutoReply && for_us && !exclusions.excluded ()
           && m_specOp!=SpecOp::FOX && m_specOp!=SpecOp::HOUND
-          && ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked()) {
+          && averagingEnabled ()) {
         bool bProcessMsgNormally=autoRespondPolicy () != AutoRespondPolicy::None or
                                    (m_ActiveStationsWidget!=NULL and m_activeStationsDock->isClosed ());
         if (!decodedtext.fields().sender.isEmpty()) {
@@ -9844,7 +9850,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
             rxFrequencyDisplay ()->insertLineSpacer ("------------------- " + m_currentBandPeriod + " -----------------");
             m_band_changed = false;
           }
-          if (m_config.alert_Enabled() && ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked()) bandActivityDisplay ()->new_period (); // ensure alerts are played
+          if (m_config.alert_Enabled() && averagingEnabled ()) bandActivityDisplay ()->new_period (); // ensure alerts are played
           auto const displayed_right = rxFrequencyDisplay ()->displayDecodedText (decodedtext0, m_config.my_callsign (), m_mode, m_config.DXCC (),
             m_logBook, nominalRxBand (), m_config.ppfx (), false, false, 0.0, bDisplayPoints, m_points, "", m_muted, &classification, true,
             StateColors {ruleEffects.row_background, ruleEffects.row_foreground});
@@ -11024,7 +11030,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
         auto t = tr ("Receiving");
         // switching tx_status_label text and color when filters are enabled
         if (((SpecOp::NONE==m_specOp or SpecOp::HOUND==m_specOp) && !m_config.filters_for_Wait_and_Pounce_only() &&
-             (m_config.Blacklisted () or m_config.Whitelisted ())) or (ui->cbCQonly->isChecked() && ui->cbCQonly->isVisible())
+             (m_config.Blacklisted () or m_config.Whitelisted ())) or cqOnlyActive ()
               or ui->actionHideToday->isChecked() or ui->actionHideIgnored->isChecked()
               or ui->actionHideTerritory1->isChecked() or ui->actionHideTerritory2->isChecked()
               or ui->actionHideTerritory3->isChecked() or ui->actionHideTerritory4->isChecked()
@@ -14845,7 +14851,7 @@ void MainWindow::setXIT(int n, Frequency base)
 
 void MainWindow::setFreq4(int rxFreq, int txFreq)
 {
-  if (m_mode=="Q65" && ui->actionDisable_clicks_on_waterfall->isVisible() && ui->actionDisable_clicks_on_waterfall->isChecked()
+  if (m_mode=="Q65" && m_config.enable_VHF_features () && ui->actionDisable_clicks_on_waterfall->isChecked()
       && !(Qt::AltModifier & QApplication::keyboardModifiers ())) return;
   if (m_mode == Modes::name(Modes::Echo)) return; // Echo uses a fixed 1500 Hz audio frequency.
   if (m_mode == "FST4W")
@@ -18438,7 +18444,7 @@ void MainWindow::updateCallRosterVisibility (CallRosterEntry& entry, DecodedText
 {
   auto const& rules = m_config.builtin_decode_rules ();
   auto const& reception = entry.reception;
-  bool const cq_only = ui->cbCQonly->isVisible () && ui->cbCQonly->isChecked ();
+  bool const cq_only = cqOnlyActive ();
   bool const cq_visible = !cq_only || DisplayText::isCQRow (decoded, m_config.highlight_73 ());
   entry.keepCallerVisible = !entry.filteredBeforeRules && keepCallerVisible (
     rules, decoded, reception.receiveCall (), reception.specOp, reception.diskData,
@@ -19856,7 +19862,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
   format_options.mode = mode;
   format_options.display_dxcc_entity = m_config.DXCC ();
   format_options.principal_prefix = m_config.ppfx ();
-  format_options.cq_only = ui->cbCQonly->isVisible () && ui->cbCQonly->isChecked ();
+  format_options.cq_only = cqOnlyActive ();
   format_options.have_fspread = sample.have_fspread;
   format_options.fspread = sample.fspread;
   format_options.distance = calculateDistanceAndBearing (message);
@@ -20486,7 +20492,7 @@ DecodedText MainWindow::bandActivityMessage (DecodedText const& message, QString
       auto const raw = message.string ().toUtf8 ();
       return message.withDisplayString (QString::fromUtf8 (raw.left (44)) + QString::fromUtf8 (raw.mid (48, 2)));
     }
-  if (ui->actionHide_AP_info->isVisible () && ui->actionHide_AP_info->isChecked ())
+  if (m_modeControls.contains (ModeUiControl::ApFt8) && ui->actionHide_AP_info->isChecked ())
     return message.withDisplayString (message.withoutAnnotations ());
   return message;
 }
@@ -20496,7 +20502,7 @@ bool MainWindow::displayDecodedTextLine (DecodedText const& decodedtext, std::fu
                                          DecodeClassification const& classification, bool showRow,
                                          StateColors const& customRowColors, bool queueAlerts)
 {
-  bool const cqOnly = queueAlerts && ui->cbCQonly->isVisible () && ui->cbCQonly->isChecked ();
+  bool const cqOnly = queueAlerts && cqOnlyActive ();
   auto const displayed = bandActivityDisplay ()->displayDecodedText (
     bandActivityMessage (decodedtext, m_mode), m_config.my_callsign (), m_mode, m_config.DXCC (),
     m_logBook, m_currentBandPeriod, m_config.ppfx (), cqOnly, haveFSpread, fSpread, bDisplayPoints,
