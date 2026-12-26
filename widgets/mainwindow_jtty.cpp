@@ -95,8 +95,8 @@ static QString append_separator(QString message) {
 void MainWindow::updateJttyDecodeHeadings()
 {
   QString const prefix = QStringLiteral("  UTC  Freq  dB  ");
-  ui->lh_decodes_headings_label->setText(prefix + tr ("Message"));
-  ui->rh_decodes_headings_label->setText(prefix + tr ("Message"));
+  ui->lh_decodes_widget->setHeadings (prefix + tr ("Message"));
+  ui->rh_decodes_widget->setHeadings (prefix + tr ("Message"));
 }
 
 // While the Tx antenna or the restore of a reopened radio holds transmission nothing would be keyed,
@@ -954,11 +954,11 @@ void MainWindow::updateJttyTransmitDisplay(qint64 servedSamples)
       return format;
     }};
   JttyReceiveLine::Options const options {ui->cbLowerCase->isChecked ()};
-  auto const cursor = m_jttyTxEchoLine->render (*ui->decodedTextBrowser2->document (),
-    presentation, options, ui->decodedTextBrowser2->contentFont ());
+  auto const cursor = m_jttyTxEchoLine->render (*rxFrequencyDisplay ()->document (),
+    presentation, options, rxFrequencyDisplay ()->contentFont ());
   if (!cursor.isNull ()) {
-    ui->decodedTextBrowser2->setTextCursor (cursor);
-    ui->decodedTextBrowser2->ensureCursorVisible ();
+    rxFrequencyDisplay ()->setTextCursor (cursor);
+    rxFrequencyDisplay ()->ensureCursorVisible ();
   }
 }
 

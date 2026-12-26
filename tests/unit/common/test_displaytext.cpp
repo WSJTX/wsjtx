@@ -5,6 +5,8 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QLabel>
+#include <QLayout>
 #include <QMouseEvent>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
@@ -39,6 +41,7 @@
 #include "models/DecodeHighlightingModel.hpp"
 #include "widgets/JttyMessages.hpp"
 #include "widgets/DecodeHighlightingListView.hpp"
+#include "widgets/DecodePane.hpp"
 #include "widgets/displaytext.h"
 #include "widgets/Theme.hpp"
 
@@ -225,6 +228,90 @@ private:
   }
 
 private slots:
+  void decodePanePresentation ()
+  {
+    class Translator final : public QTranslator
+    {
+      QString translate (char const * context, char const * source, char const *, int) const override
+      {
+        return QString {context} == "MainWindow" ? "Translated " + QString {source} : QString {};
+      }
+    } translator;
+    QCoreApplication::installTranslator (&translator);
+    auto cleanup = qScopeGuard ([&] { QCoreApplication::removeTranslator (&translator); });
+    DecodePane left, right;
+    left.setRole (DecodePane::Role::BandActivity);
+    right.setRole (DecodePane::Role::RxFrequency);
+    auto * title = left.findChild<QLabel *> ("lh_decodes_title_label");
+    auto * other = right.findChild<QLabel *> ("rh_decodes_title_label");
+    auto * headings = left.findChild<QLabel *> ("lh_decodes_headings_label");
+    QVERIFY (title && other && headings);
+    QCOMPARE (title->maximumWidth (), 500);
+    QCOMPARE (other->maximumWidth (), QWIDGETSIZE_MAX);
+    QCOMPARE (title->text (), "Translated Band Activity");
+    QCOMPARE (other->accessibleName (), "Translated Rx Frequency decode pane title");
+    QCOMPARE (headings->minimumSize (), QSize (300, 20));
+    QCOMPARE (headings->indent (), 5);
+    QCOMPARE (left.findChild<DisplayText *> ("decodedTextBrowser"), left.display ());
+    QCOMPARE (right.findChild<DisplayText *> ("decodedTextBrowser2"), right.display ());
+    QCOMPARE (right.display ()->accessibleName (), "Translated Rx Frequency decoded messages");
+    left.setTitle ("All Decodes");
+    left.setHeadings ("  UTC   Freq   Message  ");
+    left.updateAccessibility ();
+    QCOMPARE (title->accessibleName (), "All Decodes decode pane title");
+    QCOMPARE (headings->accessibleDescription (), "Columns: UTC Freq Message.");
+    QCOMPARE (left.display ()->accessibleDescription (),
+              "Decoded messages in the All Decodes pane. Columns: UTC Freq Message.");
+    left.setHeadings (" ");
+    left.updateAccessibility ();
+    QCOMPARE (headings->accessibleDescription (), "No column headings are shown.");
+    left.setSpacing (1);
+    QCOMPARE (left.layout ()->spacing (), 1);
+    QCOMPARE (right.layout ()->spacing (), 6);
+    QFont font {"Monospace", 16};
+    left.setContentFont (font);
+    QCOMPARE (left.display ()->contentFont (), font);
+    QVERIFY (!headings->styleSheet ().isEmpty ());
+  }
+
+  void decodePaneRestoresUserScrollWithoutResumingLiveActivity ()
+  {
+    DecodePane pane;
+    pane.setRole (DecodePane::Role::BandActivity);
+    auto& display = *pane.display ();
+    display.set_configuration (nullptr, true);
+    pane.resize (360, 200);
+    pane.show ();
+    populateForScrolling (display);
+    display.insertText (QString (200, 'W'));
+    auto * horizontal = display.horizontalScrollBar ();
+    QTRY_VERIFY (horizontal->maximum () > 100);
+    horizontal->setSliderDown (true);
+    horizontal->setSliderPosition (75);
+    horizontal->setSliderDown (false);
+    display.verticalScrollBar ()->triggerAction (QAbstractSlider::SliderPageStepSub);
+    auto * live = display.findChild<QToolButton *> ("returnToLiveActivityButton");
+    QVERIFY (live && live->isVisible ());
+    auto const parked = topVisibleLine (display);
+    display.insertText ("New arrival");
+    horizontal->setValue (10);
+    pane.restoreHorizontalScroll ();
+    QCOMPARE (horizontal->value (), 75);
+    QCOMPARE (topVisibleLine (display), parked);
+    horizontal->setSliderDown (true);
+    horizontal->setSliderPosition (0);
+    horizontal->setSliderDown (false);
+    horizontal->setValue (30);
+    pane.restoreHorizontalScroll ();
+    QCOMPARE (horizontal->value (), 30);
+    live->setFocus ();
+    QCOMPARE (pane.focusWidget (), live);
+    QTest::keyClick (live, Qt::Key_Space);
+    QVERIFY (live->isHidden ());
+    QCOMPARE (pane.focusWidget (), &display);
+    QCOMPARE (display.verticalScrollBar ()->value (), display.verticalScrollBar ()->maximum ());
+  }
+
   void decodeSpanHighlightUsesVisiblePayload_data ()
   {
     QTest::addColumn<QString> ("mode");

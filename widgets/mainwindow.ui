@@ -32,167 +32,8 @@
       <property name="orientation">
        <enum>Qt::Horizontal</enum>
       </property>
-      <widget class="QWidget" name="layoutWidget">
-       <layout class="QVBoxLayout" name="verticalLayout_3">
-        <item>
-         <widget class="QLabel" name="lh_decodes_title_label">
-          <property name="maximumSize">
-           <size>
-            <width>500</width>
-            <height>16777215</height>
-           </size>
-          </property>
-          <property name="accessibleName">
-           <string>Band Activity decode pane title</string>
-          </property>
-          <property name="accessibleDescription">
-           <string>Title for the Band Activity decoded messages pane.</string>
-          </property>
-          <property name="text">
-           <string>Band Activity</string>
-          </property>
-          <property name="alignment">
-           <set>Qt::AlignCenter</set>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QLabel" name="lh_decodes_headings_label">
-          <property name="minimumSize">
-           <size>
-            <width>300</width>
-            <height>20</height>
-           </size>
-          </property>
-          <property name="accessibleName">
-           <string>Band Activity decoded messages headings</string>
-          </property>
-          <property name="accessibleDescription">
-           <string>Columns: UTC dB DT Freq Message.</string>
-          </property>
-          <property name="autoFillBackground">
-           <bool>true</bool>
-          </property>
-          <property name="text">
-           <string>UTC           dB            DT           Freq          Dr </string>
-          </property>
-          <property name="textFormat">
-           <enum>Qt::PlainText</enum>
-          </property>
-          <property name="indent">
-           <number>5</number>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="DisplayText" name="decodedTextBrowser">
-          <property name="accessibleName">
-           <string>Band Activity decoded messages</string>
-          </property>
-          <property name="accessibleDescription">
-           <string>Decoded messages in the Band Activity pane. Columns: UTC dB DT Freq Message.</string>
-          </property>
-          <property name="frameShape">
-           <enum>QFrame::StyledPanel</enum>
-          </property>
-          <property name="verticalScrollBarPolicy">
-           <enum>Qt::ScrollBarAlwaysOn</enum>
-          </property>
-          <property name="horizontalScrollBarPolicy">
-           <enum>Qt::ScrollBarAsNeeded</enum>
-          </property>
-          <property name="cursorWidth">
-           <number>0</number>
-          </property>
-          <property name="textInteractionFlags">
-           <set>Qt::TextSelectableByKeyboard|Qt::TextSelectableByMouse</set>
-          </property>
-         </widget>
-        </item>
-       </layout>
-      </widget>
-      <widget class="QWidget" name="rh_decodes_widget" native="true">
-       <layout class="QVBoxLayout" name="verticalLayout_9">
-        <property name="leftMargin">
-         <number>0</number>
-        </property>
-        <property name="topMargin">
-         <number>0</number>
-        </property>
-        <property name="rightMargin">
-         <number>0</number>
-        </property>
-        <property name="bottomMargin">
-         <number>0</number>
-        </property>
-        <item>
-         <widget class="QLabel" name="rh_decodes_title_label">
-          <property name="accessibleName">
-           <string>Rx Frequency decode pane title</string>
-          </property>
-          <property name="accessibleDescription">
-           <string>Title for the Rx Frequency decoded messages pane.</string>
-          </property>
-          <property name="text">
-           <string>Rx Frequency</string>
-          </property>
-          <property name="alignment">
-           <set>Qt::AlignCenter</set>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QLabel" name="rh_decodes_headings_label">
-          <property name="minimumSize">
-           <size>
-            <width>300</width>
-            <height>20</height>
-           </size>
-          </property>
-          <property name="accessibleName">
-           <string>Rx Frequency decoded messages headings</string>
-          </property>
-          <property name="accessibleDescription">
-           <string>Columns: UTC dB DT Freq Message.</string>
-          </property>
-          <property name="autoFillBackground">
-           <bool>true</bool>
-          </property>
-          <property name="text">
-           <string>UTC           dB            DT           Freq          Dr </string>
-          </property>
-          <property name="textFormat">
-           <enum>Qt::PlainText</enum>
-          </property>
-          <property name="indent">
-           <number>5</number>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="DisplayText" name="decodedTextBrowser2">
-          <property name="enabled">
-           <bool>true</bool>
-          </property>
-          <property name="accessibleName">
-           <string>Rx Frequency decoded messages</string>
-          </property>
-          <property name="accessibleDescription">
-           <string>Decoded messages in the Rx Frequency pane. Columns: UTC dB DT Freq Message.</string>
-          </property>
-          <property name="verticalScrollBarPolicy">
-           <enum>Qt::ScrollBarAlwaysOn</enum>
-          </property>
-          <property name="cursorWidth">
-           <number>0</number>
-          </property>
-          <property name="textInteractionFlags">
-           <set>Qt::TextSelectableByKeyboard|Qt::TextSelectableByMouse</set>
-          </property>
-         </widget>
-        </item>
-       </layout>
-      </widget>
+      <widget class="DecodePane" name="lh_decodes_widget" native="true"/>
+      <widget class="DecodePane" name="rh_decodes_widget" native="true"/>
      </widget>
     </item>
     <item>
@@ -6753,6 +6594,11 @@ Double-click to reset to the standard 73 message</string>
  </widget>
  <layoutdefault spacing="6" margin="11"/>
  <customwidgets>
+  <customwidget>
+   <class>DecodePane</class>
+   <extends>QWidget</extends>
+   <header>widgets/DecodePane.hpp</header>
+  </customwidget>
  <customwidget>
    <class>CurrentPageHeightStackedWidget</class>
    <extends>QStackedWidget</extends>
@@ -6807,8 +6653,8 @@ Double-click to reset to the standard 73 message</string>
   </customwidget>
  </customwidgets>
  <tabstops>
-  <tabstop>decodedTextBrowser</tabstop>
-  <tabstop>decodedTextBrowser2</tabstop>
+  <tabstop>lh_decodes_widget</tabstop>
+  <tabstop>rh_decodes_widget</tabstop>
   <tabstop>logQSOButton</tabstop>
   <tabstop>stopButton</tabstop>
   <tabstop>monitorButton</tabstop>
@@ -6974,6 +6820,10 @@ Double-click to reset to the standard 73 message</string>
   <tabstop>pbTxNext</tabstop>
   <tabstop>TxPowerComboBox</tabstop>
   <tabstop>outAttenuation</tabstop>
+  <tabstop>cbLowerCase</tabstop>
+  <tabstop>jttyCallEntry</tabstop>
+  <tabstop>jttySentEntry</tabstop>
+  <tabstop>jttyReceivedEntry</tabstop>
  </tabstops>
  <resources/>
  <connections/>

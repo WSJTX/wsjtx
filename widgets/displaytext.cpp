@@ -283,6 +283,11 @@ void DisplayText::updateReturnToLiveButton ()
     {
       return_to_live_button_->raise ();
     }
+  else if (return_to_live_button_->hasFocus ()
+           || (window () && window ()->focusWidget () == return_to_live_button_))
+    {
+      setFocus (Qt::OtherFocusReason);
+    }
   return_to_live_button_->setVisible (wanted);
 }
 

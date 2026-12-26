@@ -153,6 +153,7 @@ wsjt_add_qt_test (test_decoded_time test_decoded_time)
 
 add_executable (test_displaytext
   test_displaytext.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/DecodePane.cpp
   ${CMAKE_SOURCE_DIR}/widgets/displaytext.cpp
 )
 target_link_libraries (test_displaytext wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test)

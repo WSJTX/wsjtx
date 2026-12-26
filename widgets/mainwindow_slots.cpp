@@ -312,17 +312,17 @@ void MainWindow::on_EraseButton_clicked ()
 {
   qint64 ms=QDateTime::currentMSecsSinceEpoch();
   if (m_config.alternate_erase_button()) {
-     ui->decodedTextBrowser->erase ();
+     bandActivityDisplay ()->erase ();
      if((ms-m_msErase)<500) {
-       ui->decodedTextBrowser2->erase ();
+       rxFrequencyDisplay ()->erase ();
      }
   } else {
-     ui->decodedTextBrowser2->erase ();
+     rxFrequencyDisplay ()->erase ();
      if(m_mode=="WSPR" or m_mode=="Echo" or m_mode=="FST4W") {
-       ui->decodedTextBrowser->erase ();
+       bandActivityDisplay ()->erase ();
      } else {
        if((ms-m_msErase)<500) {
-         ui->decodedTextBrowser->erase ();
+         bandActivityDisplay ()->erase ();
        }
      }
   }

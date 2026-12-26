@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "widgets/mainwindow.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QKeyEvent>
 #include <QSettings>
+#include <QScrollBar>
 #include <QTableView>
 #include <QTemporaryDir>
+#include <QToolButton>
 
 #include "DockAreaWidget.h"
 #include "DockManager.h"
@@ -20,6 +24,14 @@ QString MainWindow::checkCompanionPanelsTest ()
       || ui->actionActiveStations->isChecked () || ui->actionHeard_by->isChecked ()
       || !ui->actionLiveCQView->isChecked () || !m_liveCQViewDock->isFloating ())
     return "Startup did not open just the requested LiveCQ window.";
+
+  auto * leftTitle = ui->lh_decodes_widget->findChild<QLabel *> ("lh_decodes_title_label");
+  auto * rightTitle = ui->rh_decodes_widget->findChild<QLabel *> ("rh_decodes_title_label");
+  if (!leftTitle || !rightTitle) return "Missing decode titles.";
+  auto * left = bandActivityDisplay ();
+  auto * right = rxFrequencyDisplay ();
+  auto * leftDocument = left->document ();
+  auto * rightDocument = right->document ();
 
   QSet<QDate> const days {QDate {2026, 1, 4}};
   m_liveCQViewWindow->set_wanted_days (true, days);
@@ -137,13 +149,13 @@ QString MainWindow::checkCompanionPanelsTest ()
       resize (1346, mode == ui->actionCW || mode == ui->actionJTTY ? 900 : 757);
       layout ();
       auto const workspace = size ();
-      auto const decodeHeight = ui->decodedTextBrowser->viewport ()->height ();
+      auto const decodeHeight = bandActivityDisplay ()->viewport ()->height ();
       auto const checkView = [&] (QString const& step, bool menus) {
         layout ();
         bool const titles = menus && twoPanes;
-        if (ui->lh_decodes_title_label->isVisible () != titles
-            || ui->rh_decodes_title_label->isVisible () != titles
-            || ui->rh_decodes_title_label->isHidden () == titles)
+        if (leftTitle->isVisible () != titles
+            || rightTitle->isVisible () != titles
+            || rightTitle->isHidden () == titles)
           failures << mode->text () + " has incorrect decode titles " + step;
         if (size () != workspace)
           failures << QString ("%1 changed from %2x%3 to %4x%5 %6")
@@ -151,9 +163,38 @@ QString MainWindow::checkCompanionPanelsTest ()
             .arg (width ()).arg (height ()).arg (step);
       };
       checkView ("on entry", true);
+      if (mode == ui->actionJTTY || mode == ui->actionCW)
+        {
+          right->setFocus ();
+          if (!focusNextChild () || focusWidget () != ui->logQSOButton
+              || !focusNextChild () || focusWidget () != ui->stopButton)
+            return "Decode options interrupted the operating controls' tab order in " + m_mode;
+        }
+      if (bandActivityDisplay () != left || rxFrequencyDisplay () != right
+          || left->document () != leftDocument || right->document () != rightDocument)
+        return "Changing mode replaced a decode display or its document.";
+      if (mode == ui->actionFT8 || mode == ui->actionWSPR)
+        {
+          left->setFocus ();
+          if (twoPanes && (!focusNextChild () || focusWidget () != right))
+            return "Tab skipped Rx Frequency.";
+          auto * firstControl = twoPanes ? ui->logQSOButton : ui->stopButton;
+          if (!focusNextChild () || focusWidget () != firstControl
+              || !focusPreviousChild () || focusWidget () != (twoPanes ? right : left))
+            return "Tab traversal between decodes and operating controls failed in " + m_mode;
+          if (twoPanes)
+            {
+              if (!focusPreviousChild () || focusWidget () != left)
+                return "Backtab skipped Band Activity.";
+              right->setEnabled (false);
+              bool const skipped = focusNextChild () && focusWidget () == ui->logQSOButton;
+              right->setEnabled (true);
+              if (!skipped) return "Tab did not skip the disabled Rx Frequency display.";
+            }
+        }
       ui->cbMenus->setChecked (false);
       checkView ("without Menus", false);
-      if (mode == ui->actionFT8 && ui->decodedTextBrowser->viewport ()->height () <= decodeHeight)
+      if (mode == ui->actionFT8 && bandActivityDisplay ()->viewport ()->height () <= decodeHeight)
         failures << "Hiding Menus did not increase Band Activity height.";
       ui->cbMenus->setChecked (true);
       checkView ("after restoring Menus", true);
@@ -166,12 +207,48 @@ QString MainWindow::checkCompanionPanelsTest ()
   ui->actionSWL_Mode->trigger ();
   ui->actionFT4->trigger ();
   layout ();
-  if (!ui->lh_decodes_title_label->isVisible () || !ui->rh_decodes_title_label->isVisible ())
+  if (!leftTitle->isVisible () || !rightTitle->isVisible ())
     failures << "Changing mode in SWL with Menus off hid the decode titles.";
   ui->actionSWL_Mode->trigger ();
   ui->actionFT8->trigger ();
   ui->cbMenus->setChecked (true);
   layout ();
+  auto * leftLive = left->findChild<QToolButton *> ("returnToLiveActivityButton");
+  auto * rightLive = right->findChild<QToolButton *> ("returnToLiveActivityButton");
+  for (auto * display : {left, right})
+    {
+      for (int i = 0; i < 100; ++i) display->insertText (QString::number (i));
+      display->verticalScrollBar ()->triggerAction (QAbstractSlider::SliderPageStepSub);
+    }
+  left->setFocus ();
+  for (QWidget * expected : {static_cast<QWidget *> (leftLive), static_cast<QWidget *> (right),
+                             static_cast<QWidget *> (rightLive), static_cast<QWidget *> (ui->logQSOButton)})
+    {
+      if (!expected || !expected->isVisible () || !focusNextChild () || focusWidget () != expected)
+        return "Tab did not traverse parked decode panes into the operating controls.";
+    }
+  for (QWidget * expected : {static_cast<QWidget *> (rightLive), static_cast<QWidget *> (right),
+                             static_cast<QWidget *> (leftLive), static_cast<QWidget *> (left)})
+    {
+      if (!focusPreviousChild () || focusWidget () != expected)
+        return "Backtab did not traverse parked decode panes back to Band Activity.";
+    }
+  struct ParkedPane { DisplayText * display; QToolButton * live; };
+  for (auto const& pane : {ParkedPane {right, rightLive}, ParkedPane {left, leftLive}})
+    {
+      pane.live->setFocus ();
+      QKeyEvent press {QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, " "};
+      QKeyEvent release {QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier, " "};
+      QApplication::sendEvent (pane.live, &press);
+      QApplication::sendEvent (pane.live, &release);
+      if (!pane.live->isHidden () || focusWidget () != pane.display)
+        return "Activating Return to Live did not return keyboard focus to its decode display.";
+    }
+  m_QSOText = "K1ABC";
+  left->erase ();
+  if (m_QSOText.isEmpty ()) return "Erasing Band Activity cleared the QSO text.";
+  right->erase ();
+  if (!m_QSOText.isEmpty ()) return "Erasing Rx Frequency retained the QSO text.";
   ui->cbMenus->setChecked (false);
   layout ();
   auto const docked = size ();

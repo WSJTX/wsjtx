@@ -203,8 +203,8 @@ void MainWindow::applyOperatingBandPlan (OperatingBand::Plan const& plan,
     m_astroController.set_sked_frequency (state.dial * 0.000001);
   if (plan.eraseActivity)
     {
-      ui->decodedTextBrowser->erase ();
-      ui->decodedTextBrowser2->erase ();
+      bandActivityDisplay ()->erase ();
+      rxFrequencyDisplay ()->erase ();
     }
   if (plan.mskRestore)
     {

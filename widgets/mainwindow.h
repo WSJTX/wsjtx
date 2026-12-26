@@ -29,7 +29,6 @@
 #include <QSet>
 #include <QHash>
 #include <QVector>
-#include <QScrollBar>
 #include <QTextBlock>
 #include <QQueue>
 #include <QFuture>
@@ -494,7 +493,6 @@ private:
 
 private slots:
   void initialize_fonts ();
-  void ScrollBarPosition(int n);
   void on_actionBand_Buttons_triggered ();
   void on_actionVHF_UHF_Buttons_triggered ();
   void on_pb160_clicked();
@@ -1247,7 +1245,8 @@ private:
   void setDXInfo(QString const& call, QString const& grid);
   void setDecodeTitles(QString const& lh, QString const& rh);
   void setDecodeHeadings(QString const& lh, QString const& rh);
-  void updateDecodeAccessibility();
+  DisplayText * bandActivityDisplay () const;
+  DisplayText * rxFrequencyDisplay () const;
 
   bool play_DXcall = false;
   bool play_Wanted = false;
@@ -1618,7 +1617,6 @@ private:
   qint32  m_fetched=0;
   QDateTime m_qmapDisplayTime;   // readWidebandDecodes()'s last "now" (file-playback-aware);
                                  // reused by redraw-only Active Stations refreshes
-  qint32  m_position;
   qint64  m_decoderDiagSequence=0;
   qint64  m_decoderDiagActiveSequence=0;
   qint32  m_decoderDiagStartIhsym=0;

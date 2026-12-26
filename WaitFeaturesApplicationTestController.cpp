@@ -239,7 +239,7 @@ bool WaitFeaturesApplicationTestController::run ()
     ui->cbCQonly->setChecked (false);
     ui->actionReduce_false_decodes->setChecked (true);
     auto draft = window_->m_config.builtin_decode_rules ();
-    auto * pane = ui->decodedTextBrowser;
+    auto * pane = window_->bandActivityDisplay ();
     pane->clear ();
     deliverScriptedTestDecode (backend_, "120000 -24  0.3 1500 ~  BADWORD OTHER TEXT\n");
     if (!require (!pane->toPlainText ().contains ("BADWORD"), "Reduce false decodes did not filter the weak payload.")) return false;
@@ -264,14 +264,14 @@ bool WaitFeaturesApplicationTestController::run ()
     for (bool const suppress_rx : {false, true})
       {
         QScopedValueRollback<bool> pouncing {pounce, suppress_rx};
-        ui->decodedTextBrowser2->clear ();
+        window_->rxFrequencyDisplay ()->clear ();
         auto const sender = suppress_rx ? QStringLiteral ("DL2ABC") : QStringLiteral ("DL1ABC");
         record ("K1ABC " + sender + " -10");
         auto const recent = window_->decodeRuleSamples ().first ();
         auto const preview = window_->previewBuiltinDecodeRules (draft, recent);
         if (!require (recent.context.legacy_sender_ == sender && preview.other_band_activity_suppression
                       && !pane->toPlainText ().contains (sender)
-                      && ui->decodedTextBrowser2->toPlainText ().contains (sender) == !suppress_rx
+                      && window_->rxFrequencyDisplay ()->toPlainText ().contains (sender) == !suppress_rx
                       && preview.queued_alerts.count (my_call) == (suppress_rx ? 0 : 1),
                       "My Call preview disagreed with the live Rx Frequency route under CQ-only.")) return false;
       }

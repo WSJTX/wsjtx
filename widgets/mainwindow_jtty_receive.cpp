@@ -113,14 +113,14 @@ struct MainWindow::JttyReceiveState {
     Results::Effects const effects {
       [&window](Results::Pane pane) {
         auto* browser = pane == Results::Pane::All
-          ? window.ui->decodedTextBrowser : window.ui->decodedTextBrowser2;
+          ? window.bandActivityDisplay () : window.rxFrequencyDisplay ();
         browser->insertLineSpacer(MainWindow::tr("JTTY review"));
       },
       [&window](Results::Pane pane, JttyReceiveLine& line,
                 JttyReceiveLine::Presentation const& presentation,
                 JttyReceiveLine::Options const& options) {
         auto* browser = pane == Results::Pane::All
-          ? window.ui->decodedTextBrowser : window.ui->decodedTextBrowser2;
+          ? window.bandActivityDisplay () : window.rxFrequencyDisplay ();
         renderLine(browser, presentation, options, line, pane == Results::Pane::All);
       },
       [&window](QString const& text) {
@@ -163,7 +163,7 @@ int MainWindow::jttySnrForSelectedWord(QString const& word, bool leftPane) const
 void MainWindow::refreshJttyReceiveLines()
 {
   JttyReceiveLine::Options const options {ui->cbLowerCase->isChecked()};
-  for (auto* pane : {ui->decodedTextBrowser, ui->decodedTextBrowser2}) {
+  for (auto* pane : {bandActivityDisplay (), rxFrequencyDisplay ()}) {
     auto* scroll = pane->verticalScrollBar();
     bool const atEnd = scroll->value() == scroll->maximum();
     auto const anchor = pane->cursorForPosition(QPoint(1, 1));

@@ -240,17 +240,6 @@ namespace {
     }
   };
 
-  QString decodeHeadingText(QString const& headings)
-  {
-    return headings.simplified();
-  }
-
-  QString decodeLineDescription(QString const& headings)
-  {
-    if (headings.isEmpty ()) return QString {"No column headings are shown."};
-    return QString {"Columns: %1."}.arg (headings);
-  }
-
   using State = Theme::State;
 
   QRegularExpression const four_digit_regexp {"\\d\\d\\d\\d"};
@@ -707,7 +696,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_nPick {0},
   m_frequency_list_fcal_iter {m_config.frequencies ()->begin ()},
   m_nTx73 {0},
-  m_position {0},
   m_btxok {false},
   m_diskData {false},
   m_loopall {false},
@@ -803,6 +791,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
   PerformanceTrace::Phase ui_initialize {m_startup_trace_run, "mainwindow.ui_initialize"};
   programStart = true;
   ui->setupUi(this);
+  ui->lh_decodes_widget->setRole (DecodePane::Role::BandActivity);
+  ui->rh_decodes_widget->setRole (DecodePane::Role::RxFrequency);
   m_dockWorkspace = std::make_unique<DockWorkspace> (*this);
   m_wideGraph = new WideGraph {m_settings, this};
   m_wideGraphDock = m_wideGraph->addToWorkspace (*m_dockWorkspace);
@@ -905,8 +895,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
   ui->leEchoMessage->setValidator (new CallsignValidator {this, false});
   ui->sbTR->values ({5, 10, 15, 30, 60, 120, 300, 900, 1800});
   ui->sbTR_FST4W->values ({120, 300, 900, 1800});
-  ui->decodedTextBrowser->set_configuration (&m_config, true);
-  ui->decodedTextBrowser2->set_configuration (&m_config);
+  bandActivityDisplay ()->set_configuration (&m_config, true);
+  rxFrequencyDisplay ()->set_configuration (&m_config);
 
   //Attach or create a memory segment to be shared with QMAP.
   auto const memSize=static_cast<int>(QMapSharedMemorySize);
@@ -1134,11 +1124,11 @@ MainWindow::MainWindow(QDir const& temp_directory,
       ++window;
       if (window & 1)
         {
-          ui->decodedTextBrowser->erase ();
+          bandActivityDisplay ()->erase ();
         }
       if (window & 2)
         {
-          ui->decodedTextBrowser2->erase ();
+          rxFrequencyDisplay ()->erase ();
         }
     });
   connect (m_messageClient, &MessageClient::reply, this, &MainWindow::replyToCQ);
@@ -1180,7 +1170,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
       }
     });
 
-  connect (m_messageClient, &MessageClient::highlight_callsign, ui->decodedTextBrowser,
+  connect (m_messageClient, &MessageClient::highlight_callsign, bandActivityDisplay (),
            qOverload<QString const&, QColor const&, QColor const&, bool> (&DisplayText::highlight_callsign));
   connect (m_messageClient, &MessageClient::switch_configuration, m_multi_settings, &MultiSettings::select_configuration);
   connect (m_messageClient, &MessageClient::configure, this, &MainWindow::remote_configure);
@@ -1322,16 +1312,16 @@ MainWindow::MainWindow(QDir const& temp_directory,
              cancelAutomaticSelectionForTxMessage (n);
              set_ntx(n);
            });
-  connect (ui->decodedTextBrowser, &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnCall2);
-  connect (ui->decodedTextBrowser2, &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnCall);
+  connect (bandActivityDisplay (), &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnCall2);
+  connect (rxFrequencyDisplay (), &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnCall);
   connect (ui->dxCallEntry, &QLineEdit::textEdited, this, [this] {
     cancelAutomaticCQSelection ();
     setBestSPArmed (false);
   });
   connect (ui->houndQueueTextBrowser, &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnFoxQueue);
   connect (ui->foxTxListTextBrowser, &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnFoxInProgress);
-  connect (ui->decodedTextBrowser, &DisplayText::erased, this, &MainWindow::band_activity_cleared);
-  connect (ui->decodedTextBrowser2, &DisplayText::erased, this, &MainWindow::rx_frequency_activity_cleared);
+  connect (bandActivityDisplay (), &DisplayText::erased, this, &MainWindow::band_activity_cleared);
+  connect (rxFrequencyDisplay (), &DisplayText::erased, this, &MainWindow::rx_frequency_activity_cleared);
   m_config.set_decode_rule_samples ([this] {return decodeRuleSamples ();});
   m_config.set_builtin_decode_rule_preview ([this] (auto const& draft, auto const& sample) {
     return previewBuiltinDecodeRules (draft, sample);
@@ -1372,7 +1362,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
         }
       check_button_color ();
     });
-  connect (ui->decodedTextBrowser->horizontalScrollBar(),SIGNAL(sliderMoved(int)),SLOT(ScrollBarPosition(int)));
 
   m_config.set_ui_language_preference (m_multi_settings->common_value ("UiLanguage").toString ());
   connect (&m_config, &Configuration::ui_language_preference_changed, this, [this] (QString const& language) {
@@ -2310,7 +2299,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
                    .arg (d.dt, 5, 'f', 1).arg (audio, 5).arg (marker).arg (d.message);
                  m_iqWideLines.insert (line, rf);
                  m_iqWideMode = m_mode;
-                 ui->decodedTextBrowser->insertText (QString {"%1   (%2)"}
+                 bandActivityDisplay ()->insertText (QString {"%1   (%2)"}
                                                        .arg (IqDecodeText::wideLine (IqDecodeText::mainTime (d.utc, d.mode), d.snr, d.dt, rel, d.message),
                                                              tr ("Wide decode")));
                  DecodedText const text {line, m_mode};
@@ -3023,8 +3012,8 @@ void MainWindow::applyApplicationStyle (QFont const& font)
   m_fastGraph->setPlotAppearance (theme, system_palette);
   if (previous_theme != theme || previous_contrast != contrast)
     {
-      ui->decodedTextBrowser->refreshThemeColors ();
-      ui->decodedTextBrowser2->refreshThemeColors ();
+      bandActivityDisplay ()->refreshThemeColors ();
+      rxFrequencyDisplay ()->refreshThemeColors ();
       if (m_mode == "JTTY")
         {
           QScopedValueRollback<bool> guard {m_guardingJttyLiveEntryLock, true};
@@ -3208,10 +3197,8 @@ void MainWindow::updateFrequencyToleranceRowAlignment()
 void MainWindow::setDecodedTextFont (QFont const& font)
 {
   set_widget_font_style (ui->Tx_Message, font);
-  set_widget_font_style (ui->lh_decodes_headings_label, font);
-  set_widget_font_style (ui->rh_decodes_headings_label, font);
-  ui->decodedTextBrowser->setContentFont (font);
-  ui->decodedTextBrowser2->setContentFont (font);
+  ui->lh_decodes_widget->setContentFont (font);
+  ui->rh_decodes_widget->setContentFont (font);
   ui->houndQueueTextBrowser->setContentFont(font);
   ui->houndQueueTextBrowser->displayHoundToBeCalled(" ");
   ui->houndQueueTextBrowser->clear();
@@ -3459,7 +3446,7 @@ void MainWindow::dataSink(qint64 frames)
     freqcal_(&dec_data.d2[0], &k, &nkhz, &RxFreq, &ftol, &line[0], (FCL)80);
     QString t=QString::fromLatin1(line);
     DecodedText decodedtext {t};
-    ui->decodedTextBrowser->displayDecodedText (decodedtext, m_config.my_callsign(),
+    bandActivityDisplay ()->displayDecodedText (decodedtext, m_config.my_callsign(),
           m_mode, m_config.DXCC(), m_logBook, nominalRxBand (), m_config.ppfx());
     if (ui->measure_check_box->isChecked ()) {
       // Append results text to file "fmt.all".
@@ -3483,7 +3470,7 @@ void MainWindow::dataSink(qint64 frames)
     if(m_ihsym==m_hsymStop && ui->actionFrequency_calibration->isChecked()) {
       freqCalStep();
     }
-    if(m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
+    ui->lh_decodes_widget->restoreHorizontalScroll ();
   }
 
   if(m_ihsym==3*m_hsymStop/4) {
@@ -3627,10 +3614,10 @@ void MainWindow::dataSink(qint64 frames)
       }
 
       if(!bEchoCall) t=t.left(84);
-      if(ui) ui->decodedTextBrowser->insertText(t);
+      if(ui) bandActivityDisplay ()->insertText(t);
       t=t1 + t;
       write_all("Rx",t);
-      if(m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
+      ui->lh_decodes_widget->restoreHorizontalScroll ();
 
       // An out-of-range return leaves the previous plot untouched in avecho.
       if (sourceChanged && !echocom_.nsum) m_echoGraph->clearAvg ();
@@ -3919,19 +3906,19 @@ void MainWindow::fastSink(qint64 frames)
         m_points = 0;
 
         StateColors const customRowColors {ruleEffects.row_background, ruleEffects.row_foreground};
-        displayed_left = ui->decodedTextBrowser->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
+        displayed_left = bandActivityDisplay ()->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
           m_logBook, m_currentBandPeriod, m_config.ppfx (),
           ui->cbCQonly->isVisible() && ui->cbCQonly->isChecked(),
           haveFSpread, fSpread, bDisplayPoints, m_points, distance, m_muted, &classification, !hiddenByRule, customRowColors, true, beforeRow);
-        if (!hiddenByRule && m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
+        if (!hiddenByRule) ui->lh_decodes_widget->restoreHorizontalScroll ();
 
         if (display_rx_signoff) {
-            auto const displayed_right = ui->decodedTextBrowser2->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
+            auto const displayed_right = rxFrequencyDisplay ()->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
               m_logBook, nominalRxBand (), m_config.ppfx (), false, false, 0.0, false, -99, "", m_muted, &classification, true, customRowColors);
-            if (displayed_right) applyHighlighting(decodedtext, ui->decodedTextBrowser2, false, play_Wanted, play_DXcall, &operating,
+            if (displayed_right) applyHighlighting(decodedtext, rxFrequencyDisplay (), false, play_Wanted, play_DXcall, &operating,
                                                    ruleHighlightingEnabled () ? sharedRuleContext () : nullptr);
             if (displayed_right && (ruleEffects.sender_background.isValid () || ruleEffects.sender_foreground.isValid ()))
-              highlight_rule_sender (*ui->decodedTextBrowser2, *sharedRuleContext (),
+              highlight_rule_sender (*rxFrequencyDisplay (), *sharedRuleContext (),
                                      ruleEffects.sender_background, ruleEffects.sender_foreground);
         }
     }
@@ -3939,12 +3926,12 @@ void MainWindow::fastSink(qint64 frames)
 
     if (!displayed_left && keepCallerVisible (m_config.builtin_decode_rules (), decodedtext, operating.receiveCall (),
         operating.specOp, operating.diskData, ui->cbBypass->isChecked (), filterResult.ruleKey))
-      displayed_left = ui->decodedTextBrowser->displayDecodedText (decodedtext, operating.myCall, operating.mode,
+      displayed_left = bandActivityDisplay ()->displayDecodedText (decodedtext, operating.myCall, operating.mode,
         m_config.DXCC (), m_logBook, operating.band, m_config.ppfx (), false, false, 0.0, false, m_points,
         calculateDistanceAndBearing (decodedtext), m_muted, &classification, true,
         {ruleEffects.row_background, ruleEffects.row_foreground}, false, beforeRow);
 
-    auto * const decodePane = displayed_left ? ui->decodedTextBrowser : nullptr;
+    auto * const decodePane = displayed_left ? bandActivityDisplay () : nullptr;
     bool const whitelist_wanted = m_config.alert_Enabled ()
       && m_config.builtin_decode_rules ().enabled (QStringLiteral ("WantedWhitelist")) && !m_muted;
     // highlight user-defined rules and Whitelist entries for MSK144
@@ -3962,7 +3949,7 @@ void MainWindow::fastSink(qint64 frames)
 
     // highlight callsigns worked B4 on band or worked today or from the Ignore List for MSK144
     if (displayed_left && workedStatusHighlightingEnabled ())
-      highlightWorkedStatus (*sharedRuleContext (), ui->decodedTextBrowser);
+      highlightWorkedStatus (*sharedRuleContext (), bandActivityDisplay ());
 
     // Highlight DX Call/Grid for MSK144
     if (!pounce && (m_config.highlight_DXcall () or m_config.alert_Enabled())
@@ -3970,15 +3957,15 @@ void MainWindow::fastSink(qint64 frames)
       if (m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
       if (decodePane && m_config.highlight_DXcall()) {
         // repeated highlighting to override JTAlert
-        ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);
-        QTimer::singleShot (500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
-        QTimer::singleShot (1000, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
-        QTimer::singleShot (2500, this, [=] {ui->decodedTextBrowser->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
+        bandActivityDisplay ()->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);
+        QTimer::singleShot (500, this, [=] {bandActivityDisplay ()->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
+        QTimer::singleShot (1000, this, [=] {bandActivityDisplay ()->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
+        QTimer::singleShot (2500, this, [=] {bandActivityDisplay ()->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
       }
     }
     if (!pounce && (m_config.highlight_DXgrid () or m_config.alert_Enabled())
         && !m_hisGrid.isEmpty() && decodedtext.fields().grid.left(4) == m_hisGrid.left(4)) {
-      if (decodePane && m_config.highlight_DXgrid()) ui->decodedTextBrowser->highlight_callsign(m_hisGrid.left(4), Theme::Text::DxGrid, true);
+      if (decodePane && m_config.highlight_DXgrid()) bandActivityDisplay ()->highlight_callsign(m_hisGrid.left(4), Theme::Text::DxGrid, true);
       if (m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
     }
     if (decodePane && (ruleEffects.sender_background.isValid () || ruleEffects.sender_foreground.isValid ()))
@@ -4682,7 +4669,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
     switch (e->key()) {
       case Qt::Key_Return:
       case Qt::Key_Enter:
-        doubleClickOnCall2(ui->decodedTextBrowser->document()->firstBlock().text(), QString {},
+        doubleClickOnCall2(bandActivityDisplay ()->document()->firstBlock().text(), QString {},
                            Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier,
                            QString {});
         return;
@@ -4932,7 +4919,7 @@ void MainWindow::handleVerifyMsg(int status, QDateTime ts, QString callsign, QSt
           m_houndVerified = true;
           updateHoundVerificationStyle ();
         }
-        ui->decodedTextBrowser->displayDecodedText(DecodedText{msg}, m_config.my_callsign(), m_mode, m_config.DXCC(),
+        bandActivityDisplay ()->displayDecodedText(DecodedText{msg}, m_config.my_callsign(), m_mode, m_config.DXCC(),
                                                    m_logBook, nominalRxBand (), m_config.ppfx(), false, false, 0.0, false, -99, "", true);
         write_all("Ck",msg);
       }
@@ -6869,7 +6856,9 @@ void MainWindow::on_actionSWL_Mode_triggered (bool checked)
 void MainWindow::trim_view (bool checked)
 {
   auto const spacing = checked ? 1 : 6;
-  std::array<QLayout *, 19> const compactLayouts {{
+  ui->lh_decodes_widget->setSpacing (spacing);
+  ui->rh_decodes_widget->setSpacing (spacing);
+  std::array<QLayout *, 17> const compactLayouts {{
     ui->gridLayout_5,
     ui->horizontalLayout_2,
     ui->horizontalLayout_5,
@@ -6882,9 +6871,7 @@ void MainWindow::trim_view (bool checked)
     ui->horizontalLayout_12,
     ui->horizontalLayout_13,
     ui->horizontalLayout_14,
-    ui->rh_decodes_widget->layout (),
     ui->verticalLayout_2,
-    ui->verticalLayout_3,
     ui->verticalLayout_5,
     ui->verticalLayout_7,
     ui->verticalLayout_8,
@@ -6900,15 +6887,15 @@ void MainWindow::trim_view (bool checked)
       statusBar ()->addWidget(&auto_tx_label);
   }
   updateDecodeTitles (!checked);
-  ui->lh_decodes_headings_label->setVisible(!checked);
-  ui->rh_decodes_headings_label->setVisible(!checked);
+  ui->lh_decodes_widget->setHeadingsVisible (!checked);
+  ui->rh_decodes_widget->setHeadingsVisible (!checked);
 }
 
 void MainWindow::updateDecodeTitles (bool menus)
 {
   bool const showTitles = menus && !ui->rh_decodes_widget->isHidden ();
-  ui->lh_decodes_title_label->setVisible (showTitles);
-  ui->rh_decodes_title_label->setVisible (showTitles);
+  ui->lh_decodes_widget->setTitleVisible (showTitles);
+  ui->rh_decodes_widget->setTitleVisible (showTitles);
 }
 
 bool MainWindow::astroDataEnabled () const
@@ -7151,7 +7138,7 @@ void MainWindow::read_wav_file (QString const& fname)
 
   if (m_config.insert_blank() && !(ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked())) {   // insert blank line
     if(!fname.isEmpty ()) {
-      ui->decodedTextBrowser->insertLineSpacer("----- " + baseName + " -----");
+      bandActivityDisplay ()->insertLineSpacer("----- " + baseName + " -----");
     }
   }
 
@@ -8268,9 +8255,9 @@ void::MainWindow::fast_decode_done()
     DecodedText decodedtext {message.replace (QChar::LineFeed, "")};
     if (!m_diskData) m_decodedGridHistory.observe(decodedtext);
     if(!m_bFastDone) {
-      ui->decodedTextBrowser->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
+      bandActivityDisplay ()->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
          m_logBook, m_currentBandPeriod, m_config.ppfx (), false, false, 0.0, false, -99, "", m_muted);
-      if(m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
+      ui->lh_decodes_widget->restoreHorizontalScroll ();
     }
 
     t=decodedtext.dt();
@@ -9639,7 +9626,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
           if(!m_bDisplayedOnce) {
             // This hack sets the font.  Surely there's a better way!
             DecodedText dt{"."};
-            ui->decodedTextBrowser->displayDecodedText (dt, m_config.my_callsign (), m_mode, m_config.DXCC (),
+            bandActivityDisplay ()->displayDecodedText (dt, m_config.my_callsign (), m_mode, m_config.DXCC (),
                 m_logBook, nominalRxBand (), m_config.ppfx ());
             m_bDisplayedOnce=true;
           }
@@ -9682,7 +9669,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
           QString const distance = hiddenByRule ? QString {} : calculateDistanceAndBearing (decodedtext);
           displayed = displayDecodedTextLine (decodedtext1, beforeRow, distance, haveFSpread, fSpread, bDisplayPoints,
                                               classification, !hiddenByRule, customRowColors);
-          if (!hiddenByRule && m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
+          if (!hiddenByRule) ui->lh_decodes_widget->restoreHorizontalScroll ();
         }
         auto const ordinarily_displayed = displayed;
         if (!displayed && !filtered_before_rules && keepCallerVisible (m_config.builtin_decode_rules (),
@@ -9692,7 +9679,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
             auto const distance = calculateDistanceAndBearing (decodedtext);
             displayed = displayDecodedTextLine (decodedtext1, beforeRow, distance, haveFSpread, fSpread,
                                                 bDisplayPoints, classification, true, customRowColors, false);
-            if (displayed && m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue (m_position);
+            if (displayed) ui->lh_decodes_widget->restoreHorizontalScroll ();
           }
         // Callsign labels on the Wide Graph: only a live decode that Band Activity
         // shows, so a station hidden or ignored there (worked today, ignore list,
@@ -9720,11 +9707,11 @@ void MainWindow::readFromStdout()                             //readFromStdout
         }
         bool const evaluate_highlight_alerts = ordinarily_displayed || (m_config.alert_Enabled () && !m_muted);
         if (displayed || evaluate_highlight_alerts)
-          applyHighlighting (decodedtext, displayed ? ui->decodedTextBrowser : nullptr,
+          applyHighlighting (decodedtext, displayed ? bandActivityDisplay () : nullptr,
                             evaluate_highlight_alerts, play_Wanted, play_DXcall, &decodeContext,
                             nullptr, &sharedLegacyHighlights ());
         if (displayed && (ruleEffects.sender_background.isValid () || ruleEffects.sender_foreground.isValid ()))
-          highlight_rule_sender (*ui->decodedTextBrowser, *sharedRuleContext (),
+          highlight_rule_sender (*bandActivityDisplay (), *sharedRuleContext (),
                                  ruleEffects.sender_background, ruleEffects.sender_foreground);
         if (m_mode=="FT8" && ((m_multithreadFT8 && m_ft8DecoderStart<2) or m_operatingFrequency.rx ()>45000000))
           earlyDecodeKeys.insert(DecodeOutputPlan::duplicateKey(decodedtext));
@@ -9823,17 +9810,17 @@ void MainWindow::readFromStdout()                             //readFromStdout
           if (evidence) evidence->routing.rx_frequency = true;
           // insert blank line when band was changed
           if (m_config.insert_blank () && SpecOp::FOX!=m_specOp && m_band_changed && (m_currentBandPeriod == nominalRxBand ())) {
-            ui->decodedTextBrowser2->insertLineSpacer ("------------------- " + m_currentBandPeriod + " -----------------");
+            rxFrequencyDisplay ()->insertLineSpacer ("------------------- " + m_currentBandPeriod + " -----------------");
             m_band_changed = false;
           }
-          if (m_config.alert_Enabled() && ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked()) ui->decodedTextBrowser->new_period (); // ensure alerts are played
-          auto const displayed_right = ui->decodedTextBrowser2->displayDecodedText (decodedtext0, m_config.my_callsign (), m_mode, m_config.DXCC (),
+          if (m_config.alert_Enabled() && ui->actionInclude_averaging->isVisible() && ui->actionInclude_averaging->isChecked()) bandActivityDisplay ()->new_period (); // ensure alerts are played
+          auto const displayed_right = rxFrequencyDisplay ()->displayDecodedText (decodedtext0, m_config.my_callsign (), m_mode, m_config.DXCC (),
             m_logBook, nominalRxBand (), m_config.ppfx (), false, false, 0.0, bDisplayPoints, m_points, "", m_muted, &classification, true,
             StateColors {ruleEffects.row_background, ruleEffects.row_foreground});
-          if (displayed_right) applyHighlighting(decodedtext, ui->decodedTextBrowser2, false, play_Wanted, play_DXcall, &decodeContext,
+          if (displayed_right) applyHighlighting(decodedtext, rxFrequencyDisplay (), false, play_Wanted, play_DXcall, &decodeContext,
                                                  ruleHighlightingEnabled () ? sharedRuleContext () : nullptr);
           if (displayed_right && (ruleEffects.sender_background.isValid () || ruleEffects.sender_foreground.isValid ()))
-            highlight_rule_sender (*ui->decodedTextBrowser2, *sharedRuleContext (),
+            highlight_rule_sender (*rxFrequencyDisplay (), *sharedRuleContext (),
                                    ruleEffects.sender_background, ruleEffects.sender_foreground);
         }
         m_QSOText = decodedtext.string ().trimmed ();
@@ -10634,7 +10621,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     if(m_restart) {
       if(!superFoxFoxTx && !liveEntryMode ()) write_all("Tx",m_currentMessage);
       if (m_config.TX_messages () and m_mode!="Echo" and !superFoxFoxTx) {
-        ui->decodedTextBrowser2->displayTransmittedText(m_currentMessage.trimmed(),m_mode,
+        rxFrequencyDisplay ()->displayTransmittedText(m_currentMessage.trimmed(),m_mode,
                      ui->TxFreqSpinBox->value(),m_bFastMode,m_TRperiod,m_config.superFox());
         }
     }
@@ -10747,7 +10734,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
           write_all("Tx",m_currentMessage);
         }
           if (m_config.TX_messages () && !m_tune && SpecOp::FOX!=m_specOp && !liveEntryMode ()) {
-              ui->decodedTextBrowser2->displayTransmittedText(current_message.trimmed(),
+              rxFrequencyDisplay ()->displayTransmittedText(current_message.trimmed(),
               m_mode,ui->TxFreqSpinBox->value(),m_bFastMode,m_TRperiod,m_config.superFox());
           }
       }
@@ -11153,10 +11140,10 @@ bool MainWindow::startTx2()
         t = " Transmitting " + m_mode + " ----------------------- " +
           m_config.bands ()->find (m_operatingFrequency.rx ());
         t=beacon_start_time (m_TRperiod / 2) + ' ' + t.rightJustified (66, '-');
-        ui->decodedTextBrowser->insertText(t);
+        bandActivityDisplay ()->insertText(t);
       }
       write_all("Tx",m_currentMessage);
-      if(m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
+      ui->lh_decodes_widget->restoreHorizontalScroll ();
     }
     return true;
   }
@@ -11882,7 +11869,7 @@ void MainWindow::handleDecodeSelection(
      && selection_origin == DecodedMessageReaction::SelectionOrigin::ManualLeftPane) {
     if(m_houndQueue.count()<10 and m_nSortedHounds>0) {
       auto const hound_line = modifiers==(Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier)
-        ? ui->decodedTextBrowser->document()->firstBlock().text()
+        ? bandActivityDisplay ()->document()->firstBlock().text()
         : line;
       selectHound(hound_line, modifiers==(Qt::AltModifier));  // alt double-click gets put at top of queue
     }
@@ -12097,7 +12084,7 @@ bool MainWindow::applyQsoReactionEffect(DecodedMessageReaction::QsoReactionEffec
           effect.userInitiated ? FrequencyRequestOrigin::User : FrequencyRequestOrigin::Automatic);
       },
       [this, &effect] {
-        ui->decodedTextBrowser2->displayQSY (effect.text);
+        rxFrequencyDisplay ()->displayQSY (effect.text);
         if (effect.boolValue) m_msk144basefreq = effect.frequency;
       });
     break;
@@ -12307,7 +12294,7 @@ void MainWindow::refreshQsoPane(DecodedText const& message)
 
   if (m_mode == "MSK144" && m_config.insert_blank() && m_band_changed
       && m_currentBandPeriod == nominalRxBand () && !BlankLineInserted) {
-    ui->decodedTextBrowser2->insertLineSpacer(
+    rxFrequencyDisplay ()->insertLineSpacer(
       "------------------- " + m_currentBandPeriod + " -----------------");
     BlankLineInserted = true;
     m_band_changed = false;
@@ -12315,7 +12302,7 @@ void MainWindow::refreshQsoPane(DecodedText const& message)
   auto const& fields = message.fields();
   if ((Radio::base_callsign(fields.destination) != m_baseCall
        && Radio::base_callsign(fields.sender) != m_baseCall) || m_mode == "MSK144") {
-    ui->decodedTextBrowser2->displayDecodedText(
+    rxFrequencyDisplay ()->displayDecodedText(
       message, m_config.my_callsign(), m_mode, m_config.DXCC(), m_logBook, nominalRxBand (),
       m_config.ppfx(), false, false, 0.0, false, -99, "", m_muted);
   }
@@ -12466,10 +12453,6 @@ void MainWindow::set_rr73_tx4 (bool enabled)
   m_send_RR73 = enabled;
   if ("FT4" == m_mode) m_send_RR73 = true;
   genStdMsgs (m_rpt);
-}
-
-void MainWindow::ScrollBarPosition(int n) {
-  m_position=n;
 }
 
 void MainWindow::genStdMsgsForSelection(QString const& rpt, bool unconditional)
@@ -12977,7 +12960,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
     ui->DX_Call_Button->clearFocus();
   }
   if(m_config.alternate_erase_button() && ui->EraseButton->hasFocus() && (event->button() & Qt::RightButton)) {
-     ui->decodedTextBrowser2->erase ();
+     rxFrequencyDisplay ()->erase ();
      ui->EraseButton->clearFocus();
   }
   if(ui->q65Button->hasFocus() && (event->button() & Qt::RightButton)
@@ -13502,7 +13485,8 @@ void MainWindow::applyModeUiState(ModeUiState state)
   ui->sbNB->setVisible(b);
   genStdMsgs (m_rpt, true);
   configActiveStations();
-  updateDecodeAccessibility();
+  ui->lh_decodes_widget->updateAccessibility ();
+  ui->rh_decodes_widget->updateAccessibility ();
 }
 
 QString MainWindow::specOpLabel() const
@@ -13665,7 +13649,7 @@ void MainWindow::registerMainWindowFocusControls()
 {
   ui->tabWidget->setFocusProxy (ui->tabWidget->tabBar ());
   QList<QWidget *> const tab_controls {
-    ui->decodedTextBrowser, ui->decodedTextBrowser2, ui->cbCQonly, ui->cbBypass,
+    bandActivityDisplay (), rxFrequencyDisplay (), ui->cbCQonly, ui->cbBypass,
     ui->logQSOButton, ui->stopButton, ui->monitorButton, ui->EraseButton,
     ui->ClrAvgButton, ui->DecodeButton, ui->autoButton, ui->stopTxButton,
     ui->tuneButton, ui->cbMenus, ui->sbNB, ui->bandComboBox,
@@ -13890,39 +13874,26 @@ bool MainWindow::switchTxNextMessage(QKeyEvent const *key_event)
   return false;
 }
 
-void MainWindow::updateDecodeAccessibility()
+DisplayText * MainWindow::bandActivityDisplay () const
 {
-  auto const updatePane = [] (QLabel *titleLabel, QLabel *headingsLabel, DisplayText *pane)
-    {
-      auto const title = titleLabel->text();
-      auto const headings = decodeHeadingText(headingsLabel->text());
+  return ui->lh_decodes_widget->display ();
+}
 
-      titleLabel->setAccessibleName(QString {"%1 decode pane title"}.arg (title));
-      titleLabel->setAccessibleDescription(QString {"Title for the %1 decoded messages pane."}.arg (title));
-
-      headingsLabel->setAccessibleName(QString {"%1 decoded messages headings"}.arg (title));
-      headingsLabel->setAccessibleDescription(decodeLineDescription(headings));
-
-      pane->setAccessibleName(QString {"%1 decoded messages"}.arg (title));
-      pane->setAccessibleDescription(QString {"Decoded messages in the %1 pane. %2"}
-                                     .arg (title)
-                                     .arg (decodeLineDescription(headings)));
-    };
-
-  updatePane (ui->lh_decodes_title_label, ui->lh_decodes_headings_label, ui->decodedTextBrowser);
-  updatePane (ui->rh_decodes_title_label, ui->rh_decodes_headings_label, ui->decodedTextBrowser2);
+DisplayText * MainWindow::rxFrequencyDisplay () const
+{
+  return ui->rh_decodes_widget->display ();
 }
 
 void MainWindow::setDecodeTitles(QString const& lh, QString const& rh)
 {
-  ui->lh_decodes_title_label->setText(lh);
-  ui->rh_decodes_title_label->setText(rh);
+  ui->lh_decodes_widget->setTitle (lh);
+  ui->rh_decodes_widget->setTitle (rh);
 }
 
 void MainWindow::setDecodeHeadings(QString const& lh, QString const& rh)
 {
-  ui->lh_decodes_headings_label->setText(lh);
-  ui->rh_decodes_headings_label->setText(rh);
+  ui->lh_decodes_widget->setHeadings (lh);
+  ui->rh_decodes_widget->setHeadings (rh);
 }
 
 void MainWindow::switch_mode (Mode mode)
@@ -14022,7 +13993,7 @@ void MainWindow::WSPR_config(bool b)
     QString t="UTC    dB   DT     Freq     Drift  Call          Grid    dBm    ";
     if(m_config.miles()) t += " mi";
     if(!m_config.miles()) t += " km";
-    ui->lh_decodes_headings_label->setText(t);
+    ui->lh_decodes_widget->setHeadings (t);
     if (m_config.is_transceiver_online ()) {
       m_config.transceiver_tx_frequency (
         0, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection); // turn off split
@@ -15733,18 +15704,18 @@ void MainWindow::on_sbTR_valueChanged(int value)
       {
         if (m_TRperiod < 60)
           {
-            ui->lh_decodes_headings_label->setText("  UTC   dB   DT Freq    " + tr ("Message"));
+            ui->lh_decodes_widget->setHeadings ("  UTC   dB   DT Freq    " + tr ("Message"));
             if (m_mode != "FST4W")
               {
-                ui->rh_decodes_headings_label->setText("  UTC   dB   DT Freq    " + tr ("Message"));
+                ui->rh_decodes_widget->setHeadings ("  UTC   dB   DT Freq    " + tr ("Message"));
               }
           }
         else
           {
-            ui->lh_decodes_headings_label->setText("UTC   dB   DT Freq    " + tr ("Message"));
+            ui->lh_decodes_widget->setHeadings ("UTC   dB   DT Freq    " + tr ("Message"));
             if (m_mode != "FST4W")
               {
-                ui->rh_decodes_headings_label->setText("UTC   dB   DT Freq    " + tr ("Message"));
+                ui->rh_decodes_widget->setHeadings ("UTC   dB   DT Freq    " + tr ("Message"));
               }
           }
 
@@ -16023,7 +15994,7 @@ void MainWindow::replayDecodes ()
     }
 
   // attempt to parse the decoded text
-  for (QTextBlock block = ui->decodedTextBrowser->document ()->firstBlock (); block.isValid (); block = block.next ())
+  for (QTextBlock block = bandActivityDisplay ()->document ()->firstBlock (); block.isValid (); block = block.next ())
     {
       auto message = block.text ();
       message = message.left (message.indexOf (QChar::Nbsp)); // discard
@@ -16113,7 +16084,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
           t = " " + tr ("Receiving") + " " + m_mode + " ----------------------- " +
               m_config.bands ()->find (m_dialFreqRxWSPR);
           t=beacon_start_time (-m_TRperiod / 2) + ' ' + t.rightJustified (66, '-');
-          ui->decodedTextBrowser->insertText(t);
+          bandActivityDisplay ()->insertText(t);
         }
         auto const result = m_nWSPRdecodes > 0 ? WsprRecording::Result::Decoded
                                                : WsprRecording::Result::NoDecodes;
@@ -16191,7 +16162,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
       }
 
       if (rxLine.left (4) != m_wsprPeriod) {
-        ui->decodedTextBrowser->new_period ();
+        bandActivityDisplay ()->new_period ();
         if (m_config.insert_blank ()) {
           QString band;
           Frequency f=1000000.0*rxFields.at(3).toDouble()+0.5;
@@ -16199,20 +16170,20 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
           m_dateTimeSeqStart = qt_truncate_date_time_to (QDateTime::currentDateTimeUtc (), m_TRperiod * 1.e3);
           if (m_config.detailed_blank()) {
             if (m_config.DXCC()) {
-              ui->decodedTextBrowser->insertLineSpacer ("------------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + band + " - " + m_mode + " --------------");
+              bandActivityDisplay ()->insertLineSpacer ("------------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + band + " - " + m_mode + " --------------");
             } else {
-              ui->decodedTextBrowser->insertLineSpacer ("------------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + band + " - " + m_mode);
+              bandActivityDisplay ()->insertLineSpacer ("------------ " + m_dateTimeSeqStart.toString("yyyy-MM-dd - hh:mm:ss' UTC - '") + band + " - " + m_mode);
             }
           } else {
-            ui->decodedTextBrowser->insertLineSpacer (band.rightJustified  (71, '-'));
+            bandActivityDisplay ()->insertLineSpacer (band.rightJustified  (71, '-'));
           }
         }
         m_wsprPeriod = rxLine.left(4);
       }
       m_nWSPRdecodes += 1;
-      ui->decodedTextBrowser->insertText(rxLine);
+      bandActivityDisplay ()->insertText(rxLine);
     }
-  if(m_position != 0) ui->decodedTextBrowser->horizontalScrollBar()->setValue(m_position);
+  ui->lh_decodes_widget->restoreHorizontalScroll ();
   }
 }
 
@@ -17187,7 +17158,7 @@ void MainWindow::FoxReset(QString reason="")
 {
   QFile f(m_config.temp_dir().absoluteFilePath("houndcallers.txt"));
   f.remove();
-  ui->decodedTextBrowser->clear();
+  bandActivityDisplay ()->clear();
   ui->houndQueueTextBrowser->clear();
   ui->foxTxListTextBrowser->clear();
 
@@ -17395,7 +17366,7 @@ void MainWindow::removeHoundFromCallingList(QString callsign)
   if (text != m_houndCallers) {
     m_nSortedHounds--;
     m_houndCallers = text;
-    ui->decodedTextBrowser->setHighlightedHoundText(m_houndCallers);
+    bandActivityDisplay ()->setHighlightedHoundText(m_houndCallers);
   }
 }
 //------------------------------------------------------------------------------
@@ -17443,7 +17414,7 @@ void MainWindow::selectHound(QString line, bool bTopQueue)
 
   m_houndCallers=m_houndCallers.remove(line+"\n");      // Remove t from sorted Hound list
   m_nSortedHounds--;
-  ui->decodedTextBrowser->setHighlightedHoundText(m_houndCallers); // Populate left window with Hound callers
+  bandActivityDisplay ()->setHighlightedHoundText(m_houndCallers); // Populate left window with Hound callers
   t1=t1.mid(0,12) + t2;
   // display the callers, highlighting calls if necessary
   ui->houndQueueTextBrowser->insertText(bTopQueue ? t1 + "\n" : t1, QColor{}, QColor{}, houndCall, "", bTopQueue ? QTextCursor::Start : QTextCursor::End);
@@ -17457,9 +17428,9 @@ void MainWindow::selectHound(QString line, bool bTopQueue)
   QTextCursor cursor = ui->houndQueueTextBrowser->textCursor();
   cursor.setPosition(0);                                 // Scroll to top of list
   ui->houndQueueTextBrowser->setTextCursor(cursor);
-  cursor = ui->decodedTextBrowser->textCursor();
+  cursor = bandActivityDisplay ()->textCursor();
   cursor.setPosition(0);                                 // Highlighting happens in the forward direction
-  ui->decodedTextBrowser->setTextCursor(cursor);
+  bandActivityDisplay ()->setTextCursor(cursor);
 }
 
 //------------------------------------------------------------------------------
@@ -17548,11 +17519,11 @@ void MainWindow::houndCallers()
     if(t.length()>30) {
       m_isort=ui->comboBoxHoundSort->currentIndex();
       QString t1=sortHoundCalls(t,m_isort,m_max_dB);
-      ui->decodedTextBrowser->setHighlightedHoundText(t1);
+      bandActivityDisplay ()->setHighlightedHoundText(t1);
     }
-    QTextCursor cursor = ui->decodedTextBrowser->textCursor();
+    QTextCursor cursor = bandActivityDisplay ()->textCursor();
     cursor.setPosition(0);                                 // Set scroll at top, in preparation for highlighting messages
-    ui->decodedTextBrowser->setTextCursor(cursor);
+    bandActivityDisplay ()->setTextCursor(cursor);
     f.close();
   }
 }
@@ -18087,7 +18058,7 @@ void MainWindow::foxQueueTopCallCommand()
   if(SpecOp::FOX==m_specOp && m_houndQueue.count() < MAX_HOUNDS_IN_QUEUE)
     {
 
-      QTextCursor cursor = ui->decodedTextBrowser->textCursor();
+      QTextCursor cursor = bandActivityDisplay ()->textCursor();
       cursor.setPosition(cursor.selectionStart());
       QString houndCallLine = cursor.block().text();
 
@@ -18115,7 +18086,7 @@ void MainWindow::foxGenWaveform(int i,QString fm)
 
   if(superFoxTx) return;
 
-  ui->decodedTextBrowser2->displayTransmittedText(fm.trimmed(), txModeArg,
+  rxFrequencyDisplay ()->displayTransmittedText(fm.trimmed(), txModeArg,
         nfreq,m_bFastMode,m_TRperiod,m_config.superFox());
   QString t;
   t = t.asprintf(" Tx%d:  ",i+1);
@@ -18130,10 +18101,10 @@ void MainWindow::displayFoxTxMsgs()
     if(message.slot==1 && foxcom_.bSendMsg) {
       QString const freeText = QString::fromLatin1(foxcom_.textMsg,
           sizeof foxcom_.textMsg).trimmed();
-      ui->decodedTextBrowser2->displayTransmittedText(freeText, txModeArg,
+      rxFrequencyDisplay ()->displayTransmittedText(freeText, txModeArg,
              750,m_bFastMode,m_TRperiod,m_config.superFox());
     }
-    ui->decodedTextBrowser2->displayTransmittedText(message.text, txModeArg,
+    rxFrequencyDisplay ()->displayTransmittedText(message.text, txModeArg,
           750,m_bFastMode,m_TRperiod,m_config.superFox());
 
     QString prefix;
@@ -20441,7 +20412,7 @@ std::function<void()> MainWindow::beginBandActivityPeriod (QString const& timest
 
   // Hidden rows can still queue alerts. Only a visible row consumes the separator.
   bool const first = m_bandActivityPeriod.begin (context.sequenceStart.date (), timestamp, context.mode);
-  if (first) ui->decodedTextBrowser->new_period ();
+  if (first) bandActivityDisplay ()->new_period ();
   if (!m_config.insert_blank () || (fast && BlankLineInserted) || !m_bandActivityPeriod.separatorPending ()) return {};
   if (!fast && context.specOp == SpecOp::FOX)
     {
@@ -20468,7 +20439,7 @@ std::function<void()> MainWindow::beginBandActivityPeriod (QString const& timest
   return [this, separator, fast] {
     m_bandActivityPeriod.separatorInserted ();
     if (fast) BlankLineInserted = true;
-    ui->decodedTextBrowser->insertLineSpacer (separator);
+    bandActivityDisplay ()->insertLineSpacer (separator);
   };
 }
 
@@ -20491,7 +20462,7 @@ bool MainWindow::displayDecodedTextLine (DecodedText const& decodedtext, std::fu
                                          StateColors const& customRowColors, bool queueAlerts)
 {
   bool const cqOnly = queueAlerts && ui->cbCQonly->isVisible () && ui->cbCQonly->isChecked ();
-  auto const displayed = ui->decodedTextBrowser->displayDecodedText (
+  auto const displayed = bandActivityDisplay ()->displayDecodedText (
     bandActivityMessage (decodedtext, m_mode), m_config.my_callsign (), m_mode, m_config.DXCC (),
     m_logBook, m_currentBandPeriod, m_config.ppfx (), cqOnly, haveFSpread, fSpread, bDisplayPoints,
     m_points, distance, m_muted, &classification, showRow, customRowColors, queueAlerts, beforeRow);

@@ -471,7 +471,7 @@ bool BestSPApplicationTestController::run ()
           if (!startRequest (14080000, QString {"Migrated %1 with BP %2"}.arg (candidate, bypass ? "on" : "off")))
             return false;
           window_->ui->cbBypass->setChecked (bypass);
-          auto* pane = window_->ui->decodedTextBrowser;
+          auto* pane = window_->bandActivityDisplay ();
           pane->clear ();
           if (!record (payload)) return false;
           if (!require (pane->toPlainText ().contains (payload) == bypass,
@@ -489,7 +489,7 @@ bool BestSPApplicationTestController::run ()
   {
     if (!startRequest (14080000, "Keep callers visible with explicit display exclusions")) return false;
     auto& config = window_->m_config;
-    auto * pane = window_->ui->decodedTextBrowser;
+    auto * pane = window_->bandActivityDisplay ();
     auto * ignore_action = window_->ui->actionHideIgnored;
     auto * cq_only = window_->ui->cbCQonly;
     auto const ignored_before = ignore_action->isChecked ();
@@ -668,7 +668,7 @@ bool BestSPApplicationTestController::workedTodaySelections ()
           if (!startRequest (14080000, QString {"%1 Today with BP %2"}
                              .arg (ignore ? "Ignore" : "Hide", bypass ? "on" : "off"))) return false;
           window_->ui->cbBypass->setChecked (bypass);
-          auto * pane = window_->ui->decodedTextBrowser;
+          auto * pane = window_->bandActivityDisplay ();
           pane->clear ();
           if (!record ("CQ JA1ABC PM95")) return false;
           auto const samples = window_->decodeRuleSamples ();
@@ -821,7 +821,7 @@ bool BestSPApplicationTestController::previewRuleExamples ()
 bool BestSPApplicationTestController::hiddenDecodeAlert ()
 {
   QScopedValueRollback<bool> mute {m_muted, false};
-  auto * pane = window_->ui->decodedTextBrowser;
+  auto * pane = window_->bandActivityDisplay ();
   DecodedText const decode {"120000 -10  0.3 1900 +  K1ABC K8WNT -10"};
   auto display = [&] (bool cqOnly) {
     return pane->displayDecodedText (decode, "K1ABC", "FT4", false, window_->m_logBook,
@@ -937,12 +937,12 @@ bool BestSPApplicationTestController::customRowAndOverlayAcceptanceTest ()
   QColor const custom_row_bg {"#ffd76b"};
 
   auto verify_band_activity_row = [&] (QColor const& expected_row_bg, QString const& stage) {
-    window_->ui->decodedTextBrowser->erase ();
+    window_->bandActivityDisplay ()->erase ();
     if (!startRequest (14080000, stage) || !record ("CQ JA1ABC PM95")) return false;
     window_->setBestSPArmed (false);
     static_cast<ScriptedDecoderBackend *> (backend_)->complete ();
     if (!waitUntil ([this] {return !window_->decoderBusy ();}, "Decoder did not finish.")) return false;
-    auto const block = window_->ui->decodedTextBrowser->document ()->lastBlock ();
+    auto const block = window_->bandActivityDisplay ()->document ()->lastBlock ();
     auto format_at = [&block] (int offset) {
       QTextCursor cursor {block};
       cursor.setPosition (block.position () + offset + 1);
@@ -1135,13 +1135,13 @@ bool BestSPApplicationTestController::verifyRestartedV2Profile ()
   QColor const custom_row_bg {"#ffd76b"};
 
   window_->ui->cbBypass->setChecked (false);
-  window_->ui->decodedTextBrowser->erase ();
+  window_->bandActivityDisplay ()->erase ();
   if (!startRequest (14080000, scenario_) || !record ("CQ JA1ABC PM95")) return false;
   window_->setBestSPArmed (false);
   static_cast<ScriptedDecoderBackend *> (backend_)->complete ();
   if (!waitUntil ([this] {return !window_->decoderBusy ();}, "Restarted decoder did not finish.")) return false;
 
-  auto const block = window_->ui->decodedTextBrowser->document ()->lastBlock ();
+  auto const block = window_->bandActivityDisplay ()->document ()->lastBlock ();
   auto format_at = [&block] (int offset) {
     QTextCursor cursor {block};
     cursor.setPosition (block.position () + offset + 1);

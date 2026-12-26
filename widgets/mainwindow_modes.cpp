@@ -355,8 +355,8 @@ void MainWindow::setupFT8()
       // longer valid in SuperFox/Hound (where the target comes from the
       // Active Stations widget via the $VERIFY$ flow).  Erase them so the
       // user-trap surface is gone.  Reported by AF8C, 2026-05-03.
-      ui->decodedTextBrowser->erase ();
-      ui->decodedTextBrowser2->erase ();
+      bandActivityDisplay ()->erase ();
+      rxFrequencyDisplay ()->erase ();
     }
     on_sbSubmode_valueChanged(ui->sbSubmode->value());
     ui->cbHoldTxFreq->setChecked (HoldTxFreqStatus);
@@ -388,19 +388,19 @@ void MainWindow::setupFT8()
   ui->cbAutoSeq->setChecked(true);
   m_TRperiod=15.0;
   ui->sbFtol->setValue (m_settings->value ("Ftol_SF", 50).toInt()); // restore last used Ftol parameter
-  ui->rh_decodes_headings_label->setText("  UTC   dB   DT Freq    " + tr ("Message"));
+  ui->rh_decodes_widget->setHeadings ("  UTC   dB   DT Freq    " + tr ("Message"));
   m_wideGraph->setPeriod(m_TRperiod,m_nsps);
   if (!m_tci_audio) {
     m_modulator->setTRPeriod(m_TRperiod); // TODO - not thread safe
     m_detector->setTRPeriod(m_TRperiod); // marshals to the audio thread
   }
-  ui->rh_decodes_title_label->setText(tr ("Rx Frequency"));
+  ui->rh_decodes_widget->setTitle (tr ("Rx Frequency"));
   if(SpecOp::FOX==m_specOp) {
-    ui->lh_decodes_title_label->setText(tr ("Stations calling DXpedition %1").arg (m_config.my_callsign()));
-    ui->lh_decodes_headings_label->setText( "Call         Grid   dB  Freq   Dist Age Cont Score");
+    ui->lh_decodes_widget->setTitle (tr ("Stations calling DXpedition %1").arg (m_config.my_callsign()));
+    ui->lh_decodes_widget->setHeadings ( "Call         Grid   dB  Freq   Dist Age Cont Score");
   } else {
-    ui->lh_decodes_title_label->setText(tr ("Band Activity"));
-    ui->lh_decodes_headings_label->setText( "  UTC   dB   DT Freq    " + tr ("Message"));
+    ui->lh_decodes_widget->setTitle (tr ("Band Activity"));
+    ui->lh_decodes_widget->setHeadings ( "  UTC   dB   DT Freq    " + tr ("Message"));
   }
 
   applyModeUiState({ModeUiControl::TxFirst, ModeUiControl::TxFrequency,
@@ -1089,7 +1089,7 @@ void MainWindow::setupEcho()
   m_bFastMode=false;
   m_bFast9=false;
   WSPR_config(true);
-  ui->lh_decodes_headings_label->setText("  UTC    Hour    Level  Doppler  Width  Dgrd     N     Q     DF    SNR   dBerr   TS  EchoMsg");
+  ui->lh_decodes_widget->setHeadings ("  UTC    Hour    Level  Doppler  Width  Dgrd     N     Q     DF    SNR   dBerr   TS  EchoMsg");
   applyModeUiState({ModeUiControl::ClearAverage});
   setFastModeControls(false);
   ui->sbEchoAvg->values ({1, 2, 5, 10, 20, 50, 100});
@@ -1130,7 +1130,7 @@ void MainWindow::setupFreqCal()
   }
   setup_status_bar (true);
 //                               18:15:47      0  1  1500  1550.349     0.100    3.5   10.2
-  ui->lh_decodes_headings_label->setText("  UTC      Freq CAL Offset  fMeas       DF     Level   S/N");
+  ui->lh_decodes_widget->setHeadings ("  UTC      Freq CAL Offset  fMeas       DF     Level   S/N");
   ui->measure_check_box->setChecked (false);
   {
     QSignalBlocker const range {ui->freqcal_range_check_box};

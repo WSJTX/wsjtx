@@ -224,6 +224,7 @@ set (wsjtx_CXXSRCS
   Modulator/Modulator.cpp
   Detector/Detector.cpp
   widgets/logqso.cpp
+  widgets/DecodePane.cpp
   widgets/displaytext.cpp
   getfile.cpp
   Audio/soundout.cpp

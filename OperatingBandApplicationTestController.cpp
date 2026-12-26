@@ -956,11 +956,11 @@ bool OperatingBandApplicationTestController::echoMeasurements ()
   if (!transmit (start.addSecs (6))) return false;
   ui->autoButton->click ();
   if (!require (!w.m_auto && w.m_monitoring, "Monitor stopped before the last return.")) return false;
-  auto const before = ui->decodedTextBrowser->toPlainText ();
+  auto const before = w.bandActivityDisplay ()->toPlainText ();
   QFile log {w.m_config.writeable_data_dir ().filePath ("all_echo.txt")};
   auto const offset = log.size ();
   measure (true);
-  auto const line = ui->decodedTextBrowser->toPlainText ().mid (before.size ()).trimmed ();
+  auto const line = w.bandActivityDisplay ()->toPlainText ().mid (before.size ()).trimmed ();
   if (!require (!w.m_monitoring && echocom_.nsum == 2, "Last return lost the running average.")
       || !require (!line.isEmpty () && !line.contains ('\n'), "Expected one final Echo line.")
       || !require (log.open (QIODevice::ReadOnly | QIODevice::Text) && log.seek (offset)
@@ -983,9 +983,9 @@ bool OperatingBandApplicationTestController::echoMeasurements ()
   if (!require (echocom_.nsum == 1, "First return inherited audio from before transmission.")
       || !require (!w.m_auto && !w.m_monitoring,
                 "Disabling Tx after a completed return left another measurement pending.")) return false;
-  auto const completed = ui->decodedTextBrowser->toPlainText ();
+  auto const completed = w.bandActivityDisplay ()->toPlainText ();
   measure (false);
-  return require (echocom_.nsum == 1 && !silentSpectrum () && ui->decodedTextBrowser->toPlainText () == completed,
+  return require (echocom_.nsum == 1 && !silentSpectrum () && w.bandActivityDisplay ()->toPlainText () == completed,
                   "Queued audio changed the completed return after Monitor stopped.");
 }
 
