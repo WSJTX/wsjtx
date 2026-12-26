@@ -6878,12 +6878,16 @@ void MainWindow::trim_view (bool checked)
   } else {
       statusBar ()->addWidget(&auto_tx_label);
   }
-  if (m_mode != "FreqCal" && m_mode != "WSPR" && m_mode != "FST4W") {
-    ui->lh_decodes_title_label->setVisible(!checked);
-    ui->rh_decodes_title_label->setVisible(!checked);
-  }
+  updateDecodeTitles (!checked);
   ui->lh_decodes_headings_label->setVisible(!checked);
   ui->rh_decodes_headings_label->setVisible(!checked);
+}
+
+void MainWindow::updateDecodeTitles (bool menus)
+{
+  bool const showTitles = menus && !ui->rh_decodes_widget->isHidden ();
+  ui->lh_decodes_title_label->setVisible (showTitles);
+  ui->rh_decodes_title_label->setVisible (showTitles);
 }
 
 bool MainWindow::astroDataEnabled () const
@@ -13936,7 +13940,7 @@ void MainWindow::switch_mode (Mode mode)
   if(b) {
     ui->DX_controls_widget->setVisible(false);
     ui->rh_decodes_widget->setVisible (false);     // UR disable for AL + widescreen versions
-    ui->lh_decodes_title_label->setVisible(false);
+    updateDecodeTitles (current () == 1 || ui->cbMenus->isChecked ());
   }
   QTimer::singleShot (500, this, [=] {
     if (!(m_mode=="Echo" or ((m_mode=="Q65" or m_mode=="JT65") && m_config.decode_at_52s()))
@@ -13982,7 +13986,7 @@ void MainWindow::WSPR_config(bool b)
   if (liveEntry) ui->controls_stack_widget->setCurrentIndex(1);
   ui->QSO_controls_widget->setVisible (!b);
   ui->DX_controls_widget->setVisible (!b or (m_mode=="Echo"));
-  ui->lh_decodes_title_label->setVisible(!b and ui->cbMenus->isChecked());
+  updateDecodeTitles (current () == 1 || ui->cbMenus->isChecked ());
   ui->logQSOButton->setVisible(!b);
   updateDecodeControls ();
   bool bFST4W=(m_mode=="FST4W");

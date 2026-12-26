@@ -1050,6 +1050,7 @@ private:
   void auto_sequence (DecodedText const& message, unsigned start_tolerance, unsigned stop_tolerance,
                       bool excludeCqReply = false);
   void trim_view (bool b);
+  void updateDecodeTitles (bool menus);
   void foxTest();
   void setColorHighlighting();
   void chkFT4();

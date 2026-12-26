@@ -96,5 +96,50 @@ QString MainWindow::checkCompanionPanelsTest ()
   ui->actionLiveCQView->trigger ();
   if (!m_liveCQViewDock->isFloating () || !ui->actionLiveCQView->isChecked ())
     return "A closed tab did not reopen as a floating window after reset.";
-  return {};
+  auto const layout = [] { QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest); };
+  QStringList failures;
+  manager->addDockWidget (ads::BottomDockWidgetArea, m_wideGraphDock);
+  area = manager->addDockWidget (ads::RightDockWidgetArea, m_activeStationsDock);
+  manager->addDockWidgetTabToArea (m_liveCQViewDock, area);
+  for (auto * mode : {ui->actionEcho, ui->actionWSPR, ui->actionFST4W, ui->actionFreqCal,
+                      ui->actionCW, ui->actionJTTY, ui->actionMSK144, ui->actionQ65,
+                      ui->actionJT65, ui->actionJT9, ui->actionJT4, ui->actionFST4,
+                      ui->actionFT4, ui->actionFT8})
+    {
+      mode->trigger ();
+      if (!mode->isChecked () || mode->objectName () != "action" + m_mode)
+        return "Could not enter " + mode->text ();
+      bool const twoPanes = mode != ui->actionEcho && mode != ui->actionWSPR
+        && mode != ui->actionFST4W && mode != ui->actionFreqCal;
+      resize (1346, mode == ui->actionCW || mode == ui->actionJTTY ? 900 : 757);
+      layout ();
+      auto const checkView = [&] (QString const& step, bool menus) {
+        layout ();
+        bool const titles = menus && twoPanes;
+        if (ui->lh_decodes_title_label->isVisible () != titles
+            || ui->rh_decodes_title_label->isVisible () != titles
+            || ui->rh_decodes_title_label->isHidden () == titles)
+          failures << mode->text () + " has incorrect decode titles " + step;
+      };
+      checkView ("on entry", true);
+      ui->cbMenus->setChecked (false);
+      checkView ("without Menus", false);
+      ui->cbMenus->setChecked (true);
+      checkView ("after restoring Menus", true);
+      ui->actionSWL_Mode->trigger ();
+      checkView ("in SWL", true);
+      ui->actionSWL_Mode->trigger ();
+      checkView ("after leaving SWL", true);
+    }
+  ui->cbMenus->setChecked (false);
+  ui->actionSWL_Mode->trigger ();
+  ui->actionFT4->trigger ();
+  layout ();
+  if (!ui->lh_decodes_title_label->isVisible () || !ui->rh_decodes_title_label->isVisible ())
+    failures << "Changing mode in SWL with Menus off hid the decode titles.";
+  ui->actionSWL_Mode->trigger ();
+  ui->actionFT8->trigger ();
+  ui->cbMenus->setChecked (true);
+  layout ();
+  return failures.join ('\n');
 }
