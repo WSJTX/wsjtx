@@ -1,6 +1,8 @@
 #include "echograph.h"
+#include "DockWorkspace.hpp"
 #include "WindowGeometryGuard.hpp"
 #include "commons.h"
+#include <QMainWindow>
 #include <QSettings>
 #include <QApplication>
 #include <QKeyEvent>
@@ -14,6 +16,24 @@
 #include "PerformanceTrace.hpp"
 
 #define NSMAX2 1366
+
+ads::CDockWidget * EchoGraph::addToWorkspace (DockWorkspace& workspace)
+{
+  return workspace.addStandalonePanel (
+      {"echoGraphDock", tr ("Echo Graph"),
+       ads::TopDockWidgetArea | ads::BottomDockWidgetArea,
+       "EchoGraph/geometry", size (), DockWorkspace::FloatingPlacement::ScreenCenter,
+       [this] { saveSettings (); }, DockWorkspace::EscapePolicy::CloseFloatingPanel}, this, *m_settings);
+}
+
+void EchoGraph::showEvent (QShowEvent * event)
+{
+  bool const docked = qobject_cast<QMainWindow *> (window ());
+  setMaximumSize (docked ? QSize {QWIDGETSIZE_MAX, QWIDGETSIZE_MAX} : QSize {2048, 880});
+  ui->echoPlot->setMinimumHeight (docked ? 100 : 200);
+  ui->echoPlot->setMaximumHeight (docked ? QWIDGETSIZE_MAX : 800);
+  QWidget::showEvent (event);
+}
 
 EchoGraph::EchoGraph(QSettings * settings, QWidget *parent) :
   QWidget {parent},
@@ -41,9 +61,8 @@ EchoGraph::EchoGraph(QSettings * settings, QWidget *parent) :
     }
   ui->cbBaseline->setFocusPolicy (Qt::StrongFocus);
   ui->pbColors->setFocusPolicy (Qt::StrongFocus);
-  setMaximumWidth(2048);
-  setMaximumHeight(880);
-  ui->echoPlot->setMaximumHeight(800);
+  setMaximumSize (2048, 880);
+  ui->echoPlot->setMaximumHeight (800);
 
 //Restore user's settings
   m_settings->beginGroup("EchoGraph");
@@ -70,7 +89,7 @@ EchoGraph::EchoGraph(QSettings * settings, QWidget *parent) :
 
 EchoGraph::~EchoGraph()
 {
-  saveSettings();
+  if (isWindow ()) saveSettings ();
 }
 
 void EchoGraph::closeEvent (QCloseEvent * e)

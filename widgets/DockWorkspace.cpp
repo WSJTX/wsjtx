@@ -239,6 +239,10 @@ namespace
     }
   };
 
+  bool has_own_floating_window (ads::CDockWidget const * dock);
+
+  void update_floating_bounds (ads::CFloatingDockContainer * floating);
+
   class DockWidget final : public ContentHeightDock
   {
   public:
@@ -263,6 +267,12 @@ namespace
       if (widget () && spec.saveSettings) spec.saveSettings ();
     }
 
+    void saveFloatingGeometry (QSettings& settings) const
+    {
+      if (standalone && has_own_floating_window (this))
+        settings.setValue (spec.legacyGeometryKey, floatingDockContainer ()->saveGeometry ());
+    }
+
     void updateTitle ()
     {
       auto const appName = QApplication::applicationName ();
@@ -274,12 +284,16 @@ namespace
     }
 
     DockWorkspace::PanelSpec const spec;
+    bool standalone {false};
 
   protected:
     bool event (QEvent * event) override
     {
       bool const handled = ContentHeightDock::event (event);
       if (event->type () == QEvent::ParentChange) updateTitle ();
+      if ((event->type () == QEvent::Show || event->type () == QEvent::LayoutRequest)
+          && isVisible () && standalone && isInFloatingContainer ())
+        update_floating_bounds (floatingDockContainer ());
       if (event->type () == QEvent::Show && isInFloatingContainer () && isCurrentTab ())
         {
           auto * floating = floatingDockContainer ();
@@ -305,6 +319,30 @@ namespace
       ads::CDockWidget::keyPressEvent (event);
     }
   };
+
+  void update_floating_bounds (ads::CFloatingDockContainer * floating)
+  {
+    auto const docks = floating->dockWidgets ();
+    QSize maximum {QWIDGETSIZE_MAX, QWIDGETSIZE_MAX};
+    for (auto * item : docks)
+      {
+        auto * dock = dynamic_cast<DockWidget *> (item);
+        if (!dock || !dock->standalone || !dock->isVisible () || !dock->dockAreaWidget ()) continue;
+        auto * area = dock->dockAreaWidget ();
+        auto * content = dock->widget ();
+        // ADS caches the content hint on insertion, before the graph changes
+        // its plot height. Include styled borders without sampling a resize in progress.
+        QMargins margins;
+        for (QWidget * parent = dock; parent; parent = parent == floating ? nullptr : parent->parentWidget ())
+          margins += parent->contentsMargins ();
+        QSize extra {margins.left () + margins.right (), margins.top () + margins.bottom ()};
+        if (area->titleBar ()->isVisible ()) extra.rheight () += area->titleBar ()->minimumSizeHint ().height ();
+        auto const minimum = content->minimumSizeHint () + extra;
+        if (area->minimumSize () != minimum) area->setMinimumSize (minimum);
+        if (docks.size () == 1) maximum = (content->maximumSize () + extra).boundedTo (maximum);
+      }
+    if (floating->maximumSize () != maximum) floating->setMaximumSize (maximum);
+  }
 
   using TabGroup = DockWorkspace::TabGroup;
 
@@ -655,6 +693,10 @@ DockWorkspace::DockWorkspace (QMainWindow& mainWindow)
                           floating->setWindowFlags (flags);
                         }
                       styleSync->applyTo (floating);
+                      auto * container = floating->dockContainer ();
+                      auto update = [floating] { update_floating_bounds (floating); };
+                      QObject::connect (container, &ads::CDockContainerWidget::dockAreasAdded, floating, update);
+                      QObject::connect (container, &ads::CDockContainerWidget::dockAreasRemoved, floating, update);
                     });
 
   QObject::connect (manager, &ads::CDockManager::dockAreaCreated, manager,
@@ -699,6 +741,16 @@ ads::CDockWidget * DockWorkspace::addPanel (PanelSpec spec, QWidget * content)
   return dock;
 }
 
+ads::CDockWidget * DockWorkspace::addStandalonePanel (PanelSpec spec, QWidget * content, QSettings& settings)
+{
+  auto * dock = static_cast<DockWidget *> (addPanel (std::move (spec), content));
+  dock->standalone = true;
+  QObject::connect (dock, &ads::CDockWidget::closed, &settings, [manager = m_manager, dock, &settings] {
+    if (!manager->restoringLayout) dock->saveFloatingGeometry (settings);
+  });
+  return dock;
+}
+
 ads::CDockManager * DockWorkspace::manager () const
 {
   return m_manager;
@@ -707,6 +759,8 @@ ads::CDockManager * DockWorkspace::manager () const
 void DockWorkspace::saveLayout (QSettings& settings) const
 {
   settings.setValue (state_key, m_manager->saveState (state_version));
+  for (auto * dock : m_manager->panels)
+    if (dock->isVisible ()) dock->saveFloatingGeometry (settings);
 }
 
 void DockWorkspace::savePanelSettings () const
@@ -843,14 +897,15 @@ void DockWorkspace::hideFloatingWindows ()
   for (auto * floating : m_manager->floatingWidgets ()) floating->hide ();
 }
 
-void DockWorkspace::resetLayout ()
+void DockWorkspace::resetLayout (QList<ads::CDockWidget *> const& openGraphs)
 {
   QScopedValueRollback<bool> const restoring {m_manager->restoringLayout, true};
   m_manager->selectedTabs.clear ();
   m_manager->setDragSource (nullptr);
   for (auto * dock : m_manager->panels)
     {
-      bool const keepClosed = dock->spec.tabGroup == TabGroup::Companions && dock->isClosed ();
+      bool const keepClosed = dock->isClosed ()
+        && (!openGraphs.isEmpty () ? !openGraphs.contains (dock) : dock->spec.tabGroup == TabGroup::Companions);
       float_panel (dock);
       auto * floating = dock->floatingDockContainer ();
       floating->setWindowState (Qt::WindowNoState);

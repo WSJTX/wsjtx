@@ -3,6 +3,7 @@
 
 #include <functional>
 
+#include <QList>
 #include <QPoint>
 #include <QSize>
 #include <QString>
@@ -45,6 +46,8 @@ public:
 
   // Panels start hidden and floating. Only members of the same non-None group can share tabs.
   ads::CDockWidget * addPanel (PanelSpec spec, QWidget * content);
+  // Preserve standalone size limits and geometry when the panel floats on its own.
+  ads::CDockWidget * addStandalonePanel (PanelSpec spec, QWidget * content, QSettings& settings);
   ads::CDockManager * manager () const;
 
   void saveLayout (QSettings& settings) const;
@@ -52,7 +55,7 @@ public:
   bool restoreLayout (QSettings const& settings);
   // Apply after mode and View settings have reopened the startup panels.
   void restoreTabSelection ();
-  void resetLayout ();
+  void resetLayout (QList<ads::CDockWidget *> const& openGraphs = {});
   void hideFloatingWindows ();
 
   static void ensureVisible (ads::CDockWidget * dock);

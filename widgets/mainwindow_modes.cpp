@@ -43,17 +43,16 @@ void MainWindow::reconcileModeSpectrumProfile ()
   if (profile.primary == PrimarySpectrum::Fast)
     {
       DockWorkspace::hide (m_wideGraphDock);
-      if (m_fastGraph->isMinimized ()) m_fastGraph->showNormal ();
-      else m_fastGraph->show ();
+      DockWorkspace::ensureVisible (m_fastGraphDock);
     }
   else
     {
-      m_fastGraph->hide ();
+      DockWorkspace::hide (m_fastGraphDock);
       DockWorkspace::ensureVisible (m_wideGraphDock);
     }
 
-  if (profile.echoSupplement) m_echoGraph->show ();
-  else m_echoGraph->hide ();
+  if (profile.echoSupplement) DockWorkspace::ensureVisible (m_echoGraphDock);
+  else DockWorkspace::hide (m_echoGraphDock);
 }
 
 void MainWindow::requestModeChange (ModeEntry::Request request, std::function<void()> setup)
@@ -848,7 +847,7 @@ void MainWindow::setupCW()
     }
   m_wideGraph->setRxFreq(ui->RxFreqSpinBox_2->value());
   m_wideGraph->setTol(ui->sbFtol_2->value());
-  m_fastGraph->hide();
+  DockWorkspace::hide (m_fastGraphDock);
   DockWorkspace::ensureVisible (m_wideGraphDock);
   setDecodeHeadings("", "");
   updateJttyPttStateLabel();

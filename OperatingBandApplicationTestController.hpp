@@ -28,6 +28,7 @@ private:
   bool echoReady () const;
   bool echoMeasurements ();
   bool echoTune ();
+  bool spectrumGraphs ();
   bool dopplerTracking ();
   void startTransverterStartup ();
   void sampleTransverterStartup ();

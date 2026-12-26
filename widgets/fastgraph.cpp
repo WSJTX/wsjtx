@@ -1,7 +1,9 @@
 #include "fastgraph.h"
+#include "DockWorkspace.hpp"
 #include "WindowGeometryGuard.hpp"
 
 #include "commons.h"
+#include <QMainWindow>
 #include <QSettings>
 #include <QApplication>
 #include <QKeyEvent>
@@ -16,6 +18,22 @@
 #include "moc_fastgraph.cpp"
 
 #define NSMAX2 1366
+
+ads::CDockWidget * FastGraph::addToWorkspace (DockWorkspace& workspace)
+{
+  return workspace.addStandalonePanel (
+      {"fastGraphDock", tr ("Fast Graph"),
+       ads::TopDockWidgetArea | ads::BottomDockWidgetArea,
+       "FastGraph/geometry", sizeHint (), DockWorkspace::FloatingPlacement::ScreenCenter,
+       [this] { saveSettings (); }, DockWorkspace::EscapePolicy::CloseFloatingPanel}, this, *m_settings);
+}
+
+void FastGraph::showEvent (QShowEvent * event)
+{
+  bool const docked = qobject_cast<QMainWindow *> (window ());
+  ui->fastPlot->setMinimumHeight (docked ? 140 : ui->fastPlot->minimumSizeHint ().height ());
+  QWidget::showEvent (event);
+}
 
 FastGraph::FastGraph(QSettings * settings, QWidget *parent) :
   QWidget {parent},

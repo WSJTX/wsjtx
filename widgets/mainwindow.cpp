@@ -4,6 +4,7 @@
 #include "Theme.hpp"
 #include "CentralLayout.hpp"
 #include "DockWorkspace.hpp"
+#include "ModeSpectrumProfile.hpp"
 #include "RoundRobinSelection.hpp"
 #include "FastDecode.hpp"
 
@@ -635,8 +636,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_WSPR_band_hopping {m_settings, &m_config, this},
   m_rigErrorMessageBox {MessageBox::Critical, tr ("Rig Control Error")
       , MessageBox::Cancel | MessageBox::Ok | MessageBox::Retry, this},
-  m_echoGraph (new EchoGraph(m_settings)),
-  m_fastGraph (new FastGraph(m_settings)),
   m_logDlg (new LogQSO (program_title (), m_settings, &m_config, &m_logBook, this)),
   m_callRosterModel {std::make_unique<CallRosterModel> ()},
   m_dialFreqRxWSPR {0},
@@ -795,6 +794,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_dockWorkspace = std::make_unique<DockWorkspace> (*this);
   m_wideGraph = new WideGraph {m_settings, this};
   m_wideGraphDock = m_wideGraph->addToWorkspace (*m_dockWorkspace);
+  m_fastGraph = new FastGraph {m_settings, this};
+  m_fastGraphDock = m_fastGraph->addToWorkspace (*m_dockWorkspace);
+  m_echoGraph = new EchoGraph {m_settings, this};
+  m_echoGraphDock = m_echoGraph->addToWorkspace (*m_dockWorkspace);
   registerCompanionPanels ();
   if (m_theme.hasExternalStyleSheet ()) m_config.set_interface_theme_custom_stylesheet_notice ();
   ui->pbBestSP->setStatusTip (ui->pbBestSP->accessibleDescription ());
@@ -1083,8 +1086,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (this, &MainWindow::finished, this, [this] {
     m_dockWorkspace->hideFloatingWindows ();
   });
-  connect (this, &MainWindow::finished, m_echoGraph.data (), &EchoGraph::close);
-  connect (this, &MainWindow::finished, m_fastGraph.data (), &FastGraph::close);
 
   // setup the log QSO dialog
   connect (m_logDlg.data (), &LogQSO::acceptQSO, this, &MainWindow::acceptQSO);
@@ -6687,19 +6688,23 @@ void MainWindow::on_actionReset_Window_Layout_triggered ()
 {
   {
     QScopedValueRollback<bool> const guard {m_arrangingCompanions, true};
-    m_dockWorkspace->resetLayout ();
+    auto const profile = modeSpectrumProfile (m_mode, m_bFast9, m_config.enable_VHF_features (), m_nSubMode);
+    QList<ads::CDockWidget *> openGraphs {
+      profile.primary == PrimarySpectrum::Fast ? m_fastGraphDock : m_wideGraphDock};
+    if (profile.echoSupplement) openGraphs.append (m_echoGraphDock);
+    m_dockWorkspace->resetLayout (openGraphs);
   }
   updateCompanionActivity ();
 }
 
 void MainWindow::on_actionEcho_Graph_triggered()
 {
-  m_echoGraph->showNormal();
+  DockWorkspace::activate (m_echoGraphDock);
 }
 
 void MainWindow::on_actionFast_Graph_triggered()
 {
-  m_fastGraph->showNormal();
+  DockWorkspace::activate (m_fastGraphDock);
 }
 
 void MainWindow::on_actionSolve_FreqCal_triggered()
@@ -14393,8 +14398,6 @@ void MainWindow::on_actionErase_WSPR_hashtable_triggered()
 
 void MainWindow::saveToolWindowSettings ()
 {
-  if (m_fastGraph) m_fastGraph->saveSettings ();
-  if (m_echoGraph) m_echoGraph->saveSettings ();
   if (m_msgAvgWidget) m_msgAvgWidget->write_settings ();
   if (m_sunNoiseDialog) m_sunNoiseDialog->write_settings ();
   if (m_foxLogWindow) m_foxLogWindow->write_settings ();

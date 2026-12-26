@@ -1455,6 +1455,10 @@ if (WSJT_ENABLE_TESTS)
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_ECHO=1"
     LABELS "gui;frequency-control;integration"
     PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_spectrum_graphs 60 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-SPECTRUM-GRAPHS)
+  set_tests_properties (test_wsjtx_spectrum_graphs PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_SPECTRUM_GRAPHS_TEST=1"
+    LABELS "gui;integration")
   wsjt_gui_test (test_wsjtx_echo_tune 60 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-ECHO-TUNE)
   set_tests_properties (test_wsjtx_echo_tune PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_ECHO_TUNE_TEST=1"

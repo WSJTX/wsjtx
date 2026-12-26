@@ -13,6 +13,12 @@ namespace Ui {
 }
 
 class QSettings;
+class DockWorkspace;
+
+namespace ads
+{
+  class CDockWidget;
+}
 class QCloseEvent;
 class QKeyEvent;
 
@@ -22,6 +28,7 @@ class FastGraph : public QWidget
 
 public:
   explicit FastGraph(QSettings *, QWidget *parent = 0);
+  ads::CDockWidget * addToWorkspace (DockWorkspace& workspace);
   ~FastGraph ();
 
   void   plotSpec(bool diskData, int UTCdisk);
@@ -40,6 +47,7 @@ private slots:
   void on_pbAutoLevel_clicked();
 
 protected:
+  void showEvent (QShowEvent *) override;
   void closeEvent (QCloseEvent *) override;
   void keyPressEvent (QKeyEvent *) override;
 

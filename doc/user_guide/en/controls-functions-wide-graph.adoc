@@ -130,14 +130,21 @@ some controls and labels.  To enable this feature uncheck the box
 labeled *Controls* at top left of the *Wide Graph* window, or the box 
 *Menus* to the right of the *Tune* button on the Main Window.
 
-The *Wide Graph* starts as a separate floating window, but you can
-dock it above or below the Main Window by dragging its title bar over
-the Main Window until the drop arrows appear and releasing on the top
-or bottom arrow, then resizing the divider between them.
+*Wide Graph*, *Fast Graph*, and *Echo Graph* start as separate floating
+windows.  Drag a graph's title bar over the Main Window until the drop
+arrows appear, then release on the top or bottom arrow.  Drag the
+divider to adjust the graph's height.
 Drag the docked title bar back out, double-click it, or click its
 undock button to float it again, or choose *View -> Reset Window
-Layout* to restore the default floating layout.  Pressing *Esc* closes
-the *Wide Graph* when floating and passes through to the Main Window
-when docked.  Because decoding occurs only within the displayed
-frequency range, narrowing a docked *Wide Graph* can reduce the
+Layout* to restore the floating graphs for the current mode.  In Echo
+mode this reopens both graphs.  Pressing *Esc* closes
+a floating graph and passes through to the Main Window when docked.
+
+_WSJT-X_ remembers each graph's position when you switch modes.
+MSK144 shows *Fast Graph* in place of *Wide Graph*.  Echo shows both
+*Wide Graph* and *Echo Graph*.  On a short screen, hide the *Wide Graph*
+controls to make room for both plots.
+
+Because decoding occurs only within the displayed frequency range,
+narrowing a docked *Wide Graph* can reduce the
 decoded bandwidth unless you adjust *Bins/Pixel* or enable *Auto* first.

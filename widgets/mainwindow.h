@@ -1330,6 +1330,10 @@ private:
   std::unique_ptr<DockWorkspace> m_dockWorkspace;
   ads::CDockWidget * m_wideGraphDock {nullptr};
   QPointer<WideGraph> m_wideGraph;
+  ads::CDockWidget * m_fastGraphDock {nullptr};
+  QPointer<FastGraph> m_fastGraph;
+  ads::CDockWidget * m_echoGraphDock {nullptr};
+  QPointer<EchoGraph> m_echoGraph;
   ads::CDockWidget * m_activeStationsDock {nullptr};
   ads::CDockWidget * m_heardByDock {nullptr};
   ads::CDockWidget * m_liveCQViewDock {nullptr};
@@ -1408,8 +1412,6 @@ private:
   bool iqTxKeyed () const;                 // a transmission, PTT request or rig tune is under way
   std::optional<int> iqStoredTxAntenna (QString const& band) const;   // the confirmed port of a band, if valid
   QAction * m_actionIqSpectrum {nullptr};
-  QScopedPointer<EchoGraph> m_echoGraph;
-  QScopedPointer<FastGraph> m_fastGraph;
   QScopedPointer<LogQSO> m_logDlg;
   QScopedPointer<Astro> m_astroWidget;
   QScopedPointer<SunNoiseDialog> m_sunNoiseDialog;

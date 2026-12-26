@@ -13,17 +13,25 @@ namespace Ui {
 }
 
 class QSettings;
+class DockWorkspace;
+
+namespace ads
+{
+  class CDockWidget;
+}
 
 class EchoGraph : public QWidget
 {
   Q_OBJECT
 
 protected:
+  void showEvent (QShowEvent *) override;
   void closeEvent (QCloseEvent *) override;
   void keyPressEvent (QKeyEvent *) override;
 
 public:
   explicit EchoGraph(QSettings *, QWidget *parent = 0);
+  ads::CDockWidget * addToWorkspace (DockWorkspace& workspace);
   ~EchoGraph();
 
   void   plotSpec();

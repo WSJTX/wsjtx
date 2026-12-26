@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <QImage>
+#include <QMainWindow>
+#include <QSlider>
 #include <QMouseEvent>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -14,7 +16,11 @@
 #include <algorithm>
 #include <cmath>
 
+#include "DockManager.h"
+#include "DockWidget.h"
+#include "FloatingDockContainer.h"
 #include "ToolWindowTestHost.hpp"
+#include "widgets/DockWorkspace.hpp"
 #include "widgets/echograph.h"
 #include "widgets/echoplot.h"
 #include "widgets/fastgraph.h"
@@ -122,7 +128,201 @@ class TestGraphWindows final : public QObject
     QCOMPARE (settings.value (key).toByteArray (), saved);
   }
 
+  template<typename Graph>
+  void checkWorkspace (QString const& group, ads::DockWidgetArea edge)
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    auto const key = group + "/geometry";
+    QWidget legacy;
+    legacy.resize (680, 305);
+    settings.setValue (key, legacy.saveGeometry ());
+    QByteArray floatingGeometry;
+    {
+      QMainWindow window;
+      window.setCentralWidget (new QWidget);
+      DockWorkspace workspace {window};
+      auto * graph = new Graph {&settings, &window};
+      auto * dock = graph->addToWorkspace (workspace);
+      QVERIFY (!workspace.restoreLayout (settings));
+      QVERIFY (!graph->isWindow ());
+      QVERIFY (dock->isClosed ());
+      auto * host = dock->floatingDockContainer ();
+      QVERIFY (host);
+      QCOMPARE (host->size (), legacy.size ());
+      DockWorkspace::activate (dock);
+      host->resize (100, 100);
+      QVERIFY (graph->width () >= graph->minimumSizeHint ().width ());
+      QVERIFY (graph->height () >= graph->minimumSizeHint ().height ());
+      host->resize (700, 350);
+      floatingGeometry = host->saveGeometry ();
+      QTest::keyClick (graph, Qt::Key_Escape);
+      QVERIFY (dock->isClosed ());
+      QCOMPARE (settings.value (key).toByteArray (), floatingGeometry);
+
+      DockWorkspace::activate (dock);
+      workspace.manager ()->addDockWidget (edge, dock);
+      window.resize (2450, 480);
+      window.show ();
+      QTRY_VERIFY (graph->isVisible () && graph->window () == &window);
+      QTRY_VERIFY (graph->width () > 2048);
+      if (auto * plot = graph->template findChild<EPlotter *> ())
+        {
+          QTRY_COMPARE (plot->plotWidth (), plot->width ());
+        }
+      QTest::keyClick (graph, Qt::Key_Escape);
+      QVERIFY (!dock->isClosed ());
+      auto * gain = graph->template findChild<QSlider *> ("gainSlider");
+      QVERIFY (gain);
+      gain->setValue (7);
+      workspace.saveLayout (settings);
+      workspace.savePanelSettings ();
+      QCOMPARE (settings.value (group + "/PlotGain").toInt (), 7);
+      QCOMPARE (settings.value (key).toByteArray (), floatingGeometry);
+    }
+    QMainWindow window;
+    window.setCentralWidget (new QWidget);
+    DockWorkspace workspace {window};
+    auto * graph = new Graph {&settings, &window};
+    auto * dock = graph->addToWorkspace (workspace);
+    QVERIFY (workspace.restoreLayout (settings));
+    QVERIFY (dock->isClosed ());
+    window.show ();
+    DockWorkspace::ensureVisible (dock);
+    QTRY_COMPARE (graph->window (), &window);
+    QVERIFY (graph->isVisible ());
+    auto * gain = graph->template findChild<QSlider *> ("gainSlider");
+    QVERIFY (gain);
+    QCOMPARE (gain->value (), 7);
+    workspace.resetLayout ({dock});
+    QVERIFY (dock->isFloating ());
+    QCOMPARE (settings.value (key).toByteArray (), floatingGeometry);
+  }
+
 private slots:
+  void upgradeGraphLayout ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    auto addPreviousPanels = [] (DockWorkspace& workspace) {
+      auto * wide = workspace.addPanel ({"wideGraphDock", "Wide Graph",
+          ads::TopDockWidgetArea | ads::BottomDockWidgetArea, "WideGraph/geometry", {700, 250},
+          DockWorkspace::FloatingPlacement::BesideMainWindow, {}, DockWorkspace::EscapePolicy::CloseFloatingPanel},
+          new QWidget);
+      for (auto name : {"activeStationsDock", "heardByDock", "liveCQViewDock"})
+        workspace.addPanel ({name, name, ads::LeftDockWidgetArea | ads::RightDockWidgetArea | ads::BottomDockWidgetArea,
+            {}, {320, 240}, DockWorkspace::FloatingPlacement::ScreenCenter, {},
+            DockWorkspace::EscapePolicy::CloseFloatingPanel, DockWorkspace::TabGroup::Companions}, new QWidget);
+      return wide;
+    };
+    {
+      QMainWindow window;
+      window.setCentralWidget (new QWidget);
+      DockWorkspace workspace {window};
+      auto * wide = addPreviousPanels (workspace);
+      workspace.manager ()->addDockWidget (ads::TopDockWidgetArea, wide);
+      DockWorkspace::ensureVisible (wide);
+      workspace.saveLayout (settings);
+    }
+    QWidget legacy;
+    legacy.resize (677, 311);
+    auto const fastGeometry = legacy.saveGeometry ();
+    settings.setValue ("FastGraph/geometry", fastGeometry);
+    legacy.resize (693, 329);
+    settings.setValue ("EchoGraph/geometry", legacy.saveGeometry ());
+
+    QMainWindow window;
+    window.setCentralWidget (new QWidget);
+    DockWorkspace workspace {window};
+    auto * fast = (new FastGraph {&settings, &window})->addToWorkspace (workspace);
+    auto * echo = (new EchoGraph {&settings, &window})->addToWorkspace (workspace);
+    auto * wide = addPreviousPanels (workspace);
+    workspace.restoreLayout (settings);
+    QCOMPARE (wide->dockContainer (), workspace.manager ());
+    QVERIFY (fast->isClosed () && fast->floatingDockContainer ());
+    QVERIFY (echo->isClosed () && echo->floatingDockContainer ());
+    QCOMPARE (fast->floatingDockContainer ()->size (), QSize (677, 311));
+    QCOMPARE (echo->floatingDockContainer ()->size (), QSize (693, 329));
+    DockWorkspace::ensureVisible (wide);
+    // An unused host can have different geometry after screen fitting.
+    fast->floatingDockContainer ()->resize (700, 360);
+    settings.remove ("EchoGraph/geometry");
+    workspace.saveLayout (settings);
+    workspace.savePanelSettings ();
+    QCOMPARE (settings.value ("FastGraph/geometry").toByteArray (), fastGeometry);
+    QVERIFY (!settings.contains ("EchoGraph/geometry"));
+  }
+
+  void floatingGraphBounds ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    QMainWindow window;
+    window.setCentralWidget (new QWidget);
+    DockWorkspace workspace {window};
+    auto * graph = new EchoGraph {&settings, &window};
+    auto * echo = graph->addToWorkspace (workspace);
+    auto * fast = (new FastGraph {&settings, &window})->addToWorkspace (workspace);
+    workspace.restoreLayout (settings);
+    window.show ();
+    DockWorkspace::ensureVisible (echo);
+    auto * host = echo->floatingDockContainer ();
+    QVERIFY (host);
+    auto checkBounds = [&] {
+      QTRY_VERIFY (host->minimumSize ().width () >= graph->minimumSizeHint ().width ());
+      host->resize (100, 100);
+      QTRY_COMPARE (graph->width (), graph->minimumSizeHint ().width ());
+      QTRY_VERIFY (graph->height () >= graph->minimumSizeHint ().height ());
+      host->resize (2500, 1100);
+      QTRY_COMPARE (graph->size (), QSize (2048, 880));
+      QVERIFY (host->width () < 2500 && host->height () < 1100);
+    };
+    checkBounds ();
+    host->resize (710, 380);
+    workspace.saveLayout (settings);
+    auto const saved = host->saveGeometry ();
+    QCOMPARE (settings.value ("EchoGraph/geometry").toByteArray (), saved);
+    DockWorkspace::ensureVisible (fast);
+    host->dockContainer ()->addDockWidget (ads::BottomDockWidgetArea, fast);
+    QCOMPARE (host->dockWidgets ().size (), 2);
+    QTRY_VERIFY (host->minimumSize ().height () >= graph->minimumSizeHint ().height ()
+                 + fast->widget ()->minimumSizeHint ().height ());
+    host->resize (100, 100);
+    for (auto * panel : {echo, fast})
+      {
+        auto * content = panel->widget ();
+        QTRY_VERIFY (content->width () >= content->minimumSizeHint ().width ());
+        QTRY_VERIFY (content->height () >= content->minimumSizeHint ().height ());
+      }
+    host->resize (2500, 1100);
+    QCOMPARE (host->size (), QSize (2500, 1100));
+    workspace.saveLayout (settings);
+    QCOMPARE (settings.value ("EchoGraph/geometry").toByteArray (), saved);
+    workspace.manager ()->addDockWidget (ads::BottomDockWidgetArea, fast);
+    QCOMPARE (host->dockWidgets ().size (), 1);
+    checkBounds ();
+
+    workspace.manager ()->addDockWidget (ads::TopDockWidgetArea, echo);
+    window.resize (2700, 1300);
+    QTRY_VERIFY (graph->width () > 2048);
+    host = workspace.manager ()->addDockWidgetFloating (echo);
+    QVERIFY (host);
+    DockWorkspace::ensureVisible (echo);
+    checkBounds ();
+  }
+
+  void graphWorkspace ()
+  {
+    for (auto edge : {ads::TopDockWidgetArea, ads::BottomDockWidgetArea})
+      {
+        checkWorkspace<FastGraph> ("FastGraph", edge);
+        checkWorkspace<EchoGraph> ("EchoGraph", edge);
+      }
+  }
+
   void keyboardNavigation ()
   {
     QTemporaryDir directory;
