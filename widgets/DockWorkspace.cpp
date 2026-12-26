@@ -24,6 +24,7 @@
 #include <QSettings>
 #include <QSize>
 #include <QSplitter>
+#include <QStyle>
 #include <QTimer>
 #include <QXmlStreamReader>
 
@@ -332,16 +333,33 @@ namespace
         auto * content = dock->widget ();
         // ADS caches the content hint on insertion, before the graph changes
         // its plot height. Include styled borders without sampling a resize in progress.
-        QMargins margins;
-        for (QWidget * parent = dock; parent; parent = parent == floating ? nullptr : parent->parentWidget ())
-          margins += parent->contentsMargins ();
-        QSize extra {margins.left () + margins.right (), margins.top () + margins.bottom ()};
-        if (area->titleBar ()->isVisible ()) extra.rheight () += area->titleBar ()->minimumSizeHint ().height ();
-        auto const minimum = content->minimumSizeHint () + extra;
+        QMargins areaMargins;
+        for (QWidget * parent = dock; parent; parent = parent == area ? nullptr : parent->parentWidget ())
+          areaMargins += parent->contentsMargins ();
+        QSize areaExtra {areaMargins.left () + areaMargins.right (),
+                         areaMargins.top () + areaMargins.bottom ()};
+        if (area->titleBar ()->isVisible ()) areaExtra.rheight () += area->titleBar ()->minimumSizeHint ().height ();
+        auto const minimum = content->minimumSizeHint () + areaExtra;
         if (area->minimumSize () != minimum) area->setMinimumSize (minimum);
-        if (docks.size () == 1) maximum = (content->maximumSize () + extra).boundedTo (maximum);
+        if (docks.size () == 1)
+          {
+            QMargins outerMargins;
+            for (QWidget * parent = area->parentWidget (); parent;
+                 parent = parent == floating ? nullptr : parent->parentWidget ())
+              outerMargins += parent->contentsMargins ();
+            QSize outerExtra {outerMargins.left () + outerMargins.right (),
+                              outerMargins.top () + outerMargins.bottom ()};
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+            int const frame = floating->style ()->pixelMetric (QStyle::PM_DockWidgetFrameWidth, nullptr, floating);
+            outerExtra += QSize {2 * frame, 2 * frame};
+            if (auto * titleBar = floating->titleBarWidget (); titleBar && titleBar->isVisible ())
+              outerExtra.rheight () += titleBar->sizeHint ().height ();
+#endif
+            maximum = (content->maximumSize () + areaExtra + outerExtra).boundedTo (maximum);
+          }
       }
     if (floating->maximumSize () != maximum) floating->setMaximumSize (maximum);
+    if (auto * layout = floating->layout ()) layout->activate ();
   }
 
   using TabGroup = DockWorkspace::TabGroup;
@@ -499,6 +517,18 @@ public:
   QList<DockWidget *> panels;
   bool restoringLayout {false};
   QList<DockWidget *> selectedTabs;
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+  bool eventFilter (QObject * watched, QEvent * event) override
+  {
+    // Outside xcb/Wayland (e.g. headless offscreen tests), Qt-ADS's stays-on-top
+    // emulation calls setWindowFlag() without re-showing, hiding every floating window.
+    if ((event->type () == QEvent::WindowActivate || event->type () == QEvent::WindowDeactivate)
+        && QGuiApplication::platformName () != QLatin1String ("xcb"))
+      return false;
+    return ads::CDockManager::eventFilter (watched, event);
+  }
+#endif
 
   void setDragSource (QWidget * source)
   {
