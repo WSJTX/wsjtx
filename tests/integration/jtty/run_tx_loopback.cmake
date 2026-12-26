@@ -20,60 +20,21 @@ endif ()
 string (RANDOM LENGTH 12 ALPHABET 0123456789abcdef run_id)
 set (rig_name "CTEST-JTTY-${run_id}")
 
-set (ipc_dir "${WORK_DIR}-ipc")
-file (REMOVE_RECURSE "${WORK_DIR}" "${ipc_dir}")
-file (MAKE_DIRECTORY
-  "${WORK_DIR}/capture/config"
-  "${WORK_DIR}/capture/data"
-  "${WORK_DIR}/capture/cache"
-  "${WORK_DIR}/replay/config"
-  "${WORK_DIR}/replay/data"
-  "${WORK_DIR}/replay/cache"
-  "${ipc_dir}/capture"
-  "${ipc_dir}/replay")
-
+include ("${CMAKE_CURRENT_LIST_DIR}/../gui_driver.cmake")
 set (capture "${WORK_DIR}/jtty-tx-loopback.wav")
-set (capture_environment
-  "XDG_CONFIG_HOME=${WORK_DIR}/capture/config"
-  "XDG_DATA_HOME=${WORK_DIR}/capture/data"
-  "XDG_CACHE_HOME=${WORK_DIR}/capture/cache"
-  "WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-${TEST_ID}")
-set (replay_environment
-  "XDG_CONFIG_HOME=${WORK_DIR}/replay/config"
-  "XDG_DATA_HOME=${WORK_DIR}/replay/data"
-  "XDG_CACHE_HOME=${WORK_DIR}/replay/cache"
-  "WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-${TEST_ID}")
-if (NOT APPLE)
-  list (APPEND capture_environment "TMPDIR=${ipc_dir}/capture")
-  list (APPEND replay_environment "TMPDIR=${ipc_dir}/replay")
-endif ()
-if (WIN32)
-  list (APPEND capture_environment
-    "APPDATA=${WORK_DIR}/capture/config"
-    "LOCALAPPDATA=${WORK_DIR}/capture/data"
-    "TEMP=${ipc_dir}/capture"
-    "TMP=${ipc_dir}/capture")
-  list (APPEND replay_environment
-    "APPDATA=${WORK_DIR}/replay/config"
-    "LOCALAPPDATA=${WORK_DIR}/replay/data"
-    "TEMP=${ipc_dir}/replay"
-    "TMP=${ipc_dir}/replay")
-endif ()
 
 execute_process (
-  COMMAND "${CMAKE_COMMAND}" -E env
-    ${capture_environment}
-    "${WSJTX}"
+  COMMAND "${WSJTX}"
     --jtty-tx-loopback-test "${capture}"
     --test-audio-speed "${AUDIO_SPEED}"
     --rig-name "${rig_name}-CAPTURE"
-  WORKING_DIRECTORY "${WORK_DIR}/capture"
+  WORKING_DIRECTORY "${WORK_DIR}"
   TIMEOUT 210
   RESULT_VARIABLE capture_result
   OUTPUT_VARIABLE capture_stdout
   ERROR_VARIABLE capture_stderr)
-file (WRITE "${WORK_DIR}/capture.stdout.log" "${capture_stdout}")
-file (WRITE "${WORK_DIR}/capture.stderr.log" "${capture_stderr}")
+file (WRITE "${artifact_dir}/capture.stdout.log" "${capture_stdout}")
+file (WRITE "${artifact_dir}/capture.stderr.log" "${capture_stderr}")
 if (NOT capture_result STREQUAL "0")
   message (FATAL_ERROR
     "WSJT-X JTTY transmit capture failed with exit code ${capture_result}\n"
@@ -84,6 +45,7 @@ endif ()
 if (NOT EXISTS "${capture}")
   message (FATAL_ERROR "WSJT-X did not create ${capture}")
 endif ()
+file (COPY "${capture}" DESTINATION "${artifact_dir}")
 file (SIZE "${capture}" capture_size)
 if (capture_size LESS 45)
   message (FATAL_ERROR "WSJT-X created a malformed ${capture_size}-byte WAV")
@@ -103,13 +65,13 @@ execute_process (
     --jtty-live-audio-expected "${EXPECTED}"
     --test-audio-speed "${AUDIO_SPEED}"
     --rig-name "${rig_name}-REPLAY"
-  WORKING_DIRECTORY "${WORK_DIR}/replay"
-  TIMEOUT 400
+  WORKING_DIRECTORY "${WORK_DIR}"
+  TIMEOUT 375
   RESULT_VARIABLE replay_result
   OUTPUT_VARIABLE replay_stdout
   ERROR_VARIABLE replay_stderr)
-file (WRITE "${WORK_DIR}/replay.stdout.log" "${replay_stdout}")
-file (WRITE "${WORK_DIR}/replay.stderr.log" "${replay_stderr}")
+file (WRITE "${artifact_dir}/replay.stdout.log" "${replay_stdout}")
+file (WRITE "${artifact_dir}/replay.stderr.log" "${replay_stderr}")
 if (NOT replay_result STREQUAL "0")
   message (FATAL_ERROR
     "WSJT-X JTTY transmit replay failed with exit code ${replay_result}\n"

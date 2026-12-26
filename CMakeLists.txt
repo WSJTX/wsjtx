@@ -1546,38 +1546,17 @@ if (WSJT_ENABLE_TESTS AND NOT WIN32)
         list (APPEND startup_arguments --mode "${startup_mode}")
       endif ()
     endif ()
-    set (wsjtx_startup_test_root
-      "${CMAKE_BINARY_DIR}/Testing/Startup/${startup_test}")
-    file (MAKE_DIRECTORY
-      "${wsjtx_startup_test_root}/config"
-      "${wsjtx_startup_test_root}/data"
-      "${wsjtx_startup_test_root}/cache"
-      "${wsjtx_startup_test_root}/tmp")
-    set (wsjtx_startup_test_environment
-      "XDG_CONFIG_HOME=${wsjtx_startup_test_root}/config"
-      "XDG_DATA_HOME=${wsjtx_startup_test_root}/data"
-      "XDG_CACHE_HOME=${wsjtx_startup_test_root}/cache"
-      "WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-${startup_test}")
-    if (NOT APPLE)
-      list (APPEND wsjtx_startup_test_environment
-        "TMPDIR=${wsjtx_startup_test_root}/tmp")
-    endif ()
+    set (wsjtx_startup_test_environment "")
     if (APPLE)
-      add_test (
-        NAME ${startup_test}
-        COMMAND /bin/bash "${CMAKE_SOURCE_DIR}/test/run-wsjtx-startup-macos.sh"
+      wsjt_gui_test (${startup_test} 45 /bin/bash "${CMAKE_SOURCE_DIR}/test/run-wsjtx-startup-macos.sh"
           "${CMAKE_BINARY_DIR}/startup-smoke-diagnostics/${startup_test}"
           "$<TARGET_FILE:wsjtx>" --startup-smoke-test --rig-name "CTEST-${startup_scenario}"
           ${startup_arguments}
       )
-      set (wsjtx_startup_test_timeout 45)
     else ()
-      add_test (
-        NAME ${startup_test}
-        COMMAND $<TARGET_FILE:wsjtx> --startup-smoke-test --rig-name "CTEST-${startup_scenario}"
+      wsjt_gui_test (${startup_test} 20 $<TARGET_FILE:wsjtx> --startup-smoke-test --rig-name "CTEST-${startup_scenario}"
           ${startup_arguments}
       )
-      set (wsjtx_startup_test_timeout 20)
     endif ()
     if (WSJT_ENABLE_TSAN)
       list (APPEND wsjtx_startup_test_environment "TSAN_OPTIONS=${wsjt_tsan_gui_options}")
@@ -1585,18 +1564,15 @@ if (WSJT_ENABLE_TESTS AND NOT WIN32)
     set_tests_properties (${startup_test} PROPERTIES
       ENVIRONMENT "${wsjtx_startup_test_environment}"
       PROCESSORS 1
-      TIMEOUT ${wsjtx_startup_test_timeout}
     )
   endforeach ()
 endif ()
 
 if (WSJT_ENABLE_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
-  add_test (NAME test_q65_submode_startup
-    COMMAND ${CMAKE_COMMAND}
+  wsjt_gui_test (test_q65_submode_startup 30 ${CMAKE_COMMAND}
       -DAPPLICATION=$<TARGET_FILE:wsjtx>
       -DWORK_DIR=${CMAKE_BINARY_DIR}/Testing/Q65Submode
       -P ${CMAKE_SOURCE_DIR}/tests/integration/q65/test_submode_startup.cmake)
-  set_tests_properties (test_q65_submode_startup PROPERTIES TIMEOUT 30)
   if (WSJT_ENABLE_TSAN)
     set_tests_properties (test_q65_submode_startup PROPERTIES
       ENVIRONMENT "TSAN_OPTIONS=${wsjt_tsan_gui_options}")
@@ -1678,29 +1654,12 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
         set (ft8_scheduling_arguments --live-audio-ft8-stages 3)
       endif ()
     endif ()
-    set (wsjtx_live_audio_test_root
-      "${CMAKE_BINARY_DIR}/Testing/LiveAudio/${ft8_test}")
-    file (MAKE_DIRECTORY
-      "${wsjtx_live_audio_test_root}/config"
-      "${wsjtx_live_audio_test_root}/data"
-      "${wsjtx_live_audio_test_root}/cache"
-      "${wsjtx_live_audio_test_root}/tmp")
-    set (wsjtx_live_audio_test_environment
-      "XDG_CONFIG_HOME=${wsjtx_live_audio_test_root}/config"
-      "XDG_DATA_HOME=${wsjtx_live_audio_test_root}/data"
-      "XDG_CACHE_HOME=${wsjtx_live_audio_test_root}/cache"
-      "WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-${ft8_test}")
-    if (NOT APPLE)
-      list (APPEND wsjtx_live_audio_test_environment
-        "TMPDIR=${wsjtx_live_audio_test_root}/tmp")
-    endif ()
+    set (wsjtx_live_audio_test_environment "")
     if (WSJT_ENABLE_TSAN)
       list (APPEND wsjtx_live_audio_test_environment
         "TSAN_OPTIONS=${wsjt_tsan_gui_options}")
     endif ()
-    add_test (
-      NAME ${ft8_test}
-      COMMAND $<TARGET_FILE:wsjtx>
+    wsjt_gui_test (${ft8_test} 120 $<TARGET_FILE:wsjtx>
         --live-audio-test
         "${CMAKE_SOURCE_DIR}/samples/FT8/210703_133430.wav"
         --live-audio-expected
@@ -1713,45 +1672,24 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
       COST 25
       ENVIRONMENT "${wsjtx_live_audio_test_environment}"
       LABELS "gui;audio;decoder;integration"
-      PROCESSORS 1
-      TIMEOUT 120)
+      PROCESSORS 1)
   endforeach ()
 
-  set (wsjtx_receive_handoff_test_root
-    "${CMAKE_BINARY_DIR}/Testing/LiveAudio/test_wsjtx_receive_handoff")
-  file (MAKE_DIRECTORY
-    "${wsjtx_receive_handoff_test_root}/config"
-    "${wsjtx_receive_handoff_test_root}/data"
-    "${wsjtx_receive_handoff_test_root}/cache"
-    "${wsjtx_receive_handoff_test_root}/tmp")
-  set (wsjtx_receive_handoff_test_environment
-    "XDG_CONFIG_HOME=${wsjtx_receive_handoff_test_root}/config"
-    "XDG_DATA_HOME=${wsjtx_receive_handoff_test_root}/data"
-    "XDG_CACHE_HOME=${wsjtx_receive_handoff_test_root}/cache"
-    "WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_receive_handoff")
-  if (NOT APPLE)
-    list (APPEND wsjtx_receive_handoff_test_environment
-      "TMPDIR=${wsjtx_receive_handoff_test_root}/tmp")
-  endif ()
+  set (wsjtx_receive_handoff_test_environment "")
   if (WSJT_ENABLE_TSAN)
     list (APPEND wsjtx_receive_handoff_test_environment
       "TSAN_OPTIONS=${wsjt_tsan_gui_options}")
   endif ()
-  add_test (
-    NAME test_wsjtx_receive_handoff
-    COMMAND $<TARGET_FILE:wsjtx>
+  wsjt_gui_test (test_wsjtx_receive_handoff 30 $<TARGET_FILE:wsjtx>
       --receive-handoff-test
       --rig-name CTEST-RECEIVE-HANDOFF)
   set_tests_properties (test_wsjtx_receive_handoff PROPERTIES
     ENVIRONMENT "${wsjtx_receive_handoff_test_environment}"
     LABELS "gui;audio;integration;receive-handoff"
-    PROCESSORS 1
-    TIMEOUT 30)
+    PROCESSORS 1)
   set (wsjtx_ft8_tx_loopback_test_root
     "${CMAKE_BINARY_DIR}/Testing/LiveAudio/test_wsjtx_ft8_tx_loopback")
-  add_test (
-    NAME test_wsjtx_ft8_tx_loopback
-    COMMAND ${CMAKE_COMMAND}
+  wsjt_gui_test (test_wsjtx_ft8_tx_loopback 150 ${CMAKE_COMMAND}
       "-DWSJTX=$<TARGET_FILE:wsjtx>"
       "-DWORK_DIR=${wsjtx_ft8_tx_loopback_test_root}"
       "-DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/ft8/tx_loopback.expected.txt"
@@ -1760,8 +1698,7 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
   set_tests_properties (test_wsjtx_ft8_tx_loopback PROPERTIES
     COST 43
     LABELS "gui;audio;decoder;ft8;integration"
-    PROCESSORS 2
-    TIMEOUT 150)
+    PROCESSORS 2)
   if (WSJT_ENABLE_TSAN)
     set_tests_properties (
       test_wsjtx_ft8_tx_loopback
@@ -1776,9 +1713,7 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
         AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")))
   add_dependencies (wsjtx sjtty)
 
-  add_test (
-    NAME test_wsjtx_jt9_wav
-    COMMAND ${CMAKE_COMMAND}
+  wsjt_gui_test (test_wsjtx_jt9_wav 90 ${CMAKE_COMMAND}
       "-DWSJTX=$<TARGET_FILE:wsjtx>"
       "-DSAMPLE=${CMAKE_SOURCE_DIR}/samples/JT9/130418_1742.wav"
       "-DEXPECTED_MESSAGE=JA1KAU PD0JAC -23"
@@ -1786,11 +1721,8 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
       -P ${CMAKE_SOURCE_DIR}/tests/integration/decoder_engine/run_wav_gui.cmake)
   set_tests_properties (test_wsjtx_jt9_wav PROPERTIES
     LABELS "gui;decoder;jt9;integration"
-    PROCESSORS 1
-    TIMEOUT 90)
-  add_test (
-    NAME test_wsjtx_jt4_wav
-    COMMAND ${CMAKE_COMMAND}
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_jt4_wav 90 ${CMAKE_COMMAND}
       "-DWSJTX=$<TARGET_FILE:wsjtx>"
       "-DMODE=JT4"
       "-DSAMPLE=${CMAKE_BINARY_DIR}/tests/unit/decoder_engine/jt4-engine.wav"
@@ -1800,11 +1732,8 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
   set_tests_properties (test_wsjtx_jt4_wav PROPERTIES
     FIXTURES_REQUIRED jt4_engine_wav
     LABELS "gui;decoder;jt4;integration"
-    PROCESSORS 1
-    TIMEOUT 90)
-  add_test (
-    NAME test_wsjtx_jt65_wav
-    COMMAND ${CMAKE_COMMAND}
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_jt65_wav 90 ${CMAKE_COMMAND}
       "-DWSJTX=$<TARGET_FILE:wsjtx>"
       "-DMODE=JT65"
       "-DSAMPLE=${CMAKE_BINARY_DIR}/tests/unit/decoder_engine/jt65-engine.wav"
@@ -1814,11 +1743,8 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
   set_tests_properties (test_wsjtx_jt65_wav PROPERTIES
     FIXTURES_REQUIRED jt65_engine_wav
     LABELS "gui;decoder;jt65;integration"
-    PROCESSORS 1
-    TIMEOUT 90)
-  add_test (
-    NAME test_wsjtx_q65_wav
-    COMMAND ${CMAKE_COMMAND}
+    PROCESSORS 1)
+  wsjt_gui_test (test_wsjtx_q65_wav 90 ${CMAKE_COMMAND}
       "-DWSJTX=$<TARGET_FILE:wsjtx>"
       "-DMODE=Q65"
       "-DSAMPLE=${CMAKE_BINARY_DIR}/tests/unit/decoder_engine/261003_001500.wav"
@@ -1828,8 +1754,7 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
   set_tests_properties (test_wsjtx_q65_wav PROPERTIES
     FIXTURES_REQUIRED q65_engine_60s_wav
     LABELS "gui;decoder;q65;integration"
-    PROCESSORS 1
-    TIMEOUT 90)
+    PROCESSORS 1)
   foreach (fst4_mode FST4 FST4W)
     string (TOLOWER "${fst4_mode}" fst4_mode_lower)
     if (fst4_mode STREQUAL "FST4")
@@ -1837,9 +1762,7 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
     else ()
       set (fst4_message "K1ABC FN42 37")
     endif ()
-    add_test (
-      NAME test_wsjtx_${fst4_mode_lower}_wav
-      COMMAND ${CMAKE_COMMAND}
+    wsjt_gui_test (test_wsjtx_${fst4_mode_lower}_wav 390 ${CMAKE_COMMAND}
         "-DWSJTX=$<TARGET_FILE:wsjtx>"
         "-DMODE=${fst4_mode}"
         "-DSAMPLE=${CMAKE_BINARY_DIR}/tests/unit/decoder_engine/${fst4_mode_lower}-engine.wav"
@@ -1849,8 +1772,7 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
     set_tests_properties (test_wsjtx_${fst4_mode_lower}_wav PROPERTIES
       FIXTURES_REQUIRED ${fst4_mode_lower}_engine_wav
       LABELS "gui;decoder;${fst4_mode_lower};integration"
-      PROCESSORS 1
-      TIMEOUT 390)
+      PROCESSORS 1)
   endforeach ()
   if (WSJT_ENABLE_TSAN)
     set_tests_properties (test_wsjtx_jt4_wav test_wsjtx_jt9_wav test_wsjtx_jt65_wav test_wsjtx_q65_wav
@@ -1861,9 +1783,11 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
   set (live_test "test_wsjtx_live_audio_jtty")
   set (loopback_test "test_wsjtx_jtty_tx_loopback")
   set (wsjtx_jtty_tests ${live_test} ${loopback_test})
-  add_test (
-    NAME ${live_test}
-    COMMAND ${CMAKE_COMMAND}
+  set (live_timeout 120)
+  if (WIN32)
+    set (live_timeout 210)
+  endif ()
+  wsjt_gui_test (${live_test} ${live_timeout} ${CMAKE_COMMAND}
       "-DSJTTY=$<TARGET_FILE:sjtty>"
       "-DWSJTX=$<TARGET_FILE:wsjtx>"
       "-DWORK_DIR=${CMAKE_BINARY_DIR}/Testing/LiveAudio/${live_test}"
@@ -1874,15 +1798,9 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
   set_tests_properties (${live_test} PROPERTIES
     COST 21
     LABELS "gui;audio;jtty;integration;accelerated"
-    PROCESSORS 1
-    TIMEOUT 120)
-  if (WIN32)
-    set_tests_properties (${live_test} PROPERTIES TIMEOUT 210)
-  endif ()
+    PROCESSORS 1)
 
-  add_test (
-    NAME ${loopback_test}
-    COMMAND ${CMAKE_COMMAND}
+  wsjt_gui_test (${loopback_test} 600 ${CMAKE_COMMAND}
       "-DWSJTX=$<TARGET_FILE:wsjtx>"
       "-DWORK_DIR=${CMAKE_BINARY_DIR}/Testing/LiveAudio/${loopback_test}"
       "-DTEST_ID=${loopback_test}"
@@ -1892,8 +1810,7 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
   set_tests_properties (${loopback_test} PROPERTIES
     COST 37
     LABELS "gui;audio;jtty;integration;accelerated"
-    PROCESSORS 1
-    TIMEOUT 600)
+    PROCESSORS 1)
 
   if (WSJT_ENABLE_TSAN)
     set_tests_properties (
