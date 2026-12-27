@@ -28,6 +28,7 @@ private slots:
   void narrowQ65Filters ();
   void keyboardNavigation();
   void clickRouting();
+  void hoverMarksTheRowAClickWouldCall();
   void fullPileupSelection();
   void filterToggleRequestsOneRedraw();
   void wantedDaysCanBeSetFromOutside();
@@ -200,6 +201,49 @@ void TestActiveStations::clickRouting()
       QCOMPARE(station.last().at(0).toInt(), -2);
     }
   }
+}
+
+// The row a click would call is highlighted, follows redraws, and is not marked
+// while clicks are refused or the pointer is elsewhere.
+void TestActiveStations::hoverMarksTheRowAClickWouldCall()
+{
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+  ActiveStations widget(&settings, QFont{});
+  auto editor = widget.findChild<QPlainTextEdit *>("RecentStationsPlainTextEdit");
+  QVERIFY(editor);
+  widget.setAttribute(Qt::WA_DontShowOnScreen);
+  widget.show();
+  using Mode = ActiveStations::DisplayMode;
+  widget.displayRecentStations(Mode::Q65, " 1. W1XYZ FN20\n 2. K1ABC FN42\n");
+  widget.setClickOK(true);
+  auto const point = editor->cursorRect(QTextCursor(editor->document()->findBlockByNumber(1))).center();
+  auto const moveTo = [editor](QPoint const& at) {
+    QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(editor->viewport()->mapToGlobal(at)),
+                     Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(editor->viewport(), &move);
+  };
+  auto const markedRow = [editor] {
+    auto const marks = editor->extraSelections();
+    return marks.size() == 1 ? marks.first().cursor.blockNumber() : -1;
+  };
+  moveTo(point);
+  QCOMPARE(markedRow(), 1);
+  QCOMPARE(editor->viewport()->cursor().shape(), Qt::PointingHandCursor);
+  widget.setClickOK(false);
+  QCOMPARE(markedRow(), -1);
+  widget.setClickOK(true);
+  QCOMPARE(markedRow(), 1);
+  widget.displayRecentStations(Mode::Q65, " 1. W1XYZ FN20\n 2. W9XYZ EN50\n");
+  QCOMPARE(markedRow(), 1);
+  moveTo(QPoint(5, editor->viewport()->height() - 1));
+  QCOMPARE(markedRow(), -1);
+  QCOMPARE(editor->viewport()->cursor().shape(), Qt::IBeamCursor);
+  moveTo(point);
+  QEvent leave(QEvent::Leave);
+  QApplication::sendEvent(editor->viewport(), &leave);
+  QCOMPARE(markedRow(), -1);
 }
 
 void TestActiveStations::fullPileupSelection()

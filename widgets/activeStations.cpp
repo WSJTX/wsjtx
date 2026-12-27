@@ -117,6 +117,8 @@ ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget 
   list->setTextInteractionFlags (Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
   list->setAccessibleName (tr ("Active stations"));
   list->viewport ()->installEventFilter (this);
+  list->viewport ()->setMouseTracking (true);
+  connect (list->verticalScrollBar (), &QScrollBar::valueChanged, this, [this] {updateHover ();});
   ui->sbMaxAge->setAccessibleName (tr ("Maximum age (T/R periods)"));
   ui->sbMaxRecent->setAccessibleName (tr ("Maximum stations"));
   ui->label->setBuddy (ui->rate);
@@ -294,11 +296,13 @@ void ActiveStations::displayRecentStations(DisplayMode mode, QString const& t)
 
   ui->RecentStationsPlainTextEdit->setPlainText(t);
   applyLineFormatting ();
+  updateHover ();
 }
 
 void ActiveStations::refreshThemeColors ()
 {
   applyLineFormatting ();
+  updateHover ();
   if (m_callRoster) m_callRoster->refreshThemeColors ();
 }
 
@@ -341,6 +345,12 @@ bool ActiveStations::eventFilter(QObject *watched, QEvent *event)
 {
   // Moving the text cursor to read or copy a decode must never call a station.
   auto *list = ui->RecentStationsPlainTextEdit;
+  if (watched == list->viewport() && (event->type() == QEvent::MouseMove || event->type() == QEvent::Leave))
+    {
+      m_hovering = event->type() == QEvent::MouseMove;
+      if (m_hovering) m_hoverPos = static_cast<QMouseEvent *>(event)->pos();
+      updateHover ();
+    }
   bool const doubleClick = event->type() == QEvent::MouseButtonDblClick;
   if (watched != list->viewport() || (!doubleClick && event->type() != QEvent::MouseButtonPress))
     return QWidget::eventFilter(watched, event);
@@ -366,11 +376,40 @@ bool ActiveStations::eventFilter(QObject *watched, QEvent *event)
 void ActiveStations::setClickOK(bool b)
 {
   m_clickOK=b;
+  updateHover ();
+}
+
+// Highlight the whole row under the pointer while a click there would call it.
+void ActiveStations::updateHover ()
+{
+  auto * list = ui->RecentStationsPlainTextEdit;
+  QList<QTextEdit::ExtraSelection> marks;
+  if (m_hovering && m_clickOK)
+    {
+      auto const cursor = list->cursorForPosition (m_hoverPos);
+      if (!cursor.block ().text ().isEmpty () && m_hoverPos.y () <= list->cursorRect (cursor).bottom ())
+        {
+          QTextEdit::ExtraSelection mark;
+          mark.cursor = cursor;
+          mark.cursor.clearSelection ();
+          auto colour = list->palette ().color (QPalette::Highlight);
+          if (Theme::systemContrast ())
+            mark.format.setForeground (list->palette ().color (QPalette::HighlightedText));
+          else
+            colour.setAlpha (90);
+          mark.format.setBackground (colour);
+          mark.format.setProperty (QTextFormat::FullWidthSelection, true);
+          marks << mark;
+        }
+    }
+  list->setExtraSelections (marks);
+  list->viewport ()->setCursor (marks.isEmpty () ? Qt::IBeamCursor : Qt::PointingHandCursor);
 }
 
 void ActiveStations::erase()
 {
   ui->RecentStationsPlainTextEdit->clear();
+  updateHover ();
 }
 
 bool ActiveStations::readyOnly()

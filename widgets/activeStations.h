@@ -87,6 +87,7 @@ private:
   void read_settings ();
   void write_settings ();
   void applyLineFormatting ();
+  void updateHover ();          // mark the row a click would act on
   void fitStationHeader ();
   Q_SIGNAL void activeStationsDisplay();
   Q_SIGNAL void queueActiveWindowHound(QString text);
@@ -100,6 +101,8 @@ private:
   QSet<QDate> m_wantedDays;                     // chosen days, kept while unchecked
 
   QString m_pressedQ65Row;
+  QPoint m_hoverPos;            // pointer position in the station list
+  bool m_hovering = false;
   DisplayMode m_displayMode = DisplayMode::Standard;
   QSettings * settings_;
   QString m_textbuffer="";                      // F/H mode band decodes
