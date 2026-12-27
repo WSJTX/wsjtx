@@ -44,6 +44,7 @@ subroutine get_fst4_bitmetrics(cd,nss,bitmetrics,s4,nsync_qual,badsync)
          enddo
       enddo
       first=.false.
+      nss0=nss
    endif
 
    do k=1,NN
