@@ -21,3 +21,10 @@ are set when the *Log QSO* screen is invoked. Choosing "Satellite" for
 particular satellite.
 
 image::log-qso.png[align="center",alt="Log QSO"]
+
+The *Copy DX spot* button copies a DX Cluster spot for the QSO to the
+clipboard in the format:
+
+`DX <callsign> <frequency in MHz> <mode> <received signal report>`
+
+You can paste it into your DX Cluster client.
