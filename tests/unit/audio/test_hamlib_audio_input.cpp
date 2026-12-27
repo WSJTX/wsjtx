@@ -40,6 +40,7 @@
 #include "Audio/AudioDeviceInfo.hpp"
 #include "Audio/AudioDevice.hpp"
 #include "Audio/HamlibAudioInput.hpp"
+#include "Audio/IqStreamRate.hpp"
 #include "DecDataMutex.hpp"
 #include "Detector/Detector.hpp"
 #include "Transceiver/HamlibStreamSession.hpp"
@@ -513,13 +514,18 @@ private slots:
   }
 #endif
 
-  void icomNetworkConnectionIsConfigurableWithoutOpeningRadio ()
+  void networkConnectionsAreConfigurableWithoutOpeningRadio ()
   {
+    bool const integration = qEnvironmentVariableIntValue ("WSJTX_TEST_HAMLIB_INTEGRATION") == 1;
 #if HAVE_HAMLIB_STREAM_API
     static Transceiver::logger_type logger {
       boost::log::keywords::channel = "TEST"};
     TransceiverFactory::Transceivers registry;
     HamlibTransceiver::register_transceivers (&logger, &registry);
+    auto restoreDebug = qScopeGuard ([] {
+      rig_set_debug_callback (nullptr, nullptr);
+      rig_set_debug (RIG_DEBUG_NONE);
+    });
     auto const network = registry.constFind (QStringLiteral ("Icom IC-9700 (Network)"));
     QVERIFY (network != registry.constEnd ());
     QCOMPARE (network->port_type_, TransceiverFactory::Capabilities::network);
@@ -534,9 +540,48 @@ private slots:
     auto parameters = netrigctlParameters (QStringLiteral ("192.0.2.1:50001"));
     HamlibTransceiver rig {&logger, network->model_number_, parameters};
     QVERIFY (rig.streamSession ());
-    rig_set_debug_callback (nullptr, nullptr);
-    rig_set_debug (RIG_DEBUG_NONE);
+    if (!integration) return;
+
+#if HAVE_HAMLIB_IQ_API && defined (RIG_MODEL_SMARTSDR_IQ)
+    QCOMPARE (network->model_number_, 3096u);
+    auto const k4 = registry.value (QStringLiteral ("Elecraft K4 network (experimental)"));
+    QCOMPARE (k4.model_number_, 2990u);
+    QVERIFY (!k4.has_network_credentials_);
+    std::unique_ptr<RIG, decltype (&rig_cleanup)> elecraft {rig_init (k4.model_number_), rig_cleanup};
+    QVERIFY (elecraft);
+    QVERIFY (rig_token_lookup (elecraft.get (), "k4_password_file") != RIG_CONF_END);
+    auto const flex = registry.value (QStringLiteral ("FlexRadio SmartSDR"));
+    QCOMPARE (flex.model_number_, 23013u);
+    for (auto const& radio : {*network, k4, flex})
+      {
+        QCOMPARE (radio.port_type_, TransceiverFactory::Capabilities::network);
+        QVERIFY (radio.has_CAT_PTT_);
+        QVERIFY (radio.may_have_hamlib_audio_rx_);
+        QVERIFY (radio.may_have_hamlib_audio_tx_);
+        QVERIFY (!radio.may_have_radio_iq_);
+      }
+    auto const iq = registry.value (QStringLiteral ("FlexRadio (Receive IQ)"));
+    QCOMPARE (iq.model_number_, 23014u);
+    QVERIFY (iq.may_have_radio_iq_);
+    std::unique_ptr<RIG, decltype (&rig_cleanup)> receiver {rig_init (iq.model_number_), rig_cleanup};
+    QVERIFY (receiver);
+    QVERIFY (rig_token_lookup (receiver.get (), "iq_center") != RIG_CONF_END);
+    auto stream = receiver->caps->stream_caps;
+    QVERIFY (stream);
+    while (stream->formats && stream->type != RIG_STREAM_TYPE_IQ_RX) ++stream;
+    QVERIFY (stream->formats & RIG_STREAM_FORMAT_IQ_CF32);
+    QCOMPARE (stream->channels[0], 1);
+    for (auto hz : IqStreamRate::rates_hz)
+      {
+        auto rate = stream->sample_rates;
+        while (*rate && *rate != hz) ++rate;
+        QCOMPARE (*rate, hz);
+      }
 #else
+    QFAIL ("The integration profile requires Hamlib IQ and the dedicated SmartSDR IQ model");
+#endif
+#else
+    QVERIFY2 (!integration, "The integration profile requires Hamlib streaming");
     QSKIP ("Direct Hamlib network audio is disabled in this build.");
 #endif
   }
