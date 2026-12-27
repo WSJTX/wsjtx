@@ -443,15 +443,34 @@ void TestAD1CCty::validates_country_file_aliases ()
   QVERIFY (source.open (QIODevice::ReadOnly | QIODevice::Text));
   auto const bytes = source.readAll ();
   QVERIFY (write_data_file ("cty.dat", bytes));
+  struct SeenAlias
+  {
+    QString primary_prefix;
+    std::optional<int> cq_zone;
+    std::optional<int> itu_zone;
+    std::optional<QPair<float, float>> coordinates;
+    std::optional<AD1CCty::Continent> continent;
+    std::optional<int> utc_offset;
+    bool operator == (SeenAlias const& other) const
+    {
+      return primary_prefix == other.primary_prefix
+        && cq_zone == other.cq_zone && itu_zone == other.itu_zone
+        && coordinates == other.coordinates && continent == other.continent
+        && utc_offset == other.utc_offset;
+    }
+  };
   QMap<QString, AD1CCty::Record> prefixes;
   QMap<QString, AD1CCty::Record> exact_calls;
   QMap<QString, AD1CCty::Record> dxcc_prefixes;
   QMap<QString, AD1CCty::Record> dxcc_exact_calls;
+  QMap<QString, SeenAlias> seen_namespaces[4];
+  QStringList expected_conflicts;
   QSet<QString> text_keys;
   int entities = 0;
   int aliases = 0;
   int text_collisions = 0;
   int duplicates = 0;
+  int line_number = 0;
   QString expected_version;
   AD1CCty::Record parent;
   QRegularExpression const version_pattern {R"(^VER\d{8}$)"};
@@ -459,6 +478,7 @@ void TestAD1CCty::validates_country_file_aliases ()
   QRegularExpression const override_pattern {R"(\(([^)]*)\)|\[([^\]]*)\]|<([^>]*)>|\{([^}]*)\}|~([^~]*)~)"};
   for (auto const& line : QString::fromUtf8 (bytes).split ('\n'))
     {
+      ++line_number;
       auto const fields = line.split (':');
       if (fields.size () >= 8)
         {
@@ -480,34 +500,62 @@ void TestAD1CCty::validates_country_file_aliases ()
           if (token.trimmed ().isEmpty ()) continue;
           auto const parsed = alias_pattern.match (token.trimmed ());
           QVERIFY2 (parsed.hasMatch (), qPrintable (token));
+          bool const exact = !parsed.captured (1).isEmpty ();
           auto const key = parsed.captured (2);
-          if (!parsed.captured (1).isEmpty () && version_pattern.match (key).hasMatch ())
+          if (exact && version_pattern.match (key).hasMatch ())
             expected_version = key;
           auto expected = parent;
+          SeenAlias seen {parent.wae.primary_prefix, {}, {}, {}, {}, {}};
           auto overrides = override_pattern.globalMatch (parsed.captured (3));
           while (overrides.hasNext ())
             {
               auto const item = overrides.next ();
-              if (!item.captured (1).isNull ()) expected.CQ_zone = item.captured (1).toInt ();
-              if (!item.captured (2).isNull ()) expected.ITU_zone = item.captured (2).toInt ();
+              if (!item.captured (1).isNull ())
+                {
+                  expected.CQ_zone = item.captured (1).toInt ();
+                  seen.cq_zone = expected.CQ_zone;
+                }
+              if (!item.captured (2).isNull ())
+                {
+                  expected.ITU_zone = item.captured (2).toInt ();
+                  seen.itu_zone = expected.ITU_zone;
+                }
               if (!item.captured (3).isNull ())
                 {
                   auto const coordinates = item.captured (3).split ('/');
                   QCOMPARE (coordinates.size (), 2);
                   expected.latitude = coordinates[0].toFloat ();
                   expected.longtitude = coordinates[1].toFloat ();
+                  seen.coordinates = qMakePair (expected.latitude, expected.longtitude);
                 }
-              if (!item.captured (4).isNull ()) expected.continent = AD1CCty::continent (item.captured (4));
-              if (!item.captured (5).isNull ()) expected.UTC_offset = std::lround (item.captured (5).toDouble () * 3600.);
+              if (!item.captured (4).isNull ())
+                {
+                  expected.continent = AD1CCty::continent (item.captured (4));
+                  seen.continent = expected.continent;
+                }
+              if (!item.captured (5).isNull ())
+                {
+                  expected.UTC_offset = std::lround (item.captured (5).toDouble () * 3600.);
+                  seen.utc_offset = expected.UTC_offset;
+                }
             }
           ++aliases;
           if (text_keys.contains (key)) ++text_collisions;
           text_keys.insert (key);
-          auto& index = parsed.captured (1).isEmpty () ? prefixes : exact_calls;
+          auto& seen_namespace = seen_namespaces[(expected.wae.WAE_only ? 2 : 0) + (exact ? 1 : 0)];
+          auto const prior = seen_namespace.constFind (key);
+          if (prior != seen_namespace.cend ())
+            {
+              if (!(*prior == seen))
+                expected_conflicts << QString {"line %1: conflicting %2 %3; first definition kept"}
+                  .arg (line_number).arg (exact ? "exact call" : "prefix").arg (key);
+            }
+          else seen_namespace.insert (key, seen);
+          auto& index = exact ? exact_calls : prefixes;
           if (index.contains (key)) ++duplicates;
           if (!index.contains (key) || (expected.wae.WAE_only && !index[key].wae.WAE_only))
             index.insert (key, expected);
-          auto& dxcc_index = parsed.captured (1).isEmpty () ? dxcc_prefixes : dxcc_exact_calls;
+          auto& dxcc_index = exact ? dxcc_exact_calls : dxcc_prefixes;
           if (!expected.wae.WAE_only && !dxcc_index.contains (key)) dxcc_index.insert (key, expected);
         }
     }
@@ -612,9 +660,23 @@ void TestAD1CCty::validates_country_file_aliases ()
       check (i.key (), i.value ());
       if (QTest::currentTestFailed ()) return;
     }
-  QVERIFY2 (log.text ().isEmpty (), qPrintable (log.text ()));
+  if (expected_conflicts.isEmpty ())
+    {
+      QVERIFY2 (log.text ().isEmpty (), qPrintable (log.text ()));
+    }
+  else
+    {
+      // Upstream Big CTY files occasionally repeat an alias across entities;
+      // verify that only those exact first-definition-wins conflicts were logged.
+      auto const expected_warning = QString {"Found %1 data issues while loading %2 (%3)"}
+        .arg (expected_conflicts.size ())
+        .arg (QDir {data_directory ()}.filePath ("cty.dat"))
+        .arg (expected_conflicts.mid (0, 5).join ("; "));
+      QCOMPARE (log.text ().trimmed (), expected_warning);
+    }
   qInfo () << "Validated" << entities << "entities and" << aliases << "aliases;"
-           << duplicates << "same-namespace duplicates," << text_collisions - duplicates << "exact/prefix overlaps";
+           << duplicates << "same-namespace duplicates," << expected_conflicts.size () << "conflicting,"
+           << text_collisions - duplicates << "exact/prefix overlaps";
 }
 
 void TestAD1CCty::ignores_truncated_final_entity ()
