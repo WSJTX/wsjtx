@@ -145,6 +145,7 @@ set (wsjt_qt_CXXSRCS
   item_delegates/SQLiteDateTimeDelegate.cpp
   models/CabrilloLog.cpp
   logbook/AD1CCty.cpp
+  logbook/AdifLog.cpp
   logbook/WorkedBefore.cpp
   logbook/Multiplier.cpp
   Network/NetworkAccessManager.cpp

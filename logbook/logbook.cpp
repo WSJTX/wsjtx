@@ -17,6 +17,7 @@ LogBook::LogBook (Configuration const * configuration)
 {
   Q_ASSERT (configuration);
   connect (&worked_before_, &WorkedBefore::finished_loading, this, &LogBook::finished_loading);
+  connect (&worked_before_, &WorkedBefore::adif_status, this, &LogBook::adif_status);
   connect (&worked_before_, &WorkedBefore::loading_started, this, &LogBook::loading_started);
 }
 

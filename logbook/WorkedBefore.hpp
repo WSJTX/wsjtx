@@ -78,6 +78,7 @@ public:
 
   Q_SIGNAL void finished_loading (int worked_before_record_count, QString const, QString const& error) const;
   Q_SIGNAL void loading_started () const;
+  Q_SIGNAL void adif_status (QString const& message, QString const& details) const;
 
 private:
   Q_SLOT void handle_loader_finished ();

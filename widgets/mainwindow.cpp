@@ -1099,6 +1099,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
   auto update_history_status = [this] {
     m_config.set_worked_before_status (m_logBook.load_status (), m_logBook.load_errors ());
   };
+  connect (&m_logBook, &LogBook::adif_status, this, [this] (QString const& message, QString const& details) {
+      if (details.isEmpty ()) statusBar ()->showMessage (message, 20000);
+      else MessageBox::warning_message (this, tr ("Check saved QSOs"), message, details);
+    }, Qt::QueuedConnection);
   connect (&m_logBook, &LogBook::loading_started, this, update_history_status);
   update_history_status ();
   connect (&m_logBook, &LogBook::finished_loading, [this] (int record_count, QString cty_version, QString const& error) {
@@ -13280,7 +13284,9 @@ void MainWindow::acceptQSO (QDateTime const& QSO_date_off, QString const& call, 
   if (!m_logBook.add (call, grid, loggedBand, mode, ADIF))
     {
       MessageBox::warning_message (this, tr ("Log file error"),
-                                   tr ("Cannot write to \"%1\"").arg (m_logBook.path ()));
+                                   tr ("Could not save this QSO to %1. Copy the ADIF record from Details "
+                                       "and check the log before adding it manually.").arg (QDir::toNativeSeparators (m_logBook.path ())),
+                                   QString::fromUtf8 (ADIF) + " <eor>");
     }
   refreshCallRosterPresentation ();
 
@@ -14325,12 +14331,13 @@ void MainWindow::on_actionErase_wsjtx_log_adi_triggered()
 {
   int ret = MessageBox::query_message (this, tr ("Confirm Erase"),
                                        tr ("Are you sure you want to erase file %1?\n\n"
-                                           "If other WSJT-X instances share this log, they lose these contacts too.")
+                                           "If other WSJT-X instances share this log, they lose these contacts too. "
+                                           "Contacts still pending on other instances may be added later.")
                                        .arg (QDir::toNativeSeparators (m_config.adif_log_file_path ())));
   if(ret==MessageBox::Yes) {
     if (!m_logBook.erase_log ()) {
       MessageBox::warning_message (this, tr ("Erase Failed"),
-                                   tr ("The log file could not be erased. It may be in use by another program or another WSJT-X instance."));
+                                   tr ("The log file could not be erased. It may be in use or have locally saved contacts awaiting retry or review."));
     }
   }
 }

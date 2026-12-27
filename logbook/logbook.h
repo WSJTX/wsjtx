@@ -68,6 +68,7 @@ public:
 
   Q_SIGNAL void finished_loading (int worked_before_record_count, QString const cty_version, QString const& error) const;
   Q_SIGNAL void loading_started () const;
+  Q_SIGNAL void adif_status (QString const& message, QString const& details) const;
 
   CabrilloLog * contest_log ();
   Multiplier const * multiplier () const;
