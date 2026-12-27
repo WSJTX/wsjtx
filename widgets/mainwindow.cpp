@@ -794,7 +794,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   ui->setupUi(this);
   ui->lh_decodes_widget->setRole (DecodePane::Role::BandActivity);
   ui->rh_decodes_widget->setRole (DecodePane::Role::RxFrequency);
-  m_centralLayout = std::make_unique<CentralLayout> (*ui->verticalLayout_6, *ui->decodes_splitter,
+  m_centralLayout = std::make_unique<CentralLayout> (*ui->centralWidget,
                                                      *ui->lh_decodes_widget, *ui->rh_decodes_widget,
                                                      *ui->decode_options_widget, *ui->lower_panel_widget);
   m_dockWorkspace = std::make_unique<DockWorkspace> (*this);

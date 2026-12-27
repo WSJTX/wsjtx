@@ -23,20 +23,8 @@
    <string/>
   </property>
   <widget class="QWidget" name="centralWidget">
-   <layout class="QVBoxLayout" name="verticalLayout_6" stretch="0,0,0">
-    <property name="bottomMargin">
-     <number>4</number>
-    </property>
-    <item>
-     <widget class="QSplitter" name="decodes_splitter">
-      <property name="orientation">
-       <enum>Qt::Horizontal</enum>
-      </property>
-      <widget class="DecodePane" name="lh_decodes_widget" native="true"/>
-      <widget class="DecodePane" name="rh_decodes_widget" native="true"/>
-     </widget>
-    </item>
-    <item>
+     <widget class="DecodePane" name="lh_decodes_widget" native="true"/>
+     <widget class="DecodePane" name="rh_decodes_widget" native="true"/>
      <widget class="QWidget" name="decode_options_widget" native="true">
       <property name="sizePolicy">
        <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
@@ -216,8 +204,6 @@
        </item>
       </layout>
      </widget>
-    </item>
-    <item>
      <widget class="QWidget" name="lower_panel_widget" native="true">
       <property name="sizePolicy">
        <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
@@ -5090,8 +5076,6 @@ Double-click to reset to the standard 73 message</string>
        </item>
       </layout>
      </widget>
-    </item>
-   </layout>
   </widget>
   <widget class="QMenuBar" name="menuBar">
    <property name="geometry">

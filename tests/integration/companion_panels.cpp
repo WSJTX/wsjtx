@@ -6,6 +6,7 @@
 #include <QKeyEvent>
 #include <QSettings>
 #include <QScrollBar>
+#include <QSplitter>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -123,7 +124,8 @@ QString MainWindow::checkCompanionPanelsTest ()
   layout ();
   if (size () != normal) failures << "Menus did not restore the normal size.";
 
-  auto * splitter = ui->decodes_splitter;
+  auto * splitter = ui->centralWidget->findChild<QSplitter *> ("decodes_splitter", Qt::FindDirectChildrenOnly);
+  if (!splitter) return "Missing the central decode splitter.";
   auto * deck = ui->lower_panel_widget;
   auto const splitterHeight = splitter->height ();
   ui->actionSWL_Mode->trigger ();
@@ -405,7 +407,7 @@ QString MainWindow::checkCompanionPanelsTest ()
   layout ();
 
   auto * options = ui->decode_options_widget;
-  auto * paneLayout = ui->verticalLayout_6;
+  auto * paneLayout = ui->centralWidget->layout ();
   if (!options->isAncestorOf (ui->cbLowerCase) || !options->isAncestorOf (ui->jttyQsoFieldsWidget))
     return "The decode options row must own both Lower case and the JTTY contest fields.";
   auto const policy = deck->sizePolicy ();

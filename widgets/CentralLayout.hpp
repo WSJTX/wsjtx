@@ -11,7 +11,7 @@ class QWidget;
 class CentralLayout
 {
 public:
-  CentralLayout (QVBoxLayout&, QSplitter&, DecodePane& left, DecodePane& right,
+  CentralLayout (QWidget& host, DecodePane& left, DecodePane& right,
                  QWidget& options, QWidget& controls);
 
   void addUpdateBanner (QWidget *);
