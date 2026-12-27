@@ -748,13 +748,13 @@
   <tabstop>cbControls</tabstop>
   <tabstop>cbBars</tabstop>
   <tabstop>cbFreq</tabstop>
-  <tabstop>cbCallTx</tabstop>
   <tabstop>cbCalls</tabstop>
   <tabstop>bppSpinBox</tabstop>
   <tabstop>cbAutoBins</tabstop>
   <tabstop>timestampComboBox</tabstop>
   <tabstop>fStartSpinBox</tabstop>
   <tabstop>waterfallAvgSpinBox</tabstop>
+  <tabstop>cbCallTx</tabstop>
   <tabstop>adjust_palette_push_button</tabstop>
   <tabstop>paletteComboBox</tabstop>
   <tabstop>cbFlatten</tabstop>

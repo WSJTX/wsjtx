@@ -150,7 +150,8 @@ private Q_SLOTS:
     graph.setMode ("JTTY");
     graph.setReferenceSpectrumAvailable (true);
     spectrum->setCurrentIndex (2); // Linear Avg
-    order.replace (3, "Set transmit frequency on callsign click");
+    order.removeAll ("Show decoded callsigns");
+    order.insert (order.indexOf ("Adjust waterfall palette"), "Set transmit frequency on callsign click");
     order.insert (order.indexOf ("Spectrum display"), "Use reference spectrum");
     order.append ("Linear average smoothing");
     host.checkTabOrder (order);
