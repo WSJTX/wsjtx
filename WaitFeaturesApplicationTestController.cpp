@@ -45,6 +45,9 @@ extern bool no_wait_and_call;
 extern QString ignoreList;
 extern QSet<QString> earlyDecodeKeys;
 extern bool programStart;
+extern bool m_muted;
+extern bool play_CQ;
+extern bool play_MyCall;
 
 QString WaitFeaturesApplicationTestController::prepareSettings (QSettings * settings)
 {
@@ -959,6 +962,101 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
   record ("K1ABC W1AW R-10");
   if (!require (window_->m_auto && window_->m_ntx == 4,
                 "Automatic station exclusions prevented an established QSO from advancing.")) return false;
+
+  {
+    if (!startReception ("FT8", "FT8 alert muting honors Ignore List and Ignore filters")) return false;
+    auto& config = window_->m_config;
+    auto const had_cq = config.builtin_decode_rules ().enabled ("alert_CQ");
+    auto const had_my_call = config.builtin_decode_rules ().enabled ("alert_MyCall");
+    auto const had_hide_ignored = config.builtin_decode_rules ().enabled ("HideIgnored");
+    auto const had_ignore_ignored = config.builtin_decode_rules ().enabled ("IgnoreIgnored");
+    auto const had_ignore_today = config.builtin_decode_rules ().enabled ("IgnoreToday");
+    auto const had_ignore_b4 = config.builtin_decode_rules ().enabled ("IgnoreB4");
+    auto const tx_log_path = QDir {config.writeable_data_dir ()}.filePath ("wsjtx.log");
+    auto restore = qScopeGuard ([&] {
+      config.set_decode_rule_menu_switch ("alert_CQ", had_cq);
+      config.set_decode_rule_menu_switch ("alert_MyCall", had_my_call);
+      config.set_decode_rule_menu_switch ("HideIgnored", had_hide_ignored);
+      config.set_decode_rule_menu_switch ("IgnoreIgnored", had_ignore_ignored);
+      config.set_decode_rule_menu_switch ("IgnoreToday", had_ignore_today);
+      config.set_decode_rule_menu_switch ("IgnoreB4", had_ignore_b4);
+      QFile::remove (tx_log_path);
+      window_->read_txLog ();
+      play_CQ = false;
+      play_MyCall = false;
+    });
+    if (!require (config.set_decode_rule_menu_switch ("alert_CQ", true)
+                  && config.set_decode_rule_menu_switch ("alert_MyCall", true),
+                  "Could not enable CQ and My Call alerts for FT8 muting test.")) return false;
+    auto const check_ft8_mute = [&] (QString const& payload, bool expected_muted,
+                                     bool expect_cq, bool expect_my_call, bool expect_wanted,
+                                     QString const& label) {
+      play_CQ = false;
+      play_MyCall = false;
+      m_muted = false;
+      record (payload);
+      auto const samples = window_->decodeRuleSamples ();
+      if (!require (!samples.isEmpty (), label + ": missing decode sample.")) return false;
+      auto const preview = window_->previewBuiltinDecodeRules (config.builtin_decode_rules (), samples.first ());
+      auto const cq_name = DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::CQ);
+      auto const my_name = DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::MyCall);
+      return require (m_muted == expected_muted
+                      && play_CQ == expect_cq
+                      && play_MyCall == expect_my_call
+                      && preview.queued_alerts.contains (cq_name) == expect_cq
+                      && preview.queued_alerts.contains (my_name) == expect_my_call
+                      && (preview.immediate_alert == "Wanted") == expect_wanted,
+                      label + QString {" (muted=%1 cq=%2 my=%3 preview_q=%4 preview_imm=%5)"}
+                        .arg (m_muted).arg (play_CQ).arg (play_MyCall)
+                        .arg (preview.queued_alerts.join (',')).arg (preview.immediate_alert));
+    };
+
+    // Ignore List mutes FT8 CQ and Wanted alerts unless bypassed; HideIgnored keeps them muted.
+    ignoreList = "K8WNT,";
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 Ignore List mute")) return false;
+    if (!require (config.set_decode_rule_menu_switch ("HideIgnored", true), "Could not enable HideIgnored.")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 HideIgnored mute")) return false;
+    if (!require (config.set_decode_rule_menu_switch ("HideIgnored", false), "Could not disable HideIgnored.")) return false;
+    window_->ui->cbBypass->setChecked (true);
+    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, "FT8 BP unmutes Ignore List")) return false;
+
+    // IgnoreIgnored mutes FT8 even with BP on, while My Call remains audible per DisplayText policy.
+    if (!require (config.set_decode_rule_menu_switch ("IgnoreIgnored", true), "Could not enable IgnoreIgnored.")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 IgnoreIgnored with BP")) return false;
+    if (!check_ft8_mute ("K1ABC K8WNT -10", true, false, true, false, "FT8 IgnoreIgnored keeps MyCall")) return false;
+    if (!require (config.set_decode_rule_menu_switch ("IgnoreIgnored", false), "Could not disable IgnoreIgnored.")) return false;
+    ignoreList.clear ();
+
+    // IgnoreToday mutes FT8 even with BP on.
+    {
+      QFile log_file {tx_log_path};
+      if (!require (log_file.open (QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate),
+                    "Could not seed wsjtx.log for FT8 IgnoreToday test.")) return false;
+      auto const today = QDateTime::currentDateTimeUtc ().date ().toString ("yyyy-MM-dd");
+      log_file.write ((today + ",00:00:01,K8WNT,FN42,\n").toUtf8 ());
+    }
+    window_->read_txLog ();
+    if (!require (config.set_decode_rule_menu_switch ("IgnoreToday", true), "Could not enable IgnoreToday.")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 IgnoreToday with BP")) return false;
+    if (!require (config.set_decode_rule_menu_switch ("IgnoreToday", false), "Could not disable IgnoreToday.")) return false;
+    QFile::remove (tx_log_path);
+    window_->read_txLog ();
+
+    // IgnoreB4 mutes FT8 only when selecting (pounce or Enable Tx) and BP is off.
+    if (!require (window_->m_logBook.add ("K8WNT", "FN42", "20m", "FT8",
+                                          "<call:5>K8WNT <gridsquare:4>FN42 <band:3>20m <mode:3>FT8"),
+                  "Could not seed worked-before history for FT8 IgnoreB4 test.")) return false;
+    if (!require (config.set_decode_rule_menu_switch ("IgnoreB4", true), "Could not enable IgnoreB4.")) return false;
+    window_->ui->cbBypass->setChecked (false);
+    pounce = false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, "FT8 IgnoreB4 idle")) return false;
+    pounce = true;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 IgnoreB4 pounce")) return false;
+    window_->ui->cbBypass->setChecked (true);
+    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, "FT8 IgnoreB4 bypassed")) return false;
+    pounce = false;
+    window_->ui->cbBypass->setChecked (false);
+  }
 
   auto candidate = [this] (QString const& payload) {
     DecodedText decoded {"120000 -10  0.3 1900 ~  " + payload};

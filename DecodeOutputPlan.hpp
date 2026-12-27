@@ -192,6 +192,8 @@ namespace DecodeOutputPlan
 
   SelectionExclusions selectionExclusions (QString const& sender, bool workedOnBand,
                                            SelectionFilterContext const& context);
+  bool shouldMuteAlerts (SelectionExclusions const& exclusions, bool selecting,
+                         bool bypass, bool ignoreListed);
 
   struct ExperimentalFilterContext
   {

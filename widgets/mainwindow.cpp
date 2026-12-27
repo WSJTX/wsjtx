@@ -546,11 +546,6 @@ namespace
     });
   }
 
-  bool muteMsk144Selection (DecodeOutputPlan::SelectionExclusions const& exclusions, bool selecting)
-  {
-    return exclusions.listed || exclusions.workedRecently || (selecting && exclusions.workedOnBand);
-  }
-
   QString msk144AdditionalFilterRule (QString const& call, bool bypass, bool hideIgnored,
                                        bool hideToday, bool includeYesterday)
   {
@@ -3860,7 +3855,8 @@ void MainWindow::fastSink(qint64 frames)
     auto const classification = classifyDecode (decodedtext, operating.mode, operating.band, m_logBook, &m_config.lotw_users ());
     auto const exclusions = selectionExclusions (classification, QDateTime::currentDateTimeUtc ().date ());
     if (filterResult.resetPoints && !exclusions.excluded ()) m_autoRespondScores.reset ();
-    m_muted = muteMsk144Selection (exclusions, pounce || m_auto);
+    m_muted = DecodeOutputPlan::shouldMuteAlerts (
+      exclusions, pounce || m_auto, ui->cbBypass->isChecked (), ignoredCall (classification.sender));
 
     auto const waitReaction = processWaitReplyCall(
       decodedtext, DecodedMessageReaction::WaitDecodeSource::Msk144FastDecoder);
@@ -3902,9 +3898,6 @@ void MainWindow::fastSink(qint64 frames)
                 distance += QString::number(nAz) + "°";
             }
         }
-
-        // mute audible alerts when callsign is on the Ignored List for MSK144
-        if (m_config.alert_Enabled() && !ui->cbBypass->isChecked() && ignoredCall (deCall)) m_muted = true;
 
         // display decodes for the fast modes must be done before highlighting any call or grid for MSK144
         bool haveFSpread {false};
@@ -9656,6 +9649,8 @@ void MainWindow::readFromStdout()                             //readFromStdout
       if (waitReaction == WaitReaction::IgnoreDecode) return;
 
       auto const exclusions = selectionExclusions (classification, QDateTime::currentDateTimeUtc ().date ());
+      m_muted = DecodeOutputPlan::shouldMuteAlerts (
+        exclusions, pounce || m_auto, ui->cbBypass->isChecked (), ignoredCall (classification.sender));
 
 //Left (Band activity) window
       if(!bAvgMsg) {
@@ -19836,7 +19831,8 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
       if (exclusions.listed) result.details << tr ("The Ignore List excludes this station from automatic selection.");
       if (exclusions.workedRecently) result.details << tr ("Worked Today excludes this station from automatic selection.");
       if (exclusions.workedOnBand) result.details << tr ("Worked Before on Band excludes this station from automatic selection.");
-      runtime_muted = msk144 && muteMsk144Selection (exclusions, pounce || m_auto);
+      runtime_muted = DecodeOutputPlan::shouldMuteAlerts (
+        exclusions, pounce || m_auto, result.bypass, !sample.example && ignoredCall (sender));
     }
   using namespace DecodedMessageReaction;
   auto const waitSource = msk144 ? WaitDecodeSource::Msk144FastDecoder : WaitDecodeSource::SlowDecoder;
@@ -19888,8 +19884,6 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
   else if (!band_activity_route) result.details << tr ("FT8 Fox uses its dedicated decode display.");
   else if (result.keeps_caller_visible) result.details << tr ("Keep callers visible applies to this decode.");
   else if (reaches_row_formatter && !visible_row) result.details << tr ("CQ-only hides the Band Activity row.");
-  if (msk144 && !sample.example && reaches_row_formatter && !result.bypass && ignoredCall (sender))
-    runtime_muted = true;
   result.suppresses_custom_alert = suppressCustomDecodeAlert (sample.context.playback_, runtime_muted,
                                                             result.bypass || sample.example.has_value (), sender);
   result.custom_alert_preview = [this] (DecodeRules::EditorRuleEffects const& effects, DecodeRules::DecodeContext const& context) {

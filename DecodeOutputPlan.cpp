@@ -355,6 +355,14 @@ namespace DecodeOutputPlan
     };
   }
 
+  bool shouldMuteAlerts (SelectionExclusions const& exclusions, bool selecting,
+                         bool bypass, bool ignoreListed)
+  {
+    return exclusions.listed || exclusions.workedRecently
+      || (selecting && exclusions.workedOnBand)
+      || (!bypass && ignoreListed);
+  }
+
   VisibilityFilterDecision decideVisibilityFilter(DecodedText const& message,
                                                   VisibilityFilterContext const& context)
   {
