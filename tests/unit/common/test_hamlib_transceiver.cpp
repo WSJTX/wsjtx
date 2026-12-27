@@ -427,6 +427,24 @@ private:
     QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
   }
 
+#if HAVE_HAMLIB_STREAM_API
+  Q_SLOT void k4NetworkReopenedOnBLeavesFrequenciesAloneUntilTuningA ()
+  {
+    RigFixture fixture {RIG_VFO_B};
+    QVERIFY (fixture.registered);
+    fixture.caps.macro_name = "RIG_MODEL_K4NET";
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (fixture.frequency_targets.empty ());
+    fixture.state.online (true);
+    fixture.state.frequency (14074000);
+    fixture.transceiver->set (fixture.state, 2);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (!fixture.frequency_targets.empty ());
+    for (auto target : fixture.frequency_targets) QCOMPARE (target, RIG_VFO_A);
+  }
+#endif
+
   Q_SLOT void quantizedReadbackUsesNegotiatedResolution_data ()
   {
     QTest::addColumn<int> ("quantum");

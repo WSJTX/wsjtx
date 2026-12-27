@@ -44,9 +44,24 @@
 
 namespace
 {
+  bool is_k4_network (rig_model_t model)
+  {
+#if HAVE_HAMLIB_STREAM_API || defined (RIG_MODEL_K4NET)
+    // A newer Hamlib DLL can supply K4NET before the build headers do.
+    auto const * caps = rig_get_caps (model);
+    return caps && caps->macro_name && std::strcmp (caps->macro_name, "RIG_MODEL_K4NET") == 0;
+#else
+    Q_UNUSED (model);
+    return false;
+#endif
+  }
+
   int connection_port_type (rig_model_t model)
   {
     auto const type = rig_get_caps_int (model, RIG_CAPS_PORT_TYPE);
+#if HAVE_HAMLIB_STREAM_API || defined (RIG_MODEL_K4NET)
+    if (RIG_PORT_CUSTOM == type && is_k4_network (model)) return RIG_PORT_NETWORK;
+#endif
 #if defined (RIG_MODEL_IC7610NET) || defined (RIG_MODEL_IC9700NET) \
   || defined (RIG_MODEL_IC705NET) || defined (RIG_MODEL_IC905NET) \
   || defined (RIG_MODEL_IC7760NET) || defined (RIG_MODEL_IC7300MK2NET)
@@ -392,7 +407,8 @@ public:
   static freq_t dummy_frequency_;
   static rmode_t dummy_mode_;
 
-  HamlibVfoRoleState mutable vfo_roles_ {model_};
+  bool const k4_network_ {is_k4_network (model_)};
+  HamlibVfoRoleState mutable vfo_roles_ {k4_network_ ? RIG_MODEL_K4 : model_};
 
   bool freq_query_works_;
   bool mode_query_works_;
@@ -791,6 +807,13 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
       throw error {tr ("Hamlib network audio is unavailable in this build")};
 #else
     {
+      if (params.hamlib_audio_tx && m_->k4_network_)
+        {
+          auto const ptt = HAMLIB_PTTPORT (m_->rig_.data ());
+          if (params.ptt_type != TransceiverFactory::PTT_method_CAT || !ptt
+              || (ptt->type.ptt != RIG_PTT_RIG && ptt->type.ptt != RIG_PTT_RIG_MICDATA))
+            throw error {tr ("K4 network TX audio requires CAT PTT. Select CAT in Settings > Radio and check the ptt_type override in hamlib_settings.json.")};
+        }
       auto const token = rig_token_lookup (m_->rig_.data (), "net_tx_enable");
       if (RIG_CONF_END != token)
         {
@@ -1095,7 +1118,7 @@ int HamlibTransceiver::do_start ()
       current_frequency = std::round (current_frequency);
       Frequency f = current_frequency;
       // K4 CAT tunes in 1 Hz steps. Avoid probing a potentially active Tx VFO on open.
-      if (m_->model_ != RIG_MODEL_K4 && f && !(f % 10))
+      if (m_->model_ != RIG_MODEL_K4 && !m_->k4_network_ && f && !(f % 10))
         {
           auto test_frequency = f - f % 100 + 55;
           m_->error_check (rig_set_freq (m_->rig_.data (), RIG_VFO_CURR, test_frequency), tr ("setting frequency"));

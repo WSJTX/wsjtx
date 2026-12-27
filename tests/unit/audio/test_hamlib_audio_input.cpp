@@ -140,7 +140,7 @@ namespace
     static constexpr rig_model_t model = RIG_MAKE_MODEL (RIG_DUMMY, 999);
     static NetworkCredentialRig * active;
     rig_caps caps {};
-    confparams options[3] {};
+    confparams options[4] {};
     QMap<QString, QByteArray> values;
     RIG * configured_rig {nullptr};
     bool reject {false};
@@ -159,6 +159,7 @@ namespace
       caps.port_type = port;
       initialize = caps.rig_init;
       caps.rig_init = [] (RIG * rig) -> int {
+        active->configured_rig = rig;
         auto const result = active->initialize (rig);
         if (result == RIG_OK)
           static_cast<hamlib_port_t *> (rig_data_pointer (rig, RIG_PTRX_RIGPORT))->type.rig
@@ -175,11 +176,14 @@ namespace
       };
       if (username) add ("net_username", 101);
       if (password) add ("net_password", 102);
+#if HAVE_HAMLIB_STREAM_API
+      if (port == RIG_PORT_CUSTOM) add ("k4_password_file", 103);
+#endif
       caps.cfgparams = options;
-      caps.set_conf = [] (RIG * rig, token_t token, char const * value) -> int {
-        active->configured_rig = rig;
+      caps.set_conf = [] (RIG *, token_t token, char const * value) -> int {
         if (active->reject) return -RIG_ESECURITY;
-        active->values[token == 101 ? "net_username" : "net_password"] = value;
+        for (auto const& option : active->options)
+          if (option.name && option.token == token) active->values[option.name] = value;
         return RIG_OK;
       };
       active = this;
@@ -468,6 +472,46 @@ private slots:
     Q_EMIT session->audioRxPcm (1, pcmSamples ({100, -100}), 0, 0);
     QTRY_COMPARE (sink.pcm, pcmSamples ({100, -100}));
   }
+
+#if HAVE_HAMLIB_STREAM_API
+  void k4NetworkUsesNetworkEndpointAndRequiresCatForAudioTx ()
+  {
+    NetworkCredentialRig backend {false, true, RIG_PORT_CUSTOM};
+    QCOMPARE (backend.registration, RIG_OK);
+    backend.caps.macro_name = "RIG_MODEL_K4NET";
+    QFile settings {configuration_directory_->filePath ("hamlib_settings.json")};
+    QVERIFY (settings.open (QFile::WriteOnly));
+    auto removeSettings = qScopeGuard ([&] {settings.remove ();});
+    QByteArray const config {R"({"config":{"k4_password_file":"fixture-key-file"}})"};
+    QCOMPARE (settings.write (config), config.size ());
+    settings.close ();
+    static Transceiver::logger_type logger {boost::log::keywords::channel = "TEST"};
+    auto parameters = netrigctlParameters (QStringLiteral ("192.0.2.1:9204"));
+    parameters.hamlib_audio_rx = true;
+    {
+      HamlibTransceiver rx {&logger, backend.model, parameters};
+      QCOMPARE (backend.endpoint (), parameters.network_port.toLatin1 ());
+      QCOMPARE (backend.values.value ("k4_password_file"), QByteArray {"fixture-key-file"});
+      QVERIFY (!backend.values.contains ("net_password"));
+    }
+    parameters.hamlib_audio_tx = true;
+    auto failure = [&] () -> QString {
+      try { HamlibTransceiver rig {&logger, backend.model, parameters}; }
+      catch (std::exception const& error) { return QString::fromUtf8 (error.what ()); }
+      return {};
+    };
+    QVERIFY (failure ().contains ("CAT PTT"));
+    parameters.ptt_type = TransceiverFactory::PTT_method_CAT;
+    QCOMPARE (failure (), QString {});
+    QVERIFY (settings.open (QFile::WriteOnly | QFile::Truncate));
+    QByteArray const overridePtt {R"({"config":{"ptt_type":"None"}})"};
+    QCOMPARE (settings.write (overridePtt), overridePtt.size ());
+    settings.close ();
+    QVERIFY (failure ().contains ("CAT PTT"));
+    backend.caps.macro_name = "RIG_MODEL_OTHER";
+    QVERIFY (failure ().contains ("Unsupported CAT type"));
+  }
+#endif
 
   void icomNetworkConnectionIsConfigurableWithoutOpeningRadio ()
   {

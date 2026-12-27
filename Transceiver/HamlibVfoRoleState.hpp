@@ -26,7 +26,7 @@ public:
 
   void observe_active_vfo (vfo_t active_vfo, bool split_ptt_active) noexcept
   {
-    // Classic K4 split always receives on A. Hamlib can still report the
+    // K4 split always receives on A. Hamlib can still report the
     // active transmit VFO B after PTT release, including from its cache.
     if (!fixed_rx_on_a_ && !split_ptt_active)
       {
