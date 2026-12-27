@@ -179,6 +179,22 @@
             </property>
            </widget>
           </item>
+          <item>
+           <widget class="QCheckBox" name="cbCallTx">
+            <property name="maximumSize">
+             <size>
+              <width>16777215</width>
+              <height>16777215</height>
+             </size>
+            </property>
+            <property name="toolTip">
+             <string>A click on a callsign label also sets the Tx frequency to that signal</string>
+            </property>
+            <property name="text">
+             <string>Tx on call</string>
+            </property>
+           </widget>
+          </item>
          </layout>
         </item>
         <item row="0" column="0" rowspan="3">
@@ -367,22 +383,6 @@
             </property>
             <property name="text">
              <string>Freq</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QCheckBox" name="cbCallTx">
-            <property name="maximumSize">
-             <size>
-              <width>16777215</width>
-              <height>16777215</height>
-             </size>
-            </property>
-            <property name="toolTip">
-             <string>A click on a callsign label also sets the Tx frequency to that signal</string>
-            </property>
-            <property name="text">
-             <string>Tx on call</string>
             </property>
            </widget>
           </item>
@@ -748,13 +748,13 @@
   <tabstop>cbControls</tabstop>
   <tabstop>cbBars</tabstop>
   <tabstop>cbFreq</tabstop>
-  <tabstop>cbCallTx</tabstop>
   <tabstop>cbCalls</tabstop>
   <tabstop>bppSpinBox</tabstop>
   <tabstop>cbAutoBins</tabstop>
   <tabstop>timestampComboBox</tabstop>
   <tabstop>fStartSpinBox</tabstop>
   <tabstop>waterfallAvgSpinBox</tabstop>
+  <tabstop>cbCallTx</tabstop>
   <tabstop>adjust_palette_push_button</tabstop>
   <tabstop>paletteComboBox</tabstop>
   <tabstop>cbFlatten</tabstop>
