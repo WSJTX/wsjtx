@@ -122,11 +122,11 @@ LogQSO::LogQSO(QString const& programTitle, QSettings * settings
   connect (ui->addButton, &QPushButton::clicked, this, &LogQSO::on_addButton_clicked);
   auto copy_dx_spot_button = ui->buttonBox->addButton (tr ("Copy DX spot"), QDialogButtonBox::ActionRole);
   connect (copy_dx_spot_button, &QPushButton::clicked, this, [this] {
-    QApplication::clipboard ()->setText (QString {"DX %1 %2 %3 %4"}
+    QApplication::clipboard ()->setText (QString {"DX %1 %2 %3 %4 db"}
                                          .arg (ui->call->text ())
                                          .arg (Radio::frequency_MHz_string (m_dialFreq, 6, QLocale::c ()))
                                          .arg (ui->mode->text ())
-                                         .arg (ui->rcvd->text ()));
+                                         .arg (ui->sent->text ()));
   });
   auto date_time_format = QLocale {}.dateFormat (QLocale::ShortFormat) + " hh:mm:ss";
   ui->start_date_time->setDisplayFormat (date_time_format);
