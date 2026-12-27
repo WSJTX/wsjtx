@@ -392,11 +392,25 @@ void ActiveStations::updateHover ()
           QTextEdit::ExtraSelection mark;
           mark.cursor = cursor;
           mark.cursor.clearSelection ();
-          auto colour = list->palette ().color (QPalette::Highlight);
+          // The Active group: a floating window that has not got the focus
+          // would otherwise mark the row in a barely visible gray.
+          auto const palette = list->palette ();
+          auto colour = palette.color (QPalette::Active, QPalette::Highlight);
           if (Theme::systemContrast ())
-            mark.format.setForeground (list->palette ().color (QPalette::HighlightedText));
+            {
+              auto const system = Theme::systemColors (QPalette::Highlight, QPalette::HighlightedText);
+              colour = system.background;
+              mark.format.setForeground (system.foreground);
+            }
+          else if (Theme::nightRendering ())
+            {
+              // Red text on a translucent red is hard to read: invert instead.
+              mark.format.setForeground (palette.color (QPalette::Active, QPalette::HighlightedText));
+            }
           else
-            colour.setAlpha (90);
+            {
+              colour.setAlpha (90);
+            }
           mark.format.setBackground (colour);
           mark.format.setProperty (QTextFormat::FullWidthSelection, true);
           marks << mark;

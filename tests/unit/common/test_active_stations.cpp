@@ -228,8 +228,14 @@ void TestActiveStations::hoverMarksTheRowAClickWouldCall()
     auto const marks = editor->extraSelections();
     return marks.size() == 1 ? marks.first().cursor.blockNumber() : -1;
   };
+  // The mark takes the focused window's colour even while the window is not.
+  auto palette = editor->palette();
+  palette.setColor(QPalette::Active, QPalette::Highlight, Qt::blue);
+  palette.setColor(QPalette::Inactive, QPalette::Highlight, Qt::lightGray);
+  editor->setPalette(palette);
   moveTo(point);
   QCOMPARE(markedRow(), 1);
+  QCOMPARE(editor->extraSelections().first().format.background().color().rgb(), QColor{Qt::blue}.rgb());
   QCOMPARE(editor->viewport()->cursor().shape(), Qt::PointingHandCursor);
   widget.setClickOK(false);
   QCOMPARE(markedRow(), -1);
@@ -429,6 +435,20 @@ void TestActiveStations::themeFormattingAndDaysCalendarFollowNightRed()
       QVERIFY2(isRedOnly(px), qPrintable(QString("(%1,%2) %3").arg(x).arg(y).arg(px.name())));
     }
   }
+
+  // The hovered row stays readable and red.
+  widget.setClickOK(true);
+  auto const at = editor->cursorRect(QTextCursor(editor->document()->firstBlock())).center();
+  QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(editor->viewport()->mapToGlobal(at)),
+                   Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+  QApplication::sendEvent(editor->viewport(), &move);
+  auto const marks = editor->extraSelections();
+  QCOMPARE(marks.size(), 1);
+  auto const background = marks.first().format.background().color();
+  auto const foreground = marks.first().format.foreground().color();
+  QVERIFY(isRedOnly(background) && background.alpha() == 255);
+  QVERIFY2(Theme::contrastRatio(background, foreground) >= 4.5,
+           qPrintable(background.name() + " / " + foreground.name()));
 
   auto const today = QDateTime::currentDateTimeUtc().date();
   QSet<QDate> days{today.addDays(-1)};
