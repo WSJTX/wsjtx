@@ -416,6 +416,107 @@ private slots:
       QCOMPARE (formatAt (bracketBlock, bracketCallStart + i).background (), QBrush {Qt::cyan});
   }
 
+  void decodeSpanHighlightSurvivesPrependAndPreservesRowColors ()
+  {
+    Theme theme {*qApp};
+    auto const font = qApp->font ();
+    auto const sheet = qApp->styleSheet ();
+    auto const restore = qScopeGuard ([&] {
+      theme.apply (Theme::Id::Light, font);
+      qApp->setStyleSheet (sheet);
+    });
+    theme.apply (Theme::Id::Light, font);
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+
+    DecodedText const decoded {"060522 -10  0.3  815 ~  CQ K1ABC FN42"};
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
+    auto const cqBackground = display.document ()->firstBlock ().blockFormat ().background ();
+    QVERIFY (cqBackground.style () != Qt::NoBrush);
+
+    // Complete-line prepend when pruned at the block limit preserves both row color and span.
+    display.document ()->setMaximumBlockCount (1);
+    display.insertText ("pruned prepend\n", {}, {}, {}, {}, QTextCursor::Start);
+    QCOMPARE (display.toPlainText (), decoded.string ());
+    QCOMPARE (display.document ()->firstBlock ().blockFormat ().background (), cqBackground);
+    display.document ()->setMaximumBlockCount (5000);
+
+    // Complete-line prepends keep the displaced row's background and theme refresh intact.
+    display.insertText ("plain at top\n", {}, {}, {}, {}, QTextCursor::Start);
+    display.displayHoundToBeCalled ("hound at top", true);
+    auto const decodedBlock = display.document ()->find (decoded.string ()).block ();
+    QVERIFY (decodedBlock.isValid ());
+    QCOMPARE (decodedBlock.blockFormat ().background (), cqBackground);
+    QVERIFY (display.document ()->firstBlock ().blockFormat ().background ().style () == Qt::NoBrush);
+
+    display.highlight_decoded_matches ("CQ K1ABC FN42", {{3, 5, HighlightingRules::Color::Orange}});
+    QVERIFY (has_background (display, "K1ABC", Theme::textColors (Theme::Text::Match).background));
+    theme.apply (Theme::Id::Dark, font);
+    display.refreshThemeColors ();
+    QVERIFY (decodedBlock.blockFormat ().background ().style () != Qt::NoBrush);
+    theme.apply (Theme::Id::Light, font);
+    display.refreshThemeColors ();
+    QCOMPARE (decodedBlock.blockFormat ().background (), cqBackground);
+    QVERIFY (has_background (display, "K1ABC", Theme::textColors (Theme::Text::Match).background));
+
+    // A same-line prefix invalidates the old payload offsets so highlighting does not misfire.
+    display.clear ();
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
+    display.insertText ("prefix ", {}, {}, {}, {}, QTextCursor::Start);
+    QCOMPARE (display.toPlainText (), QString {"prefix "} + decoded.string ());
+    auto const mergedBlock = display.document ()->firstBlock ();
+    QTextCursor callCursor {mergedBlock};
+    callCursor.setPosition (mergedBlock.position () + mergedBlock.text ().indexOf ("K1ABC"));
+    callCursor.movePosition (QTextCursor::NextCharacter, QTextCursor::KeepAnchor, 5);
+    auto const beforePrefixHighlight = callCursor.charFormat ();
+    display.highlight_decoded_matches ("CQ K1ABC FN42", {{3, 5, HighlightingRules::Color::Orange}});
+    QCOMPARE (callCursor.charFormat (), beforePrefixHighlight);
+  }
+
+  void formatDecodedRowClampsNonHeaderPayloadBounds ()
+  {
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DecodedText const placeholder {"."};
+    auto const classification = classifyDecode (placeholder, "FT8", "20m", logbook);
+    DisplayText::FormatDecodeRowOptions options;
+    options.my_call = QStringLiteral ("W1AAA");
+    options.mode = QStringLiteral ("FT8");
+    auto const formatted = DisplayText::formatDecodedRow (configuration_.get (), placeholder, classification, logbook, options);
+    QVERIFY (formatted.payload_start >= 0);
+    QVERIFY (formatted.payload_start <= formatted.payload_end);
+    QVERIFY (formatted.payload_end <= formatted.text.size ());
+  }
+
+  void decodeSpanHighlightCoexistsWithJttyReceiveLine ()
+  {
+    createConfiguration (false);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+
+    JttyReceiveLine jtty;
+    JttyReceiveLine::Presentation const presentation {
+      0, 1, QDateTime {}, 0.0, 1500, "CQ TEST DE W1AW", -10, false, {}, {}, {}};
+    QVERIFY (!jtty.render (*display.document (), presentation, {}, display.contentFont ()).isNull ());
+    QVERIFY (display.toPlainText ().contains ("CQ TEST DE W1AW"));
+
+    DecodedText const decoded {"060522 -10  0.3  815 ~  CQ K1ABC FN42"};
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
+    display.highlight_decoded_matches ("CQ K1ABC FN42", {{3, 5, HighlightingRules::Color::Orange}});
+    QVERIFY (has_background (display, "K1ABC", Theme::textColors (Theme::Text::Match).background));
+
+    JttyReceiveLine::Options lowerOptions;
+    lowerOptions.lowerCase = true;
+    JttyReceiveLine::refresh (*display.document (), lowerOptions, display.contentFont ());
+    QVERIFY (display.toPlainText ().contains ("cq test de w1aw"));
+    QVERIFY (display.toPlainText ().contains (decoded.string ()));
+    display.highlight_decoded_sender ("CQ K1ABC FN42", 3, 5, Qt::cyan);
+    QVERIFY (has_background (display, "K1ABC", Qt::cyan));
+  }
+
   void authoredSenderHighlightAffectsOnlyTheNewDecodeAndSurvivesThemeChanges ()
   {
     Theme theme {*qApp};
@@ -688,6 +789,28 @@ private slots:
       }
   }
 
+  void highVolumePeriodTrimsDecodeSpanWithItsBlock ()
+  {
+    createConfiguration (true);
+    LogBook logbook {configuration_.get ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get (), true);
+    DecodedText const older {"060522 -10  0.3  815 ~  CQ K1ABC FN42"};
+    DecodedText const survivor {"060530 -10  0.3  815 ~  CQ W1AW EM12"};
+    QVERIFY (display.displayDecodedText (older, "W1AAA", "FT8", false, logbook));
+    display.insertLineSpacer ("prior period");
+    QVERIFY (display.displayDecodedText (survivor, "W1AAA", "FT8", false, logbook));
+    populateForScrolling (display, 4799);
+    QCOMPARE (display.document ()->blockCount (), 4802);
+    display.new_period ();
+    QCOMPARE (display.document ()->maximumBlockCount (), 5000);
+    QCOMPARE (display.document ()->blockCount (), 4800);
+    auto const first = display.document ()->firstBlock ();
+    QCOMPARE (first.text (), survivor.string ());
+    display.highlight_decoded_sender (survivor.payload (), 3, 4, Qt::cyan);
+    QVERIFY (has_background (display, "W1AW", Qt::cyan));
+  }
+
   void decodeSpanHighlightFollowsItsBlockAcrossOtherInsertions_data ()
   {
     QTest::addColumn<bool> ("orange");
@@ -744,14 +867,15 @@ private slots:
 
   void decodeSpanHighlightDoesNotRetargetAfterClearOrEviction_data ()
   {
-    QTest::addColumn<bool> ("clear");
-    QTest::newRow ("clear") << true;
-    QTest::newRow ("eviction") << false;
+    QTest::addColumn<QString> ("reset");
+    QTest::newRow ("clear") << QString {"clear"};
+    QTest::newRow ("erase") << QString {"erase"};
+    QTest::newRow ("eviction") << QString {"eviction"};
   }
 
   void decodeSpanHighlightDoesNotRetargetAfterClearOrEviction ()
   {
-    QFETCH (bool, clear);
+    QFETCH (QString, reset);
     createConfiguration (false);
     LogBook logbook {configuration_.get ()};
     DisplayText display;
@@ -761,7 +885,8 @@ private slots:
     DecodedText decoded {QString {"060522 -10  0.3  815 ~  %1"}.arg (message)};
     QCOMPARE (decoded.message ().trimmed (), message);
     QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
-    if (clear) display.clear ();
+    if (reset == "clear") display.clear ();
+    else if (reset == "erase") display.erase ();
     else
       {
         display.insertText ("replacement line");

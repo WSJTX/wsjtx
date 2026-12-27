@@ -207,7 +207,6 @@ void DisplayText::clear ()
     }
   following_live_activity_ = true;
   live_scroll_position_ = 0;
-  last_insert_cursor_ = {};
   last_decoded_cursor_ = {};
   QTextEdit::clear ();
   updateReturnToLiveButton ();
@@ -419,6 +418,24 @@ namespace
   constexpr auto rule_sender_span = QTextFormat::UserProperty + 3;
   constexpr auto custom_span_style = QTextFormat::UserProperty + 4;
 
+  // QTextBlock holds a single QTextBlockUserData slot, shared with JttyReceiveLine::Tag
+  // in these same documents. Type-check lookups with dynamic_cast and leave unrelated
+  // blocks' user data untouched.
+  struct DecodedRowData final : QTextBlockUserData
+  {
+    DecodedRowData (int start, int end) : payload_start {start}, payload_end {end} {}
+    int const payload_start;
+    int const payload_end;
+  };
+
+  std::optional<std::pair<int, int>> decodedPayloadSpan (QTextBlock const& block)
+  {
+    if (!block.isValid ()) return std::nullopt;
+    if (auto const * data = dynamic_cast<DecodedRowData const *> (block.userData ()))
+      return std::pair {data->payload_start, data->payload_end};
+    return std::nullopt;
+  }
+
   void paint_span (QTextCharFormat& format, Theme::TextStyle const& style, bool custom_sender = false)
   {
     DecodeHighlightingModel::apply_span_format (format, style);
@@ -451,6 +468,13 @@ void DisplayText::setThemeTextFormat (QTextBlockFormat& block, QTextCharFormat& 
 void DisplayText::insertStyledText (QString const& text, Theme::TextStyle const& style,
                                     QString const& call1, QString const& call2, QTextCursor::MoveOperation location)
 {
+  insertRow (text, style, std::nullopt, call1, call2, location);
+}
+
+void DisplayText::insertRow (QString const& text, Theme::TextStyle const& style,
+                             std::optional<DecodedPayloadSpan> decoded_span,
+                             QString const& call1, QString const& call2, QTextCursor::MoveOperation location)
+{
   auto const preserve_view = stickyScrollEnabled () && !following_live_activity_;
   QTextCursor view_anchor;
   int anchor_offset {0};
@@ -462,6 +486,12 @@ void DisplayText::insertStyledText (QString const& text, Theme::TextStyle const&
 
   auto cursor = textCursor ();
   cursor.movePosition (location);
+  auto const is_prepend = location == QTextCursor::Start && cursor.atStart ();
+  auto const first_block = cursor.block ();
+  auto const first_span = is_prepend ? decodedPayloadSpan (first_block) : std::nullopt;
+  auto const first_has_suffix = is_prepend && (first_span || !document ()->isEmpty ());
+  auto const first_block_format = first_has_suffix ? first_block.blockFormat () : QTextBlockFormat {};
+  auto const first_char_format = first_has_suffix ? first_block.charFormat () : QTextCharFormat {};
   auto block_format = cursor.blockFormat ();
   auto format = cursor.blockCharFormat ();
   format.setFont (char_font_);
@@ -476,6 +506,8 @@ void DisplayText::insertStyledText (QString const& text, Theme::TextStyle const&
       cursor.setBlockCharFormat (format);
     }
 
+  auto insertion_start = cursor;
+  insertion_start.setKeepPositionOnInsert (true);
   int text_index {0};
   auto temp_format = format;
   if (call1.size ())
@@ -511,11 +543,37 @@ void DisplayText::insertStyledText (QString const& text, Theme::TextStyle const&
     }
   cursor.insertText(text.mid (text_index), format);
 
-  last_insert_cursor_ = cursor;
-  last_insert_cursor_.movePosition (QTextCursor::StartOfBlock);
-  last_insert_cursor_.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-  // Track document trimming without extending into subsequently appended rows.
-  last_insert_cursor_.setKeepPositionOnInsert (true);
+  auto const assign_span = [] (QTextBlock& block, std::optional<DecodedPayloadSpan> const& span) {
+    if (span)
+      block.setUserData (new DecodedRowData {span->start, span->end});
+    else if (dynamic_cast<DecodedRowData const *> (block.userData ()))
+      block.setUserData (nullptr);
+  };
+  auto last_block = cursor.block ();
+  for (auto block = insertion_start.block (); block.isValid () && block != last_block; block = block.next ())
+    assign_span (block, decoded_span);
+  // Prepending a complete line splits block 0; restore the displaced row's format and span.
+  if (first_has_suffix && cursor.atBlockStart ())
+    {
+      QTextCursor displaced {last_block};
+      displaced.setBlockFormat (first_block_format);
+      displaced.setBlockCharFormat (first_char_format);
+      assign_span (last_block,
+                   first_span ? std::optional<DecodedPayloadSpan> {{first_span->first, first_span->second}}
+                              : std::nullopt);
+    }
+  else
+    {
+      assign_span (last_block, decoded_span);
+    }
+
+  if (decoded_span)
+    {
+      last_decoded_cursor_ = QTextCursor {last_block};
+      last_decoded_cursor_.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+      // Track document trimming without extending into subsequently appended rows.
+      last_decoded_cursor_.setKeepPositionOnInsert (true);
+    }
 
   // position so viewport scrolled to left
   cursor.movePosition (QTextCursor::StartOfLine);
@@ -918,9 +976,9 @@ DisplayText::FormattedDecodeRow DisplayText::formatDecodedRow (
 
   message = message.trimmed ();
   result.text = message;
-  result.payload_start = payload_start;
   auto const appendage = message.indexOf (QChar::Nbsp);
   result.payload_end = std::min (payload_end, appendage >= 0 ? appendage : message.size ());
+  result.payload_start = std::min (payload_start, result.payload_end);
   return result;
 }
 
@@ -1001,12 +1059,10 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
 
   if (!showRow) return false;
   if (beforeRow) beforeRow ();
-  insertStyledText (formatted.text,
-                    DecodeHighlightingModel::compose_row_style (formatted.colors, customRowColors.background, customRowColors.foreground),
-                    decodedText.call (), facts.sender);
-  last_decoded_cursor_ = last_insert_cursor_;
-  last_decoded_payload_start_ = formatted.payload_start;
-  last_decoded_payload_end_ = formatted.payload_end;
+  insertRow (formatted.text,
+             DecodeHighlightingModel::compose_row_style (formatted.colors, customRowColors.background, customRowColors.foreground),
+             DecodedPayloadSpan {formatted.payload_start, formatted.payload_end},
+             decodedText.call (), facts.sender);
   return true;
 }
 
@@ -1038,6 +1094,7 @@ void DisplayText::displayTransmittedText(QString text, QString modeTx, qint32 tx
     ResolvedHighlight colors {Highlight::CQ, {}, {}};
     highlight_types types {Highlight::Tx};
     set_colours (m_config, colors, types);
+    auto const style = DecodeHighlightingModel::presentation (colors);
     if(bSuperfox and t.contains(";")) {
       int i0=t.indexOf(";");
       int i1=t.indexOf("<");
@@ -1045,10 +1102,10 @@ void DisplayText::displayTransmittedText(QString text, QString modeTx, qint32 tx
       QString foxcall=t.mid(i1+1,i2-i1-1);
       t2=t.left(i0).replace(" RR73", " " + foxcall + " RR73");
       QString t3=t.left(24) + t.mid(i0+2,-1).remove("<").remove(">");
-      insertStyledText (t2, DecodeHighlightingModel::presentation (colors));
-      insertStyledText (t3, DecodeHighlightingModel::presentation (colors));
+      insertStyledText (t2, style);
+      insertStyledText (t3, style);
     } else {
-      insertStyledText (t, DecodeHighlightingModel::presentation (colors));
+      insertStyledText (t, style);
     }
 }
 
@@ -1369,11 +1426,11 @@ QVector<int> DisplayText::decoded_message_positions (QString const& message) con
 {
   if (message.isEmpty () || !last_decoded_cursor_.hasSelection ()) return {};
   auto const block = document ()->findBlock (last_decoded_cursor_.selectionEnd () - 1);
-  if (!block.isValid ()) return {};
+  auto const span = decodedPayloadSpan (block);
+  if (!span) return {};
 
   auto const block_start = block.position ();
-  auto message_positions = message_positions_in_line (block.text (), last_decoded_payload_start_,
-                                                      last_decoded_payload_end_, message);
+  auto message_positions = message_positions_in_line (block.text (), span->first, span->second, message);
   for (auto& position : message_positions) position += block_start;
   return message_positions;
 }
