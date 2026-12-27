@@ -1100,14 +1100,16 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
   if (m_bars) {
     if (!hoverPainter.isActive()) hoverPainter.begin(this);
 //    if(m_mode=="FT8" and m_bSuperHound) bw=1500;  // not useful for the white bars
-    int fwidth=XfromFreq(m_rxFreq+bw)-XfromFreq(m_rxFreq);;
+    int const fwidth = (m_scale.hzPerPixel () > 0.0 && bw > 0.0f)
+      ? qRound (bw / m_scale.hzPerPixel ()) : 0;
     hoverPainter.setCompositionMode(QPainter::CompositionMode_Source);
     hoverPainter.fillRect(0, 0, m_Size.width(), m_h, Qt::transparent);
     hoverPainter.setPen (plotForeground (Qt::white));
     int const hoverBottom = drawablePixel (m_h, m_h);
     hoverPainter.drawLine(0, kScaleHeight, 0, hoverBottom);              // first slot, left line hover
-    hoverPainter.drawLine(drawablePixel(fwidth, m_Size.width ()), kScaleHeight,
-                          drawablePixel(fwidth, m_Size.width ()), hoverBottom);
+    if (fwidth > 0 && fwidth < m_Size.width ()) {
+      hoverPainter.drawLine(fwidth, kScaleHeight, fwidth, hoverBottom);
+    }
   }
 
   if(m_dialFreq>10.13 and m_dialFreq< 10.15 and m_mode.mid(0,4)!="WSPR" and m_mode!="FST4W") {
@@ -1484,14 +1486,19 @@ void CPlotter::setTxFreq(int n)                                 //setTxFreq
 
 void CPlotter::setMode(QString mode)                            //setMode
 {
+  if (m_mode == mode) return;
   bool const strip = hasCallStrip ();
   m_mode=mode;
-  if (strip != hasCallStrip ()) update ();      // the waterfall moves up or down
+  DrawOverlay();
+  if (strip != hasCallStrip () || !m_OverlayPixmap.isNull ()) update ();
 }
 
 void CPlotter::setSubMode(int n)                                //setSubMode
 {
+  if (m_nSubMode == n) return;
   m_nSubMode=n;
+  DrawOverlay();
+  update();
 }
 
 int CPlotter::Fmax()
@@ -1520,13 +1527,23 @@ void CPlotter::setFlatten(bool b1, bool b2)
 
 void CPlotter::setSuperFox(bool b)
 {
+  bool const changed = m_bSuperFox != b || (b && m_bSuperHound);
   m_bSuperFox=b;
   if(m_bSuperFox) m_bSuperHound=false;
+  if (changed) {
+    DrawOverlay();
+    update();
+  }
 }
 void CPlotter::setSuperHound(bool b)
 {
+  bool const changed = m_bSuperHound != b || (b && m_bSuperFox);
   m_bSuperHound=b;
   if(m_bSuperHound) m_bSuperFox=false;
+  if (changed) {
+    DrawOverlay();
+    update();
+  }
 }
 
 void CPlotter::setTol(int n)                                 //setTol()
@@ -1562,7 +1579,10 @@ void CPlotter::SetPercent2DScreen(int percent)
 }
 void CPlotter::setVHF(bool bVHF)
 {
+  if (m_bVHF == bVHF) return;
   m_bVHF=bVHF;
+  DrawOverlay();
+  update();
 }
 
 void CPlotter::setRedFile(QString fRed)

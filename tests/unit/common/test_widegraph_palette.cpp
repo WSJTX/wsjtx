@@ -1536,6 +1536,142 @@ private Q_SLOTS:
       QCOMPARE (QColor {image.pixel (missingPx, y)}, QColor {Qt::black});
     }
   }
+
+  void hoverGoalpostsMatchSignalBandwidth ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    settings.setValue ("WideGraph/BinsPerPixel", 4);
+    settings.setValue ("WideGraph/StartFreq", 0);
+    settings.setValue ("WideGraph/HideControls", true);
+    settings.setValue ("WideGraph/Bars", true);
+    settings.setValue ("WideGraph/Freq", false);
+    settings.setValue ("WideGraph/Flatten", false);
+    settings.setValue ("WideGraph/Percent2D", 30);
+    WideGraph window {&settings};
+    auto * plotter = window.findChild<CPlotter *> ("widePlot");
+    QVERIFY (plotter);
+    plotter->setMode ("FT8");
+    plotter->setNsps (15, 6912);
+    plotter->setRxFreq (1500);
+    plotter->setTxFreq (1800);
+    plotter->setCurrent (false);
+    plotter->setCumulative (false);
+    plotter->setLinearAvg (false);
+    plotter->setReference (false);
+    plotter->setQ65_Sync (false);
+    plotter->setFlatten (false, false);
+    plotter->setWaterfallAvg (2);
+    plotter->setPlotGain (0);
+    plotter->setPlotZero (50);
+    plotter->setTimestamp (0);
+    plotter->setBars (true);
+    window.resize (860, 320);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    double const df = 1500.0 / 2048.0;
+    auto const drawFt8SignalAt = [&] (double baseHz) {
+      std::array<float, MAX_SCREENSIZE> values {};
+      values.fill (0.f);
+      double const hzPerPx = plotter->binsPerPixel () * df;
+      int const startPx = static_cast<int> (std::lround ((baseHz - plotter->startFreq ()) / hzPerPx));
+      int const endPx = static_cast<int> (std::lround ((baseHz + 50.0 - plotter->startFreq ()) / hzPerPx));
+      for (int px = std::max (0, startPx); px <= std::min (MAX_SCREENSIZE - 1, endPx); ++px) {
+        values[px] = 2000.f;
+      }
+      for (int row = 0; row < 40; ++row) {
+        plotter->draw (values.data (), true, false);
+      }
+    };
+    drawFt8SignalAt (1200.0);
+
+    auto const measureHoverSpan = [&] (int hoverX) -> int {
+      QPointF const pos {static_cast<qreal> (hoverX), static_cast<qreal> (plotter->waterfallTop () + 20)};
+      QMouseEvent move {QEvent::MouseMove, pos, pos, Qt::NoButton, Qt::NoButton, Qt::NoModifier};
+      QApplication::sendEvent (plotter, &move);
+      QCoreApplication::processEvents ();
+
+      qreal const dpr = std::max<qreal> (1.0, plotter->devicePixelRatioF ());
+      QImage image (static_cast<int> (std::ceil (plotter->width () * dpr)),
+                    static_cast<int> (std::ceil (plotter->height () * dpr)),
+                    QImage::Format_RGB32);
+      image.setDevicePixelRatio (dpr);
+      image.fill (Qt::black);
+      plotter->render (&image, {}, {}, QWidget::DrawWindowBackground);
+
+      // Inspect a row in the lower (unfilled black) portion of the waterfall where only
+      // the vertical hover/passband bars appear.
+      int const probeLogicalY = plotter->waterfallTop () + 80;
+      int const probePhysY = std::clamp (static_cast<int> (std::floor ((probeLogicalY + 0.5) * dpr)),
+                                         0, image.height () - 1);
+      QVector<double> whiteCentersPx;
+      int runStart = -1;
+      for (int px = std::max (0, static_cast<int> (std::floor ((hoverX - 2) * dpr))); px <= image.width (); ++px) {
+        bool const isWhite = px < image.width () && [&] {
+          auto const c = image.pixelColor (px, probePhysY);
+          return c.red () > 235 && c.green () > 235 && c.blue () > 235;
+        }();
+        if (isWhite && runStart < 0) {
+          runStart = px;
+        } else if (!isWhite && runStart >= 0) {
+          whiteCentersPx.append (0.5 * (runStart + (px - 1)));
+          runStart = -1;
+        }
+      }
+      if (whiteCentersPx.size () < 2) return 0;
+      return static_cast<int> (std::lround ((whiteCentersPx[1] - whiteCentersPx[0]) / dpr));
+    };
+
+    int const expectedFt8Bpp4 = qRound (plotter->signalBandwidth () / (4 * df));
+    int const hover1200 = static_cast<int> (std::lround (1200.0 / (4 * df)));
+    QCOMPARE (measureHoverSpan (hover1200), expectedFt8Bpp4);
+
+    // Clamped m_rxFreq near the right edge of the visible span (narrowed/docked Wide Graph).
+    int const fmax = plotter->Fmax ();
+    plotter->setRxFreq (fmax - 11);
+    QCOMPARE (measureHoverSpan (hover1200), expectedFt8Bpp4);
+    plotter->setRxFreq (fmax + 300);
+    QCOMPARE (measureHoverSpan (hover1200), expectedFt8Bpp4);
+
+    // Clamped m_rxFreq below Start frequency.
+    plotter->setStartFreq (500);
+    plotter->setRxFreq (468);
+    int const hover1200Start500 = static_cast<int> (std::lround ((1200.0 - 500.0) / (4 * df)));
+    QCOMPARE (measureHoverSpan (hover1200Start500), expectedFt8Bpp4);
+    plotter->setRxFreq (200);
+    QCOMPARE (measureHoverSpan (hover1200Start500), expectedFt8Bpp4);
+
+    // Mode change without a following setNsps/setRxFreq must refresh hover width immediately.
+    plotter->setStartFreq (0);
+    plotter->setRxFreq (1500);
+    plotter->setMode ("JT4");
+    plotter->setSubMode (0);
+    plotter->setNsps (60, 6912);
+    plotter->setMode ("FT8");
+    QCOMPARE (measureHoverSpan (hover1200), expectedFt8Bpp4);
+
+    // Submode change (Q65-60A -> Q65-60C, 4x wider) must refresh hover width immediately.
+    plotter->setMode ("Q65");
+    plotter->setSubMode (0);
+    plotter->setNsps (60, 6912);
+    plotter->setSubMode (2);
+    int const expectedQ65C = qRound (plotter->signalBandwidth () / (4 * df));
+    QCOMPARE (measureHoverSpan (hover1200), expectedQ65C);
+
+    // Auto Bins/Pixel resize must keep hover span aligned with the new Hz/pixel.
+    plotter->setMode ("FT8");
+    plotter->setSubMode (0);
+    plotter->setNsps (15, 6912);
+    window.findChild<QCheckBox *> ("cbAutoBins")->click ();
+    window.resize (430, 320);
+    QCoreApplication::processEvents ();
+    int const expectedAuto = qRound (plotter->signalBandwidth () / (plotter->binsPerPixel () * df));
+    int const hoverAuto = static_cast<int> (std::lround (1200.0 / (plotter->binsPerPixel () * df)));
+    QCOMPARE (measureHoverSpan (hoverAuto), expectedAuto);
+  }
 };
 
 QTEST_MAIN (TestWideGraphPalette)
