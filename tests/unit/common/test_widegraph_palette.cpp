@@ -103,6 +103,25 @@ private Q_SLOTS:
 #endif
   }
 
+  // A window narrowed to its limit in one mode must not be pushed wider by another.
+  void controlsWidthDoesNotGrowForJtty ()
+  {
+    QTemporaryDir directory;
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    WideGraph graph {&settings, nullptr};
+    graph.setAttribute (Qt::WA_DontShowOnScreen);
+    graph.resize (600, 500);
+    graph.show ();
+    auto const width = [&graph] (QString const& mode) {
+      graph.setMode (mode);
+      for (int i = 0; i < 5; ++i) QCoreApplication::processEvents ();
+      return graph.findChild<QLayout *> ("gridLayout")->minimumSize ().width ();
+    };
+    int const q65 = width ("Q65");
+    QVERIFY (width ("JTTY") <= q65);
+    QVERIFY (graph.findChild<QCheckBox *> ("cbCallTx")->isVisible ());
+  }
+
   void keyboardNavigation ()
   {
     QTemporaryDir directory;
