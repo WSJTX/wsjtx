@@ -2,10 +2,13 @@
 
 #include <QtTest>
 #include <QApplication>
+#include <QBoxLayout>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFrame>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QLabel>
 #include <QLayout>
 #include <QMainWindow>
 #include <QMessageBox>
@@ -1691,6 +1694,172 @@ private Q_SLOTS:
     int const expectedAuto = qRound (plotter->signalBandwidth () / (plotter->binsPerPixel () * df));
     int const hoverAuto = static_cast<int> (std::lround (1200.0 / (plotter->binsPerPixel () * df)));
     QCOMPARE (measureHoverSpan (hoverAuto), expectedAuto);
+  }
+
+  void controlRowTransitionIsMonotonicAcrossWidths ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    settings.setValue ("WideGraph/HideControls", false);
+
+    WideGraph window {&settings};
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.setMode ("FT8");
+    window.setPeriod (15, 6912);
+    window.resize (1300, 320);
+    window.show ();
+    QCoreApplication::processEvents ();
+
+    auto * controls = window.findChild<QWidget *> ("controls_widget");
+    auto * rows = window.findChild<QBoxLayout *> ("controlRows");
+    auto * line2 = window.findChild<QFrame *> ("line_2");
+    auto * labPalette = window.findChild<QLabel *> ("labPalette");
+    auto * spec2d = window.findChild<QComboBox *> ("spec2dComboBox");
+    auto * smooth = window.findChild<QSpinBox *> ("smoSpinBox");
+    auto * bins = window.findChild<QSpinBox *> ("bppSpinBox");
+    QVERIFY (controls && rows && line2 && labPalette && spec2d && smooth && bins);
+
+    auto const setWidth = [&] (int width) {
+      window.resize (width, 320);
+      QTRY_COMPARE (controls->width (), width);
+      QCoreApplication::processEvents ();
+    };
+
+    auto const verifySweep = [&] (char const * label) {
+      int const minWidth = controls->minimumWidth ();
+      QVERIFY2 (minWidth > 0 && minWidth < 960, label);
+
+      // Direct resize from wide to narrow must not be blocked by full-label minimums.
+      int const wideWidth = std::max (1600, 2 * minWidth + 400);
+      setWidth (wideWidth);
+      QVERIFY2 (rows->direction () == QBoxLayout::LeftToRight, label);
+      QVERIFY2 (!labPalette->isHidden (), label);
+      QVERIFY2 (!line2->isHidden (), label);
+
+      setWidth (minWidth);
+      QVERIFY2 (rows->direction () == QBoxLayout::TopToBottom, label);
+      QVERIFY2 (line2->isHidden (), label);
+
+      bool sawSingleRow = false;
+      bool sawFullLabels = false;
+      int singleRowHeight = 0;
+      for (int w = minWidth; w <= wideWidth; w += 20) {
+        setWidth (w);
+        bool const singleRow = rows->direction () == QBoxLayout::LeftToRight;
+        bool const fullLabels = !labPalette->isHidden ();
+        if (singleRow) {
+          if (!sawSingleRow) singleRowHeight = controls->height ();
+          sawSingleRow = true;
+          QVERIFY2 (!line2->isHidden (), label);
+          QVERIFY2 (controls->height () <= singleRowHeight,
+                    qPrintable (QString ("%1 height grew from %2 to %3 at width %4")
+                                  .arg (label).arg (singleRowHeight).arg (controls->height ()).arg (w)));
+          QVERIFY2 (bins->width () >= bins->sizeHint ().width (), label);
+        } else {
+          QVERIFY2 (!sawSingleRow,
+                    qPrintable (QString ("%1 reverted to two rows at width %2").arg (label).arg (w)));
+          QVERIFY2 (line2->isHidden (), label);
+        }
+        if (fullLabels) {
+          QVERIFY2 (singleRow,
+                    qPrintable (QString ("%1 enabled full labels while wrapped at width %2").arg (label).arg (w)));
+          sawFullLabels = true;
+        } else {
+          QVERIFY2 (!sawFullLabels,
+                    qPrintable (QString ("%1 reverted to compact labels at width %2").arg (label).arg (w)));
+        }
+      }
+      QVERIFY2 (sawSingleRow && sawFullLabels, label);
+    };
+
+    verifySweep ("FT8/Cumulative");
+
+    // Showing Smooth (Linear Avg) widens the spectrum group; transitions must stay monotonic.
+    spec2d->setCurrentIndex (2);
+    QCoreApplication::processEvents ();
+    QVERIFY (!smooth->isHidden ());
+    verifySweep ("FT8/LinearAvg");
+
+    // Switching back and testing JTTY (adds Tx on call) and FST4 (hides Time stamp).
+    spec2d->setCurrentIndex (1);
+    window.setMode ("JTTY");
+    QCoreApplication::processEvents ();
+    verifySweep ("JTTY/Cumulative");
+
+    window.setMode ("FST4");
+    QCoreApplication::processEvents ();
+    verifySweep ("FST4/Cumulative");
+
+    // Larger UI fonts (or 96-DPI Linux/Windows metrics) push full labels past 960 px;
+    // expanding past 960 px must stay on one row rather than wrapping to two rows.
+    QFont largerFont = window.font ();
+    largerFont.setPixelSize (std::max (16, window.fontMetrics ().height () + 2));
+    window.setFont (largerFont);
+    window.setMode ("FT8");
+    spec2d->setCurrentIndex (1);
+    QCoreApplication::processEvents ();
+    setWidth (960);
+    QCOMPARE (rows->direction (), QBoxLayout::LeftToRight);
+    QVERIFY (labPalette->isHidden ());
+    verifySweep ("FT8/LargerFont");
+
+    spec2d->setCurrentIndex (2);
+    QCoreApplication::processEvents ();
+    verifySweep ("FT8/LargerFont/LinearAvg");
+
+    // Diagonal resizes crossing the wrap boundary must tile plot and controls without gap or overlap.
+    auto * plotter = window.findChild<CPlotter *> ("widePlot");
+    auto * outerLayout = qobject_cast<QBoxLayout *> (window.layout ());
+    QVERIFY (plotter && outerLayout);
+    auto const verifyTiled = [&] (int targetW, int targetH, QBoxLayout::Direction expectedDir, char const * step) {
+      window.resize (targetW, targetH);
+      QTRY_COMPARE (controls->width (), targetW);
+      QTRY_COMPARE (rows->direction (), expectedDir);
+      QTRY_COMPARE (controls->height (), controls->sizeHint ().height ());
+      QCoreApplication::processEvents ();
+      QCOMPARE (controls->height (), controls->sizeHint ().height ());
+      QCOMPARE (plotter->geometry ().top (), 0);
+      QCOMPARE (controls->geometry ().top (), plotter->geometry ().bottom () + 1 + outerLayout->spacing ());
+      QCOMPARE (controls->geometry ().bottom (), targetH - 1);
+      QVERIFY2 (controls->height () >= controls->minimumSizeHint ().height (), step);
+    };
+    window.setFont (QApplication::font ());
+    window.setMode ("FT8");
+    spec2d->setCurrentIndex (1);
+    QCoreApplication::processEvents ();
+    verifyTiled (500, 320, QBoxLayout::TopToBottom, "narrow baseline");
+    verifyTiled (1300, 600, QBoxLayout::LeftToRight, "narrow to wide+tall");
+    verifyTiled (1300, 320, QBoxLayout::LeftToRight, "wide baseline");
+    verifyTiled (500, 600, QBoxLayout::TopToBottom, "wide to narrow+tall");
+
+    // Starting with controls hidden (default Cumulative spectrum) must keep the 100 px plot floor,
+    // and hiding controls while wrapped must restore it.
+    QSettings hiddenSettings {directory.filePath ("hidden.ini"), QSettings::IniFormat};
+    hiddenSettings.setValue ("WideGraph/HideControls", true);
+    WideGraph hiddenWindow {&hiddenSettings};
+    hiddenWindow.setAttribute (Qt::WA_DontShowOnScreen);
+    hiddenWindow.setMode ("FT8");
+    hiddenWindow.setPeriod (15, 6912);
+    hiddenWindow.resize (700, 320);
+    hiddenWindow.show ();
+    QCoreApplication::processEvents ();
+    auto * hiddenPlot = hiddenWindow.findChild<CPlotter *> ("widePlot");
+    auto * hiddenControls = hiddenWindow.findChild<QWidget *> ("controls_widget");
+    auto * cbControls = hiddenWindow.findChild<QCheckBox *> ("cbControls");
+    auto * hiddenRows = hiddenWindow.findChild<QBoxLayout *> ("controlRows");
+    QVERIFY (hiddenPlot && hiddenControls && cbControls && hiddenRows);
+    QVERIFY (hiddenControls->isHidden ());
+    QCOMPARE (hiddenPlot->minimumHeight (), 100);
+
+    hiddenWindow.resize (500, 320);
+    QCoreApplication::processEvents ();
+    cbControls->click ();
+    QTRY_COMPARE (hiddenRows->direction (), QBoxLayout::TopToBottom);
+    QCOMPARE (hiddenPlot->minimumHeight (), hiddenPlot->minimumSizeHint ().height ());
+    cbControls->click ();
+    QTRY_VERIFY (hiddenControls->isHidden ());
+    QCOMPARE (hiddenPlot->minimumHeight (), 100);
   }
 };
 

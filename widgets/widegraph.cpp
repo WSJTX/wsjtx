@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <QApplication>
+#include <QScopedValueRollback>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QDateTime>
@@ -39,6 +40,14 @@ namespace
           }
       }
     return false;
+  }
+
+  void invalidate_layout_tree (QLayout * layout)
+  {
+    if (!layout) return;
+    for (int i = 0; i < layout->count (); ++i)
+      invalidate_layout_tree (layout->itemAt (i)->layout ());
+    layout->invalidate ();
   }
 }
 
@@ -235,8 +244,7 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
     }
   if (index >= 0) ui->paletteComboBox->setCurrentIndex (index);
   readPalette ();
-  ui->controls_widget->setMinimumWidth (std::max (ui->gridLayout->minimumSize ().width (),
-                                                  ui->spectrumLayout->minimumSize ().width ()));
+  refreshControlMetrics ();
 }
 
 WideGraph::~WideGraph ()
@@ -261,26 +269,101 @@ void WideGraph::setCompactControls (bool compact)
   ui->smoSpinBox->setPrefix (compact ? tr ("Sm ") : tr ("Smooth  "));
   for (auto * combo : {ui->paletteComboBox, ui->spec2dComboBox})
     combo->setSizePolicy (compact ? QSizePolicy::Ignored : QSizePolicy::Preferred, QSizePolicy::Fixed);
+  invalidate_layout_tree (ui->controlRows);
+}
+
+int WideGraph::currentControlRowWidth (bool preferred) const
+{
+  auto const margins = ui->controlRows->contentsMargins ();
+  int const waterfallWidth = preferred ? ui->gridLayout->sizeHint ().width ()
+                                       : ui->gridLayout->minimumSize ().width ();
+  int const spectrumWidth = preferred ? ui->spectrumLayout->sizeHint ().width ()
+                                      : ui->spectrumLayout->minimumSize ().width ();
+  return waterfallWidth + spectrumWidth
+    + 2 * ui->controlRows->spacing ()
+    + ui->line_2->sizeHint ().width ()
+    + margins.left () + margins.right ();
+}
+
+void WideGraph::invalidateControlMetrics ()
+{
+  m_controlMetricsDirty = true;
+  if (!ui->controls_widget->isVisible ()) {
+    refreshControlMetrics ();
+  } else {
+    updateControlLayout ();
+  }
+}
+
+void WideGraph::refreshControlMetrics ()
+{
+  QScopedValueRollback<bool> guard {m_updatingControls, true};
+  invalidate_layout_tree (ui->controlRows);
+  bool const wasCompact = m_compactControls;
+  auto const measureCurrent = [&] {
+    if (m_compactControls) {
+      m_compactRowWidth = currentControlRowWidth (false);
+      m_compactMinWidth = std::max (ui->gridLayout->minimumSize ().width (),
+                                    ui->spectrumLayout->minimumSize ().width ());
+    } else {
+      m_fullRowWidth = std::max (currentControlRowWidth (false), currentControlRowWidth (true));
+    }
+  };
+  measureCurrent ();
+  setCompactControls (!wasCompact);
+  measureCurrent ();
+  setCompactControls (wasCompact);
+  m_controlMetricsDirty = false;
+  ui->controls_widget->setMinimumWidth (m_compactMinWidth);
+}
+
+void WideGraph::updateControlLayout ()
+{
+  if (m_updatingControls || !ui->controls_widget->isVisible ()) return;
+  QScopedValueRollback<bool> guard {m_updatingControls, true};
+  if (m_controlMetricsDirty) {
+    refreshControlMetrics ();
+  }
+  int const width = ui->controls_widget->width ();
+  bool const compact = width < m_fullRowWidth;
+  setCompactControls (compact);
+  int const rowWidth = compact ? m_compactRowWidth : m_fullRowWidth;
+  bool const wrap = width < rowWidth;
+  auto const direction = wrap ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+  if (direction != ui->controlRows->direction ()) {
+    ui->line_2->setVisible (!wrap);
+    ui->controlRows->setDirection (direction);
+    ui->widePlot->setMinimumHeight (wrap ? ui->widePlot->minimumSizeHint ().height () : 100);
+    ui->controlRows->activate ();
+  }
 }
 
 bool WideGraph::eventFilter (QObject * object, QEvent * event)
 {
-  if (object == ui->controls_widget && !ui->controls_widget->isHidden ()
-      && (event->type () == QEvent::Resize || event->type () == QEvent::Show
-          || event->type () == QEvent::LayoutRequest)) {
-    setCompactControls (ui->controls_widget->width () < 960);
-    int const waterfallWidth = ui->gridLayout->minimumSize ().width ();
-    int const spectrumWidth = ui->spectrumLayout->minimumSize ().width ();
-    ui->controls_widget->setMinimumWidth (std::max (waterfallWidth, spectrumWidth));
-    int const rowWidth = waterfallWidth + spectrumWidth
-      + 2 * ui->controlRows->spacing () + ui->line_2->sizeHint ().width ();
-    bool const wrap = ui->controls_widget->width () < rowWidth;
-    auto const direction = wrap ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
-    if (direction != ui->controlRows->direction ()) {
-      ui->line_2->setVisible (!wrap);
-      ui->controlRows->setDirection (direction);
-      ui->widePlot->setMinimumHeight (wrap ? ui->widePlot->minimumSizeHint ().height () : 100);
-      ui->controlRows->activate ();
+  if (object == ui->controls_widget) {
+    switch (event->type ()) {
+    case QEvent::FontChange:
+    case QEvent::StyleChange:
+    case QEvent::LocaleChange:
+    case QEvent::LanguageChange:
+      // Defer re-measurement until child widgets finish propagating font/style changes.
+      m_controlMetricsDirty = true;
+      break;
+    case QEvent::Show:
+      m_controlMetricsDirty = true;
+      updateControlLayout ();
+      break;
+    case QEvent::Hide:
+      if (ui->controls_widget->isHidden ()) {
+        ui->widePlot->setMinimumHeight (100);
+      }
+      break;
+    case QEvent::Resize:
+    case QEvent::LayoutRequest:
+      updateControlLayout ();
+      break;
+    default:
+      break;
     }
   }
   return QWidget::eventFilter (object, event);
@@ -598,6 +681,7 @@ void WideGraph::setMode(QString mode)                              //setMode
   ui->cbCalls->setVisible (callsMode ());        // JTTY always has its labels
   ui->labTime->setVisible(!m_mode.startsWith("FST4"));
   ui->timestampComboBox->setVisible(!m_mode.startsWith("FST4"));
+  invalidateControlMetrics ();
   ui->widePlot->setMode(mode);
   ui->widePlot->DrawOverlay();
   ui->widePlot->update();
@@ -620,6 +704,7 @@ void WideGraph::on_spec2dComboBox_currentIndexChanged(int index)
   ui->widePlot->setQ65_Sync(false);
   ui->widePlot->setTotalPower(false);
   ui->smoSpinBox->setVisible (index == 2);
+  invalidateControlMetrics ();
   switch (index)
     {
     case 0:                     // Current

@@ -135,6 +135,10 @@ private slots:
 
 private:
   void setCompactControls (bool compact);
+  int currentControlRowWidth (bool preferred) const;
+  void invalidateControlMetrics ();
+  void refreshControlMetrics ();
+  void updateControlLayout ();
   void readPalette ();
   void replot();
   void drawJttyAverage ();
@@ -149,6 +153,11 @@ private:
   WFPalette m_userPalette;
   QString m_paletteEditorTooltip;
   bool m_compactControls = false;
+  bool m_controlMetricsDirty = true;
+  bool m_updatingControls = false;
+  int m_fullRowWidth = 0;
+  int m_compactRowWidth = 0;
+  int m_compactMinWidth = 0;
 
   double m_tr0;
   double m_TRperiod;
