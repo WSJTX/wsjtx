@@ -1593,6 +1593,11 @@ MainWindow::MainWindow(QDir const& temp_directory,
                  || ptt1Timer.isActive ())
                requestTxStop (TxEvidence::TxStopReason::Error);
            });
+  connect (&m_config, &Configuration::transceiverTunerUnavailable, this,
+           [this] {
+             cancelRigTune ();
+             showStatusWarning (tr ("Hamlib has no tuner command for this radio"));
+           });
   connect (&m_config, &Configuration::transceiver_TCImodActive, this, &MainWindow::tci_mod_active);
   connect(&m_config, &Configuration::continuousAudioAvailable, this,
           [this](JttyReceiveMailboxPtr mailbox) {

@@ -1882,6 +1882,12 @@ void HamlibTransceiver::do_tune (bool on)
     {
        if (ptt_port_configured (m_->rig_.data ()))
         {
+          if (!rig_has_vfo_op (m_->rig_.data (), RIG_OP_TUNE))
+            {
+              // Hamlib would refuse the command, and an error here closes the rig.
+              Q_EMIT tunerUnavailable ();
+              return;
+            }
           update_PTT (true); // we'll change the PTT button while we do this
           CAT_TRACE ("rig_vfo_opt RIG_VFO_OP_TUNE=" << on);
           // ptt button will stay lit if error message is displaye
