@@ -98,6 +98,166 @@ namespace
   {
     return static_cast<Highlight> (row.data (0, Qt::UserRole).toInt ());
   }
+
+  struct ParsedWantedList
+  {
+    bool structured {true};
+    QStringList calls_and_directions;
+    QStringList prefixes;
+    QStringList exclusions;
+  };
+
+  bool valid_wanted_prefix (QString const& token)
+  {
+    static QRegularExpression const re {QStringLiteral (R"(^(?:[A-Z0-9]{1,3}|[A-Z0-9]\*)$)")};
+    return re.match (token).hasMatch ();
+  }
+
+  bool valid_wanted_exclusion (QString const& token)
+  {
+    static QRegularExpression const re {QStringLiteral (R"(^[A-Z0-9]{2,3}$)")};
+    return re.match (token).hasMatch ();
+  }
+
+  ParsedWantedList parse_wanted_list (QString const& raw)
+  {
+    ParsedWantedList result;
+    if (raw.trimmed ().isEmpty ()) return result;
+    auto append_unique = [] (QStringList& target, QString const& value) {
+      if (!value.isEmpty () && !target.contains (value)) target << value;
+    };
+    int pos = 0;
+    int const len = raw.size ();
+    while (pos < len)
+      {
+        while (pos < len && raw.at (pos).isSpace ()) ++pos;
+        if (pos >= len) break;
+        auto const ch = raw.at (pos);
+        if (ch == QLatin1Char (',') || ch == QLatin1Char (';')) { ++pos; continue; }
+        if (ch == QLatin1Char ('!'))
+          {
+            int next = raw.indexOf (QLatin1Char ('!'), pos + 1);
+            if (next < 0) { result.structured = false; return result; }
+            while (next >= 0)
+              {
+                auto const excl = raw.mid (pos + 1, next - pos - 1).trimmed ().toUpper ();
+                if (!valid_wanted_exclusion (excl)) { result.structured = false; return result; }
+                append_unique (result.exclusions, excl);
+                pos = next + 1;
+                if (pos < len && raw.at (pos) != QLatin1Char (',') && raw.at (pos) != QLatin1Char (';') && !raw.at (pos).isSpace ())
+                  {
+                    next = raw.indexOf (QLatin1Char ('!'), pos);
+                    if (next < 0) { result.structured = false; return result; }
+                    pos -= 1;
+                    continue;
+                  }
+                break;
+              }
+            continue;
+          }
+        int end = pos;
+        while (end < len && raw.at (end) != QLatin1Char (',') && raw.at (end) != QLatin1Char (';') && raw.at (end) != QLatin1Char ('!'))
+          ++end;
+        auto const token = raw.mid (pos, end - pos).trimmed ().toUpper ();
+        if (token.isEmpty () || token.contains (QRegularExpression {QStringLiteral (R"(\s)")}))
+          { result.structured = false; return result; }
+        if (end < len && raw.at (end) == QLatin1Char (';'))
+          {
+            if (!valid_wanted_prefix (token)) { result.structured = false; return result; }
+            append_unique (result.prefixes, token);
+            pos = end + 1;
+          }
+        else if (end < len && raw.at (end) == QLatin1Char (','))
+          {
+            if (token.contains (QLatin1Char ('*'))) { result.structured = false; return result; }
+            append_unique (result.calls_and_directions, token);
+            pos = end + 1;
+          }
+        else if (end == len)
+          {
+            if (token.contains (QLatin1Char ('*'))) { result.structured = false; return result; }
+            append_unique (result.calls_and_directions, token);
+            pos = end;
+          }
+        else { result.structured = false; return result; }
+      }
+    return result;
+  }
+
+  QString serialize_wanted_list (ParsedWantedList const& parsed)
+  {
+    QString out;
+    QStringList seen;
+    for (auto const& raw : parsed.calls_and_directions)
+      {
+        auto const entry = raw.trimmed ().toUpper ();
+        if (entry.isEmpty () || seen.contains (entry)) continue;
+        seen << entry;
+        out += entry + QLatin1Char (',');
+      }
+    seen.clear ();
+    for (auto const& raw : parsed.prefixes)
+      {
+        auto const entry = raw.trimmed ().toUpper ();
+        if (entry.isEmpty () || seen.contains (entry)) continue;
+        seen << entry;
+        out += entry + QLatin1Char (';');
+      }
+    seen.clear ();
+    for (auto const& raw : parsed.exclusions)
+      {
+        auto const entry = raw.trimmed ().toUpper ();
+        if (entry.isEmpty () || seen.contains (entry)) continue;
+        seen << entry;
+      }
+    if (!seen.isEmpty ())
+      out += QLatin1Char ('!') + seen.join (QLatin1Char ('!')) + QLatin1Char ('!');
+    return out;
+  }
+
+  QString wanted_list_error (ParsedWantedList const& list)
+  {
+    static QRegularExpression const reserved {QStringLiteral ("[*!;]")};
+    for (auto const& call : list.calls_and_directions)
+      if (call.contains (reserved))
+        return SimpleDecodeSettingsWidget::tr ("Remove *, ! and ; from callsigns, grids and directed CQs. Enter prefixes separately.");
+    for (auto const& prefix : list.prefixes)
+      if (!valid_wanted_prefix (prefix))
+        return SimpleDecodeSettingsWidget::tr ("Use 1–3 letters or digits per prefix, or a single letter or digit followed by * (e.g. K*).");
+    for (auto const& exclusion : list.exclusions)
+      if (!valid_wanted_exclusion (exclusion))
+        return SimpleDecodeSettingsWidget::tr ("Use 2–3 letters or digits per excluded prefix, without punctuation (e.g. KH6).");
+    return {};
+  }
+
+  QStringList split_tokens (QString const& text)
+  {
+    QStringList result;
+    for (auto const& part : text.split (QRegularExpression {QStringLiteral ("[\\s,;]+")}, SkipEmptyParts))
+      {
+        auto const upper = part.trimmed ().toUpper ();
+        if (!upper.isEmpty () && !result.contains (upper)) result << upper;
+      }
+    return result;
+  }
+
+  QString format_wanted_summary (QString const& raw)
+  {
+    if (raw.trimmed ().isEmpty ())
+      return SimpleDecodeSettingsWidget::tr ("Empty");
+    auto const parsed = parse_wanted_list (raw);
+    if (!parsed.structured) return SimpleDecodeSettingsWidget::tr ("Custom pattern");
+    QStringList parts;
+    if (!parsed.calls_and_directions.isEmpty ())
+      parts << SimpleDecodeSettingsWidget::tr ("%1 call/grid/CQ").arg (parsed.calls_and_directions.size ());
+    if (!parsed.prefixes.isEmpty ())
+      parts << (parsed.prefixes.size () == 1
+                ? SimpleDecodeSettingsWidget::tr ("1 prefix")
+                : SimpleDecodeSettingsWidget::tr ("%1 prefixes").arg (parsed.prefixes.size ()));
+    if (!parsed.exclusions.isEmpty ())
+      parts << SimpleDecodeSettingsWidget::tr ("%1 excl.").arg (parsed.exclusions.size ());
+    return parts.isEmpty () ? SimpleDecodeSettingsWidget::tr ("Empty") : parts.join (QStringLiteral (" · "));
+  }
 }
 
 SimpleDecodeSettingsWidget::SimpleDecodeSettingsWidget (DecodeRules::BuiltinRuleSettings const& builtins,
@@ -856,11 +1016,8 @@ void SimpleDecodeSettingsWidget::update_audio_off_banner ()
 
 void SimpleDecodeSettingsWidget::update_summaries ()
 {
-  auto const orange_count = split_entries (builtins_.text (QStringLiteral ("HighlightOrangeCallsigns"))).size ();
-  wanted_orange_summary_->setText (orange_count == 0 ? tr ("Empty") : tr ("%1 entries").arg (orange_count));
-
-  auto const blue_count = split_entries (builtins_.text (QStringLiteral ("HighlightBlueCallsigns"))).size ();
-  wanted_blue_summary_->setText (blue_count == 0 ? tr ("Empty") : tr ("%1 entries").arg (blue_count));
+  wanted_orange_summary_->setText (format_wanted_summary (builtins_.text (QStringLiteral ("HighlightOrangeCallsigns"))));
+  wanted_blue_summary_->setText (format_wanted_summary (builtins_.text (QStringLiteral ("HighlightBlueCallsigns"))));
 
   int hidden_countries = 0;
   int marked_countries = 0;
@@ -909,7 +1066,7 @@ void SimpleDecodeSettingsWidget::edit_wanted_list (QString const& title, QString
 {
   QDialog dialog {this};
   dialog.setWindowTitle (title);
-  dialog.resize (460, 320);
+  dialog.resize (520, 400);
   auto * layout = new QVBoxLayout {&dialog};
 
   auto * color_cb = new QCheckBox {tr ("Highlight matching callsigns / prefixes"), &dialog};
@@ -919,32 +1076,95 @@ void SimpleDecodeSettingsWidget::edit_wanted_list (QString const& title, QString
   layout->addWidget (color_cb);
   layout->addWidget (sound_cb);
 
-  layout->addWidget (new QLabel {
-    tr ("Enter callsigns, prefixes, grids, or country codes (comma- or newline-separated):"), &dialog});
-  auto * edit = new QPlainTextEdit {&dialog};
-  auto const initial_text = builtins_.text (text_key).trimmed ();
-  bool const was_empty = split_entries (initial_text).isEmpty ();
+  auto const initial_raw = builtins_.text (text_key);
+  auto const parsed = parse_wanted_list (initial_raw);
+  bool const was_empty = initial_raw.trimmed ().isEmpty ();
   bool auto_enabled = false;
-  edit->setPlainText (initial_text);
-  layout->addWidget (edit, 1);
 
-  connect (edit, &QPlainTextEdit::textChanged, &dialog, [&] {
-    if (was_empty && !auto_enabled && !color_cb->isChecked () && !sound_cb->isChecked ()
-        && !split_entries (edit->toPlainText ()).isEmpty ())
-      {
-        auto_enabled = true;
-        color_cb->setChecked (true);
-      }
-  });
+  auto * error_label = new QLabel {&dialog};
+  error_label->setWordWrap (true);
+  Theme::setState (error_label, Theme::State::Warning);
+  error_label->hide ();
 
   auto * buttons = new QDialogButtonBox {QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog};
+  auto * ok_btn = buttons->button (QDialogButtonBox::Ok);
+
+  QPlainTextEdit * calls_edit {nullptr};
+  QPlainTextEdit * prefixes_edit {nullptr};
+  QPlainTextEdit * exclusions_edit {nullptr};
+  QPlainTextEdit * raw_edit {nullptr};
+  QString serialized_result = initial_raw;
+
+  if (parsed.structured)
+    {
+      layout->addWidget (new QLabel {tr ("Callsigns, 4-char grids, and directed CQs (e.g. W1AW, FN42, POTA):"), &dialog});
+      calls_edit = new QPlainTextEdit {parsed.calls_and_directions.join (QLatin1Char ('\n')), &dialog};
+      calls_edit->setObjectName (QStringLiteral ("wanted_dialog_calls_edit"));
+      calls_edit->setTabChangesFocus (true);
+      layout->addWidget (calls_edit, 2);
+
+      layout->addWidget (new QLabel {tr ("Prefixes (add * after 1 letter for compound prefixes, e.g. K*, DL, JA):"), &dialog});
+      prefixes_edit = new QPlainTextEdit {parsed.prefixes.join (QLatin1Char ('\n')), &dialog};
+      prefixes_edit->setObjectName (QStringLiteral ("wanted_dialog_prefixes_edit"));
+      prefixes_edit->setTabChangesFocus (true);
+      layout->addWidget (prefixes_edit, 1);
+
+      layout->addWidget (new QLabel {tr ("Excluded prefixes (2–3 characters, e.g. KH6, KL, KP):"), &dialog});
+      exclusions_edit = new QPlainTextEdit {parsed.exclusions.join (QLatin1Char ('\n')), &dialog};
+      exclusions_edit->setObjectName (QStringLiteral ("wanted_dialog_exclusions_edit"));
+      exclusions_edit->setTabChangesFocus (true);
+      layout->addWidget (exclusions_edit, 1);
+
+      std::array const initial_text {calls_edit->toPlainText (), prefixes_edit->toPlainText (), exclusions_edit->toPlainText ()};
+      auto validate = [&, initial_text] {
+        std::array const text {calls_edit->toPlainText (), prefixes_edit->toPlainText (), exclusions_edit->toPlainText ()};
+        bool const edited = text != initial_text;
+        ParsedWantedList draft;
+        draft.calls_and_directions = split_tokens (text[0]);
+        draft.prefixes = split_tokens (text[1]);
+        draft.exclusions = split_tokens (text[2]);
+        auto const err = edited ? wanted_list_error (draft) : QString {};
+        error_label->setText (err);
+        error_label->setVisible (!err.isEmpty ());
+        ok_btn->setEnabled (err.isEmpty ());
+        if (err.isEmpty ())
+          {
+            serialized_result = edited ? serialize_wanted_list (draft) : initial_raw;
+            if (edited && was_empty && !auto_enabled && !color_cb->isChecked () && !sound_cb->isChecked ()
+                && !serialized_result.isEmpty ())
+              {
+                auto_enabled = true;
+                color_cb->setChecked (true);
+              }
+          }
+      };
+      connect (calls_edit, &QPlainTextEdit::textChanged, &dialog, validate);
+      connect (prefixes_edit, &QPlainTextEdit::textChanged, &dialog, validate);
+      connect (exclusions_edit, &QPlainTextEdit::textChanged, &dialog, validate);
+      validate ();
+    }
+  else
+    {
+      auto * note = new QLabel {
+        tr ("Legacy pattern: separate callsigns with commas, end prefixes with semicolons (K*;), and wrap exclusions in !KH6!."), &dialog};
+      note->setWordWrap (true);
+      layout->addWidget (note);
+      raw_edit = new QPlainTextEdit {initial_raw, &dialog};
+      raw_edit->setTabChangesFocus (true);
+      layout->addWidget (raw_edit, 1);
+      connect (raw_edit, &QPlainTextEdit::textChanged, &dialog, [&, initial_text = raw_edit->toPlainText ()] {
+        auto const text = raw_edit->toPlainText ();
+        serialized_result = text == initial_text ? initial_raw : text.trimmed ().toUpper ();
+      });
+    }
+
+  layout->addWidget (error_label);
   connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
   connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   layout->addWidget (buttons);
 
   if (dialog.exec () != QDialog::Accepted) return;
-  auto const entries = split_entries (edit->toPlainText ());
-  builtins_.options.insert (text_key, entries.join (QStringLiteral (", ")));
+  builtins_.options.insert (text_key, serialized_result);
   builtins_.options.insert (color_key, color_cb->isChecked ());
   builtins_.options.insert (sound_key, sound_cb->isChecked ());
   sync_ui_from_builtins ();

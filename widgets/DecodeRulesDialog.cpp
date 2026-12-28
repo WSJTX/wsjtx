@@ -62,14 +62,11 @@ namespace
   using Dimension = HistoryQuery::Dimension;
   using Scope = ScopeSelector::Kind;
 
-  enum RuleView { AllRules, Highlights, Alerts, Filters };
-  enum class Section { CallLists, StationStatus, Locations, Classifications };
   using Highlight = DecodeHighlightingModel::Highlight;
 
   enum RuleListRole
   {
     RoleRuleIndex = Qt::UserRole,
-    RoleBuiltinIndex = Qt::UserRole + 1,
     RoleRuleId = Qt::UserRole + 2,
     RoleSectionHeader = Qt::UserRole + 3,
     RoleTitle = Qt::UserRole + 4,
@@ -80,22 +77,6 @@ namespace
     RoleSwatchFg = Qt::UserRole + 9,
     RoleColorIndex = Qt::UserRole + 10,
     RoleRuleEnabled = Qt::UserRole + 11,
-  };
-
-  struct ContinentEntry
-  {
-    char const * code;
-    char const * label;
-  };
-
-  constexpr ContinentEntry continent_entries[] = {
-    {"EU", QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Europe (EU)")},
-    {"AS", QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Asia (AS)")},
-    {"NA", QT_TRANSLATE_NOOP ("DecodeRulesDialog", "North America (NA)")},
-    {"SA", QT_TRANSLATE_NOOP ("DecodeRulesDialog", "South America (SA)")},
-    {"AF", QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Africa (AF)")},
-    {"OC", QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Oceania (OC)")},
-    {"AN", QT_TRANSLATE_NOOP ("DecodeRulesDialog", "Antarctica (AN)")},
   };
 
   class PasteListEdit final : public QPlainTextEdit
@@ -210,238 +191,6 @@ namespace
     QLabel * count_;
   };
 
-  struct ParsedWantedList
-  {
-    bool structured {true};
-    QStringList calls_and_directions;
-    QStringList prefixes;
-    QStringList exclusions;
-  };
-
-  bool valid_wanted_prefix (QString const& token)
-  {
-    static QRegularExpression const re {QStringLiteral (R"(^(?:[A-Z0-9]{1,3}|[A-Z0-9]\*)$)")};
-    return re.match (token).hasMatch ();
-  }
-
-  bool valid_wanted_exclusion (QString const& token)
-  {
-    static QRegularExpression const re {QStringLiteral (R"(^[A-Z0-9]{2,3}$)")};
-    return re.match (token).hasMatch ();
-  }
-
-  ParsedWantedList parse_wanted_list (QString const& raw)
-  {
-    ParsedWantedList result;
-    auto const trimmed = raw.trimmed ();
-    if (trimmed.isEmpty ()) return result;
-
-    auto append_unique = [] (QStringList& target, QString const& value) {
-      if (!value.isEmpty () && !target.contains (value)) target << value;
-    };
-
-    int pos = 0;
-    int const len = raw.size ();
-    while (pos < len)
-      {
-        while (pos < len && raw.at (pos).isSpace ()) ++pos;
-        if (pos >= len) break;
-        auto const ch = raw.at (pos);
-        if (ch == QLatin1Char (',') || ch == QLatin1Char (';'))
-          {
-            ++pos;
-            continue;
-          }
-        if (ch == QLatin1Char ('!'))
-          {
-            int next = raw.indexOf (QLatin1Char ('!'), pos + 1);
-            if (next < 0)
-              {
-                result.structured = false;
-                return result;
-              }
-            while (next >= 0)
-              {
-                auto const excl = raw.mid (pos + 1, next - pos - 1).trimmed ().toUpper ();
-                if (!valid_wanted_exclusion (excl))
-                  {
-                    result.structured = false;
-                    return result;
-                  }
-                append_unique (result.exclusions, excl);
-                pos = next + 1;
-                if (pos < len && raw.at (pos) != QLatin1Char (',') && raw.at (pos) != QLatin1Char (';') && !raw.at (pos).isSpace ())
-                  {
-                    next = raw.indexOf (QLatin1Char ('!'), pos);
-                    if (next < 0)
-                      {
-                        result.structured = false;
-                        return result;
-                      }
-                    // Continue parsing chained exclusions like !KH6!KL!KP!
-                    pos -= 1;
-                    continue;
-                  }
-                break;
-              }
-            continue;
-          }
-        int end = pos;
-        while (end < len && raw.at (end) != QLatin1Char (',') && raw.at (end) != QLatin1Char (';') && raw.at (end) != QLatin1Char ('!'))
-          ++end;
-        auto const token = raw.mid (pos, end - pos).trimmed ().toUpper ();
-        if (token.isEmpty () || token.contains (QRegularExpression {QStringLiteral (R"(\s)")}))
-          {
-            result.structured = false;
-            return result;
-          }
-        if (end < len && raw.at (end) == QLatin1Char (';'))
-          {
-            if (!valid_wanted_prefix (token))
-              {
-                result.structured = false;
-                return result;
-              }
-            append_unique (result.prefixes, token);
-            pos = end + 1;
-          }
-        else if (end < len && raw.at (end) == QLatin1Char (','))
-          {
-            if (token.contains (QLatin1Char ('*')))
-              {
-                result.structured = false;
-                return result;
-              }
-            append_unique (result.calls_and_directions, token);
-            pos = end + 1;
-          }
-        else if (end == len)
-          {
-            // A lone directional CQ token (e.g. POTA) needs no trailing comma.
-            if (token.contains (QLatin1Char ('*')))
-              {
-                result.structured = false;
-                return result;
-              }
-            append_unique (result.calls_and_directions, token);
-            pos = end;
-          }
-        else
-          {
-            result.structured = false;
-            return result;
-          }
-      }
-    return result;
-  }
-
-  QString serialize_wanted_list (ParsedWantedList const& parsed)
-  {
-    QString out;
-    QStringList seen_calls;
-    for (auto const& raw : parsed.calls_and_directions)
-      {
-        auto const entry = raw.trimmed ().toUpper ();
-        if (entry.isEmpty () || seen_calls.contains (entry)) continue;
-        seen_calls << entry;
-        out += entry + QLatin1Char (',');
-      }
-    QStringList seen_prefixes;
-    for (auto const& raw : parsed.prefixes)
-      {
-        auto const entry = raw.trimmed ().toUpper ();
-        if (entry.isEmpty () || seen_prefixes.contains (entry)) continue;
-        seen_prefixes << entry;
-        out += entry + QLatin1Char (';');
-      }
-    QStringList seen_exclusions;
-    for (auto const& raw : parsed.exclusions)
-      {
-        auto const entry = raw.trimmed ().toUpper ();
-        if (entry.isEmpty () || seen_exclusions.contains (entry)) continue;
-        seen_exclusions << entry;
-      }
-    if (!seen_exclusions.isEmpty ())
-      out += QLatin1Char ('!') + seen_exclusions.join (QLatin1Char ('!')) + QLatin1Char ('!');
-    return out;
-  }
-
-  QString wanted_list_error (ParsedWantedList const& list)
-  {
-    static QRegularExpression const reserved {QStringLiteral ("[*!;]")};
-    for (auto const& call : list.calls_and_directions)
-      if (call.contains (reserved))
-        return DecodeRulesDialog::tr ("Remove *, ! and ; from callsigns, grids and directional CQs. Enter prefixes separately.");
-    for (auto const& prefix : list.prefixes)
-      if (!valid_wanted_prefix (prefix))
-        return DecodeRulesDialog::tr ("Use 1–3 letters or digits per prefix, or a single letter or digit followed by * (e.g. K*).");
-    for (auto const& exclusion : list.exclusions)
-      if (!valid_wanted_exclusion (exclusion))
-        return DecodeRulesDialog::tr ("Use 2–3 letters or digits per excluded prefix, without punctuation (e.g. KH6).");
-    return {};
-  }
-
-  QString format_wanted_summary (QString const& raw)
-  {
-    if (raw.trimmed ().isEmpty ())
-      return DecodeRulesDialog::tr ("No entries yet. Paste callsigns, 4-character grids, prefixes, or directional CQs.");
-
-    // Mirror RuleSet::LegacyList parsing for live feedback.
-    QStringList calls;
-    QStringList directions;
-    QStringList prefixes;
-    QStringList exclusions;
-    static QRegularExpression const token_re {QStringLiteral (R"((?:\A|(?<=[,;]))([^,;]+)(?=([,;])))")};
-    auto tokens = token_re.globalMatch (raw);
-    while (tokens.hasNext ())
-      {
-        auto const token = tokens.next ();
-        auto const text = token.captured (1).trimmed ().toUpper ();
-        if (text.isEmpty ()) continue;
-        if (token.captured (2) == QLatin1String (","))
-          {
-            static QRegularExpression const letters_only {QStringLiteral (R"(^[A-Z]{2,4}$)")};
-            if (letters_only.match (text).hasMatch ())
-              {
-                if (!directions.contains (text)) directions << text;
-              }
-            else if (!calls.contains (text)) calls << text;
-          }
-        else if (!prefixes.contains (text)) prefixes << text;
-      }
-    static QRegularExpression const exclusion_re {QStringLiteral (R"(!([^!]{2,3})(?=!))")};
-    auto excl_it = exclusion_re.globalMatch (raw);
-    while (excl_it.hasNext ())
-      {
-        auto const text = excl_it.next ().captured (1).toUpper ();
-        if (!exclusions.contains (text)) exclusions << text;
-      }
-    for (auto const& part : raw.split (QLatin1Char (',')))
-      {
-        auto const text = part.trimmed ().toUpper ();
-        static QRegularExpression const letters_only {QStringLiteral (R"(^[A-Z]{2,4}$)")};
-        if (letters_only.match (text).hasMatch () && !directions.contains (text))
-          directions << text;
-      }
-
-    QStringList summary;
-    if (!calls.isEmpty ())
-      summary << (calls.size () == 1 ? DecodeRulesDialog::tr ("1 callsign/grid")
-                                     : DecodeRulesDialog::tr ("%1 callsigns/grids").arg (calls.size ()));
-    if (!directions.isEmpty ())
-      summary << (directions.size () == 1 ? DecodeRulesDialog::tr ("1 directional CQ (%1)").arg (directions.first ())
-                                          : DecodeRulesDialog::tr ("%1 directional CQs").arg (directions.size ()));
-    if (!prefixes.isEmpty ())
-      summary << (prefixes.size () == 1 ? DecodeRulesDialog::tr ("1 prefix (%1)").arg (prefixes.first ())
-                                        : DecodeRulesDialog::tr ("%1 prefixes").arg (prefixes.size ()));
-    if (!exclusions.isEmpty ())
-      summary << (exclusions.size () == 1 ? DecodeRulesDialog::tr ("1 exclusion (%1)").arg (exclusions.first ())
-                                          : DecodeRulesDialog::tr ("%1 exclusions (%2)").arg (exclusions.size ()).arg (exclusions.join (QStringLiteral (", "))));
-
-    return summary.isEmpty () ? DecodeRulesDialog::tr ("Parsed: no active callsign, prefix, or directional CQ tokens yet.")
-                              : DecodeRulesDialog::tr ("Parsed: %1.").arg (summary.join (QStringLiteral (" · ")));
-  }
-
   class RuleListDelegate final : public QStyledItemDelegate
   {
   public:
@@ -533,6 +282,15 @@ namespace
           left = swatch_rect.right () + 7;
         }
 
+      auto const cg = (opt.state & QStyle::State_Enabled)
+        ? ((opt.state & QStyle::State_Active) ? QPalette::Active : QPalette::Inactive)
+        : QPalette::Disabled;
+      auto const style_name = style ? style->objectName () : QString {};
+      bool const light_selection_style = style_name.compare (QStringLiteral ("windows11"), Qt::CaseInsensitive) == 0
+        || style_name.compare (QStringLiteral ("windowsvista"), Qt::CaseInsensitive) == 0;
+      bool const use_highlighted_text = selected && !light_selection_style && (opt.state & QStyle::State_Active);
+      QColor const base_text_color = opt.palette.color (cg, use_highlighted_text ? QPalette::HighlightedText : QPalette::Text);
+
       auto const badges = index.data (RoleBadges).toStringList ();
       int right = content.right ();
       if (!badges.isEmpty ())
@@ -551,11 +309,9 @@ namespace
               int const badge_w = bfm.horizontalAdvance (badge) + 10;
               if (right - badge_w < left + 40) break;
               QRect const badge_rect {right - badge_w + 1, badge_y, badge_w, badge_h};
-              QColor pill_bg = selected ? opt.palette.color (QPalette::HighlightedText)
-                                        : opt.palette.color (QPalette::Text);
-              pill_bg.setAlpha (selected ? 45 : (enabled_rule ? 26 : 16));
-              QColor pill_fg = selected ? opt.palette.color (QPalette::HighlightedText)
-                                        : opt.palette.color (QPalette::Text);
+              QColor pill_bg = base_text_color;
+              pill_bg.setAlpha (use_highlighted_text ? 45 : (enabled_rule ? 26 : 16));
+              QColor pill_fg = base_text_color;
               if (!selected && !enabled_rule) pill_fg.setAlpha (145);
               painter->setBrush (pill_bg);
               painter->setPen (Qt::NoPen);
@@ -569,8 +325,7 @@ namespace
 
       QRect const title_rect {left, content.top (), std::max (0, right - left), content.height ()};
       auto const title = index.data (RoleTitle).toString ();
-      QColor title_color = selected ? opt.palette.color (QPalette::HighlightedText)
-                                    : opt.palette.color (QPalette::Text);
+      QColor title_color = base_text_color;
       if (!selected && !enabled_rule) title_color.setAlpha (155);
       painter->setFont (opt.font);
       painter->setPen (title_color);
@@ -1192,13 +947,6 @@ namespace
     return kind == Action::AllowVisibility || kind == Action::SuppressVisibility;
   }
 
-  bool matches_view (PolicyRule const& rule, int view)
-  {
-    return view == AllRules || std::any_of (rule.actions_.cbegin (), rule.actions_.cend (), [view] (PolicyAction const& action) {
-      return view == Highlights ? is_highlight (action.kind_) : view == Alerts ? action.kind_ == Action::Notify : is_visibility (action.kind_);
-    });
-  }
-
   QString action_label (Action kind)
   {
     switch (kind)
@@ -1269,6 +1017,9 @@ namespace
   {
     if (node.kind_ == Kind::Predicate)
       {
+        if (field_name (node.condition_.field_).contains (query, Qt::CaseInsensitive)
+            || operator_name (node.condition_.operator_).contains (query, Qt::CaseInsensitive))
+          return true;
         auto const& values = node.condition_.values_;
         return std::any_of (values.cbegin (), values.cend (), [&query] (QString const& value) {
           return value.contains (query, Qt::CaseInsensitive);
@@ -1528,30 +1279,6 @@ namespace
   }
 }
 
-struct DecodeRulesEditorWidget::BuiltinToggle
-{
-  QString key;
-  QString label;
-  RuleView view;
-  char const * prerequisite {nullptr};
-  bool modifier {false};
-};
-
-struct DecodeRulesEditorWidget::BuiltinItem
-{
-  enum Input { None, Keywords, WantedList, Territory };
-  Section section;
-  QString id;
-  QString title;
-  QString description;
-  QList<BuiltinToggle> toggles;
-  QString value_key {};
-  Input input {None};
-  int color {-1};
-  std::optional<Theme::Text> swatch_role {};
-  bool checkable {true};
-};
-
 DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList<EditorSample> samples, QWidget * parent,
                                                   BuiltinRuleSettings builtins,
                                                   std::function<BuiltinRulePreview (BuiltinRuleSettings const&, EditorSample const&)> builtin_preview,
@@ -1564,17 +1291,14 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   , audio_enabled_ {audio_enabled}
   , decode_font_ {decode_font == QFont {} ? QFontDatabase::systemFont (QFontDatabase::FixedFont) : decode_font}
   , list_ {new RuleListWidget {this}}
-  , view_ {new QButtonGroup {this}}
   , search_ {new QLineEdit {this}}
-  , new_rule_ {new QPushButton {tr ("New Rule"), this}}
+  , new_rule_ {new QToolButton {this}}
   , up_ {new QPushButton {tr ("Up"), this}}
   , down_ {new QPushButton {tr ("Down"), this}}
   , remove_ {new QPushButton {tr ("Delete"), this}}
-  , manage_ {new QToolButton {this}}
-  , presets_separator_ {nullptr}
-  , presets_menu_ {nullptr}
+  , manage_ {new QPushButton {this}}
   , detail_ {new QWidget {this}}
-  , builtin_detail_ {new QWidget {this}}
+  , empty_state_ {new QLabel {tr ("No custom rules yet. Use New Rule to highlight, play an alert, hide from Band Activity, or mark decodes as Wanted."), this}}
   , name_ {new QLineEdit {detail_}}
   , enabled_ {new QCheckBox {tr ("Enabled"), detail_}}
   , logic_ {new QComboBox {detail_}}
@@ -1607,46 +1331,29 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   sidebar->setMinimumWidth (220);
   auto * sidebar_layout = new QVBoxLayout {sidebar};
   sidebar_layout->setContentsMargins (0, 0, 0, 0);
-  auto * view_bar = new QWidget {this};
-  view_bar->setObjectName (QStringLiteral ("decode_rule_view"));
-  view_bar->setAccessibleName (tr ("Show rules by action"));
-  auto * view_layout = new WrappingRow;
-  view_bar->setLayout (view_layout);
-  view_layout->setContentsMargins (0, 0, 0, 0);
-  view_layout->setSpacing (2);
-  view_->setExclusive (true);
-  struct ViewOption
-  {
-    RuleView view;
-    char const * id;
-    QString label;
-    QString accessible;
-  };
-  QList<ViewOption> const view_options {
-    {AllRules, "decode_rule_view_all", tr ("All"), tr ("All rules")},
-    {Highlights, "decode_rule_view_highlights", tr ("Highlights"), tr ("Highlight rules")},
-    {Alerts, "decode_rule_view_alerts", tr ("Alerts"), tr ("Alert rules")},
-    {Filters, "decode_rule_view_filters", tr ("Filters"), tr ("Filter rules")},
-  };
-  for (auto const& option : view_options)
-    {
-      auto * button = new QToolButton {view_bar};
-      button->setObjectName (QString::fromLatin1 (option.id));
-      button->setText (option.label);
-      button->setAccessibleName (option.accessible);
-      button->setToolButtonStyle (Qt::ToolButtonTextOnly);
-      button->setCheckable (true);
-      button->setAutoRaise (false);
-      button->setSizePolicy (QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
-      view_->addButton (button, option.view);
-      view_layout->addWidget (button);
-    }
-  if (auto * all_button = view_->button (AllRules)) all_button->setChecked (true);
   search_->setObjectName (QStringLiteral ("decode_rule_search"));
-  search_->setAccessibleName (tr ("Filter rules by name or value"));
-  search_->setPlaceholderText (tr ("Search rules…"));
+  search_->setAccessibleName (tr ("Filter custom rules by name, condition, or action"));
+  search_->setPlaceholderText (tr ("Search custom rules (e.g. hide, sound, 6m)…"));
   search_->setClearButtonEnabled (true);
   new_rule_->setObjectName (QStringLiteral ("decode_rule_new"));
+  new_rule_->setText (tr ("New Rule"));
+  new_rule_->setToolButtonStyle (Qt::ToolButtonTextOnly);
+  new_rule_->setPopupMode (QToolButton::MenuButtonPopup);
+  new_rule_->setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Fixed);
+  auto * template_menu = new QMenu {new_rule_};
+  connect (template_menu->addAction (tr ("Highlight a decode")), &QAction::triggered, this, [this] {
+    create_rule_with_template (Action::Background);
+  });
+  connect (template_menu->addAction (tr ("Play an alert")), &QAction::triggered, this, [this] {
+    create_rule_with_template (Action::Notify);
+  });
+  connect (template_menu->addAction (tr ("Hide from Band Activity")), &QAction::triggered, this, [this] {
+    create_rule_with_template (Action::SuppressVisibility);
+  });
+  connect (template_menu->addAction (tr ("Mark as Wanted in Call Roster")), &QAction::triggered, this, [this] {
+    create_rule_with_template (Action::MarkWanted);
+  });
+  new_rule_->setMenu (template_menu);
   up_->setObjectName (QStringLiteral ("decode_rule_move_up"));
   up_->setAccessibleName (tr ("Move rule up"));
   up_->setToolTip (tr ("Move the selected rule earlier in priority order."));
@@ -1657,7 +1364,6 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   remove_->setAccessibleName (tr ("Delete rule"));
   remove_->setToolTip (tr ("Delete the selected custom rule."));
   auto * toolbar = new QHBoxLayout;
-  toolbar->addWidget (view_bar);
   toolbar->addWidget (search_, 1);
   preview_toggle_->setObjectName (QStringLiteral ("decode_rule_preview_toggle"));
   preview_toggle_->setText (tr ("Preview"));
@@ -1665,17 +1371,18 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   preview_toggle_->setCheckable (true);
   toolbar->addWidget (preview_toggle_);
   layout->insertLayout (0, toolbar);
-  auto const scope = tr ("Checkboxes toggle whole rules. Select a rule to edit its actions.");
+  auto const scope = tr ("Custom rules override built-in colors and alerts. Built-in filters and Hidden stations still apply.");
   auto * hint = new QLabel {scope, this};
+  hint->setObjectName (QStringLiteral ("decode_rule_scope_banner"));
   hint->setWordWrap (true);
   layout->insertWidget (1, hint);
   list_->setHorizontalScrollBarPolicy (Qt::ScrollBarAlwaysOff);
-  list_->setAccessibleName (tr ("Decode rules"));
-  list_->setAccessibleDescription (scope + " " + tr ("Drag or use Up and Down to reorder custom rules and built-in highlight colors."));
+  list_->setAccessibleName (tr ("Custom decode rules"));
+  list_->setAccessibleDescription (scope + " " + tr ("Drag or use Up and Down to reorder custom rules."));
   list_->setObjectName (QStringLiteral ("decode_rule_list"));
   list_->setItemDelegate (new RuleListDelegate {list_});
-  static_cast<RuleListWidget *> (list_)->on_reorder = [this] (QString const& source_id, int target_index, bool is_custom) {
-    reorder_item (source_id, target_index, is_custom);
+  static_cast<RuleListWidget *> (list_)->on_reorder = [this] (QString const& source_id, int target_index, bool) {
+    reorder_item (source_id, target_index);
     list_->setFocus ();
   };
   sidebar_layout->addWidget (list_, 1);
@@ -1687,10 +1394,10 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
 
   manage_->setParent (sidebar);
   manage_->setText (tr ("Manage"));
-  manage_->setAccessibleName (tr ("Manage watchlists, station subdivisions, and built-in color presets"));
-  manage_->setToolTip (tr ("Manage watchlists, station subdivisions, and built-in color presets."));
+  manage_->setAutoDefault (false);
+  manage_->setAccessibleName (tr ("Manage watchlists and station subdivisions"));
+  manage_->setToolTip (tr ("Manage watchlists and station subdivisions used by custom rules."));
   manage_->setObjectName (QStringLiteral ("decode_rule_manage"));
-  manage_->setPopupMode (QToolButton::InstantPopup);
   auto * manage_menu = new QMenu {manage_};
   manage_menu->setToolTipsVisible (true);
   auto * watchlists = manage_menu->addAction (tr ("Watchlists…"));
@@ -1699,12 +1406,7 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   auto * subdivisions = manage_menu->addAction (tr ("Station Subdivisions…"));
   subdivisions->setObjectName (QStringLiteral ("decode_rule_subdivisions"));
   connect (subdivisions, &QAction::triggered, this, &DecodeRulesEditorWidget::edit_subdivision_mappings);
-  presets_separator_ = manage_menu->addSeparator ();
-  presets_menu_ = manage_menu->addMenu (tr ("Built-in Color Presets"));
-  presets_menu_->setObjectName (QStringLiteral ("decode_rule_color_presets"));
-  setup_color_presets (presets_menu_);
   manage_->setMenu (manage_menu);
-  update_color_presets_menu ();
 
   auto * rule_tools = new QHBoxLayout;
   rule_tools->setContentsMargins (0, 0, 0, 0);
@@ -1720,10 +1422,13 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   auto * content = new QWidget {scroll};
   auto * content_layout = new QVBoxLayout {content};
   content_layout->setContentsMargins (0, 0, 0, 0);
+  empty_state_->setParent (content);
+  empty_state_->setObjectName (QStringLiteral ("decode_rule_empty_state"));
+  empty_state_->setWordWrap (true);
+  empty_state_->setMargin (12);
   content_layout->addWidget (detail_);
-  content_layout->addWidget (builtin_detail_);
+  content_layout->addWidget (empty_state_);
   content_layout->addStretch ();
-  new QVBoxLayout {builtin_detail_};
   scroll->setWidget (content);
   splitter->addWidget (scroll);
   splitter->setStretchFactor (1, 1);
@@ -1822,39 +1527,13 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
     auto const * selected = list_->currentItem ();
     rebuild_list (selected ? selected->data (RoleRuleId).toString () : QString {});
   };
-#if QT_VERSION < QT_VERSION_CHECK (5, 15, 0)
-  connect (view_, QOverload<int, bool>::of (&QButtonGroup::buttonToggled), this,
-           [refresh_for_filter] (int, bool checked) { if (checked) refresh_for_filter (); });
-#else
-  connect (view_, &QButtonGroup::idToggled, this,
-           [refresh_for_filter] (int, bool checked) { if (checked) refresh_for_filter (); });
-#endif
   connect (search_, &QLineEdit::textChanged, this, refresh_for_filter);
-  connect (new_rule_, &QPushButton::clicked, this, [this] {
-    PolicyRule item;
-    item.definition_.id_ = new_id ();
-    item.definition_.name_ = tr ("New rule");
-    item.definition_.mode_ = PatternMode::Structured;
-    item.definition_.expression_ = new_expression (Kind::All);
-    item.actions_ << new_action (Action::Background)
-                  << PolicyAction {new_id (), Action::Foreground, ActionScope::Decode, QStringLiteral ("sender"), QColor {}};
-    rules_ << item;
-    {
-      QSignalBlocker const search_blocker {search_};
-      set_current_view (AllRules, false);
-      search_->clear ();
-    }
-    rebuild_list (item.definition_.id_);
-    name_->setFocus ();
-    name_->selectAll ();
-  });
+  connect (new_rule_, &QToolButton::clicked, this, [this] { create_rule_with_template (Action::Background); });
   auto move = [this] (int direction) {
     if (!(direction < 0 ? up_ : down_)->isEnabled ()) return;
-    auto const from = selected_rule ();
     auto const id = list_->currentItem ()->data (RoleRuleId).toString ();
-    auto const target = from >= 0 ? adjacent_rule (direction)
-      : builtin_items ().at (selected_builtin ()).color + direction;
-    reorder_item (id, target, from >= 0);
+    auto const target = adjacent_rule (direction);
+    reorder_item (id, target);
     if (!(direction < 0 ? up_ : down_)->isEnabled ()) list_->setFocus ();
   };
   connect (up_, &QPushButton::clicked, this, [move] { move (-1); });
@@ -1904,16 +1583,40 @@ DecodeRulesEditorWidget::DecodeRulesEditorWidget (QList<PolicyRule> rules, QList
   rebuild_list ({});
 }
 
-void DecodeRulesEditorWidget::update_color_presets_menu ()
+void DecodeRulesEditorWidget::create_rule_with_template (Action kind)
 {
-  bool const visible = !builtins_.colors.isEmpty ();
-  presets_separator_->setVisible (visible);
-  auto * action = presets_menu_->menuAction ();
-  action->setVisible (visible);
-  action->setEnabled (!Theme::nightRendering ());
-  action->setToolTip (Theme::nightRendering ()
-    ? tr ("Night Red uses theme colors. Choose another interface theme to edit saved RGB colors.")
-    : tr ("Apply a color palette to built-in highlight rules without changing enabled states or priority order."));
+  PolicyRule item;
+  item.definition_.id_ = new_id ();
+  item.definition_.mode_ = PatternMode::Structured;
+  item.definition_.expression_ = new_expression (Kind::All);
+  switch (kind)
+    {
+    case Action::Notify:
+      item.definition_.name_ = tr ("New alert rule");
+      item.actions_ << new_action (Action::Notify);
+      break;
+    case Action::SuppressVisibility:
+      item.definition_.name_ = tr ("New hide rule");
+      item.actions_ << new_action (Action::SuppressVisibility);
+      break;
+    case Action::MarkWanted:
+      item.definition_.name_ = tr ("New wanted rule");
+      item.actions_ << new_action (Action::MarkWanted);
+      break;
+    default:
+      item.definition_.name_ = tr ("New rule");
+      item.actions_ << new_action (Action::Background)
+                    << PolicyAction {new_id (), Action::Foreground, ActionScope::Decode, QStringLiteral ("sender"), QColor {}};
+      break;
+    }
+  rules_ << item;
+  {
+    QSignalBlocker const search_blocker {search_};
+    search_->clear ();
+  }
+  rebuild_list (item.definition_.id_);
+  name_->setFocus ();
+  name_->selectAll ();
 }
 
 QList<PolicyRule> DecodeRulesEditorWidget::effective_rules () const
@@ -1941,12 +1644,9 @@ void DecodeRulesEditorWidget::reset (QList<PolicyRule> rules, BuiltinRuleSetting
   rules_ = std::move (rules);
   for (auto& item : rules_) normalize_highlight_action_pairs (item.actions_);
   builtins_ = std::move (builtins);
-  remembered_builtins_.clear ();
-  invalid_wanted_drafts_.clear ();
   builtin_preview_ = std::move (builtin_preview);
   audio_enabled_ = audio_enabled;
   decode_font_ = decode_font == QFont {} ? QFontDatabase::systemFont (QFontDatabase::FixedFont) : decode_font;
-  update_color_presets_menu ();
   rebuild_list (previous_id);
 }
 
@@ -2012,33 +1712,8 @@ void DecodeRulesEditorWidget::set_decode_font (QFont const& decode_font)
 
 void DecodeRulesEditorWidget::refresh_theme ()
 {
-  update_color_presets_menu ();
   auto const * selected = list_->currentItem ();
   rebuild_list (selected ? selected->data (RoleRuleId).toString () : QString {});
-}
-
-int DecodeRulesEditorWidget::current_view () const
-{
-  auto const id = view_->checkedId ();
-  return id >= 0 ? id : AllRules;
-}
-
-void DecodeRulesEditorWidget::set_current_view (int view, bool emit_refresh)
-{
-  auto * button = view_->button (view);
-  if (!button) return;
-  if (!emit_refresh)
-    {
-      QSignalBlocker const blocker {view_};
-      button->setChecked (true);
-      return;
-    }
-  button->setChecked (true);
-}
-
-void DecodeRulesEditorWidget::select_filters_view ()
-{
-  set_current_view (Filters);
 }
 
 void DecodeRulesEditorWidget::focus_initial_control ()
@@ -2061,15 +1736,9 @@ int DecodeRulesEditorWidget::adjacent_rule (int direction) const
   if (selected < 0) return -1;
   auto const query = search_->text ().trimmed ();
   for (int index = selected + direction; index >= 0 && index < rules_.size (); index += direction)
-    if (matches_view (rules_.at (index), current_view ()) && matches_search (rules_.at (index), query))
+    if (matches_search (rules_.at (index), query))
       return index;
   return -1;
-}
-
-int DecodeRulesEditorWidget::selected_builtin () const
-{
-  auto const * item = list_->currentItem ();
-  return item && item->flags ().testFlag (Qt::ItemIsSelectable) ? item->data (RoleBuiltinIndex).toInt () : -1;
 }
 
 PolicyRule& DecodeRulesEditorWidget::rule ()
@@ -2087,29 +1756,27 @@ Expression& DecodeRulesEditorWidget::expression (Path const& path)
 bool DecodeRulesEditorWidget::matches_search (PolicyRule const& item_rule, QString const& query) const
 {
   if (query.isEmpty ()) return true;
-  return rule_item_text (item_rule).contains (query, Qt::CaseInsensitive)
-    || expression_contains_text (item_rule.definition_.expression_, query);
-}
-
-bool DecodeRulesEditorWidget::matches_search (BuiltinItem const& entry, QString const& query) const
-{
-  if (query.isEmpty ()) return true;
-  if (builtin_item_text (entry).contains (query, Qt::CaseInsensitive)
-      || entry.title.contains (query, Qt::CaseInsensitive)
-      || entry.description.contains (query, Qt::CaseInsensitive))
+  if (rule_item_text (item_rule).contains (query, Qt::CaseInsensitive)
+      || expression_contains_text (item_rule.definition_.expression_, query))
     return true;
-  for (auto const& toggle : entry.toggles)
-    if (toggle.label.contains (query, Qt::CaseInsensitive)) return true;
-  if (entry.input == BuiltinItem::Keywords)
+  for (auto const& action : item_rule.actions_)
     {
-      if (QStringLiteral ("scope wait pounce automatic sending callsign").contains (query, Qt::CaseInsensitive))
+      if (action_label (action.kind_).contains (query, Qt::CaseInsensitive)
+          || action_channel_label (action).contains (query, Qt::CaseInsensitive))
         return true;
-      for (auto const& value : builtins_.entries (entry.value_key))
-        if (value.contains (query, Qt::CaseInsensitive)) return true;
+      if (action.kind_ == Action::Notify
+          && QStringLiteral ("sound audio alert notify").contains (query, Qt::CaseInsensitive))
+        return true;
+      if (action.kind_ == Action::SuppressVisibility
+          && QStringLiteral ("hide filter suppress").contains (query, Qt::CaseInsensitive))
+        return true;
+      if (action.kind_ == Action::MarkWanted
+          && QStringLiteral ("wanted roster").contains (query, Qt::CaseInsensitive))
+        return true;
+      if (is_highlight (action.kind_)
+          && QStringLiteral ("highlight color colour").contains (query, Qt::CaseInsensitive))
+        return true;
     }
-  if ((entry.input == BuiltinItem::WantedList || entry.input == BuiltinItem::Territory)
-      && builtins_.text (entry.value_key).contains (query, Qt::CaseInsensitive))
-    return true;
   return false;
 }
 
@@ -2133,7 +1800,6 @@ void DecodeRulesEditorWidget::populate_rule_item (QListWidgetItem * item, int in
   bool const has_swatch = authored_bg.isValid () || authored_fg.isValid ();
   item->setText (rule_item_text (item_rule));
   item->setData (RoleRuleIndex, index);
-  item->setData (RoleBuiltinIndex, -1);
   item->setData (RoleRuleId, item_rule.definition_.id_);
   item->setData (RoleSectionHeader, false);
   item->setData (RoleTitle, rule_item_title (item_rule));
@@ -2159,200 +1825,35 @@ void DecodeRulesEditorWidget::populate_rule_item (QListWidgetItem * item, int in
   item->setCheckState (item_rule.definition_.enabled_ ? Qt::Checked : Qt::Unchecked);
 }
 
-void DecodeRulesEditorWidget::populate_builtin_item (QListWidgetItem * item, int index, BuiltinItem const& entry) const
-{
-  bool highlighted = entry.color >= 0 && builtins_.colors.at (entry.color).enabled_;
-  bool alerted = false;
-  bool filtered = false;
-  for (auto const& toggle : entry.toggles)
-    if (!toggle.modifier && builtins_.enabled (toggle.key))
-      {
-        highlighted |= toggle.view == Highlights;
-        alerted |= toggle.view == Alerts && (!toggle.prerequisite || builtins_.enabled (QLatin1String (toggle.prerequisite)));
-        filtered |= toggle.view == Filters;
-      }
-
-  bool const has_swatch = entry.color >= 0 || entry.swatch_role.has_value ();
-  QColor swatch_bg;
-  QColor swatch_fg;
-  if (entry.color >= 0)
-    {
-      auto const colors = Theme::renderText (DecodeHighlightingModel::presentation (builtins_.colors.at (entry.color)));
-      swatch_bg = colors.background;
-      swatch_fg = Theme::effectiveForeground (colors.background, colors.foreground);
-    }
-  else if (entry.swatch_role)
-    {
-      auto const colors = Theme::renderText ({{}, entry.swatch_role});
-      swatch_bg = colors.background;
-      swatch_fg = Theme::effectiveForeground (colors.background, colors.foreground);
-    }
-
-  QStringList badges;
-  if (highlighted && !has_swatch) badges << tr ("Highlight");
-  if (alerted) badges << tr ("Alert");
-  if (filtered) badges << (entry.id == QLatin1String ("Pass") ? tr ("Pass") : tr ("Filter"));
-  if (!highlighted && !alerted && !filtered) badges << tr ("Off");
-
-  bool const active = builtin_is_active (entry);
-  bool const checkable = entry.checkable
-    && (entry.id != QLatin1String ("Continents") || active || remembered_builtins_.contains (entry.id));
-  auto const view = current_view ();
-  bool const can_drag_color = entry.color >= 0 && builtins_.colors.size () > 1
-    && (view == AllRules || view == Highlights) && search_->text ().trimmed ().isEmpty ();
-
-  item->setText (builtin_item_text (entry));
-  item->setData (RoleRuleIndex, -1);
-  item->setData (RoleBuiltinIndex, index);
-  item->setData (RoleRuleId, entry.id);
-  item->setData (RoleSectionHeader, false);
-  item->setData (RoleTitle, builtin_item_title (entry));
-  item->setData (RoleBadges, badges);
-  item->setData (RoleHasSwatch, has_swatch);
-  item->setData (RoleSwatchActive, highlighted);
-  item->setData (RoleSwatchBg, swatch_bg);
-  item->setData (RoleSwatchFg, swatch_fg);
-  item->setData (RoleColorIndex, entry.color);
-  item->setData (RoleRuleEnabled, checkable ? active : false);
-  Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
-  if (checkable) flags |= Qt::ItemIsUserCheckable;
-  if (can_drag_color) flags |= Qt::ItemIsDragEnabled;
-  item->setFlags (flags);
-  if (checkable) item->setCheckState (active ? Qt::Checked : Qt::Unchecked);
-  else item->setData (Qt::CheckStateRole, QVariant {});
-}
-
 void DecodeRulesEditorWidget::on_item_changed (QListWidgetItem * item)
 {
   if (!item || !item->flags ().testFlag (Qt::ItemIsUserCheckable)) return;
   bool const checked = item->checkState () == Qt::Checked;
   int const rule_index = item->data (RoleRuleIndex).toInt ();
-  bool const is_current = (item == list_->currentItem ());
-  if (rule_index >= 0)
-    {
-      if (rules_.at (rule_index).definition_.enabled_ == checked) return;
-      rules_[rule_index].definition_.enabled_ = checked;
-      {
-        QSignalBlocker const blocker {list_};
-        populate_rule_item (item, rule_index);
-      }
-      if (is_current)
-        {
-          QSignalBlocker const block_enabled {enabled_};
-          enabled_->setChecked (checked);
-        }
-      update_preview ();
-      return;
-    }
-
-  int const builtin_index = item->data (RoleBuiltinIndex).toInt ();
-  if (builtin_index < 0) return;
-  auto const builtins = builtin_items ();
-  if (builtin_index >= builtins.size ()) return;
-  auto const& entry = builtins.at (builtin_index);
-  if (builtin_is_active (entry) == checked) return;
-
-  if (!checked)
-    {
-      RememberedBuiltin snapshot;
-      if (entry.color >= 0 && builtins_.colors.at (entry.color).enabled_)
-        {
-          snapshot.highlight_color = true;
-          builtins_.colors[entry.color].enabled_ = false;
-        }
-      for (auto const& toggle : entry.toggles)
-        {
-          if (toggle.modifier || toggle.prerequisite) continue;
-          if (builtins_.enabled (toggle.key))
-            {
-              snapshot.toggles << toggle.key;
-              builtins_.options.insert (toggle.key, false);
-            }
-        }
-      if (snapshot.highlight_color || !snapshot.toggles.isEmpty ())
-        remembered_builtins_.insert (entry.id, std::move (snapshot));
-    }
-  else
-    {
-      auto const remembered = remembered_builtins_.value (entry.id);
-      if (remembered.highlight_color || !remembered.toggles.isEmpty ())
-        {
-          if (entry.color >= 0 && remembered.highlight_color)
-            builtins_.colors[entry.color].enabled_ = true;
-          for (auto const& key : remembered.toggles)
-            builtins_.options.insert (key, true);
-        }
-      else if (entry.id == QLatin1String ("Continents"))
-        {
-          // Avoid silently hiding all seven continents when none have been chosen yet.
-          {
-            QSignalBlocker const blocker {list_};
-            populate_builtin_item (item, builtin_index, entry);
-          }
-          list_->setCurrentItem (item);
-          return;
-        }
-      else if (entry.color >= 0)
-        {
-          if (current_view () == Alerts && !entry.toggles.isEmpty ())
-            builtins_.options.insert (entry.toggles.first ().key, true);
-          else
-            builtins_.colors[entry.color].enabled_ = true;
-        }
-      else
-        {
-          auto const view = current_view ();
-          auto pick = [&] (bool match_view) -> QString {
-            for (auto const& toggle : entry.toggles)
-              if (!toggle.modifier && !toggle.prerequisite && (!match_view || toggle.view == view))
-                return toggle.key;
-            return {};
-          };
-          auto const chosen = view == AllRules ? pick (false) : pick (true);
-          auto const fallback = chosen.isEmpty () ? pick (false) : chosen;
-          if (!fallback.isEmpty ()) builtins_.options.insert (fallback, true);
-          if (entry.id == QLatin1String ("DXCallGrid") && fallback == QLatin1String ("highlight_DXcall"))
-            builtins_.options.insert (QStringLiteral ("highlight_DXgrid"), true);
-        }
-    }
-
+  if (rule_index < 0 || rule_index >= rules_.size ()) return;
+  if (rules_.at (rule_index).definition_.enabled_ == checked) return;
+  rules_[rule_index].definition_.enabled_ = checked;
   {
     QSignalBlocker const blocker {list_};
-    populate_builtin_item (item, builtin_index, entry);
+    populate_rule_item (item, rule_index);
   }
-  if (is_current)
+  if (item == list_->currentItem ())
     {
-      bool const list_had_focus = list_->hasFocus ();
-      clear_rows (builtin_detail_);
-      build_builtin (entry);
-      if (list_had_focus) list_->setFocus ();
+      QSignalBlocker const block_enabled {enabled_};
+      enabled_->setChecked (checked);
     }
   update_preview ();
 }
 
-void DecodeRulesEditorWidget::reorder_item (QString const& source_id, int target_index, bool is_custom)
+void DecodeRulesEditorWidget::reorder_item (QString const& source_id, int target_index)
 {
-  if (is_custom)
-    {
-      auto const it = std::find_if (rules_.cbegin (), rules_.cend (), [&source_id] (PolicyRule const& r) {
-        return r.definition_.id_ == source_id;
-      });
-      if (it == rules_.cend ()) return;
-      int const from = static_cast<int> (std::distance (rules_.cbegin (), it));
-      if (target_index < 0 || target_index >= rules_.size () || from == target_index) return;
-      rules_.move (from, target_index);
-    }
-  else
-    {
-      auto const builtins = builtin_items ();
-      auto const it = std::find_if (builtins.cbegin (), builtins.cend (), [&source_id] (BuiltinItem const& b) {
-        return b.id == source_id;
-      });
-      if (it == builtins.cend () || it->color < 0) return;
-      int const from = it->color;
-      if (target_index < 0 || target_index >= builtins_.colors.size () || from == target_index) return;
-      builtins_.colors.move (from, target_index);
-    }
+  auto const it = std::find_if (rules_.cbegin (), rules_.cend (), [&source_id] (PolicyRule const& r) {
+    return r.definition_.id_ == source_id;
+  });
+  if (it == rules_.cend ()) return;
+  int const from = static_cast<int> (std::distance (rules_.cbegin (), it));
+  if (target_index < 0 || target_index >= rules_.size () || from == target_index) return;
+  rules_.move (from, target_index);
   rebuild_list (source_id);
 }
 
@@ -2362,50 +1863,16 @@ void DecodeRulesEditorWidget::rebuild_list (QString const& selected_id)
     QSignalBlocker const blocker {list_};
     list_->clear ();
     QListWidgetItem * selected {nullptr};
-    auto const view = current_view ();
     auto const query = search_->text ().trimmed ();
-    auto add_heading = [&] (QString const& title) {
-      auto * heading = new QListWidgetItem {title, list_};
-      heading->setFlags (Qt::ItemIsEnabled);
-      heading->setData (RoleSectionHeader, true);
-      heading->setData (RoleRuleIndex, -1);
-      heading->setData (RoleBuiltinIndex, -1);
-      heading->setData (RoleColorIndex, -1);
-      return heading;
-    };
-    QListWidgetItem * custom_heading {nullptr};
     for (int index = 0; index < rules_.size (); ++index)
       {
         auto const& item_rule = rules_.at (index);
-        if (!matches_view (item_rule, view) || !matches_search (item_rule, query)) continue;
-        if (!custom_heading) custom_heading = add_heading (tr ("Custom rules"));
+        if (!matches_search (item_rule, query)) continue;
         auto * item = new QListWidgetItem {list_};
         populate_rule_item (item, index);
         if (item_rule.definition_.id_ == selected_id) selected = item;
       }
-    auto const builtins = builtin_items ();
-    auto add_section = [&] (Section section, QString const& title) {
-      QListWidgetItem * heading {nullptr};
-      for (int index = 0; index < builtins.size (); ++index)
-        {
-          auto const& entry = builtins.at (index);
-          if (entry.section != section || !matches_search (entry, query)
-              || (view != AllRules && !(view == Highlights && entry.color >= 0)
-                  && std::none_of (entry.toggles.cbegin (), entry.toggles.cend (), [view] (BuiltinToggle const& toggle) {
-                    return !toggle.modifier && toggle.view == view;
-                  }))) continue;
-          if (!heading) heading = add_heading (title);
-          auto * item = new QListWidgetItem {list_};
-          populate_builtin_item (item, index, entry);
-          if (entry.id == selected_id) selected = item;
-        }
-    };
-    add_section (Section::CallLists, tr ("Call lists"));
-    add_section (Section::StationStatus, tr ("Station status"));
-    add_section (Section::Locations, tr ("Locations"));
-    add_section (Section::Classifications, tr ("Built-in highlights & alerts"));
-    for (int row = 0; !selected && row < list_->count (); ++row)
-      if (list_->item (row)->flags ().testFlag (Qt::ItemIsSelectable)) selected = list_->item (row);
+    if (!selected && list_->count () > 0) selected = list_->item (0);
     list_->setCurrentItem (selected);
   }
   load_rule ();
@@ -2414,21 +1881,18 @@ void DecodeRulesEditorWidget::rebuild_list (QString const& selected_id)
 void DecodeRulesEditorWidget::load_rule ()
 {
   auto const selected = selected_rule ();
-  auto const builtin = selected_builtin ();
-  auto const builtins = builtin_items ();
-  auto const color = builtin >= 0 ? builtins.at (builtin).color : -1;
-  auto const view = current_view ();
-  auto const searching = !search_->text ().trimmed ().isEmpty ();
-  auto const can_move_color = !searching && (view == AllRules || view == Highlights) && color >= 0;
-  up_->setEnabled (selected >= 0 ? adjacent_rule (-1) >= 0 : can_move_color && color > 0);
-  down_->setEnabled (selected >= 0 ? adjacent_rule (1) >= 0 : can_move_color && color + 1 < builtins_.colors.size ());
+  up_->setEnabled (selected >= 0 && adjacent_rule (-1) >= 0);
+  down_->setEnabled (selected >= 0 && adjacent_rule (1) >= 0);
   remove_->setEnabled (selected >= 0);
   new_rule_->setEnabled (rules_.size () < PolicySet::maximum_rules);
   clear_rows (conditions_);
   clear_rows (actions_);
-  clear_rows (builtin_detail_);
   detail_->setVisible (selected >= 0);
-  builtin_detail_->setVisible (builtin >= 0);
+  empty_state_->setVisible (selected < 0);
+  if (selected < 0 && !rules_.isEmpty () && !search_->text ().trimmed ().isEmpty ())
+    empty_state_->setText (tr ("No custom rules match \"%1\".").arg (search_->text ().trimmed ()));
+  else if (selected < 0)
+    empty_state_->setText (tr ("No custom rules yet. Use New Rule to highlight, play an alert, hide from Band Activity, or mark decodes as Wanted."));
   if (selected >= 0)
     {
       auto const& definition = rules_.at (selected).definition_;
@@ -2441,7 +1905,6 @@ void DecodeRulesEditorWidget::load_rule ()
       build_conditions ();
       build_actions ();
     }
-  if (builtin >= 0) build_builtin (builtins.at (builtin));
   update_preview ();
 }
 
@@ -2452,156 +1915,6 @@ void DecodeRulesEditorWidget::update_rule ()
     {
       QSignalBlocker const blocker {list_};
       populate_rule_item (list_->currentItem (), selected);
-    }
-  update_preview ();
-}
-
-auto DecodeRulesEditorWidget::builtin_items () const -> QList<BuiltinItem>
-{
-  if (builtins_.options.isEmpty () && builtins_.colors.isEmpty ()) return {};
-
-  auto const hide = tr ("Hide decodes and filter automatic selection");
-  auto const automatic = tr ("Exclude from automatic station selection");
-  auto const highlight = tr ("Highlight sender");
-  auto const wanted = tr ("Play Wanted alert");
-  auto const play_alert = tr ("Play alert");
-  auto const wanted_list_desc = tr ("Matches listed callsigns, 4-character grids, directional CQs, and callsign prefixes (minus any excluded prefixes). Highlighting and Wanted alerts work independently.");
-  QList<BuiltinItem> items {
-    {Section::CallLists, QStringLiteral ("Blacklist"), tr ("Blacklist"), tr ("Blacklist takes priority over Whitelist when a decode matches both lists."),
-     {{QStringLiteral ("Blacklisted"), tr ("Filter matching decodes"), Filters}}, QStringLiteral ("Blacklist"), BuiltinItem::Keywords},
-    {Section::CallLists, QStringLiteral ("Whitelist"), tr ("Whitelist"), tr ("Only matching messages pass the Whitelist filter. Highlighting and Wanted alerts independently match entries within the sending callsign."),
-     {{QStringLiteral ("Whitelisted"), tr ("Filter non-matching decodes"), Filters}, {QStringLiteral ("HighlightWhitelistEntries"), highlight, Highlights},
-      {QStringLiteral ("WantedWhitelist"), wanted, Alerts}}, QStringLiteral ("Whitelist"), BuiltinItem::Keywords, -1, Theme::Text::Whitelist},
-    {Section::CallLists, QStringLiteral ("Pass"), tr ("Always Pass"), tr ("In normal operating activity, a matching entry passes the Blacklist, Whitelist, territory, continent, and worked-before-on-band filters."),
-     {{QStringLiteral ("AlwaysPass"), tr ("Pass matching decodes"), Filters}}, QStringLiteral ("Pass"), BuiltinItem::Keywords},
-    {Section::CallLists, QStringLiteral ("HighlightBlue"), tr ("Highlight blue"), wanted_list_desc,
-     {{QStringLiteral ("HighlightBlue"), tr ("Highlight matching text in blue"), Highlights},
-      {QStringLiteral ("WantedBlue"), wanted, Alerts}}, QStringLiteral ("HighlightBlueCallsigns"), BuiltinItem::WantedList, -1, Theme::Text::GridMatch},
-    {Section::CallLists, QStringLiteral ("HighlightOrange"), tr ("Highlight orange"), wanted_list_desc,
-     {{QStringLiteral ("HighlightOrange"), tr ("Highlight matching text in orange"), Highlights},
-      {QStringLiteral ("WantedOrange"), wanted, Alerts}}, QStringLiteral ("HighlightOrangeCallsigns"), BuiltinItem::WantedList, -1, Theme::Text::Match},
-    {Section::StationStatus, QStringLiteral ("DXCallGrid"), tr ("DX Call and DX Grid"), tr ("Matches the selected DX callsign or the first four characters of its grid while Wait & Pounce is off."),
-     {{QStringLiteral ("highlight_DXcall"), tr ("Highlight DX Call in message"), Highlights},
-      {QStringLiteral ("highlight_DXgrid"), tr ("Highlight DX Grid in message"), Highlights},
-      {QStringLiteral ("alert_DXcall"), tr ("Play DX Call alert"), Alerts}}, {}, BuiltinItem::None, -1, Theme::Text::DxCall},
-    {Section::StationStatus, QStringLiteral ("alert_QSYmessage"), tr ("QSY message received"), tr ("Applies to incoming QSY requests."),
-     {{QStringLiteral ("alert_QSYmessage"), play_alert, Alerts}}},
-    {Section::StationStatus, QStringLiteral ("WorkedBefore"), tr ("Worked Before on Band"),
-     tr ("Matches stations worked on this band. BP bypasses the automatic exclusion for Wait & Pounce, CQ replies and Best S+P."),
-     {{QStringLiteral ("HideB4"), hide, Filters}, {QStringLiteral ("HighlightB4"), highlight, Highlights},
-      {QStringLiteral ("IgnoreB4"), automatic, Filters}}, {}, BuiltinItem::None, -1, Theme::Text::Worked},
-    {Section::StationStatus, QStringLiteral ("WorkedToday"), tr ("Worked Today"),
-     tr ("Matches stations worked on the selected UTC days. Automatic exclusion applies to Wait & Pounce, CQ replies and Best S+P even with BP on."),
-     {{QStringLiteral ("HideToday"), hide, Filters}, {QStringLiteral ("HighlightToday"), highlight, Highlights},
-      {QStringLiteral ("IgnoreToday"), automatic, Filters}, {QStringLiteral ("TwoDays"), tr ("Include yesterday (UTC)"), Filters, nullptr, true}},
-     {}, BuiltinItem::None, -1, Theme::Text::Ignored},
-    {Section::StationStatus, QStringLiteral ("Ignored"), tr ("Ignore List"),
-     tr ("Manage the Ignore List in the main window. Automatic exclusion applies to Wait & Pounce, CQ replies and Best S+P even with BP on. Wait & Reply/Call also checks base callsigns in normal operation."),
-     {{QStringLiteral ("HideIgnored"), hide, Filters}, {QStringLiteral ("HighlightIgnored"), highlight, Highlights},
-      {QStringLiteral ("IgnoreIgnored"), automatic, Filters}}, {}, BuiltinItem::None, -1, Theme::Text::Blocked},
-    {Section::StationStatus, QStringLiteral ("KeepCallersVisible"), tr ("Keep callers visible"),
-     tr ("Keep messages addressed to your callsign in Band Activity during normal operation. Blacklist and Whitelist blocks still apply when filtering Band Activity. Hidden Ignore List entries stay hidden."),
-     {{QStringLiteral ("KeepCallersVisible"), tr ("Keep callers visible in Band Activity"), Filters}}},
-  };
-
-  for (int number = 1; number <= 4; ++number)
-    {
-      auto const key = QStringLiteral ("Territory%1").arg (number);
-      items << BuiltinItem {Section::Locations, key, tr ("Territory %1").arg (number),
-                            tr ("Matches text within the sending station's abbreviated country name, using the selected DXCC or WAE view."),
-                            {{QStringLiteral ("Hide") + key, hide, Filters},
-                             {QStringLiteral ("Highlight") + key, highlight, Highlights}}, key, BuiltinItem::Territory, -1, Theme::Text::Territory};
-    }
-
-  QList<BuiltinToggle> continent_toggles;
-  for (auto const& continent : continent_entries)
-    continent_toggles << BuiltinToggle {QStringLiteral ("Hide") + QLatin1String {continent.code}, tr (continent.label), Filters};
-  items << BuiltinItem {Section::Locations, QStringLiteral ("Continents"), tr ("Continents"),
-                        tr ("Select one or more continents to filter stations from those continents."),
-                        std::move (continent_toggles)};
-
-  auto add_classification = [&] (Highlight type, int index) {
-    auto const sound = DecodeRules::builtin_alert_key (type);
-    if (index < 0 && sound.isEmpty ()) return;
-    auto const key = QStringLiteral ("color-%1").arg (static_cast<int> (type));
-    auto const name = DecodeHighlightingModel::highlight_name (type);
-    BuiltinItem item {Section::Classifications, key, name, tr ("Applies when WSJT-X classifies a message as %1.").arg (name),
-                      {}, {}, BuiltinItem::None, index};
-    if (!sound.isEmpty ()) item.toggles << BuiltinToggle {sound, tr ("Play %1 alert").arg (name), Alerts};
-    items << item;
-  };
-  for (int index = 0; index < builtins_.colors.size (); ++index)
-    add_classification (builtins_.colors.at (index).type_, index);
-
-  // Older profiles may have removed a color while retaining its independent alert.
-  auto const types = QMetaEnum::fromType<Highlight> ();
-  for (int i = 0; i < types.keyCount (); ++i)
-    {
-      auto const type = static_cast<Highlight> (types.value (i));
-      if (std::none_of (builtins_.colors.cbegin (), builtins_.colors.cend (),
-                        [type] (auto const& color) {return color.type_ == type;}))
-        add_classification (type, -1);
-    }
-  return items;
-}
-
-bool DecodeRulesEditorWidget::builtin_is_active (BuiltinItem const& entry) const
-{
-  if (entry.color >= 0 && builtins_.colors.at (entry.color).enabled_) return true;
-  for (auto const& toggle : entry.toggles)
-    if (!toggle.modifier && builtins_.enabled (toggle.key)
-        && (!toggle.prerequisite || builtins_.enabled (QLatin1String (toggle.prerequisite))))
-      return true;
-  return false;
-}
-
-QString DecodeRulesEditorWidget::builtin_item_title (BuiltinItem const& entry) const
-{
-  if (entry.input == BuiltinItem::Territory)
-    {
-      auto const territory = builtins_.text (entry.value_key);
-      return territory.isEmpty () ? entry.title : tr ("%1 (%2)").arg (entry.title, territory);
-    }
-  if (entry.id == QLatin1String ("Continents"))
-    {
-      QStringList active_codes;
-      for (auto const& continent : continent_entries)
-        if (builtins_.enabled (QStringLiteral ("Hide") + QLatin1String {continent.code}))
-          active_codes << QLatin1String {continent.code};
-      return active_codes.isEmpty () ? entry.title : tr ("%1 (%2)").arg (entry.title, active_codes.join (QStringLiteral (", ")));
-    }
-  return entry.title;
-}
-
-QString DecodeRulesEditorWidget::builtin_item_text (BuiltinItem const& entry) const
-{
-  bool highlighted = entry.color >= 0 && builtins_.colors.at (entry.color).enabled_;
-  bool alerted = false;
-  bool filtered = false;
-  for (auto const& toggle : entry.toggles)
-    if (!toggle.modifier && builtins_.enabled (toggle.key))
-      {
-        highlighted |= toggle.view == Highlights;
-        alerted |= toggle.view == Alerts && (!toggle.prerequisite || builtins_.enabled (QLatin1String (toggle.prerequisite)));
-        filtered |= toggle.view == Filters;
-      }
-  QStringList labels;
-  if (highlighted) labels << tr ("Highlight");
-  if (alerted) labels << tr ("Alert");
-  if (filtered) labels << tr ("Filter");
-  if (labels.isEmpty ()) labels << tr ("Off");
-  return builtin_item_title (entry) + QStringLiteral (" · ") + labels.join (QStringLiteral (" · "));
-}
-
-void DecodeRulesEditorWidget::update_builtin ()
-{
-  auto const selected = selected_builtin ();
-  if (selected < 0) return;
-  auto const builtins = builtin_items ();
-  if (selected < builtins.size () && list_->currentItem ())
-    {
-      QSignalBlocker const blocker {list_};
-      populate_builtin_item (list_->currentItem (), selected, builtins.at (selected));
     }
   update_preview ();
 }
@@ -2739,344 +2052,8 @@ void DecodeRulesEditorWidget::edit_subdivision_mappings ()
   if (dialog.exec () == QDialog::Accepted) update_preview ();
 }
 
-void DecodeRulesEditorWidget::build_builtin (BuiltinItem const& entry)
-{
-  auto * panel = new QWidget {builtin_detail_};
-  auto * layout = new QVBoxLayout {panel};
-  layout->setContentsMargins (0, 0, 0, 0);
-  auto * title = new QLabel {entry.title, panel};
-  title->setTextFormat (Qt::PlainText);
-  auto font = title->font ();
-  font.setBold (true);
-  title->setFont (font);
-  layout->addWidget (title);
-
-  auto * when = new QGroupBox {tr ("When"), panel};
-  auto * when_layout = new QVBoxLayout {when};
-  auto * description = new QLabel {entry.description, when};
-  description->setTextFormat (Qt::PlainText);
-  description->setWordWrap (true);
-  when_layout->addWidget (description);
-  auto const key = entry.value_key;
-  if (entry.input == BuiltinItem::Keywords)
-    {
-      auto original = builtins_.entries (key);
-      original.removeAll (QString {});
-      auto * list_editor = new RuleListEditor {
-        tr ("&Entries (commas, tabs or line breaks)"),
-        original, PasteListEdit::SplitMode::Keywords, when, true, 90, 145};
-      list_editor->edit ()->setObjectName (QStringLiteral ("decode_rule_entries_") + key);
-      list_editor->edit ()->setAccessibleName (tr ("%1 entries, separated by commas, tabs, or line breaks").arg (entry.title));
-      list_editor->edit ()->setPlaceholderText (tr ("e.g. W1AW, K1ABC, POTA"));
-      list_editor->on_changed = [this, key] (QStringList const& entries) {
-        builtins_.options.insert (key, entries);
-        update_builtin ();
-      };
-      when_layout->addWidget (list_editor);
-
-      auto * scope_group = new QGroupBox {tr ("Matching && Scope"), panel};
-      auto * scope_layout = new QVBoxLayout {scope_group};
-      auto * shared = new QLabel {tr ("Shared by Blacklist, Whitelist and Always Pass."), scope_group};
-      shared->setWordWrap (true);
-      scope_layout->addWidget (shared);
-      auto * match_row = new QHBoxLayout;
-      auto * match_label = new QLabel {tr ("&Match in"), scope_group};
-      auto * match_combo = new QComboBox {scope_group};
-      compact_combo (match_combo);
-      match_combo->setObjectName (QStringLiteral ("decode_rule_builtin_FiltersForWord2"));
-      match_combo->setAccessibleName (tr ("Keyword filter match target"));
-      match_combo->addItem (tr ("Anywhere in message"), false);
-      match_combo->addItem (tr ("Sending callsign starts with"), true);
-      match_combo->setCurrentIndex (builtins_.enabled (QStringLiteral ("FiltersForWord2")) ? 1 : 0);
-      match_label->setBuddy (match_combo);
-      match_row->addWidget (match_label);
-      match_row->addWidget (match_combo, 1);
-      scope_layout->addLayout (match_row);
-
-      auto * selection_only = new QCheckBox {tr ("Filter automatic selection only"), scope_group};
-      selection_only->setObjectName (QStringLiteral ("decode_rule_builtin_FiltersForWaitAndPounceOnly"));
-      selection_only->setChecked (builtins_.enabled (QStringLiteral ("FiltersForWaitAndPounceOnly")));
-      scope_layout->addWidget (selection_only);
-
-      auto * scope_note = new QLabel {scope_group};
-      scope_note->setWordWrap (true);
-      auto update_scope_note = [scope_note] (bool only_auto) {
-        scope_note->setText (only_auto
-          ? tr ("These filters apply to automatic station selection (Wait & Pounce, Best S+P, CQ: First). They leave Band Activity unchanged.")
-          : tr ("Applies to Band Activity and automatic station selection (Wait & Pounce, Best S+P, CQ: First). Use BP in the main window to bypass."));
-      };
-      update_scope_note (selection_only->isChecked ());
-      scope_layout->addWidget (scope_note);
-
-      connect (match_combo, qOverload<int> (&QComboBox::currentIndexChanged), this, [this, match_combo] {
-        builtins_.options.insert (QStringLiteral ("FiltersForWord2"), match_combo->currentData ().toBool ());
-        update_builtin ();
-      });
-      connect (selection_only, &QCheckBox::toggled, this, [this, update_scope_note] (bool checked) {
-        builtins_.options.insert (QStringLiteral ("FiltersForWaitAndPounceOnly"), checked);
-        update_scope_note (checked);
-        update_builtin ();
-      });
-      layout->addWidget (when);
-      layout->addWidget (scope_group);
-    }
-  else if (entry.input == BuiltinItem::WantedList)
-    {
-      auto const initial_raw = builtins_.text (key);
-      auto const draft = invalid_wanted_drafts_.constFind (key);
-      auto const parsed = draft == invalid_wanted_drafts_.cend ()
-        ? parse_wanted_list (initial_raw)
-        : ParsedWantedList {true, draft->calls, draft->prefixes, draft->exclusions};
-      auto * summary = new QLabel {when};
-      summary->setObjectName (QStringLiteral ("decode_rule_parsed_") + key);
-      summary->setWordWrap (true);
-      summary->setTextFormat (Qt::PlainText);
-
-      if (parsed.structured)
-        {
-          auto * calls_editor = new RuleListEditor {
-            tr ("&Callsigns, 4-char grids, and directional CQs"),
-            parsed.calls_and_directions, PasteListEdit::SplitMode::Tokens, when, true, 54, 96};
-          calls_editor->edit ()->setObjectName (QStringLiteral ("decode_rule_wanted_calls_") + key);
-          calls_editor->edit ()->setAccessibleName (tr ("%1 callsigns, grids, and directional CQs").arg (entry.title));
-          calls_editor->edit ()->setPlaceholderText (tr ("e.g. W1AW, K8WNT, FN42, POTA"));
-
-          auto * prefixes_editor = new RuleListEditor {
-            tr ("&Prefixes (add * after 1 letter for compound prefixes, e.g. K*)"),
-            parsed.prefixes, PasteListEdit::SplitMode::Tokens, when, true, 42, 74};
-          prefixes_editor->edit ()->setObjectName (QStringLiteral ("decode_rule_wanted_prefixes_") + key);
-          prefixes_editor->edit ()->setAccessibleName (tr ("%1 callsign prefixes").arg (entry.title));
-          prefixes_editor->edit ()->setPlaceholderText (tr ("e.g. K*, DL, JA, VP8"));
-
-          auto * exclusions_editor = new RuleListEditor {
-            tr ("E&xcluded prefixes (2–3 characters excluded from prefix matches)"),
-            parsed.exclusions, PasteListEdit::SplitMode::Tokens, when, true, 42, 74};
-          exclusions_editor->edit ()->setObjectName (QStringLiteral ("decode_rule_wanted_exclusions_") + key);
-          exclusions_editor->edit ()->setAccessibleName (tr ("%1 excluded prefixes").arg (entry.title));
-          exclusions_editor->edit ()->setPlaceholderText (tr ("e.g. KH6, KL, KP"));
-
-          when_layout->addWidget (calls_editor);
-          when_layout->addWidget (prefixes_editor);
-          when_layout->addWidget (exclusions_editor);
-          when_layout->addWidget (summary);
-
-          auto sync_structured = [this, key, title = entry.title, calls_editor, prefixes_editor, exclusions_editor, summary] {
-            ParsedWantedList current;
-            current.calls_and_directions = calls_editor->entries ();
-            current.prefixes = prefixes_editor->entries ();
-            current.exclusions = exclusions_editor->entries ();
-            auto const error = wanted_list_error (current);
-            if (error.isEmpty ())
-              {
-                invalid_wanted_drafts_.remove (key);
-                auto const serialized = serialize_wanted_list (current);
-                builtins_.options.insert (key, serialized);
-                summary->setText (format_wanted_summary (serialized));
-              }
-            else
-              {
-                invalid_wanted_drafts_.insert (key, {current.calls_and_directions, current.prefixes, current.exclusions,
-                                                    tr ("%1: %2").arg (title, error)});
-                summary->clear ();
-              }
-            update_builtin ();
-          };
-          if (draft == invalid_wanted_drafts_.cend ()) summary->setText (format_wanted_summary (initial_raw));
-          calls_editor->on_changed = [sync_structured] (QStringList const&) { sync_structured (); };
-          prefixes_editor->on_changed = [sync_structured] (QStringList const&) { sync_structured (); };
-          exclusions_editor->on_changed = [sync_structured] (QStringList const&) { sync_structured (); };
-        }
-      else
-        {
-          auto * notice = new QLabel {tr ("Edit this legacy pattern directly. Conversion is available when all entries fit the structured fields. Separate callsigns and directional CQs with commas, end prefixes with a semicolon (K*;), and enclose exclusions in exclamation marks (!KH6!)."), when};
-          notice->setWordWrap (true);
-          auto * edit = new QPlainTextEdit {initial_raw, when};
-          edit->setObjectName (QStringLiteral ("decode_rule_text_") + key);
-          edit->setAccessibleName (tr ("%1 raw pattern").arg (entry.title));
-          edit->setTabChangesFocus (true);
-          edit->setMaximumHeight (80);
-          auto * convert = new QPushButton {tr ("Convert to structured fields"), when};
-          convert->setObjectName (QStringLiteral ("decode_rule_convert_") + key);
-          when_layout->addWidget (notice);
-          when_layout->addWidget (edit);
-          when_layout->addWidget (summary);
-          when_layout->addWidget (convert, 0, Qt::AlignLeft);
-          summary->setText (format_wanted_summary (initial_raw));
-          convert->setEnabled (false);
-          connect (edit, &QPlainTextEdit::textChanged, this, [this, key, edit, summary, convert] {
-            auto const raw = edit->toPlainText ().toUpper ();
-            builtins_.options.insert (key, raw);
-            summary->setText (format_wanted_summary (raw));
-            convert->setEnabled (parse_wanted_list (raw).structured);
-            update_builtin ();
-          });
-          connect (convert, &QPushButton::clicked, this, &DecodeRulesEditorWidget::load_rule);
-        }
-      layout->addWidget (when);
-    }
-  else
-    {
-      if (entry.input == BuiltinItem::Territory)
-        {
-          auto * label = new QLabel {tr ("&Country name text"), when};
-          auto * edit = new QLineEdit {builtins_.text (key), when};
-          label->setBuddy (edit);
-          edit->setObjectName (QStringLiteral ("decode_rule_text_") + key);
-          edit->setAccessibleName (tr ("%1 country name text").arg (entry.title));
-          when_layout->addWidget (label);
-          when_layout->addWidget (edit);
-          connect (edit, &QLineEdit::textEdited, this, [this, key] (QString const& text) {
-            builtins_.options.insert (key, text);
-            update_builtin ();
-          });
-        }
-      layout->addWidget (when);
-    }
-
-  auto * then = new QGroupBox {tr ("Then"), panel};
-  auto * then_layout = new QVBoxLayout {then};
-  if (entry.color >= 0)
-    {
-      auto const index = entry.color;
-      auto * enabled = new QCheckBox {tr ("Highlight"), then};
-      enabled->setObjectName (QStringLiteral ("decode_rule_builtin_highlight"));
-      enabled->setChecked (builtins_.colors.at (index).enabled_);
-      then_layout->addWidget (enabled);
-      connect (enabled, &QCheckBox::toggled, this, [this, index, id = entry.id] (bool checked) {
-        remembered_builtins_.remove (id);
-        builtins_.colors[index].enabled_ = checked;
-        update_builtin ();
-      });
-      auto const& info = builtins_.colors.at (index);
-      auto const bg = info.background_.style () != Qt::NoBrush ? info.background_.color () : QColor {};
-      auto const fg = info.foreground_.style () != Qt::NoBrush ? info.foreground_.color () : QColor {};
-      auto * colors = new HighlightColorEditor {
-        decode_font_, bg, fg, false,
-        [type = info.type_] (QColor const& next_bg, QColor const& next_fg) {
-          DecodeHighlightingModel::HighlightInfo preview {
-            type, true,
-            next_fg.isValid () ? QBrush {next_fg} : QBrush {},
-            next_bg.isValid () ? QBrush {next_bg} : QBrush {},
-          };
-          return DecodeHighlightingModel::presentation (preview);
-        },
-        QStringLiteral ("decode_rule_builtin_background"),
-        QStringLiteral ("decode_rule_builtin_foreground"),
-        QStringLiteral ("decode_rule_builtin_background_clear"),
-        QStringLiteral ("decode_rule_builtin_foreground_clear"),
-        then};
-      colors->on_background_changed = [this, index] (QColor const& color) {
-        builtins_.colors[index].background_ = color.isValid () ? QBrush {color} : QBrush {};
-        update_builtin ();
-      };
-      colors->on_foreground_changed = [this, index] (QColor const& color) {
-        builtins_.colors[index].foreground_ = color.isValid () ? QBrush {color} : QBrush {};
-        update_builtin ();
-      };
-      then_layout->addWidget (colors);
-      auto * color_note = new QLabel {theme_color_note (true), then};
-      color_note->setObjectName (QStringLiteral ("decode_highlighting_theme_note"));
-      color_note->setWordWrap (true);
-      color_note->setVisible (!color_note->text ().isEmpty ());
-      then_layout->addWidget (color_note);
-      auto * reset = new QPushButton {tr ("Reset this highlight to Default 1"), then};
-      reset->setEnabled (!Theme::nightRendering ());
-      then_layout->addWidget (reset, 0, Qt::AlignLeft);
-      connect (reset, &QPushButton::clicked, this, [this, index] {
-        auto const type = builtins_.colors.at (index).type_;
-        auto const& defaults = DecodeHighlightingModel::default_items ();
-        auto const found = std::find_if (defaults.cbegin (), defaults.cend (), [type] (DecodeHighlightingModel::HighlightInfo const& color) {
-          return color.type_ == type;
-        });
-        if (found == defaults.cend ()) return;
-        builtins_.colors[index] = *found;
-        update_builtin ();
-        load_rule ();
-        list_->setFocus ();
-      });
-    }
-  for (auto const& toggle : entry.toggles)
-    {
-      auto * button = new QCheckBox {toggle.label, then};
-      button->setObjectName (QStringLiteral ("decode_rule_builtin_") + toggle.key);
-      button->setChecked (builtins_.enabled (toggle.key));
-      then_layout->addWidget (button);
-      connect (button, &QCheckBox::toggled, this, [this, key = toggle.key, id = entry.id, modifier = toggle.modifier] (bool checked) {
-        if (!modifier) remembered_builtins_.remove (id);
-        builtins_.options.insert (key, checked);
-        update_builtin ();
-      });
-    }
-  layout->addWidget (then);
-  builtin_detail_->layout ()->addWidget (panel);
-  disable_auto_default (panel);
-}
-
-void DecodeRulesEditorWidget::setup_color_presets (QMenu * menu)
-{
-  using Model = DecodeHighlightingModel;
-  QList<QPair<QAction *, Model::ColorPreset const *>> presets;
-  auto refresh = [this] {
-    auto const * selected = list_->currentItem ();
-    rebuild_list (selected ? selected->data (Qt::UserRole + 2).toString () : QString {});
-  };
-  auto add = [this, menu, &presets, refresh] (QString const& label, Model::ColorPreset const& preset) {
-    auto * action = menu->addAction (label);
-    action->setCheckable (true);
-    presets.append ({action, &preset});
-    connect (action, &QAction::triggered, this, [this, colors = &preset, refresh] {
-      Model model;
-      model.items (builtins_.colors);
-      if (!model.apply_color_preset (*colors))
-        {
-          MessageBox::warning_message (this, tr ("Color Preset Error"), tr ("Reset decode highlighting to a default configuration and try again."));
-          return;
-        }
-      builtins_.colors = model.items ();
-      refresh ();
-    });
-  };
-  add (tr ("Default 1 colors (original)"), Model::default_color_preset ());
-  add (tr ("Default 2 colors (alternative)"), Model::default2_color_preset ());
-  menu->addSeparator ();
-  add (tr ("Red/green color-vision friendly"), Model::red_green_color_vision_preset ());
-  add (tr ("Blue/yellow color-vision friendly"), Model::blue_yellow_color_vision_preset ());
-  add (tr ("High contrast"), Model::high_contrast_color_preset ());
-  menu->addSeparator ();
-  add (tr ("Dark shack"), Model::dark_shack_color_preset ());
-  add (tr ("Solarized"), Model::solarized_color_preset ());
-  add (tr ("Monochrome"), Model::monochrome_color_preset ());
-  connect (menu, &QMenu::aboutToShow, this, [this, presets] {
-    Model model;
-    model.items (builtins_.colors);
-    QList<QAction *> matches;
-    for (auto const& preset : presets)
-      if (model.matches_color_preset (*preset.second)) matches << preset.first;
-    for (auto const& preset : presets) preset.first->setChecked (matches.size () == 1 && matches.first () == preset.first);
-  });
-  menu->addSeparator ();
-  auto * reset = menu->addMenu (tr ("Reset built-in colors, priorities, and enabled states"));
-  auto add_reset = [this, reset, refresh] (QString const& label, Model::HighlightItems const& colors) {
-    auto * action = reset->addAction (label);
-    connect (action, &QAction::triggered, this, [this, label, items = &colors, refresh] {
-      if (MessageBox::query_message (this, tr ("Reset Built-in Highlighting"),
-                                     tr ("Reset all built-in highlight colors, enabled states, and priorities to %1? Custom rules and filter settings are kept.").arg (label)) != MessageBox::Yes) return;
-      builtins_.colors = *items;
-      refresh ();
-    });
-  };
-  add_reset (tr ("Default 1"), Model::default_items ());
-  add_reset (tr ("Default 2"), Model::default_items2 ());
-}
-
 void DecodeRulesEditorWidget::update_rule_actions ()
 {
-  if (!matches_view (rule (), current_view ()))
-    {
-      set_current_view (AllRules, false);
-      rebuild_list (rule ().definition_.id_);
-      return;
-    }
   build_actions ();
   update_rule ();
 }
@@ -3719,8 +2696,7 @@ void DecodeRulesEditorWidget::update_preview ()
     }
 
   PolicySet const preview_policy {effective_rules};
-  auto const problem = !invalid_wanted_drafts_.isEmpty () ? invalid_wanted_drafts_.cbegin ()->error
-    : unnamed ? tr ("Enter a name for every rule.")
+  auto const problem = unnamed ? tr ("Enter a name for every rule.")
     : !empty_rule_error.isEmpty () ? empty_rule_error
     : !preview_policy.valid () ? preview_policy.errors ().value (0)
     : watchlist_reference_error (rules_, builtins_);
@@ -3729,7 +2705,7 @@ void DecodeRulesEditorWidget::update_preview ()
   validation_->setVisible (!problem.isEmpty ());
   Q_EMIT validity_changed (problem.isEmpty ());
 
-  if (!invalid_wanted_drafts_.isEmpty () || unnamed || !preview_policy.valid ())
+  if (unnamed || !preview_policy.valid ())
     {
       show_hidden_colors_->setVisible (false);
       preview_->setPlainText (tr ("Complete the rule to preview its effects."));
@@ -4062,7 +3038,7 @@ DecodeRulesDialog::DecodeRulesDialog (QList<PolicyRule> rules, QList<EditorSampl
   , ok_ {nullptr}
 {
   setObjectName (QStringLiteral ("decode_rules_dialog"));
-  setWindowTitle (tr ("Filters, Colors & Alerts"));
+  setWindowTitle (tr ("Advanced Rules"));
   setSizeGripEnabled (true);
   resize (820, 620);
 
@@ -4073,8 +3049,8 @@ DecodeRulesDialog::DecodeRulesDialog (QList<PolicyRule> rules, QList<EditorSampl
   ok_->setObjectName (QStringLiteral ("decode_rule_ok"));
   buttons->button (QDialogButtonBox::Cancel)->setObjectName (QStringLiteral ("decode_rule_cancel"));
   auto * audio_status = new QLabel {audio_enabled
-    ? tr ("Audio alerts on. Choose a voice or test audio in Settings → Colors & Alerts.")
-    : tr ("Audio alerts off. Enable them in Settings → Colors & Alerts."), this};
+    ? tr ("Audio alerts on. Configure alert sounds and output in Colors, Alerts & Filters.")
+    : tr ("Audio alerts off. Enable them in Colors, Alerts & Filters."), this};
   audio_status->setObjectName (QStringLiteral ("decode_rule_audio_status"));
   audio_status->setTextFormat (Qt::PlainText);
   audio_status->setWordWrap (true);
@@ -4092,7 +3068,6 @@ DecodeRulesDialog::DecodeRulesDialog (QList<PolicyRule> rules, QList<EditorSampl
 
 void DecodeRulesDialog::prepare_direct_apply ()
 {
-  editor_->select_filters_view ();
   ok_->setText (tr ("Apply Rules"));
 }
 
