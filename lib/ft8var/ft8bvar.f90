@@ -9,7 +9,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
 
   use packjt77, only : pack77_state,unpack77_configured_for_state,unpack77_options
   use ft8_codec_context, only: get_ft8_codec_state
-  use ft8var_codec_context, only: ft8sd1var,ft8sdvar,ft8svar,ft8mfcqvar,tonesdvar, &
+  use ft8var_codec_context, only: ft8sd1var,ft8sdvar,ft8svar,ft8mfcqvar,ft8mf1var,tonesdvar, &
        ft8var_tones_from_77bits
   use ft8var_work_types
   use osd174_91var_mod, only: osd174_91var,osd_pair_workspace
@@ -86,6 +86,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
 
   type(ft8_qso_snapshot) :: qso_hint
   type(ft8_period_hint) :: period_hint
+  type(ft8_period_report_templates) :: report_templates
   type(tmpcqdec_struct) tmpcqdec(numdeccq)
   type(tmpcqsig_struct) tmpcqsig(numcqsig) ! 20 sigs 24 threads
   type(tmpmyc_struct) tmpmyc(numdecmyc)
@@ -217,7 +218,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
         cd0=cd3
      endif
      if(iqso.eq.4) then
-        call tonesdvar(msgd,lcq,codec)
+        call tonesdvar(msgd,lcq,report_templates,codec)
         if(.not.ldeepsync) go to 32
         cd0=cd1
      endif
@@ -701,7 +702,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
 
 64      if(iqso.eq.4) then
            if(.not.lcq) then
-              call ft8mf1var(s8,itone,msgd,msg37,lft8sd)
+              call ft8mf1var(s8,itone,msgd,msg37,lft8sd,report_templates)
               if(lft8sd) then
                  call retire_ft8_period_hint(period_hint)
                  i3=1

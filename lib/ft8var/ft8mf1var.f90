@@ -1,12 +1,15 @@
 
-subroutine ft8mf1var(s8,itone,msgd,msg37,lft8sd)
+subroutine ft8mf1var(s8,itone,msgd,msg37,lft8sd,bank)
 
-  use ft8_mod1, only : itone76,idtone76,msgsd76,idtone76_valid
+  use ft8var_work_types, only: ft8_period_report_templates,ft8_hint_rr73,ft8_hint_grid
   real, intent(in) :: s8(0:7,79)
   real s8d(0:7,58)
   character msgd*37,msg37*37,msggrid*37,c1*12,c2*12,grid*4
   integer itone(79),mrs(58),mrs2(58)
   logical(1) lft8sd,lr73,lgrid,lreport,lrreport,lrrr
+  type(ft8_period_report_templates), intent(in) :: bank
+  real :: legacy_score
+  logical :: legacy_won
 
   lr73=.false.; lgrid=.false.; lreport=.false.; lrreport=.false.; lrrr=.false.
   c1='            '; c2='            '
@@ -36,11 +39,16 @@ subroutine ft8mf1var(s8,itone,msgd,msg37,lft8sd)
   do i=1,58; ref0=ref0 + s8d(mrs(i),i); enddo
 
   ipk=0; u1=0.0; u2=0.0
-  do k=1,76
-    if(.not.idtone76_valid(k)) cycle
-    psum=0.; ref=ref0
-    do j=1,58; i3=idtone76(k,j); psum=psum + s8d(i3,j); if(i3.eq.mrs(j)) ref=ref - s8d(i3,j) + s8d(mrs2(j),j); enddo
-    p=psum/ref
+  legacy_won=.false.
+  do k=1,size(bank%valid)
+    if(.not.bank%valid(k)) cycle
+    p=template_score(bank%tones(:,k))
+    ! The confidence margin is against the next distinct message.
+    if(k.eq.ft8_hint_rr73) then
+      legacy_score=template_score(bank%legacy_rr73_tones)
+      legacy_won=legacy_score.gt.p
+      if(legacy_won) p=legacy_score
+    endif
     if(p.gt.u1) then; u2=u1; u1=p; ipk=k
     else; if(p.gt.u2) u2=p
     endif
@@ -55,28 +63,45 @@ subroutine ft8mf1var(s8,itone,msgd,msg37,lft8sd)
 ! 'R-25','R-26','RRR ','RR73','73  ','AA00'/
   if(ipk.ne.0) then
     if(lgrid) then
-      if(ipk.eq.76) then
-        msggrid=msgsd76(76)
+      if(ipk.eq.ft8_hint_grid) then
+        msggrid=bank%messages(ft8_hint_grid)
         ispc1=index(msggrid,' '); ispc2=index(msggrid((ispc1+1):),' ')+ispc1; ispc3=index(msggrid((ispc2+1):),' ')+ispc2
         grid=msggrid(ispc2+1:ispc3-1)
         if(grid.eq.'AA00') return
       endif
-      if(ipk.lt.37 .or. (ipk.gt.72 .and. ipk.lt.76)) return
+      if(ipk.lt.37 .or. (ipk.gt.72 .and. ipk.lt.ft8_hint_grid)) return
     endif
-    if(lreport) then; if((ipk.gt.36 .and. ipk.lt.73) .or. ipk.eq.76) return; endif
-    if(lrreport) then; if(ipk.lt.37 .or. ipk.eq.73 .or. ipk.eq.76) return; endif
-    if(lrrr) then; if(ipk.lt.73 .or. ipk.eq.76) return; endif
-    if(lr73) then; if(ipk.lt.74 .or. ipk.eq.76) return; endif
+    if(lreport) then; if((ipk.gt.36 .and. ipk.lt.73) .or. ipk.eq.ft8_hint_grid) return; endif
+    if(lrreport) then; if(ipk.lt.37 .or. ipk.eq.73 .or. ipk.eq.ft8_hint_grid) return; endif
+    if(lrrr) then; if(ipk.lt.73 .or. ipk.eq.ft8_hint_grid) return; endif
+    if(lr73) then; if(ipk.lt.ft8_hint_rr73 .or. ipk.eq.ft8_hint_grid) return; endif
 
     qual=100.0*(u1-u2)
     thresh=(qual+10.0)*(u1-0.6)
     if(thresh.gt.4.0 .and. qual.gt.2.6 .and. u1.gt.0.77) then
-!print *,'matched',thresh
-!print *,msgsd76(ipk)
-!      if(trim(msgsd76(ipk)).eq.'CQ DE AA00') return ! triggered by memory corruption?
-      lft8sd=.true.; msg37=msgsd76(ipk); itone(1:79)=itone76(ipk,1:79); return
+      lft8sd=.true.
+      msg37=bank%messages(ipk)
+      itone=bank%tones(:,ipk)
+      if(ipk.eq.ft8_hint_rr73 .and. legacy_won) itone=bank%legacy_rr73_tones
     endif
   endif
 
-  return
+contains
+
+  real function template_score(tones) result(score)
+    integer, intent(in) :: tones(79)
+    integer :: symbol,tone,data_tones(58)
+    real :: psum,ref
+
+    data_tones=[tones(8:36),tones(44:72)]
+    psum=0.
+    ref=ref0
+    do symbol=1,58
+      tone=data_tones(symbol)
+      psum=psum+s8d(tone,symbol)
+      if(tone.eq.mrs(symbol)) ref=ref-s8d(tone,symbol)+s8d(mrs2(symbol),symbol)
+    enddo
+    score=psum/ref
+  end function template_score
+
 end subroutine ft8mf1var

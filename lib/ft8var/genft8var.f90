@@ -1,5 +1,11 @@
 module ft8var_work_types
   implicit none
+  integer, parameter :: ft8_hint_rr73=74, ft8_hint_grid=76
+  type :: ft8_period_report_templates
+    character(len=37) :: messages(ft8_hint_grid)
+    integer :: tones(79,ft8_hint_grid),legacy_rr73_tones(79)
+    logical :: valid(ft8_hint_grid)
+  end type
   type :: tmpcqdec_struct
     real :: freq,xdt
   end type
@@ -25,17 +31,28 @@ module ft8var_codec_context
        pack77_options,unpack77_options
   use ft8_codec_context, only: get_ft8_codec_state
   use ft8_mod1, only: icos7,graymap
+  use ft8var_work_types, only: ft8_period_report_templates
   implicit none
   private
   public :: genft8var_for_state,genft8sdvar_for_state,ft8var_tones_from_77bits
-  public :: tonesdvar,ft8sd1var,ft8sdvar,ft8svar,ft8mfcqvar
+  public :: ft8var_legacy_rr73_tones
+  public :: tonesdvar,ft8sd1var,ft8sdvar,ft8svar,ft8mfcqvar,ft8mf1var
 
   interface
-    subroutine tonesdvar(msgd,lcq,knowledge)
-      import pack77_state
-      character(len=37) :: msgd
-      logical(kind=1) :: lcq
+    subroutine tonesdvar(msgd,lcq,bank,knowledge)
+      import pack77_state,ft8_period_report_templates
+      character(len=37), intent(in) :: msgd
+      logical(kind=1), intent(in) :: lcq
+      type(ft8_period_report_templates), intent(out) :: bank
       type(pack77_state), target, optional, intent(inout) :: knowledge
+    end subroutine
+    subroutine ft8mf1var(s8,itone,msgd,msg37,lft8sd,bank)
+      import ft8_period_report_templates
+      real, intent(in) :: s8(0:7,79)
+      integer :: itone(79)
+      character(len=37) :: msgd,msg37
+      logical(kind=1) :: lft8sd
+      type(ft8_period_report_templates), intent(in) :: bank
     end subroutine
     subroutine ft8sd1var(s8,itone,msgd,msg37,lft8sd,lcq,knowledge)
       import pack77_state
@@ -127,6 +144,21 @@ contains
     itone=0
     msgsent='*** bad message ***'
   end subroutine genft8sdvar_for_state
+
+  subroutine ft8var_legacy_rr73_tones(rr73_bits,itone)
+    integer(kind=1), intent(in) :: rr73_bits(77)
+    integer, intent(out) :: itone(79)
+    integer, parameter :: rr73_grid=32373
+    integer(kind=1) :: legacy_bits(77)
+    integer :: i
+
+    legacy_bits=rr73_bits
+    ! Type 1 and 2 share the 15-bit locator field at bits 60:74.
+    do i=1,15
+       legacy_bits(59+i)=int(ibits(rr73_grid,15-i,1),kind=1)
+    enddo
+    call ft8var_tones_from_77bits(legacy_bits,itone)
+  end subroutine ft8var_legacy_rr73_tones
 
   subroutine ft8var_tones_from_77bits(msgbits,itone)
     integer(kind=1), intent(in) :: msgbits(77)

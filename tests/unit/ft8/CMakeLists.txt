@@ -38,6 +38,11 @@ target_include_directories (test_ft8_qso_candidates PRIVATE ${CMAKE_BINARY_DIR})
 wsjt_link_common_fortran (test_ft8_qso_candidates)
 add_test (NAME test_ft8_qso_candidates COMMAND test_ft8_qso_candidates)
 
+add_executable (test_ft8_rr73_hints
+  test_ft8_rr73_hints.f90)
+wsjt_link_common_fortran (test_ft8_rr73_hints)
+add_test (NAME test_ft8_rr73_hints COMMAND test_ft8_rr73_hints)
+
 add_executable (test_ft8_symbol_spectrum
   test_ft8_symbol_spectrum.f90)
 wsjt_link_common_fortran (test_ft8_symbol_spectrum)
