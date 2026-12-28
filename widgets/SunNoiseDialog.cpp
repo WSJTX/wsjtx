@@ -3,6 +3,8 @@
 
 #include <utility>
 
+#include <QAbstractSpinBox>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -276,17 +278,32 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   details_layout->addWidget (details_label_);
   details_layout->addStretch ();
 
+  auto make_note = [] {
+    auto * note = new QLabel {tr ("Single-polarisation receiver assumed. Fluxes outside Learmonth's "
+                                  "measured frequencies are extrapolations, not measurements.")};
+    note->setWordWrap (true);
+    return note;
+  };
   auto * tabs = new QTabWidget;
   tabs->tabBar ()->setFocusPolicy (Qt::StrongFocus);
   new KeyboardFocusFrame {tabs->tabBar ()};
-  auto page = [this] (QWidget * content) -> QWidget * {
+  auto page = [this, &make_note] (QWidget * content) -> QWidget * {
     if (isWindow ()) return content;
+    auto * container = new QWidget;
+    auto * container_layout = new QVBoxLayout {container};
+    container_layout->setContentsMargins (0, 0, 0, 0);
+    container_layout->setSpacing (0);
+    container_layout->addWidget (content, 1);
+    auto * note = make_note ();
+    auto const margins = content->layout () ? content->layout ()->contentsMargins () : QMargins {9, 0, 9, 9};
+    note->setContentsMargins (margins.left (), 0, margins.right (), margins.bottom ());
+    container_layout->addWidget (note);
     auto * scroll = new QScrollArea;
     scroll->setBackgroundRole (QPalette::Window);
     scroll->setFocusPolicy (Qt::NoFocus);
     scroll->setFrameShape (QFrame::NoFrame);
     scroll->setWidgetResizable (true);
-    scroll->setWidget (content);
+    scroll->setWidget (container);
     return scroll;
   };
   tabs->addTab (page (predict), tr ("Predict"));
@@ -301,15 +318,27 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
       settings_answers_ = settings_answers;
     }
 
-  auto * note = new QLabel {tr ("Single-polarisation receiver assumed. Fluxes outside Learmonth's "
-                                "measured frequencies are extrapolations, not measurements.")};
-  note->setWordWrap (true);
-
   auto * layout = new QVBoxLayout {this};
   layout->addWidget (tabs, 1);
-  layout->addWidget (note);
   if (isWindow ())
-    connect (addCloseButton (), &QDialogButtonBox::rejected, this, &QWidget::close);
+    {
+      layout->addWidget (make_note ());
+      connect (addCloseButton (), &QDialogButtonBox::rejected, this, &QWidget::close);
+    }
+  else
+    {
+      // Avoid accidental spinbox or combo edits while scrolling a docked panel.
+      for (auto * box : findChildren<QAbstractSpinBox *> ())
+        {
+          box->setFocusPolicy (Qt::StrongFocus);
+          box->installEventFilter (this);
+        }
+      for (auto * combo : findChildren<QComboBox *> ())
+        {
+          combo->setFocusPolicy (Qt::StrongFocus);
+          combo->installEventFilter (this);
+        }
+    }
 
   read_settings ();
 
@@ -492,6 +521,23 @@ void SunNoiseDialog::resizeEvent (QResizeEvent * event)
   auto const direction = narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
   for (auto * layout : {predict_layout_, settings_columns_, settings_answers_})
     layout->setDirection (direction);
+}
+
+bool SunNoiseDialog::eventFilter (QObject * watched, QEvent * event)
+{
+  if (event->type () == QEvent::Wheel)
+    {
+      if (auto * widget = qobject_cast<QWidget *> (watched))
+        {
+          auto const * focus = QApplication::focusWidget ();
+          if (!focus || (focus != widget && !widget->isAncestorOf (focus)))
+            {
+              event->ignore ();
+              return true;
+            }
+        }
+    }
+  return QWidget::eventFilter (watched, event);
 }
 
 void SunNoiseDialog::showEvent (QShowEvent * event)

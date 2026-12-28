@@ -6,6 +6,7 @@
 #include <QDialogButtonBox>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
@@ -21,6 +22,7 @@
 #include "DockManager.h"
 #include "DockSplitter.h"
 #include "DockWidget.h"
+#include "DockWidgetTab.h"
 #include "FloatingDockContainer.h"
 #include "MultiSettings.hpp"
 #include "SettingsBackup.hpp"
@@ -132,7 +134,10 @@ QString MainWindow::checkCompanionPanelsTest ()
             return "Could not enter " + mode->text ();
           bool const twoPanes = mode != ui->actionEcho && mode != ui->actionWSPR
             && mode != ui->actionFST4W && mode != ui->actionFreqCal;
-          resize (1346, mode == ui->actionCW || mode == ui->actionJTTY ? 900 : 757);
+          layout ();
+          resize (qMax (1346, minimumSizeHint ().width ()),
+                  mode == ui->actionCW || mode == ui->actionJTTY ? 900 : 757);
+          layout ();
           layout ();
           auto const workspace = size ();
           auto const decodeHeight = bandActivityDisplay ()->viewport ()->height ();
@@ -580,6 +585,14 @@ QString MainWindow::checkCompanionPanelsTest ()
   auto * doppler = m_astroWidget->findChild<QWidget *> ("doppler_widget");
   if (!scroll || !data || !doppler) return "Missing Astro content.";
   auto const compact = astroWindow->size ();
+  auto const sideBySideFits = [this] (ads::CFloatingDockContainer * window) {
+    auto * screen = window->screen ();
+    if (!screen) return true;
+    auto const frame = window->frameGeometry ().size () - m_astroDock->widget ()->size ();
+    auto const needed = m_astroWidget->sideBySideSizeHint () + frame;
+    auto const available = screen->availableGeometry ();
+    return needed.width () <= available.width () && needed.height () <= available.height ();
+  };
   keepAbove->click ();
   if (!DockWorkspace::floatingKeepAboveMainWindow (m_astroDock)
       || astroWindow->parentWidget () != manager
@@ -588,8 +601,11 @@ QString MainWindow::checkCompanionPanelsTest ()
     return "Keep above Main Window did not attach floating Astro to MainWindow cleanly.";
   tracking->click ();
   QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest);
-  if (!doppler->isVisible () || doppler->x () <= data->geometry ().right ()
-      || !scroll->viewport ()->rect ().contains (m_astroWidget->geometry ()))
+  if (!doppler->isVisible ()
+      || (sideBySideFits (astroWindow)
+          ? (doppler->x () <= data->geometry ().right ()
+             || !scroll->viewport ()->rect ().contains (m_astroWidget->geometry ()))
+          : astroWindow->width () <= compact.width ()))
     return "Floating Astro did not fit tracking beside the ephemeris.";
   method->click ();
   m_settings->remove ("Astro/DopplerTracking");
@@ -602,6 +618,29 @@ QString MainWindow::checkCompanionPanelsTest ()
   if (astroWindow->size () != compact || doppler->isVisible ())
     return "Floating Astro did not return to its compact size.";
 
+  // Manual floating sizes stay put across Doppler method changes and disabling tracking.
+  tracking->click ();
+  QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest);
+  auto * ownEcho = m_astroWidget->findChild<QRadioButton *> ("rbOwnEcho");
+  if (!ownEcho) return "Missing Own Echo radio button.";
+  QSize const shrunk {380, 420};
+  astroWindow->resize (shrunk);
+  QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest);
+  method->click ();
+  ownEcho->click ();
+  QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest);
+  if (astroWindow->size () != shrunk)
+    return "Changing Doppler mode snapped floating Astro back from the operator's size.";
+  QSize const enlarged {900, 700};
+  astroWindow->resize (enlarged);
+  QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest);
+  tracking->click ();
+  QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest);
+  if (astroWindow->size () != enlarged)
+    return "Disabling tracking snapped an enlarged floating Astro window back.";
+  astroWindow->resize (compact);
+  QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest);
+
   auto * sunButtons = m_sunNoiseDialog->findChild<QDialogButtonBox *> ();
   if (!sunButtons || !sunButtons->isVisible ()
       || sunButtons->button (QDialogButtonBox::Close)->focusPolicy () != Qt::StrongFocus)
@@ -612,7 +651,10 @@ QString MainWindow::checkCompanionPanelsTest ()
   m_astroDock->setAsCurrentTab ();
   tracking->click ();
   QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest);
-  if (shared->size () != sharedSize || doppler->x () <= data->geometry ().right ())
+  if (shared->size () != sharedSize
+      || (shared->width () >= m_astroWidget->sideBySideSizeHint ().width ()
+          + (shared->width () - m_astroDock->widget ()->width ())
+          && doppler->x () <= data->geometry ().right ()))
     return "Tracking did not use the existing width of the shared floating window.";
   tracking->click ();
   m_sunNoiseDock->setAsCurrentTab ();
@@ -636,6 +678,52 @@ QString MainWindow::checkCompanionPanelsTest ()
       tracking->click ();
       if (method->isVisible ()) return "Doppler controls stayed visible after disabling tracking.";
     }
+
+  // Dragging docked Astro out with Doppler tracking already on must widen it side by side.
+  {
+    manager->addDockWidget (ads::RightDockWidgetArea, m_astroDock, controls);
+    if (auto * hsplit = m_astroDock->dockAreaWidget ()->parentSplitter ())
+      hsplit->setSizes ({width () - 300, 300});
+    tracking->click ();
+    method->click ();
+    QCoreApplication::processEvents ();
+    if (doppler->y () <= data->geometry ().bottom ())
+      return "Narrow docked Astro did not stack Doppler controls below the ephemeris.";
+
+    auto * tab = m_astroDock->tabWidget ();
+    QPoint const localStart = tab->rect ().center ();
+    QPoint const globalStart = tab->mapToGlobal (localStart);
+    QPoint const globalMid = globalStart + QPoint {60, 60};
+    QPoint const globalDrop = mapToGlobal (QPoint {width () + 200, 150});
+    QMouseEvent press {QEvent::MouseButtonPress, QPointF {localStart}, QPointF {globalStart},
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier};
+    QMouseEvent move1 {QEvent::MouseMove, QPointF {tab->mapFromGlobal (globalMid)}, QPointF {globalMid},
+                       Qt::NoButton, Qt::LeftButton, Qt::NoModifier};
+    QMouseEvent move2 {QEvent::MouseMove, QPointF {tab->mapFromGlobal (globalDrop)}, QPointF {globalDrop},
+                       Qt::NoButton, Qt::LeftButton, Qt::NoModifier};
+    QMouseEvent release {QEvent::MouseButtonRelease, QPointF {tab->mapFromGlobal (globalDrop)}, QPointF {globalDrop},
+                         Qt::LeftButton, Qt::NoButton, Qt::NoModifier};
+    QApplication::sendEvent (tab, &press);
+    QApplication::sendEvent (tab, &move1);
+    QApplication::sendEvent (tab, &move2);
+    QApplication::sendEvent (tab, &release);
+    QCoreApplication::sendPostedEvents (nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents ();
+    QCoreApplication::sendPostedEvents (nullptr, QEvent::LayoutRequest);
+    QCoreApplication::processEvents ();
+
+    auto * draggedWindow = m_astroDock->floatingDockContainer ();
+    if (!draggedWindow || !m_astroDock->isFloating ()
+        || draggedWindow->parentWidget () != manager
+        || !keepAbove->isVisible ()
+        || (sideBySideFits (draggedWindow)
+            ? (doppler->x () <= data->geometry ().right ()
+               || !scroll->viewport ()->rect ().contains (m_astroWidget->geometry ()))
+            : draggedWindow->width () <= 300))
+      return "Dragging docked Astro out with tracking on did not widen it to side by side.";
+    if (tracking->isChecked ()) tracking->click ();
+    QCoreApplication::processEvents ();
+  }
 
   // Q65 with a wide microwave dial and larger font must not crush or overlap central controls beside Astro.
   {

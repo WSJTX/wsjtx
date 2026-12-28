@@ -183,6 +183,7 @@
 #include "SettingsGroup.hpp"
 #include "DockWidget.h"
 #include "FloatingDockContainer.h"
+#include "FloatingDragPreview.h"
 #include "WindowGeometryGuard.hpp"
 #include "DockAreaWidget.h"
 #include "DockManager.h"
@@ -6889,6 +6890,8 @@ void MainWindow::on_actionReset_Window_Layout_triggered ()
     if (profile.echoSupplement) openGraphs.append (m_echoGraphDock);
     m_dockWorkspace->resetLayout (openGraphs);
     m_astroCompactSize = {};
+    m_astroExpandedSize = {};
+    m_astroFittedForTracking = false;
     fitFloatingAstro ();
   }
   updateCompanionActivity ();
@@ -7165,12 +7168,46 @@ void MainWindow::prepareAstro ()
         m_dockWorkspace->setFloatingKeepAboveMainWindow (m_astroDock, keepAbove);
       });
       connect (&m_astroController, &AstroController::tracking_update, this, &MainWindow::fitFloatingAstro);
-      connect (m_astroDock, &ads::CDockWidget::visibilityChanged, this, &MainWindow::fitFloatingAstro);
-      connect (m_astroDock, &ads::CDockWidget::topLevelChanged, this, &MainWindow::fitFloatingAstro);
+      connect (m_astroDock, &ads::CDockWidget::visibilityChanged, this, &MainWindow::scheduleFitFloatingAstro);
+      connect (m_astroDock, &ads::CDockWidget::topLevelChanged, this, &MainWindow::scheduleFitFloatingAstro);
     }
   if (m_operatingFrequency.rx ())
     m_astroController.nominal_frequency (m_operatingFrequency.rx (), m_operatingFrequency.tx (),
                                          QApplication::keyboardModifiers ().testFlag (Qt::ControlModifier));
+}
+
+void MainWindow::scheduleFitFloatingAstro ()
+{
+  if (!m_astroWidget) return;
+  m_astroWidget->setKeepAboveMainWindowVisible (m_astroDock->isInFloatingContainer ());
+  auto * floating = m_astroDock->floatingDockContainer ();
+  if (!floating || floating->dockWidgets ().size () != 1)
+    {
+      m_astroCompactSize = {};
+      m_astroExpandedSize = {};
+      m_astroFittedForTracking = false;
+      return;
+    }
+  if (m_astroFitPending) return;
+  m_astroFitPending = true;
+  // Non-opaque drag-out creates the floating container inside
+  // CFloatingDragPreview::finishDragging(), pumps events, and then resizes the
+  // container back to the preview's docked size before deleting the preview.
+  for (auto * widget : QApplication::topLevelWidgets ())
+    {
+      if (qobject_cast<ads::CFloatingDragPreview *> (widget))
+        {
+          connect (widget, &QObject::destroyed, this, [this] {
+            m_astroFitPending = false;
+            fitFloatingAstro ();
+          }, Qt::QueuedConnection);
+          return;
+        }
+    }
+  QTimer::singleShot (0, this, [this] {
+    m_astroFitPending = false;
+    fitFloatingAstro ();
+  });
 }
 
 void MainWindow::fitFloatingAstro ()
@@ -7181,21 +7218,32 @@ void MainWindow::fitFloatingAstro ()
   if (!floating || floating->dockWidgets ().size () != 1)
     {
       m_astroCompactSize = {};
+      m_astroExpandedSize = {};
+      m_astroFittedForTracking = false;
       return;
     }
-  if (!floating->isVisible () || floating->isMaximized () || floating->isFullScreen ()) return;
+  if (!floating->isVisible () || floating->isMaximized () || floating->isFullScreen ()
+      || floating->isDraggingActive ())
+    return;
   if (!m_astroController.tracking_selected ())
     {
-      if (m_astroCompactSize.isValid ()) floating->resize (m_astroCompactSize);
+      if (m_astroCompactSize.isValid ()
+          && (!m_astroExpandedSize.isValid () || floating->size () == m_astroExpandedSize))
+        floating->resize (m_astroCompactSize);
       m_astroCompactSize = {};
+      m_astroExpandedSize = {};
+      m_astroFittedForTracking = false;
       return;
     }
+  if (m_astroFittedForTracking) return;
+  m_astroFittedForTracking = true;
   auto const frame = floating->size () - m_astroDock->widget ()->size ();
   auto const size = floating->size ().expandedTo (m_astroWidget->sideBySideSizeHint () + frame);
   if (size == floating->size ()) return;
-  if (!m_astroCompactSize.isValid ()) m_astroCompactSize = floating->size ();
+  m_astroCompactSize = floating->size ();
   floating->resize (size);
   if (auto * screen = floating->screen ()) WindowGeometryGuard::fitOnScreen (*floating, *screen);
+  m_astroExpandedSize = floating->size ();
 }
 
 void MainWindow::skedFreq (double freqMHz)

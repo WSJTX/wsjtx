@@ -53,6 +53,7 @@ public:
 protected:
   //! The window stays alive when closed, so the Moon's distance is brought up
   //! to date each time it is shown again.
+  bool eventFilter (QObject *, QEvent *) override;
   void showEvent (QShowEvent *) override;
   void closeEvent (QCloseEvent *) override;
   void changeEvent (QEvent *) override;

@@ -12,11 +12,15 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include "logbook/SunNoise.hpp"
 #include "tests/unit/common/ToolWindowTestHost.hpp"
@@ -454,6 +458,69 @@ private Q_SLOTS:
       QVERIFY (!embedded.findChild<QDialogButtonBox *> ());
     }
     QCOMPARE (settings.value ("SunNoise/window/geometryTabs").toByteArray (), saved);
+  }
+
+  void embedded_note_scrolls_and_wheel_skips_unfocused_inputs ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    ToolWindowTestHost host;
+    auto * hostLayout = new QVBoxLayout {&host};
+    hostLayout->setContentsMargins (0, 0, 0, 0);
+    auto * panel = new SunNoiseDialog {&settings, {}, &host};
+    hostLayout->addWidget (panel);
+    host.resize (300, 180);
+    host.activate ();
+    QCoreApplication::processEvents ();
+
+    auto * tabs = panel->findChild<QTabWidget *> ();
+    QVERIFY (tabs);
+    for (auto * label : panel->findChildren<QLabel *> (QString {}, Qt::FindDirectChildrenOnly))
+      QVERIFY (!label->text ().contains ("Single-polarisation"));
+    for (int i = 0; i < tabs->count (); ++i)
+      {
+        auto * scroll = qobject_cast<QScrollArea *> (tabs->widget (i));
+        QVERIFY (scroll);
+        bool foundNote = false;
+        for (auto * label : scroll->widget ()->findChildren<QLabel *> ())
+          if (label->text ().contains ("Single-polarisation")) foundNote = true;
+        QVERIFY (foundNote);
+      }
+
+    auto * predictScroll = qobject_cast<QScrollArea *> (tabs->widget (0));
+    QVERIFY (predictScroll && predictScroll->verticalScrollBar ()->maximum () > 0);
+    QCOMPARE (predictScroll->verticalScrollBar ()->value (), 0);
+    auto * dish = predictScroll->findChild<QDoubleSpinBox *> ();
+    auto * freq = predictScroll->findChild<QComboBox *> ();
+    QVERIFY (dish && freq);
+
+    auto sendWheel = [] (QWidget * target, int deltaY) {
+      QPoint const global = target->mapToGlobal (target->rect ().center ());
+      for (QWidget * w = target; w; w = w->parentWidget ())
+        {
+          QWheelEvent event {w->mapFromGlobal (global), global, QPoint {}, QPoint {0, deltaY},
+                             Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false};
+          QApplication::sendEvent (w, &event);
+          if (event.isAccepted ()) break;
+        }
+    };
+
+    tabs->tabBar ()->setFocus ();
+    QVERIFY (!dish->hasFocus () && !freq->hasFocus ());
+    auto const initialDish = dish->value ();
+    auto const initialFreq = freq->currentText ();
+    sendWheel (dish, -120);
+    if (auto * edit = dish->findChild<QLineEdit *> ()) sendWheel (edit, -120);
+    sendWheel (freq, -120);
+    QCOMPARE (dish->value (), initialDish);
+    QCOMPARE (freq->currentText (), initialFreq);
+    QVERIFY (predictScroll->verticalScrollBar ()->value () > 0);
+
+    dish->setFocus ();
+    QVERIFY (dish->hasFocus ());
+    sendWheel (dish, 120);
+    QVERIFY (dish->value () > initialDish);
   }
 
   // Optional: SUN_NOISE_PICTURE_SETTINGS=<png> saves a picture of the Settings tab.

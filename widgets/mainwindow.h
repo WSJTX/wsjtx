@@ -1082,6 +1082,7 @@ private:
   void prepareHeardBy ();
   void prepareLiveCQView ();
   void prepareAstro ();
+  void scheduleFitFloatingAstro ();
   void fitFloatingAstro ();
   void prepareSunNoise ();
   void prepareFoxLog ();
@@ -1342,6 +1343,9 @@ private:
   ads::CDockWidget * m_liveCQViewDock {nullptr};
   ads::CDockWidget * m_astroDock {nullptr};
   QSize m_astroCompactSize;
+  QSize m_astroExpandedSize;
+  bool m_astroFittedForTracking {false};
+  bool m_astroFitPending {false};
   ads::CDockWidget * m_sunNoiseDock {nullptr};
   ads::CDockWidget * m_foxLogDock {nullptr};
   ads::CDockWidget * m_contestLogDock {nullptr};

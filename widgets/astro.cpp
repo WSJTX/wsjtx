@@ -1,6 +1,7 @@
 #include "astro.h"
 #include "WindowGeometryGuard.hpp"
 
+#include <QAbstractSpinBox>
 #include <QApplication>
 #include <QKeyEvent>
 #include <QScrollArea>
@@ -25,7 +26,16 @@ Astro::Astro (QSettings * settings, AstroController& controller, QWidget * paren
       setBackgroundRole (QPalette::Base);
       setAutoFillBackground (true);
     }
-  else parent->installEventFilter (this);
+  else
+    {
+      parent->installEventFilter (this);
+      // Avoid accidental spinbox edits while scrolling a docked or shrunk panel.
+      for (auto * box : findChildren<QAbstractSpinBox *> ())
+        {
+          box->setFocusPolicy (Qt::StrongFocus);
+          box->installEventFilter (this);
+        }
+    }
   ui_->sbSked_kHz->setAccessibleName (tr ("Sked frequency (kHz)"));
   ui_->sbibShift->setAccessibleName (tr ("Transmit shift (MHz)"));
   ui_->cbEnableShift->setAccessibleName (tr ("Enable transmit shift"));
@@ -163,7 +173,20 @@ void Astro::resizeEvent (QResizeEvent * event)
 
 bool Astro::eventFilter (QObject * watched, QEvent * event)
 {
-  if (watched == parentWidget () && event->type () == QEvent::Resize) arrangeControls ();
+  if (watched == parentWidget () && event->type () == QEvent::Resize)
+    arrangeControls ();
+  else if (event->type () == QEvent::Wheel)
+    {
+      if (auto * widget = qobject_cast<QWidget *> (watched))
+        {
+          auto const * focus = QApplication::focusWidget ();
+          if (!focus || (focus != widget && !widget->isAncestorOf (focus)))
+            {
+              event->ignore ();
+              return true;
+            }
+        }
+    }
   return QWidget::eventFilter (watched, event);
 }
 

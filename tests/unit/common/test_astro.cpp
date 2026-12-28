@@ -2,14 +2,19 @@
 #include <cmath>
 #include <QCheckBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScreen>
 #include <QRegion>
 #include <QRegularExpression>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTemporaryDir>
+#include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include "ToolWindowTestHost.hpp"
 #include "widgets/AstroController.hpp"
@@ -26,6 +31,7 @@ class TestAstro : public QObject
 
 private slots:
   void keyboard_navigation ();
+  void embedded_wheel_scrolls_without_editing_unfocused_spinboxes ();
   void window_visibility_and_position ();
   void restores_visible_position ();
   void preserves_position_across_available_screens ();
@@ -87,6 +93,70 @@ void TestAstro::keyboard_navigation ()
   QVERIFY (keepAbove->isChecked ());
   QCOMPARE (keepAboveChanges.count (), 1);
   QCOMPARE (keepAboveChanges.at (0).at (0).toBool (), true);
+}
+
+void TestAstro::embedded_wheel_scrolls_without_editing_unfocused_spinboxes ()
+{
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  AstroController controller {&settings};
+  QDateTime const t {QDate {2026, 11, 27}, QTime {12, 30}, Qt::UTC};
+  ToolWindowTestHost host;
+  auto * layout = new QVBoxLayout {&host};
+  layout->setContentsMargins (0, 0, 0, 0);
+  auto * scroll = new QScrollArea {&host};
+  scroll->setFrameShape (QFrame::NoFrame);
+  auto * panel = new Astro {&settings, controller, scroll->viewport ()};
+  scroll->setWidget (panel);
+  layout->addWidget (scroll);
+  host.resize (320, 180);
+  host.activate ();
+
+  auto * tracking = panel->findChild<QCheckBox *> ("cbDopplerTracking");
+  auto * shift = panel->findChild<QSpinBox *> ("sbibShift");
+  auto * sked = panel->findChild<QSpinBox *> ("sbSked_kHz");
+  auto * rit = panel->findChild<QSpinBox *> ("sbRIT");
+  QVERIFY (tracking && shift && sked && rit);
+  tracking->click ();
+  controller.astroUpdate (t, "JN68lm", "FN20qi", false, 0., 0., 1296125000,
+                          true, false, false, false, 6.);
+  QCoreApplication::processEvents ();
+  QVERIFY (shift->isVisible () && sked->isVisible () && rit->isEnabled ());
+  QVERIFY (scroll->verticalScrollBar ()->maximum () > 0);
+  QCOMPARE (scroll->verticalScrollBar ()->value (), 0);
+
+  auto sendWheel = [] (QWidget * target, int deltaY) {
+    QPoint const global = target->mapToGlobal (target->rect ().center ());
+    for (QWidget * w = target; w; w = w->parentWidget ())
+      {
+        QWheelEvent event {w->mapFromGlobal (global), global, QPoint {}, QPoint {0, deltaY},
+                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false};
+        QApplication::sendEvent (w, &event);
+        if (event.isAccepted ()) break;
+      }
+  };
+
+  tracking->setFocus ();
+  QVERIFY (!shift->hasFocus ());
+  auto const initialShift = shift->value ();
+  auto const initialSked = sked->value ();
+  auto const initialRit = rit->value ();
+  sendWheel (shift, -120);
+  if (auto * edit = shift->findChild<QLineEdit *> ()) sendWheel (edit, -120);
+  sendWheel (sked, -120);
+  sendWheel (rit, -120);
+  QCOMPARE (shift->value (), initialShift);
+  QCOMPARE (controller.shift_mhz (), initialShift);
+  QCOMPARE (sked->value (), initialSked);
+  QCOMPARE (rit->value (), initialRit);
+  QVERIFY (scroll->verticalScrollBar ()->value () > 0);
+
+  shift->setFocus ();
+  QVERIFY (shift->hasFocus ());
+  sendWheel (shift, 120);
+  QCOMPARE (shift->value (), initialShift + 1);
+  QCOMPARE (controller.shift_mhz (), initialShift + 1);
 }
 
 void TestAstro::window_visibility_and_position ()
