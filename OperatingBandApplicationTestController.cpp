@@ -325,6 +325,8 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
       settings->setValue ("Common/RxFreq", qso_offset);
       settings->setValue ("Common/TxFreq", qso_offset);
       settings->setValue ("Common/FST4W_RxFreq", fst4w_center);
+      settings->setValue ("Common/FST4W_FTol", 5);
+      settings->setValue ("Configuration/SingleDecode", false);
       settings->setValue ("RxFreq_old", qso_offset);
       settings->setValue ("TxFreq_old", qso_offset);
     }
@@ -1163,7 +1165,9 @@ bool OperatingBandApplicationTestController::startupRxOffset ()
                 && (rx_offset_mode_ == "FST4W" || ui->TxFreqSpinBox->value () == qso_offset),
                 "Startup did not restore the saved audio controls.")
     && require (actual == expected,
-                QString {"Wide Graph restored RX at %1 Hz; expected %2 Hz."}.arg (actual).arg (expected));
+                QString {"Wide Graph restored RX at %1 Hz; expected %2 Hz."}.arg (actual).arg (expected))
+    && require (ui->sbFST4W_FTol->value () == 5,
+                "Startup clamped the saved FST4W tolerance.");
 }
 
 bool OperatingBandApplicationTestController::rxOffsetTransitions ()
@@ -1175,6 +1179,33 @@ bool OperatingBandApplicationTestController::rxOffsetTransitions ()
   if (!require (window_->m_mode == "FST4W" && graph->rxFreq () == fst4w_center,
                 "Entering FST4W did not select its saved receive center.")) return false;
 
+  auto * plot = graph->findChild<CPlotter *> ("widePlot");
+  if (!require (plot, "Cannot find the Wide Graph plot.")) return false;
+  auto checkTolerance = [&] {
+    auto const before = plot->grab ().toImage ();
+    graph->setTol (ui->sbFST4W_FTol->value ());
+    return require (plot->grab ().toImage () == before,
+                    "The FST4W tolerance markers disagree with its tolerance control.");
+  };
+  if (!checkTolerance ()) return false;
+  graph->setTol (100);
+  auto const wideTolerance = plot->grab ().toImage ();
+  graph->setTol (5);
+  if (!require (plot->grab ().toImage () != wideTolerance,
+                "The graph cannot distinguish narrow and wide tolerance markers.")) return false;
+
+  ui->actionFST4->trigger ();
+  if (!require (window_->m_mode == "FST4" && ui->sbFtol->value () == 20,
+                "Entering FST4 did not select multi-decode tolerance.")) return false;
+  ui->actionFST4W->trigger ();
+  if (!require (window_->m_mode == "FST4W" && ui->sbFST4W_FTol->value () == 5,
+                "Returning to FST4W lost its narrow tolerance.") || !checkTolerance ()) return false;
+  window_->writeSettings ();
+  window_->m_settings->beginGroup ("Common");
+  auto const savedTolerance = window_->m_settings->value ("FST4W_FTol").toInt ();
+  window_->m_settings->endGroup ();
+  if (!require (savedTolerance == 5, "Saving after mode changes lost the FST4W tolerance.")) return false;
+
   ui->sbFST4W_RxFreq->setValue (edited_fst4w_center);
   if (!require (graph->rxFreq () == edited_fst4w_center,
                 "Editing the FST4W center did not update the graph.")) return false;
@@ -1183,8 +1214,6 @@ bool OperatingBandApplicationTestController::rxOffsetTransitions ()
                 "The hidden QSO receive control moved the FST4W center.")) return false;
   ui->RxFreqSpinBox->setValue (qso_offset);
 
-  auto * plot = graph->findChild<CPlotter *> ("widePlot");
-  if (!require (plot, "Cannot find the Wide Graph plot.")) return false;
   Q_EMIT plot->setFreq1 (edited_fst4w_center, 1650);
   if (!require (ui->WSPRfreqSpinBox->value () == 1650
                 && ui->RxFreqSpinBox->value () == qso_offset

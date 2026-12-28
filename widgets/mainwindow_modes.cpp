@@ -287,8 +287,8 @@ void MainWindow::setupFST4W()
   m_wideGraph->setPeriod(m_TRperiod,6912);
   m_wideGraph->setTxFreq(ui->WSPRfreqSpinBox->value());
   m_wideGraph->setRxFreq(ui->sbFST4W_RxFreq->value());
-  m_wideGraph->setTol(ui->sbFST4W_FTol->value());
   ui->sbFtol->setValue(100);
+  m_wideGraph->setTol(ui->sbFST4W_FTol->value());
   switch_mode (Modes::FST4W);
   statusChanged();
 }

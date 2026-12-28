@@ -4328,12 +4328,15 @@ Double-click to reset to the standard 73 message</string>
                           <string>F Tol  </string>
                          </property>
                          <property name="minimum">
-                          <number>100</number>
+                          <number>1</number>
                          </property>
                          <property name="maximum">
-                          <number>500</number>
+                          <number>100</number>
                          </property>
                          <property name="singleStep">
+                          <number>1</number>
+                         </property>
+                         <property name="value">
                           <number>100</number>
                          </property>
                         </widget>
