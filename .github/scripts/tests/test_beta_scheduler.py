@@ -29,6 +29,7 @@ MAINTAINER = "maintainer@example.invalid"
 LINE = "release/3.3"
 TIP = "1" * 40
 OLD_LINE_TIP = "2" * 40
+EARLIER_CUT = "a" * 40
 DEVELOP = "d" * 40
 GREEN = "e" * 40
 CUT = "c" * 40
@@ -1173,6 +1174,17 @@ class ContinueTest(SchedulerTestCase):
         self.assertIn("the next scheduled cut retries 3.3.0-beta3", str(stop))
         self.assertNotIn("BETA 4", str(stop))
 
+    def test_late_failure_from_an_earlier_cut_of_the_same_beta_does_not_report_the_new_tag_as_spent(self):
+        failed = candidate("3.3.0-beta3", sha=EARLIER_CUT, conclusion="failure")
+        self.repo.tags["build/v3.3.0-beta3"] = TIP
+        self.skipped(failed)
+
+        done = candidate("3.3.0-beta3")
+        self.proceed(done)
+        self.assertEqual(self.internal.dispatches, [(beta.PROMOTION, LINE, {
+            "version": "3.3.0-beta3", "candidate_run_id": str(done["id"]), "operation": "promote",
+        })])
+
     def test_candidate_without_its_tag_at_the_tip_alerts(self):
         for tag_sha in (None, GREEN):
             with self.subTest(tag_sha=tag_sha):
@@ -1328,6 +1340,18 @@ class RestartTest(SchedulerTestCase):
                 self.assertNothingDone()
                 self.assertEqual(self.scheduler.notices, [])
 
+    def test_a_failed_public_rerun_gets_a_day_from_its_own_finish(self):
+        failed = self.spend_publication(created="2026-11-18T06:00:00Z", updated=JUST_NOW)
+        self.assertEqual(self.stopped().stage, "publication")
+        self.assertNothingDone()
+
+        thursday = datetime(2026, 11, 19, 7, 30, tzinfo=timezone.utc)
+        failed.update(run_attempt=2, run_started_at="2026-11-19T06:00:00Z", updated_at="2026-11-19T07:00:00Z")
+        stop = self.stopped(weekday=thursday.weekday(), now=thursday)
+        self.assertEqual((stop.stage, stop.link), ("publication", failed["html_url"]))
+        self.assertIn("2026-11-20 07:00", str(stop))
+        self.assertNothingDone()
+
     def test_the_hold_alerts_whatever_develop_and_the_numbers_before_show(self):
         # Without the hold these restarts skip quietly, and nothing else reports the failed public build.
         for name, setup in (
@@ -1449,6 +1473,19 @@ class RestartTest(SchedulerTestCase):
                     self.assertNothingDone()
                 else:
                     self.assertIn("Nothing is spent", self.skipped())
+
+    def test_an_earlier_cut_cannot_hide_a_lost_candidate_dispatch_at_the_new_tip(self):
+        ci = run(beta.CI, updated=LONG_AGO)
+        self.untag(candidate(sha=EARLIER_CUT, conclusion="failure"), ci)
+        stop = self.stopped()
+        self.assertEqual((stop.stage, stop.link), ("ci", ci["html_url"]))
+        self.assertNothingDone()
+
+        self.cut()
+        self.assertEqual(self.internal.dispatches, [
+            (beta.CANDIDATE, LINE, {"version": "3.3.0-beta2", "expected_sha": TIP, "operation": "create"}),
+        ])
+        self.assertEqual(self.repo.pushed, [])
 
     def test_stands_down_after_two_spent_numbers(self):
         self.public.published.clear()
