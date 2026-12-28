@@ -757,6 +757,16 @@ void TransceiverBase::defer_frequency (RigFrequency::Path path)
   if (result) result->outcome = RigFrequency::Outcome::Deferred;
 }
 
+bool TransceiverBase::refuse_frequency (RigFrequency::Path path)
+{
+  auto result = active_frequency_result_[path == RigFrequency::Path::Tx];
+  // A key-down must not go ahead on another frequency than the one requested.
+  if (!result || requested_.ptt ()) return false;
+  result->outcome = RigFrequency::Outcome::Deferred;
+  result->refused = true;
+  return true;
+}
+
 void TransceiverBase::fail_pending_frequencies ()
 {
   for (auto& result : frequency_results_)

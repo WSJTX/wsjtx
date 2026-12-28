@@ -161,6 +161,13 @@ protected:
   void update_other_frequency (Frequency = 0, RigFrequency::Basis = RigFrequency::Basis::Retained);
   void invalidate_frequency_readback (RigFrequency::Path);
   void defer_frequency (RigFrequency::Path);
+  // Whether the frequency being set comes from a request, not from the transceiver itself.
+  bool applying_frequency_request (RigFrequency::Path path) const
+  {
+    return active_frequency_result_[path == RigFrequency::Path::Tx];
+  }
+  // Defers a request that the radio refused; false when no request is being applied or when keying.
+  bool refuse_frequency (RigFrequency::Path);
   void fail_pending_frequencies ();
   void frequency_poll_complete ();
   void update_split (bool);

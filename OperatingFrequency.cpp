@@ -281,6 +281,19 @@ OperatingFrequency::Transition OperatingFrequency::handleResult (RigFrequency::R
   return change;
 }
 
+OperatingFrequency::Frequency OperatingFrequency::dialAfterRefusal (RigFrequency::Result const& result) const
+{
+  auto const& refused = rxState_.retrying;
+  if (!result.refused || result.request.path != Path::Rx || rxState_.pending || !refused
+      || !RigFrequency::same_operation (result.request, refused->request) || rx_ != refused->nominal)
+    return 0;
+  auto const& accepted = rxState_.established;
+  if (accepted && accepted->request.generation != generation_ && accepted->nominal != rx_)
+    return accepted->nominal;
+  auto const dial = accepted ? shiftedDial (result.applied, -accepted->correction).value_or (0) : result.applied;
+  return dial != rx_ ? dial : 0;
+}
+
 OperatingFrequency::Transition OperatingFrequency::observe (
   RigFrequency::Evidence const& evidence, Context const& context)
 {
